@@ -352,8 +352,14 @@ impl Auth {
 	}
 
 	fn request_info_from(&self, headers: &HeaderMap, peer: Option<SocketAddr>) -> RequestInfo {
+		let ip = self.client_ip(headers, peer);
 		RequestInfo {
-			ip: self.client_ip(headers, peer),
+			ip,
+			place: self
+				.inner
+				.locate
+				.as_ref()
+				.and_then(|locate| locate.locate(ip, headers)),
 			user_agent: headers
 				.get(header::USER_AGENT)
 				.and_then(|agent| agent.to_str().ok())
@@ -381,7 +387,7 @@ impl Auth {
 		let token = bearer.or_else(|| cookie(parts_headers, self.cookie_name()));
 
 		let resolved = match &token {
-			Some(token) => self.resolve_session(token).await?,
+			Some(token) => self.resolve_session(token, Some(&request)).await?,
 			None => None,
 		};
 

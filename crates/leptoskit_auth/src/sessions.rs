@@ -5,14 +5,17 @@ use leptoskit_db::Connection;
 use leptoskit_db::Id;
 use leptoskit_db::Timestamp;
 use leptoskit_db::Tx;
+use leptoskit_db::Update;
 
 use crate::Aal;
 use crate::Account;
 use crate::Auth;
 use crate::AuthError;
 use crate::Device;
+use crate::DeviceKind;
 use crate::EventKind;
 use crate::NewSession;
+use crate::Place;
 use crate::PublicSession;
 use crate::RequestInfo;
 use crate::Result;
@@ -24,6 +27,7 @@ use crate::Tokens;
 use crate::Transport;
 use crate::auth::finish;
 use crate::events::record;
+use crate::user_agent::Agent;
 
 /// How stale `last_seen_at` may get before a request refreshes it, so that
 /// a busy session isn't a write on every request.
@@ -90,15 +94,21 @@ impl Auth {
 	/// When the database fails. An unknown or dead token is `Ok(None)`.
 	pub async fn resolve(&self, token: &SessionToken) -> Result<Option<SignedIn>> {
 		Ok(self
-			.resolve_session(token)
+			.resolve_session(token, None)
 			.await?
 			.filter(|resolved| !resolved.enrolling)
 			.map(|resolved| resolved.signed_in))
 	}
 
 	/// The live session `token` belongs to, and whether it may only set up
-	/// a second factor.
-	pub(crate) async fn resolve_session(&self, token: &SessionToken) -> Result<Option<Resolved>> {
+	/// a second factor. With the `request` it came in, a session used from
+	/// a new address notes it, along with the rest of its use, at most once
+	/// a minute.
+	pub(crate) async fn resolve_session(
+		&self,
+		token: &SessionToken,
+		request: Option<&RequestInfo>,
+	) -> Result<Option<Resolved>> {
 		let db = &self.inner.db;
 		let now = leptoskit_db::now();
 		let session = Session::query()
@@ -121,12 +131,16 @@ impl Auth {
 
 		if now - session.last_seen_at >= SEEN_PRECISION {
 			let idle_expires_at = (now + self.idle()?).min(session.expires_at);
-			Session::update()
+			let mut update = Session::update()
 				.filter(|row| row.id.eq(session.id))
 				.set(|row| row.last_seen_at, now)
-				.set(|row| row.idle_expires_at, idle_expires_at)
-				.run(db)
-				.await?;
+				.set(|row| row.idle_expires_at, idle_expires_at);
+
+			if let Some(request) = request {
+				update = seen_from(update, &session, request);
+			}
+
+			update.run(db).await?;
 		}
 
 		let enrolling = session.aal == Aal::One
@@ -223,6 +237,8 @@ impl Auth {
 				(now + self.idle()?).min(session.expires_at),
 			);
 
+		update = seen_from(update, &session, request);
+
 		// Within the grace, the token presented stays the previous one, so the
 		// grace doesn't stretch; the replacement the app never got stops
 		// working.
@@ -301,10 +317,7 @@ impl Auth {
 
 		Ok(sessions
 			.into_iter()
-			.map(|session| Device {
-				current: session.id == me.session,
-				session: PublicSession::from(session),
-			})
+			.map(|session| device(session, me.session))
 			.collect())
 	}
 
@@ -452,6 +465,13 @@ impl Auth {
 			idle_expires_at: (now + self.idle()?).min(expires_at),
 			expires_at,
 			device: request.device(),
+			user_agent: request.user_agent_text(),
+			ip_address: request.ip_text(),
+			city: request.place.as_ref().and_then(|place| place.city.clone()),
+			country: request
+				.place
+				.as_ref()
+				.and_then(|place| place.country.clone()),
 			revoked_at: None,
 		}
 		.insert(connection)
@@ -529,6 +549,57 @@ impl Auth {
 
 	pub(crate) fn access(&self) -> Result<TimeDelta> {
 		lifetime(self.inner.sessions.access)
+	}
+}
+
+/// `update`, noting whatever about `request` differs from what `session`
+/// noted last: a new address, with its place, and a new `User-Agent`, as a
+/// browser has after it updates. A place the new address has none for
+/// clears the old one, so a city never names an address it wasn't seen at.
+fn seen_from(
+	mut update: Update<Session>,
+	session: &Session,
+	request: &RequestInfo,
+) -> Update<Session> {
+	let address = request.ip_text();
+
+	if address.is_some() && address != session.ip_address {
+		let place = request.place.clone().unwrap_or_default();
+		update = update
+			.set(|row| row.ip_address, address)
+			.set(|row| row.city, place.city)
+			.set(|row| row.country, place.country);
+	}
+
+	let agent = request.user_agent_text();
+
+	if agent.is_some() && agent != session.user_agent {
+		update = update.set(|row| row.user_agent, agent);
+	}
+
+	update
+}
+
+/// `session` for the list of devices, marked current when it's `current`.
+fn device(session: Session, current: Id<Session>) -> Device {
+	let agent = Agent::parse(session.user_agent.as_deref().unwrap_or_default());
+	// A native app signs in with tokens: it has a refresh token, and a
+	// browser's cookie doesn't.
+	let app = session.refresh_hash.is_some();
+	let place = (session.city.is_some() || session.country.is_some()).then(|| Place {
+		city: session.city.clone(),
+		country: session.country.clone(),
+	});
+
+	Device {
+		current: session.id == current,
+		browser: agent.browser.filter(|_| !app).map(str::to_owned),
+		browser_version: agent.version.filter(|_| !app),
+		os: agent.os.map(str::to_owned),
+		kind: if app { DeviceKind::App } else { agent.kind },
+		ip_address: session.ip_address.clone(),
+		place,
+		session: PublicSession::from(session),
 	}
 }
 

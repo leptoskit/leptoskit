@@ -607,6 +607,17 @@
 					"type": "string",
 					"default": "AUTH_ENCRYPTION_KEYS"
 				},
+				"location_headers": {
+					"description": "The edge network in front of the server whose headers say roughly\nwhere each request came from, for the list of devices. Only name one\nthat always sets them.",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/AuthLocationHeaders"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
 				"mail": {
 					"description": "How email is sent.",
 					"$ref": "#/$defs/AuthMailConfig"
@@ -781,6 +792,26 @@
 				}
 			},
 			"additionalProperties": false
+		},
+		"AuthLocationHeaders": {
+			"description": "An edge network whose headers say roughly where a request came from.",
+			"oneOf": [
+				{
+					"description": "Cloudflare's `cf-ipcity` (from its \"Add visitor location headers\"\nmanaged transform) and `cf-ipcountry`.",
+					"type": "string",
+					"const": "cloudflare"
+				},
+				{
+					"description": "Vercel's `x-vercel-ip-city` and `x-vercel-ip-country`.",
+					"type": "string",
+					"const": "vercel"
+				},
+				{
+					"description": "Amazon's `cloudfront-viewer-city` and\n`cloudfront-viewer-country`, once an origin request policy includes\nthem.",
+					"type": "string",
+					"const": "cloudfront"
+				}
+			]
 		},
 		"AuthMailConfig": {
 			"description": "How sign-in email is sent: over SMTP, or as a signed webhook to a URL\nyou control. With neither, development keeps email in a mailbox at\n`/_leptoskit/mail`, and a release build refuses to start.",

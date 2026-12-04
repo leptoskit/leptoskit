@@ -3208,6 +3208,11 @@ pub struct AuthConfig {
 	/// address in, such as `fly-client-ip`.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub client_ip_header: Option<String>,
+	/// The edge network in front of the server whose headers say roughly
+	/// where each request came from, for the list of devices. Only name one
+	/// that always sets them.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub location_headers: Option<AuthLocationHeaders>,
 	/// Days a session lasts unused.
 	pub idle_days: u32,
 	/// Days a session lasts however often it's used.
@@ -3447,6 +3452,22 @@ pub struct AuthProviderConfig {
 	pub email_trust: Option<AuthEmailTrust>,
 }
 
+/// An edge network whose headers say roughly where a request came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum AuthLocationHeaders {
+	/// Cloudflare's `cf-ipcity` (from its "Add visitor location headers"
+	/// managed transform) and `cf-ipcountry`.
+	Cloudflare,
+	/// Vercel's `x-vercel-ip-city` and `x-vercel-ip-country`.
+	Vercel,
+	/// Amazon's `cloudfront-viewer-city` and
+	/// `cloudfront-viewer-country`, once an origin request policy includes
+	/// them.
+	Cloudfront,
+}
+
 /// Which of a sign-in provider's addresses count as the person's own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -3618,6 +3639,7 @@ impl Default for AuthConfig {
 			origin: None,
 			keys_env: "AUTH_ENCRYPTION_KEYS".to_owned(),
 			client_ip_header: None,
+			location_headers: None,
 			idle_days: 14,
 			absolute_days: 90,
 			access_minutes: 15,
