@@ -5,6 +5,8 @@
 use std::path::Path;
 
 use leptoskit::native::Role;
+use leptoskit::reactive::Get;
+use leptoskit::reactive::Set;
 use leptoskit::yoga::Direction;
 use leptoskit_l10n::Locale;
 use leptoskit_testing::Finder;
@@ -12,8 +14,6 @@ use leptoskit_testing::TestError;
 use leptoskit_testing::WidgetTester;
 use postcard_example::PostcardApp;
 use postcard_example::VIEWPORT;
-use reactive_graph::traits::Get;
-use reactive_graph::traits::Set;
 
 fn locale(tag: &str) -> Locale {
 	Locale::new(tag).expect("a valid tag")

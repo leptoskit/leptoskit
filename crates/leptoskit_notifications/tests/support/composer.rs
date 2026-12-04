@@ -655,7 +655,8 @@ pub async fn a_report_describes_the_send_and_counts_its_pushes_and_reads(service
 		run(
 			&service.db,
 			format!(
-				"UPDATE notifications SET read_at = {} WHERE send_key = 'report-1' AND person = {}",
+				"UPDATE notification_messages SET read_at = {} WHERE send_key = 'report-1' AND \
+				 person = {}",
 				sql.timestamp(at),
 				sql.uuid(who)
 			),
@@ -842,7 +843,8 @@ pub async fn a_retried_recipients_send_still_answers_correctly(service: &Service
 	// The record holds the spec and still no target: nobody is named.
 	let stored = run(
 		&service.db,
-		"SELECT target, spec, category FROM sends WHERE idempotency_key = 'retry-1'".to_owned(),
+		"SELECT target, spec, category FROM notification_sends WHERE idempotency_key = 'retry-1'"
+			.to_owned(),
 	)
 	.await;
 	assert_eq!(
@@ -874,7 +876,7 @@ pub async fn a_retried_recipients_send_still_answers_correctly(service: &Service
 	// One row each, however often it was asked.
 	let rows = run(
 		&service.db,
-		"SELECT count(*) FROM notifications WHERE send_key = 'retry-1'".to_owned(),
+		"SELECT count(*) FROM notification_messages WHERE send_key = 'retry-1'".to_owned(),
 	)
 	.await;
 	assert_eq!(rows[0][0], leptoskit_db::Value::Int(2));
@@ -1135,8 +1137,8 @@ pub async fn several_sends_are_counted_at_once(service: &Service) {
 		run(
 			&service.db,
 			format!(
-				"UPDATE notifications SET read_at = {at}{opened} WHERE send_key = 'counted-1' AND \
-				 person = {person}",
+				"UPDATE notification_messages SET read_at = {at}{opened} WHERE send_key = \
+				 'counted-1' AND person = {person}",
 				at = sql.timestamp("2026-03-01T10:05:00.000Z"),
 				opened = if opened {
 					format!(
@@ -1710,10 +1712,10 @@ pub async fn an_estimate_is_exact_below_its_cap_and_says_so_above_it(service: &S
 	assert_eq!(all_but["targeted"], 5_000 - 40, "{all_but}");
 
 	// Nothing was written by any of it.
-	let rows = run(&service.db, "SELECT count(*) FROM notifications".to_owned()).await;
-	assert_eq!(rows[0][0], leptoskit_db::Value::Int(0));
-	let sends = run(&service.db, "SELECT count(*) FROM sends".to_owned()).await;
-	assert_eq!(sends[0][0], leptoskit_db::Value::Int(0));
+	for table in ["notification_messages", "notification_sends"] {
+		let rows = run(&service.db, format!("SELECT count(*) FROM {table}")).await;
+		assert_eq!(rows[0][0], leptoskit_db::Value::Int(0), "`{table}`");
+	}
 
 	// What a send would refuse, an estimate refuses.
 	for bad in [
@@ -2104,7 +2106,7 @@ pub async fn a_launch_makes_one_send_however_often_it_is_pressed(service: &Servi
 	assert_eq!(
 		counted(
 			&service.db,
-			format!("SELECT count(*) FROM sends WHERE idempotency_key = '{key}'")
+			format!("SELECT count(*) FROM notification_sends WHERE idempotency_key = '{key}'")
 		)
 		.await,
 		1
@@ -2112,7 +2114,7 @@ pub async fn a_launch_makes_one_send_however_often_it_is_pressed(service: &Servi
 	assert_eq!(
 		counted(
 			&service.db,
-			format!("SELECT count(*) FROM notifications WHERE send_key = '{key}'")
+			format!("SELECT count(*) FROM notification_messages WHERE send_key = '{key}'")
 		)
 		.await,
 		2
@@ -2130,19 +2132,23 @@ pub async fn a_launch_makes_one_send_however_often_it_is_pressed(service: &Servi
 	// must not make the send a second time.
 	run(
 		&service.db,
-		format!("DELETE FROM notifications WHERE send_key = '{key}'"),
+		format!("DELETE FROM notification_messages WHERE send_key = '{key}'"),
 	)
 	.await;
 	run(
 		&service.db,
-		format!("DELETE FROM sends WHERE idempotency_key = '{key}'"),
+		format!("DELETE FROM notification_sends WHERE idempotency_key = '{key}'"),
 	)
 	.await;
 	let (status, body) = launch(service, &id, 1, ADA).await;
 	assert_eq!(status, 409, "{body}");
 	assert!(body.to_string().contains("deleted"), "{body}");
 	assert_eq!(
-		counted(&service.db, "SELECT count(*) FROM sends".to_owned()).await,
+		counted(
+			&service.db,
+			"SELECT count(*) FROM notification_sends".to_owned()
+		)
+		.await,
 		0,
 		"no second send"
 	);
@@ -2235,7 +2241,11 @@ pub async fn a_launch_checks_what_a_send_checks(service: &Service) {
 	}
 
 	assert_eq!(
-		counted(&service.db, "SELECT count(*) FROM sends".to_owned()).await,
+		counted(
+			&service.db,
+			"SELECT count(*) FROM notification_sends".to_owned()
+		)
+		.await,
 		0,
 		"no refused launch made a send"
 	);
@@ -2320,7 +2330,11 @@ pub async fn a_past_schedule_is_refused_and_a_future_one_is_kept(service: &Servi
 		"draft"
 	);
 	assert_eq!(
-		counted(&service.db, "SELECT count(*) FROM notifications".to_owned()).await,
+		counted(
+			&service.db,
+			"SELECT count(*) FROM notification_messages".to_owned()
+		)
+		.await,
 		0,
 		"nothing went out"
 	);
@@ -2347,7 +2361,7 @@ pub async fn a_past_schedule_is_refused_and_a_future_one_is_kept(service: &Servi
 	assert_eq!(
 		counted(
 			&service.db,
-			format!("SELECT count(*) FROM notifications WHERE send_key = '{key}'")
+			format!("SELECT count(*) FROM notification_messages WHERE send_key = '{key}'")
 		)
 		.await,
 		2
@@ -2392,8 +2406,8 @@ pub async fn a_cancel_stops_a_scheduled_campaign_and_not_a_seen_one(service: &Se
 		counted(
 			&service.db,
 			format!(
-				"SELECT count(*) FROM notifications WHERE send_key = '{key}' AND cancelled_at IS \
-				 NOT NULL"
+				"SELECT count(*) FROM notification_messages WHERE send_key = '{key}' AND \
+				 cancelled_at IS NOT NULL"
 			)
 		)
 		.await,
@@ -2602,7 +2616,11 @@ pub async fn a_test_writes_no_inbox_row_and_records_an_event(service: &Service) 
 		}])
 	);
 
-	for table in ["notifications", "push_deliveries", "sends"] {
+	for table in [
+		"notification_messages",
+		"push_deliveries",
+		"notification_sends",
+	] {
 		assert_eq!(
 			counted(&service.db, format!("SELECT count(*) FROM {table}")).await,
 			0,
@@ -2923,7 +2941,7 @@ pub async fn racing_launches_make_one_send(service: &Service) {
 	assert_eq!(
 		counted(
 			&service.db,
-			format!("SELECT count(*) FROM sends WHERE idempotency_key = '{key}'")
+			format!("SELECT count(*) FROM notification_sends WHERE idempotency_key = '{key}'")
 		)
 		.await,
 		1
@@ -2931,7 +2949,7 @@ pub async fn racing_launches_make_one_send(service: &Service) {
 	assert_eq!(
 		counted(
 			&service.db,
-			format!("SELECT count(*) FROM notifications WHERE send_key = '{key}'")
+			format!("SELECT count(*) FROM notification_messages WHERE send_key = '{key}'")
 		)
 		.await,
 		5
@@ -3057,7 +3075,7 @@ fn occurrence(id: &str, at: chrono::DateTime<chrono::Utc>) -> String {
 async fn sends_of(service: &Service, id: &str) -> i64 {
 	counted(
 		&service.db,
-		format!("SELECT count(*) FROM sends WHERE label = 'recurrence.{id}'"),
+		format!("SELECT count(*) FROM notification_sends WHERE label = 'recurrence.{id}'"),
 	)
 	.await
 }
@@ -3065,7 +3083,7 @@ async fn sends_of(service: &Service, id: &str) -> i64 {
 async fn rows_of(service: &Service, key: &str) -> i64 {
 	counted(
 		&service.db,
-		format!("SELECT count(*) FROM notifications WHERE send_key = '{key}'"),
+		format!("SELECT count(*) FROM notification_messages WHERE send_key = '{key}'"),
 	)
 	.await
 }
@@ -3772,7 +3790,7 @@ pub async fn a_local_time_recurrence_arrives_at_each_persons_own_time(service: &
 	let key = occurrence(&id, first);
 	let stored = run(
 		&service.db,
-		format!("SELECT spec FROM sends WHERE idempotency_key = '{key}'"),
+		format!("SELECT spec FROM notification_sends WHERE idempotency_key = '{key}'"),
 	)
 	.await;
 	let leptoskit_db::Value::Text(spec) = &stored[0][0] else {
@@ -3863,7 +3881,7 @@ pub async fn forgetting_a_person_takes_them_out_of_a_recurrence(service: &Servic
 		counted(
 			&service.db,
 			format!(
-				"SELECT count(*) FROM notifications WHERE person = {}",
+				"SELECT count(*) FROM notification_messages WHERE person = {}",
 				Sql(service.db.dialect()).uuid(leaving)
 			)
 		)

@@ -14,7 +14,6 @@ description = "Hand-drawn components, charts, and maps for leptoskit, drawn by s
 
 [dependencies]
 leptoskit = { workspace = true }
-reactive_graph = { workspace = true }
 skribble_core = { workspace = true }
 
 [dev-dependencies]

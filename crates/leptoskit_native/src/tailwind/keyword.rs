@@ -15,7 +15,7 @@ use leptoskit_yoga::PositionType;
 use crate::FontWeight;
 use crate::TextAlign;
 
-pub(crate) fn display(value: Display) -> &'static str {
+pub fn display(value: Display) -> &'static str {
 	match value {
 		Display::Flex => "flex",
 		Display::Grid => "grid",
@@ -24,7 +24,7 @@ pub(crate) fn display(value: Display) -> &'static str {
 	}
 }
 
-pub(crate) fn position(value: PositionType) -> &'static str {
+pub fn position(value: PositionType) -> &'static str {
 	match value {
 		PositionType::Relative => "relative",
 		PositionType::Absolute => "absolute",
@@ -32,14 +32,14 @@ pub(crate) fn position(value: PositionType) -> &'static str {
 	}
 }
 
-pub(crate) fn box_sizing(value: BoxSizing) -> &'static str {
+pub fn box_sizing(value: BoxSizing) -> &'static str {
 	match value {
 		BoxSizing::BorderBox => "border-box",
 		BoxSizing::ContentBox => "content-box",
 	}
 }
 
-pub(crate) fn flex_direction(value: FlexDirection) -> &'static str {
+pub fn flex_direction(value: FlexDirection) -> &'static str {
 	match value {
 		FlexDirection::Row => "row",
 		FlexDirection::RowReverse => "row-reverse",
@@ -48,7 +48,7 @@ pub(crate) fn flex_direction(value: FlexDirection) -> &'static str {
 	}
 }
 
-pub(crate) fn flex_wrap(value: FlexWrap) -> &'static str {
+pub fn flex_wrap(value: FlexWrap) -> &'static str {
 	match value {
 		FlexWrap::NoWrap => "nowrap",
 		FlexWrap::Wrap => "wrap",
@@ -56,7 +56,7 @@ pub(crate) fn flex_wrap(value: FlexWrap) -> &'static str {
 	}
 }
 
-pub(crate) fn justify_content(value: JustifyContent) -> &'static str {
+pub fn justify_content(value: JustifyContent) -> &'static str {
 	match value {
 		JustifyContent::FlexStart => "flex-start",
 		JustifyContent::FlexEnd => "flex-end",
@@ -68,7 +68,7 @@ pub(crate) fn justify_content(value: JustifyContent) -> &'static str {
 }
 
 /// The flexbox spelling of an alignment, as `align-*` properties take it.
-pub(crate) fn align(value: Align) -> &'static str {
+pub fn align(value: Align) -> &'static str {
 	match value {
 		Align::Auto => "auto",
 		Align::FlexStart => "flex-start",
@@ -82,7 +82,7 @@ pub(crate) fn align(value: Align) -> &'static str {
 	}
 }
 
-pub(crate) fn grid_auto_flow(value: GridAutoFlow) -> &'static str {
+pub fn grid_auto_flow(value: GridAutoFlow) -> &'static str {
 	match value {
 		GridAutoFlow::Row => "row",
 		GridAutoFlow::Column => "column",
@@ -92,7 +92,7 @@ pub(crate) fn grid_auto_flow(value: GridAutoFlow) -> &'static str {
 }
 
 /// A `grid-row-*` or `grid-column-*` line value.
-pub(crate) fn grid_line(value: GridLine) -> String {
+pub fn grid_line(value: GridLine) -> String {
 	match value {
 		GridLine::Auto => "auto".to_owned(),
 		GridLine::Line(line) => line.to_string(),
@@ -100,7 +100,7 @@ pub(crate) fn grid_line(value: GridLine) -> String {
 	}
 }
 
-pub(crate) fn font_weight(value: FontWeight) -> &'static str {
+pub fn font_weight(value: FontWeight) -> &'static str {
 	match value {
 		FontWeight::Thin => "100",
 		FontWeight::ExtraLight => "200",
@@ -117,19 +117,18 @@ pub(crate) fn font_weight(value: FontWeight) -> &'static str {
 /// A `line-height` value: unitless for a multiple of the font size, as
 /// inherited multiples rescale with each descendant's font. Only the web
 /// renderer's inline styles write a typed line height.
-#[cfg(feature = "web")]
-pub(crate) fn line_height(value: crate::LineHeight) -> String {
+pub fn line_height(value: crate::LineHeight) -> String {
 	match value {
 		crate::LineHeight::Relative(multiple) => multiple.to_string(),
 		crate::LineHeight::Fixed(points) => format!("{points}px"),
 	}
 }
 
-pub(crate) fn font_style(italic: bool) -> &'static str {
+pub fn font_style(italic: bool) -> &'static str {
 	if italic { "italic" } else { "normal" }
 }
 
-pub(crate) fn text_align(value: TextAlign) -> &'static str {
+pub fn text_align(value: TextAlign) -> &'static str {
 	match value {
 		TextAlign::Start => "start",
 		TextAlign::Center => "center",

@@ -29,7 +29,6 @@ leptoskit_devtools_protocol = { version = "=0.4.0", path = "../crates/leptoskit_
 # The panel's browser APIs, which do nothing on the host, so its screens are
 # tested there like the interface's.
 leptoskit_extension = { version = "=0.4.0", path = "../crates/leptoskit_extension" }
-reactive_graph = "0.3.0-rc0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

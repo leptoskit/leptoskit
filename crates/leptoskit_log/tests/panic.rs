@@ -57,4 +57,44 @@ fn a_panic_is_logged_with_its_thread_location_and_stack_then_the_earlier_hook_ru
 		.filter(|record| record.message.contains("once 9c1d"))
 		.count();
 	assert_eq!(logged, 1);
+
+	// Reactive mutations on the panicking thread attach a zero-PII causal trail
+	// with exact file:line:col sites.
+	let joined = std::thread::Builder::new()
+		.name("reactive-panic-worker".into())
+		.spawn(|| {
+			use leptoskit_reactive::prelude::*;
+
+			let owner = Owner::new();
+			owner.with(|| {
+				let counter = RwSignal::new(0_u32);
+				counter.set(42);
+				panic!("boom after signal write 4b2e");
+			});
+		})
+		.expect("the thread starts")
+		.join();
+
+	assert!(joined.is_err());
+	let reactive_record = records.expect("leptoskit/panic", "boom after signal write 4b2e");
+	assert!(
+		reactive_record.message.contains("recent causal trail:"),
+		"{}",
+		reactive_record.message
+	);
+	assert!(
+		reactive_record.message.contains("signal_set"),
+		"{}",
+		reactive_record.message
+	);
+	assert!(
+		reactive_record.message.contains("tests/panic.rs:"),
+		"{}",
+		reactive_record.message
+	);
+	assert!(
+		!reactive_record.message.contains("42"),
+		"flight recorder must never leak signal values: {}",
+		reactive_record.message
+	);
 }

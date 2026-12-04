@@ -1,6 +1,6 @@
-use reactive_graph::signal::ArcRwSignal;
-use reactive_graph::traits::Update;
-use reactive_graph::traits::With;
+use leptoskit_reactive::ArcRwSignal;
+use leptoskit_reactive::Update;
+use leptoskit_reactive::With;
 
 use crate::model::Model;
 

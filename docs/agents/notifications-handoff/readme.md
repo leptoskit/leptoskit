@@ -105,6 +105,7 @@ Do not reopen these.
 - A data message is never pushed to a Web Push endpoint.
 - A person presenting the byte-identical credential takes an endpoint over; the old row is revoked. `forget_person` erases everything about the person, and a server-side revoke sticks: `reconcile` drops local state when the server no longer has the enrollment, and never re-creates it.
 - Conversions and funnels belong to the separate analytics module, not here.
+- The service's own tables carry a `notification_` prefix: `notification_messages`, `notification_sends`, `notification_wakes` and `notification_category_preferences`, renamed from `notifications`, `sends`, `wakes` and `category_preferences` by the `prefix_notification_tables` migration (finding 14 in [`reviews/database.md`](reviews/database.md), decided 4 December 2026). Raw SQL names the new tables; tests that run older migrations still name the old ones.
 
 ## Tasks, in order
 
@@ -132,7 +133,6 @@ A, B and C land one after another, because they conflict with each other. After 
 Work to the recommendation until told otherwise, and never block on these.
 
 - Who may send to everyone from the admin. Recommended: a `notifications.broadcast` role granted to nobody by default, with a typed confirmation.
-- Renaming the unprefixed tables (`notifications`, `sends`, `wakes`, `category_preferences`), finding 14 in the database review. Not scheduled.
 - Moving the workspace off `chrono`, which `cargo deny` now reports as unmaintained and `deny.toml` ignores with a reason. Not part of this work.
 
 ## Known and unrelated

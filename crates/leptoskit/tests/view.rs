@@ -364,7 +364,7 @@ fn a_field_names_its_label_by_id() {
 
 #[test]
 fn a_field_takes_focus_from_a_request() {
-	reactive_graph::owner::Owner::new().with(|| {
+	leptoskit::reactive::Owner::new().with(|| {
 		let to_code = FocusRequest::new();
 		let screen = move || {
 			View()
@@ -384,7 +384,7 @@ fn a_field_takes_focus_from_a_request() {
 
 #[test]
 fn an_element_is_revealed_from_a_request() {
-	reactive_graph::owner::Owner::new().with(|| {
+	leptoskit::reactive::Owner::new().with(|| {
 		let to_notice = Reveal::new();
 		let screen = move || {
 			ScrollView()

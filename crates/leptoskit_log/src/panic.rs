@@ -37,10 +37,14 @@ fn describe(info: &PanicHookInfo<'_>) -> String {
 		.or_else(|| info.payload().downcast_ref::<String>().map(String::as_str))
 		.unwrap_or("Box<dyn Any>");
 
-	format!(
-		"thread '{thread}' panicked at {location}:\n{message}\n{}",
-		stack()
-	)
+	let trail = leptoskit_reactive::flight_recorder::format_for_panic(16);
+	let stack = stack();
+
+	if trail.is_empty() {
+		format!("thread '{thread}' panicked at {location}:\n{message}\n{stack}")
+	} else {
+		format!("thread '{thread}' panicked at {location}:\n{message}\n{trail}{stack}")
+	}
 }
 
 /// The stack where the panic happened. A release build without symbols

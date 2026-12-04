@@ -1,0 +1,140 @@
+//! Zero-Tachys fine-grained DOM renderer, Async SSR, single-pass hydrator,
+//! partial-hydration islands, lightweight HTML builder, and direct Axum
+//! integration for `leptoskit`.
+//!
+//! `leptoskit_web` replaces external `leptos`, `tachys`, `leptos_meta`,
+//! `leptos_axum`, and `hydration_context` with a small, purpose-built runtime
+//! wired directly to `leptoskit_reactive` (including causal graph observability
+//! and zero-PII [`leptoskit_reactive::flight_recorder`] breadcrumbs) and
+//! `leptoskit_native::Element`.
+
+#[cfg(feature = "axum")]
+pub mod axum;
+pub mod dom;
+pub mod html;
+pub mod islands;
+pub mod semantics;
+pub mod split;
+pub mod ssr;
+pub mod styles;
+pub mod suspense;
+pub mod vdom;
+
+#[cfg(feature = "axum")]
+pub use crate::axum::LeptoskitRoutes;
+#[cfg(feature = "axum")]
+pub use crate::axum::RequestParts;
+#[cfg(feature = "axum")]
+pub use crate::axum::ResponseOptions;
+#[cfg(feature = "axum")]
+pub use crate::axum::redirect;
+#[cfg(feature = "axum")]
+pub use crate::axum::render_app_async;
+#[cfg(feature = "axum")]
+pub use crate::axum::render_app_async_with_context;
+pub use crate::dom::DomNodeId;
+pub use crate::dom::DomStats;
+pub use crate::dom::MemoryDom;
+pub use crate::dom::MountedHandle;
+#[cfg(all(target_arch = "wasm32", feature = "csr"))]
+pub use crate::dom::hydrate_body;
+#[cfg(all(target_arch = "wasm32", feature = "csr"))]
+pub use crate::dom::hydrate_to;
+#[cfg(all(target_arch = "wasm32", feature = "csr"))]
+pub use crate::dom::mount_element_to;
+#[cfg(all(target_arch = "wasm32", feature = "csr"))]
+pub use crate::dom::mount_element_to_body;
+#[cfg(all(target_arch = "wasm32", feature = "csr"))]
+pub use crate::dom::mount_to;
+#[cfg(all(target_arch = "wasm32", feature = "csr"))]
+pub use crate::dom::mount_to_body;
+pub use crate::html::HtmlElement;
+pub use crate::html::HtmlNode;
+pub use crate::html::MetaContext;
+pub use crate::html::RawHtml;
+pub use crate::html::ShellOptions;
+pub use crate::html::escape_html_attr;
+pub use crate::html::escape_html_text;
+pub use crate::html::escape_json_for_script;
+pub use crate::html::set_meta;
+pub use crate::html::set_title;
+#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
+pub use crate::islands::hydrate_island_element;
+pub use crate::islands::hydrate_island_from_json;
+#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
+pub use crate::islands::hydrate_islands;
+pub use crate::islands::register_element_island;
+pub use crate::islands::register_island;
+pub use crate::islands::registered_islands;
+pub use crate::islands::render_island;
+pub use crate::split::SplitLoaderError;
+pub use crate::split::SplitState;
+pub use crate::split::load_split;
+pub use crate::ssr::HYDRATION_SCRIPT_ID;
+pub use crate::ssr::SsrOptions;
+pub use crate::ssr::SsrOutput;
+#[cfg(feature = "ssr")]
+pub use crate::ssr::render_document_async;
+pub use crate::ssr::render_document_sync;
+#[cfg(feature = "ssr")]
+pub use crate::ssr::render_document_with_context_async;
+pub use crate::ssr::render_element_to_string;
+pub use crate::ssr::render_to_string;
+pub use crate::suspense::SuspenseContext;
+pub use crate::suspense::SuspenseGuard;
+pub use crate::suspense::error_boundary;
+pub use crate::suspense::error_boundary_catching;
+pub use crate::suspense::suspense;
+pub use crate::suspense::suspense_element;
+pub use crate::vdom::CompiledTree;
+pub use crate::vdom::VElement;
+pub use crate::vdom::VIsland;
+pub use crate::vdom::VNode;
+pub use crate::vdom::compile_element;
+
+/// Commonly imported web runtime primitives.
+pub mod prelude {
+	#[cfg(feature = "axum")]
+	pub use crate::axum::LeptoskitRoutes;
+	#[cfg(feature = "axum")]
+	pub use crate::axum::RequestParts;
+	#[cfg(feature = "axum")]
+	pub use crate::axum::ResponseOptions;
+	#[cfg(feature = "axum")]
+	pub use crate::axum::redirect;
+	pub use crate::dom::MemoryDom;
+	pub use crate::dom::MountedHandle;
+	#[cfg(all(target_arch = "wasm32", feature = "csr"))]
+	pub use crate::dom::hydrate_body;
+	#[cfg(all(target_arch = "wasm32", feature = "csr"))]
+	pub use crate::dom::hydrate_to;
+	#[cfg(all(target_arch = "wasm32", feature = "csr"))]
+	pub use crate::dom::mount_element_to;
+	#[cfg(all(target_arch = "wasm32", feature = "csr"))]
+	pub use crate::dom::mount_element_to_body;
+	#[cfg(all(target_arch = "wasm32", feature = "csr"))]
+	pub use crate::dom::mount_to;
+	#[cfg(all(target_arch = "wasm32", feature = "csr"))]
+	pub use crate::dom::mount_to_body;
+	pub use crate::html::HtmlElement;
+	pub use crate::html::HtmlNode;
+	pub use crate::html::MetaContext;
+	pub use crate::html::RawHtml;
+	pub use crate::html::ShellOptions;
+	pub use crate::html::set_meta;
+	pub use crate::html::set_title;
+	pub use crate::islands::register_element_island;
+	pub use crate::islands::register_island;
+	pub use crate::islands::render_island;
+	pub use crate::split::SplitLoaderError;
+	pub use crate::split::SplitState;
+	pub use crate::ssr::SsrOptions;
+	pub use crate::ssr::SsrOutput;
+	pub use crate::ssr::render_element_to_string;
+	pub use crate::ssr::render_to_string;
+	pub use crate::suspense::SuspenseContext;
+	pub use crate::suspense::error_boundary;
+	pub use crate::suspense::suspense;
+	pub use crate::suspense::suspense_element;
+	pub use crate::vdom::VNode;
+}

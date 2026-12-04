@@ -679,8 +679,8 @@ mod tests {
 		for chunk in rows.chunks(250) {
 			db.fetch(leptoskit_db::Statement::new(
 				format!(
-					"INSERT INTO notifications (id, send_key, person, category, title, body, \
-					 data, visible_at, expires_at, created_at) VALUES {}",
+					"INSERT INTO notification_messages (id, send_key, person, category, title, \
+					 body, data, visible_at, expires_at, created_at) VALUES {}",
 					chunk.join(", ")
 				),
 				Vec::new(),

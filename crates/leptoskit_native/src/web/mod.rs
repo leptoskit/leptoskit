@@ -121,13 +121,144 @@ pub fn screen(view: impl Fn() -> Element + Send + Sync + 'static) -> impl IntoVi
 	rebuilds(view)
 }
 
+/// Bridges `leptoskit_reactive` reads into Leptos's reactive `ArcTrigger` so
+/// web screens rebuild whenever any `leptoskit_reactive` signal, memo, or
+/// store field read during rendering changes.
+struct WebReactiveBridge {
+	trigger: ArcTrigger,
+	sources: std::sync::Mutex<Vec<leptoskit_reactive::graph::AnySource>>,
+	this: leptoskit_reactive::graph::AnySubscriber,
+}
+
+impl WebReactiveBridge {
+	fn new() -> Arc<Self> {
+		use leptoskit_reactive::graph::AnySubscriber;
+		use leptoskit_reactive::graph::Subscriber;
+		use std::sync::Weak;
+
+		Arc::new_cyclic(|weak: &Weak<Self>| {
+			let subscriber = AnySubscriber(
+				weak.as_ptr() as usize,
+				Weak::clone(weak) as Weak<dyn Subscriber + Send + Sync>,
+			);
+			Self {
+				trigger: ArcTrigger::new(),
+				sources: std::sync::Mutex::new(Vec::new()),
+				this: subscriber,
+			}
+		})
+	}
+
+	fn track_leptos(&self) {
+		Track::track(&self.trigger);
+	}
+
+	fn observe<T>(&self, fun: impl FnOnce() -> T) -> T {
+		self.clear();
+		self.this.with_observer(fun)
+	}
+
+	fn clear(&self) {
+		let sources = std::mem::take(
+			&mut *self
+				.sources
+				.lock()
+				.unwrap_or_else(std::sync::PoisonError::into_inner),
+		);
+
+		for source in sources {
+			source.remove_subscriber(&self.this);
+		}
+	}
+}
+
+impl Drop for WebReactiveBridge {
+	fn drop(&mut self) {
+		self.clear();
+	}
+}
+
+impl leptoskit_reactive::graph::ReactiveNode for WebReactiveBridge {
+	fn mark_dirty(&self) {
+		Notify::notify(&self.trigger);
+	}
+
+	fn mark_check(&self) {
+		Notify::notify(&self.trigger);
+	}
+
+	fn mark_subscribers_check(&self) {}
+
+	fn update_if_necessary(&self) -> bool {
+		false
+	}
+}
+
+impl leptoskit_reactive::graph::Subscriber for WebReactiveBridge {
+	fn add_source(&self, source: leptoskit_reactive::graph::AnySource) {
+		let mut sources = self
+			.sources
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner);
+
+		if !sources.iter().any(|known| known == &source) {
+			sources.push(source);
+		}
+	}
+
+	fn clear_sources(&self, _subscriber: &leptoskit_reactive::graph::AnySubscriber) {
+		self.clear();
+	}
+}
+
+/// Wraps a `FnMut` view closure so reads of `leptoskit_reactive` signals
+/// notify Leptos's active web render effect.
+pub fn observe_reactive<T>(
+	mut view: impl FnMut() -> T + Send + 'static,
+) -> impl FnMut() -> T + Send + 'static {
+	let lk_owner = leptoskit_reactive::Owner::new();
+	let bridge = WebReactiveBridge::new();
+	{
+		let cleanup_owner = lk_owner.clone();
+		let cleanup_bridge = Arc::clone(&bridge);
+		on_cleanup(move || {
+			cleanup_bridge.clear();
+			cleanup_owner.cleanup();
+		});
+	}
+
+	move || {
+		bridge.track_leptos();
+		lk_owner.with(|| bridge.observe(&mut view))
+	}
+}
+
 /// The closure [`screen`] hands leptos: one build per call.
 fn rebuilds(
 	view: impl Fn() -> Element + Send + Sync + 'static,
 ) -> impl Fn() -> AnyView + Send + Sync + 'static {
-	let state = crate::remember::ScreenState::new();
-	state.provide();
-	move || render(crate::reactive::defer_regions_scope(|| state.build(&view)))
+	let lk_owner = leptoskit_reactive::Owner::new();
+	let state = lk_owner.with(|| {
+		let state = crate::remember::ScreenState::new();
+		state.provide();
+		state
+	});
+	let bridge = WebReactiveBridge::new();
+	{
+		let cleanup_owner = lk_owner.clone();
+		let cleanup_bridge = Arc::clone(&bridge);
+		on_cleanup(move || {
+			cleanup_bridge.clear();
+			cleanup_owner.cleanup();
+		});
+	}
+
+	move || {
+		bridge.track_leptos();
+		lk_owner.with(|| {
+			bridge.observe(|| render(crate::reactive::defer_regions_scope(|| state.build(&view))))
+		})
+	}
 }
 
 /// Expands every `For`/`Show` region in `element` once, subscribing the active
@@ -1726,6 +1857,9 @@ fn spans_view(spans: Vec<crate::TextSpan>) -> AnyView {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod screen_tests {
+	use leptoskit_reactive::GetUntracked as _;
+	use leptoskit_reactive::Update as _;
+
 	use super::*;
 	use crate::remember::remember;
 
@@ -1823,10 +1957,13 @@ mod semantic_element_tests {
 
 	#[test]
 	fn semantic_containers_preserve_typed_tags_and_labelled_inputs_across_rebuilds() {
-		use reactive_graph::signal::RwSignal;
+		use leptoskit_reactive::Get as _;
+		use leptoskit_reactive::RwSignal;
+		use leptoskit_reactive::Set as _;
 
 		Owner::new().with(|| {
-			let typed = RwSignal::new("first".to_owned());
+			let lk_owner = leptoskit_reactive::Owner::new();
+			let typed = lk_owner.with(|| RwSignal::new("first".to_owned()));
 			let build = rebuilds(move || {
 				let value = typed.get();
 				View()

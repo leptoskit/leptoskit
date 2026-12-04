@@ -1,10 +1,9 @@
 //! Compiled guest fixture running `leptoskit::hooks` inside the native
 //! interpreter.
 //!
-//! Hooks bring `reactive_graph`, whose `wasm32-unknown-unknown` build links
-//! wasm-bindgen runtime imports, into the guest. The interpreter must still
-//! instantiate the module, and signals, memos, and synchronous watchers must
-//! drive the tree the host renders.
+//! Hooks run directly on `leptoskit::reactive`, which compiles for
+//! `wasm32-unknown-unknown` with zero `wasm-bindgen` runtime imports. Signals,
+//! memos, and synchronous watchers drive the tree the host renders.
 #![cfg(target_arch = "wasm32")]
 #![allow(unsafe_code)] // Exported C names form the interpreter's entry points.
 
@@ -16,10 +15,7 @@ use leptoskit::hooks::use_not;
 use leptoskit::hooks::use_toggle;
 use leptoskit::hooks::watch_with_options;
 use leptoskit::native::Element;
-use reactive_graph::computed::Memo;
-use reactive_graph::owner::Owner;
-use reactive_graph::prelude::*;
-use reactive_graph::signal::RwSignal;
+use leptoskit::reactive::prelude::*;
 
 /// Mounts a switch whose label, memoized summary, and change count all come
 /// from hooks.

@@ -2,12 +2,12 @@
 //!
 //! **Write** is the `SendSpec` as Rust; **Address** the `SendTarget` and
 //! which index the fanout walks; **Check** what the service checks, the
-//! bytes each provider is sent, and the count; **Fan out** the `sends` row,
-//! its batches, and who has a device on each platform; **Deliver** when it
-//! goes and the call that sends it. The composer draws them from the draft
-//! as the admin's server last saved it, and a send's results from what was
-//! sent. Every value is the real one at that hop; a station that has
-//! nothing to show says why.
+//! bytes each provider is sent, and the count; **Fan out** the
+//! `notification_sends` row, its batches, and who has a device on each
+//! platform; **Deliver** when it goes and the call that sends it. The
+//! composer draws them from the draft as the admin's server last saved it,
+//! and a send's results from what was sent. Every value is the real one at
+//! that hop; a station that has nothing to show says why.
 
 use leptoskit_notifications::FANOUT_BATCH;
 use leptoskit_notifications::SendSpec;
@@ -356,13 +356,17 @@ fn fan_out(bench: &Bench<'_>) -> Station {
 		items.push((
 			Tone::Info,
 			format!(
-				"One `sends` row keyed `{}`, and a row for each of {}, in one transaction",
+				"One `notification_sends` row keyed `{}`, and a row for each of {}, in one \
+				 transaction",
 				bench.key,
 				people(count as u64)
 			),
 		));
 	} else {
-		items.push((Tone::Info, format!("One `sends` row keyed `{}`", bench.key)));
+		items.push((
+			Tone::Info,
+			format!("One `notification_sends` row keyed `{}`", bench.key),
+		));
 
 		match (matched(bench.counts), bench.counts) {
 			(_, Counts::Sent(sent)) => {
@@ -445,8 +449,8 @@ fn fan_out(bench: &Bench<'_>) -> Station {
 				"Named people need no fanout: the send and every row are written together."
 			}
 			_ => {
-				"The send records one `sends` row, then `fanout_send` walks the audience in \
-				 batches, each batch's inbox rows and pushes in one transaction."
+				"The send records one `notification_sends` row, then `fanout_send` walks the \
+				 audience in batches, each batch's inbox rows and pushes in one transaction."
 			}
 		},
 		Body::Checks(items),
@@ -590,9 +594,9 @@ pub fn summary(bench: &Bench<'_>) -> Vec<(&'static str, String)> {
 	}
 
 	let fan_out = match (&walk, matched(bench.counts)) {
-		(Walk::Named(_), _) => "1 `sends` row · one transaction".to_owned(),
-		(_, Some(people)) => format!("1 `sends` row · {}", batches(people)),
-		(_, None) => "1 `sends` row · batches once counted".to_owned(),
+		(Walk::Named(_), _) => "1 `notification_sends` row · one transaction".to_owned(),
+		(_, Some(people)) => format!("1 `notification_sends` row · {}", batches(people)),
+		(_, None) => "1 `notification_sends` row · batches once counted".to_owned(),
 	};
 	let deliver = match bench.deliver {
 		Deliver::Launch { when, revision, .. } => {
@@ -969,7 +973,10 @@ mod tests {
 					"Check",
 					"passes `check_send` · about 1201 people".to_owned()
 				),
-				("Fan out", "1 `sends` row · 3 batches".to_owned()),
+				(
+					"Fan out",
+					"1 `notification_sends` row · 3 batches".to_owned()
+				),
 				("Deliver", "now · revision 3, sent once".to_owned()),
 			]
 		);
@@ -979,7 +986,10 @@ mod tests {
 		let lines = summary(&bench(&spec, Some(&target), &empty, &proofs));
 		assert_eq!(
 			lines[3],
-			("Fan out", "1 `sends` row · no batches".to_owned())
+			(
+				"Fan out",
+				"1 `notification_sends` row · no batches".to_owned()
+			)
 		);
 
 		let nobody = Estimate::Uncounted("Choose who.".to_owned());
@@ -987,7 +997,10 @@ mod tests {
 		assert_eq!(lines[1], ("Address", "no audience yet".to_owned()));
 		assert_eq!(
 			lines[3],
-			("Fan out", "1 `sends` row · batches once counted".to_owned())
+			(
+				"Fan out",
+				"1 `notification_sends` row · batches once counted".to_owned()
+			)
 		);
 	}
 

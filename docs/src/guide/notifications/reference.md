@@ -250,15 +250,29 @@ On [LeptosKit Cloud](../41-leptoskit-cloud.md#notifications), the cloud runs it 
 
 A new version of the service can change its tables, and it makes those changes when it starts, before it serves anything. On a small database that takes no time you would notice. On a large one a few of the changes take as long as copying or indexing the table, and the service is not serving while they run. Plan a quiet moment for these:
 
-| Change                                                            | SQLite                                                                                                                               | Postgres                                                                                                                   |
-| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
-| `topics_and_fanout` (adds fanout state to send records)           | copies every send record and builds an index over every notification                                                                 | builds a unique index over every notification and rewrites every send record; writes to both tables wait until it finishes |
-| `message_options` (adds a notification's kind and options)        | copies every notification and rebuilds its indexes                                                                                   | reads every notification once to check the new column; nothing can read or write notifications until it finishes           |
-| `send_history` (the send list and the audience catalogue)         | builds two small indexes over send records and one each over attributes, category preferences, and devices; writes wait, reads go on | the same five builds; writes to those tables wait, reads go on. You can build them ahead with no waiting, as below         |
-| `scale_indexes` (indexes for the unread count and the push queue) | builds one index over every notification and two over every push record; writes wait, reads go on                                    | the same three builds; writes to those two tables wait, reads go on. You can build them ahead with no waiting, as below    |
+| Change                                                            | SQLite                                                                                                                                                                                                            | Postgres                                                                                                                        |
+| ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `topics_and_fanout` (adds fanout state to send records)           | copies every send record and builds an index over every notification                                                                                                                                              | builds a unique index over every notification and rewrites every send record; writes to both tables wait until it finishes      |
+| `message_options` (adds a notification's kind and options)        | copies every notification and rebuilds its indexes                                                                                                                                                                | reads every notification once to check the new column; nothing can read or write notifications until it finishes                |
+| `send_history` (the send list and the audience catalogue)         | builds two small indexes over send records and one each over attributes, category preferences, and devices; writes wait, reads go on                                                                              | the same five builds; writes to those tables wait, reads go on. You can build them ahead with no waiting, as below              |
+| `scale_indexes` (indexes for the unread count and the push queue) | builds one index over every notification and two over every push record; writes wait, reads go on                                                                                                                 | the same three builds; writes to those two tables wait, reads go on. You can build them ahead with no waiting, as below         |
+| `prefix_notification_tables` (renames four tables, below)         | renames them at once, then builds their indexes again under the new names: three over every notification, two over every send record, two over category preferences, and one over wakes; writes wait, reads go on | renames the tables, their indexes and their constraints, which takes a moment whatever their size; nothing is copied or rebuilt |
 
 The other changes add empty tables or empty columns and take no measurable time at any size. That includes `campaigns`, which adds two empty tables, `recurring_sends`, which adds one, and `endpoint_seen`, which adds one empty column recording when each device was last heard from.
 
 On Postgres you can take the wait out of `scale_indexes` and `send_history` by building their indexes yourself before you upgrade, while the old version is still running. Build each with `CREATE INDEX CONCURRENTLY`, under exactly the name and columns the migration file uses, and check that each one finished valid. The migration then finds them and only has a moment's work left. Each migration file's own comment has the details.
 
 Rolling a change back is for emergencies, and some rollbacks lose data: the comment at the top of each `down.sql` says what. Rolling `message_options` back cancels every silent data message, because the older version could not tell them from ordinary notifications and would have shown them in people's inboxes.
+
+### The service's table names
+
+The service keeps its data in tables of its own database. Four of them were renamed by `prefix_notification_tables`, so that their names can't be mistaken for an app's own:
+
+| Before                 | Now                                 |
+| ---------------------- | ----------------------------------- |
+| `notifications`        | `notification_messages`             |
+| `sends`                | `notification_sends`                |
+| `wakes`                | `notification_wakes`                |
+| `category_preferences` | `notification_category_preferences` |
+
+Every row stays where it was. If you query the service's database with SQL of your own, such as a report or a dashboard, use the new names: the old ones are gone once the service has started on this version.

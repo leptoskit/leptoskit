@@ -458,7 +458,7 @@ impl AgentUi {
 	/// use leptoskit_native::reactive::Get;
 	/// use leptoskit_native::reactive::RwSignal;
 	///
-	/// # reactive_graph::owner::Owner::new().with(|| {
+	/// # leptoskit_native::reactive::Owner::new().with(|| {
 	/// let answer = RwSignal::new(String::from("Thinking…"));
 	/// let view = AgentUi::new().view(move || answer.get());
 	/// # let _ = view;

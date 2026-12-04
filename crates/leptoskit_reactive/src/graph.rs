@@ -195,6 +195,8 @@ thread_local! {
 	#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
 	static ACTIVE_OBSERVER: RefCell<Option<AnySubscriber>> = const { RefCell::new(None) };
 	#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
+	static UNTRACK_DEPTH: Cell<u32> = const { Cell::new(0) };
+	#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
 	static BATCH_DEPTH: Cell<u32> = const { Cell::new(0) };
 	#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
 	static CURRENT_TX: Cell<TxId> = const { Cell::new(TxId::ZERO) };
@@ -215,6 +217,14 @@ struct ObserverGuard {
 impl Drop for ObserverGuard {
 	fn drop(&mut self) {
 		ACTIVE_OBSERVER.with_borrow_mut(|slot| *slot = self.previous.take());
+	}
+}
+
+struct UntrackGuard;
+
+impl Drop for UntrackGuard {
+	fn drop(&mut self) {
+		UNTRACK_DEPTH.set(UNTRACK_DEPTH.get().saturating_sub(1));
 	}
 }
 
@@ -240,6 +250,8 @@ pub fn current_observer_id() -> Option<NodeId> {
 
 /// Runs `fun` without tracking any reactive reads performed inside it.
 pub fn untrack<T>(fun: impl FnOnce() -> T) -> T {
+	UNTRACK_DEPTH.set(UNTRACK_DEPTH.get().saturating_add(1));
+	let _untrack_guard = UntrackGuard;
 	with_active_observer(None, fun)
 }
 
@@ -441,6 +453,13 @@ pub(crate) fn track_source(source: &dyn Source, any_source: impl FnOnce() -> Any
 		}
 		source.add_subscriber(subscriber.clone());
 		subscriber.add_source(any_source());
+	} else {
+		#[cfg(feature = "leptos-bridge")]
+		if UNTRACK_DEPTH.get() == 0 {
+			crate::leptos_bridge::track(source, any_source);
+		}
+		#[cfg(not(feature = "leptos-bridge"))]
+		let _ = (source, any_source);
 	}
 }
 

@@ -4,12 +4,12 @@
 use leptoskit::native::Role;
 use leptoskit::native::SliderState;
 use leptoskit::prelude::*;
+use leptoskit::reactive::Get;
+use leptoskit::reactive::Set;
 use leptoskit::yoga::Direction;
 use leptoskit_l10n::Locale;
 use leptoskit_l10n::PluralCategory;
 use leptoskit_l10n::PluralRules;
-use reactive_graph::traits::Get;
-use reactive_graph::traits::Set;
 
 use crate::l10n::use_l10n;
 use crate::trip::PLACE;

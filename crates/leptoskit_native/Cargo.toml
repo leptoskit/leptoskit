@@ -20,11 +20,11 @@ leptoskit_3d = { workspace = true }
 leptoskit_animation = { workspace = true }
 leptoskit_devtools_protocol = { workspace = true, optional = true }
 leptoskit_log = { workspace = true }
+leptoskit_macros = { workspace = true }
 leptoskit_plugin_linking = { workspace = true, optional = true }
+leptoskit_reactive = { workspace = true }
 leptoskit_rive = { workspace = true }
 leptoskit_yoga = { workspace = true }
-reactive_graph = { workspace = true }
-reactive_stores = { workspace = true }
 roxmltree = { workspace = true, optional = true }
 serde = { workspace = true, optional = true, features = ["derive"] }
 serde_json = { workspace = true, optional = true }
@@ -64,7 +64,7 @@ rive = ["leptoskit_rive/native", "leptoskit_rive/web"]
 guest = ["serde", "dep:serde_json", "dep:futures", "leptoskit_plugin_linking?/guest"]
 serde = ["dep:serde", "dep:serde_json", "leptoskit_yoga/serde", "leptoskit_rive/serde", "leptoskit_animation/serde"]
 svg = ["dep:roxmltree"]
-web = ["dep:leptos", "dep:wasm-bindgen", "dep:web-sys", "leptoskit_log/web"]
+web = ["dep:leptos", "dep:wasm-bindgen", "dep:web-sys", "leptoskit_log/web", "leptoskit_reactive/leptos-bridge"]
 
 [lints]
 workspace = true

@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 
-use reactive_graph::prelude::*;
-use reactive_graph::signal::RwSignal;
+use leptoskit_reactive::RwSignal;
+use leptoskit_reactive::prelude::*;
 
 /// The state of one asynchronous operation.
 #[derive(Debug, Clone, PartialEq, Eq)]

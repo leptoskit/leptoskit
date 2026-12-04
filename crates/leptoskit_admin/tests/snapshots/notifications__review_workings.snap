@@ -21,7 +21,7 @@ div [review:workings]
   div [review-workings:fan-out]
     "Fan out"
     "1"
-    "sends"
+    "notification_sends"
     "row · no batches"
   div [review-workings:deliver]
     "Deliver"

@@ -275,7 +275,7 @@ impl Corpus {
 
 		insert(
 			db,
-			"notifications",
+			"notification_messages",
 			"id, send_key, person, category, title, body, data, visible_at, read_at, created_at",
 			&notifications,
 		)
@@ -399,10 +399,10 @@ fn mirrored(dialect: Dialect, corpus: &Corpus) -> Vec<(&'static str, Statement, 
 			Statement::new(
 				numbered(
 					dialect,
-					"SELECT count(*) FROM \"notifications\" WHERE \"person\" = {} AND \"kind\" = \
-					 {} AND \"visible_at\" <= {} AND \"cancelled_at\" IS NULL AND (\"expires_at\" \
-					 IS NULL OR \"expires_at\" > {}) AND \"read_at\" IS NULL AND \"dismissed_at\" \
-					 IS NULL",
+					"SELECT count(*) FROM \"notification_messages\" WHERE \"person\" = {} AND \
+					 \"kind\" = {} AND \"visible_at\" <= {} AND \"cancelled_at\" IS NULL AND \
+					 (\"expires_at\" IS NULL OR \"expires_at\" > {}) AND \"read_at\" IS NULL AND \
+					 \"dismissed_at\" IS NULL",
 				),
 				vec![
 					Value::Uuid(person(0)),
@@ -411,7 +411,7 @@ fn mirrored(dialect: Dialect, corpus: &Corpus) -> Vec<(&'static str, Statement, 
 					now,
 				],
 			),
-			"notifications_person_kind_dismissed_at_read_at_idx",
+			"notification_messages_person_kind_dismissed_at_read_at_idx",
 		),
 	]
 }
@@ -567,7 +567,7 @@ async fn a_send_report_counts_only_the_sends_own_rows(db: &Db) {
 
 	insert(
 		db,
-		"notifications",
+		"notification_messages",
 		"id, send_key, person, category, title, body, data, visible_at, read_at, opened_at, \
 		 dismissed_at, created_at",
 		&notifications,
@@ -579,7 +579,7 @@ async fn a_send_report_counts_only_the_sends_own_rows(db: &Db) {
 	let plan = explain(db, &statement).await;
 
 	assert!(
-		plan.contains("notifications_send_key_person_key"),
+		plan.contains("notification_messages_send_key_person_key"),
 		"a report should find its send's rows through the (send_key, person) index:\n{plan}"
 	);
 
@@ -658,7 +658,7 @@ async fn the_composers_reads_use_their_indexes(db: &Db) {
 
 	insert(
 		db,
-		"sends",
+		"notification_sends",
 		"idempotency_key, intent, delivered, skipped_opted_out, targeted, state, history_id, \
 		 category, created_at",
 		&sends,
@@ -709,7 +709,7 @@ async fn the_composers_reads_use_their_indexes(db: &Db) {
 
 	insert(
 		db,
-		"category_preferences",
+		"notification_category_preferences",
 		"id, person, category, opted_out, created_at",
 		&preferences,
 	)
@@ -761,7 +761,7 @@ async fn the_composers_reads_use_their_indexes(db: &Db) {
 
 	insert(
 		db,
-		"notifications",
+		"notification_messages",
 		"id, send_key, person, category, title, body, data, visible_at, read_at, created_at",
 		&read,
 	)
@@ -775,12 +775,12 @@ async fn the_composers_reads_use_their_indexes(db: &Db) {
 			Statement::new(
 				numbered(
 					dialect,
-					"SELECT idempotency_key FROM sends WHERE history_id IS NOT NULL ORDER BY \
-					 history_id DESC LIMIT {}",
+					"SELECT idempotency_key FROM notification_sends WHERE history_id IS NOT NULL \
+					 ORDER BY history_id DESC LIMIT {}",
 				),
 				vec![Value::Int(51)],
 			),
-			"sends_history_id_idx",
+			"notification_sends_history_id_idx",
 			None,
 		),
 		(
@@ -788,12 +788,12 @@ async fn the_composers_reads_use_their_indexes(db: &Db) {
 			Statement::new(
 				numbered(
 					dialect,
-					"SELECT idempotency_key FROM sends WHERE category = {} AND history_id IS NOT \
-					 NULL ORDER BY history_id DESC LIMIT 1",
+					"SELECT idempotency_key FROM notification_sends WHERE category = {} AND \
+					 history_id IS NOT NULL ORDER BY history_id DESC LIMIT 1",
 				),
 				vec![text("cat-07")],
 			),
-			"sends_category_history_id_idx",
+			"notification_sends_category_history_id_idx",
 			Some(vec![vec![text("sent-2927")]]),
 		),
 		(
@@ -812,7 +812,7 @@ async fn the_composers_reads_use_their_indexes(db: &Db) {
 		(
 			"a report's reads by the hour",
 			plans::reads_by_hour(dialect, Corpus::BIG),
-			"notifications_send_key_person_key",
+			"notification_messages_send_key_person_key",
 			None,
 		),
 		(
@@ -846,7 +846,7 @@ async fn the_composers_reads_use_their_indexes(db: &Db) {
 		(
 			"the walk of categories",
 			plans::names(dialect, Names::Categories, Some("cat-37"), None, 4),
-			"category_preferences_category_opted_out_idx",
+			"notification_category_preferences_category_opted_out_idx",
 			Some(vec![
 				vec![text("cat-38")],
 				vec![text("cat-39")],
@@ -857,7 +857,7 @@ async fn the_composers_reads_use_their_indexes(db: &Db) {
 		(
 			"the walk of categories, on the sends' side",
 			plans::names(dialect, Names::Categories, None, None, 2),
-			"sends_category_history_id_idx",
+			"notification_sends_category_history_id_idx",
 			Some(vec![vec![text("cat-00")], vec![text("cat-01")]]),
 		),
 		(
@@ -887,7 +887,7 @@ async fn the_composers_reads_use_their_indexes(db: &Db) {
 		(
 			"a category's opt-out count",
 			plans::opted_out_count(dialect, "cat-05"),
-			"category_preferences_category_opted_out_idx",
+			"notification_category_preferences_category_opted_out_idx",
 			None,
 		),
 		(
@@ -1411,7 +1411,7 @@ impl<'a> Seeds<'a> {
 		let (id, values) = self.notification_values(key, row);
 		insert(
 			self.db,
-			"notifications",
+			"notification_messages",
 			Self::NOTIFICATION_COLUMNS,
 			&[values],
 		)
@@ -1473,7 +1473,7 @@ impl<'a> Seeds<'a> {
 		);
 		insert(
 			self.db,
-			"sends",
+			"notification_sends",
 			"idempotency_key, intent, delivered, skipped_opted_out, targeted, state, created_at",
 			&[values],
 		)
@@ -1482,7 +1482,7 @@ impl<'a> Seeds<'a> {
 }
 
 async fn notifications_left(db: &Db) -> Vec<String> {
-	texts(db, "SELECT send_key FROM notifications").await
+	texts(db, "SELECT send_key FROM notification_messages").await
 }
 
 async fn deliveries_left(db: &Db) -> Vec<String> {
@@ -1490,7 +1490,7 @@ async fn deliveries_left(db: &Db) -> Vec<String> {
 }
 
 async fn sends_left(db: &Db) -> Vec<String> {
-	texts(db, "SELECT idempotency_key FROM sends").await
+	texts(db, "SELECT idempotency_key FROM notification_sends").await
 }
 
 /// The default retention deletes what ended a month ago, inbox rows past a
@@ -1825,7 +1825,7 @@ async fn a_sweep_works_through_more_than_one_batch(db: &Db) {
 
 	insert(
 		db,
-		"notifications",
+		"notification_messages",
 		Seeds::NOTIFICATION_COLUMNS,
 		&notifications,
 	)
@@ -1913,7 +1913,7 @@ async fn a_key_is_remembered_until_its_send_is_gone(db: &Db) {
 	let jobs = rpc::testing::TestJobs::new(db).service(Some(SERVICE));
 	let to = person(77);
 	let now = Utc::now();
-	let rows = "SELECT count(*) FROM notifications WHERE send_key = 'receipt-1'";
+	let rows = "SELECT count(*) FROM notification_messages WHERE send_key = 'receipt-1'";
 
 	assert_eq!(send(address, "receipt-1", to).await, NEW);
 	assert_eq!(send(address, "receipt-1", to).await, REPEAT);

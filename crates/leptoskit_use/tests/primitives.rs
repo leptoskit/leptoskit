@@ -1,7 +1,5 @@
+use leptoskit_reactive::prelude::*;
 use leptoskit_use::*;
-use reactive_graph::owner::Owner;
-use reactive_graph::prelude::*;
-use reactive_graph::signal::RwSignal;
 
 #[test]
 fn toggle_allocates_or_reuses_state() {
@@ -217,8 +215,6 @@ fn posture_queries_follow_fold_transitions() {
 	use std::sync::Arc;
 	use std::sync::atomic::AtomicUsize;
 	use std::sync::atomic::Ordering;
-
-	use reactive_graph::computed::Memo;
 
 	fn book(fold: Fold, angle: u16) -> Posture {
 		Posture {

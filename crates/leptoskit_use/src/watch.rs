@@ -1,13 +1,13 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use leptoskit_reactive::ImmediateEffect;
+use leptoskit_reactive::RwSignal;
+use leptoskit_reactive::Signal;
+use leptoskit_reactive::on_cleanup;
+use leptoskit_reactive::prelude::*;
+use leptoskit_reactive::untrack;
 use parking_lot::Mutex;
-use reactive_graph::effect::ImmediateEffect;
-use reactive_graph::graph::untrack;
-use reactive_graph::owner::on_cleanup;
-use reactive_graph::prelude::*;
-use reactive_graph::signal::RwSignal;
-use reactive_graph::wrappers::read::Signal;
 
 use crate::Action;
 
@@ -47,7 +47,7 @@ where
 {
 	let active = RwSignal::new(true);
 	let previous = Mutex::new(None);
-	let effect = ImmediateEffect::new_isomorphic(move || {
+	let effect = ImmediateEffect::new(move || {
 		let value = source();
 		let old = previous.lock().replace(value.clone());
 		if active.get_untracked() && old.as_ref() != Some(&value) && (immediate || old.is_some()) {
@@ -58,7 +58,9 @@ where
 	let stopped = Arc::clone(&effect);
 
 	let stop: Action = Arc::new(move || {
-		stopped.lock().take();
+		if let Some(effect) = stopped.lock().take() {
+			effect.dispose();
+		}
 		active.try_set(false);
 	});
 	let cleanup = Arc::clone(&stop);
