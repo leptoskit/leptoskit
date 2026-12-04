@@ -1,6 +1,11 @@
-//! `leptoskit generate auth`: writes sign-in screens into an existing app,
-//! and wires them up as far as can be done without rewriting the app's own
+//! `leptoskit generate auth`: puts sign-in screens in an existing app, and
+//! wires them up as far as can be done without rewriting the app's own
 //! code. `leptoskit new --auth` writes the same files.
+//!
+//! By default the screens are `leptoskit::auth_ui`'s drop-in ones, mounted
+//! from one small module the app restyles. `--eject` writes their source
+//! into the app instead, as does `--idp`, whose screens have no drop-in
+//! version yet, and a run in an app that ejected them before.
 //!
 //! Every write is idempotent. A file that already matches is left alone; a
 //! file that differs is the app's to keep unless `--force` replaces it; and
@@ -18,9 +23,29 @@ use leptoskit_config::LeptoskitConfig;
 mod layout;
 mod source;
 
-/// The screens, relative to the client crate's `src/`, and whether each is
-/// only for `--idp`. The templates hold every optional part; [`render`]
-/// leaves out the ones a [`Mode`] doesn't write.
+/// The module that mounts the drop-in screens, relative to the client
+/// crate's `src/`.
+const MOUNTED: (&str, &str) = (
+	"auth/mod.rs",
+	include_str!("auth_pages/templates/mounted.rs"),
+);
+
+/// The route files that mount the drop-in screens, relative to the routes
+/// directory.
+const MOUNTED_ROUTES: [(&str, &str); 2] = [
+	(
+		"sign-in.rs",
+		include_str!("auth_pages/templates/route_sign_in.rs"),
+	),
+	(
+		"account.rs",
+		include_str!("auth_pages/templates/route_account.rs"),
+	),
+];
+
+/// The ejected screens, relative to the client crate's `src/`, and whether
+/// each is only for `--idp`. The templates hold every optional part;
+/// [`render`] leaves out the ones a [`Mode`] doesn't write.
 const PAGES: [(&str, &str, bool); 8] = [
 	(
 		"auth/mod.rs",
@@ -64,9 +89,9 @@ const PAGES: [(&str, &str, bool); 8] = [
 	),
 ];
 
-/// The route files for an app that uses the file router, relative to its
-/// routes directory: the file, its template, and its `--idp` template, or
-/// `None` when it's only for `--idp`.
+/// The ejected screens' route files for an app that uses the file router,
+/// relative to its routes directory: the file, its template, and its `--idp`
+/// template, or `None` when it's only for `--idp`.
 const ROUTES: [(&str, Option<&str>, Option<&str>); 7] = [
 	(
 		"sign-in.rs",
@@ -105,8 +130,11 @@ const ROUTES: [(&str, Option<&str>, Option<&str>); 7] = [
 	),
 ];
 
-/// The `leptoskit` features the screens use.
+/// The `leptoskit` features the ejected screens use.
 const CLIENT_FEATURES: [&str; 2] = ["auth", "query"];
+
+/// The `leptoskit` features the drop-in screens use.
+const MOUNTED_FEATURES: [&str; 3] = ["auth", "auth-ui", "query"];
 
 /// The `[auth]` table added to a `leptoskit.toml` that has none.
 const AUTH_TABLE: &str = "
@@ -122,54 +150,73 @@ const IDP_TABLE: &str = "
 [auth.idp]
 ";
 
-/// The optional parts of the screens a run writes. A template holds each
-/// part's lines between `// leptoskit: <part>` and `// leptoskit: end
+/// The screens a run writes, and their optional parts. A template holds
+/// each part's lines between `// leptoskit: <part>` and `// leptoskit: end
 /// <part>`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Mode {
-	/// The "Sign in with your app" screens, for `--idp`.
+	/// The screens' source, for `--eject`, in place of the drop-in screens.
+	pub(crate) eject: bool,
+	/// The "Sign in with your app" screens, for `--idp`. They have no
+	/// drop-in version yet, so they're always ejected.
 	pub(crate) idp: bool,
-	/// Password sign-in, reset, and settings, for `[auth.passwords]
-	/// enabled`.
+	/// Password sign-in, reset, and settings in the ejected screens, for
+	/// `[auth.passwords] enabled`. The drop-in screens ask the server.
 	pub(crate) passwords: bool,
 }
 
 impl Mode {
 	/// Every mode, to recognise a file as another one wrote it.
-	const ALL: [Self; 4] = [
-		Self {
+	const ALL: [Self; 8] = {
+		let mut all = [Self {
+			eject: false,
 			idp: false,
 			passwords: false,
-		},
-		Self {
-			idp: true,
-			passwords: false,
-		},
-		Self {
-			idp: false,
-			passwords: true,
-		},
-		Self {
-			idp: true,
-			passwords: true,
-		},
-	];
+		}; 8];
+		let mut index = 0;
+
+		while index < 8 {
+			all[index] = Self {
+				eject: index & 1 != 0,
+				idp: index & 2 != 0,
+				passwords: index & 4 != 0,
+			};
+			index += 1;
+		}
+
+		all
+	};
+
+	/// Whether the screens' source is written, rather than the drop-in
+	/// screens mounted.
+	const fn ejected(self) -> bool {
+		self.eject || self.idp
+	}
 
 	/// Whether this mode writes every part `other` does.
 	fn covers(self, other: Self) -> bool {
-		(self.idp || !other.idp) && (self.passwords || !other.passwords)
+		(self.ejected() || !other.ejected())
+			&& (self.idp || !other.idp)
+			&& (self.passwords || !other.passwords)
+	}
+
+	/// How many parts this mode writes.
+	fn parts(self) -> u8 {
+		u8::from(self.ejected()) + u8::from(self.idp) + u8::from(self.passwords)
 	}
 
 	/// What this mode writes that `earlier` didn't, for the report.
-	fn added_to(self, earlier: Self) -> &'static str {
-		match (
-			self.idp && !earlier.idp,
-			self.passwords && !earlier.passwords,
-		) {
-			(true, true) => "what --idp needs and the password fields",
-			(true, false) => "what --idp needs",
-			_ => "the password fields",
-		}
+	fn added_to(self, earlier: Self) -> String {
+		let parts: Vec<&str> = [
+			(self.ejected() && !earlier.ejected(), "the screens' source"),
+			(self.idp && !earlier.idp, "what --idp needs"),
+			(self.passwords && !earlier.passwords, "the password fields"),
+		]
+		.into_iter()
+		.filter_map(|(added, part)| added.then_some(part))
+		.collect();
+
+		and_list(&parts)
 	}
 }
 
@@ -198,6 +245,10 @@ pub(crate) fn render(template: &str, mode: Mode) -> String {
 /// The screens, relative to the client crate's `src/`, as `generate auth`
 /// writes them in `mode`.
 pub(crate) fn pages(mode: Mode) -> Vec<(&'static str, String)> {
+	if !mode.ejected() {
+		return vec![(MOUNTED.0, render(MOUNTED.1, mode))];
+	}
+
 	PAGES
 		.iter()
 		.filter(|(_, _, only_idp)| mode.idp || !only_idp)
@@ -207,12 +258,33 @@ pub(crate) fn pages(mode: Mode) -> Vec<(&'static str, String)> {
 
 /// The route files, relative to the routes directory, in `mode`.
 pub(crate) fn routes(mode: Mode) -> Vec<(&'static str, String)> {
+	if !mode.ejected() {
+		return MOUNTED_ROUTES
+			.iter()
+			.map(|(file, template)| (*file, render(template, mode)))
+			.collect();
+	}
+
 	ROUTES
 		.iter()
 		.filter_map(|(file, base, with_idp)| {
 			let template = if mode.idp { with_idp.or(*base) } else { *base };
 			template.map(|template| (*file, render(template, mode)))
 		})
+		.collect()
+}
+
+/// The `leptoskit` features the client crate needs in `mode`.
+pub(crate) fn client_features(mode: Mode) -> Vec<&'static str> {
+	let base: &[&str] = if mode.ejected() {
+		&CLIENT_FEATURES
+	} else {
+		&MOUNTED_FEATURES
+	};
+
+	base.iter()
+		.copied()
+		.chain(mode.idp.then_some("idp"))
 		.collect()
 }
 
@@ -262,17 +334,27 @@ fn other_modes(
 		.collect()
 }
 
+/// What `leptoskit generate auth` was asked for.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Options {
+	/// The "Sign in with your app" screens too.
+	pub idp: bool,
+	/// The screens' source, in place of the drop-in screens.
+	pub eject: bool,
+	/// Replace files that differ from the templates.
+	pub force: bool,
+}
+
 /// Runs `leptoskit generate auth` in the project around the current
-/// directory, and prints what it did and what's left to do. `idp` adds the
-/// "Sign in with your app" screens.
+/// directory, and prints what it did and what's left to do.
 ///
 /// # Errors
 ///
 /// Returns an error when there's no project, its client crate can't be
 /// found, or a file can't be read or written.
-pub fn run(idp: bool, force: bool) -> Result<()> {
+pub fn run(options: Options) -> Result<()> {
 	let (config, root) = LeptoskitConfig::load()?;
-	let report = generate(&root, &config, idp, force)?;
+	let report = generate(&root, &config, options)?;
 	print!("{report}");
 	Ok(())
 }
@@ -318,16 +400,18 @@ impl fmt::Display for Report {
 	}
 }
 
-/// Writes the screens into the project at `root`, with the "Sign in with
-/// your app" ones for `idp`, and reports what changed.
+/// Puts the screens in the project at `root`, as `options` asks, and
+/// reports what changed.
 ///
 /// # Errors
 ///
 /// As [`run`].
-pub fn generate(root: &Path, config: &LeptoskitConfig, idp: bool, force: bool) -> Result<Report> {
+pub fn generate(root: &Path, config: &LeptoskitConfig, options: Options) -> Result<Report> {
 	config.ensure_application_root()?;
+	let Options { idp, eject, force } = options;
 	let mut report = Report::default();
-	let mode = Mode {
+	let mut mode = Mode {
+		eject,
 		idp,
 		passwords: config
 			.auth
@@ -363,6 +447,18 @@ pub fn generate(root: &Path, config: &LeptoskitConfig, idp: bool, force: bool) -
 	);
 	let client_source = source::preflight(&layout, config.db.is_some())?;
 
+	// An app that ejected the screens before keeps them: mounting the
+	// drop-in ones beside them would leave two of everything.
+	if !mode.ejected() && source.join("auth/sign_in.rs").try_exists()? {
+		mode.eject = true;
+		report.next.push(format!(
+			"{} holds the screens' source, so they stay ejected. To use the drop-in screens from \
+			 `leptoskit::auth_ui` instead, move src/auth/ aside and run `leptoskit generate auth` \
+			 again.",
+			relative(root, &source.join("auth"))
+		));
+	}
+
 	for (path, contents) in pages(mode) {
 		let file = Template {
 			contents: &contents,
@@ -373,11 +469,12 @@ pub fn generate(root: &Path, config: &LeptoskitConfig, idp: bool, force: bool) -
 	}
 
 	declare_module(root, entry, "auth", &mut report)?;
-	let features: Vec<&str> = CLIENT_FEATURES
-		.into_iter()
-		.chain(idp.then_some("idp"))
-		.collect();
-	add_features(root, &client.join("Cargo.toml"), &features, &mut report)?;
+	add_features(
+		root,
+		&client.join("Cargo.toml"),
+		&client_features(mode),
+		&mut report,
+	)?;
 
 	if let Some(routes) = routes_dir(root, config) {
 		add_routes(root, config, &routes, mode, force, &mut report)?;
@@ -472,16 +569,20 @@ fn server(
 		.replace(std::path::MAIN_SEPARATOR, "/");
 	let render = |idp| server_module_at(&config_path, &config_root, idp);
 	let contents = render(idp);
+	// The server's module is the same whether the screens are ejected or
+	// not: only `--idp` changes it.
 	let other = Mode {
+		eject: true,
 		idp: !idp,
-		..Mode::default()
+		passwords: false,
 	};
 	let file = Template {
 		contents: &contents,
 		others: &[(other, render(!idp))],
 		mode: Mode {
+			eject: true,
 			idp,
-			..Mode::default()
+			passwords: false,
 		},
 	};
 	write_template(root, &module, &file, force, report)?;
@@ -889,7 +990,7 @@ fn write_template(
 	let Some(earlier) = earlier
 		.into_iter()
 		.filter(|earlier| template.mode.covers(*earlier))
-		.max_by_key(|earlier| u8::from(earlier.idp) + u8::from(earlier.passwords))
+		.max_by_key(|earlier| earlier.parts())
 	else {
 		return Ok(false);
 	};

@@ -11,18 +11,21 @@ mod preflight;
 
 /// Neither `--idp` nor passwords.
 const PLAIN: Mode = Mode {
+	eject: true,
 	idp: false,
 	passwords: false,
 };
 
 /// `--idp`, without passwords.
 const IDP: Mode = Mode {
+	eject: true,
 	idp: true,
 	passwords: false,
 };
 
 /// Passwords, without `--idp`.
 const PASSWORDS: Mode = Mode {
+	eject: true,
 	idp: false,
 	passwords: true,
 };
@@ -68,7 +71,16 @@ fn workspace(db: bool) -> tempfile::TempDir {
 
 fn run(root: &Path, force: bool) -> Report {
 	let config = LeptoskitConfig::load_from(root).unwrap();
-	generate(root, &config, false, force).unwrap()
+	generate(
+		root,
+		&config,
+		Options {
+			idp: false,
+			eject: true,
+			force,
+		},
+	)
+	.unwrap()
 }
 
 fn read(root: &Path, path: &str) -> String {
@@ -295,7 +307,16 @@ fn an_auth_module_of_the_apps_own_stops_it() {
 	let root = workspace(false);
 	fs::write(root.path().join("app_app/src/auth.rs"), "").unwrap();
 	let config = LeptoskitConfig::load_from(root.path()).unwrap();
-	let error = generate(root.path(), &config, false, false).unwrap_err();
+	let error = generate(
+		root.path(),
+		&config,
+		Options {
+			idp: false,
+			eject: true,
+			force: false,
+		},
+	)
+	.unwrap_err();
 	assert!(
 		error
 			.to_string()
@@ -309,7 +330,16 @@ fn a_directory_in_the_way_is_refused() {
 	let root = workspace(false);
 	fs::create_dir_all(root.path().join("app_app/src/auth/mod.rs")).unwrap();
 	let config = LeptoskitConfig::load_from(root.path()).unwrap();
-	let error = generate(root.path(), &config, false, false).unwrap_err();
+	let error = generate(
+		root.path(),
+		&config,
+		Options {
+			idp: false,
+			eject: true,
+			force: false,
+		},
+	)
+	.unwrap_err();
 	assert!(
 		error.to_string().contains("isn't an ordinary file"),
 		"{error}"
@@ -437,7 +467,16 @@ fn the_client_crate_must_be_found() {
 	config = config.replace("app_app", "missing_app");
 	fs::write(path.join("leptoskit.toml"), config).unwrap();
 	let config = LeptoskitConfig::load_from(path).unwrap();
-	let error = generate(path, &config, false, false).unwrap_err();
+	let error = generate(
+		path,
+		&config,
+		Options {
+			idp: false,
+			eject: true,
+			force: false,
+		},
+	)
+	.unwrap_err();
 	assert!(
 		error
 			.to_string()
@@ -452,7 +491,16 @@ fn the_client_crate_must_be_found() {
 	)
 	.unwrap();
 	let config = LeptoskitConfig::load_from(bare.path()).unwrap();
-	let error = generate(bare.path(), &config, false, false).unwrap_err();
+	let error = generate(
+		bare.path(),
+		&config,
+		Options {
+			idp: false,
+			eject: true,
+			force: false,
+		},
+	)
+	.unwrap_err();
 	assert!(error.to_string().contains("there's no package"), "{error}");
 }
 
@@ -462,7 +510,16 @@ fn the_client_crate_needs_a_root_file_and_leptoskit() {
 	let path = root.path();
 	fs::remove_file(path.join("app_app/src/lib.rs")).unwrap();
 	let config = LeptoskitConfig::load_from(path).unwrap();
-	let error = generate(path, &config, false, false).unwrap_err();
+	let error = generate(
+		path,
+		&config,
+		Options {
+			idp: false,
+			eject: true,
+			force: false,
+		},
+	)
+	.unwrap_err();
 	assert!(
 		error
 			.to_string()
@@ -475,7 +532,16 @@ fn the_client_crate_needs_a_root_file_and_leptoskit() {
 		"[package]\nname = \"app_app\"\n",
 	)
 	.unwrap();
-	let error = generate(path, &config, false, false).unwrap_err();
+	let error = generate(
+		path,
+		&config,
+		Options {
+			idp: false,
+			eject: true,
+			force: false,
+		},
+	)
+	.unwrap_err();
 	// With the host's separator, as the manifest's path is shown.
 	let manifest = Path::new("app_app").join("Cargo.toml");
 	assert!(
@@ -496,7 +562,16 @@ fn a_config_the_table_would_break_is_left_alone() {
 	let mut raw = read(path, "leptoskit.toml");
 	raw.push_str("\n[auth]\nkeys_env = \"OTHER\"");
 	fs::write(path.join("leptoskit.toml"), &raw).unwrap();
-	let error = generate(path, &config, false, false).unwrap_err();
+	let error = generate(
+		path,
+		&config,
+		Options {
+			idp: false,
+			eject: true,
+			force: false,
+		},
+	)
+	.unwrap_err();
 	assert!(
 		error.to_string().contains("adding [auth] would break"),
 		"{error}"
@@ -730,6 +805,8 @@ fn the_screens_use_only_supported_classes() {
 	let templates = PAGES
 		.iter()
 		.map(|(file, source, _)| (*file, *source))
+		.chain([MOUNTED])
+		.chain(MOUNTED_ROUTES)
 		.chain(ROUTES.iter().flat_map(|(file, base, idp)| {
 			[*base, *idp]
 				.into_iter()
@@ -755,7 +832,16 @@ fn the_screens_use_only_supported_classes() {
 
 fn run_idp(root: &Path, force: bool) -> Report {
 	let config = LeptoskitConfig::load_from(root).unwrap();
-	generate(root, &config, true, force).unwrap()
+	generate(
+		root,
+		&config,
+		Options {
+			idp: true,
+			eject: true,
+			force,
+		},
+	)
+	.unwrap()
 }
 
 /// A [`workspace`] whose client uses the file router.
@@ -980,6 +1066,7 @@ fn templates_keep_their_password_lines_only_with_passwords() {
 		render(
 			template,
 			Mode {
+				eject: true,
 				idp: true,
 				passwords: true,
 			}
@@ -1069,6 +1156,7 @@ fn passwords_bring_untouched_screens_up_to_date_and_turning_them_off_keeps_them(
 		report.changed
 	);
 	let both = Mode {
+		eject: true,
 		idp: true,
 		passwords: true,
 	};
@@ -1084,6 +1172,7 @@ fn passwords_bring_untouched_screens_up_to_date_and_turning_them_off_keeps_them(
 #[test]
 fn modes_cover_the_parts_they_write() {
 	let both = Mode {
+		eject: true,
 		idp: true,
 		passwords: true,
 	};
@@ -1174,7 +1263,16 @@ fn invalid_server_selection_leaves_client_and_configuration_untouched() {
 		fs::write(root.join(format!("src/bin/{name}.rs")), "fn main() {}\n").unwrap();
 	}
 	let config = LeptoskitConfig::load_from(root).unwrap();
-	let error = generate(root, &config, false, false).unwrap_err();
+	let error = generate(
+		root,
+		&config,
+		Options {
+			idp: false,
+			eject: true,
+			force: false,
+		},
+	)
+	.unwrap_err();
 	assert!(error.to_string().contains("several binaries"), "{error:#}");
 	assert!(!root.join("app_app/src/auth").exists());
 	assert_eq!(read(root, "app_app/src/lib.rs"), LIB);
@@ -1262,7 +1360,16 @@ fn unsupported_dependency_tables_fail_before_generated_files_are_written() {
 	);
 	fs::write(root.join("app_app/Cargo.toml"), manifest).unwrap();
 	let config = LeptoskitConfig::load_from(root).unwrap();
-	let error = generate(root, &config, false, false).unwrap_err();
+	let error = generate(
+		root,
+		&config,
+		Options {
+			idp: false,
+			eject: true,
+			force: false,
+		},
+	)
+	.unwrap_err();
 	assert!(
 		error
 			.to_string()
@@ -1272,4 +1379,139 @@ fn unsupported_dependency_tables_fail_before_generated_files_are_written() {
 	assert!(!root.join("app_app/src/auth").exists());
 	assert_eq!(read(root, "app_app/src/lib.rs"), LIB);
 	assert!(!root.join("src/sign_in.rs").exists());
+}
+
+/// A run as `leptoskit generate auth` makes it with no flags: the drop-in
+/// screens, mounted.
+fn mount(root: &Path, force: bool) -> Report {
+	let config = LeptoskitConfig::load_from(root).unwrap();
+	generate(
+		root,
+		&config,
+		Options {
+			force,
+			..Options::default()
+		},
+	)
+	.unwrap()
+}
+
+/// What a plain run writes: the drop-in screens.
+const MOUNTED_MODE: Mode = Mode {
+	eject: false,
+	idp: false,
+	passwords: false,
+};
+
+#[test]
+fn the_drop_in_screens_are_mounted_by_default() {
+	let root = with_router(false);
+	let path = root.path();
+	let report = mount(path, false);
+
+	assert_eq!(
+		report.changed,
+		[
+			"created app_app/src/auth/mod.rs",
+			"updated app_app/src/lib.rs: declared `pub mod auth;`",
+			"updated app_app/Cargo.toml: added the leptoskit features auth, auth-ui, query",
+			"created app_app/src/routes/sign-in.rs",
+			"created app_app/src/routes/account.rs",
+			"updated leptoskit.toml: added [auth]",
+		]
+	);
+	let module = read(path, "app_app/src/auth/mod.rs");
+	assert_eq!(module, pages(MOUNTED_MODE)[0].1);
+	assert!(module.contains("leptoskit::auth_ui::provide(appearance())"));
+	assert!(!module.contains("leptoskit: "), "{module}");
+	assert!(!path.join("app_app/src/auth/sign_in.rs").exists());
+	assert_eq!(
+		read(path, "app_app/src/routes/account.rs"),
+		routes(MOUNTED_MODE)[1].1
+	);
+	let routes_module = read(path, "app_app/src/routes.rs");
+	assert!(routes_module.contains("Account"), "{routes_module}");
+	assert!(
+		read(path, "app_app/Cargo.toml").contains("features = [\"auth\", \"auth-ui\", \"query\"]")
+	);
+
+	// Passwords change nothing: the drop-in screens ask the server.
+	let mut config = read(path, "leptoskit.toml");
+	config.push_str("\n[auth.passwords]\nenabled = true\n");
+	fs::write(path.join("leptoskit.toml"), config).unwrap();
+	let again = mount(path, false);
+	assert!(again.changed.is_empty(), "{:?}", again.changed);
+	assert!(again.kept.is_empty(), "{:?}", again.kept);
+}
+
+#[test]
+fn ejecting_writes_the_screens_source_over_the_mounted_module() {
+	let root = with_router(false);
+	let path = root.path();
+	mount(path, false);
+
+	let report = run(path, false);
+
+	assert!(
+		report
+			.changed
+			.contains(&"updated app_app/src/auth/mod.rs: added the screens' source".to_owned()),
+		"{:?}",
+		report.changed
+	);
+	assert!(
+		report
+			.changed
+			.contains(&"created app_app/src/auth/sign_in.rs".to_owned())
+	);
+	assert_eq!(read(path, "app_app/src/auth/mod.rs"), pages(PLAIN)[0].1);
+	// `/account` stays, and the ejected screens still answer it.
+	assert!(path.join("app_app/src/routes/account.rs").exists());
+	assert!(read(path, "app_app/src/auth/mod.rs").contains("pub fn account(&self)"));
+	assert!(
+		read(path, "app_app/Cargo.toml").contains("\"auth-ui\""),
+		"features are only ever added"
+	);
+}
+
+#[test]
+fn an_app_that_ejected_its_screens_keeps_them() {
+	let root = with_router(false);
+	let path = root.path();
+	run(path, false);
+
+	let report = mount(path, false);
+
+	assert!(report.changed.is_empty(), "{:?}", report.changed);
+	assert!(!path.join("app_app/src/routes/account.rs").exists());
+	assert!(
+		report
+			.next
+			.iter()
+			.any(|step| step.contains("so they stay ejected")),
+		"{:?}",
+		report.next
+	);
+}
+
+#[test]
+fn every_mode_says_what_it_adds() {
+	let ejected = Mode {
+		eject: true,
+		..MOUNTED_MODE
+	};
+	let idp = Mode {
+		idp: true,
+		..MOUNTED_MODE
+	};
+
+	assert!(ejected.covers(MOUNTED_MODE) && !MOUNTED_MODE.covers(ejected));
+	assert!(idp.covers(ejected), "--idp ejects");
+	assert_eq!(ejected.added_to(MOUNTED_MODE), "the screens' source");
+	assert_eq!(
+		idp.added_to(MOUNTED_MODE),
+		"the screens' source and what --idp needs"
+	);
+	assert_eq!(Mode::ALL.len(), 8);
+	assert!(Mode::ALL.contains(&MOUNTED_MODE) && Mode::ALL.contains(&IDP));
 }

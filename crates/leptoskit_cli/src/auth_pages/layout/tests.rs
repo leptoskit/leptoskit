@@ -108,7 +108,16 @@ fn auth_generation_writes_only_the_selected_server_package() {
 	);
 	let config = leptoskit_config::LeptoskitConfig::load_from(&app).unwrap();
 	let before_manifest = std::fs::read(root.path().join("packages/identity/Cargo.toml")).unwrap();
-	super::super::generate(&app, &config, false, false).unwrap();
+	super::super::generate(
+		&app,
+		&config,
+		super::super::Options {
+			idp: false,
+			eject: true,
+			force: false,
+		},
+	)
+	.unwrap();
 	assert!(
 		root.path()
 			.join("packages/backend/backend/sign_in.rs")
@@ -141,7 +150,16 @@ fn missing_selected_backend_refuses_before_generator_writes() {
 	.unwrap();
 	let manifest = root.path().join("packages/frontend/Cargo.toml");
 	let before = std::fs::read(&manifest).unwrap();
-	let error = super::super::generate(&app, &config, false, true).unwrap_err();
+	let error = super::super::generate(
+		&app,
+		&config,
+		super::super::Options {
+			idp: false,
+			eject: true,
+			force: true,
+		},
+	)
+	.unwrap_err();
 	assert!(
 		error.to_string().contains("backend package `missing`"),
 		"{error:#}"
@@ -176,7 +194,16 @@ fn graph_roots_refuse_auth_generation_without_changing_application_files() {
 	write(&app, "leptoskit.toml", &original);
 	let manifest = root.path().join("packages/frontend/Cargo.toml");
 	let before = std::fs::read(&manifest).unwrap();
-	let error = super::super::generate(&app, &config, false, true).unwrap_err();
+	let error = super::super::generate(
+		&app,
+		&config,
+		super::super::Options {
+			idp: false,
+			eject: true,
+			force: true,
+		},
+	)
+	.unwrap_err();
 	assert_eq!(
 		std::fs::read_to_string(app.join("leptoskit.toml")).unwrap(),
 		original
