@@ -179,7 +179,25 @@ pub(super) fn interactive(event: &web_sys::Event) -> bool {
 /// Whether `element` is shown and enabled: no `disabled` or
 /// `aria-disabled="true"` on it or an ancestor, and no `display: none` or
 /// hidden visibility.
+///
+/// Two calls answer it where the browser has `checkVisibility`, instead of
+/// a computed style for every ancestor.
 pub(super) fn visible(element: &web_sys::Element) -> bool {
+	#[cfg(target_arch = "wasm32")]
+	if let Some(shown) = browser::shown(element) {
+		return shown
+			&& element
+				.closest("[disabled],[aria-disabled=\"true\"]")
+				.ok()
+				.flatten()
+				.is_none();
+	}
+
+	walk_visible(element)
+}
+
+/// [`visible`], one ancestor at a time.
+fn walk_visible(element: &web_sys::Element) -> bool {
 	let window = web_sys::window().expect("browser window");
 	let mut target = Some(element.clone());
 
@@ -402,3 +420,55 @@ pub(super) fn slider(state: SliderState, enabled: bool) -> impl RenderHtml {
 		})
 }
 
+#[cfg(target_arch = "wasm32")]
+mod browser {
+	use std::cell::Cell;
+
+	use wasm_bindgen::JsCast;
+	use wasm_bindgen::JsValue;
+	use wasm_bindgen::prelude::wasm_bindgen;
+	use web_sys::js_sys::Object;
+	use web_sys::js_sys::Reflect;
+
+	#[wasm_bindgen]
+	extern "C" {
+		/// An element, seen for the one method web-sys does not bind.
+		type Checked;
+
+		/// `Element.checkVisibility`, which throws where the browser has
+		/// none.
+		#[wasm_bindgen(method, catch, js_name = checkVisibility)]
+		fn check_visibility(this: &Checked, options: &JsValue) -> Result<bool, JsValue>;
+	}
+
+	thread_local! {
+		/// Whether the browser has `checkVisibility`, until a call says
+		/// otherwise.
+		static SUPPORTED: Cell<bool> = const { Cell::new(true) };
+		/// The options that also count hidden visibility.
+		static OPTIONS: JsValue = {
+			let options = Object::new();
+			let _ = Reflect::set(&options, &"visibilityProperty".into(), &JsValue::TRUE);
+			options.into()
+		};
+	}
+
+	/// Whether nothing hides `element`: no `display: none` on it or an
+	/// ancestor, and a visible `visibility`. `None` where the browser cannot
+	/// say.
+	pub(super) fn shown(element: &web_sys::Element) -> Option<bool> {
+		if !SUPPORTED.get() {
+			return None;
+		}
+
+		let element: &Checked = element.unchecked_ref();
+		let shown = OPTIONS
+			.with(|options| element.check_visibility(options))
+			.ok();
+		if shown.is_none() {
+			SUPPORTED.set(false);
+		}
+
+		shown
+	}
+}
