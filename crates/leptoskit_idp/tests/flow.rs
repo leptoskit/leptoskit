@@ -841,6 +841,44 @@ async fn first_party_apps_see_the_account_id_and_skip_consent() {
 }
 
 #[tokio::test]
+async fn asking_for_offline_access_asks_for_nothing_more() {
+	let db = Db::connect("sqlite::memory:").await.unwrap();
+	let app = app(db).await;
+	let (client, _) = app
+		.register_spec(NewClientSpec {
+			first_party: true,
+			..spec(ClientAuth::None, &["openid"])
+		})
+		.await;
+	let cookie = app.sign_in("ada@example.com").await;
+
+	// OpenID Connect's scope for a refresh token, which another
+	// `leptoskit_auth` asks for when it keeps the tokens: every app gets one
+	// here, so it needn't be registered, and isn't granted as a scope.
+	let to = location(
+		&app.get(
+			&App::authorize_url(&client, "openid offline_access", &[]),
+			Some(&cookie),
+		)
+		.await,
+	);
+	let code = param(&to, "code").unwrap_or_else(|| panic!("{to}"));
+	let tokens: TokenResponse = body(app.exchange(&client, None, &code, VERIFIER).await).await;
+	assert_eq!(tokens.scope, "openid");
+	assert!(tokens.refresh_token.is_some());
+
+	// Alone, it asks for nothing.
+	let to = location(
+		&app.get(
+			&App::authorize_url(&client, "offline_access", &[]),
+			Some(&cookie),
+		)
+		.await,
+	);
+	assert_eq!(param(&to, "error").as_deref(), Some("invalid_scope"));
+}
+
+#[tokio::test]
 async fn edges_of_the_token_endpoints_are_refused_or_handled() {
 	let db = Db::connect("sqlite::memory:").await.unwrap();
 	let app = app(db).await;

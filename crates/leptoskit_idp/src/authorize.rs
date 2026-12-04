@@ -616,7 +616,7 @@ impl Idp {
 	/// The scopes asked for, each one the app registered and this server
 	/// knows.
 	fn checked_scopes(&self, request: &AuthorizeRequest, client: &Client) -> Result<Vec<String>> {
-		let scopes = crate::tokens::split_scopes(request.scope.as_deref().unwrap_or_default());
+		let scopes = crate::tokens::person_scopes(request.scope.as_deref().unwrap_or_default());
 
 		if scopes.is_empty() {
 			return Err(IdpError::invalid_scope("ask for at least one scope"));
