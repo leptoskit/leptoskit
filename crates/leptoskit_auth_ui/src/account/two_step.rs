@@ -1,0 +1,355 @@
+//! "Two-step verification": the authenticator app, set up from a QR code,
+//! and the backup codes that stand in for it.
+
+use leptos::prelude::Get;
+use leptos::prelude::GetUntracked;
+use leptos::prelude::RwSignal;
+use leptos::prelude::Set;
+use leptos::prelude::With;
+use leptoskit_auth::ErrorResponse;
+use leptoskit_auth::MfaStatus;
+use leptoskit_auth::RecoveryCodes;
+use leptoskit_auth::TotpSetup;
+use leptoskit_auth::client::TotpConfirmation;
+use leptoskit_auth::client::confirm_totp;
+use leptoskit_auth::client::disable_totp;
+use leptoskit_auth::client::enroll_totp;
+use leptoskit_auth::client::qr_code;
+use leptoskit_auth::client::regenerate_recovery_codes;
+use leptoskit_native::Color;
+use leptoskit_native::Element;
+use leptoskit_native::Keyboard;
+use leptoskit_native::PathData;
+use leptoskit_native::VectorPath;
+use leptoskit_native::ViewBox;
+use leptoskit_native::components::Button;
+use leptoskit_native::components::Status;
+use leptoskit_native::components::Text;
+use leptoskit_native::components::TextInput;
+use leptoskit_native::components::Vector;
+use leptoskit_native::components::View;
+use leptoskit_query::MutateCallbacks;
+use leptoskit_query::MutationHandle;
+use leptoskit_query::QueryHandle;
+use leptoskit_query::SuccessArgs;
+use leptoskit_query::use_mutation;
+
+use crate::Element as Part;
+use crate::parts::field;
+use crate::parts::on_enter;
+use crate::parts::problem;
+use crate::parts::row;
+use crate::parts::section;
+use crate::parts::unloaded;
+use crate::proof::Proof;
+use crate::use_appearance;
+use crate::use_messages;
+
+/// The two-step verification section's state.
+#[derive(Clone, Copy)]
+pub(crate) struct TwoStepState {
+	proof: Proof,
+	mfa: QueryHandle<MfaStatus, ErrorResponse>,
+	enroll: MutationHandle<(), TotpSetup, ErrorResponse>,
+	confirm: MutationHandle<String, TotpConfirmation, ErrorResponse>,
+	disable: MutationHandle<(), (), ErrorResponse>,
+	regenerate: MutationHandle<(), RecoveryCodes, ErrorResponse>,
+	/// The app being set up: its secret, until a code from it confirms it.
+	pub(super) setup: RwSignal<Option<TotpSetup>>,
+	code: RwSignal<String>,
+	/// Backup codes to show once.
+	pub(super) codes: RwSignal<Option<Vec<String>>>,
+	problem: RwSignal<Option<ErrorResponse>>,
+}
+
+impl TwoStepState {
+	pub(crate) fn new(
+		proof: Proof,
+		mfa: QueryHandle<MfaStatus, ErrorResponse>,
+		codes: RwSignal<Option<Vec<String>>>,
+	) -> Self {
+		Self {
+			proof,
+			mfa,
+			enroll: use_mutation(enroll_totp()),
+			confirm: use_mutation(confirm_totp()),
+			disable: use_mutation(disable_totp()),
+			regenerate: use_mutation(regenerate_recovery_codes()),
+			setup: RwSignal::new(None),
+			code: RwSignal::new(String::new()),
+			codes,
+			problem: RwSignal::new(None),
+		}
+	}
+
+	pub(crate) fn view(&self) -> Element {
+		let messages = use_messages();
+		let mut body = Vec::new();
+
+		if let Some(codes) = self.codes.get() {
+			body.push(self.codes(&codes));
+		} else if let Some(setup) = self.setup.get() {
+			body.push(self.setting_up(&setup));
+		} else if let Some(status) = self.mfa.data() {
+			body.extend(self.rows(&status));
+		} else {
+			let mfa = self.mfa;
+			body.push(unloaded(self.mfa.error(), move || drop(mfa.refetch())));
+		}
+
+		body.extend(problem(self.problem.get()));
+
+		section(
+			messages.two_step_title(),
+			messages.two_step_description(),
+			body,
+		)
+	}
+
+	fn is_busy(&self) -> bool {
+		self.enroll.is_pending()
+			|| self.confirm.is_pending()
+			|| self.disable.is_pending()
+			|| self.regenerate.is_pending()
+	}
+
+	/// The authenticator app, on or not, and the backup codes left.
+	fn rows(&self, status: &MfaStatus) -> Vec<Element> {
+		let appearance = use_appearance();
+		let messages = use_messages();
+		let this = *self;
+		let busy = self.is_busy();
+		let mut rows = Vec::new();
+
+		rows.push(if status.totp {
+			row(
+				messages.authenticator_app(),
+				[],
+				[messages.authenticator_detail()],
+				[Button(messages.turn_off())
+					.aria_label(messages.turn_off_authenticator_label())
+					.enabled(!busy)
+					.aria_busy(self.disable.is_pending())
+					.on_press(move || this.turn_off())
+					.class(appearance.class(Part::LinkButton))],
+			)
+		} else {
+			let starting = self.enroll.is_pending();
+			row(
+				messages.authenticator_app(),
+				[],
+				[messages.authenticator_detail()],
+				[Button(if starting {
+					messages.working()
+				} else {
+					messages.set_up_authenticator()
+				})
+				.enabled(!busy)
+				.aria_busy(starting)
+				.on_press(move || this.start())
+				.class(appearance.class(Part::SecondaryButton))],
+			)
+		});
+
+		if status.totp || status.passkeys > 0 || status.recovery_codes > 0 {
+			rows.push(row(
+				messages.backup_codes(),
+				[],
+				[messages.backup_codes_left(status.recovery_codes)],
+				[Button(messages.make_new_codes())
+					.aria_description(messages.make_new_codes_hint())
+					.enabled(!busy)
+					.aria_busy(self.regenerate.is_pending())
+					.on_press(move || this.make_new_codes())
+					.class(appearance.class(Part::LinkButton))],
+			));
+		}
+
+		rows
+	}
+
+	/// The code to scan or key to type into the app, and the code from it
+	/// that turns it on.
+	fn setting_up(&self, setup: &TotpSetup) -> Element {
+		let appearance = use_appearance();
+		let messages = use_messages();
+		let this = *self;
+		let code = self.code;
+		let label = messages.app_code_label();
+		let confirming = self.confirm.is_pending();
+
+		View()
+			.class(appearance.class(Part::Form))
+			.child(Text(messages.scan_code()).class(appearance.class(Part::Hint)))
+			.children(qr(&setup.uri, messages.qr_code_label()))
+			.child(field(
+				messages.setup_key_label(),
+				Text(group(&setup.secret)).class(appearance.class(Part::Secret)),
+			))
+			.child(field(
+				label.clone(),
+				TextInput()
+					.aria_label(label)
+					.aria_required(true)
+					.keyboard(Keyboard::Number)
+					.autocomplete("one-time-code")
+					.value(code.get_untracked())
+					.on_change(move |text| code.set(text.to_owned()))
+					.on_key(on_enter(move || this.turn_on()))
+					.class(appearance.class(Part::CodeInput)),
+			))
+			.child(
+				View()
+					.class(appearance.class(Part::RowActions))
+					.child(
+						Button(if confirming {
+							messages.working()
+						} else {
+							messages.turn_on()
+						})
+						.enabled(!confirming && code.with(|code| !code.trim().is_empty()))
+						.aria_busy(confirming)
+						.on_press(move || this.turn_on())
+						.class(appearance.class(Part::PrimaryButton)),
+					)
+					.child(
+						Button(messages.cancel())
+							.on_press(move || this.stop())
+							.class(appearance.class(Part::LinkButton)),
+					),
+			)
+	}
+
+	/// New backup codes, shown once.
+	fn codes(&self, codes: &[String]) -> Element {
+		let appearance = use_appearance();
+		let messages = use_messages();
+		let shown = self.codes;
+
+		View()
+			.class(appearance.class(Part::Form))
+			.child(Status(messages.save_codes()).class(appearance.class(Part::Notice)))
+			.child(
+				View()
+					.class(appearance.class(Part::Codes))
+					.aria_label(messages.backup_codes())
+					.children(
+						codes
+							.iter()
+							.map(|code| Text(code.clone()).class(appearance.class(Part::Secret))),
+					),
+			)
+			.child(
+				View().class(appearance.class(Part::RowActions)).child(
+					Button(messages.saved_codes())
+						.on_press(move || shown.set(None))
+						.class(appearance.class(Part::PrimaryButton)),
+				),
+			)
+	}
+
+	/// Starts setting up the app: the server makes its secret.
+	fn start(&self) {
+		if self.enroll.is_pending() {
+			return;
+		}
+		let this = *self;
+		self.problem.set(None);
+		self.enroll.mutate_with(
+			(),
+			MutateCallbacks::new()
+				.on_success(move |args: SuccessArgs<TotpSetup, (), ()>| {
+					this.code.set(String::new());
+					this.setup.set(Some(args.data.clone()));
+				})
+				.on_error(move |args| this.failed(args.error, move || this.start())),
+		);
+	}
+
+	fn stop(&self) {
+		self.code.set(String::new());
+		self.problem.set(None);
+		self.setup.set(None);
+	}
+
+	/// Turns the app on with a code from it.
+	fn turn_on(&self) {
+		let code = self.code.get_untracked().trim().to_owned();
+		if code.is_empty() || self.confirm.is_pending() {
+			return;
+		}
+		let this = *self;
+		self.problem.set(None);
+		self.confirm.mutate_with(
+			code,
+			MutateCallbacks::new()
+				.on_success(move |args: SuccessArgs<TotpConfirmation, String, ()>| {
+					this.stop();
+					if let Some(codes) = &args.data.recovery_codes {
+						this.codes.set(Some(codes.codes.clone()));
+					}
+				})
+				.on_error(move |args| this.failed(args.error, move || this.turn_on())),
+		);
+	}
+
+	fn turn_off(&self) {
+		let this = *self;
+		self.problem.set(None);
+		self.disable.mutate_with(
+			(),
+			MutateCallbacks::new()
+				.on_error(move |args| this.failed(args.error, move || this.turn_off())),
+		);
+	}
+
+	fn make_new_codes(&self) {
+		let this = *self;
+		self.problem.set(None);
+		self.regenerate.mutate_with(
+			(),
+			MutateCallbacks::new()
+				.on_success(move |args: SuccessArgs<RecoveryCodes, (), ()>| {
+					this.codes.set(Some(args.data.codes));
+				})
+				.on_error(move |args| this.failed(args.error, move || this.make_new_codes())),
+		);
+	}
+
+	fn failed(&self, error: ErrorResponse, retry: impl Fn() + Send + Sync + 'static) {
+		if !self.proof.refused(&error, retry) {
+			self.problem.set(Some(error));
+		}
+	}
+}
+
+/// The setup link as a QR code, black on white whatever the appearance, so
+/// a camera reads it. `None` when it can't be one; the key below it still
+/// works.
+fn qr(uri: &str, label: String) -> Option<Element> {
+	let code = qr_code(uri)?;
+	#[allow(
+		clippy::cast_precision_loss,
+		reason = "a QR code is at most 185 modules a side"
+	)]
+	let side = code.side() as f32;
+	let view_box = ViewBox::new(0.0, 0.0, side, side).ok()?;
+	let path = PathData::parse(&code.path()).ok()?;
+
+	Some(
+		Vector(view_box)
+			.aria_label(label)
+			.class(use_appearance().class(Part::QrCode))
+			.path(VectorPath::new(path).fill(Color::rgba(0, 0, 0, 255))),
+	)
+}
+
+/// A setup key in groups of four, as authenticator apps print them, so
+/// it's easier to type.
+pub(crate) fn group(key: &str) -> String {
+	key.as_bytes()
+		.chunks(4)
+		.map(|chunk| String::from_utf8_lossy(chunk).into_owned())
+		.collect::<Vec<_>>()
+		.join(" ")
+}
