@@ -50,7 +50,7 @@ use sha2::Sha256;
 /// device keys) and the notifications service's prefixed table names.
 /// Format 11 includes where each sign-in event happened, and the indexes
 /// that page an account's recent activity.
-pub const GENERATION_FORMAT: u32 = 11;
+pub const GENERATION_FORMAT: u32 = 12;
 
 /// `published` inside the generation directory.
 const FILE: &str = "published";

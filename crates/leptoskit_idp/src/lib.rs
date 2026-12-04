@@ -14,11 +14,12 @@
 //!   codes, refresh-token families, and signing keys, as tables in the app's
 //!   own database next to the `auth` pack. Add it with
 //!   `leptoskit::db::packs!(leptoskit_auth, leptoskit_idp)`.
-//! - **The protocol:** discovery, JWKS, the authorization code flow with PKCE
-//!   `S256` only, pushed authorization requests, the device flow for CLIs and
-//!   TVs, apps acting as themselves (`client_credentials`), rotating refresh
-//!   tokens with reuse detection, `userinfo`, revocation, introspection, and
-//!   RP-initiated logout. Apps authenticate with a secret, with
+//! - **The protocol:** discovery (OpenID Connect and RFC 8414), JWKS, the
+//!   authorization code flow with PKCE `S256` only, pushed authorization
+//!   requests, the device flow for CLIs and TVs, apps acting as themselves
+//!   (`client_credentials`), tokens for one named server such as an MCP
+//!   server (RFC 8707), rotating refresh tokens with reuse detection,
+//!   `userinfo`, revocation, introspection, and RP-initiated logout. Apps authenticate with a secret, with
 //!   `private_key_jwt`, or not at all with PKCE.
 //! - **Consent, headless:** `/oauth/authorize` sends people to your own consent
 //!   page, which reads the request and posts the answer as JSON. The `client`
@@ -77,6 +78,8 @@ mod par;
 mod portal;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod registration;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+mod resource;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod secrets;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]

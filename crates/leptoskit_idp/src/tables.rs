@@ -184,6 +184,10 @@ pub struct Family {
 	/// to, for a public app that started it with a DPoP proof.
 	#[db(max_len = 64)]
 	pub jkt: Option<String>,
+	/// The server its access tokens are for (RFC 8707), when the app named
+	/// one besides the provider's audience.
+	#[db(max_len = 2048)]
+	pub resource: Option<String>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
 }
@@ -225,6 +229,10 @@ pub struct Authorization {
 	/// The PKCE `S256` challenge.
 	#[db(max_len = 128)]
 	pub code_challenge: String,
+	/// The server the app asked for tokens for (RFC 8707), when it named
+	/// one besides the provider's audience.
+	#[db(max_len = 2048)]
+	pub resource: Option<String>,
 	pub auth_time: Timestamp,
 	/// The handle the consent screen reads it by, while it waits.
 	#[db(unique, secret)]
@@ -313,6 +321,10 @@ pub struct DeviceCode {
 	pub user_code_hash: Vec<u8>,
 	/// What the device asked to do.
 	pub scopes: Json<Vec<String>>,
+	/// The server it asked for tokens for (RFC 8707), when it named one
+	/// besides the provider's audience.
+	#[db(max_len = 2048)]
+	pub resource: Option<String>,
 	/// Who approved or refused it.
 	#[db(on_delete = cascade)]
 	pub account_id: Option<Id<Account>>,

@@ -49,6 +49,8 @@ pub(crate) struct Inner {
 	pub auth: Auth,
 	pub issuer: String,
 	pub audience: String,
+	/// The other servers it issues tokens for (RFC 8707), canonical.
+	pub resources: Vec<String>,
 	/// Every scope a client may ask for: the OpenID Connect ones, then the
 	/// app's.
 	pub scopes: Vec<ScopeDescription>,
@@ -80,6 +82,7 @@ impl Idp {
 			auth: auth.clone(),
 			issuer: auth.origin().map(str::to_owned),
 			audience: None,
+			resources: Vec::new(),
 			scopes: Vec::new(),
 			claims: |_, _, _, _| Box::pin(async { Ok(()) }),
 			sign_in_page: "/sign-in".into(),
@@ -104,8 +107,11 @@ impl Idp {
 		&self.inner.scopes
 	}
 
-	/// The OpenID Connect discovery document, which
-	/// `/.well-known/openid-configuration` serves.
+	/// The provider's metadata: the OpenID Connect discovery document, which
+	/// `/.well-known/openid-configuration` serves, and also the OAuth
+	/// authorization server metadata (RFC 8414) that
+	/// `/.well-known/oauth-authorization-server` serves, since one is a
+	/// superset of the other. MCP clients read the second.
 	pub fn discovery(&self) -> Value {
 		let issuer = &self.inner.issuer;
 		let endpoint = |path: &str| format!("{issuer}{path}");
@@ -172,6 +178,17 @@ impl Idp {
 
 		if self.inner.registration.is_some() {
 			document["registration_endpoint"] = endpoint("/oauth/register").into();
+		}
+
+		// The servers its tokens are for (RFC 9728 §4): its own API, when its
+		// audience is a URL, and the resources it registered.
+		let protected: Vec<String> = crate::resource::canonical(&self.inner.audience)
+			.into_iter()
+			.chain(self.inner.resources.iter().cloned())
+			.collect();
+
+		if !protected.is_empty() {
+			document["protected_resources"] = protected.into();
 		}
 
 		document
@@ -255,6 +272,7 @@ pub struct IdpBuilder {
 	auth: Auth,
 	issuer: Option<String>,
 	audience: Option<String>,
+	resources: Vec<String>,
 	scopes: Vec<leptoskit_rpc::ScopeInfo>,
 	claims: ClaimsHook,
 	sign_in_page: String,
@@ -289,6 +307,22 @@ impl IdpBuilder {
 	/// issuer, for an app whose API is on its own origin.
 	pub fn audience(mut self, audience: impl Into<String>) -> Self {
 		self.audience = Some(audience.into());
+		self
+	}
+
+	/// Issues tokens for another server too, such as an MCP server: an app
+	/// that names it as the `resource` (RFC 8707) when it asks gets access
+	/// tokens whose audience is that server, which no other server takes,
+	/// your own API included. A path, such as `/mcp`, is on the issuer's
+	/// origin; anything else is an `https` URL, such as
+	/// `https://api.myapp.com`, with no query or fragment. Call it once per
+	/// server.
+	///
+	/// An app that names no resource gets tokens for the
+	/// [audience](Self::audience), as before, and one that names a server
+	/// this provider doesn't know is refused with `invalid_target`.
+	pub fn resource(mut self, resource: impl Into<String>) -> Self {
+		self.resources.push(resource.into());
 		self
 	}
 
@@ -392,8 +426,9 @@ impl IdpBuilder {
 	///
 	/// [`IdpError::Config`] without an issuer, with one that isn't an
 	/// `https` origin (or `http` on localhost), with a page that isn't a
-	/// path on this site, with a scope that isn't one or is declared twice,
-	/// or with lifetimes out of bounds.
+	/// path on this site, with a resource that isn't a path or an `https`
+	/// URL, with a scope that isn't one or is declared twice, or with
+	/// lifetimes out of bounds.
 	pub fn build(self) -> Result<Idp> {
 		let issuer = self.issuer.ok_or_else(|| {
 			IdpError::Config("set the issuer, or `origin` on Auth, to the app's own origin".into())
@@ -450,6 +485,7 @@ impl IdpBuilder {
 		}
 
 		self.lifetimes.check()?;
+		let resources = resources(&issuer, self.audience.as_deref(), &self.resources)?;
 
 		let rsa_key = match &self.rsa_key {
 			Some(key) => Some(Arc::new(crate::jwt::rsa_key(key).ok_or_else(|| {
@@ -485,6 +521,7 @@ impl IdpBuilder {
 				db: self.db,
 				auth: self.auth,
 				audience: self.audience.unwrap_or_else(|| issuer.clone()),
+				resources,
 				issuer,
 				scopes,
 				claims: self.claims,
@@ -501,6 +538,35 @@ impl IdpBuilder {
 			}),
 		})
 	}
+}
+
+/// The resources a provider issues tokens for besides its audience, each
+/// canonical and named once: a path is on the issuer's origin.
+fn resources(issuer: &str, audience: Option<&str>, configured: &[String]) -> Result<Vec<String>> {
+	let audience = crate::resource::canonical(audience.unwrap_or(issuer));
+	let mut resources: Vec<String> = Vec::new();
+
+	for resource in configured {
+		let absolute = if resource.starts_with('/') {
+			format!("{issuer}{resource}")
+		} else {
+			resource.clone()
+		};
+		let canonical = crate::resource::canonical(&absolute)
+			.filter(|canonical| crate::resource::is_secure(canonical) && canonical.len() <= 2048)
+			.ok_or_else(|| {
+				IdpError::Config(format!(
+					"the resource `{resource}` must be a path on this site, such as `/mcp`, or an \
+					 https URL with no query or fragment, such as `https://api.myapp.com`"
+				))
+			})?;
+
+		if audience.as_ref() != Some(&canonical) && !resources.contains(&canonical) {
+			resources.push(canonical);
+		}
+	}
+
+	Ok(resources)
 }
 
 /// An issuer is an `https` origin, or `http` on localhost for development,

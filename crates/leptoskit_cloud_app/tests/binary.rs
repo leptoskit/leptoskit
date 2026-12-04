@@ -137,6 +137,7 @@ async fn development_serves_identity_protocol_and_readiness_routes() {
 		.expect("client");
 	for path in [
 		"/.well-known/openid-configuration",
+		"/.well-known/oauth-authorization-server",
 		"/.well-known/leptoskit-cloud",
 		"/readyz",
 		"/healthz",

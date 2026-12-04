@@ -60,6 +60,10 @@ impl Idp {
 			builder = builder.audience(audience);
 		}
 
+		for resource in &idp.resources {
+			builder = builder.resource(resource);
+		}
+
 		if let Some(name) = &idp.rsa_key_env {
 			let key = std::env::var(name).map_err(|_| IdpError::Config(format!("set {name}")))?;
 			builder = builder.rsa_key(key);
@@ -112,7 +116,8 @@ mod tests {
 		let (db, auth) = auth().await;
 		let config = LeptoskitConfig::from_toml(
 			"[auth.idp]\naudience = \"https://api.notes.example\"\ndevice_page = \
-			 \"/link\"\naccess_minutes = 5\ndeveloper_portal = true\n",
+			 \"/link\"\naccess_minutes = 5\ndeveloper_portal = true\nresources = [\"/mcp\", \
+			 \"https://files.notes.example/\"]\n",
 			Path::new("notes"),
 		)
 		.unwrap();
@@ -123,6 +128,10 @@ mod tests {
 
 		assert_eq!(idp.issuer(), "https://notes.example");
 		assert_eq!(idp.inner.audience, "https://api.notes.example");
+		assert_eq!(
+			idp.resources(),
+			["https://notes.example/mcp", "https://files.notes.example"]
+		);
 		assert_eq!(idp.inner.device_page, "/link");
 		assert_eq!(idp.inner.lifetimes.access, Duration::from_secs(300));
 		assert!(idp.has_developer_portal());
