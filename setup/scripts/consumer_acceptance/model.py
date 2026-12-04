@@ -29,7 +29,7 @@ AUTH = '''pub fn auth_type() -> &'static str {
     std::any::type_name::<leptoskit::auth::Auth>()
 }
 '''
-WEB = '''pub fn page() -> impl leptoskit::leptos::prelude::IntoView {
+WEB = '''pub fn page() -> leptoskit::web::HtmlNode {
     leptoskit::web::render(screen())
 }
 '''
