@@ -23,6 +23,16 @@ pub enum Element {
 	Root,
 	/// The panel a screen sits on.
 	Card,
+	/// The account page's panel: its navigation beside the page shown.
+	Page,
+	/// The page shown, beside the navigation.
+	PageBody,
+	/// The account page's side: its title and navigation.
+	Sidebar,
+	/// The account page's title and the line under it.
+	SidebarHeader,
+	/// What dims the screen behind a dialog, such as "Confirm it's you".
+	Overlay,
 	/// The top of a card: logo, title, and subtitle.
 	Header,
 	/// The app's logo.
@@ -93,10 +103,16 @@ pub enum Element {
 	SectionBody,
 	/// One thing in a section, such as one address, passkey, or device.
 	Row,
+	/// A row's title and details, beside its actions.
+	RowText,
+	/// A row's title and its badges.
+	RowHeading,
 	/// What a row is, such as "1Password" or "Chrome 131 on macOS".
 	RowTitle,
 	/// More about a row, such as "Created 4 December · last used today".
 	RowDetail,
+	/// A row's buttons, such as "Make primary" and "Remove".
+	RowActions,
 	/// A small label on a row, such as "Primary" or "This device".
 	Badge,
 	/// A person's picture, or their initials.
@@ -116,10 +132,15 @@ pub enum Element {
 }
 
 impl Element {
-	/// Every element.
-	pub const ALL: [Self; 45] = [
+	/// Every element, in order.
+	pub const ALL: &'static [Self] = &[
 		Self::Root,
 		Self::Card,
+		Self::Page,
+		Self::PageBody,
+		Self::Sidebar,
+		Self::SidebarHeader,
+		Self::Overlay,
 		Self::Header,
 		Self::Logo,
 		Self::Title,
@@ -153,8 +174,11 @@ impl Element {
 		Self::SectionDescription,
 		Self::SectionBody,
 		Self::Row,
+		Self::RowText,
+		Self::RowHeading,
 		Self::RowTitle,
 		Self::RowDetail,
+		Self::RowActions,
 		Self::Badge,
 		Self::Avatar,
 		Self::UserButton,
@@ -172,11 +196,17 @@ impl Element {
 		match self {
 			Self::Root => "w-full items-center",
 			Self::Card => "w-full max-w-[400px] flex-col",
-			Self::Header | Self::Field | Self::Form | Self::SectionHeader | Self::Menu => {
-				"flex-col"
-			}
+			Self::Page => "w-full max-w-[880px] flex-col md:flex-row",
+			Self::Header
+			| Self::Sidebar
+			| Self::SidebarHeader
+			| Self::Field
+			| Self::Form
+			| Self::SectionHeader
+			| Self::Menu => "flex-col",
 			Self::Section => "flex-col md:flex-row",
-			Self::SectionBody => "flex-col flex-1",
+			Self::SectionBody | Self::PageBody | Self::RowText => "flex-col flex-1",
+			Self::RowHeading => "flex-row flex-wrap items-center",
 			Self::Input | Self::CodeInput => "w-full",
 			Self::Alert | Self::Notice => "flex-row items-start",
 			Self::PrimaryButton
@@ -187,6 +217,7 @@ impl Element {
 			Self::LinkButton
 			| Self::Divider
 			| Self::Row
+			| Self::RowActions
 			| Self::Badge
 			| Self::UserButton
 			| Self::MenuItem
@@ -196,6 +227,7 @@ impl Element {
 			Self::DividerLine => "flex-1",
 			Self::Navigation => "flex-row md:flex-col",
 			Self::Avatar => "items-center justify-center overflow-hidden",
+			Self::Overlay => "items-center justify-center",
 			Self::Logo
 			| Self::Title
 			| Self::Subtitle
@@ -223,11 +255,17 @@ impl Element {
 		match self {
 			Self::Root => "",
 			Self::DividerLine => "h-px bg-border",
-			Self::SectionBody => "gap-2",
+			Self::SectionBody | Self::PageBody | Self::RowActions | Self::RowHeading => "gap-2",
+			Self::RowText => "gap-0.5",
 			Self::Card => {
 				"gap-6 rounded-card border border-border bg-card p-8 text-card-foreground"
 			}
+			Self::Page => {
+				"gap-6 rounded-card border border-border bg-card p-6 text-card-foreground md:p-8"
+			}
 			Self::Header => "items-center gap-2",
+			Self::Sidebar => "gap-4 md:w-[200px]",
+			Self::Overlay => "bg-black/50 p-4",
 			Self::Logo => "h-10 w-10",
 			Self::Title => "text-xl font-semibold leading-tight text-card-foreground",
 			Self::Subtitle | Self::SectionDescription | Self::Loading | Self::Empty => {
@@ -275,7 +313,7 @@ impl Element {
 			Self::FooterLink => {
 				"text-sm font-medium text-card-foreground cursor-pointer hover:opacity-70"
 			}
-			Self::Navigation => "gap-1",
+			Self::Navigation | Self::SidebarHeader => "gap-1",
 			Self::NavigationItem => {
 				"gap-2 rounded-control px-3 py-2 text-sm text-muted-foreground cursor-pointer \
 				 hover:bg-muted"

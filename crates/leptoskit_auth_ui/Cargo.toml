@@ -13,10 +13,19 @@ rust-version.workspace = true
 description = "Drop-in sign-in and account screens for leptoskit, restyled with Tailwind classes, on the web and natively."
 
 [dependencies]
+leptos = { workspace = true }
+leptoskit_auth = { workspace = true, features = ["client"] }
+leptoskit_db = { workspace = true }
 leptoskit_native = { workspace = true }
-leptoskit_reactive = { workspace = true }
+leptoskit_query = { workspace = true }
+leptoskit_reactive = { workspace = true, features = ["leptos-bridge"] }
 
 [dev-dependencies]
+any_spawner = { workspace = true }
+insta = { workspace = true }
+leptoskit_testing = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 
 [lints]
 workspace = true
