@@ -278,6 +278,10 @@ impl super::protocol::Platform for Browser {
 		web_sys::window()?.location().search().ok()
 	}
 
+	fn path(&self) -> Option<String> {
+		web_sys::window()?.location().pathname().ok()
+	}
+
 	fn last_sign_in(&self) -> BoxFuture<'static, Option<String>> {
 		Box::pin(std::future::ready(stored(LAST_SIGN_IN)))
 	}

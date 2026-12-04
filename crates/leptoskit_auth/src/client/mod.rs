@@ -1103,7 +1103,9 @@ pub fn sign_in_with_provider() -> MutationScope<StartProvider, (), ErrorResponse
 /// Connects a provider to the signed-in person's account, as
 /// [`sign_in_with_provider`] does. Coming back, the outcome is `linked`,
 /// `already_linked`, or `merge` when the provider's account is another
-/// account here: then [`merge_offer`] describes it.
+/// account here: then [`merge_offer`] describes it. Without a
+/// `redirect_to`, a browser comes back to the page it was on, so an
+/// account page can say how it went.
 ///
 /// Also fails with `reauthenticate` or `step_up_required`.
 pub fn link_provider() -> MutationScope<StartProvider, (), ErrorResponse> {
