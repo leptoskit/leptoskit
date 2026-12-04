@@ -32,6 +32,15 @@
 
 ## Overview
 
+**`Account`** is the account page, like Clerk's `<UserProfile />`:
+
+- **Profile:** the person's email addresses, with a Primary badge on the one their mail goes to. They add another with a code sent to it, make a confirmed one primary, or remove one.
+- **Security:** their active devices, each with its browser and version ("Chrome 131 on macOS"), where it was last used from, when it signed in and was last used, and a "This device" badge; signing out any of them, or every other one. Then their recent activity, newest first, and deleting the account once they type a phrase.
+- **Confirm it's you:** a change the server wants fresh proof for opens a dialog that offers the account's own factors (a passkey, the authenticator app, or a backup code), then goes through. When only a fresh sign-in will do, it says so.
+- **The app's own pages**, such as Billing, after Security, with `Account::new().page("Billing", billing)`.
+
+Every word comes from `Messages`, whose methods each have an English default. An app overrides the ones it changes, or answers all of them from `leptoskit_l10n`, and provides it with `provide_messages`.
+
 Every screen draws with an `Appearance`:
 
 - **Variables:** a light and a dark colour for each role (`primary`, `card`, `muted-foreground`, and the rest), the corner radii, and a typeface. Each colour is a CSS custom property with the appearance's colour as its fallback, so a stylesheet, or `Theme::set_color` in a native app, can recolour the screens too.
@@ -41,7 +50,7 @@ Every screen draws with an `Appearance`:
 
 leptoskit's Tailwind compiler reads classes when a screen renders, on every platform, so a class an app passes at run time works without a build step scanning for it. The default colours reach WCAG's 4.5:1 for text and 3:1 for field edges in light and dark, and a test keeps them there.
 
-The screens themselves (`Account`, `SignIn`, `SecondStep`, and `UserButton`) arrive next, one at a time.
+Passkeys, the authenticator app, backup codes, and connected accounts join the account page next, and then `SignIn`, `SecondStep`, and `UserButton`.
 
 ## Use it
 
@@ -51,7 +60,6 @@ use leptoskit_auth_ui::Element;
 use leptoskit_auth_ui::Layout;
 use leptoskit_auth_ui::Role;
 use leptoskit_auth_ui::Variables;
-use leptoskit_auth_ui::provide_appearance;
 
 let appearance = Appearance::default()
     .variables(
@@ -62,8 +70,20 @@ let appearance = Appearance::default()
     .element(Element::PrimaryButton, "rounded-full")
     .layout(Layout::default().app_name("Acme").logo("/logo.svg", "Acme"));
 
-// Near the app's root, before the screens render:
-provide_appearance(appearance);
+// When the app starts, in the owner that holds the `QueryClient`:
+leptoskit_auth_ui::provide(appearance);
+```
+
+Then draw the account page wherever the app keeps its settings:
+
+```rust
+use leptoskit_auth_ui::Account;
+use leptoskit_native::Element;
+use leptoskit_native::IntoView;
+
+fn settings() -> Element {
+    Account::new().into_view()
+}
 ```
 
 With the `leptoskit` crate, turn on its `auth-ui` feature and use `leptoskit::auth_ui`.

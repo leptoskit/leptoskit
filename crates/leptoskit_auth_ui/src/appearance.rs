@@ -108,10 +108,12 @@ impl Appearance {
 	/// The classes `element` renders with.
 	#[must_use]
 	pub fn class(&self, element: Element) -> &str {
-		let resolved = self
-			.0
-			.resolved
-			.get_or_init(|| Element::ALL.map(|element| self.0.resolve(element)).into());
+		let resolved = self.0.resolved.get_or_init(|| {
+			Element::ALL
+				.iter()
+				.map(|element| self.0.resolve(*element))
+				.collect()
+		});
 		&resolved[element as usize]
 	}
 

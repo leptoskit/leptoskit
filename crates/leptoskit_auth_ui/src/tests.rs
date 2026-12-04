@@ -32,8 +32,8 @@ fn rgb(value: u32) -> Color {
 
 #[test]
 fn the_tables_follow_the_declarations() {
-	for (index, element) in Element::ALL.into_iter().enumerate() {
-		assert_eq!(element as usize, index, "{element:?}");
+	for (index, element) in Element::ALL.iter().enumerate() {
+		assert_eq!(*element as usize, index, "{element:?}");
 	}
 	for (index, role) in Role::ALL.into_iter().enumerate() {
 		assert_eq!(role as usize, index, "{role:?}");
@@ -56,7 +56,7 @@ fn every_default_class_renders_on_every_platform() {
 	];
 
 	for appearance in looks {
-		for element in Element::ALL {
+		for &element in Element::ALL {
 			let classes = appearance.class(element);
 			if let Err(error) = Tailwind::parse(classes) {
 				panic!("{element:?}: {error}");

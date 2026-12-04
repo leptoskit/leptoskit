@@ -1,0 +1,31 @@
+---
+source: crates/leptoskit_auth_ui/src/account/tests.rs
+expression: screen.tester.semantics()
+---
+heading(1) "Account"
+text "Manage your account info."
+navigation "Account"
+  button "Profile"
+  button "Security" [current=page]
+main "Security"
+  heading(2) "Security"
+  heading(3) "Active devices"
+  text "Where you're signed in. Sign out of any you don't recognise."
+  text "Firefox 133 on macOS"
+  text "This device"
+  text "Lagos, NG · 203.0.113.9"
+  text "Signed in 18 November 2026 · last used 4 December 2026"
+  text "Ada's iPhone"
+  text "Signed in 18 November 2026 · last used 1 December 2026"
+  button "Sign out Ada's iPhone"
+  button "Sign out of every other device"
+  heading(3) "Recent activity"
+  text "Sign-ins and changes to your account, newest first."
+  text "Added the passkey 1Password"
+  text "3 December 2026, 17:05 UTC · Chrome 131 on macOS · Lagos, NG · 203.0.113.9"
+  text "Signed in"
+  text "18 November 2026, 09:00 UTC"
+  heading(3) "Delete account"
+  text "Deletes your account and everything in it, and signs out every device. This can't be undone."
+  button "Delete account"
+dialog "Confirm it's you"

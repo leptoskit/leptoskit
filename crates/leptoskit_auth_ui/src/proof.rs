@@ -1,0 +1,277 @@
+//! "Confirm it's you": what a change waits for when the server wants fresh
+//! proof first.
+//!
+//! Changes to how someone signs in, and deleting the account, need a recent
+//! sign-in, or a step-up with a passkey or the authenticator app when the
+//! account has one. The server refuses with `step_up_required` or
+//! `reauthenticate`; [`Proof::refused`] keeps the change, asks for the proof
+//! in a dialog, and runs the change again once it's given.
+
+use std::sync::Arc;
+
+use leptos::prelude::Get;
+use leptos::prelude::GetUntracked;
+use leptos::prelude::RwSignal;
+use leptos::prelude::Set;
+use leptos::prelude::With;
+use leptoskit_auth::ErrorResponse;
+use leptoskit_auth::MfaStatus;
+use leptoskit_auth::PublicSession;
+use leptoskit_auth::client::sign_out_mutation;
+use leptoskit_auth::client::step_up;
+use leptoskit_auth::client::step_up_with_passkey;
+use leptoskit_native::Element;
+use leptoskit_native::Keyboard;
+use leptoskit_native::components::Alert;
+use leptoskit_native::components::Button;
+use leptoskit_native::components::Heading;
+use leptoskit_native::components::Modal;
+use leptoskit_native::components::Status;
+use leptoskit_native::components::Text;
+use leptoskit_native::components::TextInput;
+use leptoskit_native::components::View;
+use leptoskit_query::MutateCallbacks;
+use leptoskit_query::MutationHandle;
+use leptoskit_query::QueryHandle;
+use leptoskit_query::use_mutation;
+
+use crate::Element as Part;
+use crate::parts::field;
+use crate::parts::on_enter;
+use crate::parts::problem;
+use crate::use_appearance;
+use crate::use_messages;
+
+/// A change to run again once the person has proved it's them.
+#[derive(Clone)]
+pub(crate) struct Retry(Arc<dyn Fn() + Send + Sync>);
+
+/// The proof a change waits for, shared by every section of a screen.
+#[derive(Clone, Copy)]
+pub(crate) struct Proof {
+	mfa: QueryHandle<MfaStatus, ErrorResponse>,
+	step_up: MutationHandle<String, PublicSession, ErrorResponse>,
+	passkey: MutationHandle<(), PublicSession, ErrorResponse>,
+	sign_out: MutationHandle<(), (), ErrorResponse>,
+	waiting: RwSignal<Option<Retry>>,
+	reauthenticate: RwSignal<bool>,
+	code: RwSignal<String>,
+	problem: RwSignal<Option<ErrorResponse>>,
+}
+
+impl Proof {
+	/// Made in the owner that holds the `QueryClient`. `mfa` says which
+	/// factors the account has.
+	pub(crate) fn new(mfa: QueryHandle<MfaStatus, ErrorResponse>) -> Self {
+		Self {
+			mfa,
+			step_up: use_mutation(step_up()),
+			passkey: use_mutation(step_up_with_passkey()),
+			sign_out: use_mutation(sign_out_mutation()),
+			waiting: RwSignal::new(None),
+			reauthenticate: RwSignal::new(false),
+			code: RwSignal::new(String::new()),
+			problem: RwSignal::new(None),
+		}
+	}
+
+	/// Whether `error` asks for proof. If it does, `retry` runs once the
+	/// person gives it, and the dialog shows until then.
+	pub(crate) fn refused(
+		&self,
+		error: &ErrorResponse,
+		retry: impl Fn() + Send + Sync + 'static,
+	) -> bool {
+		match error.error.as_str() {
+			"step_up_required" => {
+				self.code.set(String::new());
+				self.problem.set(None);
+				self.waiting.set(Some(Retry(Arc::new(retry))));
+				true
+			}
+			"reauthenticate" => {
+				self.reauthenticate.set(true);
+				true
+			}
+			_ => false,
+		}
+	}
+
+	/// Whether a change is waiting for proof.
+	pub(crate) fn is_asking(&self) -> bool {
+		self.waiting.with(Option::is_some) || self.reauthenticate.get()
+	}
+
+	/// The dialog that asks for proof. It's always in the tree, and shows
+	/// only while a change waits.
+	pub(crate) fn view(&self) -> Element {
+		let appearance = use_appearance();
+		let messages = use_messages();
+		let this = *self;
+		let open = self.is_asking();
+		let dialog = Modal(open)
+			.class(appearance.class(Part::Overlay))
+			.aria_label(messages.confirm_title())
+			.on_dismiss(move || this.cancel());
+
+		if !open {
+			return dialog;
+		}
+
+		dialog.child(if self.reauthenticate.get() {
+			self.sign_in_again()
+		} else {
+			self.step_up_view()
+		})
+	}
+
+	fn panel(description: String) -> Element {
+		let appearance = use_appearance();
+		let messages = use_messages();
+
+		View().class(appearance.class(Part::Card)).child(
+			View()
+				.class(appearance.class(Part::Header))
+				.child(Heading(2, messages.confirm_title()).class(appearance.class(Part::Title)))
+				.child(Text(description).class(appearance.class(Part::Subtitle))),
+		)
+	}
+
+	fn step_up_view(&self) -> Element {
+		let appearance = use_appearance();
+		let messages = use_messages();
+		let this = *self;
+		let checking = self.step_up.is_pending() || self.passkey.is_pending();
+		let panel = Self::panel(messages.confirm_description());
+
+		let Some(status) = self.mfa.data() else {
+			return panel.child(match self.mfa.error() {
+				Some(error) => Alert(messages.error(&error)).class(appearance.class(Part::Alert)),
+				None => Status(messages.loading()).class(appearance.class(Part::Loading)),
+			});
+		};
+
+		let mut form = View().class(appearance.class(Part::Form));
+
+		if status.passkeys > 0 {
+			form = form.child(
+				Button(messages.use_passkey())
+					.enabled(!checking)
+					.on_press(move || this.with_passkey())
+					.class(appearance.class(Part::SecondaryButton)),
+			);
+		}
+
+		if status.totp || status.recovery_codes > 0 {
+			let code = self.code;
+			let label = messages.step_up_code_label();
+			form = form
+				.child(field(
+					label.clone(),
+					TextInput()
+						.aria_label(label)
+						.aria_required(true)
+						.keyboard(Keyboard::Text)
+						.autocomplete("one-time-code")
+						.value(code.get_untracked())
+						.on_change(move |text| code.set(text.to_owned()))
+						.on_key(on_enter(move || this.with_code()))
+						.class(appearance.class(Part::CodeInput)),
+				))
+				.child(
+					Button(if checking {
+						messages.working()
+					} else {
+						messages.confirm()
+					})
+					.enabled(!checking && !self.code.with(|code| code.trim().is_empty()))
+					.aria_busy(checking)
+					.on_press(move || this.with_code())
+					.class(appearance.class(Part::PrimaryButton)),
+				);
+		}
+
+		panel.child(
+			form.children(problem(self.problem.get())).child(
+				Button(messages.cancel())
+					.on_press(move || this.cancel())
+					.class(appearance.class(Part::LinkButton)),
+			),
+		)
+	}
+
+	fn sign_in_again(&self) -> Element {
+		let appearance = use_appearance();
+		let messages = use_messages();
+		let this = *self;
+		let signing_out = self.sign_out.is_pending();
+
+		Self::panel(messages.sign_in_again()).child(
+			View()
+				.class(appearance.class(Part::Form))
+				.child(
+					Button(messages.sign_out_to_sign_in_again())
+						.enabled(!signing_out)
+						.aria_busy(signing_out)
+						.on_press(move || {
+							let reauthenticate = this.reauthenticate;
+							this.sign_out.mutate_with(
+								(),
+								MutateCallbacks::new()
+									.on_success(move |_| reauthenticate.set(false)),
+							);
+						})
+						.class(appearance.class(Part::PrimaryButton)),
+				)
+				.children(problem(self.sign_out.error()))
+				.child(
+					Button(messages.cancel())
+						.on_press(move || this.cancel())
+						.class(appearance.class(Part::LinkButton)),
+				),
+		)
+	}
+
+	fn with_code(&self) {
+		let code = self.code.get_untracked().trim().to_owned();
+		if code.is_empty() || self.step_up.is_pending() {
+			return;
+		}
+		let this = *self;
+		self.problem.set(None);
+		self.step_up.mutate_with(
+			code,
+			MutateCallbacks::new()
+				.on_success(move |_| this.proven())
+				.on_error(move |args| this.problem.set(Some(args.error))),
+		);
+	}
+
+	fn with_passkey(&self) {
+		let this = *self;
+		self.problem.set(None);
+		self.passkey.mutate_with(
+			(),
+			MutateCallbacks::new()
+				.on_success(move |_| this.proven())
+				.on_error(move |args| this.problem.set(Some(args.error))),
+		);
+	}
+
+	/// The proof is in: run the change that waited for it.
+	fn proven(&self) {
+		self.code.set(String::new());
+		if let Some(Retry(retry)) = self.waiting.get_untracked() {
+			self.waiting.set(None);
+			retry();
+		}
+	}
+
+	/// Drops the change that waited, and closes the dialog.
+	pub(crate) fn cancel(&self) {
+		self.waiting.set(None);
+		self.reauthenticate.set(false);
+		self.problem.set(None);
+		self.code.set(String::new());
+	}
+}

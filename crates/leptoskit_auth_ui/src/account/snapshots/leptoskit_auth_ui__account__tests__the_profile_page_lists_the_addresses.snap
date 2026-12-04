@@ -1,0 +1,23 @@
+---
+source: crates/leptoskit_auth_ui/src/account/tests.rs
+expression: screen.tester.semantics()
+---
+heading(1) "Account"
+text "Manage your account info."
+navigation "Account"
+  button "Profile" [current=page]
+  button "Security"
+main "Profile"
+  heading(2) "Profile"
+  heading(3) "Email addresses"
+  text "Codes and notices about your account go to the primary one."
+  text "ada@example.com"
+  text "Primary"
+  text "ada@work.example"
+  button "Make ada@work.example primary"
+  button "Remove ada@work.example"
+  text "ada@old.example"
+  text "Unconfirmed"
+  button "Remove ada@old.example"
+  button "Add an email address"
+dialog "Confirm it's you"

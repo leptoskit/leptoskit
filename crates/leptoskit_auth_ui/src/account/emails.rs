@@ -1,0 +1,369 @@
+//! "Email addresses": the account's addresses, which one is primary, and
+//! adding another with a code sent to it.
+
+use leptos::prelude::Get;
+use leptos::prelude::GetUntracked;
+use leptos::prelude::RwSignal;
+use leptos::prelude::Set;
+use leptos::prelude::With;
+use leptoskit_auth::ConfirmEmail;
+use leptoskit_auth::EmailAddress;
+use leptoskit_auth::EmailConfirmed;
+use leptoskit_auth::EmailInfo;
+use leptoskit_auth::ErrorResponse;
+use leptoskit_auth::client::add_email;
+use leptoskit_auth::client::confirm_email;
+use leptoskit_auth::client::emails;
+use leptoskit_auth::client::make_email_primary;
+use leptoskit_auth::client::remove_email;
+use leptoskit_db::Id;
+use leptoskit_native::Element;
+use leptoskit_native::Keyboard;
+use leptoskit_native::components::Button;
+use leptoskit_native::components::Status;
+use leptoskit_native::components::TextInput;
+use leptoskit_native::components::View;
+use leptoskit_query::MutateCallbacks;
+use leptoskit_query::MutationHandle;
+use leptoskit_query::QueryHandle;
+use leptoskit_query::QueryObserverOptions;
+use leptoskit_query::use_mutation;
+use leptoskit_query::use_query_with;
+
+use crate::Element as Part;
+use crate::parts::field;
+use crate::parts::on_enter;
+use crate::parts::problem;
+use crate::parts::row;
+use crate::parts::section;
+use crate::parts::unloaded;
+use crate::proof::Proof;
+use crate::use_appearance;
+use crate::use_messages;
+
+/// Where adding an address has got to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Adding {
+	/// Not adding one.
+	Closed,
+	/// Typing the address.
+	Address,
+	/// A code went to this address.
+	Code(String),
+}
+
+/// What adding an address ended with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Added {
+	/// This address is on the account now.
+	Address(String),
+	/// Another account of the person's has it, and can be merged.
+	Merge,
+}
+
+/// The email addresses section's state.
+#[derive(Clone, Copy)]
+pub(crate) struct EmailsState {
+	proof: Proof,
+	list: QueryHandle<Vec<EmailInfo>, ErrorResponse>,
+	add: MutationHandle<String, (), ErrorResponse>,
+	confirm: MutationHandle<ConfirmEmail, EmailConfirmed, ErrorResponse>,
+	primary: MutationHandle<Id<EmailAddress>, (), ErrorResponse>,
+	remove: MutationHandle<Id<EmailAddress>, (), ErrorResponse>,
+	adding: RwSignal<Adding>,
+	address: RwSignal<String>,
+	code: RwSignal<String>,
+	notice: RwSignal<Option<Added>>,
+	problem: RwSignal<Option<ErrorResponse>>,
+}
+
+impl EmailsState {
+	pub(crate) fn new(proof: Proof, enabled: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+		Self {
+			proof,
+			list: use_query_with(
+				emails(),
+				|| (),
+				QueryObserverOptions::default().with_enabled(enabled),
+			),
+			add: use_mutation(add_email()),
+			confirm: use_mutation(confirm_email()),
+			primary: use_mutation(make_email_primary()),
+			remove: use_mutation(remove_email()),
+			adding: RwSignal::new(Adding::Closed),
+			address: RwSignal::new(String::new()),
+			code: RwSignal::new(String::new()),
+			notice: RwSignal::new(None),
+			problem: RwSignal::new(None),
+		}
+	}
+
+	pub(crate) fn view(&self) -> Element {
+		let appearance = use_appearance();
+		let messages = use_messages();
+		let mut body = Vec::new();
+
+		if let Some(addresses) = self.list.data() {
+			let busy = self.is_busy();
+			body.extend(addresses.iter().map(|address| self.row(address, busy)));
+		} else {
+			let list = self.list;
+			body.push(unloaded(self.list.error(), move || drop(list.refetch())));
+		}
+
+		body.extend(self.notice.get().map(|added| {
+			Status(match added {
+				Added::Address(email) => messages.email_added(&email),
+				Added::Merge => messages.email_on_another_account(),
+			})
+			.class(appearance.class(Part::Notice))
+		}));
+		body.extend(problem(self.problem.get()));
+		body.push(self.adding());
+
+		section(messages.emails_title(), messages.emails_description(), body)
+	}
+
+	fn is_busy(&self) -> bool {
+		self.add.is_pending()
+			|| self.confirm.is_pending()
+			|| self.primary.is_pending()
+			|| self.remove.is_pending()
+	}
+
+	/// One address: its badges, and making it primary or removing it.
+	fn row(&self, address: &EmailInfo, busy: bool) -> Element {
+		let appearance = use_appearance();
+		let messages = use_messages();
+		let mut badges = Vec::new();
+		let mut actions = Vec::new();
+
+		if address.primary {
+			badges.push(messages.primary_badge());
+		}
+
+		if address.verified_at.is_none() {
+			badges.push(messages.unconfirmed_badge());
+		}
+
+		if !address.primary && address.verified_at.is_some() {
+			let this = *self;
+			let id = address.id;
+			actions.push(
+				Button(messages.make_primary())
+					.aria_label(messages.make_primary_label(&address.email))
+					.enabled(!busy)
+					.on_press(move || this.make_primary(id))
+					.class(appearance.class(Part::LinkButton)),
+			);
+		}
+
+		if !address.primary {
+			let this = *self;
+			let id = address.id;
+			actions.push(
+				Button(messages.remove())
+					.aria_label(messages.remove_email_label(&address.email))
+					.enabled(!busy)
+					.on_press(move || this.remove(id))
+					.class(appearance.class(Part::LinkButton)),
+			);
+		}
+
+		row(address.email.clone(), badges, [], actions)
+	}
+
+	/// The button that starts adding an address, or the form that adds it.
+	fn adding(&self) -> Element {
+		let appearance = use_appearance();
+		let messages = use_messages();
+		let this = *self;
+		let busy = self.is_busy();
+
+		match self.adding.get() {
+			Adding::Closed => Button(messages.add_email())
+				.enabled(!busy)
+				.on_press(move || this.open())
+				.class(appearance.class(Part::SecondaryButton)),
+			Adding::Address => {
+				let address = self.address;
+				let label = messages.email_label();
+				let sending = self.add.is_pending();
+
+				View()
+					.class(appearance.class(Part::Form))
+					.child(field(
+						label.clone(),
+						TextInput()
+							.aria_label(label)
+							.aria_required(true)
+							.keyboard(Keyboard::Email)
+							.autocomplete("email")
+							.placeholder("ada@example.com")
+							.value(address.get_untracked())
+							.on_change(move |text| address.set(text.to_owned()))
+							.on_key(on_enter(move || this.send()))
+							.class(appearance.class(Part::Input)),
+					))
+					.child(self.buttons(
+						if sending {
+							messages.working()
+						} else {
+							messages.send_code()
+						},
+						!busy && address.with(|address| !address.trim().is_empty()),
+						sending,
+						move || this.send(),
+					))
+			}
+			Adding::Code(email) => {
+				let code = self.code;
+				let label = messages.code_label();
+				let confirming = self.confirm.is_pending();
+
+				View()
+					.class(appearance.class(Part::Form))
+					.child(Status(messages.code_sent(&email)).class(appearance.class(Part::Notice)))
+					.child(field(
+						label.clone(),
+						TextInput()
+							.aria_label(label)
+							.aria_required(true)
+							.keyboard(Keyboard::Number)
+							.autocomplete("one-time-code")
+							.value(code.get_untracked())
+							.on_change(move |text| code.set(text.to_owned()))
+							.on_key(on_enter(move || this.confirm()))
+							.class(appearance.class(Part::CodeInput)),
+					))
+					.child(self.buttons(
+						if confirming {
+							messages.working()
+						} else {
+							messages.confirm()
+						},
+						!busy && code.with(|code| !code.trim().is_empty()),
+						confirming,
+						move || this.confirm(),
+					))
+			}
+		}
+	}
+
+	/// A form's main button, and Cancel.
+	fn buttons(
+		&self,
+		label: String,
+		enabled: bool,
+		busy: bool,
+		send: impl Fn() + Send + Sync + 'static,
+	) -> Element {
+		let appearance = use_appearance();
+		let messages = use_messages();
+		let this = *self;
+
+		View()
+			.class(appearance.class(Part::RowActions))
+			.child(
+				Button(label)
+					.enabled(enabled)
+					.aria_busy(busy)
+					.on_press(send)
+					.class(appearance.class(Part::PrimaryButton)),
+			)
+			.child(
+				Button(messages.cancel())
+					.on_press(move || this.close())
+					.class(appearance.class(Part::LinkButton)),
+			)
+	}
+
+	fn open(&self) {
+		self.address.set(String::new());
+		self.code.set(String::new());
+		self.notice.set(None);
+		self.problem.set(None);
+		self.adding.set(Adding::Address);
+	}
+
+	fn close(&self) {
+		self.address.set(String::new());
+		self.code.set(String::new());
+		self.problem.set(None);
+		self.adding.set(Adding::Closed);
+	}
+
+	/// Sends a code to the address typed.
+	fn send(&self) {
+		let email = self.address.get_untracked().trim().to_owned();
+		if email.is_empty() || self.add.is_pending() {
+			return;
+		}
+		let this = *self;
+		self.problem.set(None);
+		self.add.mutate_with(
+			email.clone(),
+			MutateCallbacks::new()
+				.on_success(move |_| {
+					this.code.set(String::new());
+					this.adding.set(Adding::Code(email.clone()));
+				})
+				.on_error(move |args| this.failed(args.error, move || this.send())),
+		);
+	}
+
+	/// Adds the address with the code it was sent.
+	fn confirm(&self) {
+		let Adding::Code(email) = self.adding.get_untracked() else {
+			return;
+		};
+		let code = self.code.get_untracked().trim().to_owned();
+		if code.is_empty() || self.confirm.is_pending() {
+			return;
+		}
+		let this = *self;
+		self.problem.set(None);
+		self.confirm.mutate_with(
+			ConfirmEmail { email, code },
+			MutateCallbacks::new()
+				.on_success(move |args| {
+					this.notice.set(Some(match &args.data {
+						EmailConfirmed::Added(added) => Added::Address(added.email.clone()),
+						EmailConfirmed::Merge => Added::Merge,
+					}));
+					this.close();
+				})
+				.on_error(move |args| this.problem.set(Some(args.error))),
+		);
+	}
+
+	fn make_primary(&self, id: Id<EmailAddress>) {
+		let this = *self;
+		self.notice.set(None);
+		self.problem.set(None);
+		self.primary.mutate_with(
+			id,
+			MutateCallbacks::new()
+				.on_error(move |args| this.failed(args.error, move || this.make_primary(id))),
+		);
+	}
+
+	fn remove(&self, id: Id<EmailAddress>) {
+		let this = *self;
+		self.notice.set(None);
+		self.problem.set(None);
+		self.remove.mutate_with(
+			id,
+			MutateCallbacks::new()
+				.on_error(move |args| this.failed(args.error, move || this.remove(id))),
+		);
+	}
+
+	/// Asks for proof when the server wants it, then tries again with
+	/// `retry`; otherwise says what went wrong.
+	fn failed(&self, error: ErrorResponse, retry: impl Fn() + Send + Sync + 'static) {
+		if !self.proof.refused(&error, retry) {
+			self.problem.set(Some(error));
+		}
+	}
+}

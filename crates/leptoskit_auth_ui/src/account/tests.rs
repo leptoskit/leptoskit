@@ -1,0 +1,462 @@
+//! The account page drawn headless from a filled query cache, with no
+//! server: what a screen reader hears on each page, and how the changes
+//! that need proof or a typed phrase behave.
+//!
+//! The "Confirm it's you" dialog stays in the tree while closed, as a
+//! `Modal` should, so the headless outline lists it; the backends hide it.
+
+use insta::assert_snapshot;
+use leptos::prelude::Owner;
+use leptos::prelude::untrack;
+use leptoskit_auth::ActivityQuery;
+use leptoskit_auth::ErrorResponse;
+use leptoskit_auth::client;
+use leptoskit_native::NativeKind;
+use leptoskit_native::components::Text;
+use leptoskit_query::QueryClient;
+use leptoskit_testing::Finder;
+use leptoskit_testing::WidgetTester;
+use serde_json::Value;
+use serde_json::json;
+
+use super::Account;
+use super::AccountState;
+use crate::Appearance;
+use crate::English;
+use crate::Messages;
+use crate::screens;
+
+/// An executor that drops what it's given: fetches never run, so the page
+/// draws from the cache the test filled.
+struct Still;
+
+impl any_spawner::CustomExecutor for Still {
+	fn spawn(&self, _task: any_spawner::PinnedFuture<()>) {}
+
+	fn spawn_local(&self, _task: any_spawner::PinnedLocalFuture<()>) {}
+
+	fn poll_local(&self) {}
+}
+
+fn from<T: serde::de::DeserializeOwned>(value: Value) -> T {
+	serde_json::from_value(value).expect("a valid fixture")
+}
+
+fn session() -> Value {
+	json!({
+		"id": "00000000-0000-4000-8000-000000000001",
+		"account_id": "00000000-0000-4000-8000-000000000002",
+		"aal": "aal1",
+		"authenticated_at": "2026-11-18T09:00:00Z",
+		"mfa_at": null,
+		"last_seen_at": "2026-12-04T08:30:00Z",
+		"idle_expires_at": "2026-12-18T09:00:00Z",
+		"expires_at": "2027-02-18T09:00:00Z",
+		"device": "Firefox on macOS",
+		"revoked_at": null,
+		"created_at": "2026-11-18T09:00:00Z",
+	})
+}
+
+/// What the cache holds before the page is drawn.
+struct World {
+	signed_in: bool,
+	passkeys: u32,
+	totp: bool,
+	activity: Value,
+}
+
+impl Default for World {
+	fn default() -> Self {
+		Self {
+			signed_in: true,
+			passkeys: 1,
+			totp: true,
+			activity: json!([
+				{
+					"id": "00000000-0000-4000-8000-0000000000e2",
+					"kind": "passkey_added",
+					"detail": "1Password",
+					"at": "2026-12-03T17:05:00Z",
+					"browser": "Chrome",
+					"browser_version": "131.0.6778.86",
+					"os": "macOS",
+					"ip_address": "203.0.113.9",
+					"place": { "city": "Lagos", "country": "NG" },
+				},
+				{
+					"id": "00000000-0000-4000-8000-0000000000e1",
+					"kind": "signed_in",
+					"detail": null,
+					"at": "2026-11-18T09:00:00Z",
+					"browser": null,
+					"browser_version": null,
+					"os": null,
+					"ip_address": null,
+					"place": null,
+				},
+			]),
+		}
+	}
+}
+
+impl World {
+	fn fill(&self, cache: &QueryClient) {
+		cache.set_query_data(
+			&client::session(),
+			(),
+			self.signed_in.then(|| from(session())),
+		);
+		cache.set_query_data(
+			&client::mfa(),
+			(),
+			from(json!({
+				"totp": self.totp,
+				"recovery_codes": if self.totp { 10 } else { 0 },
+				"passkeys": self.passkeys,
+				"required": false,
+				"password": false,
+			})),
+		);
+		cache.set_query_data(
+			&client::emails(),
+			(),
+			from(json!([
+				{
+					"id": "00000000-0000-4000-8000-0000000000a1",
+					"email": "ada@example.com",
+					"primary": true,
+					"verified_at": "2026-11-18T09:00:00Z",
+					"created_at": "2026-11-18T09:00:00Z",
+				},
+				{
+					"id": "00000000-0000-4000-8000-0000000000a2",
+					"email": "ada@work.example",
+					"primary": false,
+					"verified_at": "2026-11-20T09:00:00Z",
+					"created_at": "2026-11-20T09:00:00Z",
+				},
+				{
+					"id": "00000000-0000-4000-8000-0000000000a3",
+					"email": "ada@old.example",
+					"primary": false,
+					"verified_at": null,
+					"created_at": "2026-12-01T09:00:00Z",
+				},
+			])),
+		);
+		let mut laptop = session();
+		laptop["current"] = json!(true);
+		laptop["browser"] = json!("Firefox");
+		laptop["browser_version"] = json!("133.0");
+		laptop["os"] = json!("macOS");
+		laptop["kind"] = json!("desktop");
+		laptop["ip_address"] = json!("203.0.113.9");
+		laptop["place"] = json!({ "city": "Lagos", "country": "NG" });
+		let mut phone = session();
+		phone["id"] = json!("00000000-0000-4000-8000-000000000003");
+		phone["device"] = json!("Ada's iPhone");
+		phone["last_seen_at"] = json!("2026-12-01T12:00:00Z");
+		phone["current"] = json!(false);
+		phone["kind"] = json!("phone");
+		cache.set_query_data(&client::devices(), (), from(json!([laptop, phone])));
+		cache.set_query_data(
+			&client::activity(),
+			ActivityQuery::default(),
+			from(self.activity.clone()),
+		);
+	}
+}
+
+struct Screen {
+	tester: WidgetTester,
+	owner: Owner,
+}
+
+impl Screen {
+	fn open(world: &World, account: impl Fn() -> Account + 'static) -> Self {
+		let _ = any_spawner::Executor::init_local_custom_executor(Still);
+		let owner = Owner::new();
+		owner.with(|| {
+			let cache = QueryClient::new();
+			cache.provide();
+			world.fill(&cache);
+			screens::provide(Appearance::default());
+		});
+		let drawing = owner.clone();
+		let tester = WidgetTester::new(
+			// The tester draws again on `pump`, so drawing tracks nothing.
+			move || drawing.with(|| untrack(|| account().into())),
+			1024.0,
+			2400.0,
+		)
+		.expect("the page draws");
+
+		Self { tester, owner }
+	}
+
+	fn state(&self) -> AccountState {
+		self.owner.with(screens::account)
+	}
+
+	fn tap(&mut self, kind: NativeKind, name: &str) {
+		self.tester
+			.tap(&Finder::role(kind, name))
+			.unwrap_or_else(|error| panic!("tapping {name}: {error}"));
+	}
+
+	fn enabled(&self, kind: NativeKind, name: &str) -> bool {
+		self.tester
+			.find(&Finder::role(kind, name))
+			.unwrap_or_else(|error| panic!("finding {name}: {error}"))
+			.props
+			.enabled
+			.unwrap_or(true)
+	}
+
+	fn has(&self, finder: &Finder) -> bool {
+		!self.tester.find_all(finder).is_empty()
+	}
+}
+
+fn refusal(error: &str) -> ErrorResponse {
+	ErrorResponse {
+		error: error.to_owned(),
+		message: "confirm it's you first".to_owned(),
+		retry_after: None,
+	}
+}
+
+#[test]
+fn the_profile_page_lists_the_addresses() {
+	let screen = Screen::open(&World::default(), Account::new);
+
+	assert_snapshot!(screen.tester.semantics());
+}
+
+#[test]
+fn the_security_page_lists_devices_and_activity() {
+	let mut screen = Screen::open(&World::default(), Account::new);
+	screen.tap(NativeKind::Button, "Security");
+
+	assert_snapshot!(screen.tester.semantics());
+}
+
+#[test]
+fn adding_an_address_waits_for_one() {
+	let mut screen = Screen::open(&World::default(), Account::new);
+	screen.tap(NativeKind::Button, "Add an email address");
+	assert!(!screen.enabled(NativeKind::Button, "Send a code"));
+
+	screen
+		.tester
+		.enter_text(&Finder::label("Email address"), "ada@new.example")
+		.expect("typing");
+	assert!(screen.enabled(NativeKind::Button, "Send a code"));
+
+	screen.tap(NativeKind::Button, "Cancel");
+	assert!(!screen.has(&Finder::label("Email address")));
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Add an email address")));
+}
+
+#[test]
+fn signed_out_people_are_asked_to_sign_in() {
+	let world = World {
+		signed_in: false,
+		..World::default()
+	};
+	let screen = Screen::open(&world, Account::new);
+
+	assert!(screen.has(&Finder::text("Sign in to manage your account.")));
+	assert!(!screen.has(&Finder::text("Email addresses")));
+}
+
+#[test]
+fn app_pages_follow_security() {
+	let mut screen = Screen::open(&World::default(), || {
+		Account::new().page("Billing", || Text("You're on the Pro plan."))
+	});
+	assert!(!screen.has(&Finder::text("You're on the Pro plan.")));
+
+	screen.tap(NativeKind::Button, "Billing");
+
+	assert!(screen.has(&Finder::text("You're on the Pro plan.")));
+	assert!(!screen.has(&Finder::text("ada@example.com")));
+}
+
+#[test]
+fn deleting_waits_for_the_phrase() {
+	let mut screen = Screen::open(&World::default(), Account::new);
+	screen.tap(NativeKind::Button, "Security");
+	screen.tap(NativeKind::Button, "Delete account");
+	assert!(!screen.enabled(NativeKind::Button, "Delete my account"));
+
+	screen
+		.tester
+		.enter_text(
+			&Finder::label("To confirm, type “delete my account”."),
+			"delete my acc",
+		)
+		.expect("typing");
+	assert!(!screen.enabled(NativeKind::Button, "Delete my account"));
+
+	screen
+		.tester
+		.enter_text(
+			&Finder::label("To confirm, type “delete my account”."),
+			" Delete My Account ",
+		)
+		.expect("typing");
+	assert!(screen.enabled(NativeKind::Button, "Delete my account"));
+
+	screen.tap(NativeKind::Button, "Cancel");
+	assert!(!screen.has(&Finder::role(NativeKind::Button, "Delete my account")));
+}
+
+#[test]
+fn the_account_can_hide_deleting() {
+	let mut screen = Screen::open(&World::default(), || Account::new().delete_account(false));
+	screen.tap(NativeKind::Button, "Security");
+
+	assert!(screen.has(&Finder::text("Active devices")));
+	assert!(!screen.has(&Finder::role(NativeKind::Button, "Delete account")));
+}
+
+#[test]
+fn a_change_that_needs_a_step_up_asks_for_it() {
+	let mut screen = Screen::open(&World::default(), Account::new);
+	assert!(!screen.has(&Finder::text("Confirm it's you")));
+
+	let refused = screen
+		.state()
+		.proof
+		.refused(&refusal("step_up_required"), || {});
+	screen.tester.pump();
+
+	assert!(refused);
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Use a passkey")));
+	assert!(screen.has(&Finder::label(
+		"Code from your authenticator app, or a backup code"
+	)));
+	assert!(!screen.enabled(NativeKind::Button, "Confirm"));
+
+	screen
+		.tester
+		.enter_text(
+			&Finder::label("Code from your authenticator app, or a backup code"),
+			"123456",
+		)
+		.expect("typing");
+	assert!(screen.enabled(NativeKind::Button, "Confirm"));
+
+	screen.tap(NativeKind::Button, "Cancel");
+	assert!(!screen.has(&Finder::text("Confirm it's you")));
+}
+
+#[test]
+fn a_step_up_offers_only_the_factors_the_account_has() {
+	let world = World {
+		passkeys: 0,
+		..World::default()
+	};
+	let mut screen = Screen::open(&world, Account::new);
+	screen
+		.state()
+		.proof
+		.refused(&refusal("step_up_required"), || {});
+	screen.tester.pump();
+
+	assert!(!screen.has(&Finder::role(NativeKind::Button, "Use a passkey")));
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Confirm")));
+
+	let world = World {
+		totp: false,
+		..World::default()
+	};
+	let mut screen = Screen::open(&world, Account::new);
+	screen
+		.state()
+		.proof
+		.refused(&refusal("step_up_required"), || {});
+	screen.tester.pump();
+
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Use a passkey")));
+	assert!(!screen.has(&Finder::role(NativeKind::Button, "Confirm")));
+}
+
+#[test]
+fn a_change_that_needs_a_fresh_sign_in_says_so() {
+	let mut screen = Screen::open(&World::default(), Account::new);
+	let refused = screen
+		.state()
+		.proof
+		.refused(&refusal("reauthenticate"), || {});
+	screen.tester.pump();
+
+	assert!(refused);
+	assert!(screen.has(&Finder::text(
+		"For your security, sign in again before you change this."
+	)));
+	assert!(screen.has(&Finder::role(
+		NativeKind::Button,
+		"Sign out to sign in again"
+	)));
+}
+
+#[test]
+fn other_errors_are_not_a_request_for_proof() {
+	let screen = Screen::open(&World::default(), Account::new);
+
+	assert!(
+		!screen
+			.state()
+			.proof
+			.refused(&refusal("rate_limited"), || {})
+	);
+	assert!(!screen.state().proof.is_asking());
+}
+
+#[test]
+fn an_empty_history_says_so() {
+	let world = World {
+		activity: json!([]),
+		..World::default()
+	};
+	let mut screen = Screen::open(&world, Account::new);
+	screen.tap(NativeKind::Button, "Security");
+
+	assert!(screen.has(&Finder::text("Nothing has happened yet.")));
+	assert!(!screen.has(&Finder::role(NativeKind::Button, "Show older activity")));
+}
+
+#[test]
+fn devices_are_named_from_their_browser_or_the_app() {
+	let messages = English;
+
+	assert_eq!(
+		super::devices::browser_name(
+			&messages,
+			Some("Chrome"),
+			Some("131.0.6778.86"),
+			Some("macOS")
+		),
+		Some("Chrome 131 on macOS".to_owned())
+	);
+	assert_eq!(
+		super::devices::browser_name(&messages, Some("Safari"), None, Some("iOS")),
+		Some("Safari on iOS".to_owned())
+	);
+	assert_eq!(
+		super::devices::browser_name(&messages, None, None, Some("iOS")),
+		None
+	);
+	assert_eq!(
+		super::devices::whereabouts(None, Some("203.0.113.9")),
+		Some("203.0.113.9".to_owned())
+	);
+	assert_eq!(super::devices::whereabouts(None, None), None);
+	assert_eq!(
+		messages.unknown_device(leptoskit_auth::DeviceKind::Phone),
+		"A phone"
+	);
+}

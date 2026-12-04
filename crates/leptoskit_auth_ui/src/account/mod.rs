@@ -1,0 +1,284 @@
+//! The account page: everything a signed-in person manages about their
+//! account, on a Profile page and a Security page, beside any pages the app
+//! adds.
+
+mod activity;
+mod delete;
+mod devices;
+mod emails;
+#[cfg(test)]
+mod tests;
+
+use std::sync::Arc;
+
+use leptos::prelude::Get;
+use leptos::prelude::RwSignal;
+use leptos::prelude::Set;
+use leptoskit_auth::ErrorResponse;
+use leptoskit_auth::PublicSession;
+use leptoskit_auth::client::mfa;
+use leptoskit_auth::client::use_auth;
+use leptoskit_native::Current;
+use leptoskit_native::Element;
+use leptoskit_native::IntoView;
+use leptoskit_native::Role;
+use leptoskit_native::components::Alert;
+use leptoskit_native::components::Button;
+use leptoskit_native::components::Heading;
+use leptoskit_native::components::Status;
+use leptoskit_native::components::Text;
+use leptoskit_native::components::View;
+use leptoskit_query::QueryHandle;
+use leptoskit_query::QueryObserverOptions;
+use leptoskit_query::use_query_with;
+
+use self::activity::ActivityState;
+use self::delete::DeleteState;
+use self::devices::DevicesState;
+use self::emails::EmailsState;
+use crate::Element as Part;
+use crate::proof::Proof;
+use crate::screens;
+use crate::use_appearance;
+use crate::use_messages;
+
+/// The account page, like Clerk's `<UserProfile />`: a Profile page with
+/// the person's email addresses, and a Security page with where they're
+/// signed in, what happened lately, and deleting the account. Changes that
+/// need fresh proof ask for it ("Confirm it's you") and then go through.
+///
+/// It reads the app's [`Appearance`](crate::Appearance) and
+/// [`Messages`](crate::Messages), and needs [`provide`](crate::provide)
+/// when the app starts.
+///
+/// ```ignore
+/// use leptoskit::auth_ui::Account;
+///
+/// fn settings() -> Element {
+/// 	Account::new()
+/// 		.page("Billing", billing)
+/// 		.into_view()
+/// }
+/// ```
+#[derive(Clone)]
+pub struct Account {
+	pages: Vec<AppPage>,
+	delete: bool,
+}
+
+/// A page the app adds after Profile and Security.
+#[derive(Clone)]
+struct AppPage {
+	label: String,
+	render: Arc<dyn Fn() -> Element + Send + Sync>,
+}
+
+impl Default for Account {
+	fn default() -> Self {
+		Self {
+			pages: Vec::new(),
+			delete: true,
+		}
+	}
+}
+
+impl Account {
+	/// The page with its Profile and Security pages.
+	#[must_use]
+	pub fn new() -> Self {
+		Self::default()
+	}
+
+	/// Adds a page of the app's own, such as "Billing", after Security.
+	/// `render` draws it when it's chosen.
+	#[must_use]
+	pub fn page(
+		mut self,
+		label: impl Into<String>,
+		render: impl Fn() -> Element + Send + Sync + 'static,
+	) -> Self {
+		self.pages.push(AppPage {
+			label: label.into(),
+			render: Arc::new(render),
+		});
+		self
+	}
+
+	/// Whether the Security page offers to delete the account. On by
+	/// default; turn it off when the server's `[auth] account_deletion` is
+	/// off.
+	#[must_use]
+	pub fn delete_account(mut self, on: bool) -> Self {
+		self.delete = on;
+		self
+	}
+
+	fn render(&self) -> Element {
+		let appearance = use_appearance();
+		let messages = use_messages();
+		let state = screens::account();
+		let root = View().class(appearance.class(Part::Root));
+
+		match state.session.data() {
+			Some(Some(_)) => {}
+			Some(None) => {
+				return root
+					.child(Status(messages.signed_out()).class(appearance.class(Part::Empty)));
+			}
+			None => {
+				let session = state.session;
+				return root.child(match state.session.error() {
+					Some(error) => View()
+						.class(appearance.class(Part::Form))
+						.child(Alert(messages.error(&error)).class(appearance.class(Part::Alert)))
+						.child(
+							Button(messages.try_again())
+								.on_press(move || drop(session.refetch()))
+								.class(appearance.class(Part::SecondaryButton)),
+						),
+					None => Status(messages.loading()).class(appearance.class(Part::Loading)),
+				});
+			}
+		}
+
+		let labels: Vec<String> = [messages.profile_page(), messages.security_page()]
+			.into_iter()
+			.chain(self.pages.iter().map(|page| page.label.clone()))
+			.collect();
+		let showing = state.showing.get().min(labels.len() - 1);
+		let page = match showing {
+			PROFILE => state.profile(),
+			SECURITY => state.security(self.delete),
+			other => (self.pages[other - 2].render)(),
+		};
+
+		root.child(
+			View()
+				.class(appearance.class(Part::Page))
+				.child(state.sidebar(&labels, showing))
+				.child(
+					View()
+						.class(appearance.class(Part::PageBody))
+						.role(Role::Main)
+						.aria_label(labels[showing].clone())
+						.child(
+							Heading(2, labels[showing].clone())
+								.class(appearance.class(Part::Title)),
+						)
+						.child(page),
+				),
+		)
+		.child(state.proof.view())
+	}
+}
+
+impl From<Account> for Element {
+	fn from(account: Account) -> Self {
+		account.render()
+	}
+}
+
+impl IntoView for Account {
+	fn into_view(self) -> Element {
+		self.render()
+	}
+}
+
+/// The Profile page's place in the navigation.
+const PROFILE: usize = 0;
+/// The Security page's place in the navigation.
+const SECURITY: usize = 1;
+
+/// The account page's state, made once under the app's root owner (see
+/// [`screens`]) so its queries outlive any one render.
+#[derive(Clone, Copy)]
+pub(crate) struct AccountState {
+	session: QueryHandle<Option<PublicSession>, ErrorResponse>,
+	proof: Proof,
+	emails: EmailsState,
+	devices: DevicesState,
+	activity: ActivityState,
+	delete: DeleteState,
+	showing: RwSignal<usize>,
+}
+
+impl AccountState {
+	/// Made in the owner that holds the `QueryClient`. Each page's queries
+	/// run only while someone is signed in and the page is shown.
+	pub(crate) fn new() -> Self {
+		let session = use_auth();
+		let showing = RwSignal::new(PROFILE);
+		let signed_in = move || matches!(session.data(), Some(Some(_)));
+		let on = move |page: usize| move || signed_in() && showing.get() == page;
+		let mfa = use_query_with(
+			mfa(),
+			|| (),
+			QueryObserverOptions::default().with_enabled(signed_in),
+		);
+		let proof = Proof::new(mfa);
+
+		Self {
+			session,
+			proof,
+			emails: EmailsState::new(proof, on(PROFILE)),
+			devices: DevicesState::new(proof, on(SECURITY)),
+			activity: ActivityState::new(on(SECURITY)),
+			delete: DeleteState::new(proof),
+			showing,
+		}
+	}
+
+	/// The title and the navigation between pages.
+	fn sidebar(&self, labels: &[String], showing: usize) -> Element {
+		let appearance = use_appearance();
+		let messages = use_messages();
+		let title = messages.account_title();
+		let navigation = View()
+			.class(appearance.class(Part::Navigation))
+			.role(Role::Navigation)
+			.aria_label(title.clone())
+			.children(labels.iter().enumerate().map(|(index, label)| {
+				let pages = self.showing;
+				let current = index == showing;
+
+				Button(label.clone())
+					.aria_current(if current {
+						Current::Page
+					} else {
+						Current::False
+					})
+					.on_press(move || pages.set(index))
+					.class(appearance.class(if current {
+						Part::NavigationItemActive
+					} else {
+						Part::NavigationItem
+					}))
+			}));
+
+		View()
+			.class(appearance.class(Part::Sidebar))
+			.child(
+				View()
+					.class(appearance.class(Part::SidebarHeader))
+					.child(Heading(1, title).class(appearance.class(Part::Title)))
+					.child(
+						Text(messages.account_subtitle()).class(appearance.class(Part::Subtitle)),
+					),
+			)
+			.child(navigation)
+	}
+
+	fn profile(&self) -> Element {
+		View()
+			.class(use_appearance().class(Part::PageBody))
+			.child(self.emails.view())
+	}
+
+	fn security(&self, delete: bool) -> Element {
+		View()
+			.class(use_appearance().class(Part::PageBody))
+			.child(self.devices.view())
+			.child(self.activity.view())
+			.children(delete.then(|| self.delete.view()))
+	}
+}
