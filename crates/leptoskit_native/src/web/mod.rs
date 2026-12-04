@@ -38,6 +38,7 @@ use crate::element::HandlerEntry;
 
 mod bound;
 mod controls;
+mod inline;
 mod keyed;
 mod labels;
 mod listen;
@@ -902,16 +903,34 @@ fn render_node(
 		.as_deref()
 		.map(|props| motion::css(props, stagger))
 		.unwrap_or_default();
-	let scope = style_scope(
+	let mut scope = style_scope(
 		&base,
 		element.classes().classes(),
 		element.kind,
 		styles_active,
 	);
+	// Typed styles that would make a new scope, and that no rule could
+	// override, go in the node's own `style`, so a row placed at its own
+	// offset or drawn in its own colour shares its scope with the rows
+	// around it. A bound background and an overlay's place are set as
+	// properties of that attribute, and motion's rules must keep winning,
+	// so those nodes keep their styles in the scope.
+	let mut new_scope = !sheets.contains_key(&scope) && !sheet::known(&scope);
+	let inline_style = (new_scope
+		&& sheet::adopting()
+		&& bound_background.is_none()
+		&& motion.rules.is_empty()
+		&& !matches!(element.kind, NativeKind::Modal | NativeKind::Popover)
+		&& inline::inline(&base, element.classes(), element.kind, styles_active))
+	.then(|| {
+		scope = style_scope("", element.classes().classes(), element.kind, styles_active);
+		new_scope = !sheets.contains_key(&scope) && !sheet::known(&scope);
+		std::mem::take(&mut base)
+	});
 
 	let classes = class_attribute(&scope, element.classes().classes());
 
-	if !sheets.contains_key(&scope) && !sheet::known(&scope) {
+	if new_scope {
 		let sheet = scoped_sheet(
 			&scope,
 			&base,
@@ -1099,6 +1118,7 @@ fn render_node(
 		(
 			custom_attribute("data-lk-focus-ring", focus_ring),
 			custom_attribute("data-lk-focus-indicator", focus_indicator),
+			custom_attribute("style", inline_style),
 		),
 		// Set as one property, so a node placed by its inline style, as a
 		// popover is, keeps its place when the colour changes.
