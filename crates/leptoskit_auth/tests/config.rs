@@ -279,6 +279,46 @@ async fn auth_is_configured_from_leptoskit_toml() {
 		"{failed}"
 	);
 
+	// A bot check: Turnstile, with its secret from the environment and
+	// its host from the origin.
+	#[cfg(feature = "turnstile")]
+	{
+		use leptoskit_config::AuthHumanCheckConfig;
+		use leptoskit_config::AuthHumanCheckKind;
+
+		let turnstile = AuthConfig {
+			human_check: Some(AuthHumanCheckConfig {
+				kind: AuthHumanCheckKind::Turnstile,
+				site_key: "0x4AAAAAAAsitekey".into(),
+				secret_env: "LEPTOSKIT_AUTH_CONFIG_TEST_TURNSTILE".into(),
+				native_apps: false,
+			}),
+			..auth_config.clone()
+		};
+		let missing = Auth::from_config(&db, &config(Some(turnstile.clone()))).unwrap_err();
+		assert!(
+			missing
+				.to_string()
+				.contains("LEPTOSKIT_AUTH_CONFIG_TEST_TURNSTILE"),
+			"{missing}"
+		);
+		unsafe {
+			std::env::set_var("LEPTOSKIT_AUTH_CONFIG_TEST_TURNSTILE", "secret");
+		}
+		let auth = Auth::from_config(&db, &config(Some(turnstile)))
+			.unwrap()
+			.build()
+			.unwrap();
+		assert_eq!(
+			auth.human_challenge().map(|challenge| challenge.site_key),
+			Some("0x4AAAAAAAsitekey".to_owned())
+		);
+		assert!(matches!(
+			auth.send_email_code("ada@example.com", &request).await,
+			Err(AuthError::NotHuman)
+		));
+	}
+
 	// SMTP is configured the same way.
 	let smtp = AuthConfig {
 		mail: AuthMailConfig {

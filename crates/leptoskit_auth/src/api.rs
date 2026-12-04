@@ -161,6 +161,52 @@ pub struct Tokens {
 /// before from a new one.
 pub const DEVICE_KEY_HEADER: &str = "leptoskit-device";
 
+/// The header that carries proof a person, not a bot, made a request: the
+/// token the app's bot check, such as Cloudflare Turnstile, gave the
+/// browser. Sending an emailed code and signing in with a password ask for
+/// it when the app has a bot check.
+pub const HUMAN_PROOF_HEADER: &str = "leptoskit-human";
+
+/// The header a native app marks its requests with, `native`, so a bot
+/// check that lets native apps through can tell them apart. Anyone can send
+/// it: a bot check that trusts it trusts every client that does.
+pub const CLIENT_HEADER: &str = "leptoskit-client";
+
+/// What a bot check guards: the requests that send email or guess a
+/// secret, which bots make in bulk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HumanAction {
+	/// `POST /auth/email/send`: a code that signs in, signs up, or resets a
+	/// password.
+	SendCode,
+	/// `POST /auth/password/sign-in`.
+	PasswordSignIn,
+}
+
+impl HumanAction {
+	/// Its name, as a Turnstile widget's `action` carries it:
+	/// `send_code` or `password_sign_in`.
+	pub const fn as_str(self) -> &'static str {
+		match self {
+			Self::SendCode => "send_code",
+			Self::PasswordSignIn => "password_sign_in",
+		}
+	}
+}
+
+/// How a client proves a person is there, from `GET /auth/human-check`:
+/// the client runs it when a request is refused with `human_check`, then
+/// sends what it gave as [`HUMAN_PROOF_HEADER`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HumanChallenge {
+	/// Which check: `turnstile` for Cloudflare Turnstile, which the
+	/// browser client runs itself, or the app's own name for another.
+	pub kind: String,
+	/// The key the widget runs with, which is public.
+	pub site_key: String,
+}
+
 impl std::fmt::Debug for Tokens {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		f.debug_struct("Tokens")
@@ -607,8 +653,8 @@ pub struct ErrorResponse {
 	/// `email_in_use`, `not_found`, `invalid_name`,
 	/// `unknown_provider`, `provider`, `invalid_redirect`, `cancelled`,
 	/// `wallet_failed`, `wallet_in_use`, `unknown_wallet`, `proof_required`,
-	/// `merge_conflict`, `invalid_password`, `weak_password`, `unsupported`,
-	/// `forbidden`, `mail`, `sign_up`, or
+	/// `merge_conflict`, `invalid_password`, `weak_password`, `new_device`,
+	/// `human_check`, `unsupported`, `forbidden`, `mail`, `sign_up`, or
 	/// `server`; and from
 	/// the client, `network` when the server can't be reached, `config` when
 	/// the app isn't set up to reach it, `storage` when a native app's secure

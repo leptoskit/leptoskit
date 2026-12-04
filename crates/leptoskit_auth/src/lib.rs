@@ -85,6 +85,8 @@ mod error;
 
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod events;
+#[cfg(all(feature = "turnstile", any(feature = "postgres", feature = "sqlite")))]
+mod human;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod limits;
 #[cfg(all(feature = "axum", any(feature = "postgres", feature = "sqlite")))]
@@ -145,6 +147,10 @@ pub use auth::AuthBuilder;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use auth::CodeRules;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use auth::HumanAttempt;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use auth::HumanCheck;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use auth::MfaPolicy;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use auth::NativeApps;
@@ -188,6 +194,8 @@ pub use http::SessionLayer;
 pub use http::SessionService;
 #[cfg(all(feature = "axum", any(feature = "postgres", feature = "sqlite")))]
 pub use http::WithRole;
+#[cfg(all(feature = "turnstile", any(feature = "postgres", feature = "sqlite")))]
+pub use human::Turnstile;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use limits::DbRateLimiter;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]

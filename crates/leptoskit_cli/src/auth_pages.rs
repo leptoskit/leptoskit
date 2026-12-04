@@ -605,6 +605,11 @@ fn server(
 		.auth
 		.as_ref()
 		.is_some_and(|auth| auth.passwords.enabled);
+	// Turnstile's tokens are checked on the server too.
+	let turnstile = config
+		.auth
+		.as_ref()
+		.is_some_and(|auth| auth.human_check.is_some());
 
 	if layout.client.manifest == server.manifest {
 		if !has_feature(manifest, "leptoskit", "server")? {
@@ -623,11 +628,20 @@ fn server(
 					.to_owned(),
 			);
 		}
+		if turnstile && !has_feature(manifest, "leptoskit", "auth-turnstile")? {
+			report.next.push(
+				"A bot check is set up in [auth.human_check]: turn on leptoskit's \
+				 `auth-turnstile` feature for the server's build only, such as through the \
+				 feature your server build turns on."
+					.to_owned(),
+			);
+		}
 	} else {
 		let features: Vec<&str> = ["server", "auth"]
 			.into_iter()
 			.chain(idp.then_some("idp"))
 			.chain(passwords.then_some("auth-passwords"))
+			.chain(turnstile.then_some("auth-turnstile"))
 			.collect();
 		add_features(root, manifest, &features, report)?;
 	}

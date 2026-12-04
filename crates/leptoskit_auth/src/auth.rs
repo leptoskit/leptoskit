@@ -97,6 +97,9 @@ pub(crate) struct Inner {
 	pub roles: Option<RolesHook>,
 	/// The app's gate, which every sign-in must pass.
 	pub gate: Option<Arc<GateHook>>,
+	/// The app's bot check, which sending a code and a password sign-in
+	/// must pass.
+	pub human_check: Option<Arc<dyn HumanFn>>,
 	/// The ways people may sign in, when the app named them: everything
 	/// otherwise.
 	pub methods: Option<Vec<String>>,
@@ -153,6 +156,7 @@ impl Auth {
 			mfa: MfaPolicy::default(),
 			roles: None,
 			gate: None,
+			human_check: None,
 			methods: None,
 			solana: crate::SolanaOptions::default(),
 			on_merge: None,
@@ -223,6 +227,7 @@ pub struct AuthBuilder {
 	mfa: MfaPolicy,
 	roles: Option<RolesHook>,
 	gate: Option<Arc<GateHook>>,
+	human_check: Option<Arc<dyn HumanFn>>,
 	methods: Option<Vec<String>>,
 	solana: crate::SolanaOptions,
 	on_merge: Option<crate::merge::MergeHooks>,
@@ -382,25 +387,6 @@ impl AuthBuilder {
 		self
 	}
 
-	/// Checks every sign-in with `G::check` before a session starts: a
-	/// refusal ends the sign-in, with no session and no account made, and
-	/// the person sees [`AuthError::NotAllowed`]. It runs once per sign-in,
-	/// when its first factor checks out — a provider sign-in after the ID
-	/// token (and `userinfo`, when on) checked out, an emailed code or
-	/// password when the code or password is right, and so on. The second
-	/// factor completes the same sign-in and isn't checked again.
-	///
-	/// ```ignore
-	/// impl auth::SignInGate for AdminGate {
-	/// 	async fn check(&self, attempt: &auth::SignInAttempt<'_>) -> auth::Result<()> {
-	/// 		if attempt.roles().iter().any(|role| *role == "admin") {
-	/// 			Ok(())
-	/// 		} else {
-	/// 			Err(auth::AuthError::NotAllowed)
-	/// 		}
-	/// 	}
-	/// }
-	/// ```
 	/// Checks every sign-in with `gate.check` before a session starts: a
 	/// refusal ends the sign-in, with no session and no account made, and
 	/// the person sees [`AuthError::NotAllowed`]. It runs once per sign-in,
@@ -411,7 +397,7 @@ impl AuthBuilder {
 	///
 	/// ```ignore
 	/// impl auth::SignInGate for AdminGate {
-	/// 	async fn check(&self, attempt: &auth::SignInAttempt<'_>) -> auth::Result<()> {
+	/// 	async fn check(&self, _tx: &auth::Tx, attempt: &auth::SignInAttempt<'_>) -> auth::Result<()> {
 	/// 		if attempt.roles().iter().any(|role| *role == "admin") {
 	/// 			Ok(())
 	/// 		} else {
@@ -423,6 +409,21 @@ impl AuthBuilder {
 	pub fn gate(mut self, gate: impl SignInGate + 'static) -> Self {
 		let gate: Arc<GateHook> = Arc::new(Gated(gate));
 		self.gate = Some(gate);
+		self
+	}
+
+	/// Asks for proof a person, not a bot, is there before emailing a code
+	/// (which signs in, signs up, and resets passwords) and before checking
+	/// a password: the requests bots make in bulk, to send mail to people
+	/// who didn't ask for it, make accounts, or try leaked passwords.
+	/// [`Turnstile`](crate::Turnstile) is built in, with the `turnstile`
+	/// feature; `[auth.human_check]` in `leptoskit.toml` sets it up.
+	///
+	/// A refused request answers [`AuthError::NotHuman`] (`human_check`),
+	/// and the browser client runs the check in [`HumanCheck::challenge`]
+	/// and sends it again, so the app's screens need nothing more.
+	pub fn human_check(mut self, check: impl HumanCheck + 'static) -> Self {
+		self.human_check = Some(Arc::new(Human(check)));
 		self
 	}
 
@@ -627,6 +628,7 @@ impl AuthBuilder {
 				mfa: self.mfa,
 				roles: self.roles,
 				gate: self.gate,
+				human_check: self.human_check,
 				methods,
 				solana: self.solana,
 				on_merge: self.on_merge,
@@ -743,6 +745,13 @@ pub struct RequestInfo {
 	/// sign-in here, it tells a device that signed in before from a new
 	/// one.
 	pub device_key: Option<SessionToken>,
+	/// Proof a person made the request, from
+	/// [`HUMAN_PROOF_HEADER`](crate::HUMAN_PROOF_HEADER), for the app's
+	/// [`HumanCheck`].
+	pub human_proof: Option<String>,
+	/// Whether the request says it came from a native app, with
+	/// [`CLIENT_HEADER`](crate::CLIENT_HEADER). Anyone can say so.
+	pub native_app: bool,
 }
 
 /// The longest device name kept, in characters.
@@ -1023,6 +1032,104 @@ impl<G: SignInGate> GateFn for Gated<G> {
 		attempt: &'a SignInAttempt<'a>,
 	) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
 		Box::pin(self.0.check(tx, attempt))
+	}
+}
+
+/// A request a bot check guards, for [`HumanCheck::check`].
+#[derive(Clone, Copy, Debug)]
+pub struct HumanAttempt<'a> {
+	/// What the request does.
+	pub action: crate::HumanAction,
+	/// The proof it came with, from
+	/// [`HUMAN_PROOF_HEADER`](crate::HUMAN_PROOF_HEADER), if any.
+	pub proof: Option<&'a str>,
+	/// Where it came from.
+	pub request: &'a RequestInfo,
+}
+
+/// The app's bot check: whether a person, not a bot, made a request that
+/// sends email or checks a password. Register one with
+/// [`AuthBuilder::human_check`]; [`Turnstile`](crate::Turnstile) is one.
+///
+/// ```ignore
+/// struct OfficeOnly;
+///
+/// impl auth::HumanCheck for OfficeOnly {
+/// 	fn challenge(&self) -> auth::HumanChallenge {
+/// 		auth::HumanChallenge { kind: "office".into(), site_key: String::new() }
+/// 	}
+///
+/// 	async fn check(&self, attempt: &auth::HumanAttempt<'_>) -> auth::Result<()> {
+/// 		match attempt.request.ip {
+/// 			Some(ip) if OFFICE.contains(&ip) => Ok(()),
+/// 			_ => Err(auth::AuthError::NotHuman),
+/// 		}
+/// 	}
+/// }
+/// ```
+pub trait HumanCheck: Send + Sync {
+	/// What a client runs to get proof, served at `GET /auth/human-check`.
+	/// The browser client runs `turnstile` itself.
+	fn challenge(&self) -> crate::HumanChallenge;
+
+	/// Whether a person made this request. [`AuthError::NotHuman`] refuses
+	/// it, and the client may run the challenge and try again; any other
+	/// error refuses it too. It runs before rate limits count the request,
+	/// so a bot can't spend a person's tries.
+	fn check(&self, attempt: &HumanAttempt<'_>) -> impl Future<Output = Result<()>> + Send;
+}
+
+/// The dyn-friendly form of [`HumanCheck`].
+pub(crate) trait HumanFn: Send + Sync {
+	fn challenge(&self) -> crate::HumanChallenge;
+
+	fn check<'a>(
+		&'a self,
+		attempt: &'a HumanAttempt<'a>,
+	) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
+}
+
+/// Erases the app's bot check type.
+struct Human<H>(H);
+
+impl<H: HumanCheck> HumanFn for Human<H> {
+	fn challenge(&self) -> crate::HumanChallenge {
+		self.0.challenge()
+	}
+
+	fn check<'a>(
+		&'a self,
+		attempt: &'a HumanAttempt<'a>,
+	) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+		Box::pin(self.0.check(attempt))
+	}
+}
+
+impl Auth {
+	/// The app's bot check's challenge, for `GET /auth/human-check`: none
+	/// without one.
+	pub fn human_challenge(&self) -> Option<crate::HumanChallenge> {
+		self.inner
+			.human_check
+			.as_ref()
+			.map(|check| check.challenge())
+	}
+
+	/// Runs the app's bot check on a request that does `action`.
+	pub(crate) async fn check_human(
+		&self,
+		action: crate::HumanAction,
+		request: &RequestInfo,
+	) -> Result<()> {
+		let Some(check) = &self.inner.human_check else {
+			return Ok(());
+		};
+		let attempt = HumanAttempt {
+			action,
+			proof: request.human_proof.as_deref(),
+			request,
+		};
+		check.check(&attempt).await
 	}
 }
 

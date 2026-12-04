@@ -92,6 +92,7 @@ impl Auth {
 			});
 		}
 
+		builder = human_check(builder, auth)?;
 		builder = providers(builder, auth)?;
 		mailer(builder, auth)
 	}
@@ -274,6 +275,53 @@ fn development_mailbox(_builder: AuthBuilder) -> Result<AuthBuilder> {
 		 mailbox"
 			.into(),
 	))
+}
+
+/// Adds `[auth.human_check]`, with Turnstile's secret from the
+/// environment and the token's host from `[auth] origin`.
+#[cfg(feature = "turnstile")]
+fn human_check(builder: AuthBuilder, auth: &AuthConfig) -> Result<AuthBuilder> {
+	use leptoskit_config::AuthHumanCheckKind;
+
+	let Some(check) = &auth.human_check else {
+		return Ok(builder);
+	};
+
+	match check.kind {
+		AuthHumanCheckKind::Turnstile => {
+			let mut turnstile = crate::Turnstile::new(&check.site_key, env(&check.secret_env)?)
+				.native_apps(check.native_apps);
+
+			if let Some(host) = auth.origin.as_deref().and_then(origin_host) {
+				turnstile = turnstile.hostname(host);
+			}
+
+			Ok(builder.human_check(turnstile))
+		}
+	}
+}
+
+#[cfg(not(feature = "turnstile"))]
+fn human_check(builder: AuthBuilder, auth: &AuthConfig) -> Result<AuthBuilder> {
+	if auth.human_check.is_some() {
+		return Err(AuthError::Config(
+			"[auth.human_check] runs Cloudflare Turnstile; turn on leptoskit_auth's `turnstile` \
+			 feature"
+				.into(),
+		));
+	}
+
+	Ok(builder)
+}
+
+/// The host of an origin such as `https://example.com:8443`.
+#[cfg(feature = "turnstile")]
+fn origin_host(origin: &str) -> Option<&str> {
+	let authority = origin.split_once("://")?.1.trim_end_matches('/');
+	let host = authority
+		.rsplit_once(':')
+		.map_or(authority, |(host, _)| host);
+	(!host.is_empty()).then_some(host)
 }
 
 fn env(name: &str) -> Result<String> {

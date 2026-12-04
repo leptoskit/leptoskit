@@ -594,6 +594,17 @@
 						"null"
 					]
 				},
+				"human_check": {
+					"description": "A bot check before emailing a code or checking a password, such as\nCloudflare Turnstile. None by default. Needs `leptoskit_auth`'s\n`turnstile` feature.",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/AuthHumanCheckConfig"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
 				"idle_days": {
 					"description": "Days a session lasts unused.",
 					"type": "integer",
@@ -700,6 +711,44 @@
 					"description": "None.",
 					"type": "string",
 					"const": "never"
+				}
+			]
+		},
+		"AuthHumanCheckConfig": {
+			"description": "A bot check, `[auth.human_check]`: proof a person, not a bot, asked\nfor an emailed code or tried a password.",
+			"type": "object",
+			"properties": {
+				"kind": {
+					"description": "Which check: `turnstile`, Cloudflare Turnstile.",
+					"$ref": "#/$defs/AuthHumanCheckKind"
+				},
+				"native_apps": {
+					"description": "Whether requests that say they come from a native app go through\nwithout the check, since native apps can't run the widget. Anyone\ncan say so, so it lets every client that does through. Off by\ndefault: native apps' emailed codes and passwords then answer\n`human_check`, and only the web signs in that way.",
+					"type": "boolean"
+				},
+				"secret_env": {
+					"description": "The environment variable holding the secret key, which only the\nserver sees. Defaults to `TURNSTILE_SECRET_KEY`.",
+					"type": "string",
+					"default": "TURNSTILE_SECRET_KEY"
+				},
+				"site_key": {
+					"description": "The widget's site key, from the Cloudflare dashboard. It's public:\nthe browser runs the widget with it.",
+					"type": "string"
+				}
+			},
+			"additionalProperties": false,
+			"required": [
+				"kind",
+				"site_key"
+			]
+		},
+		"AuthHumanCheckKind": {
+			"description": "A bot check leptoskit knows.",
+			"oneOf": [
+				{
+					"description": "[Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/).",
+					"type": "string",
+					"const": "turnstile"
 				}
 			]
 		},

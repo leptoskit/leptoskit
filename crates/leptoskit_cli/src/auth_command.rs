@@ -212,6 +212,7 @@ pub(crate) fn doctor(
 	findings.extend(native_origins(config, release));
 	findings.extend(providers(config, &env));
 	findings.extend(passwords(auth));
+	findings.extend(human_check(config, &env));
 
 	if !auth.required_for.is_empty() {
 		findings.push(ok(format!(
@@ -350,6 +351,42 @@ fn providers(config: &LeptoskitConfig, env: &impl Fn(&str) -> Option<String>) ->
 			"the App Store expects an app with third-party sign-in to offer an equivalent \
 			 privacy-focused option (App Review guideline 4.8); consider `leptoskit auth provider \
 			 add apple`",
+		));
+	}
+
+	findings
+}
+
+/// What `doctor` says about the bot check, when there's one.
+fn human_check(config: &LeptoskitConfig, env: &impl Fn(&str) -> Option<String>) -> Vec<Finding> {
+	let Some(check) = config
+		.auth
+		.as_ref()
+		.and_then(|auth| auth.human_check.as_ref())
+	else {
+		return Vec::new();
+	};
+	let mut findings = vec![ok(
+		"emailed codes and password sign-ins ask Cloudflare Turnstile first; the server needs \
+		 leptoskit_auth's `turnstile` feature (`auth-turnstile`), and the page's Content Security \
+		 Policy must allow https://challenges.cloudflare.com",
+	)];
+
+	findings.push(if env(&check.secret_env).is_some() {
+		ok(format!("{} is set", check.secret_env))
+	} else {
+		error(format!("{} isn't set", check.secret_env))
+	});
+
+	if check.native_apps {
+		findings.push(warning(
+			"native_apps = true lets any request that says it's a native app's past the bot \
+			 check, including a bot's that says so",
+		));
+	} else if !config.native.package_id.is_empty() {
+		findings.push(warning(
+			"the native apps can't run Turnstile, so their emailed codes and passwords are \
+			 refused; they sign in with passkeys and providers, unless native_apps = true",
 		));
 	}
 
@@ -1380,6 +1417,33 @@ mod tests {
 
 		let off = super::report(&doctor(&load("[auth]\n"), env(&[]), false));
 		assert!(!off.contains("passwords are on"), "{off}");
+	}
+
+	#[test]
+	fn doctor_checks_the_bot_check() {
+		let turnstile = "[auth]\n\n[auth.human_check]\nkind = \"turnstile\"\nsite_key = \"k\"\n";
+		let report = super::report(&doctor(&load(turnstile), env(&[]), false));
+		assert!(
+			report.contains("ask Cloudflare Turnstile first"),
+			"{report}"
+		);
+		assert!(
+			report.contains("error  TURNSTILE_SECRET_KEY isn't set"),
+			"{report}"
+		);
+		let report = super::report(&doctor(
+			&load(turnstile),
+			env(&[("TURNSTILE_SECRET_KEY", "x")]),
+			false,
+		));
+		assert!(report.contains("TURNSTILE_SECRET_KEY is set"), "{report}");
+
+		let lenient = load(&format!("{turnstile}native_apps = true\n"));
+		let report = super::report(&doctor(&lenient, env(&[]), false));
+		assert!(report.contains("warning  native_apps = true"), "{report}");
+
+		let off = super::report(&doctor(&load("[auth]\n"), env(&[]), false));
+		assert!(!off.contains("Turnstile"), "{off}");
 	}
 
 	#[tokio::test]
