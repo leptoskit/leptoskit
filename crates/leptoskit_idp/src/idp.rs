@@ -321,6 +321,13 @@ impl IdpBuilder {
 	/// An app that names no resource gets tokens for the
 	/// [audience](Self::audience), as before, and one that names a server
 	/// this provider doesn't know is refused with `invalid_target`.
+	///
+	/// A resource on this site is guarded by [`Idp::layer`]: every path
+	/// under it takes only its tokens, and refuses anything else pointing at
+	/// its protected resource metadata (RFC 9728), as MCP clients expect. So
+	/// `.resource("/mcp")` is all an MCP server needs. A server elsewhere
+	/// serves [`Idp::protected_resource_metadata`] itself and checks tokens
+	/// with [`Idp::verify_access_token_for`] or introspection.
 	pub fn resource(mut self, resource: impl Into<String>) -> Self {
 		self.resources.push(resource.into());
 		self
@@ -561,9 +568,19 @@ fn resources(issuer: &str, audience: Option<&str>, configured: &[String]) -> Res
 				))
 			})?;
 
-		if audience.as_ref() != Some(&canonical) && !resources.contains(&canonical) {
-			resources.push(canonical);
+		if audience.as_ref() == Some(&canonical) || resources.contains(&canonical) {
+			continue;
 		}
+
+		// The provider guards every path under a resource on its own origin,
+		// so the origin itself would take in the sign-in pages.
+		if canonical == crate::resource::canonical(issuer).unwrap_or_default() {
+			return Err(IdpError::Config(format!(
+				"the resource `{resource}` is the whole site: give it a path, such as `/mcp`"
+			)));
+		}
+
+		resources.push(canonical);
 	}
 
 	Ok(resources)

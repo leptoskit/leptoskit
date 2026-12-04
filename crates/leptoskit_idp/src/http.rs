@@ -12,7 +12,6 @@
 //! ```
 
 use std::convert::Infallible;
-use std::fmt::Write;
 use std::future::Future;
 use std::pin::Pin;
 use std::task::Context as TaskContext;
@@ -65,6 +64,7 @@ use crate::NewApp;
 use crate::OAuthError;
 use crate::TokenRequest;
 use crate::dpop::Expected;
+use crate::resource::METADATA_PATH;
 use crate::tokens::Audience;
 
 /// The routes the layer serves itself, outside the session layer: they
@@ -150,6 +150,7 @@ impl Idp {
 	/// | --------------------------------------- | ------------------------------------- |
 	/// | `GET /.well-known/openid-configuration` | discovery                             |
 	/// | `GET /.well-known/oauth-authorization-server` | the same, as RFC 8414 metadata  |
+	/// | `GET /.well-known/oauth-protected-resource…`  | a server's metadata (RFC 9728)  |
 	/// | `GET /oauth/jwks`                       | the public signing keys               |
 	/// | `POST /oauth/token`                     | trades codes and refresh tokens       |
 	/// | `GET`/`POST /oauth/userinfo`            | claims about the signed-in person     |
@@ -171,6 +172,16 @@ impl Idp {
 	/// `/oauth/end_session`, as OpenID Connect allows, and sends the browser
 	/// on to the `GET` route with the same parameters.
 	///
+	/// Every path under a [resource](crate::IdpBuilder::resource) on this
+	/// site, such as `/mcp` and `/mcp/…`, takes only an access token for that
+	/// resource: anything else, a session cookie included, is refused with
+	/// `401` and `WWW-Authenticate: Bearer resource_metadata="…"`, which an
+	/// MCP client follows to find this provider. The handler runs as the
+	/// person who consented, or as no one for an app acting as itself, and
+	/// can read the [`AccessToken`] from the request's extensions to check
+	/// its scopes. The metadata for the API itself, at the root, and for
+	/// each such resource, at its path, is served here.
+	///
 	/// A request carrying one of this provider's access tokens reaches only
 	/// an `#[api(scope = …)]` function whose every scope the token carries.
 	/// It then runs as the person who consented, or as no one for an app
@@ -185,6 +196,11 @@ impl Idp {
 			endpoints: Router::new()
 				.route("/.well-known/openid-configuration", get(discovery))
 				.route("/.well-known/oauth-authorization-server", get(discovery))
+				.route(METADATA_PATH, get(resource_metadata))
+				.route(
+					&format!("{METADATA_PATH}/{{*path}}"),
+					get(resource_metadata),
+				)
 				.route("/oauth/jwks", get(jwks))
 				.route("/oauth/token", post(token))
 				.route("/oauth/userinfo", get(userinfo).post(userinfo))
@@ -253,6 +269,9 @@ impl<S> std::fmt::Debug for IdpService<S> {
 /// whether apps may register themselves, so the routes exist.
 fn served_here(method: &Method, path: &str, registration: bool) -> bool {
 	ENDPOINTS.contains(&path)
+		|| path
+			.strip_prefix(METADATA_PATH)
+			.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 		|| (method == Method::POST && FORM_POSTS.contains(&path))
 		|| (registration && (path == "/oauth/register" || path.starts_with("/oauth/register/")))
 }
@@ -304,6 +323,19 @@ where
 			// The headless client reads the provider in process while the
 			// server renders a page.
 			request.extensions_mut().insert(idp.clone());
+			let path = request.uri().path().to_owned();
+
+			// A server of the app's own, such as its MCP server, takes only
+			// tokens for it, and nothing else. A preflight carries none.
+			if let Some(resource) = idp.protected_at(&path)
+				&& request.method() != Method::OPTIONS
+			{
+				let resource = resource.to_owned();
+				return match admit(&idp, &resource, request).await {
+					Ok(admitted) => inner.call(admitted).await,
+					Err(refused) => Ok(*refused),
+				};
+			}
 
 			let Some(presented) = presented(request.headers(), idp.takes_dpop())
 				.filter(|token| token.scheme == Scheme::Dpop || looks_like_jwt(&token.token))
@@ -311,7 +343,7 @@ where
 				return inner.call(request).await;
 			};
 			let scheme = presented.scheme;
-			let path = request.uri().path().to_owned();
+			let metadata = idp.metadata_url(&idp.inner.audience);
 			let access = match check_access(
 				&idp,
 				Audience::Own,
@@ -319,6 +351,7 @@ where
 				&path,
 				request.headers(),
 				presented,
+				metadata.as_deref(),
 			)
 			.await
 			{
@@ -327,36 +360,98 @@ where
 			};
 			let required =
 				leptoskit_rpc::spec::scopes_for(request.method(), &path).unwrap_or_default();
-
-			if required.is_empty() {
-				// Only functions that name a scope take another app's token.
-				return Ok(challenge(
-					scheme,
-					StatusCode::FORBIDDEN,
-					"insufficient_scope",
-					None,
-				));
-			}
-			if !required
+			let granted = required
 				.iter()
-				.all(|scope| access.scopes.iter().any(|granted| granted == scope))
-			{
+				.all(|scope| access.scopes.iter().any(|granted| granted == scope));
+
+			// Only functions that name a scope take another app's token.
+			if required.is_empty() || !granted {
+				let scope = required.join(" ");
 				return Ok(challenge(
 					scheme,
 					StatusCode::FORBIDDEN,
-					"insufficient_scope",
-					Some(&required.join(" ")),
+					Refusal {
+						code: Some("insufficient_scope"),
+						scope: Some(scope.as_str()).filter(|scope| !scope.is_empty()),
+						metadata: metadata.as_deref(),
+					},
 				));
 			}
 
-			request.extensions_mut().insert(Delegation {
-				signed_in: access.signed_in(),
-				client_id: access.client_id,
-				scopes: access.scopes,
-			});
+			delegate(&mut request, access);
 			inner.call(request).await
 		})
 	}
+}
+
+/// Lets a request reach `resource`, one of the app's own servers, when it
+/// carries a token for that server, as whoever the token acts for. Without
+/// one, or with any other token, it's refused, pointing at the server's
+/// protected resource metadata (RFC 9728 §5.1) so an MCP client learns
+/// where to sign in.
+async fn admit(
+	idp: &Idp,
+	resource: &str,
+	mut request: Request<Body>,
+) -> Result<Request<Body>, Box<Response>> {
+	let metadata = idp.metadata_url(resource);
+	let path = request.uri().path().to_owned();
+
+	let Some(presented) = presented(request.headers(), idp.takes_dpop()) else {
+		let mut refused = challenge(
+			Scheme::Bearer,
+			StatusCode::UNAUTHORIZED,
+			Refusal {
+				metadata: metadata.as_deref(),
+				..Refusal::default()
+			},
+		);
+		expose_challenge(refused.headers_mut());
+		return Err(Box::new(refused));
+	};
+
+	let access = check_access(
+		idp,
+		Audience::Resource(resource),
+		request.method(),
+		&path,
+		request.headers(),
+		presented,
+		metadata.as_deref(),
+	)
+	.await
+	.map_err(|mut refused| {
+		expose_challenge(refused.headers_mut());
+		refused
+	})?;
+
+	delegate(&mut request, access);
+	Ok(request)
+}
+
+/// Hands the request to [`Auth::layer`](leptoskit_auth::Auth::layer) as
+/// the person `access` acts for, or as the app itself, with the token's
+/// scopes; the handler can also read the [`AccessToken`] itself.
+fn delegate(request: &mut Request<Body>, access: AccessToken) {
+	request.extensions_mut().insert(Delegation {
+		signed_in: access.signed_in(),
+		client_id: access.client_id.clone(),
+		scopes: access.scopes.clone(),
+	});
+	request.extensions_mut().insert(access);
+}
+
+/// Lets a page on another site read why a server refused it: no cookie is
+/// involved, so any origin may.
+fn expose_challenge(headers: &mut HeaderMap) {
+	headers.insert(
+		header::ACCESS_CONTROL_ALLOW_ORIGIN,
+		HeaderValue::from_static("*"),
+	);
+	headers.insert(
+		header::ACCESS_CONTROL_EXPOSE_HEADERS,
+		HeaderValue::from_static("WWW-Authenticate"),
+	);
 }
 
 /// The token in `Authorization: Bearer`, if there is one.
@@ -418,7 +513,8 @@ fn dpop_proof(headers: &HeaderMap) -> Result<Option<&str>, IdpError> {
 /// Checks the access token a request to `path` presents: its signature,
 /// family and `audience`, and for a token bound to a key, that it came as
 /// `DPoP` with a proof that key signed for this request. A bound token sent
-/// as `Bearer`, or a bearer token sent as `DPoP`, is refused.
+/// as `Bearer`, or a bearer token sent as `DPoP`, is refused, pointing at
+/// `metadata` when the server has some.
 async fn check_access(
 	idp: &Idp,
 	audience: Audience<'_>,
@@ -426,9 +522,20 @@ async fn check_access(
 	path: &str,
 	headers: &HeaderMap,
 	presented: Presented,
+	metadata: Option<&str>,
 ) -> Result<AccessToken, Box<Response>> {
 	let scheme = presented.scheme;
-	let refuse = |code: &str| challenge(scheme, StatusCode::UNAUTHORIZED, code, None);
+	let refuse = |code: &str| {
+		challenge(
+			scheme,
+			StatusCode::UNAUTHORIZED,
+			Refusal {
+				code: Some(code),
+				scope: None,
+				metadata,
+			},
+		)
+	};
 
 	let access = match idp.verified_access(&presented.token, audience).await {
 		Ok(Some(access)) => access,
@@ -490,34 +597,70 @@ fn allow_any_origin(headers: &mut HeaderMap, preflight: bool) {
 
 /// A `WWW-Authenticate: Bearer` challenge (RFC 6750 §3).
 fn bearer_error(status: StatusCode, code: &str, scope: Option<&str>) -> Response {
-	challenge(Scheme::Bearer, status, code, scope)
+	challenge(
+		Scheme::Bearer,
+		status,
+		Refusal {
+			code: Some(code),
+			scope,
+			metadata: None,
+		},
+	)
+}
+
+/// What a refusal's `WWW-Authenticate` challenge says.
+#[derive(Clone, Copy, Debug, Default)]
+struct Refusal<'a> {
+	/// Why, or nothing for a request that carried no token (RFC 6750 §3.1).
+	code: Option<&'a str>,
+	/// The scopes it needed.
+	scope: Option<&'a str>,
+	/// Where the server's protected resource metadata is (RFC 9728 §5.1).
+	metadata: Option<&'a str>,
 }
 
 /// A `WWW-Authenticate` challenge for the scheme the token came with: a
 /// `DPoP` one also lists the algorithms proofs may use (RFC 9449 §7.1).
-fn challenge(scheme: Scheme, status: StatusCode, code: &str, scope: Option<&str>) -> Response {
-	let mut challenge = match scheme {
-		Scheme::Bearer => format!("Bearer error=\"{code}\""),
-		Scheme::Dpop => {
-			format!(
-				"DPoP error=\"{code}\", algs=\"{}\"",
-				crate::dpop::ALGORITHMS.join(" ")
-			)
-		}
-	};
+fn challenge(scheme: Scheme, status: StatusCode, refusal: Refusal<'_>) -> Response {
+	let mut parameters = Vec::new();
 
-	if let Some(scope) = scope {
-		let _ = write!(challenge, ", scope=\"{scope}\"");
+	if let Some(code) = refusal.code {
+		parameters.push(format!("error=\"{code}\""));
 	}
 
-	let mut response = (
-		status,
-		Json(OAuthError {
-			error: code.to_owned(),
-			error_description: None,
-		}),
-	)
-		.into_response();
+	if scheme == Scheme::Dpop {
+		parameters.push(format!("algs=\"{}\"", crate::dpop::ALGORITHMS.join(" ")));
+	}
+
+	if let Some(scope) = refusal.scope {
+		parameters.push(format!("scope=\"{scope}\""));
+	}
+
+	if let Some(metadata) = refusal.metadata {
+		parameters.push(format!("resource_metadata=\"{metadata}\""));
+	}
+
+	let name = match scheme {
+		Scheme::Bearer => "Bearer",
+		Scheme::Dpop => "DPoP",
+	};
+	let challenge = if parameters.is_empty() {
+		name.to_owned()
+	} else {
+		format!("{name} {}", parameters.join(", "))
+	};
+
+	let mut response = match refusal.code {
+		Some(code) => (
+			status,
+			Json(OAuthError {
+				error: code.to_owned(),
+				error_description: None,
+			}),
+		)
+			.into_response(),
+		None => status.into_response(),
+	};
 
 	if let Ok(challenge) = HeaderValue::from_str(&challenge) {
 		response
@@ -904,6 +1047,20 @@ async fn discovery(State(idp): State<Idp>) -> Response {
 	Json(idp.discovery()).into_response()
 }
 
+/// The protected resource metadata of the server whose path follows
+/// `/.well-known/oauth-protected-resource` (RFC 9728 §3.1).
+async fn resource_metadata(State(idp): State<Idp>, uri: axum::http::Uri) -> Response {
+	let path = uri.path().strip_prefix(METADATA_PATH).unwrap_or_default();
+
+	match idp
+		.described_at(path)
+		.and_then(|resource| idp.protected_resource_metadata(resource))
+	{
+		Some(metadata) => Json(metadata).into_response(),
+		None => StatusCode::NOT_FOUND.into_response(),
+	}
+}
+
 async fn jwks(State(idp): State<Idp>) -> Response {
 	match idp.jwks().await {
 		Ok(keys) => Json(keys).into_response(),
@@ -1029,6 +1186,7 @@ async fn userinfo(State(idp): State<Idp>, method: Method, headers: HeaderMap) ->
 		"/oauth/userinfo",
 		&headers,
 		presented,
+		None,
 	)
 	.await
 	{
@@ -1042,8 +1200,11 @@ async fn userinfo(State(idp): State<Idp>, method: Method, headers: HeaderMap) ->
 		Err(error) if error.code() == "insufficient_scope" => challenge(
 			scheme,
 			StatusCode::FORBIDDEN,
-			"insufficient_scope",
-			Some("openid"),
+			Refusal {
+				code: Some("insufficient_scope"),
+				scope: Some("openid"),
+				metadata: None,
+			},
 		),
 
 		Err(error) => json_error(&error),

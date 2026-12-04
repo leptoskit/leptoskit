@@ -232,11 +232,16 @@ async fn a_public_app_binds_its_tokens_to_its_key() {
 		assert_eq!(replayed.status(), StatusCode::UNAUTHORIZED);
 		assert_eq!(
 			challenge(&replayed),
-			r#"DPoP error="invalid_dpop_proof", algs="ES256 RS256""#
+			format!(
+				r#"DPoP error="invalid_dpop_proof", algs="ES256 RS256", resource_metadata="{API_METADATA}""#
+			)
 		);
 		let as_bearer = app.with_bearer("POST", "/api/list_notes", access).await;
 		assert_eq!(as_bearer.status(), StatusCode::UNAUTHORIZED);
-		assert_eq!(challenge(&as_bearer), r#"Bearer error="invalid_token""#);
+		assert_eq!(
+			challenge(&as_bearer),
+			format!(r#"Bearer error="invalid_token", resource_metadata="{API_METADATA}""#)
+		);
 		let unproved = app
 			.call("POST", "/api/list_notes", "DPoP", access, &[])
 			.await;
@@ -436,7 +441,9 @@ async fn confidential_and_dpop_bound_apps() {
 		assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 		assert_eq!(
 			challenge(&response),
-			r#"DPoP error="invalid_token", algs="ES256 RS256""#
+			format!(
+				r#"DPoP error="invalid_token", algs="ES256 RS256", resource_metadata="{API_METADATA}""#
+			)
 		);
 	}
 }

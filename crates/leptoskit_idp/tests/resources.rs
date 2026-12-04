@@ -1,9 +1,10 @@
 //! Tokens for a named server (RFC 8707), end to end on SQLite and
 //! Postgres: an app names the server it wants a token for, such as an MCP
-//! server, and only that server takes the token. Also the authorization
-//! server metadata (RFC 8414) MCP clients discover the provider by. Without
-//! Postgres binaries the Postgres half is skipped, unless
-//! `LEPTOSKIT_REQUIRE_POSTGRES` is set.
+//! server, and only that server takes the token. Also how an MCP client
+//! finds the provider: the server's protected resource metadata (RFC 9728)
+//! and the authorization server metadata (RFC 8414). Without Postgres
+//! binaries the Postgres half is skipped, unless `LEPTOSKIT_REQUIRE_POSTGRES`
+//! is set.
 
 #![cfg(all(feature = "axum", feature = "postgres", feature = "sqlite"))]
 
@@ -493,4 +494,155 @@ async fn resources_are_paths_here_or_https_urls() {
 		.build()
 		.unwrap();
 	assert_eq!(idp.resources(), [MCP, "http://localhost:3000/mcp"]);
+}
+
+/// What a refusal's `WWW-Authenticate` says.
+fn challenge_of(response: &Response) -> String {
+	response.headers()[header::WWW_AUTHENTICATE]
+		.to_str()
+		.unwrap()
+		.to_owned()
+}
+
+#[tokio::test]
+async fn the_mcp_server_is_guarded_and_tells_clients_where_to_sign_in() {
+	let cluster = PostgresCluster::start();
+	let mcp_metadata = format!("{ORIGIN}/.well-known/oauth-protected-resource/mcp");
+
+	for db in databases(cluster.as_ref()).await {
+		let app = notes(db).await;
+
+		// Without a token, the MCP server says where its metadata is, and a
+		// page on another site may read that.
+		let refused = app.post_json("/mcp", json!({}), None).await;
+		assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+		assert_eq!(
+			challenge_of(&refused),
+			format!("Bearer resource_metadata=\"{mcp_metadata}\"")
+		);
+		assert_eq!(refused.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
+		assert_eq!(
+			refused.headers()[header::ACCESS_CONTROL_EXPOSE_HEADERS],
+			"WWW-Authenticate"
+		);
+
+		// The metadata names the provider, which the client then discovers
+		// at its RFC 8414 address.
+		let response = app
+			.get("/.well-known/oauth-protected-resource/mcp", None)
+			.await;
+		assert_eq!(response.status(), StatusCode::OK);
+		assert_eq!(response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
+		let metadata: Value = body(response).await;
+		assert_eq!(
+			metadata,
+			json!({
+				"resource": MCP,
+				"authorization_servers": [ORIGIN],
+				"bearer_methods_supported": ["header"],
+				"resource_name": "Notes",
+				"scopes_supported": ["notes:read", "notes:write"],
+			})
+		);
+		assert_eq!(
+			metadata,
+			app.idp
+				.protected_resource_metadata("https://notes.example/mcp/")
+				.unwrap()
+		);
+
+		// The API has its own at the root; the file server, on another
+		// origin, serves its own, which the provider can write for it.
+		let api: Value = body(app.get("/.well-known/oauth-protected-resource", None).await).await;
+		assert_eq!(api["resource"], ORIGIN);
+		for path in [
+			"/.well-known/oauth-protected-resource/files",
+			"/.well-known/oauth-protected-resource/elsewhere",
+			"/.well-known/oauth-protected-resource/mcp/tools",
+		] {
+			assert_eq!(
+				app.get(path, None).await.status(),
+				StatusCode::NOT_FOUND,
+				"{path}"
+			);
+		}
+		assert_eq!(
+			app.idp.protected_resource_metadata(FILES).unwrap()["resource"],
+			FILES
+		);
+		assert!(
+			app.idp
+				.protected_resource_metadata("https://evil.example")
+				.is_none()
+		);
+
+		// Ada signs in through the client, which names the MCP server.
+		let (client_id, secret) = partner(&app).await;
+		let cookie = app.sign_in("ada@example.com").await;
+		let to = app
+			.answer(
+				&client_id,
+				"openid notes:read",
+				&cookie,
+				&[("resource", MCP)],
+			)
+			.await;
+		let code = param(&to, "code").unwrap();
+		let mcp: TokenResponse = body(app.trade(&client_id, &secret, &code, &[]).await).await;
+
+		// Its token reaches the MCP server as Ada, and every path under it.
+		let called = app.with_bearer("POST", "/mcp", &mcp.access_token).await;
+		assert_eq!(called.status(), StatusCode::OK);
+		assert!(text(called).await.ends_with("sees 1"));
+		let audience = app
+			.with_bearer("GET", "/mcp/token", &mcp.access_token)
+			.await;
+		assert_eq!(text(audience).await, MCP);
+
+		// A token for the API isn't one for the MCP server, nor is Ada's own
+		// session; and the MCP server's token isn't one for the API.
+		let to = app
+			.answer(&client_id, "openid notes:read", &cookie, &[])
+			.await;
+		let code = param(&to, "code").unwrap();
+		let api: TokenResponse = body(app.trade(&client_id, &secret, &code, &[]).await).await;
+		let wrong = app.with_bearer("POST", "/mcp", &api.access_token).await;
+		assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
+		assert_eq!(
+			challenge_of(&wrong),
+			format!("Bearer error=\"invalid_token\", resource_metadata=\"{mcp_metadata}\"")
+		);
+		let session = app.post_json("/mcp", json!({}), Some(&cookie)).await;
+		assert_eq!(session.status(), StatusCode::UNAUTHORIZED);
+		let wrong = app
+			.with_bearer("POST", "/api/list_notes", &mcp.access_token)
+			.await;
+		assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
+		assert_eq!(
+			challenge_of(&wrong),
+			format!("Bearer error=\"invalid_token\", resource_metadata=\"{API_METADATA}\"")
+		);
+
+		// Only the path and what's under it are the MCP server's.
+		let beside = app.post_json("/mcpx", json!({}), None).await;
+		assert_eq!(beside.status(), StatusCode::NOT_FOUND);
+	}
+}
+
+#[tokio::test]
+async fn a_resource_on_this_site_needs_a_path() {
+	let db = Db::connect("sqlite::memory:").await.unwrap();
+	leptoskit_db::testing::create_tables(&db).await.unwrap();
+	let auth = Auth::builder(&db, Keys::single("test", [5; 32]))
+		.origin(ORIGIN)
+		.mailer(Mailbox::new())
+		.build()
+		.unwrap();
+	let error = Idp::builder(&db, &auth)
+		.audience("https://api.notes.example")
+		.resource("/")
+		.build()
+		.unwrap_err()
+		.to_string();
+	assert!(error.contains("whole site"), "{error}");
 }

@@ -312,6 +312,40 @@ $ notes-cli list-my-notes
 
 The CLI keeps its tokens in your config directory (`~/.config/notes-cli/credentials.json`, or under `%APPDATA%` on Windows), readable only by you, renews the access token as it runs out, and sends it with every command. Two commands renewing at once take turns, since a refresh token works once. `logout` revokes the tokens and deletes the file.
 
+## Protect an MCP server
+
+An MCP server, or any other API of yours beside the `#[api]` functions, is protected by naming it as a resource:
+
+```toml
+[auth.idp]
+resources = ["/mcp"]
+```
+
+`idp.layer()` then guards `/mcp` and every path under it. A request reaches your handler only with an access token for `https://notes.example/mcp`: a token for your API, another server's, a session cookie, or nothing is refused with `401` and
+
+```http
+WWW-Authenticate: Bearer resource_metadata="https://notes.example/.well-known/oauth-protected-resource/mcp"
+```
+
+That's how an MCP client such as Claude finds where to sign in, as the [MCP authorization spec](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization) describes:
+
+1. It reads the server's protected resource metadata (RFC 9728), which `idp.layer()` serves. The metadata names your site as the authorization server and lists your scopes.
+2. It discovers your provider at `/.well-known/oauth-authorization-server`.
+3. It signs the person in with PKCE and `resource=https://notes.example/mcp`, and calls the server with the token it gets.
+
+The handler runs as the person who consented, so `SignedIn`, `auth::current_session()` and your policies work as in any other route. The token itself is in the request's extensions, for checking scopes:
+
+```rust
+async fn mcp(Extension(token): Extension<idp::AccessToken>, me: auth::SignedIn) -> Response {
+	if !token.scopes.iter().any(|scope| scope == "notes:read") {
+		return StatusCode::FORBIDDEN.into_response();
+	}
+	// … answer the MCP request as `me` …
+}
+```
+
+Your API's own refusals point at its metadata too, at `/.well-known/oauth-protected-resource`. A resource on another origin, such as `https://files.notes.example`, isn't guarded by your app's layer. That server serves `idp.protected_resource_metadata("https://files.notes.example")` at its own `/.well-known/oauth-protected-resource` and checks tokens with `idp.verify_access_token_for`, or with introspection.
+
 ## Let a server act as itself
 
 A nightly export job, or a partner's backend, has no person to sign in: it acts as itself. Register it with `--grant machine`. It authenticates with its secret or its key, and asks `/oauth/token` with `grant_type=client_credentials`:
