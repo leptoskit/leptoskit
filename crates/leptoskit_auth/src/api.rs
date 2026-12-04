@@ -13,6 +13,8 @@ pub use webauthn_rs_proto::RegisterPublicKeyCredential;
 pub use webauthn_rs_proto::RequestChallengeResponse;
 
 use crate::EmailAddress;
+use crate::Event;
+use crate::EventKind;
 use crate::Identity;
 use crate::Passkey;
 use crate::PublicSession;
@@ -111,6 +113,15 @@ pub struct MakeEmailPrimary {
 pub struct RemoveEmail {
 	/// The address to remove.
 	pub id: Id<EmailAddress>,
+}
+
+/// The query of `GET /auth/activity`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ActivityQuery {
+	/// Lists what happened before this entry, for the page after one that
+	/// ended with it. `None` lists the newest.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub before: Option<Id<Event>>,
 }
 
 /// How a device keeps its session token.
@@ -460,6 +471,38 @@ pub struct Device {
 	#[serde(default)]
 	pub ip_address: Option<String>,
 	/// Roughly where that was, when the server knows: see `Locate`.
+	#[serde(default)]
+	pub place: Option<Place>,
+}
+
+/// Something that happened to the signed-in person's account, as `GET
+/// /auth/activity` lists them, newest first: a sign-in, a new passkey, a
+/// changed password, a disconnected app. Like [`Device`], it says what the
+/// browser was and roughly where; never a credential.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Activity {
+	/// The entry, for [`ActivityQuery::before`].
+	pub id: Id<Event>,
+	/// What happened, such as `signed_in` or `passkey_added`.
+	pub kind: EventKind,
+	/// What it concerns, such as the app that was connected.
+	#[serde(default)]
+	pub detail: Option<String>,
+	/// When it happened.
+	pub at: Timestamp,
+	/// The browser it came from, such as "Chrome", when it said.
+	#[serde(default)]
+	pub browser: Option<String>,
+	/// The browser's version, as it gave it.
+	#[serde(default)]
+	pub browser_version: Option<String>,
+	/// The operating system, such as "macOS".
+	#[serde(default)]
+	pub os: Option<String>,
+	/// The IP address it came from.
+	#[serde(default)]
+	pub ip_address: Option<String>,
+	/// Roughly where that was, when the server knew.
 	#[serde(default)]
 	pub place: Option<Place>,
 }

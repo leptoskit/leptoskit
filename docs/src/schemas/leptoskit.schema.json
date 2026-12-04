@@ -570,6 +570,11 @@
 					"default": 15,
 					"minimum": 0
 				},
+				"account_deletion": {
+					"description": "Whether people may delete their own account, from the account\npage. On by default, as app stores require; administrators can\ndelete accounts either way.",
+					"type": "boolean",
+					"default": true
+				},
 				"app_name": {
 					"description": "The app's name, as emails say it. Defaults to `app.name`.",
 					"type": [

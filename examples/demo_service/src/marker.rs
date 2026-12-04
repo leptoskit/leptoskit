@@ -48,7 +48,9 @@ use sha2::Sha256;
 /// Cloud control environment snapshots. Format 10 includes the sign-in
 /// changes (more email addresses, and the sessions' device details and
 /// device keys) and the notifications service's prefixed table names.
-pub const GENERATION_FORMAT: u32 = 10;
+/// Format 11 includes where each sign-in event happened, and the indexes
+/// that page an account's recent activity.
+pub const GENERATION_FORMAT: u32 = 11;
 
 /// `published` inside the generation directory.
 const FILE: &str = "published";

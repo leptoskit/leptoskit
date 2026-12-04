@@ -414,6 +414,56 @@ Adding, choosing the primary address, and removing one need a recent sign-in or 
 
 When another account already has the address, the code proved the person receives its mail, which signs in to that account anyway. So `confirm_email()` answers `EmailConfirmed::Merge`, and the account can be merged into this one, as [connecting a provider](#connecting-disconnecting-and-merging) does, with that account's second factor when it has one. Where emailed codes don't sign in (`[auth] methods` leaves out `email`), it answers `email_in_use` instead.
 
+### Show what happened lately
+
+A "recent activity" list shows the person what happened to their account: each sign-in, failed attempt, new passkey, changed password, connected app, and so on, newest first, with the browser and roughly where it came from. Something they don't recognise is their cue to sign that device out and change what they need to.
+
+```rust
+use leptoskit::auth::ActivityQuery;
+use leptoskit::auth::client::activity;
+use leptoskit::auth::client::use_activity;
+
+let newest = use_activity();                    // Vec<Activity>, 50 at most, newest first
+let older = use_query(activity(), move || ActivityQuery { before: Some(last.id) });
+```
+
+Each `Activity` has its `kind` (an `EventKind`, such as `SignedIn` or `PasskeyAdded`), `at`, and a `detail` for some kinds, such as the name of a connected app. Like a [`Device`](#show-where-theyre-signed-in), it has the `browser`, `browser_version`, `os`, `ip_address`, and `place`. Asking for the entries `before` the last one pages back through the rest. On the server it's `auth.activity(account, before)`, and over HTTP `GET /auth/activity?before=<id>`. Each person sees only their own account's entries, and never a credential.
+
+### Let them delete their account
+
+People can delete their own account. Apple's and Google's stores require it of apps that let people make one ([Apple](https://developer.apple.com/support/offering-account-deletion-in-your-app), [Google Play](https://support.google.com/googleplay/android-developer/answer/13327111)), so it's on by default.
+
+```rust
+use leptoskit::auth::client::delete_account;
+
+let delete = use_mutation(delete_account());
+delete.mutate(());                              // gone: every device signed out, the session query `None`
+```
+
+It asks for proof first, as the other dangerous changes do: a [step-up](#sensitive-actions-step-up) when the account has a second factor, otherwise a sign-in within the last 10 minutes. Until then it answers `step_up_required` or `reauthenticate`. Then the account goes for good: its sign-in methods, sessions, and history, the provider tokens it kept (revoked first, where providers allow it), and every row of yours whose foreign key to the account says `on_delete = cascade`. One audit entry, which names only the account's ID, says it went, and the address its mail went to hears that it's gone. On the server it's `auth.delete_own_account(&me, &request)`, and over HTTP `POST /auth/account/delete`.
+
+Rows you keep after someone leaves, such as posts others replied to, or an account that mustn't go yet, such as the last owner of a team others are in, are yours to deal with in `OnDeleteAccount`. It runs in the transaction that deletes the account, before the account goes, so an error there deletes nothing:
+
+```rust
+impl auth::OnDeleteAccount for User {
+	async fn on_delete_account(tx: &Tx, account: Id<auth::Account>) -> auth::Result<()> {
+		if Team::query().filter(|team| team.owner_id.eq(account.into())).exists(tx).await? {
+			return Err(auth::AuthError::delete_refused("hand your teams to someone else first"));
+		}
+		Post::update()
+			.filter(|post| post.author_id.eq(Some(account.into())))
+			.set(|post| post.author_id, None)
+			.run(tx)
+			.await?;
+		Ok(())
+	}
+}
+
+let auth = Auth::from_config(&db, &config)?.on_sign_up::<User>().on_delete_account::<User>().build()?;
+```
+
+The person sees your reason, with the error `delete_refused`. Where accounts are closed some other way, such as by your support team, turn it off with `account_deletion = false` under `[auth]`, or `.account_deletion(false)` on the builder; `auth.delete_account(account, &request)` still deletes one, for an administrator.
+
 ## Two-step verification
 
 An emailed code proves someone can read the inbox, so whoever gets into a person's email can also get into their account. Two-step verification closes that gap: the person turns on an authenticator app, such as 1Password, Google Authenticator, or the iPhone's Passwords app, and from then on signing in asks for the six-digit code it shows after the emailed one.

@@ -22,12 +22,16 @@ use axum::response::Response;
 use axum::routing::get;
 use axum::routing::post;
 use http_body_util::BodyExt;
+use leptoskit_auth::Account;
+use leptoskit_auth::Activity;
 use leptoskit_auth::Auth;
 use leptoskit_auth::Device;
 use leptoskit_auth::DeviceKind;
 use leptoskit_auth::EdgeHeaders;
+use leptoskit_auth::EmailAddress;
 use leptoskit_auth::ErrorResponse;
 use leptoskit_auth::Event;
+use leptoskit_auth::EventKind;
 use leptoskit_auth::Factor;
 use leptoskit_auth::Keys;
 use leptoskit_auth::Limit;
@@ -2068,4 +2072,312 @@ async fn a_delegated_request_is_the_granting_persons_from_any_site() {
 	let app = router.oneshot(post_to("/app")).await.unwrap();
 	assert_eq!(app.status(), StatusCode::OK);
 	assert_eq!(text(app).await, "worker");
+}
+
+/// Puts every session's sign-in, and any step-up, `minutes` in the past.
+async fn age_sign_ins(db: &Db, minutes: i64) {
+	use leptoskit_db::Connection;
+
+	db.system("test: age sign-ins")
+		.execute(leptoskit_db::Statement {
+			sql: "UPDATE auth_sessions SET authenticated_at = ?1, mfa_at = CASE WHEN mfa_at IS \
+			      NULL THEN NULL ELSE ?1 END"
+				.into(),
+			args: vec![leptoskit_db::Value::Timestamp(
+				leptoskit_db::now() - chrono::TimeDelta::minutes(minutes),
+			)],
+		})
+		.await
+		.unwrap();
+}
+
+/// Keeps the account of `keep@example.com`, as an app keeps the last owner
+/// of a team until someone else owns it.
+struct KeepOne;
+
+impl leptoskit_auth::OnDeleteAccount for KeepOne {
+	async fn on_delete_account(
+		tx: &leptoskit_db::Tx,
+		account: leptoskit_db::Id<Account>,
+	) -> leptoskit_auth::Result<()> {
+		let address = EmailAddress::query()
+			.filter(|email| email.account_id.eq(account))
+			.first(tx)
+			.await?
+			.map(|email| email.address.to_string());
+
+		if address.as_deref() == Some("keep@example.com") {
+			return Err(leptoskit_auth::AuthError::delete_refused(
+				"hand your teams to someone else first",
+			));
+		}
+
+		Ok(())
+	}
+}
+
+#[tokio::test]
+async fn people_delete_their_own_account_once_they_prove_its_them() {
+	let app = app(leptoskit_auth::AuthBuilder::on_delete_account::<KeepOne>).await;
+	let delete = async |cookie: &str| {
+		app.call("POST", "/auth/account/delete", None, Some(cookie))
+			.await
+	};
+	let laptop = app.sign_in("ada@example.com").await;
+	let phone = app.sign_in("ada@example.com").await;
+	let bob = app.sign_in("bob@example.com").await;
+
+	// A sign-in from an hour ago isn't proof enough.
+	age_sign_ins(&app.db, 60).await;
+	let stale = delete(&laptop).await;
+	assert_eq!(stale.status(), StatusCode::FORBIDDEN);
+	let stale: ErrorResponse = body(stale).await;
+	assert_eq!(stale.error, "reauthenticate");
+
+	// One from just now is.
+	let fresh = app.sign_in("ada@example.com").await;
+	let deleted = delete(&fresh).await;
+	assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+	assert!(
+		set_cookies(&deleted)
+			.iter()
+			.any(|cookie| cookie.starts_with("__Host-session=;") && cookie.contains("Max-Age=0")),
+		"{:?}",
+		set_cookies(&deleted)
+	);
+	for (cookie, status) in [
+		(&laptop, StatusCode::UNAUTHORIZED),
+		(&phone, StatusCode::UNAUTHORIZED),
+		(&fresh, StatusCode::UNAUTHORIZED),
+		(&bob, StatusCode::OK),
+	] {
+		assert_eq!(
+			app.call("GET", "/me", None, Some(cookie)).await.status(),
+			status
+		);
+	}
+
+	// Its methods and history went with it; one entry says it went.
+	let system = app.db.system("test");
+	assert_eq!(Account::query().count(&system).await.unwrap(), 1);
+	assert_eq!(EmailAddress::query().count(&system).await.unwrap(), 1);
+	let deleted = Event::query()
+		.filter(|event| event.kind.eq(EventKind::AccountDeleted))
+		.all(&system)
+		.await
+		.unwrap();
+	assert_eq!(deleted.len(), 1);
+	assert_eq!(deleted[0].account_id, None);
+	assert_eq!(
+		Event::query()
+			.filter(|event| event.kind.eq(EventKind::SignedIn))
+			.count(&system)
+			.await
+			.unwrap(),
+		1,
+		"only Bob's sign-in is left"
+	);
+	let goodbye = app.mailbox.latest_to("ada@example.com").unwrap();
+	assert!(
+		goodbye.subject.ends_with("Your account was deleted"),
+		"{}",
+		goodbye.subject
+	);
+
+	// The app can say no, and nothing goes.
+	let keep = app.sign_in("keep@example.com").await;
+	let refused = delete(&keep).await;
+	assert_eq!(refused.status(), StatusCode::CONFLICT);
+	let refused: ErrorResponse = body(refused).await;
+	assert_eq!(refused.error, "delete_refused");
+	assert_eq!(refused.message, "hand your teams to someone else first");
+	assert_eq!(
+		app.call("GET", "/me", None, Some(&keep)).await.status(),
+		StatusCode::OK
+	);
+
+	// Signing up again starts afresh.
+	let again = app.sign_in("ada@example.com").await;
+	let history: Vec<Activity> =
+		body(app.call("GET", "/auth/activity", None, Some(&again)).await).await;
+	let kinds = history.iter().map(|entry| entry.kind).collect::<Vec<_>>();
+	assert_eq!(kinds, [EventKind::SignedIn, EventKind::SignedUp]);
+}
+
+#[tokio::test]
+async fn an_account_with_a_second_factor_steps_up_to_delete_itself() {
+	let app = app(|builder| builder).await;
+	let cookie = app.sign_in("ada@example.com").await;
+	let codes = browser_turns_on(&app, &cookie).await;
+	let laptop = browser_second_step(&app, &codes).await;
+
+	// Signing in with two steps a while ago isn't enough.
+	age_sign_ins(&app.db, 60).await;
+	let refused = app
+		.call("POST", "/auth/account/delete", None, Some(&laptop))
+		.await;
+	assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+	let refused: ErrorResponse = body(refused).await;
+	assert_eq!(refused.error, "step_up_required");
+
+	let stepped_up = app
+		.call(
+			"POST",
+			"/auth/step-up",
+			Some(json!({ "code": codes[2] })),
+			Some(&laptop),
+		)
+		.await;
+	assert_eq!(stepped_up.status(), StatusCode::OK);
+	let laptop = session_cookie(&stepped_up);
+	let deleted = app
+		.call("POST", "/auth/account/delete", None, Some(&laptop))
+		.await;
+	assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+	assert_eq!(
+		Account::query()
+			.count(&app.db.system("test"))
+			.await
+			.unwrap(),
+		0
+	);
+}
+
+#[tokio::test]
+async fn an_app_can_keep_people_from_deleting_their_own_account() {
+	let app = app(|builder| builder.account_deletion(false)).await;
+	let cookie = app.sign_in("ada@example.com").await;
+	let refused = app
+		.call("POST", "/auth/account/delete", None, Some(&cookie))
+		.await;
+	assert_eq!(refused.status(), StatusCode::NOT_IMPLEMENTED);
+	let refused: ErrorResponse = body(refused).await;
+	assert_eq!(refused.error, "unsupported");
+	assert_eq!(
+		app.call("GET", "/me", None, Some(&cookie)).await.status(),
+		StatusCode::OK
+	);
+
+	// Nobody signed in deletes nothing.
+	let anonymous = app.call("POST", "/auth/account/delete", None, None).await;
+	assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn recent_activity_says_what_happened_and_from_where() {
+	let app = app(|builder| {
+		builder
+			.dev_sign_in()
+			.client_ip_header("CF-Connecting-IP")
+			.locate(EdgeHeaders::cloudflare())
+	})
+	.await;
+	let sign_in = async |ip: &str, place: Option<(&str, &str)>| {
+		let response = app
+			.send(located(
+				"POST",
+				"/auth/dev/sign-in",
+				ip,
+				place,
+				None,
+				Some(json!({ "email": "ada@example.com" })),
+			))
+			.await;
+		assert_eq!(response.status(), StatusCode::OK);
+		session_cookie(&response)
+	};
+	let activity = async |cookie: &str, query: &str| -> Vec<Activity> {
+		let response = app
+			.call("GET", &format!("/auth/activity{query}"), None, Some(cookie))
+			.await;
+		assert_eq!(response.status(), StatusCode::OK);
+		body(response).await
+	};
+
+	let laptop = sign_in("203.0.113.9", Some(("Lagos", "NG"))).await;
+	sign_in("198.51.100.4", None).await;
+	let bob = app.sign_in("bob@example.com").await;
+
+	// Newest first: two sign-ins, and the sign-up that came with the first.
+	let listed = activity(&laptop, "").await;
+	let kinds = listed.iter().map(|entry| entry.kind).collect::<Vec<_>>();
+	assert_eq!(
+		kinds,
+		[
+			EventKind::SignedIn,
+			EventKind::SignedIn,
+			EventKind::SignedUp
+		]
+	);
+	assert_eq!(listed[0].ip_address.as_deref(), Some("198.51.100.4"));
+	assert_eq!(listed[0].place, None);
+	let first = &listed[1];
+	assert_eq!(first.browser.as_deref(), Some("Chrome"));
+	assert_eq!(first.browser_version.as_deref(), Some("131.0.0.0"));
+	assert_eq!(first.os.as_deref(), Some("macOS"));
+	assert_eq!(first.ip_address.as_deref(), Some("203.0.113.9"));
+	assert_eq!(first.place, Place::new(Some("Lagos"), Some("NG")));
+	assert!(listed[0].at >= first.at);
+
+	// Each person sees only their own.
+	let bobs = activity(&bob, "").await;
+	assert_eq!(bobs.len(), 2);
+	let response = app
+		.call(
+			"GET",
+			&format!("/auth/activity?before={}", listed[0].id),
+			None,
+			Some(&bob),
+		)
+		.await;
+	assert_eq!(response.status(), StatusCode::NOT_FOUND);
+	assert_eq!(
+		app.call("GET", "/auth/activity", None, None).await.status(),
+		StatusCode::UNAUTHORIZED
+	);
+
+	// Fifty at a time, then the ones before the last.
+	let me: leptoskit_db::Id<Account> = text(app.call("GET", "/me", None, Some(&laptop)).await)
+		.await
+		.parse()
+		.unwrap();
+	let system = app.db.system("test");
+	for _ in 0..55 {
+		use leptoskit_db::Connection;
+
+		// The tables' own writes are the crate's, so the test writes SQL.
+		system
+			.execute(leptoskit_db::Statement {
+				sql: "INSERT INTO auth_events (id, account_id, kind, created_at) VALUES (?1, ?2, \
+				      'code_sent', ?3)"
+					.into(),
+				args: vec![
+					leptoskit_db::Value::Uuid(leptoskit_db::Id::<Event>::new().uuid()),
+					leptoskit_db::Value::Uuid(me.uuid()),
+					leptoskit_db::Value::Timestamp(leptoskit_db::now()),
+				],
+			})
+			.await
+			.unwrap();
+	}
+	let page = activity(&laptop, "").await;
+	assert_eq!(page.len(), 50);
+	assert!(page.iter().all(|entry| entry.kind == EventKind::CodeSent));
+	let rest = activity(&laptop, &format!("?before={}", page[49].id)).await;
+	let kinds = rest.iter().map(|entry| entry.kind).collect::<Vec<_>>();
+	assert_eq!(kinds.len(), 8);
+	assert_eq!(
+		kinds[5..],
+		[
+			EventKind::SignedIn,
+			EventKind::SignedIn,
+			EventKind::SignedUp
+		]
+	);
+	assert!(page.iter().chain(&rest).all(|entry| {
+		page.iter()
+			.chain(&rest)
+			.filter(|other| other.id == entry.id)
+			.count() == 1
+	}));
 }

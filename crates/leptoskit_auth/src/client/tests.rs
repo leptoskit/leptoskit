@@ -21,7 +21,9 @@ use leptoskit_query::BoxFuture;
 use tower::ServiceExt;
 
 use super::*;
+use crate::Account;
 use crate::Auth;
+use crate::EventKind;
 use crate::Keys;
 use crate::Limit;
 use crate::Limits;
@@ -633,6 +635,45 @@ async fn a_native_app_manages_email_addresses_with_tokens() {
 	manages_email_addresses(&server, || server.native().device()).await;
 }
 
+/// Reads the account's recent activity a page at a time, then deletes the
+/// account, the same on every platform.
+async fn reads_activity_and_deletes_the_account(server: &Server, device: impl Fn() -> Device) {
+	let laptop = device();
+	sign_in(server, &laptop).await;
+	let newest = laptop.api.activity(None).await.unwrap();
+	let kinds = newest.iter().map(|entry| entry.kind).collect::<Vec<_>>();
+	assert_eq!(kinds, [EventKind::SignedIn, EventKind::SignedUp]);
+	let older = laptop.api.activity(Some(newest[0].id)).await.unwrap();
+	assert_eq!(older, newest[1..]);
+
+	laptop.api.delete_account().await.unwrap();
+	assert!(!(laptop.held)(), "it forgets the credentials");
+	assert_eq!(session_id(&laptop).await, None);
+	assert_eq!(
+		laptop.api.activity(None).await.unwrap_err().error,
+		"signed_out"
+	);
+	assert_eq!(
+		Account::query()
+			.count(&server.db.system("test"))
+			.await
+			.unwrap(),
+		0
+	);
+}
+
+#[tokio::test]
+async fn a_browser_reads_its_activity_and_deletes_its_account() {
+	let server = Server::new().await;
+	reads_activity_and_deletes_the_account(&server, || server.browser()).await;
+}
+
+#[tokio::test]
+async fn a_native_app_reads_its_activity_and_deletes_its_account() {
+	let server = Server::new().await;
+	reads_activity_and_deletes_the_account(&server, || server.native().device()).await;
+}
+
 #[tokio::test]
 async fn a_browser_uses_two_step_verification_with_its_cookies() {
 	let server = Server::new().await;
@@ -1189,7 +1230,7 @@ async fn the_scopes_call_the_configured_client() {
 /// The code an authenticator app shows for the account's secret, `offset`
 /// steps from now.
 #[cfg(feature = "password")]
-async fn totp_code(server: &Server, account: Id<crate::Account>, offset: i64) -> String {
+async fn totp_code(server: &Server, account: Id<Account>, offset: i64) -> String {
 	let row = crate::TotpSecret::query()
 		.first(&server.db.system("test"))
 		.await
@@ -1583,6 +1624,7 @@ async fn server_rendering_reads_the_requests_session() {
 			.map(|_| ()),
 		Rendering.make_email_primary(Id::new()).await,
 		Rendering.remove_email(Id::new()).await,
+		Rendering.delete_account().await,
 		Rendering.merge_accounts(MergeInput::default()).await,
 		Rendering.cancel_merge().await,
 	] {
@@ -1599,6 +1641,7 @@ async fn server_rendering_reads_the_requests_session() {
 		Rendering.providers().await.map(|_| ()),
 		Rendering.identities().await.map(|_| ()),
 		Rendering.emails().await.map(|_| ()),
+		Rendering.activity(None).await.map(|_| ()),
 		Rendering.merge_offer().await.map(|_| ()),
 		Rendering.wallet_settings().await.map(|_| ()),
 		Rendering.wallets().await.map(|_| ()),
