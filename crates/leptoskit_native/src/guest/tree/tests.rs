@@ -232,6 +232,79 @@ fn refreshing_bindings_sends_only_the_labels_that_changed() {
 }
 
 #[test]
+fn a_refresh_reads_only_the_bindings_whose_signals_changed() {
+	use crate::reactive::RwSignal;
+
+	let owner = reactive_graph::owner::Owner::new();
+	owner.set();
+	let first = RwSignal::new(0);
+	let second = RwSignal::new(0);
+	let reads = Arc::new([AtomicI32::new(0), AtomicI32::new(0)]);
+	let label = |index: usize, signal: RwSignal<i32>| {
+		let reads = Arc::clone(&reads);
+		Element::text_from(move || {
+			reads[index].fetch_add(1, Ordering::Relaxed);
+			format!("{index}: {}", signal.get())
+		})
+	};
+	let mut tree = Tree::default();
+	let mut host = RecordedHost::default();
+	tree.update(
+		Element::view().children([label(0, first), label(1, second)]),
+		&mut host,
+	);
+	let count = |index: usize| reads[index].load(Ordering::Relaxed);
+	let built = [count(0), count(1)];
+
+	// The first refresh reads each binding once, which subscribes it.
+	assert!(!tree.refresh_reactive(&mut host));
+	assert_eq!([count(0), count(1)], [built[0] + 1, built[1] + 1]);
+
+	// A frame that changed nothing reads nothing.
+	assert!(!tree.refresh_reactive(&mut host));
+	assert_eq!([count(0), count(1)], [built[0] + 1, built[1] + 1]);
+
+	// Several writes before a frame read the label once.
+	second.set(1);
+	second.set(2);
+	assert!(tree.refresh_reactive(&mut host));
+	assert_eq!([count(0), count(1)], [built[0] + 1, built[1] + 2]);
+	assert!(texts(&host).iter().any(|text| text == "1: 2"));
+	assert!(texts(&host).iter().any(|text| text == "0: 0"));
+}
+
+#[test]
+fn a_label_built_again_follows_the_signal_it_reads_now() {
+	use crate::reactive::RwSignal;
+
+	let owner = reactive_graph::owner::Owner::new();
+	owner.set();
+	let first = RwSignal::new(0);
+	let second = RwSignal::new(10);
+	let screen = |signal: RwSignal<i32>| {
+		Element::view().child(Element::text_from(move || signal.get().to_string()))
+	};
+	let mut tree = Tree::default();
+	let mut host = RecordedHost::default();
+	tree.update(screen(first), &mut host);
+	tree.refresh_reactive(&mut host);
+
+	// The same node, built again with a binding that reads another signal.
+	tree.update(screen(second), &mut host);
+	tree.refresh_reactive(&mut host);
+	assert_eq!(texts(&host), ["10"]);
+
+	second.set(11);
+	assert!(tree.refresh_reactive(&mut host));
+	assert_eq!(texts(&host), ["11"]);
+
+	// The signal the old binding read no longer reaches the label.
+	first.set(5);
+	assert!(!tree.refresh_reactive(&mut host));
+	assert_eq!(texts(&host), ["11"]);
+}
+
+#[test]
 fn removing_and_replacing_subtrees_removes_stale_host_nodes() {
 	let mut tree = Tree::default();
 	let mut host = RecordedHost::default();
