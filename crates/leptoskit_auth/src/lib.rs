@@ -79,6 +79,8 @@ mod config;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod email;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
+mod emails;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod error;
 
 #[cfg(any(feature = "postgres", feature = "sqlite"))]

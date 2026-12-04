@@ -62,7 +62,11 @@ use serde::Serialize;
 
 pub use self::qr::QrCode;
 pub use self::qr::qr_code;
+use crate::ConfirmEmail;
 use crate::Device;
+use crate::EmailAddress;
+use crate::EmailConfirmed;
+use crate::EmailInfo;
 use crate::ErrorResponse;
 use crate::Factor;
 use crate::Identity;
@@ -364,6 +368,11 @@ pub(crate) trait Api: Send + Sync + 'static {
 	fn revoke(&self, id: Id<Session>) -> Pending<'_, bool>;
 	fn revoke_others(&self) -> Pending<'_, ()>;
 	fn sign_out_everywhere(&self) -> Pending<'_, ()>;
+	fn emails(&self) -> Pending<'_, Vec<EmailInfo>>;
+	fn add_email(&self, email: String) -> Pending<'_, ()>;
+	fn confirm_email(&self, input: ConfirmEmail) -> Pending<'_, EmailConfirmed>;
+	fn make_email_primary(&self, id: Id<EmailAddress>) -> Pending<'_, ()>;
+	fn remove_email(&self, id: Id<EmailAddress>) -> Pending<'_, ()>;
 	fn passkey_sign_in(&self, mode: PasskeyMode) -> Pending<'_, PublicSession>;
 	fn cancel_passkey(&self);
 	fn add_passkey(&self, name: Option<String>) -> Pending<'_, PasskeyAdded>;
@@ -782,6 +791,70 @@ pub fn sign_out_everywhere_mutation() -> MutationScope<(), (), ErrorResponse> {
 	})
 }
 
+/// The email addresses query: the signed-in person's addresses, the
+/// primary one first.
+pub fn emails() -> QueryScope<(), Vec<EmailInfo>, ErrorResponse> {
+	QueryScope::new(|()| async { api().emails().await })
+}
+
+/// The signed-in person's email addresses, as a query handle.
+#[track_caller]
+pub fn use_emails() -> QueryHandle<Vec<EmailInfo>, ErrorResponse> {
+	use_query(emails(), || ())
+}
+
+/// Emails a code to an address the signed-in person is adding, after a
+/// fresh sign-in or step-up. [`confirm_email`] takes the code.
+///
+/// Fails with `invalid_email`, `already_added`, `reauthenticate` or
+/// `step_up_required` (sign in again, or step up, first), `rate_limited`,
+/// or `mail`.
+pub fn add_email() -> MutationScope<String, (), ErrorResponse> {
+	MutationScope::new(|email: String| async move { api().add_email(email).await })
+}
+
+/// Adds the address with the code [`add_email`] sent it. On success, the
+/// email addresses query refetches, and after [`EmailConfirmed::Merge`],
+/// when another account has the address, the merge offer query too.
+///
+/// Fails with `invalid_code`, `rate_limited`, or `email_in_use` when
+/// another account has it and email codes don't sign in here.
+pub fn confirm_email() -> MutationScope<ConfirmEmail, EmailConfirmed, ErrorResponse> {
+	MutationScope::new(|input: ConfirmEmail| async move { api().confirm_email(input).await })
+		.with_on_success_async(|args| async move {
+			args.client.invalidate_scope(&emails()).await;
+
+			if args.data == EmailConfirmed::Merge {
+				args.client.invalidate_scope(&merge_offer()).await;
+			}
+		})
+}
+
+/// Sends the account's mail to another of its confirmed addresses, after a
+/// fresh sign-in or step-up. On success, the email addresses query
+/// refetches.
+///
+/// Fails with `reauthenticate`, `step_up_required`, or `not_found`.
+pub fn make_email_primary() -> MutationScope<Id<EmailAddress>, (), ErrorResponse> {
+	MutationScope::new(|id: Id<EmailAddress>| async move { api().make_email_primary(id).await })
+		.with_on_success_async(|args| async move {
+			args.client.invalidate_scope(&emails()).await;
+		})
+}
+
+/// Removes an address, after a fresh sign-in or step-up. On success, the
+/// email addresses query refetches.
+///
+/// Fails with `reauthenticate`, `step_up_required`, `not_found`,
+/// `primary_email` for the primary address while there are others, or
+/// `last_sign_in_method`.
+pub fn remove_email() -> MutationScope<Id<EmailAddress>, (), ErrorResponse> {
+	MutationScope::new(|id: Id<EmailAddress>| async move { api().remove_email(id).await })
+		.with_on_success_async(|args| async move {
+			args.client.invalidate_scope(&emails()).await;
+		})
+}
+
 /// Signs in with a passkey: in the browser's dialog or the device's own
 /// passkey sheet, or from the email field's autofill. A passkey that
 /// verifies its user is two factors in one, so there's no second step. On
@@ -985,8 +1058,8 @@ pub fn use_merge_offer() -> QueryHandle<Option<MergeOffer>, ErrorResponse> {
 }
 
 /// Merges the other account into this one, as the offer says. It can't be
-/// undone: `confirm` must be `true`. On success, the merge offer, connected
-/// accounts, passkeys, and two-step queries refetch.
+/// undone: `confirm` must be `true`. On success, the merge offer, email
+/// addresses, connected accounts, passkeys, and two-step queries refetch.
 ///
 /// Fails with `reauthenticate` or `step_up_required` (for this account, or
 /// when the other account's second factor is missing), `invalid_code` or
@@ -996,6 +1069,7 @@ pub fn merge_accounts() -> MutationScope<MergeInput, (), ErrorResponse> {
 	MutationScope::new(|input: MergeInput| async move { api().merge_accounts(input).await })
 		.with_on_success_async(|args| async move {
 			args.client.invalidate_scope(&merge_offer()).await;
+			args.client.invalidate_scope(&emails()).await;
 			args.client.invalidate_scope(&identities()).await;
 			args.client.invalidate_scope(&passkeys()).await;
 			args.client.invalidate_scope(&mfa()).await;

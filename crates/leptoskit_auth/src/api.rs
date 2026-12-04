@@ -12,6 +12,7 @@ pub use webauthn_rs_proto::PublicKeyCredential;
 pub use webauthn_rs_proto::RegisterPublicKeyCredential;
 pub use webauthn_rs_proto::RequestChallengeResponse;
 
+use crate::EmailAddress;
 use crate::Identity;
 use crate::Passkey;
 use crate::PublicSession;
@@ -39,6 +40,77 @@ pub struct VerifyCode {
 	/// list of signed-in devices. Browsers are named from their user agent.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub device_name: Option<String>,
+}
+
+/// One of the signed-in person's email addresses, as `GET /auth/emails`
+/// lists them: the primary one first, then the oldest.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EmailInfo {
+	/// The address's row.
+	pub id: Id<EmailAddress>,
+	/// The address, trimmed and lowercased.
+	pub email: String,
+	/// Whether the account's mail goes here.
+	pub primary: bool,
+	/// When the account last proved it receives mail here.
+	pub verified_at: Option<Timestamp>,
+	/// When it was added.
+	pub created_at: Timestamp,
+}
+
+/// The body of `POST /auth/emails`: an address to add to the signed-in
+/// account, which gets a code to confirm it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AddEmail {
+	/// The address.
+	pub email: String,
+}
+
+/// The body of `POST /auth/emails/confirm`.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfirmEmail {
+	/// The address the code was sent to.
+	pub email: String,
+	/// The code, as typed.
+	pub code: String,
+}
+
+impl std::fmt::Debug for ConfirmEmail {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("ConfirmEmail")
+			.field("email", &self.email)
+			.finish_non_exhaustive()
+	}
+}
+
+/// How confirming an address ended, as `POST /auth/emails/confirm` answers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "outcome", content = "email")]
+#[allow(
+	variant_size_differences,
+	reason = "one is made per confirmation, and never kept in bulk"
+)]
+pub enum EmailConfirmed {
+	/// It's on the signed-in account now.
+	Added(EmailInfo),
+	/// Another account has it, and the code proved it's the person's, so
+	/// that account can be merged into this one: `GET /auth/merge`
+	/// describes it.
+	Merge,
+}
+
+/// The body of `POST /auth/emails/primary`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MakeEmailPrimary {
+	/// The address to send the account's mail to.
+	pub id: Id<EmailAddress>,
+}
+
+/// The body of `POST /auth/emails/remove`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoveEmail {
+	/// The address to remove.
+	pub id: Id<EmailAddress>,
 }
 
 /// How a device keeps its session token.
@@ -384,7 +456,8 @@ pub struct ErrorResponse {
 	/// `invalid_code`, `rate_limited`, `disabled`, `locked`, `signed_out`,
 	/// `sign_in_expired`, `step_up_required`, `reauthenticate`,
 	/// `already_enrolled`, `not_enrolled`, `mfa_required`, `passkey_failed`,
-	/// `last_sign_in_method`, `not_found`, `invalid_name`,
+	/// `last_sign_in_method`, `already_added`, `primary_email`,
+	/// `email_in_use`, `not_found`, `invalid_name`,
 	/// `unknown_provider`, `provider`, `invalid_redirect`, `cancelled`,
 	/// `wallet_failed`, `wallet_in_use`, `unknown_wallet`, `proof_required`,
 	/// `merge_conflict`, `invalid_password`, `weak_password`, `unsupported`,

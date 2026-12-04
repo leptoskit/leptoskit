@@ -103,8 +103,62 @@ pub trait EmailRenderer: Send + Sync + 'static {
 	/// Renders the one-time sign-in code email.
 	fn sign_in_code(&self, info: &SignInCodeEmail<'_>) -> RenderedMail;
 
+	/// Renders the code that confirms an address a signed-in person is
+	/// adding to their account. By default, [`DefaultEmailRenderer`]'s.
+	fn confirm_email_code(&self, info: &SignInCodeEmail<'_>) -> RenderedMail {
+		code_mail(info, CodeWords::confirm_email(info))
+	}
+
 	/// Renders an account security notification email.
 	fn security_notice(&self, info: &SecurityNoticeEmail<'_>) -> RenderedMail;
+}
+
+/// What a code email says around its code.
+struct CodeWords {
+	subject: String,
+	text: String,
+	preview: String,
+	heading: &'static str,
+	lead: String,
+}
+
+impl CodeWords {
+	fn sign_in(info: &SignInCodeEmail<'_>) -> Self {
+		let (app, code, minutes) = (info.app_name, info.code, info.expires_minutes);
+		Self {
+			subject: format!("Your {app} sign-in code: {code}"),
+			text: format!(
+				"Your code to sign in to {app} is {code}.\n\nIt works once, for the next \
+				 {minutes} minutes. If you didn't ask for it, you can ignore this email."
+			),
+			preview: format!("Your {app} sign-in code is {code} — valid for {minutes} minutes."),
+			heading: "Your sign-in code",
+			lead: format!(
+				"Enter this one-time code to sign in to {app}. It works once and expires in \
+				 {minutes} minutes."
+			),
+		}
+	}
+
+	fn confirm_email(info: &SignInCodeEmail<'_>) -> Self {
+		let (app, code, minutes) = (info.app_name, info.code, info.expires_minutes);
+		Self {
+			subject: format!("Your {app} confirmation code: {code}"),
+			text: format!(
+				"Your code to add this address to your {app} account is {code}.\n\nIt works \
+				 once, for the next {minutes} minutes. If you didn't ask for it, you can ignore \
+				 this email: the address isn't added without it."
+			),
+			preview: format!(
+				"Your {app} confirmation code is {code} — valid for {minutes} minutes."
+			),
+			heading: "Confirm your email address",
+			lead: format!(
+				"Enter this one-time code in {app} to add this address to your account. It works \
+				 once and expires in {minutes} minutes."
+			),
+		}
+	}
 }
 
 /// Built-in responsive HTML + plain-text email renderer powered by
@@ -114,80 +168,7 @@ pub struct DefaultEmailRenderer;
 
 impl EmailRenderer for DefaultEmailRenderer {
 	fn sign_in_code(&self, info: &SignInCodeEmail<'_>) -> RenderedMail {
-		let app = info.app_name;
-		let code = info.code;
-		let minutes = info.expires_minutes;
-		let subject = format!("Your {app} sign-in code: {code}");
-		let text = format!(
-			"Your code to sign in to {app} is {code}.\n\nIt works once, for the next {minutes} \
-			 minutes. If you didn't ask for it, you can ignore this email."
-		);
-
-		let document = Html()
-			.child(Head().title(&subject))
-			.child(Preview(format!(
-				"Your {app} sign-in code is {code} — valid for {minutes} minutes."
-			)))
-			.child(
-				Body()
-					.class(
-						"bg-[#f4f4f5] dark:bg-[#09090b] font-sans text-[#18181b] \
-						 dark:text-[#fafafa] py-10 px-4 antialiased",
-					)
-					.child(
-						Container()
-							.class(
-								"max-w-[560px] bg-white dark:bg-[#18181b] rounded-xl border \
-								 border-[#e4e4e7] dark:border-[#27272a] p-8",
-							)
-							.child(Text(app).class(
-								"m-0 mb-5 text-sm font-semibold tracking-wide text-[#52525b] \
-								 dark:text-[#a1a1aa]",
-							))
-							.child(Heading("Your sign-in code").class(
-								"m-0 mb-3 text-2xl font-semibold leading-tight text-[#18181b] \
-								 dark:text-[#fafafa]",
-							))
-							.child(
-								Text(format!(
-									"Enter this one-time code to sign in to {app}. It works once \
-									 and expires in {minutes} minutes."
-								))
-								.class(
-									"m-0 mb-6 text-sm leading-relaxed text-[#52525b] \
-									 dark:text-[#d4d4d8]",
-								),
-							)
-							.child(
-								Callout()
-									.class(
-										"bg-[#f4f4f5] dark:bg-[#27272a] border-[#e4e4e7] \
-										 dark:border-[#3f3f46] rounded-lg py-6 px-4 text-center",
-									)
-									.child(Text(code).class(
-										"m-0 font-mono text-3xl font-bold tracking-[0.22em] \
-										 tabular-nums text-[#18181b] dark:text-[#fafafa]",
-									)),
-							)
-							.child(Hr().class("my-6 border-[#e4e4e7] dark:border-[#27272a]"))
-							.child(
-								Text(
-									"If you didn't ask for this code, you can safely ignore this \
-									 email.",
-								)
-								.class(
-									"m-0 text-xs leading-relaxed text-[#71717a] \
-									 dark:text-[#a1a1aa]",
-								),
-							),
-					),
-			);
-
-		RenderedMail {
-			subject,
-			text,
-			html: Some(render_html(&document)),
-		}
+		code_mail(info, CodeWords::sign_in(info))
 	}
 
 	fn security_notice(&self, info: &SecurityNoticeEmail<'_>) -> RenderedMail {
@@ -251,6 +232,69 @@ impl EmailRenderer for DefaultEmailRenderer {
 			text,
 			html: Some(render_html(&document)),
 		}
+	}
+}
+
+/// [`DefaultEmailRenderer`]'s layout for an email that carries a code.
+fn code_mail(info: &SignInCodeEmail<'_>, words: CodeWords) -> RenderedMail {
+	let app = info.app_name;
+	let code = info.code;
+	let document = Html()
+		.child(Head().title(&words.subject))
+		.child(Preview(&words.preview))
+		.child(
+			Body()
+				.class(
+					"bg-[#f4f4f5] dark:bg-[#09090b] font-sans text-[#18181b] \
+					 dark:text-[#fafafa] py-10 px-4 antialiased",
+				)
+				.child(
+					Container()
+						.class(
+							"max-w-[560px] bg-white dark:bg-[#18181b] rounded-xl border \
+							 border-[#e4e4e7] dark:border-[#27272a] p-8",
+						)
+						.child(Text(app).class(
+							"m-0 mb-5 text-sm font-semibold tracking-wide text-[#52525b] \
+							 dark:text-[#a1a1aa]",
+						))
+						.child(Heading(words.heading).class(
+							"m-0 mb-3 text-2xl font-semibold leading-tight text-[#18181b] \
+							 dark:text-[#fafafa]",
+						))
+						.child(Text(&words.lead).class(
+							"m-0 mb-6 text-sm leading-relaxed text-[#52525b] \
+								 dark:text-[#d4d4d8]",
+						))
+						.child(
+							Callout()
+								.class(
+									"bg-[#f4f4f5] dark:bg-[#27272a] border-[#e4e4e7] \
+									 dark:border-[#3f3f46] rounded-lg py-6 px-4 text-center",
+								)
+								.child(Text(code).class(
+									"m-0 font-mono text-3xl font-bold tracking-[0.22em] \
+									 tabular-nums text-[#18181b] dark:text-[#fafafa]",
+								)),
+						)
+						.child(Hr().class("my-6 border-[#e4e4e7] dark:border-[#27272a]"))
+						.child(
+							Text(
+								"If you didn't ask for this code, you can safely ignore this \
+								 email.",
+							)
+							.class(
+								"m-0 text-xs leading-relaxed text-[#71717a] \
+								 dark:text-[#a1a1aa]",
+							),
+						),
+				),
+		);
+
+	RenderedMail {
+		subject: words.subject,
+		text: words.text,
+		html: Some(render_html(&document)),
 	}
 }
 
@@ -405,5 +449,25 @@ mod tests {
 		assert!(html.starts_with("<!DOCTYPE html"));
 		assert!(html.contains("482910"));
 		assert!(html.contains("Notes"));
+	}
+
+	#[test]
+	fn the_confirmation_email_says_what_the_code_is_for() {
+		let rendered = DefaultEmailRenderer.confirm_email_code(&SignInCodeEmail {
+			app_name: "Notes",
+			origin: Some("https://notes.example"),
+			recipient: "ada@example.com",
+			code: "482910",
+			expires_minutes: 10,
+		});
+		assert_eq!(rendered.subject, "Your Notes confirmation code: 482910");
+		assert!(
+			rendered
+				.text
+				.contains("add this address to your Notes account")
+		);
+		let html = rendered.html.expect("HTML body");
+		assert!(html.contains("Confirm your email address"));
+		assert!(html.contains("482910"));
 	}
 }

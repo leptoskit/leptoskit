@@ -1,6 +1,6 @@
 # Design brief: best-in-class sign-in, for apps and for LeptosKit Cloud
 
-Written 4 December 2026, against `main` at `c52b9ab2`. **Status: proposed.** It builds on [auth-plan.md](auth-plan.md), whose phases Auth 1–6 and IdP 1–3 are built, and on the [threat model](auth-threat-model.md).
+Written 4 December 2026, against `main` at `c52b9ab2`. **Status: accepted, in progress** (steps 1 to 3 of the order of work are done). It builds on [auth-plan.md](auth-plan.md), whose phases Auth 1–6 and IdP 1–3 are built, and on the [threat model](auth-threat-model.md).
 
 ## What the owner asked for
 
@@ -158,8 +158,8 @@ The console replaces its own account screens with `Account`, which gives it two-
 Each step is one small pull request, merged on its own:
 
 1. ~~Passkeys named after their provider~~ ([#1194](https://github.com/leptoskit/leptoskit/pull/1194)).
-2. This brief.
-3. Addresses: add, confirm, make primary, remove; confirm a provider's unvouched address.
+2. ~~This brief~~ (with #1194).
+3. ~~Addresses: add, confirm, make primary, remove; confirm a provider's unvouched address~~ (`src/emails.rs`).
 4. `email_trust` per provider, with the defaults above.
 5. Devices: browser and version, kind, IP address, place (`Locate`), and a new-device email.
 6. Delete account, and recent activity.
@@ -168,12 +168,14 @@ Each step is one small pull request, merged on its own:
 9. The identity provider: RFC 8414, RFC 9728 with the resource-server layer, RFC 8707, CIMD, `kind = "leptoskit"`, and `lk auth idp enable`.
 10. Second factors: default factor, Signals API, automatic passkey upgrades, device trust for passwords.
 11. Abuse protection, and the admin's Users area with impersonation.
-12. Organizations, then OpenID Connect SSO, SAML, domain verification, SCIM, and setup links (if decided below).
+12. Organizations, then OpenID Connect SSO, SAML, domain verification, SCIM, and setup links (decided below).
 
 ## Decisions for the owner
 
-1. **Organizations in `leptoskit_auth`.** Recommended: yes, behind a feature, with SSO, domains, and SCIM built on them and LeptosKit Cloud moving onto them. The alternative is SSO connections set app-wide with no organizations, which can't route each company to its own IdP or give its admin a setup link.
-2. **Auth hosted by LeptosKit Cloud.** Should Cloud also manage sign-in for apps deployed on it (a Users page per environment, SSO connections, setup links), as Clerk's and WorkOS's dashboards do? Recommended: later, once §5 and §7 exist, since it would be the admin's Users area over the same APIs.
+1. **Organizations in `leptoskit_auth`.** Decided 4 December 2026: yes, behind a feature, with SSO, domains, and SCIM built on them and LeptosKit Cloud moving onto them. The alternative was SSO connections set app-wide with no organizations, which can't route each company to its own IdP or give its admin a setup link.
+2. **Auth hosted by LeptosKit Cloud.** Should Cloud also manage sign-in for apps deployed on it (a Users page per environment, SSO connections, setup links), as Clerk's and WorkOS's dashboards do? Recommended: later, once §5 and §7 exist, since it would be the admin's Users area over the same APIs. Not decided yet.
+
+Merging: each PR in this stream is squash-merged as soon as it's ready, without waiting for its CI; main's CI is watched instead.
 
 ## Risks
 

@@ -337,6 +337,35 @@ everywhere.mutate(());                          // end them all, this one includ
 
 Each `Device` has the session's `device` label, when it signed in, when it was last used, and `current`, which marks the device you're on. Ending a device ends its session at once: its next request is signed out, and a native app's refresh token stops working with it. Each mutation refreshes the list, and signing out everywhere also clears the session query.
 
+### Manage their email addresses
+
+An account can have several addresses. Each one signs in with its emailed codes, and one, the primary address, gets the account's mail, such as security notices. People add an address by typing the code sent to it, so no one can claim an address they don't receive mail at.
+
+```rust
+use leptoskit::auth::ConfirmEmail;
+use leptoskit::auth::EmailConfirmed;
+use leptoskit::auth::client::add_email;
+use leptoskit::auth::client::confirm_email;
+use leptoskit::auth::client::make_email_primary;
+use leptoskit::auth::client::remove_email;
+use leptoskit::auth::client::use_emails;
+
+let emails = use_emails();                      // Vec<EmailInfo>, the primary one first
+let add = use_mutation(add_email());
+let confirm = use_mutation(confirm_email());
+let primary = use_mutation(make_email_primary());
+let remove = use_mutation(remove_email());
+
+add.mutate("ada@work.example".into());          // emails it a code
+confirm.mutate(ConfirmEmail { email: "ada@work.example".into(), code });
+primary.mutate(email.id);                       // send the account's mail there
+remove.mutate(email.id);
+```
+
+Adding, choosing the primary address, and removing one need a recent sign-in or step-up, as connecting a provider does, and the primary address hears about each change. The primary address can be removed only when it's the last, and the account must keep a way to sign in. A new address becomes the primary one when the account has none, as after signing up with a provider that didn't share one.
+
+When another account already has the address, the code proved the person receives its mail, which signs in to that account anyway. So `confirm_email()` answers `EmailConfirmed::Merge`, and the account can be merged into this one, as [connecting a provider](#connecting-disconnecting-and-merging) does, with that account's second factor when it has one. Where emailed codes don't sign in (`[auth] methods` leaves out `email`), it answers `email_in_use` instead.
+
 ## Two-step verification
 
 An emailed code proves someone can read the inbox, so whoever gets into a person's email can also get into their account. Two-step verification closes that gap: the person turns on an authenticator app, such as 1Password, Google Authenticator, or the iPhone's Passwords app, and from then on signing in asks for the six-digit code it shows after the emailed one.
