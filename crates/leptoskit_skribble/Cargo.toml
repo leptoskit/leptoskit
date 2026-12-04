@@ -14,13 +14,13 @@ description = "Hand-drawn components, charts, and maps for leptoskit, drawn by s
 
 [dependencies]
 leptoskit = { workspace = true }
+reactive_graph = { workspace = true }
 skribble_core = { workspace = true }
 
 [dev-dependencies]
 leptos = { workspace = true, features = ["ssr"] }
 leptoskit_native = { workspace = true, features = ["web"] }
 leptoskit_testing = { workspace = true }
-reactive_graph = { workspace = true }
 
 [lints]
 workspace = true
