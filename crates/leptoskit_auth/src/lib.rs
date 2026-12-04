@@ -109,6 +109,8 @@ mod mfa;
 )]
 mod oauth;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
+mod operators;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
 #[cfg_attr(
 	not(all(feature = "axum", feature = "passkey")),
 	allow(dead_code, reason = "the ceremonies and their routes use it")
@@ -272,6 +274,12 @@ pub use oauth::ProviderResponse;
 pub use oauth::ProviderStart;
 #[cfg(all(feature = "oauth", any(feature = "postgres", feature = "sqlite")))]
 pub use oauth::VERIFIED as PROVIDERS_VERIFIED;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use operators::IMPERSONATION_LIFETIME;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use operators::OPERATOR_WINDOW;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use operators::Operator;
 pub use passkey_providers::passkey_provider;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use passkeys::PasskeyAdded;

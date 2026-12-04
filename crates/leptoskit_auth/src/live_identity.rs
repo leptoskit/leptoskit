@@ -49,7 +49,7 @@ pub(crate) async fn lease(auth: &Auth, identity: &Identity) -> Result<IdentityLe
 		|| session
 			.access_expires_at
 			.is_some_and(|expires| expires <= now)
-		|| account.is_none_or(|account| account.disabled_at.is_some())
+		|| account.is_none_or(|account| crate::email::disabled(&account))
 	{
 		return Err(Error::unauthorized("the session has ended"));
 	}

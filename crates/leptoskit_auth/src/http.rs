@@ -38,7 +38,9 @@ use axum::response::IntoResponse;
 use axum::response::Response;
 use axum::routing::get;
 use axum::routing::post;
+use leptoskit_db::Id;
 
+use crate::Account;
 use crate::Activity;
 use crate::ActivityQuery;
 use crate::AddEmail;
@@ -59,6 +61,7 @@ use crate::MakeEmailPrimary;
 use crate::MergeAccounts;
 use crate::MergeOffer;
 use crate::MfaStatus;
+use crate::Operator;
 use crate::PasskeyAddedResponse;
 use crate::PasskeyAssertion;
 use crate::PasskeyInfo;
@@ -220,6 +223,11 @@ impl Auth {
 	/// | `POST /auth/wallets/update`          | label, public, signs in ([`UpdateWallet`])          |
 	/// | `POST /auth/wallets/unlink`          | unlinks one ([`UnlinkWallet`])                      |
 	/// | `POST /auth/wallets/sign-in/…`       | signs in: `options`, then it ([`WalletSignIn`])     |
+	/// | `GET /auth/operator/accounts`        | an operator's search ([`AccountSummary`])          |
+	/// | `GET /auth/operator/accounts/{id}`   | an account, to an operator ([`AccountOverview`])   |
+	/// | `GET /auth/operator/accounts/{id}/…` | `activity`, a page at a time ([`Activity`])        |
+	/// | `POST /auth/operator/…/{id}/disable` | disables one ([`DisableAccount`])                  |
+	/// | `POST /auth/operator/…/{id}/…`       | `enable`, `unlock`, `reset-two-step`, `delete`     |
 	///
 	/// The routes a way to sign in needs exist only while
 	/// [`AuthBuilder::sign_in_methods`](crate::AuthBuilder::sign_in_methods)
@@ -227,6 +235,10 @@ impl Auth {
 	/// discover none of it. `GET /auth/password/config` and
 	/// `GET /auth/wallets/config` stay, and say those are off. Without it,
 	/// every route is here.
+	///
+	/// The `/auth/operator` routes, for [`Operator`]s, exist only while
+	/// someone can be one: see
+	/// [`AuthBuilder::operator_roles`](crate::AuthBuilder::operator_roles).
 	///
 	/// In development,
 	/// [`AuthBuilder::dev_mailbox`](crate::AuthBuilder::dev_mailbox)
@@ -272,6 +284,32 @@ impl Auth {
 			router = router
 				.route("/auth/email/send", post(send_code))
 				.route("/auth/email/verify", post(verify_code));
+		}
+
+		if self.has_operators() {
+			router = router
+				.route("/auth/operator/accounts", get(operator_search))
+				.route("/auth/operator/accounts/{id}", get(operator_overview))
+				.route(
+					"/auth/operator/accounts/{id}/activity",
+					get(operator_activity),
+				)
+				.route(
+					"/auth/operator/accounts/{id}/disable",
+					post(operator_disable),
+				)
+				.route("/auth/operator/accounts/{id}/enable", post(operator_enable))
+				.route("/auth/operator/accounts/{id}/unlock", post(operator_unlock))
+				.route(
+					"/auth/operator/accounts/{id}/reset-two-step",
+					post(operator_reset_two_step),
+				)
+				.route("/auth/operator/accounts/{id}/delete", post(operator_delete))
+				.route(
+					"/auth/operator/accounts/{id}/impersonate",
+					post(operator_impersonate),
+				)
+				.route("/auth/impersonate", get(impersonate));
 		}
 
 		// Whether passwords and wallets work here, and which bot check runs,
@@ -408,6 +446,7 @@ impl Auth {
 			native_app: headers
 				.get(crate::CLIENT_HEADER)
 				.is_some_and(|client| client.as_bytes().eq_ignore_ascii_case(b"native")),
+			actor: None,
 		}
 	}
 
@@ -427,6 +466,12 @@ impl Auth {
 			None => None,
 		};
 
+		// Everything a session signed in as someone else does is the
+		// operator's doing.
+		let request = RequestInfo {
+			actor: resolved.as_ref().and_then(|resolved| resolved.impersonator),
+			..request
+		};
 		let (signed_in, enrolling) = match resolved {
 			Some(resolved) if resolved.enrolling => (None, Some(resolved.signed_in)),
 			Some(resolved) => (Some(resolved.signed_in), None),
@@ -909,6 +954,7 @@ impl AuthError {
 			Self::AddressNotAllowed(_) => (StatusCode::FORBIDDEN, "address_not_allowed"),
 			Self::WeakPassword(_) => (StatusCode::BAD_REQUEST, "weak_password"),
 			Self::UnavailableFactor(_) => (StatusCode::CONFLICT, "unavailable_factor"),
+			Self::OperatorRefused(_) => (StatusCode::FORBIDDEN, "operator_refused"),
 			Self::Unsupported(_) => (StatusCode::NOT_IMPLEMENTED, "unsupported"),
 			Self::Mail(_) => (StatusCode::BAD_GATEWAY, "mail"),
 			Self::SignUp(_) => (StatusCode::UNPROCESSABLE_ENTITY, "sign_up"),
@@ -1146,6 +1192,140 @@ impl<S: Send + Sync> FromRequestParts<S> for RequestInfo {
 			.map(|current| current.request.clone())
 			.unwrap_or_default()))
 	}
+}
+
+/// The operator a request is from: its session's owner, or, through an
+/// access token another app of the site's sent, such as the admin's, the
+/// token's person, when it carries [`OPERATE_SCOPE`](crate::OPERATE_SCOPE).
+struct AsOperator(Operator);
+
+impl<S: Send + Sync> FromRequestParts<S> for AsOperator {
+	type Rejection = AuthError;
+
+	async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+		let auth =
+			parts.extensions.get::<Auth>().cloned().ok_or_else(|| {
+				AuthError::Config("add `auth.layer()` to the server's router".into())
+			})?;
+		let current = parts
+			.extensions
+			.get::<CurrentSession>()
+			.ok_or(AuthError::SignedOut)?;
+		let me = current.signed_in.as_ref().ok_or(AuthError::SignedOut)?;
+
+		let operator = match &current.delegation {
+			Some(delegation) => {
+				let operate = delegation
+					.scopes
+					.iter()
+					.any(|scope| scope == crate::OPERATE_SCOPE);
+
+				if !operate {
+					return Err(AuthError::NotAllowed);
+				}
+
+				auth.delegated_operator(me).await?
+			}
+			None => auth.operator(me).await?,
+		};
+
+		Ok(Self(operator))
+	}
+}
+
+async fn operator_search(
+	AsOperator(operator): AsOperator,
+	Query(query): Query<crate::AccountSearch>,
+) -> Result<Json<Vec<crate::AccountSummary>>, AuthError> {
+	Ok(Json(operator.search(&query.q).await?))
+}
+
+async fn operator_overview(
+	AsOperator(operator): AsOperator,
+	Path(account): Path<Id<Account>>,
+) -> Result<Json<crate::AccountOverview>, AuthError> {
+	Ok(Json(operator.overview(account).await?))
+}
+
+async fn operator_activity(
+	AsOperator(operator): AsOperator,
+	Path(account): Path<Id<Account>>,
+	Query(query): Query<ActivityQuery>,
+) -> Result<Json<Vec<Activity>>, AuthError> {
+	Ok(Json(operator.activity(account, query.before).await?))
+}
+
+async fn operator_disable(
+	AsOperator(operator): AsOperator,
+	Path(account): Path<Id<Account>>,
+	request: RequestInfo,
+	Json(body): Json<crate::DisableAccount>,
+) -> Result<StatusCode, AuthError> {
+	operator
+		.disable(account, &body.reason, body.until, &request)
+		.await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+async fn operator_enable(
+	AsOperator(operator): AsOperator,
+	Path(account): Path<Id<Account>>,
+	request: RequestInfo,
+) -> Result<StatusCode, AuthError> {
+	operator.enable(account, &request).await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+async fn operator_unlock(
+	AsOperator(operator): AsOperator,
+	Path(account): Path<Id<Account>>,
+	request: RequestInfo,
+) -> Result<StatusCode, AuthError> {
+	operator.unlock(account, &request).await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+async fn operator_reset_two_step(
+	AsOperator(operator): AsOperator,
+	Path(account): Path<Id<Account>>,
+	request: RequestInfo,
+) -> Result<StatusCode, AuthError> {
+	operator.reset_two_step(account, &request).await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+async fn operator_delete(
+	AsOperator(operator): AsOperator,
+	Path(account): Path<Id<Account>>,
+	request: RequestInfo,
+) -> Result<StatusCode, AuthError> {
+	operator.delete(account, &request).await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+async fn operator_impersonate(
+	AsOperator(operator): AsOperator,
+	Path(account): Path<Id<Account>>,
+	request: RequestInfo,
+) -> Result<Json<crate::ImpersonationLink>, AuthError> {
+	Ok(Json(operator.impersonate(account, &request).await?))
+}
+
+/// Follows an operator's link: the browser, signed in as the operator,
+/// signs in as the account instead, and goes to the site's home page.
+async fn impersonate(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Query(query): Query<crate::ImpersonationQuery>,
+) -> Result<Response, AuthError> {
+	let token = SessionToken::new(query.token);
+	let sign_in = auth.impersonate_with(&token, &me, &request).await?;
+	let mut response = (StatusCode::SEE_OTHER, [(header::LOCATION, "/")]).into_response();
+	response
+		.headers_mut()
+		.insert(header::SET_COOKIE, auth.session_cookie(&sign_in.token));
+	Ok(response)
 }
 
 async fn emails(State(auth): State<Auth>, me: SignedIn) -> Result<Json<Vec<EmailInfo>>, AuthError> {
@@ -1455,7 +1635,10 @@ async fn session(
 		None => None,
 	};
 
-	Ok(Json(SessionResponse { session }))
+	Ok(Json(SessionResponse {
+		impersonated: session.is_some() && current.request.actor.is_some(),
+		session,
+	}))
 }
 
 async fn sign_out(

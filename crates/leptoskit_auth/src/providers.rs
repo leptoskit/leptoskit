@@ -595,6 +595,8 @@ impl Auth {
 		self.check_gate(tx, &profile.attempt(provider)).await?;
 		let account = NewAccount {
 			disabled_at: None,
+			disabled_reason: None,
+			disabled_until: None,
 			locked_until: None,
 			default_factor: None,
 		}

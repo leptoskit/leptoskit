@@ -3237,6 +3237,12 @@ pub struct AuthConfig {
 	/// `optional`, such as `["Admin"]`. The app says who has which role.
 	#[serde(skip_serializing_if = "Vec::is_empty")]
 	pub required_for: Vec<String>,
+	/// Roles whose holders are operators, who may look people's accounts up
+	/// and disable, enable, unlock, reset two-step verification, or delete
+	/// them, as the admin's Users area does. The app says who has which
+	/// role; empty, no one is.
+	#[serde(skip_serializing_if = "default_operator_roles")]
+	pub operator_roles: Vec<String>,
 	/// How email is sent.
 	#[serde(skip_serializing_if = "AuthMailConfig::is_default")]
 	pub mail: AuthMailConfig,
@@ -3799,6 +3805,11 @@ impl AuthProviderConfig {
 	}
 }
 
+/// Whether `roles` are the operator roles `[auth]` has by default.
+fn default_operator_roles(roles: &[String]) -> bool {
+	roles == ["admin"]
+}
+
 impl Default for AuthConfig {
 	fn default() -> Self {
 		Self {
@@ -3815,6 +3826,7 @@ impl Default for AuthConfig {
 			access_minutes: 15,
 			mfa: AuthMfa::Optional,
 			required_for: Vec::new(),
+			operator_roles: vec!["admin".to_owned()],
 			mail: AuthMailConfig::default(),
 			providers: BTreeMap::new(),
 			solana: AuthSolanaConfig::default(),
@@ -3874,6 +3886,14 @@ impl AuthConfig {
 
 		if self.required_for.iter().any(String::is_empty) {
 			return Some("auth.required_for names roles, which can't be empty".to_owned());
+		}
+
+		if self
+			.operator_roles
+			.iter()
+			.any(|role| role.trim().is_empty())
+		{
+			return Some("auth.operator_roles names roles, which can't be empty".to_owned());
 		}
 
 		if let Some(problem) = self

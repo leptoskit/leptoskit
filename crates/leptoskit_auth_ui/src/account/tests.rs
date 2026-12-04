@@ -1065,6 +1065,29 @@ fn an_empty_history_says_so() {
 }
 
 #[test]
+fn what_support_did_says_so() {
+	let world = World {
+		activity: json!([{
+			"id": "00000000-0000-4000-8000-0000000000e3",
+			"kind": "disabled",
+			"by_operator": true,
+			"detail": null,
+			"at": "2026-12-03T17:05:00Z",
+		}]),
+		..World::default()
+	};
+	let mut screen = Screen::open(&world, Account::new);
+	screen.tap(NativeKind::Button, "Security");
+	let at = serde_json::from_value(json!("2026-12-03T17:05:00Z")).unwrap();
+
+	assert!(screen.has(&Finder::text("Disabled the account")));
+	assert!(screen.has(&Finder::text(format!(
+		"{} · By support",
+		English.date_time(at)
+	))));
+}
+
+#[test]
 fn devices_are_named_from_their_browser_or_the_app() {
 	let messages = English;
 

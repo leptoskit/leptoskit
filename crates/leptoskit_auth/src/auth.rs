@@ -102,6 +102,8 @@ pub(crate) struct Inner {
 	pub human_check: Option<Arc<dyn HumanFn>>,
 	/// Which email addresses may be used.
 	pub addresses: crate::AddressRules,
+	/// The roles whose holders may act on other people's accounts.
+	pub operator_roles: Vec<String>,
 	/// The ways people may sign in, when the app named them: everything
 	/// otherwise.
 	pub methods: Option<Vec<String>>,
@@ -160,6 +162,7 @@ impl Auth {
 			gate: None,
 			human_check: None,
 			addresses: crate::AddressRules::default(),
+			operator_roles: vec!["admin".to_owned()],
 			methods: None,
 			solana: crate::SolanaOptions::default(),
 			on_merge: None,
@@ -232,6 +235,7 @@ pub struct AuthBuilder {
 	gate: Option<Arc<GateHook>>,
 	human_check: Option<Arc<dyn HumanFn>>,
 	addresses: crate::AddressRules,
+	operator_roles: Vec<String>,
 	methods: Option<Vec<String>>,
 	solana: crate::SolanaOptions,
 	on_merge: Option<crate::merge::MergeHooks>,
@@ -446,6 +450,21 @@ impl AuthBuilder {
 		self
 	}
 
+	/// Names the roles whose holders are operators, who may look people's
+	/// accounts up and act on them through [`Auth::operator`]: disable,
+	/// enable, unlock, reset two-step verification, and delete. `["admin"]`
+	/// by default; empty, no one is. Roles come from the [`Roles`] hook,
+	/// so without one there are no operators. `[auth] operator_roles` in
+	/// `leptoskit.toml` sets them.
+	pub fn operator_roles<I, R>(mut self, roles: I) -> Self
+	where
+		I: IntoIterator<Item = R>,
+		R: Into<String>,
+	{
+		self.operator_roles = roles.into_iter().map(Into::into).collect();
+		self
+	}
+
 	/// Names the ways people may sign in, such as
 	/// `["email", "oidc:main"]`: `email` (emailed codes), `password`,
 	/// `passkey`, `wallet`, or a provider as `<kind>:<id>`, or `<id>` for
@@ -649,6 +668,7 @@ impl AuthBuilder {
 				gate: self.gate,
 				human_check: self.human_check,
 				addresses: self.addresses,
+				operator_roles: self.operator_roles,
 				methods,
 				solana: self.solana,
 				on_merge: self.on_merge,
@@ -772,6 +792,10 @@ pub struct RequestInfo {
 	/// Whether the request says it came from a native app, with
 	/// [`CLIENT_HEADER`](crate::CLIENT_HEADER). Anyone can say so.
 	pub native_app: bool,
+	/// Who acted, when it wasn't the account's owner: an operator acting
+	/// on the account through [`Operator`](crate::Operator). The audit
+	/// trail records them as each event's actor.
+	pub actor: Option<Id<Account>>,
 }
 
 /// The longest device name kept, in characters.

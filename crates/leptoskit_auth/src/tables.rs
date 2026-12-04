@@ -22,6 +22,14 @@ pub struct Account {
 	/// When the account was disabled. A disabled account can't sign in, and
 	/// its sessions stop working.
 	pub disabled_at: Option<Timestamp>,
+	/// Why an operator disabled it, for other operators: the person isn't
+	/// shown it.
+	#[db(max_len = 500, private)]
+	pub disabled_reason: Option<String>,
+	/// When a disabled account may sign in again by itself. `None` keeps it
+	/// disabled until an operator enables it.
+	#[db(private)]
+	pub disabled_until: Option<Timestamp>,
 	/// Until when sign-in is refused, after too many failed attempts.
 	pub locked_until: Option<Timestamp>,
 	/// The second factor the person chose to be asked for first, a passkey
@@ -131,6 +139,11 @@ pub struct Session {
 	pub device_hash: Option<Vec<u8>>,
 	/// When it was signed out or revoked.
 	pub revoked_at: Option<Timestamp>,
+	/// The operator signed in as the account, when one is impersonating it.
+	/// Every event the session causes names them as its actor, and the
+	/// session never counts as stepped up.
+	#[db(on_delete = cascade, private)]
+	pub impersonator_id: Option<Id<Account>>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
 }
@@ -175,6 +188,9 @@ pub enum Purpose {
 	/// subject is the account, and its secret covers the address too, so
 	/// the code proves only that address, for only that account.
 	AddEmail,
+	/// A link an operator follows to sign in as an account. Its subject is
+	/// the account, and its state the operator's account ID.
+	Impersonation,
 }
 
 /// A short-lived secret a sign-in method sent or expects, such as an email
@@ -305,6 +321,12 @@ pub enum EventKind {
 	EmailRemoved,
 	/// Another address became the one the account's mail goes to.
 	PrimaryEmailChanged,
+	/// An operator disabled the account, and its sessions ended.
+	Disabled,
+	/// An operator let the disabled account sign in again.
+	Enabled,
+	/// An operator signed in as the account, to see what its owner sees.
+	Impersonated,
 }
 
 /// The audit trail: what happened to an account, and from where. Never
@@ -320,6 +342,10 @@ pub struct Event {
 	pub id: Id<Self>,
 	#[db(on_delete = cascade, backlink = events)]
 	pub account_id: Option<Id<Account>>,
+	/// Who did it, when it wasn't the account's owner: an operator acting
+	/// on the account, or impersonating it.
+	#[db(on_delete = set_null)]
+	pub actor_id: Option<Id<Account>>,
 	pub kind: EventKind,
 	/// What it concerns, such as the app that was connected: never a
 	/// credential.

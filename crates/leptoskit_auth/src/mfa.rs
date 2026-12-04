@@ -945,12 +945,20 @@ impl Auth {
 
 	/// Whether `me` may change their sign-in methods: step-up when the
 	/// account has a second factor, and otherwise a sign-in within the
-	/// step-up window.
+	/// step-up window. An operator signed in as the account never may.
 	pub(crate) async fn require_fresh(
 		&self,
 		connection: &impl Connection,
 		me: &SignedIn,
 	) -> Result<()> {
+		let impersonated = Session::find(connection, me.session)
+			.await?
+			.is_some_and(|session| session.impersonator_id.is_some());
+
+		if impersonated {
+			return Err(AuthError::OperatorRefused(crate::operators::IMPERSONATING));
+		}
+
 		if !self.factors(connection, me.account).await?.is_empty() {
 			return me.require_step_up(STEP_UP_WINDOW);
 		}
