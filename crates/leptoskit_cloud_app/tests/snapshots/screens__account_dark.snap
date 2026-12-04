@@ -11,24 +11,18 @@ expression: "readable(desktop.palette(Appearance::Dark))"
 "Projects"                                   #c9c0d0 on #1d1726  9.92
 "New project"                                #c9c0d0 on #1d1726  9.92
 "Billing"                                    #c9c0d0 on #1d1726  9.92
-"Account"                                    #f4efe8 on #16111f 16.19
-"You"                                        #f4efe8 on #1d1726 15.26
-"ana@example.com"                            #f4efe8 on #1d1726 15.26
-"Username"                                   #c9c0d0 on #1d1726  9.92
+"Account"                                    #f4efe8 on #1d1726 15.26
+"Manage your account info."                  #c9c0d0 on #1d1726  9.92
+"Profile"                                    #f4efe8 on #1d1726 15.26
+"Username"                                   #f4efe8 on #1d1726 15.26
+"Your console's address, and the organisa"   #c9c0d0 on #1d1726  9.92
 "ana"                                        #f4efe8 on #1d1726 15.26
 "Edit"                                       #f4efe8 on #1d1726 15.26
-"Sign-in methods"                            #f4efe8 on #1d1726 15.26
-"Email codes"                                #f4efe8 on #1d1726 15.26
-"ana@example.com"                            #9d93a8 on #1d1726  5.96
-"✓ On"                                       #5fd08a on #1d1726  9.04
-"GitHub"                                     #f4efe8 on #1d1726 15.26
-"Link GitHub"                                #f4efe8 on #1d1726 15.26
-"Google"                                     #f4efe8 on #1d1726 15.26
-"Link Google"                                #f4efe8 on #1d1726 15.26
-"Passkeys"                                   #c9c0d0 on #1d1726  9.92
-"No passkeys yet. A passkey signs you in "   #c9c0d0 on #1d1726  9.92
-"Signed in on"                               #f4efe8 on #1d1726 15.26
-"Firefox on macOS"                           #f4efe8 on #1d1726 15.26
-"Used 18 Nov 2026"                           #9d93a8 on #1d1726  5.96
-"• This device"                              #c9c0d0 on #1d1726  9.92
+"Email addresses"                            #f4efe8 on #1d1726 15.26
+"Codes and notices about your account go "   #c9c0d0 on #1d1726  9.92
+"ana@example.com"                            #f4efe8 on #1d1726 15.26
+"Primary"                                    #c9c0d0 on #1d1726  9.92
+"Connected accounts"                         #f4efe8 on #1d1726 15.26
+"Sign in with these as well as your email"   #c9c0d0 on #1d1726  9.92
+"No accounts connected yet."                 #c9c0d0 on #1d1726  9.92
 "Sign out"                                   #ff8a9e on #1d1726  7.80

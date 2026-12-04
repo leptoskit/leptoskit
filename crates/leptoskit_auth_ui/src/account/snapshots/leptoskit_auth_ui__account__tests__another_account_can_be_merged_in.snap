@@ -7,7 +7,7 @@ text "Manage your account info."
 navigation "Account"
   button "Profile" [current=page]
   button "Security"
-main "Profile"
+region "Profile"
   heading(2) "Profile"
   heading(3) "You already have another account here"
   text "It was created on 1 October 2026. Merging moves its sign-in methods here (ada@users.example, GitHub, 2 passkeys) and deletes it. This can't be undone."

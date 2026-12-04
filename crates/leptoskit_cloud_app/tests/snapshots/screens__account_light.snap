@@ -11,24 +11,18 @@ expression: "readable(desktop.palette(Appearance::Light))"
 "Projects"                                   #4d4558 on #fffdf8  8.95
 "New project"                                #4d4558 on #fffdf8  8.95
 "Billing"                                    #4d4558 on #fffdf8  8.95
-"Account"                                    #16111f on #faf6f0 17.20
-"You"                                        #16111f on #fffdf8 18.22
-"ana@example.com"                            #16111f on #fffdf8 18.22
-"Username"                                   #4d4558 on #fffdf8  8.95
+"Account"                                    #16111f on #fffdf8 18.22
+"Manage your account info."                  #4d4558 on #fffdf8  8.95
+"Profile"                                    #16111f on #fffdf8 18.22
+"Username"                                   #16111f on #fffdf8 18.22
+"Your console's address, and the organisa"   #4d4558 on #fffdf8  8.95
 "ana"                                        #16111f on #fffdf8 18.22
 "Edit"                                       #16111f on #fffdf8 18.22
-"Sign-in methods"                            #16111f on #fffdf8 18.22
-"Email codes"                                #16111f on #fffdf8 18.22
-"ana@example.com"                            #6e6578 on #fffdf8  5.44
-"✓ On"                                       #1f7a45 on #fffdf8  5.26
-"GitHub"                                     #16111f on #fffdf8 18.22
-"Link GitHub"                                #16111f on #fffdf8 18.22
-"Google"                                     #16111f on #fffdf8 18.22
-"Link Google"                                #16111f on #fffdf8 18.22
-"Passkeys"                                   #4d4558 on #fffdf8  8.95
-"No passkeys yet. A passkey signs you in "   #4d4558 on #fffdf8  8.95
-"Signed in on"                               #16111f on #fffdf8 18.22
-"Firefox on macOS"                           #16111f on #fffdf8 18.22
-"Used 18 Nov 2026"                           #6e6578 on #fffdf8  5.44
-"• This device"                              #4d4558 on #fffdf8  8.95
+"Email addresses"                            #16111f on #fffdf8 18.22
+"Codes and notices about your account go "   #4d4558 on #fffdf8  8.95
+"ana@example.com"                            #16111f on #fffdf8 18.22
+"Primary"                                    #4d4558 on #fffdf8  8.95
+"Connected accounts"                         #16111f on #fffdf8 18.22
+"Sign in with these as well as your email"   #4d4558 on #fffdf8  8.95
+"No accounts connected yet."                 #4d4558 on #fffdf8  8.95
 "Sign out"                                   #b8233f on #fffdf8  6.17

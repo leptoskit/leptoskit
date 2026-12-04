@@ -177,7 +177,7 @@ impl Account {
 		let page = match showing {
 			PROFILE => state.profile(self.details.as_ref()),
 			SECURITY => state.security(self.delete),
-			other => (self.pages[other - 2].render)(),
+			other => vec![(self.pages[other - 2].render)()],
 		};
 
 		root.child(
@@ -187,13 +187,15 @@ impl Account {
 				.child(
 					View()
 						.class(appearance.class(Part::PageBody))
-						.role(Role::Main)
+						// A region, not `main`: the app's own page holds the
+						// panel, often in its `main` already, or in a dialog.
+						.role(Role::Region)
 						.aria_label(labels[showing].clone())
 						.child(
 							Heading(2, labels[showing].clone())
 								.class(appearance.class(Part::Title)),
 						)
-						.child(page),
+						.children(page),
 				),
 		)
 		.child(state.proof.view())
@@ -311,24 +313,30 @@ impl AccountState {
 			.child(navigation)
 	}
 
-	fn profile(&self, details: Option<&Render>) -> Element {
-		View()
-			.class(use_appearance().class(Part::PageBody))
-			.children(self.merge.view())
-			.children(details.map(|details| details()))
-			.child(self.emails.view())
-			.children(self.connected.view())
-			.children(self.wallets.view())
+	/// Profile's sections, in order.
+	fn profile(&self, details: Option<&Render>) -> Vec<Element> {
+		self.merge
+			.view()
+			.into_iter()
+			.chain(details.map(|details| details()))
+			.chain([self.emails.view()])
+			.chain(self.connected.view())
+			.chain(self.wallets.view())
+			.collect()
 	}
 
-	fn security(&self, delete: bool) -> Element {
-		View()
-			.class(use_appearance().class(Part::PageBody))
-			.children(self.password.view())
-			.child(self.passkeys.view())
-			.child(self.two_step.view())
-			.child(self.devices.view())
-			.child(self.activity.view())
-			.children(delete.then(|| self.delete.view()))
+	/// Security's sections, in order.
+	fn security(&self, delete: bool) -> Vec<Element> {
+		self.password
+			.view()
+			.into_iter()
+			.chain([
+				self.passkeys.view(),
+				self.two_step.view(),
+				self.devices.view(),
+				self.activity.view(),
+			])
+			.chain(delete.then(|| self.delete.view()))
+			.collect()
 	}
 }

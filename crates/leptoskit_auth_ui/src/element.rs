@@ -248,7 +248,10 @@ impl Element {
 			| Self::SectionHeader
 			| Self::Menu => "flex-col",
 			Self::Section => "flex-col md:flex-row",
-			Self::SectionBody | Self::PageBody | Self::RowText => "flex-col flex-1",
+			// Beside the navigation or a section's title they take the rest
+			// of the row; stacked under it, they're as tall as what they hold.
+			Self::SectionBody | Self::PageBody => "flex-col md:flex-1",
+			Self::RowText => "flex-col flex-1",
 			Self::RowHeading => "flex-row flex-wrap items-center",
 			Self::Codes => "flex-row flex-wrap",
 			Self::ProviderRow => "flex-row flex-wrap justify-center",
