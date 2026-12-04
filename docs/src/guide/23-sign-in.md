@@ -1100,6 +1100,26 @@ pub struct Vault {
 
 The auth tables have policies of their own. A signed-in person reads only their own account, emails, sessions, and events, and nobody reads codes or rate-limit counters. Only `leptoskit_auth` writes any of them.
 
+## Which addresses may sign up
+
+By default any address may sign up. `[auth.addresses]` narrows that:
+
+```toml
+[auth.addresses]
+allow = [
+	"example.com",
+	"*.example.org",
+	"ada@gmail.com",
+] # only these, when any are named
+block = ["contractors.example.com"] # never these, even when allowed
+block_disposable = true # no throwaway domains
+block_subaddresses = true # no ada+trial2@example.com
+```
+
+Each entry is a domain (`example.com` itself), every domain under one (`*.example.org`), or one address, compared without case. A company's own app sets `allow` to its domain; a free trial that people sign up for again and again sets `block_disposable` and `block_subaddresses`. The throwaway domains are the 10,000-odd of the [disposable-email-domains](https://github.com/disposable-email-domains/disposable-email-domains) list (CC0), bundled with `leptoskit_auth`, and every domain under them. `AuthBuilder::addresses(auth::AddressRules { … })` does the same in code.
+
+An address the rules refuse is refused with `AuthError::AddressNotAllowed` (`address_not_allowed`, saying why in words) wherever it enters: no code is emailed to it, no account is made for it, it can't be added to an account, and a provider's sign-up with it fails. With an allow list, a provider's sign-up needs an address the provider [vouched for](#which-addresses-a-provider-vouches-for), since an unchecked address proves nothing about its domain. The rules don't reach accounts that already exist: they keep signing in with passkeys, providers, and passwords, though a refused address gets no more codes. Every address gets the same answer whether or not it has an account, so the rules reveal nothing about who has one.
+
 ## Bot checks
 
 Bots send emailed codes in bulk, to fill strangers' inboxes or make accounts, and try leaked passwords against every app at once. A bot check asks for proof a person is there before either: before a code is emailed (which signs in, signs up, and resets a password) and before a password is checked. [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) is built in. Turn on `leptoskit`'s `auth-turnstile` feature in the server's crate (or `leptoskit_auth`'s `turnstile`), make a widget in the Cloudflare dashboard for your site's host, and add:

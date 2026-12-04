@@ -564,6 +564,25 @@ impl Auth {
 		finish(tx, result).await
 	}
 
+	/// Refuses a provider's sign-up when the app's address rules refuse
+	/// the address it vouched for. With an allow list, it must have
+	/// vouched for one: an address it didn't check proves nothing.
+	fn check_provider_address(&self, profile: &ProviderProfile) -> Result<()> {
+		let rules = &self.inner.addresses;
+
+		if rules.allows_everything() {
+			return Ok(());
+		}
+
+		match profile.verified_email() {
+			Some(address) => self.check_address(&address),
+			None if !rules.allow.is_empty() => Err(AuthError::AddressNotAllowed(
+				crate::addresses::Refusal::NotAllowed.message(),
+			)),
+			None => Ok(()),
+		}
+	}
+
 	async fn create_identity_account(
 		&self,
 		tx: &Tx,
@@ -572,6 +591,7 @@ impl Auth {
 		request: &RequestInfo,
 	) -> Result<SignIn> {
 		// Before the account exists: a refused sign-up makes nothing.
+		self.check_provider_address(profile)?;
 		self.check_gate(tx, &profile.attempt(provider)).await?;
 		let account = NewAccount {
 			disabled_at: None,

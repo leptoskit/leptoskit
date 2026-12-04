@@ -1680,7 +1680,29 @@ fn a_bot_check_is_off_unless_set_up() {
 	assert_eq!(check.secret_env, "TURNSTILE_SECRET_KEY");
 	assert!(!check.native_apps);
 
+	let config = load(
+		"auth_addresses",
+		"[auth.addresses]\nallow = [\"example.com\", \"*.example.org\", \"ada@gmail.com\"]\nblock_disposable = true\n",
+	)
+	.expect("load");
+	let addresses = config.auth.expect("auth").addresses;
+	assert_eq!(addresses.allow.len(), 3);
+	assert!(addresses.block_disposable && !addresses.block_subaddresses);
+
 	for (settings, message) in [
+		(
+			"[auth.addresses]\nallow = [\"example\"]",
+			"auth.addresses entry `example`",
+		),
+		(
+			"[auth.addresses]\nblock = [\"@example.com\"]",
+			"auth.addresses entry",
+		),
+		(
+			"[auth.addresses]\nblock = [\"*.*.example.com\"]",
+			"auth.addresses entry",
+		),
+		("[auth.addresses]\ndisposable = true", "could not parse"),
 		(
 			"[auth.human_check]\nkind = \"turnstile\"\nsite_key = \" \"",
 			"site_key",

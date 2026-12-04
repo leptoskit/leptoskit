@@ -100,6 +100,8 @@ pub(crate) struct Inner {
 	/// The app's bot check, which sending a code and a password sign-in
 	/// must pass.
 	pub human_check: Option<Arc<dyn HumanFn>>,
+	/// Which email addresses may be used.
+	pub addresses: crate::AddressRules,
 	/// The ways people may sign in, when the app named them: everything
 	/// otherwise.
 	pub methods: Option<Vec<String>>,
@@ -157,6 +159,7 @@ impl Auth {
 			roles: None,
 			gate: None,
 			human_check: None,
+			addresses: crate::AddressRules::default(),
 			methods: None,
 			solana: crate::SolanaOptions::default(),
 			on_merge: None,
@@ -228,6 +231,7 @@ pub struct AuthBuilder {
 	roles: Option<RolesHook>,
 	gate: Option<Arc<GateHook>>,
 	human_check: Option<Arc<dyn HumanFn>>,
+	addresses: crate::AddressRules,
 	methods: Option<Vec<String>>,
 	solana: crate::SolanaOptions,
 	on_merge: Option<crate::merge::MergeHooks>,
@@ -424,6 +428,21 @@ impl AuthBuilder {
 	/// and sends it again, so the app's screens need nothing more.
 	pub fn human_check(mut self, check: impl HumanCheck + 'static) -> Self {
 		self.human_check = Some(Arc::new(Human(check)));
+		self
+	}
+
+	/// Says which email addresses may be used here: only some domains,
+	/// never some others, no throwaway domains, or no `+tag`
+	/// subaddresses. An address the rules refuse gets no code, makes no
+	/// account, can't be added to one, and can't come with a provider's
+	/// sign-up; it answers [`AuthError::AddressNotAllowed`]. With an allow
+	/// list, a provider's sign-up needs an address the provider vouched
+	/// for. `[auth.addresses]` in `leptoskit.toml` sets them.
+	///
+	/// They don't touch accounts that exist, which keep signing in with
+	/// passkeys, providers, and passwords; only their emailed codes stop.
+	pub fn addresses(mut self, rules: crate::AddressRules) -> Self {
+		self.addresses = rules;
 		self
 	}
 
@@ -629,6 +648,7 @@ impl AuthBuilder {
 				roles: self.roles,
 				gate: self.gate,
 				human_check: self.human_check,
+				addresses: self.addresses,
 				methods,
 				solana: self.solana,
 				on_merge: self.on_merge,
@@ -1113,6 +1133,15 @@ impl Auth {
 			.human_check
 			.as_ref()
 			.map(|check| check.challenge())
+	}
+
+	/// Refuses `address` when the app's [`AddressRules`](crate::AddressRules)
+	/// do.
+	pub(crate) fn check_address(&self, address: &Email) -> Result<()> {
+		match self.inner.addresses.refuses(address) {
+			Some(refusal) => Err(AuthError::AddressNotAllowed(refusal.message())),
+			None => Ok(()),
+		}
 	}
 
 	/// Runs the app's bot check on a request that does `action`.

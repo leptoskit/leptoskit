@@ -73,6 +73,8 @@ mod http;
 mod live_identity;
 
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
+mod addresses;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod auth;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod config;
@@ -139,6 +141,8 @@ mod user_agent;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod wallets;
 
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use addresses::AddressRules;
 pub use api::*;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use auth::Auth;

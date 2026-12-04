@@ -279,6 +279,23 @@ async fn auth_is_configured_from_leptoskit_toml() {
 		"{failed}"
 	);
 
+	// Address rules.
+	let ruled = AuthConfig {
+		addresses: leptoskit_config::AuthAddressesConfig {
+			block_disposable: true,
+			..leptoskit_config::AuthAddressesConfig::default()
+		},
+		..auth_config.clone()
+	};
+	let auth = Auth::from_config(&db, &config(Some(ruled)))
+		.unwrap()
+		.build()
+		.unwrap();
+	assert!(matches!(
+		auth.send_email_code("x@mailinator.com", &request).await,
+		Err(AuthError::AddressNotAllowed(_))
+	));
+
 	// A bot check: Turnstile, with its secret from the environment and
 	// its host from the origin.
 	#[cfg(feature = "turnstile")]
