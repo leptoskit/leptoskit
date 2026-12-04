@@ -30,11 +30,14 @@ use std::sync::LazyLock;
 use leptoskit_auth::DeviceKind;
 use leptoskit_auth::ErrorResponse;
 use leptoskit_auth::EventKind;
+use leptoskit_auth::Factor;
 use leptoskit_auth::MergeData;
 use leptoskit_auth::MergeFate;
 use leptoskit_db::Timestamp;
 use leptoskit_reactive::provide_context;
 use leptoskit_reactive::use_context;
+
+use crate::FooterLink;
 
 /// The words of the sign-in and account screens. See the [module
 /// notes](self).
@@ -590,6 +593,178 @@ pub trait Messages: Send + Sync + 'static {
 	}
 	fn sign_out_to_sign_in_again(&self) -> String {
 		"Sign out to sign in again".to_owned()
+	}
+
+	// Signing in.
+	/// The sign-in screen's title, with the app's name when the
+	/// [`Layout`](crate::Layout) has one.
+	fn sign_in_title(&self, app: Option<&str>) -> String {
+		match app {
+			Some(app) => format!("Sign in to {app}"),
+			None => "Sign in".to_owned(),
+		}
+	}
+	fn sign_in_subtitle(&self) -> String {
+		"Welcome back! Please sign in to continue.".to_owned()
+	}
+	fn checking_session(&self) -> String {
+		"Checking whether you're signed in…".to_owned()
+	}
+	fn email_placeholder(&self) -> String {
+		"you@example.com".to_owned()
+	}
+	fn email_hint(&self) -> String {
+		"We'll email you a code. If you're new, this creates your account.".to_owned()
+	}
+	fn email_missing(&self) -> String {
+		"Enter an email address, such as ada@example.com.".to_owned()
+	}
+	fn continue_button(&self) -> String {
+		"Continue".to_owned()
+	}
+	fn sending_code(&self) -> String {
+		"Sending a code…".to_owned()
+	}
+	/// A button's label while the server won't take another try.
+	fn try_again_in(&self, seconds: u64) -> String {
+		format!("Try again in {seconds} s")
+	}
+	/// Between the providers and the email field.
+	fn or(&self) -> String {
+		"or".to_owned()
+	}
+	fn continue_with(&self, provider: &str) -> String {
+		format!("Continue with {provider}")
+	}
+	fn sign_in_with_passkey(&self) -> String {
+		"Sign in with a passkey".to_owned()
+	}
+	fn sign_in_with_wallet(&self, app: &str) -> String {
+		format!("Sign in with {app}")
+	}
+	fn check_email_title(&self) -> String {
+		"Check your email".to_owned()
+	}
+	fn check_email(&self, email: &str) -> String {
+		format!("We sent a code to {email}. It works for 10 minutes.")
+	}
+	fn code_placeholder(&self) -> String {
+		"ABCD-EFGH".to_owned()
+	}
+	fn code_missing(&self) -> String {
+		"Enter the code from the email.".to_owned()
+	}
+	fn sign_in(&self) -> String {
+		"Sign in".to_owned()
+	}
+	fn signing_in(&self) -> String {
+		"Signing in…".to_owned()
+	}
+	fn send_new_code(&self) -> String {
+		"Send a new code".to_owned()
+	}
+	fn use_another_address(&self) -> String {
+		"Use a different address".to_owned()
+	}
+	fn second_step_title(&self) -> String {
+		"Two-step verification".to_owned()
+	}
+	/// What the second step asks for, from the factors the account has.
+	fn second_step_hint(&self, factors: &[Factor]) -> String {
+		let app = factors.contains(&Factor::Totp);
+		let backup = factors.contains(&Factor::RecoveryCode);
+		let passkey = factors.contains(&Factor::Passkey);
+
+		match (app, backup, passkey) {
+			(true, true, _) => {
+				"Enter the 6-digit code from your authenticator app. Lost your phone? Enter one \
+				 of your backup codes instead."
+			}
+			(true, false, _) => "Enter the 6-digit code from your authenticator app.",
+			(false, true, true) => "Use your passkey, or enter one of your backup codes.",
+			(false, true, false) => "Enter one of your backup codes.",
+			(false, false, _) => "Use your passkey.",
+		}
+		.to_owned()
+	}
+	fn app_code_missing(&self) -> String {
+		"Enter the code from your authenticator app.".to_owned()
+	}
+	fn checking(&self) -> String {
+		"Checking…".to_owned()
+	}
+	fn start_again(&self) -> String {
+		"Start again".to_owned()
+	}
+	fn second_step_expired(&self) -> String {
+		"That took too long. Enter your email address to start again.".to_owned()
+	}
+	fn signed_in(&self) -> String {
+		"You're signed in.".to_owned()
+	}
+	fn sign_out(&self) -> String {
+		"Sign out".to_owned()
+	}
+	fn signing_out(&self) -> String {
+		"Signing out…".to_owned()
+	}
+	/// A provider's address belongs to an account the person didn't sign
+	/// in with.
+	fn email_in_use(&self) -> String {
+		"An account with that email address already exists. Sign in to it with your email to \
+		 connect this sign-in from its profile, or continue with a separate account."
+			.to_owned()
+	}
+	fn sign_in_with_email(&self) -> String {
+		"Sign in with my email".to_owned()
+	}
+	fn separate_account(&self) -> String {
+		"Continue with a separate account".to_owned()
+	}
+	fn creating_account(&self) -> String {
+		"Creating…".to_owned()
+	}
+	/// Signing in with a provider came back failed with the error code
+	/// `code`.
+	fn sign_in_failed(&self, code: &str) -> String {
+		match code {
+			"cancelled" | "access_denied" => "Signing in was cancelled.",
+			"sign_in_expired" => "That took too long. Try again.",
+			"disabled" => "This account is disabled.",
+			"locked" => "This account is locked for a while after too many attempts.",
+			"unknown_provider" => "That sign-in isn't set up.",
+			_ => "Signing in with that account didn't work. Try again.",
+		}
+		.to_owned()
+	}
+	/// Signing in with a passkey, or starting a provider's sign-in, failed.
+	fn passkey_failed(&self, error: &ErrorResponse) -> String {
+		match error.error.as_str() {
+			"cancelled" => "No passkey was used.".to_owned(),
+			"unsupported" => "This device can't use that yet. Use your email instead.".to_owned(),
+			_ => self.error(error),
+		}
+	}
+	/// Signing in with a wallet failed.
+	fn wallet_failed(&self, error: &ErrorResponse) -> String {
+		match error.error.as_str() {
+			"cancelled" => "Nothing was signed.".to_owned(),
+			"unknown_wallet" => "That wallet can't sign in here. Sign in another way, then let \
+			                     it sign in from your profile."
+				.to_owned(),
+			"wallet_failed" => "That wallet's signature didn't work. Try again.".to_owned(),
+			"no_wallet" => "That wallet isn't available here anymore.".to_owned(),
+			_ => self.passkey_failed(error),
+		}
+	}
+	/// A link under the card.
+	fn footer_link(&self, link: FooterLink) -> String {
+		match link {
+			FooterLink::Help => "Help",
+			FooterLink::Privacy => "Privacy",
+			FooterLink::Terms => "Terms",
+		}
+		.to_owned()
 	}
 }
 

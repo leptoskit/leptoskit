@@ -1,0 +1,11 @@
+---
+source: crates/leptoskit_auth_ui/src/sign_in/tests.rs
+expression: screen.tester.semantics()
+---
+heading(1) "Check your email"
+status "We sent a code to ada@example.com. It works for 10 minutes." live=polite atomic
+text "Code"
+textbox "Code" [required=true]
+button "Sign in"
+button "Send a new code"
+button "Use a different address"

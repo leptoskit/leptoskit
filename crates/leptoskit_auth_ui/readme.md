@@ -32,6 +32,14 @@
 
 ## Overview
 
+**`SignIn`** is the sign-in screen, like Clerk's `<SignIn />`:
+
+- **An email address, then the code emailed to it.** The same steps sign up an address that has no account yet, so there's no separate sign-up screen. The code field offers the code from the email where the system can, and too many attempts count down on the button ("Try again in 30 s") instead of failing again.
+- **"Continue with Google"** and a button for every provider the server set up, above the address or below it as the `Layout` says, as buttons with words or, past three, a row. Coming back, the screen says how it ended, and when the provider's address belongs to another account it offers to sign in to that one or make a separate account.
+- **A passkey**, from its button or, in a browser that offers them, from the email field's suggestions as soon as the screen opens. **A Solana wallet**, when the server lets wallets sign in.
+- **The second step** for an account with two-step verification, after any of these: the authenticator app's code, a backup code, or its passkey, offering only what the account has. **`SecondStep`** shows that step on its own, for a page a provider sign-in comes back to that doesn't show `SignIn`.
+- **The `Layout`'s** logo and app name ("Sign in to Acme") at the top, and its Help, Privacy and Terms links under the card. `SignIn::signed_in` shows the app's own screen once someone is signed in.
+
 **`Account`** is the account page, like Clerk's `<UserProfile />`:
 
 - **Profile:** the person's email addresses, with a Primary badge on the one their mail goes to; they add another with a code sent to it, make a confirmed one primary, or remove one. Then their connected accounts (Google, GitHub, any provider the server offers) to connect or disconnect, and their Solana wallets when the server takes them. When connecting finds another account of theirs, the page offers to merge it in, with or without its data. `Account::profile_details` adds the app's own name and picture fields at the top.
@@ -50,7 +58,7 @@ Every screen draws with an `Appearance`:
 
 leptoskit's Tailwind compiler reads classes when a screen renders, on every platform, so a class an app passes at run time works without a build step scanning for it. The default colours reach WCAG's 4.5:1 for text and 3:1 for field edges in light and dark, and a test keeps them there.
 
-`SignIn`, `SecondStep`, and `UserButton` come next.
+`UserButton` comes next.
 
 ## Use it
 
@@ -74,12 +82,17 @@ let appearance = Appearance::default()
 leptoskit_auth_ui::provide(appearance);
 ```
 
-Then draw the account page wherever the app keeps its settings:
+Then draw the sign-in screen, and the account page wherever the app keeps its settings:
 
 ```rust
 use leptoskit_auth_ui::Account;
+use leptoskit_auth_ui::SignIn;
 use leptoskit_native::Element;
 use leptoskit_native::IntoView;
+
+fn sign_in() -> Element {
+    SignIn::new().redirect_to("/sign-in").into_view()
+}
 
 fn settings() -> Element {
     Account::new().into_view()
