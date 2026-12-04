@@ -48,6 +48,11 @@ mod sink;
 
 pub use excerpt::Excerpt;
 pub use excerpt::MAX_EXCERPT_BYTES;
+pub use log::debug;
+pub use log::error;
+pub use log::info;
+pub use log::trace;
+pub use log::warn;
 
 /// The targets leptoskit's records use. They name the part of the runtime a
 /// record comes from, and are the logcat tags and `os_log` categories.

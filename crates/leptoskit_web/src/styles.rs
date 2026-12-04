@@ -747,6 +747,20 @@ pub fn control(selector: &str, kind: NativeKind, styles_active: bool) -> String 
 	}
 }
 
+/// Drawn focus: a control marked with `Element::draws_own_focus` shows no
+/// browser outline, and its `Element::focus_indicator` child shows only while
+/// focus is where the indicator says. `!important` because the app declared
+/// that it draws the ring, so a page-wide `:focus-visible` rule must not
+/// draw a second one around it.
+pub(crate) const DRAWN_FOCUS: &str = "[data-lk-focus-ring=drawn],[data-lk-focus-ring=drawn]:focus,\
+	[data-lk-focus-ring=drawn]:focus-visible{outline:none!important;}\
+	[data-lk-focus-indicator]{visibility:hidden;}\
+	:focus-within>[data-lk-focus-indicator=focused],\
+	:focus-visible [data-lk-focus-indicator=focus-visible]{visibility:visible;}";
+
+/// The key of [`DRAWN_FOCUS`] among a render's sheets.
+pub(crate) const DRAWN_FOCUS_SCOPE: &str = "lk-drawn-focus";
+
 /// Inline CSS string for one styled [`TextSpan`] run.
 #[must_use]
 pub fn span_css(span: &TextSpan) -> String {

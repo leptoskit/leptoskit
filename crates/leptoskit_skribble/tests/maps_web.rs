@@ -1,16 +1,15 @@
 //! What the map server-renders on the web, where leptoskit draws its ink as
 //! inline SVG.
 
-use leptos::prelude::RenderHtml;
 use leptoskit::prelude::*;
-use leptoskit_native::web::render;
+use leptoskit_web::render_element_to_string;
 // leptoskit grew a `Camera` widget of its own, so the glob alone would leave
 // the name ambiguous; the explicit import keeps this crate's projection type.
 use leptoskit_skribble::maps::Camera;
 use leptoskit_skribble::maps::*;
 
 fn html(element: Element) -> String {
-	render(element).to_html()
+	render_element_to_string(element)
 }
 
 fn london() -> LatLng {

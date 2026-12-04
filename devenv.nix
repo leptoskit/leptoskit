@@ -721,7 +721,7 @@ in
         CHROMEDRIVER="$DEVENV_PROFILE/bin/chromedriver" \
           cargo test --target wasm32-unknown-unknown --package auth_pages_example --features web --test browser
         CHROMEDRIVER="$DEVENV_PROFILE/bin/chromedriver" \
-          cargo test --target wasm32-unknown-unknown --package leptoskit_native --features web --test web_browser --test web_splash
+          cargo test --target wasm32-unknown-unknown --package leptoskit_web --features csr --lib
         CHROMEDRIVER="$DEVENV_PROFILE/bin/chromedriver" \
           cargo test --target wasm32-unknown-unknown --package leptoskit_use --features local-storage --test web_storage --test web_storage_worker
         test:rive
@@ -738,7 +738,7 @@ in
           cargo test --target wasm32-unknown-unknown --manifest-path examples/file_routes/Cargo.toml \
           --features web --test web_browser
       '';
-      description = "Run the Leptos and shared-component browser suites with chromedriver.";
+      description = "Run the leptoskit_web and shared-component browser suites with chromedriver.";
       binary = "bash";
     };
     "test:rive" = {
@@ -753,7 +753,7 @@ in
         CHROMEDRIVER="$DEVENV_PROFILE/bin/chromedriver" \
           cargo test --locked --target wasm32-unknown-unknown --package leptoskit_rive --features web --test browser
         CHROMEDRIVER="$DEVENV_PROFILE/bin/chromedriver" \
-          cargo test --locked --target wasm32-unknown-unknown --package leptoskit_native --features web,rive --test web_rive
+          cargo test --locked --target wasm32-unknown-unknown --package leptoskit_web --features csr,rive --lib
       '';
       description = "Check native Rive pixels, retained widgets, lifecycle policies, and offline browser playback.";
       binary = "bash";
@@ -856,7 +856,7 @@ in
         # (`__llvm_profile_runtime`). The gallery suite runs uninstrumented in
         # test:browser; leptoskit_native's own suite measures the web adapter.
         instrument=()
-        for package in leptoskit_testing_library leptoskit_native leptoskit_use leptoskit_rive auth_pages_example huddle_app leptoskit_auth; do
+        for package in leptoskit_testing_library leptoskit_web leptoskit_native leptoskit_use leptoskit_rive auth_pages_example huddle_app leptoskit_auth; do
           flags='["-Cinstrument-coverage","-Zno-profiler-runtime","--emit=llvm-ir"]'
           if [ "$package" = huddle_app ]; then
             # Cargo also emits this dependency's standalone cdylib. It is
@@ -877,8 +877,8 @@ in
             --target wasm32-unknown-unknown "$@"
         }
         suite --package leptoskit_testing_library --test screen
-        suite --package leptoskit_native --features web --test web_browser
-        suite --package leptoskit_native --features web,rive --test web_rive
+        suite --package leptoskit_web --features csr --lib
+        suite --package leptoskit_web --features csr,rive --lib
         suite --package leptoskit_use --features local-storage --test web_storage --test web_storage_worker
         suite --package leptoskit_rive --features web --test browser
         suite --package auth_pages_example --features web --test browser

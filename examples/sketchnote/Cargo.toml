@@ -16,7 +16,6 @@ description = "Sketchnote, a notebook page where drawings sit in the flow of the
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-leptos = { workspace = true, features = ["csr"], optional = true }
 leptoskit = { workspace = true }
 # The editor. `ink` adds drawings to it; without the feature an editor
 # carries no code for them.
@@ -37,9 +36,9 @@ wasm-bindgen-test = { workspace = true }
 web-sys = { workspace = true, features = ["CanvasRenderingContext2d", "Document", "DomRect", "Element", "HtmlCanvasElement", "HtmlElement", "ImageData", "MouseEvent", "Node", "PointerEvent", "PointerEventInit", "Window"] }
 
 [features]
-# The browser: leptos renders the screen, and the editor draws itself in its
+# The browser: leptoskit_web renders the screen, and the editor draws itself in its
 # `CanvistEditor` element.
-web = ["dep:leptos", "dep:wasm-bindgen-futures", "leptoskit/web", "leptoskit_canvist/web"]
+web = ["dep:wasm-bindgen-futures", "leptoskit/web", "leptoskit/csr", "leptoskit_canvist/web"]
 # Mount the notebook when the browser loads the Wasm client.
 csr = ["web", "dep:wasm-bindgen"]
 

@@ -5,9 +5,10 @@
 #![allow(clippy::unused_async)]
 
 use http::Method;
-use leptos::prelude::*;
 use leptoskit_rpc::Scopes;
 use leptoskit_rpc::api;
+use leptoskit_rpc::server_fn::ServerFnError;
+use leptoskit_rpc::server_fn::server;
 use leptoskit_rpc::spec;
 use leptoskit_rpc::spec::SpecOptions;
 

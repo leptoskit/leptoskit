@@ -22,15 +22,20 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub use front::noscript_form;
-use leptos::prelude::*;
 use leptoskit::hooks::Clock;
 use leptoskit::hooks::use_clock;
 use leptoskit::prelude::Element;
-use leptoskit::reactive::Get as LkGet;
-use leptoskit::reactive::Memo as LkMemo;
-use leptoskit::reactive::RwSignal as LkRwSignal;
-use leptoskit::reactive::Set as LkSet;
-use leptoskit::reactive::Signal as LkSignal;
+use leptoskit::reactive::Get;
+use leptoskit::reactive::Memo;
+use leptoskit::reactive::Owner;
+use leptoskit::reactive::RwSignal;
+use leptoskit::reactive::Set;
+use leptoskit::reactive::Signal;
+use leptoskit::reactive::use_context;
+use leptoskit::web::HtmlNode;
+use leptoskit::web::MetaContext;
+use leptoskit::web::RawHtml;
+use leptoskit::web::html;
 
 use crate::model::Context;
 use crate::model::Page;
@@ -47,13 +52,13 @@ pub(crate) struct Shell {
 	/// on the browser's first pass, so both word the countdown the same.
 	clock: Clock,
 	/// Whether less than ten minutes remain.
-	late: LkSignal<bool>,
+	late: Signal<bool>,
 	/// Whether the "What's real?" panel is open.
-	band_open: LkRwSignal<bool>,
+	band_open: RwSignal<bool>,
 	/// Whether the new-day dialog is open.
-	reset_open: LkRwSignal<bool>,
+	reset_open: RwSignal<bool>,
 	/// What the polite status region says.
-	announcement: LkRwSignal<String>,
+	announcement: RwSignal<String>,
 }
 
 impl Shell {
@@ -62,16 +67,16 @@ impl Shell {
 		let clock = use_clock(Duration::from_secs(1));
 		let late = {
 			let context = Arc::clone(&context);
-			LkMemo::new(move |_| model::is_late(seconds_after(&context, LkGet::get(&clock))))
+			Memo::new(move |_| model::is_late(seconds_after(&context, clock.get())))
 		};
 
 		Self {
 			context,
 			clock,
 			late: late.into(),
-			band_open: LkRwSignal::new(false),
-			reset_open: LkRwSignal::new(false),
-			announcement: LkRwSignal::new(String::new()),
+			band_open: RwSignal::new(false),
+			reset_open: RwSignal::new(false),
+			announcement: RwSignal::new(String::new()),
 		}
 	}
 
@@ -80,7 +85,7 @@ impl Shell {
 	fn seconds_to_reset(&self) -> impl Fn() -> i64 + Clone + Send + Sync + 'static {
 		let context = Arc::clone(&self.context);
 		let clock = self.clock;
-		move || seconds_after(&context, LkGet::get(&clock))
+		move || seconds_after(&context, clock.get())
 	}
 
 	/// Tells a screen reader `message` without moving focus. The region is
@@ -88,10 +93,10 @@ impl Shell {
 	fn announce(&self, message: &str) {
 		let announcement = self.announcement;
 		let message = message.to_owned();
-		LkSet::set(&announcement, String::new());
+		announcement.set(String::new());
 		spawn(async move {
 			leptoskit::query::sleep(Duration::from_millis(30)).await;
-			LkSet::try_set(&announcement, message);
+			announcement.try_set(message);
 		});
 	}
 }
@@ -103,11 +108,10 @@ fn seconds_after(context: &Context, elapsed: Duration) -> i64 {
 /// Runs `task` on the page's executor.
 ///
 /// The browser is one thread, and the service is a multi-thread Tokio
-/// runtime. `leptos::task::spawn` picks the one that matches: a local task
-/// on Wasm, and a Send task on the server. `spawn_local` on the server
-/// panics, because that runtime is not a `LocalSet`.
+/// runtime. `leptoskit::reactive::spawn` picks the one that matches: a local
+/// task on Wasm, and a Send task on the server.
 pub(crate) fn spawn(task: impl Future<Output = ()> + Send + 'static) {
-	leptos::task::spawn(task);
+	leptoskit::reactive::spawn(task);
 }
 
 /// Leaves this page for `address`, as a full page load. On the server there
@@ -153,76 +157,57 @@ pub struct Document {
 	pub before: String,
 }
 
-/// The HTML document a page renders into.
+/// Renders the requested page for SSR, populating `<head>` metadata and
+/// dehydrating the [`Page`] payload for browser hydration.
 ///
 /// The service provides the [`Page`] and the [`Document`] as context for the
 /// request it is answering.
-pub fn shell(options: LeptosOptions) -> impl IntoView {
-	let style = use_context::<Document>().unwrap_or_default().style;
-	let title = use_context::<Page>().map_or("Notes", |page| page.title());
+pub fn render_page() -> HtmlNode {
+	let document = use_context::<Document>().unwrap_or_default();
+	let page = use_context::<Page>().expect("the route provides the page it is rendering");
 
-	view! {
-		<!DOCTYPE html>
-		<html lang="en">
-			<head>
-				<meta charset="utf-8" />
-				<meta
-					name="viewport"
-					content="width=device-width, initial-scale=1, viewport-fit=cover"
-				/>
-				<meta name="color-scheme" content="light dark" />
-				<meta name="robots" content="noindex" />
-				<title>{title}</title>
-				<style inner_html=style />
-				<HydrationScripts options />
-			</head>
-			<body>
-				<Body />
-			</body>
-		</html>
+	if let Some(meta) = MetaContext::current() {
+		meta.set_title(page.title());
+		meta.set_meta(
+			"viewport",
+			"width=device-width, initial-scale=1, viewport-fit=cover",
+		);
+		meta.set_meta("color-scheme", "light dark");
+		meta.set_meta("robots", "noindex");
+		if !document.style.is_empty() {
+			meta.add_head_node(html::style().raw_html(RawHtml::trusted(document.style)));
+		}
 	}
-}
 
-/// Everything in the document's body: the plain HTML only the server has,
-/// then the page.
-///
-/// The browser attaches to this, and has no [`Document`]. It leaves the plain
-/// HTML as the server wrote it: attaching never rewrites an element's inner
-/// HTML.
-#[component]
-pub fn Body() -> impl IntoView {
-	let before = use_context::<Document>().unwrap_or_default().before;
-
-	view! {
-		<div inner_html=before />
-		<App />
+	if let Some(shared) = Owner::current_shared_context()
+		&& shared.is_hydrating()
+		&& let Ok(json) = serde_json::to_string(&page)
+	{
+		let id = shared.next_id();
+		shared.write_data(id, json);
 	}
-}
 
-/// The page the request asked for.
-///
-/// The server takes the [`Page`] from the request's context and writes it
-/// into the document; the browser reads it back from there, so it builds the
-/// tree the server built.
-#[component]
-pub fn App() -> impl IntoView {
-	let page = SharedValue::new(|| {
-		use_context::<Page>().expect("the route provides the page it is rendering")
-	})
-	.into_inner();
 	// The requests to Auth, signing in and out, are mutations, which keep
 	// their state here.
 	leptoskit::query::QueryClient::new().provide();
 	let shell = Shell::new(page.context().clone());
-	watch_generation(&shell);
-	let build = screen_of(&shell, page);
+	let build = screen_of(&shell, page, false);
+	let screen = HtmlNode::native(build());
 
-	leptoskit::web::screen(build)
+	if document.before.is_empty() {
+		screen
+	} else {
+		HtmlNode::Fragment(vec![
+			screen,
+			HtmlNode::raw(RawHtml::trusted(document.before)),
+		])
+	}
 }
 
 /// The function that builds the page's tree, with the page's own state made
-/// once beside it.
-fn screen_of(shell: &Shell, page: Page) -> Box<dyn Fn() -> Element + Send + Sync> {
+/// once beside it. When `live` is true (browser hydration), starts the page's
+/// background fetches.
+fn screen_of(shell: &Shell, page: Page, live: bool) -> Box<dyn Fn() -> Element + Send + Sync> {
 	let shell = shell.clone();
 
 	match page {
@@ -233,13 +218,17 @@ fn screen_of(shell: &Shell, page: Page) -> Box<dyn Fn() -> Element + Send + Sync
 		Page::SignIn(view) => {
 			let view = Arc::new(view);
 			let state = sign_in::State::new(&shell, &view);
-			sign_in::open(&shell, &view, &state);
+			if live {
+				sign_in::open(&shell, &view, &state);
+			}
 			Box::new(move || sign_in::page(&shell, &view, &state))
 		}
 		Page::Notes(welcome) => {
 			let welcome = Arc::new(welcome);
 			let state = notes::State::new();
-			notes::open(&shell, &welcome, &state);
+			if live {
+				notes::open(&shell, &welcome, &state);
+			}
 			Box::new(move || notes::page(&shell, &welcome, &state))
 		}
 	}
@@ -250,36 +239,60 @@ fn screen_of(shell: &Shell, page: Page) -> Box<dyn Fn() -> Element + Send + Sync
 ///
 /// A dropped stream proves nothing: the page opens it again, and only a
 /// server that says another day's name opens the dialog.
+#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
 fn watch_generation(shell: &Shell) {
+	use leptoskit::reactive::Effect;
+	use leptoskit::reactive::GetUntracked;
+	use leptoskit::reactive::With;
+
 	let watch = leptoskit::rpc::use_stream(|| ops::Generation { cursor: None });
 	let day = shell.context.day.clone();
 	let reset_open = shell.reset_open;
 	let told = RwSignal::new(false);
 
-	// `new_sync` runs on the multi-thread server runtime. `Effect::new`
-	// calls `spawn_local`, which panics there.
-	Effect::new_sync(move |_| {
+	Effect::new(move |_| {
 		let another = watch
 			.items()
 			.with(|days| days.last().is_some_and(|latest| latest.day != day));
 
 		if another && !told.get_untracked() {
 			told.set(true);
-			LkSet::set(&reset_open, true);
+			reset_open.set(true);
 		}
 	});
 }
 
-/// The client entry point: `HydrationScripts` calls it once the Wasm loads.
-#[cfg(feature = "hydrate")]
+/// The client entry point: the shell's loader script calls it once the Wasm
+/// loads.
+#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn hydrate() {
 	console_error_panic_hook::set_once();
 	// `configure` opens the live connection at once, so the browser's task
 	// executor has to be running first.
-	let _ = any_spawner::Executor::init_wasm_bindgen();
+	leptoskit::reactive::Executor::init_wasm_bindgen();
 	leptoskit::rpc::client::configure(leptoskit::rpc::client::ClientConfig::new());
-	hydrate_body(Body);
+
+	let page: Page = web_sys::window()
+		.and_then(|window| window.document())
+		.and_then(|document| document.get_element_by_id(leptoskit::web::HYDRATION_SCRIPT_ID))
+		.and_then(|script| script.text_content())
+		.and_then(|json| {
+			let payload = leptoskit::web::dom::parse_hydration_payload(&json);
+			payload
+				.get(&0)
+				.and_then(|entry| serde_json::from_str(entry).ok())
+		})
+		.expect("the server dehydrated the page into the document");
+
+	let owner = Owner::new_root(None);
+	let build = owner.with(|| {
+		leptoskit::query::QueryClient::new().provide();
+		let shell = Shell::new(page.context().clone());
+		watch_generation(&shell);
+		screen_of(&shell, page, true)
+	});
+	leptoskit::web::hydrate_element_body(move || owner.with(&build)).forget();
 
 	// From here a press is heard. Styles and tests read this to know the
 	// page is more than the server's drawing.

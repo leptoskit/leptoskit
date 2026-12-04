@@ -5,9 +5,6 @@
 //! because the table's policy, which asks about memberships, decides what
 //! the query returns.
 
-use leptoskit::leptos::prelude::Get;
-use leptoskit::leptos::prelude::GetUntracked;
-use leptoskit::leptos::prelude::Set;
 use leptoskit::prelude::*;
 
 use crate::huddle::Huddle;

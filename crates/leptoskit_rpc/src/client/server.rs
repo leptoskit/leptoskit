@@ -20,7 +20,7 @@ impl Api for InProcess {
 	) -> BoxFuture<'static, Result<Value, FnError>> {
 		// The request leptos is rendering, read before the first await, while
 		// its context is current.
-		let parts = leptos::prelude::use_context::<http::request::Parts>();
+		let parts = leptoskit_reactive::use_context::<http::request::Parts>();
 		Box::pin(async move {
 			let server = crate::server::installed().ok_or_else(|| {
 				FnError::Other(

@@ -16,7 +16,6 @@ description = "Observatory, a star catalogue beside a year's sky log: the worked
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-leptos = { workspace = true, features = ["csr"], optional = true }
 leptoskit = { workspace = true, features = ["table", "virtual"] }
 # The summary prints the screen's accessibility tree from the headless
 # renderer.
@@ -33,10 +32,10 @@ leptoskit = { workspace = true, features = ["appkit", "table", "virtual"] }
 leptoskit = { workspace = true, features = ["gtk", "table", "virtual"] }
 
 [features]
-# The browser: leptos renders the same screen, which `web/index.html` loads.
-web = ["dep:leptos", "leptoskit/web"]
+# The browser: leptoskit_web renders the same screen, which `web/index.html` loads.
+web = ["leptoskit/web"]
 # Mount the observatory when the browser loads the Wasm client.
-csr = ["web", "dep:wasm-bindgen"]
+csr = ["web", "leptoskit/csr", "dep:wasm-bindgen"]
 
 [lints]
 workspace = true

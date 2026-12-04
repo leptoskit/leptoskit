@@ -680,9 +680,9 @@ fn countdown(remaining: RwSignal<u32>, seconds: u32) {
 		use std::cell::Cell;
 		use std::rc::Rc;
 
-		let handle = Rc::new(Cell::new(None::<leptos::prelude::IntervalHandle>));
+		let handle = Rc::new(Cell::new(None::<leptoskit::web::IntervalHandle>));
 		let held = Rc::clone(&handle);
-		let started = leptos::prelude::set_interval(
+		let started = leptoskit::web::set_interval_with_handle(
 			move || {
 				let left = remaining.get_untracked().saturating_sub(1);
 				remaining.set(left);

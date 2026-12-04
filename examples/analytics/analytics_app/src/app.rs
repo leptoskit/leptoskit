@@ -5,139 +5,159 @@ use std::collections::BTreeMap;
 use analytics_service::Capture;
 use analytics_service::EventSummary;
 use analytics_service::Summary;
-use leptos::prelude::*;
-use leptos_router::components::Route;
-use leptos_router::components::Router;
-use leptos_router::components::Routes;
-use leptos_router::path;
+use leptoskit::components::Button;
+use leptoskit::reactive::Get;
+use leptoskit::reactive::RwSignal;
+use leptoskit::reactive::Set;
+use leptoskit::reactive::provide_context;
+use leptoskit::reactive::spawn_local;
+use leptoskit::reactive::use_context;
 use leptoskit_query::QueryClient;
 use leptoskit_query::QueryHandle;
 use leptoskit_rpc::FnError;
 use leptoskit_rpc::client::call;
 use leptoskit_rpc::use_live;
+use leptoskit_web::HtmlNode;
+use leptoskit_web::MetaContext;
+use leptoskit_web::html;
 
 /// How many days the summary covers.
 pub const DAYS: u32 = 7;
 
-/// The HTML document every route renders into.
-pub fn shell(options: LeptosOptions) -> impl IntoView {
-	view! {
-		<!DOCTYPE html>
-		<html lang="en">
-			<head>
-				<meta charset="utf-8" />
-				<meta name="viewport" content="width=device-width, initial-scale=1" />
-				<title>"Analytics"</title>
-				<link rel="stylesheet" href="/style.css" />
-				<HydrationScripts options />
-			</head>
-			<body>
-				<App />
-			</body>
-		</html>
+/// Reactive state shared across Async SSR passes and live browser updates.
+#[derive(Clone, Copy)]
+pub struct DashboardState {
+	/// The live summary fetched from the analytics service.
+	pub summary: QueryHandle<EventSummary, FnError>,
+	/// The last error returned when a button failed to record an event.
+	pub problem: RwSignal<Option<String>>,
+}
+
+impl DashboardState {
+	/// Returns the active [`DashboardState`] on the current owner, or installs
+	/// the query cache and live summary subscription once.
+	#[must_use]
+	pub fn provide() -> Self {
+		if let Some(existing) = use_context::<Self>() {
+			return existing;
+		}
+		QueryClient::new().provide();
+		let state = Self {
+			// The service runs `summary`; this watches it over the service's
+			// live connection, and the server renders its first value.
+			summary: use_live(|| Summary { days: DAYS }),
+			problem: RwSignal::new(None::<String>),
+		};
+		provide_context(state);
+		state
 	}
 }
 
-/// The routes, with the query cache the summary lives in.
-#[component]
-pub fn App() -> impl IntoView {
-	QueryClient::new().provide();
-
-	view! {
-		<Router>
-			<Routes fallback=|| "Nothing here.">
-				<Route path=path!("") view=Dashboard />
-			</Routes>
-		</Router>
+/// Renders the analytics dashboard for SSR, registering `<head>` metadata and
+/// reusing the per-request [`DashboardState`] across Async SSR settlement.
+#[must_use]
+pub fn render() -> HtmlNode {
+	if let Some(meta) = MetaContext::current() {
+		meta.set_title("Analytics");
+		meta.add_link(
+			html::link()
+				.attr("rel", "stylesheet")
+				.attr("href", "/style.css"),
+		);
 	}
+	let state = DashboardState::provide();
+	dashboard_view(state)
 }
 
 /// Two buttons that send events, and what's been sent this week.
-#[component]
-fn Dashboard() -> impl IntoView {
-	// The service runs `summary`; this watches it over the service's live
-	// connection, and the server renders its first value.
-	let summary = use_live(|| Summary { days: DAYS });
-	let problem = RwSignal::new(None::<String>);
+#[must_use]
+pub fn dashboard_view(state: DashboardState) -> HtmlNode {
 	let send = move |event: &'static str| {
-		leptos::task::spawn_local(async move {
+		spawn_local(async move {
 			let sent = call(Capture {
 				event: event.to_owned(),
 				distinct_id: visitor_id(),
 				properties: BTreeMap::from([("page".to_owned(), "/".to_owned())]),
 			})
 			.await;
-			problem.set(sent.err().map(|error| error.to_string()));
+			state.problem.set(sent.err().map(|error| error.to_string()));
 		});
 	};
 
-	view! {
-		<main>
-			<p class="kicker">"Analytics service"</p>
-			<h1>"Events, counted somewhere else."</h1>
-			<p>
-				"This page rendered on the app's server. The counts below come from the "
-				"analytics service, a separate process with its own database. The buttons "
-				"send it events, and the counts update as they arrive."
-			</p>
-			<div class="buttons">
-				<button on:click=move |_| send("clicked_buy")>"Buy"</button>
-				<button on:click=move |_| send("clicked_share")>"Share"</button>
-			</div>
-			{move || {
-				problem
-					.get()
-					.map(|problem| view! { <p class="problem">{problem}</p> })
-			}}
-			<Suspense fallback=|| view! { <p>"Counting…"</p> }>
-				{move || {
-					Suspend::new(async move {
-						match summary.await {
-							Ok(_) => view! { <Counts summary /> }.into_any(),
-							Err(error) => {
-								view! { <p class="problem">{error.to_string()}</p> }.into_any()
-							}
-						}
-					})
-				}}
-			</Suspense>
-		</main>
-	}
+	let summary_section = if let Some(summary) = state.summary.data() {
+		counts_view(&summary)
+	} else if let Some(error) = state.summary.error() {
+		html::section()
+			.child(html::p().class("problem").text(error.to_string()))
+			.into()
+	} else {
+		html::section().child(html::p().text("Counting…")).into()
+	};
+
+	html::main()
+		.child(html::p().class("kicker").text("Analytics service"))
+		.child(html::h1().text("Events, counted somewhere else."))
+		.child(html::p().text(
+			"This page rendered on the app's server. The counts below come from the \
+			 analytics service, a separate process with its own database. The buttons \
+			 send it events, and the counts update as they arrive.",
+		))
+		.child(
+			html::div()
+				.class("buttons")
+				.child(HtmlNode::native(
+					Button("Buy").on_press(move || send("clicked_buy")),
+				))
+				.child(HtmlNode::native(
+					Button("Share").on_press(move || send("clicked_share")),
+				)),
+		)
+		.child_opt(
+			state
+				.problem
+				.get()
+				.map(|problem| html::p().class("problem").text(problem)),
+		)
+		.child(summary_section)
+		.into()
 }
 
 /// The summary's totals and its events, read reactively so live updates
 /// show without reloading.
-#[component]
-fn Counts(summary: QueryHandle<EventSummary, FnError>) -> impl IntoView {
-	let current = move || summary.data().unwrap_or_default();
+fn counts_view(summary: &EventSummary) -> HtmlNode {
+	let rows = summary.events.iter().map(|event| {
+		html::tr()
+			.child(html::td().text(event.name.as_str()))
+			.child(html::td().text(event.count.to_string()))
+	});
 
-	view! {
-		<div class="totals">
-			<p>"Events: " <strong>{move || current().total}</strong></p>
-			<p>"Visitors: " <strong>{move || current().visitors}</strong></p>
-		</div>
-		<table>
-			<thead>
-				<tr>
-					<th>"Event"</th>
-					<th>"Count"</th>
-				</tr>
-			</thead>
-			<tbody>
-				// Keyed by count too: a row whose count changed is drawn again.
-				<For
-					each=move || current().events
-					key=|event| (event.name.clone(), event.count)
-					let(event)
-				>
-					<tr>
-						<td>{event.name}</td>
-						<td>{event.count}</td>
-					</tr>
-				</For>
-			</tbody>
-		</table>
-	}
+	html::section()
+		.child(
+			html::div()
+				.class("totals")
+				.child(
+					html::p()
+						.text("Events: ")
+						.child(html::strong().text(summary.total.to_string())),
+				)
+				.child(
+					html::p()
+						.text("Visitors: ")
+						.child(html::strong().text(summary.visitors.to_string())),
+				),
+		)
+		.child(
+			html::table()
+				.child(
+					html::thead().child(
+						html::tr()
+							.child(html::th().text("Event"))
+							.child(html::th().text("Count")),
+					),
+				)
+				.child(html::tbody().children(rows)),
+		)
+		.into()
 }
 
 /// This browser's visitor id: made once and kept in `localStorage`.

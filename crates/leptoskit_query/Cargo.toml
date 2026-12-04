@@ -18,7 +18,7 @@ default = ["browser"]
 # `visibilitychange`/`online`/`offline` listeners, and `BroadcastChannel`
 # cross-tab sync. Disable for wasm hosted outside a browser and install a
 # clock, a timer, and (optionally) a broadcast transport instead.
-browser = ["dep:send_wrapper", "dep:wasm-bindgen", "dep:web-sys"]
+browser = ["dep:send_wrapper", "dep:wasm-bindgen", "dep:web-sys", "leptoskit_reactive/wasm-bindgen"]
 # The clock and timer in leptoskit's native Wasm runtime: the host reports
 # the time before each entry point through the `leptoskit_clock` export this
 # feature defines, and the reserved `leptoskit.timer` plugin provides real
@@ -34,16 +34,16 @@ db = ["dep:leptoskit_db"]
 devtools = []
 
 [dependencies]
-any_spawner = { workspace = true }
 futures = { workspace = true }
-hydration_context = { workspace = true }
-leptos = { workspace = true }
 leptoskit_db = { workspace = true, optional = true }
+leptoskit_log = { workspace = true }
+leptoskit_reactive = { workspace = true }
 parking_lot = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+leptoskit_reactive = { workspace = true, features = ["tokio"] }
 tokio = { workspace = true, features = ["rt", "time"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -53,12 +53,10 @@ wasm-bindgen = { workspace = true, optional = true }
 web-sys = { workspace = true, optional = true, features = ["BroadcastChannel", "Document", "Event", "EventTarget", "MessageEvent", "Navigator", "VisibilityState", "Window"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-any_spawner = { workspace = true, features = ["tokio"] }
-leptos = { workspace = true, features = ["ssr"] }
+leptoskit_web = { workspace = true, features = ["ssr"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util", "time"] }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
-any_spawner = { workspace = true, features = ["wasm-bindgen"] }
 console_error_panic_hook = { workspace = true }
 wasm-bindgen-test = { workspace = true }
 

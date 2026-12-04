@@ -16,8 +16,7 @@ use std::time::Duration;
 
 use futures::StreamExt;
 use futures::channel::mpsc;
-use leptos::prelude::*;
-use leptos::reactive::computed::suspense::SuspenseContext;
+use leptoskit_reactive::prelude::*;
 use parking_lot::Mutex;
 
 use crate::client::QueryClient;
@@ -439,7 +438,7 @@ where
 
 		if context.is_browser() {
 			let rendered = context
-				.read_data(&id)
+				.read_data(id)
 				.and_then(|serialized| serde_json::from_str::<Option<Rendered>>(&serialized).ok())
 				.flatten();
 
@@ -450,7 +449,7 @@ where
 			return rendered.is_some();
 		}
 
-		if context.get_is_hydrating() {
+		if context.is_hydrating() {
 			let settled = query
 				.in_flight()
 				.unwrap_or_else(|| query.fetch(FetchOptions::JOIN));
@@ -730,7 +729,7 @@ mod tests {
 
 	#[tokio::test]
 	async fn deferred_mount_does_not_keep_a_removed_observer_alive() {
-		let _ = any_spawner::Executor::init_tokio();
+		leptoskit_reactive::Executor::init_tokio();
 		let client = QueryClient::new();
 		let scope = QueryScope::new(|()| async { Ok::<u32, String>(7) });
 		let query: Access<u32, String> = client.get_or_create(&scope, ());

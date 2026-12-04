@@ -381,14 +381,13 @@ pub fn screen_in_query(query: &str) -> Option<&'static Screen> {
 #[cfg(all(target_arch = "wasm32", feature = "csr"))]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
-	use leptos::prelude::Get;
-	use leptos::prelude::RwSignal;
-	use leptos::prelude::Set;
-	use leptos::prelude::Update;
-	use leptos::prelude::mount_to_body;
 	use leptoskit::prelude::Button;
 	use leptoskit::prelude::Fragment;
+	use leptoskit::prelude::Get;
+	use leptoskit::prelude::RwSignal;
+	use leptoskit::prelude::Set;
 	use leptoskit::prelude::Text;
+	use leptoskit::prelude::Update;
 	use leptoskit::prelude::View;
 
 	use crate::Assets;
@@ -402,55 +401,50 @@ pub fn start() {
 		.and_then(|query| screen_in_query(&query));
 
 	if let Some(screen) = named {
-		mount_to_body(move || {
-			let revision = RwSignal::new(0_u64);
-			let state =
-				ScreenState::new(assets).on_change(move || revision.update(|value| *value += 1));
-			move || {
-				let _ = revision.get();
-				leptoskit::web::render(web_preview(screen, &state))
-			}
-		});
+		let revision = RwSignal::new(0_u64);
+		let state =
+			ScreenState::new(assets).on_change(move || revision.update(|value| *value += 1));
+		leptoskit::web::mount_element_to_body(move || {
+			let _ = revision.get();
+			web_preview(screen, &state)
+		})
+		.forget();
 
 		return;
 	}
 
-	mount_to_body(move || {
-		let revision = RwSignal::new(0_u64);
-		let selected = RwSignal::new(0_usize);
-		let state =
-			ScreenState::new(assets).on_change(move || revision.update(|value| *value += 1));
-		move || {
-			let _ = revision.get();
-			let selected_index = selected.get();
-			let screen = &SCREENS[selected_index];
-			let picker = View()
-				.class("flex-row flex-wrap justify-center gap-2")
-				.children(
-					SCREENS
-						.iter()
-						.enumerate()
-						.map(|(index, screen)| {
-							Button(screen.title)
-								.class("px-4 py-2 rounded-[20px] text-[14px] font-semibold")
-								.class(if index == selected_index {
-									"bg-[#16111f] text-[#ffffff]"
-								} else {
-									"bg-[#ffffff] text-[#16111f]"
-								})
-								.on_press(move || selected.set(index))
-						})
-						.collect::<Fragment>(),
-				);
-			let preview = web_preview(screen, &state);
-			leptoskit::web::render(
-				View()
-					.class("min-h-screen bg-[#e8e7ec] p-3 md:p-6 gap-6 flex-col items-center")
-					.child(Text("leptoskit gallery").class("text-[24px] font-bold text-[#16111f]"))
-					.children(Fragment::new().with(picker).with(preview)),
-			)
-		}
-	});
+	let revision = RwSignal::new(0_u64);
+	let selected = RwSignal::new(0_usize);
+	let state = ScreenState::new(assets).on_change(move || revision.update(|value| *value += 1));
+	leptoskit::web::mount_element_to_body(move || {
+		let _ = revision.get();
+		let selected_index = selected.get();
+		let screen = &SCREENS[selected_index];
+		let picker = View()
+			.class("flex-row flex-wrap justify-center gap-2")
+			.children(
+				SCREENS
+					.iter()
+					.enumerate()
+					.map(|(index, screen)| {
+						Button(screen.title)
+							.class("px-4 py-2 rounded-[20px] text-[14px] font-semibold")
+							.class(if index == selected_index {
+								"bg-[#16111f] text-[#ffffff]"
+							} else {
+								"bg-[#ffffff] text-[#16111f]"
+							})
+							.on_press(move || selected.set(index))
+					})
+					.collect::<Fragment>(),
+			);
+		let preview = web_preview(screen, &state);
+		View()
+			.class("min-h-screen bg-[#e8e7ec] p-3 md:p-6 gap-6 flex-col items-center")
+			.child(Text("leptoskit gallery").class("text-[24px] font-bold text-[#16111f]"))
+			.children(Fragment::new().with(picker).with(preview))
+	})
+	.forget();
 }
 
 /// Constrains the browser preview to its host so phone-sized controls remain

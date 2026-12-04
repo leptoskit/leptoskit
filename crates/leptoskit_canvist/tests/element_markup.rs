@@ -3,10 +3,9 @@
 //! the hydration test never runs on markup the server no longer writes.
 #![cfg(not(target_arch = "wasm32"))]
 
-use leptos::prelude::RenderHtml;
 use leptoskit_native::Element;
 use leptoskit_native::components::CanvistEditor;
-use leptoskit_native::web::render;
+use leptoskit_web::render_element_to_string;
 
 /// The editor the server made. The page that hydrates this markup has an
 /// editor of its own, with another id.
@@ -15,17 +14,14 @@ const SERVER_EDITOR: u32 = 57;
 #[test]
 fn the_hydration_fixture_is_what_the_server_renders() {
 	// A labelled editor with a placeholder, the markup the fixture hydrates.
-	let html = without_devtools_attributes(
-		&render(
-			Element::view().child(
-				CanvistEditor(SERVER_EDITOR)
-					.accessibility_label("Note")
-					.placeholder("Write a note…")
-					.class("w-96 text-base"),
-			),
-		)
-		.to_html(),
-	);
+	let html = without_devtools_attributes(&render_element_to_string(
+		Element::view().child(
+			CanvistEditor(SERVER_EDITOR)
+				.accessibility_label("Note")
+				.placeholder("Write a note…")
+				.class("w-96 text-base"),
+		),
+	));
 
 	if std::env::var_os("UPDATE_LEPTOSKIT_WEB_FIXTURE").is_some() {
 		std::fs::write(

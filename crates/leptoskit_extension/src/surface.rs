@@ -98,14 +98,14 @@ where
 	R: Fn() -> leptoskit_native::Element + Send + Sync + 'static,
 {
 	let Some(surface) = Surface::parse(surface, route) else {
-		leptos::logging::error!("leptoskit: the page named an unknown surface `{surface}`");
+		leptoskit_log::error!("leptoskit: the page named an unknown surface `{surface}`");
 
 		return;
 	};
 	let render = main(surface);
-	// The inner closure is the view: leptos runs it again whenever a signal
-	// it read changes.
-	leptos::mount::mount_to_body(move || move || leptoskit_native::web::render(render()));
+	// Mounts the element tree reactively: leptoskit_web re-runs `render`
+	// whenever any signal it read changes.
+	leptoskit_web::mount_element_to_body(render).forget();
 }
 
 #[cfg(test)]

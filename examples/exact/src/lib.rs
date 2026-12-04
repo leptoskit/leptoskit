@@ -18,12 +18,11 @@ pub use catalog::screen_in_query;
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
 	let named = web_sys_screen();
-	leptos::mount::mount_to_body(move || {
-		leptoskit::web::screen(move || match named {
-			Some(example) => (example.render)(),
-			None => picker(),
-		})
-	});
+	leptoskit::web::mount_element_to_body(move || match named {
+		Some(example) => (example.render)(),
+		None => picker(),
+	})
+	.forget();
 }
 
 /// The screen named by `?screen=`, when the page has one.

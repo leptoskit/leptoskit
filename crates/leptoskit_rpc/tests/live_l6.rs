@@ -817,7 +817,7 @@ static START: Once = Once::new();
 
 fn start() {
 	START.call_once(|| {
-		any_spawner::Executor::init_tokio().unwrap();
+		leptoskit_reactive::Executor::init_tokio();
 	});
 }
 

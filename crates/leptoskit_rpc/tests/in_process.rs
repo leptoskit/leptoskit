@@ -95,14 +95,14 @@ async fn rendering_calls_run_in_process_as_the_request() {
 	);
 
 	// Inside one, as leptos provides it while rendering.
-	let owner = leptos::prelude::Owner::new();
+	let owner = leptoskit_reactive::Owner::new();
 	let (parts, ()) = http::Request::builder()
 		.header("x-user", "ada")
 		.body(())
 		.unwrap()
 		.into_parts();
 	let call = owner.with(|| {
-		leptos::prelude::provide_context(parts);
+		leptoskit_reactive::provide_context(parts);
 		client::call(Hello {
 			punctuation: "?".to_owned(),
 		})

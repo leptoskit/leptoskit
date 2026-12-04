@@ -88,7 +88,7 @@ fn the_screens_and_config_land_in_the_client_crate() {
 			"created app_app/src/auth/devices.rs",
 			"created app_app/src/auth/security.rs",
 			"updated app_app/src/lib.rs: declared `pub mod auth;`",
-			"updated app_app/Cargo.toml: added the leptoskit features auth, leptos, query",
+			"updated app_app/Cargo.toml: added the leptoskit features auth, query",
 			"updated leptoskit.toml: added [auth]",
 		]
 	);
@@ -97,8 +97,8 @@ fn the_screens_and_config_land_in_the_client_crate() {
 		read(root.path(), "app_app/src/auth/sign_in.rs"),
 		pages(PLAIN)[1].1
 	);
-	// A native guest has no leptos `effects` feature, so the mount effect has
-	// to be isomorphic and skip server rendering itself.
+	// Mount effects are isomorphic and skip server rendering themselves so
+	// they run consistently in both browsers and native guests.
 	for page in ["sign_in.rs", "security.rs"] {
 		let screen = read(root.path(), &format!("app_app/src/auth/{page}"));
 		assert!(
@@ -122,9 +122,10 @@ fn the_screens_and_config_land_in_the_client_crate() {
 	assert!(read(root.path(), "app_app/src/lib.rs").ends_with(
 		"pub mod routes;\n\n/// Written by `leptoskit generate auth`.\npub mod auth;\n"
 	));
-	assert!(read(root.path(), "app_app/Cargo.toml").contains(
-		"leptoskit = { version = \"0.1\", features = [\"auth\", \"leptos\", \"query\"] }"
-	));
+	assert!(
+		read(root.path(), "app_app/Cargo.toml")
+			.contains("leptoskit = { version = \"0.1\", features = [\"auth\", \"query\"] }")
+	);
 
 	let config = LeptoskitConfig::load_from(root.path()).unwrap();
 	assert_eq!(config.auth.unwrap().keys_env, "AUTH_ENCRYPTION_KEYS");
@@ -420,11 +421,11 @@ fn a_single_crate_app_is_its_own_client() {
 			"created src/auth/sign_in.rs",
 			"created src/auth/devices.rs",
 			"created src/auth/security.rs",
-			"updated Cargo.toml: added the leptoskit features auth, leptos",
+			"updated Cargo.toml: added the leptoskit feature auth",
 		]
 	);
 	assert!(report.next.is_empty(), "{:?}", report.next);
-	assert!(read(path, "Cargo.toml").contains("features = [\"query\", \"auth\", \"leptos\"]"));
+	assert!(read(path, "Cargo.toml").contains("features = [\"query\", \"auth\"]"));
 	assert!(!read(path, "leptoskit.toml").contains("keys_env"));
 }
 
@@ -512,7 +513,7 @@ fn features_join_every_dependency_shape() {
 		.unwrap();
 	assert_eq!(
 		add_dependency_features(&mut document, "leptoskit", &CLIENT_FEATURES).unwrap(),
-		["leptos", "query"]
+		["query"]
 	);
 	assert_eq!(
 		add_dependency_features(&mut document, "leptoskit", &CLIENT_FEATURES).unwrap(),
@@ -527,7 +528,7 @@ fn features_join_every_dependency_shape() {
 	assert_eq!(
 		document.to_string(),
 		"[dependencies]\nleptoskit = { version = \"0.1\", default-features = false, features = \
-		 [\"auth\", \"leptos\", \"query\"] }\n"
+		 [\"auth\", \"query\"] }\n"
 	);
 
 	let mut document: toml_edit::DocumentMut = "[dependencies]\nserde = \"1\"\n".parse().unwrap();
@@ -831,10 +832,7 @@ fn idp_adds_its_screens_routes_config_and_features() {
 		read(path, "src/sign_in.rs"),
 		server_module("../leptoskit.toml", true)
 	);
-	assert!(
-		read(path, "app_app/Cargo.toml")
-			.contains("features = [\"auth\", \"leptos\", \"query\", \"idp\"]")
-	);
+	assert!(read(path, "app_app/Cargo.toml").contains("features = [\"auth\", \"query\", \"idp\"]"));
 	assert!(read(path, "Cargo.toml").contains("features = [\"server\", \"auth\", \"idp\"]"));
 	let module = read(path, "app_app/src/routes.rs");
 	assert!(module.contains("Consent"), "{module}");

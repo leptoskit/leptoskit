@@ -1,11 +1,13 @@
-//! The browser build: the same screens through the leptos DOM renderer.
+//! The browser build: the same screens through the `leptoskit_web` DOM renderer.
 //!
 //! The harness calls [`step`] by name and scrolls the feed's real scroll
 //! container; [`viewport_height`] reads the window the screen fills.
 
 use std::cell::Cell;
 
-use leptos::prelude::*;
+use leptoskit_reactive::RwSignal;
+use leptoskit_reactive::Track as _;
+use leptoskit_reactive::Update as _;
 use wasm_bindgen::prelude::wasm_bindgen;
 
 thread_local! {
@@ -17,18 +19,14 @@ thread_local! {
 /// Mounts the screen when the module loads.
 #[wasm_bindgen(start)]
 pub fn start() {
-	mount_to_body(App);
-}
-
-#[component]
-fn App() -> impl IntoView {
 	let version = RwSignal::new(0_u64);
 	VERSION.set(Some(version));
 
-	leptoskit_native::web::screen(move || {
+	leptoskit_web::mount_element_to_body(move || {
 		version.track();
 		crate::screen()
 	})
+	.forget();
 }
 
 /// Applies the step the harness names and renders. Returns false for an

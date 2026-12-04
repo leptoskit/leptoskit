@@ -2,7 +2,33 @@
 //! Tailwind classes. One screen renders in the browser and as native
 //! widgets on iOS, Android, macOS, Windows, and Linux.
 //!
-//! This first part is the [`Appearance`] every screen draws with:
+//! - **[`SignIn`]**: the sign-in screen, like Clerk's `<SignIn />`. An
+//!   email address and the code emailed to it, which also signs up a new
+//!   address; a passkey; "Continue with …" for each provider; a Solana
+//!   wallet; and the second step for an account with two-step
+//!   verification. [`SecondStep`] shows that step on its own.
+//! - **[`Account`]**: the account page, like Clerk's `<UserProfile />`. A
+//!   Profile page with the person's email addresses, and a Security page
+//!   with their active devices, recent activity, and deleting the account,
+//!   beside any pages the app adds. A change that needs fresh proof asks
+//!   for it ("Confirm it's you", with a passkey or the authenticator app)
+//!   and then goes through.
+//! - **[`UserButton`]**: the signed-in person's picture, or initials, like
+//!   Clerk's `<UserButton />`. Its menu shows their name and address,
+//!   "Manage account", which opens [`Account`] in a dialog or goes where the
+//!   app says, the app's own entries, and "Sign out".
+//! - **[`Messages`]**: every word the screens show, in English unless the
+//!   app provides its own, such as from `leptoskit_l10n`.
+//!
+//! Call [`provide`] once when the app starts, in the owner that holds the
+//! `QueryClient`:
+//!
+//! ```ignore
+//! leptoskit::query::QueryClient::new().provide();
+//! leptoskit::auth_ui::provide(Appearance::default());
+//! ```
+//!
+//! Every screen draws with an [`Appearance`]:
 //!
 //! - **[`Variables`]**: a light and a dark colour for each [`Role`] (such as
 //!   [`Role::Primary`]), the corner radii, and a typeface.
@@ -36,12 +62,21 @@
 //! `--lk-auth-primary-dark` for the dark appearance), so a stylesheet, or
 //! `Theme::set_color` in a native app, can recolour the screens too.
 
+mod account;
 mod appearance;
 mod element;
 mod layout;
+mod marks;
 mod merge;
+mod messages;
+mod parts;
+mod proof;
+mod screens;
+mod sign_in;
+mod user_button;
 mod variables;
 
+pub use account::Account;
 pub use appearance::Appearance;
 pub use appearance::provide_appearance;
 pub use appearance::use_appearance;
@@ -51,6 +86,15 @@ pub use layout::Layout;
 pub use layout::Logo;
 pub use layout::ProviderPlacement;
 pub use layout::ProviderStyle;
+pub use messages::English;
+pub use messages::Messages;
+pub use messages::provide_messages;
+pub use messages::sentence;
+pub use messages::use_messages;
+pub use screens::provide;
+pub use sign_in::SecondStep;
+pub use sign_in::SignIn;
+pub use user_button::UserButton;
 pub use variables::IntoColor;
 pub use variables::Role;
 pub use variables::Variables;

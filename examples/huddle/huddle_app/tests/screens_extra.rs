@@ -9,7 +9,7 @@ mod support;
 use huddle_api::RetryTip;
 use huddle_app::huddle::Tab;
 use huddle_app::huddle::no_channel;
-use leptoskit::leptos::prelude::Set;
+use leptoskit::reactive::Set;
 use leptoskit_rpc::Inbox;
 use leptoskit_rpc::InboxArgs;
 use leptoskit_rpc::InboxNotice;

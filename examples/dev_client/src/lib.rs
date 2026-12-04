@@ -6,23 +6,17 @@
 pub mod home;
 pub mod routes;
 
-/// The browser application.
-#[cfg(all(feature = "web", target_arch = "wasm32"))]
-#[leptos::component]
-pub fn App() -> impl leptos::prelude::IntoView {
-	let navigation = routes::Navigation::new(routes::Route::Join);
-	let session = routes::index::session();
-	move || {
-		leptoskit::reactive::provide_context(session.clone());
-		leptoskit::web::render(navigation.render())
-	}
-}
-
 /// Mounts the browser application when the page loads its Wasm module.
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
-	leptos::mount::mount_to_body(App);
+	let navigation = routes::Navigation::new(routes::Route::Join);
+	let session = routes::index::session();
+	leptoskit::web::mount_element_to_body(move || {
+		leptoskit::reactive::provide_context(session.clone());
+		navigation.render()
+	})
+	.forget();
 }
 
 /// Mounts the same application in the native Wasm runtime.

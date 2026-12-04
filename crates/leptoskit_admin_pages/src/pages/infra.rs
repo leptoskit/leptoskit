@@ -1,11 +1,11 @@
 //! The Infrastructure pages this crate builds: every project, and one
 //! operation followed live while it runs.
 
-#[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
-use leptos::prelude::Effect;
 use leptoskit::prelude::*;
 use leptoskit::rpc::client::StreamHandle;
 use leptoskit::rpc::client::StreamState;
+#[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
+use leptoskit_reactive::Effect;
 
 use crate::BASE;
 use crate::components;
@@ -103,9 +103,9 @@ impl Follow {
 			crate::live_connection();
 
 			Effect::new(move |_| {
-				let done = leptos::prelude::With::with(&progress.items(), |items| {
-					items.contains(&Progress::Done)
-				});
+				let done = progress
+					.items()
+					.with(|items| items.contains(&Progress::Done));
 
 				if done {
 					crate::go(&page);
@@ -120,7 +120,7 @@ impl Follow {
 
 	/// The steps that arrived after `known`, which the page already shows.
 	fn steps(&self, known: u64) -> Vec<Step> {
-		leptos::prelude::With::with(&self.progress.items(), |items| {
+		self.progress.items().with(|items| {
 			let mut steps: Vec<Step> = Vec::new();
 
 			for item in items {
@@ -153,9 +153,9 @@ impl Follow {
 
 	/// Whether the stream went before the operation finished.
 	fn lost(&self) -> bool {
-		leptos::prelude::With::with(&self.progress.state(), |state| {
-			matches!(state, StreamState::Failed(_) | StreamState::Interrupted)
-		})
+		self.progress
+			.state()
+			.with(|state| matches!(state, StreamState::Failed(_) | StreamState::Interrupted))
 	}
 }
 

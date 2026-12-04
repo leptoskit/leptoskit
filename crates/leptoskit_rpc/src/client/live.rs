@@ -55,7 +55,6 @@ use std::task::Context;
 use std::task::Poll;
 use std::time::Duration;
 
-use any_spawner::Executor;
 use futures::StreamExt;
 use futures::channel::mpsc;
 use futures::channel::mpsc::UnboundedReceiver;
@@ -66,8 +65,6 @@ use futures::future::Abortable;
 use futures::future::Either;
 use futures::future::FutureExt;
 use futures::stream::Peekable;
-use leptos::prelude::Update as _;
-use leptos::prelude::*;
 use leptoskit_query::BoxFuture;
 use leptoskit_query::MutationHandle;
 use leptoskit_query::MutationScope;
@@ -75,6 +72,9 @@ use leptoskit_query::QueryClient;
 use leptoskit_query::QueryHandle;
 use leptoskit_query::use_mutation;
 use leptoskit_query::use_query_client;
+use leptoskit_reactive::Executor;
+use leptoskit_reactive::Update as _;
+use leptoskit_reactive::prelude::*;
 use serde_json::Value;
 
 use super::Args;
@@ -1123,7 +1123,7 @@ async fn retry_after(
 	});
 
 	if let Err(error) = leptoskit_query::try_sleep(delay).await {
-		leptos::logging::warn!("leptoskit_rpc: reconnect paused: {error}");
+		leptoskit_log::warn!("leptoskit_rpc: reconnect paused: {error}");
 		inner.set_state(LiveState::Offline);
 
 		return wait_for_retry_command(commands).await;
@@ -2735,7 +2735,7 @@ mod tests {
 
 	fn start() {
 		START.call_once(|| {
-			Executor::init_tokio().unwrap();
+			Executor::init_tokio();
 		});
 	}
 

@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use leptos::prelude::*;
+use leptoskit_reactive::prelude::*;
 use parking_lot::Mutex;
 use parking_lot::RwLock;
 

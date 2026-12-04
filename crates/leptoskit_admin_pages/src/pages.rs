@@ -90,7 +90,7 @@ pub(crate) fn screen_of(shell: &Shell) -> Box<dyn Fn() -> Element + Send + Sync>
 				shell.workings,
 				&shell.model.viewer.app_name,
 			);
-			leptos::context::provide_context(swap);
+			leptoskit_reactive::provide_context(swap);
 			let actions = insight::Actions::new(shell.confirm, shell.notice);
 			Box::new(move || {
 				// The page a swap put in place, or the server's.

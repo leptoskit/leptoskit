@@ -22,7 +22,7 @@ pub struct Home;
 /// control on every platform.
 #[component]
 pub fn Page() -> Element {
-	let state = reactive_graph::owner::use_context::<Counter>()
+	let state = leptoskit::reactive::use_context::<Counter>()
 		.expect("the app entry provides Counter before rendering routes");
 	let counter = state.clone();
 	let value = state.signal();

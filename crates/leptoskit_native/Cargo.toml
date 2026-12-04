@@ -5,7 +5,7 @@ authors.workspace = true
 categories = ["gui", "rendering"]
 edition.workspace = true
 homepage.workspace = true
-keywords = ["gui", "native", "renderer", "leptos"]
+keywords = ["gui", "native", "renderer", "leptoskit"]
 license.workspace = true
 readme = "readme.md"
 repository.workspace = true
@@ -14,8 +14,6 @@ description = "The leptoskit native renderer: shadow tree, diffing, and platform
 
 [dependencies]
 futures = { workspace = true, optional = true, features = ["executor"] }
-js-sys = { workspace = true, optional = true }
-leptos = { workspace = true, optional = true }
 leptoskit_3d = { workspace = true }
 leptoskit_animation = { workspace = true }
 leptoskit_devtools_protocol = { workspace = true, optional = true }
@@ -28,8 +26,6 @@ leptoskit_yoga = { workspace = true }
 roxmltree = { workspace = true, optional = true }
 serde = { workspace = true, optional = true, features = ["derive"] }
 serde_json = { workspace = true, optional = true }
-wasm-bindgen = { workspace = true, optional = true }
-web-sys = { workspace = true, optional = true, features = ["AddEventListenerOptions", "CssStyleDeclaration", "Document", "DomRect", "Element", "HtmlButtonElement", "HtmlDialogElement", "HtmlElement", "HtmlInputElement", "HtmlSelectElement", "HtmlTextAreaElement", "KeyboardEvent", "MediaQueryList", "Navigator", "NodeList", "ScrollBehavior", "ScrollIntoViewOptions", "ScrollLogicalPosition", "ScrollToOptions", "Window"] }
 
 [dev-dependencies]
 # Without default features: divan's `wrap_help` turns on clap's help
@@ -38,21 +34,6 @@ divan = { version = "0.1", default-features = false }
 insta = { workspace = true, features = ["json"] }
 serde_json = { workspace = true }
 
-[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-leptos = { workspace = true, features = ["ssr"] }
-
-[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
-flate2 = { workspace = true }
-js-sys = { workspace = true }
-leptos = { workspace = true, features = ["csr", "hydrate"] }
-wasm-bindgen-futures = { workspace = true }
-wasm-bindgen-test = { workspace = true }
-web-sys = { workspace = true, features = ["Blob", "BlobPropertyBag", "CanvasRenderingContext2d", "CssStyleDeclaration", "Document", "DomRect", "EventInit", "FocusEvent", "HtmlCanvasElement", "HtmlCollection", "HtmlElement", "HtmlIFrameElement", "ImageData", "KeyboardEventInit", "MouseEvent", "MouseEventInit", "MutationObserver", "MutationObserverInit", "MutationRecord", "NodeList", "Range", "Url", "Window"] }
-
-[[example]]
-name = "grid_parity_probe"
-required-features = ["web"]
-
 [features]
 default = []
 # Installs a size-class allocator as the global allocator of a wasm32 guest.
@@ -60,11 +41,13 @@ default = []
 allocator = []
 devtools = ["dep:leptoskit_devtools_protocol"]
 links = ["dep:leptoskit_plugin_linking"]
-rive = ["leptoskit_rive/native", "leptoskit_rive/web"]
+# Enables Rive element validation and browser playback types without compiling
+# the native C++ Rive runtime.
+rive-web = ["leptoskit_rive/web"]
+rive = ["rive-web", "leptoskit_rive/native"]
 guest = ["serde", "dep:serde_json", "dep:futures", "leptoskit_plugin_linking?/guest"]
 serde = ["dep:serde", "dep:serde_json", "leptoskit_yoga/serde", "leptoskit_rive/serde", "leptoskit_animation/serde"]
 svg = ["dep:roxmltree"]
-web = ["dep:leptos", "dep:wasm-bindgen", "wasm-bindgen/enable-interning", "dep:web-sys", "leptoskit_log/web", "leptoskit_reactive/leptos-bridge"]
 
 [lints]
 workspace = true

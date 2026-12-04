@@ -6,26 +6,29 @@
 //! its default feature set, so native Wasm guests compile cleanly to pure
 //! WebAssembly without browser shims.
 
+pub mod async_derived;
 pub mod callable;
 pub mod effect;
 pub mod executor;
 pub mod flight_recorder;
 pub mod graph;
 pub mod id;
-#[cfg(feature = "leptos-bridge")]
-pub(crate) mod leptos_bridge;
 pub mod memo;
 pub mod observer;
 pub mod owner;
 pub mod signal;
 pub mod store;
 pub mod stored_value;
+pub mod suspense;
 mod sync;
 pub mod traits;
 
 #[cfg(test)]
 mod tests;
 
+pub use async_derived::Action;
+pub use async_derived::ArcAsyncDerived;
+pub use async_derived::AsyncDerivedFuture;
 pub use effect::Effect;
 pub use effect::ImmediateEffect;
 pub use effect::RenderEffect;
@@ -79,6 +82,8 @@ pub use store::StorePath;
 pub use store::Subfield;
 pub use stored_value::LocalStoredValue;
 pub use stored_value::StoredValue;
+pub use suspense::SuspenseContext;
+pub use suspense::SuspenseGuard;
 pub use traits::DefinedAt;
 pub use traits::Dispose;
 pub use traits::Get;
@@ -89,6 +94,7 @@ pub use traits::Set;
 pub use traits::SetValue;
 pub use traits::Track;
 pub use traits::Update;
+pub use traits::UpdateUntracked;
 pub use traits::UpdateValue;
 pub use traits::With;
 pub use traits::WithUntracked;
@@ -96,6 +102,8 @@ pub use traits::WithValue;
 
 /// Common reactive primitives and traits.
 pub mod prelude {
+	pub use crate::Action;
+	pub use crate::ArcAsyncDerived;
 	pub use crate::ArcField;
 	pub use crate::ArcMemo;
 	pub use crate::ArcReadSignal;
@@ -124,9 +132,12 @@ pub mod prelude {
 	pub use crate::Signal;
 	pub use crate::Store;
 	pub use crate::StoredValue;
+	pub use crate::SuspenseContext;
+	pub use crate::SuspenseGuard;
 	pub use crate::Track;
 	pub use crate::Trigger;
 	pub use crate::Update;
+	pub use crate::UpdateUntracked;
 	pub use crate::UpdateValue;
 	pub use crate::With;
 	pub use crate::WithUntracked;

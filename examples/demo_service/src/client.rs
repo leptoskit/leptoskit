@@ -20,18 +20,21 @@ use std::sync::Arc;
 use anyhow::Context as _;
 use anyhow::Result;
 use anyhow::ensure;
-use axum::body::Body;
 use axum::http::HeaderMap;
 use axum::http::HeaderValue;
-use axum::http::Request;
+use axum::http::Method;
 use axum::http::StatusCode;
+use axum::http::Uri;
 use axum::http::header;
 use axum::response::IntoResponse as _;
 use axum::response::Response;
 use demo_pages::Document;
 use demo_pages::model::Page;
-use leptos::config::LeptosOptions;
-use leptos::prelude::provide_context;
+use leptoskit::reactive::provide_context;
+use leptoskit::server::RequestParts;
+use leptoskit::server::render_app_async_with_context;
+use leptoskit::web::ShellOptions;
+use leptoskit::web::SsrOptions;
 
 /// The client library's name, which names its files.
 pub const OUTPUT_NAME: &str = "demo_pages";
@@ -65,7 +68,7 @@ struct File {
 /// The built client, and how a page names it.
 #[derive(Clone)]
 pub struct Client {
-	options: LeptosOptions,
+	options: ShellOptions,
 	files: Arc<BTreeMap<String, File>>,
 }
 
@@ -222,40 +225,28 @@ impl Client {
 	/// fetches the client. `before` is plain HTML placed first in the body,
 	/// already escaped, for what only a visitor without scripts sees.
 	pub async fn render(&self, page: Page, before: String) -> Response {
-		// The pages' clock and streams spawn their work on leptos's executor,
-		// which is tokio here. Setting it twice is refused, and that is fine.
-		let _ = any_spawner::Executor::init_tokio();
-		let options = self.options.clone();
+		let options = SsrOptions::new(self.options.clone());
 		let document = Document {
 			style: stylesheet(),
 			before,
 		};
-		let handler = leptos_axum::render_app_async_with_context(
+		render_app_async_with_context(
+			options,
+			RequestParts::new(Method::GET, Uri::from_static("/"), HeaderMap::new()),
 			move || {
 				provide_context(page.clone());
 				provide_context(document.clone());
 			},
-			move || demo_pages::shell(options.clone()),
-		);
-		// leptos reads the request for its router and for redirects; a page
-		// here is chosen by the route that called this, so it sees none of
-		// the visitor's request.
-		let request = Request::builder()
-			.uri("/")
-			.body(Body::empty())
-			.unwrap_or_default();
-
-		handler(request).await
+			demo_pages::render_page,
+		)
+		.await
 	}
 }
 
-/// How leptos names the client in a page: `/pkg/demo_pages.js` and its
+/// How the shell names the client in a page: `/pkg/demo_pages.js` and its
 /// Wasm, from the site's own origin.
-fn options() -> LeptosOptions {
-	LeptosOptions::builder()
-		.output_name(OUTPUT_NAME)
-		.site_pkg_dir(PKG_DIR)
-		.build()
+fn options() -> ShellOptions {
+	ShellOptions::new(OUTPUT_NAME).site_pkg_dir(PKG_DIR)
 }
 
 /// A page's whole stylesheet: the faces, the admin's colour tokens, and the

@@ -124,9 +124,8 @@ pub use jobs::JobOptions;
 pub use jobs::JobStatus;
 pub use jobs::JobStatusArgs;
 pub use jobs::Visibility;
-use leptos::prelude::Action;
-use leptos::prelude::ArcAsyncDerived;
-use leptos::prelude::ServerFnError;
+use leptoskit_reactive::Action;
+use leptoskit_reactive::ArcAsyncDerived;
 pub use leptoskit_rpc_macros::action;
 pub use leptoskit_rpc_macros::api;
 pub use leptoskit_rpc_macros::channel;
@@ -192,6 +191,7 @@ pub use server::jobs::job_registration;
 pub use server::jobs::job_registration_in;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use server::mutation_cx;
+pub use server_fn::ServerFnError;
 pub use service::IDENTITY_FORWARDED;
 pub use service::SERVICES_PREFIX;
 pub use service::ServiceToken;
@@ -216,6 +216,7 @@ mod page;
 pub mod scopes;
 #[cfg(feature = "server")]
 pub mod server;
+pub mod server_fn;
 mod service;
 #[cfg(feature = "ssr")]
 pub mod spec;
@@ -260,11 +261,12 @@ pub mod __private {
 
 	#[cfg(feature = "ssr")]
 	pub use inventory;
-	pub use leptos::server_fn::ServerFn;
 	pub use leptoskit_query::BoxFuture;
 	pub use schemars;
 	pub use serde;
 	pub use serde_json;
+
+	pub use crate::server_fn::ServerFn;
 
 	pub use crate::channel::assert_channel_argument;
 	pub use crate::channel::assert_channel_message;
@@ -800,9 +802,14 @@ where
 {
 	let fetch = Arc::new(fetch);
 	ArcAsyncDerived::new(move || {
+		let first = std::sync::Mutex::new(Some(fetch()));
 		let fetch = Arc::clone(&fetch);
 		retry_as(std::any::type_name::<Fu>(), policy, move || {
-			let fut = fetch();
+			let fut = first
+				.lock()
+				.ok()
+				.and_then(|mut slot| slot.take())
+				.unwrap_or_else(&*fetch);
 			Box::pin(fut)
 		})
 	})

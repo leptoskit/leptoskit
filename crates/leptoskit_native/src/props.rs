@@ -1804,27 +1804,25 @@ impl KeyPress {
 	}
 }
 
-/// Whether shortcuts on this device use ⌘ rather than control.
-#[cfg(all(target_arch = "wasm32", feature = "web"))]
-fn primary_is_command() -> bool {
-	thread_local! {
-		static APPLE: bool = web_sys::window()
-			.and_then(|window| window.navigator().platform().ok())
-			.is_some_and(|platform| is_apple_platform(&platform));
-	}
+static PRIMARY_IS_COMMAND_HOOK: std::sync::OnceLock<fn() -> bool> = std::sync::OnceLock::new();
 
-	APPLE.with(|apple| *apple)
+/// Registers a platform hook that reports whether primary shortcuts use ⌘
+/// instead of Control (used by `leptoskit_web` on `wasm32`).
+pub fn register_primary_is_command_hook(hook: fn() -> bool) {
+	let _ = PRIMARY_IS_COMMAND_HOOK.set(hook);
 }
 
 /// Whether shortcuts on this device use ⌘ rather than control.
-#[cfg(not(all(target_arch = "wasm32", feature = "web")))]
-const fn primary_is_command() -> bool {
+fn primary_is_command() -> bool {
+	if let Some(hook) = PRIMARY_IS_COMMAND_HOOK.get() {
+		return hook();
+	}
 	cfg!(target_vendor = "apple")
 }
 
 /// Whether a browser's `navigator.platform` names an Apple device.
-#[cfg(any(test, all(target_arch = "wasm32", feature = "web")))]
-fn is_apple_platform(platform: &str) -> bool {
+#[must_use]
+pub fn is_apple_platform(platform: &str) -> bool {
 	["Mac", "iPhone", "iPad", "iPod"]
 		.iter()
 		.any(|name| platform.starts_with(name))

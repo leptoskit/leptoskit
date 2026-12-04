@@ -6,13 +6,13 @@
 //! with one plain sentence of why, and says so when it can't explain
 //! something rather than guessing.
 
-use leptos::context::use_context;
-use leptos::prelude::StoredValue;
-use leptos::prelude::UpdateValue as _;
-use leptos::prelude::WithValue as _;
 use leptoskit::native::FocusRequest;
 use leptoskit::native::Reveal;
 use leptoskit::prelude::*;
+use leptoskit_reactive::StoredValue;
+use leptoskit_reactive::UpdateValue as _;
+use leptoskit_reactive::WithValue as _;
+use leptoskit_reactive::use_context;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -447,9 +447,7 @@ fn copy(text: String, copied: RwSignal<Option<String>>, notice: Option<RwSignal<
 			}
 		};
 
-		if leptos::prelude::set_timeout(reset, COPIED_FOR).is_err() {
-			copied.set(None);
-		}
+		leptoskit_web::set_timeout(reset, COPIED_FOR);
 	});
 }
 

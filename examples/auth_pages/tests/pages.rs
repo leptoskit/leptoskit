@@ -34,9 +34,10 @@ use leptoskit::query::QueryDefaults;
 use leptoskit::query::RefetchOn;
 use leptoskit::query::RetryPolicy;
 use leptoskit::query::StaleTime;
+use leptoskit::reactive::Executor;
+use leptoskit::reactive::Owner;
 use leptoskit_testing::Finder;
 use leptoskit_testing::WidgetTester;
-use reactive_graph::owner::Owner;
 
 /// How an error shows in the semantics tree.
 const ALERT: &str = "alert \"";
@@ -72,7 +73,7 @@ impl Shown {
 		let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
 
 		for round in 0.. {
-			any_spawner::Executor::tick().await;
+			Executor::tick().await;
 			tokio::time::sleep(Duration::from_millis(2)).await;
 			self.tester.pump();
 			let idle = self.cache.fetching_count() == 0 && self.cache.mutating_count() == 0;
@@ -121,7 +122,7 @@ async fn show(
 	navigate: bool,
 	draw: impl Fn(Screens) -> Element + Send + Sync + 'static,
 ) -> Shown {
-	let _ = any_spawner::Executor::init_tokio();
+	Executor::init_tokio();
 	let owner = Owner::new();
 	let visited = Arc::new(Mutex::new(Vec::new()));
 	let log = Arc::clone(&visited);

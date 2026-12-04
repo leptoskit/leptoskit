@@ -1,12 +1,15 @@
-//! The studio's pages: leptos views rendered to HTML on the server, with
-//! links and forms for every interaction, and no script.
+//! The studio's pages: HTML views rendered on the server with
+//! `leptoskit_web::html`, with links and forms for every interaction, and no
+//! script.
 //!
 //! The studio runs inside `cargo test` of the app's db crate, which has no
 //! wasm toolchain or bundler in its path, so the pages aren't hydrated; a
 //! live page reloads itself instead.
 
-use leptos::prelude::*;
 use leptoskit_db_schema::Schema;
+use leptoskit_web::html;
+use leptoskit_web::html::HtmlNode;
+use leptoskit_web::html::RawHtml;
 
 use super::Change;
 use super::Viewer;
@@ -141,20 +144,27 @@ impl Links {
 
 	/// Hidden fields carrying the viewer, and for a `GET` form the token,
 	/// which a `GET` form drops from its action.
-	fn hidden(&self, with_token: bool) -> impl IntoView + use<> {
-		let token = with_token.then(|| {
-			view! { <input type="hidden" name="token" value=self.token.clone() /> }
-		});
-		let fields = self
-			.viewer
-			.params()
-			.into_iter()
-			.map(|(name, value)| view! { <input type="hidden" name=name value=value /> })
-			.collect_view();
-		view! {
-			{token}
-			{fields}
+	fn hidden(&self, with_token: bool) -> HtmlNode {
+		let mut nodes: Vec<HtmlNode> = Vec::new();
+		if with_token {
+			nodes.push(
+				html::input()
+					.attr("type", "hidden")
+					.attr("name", "token")
+					.attr("value", self.token.clone())
+					.into(),
+			);
 		}
+		for (name, value) in self.viewer.params() {
+			nodes.push(
+				html::input()
+					.attr("type", "hidden")
+					.attr("name", name)
+					.attr("value", value)
+					.into(),
+			);
+		}
+		HtmlNode::Fragment(nodes)
 	}
 }
 
@@ -166,33 +176,32 @@ pub(crate) fn render(frame: &Frame<'_>) -> String {
 	};
 	let title = format!("{} · {}", frame.title, super::TITLE);
 	let refresh = matches!(frame.body, Body::Live(_)).then(|| {
-		view! { <meta http-equiv="refresh" content="2" /> }
+		html::meta()
+			.attr("http-equiv", "refresh")
+			.attr("content", "2")
 	});
 	let header = header(&links, frame.viewer, &frame.personas);
 	let body = body(&links, frame);
-	let page = view! {
-		<html lang="en">
-			<head>
-				<meta charset="utf-8" />
-				<title>{title}</title>
-				{refresh}
-				<style inner_html=STYLE />
-			</head>
-			<body>
-				{header}
-				<main>
-					<h1>{frame.title.to_string()}</h1>
-					{body}
-				</main>
-			</body>
-		</html>
-	};
+	let page = html::html()
+		.attr("lang", "en")
+		.child(
+			html::head()
+				.child(html::meta().attr("charset", "utf-8"))
+				.child(html::title().text(title))
+				.child_opt(refresh)
+				.child(html::style().raw_html(RawHtml::trusted(STYLE))),
+		)
+		.child(
+			html::body()
+				.child(header)
+				.child(html::main().child(html::h1().text(frame.title)).child(body)),
+		);
 
-	format!("<!DOCTYPE html>{}", page.to_html().replace("<!>", ""))
+	format!("<!DOCTYPE html>{}", page.to_html_string())
 }
 
 /// The navigation, the viewer form, and the banner saying who reads.
-fn header(links: &Links, viewer: &Viewer, personas: &[&'static Persona]) -> impl IntoView + use<> {
+fn header(links: &Links, viewer: &Viewer, personas: &[&'static Persona]) -> HtmlNode {
 	let nav = [
 		("/", "Tables"),
 		("/schema", "Schema"),
@@ -202,8 +211,7 @@ fn header(links: &Links, viewer: &Viewer, personas: &[&'static Persona]) -> impl
 		("/live", "Live"),
 	]
 	.into_iter()
-	.map(|(path, label)| view! { <a href=links.href(path, &[])>{label}</a> })
-	.collect_view();
+	.map(|(path, label)| html::a().attr("href", links.href(path, &[])).text(label));
 	let kinds: Vec<(String, String)> = ["anonymous", "system"]
 		.into_iter()
 		.map(|kind| (kind.to_string(), kind.to_string()))
@@ -214,13 +222,13 @@ fn header(links: &Links, viewer: &Viewer, personas: &[&'static Persona]) -> impl
 			)
 		}))
 		.collect();
-	let options = kinds
-		.into_iter()
-		.map(|(kind, label)| {
-			let selected = kind == viewer.kind;
-			view! { <option value=kind selected=selected>{label}</option> }
-		})
-		.collect_view();
+	let options = kinds.into_iter().map(|(kind, label)| {
+		let selected = kind == viewer.kind;
+		html::option()
+			.attr("value", kind)
+			.bool_attr("selected", selected)
+			.text(label)
+	});
 	let edit_toggle = {
 		let mut toggled = viewer.clone();
 		toggled.edit = !viewer.edit;
@@ -230,7 +238,9 @@ fn header(links: &Links, viewer: &Viewer, personas: &[&'static Persona]) -> impl
 			"Edit mode"
 		};
 
-		view! { <a href=links.with_viewer("/", &toggled, &[])>{label}</a> }
+		html::a()
+			.attr("href", links.with_viewer("/", &toggled, &[]))
+			.text(label)
 	};
 	let banner_class = if viewer.edit {
 		"viewing editing"
@@ -247,97 +257,131 @@ fn header(links: &Links, viewer: &Viewer, personas: &[&'static Persona]) -> impl
 		format!("Reading as {}.", viewer.describe())
 	};
 
-	view! {
-		<header>
-			<strong>{super::TITLE}</strong>
-			{nav}
-			{edit_toggle}
-			<form class="viewer" method="get" action="/">
-				<input type="hidden" name="token" value=links.token.clone() />
-				{viewer
-					.edit
-					.then(|| view! { <input type="hidden" name="edit" value="1" /> })}
-				<label>"View as " <select name="as">{options}</select></label>
-				<input name="who" placeholder="who (for a persona)" value=viewer.who.clone() />
-				<input name="reason" placeholder="why (for system)" value=viewer.reason.clone() />
-				<button>"Switch"</button>
-			</form>
-		</header>
-		<div class=banner_class>{banner}</div>
-	}
+	HtmlNode::Fragment(vec![
+		html::header()
+			.child(html::strong().text(super::TITLE))
+			.children(nav)
+			.child(edit_toggle)
+			.child(
+				html::form()
+					.class("viewer")
+					.attr("method", "get")
+					.attr("action", "/")
+					.child(
+						html::input()
+							.attr("type", "hidden")
+							.attr("name", "token")
+							.attr("value", links.token.clone()),
+					)
+					.child_opt(viewer.edit.then(|| {
+						html::input()
+							.attr("type", "hidden")
+							.attr("name", "edit")
+							.attr("value", "1")
+					}))
+					.child(
+						html::label()
+							.text("View as ")
+							.child(html::select().attr("name", "as").children(options)),
+					)
+					.child(
+						html::input()
+							.attr("name", "who")
+							.attr("placeholder", "who (for a persona)")
+							.attr("value", viewer.who.clone()),
+					)
+					.child(
+						html::input()
+							.attr("name", "reason")
+							.attr("placeholder", "why (for system)")
+							.attr("value", viewer.reason.clone()),
+					)
+					.child(html::button().text("Switch")),
+			)
+			.into(),
+		html::div().class(banner_class).text(banner).into(),
+	])
 }
 
-fn body(links: &Links, frame: &Frame<'_>) -> AnyView {
+fn body(links: &Links, frame: &Frame<'_>) -> HtmlNode {
 	match &frame.body {
-		Body::Problem(problem) => view! { <p class="problem">{problem.clone()}</p> }.into_any(),
-		Body::Tables(tables) => tables_view(links, tables).into_any(),
+		Body::Problem(problem) => html::p().class("problem").text(problem.clone()).into(),
+		Body::Tables(tables) => tables_view(links, tables),
 		Body::Rows {
 			table,
 			browse,
 			rows,
-		} => rows_view(links, frame.viewer, table, browse, rows).into_any(),
+		} => rows_view(links, frame.viewer, table, browse, rows),
 		Body::EditForm {
 			table,
 			key,
 			column,
 			current,
-		} => edit_form_view(links, table, key, column, current).into_any(),
-		Body::ConfirmEdit { table, change } => confirm_edit_view(links, table, change).into_any(),
-		Body::ConfirmDelete { table, key } => confirm_delete_view(links, table, key).into_any(),
-		Body::Done { table, message } => view! {
-			<p class="done">{message.clone()}</p>
-			<p>
-				<a href=links.href(&format!("/table/{table}"), &[])>"Back to the table"</a>
-			</p>
-		}
-		.into_any(),
-		Body::Schema(schema) => schema_view(schema).into_any(),
-		Body::Migrations(migrations) => migrations_view(links, migrations).into_any(),
-		Body::Policies(tables) => policies_view(tables).into_any(),
-		Body::Audit { entries, page } => audit_view(links, entries, *page).into_any(),
-		Body::Live(changes) => live_view(changes).into_any(),
+		} => edit_form_view(links, table, key, column, current),
+		Body::ConfirmEdit { table, change } => confirm_edit_view(links, table, change),
+		Body::ConfirmDelete { table, key } => confirm_delete_view(links, table, key),
+		Body::Done { table, message } => HtmlNode::Fragment(vec![
+			html::p().class("done").text(message.clone()).into(),
+			html::p()
+				.child(
+					html::a()
+						.attr("href", links.href(&format!("/table/{table}"), &[]))
+						.text("Back to the table"),
+				)
+				.into(),
+		]),
+		Body::Schema(schema) => schema_view(schema),
+		Body::Migrations(migrations) => migrations_view(links, migrations),
+		Body::Policies(tables) => policies_view(tables),
+		Body::Audit { entries, page } => audit_view(links, entries, *page),
+		Body::Live(changes) => live_view(changes),
 	}
 }
 
-fn tables_view(links: &Links, tables: &[(String, Result<u64, String>)]) -> impl IntoView + use<> {
-	let rows = tables
-		.iter()
-		.map(|(name, count)| {
-			let count = match count {
-				Ok(count) => count.to_string(),
-				Err(error) => error.clone(),
-			};
+fn tables_view(links: &Links, tables: &[(String, Result<u64, String>)]) -> HtmlNode {
+	let rows = tables.iter().map(|(name, count)| {
+		let count = match count {
+			Ok(count) => count.to_string(),
+			Err(error) => error.clone(),
+		};
 
-			view! {
-				<tr>
-					<td>
-						<a href=links.href(&format!("/table/{name}"), &[])>{name.clone()}</a>
-					</td>
-					<td>{count}</td>
-				</tr>
-			}
-		})
-		.collect_view();
-	view! {
-		<p>"Each count is what the viewer may read: the table's policies apply."</p>
-		<table>
-			<tr>
-				<th>"Table"</th>
-				<th>"Rows"</th>
-			</tr>
-			{rows}
-		</table>
-	}
+		html::tr()
+			.child(
+				html::td().child(
+					html::a()
+						.attr("href", links.href(&format!("/table/{name}"), &[]))
+						.text(name.clone()),
+				),
+			)
+			.child(html::td().text(count))
+	});
+
+	HtmlNode::Fragment(vec![
+		html::p()
+			.text("Each count is what the viewer may read: the table's policies apply.")
+			.into(),
+		html::table()
+			.child(
+				html::tr()
+					.child(html::th().text("Table"))
+					.child(html::th().text("Rows")),
+			)
+			.children(rows)
+			.into(),
+	])
 }
 
-fn cell_view(cell: &Cell) -> impl IntoView + use<> {
+fn cell_view(cell: &Cell) -> HtmlNode {
 	let class = match cell {
 		Cell::Null => "null",
 		Cell::Secret => "secret",
 		Cell::Text(_) => "",
 	};
 
-	view! { <span class=class>{cell.text().to_string()}</span> }
+	html::span()
+		.attr("class", class)
+		.text(cell.text().to_string())
+		.into()
 }
 
 fn rows_view(
@@ -346,7 +390,7 @@ fn rows_view(
 	table: &str,
 	browse: &Browse,
 	rows: &Rows,
-) -> impl IntoView + use<> {
+) -> HtmlNode {
 	let path = format!("/table/{table}");
 	let filter = browse.filter.clone();
 	let mut state: Vec<(&str, String)> = Vec::new();
@@ -374,76 +418,65 @@ fn rows_view(
 			params.push(("desc", "1".into()));
 		}
 
-		view! {
-			<th>
-				<a href=links.href(&path, &params)>{(*column).to_string()}</a>
-			</th>
-		}
+		html::th().child(
+			html::a()
+				.attr("href", links.href(&path, &params))
+				.text(*column),
+		)
 	});
-	let columns = columns.collect_view();
-	let edit_header = viewer.edit.then(|| view! { <th>"Row"</th> });
-	let body = rows
-		.cells
-		.iter()
-		.map(|row| {
-			let key: Vec<String> = rows
-				.key
-				.iter()
-				.map(|position| row[*position].text().to_string())
-				.collect();
-			let key = serde_json::to_string(&key).unwrap_or_default();
-			let cells = row
-				.iter()
-				.zip(&rows.columns)
-				.enumerate()
-				.map(|(position, (cell, column))| {
-					let editable =
-						viewer.edit && !rows.key.contains(&position) && *cell != Cell::Secret;
-					let edit = editable.then(|| {
-						let href = links.href(
-							&format!("{path}/edit"),
-							&[
-								("key", key.clone()),
-								("column", (*column).to_string()),
-								("current", cell.text().to_string()),
-							],
-						);
-						view! {
-							" "
-							<a href=href>"edit"</a>
-						}
-					});
-					view! { <td>{cell_view(cell)}{edit}</td> }
-				})
-				.collect_view();
-			let delete = viewer.edit.then(|| {
-				let href = links.href(&format!("{path}/delete"), &[("key", key.clone())]);
-				view! {
-					<td>
-						<a href=href>"delete"</a>
-					</td>
-				}
+	let edit_header = viewer.edit.then(|| html::th().text("Row"));
+	let body = rows.cells.iter().map(|row| {
+		let key: Vec<String> = rows
+			.key
+			.iter()
+			.map(|position| row[*position].text().to_string())
+			.collect();
+		let key = serde_json::to_string(&key).unwrap_or_default();
+		let cells = row
+			.iter()
+			.zip(&rows.columns)
+			.enumerate()
+			.map(|(position, (cell, column))| {
+				let editable =
+					viewer.edit && !rows.key.contains(&position) && *cell != Cell::Secret;
+				let edit = editable.then(|| {
+					let href = links.href(
+						&format!("{path}/edit"),
+						&[
+							("key", key.clone()),
+							("column", (*column).to_string()),
+							("current", cell.text().to_string()),
+						],
+					);
+					HtmlNode::Fragment(vec![
+						HtmlNode::text(" "),
+						html::a().attr("href", href).text("edit").into(),
+					])
+				});
+				html::td().child(cell_view(cell)).child_opt(edit)
 			});
-			view! { <tr>{cells}{delete}</tr> }
-		})
-		.collect_view();
-	let column_options = rows
-		.columns
-		.iter()
-		.map(|column| {
-			let selected = filter
-				.as_ref()
-				.is_some_and(|filter| filter.column == *column);
-			view! { <option value=*column selected=selected>{*column}</option> }
-		})
-		.collect_view();
-	let op_options = Op::ALL
-		.into_iter()
-		.map(|op| {
-			let selected = filter.as_ref().is_some_and(|filter| filter.op == op);
-			view! { <option value=op.name() selected=selected>{op.label()}</option> }
-		})
-		.collect_view();
+		let delete = viewer.edit.then(|| {
+			let href = links.href(&format!("{path}/delete"), &[("key", key.clone())]);
+			html::td().child(html::a().attr("href", href).text("delete"))
+		});
+		html::tr().children(cells).child_opt(delete)
+	});
+	let column_options = rows.columns.iter().map(|column| {
+		let selected = filter
+			.as_ref()
+			.is_some_and(|filter| filter.column == *column);
+		html::option()
+			.attr("value", *column)
+			.bool_attr("selected", selected)
+			.text(*column)
+	});
+	let op_options = Op::ALL.into_iter().map(|op| {
+		let selected = filter.as_ref().is_some_and(|filter| filter.op == op);
+		html::option()
+			.attr("value", op.name())
+			.bool_attr("selected", selected)
+			.text(op.label())
+	});
 	let value = filter
 		.as_ref()
 		.map(|filter| filter.value.clone())
@@ -453,12 +486,16 @@ fn rows_view(
 	let previous = (page > 0).then(|| {
 		let mut params = state.clone();
 		params.push(("page", (page - 1).to_string()));
-		view! { <a href=links.href(&path, &params)>"← Previous"</a> }
+		html::a()
+			.attr("href", links.href(&path, &params))
+			.text("← Previous")
 	});
 	let next = (shown_to < rows.total).then(|| {
 		let mut params = state.clone();
 		params.push(("page", (page + 1).to_string()));
-		view! { <a href=links.href(&path, &params)>"Next →"</a> }
+		html::a()
+			.attr("href", links.href(&path, &params))
+			.text("Next →")
 	});
 	let deleted_toggle = {
 		let mut params: Vec<(&str, String)> = state
@@ -473,33 +510,50 @@ fn rows_view(
 			"Show soft-deleted rows"
 		};
 
-		view! { <a href=links.href(&path, &params)>{label}</a> }
+		html::a()
+			.attr("href", links.href(&path, &params))
+			.text(label)
 	};
 
-	view! {
-		<form method="get" action=path.clone()>
-			{links.hidden(true)} "Filter: " <select name="column">{column_options}</select>
-			<select name="op">{op_options}</select> <input name="value" value=value />
-			{browse
-				.with_deleted
-				.then(|| view! { <input type="hidden" name="deleted" value="1" /> })}
-			<button>"Apply"</button> " " <a href=links.href(&path, &[])>"Clear"</a>
-		</form>
-		<nav class="pages">
-			<span>{format!("Rows {shown_from}–{shown_to} of {}", rows.total)}</span>
-			{previous}
-			{next}
-			{deleted_toggle}
-		</nav>
-		<table>
-			<tr>{columns}{edit_header}</tr>
-			{body}
-		</table>
-	}
+	HtmlNode::Fragment(vec![
+		html::form()
+			.attr("method", "get")
+			.attr("action", path.clone())
+			.child(links.hidden(true))
+			.text("Filter: ")
+			.child(
+				html::select()
+					.attr("name", "column")
+					.children(column_options),
+			)
+			.child(html::select().attr("name", "op").children(op_options))
+			.child(html::input().attr("name", "value").attr("value", value))
+			.child_opt(browse.with_deleted.then(|| {
+				html::input()
+					.attr("type", "hidden")
+					.attr("name", "deleted")
+					.attr("value", "1")
+			}))
+			.child(html::button().text("Apply"))
+			.text(" ")
+			.child(html::a().attr("href", links.href(&path, &[])).text("Clear"))
+			.into(),
+		html::nav()
+			.class("pages")
+			.child(html::span().text(format!("Rows {shown_from}–{shown_to} of {}", rows.total)))
+			.child_opt(previous)
+			.child_opt(next)
+			.child(deleted_toggle)
+			.into(),
+		html::table()
+			.child(html::tr().children(columns).child_opt(edit_header))
+			.children(body)
+			.into(),
+	])
 }
 
 /// The fields a `POST` form sends besides its own.
-fn post_fields(links: &Links) -> impl IntoView + use<> {
+fn post_fields(links: &Links) -> HtmlNode {
 	links.hidden(false)
 }
 
@@ -509,325 +563,402 @@ fn edit_form_view(
 	key: &[String],
 	column: &str,
 	current: &str,
-) -> impl IntoView + use<> {
+) -> HtmlNode {
 	let action = links.href(&format!("/table/{table}/edit"), &[]);
 	let key = serde_json::to_string(key).unwrap_or_default();
-	view! {
-		<p>{format!("Change `{column}` of the row keyed {key}.")}</p>
-		<form method="post" action=action>
-			{post_fields(links)} <input type="hidden" name="key" value=key />
-			<input type="hidden" name="column" value=column.to_string() />
-			<input type="hidden" name="current" value=current.to_string() />
-			<p>
-				<label>
-					"New value " <input name="value" value=current.to_string() size="60" />
-				</label>
-			</p>
-			<p>
-				<label>
-					<input type="checkbox" name="null" value="1" />
-					" Set it to NULL"
-				</label>
-			</p>
-			<button>"Review the change"</button>
-		</form>
-	}
+	HtmlNode::Fragment(vec![
+		html::p()
+			.text(format!("Change `{column}` of the row keyed {key}."))
+			.into(),
+		html::form()
+			.attr("method", "post")
+			.attr("action", action)
+			.child(post_fields(links))
+			.child(
+				html::input()
+					.attr("type", "hidden")
+					.attr("name", "key")
+					.attr("value", key),
+			)
+			.child(
+				html::input()
+					.attr("type", "hidden")
+					.attr("name", "column")
+					.attr("value", column),
+			)
+			.child(
+				html::input()
+					.attr("type", "hidden")
+					.attr("name", "current")
+					.attr("value", current),
+			)
+			.child(
+				html::p().child(
+					html::label().text("New value ").child(
+						html::input()
+							.attr("name", "value")
+							.attr("value", current)
+							.attr("size", "60"),
+					),
+				),
+			)
+			.child(
+				html::p().child(
+					html::label()
+						.child(
+							html::input()
+								.attr("type", "checkbox")
+								.attr("name", "null")
+								.attr("value", "1"),
+						)
+						.text(" Set it to NULL"),
+				),
+			)
+			.child(html::button().text("Review the change"))
+			.into(),
+	])
 }
 
-fn confirm_edit_view(links: &Links, table: &str, change: &Edit) -> impl IntoView + use<> {
+fn confirm_edit_view(links: &Links, table: &str, change: &Edit) -> HtmlNode {
 	let action = links.href(&format!("/table/{table}/edit"), &[]);
 	let key = serde_json::to_string(&change.key).unwrap_or_default();
 	let value = change.value.clone();
 	let shown = value.clone().unwrap_or_else(|| "NULL".into());
-	view! {
-		<p class="problem">
-			{format!(
+	let value_field = match value {
+		Some(value) => html::input()
+			.attr("type", "hidden")
+			.attr("name", "value")
+			.attr("value", value),
+		None => html::input()
+			.attr("type", "hidden")
+			.attr("name", "null")
+			.attr("value", "1"),
+	};
+
+	HtmlNode::Fragment(vec![
+		html::p()
+			.class("problem")
+			.text(format!(
 				"Set `{}` of the `{table}` row keyed {} to {shown}, as {}? It runs through the \
 				 table's save, with its hooks, rules, policies, and audit log.",
 				change.column,
 				change.key.join(", "),
 				links.viewer.describe()
-			)}
-		</p>
-		<form method="post" action=action>
-			{post_fields(links)} <input type="hidden" name="key" value=key />
-			<input type="hidden" name="column" value=change.column.clone() />
-
-
-			{match value {
-				Some(value) => {
-					view! { <input type="hidden" name="value" value=value /> }.into_any()
-				}
-				None => view! { <input type="hidden" name="null" value="1" /> }.into_any(),
-			}}
-
-
-			<input type="hidden" name="confirmed" value="yes" />
-			<button>"Confirm the change"</button> " "
-			<a href=links.href(&format!("/table/{table}"), &[])>"Cancel"</a>
-		</form>
-	}
+			))
+			.into(),
+		html::form()
+			.attr("method", "post")
+			.attr("action", action)
+			.child(post_fields(links))
+			.child(
+				html::input()
+					.attr("type", "hidden")
+					.attr("name", "key")
+					.attr("value", key),
+			)
+			.child(
+				html::input()
+					.attr("type", "hidden")
+					.attr("name", "column")
+					.attr("value", change.column.clone()),
+			)
+			.child(value_field)
+			.child(
+				html::input()
+					.attr("type", "hidden")
+					.attr("name", "confirmed")
+					.attr("value", "yes"),
+			)
+			.child(html::button().text("Confirm the change"))
+			.text(" ")
+			.child(
+				html::a()
+					.attr("href", links.href(&format!("/table/{table}"), &[]))
+					.text("Cancel"),
+			)
+			.into(),
+	])
 }
 
-fn confirm_delete_view(links: &Links, table: &str, key: &[String]) -> impl IntoView + use<> {
+fn confirm_delete_view(links: &Links, table: &str, key: &[String]) -> HtmlNode {
 	let action = links.href(&format!("/table/{table}/delete"), &[]);
 	let json = serde_json::to_string(key).unwrap_or_default();
-	view! {
-		<p class="problem">
-			{format!(
+	HtmlNode::Fragment(vec![
+		html::p()
+			.class("problem")
+			.text(format!(
 				"Delete the `{table}` row keyed {}, as {}? A table with a soft-delete column \
 				 soft-deletes it; otherwise it's gone for good.",
 				key.join(", "),
 				links.viewer.describe()
-			)}
-		</p>
-		<form method="post" action=action>
-			{post_fields(links)} <input type="hidden" name="key" value=json />
-			<input type="hidden" name="confirmed" value="yes" />
-			<button>"Confirm the delete"</button> " "
-			<a href=links.href(&format!("/table/{table}"), &[])>"Cancel"</a>
-		</form>
-	}
+			))
+			.into(),
+		html::form()
+			.attr("method", "post")
+			.attr("action", action)
+			.child(post_fields(links))
+			.child(
+				html::input()
+					.attr("type", "hidden")
+					.attr("name", "key")
+					.attr("value", json),
+			)
+			.child(
+				html::input()
+					.attr("type", "hidden")
+					.attr("name", "confirmed")
+					.attr("value", "yes"),
+			)
+			.child(html::button().text("Confirm the delete"))
+			.text(" ")
+			.child(
+				html::a()
+					.attr("href", links.href(&format!("/table/{table}"), &[]))
+					.text("Cancel"),
+			)
+			.into(),
+	])
 }
 
-fn schema_view(schema: &Schema) -> impl IntoView + use<> {
-	let tables = schema
+fn schema_view(schema: &Schema) -> HtmlNode {
+	let tables: Vec<HtmlNode> = schema
 		.tables
 		.iter()
 		.map(|table| {
-			let columns = table
-				.columns
-				.iter()
-				.map(|column| {
-					let key = table.primary_key.contains(&column.name);
-					view! {
-						<tr>
-							<td>{column.name.clone()}{key.then_some(" (key)")}</td>
-							<td>{format!("{:?}", column.ty)}</td>
-							<td>{if column.nullable { "null" } else { "not null" }}</td>
-							<td>{column.comment.clone().unwrap_or_default()}</td>
-						</tr>
-					}
-				})
-				.collect_view();
-			let links = table
-				.foreign_keys
-				.iter()
-				.map(|key| {
-					view! {
-						<li>
-							{format!(
-								"{} → {} ({}), on delete {:?}",
-								key.columns.join(", "),
-								key.references,
-								key.referenced_columns.join(", "),
-								key.on_delete
-							)}
-						</li>
-					}
-				})
-				.collect_view();
-			let indexes = table
-				.indexes
-				.iter()
-				.map(|index| {
-					view! {
-						<li>
-							{format!(
-								"{}{} ({})",
-								if index.unique { "unique " } else { "" },
-								index.name,
-								index.columns.join(", ")
-							)}
-						</li>
-					}
-				})
-				.collect_view();
-			view! {
-				<h2>{table.name.to_string()}</h2>
-				<p>{table.comment.clone().unwrap_or_default()}</p>
-				<table>
-					<tr>
-						<th>"Column"</th>
-						<th>"Type"</th>
-						<th>"Null"</th>
-						<th>"About"</th>
-					</tr>
-					{columns}
-				</table>
-				<ul>{links}{indexes}</ul>
-			}
+			let columns = table.columns.iter().map(|column| {
+				let key = table.primary_key.contains(&column.name);
+				html::tr()
+					.child(
+						html::td()
+							.text(column.name.clone())
+							.child_opt(key.then(|| HtmlNode::text(" (key)"))),
+					)
+					.child(html::td().text(format!("{:?}", column.ty)))
+					.child(html::td().text(if column.nullable { "null" } else { "not null" }))
+					.child(html::td().text(column.comment.clone().unwrap_or_default()))
+			});
+			let links = table.foreign_keys.iter().map(|key| {
+				html::li().text(format!(
+					"{} → {} ({}), on delete {:?}",
+					key.columns.join(", "),
+					key.references,
+					key.referenced_columns.join(", "),
+					key.on_delete
+				))
+			});
+			let indexes = table.indexes.iter().map(|index| {
+				html::li().text(format!(
+					"{}{} ({})",
+					if index.unique { "unique " } else { "" },
+					index.name,
+					index.columns.join(", ")
+				))
+			});
+			HtmlNode::Fragment(vec![
+				html::h2().text(table.name.to_string()).into(),
+				html::p()
+					.text(table.comment.clone().unwrap_or_default())
+					.into(),
+				html::table()
+					.child(
+						html::tr()
+							.child(html::th().text("Column"))
+							.child(html::th().text("Type"))
+							.child(html::th().text("Null"))
+							.child(html::th().text("About")),
+					)
+					.children(columns)
+					.into(),
+				html::ul().children(links).children(indexes).into(),
+			])
 		})
-		.collect_view();
-	view! {
-		<p>"The tables this build of the app declares, as the next migration would see them."</p>
-		{tables}
-	}
+		.collect();
+
+	HtmlNode::Fragment(vec![
+		html::p()
+			.text(
+				"The tables this build of the app declares, as the next migration would see them.",
+			)
+			.into(),
+		HtmlNode::Fragment(tables),
+	])
 }
 
-fn migrations_view(links: &Links, migrations: &[MigrationRow]) -> impl IntoView + use<> {
-	let rows = migrations
+fn migrations_view(links: &Links, migrations: &[MigrationRow]) -> HtmlNode {
+	let rows: Vec<HtmlNode> = migrations
 		.iter()
 		.map(|migration| {
 			let sql = migration.sql.clone().map(|sql| {
-				view! {
-					<tr>
-						<td colspan="2">
-							<pre>{sql}</pre>
-						</td>
-					</tr>
-				}
+				html::tr().child(html::td().attr("colspan", "2").child(html::pre().text(sql)))
 			});
-			view! {
-				<tr>
-					<td>
-						<a href=links.href("/migrations", &[("show", migration.name.clone())])>
-							{migration.name.clone()}
-						</a>
-					</td>
-					<td>
-						{if migration.applied {
-							"applied"
-						} else {
-							"pending"
-						}}
-					</td>
-				</tr>
-				{sql}
+			let mut items: Vec<HtmlNode> = vec![
+				html::tr()
+					.child(
+						html::td().child(
+							html::a()
+								.attr(
+									"href",
+									links.href("/migrations", &[("show", migration.name.clone())]),
+								)
+								.text(migration.name.clone()),
+						),
+					)
+					.child(html::td().text(if migration.applied {
+						"applied"
+					} else {
+						"pending"
+					}))
+					.into(),
+			];
+			if let Some(sql) = sql {
+				items.push(sql.into());
 			}
+			HtmlNode::Fragment(items)
 		})
-		.collect_view();
-	view! {
-		<table>
-			<tr>
-				<th>"Migration"</th>
-				<th>"This database"</th>
-			</tr>
-			{rows}
-		</table>
-	}
+		.collect();
+
+	html::table()
+		.child(
+			html::tr()
+				.child(html::th().text("Migration"))
+				.child(html::th().text("This database")),
+		)
+		.children(rows)
+		.into()
 }
 
-fn policies_view(tables: &[(String, Result<Rules, String>)]) -> impl IntoView + use<> {
-	let tables = tables
+fn policies_view(tables: &[(String, Result<Rules, String>)]) -> HtmlNode {
+	let tables: Vec<HtmlNode> = tables
 		.iter()
 		.map(|(name, rules)| {
 			let rules = match rules {
-				Err(error) => view! { <p class="problem">{error.clone()}</p> }.into_any(),
-				Ok(rules) => rules
-					.iter()
-					.map(|(action, statement)| {
-						let shown = match statement {
-							None => "every row: no policy restricts it".to_string(),
-							Some(statement) if statement.args.is_empty() => statement.sql.clone(),
+				Err(error) => html::p().class("problem").text(error.clone()).into(),
+				Ok(rules) => HtmlNode::Fragment(
+					rules
+						.iter()
+						.map(|(action, statement)| {
+							let shown = match statement {
+								None => "every row: no policy restricts it".to_string(),
+								Some(statement) if statement.args.is_empty() => {
+									statement.sql.clone()
+								}
+								Some(statement) => {
+									format!("{}\n-- with {:?}", statement.sql, statement.args)
+								}
+							};
 
-							Some(statement) => {
-								format!("{}\n-- with {:?}", statement.sql, statement.args)
-							}
-						};
-
-						view! {
-							<h3>{format!("{action:?}")}</h3>
-							<pre>{shown}</pre>
-						}
-					})
-					.collect_view()
-					.into_any(),
+							HtmlNode::Fragment(vec![
+								html::h3().text(format!("{action:?}")).into(),
+								html::pre().text(shown).into(),
+							])
+						})
+						.collect(),
+				),
 			};
 
-			view! {
-				<h2>{name.clone()}</h2>
-				{rules}
-			}
+			HtmlNode::Fragment(vec![html::h2().text(name.clone()).into(), rules])
 		})
-		.collect_view();
-	view! {
-		<p>"What this viewer may do to each table, as the SQL the database layer adds for them."</p>
-		{tables}
-	}
+		.collect();
+
+	HtmlNode::Fragment(vec![
+		html::p()
+			.text(
+				"What this viewer may do to each table, as the SQL the database layer adds for \
+				 them.",
+			)
+			.into(),
+		HtmlNode::Fragment(tables),
+	])
 }
 
-fn audit_view(links: &Links, entries: &[AuditEntry], page: u64) -> impl IntoView + use<> {
-	let rows = entries
-		.iter()
-		.map(|entry| {
-			let json = |value: &Option<crate::Json<serde_json::Value>>| {
-				value
-					.as_ref()
-					.map(|value| value.0.to_string())
-					.unwrap_or_default()
-			};
-			view! {
-				<tr>
-					<td>{entry.at.to_rfc3339()}</td>
-					<td>{entry.table_name.clone()}</td>
-					<td>{entry.row_key.clone()}</td>
-					<td>{entry.op.to_string()}</td>
-					<td>
-						{entry
-							.actor
-							.map(|actor| actor.to_string())
-							.unwrap_or_default()}
-					</td>
-					<td>{entry.reason.clone().unwrap_or_default()}</td>
-					<td>
-						<code>{json(&entry.before)}</code>
-					</td>
-					<td>
-						<code>{json(&entry.after)}</code>
-					</td>
-				</tr>
-			}
-		})
-		.collect_view();
+fn audit_view(links: &Links, entries: &[AuditEntry], page: u64) -> HtmlNode {
+	let rows = entries.iter().map(|entry| {
+		let json = |value: &Option<crate::Json<serde_json::Value>>| {
+			value
+				.as_ref()
+				.map(|value| value.0.to_string())
+				.unwrap_or_default()
+		};
+		html::tr()
+			.child(html::td().text(entry.at.to_rfc3339()))
+			.child(html::td().text(entry.table_name.clone()))
+			.child(html::td().text(entry.row_key.clone()))
+			.child(html::td().text(entry.op.to_string()))
+			.child(
+				html::td().text(
+					entry
+						.actor
+						.map(|actor| actor.to_string())
+						.unwrap_or_default(),
+				),
+			)
+			.child(html::td().text(entry.reason.clone().unwrap_or_default()))
+			.child(html::td().child(html::code().text(json(&entry.before))))
+			.child(html::td().child(html::code().text(json(&entry.after))))
+	});
 	let previous = (page > 0).then(|| {
-		view! { <a href=links.href("/audit", &[("page", (page - 1).to_string())])>"← Newer"</a> }
+		html::a()
+			.attr(
+				"href",
+				links.href("/audit", &[("page", (page - 1).to_string())]),
+			)
+			.text("← Newer")
 	});
 	let next = (entries.len() as u64 == super::PAGE).then(|| {
-		view! { <a href=links.href("/audit", &[("page", (page + 1).to_string())])>"Older →"</a> }
+		html::a()
+			.attr(
+				"href",
+				links.href("/audit", &[("page", (page + 1).to_string())]),
+			)
+			.text("Older →")
 	});
-	view! {
-		<p>"Newest first, as this viewer may read them."</p>
-		<nav class="pages">{previous}{next}</nav>
-		<table>
-			<tr>
-				<th>"When"</th>
-				<th>"Table"</th>
-				<th>"Row"</th>
-				<th>"Change"</th>
-				<th>"Who"</th>
-				<th>"Why"</th>
-				<th>"Before"</th>
-				<th>"After"</th>
-			</tr>
-			{rows}
-		</table>
-	}
+
+	HtmlNode::Fragment(vec![
+		html::p()
+			.text("Newest first, as this viewer may read them.")
+			.into(),
+		html::nav()
+			.class("pages")
+			.child_opt(previous)
+			.child_opt(next)
+			.into(),
+		html::table()
+			.child(
+				html::tr()
+					.child(html::th().text("When"))
+					.child(html::th().text("Table"))
+					.child(html::th().text("Row"))
+					.child(html::th().text("Change"))
+					.child(html::th().text("Who"))
+					.child(html::th().text("Why"))
+					.child(html::th().text("Before"))
+					.child(html::th().text("After")),
+			)
+			.children(rows)
+			.into(),
+	])
 }
 
-fn live_view(changes: &[Change]) -> impl IntoView + use<> {
-	let rows = changes
-		.iter()
-		.map(|change| {
-			view! {
-				<tr>
-					<td>{change.at.to_rfc3339()}</td>
-					<td>{change.what.clone()}</td>
-				</tr>
-			}
-		})
-		.collect_view();
-	view! {
-		<p>
-			"The changes this viewer hears of, newest first, since the studio began following \
-			 them for this viewer. The page reloads every two seconds."
-		</p>
-		<table>
-			<tr>
-				<th>"When"</th>
-				<th>"Rows"</th>
-			</tr>
-			{rows}
-		</table>
-	}
+fn live_view(changes: &[Change]) -> HtmlNode {
+	let rows = changes.iter().map(|change| {
+		html::tr()
+			.child(html::td().text(change.at.to_rfc3339()))
+			.child(html::td().text(change.what.clone()))
+	});
+	HtmlNode::Fragment(vec![
+		html::p()
+			.text(
+				"The changes this viewer hears of, newest first, since the studio began following \
+				 them for this viewer. The page reloads every two seconds.",
+			)
+			.into(),
+		html::table()
+			.child(
+				html::tr()
+					.child(html::th().text("When"))
+					.child(html::th().text("Rows")),
+			)
+			.children(rows)
+			.into(),
+	])
 }

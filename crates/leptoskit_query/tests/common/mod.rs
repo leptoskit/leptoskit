@@ -7,8 +7,8 @@ use std::sync::atomic::AtomicU32;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use leptos::prelude::*;
 use leptoskit_query::*;
+use leptoskit_reactive::prelude::*;
 
 /// Points the reactive runtime at tokio and gives this thread a root owner.
 /// Idempotent.
@@ -19,7 +19,7 @@ use leptoskit_query::*;
 /// the tests read them outside any `owner.with`, just as event handlers and
 /// views do inside a mounted app.
 pub fn init() {
-	let _ = any_spawner::Executor::init_tokio();
+	leptoskit_reactive::Executor::init_tokio();
 	thread_local! {
 		static ROOT: Owner = Owner::new();
 	}
@@ -59,7 +59,7 @@ impl Counter {
 /// Lets spawned tasks and effects run.
 pub async fn settle() {
 	for _ in 0..3 {
-		any_spawner::Executor::tick().await;
+		leptoskit_reactive::Executor::tick().await;
 	}
 
 	tokio::time::sleep(Duration::from_millis(10)).await;

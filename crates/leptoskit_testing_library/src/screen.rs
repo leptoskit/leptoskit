@@ -1,16 +1,15 @@
 //! A mounted component, its queries, and the actions a user takes on it.
 
+#[cfg(target_arch = "wasm32")]
+use std::sync::Mutex;
 use std::time::Duration;
 
-use leptos::mount::UnmountHandle;
-use leptos::mount::mount_to;
-use leptos::tachys::reactive_graph::RenderEffectState;
-use leptos::tachys::view::any_view::AnyViewState;
 use leptoskit_native::Element;
 use leptoskit_native::Role;
 use leptoskit_testing::Finder;
 use leptoskit_testing::Queries;
 use leptoskit_testing::TestError;
+use leptoskit_web::MountedHandle;
 use wasm_bindgen::JsCast;
 use web_sys::HtmlElement;
 use web_sys::HtmlInputElement;
@@ -36,8 +35,8 @@ const POLL_INTERVAL_MS: i32 = 10;
 /// # Panics
 ///
 /// Panics outside a browser document, and for an element tree the web
-/// renderer rejects (see `leptoskit_native::web::render`).
-pub fn render(mut view: impl FnMut() -> Element + Send + 'static) -> Screen {
+/// renderer rejects.
+pub fn render(view: impl FnMut() -> Element + Send + 'static) -> Screen {
 	let document = web_sys::window()
 		.and_then(|window| window.document())
 		.expect("render needs a browser document");
@@ -50,14 +49,23 @@ pub fn render(mut view: impl FnMut() -> Element + Send + 'static) -> Screen {
 		.expect("render needs a document body")
 		.append_child(&container)
 		.expect("the body accepts the test container");
-	let mount = mount_to(container.clone(), move || {
-		leptoskit_native::web::observe_reactive(move || leptoskit_native::web::render(view()))
-	});
+	#[cfg(not(target_arch = "wasm32"))]
+	{
+		let _ = (container, view);
+		panic!("render needs a browser document (wasm32)");
+	}
+	#[cfg(target_arch = "wasm32")]
+	{
+		let view = Mutex::new(view);
+		let mount = leptoskit_web::mount_element_to(container.clone(), move || {
+			(view.lock().expect("test view closure mutex"))()
+		});
 
-	Screen {
-		container,
-		mount: Some(mount),
-		timeout: DEFAULT_TIMEOUT,
+		Screen {
+			container,
+			mount: Some(mount),
+			timeout: DEFAULT_TIMEOUT,
+		}
 	}
 }
 
@@ -74,7 +82,7 @@ pub fn render(mut view: impl FnMut() -> Element + Send + 'static) -> Screen {
 pub struct Screen {
 	container: HtmlElement,
 	/// Taken in `drop` so the view unmounts while its container is attached.
-	mount: Option<UnmountHandle<RenderEffectState<AnyViewState>>>,
+	mount: Option<MountedHandle>,
 	timeout: Duration,
 }
 
@@ -91,10 +99,11 @@ impl Screen {
 		self
 	}
 
-	/// Lets leptos settle: runs pending effects so the DOM reflects every
-	/// signal changed so far.
+	/// Lets reactive effects settle so the DOM reflects every signal changed
+	/// so far.
 	pub async fn pump(&self) {
-		leptos::task::tick().await;
+		leptoskit_reactive::flush_effects();
+		leptoskit_reactive::Executor::tick().await;
 	}
 
 	/// Waits until exactly one visible element matches, then returns it, like

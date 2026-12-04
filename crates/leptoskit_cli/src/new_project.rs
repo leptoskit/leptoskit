@@ -1175,9 +1175,8 @@ While `leptoskit dev` runs, a change to the tables that keeps every row becomes 
 
 /// The backend: server-only code, with the shared crate's server side when
 /// the app has a database (`database` names its `leptoskit` feature). Its
-/// server functions name `leptos` directly, at the version `leptoskit`
-/// re-exports, and `rpc-ssr` registers their descriptions for the
-/// published API.
+/// `#[server]` functions use `leptoskit_rpc`, and `rpc-ssr` registers their
+/// descriptions for the published API.
 fn backend_manifest(name: &str, sdk: Option<&Utf8Path>, database: Option<&str>) -> Result<String> {
 	let backend = format!("{name}_backend");
 	let shared = format!("{name}_shared");
@@ -1194,8 +1193,9 @@ fn backend_manifest(name: &str, sdk: Option<&Utf8Path>, database: Option<&str>) 
 	Ok(format!(
 		"[package]\nname = \"{backend}\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = \
 		 false\n\n[dependencies]\n{shared} = {{ path = \"../{shared}\"{shared_features} \
-		 }}\nleptos = {{ version = \"0.9.0-rc0\", default-features = false }}\nleptoskit = {}\n",
+		 }}\nleptoskit = {}\nleptoskit_rpc = {}\n",
 		sdk_dependency("leptoskit", sdk, &features)?,
+		sdk_dependency("leptoskit_rpc", sdk, &["ssr"])?,
 	))
 }
 
@@ -1209,11 +1209,11 @@ fn optional(dependency: &str) -> String {
 
 /// The root SSR package owns workspace composition and imports the shared app.
 ///
-/// It depends on `leptoskit` alone for the server: `axum`, `tokio`,
-/// `leptos`, and `leptos_axum` come re-exported through its `server`
-/// feature, at the versions leptoskit was built against. With a database it
-/// also depends on the crate that declares the tables, to embed their
-/// migrations, and with sign-in it turns on `auth`.
+/// It depends on `leptoskit` alone for the server: `axum`, `tokio`, and SSR
+/// route rendering come re-exported through its `server` feature, at the
+/// versions leptoskit was built against. With a database it also depends on
+/// the crate that declares the tables, to embed their migrations, and with
+/// sign-in it turns on `auth`.
 fn server_manifest(
 	name: &str,
 	sdk: Option<&Utf8Path>,
@@ -1290,8 +1290,8 @@ strip = "none"
 /// uses the auth client.
 fn app_manifest(name: &str, sdk: Option<&Utf8Path>, auth: bool, database: bool) -> Result<String> {
 	let features: &[&str] = match (auth, database) {
-		(true, _) => &["auth", "leptos", "query", "rpc"],
-		(false, true) => &["leptos", "query", "rpc"],
+		(true, _) => &["auth", "query", "rpc"],
+		(false, true) => &["query", "rpc"],
 		(false, false) => &[],
 	};
 
@@ -1299,10 +1299,9 @@ fn app_manifest(name: &str, sdk: Option<&Utf8Path>, auth: bool, database: bool) 
 	let router = sdk_dependency("leptoskit_router", sdk, &[])?;
 	let (native, executor) = if auth || database {
 		(
-			"\"leptoskit/guest\", \"dep:any_spawner\", \"dep:futures\"",
-			"# The native build's executor for query and sign-in requests.\nany_spawner = { \
-			 version = \"0.3\", optional = true }\nfutures = { version = \"0.3\", \
-			 default-features = false, features = [\"executor\"], optional = true }\n",
+			"\"leptoskit/guest\", \"dep:futures\"",
+			"# The native build's executor for query and sign-in requests.\nfutures = { version = \
+			 \"0.3\", default-features = false, features = [\"executor\"], optional = true }\n",
 		)
 	} else {
 		("\"leptoskit/guest\"", "")
@@ -1323,7 +1322,7 @@ crate-type = ["rlib", "cdylib"]
 
 [features]
 default = []
-web = ["leptoskit/web", "leptoskit_router/web", "dep:leptos", "dep:wasm-bindgen"]
+web = ["leptoskit/web", "leptoskit_router/web", "dep:wasm-bindgen"]
 native = [{native}]
 ios = ["native", "leptoskit/ios"]
 android = ["native", "leptoskit/android"]
@@ -1331,9 +1330,9 @@ macos = ["native", "leptoskit/macos"]
 windows = ["native", "leptoskit/windows"]
 linux = ["native", "leptoskit/linux"]
 tui = ["native", "leptoskit/tui"]
-csr = ["web", "leptos/csr"]
-hydrate = ["web", "leptos/hydrate"]
-ssr = ["web", "leptos/ssr", "leptoskit_router/ssr"]
+csr = ["web", "leptoskit/csr"]
+hydrate = ["web", "leptoskit/hydrate"]
+ssr = ["web", "leptoskit/ssr", "leptoskit_router/ssr"]
 # The DevTools agents; `leptoskit dev` turns this on, `leptoskit build` never does.
 devtools = ["leptoskit/devtools"]
 
@@ -1341,9 +1340,6 @@ devtools = ["leptoskit/devtools"]
 {name}_shared = {{ path = "../{name}_shared" }}
 leptoskit = {dependency}
 leptoskit_router = {router}
-# Holds app state the file-router pages read through context.
-reactive_graph = "0.3.0-rc0"
-leptos = {{ version = "0.9.0-rc0", default-features = false, optional = true }}
 # The embedded wasm-bindgen CLI accepts exactly its matching library version.
 wasm-bindgen = {{ version = "={wasm_bindgen}", optional = true }}
 {executor}
@@ -1804,29 +1800,54 @@ mod tests {
 				let source = directory.path().join("entry.rs");
 				let binary = directory.path().join("entry-test");
 				let fixture = r#"
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 static IN_OWNER: AtomicBool = AtomicBool::new(false);
-static CONFIGURED: AtomicBool = AtomicBool::new(false);
-static RENDERED: AtomicBool = AtomicBool::new(false);
+static CONFIGURES: AtomicUsize = AtomicUsize::new(0);
+static RENDERS: AtomicUsize = AtomicUsize::new(0);
+static FORGOTTEN: AtomicBool = AtomicBool::new(false);
 #[allow(dead_code)]
-mod leptos {
-    pub mod mount {
-        pub fn hydrate_body(render: impl FnOnce()) {
+mod leptoskit {
+    pub mod reactive {
+        pub struct Owner;
+        impl Owner {
+            pub fn current_shared_context() -> Option<()> {
+                assert!(crate::IN_OWNER.load(crate::Ordering::SeqCst), "shared context requires the mount owner");
+                None
+            }
+            pub fn new_root(_: Option<()>) -> Self { Self }
+            pub fn with<T>(&self, f: impl FnOnce() -> T) -> T {
+                let previous = crate::IN_OWNER.swap(true, crate::Ordering::SeqCst);
+                let out = f();
+                crate::IN_OWNER.store(previous, crate::Ordering::SeqCst);
+                out
+            }
+        }
+    }
+    pub mod web {
+        pub struct MountedHandle;
+        impl MountedHandle {
+            pub fn forget(self) {
+                crate::FORGOTTEN.store(true, crate::Ordering::SeqCst);
+            }
+        }
+        pub fn hydrate_html_body(render: impl Fn() + Send + Sync + 'static) -> MountedHandle {
             crate::IN_OWNER.store(true, crate::Ordering::SeqCst);
             render();
+            render();
             crate::IN_OWNER.store(false, crate::Ordering::SeqCst);
+            MountedHandle
         }
-        pub fn mount_to_body(render: impl FnOnce()) { hydrate_body(render); }
+        pub fn mount_html_to_body(render: impl Fn() + Send + Sync + 'static) -> MountedHandle {
+            hydrate_html_body(render)
+        }
     }
-}
-mod leptoskit {
     pub mod rpc {
         pub mod client {
             pub struct ClientConfig;
             impl ClientConfig { pub fn new() -> Self { Self } }
             pub fn configure(_: ClientConfig) {
                 assert!(crate::IN_OWNER.load(crate::Ordering::SeqCst), "configure requires the mount's executor and owner");
-                crate::CONFIGURED.store(true, crate::Ordering::SeqCst);
+                crate::CONFIGURES.fetch_add(1, crate::Ordering::SeqCst);
             }
         }
     }
@@ -1834,12 +1855,17 @@ mod leptoskit {
 }
 #[allow(non_snake_case)]
 fn App() {
-    assert!(CONFIGURED.load(Ordering::SeqCst));
-    RENDERED.store(true, Ordering::SeqCst);
+    assert_eq!(CONFIGURES.load(Ordering::SeqCst), 1);
+    RENDERS.fetch_add(1, Ordering::SeqCst);
 }
 fn entry() __ENTRY_BODY__
 #[test]
-fn startup() { entry(); assert!(RENDERED.load(Ordering::SeqCst)); }
+fn startup() {
+    entry();
+    assert_eq!(CONFIGURES.load(Ordering::SeqCst), 1);
+    assert_eq!(RENDERS.load(Ordering::SeqCst), 2);
+    assert!(FORGOTTEN.load(Ordering::SeqCst));
+}
 "#;
 				std::fs::write(
 					&source,
@@ -1961,7 +1987,7 @@ fn startup() { entry(); assert!(RENDERED.load(Ordering::SeqCst)); }
 			// listener: none may run before the export, or exporting the spec
 			// would need the server's environment.
 			for start in [
-				"get_configuration(",
+				"ShellOptions::from_env(",
 				"Roles::from_env_and_args(",
 				"Db::connect(",
 				"sign_in::service",

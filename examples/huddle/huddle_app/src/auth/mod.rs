@@ -48,7 +48,7 @@ fn dev_sign_in() -> Option<Element> {
 		move || {
 			let body = serde_json::json!({ "email": email }).to_string();
 			let client = client.clone();
-			any_spawner::Executor::spawn_local(async move {
+			leptoskit::reactive::spawn_local(async move {
 				let signed_in = leptoskit::auth::client::send(
 					leptoskit::auth::client::Method::Post,
 					"/auth/dev/sign-in",

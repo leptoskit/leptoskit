@@ -5,14 +5,14 @@
 
 use std::time::Duration;
 
-use any_spawner::Executor;
 use futures::Stream;
-use leptos::prelude::*;
 use leptoskit_db::Db;
 use leptoskit_db::Id;
 use leptoskit_db::table;
 use leptoskit_query::QueryClient;
 use leptoskit_query::use_mutation;
+use leptoskit_reactive::Executor;
+use leptoskit_reactive::prelude::*;
 use leptoskit_rpc as rpc;
 use leptoskit_rpc::client::ClientConfig;
 use leptoskit_rpc::client::StreamState;
@@ -183,21 +183,19 @@ async fn write(db: &Db, body: &str) {
 /// on its one thread: an effect that spawns a local task needs to be on it.
 struct OneThread;
 
-impl any_spawner::CustomExecutor for OneThread {
-	fn spawn(&self, future: any_spawner::PinnedFuture<()>) {
+impl leptoskit_reactive::CustomExecutor for OneThread {
+	fn spawn(&self, future: leptoskit_reactive::PinnedFuture<()>) {
 		tokio::task::spawn_local(future);
 	}
 
-	fn spawn_local(&self, future: any_spawner::PinnedLocalFuture<()>) {
+	fn spawn_local(&self, future: leptoskit_reactive::PinnedLocalFuture<()>) {
 		tokio::task::spawn_local(future);
 	}
-
-	fn poll_local(&self) {}
 }
 
 /// Every hook, against `db`.
 pub async fn hooks(db: Db) {
-	let _ = Executor::init_custom_executor(OneThread);
+	Executor::init_custom_executor(OneThread);
 	rpc::server::Server::new(db.clone()).install();
 	let live = Live::new(db.clone());
 	let clients = LiveClients::new(&live);

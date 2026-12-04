@@ -23,8 +23,6 @@ leptoskit_tui = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 js-sys = { workspace = true }
-leptos = { workspace = true, features = ["csr"] }
-leptoskit_native = { workspace = true, features = ["web"] }
 wasm-bindgen = { workspace = true }
 wasm-bindgen-futures = { workspace = true }
 wasm-bindgen-test = { workspace = true }

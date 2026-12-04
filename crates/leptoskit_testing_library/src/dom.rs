@@ -242,7 +242,8 @@ fn children(element: &Element) -> Vec<Element> {
 }
 
 /// Removes what `describe` leaves out from a detached copy: `<style>`
-/// elements, leptos's comment markers, style scopes, and empty classes.
+/// elements, leptos's comment markers, style scopes (as attributes and as
+/// classes), and empty classes.
 fn strip_noise(node: &Node) {
 	let children = node.child_nodes();
 
@@ -267,15 +268,36 @@ fn strip_noise(node: &Node) {
 					.expect("an element drops an attribute");
 			}
 
-			if element.get_attribute("class").as_deref() == Some("") {
-				element
-					.remove_attribute("class")
-					.expect("an element drops an attribute");
+			// In a browser that adopts stylesheets, the scope is a class too.
+			if let Some(class) = element.get_attribute("class") {
+				let kept = class
+					.split_whitespace()
+					.filter(|name| !is_scope(name))
+					.collect::<Vec<_>>()
+					.join(" ");
+
+				if kept.is_empty() {
+					element
+						.remove_attribute("class")
+						.expect("an element drops an attribute");
+				} else if kept != class {
+					element
+						.set_attribute("class", &kept)
+						.expect("an element sets an attribute");
+				}
 			}
 		}
 
 		strip_noise(&child);
 	}
+}
+
+/// Whether `class` is a style scope the renderer named: `lk-` and 16 hex
+/// digits.
+fn is_scope(class: &str) -> bool {
+	class
+		.strip_prefix("lk-")
+		.is_some_and(|hash| hash.len() == 16 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
 /// The element's computed style; `None` where the engine computes none, as

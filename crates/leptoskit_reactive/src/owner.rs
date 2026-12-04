@@ -207,9 +207,6 @@ fn insert_any(
 		.insert(node, kind, defined_at, owner_meta, value);
 	if let Some(owner) = &owner {
 		owner.register_key(key);
-	} else {
-		#[cfg(feature = "leptos-bridge")]
-		crate::leptos_bridge::on_cleanup(move || arena_dispose_at(key, defined_at));
 	}
 	observer::emit_created(node, kind, defined_at, owner.map(|o| o.id()));
 	key
@@ -250,8 +247,6 @@ pub(crate) fn arena_dispose(key: ArenaKey) {
 pub(crate) fn arena_dispose_at(key: ArenaKey, disposed_at: Option<&'static Location<'static>>) {
 	let removed = ARENA.write().remove(key, disposed_at);
 	if let Some((value, record)) = removed {
-		#[cfg(feature = "leptos-bridge")]
-		crate::leptos_bridge::remove(record.node);
 		// Drop value outside the arena lock to prevent reentrancy deadlocks.
 		drop(value);
 		observer::emit_disposed(&record);
@@ -313,14 +308,21 @@ pub trait SharedContext: Send + Sync + 'static {
 	/// Allocates the next deterministic hydration slot id.
 	fn next_id(&self) -> u64;
 
-	/// Whether hydration is currently in progress.
+	/// Whether hydration is currently in progress (on SSR: emitting hydratable
+	/// payloads; on the client: replaying server-emitted payloads).
 	fn is_hydrating(&self) -> bool;
 
-	/// Marks hydration complete.
+	/// Marks hydration active or complete.
 	fn set_is_hydrating(&self, hydrating: bool);
 
 	/// Writes a serialized payload (JSON) for hydration slot `id` during SSR.
 	fn write_data(&self, id: u64, data: String);
+
+	/// Spawns `fut` and writes its resolved serialized payload to hydration slot
+	/// `id`, holding async SSR completion until settled.
+	fn write_async(&self, id: u64, fut: crate::PinnedFuture<String>) {
+		let _ = (id, fut);
+	}
 
 	/// Reads a serialized payload for hydration slot `id` during client
 	/// hydration.
@@ -339,9 +341,7 @@ pub trait SharedContext: Send + Sync + 'static {
 	fn take_all_data(&self) -> HashMap<u64, String>;
 }
 
-/// Default in-memory [`SharedContext`] implementation for SSR and browser
-/// hydration.
-pub struct MemorySharedContext {
+struct MemorySharedContextInner {
 	browser: bool,
 	hydrating: Mutex<bool>,
 	next_id: Mutex<u64>,
@@ -351,90 +351,7 @@ pub struct MemorySharedContext {
 	data: Mutex<HashMap<u64, String>>,
 }
 
-impl MemorySharedContext {
-	/// Creates a server-side shared context ready to record hydration payloads.
-	#[must_use]
-	pub fn new_ssr() -> Arc<Self> {
-		Arc::new(Self {
-			browser: false,
-			hydrating: Mutex::new(false),
-			next_id: Mutex::new(0),
-			next_task: Mutex::new(0),
-			pending_tasks: Mutex::new(Vec::new()),
-			idle_wakers: Mutex::new(Vec::new()),
-			data: Mutex::new(HashMap::new()),
-		})
-	}
-
-	/// Creates a browser-side hydration context seeded with server-serialized
-	/// payloads.
-	#[must_use]
-	pub fn new_hydrate(initial_data: HashMap<u64, String>) -> Arc<Self> {
-		Arc::new(Self {
-			browser: true,
-			hydrating: Mutex::new(true),
-			next_id: Mutex::new(0),
-			next_task: Mutex::new(0),
-			pending_tasks: Mutex::new(Vec::new()),
-			idle_wakers: Mutex::new(Vec::new()),
-			data: Mutex::new(initial_data),
-		})
-	}
-
-	/// Resolves once every pending async task registered on this context has
-	/// completed.
-	pub async fn wait_idle(&self) {
-		struct WaitIdle<'a>(&'a MemorySharedContext);
-
-		impl Future for WaitIdle<'_> {
-			type Output = ();
-
-			fn poll(
-				self: std::pin::Pin<&mut Self>,
-				cx: &mut std::task::Context<'_>,
-			) -> std::task::Poll<()> {
-				let pending = self.0.pending_tasks.lock();
-				if pending.is_empty() {
-					return std::task::Poll::Ready(());
-				}
-				self.0.idle_wakers.lock().push(cx.waker().clone());
-				drop(pending);
-				std::task::Poll::Pending
-			}
-		}
-
-		WaitIdle(self).await;
-	}
-}
-
-impl SharedContext for MemorySharedContext {
-	fn is_browser(&self) -> bool {
-		self.browser
-	}
-
-	fn next_id(&self) -> u64 {
-		let mut id = self.next_id.lock();
-		let current = *id;
-		*id = id.wrapping_add(1);
-		current
-	}
-
-	fn is_hydrating(&self) -> bool {
-		*self.hydrating.lock()
-	}
-
-	fn set_is_hydrating(&self, hydrating: bool) {
-		*self.hydrating.lock() = hydrating;
-	}
-
-	fn write_data(&self, id: u64, data: String) {
-		self.data.lock().insert(id, data);
-	}
-
-	fn read_data(&self, id: u64) -> Option<String> {
-		self.data.lock().remove(&id)
-	}
-
+impl MemorySharedContextInner {
 	fn register_async_task(&self) -> u64 {
 		let mut id = self.next_task.lock();
 		let current = *id;
@@ -456,13 +373,140 @@ impl SharedContext for MemorySharedContext {
 			}
 		}
 	}
+}
+
+/// Default in-memory [`SharedContext`] implementation for SSR and browser
+/// hydration.
+pub struct MemorySharedContext {
+	inner: Arc<MemorySharedContextInner>,
+}
+
+impl MemorySharedContext {
+	/// Creates a server-side shared context ready to record hydration payloads.
+	#[must_use]
+	pub fn new_ssr() -> Arc<Self> {
+		Arc::new(Self {
+			inner: Arc::new(MemorySharedContextInner {
+				browser: false,
+				hydrating: Mutex::new(true),
+				next_id: Mutex::new(0),
+				next_task: Mutex::new(0),
+				pending_tasks: Mutex::new(Vec::new()),
+				idle_wakers: Mutex::new(Vec::new()),
+				data: Mutex::new(HashMap::new()),
+			}),
+		})
+	}
+
+	/// Creates a server-side shared context for static (non-hydrating) renders.
+	#[must_use]
+	pub fn new_ssr_static() -> Arc<Self> {
+		let ctx = Self::new_ssr();
+		ctx.set_is_hydrating(false);
+		ctx
+	}
+
+	/// Creates a browser-side hydration context seeded with server-serialized
+	/// payloads.
+	#[must_use]
+	pub fn new_hydrate(initial_data: HashMap<u64, String>) -> Arc<Self> {
+		Arc::new(Self {
+			inner: Arc::new(MemorySharedContextInner {
+				browser: true,
+				hydrating: Mutex::new(true),
+				next_id: Mutex::new(0),
+				next_task: Mutex::new(0),
+				pending_tasks: Mutex::new(Vec::new()),
+				idle_wakers: Mutex::new(Vec::new()),
+				data: Mutex::new(initial_data),
+			}),
+		})
+	}
+
+	/// Resolves once every pending async task registered on this context has
+	/// completed.
+	pub async fn wait_idle(&self) {
+		struct WaitIdle<'a>(&'a MemorySharedContextInner);
+
+		impl Future for WaitIdle<'_> {
+			type Output = ();
+
+			fn poll(
+				self: std::pin::Pin<&mut Self>,
+				cx: &mut std::task::Context<'_>,
+			) -> std::task::Poll<()> {
+				let pending = self.0.pending_tasks.lock();
+				if pending.is_empty() {
+					return std::task::Poll::Ready(());
+				}
+				self.0.idle_wakers.lock().push(cx.waker().clone());
+				drop(pending);
+				std::task::Poll::Pending
+			}
+		}
+
+		WaitIdle(&self.inner).await;
+	}
+}
+
+impl SharedContext for MemorySharedContext {
+	fn is_browser(&self) -> bool {
+		self.inner.browser
+	}
+
+	fn next_id(&self) -> u64 {
+		let mut id = self.inner.next_id.lock();
+		let current = *id;
+		*id = id.wrapping_add(1);
+		current
+	}
+
+	fn is_hydrating(&self) -> bool {
+		*self.inner.hydrating.lock()
+	}
+
+	fn set_is_hydrating(&self, hydrating: bool) {
+		*self.inner.hydrating.lock() = hydrating;
+	}
+
+	fn write_data(&self, id: u64, data: String) {
+		self.inner.data.lock().insert(id, data);
+	}
+
+	fn write_async(&self, id: u64, fut: crate::PinnedFuture<String>) {
+		if self.inner.browser {
+			return;
+		}
+		let task_id = self.inner.register_async_task();
+		let inner = Arc::clone(&self.inner);
+		crate::executor::Executor::spawn(async move {
+			let data = fut.await;
+			inner.data.lock().insert(id, data);
+			inner.complete_async_task(task_id);
+		});
+	}
+
+	fn read_data(&self, id: u64) -> Option<String> {
+		if !self.is_hydrating() {
+			return None;
+		}
+		self.inner.data.lock().remove(&id)
+	}
+
+	fn register_async_task(&self) -> u64 {
+		self.inner.register_async_task()
+	}
+
+	fn complete_async_task(&self, task_id: u64) {
+		self.inner.complete_async_task(task_id);
+	}
 
 	fn pending_async_tasks(&self) -> usize {
-		self.pending_tasks.lock().len()
+		self.inner.pending_tasks.lock().len()
 	}
 
 	fn take_all_data(&self) -> HashMap<u64, String> {
-		std::mem::take(&mut *self.data.lock())
+		std::mem::take(&mut *self.inner.data.lock())
 	}
 }
 
@@ -742,9 +786,6 @@ pub fn provide_context<T: Send + Sync + 'static>(value: T) {
 			.contexts
 			.insert(TypeId::of::<T>(), Arc::new(value));
 	} else {
-		#[cfg(feature = "leptos-bridge")]
-		crate::leptos_bridge::provide_context(value);
-		#[cfg(not(feature = "leptos-bridge"))]
 		let _ = value;
 	}
 }
@@ -762,10 +803,6 @@ pub fn use_context<T: Clone + Send + Sync + 'static>() -> Option<T> {
 			return Some((*typed).clone());
 		}
 		current = node.parent.as_ref().and_then(Weak::upgrade);
-	}
-	#[cfg(feature = "leptos-bridge")]
-	if let Some(value) = crate::leptos_bridge::use_context::<T>() {
-		return Some(value);
 	}
 	None
 }
@@ -802,9 +839,6 @@ pub fn on_cleanup(fun: impl FnOnce() + Send + 'static) {
 			state.cleanups.push(Box::new(fun));
 		}
 	} else {
-		#[cfg(feature = "leptos-bridge")]
-		crate::leptos_bridge::on_cleanup(fun);
-		#[cfg(not(feature = "leptos-bridge"))]
 		let _ = fun;
 	}
 }

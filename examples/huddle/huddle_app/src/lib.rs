@@ -4,7 +4,7 @@
 //! [`provide`] creates the app's state once, and [`screen`] builds the tree
 //! from it whenever something changes: the sign-in screen until someone
 //! signs in, then the chat, the board, and the activity panel. The same two
-//! functions run in the browser ([`App`]) and in the native runtime
+//! functions run in the browser (`start`) and in the native runtime
 //! (`leptoskit_main`).
 
 pub mod auth;
@@ -13,8 +13,8 @@ pub mod room;
 pub mod ui;
 
 use leptoskit::component;
-use leptoskit::leptos::prelude::*;
 use leptoskit::prelude::Element;
+use leptoskit::reactive::prelude::*;
 
 use crate::auth::SignIn;
 use crate::huddle::Huddle;
@@ -108,14 +108,6 @@ pub fn Screen(shell: &Shell) -> Element {
 	}
 }
 
-/// The browser adapter for the same tree.
-#[cfg(feature = "web")]
-#[leptos::component]
-pub fn App() -> impl IntoView {
-	let shell = provide();
-	move || leptoskit::web::render(Screen(&shell))
-}
-
 /// Mounts the app when the browser loads its Wasm module.
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
@@ -125,7 +117,9 @@ pub fn start() {
 	// The browser talks to the page's own origin, with the session cookie;
 	// this configures the RPC client and the live socket too.
 	leptoskit::auth::client::configure(leptoskit::auth::client::ClientConfig::new());
-	mount_to_body(App);
+	let owner = Owner::new_root(None);
+	let shell = owner.with(provide);
+	leptoskit::web::mount_element_to_body(move || owner.with(|| Screen(&shell))).forget();
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "native"))]

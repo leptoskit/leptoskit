@@ -6,9 +6,6 @@
 //! the draft since, nothing is overwritten: the page says who, and offers
 //! to read it again.
 
-use leptos::prelude::GetValue as _;
-use leptos::prelude::SetValue as _;
-use leptos::prelude::StoredValue;
 use leptoskit::aria::DisclosureButton;
 use leptoskit::aria::DisclosurePanel;
 use leptoskit::aria::Field;
@@ -19,6 +16,9 @@ use leptoskit::native::vector::VectorPath;
 use leptoskit::native::vector::VectorScaling;
 use leptoskit::native::vector::ViewBox;
 use leptoskit::prelude::*;
+use leptoskit_reactive::GetValue as _;
+use leptoskit_reactive::SetValue as _;
+use leptoskit_reactive::StoredValue;
 
 use crate::analytics::format::thousands;
 use crate::components;
@@ -237,7 +237,7 @@ impl Writing {
 				&& let Some(zone) = delivery::browser_zone()
 				&& draft.delivery.zones.contains(&zone)
 			{
-				let _ = leptos::prelude::set_timeout(
+				leptoskit_web::set_timeout(
 					move || {
 						scheduling
 							.fields
@@ -283,7 +283,7 @@ impl Writing {
 		page: RwSignal<crate::model::Page>,
 		workings: crate::workings::Workings,
 	) {
-		leptos::prelude::Effect::new(move |_| {
+		leptoskit_reactive::Effect::new(move |_| {
 			#[expect(
 				clippy::redundant_closure_for_method_calls,
 				reason = "the method names one lifetime, and the closure needs any"

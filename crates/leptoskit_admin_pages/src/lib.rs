@@ -26,7 +26,6 @@ pub mod shell;
 pub mod style;
 pub mod workings;
 
-use leptos::prelude::*;
 pub use model::Environment;
 pub use model::Model;
 
@@ -35,7 +34,7 @@ pub const BASE: &str = "/_leptoskit/admin";
 
 /// Runs `task` on the page's own thread.
 pub(crate) fn spawn(task: impl Future<Output = ()> + 'static) {
-	leptos::task::spawn_local(task);
+	leptoskit_reactive::spawn_local(task);
 }
 
 /// Points the rpc client at the admin's own endpoints and live connection,
@@ -173,66 +172,60 @@ pub(crate) async fn get_json(path: &str, page: bool) -> Option<(bool, serde_json
 	}
 }
 
-/// The HTML document a page renders into.
+/// The HTML document body and `<head>` metadata for the page's [`Model`].
 ///
 /// The admin provides the page's [`Model`] as context for the request it is
-/// answering.
-pub fn document(options: LeptosOptions) -> impl IntoView {
-	let model = use_context::<Model>();
-	let title = model
-		.as_ref()
-		.map(Model::document_title)
-		.unwrap_or_default();
-	let appearance = model.and_then(|model| model.viewer.appearance);
-
-	view! {
-		<!DOCTYPE html>
-		<html lang="en" data-lk-appearance=appearance>
-			<head>
-				<meta charset="utf-8" />
-				<meta
-					name="viewport"
-					content="width=device-width, initial-scale=1, viewport-fit=cover"
-				/>
-				<meta name="color-scheme" content="light dark" />
-				<meta name="robots" content="noindex" />
-				<title>{title}</title>
-				<style inner_html=shell::stylesheet() />
-				<HydrationScripts options />
-			</head>
-			<body>
-				<App />
-			</body>
-		</html>
+/// answering, and `leptoskit_web` assembles the full document around the
+/// returned [`leptoskit_web::HtmlNode`].
+#[must_use]
+pub fn document() -> leptoskit_web::HtmlNode {
+	let model = leptoskit_reactive::use_context::<Model>()
+		.expect("the route provides the page it is rendering");
+	if let Some(meta) = leptoskit_web::MetaContext::current() {
+		meta.set_title(model.document_title());
+		meta.set_meta(
+			"viewport",
+			"width=device-width, initial-scale=1, viewport-fit=cover",
+		);
+		meta.set_meta("color-scheme", "light dark");
+		meta.set_meta("robots", "noindex");
+		if let Some(appearance) = &model.viewer.appearance {
+			meta.set_html_attr("data-lk-appearance", appearance);
+		}
+		meta.add_head_node(
+			leptoskit_web::html::style()
+				.raw_html(leptoskit_web::RawHtml::trusted(shell::stylesheet())),
+		);
 	}
-}
 
-/// The page the request asked for.
-///
-/// The server takes the [`Model`] from the request's context and writes it
-/// into the document; the browser reads it back from there, so it builds the
-/// tree the server built.
-#[component]
-pub fn App() -> impl IntoView {
-	let model = SharedValue::new(|| {
-		use_context::<Model>().expect("the route provides the page it is rendering")
-	})
-	.into_inner();
+	if let Some(shared) = leptoskit_reactive::Owner::current_shared_context()
+		&& !shared.is_browser()
+		&& shared.is_hydrating()
+	{
+		let id = shared.next_id();
+		if let Ok(json) = serde_json::to_string(&model) {
+			shared.write_data(id, json);
+		}
+	}
+
 	// Signing out is a mutation, which keeps its state here.
 	leptoskit::query::QueryClient::new().provide();
 	let shell = shell::Shell::new(model);
 	let build = pages::screen_of(&shell);
 
-	leptoskit::web::screen(build)
+	leptoskit_web::screen(build)
 }
 
-/// The client entry point: `HydrationScripts` calls it once the Wasm loads.
+/// The client entry point: the shell's loader calls it once the Wasm loads.
 #[cfg(feature = "hydrate")]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn hydrate() {
 	console_error_panic_hook::set_once();
-	let _ = any_spawner::Executor::init_wasm_bindgen();
-	hydrate_body(App);
+	#[cfg(target_arch = "wasm32")]
+	{
+		leptoskit_reactive::Executor::init_wasm_bindgen();
+		hydrate_in_browser();
+	}
 
 	// From here a press is heard. Tests read this to know the page is more
 	// than the server's drawing.
@@ -242,4 +235,38 @@ pub fn hydrate() {
 	{
 		let _ = root.set_attribute("data-hydrated", "");
 	}
+}
+
+#[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
+fn hydrate_in_browser() {
+	let model: Model = web_sys::window()
+		.and_then(|window| window.document())
+		.and_then(|document| document.get_element_by_id(leptoskit_web::HYDRATION_SCRIPT_ID))
+		.and_then(|script| script.text_content())
+		.map(|json| leptoskit_web::dom::parse_hydration_payload(&json))
+		.and_then(|mut payloads| payloads.remove(&0))
+		.and_then(|raw| serde_json::from_str(&raw).ok())
+		.expect("the server embeds the page model in the hydration payload");
+
+	let app_owner = leptoskit_reactive::Owner::new_root(None);
+	let build = app_owner.with(|| {
+		// Signing out is a mutation, which keeps its state here.
+		leptoskit::query::QueryClient::new().provide();
+		let shell = shell::Shell::new(model);
+		pages::screen_of(&shell)
+	});
+	let screen_owner = app_owner.child();
+	let screen_state = screen_owner.with(|| {
+		let state = leptoskit::native::remember::ScreenState::new();
+		state.provide();
+		state
+	});
+
+	leptoskit_web::hydrate_element_body(move || {
+		let _ = &app_owner;
+		screen_owner.with(|| {
+			leptoskit::native::reactive::defer_regions_scope(|| screen_state.build(&build))
+		})
+	})
+	.forget();
 }

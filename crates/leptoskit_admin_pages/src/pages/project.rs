@@ -2,12 +2,12 @@
 //! Config, and the actions they offer, each asked through the confirm
 //! sheet before it runs.
 
-use leptos::prelude::GetValue as _;
-use leptos::prelude::StoredValue;
 use leptoskit::native::FocusRequest;
 use leptoskit::native::FontWeight;
 use leptoskit::native::TextSpan;
 use leptoskit::prelude::*;
+use leptoskit_reactive::GetValue as _;
+use leptoskit_reactive::StoredValue;
 
 use crate::BASE;
 use crate::components;

@@ -9,7 +9,7 @@
 use std::sync::LazyLock;
 
 use futures::channel::oneshot;
-use leptos::prelude::*;
+use leptoskit_reactive::prelude::*;
 use parking_lot::Mutex;
 
 use crate::listeners::Listeners;

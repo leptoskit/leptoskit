@@ -17,11 +17,11 @@ axum = { workspace = true, optional = true, features = ["form", "json", "query"]
 base64 = { workspace = true, optional = true }
 chrono = { workspace = true }
 getrandom = { workspace = true, optional = true }
-leptos = { workspace = true, optional = true }
 leptoskit_auth = { workspace = true }
 leptoskit_config = { workspace = true, optional = true }
 leptoskit_db = { workspace = true }
 leptoskit_query = { workspace = true, optional = true }
+leptoskit_reactive = { workspace = true, optional = true }
 leptoskit_rpc = { workspace = true, optional = true }
 p256 = { version = "0.14", optional = true, default-features = false, features = ["ecdsa"] }
 ring = { version = "0.17", optional = true }
@@ -36,14 +36,13 @@ url = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
 
 [dev-dependencies]
-any_spawner = { workspace = true, features = ["tokio"] }
 axum = { workspace = true, features = ["tokio"] }
 base64 = { workspace = true }
 http-body-util = "0.1"
-leptos = { workspace = true, features = ["ssr"] }
 # The admin sign-in test signs in with the provider through leptoskit_auth's
 # own OpenID Connect client.
 leptoskit_auth = { workspace = true, features = ["oauth"] }
+leptoskit_reactive = { workspace = true, features = ["tokio"] }
 leptoskit_rpc = { workspace = true, features = ["ssr"] }
 p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
 ring = "0.17"
@@ -97,7 +96,7 @@ web = ["client", "leptoskit_auth/web"]
 guest = ["client", "leptoskit_auth/guest"]
 ## The client during server rendering: it reads the request's session and
 ## provider in process.
-ssr = ["client", "dep:leptos", "leptos/ssr", "leptoskit_auth/ssr"]
+ssr = ["client", "dep:leptoskit_reactive", "leptoskit_auth/ssr"]
 
 [lints]
 workspace = true

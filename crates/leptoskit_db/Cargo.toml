@@ -25,9 +25,9 @@ geojson = { workspace = true, optional = true, features = ["geo-types"] }
 getrandom = { workspace = true, optional = true }
 half = { workspace = true, optional = true }
 inventory = { workspace = true, optional = true }
-leptos = { workspace = true, optional = true, features = ["ssr"] }
 leptoskit_db_macros = { workspace = true }
 leptoskit_db_schema = { workspace = true, optional = true }
+leptoskit_web = { workspace = true, optional = true }
 regex = { workspace = true, optional = true }
 rusqlite = { workspace = true, optional = true, features = ["bundled", "cache"] }
 rustls = { workspace = true, optional = true, features = ["ring", "std", "tls12"] }
@@ -115,7 +115,7 @@ studio = [
 	"server",
 	"dep:axum",
 	"dep:getrandom",
-	"dep:leptos",
+	"dep:leptoskit_web",
 	"tokio/macros",
 	"tokio/net",
 	"tokio/rt-multi-thread",

@@ -16,8 +16,8 @@ description = "Turntable: a skinned character turning on a stand, the worked exa
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-leptos = { workspace = true, features = ["csr"], optional = true }
 leptoskit = { workspace = true, features = ["3d"] }
+leptoskit_log = { workspace = true, optional = true }
 wasm-bindgen = { workspace = true, optional = true }
 wasm-bindgen-futures = { workspace = true, optional = true }
 
@@ -26,11 +26,11 @@ wasm-bindgen-futures = { workspace = true, optional = true }
 leptoskit_3d = { workspace = true, features = ["renderer"] }
 
 [features]
-# The browser: leptos renders the screen and `leptoskit_3d` draws the scene
+# The browser: leptoskit_web renders the screen and `leptoskit_3d` draws the scene
 # into its canvas, with WebGPU or WebGL2.
-web = ["dep:leptos", "leptoskit/web"]
+web = ["leptoskit/web"]
 # Mount the turntable when the browser loads the Wasm client.
-csr = ["web", "dep:wasm-bindgen", "dep:wasm-bindgen-futures"]
+csr = ["web", "leptoskit/csr", "dep:leptoskit_log", "dep:wasm-bindgen", "dep:wasm-bindgen-futures"]
 
 [lints]
 workspace = true

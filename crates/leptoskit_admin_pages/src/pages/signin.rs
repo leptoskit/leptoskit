@@ -2,10 +2,6 @@
 //! someone the main site signed in who isn't an admin. It's the one page
 //! without the shell, since nobody is signed in to see one.
 
-use leptos::prelude::Get as _;
-use leptos::prelude::RwSignal;
-use leptos::prelude::Set as _;
-use leptos::prelude::Update as _;
 use leptoskit::auth::ErrorResponse;
 use leptoskit::auth::Prompt;
 use leptoskit::auth::StartProvider;

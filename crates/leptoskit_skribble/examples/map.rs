@@ -10,9 +10,7 @@
 
 use std::path::PathBuf;
 
-use leptos::prelude::RenderHtml;
 use leptoskit::prelude::*;
-use leptoskit_native::web::render;
 use leptoskit_skribble::HighlightKind;
 use leptoskit_skribble::Palette;
 use leptoskit_skribble::SkribblePage;
@@ -21,6 +19,7 @@ use leptoskit_skribble::WiredBadge;
 use leptoskit_skribble::WiredCard;
 use leptoskit_skribble::WiredHighlight;
 use leptoskit_skribble::colorway::Rgba;
+use leptoskit_web::render_element_to_string;
 // leptoskit grew a `Camera` widget of its own, so the glob alone would leave
 // the name ambiguous; the explicit import keeps this crate's projection type.
 use leptoskit_skribble::maps::Camera;
@@ -251,7 +250,7 @@ fn main() -> std::io::Result<()> {
 	let path = std::env::args_os()
 		.nth(1)
 		.map_or_else(|| PathBuf::from("map.html"), PathBuf::from);
-	let body = render(atlas()).to_html();
+	let body = render(atlas());
 	let page = format!(
 		"<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" \
 		 content=\"width=device-width, initial-scale=1\"><title>skribble maps for \

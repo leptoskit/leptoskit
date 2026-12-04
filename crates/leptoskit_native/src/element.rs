@@ -481,7 +481,7 @@ impl Element {
 	) -> Result<(), crate::controls::ControlTreeError> {
 		use crate::controls::ControlTreeError;
 
-		#[cfg(not(feature = "rive"))]
+		#[cfg(not(any(feature = "rive", feature = "rive-web")))]
 		if self.kind == NativeKind::Rive {
 			return Err(ControlTreeError::RiveNotEnabled);
 		}

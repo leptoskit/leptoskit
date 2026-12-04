@@ -102,14 +102,14 @@ def boot() -> list[str]:
     for path in SHELLS:
         shell = read(path)
         scripts = shell.count("<script")
-        hydration = shell.count("HydrationScripts")
+        shells = shell.count("pub fn shell(")
         if scripts != 0:
             problems.append(
                 f"boot: {path} has {scripts} <script tags; the budget is 0"
             )
-        if hydration != 1:
+        if shells != 1:
             problems.append(
-                f"boot: {path} has {hydration} HydrationScripts; the budget is 1"
+                f"boot: {path} has {shells} `pub fn shell(` definitions; the budget is 1"
             )
     return problems
 

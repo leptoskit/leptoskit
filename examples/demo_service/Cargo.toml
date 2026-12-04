@@ -16,7 +16,6 @@ rust-version.workspace = true
 # C, for which no Windows toolchain exists on a Unix development host.
 [target.'cfg(unix)'.dependencies]
 admin_demo = { path = "../admin_demo" }
-any_spawner = { workspace = true, features = ["tokio"] }
 anyhow = { workspace = true }
 axum = { workspace = true }
 chrono = { workspace = true }
@@ -24,9 +23,7 @@ demo_pages = { path = "pages", features = ["ssr"] }
 futures = { workspace = true }
 getrandom = { workspace = true }
 hex = { workspace = true, features = ["serde"] }
-leptos = { workspace = true, features = ["ssr"] }
-leptos_axum = { workspace = true }
-leptoskit = { workspace = true, features = ["web"] }
+leptoskit = { workspace = true, features = ["server"] }
 leptoskit_admin = { workspace = true }
 leptoskit_analytics = { workspace = true, features = ["derive", "server-client", "service"] }
 leptoskit_auth = { workspace = true, features = ["axum", "oauth", "sqlite"] }

@@ -52,6 +52,7 @@ use std::sync::RwLock;
 
 use leptoskit_db::Id;
 use leptoskit_query::MutationScope;
+use leptoskit_query::QueryClient;
 use leptoskit_query::QueryHandle;
 use leptoskit_query::QueryScope;
 use leptoskit_query::use_query;
@@ -221,6 +222,54 @@ pub enum SignInStep {
 	/// recovery code. The client keeps what the server needs to match the
 	/// two steps, so the code is all it takes.
 	SecondFactor(SecondFactorPrompt),
+}
+
+/// A way to sign in, as this device remembers it: [`last_sign_in`]. It
+/// never leaves the device.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum SignInMethod {
+	/// A code emailed to the address.
+	Email,
+	/// The address and its password.
+	Password,
+	/// A passkey, on its own.
+	Passkey,
+	/// A provider, by its ID in `[auth.providers]`, such as `google`.
+	Provider(String),
+	/// A Solana wallet app, by its name, such as `Phantom`.
+	Wallet(String),
+}
+
+impl SignInMethod {
+	/// How the device keeps it: `email`, `password`, `passkey`,
+	/// `provider:google`, or `wallet:Phantom`.
+	pub(crate) fn to_device(&self) -> String {
+		match self {
+			Self::Email => "email".to_owned(),
+			Self::Password => "password".to_owned(),
+			Self::Passkey => "passkey".to_owned(),
+			Self::Provider(provider) => format!("provider:{provider}"),
+			Self::Wallet(wallet) => format!("wallet:{wallet}"),
+		}
+	}
+
+	/// What [`Self::to_device`] kept, or `None` for anything else.
+	pub(crate) fn from_device(kept: &str) -> Option<Self> {
+		match kept.split_once(':') {
+			None => match kept {
+				"email" => Some(Self::Email),
+				"password" => Some(Self::Password),
+				"passkey" => Some(Self::Passkey),
+				_ => None,
+			},
+			Some(("provider", provider)) if !provider.is_empty() => {
+				Some(Self::Provider(provider.to_owned()))
+			}
+			Some(("wallet", wallet)) if !wallet.is_empty() => Some(Self::Wallet(wallet.to_owned())),
+			Some(_) => None,
+		}
+	}
 }
 
 /// What the second step of signing in accepts.
@@ -403,6 +452,10 @@ pub(crate) trait Api: Send + Sync + 'static {
 	fn update_wallet(&self, input: UpdateWallet) -> Pending<'_, WalletInfo>;
 	fn unlink_wallet(&self, id: Id<Wallet>) -> Pending<'_, ()>;
 	fn wallet_sign_in(&self, wallet: String) -> Pending<'_, SignInStep>;
+	/// How this device signed in last, kept on the device only.
+	fn last_sign_in(&self) -> Pending<'_, Option<SignInMethod>> {
+		Box::pin(std::future::ready(Ok(None)))
+	}
 	fn send(&self, method: Method, path: String, body: Option<String>)
 	-> Pending<'_, HttpResponse>;
 	/// The `Authorization` header this device's next request carries.
@@ -570,10 +623,33 @@ pub fn send_code() -> MutationScope<String, (), ErrorResponse> {
 pub fn verify_code() -> MutationScope<EmailCode, SignInStep, ErrorResponse> {
 	MutationScope::new(|input: EmailCode| async move { api().verify_code(input).await })
 		.with_on_success(|args| {
+			signed_in_with(&args.client, SignInMethod::Email);
 			if let SignInStep::SignedIn(signed_in) = args.data {
 				args.client.set_query_data(&session(), (), Some(signed_in));
 			}
 		})
+}
+
+/// How this device signed in last, such as with Google, so a sign-in
+/// screen can mark it "Last used". The device keeps it, in the browser's
+/// storage or a native app's secure store, and never sends it to the
+/// server. Each first step that works keeps its way: an emailed code, a
+/// password, a passkey, a provider, or a wallet. `None` until one has.
+pub fn last_sign_in() -> QueryScope<(), Option<SignInMethod>, ErrorResponse> {
+	QueryScope::new(|()| async { api().last_sign_in().await })
+}
+
+/// How this device signed in last, as a query handle; see
+/// [`last_sign_in`].
+#[track_caller]
+pub fn use_last_sign_in() -> QueryHandle<Option<SignInMethod>, ErrorResponse> {
+	use_query(last_sign_in(), || ())
+}
+
+/// Puts the way a sign-in just went in the last-sign-in query, as the
+/// client kept it on the device.
+fn signed_in_with(client: &QueryClient, method: SignInMethod) {
+	client.set_query_data(&last_sign_in(), (), Some(method));
 }
 
 /// Finishes signing in with a code from the authenticator app, or a
@@ -691,6 +767,7 @@ pub fn sign_in_with_password() -> MutationScope<EmailPassword, SignInStep, Error
 		|input: EmailPassword| async move { api().sign_in_with_password(input).await },
 	)
 	.with_on_success(|args| {
+		signed_in_with(&args.client, SignInMethod::Password);
 		if let SignInStep::SignedIn(signed_in) = args.data {
 			args.client.set_query_data(&session(), (), Some(signed_in));
 		}
@@ -733,6 +810,7 @@ pub fn remove_password() -> MutationScope<(), (), ErrorResponse> {
 pub fn reset_password() -> MutationScope<PasswordReset, SignInStep, ErrorResponse> {
 	MutationScope::new(|input: PasswordReset| async move { api().reset_password(input).await })
 		.with_on_success(|args| {
+			signed_in_with(&args.client, SignInMethod::Password);
 			if let SignInStep::SignedIn(signed_in) = args.data {
 				args.client.set_query_data(&session(), (), Some(signed_in));
 			}
@@ -904,6 +982,7 @@ pub fn delete_account() -> MutationScope<(), (), ErrorResponse> {
 pub fn passkey_sign_in() -> MutationScope<PasskeyMode, PublicSession, ErrorResponse> {
 	MutationScope::new(|mode: PasskeyMode| async move { api().passkey_sign_in(mode).await })
 		.with_on_success(|args| {
+			signed_in_with(&args.client, SignInMethod::Passkey);
 			args.client.set_query_data(&session(), (), Some(args.data));
 		})
 }
@@ -1017,6 +1096,7 @@ pub fn sign_in_with_provider() -> MutationScope<StartProvider, (), ErrorResponse
 	)
 	.with_on_success_async(|args| async move {
 		args.client.invalidate_scope(&session()).await;
+		args.client.invalidate_scope(&last_sign_in()).await;
 	})
 }
 
@@ -1042,11 +1122,11 @@ pub fn link_provider() -> MutationScope<StartProvider, (), ErrorResponse> {
 ///
 /// Fails with `sign_in_expired`.
 pub fn continue_provider_sign_up() -> MutationScope<(), PublicSession, ErrorResponse> {
-	MutationScope::new(|()| async { api().continue_provider_sign_up().await }).with_on_success(
-		|args| {
+	MutationScope::new(|()| async { api().continue_provider_sign_up().await })
+		.with_on_success_async(|args| async move {
 			args.client.set_query_data(&session(), (), Some(args.data));
-		},
-	)
+			args.client.invalidate_scope(&last_sign_in()).await;
+		})
 }
 
 /// How the last provider sign-in ended: from the page's query in the
@@ -1243,6 +1323,7 @@ pub fn unlink_wallet() -> MutationScope<Id<Wallet>, (), ErrorResponse> {
 pub fn wallet_sign_in() -> MutationScope<String, SignInStep, ErrorResponse> {
 	MutationScope::new(|wallet: String| async move { api().wallet_sign_in(wallet).await })
 		.with_on_success(|args| {
+			signed_in_with(&args.client, SignInMethod::Wallet(args.variables));
 			if let SignInStep::SignedIn(signed_in) = args.data {
 				args.client.set_query_data(&session(), (), Some(signed_in));
 			}

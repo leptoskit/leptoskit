@@ -26,7 +26,6 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use http_body_util::BodyExt;
-use leptos::prelude::ServerFnError;
 use leptoskit_auth::Account;
 use leptoskit_auth::Auth;
 use leptoskit_auth::AuthContext;
@@ -53,6 +52,7 @@ use leptoskit_idp::IdpBuilder;
 use leptoskit_idp::Introspection;
 use leptoskit_idp::NewClientSpec;
 use leptoskit_idp::OAuthError;
+use leptoskit_rpc::ServerFnError;
 use p256::ecdsa::Signature;
 use p256::ecdsa::VerifyingKey;
 use p256::ecdsa::signature::Verifier;
@@ -124,28 +124,28 @@ impl Claims for User {
 
 /// Lists the caller's notes: what a partner app calls with its token.
 #[leptoskit_rpc::api(scope = Scope::NotesRead)]
-#[leptos::server]
+#[leptoskit_rpc::server_fn::server]
 pub async fn list_notes() -> Result<Vec<String>, ServerFnError> {
 	Ok(Vec::new())
 }
 
 /// Needs both scopes.
 #[leptoskit_rpc::api(scope = Scope::NotesRead, scope = Scope::NotesWrite)]
-#[leptos::server]
+#[leptoskit_rpc::server_fn::server]
 pub async fn write_note() -> Result<(), ServerFnError> {
 	Ok(())
 }
 
 /// Counts notes: another app may call it as itself, with no person.
 #[leptoskit_rpc::api(scope = Scope::NotesRead)]
-#[leptos::server]
+#[leptoskit_rpc::server_fn::server]
 pub async fn count_notes() -> Result<usize, ServerFnError> {
 	Ok(0)
 }
 
 /// Only the app's own sessions call this.
 #[leptoskit_rpc::api]
-#[leptos::server]
+#[leptoskit_rpc::server_fn::server]
 pub async fn delete_everything() -> Result<(), ServerFnError> {
 	Ok(())
 }

@@ -25,19 +25,17 @@ required-features = ["ssr"]
 # The analytics service's operations, as types: calling them sends them to
 # the service. The app never turns on the service's `service` feature.
 analytics_service = { path = "../analytics_service" }
-# The browser's task executor, started before the client connects live.
-any_spawner = { workspace = true, optional = true, features = ["wasm-bindgen"] }
 console_error_panic_hook = { workspace = true, optional = true }
 js-sys = { workspace = true, optional = true }
-leptos = { workspace = true }
-leptos_router = { workspace = true }
-# The server stack, re-exported through `leptoskit::server`.
-leptoskit = { workspace = true, features = ["server"], optional = true }
+# The UI primitives, reactive graph, and server stack (`leptoskit::server`
+# under `ssr`).
+leptoskit = { workspace = true }
 leptoskit_query = { workspace = true }
 leptoskit_rpc = { workspace = true, features = ["client"] }
+leptoskit_web = { workspace = true }
 wasm-bindgen = { workspace = true, optional = true }
-# The visitor id, kept in `localStorage`.
-web-sys = { workspace = true, optional = true, features = ["Storage", "Window"] }
+# The visitor id, kept in `localStorage`, and hydration script lookup.
+web-sys = { workspace = true, optional = true, features = ["Document", "Element", "Node", "Storage", "Window"] }
 
 [[test]]
 name = "routing"
@@ -61,16 +59,16 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 [features]
 # The server: renders every page, and calls the service over HTTP while it
 # does (`leptoskit_rpc/services`).
-ssr = ["dep:leptoskit", "leptos/ssr", "leptos_router/ssr", "leptoskit_rpc/services"]
+ssr = ["leptoskit/server", "leptoskit_web/axum", "leptoskit_rpc/services"]
 # The browser: hydrates the page, and calls and watches the service through
 # the app's origin.
 hydrate = [
-	"dep:any_spawner",
 	"dep:console_error_panic_hook",
 	"dep:js-sys",
 	"dep:wasm-bindgen",
 	"dep:web-sys",
-	"leptos/hydrate",
+	"leptoskit/hydrate",
+	"leptoskit_web/hydrate",
 	"leptoskit_rpc/web",
 ]
 

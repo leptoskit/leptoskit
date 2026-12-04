@@ -2,10 +2,10 @@
 //! spec and the clients `leptoskit rpc generate` writes describe it.
 
 use __CRATE___shared::Health;
-use leptos::prelude::ServerFnError;
-use leptos::server;
-use leptos::server_fn::codec::GetUrl;
 use leptoskit::rpc::api;
+use leptoskit::rpc::server_fn::ServerFnError;
+use leptoskit::rpc::server_fn::codec::GetUrl;
+use leptoskit::rpc::server_fn::server;
 
 /// Reports whether the backend is ready to receive requests.
 #[api(crate = "leptoskit::rpc", tag = "health")]

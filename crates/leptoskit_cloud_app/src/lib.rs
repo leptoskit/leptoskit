@@ -30,12 +30,27 @@ pub mod style;
 pub fn hydrate() {
 	console_error_panic_hook::set_once();
 	// The queries start fetching while the page hydrates, so the executor
-	// has to be running first; `hydrate_body` would start it too late.
-	let _ = any_spawner::Executor::init_wasm_bindgen();
+	// has to be running first.
+	leptoskit::reactive::Executor::init_wasm_bindgen();
 	// The page's own origin serves sign-in, the operations, and the live
 	// socket.
-	leptos::mount::hydrate_body(|| {
-		leptoskit::auth::client::configure(leptoskit::auth::client::ClientConfig::new());
-		app::App()
-	});
+	leptoskit::auth::client::configure(leptoskit::auth::client::ClientConfig::new());
+
+	let state = std::sync::Arc::new(std::sync::OnceLock::new());
+	let init_state = std::sync::Arc::clone(&state);
+	leptoskit::web::hydrate_element_body(move || {
+		let (owner, navigation, _) = init_state.get_or_init(|| {
+			let shared = leptoskit::reactive::Owner::current_shared_context();
+			let owner = leptoskit::reactive::Owner::new_root(shared);
+			let (navigation, console) =
+				leptoskit::reactive::untrack(|| owner.with(app::init_console));
+			(owner, navigation, console)
+		});
+		owner.with(|| navigation.render())
+	})
+	.forget();
+
+	if let Some((owner, _, console)) = state.get() {
+		owner.with(|| app::start_live(console));
+	}
 }

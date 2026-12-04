@@ -32,6 +32,25 @@
 
 ## Overview
 
+**`SignIn`** is the sign-in screen, like Clerk's `<SignIn />`:
+
+- **An email address, then the code emailed to it.** The same steps sign up an address that has no account yet, so there's no separate sign-up screen. The code field offers the code from the email where the system can, and too many attempts count down on the button ("Try again in 30 s") instead of failing again.
+- **"Continue with Google"** and a button for every provider the server set up, with its mark, above the address or below it as the `Layout` says, as buttons with words or, past three, a row of marks. All 20 built-in providers have one: Google's and Microsoft's in their colours, the rest in the button's text colour, so they read in light and dark. Coming back, the screen says how it ended, and when the provider's address belongs to another account it offers to sign in to that one or make a separate account.
+- **A passkey**, from its button or, in a browser that offers them, from the email field's suggestions as soon as the screen opens. **A Solana wallet**, with its own icon, when the server lets wallets sign in.
+- **A password**, when the server takes them, with fields password managers fill and save, and a forgotten one reset with an emailed code and a new password.
+- **"Last used"** on the way this device signed in last time, which goes first, so the person doesn't make a second account by choosing another. The device keeps it and never sends it to the server.
+- **The second step** for an account with two-step verification, after any of these: the authenticator app's code, a backup code, or its passkey, offering only what the account has. **`SecondStep`** shows that step on its own, for a page a provider sign-in comes back to that doesn't show `SignIn`.
+- **The `Layout`'s** logo and app name ("Sign in to Acme") at the top, and its Help, Privacy and Terms links under the card. `SignIn::signed_in` shows the app's own screen once someone is signed in.
+
+**`Account`** is the account page, like Clerk's `<UserProfile />`:
+
+- **Profile:** the person's email addresses, with a Primary badge on the one their mail goes to; they add another with a code sent to it, make a confirmed one primary, or remove one. Then their connected accounts (Google, GitHub, any provider the server offers) to connect or disconnect, and their Solana wallets when the server takes them. When connecting finds another account of theirs, the page offers to merge it in, with or without its data. `Account::profile_details` adds the app's own name and picture fields at the top.
+- **Security:** their password (set, change or remove, when the server takes passwords); their passkeys, named, with when each was created and last used, to add, rename or remove; two-step verification, with an authenticator app set up from a QR code drawn on the device and backup codes shown once; then their active devices, each with its browser and version ("Chrome 131 on macOS"), where it was last used from, when it signed in and was last used, and a "This device" badge; signing out any of them, or every other one. Then their recent activity, newest first, and deleting the account once they type a phrase.
+- **Confirm it's you:** a change the server wants fresh proof for opens a dialog that offers the account's own factors (a passkey, the authenticator app, or a backup code), then goes through. When only a fresh sign-in will do, it says so.
+- **The app's own pages**, such as Billing, after Security, with `Account::new().page("Billing", billing)`.
+
+Every word comes from `Messages`, whose methods each have an English default. An app overrides the ones it changes, or answers all of them from `leptoskit_l10n`, and provides it with `provide_messages`.
+
 Every screen draws with an `Appearance`:
 
 - **Variables:** a light and a dark colour for each role (`primary`, `card`, `muted-foreground`, and the rest), the corner radii, and a typeface. Each colour is a CSS custom property with the appearance's colour as its fallback, so a stylesheet, or `Theme::set_color` in a native app, can recolour the screens too.
@@ -41,7 +60,11 @@ Every screen draws with an `Appearance`:
 
 leptoskit's Tailwind compiler reads classes when a screen renders, on every platform, so a class an app passes at run time works without a build step scanning for it. The default colours reach WCAG's 4.5:1 for text and 3:1 for field edges in light and dark, and a test keeps them there.
 
-The screens themselves (`Account`, `SignIn`, `SecondStep`, and `UserButton`) arrive next, one at a time.
+**`UserButton`** is the signed-in person's picture, or their initials, like Clerk's `<UserButton />`:
+
+- **A menu** with their name and primary address at the top, then "Manage account", the app's own entries (`.item("Billing", go_to_billing)` or `.link("Help", url)`), and "Sign out".
+- **"Manage account"** opens `Account` in a dialog, with the app's pages and profile details, or runs the app's own `.manage_account(..)`, such as going to a settings route, which reads better on a phone.
+- **The app's** name and picture for the person, with `.name(..)` and `.picture(..)`, since they live in the app's tables; `.show_name(true)` shows the name beside the picture. It shows nothing while no one is signed in.
 
 ## Use it
 
@@ -51,7 +74,6 @@ use leptoskit_auth_ui::Element;
 use leptoskit_auth_ui::Layout;
 use leptoskit_auth_ui::Role;
 use leptoskit_auth_ui::Variables;
-use leptoskit_auth_ui::provide_appearance;
 
 let appearance = Appearance::default()
     .variables(
@@ -62,8 +84,30 @@ let appearance = Appearance::default()
     .element(Element::PrimaryButton, "rounded-full")
     .layout(Layout::default().app_name("Acme").logo("/logo.svg", "Acme"));
 
-// Near the app's root, before the screens render:
-provide_appearance(appearance);
+// When the app starts, in the owner that holds the `QueryClient`:
+leptoskit_auth_ui::provide(appearance);
+```
+
+Then draw the sign-in screen, the account page wherever the app keeps its settings, and the user button in the app's header:
+
+```rust
+use leptoskit_auth_ui::Account;
+use leptoskit_auth_ui::SignIn;
+use leptoskit_auth_ui::UserButton;
+use leptoskit_native::Element;
+use leptoskit_native::IntoView;
+
+fn sign_in() -> Element {
+    SignIn::new().redirect_to("/sign-in").into_view()
+}
+
+fn settings() -> Element {
+    Account::new().into_view()
+}
+
+fn header() -> Element {
+    UserButton::new().name("Ada Lovelace").into_view()
+}
 ```
 
 With the `leptoskit` crate, turn on its `auth-ui` feature and use `leptoskit::auth_ui`.

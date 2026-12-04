@@ -487,9 +487,8 @@ impl Tailwind {
 	/// Whether any rule, at any breakpoint or state, sets how the element
 	/// arranges what it holds: its display, or a flex or grid container
 	/// property.
-	#[cfg(feature = "web")]
 	#[inline]
-	pub(crate) fn arranges(&self) -> bool {
+	pub fn arranges(&self) -> bool {
 		self.0
 			.as_deref()
 			.is_some_and(|inner| inner.flags & FLAG_ARRANGES != 0)

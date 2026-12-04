@@ -830,14 +830,14 @@ async fn server_rendering_signs_a_services_calls_as_the_person_it_renders_for() 
 		.identify(People)
 		.install();
 	let rendering_for = |person: Option<uuid::Uuid>| {
-		let owner = leptos::prelude::Owner::new();
+		let owner = leptoskit_reactive::Owner::new();
 		let mut request = Request::builder();
 		if let Some(person) = person {
 			request = request.header("x-person", person.to_string());
 		}
 		let (parts, ()) = request.body(()).unwrap().into_parts();
 		owner.with(|| {
-			leptos::prelude::provide_context(parts);
+			leptoskit_reactive::provide_context(parts);
 			client::call(hi())
 		})
 	};

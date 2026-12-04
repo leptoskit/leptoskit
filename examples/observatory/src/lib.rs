@@ -35,17 +35,14 @@ pub fn start() {
 	use leptoskit::prelude::*;
 	use leptoskit::yoga::Dimension;
 
-	leptos::mount::mount_to_body(|| {
-		let observatory = Observatory::new();
-		move || {
-			leptoskit::web::render(
-				View()
-					.with_style(|style| {
-						style.width = Dimension::Points(VIEWPORT.0);
-						style.height = Dimension::Points(VIEWPORT.1);
-					})
-					.child(observatory.render()),
-			)
-		}
-	});
+	let observatory = Observatory::new();
+	leptoskit::web::mount_element_to_body(move || {
+		View()
+			.with_style(|style| {
+				style.width = Dimension::Points(VIEWPORT.0);
+				style.height = Dimension::Points(VIEWPORT.1);
+			})
+			.child(observatory.render())
+	})
+	.forget();
 }

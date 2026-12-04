@@ -1,14 +1,13 @@
 //! What the components server-render on the web, where leptoskit draws their
 //! ink as inline SVG.
 
-use leptos::prelude::RenderHtml;
 use leptoskit::prelude::*;
-use leptoskit_native::web::render;
 use leptoskit_skribble::Theme;
 use leptoskit_skribble::*;
+use leptoskit_web::render_element_to_string;
 
 fn html(element: Element) -> String {
-	render(element).to_html()
+	render_element_to_string(element)
 }
 
 /// Every inline ink drawing in `html`, as its `<svg>` markup.

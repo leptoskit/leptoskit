@@ -588,29 +588,6 @@ fn numeric_boundaries_reject_invalid_values_without_constructing_bad_elements() 
 	assert_eq!(BoxConstraints::default().max_width(), None);
 }
 
-#[cfg(all(feature = "web", not(target_arch = "wasm32")))]
-#[test]
-fn compositions_emit_scoped_grid_clipping_and_scroll_css_on_the_web() {
-	use leptos::prelude::RenderHtml;
-
-	let tree = Column().children([
-		Stack([Text("back"), Text("front")]),
-		GridView(columns(2)).children([Text("one"), Text("two")]),
-		ClipRRect(8.0).expect("radius").child(Text("clipped")),
-		Align(Alignment::TopStart)
-			.with_style(|style| style.direction = Direction::Rtl)
-			.child(Text("RTL")),
-	]);
-	let html = leptoskit_native::web::render(tree).to_html();
-	assert!(
-		html.contains("grid-column-start:1;grid-column-end:2;grid-row-start:1;grid-row-end:2;")
-	);
-	assert!(html.contains("grid-template-columns:minmax(0px,1fr) minmax(0px,1fr);"));
-	assert!(html.contains("overflow:auto;"));
-	assert!(html.contains("border-radius:8px;"));
-	assert!(html.contains("direction:rtl;"));
-}
-
 fn mount(tree: &Element) -> NativeSurface<HeadlessBackend> {
 	let mut surface = NativeSurface::new(HeadlessBackend::new());
 	surface.set_viewport(400.0, 300.0);

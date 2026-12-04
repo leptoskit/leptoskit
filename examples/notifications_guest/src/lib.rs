@@ -66,7 +66,7 @@ pub extern "C" fn leptoskit_main() {
 	std::panic::set_hook(Box::new(|info| {
 		report(PANICKED, info.to_string().as_bytes());
 	}));
-	any_spawner::Executor::init_local_custom_executor(Executor).expect("install executor");
+	leptoskit_reactive::Executor::init_local_custom_executor(Executor);
 	SPAWNER.with(|spawner| {
 		spawner
 			.spawn_local(async {
@@ -405,16 +405,10 @@ pub extern "C" fn leptoskit_event(_id: i64, _kind: i32, _ptr: i32, _len: i32) ->
 
 struct Executor;
 
-impl any_spawner::CustomExecutor for Executor {
-	fn spawn(&self, task: any_spawner::PinnedFuture<()>) {
-		self.spawn_local(task);
-	}
-
-	fn spawn_local(&self, task: any_spawner::PinnedLocalFuture<()>) {
+impl leptoskit_reactive::LocalCustomExecutor for Executor {
+	fn spawn_local(&self, task: leptoskit_reactive::PinnedLocalFuture<()>) {
 		SPAWNER
 			.with(|spawner| spawner.spawn_local(task))
 			.expect("spawn task");
 	}
-
-	fn poll_local(&self) {}
 }

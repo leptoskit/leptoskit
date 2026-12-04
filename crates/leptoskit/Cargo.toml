@@ -15,10 +15,6 @@ rust-version.workspace = true
 description = "The all-encompassing toolkit for building, deploying, and shipping leptos apps to web and native."
 
 [dependencies]
-leptos = { workspace = true, optional = true }
-leptos_axum = { workspace = true, optional = true }
-leptos_meta = { workspace = true, optional = true }
-leptos_router = { workspace = true, optional = true }
 leptoskit_3d = { workspace = true, optional = true }
 leptoskit_agent_ui = { workspace = true, optional = true }
 leptoskit_apm = { workspace = true, optional = true }
@@ -61,6 +57,7 @@ leptoskit_wasm = { workspace = true, optional = true }
 leptoskit_watch = { workspace = true, optional = true }
 leptoskit_watchos = { workspace = true, optional = true }
 leptoskit_wearos = { workspace = true, optional = true }
+leptoskit_web = { workspace = true, optional = true }
 leptoskit_yoga = { workspace = true }
 monosecret = { workspace = true }
 wasm_split_helpers = { workspace = true }
@@ -94,21 +91,32 @@ codepush-http = ["codepush", "leptoskit_codepush/http"]
 # Responsive, cross-client HTML email components and plain-text rendering: `leptoskit::email`.
 email = ["dep:leptoskit_email"]
 form = ["dep:leptoskit_form", "aria", "leptoskit_devtools?/form"]
-# leptos, leptos_router, and leptos_meta, re-exported so an app reaches them
-# through leptoskit at the versions it was built against. The render-mode
-# features forward to them, following the leptos convention.
-leptos = ["dep:leptos", "dep:leptos_meta", "dep:leptos_router", "leptoskit_reactive/leptos-bridge"]
 # Browser builds also give the query cache its browser clock and timers.
-csr = ["leptos", "leptos/csr", "leptoskit_reactive/wasm-bindgen", "leptoskit_query?/browser", "leptoskit_rpc?/browser"]
-hydrate = ["leptos", "leptos/hydrate", "leptoskit_reactive/wasm-bindgen", "leptoskit_query?/browser", "leptoskit_rpc?/browser"]
-islands = ["leptos", "leptos/islands"]
-ssr = ["leptos", "leptos/ssr", "leptos_meta/ssr", "leptos_router/ssr"]
+csr = [
+	"dep:leptoskit_web",
+	"leptoskit_web/csr",
+	"leptoskit_web/split",
+	"leptoskit_reactive/wasm-bindgen",
+	"leptoskit_query?/browser",
+	"leptoskit_rpc?/browser",
+]
+hydrate = [
+	"dep:leptoskit_web",
+	"leptoskit_web/hydrate",
+	"leptoskit_web/split",
+	"leptoskit_reactive/wasm-bindgen",
+	"leptoskit_query?/browser",
+	"leptoskit_rpc?/browser",
+]
+islands = ["dep:leptoskit_web", "leptoskit_web/hydrate"]
+ssr = ["dep:leptoskit_web", "leptoskit_web/ssr", "leptoskit_web/split", "leptoskit_reactive/tokio"]
 # The server toolkit with the crates every deployment links: axum, tokio,
-# tower, tower-http, and leptos_axum. A server renders, so this implies `ssr`.
+# tower, tower-http, and leptoskit_web's Axum SSR integration. A server
+# renders, so this implies `ssr`.
 server = [
 	"leptoskit_apm?/server",
 	"dep:leptoskit_axum",
-	"dep:leptos_axum",
+	"leptoskit_web/axum",
 	"leptoskit_reactive/tokio",
 	"ssr",
 	"leptoskit_auth?/ssr",
@@ -264,8 +272,8 @@ macos = ["appkit"]
 ## app's server uses and the inbox operations its screens call. The service
 ## itself is `leptoskit_notifications`'s `service` feature.
 notifications = ["dep:leptoskit_notifications"]
-query = ["dep:leptoskit_query", "leptoskit_reactive/leptos-bridge", "leptoskit_devtools?/query"]
-rive = ["dep:leptoskit_rive", "leptoskit_rive/native", "leptoskit_native/rive", "leptoskit_wasm?/rive"]
+query = ["dep:leptoskit_query", "leptoskit_devtools?/query"]
+rive = ["dep:leptoskit_rive", "leptoskit_rive/native", "leptoskit_native/rive", "leptoskit_web?/rive", "leptoskit_wasm?/rive"]
 uikit = ["dep:leptoskit_uikit"]
 use = ["dep:leptoskit_use"]
 # `use_clock`: a clock that advances on the platform's own timer.
@@ -287,12 +295,15 @@ compiled = ["wasm", "leptoskit_wasm/compiled"]
 devtools = [
 	"dep:leptoskit_devtools",
 	"leptoskit_native/devtools",
+	"leptoskit_web?/devtools",
 	"leptoskit_query?/devtools",
 	"leptoskit_form?/devtools",
 	"leptoskit_rpc?/devtools",
 ]
 web = [
-	"leptoskit_native/web",
+	"dep:leptoskit_web",
+	"leptoskit_web/csr",
+	"leptoskit_web/split",
 	"leptoskit_reactive/wasm-bindgen",
 	"dep:leptoskit_bridge",
 	"leptoskit_bridge/web",

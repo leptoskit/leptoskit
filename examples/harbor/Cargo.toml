@@ -11,16 +11,14 @@ rust-version.workspace = true
 description = "Harbour, a ferry departures board: the worked example for leptoskit's queries, hooks, and server functions."
 
 [dependencies]
-any_spawner = { workspace = true, features = ["tokio"] }
-# Server mode: calling a server function runs its body in-process, as the
-# server does for a request, so the board runs and tests without a network.
-leptos = { workspace = true, features = ["ssr"] }
 leptoskit = { workspace = true, features = ["query", "use", "rpc-ssr"] }
+leptoskit_reactive = { workspace = true, features = ["tokio"] }
+# `#[server]` expands to `::leptoskit_rpc::` paths.
+leptoskit_rpc = { workspace = true, features = ["ssr"] }
 # The summary prints the board's accessibility tree from the headless
 # renderer.
 leptoskit_testing = { workspace = true }
 parking_lot = { workspace = true }
-reactive_graph = { workspace = true }
 schemars = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }

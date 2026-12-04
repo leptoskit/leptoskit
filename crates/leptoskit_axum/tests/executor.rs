@@ -18,7 +18,7 @@ use tokio::sync::oneshot;
 /// Spawns a task the way a query cache does and answers with what it sent.
 async fn spawned() -> String {
 	let (send, receive) = oneshot::channel();
-	any_spawner::Executor::spawn(async move {
+	leptoskit_reactive::Executor::spawn(async move {
 		let _ = send.send("spawned".to_owned());
 	});
 	receive.await.expect("the spawned task ran")

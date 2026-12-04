@@ -11,7 +11,7 @@ use futures::FutureExt;
 use futures::channel::oneshot;
 use futures::future::Shared;
 use futures::future::join_all;
-use leptos::prelude::*;
+use leptoskit_reactive::prelude::*;
 use parking_lot::Mutex;
 use parking_lot::RwLock;
 

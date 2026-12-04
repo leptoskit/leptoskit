@@ -1,12 +1,10 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use leptos::html;
-use leptos::prelude::*;
-use leptos::tachys::html::attribute::any_attribute::AnyAttribute;
-use leptos::tachys::html::attribute::any_attribute::IntoAnyAttribute;
-use leptos::tachys::html::attribute::custom::custom_attribute;
-use leptos::tachys::view::add_attr::AddAnyAttr;
+use leptoskit_web::HtmlElement;
+use leptoskit_web::HtmlNode;
+use leptoskit_web::RawHtml;
+use leptoskit_web::html;
 use markdown::mdast;
 use markdown::mdast::AlignKind;
 use markdown::mdast::AttributeContent;
@@ -23,8 +21,8 @@ use crate::highlight;
 
 /// A rendered document: the view, and what a site needs to know about it.
 pub struct Rendered {
-	/// The document as a leptos view.
-	pub view: AnyView,
+	/// The document as an HTML node tree.
+	pub view: HtmlNode,
 	/// The text of the first `#` heading, the page's title.
 	pub title: Option<String>,
 	/// The text of the first paragraph, a summary for search engines and
@@ -145,12 +143,10 @@ impl<'a> Renderer<'a> {
 		walker.collect_definitions(&document.root);
 
 		let body = walker.children(&document.root, false);
-		let footnotes = walker.footnotes_section();
-		let view = view! {
-			{body}
-			{footnotes}
-		}
-		.into_any();
+		let view = match walker.footnotes_section() {
+			Some(footnotes) => HtmlNode::fragment([body, footnotes]),
+			None => body,
+		};
 
 		if !walker.diagnostics.is_empty() {
 			return Err(walker.diagnostics);
@@ -188,17 +184,7 @@ pub fn render(document: &Document, components: &Components) -> Result<Rendered, 
 /// Parses and renders `source` straight to an HTML string.
 pub fn render_to_html(source: &str, components: &Components) -> Result<String, Vec<Diagnostic>> {
 	let document = Document::parse(source).map_err(|diagnostic| vec![diagnostic])?;
-	Ok(to_static_html(render(&document, components)?.view))
-}
-
-/// Renders `view` to HTML for a static page, which is never hydrated.
-///
-/// leptos's server renderer separates adjacent text and marks empty slots
-/// with `<!>` comments so the browser can hydrate the page later. A static
-/// page has nothing to hydrate, so they are dropped. Text and attribute
-/// values are escaped, so the sequence cannot occur anywhere else.
-pub(crate) fn to_static_html(view: impl RenderHtml) -> String {
-	view.to_html().replace("<!>", "")
+	Ok(render(&document, components)?.view.to_html_string())
 }
 
 /// Rewrites and records link targets, shared with the [`Props`] of every
@@ -255,24 +241,24 @@ impl<'d> Walker<'d, '_> {
 		}
 	}
 
-	fn children(&mut self, node: &'d Node, tight: bool) -> AnyView {
+	fn children(&mut self, node: &'d Node, tight: bool) -> HtmlNode {
 		self.nodes(node.children().map_or(&[][..], Vec::as_slice), tight)
 	}
 
-	fn nodes(&mut self, nodes: &'d [Node], tight: bool) -> AnyView {
-		nodes
-			.iter()
-			// Definitions render where they are used, not where they are written.
-			.filter(|node| !matches!(node, Node::Definition(_) | Node::FootnoteDefinition(_)))
-			.map(|node| self.node(node, tight))
-			.collect::<Vec<_>>()
-			.into_any()
+	fn nodes(&mut self, nodes: &'d [Node], tight: bool) -> HtmlNode {
+		HtmlNode::fragment(
+			nodes
+				.iter()
+				// Definitions render where they are used, not where they are written.
+				.filter(|node| !matches!(node, Node::Definition(_) | Node::FootnoteDefinition(_)))
+				.map(|node| self.node(node, tight)),
+		)
 	}
 
 	/// Renders one node. `tight` is set for the children of a list item in a
 	/// tight list, whose paragraphs render without `<p>`.
 	#[allow(clippy::too_many_lines)]
-	fn node(&mut self, node: &'d Node, tight: bool) -> AnyView {
+	fn node(&mut self, node: &'d Node, tight: bool) -> HtmlNode {
 		let at = position(node);
 
 		match node {
@@ -287,7 +273,7 @@ impl<'d> Walker<'d, '_> {
 				if tight || only_elements(node) {
 					children
 				} else {
-					html::p().child(children).into_any()
+					html::p().child(children).into()
 				}
 			}
 			Node::Heading(heading) => self.heading(heading),
@@ -305,43 +291,47 @@ impl<'d> Walker<'d, '_> {
 					.collect::<Vec<_>>();
 
 				match (list.ordered, list.start) {
-					(true, Some(start)) if start != 1 => {
-						html::ol().start(start.to_string()).child(items).into_any()
-					}
+					(true, Some(start)) if start != 1 => html::ol()
+						.attr("start", start.to_string())
+						.children(items)
+						.into(),
 
-					(true, _) => html::ol().child(items).into_any(),
-					(false, _) => html::ul().child(items).into_any(),
+					(true, _) => html::ol().children(items).into(),
+					(false, _) => html::ul().children(items).into(),
 				}
 			}
 			Node::ListItem(item) => {
 				let children = self.children(node, tight);
 				self.prose(" ");
 				match item.checked {
-					Some(checked) => view! {
-						<li class="lk-task">
-							<input type="checkbox" disabled=true checked=checked />
-							{children}
-						</li>
-					}
-					.into_any(),
-					None => html::li().child(children).into_any(),
+					Some(checked) => html::li()
+						.class("lk-task")
+						.child(
+							html::input()
+								.attr("type", "checkbox")
+								.bool_attr("disabled", true)
+								.bool_attr("checked", checked),
+						)
+						.child(children)
+						.into(),
+					None => html::li().child(children).into(),
 				}
 			}
 			Node::Code(code) => self.code(code, at),
 			Node::Table(table) => self.table(table),
-			Node::ThematicBreak(_) => html::hr().into_any(),
+			Node::ThematicBreak(_) => html::hr().into(),
 			Node::Text(text) => {
 				self.prose(&text.value);
-				text.value.clone().into_any()
+				HtmlNode::text(&text.value)
 			}
 			Node::InlineCode(code) => {
 				self.prose(&code.value);
-				html::code().child(code.value.clone()).into_any()
+				html::code().text(&code.value).into()
 			}
-			Node::Emphasis(_) => html::em().child(self.children(node, false)).into_any(),
-			Node::Strong(_) => html::strong().child(self.children(node, false)).into_any(),
-			Node::Delete(_) => html::del().child(self.children(node, false)).into_any(),
-			Node::Break(_) => html::br().into_any(),
+			Node::Emphasis(_) => html::em().child(self.children(node, false)).into(),
+			Node::Strong(_) => html::strong().child(self.children(node, false)).into(),
+			Node::Delete(_) => html::del().child(self.children(node, false)).into(),
+			Node::Break(_) => html::br().into(),
 			Node::Link(link) => self.link(&link.url, link.title.as_deref(), node, at),
 			Node::LinkReference(reference) => {
 				match self.definitions.get(reference.identifier.as_str()) {
@@ -360,7 +350,7 @@ impl<'d> Walker<'d, '_> {
 						definition.title.as_deref(),
 						at,
 					),
-					None => reference.alt.clone().into_any(),
+					None => HtmlNode::text(&reference.alt),
 				}
 			}
 			Node::FootnoteReference(reference) => self.footnote_reference(&reference.identifier),
@@ -380,7 +370,7 @@ impl<'d> Walker<'d, '_> {
 			_ => {
 				self.diagnostics
 					.push(Diagnostic::new(at.0, at.1, "unsupported Markdown"));
-				().into_any()
+				HtmlNode::Fragment(Vec::new())
 			}
 		}
 	}
@@ -402,7 +392,7 @@ impl<'d> Walker<'d, '_> {
 		section.text.push_str(text);
 	}
 
-	fn heading(&mut self, heading: &'d mdast::Heading) -> AnyView {
+	fn heading(&mut self, heading: &'d mdast::Heading) -> HtmlNode {
 		let text = Node::Heading(heading.clone()).to_string();
 		let id = self.slug(&text);
 
@@ -425,18 +415,22 @@ impl<'d> Walker<'d, '_> {
 		let children = self.nodes(&heading.children, false);
 		self.quiet -= 1;
 
-		let anchor = view! {
-			<a class="lk-anchor" href=format!("#{id}") aria-label="Link to this section">"#"</a>
+		let anchor = html::a()
+			.attr("href", format!("#{id}"))
+			.attr("aria-label", "Link to this section")
+			.class("lk-anchor")
+			.text("#");
+
+		let element = match heading.depth {
+			1 => html::h1(),
+			2 => html::h2(),
+			3 => html::h3(),
+			4 => html::h4(),
+			5 => html::h5(),
+			_ => html::h6(),
 		};
 
-		match heading.depth {
-			1 => html::h1().id(id).child((children, anchor)).into_any(),
-			2 => html::h2().id(id).child((children, anchor)).into_any(),
-			3 => html::h3().id(id).child((children, anchor)).into_any(),
-			4 => html::h4().id(id).child((children, anchor)).into_any(),
-			5 => html::h5().id(id).child((children, anchor)).into_any(),
-			_ => html::h6().id(id).child((children, anchor)).into_any(),
-		}
+		element.id(id).child(children).child(anchor).into()
 	}
 
 	/// A GitHub-style slug, made unique in the document with a numbered
@@ -473,7 +467,7 @@ impl<'d> Walker<'d, '_> {
 
 	/// A blockquote, or a callout when it opens with a GitHub alert marker
 	/// such as `[!TIP]`.
-	fn blockquote(&mut self, quote: &'d mdast::Blockquote) -> AnyView {
+	fn blockquote(&mut self, quote: &'d mdast::Blockquote) -> HtmlNode {
 		let alert = match quote.children.first() {
 			Some(Node::Paragraph(paragraph)) => match paragraph.children.first() {
 				Some(Node::Text(text)) => alert(&text.value),
@@ -485,7 +479,7 @@ impl<'d> Walker<'d, '_> {
 		let Some((kind, rest)) = alert else {
 			return html::blockquote()
 				.child(self.nodes(&quote.children, false))
-				.into_any();
+				.into();
 		};
 
 		let Some(Node::Paragraph(first)) = quote.children.first() else {
@@ -496,7 +490,7 @@ impl<'d> Walker<'d, '_> {
 		let mut lead = Vec::new();
 
 		if !rest.is_empty() {
-			lead.push(rest.into_any());
+			lead.push(HtmlNode::text(rest));
 		}
 
 		lead.extend(
@@ -507,28 +501,40 @@ impl<'d> Walker<'d, '_> {
 
 		self.prose(" ");
 
-		let lead = (!lead.is_empty()).then(|| html::p().child(lead));
-		let body = (lead, self.nodes(&quote.children[1..], false)).into_any();
-		callout(kind, None, body)
+		let mut body = Vec::new();
+		if !lead.is_empty() {
+			body.push(html::p().children(lead).into());
+		}
+		body.push(self.nodes(&quote.children[1..], false));
+		callout(kind, None, HtmlNode::Fragment(body))
 	}
 
-	fn code(&mut self, code: &mdast::Code, at: (usize, usize)) -> AnyView {
+	fn code(&mut self, code: &mdast::Code, at: (usize, usize)) -> HtmlNode {
 		let language = code.lang.as_deref().and_then(highlight::language);
-		let title = code.meta.as_deref().and_then(code_title).map(|title| {
-			view! { <figcaption class="lk-code-title">{title.to_owned()}</figcaption> }
-		});
-		let lang = language.unwrap_or("text").to_owned();
+		let title = code
+			.meta
+			.as_deref()
+			.and_then(code_title)
+			.map(|title| html::figcaption().class("lk-code-title").text(title));
+		let lang = language.unwrap_or("text");
 		let body = self.highlighted(&code.value, language, at);
 
-		view! {
-			<figure class="lk-code" data-lang=lang>{title} <pre>{body}</pre></figure>
-		}
-		.into_any()
+		html::figure()
+			.attr("data-lang", lang)
+			.class("lk-code")
+			.child_opt(title)
+			.child(html::pre().child(body))
+			.into()
 	}
 
 	/// `source` as highlighted `<code>`, or as plain text when no grammar
 	/// knows `language`.
-	fn highlighted(&mut self, source: &str, language: Option<&str>, at: (usize, usize)) -> AnyView {
+	fn highlighted(
+		&mut self,
+		source: &str,
+		language: Option<&str>,
+		at: (usize, usize),
+	) -> HtmlNode {
 		let highlighted = match language.map(|language| highlight::highlight(source, language)) {
 			Some(Ok(html)) => html,
 			Some(Err(message)) => {
@@ -539,30 +545,29 @@ impl<'d> Walker<'d, '_> {
 		};
 
 		match highlighted {
-			Some(html) => html::code().inner_html(html).into_any(),
-			None => html::code().child(source.to_owned()).into_any(),
+			Some(html) => html::code().raw_html(RawHtml::trusted(html)).into(),
+			None => html::code().text(source).into(),
 		}
 	}
 
-	fn table(&mut self, table: &'d mdast::Table) -> AnyView {
+	fn table(&mut self, table: &'d mdast::Table) -> HtmlNode {
 		let mut rows = table.children.iter();
 		let head = rows.next().map(|row| self.row(row, &table.align, true));
 		let body = rows
 			.map(|row| self.row(row, &table.align, false))
 			.collect::<Vec<_>>();
 
-		view! {
-			<div class="lk-table">
-				<table>
-					<thead>{head}</thead>
-					<tbody>{body}</tbody>
-				</table>
-			</div>
-		}
-		.into_any()
+		html::div()
+			.class("lk-table")
+			.child(
+				html::table()
+					.child(html::thead().child_opt(head))
+					.child(html::tbody().children(body)),
+			)
+			.into()
 	}
 
-	fn row(&mut self, row: &'d Node, align: &[AlignKind], header: bool) -> AnyView {
+	fn row(&mut self, row: &'d Node, align: &[AlignKind], header: bool) -> HtmlNode {
 		let cells = row
 			.children()
 			.into_iter()
@@ -570,24 +575,21 @@ impl<'d> Walker<'d, '_> {
 			.enumerate()
 			.map(|(column, cell)| {
 				let style = match align.get(column) {
-					Some(AlignKind::Left) => Some("text-align: left"),
-					Some(AlignKind::Right) => Some("text-align: right"),
-					Some(AlignKind::Center) => Some("text-align: center"),
+					Some(AlignKind::Left) => Some("text-align: left;"),
+					Some(AlignKind::Right) => Some("text-align: right;"),
+					Some(AlignKind::Center) => Some("text-align: center;"),
 					Some(AlignKind::None) | None => None,
 				};
 
 				let children = self.children(cell, false);
 				self.prose(" ");
 
-				if header {
-					html::th().style(style).child(children).into_any()
-				} else {
-					html::td().style(style).child(children).into_any()
-				}
+				let element = if header { html::th() } else { html::td() };
+				element.attr_opt("style", style).child(children)
 			})
 			.collect::<Vec<_>>();
 
-		html::tr().child(cells).into_any()
+		html::tr().children(cells).into()
 	}
 
 	fn link(
@@ -596,29 +598,29 @@ impl<'d> Walker<'d, '_> {
 		title: Option<&str>,
 		node: &'d Node,
 		at: (usize, usize),
-	) -> AnyView {
+	) -> HtmlNode {
 		let href = self.links.record(url, at.0, at.1);
 		let children = self.children(node, false);
 		html::a()
-			.href(href)
-			.title(title.map(str::to_owned))
+			.attr("href", href)
+			.attr_opt("title", title)
 			.child(children)
-			.into_any()
+			.into()
 	}
 
-	fn image(&mut self, url: &str, alt: &str, title: Option<&str>, at: (usize, usize)) -> AnyView {
+	fn image(&mut self, url: &str, alt: &str, title: Option<&str>, at: (usize, usize)) -> HtmlNode {
 		let src = self.links.record(url, at.0, at.1);
 		html::img()
-			.src(src)
-			.alt(alt.to_owned())
-			.title(title.map(str::to_owned))
-			.loading("lazy")
-			.into_any()
+			.attr("src", src)
+			.attr("alt", alt)
+			.attr_opt("title", title)
+			.attr("loading", "lazy")
+			.into()
 	}
 
 	/// GFM only parses a reference to a footnote that is defined, so every
 	/// reference has a definition.
-	fn footnote_reference(&mut self, identifier: &str) -> AnyView {
+	fn footnote_reference(&mut self, identifier: &str) -> HtmlNode {
 		// Only the first reference carries the id the footnote links back to.
 		let (number, back) =
 			if let Some(index) = self.footnotes.iter().position(|seen| seen == identifier) {
@@ -631,16 +633,19 @@ impl<'d> Walker<'d, '_> {
 				)
 			};
 
-		view! {
-			<sup class="lk-footnote-ref">
-				<a href=format!("#{}", footnote_id(identifier)) id=back>{number}</a>
-			</sup>
-		}
-		.into_any()
+		html::sup()
+			.class("lk-footnote-ref")
+			.child(
+				html::a()
+					.attr("href", format!("#{}", footnote_id(identifier)))
+					.attr_opt("id", back)
+					.text(number.to_string()),
+			)
+			.into()
 	}
 
 	/// The footnotes, in the order they were first referenced.
-	fn footnotes_section(&mut self) -> Option<AnyView> {
+	fn footnotes_section(&mut self) -> Option<HtmlNode> {
 		if self.footnotes.is_empty() {
 			return None;
 		}
@@ -652,28 +657,23 @@ impl<'d> Walker<'d, '_> {
 			let definition = self.footnote_definitions[identifier.as_str()];
 			let id = footnote_id(&identifier);
 			let content = self.nodes(&definition.children, false);
-			items.push(view! {
-				<li id=id.clone()>
-					{content}
-					<a
-						class="lk-footnote-back"
-						href=format!("#{id}-ref")
-						aria-label="Back to the text"
-					>
-						"↩"
-					</a>
-				</li>
-			});
+			items.push(
+				html::li().id(id.clone()).child(content).child(
+					html::a()
+						.attr("href", format!("#{id}-ref"))
+						.attr("aria-label", "Back to the text")
+						.class("lk-footnote-back")
+						.text("↩"),
+				),
+			);
 			index += 1;
 		}
 
 		Some(
-			view! {
-				<section class="lk-footnotes">
-					<ol>{items}</ol>
-				</section>
-			}
-			.into_any(),
+			html::section()
+				.class("lk-footnotes")
+				.child(html::ol().children(items))
+				.into(),
 		)
 	}
 
@@ -683,7 +683,7 @@ impl<'d> Walker<'d, '_> {
 		attributes: &[AttributeContent],
 		children: &'d [Node],
 		at: (usize, usize),
-	) -> AnyView {
+	) -> HtmlNode {
 		match name {
 			None => self.nodes(children, false),
 
@@ -701,7 +701,7 @@ impl<'d> Walker<'d, '_> {
 		attributes: &[AttributeContent],
 		children: &'d [Node],
 		at: (usize, usize),
-	) -> AnyView {
+	) -> HtmlNode {
 		let Some(component) = self.components.get(name) else {
 			let known = self.components.names().collect::<Vec<_>>().join(", ");
 			self.diagnostics.push(Diagnostic::new(
@@ -710,7 +710,7 @@ impl<'d> Walker<'d, '_> {
 				format!("unknown component <{name}>; the known components are {known}"),
 			));
 
-			return ().into_any();
+			return HtmlNode::Fragment(Vec::new());
 		};
 
 		let body = self.nodes(children, false);
@@ -720,7 +720,7 @@ impl<'d> Walker<'d, '_> {
 			Err(error) => {
 				self.diagnostics
 					.push(Diagnostic::new(at.0, at.1, error.to_string()));
-				return ().into_any();
+				return HtmlNode::Fragment(Vec::new());
 			}
 		};
 
@@ -737,7 +737,7 @@ impl<'d> Walker<'d, '_> {
 		view.unwrap_or_else(|error| {
 			self.diagnostics
 				.push(Diagnostic::new(at.0, at.1, error.to_string()));
-			().into_any()
+			HtmlNode::Fragment(Vec::new())
 		})
 	}
 
@@ -747,8 +747,8 @@ impl<'d> Walker<'d, '_> {
 		attributes: &[AttributeContent],
 		children: &'d [Node],
 		at: (usize, usize),
-	) -> AnyView {
-		let mut attrs = Vec::new();
+	) -> HtmlNode {
+		let mut element = HtmlElement::new(name);
 
 		for attribute in attributes {
 			let AttributeContent::Property(property) = attribute else {
@@ -782,10 +782,10 @@ impl<'d> Walker<'d, '_> {
 				value
 			};
 
-			attrs.push(custom_attribute(property.name.clone(), value).into_any_attr());
+			element = element.attr(property.name.clone(), value);
 		}
 
-		if let Some(void) = void_element(name, attrs.clone()) {
+		if html::is_void_element(name) {
 			if !children.is_empty() {
 				self.diagnostics.push(Diagnostic::new(
 					at.0,
@@ -794,15 +794,11 @@ impl<'d> Walker<'d, '_> {
 				));
 			}
 
-			return void;
+			return element.into();
 		}
 
 		let children = self.nodes(children, false);
-		// An element built at runtime needs to own its tag name.
-		html::custom(String::from(name))
-			.add_any_attr(attrs)
-			.child(children)
-			.into_any()
+		element.child(children).into()
 	}
 }
 
@@ -820,20 +816,6 @@ fn only_elements(paragraph: &Node) -> bool {
 			Node::Text(text) => text.value.trim().is_empty(),
 			_ => false,
 		})
-}
-
-/// The void elements, which have no closing tag in HTML.
-fn void_element(name: &str, attributes: Vec<AnyAttribute>) -> Option<AnyView> {
-	macro_rules! void {
-		($($tag:ident)*) => {
-			match name {
-				$(stringify!($tag) => Some(html::$tag().add_any_attr(attributes).into_any()),)*
-				_ => None,
-			}
-		};
-	}
-
-	void!(area base br col embed hr img input link meta source track wbr)
 }
 
 /// The kind and the rest of the text when `text` opens with a GitHub alert

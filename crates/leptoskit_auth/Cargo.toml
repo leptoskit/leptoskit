@@ -28,11 +28,11 @@ ed25519-dalek = { workspace = true, optional = true }
 futures = { workspace = true, optional = true }
 getrandom = { workspace = true, optional = true }
 hmac = { workspace = true, optional = true }
-leptos = { workspace = true, optional = true }
 leptoskit_config = { workspace = true, optional = true }
 leptoskit_db = { workspace = true, features = ["solana"] }
 leptoskit_email = { workspace = true, optional = true }
 leptoskit_query = { workspace = true, optional = true }
+leptoskit_reactive = { workspace = true, optional = true }
 leptoskit_rpc = { workspace = true, optional = true }
 lettre = { version = "0.11", optional = true, default-features = false, features = ["builder", "hostname", "pool", "smtp-transport", "tokio1-rustls-tls"] }
 # webauthn-rs verifies signatures with OpenSSL. Building it from source keeps
@@ -82,12 +82,11 @@ leptoskit_plugin_secure_store = { workspace = true, optional = true, features = 
 send_wrapper = { workspace = true, optional = true, features = ["futures"] }
 wasm-bindgen = { workspace = true, optional = true }
 wasm-bindgen-futures = { workspace = true, optional = true }
-web-sys = { workspace = true, optional = true, features = ["AbortController", "AbortSignal", "CredentialCreationOptions", "CredentialRequestOptions", "CredentialsContainer", "CustomEvent", "CustomEventInit", "Event", "EventTarget", "Headers", "Location", "Navigator", "PublicKeyCredential", "Request", "RequestCredentials", "RequestInit", "RequestMode", "Response", "Window"] }
+web-sys = { workspace = true, optional = true, features = ["AbortController", "AbortSignal", "CredentialCreationOptions", "CredentialRequestOptions", "CredentialsContainer", "CustomEvent", "CustomEventInit", "Event", "EventTarget", "Headers", "Location", "Navigator", "PublicKeyCredential", "Request", "RequestCredentials", "RequestInit", "RequestMode", "Response", "Storage", "Window"] }
 js-sys = { workspace = true, optional = true }
 
 [dev-dependencies]
 # The password tests make hashes as an older release would have.
-any_spawner = { workspace = true, features = ["tokio"] }
 argon2 = "0.5"
 axum = { workspace = true, features = ["tokio"] }
 base64 = { workspace = true }
@@ -98,6 +97,7 @@ http-body-util = "0.1"
 leptoskit_config = { workspace = true }
 # The desktop loopback, end to end against the fake identity provider.
 leptoskit_plugin_web_auth = { workspace = true }
+leptoskit_reactive = { workspace = true, features = ["tokio"] }
 leptoskit_rpc = { workspace = true, features = ["sqlite", "live", "relay"] }
 proptest = { workspace = true }
 # The tests' passkey and fake identity provider sign with keys made at test
@@ -162,12 +162,12 @@ solana = ["server", "dep:ed25519-dalek"]
 smtp = ["server", "dep:lettre"]
 ## Sends email as a signed webhook, with `WebhookMailer`.
 webhook = ["server", "dep:reqwest", "dep:serde_json"]
-## Guards for leptos server functions: `require_signed_in` and `request_db`.
-leptos = ["axum", "dep:leptos"]
+## Guards for server functions: `require_signed_in` and `request_db`.
+leptos = ["axum", "dep:leptoskit_reactive"]
 ## The headless client: the query and mutation scopes a sign-in screen is
 ## built from, the same on every platform. On its own it has no way to reach
 ## the server; `web`, `guest`, or `ssr` gives it one.
-client = ["dep:futures", "dep:leptos", "dep:leptoskit_query", "dep:qrcode", "dep:serde_json"]
+client = ["dep:futures", "dep:leptoskit_query", "dep:leptoskit_reactive", "dep:qrcode", "dep:serde_json"]
 ## The client in the browser: same-origin `fetch`, with the session in the
 ## `HttpOnly` cookie.
 web = [
@@ -198,7 +198,7 @@ guest = [
 ]
 ## The client during server rendering: it reads the request's session in
 ## process.
-ssr = ["client", "leptos", "leptos/ssr"]
+ssr = ["client", "leptos"]
 ## Sign-in for `leptoskit_rpc`: with `axum` and a database, `Auth` implements
 ## `leptoskit_rpc::Identify`, so queries and mutations run as the signed-in
 ## person; with `client`, `client::configure` also sets up the RPC client,

@@ -28,11 +28,13 @@ pub const SERVER: &str = match option_env!("COMMONPLACE_SERVER") {
 	None => "http://127.0.0.1:3000",
 };
 
-/// The website: the address bar picks the first screen, and links and the
-/// back button move through history.
-#[cfg(all(feature = "web", not(feature = "extension"), target_arch = "wasm32"))]
-#[leptos::component]
-pub fn App() -> impl leptos::prelude::IntoView {
+/// Mounts the website when the page loads its Wasm module: the address bar
+/// picks the first screen, and links and the back button move through history.
+#[cfg(all(target_arch = "wasm32", feature = "web", not(feature = "extension")))]
+#[wasm_bindgen::prelude::wasm_bindgen(start)]
+pub fn start() {
+	#[cfg(feature = "devtools")]
+	leptoskit::devtools::install(env!("CARGO_PKG_NAME"));
 	store::install(api::Api::new(transport::Fetch));
 	store::Store::current().start(None);
 	let navigation = routes::Navigation::from_browser()
@@ -44,16 +46,7 @@ pub fn App() -> impl leptos::prelude::IntoView {
 		leptoskit::devtools::track_router(&navigation);
 		store::Store::current().expose();
 	}
-	move || leptoskit::web::render(navigation.render())
-}
-
-/// Mounts the website when the page loads its Wasm module.
-#[cfg(all(target_arch = "wasm32", feature = "web", not(feature = "extension")))]
-#[wasm_bindgen::prelude::wasm_bindgen(start)]
-pub fn start() {
-	#[cfg(feature = "devtools")]
-	leptoskit::devtools::install(env!("CARGO_PKG_NAME"));
-	leptos::mount::mount_to_body(App);
+	leptoskit::web::mount_element_to_body(move || navigation.render()).forget();
 }
 
 // The extension's surfaces and worker; see `extension`.

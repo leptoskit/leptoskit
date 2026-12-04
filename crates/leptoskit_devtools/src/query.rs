@@ -18,9 +18,9 @@ use leptoskit_query::QueryStatus;
 use leptoskit_query::ScopeId;
 use leptoskit_query::devtools::InspectedMutation;
 use leptoskit_query::devtools::InspectedQuery;
-use reactive_graph::effect::ImmediateEffect;
-use reactive_graph::owner::on_cleanup;
-use reactive_graph::traits::Track;
+use leptoskit_reactive::ImmediateEffect;
+use leptoskit_reactive::Track;
+use leptoskit_reactive::on_cleanup;
 use serde_json::json;
 
 use crate::registry;

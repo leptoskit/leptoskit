@@ -1,0 +1,11 @@
+---
+source: crates/leptoskit_auth_ui/src/user_button/tests.rs
+expression: screen.tester.semantics()
+---
+button "Account menu" [expanded=true] description="Ada Lovelace"
+popover "Account menu"
+  text "Ada Lovelace"
+  text "ada@example.com"
+  button "Manage account"
+  button "Sign out"
+dialog "Account"

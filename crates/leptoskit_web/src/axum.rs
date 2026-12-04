@@ -181,9 +181,9 @@ pub fn normalize_axum_path(pattern: &str) -> String {
 	if out.is_empty() { "/".to_owned() } else { out }
 }
 
-/// Renders an SSR application for one HTTP request, providing [`RequestParts`]
-/// and [`ResponseOptions`] in reactive context and awaiting pending suspense
-/// tasks before emitting the HTML response.
+/// Renders an SSR application for one HTTP request, providing [`RequestParts`],
+/// [`axum::http::request::Parts`], and [`ResponseOptions`] in reactive context
+/// and awaiting pending suspense tasks before emitting the HTML response.
 pub async fn render_app_async<F>(
 	options: SsrOptions,
 	request_parts: RequestParts,
@@ -207,13 +207,46 @@ where
 	C: FnOnce(),
 	F: Fn() -> HtmlNode + Send + Sync + 'static,
 {
+	let mut builder = axum::http::Request::builder()
+		.method(request_parts.method.clone())
+		.uri(request_parts.uri.clone());
+	if let Some(headers) = builder.headers_mut() {
+		*headers = request_parts.headers.clone();
+	}
+	let (parts, ()) = builder
+		.body(())
+		.unwrap_or_else(|_| axum::http::Request::new(()))
+		.into_parts();
+	render_app_async_with_parts(options, parts, provide_ctx, app).await
+}
+
+/// Renders an SSR application from full Axum [`axum::http::request::Parts`]
+/// (preserving middleware `Extensions` such as auth sessions and per-request
+/// database handles for `leptoskit_auth`, `leptoskit_idp`, `leptoskit_rpc`,
+/// and `leptoskit_router`).
+pub async fn render_app_async_with_parts<C, F>(
+	options: SsrOptions,
+	parts: axum::http::request::Parts,
+	provide_ctx: C,
+	app: F,
+) -> Response
+where
+	C: FnOnce(),
+	F: Fn() -> HtmlNode + Send + Sync + 'static,
+{
 	Executor::init_tokio();
 	let response_options = ResponseOptions::new();
 	let response_options_ctx = response_options.clone();
+	let request_parts = RequestParts::new(
+		parts.method.clone(),
+		parts.uri.clone(),
+		parts.headers.clone(),
+	);
 
 	let output = render_document_with_context_async(
 		&options,
 		move || {
+			provide_context(parts);
 			provide_context(request_parts);
 			provide_context(response_options_ctx);
 			provide_ctx();
@@ -241,21 +274,25 @@ pub trait LeptoskitRoutes<S>: Sized {
 	/// Registers GET handlers for every route pattern in `routes`, converting
 	/// `:param` / `*rest` syntax automatically.
 	#[must_use]
-	fn leptoskit_routes<F>(self, options: SsrOptions, routes: &[&str], app: F) -> Self
+	fn leptoskit_routes<I, P, F>(self, options: SsrOptions, routes: I, app: F) -> Self
 	where
+		I: IntoIterator<Item = P>,
+		P: AsRef<str>,
 		F: Fn() -> HtmlNode + Clone + Send + Sync + 'static;
 
 	/// Registers GET handlers for every route pattern in `routes` with a custom
 	/// per-request context provider closure.
 	#[must_use]
-	fn leptoskit_routes_with_context<C, F>(
+	fn leptoskit_routes_with_context<I, P, C, F>(
 		self,
 		options: SsrOptions,
-		routes: &[&str],
+		routes: I,
 		provide_ctx: C,
 		app: F,
 	) -> Self
 	where
+		I: IntoIterator<Item = P>,
+		P: AsRef<str>,
 		C: Fn() + Clone + Send + Sync + 'static,
 		F: Fn() -> HtmlNode + Clone + Send + Sync + 'static;
 }
@@ -264,38 +301,42 @@ impl<S> LeptoskitRoutes<S> for Router<S>
 where
 	S: Clone + Send + Sync + 'static,
 {
-	fn leptoskit_routes<F>(self, options: SsrOptions, routes: &[&str], app: F) -> Self
+	fn leptoskit_routes<I, P, F>(self, options: SsrOptions, routes: I, app: F) -> Self
 	where
+		I: IntoIterator<Item = P>,
+		P: AsRef<str>,
 		F: Fn() -> HtmlNode + Clone + Send + Sync + 'static,
 	{
 		self.leptoskit_routes_with_context(options, routes, || {}, app)
 	}
 
-	fn leptoskit_routes_with_context<C, F>(
+	fn leptoskit_routes_with_context<I, P, C, F>(
 		mut self,
 		options: SsrOptions,
-		routes: &[&str],
+		routes: I,
 		provide_ctx: C,
 		app: F,
 	) -> Self
 	where
+		I: IntoIterator<Item = P>,
+		P: AsRef<str>,
 		C: Fn() + Clone + Send + Sync + 'static,
 		F: Fn() -> HtmlNode + Clone + Send + Sync + 'static,
 	{
 		for pattern in routes {
-			let axum_path = normalize_axum_path(pattern);
+			let axum_path = normalize_axum_path(pattern.as_ref());
 			let options = options.clone();
 			let provide_ctx = provide_ctx.clone();
 			let app = app.clone();
 			self = self.route(
 				&axum_path,
-				get(move |method: Method, uri: Uri, headers: HeaderMap| {
+				get(move |request: axum::http::Request<axum::body::Body>| {
 					let options = options.clone();
 					let provide_ctx = provide_ctx.clone();
 					let app = app.clone();
 					async move {
-						let parts = RequestParts::new(method, uri, headers);
-						render_app_async_with_context(options, parts, provide_ctx, app).await
+						let (parts, _) = request.into_parts();
+						render_app_async_with_parts(options, parts, provide_ctx, app).await
 					}
 				}),
 			);

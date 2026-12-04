@@ -28,7 +28,7 @@ web = ["dep:gloo-net", "dep:gloo-timers", "dep:js-sys", "dep:wasm-bindgen", "dep
 form = ["dep:leptoskit_form", "leptoskit_form/devtools"]
 # `track_queries`, which reports a `leptoskit_query` cache. The facade turns
 # it on when an app has both `query` and `devtools`.
-query = ["dep:leptoskit_query", "leptoskit_query/devtools", "dep:reactive_graph"]
+query = ["dep:leptoskit_query", "leptoskit_query/devtools"]
 # Server calls on the Calls panel: the agent reports each `leptoskit_rpc`
 # attempt. The facade turns it on when an app has both `rpc` and `devtools`.
 rpc = ["dep:leptoskit_rpc", "leptoskit_rpc/devtools"]
@@ -56,7 +56,6 @@ leptoskit_query = { workspace = true, optional = true }
 leptoskit_reactive = { workspace = true }
 leptoskit_router = { workspace = true }
 leptoskit_rpc = { workspace = true, optional = true }
-reactive_graph = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 ureq = { workspace = true, optional = true, features = ["rustls"] }
@@ -74,7 +73,7 @@ leptoskit_bridge = { workspace = true }
 leptoskit_plugin_devtools = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-any_spawner = { workspace = true, features = ["tokio"] }
+leptoskit_reactive = { workspace = true, features = ["tokio"] }
 tokio = { workspace = true, features = ["macros", "rt", "time"] }
 
 [lints]

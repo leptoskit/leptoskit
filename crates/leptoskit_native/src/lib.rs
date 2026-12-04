@@ -1,8 +1,8 @@
 //! <!-- {=nativeSummary|trim|linePrefix:"//! ":true} -->
 //!
 //! Every native backend implements `NativeBackend` and consumes the mutations
-//! this crate produces; the web build uses its optional `web` feature to render
-//! the same builders through leptos. App code normally reaches it through
+//! this crate produces; `leptoskit_web` renders the same builders directly to
+//! the browser DOM and SSR HTML. App code normally reaches this crate through
 //! `leptoskit::prelude`, not as a direct dependency, so one screen works on
 //! every target.
 //!
@@ -84,9 +84,6 @@ pub mod wire;
 
 #[cfg(feature = "guest")]
 pub mod guest;
-
-#[cfg(feature = "web")]
-pub mod web;
 
 pub use appearance::Appearance;
 pub use aria::Aria;

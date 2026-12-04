@@ -374,37 +374,37 @@ fn scripts(html: &str) -> Vec<&str> {
 		.collect()
 }
 
-/// Fails unless every script in `html` is leptos's: the module loader that
+/// Fails unless every script in `html` is leptoskit's: the module loader that
 /// imports the console's Wasm from its package path and calls `hydrate`,
-/// or the data it hands the hydrating page. Nothing loads a script from
+/// or the JSON payload it hands the hydrating page. Nothing loads a script from
 /// elsewhere, and no element carries a handler.
 #[track_caller]
 fn only_the_framework_loader(path: &str, html: &str) {
 	let scripts = scripts(html);
-	let package = format!("\"{}\", \"{}\"", console::PKG_PATH, console::OUTPUT_NAME);
-	let is_loader = |script: &str| script.contains(&package) && script.contains("mod.hydrate()");
+	let js_url = format!("/{}/{}.js", console::PKG_PATH, console::OUTPUT_NAME);
+	let wasm_url = format!("/{}/{}_bg.wasm", console::PKG_PATH, console::OUTPUT_NAME);
+	let is_loader = |script: &str| {
+		script.contains(&js_url) && script.contains(&wasm_url) && script.contains("hydrate()")
+	};
 	assert_eq!(
 		scripts.iter().filter(|script| is_loader(script)).count(),
 		1,
 		"{path} has one hydration loader:\n{html}"
 	);
 	assert!(
-		html.contains(&format!(
-			"<link rel=\"modulepreload\" href=\"/{}/{}.js\"",
-			console::PKG_PATH,
-			console::OUTPUT_NAME
-		)),
+		html.contains(&format!("<link rel=\"modulepreload\" href=\"{js_url}\"")),
 		"{path} preloads the console's client:\n{html}"
 	);
 
+	let hydration_marker = format!(
+		"id=\"{}\" type=\"application/json\"",
+		leptoskit::web::HYDRATION_SCRIPT_ID
+	);
 	for script in &scripts {
-		let data = script.contains("__RESOLVED_RESOURCES")
-			|| script.contains("__SERIALIZED_ERRORS")
-			|| script.contains("__INCOMPLETE_CHUNKS")
-			|| script.ends_with("\"></script>");
+		let data = script.contains(&hydration_marker);
 		assert!(
 			is_loader(script) || data,
-			"{path} runs a script that isn't leptos's:\n{script}"
+			"{path} runs a script that isn't leptoskit's:\n{script}"
 		);
 		assert!(
 			!script.contains(" src="),
@@ -551,27 +551,26 @@ const QUERIES_IN_ORDER: &[&str] = &[
 /// The answers a page hands the browser: each one's number and its query's
 /// scope name, in number order. A failed query's answer doesn't name its
 /// query, so it's left out.
-fn serialized_queries(html: &str) -> Vec<(u32, String)> {
-	let marker = "__RESOLVED_RESOURCES[\"";
-	let mut queries: Vec<(u32, String)> = html
-		.split(marker)
-		.skip(1)
-		.filter_map(|answer| {
-			let number = answer
-				.split('"')
-				.next()
-				.and_then(|number| number.parse().ok())
-				.expect("a numbered answer");
-			let name = answer
-				.split("scope_name\\\":\\\"")
-				.nth(1)?
-				.split('\\')
-				.next()?;
+fn serialized_queries(html: &str) -> Vec<(u64, String)> {
+	let open = format!(
+		"<script id=\"{}\" type=\"application/json\">",
+		leptoskit::web::HYDRATION_SCRIPT_ID
+	);
+	let Some((_, rest)) = html.split_once(&open) else {
+		return Vec::new();
+	};
+	let Some((json, _)) = rest.split_once("</script>") else {
+		return Vec::new();
+	};
+	let map: std::collections::BTreeMap<u64, String> =
+		serde_json::from_str(json).expect("a hydration payload map");
+	map.into_iter()
+		.filter_map(|(number, entry)| {
+			let value: Value = serde_json::from_str(&entry).ok()?;
+			let name = value.get("data")?.get("scope_name")?.as_str()?;
 			Some((number, name.to_owned()))
 		})
-		.collect();
-	queries.sort_unstable();
-	queries
+		.collect()
 }
 
 #[tokio::test]

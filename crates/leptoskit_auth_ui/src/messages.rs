@@ -1,0 +1,929 @@
+//! Every word the screens show.
+//!
+//! The screens never spell a sentence themselves: they ask the [`Messages`]
+//! in context. Every method has an English default, so an app that wants
+//! other words implements only the ones it changes:
+//!
+//! ```
+//! use leptoskit_auth_ui::Messages;
+//!
+//! struct Ours;
+//!
+//! impl Messages for Ours {
+//! 	fn delete_account_title(&self) -> String {
+//! 		"Close your account".to_owned()
+//! 	}
+//! }
+//!
+//! assert_eq!(Ours.delete_account_title(), "Close your account");
+//! assert_eq!(Ours.devices_title(), "Active devices");
+//! ```
+//!
+//! An app translated with `leptoskit_l10n` answers each method from its own
+//! messages, such as `use_l10n::<AppTranslations>().account_title()`. The
+//! screens read them while they render, so they follow a change of language
+//! like the rest of the app.
+
+use std::sync::Arc;
+use std::sync::LazyLock;
+
+use leptoskit_auth::DeviceKind;
+use leptoskit_auth::ErrorResponse;
+use leptoskit_auth::EventKind;
+use leptoskit_auth::Factor;
+use leptoskit_auth::MergeData;
+use leptoskit_auth::MergeFate;
+use leptoskit_db::Timestamp;
+use leptoskit_reactive::provide_context;
+use leptoskit_reactive::use_context;
+
+use crate::FooterLink;
+
+/// The words of the sign-in and account screens. See the [module
+/// notes](self).
+#[allow(missing_docs, reason = "each default is its own documentation")]
+pub trait Messages: Send + Sync + 'static {
+	// Shared.
+	fn loading(&self) -> String {
+		"Loading…".to_owned()
+	}
+	fn try_again(&self) -> String {
+		"Try again".to_owned()
+	}
+	fn cancel(&self) -> String {
+		"Cancel".to_owned()
+	}
+	fn remove(&self) -> String {
+		"Remove".to_owned()
+	}
+	fn working(&self) -> String {
+		"Working…".to_owned()
+	}
+	/// What went wrong, from the server's refusal. The default puts the
+	/// server's explanation as a sentence; translations can match on
+	/// `error.error` instead.
+	fn error(&self, error: &ErrorResponse) -> String {
+		sentence(&error.message)
+	}
+	/// A day, such as "4 December 2026".
+	fn date(&self, at: Timestamp) -> String {
+		at.format("%-d %B %Y").to_string()
+	}
+	/// A day and time, such as "4 December 2026, 08:31 UTC".
+	fn date_time(&self, at: Timestamp) -> String {
+		at.format("%-d %B %Y, %H:%M UTC").to_string()
+	}
+
+	// The account page.
+	fn account_title(&self) -> String {
+		"Account".to_owned()
+	}
+	fn account_subtitle(&self) -> String {
+		"Manage your account info.".to_owned()
+	}
+	fn profile_page(&self) -> String {
+		"Profile".to_owned()
+	}
+	fn security_page(&self) -> String {
+		"Security".to_owned()
+	}
+	fn signed_out(&self) -> String {
+		"Sign in to manage your account.".to_owned()
+	}
+
+	// Email addresses.
+	fn emails_title(&self) -> String {
+		"Email addresses".to_owned()
+	}
+	fn emails_description(&self) -> String {
+		"Codes and notices about your account go to the primary one.".to_owned()
+	}
+	fn primary_badge(&self) -> String {
+		"Primary".to_owned()
+	}
+	fn unconfirmed_badge(&self) -> String {
+		"Unconfirmed".to_owned()
+	}
+	fn add_email(&self) -> String {
+		"Add an email address".to_owned()
+	}
+	fn email_label(&self) -> String {
+		"Email address".to_owned()
+	}
+	fn send_code(&self) -> String {
+		"Send a code".to_owned()
+	}
+	fn code_sent(&self, email: &str) -> String {
+		format!("We sent a code to {email}. Enter it to add the address.")
+	}
+	fn code_label(&self) -> String {
+		"Code".to_owned()
+	}
+	fn confirm(&self) -> String {
+		"Confirm".to_owned()
+	}
+	fn email_added(&self, email: &str) -> String {
+		format!("{email} is added.")
+	}
+	fn email_on_another_account(&self) -> String {
+		"That address is on another account of yours, which you can merge into this one.".to_owned()
+	}
+	fn make_primary(&self) -> String {
+		"Make primary".to_owned()
+	}
+	fn make_primary_label(&self, email: &str) -> String {
+		format!("Make {email} primary")
+	}
+	fn remove_email_label(&self, email: &str) -> String {
+		format!("Remove {email}")
+	}
+
+	// Connected accounts.
+	fn connected_title(&self) -> String {
+		"Connected accounts".to_owned()
+	}
+	fn connected_description(&self) -> String {
+		"Sign in with these as well as your email address.".to_owned()
+	}
+	fn no_connected(&self) -> String {
+		"No accounts connected yet.".to_owned()
+	}
+	fn connect_provider(&self, provider: &str) -> String {
+		format!("Connect {provider}")
+	}
+	/// Who the person is there, and when it was connected, such as
+	/// "ada@example.com · connected 4 December 2026".
+	fn identity_detail(&self, who: Option<&str>, connected: &str) -> String {
+		match who {
+			Some(who) => format!("{who} · connected {connected}"),
+			None => format!("Connected {connected}"),
+		}
+	}
+	fn disconnect(&self) -> String {
+		"Disconnect".to_owned()
+	}
+	fn disconnect_label(&self, provider: &str) -> String {
+		format!("Disconnect {provider}")
+	}
+	/// Offers to add an address a provider gave but doesn't vouch for.
+	fn add_provider_email(&self, email: &str) -> String {
+		format!("Add {email}")
+	}
+	fn provider_linked(&self) -> String {
+		"It's connected.".to_owned()
+	}
+	fn provider_already_linked(&self) -> String {
+		"That account was already connected.".to_owned()
+	}
+	/// Connecting a provider failed with the error code `code`.
+	fn provider_failed(&self, code: &str) -> String {
+		match code {
+			"cancelled" | "access_denied" => "Connecting was cancelled.",
+			"sign_in_expired" => "That took too long. Try again.",
+			"unknown_provider" => "That sign-in isn't set up.",
+			_ => "Connecting that account didn't work. Try again.",
+		}
+		.to_owned()
+	}
+
+	// Merging another account in.
+	/// When connecting found another account; `wallet` when it was a
+	/// wallet.
+	fn merge_title(&self, wallet: bool) -> String {
+		if wallet {
+			"That wallet already has its own account"
+		} else {
+			"You already have another account here"
+		}
+		.to_owned()
+	}
+	/// When the other account was made, and what merging moves here.
+	fn merge_description(&self, created: &str, moves: &[String]) -> String {
+		format!(
+			"It was created on {created}. Merging moves its sign-in methods here ({}) and \
+			 deletes it. This can't be undone.",
+			moves.join(", ")
+		)
+	}
+	fn merge_passkeys(&self, count: u32) -> String {
+		match count {
+			1 => "1 passkey".to_owned(),
+			count => format!("{count} passkeys"),
+		}
+	}
+	fn merge_bring_data(&self) -> String {
+		"Bring its data here".to_owned()
+	}
+	fn merge_move_login(&self) -> String {
+		"Move only how it signs in".to_owned()
+	}
+	fn merge_drops_data(&self) -> String {
+		"Its data is deleted with it.".to_owned()
+	}
+	fn merge_no_data(&self) -> String {
+		"It has no data here to bring.".to_owned()
+	}
+	/// What bringing its data does to one kind of thing, such as "Moves 12
+	/// posts.".
+	fn merge_data(&self, data: &MergeData) -> String {
+		let what = format!("{} {}", data.count, data.label);
+		match data.fate {
+			MergeFate::Moves => format!("Moves {what}."),
+			MergeFate::MovesUnlessDuplicate => {
+				format!("Moves {what}, except what you already have.")
+			}
+			MergeFate::NewestStays => format!("Keeps the newer of the two {}.", data.label),
+			MergeFate::Dropped => format!("Drops {what}, since yours stay."),
+			MergeFate::AppDecides => format!("Combines {what} with yours."),
+		}
+	}
+	fn merge_code_label(&self) -> String {
+		"A code from the other account's authenticator app, or one of its backup codes".to_owned()
+	}
+	fn merge_use_passkey(&self) -> String {
+		"Use its passkey".to_owned()
+	}
+	fn merge_accounts(&self) -> String {
+		"Merge accounts".to_owned()
+	}
+	fn merge_needs_factor(&self) -> String {
+		"Enter a code from the other account's authenticator app, or use its passkey.".to_owned()
+	}
+	fn merged(&self) -> String {
+		"The accounts are merged.".to_owned()
+	}
+
+	// Wallets.
+	fn wallets_title(&self) -> String {
+		"Wallets".to_owned()
+	}
+	fn wallets_description(&self) -> String {
+		"Link a Solana wallet to show it's yours. Your wallet signs a message for this site, and \
+		 nothing is sent on-chain. Linked wallets stay private unless you show them."
+			.to_owned()
+	}
+	fn wallet_public(&self, public: bool) -> String {
+		if public { "Public" } else { "Private" }.to_owned()
+	}
+	fn wallet_can_sign_in(&self) -> String {
+		"Can sign in".to_owned()
+	}
+	fn show_wallet(&self) -> String {
+		"Show".to_owned()
+	}
+	fn hide_wallet(&self) -> String {
+		"Hide".to_owned()
+	}
+	fn show_wallet_label(&self, wallet: &str, shown: bool) -> String {
+		if shown {
+			format!("Hide {wallet} from your profile")
+		} else {
+			format!("Show {wallet} on your profile")
+		}
+	}
+	fn wallet_sign_in(&self, on: bool) -> String {
+		if on {
+			"Stop signing in"
+		} else {
+			"Sign in with it"
+		}
+		.to_owned()
+	}
+	fn wallet_sign_in_label(&self, wallet: &str, on: bool) -> String {
+		if on {
+			format!("Stop signing in with {wallet}")
+		} else {
+			format!("Sign in with {wallet}")
+		}
+	}
+	fn unlink(&self) -> String {
+		"Unlink".to_owned()
+	}
+	fn unlink_label(&self, wallet: &str) -> String {
+		format!("Unlink {wallet}")
+	}
+	fn link_wallet(&self, app: &str) -> String {
+		format!("Link {app}")
+	}
+	fn waiting_for_wallet(&self) -> String {
+		"Waiting for your wallet…".to_owned()
+	}
+	fn no_wallet_apps(&self) -> String {
+		"Install a Solana wallet, such as Phantom or Solflare, to link one here.".to_owned()
+	}
+	fn wallets_unsupported(&self) -> String {
+		"Linking a wallet works in the browser for now.".to_owned()
+	}
+	fn wallet_linked(&self, again: bool) -> String {
+		if again {
+			"That wallet was already linked."
+		} else {
+			"It's linked."
+		}
+		.to_owned()
+	}
+
+	// Password.
+	fn password_title(&self) -> String {
+		"Password".to_owned()
+	}
+	fn password_description(&self) -> String {
+		"Sign in with your email address and a password, instead of a code.".to_owned()
+	}
+	fn password_on(&self) -> String {
+		"Your password is set.".to_owned()
+	}
+	fn set_password(&self) -> String {
+		"Set a password".to_owned()
+	}
+	fn change_password(&self) -> String {
+		"Change password".to_owned()
+	}
+	fn remove_password(&self) -> String {
+		"Remove password".to_owned()
+	}
+	/// The field's label, for a first password or a new one.
+	fn password_label(&self, changing: bool) -> String {
+		if changing { "New password" } else { "Password" }.to_owned()
+	}
+	/// What makes a good password, under the field.
+	fn password_rules(&self, min_length: u32) -> String {
+		format!(
+			"Use at least {min_length} characters. A few unrelated words make a strong password \
+			 that's easy to remember."
+		)
+	}
+	fn password_missing(&self) -> String {
+		"Enter a new password.".to_owned()
+	}
+	fn password_too_short(&self, min_length: u32) -> String {
+		format!("Use at least {min_length} characters.")
+	}
+	fn password_too_long(&self, max_length: u32) -> String {
+		format!("Use at most {max_length} characters.")
+	}
+	fn save(&self) -> String {
+		"Save".to_owned()
+	}
+	/// After saving, for a first password or a new one.
+	fn password_saved(&self, changed: bool) -> String {
+		if changed {
+			"Your password is changed, and your other devices are signed out."
+		} else {
+			"Your password is set."
+		}
+		.to_owned()
+	}
+	fn password_removed(&self) -> String {
+		"Your password is removed.".to_owned()
+	}
+
+	// Passkeys.
+	fn passkeys_title(&self) -> String {
+		"Passkeys".to_owned()
+	}
+	fn passkeys_description(&self) -> String {
+		"Sign in with your fingerprint, face, or screen lock. A passkey only works on this site, \
+		 so it can't be phished."
+			.to_owned()
+	}
+	fn no_passkeys(&self) -> String {
+		"No passkeys yet.".to_owned()
+	}
+	fn add_passkey(&self) -> String {
+		"Add a passkey".to_owned()
+	}
+	fn waiting_for_passkey(&self) -> String {
+		"Waiting for your passkey…".to_owned()
+	}
+	/// When a passkey was added, and last used, such as "Created 4
+	/// December 2026 · last used 5 December 2026".
+	fn passkey_times(&self, created: &str, last_used: Option<&str>) -> String {
+		match last_used {
+			Some(last_used) => format!("Created {created} · last used {last_used}"),
+			None => format!("Created {created} · not used yet"),
+		}
+	}
+	/// Whether a passkey is synced, such as through a password manager.
+	fn passkey_synced(&self, synced: bool) -> String {
+		if synced {
+			"Synced to your other devices"
+		} else {
+			"On one device"
+		}
+		.to_owned()
+	}
+	fn rename(&self) -> String {
+		"Rename".to_owned()
+	}
+	fn passkey_name_label(&self) -> String {
+		"Passkey name".to_owned()
+	}
+	fn rename_passkey_label(&self, name: &str) -> String {
+		format!("Rename {name}")
+	}
+	fn remove_passkey_label(&self, name: &str) -> String {
+		format!("Remove {name}")
+	}
+
+	// Two-step verification.
+	fn two_step_title(&self) -> String {
+		"Two-step verification".to_owned()
+	}
+	fn two_step_description(&self) -> String {
+		"A second step after your email or password, so a stolen password isn't enough.".to_owned()
+	}
+	fn authenticator_app(&self) -> String {
+		"Authenticator app".to_owned()
+	}
+	fn authenticator_detail(&self) -> String {
+		"Codes from an app such as 1Password, Google Authenticator, or Authy.".to_owned()
+	}
+	fn set_up_authenticator(&self) -> String {
+		"Set up an authenticator app".to_owned()
+	}
+	fn scan_code(&self) -> String {
+		"Scan this code with your authenticator app, or add an account in it and type the key \
+		 below."
+			.to_owned()
+	}
+	fn qr_code_label(&self) -> String {
+		"QR code for your authenticator app".to_owned()
+	}
+	fn setup_key_label(&self) -> String {
+		"Setup key".to_owned()
+	}
+	fn app_code_label(&self) -> String {
+		"Code from the app".to_owned()
+	}
+	fn turn_on(&self) -> String {
+		"Turn on".to_owned()
+	}
+	fn turn_off(&self) -> String {
+		"Turn off".to_owned()
+	}
+	fn turn_off_authenticator_label(&self) -> String {
+		"Turn off the authenticator app".to_owned()
+	}
+	fn backup_codes(&self) -> String {
+		"Backup codes".to_owned()
+	}
+	/// How many backup codes are left.
+	fn backup_codes_left(&self, left: u32) -> String {
+		match left {
+			0 => "None left. Make new ones in case you lose your phone or passkey.".to_owned(),
+			1 => "1 left. Each one works once.".to_owned(),
+			left => format!("{left} left. Each one works once."),
+		}
+	}
+	fn make_new_codes(&self) -> String {
+		"Make new codes".to_owned()
+	}
+	fn make_new_codes_hint(&self) -> String {
+		"The old ones stop working.".to_owned()
+	}
+	fn save_codes(&self) -> String {
+		"Save these backup codes somewhere safe, such as a password manager. Each one works once \
+		 if you lose your phone or passkey. You won't see them again."
+			.to_owned()
+	}
+	fn saved_codes(&self) -> String {
+		"I've saved them".to_owned()
+	}
+
+	// Devices.
+	fn devices_title(&self) -> String {
+		"Active devices".to_owned()
+	}
+	fn devices_description(&self) -> String {
+		"Where you're signed in. Sign out of any you don't recognise.".to_owned()
+	}
+	fn this_device(&self) -> String {
+		"This device".to_owned()
+	}
+	/// A device's name, such as "Chrome 131 on macOS".
+	fn device_name(&self, browser: &str, version: Option<&str>, os: &str) -> String {
+		match version {
+			Some(version) => format!("{browser} {version} on {os}"),
+			None => format!("{browser} on {os}"),
+		}
+	}
+	fn unknown_device(&self, kind: DeviceKind) -> String {
+		match kind {
+			DeviceKind::Phone => "A phone",
+			DeviceKind::Tablet => "A tablet",
+			DeviceKind::Desktop => "A computer",
+			DeviceKind::App => "The app",
+			DeviceKind::Unknown => "An unknown device",
+		}
+		.to_owned()
+	}
+	fn device_times(&self, signed_in: &str, last_used: &str) -> String {
+		format!("Signed in {signed_in} · last used {last_used}")
+	}
+	fn sign_out_device(&self) -> String {
+		"Sign out".to_owned()
+	}
+	fn sign_out_device_label(&self, device: &str) -> String {
+		format!("Sign out {device}")
+	}
+	fn sign_out_others(&self) -> String {
+		"Sign out of every other device".to_owned()
+	}
+
+	// Recent activity.
+	fn activity_title(&self) -> String {
+		"Recent activity".to_owned()
+	}
+	fn activity_description(&self) -> String {
+		"Sign-ins and changes to your account, newest first.".to_owned()
+	}
+	fn no_activity(&self) -> String {
+		"Nothing has happened yet.".to_owned()
+	}
+	fn older_activity(&self) -> String {
+		"Show older activity".to_owned()
+	}
+	fn newest_activity(&self) -> String {
+		"Back to the newest".to_owned()
+	}
+	/// What happened, such as "Signed in" or "Connected Acme".
+	fn activity(&self, kind: EventKind, detail: Option<&str>) -> String {
+		activity(kind, detail)
+	}
+
+	// Delete account.
+	fn delete_account_title(&self) -> String {
+		"Delete account".to_owned()
+	}
+	fn delete_account_description(&self) -> String {
+		"Deletes your account and everything in it, and signs out every device. This can't be \
+		 undone."
+			.to_owned()
+	}
+	fn delete_account(&self) -> String {
+		"Delete account".to_owned()
+	}
+	/// What to type to confirm, compared without case.
+	fn delete_account_phrase(&self) -> String {
+		"delete my account".to_owned()
+	}
+	fn delete_account_prompt(&self, phrase: &str) -> String {
+		format!("To confirm, type “{phrase}”.")
+	}
+	fn delete_account_confirm(&self) -> String {
+		"Delete my account".to_owned()
+	}
+
+	// Confirming it's you.
+	fn confirm_title(&self) -> String {
+		"Confirm it's you".to_owned()
+	}
+	fn confirm_description(&self) -> String {
+		"Before this change goes through, confirm it's you.".to_owned()
+	}
+	fn use_passkey(&self) -> String {
+		"Use a passkey".to_owned()
+	}
+	fn step_up_code_label(&self) -> String {
+		"Code from your authenticator app, or a backup code".to_owned()
+	}
+	fn sign_in_again(&self) -> String {
+		"For your security, sign in again before you change this.".to_owned()
+	}
+	fn sign_out_to_sign_in_again(&self) -> String {
+		"Sign out to sign in again".to_owned()
+	}
+
+	// Signing in.
+	/// The sign-in screen's title, with the app's name when the
+	/// [`Layout`](crate::Layout) has one.
+	fn sign_in_title(&self, app: Option<&str>) -> String {
+		match app {
+			Some(app) => format!("Sign in to {app}"),
+			None => "Sign in".to_owned(),
+		}
+	}
+	fn sign_in_subtitle(&self) -> String {
+		"Welcome back! Please sign in to continue.".to_owned()
+	}
+	fn checking_session(&self) -> String {
+		"Checking whether you're signed in…".to_owned()
+	}
+	fn email_placeholder(&self) -> String {
+		"you@example.com".to_owned()
+	}
+	fn email_hint(&self) -> String {
+		"We'll email you a code. If you're new, this creates your account.".to_owned()
+	}
+	fn email_missing(&self) -> String {
+		"Enter an email address, such as ada@example.com.".to_owned()
+	}
+	fn continue_button(&self) -> String {
+		"Continue".to_owned()
+	}
+	fn sending_code(&self) -> String {
+		"Sending a code…".to_owned()
+	}
+	/// A button's label while the server won't take another try.
+	fn try_again_in(&self, seconds: u64) -> String {
+		format!("Try again in {seconds} s")
+	}
+	/// Between the providers and the email field.
+	fn or(&self) -> String {
+		"or".to_owned()
+	}
+	fn continue_with(&self, provider: &str) -> String {
+		format!("Continue with {provider}")
+	}
+	fn sign_in_with_passkey(&self) -> String {
+		"Sign in with a passkey".to_owned()
+	}
+	fn sign_in_with_wallet(&self, app: &str) -> String {
+		format!("Sign in with {app}")
+	}
+	fn check_email_title(&self) -> String {
+		"Check your email".to_owned()
+	}
+	fn check_email(&self, email: &str) -> String {
+		format!("We sent a code to {email}. It works for 10 minutes.")
+	}
+	fn code_placeholder(&self) -> String {
+		"ABCD-EFGH".to_owned()
+	}
+	fn code_missing(&self) -> String {
+		"Enter the code from the email.".to_owned()
+	}
+	fn sign_in(&self) -> String {
+		"Sign in".to_owned()
+	}
+	fn signing_in(&self) -> String {
+		"Signing in…".to_owned()
+	}
+	fn send_new_code(&self) -> String {
+		"Send a new code".to_owned()
+	}
+	fn use_another_address(&self) -> String {
+		"Use a different address".to_owned()
+	}
+	fn second_step_title(&self) -> String {
+		"Two-step verification".to_owned()
+	}
+	/// What the second step asks for, from the factors the account has.
+	fn second_step_hint(&self, factors: &[Factor]) -> String {
+		let app = factors.contains(&Factor::Totp);
+		let backup = factors.contains(&Factor::RecoveryCode);
+		let passkey = factors.contains(&Factor::Passkey);
+
+		match (app, backup, passkey) {
+			(true, true, _) => {
+				"Enter the 6-digit code from your authenticator app. Lost your phone? Enter one \
+				 of your backup codes instead."
+			}
+			(true, false, _) => "Enter the 6-digit code from your authenticator app.",
+			(false, true, true) => "Use your passkey, or enter one of your backup codes.",
+			(false, true, false) => "Enter one of your backup codes.",
+			(false, false, _) => "Use your passkey.",
+		}
+		.to_owned()
+	}
+	fn app_code_missing(&self) -> String {
+		"Enter the code from your authenticator app.".to_owned()
+	}
+	fn checking(&self) -> String {
+		"Checking…".to_owned()
+	}
+	fn start_again(&self) -> String {
+		"Start again".to_owned()
+	}
+	fn second_step_expired(&self) -> String {
+		"That took too long. Enter your email address to start again.".to_owned()
+	}
+	fn signed_in(&self) -> String {
+		"You're signed in.".to_owned()
+	}
+	fn sign_out(&self) -> String {
+		"Sign out".to_owned()
+	}
+	fn signing_out(&self) -> String {
+		"Signing out…".to_owned()
+	}
+	/// A provider's address belongs to an account the person didn't sign
+	/// in with.
+	fn email_in_use(&self) -> String {
+		"An account with that email address already exists. Sign in to it with your email to \
+		 connect this sign-in from its profile, or continue with a separate account."
+			.to_owned()
+	}
+	fn sign_in_with_email(&self) -> String {
+		"Sign in with my email".to_owned()
+	}
+	fn separate_account(&self) -> String {
+		"Continue with a separate account".to_owned()
+	}
+	fn creating_account(&self) -> String {
+		"Creating…".to_owned()
+	}
+	/// Signing in with a provider came back failed with the error code
+	/// `code`.
+	fn sign_in_failed(&self, code: &str) -> String {
+		match code {
+			"cancelled" | "access_denied" => "Signing in was cancelled.",
+			"sign_in_expired" => "That took too long. Try again.",
+			"disabled" => "This account is disabled.",
+			"locked" => "This account is locked for a while after too many attempts.",
+			"unknown_provider" => "That sign-in isn't set up.",
+			_ => "Signing in with that account didn't work. Try again.",
+		}
+		.to_owned()
+	}
+	/// Signing in with a passkey, or starting a provider's sign-in, failed.
+	fn passkey_failed(&self, error: &ErrorResponse) -> String {
+		match error.error.as_str() {
+			"cancelled" => "No passkey was used.".to_owned(),
+			"unsupported" => "This device can't use that yet. Use your email instead.".to_owned(),
+			_ => self.error(error),
+		}
+	}
+	/// Signing in with a wallet failed.
+	fn wallet_failed(&self, error: &ErrorResponse) -> String {
+		match error.error.as_str() {
+			"cancelled" => "Nothing was signed.".to_owned(),
+			"unknown_wallet" => "That wallet can't sign in here. Sign in another way, then let \
+			                     it sign in from your profile."
+				.to_owned(),
+			"wallet_failed" => "That wallet's signature didn't work. Try again.".to_owned(),
+			"no_wallet" => "That wallet isn't available here anymore.".to_owned(),
+			_ => self.passkey_failed(error),
+		}
+	}
+	fn sign_in_with_password(&self) -> String {
+		"Sign in with a password".to_owned()
+	}
+	fn email_code_instead(&self) -> String {
+		"Email me a code instead".to_owned()
+	}
+	fn forgot_password(&self) -> String {
+		"Forgot your password?".to_owned()
+	}
+	fn enter_password(&self) -> String {
+		"Enter your password.".to_owned()
+	}
+	fn reset_password_title(&self) -> String {
+		"Reset your password".to_owned()
+	}
+	fn reset_code_sent(&self, email: &str) -> String {
+		format!("We sent a code to {email}. Enter it with a new password.")
+	}
+	fn save_and_sign_in(&self) -> String {
+		"Save and sign in".to_owned()
+	}
+	fn saving(&self) -> String {
+		"Saving…".to_owned()
+	}
+	fn back_to_sign_in(&self) -> String {
+		"Back to signing in".to_owned()
+	}
+	/// A badge on the way this device signed in last.
+	fn last_used(&self) -> String {
+		"Last used".to_owned()
+	}
+	/// A link under the card.
+	fn footer_link(&self, link: FooterLink) -> String {
+		match link {
+			FooterLink::Help => "Help",
+			FooterLink::Privacy => "Privacy",
+			FooterLink::Terms => "Terms",
+		}
+		.to_owned()
+	}
+
+	// The user button.
+	/// What the button that opens the account menu is called to a screen
+	/// reader, and the menu itself.
+	fn account_menu(&self) -> String {
+		"Account menu".to_owned()
+	}
+	fn manage_account(&self) -> String {
+		"Manage account".to_owned()
+	}
+	fn close(&self) -> String {
+		"Close".to_owned()
+	}
+}
+
+/// The English defaults.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct English;
+
+impl Messages for English {}
+
+/// The messages in context, shared.
+#[derive(Clone)]
+struct Shared(Arc<dyn Messages>);
+
+static ENGLISH: LazyLock<Shared> = LazyLock::new(|| Shared(Arc::new(English)));
+
+/// Makes `messages` the words of every screen below the current component.
+pub fn provide_messages(messages: impl Messages) {
+	provide_context(Shared(Arc::new(messages)));
+}
+
+/// The words a screen shows: the nearest [`Messages`] an ancestor provided
+/// with [`provide_messages`], or [`English`].
+#[must_use]
+pub fn use_messages() -> Arc<dyn Messages> {
+	use_context::<Shared>().unwrap_or_else(|| ENGLISH.clone()).0
+}
+
+/// `message` as a sentence: a capital first letter and a full stop.
+#[must_use]
+pub fn sentence(message: &str) -> String {
+	let message = message.trim();
+	let mut characters = message.chars();
+	let Some(first) = characters.next() else {
+		return String::new();
+	};
+	let mut sentence: String = first.to_uppercase().collect();
+	sentence.push_str(characters.as_str());
+
+	if !sentence.ends_with(['.', '!', '?']) {
+		sentence.push('.');
+	}
+
+	sentence
+}
+
+fn activity(kind: EventKind, detail: Option<&str>) -> String {
+	let detail = detail.filter(|detail| !detail.trim().is_empty());
+	// Words without the detail, or with it.
+	let either = |without: &str, with: &dyn Fn(&str) -> String| match detail {
+		Some(detail) => with(detail),
+		None => without.to_owned(),
+	};
+
+	match kind {
+		EventKind::SignedUp => "Created the account".to_owned(),
+		EventKind::SignedIn => "Signed in".to_owned(),
+		EventKind::SignInFailed => "A sign-in failed".to_owned(),
+		EventKind::SignedOut => "Signed out".to_owned(),
+		EventKind::SessionRevoked => "Signed a device out".to_owned(),
+		EventKind::RefreshReused => "Signed a device out after its token was reused".to_owned(),
+		EventKind::CodeSent => "Sent a sign-in code".to_owned(),
+		EventKind::TotpEnabled => "Turned on the authenticator app".to_owned(),
+		EventKind::TotpDisabled => "Turned off the authenticator app".to_owned(),
+		EventKind::SecondFactorFailed => "A second step failed".to_owned(),
+		EventKind::SteppedUp => "Confirmed it was you".to_owned(),
+		EventKind::RecoveryCodeUsed => "Used a backup code".to_owned(),
+		EventKind::RecoveryCodesRegenerated => "Made new backup codes".to_owned(),
+		EventKind::PasskeyAdded => either("Added a passkey", &|name| {
+			format!("Added the passkey {name}")
+		}),
+		EventKind::PasskeyRemoved => either("Removed a passkey", &|name| {
+			format!("Removed the passkey {name}")
+		}),
+		EventKind::PasskeyFailed => "A passkey didn't work".to_owned(),
+		EventKind::Locked => "Locked the account after too many tries".to_owned(),
+		EventKind::Unlocked => "Unlocked the account".to_owned(),
+		EventKind::MfaReset => "Reset two-step verification".to_owned(),
+		EventKind::IdentityLinked => {
+			either("Connected an account", &|name| format!("Connected {name}"))
+		}
+		EventKind::IdentityUnlinked => either("Disconnected an account", &|name| {
+			format!("Disconnected {name}")
+		}),
+		EventKind::AccountMerged => "Merged another account into this one".to_owned(),
+		EventKind::WalletLinked => "Linked a wallet".to_owned(),
+		EventKind::WalletUnlinked => "Unlinked a wallet".to_owned(),
+		EventKind::WalletProved => "Proved a wallet is yours".to_owned(),
+		EventKind::WalletSignInChanged => "Changed which wallets can sign in".to_owned(),
+		EventKind::WalletFailed => "A wallet didn't sign".to_owned(),
+		EventKind::AppConnected => either("Connected an app", &|app| format!("Connected {app}")),
+		EventKind::AppDisconnected => {
+			either("Disconnected an app", &|app| format!("Disconnected {app}"))
+		}
+		EventKind::AppTokenReused => {
+			either("Signed an app out after its token was reused", &|app| {
+				format!("Signed {app} out after its token was reused")
+			})
+		}
+		EventKind::AppRegistered => either("Registered an app", &|app| format!("Registered {app}")),
+		EventKind::AppChanged => either("Changed an app", &|app| format!("Changed {app}")),
+		EventKind::AppDeleted => either("Deleted an app", &|app| format!("Deleted {app}")),
+		EventKind::AccountDeleted => "Deleted the account".to_owned(),
+		EventKind::PasswordSet => "Set a password".to_owned(),
+		EventKind::PasswordChanged => "Changed the password".to_owned(),
+		EventKind::PasswordRemoved => "Removed the password".to_owned(),
+		EventKind::PasswordReset => "Reset the password".to_owned(),
+		EventKind::PasswordPaused => "Paused the password after a breach check".to_owned(),
+		EventKind::EmailAdded => {
+			either("Added an email address", &|email| format!("Added {email}"))
+		}
+		EventKind::EmailRemoved => either("Removed an email address", &|email| {
+			format!("Removed {email}")
+		}),
+		EventKind::PrimaryEmailChanged => either("Changed the primary email address", &|email| {
+			format!("Made {email} the primary address")
+		}),
+	}
+}

@@ -23,6 +23,16 @@ pub enum Element {
 	Root,
 	/// The panel a screen sits on.
 	Card,
+	/// The account page's panel: its navigation beside the page shown.
+	Page,
+	/// The page shown, beside the navigation.
+	PageBody,
+	/// The account page's side: its title and navigation.
+	Sidebar,
+	/// The account page's title and the line under it.
+	SidebarHeader,
+	/// What dims the screen behind a dialog, such as "Confirm it's you".
+	Overlay,
 	/// The top of a card: logo, title, and subtitle.
 	Header,
 	/// The app's logo.
@@ -63,6 +73,10 @@ pub enum Element {
 	ProviderButton,
 	/// A provider's mark inside its button.
 	ProviderIcon,
+	/// The provider buttons together, one under another.
+	Providers,
+	/// The provider buttons in a row, when they show as marks.
+	ProviderRow,
 	/// "or", between the providers and the form.
 	Divider,
 	/// The lines either side of the divider's text.
@@ -93,12 +107,29 @@ pub enum Element {
 	SectionBody,
 	/// One thing in a section, such as one address, passkey, or device.
 	Row,
+	/// A row's title and details, beside its actions.
+	RowText,
+	/// A row's title and its badges.
+	RowHeading,
 	/// What a row is, such as "1Password" or "Chrome 131 on macOS".
 	RowTitle,
 	/// More about a row, such as "Created 4 December · last used today".
 	RowDetail,
+	/// A row's buttons, such as "Make primary" and "Remove".
+	RowActions,
 	/// A small label on a row, such as "Primary" or "This device".
 	Badge,
+	/// One of a few choices, such as how to merge another account in.
+	Choice,
+	/// The choice made, in place of [`Element::Choice`].
+	ChoiceSelected,
+	/// A code to scan, such as the authenticator app's setup link.
+	QrCode,
+	/// A key or code to copy by hand, such as the authenticator app's setup
+	/// key or one backup code.
+	Secret,
+	/// The backup codes, shown once.
+	Codes,
 	/// A person's picture, or their initials.
 	Avatar,
 	/// The button that opens the account menu.
@@ -109,6 +140,19 @@ pub enum Element {
 	MenuItem,
 	/// "Sign out", in place of [`Element::MenuItem`].
 	MenuItemDanger,
+	/// The top of the account menu: the person's picture, name, and
+	/// address.
+	MenuHeader,
+	/// The person's name at the top of the account menu, or their address
+	/// when the app gives no name.
+	MenuTitle,
+	/// The person's address under their name.
+	MenuDetail,
+	/// The panel a dialog opens with, such as the account page opened from
+	/// the account menu.
+	Dialog,
+	/// The button that closes a dialog.
+	DialogClose,
 	/// While something loads.
 	Loading,
 	/// When a list is empty, such as "No passkeys yet".
@@ -116,10 +160,15 @@ pub enum Element {
 }
 
 impl Element {
-	/// Every element.
-	pub const ALL: [Self; 45] = [
+	/// Every element, in order.
+	pub const ALL: &'static [Self] = &[
 		Self::Root,
 		Self::Card,
+		Self::Page,
+		Self::PageBody,
+		Self::Sidebar,
+		Self::SidebarHeader,
+		Self::Overlay,
 		Self::Header,
 		Self::Logo,
 		Self::Title,
@@ -139,6 +188,8 @@ impl Element {
 		Self::LinkButton,
 		Self::ProviderButton,
 		Self::ProviderIcon,
+		Self::Providers,
+		Self::ProviderRow,
 		Self::Divider,
 		Self::DividerLine,
 		Self::DividerText,
@@ -153,14 +204,27 @@ impl Element {
 		Self::SectionDescription,
 		Self::SectionBody,
 		Self::Row,
+		Self::RowText,
+		Self::RowHeading,
 		Self::RowTitle,
 		Self::RowDetail,
+		Self::RowActions,
 		Self::Badge,
+		Self::Choice,
+		Self::ChoiceSelected,
+		Self::QrCode,
+		Self::Secret,
+		Self::Codes,
 		Self::Avatar,
 		Self::UserButton,
 		Self::Menu,
 		Self::MenuItem,
 		Self::MenuItemDanger,
+		Self::MenuHeader,
+		Self::MenuTitle,
+		Self::MenuDetail,
+		Self::Dialog,
+		Self::DialogClose,
 		Self::Loading,
 		Self::Empty,
 	];
@@ -172,11 +236,22 @@ impl Element {
 		match self {
 			Self::Root => "w-full items-center",
 			Self::Card => "w-full max-w-[400px] flex-col",
-			Self::Header | Self::Field | Self::Form | Self::SectionHeader | Self::Menu => {
-				"flex-col"
-			}
+			Self::Page => "w-full max-w-[880px] flex-col md:flex-row",
+			Self::Header
+			| Self::Choice
+			| Self::ChoiceSelected
+			| Self::Sidebar
+			| Self::SidebarHeader
+			| Self::Field
+			| Self::Form
+			| Self::Providers
+			| Self::SectionHeader
+			| Self::Menu => "flex-col",
 			Self::Section => "flex-col md:flex-row",
-			Self::SectionBody => "flex-col flex-1",
+			Self::SectionBody | Self::PageBody | Self::RowText => "flex-col flex-1",
+			Self::RowHeading => "flex-row flex-wrap items-center",
+			Self::Codes => "flex-row flex-wrap",
+			Self::ProviderRow => "flex-row flex-wrap justify-center",
 			Self::Input | Self::CodeInput => "w-full",
 			Self::Alert | Self::Notice => "flex-row items-start",
 			Self::PrimaryButton
@@ -187,15 +262,20 @@ impl Element {
 			Self::LinkButton
 			| Self::Divider
 			| Self::Row
+			| Self::RowActions
 			| Self::Badge
 			| Self::UserButton
 			| Self::MenuItem
 			| Self::MenuItemDanger
+			| Self::MenuHeader
+			| Self::DialogClose
 			| Self::NavigationItem
 			| Self::NavigationItemActive => "flex-row items-center",
 			Self::DividerLine => "flex-1",
 			Self::Navigation => "flex-row md:flex-col",
 			Self::Avatar => "items-center justify-center overflow-hidden",
+			Self::Dialog => "w-full max-w-[960px] max-h-[90vh] flex-col items-end",
+			Self::Overlay => "items-center justify-center",
 			Self::Logo
 			| Self::Title
 			| Self::Subtitle
@@ -209,8 +289,12 @@ impl Element {
 			| Self::SectionDescription
 			| Self::RowTitle
 			| Self::RowDetail
+			| Self::MenuTitle
+			| Self::MenuDetail
 			| Self::Loading
-			| Self::Empty => "",
+			| Self::Empty
+			| Self::QrCode
+			| Self::Secret => "",
 		}
 	}
 
@@ -223,11 +307,23 @@ impl Element {
 		match self {
 			Self::Root => "",
 			Self::DividerLine => "h-px bg-border",
-			Self::SectionBody => "gap-2",
+			Self::SectionBody
+			| Self::PageBody
+			| Self::RowActions
+			| Self::RowHeading
+			| Self::Providers
+			| Self::ProviderRow
+			| Self::Dialog => "gap-2",
+			Self::RowText => "gap-0.5",
 			Self::Card => {
 				"gap-6 rounded-card border border-border bg-card p-8 text-card-foreground"
 			}
+			Self::Page => {
+				"gap-6 rounded-card border border-border bg-card p-6 text-card-foreground md:p-8"
+			}
 			Self::Header => "items-center gap-2",
+			Self::Sidebar => "gap-4 md:w-[200px]",
+			Self::Overlay => "bg-black/50 p-4",
 			Self::Logo => "h-10 w-10",
 			Self::Title => "text-xl font-semibold leading-tight text-card-foreground",
 			Self::Subtitle | Self::SectionDescription | Self::Loading | Self::Empty => {
@@ -235,7 +331,9 @@ impl Element {
 			}
 			Self::Form => "gap-4",
 			Self::Field => "gap-1.5",
-			Self::Label | Self::RowTitle => "text-sm font-medium text-card-foreground",
+			Self::Label | Self::RowTitle | Self::MenuTitle => {
+				"text-sm font-medium text-card-foreground"
+			}
 			Self::Input => {
 				"rounded-control border border-input bg-card px-3 py-2 text-sm \
 				 text-card-foreground"
@@ -244,7 +342,9 @@ impl Element {
 				"rounded-control border border-input bg-card px-3 py-2 text-center text-2xl \
 				 font-semibold tracking-widest text-card-foreground"
 			}
-			Self::Hint | Self::RowDetail | Self::DividerText => "text-xs text-muted-foreground",
+			Self::Hint | Self::RowDetail | Self::DividerText | Self::MenuDetail => {
+				"text-xs text-muted-foreground"
+			}
 			Self::FieldError => "text-sm text-destructive",
 			Self::Alert => {
 				"gap-2 rounded-control border border-destructive/40 bg-destructive/10 px-3 \
@@ -271,11 +371,11 @@ impl Element {
 			}
 			Self::ProviderIcon => "h-5 w-5",
 			Self::Divider => "gap-3",
-			Self::Footer => "gap-1 text-sm text-muted-foreground",
+			Self::Footer => "gap-4 text-sm text-muted-foreground",
 			Self::FooterLink => {
 				"text-sm font-medium text-card-foreground cursor-pointer hover:opacity-70"
 			}
-			Self::Navigation => "gap-1",
+			Self::Navigation | Self::SidebarHeader => "gap-1",
 			Self::NavigationItem => {
 				"gap-2 rounded-control px-3 py-2 text-sm text-muted-foreground cursor-pointer \
 				 hover:bg-muted"
@@ -292,10 +392,22 @@ impl Element {
 				"rounded-full border border-border px-2 py-0.5 text-xs font-medium \
 				 text-muted-foreground"
 			}
+			Self::QrCode => "h-48 w-48 bg-white",
+			Self::Choice => {
+				"gap-0.5 rounded-control border border-border px-4 py-3 cursor-pointer \
+				 hover:bg-muted"
+			}
+			Self::ChoiceSelected => {
+				"gap-0.5 rounded-control border border-primary bg-muted px-4 py-3 cursor-pointer"
+			}
+			Self::Secret => "font-mono text-sm font-medium tracking-wider text-card-foreground",
+			Self::Codes => "gap-x-6 gap-y-2 rounded-control border border-border bg-muted p-4",
 			Self::Avatar => {
 				"h-8 w-8 rounded-full bg-muted text-xs font-semibold text-muted-foreground"
 			}
-			Self::UserButton => "gap-2 rounded-full cursor-pointer hover:opacity-90",
+			Self::UserButton => {
+				"gap-2 rounded-full text-sm font-medium text-foreground cursor-pointer hover:opacity-90"
+			}
 			Self::Menu => "min-w-[240px] gap-1 rounded-card border border-border bg-card p-1",
 			Self::MenuItem => {
 				"gap-2 rounded-control px-3 py-2 text-sm text-card-foreground cursor-pointer \
@@ -304,6 +416,11 @@ impl Element {
 			Self::MenuItemDanger => {
 				"gap-2 rounded-control px-3 py-2 text-sm text-destructive cursor-pointer \
 				 hover:bg-destructive/10"
+			}
+			Self::MenuHeader => "gap-3 px-3 py-2",
+			Self::DialogClose => {
+				"rounded-full border border-border bg-card px-3 py-1.5 text-sm font-medium \
+				 text-card-foreground cursor-pointer hover:bg-muted"
 			}
 		}
 	}

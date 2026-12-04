@@ -50,8 +50,6 @@ impl Sink for FakeAgent {
 
 struct TestOwner {
 	owner: Owner,
-	#[cfg(feature = "query")]
-	_legacy_owner: reactive_graph::owner::Owner,
 }
 
 impl TestOwner {
@@ -68,20 +66,7 @@ fn agent() -> (Rc<FakeAgent>, TestOwner) {
 	registry::install(agent.clone());
 	let owner = Owner::new();
 	owner.set();
-	#[cfg(feature = "query")]
-	let legacy_owner = {
-		let legacy = reactive_graph::owner::Owner::new();
-		legacy.set();
-		legacy
-	};
-	(
-		agent,
-		TestOwner {
-			owner,
-			#[cfg(feature = "query")]
-			_legacy_owner: legacy_owner,
-		},
-	)
+	(agent, TestOwner { owner })
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -504,7 +489,7 @@ mod queries {
 	/// A client whose queries ignore focus and the network, tracked by the
 	/// fake agent.
 	fn client() -> QueryClient {
-		let _ = any_spawner::Executor::init_tokio();
+		leptoskit_reactive::Executor::init_tokio();
 		let client = QueryClient::new().with_defaults(
 			QueryDefaults::new()
 				.with_refetch_on_window_focus(RefetchOn::Never)

@@ -14,8 +14,8 @@ use common::Boom;
 use common::Counter;
 use common::settle;
 use common::wait_for;
-use leptos::prelude::*;
 use leptoskit_query::*;
+use leptoskit_reactive::prelude::*;
 
 /// What an embedded host provides: a clock and a timer.
 #[derive(Clone, Default)]

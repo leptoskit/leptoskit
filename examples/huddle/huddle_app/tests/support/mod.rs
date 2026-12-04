@@ -25,11 +25,11 @@ use huddle_app::huddle::Huddle;
 use huddle_app::huddle::Pending;
 use leptoskit::auth::PublicSession;
 use leptoskit::db::Id;
-use leptoskit::leptos::prelude::*;
 use leptoskit::query::QueryClient;
 use leptoskit::query::QueryDefaults;
 use leptoskit::query::RetryPolicy;
 use leptoskit::query::use_query_client;
+use leptoskit::reactive::prelude::*;
 use leptoskit_rpc::client::Args;
 use leptoskit_rpc::client::query_scope;
 use leptoskit_testing::Finder;
@@ -43,17 +43,11 @@ thread_local! {
 /// Each test thread's own task pool, run by [`settle`].
 pub struct Pool;
 
-impl any_spawner::CustomExecutor for Pool {
-	fn spawn(&self, task: any_spawner::PinnedFuture<()>) {
-		self.spawn_local(task);
-	}
-
-	fn spawn_local(&self, task: any_spawner::PinnedLocalFuture<()>) {
+impl leptoskit::reactive::LocalCustomExecutor for Pool {
+	fn spawn_local(&self, task: leptoskit::reactive::PinnedLocalFuture<()>) {
 		// While the thread ends, the pool is gone and the task is dropped.
 		let _ = SPAWNER.try_with(|spawner| spawner.spawn_local(task));
 	}
-
-	fn poll_local(&self) {}
 }
 
 /// Runs every task and effect that can make progress.
@@ -250,7 +244,7 @@ impl Fixture {
 		let owner = Owner::new();
 		let (shell, client) = owner.with(|| {
 			SPAWNER.with(|_| ());
-			let _ = any_spawner::Executor::init_local_custom_executor(Pool);
+			leptoskit::reactive::Executor::init_local_custom_executor(Pool);
 			// One attempt: the tests' calls fail at once, so a screen's
 			// refusal is on the next render rather than behind a retry
 			// backoff the pool can't advance.
@@ -439,7 +433,7 @@ pub fn provide_shell() -> (Owner, Shell) {
 	let owner = Owner::new();
 	let shell = owner.with(|| {
 		SPAWNER.with(|_| ());
-		let _ = any_spawner::Executor::init_local_custom_executor(Pool);
+		leptoskit::reactive::Executor::init_local_custom_executor(Pool);
 		huddle_app::provide()
 	});
 	(owner, shell)
@@ -450,7 +444,7 @@ pub fn sign_in_screen() -> (Owner, SignIn, QueryClient) {
 	let owner = Owner::new();
 	let (sign_in, client) = owner.with(|| {
 		SPAWNER.with(|_| ());
-		let _ = any_spawner::Executor::init_local_custom_executor(Pool);
+		leptoskit::reactive::Executor::init_local_custom_executor(Pool);
 		let client =
 			QueryClient::new().with_defaults(QueryDefaults::new().with_retry(RetryPolicy::Never));
 		client.provide();

@@ -31,7 +31,7 @@ pub fn mark() -> Element {
 		.aria_hidden(true);
 
 	#[cfg(all(target_arch = "wasm32", feature = "web", not(feature = "native")))]
-	if leptos::prelude::use_context::<MotionReady>().is_none() {
+	if leptoskit::reactive::use_context::<MotionReady>().is_none() {
 		return Image("/docs/assets/mark.svg")
 			.class("w-12 h-12")
 			.aria_hidden(true);
@@ -48,6 +48,6 @@ pub fn mark() -> Element {
 pub fn provide_runtime() {
 	if let Ok(runtime) = leptoskit::rive::web::Runtime::from_global("/rive/rive.wasm") {
 		leptoskit::web::provide_rive_runtime(runtime);
-		leptos::prelude::provide_context(MotionReady);
+		leptoskit::reactive::provide_context(MotionReady);
 	}
 }

@@ -178,7 +178,7 @@ pub fn try_sleep(duration: Duration) -> BoxFuture<'static, Result<(), SleepError
 pub fn sleep(duration: Duration) -> BoxFuture<'static, ()> {
 	Box::pin(async move {
 		if let Err(error) = try_sleep(duration).await {
-			leptos::logging::warn!(
+			leptoskit_log::warn!(
 				"leptoskit_query: {error}; use try_sleep to handle timer failures"
 			);
 			std::future::pending::<()>().await;
@@ -448,7 +448,7 @@ fn warn_missing_host(what: &str) {
 	static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 	if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-		leptos::logging::warn!(
+		leptoskit_log::warn!(
 			"leptoskit_query: this host has no {what}. Call `leptoskit_query::install_clock` and \
 			 `leptoskit_query::install_sleep` before creating a QueryClient."
 		);

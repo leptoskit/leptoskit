@@ -23,7 +23,7 @@
 //! ```
 //! use std::time::Duration;
 //!
-//! use leptos::prelude::*;
+//! use leptoskit_reactive::prelude::*;
 //! use leptoskit_query::prelude::*;
 //!
 //! # #[derive(Clone, Debug, PartialEq)] struct Todo { id: u32, title: String }
@@ -79,7 +79,7 @@
 //! | `useQueries`                              | [`use_queries`]                                                             |
 //! | `useInfiniteQuery`                        | [`use_infinite_query`], [`InfiniteQueryScope`], [`InfiniteQueryHandle`]     |
 //! | `useMutation`                             | [`use_mutation`], [`MutationScope`], [`MutationHandle`]                     |
-//! | `useSuspenseQuery`                        | `query.await` inside [`Suspend`](leptos::prelude::Suspend)                  |
+//! | `useSuspenseQuery`                        | `query.await` inside [`Suspend`](leptoskit_reactive::Suspend)                  |
 //! | `useIsFetching` / `useIsMutating`         | [`use_is_fetching`], [`use_is_mutating`]                                    |
 //! | `useMutationState`                        | [`use_mutation_state`]                                                      |
 //! | `queryKey` partial matching               | [`QueryScope`] + typed key, [`Tag`] prefixes, [`QueryFilter`]               |
@@ -134,7 +134,7 @@
 //!
 //! | Need                 | Browser (`browser` feature, on by default)         | Server / native                 | Embedded wasm (`--no-default-features`)                  |
 //! | -------------------- | -------------------------------------------------- | ------------------------------- | -------------------------------------------------------- |
-//! | An async executor    | `any_spawner::Executor::init_wasm_bindgen()`       | `Executor::init_tokio()`        | `Executor::init_custom_executor(..)`                     |
+//! | An async executor    | `leptoskit_reactive::Executor::init_wasm_bindgen()`       | `Executor::init_tokio()`        | `Executor::init_custom_executor(..)`                     |
 //! | A clock and a timer  | `Date.now()`, `setTimeout`                         | `SystemTime`, tokio or a thread | [`install_clock`], [`install_sleep`]; the `guest` feature uses the native runtime's clock and timer |
 //! | Focus and network    | `visibilitychange`, `online`/`offline` listeners   | [`FocusManager::set_focused`], [`OnlineManager::set_online`] | the same setters                |
 //! | Sync between windows | `BroadcastChannel` via [`QueryClient::broadcast`]  | [`LocalBroadcast`] or a custom [`BroadcastTransport`] | a custom [`BroadcastTransport`] |

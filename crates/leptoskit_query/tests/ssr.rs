@@ -1,35 +1,28 @@
 //! Server rendering and hydration: what the server's render streams for a
 //! query, and that the browser's first render from it matches the server's.
 //!
-//! The server side runs under leptos's own `SsrSharedContext`. The browser
-//! side runs under a stand-in context that serves the server's payloads the
-//! way `__RESOLVED_RESOURCES` does, so hydration is tested without a
-//! browser.
+//! Both server rendering and browser hydration run under `leptoskit_reactive`'s
+//! [`MemorySharedContext`] and `leptoskit_web`'s Async SSR pipeline, so full
+//! roundtrip hydration is tested without a browser.
 
 #![cfg(not(target_arch = "wasm32"))]
 
 mod common;
 
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
-use std::task::Waker;
 use std::time::Duration;
 
 use common::*;
-use futures::StreamExt;
-use hydration_context::PinnedFuture;
-use hydration_context::PinnedStream;
-use hydration_context::SerializedDataId;
-use hydration_context::SharedContext;
-use hydration_context::SsrSharedContext;
-use leptos::error::Error;
-use leptos::error::ErrorId;
-use leptos::prelude::*;
-use leptos::reactive::computed::suspense::SuspenseContext;
 use leptoskit_query::*;
+use leptoskit_reactive::MemorySharedContext;
+use leptoskit_reactive::SharedContext as _;
+use leptoskit_reactive::prelude::*;
+use leptoskit_web::html::HtmlNode;
+use leptoskit_web::ssr::HYDRATION_SCRIPT_ID;
+use leptoskit_web::ssr::SsrOptions;
+use leptoskit_web::ssr::render_document_async;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -37,108 +30,29 @@ use serde::Serialize;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Failure(String);
 
-/// The browser's side of hydration: hands out ids in render order and
-/// serves what the server streamed for each.
-#[derive(Debug, Default)]
-struct Browser {
-	id: AtomicUsize,
-	resolved: HashMap<String, String>,
-	hydrated: AtomicBool,
+/// Waits for every async hydration payload on `context` and drains them in
+/// deterministic id order.
+async fn consume_buffers(context: &MemorySharedContext) -> Vec<(u64, String)> {
+	context.wait_idle().await;
+	let mut entries: Vec<(u64, String)> = context.take_all_data().into_iter().collect();
+	entries.sort_by_key(|(id, _)| *id);
+	entries
 }
 
-impl Browser {
-	fn new(resolved: Vec<(SerializedDataId, String)>) -> Arc<Self> {
-		Arc::new(Self {
-			resolved: resolved
-				.into_iter()
-				.map(|(id, data)| (id.into_inner(), data))
-				.collect(),
-			..Self::default()
-		})
-	}
-}
-
-impl SharedContext for Browser {
-	fn is_browser(&self) -> bool {
-		true
-	}
-
-	fn next_id(&self) -> SerializedDataId {
-		SerializedDataId::new(self.id.fetch_add(1, Ordering::Relaxed))
-	}
-
-	fn write_async(&self, _id: SerializedDataId, _fut: PinnedFuture<String>) {}
-
-	fn read_data(&self, id: &SerializedDataId) -> Option<String> {
-		if !self.during_hydration() {
-			return None;
-		}
-
-		self.resolved.get(id.as_str()).cloned()
-	}
-
-	fn await_data(&self, _id: &SerializedDataId) -> Option<String> {
-		None
-	}
-
-	fn pending_data(&self) -> Option<PinnedStream<String>> {
-		None
-	}
-
-	fn during_hydration(&self) -> bool {
-		!self.hydrated.load(Ordering::SeqCst)
-	}
-
-	fn hydration_complete(&self) {
-		self.hydrated.store(true, Ordering::SeqCst);
-	}
-
-	fn get_is_hydrating(&self) -> bool {
-		true
-	}
-
-	fn set_is_hydrating(&self, _is_hydrating: bool) {}
-
-	fn take_errors(&self) -> Vec<(SerializedDataId, ErrorId, Error)> {
-		Vec::new()
-	}
-
-	fn errors(&self, _boundary_id: &SerializedDataId) -> Vec<(ErrorId, Error)> {
-		Vec::new()
-	}
-
-	fn seal_errors(&self, _boundary_id: &SerializedDataId) {}
-
-	fn register_error(&self, _boundary: SerializedDataId, _error_id: ErrorId, _error: Error) {}
-
-	fn defer_stream(&self, _wait_for: PinnedFuture<()>) {}
-
-	fn await_deferred(&self) -> Option<PinnedFuture<()>> {
-		None
-	}
-
-	fn set_incomplete_chunk(&self, _id: SerializedDataId) {}
-
-	fn get_incomplete_chunk(&self, _id: &SerializedDataId) -> bool {
-		false
-	}
-}
-
-/// The context a `<Suspense>` boundary gives its children.
-// The task set's type comes from a crate this one does not depend on.
-#[allow(clippy::default_trait_access)]
+/// The context a suspense boundary gives its children.
 fn suspense_boundary() -> SuspenseContext {
-	SuspenseContext::new(ArcRwSignal::new(Default::default()))
+	SuspenseContext::new()
 }
 
 /// Whether something is holding the boundary.
 fn is_held(suspense: &SuspenseContext) -> bool {
-	!suspense.poll_empty(Waker::noop())
+	suspense.has_pending()
 }
 
 /// What a screen renders from a query's state, as the HTML it would emit.
 /// Every field a view might branch on is in it, so any difference between
 /// the server's render and the browser's first render shows.
+#[allow(clippy::trivially_copy_pass_by_ref)]
 fn render(query: &QueryHandle<u32, Failure>) -> String {
 	format!(
 		"status={:?} fetch={:?} loading={} data={:?} error={:?} failures={}",
@@ -167,12 +81,10 @@ fn scope(calls: Counter, answer: Result<u32, Failure>) -> QueryScope<u32, u32, F
 }
 
 /// Renders the query on the server once it has settled, as a page inside
-/// `<Suspense>` does, returning the HTML and what the server streamed.
-async fn render_on_server(
-	scope: QueryScope<u32, u32, Failure>,
-) -> (String, Vec<(SerializedDataId, String)>) {
+/// suspense does, returning the HTML and what the server streamed.
+async fn render_on_server(scope: QueryScope<u32, u32, Failure>) -> (String, Vec<(u64, String)>) {
 	init();
-	let context = Arc::new(SsrSharedContext::new());
+	let context = MemorySharedContext::new_ssr();
 	let owner = Owner::new_root(Some(context.clone()));
 	let query =
 		owner.with(|| use_query_in(QueryClient::new(), scope, || 1, QueryObserverOptions::new()));
@@ -181,7 +93,7 @@ async fn render_on_server(
 	})
 	.await;
 	let html = owner.with(|| render(&query));
-	let streamed = context.consume_buffers().await;
+	let streamed = consume_buffers(&context).await;
 	owner.cleanup();
 	(html, streamed)
 }
@@ -190,8 +102,8 @@ async fn render_on_server(
 /// returning the browser's context, its owner, and the handle.
 fn hydrate_in_browser(
 	scope: QueryScope<u32, u32, Failure>,
-	streamed: Vec<(SerializedDataId, String)>,
-) -> (Arc<Browser>, Owner, QueryHandle<u32, Failure>) {
+	streamed: Vec<(u64, String)>,
+) -> (Arc<MemorySharedContext>, Owner, QueryHandle<u32, Failure>) {
 	// Made outside the owner: `quiet_client` resets the current owner.
 	let client = quiet_client();
 	hydrate_in_client(client, scope, streamed, QueryObserverOptions::new())
@@ -200,10 +112,10 @@ fn hydrate_in_browser(
 fn hydrate_in_client(
 	client: QueryClient,
 	scope: QueryScope<u32, u32, Failure>,
-	streamed: Vec<(SerializedDataId, String)>,
+	streamed: Vec<(u64, String)>,
 	options: QueryObserverOptions<u32, Failure>,
-) -> (Arc<Browser>, Owner, QueryHandle<u32, Failure>) {
-	let browser = Browser::new(streamed);
+) -> (Arc<MemorySharedContext>, Owner, QueryHandle<u32, Failure>) {
+	let browser = MemorySharedContext::new_hydrate(streamed.into_iter().collect());
 	let owner = Owner::new_root(Some(browser.clone()));
 	let query = owner.with(|| use_query_in(client, scope, || 1, options));
 	(browser, owner, query)
@@ -228,7 +140,7 @@ async fn a_server_error_hydrates_as_the_same_error() {
 		"the browser's first render matches the server's"
 	);
 
-	browser.hydration_complete();
+	browser.set_is_hydrating(false);
 	wait_for("the error is retried once hydrated", || calls.get() == 1).await;
 	wait_for("the retry settles", || {
 		owner.with(|| query.fetch_status()) == FetchStatus::Idle
@@ -271,7 +183,7 @@ async fn fresh_server_data_hydrates_without_a_refetch() {
 	let (browser, owner, query) = hydrate_in_browser(fresh(calls.clone()), streamed);
 	assert_eq!(owner.with(|| render(&query)), server_html);
 
-	browser.hydration_complete();
+	browser.set_is_hydrating(false);
 	settle().await;
 	assert_eq!(calls.get(), 0, "fresh hydrated data is not fetched again");
 	assert_eq!(owner.with(|| query.data()), Some(7));
@@ -291,7 +203,7 @@ async fn stale_server_data_refetches_only_after_hydration() {
 		"a background refetch does not start during hydration"
 	);
 
-	browser.hydration_complete();
+	browser.set_is_hydrating(false);
 	wait_for("the stale data is refetched", || {
 		owner.with(|| query.data()) == Some(8)
 	})
@@ -307,7 +219,7 @@ async fn an_unmounted_query_skips_its_deferred_fetch() {
 	let calls = Counter::new();
 	let (browser, owner, _query) = hydrate_in_browser(scope(calls.clone(), Ok(8)), streamed);
 	owner.cleanup();
-	browser.hydration_complete();
+	browser.set_is_hydrating(false);
 	settle().await;
 	assert_eq!(calls.get(), 0, "nobody is left to show the refetch");
 }
@@ -392,38 +304,31 @@ async fn a_real_suspense_view_renders_the_settled_query() {
 	for answer in [Ok(7), Err(Failure("not found".into()))] {
 		init();
 		let calls = Counter::new();
-		let context = Arc::new(SsrSharedContext::new());
-		let owner = Owner::new_root(Some(context.clone()));
-		let stream = owner.with(|| {
+		let client = QueryClient::new();
+		let scope = scope(calls.clone(), answer.clone()).with_ssr_errors();
+		let output = render_document_async(&SsrOptions::default(), move || {
 			let query = use_query_in(
-				QueryClient::new(),
-				scope(calls.clone(), answer.clone()).with_ssr_errors(),
+				client.clone(),
+				scope.clone(),
 				|| 1,
 				QueryObserverOptions::new(),
 			);
-			Suspense(
-				SuspenseProps::builder()
-					.fallback(|| "Waiting")
-					.children(TypedChildren::to_children(move || move || render(&query)))
-					.build(),
-			)
-			.to_html_stream_in_order()
-		});
-		let html = tokio::time::timeout(Duration::from_secs(3), stream.collect::<String>())
-			.await
-			.expect("the actual Suspense renderer must finish");
-		assert!(!html.contains("loading=true"), "{html}");
+			HtmlNode::text(render(&query))
+		})
+		.await;
+		assert!(output.settled, "the actual Async SSR renderer must settle");
+		assert!(!output.html.contains("loading=true"), "{}", output.html);
 		assert!(
-			html.contains(if answer.is_ok() {
+			output.html.contains(if answer.is_ok() {
 				"status=Success"
 			} else {
 				"status=Error"
 			}),
-			"{html}"
+			"{}",
+			output.html
 		);
 		assert_eq!(calls.get(), 1);
-		assert_eq!(context.consume_buffers().await.len(), 1);
-		owner.cleanup();
+		assert_eq!(output.hydration_entries, 1);
 	}
 }
 
@@ -456,39 +361,47 @@ async fn streamed_errors_cannot_close_the_script_they_are_embedded_in() {
 #[tokio::test]
 async fn the_streamed_document_never_contains_the_payload_raw() {
 	init();
-	let context = Arc::new(SsrSharedContext::new());
-	let owner = Owner::new_root(Some(context.clone()));
 	let failure = Failure("</script><img src=x onerror=alert(1)>".to_owned());
-	let query = owner.with(|| {
-		use_query_in(
-			QueryClient::new(),
-			scope(Counter::new(), Err(failure)).with_ssr_errors(),
+	let client = QueryClient::new();
+	let scope = scope(Counter::new(), Err(failure)).with_ssr_errors();
+	let output = render_document_async(&SsrOptions::default(), move || {
+		let query = use_query_in(
+			client.clone(),
+			scope.clone(),
 			|| 1,
 			QueryObserverOptions::new(),
-		)
-	});
-	let mut chunks = context.pending_data().expect("the server streams data");
-	let mut document = String::new();
+		);
+		HtmlNode::text(render(&query))
+	})
+	.await;
 
-	while let Some(chunk) = chunks.next().await {
-		document.push_str(&chunk);
-	}
+	let marker = format!("id=\"{HYDRATION_SCRIPT_ID}\" type=\"application/json\">");
+	let start = output
+		.html
+		.find(&marker)
+		.expect("hydration script tag present")
+		+ marker.len();
+	let end = output.html[start..]
+		.find("</script>")
+		.expect("closing script tag")
+		+ start;
+	let script_body = &output.html[start..end];
 
-	assert!(document.contains("__RESOLVED_RESOURCES"), "{document}");
-	assert!(document.contains("onerror"), "the error is in {document}");
 	assert!(
-		!document.contains('<'),
-		"nothing can open a tag: {document}"
+		script_body.contains("onerror"),
+		"the error is in {script_body}"
 	);
-	assert_eq!(owner.with(|| query.status()), QueryStatus::Error);
-
-	owner.cleanup();
+	assert!(
+		!script_body.contains('<'),
+		"nothing can open a tag inside the hydration script: {script_body}"
+	);
+	assert!(output.html.contains("status=Error"), "{}", output.html);
 }
 
 #[tokio::test]
 async fn reads_on_the_server_hold_suspense_until_the_fetch_settles() {
 	init();
-	let context = Arc::new(SsrSharedContext::new());
+	let context = MemorySharedContext::new_ssr();
 	let owner = Owner::new_root(Some(context.clone()));
 	let gates = Gates::new();
 	let suspense = suspense_boundary();
@@ -521,7 +434,7 @@ async fn reads_on_the_server_hold_suspense_until_the_fetch_settles() {
 async fn reads_in_the_browser_never_hold_suspense() {
 	let gates = Gates::new();
 	let client = quiet_client();
-	let browser = Browser::new(Vec::new());
+	let browser = MemorySharedContext::new_hydrate(std::collections::HashMap::new());
 	let owner = Owner::new_root(Some(browser));
 	let suspense = suspense_boundary();
 	let query = owner.with(|| {
@@ -615,7 +528,7 @@ async fn reading_a_query_while_another_thread_writes_data_never_panics() {
 		},
 	);
 
-	let owner = Owner::new_root(Some(Arc::new(SsrSharedContext::new())));
+	let owner = Owner::new_root(Some(MemorySharedContext::new_ssr()));
 	let query = owner.with(|| {
 		use_query_in(
 			client.clone(),
@@ -661,7 +574,7 @@ async fn concurrent_ssr_reads_and_writes_never_panic() {
 			.with_name("concurrent-ssr")
 			.with_retry(Retry::never())
 			.with_ssr();
-	let owner = Owner::new_root(Some(Arc::new(SsrSharedContext::new())));
+	let owner = Owner::new_root(Some(MemorySharedContext::new_ssr()));
 	let query = owner.with(|| {
 		use_query_in(
 			client.clone(),

@@ -168,38 +168,30 @@ impl Shell {
 static NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
-#[leptos::component]
-pub fn App() -> impl leptos::prelude::IntoView {
-	motion::provide_runtime();
-	let shell = Shell::new();
-	move || leptoskit::web::render(screen::screen(shell))
+fn mount_demo(target: web_sys::Element) {
+	let owner = Owner::new_root(None);
+	let count = owner.with(|| {
+		motion::provide_runtime();
+		RwSignal::new(0)
+	});
+	leptoskit::web::mount_element_to(target, move || owner.with(|| landing::demo(count))).forget();
 }
-#[cfg(all(target_arch = "wasm32", feature = "web"))]
-#[leptos::component]
-pub fn DemoApp() -> impl leptos::prelude::IntoView {
-	motion::provide_runtime();
-	let count = RwSignal::new(0);
-	move || leptoskit::web::render(landing::demo(count))
-}
+
 /// Mounts the landing page's live example where the page has one, and the
 /// management console everywhere else.
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
-	use wasm_bindgen::JsCast as _;
+	leptoskit_reactive::Executor::init_wasm_bindgen();
 	let document = web_sys::window().and_then(|window| window.document());
 	let target = document
 		.as_ref()
-		.and_then(|document| document.get_element_by_id("live-demo"))
-		.and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok());
+		.and_then(|document| document.get_element_by_id("live-demo"));
 
 	if let Some(target) = target {
 		target.set_text_content(None);
-		leptos::mount::mount_to(target, DemoApp).forget();
+		mount_demo(target);
 	} else {
-		// Mounting starts the executor; the console's chunk loads before it
-		// mounts, so start the executor here.
-		leptoskit_reactive::Executor::init_wasm_bindgen();
 		leptoskit_reactive::Executor::spawn_local(async move {
 			if mount_console().await.is_err()
 				&& let Some(body) = document.and_then(|document| document.body())
@@ -217,13 +209,18 @@ pub fn start() {
 /// downloads only the example and the renderer they share, never the
 /// console's screens, HTTP client and account protocol.
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
-#[leptos::lazy(fallible)]
+#[leptoskit::lazy]
 #[allow(
 	clippy::unnecessary_wraps,
-	reason = "`fallible` returns the chunk's load failure through this `Result`"
+	reason = "`#[leptoskit::lazy]` returns the chunk's load failure through this `Result`"
 )]
-fn mount_console() -> Result<(), leptos::wasm_split::SplitLoaderError> {
-	leptos::mount::mount_to_body(App);
+fn mount_console() -> Result<(), leptoskit::split::SplitLoaderError> {
+	let owner = Owner::new_root(None);
+	let shell = owner.with(|| {
+		motion::provide_runtime();
+		Shell::new()
+	});
+	leptoskit::web::mount_element_to_body(move || owner.with(|| screen::screen(shell))).forget();
 	Ok(())
 }
 #[cfg(all(target_arch = "wasm32", feature = "native"))]

@@ -1,0 +1,161 @@
+//! "Delete account": deleting the account for good, once the person types
+//! a phrase that says they mean it.
+
+use leptoskit_auth::ErrorResponse;
+use leptoskit_auth::client::delete_account;
+use leptoskit_native::Element;
+use leptoskit_native::components::Button;
+use leptoskit_native::components::TextInput;
+use leptoskit_native::components::View;
+use leptoskit_query::MutateCallbacks;
+use leptoskit_query::MutationHandle;
+use leptoskit_query::use_mutation;
+use leptoskit_reactive::Get;
+use leptoskit_reactive::GetUntracked;
+use leptoskit_reactive::RwSignal;
+use leptoskit_reactive::Set;
+use leptoskit_reactive::With;
+use leptoskit_reactive::WithUntracked;
+
+use crate::Element as Part;
+use crate::Messages;
+use crate::parts::field;
+use crate::parts::on_enter;
+use crate::parts::problem;
+use crate::parts::section;
+use crate::proof::Proof;
+use crate::use_appearance;
+use crate::use_messages;
+
+/// The delete account section's state.
+#[derive(Clone, Copy)]
+pub(crate) struct DeleteState {
+	proof: Proof,
+	delete: MutationHandle<(), (), ErrorResponse>,
+	open: RwSignal<bool>,
+	typed: RwSignal<String>,
+	problem: RwSignal<Option<ErrorResponse>>,
+}
+
+impl DeleteState {
+	pub(crate) fn new(proof: Proof) -> Self {
+		Self {
+			proof,
+			delete: use_mutation(delete_account()),
+			open: RwSignal::new(false),
+			typed: RwSignal::new(String::new()),
+			problem: RwSignal::new(None),
+		}
+	}
+
+	pub(crate) fn view(&self) -> Element {
+		let appearance = use_appearance();
+		let messages = use_messages();
+		let this = *self;
+
+		let body = if self.open.get() {
+			let typed = self.typed;
+			let phrase = messages.delete_account_phrase();
+			let deleting = self.delete.is_pending();
+			let prompt = messages.delete_account_prompt(&phrase);
+			let matches = typed.with(|typed| confirms(messages.as_ref(), typed));
+
+			View()
+				.class(appearance.class(Part::Form))
+				.child(field(
+					prompt.clone(),
+					TextInput()
+						.aria_label(prompt)
+						.aria_required(true)
+						.autocomplete("off")
+						.placeholder(phrase)
+						.value(typed.get_untracked())
+						.on_change(move |text| typed.set(text.to_owned()))
+						.on_key(on_enter({
+							let messages = messages.clone();
+							move || {
+								if typed.with_untracked(|typed| confirms(messages.as_ref(), typed))
+								{
+									this.delete();
+								}
+							}
+						}))
+						.class(appearance.class(Part::Input)),
+				))
+				.children(problem(self.problem.get()))
+				.child(
+					View()
+						.class(appearance.class(Part::RowActions))
+						.child(
+							Button(if deleting {
+								messages.working()
+							} else {
+								messages.delete_account_confirm()
+							})
+							.enabled(matches && !deleting)
+							.aria_busy(deleting)
+							.on_press(move || this.delete())
+							.class(appearance.class(Part::DangerButton)),
+						)
+						.child(
+							Button(messages.cancel())
+								.on_press(move || this.close())
+								.class(appearance.class(Part::LinkButton)),
+						),
+				)
+		} else {
+			View().class(appearance.class(Part::RowActions)).child(
+				Button(messages.delete_account())
+					.on_press(move || this.open())
+					.class(appearance.class(Part::DangerButton)),
+			)
+		};
+
+		section(
+			messages.delete_account_title(),
+			messages.delete_account_description(),
+			[body],
+		)
+	}
+
+	fn open(&self) {
+		self.typed.set(String::new());
+		self.problem.set(None);
+		self.open.set(true);
+	}
+
+	fn close(&self) {
+		self.typed.set(String::new());
+		self.problem.set(None);
+		self.open.set(false);
+	}
+
+	/// Deletes the account; the button only offers it once the phrase is
+	/// typed. On success the session ends, and the app goes wherever
+	/// signed-out people go.
+	fn delete(&self) {
+		if self.delete.is_pending() {
+			return;
+		}
+		let this = *self;
+		self.problem.set(None);
+		self.delete.mutate_with(
+			(),
+			MutateCallbacks::new()
+				.on_success(move |_| this.close())
+				.on_error(move |args| {
+					if !this.proof.refused(&args.error, move || this.delete()) {
+						this.problem.set(Some(args.error));
+					}
+				}),
+		);
+	}
+}
+
+/// Whether `typed` is the phrase that confirms, without regard to case or
+/// the spaces around it.
+fn confirms(messages: &dyn Messages, typed: &str) -> bool {
+	typed
+		.trim()
+		.eq_ignore_ascii_case(messages.delete_account_phrase().trim())
+}

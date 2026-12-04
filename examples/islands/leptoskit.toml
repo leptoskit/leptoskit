@@ -3,7 +3,7 @@
 schema_version = 0
 
 # `leptoskit build` in this directory builds the server with `ssr`, the wasm
-# client with `hydrate`, and both with `leptos/islands`, then splits the
+# client with `hydrate`, and both with `leptoskit/islands`, then splits the
 # lazy island into a chunk of its own.
 [app]
 name = "islands_example"

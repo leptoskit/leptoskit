@@ -54,7 +54,7 @@ async fn pages_append_until_the_end() {
 
 	let (owner, posts) = owned(|| {
 		let client = client.clone();
-		leptos::prelude::provide_context(client);
+		leptoskit_reactive::provide_context(client);
 		use_infinite_query(scope.clone(), || "feed")
 	});
 	wait_for("first page", || posts.data().is_some()).await;
@@ -89,7 +89,7 @@ async fn previous_pages_prepend() {
 	let scope = feed(calls.clone(), 9).with_initial_page_param_fn(|_| 6);
 
 	let (owner, posts) = owned(|| {
-		leptos::prelude::provide_context(client.clone());
+		leptoskit_reactive::provide_context(client.clone());
 		use_infinite_query(scope.clone(), || "feed")
 	});
 	wait_for("first page", || posts.data().is_some()).await;
@@ -111,7 +111,7 @@ async fn max_pages_trims_the_far_end() {
 	let scope = feed(calls.clone(), 12).with_max_pages(2);
 
 	let (owner, posts) = owned(|| {
-		leptos::prelude::provide_context(client.clone());
+		leptoskit_reactive::provide_context(client.clone());
 		use_infinite_query(scope.clone(), || "feed")
 	});
 	wait_for("first page", || posts.data().is_some()).await;
@@ -145,7 +145,7 @@ async fn refetch_reloads_every_page_in_order() {
 	let scope = feed(calls.clone(), 9);
 
 	let (owner, posts) = owned(|| {
-		leptos::prelude::provide_context(client.clone());
+		leptoskit_reactive::provide_context(client.clone());
 		use_infinite_query(scope.clone(), || "feed")
 	});
 	wait_for("first page", || posts.data().is_some()).await;
@@ -174,7 +174,7 @@ async fn direction_flags_track_the_fetch_in_flight() {
 	let scope = feed(calls.clone(), 9);
 
 	let (owner, posts) = owned(|| {
-		leptos::prelude::provide_context(client.clone());
+		leptoskit_reactive::provide_context(client.clone());
 		use_infinite_query(scope.clone(), || "feed")
 	});
 	wait_for("first page", || posts.data().is_some()).await;
@@ -207,7 +207,7 @@ async fn a_failing_page_reports_its_direction() {
 	.with_retry(Retry::never());
 
 	let (owner, posts) = owned(|| {
-		leptos::prelude::provide_context(client.clone());
+		leptoskit_reactive::provide_context(client.clone());
 		use_infinite_query(scope.clone(), || ())
 	});
 	wait_for("first page", || posts.data().is_some()).await;

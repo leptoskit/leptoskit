@@ -7,6 +7,7 @@
 use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
+#[cfg(feature = "ssr")]
 use std::time::Duration;
 
 use leptoskit_native::Color;
@@ -32,10 +33,12 @@ use leptoskit_reactive::flight_recorder;
 use leptoskit_web::HYDRATION_SCRIPT_ID;
 use leptoskit_web::HtmlNode;
 use leptoskit_web::MemoryDom;
+#[cfg(feature = "ssr")]
 use leptoskit_web::MetaContext;
 use leptoskit_web::RawHtml;
 use leptoskit_web::ShellOptions;
 use leptoskit_web::SsrOptions;
+#[cfg(feature = "ssr")]
 use leptoskit_web::SuspenseContext;
 use leptoskit_web::compile_element;
 use leptoskit_web::error_boundary;
@@ -51,8 +54,11 @@ use leptoskit_web::render_document_sync;
 use leptoskit_web::render_element_to_string;
 use leptoskit_web::render_island;
 use leptoskit_web::render_to_string;
+#[cfg(feature = "ssr")]
 use leptoskit_web::set_meta;
+#[cfg(feature = "ssr")]
 use leptoskit_web::set_title;
+#[cfg(feature = "ssr")]
 use leptoskit_web::suspense;
 use leptoskit_web::vdom::VElement;
 use leptoskit_web::vdom::VNode;
@@ -62,6 +68,7 @@ use serde::Serialize;
 
 /// Writes the settled value into the page's shared context, as a resource
 /// does once its future finishes.
+#[cfg(feature = "ssr")]
 fn write_settled(shared: Option<&dyn leptoskit_reactive::SharedContext>) {
 	if let Some(shared) = shared {
 		let id = shared.next_id();
@@ -561,7 +568,7 @@ async fn axum_router_handles_ssr_params_headers_and_redirects() {
 	assert_eq!(normalize_axum_path("/"), "/");
 
 	let options = SsrOptions::new(ShellOptions::new("my_app"));
-	let app = Router::new().leptoskit_routes(options, &["/", "/users/:id", "/old"], || {
+	let app = Router::new().leptoskit_routes(options, ["/", "/users/:id", "/old"], || {
 		let parts = RequestParts::current().expect("RequestParts in SSR context");
 		match parts.path() {
 			"/old" => {
