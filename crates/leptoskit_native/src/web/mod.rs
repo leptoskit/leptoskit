@@ -18,12 +18,10 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use leptos::either::Either;
-use leptos::ev;
 use leptos::html;
 use leptos::prelude::*;
 use leptos::tachys::html::attribute::Attribute;
 use leptos::tachys::html::attribute::custom::custom_attribute;
-use leptos::tachys::html::event::on;
 use wasm_bindgen::JsCast;
 
 use crate::Capitalize;
@@ -42,6 +40,7 @@ mod bound;
 mod controls;
 mod keyed;
 mod labels;
+mod listen;
 mod motion;
 mod overlay;
 #[cfg(feature = "rive")]
@@ -1242,7 +1241,9 @@ fn link_href(kind: NativeKind, props: &mut NativeProps) -> Option<String> {
 }
 
 /// The DOM listeners a node carries, attached only for event slots the node
-/// (or its scroll ancestor chain) actually handles.
+/// (or its scroll ancestor chain) actually handles. Each stays attached while
+/// the node is rebuilt and calls the handlers of the latest render
+/// ([`listen`]).
 fn listeners(
 	handlers: Option<Handlers>,
 	scroll_chain: Option<Vec<Handlers>>,
@@ -1275,7 +1276,9 @@ fn listeners(
 
 	let click = if has_press {
 		let press = Arc::clone(handlers.as_ref().expect("press handler present"));
-		Either::Left(on(ev::click, move |event| {
+		Either::Left(listen::listen("click", move |event| {
+			let event: web_sys::MouseEvent = event.unchecked_into();
+
 			if !controls::interactive(&event) || controls::typed_target(&event) {
 				return;
 			}
@@ -1296,14 +1299,14 @@ fn listeners(
 
 	let keydown = if listens_for_keys || has_submit || (custom_control && has_press) {
 		let keys = Arc::clone(handlers.as_ref().expect("keydown handler present"));
-		Either::Left(on(ev::keydown, move |event| {
+		Either::Left(listen::listen("keydown", move |event| {
 			on_keydown(
 				keys.as_ref(),
 				keys.as_ref(),
 				keys.as_ref(),
 				listens_for_keys,
 				custom_control,
-				&event,
+				event.unchecked_ref(),
 			);
 		}))
 	} else {
@@ -1312,12 +1315,12 @@ fn listeners(
 
 	let focusin = if has_focus {
 		let focus = Arc::clone(handlers.as_ref().expect("focus handler present"));
-		Either::Left(on(ev::focusin, move |event| {
-			if !controls::interactive(event.as_ref()) {
+		Either::Left(listen::listen("focusin", move |event| {
+			if !controls::interactive(&event) {
 				return;
 			}
 
-			dispatch(&focus, &NativeEvent::Focus, event.as_ref());
+			dispatch(&focus, &NativeEvent::Focus, &event);
 		}))
 	} else {
 		Either::Right(())
@@ -1325,19 +1328,19 @@ fn listeners(
 
 	let focusout = if has_blur {
 		let blur = handlers.expect("blur handler present");
-		Either::Left(on(ev::focusout, move |event| {
-			if !controls::interactive(event.as_ref()) {
+		Either::Left(listen::listen("focusout", move |event| {
+			if !controls::interactive(&event) {
 				return;
 			}
 
-			dispatch(&blur, &NativeEvent::Blur, event.as_ref());
+			dispatch(&blur, &NativeEvent::Blur, &event);
 		}))
 	} else {
 		Either::Right(())
 	};
 
 	let scroll = match scroll_chain {
-		Some(scroll_chain) => Either::Left(on(ev::scroll, move |event| {
+		Some(scroll_chain) => Either::Left(listen::listen("scroll", move |event| {
 			on_scroll(&scroll_chain, &event);
 		})),
 		None => Either::Right(()),
@@ -1815,9 +1818,9 @@ fn text_input(
 		.value(value.clone())
 		.attr("data-lk-value", value)
 		.directive(controls::restore_input, ())
-		.on(ev::input, move |event| {
+		.add_any_attr(listen::listen("input", move |event| {
 			controls::text_event(&event, &chain);
-		})
+		}))
 		.add_any_attr(attrs)
 		.into_any()
 }
@@ -1852,9 +1855,9 @@ fn text_area(
 		.prop("value", value.clone())
 		.attr("data-lk-value", value.clone())
 		.directive(controls::restore_input, ())
-		.on(ev::input, move |event| {
+		.add_any_attr(listen::listen("input", move |event| {
 			controls::text_event(&event, &chain);
-		})
+		}))
 		.child(value)
 		.add_any_attr(attrs)
 		.into_any()
