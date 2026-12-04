@@ -39,4 +39,6 @@ expression: "readable(desktop.palette(Appearance::Light))"
 "Sign-ins and changes to your account, ne"   #4d4558 on #fffdf8  8.95
 "Signed in"                                  #16111f on #fffdf8 18.22
 "18 November 2026, 09:00 UTC · Firefox 13"   #4d4558 on #fffdf8  8.95
+"Delete account"                             #16111f on #fffdf8 18.22
+"Deletes your account and everything in i"   #4d4558 on #fffdf8  8.95
 "Sign out"                                   #b8233f on #fffdf8  6.17

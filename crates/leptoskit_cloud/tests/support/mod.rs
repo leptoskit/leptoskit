@@ -15,6 +15,7 @@ pub mod databases;
 pub mod domains;
 pub mod grants;
 pub mod invites;
+pub mod leaving;
 pub mod limits;
 pub mod notifications;
 pub mod publishing;

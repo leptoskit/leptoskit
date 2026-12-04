@@ -246,7 +246,10 @@ impl Element {
 			| Self::Form
 			| Self::Providers
 			| Self::SectionHeader
-			| Self::Menu => "flex-col",
+			| Self::Menu
+			// A column, so a long message wraps inside its box.
+			| Self::Alert
+			| Self::Notice => "flex-col",
 			Self::Section => "flex-col md:flex-row",
 			// Beside the navigation or a section's title they take the rest
 			// of the row; stacked under it, they're as tall as what they hold.
@@ -258,7 +261,6 @@ impl Element {
 			Self::Codes => "flex-row flex-wrap",
 			Self::ProviderRow => "flex-row flex-wrap justify-center",
 			Self::Input | Self::CodeInput => "w-full",
-			Self::Alert | Self::Notice => "flex-row items-start",
 			Self::PrimaryButton
 			| Self::SecondaryButton
 			| Self::DangerButton

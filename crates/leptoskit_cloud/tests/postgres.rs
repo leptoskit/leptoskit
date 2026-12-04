@@ -16,6 +16,7 @@ mod support;
 mod postgres;
 
 use support::App;
+use support::leaving;
 use support::scenarios;
 
 /// A control plane over a fresh, migrated database on its own Postgres,
@@ -35,6 +36,20 @@ async fn app() -> Option<(postgres::Postgres, App)> {
 async fn a_personal_organization_is_made_once() {
 	if let Some((_postgres, app)) = app().await {
 		scenarios::a_personal_organization_is_made_once(&app).await;
+	}
+}
+
+#[tokio::test]
+async fn deleting_an_account_takes_its_own_organization_and_leaves_others() {
+	if let Some((_postgres, app)) = app().await {
+		leaving::deleting_an_account_takes_its_own_organization_and_leaves_others(&app).await;
+	}
+}
+
+#[tokio::test]
+async fn an_account_that_must_hand_things_over_first_says_what() {
+	if let Some((_postgres, app)) = app().await {
+		leaving::an_account_that_must_hand_things_over_first_says_what(&app).await;
 	}
 }
 
