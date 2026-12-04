@@ -321,6 +321,133 @@ fn apple_context_requires_a_complete_native_implementation() {
 	}
 }
 
+/// The generated iOS and macOS registrants construct each Swift plugin as
+/// `Type(context: context)` or `Type()`, following `apple-context`. A
+/// disagreement compiles until an app selects the plugin, so check every crate
+/// that declares an Apple type.
+#[test]
+fn apple_context_matches_the_swift_initialiser() {
+	// Known disagreements outside this change: each declares
+	// `apple-context = true` while its Swift type offers only `init()`, so an
+	// app that selects one still fails to compile. Settling whether each wants
+	// `NativePluginContext` is a separate decision; delete an entry once the
+	// crate agrees.
+	const KNOWN: &[&str] = &[
+		"leptoskit_plugin_live_photo", // `LivePhotoPlugin`: `public init()`
+		"leptoskit_plugin_maps",       // `MapsPlugin`: `public init()`
+		"leptoskit_plugin_video_thumbnails", // `VideoThumbnailsPlugin`: `public init() {}`
+	];
+
+	let crates = Path::new(env!("CARGO_MANIFEST_DIR"))
+		.parent()
+		.and_then(Path::parent)
+		.expect("the CLI crate lives in the workspace")
+		.join("crates");
+	let mut manifests: Vec<PathBuf> = std::fs::read_dir(&crates)
+		.unwrap()
+		.filter_map(|entry| Some(entry.ok()?.path().join("Cargo.toml")))
+		.filter(|manifest| manifest.is_file())
+		.collect();
+	manifests.sort();
+	let mut mismatches = Vec::new();
+
+	for manifest in manifests {
+		let directory = manifest.parent().unwrap();
+		let name = directory.file_name().unwrap().to_string_lossy();
+
+		if KNOWN.contains(&name.as_ref()) {
+			continue;
+		}
+
+		let document: toml::Value =
+			toml::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
+		let Some(runtime) = document
+			.get("package")
+			.and_then(|package| package.get("metadata"))
+			.and_then(|metadata| metadata.get("leptoskit"))
+			.and_then(|leptoskit| leptoskit.get("runtime"))
+		else {
+			continue;
+		};
+		let Some(ty) = runtime.get("apple-type").and_then(toml::Value::as_str) else {
+			continue;
+		};
+		let context = runtime
+			.get("apple-context")
+			.and_then(toml::Value::as_bool)
+			.unwrap_or(false);
+		let Some((path, source)) = swift_type(&directory.join("apple"), ty) else {
+			mismatches.push(format!(
+				"{name}: `apple-type = {ty}` has no Swift declaration"
+			));
+			continue;
+		};
+		let context_init = source.contains("init(context:");
+
+		if context && !context_init {
+			mismatches.push(format!(
+				"{name}: `apple-context = true` but {} has no `init(context:`",
+				path.display()
+			));
+		} else if !context && context_init && !source.contains("init()") {
+			mismatches.push(format!(
+				"{name}: `apple-context = false` but {} only initialises from a context",
+				path.display()
+			));
+		}
+	}
+
+	assert!(
+		mismatches.is_empty(),
+		"apple-context disagrees with the Swift plugin types:\n{}",
+		mismatches.join("\n")
+	);
+}
+
+/// The Swift file in `directory` that declares `ty`, with its source.
+fn swift_type(directory: &Path, ty: &str) -> Option<(PathBuf, String)> {
+	let name = ty.rsplit('.').next().unwrap();
+	let mut files = Vec::new();
+	swift_files(directory, &mut files);
+
+	for file in files {
+		let Ok(source) = std::fs::read_to_string(&file) else {
+			continue;
+		};
+		let declares = ["actor", "class", "enum", "struct"].iter().any(|keyword| {
+			let declaration = format!("{keyword} {name}");
+			source.match_indices(&declaration).any(|(start, _)| {
+				!source[start + declaration.len()..]
+					.starts_with(|character: char| character.is_alphanumeric() || character == '_')
+			})
+		});
+
+		if declares {
+			return Some((file, source));
+		}
+	}
+
+	None
+}
+
+fn swift_files(directory: &Path, files: &mut Vec<PathBuf>) {
+	let Ok(entries) = std::fs::read_dir(directory) else {
+		return;
+	};
+
+	for entry in entries.flatten() {
+		let path = entry.path();
+		if path.is_dir() {
+			swift_files(&path, files);
+		} else if path
+			.extension()
+			.is_some_and(|extension| extension == "swift")
+		{
+			files.push(path);
+		}
+	}
+}
+
 #[test]
 fn arkts_plugins_need_an_identifier_type_for_their_context() {
 	let mut config = LeptoskitConfig::default();

@@ -342,6 +342,55 @@ fn ios_passes_presentation_context_only_to_plugins_that_request_it() {
 	std::fs::remove_dir_all(root).unwrap();
 }
 
+/// The camera's metadata asks for no presentation context, so the generated
+/// registrant constructs it with the `init()` its Swift ships.
+#[test]
+fn the_camera_plugin_registers_without_a_presentation_context() {
+	let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
+		"leptoskit-camera-registrant-{}",
+		std::process::id()
+	));
+	let bridge = root.join("sdk/leptoskit_bridge_ffi");
+	write(&bridge.join("Package.swift"), "// bridge").unwrap();
+	let manifest =
+		Path::new(env!("CARGO_MANIFEST_DIR")).join("../leptoskit_plugin_camera/Cargo.toml");
+	let document: toml::Value =
+		toml::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
+	let mut plugin: super::super::registry::Plugin = serde_json::from_value(
+		serde_json::to_value(document["package"]["metadata"]["leptoskit"]["runtime"].clone())
+			.unwrap(),
+	)
+	.unwrap();
+	plugin.directory = manifest.parent().unwrap().to_path_buf();
+	plugin.package_name = "leptoskit_plugin_camera".into();
+	let registry = Registry {
+		package: "demo".into(),
+		plugins: vec![plugin],
+		support: vec![],
+		bridge,
+		target: root.join("target"),
+		host_features: vec![],
+		devtools_feature: None,
+		compiled_feature: None,
+		missing: Vec::new(),
+		scene3d: false,
+	};
+	ios::generate(
+		&root,
+		&leptoskit_config::LeptoskitConfig::default(),
+		&registry,
+	)
+	.unwrap();
+	let source =
+		std::fs::read_to_string(root.join(".leptoskit/ios/GeneratedPlugins.swift")).unwrap();
+	assert!(source.contains("CameraPlugin()"), "{source}");
+	assert!(
+		!source.contains("CameraPlugin(context: context)"),
+		"{source}"
+	);
+	std::fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn native_package_copy_removes_stale_sources_and_rejects_output_symlinks() {
 	let root = std::env::temp_dir().join(format!("leptoskit-package-copy-{}", std::process::id()));
