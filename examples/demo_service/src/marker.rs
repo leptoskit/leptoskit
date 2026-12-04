@@ -55,8 +55,9 @@ use sha2::Sha256;
 /// each account asks for first, format 15 which passkeys a password
 /// manager saved on its own, and format 16 what operators do: why and
 /// until when an account is disabled, who did each thing to it, and who
-/// is signed in as it.
-pub const GENERATION_FORMAT: u32 = 16;
+/// is signed in as it. Format 17 includes organizations, their members
+/// and invitations, and the organization each session works in.
+pub const GENERATION_FORMAT: u32 = 17;
 
 /// `published` inside the generation directory.
 const FILE: &str = "published";

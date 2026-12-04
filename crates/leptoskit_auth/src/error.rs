@@ -171,6 +171,18 @@ pub enum AuthError {
 	/// without a reason. The message says which.
 	#[error("{0}")]
 	OperatorRefused(&'static str),
+	/// The organization doesn't allow it: the person's role there may not,
+	/// it would leave the organization without an owner, or the request
+	/// breaks a rule, such as a slug with spaces. The message says which.
+	#[error("{0}")]
+	OrganizationRefused(&'static str),
+	/// Another organization already has that slug.
+	#[error("another organization already has that address; try another")]
+	SlugTaken,
+	/// The invitation's link is wrong, was already answered or taken back,
+	/// or expired.
+	#[error("that invitation doesn't work anymore; ask for a new one")]
+	InvalidInvitation,
 	/// This server or this device can't do that yet, such as passkeys
 	/// without the `passkey` feature.
 	#[error("{0}")]

@@ -144,6 +144,11 @@ pub struct Session {
 	/// session never counts as stepped up.
 	#[db(on_delete = cascade, private)]
 	pub impersonator_id: Option<Id<Account>>,
+	/// The organization the session is working in, which the person
+	/// chooses among theirs: the app scopes what it shows by it. `None` for
+	/// their own things, or when the app has no organizations.
+	#[db(on_delete = set_null)]
+	pub organization_id: Option<Id<Organization>>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
 }
@@ -327,6 +332,22 @@ pub enum EventKind {
 	Enabled,
 	/// An operator signed in as the account, to see what its owner sees.
 	Impersonated,
+	/// They made an organization, and are its owner. `detail` names it.
+	OrganizationCreated,
+	/// They deleted an organization they owned. `detail` names it.
+	OrganizationDeleted,
+	/// They joined an organization, from an invitation. `detail` names it.
+	OrganizationJoined,
+	/// They left an organization. `detail` names it.
+	OrganizationLeft,
+	/// Someone who may manage an organization's members removed them from
+	/// it. `detail` names it.
+	OrganizationRemoved,
+	/// Their role in an organization changed. `detail` names it and the
+	/// new role.
+	OrganizationRoleChanged,
+	/// They invited someone to an organization. `detail` names it.
+	OrganizationInvited,
 }
 
 /// The audit trail: what happened to an account, and from where. Never
@@ -601,6 +622,109 @@ pub struct RateLimit {
 	pub count: i32,
 }
 
+/// A group of people who share the app's things, such as a company: its
+/// members each have a role, which says what they may do in it. Only
+/// members see it.
+#[table(name = "organizations", pack = "auth", public, live)]
+#[policy(select, |organization, cx| cx.exists(Membership::query()
+	.filter(|member| member.organization_id.eq(organization.id)
+		& member.account_id.eq(cx.setting::<crate::SignedIn>()))))]
+pub struct Organization {
+	pub id: Id<Self>,
+	/// What addresses and other apps call it, such as `acme`: lowercase
+	/// letters, digits, and dashes, unique.
+	#[db(unique, min_len = 2, max_len = 48)]
+	pub slug: String,
+	/// What people call it, such as "Acme".
+	#[db(min_len = 1, max_len = 100)]
+	pub name: String,
+	/// Its logo, as an `https` address.
+	#[db(max_len = 2048)]
+	pub image_url: Option<String>,
+	/// Who made it, while their account exists.
+	#[db(on_delete = set_null, private)]
+	pub created_by: Option<Id<Account>>,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+	#[db(updated_at)]
+	pub updated_at: Timestamp,
+}
+
+/// Someone in an organization, with their role there: one row per person
+/// and organization. People see their own memberships; who else is in an
+/// organization comes from `Auth::members`, since a policy that counted
+/// this table's own rows couldn't be row-level security.
+#[table(
+	name = "memberships",
+	pack = "auth",
+	public,
+	live,
+	unique(organization_id, account_id),
+	index(account_id)
+)]
+#[policy(select, |member, cx| member.account_id.eq(cx.setting::<crate::SignedIn>()))]
+pub struct Membership {
+	pub id: Id<Self>,
+	#[db(on_delete = cascade, backlink = members)]
+	pub organization_id: Id<Organization>,
+	#[db(on_delete = cascade, backlink = memberships)]
+	pub account_id: Id<Account>,
+	/// Their role, such as `owner`, `admin`, `member`, or one of the app's
+	/// own.
+	#[db(min_len = 1, max_len = 64)]
+	pub role: String,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+	#[db(updated_at)]
+	pub updated_at: Timestamp,
+}
+
+/// An invitation to join an organization, sent by email. Its link works
+/// once, until it expires, for whoever has the invited address on their
+/// account; only the link token's hash is kept.
+#[table(
+	name = "invitations",
+	pack = "auth",
+	index(organization_id),
+	index(email)
+)]
+#[policy(select, |_, _| leptoskit_db::Expr::never())]
+pub struct Invitation {
+	pub id: Id<Self>,
+	#[db(on_delete = cascade)]
+	pub organization_id: Id<Organization>,
+	/// The invited address, trimmed and lowercased.
+	#[db(private)]
+	pub email: leptoskit_db::Email,
+	/// The role joining gives.
+	#[db(min_len = 1, max_len = 64)]
+	pub role: String,
+	/// The SHA-256 of the link's token.
+	#[db(unique, secret)]
+	pub token_hash: Vec<u8>,
+	pub expires_at: Timestamp,
+	/// Who sent it, while their account exists.
+	#[db(on_delete = set_null)]
+	pub invited_by: Option<Id<Account>>,
+	/// When it was accepted, declined, or revoked: then it's done.
+	pub closed_at: Option<Timestamp>,
+	/// How it was closed.
+	pub outcome: Option<InvitationOutcome>,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+}
+
+/// How an [`Invitation`] ended.
+#[derive(Enum, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum InvitationOutcome {
+	/// The invited person joined.
+	Accepted,
+	/// The invited person said no.
+	Declined,
+	/// Someone who manages the organization's members took it back.
+	Revoked,
+}
+
 leptoskit_db::schema_pack!(
 	name = "auth",
 	tables = [
@@ -618,5 +742,8 @@ leptoskit_db::schema_pack!(
 		Wallet,
 		MergedAccount,
 		RateLimit,
+		Organization,
+		Membership,
+		Invitation,
 	],
 );

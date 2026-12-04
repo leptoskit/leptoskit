@@ -111,6 +111,8 @@ mod oauth;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod operators;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
+mod organizations;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
 #[cfg_attr(
 	not(all(feature = "axum", feature = "passkey")),
 	allow(dead_code, reason = "the ceremonies and their routes use it")
@@ -221,6 +223,8 @@ pub use mail::DefaultEmailRenderer;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use mail::EmailRenderer;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use mail::InvitationEmail;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use mail::Mail;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use mail::MailError;
@@ -280,6 +284,8 @@ pub use operators::IMPERSONATION_LIFETIME;
 pub use operators::OPERATOR_WINDOW;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use operators::Operator;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use organizations::OrganizationOptions;
 pub use passkey_providers::passkey_provider;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use passkeys::PasskeyAdded;

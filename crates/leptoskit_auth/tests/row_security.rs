@@ -25,6 +25,9 @@ fn the_auth_tables_export_as_row_level_security() {
 		"\"id\" = NULLIF(current_setting('leptoskit.account', true), '')::uuid"
 	);
 	assert!(using("sessions").contains("\"account_id\" = NULLIF"));
+	// Organizations read memberships, which read only the account's own.
+	assert!(using("memberships").contains("\"account_id\" = NULLIF"));
+	assert!(using("organizations").contains("memberships"));
 	// Tables nobody reads directly stay closed to raw SQL too.
 	assert!(
 		schema

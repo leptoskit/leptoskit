@@ -638,6 +638,10 @@ impl Auth {
 			),
 		};
 
+		#[cfg(feature = "organizations")]
+		let organization_id = self.starting_organization(connection, account).await?;
+		#[cfg(not(feature = "organizations"))]
+		let organization_id = None;
 		let session = NewSession {
 			account_id: account,
 			token_hash: token.hash(),
@@ -662,6 +666,7 @@ impl Auth {
 			device_hash: request.device_key.as_ref().map(SessionToken::hash),
 			revoked_at: None,
 			impersonator_id: request.actor,
+			organization_id,
 		}
 		.insert(connection)
 		.await?;

@@ -100,6 +100,7 @@ impl Auth {
 			block_subaddresses: auth.addresses.block_subaddresses,
 		});
 		builder = human_check(builder, auth)?;
+		builder = organizations(builder, auth)?;
 		builder = providers(builder, auth)?;
 		mailer(builder, auth)
 	}
@@ -315,6 +316,38 @@ fn human_check(builder: AuthBuilder, auth: &AuthConfig) -> Result<AuthBuilder> {
 			"[auth.human_check] runs Cloudflare Turnstile; turn on leptoskit_auth's `turnstile` \
 			 feature"
 				.into(),
+		));
+	}
+
+	Ok(builder)
+}
+
+/// Adds `[auth.organizations]`.
+#[cfg(feature = "organizations")]
+#[expect(
+	clippy::unnecessary_wraps,
+	reason = "matches the build without the feature"
+)]
+fn organizations(builder: AuthBuilder, auth: &AuthConfig) -> Result<AuthBuilder> {
+	let Some(organizations) = &auth.organizations else {
+		return Ok(builder);
+	};
+
+	Ok(builder.organizations(crate::OrganizationOptions {
+		self_serve: organizations.self_serve,
+		max_owned: organizations.max_owned,
+		invitation_lifetime: Duration::from_secs(u64::from(organizations.invitation_days) * DAY),
+		invitation_page: organizations.invitation_page.clone(),
+		default_role: organizations.default_role.clone(),
+		roles: organizations.roles.clone(),
+	}))
+}
+
+#[cfg(not(feature = "organizations"))]
+fn organizations(builder: AuthBuilder, auth: &AuthConfig) -> Result<AuthBuilder> {
+	if auth.organizations.is_some() {
+		return Err(AuthError::Config(
+			"[auth.organizations] needs leptoskit_auth's `organizations` feature".into(),
 		));
 	}
 

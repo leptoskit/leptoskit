@@ -1074,6 +1074,8 @@ impl Auth {
 			.set(|row| row.is_primary, false)
 			.run(tx)
 			.await?;
+		#[cfg(feature = "organizations")]
+		self.merge_memberships(tx, survivor, absorbed).await?;
 		// The other account's history stays, on the account it became.
 		Event::update()
 			.filter(|row| row.account_id.eq(Some(absorbed)))

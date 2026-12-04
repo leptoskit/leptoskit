@@ -131,6 +131,12 @@ pub(crate) struct Inner {
 	/// Where new passwords are checked for breaches, when that's on.
 	#[cfg(feature = "password")]
 	pub breaches: Option<Arc<dyn crate::BreachedPasswords>>,
+	/// How organizations work, when the app has them.
+	#[cfg_attr(
+		not(feature = "organizations"),
+		allow(dead_code, reason = "only the organizations feature reads it")
+	)]
+	pub organizations: Option<crate::OrganizationOptions>,
 }
 
 impl Auth {
@@ -174,6 +180,7 @@ impl Auth {
 			passwords: None,
 			#[cfg(feature = "password")]
 			breaches: None,
+			organizations: None,
 		}
 	}
 
@@ -237,6 +244,7 @@ pub struct AuthBuilder {
 	addresses: crate::AddressRules,
 	operator_roles: Vec<String>,
 	methods: Option<Vec<String>>,
+	organizations: Option<crate::OrganizationOptions>,
 	solana: crate::SolanaOptions,
 	on_merge: Option<crate::merge::MergeHooks>,
 	native: NativeApps,
@@ -465,6 +473,15 @@ impl AuthBuilder {
 		self
 	}
 
+	/// Turns organizations on: people make them, invite others by email,
+	/// give members roles, and choose the one their session works in.
+	/// Needs the `organizations` feature. `[auth.organizations]` in
+	/// `leptoskit.toml` sets them.
+	pub fn organizations(mut self, options: crate::OrganizationOptions) -> Self {
+		self.organizations = Some(options);
+		self
+	}
+
 	/// Names the ways people may sign in, such as
 	/// `["email", "oidc:main"]`: `email` (emailed codes), `password`,
 	/// `passkey`, `wallet`, or a provider as `<kind>:<id>`, or `<id>` for
@@ -629,6 +646,16 @@ impl AuthBuilder {
 			}
 		}
 
+		if let Some(options) = &self.organizations {
+			if !cfg!(feature = "organizations") {
+				return Err(AuthError::Config(
+					"organizations need leptoskit_auth's `organizations` feature".into(),
+				));
+			}
+
+			options.check()?;
+		}
+
 		#[cfg(feature = "password")]
 		let breaches = self
 			.passwords
@@ -680,6 +707,7 @@ impl AuthBuilder {
 				passwords: self.passwords,
 				#[cfg(feature = "password")]
 				breaches,
+				organizations: self.organizations,
 			}),
 		})
 	}

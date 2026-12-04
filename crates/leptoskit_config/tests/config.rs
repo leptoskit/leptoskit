@@ -1705,7 +1705,43 @@ fn a_bot_check_is_off_unless_set_up() {
 		["support", "admin"]
 	);
 
+	let config = load("auth_no_organizations", "[auth]\n").expect("load");
+	assert_eq!(config.auth.expect("auth").organizations, None);
+	let config = load(
+		"auth_organizations",
+		"[auth.organizations]\ninvitation_days = 3\n[auth.organizations.roles]\nbilling = \
+		 [\"billing:manage\"]\n",
+	)
+	.expect("load");
+	let organizations = config
+		.auth
+		.expect("auth")
+		.organizations
+		.expect("organizations");
+	assert!(organizations.self_serve);
+	assert_eq!(organizations.max_owned, 10);
+	assert_eq!(organizations.invitation_days, 3);
+	assert_eq!(organizations.invitation_page, "/join");
+	assert_eq!(organizations.default_role, "member");
+	assert_eq!(organizations.roles["billing"], ["billing:manage"]);
+
 	for (settings, message) in [
+		(
+			"[auth.organizations]\ninvitation_days = 0",
+			"invitation_days",
+		),
+		(
+			"[auth.organizations]\ninvitation_page = \"join\"",
+			"invitation_page",
+		),
+		(
+			"[auth.organizations]\ndefault_role = \"billing\"",
+			"default_role `billing`",
+		),
+		(
+			"[auth.organizations.roles]\nowner = [\"a:b\"]",
+			"can't name `owner`",
+		),
 		(
 			"[auth.addresses]\nallow = [\"example\"]",
 			"auth.addresses entry `example`",

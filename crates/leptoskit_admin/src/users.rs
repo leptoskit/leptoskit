@@ -313,6 +313,17 @@ fn what(kind: EventKind, detail: Option<&str>) -> String {
 		EventKind::Disabled => "Disabled".to_owned(),
 		EventKind::Enabled => "Enabled again".to_owned(),
 		EventKind::Impersonated => "Support signed in as them".to_owned(),
+		EventKind::OrganizationCreated => named("Made an organization", "Made"),
+		EventKind::OrganizationDeleted => named("Deleted an organization", "Deleted"),
+		EventKind::OrganizationJoined => named("Joined an organization", "Joined"),
+		EventKind::OrganizationLeft => named("Left an organization", "Left"),
+		EventKind::OrganizationRemoved => named("Removed from an organization", "Removed from"),
+		EventKind::OrganizationRoleChanged => {
+			named("Role changed in an organization", "Role changed in")
+		}
+		EventKind::OrganizationInvited => {
+			named("Invited someone to an organization", "Invited someone to")
+		}
 	}
 }
 

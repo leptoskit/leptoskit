@@ -610,6 +610,11 @@ fn server(
 		.auth
 		.as_ref()
 		.is_some_and(|auth| auth.human_check.is_some());
+	// So are organizations.
+	let organizations = config
+		.auth
+		.as_ref()
+		.is_some_and(|auth| auth.organizations.is_some());
 
 	if layout.client.manifest == server.manifest {
 		if !has_feature(manifest, "leptoskit", "server")? {
@@ -636,12 +641,21 @@ fn server(
 					.to_owned(),
 			);
 		}
+		if organizations && !has_feature(manifest, "leptoskit", "auth-organizations")? {
+			report.next.push(
+				"Organizations are on in [auth.organizations]: turn on leptoskit's \
+				 `auth-organizations` feature for the server's build only, such as through the \
+				 feature your server build turns on."
+					.to_owned(),
+			);
+		}
 	} else {
 		let features: Vec<&str> = ["server", "auth"]
 			.into_iter()
 			.chain(idp.then_some("idp"))
 			.chain(passwords.then_some("auth-passwords"))
 			.chain(turnstile.then_some("auth-turnstile"))
+			.chain(organizations.then_some("auth-organizations"))
 			.collect();
 		add_features(root, manifest, &features, report)?;
 	}

@@ -154,6 +154,9 @@ oauth = ["server", "dep:reqwest", "dep:ring", "dep:url"]
 ## rules with a local list of common passwords, an optional Have I Been
 ## Pwned check, and resets through emailed codes.
 password = ["server", "dep:argon2", "dep:reqwest", "dep:tokio", "dep:unicode-normalization"]
+## Organizations: people make them, invite others by email, give members
+## roles with permissions, and choose the one their session works in.
+organizations = ["server"]
 ## Solana wallets: linking with Sign-In With Solana proofs, fresh proofs,
 ## and optional sign-in, verified as ed25519. Needs `[auth] origin`, whose
 ## host the messages are bound to.

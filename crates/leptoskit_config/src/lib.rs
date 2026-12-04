@@ -3273,6 +3273,11 @@ pub struct AuthConfig {
 	/// allowed by default.
 	#[serde(skip_serializing_if = "AuthAddressesConfig::is_default")]
 	pub addresses: AuthAddressesConfig,
+	/// Organizations: people make them, invite others by email, and give
+	/// each member a role. Off unless this table is here. Needs
+	/// `leptoskit_auth`'s `organizations` feature.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub organizations: Option<AuthOrganizationsConfig>,
 	/// The ways people may sign in, when you'd rather they didn't have all
 	/// of them: `email` (emailed codes), `password`, `passkey`, `wallet`,
 	/// or a provider as `<kind>:<id>` or just `<id>`, such as
@@ -3528,6 +3533,88 @@ impl AuthHumanCheckConfig {
 			.trim()
 			.is_empty()
 			.then(|| "auth.human_check.secret_env must name an environment variable".to_owned())
+	}
+}
+
+/// Organizations, `[auth.organizations]`: groups of people sharing the
+/// app's things, such as a company's workspace. Every member has a role:
+/// `owner` may do everything, `admin` may change the organization and its
+/// members, `member` may see who else is there, and `roles` adds the app's
+/// own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, default)]
+pub struct AuthOrganizationsConfig {
+	/// Whether people may make organizations themselves. Off, only the
+	/// app's code makes them.
+	pub self_serve: bool,
+	/// The most organizations one person may make and own.
+	pub max_owned: u32,
+	/// Days an invitation's link works.
+	pub invitation_days: u32,
+	/// The app's page an invitation's link opens, with its token as the
+	/// `invitation` parameter. The drop-in screens serve `/join`.
+	pub invitation_page: String,
+	/// The role an invitation gives unless it names another.
+	pub default_role: String,
+	/// The app's own roles and the permissions each has, such as
+	/// `billing = ["billing:manage", "members:read"]`. Naming `admin` or
+	/// `member` adds permissions to the built-in role; `owner` already has
+	/// every permission.
+	#[serde(skip_serializing_if = "BTreeMap::is_empty")]
+	pub roles: BTreeMap<String, Vec<String>>,
+}
+
+impl Default for AuthOrganizationsConfig {
+	fn default() -> Self {
+		Self {
+			self_serve: true,
+			max_owned: 10,
+			invitation_days: 7,
+			invitation_page: "/join".to_owned(),
+			default_role: "member".to_owned(),
+			roles: BTreeMap::new(),
+		}
+	}
+}
+
+/// The longest an invitation's link may work.
+const MAX_INVITATION_DAYS: u32 = 30;
+
+impl AuthOrganizationsConfig {
+	fn problem(&self) -> Option<String> {
+		if !(1..=MAX_INVITATION_DAYS).contains(&self.invitation_days) {
+			return Some(format!(
+				"auth.organizations.invitation_days must be between 1 and {MAX_INVITATION_DAYS}"
+			));
+		}
+
+		if !self.invitation_page.starts_with('/') || self.invitation_page.starts_with("//") {
+			return Some(
+				"auth.organizations.invitation_page must be a path on the site, such as \"/join\""
+					.to_owned(),
+			);
+		}
+
+		if self.roles.contains_key("owner") {
+			return Some(
+				"auth.organizations.roles can't name `owner`, which has every permission"
+					.to_owned(),
+			);
+		}
+
+		let known =
+			|role: &str| matches!(role, "admin" | "member") || self.roles.contains_key(role);
+
+		if !known(&self.default_role) {
+			return Some(format!(
+				"auth.organizations.default_role `{}` must be admin, member, or one of \
+				 auth.organizations.roles",
+				self.default_role
+			));
+		}
+
+		None
 	}
 }
 
@@ -3834,6 +3921,7 @@ impl Default for AuthConfig {
 			passwords: AuthPasswordsConfig::default(),
 			human_check: None,
 			addresses: AuthAddressesConfig::default(),
+			organizations: None,
 			methods: None,
 		}
 	}
@@ -3925,6 +4013,14 @@ impl AuthConfig {
 		}
 
 		if let Some(problem) = self.addresses.problem() {
+			return Some(problem);
+		}
+
+		if let Some(problem) = self
+			.organizations
+			.as_ref()
+			.and_then(AuthOrganizationsConfig::problem)
+		{
 			return Some(problem);
 		}
 
