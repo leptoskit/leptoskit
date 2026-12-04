@@ -245,6 +245,13 @@ pub(crate) trait Platform: Send + Sync + 'static {
 	/// The page's query string, where a provider's outcome arrives.
 	fn query(&self) -> Option<String>;
 
+	/// The page's path, such as `/account`, where connecting a provider
+	/// comes back to when the app names nowhere else. Only a browser has
+	/// one.
+	fn path(&self) -> Option<String> {
+		None
+	}
+
 	/// The Solana wallet apps this device offers. Only a browser has any
 	/// yet; elsewhere this answers `unsupported`.
 	fn wallet_apps(&self) -> BoxFuture<'static, Result<Vec<WalletApp>, ErrorResponse>> {
@@ -514,6 +521,22 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 			(Transport::Bearer, tokens) => self.credentials.keep(tokens).await,
 		}
 	}
+}
+
+/// `input` with where the browser comes back to: connecting a provider
+/// that names nowhere comes back to the page it started on, such as the
+/// account page, which then says how it went. Signing in keeps the
+/// server's default.
+pub(crate) fn comes_back(
+	mut input: StartProvider,
+	link: bool,
+	path: impl FnOnce() -> Option<String>,
+) -> StartProvider {
+	if link && input.redirect_to.is_none() {
+		input.redirect_to = path().filter(|path| path.starts_with('/'));
+	}
+
+	input
 }
 
 fn unauthorized(response: &HttpResponse) -> bool {
@@ -1262,7 +1285,7 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 
 		let provider = input.provider.clone();
 		let body = StartProviderRequest {
-			start: input,
+			start: comes_back(input, link, || self.platform.path()),
 			native: None,
 		};
 		let response = self
