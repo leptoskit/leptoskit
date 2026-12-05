@@ -796,6 +796,165 @@ pub async fn forgetting_a_long_history_is_batched(address: std::net::SocketAddr,
 	);
 }
 
+/// A wake job whose send's row outlives the forget runs while the
+/// erasure's batches are still to come. It writes nothing for the person —
+/// the marker the forget left is what its write checks — and the drain
+/// ends by taking the person's wake row back, so nothing the service
+/// holds about them survives the erasure.
+pub async fn a_wake_job_writes_nothing_for_a_forgotten_person(
+	address: std::net::SocketAddr,
+	db: &Db,
+) {
+	let endpoint = enroll(address, ALICE, &apns(0xF1)).await;
+	send_to(address, "wake-source", &[ALICE]).await;
+	seed_history(db, ALICE, endpoint, 550).await;
+
+	assert_eq!(held(db, "notification_messages", ALICE).await, 551);
+	assert_eq!(held(db, "notification_wakes", ALICE).await, 0);
+
+	ok(address, "forget_person", json!({ "person": ALICE }), None).await;
+	assert_eq!(
+		held(db, "notification_messages", ALICE).await,
+		51,
+		"the call's own transaction erases one batch and queues the rest"
+	);
+
+	// The send's own scheduled wake job, at the instant it was queued
+	// for, while the erasure's batches are still to run.
+	super::engine::run_wake(db, "wake-source").await;
+	assert_eq!(
+		held(db, "notification_wakes", ALICE).await,
+		0,
+		"the wake job writes nothing for a person an erasure has begun on"
+	);
+
+	super::engine::drain(db).await;
+
+	for table in [
+		"notification_messages",
+		"push_deliveries",
+		"notification_wakes",
+	] {
+		assert_eq!(
+			held(db, table, ALICE).await,
+			0,
+			"nothing of the erased person is left in {table}"
+		);
+	}
+	assert_eq!(
+		held(db, "forgotten_people", ALICE).await,
+		1,
+		"the erasure's hold stays, until a genuine act names them again"
+	);
+}
+
+/// A fanout step whose audience was read before a forget committed writes
+/// nothing for the person the erasure took: the marker the forget left is
+/// what the batch's own write checks, so a step that reads the topic
+/// before the forget and delivers after it still lands nothing. The
+/// marker here stands in for a forget that has committed while the step's
+/// audience was already read.
+pub async fn a_fanout_batch_writes_nothing_for_a_forgotten_person(
+	address: std::net::SocketAddr,
+	db: &Db,
+) {
+	super::engine::subscribe(address, "news.erased", &[ALICE, BOB]).await;
+	super::engine::send_topic(address, "erased-fanout", "news.erased").await;
+
+	let sql = Sql(db.dialect());
+	rows(
+		db,
+		format!(
+			"INSERT INTO forgotten_people (id, person, forgotten_at) VALUES ({}, {}, {})",
+			sql.new_id(),
+			sql.uuid(ALICE),
+			sql.timestamp(&leptoskit_db::now().to_rfc3339()),
+		),
+	)
+	.await;
+
+	super::engine::run_step(db, "erased-fanout", 0).await;
+
+	assert_eq!(held(db, "notification_messages", ALICE).await, 0);
+	assert_eq!(held(db, "notification_wakes", ALICE).await, 0);
+	assert_eq!(
+		held(db, "notification_messages", BOB).await,
+		1,
+		"the batch still reaches everyone the erasure hasn't taken"
+	);
+	assert_eq!(held(db, "notification_wakes", BOB).await, 1);
+
+	// The send's own wake jobs, once the queue runs, write nothing for
+	// the person either.
+	super::engine::drain(db).await;
+	assert_eq!(held(db, "notification_messages", ALICE).await, 0);
+	assert_eq!(held(db, "notification_wakes", ALICE).await, 0);
+}
+
+/// The erasure's marker holds the identifier and nothing else — an
+/// erasure must not trade the person's rows for a dossier about them —
+/// and when a genuine act names the person again, the hold ends and the
+/// service writes for them like anyone else.
+pub async fn an_erasure_leaves_a_marker_holding_nothing_but_the_identifier(
+	address: std::net::SocketAddr,
+	db: &Db,
+) {
+	enroll(address, ALICE, &apns(0xF2)).await;
+	ok(
+		address,
+		"set_person_attributes",
+		json!({ "persons": [ALICE], "set": { "plan": "pro" } }),
+		None,
+	)
+	.await;
+	ok(
+		address,
+		"subscribe_to_topic",
+		json!({ "topic": "news.marker", "persons": [ALICE] }),
+		None,
+	)
+	.await;
+	send_to(address, "marked", &[ALICE]).await;
+
+	ok(address, "forget_person", json!({ "person": ALICE }), None).await;
+
+	let marker = rows(db, "SELECT * FROM forgotten_people".to_owned()).await;
+	assert_eq!(marker.len(), 1, "one marker per erased person");
+	assert_eq!(
+		marker[0].len(),
+		3,
+		"the marker holds an opaque row id, the identifier, and the time it \
+		 was made — nothing else about the person"
+	);
+	assert_eq!(
+		held(db, "forgotten_people", ALICE).await,
+		1,
+		"and the identifier it holds is the erased person's"
+	);
+
+	// A genuine act names her again: subscribing lifts the hold.
+	ok(
+		address,
+		"subscribe_to_topic",
+		json!({ "topic": "news.marker", "persons": [ALICE] }),
+		None,
+	)
+	.await;
+	assert_eq!(
+		held(db, "forgotten_people", ALICE).await,
+		0,
+		"the act that makes a person known ends their erasure's hold"
+	);
+
+	super::engine::send_topic(address, "after-the-marker", "news.marker").await;
+	super::engine::run_step(db, "after-the-marker", 0).await;
+	assert_eq!(
+		held(db, "notification_messages", ALICE).await,
+		1,
+		"and a send reaches her like anyone else"
+	);
+}
+
 /// A pinned inbox page — one whose arguments name the row it ends at — is
 /// bounded like any other: naming the oldest possible row doesn't read a
 /// person's whole history in one answer.
