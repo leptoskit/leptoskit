@@ -14,6 +14,8 @@
 //! the page, the rail and the console's links to the new slug at once.
 
 use leptoskit::auth::ActiveOrganization;
+use leptoskit::auth_ui::English;
+use leptoskit::auth_ui::Messages;
 use leptoskit::auth_ui::OrganizationProfile;
 use leptoskit::db::Id;
 use leptoskit::prelude::*;
@@ -244,8 +246,22 @@ pub fn view(console: &Console, navigation: &Navigation, page: &SettingsPage) -> 
 			]
 		}
 		// The drop-in page has its own heading, as the account page's does.
-		SettingsPage::Ready { .. } => {
+		SettingsPage::Ready { organization, .. } => {
 			let typing = console.typing;
+			let mut profile = OrganizationProfile::new().on_left({
+				let client = use_query_client();
+				let navigation = navigation.clone();
+				move || left(&client, &navigation)
+			});
+
+			// Someone's own organisation goes with their account (the
+			// server refuses otherwise), so the page says so instead.
+			if organization.personal {
+				profile = profile.undeletable(
+					"A personal organisation goes when the account it's named for is deleted.",
+				);
+			}
+
 			vec![
 				View()
 					.class("flex-col w-full")
@@ -259,15 +275,7 @@ pub fn view(console: &Console, navigation: &Navigation, page: &SettingsPage) -> 
 						typing.set(false);
 						EventOutcome::Unhandled
 					})
-					.child(
-						OrganizationProfile::new()
-							.on_left({
-								let client = use_query_client();
-								let navigation = navigation.clone();
-								move || left(&client, &navigation)
-							})
-							.into_view(),
-					),
+					.child(profile.into_view()),
 			]
 		}
 	};
@@ -276,4 +284,17 @@ pub fn view(console: &Console, navigation: &Navigation, page: &SettingsPage) -> 
 		.class("flex-col gap-6 w-full")
 		.test_id("organization-settings")
 		.children(body)
+}
+
+/// The drop-in screens' words, with the cloud's name for the role auth
+/// calls `member`: the cloud's viewer.
+pub struct Words;
+
+impl Messages for Words {
+	fn organization_role(&self, role: &str) -> String {
+		match role {
+			"member" => "Viewer".to_owned(),
+			other => English.organization_role(other),
+		}
+	}
 }

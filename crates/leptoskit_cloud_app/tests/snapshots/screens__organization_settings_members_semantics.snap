@@ -1,6 +1,5 @@
 ---
 source: crates/leptoskit_cloud_app/tests/screens.rs
-assertion_line: 3446
 expression: members
 ---
 banner
@@ -41,13 +40,13 @@ main
     text "Email address"
     textbox "Email address" [required=true]
     text "Role"
-    button "Role" description="Member"
+    button "Role" description="Viewer"
     popover "Role"
     button "Send invitation" [disabled]
     heading(3) "Pending invitations"
     text "Invitations no one has answered yet."
     text "cara@example.com"
-    text "Member · Expires 11 December 2026"
+    text "Viewer · Expires 11 December 2026"
     button "Revoke the invitation to cara@example.com"
   dialog "Confirm it's you"
 navigation "Sections"

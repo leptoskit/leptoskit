@@ -1,6 +1,5 @@
 ---
 source: crates/leptoskit_cloud_app/tests/screens.rs
-assertion_line: 563
 expression: desktop.semantics()
 ---
 banner
@@ -66,8 +65,7 @@ main
     text "You'll lose access to ana until someone invites you again."
     button "Leave organization"
     heading(3) "Delete organization"
-    text "Deletes the organization, with its members and invitations. This can't be undone."
-    button "Delete organization"
+    text "A personal organisation goes when the account it's named for is deleted."
   dialog "Confirm it's you"
 navigation "Sections"
   button "Apps" [current=page]

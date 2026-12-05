@@ -1061,11 +1061,12 @@ impl Console {
 	}
 
 	/// Shares the state with every screen beneath the current owner, and
-	/// gets the drop-in account panel ready in the console's look.
+	/// gets the drop-in screens ready in the console's look and words.
 	#[must_use]
 	pub fn provide(self) -> Self {
 		provide_context(self);
 		leptoskit::auth_ui::provide(crate::screens::account::appearance());
+		leptoskit::auth_ui::provide_messages(crate::screens::organization::Words);
 		self
 	}
 
