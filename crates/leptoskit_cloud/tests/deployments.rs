@@ -910,6 +910,15 @@ async fn metered_usage_exports_to_provider_and_allows_raising_spend_cap() {
 }
 
 #[tokio::test]
+async fn a_cap_raised_while_metered_billing_was_on_stops_when_metering_is_off() {
+	let till = subscriptions::Till::default();
+	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
+	let app = support::app_with(db, subscriptions::taking_metered_payment(&till)).await;
+	billing::a_cap_raised_while_metered_billing_was_on_stops_when_metering_is_off(&app, &till)
+		.await;
+}
+
+#[tokio::test]
 async fn plan_downgrade_suspends_oversized_environments_and_upgrade_resumes() {
 	let till = subscriptions::Till::default();
 	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;

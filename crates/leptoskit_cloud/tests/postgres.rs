@@ -867,6 +867,24 @@ mod billing {
 			billing::a_scale_edit_cannot_wake_a_spend_cap_suspended_environment(&app).await;
 		}
 	}
+
+	#[tokio::test]
+	async fn a_cap_raised_while_metered_billing_was_on_stops_when_metering_is_off() {
+		let Some(server) = postgres::Postgres::start() else {
+			return;
+		};
+		let till = support::subscriptions::Till::default();
+		let db = leptoskit_db::Db::connect(&server.database())
+			.await
+			.expect("connect");
+		db.migrate(leptoskit_cloud::POSTGRES_MIGRATIONS)
+			.await
+			.expect("the Postgres migrations apply");
+		let app =
+			support::app_with(db, support::subscriptions::taking_metered_payment(&till)).await;
+		billing::a_cap_raised_while_metered_billing_was_on_stops_when_metering_is_off(&app, &till)
+			.await;
+	}
 }
 
 /// Subscriptions and the provider's events (`support/subscriptions.rs`), on
