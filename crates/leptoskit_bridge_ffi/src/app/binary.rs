@@ -644,6 +644,7 @@ fn encode_rest(props: &NativeProps) -> io::Result<Option<String>> {
 		read_only,
 		max_length,
 		capitalize,
+		backdrop,
 		autocorrect,
 		submit_label,
 		radio_group,
@@ -678,6 +679,7 @@ fn encode_rest(props: &NativeProps) -> io::Result<Option<String>> {
 		|| read_only.is_some()
 		|| max_length.is_some()
 		|| capitalize.is_some()
+		|| backdrop.is_some()
 		|| autocorrect.is_some()
 		|| submit_label.is_some()
 		|| radio_group.is_some()
