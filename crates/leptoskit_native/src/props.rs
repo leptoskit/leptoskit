@@ -506,6 +506,11 @@ pub struct RareProps {
 	/// keyboards apply it; text the app sets is never rewritten.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
 	pub capitalize: Option<Capitalize>,
+	/// The material a view shows behind its content, set by
+	/// [`Element::backdrop`](crate::Element::backdrop): what is behind the
+	/// view, blurred and brightened, or the platform's own glass.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub backdrop: Option<Backdrop>,
 	/// Whether a `TextInput` corrects spelling while typing, set by
 	/// [`Element::autocorrect`](crate::Element::autocorrect). `Some(false)`
 	/// turns off suggestions and spelling marks; unset or `Some(true)` keeps
@@ -637,6 +642,7 @@ impl RareProps {
 		read_only: None,
 		max_length: None,
 		capitalize: None,
+		backdrop: None,
 		autocorrect: None,
 		submit_label: None,
 		value: None,
@@ -1720,6 +1726,130 @@ pub enum Capitalize {
 	Sentences,
 	/// Every letter.
 	Characters,
+}
+
+/// The material a view shows behind its content, set by
+/// [`Element::backdrop`](crate::Element::backdrop).
+///
+/// A backdrop blurs and brightens whatever is behind the view, the frosted
+/// glass under toolbars, sidebars, and floating controls. The view's own
+/// background colour, if it has one, sits on top of the material as a tint,
+/// so a translucent background reads as frost.
+///
+/// | Platform | What it draws |
+/// | -------- | ------------- |
+/// | Web | CSS `backdrop-filter: blur(…) saturate(…)` |
+/// | macOS 26 and later | The system's Liquid Glass (`NSGlassEffectView`) in the backdrop's style and tint |
+/// | Earlier macOS | A behind-window blur (`NSVisualEffectView`) |
+/// | iOS, Android, Linux, Windows, terminal | Nothing yet: only the view's background shows, so give it one that reads alone |
+///
+/// ```
+/// use leptoskit_native::Backdrop;
+/// use leptoskit_native::components::View;
+///
+/// let toolbar = View().backdrop(Backdrop::glass());
+/// assert_eq!(toolbar.props.backdrop, Some(Backdrop::glass()));
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(
+	feature = "serde",
+	derive(serde::Serialize, serde::Deserialize),
+	serde(default)
+)]
+pub struct Backdrop {
+	/// The blur radius (a Gaussian standard deviation), in layout units.
+	/// Platforms that draw their own glass choose their own.
+	pub blur: f32,
+	/// How much the colours behind are saturated: `1.0` leaves them as they
+	/// are, and larger values make them glow through.
+	pub saturation: f32,
+	/// Which of the platform's glass styles to use.
+	pub style: BackdropStyle,
+	/// A colour the platform's glass is tinted with, when it tints.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub tint: Option<Color>,
+}
+
+impl Backdrop {
+	/// Frosted glass: a soft blur that makes the colours behind glow.
+	pub const fn glass() -> Self {
+		Self {
+			blur: 12.0,
+			saturation: 1.7,
+			style: BackdropStyle::Regular,
+			tint: None,
+		}
+	}
+
+	/// Clear glass: a light blur for panes over rich media, where the
+	/// content behind should stay legible through them.
+	pub const fn clear() -> Self {
+		Self {
+			blur: 4.0,
+			saturation: 1.3,
+			style: BackdropStyle::Clear,
+			tint: None,
+		}
+	}
+
+	/// This backdrop with a blur radius of `blur` layout units.
+	#[must_use]
+	pub const fn blur(self, blur: f32) -> Self {
+		Self { blur, ..self }
+	}
+
+	/// This backdrop saturating the colours behind by `saturation`.
+	#[must_use]
+	pub const fn saturation(self, saturation: f32) -> Self {
+		Self { saturation, ..self }
+	}
+
+	/// This backdrop with the platform's glass tinted `tint`.
+	#[must_use]
+	pub const fn tint(self, tint: Color) -> Self {
+		Self {
+			tint: Some(tint),
+			..self
+		}
+	}
+
+	/// The blur radius and saturation, clamped to values every platform can
+	/// draw: a blur from 0 to 100 and a saturation from 0 to 4. A value that
+	/// is not finite is treated as none.
+	pub fn clamped(self) -> (f32, f32) {
+		let blur = if self.blur.is_finite() {
+			self.blur.clamp(0.0, 100.0)
+		} else {
+			0.0
+		};
+		let saturation = if self.saturation.is_finite() {
+			self.saturation.clamp(0.0, 4.0)
+		} else {
+			1.0
+		};
+		(blur, saturation)
+	}
+}
+
+impl Default for Backdrop {
+	fn default() -> Self {
+		Self::glass()
+	}
+}
+
+/// Which of the platform's glass styles a [`Backdrop`] uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(
+	feature = "serde",
+	derive(serde::Serialize, serde::Deserialize),
+	serde(rename_all = "snake_case")
+)]
+pub enum BackdropStyle {
+	/// Frosted glass that suits most bars and panels.
+	#[default]
+	Regular,
+	/// More transparent glass, for panes over photos and video.
+	Clear,
 }
 
 /// What a field's return key is named, set by

@@ -13,6 +13,8 @@
 #[cfg(target_os = "ios")]
 mod accessibility;
 #[cfg(target_os = "ios")]
+mod backdrop;
+#[cfg(target_os = "ios")]
 mod backend;
 #[cfg(target_os = "ios")]
 mod events;

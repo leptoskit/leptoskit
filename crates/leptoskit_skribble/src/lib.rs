@@ -69,6 +69,7 @@
 //! | [`WiredHighlight`](fn@WiredHighlight) | An underline, circle, box, strike, or marker around text          |
 //! | [`WiredDivider`](fn@WiredDivider)     | A rough horizontal rule                                           |
 //! | [`Sketch`](fn@Sketch)                 | Any [`Shape`] at an explicit size: arrows, scribbles, annotations |
+//! | [`WiredGlass`](fn@WiredGlass)         | A pane of glass with a rough rim, for bars and floating controls  |
 //!
 //! [`charts`] has candlestick, line, and bar charts, and [`maps`] has a
 //! hand-drawn map with pins and zoom controls.
@@ -122,6 +123,7 @@ pub mod charts;
 mod container;
 mod divider;
 pub mod focus;
+mod glass;
 mod highlight;
 pub mod ink;
 mod input;
@@ -138,6 +140,8 @@ pub use container::WiredCard;
 pub use container::WiredCircle;
 pub use divider::WiredDivider;
 pub use focus::FocusOutline;
+pub use glass::GlassVariant;
+pub use glass::WiredGlass;
 pub use highlight::WiredHighlight;
 pub use input::WiredInput;
 pub use leptoskit::native::FocusIndicator;

@@ -168,6 +168,8 @@ struct Widget {
 	/// The offset a scroll view was last told to scroll to. It scrolls when
 	/// the offset changes, and not again while it holds the same one.
 	scroll_offset: Option<leptoskit_native::ScrollOffset>,
+	/// The glass or blur behind the children, when the props ask for one.
+	backdrop: Option<crate::backdrop::BackdropView>,
 }
 
 impl Widget {
@@ -190,6 +192,19 @@ impl Widget {
 	/// never goes into its parent's.
 	const fn is_overlay(&self) -> bool {
 		matches!(self.control, Control::Sheet(_) | Control::Popover(_))
+	}
+
+	/// Shows, updates, or takes down the material behind the children.
+	fn sync_backdrop(&mut self, props: &NativeProps) {
+		if props.backdrop.is_none() && self.backdrop.is_none() {
+			return;
+		}
+		crate::backdrop::sync(
+			&self.view,
+			&mut self.backdrop,
+			props.backdrop,
+			self.view.mtm(),
+		);
 	}
 
 	/// Keeps what later batches look this widget up by.
@@ -508,6 +523,7 @@ impl AppKitBackend {
 			overlay: None,
 			announced: None,
 			scroll_offset: None,
+			backdrop: None,
 		}
 	}
 
@@ -1537,6 +1553,7 @@ impl NativeBackend for AppKitBackend {
 	fn create(&mut self, id: NodeId, kind: NativeKind, props: &NativeProps) {
 		let mut widget = self.build(id, kind);
 		apply_common(&widget.view, props, widget.kind);
+		widget.sync_backdrop(props);
 		apply_control(&mut widget.control, props);
 		widget.remember(props);
 
@@ -1561,6 +1578,7 @@ impl NativeBackend for AppKitBackend {
 	fn update_props(&mut self, id: NodeId, props: &NativeProps) {
 		let widget = self.expect_widget_mut(id);
 		apply_common(&widget.view, props, widget.kind);
+		widget.sync_backdrop(props);
 		apply_control(&mut widget.control, props);
 		widget.remember(props);
 		let live = props.aria().effective_live(widget.kind);
@@ -1604,6 +1622,9 @@ impl NativeBackend for AppKitBackend {
 		let resized = widget.view.frame().size != frame.size;
 		widget.view.setFrame(frame);
 		sync_corner_curve(&widget.view, widget.kind);
+		if let Some(backdrop) = &widget.backdrop {
+			crate::backdrop::fit(backdrop, &widget.view);
+		}
 
 		if resized {
 			widget.redraw();
