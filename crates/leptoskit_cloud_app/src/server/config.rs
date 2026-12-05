@@ -78,8 +78,13 @@ pub const APPS_DOMAIN: &str = "LEPTOSKIT_CLOUD_APPS_DOMAIN";
 /// Where built images are pushed, such as `registry.example.com/leptoskit`.
 pub const REGISTRY: &str = "LEPTOSKIT_CLOUD_REGISTRY";
 /// A JSON price catalogue's path. Without it, previews say there is no price
-/// catalogue.
+/// catalogue, and `serve` refuses to start.
 pub const PRICE_CATALOGUE: &str = "LEPTOSKIT_CLOUD_PRICE_CATALOGUE";
+/// `true` to run without a price catalogue on purpose: nothing is billed,
+/// capped, or limited, and the control plane prints a line saying so when
+/// it starts. `--dev` only — anywhere else a control plane without
+/// [`PRICE_CATALOGUE`] refuses to start.
+pub const ALLOW_UNPRICED: &str = "LEPTOSKIT_CLOUD_ALLOW_UNPRICED";
 /// The header the proxy in front of the control plane puts the client's
 /// address in, such as `x-real-ip`: one the proxy sets itself, whatever the
 /// client sent, to one address. `x-forwarded-for` and `forwarded` are
@@ -251,6 +256,7 @@ pub const TRACKED_CLOUD_ENV_VARS: &[&str] = &[
 	APPS_DOMAIN,
 	REGISTRY,
 	PRICE_CATALOGUE,
+	ALLOW_UNPRICED,
 	CLIENT_IP_HEADER,
 	LOCATION_HEADERS,
 	STRIPE_KEY,
@@ -558,6 +564,13 @@ impl ServeConfig {
 			.or_else(|| dev.then(|| DEV_REGISTRY.to_owned()))
 			.ok_or(ConfigError::Missing(REGISTRY))?;
 		let catalogue = catalogue(vars)?;
+		let allow_unpriced = bool_var(vars, ALLOW_UNPRICED, false)?;
+		if allow_unpriced && !dev {
+			return Err(invalid(
+				ALLOW_UNPRICED,
+				"is for --dev only: a control plane outside --dev needs a price catalogue",
+			));
+		}
 		let payments = payments(vars, dev)?;
 		let solana_payments = solana_payments(vars)?;
 		let resolver = resolver(vars, dev)?;
@@ -598,6 +611,7 @@ impl ServeConfig {
 				apps_domain,
 				registry,
 				catalogue,
+				allow_unpriced,
 				payments,
 				solana_payments,
 				rate_limits,
