@@ -132,6 +132,7 @@ pub fn build_for(release: bool, dev: Option<&DevManifest>, browsers: &[Browser])
 	}
 
 	check_routes(&root, &config, &extension)?;
+	crate::fonts::check(&root, &config)?;
 	anyhow::ensure!(
 		!config.codepush.enabled,
 		"extension stores forbid code downloaded after review, so code push can't be on for an \
@@ -157,7 +158,7 @@ pub fn build_for(release: bool, dev: Option<&DevManifest>, browsers: &[Browser])
 	let module = Module {
 		stem: &client.lib_name,
 	};
-	let assets = root.join("assets");
+	let assets = root.join(&config.build.inputs.assets);
 	let output_dir = root.join(OUTPUT);
 	// `app.icon` makes every size; without it, the app's own
 	// `assets/icon-<size>.png` files are used.
@@ -256,7 +257,16 @@ fn write_package(
 	let extension = input.extension;
 	let browser = input.browser;
 	let title = manifest::display_name(input);
-	let stylesheet = assets.join("app.css").is_file();
+	let mut stylesheets = Vec::new();
+
+	if let Some(fonts_css) = crate::fonts::stylesheet(input.config) {
+		write(crate::fonts::STYLESHEET, &fonts_css)?;
+		stylesheets.push(crate::fonts::STYLESHEET);
+	}
+
+	if assets.join("app.css").is_file() {
+		stylesheets.push("assets/app.css");
+	}
 
 	let mut manifest = serde_json::to_string_pretty(&manifest::manifest(input))?;
 	manifest.push('\n');
@@ -269,7 +279,7 @@ fn write_package(
 
 		write(
 			&format!("{}.html", page.name),
-			&pages::page_html(page.name, &title, stylesheet),
+			&pages::page_html_with_stylesheets(page.name, &title, &stylesheets),
 		)?;
 		write(
 			&format!("{}.js", page.name),
@@ -311,7 +321,7 @@ fn write_package(
 	if overlay {
 		write(
 			"overlay.html",
-			&pages::page_html("overlay", &title, stylesheet),
+			&pages::page_html_with_stylesheets("overlay", &title, &stylesheets),
 		)?;
 		write("overlay.js", &pages::overlay_js(module))?;
 	}
