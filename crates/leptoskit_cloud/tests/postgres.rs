@@ -186,6 +186,13 @@ mod shipping {
 	}
 
 	#[tokio::test]
+	async fn a_rollback_refuses_a_database_the_live_release_changed() {
+		if let Some((_postgres, app)) = app().await {
+			shipping::a_rollback_refuses_a_database_the_live_release_changed(&app).await;
+		}
+	}
+
+	#[tokio::test]
 	async fn the_cluster_reports_what_it_runs() {
 		if let Some((_postgres, app)) = app().await {
 			shipping::the_cluster_reports_what_it_runs(&app).await;
