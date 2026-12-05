@@ -312,6 +312,7 @@ fn has_own_rules(kind: NativeKind) -> bool {
 			| NativeKind::ActivityIndicator
 			| NativeKind::Vector
 			| NativeKind::HiddenInput
+			| NativeKind::Select
 	)
 }
 
@@ -549,6 +550,7 @@ impl Element {
 				| NativeKind::Radio
 				| NativeKind::Slider
 				| NativeKind::Form
+				| NativeKind::Select
 		) || self.style.overflow == leptoskit_yoga::Overflow::Scroll
 			|| self.classes.may_scroll()
 			|| (container == NativeKind::Pressable
@@ -667,6 +669,7 @@ impl Element {
 				| NativeKind::ActivityIndicator
 				| NativeKind::Vector
 				| NativeKind::HiddenInput
+				| NativeKind::Select
 		) && !self.children.is_empty()
 		{
 			return Err(ControlTreeError::Children { kind: self.kind });
@@ -678,6 +681,7 @@ impl Element {
 				| NativeKind::TextArea
 				| NativeKind::PasswordInput
 				| NativeKind::CanvistEditor
+				| NativeKind::Select
 		) && !self.props.names_itself()
 			&& self
 				.props
@@ -2576,6 +2580,51 @@ impl Element {
 		self
 	}
 
+	/// Appends a single `(value, label)` choice to a [`Select`](crate::components::Select).
+	#[must_use]
+	pub fn option(self, value: impl Into<String>, label: impl Into<String>) -> Self {
+		self.option_item(crate::SelectOption::new(value, label))
+	}
+
+	/// Appends a configured [`SelectOption`](crate::SelectOption) (supporting
+	/// `group` and `disabled`) to a [`Select`](crate::components::Select).
+	#[must_use]
+	pub fn option_item(mut self, option: crate::SelectOption) -> Self {
+		self.props
+			.select_options
+			.get_or_insert_with(Vec::new)
+			.push(option);
+		self
+	}
+
+	/// Replaces or appends choices on a [`Select`](crate::components::Select)
+	/// from an iterator of [`SelectOption`](crate::SelectOption).
+	#[must_use]
+	pub fn options<I>(mut self, options: I) -> Self
+	where
+		I: IntoIterator<Item = crate::SelectOption>,
+	{
+		self.props
+			.select_options
+			.get_or_insert_with(Vec::new)
+			.extend(options);
+		self
+	}
+
+	/// Allows multiple selections on a [`Select`](crate::components::Select)
+	/// (`multiple` HTML attribute).
+	#[must_use]
+	pub fn multiple(mut self, multiple: bool) -> Self {
+		if multiple {
+			self.props
+				.extra
+				.insert(NativeProps::MULTIPLE.to_owned(), PropValue::Bool(true));
+		} else {
+			self.props.extra.remove(NativeProps::MULTIPLE);
+		}
+		self
+	}
+
 	/// Replaces a `Text`'s content with styled runs that flow and wrap as one
 	/// paragraph, such as syntax-highlighted code or a bold word in a
 	/// sentence.
@@ -3501,10 +3550,12 @@ fn has_no_props_other_than_text(props: &NativeProps) -> bool {
 		overlay,
 		motion,
 		appearance,
+		select_options,
 		extra,
 	} = rare.get();
 
 	rive.is_none()
+		&& select_options.is_none()
 		&& scene3d.is_none()
 		&& video.is_none()
 		&& camera.is_none()

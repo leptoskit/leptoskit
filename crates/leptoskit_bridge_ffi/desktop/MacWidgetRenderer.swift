@@ -301,7 +301,7 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
     private func create(_ item: Change.Widget) throws {
         let widget: NSView
         switch item.kind {
-        case "view", "View", "form", "Form", "hidden_input", "HiddenInput": widget = FlippedView()
+        case "view", "View", "form", "Form", "hidden_input", "HiddenInput", "select", "Select": widget = FlippedView()
         case "modal", "Modal": widget = overlay(.sheet, item.id)
         case "popover", "Popover": widget = overlay(.popover, item.id)
         case "text", "text_run", "Text", "TextRun": widget = TextLabel()

@@ -405,6 +405,7 @@ impl Role {
 			NativeKind::Checkbox => Some(Self::Checkbox),
 			NativeKind::Radio => Some(Self::Radio),
 			NativeKind::Slider => Some(Self::Slider),
+			NativeKind::Select => Some(Self::ComboBox),
 			NativeKind::LinearProgressIndicator | NativeKind::ActivityIndicator => {
 				Some(Self::ProgressBar)
 			}

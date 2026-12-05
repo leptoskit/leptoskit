@@ -86,6 +86,9 @@ pub enum NativeKind {
 	/// A non-visual named form field (`<input type="hidden">` on web, hidden
 	/// zero-size entry on native).
 	HiddenInput,
+	/// A controlled dropdown/picker selection control (`<select>` on web,
+	/// native dropdown/picker on desktop, mobile, and terminal).
+	Select,
 	/// A platform-defined widget referenced by registered name.
 	Custom(&'static str),
 }
@@ -132,6 +135,7 @@ impl NativeKind {
 			Self::CanvistEditor => "canvist_editor",
 			Self::Form => "form",
 			Self::HiddenInput => "hidden_input",
+			Self::Select => "select",
 			Self::Custom(name) => name,
 		}
 	}
@@ -181,6 +185,7 @@ impl<'de> serde::de::Visitor<'de> for NativeKindVisitor {
 			"canvist_editor" | "CanvistEditor" => Ok(NativeKind::CanvistEditor),
 			"form" | "Form" => Ok(NativeKind::Form),
 			"hidden_input" | "HiddenInput" => Ok(NativeKind::HiddenInput),
+			"select" | "Select" => Ok(NativeKind::Select),
 			"button" | "Button" => Ok(NativeKind::Button),
 			"switch" | "Switch" => Ok(NativeKind::Switch),
 			"checkbox" | "Checkbox" => Ok(NativeKind::Checkbox),
@@ -616,9 +621,68 @@ pub struct RareProps {
 	/// commit. Unset leaves the surface's appearance as it was.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
 	pub appearance: Option<crate::Appearance>,
+	/// The choices offered by a `Select` control, in display order.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub select_options: Option<Vec<SelectOption>>,
 	/// Platform-specific properties, keyed by name.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "BTreeMap::is_empty"))]
 	pub extra: BTreeMap<String, PropValue>,
+}
+
+/// One choice in a [`Select`](crate::components::Select) control.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct SelectOption {
+	/// The submitted / controlled option value.
+	pub value: String,
+	/// The visible human-readable label.
+	pub label: String,
+	/// Optional `<optgroup label="...">` / section heading name.
+	#[cfg_attr(
+		feature = "serde",
+		serde(default, skip_serializing_if = "Option::is_none")
+	)]
+	pub group: Option<String>,
+	/// Whether this option cannot be chosen.
+	#[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_false"))]
+	pub disabled: bool,
+}
+
+#[cfg(feature = "serde")]
+#[expect(
+	clippy::trivially_copy_pass_by_ref,
+	reason = "serde skip_serializing_if requires a shared reference"
+)]
+const fn is_false(value: &bool) -> bool {
+	!*value
+}
+
+impl SelectOption {
+	/// Builds an enabled, ungrouped option with `value` and visible `label`.
+	#[must_use]
+	pub fn new(value: impl Into<String>, label: impl Into<String>) -> Self {
+		Self {
+			value: value.into(),
+			label: label.into(),
+			group: None,
+			disabled: false,
+		}
+	}
+
+	/// Places this option under an `<optgroup>` / section named `group`.
+	#[must_use]
+	pub fn group(mut self, group: impl Into<String>) -> Self {
+		let group = group.into();
+		self.group = (!group.is_empty()).then_some(group);
+		self
+	}
+
+	/// Marks this option as disabled.
+	#[must_use]
+	pub const fn disabled(mut self, disabled: bool) -> Self {
+		self.disabled = disabled;
+		self
+	}
 }
 
 impl RareProps {
@@ -657,6 +721,7 @@ impl RareProps {
 		overlay: None,
 		motion: None,
 		appearance: None,
+		select_options: None,
 		extra: BTreeMap::new(),
 	};
 }
@@ -1001,6 +1066,9 @@ impl NativeProps {
 	/// The key in [`extra`](RareProps::extra) that holds a date or time field's
 	/// earliest value, set by [`Element::min`](crate::Element::min).
 	pub const MIN: &'static str = "min";
+	/// The key in [`extra`](RareProps::extra) that marks a `Select` or file
+	/// input as allowing multiple selections.
+	pub const MULTIPLE: &'static str = "multiple";
 	/// The key in [`extra`](RareProps::extra) that holds a form control's field
 	/// name (such as `"email"` or `"repositories[]"`).
 	pub const NAME: &'static str = "name";
@@ -1103,6 +1171,12 @@ impl NativeProps {
 			Some(PropValue::Str(name)) if !name.is_empty() => Some(name),
 			_ => None,
 		}
+	}
+
+	/// Whether this control allows multiple selections (such as a multi-select).
+	#[must_use]
+	pub fn multiple(&self) -> bool {
+		matches!(self.extra.get(Self::MULTIPLE), Some(PropValue::Bool(true)))
 	}
 
 	/// Whether this form control is marked required.

@@ -26,6 +26,7 @@ use crate::Progress;
 use crate::RadioGroup;
 use crate::RevealRequest;
 use crate::ScrollOffset;
+use crate::SelectOption;
 use crate::SliderState;
 use crate::SubmitLabel;
 use crate::TextAlign;
@@ -91,7 +92,7 @@ fn offered(feature: u64) -> bool {
 ///
 /// Codes are append-only: a kind keeps its index for as long as the ABI
 /// version stays the same.
-pub const KINDS: [NativeKind; 28] = [
+pub const KINDS: [NativeKind; 29] = [
 	NativeKind::View,
 	NativeKind::Text,
 	NativeKind::TextRun,
@@ -120,6 +121,7 @@ pub const KINDS: [NativeKind; 28] = [
 	NativeKind::CanvistEditor,
 	NativeKind::Form,
 	NativeKind::HiddenInput,
+	NativeKind::Select,
 ];
 
 /// The ABI code of `kind`, or `None` for a custom widget, which has none.
@@ -159,6 +161,7 @@ pub fn kind_code(kind: NativeKind) -> Option<i32> {
 		NativeKind::CanvistEditor => 25,
 		NativeKind::Form => 26,
 		NativeKind::HiddenInput => 27,
+		NativeKind::Select => 28,
 		NativeKind::Custom(_) => return None,
 	})
 }
@@ -255,6 +258,7 @@ struct FlatWireNode {
 	value: Option<String>,
 	checked: Option<bool>,
 	radio_group: Option<RadioGroup>,
+	select_options: Option<Vec<SelectOption>>,
 	slider: Option<SliderState>,
 	progress: Option<Progress>,
 	running: Option<bool>,
@@ -341,6 +345,7 @@ impl From<FlatWireNode> for WireNode {
 					value: flat.value,
 					checked: flat.checked,
 					radio_group: flat.radio_group,
+					select_options: flat.select_options,
 					slider: flat.slider,
 					progress: flat.progress,
 					running: flat.running,
@@ -404,6 +409,8 @@ struct RestWireNode<'a> {
 	#[serde(skip_serializing_if = "Option::is_none")]
 	radio_group: Option<&'a RadioGroup>,
 	#[serde(skip_serializing_if = "Option::is_none")]
+	select_options: Option<&'a [SelectOption]>,
+	#[serde(skip_serializing_if = "Option::is_none")]
 	slider: Option<SliderState>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	progress: Option<Progress>,
@@ -451,6 +458,7 @@ struct RestWireNodeOwned {
 	autocorrect: Option<bool>,
 	submit_label: Option<SubmitLabel>,
 	radio_group: Option<RadioGroup>,
+	select_options: Option<Vec<SelectOption>>,
 	slider: Option<SliderState>,
 	progress: Option<Progress>,
 	drawing: Option<Drawing>,
@@ -583,6 +591,7 @@ fn has_rest_fields(
 		value: _,
 		checked: _,
 		radio_group,
+		select_options,
 		slider,
 		progress,
 		running: _,
@@ -616,6 +625,7 @@ fn has_rest_fields(
 		|| autocorrect.is_some()
 		|| submit_label.is_some()
 		|| radio_group.is_some()
+		|| select_options.is_some()
 		|| slider.is_some()
 		|| progress.is_some()
 		|| drawing.is_some()
@@ -880,6 +890,7 @@ fn write_rest(
 		autocorrect: props.autocorrect,
 		submit_label: props.submit_label,
 		radio_group: props.radio_group.as_ref(),
+		select_options: props.select_options.as_deref(),
 		slider: props.slider,
 		progress: props.progress,
 		drawing: props.drawing.as_ref(),
@@ -1216,6 +1227,7 @@ impl WireNode {
 				autocorrect,
 				submit_label,
 				radio_group,
+				select_options,
 				slider,
 				progress,
 				drawing,

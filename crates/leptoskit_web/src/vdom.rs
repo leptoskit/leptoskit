@@ -787,6 +787,7 @@ fn compile_element_node(
 			| NativeKind::Checkbox
 			| NativeKind::Radio
 			| NativeKind::Slider
+			| NativeKind::Select
 			| NativeKind::Modal
 			| NativeKind::Popover
 	);
@@ -1086,7 +1087,8 @@ fn build_typed_velement(
 		| NativeKind::Switch
 		| NativeKind::Checkbox
 		| NativeKind::Radio
-		| NativeKind::Slider => build_form_control_velement(kind, props, input_text, enabled),
+		| NativeKind::Slider
+		| NativeKind::Select => build_form_control_velement(kind, props, input_text, enabled),
 		NativeKind::LinearProgressIndicator => {
 			let mut el = VElement::new("progress");
 			el.set_attr("max", "1");
@@ -1344,8 +1346,75 @@ fn build_form_control_velement(
 			el.slider = Some(state);
 			el
 		}
+		NativeKind::Select => build_select_velement(props, enabled),
 		_ => unreachable!("non-form-control kind routed to build_form_control_velement"),
 	}
+}
+
+fn build_select_velement(props: NativeProps, enabled: bool) -> VElement {
+	let name = props.name().map(str::to_owned);
+	let required = props.required();
+	let multiple = props.multiple();
+	let rare = props.rare.into_props();
+	let selected_value = rare.value.unwrap_or_default();
+	let placeholder = rare.placeholder.filter(|p| !p.is_empty());
+	let options = rare.select_options.unwrap_or_default();
+
+	let mut el = VElement::new("select");
+	el.set_attr_opt("name", name);
+	el.set_bool_attr("disabled", !enabled);
+	el.set_bool_attr("required", required);
+	el.set_bool_attr("multiple", multiple);
+	el.set_attr("data-lk-value", selected_value.clone());
+	el.set_prop("value", selected_value.clone());
+
+	if let Some(placeholder) = placeholder {
+		let mut opt = VElement::new("option");
+		opt.set_attr("value", "");
+		opt.set_bool_attr("disabled", true);
+		opt.set_bool_attr("selected", selected_value.is_empty());
+		opt.children.push(VNode::Text(placeholder));
+		el.children.push(VNode::Element(Box::new(opt)));
+	}
+
+	let mut current_group: Option<(String, Vec<VNode>)> = None;
+	let flush_group = |children: &mut Vec<VNode>, group: &mut Option<(String, Vec<VNode>)>| {
+		if let Some((label, items)) = group.take() {
+			let mut optgroup = VElement::new("optgroup");
+			optgroup.set_attr("label", label);
+			optgroup.children = items;
+			children.push(VNode::Element(Box::new(optgroup)));
+		}
+	};
+
+	for option in options {
+		let mut opt = VElement::new("option");
+		opt.set_attr("value", option.value.clone());
+		opt.set_bool_attr("disabled", option.disabled);
+		opt.set_bool_attr("selected", option.value == selected_value);
+		opt.children.push(VNode::Text(option.label));
+		let node = VNode::Element(Box::new(opt));
+
+		if let Some(group_name) = option.group {
+			if current_group
+				.as_ref()
+				.is_some_and(|(name, _)| *name == group_name)
+			{
+				if let Some((_, items)) = current_group.as_mut() {
+					items.push(node);
+				}
+			} else {
+				flush_group(&mut el.children, &mut current_group);
+				current_group = Some((group_name, vec![node]));
+			}
+		} else {
+			flush_group(&mut el.children, &mut current_group);
+			el.children.push(node);
+		}
+	}
+	flush_group(&mut el.children, &mut current_group);
+
+	el
 }
 
 /// Serializes any [`VNode`] tree directly into HTML with automatic escaping.

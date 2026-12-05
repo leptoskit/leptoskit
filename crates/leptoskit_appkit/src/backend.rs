@@ -465,6 +465,7 @@ impl AppKitBackend {
 			NativeKind::View
 			| NativeKind::Form
 			| NativeKind::HiddenInput
+			| NativeKind::Select
 			| NativeKind::Custom(_)
 			| NativeKind::Scene3d
 			| NativeKind::Video
