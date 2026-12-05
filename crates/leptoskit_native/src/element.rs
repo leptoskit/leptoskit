@@ -313,6 +313,9 @@ fn has_own_rules(kind: NativeKind) -> bool {
 			| NativeKind::Vector
 			| NativeKind::HiddenInput
 			| NativeKind::Select
+			| NativeKind::NumberInput
+			| NativeKind::FileInput
+			| NativeKind::ColorPicker
 	)
 }
 
@@ -551,6 +554,9 @@ impl Element {
 				| NativeKind::Slider
 				| NativeKind::Form
 				| NativeKind::Select
+				| NativeKind::NumberInput
+				| NativeKind::FileInput
+				| NativeKind::ColorPicker
 		) || self.style.overflow == leptoskit_yoga::Overflow::Scroll
 			|| self.classes.may_scroll()
 			|| (container == NativeKind::Pressable
@@ -670,6 +676,9 @@ impl Element {
 				| NativeKind::Vector
 				| NativeKind::HiddenInput
 				| NativeKind::Select
+				| NativeKind::NumberInput
+				| NativeKind::FileInput
+				| NativeKind::ColorPicker
 		) && !self.children.is_empty()
 		{
 			return Err(ControlTreeError::Children { kind: self.kind });
@@ -682,6 +691,9 @@ impl Element {
 				| NativeKind::PasswordInput
 				| NativeKind::CanvistEditor
 				| NativeKind::Select
+				| NativeKind::NumberInput
+				| NativeKind::FileInput
+				| NativeKind::ColorPicker
 		) && !self.props.names_itself()
 			&& self
 				.props
@@ -2822,14 +2834,36 @@ impl Element {
 		self
 	}
 
-	/// The latest value a date or time field offers, in the field's own
-	/// format. It works as [`min`](Self::min) does, and the web passes it as
-	/// `max`.
+	/// The latest value a date, time, or numeric field offers. It works as
+	/// [`min`](Self::min) does, and the web passes it as `max`.
 	#[must_use]
 	pub fn max(mut self, max: impl Into<String>) -> Self {
 		self.props
 			.extra
 			.insert(NativeProps::MAX.to_owned(), PropValue::Str(max.into()));
+		self
+	}
+
+	/// The step increment of a numeric or date/time field (for example `"1"`,
+	/// `"0.01"`, or `"any"`). On web this emits the HTML `step` attribute; in
+	/// terminal and stepper controls it controls arrow-key stepping.
+	#[must_use]
+	pub fn step(mut self, step: impl Into<String>) -> Self {
+		self.props
+			.extra
+			.insert(NativeProps::STEP.to_owned(), PropValue::Str(step.into()));
+		self
+	}
+
+	/// The accepted file MIME types or filename extensions for a `FileInput`
+	/// (for example `"image/*"` or `".pdf,.csv"`). On web this emits the HTML
+	/// `accept` attribute.
+	#[must_use]
+	pub fn accept(mut self, accept: impl Into<String>) -> Self {
+		self.props.extra.insert(
+			NativeProps::ACCEPT.to_owned(),
+			PropValue::Str(accept.into()),
+		);
 		self
 	}
 

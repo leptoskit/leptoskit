@@ -106,8 +106,50 @@ fn wire_codes_roundtrip_form_and_hidden_input() {
 		NativeKind::Form,
 		NativeKind::HiddenInput,
 		NativeKind::Select,
+		NativeKind::NumberInput,
+		NativeKind::FileInput,
+		NativeKind::ColorPicker,
 	] {
 		let code = wire::kind_code(kind).expect("built-in kind has code");
 		assert_eq!(wire::kind(code), Some(kind));
 	}
+}
+
+#[test]
+fn number_file_color_and_date_builders_carry_props() {
+	use leptoskit_native::Keyboard;
+	use leptoskit_native::components::ColorPicker;
+	use leptoskit_native::components::DatePicker;
+	use leptoskit_native::components::DateTimePicker;
+	use leptoskit_native::components::FileInput;
+	use leptoskit_native::components::NumberInput;
+	use leptoskit_native::components::TimePicker;
+
+	let num = NumberInput()
+		.name("qty")
+		.min("1")
+		.max("99")
+		.step("0.5")
+		.value("4");
+	assert_eq!(num.props.name(), Some("qty"));
+	assert_eq!(num.props.numeric_min(), Some("1"));
+	assert_eq!(num.props.numeric_max(), Some("99"));
+	assert_eq!(num.props.step(), Some("0.5"));
+	assert_eq!(num.props.value.as_deref(), Some("4"));
+
+	let file = FileInput()
+		.name("avatar")
+		.accept("image/png,image/jpeg")
+		.multiple(true);
+	assert_eq!(file.props.name(), Some("avatar"));
+	assert_eq!(file.props.accept(), Some("image/png,image/jpeg"));
+	assert!(file.props.multiple());
+
+	let color = ColorPicker().name("accent").value("#3b82f6");
+	assert_eq!(color.props.name(), Some("accent"));
+	assert_eq!(color.props.value.as_deref(), Some("#3b82f6"));
+
+	assert_eq!(DatePicker().props.keyboard, Some(Keyboard::Date));
+	assert_eq!(TimePicker().props.keyboard, Some(Keyboard::Time));
+	assert_eq!(DateTimePicker().props.keyboard, Some(Keyboard::DateTime));
 }

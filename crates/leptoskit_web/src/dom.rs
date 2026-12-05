@@ -1378,6 +1378,7 @@ mod browser {
 	const POPOVER: u16 = 1 << 10;
 	const FORM_SUBMIT: u16 = 1 << 11;
 	const SELECT_CHANGE: u16 = 1 << 12;
+	const FILE_CHANGE: u16 = 1 << 13;
 
 	/// The listeners an element with `listening` needs, as bits: two
 	/// renders of the same shape keep the same listeners.
@@ -1418,7 +1419,13 @@ mod browser {
 		}
 		if !listening.control_chain.is_empty() {
 			match kind {
-				Some(NativeKind::TextInput | NativeKind::TextArea | NativeKind::PasswordInput) => {
+				Some(
+					NativeKind::TextInput
+					| NativeKind::TextArea
+					| NativeKind::PasswordInput
+					| NativeKind::NumberInput
+					| NativeKind::ColorPicker,
+				) => {
 					shape |= TEXT_INPUT;
 				}
 				Some(
@@ -1428,6 +1435,7 @@ mod browser {
 					| NativeKind::Slider,
 				) => shape |= CONTROL_INPUT,
 				Some(NativeKind::Select) => shape |= SELECT_CHANGE,
+				Some(NativeKind::FileInput) => shape |= FILE_CHANGE,
 				_ => {}
 			}
 		}
@@ -1608,6 +1616,16 @@ mod browser {
 				Box::new(move |ev: web_sys::Event| {
 					let chain = state.borrow().control_chain.clone();
 					handle_browser_select_change(&chain, &ev);
+				}),
+			);
+		}
+		if shape & FILE_CHANGE != 0 {
+			let state = Rc::clone(state);
+			register(
+				"change",
+				Box::new(move |ev: web_sys::Event| {
+					let chain = state.borrow().control_chain.clone();
+					handle_browser_file_change(&chain, &ev);
 				}),
 			);
 		}
@@ -1877,6 +1895,37 @@ mod browser {
 			&& select.value() != committed
 		{
 			select.set_value(&committed);
+		}
+		ev.stop_propagation();
+	}
+
+	fn handle_browser_file_change(control_chain: &[Handlers], ev: &web_sys::Event) {
+		let Some(input) = ev
+			.target()
+			.and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok())
+		else {
+			return;
+		};
+		let value = if let Some(files) = input.files() {
+			let mut names = Vec::with_capacity(files.length() as usize);
+			for idx in 0..files.length() {
+				if let Some(file) = files.item(idx) {
+					names.push(file.name());
+				}
+			}
+			if names.is_empty() {
+				input.value()
+			} else {
+				names.join(", ")
+			}
+		} else {
+			input.value()
+		};
+		let native = NativeEvent::Change { value };
+		for group in control_chain.iter().rev() {
+			if dispatch_native(group, &native, ev) == EventOutcome::Handled {
+				break;
+			}
 		}
 		ev.stop_propagation();
 	}
