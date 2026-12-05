@@ -117,6 +117,11 @@ async fn workers_pair_once_and_can_be_revoked() {
 }
 
 #[tokio::test]
+async fn a_notifications_code_pairs_one_worker_per_shard() {
+	shipping::a_notifications_code_pairs_one_worker_per_shard(&support::app().await).await;
+}
+
+#[tokio::test]
 async fn deleting_an_environment_tears_it_down() {
 	shipping::deleting_an_environment_tears_it_down(&support::app().await).await;
 }

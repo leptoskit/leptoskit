@@ -494,7 +494,8 @@ pub async fn jobs(
 
 /// Issues a pairing code for one worker: a build worker for the shared pool
 /// or one organisation, or the cluster worker of one cluster. It works once,
-/// for ten minutes.
+/// for ten minutes. A sharded notifications hub pairs one worker per shard
+/// with one code, so its code may ask for `uses`, up to 64.
 ///
 /// It is an action, so the code is never kept, not even as the answer to a
 /// repeated request.
@@ -511,8 +512,9 @@ pub async fn issue_pairing(
 	role: WorkerRole,
 	#[serde(default)] organization: Option<String>,
 	#[serde(default)] cluster: Option<String>,
+	#[serde(default)] uses: Option<u32>,
 ) -> rpc::Result<IssuedPairing> {
-	crate::server::operator::issue_pairing(cx, role, organization, cluster).await
+	crate::server::operator::issue_pairing(cx, role, organization, cluster, uses).await
 }
 
 /// Revokes a worker: its key stops working at once, a build it held runs

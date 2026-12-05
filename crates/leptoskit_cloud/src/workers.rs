@@ -79,6 +79,10 @@ pub const PAIRING_CODE_LEN: usize = 32;
 /// How long a pairing code works for, in minutes.
 pub const PAIRING_MINUTES: i64 = 10;
 
+/// The most workers one pairing code may pair: a sharded notifications hub
+/// pairs one worker per shard, and a cluster runs at most 64 of those.
+pub const MAX_PAIRING_USES: u32 = 64;
+
 /// The longest a `claim` waits for a job before answering nothing.
 pub const MAX_WAIT_SECONDS: u32 = 20;
 

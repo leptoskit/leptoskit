@@ -3059,3 +3059,66 @@ pub async fn a_rename_waits_for_deployments_and_keeps_hostnames(app: &App) {
 		.expect("the fallback for the label it spells");
 	assert_eq!(suffix.len(), 12, "{theirs}");
 }
+
+/// A sharded notifications hub's one code pairs one worker per shard: every
+/// shard pairs itself exactly once, the code is spent when they all have,
+/// and only a notifications code pairs more than one worker.
+pub async fn a_notifications_code_pairs_one_worker_per_shard(app: &App) {
+	let shop = Shop::open(app).await;
+	let issued = app
+		.call(
+			"issue_pairing",
+			json!({ "role": "notifications", "cluster": "eu-one", "uses": 4 }),
+			shop.as_ops(),
+		)
+		.await;
+	let code = issued.expect(200).json()["code"]
+		.as_str()
+		.expect("a code")
+		.to_owned();
+
+	let mut keys = Vec::new();
+	for shard in 0..4 {
+		let paired = app
+			.call(
+				"pair",
+				json!({ "code": code, "name": format!("hub-shard-{shard}") }),
+				As::Nobody,
+			)
+			.await;
+		let paired = paired.expect(200).json();
+		assert_eq!(paired["worker"]["role"], "notifications");
+		keys.push(paired["key"].as_str().expect("a key").to_owned());
+	}
+	// Every shard got its own key.
+	assert!(keys.windows(2).all(|pair| pair[0] != pair[1]));
+
+	// Four shards, four pairings: the fifth is refused.
+	app.call(
+		"pair",
+		json!({ "code": code, "name": "hub-shard-4" }),
+		As::Nobody,
+	)
+	.await
+	.refused(404, "pairing_invalid");
+
+	// Only a notifications code pairs more than one worker, and only up to
+	// the most shards a cluster runs.
+	app.call(
+		"issue_pairing",
+		json!({ "role": "build", "uses": 4 }),
+		shop.as_ops(),
+	)
+	.await
+	.refused(400, "invalid_pairing");
+	app.call(
+		"issue_pairing",
+		json!({ "role": "notifications", "cluster": "eu-one", "uses": 65 }),
+		shop.as_ops(),
+	)
+	.await
+	.refused(400, "invalid_pairing");
+
+	// The code is never kept anywhere.
+	assert_eq!(app.find_in_every_table(&code).await, Vec::<String>::new());
+}
