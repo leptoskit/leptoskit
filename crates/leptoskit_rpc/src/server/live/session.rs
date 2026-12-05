@@ -819,6 +819,16 @@ impl Session {
 				continue;
 			}
 
+			// A resumed subscription starts an operation like a `sub` does:
+			// admit it, and answer a refusal as this query's error.
+			if let Some(error) = self.admit(&query.query, Kind::Query).await {
+				updates.push(SubscriptionUpdate {
+					id: query.id,
+					update: Update::Err(error),
+				});
+				continue;
+			}
+
 			match self.start(query.id, &query.query, &query.args, false).await {
 				Ok(started) => {
 					// A round applied while the client resumed: read what it
