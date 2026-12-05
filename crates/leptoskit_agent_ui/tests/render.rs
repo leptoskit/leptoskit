@@ -287,20 +287,26 @@ fn limits_hold() {
 		[] as [leptoskit_agent_ui::Diagnostic; 0]
 	);
 
-	let ui = AgentUi::new();
-	let diagnostics = ui.check(
-		"{sum(range(1000)) + sum(range(1000)) + sum(range(1000)) + sum(range(1000)) + \
-		 sum(range(1000)) + sum(range(1000)) + sum(range(1000)) + sum(range(1000)) + \
-		 sum(range(1000)) + sum(range(1000)) + sum(range(1000)) + sum(range(1000)) + \
-		 sum(range(1000)) + sum(range(1000)) + sum(range(1000)) + sum(range(1000)) + \
-		 sum(range(1000)) + sum(range(1000)) + sum(range(1000)) + sum(range(1000)) + \
-		 sum(range(1000))}\n",
-	);
+	let ui = AgentUi::new().limits(Limits {
+		formula_fuel: 500,
+		..Limits::default()
+	});
+	let diagnostics = ui.check("{sum(range(1000)) + sum(range(1000))}\n");
 	assert!(
 		diagnostics
 			.iter()
 			.any(|diagnostic| diagnostic.message.contains("too much work"))
 	);
+
+	// Nesting `repeat` would multiply its bytes past any limit, so it is
+	// refused before its clones are made.
+	let ui = AgentUi::new();
+	let diagnostics = ui.check("{repeat(repeat(range(1000), 1000), 1000)}\n");
+	assert!(diagnostics.iter().any(|diagnostic| {
+		diagnostic
+			.message
+			.contains("produces a value that is too large")
+	}));
 }
 
 #[test]

@@ -489,7 +489,11 @@ impl Context {
 				label: label.clone(),
 				value: value.clone(),
 				inputs: store.inputs(),
-				state: store.snapshot(limits.formula_fuel, limits.max_list),
+				state: store.snapshot(
+					limits.formula_fuel,
+					limits.max_list,
+					limits.max_formula_bytes,
+				),
 			});
 		})
 	}
