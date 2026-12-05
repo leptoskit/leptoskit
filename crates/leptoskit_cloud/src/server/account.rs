@@ -770,8 +770,8 @@ pub(crate) async fn redeem_cloud_invite(
 	// has since reached its use cap, expired, or been revoked, or if the plan
 	// grant it gave has since ended.
 	if super::plans::redeemed_by(tx, account, invite.id).await? {
-		let org = super::personal::ensure_in_tx(tx, services, account, &client_desc, trial).await?;
-		return Ok(summary(&org, Role::Owner));
+		let (org, role) = owned_personal_org(tx, services, account, &client_desc, trial).await?;
+		return Ok(summary(&org, role));
 	}
 
 	// An admission naming this invite is proof the caller redeemed it: an
@@ -780,9 +780,9 @@ pub(crate) async fn redeem_cloud_invite(
 	// spend no second use, and give the plan they were promised where it may
 	// be given.
 	if admitted_with(tx, account, invite.id).await? {
+		let (mut org, role) =
+			owned_personal_org(tx, services, account, &client_desc, trial).await?;
 		super::plans::record_redemption(tx, invite.id, account).await?;
-		let mut org =
-			super::personal::ensure_in_tx(tx, services, account, &client_desc, trial).await?;
 		let woke = match super::plans::offer_invite_plan(tx, services, &mut org, &invite).await? {
 			super::plans::OfferOutcome::Applied { woke } => {
 				audit::record(
@@ -809,7 +809,7 @@ pub(crate) async fn redeem_cloud_invite(
 			cx.after_commit(async move { jobs::wake(&waker) });
 		}
 
-		return Ok(summary(&org, Role::Owner));
+		return Ok(summary(&org, role));
 	}
 
 	let now = leptoskit_db::now();
@@ -832,7 +832,7 @@ pub(crate) async fn redeem_cloud_invite(
 		}
 	}
 
-	let mut org = super::personal::ensure_in_tx(tx, services, account, &client_desc, trial).await?;
+	let (mut org, role) = owned_personal_org(tx, services, account, &client_desc, trial).await?;
 	let (granted_plan, woke) =
 		match super::plans::offer_invite_plan(tx, services, &mut org, &invite).await? {
 			super::plans::OfferOutcome::Applied { woke } => (true, woke),
@@ -893,7 +893,41 @@ pub(crate) async fn redeem_cloud_invite(
 		cx.after_commit(async move { jobs::wake(&waker) });
 	}
 
-	Ok(summary(&org, Role::Owner))
+	Ok(summary(&org, role))
+}
+
+/// The caller's personal organisation, with the role their membership there
+/// carries as it stands now, inside an already-open transaction `tx`.
+///
+/// `personal::ensure_in_tx` finds the organisation by its `personal_owner`
+/// marker, which outlives the membership: a co-owner may have removed the
+/// owner, or demoted them below owner, since. Refuse such a caller here,
+/// before anything about the organisation is disclosed or its plan touched:
+/// only the member its membership says is its owner redeems an invite for
+/// it. An organisation left without any owner keeps its marker but reaches
+/// no one this way, as when its last owner's account is deleted and the
+/// organisation carries on without them.
+async fn owned_personal_org(
+	tx: &leptoskit_db::Tx,
+	services: &super::Services,
+	account: Id<Account>,
+	client_desc: &str,
+	trial: bool,
+) -> rpc::Result<(Organization, Role)> {
+	let org = super::personal::ensure_in_tx(tx, services, account, client_desc, trial).await?;
+	let Some(membership) = membership_of(tx, org.id, account).await? else {
+		return Err(rpc::Error::forbidden(
+			"personal_organization_unavailable: you are no longer a member of your personal \
+			 organisation",
+		));
+	};
+	if membership.role != Role::Owner {
+		return Err(rpc::Error::forbidden(
+			"insufficient_role: only the owner of your personal organisation can redeem an \
+			 invite for it",
+		));
+	}
+	Ok((org, membership.role))
 }
 
 /// Whether `account` was admitted to the cloud with `invite`.
