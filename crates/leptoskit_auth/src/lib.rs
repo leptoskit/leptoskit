@@ -163,6 +163,8 @@ pub use auth::NativeApps;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use auth::OnDeleteAccount;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use auth::OnDisableAccount;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use auth::OnSignUp;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use auth::Profile;
