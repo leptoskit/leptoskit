@@ -1836,6 +1836,49 @@ fn rescale_processes(
 /// resources/replicas. When the environment has no live deployment yet (or
 /// already has a deployment or restore in flight, or an uncertain schema),
 /// this is a no-op and the saved scale will apply on the next deploy.
+/// A spend-cap or plan-limit suspension holds against a scale edit: it would
+/// queue a release that wakes the environment, and only the sweep's resume
+/// and `wake_environment`, which re-check the limits first, may end those.
+/// An idle hibernation is the one a release may end. The refusal is the one
+/// `wake_environment` gives, and a scale edit takes no other operation's
+/// turn.
+///
+/// # Errors
+///
+/// That refusal, or when the database fails.
+async fn refuse_suspended_scale(
+	tx: &Tx,
+	placement: &Placement,
+	environment: &Environment,
+) -> rpc::Result<()> {
+	match placement.suspended_reason.as_deref() {
+		None | Some("idle_hibernation") => {}
+		Some("spend_cap_reached") => {
+			return Err(rpc::Error::conflict(
+				"spend_cap_reached: raise the organisation's spend cap or wait for the next \
+				 billing month to resume this environment",
+			));
+		}
+		Some("plan_limit_exceeded") => {
+			return Err(rpc::Error::conflict(
+				"plan_limit_exceeded: upgrade the organisation's plan or deploy with a smaller \
+				 scale to resume this environment",
+			));
+		}
+		Some(other) => {
+			return Err(rpc::Error::conflict(format!(
+				"environment_suspended: cannot scale environment suspended for `{other}`"
+			)));
+		}
+	}
+	if super::billing::environment_has_active_job(tx, environment.id).await? {
+		return Err(rpc::Error::conflict(
+			"deployment_in_flight: another operation is already running for this environment",
+		));
+	}
+	Ok(())
+}
+
 pub(crate) async fn apply_live_scale(
 	cx: &rpc::MutationCx,
 	access: &authorize::Access,
@@ -1869,6 +1912,7 @@ pub(crate) async fn apply_live_scale(
 	else {
 		return Ok(());
 	};
+	refuse_suspended_scale(cx.tx(), &placement, environment).await?;
 	let (Some(build), Some(mut spec)) = (live.build.0.clone(), live.spec.0.clone()) else {
 		return Ok(());
 	};
@@ -2458,6 +2502,29 @@ pub(crate) async fn release_claimed(tx: &Tx, job: &Job, attempt: u32) -> rpc::Re
 	.await
 }
 
+/// Why a finished build may not release: the sweep suspended its placement
+/// for a spend cap or a plan limit while it ran. Queueing its release would
+/// wake the environment, and only the sweep's resume and
+/// `wake_environment`, which re-check the limits first, may end those
+/// suspensions. An idle hibernation is the one a release may end.
+async fn suspended_build_blocker(
+	tx: &Tx,
+	environment: Id<Environment>,
+) -> leptoskit_db::Result<Option<(String, Blocker)>> {
+	let placement = Placement::query()
+		.filter(|placement| placement.environment_id.eq(environment))
+		.one(tx)
+		.await?;
+	Ok(placement
+		.suspended_reason
+		.as_deref()
+		.and_then(|reason| match reason {
+			"spend_cap_reached" => Some((reason.to_owned(), Blocker::SpendCapReached)),
+			"plan_limit_exceeded" => Some((reason.to_owned(), Blocker::QuotaExceeded)),
+			_ => None,
+		}))
+}
+
 /// What a build's outcome does to its deployment. A deployment that was
 /// cancelled, or isn't building any more, keeps its state.
 ///
@@ -2484,6 +2551,25 @@ pub(crate) async fn build_finished(tx: &Tx, job: &Job, outcome: &BuildOutcome) -
 					))),
 				);
 				fail(&mut changing, Stage::Building, Blocker::BuildFailed)?;
+				changing.save(tx).await?;
+				return Ok(());
+			}
+
+			// The deployment fails where it stands, with the blocker `deploy`
+			// refuses with, instead of queueing a release past the
+			// suspension.
+			if let Some((reason, blocker)) =
+				suspended_build_blocker(tx, changing.row.environment_id).await?
+			{
+				changing.stamp(
+					&LineKind::Server,
+					Stamp::Failed,
+					Some(detail(&format!(
+						"the environment is suspended for `{reason}`; nothing deploys until it \
+						 resumes"
+					))),
+				);
+				fail(&mut changing, Stage::Building, blocker)?;
 				changing.save(tx).await?;
 				return Ok(());
 			}
@@ -3140,9 +3226,19 @@ pub(crate) async fn release_finished(
 			)
 			.await?;
 
-			// A newly applied release wakes any previously suspended placement.
-			placement.suspended_reason = None;
-			placement.suspended_at = None;
+			// A newly applied release wakes any previously suspended
+			// placement, but only one a release was allowed to end: an idle
+			// hibernation. A spend-cap or plan-limit suspension belongs to the
+			// sweep's resume and `wake_environment`, which re-check the limits
+			// before queueing a resume.
+			if placement
+				.suspended_reason
+				.as_deref()
+				.is_none_or(|reason| reason == "idle_hibernation")
+			{
+				placement.suspended_reason = None;
+				placement.suspended_at = None;
+			}
 
 			if changing.row.rollback_of.is_none() {
 				if let Some(build) = changing.row.build.0.as_ref() {
