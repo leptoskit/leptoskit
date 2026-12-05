@@ -122,15 +122,29 @@ HarmonyOS devices cannot be driven yet; the experimental ArkUI host has no autom
 
 Four tools cover device control: `list_devices` reports the inventory, `control` runs a whole document (its JSON Schema ships with the tool, so clients validate journeys before sending them), `screenshot` returns the capture as image content with its saved path, so vision-capable agents see the screen inline, and `read_logs` reads recent Android or iOS simulator logs.
 
-`leptoskit mcp http --port 7331` accepts the identical JSON-RPC messages as POST bodies on loopback — no MCP client required:
+`leptoskit mcp http --port 7331` accepts the identical JSON-RPC messages as POST bodies on loopback — no MCP client required. The first start generates a bearer token, prints it once, and keeps it in a private file under your configuration directory; every start after that reuses it. Point your client's HTTP entry at the server with that token in an `Authorization` header:
+
+```json
+{
+	"mcpServers": {
+		"leptoskit": {
+			"type": "http",
+			"url": "http://127.0.0.1:7331",
+			"headers": { "Authorization": "Bearer <the token from the printed path>" }
+		}
+	}
+}
+```
+
+Direct calls carry the same header:
 
 ```sh
-curl -s http://127.0.0.1:7331/ -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/call",
+curl -s http://127.0.0.1:7331/ -H 'authorization: Bearer <the token>' -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/call",
   "params":{"name":"control","arguments":{"target":{"kind":"web","url":"https://example.com"},
   "steps":[{"action":"screenshot","label":"landing"}]}}}'
 ```
 
-Send every message with `content-type: application/json`. The server refuses anything a web page could send, so a site open in your browser cannot drive your devices: requests that carry an `Origin` header, other content types, and `Host` names other than the address it listens on. It listens on loopback by default; `--address` can expose it to the network, but it has no authentication, so only do that on a network you trust.
+Send every message with `content-type: application/json`. The server refuses anything a web page could send, so a site open in your browser cannot drive your devices: requests that carry an `Origin` header, other content types, and `Host` names other than the address it listens on. The tools drive real devices and spend your stored cloud credential, so requests without the token are refused before any tool runs — another user on the machine or a sandboxed process cannot use them just because it can reach the port. It listens on loopback by default; `--address` can expose it to the network, where the token travels in plain-text headers, so only do that on a network you trust.
 
 The same document reaches all three surfaces: flags build one for a single command, `device run` takes the file, and the MCP tools take it as tool arguments.
 
