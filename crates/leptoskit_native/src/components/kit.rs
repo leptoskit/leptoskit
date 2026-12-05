@@ -379,7 +379,7 @@ pub fn SegmentedControl(
 		.aria_label(label)
 		.background(Color::rgba(241, 245, 249, 255))
 		.corner_radius(10.0)
-		.class("p-1 gap-1 self-start");
+		.class("p-1 gap-1 self-start flex-wrap");
 
 	for opt in options {
 		let is_selected = opt.value == selected;
