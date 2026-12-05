@@ -299,6 +299,13 @@ mod shipping {
 	}
 
 	#[tokio::test]
+	async fn an_oversized_build_report_is_held_to_its_bounds() {
+		if let Some((_postgres, app)) = app().await {
+			shipping::an_oversized_build_report_is_held_to_its_bounds(&app).await;
+		}
+	}
+
+	#[tokio::test]
 	async fn races_have_one_winner() {
 		if let Some((_postgres, app)) = app().await {
 			shipping::races_have_one_winner(&app).await;
