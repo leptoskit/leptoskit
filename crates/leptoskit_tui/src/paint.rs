@@ -115,7 +115,7 @@ impl Painter<'_> {
 			NativeKind::ScrollView => {
 				self.container(rect, node, dim, id, x, y, underline, true);
 			}
-			NativeKind::Text | NativeKind::TextRun => {
+			NativeKind::Text | NativeKind::TextRun | NativeKind::RichText => {
 				self.container(rect, node, dim, id, x, y, underline, false);
 				self.label(id, rect, fg, bg, attrs, false);
 			}

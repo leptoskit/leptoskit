@@ -240,7 +240,7 @@ impl Pool {
 	/// A frame for a new node of `kind`, from the pool when one is there.
 	fn frame(&mut self, kind: NativeKind, props: &NativeProps) -> Frame {
 		match kind {
-			NativeKind::Text | NativeKind::TextRun => self
+			NativeKind::Text | NativeKind::TextRun | NativeKind::RichText => self
 				.texts
 				.pop()
 				.map_or_else(|| crate::text::Text::new().upcast(), Cast::upcast),
@@ -254,7 +254,9 @@ impl Pool {
 	/// Whether `widget`'s frame can serve another node once it is deleted.
 	fn takes(widget: &Widget) -> bool {
 		let plain = match widget.kind {
-			NativeKind::Text | NativeKind::TextRun => widget.content.get().is_none(),
+			NativeKind::Text | NativeKind::TextRun | NativeKind::RichText => {
+				widget.content.get().is_none()
+			}
 			NativeKind::View => widget.children.is_empty(),
 			_ => false,
 		};
@@ -281,7 +283,9 @@ impl Pool {
 			}
 
 			match kind {
-				NativeKind::Text | NativeKind::TextRun if self.texts.len() < POOL_LIMIT => {
+				NativeKind::Text | NativeKind::TextRun | NativeKind::RichText
+					if self.texts.len() < POOL_LIMIT =>
+				{
 					if let Ok(text) = frame.downcast::<crate::text::Text>() {
 						self.texts.push(text);
 					}
@@ -1013,7 +1017,7 @@ impl NativeBackend for GtkBackend {
 			| NativeKind::Map
 			| NativeKind::LivePhoto
 			| NativeKind::CanvistEditor => content.get_or_init(Frame::new).clone().upcast(),
-			NativeKind::Text | NativeKind::TextRun => frame.clone().upcast(),
+			NativeKind::Text | NativeKind::TextRun | NativeKind::RichText => frame.clone().upcast(),
 			NativeKind::Button => gtk::Button::new().upcast(),
 			NativeKind::Pressable => {
 				let button = gtk::Button::new();
@@ -1123,7 +1127,7 @@ impl NativeBackend for GtkBackend {
 		// A view's or a text's frame is its control too.
 		if !matches!(
 			kind,
-			NativeKind::View | NativeKind::Text | NativeKind::TextRun
+			NativeKind::View | NativeKind::Text | NativeKind::TextRun | NativeKind::RichText
 		) {
 			frame.put(&control, graphene::Rect::new(0.0, 0.0, 0.0, 0.0), 0, true);
 		}

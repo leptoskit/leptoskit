@@ -316,6 +316,7 @@ fn has_own_rules(kind: NativeKind) -> bool {
 			| NativeKind::NumberInput
 			| NativeKind::FileInput
 			| NativeKind::ColorPicker
+			| NativeKind::RichText
 	)
 }
 
@@ -679,6 +680,7 @@ impl Element {
 				| NativeKind::NumberInput
 				| NativeKind::FileInput
 				| NativeKind::ColorPicker
+				| NativeKind::RichText
 		) && !self.children.is_empty()
 		{
 			return Err(ControlTreeError::Children { kind: self.kind });
@@ -1092,6 +1094,21 @@ impl Element {
 		element.props.hidden = Some(true);
 		element.props.value = Some(value.into());
 		element = element.name(name);
+		element
+	}
+
+	/// A `RichText` element: renders a sanitized HTML fragment on web and an
+	/// entity-decoded plain-text fallback on native platforms and terminals.
+	#[cfg_attr(feature = "devtools", track_caller)]
+	pub fn rich_text(html: impl Into<String>) -> Self {
+		let sanitized = crate::rich_text::sanitize_html(&html.into());
+		let fallback = crate::rich_text::plain_text_fallback(&sanitized);
+		let mut element = Self::new(NativeKind::RichText);
+		element.props.text = Some(fallback);
+		element
+			.props
+			.extra
+			.insert(NativeProps::RICH_HTML.to_owned(), PropValue::Str(sanitized));
 		element
 	}
 
@@ -1639,6 +1656,39 @@ impl Element {
 	#[must_use]
 	pub fn target(mut self, target: crate::LinkTarget) -> Self {
 		self.props.set_link_target(target);
+		self
+	}
+
+	/// Sets an explicit HTML browsing-context `target` on a link (such as
+	/// `"_blank"`, `"_self"`, `"_parent"`, `"_top"`, or a named frame).
+	///
+	/// When `"_blank"` is used, the web renderer automatically enforces
+	/// `noopener noreferrer` on `rel` alongside any caller-supplied tokens.
+	/// Ignored on native hosts without browsing contexts.
+	#[must_use]
+	pub fn target_name(mut self, target: impl Into<String>) -> Self {
+		let value = target.into();
+		if value.is_empty() || value == "_self" || value == "same_tab" {
+			self.props.extra.remove(NativeProps::LINK_TARGET);
+		} else {
+			self.props
+				.extra
+				.insert(NativeProps::LINK_TARGET.to_owned(), PropValue::Str(value));
+		}
+		self
+	}
+
+	/// Sets the HTML `rel` attribute on a link made with [`Self::href`] (for
+	/// example `"noopener noreferrer"`, `"nofollow"`, or `"external"`).
+	///
+	/// On `target="_blank"` links, `noopener` and `noreferrer` are always
+	/// preserved in addition to any tokens passed here. Ignored on native
+	/// hosts without an HTML anchor equivalent.
+	#[must_use]
+	pub fn rel(mut self, rel: impl Into<String>) -> Self {
+		self.props
+			.extra
+			.insert(NativeProps::LINK_REL.to_owned(), PropValue::Str(rel.into()));
 		self
 	}
 

@@ -263,6 +263,10 @@ fn has_native_chrome(kind: NativeKind, props: &NativeProps) -> bool {
 		NativeKind::TextInput
 			| NativeKind::TextArea
 			| NativeKind::PasswordInput
+			| NativeKind::NumberInput
+			| NativeKind::Select
+			| NativeKind::FileInput
+			| NativeKind::ColorPicker
 			| NativeKind::Button
 	) && !props.is_custom_drawn()
 }
@@ -271,7 +275,13 @@ fn has_native_chrome(kind: NativeKind, props: &NativeProps) -> bool {
 fn measured_content(kind: NativeKind, props: &NativeProps) -> Option<&str> {
 	if matches!(
 		kind,
-		NativeKind::TextInput | NativeKind::TextArea | NativeKind::PasswordInput
+		NativeKind::TextInput
+			| NativeKind::TextArea
+			| NativeKind::PasswordInput
+			| NativeKind::NumberInput
+			| NativeKind::Select
+			| NativeKind::FileInput
+			| NativeKind::ColorPicker
 	) {
 		return Some(
 			props
@@ -286,7 +296,7 @@ fn measured_content(kind: NativeKind, props: &NativeProps) -> Option<&str> {
 
 	match kind {
 		NativeKind::Button => Some(props.text.as_deref().unwrap_or_default()),
-		NativeKind::Text | NativeKind::TextRun => props.text.as_deref(),
+		NativeKind::Text | NativeKind::TextRun | NativeKind::RichText => props.text.as_deref(),
 		_ => None,
 	}
 }

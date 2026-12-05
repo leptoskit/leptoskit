@@ -1552,3 +1552,46 @@ fn number_file_color_and_date_inputs_render_native_html() {
 		"{html}"
 	);
 }
+
+#[test]
+fn rich_text_renders_sanitized_html_and_links_emit_target_and_rel() {
+	use leptoskit_native::LinkTarget;
+	use leptoskit_native::components::Link;
+	use leptoskit_native::components::RichText;
+
+	let tree = View()
+		.child(RichText(
+			r#"<h3>Changelog</h3><p>Added <a href="https://leptoskit.dev" target="_blank">forms</a>.</p><script>alert(1)</script>"#,
+		))
+		.child(
+			Link("External", "https://example.com")
+				.target(LinkTarget::NewTab)
+				.rel("nofollow"),
+		)
+		.child(Link("Same tab", "/about").rel("author"))
+		.child(Link("Parent", "/top").target(LinkTarget::Parent))
+		.child(Link("Frame", "/pane").target_name("docs-frame"));
+
+	let html = render(tree).to_html();
+	assert!(html.contains(r#"data-lk-rich-text="true""#), "{html}");
+	assert!(
+		html.contains(r#"><h3>Changelog</h3><p>Added <a href="https://leptoskit.dev" target="_blank" rel="noopener noreferrer">forms</a>.</p></div>"#),
+		"{html}"
+	);
+	assert!(!html.contains("<script"), "{html}");
+	assert!(
+		html.contains(
+			r#"<a href="https://example.com" target="_blank" rel="nofollow noopener noreferrer""#
+		),
+		"{html}"
+	);
+	assert!(html.contains(r#"<a href="/about" rel="author""#), "{html}");
+	assert!(
+		html.contains(r#"<a href="/top" target="_parent""#),
+		"{html}"
+	);
+	assert!(
+		html.contains(r#"<a href="/pane" target="docs-frame""#),
+		"{html}"
+	);
+}

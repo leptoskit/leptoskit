@@ -478,7 +478,7 @@ impl AppKitBackend {
 				Retained::into_super(FlippedView::new(mtm)),
 				Control::Container,
 			),
-			NativeKind::Text | NativeKind::TextRun => build_label(mtm),
+			NativeKind::Text | NativeKind::TextRun | NativeKind::RichText => build_label(mtm),
 			NativeKind::Button | NativeKind::Pressable => build_button(mtm, kind, target()),
 			NativeKind::Switch => build_switch(mtm, target()),
 			NativeKind::Checkbox | NativeKind::Radio => build_toggle(mtm, kind, target()),
