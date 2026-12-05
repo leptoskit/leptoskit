@@ -891,6 +891,17 @@ fn hide_leased(outcome: JobOutcome, values: &[String]) -> JobOutcome {
 	};
 
 	match outcome {
+		JobOutcome::Release(ReleaseOutcome::NotReady {
+			process,
+			mut reason,
+		}) => {
+			hide(&mut reason);
+			JobOutcome::Release(ReleaseOutcome::NotReady { process, reason })
+		}
+		JobOutcome::Release(ReleaseOutcome::MigrationsFailed { mut reason }) => {
+			hide(&mut reason);
+			JobOutcome::Release(ReleaseOutcome::MigrationsFailed { reason })
+		}
 		JobOutcome::Publish(PublishOutcome::Failed { mut reason }) => {
 			hide(&mut reason);
 			JobOutcome::Publish(PublishOutcome::Failed { reason })
@@ -974,13 +985,17 @@ pub(crate) async fn finish(
 		return Err(not_held(job));
 	};
 
-	// A publish's report and reason held to their bounds, and the values
-	// leased to this attempt hidden, and a build's steps held to theirs,
-	// whatever the worker sent.
+	// A publish's report and reason held to their bounds, a build's steps
+	// held to theirs, and the values leased to this attempt hidden from
+	// what a publish or a release keeps, whatever the worker sent.
 	let outcome = match (outcome, &row.input.0) {
 		(JobOutcome::Publish(outcome), jobs::StoredInput::Publish { stores, .. }) => {
 			let leased = super::config::leased_values(tx, services, &row).await?;
 			hide_leased(JobOutcome::Publish(outcome.bounded(stores)), &leased)
+		}
+		(JobOutcome::Release(outcome), jobs::StoredInput::Release { .. }) => {
+			let leased = super::config::leased_values(tx, services, &row).await?;
+			hide_leased(JobOutcome::Release(outcome), &leased)
 		}
 		(JobOutcome::BuildServer(outcome), _) => JobOutcome::BuildServer(outcome.bounded()),
 		(outcome, _) => outcome,
