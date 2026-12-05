@@ -298,6 +298,15 @@ pub(crate) async fn create_backup(
 	.await?;
 	let environment = environment(cx.tx(), &project, environment_name).await?;
 	let database = ready_database(cx.tx(), &environment).await?;
+	if database.settings.0.size != crate::size::DatabaseSize::Shared {
+		// The job would carry no shard, which sends the worker to the shared
+		// server rather than the Cluster the environment actually uses.
+		return Err(rpc::Error::conflict(format!(
+			"backups_shared_only: `{}`'s database is a dedicated instance; backups are a \
+			 shared-Postgres feature, and ones for dedicated Postgres aren't built yet",
+			environment.name
+		)));
+	}
 	refuse_under_way(cx.tx(), &environment).await?;
 	let environment_id = environment.id;
 	let now = leptoskit_db::now();
@@ -466,6 +475,13 @@ pub(crate) async fn restore_backup(
 		.await?
 		.ok_or_else(not_found)?;
 	let database = ready_database(cx.tx(), &environment).await?;
+	if database.settings.0.size != crate::size::DatabaseSize::Shared {
+		return Err(rpc::Error::conflict(format!(
+			"backups_shared_only: `{}`'s database is a dedicated instance; backups are a \
+			 shared-Postgres feature, and ones for dedicated Postgres aren't built yet",
+			environment.name
+		)));
+	}
 	let now = leptoskit_db::now();
 	let location = match (&row.state, &row.location) {
 		(BackupState::Complete, Some(location))
