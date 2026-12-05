@@ -28,6 +28,7 @@ use crate::MEMBER_ROLE;
 use crate::OWNER_ROLE;
 use crate::READ_MEMBERS;
 use crate::Result;
+use crate::SETUP_ROLE;
 use crate::UPDATE_ORGANIZATION;
 
 #[cfg(feature = "organizations")]
@@ -42,6 +43,8 @@ pub use scim::SCIM_CONTENT_TYPE;
 pub use scim::ScimRequest;
 #[cfg(feature = "scim")]
 pub use scim::ScimResponse;
+#[cfg(feature = "organizations")]
+mod setup;
 #[cfg(all(feature = "organizations", feature = "oauth"))]
 mod sso;
 #[cfg(all(feature = "organizations", feature = "oauth"))]
@@ -72,6 +75,10 @@ pub struct OrganizationOptions {
 	/// token as its `invitation` parameter: `/join` by default. The
 	/// drop-in screens serve it.
 	pub invitation_page: String,
+	/// The app's page a setup link opens, with the link's token as its
+	/// `setup` parameter: `/setup` by default. The drop-in screens serve
+	/// it.
+	pub setup_page: String,
 	/// The role an invitation gives unless it names another: `member` by
 	/// default.
 	pub default_role: String,
@@ -99,6 +106,7 @@ impl Default for OrganizationOptions {
 			max_owned: 10,
 			invitation_lifetime: Duration::from_hours(7 * 24),
 			invitation_page: "/join".to_owned(),
+			setup_page: "/setup".to_owned(),
 			default_role: MEMBER_ROLE.to_owned(),
 			roles: BTreeMap::new(),
 			dns_resolver: CLOUDFLARE_DNS.to_owned(),
@@ -115,6 +123,14 @@ impl OrganizationOptions {
 			if role == OWNER_ROLE {
 				return problem(
 					"organization roles can't name `owner`, which already has every permission"
+						.to_owned(),
+				);
+			}
+
+			if role == SETUP_ROLE {
+				return problem(
+					"organization roles can't name `setup`, which stands for an IT admin with a \
+					 setup link"
 						.to_owned(),
 				);
 			}
@@ -147,6 +163,10 @@ impl OrganizationOptions {
 
 		if !self.invitation_page.starts_with('/') || self.invitation_page.starts_with("//") {
 			return problem("the invitation page must be a path on the site, such as /join".into());
+		}
+
+		if !self.setup_page.starts_with('/') || self.setup_page.starts_with("//") {
+			return problem("the setup page must be a path on the site, such as /setup".into());
 		}
 
 		if self.invitation_lifetime.is_zero() {
@@ -1321,7 +1341,11 @@ mod server {
 		}
 
 		/// Whether `account` has confirmed `address`.
-		async fn has_confirmed(&self, account: Id<Account>, address: &Email) -> Result<bool> {
+		pub(super) async fn has_confirmed(
+			&self,
+			account: Id<Account>,
+			address: &Email,
+		) -> Result<bool> {
 			Ok(EmailAddress::query()
 				.filter(|email| {
 					email.account_id.eq(account)
@@ -1840,6 +1864,10 @@ mod tests {
 			..OrganizationOptions::default()
 		};
 		assert!(with("owner", "a:b").check().is_err());
+		assert!(
+			with("setup", "a:b").check().is_err(),
+			"it stands for a setup link's IT admin"
+		);
 		assert!(with("Billing", "a:b").check().is_err());
 		assert!(with("billing", "manage").check().is_err());
 		assert!(with("billing", "Billing:manage").check().is_err());
@@ -1850,6 +1878,11 @@ mod tests {
 		assert!(options.check().is_err());
 		let options = OrganizationOptions {
 			invitation_page: "https://elsewhere.example/join".to_owned(),
+			..OrganizationOptions::default()
+		};
+		assert!(options.check().is_err());
+		let options = OrganizationOptions {
+			setup_page: "//elsewhere.example/setup".to_owned(),
 			..OrganizationOptions::default()
 		};
 		assert!(options.check().is_err());

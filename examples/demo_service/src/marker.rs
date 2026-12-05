@@ -59,8 +59,8 @@ use sha2::Sha256;
 /// and invitations, and the organization each session works in; format 18
 /// their email domains and requests to join; format 19 their single
 /// sign-on connections; format 20 those connections' SAML settings;
-/// format 21 their directory sync.
-pub const GENERATION_FORMAT: u32 = 21;
+/// format 21 their directory sync, and format 22 their setup links.
+pub const GENERATION_FORMAT: u32 = 22;
 
 /// `published` inside the generation directory.
 const FILE: &str = "published";

@@ -1722,6 +1722,7 @@ fn a_bot_check_is_off_unless_set_up() {
 	assert_eq!(organizations.max_owned, 10);
 	assert_eq!(organizations.invitation_days, 3);
 	assert_eq!(organizations.invitation_page, "/join");
+	assert_eq!(organizations.setup_page, "/setup");
 	assert_eq!(organizations.default_role, "member");
 	assert_eq!(organizations.roles["billing"], ["billing:manage"]);
 
@@ -1738,9 +1739,14 @@ fn a_bot_check_is_off_unless_set_up() {
 			"[auth.organizations]\ndefault_role = \"billing\"",
 			"default_role `billing`",
 		),
+		("[auth.organizations]\nsetup_page = \"setup\"", "setup_page"),
 		(
 			"[auth.organizations.roles]\nowner = [\"a:b\"]",
 			"can't name `owner`",
+		),
+		(
+			"[auth.organizations.roles]\nsetup = [\"a:b\"]",
+			"can't name `setup`",
 		),
 		(
 			"[auth.addresses]\nallow = [\"example\"]",

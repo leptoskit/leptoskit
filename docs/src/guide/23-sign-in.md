@@ -1178,6 +1178,7 @@ self_serve = true # people make their own; false: only the app's code does
 max_owned = 10 # the most one person may make and own
 invitation_days = 7 # how long an invitation's link works
 invitation_page = "/join" # the page it opens, with ?invitation=<token>
+setup_page = "/setup" # the page a setup link opens, with ?setup=<token>
 default_role = "member" # what an invitation gives unless it names a role
 dns_resolver = "https://cloudflare-dns.com/dns-query" # reads domains' DNS records
 
@@ -1334,13 +1335,39 @@ Turning a user off, with `active: false` or by deleting it, cuts the person's ac
 
 The drop-in [`OrganizationProfile`](#in-the-app) sets it up on its General page, under single sign-on. In the client, `organization_directory()` reads it, `create_directory_token()` makes a token, and `remove_directory()` turns sync off.
 
+### Setup links
+
+An organization's owner rarely runs its identity provider. A setup link lets them hand the work to the company's IT admin, who sets up what it covers without joining the organization, as [WorkOS's Admin Portal](https://workos.com/docs/admin-portal/guide) links do. Someone with `sso:manage` makes one after a [fresh sign-in](#a-fresh-sign-in-for-a-dangerous-action), naming its parts: the domains, single sign-on, directory sync, or several:
+
+```rust
+let made = auth
+	.create_setup_link(
+		&me,
+		organization,
+		&CreateSetupLink {
+			email: Some("it@acme.com".into()),
+			parts: SetupParts { sso: true, directory: true, ..SetupParts::default() },
+		},
+		&request,
+	)
+	.await?;
+// https://notes.example/setup?setup=lksetup_…, emailed to it@acme.com
+println!("{}", made.link);
+```
+
+`POST /auth/organizations/{id}/setup-link` does the same, `GET` reads the link while it works, and `DELETE` ends it. The link is the app's `setup_page` with the token as its `setup` parameter. It's emailed when it names an address, and shown once either way. It works for seven days, and an organization has one at a time: a new one ends the old.
+
+The IT admin signs in, or signs up with an emailed code, and opens it. `POST /auth/setup/lookup` (`auth.setup_invitation`) says what it asks, even signed out, and `POST /auth/setup/claim` (`auth.claim_setup_link`) opens it. Both take the token in their body, so it stays out of request logs. The first person to open it holds it, and only they may use it after. A link sent to an address needs that address confirmed on their account. They then set up what it covers through the usual routes: proving domains, but not removing them or choosing how people there join, which stay the owners'; single sign-on; and directory sync. Each change is theirs in the audit trail, behind the same fresh-sign-in checks as an owner's. The answer, `SetupAccess`, shows the organization with the `setup` role and the permissions its parts need.
+
+Holding a link isn't a membership: `auth.memberships` never lists the IT admin, so the app's own checks of who's in the organization keep its data from them. The link ends when they say they're done (`POST /auth/organizations/{id}/setup/finish`), when an owner ends it or makes another, or when its week is up.
+
 ### The organization a session works in
 
 Each session works in one organization, or in none. Making or joining one switches to it; `POST /auth/session/organization` (`auth.choose_organization`) switches between them, and a new sign-in starts where the person's last session was. `GET /auth/session` says which, with the role and permissions there, so the pages scope what they show by it. A session whose person leaves or is removed works in none again.
 
 ### What stays, and what goes
 
-Deleting an organization (an owner, after a [fresh sign-in](#a-fresh-sign-in-for-a-dangerous-action)) deletes its memberships and invitations, and sessions working in it work in none. Point the app's own rows at `auth::Organization` with a foreign key, and they go as it says. Deleting an account deletes the organizations it was alone in. Merging accounts moves the other account's memberships; where both were in one, the merged account keeps its role, or becomes an owner if the other account was one. The audit trail records making, deleting, joining, leaving, being removed, role changes, invitations, asking to join, setting up or removing single sign-on, making a directory token or removing the directory, and the directory turning someone off or back on, each naming the organization, and verifying or removing a domain, naming it.
+Deleting an organization (an owner, after a [fresh sign-in](#a-fresh-sign-in-for-a-dangerous-action)) deletes its memberships and invitations, and sessions working in it work in none. Point the app's own rows at `auth::Organization` with a foreign key, and they go as it says. Deleting an account deletes the organizations it was alone in. Merging accounts moves the other account's memberships; where both were in one, the merged account keeps its role, or becomes an owner if the other account was one. The audit trail records making, deleting, joining, leaving, being removed, role changes, invitations, asking to join, setting up or removing single sign-on, making a directory token or removing the directory, the directory turning someone off or back on, and making, ending, opening, or finishing with a setup link, each naming the organization, and verifying or removing a domain, naming it.
 
 The routes, all for the signed-in person: `GET`/`POST /auth/organizations`; `GET`/`PATCH`/`DELETE /auth/organizations/{id}`; `GET …/{id}/members`; `PATCH`/`DELETE …/{id}/members/{account}`; `POST …/{id}/leave`; `GET`/`POST …/{id}/invitations` and `DELETE …/{id}/invitations/{invitation}`; `GET`/`POST …/{id}/domains`, `PATCH`/`DELETE …/{id}/domains/{domain}`, and `POST …/{id}/domains/{domain}/code`, `/confirm` or `/check`; `POST …/{id}/join`; `GET …/{id}/requests` and `POST …/{id}/requests/{request}/accept` or `/decline`; `GET`/`POST`/`DELETE …/{id}/sso`, with `oauth`; `GET /auth/organizations/roles` and `GET /auth/organizations/suggestions`; `GET /auth/invitations`, `POST /auth/invitations/link`, `POST /auth/invitations/accept`, and `POST /auth/invitations/{invitation}/accept` or `/decline`; and `GET`/`POST /auth/session/organization`. Only `POST /auth/sso/lookup` works signed out, besides `POST /auth/invitations/link`. They exist only when the app has organizations.
 

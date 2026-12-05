@@ -1724,6 +1724,12 @@ pub const ADMIN_ROLE: &str = "admin";
 /// members, and whatever the app's own permissions for it allow.
 pub const MEMBER_ROLE: &str = "member";
 
+/// Not a member's role: what an opened [setup link](SetupAccess) shows as
+/// the role of the IT admin who opened it, who may set up only the parts
+/// it names and isn't in the organization. The app's own roles can't be
+/// called this.
+pub const SETUP_ROLE: &str = "setup";
+
 /// Changing an organization's name, slug, and logo.
 pub const UPDATE_ORGANIZATION: &str = "organization:update";
 
@@ -2260,6 +2266,147 @@ impl std::fmt::Debug for DirectoryToken {
 			.field("directory", &self.directory)
 			.finish_non_exhaustive()
 	}
+}
+
+/// What a setup link lets an organization's IT admin set up.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupParts {
+	/// Its domains: adding them and proving them, by DNS or an address
+	/// there. Not removing them, nor choosing how people there join.
+	#[serde(default)]
+	pub domains: bool,
+	/// Its single sign-on, over OpenID Connect or SAML.
+	#[serde(default)]
+	pub sso: bool,
+	/// Its directory sync, over SCIM.
+	#[serde(default)]
+	pub directory: bool,
+}
+
+impl SetupParts {
+	/// Whether it sets up nothing at all.
+	#[must_use]
+	pub const fn is_empty(&self) -> bool {
+		!self.domains && !self.sso && !self.directory
+	}
+}
+
+/// A setup link to make, as `POST /auth/organizations/{id}/setup-link`
+/// takes it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateSetupLink {
+	/// The IT admin's address. The link is emailed there, and only someone
+	/// with it confirmed on their account may open it. Left out, the link
+	/// is only shown, to send another way, and the first person to open it
+	/// signed in may use it.
+	#[serde(default)]
+	pub email: Option<String>,
+	/// What it sets up: at least one part.
+	pub parts: SetupParts,
+}
+
+/// An organization's setup link, as those who may make one see it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupLinkInfo {
+	/// The link.
+	pub id: Id<crate::SetupLink>,
+	/// The last characters of its token, to tell it apart.
+	pub token_hint: String,
+	/// The address it was sent to, if any.
+	#[serde(default)]
+	pub email: Option<leptoskit_db::Email>,
+	/// What it sets up.
+	pub parts: SetupParts,
+	/// The primary address of whoever opened it, once someone has.
+	#[serde(default)]
+	pub claimed_by: Option<leptoskit_db::Email>,
+	/// When they opened it.
+	#[serde(default)]
+	pub claimed_at: Option<Timestamp>,
+	/// When it stops working.
+	pub expires_at: Timestamp,
+	/// The address of whoever made it, while their account exists.
+	#[serde(default)]
+	pub created_by: Option<leptoskit_db::Email>,
+	/// When it was made.
+	pub created_at: Timestamp,
+}
+
+/// A new setup link, as `POST /auth/organizations/{id}/setup-link`
+/// answers: its address is shown this once.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupLinkMade {
+	/// The link to send: the app's setup page, with the token as its
+	/// `setup` parameter.
+	pub link: String,
+	/// Whether it was emailed to [`CreateSetupLink::email`].
+	pub emailed: bool,
+	/// The link, as [`SetupLinkInfo`].
+	pub setup: SetupLinkInfo,
+}
+
+impl std::fmt::Debug for SetupLinkMade {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("SetupLinkMade")
+			.field("emailed", &self.emailed)
+			.field("setup", &self.setup)
+			.finish_non_exhaustive()
+	}
+}
+
+/// A setup link's token, which `POST /auth/setup/lookup` and
+/// `POST /auth/setup/claim` take in their body, so it stays out of the
+/// server's request logs.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupToken {
+	/// The token: the link's `setup` parameter.
+	pub token: String,
+}
+
+impl std::fmt::Debug for SetupToken {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("SetupToken").finish_non_exhaustive()
+	}
+}
+
+/// What a setup link asks of whoever opens it, as `POST /auth/setup/lookup`
+/// says, signed in or not.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupInvitation {
+	/// The organization's ID.
+	pub organization_id: Id<crate::Organization>,
+	/// What people call the organization.
+	pub organization: String,
+	/// Its logo, as an `https` address.
+	#[serde(default)]
+	pub image_url: Option<String>,
+	/// What it sets up.
+	pub parts: SetupParts,
+	/// The address it was sent to, which opening it needs, if any.
+	#[serde(default)]
+	pub email: Option<leptoskit_db::Email>,
+	/// The address of whoever made it, while their account exists.
+	#[serde(default)]
+	pub invited_by: Option<leptoskit_db::Email>,
+	/// When it stops working.
+	pub expires_at: Timestamp,
+	/// Whether someone has opened it, who alone may use it.
+	pub claimed: bool,
+	/// Whether that's the signed-in person.
+	pub yours: bool,
+}
+
+/// What an opened setup link lets the person do, as `POST /auth/setup/claim`
+/// answers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupAccess {
+	/// The organization, with the role [`SETUP_ROLE`](crate::SETUP_ROLE)
+	/// and the permissions its parts need. They aren't a member.
+	pub organization: ActiveOrganization,
+	/// What it sets up.
+	pub parts: SetupParts,
+	/// When it stops working.
+	pub expires_at: Timestamp,
 }
 
 /// An organization the signed-in person may join, or ask to, because a

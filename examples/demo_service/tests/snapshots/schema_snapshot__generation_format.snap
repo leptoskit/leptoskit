@@ -3,7 +3,7 @@ source: examples/demo_service/tests/schema_snapshot.rs
 expression: snapshot
 ---
 {
-  "admin_schema_json": "b975618f47e37b0eb9d7dbac31e0d9e8fdf04fae1fc131529715aa23cba9e4d8",
+  "admin_schema_json": "da6380597ba7a43c25b5e0c2c39ef3b23153ba84f0a53629ec07efaaeada0103",
   "admin_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -48,6 +48,9 @@ expression: snapshot
       "auth_sessions_previous_refresh_hash_key",
       "auth_sessions_refresh_hash_key",
       "auth_sessions_token_hash_key",
+      "auth_setup_links_account_id_idx",
+      "auth_setup_links_organization_id_key",
+      "auth_setup_links_token_hash_key",
       "auth_sso_connections_organization_id_key",
       "auth_totp_account_id_key",
       "auth_wallets_account_id_idx",
@@ -219,6 +222,7 @@ expression: snapshot
       "auth_scim_directories",
       "auth_scim_users",
       "auth_sessions",
+      "auth_setup_links",
       "auth_sso_connections",
       "auth_totp",
       "auth_wallets",
@@ -352,8 +356,8 @@ expression: snapshot
       "live_topic_subscriptions_insert",
       "live_topic_subscriptions_update"
     ],
-    "objects": 345,
-    "sql_sha256": "aaf9e34dc43ef07c9075e4f7d11d3756dae6bf0b5287d4f0b28e68cf9b85be6f"
+    "objects": 349,
+    "sql_sha256": "a5be9319a838ef9cbeec34bd0cfbc51bf7f2739af2db81c1aaf1e9f00e22f0ca"
   },
   "analytics_sqlite_master": {
     "names": [
@@ -434,8 +438,8 @@ expression: snapshot
     "objects": 11,
     "sql_sha256": "bbf053fc26946fc27ad5b928e6112e5c3ba51165d2d6fbd77854eb87823ff70f"
   },
-  "fingerprint": "4ca421ce1b08246ccf2729ea6974ef2d005d130d4d26c527e095e198dee8f139",
-  "format": 21,
+  "fingerprint": "d9ea0f652727be092a13681729db9d420efe2023eb457a716ef43685b2804798",
+  "format": 22,
   "site_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -480,6 +484,9 @@ expression: snapshot
       "auth_sessions_previous_refresh_hash_key",
       "auth_sessions_refresh_hash_key",
       "auth_sessions_token_hash_key",
+      "auth_setup_links_account_id_idx",
+      "auth_setup_links_organization_id_key",
+      "auth_setup_links_token_hash_key",
       "auth_sso_connections_organization_id_key",
       "auth_totp_account_id_key",
       "auth_wallets_account_id_idx",
@@ -651,6 +658,7 @@ expression: snapshot
       "auth_scim_directories",
       "auth_scim_users",
       "auth_sessions",
+      "auth_setup_links",
       "auth_sso_connections",
       "auth_totp",
       "auth_wallets",
@@ -784,7 +792,7 @@ expression: snapshot
       "live_topic_subscriptions_insert",
       "live_topic_subscriptions_update"
     ],
-    "objects": 345,
-    "sql_sha256": "aaf9e34dc43ef07c9075e4f7d11d3756dae6bf0b5287d4f0b28e68cf9b85be6f"
+    "objects": 349,
+    "sql_sha256": "a5be9319a838ef9cbeec34bd0cfbc51bf7f2739af2db81c1aaf1e9f00e22f0ca"
   }
 }

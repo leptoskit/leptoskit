@@ -28,6 +28,7 @@ use leptoskit_db::Timestamp;
 use leptoskit_db::Tx;
 
 use super::server::permit;
+use super::setup::Part;
 use crate::Account;
 use crate::Auth;
 use crate::AuthError;
@@ -88,9 +89,8 @@ impl Auth {
 		me: &SignedIn,
 		organization: Id<Organization>,
 	) -> Result<Vec<DomainInfo>> {
-		let options = self.organization_options()?;
-		let (_, mine) = self.membership_of(me.account, organization).await?;
-		permit(options, &mine, MANAGE_DOMAINS)?;
+		self.authority(me, organization, MANAGE_DOMAINS, Some(Part::Domains))
+			.await?;
 		let rows = OrganizationDomain::query()
 			.filter(|row| row.organization_id.eq(organization))
 			.order_by(|row| row.created_at.asc())
@@ -121,10 +121,9 @@ impl Auth {
 		domain: &str,
 		request: &RequestInfo,
 	) -> Result<DomainInfo> {
-		let options = self.organization_options()?;
 		let domain = checked_domain(domain)?;
-		let (_, mine) = self.membership_of(me.account, organization).await?;
-		permit(options, &mine, MANAGE_DOMAINS)?;
+		self.authority(me, organization, MANAGE_DOMAINS, Some(Part::Domains))
+			.await?;
 		let db = &self.inner.db;
 		let count = OrganizationDomain::query()
 			.filter(|row| row.organization_id.eq(organization))
@@ -201,7 +200,7 @@ impl Auth {
 		domain: Id<OrganizationDomain>,
 		request: &RequestInfo,
 	) -> Result<()> {
-		let row = self.managed_domain(me, organization, domain).await?;
+		let row = self.managed_domain(me, organization, domain, false).await?;
 		let tx = self.inner.db.begin().await?;
 		let result = async {
 			OrganizationDomain::query()
@@ -236,7 +235,7 @@ impl Auth {
 		domain: Id<OrganizationDomain>,
 		enrollment: DomainEnrollment,
 	) -> Result<DomainInfo> {
-		let mut row = self.managed_domain(me, organization, domain).await?;
+		let mut row = self.managed_domain(me, organization, domain, false).await?;
 
 		if enrollment != DomainEnrollment::Manual
 			&& row.affiliated_at.is_none()
@@ -278,7 +277,7 @@ impl Auth {
 		code: &DomainCode,
 		request: &RequestInfo,
 	) -> Result<()> {
-		let row = self.managed_domain(me, organization, domain).await?;
+		let row = self.managed_domain(me, organization, domain, true).await?;
 		let address = Email::parse(&code.email).map_err(|_| AuthError::InvalidEmail)?;
 
 		if domain_of(&address) != row.domain {
@@ -384,7 +383,7 @@ impl Auth {
 		confirm: &ConfirmDomain,
 		request: &RequestInfo,
 	) -> Result<DomainInfo> {
-		let mut row = self.managed_domain(me, organization, domain).await?;
+		let mut row = self.managed_domain(me, organization, domain, true).await?;
 		let address = Email::parse(&confirm.email).map_err(|_| AuthError::InvalidEmail)?;
 		self.limit_code_checks(request).await?;
 		let code = secrets::normalize_code(&confirm.code).unwrap_or_default();
@@ -442,7 +441,7 @@ impl Auth {
 		domain: Id<OrganizationDomain>,
 		request: &RequestInfo,
 	) -> Result<DomainInfo> {
-		let mut row = self.managed_domain(me, organization, domain).await?;
+		let mut row = self.managed_domain(me, organization, domain, true).await?;
 		let id = row.id.uuid();
 		self.limit(
 			&[b"domain-dns", id.as_bytes()],
@@ -815,16 +814,22 @@ impl Auth {
 			.ok_or(AuthError::NotFound)
 	}
 
-	/// `organization`'s domain `domain`, when `me` may manage its domains.
+	/// `organization`'s domain `domain`, when `me` may manage its domains:
+	/// as a member, or with a setup link when `setup` says a link may.
 	async fn managed_domain(
 		&self,
 		me: &SignedIn,
 		organization: Id<Organization>,
 		domain: Id<OrganizationDomain>,
+		setup: bool,
 	) -> Result<OrganizationDomain> {
-		let options = self.organization_options()?;
-		let (_, mine) = self.membership_of(me.account, organization).await?;
-		permit(options, &mine, MANAGE_DOMAINS)?;
+		self.authority(
+			me,
+			organization,
+			MANAGE_DOMAINS,
+			setup.then_some(Part::Domains),
+		)
+		.await?;
 		OrganizationDomain::find(&self.inner.db, domain)
 			.await?
 			.filter(|row| row.organization_id == organization)

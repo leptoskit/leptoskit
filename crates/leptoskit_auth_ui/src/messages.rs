@@ -1905,5 +1905,17 @@ fn activity(kind: EventKind, detail: Option<&str>) -> String {
 				format!("Turned back on by the directory of {name}")
 			})
 		}
+		EventKind::SetupLinkCreated => either("Made a setup link for an organization", &|name| {
+			format!("Made a setup link for {name}")
+		}),
+		EventKind::SetupLinkRevoked => either("Ended an organization's setup link", &|name| {
+			format!("Ended the setup link for {name}")
+		}),
+		EventKind::SetupLinkClaimed => either("Opened a setup link for an organization", &|name| {
+			format!("Opened the setup link for {name}")
+		}),
+		EventKind::SetupFinished => either("Finished setting up an organization", &|name| {
+			format!("Finished setting up {name}")
+		}),
 	}
 }

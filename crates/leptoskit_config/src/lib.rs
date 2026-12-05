@@ -3555,6 +3555,10 @@ pub struct AuthOrganizationsConfig {
 	/// The app's page an invitation's link opens, with its token as the
 	/// `invitation` parameter. The drop-in screens serve `/join`.
 	pub invitation_page: String,
+	/// The app's page a setup link for an organization's IT admin opens,
+	/// with its token as the `setup` parameter. The drop-in screens serve
+	/// `/setup`.
+	pub setup_page: String,
 	/// The role an invitation gives unless it names another.
 	pub default_role: String,
 	/// The app's own roles and the permissions each has, such as
@@ -3577,6 +3581,7 @@ impl Default for AuthOrganizationsConfig {
 			max_owned: 10,
 			invitation_days: 7,
 			invitation_page: "/join".to_owned(),
+			setup_page: "/setup".to_owned(),
 			default_role: "member".to_owned(),
 			roles: BTreeMap::new(),
 			dns_resolver: DEFAULT_DNS_RESOLVER.to_owned(),
@@ -3606,6 +3611,21 @@ impl AuthOrganizationsConfig {
 		if !self.invitation_page.starts_with('/') || self.invitation_page.starts_with("//") {
 			return Some(
 				"auth.organizations.invitation_page must be a path on the site, such as \"/join\""
+					.to_owned(),
+			);
+		}
+
+		if !self.setup_page.starts_with('/') || self.setup_page.starts_with("//") {
+			return Some(
+				"auth.organizations.setup_page must be a path on the site, such as \"/setup\""
+					.to_owned(),
+			);
+		}
+
+		if self.roles.contains_key("setup") {
+			return Some(
+				"auth.organizations.roles can't name `setup`, which stands for an IT admin with a \
+				 setup link"
 					.to_owned(),
 			);
 		}
