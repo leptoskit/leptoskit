@@ -297,6 +297,64 @@ impl Browser {
 			.to_owned()
 	}
 
+	/// Signs in as `address` with a code emailed there.
+	async fn sign_in(&mut self, app: &App, address: &str) {
+		app.auth.send_email_code(address, &request()).await.unwrap();
+		let code = app
+			.mailbox
+			.latest_to(address)
+			.unwrap()
+			.subject
+			.rsplit(' ')
+			.next()
+			.unwrap()
+			.to_owned();
+		let verified = self
+			.post(
+				app,
+				"/auth/email/verify",
+				json!({ "email": address, "code": code }),
+			)
+			.await;
+		assert_eq!(verified.status(), StatusCode::OK);
+	}
+
+	/// Starts a test of `organization`'s single sign-on from `page`, and
+	/// has the identity provider answer it as `answer` says, given the
+	/// URL it was sent to. Returns where the browser lands.
+	async fn test_sso(
+		&mut self,
+		app: &App,
+		organization: Id<leptoskit_auth::Organization>,
+		page: &str,
+		answer: impl FnOnce(&str) -> Vec<(String, String)>,
+	) -> String {
+		let started = self
+			.post(
+				app,
+				&format!("/auth/organizations/{organization}/sso/test"),
+				json!({ "redirect_to": page }),
+			)
+			.await;
+		assert_eq!(started.status(), StatusCode::OK, "{}", text(started).await);
+		let url = json_body(started).await["url"].as_str().unwrap().to_owned();
+		let query = url::form_urlencoded::Serializer::new(String::new())
+			.extend_pairs(answer(&url))
+			.finish();
+		let response = self
+			.send(
+				app,
+				Request::get(format!("/auth/callback/sso-{organization}?{query}")),
+				Body::empty(),
+			)
+			.await;
+		assert_eq!(response.status(), StatusCode::SEE_OTHER);
+		response.headers()[header::LOCATION]
+			.to_str()
+			.unwrap()
+			.to_owned()
+	}
+
 	/// The session this browser holds.
 	async fn me(&self, app: &App) -> SignedIn {
 		let token = self.jar.get("__Host-session").expect("a session");
@@ -349,6 +407,22 @@ async fn unproven_claim(db: &Db, account: Id<leptoskit_auth::Account>, address: 
 		})
 		.await
 		.unwrap();
+}
+
+/// How the last test of `organization`'s single sign-on went, as `me`
+/// sees it.
+async fn last_test(
+	app: &App,
+	me: &SignedIn,
+	organization: Id<leptoskit_auth::Organization>,
+) -> Option<leptoskit_auth::SsoTestInfo> {
+	app.auth
+		.organization_sso(me, organization)
+		.await
+		.unwrap()
+		.connection
+		.unwrap()
+		.last_test
 }
 
 fn person(sub: &str, email: &str) -> Value {
@@ -707,6 +781,214 @@ async fn the_accounts_second_step_holds_unless_the_provider_did_one_and_it_is_tr
 }
 
 #[tokio::test]
+#[expect(
+	clippy::too_many_lines,
+	reason = "one story: each way a test ends, and what it leaves"
+)]
+async fn a_test_sign_in_says_how_it_went_and_signs_no_one_in() {
+	let cluster = PostgresCluster::start();
+
+	for db in databases(cluster.as_ref()).await {
+		let app = app(&db);
+		let ada = sign_in(&app, "ada@acme.com").await;
+		let acme = acme(&app, &ada).await;
+		let off = SaveSsoConnection {
+			enabled: false,
+			..okta()
+		};
+		app.auth
+			.save_organization_sso(&ada, acme, &off, &request())
+			.await
+			.unwrap();
+		let last_test = || last_test(&app, &ada, acme);
+		assert_eq!(last_test().await, None, "never tested");
+
+		// Off, it's tested all the same: Bob signs in at the provider, and
+		// Ada's browser comes back to the page it started on, hers still.
+		let mut browser = Browser::default();
+		browser.sign_in(&app, "ada@acme.com").await;
+		let session = browser.jar["__Host-session"].clone();
+		let mut bob = person("okta-bob", "bob@acme.com");
+		bob["groups"] = json!(["Engineering"]);
+		let landed = browser
+			.test_sso(&app, acme, "/setup?setup=lksetup_x", |url| {
+				app.idp.authorize(url, bob)
+			})
+			.await;
+		assert_eq!(landed, "/setup?setup=lksetup_x&auth=sso_tested");
+		assert_eq!(outcome(&landed), ProviderOutcome::SsoTested);
+		assert_eq!(browser.jar["__Host-session"], session);
+		assert!(!browser.jar.contains_key("__Host-provider"));
+		let test = last_test().await.expect("a test");
+		assert_eq!(test.error, None);
+		assert_eq!(test.email, Some(Email::parse("bob@acme.com").unwrap()));
+		assert!(test.domain_verified);
+		assert_eq!(test.subject.as_deref(), Some("okta-bob"));
+		assert!(!test.mfa);
+		assert_eq!(
+			test.claims,
+			["email", "email_verified", "groups", "name"],
+			"what the provider sent, not the protocol's own claims"
+		);
+
+		// No one signed in, nor was anyone made.
+		let system = db.system("test: read what a test left");
+		let identities = Identity::query()
+			.filter(|identity| identity.provider.eq(format!("sso-{acme}")))
+			.count(&system)
+			.await
+			.unwrap();
+		assert_eq!(identities, 0);
+		let bobs = EmailAddress::query()
+			.filter(|email| email.address.eq(Email::parse("bob@acme.com").unwrap()))
+			.count(&system)
+			.await
+			.unwrap();
+		assert_eq!(bobs, 0);
+		let tests = Event::query()
+			.filter(|event| {
+				event.account_id.eq(Some(ada.account)) & event.kind.eq(EventKind::SsoTested)
+			})
+			.count(&system)
+			.await
+			.unwrap();
+		assert_eq!(tests, 1);
+
+		// An address elsewhere, by a provider that asked for a second
+		// factor: it worked, but that address can't sign in through it.
+		let landed = browser
+			.test_sso(&app, acme, "/org", |url| {
+				let mut claims = person("okta-eve", "eve@other.com");
+				claims["amr"] = json!(["pwd", "mfa"]);
+				app.idp.authorize(url, claims)
+			})
+			.await;
+		assert_eq!(outcome(&landed), ProviderOutcome::SsoTested);
+		let test = last_test().await.unwrap();
+		assert_eq!(test.error, None);
+		assert!(!test.domain_verified);
+		assert!(test.mfa);
+
+		// No address: what to send.
+		browser
+			.test_sso(&app, acme, "/org", |url| {
+				app.idp.authorize(url, json!({ "sub": "okta-nobody" }))
+			})
+			.await;
+		let test = last_test().await.unwrap();
+		assert!(test.error.unwrap().contains("`email` claim"));
+		assert_eq!(test.email, None);
+		assert_eq!(test.subject.as_deref(), Some("okta-nobody"));
+
+		// The provider refused, and said why.
+		browser
+			.test_sso(&app, acme, "/org", |url| {
+				let state = url::Url::parse(url)
+					.unwrap()
+					.query_pairs()
+					.find(|(name, _)| name == "state")
+					.unwrap()
+					.1
+					.into_owned();
+				vec![
+					("error".to_owned(), "access_denied".to_owned()),
+					("state".to_owned(), state),
+				]
+			})
+			.await;
+		let test = last_test().await.unwrap();
+		assert!(test.error.unwrap().contains("access_denied"));
+		assert_eq!(test.subject, None);
+
+		// Its token endpoint turned the app away.
+		app.idp.tamper(oidc::Tamper::TokenError);
+		browser
+			.test_sso(&app, acme, "/org", |url| {
+				app.idp.authorize(url, person("okta-bob", "bob@acme.com"))
+			})
+			.await;
+		app.idp.tamper(oidc::Tamper::Nothing);
+		let test = last_test().await.unwrap();
+		assert!(test.error.unwrap().contains("invalid_client"));
+
+		// Renaming it keeps the test; another client forgets it.
+		browser
+			.test_sso(&app, acme, "/org", |url| {
+				app.idp.authorize(url, person("okta-bob", "bob@acme.com"))
+			})
+			.await;
+		let renamed = SaveSsoConnection {
+			name: "Okta Workforce".into(),
+			client_secret: None,
+			..off.clone()
+		};
+		app.auth
+			.save_organization_sso(&ada, acme, &renamed, &request())
+			.await
+			.unwrap();
+		assert!(last_test().await.is_some_and(|test| test.error.is_none()));
+		let other = SaveSsoConnection {
+			client_id: "acme-other".into(),
+			..renamed
+		};
+		app.auth
+			.save_organization_sso(&ada, acme, &other, &request())
+			.await
+			.unwrap();
+		assert_eq!(last_test().await, None);
+
+		// Only those who may set it up test it, and only in a browser.
+		let bea = sign_in(&app, "bea@acme.com").await;
+		let refused = app
+			.auth
+			.test_organization_sso(&bea, acme, None, &request())
+			.await;
+		assert!(refused.is_err());
+		let native = RequestInfo {
+			transport: leptoskit_auth::Transport::Bearer,
+			..request()
+		};
+		let refused = app
+			.auth
+			.test_organization_sso(&ada, acme, None, &native)
+			.await;
+		assert!(matches!(refused, Err(AuthError::Unsupported(_))));
+
+		// A test's flow signs no one in, even when the callback is sent
+		// to sign-in's own path for it.
+		let started = browser
+			.post(
+				&app,
+				&format!("/auth/organizations/{acme}/sso/test"),
+				json!({ "redirect_to": "/org" }),
+			)
+			.await;
+		let url = json_body(started).await["url"].as_str().unwrap().to_owned();
+		let answer = app.idp.authorize(&url, person("okta-bob", "bob@acme.com"));
+		let finished = app
+			.auth
+			.finish_native_provider(
+				&leptoskit_auth::FinishProvider {
+					provider: format!("sso-{acme}"),
+					token: browser.jar["__Host-provider"].clone(),
+					code: answer
+						.iter()
+						.find(|(name, _)| name == "code")
+						.map(|(_, code)| code.clone()),
+					state: answer
+						.iter()
+						.find(|(name, _)| name == "state")
+						.map(|(_, state)| state.clone()),
+					..leptoskit_auth::FinishProvider::default()
+				},
+				&request(),
+			)
+			.await;
+		assert!(matches!(finished, Err(AuthError::SignInExpired)));
+	}
+}
+
+#[tokio::test]
 async fn turned_off_or_taken_away_it_signs_no_one_in() {
 	let cluster = PostgresCluster::start();
 
@@ -1009,6 +1291,28 @@ mod saml {
 		}
 	}
 
+	/// The sign-in request the browser is sent to the identity provider
+	/// with, at `url`, for `provider`.
+	fn sent(url: &str, provider: &str) -> Started {
+		assert!(url.starts_with(&format!("{SSO_URL}?SAMLRequest=")), "{url}");
+		let url = url::Url::parse(url).unwrap();
+		let pairs: HashMap<_, _> = url.query_pairs().into_owned().collect();
+		let request = inflate_stored(&STANDARD.decode(&pairs["SAMLRequest"]).unwrap());
+		let request = String::from_utf8(request).unwrap();
+		let document = roxmltree::Document::parse(&request).unwrap();
+		let root = document.root_element();
+		assert_eq!(root.tag_name().name(), "AuthnRequest");
+		assert_eq!(root.attribute("Destination"), Some(SSO_URL));
+		assert_eq!(
+			root.attribute("AssertionConsumerServiceURL"),
+			Some(format!("{ORIGIN}/auth/callback/{provider}").as_str())
+		);
+		Started {
+			request_id: root.attribute("ID").unwrap().to_owned(),
+			relay_state: pairs["RelayState"].clone(),
+		}
+	}
+
 	impl Browser {
 		/// Starts signing in with `provider`, and reads the request the
 		/// browser is sent to the identity provider with.
@@ -1022,23 +1326,51 @@ mod saml {
 				.await;
 			assert_eq!(started.status(), StatusCode::OK, "{}", text(started).await);
 			let url = json_body(started).await["url"].as_str().unwrap().to_owned();
-			assert!(url.starts_with(&format!("{SSO_URL}?SAMLRequest=")), "{url}");
-			let url = url::Url::parse(&url).unwrap();
-			let pairs: HashMap<_, _> = url.query_pairs().into_owned().collect();
-			let request = inflate_stored(&STANDARD.decode(&pairs["SAMLRequest"]).unwrap());
-			let request = String::from_utf8(request).unwrap();
-			let document = roxmltree::Document::parse(&request).unwrap();
-			let root = document.root_element();
-			assert_eq!(root.tag_name().name(), "AuthnRequest");
-			assert_eq!(root.attribute("Destination"), Some(SSO_URL));
-			assert_eq!(
-				root.attribute("AssertionConsumerServiceURL"),
-				Some(format!("{ORIGIN}/auth/callback/{provider}").as_str())
+			sent(&url, provider)
+		}
+
+		/// Tests `organization`'s SAML connection from `/org`, with `change`
+		/// made to the identity provider's response first. Returns where the
+		/// browser lands.
+		async fn test_saml(
+			&mut self,
+			app: &App,
+			organization: Id<leptoskit_auth::Organization>,
+			change: impl FnOnce(&mut saml_idp::Response),
+		) -> String {
+			let started = self
+				.post(
+					app,
+					&format!("/auth/organizations/{organization}/sso/test"),
+					json!({ "redirect_to": "/org" }),
+				)
+				.await;
+			assert_eq!(started.status(), StatusCode::OK, "{}", text(started).await);
+			let url = json_body(started).await["url"].as_str().unwrap().to_owned();
+			let provider = format!("sso-{organization}");
+			let started = sent(&url, &provider);
+			let mut response = saml_idp::Response::new(
+				ENTITY,
+				&format!("{ORIGIN}/auth/callback/{provider}"),
+				&format!("{ORIGIN}/auth/sso/{organization}/metadata"),
+				&started.request_id,
+				leptoskit_db::now(),
 			);
-			Started {
-				request_id: root.attribute("ID").unwrap().to_owned(),
-				relay_state: pairs["RelayState"].clone(),
-			}
+			change(&mut response);
+			let landed = self
+				.post_back(
+					app,
+					&provider,
+					&response.encoded(),
+					&started.relay_state,
+					true,
+				)
+				.await;
+			assert_eq!(landed.status(), StatusCode::SEE_OTHER);
+			landed.headers()[header::LOCATION]
+				.to_str()
+				.unwrap()
+				.to_owned()
 		}
 
 		/// Posts `response` back to the app, as the identity provider has
@@ -1424,6 +1756,79 @@ mod saml {
 			let now = identities().await;
 			assert_eq!(now.len(), 1);
 			assert_eq!(now[0].subject, "00ubob");
+		}
+	}
+
+	#[tokio::test]
+	async fn a_saml_connection_is_tested_before_its_turned_on() {
+		let cluster = PostgresCluster::start();
+
+		for db in databases(cluster.as_ref()).await {
+			let app = saml_app(&db);
+			let ada = sign_in(&app, "ada@acme.com").await;
+			let acme = acme(&app, &ada).await;
+			let off = SaveSsoConnection {
+				enabled: false,
+				..okta_saml()
+			};
+			app.auth
+				.save_organization_sso(&ada, acme, &off, &request())
+				.await
+				.unwrap();
+			let mut browser = Browser::default();
+			browser.sign_in(&app, "ada@acme.com").await;
+
+			// Its response checks out: the attributes it sent, and the
+			// second factor its authentication context names.
+			let landed = browser
+				.test_saml(&app, acme, |response| {
+					person("00ubob", "bob@acme.com")(response);
+					response.authn_context = saml_idp::MFA.into();
+					response
+						.attributes
+						.push(("firstName".into(), vec!["Bob".into()]));
+				})
+				.await;
+			assert_eq!(landed, "/org?auth=sso_tested");
+			let test = last_test(&app, &ada, acme).await.unwrap();
+			assert_eq!(test.error, None);
+			assert_eq!(test.email, Some(Email::parse("bob@acme.com").unwrap()));
+			assert!(test.domain_verified);
+			assert_eq!(test.subject.as_deref(), Some("00ubob"));
+			assert!(test.mfa);
+			assert_eq!(test.claims, ["email", "firstName"]);
+
+			// No address: where to send one.
+			browser
+				.test_saml(&app, acme, |response| {
+					person("00ubob", "bob@acme.com")(response);
+					response.attributes.clear();
+				})
+				.await;
+			let test = last_test(&app, &ada, acme).await.unwrap();
+			assert!(test.error.unwrap().contains("emailAddress format"));
+
+			// Signed for another app: what didn't check out.
+			browser
+				.test_saml(&app, acme, |response| {
+					person("00ubob", "bob@acme.com")(response);
+					response.audience = "https://other.example/metadata".into();
+				})
+				.await;
+			let test = last_test(&app, &ada, acme).await.unwrap();
+			let error = test.error.unwrap();
+			assert!(error.contains("didn't check out"), "{error}");
+			assert_eq!(test.email, None);
+
+			// It's still off, and no one signed in through it.
+			let sso = app.auth.organization_sso(&ada, acme).await.unwrap();
+			assert!(!sso.connection.unwrap().enabled);
+			let identities = Identity::query()
+				.filter(|identity| identity.provider.eq(format!("sso-{acme}")))
+				.count(&db.system("test: read identities"))
+				.await
+				.unwrap();
+			assert_eq!(identities, 0);
 		}
 	}
 

@@ -2004,7 +2004,8 @@ fn extra_params(quirks: &Quirks, offline: Option<Offline>) -> Vec<(&'static str,
 
 impl Auth {
 	/// The provider a flow uses: one the app configured, or an
-	/// organization's single sign-on, made from its connection.
+	/// organization's single sign-on, made from its connection while it's
+	/// on, or while it's `off` too, for a test sign-in.
 	#[cfg_attr(
 		not(feature = "organizations"),
 		allow(
@@ -2013,13 +2014,13 @@ impl Auth {
 			reason = "organizations' connections are read"
 		)
 	)]
-	pub(crate) async fn flow_provider(&self, id: &str) -> Result<FlowProvider<'_>> {
+	pub(crate) async fn flow_provider(&self, id: &str, off: bool) -> Result<FlowProvider<'_>> {
 		#[cfg(feature = "organizations")]
 		if let Some(organization) = id.strip_prefix(SSO_PREFIX) {
 			let organization = organization
 				.parse()
 				.map_err(|_| AuthError::UnknownProvider)?;
-			return Ok(match self.sso_provider(organization).await? {
+			return Ok(match self.sso_provider(organization, off).await? {
 				crate::organizations::SsoProvider::Oidc(provider) => {
 					FlowProvider::Organization(provider)
 				}
@@ -2028,6 +2029,7 @@ impl Auth {
 			});
 		}
 
+		let _ = off;
 		self.provider(id).map(FlowProvider::Configured)
 	}
 
@@ -2194,8 +2196,15 @@ impl Auth {
 			));
 		}
 
-		self.begin_provider(provider, me, redirect_to, None, options, request)
-			.await
+		self.begin_provider(
+			provider,
+			Starting::of(me),
+			redirect_to,
+			None,
+			options,
+			request,
+		)
+		.await
 	}
 
 	/// [`Auth::start_provider`] for a native app, which keeps the binding
@@ -2260,8 +2269,15 @@ impl Auth {
 			prompt,
 			max_age: None,
 		};
-		self.begin_provider(provider, me, redirect_to, Some(native), options, &request)
-			.await
+		self.begin_provider(
+			provider,
+			Starting::of(me),
+			redirect_to,
+			Some(native),
+			options,
+			&request,
+		)
+		.await
 	}
 
 	/// Checks that `return_to` is one of this app's return addresses: this
@@ -2305,16 +2321,21 @@ impl Auth {
 		}
 	}
 
-	async fn begin_provider(
+	/// Starts a flow with `provider`, for what `starting` says.
+	pub(crate) async fn begin_provider(
 		&self,
 		provider: &str,
-		me: Option<&SignedIn>,
+		starting: Starting<'_>,
 		redirect_to: Option<&str>,
 		native: Option<&crate::NativeStart>,
 		options: ProviderOptions,
 		request: &RequestInfo,
 	) -> Result<ProviderStart> {
-		let resolved = self.flow_provider(provider).await?;
+		let resolved = self.flow_provider(provider, starting.tests()).await?;
+		let me = match starting {
+			Starting::Link(me) => Some(me),
+			_ => None,
+		};
 
 		if me.is_some() && !matches!(resolved, FlowProvider::Configured(_)) {
 			return Err(AuthError::Unsupported(
@@ -2324,15 +2345,19 @@ impl Auth {
 
 		#[cfg(feature = "saml")]
 		if let FlowProvider::Saml(idp) = &resolved {
+			let intent = match starting {
+				Starting::Test(intent) => intent,
+				_ => Intent::SignIn,
+			};
 			return self
-				.begin_saml(provider, idp, redirect_to, native, options, request)
+				.begin_saml(provider, idp, redirect_to, native, options, intent, request)
 				.await;
 		}
 
 		let provider = resolved.oauth().ok_or(AuthError::UnknownProvider)?;
 
 		let redirect_to = crate::providers::return_path(redirect_to)?;
-		let options = if me.is_none() {
+		let options = if matches!(starting, Starting::SignIn) {
 			options.asked_on_the_way_to(&redirect_to)
 		} else {
 			options
@@ -2354,15 +2379,16 @@ impl Auth {
 			.await?;
 		}
 
-		let intent = match me {
-			Some(me) => {
+		let intent = match starting {
+			Starting::Link(me) => {
 				self.require_fresh(&self.inner.db, me).await?;
 				Intent::Link {
 					account: me.account,
 					session: me.session,
 				}
 			}
-			None => Intent::SignIn,
+			Starting::SignIn => Intent::SignIn,
+			Starting::Test(intent) => intent,
 		};
 
 		let endpoints = self.registry(provider).endpoints(provider).await?;
@@ -2623,39 +2649,74 @@ impl Auth {
 		params: &CallbackParams,
 		mode: Mode,
 	) -> Result<(Flow, ProviderProfile)> {
-		let resolved = self.flow_provider(provider_id).await?;
+		let flow = self.take_flow(provider_id, binding, params, mode).await?;
+		let profile = self.flow_profile(&flow, params).await?;
+		Ok((flow, profile))
+	}
 
-		#[cfg(feature = "saml")]
-		if let FlowProvider::Saml(idp) = &resolved {
-			return self
-				.saml_profile(provider_id, idp, binding, params, mode)
-				.await;
+	/// The flow a provider's answer is for, used up, after checking it
+	/// started with `provider_id` in this browser, or in the native app
+	/// finishing it. When there's no such flow, the provider's own refusal
+	/// is the error, if it sent one: the person said no, or it did.
+	pub(crate) async fn take_flow(
+		&self,
+		provider_id: &str,
+		binding: &SessionToken,
+		params: &CallbackParams,
+		mode: Mode,
+	) -> Result<Flow> {
+		let taken = async {
+			let state = params.state.as_deref().ok_or(AuthError::SignInExpired)?;
+			let sealed = self
+				.take_ceremony(
+					Purpose::Provider,
+					&crate::providers::binding_subject(binding),
+					Some(&SessionToken::new(state)),
+				)
+				.await?
+				.ok_or(AuthError::SignInExpired)?;
+			let flow = Flow::open(&sealed)?;
+			let native = matches!(flow.native, Some(crate::NativeStart::Browser { .. }));
+
+			// A browser's flow finishes only in the browser, and a native
+			// app's only in the app.
+			if flow.provider != provider_id || native != (mode == Mode::NativeBrowser) {
+				return Err(AuthError::SignInExpired);
+			}
+
+			Ok(flow)
 		}
+		.await;
 
-		let provider = resolved.oauth().ok_or(AuthError::UnknownProvider)?;
+		match (taken, &params.error) {
+			(Err(AuthError::SignInExpired), Some(error)) => Err(refusal(error)),
+			(taken, _) => taken,
+		}
+	}
 
+	/// Who the provider says signed in, for `flow`, taken: the code it
+	/// sent back exchanged, or its SAML response checked.
+	pub(crate) async fn flow_profile(
+		&self,
+		flow: &Flow,
+		params: &CallbackParams,
+	) -> Result<ProviderProfile> {
 		if let Some(error) = &params.error {
 			return Err(refusal(error));
 		}
 
-		let state = params.state.as_deref().ok_or(AuthError::SignInExpired)?;
-		let sealed = self
-			.take_ceremony(
-				Purpose::Provider,
-				&crate::providers::binding_subject(binding),
-				Some(&SessionToken::new(state)),
-			)
-			.await?
-			.ok_or(AuthError::SignInExpired)?;
-		let flow = Flow::open(&sealed)?;
-		let native = matches!(flow.native, Some(crate::NativeStart::Browser { .. }));
+		#[cfg(feature = "organizations")]
+		let testing = matches!(flow.intent, Intent::Test { .. });
+		#[cfg(not(feature = "organizations"))]
+		let testing = false;
+		let resolved = self.flow_provider(&flow.provider, testing).await?;
 
-		// A browser's flow finishes only in the browser, and a native app's
-		// only in the app.
-		if flow.provider != provider.id || native != (mode == Mode::NativeBrowser) {
-			return Err(AuthError::SignInExpired);
+		#[cfg(feature = "saml")]
+		if let FlowProvider::Saml(idp) = &resolved {
+			return self.saml_profile(idp, flow, params);
 		}
 
+		let provider = resolved.oauth().ok_or(AuthError::UnknownProvider)?;
 		let code = params
 			.code
 			.as_deref()
@@ -2790,7 +2851,34 @@ impl Auth {
 
 		profile.grant = provider.store_tokens.then(|| grant(&tokens)).flatten();
 
-		Ok((flow, profile))
+		Ok(profile)
+	}
+}
+
+/// What a flow starts for.
+pub(crate) enum Starting<'a> {
+	/// Signing in, or up.
+	SignIn,
+	/// Connecting the provider to the signed-in account.
+	Link(&'a SignedIn),
+	/// A test sign-in through an organization's single sign-on: an
+	/// [`Intent::Test`].
+	#[cfg_attr(
+		not(feature = "organizations"),
+		allow(dead_code, reason = "only organizations test single sign-on")
+	)]
+	Test(Intent),
+}
+
+impl<'a> Starting<'a> {
+	/// Signing in, or with `me`, connecting.
+	fn of(me: Option<&'a SignedIn>) -> Self {
+		me.map_or(Self::SignIn, Self::Link)
+	}
+
+	/// Whether it's a test, which finds a connection that's off.
+	const fn tests(&self) -> bool {
+		matches!(self, Self::Test(_))
 	}
 }
 

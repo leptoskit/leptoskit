@@ -49,6 +49,7 @@ use crate::OrganizationInfo;
 use crate::OrganizationSso;
 use crate::OrganizationSuggestion;
 use crate::PendingInvitation;
+use crate::ProviderRedirect;
 use crate::RoleInfo;
 use crate::SaveSsoConnection;
 use crate::SetupAccess;
@@ -58,6 +59,7 @@ use crate::SetupLinkMade;
 use crate::SetupToken;
 use crate::SsoLookup;
 use crate::SsoRoute;
+use crate::SsoTestStart;
 use crate::UpdateDomain;
 use crate::UpdateOrganization;
 
@@ -761,6 +763,29 @@ pub fn remove_organization_sso() -> MutationScope<Id<Organization>, (), ErrorRes
 	})
 	.with_on_success_async(|args| async move {
 		sso_changed(&args.client, &args.variables).await;
+	})
+}
+
+/// Starts a test sign-in through an organization's single sign-on, on or
+/// off: the browser goes to its identity provider, and comes back to this
+/// page with the outcome `sso_tested`, when [`organization_sso`] says how
+/// it went, as the connection's `last_test`. No one signs in. Needs
+/// `sso:manage`; fails with `unsupported` in a native app, which tests
+/// in a browser, or `not_found` without single sign-on.
+pub fn test_organization_sso() -> MutationScope<Id<Organization>, (), ErrorResponse> {
+	MutationScope::new(|organization: Id<Organization>| async move {
+		let api = api();
+		let start = SsoTestStart {
+			redirect_to: api.page_path().filter(|path| path.starts_with('/')),
+		};
+		let redirect: ProviderRedirect = ask(
+			&*api,
+			Method::Post,
+			format!("/auth/organizations/{organization}/sso/test"),
+			Some(json(&start)),
+		)
+		.await?;
+		api.go_to(&redirect.url)
 	})
 }
 

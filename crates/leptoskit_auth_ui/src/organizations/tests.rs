@@ -1183,6 +1183,76 @@ fn an_owner_sets_up_single_sign_on() {
 }
 
 #[test]
+fn single_sign_on_is_tested_before_its_turned_on() {
+	let acme: leptoskit_db::Id<leptoskit_auth::Organization> = from(json!(ACME));
+	let open = |connection: Value| {
+		let mut screen = Screen::open(Session::In("owner"), OrganizationProfile::new);
+		screen.fill(|cache| {
+			cache.set_query_data(
+				&client::organization_sso(),
+				acme,
+				from(sso(&["acme.com"], Some(&connection))),
+			);
+		});
+		screen
+	};
+	let mut off = okta();
+	off["enabled"] = json!(false);
+
+	// Never tested, while it's off: test it first.
+	let mut screen = open(off.clone());
+	assert!(screen.has(&Finder::text(
+		"Test it before you turn it on: you'll sign in at Okta, as anyone, and come back here. \
+		 No one is signed in to this app, and it stays off."
+	)));
+	screen.tap(NativeKind::Button, "Test single sign-on");
+	let testing = screen.button("Test single sign-on");
+	assert_eq!(testing.props.aria().busy, Some(true));
+	assert_eq!(testing.props.enabled, Some(false));
+	assert!(screen.has(&Finder::text("Working…")));
+	assert_eq!(
+		screen.button("Turn on single sign-on").props.enabled,
+		Some(false)
+	);
+
+	// It failed: why, as the server says it.
+	let mut failed = off.clone();
+	failed["last_test"] = json!({
+		"tested_at": "2026-12-05T10:00:00Z",
+		"error": "the provider refused: invalid_client",
+	});
+	let screen = open(failed);
+	assert!(screen.has(&Finder::text(
+		"Tested 5 December 2026: it didn't work, because the provider refused: invalid_client."
+	)));
+
+	// It worked, for an address elsewhere, with the provider's second
+	// factor: what it sent.
+	let mut worked = off;
+	worked["last_test"] = json!({
+		"tested_at": "2026-12-05T10:00:00Z",
+		"email": "bob@other.com",
+		"domain_verified": false,
+		"subject": "00ubob",
+		"mfa": true,
+		"claims": ["email", "groups", "name"],
+	});
+	let screen = open(worked);
+	assert!(screen.has(&Finder::text(
+		"Tested 5 December 2026: it worked, and signed in bob@other.com. other.com isn't a \
+		 domain this organization verified, so addresses there don't sign in through it. The \
+		 provider asked for a second factor. It sent email, groups, name."
+	)));
+	assert!(
+		!screen.has(&Finder::text(
+			"Test it before you turn it on: you'll sign in at Okta, as anyone, and come back \
+			 here. No one is signed in to this app, and it stays off."
+		)),
+		"once tested, no hint"
+	);
+}
+
+#[test]
 fn an_owner_sees_what_to_enter_for_saml_and_its_certificates() {
 	let mut screen = Screen::open(Session::In("owner"), OrganizationProfile::new);
 	let acme: leptoskit_db::Id<leptoskit_auth::Organization> = from(json!(ACME));

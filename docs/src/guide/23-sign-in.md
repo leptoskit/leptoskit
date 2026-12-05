@@ -1277,6 +1277,17 @@ It signs people in only for the domains the organization [proved by DNS](#verifi
 
 Single sign-on only signs people in: it can't be connected to an account from Connected accounts. Turning it off (`enabled: false`) or removing it (`DELETE /auth/organizations/{id}/sso`) leaves its people to sign in the other ways the app offers.
 
+#### Testing a connection
+
+Before turning a connection on, test it, as [WorkOS](https://workos.com/docs/sso/test-sso) and [Clerk](https://clerk.com/changelog/2026-02-23-test-enterprise-connections) let you. `auth.test_organization_sso(&me, organization, Some("/settings/organization"), &request)` (`POST /auth/organizations/{id}/sso/test`) starts a sign-in through the connection, on or off, for anyone who may set it up, an IT admin with a [setup link](#setup-links) among them. The browser signs in at the identity provider, as anyone, and comes back to the page it started from with `auth=sso_tested` (`ProviderOutcome::SsoTested`). No one is signed in to the app, no account or identity is made, and nothing else changes. What happened is kept with the connection until its issuer, client, certificates, or protocol change, as `SsoConnectionInfo::last_test`:
+
+- `error`: why it failed, for whoever is setting it up: what the provider refused (`access_denied` usually means the app isn't assigned to that person there), or what in its answer didn't check out, such as a signature, an audience, or a missing address.
+- `email`, `subject`, and `domain_verified`: who the provider said signed in, its ID for them, and whether that address is at one of the organization's [verified domains](#verified-domains), read when the test is shown, so verifying the domain afterwards counts.
+- `mfa`: whether it said it asked for a second factor, which counts with `trust_idp_mfa`.
+- `claims`: the names of the claims or SAML attributes it sent (never their values), to see what it maps.
+
+In the client, `test_organization_sso()` starts it and leaves the page. The drop-in single sign-on section has a Test button beside the connection, shows the last result, and asks for a test before a connection that's off is turned on. Each test is recorded on the account that ran it (`EventKind::SsoTested`).
+
 #### Over SAML
 
 Many companies' identity providers speak [SAML 2.0](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf) rather than OpenID Connect, or only it, such as Active Directory Federation Services. With `leptoskit_auth`'s `saml` feature (`auth-saml` in `leptoskit`), a connection can be SAML instead. `organization_sso` then also says what to type in at the identity provider (`OrganizationSso::saml`):

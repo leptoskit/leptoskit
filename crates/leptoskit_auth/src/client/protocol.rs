@@ -717,6 +717,26 @@ pub(crate) fn comes_back(
 	input
 }
 
+/// The page at `path` with `query`, to come back to, without a provider's
+/// last outcome, which the next one replaces.
+pub(crate) fn page_path(path: &str, query: Option<String>) -> String {
+	let query = query.unwrap_or_default();
+	let kept: Vec<&str> = query
+		.trim_start_matches('?')
+		.split('&')
+		.filter(|pair| {
+			let name = pair.split_once('=').map_or(*pair, |(name, _)| name);
+			!pair.is_empty() && !matches!(name, "auth" | "auth_error" | "auth_factors")
+		})
+		.collect();
+
+	if kept.is_empty() {
+		path.to_owned()
+	} else {
+		format!("{path}?{}", kept.join("&"))
+	}
+}
+
 fn unauthorized(response: &HttpResponse) -> bool {
 	response.status == 401
 }
@@ -1157,6 +1177,10 @@ impl<H: Http, C: Credentials> Api for Remote<H, C> {
 
 	fn go_to(&self, url: &str) -> Result<(), ErrorResponse> {
 		self.platform.open(url)
+	}
+
+	fn page_path(&self) -> Option<String> {
+		Some(page_path(&self.platform.path()?, self.platform.query()))
 	}
 
 	fn identities(&self) -> Pending<'_, Vec<IdentityInfo>> {

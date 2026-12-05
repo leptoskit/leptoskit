@@ -450,6 +450,12 @@ pub(crate) trait Api: Send + Sync + 'static {
 	fn continue_provider_sign_up(&self) -> Pending<'_, PublicSession>;
 	fn provider_outcome(&self) -> Option<ProviderOutcome>;
 	fn go_to(&self, url: &str) -> Result<(), ErrorResponse>;
+	/// The path of the page the app shows, such as `/settings?tab=2`, for
+	/// a provider to send the browser back to: `None` where there's no
+	/// page to come back to, as in a native app.
+	fn page_path(&self) -> Option<String> {
+		None
+	}
 	fn identities(&self) -> Pending<'_, Vec<IdentityInfo>>;
 	fn unlink_identity(&self, id: Id<Identity>) -> Pending<'_, ()>;
 	fn merge_offer(&self) -> Pending<'_, Option<MergeOffer>>;
