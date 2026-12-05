@@ -1459,11 +1459,16 @@ mod tests {
 
 	#[test]
 	fn mismatch_message_for_names_nested_lockfile_and_manifest_path() {
-		let nested =
-			mismatch_message_for(Path::new("app/native/Cargo.lock"), &["0.2.130".to_owned()]);
-		assert!(nested.contains("app/native/Cargo.lock"), "{nested}");
+		let nested_dir = Path::new("app").join("native");
+		let nested_lock = nested_dir.join("Cargo.lock");
+		let nested_manifest = nested_dir.join("Cargo.toml");
+		let nested = mismatch_message_for(&nested_lock, &["0.2.130".to_owned()]);
 		assert!(
-			nested.contains("--manifest-path app/native/Cargo.toml"),
+			nested.contains(&nested_lock.display().to_string()),
+			"{nested}"
+		);
+		assert!(
+			nested.contains(&format!("--manifest-path {}", nested_manifest.display())),
 			"{nested}"
 		);
 		assert!(nested.contains("[workspace.dependencies]"), "{nested}");
@@ -1471,5 +1476,10 @@ mod tests {
 		let root = mismatch_message_for(Path::new("Cargo.lock"), &["0.2.130".to_owned()]);
 		assert!(root.contains("Cargo.lock"), "{root}");
 		assert!(!root.contains("--manifest-path"), "{root}");
+
+		let dotted =
+			mismatch_message_for(&Path::new(".").join("Cargo.lock"), &["0.2.130".to_owned()]);
+		assert!(dotted.contains("Cargo.lock"), "{dotted}");
+		assert!(!dotted.contains("--manifest-path"), "{dotted}");
 	}
 }
