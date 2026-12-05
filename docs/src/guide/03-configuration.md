@@ -119,11 +119,15 @@ What a release build ships: how hard the wasm client is optimized, how the outpu
 
 ## `[theme]`
 
-Design tokens for Tailwind `var(--name)` utilities. Omit the table when you don't use custom properties. Keys may be written with or without the leading `--`; both become `--name` at runtime.
+Design tokens for Tailwind utilities and `var(--name)` references. Omit the table when you don't use custom tokens. Keys may be written with or without the leading `--`; both become `--name` at runtime.
 
 ```toml
+[theme]
+allow_classes = ["card-surface", "prose-*"]
+
 [theme.colors]
 brand = "#3b82f6"
+glow = "rgba(13, 148, 136, 0.35)" # or 8-digit hex "#0d948859"
 ink = "black"
 
 [theme.lengths]
@@ -131,11 +135,15 @@ gap = "1rem"
 pad = "16px"
 ```
 
-| Key       | Default | Meaning                                                                                   |
-| --------- | ------- | ----------------------------------------------------------------------------------------- |
-| `colors`  | `{}`    | Color tokens as hex (`#rgb`, `#rrggbb`, `#rrggbbaa`), `black`, `white`, or `transparent`. |
-| `lengths` | `{}`    | Length tokens as `px`, `rem`, `%`, `vw`, or `vh`.                                         |
-| `fonts`   | `{}`    | Typefaces the app bundles, one table per family. See [Fonts](42-fonts.md).                |
+| Key                     | Default | Meaning                                                                                                                                      |
+| ----------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `colors`                | `{}`    | Color tokens as hex (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`), `rgb(...)`, `rgba(...)`, `black`, `white`, or `transparent`.                  |
+| `lengths`               | `{}`    | Length tokens as `px`, `rem`, `%`, `vw`, or `vh`.                                                                                            |
+| `fonts`                 | `{}`    | Typefaces the app bundles, one table per family. See [Fonts](42-fonts.md).                                                                   |
+| `allow_classes`         | `[]`    | External CSS class names or trailing-`*` prefix patterns (such as `"bg-brand-*"`) allowed to pass through verbatim when styled by your CSS.  |
+| `allow_unknown_classes` | `false` | When `true`, unrecognized class tokens pass through verbatim into web `class` attributes instead of failing Tailwind validation.             |
+
+Installed `[theme.colors]` keys work both via arbitrary `var()` syntax (`bg-[var(--brand)]`) and directly as named color utilities (`bg-brand`, `text-ink`, `border-brand/50`). Use 8-digit hex (`#rrggbbaa`), `rgba(r, g, b, a)`, or CSS Color 4 `rgb(r g b / a)` for translucent tokens.
 
 Install them once at app startup so native paint and the web `:root` sheet agree:
 
@@ -145,6 +153,8 @@ use leptoskit::prelude::*;
 let (config, _) = LeptoskitConfig::load()?;
 if let Some(theme) = &config.theme {
 	Theme::install_maps(&theme.colors, &theme.lengths)?;
+	Theme::replace_allowed_classes(&theme.allow_classes);
+	Theme::set_allow_unknown_classes(theme.allow_unknown_classes);
 }
 ```
 

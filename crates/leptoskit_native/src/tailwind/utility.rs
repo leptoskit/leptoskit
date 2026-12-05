@@ -599,7 +599,7 @@ fn font_size(value: &str) -> Option<Result<Length, String>> {
 	let inner = arbitrary(value)?;
 	let inner = inner.strip_prefix("length:").unwrap_or(inner);
 
-	(!inner.starts_with('#') && !inner.starts_with("color:") && !inner.starts_with("var("))
+	(!super::value::looks_like_arbitrary_color(inner))
 		.then(|| Length::parse(inner, false, false).and_then(Length::absolute))
 }
 
@@ -664,9 +664,7 @@ fn border_paint(value: &str) -> Option<Parsed> {
 	}
 
 	if let Some(inner) = arbitrary(value)
-		&& !inner.starts_with('#')
-		&& !inner.starts_with("color:")
-		&& !inner.starts_with("var(")
+		&& !super::value::looks_like_arbitrary_color(inner)
 	{
 		return Some(
 			Length::parse(inner.strip_prefix("length:").unwrap_or(inner), false, false)
