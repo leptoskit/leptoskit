@@ -12,6 +12,7 @@ use aria::write_packed_aria;
 use leptoskit_yoga::Direction;
 
 use crate::Appearance;
+use crate::Backdrop;
 use crate::BorderWidths;
 use crate::Capitalize;
 use crate::Color;
@@ -274,6 +275,7 @@ struct FlatWireNode {
 	read_only: Option<bool>,
 	max_length: Option<usize>,
 	capitalize: Option<Capitalize>,
+	backdrop: Option<Backdrop>,
 	autocorrect: Option<bool>,
 	submit_label: Option<SubmitLabel>,
 	value: Option<String>,
@@ -368,6 +370,7 @@ impl From<FlatWireNode> for WireNode {
 					read_only: flat.read_only,
 					max_length: flat.max_length,
 					capitalize: flat.capitalize,
+					backdrop: flat.backdrop,
 					autocorrect: flat.autocorrect,
 					submit_label: flat.submit_label,
 					value: flat.value,
@@ -439,6 +442,8 @@ struct RestWireNode<'a> {
 	#[serde(skip_serializing_if = "Option::is_none")]
 	capitalize: Option<Capitalize>,
 	#[serde(skip_serializing_if = "Option::is_none")]
+	backdrop: Option<Backdrop>,
+	#[serde(skip_serializing_if = "Option::is_none")]
 	autocorrect: Option<bool>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	submit_label: Option<SubmitLabel>,
@@ -504,6 +509,7 @@ struct RestWireNodeOwned {
 	read_only: Option<bool>,
 	max_length: Option<usize>,
 	capitalize: Option<Capitalize>,
+	backdrop: Option<Backdrop>,
 	autocorrect: Option<bool>,
 	submit_label: Option<SubmitLabel>,
 	radio_group: Option<RadioGroup>,
@@ -642,6 +648,7 @@ fn has_rest_fields(
 		read_only,
 		max_length,
 		capitalize,
+		backdrop,
 		autocorrect,
 		submit_label,
 		value: _,
@@ -683,6 +690,7 @@ fn has_rest_fields(
 		|| read_only.is_some()
 		|| max_length.is_some()
 		|| capitalize.is_some()
+		|| backdrop.is_some()
 		|| autocorrect.is_some()
 		|| submit_label.is_some()
 		|| radio_group.is_some()
@@ -997,6 +1005,7 @@ fn write_rest(
 		read_only: props.read_only,
 		max_length: props.max_length,
 		capitalize: props.capitalize,
+		backdrop: props.backdrop,
 		autocorrect: props.autocorrect,
 		submit_label: props.submit_label,
 		radio_group: props.radio_group.as_ref(),
@@ -1341,6 +1350,7 @@ impl WireNode {
 				read_only,
 				max_length,
 				capitalize,
+				backdrop,
 				autocorrect,
 				submit_label,
 				radio_group,

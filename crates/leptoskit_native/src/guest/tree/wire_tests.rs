@@ -17,6 +17,7 @@ use super::Tree;
 use super::kind_code;
 use crate::Appearance;
 use crate::Aria;
+use crate::Backdrop;
 use crate::BorderWidths;
 use crate::ButtonType;
 use crate::Capitalize;
@@ -185,6 +186,7 @@ fn every_prop() -> NativeProps {
 			read_only: Some(true),
 			max_length: Some(9),
 			capitalize: Some(Capitalize::Characters),
+			backdrop: Some(Backdrop::clear().tint(Color::rgba(255, 107, 74, 200))),
 			autocorrect: Some(false),
 			submit_label: Some(SubmitLabel::Go),
 			value: Some("Ifiok".into()),

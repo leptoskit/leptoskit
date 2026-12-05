@@ -706,3 +706,140 @@ fn a_sketch_rejects_a_size_it_cannot_draw_at() {
 		.shapes(vec![Shape::circle(20.0, 20.0, 30.0)])
 		.build();
 }
+
+/// A toolbar of three glass panes over a colourful band, mounted through the
+/// native renderer.
+fn glass_toolbar() -> WidgetTester {
+	mount(|| {
+		View().class("w-full p-4 bg-[#4dc3ff]").child(
+			View()
+				.class("flex-row gap-3")
+				.child(
+					WiredGlass::builder()
+						.children(Fragment::new().with(Text("Weekend")))
+						.build(),
+				)
+				.child(
+					WiredGlass::builder()
+						.variant(GlassVariant::Tinted)
+						.seed(5)
+						.children(Fragment::new().with(Text("Trips")))
+						.build(),
+				)
+				.child(
+					WiredGlass::builder()
+						.variant(GlassVariant::Prominent)
+						.seed(7)
+						.children(Fragment::new().with(Text("New plan")))
+						.build(),
+				)
+				.into_view(),
+		)
+	})
+}
+
+#[test]
+fn glass_panes_carry_a_backdrop_behind_hidden_ink() {
+	let tester = glass_toolbar();
+	let surface = tester.surface();
+	let root = surface.root().expect("a committed root");
+	let row = surface.children(root)[0];
+	let panes = surface.children(row);
+	assert_eq!(panes.len(), 3, "one element per pane");
+
+	for &pane in panes {
+		let props = surface.props(pane);
+		let backdrop = props.backdrop.expect("every pane asks for a backdrop");
+		assert!(backdrop.blur > 0.0, "{backdrop:?}");
+		assert!(backdrop.saturation > 1.0, "{backdrop:?}");
+		assert!(
+			props.background.is_some_and(|color| color.alpha() < 255),
+			"the frost is translucent so the backdrop shows: {:?}",
+			props.background
+		);
+		let frame = surface.frame(pane).expect("the pane is laid out");
+		assert!(
+			(props.corner_radius.unwrap_or(0.0)) >= frame.height / 2.0,
+			"a capsule by default: {:?} for {frame:?}",
+			props.corner_radius
+		);
+
+		// The rim and the two glints come first and are hidden from
+		// assistive technology; the label comes last.
+		let children = surface.children(pane);
+		assert_eq!(children.len(), 4, "rim, two glints, label");
+		for &ink in &children[..3] {
+			assert_eq!(surface.props(ink).aria().hidden, Some(true));
+		}
+	}
+
+	let regular = surface.props(panes[0]);
+	assert_eq!(regular.backdrop.and_then(|backdrop| backdrop.tint), None);
+	let tinted = surface.props(panes[1]);
+	assert!(tinted.backdrop.and_then(|backdrop| backdrop.tint).is_some());
+}
+
+#[test]
+fn glass_labels_stay_readable_and_clear_of_the_rim() {
+	let tester = glass_toolbar();
+	let surface = tester.surface();
+	let root = surface.root().expect("a committed root");
+	let row = surface.children(root)[0];
+	for &pane in surface.children(row) {
+		let pane_frame = surface.frame(pane).expect("the pane is laid out");
+		let label = *surface.children(pane).last().expect("a label");
+		let frame = surface.frame(label).expect("the label is laid out");
+		// The ink padding: 12 at the sides and 8 above and below.
+		assert!(frame.x >= 12.0 - 0.01, "{frame:?} in {pane_frame:?}");
+		assert!(frame.y >= 8.0 - 0.01, "{frame:?} in {pane_frame:?}");
+		assert!(
+			pane_frame.width - frame.x - frame.width >= 12.0 - 0.01,
+			"{frame:?} in {pane_frame:?}"
+		);
+	}
+
+	let prominent = surface.children(row)[2];
+	let theme = Theme::SKRIBBLE;
+	let on_accent = theme.on(theme.accent()).light;
+	assert!(
+		surface.props(prominent).color.is_some_and(|color| (
+			color.red(),
+			color.green(),
+			color.blue()
+		) == (
+			on_accent.red,
+			on_accent.green,
+			on_accent.blue
+		)),
+		"the prominent label is in the accent's on-colour: {:?}",
+		surface.props(prominent).color
+	);
+}
+
+#[test]
+fn glass_can_be_a_rounded_panel_without_glints() {
+	let tester = mount(|| {
+		View().class("w-full h-full p-4").child(
+			WiredGlass::builder()
+				.corner_radius(24.0)
+				.glint(false)
+				.variant(GlassVariant::Clear)
+				.class("w-60 h-80")
+				.children(Fragment::new().with(Text("Inbox")).with(Text("Today")))
+				.build()
+				.into_view(),
+		)
+	});
+	let surface = tester.surface();
+	let root = surface.root().expect("a committed root");
+	let panel = surface.children(root)[0];
+	let props = surface.props(panel);
+	assert_eq!(props.corner_radius, Some(24.0));
+	assert_eq!(
+		props.backdrop.map(|backdrop| backdrop.style),
+		Some(leptoskit::native::BackdropStyle::Clear)
+	);
+	assert_eq!(surface.children(panel).len(), 3, "rim and two rows");
+	let frame = surface.frame(panel).expect("laid out");
+	assert_eq!((frame.width, frame.height), (240.0, 320.0));
+}
