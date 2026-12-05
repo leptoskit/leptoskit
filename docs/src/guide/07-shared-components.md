@@ -421,6 +421,34 @@ Controls without `active:` utilities still respond. Every `Pressable`, and every
 
 `active:` is only valid on `Button` and `Pressable`, the controls whose presses every platform reports. On any other element, `.class` panics and `.try_class` returns an error. Inside a `Pressable`, put the pressed styles on the `Pressable` itself. Text color is inherited, so `active:text-white` on the `Pressable` also recolors any child text that sets no color of its own. To check pressed styles in a test, `WidgetTester::hold` holds a control down and `release` lets it go; see [Testing](08-testing.md).
 
+## Float controls on glass
+
+Toolbars, sidebars, and floating buttons read best when the content scrolls under them and shows through, frosted. Give the element a translucent background and a backdrop:
+
+```rust
+use leptoskit::native::Backdrop;
+use leptoskit::prelude::*;
+
+#[component]
+pub fn Toolbar() -> Element {
+	View()
+		.class("flex-row gap-3 rounded-full bg-white/40 px-4 py-2")
+		.backdrop(Backdrop::glass())
+		.child(Text("Weekend"))
+}
+```
+
+`Backdrop::glass()` blurs what is behind the element and makes its colours glow; `Backdrop::clear()` blurs less, for panes over photos. `.blur(…)` and `.saturation(…)` tune either, and `.tint(color)` tints the platform's own glass.
+
+What each platform draws:
+
+- **Web:** CSS `backdrop-filter` with the blur and saturation, in every current browser.
+- **macOS 26 and iOS 26 and later:** the system's Liquid Glass, in the backdrop's style and tint, rounded like the element. The system picks its own blur.
+- **Earlier macOS and iOS:** the system's blur material behind the element.
+- **Android, Linux, Windows, the terminal, HarmonyOS, and generated Apple and Android apps:** no blur yet. Only the element's background shows, so choose one that reads on its own.
+
+Keep glass on the controls that float above content, and don't stack glass on glass. With skribble, `WiredGlass` from `leptoskit_skribble` draws a pane with a hand-drawn rim on top of a backdrop.
+
 ## Clear the status bar and home indicator
 
 Phones draw system UI over the edges of the screen. Padding utilities with a `safe` value pad by the inset the host reports for each edge, and `safe-offset-*` adds a spacing value to that inset. The names follow the `tailwindcss-safe-area` plugin:
