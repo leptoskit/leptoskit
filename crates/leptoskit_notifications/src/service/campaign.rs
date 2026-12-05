@@ -691,6 +691,55 @@ pub(crate) async fn cancel(cx: &rpc::MutationCx, id: Uuid, by: &str) -> rpc::Res
 	saved(&row(tx, id).await?)
 }
 
+/// Takes `person` out of every stored campaign that names them as a
+/// recipient, as part of [`forget_person`](crate::forget_person): the
+/// stored audience no longer holds their id, so no later launch of the
+/// draft — or of a copy of it — is sent to them. A campaign left with
+/// nobody to send to stays what it is; launching it writes nothing. A
+/// topic's or a condition's text is not searched: what it says about a
+/// person is the app's own text, and a launch resolves such a target
+/// through a registry the erasure has already emptied.
+///
+/// # Errors
+///
+/// Whatever a read or a write fails with.
+pub(crate) async fn forget(tx: &leptoskit_db::Tx, person: Uuid) -> rpc::Result<()> {
+	let named = person.to_string();
+	let rows = CampaignRow::query()
+		.filter(|campaign| campaign.target.contains(named.as_str()))
+		.all(tx)
+		.await?;
+	let now = leptoskit_db::now();
+
+	for found in rows {
+		let Some(stored) = found.target.as_deref() else {
+			continue;
+		};
+		let Ok(SendTarget::Recipients(recipients)) = serde_json::from_str::<SendTarget>(stored)
+		else {
+			continue;
+		};
+		let left: Vec<Uuid> = recipients
+			.into_iter()
+			.filter(|recipient| *recipient != person)
+			.collect();
+		CampaignRow::update()
+			.filter(|campaign| campaign.id.eq(found.id))
+			.set(
+				|campaign| campaign.target,
+				Some(
+					serde_json::to_string(&SendTarget::Recipients(left))
+						.expect("the target is plain JSON"),
+				),
+			)
+			.set(|campaign| campaign.updated_at, now)
+			.run(tx)
+			.await?;
+	}
+
+	Ok(())
+}
+
 /// What a test needs from a campaign: its message, its revision, and how
 /// many tests it has recorded.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
