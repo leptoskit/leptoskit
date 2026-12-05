@@ -14,6 +14,9 @@ help: the following other types implement trait `leptoskit_db::Connection`
    | impl Connection for Db {
    | ^^^^^^^^^^^^^^^^^^^^^^ `Db`
 ...
+   | impl Connection for SystemTx<'_> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `SystemTx<'_>`
+...
    | impl Connection for Tx {
    | ^^^^^^^^^^^^^^^^^^^^^^ `Tx`
 note: required by a bound in `NewNote::insert`
@@ -37,6 +40,9 @@ help: the following other types implement trait `leptoskit_db::Connection`
    | impl Connection for Db {
    | ^^^^^^^^^^^^^^^^^^^^^^ `Db`
 ...
+   | impl Connection for SystemTx<'_> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `SystemTx<'_>`
+...
    | impl Connection for Tx {
    | ^^^^^^^^^^^^^^^^^^^^^^ `Tx`
 note: required by a bound in `NewNote::insert`
@@ -59,6 +65,9 @@ help: the following other types implement trait `leptoskit_db::Connection`
    |
    | impl Connection for Db {
    | ^^^^^^^^^^^^^^^^^^^^^^ `Db`
+...
+   | impl Connection for SystemTx<'_> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `SystemTx<'_>`
 ...
    | impl Connection for Tx {
    | ^^^^^^^^^^^^^^^^^^^^^^ `Tx`
@@ -85,6 +94,9 @@ help: the following other types implement trait `leptoskit_db::Connection`
    | impl Connection for Db {
    | ^^^^^^^^^^^^^^^^^^^^^^ `Db`
 ...
+   | impl Connection for SystemTx<'_> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `SystemTx<'_>`
+...
    | impl Connection for Tx {
    | ^^^^^^^^^^^^^^^^^^^^^^ `Tx`
 note: required by a bound in `Note::save`
@@ -108,6 +120,9 @@ help: the following other types implement trait `leptoskit_db::Connection`
    | impl Connection for Db {
    | ^^^^^^^^^^^^^^^^^^^^^^ `Db`
 ...
+   | impl Connection for SystemTx<'_> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `SystemTx<'_>`
+...
    | impl Connection for Tx {
    | ^^^^^^^^^^^^^^^^^^^^^^ `Tx`
 note: required by a bound in `Note::save`
@@ -130,6 +145,9 @@ help: the following other types implement trait `leptoskit_db::Connection`
    |
    | impl Connection for Db {
    | ^^^^^^^^^^^^^^^^^^^^^^ `Db`
+...
+   | impl Connection for SystemTx<'_> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `SystemTx<'_>`
 ...
    | impl Connection for Tx {
    | ^^^^^^^^^^^^^^^^^^^^^^ `Tx`
@@ -156,6 +174,9 @@ help: the following other types implement trait `leptoskit_db::Connection`
    | impl Connection for Db {
    | ^^^^^^^^^^^^^^^^^^^^^^ `Db`
 ...
+   | impl Connection for SystemTx<'_> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `SystemTx<'_>`
+...
    | impl Connection for Tx {
    | ^^^^^^^^^^^^^^^^^^^^^^ `Tx`
 note: required by a bound in `leptoskit_db::Query::<T>::delete`
@@ -178,6 +199,9 @@ help: the following other types implement trait `leptoskit_db::Connection`
    | impl Connection for Db {
    | ^^^^^^^^^^^^^^^^^^^^^^ `Db`
 ...
+   | impl Connection for SystemTx<'_> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `SystemTx<'_>`
+...
    | impl Connection for Tx {
    | ^^^^^^^^^^^^^^^^^^^^^^ `Tx`
 note: required by a bound in `leptoskit_db::Query::<T>::delete`
@@ -199,6 +223,9 @@ help: the following other types implement trait `leptoskit_db::Connection`
    |
    | impl Connection for Db {
    | ^^^^^^^^^^^^^^^^^^^^^^ `Db`
+...
+   | impl Connection for SystemTx<'_> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `SystemTx<'_>`
 ...
    | impl Connection for Tx {
    | ^^^^^^^^^^^^^^^^^^^^^^ `Tx`
