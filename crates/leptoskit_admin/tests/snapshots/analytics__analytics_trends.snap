@@ -11,15 +11,15 @@ main [main]
       "Add to dashboard"
     button [save-insight]
       "Save"
-    a label="Last 7 days" href=/_leptoskit/admin/analytics/trends?compare=1&amp;days=7&amp;interval=week&amp;math=total&amp;s0=note_created
+    a label="Last 7 days" href=/_leptoskit/admin/analytics/trends?compare=1&days=7&interval=week&math=total&s0=note_created
       "Last 7 days"
-    a label="Last 14 days" href=/_leptoskit/admin/analytics/trends?compare=1&amp;days=14&amp;interval=week&amp;math=total&amp;s0=note_created
+    a label="Last 14 days" href=/_leptoskit/admin/analytics/trends?compare=1&days=14&interval=week&math=total&s0=note_created
       "Last 14 days"
-    a label="Last 30 days" href=/_leptoskit/admin/analytics/trends?compare=1&amp;days=30&amp;interval=week&amp;math=total&amp;s0=note_created
+    a label="Last 30 days" href=/_leptoskit/admin/analytics/trends?compare=1&days=30&interval=week&math=total&s0=note_created
       "Last 30 days"
-    a label="Last 90 days" href=/_leptoskit/admin/analytics/trends?compare=1&amp;days=90&amp;interval=week&amp;math=total&amp;s0=note_created
+    a label="Last 90 days" href=/_leptoskit/admin/analytics/trends?compare=1&days=90&interval=week&math=total&s0=note_created
       "Last 90 days"
-    a label="5 Oct – 1 Nov" href=/_leptoskit/admin/analytics/trends?compare=1&amp;from=2026-10-05&amp;interval=week&amp;math=total&amp;s0=note_created&amp;to=2026-11-02 current=page
+    a label="5 Oct – 1 Nov" href=/_leptoskit/admin/analytics/trends?compare=1&from=2026-10-05&interval=week&math=total&s0=note_created&to=2026-11-02 current=page
       "5 Oct – 1 Nov"
     div [builder]
       "Series"
@@ -32,47 +32,47 @@ main [main]
         button [menu-toggle]
           "+ Add series"
         div [menu-panel] role=menu
-          a [menu-item] role=menuitem label="$pageview" href=/_leptoskit/admin/analytics/trends?compare=1&amp;from=2026-10-05&amp;interval=week&amp;math=total&amp;s0=note_created&amp;s1=%24pageview&amp;to=2026-11-02
+          a [menu-item] role=menuitem label="$pageview" href=/_leptoskit/admin/analytics/trends?compare=1&from=2026-10-05&interval=week&math=total&s0=note_created&s1=%24pageview&to=2026-11-02
             "$pageview"
             "20"
-          a [menu-item] role=menuitem label="signed_up" href=/_leptoskit/admin/analytics/trends?compare=1&amp;from=2026-10-05&amp;interval=week&amp;math=total&amp;s0=note_created&amp;s1=signed_up&amp;to=2026-11-02
+          a [menu-item] role=menuitem label="signed_up" href=/_leptoskit/admin/analytics/trends?compare=1&from=2026-10-05&interval=week&math=total&s0=note_created&s1=signed_up&to=2026-11-02
             "signed_up"
             "struct · 6"
-          a [menu-item] role=menuitem label="$identify" href=/_leptoskit/admin/analytics/trends?compare=1&amp;from=2026-10-05&amp;interval=week&amp;math=total&amp;s0=note_created&amp;s1=%24identify&amp;to=2026-11-02
+          a [menu-item] role=menuitem label="$identify" href=/_leptoskit/admin/analytics/trends?compare=1&from=2026-10-05&interval=week&math=total&s0=note_created&s1=%24identify&to=2026-11-02
             "$identify"
             "6"
-          a [menu-item] role=menuitem label="checkout_started" href=/_leptoskit/admin/analytics/trends?compare=1&amp;from=2026-10-05&amp;interval=week&amp;math=total&amp;s0=note_created&amp;s1=checkout_started&amp;to=2026-11-02
+          a [menu-item] role=menuitem label="checkout_started" href=/_leptoskit/admin/analytics/trends?compare=1&from=2026-10-05&interval=week&math=total&s0=note_created&s1=checkout_started&to=2026-11-02
             "checkout_started"
             "struct · 4"
-          a [menu-item] role=menuitem label="payment_submitted" href=/_leptoskit/admin/analytics/trends?compare=1&amp;from=2026-10-05&amp;interval=week&amp;math=total&amp;s0=note_created&amp;s1=payment_submitted&amp;to=2026-11-02
+          a [menu-item] role=menuitem label="payment_submitted" href=/_leptoskit/admin/analytics/trends?compare=1&from=2026-10-05&interval=week&math=total&s0=note_created&s1=payment_submitted&to=2026-11-02
             "payment_submitted"
             "struct · 3"
-          a [menu-item] role=menuitem label="checkout_completed" href=/_leptoskit/admin/analytics/trends?compare=1&amp;from=2026-10-05&amp;interval=week&amp;math=total&amp;s0=note_created&amp;s1=checkout_completed&amp;to=2026-11-02
+          a [menu-item] role=menuitem label="checkout_completed" href=/_leptoskit/admin/analytics/trends?compare=1&from=2026-10-05&interval=week&math=total&s0=note_created&s1=checkout_completed&to=2026-11-02
             "checkout_completed"
             "struct · 2"
       "Breakdown"
       button [menu-toggle]
         "None ▾"
       div [menu-panel] role=menu
-        a [menu-item] role=menuitem label="None" href=/_leptoskit/admin/analytics/trends?compare=1&amp;from=2026-10-05&amp;interval=week&amp;math=total&amp;s0=note_created&amp;to=2026-11-02
+        a [menu-item] role=menuitem label="None" href=/_leptoskit/admin/analytics/trends?compare=1&from=2026-10-05&interval=week&math=total&s0=note_created&to=2026-11-02
           "None"
-        a [menu-item] role=menuitem label="words (from note_created)" href=/_leptoskit/admin/analytics/trends?by=words&amp;compare=1&amp;from=2026-10-05&amp;interval=week&amp;math=total&amp;s0=note_created&amp;to=2026-11-02
+        a [menu-item] role=menuitem label="words (from note_created)" href=/_leptoskit/admin/analytics/trends?by=words&compare=1&from=2026-10-05&interval=week&math=total&s0=note_created&to=2026-11-02
           "words (from note_created)"
-        a [menu-item] role=menuitem label="shared (from note_created)" href=/_leptoskit/admin/analytics/trends?by=shared&amp;compare=1&amp;from=2026-10-05&amp;interval=week&amp;math=total&amp;s0=note_created&amp;to=2026-11-02
+        a [menu-item] role=menuitem label="shared (from note_created)" href=/_leptoskit/admin/analytics/trends?by=shared&compare=1&from=2026-10-05&interval=week&math=total&s0=note_created&to=2026-11-02
           "shared (from note_created)"
-        a [menu-item] role=menuitem label="Channel (session)" href=/_leptoskit/admin/analytics/trends?by=session%3Achannel&amp;compare=1&amp;from=2026-10-05&amp;interval=week&amp;math=total&amp;s0=note_created&amp;to=2026-11-02
+        a [menu-item] role=menuitem label="Channel (session)" href=/_leptoskit/admin/analytics/trends?by=session%3Achannel&compare=1&from=2026-10-05&interval=week&math=total&s0=note_created&to=2026-11-02
           "Channel (session)"
-        a [menu-item] role=menuitem label="Browser (session)" href=/_leptoskit/admin/analytics/trends?by=session%3Abrowser&amp;compare=1&amp;from=2026-10-05&amp;interval=week&amp;math=total&amp;s0=note_created&amp;to=2026-11-02
+        a [menu-item] role=menuitem label="Browser (session)" href=/_leptoskit/admin/analytics/trends?by=session%3Abrowser&compare=1&from=2026-10-05&interval=week&math=total&s0=note_created&to=2026-11-02
           "Browser (session)"
-        a [menu-item] role=menuitem label="Operating system (session)" href=/_leptoskit/admin/analytics/trends?by=session%3Aos&amp;compare=1&amp;from=2026-10-05&amp;interval=week&amp;math=total&amp;s0=note_created&amp;to=2026-11-02
+        a [menu-item] role=menuitem label="Operating system (session)" href=/_leptoskit/admin/analytics/trends?by=session%3Aos&compare=1&from=2026-10-05&interval=week&math=total&s0=note_created&to=2026-11-02
           "Operating system (session)"
-        a [menu-item] role=menuitem label="Device (session)" href=/_leptoskit/admin/analytics/trends?by=session%3Adevice_type&amp;compare=1&amp;from=2026-10-05&amp;interval=week&amp;math=total&amp;s0=note_created&amp;to=2026-11-02
+        a [menu-item] role=menuitem label="Device (session)" href=/_leptoskit/admin/analytics/trends?by=session%3Adevice_type&compare=1&from=2026-10-05&interval=week&math=total&s0=note_created&to=2026-11-02
           "Device (session)"
-        a [menu-item] role=menuitem label="Referrer (session)" href=/_leptoskit/admin/analytics/trends?by=session%3Areferrer_domain&amp;compare=1&amp;from=2026-10-05&amp;interval=week&amp;math=total&amp;s0=note_created&amp;to=2026-11-02
+        a [menu-item] role=menuitem label="Referrer (session)" href=/_leptoskit/admin/analytics/trends?by=session%3Areferrer_domain&compare=1&from=2026-10-05&interval=week&math=total&s0=note_created&to=2026-11-02
           "Referrer (session)"
-        a [menu-item] role=menuitem label="UTM source (session)" href=/_leptoskit/admin/analytics/trends?by=session%3Autm_source&amp;compare=1&amp;from=2026-10-05&amp;interval=week&amp;math=total&amp;s0=note_created&amp;to=2026-11-02
+        a [menu-item] role=menuitem label="UTM source (session)" href=/_leptoskit/admin/analytics/trends?by=session%3Autm_source&compare=1&from=2026-10-05&interval=week&math=total&s0=note_created&to=2026-11-02
           "UTM source (session)"
-        a [menu-item] role=menuitem label="Entry page (session)" href=/_leptoskit/admin/analytics/trends?by=session%3Aentry_pathname&amp;compare=1&amp;from=2026-10-05&amp;interval=week&amp;math=total&amp;s0=note_created&amp;to=2026-11-02
+        a [menu-item] role=menuitem label="Entry page (session)" href=/_leptoskit/admin/analytics/trends?by=session%3Aentry_pathname&compare=1&from=2026-10-05&interval=week&math=total&s0=note_created&to=2026-11-02
           "Entry page (session)"
       div [note:breakdown]
         "Breakdowns split each line by a property. Try one your struct sends, like plan: it comes straight from its fields."
@@ -80,25 +80,25 @@ main [main]
           "Got it"
       "Count"
       div role=group label="Count"
-        a label="Total" href=/_leptoskit/admin/analytics/trends?compare=1&amp;from=2026-10-05&amp;interval=week&amp;math=total&amp;s0=note_created&amp;to=2026-11-02 current=page
+        a label="Total" href=/_leptoskit/admin/analytics/trends?compare=1&from=2026-10-05&interval=week&math=total&s0=note_created&to=2026-11-02 current=page
           "Total"
-        a label="People" href=/_leptoskit/admin/analytics/trends?compare=1&amp;from=2026-10-05&amp;interval=week&amp;math=people&amp;s0=note_created&amp;to=2026-11-02
+        a label="People" href=/_leptoskit/admin/analytics/trends?compare=1&from=2026-10-05&interval=week&math=people&s0=note_created&to=2026-11-02
           "People"
-        a label="Sessions" href=/_leptoskit/admin/analytics/trends?compare=1&amp;from=2026-10-05&amp;interval=week&amp;math=sessions&amp;s0=note_created&amp;to=2026-11-02
+        a label="Sessions" href=/_leptoskit/admin/analytics/trends?compare=1&from=2026-10-05&interval=week&math=sessions&s0=note_created&to=2026-11-02
           "Sessions"
       "Interval"
       div role=group label="Interval"
-        a label="Hour" href=/_leptoskit/admin/analytics/trends?compare=1&amp;from=2026-10-05&amp;interval=hour&amp;math=total&amp;s0=note_created&amp;to=2026-11-02
+        a label="Hour" href=/_leptoskit/admin/analytics/trends?compare=1&from=2026-10-05&interval=hour&math=total&s0=note_created&to=2026-11-02
           "Hour"
-        a label="Day" href=/_leptoskit/admin/analytics/trends?compare=1&amp;from=2026-10-05&amp;interval=day&amp;math=total&amp;s0=note_created&amp;to=2026-11-02
+        a label="Day" href=/_leptoskit/admin/analytics/trends?compare=1&from=2026-10-05&interval=day&math=total&s0=note_created&to=2026-11-02
           "Day"
-        a label="Week" href=/_leptoskit/admin/analytics/trends?compare=1&amp;from=2026-10-05&amp;interval=week&amp;math=total&amp;s0=note_created&amp;to=2026-11-02 current=page
+        a label="Week" href=/_leptoskit/admin/analytics/trends?compare=1&from=2026-10-05&interval=week&math=total&s0=note_created&to=2026-11-02 current=page
           "Week"
       "Compare"
       div role=group label="Compare"
-        a label="Previous period" href=/_leptoskit/admin/analytics/trends?compare=1&amp;from=2026-10-05&amp;interval=week&amp;math=total&amp;s0=note_created&amp;to=2026-11-02 current=page
+        a label="Previous period" href=/_leptoskit/admin/analytics/trends?compare=1&from=2026-10-05&interval=week&math=total&s0=note_created&to=2026-11-02 current=page
           "Previous period"
-        a label="Off" href=/_leptoskit/admin/analytics/trends?compare=0&amp;from=2026-10-05&amp;interval=week&amp;math=total&amp;s0=note_created&amp;to=2026-11-02
+        a label="Off" href=/_leptoskit/admin/analytics/trends?compare=0&from=2026-10-05&interval=week&math=total&s0=note_created&to=2026-11-02
           "Off"
     div [chart-card]
       "note_created"
@@ -119,10 +119,10 @@ main [main]
         <vector>
         <vector>
         div [chart-points]
-          a [chart-point] label="Show the people behind 5 Oct" href=/_leptoskit/admin/analytics/actors?back=%2F_leptoskit%2Fadmin%2Fanalytics%2Ftrends%3Fcompare%3D1%26from%3D2026-10-05%26interval%3Dweek%26math%3Dtotal%26s0%3Dnote_created%26to%3D2026-11-02&amp;q=%7B%22query%22%3A%7B%22kind%22%3A%22trends%22%2C%22range%22%3A%7B%22from%22%3A%222026-10-05T00%3A00%3A00Z%22%2C%22to%22%3A%222026-11-02T00%3A00%3A00Z%22%7D%2C%22interval%22%3A%22week%22%2C%22series%22%3A%5B%7B%22event%22%3A%22note_created%22%7D%5D%2C%22math%22%3A%22total%22%2C%22compare%22%3Atrue%7D%2C%22point%22%3A%7B%22point%22%3A%22bucket%22%2C%22series%22%3A0%2C%22bucket%22%3A%222026-10-05T00%3A00%3A00%22%7D%2C%22limit%22%3A50%2C%22offset%22%3A0%7D
-          a [chart-point] label="Show the people behind 12 Oct" href=/_leptoskit/admin/analytics/actors?back=%2F_leptoskit%2Fadmin%2Fanalytics%2Ftrends%3Fcompare%3D1%26from%3D2026-10-05%26interval%3Dweek%26math%3Dtotal%26s0%3Dnote_created%26to%3D2026-11-02&amp;q=%7B%22query%22%3A%7B%22kind%22%3A%22trends%22%2C%22range%22%3A%7B%22from%22%3A%222026-10-05T00%3A00%3A00Z%22%2C%22to%22%3A%222026-11-02T00%3A00%3A00Z%22%7D%2C%22interval%22%3A%22week%22%2C%22series%22%3A%5B%7B%22event%22%3A%22note_created%22%7D%5D%2C%22math%22%3A%22total%22%2C%22compare%22%3Atrue%7D%2C%22point%22%3A%7B%22point%22%3A%22bucket%22%2C%22series%22%3A0%2C%22bucket%22%3A%222026-10-12T00%3A00%3A00%22%7D%2C%22limit%22%3A50%2C%22offset%22%3A0%7D
-          a [chart-point] label="Show the people behind 19 Oct" href=/_leptoskit/admin/analytics/actors?back=%2F_leptoskit%2Fadmin%2Fanalytics%2Ftrends%3Fcompare%3D1%26from%3D2026-10-05%26interval%3Dweek%26math%3Dtotal%26s0%3Dnote_created%26to%3D2026-11-02&amp;q=%7B%22query%22%3A%7B%22kind%22%3A%22trends%22%2C%22range%22%3A%7B%22from%22%3A%222026-10-05T00%3A00%3A00Z%22%2C%22to%22%3A%222026-11-02T00%3A00%3A00Z%22%7D%2C%22interval%22%3A%22week%22%2C%22series%22%3A%5B%7B%22event%22%3A%22note_created%22%7D%5D%2C%22math%22%3A%22total%22%2C%22compare%22%3Atrue%7D%2C%22point%22%3A%7B%22point%22%3A%22bucket%22%2C%22series%22%3A0%2C%22bucket%22%3A%222026-10-19T00%3A00%3A00%22%7D%2C%22limit%22%3A50%2C%22offset%22%3A0%7D
-          a [chart-point] label="Show the people behind 26 Oct" href=/_leptoskit/admin/analytics/actors?back=%2F_leptoskit%2Fadmin%2Fanalytics%2Ftrends%3Fcompare%3D1%26from%3D2026-10-05%26interval%3Dweek%26math%3Dtotal%26s0%3Dnote_created%26to%3D2026-11-02&amp;q=%7B%22query%22%3A%7B%22kind%22%3A%22trends%22%2C%22range%22%3A%7B%22from%22%3A%222026-10-05T00%3A00%3A00Z%22%2C%22to%22%3A%222026-11-02T00%3A00%3A00Z%22%7D%2C%22interval%22%3A%22week%22%2C%22series%22%3A%5B%7B%22event%22%3A%22note_created%22%7D%5D%2C%22math%22%3A%22total%22%2C%22compare%22%3Atrue%7D%2C%22point%22%3A%7B%22point%22%3A%22bucket%22%2C%22series%22%3A0%2C%22bucket%22%3A%222026-10-26T00%3A00%3A00%22%7D%2C%22limit%22%3A50%2C%22offset%22%3A0%7D
+          a [chart-point] label="Show the people behind 5 Oct" href=/_leptoskit/admin/analytics/actors?back=%2F_leptoskit%2Fadmin%2Fanalytics%2Ftrends%3Fcompare%3D1%26from%3D2026-10-05%26interval%3Dweek%26math%3Dtotal%26s0%3Dnote_created%26to%3D2026-11-02&q=%7B%22query%22%3A%7B%22kind%22%3A%22trends%22%2C%22range%22%3A%7B%22from%22%3A%222026-10-05T00%3A00%3A00Z%22%2C%22to%22%3A%222026-11-02T00%3A00%3A00Z%22%7D%2C%22interval%22%3A%22week%22%2C%22series%22%3A%5B%7B%22event%22%3A%22note_created%22%7D%5D%2C%22math%22%3A%22total%22%2C%22compare%22%3Atrue%7D%2C%22point%22%3A%7B%22point%22%3A%22bucket%22%2C%22series%22%3A0%2C%22bucket%22%3A%222026-10-05T00%3A00%3A00%22%7D%2C%22limit%22%3A50%2C%22offset%22%3A0%7D
+          a [chart-point] label="Show the people behind 12 Oct" href=/_leptoskit/admin/analytics/actors?back=%2F_leptoskit%2Fadmin%2Fanalytics%2Ftrends%3Fcompare%3D1%26from%3D2026-10-05%26interval%3Dweek%26math%3Dtotal%26s0%3Dnote_created%26to%3D2026-11-02&q=%7B%22query%22%3A%7B%22kind%22%3A%22trends%22%2C%22range%22%3A%7B%22from%22%3A%222026-10-05T00%3A00%3A00Z%22%2C%22to%22%3A%222026-11-02T00%3A00%3A00Z%22%7D%2C%22interval%22%3A%22week%22%2C%22series%22%3A%5B%7B%22event%22%3A%22note_created%22%7D%5D%2C%22math%22%3A%22total%22%2C%22compare%22%3Atrue%7D%2C%22point%22%3A%7B%22point%22%3A%22bucket%22%2C%22series%22%3A0%2C%22bucket%22%3A%222026-10-12T00%3A00%3A00%22%7D%2C%22limit%22%3A50%2C%22offset%22%3A0%7D
+          a [chart-point] label="Show the people behind 19 Oct" href=/_leptoskit/admin/analytics/actors?back=%2F_leptoskit%2Fadmin%2Fanalytics%2Ftrends%3Fcompare%3D1%26from%3D2026-10-05%26interval%3Dweek%26math%3Dtotal%26s0%3Dnote_created%26to%3D2026-11-02&q=%7B%22query%22%3A%7B%22kind%22%3A%22trends%22%2C%22range%22%3A%7B%22from%22%3A%222026-10-05T00%3A00%3A00Z%22%2C%22to%22%3A%222026-11-02T00%3A00%3A00Z%22%7D%2C%22interval%22%3A%22week%22%2C%22series%22%3A%5B%7B%22event%22%3A%22note_created%22%7D%5D%2C%22math%22%3A%22total%22%2C%22compare%22%3Atrue%7D%2C%22point%22%3A%7B%22point%22%3A%22bucket%22%2C%22series%22%3A0%2C%22bucket%22%3A%222026-10-19T00%3A00%3A00%22%7D%2C%22limit%22%3A50%2C%22offset%22%3A0%7D
+          a [chart-point] label="Show the people behind 26 Oct" href=/_leptoskit/admin/analytics/actors?back=%2F_leptoskit%2Fadmin%2Fanalytics%2Ftrends%3Fcompare%3D1%26from%3D2026-10-05%26interval%3Dweek%26math%3Dtotal%26s0%3Dnote_created%26to%3D2026-11-02&q=%7B%22query%22%3A%7B%22kind%22%3A%22trends%22%2C%22range%22%3A%7B%22from%22%3A%222026-10-05T00%3A00%3A00Z%22%2C%22to%22%3A%222026-11-02T00%3A00%3A00Z%22%7D%2C%22interval%22%3A%22week%22%2C%22series%22%3A%5B%7B%22event%22%3A%22note_created%22%7D%5D%2C%22math%22%3A%22total%22%2C%22compare%22%3Atrue%7D%2C%22point%22%3A%7B%22point%22%3A%22bucket%22%2C%22series%22%3A0%2C%22bucket%22%3A%222026-10-26T00%3A00%3A00%22%7D%2C%22limit%22%3A50%2C%22offset%22%3A0%7D
         "note_created"
         "1"
         "5 Oct"
@@ -136,7 +136,7 @@ main [main]
         "note_created"
         "11"
         "—"
-        a label="People in the last bucket of note_created" href=/_leptoskit/admin/analytics/actors?back=%2F_leptoskit%2Fadmin%2Fanalytics%2Ftrends%3Fcompare%3D1%26from%3D2026-10-05%26interval%3Dweek%26math%3Dtotal%26s0%3Dnote_created%26to%3D2026-11-02&amp;q=%7B%22query%22%3A%7B%22kind%22%3A%22trends%22%2C%22range%22%3A%7B%22from%22%3A%222026-10-05T00%3A00%3A00Z%22%2C%22to%22%3A%222026-11-02T00%3A00%3A00Z%22%7D%2C%22interval%22%3A%22week%22%2C%22series%22%3A%5B%7B%22event%22%3A%22note_created%22%7D%5D%2C%22math%22%3A%22total%22%2C%22compare%22%3Atrue%7D%2C%22point%22%3A%7B%22point%22%3A%22bucket%22%2C%22series%22%3A0%2C%22bucket%22%3A%222026-10-26T00%3A00%3A00%22%7D%2C%22limit%22%3A50%2C%22offset%22%3A0%7D
+        a label="People in the last bucket of note_created" href=/_leptoskit/admin/analytics/actors?back=%2F_leptoskit%2Fadmin%2Fanalytics%2Ftrends%3Fcompare%3D1%26from%3D2026-10-05%26interval%3Dweek%26math%3Dtotal%26s0%3Dnote_created%26to%3D2026-11-02&q=%7B%22query%22%3A%7B%22kind%22%3A%22trends%22%2C%22range%22%3A%7B%22from%22%3A%222026-10-05T00%3A00%3A00Z%22%2C%22to%22%3A%222026-11-02T00%3A00%3A00Z%22%7D%2C%22interval%22%3A%22week%22%2C%22series%22%3A%5B%7B%22event%22%3A%22note_created%22%7D%5D%2C%22math%22%3A%22total%22%2C%22compare%22%3Atrue%7D%2C%22point%22%3A%7B%22point%22%3A%22bucket%22%2C%22series%22%3A0%2C%22bucket%22%3A%222026-10-26T00%3A00%3A00%22%7D%2C%22limit%22%3A50%2C%22offset%22%3A0%7D
           "Latest →"
 aside [drawer-aside] label="Workings"
   div [drawer:trends] label="Workings: note_created, 5 Oct – 1 Nov · Trends insight · live"
