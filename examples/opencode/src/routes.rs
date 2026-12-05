@@ -88,6 +88,7 @@ pub fn axum_route_list() -> ::std::vec::Vec<::std::string::String> {
 /// receive it, to navigate with and to build links.
 pub type Navigation = ::leptoskit_router::Router<Route>;
 impl ::leptoskit_router::Render for Route {
+	#[allow(clippy::too_many_lines, reason = "one match arm for each route")]
 	fn render(&self, navigation: &Navigation) -> ::leptoskit_router::__private::Element {
 		match self {
 			Self::Home => {
