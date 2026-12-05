@@ -1,17 +1,28 @@
 //! The router: the app's current route, how it changes, and how it renders.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::future::Future;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering;
+use std::task::Context;
+use std::task::Poll;
+use std::task::Waker;
 
 use leptoskit_native::Element;
 use leptoskit_native::components::Pressable;
 use leptoskit_reactive::ArcRwSignal;
+use leptoskit_reactive::Executor;
 use leptoskit_reactive::Get;
 use leptoskit_reactive::GetUntracked;
 use leptoskit_reactive::Set;
 
 use crate::Routable;
+
+static NEXT_ROUTER_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Renders a route: implemented by the generated `Route`, which calls the
 /// route's page and wraps it in the layouts of every directory above it.
@@ -38,10 +49,17 @@ pub struct Router<R: 'static> {
 }
 
 struct Inner<R: 'static> {
+	id: u64,
 	current: ArcRwSignal<R>,
 	history: History<R>,
 	/// Shared by [`crate::navigators::Drawer`] shells across re-renders.
 	drawer_open: ArcRwSignal<bool>,
+	/// Incremented on every navigation so stale lazy page completions are
+	/// discarded instead of overwriting the current route.
+	navigation_epoch: AtomicU64,
+	/// Bumped whenever an async/lazy page finishes loading so reactive
+	/// renderers re-render the resolved screen automatically.
+	lazy_revision: ArcRwSignal<u64>,
 }
 
 enum History<R> {
@@ -86,9 +104,12 @@ where
 	pub(crate) fn browser(current: ArcRwSignal<R>, browser: crate::web::Browser) -> Self {
 		Self {
 			inner: Arc::new(Inner {
+				id: NEXT_ROUTER_ID.fetch_add(1, Ordering::Relaxed),
 				current,
 				history: History::Browser(browser),
 				drawer_open: ArcRwSignal::new(false),
+				navigation_epoch: AtomicU64::new(0),
+				lazy_revision: ArcRwSignal::new(0),
 			}),
 		}
 	}
@@ -96,9 +117,12 @@ where
 	fn with_history(initial: R, history: History<R>) -> Self {
 		Self {
 			inner: Arc::new(Inner {
+				id: NEXT_ROUTER_ID.fetch_add(1, Ordering::Relaxed),
 				current: ArcRwSignal::new(initial),
 				history,
 				drawer_open: ArcRwSignal::new(false),
+				navigation_epoch: AtomicU64::new(0),
+				lazy_revision: ArcRwSignal::new(0),
 			}),
 		}
 	}
@@ -138,6 +162,7 @@ where
 			Some(std::panic::Location::caller()),
 			None,
 		);
+		self.inner.navigation_epoch.fetch_add(1, Ordering::AcqRel);
 		self.inner.current.set(to);
 	}
 
@@ -159,6 +184,7 @@ where
 			Some(std::panic::Location::caller()),
 			None,
 		);
+		self.inner.navigation_epoch.fetch_add(1, Ordering::AcqRel);
 		self.inner.current.set(to);
 	}
 
@@ -190,6 +216,7 @@ where
 						Some(std::panic::Location::caller()),
 						None,
 					);
+					self.inner.navigation_epoch.fetch_add(1, Ordering::AcqRel);
 					self.inner.current.set(previous);
 					true
 				})
@@ -204,6 +231,7 @@ where
 						Some(std::panic::Location::caller()),
 						None,
 					);
+					self.inner.navigation_epoch.fetch_add(1, Ordering::AcqRel);
 					true
 				} else {
 					false
@@ -275,5 +303,327 @@ where
 		R: Render,
 	{
 		self.current().render(self)
+	}
+
+	fn id(&self) -> u64 {
+		self.inner.id
+	}
+
+	fn navigation_epoch(&self) -> u64 {
+		self.inner.navigation_epoch.load(Ordering::Acquire)
+	}
+
+	fn bump_lazy_revision(&self) {
+		let next = self.inner.lazy_revision.get_untracked().wrapping_add(1);
+		self.inner.lazy_revision.set(next);
+	}
+}
+
+struct LazyEntry {
+	epoch: u64,
+	key: String,
+	state: LazyLoadState,
+}
+
+enum LazyLoadState {
+	Pending,
+	Ready(Box<Element>),
+}
+
+thread_local! {
+	static LAZY_CACHE: RefCell<HashMap<u64, LazyEntry>> = RefCell::new(HashMap::new());
+}
+
+/// Renders an async or `#[lazy]` file-route page inside synchronous
+/// [`Render::render`] while keeping layouts interactive and discarding stale
+/// completions after navigation.
+///
+/// If `load()` resolves synchronously on first poll (for instance, an
+/// already-loaded `wasm-split` chunk or a non-suspending future), the page is
+/// returned immediately without flashing `fallback`. Otherwise `fallback` is
+/// returned while `load()` runs on [`Executor::spawn_local`], and completing
+/// for the active route caches the resolved [`Element`] and triggers a
+/// reactive re-render.
+pub fn render_lazy<R, F, Fut>(
+	navigation: &Router<R>,
+	key: &str,
+	fallback: impl FnOnce() -> Element,
+	load: F,
+) -> Element
+where
+	R: Routable + Clone + PartialEq + Send + Sync + 'static,
+	F: FnOnce() -> Fut,
+	Fut: Future<Output = Element> + 'static,
+{
+	// Subscribe enclosing reactive renderers (`leptoskit::web::screen`, etc.)
+	// to lazy chunk completion.
+	let _ = navigation.inner.lazy_revision.get();
+	let router_id = navigation.id();
+	let epoch = navigation.navigation_epoch();
+
+	let cached = LAZY_CACHE.with_borrow(|cache| {
+		cache.get(&router_id).and_then(|entry| {
+			if entry.epoch == epoch && entry.key == key {
+				match &entry.state {
+					LazyLoadState::Ready(element) => Some(Some((**element).clone())),
+					LazyLoadState::Pending => Some(None),
+				}
+			} else {
+				None
+			}
+		})
+	});
+
+	match cached {
+		Some(Some(element)) => return element,
+		Some(None) => return fallback(),
+		None => {}
+	}
+
+	let mut fut = Box::pin(load());
+	let waker = Waker::noop();
+	let mut cx = Context::from_waker(waker);
+
+	if let Poll::Ready(element) = fut.as_mut().poll(&mut cx) {
+		LAZY_CACHE.with_borrow_mut(|cache| {
+			cache.insert(
+				router_id,
+				LazyEntry {
+					epoch,
+					key: key.to_owned(),
+					state: LazyLoadState::Ready(Box::new(element.clone())),
+				},
+			);
+		});
+		return element;
+	}
+
+	let owned_key = key.to_owned();
+	LAZY_CACHE.with_borrow_mut(|cache| {
+		cache.insert(
+			router_id,
+			LazyEntry {
+				epoch,
+				key: owned_key.clone(),
+				state: LazyLoadState::Pending,
+			},
+		);
+	});
+
+	let nav = navigation.clone();
+	Executor::spawn_local(async move {
+		let element = fut.await;
+		// Discard completions if the user navigated away while loading.
+		if nav.navigation_epoch() != epoch
+			|| nav.inner.current.get_untracked().href().as_str() != owned_key
+		{
+			return;
+		}
+		LAZY_CACHE.with_borrow_mut(|cache| {
+			cache.insert(
+				router_id,
+				LazyEntry {
+					epoch,
+					key: owned_key,
+					state: LazyLoadState::Ready(Box::new(element)),
+				},
+			);
+		});
+		nav.bump_lazy_revision();
+	});
+
+	fallback()
+}
+
+#[cfg(test)]
+mod lazy_tests {
+	use std::cell::RefCell;
+	use std::future::Future;
+	use std::pin::Pin;
+	use std::rc::Rc;
+	use std::task::Context;
+	use std::task::Poll;
+	use std::task::Waker;
+
+	use leptoskit_native::components::Text;
+	use leptoskit_reactive::LocalCustomExecutor;
+	use leptoskit_reactive::PinnedLocalFuture;
+
+	use super::*;
+	use crate::Href;
+	use crate::NoMatch;
+	use crate::RouteUrl;
+
+	#[derive(Clone, Debug, PartialEq)]
+	enum TestRoute {
+		Home,
+		Report,
+		Settings,
+	}
+
+	impl Routable for TestRoute {
+		fn from_url(url: &RouteUrl) -> Result<Self, NoMatch> {
+			match url.segments() {
+				[] => Ok(Self::Home),
+				[segment] if segment == "report" => Ok(Self::Report),
+				[segment] if segment == "settings" => Ok(Self::Settings),
+				_ => Err(NoMatch),
+			}
+		}
+
+		fn href(&self) -> Href {
+			match self {
+				Self::Home => Href::from_parts(&[], &[]),
+				Self::Report => Href::from_parts(&["report".to_owned()], &[]),
+				Self::Settings => Href::from_parts(&["settings".to_owned()], &[]),
+			}
+		}
+	}
+
+	struct GateState {
+		ready: bool,
+		waker: Option<Waker>,
+	}
+
+	struct Gate(Rc<RefCell<GateState>>);
+
+	impl Gate {
+		fn new() -> Self {
+			Self(Rc::new(RefCell::new(GateState {
+				ready: false,
+				waker: None,
+			})))
+		}
+
+		fn release(&self) {
+			let mut state = self.0.borrow_mut();
+			state.ready = true;
+			if let Some(waker) = state.waker.take() {
+				waker.wake();
+			}
+		}
+	}
+
+	impl Future for Gate {
+		type Output = ();
+
+		fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+			let mut state = self.0.borrow_mut();
+			if state.ready {
+				Poll::Ready(())
+			} else {
+				state.waker = Some(cx.waker().clone());
+				Poll::Pending
+			}
+		}
+	}
+
+	struct TestQueue(Rc<RefCell<Vec<PinnedLocalFuture<()>>>>);
+
+	impl LocalCustomExecutor for TestQueue {
+		fn spawn_local(&self, fut: PinnedLocalFuture<()>) {
+			self.0.borrow_mut().push(fut);
+		}
+	}
+
+	fn poll_queue(queue: &Rc<RefCell<Vec<PinnedLocalFuture<()>>>>) {
+		let mut tasks = std::mem::take(&mut *queue.borrow_mut());
+		let waker = Waker::noop();
+		let mut cx = Context::from_waker(waker);
+		tasks.retain_mut(|task| task.as_mut().poll(&mut cx).is_pending());
+		queue.borrow_mut().extend(tasks);
+	}
+
+	#[test]
+	fn render_lazy_resolves_immediately_for_ready_futures() {
+		let router = Router::<TestRoute>::new(TestRoute::Report);
+		let el = render_lazy(
+			&router,
+			"/report",
+			|| Text("Loading..."),
+			|| async { Text("Loaded report") },
+		);
+		assert_eq!(el.props.text.as_deref(), Some("Loaded report"));
+	}
+
+	#[test]
+	fn render_lazy_shows_fallback_then_updates_and_drops_stale_navigation() {
+		let queue = Rc::new(RefCell::new(Vec::new()));
+		Executor::init_local_custom_executor(TestQueue(Rc::clone(&queue)));
+
+		let router = Router::<TestRoute>::new(TestRoute::Report);
+		let gate = Gate::new();
+		let gate_clone = Gate(Rc::clone(&gate.0));
+
+		// First render spawns the deferred chunk and returns fallback.
+		let first = render_lazy(
+			&router,
+			"/report",
+			|| Text("Loading report..."),
+			move || async move {
+				gate_clone.await;
+				Text("Report screen")
+			},
+		);
+		assert_eq!(first.props.text.as_deref(), Some("Loading report..."));
+		assert_eq!(queue.borrow().len(), 1);
+
+		// A second render while still pending does not spawn a duplicate load.
+		let second = render_lazy(
+			&router,
+			"/report",
+			|| Text("Loading report..."),
+			|| async { Text("Duplicate") },
+		);
+		assert_eq!(second.props.text.as_deref(), Some("Loading report..."));
+		assert_eq!(queue.borrow().len(), 1);
+
+		// Completing the future populates the cache and bumps lazy_revision.
+		let rev_before = router.inner.lazy_revision.get_untracked();
+		gate.release();
+		poll_queue(&queue);
+		assert_eq!(
+			router.inner.lazy_revision.get_untracked(),
+			rev_before.wrapping_add(1)
+		);
+
+		let resolved = render_lazy(
+			&router,
+			"/report",
+			|| Text("Loading report..."),
+			|| async { Text("Should come from cache") },
+		);
+		assert_eq!(resolved.props.text.as_deref(), Some("Report screen"));
+
+		// Navigating away before a slow load finishes discards the stale result.
+		router.navigate(TestRoute::Settings);
+		let stale_gate = Gate::new();
+		let stale_gate_clone = Gate(Rc::clone(&stale_gate.0));
+		let pending_settings = render_lazy(
+			&router,
+			"/settings",
+			|| Text("Loading settings..."),
+			move || async move {
+				stale_gate_clone.await;
+				Text("Stale settings")
+			},
+		);
+		assert_eq!(
+			pending_settings.props.text.as_deref(),
+			Some("Loading settings...")
+		);
+
+		// Navigate back to Home before settings resolves.
+		router.navigate(TestRoute::Home);
+		let rev_before_stale = router.inner.lazy_revision.get_untracked();
+		stale_gate.release();
+		poll_queue(&queue);
+		assert_eq!(
+			router.inner.lazy_revision.get_untracked(),
+			rev_before_stale,
+			"stale lazy completion must not bump revision after navigation"
+		);
+
+		Executor::clear_local_executor();
 	}
 }

@@ -393,17 +393,32 @@ fn render_code(table: &Table) -> Result<TokenStream, String> {
 
 	for route in &table.routes {
 		let variant = ident(&route.variant)?;
-		let calls = std::iter::once(&route.page_call).chain(route.layouts.iter().rev());
-		uses_navigation |= calls.clone().any(|call| {
-			call.props
-				.iter()
-				.any(|prop| matches!(prop, Prop::Navigation { .. }))
-		});
+		let calls = std::iter::once(&route.page_call)
+			.chain(
+				route
+					.loading_call
+					.iter()
+					.filter(|_| route.page_call.is_lazy),
+			)
+			.chain(route.layouts.iter().rev());
+		uses_navigation |= route.page_call.is_lazy
+			|| calls.clone().any(|call| {
+				call.props
+					.iter()
+					.any(|prop| matches!(prop, Prop::Navigation { .. }))
+			});
 		let page_takes_route = route
 			.page_call
 			.props
 			.iter()
-			.any(|prop| matches!(prop, Prop::Route { .. }));
+			.any(|prop| matches!(prop, Prop::Route { .. }))
+			|| (route.page_call.is_lazy
+				&& route.loading_call.as_ref().is_some_and(|loading| {
+					loading
+						.props
+						.iter()
+						.any(|prop| matches!(prop, Prop::Route { .. }))
+				}));
 
 		let pattern = match &route.target {
 			Target::Unit | Target::Struct { unit: true, .. } => quote!(Self::#variant),
@@ -427,38 +442,66 @@ fn render_code(table: &Table) -> Result<TokenStream, String> {
 			quote!(route)
 		};
 
-		let page = call(&route.page_call, |by_ref| match (&route.target, by_ref) {
-			(Target::Struct { unit: true, .. }, true) => quote!(&#page_route),
-			(Target::Struct { unit: true, .. }, false) | (_, true) => quote!(#page_route),
-			(_, false) => quote!(::core::clone::Clone::clone(#page_route)),
-		})?;
-		// Each call wraps the one before it; the outermost is the arm's value.
-		let mut inner = Vec::new();
-		let mut outermost = page;
-
-		for layout in route.layouts.iter().rev() {
-			uses_navigation |= layout.navigator;
-			let layout_call = call(layout, |by_ref| {
-				if by_ref {
-					quote!(self)
+		let page = if route.page_call.is_lazy {
+			let page_uses_route = route
+				.page_call
+				.props
+				.iter()
+				.any(|prop| matches!(prop, Prop::Route { .. }));
+			let page_uses_nav = route
+				.page_call
+				.props
+				.iter()
+				.any(|prop| matches!(prop, Prop::Navigation { .. }));
+			let lazy_route_let =
+				if page_uses_route && !matches!(route.target, Target::Struct { unit: true, .. }) {
+					quote!(let lazy_route = ::core::clone::Clone::clone(#page_route);)
 				} else {
-					quote!(::core::clone::Clone::clone(self))
-				}
-			})?;
-			let wrapped = if layout.navigator {
-				let modules = idents(&layout.modules)?;
-				quote! {{
-					let view = #private::IntoView::into_view(#layout_call);
-					::leptoskit_router::navigators::IntoNavigator::into_navigator(
-						#(#modules)::*::navigator(),
-					)
-					.shell(view, navigation, self)
-				}}
+					quote!()
+				};
+			let lazy_nav_let = if page_uses_nav {
+				quote!(let lazy_navigation = ::core::clone::Clone::clone(navigation);)
 			} else {
-				layout_call
+				quote!()
 			};
-			inner.push(std::mem::replace(&mut outermost, wrapped));
-		}
+			let fallback = if let Some(loading) = &route.loading_call {
+				let loading_expr = call(loading, |by_ref| match (&route.target, by_ref) {
+					(Target::Struct { unit: true, .. }, true) => quote!(&#page_route),
+					(Target::Struct { unit: true, .. }, false) | (_, true) => quote!(#page_route),
+					(_, false) => quote!(::core::clone::Clone::clone(#page_route)),
+				})?;
+				quote!(#private::IntoView::into_view(#loading_expr))
+			} else {
+				quote!(#private::View())
+			};
+			let async_page = call_lazy(&route.page_call, &route.target, &page_route)?;
+			let render_call = quote! {
+				#private::render_lazy(
+					navigation,
+					::leptoskit_router::Routable::href(self).as_str(),
+					|| #fallback,
+					move || async move { #private::IntoView::into_view(#async_page.await) },
+				)
+			};
+			if lazy_route_let.is_empty() && lazy_nav_let.is_empty() {
+				render_call
+			} else {
+				quote! {{
+					#lazy_route_let
+					#lazy_nav_let
+					#render_call
+				}}
+			}
+		} else {
+			call(&route.page_call, |by_ref| match (&route.target, by_ref) {
+				(Target::Struct { unit: true, .. }, true) => quote!(&#page_route),
+				(Target::Struct { unit: true, .. }, false) | (_, true) => quote!(#page_route),
+				(_, false) => quote!(::core::clone::Clone::clone(#page_route)),
+			})?
+		};
+
+		// Each call wraps the one before it; the outermost is the arm's value.
+		let (inner, outermost) = wrap_layouts(route, page, &mut uses_navigation)?;
 
 		arms.push(quote! {
 			#pattern => {
@@ -473,6 +516,12 @@ fn render_code(table: &Table) -> Result<TokenStream, String> {
 		quote!(_navigation)
 	};
 
+	let async_impl = if table.has_lazy() {
+		Some(async_render_code(table)?)
+	} else {
+		None
+	};
+
 	Ok(quote! {
 		impl ::leptoskit_router::Render for Route {
 			#[allow(clippy::too_many_lines, reason = "one match arm for each route")]
@@ -482,7 +531,170 @@ fn render_code(table: &Table) -> Result<TokenStream, String> {
 				}
 			}
 		}
+
+		#async_impl
 	})
+}
+
+/// `Route::is_lazy` and `Route::render_async`: emitted when at least one route
+/// uses `#[lazy]` or `async fn`, so SSR can `.await` lazy pages directly and
+/// preload their `wasm-split` chunks.
+fn async_render_code(table: &Table) -> Result<TokenStream, String> {
+	let private = quote!(::leptoskit_router::__private);
+	let mut uses_navigation = false;
+	let mut lazy_arms = Vec::new();
+	let mut arms = Vec::new();
+
+	for route in &table.routes {
+		let variant = ident(&route.variant)?;
+		let is_lazy = route.page_call.is_lazy;
+		let lazy_pattern = match &route.target {
+			Target::Unit | Target::Struct { unit: true, .. } => quote!(Self::#variant),
+			Target::Struct { .. } | Target::NotFound => quote!(Self::#variant(_)),
+		};
+		lazy_arms.push(quote!(#lazy_pattern => #is_lazy));
+
+		let calls = std::iter::once(&route.page_call).chain(route.layouts.iter().rev());
+		uses_navigation |= calls.clone().any(|call| {
+			call.props
+				.iter()
+				.any(|prop| matches!(prop, Prop::Navigation { .. }))
+		});
+		let page_takes_route = route
+			.page_call
+			.props
+			.iter()
+			.any(|prop| matches!(prop, Prop::Route { .. }));
+
+		let pattern = match &route.target {
+			Target::Unit | Target::Struct { unit: true, .. } => quote!(Self::#variant),
+			Target::Struct { .. } | Target::NotFound if page_takes_route => {
+				quote!(Self::#variant(route))
+			}
+			Target::Struct { .. } | Target::NotFound => quote!(Self::#variant(_)),
+		};
+
+		let page_route = if let Target::Struct {
+			name, unit: true, ..
+		} = &route.target
+		{
+			let name = ident(name)?;
+			quote!(#name)
+		} else {
+			quote!(route)
+		};
+
+		let raw_page = call(&route.page_call, |by_ref| match (&route.target, by_ref) {
+			(Target::Struct { unit: true, .. }, true) => quote!(&#page_route),
+			(Target::Struct { unit: true, .. }, false) | (_, true) => quote!(#page_route),
+			(_, false) => quote!(::core::clone::Clone::clone(#page_route)),
+		})?;
+		let page = if is_lazy {
+			quote!(#raw_page.await)
+		} else {
+			raw_page
+		};
+
+		let (inner, outermost) = wrap_layouts(route, page, &mut uses_navigation)?;
+		arms.push(quote! {
+			#pattern => {
+				#(let view = #private::IntoView::into_view(#inner);)*
+				#private::IntoView::into_view(#outermost)
+			}
+		});
+	}
+
+	let navigation = if uses_navigation {
+		quote!(navigation)
+	} else {
+		quote!(_navigation)
+	};
+
+	Ok(quote! {
+		impl Route {
+			/// Whether this route's page is `#[lazy]` or `async fn` and loads
+			/// asynchronously (for `wasm-split` code splitting).
+			#[allow(
+				dead_code,
+				reason = "apps that only call Render::render may not inspect laziness directly"
+			)]
+			pub const fn is_lazy(&self) -> bool {
+				match self {
+					#(#lazy_arms,)*
+				}
+			}
+
+			/// Renders this route asynchronously, awaiting `#[lazy]` / `async`
+			/// pages directly so SSR renders the resolved page and preloads
+			/// its `wasm-split` chunk.
+			#[allow(
+				dead_code,
+				reason = "client-rendered apps can use synchronous Render::render"
+			)]
+			pub async fn render_async(&self, #navigation: &Navigation) -> #private::Element {
+				match self {
+					#(#arms)*
+				}
+			}
+		}
+	})
+}
+
+fn wrap_layouts(
+	route: &Route,
+	page: TokenStream,
+	uses_navigation: &mut bool,
+) -> Result<(Vec<TokenStream>, TokenStream), String> {
+	let private = quote!(::leptoskit_router::__private);
+	let mut inner = Vec::new();
+	let mut outermost = page;
+
+	for layout in route.layouts.iter().rev() {
+		*uses_navigation |= layout.navigator;
+		let layout_call = call(layout, |by_ref| {
+			if by_ref {
+				quote!(self)
+			} else {
+				quote!(::core::clone::Clone::clone(self))
+			}
+		})?;
+		let wrapped = if layout.navigator {
+			let modules = idents(&layout.modules)?;
+			quote! {{
+				let view = #private::IntoView::into_view(#layout_call);
+				::leptoskit_router::navigators::IntoNavigator::into_navigator(
+					#(#modules)::*::navigator(),
+				)
+				.shell(view, navigation, self)
+			}}
+		} else {
+			layout_call
+		};
+		inner.push(std::mem::replace(&mut outermost, wrapped));
+	}
+
+	Ok((inner, outermost))
+}
+
+fn call_lazy(
+	page_call: &Call,
+	target: &Target,
+	page_route: &TokenStream,
+) -> Result<TokenStream, String> {
+	let modules = idents(&page_call.modules)?;
+	let function = ident(&page_call.function)?;
+	let arguments = page_call.props.iter().map(|prop| match *prop {
+		Prop::Route { .. } => {
+			if matches!(target, Target::Struct { unit: true, .. }) {
+				quote!(#page_route)
+			} else {
+				quote!(lazy_route)
+			}
+		}
+		Prop::Navigation { .. } => quote!(lazy_navigation),
+		Prop::Children => unreachable!("a page never takes children"),
+	});
+	Ok(quote!(#(#modules)::*::#function(#(#arguments),*)))
 }
 
 /// A call to a page or layout with an argument for each prop it declares.
