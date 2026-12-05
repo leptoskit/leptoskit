@@ -27,6 +27,7 @@ use leptoskit_reactive::RwSignal;
 use leptoskit_reactive::Set;
 
 use super::Then;
+use super::directory::DirectoryState;
 use super::domains::DomainsState;
 use super::general::GeneralState;
 use super::logo;
@@ -44,13 +45,15 @@ type Render = Arc<dyn Fn(&ActiveOrganization) -> Element + Send + Sync>;
 
 /// The organization page, like Clerk's `<OrganizationProfile />`: the
 /// organization the session works in, on a General page with its name,
-/// short name and logo, its verified domains, its single sign-on (for
-/// those who may set it up), leaving it, and (for owners) deleting it, and
+/// short name and logo, its verified domains, its single sign-on and
+/// directory sync (for those who may set them up), leaving it, and (for
+/// owners) deleting it, and
 /// a Members page with who's in it and their roles, the
 /// requests to join from people at its domains, inviting more people by
 /// email, and the invitations no one has answered yet. Each person sees
-/// and changes what their role lets them; deleting, and setting up single
-/// sign-on, ask them to prove it's them ("Confirm it's you") first.
+/// and changes what their role lets them; deleting, setting up single
+/// sign-on, and making a directory token ask them to prove it's them
+/// ("Confirm it's you") first.
 ///
 /// It shows the organization chosen with
 /// [`OrganizationSwitcher`](crate::OrganizationSwitcher), and asks for one
@@ -155,6 +158,7 @@ impl OrganizationProfile {
 				&organization,
 				state.domains.view(&organization),
 				state.sso.view(&organization),
+				state.directory.view(&organization),
 				self.left.as_ref(),
 			),
 			MEMBERS => state.members.view(&organization),
@@ -208,6 +212,7 @@ pub(crate) struct ProfileState {
 	general: GeneralState,
 	domains: DomainsState,
 	sso: SsoState,
+	directory: DirectoryState,
 	members: MembersState,
 	showing: RwSignal<usize>,
 }
@@ -236,6 +241,9 @@ impl ProfileState {
 		let sso = SsoState::new(proof, active, move || {
 			signed_in() && showing.get() == GENERAL
 		});
+		let directory = DirectoryState::new(proof, active, move || {
+			signed_in() && showing.get() == GENERAL
+		});
 		let members = MembersState::new(active, move || signed_in() && showing.get() == MEMBERS);
 		// Another organization: nothing typed for the last one stays.
 		let shown = RwSignal::new(None);
@@ -247,6 +255,7 @@ impl ProfileState {
 				general.reset();
 				domains.reset();
 				sso.reset();
+				directory.reset();
 				members.reset();
 			}
 		});
@@ -258,9 +267,17 @@ impl ProfileState {
 			general,
 			domains,
 			sso,
+			directory,
 			members,
 			showing,
 		}
+	}
+
+	/// The directory sync section, for a test to show what a change that
+	/// never runs there would.
+	#[cfg(test)]
+	pub(super) fn directory(&self) -> DirectoryState {
+		self.directory
 	}
 
 	/// The organization's logo and name, and the navigation between pages.

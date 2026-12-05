@@ -2,6 +2,7 @@
 //! a session works in; the organization page, which manages it; and the
 //! page an invitation's link opens.
 
+mod directory;
 mod domains;
 mod general;
 mod join;

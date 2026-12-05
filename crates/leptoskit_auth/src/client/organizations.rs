@@ -28,6 +28,7 @@ use crate::ChangeRole;
 use crate::ChooseOrganization;
 use crate::ConfirmDomain;
 use crate::CreateOrganization;
+use crate::DirectoryToken;
 use crate::DomainCode;
 use crate::DomainEnrollment;
 use crate::DomainInfo;
@@ -41,6 +42,7 @@ use crate::MemberInfo;
 use crate::MembershipRequest;
 use crate::MembershipRequestInfo;
 use crate::Organization;
+use crate::OrganizationDirectory;
 use crate::OrganizationDomain;
 use crate::OrganizationInfo;
 use crate::OrganizationSso;
@@ -154,6 +156,17 @@ pub fn membership_requests()
 pub fn organization_sso() -> QueryScope<Id<Organization>, OrganizationSso, ErrorResponse> {
 	QueryScope::new(|organization: Id<Organization>| async move {
 		api().organization_sso(organization).await
+	})
+}
+
+/// An organization's directory sync: the SCIM base URL to enter at its
+/// identity provider, the domains it provisions people at, and the
+/// directory once it has a token. Needs `sso:manage`. Fails with
+/// `not_found` where the server doesn't sync directories.
+pub fn organization_directory() -> QueryScope<Id<Organization>, OrganizationDirectory, ErrorResponse>
+{
+	QueryScope::new(|organization: Id<Organization>| async move {
+		api().organization_directory(organization).await
 	})
 }
 
@@ -727,6 +740,48 @@ pub fn remove_organization_sso() -> MutationScope<Id<Organization>, (), ErrorRes
 	})
 }
 
+/// Makes the token an organization's identity provider syncs its
+/// directory with, setting the directory up if it has none. Needs
+/// `sso:manage` and a fresh sign-in, so it fails with `step_up_required` or
+/// `reauthenticate` without one. The token is in the answer this once; an
+/// older one stops working at once.
+pub fn create_directory_token() -> MutationScope<Id<Organization>, DirectoryToken, ErrorResponse> {
+	MutationScope::new(|organization: Id<Organization>| async move {
+		request::<DirectoryToken>(
+			Method::Post,
+			format!("/auth/organizations/{organization}/directory/token"),
+			None,
+		)
+		.await
+	})
+	.with_on_success(|args| {
+		args.client.set_query_data(
+			&organization_directory(),
+			args.variables,
+			args.data.directory.clone(),
+		);
+	})
+}
+
+/// Turns off an organization's directory sync: its token stops working,
+/// and the people it added keep their accounts and memberships. Needs
+/// `sso:manage`.
+pub fn remove_directory() -> MutationScope<Id<Organization>, (), ErrorResponse> {
+	MutationScope::new(|organization: Id<Organization>| async move {
+		act(
+			Method::Delete,
+			format!("/auth/organizations/{organization}/directory"),
+			None,
+		)
+		.await
+	})
+	.with_on_success_async(|args| async move {
+		args.client
+			.invalidate_query(&organization_directory(), &args.variables)
+			.await;
+	})
+}
+
 /// Where someone signs in whose address is the one given: its
 /// organization's single sign-on, when the address is at a domain one
 /// proved by DNS and its sign-on is on; `None` otherwise. Start it with
@@ -815,6 +870,14 @@ pub(super) mod remote {
 		organization: Id<Organization>,
 	) -> Result<OrganizationSso, ErrorResponse> {
 		let path = format!("/auth/organizations/{organization}/sso");
+		ask(api, Method::Get, path, None).await
+	}
+
+	pub(in super::super) async fn organization_directory<A: Api + ?Sized>(
+		api: &A,
+		organization: Id<Organization>,
+	) -> Result<OrganizationDirectory, ErrorResponse> {
+		let path = format!("/auth/organizations/{organization}/directory");
 		ask(api, Method::Get, path, None).await
 	}
 

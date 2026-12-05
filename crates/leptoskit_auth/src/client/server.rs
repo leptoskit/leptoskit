@@ -390,6 +390,28 @@ impl Api for Server {
 		feature = "organizations",
 		any(feature = "postgres", feature = "sqlite")
 	))]
+	fn organization_directory(
+		&self,
+		organization: Id<crate::Organization>,
+	) -> Pending<'_, crate::OrganizationDirectory> {
+		#[cfg(feature = "scim")]
+		return Box::pin(organization_reads::organization_directory(organization));
+
+		// Without `scim` the route isn't there, and the browser hears `404`.
+		#[cfg(not(feature = "scim"))]
+		{
+			let _ = organization;
+			Box::pin(std::future::ready(Err(error(
+				"not_found",
+				"the server doesn't sync directories",
+			))))
+		}
+	}
+
+	#[cfg(all(
+		feature = "organizations",
+		any(feature = "postgres", feature = "sqlite")
+	))]
 	fn organization_suggestions(&self) -> Pending<'_, Vec<crate::OrganizationSuggestion>> {
 		Box::pin(organization_reads::organization_suggestions())
 	}
@@ -497,6 +519,15 @@ mod organization_reads {
 		let me = crate::require_signed_in()?;
 		let auth: Auth = crate::guards::extension()?;
 		Ok(auth.organization_sso(&me, organization).await?)
+	}
+
+	#[cfg(feature = "scim")]
+	pub(super) async fn organization_directory(
+		organization: Id<Organization>,
+	) -> Result<crate::OrganizationDirectory, ErrorResponse> {
+		let me = crate::require_signed_in()?;
+		let auth: Auth = crate::guards::extension()?;
+		Ok(auth.organization_directory(&me, organization).await?)
 	}
 
 	pub(super) async fn organization_suggestions()

@@ -99,13 +99,14 @@ impl GeneralState {
 		self.update.reset();
 	}
 
-	/// The page's sections, with `domains` after the profile; `left` runs
-	/// once the person is out of it.
+	/// The page's sections, with `domains`, `sso` and `directory` after the
+	/// profile; `left` runs once the person is out of it.
 	pub(super) fn view(
 		&self,
 		organization: &ActiveOrganization,
 		domains: Option<Element>,
 		sso: Option<Element>,
+		directory: Option<Element>,
 		left: Option<&Then>,
 	) -> Vec<Element> {
 		let messages = use_messages();
@@ -119,6 +120,7 @@ impl GeneralState {
 		.into_iter()
 		.chain(domains)
 		.chain(sso)
+		.chain(directory)
 		.chain([section(
 			messages.leave_organization_title(),
 			messages.leave_organization_description(&organization.name),
