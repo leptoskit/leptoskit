@@ -259,6 +259,29 @@ fn okta_saml() -> Value {
 	})
 }
 
+/// Acme's directory sync: its SCIM base URL, its domains verified by DNS,
+/// and `directory`, once it has a token.
+fn directory_sync(domains: &[&str], directory: Option<&Value>) -> Value {
+	json!({
+		"base_url": format!("https://huddle.example/auth/scim/{ACME}/v2"),
+		"domains": domains,
+		"directory": directory,
+	})
+}
+
+/// Acme's directory, which Okta synced this morning.
+fn okta_directory() -> Value {
+	json!({
+		"id": "00000000-0000-4000-8000-0000000000f1",
+		"token_hint": "Qx7w",
+		"token_created_at": "2026-12-04T09:00:00Z",
+		"last_used_at": "2026-12-05T08:31:00Z",
+		"users": 12,
+		"active_users": 11,
+		"created_at": "2026-12-04T09:00:00Z",
+	})
+}
+
 /// The invitation link's token.
 const TOKEN: &str = "a-token-from-the-link";
 
@@ -337,6 +360,11 @@ impl Screen {
 				from(sso(&["acme.com"], Some(&okta()))),
 			);
 			cache.set_query_data(
+				&client::organization_directory(),
+				acme,
+				from(directory_sync(&["acme.com"], None)),
+			);
+			cache.set_query_data(
 				&client::organization_roles(),
 				(),
 				from(json!([
@@ -389,7 +417,7 @@ impl Screen {
 			// The tester draws again on `pump`, so drawing tracks nothing.
 			move || drawing.with(|| untrack(|| draw().into_view())),
 			480.0,
-			2000.0,
+			2600.0,
 		)
 		.expect("the screen draws");
 
@@ -1309,4 +1337,162 @@ fn removing_single_sign_on_asks_first() {
 		screen.button("Edit single sign-on").props.enabled,
 		Some(false)
 	);
+}
+
+/// Fills in Acme's directory sync with `directory`.
+fn with_directory(screen: &mut Screen, domains: &[&str], directory: Option<&Value>) {
+	let acme: leptoskit_db::Id<leptoskit_auth::Organization> = from(json!(ACME));
+	screen.fill(|cache| {
+		cache.set_query_data(
+			&client::organization_directory(),
+			acme,
+			from(directory_sync(domains, directory)),
+		);
+	});
+}
+
+#[test]
+fn an_owner_sees_directory_sync_after_single_sign_on() {
+	let mut screen = Screen::open(Session::In("owner"), OrganizationProfile::new);
+	with_directory(&mut screen, &["acme.com"], Some(&okta_directory()));
+	let outline = screen.tester.semantics();
+	let at = |name: &str| {
+		outline
+			.find(name)
+			.unwrap_or_else(|| panic!("{name} in {outline}"))
+	};
+	assert!(at("Single sign-on") < at("Directory sync"));
+	assert!(at("Directory sync") < at("Delete organization"));
+
+	for text in [
+		format!("https://huddle.example/auth/scim/{ACME}/v2"),
+		"SCIM token".to_owned(),
+		"Ends in Qx7w · made 4 December 2026".to_owned(),
+		"Last synced 5 December 2026, 08:31 UTC".to_owned(),
+		"12 people, 11 active".to_owned(),
+	] {
+		assert!(screen.has(&Finder::text(&text)), "{text}");
+	}
+	assert!(
+		!screen.has(&Finder::text(
+			"It adds only people at domains verified by DNS: verify one above first."
+		)),
+		"acme.com is verified by DNS"
+	);
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Make a new SCIM token")));
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Turn off directory sync")));
+}
+
+#[test]
+fn an_admin_doesnt_see_directory_sync() {
+	let screen = Screen::open(IN_ACME, OrganizationProfile::new);
+
+	assert!(screen.has(&Finder::text("Verified domains")));
+	assert!(!screen.has(&Finder::text("Directory sync")));
+}
+
+#[test]
+fn making_the_first_token_waits_while_it_runs() {
+	let mut screen = Screen::open(Session::In("owner"), OrganizationProfile::new);
+	with_directory(&mut screen, &[], None);
+
+	assert!(screen.has(&Finder::text(
+		"It adds only people at domains verified by DNS: verify one above first."
+	)));
+
+	screen.tap(NativeKind::Button, "Make a token");
+
+	let making = screen.button("Working…");
+	assert_eq!(making.props.enabled, Some(false));
+	assert_eq!(making.props.aria().busy, Some(true));
+}
+
+#[test]
+fn a_new_token_shows_once_until_its_copied() {
+	let mut screen = Screen::open(Session::In("owner"), OrganizationProfile::new);
+	// What the server answers with a token made: the token, and the
+	// directory it's for.
+	let made: leptoskit_auth::DirectoryToken = from(json!({
+		"token": "lkscim_c2VjcmV0LXRva2VuLWZvci1hY21l",
+		"directory": directory_sync(&["acme.com"], Some(&json!({
+			"id": "00000000-0000-4000-8000-0000000000f1",
+			"token_hint": "YWNl",
+			"token_created_at": "2026-12-05T09:00:00Z",
+			"last_used_at": null,
+			"users": 0,
+			"active_users": 0,
+			"created_at": "2026-12-05T09:00:00Z",
+		}))),
+	}));
+	let directory = made.directory.clone();
+	screen.fill(|cache| {
+		cache.set_query_data(
+			&client::organization_directory(),
+			from(json!(ACME)),
+			directory,
+		);
+	});
+	screen.owner.with(|| {
+		screens::organization_profile().directory().show_token(made);
+	});
+	screen.tester.pump();
+
+	assert_snapshot!(screen.tester.semantics());
+	for text in [
+		"lkscim_c2VjcmV0LXRva2VuLWZvci1hY21l",
+		"Copy the token now: it won't be shown again. Enter it at your identity provider as the \
+		 bearer or API token.",
+		"Ends in YWNl · made 5 December 2026",
+		"Not synced yet",
+		"No one synced yet",
+	] {
+		assert!(screen.has(&Finder::text(text)), "{text}");
+	}
+
+	screen.tap(NativeKind::Button, "I've copied it");
+	assert!(!screen.has(&Finder::text("lkscim_c2VjcmV0LXRva2VuLWZvci1hY21l")));
+	assert!(screen.has(&Finder::text("Ends in YWNl · made 5 December 2026")));
+}
+
+#[test]
+fn a_new_token_asks_first_and_waits_while_it_runs() {
+	let mut screen = Screen::open(Session::In("owner"), OrganizationProfile::new);
+	with_directory(&mut screen, &["acme.com"], Some(&okta_directory()));
+	screen.tap(NativeKind::Button, "Make a new SCIM token");
+
+	assert!(screen.has(&Finder::text(
+		"The token your identity provider has now stops working as soon as there's a new one: \
+		 enter the new one there."
+	)));
+	assert!(
+		!screen.has(&Finder::role(NativeKind::Button, "Turn off directory sync")),
+		"one question at a time"
+	);
+
+	screen.tap(NativeKind::Button, "New token");
+
+	assert_eq!(screen.button("Working…").props.enabled, Some(false));
+	assert_eq!(screen.button("Cancel").props.enabled, Some(false));
+}
+
+#[test]
+fn turning_directory_sync_off_asks_first() {
+	let mut screen = Screen::open(Session::In("owner"), OrganizationProfile::new);
+	with_directory(&mut screen, &["acme.com"], Some(&okta_directory()));
+	screen.tap(NativeKind::Button, "Turn off directory sync");
+
+	assert!(screen.has(&Finder::text(
+		"Your identity provider can't add or remove anyone after this. Those it added keep their \
+		 accounts and their place here."
+	)));
+
+	screen.tap(NativeKind::Button, "Cancel");
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Make a new SCIM token")));
+
+	screen.tap(NativeKind::Button, "Turn off directory sync");
+	screen.tap(NativeKind::Button, "Turn off directory sync");
+
+	let working = screen.button("Working…");
+	assert_eq!(working.props.enabled, Some(false));
+	assert_eq!(working.props.aria().busy, Some(true));
 }

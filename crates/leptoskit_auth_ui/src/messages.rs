@@ -1384,6 +1384,92 @@ pub trait Messages: Send + Sync + 'static {
 		"Single sign-on is removed.".to_owned()
 	}
 
+	// An organization's directory sync.
+	fn directory_title(&self) -> String {
+		"Directory sync".to_owned()
+	}
+	fn directory_description(&self) -> String {
+		"Your identity provider, such as Okta or Microsoft Entra ID, adds people at your verified \
+		 domains over SCIM, keeps their details up to date, and turns them away when they leave."
+			.to_owned()
+	}
+	/// Said while the organization has no domain verified by DNS.
+	fn directory_needs_domain(&self) -> String {
+		"It adds only people at domains verified by DNS: verify one above first.".to_owned()
+	}
+	fn directory_base_url(&self) -> String {
+		"SCIM base URL".to_owned()
+	}
+	fn directory_base_url_hint(&self) -> String {
+		"Enter this at your identity provider, which may call it the tenant URL, with a token \
+		 from here."
+			.to_owned()
+	}
+	fn directory_set_up(&self) -> String {
+		"Make a token".to_owned()
+	}
+	/// Said over the token just made.
+	fn directory_token_once(&self) -> String {
+		"Copy the token now: it won't be shown again. Enter it at your identity provider as the \
+		 bearer or API token."
+			.to_owned()
+	}
+	fn directory_token_label(&self) -> String {
+		"Token".to_owned()
+	}
+	/// The heading of the directory's row.
+	fn directory_token_title(&self) -> String {
+		"SCIM token".to_owned()
+	}
+	/// The token's last characters, and the date it was made.
+	fn directory_token(&self, hint: &str, made: &str) -> String {
+		format!("Ends in {hint} · made {made}")
+	}
+	/// When the identity provider last called, or that it hasn't yet.
+	fn directory_last_synced(&self, at: Option<&str>) -> String {
+		match at {
+			Some(at) => format!("Last synced {at}"),
+			None => "Not synced yet".to_owned(),
+		}
+	}
+	/// How many people it keeps, and how many of them are active.
+	fn directory_people(&self, people: u64, active: u64) -> String {
+		match people {
+			0 => "No one synced yet".to_owned(),
+			1 => format!("1 person, {active} active"),
+			people => format!("{people} people, {active} active"),
+		}
+	}
+	fn directory_new_token(&self) -> String {
+		"New token".to_owned()
+	}
+	/// What a screen reader says for "New token".
+	fn directory_new_token_label(&self) -> String {
+		"Make a new SCIM token".to_owned()
+	}
+	/// What a new token does, said before it's made.
+	fn directory_new_token_warning(&self) -> String {
+		"The token your identity provider has now stops working as soon as there's a new one: \
+		 enter the new one there."
+			.to_owned()
+	}
+	fn directory_turn_off(&self) -> String {
+		"Turn off".to_owned()
+	}
+	/// What a screen reader says for "Turn off", and the button that's sure.
+	fn directory_turn_off_label(&self) -> String {
+		"Turn off directory sync".to_owned()
+	}
+	/// What turning it off does, said before it's confirmed.
+	fn directory_turn_off_warning(&self) -> String {
+		"Your identity provider can't add or remove anyone after this. Those it added keep their \
+		 accounts and their place here."
+			.to_owned()
+	}
+	fn directory_turned_off(&self) -> String {
+		"Directory sync is off.".to_owned()
+	}
+
 	// The page an invitation's link opens.
 	/// The join page's title, once it knows the organization.
 	fn join_title(&self, organization: Option<&str>) -> String {
