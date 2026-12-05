@@ -2481,6 +2481,26 @@ fn connecting_a_provider_comes_back_to_the_page_it_started_on() {
 	);
 }
 
+#[test]
+fn a_test_sign_in_comes_back_to_the_page_and_its_query_without_the_last_outcome() {
+	assert_eq!(protocol::page_path("/setup", None), "/setup");
+	assert_eq!(
+		protocol::page_path("/setup", Some("?setup=lksetup_abc".into())),
+		"/setup?setup=lksetup_abc"
+	);
+	assert_eq!(
+		protocol::page_path(
+			"/org",
+			Some("?tab=sso&auth=sso_tested&auth_error=cancelled&x".into())
+		),
+		"/org?tab=sso&x"
+	);
+	assert_eq!(
+		protocol::page_path("/org", Some("auth=sso_tested".into())),
+		"/org"
+	);
+}
+
 #[tokio::test]
 async fn the_passkey_and_provider_scopes_call_the_configured_client() {
 	let _turn = INSTALLED.lock().await;

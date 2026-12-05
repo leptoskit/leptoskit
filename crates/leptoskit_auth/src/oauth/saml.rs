@@ -10,11 +10,9 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use leptoskit_db::Id;
 
 use super::FLOW_LIFETIME;
-use super::Mode;
 use super::ProviderOptions;
 use super::ProviderStart;
 use super::SSO_PREFIX;
-use super::refusal;
 use crate::Auth;
 use crate::AuthError;
 use crate::Organization;
@@ -41,8 +39,13 @@ pub(super) const MAX_KEPT: usize = 2 * MAX_RESPONSE.div_ceil(3) * 4;
 
 impl Auth {
 	/// Starts signing in through `idp`, `provider`'s SAML identity
-	/// provider: keeps the flow, and sends the browser there with a sign-in
-	/// request, the flow's state riding along as its `RelayState`.
+	/// provider, or a test of it, as `intent` says: keeps the flow, and
+	/// sends the browser there with a sign-in request, the flow's state
+	/// riding along as its `RelayState`.
+	#[allow(
+		clippy::too_many_arguments,
+		reason = "the flow's parts, as an OAuth flow starts with them"
+	)]
 	pub(super) async fn begin_saml(
 		&self,
 		provider: &str,
@@ -50,6 +53,7 @@ impl Auth {
 		redirect_to: Option<&str>,
 		native: Option<&crate::NativeStart>,
 		options: ProviderOptions,
+		intent: Intent,
 		request: &RequestInfo,
 	) -> Result<ProviderStart> {
 		if matches!(native, Some(crate::NativeStart::AppleId)) {
@@ -60,7 +64,11 @@ impl Auth {
 
 		let organization = organization_of(provider)?;
 		let redirect_to = crate::providers::return_path(redirect_to)?;
-		let options = options.asked_on_the_way_to(&redirect_to);
+		let options = if intent == Intent::SignIn {
+			options.asked_on_the_way_to(&redirect_to)
+		} else {
+			options
+		};
 		let max_age = options.max_age.map(|max_age| max_age.as_secs());
 
 		if let Some(ip) = request.limit_ip_text() {
@@ -79,7 +87,7 @@ impl Auth {
 			verifier: String::new(),
 			nonce,
 			redirect_to,
-			intent: Intent::SignIn,
+			intent,
 			native: native.cloned(),
 			max_age,
 			saml_response: None,
@@ -117,44 +125,23 @@ impl Auth {
 		})
 	}
 
-	/// Who `idp` says signed in, from the response it posted back, after
-	/// checking the flow started in this browser, or in the native app
-	/// finishing it, and the response answers it. A browser posts the
-	/// response with `params`; a native app's was kept with the flow when
-	/// its system browser posted it here. The flow is used up either way.
-	pub(super) async fn saml_profile(
+	/// Who `idp` says signed in, from the response it posted back for
+	/// `flow`, taken in this browser, or in the native app finishing it,
+	/// once the response checks out as the answer to it. A browser posts
+	/// the response with `params`; a native app's was kept with the flow
+	/// when its system browser posted it here.
+	pub(super) fn saml_profile(
 		&self,
-		provider: &str,
 		idp: &IdentityProvider,
-		binding: &SessionToken,
+		flow: &Flow,
 		params: &CallbackParams,
-		mode: Mode,
-	) -> Result<(Flow, ProviderProfile)> {
-		if let Some(error) = &params.error {
-			return Err(refusal(error));
-		}
-
-		let state = params.state.as_deref().ok_or(AuthError::SignInExpired)?;
-		let sealed = self
-			.take_ceremony(
-				Purpose::Provider,
-				&binding_subject(binding),
-				Some(&SessionToken::new(state)),
-			)
-			.await?
-			.ok_or(AuthError::SignInExpired)?;
-		let flow = Flow::open(&sealed)?;
-
+	) -> Result<ProviderProfile> {
 		let native = match &flow.native {
 			None => false,
 			Some(crate::NativeStart::Browser { .. }) => true,
 			Some(crate::NativeStart::AppleId) => return Err(AuthError::SignInExpired),
 		};
-
-		if flow.provider != provider || native != (mode == Mode::NativeBrowser) {
-			return Err(AuthError::SignInExpired);
-		}
-
+		let provider = flow.provider.as_str();
 		let encoded = if native {
 			flow.saml_response.as_deref()
 		} else {
@@ -196,7 +183,7 @@ impl Auth {
 				.map(|at| at.timestamp()),
 		};
 
-		Ok((flow, profile))
+		Ok(profile)
 	}
 
 	/// The app as `organization`'s SAML identity provider knows it: its

@@ -5,8 +5,8 @@
 //! SAML, where the server has it: the app's entity ID and ACS URL to enter
 //! there, and the provider's metadata, or its issuer, SSO URL and signing
 //! certificate, whose fingerprints and expiry it then lists. Either way,
-//! whether the provider's second step counts, turning it on or off, and
-//! removing it.
+//! whether the provider's second step counts, a test sign-in and how the
+//! last one went, turning it on or off, and removing it.
 
 use leptoskit_auth::ActiveOrganization;
 use leptoskit_auth::ErrorResponse;
@@ -21,9 +21,11 @@ use leptoskit_auth::client::SsoChange;
 use leptoskit_auth::client::organization_sso;
 use leptoskit_auth::client::remove_organization_sso;
 use leptoskit_auth::client::save_organization_sso;
+use leptoskit_auth::client::test_organization_sso;
 use leptoskit_db::Id;
 use leptoskit_native::Element;
 use leptoskit_native::Keyboard;
+use leptoskit_native::components::Alert;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::PasswordInput;
 use leptoskit_native::components::Status;
@@ -185,6 +187,8 @@ pub(super) struct SsoState {
 	sso: QueryHandle<OrganizationSso, ErrorResponse>,
 	save: MutationHandle<SsoChange, OrganizationSso, ErrorResponse>,
 	remove: MutationHandle<Id<Organization>, (), ErrorResponse>,
+	/// Starts a test sign-in, which leaves the page.
+	test: MutationHandle<Id<Organization>, (), ErrorResponse>,
 	/// The form, while it's open.
 	editing: RwSignal<Option<Draft>>,
 	/// Which menu is open: the form's choice of second step.
@@ -222,6 +226,7 @@ impl SsoState {
 			),
 			save: use_mutation(save_organization_sso()),
 			remove: use_mutation(remove_organization_sso()),
+			test: use_mutation(test_organization_sso()),
 			editing: RwSignal::new(None),
 			open: RwSignal::new(None),
 			removing: RwSignal::new(false),
@@ -298,6 +303,7 @@ impl SsoState {
 					}
 					(None, Some(connection)) => {
 						body.push(self.connection(organization.id, connection, &sso.domains));
+						body.extend(last_test(connection));
 					}
 					(None, None) => body.push(self.start()),
 				}
@@ -327,7 +333,7 @@ impl SsoState {
 	}
 
 	fn is_busy(&self) -> bool {
-		self.save.is_pending() || self.remove.is_pending()
+		self.save.is_pending() || self.remove.is_pending() || self.test.is_pending()
 	}
 
 	/// "Set up single sign-on", before there's a connection.
@@ -392,6 +398,17 @@ impl SsoState {
 		.chain((!domains.is_empty()).then(|| messages.sso_domains(&domains.join(", "))));
 		let editing = connection.clone();
 		let toggled = connection.clone();
+		let testing = self.test.is_pending();
+		let test = Button(if testing {
+			messages.working()
+		} else {
+			messages.sso_test()
+		})
+		.aria_label(messages.sso_test_label())
+		.enabled(!busy)
+		.aria_busy(testing)
+		.on_press(move || this.test(organization))
+		.class(appearance.class(Part::LinkButton));
 		let turn = Button(if connection.enabled {
 			messages.sso_turn_off()
 		} else {
@@ -448,7 +465,7 @@ impl SsoState {
 			connection.name.clone(),
 			[badge],
 			details,
-			[turn, edit, remove],
+			[test, turn, edit, remove],
 		)
 	}
 
@@ -680,6 +697,22 @@ impl SsoState {
 	}
 
 	/// Removes it.
+	/// Goes to the identity provider for a test sign-in, which comes back
+	/// to this page.
+	fn test(&self, organization: Id<Organization>) {
+		if self.is_busy() {
+			return;
+		}
+
+		let this = *self;
+		self.saved.set(None);
+		self.problem.set(None);
+		self.test.mutate_with(
+			organization,
+			MutateCallbacks::new().on_error(move |args| this.problem.set(Some(args.error))),
+		);
+	}
+
 	fn remove(&self, organization: Id<Organization>) {
 		if self.remove.is_pending() {
 			return;
@@ -871,6 +904,42 @@ impl Form {
 
 /// What to enter at a SAML identity provider: the app's entity ID, which
 /// is also where its metadata is, and its ACS URL.
+/// How the last test sign-in went: what the provider said, or why it
+/// failed. Before one, while it's off, a hint to test it first.
+fn last_test(connection: &SsoConnectionInfo) -> Option<Element> {
+	let appearance = use_appearance();
+	let messages = use_messages();
+
+	let Some(test) = &connection.last_test else {
+		return (!connection.enabled).then(|| {
+			Text(messages.sso_test_first(&connection.name)).class(appearance.class(Part::Hint))
+		});
+	};
+	let date = messages.date(test.tested_at);
+
+	if let Some(why) = &test.error {
+		return Some(
+			Alert(messages.sso_test_failed(&date, why.trim_end_matches('.')))
+				.class(appearance.class(Part::Alert)),
+		);
+	}
+
+	let email = test.email.as_ref().map(|email| email.as_str());
+	let unverified = email
+		.filter(|_| !test.domain_verified)
+		.and_then(|email| email.rsplit_once('@'))
+		.map(|(_, domain)| messages.sso_test_unverified(domain));
+	let lines = [Some(messages.sso_test_worked(&date, email)), unverified]
+		.into_iter()
+		.chain([
+			test.mfa.then(|| messages.sso_test_mfa()),
+			(!test.claims.is_empty()).then(|| messages.sso_test_claims(&test.claims.join(", "))),
+		])
+		.flatten();
+
+	Some(Status(lines.collect::<Vec<_>>().join(" ")).class(appearance.class(Part::Notice)))
+}
+
 fn service_provider(saml: &SamlServiceProvider) -> [Element; 2] {
 	let appearance = use_appearance();
 	let messages = use_messages();

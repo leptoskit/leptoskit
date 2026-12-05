@@ -372,6 +372,10 @@ fn what(kind: EventKind, detail: Option<&str>) -> String {
 		EventKind::SetupFinished => {
 			named("Finished setting up an organization", "Finished setting up")
 		}
+		EventKind::SsoTested => named(
+			"Tested an organization's single sign-on",
+			"Tested single sign-on for",
+		),
 	}
 }
 

@@ -164,6 +164,14 @@ pub(crate) enum Intent {
 		account: Id<Account>,
 		session: Id<Session>,
 	},
+	/// A test sign-in through an organization's single sign-on, by
+	/// `account`, who may set it up: what the provider says is kept with
+	/// the connection, and no one signs in.
+	#[cfg(all(feature = "organizations", feature = "oauth"))]
+	Test {
+		organization: Id<crate::Organization>,
+		account: Id<Account>,
+	},
 }
 
 /// A third-party flow in progress, sealed in its challenge.
@@ -323,6 +331,8 @@ impl Auth {
 				Intent::Link { .. } => Err(AuthError::Unsupported(
 					"single sign-on signs people in; it doesn't connect to an account",
 				)),
+				// A browser's callback finishes a test; nothing else does.
+				Intent::Test { .. } => Err(AuthError::SignInExpired),
 			};
 		}
 
@@ -344,6 +354,9 @@ impl Auth {
 				)
 				.await
 			}
+			// Only an organization's single sign-on is tested.
+			#[cfg(all(feature = "organizations", feature = "oauth"))]
+			Intent::Test { .. } => Err(AuthError::SignInExpired),
 		}
 	}
 

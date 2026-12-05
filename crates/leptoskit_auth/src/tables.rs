@@ -393,6 +393,9 @@ pub enum EventKind {
 	/// They said they finished setting an organization up, which ended its
 	/// setup link. `detail` names the organization.
 	SetupFinished,
+	/// They ran a test sign-in through an organization's single sign-on.
+	/// `detail` names the organization.
+	SsoTested,
 }
 
 /// The audit trail: what happened to an account, and from where. Never
@@ -909,6 +912,28 @@ pub struct SsoConnection {
 	/// token's `amr`, or a SAML assertion's authentication context)
 	/// counts as the app's second step.
 	pub trust_idp_mfa: bool,
+	/// When someone who sets it up last ran a test sign-in through it,
+	/// which signs no one in. Changing where it signs in, or how, forgets
+	/// the test.
+	pub tested_at: Option<Timestamp>,
+	/// Why the last test failed; `None` when the provider said who
+	/// signed in.
+	#[db(max_len = 1000)]
+	pub test_error: Option<String>,
+	/// The address the provider vouched for in the last test.
+	#[db(private)]
+	pub test_email: Option<leptoskit_db::Email>,
+	/// The provider's ID for whoever signed in to the last test.
+	#[db(max_len = 255, private)]
+	pub test_subject: Option<String>,
+	/// Whether the provider said it asked for a second factor in the last
+	/// test.
+	#[db(default = false)]
+	pub test_mfa: bool,
+	/// The names of the claims, or SAML attributes, the provider sent in
+	/// the last test, one a line: what it may be mapping wrong.
+	#[db(max_len = 4000)]
+	pub test_claims: Option<String>,
 	/// Who set it up, while their account exists.
 	#[db(on_delete = set_null, private)]
 	pub created_by: Option<Id<Account>>,

@@ -2317,8 +2317,26 @@ impl Auth {
 		params: &crate::CallbackParams,
 		request: &RequestInfo,
 	) -> Result<(String, crate::ProviderResult), (String, AuthError)> {
-		let (flow, profile) = self
-			.provider_profile(provider, binding, params, crate::oauth::Mode::Browser)
+		let flow = self
+			.take_flow(provider, binding, params, crate::oauth::Mode::Browser)
+			.await
+			.map_err(|error| ("/".to_owned(), error))?;
+
+		// A test of an organization's single sign-on keeps how it went,
+		// and goes back to where it started, whether it worked or not.
+		#[cfg(feature = "organizations")]
+		if matches!(flow.intent, crate::providers::Intent::Test { .. }) {
+			return match self.finish_sso_test(&flow, params, request).await {
+				Ok(()) => Ok((
+					flow.redirect_to,
+					crate::ProviderResult::Outcome(ProviderOutcome::SsoTested),
+				)),
+				Err(error) => Err((flow.redirect_to, error)),
+			};
+		}
+
+		let profile = self
+			.flow_profile(&flow, params)
 			.await
 			.map_err(|error| ("/".to_owned(), error))?;
 		let result = self
@@ -3097,6 +3115,10 @@ fn sso_routes(router: Router<Auth>) -> Router<Auth> {
 				.post(save_organization_sso)
 				.delete(remove_organization_sso),
 		)
+		.route(
+			"/auth/organizations/{id}/sso/test",
+			post(test_organization_sso),
+		)
 		.route("/auth/sso/lookup", post(sso_lookup))
 		.route("/auth/sso/{id}/metadata", get(saml_metadata))
 }
@@ -3338,6 +3360,33 @@ async fn remove_organization_sso(
 ) -> Result<StatusCode, AuthError> {
 	auth.remove_organization_sso(&me, id, &request).await?;
 	Ok(StatusCode::NO_CONTENT)
+}
+
+/// Starts a test sign-in through an organization's single sign-on: the
+/// identity provider's URL, and the cookie that binds the flow to this
+/// browser, as `POST /auth/oauth/start` answers.
+#[cfg(all(feature = "organizations", feature = "oauth"))]
+async fn test_organization_sso(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Path(id): Path<Id<crate::Organization>>,
+	Json(body): Json<crate::SsoTestStart>,
+) -> Result<Response, AuthError> {
+	let start = auth
+		.test_organization_sso(&me, id, body.redirect_to.as_deref(), &request)
+		.await?;
+	let mut response = Json(crate::ProviderRedirect {
+		url: start.url,
+		token: None,
+		nonce: None,
+	})
+	.into_response();
+	response.headers_mut().insert(
+		header::SET_COOKIE,
+		auth.named_cookie(auth.provider_cookie_name(), start.binding.expose(), 600),
+	);
+	Ok(response)
 }
 
 #[cfg(all(feature = "organizations", feature = "oauth"))]

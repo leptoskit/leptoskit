@@ -1091,6 +1091,10 @@ pub enum ProviderOutcome {
 	/// An account with the provider's email address already exists. Sign in
 	/// to it to connect the provider, or continue with a separate account.
 	EmailInUse,
+	/// A test sign-in through an organization's single sign-on finished,
+	/// whether it worked or not:
+	/// [`OrganizationSso`]'s connection says how it went.
+	SsoTested,
 	/// It failed, with the [`ErrorResponse::error`] code.
 	Failed(String),
 }
@@ -1128,6 +1132,7 @@ impl ProviderOutcome {
 			"already_linked" => Self::AlreadyLinked,
 			"merge" => Self::Merge,
 			"email_in_use" => Self::EmailInUse,
+			"sso_tested" => Self::SsoTested,
 			"error" => {
 				let code = error.filter(|code| {
 					!code.is_empty()
@@ -1160,6 +1165,7 @@ impl ProviderOutcome {
 			Self::AlreadyLinked => "auth=already_linked".into(),
 			Self::Merge => "auth=merge".into(),
 			Self::EmailInUse => "auth=email_in_use".into(),
+			Self::SsoTested => "auth=sso_tested".into(),
 			Self::Failed(code) => format!("auth=error&auth_error={code}"),
 		}
 	}
@@ -1457,6 +1463,7 @@ mod tests {
 			ProviderOutcome::AlreadyLinked,
 			ProviderOutcome::Merge,
 			ProviderOutcome::EmailInUse,
+			ProviderOutcome::SsoTested,
 			ProviderOutcome::Failed("sign_in_expired".into()),
 		] {
 			assert_eq!(
@@ -2105,10 +2112,56 @@ pub struct SsoConnectionInfo {
 	/// Whether the provider's word that it asked for a second factor
 	/// counts as the app's second step.
 	pub trust_idp_mfa: bool,
+	/// How the last test sign-in through it went, until its settings
+	/// change.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub last_test: Option<SsoTestInfo>,
 	/// When it was set up.
 	pub created_at: Timestamp,
 	/// When it last changed.
 	pub updated_at: Timestamp,
+}
+
+/// How a test sign-in through an organization's single sign-on went, as
+/// those who set it up see it: whether the identity provider signed
+/// someone in, and what it said about them, so a connection is known to
+/// work before it's turned on. A test signs no one in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SsoTestInfo {
+	/// When it ran.
+	pub tested_at: Timestamp,
+	/// Why it failed, for those setting it up to fix: what the provider
+	/// refused, or what in its answer didn't check out. `None` when it
+	/// said who signed in.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub error: Option<String>,
+	/// The address the provider vouched for.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub email: Option<leptoskit_db::Email>,
+	/// Whether that address is at a domain the organization verified by
+	/// DNS, now: only those sign in through it.
+	#[serde(default)]
+	pub domain_verified: bool,
+	/// The provider's ID for whoever signed in: the ID token's `sub`, or
+	/// the SAML assertion's `NameID`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub subject: Option<String>,
+	/// Whether the provider said it asked for a second factor, which
+	/// counts as the app's second step when the connection trusts it.
+	#[serde(default)]
+	pub mfa: bool,
+	/// The names of the claims, or SAML attributes, the provider sent, to
+	/// see what it maps.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub claims: Vec<String>,
+}
+
+/// The body of `POST /auth/organizations/{id}/sso/test`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SsoTestStart {
+	/// The path on this site to come back to, with `auth=sso_tested`.
+	#[serde(default)]
+	pub redirect_to: Option<String>,
 }
 
 /// A certificate a SAML identity provider signs with, as those who set it

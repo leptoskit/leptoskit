@@ -339,6 +339,15 @@ async fn the_it_admin_sets_up_only_what_the_link_covers_without_joining() {
 			.unwrap();
 		let sso = app.auth.organization_sso(&bob, acme).await.unwrap();
 		assert_eq!(sso.connection, None);
+		assert!(
+			matches!(
+				app.auth
+					.test_organization_sso(&bob, acme, None, &request())
+					.await,
+				Err(AuthError::NotFound)
+			),
+			"he may test it, once there's a connection"
+		);
 
 		// Nothing else: not the domains, which it doesn't cover, nor
 		// anything a member does, nor the link itself.
@@ -476,6 +485,12 @@ async fn a_link_without_an_address_is_the_first_openers_until_it_ends() {
 		));
 		assert!(matches!(
 			app.auth.organization_sso(&grace, acme).await,
+			Err(AuthError::OrganizationRefused(_))
+		));
+		assert!(matches!(
+			app.auth
+				.test_organization_sso(&grace, acme, None, &request())
+				.await,
 			Err(AuthError::OrganizationRefused(_))
 		));
 

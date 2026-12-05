@@ -220,7 +220,8 @@ pub fn outcome_problem(outcome: &ProviderOutcome, provider: &str) -> Option<Stri
 		| ProviderOutcome::SecondFactor(_)
 		| ProviderOutcome::Linked
 		| ProviderOutcome::AlreadyLinked
-		| ProviderOutcome::Merge => None,
+		| ProviderOutcome::Merge
+		| ProviderOutcome::SsoTested => None,
 	}
 }
 

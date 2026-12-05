@@ -48,8 +48,16 @@ use crate::SsoConnection;
 use crate::SsoConnectionInfo;
 use crate::SsoProtocol;
 use crate::SsoRoute;
+use crate::SsoTestInfo;
+use crate::Transport;
 use crate::auth::finish;
+use crate::oauth::ProviderOptions;
+use crate::oauth::ProviderStart;
 use crate::oauth::SSO_PREFIX;
+use crate::oauth::Starting;
+use crate::providers::CallbackParams;
+use crate::providers::Flow;
+use crate::providers::Intent;
 use crate::providers::ProviderProfile;
 
 /// What an organization's single sign-on signs in with.
@@ -163,7 +171,26 @@ impl Auth {
 						forget_identities(&tx, organization).await?;
 					}
 
-					SsoConnection::update()
+					// Its last test was of where it signed in, and how.
+					let retest = row.protocol != settings.protocol
+						|| row.issuer != settings.issuer
+						|| row.client_id != settings.client_id
+						|| row.sso_url != settings.sso_url
+						|| row.certificates != settings.certificates
+						|| (settings.protocol == SsoProtocol::Oidc && save.client_secret.is_some());
+					let mut update = SsoConnection::update();
+
+					if retest {
+						update = update
+							.set(|connection| connection.tested_at, None)
+							.set(|connection| connection.test_error, None)
+							.set(|connection| connection.test_email, None)
+							.set(|connection| connection.test_subject, None)
+							.set(|connection| connection.test_mfa, false)
+							.set(|connection| connection.test_claims, None);
+					}
+
+					update
 						.filter(|connection| connection.id.eq(row.id))
 						.set(|connection| connection.name, name.to_owned())
 						.set(|connection| connection.protocol, settings.protocol)
@@ -199,6 +226,12 @@ impl Auth {
 						certificates: settings.certificates.clone(),
 						enabled: save.enabled,
 						trust_idp_mfa: save.trust_idp_mfa,
+						tested_at: None,
+						test_error: None,
+						test_email: None,
+						test_subject: None,
+						test_mfa: false,
+						test_claims: None,
 						created_by: Some(me.account),
 					}
 					.insert(&tx)
@@ -464,6 +497,124 @@ impl Auth {
 		finish(tx, result).await
 	}
 
+	/// Starts a test sign-in through `organization`'s single sign-on, on
+	/// or off, as [Clerk](https://clerk.com/changelog/2026-02-23-test-enterprise-connections)
+	/// and [WorkOS](https://workos.com/docs/sso/test-sso) have before a
+	/// connection goes live: send the browser to the [`ProviderStart`]'s
+	/// URL, keeping its binding in the cookie a provider sign-in keeps it
+	/// in. The identity provider sends it back to `redirect_to` with
+	/// `auth=sso_tested`, and what it said, or why it failed, is kept with
+	/// the connection ([`SsoConnectionInfo::last_test`]). No one signs in,
+	/// and nothing else changes: whoever signs in at the provider needn't
+	/// be the person testing.
+	///
+	/// # Errors
+	///
+	/// [`AuthError::NotFound`] when it has no single sign-on;
+	/// [`AuthError::Unsupported`] in a native app, or for SAML without the
+	/// `saml` feature; [`AuthError::InvalidRedirect`],
+	/// [`AuthError::RateLimited`], or [`AuthError::Provider`] when the
+	/// provider's discovery document can't be read; as
+	/// [`Auth::organization_sso`].
+	pub async fn test_organization_sso(
+		&self,
+		me: &SignedIn,
+		organization: Id<Organization>,
+		redirect_to: Option<&str>,
+		request: &RequestInfo,
+	) -> Result<ProviderStart> {
+		self.authority(me, organization, MANAGE_SSO, Some(Part::Sso))
+			.await?;
+
+		if request.transport == Transport::Bearer {
+			return Err(AuthError::Unsupported(
+				"test single sign-on in a browser, which the identity provider sends back",
+			));
+		}
+
+		let row = connection_of(&self.inner.db, organization)
+			.await?
+			.ok_or(AuthError::NotFound)?;
+
+		if cfg!(not(feature = "saml")) && row.protocol == SsoProtocol::Saml {
+			return Err(AuthError::Unsupported(
+				"SAML single sign-on needs the server's `saml` feature",
+			));
+		}
+
+		let intent = Intent::Test {
+			organization,
+			account: me.account,
+		};
+		self.begin_provider(
+			&provider_id(organization),
+			Starting::Test(intent),
+			redirect_to,
+			None,
+			ProviderOptions::new(),
+			request,
+		)
+		.await
+	}
+
+	/// Finishes a test sign-in, `flow`, with what the identity provider
+	/// sent back: keeps who it said signed in, or why it failed, with the
+	/// connection, and records the test. No one signs in.
+	///
+	/// # Errors
+	///
+	/// [`AuthError::SignInExpired`] for a flow that isn't a test, and when
+	/// the database fails. What the provider sent failing to check out is
+	/// the test's result, not an error.
+	pub(crate) async fn finish_sso_test(
+		&self,
+		flow: &Flow,
+		params: &CallbackParams,
+		request: &RequestInfo,
+	) -> Result<()> {
+		let Intent::Test {
+			organization,
+			account,
+		} = flow.intent
+		else {
+			return Err(AuthError::SignInExpired);
+		};
+		let profile = self.flow_profile(flow, params).await;
+		let db = &self.inner.db;
+		let Some(row) = connection_of(db, organization).await? else {
+			// It was removed while the test ran.
+			return Ok(());
+		};
+		let test = match &profile {
+			Ok(profile) => tested(row.protocol, profile),
+			Err(error) => Tested::failed(failure(error)),
+		};
+		let name = Organization::get(db, organization).await?.name;
+		let tx = db.begin().await?;
+		let result = async {
+			SsoConnection::update()
+				.filter(|connection| connection.id.eq(row.id))
+				.set(|connection| connection.tested_at, Some(leptoskit_db::now()))
+				.set(|connection| connection.test_error, test.error.clone())
+				.set(|connection| connection.test_email, test.email.clone())
+				.set(|connection| connection.test_subject, test.subject.clone())
+				.set(|connection| connection.test_mfa, test.mfa)
+				.set(|connection| connection.test_claims, test.claims.clone())
+				.run(&tx)
+				.await?;
+			self.record(
+				&tx,
+				Some(account),
+				EventKind::SsoTested,
+				Some(&name),
+				request,
+			)
+			.await
+		}
+		.await;
+		finish(tx, result).await
+	}
+
 	/// Where someone signs in whose address is `email`: the single sign-on
 	/// of the organization that proved its domain by DNS, when it has one
 	/// turned on. `None` for any other address, and for something that
@@ -507,14 +658,17 @@ impl Auth {
 	}
 
 	/// The provider `organization`'s connection signs in with, while it's
-	/// on.
-	pub(crate) async fn sso_provider(&self, organization: Id<Organization>) -> Result<SsoProvider> {
+	/// on, or while it's `off` too, for a test sign-in.
+	pub(crate) async fn sso_provider(
+		&self,
+		organization: Id<Organization>,
+		off: bool,
+	) -> Result<SsoProvider> {
 		self.organization_options()
 			.map_err(|_| AuthError::UnknownProvider)?;
-		let row = SsoConnection::query()
-			.filter(|row| row.organization_id.eq(organization) & row.enabled.eq(true))
-			.first(&self.inner.db)
+		let row = connection_of(&self.inner.db, organization)
 			.await?
+			.filter(|row| row.enabled || off)
 			.ok_or(AuthError::UnknownProvider)?;
 
 		match row.protocol {
@@ -662,7 +816,7 @@ impl Auth {
 		organization: Id<Organization>,
 		row: Option<&SsoConnection>,
 	) -> Result<OrganizationSso> {
-		let domains = OrganizationDomain::query()
+		let domains: Vec<String> = OrganizationDomain::query()
 			.filter(|domains| {
 				domains.organization_id.eq(organization) & domains.owned_at.is_not_null()
 			})
@@ -683,7 +837,6 @@ impl Auth {
 			// is set up, while the app is being registered at the provider.
 			redirect_uri: self.redirect_uri_for(&provider_id(organization))?,
 			saml,
-			domains,
 			connection: row.map(|row| SsoConnectionInfo {
 				id: row.id,
 				name: row.name.clone(),
@@ -695,9 +848,25 @@ impl Auth {
 				certificates: certificates_of(row),
 				enabled: row.enabled,
 				trust_idp_mfa: row.trust_idp_mfa,
+				last_test: row.tested_at.map(|tested_at| SsoTestInfo {
+					tested_at,
+					error: row.test_error.clone(),
+					domain_verified: row.test_email.as_ref().is_some_and(|email| {
+						domains.iter().any(|domain| domain == domain_of(email))
+					}),
+					email: row.test_email.clone(),
+					subject: row.test_subject.clone(),
+					mfa: row.test_mfa,
+					claims: row
+						.test_claims
+						.as_deref()
+						.map(|claims| claims.lines().map(str::to_owned).collect())
+						.unwrap_or_default(),
+				}),
 				created_at: row.created_at,
 				updated_at: row.updated_at,
 			}),
+			domains,
 		})
 	}
 }
@@ -727,6 +896,134 @@ fn certificates_of(row: &SsoConnection) -> Vec<crate::SsoCertificate> {
 		let _ = row;
 		Vec::new()
 	}
+}
+
+/// What a test sign-in found, as it's kept.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Tested {
+	error: Option<String>,
+	email: Option<Email>,
+	subject: Option<String>,
+	mfa: bool,
+	claims: Option<String>,
+}
+
+impl Tested {
+	fn failed(error: String) -> Self {
+		Self {
+			error: Some(error),
+			..Self::default()
+		}
+	}
+}
+
+/// The most claims a test keeps the names of.
+const KEPT_CLAIMS: usize = 60;
+
+/// The claims every ID token carries, which say nothing of the person.
+const PROTOCOL_CLAIMS: &[&str] = &[
+	"iss",
+	"sub",
+	"aud",
+	"exp",
+	"iat",
+	"nbf",
+	"nonce",
+	"at_hash",
+	"c_hash",
+	"azp",
+	"jti",
+	"sid",
+	"auth_time",
+	"acr",
+	"amr",
+	"ver",
+	"uti",
+	"rh",
+	"aio",
+	"tid",
+	"idp",
+];
+
+/// What a test found in what the provider said, checked as a sign-in
+/// checks it: an address, and an ID an identity can keep. Whether the
+/// address's domain is verified is read when the test is shown, since
+/// that may change after.
+fn tested(protocol: SsoProtocol, profile: &ProviderProfile) -> Tested {
+	let claims = profile.claims.as_ref();
+	let names: Vec<String> = match protocol {
+		SsoProtocol::Saml => claims
+			.and_then(|claims| claims.get("attributes"))
+			.and_then(serde_json::Value::as_object)
+			.map(|attributes| attributes.keys().cloned().collect())
+			.unwrap_or_default(),
+		SsoProtocol::Oidc => claims
+			.map(|claims| {
+				claims
+					.keys()
+					.filter(|name| !PROTOCOL_CLAIMS.contains(&name.as_str()))
+					.cloned()
+					.collect()
+			})
+			.unwrap_or_default(),
+	};
+	let names: Vec<String> = names
+		.into_iter()
+		.filter(|name| !name.is_empty() && name.len() <= 200 && !name.contains('\n'))
+		.take(KEPT_CLAIMS)
+		.collect();
+	let email = profile
+		.email
+		.as_deref()
+		.and_then(|email| Email::parse(email).ok());
+	let error = if email.is_none() {
+		Some(match protocol {
+			SsoProtocol::Oidc => "the provider signed someone in but didn't say their email \
+			                      address: have it send the `email` claim, which the `email` \
+			                      scope asks for"
+				.to_owned(),
+			SsoProtocol::Saml => "the identity provider signed someone in but didn't say their \
+			                      email address: send it as an `email` attribute, or as the \
+			                      NameID in the emailAddress format"
+				.to_owned(),
+		})
+	} else if profile.subject.chars().count() > 255 {
+		Some(
+			"the provider's ID for whoever signed in is longer than 255 characters, which an \
+			 account can't keep: send a shorter NameID or `sub`"
+				.to_owned(),
+		)
+	} else {
+		None
+	};
+
+	Tested {
+		error,
+		email,
+		subject: Some(profile.subject.chars().take(255).collect()),
+		mfa: strong_amr(claims),
+		claims: (!names.is_empty()).then(|| names.join("\n")),
+	}
+}
+
+/// Why a test failed, for those setting up the connection to fix. A
+/// provider's refusal or an answer that didn't check out says what it
+/// was: it's their own provider's.
+fn failure(error: &AuthError) -> String {
+	let why = match error {
+		AuthError::Provider(why) => why.clone(),
+		AuthError::Cancelled => "the identity provider said the sign-in was cancelled or refused \
+		                         (access_denied): check the app is assigned to whoever signs \
+		                         in to test it"
+			.to_owned(),
+		AuthError::UnknownProvider => {
+			"the connection was removed or changed while the test ran".to_owned()
+		}
+		AuthError::SignInExpired => "the test took too long; run it again".to_owned(),
+		_ => "the test couldn't finish; run it again".to_owned(),
+	};
+	// Kept to the column's length, on a character's edge.
+	why.chars().take(1000).collect()
 }
 
 /// `organization`'s connection, if it has one.

@@ -1423,6 +1423,48 @@ pub trait Messages: Send + Sync + 'static {
 	fn sso_removed(&self) -> String {
 		"Single sign-on is removed.".to_owned()
 	}
+	fn sso_test(&self) -> String {
+		"Test".to_owned()
+	}
+	/// What a screen reader says for "Test".
+	fn sso_test_label(&self) -> String {
+		"Test single sign-on".to_owned()
+	}
+	/// Before it's been tested, while it's off.
+	fn sso_test_first(&self, provider: &str) -> String {
+		format!(
+			"Test it before you turn it on: you'll sign in at {provider}, as anyone, and come back \
+			 here. No one is signed in to this app, and it stays off."
+		)
+	}
+	/// The last test worked: the provider vouched for `email`, if it said
+	/// one.
+	fn sso_test_worked(&self, date: &str, email: Option<&str>) -> String {
+		match email {
+			Some(email) => format!("Tested {date}: it worked, and signed in {email}."),
+			None => format!("Tested {date}: it worked."),
+		}
+	}
+	/// The last test failed, for `why`, as the server says it.
+	fn sso_test_failed(&self, date: &str, why: &str) -> String {
+		format!("Tested {date}: it didn't work, because {why}.")
+	}
+	/// The address the last test signed in isn't at a verified domain.
+	fn sso_test_unverified(&self, domain: &str) -> String {
+		format!(
+			"{domain} isn't a domain this organization verified, so addresses there don't sign \
+			 in through it."
+		)
+	}
+	/// The provider said it asked for a second factor in the last test.
+	fn sso_test_mfa(&self) -> String {
+		"The provider asked for a second factor.".to_owned()
+	}
+	/// The claims, or SAML attributes, the provider sent, joined with
+	/// commas.
+	fn sso_test_claims(&self, claims: &str) -> String {
+		format!("It sent {claims}.")
+	}
 
 	// An organization's directory sync.
 	fn directory_title(&self) -> String {
@@ -2122,6 +2164,9 @@ fn activity(kind: EventKind, detail: Option<&str>) -> String {
 		}),
 		EventKind::SetupFinished => either("Finished setting up an organization", &|name| {
 			format!("Finished setting up {name}")
+		}),
+		EventKind::SsoTested => either("Tested an organization's single sign-on", &|name| {
+			format!("Tested single sign-on for {name}")
 		}),
 	}
 }
