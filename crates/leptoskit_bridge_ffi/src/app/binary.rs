@@ -517,6 +517,7 @@ fn encode_rest(props: &NativeProps) -> io::Result<RestProps> {
 		read_only,
 		max_length,
 		capitalize,
+		backdrop,
 		autocorrect,
 		submit_label,
 		checked,
@@ -548,6 +549,7 @@ fn encode_rest(props: &NativeProps) -> io::Result<RestProps> {
 		|| read_only.is_some()
 		|| max_length.is_some()
 		|| capitalize.is_some()
+		|| backdrop.is_some()
 		|| autocorrect.is_some()
 		|| submit_label.is_some()
 		|| checked.is_some()
