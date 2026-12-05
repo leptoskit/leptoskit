@@ -19,6 +19,7 @@ use anyhow::Context;
 use anyhow::Result;
 use leptoskit_codepush::dev::GUEST_ENV;
 use leptoskit_codepush::dev::GUEST_EXTRA;
+use leptoskit_codepush::dev::fresh_token;
 use leptoskit_codepush::dev::guest_path;
 use leptoskit_config::LeptoskitConfig;
 use leptoskit_config::Platform;
@@ -688,7 +689,8 @@ impl Tools {
 	}
 
 	/// Installs and opens the app on `device`, pointed at its platform's
-	/// guest. Returns the processes whose output carries the app's logs.
+	/// guest under the session `token`. Returns the processes whose output
+	/// carries the app's logs.
 	fn launch(
 		&self,
 		root: &Path,
@@ -696,10 +698,11 @@ impl Tools {
 		device: &Device,
 		platform: Platform,
 		port: u16,
+		token: &str,
 	) -> Result<Vec<Child>> {
 		let url = format!(
 			"http://127.0.0.1:{port}{}",
-			guest_path(&platform.to_string())
+			guest_path(token, &platform.to_string())
 		);
 
 		match device {
@@ -817,15 +820,21 @@ pub struct NativeDev {
 	builds: Vec<(Platform, Target)>,
 	guests: Guests,
 	apps: Vec<Child>,
-	/// The port the development guest server bound, on every interface.
+	/// The port the development guest server bound; loopback unless the
+	/// guests were exposed to the network.
 	port: u16,
+	/// The session token the guest server requires of every request.
+	token: String,
 }
 
 impl NativeDev {
-	/// Serves guests on a loopback port, then builds and launches every
-	/// platform's app, on the `wanted` devices only when any are named. A
-	/// platform that fails to start is reported and skipped, so one missing
-	/// toolchain does not stop the others.
+	/// Serves guests on a loopback port — on every interface instead, so a
+	/// phone on the same network can fetch them, when `expose_guests_on_lan`
+	/// is set — then builds and launches every platform's app, on the
+	/// `wanted` devices only when any are named. A platform that fails to
+	/// start is reported and skipped, so one missing toolchain does not stop
+	/// the others. Every guest request must carry this run's token, which
+	/// [`Self::token`] hands to the session link and to every launched app.
 	pub fn start(
 		root: &Path,
 		config: &LeptoskitConfig,
@@ -833,9 +842,14 @@ impl NativeDev {
 		wanted: &[String],
 		mut tools: Tools,
 		runtime: &tokio::runtime::Runtime,
+		expose_guests_on_lan: bool,
 	) -> Result<Self> {
 		tools.devtools =
 			crate::build::devtools::hub().and_then(|hub| DevtoolsLaunch::new(hub, config));
+		// The capability every guest request presents. The session link and
+		// each launched app carry it; the server refuses the rest before it
+		// serves or waits for anything.
+		let token = fresh_token().context("could not generate the development session token")?;
 		let guests = Guests::new(
 			platforms.iter().map(ToString::to_string).chain(
 				[Platform::Android, Platform::Ios]
@@ -844,9 +858,15 @@ impl NativeDev {
 					.map(|platform| platform.to_string()),
 			),
 		);
-		// Every interface, so a phone on the same network can fetch the guest.
-		// Loopback still works for adb reverse and the simulator.
-		let listener = std::net::TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0))
+		// Loopback serves the launched apps, the simulator, and adb reverse.
+		// Every interface is the explicit opt-in for a phone on the same
+		// network, which the token then gates.
+		let bind = if expose_guests_on_lan {
+			Ipv4Addr::UNSPECIFIED
+		} else {
+			Ipv4Addr::LOCALHOST
+		};
+		let listener = std::net::TcpListener::bind((bind, 0))
 			.or_else(|_| std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)))
 			.context("could not bind the development guest server")?;
 		listener
@@ -858,7 +878,7 @@ impl NativeDev {
 			tokio::net::TcpListener::from_std(listener)
 				.context("could not adopt the development guest listener")?
 		};
-		let router = guests.router();
+		let router = guests.router(&token);
 		runtime.spawn(async move {
 			if let Err(error) = axum::serve(listener, router).await {
 				ui::warning(format_args!(
@@ -874,6 +894,7 @@ impl NativeDev {
 			guests,
 			apps: Vec::new(),
 			port,
+			token,
 		};
 
 		for &platform in platforms {
@@ -893,6 +914,12 @@ impl NativeDev {
 	/// The port the development guest server is bound to.
 	pub fn port(&self) -> u16 {
 		self.port
+	}
+
+	/// The session token the development guest server requires, which the
+	/// session link and every launched app's guest URL carry.
+	pub fn token(&self) -> &str {
+		&self.token
 	}
 
 	/// Whether `platform`'s guest is already being rebuilt for a launched app.
@@ -968,7 +995,7 @@ impl NativeDev {
 		for device in &devices {
 			match self
 				.tools
-				.launch(&self.root, config, device, platform, port)
+				.launch(&self.root, config, device, platform, port, &self.token)
 			{
 				Ok(apps) => {
 					self.apps.extend(apps);
@@ -1079,6 +1106,7 @@ fn spawn_logged(mut command: Command, platform: Platform) -> Result<Child> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use std::net::SocketAddr;
 
 	fn enabled(platforms: &[Platform]) -> LeptoskitConfig {
 		let mut config = LeptoskitConfig::default();
@@ -1440,6 +1468,7 @@ mod tests {
 			&[],
 			tools,
 			&runtime,
+			false,
 		)
 		.unwrap();
 		assert!(native.is_empty());
@@ -1459,6 +1488,7 @@ mod tests {
 			&[],
 			tools,
 			&runtime,
+			false,
 		)
 		.unwrap();
 		assert!(!native.is_empty());
@@ -1517,6 +1547,7 @@ esac"#,
 			&["elsewhere".to_owned()],
 			tools,
 			&runtime,
+			false,
 		)
 		.unwrap();
 		assert!(native.is_empty(), "no attached device matches --device");
@@ -1565,6 +1596,7 @@ esac"#,
 			&[],
 			tools,
 			&runtime,
+			false,
 		)
 		.unwrap();
 		assert!(!native.is_empty());
@@ -1774,7 +1806,14 @@ esac"#,
 		};
 		assert!(
 			tools
-				.launch(dir.path(), &app_config(), &device, Platform::Ios, 4321)
+				.launch(
+					dir.path(),
+					&app_config(),
+					&device,
+					Platform::Ios,
+					4321,
+					"token"
+				)
 				.is_err(),
 			"an app that does not install is not launched"
 		);
@@ -1820,12 +1859,19 @@ esac"#,
 				),
 			);
 			let apps = tools
-				.launch(root, &app_config(), &Device::Local(target), platform, 4321)
+				.launch(
+					root,
+					&app_config(),
+					&Device::Local(target),
+					platform,
+					4321,
+					"token",
+				)
 				.unwrap();
 			finish(apps);
 			assert_eq!(
 				std::fs::read_to_string(&url).unwrap(),
-				format!("http://127.0.0.1:4321/_leptoskit/dev/{platform}/guest")
+				format!("http://127.0.0.1:4321/_leptoskit/dev/token/{platform}/guest")
 			);
 		}
 	}
@@ -1853,7 +1899,7 @@ esac"#,
 		};
 		finish(
 			tools
-				.launch(root, &app_config(), &device, Platform::Ios, 4321)
+				.launch(root, &app_config(), &device, Platform::Ios, 4321, "token")
 				.unwrap(),
 		);
 		let app = root.join(".leptoskit/ios/build/Build/Products/Debug-iphonesimulator/App.app");
@@ -1868,7 +1914,7 @@ esac"#,
 		);
 		assert_eq!(
 			std::fs::read_to_string(&url).unwrap(),
-			"http://127.0.0.1:4321/_leptoskit/dev/ios/guest"
+			"http://127.0.0.1:4321/_leptoskit/dev/token/ios/guest"
 		);
 	}
 
@@ -1907,7 +1953,14 @@ esac"#,
 		assert_eq!(device.label(), "R58M");
 		finish(
 			tools
-				.launch(root, &app_config(), &device, Platform::Android, 4321)
+				.launch(
+					root,
+					&app_config(),
+					&device,
+					Platform::Android,
+					4321,
+					"token",
+				)
 				.unwrap(),
 		);
 		assert_eq!(
@@ -1921,7 +1974,7 @@ esac"#,
 				"-s R58M shell cmd package resolve-activity --brief 'com.example.counter'"
 					.to_owned(),
 				"-s R58M shell am start -W -S -n 'com.example.counter/.MainActivity' --es \
-				 leptoskit.dev_guest 'http://127.0.0.1:4321/_leptoskit/dev/android/guest'"
+				 leptoskit.dev_guest 'http://127.0.0.1:4321/_leptoskit/dev/token/android/guest'"
 					.to_owned(),
 				"-s R58M shell pidof 'com.example.counter'".to_owned(),
 				"-s R58M logcat -v tag -T 1 --pid=4242".to_owned(),
@@ -1942,7 +1995,14 @@ esac"#,
 		};
 		let error = |tools: &Tools| {
 			tools
-				.launch(root, &app_config(), &device, Platform::Android, 4321)
+				.launch(
+					root,
+					&app_config(),
+					&device,
+					Platform::Android,
+					4321,
+					"token",
+				)
 				.unwrap_err()
 				.to_string()
 		};
@@ -1993,6 +2053,7 @@ esac"#,
 					&Device::Local(Target::Macos),
 					Platform::Macos,
 					4321,
+					"token",
 				)
 				.unwrap(),
 		);
@@ -2019,7 +2080,7 @@ esac"#,
 		};
 		finish(
 			tools
-				.launch(root, &config, &simulator, Platform::Ios, 4321)
+				.launch(root, &config, &simulator, Platform::Ios, 4321, "token")
 				.unwrap(),
 		);
 		assert_eq!(
@@ -2047,7 +2108,7 @@ esac"#,
 		};
 		finish(
 			tools
-				.launch(root, &config, &android, Platform::Android, 4321)
+				.launch(root, &config, &android, Platform::Android, 4321, "token")
 				.unwrap(),
 		);
 		let adb = calls(root, "adb");
@@ -2062,7 +2123,7 @@ esac"#,
 		assert!(
 			adb.contains(
 				&"-s R58M shell am start -W -S -n 'com.example.counter/.MainActivity' --es \
-				  leptoskit.dev_guest 'http://127.0.0.1:4321/_leptoskit/dev/android/guest' --es \
+				  leptoskit.dev_guest 'http://127.0.0.1:4321/_leptoskit/dev/token/android/guest' --es \
 				  leptoskit.devtools 'http://127.0.0.1:7340' --es leptoskit.devtools_app \
 				  'counter_app'"
 					.to_owned()
@@ -2095,6 +2156,7 @@ esac"#,
 			&[],
 			tools(root),
 			&runtime,
+			false,
 		)
 		.unwrap();
 		assert!(!native.is_empty());
@@ -2126,6 +2188,7 @@ esac"#,
 			&[],
 			tools(dir.path()),
 			&runtime,
+			false,
 		)
 		.unwrap();
 		assert!(native.is_empty());
@@ -2133,10 +2196,12 @@ esac"#,
 			.publish_phone_guest(&app_config(), Platform::Android)
 			.unwrap();
 		assert!(native.serves(Platform::Android));
+		let token = native.token();
+		assert_eq!(token.len(), 32, "128 bits as lowercase hex: {token}");
 		let url = format!(
 			"http://127.0.0.1:{}{}",
 			native.port(),
-			guest_path("android")
+			guest_path(token, "android")
 		);
 		let mut client = leptoskit_codepush::dev::DevGuests::new(&url, b"").unwrap();
 		assert_eq!(
@@ -2148,5 +2213,57 @@ esac"#,
 				.publish_phone_guest(&app_config(), Platform::Linux)
 				.is_err()
 		);
+	}
+
+	/// Loopback is the default: the server answers 127.0.0.1 and refuses a
+	/// second loopback address, which only a wildcard bind serves. Opting in
+	/// exposes it, and the token then gates every request.
+	#[cfg(unix)]
+	#[test]
+	fn guests_bind_loopback_until_exposed() {
+		let dir = tempfile::tempdir().unwrap();
+		let runtime = tokio::runtime::Runtime::new().unwrap();
+		let native = NativeDev::start(
+			dir.path(),
+			&app_config(),
+			&[],
+			&[],
+			tools(dir.path()),
+			&runtime,
+			false,
+		)
+		.unwrap();
+		assert!(
+			!reachable(SocketAddr::from((
+				Ipv4Addr::new(127, 0, 0, 2),
+				native.port()
+			))),
+			"a loopback-only bind refuses the second loopback address"
+		);
+		assert!(reachable(SocketAddr::from((
+			Ipv4Addr::LOCALHOST,
+			native.port()
+		))));
+
+		let exposed = NativeDev::start(
+			dir.path(),
+			&app_config(),
+			&[],
+			&[],
+			tools(dir.path()),
+			&runtime,
+			true,
+		)
+		.unwrap();
+		assert!(reachable(SocketAddr::from((
+			Ipv4Addr::new(127, 0, 0, 2),
+			exposed.port()
+		))));
+	}
+
+	/// Whether a TCP connection to `address` is accepted.
+	#[cfg(unix)]
+	fn reachable(address: SocketAddr) -> bool {
+		std::net::TcpStream::connect_timeout(&address, Duration::from_secs(2)).is_ok()
 	}
 }
