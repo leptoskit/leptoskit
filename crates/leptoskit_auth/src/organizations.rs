@@ -50,6 +50,10 @@ pub use scim::ScimResponse;
 #[cfg(feature = "organizations")]
 mod setup;
 #[cfg(all(feature = "organizations", feature = "oauth"))]
+#[cfg_attr(
+	not(feature = "axum"),
+	allow(dead_code, reason = "the provider routes finish the test sign-in")
+)]
 mod sso;
 #[cfg(all(feature = "organizations", feature = "oauth"))]
 pub(crate) use sso::SsoProvider;

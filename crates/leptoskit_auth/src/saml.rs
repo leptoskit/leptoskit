@@ -997,6 +997,109 @@ fn escape(text: &str) -> String {
 	escaped
 }
 
+/// The response and metadata checks, for the fuzz targets in `fuzz/` to
+/// call from outside the crate. Only a build for fuzzing has it: `cargo
+/// fuzz` sets `--cfg fuzzing`. It isn't part of the API.
+#[cfg(fuzzing)]
+pub mod fuzzing {
+	use super::Assertion;
+	use super::Expected;
+	use super::PublicKey;
+
+	/// What an accepted response says about who signed in, to compare.
+	#[derive(Clone, Debug, PartialEq, Eq)]
+	pub struct Said(Assertion);
+
+	/// The settings a response is checked with.
+	pub struct Settings {
+		keys: Vec<PublicKey>,
+		issuer: String,
+		audience: String,
+		recipient: String,
+		request_id: String,
+		now: leptoskit_db::Timestamp,
+	}
+
+	impl Settings {
+		/// Settings with the keys of `certificates` (PEM, or a metadata
+		/// file's signing certificates), checked at `now` (RFC 3339).
+		///
+		/// # Panics
+		///
+		/// When a certificate or `now` doesn't read.
+		#[must_use]
+		pub fn new(
+			certificates: &str,
+			issuer: &str,
+			audience: &str,
+			recipient: &str,
+			request_id: &str,
+			now: &str,
+		) -> Self {
+			let pems = if certificates.contains("-----BEGIN") {
+				super::split_certificates(certificates)
+			} else {
+				let document = roxmltree::Document::parse(certificates).expect("metadata");
+				document
+					.descendants()
+					.filter(|node| super::xmldsig::is(*node, super::METADATA, "KeyDescriptor"))
+					.filter(|key| {
+						key.attribute("use")
+							.is_none_or(|purpose| purpose == "signing")
+					})
+					.flat_map(|key| key.descendants())
+					.filter(|node| super::xmldsig::is(*node, super::xmldsig::DS, "X509Certificate"))
+					.flat_map(|node| super::split_certificates(node.text().unwrap_or_default()))
+					.collect()
+			};
+
+			Self {
+				keys: pems
+					.iter()
+					.map(|pem| PublicKey::from_certificate(pem).expect("a certificate"))
+					.collect(),
+				issuer: issuer.to_owned(),
+				audience: audience.to_owned(),
+				recipient: recipient.to_owned(),
+				request_id: request_id.to_owned(),
+				now: chrono::DateTime::parse_from_rfc3339(now)
+					.expect("an RFC 3339 time")
+					.with_timezone(&chrono::Utc),
+			}
+		}
+
+		/// Checks `xml` as the response to this sign-in.
+		///
+		/// # Errors
+		///
+		/// Why it's refused.
+		pub fn check(&self, xml: &str) -> Result<Said, String> {
+			let expected = Expected {
+				issuer: &self.issuer,
+				audience: &self.audience,
+				recipient: &self.recipient,
+				request_id: &self.request_id,
+				now: self.now,
+				max_age: None,
+			};
+			super::check_response(xml, &self.keys, &expected)
+				.map(Said)
+				.map_err(|refused| refused.to_string())
+		}
+	}
+
+	/// Reads `xml` as an identity provider's metadata.
+	///
+	/// # Errors
+	///
+	/// Why it's refused.
+	pub fn read_metadata(xml: &str) -> Result<(), String> {
+		super::read_metadata(xml)
+			.map(drop)
+			.map_err(|refused| refused.to_string())
+	}
+}
+
 #[cfg(test)]
 mod corpus;
 #[cfg(test)]

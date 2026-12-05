@@ -360,6 +360,13 @@ pub use providers::CallbackParams;
 pub use providers::ProviderResult;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use rotate::Rotated;
+#[cfg(all(
+	fuzzing,
+	feature = "saml",
+	any(feature = "postgres", feature = "sqlite")
+))]
+#[doc(hidden)]
+pub use saml::fuzzing as saml_fuzzing;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use secrets::Keys;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]

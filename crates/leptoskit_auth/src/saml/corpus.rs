@@ -20,6 +20,8 @@ use serde::Deserialize;
 
 use super::*;
 
+mod mutations;
+
 /// The corpus's manifest.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
