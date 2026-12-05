@@ -297,6 +297,124 @@ fn rust_files(paths: &[PathBuf]) -> Result<Vec<PathBuf>, LintError> {
 	Ok(files)
 }
 
+/// A migration suggestion for a `snake_case` view-returning function in a
+/// specific source file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComponentSuggestion {
+	/// The file containing the function.
+	pub path: PathBuf,
+	/// Details of the candidate function.
+	pub candidate: crate::check::ComponentCandidate,
+}
+
+/// Discovers every directory under `paths` containing a `leptoskit.toml`,
+/// skipping build artifacts (`target`, `.leptoskit`, `dist`, `node_modules`)
+/// and `.git`, returned in deterministic sorted order.
+///
+/// # Errors
+///
+/// Returns an error when a path cannot be read or walked.
+pub fn discover_projects(paths: &[PathBuf]) -> Result<Vec<PathBuf>, LintError> {
+	let mut roots = Vec::new();
+
+	for path in paths {
+		if path.is_file() {
+			if path
+				.file_name()
+				.is_some_and(|name| name == leptoskit_config::CONFIG_FILE)
+				&& let Some(parent) = path.parent()
+			{
+				roots.push(std::path::absolute(parent).unwrap_or_else(|_| parent.to_owned()));
+			}
+			continue;
+		}
+
+		if !path.exists() {
+			return Err(LintError::Read {
+				path: path.clone(),
+				source: std::io::Error::from(std::io::ErrorKind::NotFound),
+			});
+		}
+
+		let walk = ignore::WalkBuilder::new(path)
+			.require_git(false)
+			.filter_entry(|entry| {
+				!matches!(
+					entry.file_name().to_str(),
+					Some("target" | ".git" | "node_modules" | ".leptoskit" | "dist")
+				)
+			})
+			.build();
+
+		for entry in walk {
+			let entry = entry.map_err(|source| LintError::Walk {
+				path: path.clone(),
+				source,
+			})?;
+			if entry.file_type().is_some_and(|kind| kind.is_file())
+				&& entry.file_name() == leptoskit_config::CONFIG_FILE
+				&& let Some(parent) = entry.path().parent()
+			{
+				roots.push(std::path::absolute(parent).unwrap_or_else(|_| parent.to_owned()));
+			}
+		}
+	}
+
+	roots.sort();
+	roots.dedup();
+	Ok(roots)
+}
+
+/// Scans `paths` for `snake_case` functions returning views (`impl IntoView`,
+/// `AnyView`, `Element`, `Fragment`) that are candidates to migrate to
+/// `PascalCase` `#[component]` functions.
+///
+/// Honors `[lint] exclude` globs and skips `@generated` files.
+///
+/// # Errors
+///
+/// Returns an error when a file cannot be read or a `leptoskit.toml` is
+/// invalid.
+pub fn suggest_components(paths: &[PathBuf]) -> Result<Vec<ComponentSuggestion>, LintError> {
+	let files = rust_files(paths)?;
+	let scopes = Scopes::default();
+	let mut suggestions = files
+		.into_par_iter()
+		.map(|path| {
+			let path = std::path::absolute(&path).unwrap_or(path);
+			let scope = scopes.for_file(&path)?;
+			if scope.excludes(&path) {
+				return Ok(Vec::new());
+			}
+			let source = std::fs::read_to_string(&path).map_err(|source| LintError::Read {
+				path: path.clone(),
+				source,
+			})?;
+			if is_generated(&source) {
+				return Ok(Vec::new());
+			}
+			let Ok(parsed) = syn::parse_file(&source) else {
+				return Ok(Vec::new());
+			};
+			Ok(crate::check::suggest_file_components(&parsed)
+				.into_iter()
+				.map(|candidate| ComponentSuggestion {
+					path: path.clone(),
+					candidate,
+				})
+				.collect::<Vec<_>>())
+		})
+		.collect::<Result<Vec<_>, LintError>>()?
+		.into_iter()
+		.flatten()
+		.collect::<Vec<_>>();
+
+	suggestions.sort_by(|left, right| {
+		(&left.path, left.candidate.start).cmp(&(&right.path, right.candidate.start))
+	});
+	Ok(suggestions)
+}
+
 /// Whether a file says it is generated, as `@generated` near its top does by
 /// convention: its generator decides how it is written.
 fn is_generated(source: &str) -> bool {
@@ -304,4 +422,92 @@ fn is_generated(source: &str) -> bool {
 		.lines()
 		.take(5)
 		.any(|line| line.trim_start().starts_with("//") && line.contains("@generated"))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn discover_projects_finds_nested_configs_and_skips_target() {
+		let dir = tempfile::tempdir().unwrap();
+		for rel in [
+			"app/leptoskit.toml",
+			"app/native/leptoskit.toml",
+			"extension/leptoskit.toml",
+			"target/fake/leptoskit.toml",
+			"node_modules/pkg/leptoskit.toml",
+		] {
+			let path = dir.path().join(rel);
+			std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+			std::fs::write(&path, "[app]\nname = \"demo\"\n").unwrap();
+		}
+
+		let projects = discover_projects(&[dir.path().to_path_buf()]).unwrap();
+		let rels: Vec<String> = projects
+			.iter()
+			.map(|p| {
+				p.strip_prefix(dir.path())
+					.unwrap()
+					.to_string_lossy()
+					.replace('\\', "/")
+			})
+			.collect();
+		assert_eq!(rels, vec!["app", "app/native", "extension"]);
+	}
+
+	#[test]
+	fn suggest_components_finds_snake_case_view_helpers_and_skips_trait_methods() {
+		let dir = tempfile::tempdir().unwrap();
+		std::fs::write(
+			dir.path().join("leptoskit.toml"),
+			"[app]\nname = \"demo\"\n",
+		)
+		.unwrap();
+		let src = dir.path().join("src/lib.rs");
+		std::fs::create_dir_all(src.parent().unwrap()).unwrap();
+		std::fs::write(
+			&src,
+			r"
+fn book_page_result(title: &str, count: usize) -> impl IntoView {
+	let _ = (title, count);
+	()
+}
+
+fn release_history() -> AnyView {
+	todo!()
+}
+
+#[component]
+fn AlreadyComponent() -> impl IntoView {
+	()
+}
+
+pub fn page() -> Element {
+	todo!()
+}
+
+impl LazyRoute for ReportRoute {
+	fn view(&self) -> AnyView {
+		todo!()
+	}
+}
+
+#[test]
+fn test_helper_view() -> Element {
+	todo!()
+}
+",
+		)
+		.unwrap();
+
+		let suggestions = suggest_components(&[dir.path().to_path_buf()]).unwrap();
+		assert_eq!(suggestions.len(), 2, "{suggestions:?}");
+		assert_eq!(suggestions[0].candidate.name, "book_page_result");
+		assert_eq!(suggestions[0].candidate.suggested_name, "BookPageResult");
+		assert_eq!(suggestions[0].candidate.borrowed_params, vec!["title"]);
+		assert_eq!(suggestions[1].candidate.name, "release_history");
+		assert_eq!(suggestions[1].candidate.suggested_name, "ReleaseHistory");
+		assert!(suggestions[1].candidate.borrowed_params.is_empty());
+	}
 }

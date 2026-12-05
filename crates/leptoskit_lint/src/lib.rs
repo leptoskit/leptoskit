@@ -40,15 +40,20 @@
 use std::path::PathBuf;
 
 pub use check::BUILT_IN_COMPONENTS;
+pub use check::ComponentCandidate;
 pub use check::Finding;
 pub use check::Location;
 pub use leptoskit_config::LintConfig;
 pub use leptoskit_config::LintLevel;
 pub use leptoskit_config::MarkupStyle;
 pub use render::render_diagnostic;
+pub use render::render_suggestion;
 pub use rules::Rule;
+pub use walk::ComponentSuggestion;
 pub use walk::Report;
+pub use walk::discover_projects;
 pub use walk::lint_paths;
+pub use walk::suggest_components;
 
 mod check;
 mod render;

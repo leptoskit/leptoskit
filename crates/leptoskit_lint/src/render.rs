@@ -131,3 +131,33 @@ fn underline(line: &str, finding: &crate::Finding) -> (usize, usize) {
 
 	(display_width(&before), width.max(1))
 }
+
+/// Formats one component-migration candidate (`--suggest-components`), noting
+/// the suggested `PascalCase` `#[component]` name and any borrowed parameters.
+#[must_use]
+pub fn render_suggestion(suggestion: &crate::ComponentSuggestion, base: &Path) -> String {
+	let path = match suggestion.path.strip_prefix(base) {
+		Ok(relative) => relative
+			.components()
+			.map(|component| component.as_os_str().to_string_lossy())
+			.collect::<Vec<_>>()
+			.join("/"),
+		Err(_) => suggestion.path.display().to_string(),
+	};
+	let candidate = &suggestion.candidate;
+	let borrowed = if candidate.borrowed_params.is_empty() {
+		String::new()
+	} else {
+		format!(
+			" (borrowed params need owned types / #[prop(into)]: {})",
+			candidate.borrowed_params.join(", ")
+		)
+	};
+	format!(
+		"note[component-migration]: {path}:{}:{} `fn {}` -> `#[component] fn {}`{borrowed}",
+		candidate.start.line,
+		candidate.start.column + 1,
+		candidate.name,
+		candidate.suggested_name,
+	)
+}
