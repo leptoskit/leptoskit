@@ -41,6 +41,7 @@ On the web, `app.render = "csr"` serves `dist/` itself. With `"ssr"` or `"island
 | `--device <DEVICE>`     | every booted simulator and attached device | Runs iOS and Android only on this simulator (name or UDID) or adb serial. Repeat it for several; a named simulator that is shut down boots. |
 | `--port <PORT>`         | `serve.port` (`3000`)                      | The port to serve the web app on.                                                                                                           |
 | `--open`                | off                                        | Opens the web app in your browser.                                                                                                          |
+| `--timings`             | off                                        | Prints a per-phase timing table after every build and rebuild.                                                                              |
 
 It checks it can bind `serve.address` before the first build, so a port that's already taken fails straight away instead of after a build.
 
@@ -63,6 +64,7 @@ leptoskit native build ios-simulator
 | `--platform <PLATFORM>`       | `app.default_platform`     | The platform to build, from `app.platforms`.                                         |
 | `--optimize <fast\|smallest>` | `bundle.optimize`          | How hard to optimize a release client.                                               |
 | `--out <DIR>`                 | `dist`                     | Where the built web site goes.                                                       |
+| `--timings`                   | off                        | Prints a per-phase timing table at the end of the build.                             |
 | `--build-number <N>`          | none                       | A release's Android `versionCode` and iOS `CFBundleVersion`.                         |
 | `--export-method <METHOD>`    | `native.ios.export-method` | Who an iOS release's `.ipa` is for: `app-store-connect`, `ad-hoc`, or `development`. |
 | `--unsigned`                  | off                        | An Android, Quest, or iOS release built without signing it, which no store takes.    |
@@ -97,6 +99,37 @@ Cargo is already incremental, so leptoskit runs it every time and lets it decide
 Before binding, `build` checks that your `Cargo.lock` pins the same `wasm-bindgen` the CLI embeds. If it doesn't, the error includes the `cargo update --precise` command that fixes it.
 
 > **Note:** `bundle.wasm_opt` is on by default, so a release build fails with an install hint when `wasm-opt` isn't on your `PATH`. Install binaryen, or set `wasm_opt = false` under `[bundle]`.
+
+### Faster builds and rebuilds
+
+As an app grows, link time and unnecessary crate recompilation are usually the biggest drags on edit-to-refresh speed.
+
+**See where time goes.** Pass `--timings` to `leptoskit build` or `leptoskit dev` to print a per-phase breakdown (plugins and translations, server and client `cargo` compiles, `wasm-bindgen` / `wasm-opt`, assets, and precompression):
+
+```bash
+leptoskit build --timings
+leptoskit dev --timings
+```
+
+**Fast host linkers on Linux.** Linking large Rust server binaries with GNU `ld` can take tens of seconds on every edit. On Linux, `leptoskit build` and `leptoskit dev` automatically detect `mold` (with `clang` or `gcc`) and then `lld` on `PATH` and pass them to Cargo for the host target through `--config`, without touching `RUSTFLAGS`, your `rust-analyzer` cache, or `wasm32-unknown-unknown` builds (which already use `rust-lld`). If your workspace `.cargo/config.toml` already sets a `linker` or `-fuse-ld`, leptoskit leaves it untouched. Set `LEPTOSKIT_LINKER=default` to opt out, or `LEPTOSKIT_LINKER=mold` / `LEPTOSKIT_LINKER=lld` to pick one explicitly. macOS already uses Apple's fast `ld-prime` linker by default, and Windows uses MSVC `link.exe` or `lld-link`.
+
+**Keep crates split along change boundaries.** `leptoskit new` separates the workspace into the UI crate (`<name>_app`), the backend crate (`<name>_backend`), and the thin server binary. `leptoskit dev` inspects the dependency graph and only recompiles the side an edit touches:
+
+- Editing files under `web/`, `public/`, or `assets/` copies them directly without invoking Cargo.
+- Editing `<name>_backend` recompiles only the server binary and leaves the Wasm client untouched.
+- Editing `<name>_app` in CSR mode recompiles only the Wasm client; in SSR mode, both sides compile in parallel in separate target directories using the `leptoskit-dev` line-tables profile.
+- For large apps, split stable design-system components and shared data models into their own workspace crates so screen edits only relink the leaf UI crate.
+
+**Expected build times per platform.** Exact numbers depend on CPU cores and crate size; on a modern 8-core machine for a medium workspace app:
+
+| Platform / edit kind                    | Cold build  | Incremental rebuild |
+| --------------------------------------- | ----------- | ------------------- |
+| Web asset edit (`web/`, `assets/`)      | —           | < 100 ms            |
+| Web dev (server-only edit, `mold`/`lld`) | 45–90 s     | 1–3 s               |
+| Web dev (UI crate edit, SSR parallel)   | 60–120 s    | 2–6 s               |
+| Web release (`--release`, `wasm-opt`)   | 90–180 s    | 15–40 s             |
+| Native guest rebuild (iOS / Android / desktop) | 45–90 s | 2–5 s (hot-swapped) |
+| Native host wrapper (first `dev` start) | 30–120 s    | Cached once booted  |
 
 ## `leptoskit serve`
 

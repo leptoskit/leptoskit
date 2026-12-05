@@ -222,6 +222,16 @@ impl CargoOptions {
 
 		options
 	}
+
+	/// Adds a fast host linker's Cargo `--config` entries for host targets when
+	/// one is available and the project does not already configure a linker.
+	/// Returns the selected linker name if applied. Never affects `wasm32`
+	/// targets (which already use `rust-lld`).
+	pub fn apply_host_linker(&mut self, workspace_root: &Path) -> Option<HostLinker> {
+		let (linker, config) = detect_host_linker_config(workspace_root)?;
+		self.config.extend(config);
+		Some(linker)
+	}
 }
 
 /// The subset of `cargo metadata --no-deps` the pipeline reads.
@@ -1174,6 +1184,219 @@ pub fn ensure_wasm_bindgen_compatible(lockfile: &Path) -> Result<()> {
 		BindgenCompatibility::Mismatch { locked } => {
 			anyhow::bail!(mismatch_message_for(lockfile, &locked))
 		}
+	}
+}
+
+/// Environment variable controlling automatic fast host linker selection.
+/// Set `LEPTOSKIT_LINKER=default` (or `off`/`none`) to opt out, or `mold`/`lld`
+/// to force a specific linker on Linux host builds.
+pub const LINKER_ENV: &str = "LEPTOSKIT_LINKER";
+
+/// Fast native linker auto-selected for Linux host builds (`lk build` / `lk dev`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostLinker {
+	/// `mold` (`-fuse-ld=mold`).
+	Mold,
+	/// LLVM `lld` (`-fuse-ld=lld`).
+	Lld,
+}
+
+impl HostLinker {
+	/// Short display name for timings and diagnostics.
+	#[must_use]
+	pub const fn as_str(self) -> &'static str {
+		match self {
+			Self::Mold => "mold",
+			Self::Lld => "lld",
+		}
+	}
+}
+
+/// Cargo `--config` arguments to link host binaries for `host_triple` with
+/// `linker` without touching `RUSTFLAGS` or `wasm32-unknown-unknown` builds.
+#[must_use]
+pub fn host_linker_config(host_triple: &str, linker: HostLinker, has_clang: bool) -> Vec<String> {
+	let flag = match linker {
+		HostLinker::Mold => "link-arg=-fuse-ld=mold",
+		HostLinker::Lld => "link-arg=-fuse-ld=lld",
+	};
+	let flags = toml::Value::Array(vec![
+		toml::Value::String("-C".to_owned()),
+		toml::Value::String(flag.to_owned()),
+	]);
+	let mut entries = Vec::new();
+	if linker == HostLinker::Mold && has_clang {
+		entries.push(format!("target.{host_triple}.linker=\"clang\""));
+	}
+	entries.push(format!("target.{host_triple}.rustflags={flags}"));
+	entries
+}
+
+/// Detects an installed fast host linker and returns its Cargo `--config`
+/// entries for the current host target triple.
+///
+/// Only activates on Linux when `RUSTFLAGS` is unset, `LEPTOSKIT_LINKER` is not
+/// `default`/`off`/`none`, and the workspace `.cargo/config(.toml)` does not
+/// already configure a custom linker or `-fuse-ld`.
+#[must_use]
+pub fn detect_host_linker_config(workspace_root: &Path) -> Option<(HostLinker, Vec<String>)> {
+	if std::env::var_os("RUSTFLAGS").is_some() {
+		return None;
+	}
+	let env_override = std::env::var(LINKER_ENV).ok();
+	let has_project_config = has_project_linker_config(workspace_root);
+	let linker = select_host_linker(
+		std::env::consts::OS,
+		env_override.as_deref(),
+		has_project_config,
+		command_on_path,
+	)?;
+	let triple = host_target_triple()?;
+	let has_clang = command_on_path("clang");
+	Some((linker, host_linker_config(triple, linker, has_clang)))
+}
+
+fn select_host_linker(
+	target_os: &str,
+	env_override: Option<&str>,
+	has_project_config: bool,
+	mut has_tool: impl FnMut(&str) -> bool,
+) -> Option<HostLinker> {
+	if let Some(value) = env_override
+		.map(str::trim)
+		.filter(|value| !value.is_empty())
+	{
+		return match value.to_ascii_lowercase().as_str() {
+			"mold" => Some(HostLinker::Mold),
+			"lld" | "ld.lld" => Some(HostLinker::Lld),
+			_ => None,
+		};
+	}
+
+	if target_os != "linux" || has_project_config {
+		return None;
+	}
+
+	if has_tool("mold") && (has_tool("clang") || has_tool("gcc")) {
+		return Some(HostLinker::Mold);
+	}
+	if has_tool("ld.lld") || has_tool("lld") {
+		return Some(HostLinker::Lld);
+	}
+	None
+}
+
+fn has_project_linker_config(workspace_root: &Path) -> bool {
+	for relative in [".cargo/config.toml", ".cargo/config"] {
+		let path = workspace_root.join(relative);
+		let Ok(contents) = std::fs::read_to_string(path) else {
+			continue;
+		};
+		if config_sets_linker(&contents) {
+			return true;
+		}
+	}
+	false
+}
+
+fn config_sets_linker(contents: &str) -> bool {
+	contents.lines().any(|line| {
+		let trimmed = line.split('#').next().unwrap_or_default().trim();
+		trimmed.starts_with("linker")
+			|| trimmed.contains("-fuse-ld=")
+			|| trimmed.contains("--ld-path=")
+	})
+}
+
+fn command_on_path(program: &str) -> bool {
+	let Some(paths) = std::env::var_os("PATH") else {
+		return false;
+	};
+	std::env::split_paths(&paths).any(|dir| dir.join(program).is_file())
+}
+
+fn host_target_triple() -> Option<&'static str> {
+	static HOST: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+	HOST.get_or_init(|| {
+		let output = Command::new("rustc").arg("-vV").output().ok()?;
+		if !output.status.success() {
+			return None;
+		}
+		String::from_utf8_lossy(&output.stdout)
+			.lines()
+			.find_map(|line| {
+				line.strip_prefix("host:")
+					.map(|rest| rest.trim().to_owned())
+			})
+	})
+	.as_deref()
+}
+
+#[cfg(test)]
+mod host_linker_tests {
+	use super::*;
+
+	#[test]
+	fn selects_mold_then_lld_on_linux_and_respects_overrides() {
+		assert_eq!(
+			select_host_linker("linux", None, false, |tool| matches!(
+				tool,
+				"mold" | "clang" | "ld.lld"
+			)),
+			Some(HostLinker::Mold)
+		);
+		assert_eq!(
+			select_host_linker("linux", None, false, |tool| tool == "ld.lld"),
+			Some(HostLinker::Lld)
+		);
+		assert_eq!(
+			select_host_linker("linux", None, true, |_| true),
+			None,
+			"project .cargo/config.toml linker must win"
+		);
+		assert_eq!(
+			select_host_linker("macos", None, false, |_| true),
+			None,
+			"macOS uses Apple's native ld-prime by default"
+		);
+		assert_eq!(
+			select_host_linker("linux", Some("default"), false, |_| true),
+			None
+		);
+		assert_eq!(
+			select_host_linker("linux", Some("lld"), true, |_| false),
+			Some(HostLinker::Lld)
+		);
+	}
+
+	#[test]
+	fn host_linker_config_targets_only_host_triple() {
+		let mold = host_linker_config("x86_64-unknown-linux-gnu", HostLinker::Mold, true);
+		assert_eq!(
+			mold,
+			vec![
+				"target.x86_64-unknown-linux-gnu.linker=\"clang\"",
+				"target.x86_64-unknown-linux-gnu.rustflags=[\"-C\", \"link-arg=-fuse-ld=mold\"]",
+			]
+		);
+		let lld = host_linker_config("aarch64-unknown-linux-gnu", HostLinker::Lld, false);
+		assert_eq!(
+			lld,
+			vec!["target.aarch64-unknown-linux-gnu.rustflags=[\"-C\", \"link-arg=-fuse-ld=lld\"]"]
+		);
+	}
+
+	#[test]
+	fn detects_existing_linker_settings_in_cargo_config() {
+		assert!(config_sets_linker(
+			"[target.x86_64-unknown-linux-gnu]\nlinker = \"clang\"\n"
+		));
+		assert!(config_sets_linker(
+			"[target.x86_64-unknown-linux-gnu]\nrustflags = [\"-C\", \"link-arg=-fuse-ld=lld\"]\n"
+		));
+		assert!(!config_sets_linker(
+			"# linker = \"mold\"\n[build]\njobs = 4\n"
+		));
 	}
 }
 
