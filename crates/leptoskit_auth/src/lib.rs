@@ -318,6 +318,8 @@ pub use operators::Operator;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use organizations::CLOUDFLARE_DNS;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use organizations::InvitationRow;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use organizations::Joining;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use organizations::Leaving;
@@ -329,12 +331,16 @@ pub use organizations::OnOrganization;
 pub use organizations::OrganizationChange;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use organizations::OrganizationOptions;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use organizations::OrganizationRows;
 #[cfg(all(feature = "scim", any(feature = "postgres", feature = "sqlite")))]
 pub use organizations::SCIM_CONTENT_TYPE;
 #[cfg(all(feature = "scim", any(feature = "postgres", feature = "sqlite")))]
 pub use organizations::ScimRequest;
 #[cfg(all(feature = "scim", any(feature = "postgres", feature = "sqlite")))]
 pub use organizations::ScimResponse;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use organizations::organization_rows;
 pub use passkey_providers::passkey_provider;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use passkeys::PasskeyAdded;
