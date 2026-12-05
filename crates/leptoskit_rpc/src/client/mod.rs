@@ -323,6 +323,11 @@ static CLIENT: RwLock<Option<Arc<dyn Api>>> = RwLock::new(None);
 /// Without it, the client uses the page's own origin, which works in the
 /// browser; a native app answers each call with a configuration error until
 /// it has an origin.
+///
+/// In the browser (`web` feature on `wasm32`), this initializes
+/// [`leptoskit_reactive::Executor`] with `wasm-bindgen` if no local executor
+/// has been set yet, so calling `configure` before `hydrate_body` or
+/// `hydrate_lazy` does not panic when starting the live client.
 pub fn configure(config: ClientConfig) {
 	services::remember(&config);
 	live::install(&config);

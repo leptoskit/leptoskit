@@ -354,6 +354,8 @@ add.mutate(AddNote { title: "Milk".into() });
 
 Through the `leptoskit` crate, `rpc` adds the client, `web` and `guest` give it a way to reach the server, `server` serves operations and calls them in process while rendering, and `db-postgres` or `db-sqlite` runs them on the database. Write `#[rpc::query(crate = "leptoskit::rpc")]` and `#[api(crate = "leptoskit::rpc")]` when the app reaches `leptoskit_rpc` through `leptoskit`. With [sign-in](23-sign-in.md), its `client::configure` sets up this client too, so a native app's calls carry its access token; otherwise call `leptoskit::rpc::client::configure(ClientConfig::new().origin("https://notes.example"))` when a native app starts.
 
+In a browser hydration entrypoint (`hydrate_body` or `hydrate_lazy`), `leptoskit_rpc::client::configure(ClientConfig::new())` may be called before mounting `App`: with the `web` feature on `wasm32`, `configure` initializes `leptoskit_reactive::Executor` with `wasm-bindgen` automatically when no local executor is installed yet, so starting the live client and offline queue does not panic before hydration begins. If you run custom startup code that spawns tasks through `any_spawner::Executor` before `hydrate_body` / `hydrate_lazy`, initialize `any_spawner::Executor::init_wasm_bindgen()` first.
+
 Without `#[api]`, a query or mutation is still served and callable by the app's own screens; it just isn't in the published spec. With it, generated clients call it like any other function, as below.
 
 ## Exporting the spec
