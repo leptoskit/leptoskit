@@ -107,17 +107,32 @@ impl Executor {
 	/// `wasm_bindgen_futures::spawn_local`.
 	#[cfg(all(feature = "wasm-bindgen", target_arch = "wasm32"))]
 	pub fn init_wasm_bindgen() {
-		struct WasmBindgenExecutor;
-
-		impl LocalCustomExecutor for WasmBindgenExecutor {
-			fn spawn_local(&self, fut: PinnedLocalFuture<()>) {
-				wasm_bindgen_futures::spawn_local(fut);
-			}
-		}
-
 		Self::init_local_custom_executor(WasmBindgenExecutor);
 	}
 
+	/// Configures the executor to spawn onto
+	/// `wasm_bindgen_futures::spawn_local` only when no local executor is
+	/// installed on this thread yet.
+	///
+	/// Returns `true` when the browser executor was installed, or `false` when
+	/// an existing local executor was left in place.
+	#[cfg(all(feature = "wasm-bindgen", target_arch = "wasm32"))]
+	pub fn try_init_wasm_bindgen() -> bool {
+		Self::try_init_local_custom_executor(WasmBindgenExecutor)
+	}
+}
+
+#[cfg(all(feature = "wasm-bindgen", target_arch = "wasm32"))]
+struct WasmBindgenExecutor;
+
+#[cfg(all(feature = "wasm-bindgen", target_arch = "wasm32"))]
+impl LocalCustomExecutor for WasmBindgenExecutor {
+	fn spawn_local(&self, fut: PinnedLocalFuture<()>) {
+		wasm_bindgen_futures::spawn_local(fut);
+	}
+}
+
+impl Executor {
 	/// Spawns a `Send` future onto the configured executor.
 	///
 	/// # Panics

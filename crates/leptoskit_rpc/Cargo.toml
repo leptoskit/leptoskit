@@ -103,6 +103,7 @@ web = [
 	"client",
 	"dep:leptoskit_plugin_websocket",
 	"leptoskit_plugin_websocket/browser",
+	"leptoskit_reactive/wasm-bindgen",
 	"dep:send_wrapper",
 	"dep:wasm-bindgen",
 	"dep:wasm-bindgen-futures",
