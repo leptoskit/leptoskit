@@ -36,3 +36,4 @@
 20261205T011707_organization_domains
 20261205T023954_organization_sso
 20261205T044419_saml_sso
+20261205T064149_directory_sync

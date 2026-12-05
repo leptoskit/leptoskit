@@ -171,6 +171,11 @@ organizations = ["server", "dep:reqwest", "dep:tokio", "tokio/net"]
 ## response, checked by a strict subset of XML signatures written for it.
 ## Browsers and native apps' system browsers sign in through it.
 saml = ["organizations", "oauth", "dep:roxmltree", "dep:x509-cert"]
+## Directory sync over SCIM 2.0 for organizations: their identity
+## provider, such as Okta or Entra ID, adds their people at the domains
+## they proved, changes them, and turns them off, which disables the
+## accounts they manage and ends their sessions.
+scim = ["organizations"]
 ## Solana wallets: linking with Sign-In With Solana proofs, fresh proofs,
 ## and optional sign-in, verified as ed25519. Needs `[auth] origin`, whose
 ## host the messages are bound to.

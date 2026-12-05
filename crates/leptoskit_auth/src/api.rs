@@ -2207,6 +2207,61 @@ pub struct SsoRoute {
 	pub organization: String,
 }
 
+/// An organization's directory sync, as `GET /auth/organizations/{id}/directory`
+/// shows it to those who may set it up: where its identity provider sends
+/// its people over SCIM 2.0, and the directory, once it has one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrganizationDirectory {
+	/// The SCIM base URL, also called the tenant URL, to enter at the
+	/// identity provider.
+	pub base_url: String,
+	/// The domains it provisions people at: the organization's, proven by
+	/// DNS. Someone with no address at one isn't provisioned.
+	#[serde(default)]
+	pub domains: Vec<String>,
+	/// The directory, once a token is made for it.
+	pub directory: Option<DirectoryInfo>,
+}
+
+/// An organization's directory, as those who set it up see it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DirectoryInfo {
+	/// The directory.
+	pub id: Id<crate::ScimDirectory>,
+	/// The last characters of its token, to tell it apart.
+	pub token_hint: String,
+	/// When its token was made.
+	pub token_created_at: Timestamp,
+	/// When the identity provider last called, to the minute.
+	#[serde(default)]
+	pub last_used_at: Option<Timestamp>,
+	/// How many people it keeps.
+	pub users: u64,
+	/// How many of them are active.
+	pub active_users: u64,
+	/// When it was set up.
+	pub created_at: Timestamp,
+}
+
+/// A new token for an organization's directory, as
+/// `POST /auth/organizations/{id}/directory/token` answers: shown this
+/// once, for the identity provider. It replaces any older one at once.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DirectoryToken {
+	/// The bearer token, which starts with `lkscim_`.
+	pub token: String,
+	/// The directory sync, with the new token's hint.
+	pub directory: OrganizationDirectory,
+}
+
+impl std::fmt::Debug for DirectoryToken {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("DirectoryToken")
+			.field("directory", &self.directory)
+			.finish_non_exhaustive()
+	}
+}
+
 /// An organization the signed-in person may join, or ask to, because a
 /// confirmed address of theirs is at one of its proven domains, as
 /// `GET /auth/organizations/suggestions` lists them.

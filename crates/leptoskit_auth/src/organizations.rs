@@ -32,6 +32,16 @@ use crate::UPDATE_ORGANIZATION;
 
 #[cfg(feature = "organizations")]
 mod domains;
+#[cfg(feature = "scim")]
+mod scim;
+#[cfg(feature = "scim")]
+pub use scim::MAX_SCIM_BODY;
+#[cfg(feature = "scim")]
+pub use scim::SCIM_CONTENT_TYPE;
+#[cfg(feature = "scim")]
+pub use scim::ScimRequest;
+#[cfg(feature = "scim")]
+pub use scim::ScimResponse;
 #[cfg(all(feature = "organizations", feature = "oauth"))]
 mod sso;
 #[cfg(all(feature = "organizations", feature = "oauth"))]
@@ -1677,7 +1687,7 @@ mod server {
 	}
 
 	/// Refuses unless `organization` has an owner besides `account`.
-	async fn require_another_owner(
+	pub(super) async fn require_another_owner(
 		tx: &Tx,
 		organization: Id<Organization>,
 		account: Id<Account>,
@@ -1700,7 +1710,7 @@ mod server {
 
 	/// Ends `membership`, and stops its holder's sessions working in its
 	/// organization.
-	async fn end_membership(tx: &Tx, membership: &Membership) -> Result<()> {
+	pub(super) async fn end_membership(tx: &Tx, membership: &Membership) -> Result<()> {
 		Membership::query()
 			.filter(|row| row.id.eq(membership.id))
 			.delete(tx)

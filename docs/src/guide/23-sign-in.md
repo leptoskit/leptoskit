@@ -1311,13 +1311,34 @@ With `trust_idp_mfa`, the provider's word that it asked for a second factor coun
 
 A fresh sign-in (`ProviderOptions::fresh`) asks the provider to sign the person in again (`ForceAuthn`), and refuses an assertion whose `AuthnInstant` is older than its `max_age`. A native app signs in through SAML in the system browser, as with [any provider](#native-apps). The response the provider posts is too large to pass back to the app in its return address, so the server keeps it with the sign-in, the first one posted, and sends the app only the state. The app then finishes with its binding, which only it holds, and the response is checked then.
 
+### Directory sync
+
+With `leptoskit_auth`'s `scim` feature (`auth-scim` in `leptoskit`), an organization's identity provider can add its people, change them, and turn them off over [SCIM 2.0](https://www.rfc-editor.org/rfc/rfc7644), as [WorkOS's directory sync](https://workos.com/docs/directory-sync) and [Clerk's](https://clerk.com/changelog/2026-04-16-directory-sync.md) do. Someone with `sso:manage` reads `auth.organization_directory(&me, organization)` (`GET /auth/organizations/{id}/directory`) for the base URL to enter at the provider, `https://notes.example/auth/scim/{organization}/v2`, then makes its token after a [fresh sign-in](#a-fresh-sign-in-for-a-dangerous-action):
+
+```rust
+let made = auth.create_directory_token(&me, organization, &request).await?;
+// Shown this once: paste it into the provider as the bearer token.
+println!("{}", made.token); // lkscim_…
+```
+
+`POST /auth/organizations/{id}/directory/token` does the same. Only the token's hash is kept, and making another replaces it at once. `DirectoryInfo` says the token's last characters, when the provider last called, and how many people it keeps, active or not. `DELETE /auth/organizations/{id}/directory` turns sync off: the token stops working and the directory's users are forgotten, while the accounts and memberships stay as they are.
+
+The endpoint takes what [Okta](https://developer.okta.com/docs/guides/scim-provisioning-integration-prepare/main/) and [Entra ID](https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups) send. That covers discovery (`ServiceProviderConfig`, `ResourceTypes`, `Schemas`) and `Users`: listed in pages with `eq` filters joined by `and` on `userName`, `externalId`, `id`, `active` or `emails.value`, then made, read, replaced (`PUT`), patched, and deleted. Entra ID's quirks are read as it sends them: capitalised ops, `active` as the string `"False"`, dotted names in a value with no path, and `emails[type eq "work"].value`. A token may come with or without `Bearer`. Errors use SCIM's error schema, and each directory may make 1,200 requests a minute. A provider set to push groups is told they aren't synced (`501`), so turn off group provisioning. `Auth::scim` answers a `ScimRequest`, for a server on another framework.
+
+Provisioning follows [single sign-on](#single-sign-on)'s rule: the directory vouches only for addresses at the domains the organization [proved by DNS](#verified-domains). An active user is joined to the account that has the user's address there, confirmed, or a new account is made with it, and the account joins the organization with the default role. A user with no such address is refused with `400`, and the provider shows why. Passwords the provider sends are never kept. The account still signs in the ways the app offers, single sign-on among them.
+
+Turning a user off, with `active: false` or by deleting it, cuts the person's access:
+
+- An account the organization manages, one whose primary address is at its domains, is disabled, and its sessions end. It keeps its membership and role, and turning the user back on enables it. An account an operator disabled stays disabled.
+- Any other account leaves the organization instead, and keeps working elsewhere. Turning the user back on has it rejoin with the default role. The organization's last owner isn't taken out this way, since an organization keeps an owner.
+
 ### The organization a session works in
 
 Each session works in one organization, or in none. Making or joining one switches to it; `POST /auth/session/organization` (`auth.choose_organization`) switches between them, and a new sign-in starts where the person's last session was. `GET /auth/session` says which, with the role and permissions there, so the pages scope what they show by it. A session whose person leaves or is removed works in none again.
 
 ### What stays, and what goes
 
-Deleting an organization (an owner, after a [fresh sign-in](#a-fresh-sign-in-for-a-dangerous-action)) deletes its memberships and invitations, and sessions working in it work in none. Point the app's own rows at `auth::Organization` with a foreign key, and they go as it says. Deleting an account deletes the organizations it was alone in. Merging accounts moves the other account's memberships; where both were in one, the merged account keeps its role, or becomes an owner if the other account was one. The audit trail records making, deleting, joining, leaving, being removed, role changes, invitations, asking to join, and setting up or removing single sign-on, each naming the organization, and verifying or removing a domain, naming it.
+Deleting an organization (an owner, after a [fresh sign-in](#a-fresh-sign-in-for-a-dangerous-action)) deletes its memberships and invitations, and sessions working in it work in none. Point the app's own rows at `auth::Organization` with a foreign key, and they go as it says. Deleting an account deletes the organizations it was alone in. Merging accounts moves the other account's memberships; where both were in one, the merged account keeps its role, or becomes an owner if the other account was one. The audit trail records making, deleting, joining, leaving, being removed, role changes, invitations, asking to join, setting up or removing single sign-on, making a directory token or removing the directory, and the directory turning someone off or back on, each naming the organization, and verifying or removing a domain, naming it.
 
 The routes, all for the signed-in person: `GET`/`POST /auth/organizations`; `GET`/`PATCH`/`DELETE /auth/organizations/{id}`; `GET …/{id}/members`; `PATCH`/`DELETE …/{id}/members/{account}`; `POST …/{id}/leave`; `GET`/`POST …/{id}/invitations` and `DELETE …/{id}/invitations/{invitation}`; `GET`/`POST …/{id}/domains`, `PATCH`/`DELETE …/{id}/domains/{domain}`, and `POST …/{id}/domains/{domain}/code`, `/confirm` or `/check`; `POST …/{id}/join`; `GET …/{id}/requests` and `POST …/{id}/requests/{request}/accept` or `/decline`; `GET`/`POST`/`DELETE …/{id}/sso`, with `oauth`; `GET /auth/organizations/roles` and `GET /auth/organizations/suggestions`; `GET /auth/invitations`, `POST /auth/invitations/link`, `POST /auth/invitations/accept`, and `POST /auth/invitations/{invitation}/accept` or `/decline`; and `GET`/`POST /auth/session/organization`. Only `POST /auth/sso/lookup` works signed out, besides `POST /auth/invitations/link`. They exist only when the app has organizations.
 
