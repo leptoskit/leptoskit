@@ -9,6 +9,7 @@ use std::time::SystemTime;
 use leptoskit_auth::Account;
 use leptoskit_auth::Auth;
 use leptoskit_auth::CurrentSession;
+use leptoskit_auth::Organization;
 use leptoskit_auth::SignedIn;
 use leptoskit_db::Context;
 use leptoskit_db::Id;
@@ -24,8 +25,6 @@ use crate::access::TokenScope;
 use crate::account::Via;
 use crate::tables::ApiToken;
 use crate::tables::Cluster;
-use crate::tables::Membership;
-use crate::tables::Organization;
 use crate::tables::Project;
 use crate::tables::Worker;
 use crate::tokens::TokenValue;
@@ -225,13 +224,8 @@ impl CloudIdentify {
 			return Ok(None);
 		}
 
-		let member = Membership::query()
-			.filter(|member| {
-				member.organization_id.eq(row.organization_id)
-					& member.account_id.eq(row.created_by)
-			})
-			.first(db)
-			.await?;
+		let member =
+			super::organizations::membership_of(db, row.organization_id, row.created_by).await?;
 
 		if member.is_none() {
 			return Ok(None);

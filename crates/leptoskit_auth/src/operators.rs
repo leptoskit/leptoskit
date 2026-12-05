@@ -65,6 +65,7 @@ enum Proof {
 	/// With an access token another app of the site's sends for them, such
 	/// as the admin's. The token's `auth_time` is when they last signed in
 	/// at this site, second step included.
+	#[cfg(feature = "axum")]
 	Delegated,
 }
 
@@ -129,6 +130,7 @@ impl Auth {
 	/// `me`, as an operator, through an access token another app of the
 	/// site's sent for them: changes need them to have signed in at this
 	/// site within [`OPERATOR_WINDOW`].
+	#[cfg(feature = "axum")]
 	pub(crate) async fn delegated_operator(&self, me: &SignedIn) -> Result<Operator> {
 		self.operator_by(me, Proof::Delegated).await
 	}
@@ -435,6 +437,7 @@ impl Operator {
 		}
 
 		match self.proof {
+			#[cfg(feature = "axum")]
 			Proof::Delegated => Err(AuthError::Reauthenticate),
 			Proof::Session => {
 				let factors = self

@@ -10,6 +10,7 @@ use leptoskit_auth::ErrorResponse;
 use leptoskit_auth::MANAGE_DOMAINS;
 use leptoskit_auth::Organization;
 use leptoskit_auth::OrganizationDomain;
+use leptoskit_auth::SETUP_ROLE;
 use leptoskit_auth::client::DomainChange;
 use leptoskit_auth::client::DomainCodeFor;
 use leptoskit_auth::client::DomainConfirmation;
@@ -41,6 +42,7 @@ use leptoskit_reactive::Get;
 use leptoskit_reactive::GetUntracked;
 use leptoskit_reactive::RwSignal;
 use leptoskit_reactive::Set;
+use leptoskit_reactive::Signal;
 use leptoskit_reactive::With;
 use leptoskit_reactive::WithUntracked;
 
@@ -104,15 +106,14 @@ impl DomainsState {
 	/// The list loads while `shown` and the session works in an
 	/// organization whose domains the person manages.
 	pub(super) fn new(
-		active: QueryHandle<Option<ActiveOrganization>, ErrorResponse>,
+		active: Signal<Option<ActiveOrganization>>,
 		shown: impl Fn() -> bool + Send + Sync + 'static,
 	) -> Self {
-		let organization = move || active.data().flatten().map(|organization| organization.id);
+		let organization = move || active.get().map(|organization| organization.id);
 		let managing = move || {
 			shown()
 				&& active
-					.data()
-					.flatten()
+					.get()
 					.is_some_and(|organization| organization.can(MANAGE_DOMAINS))
 		};
 
@@ -168,9 +169,12 @@ impl DomainsState {
 			Some(domains) => {
 				let busy = self.is_busy();
 				let verifying = self.verifying.get();
+				// A setup link adds and proves domains; only members
+				// remove them, or choose who joins through them.
+				let member = organization.role != SETUP_ROLE;
 
 				for domain in &domains {
-					body.push(self.row(organization.id, domain, busy));
+					body.push(self.row(organization.id, domain, busy, member));
 
 					if let Some((_, step)) = verifying.as_ref().filter(|(id, _)| *id == domain.id) {
 						body.push(self.verifying(organization.id, domain, step));
@@ -206,8 +210,15 @@ impl DomainsState {
 	}
 
 	/// One domain: whether and how it's verified, how people there join,
-	/// and Verify and Remove.
-	fn row(&self, organization: Id<Organization>, domain: &DomainInfo, busy: bool) -> Element {
+	/// and Verify and Remove, which only a `member` has, with the choice of
+	/// how people join.
+	fn row(
+		&self,
+		organization: Id<Organization>,
+		domain: &DomainInfo,
+		busy: bool,
+		member: bool,
+	) -> Element {
 		let appearance = use_appearance();
 		let messages = use_messages();
 		let this = *self;
@@ -264,14 +275,19 @@ impl DomainsState {
 			.on_press(move || this.start_verifying(id))
 			.class(appearance.class(Part::LinkButton))
 		});
-		let actions = [chooser, menu]
-			.into_iter()
-			.chain(verify)
-			.chain([Button(messages.remove())
+		let remove = member.then(|| {
+			Button(messages.remove())
 				.aria_label(messages.remove_domain_label(&name))
 				.enabled(!busy)
 				.on_press(move || this.remove(organization, id))
-				.class(appearance.class(Part::LinkButton))]);
+				.class(appearance.class(Part::LinkButton))
+		});
+		let actions = member
+			.then_some([chooser, menu])
+			.into_iter()
+			.flatten()
+			.chain(verify)
+			.chain(remove);
 
 		row(name, [badge], details, actions)
 	}

@@ -1,0 +1,300 @@
+//! `/<org>/settings/organization` (`docs/agents/cloud-design.md` §14.2): the
+//! organisation on leptoskit's drop-in `OrganizationProfile`, drawn in the
+//! console's look. General has its name and slug, its verified domains, its
+//! single sign-on and directory sync, a setup link for its IT admin, leaving
+//! it, and deleting it; Members has who's in it and their roles, requests to
+//! join from people at its domains, and invitations. Each person sees and
+//! changes what their role lets them, and the control plane keeps the
+//! cloud's own rules on top: only an owner renames an organisation, to a
+//! slug the console can route; one goes only once its projects have, and
+//! someone's own only with their account.
+//!
+//! The drop-in shows the organisation the session works in, so the page has
+//! the session work in the one in the address first. A rename there moves
+//! the page, the rail and the console's links to the new slug at once.
+
+use leptoskit::auth::ActiveOrganization;
+use leptoskit::auth_ui::English;
+use leptoskit::auth_ui::Messages;
+use leptoskit::auth_ui::OrganizationProfile;
+use leptoskit::db::Id;
+use leptoskit::prelude::*;
+use leptoskit::query::QueryClient;
+use leptoskit::query::use_query_client;
+use leptoskit::rpc::client::query_scope;
+use leptoskit_cloud::account::OrganizationSummary;
+use leptoskit_cloud::account::Organizations;
+use leptoskit_cloud::account::Whoami;
+
+use crate::console::Console;
+use crate::console::Load;
+use crate::console::auth_problem;
+use crate::console::organization_renamed;
+use crate::routes::Navigation;
+use crate::routes::OrgSettings;
+use crate::style;
+
+/// Everything the settings page shows.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SettingsPage {
+	/// The organisations haven't loaded.
+	Loading,
+	/// The person's organisations didn't load.
+	Failed(String),
+	/// No organisation by this slug that the person can see.
+	NotFound {
+		/// The slug in the address.
+		slug: String,
+	},
+	/// The session works in another organisation, or the page isn't live
+	/// yet: it's moving to this one.
+	Opening {
+		/// The organisation.
+		organization: OrganizationSummary,
+		/// Why moving failed, when it did.
+		problem: Option<String>,
+	},
+	/// The organisation, in the drop-in page.
+	Ready {
+		/// The organisation, as the console knows it.
+		organization: OrganizationSummary,
+		/// The organisation, as the session works in it.
+		active: ActiveOrganization,
+	},
+}
+
+impl SettingsPage {
+	/// The page for `route`, from what the console holds.
+	#[must_use]
+	pub fn read(console: &Console, route: &OrgSettings) -> Self {
+		let me = match console.me() {
+			Load::Loading => return Self::Loading,
+			Load::Failed(error) => return Self::Failed(error),
+			Load::Ready(me) => me,
+		};
+		let Some(organization) = me
+			.organizations
+			.into_iter()
+			.find(|organization| organization.slug == route.org)
+		else {
+			return Self::NotFound {
+				slug: route.org.clone(),
+			};
+		};
+		let settings = console.settings;
+
+		match settings.active.data() {
+			Some(Some(active)) if active.id.uuid() == organization.id => Self::Ready {
+				organization,
+				active,
+			},
+			_ => {
+				// Only a failure to move to this organisation is this page's.
+				let moving_here =
+					settings.choose.variables() == Some(Some(Id::from_uuid(organization.id)));
+				Self::Opening {
+					problem: settings
+						.choose
+						.error()
+						.filter(|_| moving_here)
+						.or_else(|| settings.active.error())
+						.map(|error| auth_problem(&error)),
+					organization,
+				}
+			}
+		}
+	}
+}
+
+/// `/<org>/settings/organization`.
+pub fn page(route: &OrgSettings, navigation: &Navigation) -> Element {
+	let console = Console::get();
+	let page = SettingsPage::read(&console, route);
+
+	match &page {
+		SettingsPage::NotFound { .. } => super::respond_with(404),
+		SettingsPage::Opening {
+			organization,
+			problem: None,
+		} => open(&console, organization),
+		SettingsPage::Ready {
+			organization,
+			active,
+		} => {
+			if console.settings.asked.get_untracked().is_some() {
+				console.settings.asked.set(None);
+			}
+
+			follow(&console, navigation, organization, active);
+		}
+		SettingsPage::Loading | SettingsPage::Failed(_) | SettingsPage::Opening { .. } => {}
+	}
+
+	view(&console, navigation, &page)
+}
+
+/// Has the session work in `organization`, once the page is live and knows
+/// which one it works in now. It asks once for each visit.
+fn open(console: &Console, organization: &OrganizationSummary) {
+	let settings = console.settings;
+
+	if !console.mounted.get_untracked()
+		|| settings.active.data().is_none()
+		|| settings.choose.is_pending()
+		|| settings.asked.get_untracked() == Some(organization.id)
+	{
+		return;
+	}
+
+	settings.asked.set(Some(organization.id));
+	settings.choose.mutate(Some(Id::from_uuid(organization.id)));
+}
+
+/// Brings the console up to date with a change made in the drop-in page:
+/// a new name or slug renames the organisation everywhere the console shows
+/// it, and the page moves to the new slug's address.
+fn follow(
+	console: &Console,
+	navigation: &Navigation,
+	organization: &OrganizationSummary,
+	active: &ActiveOrganization,
+) {
+	if active.slug == organization.slug && active.name == organization.name {
+		return;
+	}
+
+	let renamed = OrganizationSummary {
+		slug: active.slug.clone(),
+		name: active.name.clone(),
+		..organization.clone()
+	};
+
+	if renamed.slug != organization.slug {
+		super::redirect(
+			navigation,
+			&format!("/{}/settings/organization", renamed.slug),
+		);
+	}
+
+	organization_renamed(
+		&use_query_client(),
+		&organization.slug,
+		&renamed,
+		console.billing.owner,
+	);
+}
+
+/// After leaving or deleting it: the organisations again, and the list of
+/// them.
+fn left(client: &QueryClient, navigation: &Navigation) {
+	drop(client.invalidate_scope(&query_scope::<Whoami>()));
+	drop(client.invalidate_scope(&query_scope::<Organizations>()));
+
+	if let Some(route) = crate::console::route_of("/organizations") {
+		navigation.navigate(route);
+	}
+}
+
+/// The page.
+pub fn view(console: &Console, navigation: &Navigation, page: &SettingsPage) -> Element {
+	let console = *console;
+	let title = |name: &str| Heading(1, format!("{name} settings")).class(style::PAGE_TITLE);
+	let body = match page {
+		SettingsPage::Loading => vec![
+			Heading(1, "Organisation settings").class(style::PAGE_TITLE),
+			super::loading("Loading the organisation", &["h-28 w-full", "h-48 w-full"]),
+		],
+		SettingsPage::Failed(error) => {
+			let whoami = console.whoami;
+			vec![
+				Heading(1, "Organisation settings").class(style::PAGE_TITLE),
+				super::load_failed("your organisations", error, move || {
+					drop(whoami.refetch());
+				}),
+			]
+		}
+		SettingsPage::NotFound { slug } => vec![
+			Heading(1, "Not here.").class(style::PAGE_TITLE),
+			Text(format!(
+				"There's no organisation at {slug}, or you can't see it."
+			))
+			.class(style::SECONDARY),
+			crate::components::link("Your organisations →", "/organizations"),
+		],
+		SettingsPage::Opening {
+			organization,
+			problem: None,
+		} => vec![
+			title(&organization.name),
+			super::loading(
+				&format!("Opening {}", organization.name),
+				&["h-28 w-full", "h-48 w-full"],
+			),
+		],
+		SettingsPage::Opening {
+			organization,
+			problem: Some(problem),
+		} => {
+			let settings = console.settings;
+			vec![
+				title(&organization.name),
+				super::load_failed(&organization.name, problem, move || {
+					settings.choose.reset();
+					settings.asked.set(None);
+					drop(settings.active.refetch());
+				}),
+			]
+		}
+		// The drop-in page has its own heading, as the account page's does.
+		SettingsPage::Ready { organization, .. } => {
+			let typing = console.typing;
+			let mut profile = OrganizationProfile::new().on_left({
+				let client = use_query_client();
+				let navigation = navigation.clone();
+				move || left(&client, &navigation)
+			});
+
+			// Someone's own organisation goes with their account (the
+			// server refuses otherwise), so the page says so instead.
+			if organization.personal {
+				profile = profile.undeletable(
+					"A personal organisation goes when the account it's named for is deleted.",
+				);
+			}
+
+			vec![
+				View()
+					.class("flex-col w-full")
+					// While focus is in the page, its keys are its own, as on
+					// the account page.
+					.on(NativeEventSlot::Focus, move |_| {
+						typing.set(true);
+						EventOutcome::Unhandled
+					})
+					.on(NativeEventSlot::Blur, move |_| {
+						typing.set(false);
+						EventOutcome::Unhandled
+					})
+					.child(profile.into_view()),
+			]
+		}
+	};
+
+	View()
+		.class("flex-col gap-6 w-full")
+		.test_id("organization-settings")
+		.children(body)
+}
+
+/// The drop-in screens' words, with the cloud's name for the role auth
+/// calls `member`: the cloud's viewer.
+pub struct Words;
+
+impl Messages for Words {
+	fn organization_role(&self, role: &str) -> String {
+		match role {
+			"member" => "Viewer".to_owned(),
+			other => English.organization_role(other),
+		}
+	}
+}

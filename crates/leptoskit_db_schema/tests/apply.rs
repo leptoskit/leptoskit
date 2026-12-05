@@ -601,11 +601,6 @@ impl PostgresCluster {
 
 		let directory = tempfile::tempdir().unwrap();
 		let data = directory.path().join("data");
-		let port = TcpListener::bind("127.0.0.1:0")
-			.unwrap()
-			.local_addr()
-			.unwrap()
-			.port();
 
 		run(Command::new(binaries.join("initdb"))
 			.arg("-D")
@@ -631,33 +626,55 @@ impl PostgresCluster {
 		// No pipes: on Windows the server inherits pg_ctl's output handles, so
 		// waiting for them to close would wait for the server to exit. Its
 		// output goes to the log instead.
+		//
+		// A free port can be taken by another test between asking for it and
+		// Postgres binding it, so a start that loses that race tries a new one.
 		let log = directory.path().join("log");
-		let started = Command::new(binaries.join("pg_ctl"))
-			.arg("-D")
-			.arg(&data)
-			// The `postgres` beside where the binaries were found: a Nix
-			// `postgresql.withPackages` environment links `initdb` to plain
-			// Postgres but builds its own `postgres`, which finds the
-			// extensions.
-			.arg("-p")
-			.arg(&server)
-			.arg("-l")
-			.arg(&log)
-			.arg("-o")
-			.arg(format!(
-				"-p {port} -c listen_addresses=127.0.0.1 -F{socket_option}"
-			))
-			.args(["-w", "start"])
-			.stdin(Stdio::null())
-			.stdout(Stdio::null())
-			.stderr(Stdio::null())
-			.status()
-			.expect("run pg_ctl");
-		assert!(
-			started.success(),
-			"pg_ctl couldn't start Postgres:\n{}",
-			fs::read_to_string(&log).unwrap_or_default()
-		);
+		let mut attempts = 0;
+		let port = loop {
+			attempts += 1;
+			let port = TcpListener::bind("127.0.0.1:0")
+				.unwrap()
+				.local_addr()
+				.unwrap()
+				.port();
+			let started = Command::new(binaries.join("pg_ctl"))
+				.arg("-D")
+				.arg(&data)
+				// The `postgres` beside where the binaries were found: a Nix
+				// `postgresql.withPackages` environment links `initdb` to plain
+				// Postgres but builds its own `postgres`, which finds the
+				// extensions.
+				.arg("-p")
+				.arg(&server)
+				.arg("-l")
+				.arg(&log)
+				.arg("-o")
+				.arg(format!(
+					"-p {port} -c listen_addresses=127.0.0.1 -F{socket_option}"
+				))
+				.args(["-w", "start"])
+				.stdin(Stdio::null())
+				.stdout(Stdio::null())
+				.stderr(Stdio::null())
+				.status()
+				.expect("run pg_ctl");
+
+			if started.success() {
+				break port;
+			}
+
+			// Windows words the bind error its own way, but the line after
+			// it is the same.
+			let logged = fs::read_to_string(&log).unwrap_or_default();
+			let taken = logged.contains("Address already in use")
+				|| logged.contains("could not create any TCP/IP sockets");
+			assert!(
+				attempts < 5 && taken,
+				"pg_ctl couldn't start Postgres:\n{logged}"
+			);
+			fs::remove_file(&log).ok();
+		};
 
 		Some(Self {
 			binaries,

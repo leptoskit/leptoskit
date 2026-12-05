@@ -36,11 +36,6 @@ impl PostgresCluster {
 
 		let directory = tempfile::tempdir().unwrap();
 		let data = directory.path().join("data");
-		let port = TcpListener::bind("127.0.0.1:0")
-			.unwrap()
-			.local_addr()
-			.unwrap()
-			.port();
 
 		run(Command::new(binaries.join("initdb"))
 			.arg("-D")
@@ -66,34 +61,31 @@ impl PostgresCluster {
 		// waiting for them to close would wait for the server to exit. Its
 		// output goes to the log instead.
 		let log = directory.path().join("log");
-		let started = Command::new(binaries.join("pg_ctl"))
-			.arg("-D")
-			.arg(&data)
-			// The `postgres` beside where the binaries were found: a Nix
-			// `postgresql.withPackages` environment links `initdb` to plain
-			// Postgres but builds its own `postgres`, which finds the
-			// extensions.
-			.arg("-p")
-			.arg(&server)
-			.arg("-l")
-			.arg(&log)
-			.arg("-o")
-			// Logical replication, for replication capture's tests.
-			.arg(format!(
-				"-p {port} -c listen_addresses=127.0.0.1 -c wal_level=logical -c \
-				 max_replication_slots=64 -c max_wal_senders=64 -F{socket_option}"
-			))
-			.args(["-w", "start"])
-			.stdin(Stdio::null())
-			.stdout(Stdio::null())
-			.stderr(Stdio::null())
-			.status()
-			.expect("run pg_ctl");
-		assert!(
-			started.success(),
-			"pg_ctl couldn't start Postgres:\n{}",
-			fs::read_to_string(&log).unwrap_or_default()
-		);
+		let port = start(&log, "Postgres", |port| {
+			Command::new(binaries.join("pg_ctl"))
+				.arg("-D")
+				.arg(&data)
+				// The `postgres` beside where the binaries were found: a Nix
+				// `postgresql.withPackages` environment links `initdb` to plain
+				// Postgres but builds its own `postgres`, which finds the
+				// extensions.
+				.arg("-p")
+				.arg(&server)
+				.arg("-l")
+				.arg(&log)
+				.arg("-o")
+				// Logical replication, for replication capture's tests.
+				.arg(format!(
+					"-p {port} -c listen_addresses=127.0.0.1 -c wal_level=logical -c \
+					 max_replication_slots=64 -c max_wal_senders=64 -F{socket_option}"
+				))
+				.args(["-w", "start"])
+				.stdin(Stdio::null())
+				.stdout(Stdio::null())
+				.stderr(Stdio::null())
+				.status()
+				.expect("run pg_ctl")
+		});
 
 		Some(Self {
 			binaries,
@@ -192,11 +184,6 @@ impl PostgresCluster {
 	pub fn standby(&self) -> Standby {
 		let directory = tempfile::tempdir().unwrap();
 		let data = directory.path().join("data");
-		let port = TcpListener::bind("127.0.0.1:0")
-			.unwrap()
-			.local_addr()
-			.unwrap()
-			.port();
 
 		run(Command::new(self.binaries.join("pg_basebackup"))
 			.args(["-h", "127.0.0.1", "-U", "postgres"])
@@ -213,28 +200,26 @@ impl PostgresCluster {
 		};
 
 		let log = directory.path().join("log");
-		let started = Command::new(self.binaries.join("pg_ctl"))
-			.arg("-D")
-			.arg(&data)
-			.arg("-l")
-			.arg(&log)
-			.arg("-o")
-			// A standby needs at least the primary's limits.
-			.arg(format!(
-				"-p {port} -c listen_addresses=127.0.0.1 -c hot_standby=on -c wal_level=logical \
-				 -c max_replication_slots=64 -c max_wal_senders=64 -F{socket_option}"
-			))
-			.args(["-w", "start"])
-			.stdin(Stdio::null())
-			.stdout(Stdio::null())
-			.stderr(Stdio::null())
-			.status()
-			.expect("run pg_ctl");
-		assert!(
-			started.success(),
-			"pg_ctl couldn't start the standby:\n{}",
-			fs::read_to_string(&log).unwrap_or_default()
-		);
+		let port = start(&log, "the standby", |port| {
+			Command::new(self.binaries.join("pg_ctl"))
+				.arg("-D")
+				.arg(&data)
+				.arg("-l")
+				.arg(&log)
+				.arg("-o")
+				// A standby needs at least the primary's limits.
+				.arg(format!(
+					"-p {port} -c listen_addresses=127.0.0.1 -c hot_standby=on -c \
+					 wal_level=logical -c max_replication_slots=64 -c max_wal_senders=64 \
+					 -F{socket_option}"
+				))
+				.args(["-w", "start"])
+				.stdin(Stdio::null())
+				.stdout(Stdio::null())
+				.stderr(Stdio::null())
+				.status()
+				.expect("run pg_ctl")
+		});
 
 		Standby {
 			binaries: self.binaries.clone(),
@@ -379,4 +364,43 @@ fn run(command: &mut Command) -> String {
 		String::from_utf8_lossy(&output.stderr)
 	);
 	String::from_utf8(output.stdout).unwrap()
+}
+
+/// Starts a server on a free port with `pg_ctl`, writing to `log`, and
+/// returns the port. A free port can be taken by another test between
+/// asking for it and Postgres binding it, so a start that loses that race
+/// tries a new one.
+fn start(log: &Path, what: &str, pg_ctl: impl Fn(u16) -> std::process::ExitStatus) -> u16 {
+	let mut attempts = 0;
+
+	loop {
+		attempts += 1;
+		let port = free_port();
+
+		if pg_ctl(port).success() {
+			return port;
+		}
+
+		let logged = fs::read_to_string(log).unwrap_or_default();
+		assert!(
+			attempts < 5 && port_taken(&logged),
+			"pg_ctl couldn't start {what}:\n{logged}"
+		);
+		fs::remove_file(log).ok();
+	}
+}
+
+/// A port nothing listens on just now.
+fn free_port() -> u16 {
+	TcpListener::bind("127.0.0.1:0")
+		.unwrap()
+		.local_addr()
+		.unwrap()
+		.port()
+}
+
+/// Whether Postgres's log says another process took its port. Windows words
+/// the bind error its own way, but the line after it is the same.
+fn port_taken(log: &str) -> bool {
+	log.contains("Address already in use") || log.contains("could not create any TCP/IP sockets")
 }

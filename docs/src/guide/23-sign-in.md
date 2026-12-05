@@ -1178,6 +1178,7 @@ self_serve = true # people make their own; false: only the app's code does
 max_owned = 10 # the most one person may make and own
 invitation_days = 7 # how long an invitation's link works
 invitation_page = "/join" # the page it opens, with ?invitation=<token>
+setup_page = "/setup" # the page a setup link opens, with ?setup=<token>
 default_role = "member" # what an invitation gives unless it names a role
 dns_resolver = "https://cloudflare-dns.com/dns-query" # reads domains' DNS records
 
@@ -1224,6 +1225,60 @@ pub struct Project {
 
 People read their own memberships and the organizations they're in; who else is in one comes from `auth.members`, since a rule on `memberships` that read `memberships` couldn't become Postgres row-level security.
 
+### Keeping your own rows in step
+
+An app often keeps its own row for each organization, such as its plan, or its own reasons to refuse a change, such as projects that must go before their organization does. `OnOrganization` hears every change auth makes to an organization or who's in it, wherever it comes from: a person on the pages, an [invitation](#invitations), a [domain](#verified-domains), [single sign-on](#single-sign-on), or a [directory](#directory-sync). It runs in the transaction that makes the change, so what it writes lands with it, and an error rolls all of it back; `AuthError::organization_refused` tells the person why:
+
+```rust
+impl auth::OnOrganization for Workspace {
+	async fn on_organization(
+		tx: &Tx,
+		organization: Id<auth::Organization>,
+		actor: Option<Id<auth::Account>>,
+		change: auth::OrganizationChange<'_>,
+	) -> auth::Result<()> {
+		match change {
+			auth::OrganizationChange::Create { .. } => {
+				NewWorkspace { id: organization.into(), plan: "free".into() }.insert(tx).await?;
+			}
+			auth::OrganizationChange::Delete => {
+				if Project::query().filter(|p| p.organization_id.eq(organization)).exists(tx).await? {
+					return Err(auth::AuthError::organization_refused("delete its projects first"));
+				}
+			}
+			auth::OrganizationChange::Leave { account, .. } => {
+				ApiToken::query()
+					.filter(|token| token.organization_id.eq(organization) & token.created_by.eq(account))
+					.delete(tx)
+					.await?;
+			}
+			_ => {}
+		}
+		Ok(())
+	}
+}
+
+let auth = Auth::from_config(&db, &config)?.on_organization::<Workspace>().build()?;
+```
+
+Each change says the organization as it will be (`Update` its name, slug and logo, `Invite` the address and role, `Join` the account, role, and what let them in as `Joining`, `Role` the old and new role, `Leave` the role they had and why as `Leaving`), and runs before auth writes it, so the tables still say what was; `Create` runs once the organization and its first owner exist, so your rows can point at it. `actor` is who's making the change, or `None` for an identity provider or directory. Your own code's changes to the tables don't come through here, and neither do memberships an account's deletion ends (that's `OnDeleteAccount`'s) or a [merge](#connecting-disconnecting-and-merging) moves (`OnMerge`'s).
+
+### Changing them from your own code
+
+An app with its own API for teams, as LeptosKit Cloud has for its command line, changes them from its own code with `auth::organization_rows`, which skips the checks people get, since the app has made its own, and keeps them in auth's tables, so [single sign-on](#single-sign-on), [directories](#directory-sync), and [domains](#verified-domains) work on them too. The tables' rules let a request read only its own memberships and write none, so this part of the request acts as the system, in the request's own transaction:
+
+```rust
+let tx = db.begin().await?;
+let system = tx.system("teams made through the app's API")?;
+let rows = auth::organization_rows(&system);
+let team = rows.create("acme", "Acme", me.account).await?;
+rows.add_member(team.id, colleague, "billing").await?;
+rows.invite(auth::InvitationRow { organization: team.id, email: &address, role: "member", token_hash: &sha256(&token), expires_at, invited_by: Some(me.account) }).await?;
+tx.commit().await?;
+```
+
+It also renames (`rename`), changes roles (`set_role`), takes people out (`remove_member`, which stops their sessions working there and their domains offering it again), closes invitations (`close_invitation`), and deletes. Nothing here records an event or tells your `OnOrganization`: your code keeps its own records. An invitation's token hashes as auth's own do, so `invitation_page` opens either.
+
 ### Invitations
 
 `auth.invite(&me, organization, &InviteMember { email, role }, &request)` emails a link to the address, which works once, for `invitation_days`, and only for whoever signs in with that address: someone signed in with another one is asked to sign in with it, or add it to their account, first. A newer invitation to the same address replaces the older one, an admin can revoke one, and the invitee can decline. The page the link opens reads the invitation with `POST /auth/invitations/link` to say who invited them to what, has them sign in (or sign up) with the address, and joins with `POST /auth/invitations/accept`. People signed in see invitations to any of their confirmed addresses at `GET /auth/invitations`, and join or decline from there. The email is `EmailRenderer::organization_invitation`, in the same layout as the others. An organization may send 50 an hour.
@@ -1260,6 +1315,7 @@ let sso = auth
 		client_secret: Some(secret), // None keeps the one saved
 		enabled: true,
 		trust_idp_mfa: false,
+		..SaveSsoConnection::default()
 	}, &request)
 	.await?;
 ```
@@ -1275,13 +1331,110 @@ It signs people in only for the domains the organization [proved by DNS](#verifi
 
 Single sign-on only signs people in: it can't be connected to an account from Connected accounts. Turning it off (`enabled: false`) or removing it (`DELETE /auth/organizations/{id}/sso`) leaves its people to sign in the other ways the app offers.
 
+#### Testing a connection
+
+Before turning a connection on, test it, as [WorkOS](https://workos.com/docs/sso/test-sso) and [Clerk](https://clerk.com/changelog/2026-02-23-test-enterprise-connections) let you. `auth.test_organization_sso(&me, organization, Some("/settings/organization"), &request)` (`POST /auth/organizations/{id}/sso/test`) starts a sign-in through the connection, on or off, for anyone who may set it up, an IT admin with a [setup link](#setup-links) among them. The browser signs in at the identity provider, as anyone, and comes back to the page it started from with `auth=sso_tested` (`ProviderOutcome::SsoTested`). No one is signed in to the app, no account or identity is made, and nothing else changes. What happened is kept with the connection until its issuer, client, certificates, or protocol change, as `SsoConnectionInfo::last_test`:
+
+- `error`: why it failed, for whoever is setting it up: what the provider refused (`access_denied` usually means the app isn't assigned to that person there), or what in its answer didn't check out, such as a signature, an audience, or a missing address.
+- `email`, `subject`, and `domain_verified`: who the provider said signed in, its ID for them, and whether that address is at one of the organization's [verified domains](#verified-domains), read when the test is shown, so verifying the domain afterwards counts.
+- `mfa`: whether it said it asked for a second factor, which counts with `trust_idp_mfa`.
+- `claims`: the names of the claims or SAML attributes it sent (never their values), to see what it maps.
+
+In the client, `test_organization_sso()` starts it and leaves the page. The drop-in single sign-on section has a Test button beside the connection, shows the last result, and asks for a test before a connection that's off is turned on. Each test is recorded on the account that ran it (`EventKind::SsoTested`).
+
+#### Over SAML
+
+Many companies' identity providers speak [SAML 2.0](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf) rather than OpenID Connect, or only it, such as Active Directory Federation Services. With `leptoskit_auth`'s `saml` feature (`auth-saml` in `leptoskit`), a connection can be SAML instead. `organization_sso` then also says what to type in at the identity provider (`OrganizationSso::saml`):
+
+- **Entity ID** (also called the audience or identifier): `https://notes.example/auth/sso/{organization}/metadata`. It's also where the app's metadata is, for a provider that reads it.
+- **ACS URL** (also called the reply or single sign-on URL): the same `/auth/callback/sso-{organization}` an OpenID Connect provider returns to. The response is posted there.
+
+Then save the identity provider's metadata, as its XML or the `https` URL it publishes it at. It gives the entity ID, where the provider takes sign-in requests, and the certificates it signs with. Or give those three yourself:
+
+```rust
+let sso = auth
+	.save_organization_sso(&me, organization, &SaveSsoConnection {
+		name: "Okta".into(),
+		protocol: SsoProtocol::Saml,
+		metadata: Some("https://acme.okta.com/app/exk1/sso/saml/metadata".into()),
+		enabled: true,
+		..SaveSsoConnection::default()
+	}, &request)
+	.await?;
+```
+
+Saving reads each certificate. `SsoConnectionInfo::certificates` lists each one's subject, SHA-256 fingerprint and expiry, so you can compare them with what the provider shows, and says whether it has expired or expires within 30 days (`expired`, `expires_soon`). A key's signatures still count after its certificate expires, but the provider is likely to change keys around then. Give two certificates while the provider rotates its key. Saving again with `sso_url` and `certificates` left out keeps them. Switching between OpenID Connect and SAML, or to another entity ID, forgets the identities the old one gave, as a new issuer does.
+
+The sign-in goes the same way. The app sends the browser to the provider with a sign-in request ([HTTP-Redirect binding](https://docs.oasis-open.org/security/saml/v2.0/saml-bindings-2.0-os.pdf)). The provider posts its signed response back. The response is checked by a strict subset of SAML and [XML signatures](https://www.w3.org/TR/xmldsig-core1/) written in Rust, with no C library. These checks close the paths behind SAML's best-known bypasses, such as [ruby-saml's parser differentials](https://github.blog/security/vulnerability-research/sign-in-as-anyone-bypassing-saml-sso-authentication-with-parser-differentials/):
+
+- The XML is read once, by one parser. A DTD, a comment, or two elements with the same `ID` is refused.
+- The response must answer the request this browser just made (`InResponseTo`). It's used once.
+- It must be sent to this app's ACS URL (`Destination` and `Recipient`), be meant for its entity ID (the audience), come from the provider's entity ID (the issuer), and be valid now, give or take a minute.
+- It must hold exactly one assertion, signed (or inside a signed response) with RSA or ECDSA and SHA-256 or stronger, by a key in one of the saved certificates. A key the response carries is ignored.
+- Who signed in is read from that very assertion. The subject's `NameID` is the identity. The address comes from an `email`, `mail`, or `emailaddress` attribute (WS-Federation's and LDAP's names count), or from the `NameID` when it's an address. A transient `NameID` is refused, since it names the person differently each time. Encrypted assertions aren't supported yet.
+
+With `trust_idp_mfa`, the provider's word that it asked for a second factor counts when the assertion's authentication context is [REFEDS MFA](https://refeds.org/profile/mfa) or Microsoft's `multipleauthn` (in the context or in Entra ID's `authnmethodsreferences`). Sign-in gates see the assertion's claims: `name_id`, `authn_context`, the attributes under `attributes`, and `amr: ["mfa"]` when that's so.
+
+A fresh sign-in (`ProviderOptions::fresh`) asks the provider to sign the person in again (`ForceAuthn`), and refuses an assertion whose `AuthnInstant` is older than its `max_age`. A native app signs in through SAML in the system browser, as with [any provider](#native-apps). The response the provider posts is too large to pass back to the app in its return address, so the server keeps it with the sign-in, the first one posted, and sends the app only the state. The app then finishes with its binding, which only it holds, and the response is checked then.
+
+### Directory sync
+
+With `leptoskit_auth`'s `scim` feature (`auth-scim` in `leptoskit`), an organization's identity provider can add its people, change them, and turn them off over [SCIM 2.0](https://www.rfc-editor.org/rfc/rfc7644), as [WorkOS's directory sync](https://workos.com/docs/directory-sync) and [Clerk's](https://clerk.com/changelog/2026-04-16-directory-sync.md) do. Someone with `sso:manage` reads `auth.organization_directory(&me, organization)` (`GET /auth/organizations/{id}/directory`) for the base URL to enter at the provider, `https://notes.example/auth/scim/{organization}/v2`, then makes its token after a [fresh sign-in](#a-fresh-sign-in-for-a-dangerous-action):
+
+```rust
+let made = auth.create_directory_token(&me, organization, &request).await?;
+// Shown this once: paste it into the provider as the bearer token.
+println!("{}", made.token); // lkscim_…
+```
+
+`POST /auth/organizations/{id}/directory/token` does the same. Only the token's hash is kept, and making another replaces it at once. `DirectoryInfo` says the token's last characters, when the provider last called, and how many people it keeps, active or not. `DELETE /auth/organizations/{id}/directory` turns sync off: the token stops working and the directory's users are forgotten, while the accounts and memberships stay as they are.
+
+The endpoint takes what [Okta](https://developer.okta.com/docs/guides/scim-provisioning-integration-prepare/main/) and [Entra ID](https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups) send. That covers discovery (`ServiceProviderConfig`, `ResourceTypes`, `Schemas`) and `Users`: listed in pages with `eq` filters joined by `and` on `userName`, `externalId`, `id`, `active` or `emails.value`, then made, read, replaced (`PUT`), patched, and deleted. Entra ID's quirks are read as it sends them: capitalised ops, `active` as the string `"False"`, dotted names in a value with no path, and `emails[type eq "work"].value`. A token may come with or without `Bearer`. Errors use SCIM's error schema, and each directory may make 1,200 requests a minute. A provider set to push groups is told they aren't synced (`501`), so turn off group provisioning. `Auth::scim` answers a `ScimRequest`, for a server on another framework.
+
+Provisioning follows [single sign-on](#single-sign-on)'s rule: the directory vouches only for addresses at the domains the organization [proved by DNS](#verified-domains). An active user is joined to the account that has the user's address there, confirmed, or a new account is made with it, and the account joins the organization with the default role. A user with no such address is refused with `400`, and the provider shows why. Passwords the provider sends are never kept. The account still signs in the ways the app offers, single sign-on among them.
+
+Turning a user off, with `active: false` or by deleting it, cuts the person's access:
+
+- An account the organization manages, one whose primary address is at its domains, is disabled, and its sessions end. It keeps its membership and role, and turning the user back on enables it. An account an operator disabled stays disabled.
+- Any other account leaves the organization instead, and keeps working elsewhere. Turning the user back on has it rejoin with the default role. The organization's last owner isn't taken out this way, since an organization keeps an owner.
+
+The drop-in [`OrganizationProfile`](#in-the-app) sets it up on its General page, under single sign-on. In the client, `organization_directory()` reads it, `create_directory_token()` makes a token, and `remove_directory()` turns sync off.
+
+### Setup links
+
+An organization's owner rarely runs its identity provider. A setup link lets them hand the work to the company's IT admin, who sets up what it covers without joining the organization, as [WorkOS's Admin Portal](https://workos.com/docs/admin-portal/guide) links do. Someone with `sso:manage` makes one after a [fresh sign-in](#a-fresh-sign-in-for-a-dangerous-action), naming its parts: the domains, single sign-on, directory sync, or several:
+
+```rust
+let made = auth
+	.create_setup_link(
+		&me,
+		organization,
+		&CreateSetupLink {
+			email: Some("it@acme.com".into()),
+			parts: SetupParts { sso: true, directory: true, ..SetupParts::default() },
+		},
+		&request,
+	)
+	.await?;
+// https://notes.example/setup?setup=lksetup_…, emailed to it@acme.com
+println!("{}", made.link);
+```
+
+`POST /auth/organizations/{id}/setup-link` does the same, `GET` reads the link while it works, and `DELETE` ends it. The link is the app's `setup_page` with the token as its `setup` parameter. It's emailed when it names an address, and shown once either way. It works for seven days, and an organization has one at a time: a new one ends the old.
+
+The IT admin signs in, or signs up with an emailed code, and opens it. `POST /auth/setup/lookup` (`auth.setup_invitation`) says what it asks, even signed out, and `POST /auth/setup/claim` (`auth.claim_setup_link`) opens it. Both take the token in their body, so it stays out of request logs. The first person to open it holds it, and only they may use it after. A link sent to an address needs that address confirmed on their account. They then set up what it covers through the usual routes: proving domains, but not removing them or choosing how people there join, which stay the owners'; single sign-on; and directory sync. Each change is theirs in the audit trail, behind the same fresh-sign-in checks as an owner's. The answer, `SetupAccess`, shows the organization with the `setup` role and the permissions its parts need.
+
+Holding a link isn't a membership: `auth.memberships` never lists the IT admin, so the app's own checks of who's in the organization keep its data from them. The link ends when they say they're done (`POST /auth/organizations/{id}/setup/finish`), when an owner ends it or makes another, or when its week is up.
+
+The drop-in [`OrganizationProfile`](#in-the-app) makes and ends links on its General page, and [`OrganizationSetup`](#in-the-app) is the page they open. In the client, `setup_link()` reads an organization's link, `create_setup_link()` makes one, and `revoke_setup_link()` ends it; `setup_invitation()` reads what a link asks, with `access`, the organization as the IT admin sets it up, once it's theirs, `claim_setup_link()` opens it, and `finish_setup()` ends it when they're done.
+
 ### The organization a session works in
 
 Each session works in one organization, or in none. Making or joining one switches to it; `POST /auth/session/organization` (`auth.choose_organization`) switches between them, and a new sign-in starts where the person's last session was. `GET /auth/session` says which, with the role and permissions there, so the pages scope what they show by it. A session whose person leaves or is removed works in none again.
 
 ### What stays, and what goes
 
-Deleting an organization (an owner, after a [fresh sign-in](#a-fresh-sign-in-for-a-dangerous-action)) deletes its memberships and invitations, and sessions working in it work in none. Point the app's own rows at `auth::Organization` with a foreign key, and they go as it says. Deleting an account deletes the organizations it was alone in. Merging accounts moves the other account's memberships; where both were in one, the merged account keeps its role, or becomes an owner if the other account was one. The audit trail records making, deleting, joining, leaving, being removed, role changes, invitations, asking to join, and setting up or removing single sign-on, each naming the organization, and verifying or removing a domain, naming it.
+Deleting an organization (an owner, after a [fresh sign-in](#a-fresh-sign-in-for-a-dangerous-action)) deletes its memberships and invitations, and sessions working in it work in none. Point the app's own rows at `auth::Organization` with a foreign key, and they go as it says. Deleting an account deletes the organizations it was alone in. Merging accounts moves the other account's memberships; where both were in one, the merged account keeps its role, or becomes an owner if the other account was one. The audit trail records making, deleting, joining, leaving, being removed, role changes, invitations, asking to join, setting up or removing single sign-on, making a directory token or removing the directory, the directory turning someone off or back on, and making, ending, opening, or finishing with a setup link, each naming the organization, and verifying or removing a domain, naming it.
 
 The routes, all for the signed-in person: `GET`/`POST /auth/organizations`; `GET`/`PATCH`/`DELETE /auth/organizations/{id}`; `GET …/{id}/members`; `PATCH`/`DELETE …/{id}/members/{account}`; `POST …/{id}/leave`; `GET`/`POST …/{id}/invitations` and `DELETE …/{id}/invitations/{invitation}`; `GET`/`POST …/{id}/domains`, `PATCH`/`DELETE …/{id}/domains/{domain}`, and `POST …/{id}/domains/{domain}/code`, `/confirm` or `/check`; `POST …/{id}/join`; `GET …/{id}/requests` and `POST …/{id}/requests/{request}/accept` or `/decline`; `GET`/`POST`/`DELETE …/{id}/sso`, with `oauth`; `GET /auth/organizations/roles` and `GET /auth/organizations/suggestions`; `GET /auth/invitations`, `POST /auth/invitations/link`, `POST /auth/invitations/accept`, and `POST /auth/invitations/{invitation}/accept` or `/decline`; and `GET`/`POST /auth/session/organization`. Only `POST /auth/sso/lookup` works signed out, besides `POST /auth/invitations/link`. They exist only when the app has organizations.
 
@@ -1309,7 +1462,7 @@ fn header() -> Element {
 
 Turn off `personal_account(false)` when everything in the app belongs to an organization, and `create_organization(false)` when `self_serve` is off. It draws with the same appearance as the other screens, and `Element::OrganizationButton` and `Element::OrganizationLogo` take more classes.
 
-`OrganizationProfile` is the organization's own page, for the one the session works in. Its General page changes the name, short name, and logo, leaves the organization, and, for an owner, deletes it once they type its name and [prove it's them](#sensitive-actions-step-up). For someone with `domains:manage`, it lists the organization's verified domains too: adding one, verifying it with a code sent to an address there or by showing the DNS record to add and checking it, choosing how people there join, and removing it. For someone with `sso:manage`, in an app with `oauth`, it sets up [single sign-on](#single-sign-on): it shows the redirect URI to register at the provider, takes the provider's name, issuer, client ID, and secret, and whether its second step counts, then turns it on or off, edits it, or removes it, asking them to [prove it's them](#sensitive-actions-step-up) when the sign-in is old. Its Members page lists who's in it with their roles, answers requests to join with Accept or Decline, invites people by email with a role from `GET /auth/organizations/roles`, and revokes invitations no one has answered. Each person sees only what their role lets them change: a member sees who's there, an admin manages everyone but the owners, and only an owner makes or changes an owner. Add the app's own pages, such as billing, after Members:
+`OrganizationProfile` is the organization's own page, for the one the session works in. Its General page changes the name, short name, and logo, leaves the organization, and, for an owner, deletes it once they type its name and [prove it's them](#sensitive-actions-step-up). For someone with `domains:manage`, it lists the organization's verified domains too: adding one, verifying it with a code sent to an address there or by showing the DNS record to add and checking it, choosing how people there join, and removing it. For someone with `sso:manage`, in an app with `oauth`, it sets up [single sign-on](#single-sign-on): it shows the redirect URI to register at the provider, takes the provider's name, issuer, client ID, and secret, and whether its second step counts, then turns it on or off, edits it, or removes it, asking them to [prove it's them](#sensitive-actions-step-up) when the sign-in is old. Where the server has `saml`, it offers [SAML](#over-saml) too: it then shows the entity ID and ACS URL to enter at the provider instead, and takes the provider's metadata URL or XML, or its issuer, SSO URL, and signing certificate, and lists each saved certificate's fingerprint and expiry, saying when one expires within 30 days. Where the server has `scim`, the same people set up [directory sync](#directory-sync): it shows the SCIM base URL, makes a token and shows it once until they say they've copied it, lists the token's last characters, when the provider last synced, and how many people it keeps, and makes a new token or turns sync off once they confirm. Under them, "IT admin setup" makes a [setup link](#setup-links) for what of those the server offers: they choose its parts, may give the IT admin's address to email it to, and see the link once until they say they've copied it, then who it's for or who opened it, what it sets up, until when, and End. Its Members page lists who's in it with their roles, answers requests to join with Accept or Decline, invites people by email with a role from `GET /auth/organizations/roles`, and revokes invitations no one has answered. Each person sees only what their role lets them change: a member sees who's there, an admin manages everyone but the owners, and only an owner makes or changes an owner. Add the app's own pages, such as billing, after Members:
 
 ```rust
 use leptoskit::auth_ui::OrganizationProfile;
@@ -1329,6 +1482,16 @@ use leptoskit::auth_ui::JoinOrganization;
 
 fn join(invitation: Option<&str>) -> Element {
 	JoinOrganization::new(invitation).on_joined(|_| navigate("/")).into_view()
+}
+```
+
+`OrganizationSetup` is the page a [setup link](#setup-links) opens, at `setup_page`. It says who asked the IT admin to set up what, for which organization, and that they won't join it, then offers Start. Someone signed out sees the link above the sign-in screen. Once they've opened it, the page shows only the sections the link covers, the same ones `OrganizationProfile` shows, without removing domains or choosing how people at them join, and "I'm done", which ends the link:
+
+```rust
+use leptoskit::auth_ui::OrganizationSetup;
+
+fn setup(setup: Option<&str>) -> Element {
+	OrganizationSetup::new(setup).on_done(|| navigate("/")).into_view()
 }
 ```
 

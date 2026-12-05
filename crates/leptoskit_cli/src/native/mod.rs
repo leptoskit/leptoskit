@@ -1316,6 +1316,7 @@ fn write_assets(
 	// the declared faces from the manifest; the others draw the system font.
 	if matches!(target, Target::Macos | Target::Ios | Target::IosSimulator) || target.is_android() {
 		crate::fonts::write_manifest(root, config, &generated.join("mobile"))?;
+		crate::theme::write_manifest(config, &generated.join("mobile"))?;
 	} else {
 		crate::fonts::check(root, config)?;
 	}

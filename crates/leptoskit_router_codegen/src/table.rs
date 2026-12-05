@@ -46,6 +46,9 @@ pub(crate) struct Route {
 	pub(crate) page: ExportStyle,
 	/// The route file's page.
 	pub(crate) page_call: Call,
+	/// Optional `loading` / `#[component] Loading` fallback shown while a
+	/// lazy page loads.
+	pub(crate) loading_call: Option<Call>,
 	/// The layouts around the page, outermost first.
 	pub(crate) layouts: Vec<Call>,
 }
@@ -67,6 +70,14 @@ pub(crate) struct Table {
 	/// Every route's shapes as `(route, shape)` indices, most specific first:
 	/// the order the generated code tries them in.
 	pub(crate) matches: Vec<(usize, usize)>,
+	/// The top-level `+html.rs` document shell, when present and valid.
+	pub(crate) html: Option<Call>,
+}
+
+impl Table {
+	pub(crate) fn has_lazy(&self) -> bool {
+		self.routes.iter().any(|route| route.page_call.is_lazy)
+	}
 }
 
 /// A page or layout the generated code calls, with what to pass it.
@@ -79,6 +90,8 @@ pub(crate) struct Call {
 	pub(crate) props: Vec<Prop>,
 	/// Whether this layout exports `navigator()` for Stack / Tabs / Drawer.
 	pub(crate) navigator: bool,
+	/// Whether calling this export returns a future (`#[lazy]` or `async fn`).
+	pub(crate) is_lazy: bool,
 }
 
 /// A router prop, in the order the function declares its parameters.
@@ -96,6 +109,8 @@ pub(crate) enum Prop {
 const PAGE_PROPS: &str = "`route` and `navigation`";
 /// The props a layout receives.
 const LAYOUT_PROPS: &str = "`children`, `route` and `navigation`";
+/// The props a document shell (`+html.rs`) receives.
+const HTML_PROPS: &str = "`children`, `route` and `navigation`";
 
 /// The most optional segments one route may have. Each doubles the shapes of
 /// URL the route matches, and so its entries in the generated table.
@@ -108,6 +123,12 @@ impl Route {
 	}
 }
 
+struct Collector<'a> {
+	routes: Vec<Route>,
+	html: Option<Call>,
+	diagnostics: &'a mut Vec<Diagnostic>,
+}
+
 /// Builds the ordered table, adding a diagnostic for every problem.
 ///
 /// Precedence is decided per shape, not per route: `[[lang]]/about.rs`
@@ -115,9 +136,15 @@ impl Route {
 /// a parameter, while `/fr/about` starts with a parameter, so `fr/[page].rs`
 /// wins it.
 pub(crate) fn build(root: &Directory, dir: &Path, diagnostics: &mut Vec<Diagnostic>) -> Table {
-	let mut routes = Vec::new();
-	collect(root, &[], &[], &[], true, &mut routes, diagnostics);
-	check_names(&routes, dir, diagnostics);
+	let mut collector = Collector {
+		routes: Vec::new(),
+		html: None,
+		diagnostics,
+	};
+	collect(root, &[], &[], &[], true, &mut collector);
+	let mut routes = collector.routes;
+	let html = collector.html;
+	check_names(&routes, dir, collector.diagnostics);
 	routes.sort_by_cached_key(|route| {
 		route
 			.shapes
@@ -133,8 +160,12 @@ pub(crate) fn build(root: &Directory, dir: &Path, diagnostics: &mut Vec<Diagnost
 	matches.sort_by_cached_key(|&(route, shape)| {
 		order_key(&routes[route], &routes[route].shapes[shape])
 	});
-	check_duplicates(&routes, &matches, dir, diagnostics);
-	Table { routes, matches }
+	check_duplicates(&routes, &matches, dir, collector.diagnostics);
+	Table {
+		routes,
+		matches,
+		html,
+	}
 }
 
 /// A route file's path relative to the routes directory, for messages that
@@ -149,11 +180,10 @@ fn collect(
 	modules: &[String],
 	layouts: &[Call],
 	is_root: bool,
-	routes: &mut Vec<Route>,
-	diagnostics: &mut Vec<Diagnostic>,
+	collector: &mut Collector<'_>,
 ) {
 	let mut layouts = layouts.to_vec();
-	layouts.extend(directory_layout(directory, modules, diagnostics));
+	layouts.extend(directory_layout(directory, modules, collector.diagnostics));
 	let layouts = layouts.as_slice();
 
 	for file in &directory.files {
@@ -162,36 +192,40 @@ fn collect(
 
 		match &file.name {
 			Name::Index => {
-				routes.extend(route_file(
+				collector.routes.extend(route_file(
 					file,
 					prefix.to_vec(),
 					file_modules,
 					layouts,
-					diagnostics,
+					collector.diagnostics,
 				));
 			}
 			Name::Segment(segment) => {
 				let mut segments = prefix.to_vec();
 				segments.push(segment.clone());
-				routes.extend(route_file(
+				collector.routes.extend(route_file(
 					file,
 					segments,
 					file_modules,
 					layouts,
-					diagnostics,
+					collector.diagnostics,
 				));
 			}
 			Name::NotFound => {
-				routes.extend(not_found_file(
+				collector.routes.extend(not_found_file(
 					file,
 					prefix,
 					file_modules,
 					layouts,
-					diagnostics,
+					collector.diagnostics,
 				));
 			}
-			Name::Layout => check_layout(file, diagnostics),
-			Name::Html => check_html(file, is_root, diagnostics),
+			Name::Layout => check_layout(file, collector.diagnostics),
+			Name::Html => {
+				if let Some(call) = check_html(file, file_modules, is_root, collector.diagnostics) {
+					collector.html = Some(call);
+				}
+			}
 			Name::Group(_) | Name::Private(_) => {}
 		}
 	}
@@ -211,8 +245,7 @@ fn collect(
 			&child_modules,
 			layouts,
 			false,
-			routes,
-			diagnostics,
+			collector,
 		);
 	}
 }
@@ -294,6 +327,7 @@ fn directory_layout(
 			.exports
 			.as_ref()
 			.is_some_and(|exports| exports.hooks.contains_key(&Hook::Navigator)),
+		is_lazy: false,
 	})
 }
 
@@ -309,6 +343,17 @@ fn page_call(
 	for param in &export.params {
 		match param.name.as_str() {
 			"route" if has_route => {
+				if export.is_lazy && param.by_ref {
+					problems.push((
+						Some(export.line),
+						format!(
+							"`{}` is lazy/async, so `route` must be taken by value instead of by \
+							 reference",
+							export.name
+						),
+					));
+					continue;
+				}
 				props.push(Prop::Route {
 					by_ref: param.by_ref,
 				});
@@ -324,6 +369,17 @@ fn page_call(
 				));
 			}
 			"navigation" => {
+				if export.is_lazy && param.by_ref {
+					problems.push((
+						Some(export.line),
+						format!(
+							"`{}` is lazy/async, so `navigation` must be taken by value \
+							 (`navigation: Navigation`) instead of by reference",
+							export.name
+						),
+					));
+					continue;
+				}
 				props.push(Prop::Navigation {
 					by_ref: param.by_ref,
 				});
@@ -346,6 +402,7 @@ fn page_call(
 		function: export.name.clone(),
 		props,
 		navigator: false,
+		is_lazy: export.is_lazy,
 	}
 }
 
@@ -450,6 +507,10 @@ fn route_file(
 	};
 
 	let has_route = matches!(target, Target::Struct { .. });
+	let loading_call = exports
+		.components
+		.get(&Component::Loading)
+		.map(|loading| page_call(loading, modules.clone(), has_route, &mut problems));
 	let call = page.map(|page| page_call(page, modules, has_route, &mut problems));
 	// A route with problems stays out of the table, so it causes no
 	// knock-on errors about names or competing URLs.
@@ -468,6 +529,7 @@ fn route_file(
 		target,
 		page: page?.style,
 		page_call: call?,
+		loading_call,
 		layouts: layouts.to_vec(),
 	})
 }
@@ -482,6 +544,10 @@ fn not_found_file(
 	let exports = file.exports.as_ref()?;
 	let mut problems = Vec::new();
 	let page = page_export(exports, &mut problems);
+	let loading_call = exports
+		.components
+		.get(&Component::Loading)
+		.map(|loading| page_call(loading, modules.clone(), true, &mut problems));
 	let call = page.map(|page| page_call(page, modules, true, &mut problems));
 
 	if prefix.iter().any(|segment| segment.param().is_some()) {
@@ -533,6 +599,7 @@ fn not_found_file(
 		target: Target::NotFound,
 		page: page?.style,
 		page_call: call?,
+		loading_call,
 		layouts: layouts.to_vec(),
 	})
 }
@@ -665,7 +732,12 @@ fn check_layout(file: &File, diagnostics: &mut Vec<Diagnostic>) {
 	report(file, problems, diagnostics);
 }
 
-fn check_html(file: &File, is_root: bool, diagnostics: &mut Vec<Diagnostic>) {
+fn check_html(
+	file: &File,
+	modules: Vec<String>,
+	is_root: bool,
+	diagnostics: &mut Vec<Diagnostic>,
+) -> Option<Call> {
 	let mut problems = Vec::new();
 
 	if !is_root {
@@ -676,16 +748,68 @@ fn check_html(file: &File, is_root: bool, diagnostics: &mut Vec<Diagnostic>) {
 		));
 	}
 
-	if let Some(exports) = &file.exports
-		&& !exports.components.contains_key(&Component::Html)
-	{
+	let Some(exports) = &file.exports else {
+		report(file, problems, diagnostics);
+		return None;
+	};
+
+	let Some(export) = exports.components.get(&Component::Html) else {
 		problems.push(missing_export(
 			exports,
 			Component::Html,
 			"`+html.rs` exports `pub fn html`, or `pub fn Html` annotated with `#[component]`",
 		));
+		report(file, problems, diagnostics);
+		return None;
+	};
+
+	let mut props = Vec::new();
+
+	for param in &export.params {
+		let prop = match param.name.as_str() {
+			"children" if param.by_ref => {
+				problems.push((
+					Some(export.line),
+					format!(
+						"`{}` takes `children` by reference, but it owns them: declare `children: \
+						 Children`",
+						export.name
+					),
+				));
+				continue;
+			}
+			"children" => Prop::Children,
+			"route" => Prop::Route {
+				by_ref: param.by_ref,
+			},
+			"navigation" => Prop::Navigation {
+				by_ref: param.by_ref,
+			},
+			name => {
+				problems.push((
+					Some(export.line),
+					format!(
+						"`{}` takes `{name}`, but `+html.rs` receives only {HTML_PROPS}",
+						export.name
+					),
+				));
+				continue;
+			}
+		};
+
+		props.push(prop);
 	}
+
+	let valid = problems.is_empty();
 	report(file, problems, diagnostics);
+
+	valid.then(|| Call {
+		modules,
+		function: export.name.clone(),
+		props,
+		navigator: false,
+		is_lazy: false,
+	})
 }
 
 fn belongs_in(component: Component) -> &'static str {

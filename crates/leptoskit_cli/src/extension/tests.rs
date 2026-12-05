@@ -616,3 +616,78 @@ fn unzip_for_test(archive: &[u8]) -> std::collections::BTreeMap<String, Vec<u8>>
 	assert!(!entries.is_empty());
 	entries
 }
+
+#[test]
+fn extension_package_writes_and_links_declared_fonts() {
+	let toml = format!(
+		"{COMMONPLACE}\n[theme.colors]\nbrand = \"#2563eb\"\n[theme.fonts.display]\nfamily = \
+		 \"Bricolage Grotesque\"\nfaces = [{{ file = \"fonts/Bricolage-ExtraBold.ttf\", weight = \
+		 800 }}]\n"
+	);
+	let config = config(&toml);
+	let extension = config.extension.as_ref().unwrap();
+	let temp = tempfile::tempdir().unwrap();
+	let pkg = temp.path().join("pkg");
+	let assets = temp.path().join("assets");
+	let out = temp.path().join("out");
+	std::fs::create_dir_all(&pkg).unwrap();
+	std::fs::create_dir_all(assets.join("fonts")).unwrap();
+	std::fs::write(pkg.join("commonplace_app.js"), "// wasm glue").unwrap();
+	std::fs::write(assets.join("app.css"), "body {}").unwrap();
+	std::fs::write(assets.join("fonts/Bricolage-ExtraBold.ttf"), b"\0\x01\0\0").unwrap();
+
+	let input = ManifestInput {
+		browser: Browser::Chromium,
+		config: &config,
+		extension,
+		plugin_permissions: &[],
+		icons: &[],
+		dev: None,
+	};
+	write_package(
+		&out,
+		&input,
+		&Module {
+			stem: "commonplace_app",
+		},
+		&pkg,
+		&assets,
+		None,
+	)
+	.unwrap();
+
+	let theme_css = std::fs::read_to_string(out.join("leptoskit-theme.css")).unwrap();
+	assert!(theme_css.contains("--brand: #2563eb;"), "{theme_css}");
+
+	let fonts_css = std::fs::read_to_string(out.join("leptoskit-fonts.css")).unwrap();
+	assert!(
+		fonts_css.contains("font-family: \"Bricolage Grotesque\""),
+		"{fonts_css}"
+	);
+	assert!(
+		fonts_css.contains("url(\"assets/fonts/Bricolage-ExtraBold.ttf\")"),
+		"{fonts_css}"
+	);
+	assert!(fonts_css.contains("font-weight: 800;"), "{fonts_css}");
+	assert!(
+		fonts_css.contains("--display: \"Bricolage Grotesque\""),
+		"{fonts_css}"
+	);
+
+	for page in ["popup.html", "options.html", "overlay.html"] {
+		let html = std::fs::read_to_string(out.join(page)).unwrap();
+		let theme_pos = html
+			.find("<link rel=\"stylesheet\" href=\"leptoskit-theme.css\" />")
+			.unwrap_or_else(|| panic!("{page} missing leptoskit-theme.css link: {html}"));
+		let fonts_pos = html
+			.find("<link rel=\"stylesheet\" href=\"leptoskit-fonts.css\" />")
+			.unwrap_or_else(|| panic!("{page} missing leptoskit-fonts.css link: {html}"));
+		let app_pos = html
+			.find("<link rel=\"stylesheet\" href=\"assets/app.css\" />")
+			.unwrap_or_else(|| panic!("{page} missing assets/app.css link: {html}"));
+		assert!(
+			theme_pos < fonts_pos && fonts_pos < app_pos,
+			"{page} should link theme before fonts before app.css"
+		);
+	}
+}

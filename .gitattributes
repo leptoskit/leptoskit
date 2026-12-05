@@ -21,3 +21,7 @@ crates/leptoskit_rpc_codegen/src/templates/** text eol=lf
 crates/leptoskit_bridge_ffi/tests/fixtures/*.bin binary
 crates/leptoskit_bridge_ffi/tests/fixtures/*.json text eol=lf
 crates/leptoskit_bridge_ffi/android-tests/RenderBatchFixture.kt text eol=lf
+
+# A signature covers exact bytes: the SAML fixtures and the responses real
+# identity providers sent keep theirs on every platform.
+crates/leptoskit_auth/tests/data/saml/** -text

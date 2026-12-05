@@ -67,5 +67,6 @@ pub use state::SubmitOutcome;
 pub use state::Values;
 pub use state::submit;
 pub use view::field_wiring;
+pub use view::form_element;
 pub use view::input;
 pub use view::submit_button;

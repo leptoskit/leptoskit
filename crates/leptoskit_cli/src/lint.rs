@@ -45,6 +45,10 @@ const HOST_PLATFORMS: [Platform; 6] = [
 
 /// Checks the project with the leptoskit rules and clippy.
 #[derive(Debug, clap::Args)]
+#[expect(
+	clippy::struct_excessive_bools,
+	reason = "CLI flags map directly to boolean options"
+)]
 pub struct LintArgs {
 	/// Files or directories for the leptoskit rules; the whole project by
 	/// default. clippy checks the workspace, excluding host crates whose
@@ -56,6 +60,15 @@ pub struct LintArgs {
 	/// Fail on warnings as well as errors.
 	#[arg(long)]
 	pub deny_warnings: bool,
+	/// Discover and lint every `leptoskit.toml` project under the current
+	/// directory (or given paths) and aggregate the results.
+	#[arg(long)]
+	pub workspaces: bool,
+	/// List `snake_case` functions returning views (`IntoView`, `AnyView`,
+	/// `Element`, `Fragment`) that are candidates to migrate to `PascalCase`
+	/// `#[component]` functions.
+	#[arg(long)]
+	pub suggest_components: bool,
 	/// Arguments passed on to clippy, such as `-- -W clippy::nursery`.
 	#[arg(last = true, value_name = "CLIPPY_ARGS")]
 	pub clippy_args: Vec<String>,
@@ -82,17 +95,115 @@ struct ClippyReport {
 /// or either check fails.
 pub fn run(args: &LintArgs) -> anyhow::Result<()> {
 	let cwd = std::env::current_dir().context("read the current directory")?;
+
+	if args.workspaces {
+		return run_workspaces(&cwd, args);
+	}
+
 	let root = LeptoskitConfig::find_root().unwrap_or_else(|_| cwd.clone());
+	let paths = if args.paths.is_empty() {
+		vec![root.clone()]
+	} else {
+		args.paths.clone()
+	};
+	run_single(&root, &paths, &cwd, args)
+}
+
+fn run_workspaces(cwd: &Path, args: &LintArgs) -> anyhow::Result<()> {
+	let search_roots = if args.paths.is_empty() {
+		vec![cwd.to_path_buf()]
+	} else {
+		args.paths.clone()
+	};
+	let projects = leptoskit_lint::discover_projects(&search_roots)?;
+	anyhow::ensure!(
+		!projects.is_empty(),
+		"no `{}` found under {}",
+		leptoskit_config::CONFIG_FILE,
+		search_roots
+			.iter()
+			.map(|p| p.display().to_string())
+			.collect::<Vec<_>>()
+			.join(", ")
+	);
+
+	ui::heading(
+		"lint",
+		format!("{} (monorepo)", ui::count(projects.len(), "project")),
+	);
+
+	let mut summary = ui::Summary::default();
+	for project_root in &projects {
+		let label = project_root
+			.strip_prefix(cwd)
+			.ok()
+			.filter(|rel| !rel.as_os_str().is_empty())
+			.map_or_else(
+				|| project_root.display().to_string(),
+				|rel| rel.to_string_lossy().replace('\\', "/"),
+			);
+		let config_path = project_root.join(leptoskit_config::CONFIG_FILE);
+		let config = LintConfig::load_from_file(&config_path)?;
+		let clippy_wanted = config.clippy && !args.no_clippy;
+
+		let clippy = clippy_wanted.then(|| {
+			let root = project_root.clone();
+			let extra = args.clippy_args.clone();
+			let deny_warnings = args.deny_warnings;
+			let excludes = clippy_host_excludes(&root);
+			let features = prepare_hosts(&root);
+			std::thread::spawn(move || {
+				run_clippy(&root, deny_warnings, &extra, &excludes, &features)
+			})
+		});
+
+		let started = Instant::now();
+		let report = leptoskit_lint::lint_paths(std::slice::from_ref(project_root))?;
+		let rules_elapsed = started.elapsed();
+
+		let clippy = match clippy {
+			Some(handle) => Some(
+				handle
+					.join()
+					.map_err(|_| anyhow::anyhow!("the clippy thread panicked"))??,
+			),
+			None => None,
+		};
+
+		print_reports(
+			cwd,
+			&report,
+			clippy.as_ref(),
+			args.suggest_components,
+			std::slice::from_ref(project_root),
+		)?;
+
+		let mut detail = vec![ui::count(report.files, "file")];
+		let total_errors = report.errors() + clippy.as_ref().map_or(0, |c| c.errors);
+		let total_warnings = report.warnings() + clippy.as_ref().map_or(0, |c| c.warnings);
+		let clippy_failed = clippy.as_ref().is_some_and(|c| c.failure.is_some());
+		detail.push(
+			problems(total_errors, total_warnings).unwrap_or_else(|| "no problems".to_owned()),
+		);
+		let row_outcome = if clippy_failed {
+			Outcome::Failed
+		} else {
+			outcome(total_errors, total_warnings, args.deny_warnings)
+		};
+		summary.row(row_outcome, label, detail.join(" · "), Some(rules_elapsed));
+	}
+
+	summary.print();
+	anyhow::ensure!(!summary.failed(), "lint found problems to fix");
+	Ok(())
+}
+
+fn run_single(root: &Path, paths: &[PathBuf], cwd: &Path, args: &LintArgs) -> anyhow::Result<()> {
 	let config_path = root.join(leptoskit_config::CONFIG_FILE);
 	let config = if config_path.is_file() {
 		LintConfig::load_from_file(&config_path)?
 	} else {
 		LintConfig::default()
-	};
-	let paths = if args.paths.is_empty() {
-		vec![root.clone()]
-	} else {
-		args.paths.clone()
 	};
 
 	let name = root.file_name().map_or_else(
@@ -104,7 +215,7 @@ pub fn run(args: &LintArgs) -> anyhow::Result<()> {
 	let clippy_wanted = config.clippy && !args.no_clippy;
 
 	let clippy = clippy_wanted.then(|| {
-		let root = root.clone();
+		let root = root.to_path_buf();
 		let extra = args.clippy_args.clone();
 		let deny_warnings = args.deny_warnings;
 		let excludes = clippy_host_excludes(&root);
@@ -113,7 +224,7 @@ pub fn run(args: &LintArgs) -> anyhow::Result<()> {
 	});
 
 	let started = Instant::now();
-	let report = leptoskit_lint::lint_paths(&paths)?;
+	let report = leptoskit_lint::lint_paths(paths)?;
 	let rules_elapsed = started.elapsed();
 
 	let clippy = match clippy {
@@ -125,29 +236,13 @@ pub fn run(args: &LintArgs) -> anyhow::Result<()> {
 		None => None,
 	};
 
-	// Everything prints once clippy is done, so the progress line it shows
-	// while it builds never splits a diagnostic.
-	let mut out = anstream::stdout().lock();
-
-	for diagnostic in &report.diagnostics {
-		let _ = writeln!(
-			out,
-			"{}",
-			leptoskit_lint::render_diagnostic(diagnostic, &cwd)
-		);
-	}
-
-	if let Some(clippy) = &clippy {
-		for rendered in &clippy.rendered {
-			let _ = writeln!(out, "{rendered}\n");
-		}
-
-		if let Some(failure) = &clippy.failure {
-			let _ = writeln!(out, "{failure}\n");
-		}
-	}
-
-	drop(out);
+	print_reports(
+		cwd,
+		&report,
+		clippy.as_ref(),
+		args.suggest_components,
+		paths,
+	)?;
 
 	let mut summary = ui::Summary::default();
 	let mut rules_detail = vec![ui::count(report.files, "file")];
@@ -206,6 +301,52 @@ pub fn run(args: &LintArgs) -> anyhow::Result<()> {
 	summary.print();
 
 	anyhow::ensure!(!summary.failed(), "lint found problems to fix");
+	Ok(())
+}
+
+fn print_reports(
+	cwd: &Path,
+	report: &leptoskit_lint::Report,
+	clippy: Option<&ClippyReport>,
+	suggest_components: bool,
+	paths: &[PathBuf],
+) -> anyhow::Result<()> {
+	let suggestions = if suggest_components {
+		leptoskit_lint::suggest_components(paths)?
+	} else {
+		Vec::new()
+	};
+
+	// Everything prints once clippy is done, so the progress line it shows
+	// while it builds never splits a diagnostic.
+	let mut out = anstream::stdout().lock();
+
+	for diagnostic in &report.diagnostics {
+		let _ = writeln!(
+			out,
+			"{}",
+			leptoskit_lint::render_diagnostic(diagnostic, cwd)
+		);
+	}
+
+	for suggestion in &suggestions {
+		let _ = writeln!(
+			out,
+			"{}",
+			leptoskit_lint::render_suggestion(suggestion, cwd)
+		);
+	}
+
+	if let Some(clippy) = clippy {
+		for rendered in &clippy.rendered {
+			let _ = writeln!(out, "{rendered}\n");
+		}
+
+		if let Some(failure) = &clippy.failure {
+			let _ = writeln!(out, "{failure}\n");
+		}
+	}
+
 	Ok(())
 }
 
@@ -466,6 +607,8 @@ mod tests {
 				paths: Vec::new(),
 				no_clippy: false,
 				deny_warnings: true,
+				workspaces: false,
+				suggest_components: false,
 				clippy_args: Vec::new(),
 			})
 			.expect("fresh workspace passes both lint stages");
@@ -493,6 +636,58 @@ mod tests {
 			String::from_utf8_lossy(&result.stdout),
 			String::from_utf8_lossy(&result.stderr)
 		);
+	}
+
+	#[test]
+	fn workspaces_mode_lints_every_project_with_its_own_config() {
+		let dir = tempfile::tempdir().unwrap();
+		// Project A: clean builder-mode app
+		let app_a = dir.path().join("app");
+		std::fs::create_dir_all(app_a.join("src")).unwrap();
+		std::fs::write(
+			app_a.join("leptoskit.toml"),
+			"[app]\nname = \"app_a\"\n[lint]\nmarkup = \"builder\"\n",
+		)
+		.unwrap();
+		std::fs::write(
+			app_a.join("src/lib.rs"),
+			"pub fn helper_card() -> Element { View() }\n",
+		)
+		.unwrap();
+
+		// Project B: missing #[component] on capitalized view fn -> fails with --deny-warnings
+		let app_b = dir.path().join("extension");
+		std::fs::create_dir_all(app_b.join("src")).unwrap();
+		std::fs::write(
+			app_b.join("leptoskit.toml"),
+			"[app]\nname = \"app_b\"\n[lint.rules]\ncomponent_attribute = \"deny\"\n",
+		)
+		.unwrap();
+		std::fs::write(
+			app_b.join("src/lib.rs"),
+			"pub fn MissingAttr() -> Element { View() }\n",
+		)
+		.unwrap();
+
+		let args = LintArgs {
+			paths: vec![dir.path().to_path_buf()],
+			no_clippy: true,
+			deny_warnings: true,
+			workspaces: true,
+			suggest_components: true,
+			clippy_args: Vec::new(),
+		};
+		let err =
+			run_workspaces(dir.path(), &args).expect_err("project B violates component_attribute");
+		assert!(err.to_string().contains("lint found problems"), "{err}");
+
+		// Fix Project B and re-run: both projects pass cleanly!
+		std::fs::write(
+			app_b.join("src/lib.rs"),
+			"#[component]\npub fn HasAttr() -> Element { View() }\n",
+		)
+		.unwrap();
+		run_workspaces(dir.path(), &args).expect("all workspace projects pass");
 	}
 
 	#[test]

@@ -418,5 +418,27 @@ pub fn Popover(anchor: impl Into<String>, open: bool) -> Element {
 	Element::popover(anchor, open)
 }
 
+/// A form container that groups named controls and coordinates submission.
+///
+/// On the web this renders a native `<form>` element supporting progressive
+/// enhancement (`action`, `method`, `enctype`, `novalidate`) as well as
+/// reactive `on_submit` handlers. On native platforms it lays out its children
+/// like a `View` and dispatches `on_submit` when a descendant submit `Button`
+/// is pressed or an input submits.
+#[cfg_attr(feature = "devtools", track_caller)]
+pub fn Form() -> Element {
+	Element::form()
+}
+
+/// A non-visual named form field (`<input type="hidden">` on web, hidden
+/// zero-size element on native) for posting tokens, identifiers, or state with
+/// a [`Form`].
+#[cfg_attr(feature = "devtools", track_caller)]
+pub fn HiddenInput(name: impl Into<String>, value: impl Into<String>) -> Element {
+	Element::hidden_input(name, value)
+}
+
 tag!(Modal => Modal(false));
 tag!(Popover => Popover("", false));
+tag!(Form => Form());
+tag!(HiddenInput => HiddenInput("", ""));

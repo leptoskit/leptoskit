@@ -209,3 +209,9 @@ ios = ["native", "leptoskit/ios", "dep:serde_json"]
 ```
 
 Keep the entries the starter put in each feature; add yours after them. Your app compiles to WebAssembly on every native platform, so a dependency added here must build for `wasm32-unknown-unknown`. Crates that call UIKit, Android's Java APIs, or other operating system libraries can't. Put those in the platform's folder, such as `ios/Cargo.toml`, or use a [runtime plugin](../platforms/plugins.md).
+
+## Pinning `wasm-bindgen`
+
+Web and browser-extension builds run `wasm-bindgen` in-process inside the `leptoskit` CLI, which requires the `wasm-bindgen` version locked in `Cargo.lock` to share its schema with the embedded CLI version. Projects created by `leptoskit new` pin `wasm-bindgen = "=…"` in their app `Cargo.toml` automatically.
+
+If you scaffold a hand-written or nested workspace inside a larger monorepo, add the matching pin to your workspace `[workspace.dependencies]` (or run the `--manifest-path` `cargo update --package wasm-bindgen --precise …` command printed by `leptoskit doctor`) so a routine lockfile refresh does not drift past the embedded `wasm-bindgen`. On native-only projects (`app.platforms` without `web` or `extension`), `leptoskit doctor` reports a `wasm-bindgen` drift as advisory rather than a hard failure because native guest builds do not run `wasm-bindgen`.

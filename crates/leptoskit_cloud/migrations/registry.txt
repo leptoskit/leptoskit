@@ -35,3 +35,8 @@
 20261204T232656_organizations
 20261205T011604_organization_domains
 20261205T023813_organization_sso
+20261205T044405_saml_sso
+20261205T064034_directory_sync
+20261205T071652_setup_links
+20261205T081633_sso_tests
+20261205T091123_organizations_in_auth

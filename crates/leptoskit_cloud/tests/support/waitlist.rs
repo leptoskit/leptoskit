@@ -3,10 +3,10 @@
 //! operator lets them in, oldest first, with a plan or the trial.
 
 use leptoskit_auth::Account;
+use leptoskit_auth::Invitation;
+use leptoskit_auth::InvitationOutcome;
 use leptoskit_cloud::tables::AuditEvent;
-use leptoskit_cloud::tables::Invitation;
 use leptoskit_cloud::tables::NewCloudGrant;
-use leptoskit_cloud::tables::NewMembership;
 use leptoskit_cloud::tables::NewWaitlistEntry;
 use leptoskit_db::Id;
 use serde_json::Value;
@@ -561,25 +561,18 @@ pub async fn concurrent_acceptances_of_an_invitation_answer_alike(app: &App) {
 		let token = app
 			.invite(As::Session(&ops), &team, "mia@example.com", "developer")
 			.await;
+		let mia_address = leptoskit_db::Email::parse("mia@example.com").expect("an address");
 		let invitation = Invitation::query()
-			.filter(|row| row.email.eq("mia@example.com"))
+			.filter(|row| row.email.eq(mia_address.clone()))
 			.one(&app.system())
 			.await
 			.expect("the invitation");
 		let blocker = app.system().begin().await.expect("begin the blocker");
-		NewMembership {
-			organization_id: invitation.organization_id,
-			account_id: account,
-			role: invitation.role,
-		}
-		.insert(&blocker)
-		.await
-		.expect("the blocker's membership");
-		Invitation::update()
-			.filter(|row| row.id.eq(invitation.id))
-			.set(|row| row.accepted_at, Some(leptoskit_db::now()))
-			.set(|row| row.accepted_by, Some(account))
-			.run(&blocker)
+		let rows = leptoskit_auth::organization_rows(&blocker);
+		rows.add_member(invitation.organization_id, account, &invitation.role)
+			.await
+			.expect("the blocker's membership");
+		rows.close_invitation(invitation.id, InvitationOutcome::Accepted)
 			.await
 			.expect("the blocker's acceptance");
 		let accept = app.call(

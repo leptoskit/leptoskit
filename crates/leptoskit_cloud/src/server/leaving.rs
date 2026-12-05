@@ -17,22 +17,28 @@
 
 use leptoskit_auth::Account;
 use leptoskit_auth::AuthError;
+use leptoskit_auth::Invitation;
+use leptoskit_auth::InvitationOutcome;
+use leptoskit_auth::Membership;
 use leptoskit_auth::OnDeleteAccount;
+use leptoskit_auth::Organization;
+use leptoskit_auth::organization_rows;
 use leptoskit_db::Id;
 use leptoskit_db::Tx;
 
 use super::audit;
 use super::audit::Actor;
+use super::organizations::Directory as _;
+use super::organizations::Org;
+use super::organizations::writing;
 use crate::access::Role;
 use crate::billing::SubscriptionStatus;
 use crate::tables::ApiToken;
 use crate::tables::BillingAccount;
 use crate::tables::CloudGrant;
-use crate::tables::Invitation;
-use crate::tables::Membership;
 use crate::tables::Operator;
-use crate::tables::Organization;
 use crate::tables::Project;
+use crate::tables::Tenant;
 use crate::tables::WaitlistEntry;
 
 /// Where the audit log says these changes came from.
@@ -65,7 +71,7 @@ struct Plan {
 	/// projects web and api in ana".
 	first: Vec<String>,
 	/// Organisations only they are in, which go with them.
-	delete: Vec<Organization>,
+	delete: Vec<Org>,
 	/// Their memberships of organisations others stay in.
 	leave: Vec<Membership>,
 	/// Whether they're an operator, with someone else to carry on.
@@ -74,30 +80,28 @@ struct Plan {
 
 async fn plan(tx: &Tx, account: Id<Account>) -> leptoskit_db::Result<Plan> {
 	let mut plan = Plan::default();
+	let directory = tx.directory()?;
 	let memberships = Membership::query()
 		.filter(|row| row.account_id.eq(account))
 		.order_by(|row| row.created_at.asc())
-		.all(tx)
+		.all(&directory)
 		.await?;
 
 	for membership in memberships {
 		let organization_id = membership.organization_id;
-		let Some(organization) = Organization::query()
-			.filter(|row| row.id.eq(organization_id))
-			.first(tx)
-			.await?
-		else {
+		let Some(organization) = Org::find(tx, organization_id).await? else {
 			continue;
 		};
 		let others = Membership::query()
 			.filter(|row| row.organization_id.eq(organization_id) & row.account_id.ne(account))
-			.all(tx)
+			.all(&directory)
 			.await?;
 
 		if !others.is_empty() {
-			let another_owner = others.iter().any(|row| row.role == Role::Owner);
+			let owner = |row: &Membership| Role::from_auth_name(&row.role) == Role::Owner;
+			let another_owner = others.iter().any(owner);
 
-			if membership.role == Role::Owner && !another_owner {
+			if owner(&membership) && !another_owner {
 				plan.first.push(format!(
 					"make someone else an owner of {}",
 					organization.slug
@@ -109,35 +113,9 @@ async fn plan(tx: &Tx, account: Id<Account>) -> leptoskit_db::Result<Plan> {
 			continue;
 		}
 
-		let mut ready = true;
-		let projects = Project::query()
-			.filter(|row| row.organization_id.eq(organization_id))
-			.all(tx)
-			.await?;
-
-		if !projects.is_empty() {
-			ready = false;
-			let mut names: Vec<String> = projects.into_iter().map(|project| project.slug).collect();
-			names.sort();
-			plan.first.push(format!(
-				"delete the {} {} in {}",
-				if names.len() == 1 {
-					"project"
-				} else {
-					"projects"
-				},
-				and_list(&names),
-				organization.slug
-			));
-		}
-
-		if renews(tx, organization_id).await? {
-			ready = false;
-			plan.first.push(format!(
-				"cancel {}'s subscription on its Billing page",
-				organization.slug
-			));
-		}
+		let first = before_deleting(tx, &organization).await?;
+		let ready = first.is_empty();
+		plan.first.extend(first);
 
 		if ready {
 			plan.delete.push(organization);
@@ -166,6 +144,50 @@ async fn plan(tx: &Tx, account: Id<Account>) -> leptoskit_db::Result<Plan> {
 	Ok(plan)
 }
 
+/// What has to happen before `organization` can be deleted, as clauses
+/// such as "delete the projects web and api in ana": its projects go
+/// first, since they run on clusters, and so does a subscription that will
+/// charge again. None when it can go now.
+///
+/// # Errors
+///
+/// When the database fails.
+pub(crate) async fn before_deleting(
+	tx: &Tx,
+	organization: &Org,
+) -> leptoskit_db::Result<Vec<String>> {
+	let organization_id = organization.id;
+	let mut first = Vec::new();
+	let projects = Project::query()
+		.filter(|row| row.organization_id.eq(organization_id))
+		.all(tx)
+		.await?;
+
+	if !projects.is_empty() {
+		let mut names: Vec<String> = projects.into_iter().map(|project| project.slug).collect();
+		names.sort();
+		first.push(format!(
+			"delete the {} {} in {}",
+			if names.len() == 1 {
+				"project"
+			} else {
+				"projects"
+			},
+			and_list(&names),
+			organization.slug
+		));
+	}
+
+	if renews(tx, organization_id).await? {
+		first.push(format!(
+			"cancel {}'s subscription on its Billing page",
+			organization.slug
+		));
+	}
+
+	Ok(first)
+}
+
 /// Whether `organization`'s subscription will charge again, on either
 /// rail. One that ends when what's paid for runs out won't, and neither
 /// will one that's over; one whose status this build doesn't know might.
@@ -184,13 +206,15 @@ async fn renews(tx: &Tx, organization: Id<Organization>) -> leptoskit_db::Result
 	}))
 }
 
-async fn carry_out(tx: &Tx, account: Id<Account>, plan: Plan) -> leptoskit_db::Result<()> {
+async fn carry_out(tx: &Tx, account: Id<Account>, plan: Plan) -> leptoskit_auth::Result<()> {
 	let actor = Actor::Person(account);
 	let now = leptoskit_db::now();
+	let directory = writing(tx)?;
+	let rows = organization_rows(&directory);
 
 	for membership in plan.leave {
 		let organization_id = membership.organization_id;
-		membership.destroy(tx).await?;
+		rows.remove_member(&membership).await?;
 		// Their tokens and the invitations they sent stop with them.
 		ApiToken::update()
 			.filter(|token| {
@@ -201,19 +225,21 @@ async fn carry_out(tx: &Tx, account: Id<Account>, plan: Plan) -> leptoskit_db::R
 			.set(|token| token.revoked_at, Some(now))
 			.run(tx)
 			.await?;
-		Invitation::update()
+		let sent = Invitation::query()
 			.filter(|row| {
 				row.organization_id.eq(organization_id)
-					& row.invited_by.eq(account)
-					& row.accepted_at.is_null()
-					& row.revoked_at.is_null()
+					& row.invited_by.eq(Some(account))
+					& row.closed_at.is_null()
 			})
-			.set(|row| row.revoked_at, Some(now))
-			.run(tx)
+			.all(&directory)
 			.await?;
+		for invitation in sent {
+			rows.close_invitation(invitation.id, InvitationOutcome::Revoked)
+				.await?;
+		}
 		// Their personal organisation, if others are in it, carries on as
 		// a team's.
-		Organization::update()
+		Tenant::update()
 			.filter(|row| row.id.eq(organization_id) & row.personal_owner.eq(Some(account)))
 			.set(|row| row.personal_owner, None)
 			.run(tx)
@@ -234,7 +260,7 @@ async fn carry_out(tx: &Tx, account: Id<Account>, plan: Plan) -> leptoskit_db::R
 		let target = format!("{} {}", organization.id, organization.slug);
 		let organization_id = organization.id;
 		// Its memberships, invitations, tokens and bill go with it.
-		organization.destroy(tx).await?;
+		rows.delete(organization_id).await?;
 		audit::record(
 			tx,
 			&actor,
@@ -264,7 +290,7 @@ async fn carry_out(tx: &Tx, account: Id<Account>, plan: Plan) -> leptoskit_db::R
 }
 
 /// `a`, `a and b`, or `a, b and c`.
-fn and_list(items: &[String]) -> String {
+pub(crate) fn and_list(items: &[String]) -> String {
 	match items {
 		[] => String::new(),
 		[only] => only.clone(),

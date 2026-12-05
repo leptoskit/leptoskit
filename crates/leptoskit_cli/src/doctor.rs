@@ -644,25 +644,45 @@ fn devtools_outcome(package: &crate::wasm::MetadataPackage) -> Result<String, St
 	}
 }
 
-/// The project's wasm-bindgen compatibility, when run inside a project.
-fn project_check() -> Option<Check> {
-	let outcome = match LeptoskitConfig::load() {
-		Err(ConfigError::NotFound) => return None,
-		Err(error) => Err(format!("{:#}", anyhow::Error::from(error))),
-		Ok((_, root)) => match find_lockfile(&root) {
-			None => Ok("no Cargo.lock yet; `leptoskit build` creates one".to_owned()),
-			Some(lockfile) => lockfile_compatibility(&lockfile),
-		},
-	};
-
-	Some(Check {
-		name: "project wasm-bindgen",
-		required: true,
-		outcome,
-	})
+/// Whether the project targets a platform whose build runs `wasm-bindgen`.
+/// Native-only apps compile a raw guest ABI and never invoke `wasm-bindgen`.
+fn uses_wasm_bindgen(config: &LeptoskitConfig) -> bool {
+	config.app.platforms.is_empty()
+		|| config
+			.app
+			.platforms
+			.iter()
+			.any(|platform| matches!(platform, Platform::Web | Platform::Extension))
 }
 
-fn lockfile_compatibility(lockfile: &Path) -> Result<String, String> {
+/// The project's wasm-bindgen compatibility, when run inside a project.
+fn project_check() -> Option<Check> {
+	match LeptoskitConfig::load() {
+		Err(ConfigError::NotFound) => None,
+		Err(error) => Some(Check {
+			name: "project wasm-bindgen",
+			required: true,
+			outcome: Err(format!("{:#}", anyhow::Error::from(error))),
+		}),
+		Ok((config, root)) => Some(project_check_for(&config, &root)),
+	}
+}
+
+fn project_check_for(config: &LeptoskitConfig, root: &Path) -> Check {
+	let required = uses_wasm_bindgen(config);
+	let outcome = match find_lockfile(root) {
+		None => Ok("no Cargo.lock yet; `leptoskit build` creates one".to_owned()),
+		Some(lockfile) => lockfile_compatibility(&lockfile, required),
+	};
+
+	Check {
+		name: "project wasm-bindgen",
+		required,
+		outcome,
+	}
+}
+
+fn lockfile_compatibility(lockfile: &Path, required: bool) -> Result<String, String> {
 	let contents = std::fs::read_to_string(lockfile)
 		.map_err(|error| format!("could not read {}: {error}", lockfile.display()))?;
 
@@ -673,7 +693,11 @@ fn lockfile_compatibility(lockfile: &Path) -> Result<String, String> {
 			crate::wasm::embedded_wasm_bindgen()
 		)),
 		Ok(BindgenCompatibility::Mismatch { locked }) => {
-			Err(crate::wasm::mismatch_message(&locked))
+			let mut message = crate::wasm::mismatch_message_for(lockfile, &locked);
+			if !required {
+				message.push_str(" (native-only builds do not run wasm-bindgen)");
+			}
+			Err(message)
 		}
 		Err(error) => Err(format!("{error:#}")),
 	}
@@ -797,5 +821,41 @@ mod tests {
 		assert_eq!(java_major("17.0.11"), 17);
 		assert_eq!(java_major("1.8.0_392"), 8);
 		assert_eq!(java_major(" nonsense "), 0);
+	}
+
+	#[test]
+	fn wasm_bindgen_check_is_advisory_for_native_only_and_names_nested_lockfile() {
+		let dir = tempfile::tempdir().unwrap();
+		let nested = dir.path().join("app/native");
+		std::fs::create_dir_all(&nested).unwrap();
+		let lockfile = nested.join("Cargo.lock");
+		std::fs::write(
+			&lockfile,
+			"[[package]]\nname = \"wasm-bindgen\"\nversion = \"0.2.999\"\n",
+		)
+		.unwrap();
+
+		let mut native_only = LeptoskitConfig::default();
+		native_only.app.platforms = vec![Platform::Android, Platform::Ios];
+		let check = super::project_check_for(&native_only, &nested);
+		assert!(
+			!check.required,
+			"native-only projects do not run wasm-bindgen"
+		);
+		let message = check.outcome.expect_err("mismatch reported");
+		assert!(message.contains("Cargo.lock"), "{message}");
+		assert!(message.contains("--manifest-path"), "{message}");
+		assert!(
+			message.contains("native-only builds do not run wasm-bindgen"),
+			"{message}"
+		);
+
+		let mut web_app = LeptoskitConfig::default();
+		web_app.app.platforms = vec![Platform::Web, Platform::Ios];
+		let check = super::project_check_for(&web_app, &nested);
+		assert!(check.required, "web projects require matching wasm-bindgen");
+		let message = check.outcome.expect_err("mismatch reported");
+		assert!(message.contains("--manifest-path"), "{message}");
+		assert!(message.contains("[workspace.dependencies]"), "{message}");
 	}
 }

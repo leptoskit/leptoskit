@@ -368,6 +368,34 @@ pub enum EventKind {
 	/// They removed an organization's single sign-on. `detail` names the
 	/// organization.
 	SsoConnectionRemoved,
+	/// They made or replaced the token an organization's identity provider
+	/// syncs its directory with. `detail` names the organization.
+	DirectoryTokenCreated,
+	/// They turned off an organization's directory sync. `detail` names
+	/// the organization.
+	DirectoryRemoved,
+	/// Their organization's directory turned them off: the account was
+	/// disabled, as the organization manages it, or else they were taken
+	/// out of the organization. `detail` names it.
+	Deprovisioned,
+	/// Their organization's directory turned them back on. `detail` names
+	/// it.
+	Reprovisioned,
+	/// They made a setup link for an organization's IT admin. `detail`
+	/// names the organization.
+	SetupLinkCreated,
+	/// They ended an organization's setup link before it expired.
+	/// `detail` names the organization.
+	SetupLinkRevoked,
+	/// They opened an organization's setup link, which lets them set it up
+	/// from then on. `detail` names the organization.
+	SetupLinkClaimed,
+	/// They said they finished setting an organization up, which ended its
+	/// setup link. `detail` names the organization.
+	SetupFinished,
+	/// They ran a test sign-in through an organization's single sign-on.
+	/// `detail` names the organization.
+	SsoTested,
 }
 
 /// The audit trail: what happened to an account, and from where. Never
@@ -828,10 +856,22 @@ pub struct MembershipRequest {
 	pub created_at: Timestamp,
 }
 
+/// Which protocol an organization's single sign-on speaks. The API and the
+/// database spell it `oidc` or `saml`.
+#[derive(Enum, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SsoProtocol {
+	/// OpenID Connect: the provider's issuer, and the app's client there.
+	#[default]
+	Oidc,
+	/// SAML 2.0: the identity provider's entity ID, where it takes sign-in
+	/// requests, and the certificates it signs with.
+	Saml,
+}
+
 /// An organization's single sign-on: its people sign in at their company's
-/// identity provider, such as Okta or Entra ID, over OpenID Connect. Only
-/// addresses at the domains the organization proved by DNS sign in through
-/// it, and someone typing one is sent there.
+/// identity provider, such as Okta or Entra ID, over OpenID Connect or
+/// SAML. Only addresses at the domains the organization proved by DNS sign
+/// in through it, and someone typing one is sent there.
 #[table(name = "sso_connections", pack = "auth", unique(organization_id))]
 #[policy(select, |_, _| leptoskit_db::Expr::never())]
 pub struct SsoConnection {
@@ -841,25 +881,186 @@ pub struct SsoConnection {
 	/// What people call the provider, such as "Okta".
 	#[db(min_len = 1, max_len = 100)]
 	pub name: String,
-	/// The provider's issuer, an `https` URL, whose discovery document
-	/// names its endpoints.
+	/// Which protocol it speaks. Connections made before SAML speak
+	/// OpenID Connect.
+	#[db(default = "oidc")]
+	pub protocol: SsoProtocol,
+	/// OpenID Connect: the provider's issuer, an `https` URL, whose
+	/// discovery document names its endpoints. SAML: the identity
+	/// provider's entity ID, which its responses name as their issuer.
 	#[db(min_len = 9, max_len = 2048)]
 	pub issuer: String,
-	/// The app's client ID there.
+	/// OpenID Connect: the app's client ID there. SAML connections have
+	/// none.
 	#[db(min_len = 1, max_len = 512)]
-	pub client_id: String,
+	pub client_id: Option<String>,
 	/// The client secret, sealed with the server's keys. `None` for a
 	/// public client, which PKCE alone protects.
 	#[db(private)]
 	pub client_secret: Option<Vec<u8>>,
 	/// Whether people sign in through it now.
 	pub enabled: bool,
+	/// SAML: where the identity provider takes sign-in requests, by HTTP
+	/// redirect.
+	#[db(max_len = 2048)]
+	pub sso_url: Option<String>,
+	/// SAML: the certificates whose keys may sign its responses, as PEM:
+	/// more than one while it rotates its key.
+	#[db(max_len = 32768)]
+	pub certificates: Option<String>,
 	/// Whether the provider saying it asked for a second factor (its ID
-	/// token's `amr`) counts as the app's second step.
+	/// token's `amr`, or a SAML assertion's authentication context)
+	/// counts as the app's second step.
 	pub trust_idp_mfa: bool,
+	/// When someone who sets it up last ran a test sign-in through it,
+	/// which signs no one in. Changing where it signs in, or how, forgets
+	/// the test.
+	pub tested_at: Option<Timestamp>,
+	/// Why the last test failed; `None` when the provider said who
+	/// signed in.
+	#[db(max_len = 1000)]
+	pub test_error: Option<String>,
+	/// The address the provider vouched for in the last test.
+	#[db(private)]
+	pub test_email: Option<leptoskit_db::Email>,
+	/// The provider's ID for whoever signed in to the last test.
+	#[db(max_len = 255, private)]
+	pub test_subject: Option<String>,
+	/// Whether the provider said it asked for a second factor in the last
+	/// test.
+	#[db(default = false)]
+	pub test_mfa: bool,
+	/// The names of the claims, or SAML attributes, the provider sent in
+	/// the last test, one a line: what it may be mapping wrong.
+	#[db(max_len = 4000)]
+	pub test_claims: Option<String>,
 	/// Who set it up, while their account exists.
 	#[db(on_delete = set_null, private)]
 	pub created_by: Option<Id<Account>>,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+	#[db(updated_at)]
+	pub updated_at: Timestamp,
+}
+
+/// An organization's directory sync: its identity provider, such as Okta
+/// or Entra ID, adds, changes, and removes its people over SCIM 2.0, with a
+/// bearer token only its hash is kept of.
+#[table(name = "scim_directories", pack = "auth", unique(organization_id))]
+#[policy(select, |_, _| leptoskit_db::Expr::never())]
+pub struct ScimDirectory {
+	pub id: Id<Self>,
+	#[db(on_delete = cascade)]
+	pub organization_id: Id<Organization>,
+	/// The SHA-256 of the bearer token.
+	#[db(unique, secret)]
+	pub token_hash: Vec<u8>,
+	/// The token's last characters, to tell it apart.
+	#[db(min_len = 1, max_len = 8)]
+	pub token_hint: String,
+	/// When the token was made: a new one replaces the old at once.
+	pub token_created_at: Timestamp,
+	/// When the identity provider last called, to the minute.
+	pub last_used_at: Option<Timestamp>,
+	/// Who set it up, while their account exists.
+	#[db(on_delete = set_null, private)]
+	pub created_by: Option<Id<Account>>,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+	#[db(updated_at)]
+	pub updated_at: Timestamp,
+}
+
+/// A link an organization's owner sends its IT admin, who sets up its
+/// domains, single sign-on, or directory sync with it without joining the
+/// organization, as other auth services' setup links do. The first person
+/// to open it signed in claims it, and only they may use it after; one
+/// sent to an address needs that address confirmed on their account. It
+/// works until it expires, its owner ends it, or the IT admin says they're
+/// done, and an organization has one at a time. Only its token's hash is
+/// kept.
+#[table(
+	name = "setup_links",
+	pack = "auth",
+	unique(organization_id),
+	index(account_id)
+)]
+#[policy(select, |_, _| leptoskit_db::Expr::never())]
+pub struct SetupLink {
+	pub id: Id<Self>,
+	#[db(on_delete = cascade)]
+	pub organization_id: Id<Organization>,
+	/// The SHA-256 of the link's token.
+	#[db(unique, secret)]
+	pub token_hash: Vec<u8>,
+	/// The token's last characters, to tell it apart.
+	#[db(min_len = 1, max_len = 8)]
+	pub token_hint: String,
+	/// The address it was sent to: only an account with it confirmed may
+	/// claim it.
+	#[db(private)]
+	pub email: Option<leptoskit_db::Email>,
+	/// Whether it sets up the organization's domains.
+	pub domains: bool,
+	/// Whether it sets up its single sign-on.
+	pub sso: bool,
+	/// Whether it sets up its directory sync.
+	pub directory: bool,
+	/// Who claimed it.
+	#[db(on_delete = cascade)]
+	pub account_id: Option<Id<Account>>,
+	/// When they claimed it.
+	pub claimed_at: Option<Timestamp>,
+	/// When it stops working.
+	pub expires_at: Timestamp,
+	/// Who made it, while their account exists.
+	#[db(on_delete = set_null, private)]
+	pub created_by: Option<Id<Account>>,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+	#[db(updated_at)]
+	pub updated_at: Timestamp,
+}
+
+/// Someone an organization's directory provisioned: the SCIM user its
+/// identity provider keeps, and the account it stands for while they're
+/// active. The row's ID is the user's SCIM `id`.
+#[table(
+	name = "scim_users",
+	pack = "auth",
+	unique(directory_id, user_name_key),
+	index(directory_id, external_id),
+	index(account_id)
+)]
+#[policy(select, |_, _| leptoskit_db::Expr::never())]
+pub struct ScimUser {
+	pub id: Id<Self>,
+	#[db(on_delete = cascade)]
+	pub directory_id: Id<ScimDirectory>,
+	/// Its `userName`, as the identity provider spells it.
+	#[db(min_len = 1, max_len = 256, private)]
+	pub user_name: String,
+	/// Its `userName` lowercased: unique in the directory, as SCIM compares
+	/// it without case.
+	#[db(min_len = 1, max_len = 256, private)]
+	pub user_name_key: String,
+	/// Its `externalId`, the identity provider's own ID for it.
+	#[db(max_len = 512, private)]
+	pub external_id: Option<String>,
+	/// Whether the identity provider has it active: an inactive user has
+	/// no access through the organization.
+	pub active: bool,
+	/// The address it was provisioned with, at one of the organization's
+	/// domains.
+	#[db(private)]
+	pub email: Option<leptoskit_db::Email>,
+	/// The account it stands for, once provisioned.
+	#[db(on_delete = set_null, private)]
+	pub account_id: Option<Id<Account>>,
+	/// The SCIM resource as the identity provider last sent it, as JSON,
+	/// without its `id`, `meta`, or any password.
+	#[db(max_len = 65536, private)]
+	pub resource: String,
 	#[db(created_at)]
 	pub created_at: Timestamp,
 	#[db(updated_at)]
@@ -889,5 +1090,8 @@ leptoskit_db::schema_pack!(
 		OrganizationDomain,
 		MembershipRequest,
 		SsoConnection,
+		ScimDirectory,
+		ScimUser,
+		SetupLink,
 	],
 );

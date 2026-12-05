@@ -142,6 +142,12 @@ mod provider_tokens;
 mod providers;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod rotate;
+#[cfg(all(feature = "saml", any(feature = "postgres", feature = "sqlite")))]
+#[cfg_attr(
+	not(feature = "axum"),
+	allow(dead_code, reason = "the provider routes finish the flows")
+)]
+mod saml;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod secrets;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
@@ -152,6 +158,12 @@ mod totp;
 mod user_agent;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod wallets;
+#[cfg(all(feature = "saml", any(feature = "postgres", feature = "sqlite")))]
+#[cfg_attr(
+	not(feature = "axum"),
+	allow(dead_code, reason = "the provider routes finish the flows")
+)]
+mod xmldsig;
 
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use addresses::AddressRules;
@@ -258,6 +270,8 @@ pub use mail::RenderedMail;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use mail::SecurityNoticeEmail;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use mail::SetupLinkEmail;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use mail::SignInCodeEmail;
 #[cfg(all(feature = "smtp", any(feature = "postgres", feature = "sqlite")))]
 pub use mailers::SmtpMailer;
@@ -304,7 +318,29 @@ pub use operators::Operator;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use organizations::CLOUDFLARE_DNS;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use organizations::InvitationRow;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use organizations::Joining;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use organizations::Leaving;
+#[cfg(all(feature = "scim", any(feature = "postgres", feature = "sqlite")))]
+pub use organizations::MAX_SCIM_BODY;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use organizations::OnOrganization;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use organizations::OrganizationChange;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use organizations::OrganizationOptions;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use organizations::OrganizationRows;
+#[cfg(all(feature = "scim", any(feature = "postgres", feature = "sqlite")))]
+pub use organizations::SCIM_CONTENT_TYPE;
+#[cfg(all(feature = "scim", any(feature = "postgres", feature = "sqlite")))]
+pub use organizations::ScimRequest;
+#[cfg(all(feature = "scim", any(feature = "postgres", feature = "sqlite")))]
+pub use organizations::ScimResponse;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use organizations::organization_rows;
 pub use passkey_providers::passkey_provider;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use passkeys::PasskeyAdded;

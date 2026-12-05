@@ -46,6 +46,9 @@ reqwest = { workspace = true, optional = true, features = ["rustls-tls"] }
 # Verifies third-party ID tokens (RS256, PS256, ES256, ES384, EdDSA) and signs
 # Sign in with Apple's client secret. Already in the graph through rustls.
 ring = { version = "0.17", optional = true }
+# Parses SAML responses: strict, with no DTDs, and with the source positions
+# exclusive canonicalisation needs to read prefixes back.
+roxmltree = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }
 # Reads the AAGUID from a new passkey's attestation object, to name the
 # passkey after its provider. Already in the graph through webauthn-rs.
@@ -72,6 +75,9 @@ webauthn-rs = { version = "0.5.4", optional = true, default-features = false, fe
 # The WebAuthn messages the routes carry. Serde types only, so every client
 # can build them.
 webauthn-rs-proto = "0.5.4"
+# Reads the key from a SAML identity provider's certificate. RustCrypto's,
+# already in the graph.
+x509-cert = { version = "0.2", optional = true, default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 leptoskit_bridge = { workspace = true, optional = true }
@@ -160,6 +166,16 @@ password = ["server", "dep:argon2", "dep:reqwest", "dep:tokio", "dep:unicode-nor
 ## DNS-over-HTTPS, let people at them join. With `oauth`, each can sign its
 ## people in through its own OpenID Connect provider.
 organizations = ["server", "dep:reqwest", "dep:tokio", "tokio/net"]
+## SAML 2.0 single sign-on for organizations, beside OpenID Connect: an
+## organization's identity provider signs its people in with a SAML
+## response, checked by a strict subset of XML signatures written for it.
+## Browsers and native apps' system browsers sign in through it.
+saml = ["organizations", "oauth", "dep:roxmltree", "dep:x509-cert"]
+## Directory sync over SCIM 2.0 for organizations: their identity
+## provider, such as Okta or Entra ID, adds their people at the domains
+## they proved, changes them, and turns them off, which disables the
+## accounts they manage and ends their sessions.
+scim = ["organizations"]
 ## Solana wallets: linking with Sign-In With Solana proofs, fresh proofs,
 ## and optional sign-in, verified as ed25519. Needs `[auth] origin`, whose
 ## host the messages are bound to.

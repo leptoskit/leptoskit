@@ -1,5 +1,6 @@
 //! What can go wrong while signing in.
 
+use std::borrow::Cow;
 use std::time::Duration;
 
 use leptoskit_db::Timestamp;
@@ -172,10 +173,12 @@ pub enum AuthError {
 	#[error("{0}")]
 	OperatorRefused(&'static str),
 	/// The organization doesn't allow it: the person's role there may not,
-	/// it would leave the organization without an owner, or the request
-	/// breaks a rule, such as a slug with spaces. The message says which.
+	/// it would leave the organization without an owner, the request
+	/// breaks a rule, such as a slug with spaces, or the app's
+	/// [`OnOrganization`](crate::OnOrganization) said no. The message says
+	/// which.
 	#[error("{0}")]
-	OrganizationRefused(&'static str),
+	OrganizationRefused(Cow<'static, str>),
 	/// Another organization already has that slug.
 	#[error("another organization already has that address; try another")]
 	SlugTaken,
@@ -224,6 +227,13 @@ impl AuthError {
 	/// person is told, such as "hand your teams to someone else first".
 	pub fn delete_refused(reason: impl Into<String>) -> Self {
 		Self::DeleteRefused(reason.into())
+	}
+
+	/// Refuses a change to an organization, from the app's
+	/// [`OnOrganization`](crate::OnOrganization): `reason` is what the
+	/// person is told, such as "delete its projects first".
+	pub fn organization_refused(reason: impl Into<Cow<'static, str>>) -> Self {
+		Self::OrganizationRefused(reason.into())
 	}
 
 	/// Wraps an error from the app's sign-up hook.

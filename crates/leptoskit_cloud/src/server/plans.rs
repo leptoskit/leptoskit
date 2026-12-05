@@ -66,6 +66,7 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 
 use leptoskit_auth::Account;
+use leptoskit_auth::Organization;
 use leptoskit_db::Id;
 use leptoskit_db::Timestamp;
 use leptoskit_db::Tx;
@@ -77,6 +78,7 @@ use super::audit::Actor;
 use super::identity::client;
 use super::jobs;
 use super::metering;
+use super::organizations::Org;
 use super::personal::STARTING_PLAN;
 use super::services;
 use crate::billing::GrantedPlan;
@@ -91,8 +93,8 @@ use crate::tables::GrantMonth;
 use crate::tables::NewCloudInviteRedemption;
 use crate::tables::NewGrantMonth;
 use crate::tables::NewPlanGrant;
-use crate::tables::Organization;
 use crate::tables::PlanGrant;
+use crate::tables::Tenant;
 
 /// How many organisations one listing reads at once, below SQLite's limit
 /// on bound parameters.
@@ -202,9 +204,9 @@ pub(crate) async fn live_grant(
 /// When the database fails.
 pub(crate) async fn current<'a>(
 	db: &impl leptoskit_db::Read,
-	organizations: impl IntoIterator<Item = &'a mut Organization>,
+	organizations: impl IntoIterator<Item = &'a mut Org>,
 ) -> leptoskit_db::Result<()> {
-	let mut organizations: Vec<&mut Organization> = organizations.into_iter().collect();
+	let mut organizations: Vec<&mut Org> = organizations.into_iter().collect();
 	let ids: Vec<Id<Organization>> = organizations
 		.iter()
 		.map(|organization| organization.id)
@@ -402,14 +404,14 @@ async fn remove(tx: &Tx, grant: PlanGrant, now: Timestamp) -> leptoskit_db::Resu
 /// When the database fails.
 pub(crate) async fn settle(
 	tx: &Tx,
-	organization: &mut Organization,
+	organization: &mut Org,
 ) -> leptoskit_db::Result<Option<String>> {
 	settle_at(tx, organization, leptoskit_db::now()).await
 }
 
 async fn settle_at(
 	tx: &Tx,
-	organization: &mut Organization,
+	organization: &mut Org,
 	now: Timestamp,
 ) -> leptoskit_db::Result<Option<String>> {
 	let grant = grant_of(tx, organization.id).await?;
@@ -420,7 +422,11 @@ async fn settle_at(
 		None
 	} else {
 		let from = std::mem::replace(&mut organization.plan, plan.to_owned());
-		organization.save(tx).await?;
+		Tenant::update()
+			.filter(|row| row.id.eq(organization.id))
+			.set(|row| row.plan, plan.to_owned())
+			.run(tx)
+			.await?;
 		Some(from)
 	};
 
@@ -452,7 +458,7 @@ async fn settle_at(
 /// database fails.
 pub(crate) async fn settle_for_check(
 	cx: &rpc::MutationCx,
-	organization: &mut Organization,
+	organization: &mut Org,
 ) -> rpc::Result<()> {
 	let services = services(cx.context())?;
 
@@ -477,11 +483,7 @@ pub(crate) async fn settle_for_check(
 /// plan isn't invoiced, environments the plan no longer allows are put to
 /// sleep, and ones it allows again are woken. Nothing is deleted. Answers
 /// whether workers should be woken.
-pub(crate) async fn moved(
-	tx: &Tx,
-	services: &Services,
-	organization: &Organization,
-) -> rpc::Result<bool> {
+pub(crate) async fn moved(tx: &Tx, services: &Services, organization: &Org) -> rpc::Result<bool> {
 	if let Some(mut account) = account_of(tx, organization.id).await? {
 		let metered = super::billing::metered_billing(services.shipping(), Some(&account));
 		super::subscriptions::clamp_cap_to_plan(
@@ -523,18 +525,14 @@ struct Put {
 /// Puts `terms` on `organization` in place of any grant it has, and
 /// settles its plan. A grant past its date ends first as the sweeper would
 /// end it, with its `plan_grant.expire` entry; a live one is replaced.
-async fn put_in_tx(
-	tx: &Tx,
-	organization: &mut Organization,
-	terms: Terms,
-) -> leptoskit_db::Result<Put> {
+async fn put_in_tx(tx: &Tx, organization: &mut Org, terms: Terms) -> leptoskit_db::Result<Put> {
 	put_at(tx, organization, terms, leptoskit_db::now()).await
 }
 
 /// [`put_in_tx`] as of `now`.
 async fn put_at(
 	tx: &Tx,
-	organization: &mut Organization,
+	organization: &mut Org,
 	terms: Terms,
 	now: Timestamp,
 ) -> leptoskit_db::Result<Put> {
@@ -577,7 +575,7 @@ async fn put_at(
 
 /// [`put_in_tx`] inside a serializable RPC mutation, retrying on a concurrent
 /// unique-key race on `plan_grants(organization_id)`.
-async fn put(tx: &Tx, organization: &mut Organization, terms: Terms) -> rpc::Result<Put> {
+async fn put(tx: &Tx, organization: &mut Org, terms: Terms) -> rpc::Result<Put> {
 	put_in_tx(tx, organization, terms)
 		.await
 		.map_err(super::retry_conflict)
@@ -593,7 +591,7 @@ async fn put(tx: &Tx, organization: &mut Organization, terms: Terms) -> rpc::Res
 pub(crate) async fn start_trial(
 	tx: &Tx,
 	services: &Services,
-	organization: &mut Organization,
+	organization: &mut Org,
 ) -> leptoskit_db::Result<()> {
 	let Some(trial) = &services.shipping().trial else {
 		return Ok(());
@@ -760,7 +758,7 @@ pub(crate) enum OfferOutcome {
 async fn offer(
 	tx: &Tx,
 	services: &Services,
-	organization: &mut Organization,
+	organization: &mut Org,
 	terms: Terms,
 ) -> rpc::Result<OfferOutcome> {
 	let now = leptoskit_db::now();
@@ -791,7 +789,7 @@ async fn offer(
 pub(crate) async fn offer_invite_plan(
 	tx: &Tx,
 	services: &Services,
-	organization: &mut Organization,
+	organization: &mut Org,
 	invite: &CloudInvite,
 ) -> rpc::Result<OfferOutcome> {
 	let Some(plan) = carried(services, invite) else {
@@ -825,7 +823,7 @@ pub(crate) async fn offer_invite_plan(
 pub(crate) async fn grant_on_admission(
 	tx: &Tx,
 	services: &Services,
-	organization: &mut Organization,
+	organization: &mut Org,
 	plan: &str,
 	days: Option<u32>,
 	operator: Id<Account>,
@@ -941,10 +939,7 @@ async fn end(tx: &Tx, services: &Services, id: Id<PlanGrant>) -> rpc::Result<Opt
 		return Ok(None);
 	};
 	let organization_id = grant.organization_id;
-	let mut organization = Organization::query()
-		.filter(|row| row.id.eq(organization_id))
-		.one(tx)
-		.await?;
+	let mut organization = Org::one(tx, organization_id).await?;
 	let woke = match settle_at(tx, &mut organization, now)
 		.await
 		.map_err(super::retry_conflict)?
@@ -977,17 +972,16 @@ fn summary(grant: &PlanGrant, organization: &str) -> PlanGrantSummary {
 }
 
 /// The organisation `slug` names.
-async fn organization_named(db: &impl leptoskit_db::Read, slug: &str) -> rpc::Result<Organization> {
-	Organization::query()
-		.filter(|row| row.slug.eq(slug))
-		.first(db)
-		.await?
-		.ok_or_else(|| {
-			rpc::Error::not_found(format!(
-				"organization_not_found: there is no `{}` organisation",
-				super::shown(slug)
-			))
-		})
+async fn organization_named(
+	db: &impl super::organizations::Directory,
+	slug: &str,
+) -> rpc::Result<Org> {
+	Org::by_slug(db, slug).await?.ok_or_else(|| {
+		rpc::Error::not_found(format!(
+			"organization_not_found: there is no `{}` organisation",
+			super::shown(slug)
+		))
+	})
 }
 
 /// `plan` as the catalogue spells it.
@@ -1037,7 +1031,7 @@ fn until(expires_at: Option<Timestamp>) -> String {
 
 /// `Conflict` (`subscribed`) when a subscription pays for `organization`:
 /// a grant is never put over one.
-async fn refuse_paying(tx: &Tx, organization: &Organization) -> rpc::Result<()> {
+async fn refuse_paying(tx: &Tx, organization: &Org) -> rpc::Result<()> {
 	let Some(account) = account_of(tx, organization.id).await?.filter(pays) else {
 		return Ok(());
 	};
@@ -1184,11 +1178,7 @@ pub(crate) async fn plan_grants(cx: &rpc::QueryCx) -> rpc::Result<Vec<PlanGrantS
 	let mut slugs: HashMap<Id<Organization>, String> = HashMap::with_capacity(ids.len());
 
 	for chunk in ids.chunks(ORGANIZATION_BATCH) {
-		for organization in Organization::query()
-			.filter(|row| row.id.in_list(chunk.to_vec()))
-			.all(cx.db())
-			.await?
-		{
+		for organization in Org::all_of(cx.db(), chunk.to_vec()).await? {
 			slugs.insert(organization.id, organization.slug);
 		}
 	}
@@ -1547,17 +1537,8 @@ mod tests {
 			provider: &str,
 			month: &str,
 			minutes: i64,
-		) -> (Organization, BillingAccount) {
-			let organization = crate::tables::NewOrganization {
-				slug: slug.to_owned(),
-				name: slug.to_owned(),
-				plan: "pro".to_owned(),
-				personal_owner: None,
-				created_by: Id::new(),
-			}
-			.insert(self.db())
-			.await
-			.expect("an organisation");
+		) -> (Org, BillingAccount) {
+			let organization = super::super::organizations::made(self.db(), slug, "pro").await;
 			let stripe = provider == "stripe";
 			let account = crate::tables::NewBillingAccount {
 				organization_id: organization.id,
@@ -1594,12 +1575,7 @@ mod tests {
 
 		/// Puts `staff` on `organization`, which has never held a grant, at
 		/// `at`, ending at `ends`, as an operator's grant is put.
-		async fn grant(
-			&self,
-			organization: &mut Organization,
-			at: Timestamp,
-			ends: Option<Timestamp>,
-		) {
+		async fn grant(&self, organization: &mut Org, at: Timestamp, ends: Option<Timestamp>) {
 			let tx = self.db().begin().await.expect("a transaction");
 			let Put { grant, .. } = put_at(&tx, organization, staff(), at)
 				.await
@@ -1627,7 +1603,7 @@ mod tests {
 		/// What the sweeper does for `organization` at `now`: ends its grant
 		/// when it is past its date, then records the month that is running
 		/// for every grant still live.
-		async fn sweep_at(&self, organization: &mut Organization, now: Timestamp) {
+		async fn sweep_at(&self, organization: &mut Org, now: Timestamp) {
 			let tx = self.db().begin().await.expect("a transaction");
 			settle_at(&tx, organization, now).await.expect("settled");
 			tx.commit().await.expect("committed");

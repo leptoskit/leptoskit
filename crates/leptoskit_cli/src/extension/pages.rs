@@ -30,6 +30,16 @@ fn escape_html(value: &str) -> String {
 /// to its content.
 #[must_use]
 pub fn page_html(surface: &str, title: &str, stylesheet: bool) -> String {
+	if stylesheet {
+		page_html_with_stylesheets(surface, title, &["assets/app.css"])
+	} else {
+		page_html_with_stylesheets(surface, title, &[])
+	}
+}
+
+/// A page surface's HTML linking `stylesheets` in order inside `<head>`.
+#[must_use]
+pub fn page_html_with_stylesheets(surface: &str, title: &str, stylesheets: &[&str]) -> String {
 	let sizing = match surface {
 		"popup" => {
 			"\n    <style>html, body { margin: 0; width: 380px; min-height: 480px; }</style>"
@@ -37,16 +47,19 @@ pub fn page_html(surface: &str, title: &str, stylesheet: bool) -> String {
 		"overlay" => "\n    <style>html, body { margin: 0; background: transparent; }</style>",
 		_ => "\n    <style>html, body { margin: 0; }</style>",
 	};
-	let stylesheet = if stylesheet {
-		"\n    <link rel=\"stylesheet\" href=\"assets/app.css\" />"
-	} else {
-		""
-	};
+	let mut links = String::new();
+	for href in stylesheets {
+		let _ = write!(
+			links,
+			"\n    <link rel=\"stylesheet\" href=\"{}\" />",
+			escape_html(href)
+		);
+	}
 
 	format!(
 		"<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta \
 		 name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    \
-		 <title>{title}</title>{stylesheet}{sizing}\n    <script type=\"module\" \
+		 <title>{title}</title>{links}{sizing}\n    <script type=\"module\" \
 		 src=\"{surface}.js\"></script>\n  </head>\n  <body></body>\n</html>\n",
 		title = escape_html(title),
 	)

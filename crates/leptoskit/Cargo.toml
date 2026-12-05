@@ -275,6 +275,15 @@ auth-turnstile = ["auth", "leptoskit_auth/turnstile"]
 ## people make them, invite others by email, and give each member a role,
 ## and each session works in one. Turn it on for the server's crate only.
 auth-organizations = ["auth", "leptoskit_auth/organizations"]
+## Organizations' single sign-on over SAML 2.0 too, beside OpenID Connect:
+## an organization's owner sets up its identity provider from its metadata,
+## and its signed responses are checked strictly, in Rust. Turn it on for
+## the server's crate only.
+auth-saml = ["auth-organizations", "auth-providers", "leptoskit_auth/saml"]
+## Organizations' directory sync over SCIM 2.0: an organization's identity
+## provider, such as Okta or Entra ID, provisions its people and turns them
+## off. Turn it on for the server's crate only.
+auth-scim = ["auth-organizations", "leptoskit_auth/scim"]
 linux = ["gtk"]
 macos = ["appkit"]
 ## Durable notifications: `leptoskit::notifications`, the send format the

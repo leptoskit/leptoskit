@@ -347,11 +347,30 @@ fn apply_alpha(color: Color, alpha: Option<f32>) -> Color {
 	)
 }
 
+pub(super) fn looks_like_arbitrary_color(inner: &str) -> bool {
+	inner.starts_with('#')
+		|| inner.starts_with("color:")
+		|| inner.starts_with("var(")
+		|| super::theme::is_rgb_function(inner)
+}
+
+fn split_opacity_outside_brackets(value: &str) -> (&str, Option<&str>) {
+	let mut depth = 0usize;
+	for (idx, ch) in value.char_indices().rev() {
+		match ch {
+			']' => depth += 1,
+			'[' => depth = depth.saturating_sub(1),
+			'/' if depth == 0 => return (&value[..idx], Some(&value[idx + 1..])),
+			_ => {}
+		}
+	}
+	(value, None)
+}
+
 pub(super) fn color(value: &str) -> Result<PaintColor, String> {
-	let (value, alpha) = value
-		.rsplit_once('/')
-		.map_or((value, None), |(color, alpha)| (color, Some(alpha)));
-	let value = arbitrary(value).unwrap_or(value);
+	let (raw, alpha) = split_opacity_outside_brackets(value);
+	let is_arbitrary = arbitrary(raw).is_some();
+	let value = arbitrary(raw).unwrap_or(raw);
 	let value = value.strip_prefix("color:").unwrap_or(value);
 
 	if let Some(mut variable) = parse_var(value, MAX_VAR_DEPTH)? {
@@ -366,14 +385,28 @@ pub(super) fn color(value: &str) -> Result<PaintColor, String> {
 		return Ok(variable);
 	}
 
-	let mut color = solid_color(value)?;
+	match solid_color(value) {
+		Ok(mut color) => {
+			if let Some(alpha) = alpha {
+				let alpha = parse_opacity(alpha)?;
+				color = apply_alpha(color, Some(alpha));
+			}
 
-	if let Some(alpha) = alpha {
-		let alpha = parse_opacity(alpha)?;
-		color = apply_alpha(color, Some(alpha));
+			Ok(PaintColor::Solid(color))
+		}
+		Err(err) => {
+			if !is_arbitrary && super::Theme::color(value).is_some() {
+				let alpha = alpha.map(parse_opacity).transpose()?;
+				return Ok(PaintColor::Var {
+					name: format!("--{value}").into_boxed_str(),
+					fallback: None,
+					alpha,
+				});
+			}
+
+			Err(err)
+		}
 	}
-
-	Ok(PaintColor::Solid(color))
 }
 
 fn parse_opacity(alpha: &str) -> Result<f32, String> {
@@ -401,6 +434,11 @@ fn solid_color(value: &str) -> Result<Color, String> {
 		"white" => Ok(Color::rgba(255, 255, 255, 255)),
 
 		value if value.starts_with('#') => hex_color(value),
+		value if super::theme::is_rgb_function(value) => {
+			// Tailwind arbitrary values encode spaces as underscores.
+			let normalized = value.replace('_', " ");
+			super::theme::parse_rgb_color(&normalized)
+		}
 		value => {
 			super::palette::lookup(value).ok_or_else(|| format!("unsupported color `{value}`"))
 		}

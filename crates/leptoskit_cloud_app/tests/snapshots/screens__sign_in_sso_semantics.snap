@@ -1,0 +1,21 @@
+---
+source: crates/leptoskit_cloud_app/tests/screens.rs
+expression: screen.semantics()
+---
+main
+  text "LeptosKit Cloud"
+  heading(1) "Sign here."
+  text "One account for your apps' servers, databases, over-the-air updates and store releases."
+  list "What you get"
+    listitem
+      text "A server and database for one app, free"
+    listitem
+      text "Every release can be rolled back"
+    listitem
+      text "A spend cap from the first minute"
+  group "Single sign-on"
+    text "Acme signs you in with Okta."
+    button "Continue with Okta"
+    button "Email me a code instead"
+    button "Use another address"
+  text "By continuing you accept the Terms and the Privacy notice."

@@ -28,6 +28,8 @@ use crate::ChangeRole;
 use crate::ChooseOrganization;
 use crate::ConfirmDomain;
 use crate::CreateOrganization;
+use crate::CreateSetupLink;
+use crate::DirectoryToken;
 use crate::DomainCode;
 use crate::DomainEnrollment;
 use crate::DomainInfo;
@@ -41,15 +43,23 @@ use crate::MemberInfo;
 use crate::MembershipRequest;
 use crate::MembershipRequestInfo;
 use crate::Organization;
+use crate::OrganizationDirectory;
 use crate::OrganizationDomain;
 use crate::OrganizationInfo;
 use crate::OrganizationSso;
 use crate::OrganizationSuggestion;
 use crate::PendingInvitation;
+use crate::ProviderRedirect;
 use crate::RoleInfo;
 use crate::SaveSsoConnection;
+use crate::SetupAccess;
+use crate::SetupInvitation;
+use crate::SetupLinkInfo;
+use crate::SetupLinkMade;
+use crate::SetupToken;
 use crate::SsoLookup;
 use crate::SsoRoute;
+use crate::SsoTestStart;
 use crate::UpdateDomain;
 use crate::UpdateOrganization;
 
@@ -157,6 +167,17 @@ pub fn organization_sso() -> QueryScope<Id<Organization>, OrganizationSso, Error
 	})
 }
 
+/// An organization's directory sync: the SCIM base URL to enter at its
+/// identity provider, the domains it provisions people at, and the
+/// directory once it has a token. Needs `sso:manage`. Fails with
+/// `not_found` where the server doesn't sync directories.
+pub fn organization_directory() -> QueryScope<Id<Organization>, OrganizationDirectory, ErrorResponse>
+{
+	QueryScope::new(|organization: Id<Organization>| async move {
+		api().organization_directory(organization).await
+	})
+}
+
 /// The organizations the signed-in person may join, or ask to, because a
 /// confirmed address of theirs is at one of their verified domains.
 pub fn organization_suggestions() -> QueryScope<(), Vec<OrganizationSuggestion>, ErrorResponse> {
@@ -175,6 +196,24 @@ pub fn my_invitations() -> QueryScope<(), Vec<PendingInvitation>, ErrorResponse>
 /// `invalid_invitation` when the link is wrong, used, or expired.
 pub fn invitation() -> QueryScope<String, PendingInvitation, ErrorResponse> {
 	QueryScope::new(|token: String| async move { api().invitation(token).await })
+}
+
+/// An organization's setup link for its IT admin, while one works: who
+/// it went to, what it sets up, and who opened it. Needs `sso:manage`.
+pub fn setup_link() -> QueryScope<Id<Organization>, Option<SetupLinkInfo>, ErrorResponse> {
+	QueryScope::new(
+		|organization: Id<Organization>| async move { api().setup_link(organization).await },
+	)
+}
+
+/// What the setup link an owner sent names, by the link's `setup`
+/// parameter: the organization, who sent it, what it sets up, and, once the
+/// signed-in person has opened it with [`claim_setup_link`], the
+/// organization as they set it up. Works signed out, so the page the link
+/// opens can say what it's for before they sign in. Fails with `not_found`
+/// when the link is wrong, ended, or expired.
+pub fn setup_invitation() -> QueryScope<String, SetupInvitation, ErrorResponse> {
+	QueryScope::new(|token: String| async move { api().setup_invitation(token).await })
 }
 
 /// Refetches what a change to the person's organizations changes.
@@ -727,6 +766,165 @@ pub fn remove_organization_sso() -> MutationScope<Id<Organization>, (), ErrorRes
 	})
 }
 
+/// Starts a test sign-in through an organization's single sign-on, on or
+/// off: the browser goes to its identity provider, and comes back to this
+/// page with the outcome `sso_tested`, when [`organization_sso`] says how
+/// it went, as the connection's `last_test`. No one signs in. Needs
+/// `sso:manage`; fails with `unsupported` in a native app, which tests
+/// in a browser, or `not_found` without single sign-on.
+pub fn test_organization_sso() -> MutationScope<Id<Organization>, (), ErrorResponse> {
+	MutationScope::new(|organization: Id<Organization>| async move {
+		let api = api();
+		let start = SsoTestStart {
+			redirect_to: api.page_path().filter(|path| path.starts_with('/')),
+		};
+		let redirect: ProviderRedirect = ask(
+			&*api,
+			Method::Post,
+			format!("/auth/organizations/{organization}/sso/test"),
+			Some(json(&start)),
+		)
+		.await?;
+		api.go_to(&redirect.url)
+	})
+}
+
+/// Makes the token an organization's identity provider syncs its
+/// directory with, setting the directory up if it has none. Needs
+/// `sso:manage` and a fresh sign-in, so it fails with `step_up_required` or
+/// `reauthenticate` without one. The token is in the answer this once; an
+/// older one stops working at once.
+pub fn create_directory_token() -> MutationScope<Id<Organization>, DirectoryToken, ErrorResponse> {
+	MutationScope::new(|organization: Id<Organization>| async move {
+		request::<DirectoryToken>(
+			Method::Post,
+			format!("/auth/organizations/{organization}/directory/token"),
+			None,
+		)
+		.await
+	})
+	.with_on_success(|args| {
+		args.client.set_query_data(
+			&organization_directory(),
+			args.variables,
+			args.data.directory.clone(),
+		);
+	})
+}
+
+/// Turns off an organization's directory sync: its token stops working,
+/// and the people it added keep their accounts and memberships. Needs
+/// `sso:manage`.
+pub fn remove_directory() -> MutationScope<Id<Organization>, (), ErrorResponse> {
+	MutationScope::new(|organization: Id<Organization>| async move {
+		act(
+			Method::Delete,
+			format!("/auth/organizations/{organization}/directory"),
+			None,
+		)
+		.await
+	})
+	.with_on_success_async(|args| async move {
+		args.client
+			.invalidate_query(&organization_directory(), &args.variables)
+			.await;
+	})
+}
+
+/// The setup link [`create_setup_link`] makes for an organization.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupLinkFor {
+	/// The organization.
+	pub organization: Id<Organization>,
+	/// Who it's for, and what it sets up.
+	pub create: CreateSetupLink,
+}
+
+/// Makes a setup link for an organization's IT admin, emailed to
+/// [`CreateSetupLink::email`] when there is one, in place of its older
+/// link, which stops working at once. Needs `sso:manage` and a fresh
+/// sign-in, so it fails with `step_up_required` or `reauthenticate`
+/// without one. The link's address is in the answer this once. Fails with
+/// `organization_refused` when it sets up nothing or a part the server
+/// can't, `invalid_email`, `address_not_allowed`, or `rate_limited`.
+pub fn create_setup_link() -> MutationScope<SetupLinkFor, SetupLinkMade, ErrorResponse> {
+	MutationScope::new(|input: SetupLinkFor| async move {
+		request::<SetupLinkMade>(
+			Method::Post,
+			format!("/auth/organizations/{}/setup-link", input.organization),
+			Some(json(&input.create)),
+		)
+		.await
+	})
+	.with_on_success(|args| {
+		args.client.set_query_data(
+			&setup_link(),
+			args.variables.organization,
+			Some(args.data.setup.clone()),
+		);
+	})
+}
+
+/// Ends an organization's setup link: it stops working at once, even for
+/// whoever opened it. Needs `sso:manage`.
+pub fn revoke_setup_link() -> MutationScope<Id<Organization>, (), ErrorResponse> {
+	MutationScope::new(|organization: Id<Organization>| async move {
+		act(
+			Method::Delete,
+			format!("/auth/organizations/{organization}/setup-link"),
+			None,
+		)
+		.await
+	})
+	.with_on_success(|args| {
+		args.client
+			.set_query_data(&setup_link(), args.variables, None);
+	})
+}
+
+/// Opens the setup link an owner sent, by its `setup` parameter, for the
+/// signed-in person, who alone may use it from then on, to set up what it
+/// covers without joining. Opening it again is fine. Fails with
+/// `not_found` when the link is wrong, ended, or expired, and
+/// `organization_refused` when someone else opened it, or it was sent to
+/// an address they haven't confirmed.
+pub fn claim_setup_link() -> MutationScope<String, SetupAccess, ErrorResponse> {
+	MutationScope::new(|token: String| async move {
+		request::<SetupAccess>(
+			Method::Post,
+			"/auth/setup/claim".into(),
+			Some(json(&SetupToken { token })),
+		)
+		.await
+	})
+	.with_on_success(|args| {
+		let access = args.data.organization.clone();
+		args.client
+			.update_query_data(&setup_invitation(), args.variables.clone(), |known| {
+				known.map(|invitation| SetupInvitation {
+					claimed: true,
+					yours: true,
+					access: Some(access),
+					..invitation
+				})
+			});
+	})
+}
+
+/// Says the signed-in person is done setting up an organization with its
+/// setup link, which ends it. Fails with `not_found` when they hold none
+/// for it.
+pub fn finish_setup() -> MutationScope<Id<Organization>, (), ErrorResponse> {
+	MutationScope::new(|organization: Id<Organization>| async move {
+		act(
+			Method::Post,
+			format!("/auth/organizations/{organization}/setup/finish"),
+			None,
+		)
+		.await
+	})
+}
+
 /// Where someone signs in whose address is the one given: its
 /// organization's single sign-on, when the address is at a domain one
 /// proved by DNS and its sign-on is on; `None` otherwise. Start it with
@@ -818,6 +1016,14 @@ pub(super) mod remote {
 		ask(api, Method::Get, path, None).await
 	}
 
+	pub(in super::super) async fn organization_directory<A: Api + ?Sized>(
+		api: &A,
+		organization: Id<Organization>,
+	) -> Result<OrganizationDirectory, ErrorResponse> {
+		let path = format!("/auth/organizations/{organization}/directory");
+		ask(api, Method::Get, path, None).await
+	}
+
 	pub(in super::super) async fn membership_requests<A: Api + ?Sized>(
 		api: &A,
 		organization: Id<Organization>,
@@ -842,6 +1048,22 @@ pub(super) mod remote {
 		api: &A,
 	) -> Result<Vec<PendingInvitation>, ErrorResponse> {
 		ask(api, Method::Get, "/auth/invitations".into(), None).await
+	}
+
+	pub(in super::super) async fn setup_link<A: Api + ?Sized>(
+		api: &A,
+		organization: Id<Organization>,
+	) -> Result<Option<SetupLinkInfo>, ErrorResponse> {
+		let path = format!("/auth/organizations/{organization}/setup-link");
+		ask(api, Method::Get, path, None).await
+	}
+
+	pub(in super::super) async fn setup_invitation<A: Api + ?Sized>(
+		api: &A,
+		token: String,
+	) -> Result<SetupInvitation, ErrorResponse> {
+		let body = json(&SetupToken { token });
+		ask(api, Method::Post, "/auth/setup/lookup".into(), Some(body)).await
 	}
 
 	pub(in super::super) async fn invitation<A: Api + ?Sized>(

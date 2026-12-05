@@ -3,10 +3,13 @@
 //! One sheet for signing in and signing up: the server knows whether an
 //! account exists, so the person never has to. GitHub comes first, an
 //! emailed code second, then a quiet row of the other ways that can work
-//! here. A way the server hasn't set up never shows.
+//! here. A way the server hasn't set up never shows. An address at a domain
+//! an organisation proved, whose single sign-on is on, goes to that
+//! organisation's identity provider, or gets its code after all.
 
 use leptoskit::auth::ErrorResponse;
 use leptoskit::auth::ProviderOutcome;
+use leptoskit::auth::SsoRoute;
 use leptoskit::auth::StartProvider;
 use leptoskit::auth::client::EmailCode;
 use leptoskit::auth::client::PasskeyMode;
@@ -14,6 +17,7 @@ use leptoskit::auth::client::SignInStep;
 use leptoskit::native::Role;
 use leptoskit::prelude::*;
 use leptoskit::query::MutateCallbacks;
+use leptoskit::query::SuccessArgs;
 use leptoskit_router::Routable as _;
 
 use super::masthead;
@@ -33,6 +37,7 @@ use crate::components::problem;
 use crate::components::sheet;
 use crate::components::sheet_rule;
 use crate::console::Console;
+use crate::console::SignInFlow;
 use crate::console::Who;
 use crate::console::local_path;
 use crate::routes::Navigation;
@@ -68,6 +73,10 @@ pub enum Busy {
 	GitHub,
 	/// Going to Google.
 	Google,
+	/// Asking whether the address signs in with single sign-on.
+	Looking,
+	/// Going to an organisation's single sign-on.
+	Sso,
 	/// Sending a code.
 	Email,
 	/// Waiting for a passkey.
@@ -91,6 +100,8 @@ pub struct SignInSheet {
 	pub email_problem: Option<String>,
 	/// The account asked for a second step after a provider signed in.
 	pub second_step: bool,
+	/// The organisation's single sign-on the address signs in with.
+	pub sso: Option<SsoRoute>,
 	/// What's running.
 	pub busy: Busy,
 	/// The console can't reach the cloud.
@@ -126,8 +137,11 @@ impl SignInSheet {
 		let busy = if flow.provider.is_pending() {
 			match flow.opening.get().as_deref() {
 				Some("google") => Busy::Google,
+				Some(id) if is_sso(id) => Busy::Sso,
 				_ => Busy::GitHub,
 			}
+		} else if flow.sso.is_pending() {
+			Busy::Looking
 		} else if flow.send.is_pending() {
 			Busy::Email
 		} else if flow.passkey.is_pending() {
@@ -162,6 +176,7 @@ impl SignInSheet {
 			}),
 			email_problem: flow.problem.get(),
 			second_step,
+			sso: flow.sso_route.get(),
 			busy,
 			offline: console.connection.get() == Connection::Offline,
 		}
@@ -188,10 +203,17 @@ fn outcome(route: &SignIn) -> Option<ProviderOutcome> {
 	ProviderOutcome::from_query(&query.join("&"))
 }
 
+/// Whether a provider's ID is an organisation's single sign-on: `sso-` and
+/// the organisation's ID.
+fn is_sso(id: &str) -> bool {
+	id.starts_with("sso-")
+}
+
 /// A provider's name, from its ID.
 fn provider_name(id: &str) -> &'static str {
 	match id {
 		"google" => "Google",
+		id if is_sso(id) => "Single sign-on",
 		_ => "GitHub",
 	}
 }
@@ -214,13 +236,19 @@ pub fn outcome_problem(outcome: &ProviderOutcome, provider: &str) -> Option<Stri
 		}
 		ProviderOutcome::EmailInUse => Some(format!(
 			"An account with this email already signs in another way. Sign in that way to add \
-				 {name} to it."
+				 {} to it.",
+			if is_sso(provider) {
+				"single sign-on"
+			} else {
+				name
+			}
 		)),
 		ProviderOutcome::SignedIn
 		| ProviderOutcome::SecondFactor(_)
 		| ProviderOutcome::Linked
 		| ProviderOutcome::AlreadyLinked
-		| ProviderOutcome::Merge => None,
+		| ProviderOutcome::Merge
+		| ProviderOutcome::SsoTested => None,
 	}
 }
 
@@ -421,14 +449,15 @@ pub fn view(console: &Console, state: &SignInSheet) -> Element {
 		lines.push(second_step(&console));
 	}
 
-	match &state.methods {
-		None => {
+	match (&state.sso, &state.methods) {
+		(Some(route), _) => lines.push(sso_step(&console, route, state)),
+		(None, None) => {
 			lines.push(super::loading(
 				"Loading the ways to sign in",
 				&["h-11 w-full"],
 			));
 		}
-		Some(methods) => {
+		(None, Some(methods)) => {
 			if methods.github {
 				let next = next.clone();
 				lines.push(
@@ -476,34 +505,137 @@ pub fn view(console: &Console, state: &SignInSheet) -> Element {
 	sheet(lines).test_id("sign-in")
 }
 
+/// Continue from the typed address: to its organisation's single sign-on
+/// when it has one, or a code emailed to it.
+fn submit(flow: SignInFlow) {
+	let email = flow.email.get_untracked().trim().to_owned();
+
+	if !looks_like_email(&email) {
+		flow.problem
+			.set(Some("That doesn't look like an email address.".to_owned()));
+		return;
+	}
+
+	if flow.sso.is_pending() || flow.send.is_pending() {
+		return;
+	}
+
+	flow.problem.set(None);
+	flow.provider.reset();
+	let without = email.clone();
+	let unsure = email.clone();
+	flow.sso.mutate_with(
+		email,
+		MutateCallbacks::new()
+			.on_success(
+				move |found: SuccessArgs<Option<SsoRoute>, String, ()>| match found.data {
+					Some(route) => flow.sso_route.set(Some(route)),
+					None => send_code(flow, without.clone()),
+				},
+			)
+			// Single sign-on is a shortcut: the code still works when the
+			// server couldn't say.
+			.on_error(move |_| send_code(flow, unsure.clone())),
+	);
+}
+
+/// A code emailed to `email`.
+fn send_code(flow: SignInFlow, email: String) {
+	flow.problem.set(None);
+	flow.sent_to.set(None);
+	flow.resent.set(false);
+	let sent = email.clone();
+	let resend_in = flow.resend_in;
+	let sent_to = flow.sent_to;
+	flow.send.mutate_with(
+		email,
+		MutateCallbacks::new().on_success(move |_| {
+			sent_to.set(Some(sent));
+			countdown(resend_in, RESEND_AFTER);
+		}),
+	);
+}
+
+/// The address's organisation signs in with its own identity provider:
+/// continue there, have a code emailed after all, or use another address.
+fn sso_step(console: &Console, route: &SsoRoute, state: &SignInSheet) -> Element {
+	let console = *console;
+	let flow = console.sign_in;
+	let busy = state.busy;
+	let disabled = state.offline || busy != Busy::Idle;
+	let provider = route.provider.clone();
+	let next = state.next.clone();
+	let opening = format!("Opening {}…", route.name);
+	let mut code = plain_button(
+		Kind::Secondary,
+		"Email me a code instead",
+		(busy == Busy::Email).then_some("Sending…"),
+		move || {
+			let email = flow.email.get_untracked().trim().to_owned();
+			flow.sso_route.set(None);
+			flow.provider.reset();
+			send_code(flow, email);
+		},
+	);
+	let mut another = plain_button(Kind::Quiet, "Use another address", None, move || {
+		flow.sso_route.set(None);
+		flow.sso.reset();
+		flow.provider.reset();
+	});
+
+	if disabled && busy != Busy::Email {
+		code = code.enabled(false);
+	}
+
+	if disabled {
+		another = another.enabled(false);
+	}
+
+	View()
+		.class("flex-col gap-3 w-full")
+		.role(Role::Group)
+		.accessibility_label("Single sign-on")
+		.child(
+			Text(format!(
+				"{} signs you in with {}.",
+				route.organization, route.name
+			))
+			.class(style::BODY),
+		)
+		.child(
+			focus_ring(
+				console.focus,
+				"sign-in-sso",
+				block_button(
+					format!("Continue with {}", route.name),
+					(busy == Busy::Sso).then_some(opening.as_str()),
+					move || {
+						flow.opening.set(Some(provider.clone()));
+						flow.provider.mutate(StartProvider {
+							provider: provider.clone(),
+							redirect_to: Some(return_href(&provider, next.as_deref())),
+							prompt: None,
+						});
+					},
+				)
+				.class("w-full"),
+			)
+			.class("w-full"),
+		)
+		.child(
+			View()
+				.class("flex-row flex-wrap items-center gap-2")
+				.child(focus_ring(console.focus, "sign-in-sso-code", code))
+				.child(focus_ring(console.focus, "sign-in-sso-another", another)),
+		)
+}
+
 /// The address field and its button, which wraps under it on phones.
 fn email_row(console: &Console, state: &SignInSheet, disabled: bool) -> Element {
 	let console = *console;
 	let flow = console.sign_in;
 	let typing = console.typing;
-	let send = move || {
-		let email = flow.email.get_untracked().trim().to_owned();
-
-		if !looks_like_email(&email) {
-			flow.problem
-				.set(Some("That doesn't look like an email address.".to_owned()));
-			return;
-		}
-
-		flow.problem.set(None);
-		flow.sent_to.set(None);
-		flow.resent.set(false);
-		let sent = email.clone();
-		let resend_in = flow.resend_in;
-		let sent_to = flow.sent_to;
-		flow.send.mutate_with(
-			email,
-			MutateCallbacks::new().on_success(move |_| {
-				sent_to.set(Some(sent));
-				countdown(resend_in, RESEND_AFTER);
-			}),
-		);
-	};
+	let send = move || submit(flow);
 	let input = TextInput()
 		.value(flow.email.get())
 		.placeholder("you@example.com")
@@ -526,14 +658,14 @@ fn email_row(console: &Console, state: &SignInSheet, disabled: bool) -> Element 
 
 			EventOutcome::Unhandled
 		});
-	let mut action = plain_button(
-		Kind::Secondary,
-		"Email me a code",
-		(state.busy == Busy::Email).then_some("Sending…"),
-		send,
-	);
+	let working = match state.busy {
+		Busy::Looking => Some("Checking…"),
+		Busy::Email => Some("Sending…"),
+		_ => None,
+	};
+	let mut action = plain_button(Kind::Secondary, "Email me a code", working, send);
 
-	if disabled && state.busy != Busy::Email {
+	if disabled && working.is_none() {
 		action = action.enabled(false);
 	}
 

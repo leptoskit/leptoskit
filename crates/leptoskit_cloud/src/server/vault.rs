@@ -19,6 +19,7 @@
 //! key.
 
 use leptoskit_auth::Keys;
+use leptoskit_auth::Organization;
 use leptoskit_db::Id;
 use leptoskit_rpc as rpc;
 use uuid::Uuid;
@@ -28,7 +29,6 @@ use crate::tables::Database;
 use crate::tables::Environment;
 use crate::tables::NewDataKey;
 use crate::tables::NotificationTenant;
-use crate::tables::Organization;
 use crate::tables::Project;
 use crate::tables::Secret;
 

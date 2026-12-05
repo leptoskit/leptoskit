@@ -1091,6 +1091,10 @@ pub enum ProviderOutcome {
 	/// An account with the provider's email address already exists. Sign in
 	/// to it to connect the provider, or continue with a separate account.
 	EmailInUse,
+	/// A test sign-in through an organization's single sign-on finished,
+	/// whether it worked or not:
+	/// [`OrganizationSso`]'s connection says how it went.
+	SsoTested,
 	/// It failed, with the [`ErrorResponse::error`] code.
 	Failed(String),
 }
@@ -1128,6 +1132,7 @@ impl ProviderOutcome {
 			"already_linked" => Self::AlreadyLinked,
 			"merge" => Self::Merge,
 			"email_in_use" => Self::EmailInUse,
+			"sso_tested" => Self::SsoTested,
 			"error" => {
 				let code = error.filter(|code| {
 					!code.is_empty()
@@ -1160,6 +1165,7 @@ impl ProviderOutcome {
 			Self::AlreadyLinked => "auth=already_linked".into(),
 			Self::Merge => "auth=merge".into(),
 			Self::EmailInUse => "auth=email_in_use".into(),
+			Self::SsoTested => "auth=sso_tested".into(),
 			Self::Failed(code) => format!("auth=error&auth_error={code}"),
 		}
 	}
@@ -1457,6 +1463,7 @@ mod tests {
 			ProviderOutcome::AlreadyLinked,
 			ProviderOutcome::Merge,
 			ProviderOutcome::EmailInUse,
+			ProviderOutcome::SsoTested,
 			ProviderOutcome::Failed("sign_in_expired".into()),
 		] {
 			assert_eq!(
@@ -1723,6 +1730,12 @@ pub const ADMIN_ROLE: &str = "admin";
 /// The role an invitation gives unless it names another: sees the other
 /// members, and whatever the app's own permissions for it allow.
 pub const MEMBER_ROLE: &str = "member";
+
+/// Not a member's role: what an opened [setup link](SetupAccess) shows as
+/// the role of the IT admin who opened it, who may set up only the parts
+/// it names and isn't in the organization. The app's own roles can't be
+/// called this.
+pub const SETUP_ROLE: &str = "setup";
 
 /// Changing an organization's name, slug, and logo.
 pub const UPDATE_ORGANIZATION: &str = "organization:update";
@@ -2041,14 +2054,32 @@ impl std::fmt::Debug for ConfirmDomain {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OrganizationSso {
 	/// Where the provider sends people back: the redirect URI to register
-	/// there.
+	/// there, which is also SAML's assertion consumer service URL.
 	pub redirect_uri: String,
+	/// What a SAML identity provider is told about the app, when the
+	/// server has SAML (feature `saml`).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub saml: Option<SamlServiceProvider>,
 	/// The domains it signs people in for: the organization's, proven by
 	/// DNS. Without one, no one signs in through it.
 	#[serde(default)]
 	pub domains: Vec<String>,
 	/// The connection, once it's set up: everything but the secret.
 	pub connection: Option<SsoConnectionInfo>,
+}
+
+/// The app as a SAML identity provider knows it: the values to type in
+/// there, or the URL of the metadata that holds them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SamlServiceProvider {
+	/// The app's entity ID, also called its audience or identifier: the
+	/// address of its metadata.
+	pub entity_id: String,
+	/// The assertion consumer service URL, also called the reply or single
+	/// sign-on URL: where the identity provider posts its response.
+	pub acs_url: String,
+	/// Where the app's metadata is, for an identity provider that reads it.
+	pub metadata_url: String,
 }
 
 /// An organization's connection to its identity provider.
@@ -2058,40 +2089,140 @@ pub struct SsoConnectionInfo {
 	pub id: Id<crate::SsoConnection>,
 	/// What people call the provider, such as "Okta".
 	pub name: String,
-	/// The provider's issuer.
+	/// Which protocol it speaks.
+	#[serde(default)]
+	pub protocol: crate::SsoProtocol,
+	/// OpenID Connect: the provider's issuer. SAML: the identity provider's
+	/// entity ID.
 	pub issuer: String,
-	/// The app's client ID there.
-	pub client_id: String,
-	/// Whether a client secret is kept: `false` for a public client.
+	/// OpenID Connect: the app's client ID there. `None` for SAML.
+	#[serde(default)]
+	pub client_id: Option<String>,
+	/// Whether a client secret is kept: `false` for a public client, and
+	/// for SAML.
 	pub has_secret: bool,
+	/// SAML: where the identity provider takes sign-in requests.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub sso_url: Option<String>,
+	/// SAML: the certificates it signs with.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub certificates: Vec<SsoCertificate>,
 	/// Whether people sign in through it now.
 	pub enabled: bool,
 	/// Whether the provider's word that it asked for a second factor
 	/// counts as the app's second step.
 	pub trust_idp_mfa: bool,
+	/// How the last test sign-in through it went, until its settings
+	/// change.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub last_test: Option<SsoTestInfo>,
 	/// When it was set up.
 	pub created_at: Timestamp,
 	/// When it last changed.
 	pub updated_at: Timestamp,
 }
 
+/// How a test sign-in through an organization's single sign-on went, as
+/// those who set it up see it: whether the identity provider signed
+/// someone in, and what it said about them, so a connection is known to
+/// work before it's turned on. A test signs no one in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SsoTestInfo {
+	/// When it ran.
+	pub tested_at: Timestamp,
+	/// Why it failed, for those setting it up to fix: what the provider
+	/// refused, or what in its answer didn't check out. `None` when it
+	/// said who signed in.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub error: Option<String>,
+	/// The address the provider vouched for.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub email: Option<leptoskit_db::Email>,
+	/// Whether that address is at a domain the organization verified by
+	/// DNS, now: only those sign in through it.
+	#[serde(default)]
+	pub domain_verified: bool,
+	/// The provider's ID for whoever signed in: the ID token's `sub`, or
+	/// the SAML assertion's `NameID`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub subject: Option<String>,
+	/// Whether the provider said it asked for a second factor, which
+	/// counts as the app's second step when the connection trusts it.
+	#[serde(default)]
+	pub mfa: bool,
+	/// The names of the claims, or SAML attributes, the provider sent, to
+	/// see what it maps.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub claims: Vec<String>,
+}
+
+/// The body of `POST /auth/organizations/{id}/sso/test`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SsoTestStart {
+	/// The path on this site to come back to, with `auth=sso_tested`.
+	#[serde(default)]
+	pub redirect_to: Option<String>,
+}
+
+/// A certificate a SAML identity provider signs with, as those who set it
+/// up see it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SsoCertificate {
+	/// Its subject, such as `CN=acme.okta.com`.
+	pub subject: String,
+	/// Its SHA-256 fingerprint, as uppercase hex pairs joined by colons, as
+	/// identity providers show it.
+	pub sha256: String,
+	/// When it expires. Its key's signatures still count afterwards, but
+	/// the provider is likely to change keys around then.
+	pub expires_at: Timestamp,
+	/// Whether it had expired when this was read.
+	#[serde(default)]
+	pub expired: bool,
+	/// Whether it expires within 30 days of when this was read: time to
+	/// add the provider's next certificate beside it.
+	#[serde(default)]
+	pub expires_soon: bool,
+}
+
 /// The body of `POST /auth/organizations/{id}/sso`, which sets up or
-/// changes the organization's single sign-on. Saving reads the issuer's
-/// discovery document, so a mistyped issuer fails at once. A new issuer or
-/// client ID forgets the identities the old one gave: people sign in again
-/// and join the accounts with their addresses.
+/// changes the organization's single sign-on. Saving an OpenID Connect
+/// connection reads the issuer's discovery document, and a SAML one reads
+/// its certificates, so a mistake fails at once. Another protocol, issuer,
+/// or client ID forgets the identities the old one gave: people sign in
+/// again and join the accounts with their addresses.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SaveSsoConnection {
 	/// What people call the provider, such as "Okta".
 	pub name: String,
-	/// The provider's issuer, such as `https://acme.okta.com`.
+	/// Which protocol it speaks: OpenID Connect unless it says.
+	#[serde(default)]
+	pub protocol: crate::SsoProtocol,
+	/// OpenID Connect: the provider's issuer, such as
+	/// `https://acme.okta.com`. SAML: the identity provider's entity ID, or
+	/// empty to read it from `metadata`.
+	#[serde(default)]
 	pub issuer: String,
-	/// The app's client ID there.
+	/// OpenID Connect: the app's client ID there.
+	#[serde(default)]
 	pub client_id: String,
-	/// The client secret: `None` keeps the one kept already, and an empty
-	/// one makes it a public client.
+	/// OpenID Connect: the client secret. `None` keeps the one kept
+	/// already, and an empty one makes it a public client.
 	#[serde(default)]
 	pub client_secret: Option<String>,
+	/// SAML: the identity provider's metadata, as its XML or the `https`
+	/// URL it's at. It fills in the entity ID, the SSO URL, and the
+	/// certificates where they're left out.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub metadata: Option<String>,
+	/// SAML: where the identity provider takes sign-in requests by HTTP
+	/// redirect. `None` keeps the one kept already, or reads `metadata`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub sso_url: Option<String>,
+	/// SAML: the certificates it signs with, as PEM, one after another.
+	/// `None` keeps the ones kept already, or reads `metadata`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub certificates: Option<String>,
 	/// Whether people sign in through it now.
 	#[serde(default)]
 	pub enabled: bool,
@@ -2105,8 +2236,10 @@ impl std::fmt::Debug for SaveSsoConnection {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		f.debug_struct("SaveSsoConnection")
 			.field("name", &self.name)
+			.field("protocol", &self.protocol)
 			.field("issuer", &self.issuer)
 			.field("client_id", &self.client_id)
+			.field("sso_url", &self.sso_url)
 			.field("enabled", &self.enabled)
 			.field("trust_idp_mfa", &self.trust_idp_mfa)
 			.finish_non_exhaustive()
@@ -2131,6 +2264,207 @@ pub struct SsoRoute {
 	pub name: String,
 	/// The organization whose sign-in it is.
 	pub organization: String,
+}
+
+/// An organization's directory sync, as `GET /auth/organizations/{id}/directory`
+/// shows it to those who may set it up: where its identity provider sends
+/// its people over SCIM 2.0, and the directory, once it has one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrganizationDirectory {
+	/// The SCIM base URL, also called the tenant URL, to enter at the
+	/// identity provider.
+	pub base_url: String,
+	/// The domains it provisions people at: the organization's, proven by
+	/// DNS. Someone with no address at one isn't provisioned.
+	#[serde(default)]
+	pub domains: Vec<String>,
+	/// The directory, once a token is made for it.
+	pub directory: Option<DirectoryInfo>,
+}
+
+/// An organization's directory, as those who set it up see it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DirectoryInfo {
+	/// The directory.
+	pub id: Id<crate::ScimDirectory>,
+	/// The last characters of its token, to tell it apart.
+	pub token_hint: String,
+	/// When its token was made.
+	pub token_created_at: Timestamp,
+	/// When the identity provider last called, to the minute.
+	#[serde(default)]
+	pub last_used_at: Option<Timestamp>,
+	/// How many people it keeps.
+	pub users: u64,
+	/// How many of them are active.
+	pub active_users: u64,
+	/// When it was set up.
+	pub created_at: Timestamp,
+}
+
+/// A new token for an organization's directory, as
+/// `POST /auth/organizations/{id}/directory/token` answers: shown this
+/// once, for the identity provider. It replaces any older one at once.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DirectoryToken {
+	/// The bearer token, which starts with `lkscim_`.
+	pub token: String,
+	/// The directory sync, with the new token's hint.
+	pub directory: OrganizationDirectory,
+}
+
+impl std::fmt::Debug for DirectoryToken {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("DirectoryToken")
+			.field("directory", &self.directory)
+			.finish_non_exhaustive()
+	}
+}
+
+/// What a setup link lets an organization's IT admin set up.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupParts {
+	/// Its domains: adding them and proving them, by DNS or an address
+	/// there. Not removing them, nor choosing how people there join.
+	#[serde(default)]
+	pub domains: bool,
+	/// Its single sign-on, over OpenID Connect or SAML.
+	#[serde(default)]
+	pub sso: bool,
+	/// Its directory sync, over SCIM.
+	#[serde(default)]
+	pub directory: bool,
+}
+
+impl SetupParts {
+	/// Whether it sets up nothing at all.
+	#[must_use]
+	pub const fn is_empty(&self) -> bool {
+		!self.domains && !self.sso && !self.directory
+	}
+}
+
+/// A setup link to make, as `POST /auth/organizations/{id}/setup-link`
+/// takes it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateSetupLink {
+	/// The IT admin's address. The link is emailed there, and only someone
+	/// with it confirmed on their account may open it. Left out, the link
+	/// is only shown, to send another way, and the first person to open it
+	/// signed in may use it.
+	#[serde(default)]
+	pub email: Option<String>,
+	/// What it sets up: at least one part.
+	pub parts: SetupParts,
+}
+
+/// An organization's setup link, as those who may make one see it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupLinkInfo {
+	/// The link.
+	pub id: Id<crate::SetupLink>,
+	/// The last characters of its token, to tell it apart.
+	pub token_hint: String,
+	/// The address it was sent to, if any.
+	#[serde(default)]
+	pub email: Option<leptoskit_db::Email>,
+	/// What it sets up.
+	pub parts: SetupParts,
+	/// The primary address of whoever opened it, once someone has.
+	#[serde(default)]
+	pub claimed_by: Option<leptoskit_db::Email>,
+	/// When they opened it.
+	#[serde(default)]
+	pub claimed_at: Option<Timestamp>,
+	/// When it stops working.
+	pub expires_at: Timestamp,
+	/// The address of whoever made it, while their account exists.
+	#[serde(default)]
+	pub created_by: Option<leptoskit_db::Email>,
+	/// When it was made.
+	pub created_at: Timestamp,
+}
+
+/// A new setup link, as `POST /auth/organizations/{id}/setup-link`
+/// answers: its address is shown this once.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupLinkMade {
+	/// The link to send: the app's setup page, with the token as its
+	/// `setup` parameter.
+	pub link: String,
+	/// Whether it was emailed to [`CreateSetupLink::email`].
+	pub emailed: bool,
+	/// The link, as [`SetupLinkInfo`].
+	pub setup: SetupLinkInfo,
+}
+
+impl std::fmt::Debug for SetupLinkMade {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("SetupLinkMade")
+			.field("emailed", &self.emailed)
+			.field("setup", &self.setup)
+			.finish_non_exhaustive()
+	}
+}
+
+/// A setup link's token, which `POST /auth/setup/lookup` and
+/// `POST /auth/setup/claim` take in their body, so it stays out of the
+/// server's request logs.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupToken {
+	/// The token: the link's `setup` parameter.
+	pub token: String,
+}
+
+impl std::fmt::Debug for SetupToken {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("SetupToken").finish_non_exhaustive()
+	}
+}
+
+/// What a setup link asks of whoever opens it, as `POST /auth/setup/lookup`
+/// says, signed in or not.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupInvitation {
+	/// The organization's ID.
+	pub organization_id: Id<crate::Organization>,
+	/// What people call the organization.
+	pub organization: String,
+	/// Its logo, as an `https` address.
+	#[serde(default)]
+	pub image_url: Option<String>,
+	/// What it sets up.
+	pub parts: SetupParts,
+	/// The address it was sent to, which opening it needs, if any.
+	#[serde(default)]
+	pub email: Option<leptoskit_db::Email>,
+	/// The address of whoever made it, while their account exists.
+	#[serde(default)]
+	pub invited_by: Option<leptoskit_db::Email>,
+	/// When it stops working.
+	pub expires_at: Timestamp,
+	/// Whether someone has opened it, who alone may use it.
+	pub claimed: bool,
+	/// Whether that's the signed-in person.
+	pub yours: bool,
+	/// The organization as they set it up, once it's theirs: with the role
+	/// [`SETUP_ROLE`](crate::SETUP_ROLE) and the permissions its parts
+	/// need, as [`SetupAccess`] has it.
+	#[serde(default)]
+	pub access: Option<ActiveOrganization>,
+}
+
+/// What an opened setup link lets the person do, as `POST /auth/setup/claim`
+/// answers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupAccess {
+	/// The organization, with the role [`SETUP_ROLE`](crate::SETUP_ROLE)
+	/// and the permissions its parts need. They aren't a member.
+	pub organization: ActiveOrganization,
+	/// What it sets up.
+	pub parts: SetupParts,
+	/// When it stops working.
+	pub expires_at: Timestamp,
 }
 
 /// An organization the signed-in person may join, or ask to, because a

@@ -28,12 +28,33 @@ use crate::MEMBER_ROLE;
 use crate::OWNER_ROLE;
 use crate::READ_MEMBERS;
 use crate::Result;
+use crate::SETUP_ROLE;
 use crate::UPDATE_ORGANIZATION;
 
 #[cfg(feature = "organizations")]
 mod domains;
+mod rows;
+pub use rows::InvitationRow;
+pub use rows::OrganizationRows;
+pub use rows::organization_rows;
+#[cfg(feature = "scim")]
+mod scim;
+#[cfg(feature = "scim")]
+pub use scim::MAX_SCIM_BODY;
+#[cfg(feature = "scim")]
+pub use scim::SCIM_CONTENT_TYPE;
+#[cfg(feature = "scim")]
+pub use scim::ScimRequest;
+#[cfg(feature = "scim")]
+pub use scim::ScimResponse;
+#[cfg(feature = "organizations")]
+mod setup;
 #[cfg(all(feature = "organizations", feature = "oauth"))]
 mod sso;
+#[cfg(all(feature = "organizations", feature = "oauth"))]
+pub(crate) use sso::SsoProvider;
+#[cfg(all(feature = "organizations", feature = "saml"))]
+pub(crate) use sso::provider_id;
 #[cfg(all(feature = "organizations", feature = "oauth"))]
 pub(crate) use sso::strong_amr;
 
@@ -58,6 +79,10 @@ pub struct OrganizationOptions {
 	/// token as its `invitation` parameter: `/join` by default. The
 	/// drop-in screens serve it.
 	pub invitation_page: String,
+	/// The app's page a setup link opens, with the link's token as its
+	/// `setup` parameter: `/setup` by default. The drop-in screens serve
+	/// it.
+	pub setup_page: String,
 	/// The role an invitation gives unless it names another: `member` by
 	/// default.
 	pub default_role: String,
@@ -85,6 +110,7 @@ impl Default for OrganizationOptions {
 			max_owned: 10,
 			invitation_lifetime: Duration::from_hours(7 * 24),
 			invitation_page: "/join".to_owned(),
+			setup_page: "/setup".to_owned(),
 			default_role: MEMBER_ROLE.to_owned(),
 			roles: BTreeMap::new(),
 			dns_resolver: CLOUDFLARE_DNS.to_owned(),
@@ -101,6 +127,14 @@ impl OrganizationOptions {
 			if role == OWNER_ROLE {
 				return problem(
 					"organization roles can't name `owner`, which already has every permission"
+						.to_owned(),
+				);
+			}
+
+			if role == SETUP_ROLE {
+				return problem(
+					"organization roles can't name `setup`, which stands for an IT admin with a \
+					 setup link"
 						.to_owned(),
 				);
 			}
@@ -133,6 +167,10 @@ impl OrganizationOptions {
 
 		if !self.invitation_page.starts_with('/') || self.invitation_page.starts_with("//") {
 			return problem("the invitation page must be a path on the site, such as /join".into());
+		}
+
+		if !self.setup_page.starts_with('/') || self.setup_page.starts_with("//") {
+			return problem("the setup page must be a path on the site, such as /setup".into());
 		}
 
 		if self.invitation_lifetime.is_zero() {
@@ -265,7 +303,7 @@ pub(crate) fn checked_slug(slug: &str) -> Result<String> {
 	if valid {
 		Ok(slug.to_owned())
 	} else {
-		Err(AuthError::OrganizationRefused(
+		Err(AuthError::organization_refused(
 			"a slug is 2 to 48 lowercase letters, digits and dashes, such as acme-labs",
 		))
 	}
@@ -296,11 +334,163 @@ pub(crate) fn checked_image(url: &str) -> Result<Option<String>> {
 	if url.len() <= 2048 && !host.is_empty() && !url.contains(char::is_whitespace) {
 		Ok(Some(url.to_owned()))
 	} else {
-		Err(AuthError::OrganizationRefused(
+		Err(AuthError::organization_refused(
 			"a logo must be an https address",
 		))
 	}
 }
+
+/// A change to an organization, for the app's [`OnOrganization`] to make
+/// its own rows follow, or to refuse. Each says the organization as it
+/// will be, and the app reads what it was from the tables, which haven't
+/// changed yet, except for [`OrganizationChange::Create`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum OrganizationChange<'a> {
+	/// It was just made, with `owner` as its first member: the app's rows
+	/// can point at it now.
+	Create {
+		/// Its first owner.
+		owner: leptoskit_db::Id<crate::Account>,
+	},
+	/// Its name, slug, or logo is changing to these.
+	Update {
+		/// Its name.
+		name: &'a str,
+		/// Its slug.
+		slug: &'a str,
+		/// Its logo's address, if it has one.
+		image_url: Option<&'a str>,
+	},
+	/// It's being deleted, by an owner or with the account of its only
+	/// member, and its memberships, invitations, domains, and connections
+	/// with it.
+	Delete,
+	/// An invitation is going to `email`.
+	Invite {
+		/// The address it's for.
+		email: &'a leptoskit_db::Email,
+		/// The role joining gives.
+		role: &'a str,
+	},
+	/// `account` is joining it with `role`.
+	Join {
+		/// Who's joining.
+		account: leptoskit_db::Id<crate::Account>,
+		/// The role they'll have.
+		role: &'a str,
+		/// What lets them in.
+		how: Joining,
+	},
+	/// `account`'s role is changing.
+	Role {
+		/// Whose role.
+		account: leptoskit_db::Id<crate::Account>,
+		/// Their role now.
+		from: &'a str,
+		/// Their role next.
+		to: &'a str,
+	},
+	/// `account` is leaving it.
+	Leave {
+		/// Who's leaving.
+		account: leptoskit_db::Id<crate::Account>,
+		/// The role they had.
+		role: &'a str,
+		/// Why they're going.
+		how: Leaving,
+	},
+}
+
+/// What lets someone into an organization, in [`OrganizationChange::Join`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Joining {
+	/// An invitation they accepted, sent by `invited_by` unless that
+	/// account has gone.
+	Invitation {
+		/// Who sent it.
+		invited_by: Option<leptoskit_db::Id<crate::Account>>,
+	},
+	/// An address of theirs at one of its domains, which lets people in
+	/// at once.
+	Domain,
+	/// Someone who manages its members said yes to their request.
+	Request,
+	/// They signed in through its single sign-on.
+	SingleSignOn,
+	/// Its directory provisioned them over SCIM.
+	Directory,
+}
+
+/// Why someone leaves an organization, in [`OrganizationChange::Leave`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Leaving {
+	/// They left.
+	Left,
+	/// Someone who manages its members took them out.
+	Removed,
+	/// Its directory turned them off, and the organization doesn't manage
+	/// their account, so only the membership ends.
+	Directory,
+}
+
+/// Keeps the app's own rows in step with its organizations, or refuses a
+/// change. Auth calls it for every change it makes to an organization or
+/// who's in it, in the transaction that makes the change: an error rolls
+/// back all of it, and [`AuthError::organization_refused`] tells the
+/// person why. Register one with
+/// [`AuthBuilder::on_organization`](crate::AuthBuilder::on_organization).
+///
+/// `actor` is the account making the change, or `None` when an identity
+/// provider or directory makes it. Changes the app makes in its own
+/// tables don't come through here, and merging accounts, which moves
+/// memberships, is [`OnMerge`](crate::OnMerge)'s.
+///
+/// ```ignore
+/// impl auth::OnOrganization for Workspace {
+/// 	async fn on_organization(
+/// 		tx: &Tx,
+/// 		organization: Id<auth::Organization>,
+/// 		_actor: Option<Id<auth::Account>>,
+/// 		change: auth::OrganizationChange<'_>,
+/// 	) -> auth::Result<()> {
+/// 		match change {
+/// 			auth::OrganizationChange::Create { .. } => {
+/// 				NewWorkspace { id: organization.into(), plan: "free".into() }.insert(tx).await?;
+/// 			}
+/// 			auth::OrganizationChange::Delete => {
+/// 				if Project::query().filter(|p| p.organization_id.eq(organization)).exists(tx).await? {
+/// 					return Err(auth::AuthError::organization_refused("delete its projects first"));
+/// 				}
+/// 			}
+/// 			_ => {}
+/// 		}
+/// 		Ok(())
+/// 	}
+/// }
+/// ```
+///
+/// The transaction bypasses policies.
+pub trait OnOrganization {
+	/// Makes the app's rows follow `change`, or refuses it with
+	/// [`AuthError::organization_refused`].
+	fn on_organization(
+		tx: &leptoskit_db::Tx,
+		organization: leptoskit_db::Id<crate::Organization>,
+		actor: Option<leptoskit_db::Id<crate::Account>>,
+		change: OrganizationChange<'_>,
+	) -> impl Future<Output = Result<()>> + Send;
+}
+
+pub(crate) type OrganizationHook =
+	for<'a> fn(
+		&'a leptoskit_db::Tx,
+		leptoskit_db::Id<crate::Organization>,
+		Option<leptoskit_db::Id<crate::Account>>,
+		OrganizationChange<'a>,
+	) -> std::pin::Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
 
 #[cfg(feature = "organizations")]
 mod server {
@@ -308,13 +498,17 @@ mod server {
 	use leptoskit_db::Connection;
 	use leptoskit_db::Email;
 	use leptoskit_db::Id;
-	use leptoskit_db::Timestamp;
 	use leptoskit_db::Tx;
 
+	use super::Joining;
+	use super::Leaving;
+	use super::OrganizationChange;
 	use super::OrganizationOptions;
 	use super::checked_image;
 	use super::checked_name;
 	use super::checked_slug;
+	use super::rows::close;
+	use super::rows::taken;
 	use super::slug_from;
 	use crate::ADMIN_ROLE;
 	use crate::Account;
@@ -436,7 +630,7 @@ mod server {
 				.await?;
 
 			if owned >= u64::from(options.max_owned) {
-				return Err(AuthError::OrganizationRefused(
+				return Err(AuthError::organization_refused(
 					"you own as many organizations as you may",
 				));
 			}
@@ -491,6 +685,13 @@ mod server {
 					role: OWNER_ROLE.to_owned(),
 				}
 				.insert(&tx)
+				.await?;
+				self.changing(
+					&tx,
+					organization.id,
+					Some(owner),
+					OrganizationChange::Create { owner },
+				)
 				.await?;
 				self.record(
 					&tx,
@@ -682,14 +883,34 @@ mod server {
 				return Err(AuthError::SlugTaken);
 			}
 
-			Organization::update()
-				.filter(|update| update.id.eq(organization))
-				.set(|update| update.name, name.unwrap_or(row.name))
-				.set(|update| update.slug, slug.unwrap_or(row.slug))
-				.set(|update| update.image_url, image.unwrap_or(row.image_url))
-				.run(&self.inner.db)
-				.await
-				.map_err(taken)?;
+			let name = name.unwrap_or(row.name);
+			let slug = slug.unwrap_or(row.slug);
+			let image = image.unwrap_or(row.image_url);
+			let tx = self.inner.db.begin().await?;
+			let result = async {
+				self.changing(
+					&tx,
+					organization,
+					Some(me.account),
+					OrganizationChange::Update {
+						name: &name,
+						slug: &slug,
+						image_url: image.as_deref(),
+					},
+				)
+				.await?;
+				Organization::update()
+					.filter(|update| update.id.eq(organization))
+					.set(|update| update.name, name.clone())
+					.set(|update| update.slug, slug.clone())
+					.set(|update| update.image_url, image.clone())
+					.run(&tx)
+					.await
+					.map_err(taken)?;
+				Ok(())
+			}
+			.await;
+			finish(tx, result).await?;
 			self.organization(me, organization).await
 		}
 
@@ -714,7 +935,7 @@ mod server {
 			let (row, membership) = self.membership_of(me.account, organization).await?;
 
 			if membership.role != OWNER_ROLE {
-				return Err(AuthError::OrganizationRefused(
+				return Err(AuthError::organization_refused(
 					"only an owner may delete an organization",
 				));
 			}
@@ -722,6 +943,13 @@ mod server {
 			self.require_fresh(&self.inner.db, me).await?;
 			let tx = self.inner.db.begin().await?;
 			let result = async {
+				self.changing(
+					&tx,
+					organization,
+					Some(me.account),
+					OrganizationChange::Delete,
+				)
+				.await?;
 				Organization::query()
 					.filter(|update| update.id.eq(organization))
 					.delete(&tx)
@@ -805,7 +1033,7 @@ mod server {
 			let role = role.trim();
 
 			if !options.knows(role) {
-				return Err(AuthError::OrganizationRefused(
+				return Err(AuthError::organization_refused(
 					"that isn't a role this app has",
 				));
 			}
@@ -816,7 +1044,7 @@ mod server {
 			let touches_owner = theirs.role == OWNER_ROLE || role == OWNER_ROLE;
 
 			if touches_owner && mine.role != OWNER_ROLE {
-				return Err(AuthError::OrganizationRefused(
+				return Err(AuthError::organization_refused(
 					"only an owner may make someone an owner, or change an owner's role",
 				));
 			}
@@ -831,6 +1059,17 @@ mod server {
 					require_another_owner(&tx, organization, account).await?;
 				}
 
+				self.changing(
+					&tx,
+					organization,
+					Some(me.account),
+					OrganizationChange::Role {
+						account,
+						from: &theirs.role,
+						to: role,
+					},
+				)
+				.await?;
 				Membership::update()
 					.filter(|update| update.id.eq(theirs.id))
 					.set(|update| update.role, role.to_owned())
@@ -889,17 +1128,18 @@ mod server {
 			let (_, theirs) = self.membership_of(account, organization).await?;
 
 			if theirs.role == OWNER_ROLE && mine.role != OWNER_ROLE {
-				return Err(AuthError::OrganizationRefused(
+				return Err(AuthError::organization_refused(
 					"only an owner may remove an owner",
 				));
 			}
 
 			let tx = self.inner.db.begin().await?;
 			let result = async {
-				end_membership(&tx, &theirs).await?;
+				self.end_membership(&tx, &theirs, Leaving::Removed, Some(me.account))
+					.await?;
 				// Their address may be at one of its domains: it stops
 				// offering the organization to them, until an invitation.
-				super::domains::turn_away(&tx, organization, account).await?;
+				super::rows::turn_away(&tx, organization, account).await?;
 				self.record(
 					&tx,
 					Some(account),
@@ -936,7 +1176,8 @@ mod server {
 					require_another_owner(&tx, organization, me.account).await?;
 				}
 
-				end_membership(&tx, &mine).await?;
+				self.end_membership(&tx, &mine, Leaving::Left, Some(me.account))
+					.await?;
 				self.record(
 					&tx,
 					Some(me.account),
@@ -985,7 +1226,7 @@ mod server {
 			);
 
 			if !options.knows(&role) {
-				return Err(AuthError::OrganizationRefused(
+				return Err(AuthError::organization_refused(
 					"that isn't a role this app has",
 				));
 			}
@@ -995,7 +1236,7 @@ mod server {
 			permit(options, &mine, MANAGE_MEMBERS)?;
 
 			if role == OWNER_ROLE && mine.role != OWNER_ROLE {
-				return Err(AuthError::OrganizationRefused(
+				return Err(AuthError::organization_refused(
 					"only an owner may invite an owner",
 				));
 			}
@@ -1008,7 +1249,7 @@ mod server {
 				.await?
 				.is_some()
 			{
-				return Err(AuthError::OrganizationRefused(
+				return Err(AuthError::organization_refused(
 					"they're already in this organization",
 				));
 			}
@@ -1034,6 +1275,16 @@ mod server {
 					})
 					.delete(&tx)
 					.await?;
+				self.changing(
+					&tx,
+					organization,
+					Some(me.account),
+					OrganizationChange::Invite {
+						email: &address,
+						role: &role,
+					},
+				)
+				.await?;
 				let invitation = NewInvitation {
 					organization_id: organization,
 					email: address.clone(),
@@ -1273,7 +1524,8 @@ mod server {
 			invitation: Id<Invitation>,
 		) -> Result<()> {
 			let invitation = self.my_invitation(me, invitation).await?;
-			close(&self.inner.db, invitation.id, InvitationOutcome::Declined).await
+			close(&self.inner.db, invitation.id, InvitationOutcome::Declined).await?;
+			Ok(())
 		}
 
 		/// One of `me`'s waiting invitations.
@@ -1307,7 +1559,11 @@ mod server {
 		}
 
 		/// Whether `account` has confirmed `address`.
-		async fn has_confirmed(&self, account: Id<Account>, address: &Email) -> Result<bool> {
+		pub(super) async fn has_confirmed(
+			&self,
+			account: Id<Account>,
+			address: &Email,
+		) -> Result<bool> {
 			Ok(EmailAddress::query()
 				.filter(|email| {
 					email.account_id.eq(account)
@@ -1326,7 +1582,7 @@ mod server {
 			request: &RequestInfo,
 		) -> Result<OrganizationInfo> {
 			if !self.has_confirmed(me.account, &invitation.email).await? {
-				return Err(AuthError::OrganizationRefused(
+				return Err(AuthError::organization_refused(
 					"this invitation is for another address: sign in with it, or add it to your \
 					 account first",
 				));
@@ -1340,15 +1596,19 @@ mod server {
 			let tx = self.inner.db.begin().await?;
 			let result = async {
 				close(&tx, invitation.id, InvitationOutcome::Accepted).await?;
-				super::domains::forget_request(&tx, organization, me.account).await?;
+				super::rows::forget_request(&tx, organization, me.account).await?;
 
 				if !already {
-					NewMembership {
-						organization_id: organization,
-						account_id: me.account,
-						role: invitation.role.clone(),
-					}
-					.insert(&tx)
+					self.add_member(
+						&tx,
+						organization,
+						me.account,
+						&invitation.role,
+						Joining::Invitation {
+							invited_by: invitation.invited_by,
+						},
+						Some(me.account),
+					)
 					.await?;
 					let name = Organization::find(&tx, organization)
 						.await?
@@ -1567,6 +1827,8 @@ mod server {
 					.await?;
 
 				if others.is_empty() {
+					self.changing(tx, organization, Some(account), OrganizationChange::Delete)
+						.await?;
 					Organization::query()
 						.filter(|row| row.id.eq(organization))
 						.delete(tx)
@@ -1668,12 +1930,12 @@ mod server {
 		if options.allows(&membership.role, permission) {
 			Ok(())
 		} else {
-			Err(AuthError::OrganizationRefused(NOT_PERMITTED))
+			Err(AuthError::organization_refused(NOT_PERMITTED))
 		}
 	}
 
 	/// Refuses unless `organization` has an owner besides `account`.
-	async fn require_another_owner(
+	pub(super) async fn require_another_owner(
 		tx: &Tx,
 		organization: Id<Organization>,
 		account: Id<Account>,
@@ -1688,43 +1950,74 @@ mod server {
 			.await?;
 
 		if others == 0 {
-			return Err(AuthError::OrganizationRefused(LAST_OWNER));
+			return Err(AuthError::organization_refused(LAST_OWNER));
 		}
 
 		Ok(())
 	}
 
-	/// Ends `membership`, and stops its holder's sessions working in its
-	/// organization.
-	async fn end_membership(tx: &Tx, membership: &Membership) -> Result<()> {
-		Membership::query()
-			.filter(|row| row.id.eq(membership.id))
-			.delete(tx)
-			.await?;
-		Session::update()
-			.filter(|row| {
-				row.account_id.eq(membership.account_id)
-					& row.organization_id.eq(Some(membership.organization_id))
-			})
-			.set(|row| row.organization_id, None)
-			.run(tx)
-			.await?;
-		Ok(())
-	}
+	impl Auth {
+		/// Tells the app's [`OnOrganization`](crate::OnOrganization) about
+		/// `change`, which may refuse it.
+		pub(super) async fn changing(
+			&self,
+			tx: &Tx,
+			organization: Id<Organization>,
+			actor: Option<Id<Account>>,
+			change: OrganizationChange<'_>,
+		) -> Result<()> {
+			(self.inner.on_organization)(tx, organization, actor, change).await
+		}
 
-	/// Closes `invitation` with `outcome`.
-	async fn close(
-		connection: &impl Connection,
-		invitation: Id<Invitation>,
-		outcome: InvitationOutcome,
-	) -> Result<()> {
-		Invitation::update()
-			.filter(|row| row.id.eq(invitation) & row.closed_at.is_null())
-			.set(|row| row.closed_at, Some::<Timestamp>(leptoskit_db::now()))
-			.set(|row| row.outcome, Some(outcome))
-			.run(connection)
+		/// Puts `account` in `organization` with `role`, once the app's
+		/// hook agrees.
+		pub(super) async fn add_member(
+			&self,
+			tx: &Tx,
+			organization: Id<Organization>,
+			account: Id<Account>,
+			role: &str,
+			how: Joining,
+			actor: Option<Id<Account>>,
+		) -> Result<Membership> {
+			self.changing(
+				tx,
+				organization,
+				actor,
+				OrganizationChange::Join { account, role, how },
+			)
 			.await?;
-		Ok(())
+			Ok(NewMembership {
+				organization_id: organization,
+				account_id: account,
+				role: role.to_owned(),
+			}
+			.insert(tx)
+			.await?)
+		}
+
+		/// Ends `membership`, once the app's hook agrees, and stops its
+		/// holder's sessions working in its organization.
+		pub(super) async fn end_membership(
+			&self,
+			tx: &Tx,
+			membership: &Membership,
+			how: Leaving,
+			actor: Option<Id<Account>>,
+		) -> Result<()> {
+			self.changing(
+				tx,
+				membership.organization_id,
+				actor,
+				OrganizationChange::Leave {
+					account: membership.account_id,
+					role: &membership.role,
+					how,
+				},
+			)
+			.await?;
+			super::rows::end_membership(tx, membership).await
+		}
 	}
 
 	/// The primary addresses of `accounts`.
@@ -1745,14 +2038,6 @@ mod server {
 			.iter()
 			.find(|email| email.account_id == inviter)
 			.map(|email| email.address.clone())
-	}
-
-	/// A unique-slug clash, as the person hears it.
-	fn taken(error: leptoskit_db::DbError) -> AuthError {
-		match error {
-			leptoskit_db::DbError::Conflict { .. } => AuthError::SlugTaken,
-			error => AuthError::Db(error),
-		}
 	}
 }
 
@@ -1826,6 +2111,10 @@ mod tests {
 			..OrganizationOptions::default()
 		};
 		assert!(with("owner", "a:b").check().is_err());
+		assert!(
+			with("setup", "a:b").check().is_err(),
+			"it stands for a setup link's IT admin"
+		);
 		assert!(with("Billing", "a:b").check().is_err());
 		assert!(with("billing", "manage").check().is_err());
 		assert!(with("billing", "Billing:manage").check().is_err());
@@ -1836,6 +2125,11 @@ mod tests {
 		assert!(options.check().is_err());
 		let options = OrganizationOptions {
 			invitation_page: "https://elsewhere.example/join".to_owned(),
+			..OrganizationOptions::default()
+		};
+		assert!(options.check().is_err());
+		let options = OrganizationOptions {
+			setup_page: "//elsewhere.example/setup".to_owned(),
 			..OrganizationOptions::default()
 		};
 		assert!(options.check().is_err());

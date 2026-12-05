@@ -145,3 +145,30 @@ Apps run in readiness order. Each app keeps its own reservation, migration histo
 Repeating the same plan revalidates completed apps. `deploy --reuse-current` checks the latest recorded version, descriptor, current approval policy, configuration, database history, running image, app environment, and readiness before leaving it untouched. A changed credential, unfinished operation, stopped container, or different current version refuses reuse. History created before configuration recording also requires a new version. The journal cannot skip these checks.
 
 Plans freeze artifact and configuration choices. They do not yet build images, calculate source-change impact, create private network connections, inject the workspace's call bindings, or infer compatibility between separate apps. Configure caller-specific credentials and connectivity explicitly; the receiving application must still enforce identity and authorization. Runtime checks are operator observations, not runtime attestation.
+
+## Nested Cargo workspace inside a parent monorepo
+
+Existing Rust monorepos often keep their web or native leptoskit app in its own nested Cargo workspace (such as `app/Cargo.toml` + `app/Cargo.lock` + `app/leptoskit.toml`) while path-depending on shared libraries in the parent workspace:
+
+```text
+monorepo/
+├── Cargo.toml               # outer workspace (CLI, libraries, shared domain crates)
+├── Cargo.lock               # outer lockfile
+├── crates/
+│   └── domain_core/         # shared Rust library
+└── app/
+    ├── Cargo.toml           # nested workspace: [workspace] members = ["crates/*"]
+    ├── Cargo.lock           # app lockfile (pins wasm-bindgen to match leptoskit_cli)
+    ├── leptoskit.toml       # app config lives here, not at the git root
+    └── crates/
+        ├── web_app/         # path-deps ../../crates/domain_core
+        └── web_server/
+```
+
+This layout is supported with a few explicit conventions:
+
+1. **Working directory for build, dev, serve, and doctor:** run `leptoskit dev`, `leptoskit build`, `leptoskit serve`, and `leptoskit doctor` from `app/` (where `leptoskit.toml` lives). Each command resolves `Cargo.toml` and `Cargo.lock` upward from the `leptoskit.toml` directory, so it uses `app/Cargo.lock` rather than the outer monorepo lockfile.
+2. **Package discovery with parent path dependencies:** path dependencies like `domain_core = { path = "../../crates/domain_core" }` compile cleanly inside `app/`. Set `build.client_package` and `build.server_package` (or `[build]` package names) explicitly in `app/leptoskit.toml` if the nested workspace contains multiple crates so the CLI never guesses the wrong member.
+3. **Lockfile pinning:** pin `wasm-bindgen = "=<version>"` under `[workspace.dependencies]` in `app/Cargo.toml` to match your pinned `leptoskit_cli`. When `leptoskit doctor` reports a mismatch, it prints the exact `app/Cargo.lock` path and `--manifest-path app/Cargo.toml` update command so you do not accidentally update the outer monorepo's `Cargo.lock`.
+4. **Linting across the monorepo:** from the monorepo root, run `leptoskit lint --workspaces --deny-warnings --no-clippy` to discover every `leptoskit.toml` (`app/`, `app/native/`, `extension/`, …) and apply each project's own `[lint]` config. If a nested project needs to exclude sibling fixtures or generated code, list them under `[lint] exclude = ["tests/fixtures/**"]` relative to that `leptoskit.toml`.
+5. **Container builds (`Dockerfile` / Cloud deploys):** Docker build contexts cannot read path dependencies outside the build context directory. When path dependencies escape `app/`, build your image from the monorepo root context (pointing `-f app/Dockerfile` at the root) or vendor/publish shared crates before generating deploy files.

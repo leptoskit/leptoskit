@@ -58,6 +58,6 @@ pub unsafe extern "C" fn lk_async_start(
 		completed(
 			context,
 			Box::into_raw(Box::new(WorkerReply(Err(Error::Unavailable)))),
-		)
+		);
 	};
 }

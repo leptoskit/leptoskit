@@ -627,3 +627,145 @@ fn render_to_string_renders_fragment_cleanly() {
 	});
 	assert_eq!(rendered, "<h2>Hello</h2><p>World</p>");
 }
+
+#[test]
+fn overlay_dismiss_and_tree_scan_flags() {
+	use leptoskit_native::FocusRequest;
+	use leptoskit_native::RadioGroup;
+	use leptoskit_native::Reveal;
+	use leptoskit_native::ScrollAlign;
+	use leptoskit_native::ScrollOffset;
+	use leptoskit_native::components::Modal;
+	use leptoskit_native::components::Popover;
+	use leptoskit_native::components::Radio;
+	use leptoskit_native::components::ScrollView;
+
+	let owner = Owner::new();
+	let (modal_open, popover_open, focus_req, reveal_req) = owner.with(|| {
+		let focus_req = FocusRequest::new();
+		focus_req.request();
+		let reveal_req = Reveal::new();
+		reveal_req.request();
+		(
+			RwSignal::new(true),
+			RwSignal::new(true),
+			focus_req,
+			reveal_req,
+		)
+	});
+	let dom = MemoryDom::new();
+
+	let _handle = dom.mount_element(move || {
+		View()
+			.child(Button("Trigger").id("trigger"))
+			.child(
+				Radio(RadioGroup::new("plan").unwrap(), true)
+					.aria_label("Starter")
+					.test_id("radio"),
+			)
+			.child(
+				ScrollView()
+					.scroll_offset(ScrollOffset::new(0.0, 24.0))
+					.child(
+						Text("Target")
+							.focus_on(focus_req)
+							.reveal_on(reveal_req, ScrollAlign::Nearest),
+					),
+			)
+			.child(
+				Modal(modal_open.get())
+					.test_id("modal")
+					.on_dismiss(move || {
+						modal_open.set(false);
+					})
+					.child(Text("Dialog body")),
+			)
+			.child(
+				Popover("trigger", popover_open.get())
+					.test_id("popover")
+					.on_dismiss(move || {
+						popover_open.set(false);
+					})
+					.child(Text("Popover body")),
+			)
+	});
+
+	let scan = dom.last_scan();
+	assert!(scan.has_overlays);
+	assert!(scan.has_radios);
+	assert!(scan.wants_focus);
+	assert!(scan.scrolls);
+	assert!(scan.reveals);
+	assert!(scan.any());
+
+	let modal_id = dom.find_by_testid("modal").unwrap();
+	assert_eq!(
+		dom.node_attr(modal_id, "data-lk-modal").as_deref(),
+		Some("open")
+	);
+	assert_eq!(dom.dispatch_dismiss(modal_id), EventOutcome::Handled);
+	assert!(!modal_open.get_untracked());
+	assert_eq!(
+		dom.node_attr(modal_id, "data-lk-modal").as_deref(),
+		Some("closed")
+	);
+
+	let popover_id = dom.find_by_testid("popover").unwrap();
+	assert_eq!(
+		dom.node_attr(popover_id, "data-lk-popover").as_deref(),
+		Some("open")
+	);
+	assert_eq!(dom.dispatch_dismiss(popover_id), EventOutcome::Handled);
+	assert!(!popover_open.get_untracked());
+	assert_eq!(
+		dom.node_attr(popover_id, "data-lk-popover").as_deref(),
+		Some("closed")
+	);
+}
+
+#[test]
+fn form_submit_dispatch_and_indeterminate_prop() {
+	use leptoskit_native::FormMethod;
+	use leptoskit_native::components::Form;
+
+	let owner = Owner::new();
+	let submits = owner.with(|| RwSignal::new(0_u32));
+	let indeterminate = owner.with(|| RwSignal::new(true));
+	let dom = MemoryDom::new();
+
+	let _handle = dom.mount_element(move || {
+		Form()
+			.test_id("signup-form")
+			.action("/signup")
+			.method(FormMethod::Post)
+			.on_submit(move || submits.set(submits.get_untracked() + 1))
+			.child(
+				Checkbox(false)
+					.test_id("mixed-box")
+					.name("items[]")
+					.value("all")
+					.indeterminate(indeterminate.get())
+					.aria_label("Select all"),
+			)
+			.child(Button("Submit").submit().test_id("submit-btn"))
+	});
+
+	let form_id = dom.find_by_testid("signup-form").unwrap();
+	let box_id = dom.find_by_testid("mixed-box").unwrap();
+	let btn_id = dom.find_by_testid("submit-btn").unwrap();
+
+	assert_eq!(
+		dom.node_prop(box_id, "indeterminate").as_deref(),
+		Some("true")
+	);
+	assert_eq!(dom.node_attr(btn_id, "type").as_deref(), Some("submit"));
+
+	assert_eq!(dom.dispatch_submit(form_id), EventOutcome::Handled);
+	assert_eq!(submits.get_untracked(), 1);
+
+	indeterminate.set(false);
+	assert_eq!(
+		dom.node_prop(box_id, "indeterminate").as_deref(),
+		Some("false")
+	);
+}

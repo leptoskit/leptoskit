@@ -3,7 +3,7 @@
 
 use leptoskit_cloud::tables::AuditEvent;
 use leptoskit_cloud::tables::CloudInvite;
-use leptoskit_cloud::tables::Organization;
+use leptoskit_cloud::tables::Tenant;
 use leptoskit_db::Id;
 use serde_json::json;
 use uuid::Uuid;
@@ -54,7 +54,7 @@ pub async fn invite_only_gates_uninvited_accounts_and_admits_operators(app: &App
 	assert_eq!(who["admitted"], false, "{who}");
 	assert_eq!(who["organizations"], json!([]), "{who}");
 
-	let personal_count = Organization::query()
+	let personal_count = Tenant::query()
 		.filter(|row| row.personal_owner.is_not_null())
 		.count(&app.system())
 		.await

@@ -59,7 +59,7 @@ const MOUNTED_ROUTES: [(&str, Option<&str>, Option<&str>); 4] = [
 
 /// The route files that mount the organization screens, relative to the
 /// routes directory, for `[auth.organizations]`.
-const ORGANIZATION_ROUTES: [(&str, &str); 2] = [
+const ORGANIZATION_ROUTES: [(&str, &str); 3] = [
 	(
 		"organization.rs",
 		include_str!("auth_pages/templates/route_organization.rs"),
@@ -67,6 +67,10 @@ const ORGANIZATION_ROUTES: [(&str, &str); 2] = [
 	(
 		"join.rs",
 		include_str!("auth_pages/templates/route_join.rs"),
+	),
+	(
+		"setup.rs",
+		include_str!("auth_pages/templates/route_setup.rs"),
 	),
 ];
 
@@ -194,9 +198,9 @@ pub(crate) struct Mode {
 	/// Password sign-in, reset, and settings in the ejected screens, for
 	/// `[auth.passwords] enabled`. The drop-in screens ask the server.
 	pub(crate) passwords: bool,
-	/// The organization switcher, the organization page, and the page an
-	/// invitation's link opens, for `[auth.organizations]`. They come as
-	/// drop-in screens only.
+	/// The organization switcher, the organization page, and the pages an
+	/// invitation's link and a setup link open, for `[auth.organizations]`.
+	/// They come as drop-in screens only.
 	pub(crate) organizations: bool,
 }
 
@@ -599,26 +603,35 @@ fn organization_steps(config: &LeptoskitConfig, mode: Mode, routed: bool, report
 	if mode.ejected() {
 		report.next.push(
 			"The organization screens come as drop-in ones only: show \
-			 `leptoskit::auth_ui::OrganizationSwitcher`, `OrganizationProfile`, and \
-			 `JoinOrganization` where you like, with leptoskit's `auth-ui` feature."
+			 `leptoskit::auth_ui::OrganizationSwitcher`, `OrganizationProfile`, \
+			 `JoinOrganization`, and `OrganizationSetup` where you like, with leptoskit's \
+			 `auth-ui` feature."
 				.to_owned(),
 		);
 		return;
 	}
 
-	let page = config
+	let organizations = config
 		.auth
 		.as_ref()
-		.and_then(|auth| auth.organizations.as_ref())
-		.map_or("/join", |organizations| {
-			organizations.invitation_page.as_str()
-		});
+		.and_then(|auth| auth.organizations.as_ref());
+	let page = organizations.map_or("/join", |organizations| {
+		organizations.invitation_page.as_str()
+	});
+	let setup = organizations.map_or("/setup", |organizations| organizations.setup_page.as_str());
 
 	if !routed || page != "/join" {
 		report.next.push(format!(
 			"Invitation links open {page}: show `auth::screens().join(invitation)` there, with \
 			 the link's `?invitation=`, and `auth::screens().organization()` wherever the app \
 			 manages its organization."
+		));
+	}
+
+	if !routed || setup != "/setup" {
+		report.next.push(format!(
+			"Setup links open {setup}: show `auth::screens().setup(setup)` there, with the \
+			 link's `?setup=`."
 		));
 	}
 }

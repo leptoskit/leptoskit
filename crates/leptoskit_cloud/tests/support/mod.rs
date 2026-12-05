@@ -18,6 +18,7 @@ pub mod invites;
 pub mod leaving;
 pub mod limits;
 pub mod notifications;
+pub mod organizations;
 pub mod publishing;
 pub mod review;
 pub mod scenarios;
@@ -466,6 +467,22 @@ impl App {
 		self.send(request, caller).await
 	}
 
+	/// `method path` with a JSON body, as a browser's `fetch` sends one.
+	pub async fn send_json(
+		&self,
+		method: reqwest::Method,
+		path: &str,
+		body: Value,
+		caller: As<'_>,
+	) -> Answer {
+		let request = self
+			.client
+			.request(method, format!("{}{path}", self.origin))
+			.header("origin", &self.origin)
+			.json(&body);
+		self.send(request, caller).await
+	}
+
 	/// `POST path` with a form, as an OAuth client sends one.
 	pub async fn post_form(&self, path: &str, form: &[(&str, &str)]) -> Answer {
 		let request = self
@@ -572,12 +589,12 @@ impl App {
 		let mail = self.mailbox.latest_to(email).expect("an invitation");
 		let start = mail
 			.text
-			.find("/invitations/")
+			.find("/organizations/join?invitation=")
 			.expect("the mail has a link")
-			+ "/invitations/".len();
+			+ "/organizations/join?invitation=".len();
 		mail.text[start..]
 			.chars()
-			.take_while(char::is_ascii_hexdigit)
+			.take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
 			.collect()
 	}
 
@@ -696,5 +713,166 @@ impl App {
 			.as_str()
 			.expect("an access token")
 			.to_owned()
+	}
+}
+
+/// An organisation as the tests see it: auth's row, with its slug and
+/// name, and the cloud's tenant, with its plan.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Org {
+	pub id: leptoskit_db::Id<leptoskit_auth::Organization>,
+	pub slug: String,
+	pub name: String,
+	pub plan: String,
+	pub personal_owner: Option<leptoskit_db::Id<leptoskit_auth::Account>>,
+}
+
+impl Org {
+	fn of(
+		organization: leptoskit_auth::Organization,
+		tenant: leptoskit_cloud::tables::Tenant,
+	) -> Self {
+		Self {
+			id: organization.id,
+			slug: organization.slug,
+			name: organization.name,
+			plan: tenant.plan,
+			personal_owner: tenant.personal_owner,
+		}
+	}
+}
+
+/// The organisation `slug`, if the cloud has one. `db` reads as the system,
+/// since auth's tables show a request only its own.
+pub async fn find_org(db: &Db, slug: &str) -> Option<Org> {
+	let organization = leptoskit_auth::Organization::query()
+		.filter(|row| row.slug.eq(slug))
+		.first(db)
+		.await
+		.expect("organisations")?;
+	let id = organization.id;
+	let tenant = leptoskit_cloud::tables::Tenant::query()
+		.filter(|row| row.id.eq(id))
+		.first(db)
+		.await
+		.expect("tenants")?;
+	Some(Org::of(organization, tenant))
+}
+
+/// The organisation `slug`.
+pub async fn org(db: &Db, slug: &str) -> Org {
+	find_org(db, slug).await.expect("the organisation")
+}
+
+/// The organisation `id`, if it's still there.
+pub async fn org_by_id(db: &Db, id: leptoskit_db::Id<leptoskit_auth::Organization>) -> Option<Org> {
+	let organization = leptoskit_auth::Organization::query()
+		.filter(|row| row.id.eq(id))
+		.first(db)
+		.await
+		.expect("organisations")?;
+	let tenant = leptoskit_cloud::tables::Tenant::query()
+		.filter(|row| row.id.eq(id))
+		.first(db)
+		.await
+		.expect("tenants")?;
+	Some(Org::of(organization, tenant))
+}
+
+/// Puts the organisation `id` on `plan` in the tables, as an earlier release
+/// might have left it.
+pub async fn set_plan(
+	db: &impl leptoskit_db::Connection,
+	id: leptoskit_db::Id<leptoskit_auth::Organization>,
+	plan: &str,
+) {
+	leptoskit_cloud::tables::Tenant::update()
+		.filter(|row| row.id.eq(id))
+		.set(|row| row.plan, plan.to_owned())
+		.run(db)
+		.await
+		.expect("change the plan");
+}
+
+/// Makes an organisation `slug` on `plan`, owned by `owner`, as the cloud
+/// does, on `connection`: in auth's tables, with the cloud's tenant.
+pub async fn make_org(
+	connection: &impl leptoskit_db::Connection,
+	slug: &str,
+	plan: &str,
+	owner: leptoskit_db::Id<leptoskit_auth::Account>,
+) -> Org {
+	let organization = leptoskit_auth::organization_rows(connection)
+		.create(slug, slug, owner)
+		.await
+		.expect("an organisation");
+	let tenant = leptoskit_cloud::tables::NewTenant {
+		id: organization.id,
+		plan: plan.to_owned(),
+		personal_owner: None,
+		created_by: owner,
+	}
+	.insert(connection)
+	.await
+	.expect("its tenant");
+	Org::of(organization, tenant)
+}
+
+/// Sets `column` to `value` in auth's `table`, on the rows where each of
+/// `conditions`' columns has its value, as the app's own code can't: only
+/// auth writes its tables. The number of rows changed.
+pub async fn set_in_auth(
+	db: &Db,
+	table: &str,
+	column: &str,
+	value: leptoskit_db::Value,
+	conditions: &[(&str, leptoskit_db::Value)],
+) -> u64 {
+	use leptoskit_db::Connection as _;
+
+	let postgres = db.dialect() == leptoskit_db::Dialect::Postgres;
+	let placeholder = |n: usize| {
+		if postgres {
+			format!("${n}")
+		} else {
+			format!("?{n}")
+		}
+	};
+	let table = if postgres {
+		format!("auth.{table}")
+	} else {
+		format!("auth_{table}")
+	};
+	let mut args = vec![value];
+	let mut wheres = Vec::new();
+
+	for (key, matches) in conditions {
+		args.push(matches.clone());
+		wheres.push(format!("{key} = {}", placeholder(args.len())));
+	}
+
+	db.system("cloud tests: change auth's rows")
+		.execute(leptoskit_db::Statement {
+			sql: format!(
+				"UPDATE {table} SET {column} = {} WHERE {}",
+				placeholder(1),
+				wheres.join(" AND ")
+			),
+			args,
+		})
+		.await
+		.expect("change auth's rows")
+}
+
+impl App {
+	/// The account of someone signed in as `email`, for a row to name.
+	pub async fn account_id(&self, email: &str) -> leptoskit_db::Id<leptoskit_auth::Account> {
+		let cookie = self.sign_in(email).await;
+		leptoskit_db::Id::from_uuid(
+			self.account(As::Session(&cookie))
+				.await
+				.parse()
+				.expect("an account"),
+		)
 	}
 }

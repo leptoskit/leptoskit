@@ -21,6 +21,7 @@ use crate::idp::ConsentState;
 use crate::idp::DeviceState;
 use crate::organizations::JoinState;
 use crate::organizations::ProfileState;
+use crate::organizations::SetupState;
 use crate::organizations::SwitcherState;
 use crate::provide_appearance;
 use crate::sign_in::SignInState;
@@ -36,6 +37,7 @@ struct Screens {
 	organization_switcher: RwSignal<Option<SwitcherState>>,
 	organization_profile: RwSignal<Option<ProfileState>>,
 	join_organization: RwSignal<Option<JoinState>>,
+	organization_setup: RwSignal<Option<SetupState>>,
 	#[cfg(feature = "idp")]
 	consent: RwSignal<Option<ConsentState>>,
 	#[cfg(feature = "idp")]
@@ -65,6 +67,7 @@ pub fn provide(appearance: Appearance) {
 		organization_switcher: RwSignal::new(None),
 		organization_profile: RwSignal::new(None),
 		join_organization: RwSignal::new(None),
+		organization_setup: RwSignal::new(None),
 		#[cfg(feature = "idp")]
 		consent: RwSignal::new(None),
 		#[cfg(feature = "idp")]
@@ -149,6 +152,19 @@ pub(crate) fn join_organization() -> JoinState {
 	let state = screens.owner.with(JoinState::new);
 	screens
 		.join_organization
+		.update_untracked(|slot| *slot = Some(state));
+	state
+}
+
+/// The setup page's state, made the first time it's shown.
+pub(crate) fn organization_setup() -> SetupState {
+	let screens = screens();
+	if let Some(state) = screens.organization_setup.get_untracked() {
+		return state;
+	}
+	let state = screens.owner.with(SetupState::new);
+	screens
+		.organization_setup
 		.update_untracked(|slot| *slot = Some(state));
 	state
 }

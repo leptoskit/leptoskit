@@ -58,6 +58,33 @@ pub(crate) async fn is_waiting(
 		.await
 }
 
+/// Lets `account` in, as someone who joined an organisation: whoever brought
+/// them in is in already, so an invite-only cloud admits them too. Someone
+/// in already stays as they were.
+///
+/// # Errors
+///
+/// When the database fails, and `Conflict` when another admission of
+/// theirs commits first.
+pub(crate) async fn admit_member(tx: &Tx, account: Id<Account>) -> leptoskit_db::Result<()> {
+	let granted = crate::tables::CloudGrant::query()
+		.filter(|row| row.account_id.eq(account))
+		.exists(tx)
+		.await?;
+
+	if !granted {
+		NewCloudGrant {
+			account_id: account,
+			invite_id: None,
+		}
+		.insert(tx)
+		.await?;
+		admitted_otherwise(tx, account).await?;
+	}
+
+	Ok(())
+}
+
 /// Marks `account`'s entry admitted, with no operator, when it waits and
 /// was just let in another way: by an invite or an organisation's
 /// invitation.

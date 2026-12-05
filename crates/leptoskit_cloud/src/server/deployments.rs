@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 
+use leptoskit_auth::Organization;
 use leptoskit_cloud_runtime::DatabaseAccess;
 use leptoskit_cloud_runtime::EnvironmentRef;
 use leptoskit_cloud_runtime::NamedRef;
@@ -34,6 +35,7 @@ use super::jobs::Queue;
 use super::jobs::StoredInput;
 use super::lifecycle;
 use super::lifecycle::Changing;
+use super::organizations::Org;
 use super::primary_email;
 use super::projects::environment;
 use super::services;
@@ -81,7 +83,6 @@ use crate::tables::EventRecord;
 use crate::tables::Job;
 use crate::tables::NewDeployment;
 use crate::tables::NewPlacement;
-use crate::tables::Organization;
 use crate::tables::Placement;
 use crate::tables::Project;
 use crate::tables::SourceArchive;
@@ -238,11 +239,7 @@ async fn next_number(db: &impl leptoskit_db::Read, environment: &Environment) ->
 
 /// `Invalid` unless `[cloud]` names this project and organisation, and
 /// its region, when it names them.
-fn check_config(
-	config: &DeployConfig,
-	organization: &Organization,
-	project: &Project,
-) -> rpc::Result<()> {
+fn check_config(config: &DeployConfig, organization: &Org, project: &Project) -> rpc::Result<()> {
 	let mismatch = |key: &str, written: &str, actual: &str| {
 		Err(rpc::Error::invalid(format!(
 			"invalid_config: [cloud] {key} is `{written}`, but this deploys to `{actual}`"
@@ -405,7 +402,7 @@ fn cluster_unavailable(region: &str) -> rpc::Error {
 /// the cloud's global `apps_domain`.
 fn wanted_hostname(
 	shipping: &Shipping,
-	organization: &Organization,
+	organization: &Org,
 	project: &Project,
 	environment: &Environment,
 	ingress_domain: Option<&str>,
@@ -425,7 +422,7 @@ fn wanted_hostname(
 async fn place(
 	tx: &Tx,
 	shipping: &Shipping,
-	organization: &Organization,
+	organization: &Org,
 	project: &Project,
 	environment: &Environment,
 ) -> rpc::Result<(Cluster, Placement)> {
@@ -649,7 +646,7 @@ fn rollback_lines(target: &Deployment) -> Vec<Line> {
 
 /// The organisation, project, and environment, by slug and ID.
 pub(crate) fn environment_ref(
-	organization: &Organization,
+	organization: &Org,
 	project: &Project,
 	environment: &Environment,
 ) -> EnvironmentRef {
@@ -854,17 +851,14 @@ pub(crate) async fn release_unstartable(tx: &Tx, job: &Job, why: &str) -> rpc::R
 
 /// The rows a deployment belongs to.
 async fn owners(
-	db: &impl leptoskit_db::Read,
+	db: &impl super::organizations::Directory,
 	deployment: &Deployment,
-) -> rpc::Result<(Organization, Project, Environment)> {
+) -> rpc::Result<(Org, Project, Environment)> {
 	let organization_id = deployment.organization_id;
 	let project_id = deployment.project_id;
 	let environment_id = deployment.environment_id;
 	Ok((
-		Organization::query()
-			.filter(|row| row.id.eq(organization_id))
-			.one(db)
-			.await?,
+		Org::one(db, organization_id).await?,
 		Project::query()
 			.filter(|row| row.id.eq(project_id))
 			.one(db)
@@ -894,7 +888,7 @@ fn history(migrations: &[MigrationFingerprint]) -> String {
 /// organisation's plan, or why it can't be priced.
 fn cost(
 	shipping: &Shipping,
-	organization: &Organization,
+	organization: &Org,
 	environment: &str,
 	resolved: ResolvedEnvironment,
 ) -> PreviewCost {
@@ -983,12 +977,7 @@ fn fine_print(plan: &Plan, placement_uncertain: bool) -> Vec<String> {
 async fn ensure_databases(
 	tx: &Tx,
 	shipping: &Shipping,
-	(organization, project, environment, cluster): (
-		&Organization,
-		&Project,
-		&Environment,
-		&Cluster,
-	),
+	(organization, project, environment, cluster): (&Org, &Project, &Environment, &Cluster),
 	database: Option<release::PlannedDatabase>,
 	notifications: bool,
 ) -> rpc::Result<()> {
@@ -2272,7 +2261,7 @@ pub(crate) async fn in_flight(
 /// `Conflict` (`deployment_in_flight`) while a release is under way.
 pub(crate) async fn before_removal(
 	tx: &Tx,
-	organization: &Organization,
+	organization: &Org,
 	project: &Project,
 	environment: &Environment,
 ) -> rpc::Result<Option<Job>> {
@@ -2806,7 +2795,7 @@ async fn database_steps(
 /// When the database fails.
 pub(crate) async fn queue_resume_release(
 	tx: &Tx,
-	organization: &Organization,
+	organization: &Org,
 	project: &Project,
 	environment: &Environment,
 	placement: &Placement,

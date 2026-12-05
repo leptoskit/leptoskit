@@ -1722,6 +1722,7 @@ fn a_bot_check_is_off_unless_set_up() {
 	assert_eq!(organizations.max_owned, 10);
 	assert_eq!(organizations.invitation_days, 3);
 	assert_eq!(organizations.invitation_page, "/join");
+	assert_eq!(organizations.setup_page, "/setup");
 	assert_eq!(organizations.default_role, "member");
 	assert_eq!(organizations.roles["billing"], ["billing:manage"]);
 
@@ -1738,9 +1739,14 @@ fn a_bot_check_is_off_unless_set_up() {
 			"[auth.organizations]\ndefault_role = \"billing\"",
 			"default_role `billing`",
 		),
+		("[auth.organizations]\nsetup_page = \"setup\"", "setup_page"),
 		(
 			"[auth.organizations.roles]\nowner = [\"a:b\"]",
 			"can't name `owner`",
+		),
+		(
+			"[auth.organizations.roles]\nsetup = [\"a:b\"]",
+			"can't name `setup`",
 		),
 		(
 			"[auth.addresses]\nallow = [\"example\"]",
@@ -2121,4 +2127,50 @@ fn services_fail_with_the_table_named() {
 	)
 	.expect_err("a public remote service");
 	assert!(error.to_string().contains("can't be public"), "{error}");
+}
+
+#[test]
+fn theme_accepts_rgb_rgba_and_allow_classes() {
+	let config = load(
+		"theme_rgb_allow_classes",
+		r#"
+[theme]
+allow_classes = ["bg-brand-*", "text-mute"]
+allow_unknown_classes = true
+
+[theme.colors]
+glow = "rgba(13, 148, 136, 0.35)"
+accent = "rgb(13 148 136)"
+tint = "rgb(100% 50% 0% / 50%)"
+"#,
+	)
+	.expect("valid rgb/rgba colors and allow_classes");
+	let theme = config.theme.expect("theme");
+	assert_eq!(theme.colors["glow"], "rgba(13, 148, 136, 0.35)");
+	assert_eq!(theme.allow_classes, vec!["bg-brand-*", "text-mute"]);
+	assert!(theme.allow_unknown_classes);
+
+	let bad_channel = load(
+		"theme_rgb_bad_channel",
+		"[theme.colors]\nglow = \"rgb(300, 0, 0)\"\n",
+	)
+	.expect_err("channel > 255");
+	assert!(bad_channel.to_string().contains("glow"), "{bad_channel}");
+
+	let bad_alpha = load(
+		"theme_rgb_bad_alpha",
+		"[theme.colors]\nglow = \"rgba(13, 148, 136, 1.5)\"\n",
+	)
+	.expect_err("alpha > 1");
+	assert!(bad_alpha.to_string().contains("glow"), "{bad_alpha}");
+
+	let bad_pattern = load(
+		"theme_bad_allow_class",
+		"[theme]\nallow_classes = [\"two words\"]\n",
+	)
+	.expect_err("whitespace in allow_classes entry");
+	assert!(
+		bad_pattern.to_string().contains("allow_classes"),
+		"{bad_pattern}"
+	);
 }

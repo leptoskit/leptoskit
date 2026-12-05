@@ -25,9 +25,9 @@ use std::time::Duration;
 use leptoskit_db::Email;
 use leptoskit_db::Id;
 use leptoskit_db::Timestamp;
-use leptoskit_db::Tx;
 
 use super::server::permit;
+use super::setup::Part;
 use crate::Account;
 use crate::Auth;
 use crate::AuthError;
@@ -47,7 +47,6 @@ use crate::Membership;
 use crate::MembershipRequest;
 use crate::MembershipRequestInfo;
 use crate::NewChallenge;
-use crate::NewMembership;
 use crate::NewMembershipRequest;
 use crate::NewOrganizationDomain;
 use crate::Organization;
@@ -88,9 +87,8 @@ impl Auth {
 		me: &SignedIn,
 		organization: Id<Organization>,
 	) -> Result<Vec<DomainInfo>> {
-		let options = self.organization_options()?;
-		let (_, mine) = self.membership_of(me.account, organization).await?;
-		permit(options, &mine, MANAGE_DOMAINS)?;
+		self.authority(me, organization, MANAGE_DOMAINS, Some(Part::Domains))
+			.await?;
 		let rows = OrganizationDomain::query()
 			.filter(|row| row.organization_id.eq(organization))
 			.order_by(|row| row.created_at.asc())
@@ -121,10 +119,9 @@ impl Auth {
 		domain: &str,
 		request: &RequestInfo,
 	) -> Result<DomainInfo> {
-		let options = self.organization_options()?;
 		let domain = checked_domain(domain)?;
-		let (_, mine) = self.membership_of(me.account, organization).await?;
-		permit(options, &mine, MANAGE_DOMAINS)?;
+		self.authority(me, organization, MANAGE_DOMAINS, Some(Part::Domains))
+			.await?;
 		let db = &self.inner.db;
 		let count = OrganizationDomain::query()
 			.filter(|row| row.organization_id.eq(organization))
@@ -132,7 +129,7 @@ impl Auth {
 			.await?;
 
 		if count >= DOMAINS_PER_ORGANIZATION {
-			return Err(AuthError::OrganizationRefused(
+			return Err(AuthError::organization_refused(
 				"an organization may have 10 domains",
 			));
 		}
@@ -161,7 +158,7 @@ impl Auth {
 			.await
 			.map_err(|error| match error {
 				leptoskit_db::DbError::Conflict { .. } => {
-					AuthError::OrganizationRefused("this organization has that domain already")
+					AuthError::organization_refused("this organization has that domain already")
 				}
 				error => AuthError::Db(error),
 			})?;
@@ -201,7 +198,7 @@ impl Auth {
 		domain: Id<OrganizationDomain>,
 		request: &RequestInfo,
 	) -> Result<()> {
-		let row = self.managed_domain(me, organization, domain).await?;
+		let row = self.managed_domain(me, organization, domain, false).await?;
 		let tx = self.inner.db.begin().await?;
 		let result = async {
 			OrganizationDomain::query()
@@ -236,13 +233,13 @@ impl Auth {
 		domain: Id<OrganizationDomain>,
 		enrollment: DomainEnrollment,
 	) -> Result<DomainInfo> {
-		let mut row = self.managed_domain(me, organization, domain).await?;
+		let mut row = self.managed_domain(me, organization, domain, false).await?;
 
 		if enrollment != DomainEnrollment::Manual
 			&& row.affiliated_at.is_none()
 			&& row.owned_at.is_none()
 		{
-			return Err(AuthError::OrganizationRefused(
+			return Err(AuthError::organization_refused(
 				"verify the domain before people at it can join",
 			));
 		}
@@ -278,11 +275,11 @@ impl Auth {
 		code: &DomainCode,
 		request: &RequestInfo,
 	) -> Result<()> {
-		let row = self.managed_domain(me, organization, domain).await?;
+		let row = self.managed_domain(me, organization, domain, true).await?;
 		let address = Email::parse(&code.email).map_err(|_| AuthError::InvalidEmail)?;
 
 		if domain_of(&address) != row.domain {
-			return Err(AuthError::OrganizationRefused(
+			return Err(AuthError::organization_refused(
 				"send the code to an address at the domain you're verifying",
 			));
 		}
@@ -384,7 +381,7 @@ impl Auth {
 		confirm: &ConfirmDomain,
 		request: &RequestInfo,
 	) -> Result<DomainInfo> {
-		let mut row = self.managed_domain(me, organization, domain).await?;
+		let mut row = self.managed_domain(me, organization, domain, true).await?;
 		let address = Email::parse(&confirm.email).map_err(|_| AuthError::InvalidEmail)?;
 		self.limit_code_checks(request).await?;
 		let code = secrets::normalize_code(&confirm.code).unwrap_or_default();
@@ -442,7 +439,7 @@ impl Auth {
 		domain: Id<OrganizationDomain>,
 		request: &RequestInfo,
 	) -> Result<DomainInfo> {
-		let mut row = self.managed_domain(me, organization, domain).await?;
+		let mut row = self.managed_domain(me, organization, domain, true).await?;
 		let id = row.id.uuid();
 		self.limit(
 			&[b"domain-dns", id.as_bytes()],
@@ -633,19 +630,21 @@ impl Auth {
 			.await?
 			.into_iter()
 			.find(|suggestion| suggestion.organization_id == organization)
-			.ok_or(AuthError::OrganizationRefused(
+			.ok_or(AuthError::organization_refused(
 				"you can join this organization only with an invitation",
 			))?;
 		if suggestion.enrollment == DomainEnrollment::AutomaticInvitation {
 			let tx = self.inner.db.begin().await?;
 			let result = async {
-				forget_request(&tx, organization, me.account).await?;
-				NewMembership {
-					organization_id: organization,
-					account_id: me.account,
-					role: options.default_role.clone(),
-				}
-				.insert(&tx)
+				super::rows::forget_request(&tx, organization, me.account).await?;
+				self.add_member(
+					&tx,
+					organization,
+					me.account,
+					&options.default_role,
+					super::Joining::Domain,
+					Some(me.account),
+				)
 				.await?;
 				self.record(
 					&tx,
@@ -753,15 +752,17 @@ impl Auth {
 			.is_some();
 		let tx = self.inner.db.begin().await?;
 		let result = async {
-			forget_request(&tx, organization, waiting.account_id).await?;
+			super::rows::forget_request(&tx, organization, waiting.account_id).await?;
 
 			if !already {
-				NewMembership {
-					organization_id: organization,
-					account_id: waiting.account_id,
-					role: options.default_role.clone(),
-				}
-				.insert(&tx)
+				self.add_member(
+					&tx,
+					organization,
+					waiting.account_id,
+					&options.default_role,
+					super::Joining::Request,
+					Some(me.account),
+				)
 				.await?;
 				self.record(
 					&tx,
@@ -815,16 +816,22 @@ impl Auth {
 			.ok_or(AuthError::NotFound)
 	}
 
-	/// `organization`'s domain `domain`, when `me` may manage its domains.
+	/// `organization`'s domain `domain`, when `me` may manage its domains:
+	/// as a member, or with a setup link when `setup` says a link may.
 	async fn managed_domain(
 		&self,
 		me: &SignedIn,
 		organization: Id<Organization>,
 		domain: Id<OrganizationDomain>,
+		setup: bool,
 	) -> Result<OrganizationDomain> {
-		let options = self.organization_options()?;
-		let (_, mine) = self.membership_of(me.account, organization).await?;
-		permit(options, &mine, MANAGE_DOMAINS)?;
+		self.authority(
+			me,
+			organization,
+			MANAGE_DOMAINS,
+			setup.then_some(Part::Domains),
+		)
+		.await?;
 		OrganizationDomain::find(&self.inner.db, domain)
 			.await?
 			.filter(|row| row.organization_id == organization)
@@ -896,55 +903,13 @@ impl Auth {
 	}
 }
 
-/// Stops `organization`'s domains offering it to `account`, whom it removed:
-/// an invitation brings them back.
-pub(super) async fn turn_away(
-	tx: &Tx,
-	organization: Id<Organization>,
-	account: Id<Account>,
-) -> Result<()> {
-	let now = leptoskit_db::now();
-	let closed = MembershipRequest::update()
-		.filter(|row| row.organization_id.eq(organization) & row.account_id.eq(account))
-		.set(|row| row.closed_at, Some(now))
-		.run(tx)
-		.await?;
-
-	if closed == 0 {
-		NewMembershipRequest {
-			organization_id: organization,
-			account_id: account,
-			email: None,
-			closed_at: Some(now),
-		}
-		.insert(tx)
-		.await?;
-	}
-
-	Ok(())
-}
-
-/// Forgets `account`'s request to join `organization`, or its refusal, as
-/// they join.
-pub(super) async fn forget_request(
-	tx: &Tx,
-	organization: Id<Organization>,
-	account: Id<Account>,
-) -> Result<()> {
-	MembershipRequest::query()
-		.filter(|row| row.organization_id.eq(organization) & row.account_id.eq(account))
-		.delete(tx)
-		.await?;
-	Ok(())
-}
-
 /// `input` as a domain an organization may claim: lowercase, without a
 /// leading `@` or a trailing dot.
 pub(crate) fn checked_domain(input: &str) -> Result<String> {
 	let trimmed = input.trim().trim_start_matches('@').trim_end_matches('.');
 
 	if !trimmed.is_ascii() {
-		return Err(AuthError::OrganizationRefused(
+		return Err(AuthError::organization_refused(
 			"enter the domain in its ASCII form, which starts with xn--",
 		));
 	}
@@ -965,13 +930,13 @@ pub(crate) fn checked_domain(input: &str) -> Result<String> {
 		.is_some_and(|top| !top.bytes().all(|byte| byte.is_ascii_digit()));
 
 	if !valid {
-		return Err(AuthError::OrganizationRefused(
+		return Err(AuthError::organization_refused(
 			"enter an email domain, such as acme.com",
 		));
 	}
 
 	if public(&domain) {
-		return Err(AuthError::OrganizationRefused(PUBLIC_DOMAIN));
+		return Err(AuthError::organization_refused(PUBLIC_DOMAIN));
 	}
 
 	Ok(domain)

@@ -91,7 +91,8 @@ The cloud runs at `https://cloud.leptoskit.dev` by default (contract §5's `url`
 | `/sign-in/email?to=<address>`                                  | Enter the emailed code                                                                      | §7.2    |
 | `/device`, `/device?user_code=WDJB-MJHT`                       | Approve a terminal (`lk cloud login`)                                                       | §7.4    |
 | `/welcome`                                                     | The first thirty seconds, once                                                              | §7.3    |
-| `/invitations/<token>`                                         | Accept an invitation                                                                        | §14.2   |
+| `/organizations/join?invitation=<token>`                       | Accept an invitation                                                                        | §14.2   |
+| `/organizations/setup?setup=<token>`                           | An organisation's IT admin sets up single sign-on and directory sync                        | §14.2   |
 | `/invitations`, `?code=lki_…`                                  | Redeem a cloud invite, or join the waitlist (invite-only clouds)                            | §7.5    |
 | `/todo`                                                        | Everything waiting on you, across organisations                                             | §13.5   |
 | `/account`                                                     | Your username, addresses, connected accounts, passkeys, two-step, devices, activity         | §14.5   |
@@ -112,7 +113,7 @@ The cloud runs at `https://cloud.leptoskit.dev` by default (contract §5's `url`
 | `/<org>/<project>/publish`                                     | A draft sheet for store releases                                                            | §13.3   |
 | `/<org>/<project>/sign/<request>`                              | Seal a release with your wallet                                                             | §13.6   |
 | `/<org>/<project>/settings`                                    | Name, environments, delete                                                                  | §12.4   |
-| `/<org>/settings/members`, `/tokens`, `/billing`               | Organisation                                                                                | §14     |
+| `/<org>/settings/organization`, `/tokens`, `/billing`          | Organisation                                                                                | §14     |
 | `/operator`, `/operator/clusters/<id>`, `/workers`, `/pairing` | Operator (operator role only): invites, the waitlist and plan grants on `/operator`         | §15     |
 | any route + `?workings=<card>`                                 | The same screen with that card's full workings open (the right column, or a page on phones) | §9.6    |
 
@@ -446,6 +447,7 @@ Desktop: centred on --cloud-paper, max-w-md          Phone: the same sheet, full
 - **Components**: the sheet classes (`SHEET`, `SHEET_BLOCK`, `SHEET_RULE` in §9.2), `raised(Button)`, `TextInput().autocomplete("email")`, quiet `Pressable` links with icons, `Text` for fine print.
 - **Order and emphasis**: GitHub is the primary button. Email code is the full-width secondary path. Passkey, Google and Solana wallet are a quiet row: **Passkey** only when the platform has passkeys, **Solana wallet** only when `wallet_apps()` finds one (never on native apps until §19 gap 6 lands), **Google** always. For a returning person whose last method was a passkey (remembered on the device, not the identity), the heading becomes "Welcome back." and **Sign in with your passkey** is the primary button, with GitHub second.
 - **From the terminal** (`?next=/device?user_code=…`): a line under the heading, `--cloud-mint-wash` background: "Your terminal is waiting. Sign in, then approve it."
+- **Single sign-on**: **Email me a code** first asks auth whether the address is at a domain an organisation proved whose single sign-on is on (`POST /auth/sso/lookup`), and shows "Checking…" while it asks. When one is, the sign-in ways give way to one group: "Acme signs you in with Okta.", **Continue with Okta** (primary, raised; "Opening Okta…" while it opens), then **Email me a code instead** and quiet **Use another address**. Without an answer, the code goes out as before. A provider that comes back without signing in is named "Single sign-on".
 - **States and copy**:
   - GitHub busy: the button reads "Opening GitHub…" with a spinner.
   - Provider came back without signing in: "GitHub didn't sign you in: the request was cancelled. Try again, or use another way."
@@ -1369,7 +1371,7 @@ Hidden until it matters (§2): one person in a personal organisation sees **Bill
 
 A list of organisations with your role in each and their plan; **Create an organisation** expands an inline form (name; the slug follows it, editable, checked as you type). `account::organizations`, `create_organization`. Empty never happens: everyone has their personal organisation.
 
-### 14.2 Members and invitations: `/<org>/settings/members`, `/invitations/<token>`
+### 14.2 Members and invitations: `/<org>/settings/organization`, `/organizations/join`
 
 ```text
 Members · acme                                                   [ + Invite ]
@@ -1389,6 +1391,7 @@ viewer     see everything except secret values
 - **Change role**: the row expands into the role `ChoiceRow` and **Save**. `set_member_role`. The last owner can't be demoted or removed: "acme needs at least one owner."
 - **Remove**: `ConfirmPanel`: "Remove Ben Ode from acme? Their tokens for acme stop working now." `remove_member`.
 - **The invitation page** is a sheet with a signature line, like sign-up: "Ben Ode invited you to acme as a developer." **Join acme** (`accept_invitation`). Signed out, it goes through `/sign-in?next=…`. Signed in as someone else: "This invitation is for cara@acme.dev, and you're signed in as ana@example.com. Sign out and use that address, or ask Ben for a new invitation." Expired: "This invitation expired on 12 November. Ask Ben Ode for a new one."
+- **As built**: one page, `/<org>/settings/organization`, is leptoskit's drop-in `OrganizationProfile` in the console's look, after the session moves to the organisation in the address: General (name and slug, verified domains, single sign-on, directory sync, the IT admin's setup link, leaving, deleting) and Members (members and roles, requests to join, invitations). The rail's **Organisation** item opens it. A rename there moves the page and the console's links to the new slug. The invitation sheet is `JoinOrganization` at `/organizations/join?invitation=…`, and an IT admin's setup link opens `OrganizationSetup` at `/organizations/setup?setup=…`; both go through `/sign-in?next=…` when signed out. The control plane keeps the cloud's rules on auth's routes (`docs/agents/cloud.md`, Identity).
 
 ### 14.3 API tokens: `/<org>/settings/tokens`
 

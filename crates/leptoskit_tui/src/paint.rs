@@ -104,9 +104,14 @@ impl Painter<'_> {
 		}
 
 		match node.kind {
-			NativeKind::View | NativeKind::Modal | NativeKind::Popover | NativeKind::Custom(_) => {
+			NativeKind::View
+			| NativeKind::Form
+			| NativeKind::Modal
+			| NativeKind::Popover
+			| NativeKind::Custom(_) => {
 				self.container(rect, node, dim, id, x, y, underline, false);
 			}
+			NativeKind::HiddenInput => {}
 			NativeKind::ScrollView => {
 				self.container(rect, node, dim, id, x, y, underline, true);
 			}

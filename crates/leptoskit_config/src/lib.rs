@@ -217,8 +217,9 @@ impl Default for LeptoskitConfig {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, default)]
 pub struct ThemeConfig {
-	/// Color tokens as hex (`#rgb`, `#rrggbb`, `#rrggbbaa`), `black`,
-	/// `white`, or `transparent`. Keys may omit the leading `--`.
+	/// Color tokens as hex (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`),
+	/// `rgb(...)`, `rgba(...)`, `black`, `white`, or `transparent`. Keys may
+	/// omit the leading `--`.
 	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
 	pub colors: BTreeMap<String, String>,
 	/// Length tokens as `px`, `rem`, `%`, `vw`, or `vh`. Keys may omit the
@@ -230,6 +231,15 @@ pub struct ThemeConfig {
 	/// the leading `--`, and may not also name a color or length.
 	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
 	pub fonts: BTreeMap<String, FontConfig>,
+	/// External CSS class names or trailing-`*` prefix patterns (such as
+	/// `"bg-brand-*"` or `"text-mute"`) allowed to pass through the Tailwind
+	/// validator verbatim when styled by an app-supplied stylesheet.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub allow_classes: Vec<String>,
+	/// When `true`, unrecognized class tokens pass through verbatim into web
+	/// `class` attributes instead of returning a Tailwind validation error.
+	#[serde(default, skip_serializing_if = "is_default_value")]
+	pub allow_unknown_classes: bool,
 }
 
 impl ThemeConfig {
@@ -239,7 +249,11 @@ impl ThemeConfig {
 	/// Whether every map is empty.
 	#[must_use]
 	pub fn is_empty(&self) -> bool {
-		self.colors.is_empty() && self.lengths.is_empty() && self.fonts.is_empty()
+		self.colors.is_empty()
+			&& self.lengths.is_empty()
+			&& self.fonts.is_empty()
+			&& self.allow_classes.is_empty()
+			&& !self.allow_unknown_classes
 	}
 
 	/// A human-readable problem with a color, length, or font entry, if any.
@@ -262,6 +276,15 @@ impl ThemeConfig {
 
 			if let Err(reason) = validate_theme_length_value(value) {
 				return Some(format!("lengths.{name}: {reason}"));
+			}
+		}
+
+		for (index, pattern) in self.allow_classes.iter().enumerate() {
+			let trimmed = pattern.trim();
+			if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
+				return Some(format!(
+					"allow_classes[{index}]: class pattern must be a single non-empty token"
+				));
 			}
 		}
 
@@ -556,15 +579,127 @@ fn validate_theme_color_value(value: &str) -> Result<(), String> {
 				Ok(())
 			} else {
 				Err(format!(
-					"unsupported color `{value}`; use hex, black, white, or transparent"
+					"unsupported color `{value}`; use hex, rgb()/rgba(), black, white, or \
+					 transparent"
 				))
 			}
 		}
 
+		value if is_rgb_color_function(value) => validate_rgb_color(value),
+
 		value => Err(format!(
-			"unsupported color `{value}`; use hex, black, white, or transparent"
+			"unsupported color `{value}`; use hex, rgb()/rgba(), black, white, or transparent"
 		)),
 	}
+}
+
+fn is_rgb_color_function(value: &str) -> bool {
+	let bytes = value.as_bytes();
+	(bytes.len() >= 5 && bytes[..4].eq_ignore_ascii_case(b"rgb("))
+		|| (bytes.len() >= 6 && bytes[..5].eq_ignore_ascii_case(b"rgba("))
+}
+
+fn validate_rgb_color(value: &str) -> Result<(), String> {
+	let inner = if value.len() >= 5 && value.as_bytes()[..4].eq_ignore_ascii_case(b"rgb(") {
+		value[4..].strip_suffix(')')
+	} else if value.len() >= 6 && value.as_bytes()[..5].eq_ignore_ascii_case(b"rgba(") {
+		value[5..].strip_suffix(')')
+	} else {
+		None
+	}
+	.ok_or_else(|| format!("invalid rgb/rgba color `{value}`"))?
+	.trim();
+
+	let (channels, alpha) = if inner.contains(',') {
+		if inner.contains('/') {
+			return Err(format!(
+				"invalid rgb/rgba color `{value}`: do not mix `,` and `/`"
+			));
+		}
+		let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
+		match parts.as_slice() {
+			[r, g, b] => ([*r, *g, *b], None),
+			[r, g, b, a] => ([*r, *g, *b], Some(*a)),
+			_ => {
+				return Err(format!(
+					"invalid rgb/rgba color `{value}`: expected 3 or 4 components"
+				));
+			}
+		}
+	} else if let Some((rgb_part, alpha_part)) = inner.split_once('/') {
+		if alpha_part.contains('/') {
+			return Err(format!("invalid rgb/rgba color `{value}`: extra `/`"));
+		}
+		let parts: Vec<&str> = rgb_part.split_whitespace().collect();
+		let alpha_part = alpha_part.trim();
+		if alpha_part.is_empty() {
+			return Err(format!("invalid rgb/rgba color `{value}`: missing alpha"));
+		}
+		match parts.as_slice() {
+			[r, g, b] => ([*r, *g, *b], Some(alpha_part)),
+			_ => {
+				return Err(format!(
+					"invalid rgb/rgba color `{value}`: expected 3 channels before `/`"
+				));
+			}
+		}
+	} else {
+		let parts: Vec<&str> = inner.split_whitespace().collect();
+		match parts.as_slice() {
+			[r, g, b] => ([*r, *g, *b], None),
+			_ => {
+				return Err(format!(
+					"invalid rgb/rgba color `{value}`: expected 3 channels or comma-separated values"
+				));
+			}
+		}
+	};
+
+	for channel in channels {
+		if let Some(percent) = channel.strip_suffix('%') {
+			let n: f32 = percent
+				.parse()
+				.map_err(|_| format!("invalid channel `{channel}` in `{value}`"))?;
+			if !n.is_finite() || !(0.0..=100.0).contains(&n) {
+				return Err(format!(
+					"channel `{channel}` in `{value}` must be between 0% and 100%"
+				));
+			}
+		} else {
+			let n: f32 = channel
+				.parse()
+				.map_err(|_| format!("invalid channel `{channel}` in `{value}`"))?;
+			if !n.is_finite() || !(0.0..=255.0).contains(&n) {
+				return Err(format!(
+					"channel `{channel}` in `{value}` must be between 0 and 255"
+				));
+			}
+		}
+	}
+
+	if let Some(alpha) = alpha {
+		if let Some(percent) = alpha.strip_suffix('%') {
+			let n: f32 = percent
+				.parse()
+				.map_err(|_| format!("invalid alpha `{alpha}` in `{value}`"))?;
+			if !n.is_finite() || !(0.0..=100.0).contains(&n) {
+				return Err(format!(
+					"alpha `{alpha}` in `{value}` must be between 0% and 100%"
+				));
+			}
+		} else {
+			let n: f32 = alpha
+				.parse()
+				.map_err(|_| format!("invalid alpha `{alpha}` in `{value}`"))?;
+			if !n.is_finite() || !(0.0..=1.0).contains(&n) {
+				return Err(format!(
+					"alpha `{alpha}` in `{value}` must be between 0 and 1"
+				));
+			}
+		}
+	}
+
+	Ok(())
 }
 
 fn validate_theme_length_value(value: &str) -> Result<(), String> {
@@ -3555,6 +3690,10 @@ pub struct AuthOrganizationsConfig {
 	/// The app's page an invitation's link opens, with its token as the
 	/// `invitation` parameter. The drop-in screens serve `/join`.
 	pub invitation_page: String,
+	/// The app's page a setup link for an organization's IT admin opens,
+	/// with its token as the `setup` parameter. The drop-in screens serve
+	/// `/setup`.
+	pub setup_page: String,
 	/// The role an invitation gives unless it names another.
 	pub default_role: String,
 	/// The app's own roles and the permissions each has, such as
@@ -3577,6 +3716,7 @@ impl Default for AuthOrganizationsConfig {
 			max_owned: 10,
 			invitation_days: 7,
 			invitation_page: "/join".to_owned(),
+			setup_page: "/setup".to_owned(),
 			default_role: "member".to_owned(),
 			roles: BTreeMap::new(),
 			dns_resolver: DEFAULT_DNS_RESOLVER.to_owned(),
@@ -3606,6 +3746,21 @@ impl AuthOrganizationsConfig {
 		if !self.invitation_page.starts_with('/') || self.invitation_page.starts_with("//") {
 			return Some(
 				"auth.organizations.invitation_page must be a path on the site, such as \"/join\""
+					.to_owned(),
+			);
+		}
+
+		if !self.setup_page.starts_with('/') || self.setup_page.starts_with("//") {
+			return Some(
+				"auth.organizations.setup_page must be a path on the site, such as \"/setup\""
+					.to_owned(),
+			);
+		}
+
+		if self.roles.contains_key("setup") {
+			return Some(
+				"auth.organizations.roles can't name `setup`, which stands for an IT admin with a \
+				 setup link"
 					.to_owned(),
 			);
 		}

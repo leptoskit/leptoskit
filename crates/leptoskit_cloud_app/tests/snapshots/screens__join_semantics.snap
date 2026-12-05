@@ -1,0 +1,10 @@
+---
+source: crates/leptoskit_cloud_app/tests/screens.rs
+assertion_line: 3524
+expression: semantics
+---
+main
+  heading(1) "Join Initech"
+  text "bill@initech.example invited you to join Initech as a developer."
+  button "Join"
+  button "Decline"

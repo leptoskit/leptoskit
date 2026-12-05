@@ -14,6 +14,8 @@
 mod postgres;
 
 use std::collections::BTreeMap;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
 
 use axum::Router;
 use axum::body::Body;
@@ -27,11 +29,15 @@ use leptoskit_auth::AuthError;
 use leptoskit_auth::CreateOrganization;
 use leptoskit_auth::Event;
 use leptoskit_auth::EventKind;
+use leptoskit_auth::InvitationOutcome;
+use leptoskit_auth::InvitationRow;
 use leptoskit_auth::InviteMember;
 use leptoskit_auth::Keys;
 use leptoskit_auth::Mailbox;
 use leptoskit_auth::Membership;
+use leptoskit_auth::OnOrganization;
 use leptoskit_auth::Organization;
+use leptoskit_auth::OrganizationChange;
 use leptoskit_auth::OrganizationOptions;
 use leptoskit_auth::RequestInfo;
 use leptoskit_auth::SignIn;
@@ -49,6 +55,8 @@ use leptoskit_db::table;
 use postgres::PostgresCluster;
 use serde_json::Value as Json;
 use serde_json::json;
+use sha2::Digest as _;
+use sha2::Sha256;
 use tower::ServiceExt;
 
 /// The app's own rows, which only their organization's members see.
@@ -179,9 +187,9 @@ async fn age(db: &Db, table: &str, assignments: &str, values: [Value; 2]) {
 	assert_eq!(changed, 1);
 }
 
-fn refused<T: std::fmt::Debug>(result: leptoskit_auth::Result<T>) -> &'static str {
+fn refused<T: std::fmt::Debug>(result: leptoskit_auth::Result<T>) -> String {
 	match result {
-		Err(AuthError::OrganizationRefused(reason)) => reason,
+		Err(AuthError::OrganizationRefused(reason)) => reason.into_owned(),
 		other => panic!("expected a refusal, got {other:?}"),
 	}
 }
@@ -925,6 +933,296 @@ async fn owners_delete_organizations_and_accounts_take_theirs_along() {
 				.unwrap(),
 			0
 		);
+	}
+}
+
+/// What the app's hook heard, in order, across this file's one test that
+/// registers it.
+static HEARD: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// The app's hook: it hears every change, keeps the slug `admin` for its
+/// own pages, and keeps an organization with projects from being deleted.
+struct Workspaces;
+
+impl OnOrganization for Workspaces {
+	async fn on_organization(
+		tx: &leptoskit_db::Tx,
+		organization: Id<Organization>,
+		actor: Option<Id<leptoskit_auth::Account>>,
+		change: OrganizationChange<'_>,
+	) -> leptoskit_auth::Result<()> {
+		let heard = match change {
+			OrganizationChange::Create { .. } => "create".to_owned(),
+			OrganizationChange::Update { name, slug, .. } => {
+				if slug == "admin" {
+					return Err(AuthError::organization_refused(format!(
+						"`{slug}` is this app's own page"
+					)));
+				}
+
+				format!("update {name} {slug}")
+			}
+			OrganizationChange::Delete => {
+				let projects = Project::query()
+					.filter(|project| project.organization_id.eq(organization))
+					.count(tx)
+					.await?;
+
+				if projects > 0 {
+					return Err(AuthError::organization_refused("delete its projects first"));
+				}
+
+				"delete".to_owned()
+			}
+			OrganizationChange::Invite { email, role } => format!("invite {email} {role}"),
+			OrganizationChange::Join { role, how, .. } => format!("join {role} {how:?}"),
+			OrganizationChange::Role { from, to, .. } => format!("role {from} {to}"),
+			OrganizationChange::Leave { role, how, .. } => format!("leave {role} {how:?}"),
+			_ => "something new".to_owned(),
+		};
+		let by = if actor.is_some() {
+			"person"
+		} else {
+			"provider"
+		};
+		HEARD.lock().unwrap().push(format!("{heard} by {by}"));
+		Ok(())
+	}
+}
+
+#[tokio::test]
+async fn the_apps_hook_hears_each_change_and_may_refuse() {
+	let cluster = PostgresCluster::start();
+
+	for db in databases(cluster.as_ref()).await {
+		HEARD.lock().unwrap().clear();
+		let mailbox = Mailbox::new();
+		let auth = Auth::builder(&db, Keys::single("test", [9; 32]))
+			.app_name("Notes")
+			.mailer(mailbox.clone())
+			.origin("https://notes.example")
+			.organizations(options())
+			.on_organization::<Workspaces>()
+			.build()
+			.unwrap();
+		let ada = sign_in(&auth, &mailbox, "ada@example.com").await;
+		let bob = sign_in(&auth, &mailbox, "bob@example.com").await;
+		let acme = auth
+			.create_organization(&ada, &named("Acme"), &request())
+			.await
+			.unwrap();
+
+		// A refusal says the app's reason and changes nothing.
+		let admin = UpdateOrganization {
+			slug: Some("admin".to_owned()),
+			..UpdateOrganization::default()
+		};
+		assert_eq!(
+			refused(auth.update_organization(&ada, acme.id, &admin).await),
+			"`admin` is this app's own page"
+		);
+		assert_eq!(auth.organization(&ada, acme.id).await.unwrap().slug, "acme");
+		let renamed = UpdateOrganization {
+			name: Some("Acme Labs".to_owned()),
+			..UpdateOrganization::default()
+		};
+		auth.update_organization(&ada, acme.id, &renamed)
+			.await
+			.unwrap();
+
+		auth.invite(&ada, acme.id, &invite("bob@example.com", None), &request())
+			.await
+			.unwrap();
+		auth.accept_invitation(
+			&bob,
+			&invitation_token(&mailbox, "bob@example.com"),
+			&request(),
+		)
+		.await
+		.unwrap();
+		auth.set_member_role(&ada, acme.id, bob.account, "billing", &request())
+			.await
+			.unwrap();
+		auth.remove_member(&ada, acme.id, bob.account, &request())
+			.await
+			.unwrap();
+
+		// Its projects keep it, until they go.
+		let system = db.system("test: the app's projects");
+		NewProject {
+			organization_id: acme.id,
+			name: "Roadrunner".to_owned(),
+		}
+		.insert(&system)
+		.await
+		.unwrap();
+		assert_eq!(
+			refused(auth.delete_organization(&ada, acme.id, &request()).await),
+			"delete its projects first"
+		);
+		assert_eq!(auth.organization(&ada, acme.id).await.unwrap().members, 1);
+		Project::query()
+			.filter(|project| project.organization_id.eq(acme.id))
+			.delete(&system)
+			.await
+			.unwrap();
+		auth.delete_organization(&ada, acme.id, &request())
+			.await
+			.unwrap();
+
+		// An account alone in its organization takes it along, telling the
+		// hook; a membership the account's deletion ends doesn't.
+		let solo = auth
+			.create_organization(&bob, &named("Bob's"), &request())
+			.await
+			.unwrap();
+		auth.delete_own_account(&bob, &request()).await.unwrap();
+		assert_eq!(
+			Organization::query()
+				.filter(|row| row.id.eq(solo.id))
+				.count(&system)
+				.await
+				.unwrap(),
+			0
+		);
+
+		assert_eq!(
+			*HEARD.lock().unwrap(),
+			[
+				"create by person",
+				"update Acme Labs acme by person",
+				"invite bob@example.com member by person",
+				"join member Invitation { invited_by: Some(ADA) } by person",
+				"role member billing by person",
+				"leave billing Removed by person",
+				"delete by person",
+				"create by person",
+				"delete by person",
+			]
+			.map(|line| line.replace("ADA", &format!("{:?}", ada.account)))
+		);
+	}
+}
+
+#[tokio::test]
+async fn the_apps_own_code_changes_organizations_in_its_transaction() {
+	let cluster = PostgresCluster::start();
+
+	for db in databases(cluster.as_ref()).await {
+		let mailbox = Mailbox::new();
+		let auth = Auth::builder(&db, Keys::single("test", [9; 32]))
+			.app_name("Notes")
+			.mailer(mailbox.clone())
+			.origin("https://notes.example")
+			.organizations(options())
+			.on_organization::<Counted>()
+			.build()
+			.unwrap();
+		let told = TOLD.load(Ordering::SeqCst);
+		let ada = sign_in(&auth, &mailbox, "ada@example.com").await;
+		let bob = sign_in(&auth, &mailbox, "bob@example.com").await;
+
+		// The tables' rules let a request write none of it, so the app's
+		// code acts as the system for this part of the request.
+		let request = db.with_context(leptoskit_db::Context::new().with(ada.clone()));
+		let tx = request.begin().await.unwrap();
+		let refused = leptoskit_auth::organization_rows(&tx)
+			.create("acme", "Acme", ada.account)
+			.await;
+		assert!(
+			matches!(&refused, Err(AuthError::Db(error)) if error.is_forbidden()),
+			"{refused:?}"
+		);
+		tx.rollback().await.unwrap();
+
+		let tx = request.begin().await.unwrap();
+		let system = tx.system("the app's own teams").unwrap();
+		let rows = leptoskit_auth::organization_rows(&system);
+		let acme = rows.create("acme", "Acme", ada.account).await.unwrap();
+		let membership = rows
+			.add_member(acme.id, bob.account, "billing")
+			.await
+			.unwrap();
+		rows.set_role(membership.id, "member").await.unwrap();
+		rows.rename(acme.id, "acme-labs", "Acme Labs")
+			.await
+			.unwrap();
+
+		// An invitation the app keeps, with its own token and email, opens
+		// on auth's link page too.
+		let token = "an-invitation-token-the-app-made";
+		let lin = leptoskit_db::Email::parse("lin@example.net").unwrap();
+		let invitation = rows
+			.invite(InvitationRow {
+				organization: acme.id,
+				email: &lin,
+				role: "member",
+				token_hash: &Sha256::digest(token.as_bytes()),
+				expires_at: leptoskit_db::now() + TimeDelta::days(7),
+				invited_by: Some(ada.account),
+			})
+			.await
+			.unwrap();
+		tx.commit().await.unwrap();
+
+		let shown = auth.organization(&ada, acme.id).await.unwrap();
+		assert_eq!((shown.slug.as_str(), shown.members), ("acme-labs", 2));
+		let members = auth.members(&ada, acme.id).await.unwrap();
+		assert!(
+			members
+				.iter()
+				.any(|member| member.account_id == bob.account && member.role == "member")
+		);
+		let link = auth.invitation_for_link(token).await.unwrap();
+		assert_eq!(
+			(link.id, link.organization.as_str()),
+			(invitation.id, "Acme Labs")
+		);
+
+		let system = db.system("the app's own teams");
+		let rows = leptoskit_auth::organization_rows(&system);
+		assert!(matches!(
+			rows.create("acme-labs", "Another", bob.account).await,
+			Err(AuthError::SlugTaken)
+		));
+
+		// Taking someone out stops their session working in it; closing an
+		// invitation stops its link.
+		auth.choose_organization(&bob, Some(acme.id)).await.unwrap();
+		rows.remove_member(&membership).await.unwrap();
+		assert_eq!(auth.active_organization(&bob).await.unwrap(), None);
+		assert!(
+			rows.close_invitation(invitation.id, InvitationOutcome::Revoked)
+				.await
+				.unwrap()
+		);
+		assert!(matches!(
+			auth.invitation_for_link(token).await,
+			Err(AuthError::InvalidInvitation)
+		));
+		rows.delete(acme.id).await.unwrap();
+		assert!(auth.organizations_of(ada.account).await.unwrap().is_empty());
+
+		// None of it went through the hook: the app keeps its own records.
+		assert_eq!(TOLD.load(Ordering::SeqCst), told);
+	}
+}
+
+/// How often [`Counted`] was told of a change.
+static TOLD: AtomicUsize = AtomicUsize::new(0);
+
+/// A hook that counts what it's told.
+struct Counted;
+
+impl OnOrganization for Counted {
+	fn on_organization(
+		_: &leptoskit_db::Tx,
+		_: Id<Organization>,
+		_: Option<Id<leptoskit_auth::Account>>,
+		_: OrganizationChange<'_>,
+	) -> impl Future<Output = leptoskit_auth::Result<()>> + Send {
+		TOLD.fetch_add(1, Ordering::SeqCst);
+		std::future::ready(Ok(()))
 	}
 }
 

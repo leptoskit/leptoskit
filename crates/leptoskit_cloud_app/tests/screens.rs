@@ -13,6 +13,7 @@ use insta::assert_snapshot;
 use leptoskit::appearance::Appearance as AppearanceChoice;
 use leptoskit::auth::ProviderInfo;
 use leptoskit::auth::PublicSession;
+use leptoskit::auth::SsoRoute;
 use leptoskit::auth::WalletSettings;
 use leptoskit::auth::client::WalletApp;
 use leptoskit::idp::DeviceRequest;
@@ -46,9 +47,12 @@ use leptoskit_cloud_app::data::ShippingRelease;
 use leptoskit_cloud_app::data::Spend;
 use leptoskit_cloud_app::routes::Device;
 use leptoskit_cloud_app::routes::Invitations;
+use leptoskit_cloud_app::routes::Join;
 use leptoskit_cloud_app::routes::Navigation;
 use leptoskit_cloud_app::routes::Org;
+use leptoskit_cloud_app::routes::OrgSettings;
 use leptoskit_cloud_app::routes::Route;
+use leptoskit_cloud_app::routes::Setup;
 use leptoskit_cloud_app::routes::SignIn;
 use leptoskit_cloud_app::routes::SignInEmail;
 use leptoskit_cloud_app::screens::device::DeviceSheet;
@@ -186,6 +190,20 @@ struct World {
 	)>,
 	/// The operator screen's invites, waitlist, grants and plans.
 	operator: Option<OperatorLists>,
+	/// What the session works in, with Ana's organisation's lists for its
+	/// settings page.
+	settings: Option<Working>,
+	/// An invitation and a setup link, as their sheets read them.
+	links: bool,
+}
+
+/// What the session works in.
+#[derive(Clone, Copy)]
+enum Working {
+	/// No organisation yet.
+	InNone,
+	/// Ana's, under this slug and name.
+	In(&'static str, &'static str),
 }
 
 /// What the operator screen lists, as the server answers.
@@ -266,6 +284,14 @@ impl World {
 
 		if self.account {
 			fill_account(client);
+		}
+
+		if let Some(working) = self.settings {
+			fill_settings(client, working);
+		}
+
+		if self.links {
+			fill_links(client);
 		}
 
 		if let Some((organization, subscription, plans, usage)) = &self.billing {
@@ -619,6 +645,57 @@ fn sign_in_from_a_terminal_says_the_terminal_is_waiting_and_names_a_failed_provi
 		.get_by_text(
 			"✕ GitHub didn't sign you in: the request was cancelled. Try again, or use another \
 			 way.",
+		)
+		.expect("the problem");
+}
+
+#[test]
+fn an_address_with_single_sign_on_continues_with_its_organisation() {
+	let mut screen = Screen::open(sign_in(None), &World::signed_out(), DESKTOP);
+	let flow = screen.console.sign_in;
+	flow.email.set("ana@acme.example".to_owned());
+	// What the lookup answers for an address at a domain Acme proved.
+	flow.sso_route.set(Some(SsoRoute {
+		provider: "sso-0195f1c2-4b4e-7000-8000-0000000000aa".to_owned(),
+		name: "Okta".to_owned(),
+		organization: "Acme".to_owned(),
+	}));
+	screen.tester.pump();
+	assert_snapshot!("sign_in_sso_semantics", screen.semantics());
+	let semantics = screen.semantics();
+	assert!(semantics.contains("Acme signs you in with Okta."));
+	assert!(!semantics.contains("Continue with GitHub"));
+	let okta = semantics.find("Continue with Okta").expect("Okta");
+	let code = semantics.find("Email me a code instead").expect("a code");
+	assert!(okta < code, "the organisation's way comes first");
+
+	screen
+		.tester
+		.tap(&Finder::label("Use another address"))
+		.expect("pressing");
+	screen.tester.pump();
+	assert_eq!(flow.sso_route.get_untracked(), None);
+	let semantics = screen.semantics();
+	assert!(semantics.contains("Continue with GitHub"));
+	assert!(semantics.contains("Email me a code"));
+	assert!(!semantics.contains("Continue with Okta"));
+}
+
+#[test]
+fn a_failed_single_sign_on_is_named_as_such() {
+	let route = SignIn {
+		next: None,
+		via: Some("sso-0195f1c2-4b4e-7000-8000-0000000000aa".to_owned()),
+		auth: Some("error".to_owned()),
+		auth_error: Some("access_denied".to_owned()),
+		auth_factors: None,
+	};
+	let screen = Screen::open(route, &World::signed_out(), DESKTOP);
+	screen
+		.tester
+		.get_by_text(
+			"✕ Single sign-on didn't sign you in: the request was cancelled. Try again, or use \
+			 another way.",
 		)
 		.expect("the problem");
 }
@@ -3228,4 +3305,316 @@ fn a_new_username_leaves_nothing_asking_for_the_old_one() {
 		Some("newbie".to_owned()),
 		"the person's organisation has its new slug at once"
 	);
+}
+
+/// A fixture as the server sends it.
+macro_rules! from {
+	($value:expr) => {
+		serde_json::from_value($value).expect("a valid fixture")
+	};
+}
+
+/// Ana's own organisation, as `organization` names it.
+const ANA_ORGANIZATION: &str = "00000000-0000-4000-8000-0000000000aa";
+
+/// The invitation link's token.
+const INVITATION: &str = "an-invitation-token";
+
+/// The setup link's token.
+const SETUP_LINK: &str = "lksetup_a-setup-token";
+
+/// What an owner may do.
+fn owner_permissions() -> serde_json::Value {
+	json!([
+		"domains:manage",
+		"members:manage",
+		"members:read",
+		"organization:update",
+		"sso:manage"
+	])
+}
+
+/// The organisation settings page's reads: the session works in `working`,
+/// and Ana's organisation has Ben in it and an invitation to Cara.
+fn fill_settings(cache: &QueryClient, working: Working) {
+	use leptoskit::auth::client;
+
+	let ana: leptoskit::db::Id<leptoskit::auth::Organization> = from!(json!(ANA_ORGANIZATION));
+	cache.set_query_data(
+		&client::active_organization(),
+		(),
+		match working {
+			Working::InNone => None,
+			Working::In(slug, name) => Some(from!(json!({
+				"id": ANA_ORGANIZATION,
+				"slug": slug,
+				"name": name,
+				"image_url": null,
+				"role": "owner",
+				"permissions": owner_permissions(),
+			}))),
+		},
+	);
+	cache.set_query_data(
+		&client::members(),
+		ana,
+		from!(json!([
+			{
+				"account_id": "00000000-0000-4000-8000-000000000002",
+				"email": "ana@example.com",
+				"role": "owner",
+				"joined_at": "2026-11-18T09:00:00Z",
+				"you": true,
+			},
+			{
+				"account_id": "00000000-0000-4000-8000-000000000003",
+				"email": "ben@example.com",
+				"role": "developer",
+				"joined_at": "2026-11-20T09:00:00Z",
+				"you": false,
+			},
+		])),
+	);
+	cache.set_query_data(
+		&client::organization_invitations(),
+		ana,
+		from!(json!([{
+			"id": "00000000-0000-4000-8000-0000000000e1",
+			"email": "cara@example.com",
+			"role": "member",
+			"expires_at": "2026-12-11T09:00:00Z",
+			"invited_by": "ana@example.com",
+			"created_at": "2026-12-04T09:00:00Z",
+		}])),
+	);
+	cache.set_query_data(
+		&client::organization_roles(),
+		(),
+		from!(json!([
+			{ "name": "owner", "permissions": owner_permissions(), "default": false },
+			{ "name": "admin", "permissions": ["domains:manage", "members:manage", "members:read", "organization:update"], "default": false },
+			{ "name": "billing", "permissions": ["members:read"], "default": false },
+			{ "name": "developer", "permissions": ["members:read"], "default": false },
+			{ "name": "member", "permissions": ["members:read"], "default": true },
+		])),
+	);
+	cache.set_query_data(&client::organization_domains(), ana, Vec::new());
+	cache.set_query_data(&client::membership_requests(), ana, Vec::new());
+	cache.set_query_data(
+		&client::organization_sso(),
+		ana,
+		from!(json!({
+			"redirect_uri": format!("https://cloud.example.test/auth/callback/sso-{ANA_ORGANIZATION}"),
+			"domains": [],
+			"connection": null,
+		})),
+	);
+	cache.set_query_data(
+		&client::organization_directory(),
+		ana,
+		from!(json!({
+			"base_url": format!("https://cloud.example.test/auth/scim/{ANA_ORGANIZATION}/v2"),
+			"domains": [],
+			"directory": null,
+		})),
+	);
+	cache.set_query_data(&client::setup_link(), ana, None);
+}
+
+/// Bill's invitation to Initech, and Grace's setup link for Acme, both for
+/// Ana's address.
+fn fill_links(cache: &QueryClient) {
+	use leptoskit::auth::client;
+
+	cache.set_query_data(
+		&client::invitation(),
+		INVITATION.to_owned(),
+		from!(json!({
+			"id": "00000000-0000-4000-8000-0000000000d1",
+			"organization_id": "00000000-0000-4000-8000-0000000000c3",
+			"organization": "Initech",
+			"image_url": null,
+			"email": "ana@example.com",
+			"role": "developer",
+			"invited_by": "bill@initech.example",
+			"expires_at": "2026-12-11T09:00:00Z",
+		})),
+	);
+	cache.set_query_data(
+		&client::setup_invitation(),
+		SETUP_LINK.to_owned(),
+		from!(json!({
+			"organization_id": "00000000-0000-4000-8000-0000000000c1",
+			"organization": "Acme Corp",
+			"image_url": null,
+			"parts": { "domains": false, "sso": true, "directory": true },
+			"email": "ana@example.com",
+			"invited_by": "grace@acme.example",
+			"expires_at": "2026-12-12T09:00:00Z",
+			"claimed": false,
+			"yours": false,
+			"access": null,
+		})),
+	);
+}
+
+fn ana_s_settings(working: Working) -> World {
+	World {
+		settings: Some(working),
+		..World::ana(Vec::new())
+	}
+}
+
+fn settings_of(org: &str) -> Route {
+	Route::OrgSettings(OrgSettings {
+		org: org.to_owned(),
+	})
+}
+
+#[test]
+fn organisation_settings_are_the_drop_in_page_in_the_console_s_look() {
+	let world = ana_s_settings(Working::In("ana", "ana"));
+	snapshot_screen("organization_settings", |width| {
+		Screen::open(settings_of("ana"), &world, width)
+	});
+
+	let mut screen = Screen::open(settings_of("ana"), &world, DESKTOP);
+	let semantics = screen.semantics();
+	for shown in [
+		"button \"Organisation settings\" [current=page]",
+		"heading(3) \"Single sign-on\"",
+		"heading(3) \"Directory sync\"",
+		"heading(3) \"IT admin setup\"",
+	] {
+		assert!(semantics.contains(shown), "{shown} in {semantics}");
+	}
+	assert_eq!(screen.console.settings.asked.get_untracked(), None);
+
+	screen
+		.tester
+		.tap(&Finder::text("Members"))
+		.expect("the Members page");
+	let members = screen.semantics();
+	assert_snapshot!("organization_settings_members_semantics", members);
+	for shown in ["ben@example.com", "cara@example.com"] {
+		assert!(members.contains(shown), "{shown} in {members}");
+	}
+}
+
+#[test]
+fn organisation_settings_move_the_session_to_the_organisation_first() {
+	let screen = Screen::open(
+		settings_of("ana"),
+		&ana_s_settings(Working::InNone),
+		DESKTOP,
+	);
+	let semantics = screen.semantics();
+
+	assert!(semantics.contains("Opening ana"), "{semantics}");
+	assert!(!semantics.contains("Directory sync"), "{semantics}");
+	assert_eq!(
+		screen.console.settings.asked.get_untracked(),
+		Some(ANA_ORGANIZATION.parse().expect("an ID")),
+		"the page asked to work in Ana's organisation"
+	);
+}
+
+#[test]
+fn organisation_settings_for_someone_else_s_organisation_are_not_there() {
+	let screen = Screen::open(
+		settings_of("globex"),
+		&ana_s_settings(Working::In("ana", "ana")),
+		DESKTOP,
+	);
+	let semantics = screen.semantics();
+
+	assert!(
+		semantics.contains("There's no organisation at globex"),
+		"{semantics}"
+	);
+	assert_eq!(screen.console.settings.asked.get_untracked(), None);
+}
+
+#[test]
+fn a_rename_on_the_settings_page_moves_the_console_to_the_new_slug() {
+	// The drop-in page renamed it: the session's organisation has its new
+	// slug and name before `whoami` does.
+	let screen = Screen::open(
+		settings_of("ana"),
+		&ana_s_settings(Working::In("ana-labs", "Ana Labs")),
+		DESKTOP,
+	);
+	let client = screen.console.projects.client().expect("a client");
+
+	assert_eq!(
+		client
+			.get_query_data(&query_scope::<Whoami>(), &Args::new(Whoami {}))
+			.map(|me| (
+				me.organizations[0].slug.clone(),
+				me.organizations[0].name.clone()
+			)),
+		Some(("ana-labs".to_owned(), "Ana Labs".to_owned())),
+		"the console knows the new slug at once"
+	);
+}
+
+fn join(invitation: Option<&str>) -> Route {
+	Route::Join(Join {
+		invitation: invitation.map(str::to_owned),
+	})
+}
+
+#[test]
+fn an_invitation_s_link_opens_the_join_sheet() {
+	let world = World {
+		links: true,
+		..World::ana(Vec::new())
+	};
+	let screen = Screen::open(join(Some(INVITATION)), &world, DESKTOP);
+	let semantics = screen.semantics();
+
+	assert_snapshot!("join_semantics", semantics);
+	assert!(
+		semantics.contains("bill@initech.example invited you to join Initech as a developer."),
+		"{semantics}"
+	);
+	assert!(semantics.contains("button \"Join\""), "{semantics}");
+}
+
+#[test]
+fn signed_out_the_join_sheet_goes_through_sign_in() {
+	let world = World {
+		links: true,
+		..World::signed_out()
+	};
+	let screen = Screen::open(join(Some(INVITATION)), &world, DESKTOP);
+	let semantics = screen.semantics();
+
+	assert!(semantics.contains("You've been signed out."), "{semantics}");
+	assert!(!semantics.contains("button \"Join\""), "{semantics}");
+}
+
+#[test]
+fn a_setup_link_opens_the_setup_sheet() {
+	let world = World {
+		links: true,
+		..World::ana(Vec::new())
+	};
+	let screen = Screen::open(
+		Route::Setup(Setup {
+			setup: Some(SETUP_LINK.to_owned()),
+		}),
+		&world,
+		DESKTOP,
+	);
+	let semantics = screen.semantics();
+
+	assert_snapshot!("organization_setup_semantics", semantics);
+	assert!(
+		semantics.contains(
+			"grace@acme.example asked you to set up single sign-on and directory sync for Acme Corp."
+		),
+		"{semantics}"
+	);
+	assert!(semantics.contains("button \"Start\""), "{semantics}");
 }

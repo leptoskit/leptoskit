@@ -674,6 +674,24 @@ async fn sign_in_offers_only_the_methods_the_server_set_up() {
 }
 
 #[tokio::test]
+async fn sign_in_asks_whether_an_address_has_single_sign_on() {
+	let _one = one_server().await;
+	let console = Console::start(false).await;
+	// No organisation proved this domain, so the address gets a code; a
+	// server without single sign-on would answer 404, and the sheet would
+	// go straight to a code too.
+	let page = console
+		.post_json(
+			"/auth/sso/lookup",
+			&json!({ "email": "ana@example.com" }),
+			None,
+		)
+		.await;
+	page.expect(200);
+	assert_eq!(page.json(), Value::Null);
+}
+
+#[tokio::test]
 async fn devices_show_the_place_the_edge_says_they_signed_in_from() {
 	let _one = one_server().await;
 	let console = Console::start_with(false, false, Some(EdgeHeaders::cloudflare())).await;

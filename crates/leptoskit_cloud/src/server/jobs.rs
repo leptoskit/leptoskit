@@ -30,6 +30,7 @@
 use std::time::Duration;
 
 use futures::future::BoxFuture;
+use leptoskit_auth::Organization;
 use leptoskit_db::Db;
 use leptoskit_db::Id;
 use leptoskit_db::Json;
@@ -43,6 +44,7 @@ use super::backups;
 use super::delta;
 use super::deployments;
 use super::metering;
+use super::organizations::Org;
 use super::storage::Bucket;
 use crate::archive::Digest;
 use crate::deployments::AppFacts;
@@ -57,7 +59,6 @@ use crate::tables::LogChunk;
 use crate::tables::LogKind;
 use crate::tables::LogUsage;
 use crate::tables::NewJob;
-use crate::tables::Organization;
 use crate::tables::Project;
 use crate::tables::SourceArchive;
 use crate::workers::BackupDatabaseInput;
@@ -354,7 +355,10 @@ pub(crate) fn assignment_input(
 /// # Errors
 ///
 /// When the database fails.
-pub(crate) async fn summary(db: &impl leptoskit_db::Read, job: &Job) -> rpc::Result<JobSummary> {
+pub(crate) async fn summary(
+	db: &impl super::organizations::Directory,
+	job: &Job,
+) -> rpc::Result<JobSummary> {
 	let deployment = match job.deployment_id {
 		Some(id) => deployment_ref(db, id).await?,
 		None => None,
@@ -389,7 +393,7 @@ pub(crate) async fn summary(db: &impl leptoskit_db::Read, job: &Job) -> rpc::Res
 ///
 /// When the database fails.
 pub(crate) async fn deployment_ref(
-	db: &impl leptoskit_db::Read,
+	db: &impl super::organizations::Directory,
 	id: Id<Deployment>,
 ) -> rpc::Result<Option<DeploymentRef>> {
 	let Some(deployment) = Deployment::query()
@@ -399,10 +403,7 @@ pub(crate) async fn deployment_ref(
 	else {
 		return Ok(None);
 	};
-	let organization = Organization::query()
-		.filter(|row| row.id.eq(deployment.organization_id))
-		.one(db)
-		.await?;
+	let organization = Org::one(db, deployment.organization_id).await?;
 	let project = Project::query()
 		.filter(|row| row.id.eq(deployment.project_id))
 		.one(db)

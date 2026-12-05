@@ -84,7 +84,12 @@ pub fn input(
 		.child(wiring.label_element())
 		.child(
 			wiring
-				.wire(TextInput().value(state.value_of(&field.id).unwrap_or_default()))
+				.wire(
+					TextInput()
+						.name(&field.id)
+						.required(field.required)
+						.value(state.value_of(&field.id).unwrap_or_default()),
+				)
 				.on_change(on_change)
 				.on(NativeEventSlot::Blur, move |_| {
 					on_blur();
@@ -95,9 +100,9 @@ pub fn input(
 		.children(wiring.error_element())
 }
 
-/// The submit control: a button that runs every rule and hands the outcome
-/// to `on_submit` — the values on success, the error-filled state on
-/// failure. The button carries no styling.
+/// The submit control: a submit button (`<button type="submit">` on the web)
+/// that runs every rule and hands the outcome to `on_submit` — the values on
+/// success, the error-filled state on failure. The button carries no styling.
 #[must_use]
 pub fn submit_button(
 	label: impl Into<String>,
@@ -107,5 +112,25 @@ pub fn submit_button(
 ) -> Element {
 	let form = form.clone();
 	let state = state.clone();
-	Element::button(label).on_press(move || on_submit(submit(&form, &state)))
+	Element::button(label)
+		.submit()
+		.on_press(move || on_submit(submit(&form, &state)))
+}
+
+/// A real `<form>` container (`NativeKind::Form`) wired to validate `form`
+/// against `state` on submit (handling Enter-key and submit-button submissions
+/// on both web and native).
+#[must_use]
+pub fn form_element(
+	form: &Form,
+	state: &FormState,
+	on_submit: impl Fn(SubmitOutcome) + Send + Sync + 'static,
+) -> Element {
+	let form_id = form.id.clone();
+	let form = form.clone();
+	let state = state.clone();
+	Element::form()
+		.id(form_id)
+		.novalidate(true)
+		.on_submit(move || on_submit(submit(&form, &state)))
 }

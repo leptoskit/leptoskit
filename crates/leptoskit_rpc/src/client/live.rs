@@ -333,6 +333,7 @@ enum Command {
 impl LiveClient {
 	/// A client over `transport`, connected to `config`'s server.
 	pub(crate) fn new(config: &ClientConfig, transport: Arc<dyn Transport>) -> Self {
+		ensure_browser_executor();
 		let (commands, receiver) = mpsc::unbounded();
 		let store = config.offline_store.clone().or_else(|| {
 			config
@@ -1656,10 +1657,21 @@ async fn token(inner: &Inner) -> Option<String> {
 
 static CLIENT: OnceLock<LiveClient> = OnceLock::new();
 
+/// Initializes the browser `wasm-bindgen` executor if no local executor is
+/// installed yet so `configure` can run before `hydrate_body` / `hydrate_lazy`.
+#[cfg(all(feature = "web", not(feature = "guest"), target_arch = "wasm32"))]
+fn ensure_browser_executor() {
+	let _ = Executor::try_init_wasm_bindgen();
+}
+
+#[cfg(not(all(feature = "web", not(feature = "guest"), target_arch = "wasm32")))]
+fn ensure_browser_executor() {}
+
 /// Starts the app's live client from the configuration
 /// [`configure`](super::configure) was given. Does nothing when it is
 /// already running, or when this platform has no socket.
 pub(crate) fn install(config: &ClientConfig) {
+	ensure_browser_executor();
 	if CLIENT.get().is_some() {
 		return;
 	}

@@ -43,7 +43,7 @@ pub type Handlers = Arc<[HandlerEntry]>;
 /// Post-render browser work discovered while compiling an element tree.
 #[expect(
 	clippy::struct_excessive_bools,
-	reason = "four independent post-render browser scan flags, not a state machine"
+	reason = "five independent post-render browser scan flags, not a state machine"
 )]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TreeScan {
@@ -55,6 +55,8 @@ pub struct TreeScan {
 	pub reveals: bool,
 	/// Whether the tree contains a `Modal` or `Popover` overlay.
 	pub has_overlays: bool,
+	/// Whether the tree contains a `Radio` input requiring root name scoping.
+	pub has_radios: bool,
 }
 
 impl TreeScan {
@@ -64,6 +66,13 @@ impl TreeScan {
 		self.scrolls |= other.scrolls;
 		self.reveals |= other.reveals;
 		self.has_overlays |= other.has_overlays;
+		self.has_radios |= other.has_radios;
+	}
+
+	/// Returns `true` if any post-commit browser pass is needed.
+	#[must_use]
+	pub const fn any(self) -> bool {
+		self.wants_focus || self.scrolls || self.reveals || self.has_overlays || self.has_radios
 	}
 }
 
@@ -537,6 +546,9 @@ fn scan_element_tree(element: &Element, labels: &mut Labels, scan: &mut TreeScan
 	if matches!(element.kind, NativeKind::Modal | NativeKind::Popover) {
 		scan.has_overlays = true;
 	}
+	if element.kind == NativeKind::Radio {
+		scan.has_radios = true;
+	}
 	labels.record(element);
 	for child in &element.children {
 		scan_element_tree(child, labels, scan);
@@ -942,6 +954,19 @@ fn build_typed_velement(
 			}
 			el
 		}
+		NativeKind::Form => {
+			let mut el = VElement::new("form");
+			el.set_attr_opt("action", props.form_action().map(str::to_owned));
+			el.set_attr_opt("method", props.form_method().map(|m| m.as_str().to_owned()));
+			el.set_attr_opt(
+				"enctype",
+				props.form_enctype().map(|e| e.as_str().to_owned()),
+			);
+			el.set_bool_attr("novalidate", props.form_novalidate());
+			content_nodes.extend(child_nodes);
+			el.children = content_nodes;
+			el
+		}
 		NativeKind::Text | NativeKind::TextRun => {
 			let tag_name = match tag {
 				Tag::Heading(_) | Tag::Label => tag.as_str(),
@@ -953,8 +978,13 @@ fn build_typed_velement(
 			el
 		}
 		NativeKind::Button => {
+			let button_type = props.button_type();
+			let name = props.name().map(str::to_owned);
+			let value = props.value.clone();
 			let mut el = VElement::new("button");
-			el.set_attr("type", "button");
+			el.set_attr("type", button_type.as_str());
+			el.set_attr_opt("name", name);
+			el.set_attr_opt("value", value);
 			el.set_bool_attr("disabled", !enabled);
 			content_nodes.extend(child_nodes);
 			el.children = content_nodes;
@@ -1049,142 +1079,14 @@ fn build_typed_velement(
 			el.set_bool_attr("data-lk-read-only", rare.read_only == Some(true));
 			el
 		}
-		NativeKind::TextArea => {
-			let rare = props.rare.into_props();
-			let value = rare.value.unwrap_or(input_text);
-			let autocorrect = rare.autocorrect.is_some_and(|a| !a);
-			let mut el = VElement::new("textarea");
-			el.set_bool_attr("disabled", !enabled);
-			el.set_attr("placeholder", rare.placeholder.unwrap_or_default());
-			el.set_attr_opt("autocomplete", rare.autocomplete);
-			el.set_bool_attr("readonly", rare.read_only == Some(true));
-			el.set_attr_opt("maxlength", rare.max_length.map(|l| l.to_string()));
-			el.set_attr_opt(
-				"autocapitalize",
-				rare.capitalize.map(|c| capitalize_value(c).to_owned()),
-			);
-			if autocorrect {
-				el.set_attr("autocorrect", "off");
-				el.set_attr("spellcheck", "false");
-			}
-			el.set_attr("data-lk-value", value.clone());
-			el.set_prop("value", value.clone());
-			if !value.is_empty() {
-				el.children.push(VNode::Text(value));
-			}
-			el
-		}
-		NativeKind::TextInput | NativeKind::PasswordInput => {
-			let (min, max) = if kind == NativeKind::TextInput {
-				(
-					props.min().map(str::to_owned),
-					props.max().map(str::to_owned),
-				)
-			} else {
-				(None, None)
-			};
-			let rare = props.rare.into_props();
-			let value = rare.value.unwrap_or(input_text);
-			let keyboard =
-				(kind == NativeKind::TextInput).then_some(rare.keyboard.unwrap_or_default());
-			let (typed, input_mode) = match keyboard {
-				Some(Keyboard::Email) => (Some("email"), None),
-				Some(Keyboard::Phone) => (Some("tel"), None),
-				Some(Keyboard::Url) => (Some("url"), None),
-				Some(Keyboard::Search) => (Some("search"), None),
-				Some(Keyboard::Date) => (Some("date"), None),
-				Some(Keyboard::Time) => (Some("time"), None),
-				Some(Keyboard::DateTime) => (Some("datetime-local"), None),
-				Some(Keyboard::Number) => (None, Some("numeric")),
-				Some(Keyboard::Decimal) => (None, Some("decimal")),
-				_ => (None, None),
-			};
-			let input_type = typed.unwrap_or(if kind == NativeKind::PasswordInput {
-				"password"
-			} else {
-				"text"
-			});
-			let autocorrect =
-				kind != NativeKind::PasswordInput && rare.autocorrect.is_some_and(|a| !a);
-
-			let mut el = VElement::new("input");
-			el.set_attr("type", input_type);
-			el.set_bool_attr("disabled", !enabled);
-			el.set_attr("placeholder", rare.placeholder.unwrap_or_default());
-			el.set_attr_opt("autocomplete", rare.autocomplete);
-			el.set_attr_opt("inputmode", input_mode.map(str::to_owned));
-			el.set_attr_opt("min", min);
-			el.set_attr_opt("max", max);
-			el.set_bool_attr("readonly", rare.read_only == Some(true));
-			el.set_attr_opt("maxlength", rare.max_length.map(|l| l.to_string()));
-			el.set_attr_opt(
-				"autocapitalize",
-				rare.capitalize
-					.filter(|_| kind == NativeKind::TextInput)
-					.map(|c| capitalize_value(c).to_owned()),
-			);
-			if autocorrect {
-				el.set_attr("autocorrect", "off");
-				el.set_attr("spellcheck", "false");
-			}
-			el.set_attr_opt(
-				"enterkeyhint",
-				rare.submit_label
-					.filter(|_| kind == NativeKind::TextInput)
-					.map(|s| s.wire_name().to_owned()),
-			);
-			el.set_attr("value", value.clone());
-			el.set_attr("data-lk-value", value.clone());
-			el.set_prop("value", value);
-			el
-		}
-		NativeKind::Switch | NativeKind::Checkbox | NativeKind::Radio => {
-			let checked = props.checked.unwrap_or(false);
-			let radio_group = if kind == NativeKind::Radio {
-				props.radio_group.as_ref().map(|g| g.name().to_owned())
-			} else {
-				None
-			};
-			let mut el = VElement::new("input");
-			el.set_attr(
-				"type",
-				if radio_group.is_some() {
-					"radio"
-				} else {
-					"checkbox"
-				},
-			);
-			if kind == NativeKind::Switch {
-				el.set_attr("role", "switch");
-			}
-			el.set_bool_attr("disabled", !enabled);
-			el.set_bool_attr("checked", checked);
-			let flag = if checked { "true" } else { "false" };
-			el.set_attr("data-lk-checked", flag);
-			el.set_prop("checked", flag);
-			el.set_attr_opt("data-lk-radio-group", radio_group);
-			el
-		}
-		NativeKind::Slider => {
-			let state = props.slider.unwrap_or_default();
-			let mut el = VElement::new("input");
-			el.set_attr("type", "range");
-			el.set_bool_attr("disabled", !enabled);
-			el.set_attr("min", state.min().to_string());
-			el.set_attr("max", state.max().to_string());
-			el.set_attr(
-				"step",
-				state
-					.step()
-					.map_or_else(|| "any".to_owned(), |s| s.to_string()),
-			);
-			let value = state.value().to_string();
-			el.set_attr("value", value.clone());
-			el.set_attr("data-lk-value", value.clone());
-			el.set_prop("value", value);
-			el.slider = Some(state);
-			el
-		}
+		NativeKind::HiddenInput
+		| NativeKind::TextArea
+		| NativeKind::TextInput
+		| NativeKind::PasswordInput
+		| NativeKind::Switch
+		| NativeKind::Checkbox
+		| NativeKind::Radio
+		| NativeKind::Slider => build_form_control_velement(kind, props, input_text, enabled),
 		NativeKind::LinearProgressIndicator => {
 			let mut el = VElement::new("progress");
 			el.set_attr("max", "1");
@@ -1252,6 +1154,197 @@ fn build_typed_velement(
 		NativeKind::Custom(name) => {
 			panic!("leptoskit_web does not support platform-specific Custom widget `{name}`")
 		}
+	}
+}
+
+#[expect(
+	clippy::too_many_lines,
+	reason = "flat match over HTML form controls avoids extra wrapper allocations"
+)]
+fn build_form_control_velement(
+	kind: NativeKind,
+	props: NativeProps,
+	input_text: String,
+	enabled: bool,
+) -> VElement {
+	match kind {
+		NativeKind::HiddenInput => {
+			let name = props.name().map(str::to_owned);
+			let value = props.value.clone().unwrap_or_default();
+			let mut el = VElement::new("input");
+			el.set_attr("type", "hidden");
+			el.set_attr_opt("name", name);
+			el.set_attr("value", value.clone());
+			el.set_bool_attr("disabled", !enabled);
+			el.set_prop("value", value);
+			el
+		}
+		NativeKind::TextArea => {
+			let name = props.name().map(str::to_owned);
+			let required = props.required();
+			let rare = props.rare.into_props();
+			let value = rare.value.unwrap_or(input_text);
+			let autocorrect = rare.autocorrect.is_some_and(|a| !a);
+			let mut el = VElement::new("textarea");
+			el.set_attr_opt("name", name);
+			el.set_bool_attr("disabled", !enabled);
+			el.set_bool_attr("required", required);
+			el.set_attr("placeholder", rare.placeholder.unwrap_or_default());
+			el.set_attr_opt("autocomplete", rare.autocomplete);
+			el.set_bool_attr("readonly", rare.read_only == Some(true));
+			el.set_attr_opt("maxlength", rare.max_length.map(|l| l.to_string()));
+			el.set_attr_opt(
+				"autocapitalize",
+				rare.capitalize.map(|c| capitalize_value(c).to_owned()),
+			);
+			if autocorrect {
+				el.set_attr("autocorrect", "off");
+				el.set_attr("spellcheck", "false");
+			}
+			el.set_attr("data-lk-value", value.clone());
+			el.set_prop("value", value.clone());
+			if !value.is_empty() {
+				el.children.push(VNode::Text(value));
+			}
+			el
+		}
+		NativeKind::TextInput | NativeKind::PasswordInput => {
+			let name = props.name().map(str::to_owned);
+			let required = props.required();
+			let pattern = props.pattern().map(str::to_owned);
+			let (min, max) = if kind == NativeKind::TextInput {
+				(
+					props.min().map(str::to_owned),
+					props.max().map(str::to_owned),
+				)
+			} else {
+				(None, None)
+			};
+			let rare = props.rare.into_props();
+			let value = rare.value.unwrap_or(input_text);
+			let keyboard =
+				(kind == NativeKind::TextInput).then_some(rare.keyboard.unwrap_or_default());
+			let (typed, input_mode) = match keyboard {
+				Some(Keyboard::Email) => (Some("email"), None),
+				Some(Keyboard::Phone) => (Some("tel"), None),
+				Some(Keyboard::Url) => (Some("url"), None),
+				Some(Keyboard::Search) => (Some("search"), None),
+				Some(Keyboard::Date) => (Some("date"), None),
+				Some(Keyboard::Time) => (Some("time"), None),
+				Some(Keyboard::DateTime) => (Some("datetime-local"), None),
+				Some(Keyboard::Number) => (None, Some("numeric")),
+				Some(Keyboard::Decimal) => (None, Some("decimal")),
+				_ => (None, None),
+			};
+			let input_type = typed.unwrap_or(if kind == NativeKind::PasswordInput {
+				"password"
+			} else {
+				"text"
+			});
+			let autocorrect =
+				kind != NativeKind::PasswordInput && rare.autocorrect.is_some_and(|a| !a);
+
+			let mut el = VElement::new("input");
+			el.set_attr("type", input_type);
+			el.set_attr_opt("name", name);
+			el.set_bool_attr("disabled", !enabled);
+			el.set_bool_attr("required", required);
+			el.set_attr_opt("pattern", pattern);
+			el.set_attr("placeholder", rare.placeholder.unwrap_or_default());
+			el.set_attr_opt("autocomplete", rare.autocomplete);
+			el.set_attr_opt("inputmode", input_mode.map(str::to_owned));
+			el.set_attr_opt("min", min);
+			el.set_attr_opt("max", max);
+			el.set_bool_attr("readonly", rare.read_only == Some(true));
+			el.set_attr_opt("maxlength", rare.max_length.map(|l| l.to_string()));
+			el.set_attr_opt(
+				"autocapitalize",
+				rare.capitalize
+					.filter(|_| kind == NativeKind::TextInput)
+					.map(|c| capitalize_value(c).to_owned()),
+			);
+			if autocorrect {
+				el.set_attr("autocorrect", "off");
+				el.set_attr("spellcheck", "false");
+			}
+			el.set_attr_opt(
+				"enterkeyhint",
+				rare.submit_label
+					.filter(|_| kind == NativeKind::TextInput)
+					.map(|s| s.wire_name().to_owned()),
+			);
+			el.set_attr("value", value.clone());
+			el.set_attr("data-lk-value", value.clone());
+			el.set_prop("value", value);
+			el
+		}
+		NativeKind::Switch | NativeKind::Checkbox | NativeKind::Radio => {
+			let checked = props.checked.unwrap_or(false);
+			let name = props.name().map(str::to_owned);
+			let value = props.value.clone();
+			let required = props.required();
+			let indeterminate = kind == NativeKind::Checkbox && props.indeterminate();
+			let radio_group = if kind == NativeKind::Radio {
+				props.radio_group.as_ref().map(|g| g.name().to_owned())
+			} else {
+				None
+			};
+			let mut el = VElement::new("input");
+			el.set_attr(
+				"type",
+				if radio_group.is_some() {
+					"radio"
+				} else {
+					"checkbox"
+				},
+			);
+			if kind == NativeKind::Switch {
+				el.set_attr("role", "switch");
+			}
+			el.set_attr_opt("name", name);
+			el.set_attr_opt("value", value);
+			el.set_bool_attr("disabled", !enabled);
+			el.set_bool_attr("required", required);
+			el.set_bool_attr("checked", checked);
+			let flag = if checked { "true" } else { "false" };
+			el.set_attr("data-lk-checked", flag);
+			el.set_prop("checked", flag);
+			if kind == NativeKind::Checkbox {
+				if indeterminate {
+					el.set_attr("aria-checked", "mixed");
+					el.set_attr("data-lk-indeterminate", "true");
+				}
+				el.set_prop(
+					"indeterminate",
+					if indeterminate { "true" } else { "false" },
+				);
+			}
+			el.set_attr_opt("data-lk-radio-group", radio_group);
+			el
+		}
+		NativeKind::Slider => {
+			let name = props.name().map(str::to_owned);
+			let state = props.slider.unwrap_or_default();
+			let mut el = VElement::new("input");
+			el.set_attr("type", "range");
+			el.set_attr_opt("name", name);
+			el.set_bool_attr("disabled", !enabled);
+			el.set_attr("min", state.min().to_string());
+			el.set_attr("max", state.max().to_string());
+			el.set_attr(
+				"step",
+				state
+					.step()
+					.map_or_else(|| "any".to_owned(), |s| s.to_string()),
+			);
+			let value = state.value().to_string();
+			el.set_attr("value", value.clone());
+			el.set_attr("data-lk-value", value.clone());
+			el.set_prop("value", value);
+			el.slider = Some(state);
+			el
+		}
+		_ => unreachable!("non-form-control kind routed to build_form_control_velement"),
 	}
 }
 

@@ -16,6 +16,8 @@ pub mod browser;
 pub mod dom;
 pub mod html;
 pub mod islands;
+#[cfg(all(target_arch = "wasm32", feature = "csr"))]
+mod post_commit;
 pub mod semantics;
 pub mod split;
 pub mod ssr;

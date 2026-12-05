@@ -2,13 +2,13 @@
 //! before its fix. Written once and run on SQLite (`deployments.rs`) and
 //! Postgres (`postgres.rs`), as `shipping.rs`'s are.
 
+use leptoskit_auth::Organization;
 use leptoskit_cloud::operator::JobState;
 use leptoskit_cloud::server::StoredInput;
 use leptoskit_cloud::tables::Cluster;
 use leptoskit_cloud::tables::Job;
 use leptoskit_cloud::tables::LogChunk;
 use leptoskit_cloud::tables::NewJob;
-use leptoskit_cloud::tables::Organization;
 use leptoskit_cloud::tables::SourceArchive;
 use leptoskit_cloud::workers::BuildOutcome;
 use leptoskit_cloud::workers::JobKind;

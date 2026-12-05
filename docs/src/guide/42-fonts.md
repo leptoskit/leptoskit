@@ -49,7 +49,7 @@ The [typefaces example](https://github.com/leptoskit/leptoskit/tree/main/example
 
 ## Which face draws
 
-Each piece of text asks for a weight (`font-light`, `font-bold`, …) and a style (`italic`), and the family's faces are matched as browsers match `@font-face` rules:
+Each piece of text asks for a weight (`font-thin` through `font-black`, including `font-extrabold` for 800) and a style (`italic`), and the family's faces are matched as browsers match `@font-face` rules:
 
 1. The style comes first: the faces in the style asked for, or the other style when the family has none.
 2. Then the weight: a face that draws it. Otherwise, for a weight from 400 to 500, the nearest heavier face up to 500, then the nearest lighter one, then the nearest heavier one; below 400 the nearest lighter face, then heavier; above 500 the nearest heavier face, then lighter.
@@ -66,6 +66,7 @@ The build checks every declared file, then each platform loads the faces before 
 | Platform                                         | How the fonts load                                                                                                                                                                                                                                       |
 | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Web                                              | The build writes `leptoskit-fonts.css` beside `index.html` and links it there: an `@font-face` rule per face, with `font-display: swap`, and a `:root` rule naming each family (`--hand: "Skribble Noto Sketch", ui-sans-serif, system-ui, sans-serif`). |
+| Browser extensions                               | Each packaged extension writes `leptoskit-fonts.css` at the package root beside `assets/` and links it automatically in every generated extension page (`popup.html`, `options.html`, `side_panel.html`, `overlay.html`, …) before `assets/app.css`.     |
 | iOS                                              | The app bundles `fonts.json` and the `assets` folder. At start-up the host registers each file with Core Text for the app's process, and draws and measures with the same Core Text font.                                                                |
 | Android                                          | The APK carries `fonts.json` and the files under its assets. The host loads each face with `Typeface.Builder`, setting the `wght` axis of a variable face, and measures with the same typeface it draws.                                                 |
 | macOS                                            | As on iOS, from `Contents/Resources/fonts.json` and `Contents/Resources/assets`.                                                                                                                                                                         |

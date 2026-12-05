@@ -38,6 +38,7 @@ pub use mark::ICON_APPS;
 pub use mark::ICON_BILLING;
 pub use mark::ICON_INBOX;
 pub use mark::ICON_OPERATOR;
+pub use mark::ICON_PEOPLE;
 pub use mark::ICON_PLUS;
 pub use mark::ICON_RELEASES;
 pub use mark::ICON_SEARCH;

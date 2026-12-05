@@ -1,18 +1,21 @@
-//! The control plane's tables: organisations and who is in them,
-//! invitations, API tokens, projects, environments, operators, and the
-//! audit log; source archives, deployments and their events, clusters and
-//! where environments are placed on them, workers and their pairing codes,
-//! jobs, log chunks, and what clusters report; variables, secrets and the
-//! keys they are sealed with, and the leases that say where a secret's
-//! value went; managed databases and the backups taken of them; what each
-//! organisation used each month, and its spend cap; and the plans granted
-//! to organisations without payment.
+//! The control plane's tables: what it keeps about each organisation
+//! beside auth's own rows for it, its members, and its invitations; API
+//! tokens, projects, environments, operators, and the audit log; source
+//! archives, deployments and their events, clusters and where environments
+//! are placed on them, workers and their pairing codes, jobs, log chunks,
+//! and what clusters report; variables, secrets and the keys they are
+//! sealed with, and the leases that say where a secret's value went;
+//! managed databases and the backups taken of them; what each organisation
+//! used each month, and its spend cap; and the plans granted to
+//! organisations without payment.
 //!
 //! Every key is a UUID v7, so rows order by creation. People are
 //! `Id<Account>`s from `leptoskit_auth`, stored without a foreign key: a
-//! membership, a token, or an audit entry outlives nothing it shouldn't when
-//! an account goes, because every check reads the membership again, and the
-//! audit log must keep naming who did what after they've left.
+//! token or an audit entry outlives nothing it shouldn't when an account
+//! goes, because every check reads the membership again, and the audit log
+//! must keep naming who did what after they've left. Auth's memberships go
+//! with their account, once the cloud's `OnDeleteAccount` has dealt with its
+//! organisations.
 //!
 //! None of these tables is `public`: clients never read them directly, only
 //! through the operations, which decide who sees which rows.
@@ -20,12 +23,12 @@
 // Tables are server-only; client types are plain serde types and operations
 // never return rows.
 use leptoskit_auth::Account;
+use leptoskit_auth::Organization;
 use leptoskit_db::Id;
 use leptoskit_db::Json;
 use leptoskit_db::Timestamp;
 use leptoskit_db::table;
 
-use crate::access::Role;
 use crate::access::TokenScope;
 use crate::databases::BackupKind;
 use crate::databases::BackupState;
@@ -46,19 +49,17 @@ use crate::workers::JobOutcome;
 use crate::workers::MigrationFingerprint;
 use crate::workers::WorkerRole;
 
-/// An organisation: the tenant everything else belongs to. Each person has
-/// one personal organisation, made the first time they use the cloud, and
-/// may make or join others.
+/// What the cloud keeps about an organisation beside auth's own row, which
+/// holds its slug, its name, and who is in it with what role: the plan
+/// it's on, and whose personal organisation it is. Each person has one
+/// personal organisation, made the first time they use the cloud, and may
+/// make or join others. It shares its organisation's ID.
 #[cfg_attr(feature = "server", derive(Clone))]
-#[table(name = "organizations")]
-pub struct Organization {
-	pub id: Id<Self>,
-	/// What `/<org>` and `--org` call it, unique across the cloud.
-	#[db(unique, min_len = 3, max_len = 40)]
-	pub slug: String,
-	/// What the console shows.
-	#[db(min_len = 1, max_len = 100)]
-	pub name: String,
+#[table(name = "tenants")]
+pub struct Tenant {
+	/// The organisation's ID in `auth.organizations`.
+	#[db(on_delete = cascade)]
+	pub id: Id<Organization>,
 	/// The plan it is on, such as `hobby`: an identifier billing reads,
 	/// never a price.
 	#[db(min_len = 1, max_len = 40)]
@@ -70,53 +71,6 @@ pub struct Organization {
 	/// Who made it.
 	#[db(no_foreign_key)]
 	pub created_by: Id<Account>,
-	#[db(created_at)]
-	pub created_at: Timestamp,
-}
-
-/// Someone in an organisation, with their role. One row per person and
-/// organisation.
-#[table(
-	name = "memberships",
-	unique(organization_id, account_id),
-	index(account_id)
-)]
-pub struct Membership {
-	pub id: Id<Self>,
-	#[db(on_delete = cascade)]
-	pub organization_id: Id<Organization>,
-	#[db(no_foreign_key)]
-	pub account_id: Id<Account>,
-	pub role: Role,
-	#[db(created_at)]
-	pub created_at: Timestamp,
-	#[db(updated_at)]
-	pub updated_at: Timestamp,
-}
-
-/// An invitation to join an organisation, sent by email. The link's token
-/// works once, until it expires; only its SHA-256 is kept.
-#[table(name = "invitations", index(organization_id, email))]
-pub struct Invitation {
-	pub id: Id<Self>,
-	#[db(on_delete = cascade)]
-	pub organization_id: Id<Organization>,
-	/// The invited address, trimmed and lowercased. Accepting needs a
-	/// verified address equal to it.
-	#[db(min_len = 3, max_len = 320)]
-	pub email: String,
-	/// The role accepting gives.
-	pub role: Role,
-	/// SHA-256 of the link's token.
-	#[db(unique, secret)]
-	pub token_hash: Vec<u8>,
-	pub expires_at: Timestamp,
-	#[db(no_foreign_key)]
-	pub invited_by: Id<Account>,
-	pub accepted_at: Option<Timestamp>,
-	#[db(no_foreign_key)]
-	pub accepted_by: Option<Id<Account>>,
-	pub revoked_at: Option<Timestamp>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
 }

@@ -40,6 +40,12 @@ object NativeApp {
         italic: Boolean,
     ): Int
 
+    /**
+     * Installs the app's `[theme]` design tokens for this process from the
+     * build's `theme.json` manifest: 0, or a negative error.
+     */
+    @JvmStatic external fun installTheme(manifest: ByteArray): Int
+
     /** [measurer] is a [NativeTextMeasurer], typed loosely so this file stays free of Android classes. */
     @JvmStatic external fun setTextMeasurer(
         app: Long,

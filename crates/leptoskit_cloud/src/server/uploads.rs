@@ -11,6 +11,7 @@
 //! use it: the size, and the SHA-256, from the store's own checksum or by
 //! streaming the object a chunk at a time.
 
+use leptoskit_auth::Organization;
 use leptoskit_db::Id;
 use leptoskit_rpc as rpc;
 use serde::Deserialize;
@@ -29,7 +30,6 @@ use crate::deployments::BeganUpload;
 use crate::deployments::MAX_ARCHIVE_BYTES;
 use crate::deployments::UploadTicket;
 use crate::tables::NewSourceArchive;
-use crate::tables::Organization;
 use crate::tables::SourceArchive;
 
 fn summary(archive: &SourceArchive, digest: &Digest) -> ArchiveSummary {

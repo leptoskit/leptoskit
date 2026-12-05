@@ -1,0 +1,54 @@
+---
+source: crates/leptoskit_cloud_app/tests/screens.rs
+expression: members
+---
+banner
+  button "LeptosKit Cloud: your projects"
+  button "ana: projects"
+  status "Plan: Hobby. Spend isn't available yet." live=polite atomic
+  button "Switch to dark appearance"
+  button "Your account"
+navigation "Console"
+  text "ana"
+  textbox "Filter projects"
+  button "Projects"
+  button "New project"
+  button "Billing"
+  button "Organisation settings" [current=page]
+main
+  heading(1) "Organization"
+  text "ana"
+  navigation "Organization"
+    button "General"
+    button "Members" [current=page]
+  region "Members"
+    heading(2) "Members"
+    heading(3) "Members"
+    text "Who's in the organization, and what their role lets them do."
+    text "ana@example.com"
+    text "You"
+    text "Owner"
+    text "Joined 18 November 2026"
+    text "ben@example.com"
+    text "Developer"
+    text "Joined 20 November 2026"
+    button "Role of ben@example.com" description="Developer"
+    popover "Role of ben@example.com"
+    button "Remove ben@example.com"
+    heading(3) "Invite members"
+    text "They'll get an email with a link to join, which works for a few days."
+    text "Email address"
+    textbox "Email address" [required=true]
+    text "Role"
+    button "Role" description="Viewer"
+    popover "Role"
+    button "Send invitation" [disabled]
+    heading(3) "Pending invitations"
+    text "Invitations no one has answered yet."
+    text "cara@example.com"
+    text "Viewer · Expires 11 December 2026"
+    button "Revoke the invitation to cara@example.com"
+  dialog "Confirm it's you"
+navigation "Sections"
+  button "Apps" [current=page]
+  button "You"

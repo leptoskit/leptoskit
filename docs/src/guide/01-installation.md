@@ -8,6 +8,54 @@ cargo install leptoskit_cli --locked
 
 The install places two binaries: `leptoskit`, and `lk` — a shorter alias for the same CLI. Everything in this guide works identically through the alias: `lk new my_app`, `lk dev`, `lk build`. Help and error messages answer to whichever name you type.
 
+## Pinning the CLI in a repository (`cargo-run-bin` and `devenv`)
+
+Monorepos and CI images often pin CLI tools inside the repository instead of relying on a global `cargo install`.
+
+### `cargo-run-bin`
+
+Because the crate `leptoskit_cli` ships binaries named `leptoskit` and `lk` (not `leptoskit_cli`), list `bins` explicitly under `[workspace.metadata.bin]` in your root `Cargo.toml`:
+
+```toml
+[workspace.metadata.bin]
+leptoskit_cli = { version = "0.4.0", bins = ["leptoskit", "lk"], locked = true }
+```
+
+Install once and run through `cargo bin`:
+
+```bash
+cargo bin --install
+cargo bin leptoskit -- --version
+cargo bin leptoskit -- lint --workspaces --deny-warnings --no-clippy
+```
+
+If your repository nests a second Cargo workspace (for example `app/Cargo.toml` with its own `Cargo.lock`), `cargo bin` invoked inside `app/` cannot read the root `[workspace.metadata.bin]`. Either run `cargo bin leptoskit -- lint --workspaces` from the repository root, or resolve the installed binary path at the root once and call it from the nested workspace:
+
+```bash
+LEPTOSKIT_BIN="$(cargo bin --get-binary-path leptoskit)"
+(cd app && "$LEPTOSKIT_BIN" doctor)
+```
+
+### `devenv` / Nix
+
+To provision Rust, `wasm32-unknown-unknown`, `binaryen` (`wasm-opt`), and `leptoskit` together in a reproducible shell:
+
+```nix
+{ pkgs, ... }:
+{
+  languages.rust = {
+    enable = true;
+    targets = [ "wasm32-unknown-unknown" ];
+  };
+  packages = [ pkgs.binaryen ];
+  scripts."lint:leptoskit".exec = ''
+    cargo bin leptoskit -- lint --workspaces --deny-warnings --no-clippy
+  '';
+}
+```
+
+Keep the pinned `leptoskit_cli` release aligned with the `leptoskit` / `leptoskit_rpc` crate version in `Cargo.toml` (and pin `wasm-bindgen = "=…"` to the version embedded in that CLI) so `leptoskit doctor` stays green offline without unexpected lockfile drift.
+
 Web builds compile your client crate to wasm, so add the target to your toolchain:
 
 ```bash

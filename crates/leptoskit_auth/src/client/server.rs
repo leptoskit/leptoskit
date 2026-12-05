@@ -390,8 +390,49 @@ impl Api for Server {
 		feature = "organizations",
 		any(feature = "postgres", feature = "sqlite")
 	))]
+	fn organization_directory(
+		&self,
+		organization: Id<crate::Organization>,
+	) -> Pending<'_, crate::OrganizationDirectory> {
+		#[cfg(feature = "scim")]
+		return Box::pin(organization_reads::organization_directory(organization));
+
+		// Without `scim` the route isn't there, and the browser hears `404`.
+		#[cfg(not(feature = "scim"))]
+		{
+			let _ = organization;
+			Box::pin(std::future::ready(Err(error(
+				"not_found",
+				"the server doesn't sync directories",
+			))))
+		}
+	}
+
+	#[cfg(all(
+		feature = "organizations",
+		any(feature = "postgres", feature = "sqlite")
+	))]
 	fn organization_suggestions(&self) -> Pending<'_, Vec<crate::OrganizationSuggestion>> {
 		Box::pin(organization_reads::organization_suggestions())
+	}
+
+	#[cfg(all(
+		feature = "organizations",
+		any(feature = "postgres", feature = "sqlite")
+	))]
+	fn setup_link(
+		&self,
+		organization: Id<crate::Organization>,
+	) -> Pending<'_, Option<crate::SetupLinkInfo>> {
+		Box::pin(organization_reads::setup_link(organization))
+	}
+
+	#[cfg(all(
+		feature = "organizations",
+		any(feature = "postgres", feature = "sqlite")
+	))]
+	fn setup_invitation(&self, token: String) -> Pending<'_, crate::SetupInvitation> {
+		Box::pin(organization_reads::setup_invitation(token))
 	}
 
 	/// The RPC identifies the request being rendered itself.
@@ -499,11 +540,36 @@ mod organization_reads {
 		Ok(auth.organization_sso(&me, organization).await?)
 	}
 
+	#[cfg(feature = "scim")]
+	pub(super) async fn organization_directory(
+		organization: Id<Organization>,
+	) -> Result<crate::OrganizationDirectory, ErrorResponse> {
+		let me = crate::require_signed_in()?;
+		let auth: Auth = crate::guards::extension()?;
+		Ok(auth.organization_directory(&me, organization).await?)
+	}
+
 	pub(super) async fn organization_suggestions()
 	-> Result<Vec<OrganizationSuggestion>, ErrorResponse> {
 		let me = crate::require_signed_in()?;
 		let auth: Auth = crate::guards::extension()?;
 		Ok(auth.organization_suggestions(&me).await?)
+	}
+
+	pub(super) async fn setup_link(
+		organization: Id<Organization>,
+	) -> Result<Option<crate::SetupLinkInfo>, ErrorResponse> {
+		let me = crate::require_signed_in()?;
+		let auth: Auth = crate::guards::extension()?;
+		Ok(auth.setup_link(&me, organization).await?)
+	}
+
+	pub(super) async fn setup_invitation(
+		token: String,
+	) -> Result<crate::SetupInvitation, ErrorResponse> {
+		let me = crate::current_session()?.signed_in;
+		let auth: Auth = crate::guards::extension()?;
+		Ok(auth.setup_invitation(me.as_ref(), &token).await?)
 	}
 }
 

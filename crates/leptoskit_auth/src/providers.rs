@@ -164,6 +164,14 @@ pub(crate) enum Intent {
 		account: Id<Account>,
 		session: Id<Session>,
 	},
+	/// A test sign-in through an organization's single sign-on, by
+	/// `account`, who may set it up: what the provider says is kept with
+	/// the connection, and no one signs in.
+	#[cfg(all(feature = "organizations", feature = "oauth"))]
+	Test {
+		organization: Id<crate::Organization>,
+		account: Id<Account>,
+	},
 }
 
 /// A third-party flow in progress, sealed in its challenge.
@@ -183,6 +191,12 @@ pub(crate) struct Flow {
 	/// the browser can't drop it. Flows sealed before it existed have none.
 	#[serde(default)]
 	pub max_age: Option<u64>,
+	/// A native app's SAML response, as the identity provider posted it
+	/// here: too large to relay through the app's return address, so it's
+	/// kept sealed with the flow, and checked when the app finishes with
+	/// the binding. The first one posted stays.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub saml_response: Option<String>,
 }
 
 impl Flow {
@@ -218,8 +232,9 @@ pub struct CallbackParams {
 	/// The authorization code.
 	#[serde(default)]
 	pub code: Option<String>,
-	/// The `state` the flow started with.
-	#[serde(default)]
+	/// The `state` the flow started with: a SAML identity provider's
+	/// `RelayState`.
+	#[serde(default, alias = "RelayState")]
 	pub state: Option<String>,
 	/// Why the provider refused, such as `access_denied`.
 	#[serde(default)]
@@ -228,6 +243,9 @@ pub struct CallbackParams {
 	/// sign-in only.
 	#[serde(default)]
 	pub user: Option<String>,
+	/// A SAML identity provider's response, base64-encoded.
+	#[serde(default, rename = "SAMLResponse")]
+	pub saml_response: Option<String>,
 }
 
 impl fmt::Debug for CallbackParams {
@@ -313,6 +331,8 @@ impl Auth {
 				Intent::Link { .. } => Err(AuthError::Unsupported(
 					"single sign-on signs people in; it doesn't connect to an account",
 				)),
+				// A browser's callback finishes a test; nothing else does.
+				Intent::Test { .. } => Err(AuthError::SignInExpired),
 			};
 		}
 
@@ -334,6 +354,9 @@ impl Auth {
 				)
 				.await
 			}
+			// Only an organization's single sign-on is tested.
+			#[cfg(all(feature = "organizations", feature = "oauth"))]
+			Intent::Test { .. } => Err(AuthError::SignInExpired),
 		}
 	}
 
@@ -1424,8 +1447,10 @@ mod tests {
 			state: Some("secret-state".into()),
 			error: Some("access_denied".into()),
 			user: Some("secret-user".into()),
+			saml_response: Some("secret-response".into()),
 		};
 		let printed = format!("{params:?}");
+		assert!(!printed.contains("secret-response"), "{printed}");
 		assert!(!printed.contains("secret-code"), "{printed}");
 		assert!(!printed.contains("secret-state"), "{printed}");
 		assert!(!printed.contains("secret-user"), "{printed}");

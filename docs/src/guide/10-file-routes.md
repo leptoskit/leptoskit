@@ -102,7 +102,7 @@ The generator reads these names from each file without running it:
 | `load`, `prerender`                         | route files  | data and static parameters                   |
 | `navigator`, `redirect`                     | `_layout.rs` | the directory's navigator and guard          |
 
-Only `pub` items are exports: a private function is the file's own helper, whatever its name. A capitalised export without `#[component]`, both spellings in one file, or a `_layout.rs` without a `layout`, is an error. The router renders `page`, `layout`, and `navigator` today; `redirect`, `load`, and the other hooks are recognised and checked now, and the router uses them as it gains those features.
+Only `pub` items are exports: a private function is the file's own helper, whatever its name. A capitalised export without `#[component]`, both spellings in one file, or a `_layout.rs` without a `layout`, is an error. The router renders `page`, `layout`, `navigator`, and a top-level `+html.rs` document shell today (`routes::html_shell(&navigation, view)` and `routes::render_html(&navigation)`); `redirect`, `load`, and the other hooks are recognised and checked now, and the router uses them as it gains those features.
 
 ## Navigators
 
@@ -196,6 +196,34 @@ Pages and layouts receive props by name. Declare the ones you need, in any order
 | `children`   |                                     | `Children`; required |
 
 A page whose route has no `#[derive(Route)]` struct has no `route` to receive. Any other parameter name is an error that names the file and line.
+
+### Lazy routes and code splitting
+
+Keep startup and primary screens eager, and annotate heavier route pages with `#[lazy]` (or `pub async fn page`) to split them into deferred `wasm-split` chunks on the web:
+
+```rust
+use leptos::lazy;
+use leptoskit::prelude::*;
+
+use crate::routes::Navigation;
+
+#[derive(leptoskit_router::Route, Clone, Debug, PartialEq)]
+pub struct Report {
+	pub id: u64,
+}
+
+#[lazy]
+pub fn page(route: Report, navigation: Navigation) -> Element {
+	View().child(Text(format!("Report {}", route.id)))
+}
+
+#[component]
+pub fn Loading(route: &Report) -> Element {
+	Text(format!("Loading report {}…", route.id))
+}
+```
+
+Lazy pages take `route` and `navigation` by value so their futures stay `'static`. While a chunk is loading in the browser, `Render::render` keeps outer layouts interactive, shows the route's `loading` / `#[component] Loading` export (or an empty `View()`), and discards stale completions if the person navigates away before the chunk finishes. When at least one route is lazy, `routes.rs` also emits `Route::is_lazy(&self)` and `Route::render_async(&self, &Navigation)` so SSR can `.await` lazy pages directly and preload their `wasm-split` chunks before streaming the response. On native targets without dynamic chunk loading, `#[lazy]` / `async` pages still resolve through the same router API.
 
 ## Typed parameters
 

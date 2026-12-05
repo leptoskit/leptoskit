@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 
 use leptoskit_auth::Account;
+use leptoskit_auth::Organization;
 use leptoskit_db::Id;
 use leptoskit_db::Tx;
 use leptoskit_rpc as rpc;
@@ -25,6 +26,7 @@ use super::jobs;
 use super::jobs::Queue;
 use super::jobs::StoredInput;
 use super::metering;
+use super::organizations::Org;
 use super::payments::PaymentsConfig;
 use super::services;
 use crate::access::Permission;
@@ -53,7 +55,6 @@ use crate::tables::Domain;
 use crate::tables::Environment;
 use crate::tables::Job;
 use crate::tables::NewBillingAccount;
-use crate::tables::Organization;
 use crate::tables::Placement;
 use crate::tables::Project;
 use crate::workers::RuntimeValue;
@@ -64,7 +65,7 @@ use crate::workers::SuspendReason;
 /// The catalogue and `organization`'s plan in it, or why it is unpriced.
 fn priced<'s>(
 	shipping: &'s Shipping,
-	organization: &Organization,
+	organization: &Org,
 ) -> Result<(&'s Catalogue, &'s Plan), String> {
 	let Some(catalogue) = &shipping.catalogue else {
 		return Err(
@@ -82,7 +83,7 @@ fn priced<'s>(
 }
 
 /// The limits of `organization`'s plan, when it is priced.
-fn limits(shipping: &Shipping, organization: &Organization) -> Option<Limits> {
+fn limits(shipping: &Shipping, organization: &Org) -> Option<Limits> {
 	priced(shipping, organization)
 		.ok()
 		.map(|(_, plan)| plan.limits)
@@ -560,7 +561,7 @@ pub(crate) async fn set_spend_cap(
 ///
 /// When the database fails.
 pub(crate) async fn pushes_stopped(
-	db: &impl leptoskit_db::Read,
+	db: &impl super::organizations::Directory,
 	shipping: &Shipping,
 	organizations: &std::collections::BTreeSet<Id<Organization>>,
 ) -> leptoskit_db::Result<std::collections::BTreeSet<Id<Organization>>> {
@@ -619,10 +620,7 @@ pub(crate) async fn pushes_stopped(
 		return Ok(stopped);
 	}
 
-	let mut near = Organization::query()
-		.filter(|row| row.id.in_list(near.clone()))
-		.all(db)
-		.await?;
+	let mut near = Org::all_of(db, near.clone()).await?;
 	super::plans::current(db, near.iter_mut()).await?;
 
 	for organization in near {
@@ -654,7 +652,7 @@ pub(crate) async fn pushes_stopped(
 pub(crate) async fn refuse_over_cap(
 	db: &impl leptoskit_db::Read,
 	shipping: &Shipping,
-	organization: &Organization,
+	organization: &Org,
 ) -> rpc::Result<()> {
 	let Ok((catalogue, plan)) = priced(shipping, organization) else {
 		return Ok(());
@@ -720,7 +718,7 @@ pub(crate) async fn refuse_another_organization(
 	else {
 		return Ok(());
 	};
-	let made: Vec<Id<Organization>> = Organization::query()
+	let made: Vec<Id<Organization>> = crate::tables::Tenant::query()
 		.filter(|row| row.created_by.eq(account))
 		.all(db)
 		.await?
@@ -788,7 +786,7 @@ pub(crate) async fn refuse_another_organization(
 pub(crate) async fn refuse_another_project(
 	db: &impl leptoskit_db::Read,
 	shipping: &Shipping,
-	organization: &Organization,
+	organization: &Org,
 ) -> rpc::Result<()> {
 	let Some(Limits {
 		projects: Some(limit),
@@ -824,7 +822,7 @@ pub(crate) async fn refuse_another_project(
 /// allows.
 pub(crate) fn refuse_scale_above_plan(
 	shipping: &Shipping,
-	organization: &Organization,
+	organization: &Org,
 	scale: &crate::projects::EnvironmentScale,
 ) -> rpc::Result<()> {
 	let Some(plan_limits) = limits(shipping, organization) else {
@@ -884,7 +882,7 @@ pub(crate) fn refuse_scale_above_plan(
 pub(crate) async fn refuse_another_domain(
 	db: &impl leptoskit_db::Read,
 	shipping: &Shipping,
-	organization: &Organization,
+	organization: &Org,
 ) -> rpc::Result<()> {
 	let Some(Limits {
 		custom_domains: Some(limit),
@@ -949,7 +947,7 @@ const ENFORCE_CHUNK: usize = 500;
 async fn is_cap_reached(
 	db: &impl leptoskit_db::Read,
 	shipping: &Shipping,
-	organization: &Organization,
+	organization: &Org,
 	month: &str,
 ) -> leptoskit_db::Result<bool> {
 	let Ok((catalogue, plan)) = priced(shipping, organization) else {
@@ -983,7 +981,7 @@ pub(crate) const SOLANA_OVERAGE_METER: &str = "solana_overage_minor";
 pub(crate) async fn pending_solana_overage(
 	db: &impl leptoskit_db::Read,
 	shipping: &Shipping,
-	organization: &Organization,
+	organization: &Org,
 	account: &BillingAccount,
 	period: &str,
 ) -> leptoskit_db::Result<(u64, Option<u64>)> {
@@ -1043,7 +1041,7 @@ pub(crate) async fn pending_solana_overage(
 /// limits (`max_size`, `max_replicas`, or `require_sleep`).
 fn plan_limits_exceeded(
 	shipping: &Shipping,
-	organization: &Organization,
+	organization: &Org,
 	environment_name: &str,
 	live: &Deployment,
 	cluster_wakes_sleeping: bool,
@@ -1103,7 +1101,7 @@ fn plan_limits_exceeded(
 pub(crate) async fn refuse_plan_limits_for_live(
 	tx: &Tx,
 	shipping: &Shipping,
-	organization: &Organization,
+	organization: &Org,
 	environment: &Environment,
 	placement: &Placement,
 	live: &Deployment,
@@ -1148,7 +1146,7 @@ pub(crate) async fn environment_has_active_job(
 /// or secrets.
 async fn queue_suspend_in_tx(
 	tx: &Tx,
-	organization: &Organization,
+	organization: &Org,
 	project: &Project,
 	environment: &Environment,
 	placement: &mut Placement,
@@ -1210,7 +1208,7 @@ async fn queue_suspend_in_tx(
 pub(crate) async fn suspend_for_plan_downgrade(
 	tx: &Tx,
 	services: &Services,
-	organization: &Organization,
+	organization: &Org,
 ) -> rpc::Result<u32> {
 	let shipping = services.shipping();
 	if limits(shipping, organization).is_none() {
@@ -1310,7 +1308,7 @@ pub(crate) async fn suspend_for_plan_downgrade(
 pub(crate) async fn resume_eligible_for_organization(
 	tx: &Tx,
 	services: &Services,
-	organization: &Organization,
+	organization: &Org,
 ) -> rpc::Result<u32> {
 	let shipping = services.shipping();
 	if shipping.catalogue.is_none() {
@@ -1518,7 +1516,7 @@ struct EnforcementContext {
 	envs: HashMap<Id<Environment>, Environment>,
 	lives: HashMap<Id<Environment>, Deployment>,
 	projects: HashMap<Id<Project>, Project>,
-	orgs: HashMap<Id<Organization>, Organization>,
+	orgs: HashMap<Id<Organization>, Org>,
 	clusters: HashMap<Id<Cluster>, Cluster>,
 }
 
@@ -1558,12 +1556,10 @@ async fn load_enforcement_context(
 	let mut org_ids: Vec<Id<Organization>> = projects.values().map(|p| p.organization_id).collect();
 	org_ids.sort_unstable();
 	org_ids.dedup();
-	let mut orgs: HashMap<Id<Organization>, Organization> = if org_ids.is_empty() {
+	let mut orgs: HashMap<Id<Organization>, Org> = if org_ids.is_empty() {
 		HashMap::new()
 	} else {
-		Organization::query()
-			.filter(|row| row.id.in_list(org_ids))
-			.all(db)
+		Org::all_of(db, org_ids)
 			.await?
 			.into_iter()
 			.map(|o| (o.id, o))
@@ -1691,7 +1687,7 @@ struct Placed {
 	environment: Environment,
 	project: Project,
 	/// On the plan [`super::plans::decide`] gives it at the time of reading.
-	organization: Organization,
+	organization: Org,
 	live: Deployment,
 }
 
@@ -1729,11 +1725,7 @@ async fn decide_in_tx(
 		return Ok(None);
 	};
 	let org_id = project.organization_id;
-	let Some(mut organization) = Organization::query()
-		.filter(|row| row.id.eq(org_id))
-		.first(tx)
-		.await?
-	else {
+	let Some(mut organization) = Org::find(tx, org_id).await? else {
 		return Ok(None);
 	};
 	let cluster_id = placement.cluster_id;
@@ -2030,11 +2022,7 @@ async fn try_hibernate_placement(
 				return Ok(false);
 			};
 			let org_id = project.organization_id;
-			let Some(organization) = Organization::query()
-				.filter(|row| row.id.eq(org_id))
-				.first(tx)
-				.await?
-			else {
+			let Some(organization) = Org::find(tx, org_id).await? else {
 				return Ok(false);
 			};
 			queue_suspend_in_tx(
@@ -2244,16 +2232,7 @@ mod tests {
 			client_ip_header: None,
 		};
 
-		let org = crate::tables::NewOrganization {
-			slug: "staff-solana".to_owned(),
-			name: "Staff Solana".to_owned(),
-			plan: "staff".to_owned(),
-			personal_owner: None,
-			created_by: Id::new(),
-		}
-		.insert(&system)
-		.await
-		.expect("org");
+		let org = super::super::organizations::made(&db, "staff-solana", "staff").await;
 		let account = NewBillingAccount {
 			organization_id: org.id,
 			spend_cap: None,

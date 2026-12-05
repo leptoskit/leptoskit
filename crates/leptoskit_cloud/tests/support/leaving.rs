@@ -3,14 +3,15 @@
 //! leave the ones others stay in, and when something has to happen first,
 //! nothing goes and they're told all of it at once.
 
+use leptoskit_auth::Invitation;
+use leptoskit_auth::InvitationOutcome;
+use leptoskit_auth::Membership;
+use leptoskit_auth::Organization;
 use leptoskit_cloud::billing::SubscriptionStatus;
 use leptoskit_cloud::tables::ApiToken;
 use leptoskit_cloud::tables::AuditEvent;
 use leptoskit_cloud::tables::BillingAccount;
-use leptoskit_cloud::tables::Invitation;
-use leptoskit_cloud::tables::Membership;
 use leptoskit_cloud::tables::NewBillingAccount;
-use leptoskit_cloud::tables::Organization;
 use leptoskit_db::Db;
 use serde_json::json;
 
@@ -186,12 +187,17 @@ async fn left(app: &App, db: &Db, ana: &Ana) {
 			.status,
 		401
 	);
+	let pat = leptoskit_db::Email::parse("pat@example.com").expect("an address");
 	let to_pat = Invitation::query()
-		.filter(|row| row.organization_id.eq(id) & row.email.eq("pat@example.com"))
+		.filter(|row| row.organization_id.eq(id) & row.email.eq(pat.clone()))
 		.one(db)
 		.await
 		.expect("her invitation");
-	assert!(to_pat.revoked_at.is_some(), "her invitation stopped");
+	assert_eq!(
+		to_pat.outcome,
+		Some(InvitationOutcome::Revoked),
+		"her invitation stopped"
+	);
 }
 
 /// Ana's own organisation goes with her account; she leaves Bob's, and the

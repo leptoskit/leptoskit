@@ -45,6 +45,8 @@ pub enum Tag {
 	Rule,
 	/// `<label>`
 	Label,
+	/// `<form>`
+	Form,
 }
 
 impl Tag {
@@ -73,6 +75,7 @@ impl Tag {
 			Self::Paragraph => "p",
 			Self::Rule => "hr",
 			Self::Label => "label",
+			Self::Form => "form",
 		}
 	}
 
@@ -82,6 +85,7 @@ impl Tag {
 	pub const fn implied_role(self) -> Option<Role> {
 		match self {
 			Self::Div | Self::Span | Self::Label => None,
+			Self::Form => Some(Role::Form),
 			Self::Heading(_) => Some(Role::Heading),
 			Self::List => Some(Role::List),
 			Self::ListItem => Some(Role::ListItem),
@@ -99,10 +103,13 @@ impl Tag {
 	}
 }
 
-/// Picks the semantic HTML tag for a `View`, `ScrollView`, `Text`, or `TextRun`
-/// from its explicit ARIA role.
+/// Picks the semantic HTML tag for a `View`, `ScrollView`, `Form`, `Text`, or
+/// `TextRun` from its kind and explicit ARIA role.
 #[must_use]
 pub fn tag(kind: NativeKind, aria: &Aria, named: bool, leaf: bool) -> Tag {
+	if kind == NativeKind::Form {
+		return Tag::Form;
+	}
 	let container = matches!(kind, NativeKind::View | NativeKind::ScrollView);
 
 	match (container, aria.role) {
@@ -145,7 +152,9 @@ fn implied_role(kind: NativeKind, tag: Tag) -> Option<Role> {
 		| NativeKind::Camera
 		| NativeKind::Map
 		| NativeKind::LivePhoto
-		| NativeKind::Vector => None,
+		| NativeKind::Vector
+		| NativeKind::HiddenInput => None,
+		NativeKind::Form => Some(Role::Form),
 		NativeKind::View | NativeKind::ScrollView | NativeKind::Text | NativeKind::TextRun => {
 			tag.implied_role()
 		}

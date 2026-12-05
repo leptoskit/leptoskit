@@ -719,6 +719,15 @@ impl Pool {
 )]
 struct NoRowSecurity;
 
+/// A request's transaction under row-level security asked to act as the
+/// system.
+#[derive(Debug, thiserror::Error)]
+#[error(
+	"under row-level security, Postgres filters a request's transaction as the request; do the \
+	 system's part in a transaction of `Db::system`'s"
+)]
+struct RowSecurityTransaction;
+
 /// A URL for a database this build can't reach.
 #[derive(Debug, thiserror::Error)]
 #[error(
@@ -924,6 +933,73 @@ impl Tx {
 	/// The connected database's dialect.
 	pub fn dialect(&self) -> Dialect {
 		Read::dialect(self)
+	}
+
+	/// The same transaction, bypassing every policy for what runs through
+	/// the handle this returns, as [`Db::system`] does for the pool: for the
+	/// part of a request's work its caller may not do directly, such as
+	/// reading or changing another pack's rows that the app's own checks
+	/// have already allowed. What runs through it commits or rolls back
+	/// with the rest of the transaction. Say why: the reason goes into the
+	/// audit log with every change it makes, and so does the request's
+	/// [`Actor`](crate::Actor).
+	///
+	/// # Errors
+	///
+	/// Under [row-level security](Db::with_row_security), where Postgres
+	/// itself filters the transaction's statements as the request: use a
+	/// transaction of [`Db::system`]'s instead.
+	pub fn system(&self, reason: &'static str) -> Result<SystemTx<'_>> {
+		if self.row_security {
+			return Err(DbError::connection(RowSecurityTransaction));
+		}
+
+		Ok(SystemTx {
+			tx: self,
+			access: Access::System {
+				reason,
+				actor: self.access.actor(),
+			},
+		})
+	}
+}
+
+/// A transaction acting as the system for part of a request's work, from
+/// [`Tx::system`]. Reads and writes take it as they take the [`Tx`].
+pub struct SystemTx<'a> {
+	tx: &'a Tx,
+	access: Access,
+}
+
+impl std::fmt::Debug for SystemTx<'_> {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("SystemTx")
+			.field("access", &self.access)
+			.finish_non_exhaustive()
+	}
+}
+
+impl Read for SystemTx<'_> {
+	fn access(&self) -> &Access {
+		&self.access
+	}
+
+	fn dialect(&self) -> Dialect {
+		Read::dialect(self.tx)
+	}
+
+	fn fetch(&self, statement: Statement) -> impl Future<Output = Result<Vec<Vec<Value>>>> + Send {
+		Read::fetch(self.tx, statement)
+	}
+}
+
+impl Connection for SystemTx<'_> {
+	fn execute(&self, statement: Statement) -> impl Future<Output = Result<u64>> + Send {
+		Connection::execute(self.tx, statement)
+	}
+
+	fn begin_unless_in_transaction(&self) -> impl Future<Output = Result<Option<Tx>>> + Send {
+		std::future::ready(Ok(None))
 	}
 }
 

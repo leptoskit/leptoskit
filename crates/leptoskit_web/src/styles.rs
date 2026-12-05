@@ -153,6 +153,7 @@ fn control_discriminant(kind: NativeKind, styles_active: bool) -> u8 {
 		NativeKind::Popover => 6,
 		NativeKind::Switch => 7,
 		NativeKind::ActivityIndicator => 8,
+		NativeKind::HiddenInput => 9,
 		_ => 0,
 	}
 }
@@ -805,6 +806,7 @@ pub fn control(selector: &str, kind: NativeKind, styles_active: bool) -> String 
 			 lk-spinner{{to{{transform:rotate(360deg);}}}}@media(prefers-reduced-motion:\
 			 reduce){{{selector}[data-lk-running=true]::before{{animation-duration:2s;}}}}"
 		),
+		NativeKind::HiddenInput => format!("{selector}{{display:none!important;}}"),
 		_ => String::new(),
 	}
 }

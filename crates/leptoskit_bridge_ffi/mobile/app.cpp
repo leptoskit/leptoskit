@@ -291,6 +291,19 @@ Java_dev_leptoskit_mobile_NativeApp_selectFont(JNIEnv*, jclass, jint family, jin
 }
 
 extern "C" JNIEXPORT jint JNICALL
+Java_dev_leptoskit_mobile_NativeApp_installTheme(JNIEnv* env, jclass, jbyteArray manifest) {
+    if (!manifest) return -1;
+    const jsize len = env->GetArrayLength(manifest);
+    jbyte* bytes = env->GetByteArrayElements(manifest, nullptr);
+
+    if (!bytes) return -1;
+    const int32_t status = lk_theme_install(reinterpret_cast<const uint8_t*>(bytes),
+        static_cast<size_t>(len));
+    env->ReleaseByteArrayElements(manifest, bytes, JNI_ABORT);
+    return status;
+}
+
+extern "C" JNIEXPORT jint JNICALL
 Java_dev_leptoskit_mobile_NativeApp_setTextMeasurer(JNIEnv* env, jclass, jlong handle, jobject measurer) {
     if (!measurer) return -1;
     JavaVM* java_vm = nullptr;

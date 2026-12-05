@@ -30,6 +30,7 @@ use crate::vdom::AttrPatch;
 use crate::vdom::ChildOp;
 use crate::vdom::Handlers;
 use crate::vdom::NodePatch;
+use crate::vdom::TreeScan;
 use crate::vdom::VNode;
 use crate::vdom::compile_element;
 use crate::vdom::diff_node;
@@ -149,6 +150,7 @@ struct MemoryDomState {
 	entries: Vec<MemEntry>,
 	root: Option<DomNodeId>,
 	stylesheet: String,
+	last_scan: TreeScan,
 	stats: DomStats,
 }
 
@@ -698,6 +700,7 @@ impl MemoryDom {
 				let mut state = dom.inner.lock();
 				state.stats.commits += 1;
 				state.stylesheet = compiled.stylesheet;
+				state.last_scan = compiled.scan;
 				if let (Some(old), Some(root_id)) = (&*prev_guard, state.root) {
 					if let Some(patch) = diff_node(old, &compiled.root) {
 						let new_root = state.apply_patch(root_id, patch, None);
@@ -778,6 +781,12 @@ impl MemoryDom {
 	#[must_use]
 	pub fn stylesheet(&self) -> String {
 		self.inner.lock().stylesheet.clone()
+	}
+
+	/// Returns the latest compiled [`TreeScan`] post-commit flags.
+	#[must_use]
+	pub fn last_scan(&self) -> TreeScan {
+		self.inner.lock().last_scan
 	}
 
 	/// Serializes the current DOM tree to HTML.
@@ -1015,6 +1024,65 @@ impl MemoryDom {
 		}
 		outcome
 	}
+
+	/// Dispatches a dismiss request (`NativeEvent::Dismiss`) on a `Modal` or
+	/// `Popover` target.
+	pub fn dispatch_dismiss(&self, target: DomNodeId) -> EventOutcome {
+		let handlers: Option<Handlers> = {
+			let state = self.inner.lock();
+			if let Some(MemNode::Element(el)) = &state.entries[target.0].node {
+				el.handlers
+					.clone()
+					.or_else(|| el.control_chain.last().cloned())
+			} else {
+				return EventOutcome::Unhandled;
+			}
+		};
+
+		let Some(handlers) = handlers else {
+			return EventOutcome::Unhandled;
+		};
+		flight_recorder::breadcrumb(FlightEventKind::Action, "dom.dismiss");
+		let mut outcome = EventOutcome::Unhandled;
+		for entry in handlers.iter() {
+			if entry.event.matches(&NativeEvent::Dismiss)
+				&& (entry.handler)(&NativeEvent::Dismiss) == EventOutcome::Handled
+			{
+				outcome = EventOutcome::Handled;
+			}
+		}
+		outcome
+	}
+
+	/// Dispatches a form submission (`NativeEvent::Submit`) at `target`.
+	pub fn dispatch_submit(&self, target: DomNodeId) -> EventOutcome {
+		let handlers: Option<Handlers> = {
+			let state = self.inner.lock();
+			if !state.is_interactive(Some(target)) {
+				return EventOutcome::Unhandled;
+			}
+			if let Some(MemNode::Element(el)) = &state.entries[target.0].node {
+				el.handlers.clone()
+			} else {
+				return EventOutcome::Unhandled;
+			}
+		};
+
+		let Some(handlers) = handlers else {
+			return EventOutcome::Unhandled;
+		};
+		flight_recorder::breadcrumb(FlightEventKind::Action, "dom.submit");
+		let native = NativeEvent::Submit {
+			value: String::new(),
+		};
+		let mut outcome = EventOutcome::Unhandled;
+		for entry in handlers.iter() {
+			if entry.event.matches(&native) && (entry.handler)(&native) == EventOutcome::Handled {
+				outcome = EventOutcome::Handled;
+			}
+		}
+		outcome
+	}
 }
 
 // ===========================================================================
@@ -1048,6 +1116,7 @@ mod browser {
 	use super::MountedHandle;
 	use super::parse_hydration_payload;
 	use crate::adopt::RootStyles;
+	use crate::post_commit;
 	use crate::ssr::HYDRATION_SCRIPT_ID;
 	use crate::vdom::AttrPatch;
 	use crate::vdom::ChildOp;
@@ -1055,6 +1124,7 @@ mod browser {
 	use crate::vdom::KeptNodes;
 	use crate::vdom::NodePatch;
 	use crate::vdom::ScopedTree;
+	use crate::vdom::TreeScan;
 	use crate::vdom::VNode;
 	use crate::vdom::compile_scoped;
 	use crate::vdom::diff_node;
@@ -1123,7 +1193,7 @@ mod browser {
 		styles: &RefCell<RootStyles>,
 		shown: Option<&VNode>,
 		build: impl Fn() -> Element,
-	) -> VNode {
+	) -> (VNode, TreeScan) {
 		let mut styles = styles.borrow_mut();
 		styles.begin(doc);
 		// A kept subtree's scopes must already be in the document, and the
@@ -1148,13 +1218,14 @@ mod browser {
 		let ScopedTree {
 			mut root,
 			sheets,
+			scan,
 			keepable,
 			..
 		} = tree;
 		styles.hold(keepable);
 		styles.sync(doc, &sheets);
 		mark_root(&mut root, styles.scope(&sheets));
-		root
+		(root, scan)
 	}
 
 	fn create_dom_node(doc: &web_sys::Document, vnode: &VNode) -> BrowserNode {
@@ -1262,6 +1333,11 @@ mod browser {
 						input.set_checked(val == "true");
 					}
 				}
+				"indeterminate" => {
+					if let Some(input) = el.dyn_ref::<web_sys::HtmlInputElement>() {
+						input.set_indeterminate(val == "true");
+					}
+				}
 				_ => {}
 			}
 		}
@@ -1294,6 +1370,9 @@ mod browser {
 	const SCROLL: u16 = 1 << 6;
 	const LINK: u16 = 1 << 7;
 	const CUSTOM_CONTROL: u16 = 1 << 8;
+	const MODAL: u16 = 1 << 9;
+	const POPOVER: u16 = 1 << 10;
+	const FORM_SUBMIT: u16 = 1 << 11;
 
 	/// The listeners an element with `listening` needs, as bits: two
 	/// renders of the same shape keep the same listeners.
@@ -1319,8 +1398,11 @@ mod browser {
 			if has(NativeEventSlot::Blur) {
 				shape |= BLUR;
 			}
+			if has(NativeEventSlot::Submit) && kind == Some(NativeKind::Form) {
+				shape |= FORM_SUBMIT;
+			}
 			if has(NativeEventSlot::Key)
-				|| has(NativeEventSlot::Submit)
+				|| (has(NativeEventSlot::Submit) && kind != Some(NativeKind::Form))
 				|| (custom_control && press)
 			{
 				shape |= KEY;
@@ -1342,6 +1424,11 @@ mod browser {
 				) => shape |= CONTROL_INPUT,
 				_ => {}
 			}
+		}
+		match kind {
+			Some(NativeKind::Modal) => shape |= MODAL,
+			Some(NativeKind::Popover) => shape |= POPOVER,
+			_ => {}
 		}
 		if listening.scroll_chain.is_some() {
 			shape |= SCROLL;
@@ -1503,11 +1590,116 @@ mod browser {
 				}),
 			);
 		}
+		if shape & FORM_SUBMIT != 0 {
+			let state = Rc::clone(&state);
+			register(
+				"submit",
+				Box::new(move |ev: web_sys::Event| {
+					let Some(h) = handlers(&state) else {
+						return;
+					};
+					let outcome = dispatch_native(
+						&h,
+						&NativeEvent::Submit {
+							value: String::new(),
+						},
+						&ev,
+					);
+					if outcome == EventOutcome::Handled {
+						ev.prevent_default();
+					}
+				}),
+			);
+		}
+		if shape & (MODAL | POPOVER) != 0 {
+			attach_overlay_listeners(&target, shape, &state, &mut attached);
+		}
 
 		Listeners {
 			shape,
 			state: Some(state),
 			handles: attached,
+		}
+	}
+
+	fn attach_overlay_listeners(
+		target: &web_sys::EventTarget,
+		shape: u16,
+		state: &Rc<RefCell<Listening>>,
+		attached: &mut Vec<ListenerHandle>,
+	) {
+		let mut register = |event_type: &'static str, handler: Box<dyn FnMut(web_sys::Event)>| {
+			let closure = Closure::wrap(handler);
+			let _ = target
+				.add_event_listener_with_callback(event_type, closure.as_ref().unchecked_ref());
+			attached.push(ListenerHandle {
+				target: target.clone(),
+				event_type,
+				closure,
+			});
+		};
+		let dismiss_handlers = |state: &Rc<RefCell<Listening>>| {
+			let state = state.borrow();
+			state
+				.handlers
+				.clone()
+				.or_else(|| state.control_chain.last().cloned())
+		};
+
+		if shape & MODAL != 0 {
+			let cancel_state = Rc::clone(state);
+			register(
+				"cancel",
+				Box::new(move |ev: web_sys::Event| {
+					ev.prevent_default();
+					if let Some(h) = dismiss_handlers(&cancel_state) {
+						let _ = dispatch_native(&h, &NativeEvent::Dismiss, &ev);
+					}
+				}),
+			);
+			let close_state = Rc::clone(state);
+			register(
+				"close",
+				Box::new(move |ev: web_sys::Event| {
+					if post_commit::closed_by_browser(&ev, post_commit::MODAL_ATTR)
+						&& let Some(h) = dismiss_handlers(&close_state)
+					{
+						let _ = dispatch_native(&h, &NativeEvent::Dismiss, &ev);
+					}
+				}),
+			);
+			register(
+				"keydown",
+				Box::new(move |ev: web_sys::Event| {
+					if let Ok(kb) = ev.dyn_into::<web_sys::KeyboardEvent>() {
+						post_commit::keep_tab_inside(&kb);
+					}
+				}),
+			);
+			let backdrop_state = Rc::clone(state);
+			register(
+				"click",
+				Box::new(move |ev: web_sys::Event| {
+					if ev.target() == ev.current_target()
+						&& let Some(h) = dismiss_handlers(&backdrop_state)
+					{
+						let _ = dispatch_native(&h, &NativeEvent::Dismiss, &ev);
+					}
+				}),
+			);
+		}
+		if shape & POPOVER != 0 {
+			let toggle_state = Rc::clone(state);
+			register(
+				"toggle",
+				Box::new(move |ev: web_sys::Event| {
+					if post_commit::closed_by_browser(&ev, post_commit::POPOVER_ATTR)
+						&& let Some(h) = dismiss_handlers(&toggle_state)
+					{
+						let _ = dispatch_native(&h, &NativeEvent::Dismiss, &ev);
+					}
+				}),
+			);
 		}
 	}
 
@@ -1614,7 +1806,9 @@ mod browser {
 				}
 			}
 		}
-		if let Some(committed) = input.get_attribute("data-lk-checked") {
+		if input.type_() == "radio" {
+			post_commit::restore_radio_group(&input);
+		} else if let Some(committed) = input.get_attribute("data-lk-checked") {
 			input.set_checked(committed == "true");
 		}
 		if let Some(committed) = input.get_attribute("data-lk-value")
@@ -1923,11 +2117,9 @@ mod browser {
 
 	type MountedSlot = SendWrapper<Rc<RefCell<Option<(VNode, BrowserNode)>>>>;
 
-	/// Mounts a reactive [`VNode`] closure directly into `parent`.
-	#[must_use]
-	pub fn mount_to(
+	fn mount_vnode_to(
 		parent: web_sys::Element,
-		view: impl Fn() -> VNode + Send + Sync + 'static,
+		view: impl Fn() -> (VNode, TreeScan) + Send + Sync + 'static,
 	) -> MountedHandle {
 		leptoskit_log::install();
 		crate::browser::install_platform_hooks();
@@ -1946,24 +2138,40 @@ mod browser {
 				}
 			});
 			RenderEffect::new(move |_| {
-				let next =
+				let (next, scan) =
 					leptoskit_native::reactive::defer_regions_scope(|| screen_state.build(&view));
 				let mut slot = state.borrow_mut();
-				if let Some((old_vnode, browser_node)) = slot.as_mut() {
+				let root_dom = if let Some((old_vnode, browser_node)) = slot.as_mut() {
 					if let Some(patch) = diff_node(old_vnode, &next) {
 						apply_browser_patch(&doc, &parent, browser_node, patch, old_vnode, &next);
 					}
 					*old_vnode = next;
+					browser_node.dom.clone()
 				} else {
 					let built = create_dom_node(&doc, &next);
+					let dom = built.dom.clone();
 					let _ = parent.append_child(&built.dom);
 					*slot = Some((next, built));
+					dom
+				};
+				drop(slot);
+				if scan.any() {
+					post_commit::run(&root_dom, scan);
 				}
 				crate::browser::splash::lift_splash_after_render();
 				flight_recorder::breadcrumb(FlightEventKind::Operation, "dom.commit");
 			});
 		});
 		MountedHandle::new(owner)
+	}
+
+	/// Mounts a reactive [`VNode`] closure directly into `parent`.
+	#[must_use]
+	pub fn mount_to(
+		parent: web_sys::Element,
+		view: impl Fn() -> VNode + Send + Sync + 'static,
+	) -> MountedHandle {
+		mount_vnode_to(parent, move || (view(), TreeScan::default()))
 	}
 
 	/// Mounts a reactive [`VNode`] closure directly into `document.body`.
@@ -2006,7 +2214,7 @@ mod browser {
 					leptoskit_native::reactive::defer_regions_scope(|| screen_state.build(&view))
 				};
 				let shown = state.borrow();
-				let root = scoped_root(
+				let (root, scan) = scoped_root(
 					&doc,
 					&styles,
 					shown.as_ref().map(|(shown, _)| shown),
@@ -2014,15 +2222,22 @@ mod browser {
 				);
 				drop(shown);
 				let mut slot = state.borrow_mut();
-				if let Some((old_vnode, browser_node)) = slot.as_mut() {
+				let root_dom = if let Some((old_vnode, browser_node)) = slot.as_mut() {
 					if let Some(patch) = diff_node(old_vnode, &root) {
 						apply_browser_patch(&doc, &parent, browser_node, patch, old_vnode, &root);
 					}
 					*old_vnode = root;
+					browser_node.dom.clone()
 				} else {
 					let built = create_dom_node(&doc, &root);
+					let dom = built.dom.clone();
 					let _ = parent.append_child(&built.dom);
 					*slot = Some((root, built));
+					dom
+				};
+				drop(slot);
+				if scan.any() {
+					post_commit::run(&root_dom, scan);
 				}
 				crate::browser::splash::lift_splash_after_render();
 				flight_recorder::breadcrumb(FlightEventKind::Operation, "dom.commit");
@@ -2049,24 +2264,21 @@ mod browser {
 	) -> MountedHandle {
 		crate::browser::shortcuts::listen();
 		let body: web_sys::Element = document().body().expect("document.body").into();
-		mount_to(body, move || {
+		mount_vnode_to(body, move || {
 			let node = view();
 			let mut stylesheets = Vec::new();
-			let mut scan = crate::vdom::TreeScan::default();
+			let mut scan = TreeScan::default();
 			let vnode = crate::vdom::compile_html(&node, &mut stylesheets, &mut scan);
 			if !stylesheets.is_empty() {
 				sync_stylesheet(&document(), &stylesheets.join("\n"));
 			}
-			vnode
+			(vnode, scan)
 		})
 	}
 
-	/// Hydrates SSR markup inside `parent` in a single pass, loading any
-	/// `<script id="__leptoskit_hydration__">` payload into [`MemorySharedContext`].
-	#[must_use]
-	pub fn hydrate_to(
+	fn hydrate_vnode_to(
 		parent: web_sys::Element,
-		view: impl Fn() -> VNode + Send + Sync + 'static,
+		view: impl Fn() -> (VNode, TreeScan) + Send + Sync + 'static,
 	) -> MountedHandle {
 		leptoskit_log::install();
 		crate::browser::install_platform_hooks();
@@ -2082,26 +2294,43 @@ mod browser {
 			let parent = SendWrapper::new(parent);
 			let state: MountedSlot = SendWrapper::new(Rc::new(RefCell::new(None)));
 			RenderEffect::new(move |_| {
-				let next =
+				let (next, scan) =
 					leptoskit_native::reactive::defer_regions_scope(|| screen_state.build(&view));
 				let mut slot = state.borrow_mut();
-				if let Some((old_vnode, browser_node)) = slot.as_mut() {
+				let root_dom = if let Some((old_vnode, browser_node)) = slot.as_mut() {
 					if let Some(patch) = diff_node(old_vnode, &next) {
 						apply_browser_patch(&doc, &parent, browser_node, patch, old_vnode, &next);
 					}
 					*old_vnode = next;
 					flight_recorder::breadcrumb(FlightEventKind::Operation, "dom.commit");
+					browser_node.dom.clone()
 				} else {
 					let existing_first = parent.first_child();
 					let hydrated = hydrate_browser_node(&doc, &parent, existing_first, &next);
+					let dom = hydrated.dom.clone();
 					shared.set_is_hydrating(false);
 					*slot = Some((next, hydrated));
 					flight_recorder::breadcrumb(FlightEventKind::Operation, "dom.hydrate");
+					dom
+				};
+				drop(slot);
+				if scan.any() {
+					post_commit::run(&root_dom, scan);
 				}
 				crate::browser::splash::lift_splash_after_render();
 			});
 		});
 		MountedHandle::new(owner)
+	}
+
+	/// Hydrates SSR markup inside `parent` in a single pass, loading any
+	/// `<script id="__leptoskit_hydration__">` payload into [`MemorySharedContext`].
+	#[must_use]
+	pub fn hydrate_to(
+		parent: web_sys::Element,
+		view: impl Fn() -> VNode + Send + Sync + 'static,
+	) -> MountedHandle {
+		hydrate_vnode_to(parent, move || (view(), TreeScan::default()))
 	}
 
 	/// Hydrates SSR markup directly inside `document.body`.
@@ -2137,7 +2366,7 @@ mod browser {
 					leptoskit_native::reactive::defer_regions_scope(|| screen_state.build(&view))
 				};
 				let shown = state.borrow();
-				let root = scoped_root(
+				let (root, scan) = scoped_root(
 					&doc,
 					&styles,
 					shown.as_ref().map(|(shown, _)| shown),
@@ -2145,18 +2374,25 @@ mod browser {
 				);
 				drop(shown);
 				let mut slot = state.borrow_mut();
-				if let Some((old_vnode, browser_node)) = slot.as_mut() {
+				let root_dom = if let Some((old_vnode, browser_node)) = slot.as_mut() {
 					if let Some(patch) = diff_node(old_vnode, &root) {
 						apply_browser_patch(&doc, &parent, browser_node, patch, old_vnode, &root);
 					}
 					*old_vnode = root;
 					flight_recorder::breadcrumb(FlightEventKind::Operation, "dom.commit");
+					browser_node.dom.clone()
 				} else {
 					let existing_first = parent.first_child();
 					let hydrated = hydrate_browser_node(&doc, &parent, existing_first, &root);
+					let dom = hydrated.dom.clone();
 					shared.set_is_hydrating(false);
 					*slot = Some((root, hydrated));
 					flight_recorder::breadcrumb(FlightEventKind::Operation, "dom.hydrate");
+					dom
+				};
+				drop(slot);
+				if scan.any() {
+					post_commit::run(&root_dom, scan);
 				}
 				crate::browser::splash::lift_splash_after_render();
 			});
@@ -2170,15 +2406,16 @@ mod browser {
 	pub fn hydrate_html_body(
 		view: impl Fn() -> crate::html::HtmlNode + Send + Sync + 'static,
 	) -> MountedHandle {
-		hydrate_body(move || {
+		let body: web_sys::Element = document().body().expect("document.body").into();
+		hydrate_vnode_to(body, move || {
 			let node = view();
 			let mut stylesheets = Vec::new();
-			let mut scan = crate::vdom::TreeScan::default();
+			let mut scan = TreeScan::default();
 			let vnode = crate::vdom::compile_html(&node, &mut stylesheets, &mut scan);
 			if !stylesheets.is_empty() {
 				sync_stylesheet(&document(), &stylesheets.join("\n"));
 			}
-			vnode
+			(vnode, scan)
 		})
 	}
 }

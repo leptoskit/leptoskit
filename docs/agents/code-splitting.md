@@ -12,10 +12,10 @@ The source review uses the workspace's locked Leptos 0.8.14, Leptos macro 0.8.19
 | Function split points                     | Leptos `#[lazy]`                                     | Not integrated into `WasmHost`                          |
 | Lazy Leptos routes                        | `#[lazy_route]` with `LazyRoute`                     | Leptos views are not the native guest UI ABI            |
 | Lazy islands                              | `#[island(lazy)]`                                    | Not applicable to native rendering                      |
-| Generated file routes split automatically | No                                                   | No                                                      |
+| Generated file routes split automatically | Opt-in per route (`#[lazy]` / `async fn page`)       | No (resolves synchronously in single bundle)            |
 | Signed release containing multiple files  | Not required by the web loader                       | Yes, but launch hands the runtime only the entry module |
 
-These are separate systems: the [web build](https://github.com/leptoskit/leptoskit/blob/main/crates/leptoskit_cli/src/build.rs) runs wasm-split before wasm-bindgen, while the [native build](https://github.com/leptoskit/leptoskit/blob/main/crates/leptoskit_cli/src/native/mod.rs) copies a raw ABI guest to `app.wasm`. The [file-route generator](https://github.com/leptoskit/leptoskit/blob/main/crates/leptoskit_router_codegen/src/emit.rs) currently emits direct calls to every page through a synchronous [`Render::render`](https://github.com/leptoskit/leptoskit/blob/main/crates/leptoskit_router/src/router.rs) returning `Element`.
+These are separate systems: the [web build](https://github.com/leptoskit/leptoskit/blob/main/crates/leptoskit_cli/src/build.rs) runs wasm-split before wasm-bindgen, while the [native build](https://github.com/leptoskit/leptoskit/blob/main/crates/leptoskit_cli/src/native/mod.rs) copies a raw ABI guest to `app.wasm`. The [file-route generator](https://github.com/leptoskit/leptoskit/blob/main/crates/leptoskit_router_codegen/src/emit.rs) supports `#[lazy]` / `async fn` pages via [`render_lazy`](https://github.com/leptoskit/leptoskit/blob/main/crates/leptoskit_router/src/router.rs) inside [`Render::render`] (with route-level `Loading` fallbacks and stale-navigation cancellation) and emits `Route::render_async` + `Route::is_lazy` so SSR can await lazy routes directly and preload their `wasm-split` chunks.
 
 ### Web defaults
 

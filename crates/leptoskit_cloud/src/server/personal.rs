@@ -9,10 +9,11 @@
 //! the person to a random suffix, which nobody can take in advance, so no
 //! one can stop another person's first sign-in.
 //!
-//! The organisation's unique `personal_owner` column makes it once per
-//! person, however many first requests race: the losers find the winner's.
+//! The tenant's unique `personal_owner` column makes it once per person,
+//! however many first requests race: the losers find the winner's.
 
 use leptoskit_auth::Account;
+use leptoskit_auth::AuthError;
 use leptoskit_db::Id;
 use leptoskit_db::Tx;
 use leptoskit_rpc as rpc;
@@ -20,12 +21,9 @@ use leptoskit_rpc as rpc;
 use super::Services;
 use super::audit;
 use super::identity::ClientDescription;
-use crate::access::Role;
+use super::organizations::NewOrg;
+use super::organizations::Org;
 use crate::tables::CloudGrant;
-use crate::tables::Membership;
-use crate::tables::NewMembership;
-use crate::tables::NewOrganization;
-use crate::tables::Organization;
 
 /// The plan a new organisation starts on.
 pub(crate) const STARTING_PLAN: &str = "hobby";
@@ -54,7 +52,7 @@ pub(crate) fn invite_required() -> rpc::Error {
 /// with a [`CloudGrant`], accounts that already own a personal organisation,
 /// or accounts with any existing organisation membership.
 pub(crate) async fn is_admitted(
-	db: &impl leptoskit_db::Read,
+	db: &impl super::organizations::Directory,
 	account: Id<Account>,
 ) -> rpc::Result<bool> {
 	if super::is_operator(db, account).await? {
@@ -71,11 +69,7 @@ pub(crate) async fn is_admitted(
 	if exists(db, account).await? {
 		return Ok(true);
 	}
-	Ok(Membership::query()
-		.filter(|row| row.account_id.eq(account))
-		.first(db)
-		.await?
-		.is_some())
+	Ok(super::organizations::is_in_any(db, account).await?)
 }
 
 /// Makes `account`'s personal organisation unless it exists.
@@ -114,12 +108,12 @@ pub(crate) async fn ensure(
 			Ok(()) => return Ok(()),
 			// Another first request made it, or the slug is someone
 			// else's: look again before trying the next one.
-			Err(leptoskit_db::DbError::Conflict { .. }) => {
+			Err(error) if taken(&error) => {
 				if exists(db, account).await? {
 					return Ok(());
 				}
 			}
-			Err(error) => return Err(error.into()),
+			Err(error) => return Err(super::account::auth_error(error)),
 		}
 	}
 
@@ -140,12 +134,8 @@ pub(crate) async fn ensure_in_tx(
 	account: Id<Account>,
 	client: &str,
 	trial: bool,
-) -> rpc::Result<Organization> {
-	if let Some(existing) = Organization::query()
-		.filter(|organization| organization.personal_owner.eq(Some(account)))
-		.first(tx)
-		.await?
-	{
+) -> rpc::Result<Org> {
+	if let Some(existing) = Org::personal(tx, account).await? {
 		return Ok(existing);
 	}
 
@@ -159,33 +149,28 @@ pub(crate) async fn ensure_in_tx(
 			continue;
 		}
 
-		if Organization::query()
-			.filter(|row| row.slug.eq(slug.as_str()))
-			.first(tx)
-			.await?
-			.is_some()
-		{
+		if super::organizations::slug_in_use(tx, &slug).await? {
 			continue;
 		}
 
-		let mut organization = NewOrganization {
-			slug: slug.clone(),
-			name,
-			plan: STARTING_PLAN.to_owned(),
-			personal_owner: Some(account),
-			created_by: account,
-		}
-		.insert(tx)
+		let mut organization = Org::create(
+			tx,
+			NewOrg {
+				slug: &slug,
+				name: &name,
+				plan: STARTING_PLAN,
+				personal_owner: Some(account),
+				owner: account,
+			},
+		)
 		.await
-		.map_err(super::retry_conflict)?;
-		NewMembership {
-			organization_id: organization.id,
-			account_id: account,
-			role: Role::Owner,
-		}
-		.insert(tx)
-		.await
-		.map_err(super::retry_conflict)?;
+		.map_err(|error| {
+			if taken(&error) {
+				rpc::Error::Contended
+			} else {
+				super::account::auth_error(error)
+			}
+		})?;
 		audit::record(
 			tx,
 			&audit::Actor::Person(account),
@@ -235,11 +220,21 @@ fn candidate_slug(base: &str, attempt: u32) -> rpc::Result<String> {
 }
 
 async fn exists(db: &impl leptoskit_db::Read, account: Id<Account>) -> rpc::Result<bool> {
-	Ok(Organization::query()
-		.filter(|organization| organization.personal_owner.eq(Some(account)))
-		.first(db)
+	Ok(crate::tables::Tenant::query()
+		.filter(|row| row.personal_owner.eq(Some(account)))
+		.count(db)
 		.await?
-		.is_some())
+		> 0)
+}
+
+/// Whether `error` is a slug or a personal organisation someone else has:
+/// a race another request won, or a slug to pass over.
+fn taken(error: &AuthError) -> bool {
+	match error {
+		AuthError::SlugTaken => true,
+		AuthError::Db(error) => error.is_conflict(),
+		_ => false,
+	}
 }
 
 /// The organisation, its owner, the audit entry, and the control plane's
@@ -250,24 +245,19 @@ async fn create(
 	slug: &str,
 	name: &str,
 	client: &ClientDescription,
-) -> leptoskit_db::Result<()> {
+) -> Result<(), AuthError> {
 	let tx = services.db().begin().await?;
 	let result = async {
-		let mut organization = NewOrganization {
-			slug: slug.to_owned(),
-			name: name.to_owned(),
-			plan: STARTING_PLAN.to_owned(),
-			personal_owner: Some(account),
-			created_by: account,
-		}
-		.insert(&tx)
-		.await?;
-		NewMembership {
-			organization_id: organization.id,
-			account_id: account,
-			role: Role::Owner,
-		}
-		.insert(&tx)
+		let mut organization = Org::create(
+			&tx,
+			NewOrg {
+				slug,
+				name,
+				plan: STARTING_PLAN,
+				personal_owner: Some(account),
+				owner: account,
+			},
+		)
 		.await?;
 		audit::record(
 			&tx,
@@ -279,12 +269,12 @@ async fn create(
 			&client.0,
 		)
 		.await?;
-		super::plans::start_trial(&tx, services, &mut organization).await
+		Ok(super::plans::start_trial(&tx, services, &mut organization).await?)
 	}
 	.await;
 
 	match result {
-		Ok(()) => tx.commit().await,
+		Ok(()) => Ok(tx.commit().await?),
 		Err(error) => {
 			// The transaction is dropped unfinished, which rolls it back.
 			drop(tx);

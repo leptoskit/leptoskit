@@ -34,11 +34,52 @@ use leptoskit_auth::EventKind;
 use leptoskit_auth::Factor;
 use leptoskit_auth::MergeData;
 use leptoskit_auth::MergeFate;
+use leptoskit_auth::SetupParts;
+use leptoskit_auth::SsoProtocol;
 use leptoskit_db::Timestamp;
 use leptoskit_reactive::provide_context;
 use leptoskit_reactive::use_context;
 
 use crate::FooterLink;
+
+/// A part of an organization's setup a setup link covers, as
+/// [`Messages::setup_part`] names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SetupPart {
+	/// Its domains: adding and verifying them.
+	Domains,
+	/// Its single sign-on.
+	Sso,
+	/// Its directory sync.
+	Directory,
+}
+
+impl SetupPart {
+	/// Every part, in the order a page offers them.
+	pub const ALL: [Self; 3] = [Self::Domains, Self::Sso, Self::Directory];
+
+	/// Whether `parts` covers it.
+	#[must_use]
+	pub const fn covered_by(self, parts: SetupParts) -> bool {
+		match self {
+			Self::Domains => parts.domains,
+			Self::Sso => parts.sso,
+			Self::Directory => parts.directory,
+		}
+	}
+
+	/// `parts` with it covered, or not.
+	#[must_use]
+	pub const fn set(self, parts: SetupParts, covered: bool) -> SetupParts {
+		let mut parts = parts;
+		match self {
+			Self::Domains => parts.domains = covered,
+			Self::Sso => parts.sso = covered,
+			Self::Directory => parts.directory = covered,
+		}
+		parts
+	}
+}
 
 /// The words of the sign-in and account screens. See the [module
 /// notes](self).
@@ -1301,6 +1342,75 @@ pub trait Messages: Send + Sync + 'static {
 	fn sso_second_step_hint(&self) -> String {
 		"The provider's counts only when its sign-in says it asked for a second factor.".to_owned()
 	}
+	fn sso_protocol_label(&self) -> String {
+		"Protocol".to_owned()
+	}
+	fn sso_protocol(&self, protocol: SsoProtocol) -> String {
+		match protocol {
+			SsoProtocol::Oidc => "OpenID Connect".to_owned(),
+			SsoProtocol::Saml => "SAML".to_owned(),
+		}
+	}
+	/// The app's entity ID, to enter at a SAML identity provider.
+	fn sso_entity_id(&self) -> String {
+		"Entity ID (audience)".to_owned()
+	}
+	/// Where a SAML identity provider posts its response, to enter there.
+	fn sso_acs_url(&self) -> String {
+		"ACS URL (reply URL)".to_owned()
+	}
+	fn sso_saml_hint(&self) -> String {
+		"Enter these in the SAML app you create at your identity provider. One that reads \
+		 metadata can take them from the entity ID, which is where the app's metadata is."
+			.to_owned()
+	}
+	fn sso_metadata(&self) -> String {
+		"Identity provider metadata".to_owned()
+	}
+	fn sso_metadata_hint(&self) -> String {
+		"Its metadata URL, or the XML itself. Filled in, it sets the three fields below.".to_owned()
+	}
+	/// A SAML identity provider's entity ID, which names it as the issuer
+	/// of its responses.
+	fn sso_saml_issuer(&self) -> String {
+		"Identity provider issuer (entity ID)".to_owned()
+	}
+	/// Where a SAML identity provider takes sign-in requests.
+	fn sso_saml_url(&self) -> String {
+		"Identity provider SSO URL".to_owned()
+	}
+	fn sso_certificates(&self) -> String {
+		"Signing certificate".to_owned()
+	}
+	/// Under the certificate: whether leaving it empty keeps those already
+	/// saved.
+	fn sso_certificates_hint(&self, saved: bool) -> String {
+		if saved {
+			"Leave it empty to keep the certificates saved. When the provider changes keys, \
+			 give its old and new certificates together."
+				.to_owned()
+		} else {
+			"Paste it as PEM, from the provider's setup page. When it changes keys, give its \
+			 old and new certificates together."
+				.to_owned()
+		}
+	}
+	/// A certificate a SAML identity provider signs with: its subject,
+	/// SHA-256 fingerprint, and [`Messages::sso_certificate_expiry`].
+	fn sso_certificate(&self, subject: &str, sha256: &str, expiry: &str) -> String {
+		format!("{subject}, SHA-256 {sha256}. {expiry}")
+	}
+	/// When a certificate expires, on `date`, and whether it has or soon
+	/// will.
+	fn sso_certificate_expiry(&self, date: &str, expired: bool, soon: bool) -> String {
+		if expired {
+			format!("Expired {date}: add the provider's new certificate.")
+		} else if soon {
+			format!("Expires {date}: add the provider's next certificate soon.")
+		} else {
+			format!("Expires {date}.")
+		}
+	}
 	fn sso_saved(&self) -> String {
 		"Single sign-on is saved.".to_owned()
 	}
@@ -1312,6 +1422,300 @@ pub trait Messages: Send + Sync + 'static {
 	}
 	fn sso_removed(&self) -> String {
 		"Single sign-on is removed.".to_owned()
+	}
+	fn sso_test(&self) -> String {
+		"Test".to_owned()
+	}
+	/// What a screen reader says for "Test".
+	fn sso_test_label(&self) -> String {
+		"Test single sign-on".to_owned()
+	}
+	/// Before it's been tested, while it's off.
+	fn sso_test_first(&self, provider: &str) -> String {
+		format!(
+			"Test it before you turn it on: you'll sign in at {provider}, as anyone, and come back \
+			 here. No one is signed in to this app, and it stays off."
+		)
+	}
+	/// The last test worked: the provider vouched for `email`, if it said
+	/// one.
+	fn sso_test_worked(&self, date: &str, email: Option<&str>) -> String {
+		match email {
+			Some(email) => format!("Tested {date}: it worked, and signed in {email}."),
+			None => format!("Tested {date}: it worked."),
+		}
+	}
+	/// The last test failed, for `why`, as the server says it.
+	fn sso_test_failed(&self, date: &str, why: &str) -> String {
+		format!("Tested {date}: it didn't work, because {why}.")
+	}
+	/// The address the last test signed in isn't at a verified domain.
+	fn sso_test_unverified(&self, domain: &str) -> String {
+		format!(
+			"{domain} isn't a domain this organization verified, so addresses there don't sign \
+			 in through it."
+		)
+	}
+	/// The provider said it asked for a second factor in the last test.
+	fn sso_test_mfa(&self) -> String {
+		"The provider asked for a second factor.".to_owned()
+	}
+	/// The claims, or SAML attributes, the provider sent, joined with
+	/// commas.
+	fn sso_test_claims(&self, claims: &str) -> String {
+		format!("It sent {claims}.")
+	}
+
+	// An organization's directory sync.
+	fn directory_title(&self) -> String {
+		"Directory sync".to_owned()
+	}
+	fn directory_description(&self) -> String {
+		"Your identity provider, such as Okta or Microsoft Entra ID, adds people at your verified \
+		 domains over SCIM, keeps their details up to date, and turns them away when they leave."
+			.to_owned()
+	}
+	/// Said while the organization has no domain verified by DNS.
+	fn directory_needs_domain(&self) -> String {
+		"It adds only people at domains verified by DNS: verify one above first.".to_owned()
+	}
+	fn directory_base_url(&self) -> String {
+		"SCIM base URL".to_owned()
+	}
+	fn directory_base_url_hint(&self) -> String {
+		"Enter this at your identity provider, which may call it the tenant URL, with a token \
+		 from here."
+			.to_owned()
+	}
+	fn directory_set_up(&self) -> String {
+		"Make a token".to_owned()
+	}
+	/// Said over the token just made.
+	fn directory_token_once(&self) -> String {
+		"Copy the token now: it won't be shown again. Enter it at your identity provider as the \
+		 bearer or API token."
+			.to_owned()
+	}
+	fn directory_token_label(&self) -> String {
+		"Token".to_owned()
+	}
+	/// The heading of the directory's row.
+	fn directory_token_title(&self) -> String {
+		"SCIM token".to_owned()
+	}
+	/// The token's last characters, and the date it was made.
+	fn directory_token(&self, hint: &str, made: &str) -> String {
+		format!("Ends in {hint} · made {made}")
+	}
+	/// When the identity provider last called, or that it hasn't yet.
+	fn directory_last_synced(&self, at: Option<&str>) -> String {
+		match at {
+			Some(at) => format!("Last synced {at}"),
+			None => "Not synced yet".to_owned(),
+		}
+	}
+	/// How many people it keeps, and how many of them are active.
+	fn directory_people(&self, people: u64, active: u64) -> String {
+		match people {
+			0 => "No one synced yet".to_owned(),
+			1 => format!("1 person, {active} active"),
+			people => format!("{people} people, {active} active"),
+		}
+	}
+	fn directory_new_token(&self) -> String {
+		"New token".to_owned()
+	}
+	/// What a screen reader says for "New token".
+	fn directory_new_token_label(&self) -> String {
+		"Make a new SCIM token".to_owned()
+	}
+	/// What a new token does, said before it's made.
+	fn directory_new_token_warning(&self) -> String {
+		"The token your identity provider has now stops working as soon as there's a new one: \
+		 enter the new one there."
+			.to_owned()
+	}
+	fn directory_turn_off(&self) -> String {
+		"Turn off".to_owned()
+	}
+	/// What a screen reader says for "Turn off", and the button that's sure.
+	fn directory_turn_off_label(&self) -> String {
+		"Turn off directory sync".to_owned()
+	}
+	/// What turning it off does, said before it's confirmed.
+	fn directory_turn_off_warning(&self) -> String {
+		"Your identity provider can't add or remove anyone after this. Those it added keep their \
+		 accounts and their place here."
+			.to_owned()
+	}
+	fn directory_turned_off(&self) -> String {
+		"Directory sync is off.".to_owned()
+	}
+
+	// An organization's setup link, for its IT admin.
+	fn setup_link_title(&self) -> String {
+		"IT admin setup".to_owned()
+	}
+	fn setup_link_description(&self) -> String {
+		"Send your IT admin a link to set up what you choose here without joining. It works for \
+		 7 days, until they say they're done, or until you end it."
+			.to_owned()
+	}
+	/// The domains, single sign-on, or directory sync, as one thing to
+	/// choose.
+	fn setup_part(&self, part: SetupPart) -> String {
+		match part {
+			SetupPart::Domains => "Domains",
+			SetupPart::Sso => "Single sign-on",
+			SetupPart::Directory => "Directory sync",
+		}
+		.to_owned()
+	}
+	/// What choosing a part lets the IT admin do.
+	fn setup_part_detail(&self, part: SetupPart) -> String {
+		match part {
+			SetupPart::Domains => {
+				"Add and verify domains. Only members remove them or choose who joins."
+			}
+			SetupPart::Sso => "Set up sign-in through your identity provider.",
+			SetupPart::Directory => "Connect your identity provider's directory over SCIM.",
+		}
+		.to_owned()
+	}
+	/// What a link sets up, in a sentence, such as "single sign-on and
+	/// directory sync".
+	fn setup_parts(&self, parts: SetupParts) -> String {
+		let named: Vec<&str> = [
+			(parts.domains, "domains"),
+			(parts.sso, "single sign-on"),
+			(parts.directory, "directory sync"),
+		]
+		.into_iter()
+		.filter_map(|(wanted, name)| wanted.then_some(name))
+		.collect();
+
+		match named.as_slice() {
+			[] => String::new(),
+			[one] => (*one).to_owned(),
+			[rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+		}
+	}
+	fn setup_link_email(&self) -> String {
+		"IT admin's email (optional)".to_owned()
+	}
+	fn setup_link_email_hint(&self) -> String {
+		"We'll email them the link, and only someone with this address can open it. Without one, \
+		 whoever opens the link first may use it."
+			.to_owned()
+	}
+	fn setup_link_make(&self) -> String {
+		"Make a link".to_owned()
+	}
+	/// Said above the link just made, `emailed` to this address or not.
+	fn setup_link_once(&self, emailed: Option<&str>) -> String {
+		match emailed {
+			Some(address) => {
+				format!("We emailed this link to {address}. You'll only see it here this once.")
+			}
+			None => {
+				"Send this link to your IT admin. You'll only see it here this once.".to_owned()
+			}
+		}
+	}
+	fn setup_link_label(&self) -> String {
+		"Setup link".to_owned()
+	}
+	/// The badge of a link someone opened.
+	fn setup_link_opened_badge(&self) -> String {
+		"Opened".to_owned()
+	}
+	/// Who a link is for, while no one has opened it.
+	fn setup_link_for(&self, email: Option<&str>) -> String {
+		match email {
+			Some(email) => format!("For {email}, who hasn't opened it yet"),
+			None => "For whoever opens it first".to_owned(),
+		}
+	}
+	/// Who opened a link, and when.
+	fn setup_link_opened(&self, by: Option<&str>, at: &str) -> String {
+		match by {
+			Some(by) => format!("Opened by {by} on {at}"),
+			None => format!("Opened on {at}"),
+		}
+	}
+	/// What a link sets up, and until when.
+	fn setup_link_covers(&self, parts: &str, until: &str) -> String {
+		format!("Sets up {parts} · works until {until}")
+	}
+	fn setup_link_end(&self) -> String {
+		"End".to_owned()
+	}
+	/// What a screen reader says for "End".
+	fn setup_link_end_label(&self) -> String {
+		"End the setup link".to_owned()
+	}
+	fn setup_link_ended(&self) -> String {
+		"The setup link has ended.".to_owned()
+	}
+
+	// The page a setup link opens, for the IT admin.
+	/// The setup page's title, once it knows the organization.
+	fn setup_title(&self, organization: Option<&str>) -> String {
+		match organization {
+			Some(organization) => format!("Set up {organization}"),
+			None => "Set up an organization".to_owned(),
+		}
+	}
+	/// Who asked the IT admin, to set up what.
+	fn setup_invited(&self, invited_by: Option<&str>, organization: &str, parts: &str) -> String {
+		match invited_by {
+			Some(who) => format!("{who} asked you to set up {parts} for {organization}."),
+			None => format!("You're asked to set up {parts} for {organization}."),
+		}
+	}
+	/// What opening the link does, and doesn't.
+	fn setup_not_joining(&self, organization: &str, until: &str) -> String {
+		format!(
+			"You won't join {organization}: you'll set up only what the link covers, until {until} \
+			 or until you say you're done."
+		)
+	}
+	/// Said to someone signed out, with the address the link is for.
+	fn setup_sign_in(&self, email: Option<&str>) -> String {
+		match email {
+			Some(email) => format!("Sign in as {email} to start."),
+			None => "Sign in, or sign up, to start.".to_owned(),
+		}
+	}
+	fn setup_start(&self) -> String {
+		"Start".to_owned()
+	}
+	fn setup_missing(&self) -> String {
+		"This page needs the setup link you were sent. Open it again from there.".to_owned()
+	}
+	/// Said when the link has ended, expired, or never was.
+	fn setup_ended(&self) -> String {
+		"This setup link has ended or expired. Ask whoever sent it for a new one.".to_owned()
+	}
+	/// Said to someone the link isn't theirs to use.
+	fn setup_taken(&self) -> String {
+		"Someone else opened this setup link. Ask whoever sent it for a new one.".to_owned()
+	}
+	/// Under the title while setting up.
+	fn setup_until(&self, until: &str) -> String {
+		format!("You can set things up until {until}.")
+	}
+	fn setup_done_title(&self) -> String {
+		"When you're done".to_owned()
+	}
+	fn setup_done_description(&self) -> String {
+		"Say so, and the link stops working.".to_owned()
+	}
+	fn setup_done(&self) -> String {
+		"I'm done".to_owned()
+	}
+	fn setup_finished(&self, organization: &str) -> String {
+		format!("You're done setting up {organization}. The link has stopped working.")
 	}
 
 	// The page an invitation's link opens.
@@ -1731,5 +2135,38 @@ fn activity(kind: EventKind, detail: Option<&str>) -> String {
 				format!("Removed single sign-on from {name}")
 			})
 		}
+		EventKind::DirectoryTokenCreated => {
+			either("Made an organization's directory sync token", &|name| {
+				format!("Made a directory sync token for {name}")
+			})
+		}
+		EventKind::DirectoryRemoved => {
+			either("Turned off an organization's directory sync", &|name| {
+				format!("Turned off directory sync for {name}")
+			})
+		}
+		EventKind::Deprovisioned => either("Turned off by an organization's directory", &|name| {
+			format!("Turned off by the directory of {name}")
+		}),
+		EventKind::Reprovisioned => {
+			either("Turned back on by an organization's directory", &|name| {
+				format!("Turned back on by the directory of {name}")
+			})
+		}
+		EventKind::SetupLinkCreated => either("Made a setup link for an organization", &|name| {
+			format!("Made a setup link for {name}")
+		}),
+		EventKind::SetupLinkRevoked => either("Ended an organization's setup link", &|name| {
+			format!("Ended the setup link for {name}")
+		}),
+		EventKind::SetupLinkClaimed => either("Opened a setup link for an organization", &|name| {
+			format!("Opened the setup link for {name}")
+		}),
+		EventKind::SetupFinished => either("Finished setting up an organization", &|name| {
+			format!("Finished setting up {name}")
+		}),
+		EventKind::SsoTested => either("Tested an organization's single sign-on", &|name| {
+			format!("Tested single sign-on for {name}")
+		}),
 	}
 }

@@ -4,6 +4,7 @@
 //! never carry a secret's value.
 
 use leptoskit_auth::Account;
+use leptoskit_auth::Organization;
 use leptoskit_db::Id;
 
 use super::identity::Caller;
@@ -11,7 +12,6 @@ use crate::tables::ActorKind;
 use crate::tables::ApiToken;
 use crate::tables::AuditEvent;
 use crate::tables::NewAuditEvent;
-use crate::tables::Organization;
 use crate::tables::Project;
 
 /// Who acted.

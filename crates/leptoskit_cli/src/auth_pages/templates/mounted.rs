@@ -26,8 +26,9 @@
 // leptoskit: organizations
 //!
 //! People work in organizations: the bar over the app has an
-//! organization switcher, `/organization` manages the one they work in, and
-//! `/join` is where an invitation's link goes.
+//! organization switcher, `/organization` manages the one they work in,
+//! `/join` is where an invitation's link goes, and `/setup` is where an
+//! organization's IT admin opens the setup link its owner sent.
 // leptoskit: end organizations
 
 use leptoskit::auth::ErrorResponse;
@@ -41,6 +42,7 @@ use leptoskit::auth_ui::JoinOrganization;
 use leptoskit::auth_ui::Layout;
 // leptoskit: organizations
 use leptoskit::auth_ui::OrganizationProfile;
+use leptoskit::auth_ui::OrganizationSetup;
 use leptoskit::auth_ui::OrganizationSwitcher;
 // leptoskit: end organizations
 use leptoskit::auth_ui::SignIn;
@@ -169,6 +171,13 @@ impl Screens {
 	/// The page an invitation's link opens, with the link's `?invitation=`.
 	pub fn join(&self, invitation: Option<&str>) -> Element {
 		JoinOrganization::new(invitation).into_view()
+	}
+
+	/// The page a setup link opens, with the link's `?setup=`: an
+	/// organization's IT admin sets up what the link covers without
+	/// joining.
+	pub fn setup(&self, setup: Option<&str>) -> Element {
+		OrganizationSetup::new(setup).into_view()
 	}
 	// leptoskit: end organizations
 }

@@ -1,5 +1,6 @@
 //! The organization page's General page: its name, short name and logo,
-//! its verified domains and single sign-on, leaving it, and deleting it.
+//! what sets it up (its verified domains, single sign-on, directory sync,
+//! and its IT admin's setup link), leaving it, and deleting it.
 
 use leptoskit_auth::ActiveOrganization;
 use leptoskit_auth::ErrorResponse;
@@ -99,14 +100,15 @@ impl GeneralState {
 		self.update.reset();
 	}
 
-	/// The page's sections, with `domains` after the profile; `left` runs
-	/// once the person is out of it.
+	/// The page's sections, with the `setup` ones after the profile; `left`
+	/// runs once the person is out of it. An organization the app `kept`
+	/// says why in place of offering to delete it.
 	pub(super) fn view(
 		&self,
 		organization: &ActiveOrganization,
-		domains: Option<Element>,
-		sso: Option<Element>,
+		setup: impl IntoIterator<Item = Element>,
 		left: Option<&Then>,
+		kept: Option<&str>,
 	) -> Vec<Element> {
 		let messages = use_messages();
 		let owner = organization.role == leptoskit_auth::OWNER_ROLE;
@@ -117,19 +119,19 @@ impl GeneralState {
 			self.profile(organization),
 		)]
 		.into_iter()
-		.chain(domains)
-		.chain(sso)
+		.chain(setup)
 		.chain([section(
 			messages.leave_organization_title(),
 			messages.leave_organization_description(&organization.name),
 			[self.leaving(organization, left.cloned())],
 		)])
-		.chain(owner.then(|| {
-			section(
+		.chain(owner.then(|| match kept {
+			Some(why) => section(messages.delete_organization_title(), why.to_owned(), []),
+			None => section(
 				messages.delete_organization_title(),
 				messages.delete_organization_description(),
 				[self.deleting(organization, left)],
-			)
+			),
 		}))
 		.collect()
 	}

@@ -5,7 +5,6 @@
 use leptoskit_cloud::pricing::Catalogue;
 use leptoskit_cloud::tables::AuditEvent;
 use leptoskit_cloud::tables::Job;
-use leptoskit_cloud::tables::Organization;
 use leptoskit_cloud::tables::StatusReport;
 use leptoskit_cloud::tables::UsageTotal;
 use serde_json::Value;
@@ -171,13 +170,7 @@ pub async fn put_on(shop: &Shop<'_>, plan: &str) {
 	use leptoskit_cloud::tables::NewBillingAccount;
 
 	let system = shop.app.system();
-	let slug = shop.org.clone();
-	let organization = Organization::query()
-		.filter(|organization| organization.slug.eq(slug.as_str()))
-		.one(&system)
-		.await
-		.expect("the organisation");
-	let id = organization.id;
+	let id = super::org(&system, &shop.org).await.id;
 	let active = Some(SubscriptionStatus::Active.code().to_owned());
 
 	match BillingAccount::query()
@@ -215,12 +208,7 @@ pub async fn put_on(shop: &Shop<'_>, plan: &str) {
 		}
 	}
 
-	Organization::update()
-		.filter(|organization| organization.id.eq(id))
-		.set(|organization| organization.plan, plan.to_owned())
-		.run(&system)
-		.await
-		.expect("change the plan");
+	super::set_plan(&system, id, plan).await;
 }
 
 /// Deploys `bytes` and has a build worker hold the build for `seconds`
