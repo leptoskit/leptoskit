@@ -1135,10 +1135,10 @@ in
         esac
         cargo build --locked --release --target wasm32-unknown-unknown --package plugin_guest_probe
         LEPTOSKIT_PLUGIN_GUEST="$guest_target/wasm32-unknown-unknown/release/plugin_guest_probe.wasm" \
-          cargo test --locked --package leptoskit_wasm --test plugins compiled_rust_guest -- --ignored
+          cargo test --locked --package leptoskit_wasm --test plugins compiled_rust_guest
         cargo build --locked --release --target wasm32-unknown-unknown --package plugin_replies_probe
         LEPTOSKIT_PLUGIN_REPLY_GUEST="$guest_target/wasm32-unknown-unknown/release/plugin_replies_probe.wasm" \
-          cargo test --locked --package leptoskit_wasm --test plugin_replies -- --ignored
+          cargo test --locked --package leptoskit_wasm --test plugin_replies
         # The native runtime's real cancellable timer: a guest sleeps, abandons
         # a longer sleep, and runs real query retries, expiry, and intervals.
         # The native analytics client: offline, saved in the app's files, and
@@ -1150,48 +1150,48 @@ in
         cargo build --locked --release --target wasm32-unknown-unknown --package analytics_guest_probe --features typed
         LEPTOSKIT_ANALYTICS_GUEST="$analytics_probes/plain.wasm" \
           LEPTOSKIT_ANALYTICS_TYPED_GUEST="$guest_target/wasm32-unknown-unknown/release/analytics_guest_probe.wasm" \
-          cargo test --locked --package leptoskit_wasm --test analytics_guest -- --ignored
+          cargo test --locked --package leptoskit_wasm --test analytics_guest
         cargo build --locked --release --target wasm32-unknown-unknown --package timer_guest_probe
         LEPTOSKIT_TIMER_GUEST="$guest_target/wasm32-unknown-unknown/release/timer_guest_probe.wasm" \
-          cargo test --locked --package leptoskit_wasm --test timers -- --ignored
+          cargo test --locked --package leptoskit_wasm --test timers compiled_rust_guest
         # The notifications native enrollment's real guest control flow:
         # the plugin guest and the RPC client over the HTTP plugin, with
         # the OS and the service played by the host test.
         cargo build --locked --release --target wasm32-unknown-unknown --package notifications_guest_probe
         LEPTOSKIT_NOTIFICATIONS_GUEST="$guest_target/wasm32-unknown-unknown/release/notifications_guest_probe.wasm" \
-          cargo test --locked --package leptoskit_wasm --test notifications_guest -- --ignored
+          cargo test --locked --package leptoskit_wasm --test notifications_guest
         # A debug build keeps every import its dependencies link, so any
         # wasm-bindgen import reactive_graph adds outside the interpreter's
         # shim set fails here rather than on a device.
         cargo build --locked --target wasm32-unknown-unknown --package hooks_guest_probe
         LEPTOSKIT_HOOKS_GUEST="$guest_target/wasm32-unknown-unknown/debug/hooks_guest_probe.wasm" \
-          cargo test --locked --package leptoskit_wasm --test hooks_guest -- --ignored
+          cargo test --locked --package leptoskit_wasm --test hooks_guest
         # A screen's remembered state survives the runtime's rebuilds and
         # leaves with the screen.
         cargo build --locked --target wasm32-unknown-unknown --package rebuild_guest_probe
         LEPTOSKIT_REBUILD_GUEST="$guest_target/wasm32-unknown-unknown/debug/rebuild_guest_probe.wasm" \
-          cargo test --locked --package leptoskit_wasm --test rebuild_guest -- --ignored
+          cargo test --locked --package leptoskit_wasm --test rebuild_guest
         # A screen that keeps its state in plain values builds once per
         # event, and not for an event its handler says changed nothing.
         cargo build --locked --target wasm32-unknown-unknown --package plain_guest_probe
         LEPTOSKIT_PLAIN_GUEST="$guest_target/wasm32-unknown-unknown/debug/plain_guest_probe.wasm" \
-          cargo test --locked --package leptoskit_wasm --test plain_guest -- --ignored
+          cargo test --locked --package leptoskit_wasm --test plain_guest
         # An agent's document, interpreted by an ordinary guest: what a
         # published app runs when an agent sends it interface as text.
         cargo build --locked --target wasm32-unknown-unknown --package agent_ui_guest_probe
         LEPTOSKIT_AGENT_UI_GUEST="$guest_target/wasm32-unknown-unknown/debug/agent_ui_guest_probe.wasm" \
-          cargo test --locked --package leptoskit_wasm --test agent_ui_guest -- --ignored
+          cargo test --locked --package leptoskit_wasm --test agent_ui_guest
         # The soundboard example presses its way through the audio engine:
         # a load, a play the mixer renders, and the end of the voice.
         cargo build --locked --target wasm32-unknown-unknown --package soundboard_example
         LEPTOSKIT_SOUNDBOARD_GUEST="$guest_target/wasm32-unknown-unknown/debug/soundboard_example.wasm" \
-          cargo test --locked --package leptoskit_plugin_audio --test soundboard_guest -- --ignored
+          cargo test --locked --package leptoskit_plugin_audio --test soundboard_guest
         # The same guest with DevTools, in a real app reporting to a fake
         # hub. Its own target directory keeps the build above as it is.
         cargo build --locked --target wasm32-unknown-unknown --package hooks_guest_probe \
           --features devtools --target-dir "$guest_target/devtools-guest"
         LEPTOSKIT_DEVTOOLS_GUEST="$guest_target/devtools-guest/wasm32-unknown-unknown/debug/hooks_guest_probe.wasm" \
-          cargo test --locked --package leptoskit_bridge_ffi --features devtools --test devtools_guest -- --ignored
+          cargo test --locked --package leptoskit_bridge_ffi --features devtools --test devtools_guest
       '';
       description = "Run compiled Rust plugin, hooks, agent UI, and soundboard guests through the interpreter.";
       binary = "bash";
@@ -1296,8 +1296,9 @@ in
     "test:plugins:jni" = {
       exec = ''
         set -euo pipefail
-        cargo test --locked --package leptoskit_bridge_ffi --features async-host \
-          --test jni_async_lifecycle -- --ignored
+        LEPTOSKIT_REQUIRE_JNI_TESTS=1 \
+          cargo test --locked --package leptoskit_bridge_ffi --features async-host \
+            --test jni_async_lifecycle
         cargo build --locked --package leptoskit_bridge_ffi
         mkdir -p target/plugin-jni
         task_jdk="''${JAVA_HOME:-$(dirname "$(dirname "$(realpath "$(command -v javac)")")")}"

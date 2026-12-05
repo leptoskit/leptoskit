@@ -21,6 +21,8 @@
 //!
 //! Runs as `test:plugins:guest` does, from the wasm the script builds.
 
+mod common;
+
 use std::collections::BTreeMap;
 use std::time::Duration;
 use std::time::Instant;
@@ -577,10 +579,24 @@ fn http_reply(service: &mut Service, payload: &[u8]) -> Result<Bytes, Error> {
 	})
 }
 
-/// The compiled guest, from the path `test:plugins:guest` builds.
-fn guest() -> Vec<u8> {
-	let path = std::env::var("LEPTOSKIT_NOTIFICATIONS_GUEST").expect("fixture wasm path");
-	std::fs::read(path).expect("the built guest")
+/// The compiled guest, from `LEPTOSKIT_NOTIFICATIONS_GUEST` or compiled on demand.
+fn guest() -> Option<Vec<u8>> {
+	common::load_guest_fixture(common::GuestFixture {
+		env_var: "LEPTOSKIT_NOTIFICATIONS_GUEST",
+		package: "notifications_guest_probe",
+		release: true,
+		features: &[],
+		target_subdir: "",
+	})
+}
+
+macro_rules! guest_bytes {
+	() => {
+		match guest() {
+			Some(bytes) => bytes,
+			None => return,
+		}
+	};
 }
 
 /// An FCM registration token, in Firebase's own printable alphabet. Fake
@@ -596,12 +612,11 @@ fn fcm_token(seed: u8) -> String {
 }
 
 #[test]
-#[ignore = "run by test:plugins:guest, which compiles the wasm fixture"]
 fn a_gesture_enrolls_and_a_cold_relaunch_keeps_the_same_endpoint() {
 	let first = token(0);
 	let service = Service::new();
 	let run = run_with(
-		&guest(),
+		&guest_bytes!(),
 		0,
 		vec![Answer::Token(first.clone()), Answer::Token(first.clone())],
 		vec![phone("2.1.0")],
@@ -650,13 +665,17 @@ fn a_gesture_enrolls_and_a_cold_relaunch_keeps_the_same_endpoint() {
 }
 
 #[test]
-#[ignore = "run by test:plugins:guest, which compiles the wasm fixture"]
 fn a_rotated_token_enrolls_and_retires_the_previous_handle() {
 	let previous = Uuid::from_u128(0x1111_1111_1111_7111_8111_1111_1111_1111);
 	let rotated = token(1);
 	let mut service = Service::new();
 	service.owned = vec![previous];
-	let run = run(&guest(), 1, vec![Answer::Token(rotated.clone())], service);
+	let run = run(
+		&guest_bytes!(),
+		1,
+		vec![Answer::Token(rotated.clone())],
+		service,
+	);
 	let current = run.service.destinations[&rotated];
 
 	assert_eq!(
@@ -674,14 +693,18 @@ fn a_rotated_token_enrolls_and_retires_the_previous_handle() {
 }
 
 #[test]
-#[ignore = "run by test:plugins:guest, which compiles the wasm fixture"]
 fn rotation_at_the_endpoint_quota_makes_room_and_completes() {
 	let previous = Uuid::from_u128(0x2222_2222_2222_7222_8222_2222_2222_2222);
 	let rotated = token(2);
 	let mut service = Service::new();
 	service.owned = vec![previous];
 	service.register = vec![Refusal::Quota];
-	let run = run(&guest(), 2, vec![Answer::Token(rotated.clone())], service);
+	let run = run(
+		&guest_bytes!(),
+		2,
+		vec![Answer::Token(rotated.clone())],
+		service,
+	);
 	let current = run.service.destinations[&rotated];
 
 	assert_eq!(
@@ -701,14 +724,18 @@ fn rotation_at_the_endpoint_quota_makes_room_and_completes() {
 }
 
 #[test]
-#[ignore = "run by test:plugins:guest, which compiles the wasm fixture"]
 fn a_revoke_that_fails_names_both_handles_for_retry() {
 	let previous = Uuid::from_u128(0x3333_3333_3333_7333_8333_3333_3333_3333);
 	let rotated = token(3);
 	let mut service = Service::new();
 	service.owned = vec![previous];
 	service.revoke_fails = true;
-	let run = run(&guest(), 3, vec![Answer::Token(rotated.clone())], service);
+	let run = run(
+		&guest_bytes!(),
+		3,
+		vec![Answer::Token(rotated.clone())],
+		service,
+	);
 	let current = run.service.destinations[&rotated];
 
 	assert_eq!(
@@ -722,7 +749,6 @@ fn a_revoke_that_fails_names_both_handles_for_retry() {
 }
 
 #[test]
-#[ignore = "run by test:plugins:guest, which compiles the wasm fixture"]
 fn failed_enrollments_keep_the_retry_state() {
 	let previous = Uuid::from_u128(0x4444_4444_4444_7444_8444_4444_4444_4444);
 	let rotated = token(4);
@@ -732,7 +758,7 @@ fn failed_enrollments_keep_the_retry_state() {
 	// it, so the second failure retries from the opt-in alone.
 	service.register = vec![Refusal::Network, Refusal::Quota, Refusal::Network];
 	let run = run(
-		&guest(),
+		&guest_bytes!(),
 		4,
 		vec![
 			Answer::Token(rotated.clone()),
@@ -759,13 +785,17 @@ fn failed_enrollments_keep_the_retry_state() {
 /// them: the rotated token registers nothing under the new identity, and
 /// the handle is never operated.
 #[test]
-#[ignore = "run by test:plugins:guest, which compiles the wasm fixture"]
 fn a_previous_handle_of_another_account_registers_nothing() {
 	let previous = Uuid::from_u128(0x5555_5555_5555_7555_8555_5555_5555_5555);
 	let rotated = token(5);
 	let mut service = Service::new();
 	service.owned = Vec::new();
-	let run = run(&guest(), 5, vec![Answer::Token(rotated.clone())], service);
+	let run = run(
+		&guest_bytes!(),
+		5,
+		vec![Answer::Token(rotated.clone())],
+		service,
+	);
 
 	assert_eq!(run.steps, vec![format!("reconcile=ok:gone:{previous}")]);
 	assert!(
@@ -786,13 +816,12 @@ fn a_previous_handle_of_another_account_registers_nothing() {
 /// app's server, or erased with the person. The next launch, with nothing
 /// about the device changed, asks once, hears so, and registers nothing.
 #[test]
-#[ignore = "run by test:plugins:guest, which compiles the wasm fixture"]
 fn an_unchanged_launch_learns_its_enrollment_is_gone_and_registers_nothing() {
 	let first = token(11);
 	let mut service = Service::new();
 	service.revokes_behind = true;
 	let run = run_with(
-		&guest(),
+		&guest_bytes!(),
 		0,
 		vec![Answer::Token(first.clone()), Answer::Token(first.clone())],
 		vec![phone("2.1.0")],
@@ -820,13 +849,12 @@ fn an_unchanged_launch_learns_its_enrollment_is_gone_and_registers_nothing() {
 /// renewal names the enrollment it renews, the service registers nothing
 /// in its place, and the launch answers gone rather than enrolling again.
 #[test]
-#[ignore = "run by test:plugins:guest, which compiles the wasm fixture"]
 fn a_changed_launch_never_re_creates_a_revoked_enrollment() {
 	let first = token(12);
 	let mut service = Service::new();
 	service.revokes_behind = true;
 	let run = run_with(
-		&guest(),
+		&guest_bytes!(),
 		9,
 		vec![Answer::Token(first.clone()), Answer::Token(first.clone())],
 		vec![phone("2.1.0"), phone("2.2.0")],
@@ -856,13 +884,12 @@ fn a_changed_launch_never_re_creates_a_revoked_enrollment() {
 /// An unchanged launch that can't reach the service keeps its enrollment:
 /// an unanswered question is not a revoke, and the next launch asks again.
 #[test]
-#[ignore = "run by test:plugins:guest, which compiles the wasm fixture"]
 fn an_unanswered_standing_check_keeps_the_enrollment() {
 	let first = token(13);
 	let mut service = Service::new();
 	service.standing_fails = true;
 	let run = run_with(
-		&guest(),
+		&guest_bytes!(),
 		0,
 		vec![Answer::Token(first.clone()), Answer::Token(first.clone())],
 		vec![phone("2.1.0")],
@@ -880,7 +907,6 @@ fn an_unanswered_standing_check_keeps_the_enrollment() {
 /// person holds: with more than a page of them, a rotated token still
 /// retires the previous handle rather than leaving it live as "stale".
 #[test]
-#[ignore = "run by test:plugins:guest, which compiles the wasm fixture"]
 fn a_rotation_retires_a_handle_beyond_the_first_page_of_endpoints() {
 	let previous = Uuid::from_u128(0x1111_1111_1111_7111_8111_1111_1111_1111);
 	let rotated = token(14);
@@ -891,7 +917,12 @@ fn a_rotation_retires_a_handle_beyond_the_first_page_of_endpoints() {
 		.map(|n| Uuid::from_u128(0x0A00_0000_0000_7000_8000_0000_0000_0000 | n))
 		.chain([previous])
 		.collect();
-	let run = run(&guest(), 1, vec![Answer::Token(rotated.clone())], service);
+	let run = run(
+		&guest_bytes!(),
+		1,
+		vec![Answer::Token(rotated.clone())],
+		service,
+	);
 	let current = run.service.destinations[&rotated];
 
 	assert_eq!(
@@ -908,9 +939,13 @@ fn a_rotation_retires_a_handle_beyond_the_first_page_of_endpoints() {
 }
 
 #[test]
-#[ignore = "run by test:plugins:guest, which compiles the wasm fixture"]
 fn an_unconfirmed_registration_leaves_everything_untouched() {
-	let run = run(&guest(), 6, vec![Answer::Unconfirmed], Service::new());
+	let run = run(
+		&guest_bytes!(),
+		6,
+		vec![Answer::Unconfirmed],
+		Service::new(),
+	);
 
 	assert_eq!(
 		run.steps,
@@ -929,12 +964,11 @@ fn an_unconfirmed_registration_leaves_everything_untouched() {
 }
 
 #[test]
-#[ignore = "run by test:plugins:guest, which compiles the wasm fixture"]
 fn disable_replays_its_stable_key() {
 	let enrollment = Uuid::from_u128(0x7777_7777_7777_7777_8777_7777_7777_7777);
 	let mut service = Service::new();
 	service.owned = vec![enrollment];
-	let run = run(&guest(), 7, Vec::new(), service);
+	let run = run(&guest_bytes!(), 7, Vec::new(), service);
 
 	assert_eq!(
 		run.steps,
@@ -960,12 +994,11 @@ fn disable_replays_its_stable_key() {
 /// cold-relaunch flow enrolls it, and the exact Firebase bytes are the
 /// destination the service dedupes on — nothing assumed hex or APNs.
 #[test]
-#[ignore = "run by test:plugins:guest, which compiles the wasm fixture"]
 fn an_android_token_enrolls_and_relaunches_as_the_fcm_credential() {
 	let first = fcm_token(0);
 	let service = Service::new();
 	let run = run(
-		&guest(),
+		&guest_bytes!(),
 		0,
 		vec![Answer::Fcm(first.clone()), Answer::Fcm(first.clone())],
 		service,
@@ -1009,13 +1042,17 @@ fn an_android_token_enrolls_and_relaunches_as_the_fcm_credential() {
 /// handle under its owner — rotation logic shared with APNs, on a
 /// credential whose kind the snapshot itself named.
 #[test]
-#[ignore = "run by test:plugins:guest, which compiles the wasm fixture"]
 fn a_rotated_fcm_token_enrolls_and_retires_the_previous_handle() {
 	let previous = Uuid::from_u128(0x1111_1111_1111_7111_8111_1111_1111_1111);
 	let rotated = fcm_token(1);
 	let mut service = Service::new();
 	service.owned = vec![previous];
-	let run = run(&guest(), 1, vec![Answer::Fcm(rotated.clone())], service);
+	let run = run(
+		&guest_bytes!(),
+		1,
+		vec![Answer::Fcm(rotated.clone())],
+		service,
+	);
 	let current = run.service.destinations[&rotated];
 
 	assert_eq!(
@@ -1035,10 +1072,9 @@ fn a_rotated_fcm_token_enrolls_and_retires_the_previous_handle() {
 /// An Android host whose Firebase is not configured refuses with its stable
 /// code, and nothing reaches the service.
 #[test]
-#[ignore = "run by test:plugins:guest, which compiles the wasm fixture"]
 fn an_unconfigured_firebase_refuses_with_its_code_and_registers_nothing() {
 	let run = run(
-		&guest(),
+		&guest_bytes!(),
 		8,
 		vec![Answer::Failed("firebase-not-configured")],
 		Service::new(),
@@ -1059,11 +1095,10 @@ fn an_unconfigured_firebase_refuses_with_its_code_and_registers_nothing() {
 /// with a new app version sends the new details under the same endpoint,
 /// and the launch after that, with nothing changed, sends nothing.
 #[test]
-#[ignore = "run by test:plugins:guest, which compiles the wasm fixture"]
 fn changed_details_are_sent_once_under_the_same_endpoint() {
 	let first = token(9);
 	let run = run_with(
-		&guest(),
+		&guest_bytes!(),
 		9,
 		vec![
 			Answer::Token(first.clone()),
@@ -1108,7 +1143,6 @@ fn changed_details_are_sent_once_under_the_same_endpoint() {
 /// token under a build signed for distribution sends the details once more,
 /// and the launch after that sends nothing.
 #[test]
-#[ignore = "run by test:plugins:guest, which compiles the wasm fixture"]
 fn an_apple_build_reports_the_apns_environment_it_is_signed_for() {
 	let first = token(11);
 	let info = DeviceInfo {
@@ -1117,7 +1151,7 @@ fn an_apple_build_reports_the_apns_environment_it_is_signed_for() {
 		app_version: Some("2.1.0".into()),
 	};
 	let run = run_with(
-		&guest(),
+		&guest_bytes!(),
 		9,
 		vec![
 			Answer::Token(first.clone()),
@@ -1161,14 +1195,13 @@ fn an_apple_build_reports_the_apns_environment_it_is_signed_for() {
 /// then sends nothing. A host that predates the device method enrolls with
 /// no details at all.
 #[test]
-#[ignore = "run by test:plugins:guest, which compiles the wasm fixture"]
 fn an_enrollment_saved_before_details_sends_once() {
 	let first = token(10);
 	let mut service = Service::new();
 	// The enrollment the app saved is one the service still holds.
 	service.owned = vec![Uuid::from_u128(0x0E5A_0000_0000_0000_0000_0000_0000_0001)];
 	let run = run_with(
-		&guest(),
+		&guest_bytes!(),
 		10,
 		vec![Answer::Token(first.clone()), Answer::Token(first.clone())],
 		vec![Device::Unavailable],
@@ -1200,13 +1233,12 @@ fn item(kind: ReceivedKind, action: &str, payload: &serde_json::Value) -> Receiv
 }
 
 #[test]
-#[ignore = "run by test:plugins:guest, which compiles the wasm fixture"]
 fn taps_shown_notifications_and_data_messages_reach_the_app_in_order() {
 	let launch = "0190a1b2-0000-7000-8000-000000000001";
 	let later = "0190a1b2-0000-7000-8000-000000000002";
 	let silent = "0190a1b2-0000-7000-8000-000000000003";
 	let run = run_receiving(
-		&guest(),
+		&guest_bytes!(),
 		11,
 		Vec::new(),
 		Vec::new(),
@@ -1272,16 +1304,21 @@ fn taps_shown_notifications_and_data_messages_reach_the_app_in_order() {
 }
 
 #[test]
-#[ignore = "run by test:plugins:guest, which compiles the wasm fixture"]
 fn a_host_that_predates_receiving_answers_unavailable() {
-	let run = run_receiving(&guest(), 12, Vec::new(), Vec::new(), None, Service::new());
+	let run = run_receiving(
+		&guest_bytes!(),
+		12,
+		Vec::new(),
+		Vec::new(),
+		None,
+		Service::new(),
+	);
 
 	assert_eq!(run.steps, vec!["received=err:unavailable".to_owned()]);
 	assert_eq!(run.waits, Vec::<u32>::new());
 }
 
 #[test]
-#[ignore = "run by test:plugins:guest, which compiles the wasm fixture"]
 fn each_tap_is_recorded_as_an_open_with_one_call() {
 	let held = "0190a1b2-0000-7000-8000-000000000011";
 	let pruned = "0190a1b2-0000-7000-8000-000000000012";
@@ -1290,7 +1327,7 @@ fn each_tap_is_recorded_as_an_open_with_one_call() {
 
 	let tap = |payload: serde_json::Value| item(ReceivedKind::Opened, "", &payload);
 	let run = run_receiving(
-		&guest(),
+		&guest_bytes!(),
 		13,
 		Vec::new(),
 		Vec::new(),

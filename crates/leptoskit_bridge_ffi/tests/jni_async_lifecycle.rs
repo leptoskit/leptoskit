@@ -21,29 +21,36 @@ fn succeeds(command: &mut Command) {
 	);
 }
 
-fn tool_home(name: &str) -> PathBuf {
-	let path = std::env::var_os("PATH").expect("PATH is set");
+fn find_tool(name: &str) -> Option<PathBuf> {
+	let path = std::env::var_os("PATH")?;
 	std::env::split_paths(&path)
 		.map(|directory| directory.join(name))
 		.find(|candidate| candidate.is_file())
-		.unwrap_or_else(|| panic!("{name} must be installed"))
-		.canonicalize()
-		.unwrap()
-		.parent()
-		.unwrap()
-		.parent()
-		.unwrap()
-		.to_owned()
 }
 
-fn java_home() -> PathBuf {
+fn try_tool_home(name: &str) -> Option<PathBuf> {
+	let binary = find_tool(name)?;
+	Some(binary.canonicalize().ok()?.parent()?.parent()?.to_owned())
+}
+
+fn try_java_home() -> Option<PathBuf> {
 	if let Some(home) = std::env::var_os("JAVA_HOME") {
 		let home = PathBuf::from(home);
 		if home.join("bin").join("javac").is_file() {
-			return home;
+			return Some(home);
 		}
 	}
-	tool_home("javac")
+	try_tool_home("javac")
+}
+
+fn has_cxx_compiler() -> bool {
+	if cfg!(target_os = "macos") {
+		Path::new("/usr/bin/xcrun").is_file()
+	} else if let Some(compiler) = std::env::var_os("CXX") {
+		PathBuf::from(compiler).is_file()
+	} else {
+		find_tool("c++").is_some()
+	}
 }
 
 fn cxx_command() -> Command {
@@ -77,8 +84,7 @@ fn retain_artifacts(directory: &Path) {
 	}
 }
 
-fn build_native_library(root: &Path, directory: &Path) {
-	let jdk = java_home();
+fn build_native_library(root: &Path, directory: &Path, jdk: &Path) {
 	let (platform, library, linking) = if cfg!(target_os = "macos") {
 		("darwin", "libasync_host_test.dylib", "-dynamiclib")
 	} else {
@@ -129,9 +135,45 @@ fn build_kotlin_jar(root: &Path, directory: &Path, coroutines: &Path) -> PathBuf
 	jar
 }
 
+fn require_or_skip_jni_tools() -> Option<(PathBuf, PathBuf)> {
+	let required = std::env::var_os("LEPTOSKIT_REQUIRE_JNI_TESTS").is_some();
+	let missing = |what: &str| {
+		assert!(
+			!required,
+			"LEPTOSKIT_REQUIRE_JNI_TESTS is set, but {what} is missing"
+		);
+		eprintln!("skipping jni_async_lifecycle test: {what} is not installed");
+	};
+
+	let Some(jdk) = try_java_home() else {
+		missing("a JDK (`javac` / `JAVA_HOME`)");
+		return None;
+	};
+	if find_tool("java").is_none() {
+		missing("`java`");
+		return None;
+	}
+	if !has_cxx_compiler() {
+		missing("a C++ compiler (`c++` / `CXX`)");
+		return None;
+	}
+	let Some(kotlin_home) = try_tool_home("kotlinc") else {
+		missing("`kotlinc`");
+		return None;
+	};
+	let coroutines = kotlin_home.join("lib/kotlinx-coroutines-core-jvm.jar");
+	if !coroutines.is_file() {
+		missing("Kotlin coroutines JAR (`lib/kotlinx-coroutines-core-jvm.jar`)");
+		return None;
+	}
+	Some((jdk, coroutines))
+}
+
 #[test]
-#[ignore = "run by test:plugins:jni, which provides the Kotlin/JDK and C++ toolchains; https://github.com/leptoskit/leptoskit/issues/86"]
 fn jni_async_callbacks_release_cancelled_capacity_after_cleanup() {
+	let Some((jdk, coroutines)) = require_or_skip_jni_tools() else {
+		return;
+	};
 	let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
 	let unique = SystemTime::now()
 		.duration_since(UNIX_EPOCH)
@@ -142,12 +184,7 @@ fn jni_async_callbacks_release_cancelled_capacity_after_cleanup() {
 		std::process::id()
 	));
 	std::fs::create_dir(&directory).unwrap();
-	let coroutines = tool_home("kotlinc").join("lib/kotlinx-coroutines-core-jvm.jar");
-	assert!(
-		coroutines.is_file(),
-		"Kotlin distribution includes coroutines"
-	);
-	build_native_library(&root, &directory);
+	build_native_library(&root, &directory, &jdk);
 	let jar = build_kotlin_jar(&root, &directory, &coroutines);
 
 	succeeds(

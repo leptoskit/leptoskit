@@ -12,11 +12,14 @@
 //! cargo build --target wasm32-unknown-unknown --package hooks_guest_probe \
 //!   --features devtools --target-dir target/devtools-guest
 //! LEPTOSKIT_DEVTOOLS_GUEST=target/devtools-guest/wasm32-unknown-unknown/debug/hooks_guest_probe.wasm \
-//!   cargo test --package leptoskit_bridge_ffi --features devtools --test devtools_guest -- --ignored
+//!   cargo test --package leptoskit_bridge_ffi --features devtools --test devtools_guest
 //! ```
 
 #![cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 #![allow(unsafe_code)]
+
+#[path = "../../leptoskit_wasm/tests/common/mod.rs"]
+mod guest_fixture;
 
 use std::collections::BTreeMap;
 use std::collections::HashMap;
@@ -371,10 +374,16 @@ impl Drop for Platform {
 }
 
 #[test]
-#[ignore = "run test:plugins:guest to compile the hooks guest with DevTools"]
 fn a_guest_reports_its_state_and_route_and_takes_the_hubs_commands() {
-	let path = std::env::var("LEPTOSKIT_DEVTOOLS_GUEST").expect("the guest's wasm path");
-	let wasm = std::fs::read(path).expect("the guest's wasm");
+	let Some(wasm) = guest_fixture::load_guest_fixture(guest_fixture::GuestFixture {
+		env_var: "LEPTOSKIT_DEVTOOLS_GUEST",
+		package: "hooks_guest_probe",
+		release: false,
+		features: &["devtools"],
+		target_subdir: "devtools",
+	}) else {
+		return;
+	};
 	let hub = Arc::new(Hub::default());
 	let url = hub.start();
 	// SAFETY: Both inputs live for the call.
