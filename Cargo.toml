@@ -471,6 +471,9 @@ rust_2024_compatibility = { level = "deny", priority = -1 }
 # Individual lints
 unsafe_code = "deny"
 unstable_features = "deny"
+# `cargo fuzz` builds with `--cfg fuzzing`: `leptoskit_auth` has its fuzz
+# targets' entry points under it.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
 unused_extern_crates = "warn"
 unused_import_braces = "warn"
 unused_lifetimes = "warn"
