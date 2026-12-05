@@ -2621,6 +2621,7 @@ dependencies = [
  "flate2",
  "fs4",
  "futures",
+ "getrandom 0.4.3",
  "hex",
  "semver",
  "serde",
