@@ -2389,6 +2389,7 @@ impl Auth {
 			intent,
 			native: native.cloned(),
 			max_age,
+			saml_response: None,
 		};
 		let state = self
 			.store_ceremony_for(
@@ -2452,7 +2453,7 @@ impl Auth {
 		let context =
 			crate::passkeys::ceremony_context(Purpose::Provider, &row.subject, &row.secret_hash);
 		let flow = Flow::open(&self.inner.keys.open(&context, sealed)?)?;
-		let Some(crate::NativeStart::Browser { return_to }) = flow.native else {
+		let Some(crate::NativeStart::Browser { return_to }) = &flow.native else {
 			return Ok(None);
 		};
 
@@ -2460,7 +2461,31 @@ impl Auth {
 			return Ok(None);
 		}
 
-		let mut location = url::Url::parse(&return_to).map_err(|_| AuthError::InvalidRedirect)?;
+		// A SAML response is too large for the app's return address, so
+		// it's kept with the flow, the first one posted, for the app to
+		// finish with. Only the state goes on.
+		#[cfg(feature = "saml")]
+		if let Some(response) = &params.saml_response
+			&& flow.saml_response.is_none()
+			&& response.len() <= saml::MAX_KEPT
+		{
+			let kept = Flow {
+				saml_response: Some(response.clone()),
+				..flow.clone()
+			};
+			let resealed = self.inner.keys.seal(&context, &kept.seal()?)?;
+			crate::Challenge::update()
+				.filter(|update| {
+					update.id.eq(row.id)
+						& update.used_at.is_null()
+						& update.state.eq(Some(sealed.clone()))
+				})
+				.set(|update| update.state, Some(resealed))
+				.run(&self.inner.db)
+				.await?;
+		}
+
+		let mut location = url::Url::parse(return_to).map_err(|_| AuthError::InvalidRedirect)?;
 		{
 			let mut query = location.query_pairs_mut();
 
@@ -4188,6 +4213,7 @@ mod tests {
 			intent: Intent::SignIn,
 			native: None,
 			max_age: Some(300),
+			saml_response: None,
 		};
 		assert_eq!(Flow::open(&flow.seal().unwrap()).unwrap(), flow);
 		assert!(matches!(

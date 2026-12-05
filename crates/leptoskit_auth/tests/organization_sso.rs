@@ -1428,7 +1428,7 @@ mod saml {
 	}
 
 	#[tokio::test]
-	async fn the_apps_metadata_is_served_and_native_apps_wait() {
+	async fn the_apps_metadata_is_served() {
 		let db = Db::connect("sqlite::memory:").await.unwrap();
 		leptoskit_db::testing::create_tables(&db).await.unwrap();
 		let app = saml_app(&db);
@@ -1454,26 +1454,175 @@ mod saml {
 			Some(format!("{ORIGIN}/auth/sso/{acme}/metadata").as_str())
 		);
 		assert!(metadata.contains(&format!("Location=\"{ORIGIN}/auth/callback/sso-{acme}\"")));
+	}
 
-		app.auth
-			.save_organization_sso(&ada, acme, &okta_saml(), &request())
-			.await
-			.unwrap();
-		let native = app
-			.auth
-			.start_native_provider(
-				&format!("sso-{acme}"),
-				None,
-				None,
-				&leptoskit_auth::NativeStart::Browser {
-					return_to: format!("{ORIGIN}/auth/native/return"),
-				},
-				&request(),
-			)
-			.await;
-		assert!(
-			matches!(native, Err(AuthError::Unsupported(_))),
-			"{native:?}"
-		);
+	#[tokio::test]
+	async fn a_native_app_signs_in_through_saml() {
+		let cluster = PostgresCluster::start();
+
+		for db in databases(cluster.as_ref()).await {
+			let app = saml_app(&db);
+			let ada = sign_in(&app, "ada@acme.com").await;
+			let acme = acme(&app, &ada).await;
+			let provider = format!("sso-{acme}");
+			let audience = format!("{ORIGIN}/auth/sso/{acme}/metadata");
+			let acs = format!("{ORIGIN}/auth/callback/{provider}");
+			let return_to = format!("{ORIGIN}/auth/native/return");
+			app.auth
+				.save_organization_sso(&ada, acme, &okta_saml(), &request())
+				.await
+				.unwrap();
+
+			let start = || async {
+				let started = app
+					.auth
+					.start_native_provider(
+						&provider,
+						None,
+						None,
+						&leptoskit_auth::NativeStart::Browser {
+							return_to: return_to.clone(),
+						},
+						&request(),
+					)
+					.await
+					.unwrap();
+				let url = url::Url::parse(&started.url).unwrap();
+				let pairs: HashMap<_, _> = url.query_pairs().into_owned().collect();
+				let request = inflate_stored(&STANDARD.decode(&pairs["SAMLRequest"]).unwrap());
+				let request = String::from_utf8(request).unwrap();
+				let document = roxmltree::Document::parse(&request).unwrap();
+				let request_id = document.root_element().attribute("ID").unwrap().to_owned();
+				(started.binding, request_id, pairs["RelayState"].clone())
+			};
+			let auth = &app.auth;
+			let finish = |binding: &SessionToken, state: &str| {
+				let finish = leptoskit_auth::FinishProvider {
+					provider: provider.clone(),
+					token: binding.expose().to_owned(),
+					state: Some(state.to_owned()),
+					..leptoskit_auth::FinishProvider::default()
+				};
+				async move { auth.finish_native_provider(&finish, &request()).await }
+			};
+			let bob = |request_id: &str| {
+				let mut response = saml_idp::Response::new(
+					ENTITY,
+					&acs,
+					&audience,
+					request_id,
+					leptoskit_db::now(),
+				);
+				person("00ubob", "bob@acme.com")(&mut response);
+				response
+			};
+
+			// The identity provider posts to the app's ACS from its own
+			// site, and the system browser goes on to the app with the
+			// state alone: the response is kept for the app.
+			let (binding, request_id, relay_state) = start().await;
+			let response = bob(&request_id).encoded();
+			let posted = Browser::default()
+				.post_back(&app, &provider, &response, &relay_state, false)
+				.await;
+			assert_eq!(posted.status(), StatusCode::SEE_OTHER);
+			let location = posted.headers()[header::LOCATION]
+				.to_str()
+				.unwrap()
+				.to_owned();
+			let returned = url::Url::parse(&location).unwrap();
+			assert!(location.starts_with(&return_to), "{location}");
+			let pairs: Vec<_> = returned.query_pairs().into_owned().collect();
+			assert_eq!(pairs, [("state".to_owned(), relay_state.clone())]);
+
+			// Someone else's response posted after it changes nothing: the
+			// first stays.
+			let mut eve = bob(&request_id);
+			person("00ueve", "eve@acme.com")(&mut eve);
+			Browser::default()
+				.post_back(&app, &provider, &eve.encoded(), &relay_state, false)
+				.await;
+
+			// The state alone, without the binding only the app holds,
+			// finishes nothing.
+			let stranger = SessionToken::new("a binding the app never had");
+			assert!(matches!(
+				finish(&stranger, &relay_state).await,
+				Err(AuthError::SignInExpired)
+			));
+
+			let finished = finish(&binding, &relay_state).await.unwrap();
+			let leptoskit_auth::ProviderResult::SignedIn(signed_in) = finished else {
+				panic!("{finished:?}");
+			};
+			assert!(signed_in.signed_up, "Bob is new");
+			let emails = app
+				.auth
+				.emails(signed_in.signed_in().account)
+				.await
+				.unwrap();
+			assert_eq!(emails[0].email, "bob@acme.com");
+
+			// It's used up.
+			assert!(matches!(
+				finish(&binding, &relay_state).await,
+				Err(AuthError::SignInExpired)
+			));
+
+			// A browser can't finish a native app's flow with its own post.
+			let (_, request_id, relay_state) = start().await;
+			let mut browser = Browser::default();
+			let landed = browser
+				.post_back(
+					&app,
+					&provider,
+					&bob(&request_id).encoded(),
+					&relay_state,
+					true,
+				)
+				.await;
+			assert!(
+				landed.headers()[header::LOCATION]
+					.to_str()
+					.unwrap()
+					.starts_with(&return_to),
+				"it goes on to the app"
+			);
+
+			// A response that doesn't check out is refused when the app
+			// finishes, with why.
+			let (binding, request_id, relay_state) = start().await;
+			let mut late = bob(&request_id);
+			late.audience = "https://another.example/metadata".into();
+			Browser::default()
+				.post_back(&app, &provider, &late.encoded(), &relay_state, false)
+				.await;
+			assert!(matches!(
+				finish(&binding, &relay_state).await,
+				Err(AuthError::Provider(why)) if why.contains("another app")
+			));
+
+			// And without a response posted, there's nothing to finish
+			// with.
+			let (binding, _, relay_state) = start().await;
+			assert!(matches!(
+				finish(&binding, &relay_state).await,
+				Err(AuthError::Provider(why)) if why.contains("no SAML response")
+			));
+
+			// Sign in with Apple on the device isn't SAML.
+			assert!(
+				app.auth
+					.start_native_provider(
+						&provider,
+						None,
+						None,
+						&leptoskit_auth::NativeStart::AppleId,
+						&request(),
+					)
+					.await
+					.is_err()
+			);
+		}
 	}
 }

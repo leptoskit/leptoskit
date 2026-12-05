@@ -183,6 +183,12 @@ pub(crate) struct Flow {
 	/// the browser can't drop it. Flows sealed before it existed have none.
 	#[serde(default)]
 	pub max_age: Option<u64>,
+	/// A native app's SAML response, as the identity provider posted it
+	/// here: too large to relay through the app's return address, so it's
+	/// kept sealed with the flow, and checked when the app finishes with
+	/// the binding. The first one posted stays.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub saml_response: Option<String>,
 }
 
 impl Flow {
