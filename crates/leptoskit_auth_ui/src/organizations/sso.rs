@@ -68,7 +68,7 @@ impl Draft {
 		connection.map_or_else(Self::default, |connection| Self {
 			name: connection.name.clone(),
 			issuer: connection.issuer.clone(),
-			client_id: connection.client_id.clone(),
+			client_id: connection.client_id.clone().unwrap_or_default(),
 			secret: String::new(),
 			trust_idp_mfa: connection.trust_idp_mfa,
 		})
@@ -253,15 +253,19 @@ impl SsoState {
 			messages.sso_off_badge()
 		};
 		let details = [
-			connection.issuer.clone(),
-			messages.sso_client_id(&connection.client_id),
-			if connection.trust_idp_mfa {
+			Some(connection.issuer.clone()),
+			connection
+				.client_id
+				.as_deref()
+				.map(|client_id| messages.sso_client_id(client_id)),
+			Some(if connection.trust_idp_mfa {
 				messages.sso_trusts_provider_mfa()
 			} else {
 				messages.sso_asks_own_second_step()
-			},
+			}),
 		]
 		.into_iter()
+		.flatten()
 		.chain((!domains.is_empty()).then(|| messages.sso_domains(&domains.join(", "))));
 		let editing = connection.clone();
 		let toggled = connection.clone();
@@ -507,6 +511,7 @@ impl SsoState {
 				client_secret: (!secret.is_empty()).then(|| secret.to_owned()),
 				enabled,
 				trust_idp_mfa: draft.trust_idp_mfa,
+				..SaveSsoConnection::default()
 			},
 		);
 	}
@@ -516,13 +521,17 @@ impl SsoState {
 		self.removing.set(false);
 		self.send(
 			organization,
+			// What's left out, such as a SAML connection's certificates, is
+			// kept.
 			SaveSsoConnection {
 				name: connection.name.clone(),
+				protocol: connection.protocol,
 				issuer: connection.issuer.clone(),
-				client_id: connection.client_id.clone(),
+				client_id: connection.client_id.clone().unwrap_or_default(),
 				client_secret: None,
 				enabled: !connection.enabled,
 				trust_idp_mfa: connection.trust_idp_mfa,
+				..SaveSsoConnection::default()
 			},
 		);
 	}

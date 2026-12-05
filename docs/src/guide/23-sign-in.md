@@ -1260,6 +1260,7 @@ let sso = auth
 		client_secret: Some(secret), // None keeps the one saved
 		enabled: true,
 		trust_idp_mfa: false,
+		..SaveSsoConnection::default()
 	}, &request)
 	.await?;
 ```
@@ -1274,6 +1275,41 @@ It signs people in only for the domains the organization [proved by DNS](#verifi
 - The account's own [second step](#two-step-verification) is still asked for. With `trust_idp_mfa`, the provider's word counts instead, when its ID token's `amr` ([RFC 8176](https://www.rfc-editor.org/rfc/rfc8176)) says `mfa` or two kinds of factor, such as `pwd` and `otp`; the session then has two.
 
 Single sign-on only signs people in: it can't be connected to an account from Connected accounts. Turning it off (`enabled: false`) or removing it (`DELETE /auth/organizations/{id}/sso`) leaves its people to sign in the other ways the app offers.
+
+#### Over SAML
+
+Many companies' identity providers speak [SAML 2.0](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf) rather than OpenID Connect, or only it, such as Active Directory Federation Services. With `leptoskit_auth`'s `saml` feature (`auth-saml` in `leptoskit`), a connection can be SAML instead. `organization_sso` then also says what to type in at the identity provider (`OrganizationSso::saml`):
+
+- **Entity ID** (also called the audience or identifier): `https://notes.example/auth/sso/{organization}/metadata`. It's also where the app's metadata is, for a provider that reads it.
+- **ACS URL** (also called the reply or single sign-on URL): the same `/auth/callback/sso-{organization}` an OpenID Connect provider returns to. The response is posted there.
+
+Then save the identity provider's metadata, as its XML or the `https` URL it publishes it at. It gives the entity ID, where the provider takes sign-in requests, and the certificates it signs with. Or give those three yourself:
+
+```rust
+let sso = auth
+	.save_organization_sso(&me, organization, &SaveSsoConnection {
+		name: "Okta".into(),
+		protocol: SsoProtocol::Saml,
+		metadata: Some("https://acme.okta.com/app/exk1/sso/saml/metadata".into()),
+		enabled: true,
+		..SaveSsoConnection::default()
+	}, &request)
+	.await?;
+```
+
+Saving reads each certificate. `SsoConnectionInfo::certificates` lists each one's subject, SHA-256 fingerprint and expiry, so you can compare them with what the provider shows. Give two certificates while the provider rotates its key. Saving again with `sso_url` and `certificates` left out keeps them. Switching between OpenID Connect and SAML, or to another entity ID, forgets the identities the old one gave, as a new issuer does.
+
+The sign-in goes the same way. The app sends the browser to the provider with a sign-in request ([HTTP-Redirect binding](https://docs.oasis-open.org/security/saml/v2.0/saml-bindings-2.0-os.pdf)). The provider posts its signed response back. The response is checked by a strict subset of SAML and [XML signatures](https://www.w3.org/TR/xmldsig-core1/) written in Rust, with no C library. These checks close the paths behind SAML's best-known bypasses, such as [ruby-saml's parser differentials](https://github.blog/security/vulnerability-research/sign-in-as-anyone-bypassing-saml-sso-authentication-with-parser-differentials/):
+
+- The XML is read once, by one parser. A DTD, a comment, or two elements with the same `ID` is refused.
+- The response must answer the request this browser just made (`InResponseTo`). It's used once.
+- It must be sent to this app's ACS URL (`Destination` and `Recipient`), be meant for its entity ID (the audience), come from the provider's entity ID (the issuer), and be valid now, give or take a minute.
+- It must hold exactly one assertion, signed (or inside a signed response) with RSA or ECDSA and SHA-256 or stronger, by a key in one of the saved certificates. A key the response carries is ignored.
+- Who signed in is read from that very assertion. The subject's `NameID` is the identity. The address comes from an `email`, `mail`, or `emailaddress` attribute (WS-Federation's and LDAP's names count), or from the `NameID` when it's an address. A transient `NameID` is refused, since it names the person differently each time. Encrypted assertions aren't supported yet.
+
+With `trust_idp_mfa`, the provider's word that it asked for a second factor counts when the assertion's authentication context is [REFEDS MFA](https://refeds.org/profile/mfa) or Microsoft's `multipleauthn` (in the context or in Entra ID's `authnmethodsreferences`). Sign-in gates see the assertion's claims: `name_id`, `authn_context`, the attributes under `attributes`, and `amr: ["mfa"]` when that's so.
+
+A fresh sign-in (`ProviderOptions::fresh`) asks the provider to sign the person in again (`ForceAuthn`), and refuses an assertion whose `AuthnInstant` is older than its `max_age`. SAML signs people in in a browser; native apps can't use it yet, and starting it from one answers `unsupported`.
 
 ### The organization a session works in
 

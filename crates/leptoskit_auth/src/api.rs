@@ -2041,14 +2041,32 @@ impl std::fmt::Debug for ConfirmDomain {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OrganizationSso {
 	/// Where the provider sends people back: the redirect URI to register
-	/// there.
+	/// there, which is also SAML's assertion consumer service URL.
 	pub redirect_uri: String,
+	/// What a SAML identity provider is told about the app, when the
+	/// server has SAML (feature `saml`).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub saml: Option<SamlServiceProvider>,
 	/// The domains it signs people in for: the organization's, proven by
 	/// DNS. Without one, no one signs in through it.
 	#[serde(default)]
 	pub domains: Vec<String>,
 	/// The connection, once it's set up: everything but the secret.
 	pub connection: Option<SsoConnectionInfo>,
+}
+
+/// The app as a SAML identity provider knows it: the values to type in
+/// there, or the URL of the metadata that holds them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SamlServiceProvider {
+	/// The app's entity ID, also called its audience or identifier: the
+	/// address of its metadata.
+	pub entity_id: String,
+	/// The assertion consumer service URL, also called the reply or single
+	/// sign-on URL: where the identity provider posts its response.
+	pub acs_url: String,
+	/// Where the app's metadata is, for an identity provider that reads it.
+	pub metadata_url: String,
 }
 
 /// An organization's connection to its identity provider.
@@ -2058,12 +2076,24 @@ pub struct SsoConnectionInfo {
 	pub id: Id<crate::SsoConnection>,
 	/// What people call the provider, such as "Okta".
 	pub name: String,
-	/// The provider's issuer.
+	/// Which protocol it speaks.
+	#[serde(default)]
+	pub protocol: crate::SsoProtocol,
+	/// OpenID Connect: the provider's issuer. SAML: the identity provider's
+	/// entity ID.
 	pub issuer: String,
-	/// The app's client ID there.
-	pub client_id: String,
-	/// Whether a client secret is kept: `false` for a public client.
+	/// OpenID Connect: the app's client ID there. `None` for SAML.
+	#[serde(default)]
+	pub client_id: Option<String>,
+	/// Whether a client secret is kept: `false` for a public client, and
+	/// for SAML.
 	pub has_secret: bool,
+	/// SAML: where the identity provider takes sign-in requests.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub sso_url: Option<String>,
+	/// SAML: the certificates it signs with.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub certificates: Vec<SsoCertificate>,
 	/// Whether people sign in through it now.
 	pub enabled: bool,
 	/// Whether the provider's word that it asked for a second factor
@@ -2075,23 +2105,58 @@ pub struct SsoConnectionInfo {
 	pub updated_at: Timestamp,
 }
 
+/// A certificate a SAML identity provider signs with, as those who set it
+/// up see it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SsoCertificate {
+	/// Its subject, such as `CN=acme.okta.com`.
+	pub subject: String,
+	/// Its SHA-256 fingerprint, as uppercase hex pairs joined by colons, as
+	/// identity providers show it.
+	pub sha256: String,
+	/// When it expires. Its key's signatures still count afterwards, but
+	/// the provider is likely to change keys around then.
+	pub expires_at: Timestamp,
+}
+
 /// The body of `POST /auth/organizations/{id}/sso`, which sets up or
-/// changes the organization's single sign-on. Saving reads the issuer's
-/// discovery document, so a mistyped issuer fails at once. A new issuer or
-/// client ID forgets the identities the old one gave: people sign in again
-/// and join the accounts with their addresses.
+/// changes the organization's single sign-on. Saving an OpenID Connect
+/// connection reads the issuer's discovery document, and a SAML one reads
+/// its certificates, so a mistake fails at once. Another protocol, issuer,
+/// or client ID forgets the identities the old one gave: people sign in
+/// again and join the accounts with their addresses.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SaveSsoConnection {
 	/// What people call the provider, such as "Okta".
 	pub name: String,
-	/// The provider's issuer, such as `https://acme.okta.com`.
+	/// Which protocol it speaks: OpenID Connect unless it says.
+	#[serde(default)]
+	pub protocol: crate::SsoProtocol,
+	/// OpenID Connect: the provider's issuer, such as
+	/// `https://acme.okta.com`. SAML: the identity provider's entity ID, or
+	/// empty to read it from `metadata`.
+	#[serde(default)]
 	pub issuer: String,
-	/// The app's client ID there.
+	/// OpenID Connect: the app's client ID there.
+	#[serde(default)]
 	pub client_id: String,
-	/// The client secret: `None` keeps the one kept already, and an empty
-	/// one makes it a public client.
+	/// OpenID Connect: the client secret. `None` keeps the one kept
+	/// already, and an empty one makes it a public client.
 	#[serde(default)]
 	pub client_secret: Option<String>,
+	/// SAML: the identity provider's metadata, as its XML or the `https`
+	/// URL it's at. It fills in the entity ID, the SSO URL, and the
+	/// certificates where they're left out.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub metadata: Option<String>,
+	/// SAML: where the identity provider takes sign-in requests by HTTP
+	/// redirect. `None` keeps the one kept already, or reads `metadata`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub sso_url: Option<String>,
+	/// SAML: the certificates it signs with, as PEM, one after another.
+	/// `None` keeps the ones kept already, or reads `metadata`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub certificates: Option<String>,
 	/// Whether people sign in through it now.
 	#[serde(default)]
 	pub enabled: bool,
@@ -2105,8 +2170,10 @@ impl std::fmt::Debug for SaveSsoConnection {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		f.debug_struct("SaveSsoConnection")
 			.field("name", &self.name)
+			.field("protocol", &self.protocol)
 			.field("issuer", &self.issuer)
 			.field("client_id", &self.client_id)
+			.field("sso_url", &self.sso_url)
 			.field("enabled", &self.enabled)
 			.field("trust_idp_mfa", &self.trust_idp_mfa)
 			.finish_non_exhaustive()

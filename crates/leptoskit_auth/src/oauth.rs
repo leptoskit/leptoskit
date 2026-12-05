@@ -48,6 +48,8 @@ use crate::secrets;
 
 mod catalog;
 mod profiles;
+#[cfg(feature = "saml")]
+mod saml;
 
 pub use catalog::FACEBOOK_GRAPH_VERSION;
 pub use catalog::GITLAB_COM;
@@ -86,15 +88,24 @@ pub(crate) enum FlowProvider<'a> {
 		allow(dead_code, reason = "only organizations set up single sign-on")
 	)]
 	Organization(Box<Provider>),
+	/// An organization's single sign-on over SAML.
+	#[cfg(feature = "saml")]
+	Saml(Box<crate::saml::IdentityProvider>),
 }
 
-impl std::ops::Deref for FlowProvider<'_> {
-	type Target = Provider;
-
-	fn deref(&self) -> &Provider {
+impl FlowProvider<'_> {
+	/// The OAuth or OpenID Connect provider: `None` for SAML, whose flow
+	/// is its own.
+	#[cfg_attr(
+		not(feature = "saml"),
+		allow(clippy::unnecessary_wraps, reason = "only SAML has no OAuth provider")
+	)]
+	fn oauth(&self) -> Option<&Provider> {
 		match self {
-			Self::Configured(provider) => provider,
-			Self::Organization(provider) => provider,
+			Self::Configured(provider) => Some(provider),
+			Self::Organization(provider) => Some(provider),
+			#[cfg(feature = "saml")]
+			Self::Saml(_) => None,
 		}
 	}
 }
@@ -1110,6 +1121,36 @@ impl Providers {
 		})
 	}
 
+	/// The text at `url`, such as a SAML identity provider's metadata:
+	/// `https`, and for organizations' providers at a public address.
+	#[cfg(feature = "saml")]
+	pub(crate) async fn text(&self, url: &str) -> Result<String> {
+		if !self.allows(url) {
+			return Err(AuthError::Provider(format!("{url} isn't an https URL")));
+		}
+
+		let request = ProviderRequest {
+			method: "GET",
+			url: url.to_owned(),
+			headers: vec![(
+				"accept".into(),
+				"application/samlmetadata+xml, application/xml, text/xml".into(),
+			)],
+			body: None,
+		};
+		let response = self.send(request).await?;
+
+		if !(200..300).contains(&response.status) {
+			return Err(AuthError::Provider(format!(
+				"{url} answered {}",
+				response.status
+			)));
+		}
+
+		String::from_utf8(response.body)
+			.map_err(|_| AuthError::Provider(format!("{url} answered with text that isn't UTF-8")))
+	}
+
 	/// The provider's endpoints: fixed, or from its discovery document,
 	/// whose issuer must be exactly the one configured.
 	pub(crate) async fn endpoints(&self, provider: &Provider) -> Result<Endpoints> {
@@ -1978,8 +2019,13 @@ impl Auth {
 			let organization = organization
 				.parse()
 				.map_err(|_| AuthError::UnknownProvider)?;
-			let provider = self.sso_provider(organization).await?;
-			return Ok(FlowProvider::Organization(Box::new(provider)));
+			return Ok(match self.sso_provider(organization).await? {
+				crate::organizations::SsoProvider::Oidc(provider) => {
+					FlowProvider::Organization(provider)
+				}
+				#[cfg(feature = "saml")]
+				crate::organizations::SsoProvider::Saml(provider) => FlowProvider::Saml(provider),
+			});
 		}
 
 		self.provider(id).map(FlowProvider::Configured)
@@ -2269,13 +2315,21 @@ impl Auth {
 		request: &RequestInfo,
 	) -> Result<ProviderStart> {
 		let resolved = self.flow_provider(provider).await?;
-		let provider: &Provider = &resolved;
 
-		if me.is_some() && matches!(resolved, FlowProvider::Organization(_)) {
+		if me.is_some() && !matches!(resolved, FlowProvider::Configured(_)) {
 			return Err(AuthError::Unsupported(
 				"single sign-on signs people in; it doesn't connect to an account",
 			));
 		}
+
+		#[cfg(feature = "saml")]
+		if let FlowProvider::Saml(idp) = &resolved {
+			return self
+				.begin_saml(provider, idp, redirect_to, native, options, request)
+				.await;
+		}
+
+		let provider = resolved.oauth().ok_or(AuthError::UnknownProvider)?;
 
 		let redirect_to = crate::providers::return_path(redirect_to)?;
 		let options = if me.is_none() {
@@ -2451,6 +2505,7 @@ impl Auth {
 			state: finish.state.clone(),
 			error: finish.error.clone(),
 			user: finish.user.clone(),
+			saml_response: None,
 		};
 
 		let (flow, profile) = match &finish.id_token {
@@ -2544,7 +2599,15 @@ impl Auth {
 		mode: Mode,
 	) -> Result<(Flow, ProviderProfile)> {
 		let resolved = self.flow_provider(provider_id).await?;
-		let provider: &Provider = &resolved;
+
+		#[cfg(feature = "saml")]
+		if let FlowProvider::Saml(idp) = &resolved {
+			return self
+				.saml_profile(provider_id, idp, binding, params, mode)
+				.await;
+		}
+
+		let provider = resolved.oauth().ok_or(AuthError::UnknownProvider)?;
 
 		if let Some(error) = &params.error {
 			return Err(refusal(error));

@@ -169,7 +169,7 @@ organizations = ["server", "dep:reqwest", "dep:tokio", "tokio/net"]
 ## SAML 2.0 single sign-on for organizations, beside OpenID Connect: an
 ## organization's identity provider signs its people in with a SAML
 ## response, checked by a strict subset of XML signatures written for it.
-## Being built: so far it has the signature checks, and no sign-in yet.
+## Browsers sign in through it; native apps can't yet.
 saml = ["organizations", "oauth", "dep:roxmltree", "dep:x509-cert"]
 ## Solana wallets: linking with Sign-In With Solana proofs, fresh proofs,
 ## and optional sign-in, verified as ed25519. Needs `[auth] origin`, whose

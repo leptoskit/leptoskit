@@ -142,6 +142,12 @@ mod provider_tokens;
 mod providers;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod rotate;
+#[cfg(all(feature = "saml", any(feature = "postgres", feature = "sqlite")))]
+#[cfg_attr(
+	not(feature = "axum"),
+	allow(dead_code, reason = "the provider routes finish the flows")
+)]
+mod saml;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod secrets;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
@@ -152,10 +158,10 @@ mod totp;
 mod user_agent;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod wallets;
-#[cfg(feature = "saml")]
+#[cfg(all(feature = "saml", any(feature = "postgres", feature = "sqlite")))]
 #[cfg_attr(
-	not(test),
-	expect(dead_code, reason = "SAML sign-in, which reads it, is the next step")
+	not(feature = "axum"),
+	allow(dead_code, reason = "the provider routes finish the flows")
 )]
 mod xmldsig;
 

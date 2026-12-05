@@ -46,10 +46,31 @@ use crate::SaveSsoConnection;
 use crate::SignedIn;
 use crate::SsoConnection;
 use crate::SsoConnectionInfo;
+use crate::SsoProtocol;
 use crate::SsoRoute;
 use crate::auth::finish;
 use crate::oauth::SSO_PREFIX;
 use crate::providers::ProviderProfile;
+
+/// What an organization's single sign-on signs in with.
+pub(crate) enum SsoProvider {
+	/// An OpenID Connect provider.
+	Oidc(Box<Provider>),
+	/// A SAML identity provider.
+	#[cfg(feature = "saml")]
+	Saml(Box<crate::saml::IdentityProvider>),
+}
+
+/// A connection's settings, checked, as they're kept.
+struct Settings {
+	protocol: SsoProtocol,
+	issuer: String,
+	client_id: Option<String>,
+	/// The client secret, sealed.
+	client_secret: Option<Vec<u8>>,
+	sso_url: Option<String>,
+	certificates: Option<String>,
+}
 
 /// What an organization's provider may sign someone in as, once checked.
 pub(crate) struct SsoSignIn {
@@ -88,20 +109,23 @@ impl Auth {
 	}
 
 	/// Sets up `organization`'s single sign-on, or changes it, after a
-	/// fresh sign-in: reads the issuer's discovery document, then keeps the
-	/// connection, its secret sealed with the server's keys. A new issuer or
-	/// client ID forgets the identities the old one gave, since its subjects
-	/// may name other people: each signs in again and joins the account
-	/// with their address.
+	/// fresh sign-in. For OpenID Connect, reads the issuer's discovery
+	/// document, then keeps the connection, its secret sealed with the
+	/// server's keys. For SAML, reads the identity provider's metadata when
+	/// it's given, and its certificates. Another protocol, issuer, or
+	/// client ID forgets the identities the old one gave, since its
+	/// subjects may name other people: each signs in again and joins the
+	/// account with their address.
 	///
 	/// # Errors
 	///
-	/// [`AuthError::OrganizationRefused`] for a missing name or client ID,
-	/// or an issuer that isn't `https` at a public address;
-	/// [`AuthError::SsoIssuer`] when its discovery document can't be read
-	/// or doesn't check out; [`AuthError::StepUpRequired`] or
-	/// [`AuthError::Reauthenticate`] without a fresh sign-in; as
-	/// [`Auth::organization_sso`].
+	/// [`AuthError::OrganizationRefused`] for a missing name, client ID,
+	/// entity ID, or SSO URL, or an issuer that isn't `https` at a public
+	/// address; [`AuthError::SsoIssuer`] when its discovery document,
+	/// metadata, or certificates can't be read or don't check out;
+	/// [`AuthError::Unsupported`] for SAML without the `saml` feature;
+	/// [`AuthError::StepUpRequired`] or [`AuthError::Reauthenticate`]
+	/// without a fresh sign-in; as [`Auth::organization_sso`].
 	pub async fn save_organization_sso(
 		&self,
 		me: &SignedIn,
@@ -114,8 +138,6 @@ impl Auth {
 		permit(options, &mine, MANAGE_SSO)?;
 		self.require_fresh(&self.inner.db, me).await?;
 		let name = save.name.trim();
-		let issuer = save.issuer.trim().trim_end_matches('/');
-		let client_id = save.client_id.trim();
 
 		if name.is_empty() || name.chars().count() > 100 {
 			return Err(AuthError::OrganizationRefused(
@@ -123,76 +145,43 @@ impl Auth {
 			));
 		}
 
-		if client_id.is_empty() || client_id.len() > 512 {
-			return Err(AuthError::OrganizationRefused(
-				"enter the client ID the provider gave this app",
-			));
-		}
-
-		let plain = url::Url::parse(issuer)
-			.is_ok_and(|url| url.query().is_none() && url.fragment().is_none());
-
-		if issuer.len() > 2048 || !plain || crate::net::refusal(issuer).is_some() {
-			return Err(AuthError::OrganizationRefused(
-				"the issuer must be an https URL on the public internet, such as \
-				 https://acme.okta.com",
-			));
-		}
-
 		let existing = connection_of(&self.inner.db, organization).await?;
-		let secret = match &save.client_secret {
-			None => existing
-				.as_ref()
-				.map(|row| self.open_secret(row))
-				.transpose()?
-				.flatten(),
-			Some(secret) if secret.trim().is_empty() => None,
-			Some(secret) => Some(secret.trim().to_owned()),
+		let settings = match save.protocol {
+			SsoProtocol::Oidc => {
+				self.oidc_settings(organization, name, save, existing.as_ref())
+					.await?
+			}
+			SsoProtocol::Saml => self.saml_settings(save, existing.as_ref()).await?,
 		};
-		// Read the discovery document now, so a mistyped issuer fails here
-		// rather than when someone signs in.
-		let checking = Provider::oidc(
-			provider_id(organization),
-			name,
-			issuer,
-			client_id,
-			secret.clone(),
-		)?;
-		self.inner
-			.organization_providers
-			.endpoints(&checking)
-			.await
-			.map_err(|error| {
-				let why = match error {
-					AuthError::Provider(why) => why,
-					other => other.to_string(),
-				};
-				AuthError::SsoIssuer(format!(
-					"the issuer's OpenID Connect discovery document didn't check out: {why}"
-				))
-			})?;
-		let sealed = secret
-			.map(|secret| {
-				let id = organization.to_string();
-				self.inner
-					.keys
-					.seal(&secret_context(&id), secret.as_bytes())
-			})
-			.transpose()?;
 		let tx = self.inner.db.begin().await?;
 		let result = async {
 			let saved = match &existing {
 				Some(row) => {
-					if row.issuer != issuer || row.client_id != client_id {
+					if row.protocol != settings.protocol
+						|| row.issuer != settings.issuer
+						|| row.client_id != settings.client_id
+					{
 						forget_identities(&tx, organization).await?;
 					}
 
 					SsoConnection::update()
 						.filter(|connection| connection.id.eq(row.id))
 						.set(|connection| connection.name, name.to_owned())
-						.set(|connection| connection.issuer, issuer.to_owned())
-						.set(|connection| connection.client_id, client_id.to_owned())
-						.set(|connection| connection.client_secret, sealed.clone())
+						.set(|connection| connection.protocol, settings.protocol)
+						.set(|connection| connection.issuer, settings.issuer.clone())
+						.set(
+							|connection| connection.client_id,
+							settings.client_id.clone(),
+						)
+						.set(
+							|connection| connection.client_secret,
+							settings.client_secret.clone(),
+						)
+						.set(|connection| connection.sso_url, settings.sso_url.clone())
+						.set(
+							|connection| connection.certificates,
+							settings.certificates.clone(),
+						)
 						.set(|connection| connection.enabled, save.enabled)
 						.set(|connection| connection.trust_idp_mfa, save.trust_idp_mfa)
 						.run(&tx)
@@ -203,9 +192,12 @@ impl Auth {
 					NewSsoConnection {
 						organization_id: organization,
 						name: name.to_owned(),
-						issuer: issuer.to_owned(),
-						client_id: client_id.to_owned(),
-						client_secret: sealed.clone(),
+						protocol: settings.protocol,
+						issuer: settings.issuer.clone(),
+						client_id: settings.client_id.clone(),
+						client_secret: settings.client_secret.clone(),
+						sso_url: settings.sso_url.clone(),
+						certificates: settings.certificates.clone(),
 						enabled: save.enabled,
 						trust_idp_mfa: save.trust_idp_mfa,
 						created_by: Some(me.account),
@@ -227,6 +219,208 @@ impl Auth {
 		.await;
 		let saved = finish(tx, result).await?;
 		self.sso_of(organization, Some(&saved)).await
+	}
+
+	/// The settings of an OpenID Connect connection, checked: its client
+	/// ID, and an issuer whose discovery document is read now, so a
+	/// mistyped one fails here rather than when someone signs in.
+	async fn oidc_settings(
+		&self,
+		organization: Id<Organization>,
+		name: &str,
+		save: &SaveSsoConnection,
+		existing: Option<&SsoConnection>,
+	) -> Result<Settings> {
+		let issuer = save.issuer.trim().trim_end_matches('/');
+		let client_id = save.client_id.trim();
+
+		if client_id.is_empty() || client_id.len() > 512 {
+			return Err(AuthError::OrganizationRefused(
+				"enter the client ID the provider gave this app",
+			));
+		}
+
+		let plain = url::Url::parse(issuer)
+			.is_ok_and(|url| url.query().is_none() && url.fragment().is_none());
+
+		if issuer.len() > 2048 || !plain || crate::net::refusal(issuer).is_some() {
+			return Err(AuthError::OrganizationRefused(
+				"the issuer must be an https URL on the public internet, such as \
+				 https://acme.okta.com",
+			));
+		}
+
+		let secret = match &save.client_secret {
+			None => existing
+				.map(|row| self.open_secret(row))
+				.transpose()?
+				.flatten(),
+			Some(secret) if secret.trim().is_empty() => None,
+			Some(secret) => Some(secret.trim().to_owned()),
+		};
+		let checking = Provider::oidc(
+			provider_id(organization),
+			name,
+			issuer,
+			client_id,
+			secret.clone(),
+		)?;
+		self.inner
+			.organization_providers
+			.endpoints(&checking)
+			.await
+			.map_err(|error| {
+				let why = match error {
+					AuthError::Provider(why) => why,
+					other => other.to_string(),
+				};
+				AuthError::SsoIssuer(format!(
+					"the issuer's OpenID Connect discovery document didn't check out: {why}"
+				))
+			})?;
+		let client_secret = secret
+			.map(|secret| {
+				let id = organization.to_string();
+				self.inner
+					.keys
+					.seal(&secret_context(&id), secret.as_bytes())
+			})
+			.transpose()?;
+
+		Ok(Settings {
+			protocol: SsoProtocol::Oidc,
+			issuer: issuer.to_owned(),
+			client_id: Some(client_id.to_owned()),
+			client_secret,
+			sso_url: None,
+			certificates: None,
+		})
+	}
+
+	/// The settings of a SAML connection, checked: the entity ID, SSO URL,
+	/// and certificates given, or else read from the metadata, or else the
+	/// ones kept.
+	#[cfg(feature = "saml")]
+	async fn saml_settings(
+		&self,
+		save: &SaveSsoConnection,
+		existing: Option<&SsoConnection>,
+	) -> Result<Settings> {
+		let metadata = match save
+			.metadata
+			.as_deref()
+			.map(str::trim)
+			.filter(|metadata| !metadata.is_empty())
+		{
+			None => None,
+			Some(metadata) => {
+				let fetched;
+				let xml = if metadata.starts_with('<') {
+					metadata
+				} else {
+					fetched = self
+						.inner
+						.organization_providers
+						.text(metadata)
+						.await
+						.map_err(|error| {
+							let why = match error {
+								AuthError::Provider(why) => why,
+								other => other.to_string(),
+							};
+							AuthError::SsoIssuer(format!(
+								"the identity provider's metadata couldn't be read: {why}"
+							))
+						})?;
+					&fetched
+				};
+				let read = crate::saml::read_metadata(xml).map_err(|why| {
+					AuthError::SsoIssuer(format!(
+						"the identity provider's metadata didn't check out: {why}"
+					))
+				})?;
+				Some(read)
+			}
+		};
+		let kept = existing.filter(|row| row.protocol == SsoProtocol::Saml);
+		let given = |value: Option<&str>| {
+			value
+				.map(str::trim)
+				.filter(|value| !value.is_empty())
+				.map(str::to_owned)
+		};
+		let issuer = given(Some(&save.issuer))
+			.or_else(|| metadata.as_ref().map(|read| read.entity_id.clone()))
+			.ok_or(AuthError::OrganizationRefused(
+				"enter the identity provider's entity ID, or its metadata",
+			))?;
+		let sso_url = given(save.sso_url.as_deref())
+			.or_else(|| metadata.as_ref().map(|read| read.sso_url.clone()))
+			.or_else(|| kept.and_then(|row| row.sso_url.clone()))
+			.ok_or(AuthError::OrganizationRefused(
+				"enter the identity provider's single sign-on URL, or its metadata",
+			))?;
+		let certificates = given(save.certificates.as_deref())
+			.or_else(|| metadata.as_ref().map(|read| read.certificates.clone()))
+			.or_else(|| kept.and_then(|row| row.certificates.clone()))
+			.ok_or(AuthError::OrganizationRefused(
+				"enter the certificate the identity provider signs with, or its metadata",
+			))?;
+
+		if issuer.len() < 9 || issuer.len() > 1024 || issuer.contains(char::is_whitespace) {
+			return Err(AuthError::OrganizationRefused(
+				"the entity ID must be 9 to 1,024 characters with no spaces, as the identity \
+				 provider shows it",
+			));
+		}
+
+		let secure = url::Url::parse(&sso_url)
+			.is_ok_and(|url| url.scheme() == "https" && url.fragment().is_none());
+
+		if sso_url.len() > 2048 || !secure {
+			return Err(AuthError::OrganizationRefused(
+				"the single sign-on URL must be an https URL, as the identity provider shows it",
+			));
+		}
+
+		let pems = crate::saml::split_certificates(&certificates);
+
+		if pems.is_empty() || pems.len() > 4 {
+			return Err(AuthError::OrganizationRefused(
+				"give one to four certificates the identity provider signs with",
+			));
+		}
+
+		for pem in &pems {
+			crate::xmldsig::Certificate::read(pem).map_err(|why| {
+				AuthError::SsoIssuer(format!("a certificate didn't check out: {why}"))
+			})?;
+		}
+
+		Ok(Settings {
+			protocol: SsoProtocol::Saml,
+			issuer,
+			client_id: None,
+			client_secret: None,
+			sso_url: Some(sso_url),
+			certificates: Some(pems.concat()),
+		})
+	}
+
+	#[cfg(not(feature = "saml"))]
+	#[allow(
+		clippy::unused_async,
+		clippy::unused_async_trait_impl,
+		reason = "it stands in for SAML"
+	)]
+	async fn saml_settings(
+		&self,
+		_save: &SaveSsoConnection,
+		_existing: Option<&SsoConnection>,
+	) -> Result<Settings> {
+		Err(AuthError::Unsupported(
+			"SAML single sign-on needs the server's `saml` feature",
+		))
 	}
 
 	/// Takes away `organization`'s single sign-on, and the identities it
@@ -315,7 +509,7 @@ impl Auth {
 
 	/// The provider `organization`'s connection signs in with, while it's
 	/// on.
-	pub(crate) async fn sso_provider(&self, organization: Id<Organization>) -> Result<Provider> {
+	pub(crate) async fn sso_provider(&self, organization: Id<Organization>) -> Result<SsoProvider> {
 		self.organization_options()
 			.map_err(|_| AuthError::UnknownProvider)?;
 		let row = SsoConnection::query()
@@ -323,14 +517,39 @@ impl Auth {
 			.first(&self.inner.db)
 			.await?
 			.ok_or(AuthError::UnknownProvider)?;
-		let secret = self.open_secret(&row)?;
-		Provider::oidc(
-			provider_id(organization),
-			row.name,
-			row.issuer,
-			row.client_id,
-			secret,
-		)
+
+		match row.protocol {
+			SsoProtocol::Oidc => {
+				let secret = self.open_secret(&row)?;
+				let client_id = row.client_id.ok_or(AuthError::UnknownProvider)?;
+				let provider = Provider::oidc(
+					provider_id(organization),
+					row.name,
+					row.issuer,
+					client_id,
+					secret,
+				)?;
+				Ok(SsoProvider::Oidc(Box::new(provider)))
+			}
+			#[cfg(feature = "saml")]
+			SsoProtocol::Saml => {
+				let keys = crate::saml::split_certificates(
+					row.certificates.as_deref().unwrap_or_default(),
+				)
+				.iter()
+				.filter_map(|pem| crate::xmldsig::PublicKey::from_certificate(pem).ok())
+				.collect();
+				Ok(SsoProvider::Saml(Box::new(crate::saml::IdentityProvider {
+					name: row.name,
+					entity_id: row.issuer,
+					sso_url: row.sso_url.ok_or(AuthError::UnknownProvider)?,
+					keys,
+				})))
+			}
+			// Without SAML, a SAML connection signs no one in.
+			#[cfg(not(feature = "saml"))]
+			SsoProtocol::Saml => Err(AuthError::UnknownProvider),
+		}
 	}
 
 	/// Checks what an organization's provider said before it signs anyone
@@ -455,23 +674,54 @@ impl Auth {
 			.map(|domain| domain.domain)
 			.collect();
 
+		#[cfg(feature = "saml")]
+		let saml = Some(self.saml_service_provider(organization)?);
+		#[cfg(not(feature = "saml"))]
+		let saml = None;
+
 		Ok(OrganizationSso {
 			// It names the organization, so it's known before the connection
 			// is set up, while the app is being registered at the provider.
 			redirect_uri: self.redirect_uri_for(&provider_id(organization))?,
+			saml,
 			domains,
 			connection: row.map(|row| SsoConnectionInfo {
 				id: row.id,
 				name: row.name.clone(),
+				protocol: row.protocol,
 				issuer: row.issuer.clone(),
 				client_id: row.client_id.clone(),
 				has_secret: row.client_secret.is_some(),
+				sso_url: row.sso_url.clone(),
+				certificates: certificates_of(row),
 				enabled: row.enabled,
 				trust_idp_mfa: row.trust_idp_mfa,
 				created_at: row.created_at,
 				updated_at: row.updated_at,
 			}),
 		})
+	}
+}
+
+/// The certificates a SAML connection signs with, as those who set it up
+/// see them.
+fn certificates_of(row: &SsoConnection) -> Vec<crate::SsoCertificate> {
+	#[cfg(feature = "saml")]
+	{
+		crate::saml::split_certificates(row.certificates.as_deref().unwrap_or_default())
+			.iter()
+			.filter_map(|pem| crate::xmldsig::Certificate::read(pem).ok())
+			.map(|certificate| crate::SsoCertificate {
+				subject: certificate.subject,
+				sha256: certificate.sha256,
+				expires_at: certificate.expires_at,
+			})
+			.collect()
+	}
+	#[cfg(not(feature = "saml"))]
+	{
+		let _ = row;
+		Vec::new()
 	}
 }
 
