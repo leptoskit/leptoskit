@@ -154,6 +154,7 @@ crate::local::local! {
 /// strings an app keeps passing are first looked for in a small table
 /// placed by their length and the bytes at each end, then compared whole.
 struct ParsedCache {
+	generation: usize,
 	by_text: std::collections::HashMap<Rc<str>, Tailwind, crate::hash::FastHash>,
 	/// Two slots per set, the newer first, so two strings that land in the
 	/// same set both stay.
@@ -163,12 +164,23 @@ struct ParsedCache {
 impl ParsedCache {
 	const fn new() -> Self {
 		Self {
+			generation: 0,
 			by_text: std::collections::HashMap::with_hasher(crate::hash::FastHash::new()),
 			recent: [const { None }; 2 << RECENT_BITS],
 		}
 	}
 
+	fn sync_theme_generation(&mut self) {
+		let current = Theme::generation();
+		if self.generation != current {
+			self.generation = current;
+			self.by_text.clear();
+			self.recent = [const { None }; 2 << RECENT_BITS];
+		}
+	}
+
 	fn get(&mut self, classes: &str) -> Option<Tailwind> {
+		self.sync_theme_generation();
 		let set = recent_set(classes);
 
 		for slot in &self.recent[set..set + 2] {
@@ -187,6 +199,7 @@ impl ParsedCache {
 	}
 
 	fn insert(&mut self, classes: &str, parsed: &Tailwind) {
+		self.sync_theme_generation();
 		// Generated class strings could grow without bound; starting over
 		// keeps the cache small, and the next render refills it.
 		if self.by_text.len() >= PARSED_LIMIT {
@@ -324,6 +337,9 @@ struct Conditions {
 	/// `hover:`, while a mouse pointer rests over the element. The web
 	/// only: native hosts never apply it.
 	hover: bool,
+	/// `focus-visible:`, while the element has visible keyboard focus. The web
+	/// only: native hosts draw their own focus rings.
+	focus_visible: bool,
 	/// `starting:`, the look a widget enters from, as CSS
 	/// `@starting-style`. It never applies on its own.
 	starting: bool,
@@ -684,6 +700,10 @@ impl Rule {
 	/// Writes the rule within its conditions other than `dark`, which the
 	/// caller expresses through `root`, a selector for the document root.
 	fn css(&self, css: &mut String, scope: Option<&str>, root: Option<&str>) {
+		if self.declarations.is_empty() {
+			return;
+		}
+
 		let conditions = self.conditions;
 		let mut wrappers = 0;
 
@@ -727,6 +747,10 @@ impl Rule {
 			css.push_str(":hover:not([aria-disabled=true])");
 		}
 
+		if conditions.focus_visible {
+			css.push_str(":focus-visible:not([aria-disabled=true])");
+		}
+
 		if conditions.active {
 			css.push_str(":active:not([aria-disabled=true])");
 		}
@@ -744,8 +768,26 @@ impl Rule {
 		}
 	}
 
+	fn passthrough(class: &str) -> Self {
+		Self {
+			class: class.to_owned(),
+			conditions: Conditions::default(),
+			important: false,
+			order: u16::MAX,
+			declarations: Vec::new(),
+		}
+	}
+
 	fn parse(class: &str) -> Result<Self, String> {
-		let mut parts = split_variants(class)?;
+		let mut parts = match split_variants(class) {
+			Ok(parts) => parts,
+			Err(err) => {
+				if Theme::allow_unknown_classes() || Theme::is_allowed_class(class) {
+					return Ok(Self::passthrough(class));
+				}
+				return Err(err);
+			}
+		};
 		let utility = parts.pop().ok_or("empty utility")?;
 		let mut conditions = Conditions::default();
 
@@ -770,9 +812,18 @@ impl Rule {
 				continue;
 			}
 
+			if variant == "focus-visible" {
+				conditions.focus_visible = true;
+				continue;
+			}
+
 			if let Some(name) = variant.strip_prefix("max-") {
-				let breakpoint =
-					breakpoint(name).ok_or_else(|| format!("unsupported variant `{variant}`"))?;
+				let Some(breakpoint) = breakpoint(name) else {
+					if Theme::allow_unknown_classes() || Theme::is_allowed_class(class) {
+						return Ok(Self::passthrough(class));
+					}
+					return Err(format!("unsupported variant `{variant}`"));
+				};
 				conditions.max_width = Some(
 					conditions
 						.max_width
@@ -786,8 +837,12 @@ impl Rule {
 				.strip_prefix("min-")
 				.filter(|name| name.starts_with('['))
 				.unwrap_or(variant);
-			let breakpoint =
-				breakpoint(minimum).ok_or_else(|| format!("unsupported variant `{variant}`"))?;
+			let Some(breakpoint) = breakpoint(minimum) else {
+				if Theme::allow_unknown_classes() || Theme::is_allowed_class(class) {
+					return Ok(Self::passthrough(class));
+				}
+				return Err(format!("unsupported variant `{variant}`"));
+			};
 			conditions.min_width = Some(
 				conditions
 					.min_width
@@ -803,7 +858,18 @@ impl Rule {
 		let important = utility.starts_with('!') || utility.ends_with('!');
 		let utility = utility.strip_prefix('!').unwrap_or(utility);
 		let utility = utility.strip_suffix('!').unwrap_or(utility);
-		let (order, declarations) = utility::parse(utility)?;
+		let (order, declarations) = match utility::parse(utility) {
+			Ok(parsed) => parsed,
+			Err(err) => {
+				if Theme::allow_unknown_classes()
+					|| Theme::is_allowed_class(class)
+					|| Theme::is_allowed_class(utility)
+				{
+					return Ok(Self::passthrough(class));
+				}
+				return Err(err);
+			}
+		};
 
 		// Native hosts never hover, so a hover may change how an element
 		// looks but never its layout or anything a reader would miss.
@@ -817,6 +883,20 @@ impl Rule {
 			return Err("`hover` may only change colors, opacity, and the cursor".to_owned());
 		}
 
+		// Native hosts draw their own focus rings, so `focus-visible:` is
+		// web-only visual polish and never shifts layout.
+		if conditions.focus_visible
+			&& !declarations.iter().all(|declaration| {
+				matches!(
+					declaration,
+					Declaration::Color(..) | Declaration::Opacity(_) | Declaration::Cursor(_)
+				)
+			}) {
+			return Err(
+				"`focus-visible` may only change colors, opacity, and the cursor".to_owned(),
+			);
+		}
+
 		Ok(Self {
 			class: class.to_owned(),
 			conditions,
@@ -826,11 +906,25 @@ impl Rule {
 		})
 	}
 
-	fn precedence(&self) -> (bool, bool, bool, bool, bool, u16, Reverse<u16>, u16, &str) {
+	fn precedence(
+		&self,
+	) -> (
+		bool,
+		bool,
+		bool,
+		bool,
+		bool,
+		bool,
+		u16,
+		Reverse<u16>,
+		u16,
+		&str,
+	) {
 		(
 			self.important,
 			self.conditions.starting,
 			self.conditions.active,
+			self.conditions.focus_visible,
 			self.conditions.hover,
 			self.conditions.dark,
 			self.conditions.min_width.unwrap_or(0),
@@ -850,6 +944,7 @@ impl Conditions {
 	/// conditions hold, whether or not it is a `starting:` rule.
 	fn active_when_starting(self, context: &StyleContext) -> bool {
 		!self.hover
+			&& !self.focus_visible
 			&& (!self.dark || context.dark)
 			&& (!self.active || context.active)
 			&& self

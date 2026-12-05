@@ -6,12 +6,21 @@
 //! tree; clear or replace them between tests and screens. Values from
 //! `leptoskit.toml`'s `[theme]` table install through [`Theme::install_maps`].
 
+use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
 
 use crate::Color;
 use crate::hash::FastHash;
+
+static THEME_GENERATION: AtomicUsize = AtomicUsize::new(1);
+
+fn bump_generation() {
+	THEME_GENERATION.fetch_add(1, Ordering::Relaxed);
+}
 
 thread_local! {
 	#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
@@ -20,6 +29,9 @@ thread_local! {
 	#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
 	static LENGTHS: RefCell<HashMap<Box<str>, ThemeLength, FastHash>> =
 		const { RefCell::new(HashMap::with_hasher(FastHash::new())) };
+	#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
+	static ALLOWED_CLASSES: RefCell<Vec<Box<str>>> = const { RefCell::new(Vec::new()) };
+	static ALLOW_UNKNOWN_CLASSES: Cell<bool> = const { Cell::new(false) };
 }
 
 /// A length token stored in [`Theme`], matching the absolute units the
@@ -89,6 +101,10 @@ impl ThemeLength {
 pub struct Theme;
 
 impl Theme {
+	pub(super) fn generation() -> usize {
+		THEME_GENERATION.load(Ordering::Relaxed)
+	}
+
 	/// Records `name` → `color`. `name` may be `--brand` or `brand`; both
 	/// store as `--brand`.
 	pub fn set_color(name: impl AsRef<str>, color: Color) {
@@ -96,6 +112,7 @@ impl Theme {
 		COLORS.with(|colors| {
 			colors.borrow_mut().insert(name, color);
 		});
+		bump_generation();
 	}
 
 	/// Records `name` → `length`. `name` may be `--gap` or `gap`.
@@ -104,6 +121,7 @@ impl Theme {
 		LENGTHS.with(|lengths| {
 			lengths.borrow_mut().insert(name, length);
 		});
+		bump_generation();
 	}
 
 	/// The color for `name`, if one was set. Accepts `--brand` or `brand`.
@@ -129,6 +147,7 @@ impl Theme {
 				colors.insert(normalize_name(name.as_ref()), color);
 			}
 		});
+		bump_generation();
 	}
 
 	/// Replaces every length with `entries`, leaving colors alone.
@@ -140,10 +159,92 @@ impl Theme {
 				lengths.insert(normalize_name(name.as_ref()), length);
 			}
 		});
+		bump_generation();
+	}
+
+	/// Allows an external CSS class name or trailing-`*` prefix pattern (for
+	/// example `"bg-brand-700"` or `"bg-brand-*"`) to pass through
+	/// [`super::Tailwind::parse`] when styled by an app-supplied stylesheet.
+	pub fn allow_class(pattern: impl AsRef<str>) {
+		let pattern = pattern.as_ref().trim();
+		if pattern.is_empty() {
+			return;
+		}
+		ALLOWED_CLASSES.with(|allowed| {
+			let mut allowed = allowed.borrow_mut();
+			if !allowed.iter().any(|existing| existing.as_ref() == pattern) {
+				allowed.push(pattern.into());
+			}
+		});
+		bump_generation();
+	}
+
+	/// Adds multiple external CSS class names or trailing-`*` prefix patterns
+	/// to the passthrough allow-list.
+	pub fn allow_classes(patterns: impl IntoIterator<Item = impl AsRef<str>>) {
+		ALLOWED_CLASSES.with(|allowed| {
+			let mut allowed = allowed.borrow_mut();
+			for pattern in patterns {
+				let pattern = pattern.as_ref().trim();
+				if !pattern.is_empty()
+					&& !allowed.iter().any(|existing| existing.as_ref() == pattern)
+				{
+					allowed.push(pattern.into());
+				}
+			}
+		});
+		bump_generation();
+	}
+
+	/// Replaces the external CSS class passthrough allow-list.
+	pub fn replace_allowed_classes(patterns: impl IntoIterator<Item = impl AsRef<str>>) {
+		ALLOWED_CLASSES.with(|allowed| {
+			let mut allowed = allowed.borrow_mut();
+			allowed.clear();
+			for pattern in patterns {
+				let pattern = pattern.as_ref().trim();
+				if !pattern.is_empty()
+					&& !allowed.iter().any(|existing| existing.as_ref() == pattern)
+				{
+					allowed.push(pattern.into());
+				}
+			}
+		});
+		bump_generation();
+	}
+
+	/// Whether `class` matches an entry in the external CSS allow-list.
+	#[must_use]
+	pub fn is_allowed_class(class: &str) -> bool {
+		ALLOWED_CLASSES.with(|allowed| {
+			allowed.borrow().iter().any(|pattern| {
+				pattern.strip_suffix('*').map_or_else(
+					|| pattern.as_ref() == class,
+					|prefix| class.starts_with(prefix),
+				)
+			})
+		})
+	}
+
+	/// Controls whether unrecognized class tokens pass through verbatim into
+	/// web `class` attributes instead of returning [`super::ClassError`].
+	///
+	/// Off by default so typos fail loudly; enable when an app supplies its own
+	/// Tailwind `@theme` stylesheet.
+	pub fn set_allow_unknown_classes(allow: bool) {
+		ALLOW_UNKNOWN_CLASSES.with(|slot| slot.set(allow));
+		bump_generation();
+	}
+
+	/// Whether unrecognized class tokens currently pass through verbatim.
+	#[must_use]
+	pub fn allow_unknown_classes() -> bool {
+		ALLOW_UNKNOWN_CLASSES.with(Cell::get)
 	}
 
 	/// Parses color and length maps (as in `leptoskit.toml`'s `[theme]` table)
-	/// and replaces the current theme. Color values accept hex, `black`,
+	/// and replaces the current theme. Color values accept hex (`#rgb`,
+	/// `#rgba`, `#rrggbb`, `#rrggbbaa`), `rgb(...)`, `rgba(...)`, `black`,
 	/// `white`, and `transparent`. Length values accept `px`, `rem`, `%`,
 	/// `vw`, and `vh`.
 	///
@@ -175,10 +276,14 @@ impl Theme {
 		Ok(())
 	}
 
-	/// Removes every color and length from the theme.
+	/// Removes every color, length, and external class allow-list rule from the
+	/// theme and resets unknown-class passthrough to `false`.
 	pub fn clear() {
 		COLORS.with(|colors| colors.borrow_mut().clear());
 		LENGTHS.with(|lengths| lengths.borrow_mut().clear());
+		ALLOWED_CLASSES.with(|allowed| allowed.borrow_mut().clear());
+		ALLOW_UNKNOWN_CLASSES.with(|slot| slot.set(false));
+		bump_generation();
 	}
 
 	/// A `:root { --name:…; … }` sheet for the current theme, or an empty
@@ -240,10 +345,153 @@ fn parse_theme_color(value: &str) -> Result<Color, String> {
 			Color::hex(&hex).ok_or_else(|| format!("invalid hex color `{value}`"))
 		}
 
+		value if is_rgb_function(value) => parse_rgb_color(value),
+
 		value => Err(format!(
-			"unsupported color `{value}`; use hex, black, white, or transparent"
+			"unsupported color `{value}`; use hex, rgb()/rgba(), black, white, or transparent"
 		)),
 	}
+}
+
+pub(super) fn is_rgb_function(value: &str) -> bool {
+	let bytes = value.as_bytes();
+	(bytes.len() >= 5 && bytes[..4].eq_ignore_ascii_case(b"rgb("))
+		|| (bytes.len() >= 6 && bytes[..5].eq_ignore_ascii_case(b"rgba("))
+}
+
+/// Parses CSS `rgb(...)` and `rgba(...)` colors in both legacy comma-separated
+/// form (`rgba(13, 148, 136, 0.35)`) and CSS Color 4 space-separated form
+/// (`rgb(13 148 136 / 35%)`).
+pub(super) fn parse_rgb_color(value: &str) -> Result<Color, String> {
+	let trimmed = value.trim();
+	let inner = if trimmed.len() >= 5 && trimmed.as_bytes()[..4].eq_ignore_ascii_case(b"rgb(") {
+		trimmed[4..].strip_suffix(')')
+	} else if trimmed.len() >= 6 && trimmed.as_bytes()[..5].eq_ignore_ascii_case(b"rgba(") {
+		trimmed[5..].strip_suffix(')')
+	} else {
+		None
+	}
+	.ok_or_else(|| format!("invalid rgb/rgba color `{value}`"))?
+	.trim();
+
+	let (channels, alpha) = if inner.contains(',') {
+		if inner.contains('/') {
+			return Err(format!(
+				"invalid rgb/rgba color `{value}`: do not mix `,` and `/`"
+			));
+		}
+		let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
+		match parts.as_slice() {
+			[r, g, b] => ([*r, *g, *b], None),
+			[r, g, b, a] => ([*r, *g, *b], Some(*a)),
+			_ => {
+				return Err(format!(
+					"invalid rgb/rgba color `{value}`: expected 3 or 4 components"
+				));
+			}
+		}
+	} else if let Some((rgb_part, alpha_part)) = inner.split_once('/') {
+		if alpha_part.contains('/') {
+			return Err(format!("invalid rgb/rgba color `{value}`: extra `/`"));
+		}
+		let parts: Vec<&str> = rgb_part.split_whitespace().collect();
+		let alpha_part = alpha_part.trim();
+		if alpha_part.is_empty() {
+			return Err(format!("invalid rgb/rgba color `{value}`: missing alpha"));
+		}
+		match parts.as_slice() {
+			[r, g, b] => ([*r, *g, *b], Some(alpha_part)),
+			_ => {
+				return Err(format!(
+					"invalid rgb/rgba color `{value}`: expected 3 channels before `/`"
+				));
+			}
+		}
+	} else {
+		let parts: Vec<&str> = inner.split_whitespace().collect();
+		match parts.as_slice() {
+			[r, g, b] => ([*r, *g, *b], None),
+			_ => {
+				return Err(format!(
+					"invalid rgb/rgba color `{value}`: expected 3 channels or comma-separated values"
+				));
+			}
+		}
+	};
+
+	let r = parse_rgb_channel(channels[0], value)?;
+	let g = parse_rgb_channel(channels[1], value)?;
+	let b = parse_rgb_channel(channels[2], value)?;
+	let a = match alpha {
+		None => 255,
+		Some(alpha) => parse_rgb_alpha(alpha, value)?,
+	};
+
+	Ok(Color::rgba(r, g, b, a))
+}
+
+fn parse_rgb_channel(token: &str, whole: &str) -> Result<u8, String> {
+	if let Some(percent) = token.strip_suffix('%') {
+		let value: f32 = percent
+			.parse()
+			.map_err(|_| format!("invalid channel `{token}` in `{whole}`"))?;
+		if !value.is_finite() || !(0.0..=100.0).contains(&value) {
+			return Err(format!(
+				"channel `{token}` in `{whole}` must be between 0% and 100%"
+			));
+		}
+		#[expect(
+			clippy::cast_possible_truncation,
+			clippy::cast_sign_loss,
+			reason = "clamped to 0..=255"
+		)]
+		return Ok(((value / 100.0) * 255.0).round() as u8);
+	}
+
+	let value: f32 = token
+		.parse()
+		.map_err(|_| format!("invalid channel `{token}` in `{whole}`"))?;
+	if !value.is_finite() || !(0.0..=255.0).contains(&value) {
+		return Err(format!(
+			"channel `{token}` in `{whole}` must be between 0 and 255"
+		));
+	}
+	#[expect(
+		clippy::cast_possible_truncation,
+		clippy::cast_sign_loss,
+		reason = "clamped to 0..=255"
+	)]
+	Ok(value.round() as u8)
+}
+
+fn parse_rgb_alpha(token: &str, whole: &str) -> Result<u8, String> {
+	let fraction = if let Some(percent) = token.strip_suffix('%') {
+		let value: f32 = percent
+			.parse()
+			.map_err(|_| format!("invalid alpha `{token}` in `{whole}`"))?;
+		if !value.is_finite() || !(0.0..=100.0).contains(&value) {
+			return Err(format!(
+				"alpha `{token}` in `{whole}` must be between 0% and 100%"
+			));
+		}
+		value / 100.0
+	} else {
+		let value: f32 = token
+			.parse()
+			.map_err(|_| format!("invalid alpha `{token}` in `{whole}`"))?;
+		if !value.is_finite() || !(0.0..=1.0).contains(&value) {
+			return Err(format!(
+				"alpha `{token}` in `{whole}` must be between 0 and 1"
+			));
+		}
+		value
+	};
+	#[expect(
+		clippy::cast_possible_truncation,
+		clippy::cast_sign_loss,
+		reason = "clamped to 0..=255"
+	)]
+	Ok((fraction * 255.0).round() as u8)
 }
 
 fn expand_hex(value: &str) -> String {

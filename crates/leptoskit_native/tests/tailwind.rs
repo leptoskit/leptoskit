@@ -1508,3 +1508,122 @@ fn web_only_utilities_parse_everywhere_and_leave_native_unchanged() {
 	assert_eq!(style.padding.top, Dimension::Points(32.0));
 	assert_eq!(props.background, None);
 }
+
+#[test]
+fn rgb_and_rgba_colors_work_in_theme_and_arbitrary_utilities() {
+	use std::collections::BTreeMap;
+
+	Theme::clear();
+	let colors = BTreeMap::from([
+		("glow".to_owned(), "rgba(13, 148, 136, 0.35)".to_owned()),
+		("accent".to_owned(), "rgb(13 148 136)".to_owned()),
+		("tint".to_owned(), "rgb(100% 50% 0% / 50%)".to_owned()),
+	]);
+	Theme::install_maps(&colors, &BTreeMap::new()).expect("rgb/rgba theme colors");
+	assert_eq!(Theme::color("glow"), Some(Color::rgba(13, 148, 136, 89)));
+	assert_eq!(Theme::color("accent"), Some(Color::rgba(13, 148, 136, 255)));
+	assert_eq!(Theme::color("tint"), Some(Color::rgba(255, 128, 0, 128)));
+
+	// Arbitrary utilities support comma-separated and CSS Color 4 slash forms.
+	let (_, props) =
+		resolve("bg-[rgba(13,148,136,0.35)] text-[rgb(13_148_136)] border-[rgb(13_148_136_/_50%)]");
+	assert_eq!(props.background, Some(Color::rgba(13, 148, 136, 89)));
+	assert_eq!(props.color, Some(Color::rgba(13, 148, 136, 255)));
+	assert_eq!(props.border_color, Some(Color::rgba(13, 148, 136, 128)));
+
+	// Reject out-of-range channels and malformed rgb() syntax.
+	assert!(Tailwind::parse("bg-[rgb(300,0,0)]").is_err());
+	assert!(Tailwind::parse("bg-[rgba(10,20,30,1.5)]").is_err());
+	assert!(Tailwind::parse("bg-[rgb(10,20/0.5)]").is_err());
+	Theme::clear();
+}
+
+#[test]
+fn focus_visible_variant_emits_web_css_and_is_noop_on_native() {
+	let parsed = Tailwind::parse(
+		"bg-slate-100 focus-visible:bg-teal-600 focus-visible:text-white focus-visible:border-teal-700",
+	)
+	.expect("focus-visible color utilities");
+	let css = parsed.css();
+	assert!(
+		css.contains(":focus-visible:not([aria-disabled=true]){background-color:"),
+		"{css}"
+	);
+	assert!(
+		css.contains(":focus-visible:not([aria-disabled=true]){color:"),
+		"{css}"
+	);
+	assert!(
+		css.contains(":focus-visible:not([aria-disabled=true]){border-color:"),
+		"{css}"
+	);
+	assert!(!css.contains("@media (hover:hover)"), "{css}");
+
+	// Native hosts ignore focus-visible rules so they never overwrite base paint.
+	let (_, props) = resolve("bg-white focus-visible:bg-black");
+	assert_eq!(props.background, Some(Color::rgba(255, 255, 255, 255)));
+
+	// Layout changes under focus-visible are rejected.
+	assert!(Tailwind::parse("focus-visible:p-4").is_err());
+}
+
+#[test]
+fn theme_colors_resolve_directly_and_custom_classes_can_pass_through() {
+	Theme::clear();
+	Theme::set_color("brand-700", Color::rgba(15, 118, 110, 255));
+	Theme::set_color("mute", Color::rgba(100, 116, 139, 255));
+
+	let parsed = Tailwind::parse("bg-brand-700 text-mute border-brand-700/50")
+		.expect("named Theme colors work directly");
+	let css = parsed.css();
+	assert!(css.contains("background-color:var(--brand-700);"), "{css}");
+	assert!(css.contains("color:var(--mute);"), "{css}");
+	assert!(
+		css.contains("border-color:color-mix(in srgb,var(--brand-700) 50%,transparent);"),
+		"{css}"
+	);
+
+	let mut style = Style::default();
+	let mut props = NativeProps::default();
+	parsed.apply(&mut style, &mut props, &StyleContext::default());
+	assert_eq!(props.background, Some(Color::rgba(15, 118, 110, 255)));
+	assert_eq!(props.color, Some(Color::rgba(100, 116, 139, 255)));
+	assert_eq!(props.border_color, Some(Color::rgba(15, 118, 110, 128)));
+
+	// Unregistered custom @theme classes fail by default.
+	assert!(Tailwind::parse("bg-surface-900 card-elevated").is_err());
+
+	// Allow-list exact names and trailing-* prefixes.
+	Theme::allow_classes(["card-elevated", "bg-surface-*"]);
+	let allowed = Tailwind::parse("p-4 bg-surface-900 hover:bg-surface-800 card-elevated")
+		.expect("allow-listed classes pass through");
+	assert!(allowed.classes().contains("bg-surface-900"));
+	assert!(allowed.classes().contains("hover:bg-surface-800"));
+	assert!(allowed.classes().contains("card-elevated"));
+	assert!(
+		!allowed.css().contains("card-elevated"),
+		"{}",
+		allowed.css()
+	);
+	assert!(
+		allowed.css().contains("padding-top:1rem;"),
+		"{}",
+		allowed.css()
+	);
+
+	// Global unknown-class passthrough mode preserves custom classes without panicking.
+	Theme::clear();
+	Theme::set_allow_unknown_classes(true);
+	let passthrough =
+		Tailwind::parse("p-2 bg-external-theme prose-custom").expect("unknown-class passthrough");
+	assert!(passthrough.classes().contains("bg-external-theme"));
+	assert!(passthrough.classes().contains("prose-custom"));
+	assert!(
+		!passthrough.css().contains("prose-custom"),
+		"{}",
+		passthrough.css()
+	);
+
+	Theme::clear();
+	assert!(Tailwind::parse("prose-custom").is_err());
+}

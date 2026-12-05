@@ -5443,8 +5443,19 @@
 			"description": "Design tokens from the `[theme]` table, matching CSS custom properties\nthat Tailwind `var(--name)` utilities and the process-wide `Theme` map\nresolve.\n\n```toml\n[theme.colors]\nbrand = \"#3b82f6\"\nink = \"black\"\n\n[theme.lengths]\ngap = \"1rem\"\npad = \"16px\"\n\n[theme.fonts.hand]\nfamily = \"Skribble Noto Sketch\"\nfaces = [{ file = \"fonts/NotoSketch-Regular.ttf\" }]\n```\n\nCall `Theme::install_maps(&theme.colors, &theme.lengths)` once at app\nstartup so native paint and the web `:root` sheet see the same names.\nFonts need no call: the build bundles them and every host registers them\nbefore its first layout.",
 			"type": "object",
 			"properties": {
+				"allow_classes": {
+					"description": "External CSS class names or trailing-`*` prefix patterns (such as\n`\"bg-brand-*\"` or `\"text-mute\"`) allowed to pass through the Tailwind\nvalidator verbatim when styled by an app-supplied stylesheet.",
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"allow_unknown_classes": {
+					"description": "When `true`, unrecognized class tokens pass through verbatim into web\n`class` attributes instead of returning a Tailwind validation error.",
+					"type": "boolean"
+				},
 				"colors": {
-					"description": "Color tokens as hex (`#rgb`, `#rrggbb`, `#rrggbbaa`), `black`,\n`white`, or `transparent`. Keys may omit the leading `--`.",
+					"description": "Color tokens as hex (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`),\n`rgb(...)`, `rgba(...)`, `black`, `white`, or `transparent`. Keys may\nomit the leading `--`.",
 					"type": "object",
 					"additionalProperties": {
 						"type": "string"
