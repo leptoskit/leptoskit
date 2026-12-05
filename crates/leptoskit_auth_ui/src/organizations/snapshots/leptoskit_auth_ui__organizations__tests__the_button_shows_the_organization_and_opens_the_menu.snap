@@ -1,0 +1,18 @@
+---
+source: crates/leptoskit_auth_ui/src/organizations/tests.rs
+expression: screen.tester.semantics()
+---
+button "Organization menu" [expanded=true] description="Acme Corp"
+popover "Organization menu"
+  text "Acme Corp"
+  text "Admin"
+  button "Manage organization"
+  button "Globex"
+  button "Personal account"
+  text "Invitations"
+  text "Initech"
+  text "As an admin"
+  button "Join" description="Initech"
+  button "Create organization"
+dialog "Create organization"
+dialog "Organization"

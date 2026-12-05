@@ -290,6 +290,68 @@ impl Api for Server {
 		))))
 	}
 
+	#[cfg(all(
+		feature = "organizations",
+		any(feature = "postgres", feature = "sqlite")
+	))]
+	fn organizations(&self) -> Pending<'_, Vec<crate::OrganizationInfo>> {
+		Box::pin(organization_reads::organizations())
+	}
+
+	#[cfg(all(
+		feature = "organizations",
+		any(feature = "postgres", feature = "sqlite")
+	))]
+	fn active_organization(&self) -> Pending<'_, Option<crate::ActiveOrganization>> {
+		Box::pin(organization_reads::active_organization())
+	}
+
+	#[cfg(all(
+		feature = "organizations",
+		any(feature = "postgres", feature = "sqlite")
+	))]
+	fn members(
+		&self,
+		organization: Id<crate::Organization>,
+	) -> Pending<'_, Vec<crate::MemberInfo>> {
+		Box::pin(organization_reads::members(organization))
+	}
+
+	#[cfg(all(
+		feature = "organizations",
+		any(feature = "postgres", feature = "sqlite")
+	))]
+	fn organization_invitations(
+		&self,
+		organization: Id<crate::Organization>,
+	) -> Pending<'_, Vec<crate::InvitationInfo>> {
+		Box::pin(organization_reads::organization_invitations(organization))
+	}
+
+	#[cfg(all(
+		feature = "organizations",
+		any(feature = "postgres", feature = "sqlite")
+	))]
+	fn my_invitations(&self) -> Pending<'_, Vec<crate::PendingInvitation>> {
+		Box::pin(organization_reads::my_invitations())
+	}
+
+	#[cfg(all(
+		feature = "organizations",
+		any(feature = "postgres", feature = "sqlite")
+	))]
+	fn organization_roles(&self) -> Pending<'_, Vec<crate::RoleInfo>> {
+		Box::pin(std::future::ready(organization_reads::organization_roles()))
+	}
+
+	#[cfg(all(
+		feature = "organizations",
+		any(feature = "postgres", feature = "sqlite")
+	))]
+	fn invitation(&self, token: String) -> Pending<'_, crate::PendingInvitation> {
+		Box::pin(organization_reads::invitation(token))
+	}
+
 	/// The RPC identifies the request being rendered itself.
 	#[cfg(feature = "rpc")]
 	fn authorization(&self) -> Pending<'_, Option<String>> {
@@ -299,6 +361,72 @@ impl Api for Server {
 	#[cfg(feature = "rpc")]
 	fn refused(&self, _sent: Option<String>) -> Pending<'_, bool> {
 		Box::pin(std::future::ready(Ok(false)))
+	}
+}
+
+/// The organization reads, in the request being rendered.
+#[cfg(all(
+	feature = "organizations",
+	any(feature = "postgres", feature = "sqlite")
+))]
+mod organization_reads {
+	use leptoskit_db::Id;
+
+	use crate::ActiveOrganization;
+	use crate::Auth;
+	use crate::ErrorResponse;
+	use crate::InvitationInfo;
+	use crate::MemberInfo;
+	use crate::Organization;
+	use crate::OrganizationInfo;
+	use crate::PendingInvitation;
+	use crate::RoleInfo;
+
+	pub(super) async fn organizations() -> Result<Vec<OrganizationInfo>, ErrorResponse> {
+		let me = crate::require_signed_in()?;
+		let auth: Auth = crate::guards::extension()?;
+		Ok(auth.organizations_of(me.account).await?)
+	}
+
+	pub(super) async fn active_organization() -> Result<Option<ActiveOrganization>, ErrorResponse> {
+		let Some(me) = crate::current_session()?.signed_in else {
+			return Ok(None);
+		};
+		let auth: Auth = crate::guards::extension()?;
+		Ok(auth.active_organization(&me).await?)
+	}
+
+	pub(super) async fn members(
+		organization: Id<Organization>,
+	) -> Result<Vec<MemberInfo>, ErrorResponse> {
+		let me = crate::require_signed_in()?;
+		let auth: Auth = crate::guards::extension()?;
+		Ok(auth.members(&me, organization).await?)
+	}
+
+	pub(super) async fn organization_invitations(
+		organization: Id<Organization>,
+	) -> Result<Vec<InvitationInfo>, ErrorResponse> {
+		let me = crate::require_signed_in()?;
+		let auth: Auth = crate::guards::extension()?;
+		Ok(auth.invitations(&me, organization).await?)
+	}
+
+	pub(super) async fn my_invitations() -> Result<Vec<PendingInvitation>, ErrorResponse> {
+		let me = crate::require_signed_in()?;
+		let auth: Auth = crate::guards::extension()?;
+		Ok(auth.my_invitations(&me).await?)
+	}
+
+	pub(super) fn organization_roles() -> Result<Vec<RoleInfo>, ErrorResponse> {
+		crate::require_signed_in()?;
+		let auth: Auth = crate::guards::extension()?;
+		Ok(auth.organization_roles()?)
+	}
+
+	pub(super) async fn invitation(token: String) -> Result<PendingInvitation, ErrorResponse> {
+		let auth: Auth = crate::guards::extension()?;
+		Ok(auth.invitation_for_link(&token).await?)
 	}
 }
 

@@ -2817,6 +2817,7 @@ fn organization_routes(router: Router<Auth>) -> Router<Auth> {
 			"/auth/organizations",
 			get(organizations).post(create_organization),
 		)
+		.route("/auth/organizations/roles", get(organization_roles))
 		.route(
 			"/auth/organizations/{id}",
 			get(organization)
@@ -2848,7 +2849,10 @@ fn organization_routes(router: Router<Auth>) -> Router<Auth> {
 			"/auth/invitations/{invitation}/decline",
 			post(decline_invitation),
 		)
-		.route("/auth/session/organization", post(choose_organization))
+		.route(
+			"/auth/session/organization",
+			get(active_organization).post(choose_organization),
+		)
 }
 
 #[cfg(feature = "organizations")]
@@ -2985,6 +2989,14 @@ async fn my_invitations(
 }
 
 #[cfg(feature = "organizations")]
+async fn organization_roles(
+	State(auth): State<Auth>,
+	_me: SignedIn,
+) -> Result<Json<Vec<crate::RoleInfo>>, AuthError> {
+	Ok(Json(auth.organization_roles()?))
+}
+
+#[cfg(feature = "organizations")]
 async fn invitation_for_link(
 	State(auth): State<Auth>,
 	Json(body): Json<crate::InvitationToken>,
@@ -3025,6 +3037,18 @@ async fn decline_invitation(
 ) -> Result<StatusCode, AuthError> {
 	auth.decline_invitation(&me, invitation).await?;
 	Ok(StatusCode::NO_CONTENT)
+}
+
+/// The organization the session works in: none when signed out.
+#[cfg(feature = "organizations")]
+async fn active_organization(
+	State(auth): State<Auth>,
+	Extension(current): Extension<CurrentSession>,
+) -> Result<Json<Option<crate::ActiveOrganization>>, AuthError> {
+	Ok(Json(match &current.signed_in {
+		Some(me) => auth.active_organization(me).await?,
+		None => None,
+	}))
 }
 
 #[cfg(feature = "organizations")]

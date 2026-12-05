@@ -861,6 +861,212 @@ pub trait Messages: Send + Sync + 'static {
 		"Close".to_owned()
 	}
 
+	// The organization switcher.
+	/// What the button that opens the organization menu is called to a
+	/// screen reader, and the menu itself.
+	fn organization_menu(&self) -> String {
+		"Organization menu".to_owned()
+	}
+	/// Working in no organization: the person's own things.
+	fn personal_account(&self) -> String {
+		"Personal account".to_owned()
+	}
+	/// The switcher's button when the app has no personal account and none
+	/// is chosen yet.
+	fn choose_organization(&self) -> String {
+		"Choose an organization".to_owned()
+	}
+	/// A role's name, such as "Admin" for `admin`. The app's own roles are
+	/// shown as they're named, with a capital.
+	fn organization_role(&self, role: &str) -> String {
+		sentence(&role.replace(['_', '-'], " "))
+			.trim_end_matches('.')
+			.to_owned()
+	}
+	fn create_organization(&self) -> String {
+		"Create organization".to_owned()
+	}
+	fn create_organization_description(&self) -> String {
+		"A place to work together. You'll be its owner, and can invite others.".to_owned()
+	}
+	fn organization_name_label(&self) -> String {
+		"Name".to_owned()
+	}
+	fn organization_slug_label(&self) -> String {
+		"Short name".to_owned()
+	}
+	fn organization_slug_hint(&self) -> String {
+		"Lowercase letters, digits and dashes, used in links. Leave it empty to make one from \
+		 the name."
+			.to_owned()
+	}
+	fn create(&self) -> String {
+		"Create".to_owned()
+	}
+	fn manage_organization(&self) -> String {
+		"Manage organization".to_owned()
+	}
+	/// Invitations waiting for the person, in the organization menu.
+	fn my_invitations_title(&self) -> String {
+		"Invitations".to_owned()
+	}
+	/// An invitation in the menu: the organization and the role it gives.
+	fn invited_as(&self, role: &str) -> String {
+		format!("As {}", article_with(&self.organization_role(role)))
+	}
+	fn join(&self) -> String {
+		"Join".to_owned()
+	}
+
+	// The organization page.
+	fn organization_title(&self) -> String {
+		"Organization".to_owned()
+	}
+	fn general_page(&self) -> String {
+		"General".to_owned()
+	}
+	fn members_page(&self) -> String {
+		"Members".to_owned()
+	}
+	/// The organization page while the session works in none.
+	fn no_organization(&self) -> String {
+		"Choose an organization to manage it.".to_owned()
+	}
+	fn organization_profile_title(&self) -> String {
+		"Organization profile".to_owned()
+	}
+	fn organization_profile_description(&self) -> String {
+		"Its name, short name and logo, which everyone in it sees.".to_owned()
+	}
+	fn organization_logo_label(&self) -> String {
+		"Logo".to_owned()
+	}
+	fn organization_logo_hint(&self) -> String {
+		"The https address of a square picture. Leave it empty to show its initials.".to_owned()
+	}
+	fn organization_saved(&self) -> String {
+		"Saved.".to_owned()
+	}
+	fn leave_organization_title(&self) -> String {
+		"Leave organization".to_owned()
+	}
+	fn leave_organization_description(&self, organization: &str) -> String {
+		format!("You'll lose access to {organization} until someone invites you again.")
+	}
+	fn leave_organization(&self) -> String {
+		"Leave organization".to_owned()
+	}
+	fn leave_organization_confirm(&self, organization: &str) -> String {
+		format!("Leave {organization}")
+	}
+	fn delete_organization_title(&self) -> String {
+		"Delete organization".to_owned()
+	}
+	fn delete_organization_description(&self) -> String {
+		"Deletes the organization, with its members and invitations. This can't be undone."
+			.to_owned()
+	}
+	fn delete_organization(&self) -> String {
+		"Delete organization".to_owned()
+	}
+	/// What to type to delete an organization: its name.
+	fn delete_organization_prompt(&self, organization: &str) -> String {
+		format!("To confirm, type “{organization}”.")
+	}
+	fn delete_organization_confirm(&self) -> String {
+		"Delete this organization".to_owned()
+	}
+	fn members_title(&self) -> String {
+		"Members".to_owned()
+	}
+	fn members_description(&self) -> String {
+		"Who's in the organization, and what their role lets them do.".to_owned()
+	}
+	/// The signed-in person, in the members list.
+	fn you_badge(&self) -> String {
+		"You".to_owned()
+	}
+	/// A member whose account has no address left.
+	fn member_without_email(&self) -> String {
+		"No email address".to_owned()
+	}
+	fn joined_on(&self, date: &str) -> String {
+		format!("Joined {date}")
+	}
+	/// The button that opens a member's role menu.
+	fn role_of(&self, who: &str) -> String {
+		format!("Role of {who}")
+	}
+	fn remove_member_label(&self, who: &str) -> String {
+		format!("Remove {who}")
+	}
+	fn invite_title(&self) -> String {
+		"Invite members".to_owned()
+	}
+	fn invite_description(&self) -> String {
+		"They'll get an email with a link to join, which works for a few days.".to_owned()
+	}
+	fn role_label(&self) -> String {
+		"Role".to_owned()
+	}
+	fn send_invitation(&self) -> String {
+		"Send invitation".to_owned()
+	}
+	fn invitation_sent(&self, email: &str) -> String {
+		format!("Invitation sent to {email}.")
+	}
+	fn pending_invitations_title(&self) -> String {
+		"Pending invitations".to_owned()
+	}
+	fn pending_invitations_description(&self) -> String {
+		"Invitations no one has answered yet.".to_owned()
+	}
+	fn no_pending_invitations(&self) -> String {
+		"No invitations are waiting.".to_owned()
+	}
+	/// An invitation's role and when its link stops working.
+	fn invitation_detail(&self, role: &str, expires: &str) -> String {
+		format!("{} · Expires {expires}", self.organization_role(role))
+	}
+	fn revoke(&self) -> String {
+		"Revoke".to_owned()
+	}
+	fn revoke_invitation_label(&self, email: &str) -> String {
+		format!("Revoke the invitation to {email}")
+	}
+
+	// The page an invitation's link opens.
+	/// The join page's title, once it knows the organization.
+	fn join_title(&self, organization: Option<&str>) -> String {
+		match organization {
+			Some(organization) => format!("Join {organization}"),
+			None => "Join an organization".to_owned(),
+		}
+	}
+	/// Who invited the person, to what, and as what.
+	fn join_invited(&self, invited_by: Option<&str>, organization: &str, role: &str) -> String {
+		let role = article_with(&self.organization_role(role));
+		match invited_by {
+			Some(who) => format!("{who} invited you to join {organization} as {role}."),
+			None => format!("You're invited to join {organization} as {role}."),
+		}
+	}
+	fn join_sign_in(&self, email: &str) -> String {
+		format!("Sign in as {email} to join.")
+	}
+	fn join_missing(&self) -> String {
+		"This page needs the link from your invitation email. Open it again from there.".to_owned()
+	}
+	fn joined(&self, organization: &str) -> String {
+		format!("You've joined {organization}.")
+	}
+	fn decline(&self) -> String {
+		"Decline".to_owned()
+	}
+	fn invitation_declined(&self) -> String {
+		"You declined the invitation.".to_owned()
+	}
+
 	// Another app asking to use the account (the `idp` feature).
 	/// The consent page's title before it knows which app is asking: the
 	/// app's name, from the layout.
@@ -1119,6 +1325,13 @@ pub fn sentence(message: &str) -> String {
 	}
 
 	sentence
+}
+
+/// "a member", or "an admin".
+fn article_with(role: &str) -> String {
+	let lower = role.to_lowercase();
+	let vowel = lower.starts_with(['a', 'e', 'i', 'o', 'u']);
+	format!("{} {lower}", if vowel { "an" } else { "a" })
 }
 
 fn activity(kind: EventKind, detail: Option<&str>) -> String {

@@ -3702,3 +3702,137 @@ async fn a_device_that_cant_run_the_bot_check_gets_the_refusal() {
 	assert_eq!(browser.http.count("/auth/email/send"), 1);
 	assert!(server.mailbox.latest_to(ADA).is_none());
 }
+
+/// Makes an organization, renames it, invites someone and takes it back,
+/// switches away from it, and deletes it, the same on every platform:
+/// `PATCH` and `DELETE` go through each device's transport.
+#[cfg(feature = "organizations")]
+async fn manages_an_organization(server: &Server, device: impl Fn() -> Device) {
+	use super::organizations::ask;
+
+	let laptop = device();
+	sign_in(server, &laptop).await;
+	let api = &*laptop.api;
+	assert_eq!(api.active_organization().await.unwrap(), None);
+	assert!(api.organizations().await.unwrap().is_empty());
+
+	let acme = makes_and_renames_an_organization(api).await;
+	invites_and_revokes(server, api, acme.id).await;
+
+	let none: Option<crate::ActiveOrganization> = ask(
+		api,
+		Method::Post,
+		"/auth/session/organization".into(),
+		Some(protocol::json(&crate::ChooseOrganization::default())),
+	)
+	.await
+	.unwrap();
+	assert_eq!(none, None);
+	assert_eq!(api.active_organization().await.unwrap(), None);
+
+	let deleted = api
+		.send(
+			Method::Delete,
+			format!("/auth/organizations/{}", acme.id),
+			None,
+		)
+		.await
+		.unwrap();
+	assert_eq!(deleted.status, 204);
+	assert!(api.organizations().await.unwrap().is_empty());
+}
+
+/// Makes "Acme", which the session then works in, and renames it.
+#[cfg(feature = "organizations")]
+async fn makes_and_renames_an_organization(api: &dyn Api) -> crate::OrganizationInfo {
+	use super::organizations::ask;
+
+	let acme: crate::OrganizationInfo = ask(
+		api,
+		Method::Post,
+		"/auth/organizations".into(),
+		Some(protocol::json(&crate::CreateOrganization {
+			name: "Acme".into(),
+			slug: None,
+		})),
+	)
+	.await
+	.unwrap();
+	assert_eq!(
+		api.active_organization().await.unwrap().unwrap().id,
+		acme.id
+	);
+	let renamed: crate::OrganizationInfo = ask(
+		api,
+		Method::Patch,
+		format!("/auth/organizations/{}", acme.id),
+		Some(protocol::json(&crate::UpdateOrganization {
+			name: Some("Acme Labs".into()),
+			..crate::UpdateOrganization::default()
+		})),
+	)
+	.await
+	.unwrap();
+	assert_eq!(renamed.name, "Acme Labs");
+	assert_eq!(api.organizations().await.unwrap()[0].name, "Acme Labs");
+	let roles = api.organization_roles().await.unwrap();
+	assert_eq!(roles[0].name, "owner");
+	assert!(
+		roles
+			.iter()
+			.any(|role| role.name == "member" && role.default)
+	);
+	renamed
+}
+
+/// Invites Grace, reads the invitation her link names, and takes it back.
+#[cfg(feature = "organizations")]
+async fn invites_and_revokes(server: &Server, api: &dyn Api, acme: Id<crate::Organization>) {
+	use super::organizations::ask;
+
+	let invited: crate::InvitationInfo = ask(
+		api,
+		Method::Post,
+		format!("/auth/organizations/{acme}/invitations"),
+		Some(protocol::json(&crate::InviteMember {
+			email: "grace@example.org".into(),
+			role: None,
+		})),
+	)
+	.await
+	.unwrap();
+	let mail = server.mailbox.latest_to("grace@example.org").unwrap();
+	let token = mail.text.split_once("invitation=").unwrap().1;
+	let token = token.split_whitespace().next().unwrap().to_owned();
+	let pending = api.invitation(token).await.unwrap();
+	assert_eq!(pending.organization, "Acme Labs");
+	assert_eq!(api.organization_invitations(acme).await.unwrap().len(), 1);
+	let revoked = api
+		.send(
+			Method::Delete,
+			format!("/auth/organizations/{acme}/invitations/{}", invited.id),
+			None,
+		)
+		.await
+		.unwrap();
+	assert_eq!(revoked.status, 204);
+	assert!(api.organization_invitations(acme).await.unwrap().is_empty());
+	assert_eq!(api.members(acme).await.unwrap().len(), 1);
+	assert!(api.my_invitations().await.unwrap().is_empty());
+}
+
+#[cfg(feature = "organizations")]
+#[tokio::test]
+async fn a_browser_manages_an_organization() {
+	let server =
+		Server::with(|auth| auth.organizations(crate::OrganizationOptions::default())).await;
+	manages_an_organization(&server, || server.browser()).await;
+}
+
+#[cfg(feature = "organizations")]
+#[tokio::test]
+async fn a_native_app_manages_an_organization() {
+	let server =
+		Server::with(|auth| auth.organizations(crate::OrganizationOptions::default())).await;
+	manages_an_organization(&server, || server.native().device()).await;
+}

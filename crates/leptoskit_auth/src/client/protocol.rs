@@ -96,13 +96,18 @@ use crate::WalletSettings;
 use crate::WalletSignIn;
 use crate::WalletSignInStart;
 
-/// `GET` or `POST`, the only methods the routes use.
+/// The methods the routes use: `GET` and `POST`, and for organizations'
+/// routes `PATCH` and `DELETE`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Method {
 	/// A read.
 	Get,
 	/// A change, with a JSON body or none.
 	Post,
+	/// A change to part of something, with a JSON body.
+	Patch,
+	/// Taking something away.
+	Delete,
 }
 
 impl Method {
@@ -111,6 +116,8 @@ impl Method {
 		match self {
 			Self::Get => "GET",
 			Self::Post => "POST",
+			Self::Patch => "PATCH",
+			Self::Delete => "DELETE",
 		}
 	}
 }

@@ -1,0 +1,26 @@
+---
+source: crates/leptoskit_auth_ui/src/organizations/tests.rs
+expression: screen.tester.semantics()
+---
+heading(1) "Organization"
+text "Acme Corp"
+navigation "Organization"
+  button "General" [current=page]
+  button "Members"
+region "General"
+  heading(2) "General"
+  heading(3) "Organization profile"
+  text "Its name, short name and logo, which everyone in it sees."
+  text "Name"
+  textbox "Name" [required=true]
+  text "Short name"
+  textbox "Short name" [required=true]
+  text "Lowercase letters, digits and dashes, used in links. Leave it empty to make one from the name."
+  text "Logo"
+  textbox "Logo"
+  text "The https address of a square picture. Leave it empty to show its initials."
+  button "Save" [disabled]
+  heading(3) "Leave organization"
+  text "You'll lose access to Acme Corp until someone invites you again."
+  button "Leave organization"
+dialog "Confirm it's you"

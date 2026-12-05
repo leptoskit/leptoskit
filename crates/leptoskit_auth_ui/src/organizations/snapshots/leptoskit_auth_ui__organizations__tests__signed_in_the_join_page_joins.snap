@@ -1,0 +1,8 @@
+---
+source: crates/leptoskit_auth_ui/src/organizations/tests.rs
+expression: screen.tester.semantics()
+---
+heading(1) "Join Initech"
+text "bill@initech.example invited you to join Initech as an admin."
+button "Join"
+button "Decline"
