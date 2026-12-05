@@ -1185,7 +1185,7 @@ billing = ["billing:manage", "members:read"] # the app's own roles
 member = ["projects:read"] # adds to a built-in role
 ```
 
-`leptoskit generate auth` turns `auth-organizations` on for your server when the table is there.
+`leptoskit generate auth` turns `auth-organizations` on for your server when the table is there, and mounts the [organization screens](#in-the-app): the switcher in the bar over the app, `/organization`, and `/join`.
 
 Every organization has a name, a slug for its URLs (made from the name, or chosen), and an optional logo. Each member has one role, and a role is a set of permissions such as `projects:write`. Three are built in:
 

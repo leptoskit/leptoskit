@@ -14,6 +14,7 @@ const PLAIN: Mode = Mode {
 	eject: true,
 	idp: false,
 	passwords: false,
+	organizations: false,
 };
 
 /// `--idp`, without passwords.
@@ -21,6 +22,7 @@ const IDP: Mode = Mode {
 	eject: true,
 	idp: true,
 	passwords: false,
+	organizations: false,
 };
 
 /// Passwords, without `--idp`.
@@ -28,6 +30,7 @@ const PASSWORDS: Mode = Mode {
 	eject: true,
 	idp: false,
 	passwords: true,
+	organizations: false,
 };
 
 /// A workspace like the scaffold's: a server at the root and the client in
@@ -1073,6 +1076,7 @@ fn templates_keep_their_password_lines_only_with_passwords() {
 				eject: true,
 				idp: true,
 				passwords: true,
+				organizations: false,
 			}
 		),
 		"a\nb\nc\nd\n"
@@ -1163,6 +1167,7 @@ fn passwords_bring_untouched_screens_up_to_date_and_turning_them_off_keeps_them(
 		eject: true,
 		idp: true,
 		passwords: true,
+		organizations: false,
 	};
 	assert_eq!(read(path, "app_app/src/auth/sign_in.rs"), pages(both)[1].1);
 
@@ -1179,6 +1184,7 @@ fn modes_cover_the_parts_they_write() {
 		eject: true,
 		idp: true,
 		passwords: true,
+		organizations: false,
 	};
 
 	assert!(both.covers(IDP) && both.covers(PASSWORDS) && both.covers(PLAIN));
@@ -1405,6 +1411,7 @@ const MOUNTED_MODE: Mode = Mode {
 	eject: false,
 	idp: false,
 	passwords: false,
+	organizations: false,
 };
 
 #[test]
@@ -1596,6 +1603,122 @@ fn every_mode_says_what_it_adds() {
 		IDP.added_to(MOUNTED_MODE),
 		"the screens' source and what --idp needs"
 	);
-	assert_eq!(Mode::ALL.len(), 8);
+	let organizations = Mode {
+		organizations: true,
+		..MOUNTED_MODE
+	};
+	assert_eq!(
+		organizations.added_to(MOUNTED_MODE),
+		"the organization screens"
+	);
+	assert!(organizations.covers(MOUNTED_MODE) && !MOUNTED_MODE.covers(organizations));
+	assert_eq!(Mode::ALL.len(), 16);
 	assert!(Mode::ALL.contains(&MOUNTED_MODE) && Mode::ALL.contains(&IDP));
+	assert!(Mode::ALL.contains(&organizations));
+}
+
+/// Turns on `[auth.organizations]` in the project at `root`, with its
+/// invitation links opening `page`.
+fn turn_on_organizations(root: &Path, page: &str) {
+	let text = read(root, "leptoskit.toml");
+	fs::write(
+		root.join("leptoskit.toml"),
+		format!("{text}\n[auth.organizations]\ninvitation_page = \"{page}\"\n"),
+	)
+	.unwrap();
+}
+
+#[test]
+fn templates_keep_their_organization_lines_only_with_organizations() {
+	let organizations = Mode {
+		organizations: true,
+		..MOUNTED_MODE
+	};
+	let plain = &pages(MOUNTED_MODE)[0].1;
+	let with = &pages(organizations)[0].1;
+
+	assert!(!plain.contains("Organization"), "{plain}");
+	assert!(with.contains(".child(OrganizationSwitcher::new().into_view())"));
+	assert!(with.contains("pub fn organization(&self) -> Element"));
+	assert!(!with.contains("leptoskit: "), "{with}");
+	assert_eq!(
+		routes(organizations)
+			.iter()
+			.map(|(file, _)| *file)
+			.collect::<Vec<_>>(),
+		["sign-in.rs", "account.rs", "organization.rs", "join.rs"]
+	);
+	let ejected = Mode {
+		eject: true,
+		..organizations
+	};
+	assert!(
+		routes(ejected).iter().all(|(file, _)| *file != "join.rs"),
+		"the organization screens come as drop-in ones only"
+	);
+}
+
+#[test]
+fn organizations_mount_the_switcher_the_organization_page_and_join() {
+	let root = with_router(false);
+	let path = root.path();
+	mount(path, false);
+	turn_on_organizations(path, "/join");
+	let report = mount(path, false);
+	let mode = Mode {
+		organizations: true,
+		..MOUNTED_MODE
+	};
+
+	assert_eq!(
+		report.changed,
+		[
+			"updated app_app/src/auth/mod.rs: added the organization screens",
+			"created app_app/src/routes/organization.rs",
+			"created app_app/src/routes/join.rs",
+		]
+	);
+	assert!(
+		!report.next.iter().any(|step| step.contains("organization")),
+		"{:?}",
+		report.next
+	);
+	assert_eq!(read(path, "app_app/src/auth/mod.rs"), pages(mode)[0].1);
+	assert_eq!(read(path, "app_app/src/routes/join.rs"), routes(mode)[3].1);
+	let routes_module = read(path, "app_app/src/routes.rs");
+	assert!(routes_module.contains("Join"), "{routes_module}");
+	assert!(routes_module.contains("Organization"), "{routes_module}");
+
+	let again = mount(path, false);
+	assert!(again.changed.is_empty(), "{:?}", again.changed);
+}
+
+#[test]
+fn invitations_on_another_page_or_ejected_screens_get_a_next_step() {
+	let root = with_router(false);
+	let path = root.path();
+	turn_on_organizations(path, "/invitations");
+	let report = mount(path, false);
+	assert!(
+		report
+			.next
+			.iter()
+			.any(|step| step.starts_with("Invitation links open /invitations")),
+		"{:?}",
+		report.next
+	);
+
+	let ejected = with_router(false);
+	let path = ejected.path();
+	turn_on_organizations(path, "/join");
+	let report = run(path, false);
+	assert!(
+		report
+			.next
+			.iter()
+			.any(|step| step.starts_with("The organization screens come as drop-in ones")),
+		"{:?}",
+		report.next
+	);
+	assert!(!path.join("app_app/src/routes/join.rs").exists());
 }

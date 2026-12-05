@@ -23,13 +23,26 @@
 //! look, and `/sign-in` takes `?return_to=` to go back to
 //! `/oauth/authorize` once someone signs in.
 // leptoskit: end idp
+// leptoskit: organizations
+//!
+//! People work in organizations: the bar over the app has an
+//! organization switcher, `/organization` manages the one they work in, and
+//! `/join` is where an invitation's link goes.
+// leptoskit: end organizations
 
 use leptoskit::auth::ErrorResponse;
 use leptoskit::auth::PublicSession;
 use leptoskit::auth::client::use_auth;
 use leptoskit::auth_ui::Account;
 use leptoskit::auth_ui::Appearance;
+// leptoskit: organizations
+use leptoskit::auth_ui::JoinOrganization;
+// leptoskit: end organizations
 use leptoskit::auth_ui::Layout;
+// leptoskit: organizations
+use leptoskit::auth_ui::OrganizationProfile;
+use leptoskit::auth_ui::OrganizationSwitcher;
+// leptoskit: end organizations
 use leptoskit::auth_ui::SignIn;
 use leptoskit::auth_ui::UserButton;
 use leptoskit::prelude::*;
@@ -110,6 +123,10 @@ impl SignInScreen {
 impl Screens {
 	/// Shows `home` to someone signed in, under a bar with their account's
 	/// button, and the sign-in screen to everyone else.
+	// leptoskit: organizations
+	///
+	/// The bar starts with the organization switcher.
+	// leptoskit: end organizations
 	pub fn gate(&self, home: impl FnOnce() -> Element) -> Element {
 		if !self.sign_in.is_signed_in() {
 			return self.sign_in.screen();
@@ -120,6 +137,10 @@ impl Screens {
 			.child(
 				View()
 					.class("flex-row items-center justify-end px-6 py-3")
+					// leptoskit: organizations
+					.child(OrganizationSwitcher::new().into_view())
+					.child(View().class("flex-1"))
+					// leptoskit: end organizations
 					.child(UserButton::new().into_view()),
 			)
 			.child(View().class("flex-1 items-center").child(home()))
@@ -137,4 +158,17 @@ impl Screens {
 	pub fn account(&self) -> Element {
 		Account::new().into_view()
 	}
+	// leptoskit: organizations
+
+	/// The organization the session works in: its name and logo, its
+	/// members and their roles, invitations, leaving it, and deleting it.
+	pub fn organization(&self) -> Element {
+		OrganizationProfile::new().into_view()
+	}
+
+	/// The page an invitation's link opens, with the link's `?invitation=`.
+	pub fn join(&self, invitation: Option<&str>) -> Element {
+		JoinOrganization::new(invitation).into_view()
+	}
+	// leptoskit: end organizations
 }
