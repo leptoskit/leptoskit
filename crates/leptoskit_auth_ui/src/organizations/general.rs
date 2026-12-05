@@ -454,7 +454,7 @@ impl GeneralState {
 				})
 				.on_error(move |args| {
 					if !this.proof.refused(&args.error, move || {
-						this.delete(organization, again.clone())
+						this.delete(organization, again.clone());
 					}) {
 						this.refused.set(Some(args.error));
 					}

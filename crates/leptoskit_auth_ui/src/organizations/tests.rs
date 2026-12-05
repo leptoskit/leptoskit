@@ -363,6 +363,23 @@ fn manage_organization_runs_the_apps_own_route() {
 }
 
 #[test]
+fn manage_organization_opens_the_organization_page_in_a_dialog() {
+	let mut screen = Screen::open(IN_ACME, OrganizationSwitcher::new);
+	screen.open_menu();
+	screen.tap(NativeKind::Button, "Manage organization");
+
+	assert!(
+		!screen.has(&Finder::role(NativeKind::Button, "Globex")),
+		"the menu closes"
+	);
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Members")));
+
+	screen.tap(NativeKind::Button, "Close");
+
+	assert!(!screen.has(&Finder::role(NativeKind::Button, "Members")));
+}
+
+#[test]
 fn create_organization_asks_for_a_name_in_a_dialog() {
 	let mut screen = Screen::open(Session::Personal, OrganizationSwitcher::new);
 	screen.open_menu();

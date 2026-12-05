@@ -1241,7 +1241,7 @@ The routes, all for the signed-in person: `GET`/`POST /auth/organizations`; `GET
 
 The [sign-in client](#build-the-sign-in-screen) has a query or a change for each route, the same in the browser, in native apps, and while the server renders a page: `use_organizations()` and `use_active_organization()` read them, `members()`, `organization_invitations()` and `my_invitations()` are query scopes, and `create_organization()`, `choose_organization()`, `invite_member()`, `accept_invitation()` and the rest are mutations that refresh what they change. `ActiveOrganization::can("projects:write")` tells a page whether to show a button.
 
-The drop-in `OrganizationSwitcher` shows the organization the session works in, with its logo or initials. Its menu switches to the person's other organizations or to their personal account, lists the invitations waiting for them with "Join", and makes a new organization in a dialog:
+The drop-in `OrganizationSwitcher` shows the organization the session works in, with its logo or initials. Its menu has "Manage organization", which opens `OrganizationProfile` (below) in a dialog unless the app goes to its own route, switches to the person's other organizations or to their personal account, lists the invitations waiting for them with "Join", and makes a new organization in a dialog:
 
 ```rust
 use leptoskit::auth_ui::OrganizationSwitcher;

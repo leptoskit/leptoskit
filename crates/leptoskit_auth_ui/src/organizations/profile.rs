@@ -67,7 +67,7 @@ type Render = Arc<dyn Fn(&ActiveOrganization) -> Element + Send + Sync>;
 #[derive(Clone, Default)]
 pub struct OrganizationProfile {
 	pages: Vec<AppPage>,
-	left: Option<Then>,
+	pub(super) left: Option<Then>,
 }
 
 /// A page the app adds after General and Members.

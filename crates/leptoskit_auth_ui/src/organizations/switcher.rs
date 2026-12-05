@@ -28,6 +28,7 @@ use leptoskit_native::components::Heading;
 use leptoskit_native::components::Modal;
 use leptoskit_native::components::Popover;
 use leptoskit_native::components::Pressable;
+use leptoskit_native::components::ScrollView;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::TextInput;
 use leptoskit_native::components::View;
@@ -44,6 +45,7 @@ use leptoskit_reactive::RwSignal;
 use leptoskit_reactive::Set;
 use leptoskit_reactive::With;
 
+use super::OrganizationProfile;
 use super::logo;
 use crate::Element as Part;
 use crate::parts::field;
@@ -69,7 +71,10 @@ type Switched = Arc<dyn Fn(Option<ActiveOrganization>) + Send + Sync>;
 /// opens a menu of the person's other organizations, their personal
 /// account, the invitations waiting for them, and "Create organization".
 /// Choosing one has the session work in it, which the server keeps for
-/// their next sign-in too.
+/// their next sign-in too. "Manage organization" opens the
+/// [`OrganizationProfile`] in a dialog, or runs the app's own
+/// [`manage_organization`](Self::manage_organization), such as going to an
+/// organization settings route, which reads better on a phone.
 ///
 /// It shows nothing while no one is signed in, and needs the server's
 /// organizations (`[auth.organizations]`). Show one on a screen: the menu
@@ -90,6 +95,7 @@ pub struct OrganizationSwitcher {
 	personal: bool,
 	create: bool,
 	manage: Option<Press>,
+	profile: OrganizationProfile,
 	switched: Option<Switched>,
 }
 
@@ -99,6 +105,7 @@ impl Default for OrganizationSwitcher {
 			personal: true,
 			create: true,
 			manage: None,
+			profile: OrganizationProfile::new(),
 			switched: None,
 		}
 	}
@@ -128,12 +135,20 @@ impl OrganizationSwitcher {
 		self
 	}
 
-	/// Adds "Manage organization" to the menu while the session works in
-	/// one, which runs `press`, such as going to the organization's
-	/// settings route.
+	/// Has "Manage organization" run `press`, such as going to the
+	/// organization's settings route, instead of opening the
+	/// [`OrganizationProfile`] in a dialog.
 	#[must_use]
 	pub fn manage_organization(mut self, press: impl Fn() + Send + Sync + 'static) -> Self {
 		self.manage = Some(Arc::new(press));
+		self
+	}
+
+	/// The [`OrganizationProfile`] "Manage organization" opens, such as one
+	/// with the app's own pages.
+	#[must_use]
+	pub fn organization_profile(mut self, profile: OrganizationProfile) -> Self {
+		self.profile = profile;
 		self
 	}
 
@@ -161,6 +176,7 @@ impl OrganizationSwitcher {
 		root.child(self.button(state))
 			.child(self.menu(state))
 			.children(self.create.then(|| self.dialog(state)))
+			.children(self.manage.is_none().then(|| self.profile_dialog(state)))
 	}
 
 	/// The active organization, or the personal account, that opens the
@@ -237,13 +253,16 @@ impl OrganizationSwitcher {
 			.into_iter()
 			.filter(|organization| Some(organization.id) != active.as_ref().map(|active| active.id))
 			.collect();
-		let manage = self.manage.clone().filter(|_| active.is_some());
+		let manage = self.manage.clone();
 
 		menu.child(header)
-			.children(manage.map(|manage| {
+			.children(active.is_some().then(|| {
 				item(messages.manage_organization(), !busy, move || {
 					state.open.set(false);
-					manage();
+					match &manage {
+						Some(manage) => manage(),
+						None => state.managing.set(true),
+					}
 				})
 			}))
 			.children(others.into_iter().map(|organization| {
@@ -317,6 +336,46 @@ impl OrganizationSwitcher {
 		});
 
 		std::iter::once(title).chain(rows).collect()
+	}
+
+	/// The organization page, in a dialog over the screen. Leaving the
+	/// organization or deleting it there closes it.
+	fn profile_dialog(&self, state: SwitcherState) -> Element {
+		let appearance = use_appearance();
+		let messages = use_messages();
+		let managing = state.managing.get();
+		let dialog = Modal(managing)
+			.class(appearance.class(Part::Overlay))
+			.aria_label(messages.organization_title())
+			.on_dismiss(move || state.managing.set(false));
+
+		if !managing {
+			return dialog;
+		}
+
+		let mut profile = self.profile.clone();
+		let theirs = profile.left.take();
+		profile.left = Some(Arc::new(move || {
+			state.managing.set(false);
+			if let Some(theirs) = &theirs {
+				theirs();
+			}
+		}));
+
+		dialog.child(
+			View()
+				.class(appearance.class(Part::Dialog))
+				.child(
+					Button(messages.close())
+						.on_press(move || state.managing.set(false))
+						.class(appearance.class(Part::DialogClose)),
+				)
+				.child(
+					ScrollView()
+						.class("w-full shrink")
+						.child(profile.into_view()),
+				),
+		)
 	}
 
 	/// Making an organization, in a dialog over the screen.
@@ -448,6 +507,8 @@ pub(crate) struct SwitcherState {
 	open: RwSignal<bool>,
 	/// Whether the dialog that makes an organization is open.
 	creating: RwSignal<bool>,
+	/// Whether the organization page is open in a dialog.
+	managing: RwSignal<bool>,
 	name: RwSignal<String>,
 	slug: RwSignal<String>,
 	/// Why choosing or joining failed.
@@ -463,6 +524,7 @@ impl SwitcherState {
 		let signed_in = move || matches!(session.data(), Some(Some(_)));
 		let open = RwSignal::new(false);
 		let creating = RwSignal::new(false);
+		let managing = RwSignal::new(false);
 		let listing = move || signed_in() && open.get();
 		// Signed out some other way: the menu and the dialog close, so the
 		// next person doesn't find them open.
@@ -470,6 +532,7 @@ impl SwitcherState {
 			if matches!(session.data(), Some(None)) {
 				open.set(false);
 				creating.set(false);
+				managing.set(false);
 			}
 		});
 
@@ -495,6 +558,7 @@ impl SwitcherState {
 			join: use_mutation(accept_my_invitation()),
 			open,
 			creating,
+			managing,
 			name: RwSignal::new(String::new()),
 			slug: RwSignal::new(String::new()),
 			problem: RwSignal::new(None),
