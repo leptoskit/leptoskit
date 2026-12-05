@@ -1,0 +1,73 @@
+---
+source: examples/gallery/tests/trees.rs
+expression: "lines.join(\"\\n\")"
+---
+ScrollView [bg-slate-100 h-full text-slate-900 w-full] #b56f592f1a46
+  View [bg-white border-b border-slate-200 gap-1 pb-3 pt-safe-offset-4 px-6] #b3f389d6a440
+    Text "01 / FORMS & INPUTS" [font-semibold text-indigo-600 text-xs] #e21df552f460
+    Text "Native Form Controls" [font-bold text-2xl text-slate-900] #d3785769cc35
+    Text "Real HTML form elements on web; native controls across desktop, mobile, and terminal." [text-slate-500 text-sm] #d08f67b70cc2
+  Form [gap-5 p-6 pb-safe-offset-4] #5b2fb608a16e
+    HiddenInput #2ab9516e54c8
+    View [gap-5 grid grid-cols-1 lg:grid-cols-2] #119af12bb8f6
+      View [bg-white border border-slate-200 gap-4 p-5 rounded-xl] #d3f3be719409
+        Text "Text, Numeric & Pickers" [font-semibold text-lg] #b985b0f1628f
+        View [gap-1.5] #bf29990a3f95
+          Text "Project name (required)" [font-semibold text-slate-600 text-xs] #99e750707420
+          TextInput [bg-white border border-slate-300 h-10 px-3 rounded-lg w-full] #24912e752c1c
+        View [gap-1.5] #bf29990a3f95
+          Text "API token" [font-semibold text-slate-600 text-xs] #a4fe05f0d6ff
+          PasswordInput [bg-white border border-slate-300 h-10 px-3 rounded-lg w-full] #b7a8b57c6396
+        View [gap-1.5] #bf29990a3f95
+          Text "Deploy region (Select with optgroups)" [font-semibold text-slate-600 text-xs] #a7aa542ea935
+          Select [bg-white border border-slate-300 h-10 px-3 rounded-lg w-full] #d36c52676c61
+        View [flex-row flex-wrap gap-4] #cf5baa140b25
+          View [flex-1 gap-1.5 min-w-32] #b6316e3ab7e6
+            Text "Seats (NumberInput)" [font-semibold text-slate-600 text-xs] #6841701ed714
+            NumberInput [bg-white border border-slate-300 h-10 px-3 rounded-lg w-full] #886d3b3dcbeb
+          View [gap-1.5] #bf29990a3f95
+            Text "Accent color" [font-semibold text-slate-600 text-xs] #9fa0a3d2c295
+            View [flex-row gap-2 items-center] #20acd098b769
+              ColorPicker [border border-slate-300 h-10 rounded w-12] #66dacb740591
+              Text "#2563eb" [font-mono text-slate-600 text-xs] #91a2d48d1e51
+        View [flex-row flex-wrap gap-4] #cf5baa140b25
+          View [flex-1 gap-1.5 min-w-36] #6e88950f2106
+            Text "Launch date" [font-semibold text-slate-600 text-xs] #48d50cb37b27
+            TextInput [bg-white border border-slate-300 h-10 px-3 rounded-lg w-full] #ee1a426420c0
+          View [flex-1 gap-1.5 min-w-28] #4747ae949dbe
+            Text "Launch time" [font-semibold text-slate-600 text-xs] #b0169d340eda
+            TextInput [bg-white border border-slate-300 h-10 px-3 rounded-lg w-full] #ae729ba38ed5
+      View [bg-white border border-slate-200 gap-4 p-5 rounded-xl] #d3f3be719409
+        Text "Multi-line, Files & Choice Controls" [font-semibold text-lg] #c66c13ffe16d
+        View [gap-1.5] #bf29990a3f95
+          Text "Release notes (TextArea)" [font-semibold text-slate-600 text-xs] #cfa60ec4eb02
+          TextArea [bg-white border border-slate-300 min-h-24 p-3 rounded-lg w-full] #ee5662fa00a5
+        View [gap-1.5] #bf29990a3f95
+          Text "Bundle archive (FileInput)" [font-semibold text-slate-600 text-xs] #81f625d8c4ee
+          FileInput [w-full] #00bd7e588759
+          Text "Accepts .wasm, .zip, .png" [text-slate-500 text-xs] #bed1c973d544
+        View [gap-2] #ce68df21cbf9
+          Text "Repositories (indeterminate Checkbox)" [font-semibold text-slate-600 text-xs] #799350728d57
+          View [flex-row gap-2 items-center] #20acd098b769
+            Checkbox #941bbf379340
+            Text "Select all repositories" [font-medium text-sm] #552cd6ead0c8
+          View [flex-row flex-wrap gap-4 pl-6] #f4b7531c6ee2
+            View [flex-row gap-2 items-center] #20acd098b769
+              Checkbox #4ffa992aa98a
+              Text "leptoskit/core" [text-sm] #20df89cb87fd
+            View [flex-row gap-2 items-center] #20acd098b769
+              Checkbox #02674eedbff7
+              Text "leptoskit/web" [text-sm] #3503d0c79cdc
+        View [gap-2] #ce68df21cbf9
+          Text "Billing tier (Radio group)" [font-semibold text-slate-600 text-xs] #fd63ae988183
+          View [flex-row flex-wrap gap-4 items-center] #2c0ed1b0e9e1
+            View [flex-row gap-2 items-center] #20acd098b769
+              Radio #830f9f85ec3c
+              Text "Starter" [text-sm] #e09f9ff10b45
+            View [flex-row gap-2 items-center] #20acd098b769
+              Radio #4d12fe82ecd8
+              Text "Pro" [text-sm] #23fd9f3f56bd
+        View [border-slate-200 border-t flex-row flex-wrap gap-3 items-center justify-between pt-2] #1775694fc358
+          View [font-medium text-indigo-700 text-xs] #f864467a4b9c
+            Text "Region: us-east · Seats: 5" #3fb5c6bd6690
+          Button "Save project" [bg-indigo-600 font-semibold px-4 py-2 rounded-lg text-sm text-white] #2bea9f6a38d8

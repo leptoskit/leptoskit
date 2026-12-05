@@ -8,7 +8,7 @@ use std::io::Cursor;
 
 /// Every gallery screen, in `gallery::SCREENS` order. The gallery's tests
 /// fail if the two lists drift apart.
-pub const SCREENS: [&str; 7] = [
+pub const SCREENS: [&str; 11] = [
 	"counter",
 	"profile",
 	"settings",
@@ -16,6 +16,10 @@ pub const SCREENS: [&str; 7] = [
 	"chat",
 	"dashboard",
 	"components",
+	"forms",
+	"overlays",
+	"navigation",
+	"content",
 ];
 
 /// The fewest distinct colors a rendered gallery screen shows. Anti-aliased
