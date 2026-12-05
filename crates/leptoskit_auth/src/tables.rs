@@ -368,6 +368,19 @@ pub enum EventKind {
 	/// They removed an organization's single sign-on. `detail` names the
 	/// organization.
 	SsoConnectionRemoved,
+	/// They made or replaced the token an organization's identity provider
+	/// syncs its directory with. `detail` names the organization.
+	DirectoryTokenCreated,
+	/// They turned off an organization's directory sync. `detail` names
+	/// the organization.
+	DirectoryRemoved,
+	/// Their organization's directory turned them off: the account was
+	/// disabled, as the organization manages it, or else they were taken
+	/// out of the organization. `detail` names it.
+	Deprovisioned,
+	/// Their organization's directory turned them back on. `detail` names
+	/// it.
+	Reprovisioned,
 }
 
 /// The audit trail: what happened to an account, and from where. Never
@@ -893,6 +906,79 @@ pub struct SsoConnection {
 	pub updated_at: Timestamp,
 }
 
+/// An organization's directory sync: its identity provider, such as Okta
+/// or Entra ID, adds, changes, and removes its people over SCIM 2.0, with a
+/// bearer token only its hash is kept of.
+#[table(name = "scim_directories", pack = "auth", unique(organization_id))]
+#[policy(select, |_, _| leptoskit_db::Expr::never())]
+pub struct ScimDirectory {
+	pub id: Id<Self>,
+	#[db(on_delete = cascade)]
+	pub organization_id: Id<Organization>,
+	/// The SHA-256 of the bearer token.
+	#[db(unique, secret)]
+	pub token_hash: Vec<u8>,
+	/// The token's last characters, to tell it apart.
+	#[db(min_len = 1, max_len = 8)]
+	pub token_hint: String,
+	/// When the token was made: a new one replaces the old at once.
+	pub token_created_at: Timestamp,
+	/// When the identity provider last called, to the minute.
+	pub last_used_at: Option<Timestamp>,
+	/// Who set it up, while their account exists.
+	#[db(on_delete = set_null, private)]
+	pub created_by: Option<Id<Account>>,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+	#[db(updated_at)]
+	pub updated_at: Timestamp,
+}
+
+/// Someone an organization's directory provisioned: the SCIM user its
+/// identity provider keeps, and the account it stands for while they're
+/// active. The row's ID is the user's SCIM `id`.
+#[table(
+	name = "scim_users",
+	pack = "auth",
+	unique(directory_id, user_name_key),
+	index(directory_id, external_id),
+	index(account_id)
+)]
+#[policy(select, |_, _| leptoskit_db::Expr::never())]
+pub struct ScimUser {
+	pub id: Id<Self>,
+	#[db(on_delete = cascade)]
+	pub directory_id: Id<ScimDirectory>,
+	/// Its `userName`, as the identity provider spells it.
+	#[db(min_len = 1, max_len = 256, private)]
+	pub user_name: String,
+	/// Its `userName` lowercased: unique in the directory, as SCIM compares
+	/// it without case.
+	#[db(min_len = 1, max_len = 256, private)]
+	pub user_name_key: String,
+	/// Its `externalId`, the identity provider's own ID for it.
+	#[db(max_len = 512, private)]
+	pub external_id: Option<String>,
+	/// Whether the identity provider has it active: an inactive user has
+	/// no access through the organization.
+	pub active: bool,
+	/// The address it was provisioned with, at one of the organization's
+	/// domains.
+	#[db(private)]
+	pub email: Option<leptoskit_db::Email>,
+	/// The account it stands for, once provisioned.
+	#[db(on_delete = set_null, private)]
+	pub account_id: Option<Id<Account>>,
+	/// The SCIM resource as the identity provider last sent it, as JSON,
+	/// without its `id`, `meta`, or any password.
+	#[db(max_len = 65536, private)]
+	pub resource: String,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+	#[db(updated_at)]
+	pub updated_at: Timestamp,
+}
+
 leptoskit_db::schema_pack!(
 	name = "auth",
 	tables = [
@@ -916,5 +1002,7 @@ leptoskit_db::schema_pack!(
 		OrganizationDomain,
 		MembershipRequest,
 		SsoConnection,
+		ScimDirectory,
+		ScimUser,
 	],
 );

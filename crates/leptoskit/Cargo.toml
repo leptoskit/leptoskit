@@ -280,6 +280,10 @@ auth-organizations = ["auth", "leptoskit_auth/organizations"]
 ## and its signed responses are checked strictly, in Rust. Turn it on for
 ## the server's crate only.
 auth-saml = ["auth-organizations", "auth-providers", "leptoskit_auth/saml"]
+## Organizations' directory sync over SCIM 2.0: an organization's identity
+## provider, such as Okta or Entra ID, provisions its people and turns them
+## off. Turn it on for the server's crate only.
+auth-scim = ["auth-organizations", "leptoskit_auth/scim"]
 linux = ["gtk"]
 macos = ["appkit"]
 ## Durable notifications: `leptoskit::notifications`, the send format the

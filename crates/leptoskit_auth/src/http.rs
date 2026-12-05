@@ -291,11 +291,6 @@ impl Auth {
 			router = organization_routes(router);
 		}
 
-		#[cfg(all(feature = "organizations", feature = "oauth"))]
-		if self.has_organizations() {
-			router = sso_routes(router);
-		}
-
 		if self.has_operators() {
 			router = router
 				.route("/auth/operator/accounts", get(operator_search))
@@ -2822,6 +2817,11 @@ fn rpc_error(error: &AuthError) -> leptoskit_rpc::Error {
 fn organization_routes(router: Router<Auth>) -> Router<Auth> {
 	use axum::routing::patch;
 
+	#[cfg(feature = "oauth")]
+	let router = sso_routes(router);
+	#[cfg(feature = "scim")]
+	let router = directory_routes(router);
+
 	router
 		.route(
 			"/auth/organizations",
@@ -3098,6 +3098,110 @@ fn sso_routes(router: Router<Auth>) -> Router<Auth> {
 		)
 		.route("/auth/sso/lookup", post(sso_lookup))
 		.route("/auth/sso/{id}/metadata", get(saml_metadata))
+}
+
+/// The routes of organizations' directory sync: its settings, and the
+/// SCIM endpoint their identity providers call.
+#[cfg(feature = "scim")]
+fn directory_routes(router: Router<Auth>) -> Router<Auth> {
+	router
+		.route(
+			"/auth/organizations/{id}/directory",
+			get(organization_directory).delete(remove_directory),
+		)
+		.route(
+			"/auth/organizations/{id}/directory/token",
+			post(create_directory_token),
+		)
+		.route(
+			"/auth/scim/{organization}/v2/{*path}",
+			axum::routing::any(scim),
+		)
+}
+
+#[cfg(feature = "scim")]
+async fn organization_directory(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	Path(id): Path<Id<crate::Organization>>,
+) -> Result<Json<crate::OrganizationDirectory>, AuthError> {
+	Ok(Json(auth.organization_directory(&me, id).await?))
+}
+
+#[cfg(feature = "scim")]
+async fn create_directory_token(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Path(id): Path<Id<crate::Organization>>,
+) -> Result<Json<crate::DirectoryToken>, AuthError> {
+	Ok(Json(auth.create_directory_token(&me, id, &request).await?))
+}
+
+#[cfg(feature = "scim")]
+async fn remove_directory(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Path(id): Path<Id<crate::Organization>>,
+) -> Result<StatusCode, AuthError> {
+	auth.remove_directory(&me, id, &request).await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+/// An organization's SCIM endpoint, which its identity provider calls
+/// with the directory's token. Its body is read here, whatever its content
+/// type says, as identity providers send `application/scim+json`.
+#[cfg(feature = "scim")]
+async fn scim(
+	State(auth): State<Auth>,
+	info: RequestInfo,
+	Path((organization, path)): Path<(Id<crate::Organization>, String)>,
+	Query(query): Query<Vec<(String, String)>>,
+	method: Method,
+	headers: HeaderMap,
+	body: axum::body::Bytes,
+) -> Response {
+	let request = crate::ScimRequest {
+		method: method.as_str().to_owned(),
+		path,
+		query,
+		authorization: headers
+			.get(header::AUTHORIZATION)
+			.and_then(|value| value.to_str().ok())
+			.map(str::to_owned),
+		body: body.to_vec(),
+	};
+	let answer = auth.scim(organization, &request, &info).await;
+	let status = StatusCode::from_u16(answer.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+	let mut response = match answer.body {
+		Some(body) => (status, body).into_response(),
+		None => status.into_response(),
+	};
+	let headers = response.headers_mut();
+
+	if headers.contains_key(header::CONTENT_TYPE) {
+		headers.insert(
+			header::CONTENT_TYPE,
+			HeaderValue::from_static(crate::SCIM_CONTENT_TYPE),
+		);
+	}
+
+	if let Some(location) = answer
+		.location
+		.and_then(|location| HeaderValue::from_str(&location).ok())
+	{
+		headers.insert(header::LOCATION, location);
+	}
+
+	if let Some(retry_after) = answer.retry_after {
+		headers.insert(
+			header::RETRY_AFTER,
+			HeaderValue::from(retry_after.as_secs().max(1)),
+		);
+	}
+
+	response
 }
 
 /// The app's SAML metadata for an organization's identity provider.
