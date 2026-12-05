@@ -7,6 +7,7 @@
 //! `reconcile` and `revoke_worker`; and the sweeper.
 
 use std::collections::BTreeMap;
+use std::collections::HashSet;
 
 use leptoskit_auth::Organization;
 use leptoskit_cloud_runtime::DatabaseAccess;
@@ -1352,9 +1353,10 @@ fn rollback_target(target: &Deployment, placement: Option<&Placement>) -> rpc::R
 	let known = &placement.migrations.0;
 
 	if *known != build.migrations {
+		let carried: HashSet<_> = build.migrations.iter().collect();
 		let newer: Vec<&str> = known
 			.iter()
-			.filter(|migration| !build.migrations.contains(migration))
+			.filter(|migration| !carried.contains(migration))
 			.map(|migration| migration.name.as_str())
 			.collect();
 		return unavailable(if newer.is_empty() {
@@ -2801,19 +2803,20 @@ async fn built(
 	let carried = &output.migrations;
 
 	if carried.len() < known.len() || carried[..known.len()] != known[..] {
+		let applied: HashSet<_> = carried.iter().collect();
 		let missing: Vec<&str> = known
 			.iter()
-			.filter(|migration| !carried.contains(migration))
+			.filter(|migration| !applied.contains(migration))
 			.map(|migration| migration.name.as_str())
 			.collect();
 		let why = if missing.is_empty() {
 			"this build's migrations don't start with the ones the database has applied".to_owned()
 		} else {
-			format!(
+			detail(&format!(
 				"the database has migrations this build doesn't know ({}); its server would \
 				 refuse to start",
 				missing.join(", ")
-			)
+			))
 		};
 		changing.stamp(&LineKind::Migrations, Stamp::Failed, Some(why));
 		fail(&mut changing, Stage::Migrating, Blocker::SchemaIncompatible)?;
@@ -2842,11 +2845,11 @@ async fn built(
 		changing.stamp(
 			&LineKind::Migrations,
 			Stamp::Working,
-			Some(format!(
+			Some(detail(&format!(
 				"the new server applies {} as it starts, before it answers `/readyz`: {}",
 				plural(pending.len(), "migration"),
 				pending.join(", ")
-			)),
+			))),
 		);
 		MigrationStep::AtStartup {
 			history: history(carried),

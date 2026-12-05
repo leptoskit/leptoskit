@@ -1899,6 +1899,144 @@ pub async fn a_build_that_forgets_migrations_fails(app: &App) {
 	);
 }
 
+/// A deployment line keeps at most this many bytes of detail, an ellipsis
+/// and all: `server/deployments.rs`'s `MAX_DETAIL_LEN`, written out so a
+/// change to either has to meet the other.
+const MAX_LINE_DETAIL: usize = 503;
+
+/// The most migrations a build report keeps, and the most bytes any one
+/// text of it keeps: `workers::MAX_BUILD_MIGRATIONS` and
+/// `workers::MAX_BUILD_TEXT`, written out so a change to either has to
+/// change what [`an_oversized_build_report_is_held_to_its_bounds`] expects.
+const BUILD_MIGRATIONS: usize = 1_000;
+const BUILD_TEXT: usize = 500;
+
+/// A build report past its bounds is held to them when its worker finishes:
+/// the release carries the migrations and processes the bounds allow, the
+/// migrations line says the rest within a line's length, and a build that
+/// doesn't know where the database is fails with a missing list that fits a
+/// line too.
+#[expect(
+	clippy::cognitive_complexity,
+	reason = "a scenario is one story, read top to bottom; its asserts are what count"
+)]
+pub async fn an_oversized_build_report_is_held_to_its_bounds(app: &App) {
+	let shop = Shop::open(app).await;
+	shop.ship("production", b"v1", &["0001_notes", "0002_tags"])
+		.await;
+
+	// Deployment 2 reports 12,000 migrations, the first two where the
+	// database is, and a process whose name no line keeps whole.
+	let digest = shop.upload(b"v2, reported in bulk").await;
+	shop.deploy("production", &digest, json!({ "database": "sqlite" }))
+		.await
+		.expect(200);
+	let build = shop.build.take().await;
+	let mut migrations: Vec<Value> = (0..12_000)
+		.map(|n| {
+			json!({
+				"name": format!("{n:06}_bulk"),
+				"checksum": digest_of(format!("{n:06}_bulk").as_bytes()),
+			})
+		})
+		.collect();
+	migrations[0] = json!({ "name": "0001_notes", "checksum": digest_of(b"0001_notes") });
+	migrations[1] = json!({ "name": "0002_tags", "checksum": digest_of(b"0002_tags") });
+	shop.build
+		.finish(
+			&build,
+			json!({
+				"kind": "build_server",
+				"result": "succeeded",
+				"image": {
+					"repository": build["input"]["image_repository"],
+					"digest": digest_of(b"v2"),
+				},
+				"processes": [
+					{
+						"name": "app",
+						"command": ["/app/server"],
+						"port": 8080,
+						"ready_path": "/readyz",
+						"live_path": "/healthz",
+					},
+					{
+						"name": format!("service_{}", "x".repeat(BUILD_TEXT * 2)),
+						"command": ["/app/worker"],
+						"port": 8081,
+						"ready_path": "/readyz",
+						"live_path": "/healthz",
+					},
+				],
+				"migrations": migrations,
+				"steps": [{ "name": "cargo build", "millis": 1200, "cached_percent": 80 }],
+			}),
+		)
+		.await
+		.expect(200);
+
+	// The release carries the bounded history: the first migrations the
+	// bounds allow, minus the two the database already has.
+	let release = shop.cluster.take().await;
+	let pending = release["input"]["migration"]["pending"]
+		.as_array()
+		.expect("pending migrations");
+	assert_eq!(pending.len(), BUILD_MIGRATIONS - 2, "{}", pending.len());
+	// The first two the database already has are gone; the first kept is
+	// the third the worker reported.
+	assert_eq!(pending[0], json!("000002_bulk"));
+	assert!(
+		pending
+			.iter()
+			.all(|name| name.as_str().is_some_and(|name| name.len() <= BUILD_TEXT)),
+		"{}",
+		pending.len()
+	);
+
+	// The migrations line names the count and keeps a line's worth of the
+	// names, whatever the join asked to keep — while the release waits.
+	let sheet = shop.sheet("production", 2).await;
+	let migrations = line(&sheet, "migrations");
+	assert_eq!(migrations["stamp"], "working");
+	let detail = migrations["detail"].as_str().expect("a detail");
+	assert!(detail.contains("as it starts"), "{detail}");
+	assert!(detail.ends_with('…'), "{detail}");
+	assert!(detail.len() <= MAX_LINE_DETAIL, "{}", detail.len());
+
+	shop.cluster.finish(&release, applied()).await.expect(200);
+	assert_eq!(
+		shop.state("production", 2).await,
+		json!({ "state": "live" })
+	);
+
+	// Deployment 3 doesn't know where the database is: it fails, and its
+	// missing list keeps a line's worth too.
+	let digest = shop.upload(b"v3, from an old branch").await;
+	shop.deploy("production", &digest, json!({ "database": "sqlite" }))
+		.await
+		.expect(200);
+	let build = shop.build.take().await;
+	shop.build
+		.finish(&build, built(&build, b"v3", &["0001_notes"]))
+		.await
+		.expect(200);
+	assert_eq!(
+		shop.state("production", 3).await,
+		json!({
+			"state": "failed",
+			"stage": "migrating",
+			"blocker": "schema_incompatible"
+		})
+	);
+	let sheet = shop.sheet("production", 3).await;
+	let migrations = line(&sheet, "migrations");
+	assert_eq!(migrations["stamp"], "failed");
+	let detail = migrations["detail"].as_str().expect("a detail");
+	assert!(detail.contains("0002_tags"), "{detail}");
+	assert!(detail.ends_with('…'), "{detail}");
+	assert!(detail.len() <= MAX_LINE_DETAIL, "{}", detail.len());
+}
+
 /// Workers racing for one job: exactly one gets it. Deploys racing for one
 /// environment: exactly one is accepted.
 pub async fn races_have_one_winner(app: &App) {
