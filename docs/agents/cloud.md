@@ -915,7 +915,7 @@ What this slice doesn't do yet:
 
 Each count is written in the transaction that records the finish or the report, so a retry isn't counted twice. Database and object storage, egress, dedicated database hours, macOS build minutes and custom hostnames aren't counted, because nothing reports them yet.
 
-**What it costs.** `usage` prices a month's counts on the plan the organisation is on now, with the arithmetic `estimate` uses: allowances come off, each line rounds once, and the plan's included usage comes off the sum. It needs the new `view_billing` (owners, admins and billing members; a token with the `billing` scope), and answers each project's counts too. A control plane without a catalogue, or a plan the catalogue doesn't have, is unpriced: usage is counted and shown, and nothing is capped or limited. A control plane refuses to start with a catalogue that lacks `hobby`, the plan every organisation starts on, so a misspelt plan can't quietly uncap them all. A meter the catalogue has no price for costs nothing in the bill; `usage` names it in `unpriced`, and on a plan that costs nothing any such usage counts as the cap reached.
+**What it costs.** `usage` prices a month's counts on the plan the organisation is on now, with the arithmetic `estimate` uses: allowances come off, each line rounds once, and the plan's included usage comes off the sum. It needs the new `view_billing` (owners, admins and billing members; a token with the `billing` scope), and answers each project's counts too. A control plane refuses to start without a catalogue, unless its operator opted in to running unpriced (`LEPTOSKIT_CLOUD_ALLOW_UNPRICED=true`, `--dev` only), because with no price nothing would cap or limit an organisation; there usage is counted and shown, and nothing is capped or limited, as the opt-in asks. A control plane refuses to start with a catalogue that lacks `hobby`, the plan every organisation starts on, so a misspelt plan can't quietly uncap them all. An organisation whose plan the catalogue doesn't have (a plan dropped since it moved onto it) is refused instead: `deploy`, `rollback`, `create_project`, `attach_domain`, and any scale past the plan answer `unpriced` or `quota_exceeded`, and the sweeper puts what it runs to sleep as `plan_limit_exceeded`, until an operator moves it or restores the price; its usage is still counted and shown, named `unpriced`. A meter the catalogue has no price for costs nothing in the bill; `usage` names it in `unpriced`, and on a plan that costs nothing any such usage counts as the cap reached.
 
 **The spend cap.** It is the most a month's usage may cost beyond what the plan includes. A plan's own cap is `spend_cap` in the catalogue, so it is the operator's data and not a constant. `set_spend_cap` sets an organisation's own, or goes back to the plan's, and needs the new `manage_billing`: owners and billing members, and never a token. On a plan whose monthly price is zero the cap is always zero and `set_spend_cap` above zero is `payment_required`. Once the month's usage has reached the cap, `deploy` and `rollback` answer `spend_cap_reached` and make no deployment. The message doesn't say what the cap is, because a developer or a deploy token may deploy and may not see the bill. Everything that runs is left alone: nothing is slept, stopped or deleted yet.
 
@@ -1114,8 +1114,7 @@ Known and not fixed:
 
 - finding 7: `plans` answers every plan in the catalogue to anyone signed in. The catalogue is public by design for now, so a plan agreed with one customer doesn't belong in it until plans can be unlisted;
 - finding 10: on Postgres, two first counts of a month for one project and meter at once can answer one of them a conflict instead of retrying it. Nothing is counted twice, and the worker's retry counts it. The same holds for two first `set_spend_cap` calls;
-- the organisation limit counts who made an organisation, so it doesn't follow a change of owner, and an organisation moved to a paid plan no longer counts;
-- an organisation on a plan the catalogue has dropped is unpriced, uncapped and unlimited until an operator moves it.
+- the organisation limit counts who made an organisation, so it doesn't follow a change of owner, and an organisation moved to a paid plan no longer counts.
 
 ### Security review of Control 4, part 4b
 
@@ -1346,8 +1345,9 @@ devenv shell -- cargo build -p leptoskit_cloud_app --lib --target wasm32-unknown
 devenv shell wasm-bindgen --target web --out-dir target/site/pkg --out-name leptoskit_cloud_app \
   target/wasm32-unknown-unknown/release/leptoskit_cloud_app.wasm
 
-# The server, rendering the pages and serving the client.
-LEPTOSKIT_CLOUD_SITE=target/site devenv shell -- cargo run -p leptoskit_cloud_app --features ssr -- serve --dev
+# The server, rendering the pages and serving the client. Without a price
+# catalogue, --dev needs the opt-in written beside it.
+LEPTOSKIT_CLOUD_ALLOW_UNPRICED=true LEPTOSKIT_CLOUD_SITE=target/site devenv shell -- cargo run -p leptoskit_cloud_app --features ssr -- serve --dev
 ```
 
 Without `LEPTOSKIT_CLOUD_SITE`, the pages render but don't hydrate. In `--dev`, the code for `/sign-in` is listed at `/_leptoskit/mail`. Typed semantic element preservation (cloud-design.md §19 gap 15) is covered by regression tests in `leptoskit_native`.

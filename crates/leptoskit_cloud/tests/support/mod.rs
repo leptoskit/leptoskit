@@ -291,8 +291,9 @@ pub fn unlimited() -> RateLimits {
 }
 
 /// The configuration [`app_with`] starts from, storing objects in
-/// `storage`: [`APPS_DOMAIN`], [`REGISTRY`], no price catalogue, no trial,
-/// and [`test_settings`]. Its origin, mailer, and resolver are placeholders
+/// `storage`: [`APPS_DOMAIN`], [`REGISTRY`], no price catalogue and the
+/// operator's opt-in to running that way, no trial, and
+/// [`test_settings`]. Its origin, mailer, and resolver are placeholders
 /// `app_with` replaces.
 pub fn config(storage: &std::path::Path) -> ControlConfig {
 	ControlConfig {
@@ -310,6 +311,10 @@ pub fn config(storage: &std::path::Path) -> ControlConfig {
 		apps_domain: APPS_DOMAIN.to_owned(),
 		registry: REGISTRY.to_owned(),
 		catalogue: None,
+		// Most tests are about none of the billing: they opt in to running
+		// unpriced, as an operator of a dev control plane writes. The ones
+		// about prices give themselves a catalogue, which implies priced.
+		allow_unpriced: true,
 		payments: None,
 		solana_payments: None,
 		// Scenarios ask as fast as they can: the ones about rates set their
@@ -328,8 +333,8 @@ pub fn config(storage: &std::path::Path) -> ControlConfig {
 
 /// A control plane over `db`, which must be migrated, with `configure`
 /// applied to its configuration: a local store in a fresh directory,
-/// [`APPS_DOMAIN`], [`REGISTRY`], no price catalogue, and
-/// [`test_settings`].
+/// [`APPS_DOMAIN`], [`REGISTRY`], no price catalogue and the opt-in to run
+/// that way, and [`test_settings`].
 pub async fn app_with(db: Db, configure: impl FnOnce(&mut ControlConfig)) -> App {
 	let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
 		.await

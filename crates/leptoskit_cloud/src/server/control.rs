@@ -142,6 +142,12 @@ pub struct ControlConfig {
 	pub registry: String,
 	/// The prices `preview_release` estimates with, when there are any.
 	pub catalogue: Option<Catalogue>,
+	/// `true` only to run without a price catalogue on purpose, for local
+	/// development: nothing is priced, so nothing is capped or limited, and
+	/// the operator has said so. Without a catalogue and without this, the
+	/// control plane refuses to start, so a production deployment can't
+	/// boot silently uncapped.
+	pub allow_unpriced: bool,
 	/// How payment is taken through Stripe. Without it nobody can start a
 	/// Stripe subscription, and Stripe webhooks aren't listened for.
 	pub payments: Option<super::payments::PaymentsConfig>,
@@ -265,7 +271,7 @@ impl Control {
 		let cli_client_id = cli_client(&idp).await?;
 		check_apps_domain(&config.apps_domain)?;
 		check_registry(&config.registry)?;
-		check_catalogue(config.catalogue.as_ref())?;
+		check_catalogue(config.catalogue.as_ref(), config.allow_unpriced)?;
 		check_trial(config.trial.as_ref(), config.catalogue.as_ref())?;
 		check_payments(config.payments.as_ref(), config.catalogue.as_ref())?;
 		check_solana_payments(config.solana_payments.as_ref(), config.catalogue.as_ref())?;
@@ -489,21 +495,34 @@ impl Control {
 	}
 }
 
-/// `Config` when `catalogue` lacks the plan every organisation starts on:
-/// without it none of them would be capped or limited, and nothing would
-/// say so.
-fn check_catalogue(catalogue: Option<&Catalogue>) -> Result<(), ControlError> {
+/// `Config` when the control plane has no price catalogue and nobody opted
+/// in to running it that way, or `catalogue` lacks the plan every
+/// organisation starts on: without a price none of them would be capped or
+/// limited, and nothing would say so.
+fn check_catalogue(
+	catalogue: Option<&Catalogue>,
+	allow_unpriced: bool,
+) -> Result<(), ControlError> {
 	let starting = super::personal::STARTING_PLAN;
 
-	match catalogue {
-		Some(catalogue) if catalogue.plan(starting).is_none() => {
-			Err(ControlError::Config(format!(
-				"the price catalogue has no `{starting}` plan, the one every organisation starts \
-				 on"
-			)))
+	let Some(catalogue) = catalogue else {
+		if allow_unpriced {
+			return Ok(());
 		}
-		_ => Ok(()),
+		return Err(ControlError::Config(
+			"no price catalogue: without one no organisation is capped or limited. Configure a \
+			 price catalogue, or opt in to running without one (development only)"
+				.to_owned(),
+		));
+	};
+
+	if catalogue.plan(starting).is_none() {
+		return Err(ControlError::Config(format!(
+			"the price catalogue has no `{starting}` plan, the one every organisation starts \
+			 on"
+		)));
 	}
+	Ok(())
 }
 
 /// `Config` when the trial names a plan the catalogue doesn't have, or a
