@@ -122,8 +122,12 @@ pub fn setup_sequence(options: &TuiOptions) -> Vec<u8> {
 
 	let _ = execute!(setup, crossterm::cursor::Hide);
 
-	if !options.title.is_empty() {
-		let _ = execute!(setup, crossterm::terminal::SetTitle(&options.title));
+	// The title rides inside an OSC sequence, so a control character in it
+	// would break out and run its own: a title is data, never commands.
+	let title: String = options.title.chars().filter(|c| !c.is_control()).collect();
+
+	if !title.is_empty() {
+		let _ = execute!(setup, crossterm::terminal::SetTitle(&title));
 	}
 
 	setup
