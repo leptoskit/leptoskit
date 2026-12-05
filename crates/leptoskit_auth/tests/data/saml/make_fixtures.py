@@ -7,8 +7,9 @@ mistake in one shows up as a disagreement with the other.
     python3 -I make_fixtures.py
 
 writes `c14n.json`, two IdP certificates, and signed responses beside this
-file. The keys are made afresh and thrown away, so the files change on every
-run; only rerun it to add a case.
+file, and the RSA certificate's private key, `test-only-idp-rsa-key.pem`,
+which the Rust tests sign responses of their own with. The keys are made
+afresh, so the files change on every run; only rerun it to add a case.
 """
 
 import base64
@@ -253,6 +254,13 @@ def main():
     other_cert = certificate(other_key, "elsewhere.example")
     for name, cert in [("idp-rsa.pem", rsa_cert), ("idp-ec.pem", ec_cert), ("other-rsa.pem", other_cert)]:
         (HERE / name).write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    (HERE / "test-only-idp-rsa-key.pem").write_bytes(
+        rsa_key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
 
     issuer = f"{{{SAML}}}Issuer"
 

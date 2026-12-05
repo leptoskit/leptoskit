@@ -2403,6 +2403,7 @@ fn repost(provider: &str, params: &crate::CallbackParams) -> Response {
 		("state", &params.state),
 		("error", &params.error),
 		("user", &params.user),
+		("SAMLResponse", &params.saml_response),
 	] {
 		if let Some(value) = value {
 			let _ = write!(
@@ -3096,6 +3097,28 @@ fn sso_routes(router: Router<Auth>) -> Router<Auth> {
 				.delete(remove_organization_sso),
 		)
 		.route("/auth/sso/lookup", post(sso_lookup))
+		.route("/auth/sso/{id}/metadata", get(saml_metadata))
+}
+
+/// The app's SAML metadata for an organization's identity provider.
+#[cfg(all(feature = "organizations", feature = "saml"))]
+async fn saml_metadata(
+	State(auth): State<Auth>,
+	Path(id): Path<Id<crate::Organization>>,
+) -> Result<Response, AuthError> {
+	let metadata = auth.saml_metadata(id)?;
+	let mut response = metadata.into_response();
+	response.headers_mut().insert(
+		header::CONTENT_TYPE,
+		HeaderValue::from_static("application/samlmetadata+xml"),
+	);
+	Ok(response)
+}
+
+#[cfg(all(feature = "organizations", feature = "oauth", not(feature = "saml")))]
+#[allow(clippy::unused_async, reason = "it stands in for SAML")]
+async fn saml_metadata() -> Result<Response, AuthError> {
+	Err(AuthError::NotFound)
 }
 
 #[cfg(all(feature = "organizations", feature = "oauth"))]

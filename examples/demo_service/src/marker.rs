@@ -58,8 +58,8 @@ use sha2::Sha256;
 /// is signed in as it. Format 17 includes organizations, their members
 /// and invitations, and the organization each session works in; format 18
 /// their email domains and requests to join; format 19 their single
-/// sign-on connections.
-pub const GENERATION_FORMAT: u32 = 19;
+/// sign-on connections; format 20 those connections' SAML settings.
+pub const GENERATION_FORMAT: u32 = 20;
 
 /// `published` inside the generation directory.
 const FILE: &str = "published";

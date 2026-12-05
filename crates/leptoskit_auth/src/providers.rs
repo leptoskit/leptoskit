@@ -218,8 +218,9 @@ pub struct CallbackParams {
 	/// The authorization code.
 	#[serde(default)]
 	pub code: Option<String>,
-	/// The `state` the flow started with.
-	#[serde(default)]
+	/// The `state` the flow started with: a SAML identity provider's
+	/// `RelayState`.
+	#[serde(default, alias = "RelayState")]
 	pub state: Option<String>,
 	/// Why the provider refused, such as `access_denied`.
 	#[serde(default)]
@@ -228,6 +229,9 @@ pub struct CallbackParams {
 	/// sign-in only.
 	#[serde(default)]
 	pub user: Option<String>,
+	/// A SAML identity provider's response, base64-encoded.
+	#[serde(default, rename = "SAMLResponse")]
+	pub saml_response: Option<String>,
 }
 
 impl fmt::Debug for CallbackParams {
@@ -1424,8 +1428,10 @@ mod tests {
 			state: Some("secret-state".into()),
 			error: Some("access_denied".into()),
 			user: Some("secret-user".into()),
+			saml_response: Some("secret-response".into()),
 		};
 		let printed = format!("{params:?}");
+		assert!(!printed.contains("secret-response"), "{printed}");
 		assert!(!printed.contains("secret-code"), "{printed}");
 		assert!(!printed.contains("secret-state"), "{printed}");
 		assert!(!printed.contains("secret-user"), "{printed}");

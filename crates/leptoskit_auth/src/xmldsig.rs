@@ -123,6 +123,31 @@ impl PublicKey {
 	/// DER, as SAML metadata carries it. Its dates and issuer don't matter:
 	/// the organization chose this key, as with a pinned key.
 	pub(crate) fn from_certificate(text: &str) -> Result<Self, Refused> {
+		Certificate::read(text).map(|certificate| certificate.key)
+	}
+}
+
+/// An identity provider's certificate: its key, and what tells it apart
+/// for whoever sets the connection up.
+#[derive(Clone, Debug)]
+pub(crate) struct Certificate {
+	/// Its key.
+	pub key: PublicKey,
+	/// Its subject's distinguished name, such as `CN=acme.okta.com`.
+	pub subject: String,
+	/// The SHA-256 of its DER, as uppercase hex pairs joined by colons, as
+	/// identity providers show it.
+	pub sha256: String,
+	/// When it expires. Signatures by its key still count afterwards, as
+	/// with a pinned key, but it's a sign the provider rotates soon.
+	pub expires_at: leptoskit_db::Timestamp,
+}
+
+impl Certificate {
+	/// Reads a certificate, given as PEM or as the base64 of its DER, as
+	/// SAML metadata carries it.
+	pub(crate) fn read(text: &str) -> Result<Self, Refused> {
+		use sha2::Digest as _;
 		use x509_cert::der::Decode as _;
 
 		let refused = || Refused("the certificate isn't a base64 X.509 certificate");
@@ -135,7 +160,36 @@ impl PublicKey {
 			.decode(body)
 			.map_err(|_| refused())?;
 		let certificate = x509_cert::Certificate::from_der(&der).map_err(|_| refused())?;
-		let info = &certificate.tbs_certificate.subject_public_key_info;
+		let key = PublicKey::from_info(&certificate.tbs_certificate.subject_public_key_info)?;
+		let sha256 = sha2::Sha256::digest(&der)
+			.iter()
+			.map(|byte| format!("{byte:02X}"))
+			.collect::<Vec<_>>()
+			.join(":");
+		let expires_at = certificate
+			.tbs_certificate
+			.validity
+			.not_after
+			.to_unix_duration();
+		let expires_at = leptoskit_db::Timestamp::from_timestamp(
+			i64::try_from(expires_at.as_secs()).map_err(|_| refused())?,
+			0,
+		)
+		.ok_or_else(refused)?;
+
+		Ok(Self {
+			key,
+			subject: certificate.tbs_certificate.subject.to_string(),
+			sha256,
+			expires_at,
+		})
+	}
+}
+
+impl PublicKey {
+	/// The key a certificate holds: RSA, or ECDSA on P-256 or P-384.
+	fn from_info(info: &x509_cert::spki::SubjectPublicKeyInfoOwned) -> Result<Self, Refused> {
+		let refused = || Refused("the certificate isn't a base64 X.509 certificate");
 		let key = info
 			.subject_public_key
 			.as_bytes()

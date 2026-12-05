@@ -828,10 +828,22 @@ pub struct MembershipRequest {
 	pub created_at: Timestamp,
 }
 
+/// Which protocol an organization's single sign-on speaks. The API and the
+/// database spell it `oidc` or `saml`.
+#[derive(Enum, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SsoProtocol {
+	/// OpenID Connect: the provider's issuer, and the app's client there.
+	#[default]
+	Oidc,
+	/// SAML 2.0: the identity provider's entity ID, where it takes sign-in
+	/// requests, and the certificates it signs with.
+	Saml,
+}
+
 /// An organization's single sign-on: its people sign in at their company's
-/// identity provider, such as Okta or Entra ID, over OpenID Connect. Only
-/// addresses at the domains the organization proved by DNS sign in through
-/// it, and someone typing one is sent there.
+/// identity provider, such as Okta or Entra ID, over OpenID Connect or
+/// SAML. Only addresses at the domains the organization proved by DNS sign
+/// in through it, and someone typing one is sent there.
 #[table(name = "sso_connections", pack = "auth", unique(organization_id))]
 #[policy(select, |_, _| leptoskit_db::Expr::never())]
 pub struct SsoConnection {
@@ -841,21 +853,36 @@ pub struct SsoConnection {
 	/// What people call the provider, such as "Okta".
 	#[db(min_len = 1, max_len = 100)]
 	pub name: String,
-	/// The provider's issuer, an `https` URL, whose discovery document
-	/// names its endpoints.
+	/// Which protocol it speaks. Connections made before SAML speak
+	/// OpenID Connect.
+	#[db(default = "oidc")]
+	pub protocol: SsoProtocol,
+	/// OpenID Connect: the provider's issuer, an `https` URL, whose
+	/// discovery document names its endpoints. SAML: the identity
+	/// provider's entity ID, which its responses name as their issuer.
 	#[db(min_len = 9, max_len = 2048)]
 	pub issuer: String,
-	/// The app's client ID there.
+	/// OpenID Connect: the app's client ID there. SAML connections have
+	/// none.
 	#[db(min_len = 1, max_len = 512)]
-	pub client_id: String,
+	pub client_id: Option<String>,
 	/// The client secret, sealed with the server's keys. `None` for a
 	/// public client, which PKCE alone protects.
 	#[db(private)]
 	pub client_secret: Option<Vec<u8>>,
 	/// Whether people sign in through it now.
 	pub enabled: bool,
+	/// SAML: where the identity provider takes sign-in requests, by HTTP
+	/// redirect.
+	#[db(max_len = 2048)]
+	pub sso_url: Option<String>,
+	/// SAML: the certificates whose keys may sign its responses, as PEM:
+	/// more than one while it rotates its key.
+	#[db(max_len = 32768)]
+	pub certificates: Option<String>,
 	/// Whether the provider saying it asked for a second factor (its ID
-	/// token's `amr`) counts as the app's second step.
+	/// token's `amr`, or a SAML assertion's authentication context)
+	/// counts as the app's second step.
 	pub trust_idp_mfa: bool,
 	/// Who set it up, while their account exists.
 	#[db(on_delete = set_null, private)]

@@ -35,6 +35,10 @@ mod domains;
 #[cfg(all(feature = "organizations", feature = "oauth"))]
 mod sso;
 #[cfg(all(feature = "organizations", feature = "oauth"))]
+pub(crate) use sso::SsoProvider;
+#[cfg(all(feature = "organizations", feature = "saml"))]
+pub(crate) use sso::provider_id;
+#[cfg(all(feature = "organizations", feature = "oauth"))]
 pub(crate) use sso::strong_amr;
 
 /// The DNS-over-HTTPS resolver that reads a domain's records when it's
