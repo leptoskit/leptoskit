@@ -220,6 +220,13 @@ async fn an_invite_gives_its_plan_once_and_never_over_another() {
 }
 
 #[tokio::test]
+async fn a_removed_or_demoted_personal_owner_cannot_redeem_an_invite() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::trialling_by_invite(&till)).await;
+	grants::a_removed_or_demoted_personal_owner_cannot_redeem_an_invite(&app).await;
+}
+
+#[tokio::test]
 async fn metered_overage_skips_unpaid_grants_agreement_plans_and_expired_grants() {
 	let till = support::subscriptions::Till::default();
 	let solana = support::subscriptions::SolanaTestCluster::new();
