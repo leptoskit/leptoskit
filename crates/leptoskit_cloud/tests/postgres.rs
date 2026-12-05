@@ -487,6 +487,13 @@ mod config {
 			config::a_removed_secret_never_comes_back(&app).await;
 		}
 	}
+
+	#[tokio::test]
+	async fn a_wake_refuses_a_secret_unset_while_suspended() {
+		if let Some((_postgres, app)) = app().await {
+			config::a_wake_refuses_a_secret_unset_while_suspended(&app).await;
+		}
+	}
 }
 
 /// Custom domains (`support/domains.rs`), on Postgres.
@@ -533,6 +540,13 @@ mod domains {
 	async fn a_hostname_is_held_while_the_cluster_may_route_it() {
 		if let Some((_postgres, app)) = app().await {
 			domains::a_hostname_is_held_while_the_cluster_may_route_it(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn a_resume_release_leaves_out_a_domain_detached_while_suspended() {
+		if let Some((_postgres, app)) = app().await {
+			domains::a_resume_release_leaves_out_a_domain_detached_while_suspended(&app).await;
 		}
 	}
 }

@@ -2830,7 +2830,8 @@ async fn database_steps(
 /// Queues a `Release` job that re-applies `live`'s saved [`ReleaseSpec`] so a
 /// suspended environment wakes back up with its database, notifications,
 /// routes, and leased secrets intact. Returns `false` if `live` has no saved
-/// spec to replay.
+/// spec to replay, or a secret the spec names is no longer kept, so the
+/// caller leaves the suspension recorded rather than waking nothing.
 ///
 /// # Errors
 ///
@@ -2843,7 +2844,7 @@ pub(crate) async fn queue_resume_release(
 	placement: &Placement,
 	live: &Deployment,
 ) -> rpc::Result<bool> {
-	let Some(spec) = live.spec.0.clone() else {
+	let Some(mut spec) = live.spec.0.clone() else {
 		return Ok(false);
 	};
 	let cluster_id = placement.cluster_id;
@@ -2858,6 +2859,25 @@ pub(crate) async fn queue_resume_release(
 		cluster.facts.0.postgres.as_ref(),
 	)
 	.await?;
+	// The spec's secrets are read as they are now, when the release is
+	// claimed: a name the environment no longer keeps would wake nothing.
+	let missing = missing_secrets(
+		tx,
+		environment.id,
+		&spec,
+		database.is_some(),
+		notifications.is_some(),
+	)
+	.await?;
+	if !missing.is_empty() {
+		return Ok(false);
+	}
+	// The routes as recorded, less any custom domain the environment no
+	// longer holds: it may be someone else's by now.
+	let held = super::domains::for_release(tx, environment.id).await?;
+	spec.routes
+		.retain(|route| route.hostname == placement.hostname || held.contains(&route.hostname));
+	super::domains::routing(tx, environment.id, &held).await?;
 	let deployment_number = number(live.number);
 	jobs::queue(
 		tx,
@@ -2973,6 +2993,32 @@ pub(crate) async fn wake_environment(
 		&live,
 	)
 	.await?;
+	// A resume release replays the live spec, and its secrets are read as
+	// they are now: one the environment no longer keeps would wake nothing.
+	if let Some(spec) = live.spec.0.as_ref() {
+		let missing = missing_secrets(
+			cx.tx(),
+			environment_id,
+			spec,
+			live.plan.0.postgres.is_some(),
+			live.plan.0.notifications.is_some(),
+		)
+		.await?;
+		if !missing.is_empty() {
+			return Err(rpc::Error::conflict(format!(
+				"secret_missing: waking `{}` requires {} that it no longer has: {}. Set {} again, \
+				 or deploy instead",
+				environment.name,
+				if missing.len() == 1 {
+					"a secret"
+				} else {
+					"secrets"
+				},
+				missing.join(", "),
+				if missing.len() == 1 { "it" } else { "them" },
+			)));
+		}
+	}
 	refuse_in_flight(cx.tx(), &environment).await?;
 	if super::billing::environment_has_active_job(cx.tx(), environment_id).await? {
 		return Err(rpc::Error::conflict(
@@ -3104,11 +3150,36 @@ pub(crate) async fn release_finished(
 		return Ok(());
 	};
 
+	let environment_id = changing.row.environment_id;
+
+	// A resume release re-applies the spec its deployment already went live
+	// with, so there is no state left to move: applying it still settles
+	// the domains it routed, and its notifications.
+	if changing.state() == DeploymentState::Live {
+		if let (ReleaseOutcome::Applied, StoredInput::Release(input)) = (outcome, &job.input.0) {
+			let routed: std::collections::BTreeSet<&str> = input
+				.spec
+				.0
+				.routes
+				.iter()
+				.map(|route| route.hostname.as_str())
+				.collect();
+			super::domains::released(tx, environment_id, &routed).await?;
+			super::notifications::released(
+				tx,
+				environment_id,
+				changing.row.plan.0.notifications.is_some(),
+				job,
+			)
+			.await?;
+		}
+		return Ok(());
+	}
+
 	if changing.state() != DeploymentState::RollingOut {
 		return Ok(());
 	}
 
-	let environment_id = changing.row.environment_id;
 	let mut placement = Placement::query()
 		.filter(|placement| placement.environment_id.eq(environment_id))
 		.one(tx)
