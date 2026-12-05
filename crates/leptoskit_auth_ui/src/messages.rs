@@ -713,6 +713,11 @@ pub trait Messages: Send + Sync + 'static {
 	fn send_new_code(&self) -> String {
 		"Send a new code".to_owned()
 	}
+	/// On the sign-in screen, for an address at a domain with single
+	/// sign-on.
+	fn sso_found(&self, organization: &str, provider: &str) -> String {
+		format!("{organization} signs you in with {provider}.")
+	}
 	fn use_another_address(&self) -> String {
 		"Use a different address".to_owned()
 	}
@@ -1184,6 +1189,129 @@ pub trait Messages: Send + Sync + 'static {
 	}
 	fn domain_verified(&self, domain: &str) -> String {
 		format!("{domain} is verified.")
+	}
+
+	// An organization's single sign-on.
+	fn sso_title(&self) -> String {
+		"Single sign-on".to_owned()
+	}
+	fn sso_description(&self) -> String {
+		"People at your verified domains sign in with your company's identity provider, such as \
+		 Okta, Microsoft Entra ID, or Google Workspace, and join the organization the first time."
+			.to_owned()
+	}
+	/// Said while the organization has no domain verified by DNS.
+	fn sso_needs_domain(&self) -> String {
+		"It signs in only people at domains verified by DNS: verify one above first.".to_owned()
+	}
+	fn sso_redirect_uri(&self) -> String {
+		"Redirect URI".to_owned()
+	}
+	fn sso_redirect_uri_hint(&self) -> String {
+		"Register this as the sign-in redirect URI of the app you create at your identity \
+		 provider, then enter what it gives you here."
+			.to_owned()
+	}
+	fn sso_set_up(&self) -> String {
+		"Set up single sign-on".to_owned()
+	}
+	fn sso_on_badge(&self) -> String {
+		"On".to_owned()
+	}
+	fn sso_off_badge(&self) -> String {
+		"Off".to_owned()
+	}
+	fn sso_client_id(&self, client_id: &str) -> String {
+		format!("Client ID {client_id}")
+	}
+	fn sso_trusts_provider_mfa(&self) -> String {
+		"The provider's two-step verification counts".to_owned()
+	}
+	fn sso_asks_own_second_step(&self) -> String {
+		"People's own two-step verification is asked for too".to_owned()
+	}
+	/// The domains it signs people in for, joined with commas.
+	fn sso_domains(&self, domains: &str) -> String {
+		format!("For {domains}")
+	}
+	fn sso_turn_on(&self) -> String {
+		"Turn on".to_owned()
+	}
+	fn sso_turn_off(&self) -> String {
+		"Turn off".to_owned()
+	}
+	/// What a screen reader says for "Turn on" or "Turn off".
+	fn sso_turn_label(&self, on: bool) -> String {
+		if on {
+			"Turn on single sign-on".to_owned()
+		} else {
+			"Turn off single sign-on".to_owned()
+		}
+	}
+	fn sso_edit(&self) -> String {
+		"Edit".to_owned()
+	}
+	/// What a screen reader says for "Edit".
+	fn sso_edit_label(&self) -> String {
+		"Edit single sign-on".to_owned()
+	}
+	/// What a screen reader says for "Save" in the form.
+	fn sso_save_label(&self) -> String {
+		"Save single sign-on".to_owned()
+	}
+	/// What removing it does, said before it's confirmed.
+	fn sso_remove_warning(&self) -> String {
+		"People at your domains sign in another way after this, such as an emailed code.".to_owned()
+	}
+	fn sso_remove_confirm(&self) -> String {
+		"Remove single sign-on".to_owned()
+	}
+	fn sso_name(&self) -> String {
+		"Provider name".to_owned()
+	}
+	fn sso_issuer(&self) -> String {
+		"Issuer URL".to_owned()
+	}
+	fn sso_client_id_label(&self) -> String {
+		"Client ID".to_owned()
+	}
+	fn sso_client_secret(&self) -> String {
+		"Client secret".to_owned()
+	}
+	/// Under the secret: whether leaving it empty keeps one already saved.
+	fn sso_client_secret_hint(&self, saved: bool) -> String {
+		if saved {
+			"Leave it empty to keep the secret saved.".to_owned()
+		} else {
+			"Leave it empty for a public client, which PKCE protects.".to_owned()
+		}
+	}
+	fn sso_second_step_label(&self) -> String {
+		"Two-step verification".to_owned()
+	}
+	/// Whether the provider's own second step counts, or people's own is
+	/// asked for too.
+	fn sso_second_step(&self, trust_provider: bool) -> String {
+		if trust_provider {
+			"Trust the provider's".to_owned()
+		} else {
+			"Ask for their own too".to_owned()
+		}
+	}
+	fn sso_second_step_hint(&self) -> String {
+		"The provider's counts only when its sign-in says it asked for a second factor.".to_owned()
+	}
+	fn sso_saved(&self) -> String {
+		"Single sign-on is saved.".to_owned()
+	}
+	fn sso_turned_on(&self) -> String {
+		"Single sign-on is on.".to_owned()
+	}
+	fn sso_turned_off(&self) -> String {
+		"Single sign-on is off.".to_owned()
+	}
+	fn sso_removed(&self) -> String {
+		"Single sign-on is removed.".to_owned()
 	}
 
 	// The page an invitation's link opens.

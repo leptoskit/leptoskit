@@ -73,7 +73,14 @@ const IN_ACME: Session = Session::In("admin");
 /// What `role` may do in Acme.
 fn permissions(role: &str) -> Value {
 	match role {
-		"owner" | "admin" => json!([
+		"owner" => json!([
+			"domains:manage",
+			"members:manage",
+			"members:read",
+			"organization:update",
+			"sso:manage"
+		]),
+		"admin" => json!([
 			"domains:manage",
 			"members:manage",
 			"members:read",
@@ -174,11 +181,37 @@ fn domains(cache: &QueryClient, acme: leptoskit_db::Id<leptoskit_auth::Organizat
 	);
 }
 
+/// Acme's single sign-on: its redirect URI, its domains verified by DNS,
+/// and `connection`.
+fn sso(domains: &[&str], connection: Option<&Value>) -> Value {
+	json!({
+		"redirect_uri": format!("https://huddle.example/auth/callback/sso-{ACME}"),
+		"domains": domains,
+		"connection": connection,
+	})
+}
+
+/// Acme's Okta, on.
+fn okta() -> Value {
+	json!({
+		"id": "00000000-0000-4000-8000-0000000000b1",
+		"name": "Okta",
+		"issuer": "https://acme.okta.com",
+		"client_id": "0oa1b2c3d4",
+		"has_secret": true,
+		"enabled": true,
+		"trust_idp_mfa": false,
+		"created_at": "2026-12-04T09:00:00Z",
+		"updated_at": "2026-12-04T09:00:00Z",
+	})
+}
+
 /// The invitation link's token.
 const TOKEN: &str = "a-token-from-the-link";
 
 struct Screen {
 	tester: WidgetTester,
+	owner: Owner,
 }
 
 impl Screen {
@@ -246,6 +279,11 @@ impl Screen {
 			);
 			domains(&cache, acme);
 			cache.set_query_data(
+				&client::organization_sso(),
+				acme,
+				from(sso(&["acme.com"], Some(&okta()))),
+			);
+			cache.set_query_data(
 				&client::organization_roles(),
 				(),
 				from(json!([
@@ -293,15 +331,23 @@ impl Screen {
 			);
 			screens::provide(Appearance::default());
 		});
+		let drawing = owner.clone();
 		let tester = WidgetTester::new(
 			// The tester draws again on `pump`, so drawing tracks nothing.
-			move || owner.with(|| untrack(|| draw().into_view())),
+			move || drawing.with(|| untrack(|| draw().into_view())),
 			480.0,
-			1600.0,
+			2000.0,
 		)
 		.expect("the screen draws");
 
-		Self { tester }
+		Self { tester, owner }
+	}
+
+	/// Changes what the cache holds, then draws again.
+	fn fill(&mut self, fill: impl FnOnce(&QueryClient)) {
+		self.owner
+			.with(|| fill(&leptoskit_query::use_query_client()));
+		self.tester.pump();
 	}
 
 	fn tap(&mut self, kind: NativeKind, name: &str) {
@@ -892,4 +938,152 @@ fn a_member_doesnt_see_requests() {
 	screen.tap(NativeKind::Button, "Members");
 
 	assert!(!screen.has(&Finder::text("Requests")));
+}
+
+#[test]
+fn an_owner_sees_single_sign_on_on_the_general_page() {
+	let screen = Screen::open(Session::In("owner"), OrganizationProfile::new);
+	let outline = screen.tester.semantics();
+	let at = |name: &str| {
+		outline
+			.find(name)
+			.unwrap_or_else(|| panic!("{name} in {outline}"))
+	};
+	assert!(at("Verified domains") < at("Single sign-on"));
+	assert!(at("Single sign-on") < at("Delete organization"));
+
+	assert!(screen.has(&Finder::text(format!(
+		"https://huddle.example/auth/callback/sso-{ACME}"
+	))));
+	assert!(screen.has(&Finder::text("Okta")));
+	assert!(screen.has(&Finder::text("Client ID 0oa1b2c3d4")));
+	assert!(screen.has(&Finder::text(
+		"People's own two-step verification is asked for too"
+	)));
+	assert!(screen.has(&Finder::text("For acme.com")));
+	assert!(
+		!screen.has(&Finder::text(
+			"It signs in only people at domains verified by DNS: verify one above first."
+		)),
+		"acme.com is verified by DNS"
+	);
+}
+
+#[test]
+fn an_admin_doesnt_see_single_sign_on() {
+	let screen = Screen::open(IN_ACME, OrganizationProfile::new);
+
+	assert!(screen.has(&Finder::text("Verified domains")));
+	assert!(!screen.has(&Finder::text("Single sign-on")));
+}
+
+#[test]
+fn an_owner_sets_up_single_sign_on() {
+	let mut screen = Screen::open(Session::In("owner"), OrganizationProfile::new);
+	let acme: leptoskit_db::Id<leptoskit_auth::Organization> = from(json!(ACME));
+	screen.fill(|cache| {
+		cache.set_query_data(&client::organization_sso(), acme, from(sso(&[], None)));
+	});
+
+	assert!(screen.has(&Finder::text(
+		"It signs in only people at domains verified by DNS: verify one above first."
+	)));
+
+	screen.tap(NativeKind::Button, "Set up single sign-on");
+
+	assert_snapshot!(screen.tester.semantics());
+	assert_eq!(
+		screen.button("Save single sign-on").props.enabled,
+		Some(false),
+		"it needs a name, an issuer, and a client ID"
+	);
+	assert!(screen.has(&Finder::text(
+		"Leave it empty for a public client, which PKCE protects."
+	)));
+
+	for (label, text) in [
+		("Provider name", "Okta"),
+		("Issuer URL", "https://acme.okta.com"),
+		("Client ID", "0oa1b2c3d4"),
+	] {
+		screen
+			.tester
+			.enter_text(&Finder::label(label), text)
+			.unwrap_or_else(|error| panic!("{label}: {error}"));
+	}
+	screen.tap(NativeKind::Pressable, "Two-step verification");
+	screen.tap(NativeKind::Button, "Trust the provider's");
+
+	assert!(screen.has(&Finder::role(
+		NativeKind::Pressable,
+		"Two-step verification"
+	)));
+	assert_eq!(
+		screen
+			.tester
+			.find(&Finder::role(
+				NativeKind::Pressable,
+				"Two-step verification"
+			))
+			.expect("the second step's menu")
+			.props
+			.aria()
+			.description
+			.as_deref(),
+		Some("Trust the provider's")
+	);
+
+	screen.tap(NativeKind::Button, "Save single sign-on");
+
+	let saving = screen.button("Save single sign-on");
+	assert_eq!(saving.props.enabled, Some(false));
+	assert_eq!(saving.props.aria().busy, Some(true));
+	assert_eq!(screen.button("Cancel").props.enabled, Some(false));
+}
+
+#[test]
+fn editing_single_sign_on_keeps_the_secret_unless_another_is_typed() {
+	let mut screen = Screen::open(Session::In("owner"), OrganizationProfile::new);
+	screen.tap(NativeKind::Button, "Edit single sign-on");
+
+	assert!(screen.has(&Finder::text("Leave it empty to keep the secret saved.")));
+	assert_eq!(
+		screen.button("Save single sign-on").props.enabled,
+		Some(true),
+		"filled in from what's saved"
+	);
+
+	screen.tap(NativeKind::Button, "Cancel");
+
+	assert!(!screen.has(&Finder::label("Issuer URL")));
+	assert!(screen.has(&Finder::text("Client ID 0oa1b2c3d4")));
+}
+
+#[test]
+fn turning_single_sign_on_off_waits_while_it_runs() {
+	let mut screen = Screen::open(Session::In("owner"), OrganizationProfile::new);
+	screen.tap(NativeKind::Button, "Turn off single sign-on");
+
+	assert_eq!(
+		screen.button("Edit single sign-on").props.enabled,
+		Some(false)
+	);
+}
+
+#[test]
+fn removing_single_sign_on_asks_first() {
+	let mut screen = Screen::open(Session::In("owner"), OrganizationProfile::new);
+	screen.tap(NativeKind::Button, "Remove single sign-on");
+
+	assert!(screen.has(&Finder::text(
+		"People at your domains sign in another way after this, such as an emailed code."
+	)));
+
+	screen.tap(NativeKind::Button, "Remove single sign-on");
+
+	assert_eq!(screen.button("Working…").props.enabled, Some(false));
+	assert_eq!(
+		screen.button("Edit single sign-on").props.enabled,
+		Some(false)
+	);
 }

@@ -1145,6 +1145,14 @@ async fn odd_answers_become_errors() {
 	assert_eq!(failed.sign_out().await.unwrap_err().error, "server");
 	assert_eq!(failed.revoke(Id::new()).await.unwrap_err().error, "server");
 
+	// A route the server doesn't have, such as organizations' where the app
+	// has none.
+	let missing = Remote::new(config.clone(), Answer(404, ""), Cookie);
+	assert_eq!(
+		missing.organizations().await.unwrap_err().error,
+		"not_found"
+	);
+
 	let limited = Remote::new(
 		config.clone(),
 		Answer(

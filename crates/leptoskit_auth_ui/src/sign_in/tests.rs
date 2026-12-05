@@ -12,6 +12,7 @@ use insta::assert_snapshot;
 use leptoskit_auth::ErrorResponse;
 use leptoskit_auth::Factor;
 use leptoskit_auth::ProviderOutcome;
+use leptoskit_auth::SsoRoute;
 use leptoskit_auth::client;
 use leptoskit_auth::client::SecondFactorPrompt;
 use leptoskit_native::Element;
@@ -302,7 +303,83 @@ fn an_address_is_checked_before_a_code_is_sent() {
 	assert!(!screen.has(&Finder::text(
 		"Enter an email address, such as ada@example.com."
 	)));
+	// Where the address signs in is asked first, and no code is said to be
+	// on its way yet.
+	assert!(!screen.enabled(NativeKind::Button, "Continue"));
+	assert!(!screen.has(&Finder::role(NativeKind::Button, "Sending a code…")));
+}
+
+#[test]
+fn without_single_sign_on_a_code_is_sent_at_once() {
+	let mut screen = Screen::sign_in(&World::default());
+	screen.change(|state| state.sso_off.set(true));
+	screen
+		.tester
+		.enter_text(&Finder::label("Email address"), "ada@example.com")
+		.expect("typing");
+	screen.tap(NativeKind::Button, "Continue");
+
 	assert!(screen.has(&Finder::role(NativeKind::Button, "Sending a code…")));
+}
+
+/// Acme's single sign-on, with Okta.
+fn acme() -> SsoRoute {
+	SsoRoute {
+		provider: "sso-00000000-0000-4000-8000-0000000000c1".to_owned(),
+		name: "Okta".to_owned(),
+		organization: "Acme Corp".to_owned(),
+	}
+}
+
+#[test]
+fn an_address_at_an_organizations_domain_goes_to_its_provider() {
+	let mut screen = Screen::sign_in(&World::default());
+	screen.change(|state| {
+		state.email.set("ada@acme.com".to_owned());
+		state.sso_route.set(Some(acme()));
+	});
+
+	assert_snapshot!(screen.tester.semantics());
+	assert!(screen.has(&Finder::text("Acme Corp signs you in with Okta.")));
+	assert!(!screen.has(&Finder::label("Email address")));
+
+	screen.tap(NativeKind::Button, "Continue with Okta");
+
+	assert!(!screen.enabled(NativeKind::Button, "Continue with Okta"));
+	assert!(!screen.enabled(NativeKind::Button, "Email me a code instead"));
+}
+
+#[test]
+fn an_organizations_address_may_still_get_a_code_or_be_changed() {
+	let mut screen = Screen::sign_in(&World::default());
+	screen.change(|state| {
+		state.email.set("ada@acme.com".to_owned());
+		state.sso_route.set(Some(acme()));
+	});
+	screen.tap(NativeKind::Button, "Use a different address");
+
+	let field = screen
+		.tester
+		.find(&Finder::label("Email address"))
+		.expect("the address again");
+	assert_eq!(field.props.value.as_deref(), Some("ada@acme.com"));
+
+	screen.change(|state| state.sso_route.set(Some(acme())));
+	screen.tap(NativeKind::Button, "Email me a code instead");
+
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Sending a code…")));
+	assert!(!screen.has(&Finder::text("Acme Corp signs you in with Okta.")));
+}
+
+#[test]
+fn starting_over_forgets_the_organizations_sign_on() {
+	let mut screen = Screen::sign_in(&World::default());
+	screen.change(|state| {
+		state.sso_route.set(Some(acme()));
+		state.start_over();
+	});
+
+	assert!(screen.has(&Finder::label("Email address")));
 }
 
 #[test]
