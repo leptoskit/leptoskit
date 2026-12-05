@@ -7,9 +7,9 @@ A leptoskit app is one tree of components. The web renders it directly to HTML a
 | Web                | HTML and CSS, via `leptoskit_web`    | `leptoskit build --platform web`            | All                                                                                     |
 | Windows            | Win32 common controls                | `leptoskit build --platform windows`        | All                                                                                     |
 | Linux              | GTK 4 widgets                        | `leptoskit build --platform linux`          | All                                                                                     |
-| macOS              | AppKit (`NSView`, `NSButton`, …)     | `leptoskit build --platform macos`          | Ten (see below)                                                                         |
+| macOS              | AppKit (`NSView`, `NSButton`, …)     | `leptoskit build --platform macos`          | All built-in controls (see below)                                                       |
 | iOS                | UIKit (`UIView`, `UIButton`, …)      | `leptoskit build --platform ios`            | All built-in controls (see below)                                                       |
-| Android            | Android views (`View`, `Button`, …)  | `leptoskit build --platform android`        | Ten (see below)                                                                         |
+| Android            | Android views (`View`, `Button`, …)  | `leptoskit build --platform android`        | All built-in controls (see below)                                                       |
 | HarmonyOS          | ArkUI components                     | `leptoskit native build harmonyos`          | Eight, experimental (`leptoskit_platform_harmonyos`)                                    |
 | Wear OS            | Watch surfaces (`leptoskit::watch`)  | `leptoskit native prepare wearos`           | Experimental stubs (no APK yet)                                                         |
 | watchOS            | Watch surfaces (`leptoskit::watch`)  | `leptoskit native prepare watchos`          | Experimental stubs (no app yet)                                                         |
@@ -26,7 +26,7 @@ leptoskit draws native widgets in two places, and today they don't cover the sam
 
 <!-- {=generatedHostLimits} -->
 
-Generated macOS, iOS, and Android apps use the Swift or Kotlin renderers in `leptoskit_bridge_ffi`. They support `View`, `Text`, `Button`, `Pressable`, `TextInput`, `PasswordInput`, `ScrollView`, `Image`, `Vector`, and `Rive`. Other control kinds fail with an unsupported-widget error. Accessible names are forwarded; a labelled `Vector` is an accessible image and `Rive` can be decorative. Most other roles and states are not forwarded. The Rust backend crates support a wider control set. Generated Windows and Linux apps use the full Rust backends, but currently omit runtime plugin registration. Automatic code push update checks currently run only in generated iOS and Android hosts.
+Generated macOS, iOS, and Android apps use the Swift or Kotlin renderers in `leptoskit_bridge_ffi`. They support all built-in widget kinds, including layout, text, rich text, forms, inputs, pickers, controls, modals, popovers, scroll views, images, vectors, Rive, and media surfaces. Accessible names are forwarded; a labelled `Vector` is an accessible image and `Rive` can be decorative. Some platform-specific roles and states remain narrower than on macOS. Generated Windows and Linux apps use the full Rust backends, but currently omit runtime plugin registration. Automatic code push update checks currently run only in generated iOS and Android hosts.
 
 <!-- {/generatedHostLimits} -->
 
