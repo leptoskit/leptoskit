@@ -756,13 +756,20 @@ impl Auth {
 	) -> Result<()> {
 		let tx = self.inner.db.begin().await?;
 		let result = async {
-			Account::update()
+			let disabled = Account::update()
 				.filter(|row| row.id.eq(account))
 				.set(|row| row.disabled_at, Some(leptoskit_db::now()))
 				.set(|row| row.disabled_reason, Some(reason.to_owned()))
 				.set(|row| row.disabled_until, until)
 				.run(&tx)
 				.await?;
+
+			if disabled > 0 {
+				// The app's own rows for the account go in the same
+				// transaction, so what it holds dies with the disable.
+				(self.inner.on_disable)(&tx, account).await?;
+			}
+
 			record(&tx, Some(account), EventKind::Disabled, request).await?;
 			crate::sessions::end_all(&tx, account, request).await?;
 			Ok(())

@@ -12,6 +12,7 @@ pub mod backups;
 pub mod billing;
 pub mod config;
 pub mod databases;
+pub mod disabling;
 pub mod domains;
 pub mod grants;
 pub mod invites;

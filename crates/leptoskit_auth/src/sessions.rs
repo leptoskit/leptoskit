@@ -710,6 +710,9 @@ impl Auth {
 				.await?;
 
 			if disabled > 0 {
+				// The app's own rows for the account go in the same
+				// transaction, so what it holds dies with the disable.
+				(self.inner.on_disable)(&tx, account).await?;
 				record(&tx, Some(account), EventKind::Disabled, request).await?;
 			}
 
@@ -927,6 +930,9 @@ pub(crate) fn lifetime(duration: std::time::Duration) -> Result<TimeDelta> {
 #[cfg(all(test, feature = "sqlite"))]
 mod tests {
 	use super::*;
+	use std::sync::atomic::AtomicUsize;
+	use std::sync::atomic::Ordering;
+
 	use crate::Keys;
 	use crate::Mailbox;
 	use crate::NewAccount;
@@ -1193,6 +1199,60 @@ mod tests {
 				.await,
 			Err(AuthError::SignedOut)
 		));
+	}
+
+	/// The app's hook for a disabled account, counted so a test can see
+	/// when it ran. nextest runs each test in its own process.
+	struct Hook;
+
+	static HOOK_RAN: AtomicUsize = AtomicUsize::new(0);
+
+	impl crate::auth::OnDisableAccount for Hook {
+		async fn on_disable_account(tx: &Tx, account: Id<Account>) -> Result<()> {
+			HOOK_RAN.fetch_add(1, Ordering::SeqCst);
+			// The disable that ran the hook is visible in its transaction.
+			let marked = Account::query()
+				.filter(|row| row.id.eq(account) & row.disabled_at.is_not_null())
+				.first(tx)
+				.await?
+				.is_some();
+			assert!(marked, "the disable is visible to the hook");
+			Ok(())
+		}
+	}
+
+	/// Disabling an account runs the app's hook, in the disable's
+	/// transaction, and only when the disable happened: disabling again,
+	/// which changes nothing, runs nothing.
+	#[tokio::test]
+	async fn disabling_an_account_runs_the_apps_hook_once() {
+		let db = leptoskit_db::testing::sqlite().await;
+		let auth = Auth::builder(&db, Keys::single("test", [1; 32]))
+			.mailer(Mailbox::new())
+			.on_disable_account::<Hook>()
+			.build()
+			.unwrap();
+		let system = db.system("test");
+		let account = NewAccount {
+			disabled_at: None,
+			disabled_reason: None,
+			disabled_until: None,
+			locked_until: None,
+			default_factor: None,
+		}
+		.insert(&system)
+		.await
+		.unwrap();
+
+		assert_eq!(HOOK_RAN.load(Ordering::SeqCst), 0);
+		auth.disable(account.id, &RequestInfo::default())
+			.await
+			.unwrap();
+		assert_eq!(HOOK_RAN.load(Ordering::SeqCst), 1);
+		auth.disable(account.id, &RequestInfo::default())
+			.await
+			.unwrap();
+		assert_eq!(HOOK_RAN.load(Ordering::SeqCst), 1);
 	}
 
 	#[tokio::test]
