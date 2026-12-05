@@ -35,6 +35,10 @@ use crate::secrets;
 /// provider sends, even with a long list of groups.
 const MAX_RESPONSE: usize = 256 * 1024;
 
+/// The most of a native app's response that's kept for it: room for the
+/// largest response this takes, even wrapped across lines.
+pub(super) const MAX_KEPT: usize = 2 * MAX_RESPONSE.div_ceil(3) * 4;
+
 impl Auth {
 	/// Starts signing in through `idp`, `provider`'s SAML identity
 	/// provider: keeps the flow, and sends the browser there with a sign-in
@@ -48,9 +52,9 @@ impl Auth {
 		options: ProviderOptions,
 		request: &RequestInfo,
 	) -> Result<ProviderStart> {
-		if native.is_some() {
+		if matches!(native, Some(crate::NativeStart::AppleId)) {
 			return Err(AuthError::Unsupported(
-				"SAML single sign-on signs people in in a browser; a native app can't use it yet",
+				"Sign in with Apple on the device works only with the `apple` provider",
 			));
 		}
 
@@ -76,8 +80,9 @@ impl Auth {
 			nonce,
 			redirect_to,
 			intent: Intent::SignIn,
-			native: None,
+			native: native.cloned(),
 			max_age,
+			saml_response: None,
 		};
 		let state = self
 			.store_ceremony_for(
@@ -113,8 +118,10 @@ impl Auth {
 	}
 
 	/// Who `idp` says signed in, from the response it posted back, after
-	/// checking the flow started in this browser and the response answers
-	/// it. The flow is used up either way.
+	/// checking the flow started in this browser, or in the native app
+	/// finishing it, and the response answers it. A browser posts the
+	/// response with `params`; a native app's was kept with the flow when
+	/// its system browser posted it here. The flow is used up either way.
 	pub(super) async fn saml_profile(
 		&self,
 		provider: &str,
@@ -138,13 +145,22 @@ impl Auth {
 			.ok_or(AuthError::SignInExpired)?;
 		let flow = Flow::open(&sealed)?;
 
-		if flow.provider != provider || flow.native.is_some() || mode != Mode::Browser {
+		let native = match &flow.native {
+			None => false,
+			Some(crate::NativeStart::Browser { .. }) => true,
+			Some(crate::NativeStart::AppleId) => return Err(AuthError::SignInExpired),
+		};
+
+		if flow.provider != provider || native != (mode == Mode::NativeBrowser) {
 			return Err(AuthError::SignInExpired);
 		}
 
-		let encoded = params.saml_response.as_deref().ok_or_else(|| {
-			AuthError::Provider("the identity provider sent no SAML response".into())
-		})?;
+		let encoded = if native {
+			flow.saml_response.as_deref()
+		} else {
+			params.saml_response.as_deref()
+		}
+		.ok_or_else(|| AuthError::Provider("the identity provider sent no SAML response".into()))?;
 		let xml = decode(encoded)?;
 		let app = self.saml_service_provider(organization_of(provider)?)?;
 		let request_id = request_id(&flow.nonce);
