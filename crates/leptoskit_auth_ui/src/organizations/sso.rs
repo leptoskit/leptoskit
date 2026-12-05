@@ -41,6 +41,7 @@ use leptoskit_reactive::Get;
 use leptoskit_reactive::GetUntracked;
 use leptoskit_reactive::RwSignal;
 use leptoskit_reactive::Set;
+use leptoskit_reactive::Signal;
 use leptoskit_reactive::Update;
 use leptoskit_reactive::WithUntracked;
 
@@ -201,15 +202,14 @@ impl SsoState {
 	/// whose single sign-on the person may set up.
 	pub(super) fn new(
 		proof: Proof,
-		active: QueryHandle<Option<ActiveOrganization>, ErrorResponse>,
+		active: Signal<Option<ActiveOrganization>>,
 		shown: impl Fn() -> bool + Send + Sync + 'static,
 	) -> Self {
-		let organization = move || active.data().flatten().map(|organization| organization.id);
+		let organization = move || active.get().map(|organization| organization.id);
 		let managing = move || {
 			shown()
 				&& active
-					.data()
-					.flatten()
+					.get()
 					.is_some_and(|organization| organization.can(MANAGE_SSO))
 		};
 

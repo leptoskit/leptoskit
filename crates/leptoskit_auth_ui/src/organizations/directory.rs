@@ -32,6 +32,7 @@ use leptoskit_query::use_query_with;
 use leptoskit_reactive::Get;
 use leptoskit_reactive::RwSignal;
 use leptoskit_reactive::Set;
+use leptoskit_reactive::Signal;
 
 use crate::Element as Part;
 use crate::parts::field;
@@ -74,15 +75,14 @@ impl DirectoryState {
 	/// whose single sign-on the person may set up.
 	pub(super) fn new(
 		proof: Proof,
-		active: QueryHandle<Option<ActiveOrganization>, ErrorResponse>,
+		active: Signal<Option<ActiveOrganization>>,
 		shown: impl Fn() -> bool + Send + Sync + 'static,
 	) -> Self {
-		let organization = move || active.data().flatten().map(|organization| organization.id);
+		let organization = move || active.get().map(|organization| organization.id);
 		let managing = move || {
 			shown()
 				&& active
-					.data()
-					.flatten()
+					.get()
 					.is_some_and(|organization| organization.can(MANAGE_SSO))
 		};
 

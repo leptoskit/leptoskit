@@ -1,6 +1,7 @@
 //! The organization screens: the switcher, which chooses the organization
-//! a session works in; the organization page, which manages it; and the
-//! page an invitation's link opens.
+//! a session works in; the organization page, which manages it; the page
+//! an invitation's link opens; and the page a setup link opens, where an
+//! organization's IT admin sets it up.
 
 mod directory;
 mod domains;
@@ -9,6 +10,8 @@ mod join;
 mod members;
 mod menus;
 mod profile;
+mod setup;
+mod setup_link;
 mod sso;
 mod switcher;
 #[cfg(test)]
@@ -24,6 +27,8 @@ use leptoskit_native::components::Text;
 use leptoskit_native::components::View;
 pub use profile::OrganizationProfile;
 pub(crate) use profile::ProfileState;
+pub use setup::OrganizationSetup;
+pub(crate) use setup::SetupState;
 pub use switcher::OrganizationSwitcher;
 pub(crate) use switcher::SwitcherState;
 

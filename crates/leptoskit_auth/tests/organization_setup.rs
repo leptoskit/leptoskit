@@ -287,6 +287,7 @@ async fn the_it_admin_sets_up_only_what_the_link_covers_without_joining() {
 		assert_eq!(asked.organization, "Acme");
 		assert_eq!(asked.parts, SSO_AND_DIRECTORY);
 		assert!(!asked.claimed && !asked.yours);
+		assert_eq!(asked.access, None);
 
 		// Only someone with the address it went to may open it.
 		let eve = sign_in(&app, "eve@example.com").await.signed_in();
@@ -312,6 +313,11 @@ async fn the_it_admin_sets_up_only_what_the_link_covers_without_joining() {
 			.unwrap();
 		let asked = app.auth.setup_invitation(Some(&bob), &token).await.unwrap();
 		assert!(asked.claimed && asked.yours);
+		assert_eq!(asked.access, Some(access.organization.clone()));
+		// Someone else sees it's taken, and nothing of what it sets up.
+		let asked = app.auth.setup_invitation(Some(&eve), &token).await.unwrap();
+		assert!(asked.claimed && !asked.yours);
+		assert_eq!(asked.access, None);
 		assert_eq!(
 			app.auth
 				.setup_link(&ada, acme)

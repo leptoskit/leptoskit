@@ -521,6 +521,15 @@ pub(crate) trait Api: Send + Sync + 'static {
 	fn organization_suggestions(&self) -> Pending<'_, Vec<crate::OrganizationSuggestion>> {
 		Box::pin(remote::organization_suggestions(self))
 	}
+	fn setup_link(
+		&self,
+		organization: Id<crate::Organization>,
+	) -> Pending<'_, Option<crate::SetupLinkInfo>> {
+		Box::pin(remote::setup_link(self, organization))
+	}
+	fn setup_invitation(&self, token: String) -> Pending<'_, crate::SetupInvitation> {
+		Box::pin(remote::setup_invitation(self, token))
+	}
 	fn send(&self, method: Method, path: String, body: Option<String>)
 	-> Pending<'_, HttpResponse>;
 	/// The `Authorization` header this device's next request carries.
