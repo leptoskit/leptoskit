@@ -165,6 +165,9 @@ struct CapBasis {
 	/// Whether it holds a plan grant while no subscription runs: then
 	/// nobody pays for usage beyond what a priced plan includes.
 	unbilled: bool,
+	/// Whether usage beyond what the plan includes is invoiced under the
+	/// current configuration for this account's billing provider.
+	metered: bool,
 }
 
 /// Whether nothing pays for usage beyond what `plan` includes: it costs
@@ -177,20 +180,32 @@ fn nothing_pays(plan: &Plan, basis: CapBasis) -> bool {
 
 /// The cap in force on `plan` for an organisation with `basis`, and
 /// whether it is the organisation's own. When nothing pays for more
-/// ([`nothing_pays`]), the cap is zero whatever anyone set.
+/// ([`nothing_pays`]), the cap is zero whatever anyone set. When metered
+/// billing is off for the account's provider, an own cap never exceeds
+/// the plan's own: nothing invoices what comes after it.
 fn effective_cap(plan: &Plan, basis: CapBasis) -> (Option<u64>, bool) {
 	if nothing_pays(plan, basis) {
 		return (Some(0), false);
 	}
 
 	match basis.own.and_then(|cap| u64::try_from(cap).ok()) {
-		Some(cap) => (Some(cap), true),
+		Some(cap) => {
+			if !basis.metered
+				&& let Some(most) = plan.spend_cap
+				&& cap > most
+			{
+				(Some(most), false)
+			} else {
+				(Some(cap), true)
+			}
+		}
 		None => (plan.spend_cap, false),
 	}
 }
 
 async fn cap_basis(
 	db: &impl leptoskit_db::Read,
+	shipping: &Shipping,
 	organization: Id<Organization>,
 ) -> leptoskit_db::Result<CapBasis> {
 	let account = BillingAccount::query()
@@ -202,6 +217,7 @@ async fn cap_basis(
 	Ok(CapBasis {
 		own: account.as_ref().and_then(|row| row.spend_cap),
 		unbilled: granted && !account.as_ref().is_some_and(super::plans::pays),
+		metered: metered_billing(shipping, account.as_ref()),
 	})
 }
 
@@ -487,7 +503,7 @@ pub(crate) async fn usage(
 				catalogue,
 				plan,
 				total.clone(),
-				cap_basis(cx.db(), organization_id).await?,
+				cap_basis(cx.db(), services.shipping(), organization_id).await?,
 			);
 			charge(
 				cx.db(),
@@ -563,7 +579,7 @@ pub(crate) async fn set_spend_cap(
 	let (_, plan) = priced(services.shipping(), &organization)
 		.map_err(|reason| rpc::Error::conflict(format!("unpriced: {reason}")))?;
 	let organization_id = organization.id;
-	let basis = cap_basis(cx.tx(), organization_id).await?;
+	let basis = cap_basis(cx.tx(), services.shipping(), organization_id).await?;
 
 	if nothing_pays(plan, basis) && cap.is_some_and(|cap| cap > 0) {
 		return Err(rpc::Error::forbidden(if plan.is_free() {
@@ -741,7 +757,7 @@ pub(crate) async fn pushes_stopped(
 			.allowances
 			.get(&Meter::NotificationPushes)
 			.is_some_and(|allowance| pushed >= *allowance)
-			&& nothing_pays(plan, cap_basis(db, organization.id).await?)
+			&& nothing_pays(plan, cap_basis(db, shipping, organization.id).await?)
 		{
 			stopped.insert(organization.id);
 		}
@@ -767,7 +783,7 @@ pub(crate) async fn refuse_over_cap(
 	};
 	let month = metering::period(leptoskit_db::now());
 	let rows = metering::rows(db, organization.id, &month).await?;
-	let basis = cap_basis(db, organization.id).await?;
+	let basis = cap_basis(db, shipping, organization.id).await?;
 	let bill = bill(catalogue, plan, metering::total(&rows), basis);
 
 	if !bill.cap_reached {
@@ -1066,7 +1082,7 @@ async fn is_cap_reached(
 		catalogue,
 		plan,
 		metering::total(&rows),
-		cap_basis(db, organization.id).await?,
+		cap_basis(db, shipping, organization.id).await?,
 	);
 	Ok(summary.cap_reached)
 }
@@ -1106,6 +1122,7 @@ pub(crate) async fn pending_solana_overage(
 	let basis = CapBasis {
 		own: account.spend_cap,
 		unbilled: false,
+		metered: metered_billing(shipping, Some(account)),
 	};
 	let (spend_cap, _) = effective_cap(plan, basis);
 	if plan.monthly.is_none()
@@ -2199,6 +2216,7 @@ mod tests {
 		CapBasis {
 			own: Some(cap),
 			unbilled: false,
+			metered: true,
 		}
 	}
 
@@ -2252,6 +2270,29 @@ mod tests {
 	}
 
 	#[test]
+	fn an_own_cap_over_the_plan_holds_only_while_metered_billing_is_on() {
+		let pro = plan("pro", Some(2000), 100, Some(50));
+		let raised = CapBasis {
+			own: Some(5000),
+			unbilled: false,
+			metered: true,
+		};
+		assert_eq!(effective_cap(&pro, raised), (Some(5000), true));
+		// Metered billing off, the plan's own ceiling is in force again,
+		// whatever a stored cap says.
+		assert_eq!(
+			effective_cap(
+				&pro,
+				CapBasis {
+					metered: false,
+					..raised
+				}
+			),
+			(Some(50), false)
+		);
+	}
+
+	#[test]
 	fn a_granted_plan_nothing_pays_for_stops_at_what_it_includes() {
 		let pro = plan("pro", Some(2000), 100, Some(50));
 		let staff = plan("staff", None, 0, None);
@@ -2259,6 +2300,7 @@ mod tests {
 		let unbilled = CapBasis {
 			own: Some(500),
 			unbilled: true,
+			metered: false,
 		};
 		// What a priced plan includes is still free; past it, the cap is zero
 		// whatever was set.
@@ -2273,6 +2315,7 @@ mod tests {
 		let agreed = CapBasis {
 			own: None,
 			unbilled: true,
+			metered: false,
 		};
 		assert_eq!(effective_cap(&staff, agreed), (None, false));
 		assert!(!bill(&catalogue, &staff, minutes(1_000_000), agreed).cap_reached);
