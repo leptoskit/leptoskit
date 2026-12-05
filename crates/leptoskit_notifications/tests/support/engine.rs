@@ -117,6 +117,26 @@ pub async fn run_step(db: &Db, send_key: &str, step: u32) {
 	.expect("the step runs");
 }
 
+/// Runs one send's wake job body directly, as a worker would.
+#[allow(dead_code, reason = "the wake check runs in the erasure tests only")]
+pub async fn run_wake(db: &Db, send_key: &str) {
+	use leptoskit_notifications::WakeSend;
+	use leptoskit_rpc::Job as _;
+
+	let cx = rpc::JobCx::new(
+		db.system("run a wake job in a test"),
+		rpc::server::Identity::anonymous(),
+		format!("test:wake:{send_key}"),
+		1,
+	);
+	WakeSend {
+		send_key: send_key.to_owned(),
+	}
+	.run(&cx)
+	.await
+	.expect("the wake job runs");
+}
+
 /// Runs every job that is due, one at a time, until none is.
 pub async fn drain(db: &Db) {
 	rpc::testing::TestJobs::new(db)
