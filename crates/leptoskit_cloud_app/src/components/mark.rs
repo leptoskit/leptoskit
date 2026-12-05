@@ -47,6 +47,8 @@ pub const ICON_PLUS: &str = "M12 5v14|M5 12h14";
 pub const ICON_SWITCH: &str = "M7 7h12l-3-3|M17 17H5l3 3";
 /// Billing: a card.
 pub const ICON_BILLING: &str = "M3 6h18v12H3z|M3 10h18|M7 15h4";
+/// An organisation's settings: two people.
+pub const ICON_PEOPLE: &str = "M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z|M3 20c0-3 3-5 6-5s6 2 6 5|M16 5a3 3 0 0 1 0 6|M18 15c2 1 3 3 3 5";
 /// Operator: the controls of the cloud, three sliders.
 pub const ICON_OPERATOR: &str = "M6 4v16|M12 4v16|M18 4v16|M4 15h4|M10 8h4|M16 13h4";
 
@@ -60,6 +62,8 @@ const ICONS: &[&str] = &[
 	ICON_SEARCH,
 	ICON_PLUS,
 	ICON_SWITCH,
+	ICON_BILLING,
+	ICON_PEOPLE,
 	ICON_OPERATOR,
 ];
 

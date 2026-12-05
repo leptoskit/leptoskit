@@ -1,5 +1,6 @@
 ---
 source: crates/leptoskit_cloud_app/tests/screens.rs
+assertion_line: 564
 expression: "readable(desktop.palette(Appearance::Light))"
 ---
 "ana"                                        #16111f on #fffdf8 18.22
@@ -12,6 +13,7 @@ expression: "readable(desktop.palette(Appearance::Light))"
 "Projects"                                   #4d4558 on #fffdf8  8.95
 "New project"                                #4d4558 on #fffdf8  8.95
 "Billing"                                    #4d4558 on #fffdf8  8.95
+"Organisation"                               #4d4558 on #fffdf8  8.95
 "Organisations"                              #16111f on #faf6f0 17.20
 "Create an organisation"                     #16111f on #fffdf8 18.22
 "ana"                                        #16111f on #fffdf8 18.22

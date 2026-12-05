@@ -19,6 +19,7 @@ use crate::components::ICON_ACCOUNT;
 use crate::components::ICON_APPS;
 use crate::components::ICON_BILLING;
 use crate::components::ICON_OPERATOR;
+use crate::components::ICON_PEOPLE;
 use crate::components::ICON_PLUS;
 use crate::components::ICON_SEARCH;
 use crate::components::ICON_SWITCH;
@@ -57,7 +58,8 @@ pub fn desk(children: Children) -> Element {
 pub fn current_organization<'a>(route: &Route, me: &'a WhoAmI) -> Option<&'a OrganizationSummary> {
 	match route {
 		Route::Org(crate::routes::Org { org })
-		| Route::OrgBilling(crate::routes::OrgBilling { org }) => me
+		| Route::OrgBilling(crate::routes::OrgBilling { org })
+		| Route::OrgSettings(crate::routes::OrgSettings { org }) => me
 			.organizations
 			.iter()
 			.find(|organization| &organization.slug == org),
@@ -435,6 +437,15 @@ fn rail(console: &Console, chrome: &Chrome) -> Element {
 			&format!("/{}/settings/billing", organization.slug),
 			matches!(&chrome.route, Route::OrgBilling(route) if route.org == organization.slug),
 		))
+		.child(rail_item(
+			console.focus,
+			"rail-organization",
+			"Organisation settings",
+			"Organisation",
+			ICON_PEOPLE,
+			&format!("/{}/settings/organization", organization.slug),
+			matches!(&chrome.route, Route::OrgSettings(route) if route.org == organization.slug),
+		))
 		.children(operator)
 }
 
@@ -600,7 +611,10 @@ fn tab_bar(chrome: &Chrome) -> Element {
 		|| "/organizations".to_owned(),
 		|org| format!("/{}", org.slug),
 	);
-	let on_apps = matches!(chrome.route, Route::Org(_) | Route::OrgBilling(_));
+	let on_apps = matches!(
+		chrome.route,
+		Route::Org(_) | Route::OrgBilling(_) | Route::OrgSettings(_)
+	);
 	let on_you = matches!(chrome.route, Route::Account | Route::Organizations);
 
 	View()

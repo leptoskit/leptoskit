@@ -18,6 +18,7 @@ pub mod invites;
 pub mod leaving;
 pub mod limits;
 pub mod notifications;
+pub mod organizations;
 pub mod publishing;
 pub mod review;
 pub mod scenarios;
@@ -466,6 +467,22 @@ impl App {
 		self.send(request, caller).await
 	}
 
+	/// `method path` with a JSON body, as a browser's `fetch` sends one.
+	pub async fn send_json(
+		&self,
+		method: reqwest::Method,
+		path: &str,
+		body: Value,
+		caller: As<'_>,
+	) -> Answer {
+		let request = self
+			.client
+			.request(method, format!("{}{path}", self.origin))
+			.header("origin", &self.origin)
+			.json(&body);
+		self.send(request, caller).await
+	}
+
 	/// `POST path` with a form, as an OAuth client sends one.
 	pub async fn post_form(&self, path: &str, form: &[(&str, &str)]) -> Answer {
 		let request = self
@@ -572,12 +589,12 @@ impl App {
 		let mail = self.mailbox.latest_to(email).expect("an invitation");
 		let start = mail
 			.text
-			.find("/invitations/")
+			.find("/organizations/join?invitation=")
 			.expect("the mail has a link")
-			+ "/invitations/".len();
+			+ "/organizations/join?invitation=".len();
 		mail.text[start..]
 			.chars()
-			.take_while(char::is_ascii_hexdigit)
+			.take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
 			.collect()
 	}
 

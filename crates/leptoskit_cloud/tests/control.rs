@@ -12,6 +12,7 @@ mod support;
 use leptoskit_cloud::server::Control;
 use support::grants;
 use support::leaving;
+use support::organizations;
 use support::scenarios;
 use support::waitlist;
 
@@ -751,4 +752,15 @@ async fn concurrent_replicas_deduplicate_env_change_alerts() {
 		total_alerts, 1,
 		"concurrent replicas must deduplicate to a single alert per admin"
 	);
+}
+
+#[tokio::test]
+async fn auths_routes_keep_the_clouds_rules_for_organisations() {
+	organizations::auths_routes_keep_the_clouds_rules_for_organisations(&support::app().await)
+		.await;
+}
+
+#[tokio::test]
+async fn auths_member_changes_follow_the_clouds_rules() {
+	organizations::auths_member_changes_follow_the_clouds_rules(&support::app().await).await;
 }

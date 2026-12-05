@@ -1,5 +1,6 @@
 ---
 source: crates/leptoskit_cloud_app/tests/screens.rs
+assertion_line: 561
 expression: desktop.tree()
 ---
 view text=None label=None value=None frame=(0.0,0.0,1280.0,4000.0) visible=true enabled=true
@@ -50,9 +51,13 @@ view text=None label=None value=None frame=(0.0,0.0,1280.0,4000.0) visible=true 
           vector text=None label=None value=None frame=(23.0,311.9,18.0,18.0) visible=true enabled=true
           text text=Some("Billing") label=None value=None frame=(53.0,312.3,164.0,17.1) visible=true enabled=true
       view text=None label=None value=None frame=(8.0,348.9,224.0,48.0) visible=true enabled=true
-        pressable text=None label=Some("Operator") value=None frame=(10.0,350.9,220.0,44.0) visible=true enabled=true
+        pressable text=None label=Some("Organisation settings") value=None frame=(10.0,350.9,220.0,44.0) visible=true enabled=true
           vector text=None label=None value=None frame=(23.0,363.9,18.0,18.0) visible=true enabled=true
-          text text=Some("Operator") label=None value=None frame=(53.0,364.3,164.0,17.1) visible=true enabled=true
+          text text=Some("Organisation") label=None value=None frame=(53.0,364.3,164.0,17.1) visible=true enabled=true
+      view text=None label=None value=None frame=(8.0,400.9,224.0,48.0) visible=true enabled=true
+        pressable text=None label=Some("Operator") value=None frame=(10.0,402.9,220.0,44.0) visible=true enabled=true
+          vector text=None label=None value=None frame=(23.0,415.9,18.0,18.0) visible=true enabled=true
+          text text=Some("Operator") label=None value=None frame=(53.0,416.3,164.0,17.1) visible=true enabled=true
     view text=None label=None value=None frame=(240.0,57.0,1.0,3943.0) visible=true enabled=true
     scroll_view text=None label=None value=None frame=(241.0,57.0,1039.0,3943.0) visible=true enabled=true
       view text=None label=None value=None frame=(241.0,57.0,1039.0,3943.0) visible=true enabled=true

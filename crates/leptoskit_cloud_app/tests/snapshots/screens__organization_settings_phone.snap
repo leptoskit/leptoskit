@@ -1,0 +1,177 @@
+---
+source: crates/leptoskit_cloud_app/tests/screens.rs
+assertion_line: 562
+expression: phone.tree()
+---
+view text=None label=None value=None frame=(0.0,0.0,400.0,1600.0) visible=true enabled=true
+  view text=None label=None value=None frame=(0.0,0.0,400.0,48.0) visible=true enabled=true
+    pressable text=None label=Some("LeptosKit Cloud: your projects") value=None frame=(16.0,2.0,44.0,44.0) visible=true enabled=true
+      view text=None label=None value=None frame=(26.0,12.0,24.0,24.0) visible=true enabled=true
+        view text=None label=None value=None frame=(26.0,15.4,9.4,20.6) visible=true enabled=true
+        view text=None label=None value=None frame=(38.0,26.6,9.4,9.4) visible=true enabled=true
+        view text=None label=None value=None frame=(38.9,12.0,9.4,9.4) visible=true enabled=true
+    pressable text=None label=Some("ana: projects") value=None frame=(72.0,2.0,30.9,44.0) visible=true enabled=true
+      text text=Some("ana") label=None value=None frame=(72.0,11.6,30.9,24.8) visible=true enabled=true
+    view text=None label=None value=None frame=(114.9,24.0,153.1,0.0) visible=false enabled=true
+    view text=None label=None value=None frame=(0.0,0.0,0.0,0.0) visible=false enabled=true
+      view text=None label=Some("Plan: Hobby. Spend isn't available yet.") value=None frame=(0.0,0.0,0.0,0.0) visible=false enabled=true
+        view text=None label=None value=None frame=(0.0,0.0,0.0,0.0) visible=false enabled=true
+          text text=Some("Hobby") label=None value=None frame=(0.0,0.0,0.0,0.0) visible=false enabled=true
+    view text=None label=None value=None frame=(280.0,0.0,48.0,48.0) visible=true enabled=true
+      pressable text=None label=Some("Switch to dark appearance") value=None frame=(282.0,2.0,44.0,44.0) visible=true enabled=true
+        view text=None label=None value=None frame=(295.0,15.0,18.0,18.0) visible=true enabled=true
+          vector text=None label=None value=None frame=(295.0,15.0,18.0,18.0) visible=true enabled=true
+        view text=None label=None value=None frame=(282.0,2.0,0.0,0.0) visible=false enabled=true
+          vector text=None label=None value=None frame=(282.0,2.0,0.0,0.0) visible=false enabled=true
+    pressable text=None label=Some("Your account") value=None frame=(340.0,2.0,44.0,44.0) visible=true enabled=true
+      view text=None label=None value=None frame=(346.0,8.0,32.0,32.0) visible=true enabled=true
+        text text=Some("A") label=None value=None frame=(357.4,16.0,9.1,16.0) visible=true enabled=true
+  view text=None label=None value=None frame=(0.0,48.0,400.0,1.0) visible=true enabled=true
+  view text=None label=None value=None frame=(0.0,49.0,400.0,1486.0) visible=true enabled=true
+    view text=None label=Some("Console") value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
+      view text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
+        text text=Some("ana") label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
+      view text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
+        vector text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
+        view text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
+          text text=Some("Filter projects") label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
+          text_input text=None label=Some("Filter projects") value=Some("") frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
+        text text=Some("/") label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
+      view text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
+        pressable text=None label=Some("Projects") value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
+          vector text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
+          text text=Some("Projects") label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
+      view text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
+      view text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
+        pressable text=None label=Some("New project") value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
+          vector text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
+          text text=Some("New project") label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
+      view text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
+        pressable text=None label=Some("Billing") value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
+          vector text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
+          text text=Some("Billing") label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
+      view text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
+        pressable text=None label=Some("Organisation settings") value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
+          vector text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
+          text text=Some("Organisation") label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
+    view text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
+    scroll_view text=None label=None value=None frame=(0.0,49.0,400.0,1486.0) visible=true enabled=true
+      view text=None label=None value=None frame=(0.0,49.0,400.0,1486.0) visible=true enabled=true
+        view text=None label=None value=None frame=(16.0,73.0,368.0,2749.3) visible=true enabled=true
+          view text=None label=None value=None frame=(16.0,73.0,368.0,2749.3) visible=true enabled=true
+            view text=None label=None value=None frame=(16.0,73.0,368.0,2749.3) visible=true enabled=true
+              view text=None label=None value=None frame=(16.0,73.0,368.0,2749.3) visible=true enabled=true
+                view text=None label=None value=None frame=(41.0,98.0,318.0,137.0) visible=true enabled=true
+                  view text=None label=None value=None frame=(41.0,98.0,318.0,77.0) visible=true enabled=true
+                    text text=Some("Organization") label=None value=None frame=(41.0,98.0,318.0,25.0) visible=true enabled=true
+                    view text=None label=None value=None frame=(41.0,127.0,318.0,48.0) visible=true enabled=true
+                      view text=None label=None value=None frame=(53.0,135.0,32.0,32.0) visible=true enabled=true
+                        text text=Some("A") label=None value=None frame=(65.3,143.6,7.4,14.9) visible=true enabled=true
+                      text text=Some("ana") label=None value=None frame=(97.0,142.4,25.7,17.1) visible=true enabled=true
+                  view text=None label=Some("Organization") value=None frame=(41.0,191.0,318.0,44.0) visible=true enabled=true
+                    button text=Some("General") label=None value=None frame=(41.0,191.0,84.0,44.0) visible=true enabled=true
+                    button text=Some("Members") label=None value=None frame=(129.0,191.0,84.0,44.0) visible=true enabled=true
+                view text=None label=Some("General") value=None frame=(41.0,259.0,318.0,2538.3) visible=true enabled=true
+                  text text=Some("General") label=None value=None frame=(41.0,259.0,318.0,25.0) visible=true enabled=true
+                  view text=None label=None value=None frame=(41.0,292.0,318.0,500.1) visible=true enabled=true
+                    view text=None label=None value=None frame=(41.0,317.0,318.0,55.4) visible=true enabled=true
+                      text text=Some("Organization profile") label=None value=None frame=(41.0,317.0,318.0,17.1) visible=true enabled=true
+                      text text=Some("Its name, short name and logo, which everyone in it sees.") label=None value=None frame=(41.0,338.1,318.0,34.3) visible=true enabled=true
+                    view text=None label=None value=None frame=(41.0,388.4,318.0,379.7) visible=true enabled=true
+                      view text=None label=None value=None frame=(41.0,388.4,318.0,379.7) visible=true enabled=true
+                        view text=None label=None value=None frame=(41.0,388.4,318.0,67.1) visible=true enabled=true
+                          text text=Some("Name") label=None value=None frame=(41.0,388.4,318.0,17.1) visible=true enabled=true
+                          text_input text=None label=Some("Name") value=Some("ana") frame=(41.0,411.6,318.0,44.0) visible=true enabled=true
+                        view text=None label=None value=None frame=(41.0,471.6,318.0,117.7) visible=true enabled=true
+                          text text=Some("Short name") label=None value=None frame=(41.0,471.6,318.0,17.1) visible=true enabled=true
+                          view text=None label=None value=None frame=(41.0,494.7,318.0,94.6) visible=true enabled=true
+                            text_input text=None label=Some("Short name") value=Some("ana") frame=(41.0,494.7,318.0,44.0) visible=true enabled=true
+                            text text=Some("Lowercase letters, digits and dashes, used in links. Leave it empty to make one from the name.") label=None value=None frame=(41.0,544.7,318.0,44.6) visible=true enabled=true
+                        view text=None label=None value=None frame=(41.0,605.3,318.0,102.9) visible=true enabled=true
+                          text text=Some("Logo") label=None value=None frame=(41.0,605.3,318.0,17.1) visible=true enabled=true
+                          view text=None label=None value=None frame=(41.0,628.4,318.0,79.7) visible=true enabled=true
+                            text_input text=None label=Some("Logo") value=Some("") frame=(41.0,628.4,318.0,44.0) visible=true enabled=true
+                            text text=Some("The https address of a square picture. Leave it empty to show its initials.") label=None value=None frame=(41.0,678.4,318.0,29.7) visible=true enabled=true
+                        view text=None label=None value=None frame=(41.0,724.1,318.0,44.0) visible=true enabled=true
+                          button text=Some("Save") label=None value=None frame=(41.0,724.1,66.3,44.0) visible=true enabled=false
+                  view text=None label=None value=None frame=(41.0,800.1,318.0,238.7) visible=true enabled=true
+                    view text=None label=None value=None frame=(41.0,825.1,318.0,106.9) visible=true enabled=true
+                      text text=Some("Verified domains") label=None value=None frame=(41.0,825.1,318.0,17.1) visible=true enabled=true
+                      text text=Some("People with a confirmed address at these domains can join, or ask to, without an invitation. Verify each one with an address there or a DNS record.") label=None value=None frame=(41.0,846.3,318.0,85.7) visible=true enabled=true
+                    view text=None label=None value=None frame=(41.0,948.0,318.0,66.9) visible=true enabled=true
+                      text text=Some("No domains yet.") label=None value=None frame=(41.0,948.0,318.0,14.9) visible=true enabled=true
+                      view text=None label=None value=None frame=(41.0,970.9,318.0,44.0) visible=true enabled=true
+                        button text=Some("Add domain") label=None value=None frame=(41.0,970.9,119.7,44.0) visible=true enabled=true
+                  view text=None label=None value=None frame=(41.0,1046.9,318.0,367.3) visible=true enabled=true
+                    view text=None label=None value=None frame=(41.0,1071.9,318.0,106.9) visible=true enabled=true
+                      text text=Some("Single sign-on") label=None value=None frame=(41.0,1071.9,318.0,17.1) visible=true enabled=true
+                      text text=Some("People at your verified domains sign in with your company's identity provider, such as Okta, Microsoft Entra ID, or Google Workspace, and join the organization the first time.") label=None value=None frame=(41.0,1093.0,318.0,85.7) visible=true enabled=true
+                    view text=None label=None value=None frame=(41.0,1194.7,318.0,195.4) visible=true enabled=true
+                      text text=Some("It signs in only people at domains verified by DNS: verify one above first.") label=None value=None frame=(41.0,1194.7,318.0,29.7) visible=true enabled=true
+                      view text=None label=None value=None frame=(41.0,1232.4,318.0,105.7) visible=true enabled=true
+                        text text=Some("Redirect URI") label=None value=None frame=(41.0,1232.4,318.0,17.1) visible=true enabled=true
+                        view text=None label=None value=None frame=(41.0,1255.6,318.0,82.6) visible=true enabled=true
+                          text text=Some("https://cloud.example.test/auth/callback/sso-00000000-0000-4000-8000-0000000000aa") label=None value=None frame=(41.0,1255.6,318.0,17.1) visible=true enabled=true
+                          text text=Some("Register this as the sign-in redirect URI of the app you create at your identity provider, then enter what it gives you here.") label=None value=None frame=(41.0,1278.7,318.0,59.4) visible=true enabled=true
+                      view text=None label=None value=None frame=(41.0,1346.1,318.0,44.0) visible=true enabled=true
+                        button text=Some("Set up single sign-on") label=None value=None frame=(41.0,1346.1,214.0,44.0) visible=true enabled=true
+                  view text=None label=None value=None frame=(41.0,1422.1,318.0,364.7) visible=true enabled=true
+                    view text=None label=None value=None frame=(41.0,1447.1,318.0,106.9) visible=true enabled=true
+                      text text=Some("Directory sync") label=None value=None frame=(41.0,1447.1,318.0,17.1) visible=true enabled=true
+                      text text=Some("Your identity provider, such as Okta or Microsoft Entra ID, adds people at your verified domains over SCIM, keeps their details up to date, and turns them away when they leave.") label=None value=None frame=(41.0,1468.3,318.0,85.7) visible=true enabled=true
+                    view text=None label=None value=None frame=(41.0,1570.0,318.0,192.9) visible=false enabled=true
+                      text text=Some("It adds only people at domains verified by DNS: verify one above first.") label=None value=None frame=(41.0,1570.0,318.0,29.7) visible=false enabled=true
+                      view text=None label=None value=None frame=(41.0,1607.7,318.0,90.9) visible=false enabled=true
+                        text text=Some("SCIM base URL") label=None value=None frame=(41.0,1607.7,318.0,17.1) visible=false enabled=true
+                        view text=None label=None value=None frame=(41.0,1630.9,318.0,67.7) visible=false enabled=true
+                          text text=Some("https://cloud.example.test/auth/scim/00000000-0000-4000-8000-0000000000aa/v2") label=None value=None frame=(41.0,1630.9,318.0,17.1) visible=false enabled=true
+                          text text=Some("Enter this at your identity provider, which may call it the tenant URL, with a token from here.") label=None value=None frame=(41.0,1654.0,318.0,44.6) visible=false enabled=true
+                      view text=None label=None value=None frame=(41.0,1706.6,318.0,56.3) visible=false enabled=true
+                        button text=Some("Make a token") label=None value=None frame=(41.0,1706.6,136.9,56.3) visible=false enabled=true
+                  view text=None label=None value=None frame=(41.0,1794.9,318.0,630.1) visible=false enabled=true
+                    view text=None label=None value=None frame=(41.0,1819.9,318.0,89.7) visible=false enabled=true
+                      text text=Some("IT admin setup") label=None value=None frame=(41.0,1819.9,318.0,17.1) visible=false enabled=true
+                      text text=Some("Send your IT admin a link to set up what you choose here without joining. It works for 7 days, until they say they're done, or until you end it.") label=None value=None frame=(41.0,1841.0,318.0,68.6) visible=false enabled=true
+                    view text=None label=None value=None frame=(41.0,1925.6,318.0,475.4) visible=false enabled=true
+                      view text=None label=None value=None frame=(41.0,1925.6,318.0,475.4) visible=false enabled=true
+                        pressable text=None label=Some("Domains") value=None frame=(41.0,1925.6,318.0,74.9) visible=false enabled=true
+                          text text=Some("Domains") label=None value=None frame=(58.0,1938.6,284.0,17.1) visible=false enabled=true
+                          text text=Some("Add and verify domains. Only members remove them or choose who joins.") label=None value=None frame=(58.0,1957.7,284.0,29.7) visible=false enabled=true
+                        pressable text=None label=Some("Single sign-on") value=None frame=(41.0,2016.4,318.0,74.9) visible=false enabled=true
+                          text text=Some("Single sign-on") label=None value=None frame=(58.0,2029.4,284.0,17.1) visible=false enabled=true
+                          text text=Some("Set up sign-in through your identity provider.") label=None value=None frame=(58.0,2048.6,284.0,29.7) visible=false enabled=true
+                        pressable text=None label=Some("Directory sync") value=None frame=(41.0,2107.3,318.0,74.9) visible=false enabled=true
+                          text text=Some("Directory sync") label=None value=None frame=(58.0,2120.3,284.0,17.1) visible=false enabled=true
+                          text text=Some("Connect your identity provider's directory over SCIM.") label=None value=None frame=(58.0,2139.4,284.0,29.7) visible=false enabled=true
+                        view text=None label=None value=None frame=(41.0,2198.1,318.0,132.6) visible=false enabled=true
+                          text text=Some("IT admin's email (optional)") label=None value=None frame=(41.0,2198.1,318.0,17.1) visible=false enabled=true
+                          view text=None label=None value=None frame=(41.0,2221.3,318.0,109.4) visible=false enabled=true
+                            text_input text=None label=Some("IT admin's email (optional)") value=Some("") frame=(41.0,2221.3,318.0,44.0) visible=false enabled=true
+                            text text=Some("We'll email them the link, and only someone with this address can open it. Without one, whoever opens the link first may use it.") label=None value=None frame=(41.0,2271.3,318.0,59.4) visible=false enabled=true
+                        view text=None label=None value=None frame=(41.0,2346.7,318.0,54.3) visible=false enabled=true
+                          button text=Some("Make a link") label=None value=None frame=(41.0,2346.7,126.3,54.3) visible=false enabled=true
+                  view text=None label=None value=None frame=(41.0,2433.0,318.0,164.4) visible=false enabled=true
+                    view text=None label=None value=None frame=(41.0,2458.0,318.0,55.4) visible=false enabled=true
+                      text text=Some("Leave organization") label=None value=None frame=(41.0,2458.0,318.0,17.1) visible=false enabled=true
+                      text text=Some("You'll lose access to ana until someone invites you again.") label=None value=None frame=(41.0,2479.1,318.0,34.3) visible=false enabled=true
+                    view text=None label=None value=None frame=(41.0,2529.4,318.0,44.0) visible=false enabled=true
+                      view text=None label=None value=None frame=(41.0,2529.4,318.0,44.0) visible=false enabled=true
+                        button text=Some("Leave organization") label=None value=None frame=(41.0,2529.4,186.3,44.0) visible=false enabled=true
+                  view text=None label=None value=None frame=(41.0,2605.4,318.0,191.9) visible=false enabled=true
+                    view text=None label=None value=None frame=(41.0,2630.4,318.0,72.6) visible=false enabled=true
+                      text text=Some("Delete organization") label=None value=None frame=(41.0,2630.4,318.0,17.1) visible=false enabled=true
+                      text text=Some("Deletes the organization, with its members and invitations. This can't be undone.") label=None value=None frame=(41.0,2651.6,318.0,51.4) visible=false enabled=true
+                    view text=None label=None value=None frame=(41.0,2719.0,318.0,54.3) visible=false enabled=true
+                      view text=None label=None value=None frame=(41.0,2719.0,318.0,54.3) visible=false enabled=true
+                        button text=Some("Delete organization") label=None value=None frame=(41.0,2719.0,194.9,54.3) visible=false enabled=true
+              modal text=None label=Some("Confirm it's you") value=None frame=(16.0,73.0,0.0,0.0) visible=false enabled=true
+  view text=None label=None value=None frame=(0.0,1535.0,400.0,1.0) visible=true enabled=true
+  view text=None label=Some("Sections") value=None frame=(0.0,1536.0,400.0,64.0) visible=true enabled=true
+    pressable text=None label=Some("Apps") value=None frame=(0.0,1536.0,200.0,64.0) visible=true enabled=true
+      view text=None label=None value=None frame=(88.0,1548.6,24.0,2.0) visible=true enabled=true
+      vector text=None label=None value=None frame=(91.0,1552.6,18.0,18.0) visible=true enabled=true
+      text text=Some("Apps") label=None value=None frame=(85.1,1572.6,29.7,14.9) visible=true enabled=true
+    pressable text=None label=Some("You") value=None frame=(200.0,1536.0,200.0,64.0) visible=true enabled=true
+      view text=None label=None value=None frame=(288.0,1548.6,24.0,2.0) visible=true enabled=true
+      vector text=None label=None value=None frame=(291.0,1552.6,18.0,18.0) visible=true enabled=true
+      text text=Some("You") label=None value=None frame=(288.9,1572.6,22.3,14.9) visible=true enabled=true
