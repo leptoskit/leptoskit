@@ -767,6 +767,15 @@ fn an_owner_deletes_the_organization_by_typing_its_name() {
 }
 
 #[test]
+fn an_organization_the_app_keeps_says_why_in_place_of_deleting() {
+	let screen = Screen::open(Session::In("owner"), || {
+		OrganizationProfile::new().undeletable("It goes when you delete your account.")
+	});
+	assert!(screen.has(&Finder::text("It goes when you delete your account.")));
+	assert!(!screen.has(&Finder::role(NativeKind::Button, "Delete organization")));
+}
+
+#[test]
 fn an_admin_manages_members_and_invitations() {
 	let mut screen = Screen::open(IN_ACME, OrganizationProfile::new);
 	screen.tap(NativeKind::Button, "Members");

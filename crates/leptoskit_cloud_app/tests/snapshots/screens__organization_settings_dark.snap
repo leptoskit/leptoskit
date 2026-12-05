@@ -1,6 +1,5 @@
 ---
 source: crates/leptoskit_cloud_app/tests/screens.rs
-assertion_line: 568
 expression: "readable(desktop.palette(Appearance::Dark))"
 ---
 "ana"                                        #f4efe8 on #1d1726 15.26
@@ -52,4 +51,4 @@ expression: "readable(desktop.palette(Appearance::Dark))"
 "Leave organization"                         #f4efe8 on #1d1726 15.26
 "You'll lose access to ana until someone "   #c9c0d0 on #1d1726  9.92
 "Delete organization"                        #f4efe8 on #1d1726 15.26
-"Deletes the organization, with its membe"   #c9c0d0 on #1d1726  9.92
+"A personal organisation goes when the ac"   #c9c0d0 on #1d1726  9.92

@@ -78,6 +78,7 @@ type Render = Arc<dyn Fn(&ActiveOrganization) -> Element + Send + Sync>;
 pub struct OrganizationProfile {
 	pages: Vec<AppPage>,
 	pub(super) left: Option<Then>,
+	kept: Option<String>,
 }
 
 /// A page the app adds after General and Members.
@@ -115,6 +116,16 @@ impl OrganizationProfile {
 	#[must_use]
 	pub fn on_left(mut self, then: impl Fn() + Send + Sync + 'static) -> Self {
 		self.left = Some(Arc::new(then));
+		self
+	}
+
+	/// Keeps the organization from being deleted on this page: its owner
+	/// reads `why` where the button would be, such as "It goes when you
+	/// delete your account." for an organization that belongs to its
+	/// owner's account.
+	#[must_use]
+	pub fn undeletable(mut self, why: impl Into<String>) -> Self {
+		self.kept = Some(why.into());
 		self
 	}
 
@@ -161,6 +172,7 @@ impl OrganizationProfile {
 				&organization,
 				state.setup(&organization),
 				self.left.as_ref(),
+				self.kept.as_deref(),
 			),
 			MEMBERS => state.members.view(&organization),
 			other => vec![(self.pages[other - 2].render)(&organization)],

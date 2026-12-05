@@ -101,12 +101,14 @@ impl GeneralState {
 	}
 
 	/// The page's sections, with the `setup` ones after the profile; `left`
-	/// runs once the person is out of it.
+	/// runs once the person is out of it. An organization the app `kept`
+	/// says why in place of offering to delete it.
 	pub(super) fn view(
 		&self,
 		organization: &ActiveOrganization,
 		setup: impl IntoIterator<Item = Element>,
 		left: Option<&Then>,
+		kept: Option<&str>,
 	) -> Vec<Element> {
 		let messages = use_messages();
 		let owner = organization.role == leptoskit_auth::OWNER_ROLE;
@@ -123,12 +125,13 @@ impl GeneralState {
 			messages.leave_organization_description(&organization.name),
 			[self.leaving(organization, left.cloned())],
 		)])
-		.chain(owner.then(|| {
-			section(
+		.chain(owner.then(|| match kept {
+			Some(why) => section(messages.delete_organization_title(), why.to_owned(), []),
+			None => section(
 				messages.delete_organization_title(),
 				messages.delete_organization_description(),
 				[self.deleting(organization, left)],
-			)
+			),
 		}))
 		.collect()
 	}
