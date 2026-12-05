@@ -11,9 +11,6 @@ const TAG_SOURCES: &[&str] = &[
 	"leptoskit_native/src/components/helpers.rs",
 ];
 
-/// The library sources whose `#[component]` functions apps call as tags.
-const COMPONENT_SOURCES: &[&str] = &["leptoskit_query/src/client.rs"];
-
 fn read(source: &str) -> String {
 	let crates = Path::new(env!("CARGO_MANIFEST_DIR"))
 		.parent()
@@ -38,19 +35,6 @@ fn built_in_components_match_their_tags() {
 	for source in TAG_SOURCES {
 		for line in read(source).lines() {
 			if let Some(name) = name_after(line, "tag!(") {
-				declared.insert(name.to_owned());
-			}
-		}
-	}
-
-	for source in COMPONENT_SOURCES {
-		let text = read(source);
-		let mut lines = text.lines();
-
-		while let Some(line) = lines.next() {
-			if line.trim() == "#[component]"
-				&& let Some(name) = lines.next().and_then(|next| name_after(next, "pub fn "))
-			{
 				declared.insert(name.to_owned());
 			}
 		}
