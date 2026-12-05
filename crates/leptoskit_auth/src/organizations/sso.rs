@@ -25,7 +25,7 @@ use leptoskit_db::Email;
 use leptoskit_db::Id;
 use leptoskit_db::Tx;
 
-use super::domains::forget_request;
+use super::rows::forget_request;
 use super::setup::Part;
 use crate::Account;
 use crate::Auth;

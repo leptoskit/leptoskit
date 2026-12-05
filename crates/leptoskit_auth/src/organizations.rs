@@ -33,6 +33,10 @@ use crate::UPDATE_ORGANIZATION;
 
 #[cfg(feature = "organizations")]
 mod domains;
+mod rows;
+pub use rows::InvitationRow;
+pub use rows::OrganizationRows;
+pub use rows::organization_rows;
 #[cfg(feature = "scim")]
 mod scim;
 #[cfg(feature = "scim")]
@@ -494,7 +498,6 @@ mod server {
 	use leptoskit_db::Connection;
 	use leptoskit_db::Email;
 	use leptoskit_db::Id;
-	use leptoskit_db::Timestamp;
 	use leptoskit_db::Tx;
 
 	use super::Joining;
@@ -504,6 +507,8 @@ mod server {
 	use super::checked_image;
 	use super::checked_name;
 	use super::checked_slug;
+	use super::rows::close;
+	use super::rows::taken;
 	use super::slug_from;
 	use crate::ADMIN_ROLE;
 	use crate::Account;
@@ -1134,7 +1139,7 @@ mod server {
 					.await?;
 				// Their address may be at one of its domains: it stops
 				// offering the organization to them, until an invitation.
-				super::domains::turn_away(&tx, organization, account).await?;
+				super::rows::turn_away(&tx, organization, account).await?;
 				self.record(
 					&tx,
 					Some(account),
@@ -1519,7 +1524,8 @@ mod server {
 			invitation: Id<Invitation>,
 		) -> Result<()> {
 			let invitation = self.my_invitation(me, invitation).await?;
-			close(&self.inner.db, invitation.id, InvitationOutcome::Declined).await
+			close(&self.inner.db, invitation.id, InvitationOutcome::Declined).await?;
+			Ok(())
 		}
 
 		/// One of `me`'s waiting invitations.
@@ -1590,7 +1596,7 @@ mod server {
 			let tx = self.inner.db.begin().await?;
 			let result = async {
 				close(&tx, invitation.id, InvitationOutcome::Accepted).await?;
-				super::domains::forget_request(&tx, organization, me.account).await?;
+				super::rows::forget_request(&tx, organization, me.account).await?;
 
 				if !already {
 					self.add_member(
@@ -2010,41 +2016,8 @@ mod server {
 				},
 			)
 			.await?;
-			end_membership(tx, membership).await
+			super::rows::end_membership(tx, membership).await
 		}
-	}
-
-	/// Ends `membership`, and stops its holder's sessions working in its
-	/// organization.
-	async fn end_membership(tx: &Tx, membership: &Membership) -> Result<()> {
-		Membership::query()
-			.filter(|row| row.id.eq(membership.id))
-			.delete(tx)
-			.await?;
-		Session::update()
-			.filter(|row| {
-				row.account_id.eq(membership.account_id)
-					& row.organization_id.eq(Some(membership.organization_id))
-			})
-			.set(|row| row.organization_id, None)
-			.run(tx)
-			.await?;
-		Ok(())
-	}
-
-	/// Closes `invitation` with `outcome`.
-	async fn close(
-		connection: &impl Connection,
-		invitation: Id<Invitation>,
-		outcome: InvitationOutcome,
-	) -> Result<()> {
-		Invitation::update()
-			.filter(|row| row.id.eq(invitation) & row.closed_at.is_null())
-			.set(|row| row.closed_at, Some::<Timestamp>(leptoskit_db::now()))
-			.set(|row| row.outcome, Some(outcome))
-			.run(connection)
-			.await?;
-		Ok(())
 	}
 
 	/// The primary addresses of `accounts`.
@@ -2065,14 +2038,6 @@ mod server {
 			.iter()
 			.find(|email| email.account_id == inviter)
 			.map(|email| email.address.clone())
-	}
-
-	/// A unique-slug clash, as the person hears it.
-	fn taken(error: leptoskit_db::DbError) -> AuthError {
-		match error {
-			leptoskit_db::DbError::Conflict { .. } => AuthError::SlugTaken,
-			error => AuthError::Db(error),
-		}
 	}
 }
 

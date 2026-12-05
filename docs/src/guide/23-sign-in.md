@@ -1263,6 +1263,22 @@ let auth = Auth::from_config(&db, &config)?.on_organization::<Workspace>().build
 
 Each change says the organization as it will be (`Update` its name, slug and logo, `Invite` the address and role, `Join` the account, role, and what let them in as `Joining`, `Role` the old and new role, `Leave` the role they had and why as `Leaving`), and runs before auth writes it, so the tables still say what was; `Create` runs once the organization and its first owner exist, so your rows can point at it. `actor` is who's making the change, or `None` for an identity provider or directory. Your own code's changes to the tables don't come through here, and neither do memberships an account's deletion ends (that's `OnDeleteAccount`'s) or a [merge](#connecting-disconnecting-and-merging) moves (`OnMerge`'s).
 
+### Changing them from your own code
+
+An app with its own API for teams, as LeptosKit Cloud has for its command line, changes them from its own code with `auth::organization_rows`, which skips the checks people get, since the app has made its own, and keeps them in auth's tables, so [single sign-on](#single-sign-on), [directories](#directory-sync), and [domains](#verified-domains) work on them too. The tables' rules let a request read only its own memberships and write none, so this part of the request acts as the system, in the request's own transaction:
+
+```rust
+let tx = db.begin().await?;
+let system = tx.system("teams made through the app's API")?;
+let rows = auth::organization_rows(&system);
+let team = rows.create("acme", "Acme", me.account).await?;
+rows.add_member(team.id, colleague, "billing").await?;
+rows.invite(auth::InvitationRow { organization: team.id, email: &address, role: "member", token_hash: &sha256(&token), expires_at, invited_by: Some(me.account) }).await?;
+tx.commit().await?;
+```
+
+It also renames (`rename`), changes roles (`set_role`), takes people out (`remove_member`, which stops their sessions working there and their domains offering it again), closes invitations (`close_invitation`), and deletes. Nothing here records an event or tells your `OnOrganization`: your code keeps its own records. An invitation's token hashes as auth's own do, so `invitation_page` opens either.
+
 ### Invitations
 
 `auth.invite(&me, organization, &InviteMember { email, role }, &request)` emails a link to the address, which works once, for `invitation_days`, and only for whoever signs in with that address: someone signed in with another one is asked to sign in with it, or add it to their account, first. A newer invitation to the same address replaces the older one, an admin can revoke one, and the invitee can decline. The page the link opens reads the invitation with `POST /auth/invitations/link` to say who invited them to what, has them sign in (or sign up) with the address, and joins with `POST /auth/invitations/accept`. People signed in see invitations to any of their confirmed addresses at `GET /auth/invitations`, and join or decline from there. The email is `EmailRenderer::organization_invitation`, in the same layout as the others. An organization may send 50 an hour.

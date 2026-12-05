@@ -747,7 +747,7 @@ impl Directory<'_> {
 			.await?;
 
 		if member == 0 {
-			super::domains::forget_request(tx, organization, account).await?;
+			super::rows::forget_request(tx, organization, account).await?;
 			let options = self.auth.organization_options()?;
 			self.auth
 				.add_member(
@@ -851,7 +851,7 @@ impl Directory<'_> {
 			self.auth
 				.end_membership(tx, &membership, super::Leaving::Directory, None)
 				.await?;
-			super::domains::turn_away(tx, organization, account).await?;
+			super::rows::turn_away(tx, organization, account).await?;
 		}
 
 		self.record(tx, account, EventKind::Deprovisioned).await

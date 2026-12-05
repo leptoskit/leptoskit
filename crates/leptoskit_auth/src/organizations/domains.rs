@@ -25,7 +25,6 @@ use std::time::Duration;
 use leptoskit_db::Email;
 use leptoskit_db::Id;
 use leptoskit_db::Timestamp;
-use leptoskit_db::Tx;
 
 use super::server::permit;
 use super::setup::Part;
@@ -637,7 +636,7 @@ impl Auth {
 		if suggestion.enrollment == DomainEnrollment::AutomaticInvitation {
 			let tx = self.inner.db.begin().await?;
 			let result = async {
-				forget_request(&tx, organization, me.account).await?;
+				super::rows::forget_request(&tx, organization, me.account).await?;
 				self.add_member(
 					&tx,
 					organization,
@@ -753,7 +752,7 @@ impl Auth {
 			.is_some();
 		let tx = self.inner.db.begin().await?;
 		let result = async {
-			forget_request(&tx, organization, waiting.account_id).await?;
+			super::rows::forget_request(&tx, organization, waiting.account_id).await?;
 
 			if !already {
 				self.add_member(
@@ -902,48 +901,6 @@ impl Auth {
 			value: format!("{app}-domain-verification={}", row.dns_token),
 		}
 	}
-}
-
-/// Stops `organization`'s domains offering it to `account`, whom it removed:
-/// an invitation brings them back.
-pub(super) async fn turn_away(
-	tx: &Tx,
-	organization: Id<Organization>,
-	account: Id<Account>,
-) -> Result<()> {
-	let now = leptoskit_db::now();
-	let closed = MembershipRequest::update()
-		.filter(|row| row.organization_id.eq(organization) & row.account_id.eq(account))
-		.set(|row| row.closed_at, Some(now))
-		.run(tx)
-		.await?;
-
-	if closed == 0 {
-		NewMembershipRequest {
-			organization_id: organization,
-			account_id: account,
-			email: None,
-			closed_at: Some(now),
-		}
-		.insert(tx)
-		.await?;
-	}
-
-	Ok(())
-}
-
-/// Forgets `account`'s request to join `organization`, or its refusal, as
-/// they join.
-pub(super) async fn forget_request(
-	tx: &Tx,
-	organization: Id<Organization>,
-	account: Id<Account>,
-) -> Result<()> {
-	MembershipRequest::query()
-		.filter(|row| row.organization_id.eq(organization) & row.account_id.eq(account))
-		.delete(tx)
-		.await?;
-	Ok(())
 }
 
 /// `input` as a domain an organization may claim: lowercase, without a
