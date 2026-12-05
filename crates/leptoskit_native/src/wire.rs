@@ -92,7 +92,7 @@ fn offered(feature: u64) -> bool {
 ///
 /// Codes are append-only: a kind keeps its index for as long as the ABI
 /// version stays the same.
-pub const KINDS: [NativeKind; 32] = [
+pub const KINDS: [NativeKind; 33] = [
 	NativeKind::View,
 	NativeKind::Text,
 	NativeKind::TextRun,
@@ -125,6 +125,7 @@ pub const KINDS: [NativeKind; 32] = [
 	NativeKind::NumberInput,
 	NativeKind::FileInput,
 	NativeKind::ColorPicker,
+	NativeKind::RichText,
 ];
 
 /// The ABI code of `kind`, or `None` for a custom widget, which has none.
@@ -168,6 +169,7 @@ pub fn kind_code(kind: NativeKind) -> Option<i32> {
 		NativeKind::NumberInput => 29,
 		NativeKind::FileInput => 30,
 		NativeKind::ColorPicker => 31,
+		NativeKind::RichText => 32,
 		NativeKind::Custom(_) => return None,
 	})
 }
