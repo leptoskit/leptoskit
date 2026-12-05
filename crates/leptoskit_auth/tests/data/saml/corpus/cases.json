@@ -1,0 +1,931 @@
+{
+	"cases": [
+		{
+			"name": "google-workspace",
+			"source": "Google Workspace, January 2016: crewjam/saml v0.6.3, testdata/TestSPCanHandlePlaintextResponse_response",
+			"keys": "metadata/google-workspace.xml",
+			"issuer": "https://accounts.google.com/o/saml2?idpid=C02dfl1r1",
+			"audience": "https://29ee6d2e.ngrok.io/saml/metadata",
+			"recipient": "https://29ee6d2e.ngrok.io/saml/acs",
+			"request": "id-fd419a5ab0472645427f8e07d87a3a5dd0b2e9a6",
+			"now": "2016-01-05T16:55:39Z",
+			"accepted": {
+				"name_id": "ross@octolabs.io",
+				"email": "ross@octolabs.io",
+				"attributes": {
+					"firstName": [
+						"Ross"
+					],
+					"lastName": [
+						"Kinder"
+					]
+				}
+			}
+		},
+		{
+			"name": "entra-id-assertion-signed",
+			"source": "Microsoft Entra ID's wire format, signing the assertion: crewjam/saml v0.6.3, testdata/TestSPCanHandleEntraIDResponse_assertion_signed",
+			"keys": "metadata/entra-id.xml",
+			"issuer": "https://sts.windows.net/8c3a9b2e-4f1d-4e6a-9b7c-2d5e8f1a3c4b/",
+			"audience": "https://sp.example.com/saml/metadata",
+			"recipient": "https://sp.example.com/saml/acs",
+			"request": "id-4f6e2c9d8a7b1e3f5d0c2b4a6e8f1d3c5b7a9e0f",
+			"now": "2025-06-02T15:04:06Z",
+			"accepted": {
+				"name_id": "alice@contoso.example",
+				"email": "alice@contoso.example",
+				"attributes": {
+					"http://schemas.microsoft.com/identity/claims/displayname": [
+						"Alice Example"
+					],
+					"http://schemas.microsoft.com/ws/2008/06/identity/claims/groups": [
+						"0f3b5d7e-1a2c-4e6f-8b9d-3c5e7f9a1b2d",
+						"a7c9e1f3-5b7d-4f2a-8c4e-6d8f0a2c4e6b"
+					]
+				}
+			}
+		},
+		{
+			"name": "entra-id-response-signed",
+			"source": "Microsoft Entra ID's wire format, signing the response: crewjam/saml v0.6.3, testdata/TestSPCanHandleEntraIDResponse_response_signed",
+			"keys": "metadata/entra-id.xml",
+			"issuer": "https://sts.windows.net/8c3a9b2e-4f1d-4e6a-9b7c-2d5e8f1a3c4b/",
+			"audience": "https://sp.example.com/saml/metadata",
+			"recipient": "https://sp.example.com/saml/acs",
+			"request": "id-4f6e2c9d8a7b1e3f5d0c2b4a6e8f1d3c5b7a9e0f",
+			"now": "2025-06-02T15:04:06Z",
+			"accepted": {
+				"name_id": "alice@contoso.example",
+				"email": "alice@contoso.example",
+				"attributes": {
+					"http://schemas.microsoft.com/identity/claims/displayname": [
+						"Alice Example"
+					],
+					"http://schemas.microsoft.com/ws/2008/06/identity/claims/groups": [
+						"0f3b5d7e-1a2c-4e6f-8b9d-3c5e7f9a1b2d",
+						"a7c9e1f3-5b7d-4f2a-8c4e-6d8f0a2c4e6b"
+					]
+				}
+			}
+		},
+		{
+			"name": "entra-id-both-signed",
+			"source": "Microsoft Entra ID's wire format, signing both: crewjam/saml v0.6.3, testdata/TestSPCanHandleEntraIDResponse_response_and_assertion_signed",
+			"keys": "metadata/entra-id.xml",
+			"issuer": "https://sts.windows.net/8c3a9b2e-4f1d-4e6a-9b7c-2d5e8f1a3c4b/",
+			"audience": "https://sp.example.com/saml/metadata",
+			"recipient": "https://sp.example.com/saml/acs",
+			"request": "id-4f6e2c9d8a7b1e3f5d0c2b4a6e8f1d3c5b7a9e0f",
+			"now": "2025-06-02T15:04:06Z",
+			"accepted": {
+				"name_id": "alice@contoso.example",
+				"email": "alice@contoso.example",
+				"attributes": {
+					"http://schemas.microsoft.com/identity/claims/displayname": [
+						"Alice Example"
+					],
+					"http://schemas.microsoft.com/ws/2008/06/identity/claims/groups": [
+						"0f3b5d7e-1a2c-4e6f-8b9d-3c5e7f9a1b2d",
+						"a7c9e1f3-5b7d-4f2a-8c4e-6d8f0a2c4e6b"
+					]
+				}
+			}
+		},
+		{
+			"name": "entra-id-idp-initiated",
+			"source": "Microsoft Entra ID's wire format, started at the identity provider: crewjam/saml v0.6.3, testdata/TestSPCanHandleEntraIDResponse_idp_initiated",
+			"keys": "metadata/entra-id.xml",
+			"issuer": "https://sts.windows.net/8c3a9b2e-4f1d-4e6a-9b7c-2d5e8f1a3c4b/",
+			"audience": "https://sp.example.com/saml/metadata",
+			"recipient": "https://sp.example.com/saml/acs",
+			"request": "id-4f6e2c9d8a7b1e3f5d0c2b4a6e8f1d3c5b7a9e0f",
+			"now": "2025-06-02T15:04:06Z",
+			"refused": "the assertion answers another sign-in"
+		},
+		{
+			"name": "entra-id-encrypted",
+			"source": "Microsoft Entra ID's wire format, with token encryption on: crewjam/saml v0.6.3, testdata/TestSPCanHandleEntraIDResponse_encrypted_assertion_signed",
+			"keys": "metadata/entra-id.xml",
+			"issuer": "https://sts.windows.net/8c3a9b2e-4f1d-4e6a-9b7c-2d5e8f1a3c4b/",
+			"audience": "https://sp.example.com/saml/metadata",
+			"recipient": "https://sp.example.com/saml/acs",
+			"request": "id-4f6e2c9d8a7b1e3f5d0c2b4a6e8f1d3c5b7a9e0f",
+			"now": "2025-06-02T15:04:06Z",
+			"refused": "the assertion is encrypted, which isn't supported: turn assertion encryption off at the identity provider"
+		},
+		{
+			"name": "adfs",
+			"source": "ADFS, September 2017: gosaml2 v0.12.0, providertests/testdata/adfs_response.b64",
+			"keys": "keys/adfs.pem",
+			"issuer": "http://fs.spstest2.com/adfs/services/trust",
+			"audience": "https://saml.test.nope/session/sso/saml/spentityid/dknhyszjl7",
+			"recipient": "https://saml.test.nope/session/sso/saml/acs/dknhyszjl7",
+			"request": "_5988bf45-1cc8-4228-b3e8-1aa8590e63d3",
+			"now": "2017-09-21T23:28:00Z",
+			"accepted": {
+				"name_id": "paul@spstest2.com",
+				"email": "paul@spstest2.com",
+				"attributes": {
+					"http://schemas.xmlsoap.org/ws/2005/05/identity/claims/givenname": [
+						"paul"
+					],
+					"http://schemas.xmlsoap.org/ws/2005/05/identity/claims/surname": [
+						"fraley"
+					]
+				}
+			}
+		},
+		{
+			"name": "adfs-encrypted",
+			"source": "ADFS with assertion encryption on: gosaml2 v0.12.0, providertests/testdata/adfs_response_enc.b64",
+			"keys": "keys/adfs.pem",
+			"issuer": "http://fs.spstest2.com/adfs/services/trust",
+			"audience": "https://saml.test.nope/session/sso/saml/spentityid/dknhyszjl7",
+			"recipient": "https://saml.test.nope/session/sso/saml/acs/dknhyszjl7",
+			"request": "_252d0129-1c83-496e-b039-ffc9cee11cca",
+			"now": "2017-09-21T23:20:00Z",
+			"refused": "the assertion is encrypted, which isn't supported: turn assertion encryption off at the identity provider"
+		},
+		{
+			"name": "okta",
+			"source": "Okta, July 2016: gosaml2 v0.12.0, providertests/testdata/okta_response.xml",
+			"keys": "keys/okta.pem",
+			"issuer": "http://www.okta.com/exk659aytfMeNI49v0h7",
+			"audience": "\"123\"",
+			"recipient": "http://localhost:8080/v1/_saml_callback",
+			"request": "_15f66d2d-628b-4d9b-a99e-089d8da862e1",
+			"now": "2016-07-25T23:20:30Z",
+			"accepted": {
+				"name_id": "russellhaering",
+				"email": null,
+				"attributes": {
+					"username": [
+						"russell.haering@scaleft.com"
+					]
+				}
+			}
+		},
+		{
+			"name": "okta-encrypted",
+			"source": "Okta with assertion encryption on: gosaml2 v0.12.0, providertests/testdata/oktaenc_response.b64",
+			"keys": "keys/okta-encrypted.pem",
+			"issuer": "http://www.okta.com/exkbb59wb20X96NY20h7",
+			"audience": "https://saml.test.nope/session/sso/saml/spentityid/skv8dv26wh",
+			"recipient": "https://saml.test.nope/session/sso/saml/acs/skv8dv26wh",
+			"request": "_5260fc99-9c41-433b-8a31-b7a3e3a4e755",
+			"now": "2017-09-06T22:14:00Z",
+			"refused": "the assertion is encrypted, which isn't supported: turn assertion encryption off at the identity provider"
+		},
+		{
+			"name": "pingfederate-response-signed",
+			"source": "PingFederate 11, signing the response, without KeyInfo: gosaml2 v0.12.0, providertests/testdata/pingfed/pfed11_response_01.b64",
+			"keys": "keys/pingfederate.pem",
+			"issuer": "https://saml.test.nope:9031/eid/sxpmrhbkzn",
+			"audience": "https://saml.test.nope/session/sso/saml/spentityid/hp24dqnpvq",
+			"recipient": "https://saml.test.nope/session/sso/saml/acs/hp24dqnpvq",
+			"request": "_27242a27-9aea-40d6-b603-c1d6daa198d4",
+			"now": "2017-09-02T00:12:30Z",
+			"accepted": {
+				"name_id": "firstlast@saml.test.nope",
+				"email": "firstlast@saml.test.nope",
+				"attributes": {
+					"firstname": [
+						"First"
+					],
+					"lastname": [
+						"Last"
+					],
+					"group": [
+						"red,green,blue"
+					]
+				}
+			}
+		},
+		{
+			"name": "pingfederate-key-info",
+			"source": "PingFederate 11, signing the response, with KeyInfo: gosaml2 v0.12.0, providertests/testdata/pingfed/pfed11_response_02.b64",
+			"keys": "keys/pingfederate.pem",
+			"issuer": "https://saml.test.nope:9031/eid/sxpmrhbkzn",
+			"audience": "https://saml.test.nope/session/sso/saml/spentityid/hp24dqnpvq",
+			"recipient": "https://saml.test.nope/session/sso/saml/acs/hp24dqnpvq",
+			"request": "_315ab173-992a-4c1b-b99a-faccfd8ecea0",
+			"now": "2017-09-02T23:50:30Z",
+			"accepted": {
+				"name_id": "firstlast@saml.test.nope",
+				"email": "firstlast@saml.test.nope",
+				"attributes": {
+					"firstname": [
+						"First"
+					],
+					"lastname": [
+						"Last"
+					],
+					"group": [
+						"red,green,blue"
+					]
+				}
+			}
+		},
+		{
+			"name": "pingfederate-assertion-signed",
+			"source": "PingFederate 11, signing the assertion, with no Destination: gosaml2 v0.12.0, providertests/testdata/pingfed/pfed11_response_03.b64",
+			"keys": "keys/pingfederate.pem",
+			"issuer": "https://saml.test.nope:9031/eid/sxpmrhbkzn",
+			"audience": "https://saml.test.nope/session/sso/saml/spentityid/hp24dqnpvq",
+			"recipient": "https://saml.test.nope/session/sso/saml/acs/hp24dqnpvq",
+			"request": "_5ff4ed23-bf22-4287-85a3-8b64948ad9f0",
+			"now": "2017-09-01T21:25:00Z",
+			"accepted": {
+				"name_id": "firstlast@saml.test.nope",
+				"email": "firstlast@saml.test.nope",
+				"attributes": {
+					"firstname": [
+						"First"
+					],
+					"lastname": [
+						"Last"
+					],
+					"group": [
+						"red,green,blue"
+					]
+				}
+			}
+		},
+		{
+			"name": "pingfederate-encrypted",
+			"source": "PingFederate 11 with assertion encryption on: gosaml2 v0.12.0, providertests/testdata/pingfed/pfed11_response_05.b64",
+			"keys": "keys/pingfederate.pem",
+			"issuer": "https://saml.test.nope:9031/eid/sxpmrhbkzn",
+			"audience": "https://saml.test.nope/session/sso/saml/spentityid/hp24dqnpvq",
+			"recipient": "https://saml.test.nope/session/sso/saml/acs/hp24dqnpvq",
+			"request": "_f76c0eed-5023-4d82-9c2e-3bb760997fd1",
+			"now": "2017-09-02T00:00:00Z",
+			"refused": "the assertion is encrypted, which isn't supported: turn assertion encryption off at the identity provider"
+		},
+		{
+			"name": "auth0-sha1",
+			"source": "Auth0, July 2016, signed with RSA-SHA1: gosaml2 v0.12.0, providertests/testdata/auth0_response.xml",
+			"keys": "keys/auth0.pem",
+			"issuer": "urn:scaleft-test.auth0.com",
+			"audience": "urn:scaleft-test.auth0.com",
+			"recipient": "http://localhost:8080/v1/_saml_callback",
+			"request": "_e3ce5e05-4e53-44ff-9229-c649f2b859a0",
+			"now": "2016-07-25T18:30:00Z",
+			"refused": "the signature method isn't RSA or ECDSA with SHA-256 or stronger"
+		},
+		{
+			"name": "oracle-access-manager-sha1",
+			"source": "Oracle Access Manager, December 2016, signed with RSA-SHA1: gosaml2 v0.12.0, providertests/testdata/oam_response.xml",
+			"keys": "keys/oracle-access-manager.pem",
+			"issuer": "https://deaoam-dev02.jpl.nasa.gov:14101/oam/fed",
+			"audience": "JSAuth",
+			"recipient": "http://127.0.0.1:5556/callback",
+			"request": "_e66b3a98-831c-4c96-5706-b63fe0549624",
+			"now": "2016-12-12T16:55:00Z",
+			"refused": "the signature method isn't RSA or ECDSA with SHA-256 or stronger"
+		},
+		{
+			"name": "onelogin-sha1",
+			"source": "OneLogin, March 2017, signed with RSA-SHA1 and started at the identity provider: gosaml2 v0.12.0, providertests/testdata/onelogin_response.xml",
+			"keys": "keys/onelogin.pem",
+			"issuer": "https://app.onelogin.com/saml/metadata/634027",
+			"audience": "{audience}",
+			"recipient": "http://884d40bf.ngrok.io/api/sso/saml2/acs/58af624473d4f375b8e70d81",
+			"request": "_not-asked-for",
+			"now": "2017-03-08T07:51:00Z",
+			"refused": "the signature method isn't RSA or ECDSA with SHA-256 or stronger"
+		},
+		{
+			"name": "secureworks-sha1",
+			"source": "Secureworks, April 2017, signed with RSA-SHA1: crewjam/saml v0.6.3, testdata/TestSPRealWorldAssertionSignedNotResponse_response",
+			"keys": "metadata/secureworks.xml",
+			"issuer": "https://idp.secureworks.com/SAML2",
+			"audience": "https://preview.docrocket-ross.test.octolabs.io/saml/metadata",
+			"recipient": "https://preview.docrocket-ross.test.octolabs.io/saml/acs",
+			"request": "id-3992f74e652d89c3cf1efd6c7e472abaac9bc917",
+			"now": "2017-04-21T13:12:51Z",
+			"refused": "the signature method isn't RSA or ECDSA with SHA-256 or stronger"
+		},
+		{
+			"name": "okta-saml-test-00",
+			"source": "Okta's SAML security test tool (saml.oktadev.com), scenario 0, started at the identity provider: gosaml2 v0.12.0, providertests/testdata/saml.oktadev.com/response_0",
+			"keys": "keys/okta-saml-test.pem",
+			"issuer": "http://example.com/saml/acs/example",
+			"audience": "http://example.com/saml/acs/example",
+			"recipient": "http://dba9a5fc.ngrok.io/v1/_saml_callback",
+			"request": "_not-asked-for",
+			"now": "2017-04-04T17:00:00Z",
+			"refused": "the signature method isn't RSA or ECDSA with SHA-256 or stronger"
+		},
+		{
+			"name": "okta-saml-test-01",
+			"source": "Okta's SAML security test tool (saml.oktadev.com), scenario 1, started at the identity provider: gosaml2 v0.12.0, providertests/testdata/saml.oktadev.com/response_1",
+			"keys": "keys/okta-saml-test.pem",
+			"issuer": "http://example.com/saml/acs/example",
+			"audience": "http://example.com/saml/acs/example",
+			"recipient": "http://dba9a5fc.ngrok.io/v1/_saml_callback",
+			"request": "_not-asked-for",
+			"now": "2017-04-04T17:00:00Z",
+			"refused": "neither the response nor its assertion is signed"
+		},
+		{
+			"name": "okta-saml-test-02",
+			"source": "Okta's SAML security test tool (saml.oktadev.com), scenario 2, started at the identity provider: gosaml2 v0.12.0, providertests/testdata/saml.oktadev.com/response_2",
+			"keys": "keys/okta-saml-test.pem",
+			"issuer": "http://example.com/saml/acs/example",
+			"audience": "http://example.com/saml/acs/example",
+			"recipient": "http://dba9a5fc.ngrok.io/v1/_saml_callback",
+			"request": "_not-asked-for",
+			"now": "2017-04-04T17:00:00Z",
+			"refused": "the signed info isn't exclusively canonicalised"
+		},
+		{
+			"name": "okta-saml-test-03",
+			"source": "Okta's SAML security test tool (saml.oktadev.com), scenario 3, started at the identity provider: gosaml2 v0.12.0, providertests/testdata/saml.oktadev.com/response_3",
+			"keys": "keys/okta-saml-test.pem",
+			"issuer": "http://example.com/saml/acs/example",
+			"audience": "http://example.com/saml/acs/example",
+			"recipient": "http://dba9a5fc.ngrok.io/v1/_saml_callback",
+			"request": "_not-asked-for",
+			"now": "2017-04-04T17:00:00Z",
+			"refused": "the signed info isn't exclusively canonicalised"
+		},
+		{
+			"name": "okta-saml-test-04",
+			"source": "Okta's SAML security test tool (saml.oktadev.com), scenario 4, started at the identity provider: gosaml2 v0.12.0, providertests/testdata/saml.oktadev.com/response_4",
+			"keys": "keys/okta-saml-test.pem",
+			"issuer": "http://example.com/saml/acs/example",
+			"audience": "http://example.com/saml/acs/example",
+			"recipient": "http://dba9a5fc.ngrok.io/v1/_saml_callback",
+			"request": "_not-asked-for",
+			"now": "2017-04-04T17:00:00Z",
+			"refused": "the response was sent to another address"
+		},
+		{
+			"name": "okta-saml-test-05",
+			"source": "Okta's SAML security test tool (saml.oktadev.com), scenario 5, started at the identity provider: gosaml2 v0.12.0, providertests/testdata/saml.oktadev.com/response_5",
+			"keys": "keys/okta-saml-test.pem",
+			"issuer": "http://example.com/saml/acs/example",
+			"audience": "http://example.com/saml/acs/example",
+			"recipient": "http://dba9a5fc.ngrok.io/v1/_saml_callback",
+			"request": "_not-asked-for",
+			"now": "2017-04-04T17:00:00Z",
+			"refused": "the response comes from another identity provider than the organization's"
+		},
+		{
+			"name": "okta-saml-test-06",
+			"source": "Okta's SAML security test tool (saml.oktadev.com), scenario 6, started at the identity provider: gosaml2 v0.12.0, providertests/testdata/saml.oktadev.com/response_6",
+			"keys": "keys/okta-saml-test.pem",
+			"issuer": "http://example.com/saml/acs/example",
+			"audience": "http://example.com/saml/acs/example",
+			"recipient": "http://dba9a5fc.ngrok.io/v1/_saml_callback",
+			"request": "_not-asked-for",
+			"now": "2017-04-04T17:00:00Z",
+			"refused": "the signed info isn't exclusively canonicalised"
+		},
+		{
+			"name": "okta-saml-test-07",
+			"source": "Okta's SAML security test tool (saml.oktadev.com), scenario 7, started at the identity provider: gosaml2 v0.12.0, providertests/testdata/saml.oktadev.com/response_7",
+			"keys": "keys/okta-saml-test.pem",
+			"issuer": "http://example.com/saml/acs/example",
+			"audience": "http://example.com/saml/acs/example",
+			"recipient": "http://dba9a5fc.ngrok.io/v1/_saml_callback",
+			"request": "_not-asked-for",
+			"now": "2017-04-04T17:00:00Z",
+			"refused": "the signed info isn't exclusively canonicalised"
+		},
+		{
+			"name": "okta-saml-test-08",
+			"source": "Okta's SAML security test tool (saml.oktadev.com), scenario 8, started at the identity provider: gosaml2 v0.12.0, providertests/testdata/saml.oktadev.com/response_8",
+			"keys": "keys/okta-saml-test.pem",
+			"issuer": "http://example.com/saml/acs/example",
+			"audience": "http://example.com/saml/acs/example",
+			"recipient": "http://dba9a5fc.ngrok.io/v1/_saml_callback",
+			"request": "_not-asked-for",
+			"now": "2017-04-04T17:00:00Z",
+			"refused": "the signed info isn't exclusively canonicalised"
+		},
+		{
+			"name": "okta-saml-test-09",
+			"source": "Okta's SAML security test tool (saml.oktadev.com), scenario 9, started at the identity provider: gosaml2 v0.12.0, providertests/testdata/saml.oktadev.com/response_9",
+			"keys": "keys/okta-saml-test.pem",
+			"issuer": "http://example.com/saml/acs/example",
+			"audience": "http://example.com/saml/acs/example",
+			"recipient": "http://dba9a5fc.ngrok.io/v1/_saml_callback",
+			"request": "_not-asked-for",
+			"now": "2017-04-04T17:00:00Z",
+			"refused": "the signed info isn't exclusively canonicalised"
+		},
+		{
+			"name": "okta-saml-test-10",
+			"source": "Okta's SAML security test tool (saml.oktadev.com), scenario 10, started at the identity provider: gosaml2 v0.12.0, providertests/testdata/saml.oktadev.com/response_10",
+			"keys": "keys/okta-saml-test.pem",
+			"issuer": "http://example.com/saml/acs/example",
+			"audience": "http://example.com/saml/acs/example",
+			"recipient": "http://dba9a5fc.ngrok.io/v1/_saml_callback",
+			"request": "_not-asked-for",
+			"now": "2017-04-04T17:00:00Z",
+			"refused": "the signed info isn't exclusively canonicalised"
+		},
+		{
+			"name": "okta-saml-test-11",
+			"source": "Okta's SAML security test tool (saml.oktadev.com), scenario 11, started at the identity provider: gosaml2 v0.12.0, providertests/testdata/saml.oktadev.com/response_11",
+			"keys": "keys/okta-saml-test.pem",
+			"issuer": "http://example.com/saml/acs/example",
+			"audience": "http://example.com/saml/acs/example",
+			"recipient": "http://dba9a5fc.ngrok.io/v1/_saml_callback",
+			"request": "_not-asked-for",
+			"now": "2017-04-04T17:00:00Z",
+			"refused": "the signed info isn't exclusively canonicalised"
+		},
+		{
+			"name": "okta-saml-test-12",
+			"source": "Okta's SAML security test tool (saml.oktadev.com), scenario 12, started at the identity provider: gosaml2 v0.12.0, providertests/testdata/saml.oktadev.com/response_12",
+			"keys": "keys/okta-saml-test.pem",
+			"issuer": "http://example.com/saml/acs/example",
+			"audience": "http://example.com/saml/acs/example",
+			"recipient": "http://dba9a5fc.ngrok.io/v1/_saml_callback",
+			"request": "_not-asked-for",
+			"now": "2017-04-04T17:00:00Z",
+			"refused": "neither the response nor its assertion is signed"
+		},
+		{
+			"name": "okta-saml-test-13",
+			"source": "Okta's SAML security test tool (saml.oktadev.com), scenario 13, started at the identity provider: gosaml2 v0.12.0, providertests/testdata/saml.oktadev.com/response_13",
+			"keys": "keys/okta-saml-test.pem",
+			"issuer": "http://example.com/saml/acs/example",
+			"audience": "http://example.com/saml/acs/example",
+			"recipient": "http://dba9a5fc.ngrok.io/v1/_saml_callback",
+			"request": "_not-asked-for",
+			"now": "2017-04-04T17:00:00Z",
+			"refused": "the signature method isn't RSA or ECDSA with SHA-256 or stronger"
+		},
+		{
+			"name": "okta-saml-test-14",
+			"source": "Okta's SAML security test tool (saml.oktadev.com), scenario 14, started at the identity provider: gosaml2 v0.12.0, providertests/testdata/saml.oktadev.com/response_14",
+			"keys": "keys/okta-saml-test.pem",
+			"issuer": "http://example.com/saml/acs/example",
+			"audience": "http://example.com/saml/acs/example",
+			"recipient": "http://dba9a5fc.ngrok.io/v1/_saml_callback",
+			"request": "_not-asked-for",
+			"now": "2017-04-04T17:00:00Z",
+			"refused": "the identity provider refused the sign-in"
+		},
+		{
+			"name": "okta-saml-test-15",
+			"source": "Okta's SAML security test tool (saml.oktadev.com), scenario 15, started at the identity provider: gosaml2 v0.12.0, providertests/testdata/saml.oktadev.com/response_15",
+			"keys": "keys/okta-saml-test.pem",
+			"issuer": "http://example.com/saml/acs/example",
+			"audience": "http://example.com/saml/acs/example",
+			"recipient": "http://dba9a5fc.ngrok.io/v1/_saml_callback",
+			"request": "_not-asked-for",
+			"now": "2017-04-04T17:00:00Z",
+			"refused": "the identity provider refused the sign-in"
+		}
+	],
+	"attacks": [
+		{
+			"name": "google-workspace-xsw1",
+			"on": "google-workspace",
+			"make": {
+				"kind": "wrap",
+				"permutation": 1
+			},
+			"refused": "the signature has parts SAML doesn't use"
+		},
+		{
+			"name": "google-workspace-xsw2",
+			"on": "google-workspace",
+			"make": {
+				"kind": "wrap",
+				"permutation": 2
+			},
+			"refused": "the response has parts SAML doesn't use"
+		},
+		{
+			"name": "google-workspace-xsw3",
+			"on": "google-workspace",
+			"make": {
+				"kind": "wrap",
+				"permutation": 3
+			},
+			"refused": "the response must hold exactly one assertion"
+		},
+		{
+			"name": "google-workspace-xsw4",
+			"on": "google-workspace",
+			"make": {
+				"kind": "wrap",
+				"permutation": 4
+			},
+			"refused": "the signed element was changed"
+		},
+		{
+			"name": "google-workspace-xsw7",
+			"on": "google-workspace",
+			"make": {
+				"kind": "wrap",
+				"permutation": 7
+			},
+			"refused": "the signed element was changed"
+		},
+		{
+			"name": "pingfederate-response-signed-xsw1",
+			"on": "pingfederate-response-signed",
+			"make": {
+				"kind": "wrap",
+				"permutation": 1
+			},
+			"refused": "the signature has parts SAML doesn't use"
+		},
+		{
+			"name": "pingfederate-response-signed-xsw2",
+			"on": "pingfederate-response-signed",
+			"make": {
+				"kind": "wrap",
+				"permutation": 2
+			},
+			"refused": "the response has parts SAML doesn't use"
+		},
+		{
+			"name": "pingfederate-response-signed-xsw3",
+			"on": "pingfederate-response-signed",
+			"make": {
+				"kind": "wrap",
+				"permutation": 3
+			},
+			"refused": "the response must hold exactly one assertion"
+		},
+		{
+			"name": "pingfederate-response-signed-xsw4",
+			"on": "pingfederate-response-signed",
+			"make": {
+				"kind": "wrap",
+				"permutation": 4
+			},
+			"refused": "the signed element was changed"
+		},
+		{
+			"name": "pingfederate-response-signed-xsw7",
+			"on": "pingfederate-response-signed",
+			"make": {
+				"kind": "wrap",
+				"permutation": 7
+			},
+			"refused": "the signed element was changed"
+		},
+		{
+			"name": "adfs-xsw3",
+			"on": "adfs",
+			"make": {
+				"kind": "wrap",
+				"permutation": 3
+			},
+			"refused": "the response must hold exactly one assertion"
+		},
+		{
+			"name": "adfs-xsw4",
+			"on": "adfs",
+			"make": {
+				"kind": "wrap",
+				"permutation": 4
+			},
+			"refused": "neither the response nor its assertion is signed"
+		},
+		{
+			"name": "adfs-xsw5",
+			"on": "adfs",
+			"make": {
+				"kind": "wrap",
+				"permutation": 5
+			},
+			"refused": "the response must hold exactly one assertion"
+		},
+		{
+			"name": "adfs-xsw6",
+			"on": "adfs",
+			"make": {
+				"kind": "wrap",
+				"permutation": 6
+			},
+			"refused": "the signature has parts SAML doesn't use"
+		},
+		{
+			"name": "adfs-xsw7",
+			"on": "adfs",
+			"make": {
+				"kind": "wrap",
+				"permutation": 7
+			},
+			"refused": "neither the response nor its assertion is signed"
+		},
+		{
+			"name": "adfs-xsw8",
+			"on": "adfs",
+			"make": {
+				"kind": "wrap",
+				"permutation": 8
+			},
+			"refused": "the signature has parts SAML doesn't use"
+		},
+		{
+			"name": "pingfederate-assertion-signed-xsw3",
+			"on": "pingfederate-assertion-signed",
+			"make": {
+				"kind": "wrap",
+				"permutation": 3
+			},
+			"refused": "the response must hold exactly one assertion"
+		},
+		{
+			"name": "pingfederate-assertion-signed-xsw4",
+			"on": "pingfederate-assertion-signed",
+			"make": {
+				"kind": "wrap",
+				"permutation": 4
+			},
+			"refused": "neither the response nor its assertion is signed"
+		},
+		{
+			"name": "pingfederate-assertion-signed-xsw5",
+			"on": "pingfederate-assertion-signed",
+			"make": {
+				"kind": "wrap",
+				"permutation": 5
+			},
+			"refused": "the response must hold exactly one assertion"
+		},
+		{
+			"name": "pingfederate-assertion-signed-xsw6",
+			"on": "pingfederate-assertion-signed",
+			"make": {
+				"kind": "wrap",
+				"permutation": 6
+			},
+			"refused": "the signature has parts SAML doesn't use"
+		},
+		{
+			"name": "pingfederate-assertion-signed-xsw7",
+			"on": "pingfederate-assertion-signed",
+			"make": {
+				"kind": "wrap",
+				"permutation": 7
+			},
+			"refused": "neither the response nor its assertion is signed"
+		},
+		{
+			"name": "pingfederate-assertion-signed-xsw8",
+			"on": "pingfederate-assertion-signed",
+			"make": {
+				"kind": "wrap",
+				"permutation": 8
+			},
+			"refused": "the signature has parts SAML doesn't use"
+		},
+		{
+			"name": "entra-id-assertion-signed-xsw3",
+			"on": "entra-id-assertion-signed",
+			"make": {
+				"kind": "wrap",
+				"permutation": 3
+			},
+			"refused": "the response must hold exactly one assertion"
+		},
+		{
+			"name": "entra-id-assertion-signed-xsw4",
+			"on": "entra-id-assertion-signed",
+			"make": {
+				"kind": "wrap",
+				"permutation": 4
+			},
+			"refused": "neither the response nor its assertion is signed"
+		},
+		{
+			"name": "entra-id-assertion-signed-xsw5",
+			"on": "entra-id-assertion-signed",
+			"make": {
+				"kind": "wrap",
+				"permutation": 5
+			},
+			"refused": "the response must hold exactly one assertion"
+		},
+		{
+			"name": "entra-id-assertion-signed-xsw6",
+			"on": "entra-id-assertion-signed",
+			"make": {
+				"kind": "wrap",
+				"permutation": 6
+			},
+			"refused": "the signature has parts SAML doesn't use"
+		},
+		{
+			"name": "entra-id-assertion-signed-xsw7",
+			"on": "entra-id-assertion-signed",
+			"make": {
+				"kind": "wrap",
+				"permutation": 7
+			},
+			"refused": "neither the response nor its assertion is signed"
+		},
+		{
+			"name": "entra-id-assertion-signed-xsw8",
+			"on": "entra-id-assertion-signed",
+			"make": {
+				"kind": "wrap",
+				"permutation": 8
+			},
+			"refused": "the signature has parts SAML doesn't use"
+		},
+		{
+			"name": "okta-xsw1",
+			"on": "okta",
+			"make": {
+				"kind": "wrap",
+				"permutation": 1
+			},
+			"refused": "the signature has parts SAML doesn't use"
+		},
+		{
+			"name": "okta-xsw2",
+			"on": "okta",
+			"make": {
+				"kind": "wrap",
+				"permutation": 2
+			},
+			"refused": "the response has parts SAML doesn't use"
+		},
+		{
+			"name": "okta-xsw3",
+			"on": "okta",
+			"make": {
+				"kind": "wrap",
+				"permutation": 3
+			},
+			"refused": "the response must hold exactly one assertion"
+		},
+		{
+			"name": "okta-xsw4",
+			"on": "okta",
+			"make": {
+				"kind": "wrap",
+				"permutation": 4
+			},
+			"refused": "the signed element was changed"
+		},
+		{
+			"name": "okta-xsw5",
+			"on": "okta",
+			"make": {
+				"kind": "wrap",
+				"permutation": 5
+			},
+			"refused": "the response must hold exactly one assertion"
+		},
+		{
+			"name": "okta-xsw6",
+			"on": "okta",
+			"make": {
+				"kind": "wrap",
+				"permutation": 6
+			},
+			"refused": "the signed element was changed"
+		},
+		{
+			"name": "okta-xsw7",
+			"on": "okta",
+			"make": {
+				"kind": "wrap",
+				"permutation": 7
+			},
+			"refused": "the signed element was changed"
+		},
+		{
+			"name": "okta-xsw8",
+			"on": "okta",
+			"make": {
+				"kind": "wrap",
+				"permutation": 8
+			},
+			"refused": "the signed element was changed"
+		},
+		{
+			"name": "entra-id-both-signed-xsw1",
+			"on": "entra-id-both-signed",
+			"make": {
+				"kind": "wrap",
+				"permutation": 1
+			},
+			"refused": "the signature has parts SAML doesn't use"
+		},
+		{
+			"name": "entra-id-both-signed-xsw2",
+			"on": "entra-id-both-signed",
+			"make": {
+				"kind": "wrap",
+				"permutation": 2
+			},
+			"refused": "the response has parts SAML doesn't use"
+		},
+		{
+			"name": "entra-id-both-signed-xsw3",
+			"on": "entra-id-both-signed",
+			"make": {
+				"kind": "wrap",
+				"permutation": 3
+			},
+			"refused": "the response must hold exactly one assertion"
+		},
+		{
+			"name": "entra-id-both-signed-xsw4",
+			"on": "entra-id-both-signed",
+			"make": {
+				"kind": "wrap",
+				"permutation": 4
+			},
+			"refused": "the signed element was changed"
+		},
+		{
+			"name": "entra-id-both-signed-xsw5",
+			"on": "entra-id-both-signed",
+			"make": {
+				"kind": "wrap",
+				"permutation": 5
+			},
+			"refused": "the response must hold exactly one assertion"
+		},
+		{
+			"name": "entra-id-both-signed-xsw6",
+			"on": "entra-id-both-signed",
+			"make": {
+				"kind": "wrap",
+				"permutation": 6
+			},
+			"refused": "the signed element was changed"
+		},
+		{
+			"name": "entra-id-both-signed-xsw7",
+			"on": "entra-id-both-signed",
+			"make": {
+				"kind": "wrap",
+				"permutation": 7
+			},
+			"refused": "the signed element was changed"
+		},
+		{
+			"name": "entra-id-both-signed-xsw8",
+			"on": "entra-id-both-signed",
+			"make": {
+				"kind": "wrap",
+				"permutation": 8
+			},
+			"refused": "the signed element was changed"
+		},
+		{
+			"name": "google-workspace-comment-in-name",
+			"on": "google-workspace",
+			"make": {
+				"kind": "replace",
+				"find": "ross@octolabs.io",
+				"with": "ross@<!-- and a comment -->octolabs.io"
+			},
+			"refused": "the XML has a comment"
+		},
+		{
+			"name": "google-workspace-comment-extends-name",
+			"on": "google-workspace",
+			"make": {
+				"kind": "replace",
+				"find": "ross@octolabs.io<",
+				"with": "ross@octolabs.io<!-- and a comment -->.example.com<"
+			},
+			"refused": "the XML has a comment"
+		},
+		{
+			"name": "google-workspace-malformed-attribute",
+			"on": "google-workspace",
+			"make": {
+				"kind": "replace",
+				"find": "<saml2p:Response",
+				"with": "<saml2p:Response ::foo=\"bar\""
+			},
+			"refused": "the XML isn't well-formed, or has a DTD"
+		}
+	],
+	"metadata": [
+		{
+			"file": "entra-id.xml",
+			"read": {
+				"entity_id": "https://sts.windows.net/8c3a9b2e-4f1d-4e6a-9b7c-2d5e8f1a3c4b/",
+				"sso_url": "https://login.microsoftonline.com/8c3a9b2e-4f1d-4e6a-9b7c-2d5e8f1a3c4b/saml2"
+			}
+		},
+		{
+			"file": "google-workspace.xml",
+			"refused": "the identity provider takes no sign-in requests by HTTP redirect"
+		},
+		{
+			"file": "secureworks.xml",
+			"refused": "the identity provider takes no sign-in requests by HTTP redirect"
+		}
+	]
+}
