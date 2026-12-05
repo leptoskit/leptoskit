@@ -1225,6 +1225,44 @@ pub struct Project {
 
 People read their own memberships and the organizations they're in; who else is in one comes from `auth.members`, since a rule on `memberships` that read `memberships` couldn't become Postgres row-level security.
 
+### Keeping your own rows in step
+
+An app often keeps its own row for each organization, such as its plan, or its own reasons to refuse a change, such as projects that must go before their organization does. `OnOrganization` hears every change auth makes to an organization or who's in it, wherever it comes from: a person on the pages, an [invitation](#invitations), a [domain](#verified-domains), [single sign-on](#single-sign-on), or a [directory](#directory-sync). It runs in the transaction that makes the change, so what it writes lands with it, and an error rolls all of it back; `AuthError::organization_refused` tells the person why:
+
+```rust
+impl auth::OnOrganization for Workspace {
+	async fn on_organization(
+		tx: &Tx,
+		organization: Id<auth::Organization>,
+		actor: Option<Id<auth::Account>>,
+		change: auth::OrganizationChange<'_>,
+	) -> auth::Result<()> {
+		match change {
+			auth::OrganizationChange::Create { .. } => {
+				NewWorkspace { id: organization.into(), plan: "free".into() }.insert(tx).await?;
+			}
+			auth::OrganizationChange::Delete => {
+				if Project::query().filter(|p| p.organization_id.eq(organization)).exists(tx).await? {
+					return Err(auth::AuthError::organization_refused("delete its projects first"));
+				}
+			}
+			auth::OrganizationChange::Leave { account, .. } => {
+				ApiToken::query()
+					.filter(|token| token.organization_id.eq(organization) & token.created_by.eq(account))
+					.delete(tx)
+					.await?;
+			}
+			_ => {}
+		}
+		Ok(())
+	}
+}
+
+let auth = Auth::from_config(&db, &config)?.on_organization::<Workspace>().build()?;
+```
+
+Each change says the organization as it will be (`Update` its name, slug and logo, `Invite` the address and role, `Join` the account, role, and what let them in as `Joining`, `Role` the old and new role, `Leave` the role they had and why as `Leaving`), and runs before auth writes it, so the tables still say what was; `Create` runs once the organization and its first owner exist, so your rows can point at it. `actor` is who's making the change, or `None` for an identity provider or directory. Your own code's changes to the tables don't come through here, and neither do memberships an account's deletion ends (that's `OnDeleteAccount`'s) or a [merge](#connecting-disconnecting-and-merging) moves (`OnMerge`'s).
+
 ### Invitations
 
 `auth.invite(&me, organization, &InviteMember { email, role }, &request)` emails a link to the address, which works once, for `invitation_days`, and only for whoever signs in with that address: someone signed in with another one is asked to sign in with it, or add it to their account, first. A newer invitation to the same address replaces the older one, an admin can revoke one, and the invitee can decline. The page the link opens reads the invitation with `POST /auth/invitations/link` to say who invited them to what, has them sign in (or sign up) with the address, and joins with `POST /auth/invitations/accept`. People signed in see invitations to any of their confirmed addresses at `GET /auth/invitations`, and join or decline from there. The email is `EmailRenderer::organization_invitation`, in the same layout as the others. An organization may send 50 an hour.

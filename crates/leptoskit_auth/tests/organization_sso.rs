@@ -201,9 +201,9 @@ fn okta() -> SaveSsoConnection {
 	}
 }
 
-fn refused<T: std::fmt::Debug>(result: leptoskit_auth::Result<T>) -> &'static str {
+fn refused<T: std::fmt::Debug>(result: leptoskit_auth::Result<T>) -> String {
 	match result {
-		Err(AuthError::OrganizationRefused(reason)) => reason,
+		Err(AuthError::OrganizationRefused(reason)) => reason.into_owned(),
 		other => panic!("expected a refusal, got {other:?}"),
 	}
 }

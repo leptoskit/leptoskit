@@ -48,7 +48,6 @@ use crate::Membership;
 use crate::MembershipRequest;
 use crate::MembershipRequestInfo;
 use crate::NewChallenge;
-use crate::NewMembership;
 use crate::NewMembershipRequest;
 use crate::NewOrganizationDomain;
 use crate::Organization;
@@ -131,7 +130,7 @@ impl Auth {
 			.await?;
 
 		if count >= DOMAINS_PER_ORGANIZATION {
-			return Err(AuthError::OrganizationRefused(
+			return Err(AuthError::organization_refused(
 				"an organization may have 10 domains",
 			));
 		}
@@ -160,7 +159,7 @@ impl Auth {
 			.await
 			.map_err(|error| match error {
 				leptoskit_db::DbError::Conflict { .. } => {
-					AuthError::OrganizationRefused("this organization has that domain already")
+					AuthError::organization_refused("this organization has that domain already")
 				}
 				error => AuthError::Db(error),
 			})?;
@@ -241,7 +240,7 @@ impl Auth {
 			&& row.affiliated_at.is_none()
 			&& row.owned_at.is_none()
 		{
-			return Err(AuthError::OrganizationRefused(
+			return Err(AuthError::organization_refused(
 				"verify the domain before people at it can join",
 			));
 		}
@@ -281,7 +280,7 @@ impl Auth {
 		let address = Email::parse(&code.email).map_err(|_| AuthError::InvalidEmail)?;
 
 		if domain_of(&address) != row.domain {
-			return Err(AuthError::OrganizationRefused(
+			return Err(AuthError::organization_refused(
 				"send the code to an address at the domain you're verifying",
 			));
 		}
@@ -632,19 +631,21 @@ impl Auth {
 			.await?
 			.into_iter()
 			.find(|suggestion| suggestion.organization_id == organization)
-			.ok_or(AuthError::OrganizationRefused(
+			.ok_or(AuthError::organization_refused(
 				"you can join this organization only with an invitation",
 			))?;
 		if suggestion.enrollment == DomainEnrollment::AutomaticInvitation {
 			let tx = self.inner.db.begin().await?;
 			let result = async {
 				forget_request(&tx, organization, me.account).await?;
-				NewMembership {
-					organization_id: organization,
-					account_id: me.account,
-					role: options.default_role.clone(),
-				}
-				.insert(&tx)
+				self.add_member(
+					&tx,
+					organization,
+					me.account,
+					&options.default_role,
+					super::Joining::Domain,
+					Some(me.account),
+				)
 				.await?;
 				self.record(
 					&tx,
@@ -755,12 +756,14 @@ impl Auth {
 			forget_request(&tx, organization, waiting.account_id).await?;
 
 			if !already {
-				NewMembership {
-					organization_id: organization,
-					account_id: waiting.account_id,
-					role: options.default_role.clone(),
-				}
-				.insert(&tx)
+				self.add_member(
+					&tx,
+					organization,
+					waiting.account_id,
+					&options.default_role,
+					super::Joining::Request,
+					Some(me.account),
+				)
 				.await?;
 				self.record(
 					&tx,
@@ -949,7 +952,7 @@ pub(crate) fn checked_domain(input: &str) -> Result<String> {
 	let trimmed = input.trim().trim_start_matches('@').trim_end_matches('.');
 
 	if !trimmed.is_ascii() {
-		return Err(AuthError::OrganizationRefused(
+		return Err(AuthError::organization_refused(
 			"enter the domain in its ASCII form, which starts with xn--",
 		));
 	}
@@ -970,13 +973,13 @@ pub(crate) fn checked_domain(input: &str) -> Result<String> {
 		.is_some_and(|top| !top.bytes().all(|byte| byte.is_ascii_digit()));
 
 	if !valid {
-		return Err(AuthError::OrganizationRefused(
+		return Err(AuthError::organization_refused(
 			"enter an email domain, such as acme.com",
 		));
 	}
 
 	if public(&domain) {
-		return Err(AuthError::OrganizationRefused(PUBLIC_DOMAIN));
+		return Err(AuthError::organization_refused(PUBLIC_DOMAIN));
 	}
 
 	Ok(domain)
