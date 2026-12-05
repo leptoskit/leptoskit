@@ -67,7 +67,7 @@ pub trait OutputSink {
 }
 
 /// One decoded terminal event.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum SourceEvent {
 	/// A key press.
 	Key(Key),
@@ -75,6 +75,8 @@ pub enum SourceEvent {
 	Mouse(crate::input::Mouse),
 	/// The terminal resized.
 	Resize(u16, u16),
+	/// Text pasted into the terminal, bracketed by the terminal itself.
+	Paste(String),
 }
 
 /// Where terminal events come from.
@@ -297,6 +299,13 @@ impl TuiHost {
 			}
 			SourceEvent::Mouse(mouse) => {
 				for dispatch in app.backend().handle_mouse(&mouse) {
+					app.dispatch(dispatch.node, &dispatch.event);
+				}
+			}
+			// A paste is text, never the keys it could decode as: it lands
+			// in the focused field as literal text, or nowhere.
+			SourceEvent::Paste(text) => {
+				for dispatch in crate::input::paste_text(app.backend(), &text) {
 					app.dispatch(dispatch.node, &dispatch.event);
 				}
 			}
