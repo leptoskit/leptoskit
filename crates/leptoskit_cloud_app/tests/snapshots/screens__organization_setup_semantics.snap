@@ -1,0 +1,10 @@
+---
+source: crates/leptoskit_cloud_app/tests/screens.rs
+assertion_line: 3560
+expression: semantics
+---
+main
+  heading(1) "Set up Acme Corp"
+  text "grace@acme.example asked you to set up single sign-on and directory sync for Acme Corp."
+  text "You won't join Acme Corp: you'll set up only what the link covers, until 12 December 2026 or until you say you're done."
+  button "Start"

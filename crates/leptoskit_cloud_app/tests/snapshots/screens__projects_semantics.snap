@@ -1,5 +1,6 @@
 ---
 source: crates/leptoskit_cloud_app/tests/screens.rs
+assertion_line: 563
 expression: desktop.semantics()
 ---
 banner
@@ -19,6 +20,7 @@ navigation "Console"
       button "Blog"
   button "New project"
   button "Billing"
+  button "Organisation settings"
 main
   heading(1) "Projects"
   button "New project"

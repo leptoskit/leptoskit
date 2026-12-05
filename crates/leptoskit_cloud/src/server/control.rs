@@ -36,6 +36,7 @@ use super::leaving::Leaving;
 use super::storage::ObjectStore;
 use super::storage::StorageConfig;
 use crate::OAuthScope;
+use crate::access::Role;
 use crate::pricing::Catalogue;
 
 /// The name the CLI's OAuth client is registered under, and found by.
@@ -806,17 +807,39 @@ fn check_registry(registry: &str) -> Result<(), ControlError> {
 /// Sign-in: emailed codes, passkeys, Solana wallets, and GitHub and Google
 /// when they're configured. No passwords.
 ///
-/// People delete their own accounts from the console's account page. Cloud
-/// keeps its members without a foreign key, so [`Leaving`] deals with their
-/// organisations first, or refuses and says what has to happen before.
+/// People delete their own accounts from the console's account page:
+/// [`Leaving`] deals with their organisations first, or refuses and says
+/// what has to happen before.
+///
+/// Organisations are auth's, with single sign-on, directory sync, verified
+/// domains, and setup links, but only the cloud's operations make them,
+/// since they keep each one's plan, and [`Changes`] holds the cloud's rules
+/// for every change auth makes. A viewer is auth's built-in `member`; a
+/// developer and a billing member see who's in an organisation, as a
+/// viewer does.
+///
+/// [`Changes`]: super::organization_changes::Changes
 fn auth(db: &Db, origin: &str, config: &ControlConfig) -> Result<Auth, ControlError> {
 	let mut methods = vec!["email", "passkey", "wallet"];
+	let read_members = vec![leptoskit_auth::READ_MEMBERS.to_owned()];
 	let mut builder = Auth::builder(db, config.keys.clone())
 		.app_name("LeptosKit Cloud")
 		.origin(origin)
 		.mailer(config.mailer.clone())
 		.email_renderer(super::emails::CloudEmailRenderer)
 		.on_delete_account::<Leaving>()
+		.organizations(leptoskit_auth::OrganizationOptions {
+			self_serve: false,
+			roles: [
+				(Role::Developer.auth_name().to_owned(), read_members.clone()),
+				(Role::Billing.auth_name().to_owned(), read_members),
+			]
+			.into(),
+			invitation_page: super::account::INVITATION_PAGE.to_owned(),
+			setup_page: super::account::SETUP_PAGE.to_owned(),
+			..leptoskit_auth::OrganizationOptions::default()
+		})
+		.on_organization::<super::organization_changes::Changes>()
 		.solana(SolanaOptions {
 			sign_in: true,
 			chain_id: "mainnet".to_owned(),

@@ -9,7 +9,9 @@
 
 use std::sync::Arc;
 
+use leptoskit::auth::ActiveOrganization;
 use leptoskit::auth::ErrorResponse;
+use leptoskit::auth::Organization;
 use leptoskit::auth::ProviderInfo;
 use leptoskit::auth::PublicSession;
 use leptoskit::auth::StartProvider;
@@ -18,6 +20,7 @@ use leptoskit::auth::client::EmailCode;
 use leptoskit::auth::client::PasskeyMode;
 use leptoskit::auth::client::SignInStep;
 use leptoskit::auth::client::WalletApp;
+use leptoskit::db::Id;
 use leptoskit::idp::DeviceDecision;
 use leptoskit::idp::DeviceRequest;
 use leptoskit::prelude::*;
@@ -236,6 +239,38 @@ pub struct UsernameState {
 pub struct AccountState {
 	/// Signing out of this device.
 	pub sign_out: MutationHandle<(), (), ErrorResponse>,
+}
+
+/// The organisation settings page: the drop-in organization page shows the
+/// organisation the session works in, so the page has the session work in
+/// the one in the address first.
+#[derive(Clone, Copy)]
+pub struct OrganizationSettings {
+	/// The organisation the session works in, asked on
+	/// `/<org>/settings/organization` once the page is live.
+	pub active: QueryHandle<Option<ActiveOrganization>, ErrorResponse>,
+	/// Having the session work in another organisation.
+	pub choose: MutationHandle<Option<Id<Organization>>, Option<ActiveOrganization>, ErrorResponse>,
+	/// The organisation the page last asked to work in, so it asks once.
+	pub asked: RwSignal<Option<Uuid>>,
+}
+
+impl OrganizationSettings {
+	fn new(navigation: &Navigation, mounted: RwSignal<bool>) -> Self {
+		let navigation = navigation.clone();
+		Self {
+			active: use_query_with(
+				leptoskit::auth::client::active_organization(),
+				move || {
+					(matches!(navigation.current(), Route::OrgSettings(_)) && mounted.get())
+						.then_some(())
+				},
+				QueryObserverOptions::default(),
+			),
+			choose: use_mutation(leptoskit::auth::client::choose_organization()),
+			asked: RwSignal::new(None),
+		}
+	}
 }
 
 /// The billing page's reads and actions.
@@ -833,6 +868,8 @@ pub struct Console {
 	pub username: UsernameState,
 	/// The billing page.
 	pub billing: BillingState,
+	/// The organisation settings page.
+	pub settings: OrganizationSettings,
 	/// The operator screen.
 	pub operator: OperatorState,
 	/// Which cards are turned over.
@@ -933,6 +970,7 @@ impl Console {
 		let device = DeviceFlow::new(navigation);
 		let account = AccountState::new();
 		let billing = BillingState::new(navigation);
+		let settings = OrganizationSettings::new(navigation, mounted);
 		let username = UsernameState::new(billing.owner);
 		let sign_in = SignInFlow::new();
 		let invite = InviteFlow::new();
@@ -949,10 +987,13 @@ impl Console {
 					let organization = match navigation.current() {
 						Route::Org(route) => route.org,
 						Route::OrgBilling(route) => route.org,
+						Route::OrgSettings(route) => route.org,
 						Route::Home
 						| Route::SignIn(_)
 						| Route::SignInEmail(_)
 						| Route::Invitations(_)
+						| Route::Join(_)
+						| Route::Setup(_)
 						| Route::NotFound(_) => {
 							return None;
 						}
@@ -996,6 +1037,7 @@ impl Console {
 			account,
 			username,
 			billing,
+			settings,
 			operator,
 			turned: Turned::new(),
 			focus: RwSignal::new(None),

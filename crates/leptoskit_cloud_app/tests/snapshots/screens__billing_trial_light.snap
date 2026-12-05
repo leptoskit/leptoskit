@@ -1,5 +1,6 @@
 ---
 source: crates/leptoskit_cloud_app/tests/screens.rs
+assertion_line: 564
 expression: "readable(desktop.palette(Appearance::Light))"
 ---
 "Acme"                                       #16111f on #fffdf8 18.22
@@ -15,6 +16,7 @@ expression: "readable(desktop.palette(Appearance::Light))"
 "notes"                                      #4d4558 on #fffdf8  8.95
 "New project"                                #4d4558 on #fffdf8  8.95
 "Billing"                                    #16111f on #f3ede4 15.91
+"Organisation"                               #4d4558 on #fffdf8  8.95
 "Billing"                                    #16111f on #faf6f0 17.20
 "Plan"                                       #16111f on #fffdf8 18.22
 "GRANTED"                                    #6e6578 on #f3ede4  4.75

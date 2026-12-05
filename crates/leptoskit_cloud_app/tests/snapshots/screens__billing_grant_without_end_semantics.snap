@@ -1,5 +1,6 @@
 ---
 source: crates/leptoskit_cloud_app/tests/screens.rs
+assertion_line: 2164
 expression: screen.semantics()
 ---
 banner
@@ -18,6 +19,7 @@ navigation "Console"
       button "notes"
   button "New project"
   button "Billing" [current=page]
+  button "Organisation settings"
 main
   heading(1) "Billing"
   region "Plan"

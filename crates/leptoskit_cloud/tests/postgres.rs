@@ -17,6 +17,7 @@ mod postgres;
 
 use support::App;
 use support::leaving;
+use support::organizations;
 use support::scenarios;
 
 /// A control plane over a fresh, migrated database on its own Postgres,
@@ -1756,5 +1757,19 @@ mod waitlist {
 			let app = support::app_with(db, grants::trialling_by_invite(&till)).await;
 			waitlist::concurrent_acceptances_of_an_invitation_answer_alike(&app).await;
 		}
+	}
+}
+
+#[tokio::test]
+async fn auths_routes_keep_the_clouds_rules_for_organisations() {
+	if let Some((_postgres, app)) = app().await {
+		organizations::auths_routes_keep_the_clouds_rules_for_organisations(&app).await;
+	}
+}
+
+#[tokio::test]
+async fn auths_member_changes_follow_the_clouds_rules() {
+	if let Some((_postgres, app)) = app().await {
+		organizations::auths_member_changes_follow_the_clouds_rules(&app).await;
 	}
 }

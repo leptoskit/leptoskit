@@ -6,6 +6,7 @@
 //! mode and Outlook MSO support) and a clean plain-text fallback.
 
 use leptoskit_auth::EmailRenderer;
+use leptoskit_auth::InvitationEmail;
 use leptoskit_auth::Mail;
 use leptoskit_auth::RenderedMail;
 use leptoskit_auth::SecurityNoticeEmail;
@@ -14,8 +15,10 @@ use leptoskit_email::prelude::*;
 
 use crate::access::Role;
 
-/// Branded email renderer for `LeptosKit` Cloud's `leptoskit_auth` instance
-/// (sign-in verification codes and account security notifications).
+/// Branded email renderer for `LeptosKit` Cloud's `leptoskit_auth` instance:
+/// sign-in verification codes, account security notifications, and the
+/// invitations sent from an organisation's settings page, which read as the
+/// cloud's own.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CloudEmailRenderer;
 
@@ -31,6 +34,36 @@ impl EmailRenderer for CloudEmailRenderer {
 	fn security_notice(&self, info: &SecurityNoticeEmail<'_>) -> RenderedMail {
 		render_security_notice(info)
 	}
+
+	fn organization_invitation(&self, info: &InvitationEmail<'_>) -> RenderedMail {
+		// Auth mails the invitation as it makes it, so it ends this many
+		// days from now.
+		let days = i64::try_from(info.expires_days).unwrap_or(i64::MAX / 86_400);
+		let expires_at =
+			leptoskit_db::now() + chrono::TimeDelta::try_days(days).unwrap_or_default();
+		let mail = organization_invitation_mail(
+			info.recipient.to_owned(),
+			info.inviter,
+			info.organization,
+			Role::from_auth_name(info.role),
+			origin_of(info.link),
+			info.link,
+			expires_at,
+		);
+		RenderedMail {
+			subject: mail.subject,
+			text: mail.text,
+			html: mail.html,
+		}
+	}
+}
+
+/// The scheme and host of `link`, such as `https://cloud.leptoskit.dev`.
+fn origin_of(link: &str) -> &str {
+	let host = link.find("://").map_or(0, |scheme| scheme + 3);
+	link[host..]
+		.find('/')
+		.map_or(link, |path| &link[..host + path])
 }
 
 /// Visual tone for a transactional email stamp badge.
@@ -1156,6 +1189,31 @@ mod tests {
 	}
 
 	#[test]
+	fn invitations_from_auths_routes_read_as_the_clouds_own() {
+		let mail = CloudEmailRenderer.organization_invitation(&InvitationEmail {
+			app_name: "LeptosKit Cloud",
+			recipient: "cara@example.com",
+			organization: "Acme Corp",
+			inviter: Some("ana@example.com"),
+			role: "member",
+			link: "https://cloud.leptoskit.dev/organizations/join?invitation=abc123",
+			expires_days: 7,
+		});
+		assert_eq!(mail.subject, "Join Acme Corp on LeptosKit Cloud");
+		assert!(mail.text.contains(
+			"ana@example.com invited you to join Acme Corp on LeptosKit Cloud as a viewer."
+		));
+		let html = mail.html.expect("HTML version");
+		assert!(html.contains("https://cloud.leptoskit.dev/organizations/join?invitation=abc123"));
+		assert!(html.contains("VIEWER"));
+		assert_eq!(
+			origin_of("https://cloud.leptoskit.dev/organizations/join?invitation=abc123"),
+			"https://cloud.leptoskit.dev"
+		);
+		assert_eq!(origin_of("http://localhost:8080"), "http://localhost:8080");
+	}
+
+	#[test]
 	fn invitation_email_renders_html_and_plain_text() {
 		let expires = chrono::DateTime::parse_from_rfc3339("2026-12-09T14:30:00Z")
 			.unwrap()
@@ -1166,18 +1224,18 @@ mod tests {
 			"Acme Corp",
 			Role::Developer,
 			"https://cloud.leptoskit.dev",
-			"https://cloud.leptoskit.dev/invitations/abc123",
+			"https://cloud.leptoskit.dev/organizations/join?invitation=abc123",
 			expires,
 		);
 		assert_eq!(mail.subject, "Join Acme Corp on LeptosKit Cloud");
 		assert!(mail.text.contains("ana@example.com invited you"));
 		assert!(
 			mail.text
-				.contains("https://cloud.leptoskit.dev/invitations/abc123")
+				.contains("https://cloud.leptoskit.dev/organizations/join?invitation=abc123")
 		);
 		let html = mail.html.expect("HTML version");
 		assert!(html.contains("Accept invitation"));
-		assert!(html.contains("https://cloud.leptoskit.dev/invitations/abc123"));
+		assert!(html.contains("https://cloud.leptoskit.dev/organizations/join?invitation=abc123"));
 		assert!(html.contains("Acme Corp"));
 		assert!(html.contains("DEVELOPER"));
 	}
@@ -1248,7 +1306,7 @@ mod tests {
 			"Acme Corp",
 			Role::Developer,
 			origin,
-			"https://cloud.leptoskit.dev/invitations/9f3c2a7d1e8b405a9f3c2a7d1e8b405a9f3c2a7d1e8b405a9f3c2a7d1e8b405a",
+			"https://cloud.leptoskit.dev/organizations/join?invitation=9f3c2a7d1e8b405a9f3c2a7d1e8b405a9f3c2a7d1e8b405a9f3c2a7d1e8b405a",
 			expires,
 		);
 		let passkey_added = render_security_notice(&SecurityNoticeEmail {

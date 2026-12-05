@@ -1,0 +1,55 @@
+---
+source: crates/leptoskit_cloud_app/tests/screens.rs
+assertion_line: 568
+expression: "readable(desktop.palette(Appearance::Dark))"
+---
+"ana"                                        #f4efe8 on #1d1726 15.26
+"Hobby"                                      #c9c0d0 on #1d1726  9.92
+"A"                                          #f4efe8 on #251e30 14.05
+"ana"                                        #f4efe8 on #1d1726 15.26
+"Filter projects"                            #c9c0d0 on #1d1726  9.92
+"/"                                          #9d93a8 on #1d1726  5.96
+"Projects"                                   #c9c0d0 on #1d1726  9.92
+"New project"                                #c9c0d0 on #1d1726  9.92
+"Billing"                                    #c9c0d0 on #1d1726  9.92
+"Organisation"                               #f4efe8 on #251e30 14.05
+"Organization"                               #f4efe8 on #1d1726 15.26
+"A"                                          #16111f on #f4efe8 16.19
+"ana"                                        #c9c0d0 on #1d1726  9.92
+"General"                                    #f4efe8 on #1d1726 15.26
+"Organization profile"                       #f4efe8 on #1d1726 15.26
+"Its name, short name and logo, which eve"   #c9c0d0 on #1d1726  9.92
+"Name"                                       #f4efe8 on #1d1726 15.26
+"Short name"                                 #f4efe8 on #1d1726 15.26
+"Lowercase letters, digits and dashes, us"   #c9c0d0 on #1d1726  9.92
+"Logo"                                       #f4efe8 on #1d1726 15.26
+"The https address of a square picture. L"   #c9c0d0 on #1d1726  9.92
+"Verified domains"                           #f4efe8 on #1d1726 15.26
+"People with a confirmed address at these"   #c9c0d0 on #1d1726  9.92
+"No domains yet."                            #c9c0d0 on #1d1726  9.92
+"Single sign-on"                             #f4efe8 on #1d1726 15.26
+"People at your verified domains sign in "   #c9c0d0 on #1d1726  9.92
+"It signs in only people at domains verif"   #c9c0d0 on #1d1726  9.92
+"Redirect URI"                               #f4efe8 on #1d1726 15.26
+"https://cloud.example.test/auth/callback"   #f4efe8 on #1d1726 15.26
+"Register this as the sign-in redirect UR"   #c9c0d0 on #1d1726  9.92
+"Directory sync"                             #f4efe8 on #1d1726 15.26
+"Your identity provider, such as Okta or "   #c9c0d0 on #1d1726  9.92
+"It adds only people at domains verified "   #c9c0d0 on #1d1726  9.92
+"SCIM base URL"                              #f4efe8 on #1d1726 15.26
+"https://cloud.example.test/auth/scim/000"   #f4efe8 on #1d1726 15.26
+"Enter this at your identity provider, wh"   #c9c0d0 on #1d1726  9.92
+"IT admin setup"                             #f4efe8 on #1d1726 15.26
+"Send your IT admin a link to set up what"   #c9c0d0 on #1d1726  9.92
+"Domains"                                    #f4efe8 on #251e30 14.05
+"Add and verify domains. Only members rem"   #c9c0d0 on #251e30  9.13
+"Single sign-on"                             #f4efe8 on #251e30 14.05
+"Set up sign-in through your identity pro"   #c9c0d0 on #251e30  9.13
+"Directory sync"                             #f4efe8 on #251e30 14.05
+"Connect your identity provider's directo"   #c9c0d0 on #251e30  9.13
+"IT admin's email (optional)"                #f4efe8 on #1d1726 15.26
+"We'll email them the link, and only some"   #c9c0d0 on #1d1726  9.92
+"Leave organization"                         #f4efe8 on #1d1726 15.26
+"You'll lose access to ana until someone "   #c9c0d0 on #1d1726  9.92
+"Delete organization"                        #f4efe8 on #1d1726 15.26
+"Deletes the organization, with its membe"   #c9c0d0 on #1d1726  9.92

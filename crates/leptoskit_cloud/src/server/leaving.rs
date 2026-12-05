@@ -113,35 +113,9 @@ async fn plan(tx: &Tx, account: Id<Account>) -> leptoskit_db::Result<Plan> {
 			continue;
 		}
 
-		let mut ready = true;
-		let projects = Project::query()
-			.filter(|row| row.organization_id.eq(organization_id))
-			.all(tx)
-			.await?;
-
-		if !projects.is_empty() {
-			ready = false;
-			let mut names: Vec<String> = projects.into_iter().map(|project| project.slug).collect();
-			names.sort();
-			plan.first.push(format!(
-				"delete the {} {} in {}",
-				if names.len() == 1 {
-					"project"
-				} else {
-					"projects"
-				},
-				and_list(&names),
-				organization.slug
-			));
-		}
-
-		if renews(tx, organization_id).await? {
-			ready = false;
-			plan.first.push(format!(
-				"cancel {}'s subscription on its Billing page",
-				organization.slug
-			));
-		}
+		let first = before_deleting(tx, &organization).await?;
+		let ready = first.is_empty();
+		plan.first.extend(first);
 
 		if ready {
 			plan.delete.push(organization);
@@ -168,6 +142,50 @@ async fn plan(tx: &Tx, account: Id<Account>) -> leptoskit_db::Result<Plan> {
 	}
 
 	Ok(plan)
+}
+
+/// What has to happen before `organization` can be deleted, as clauses
+/// such as "delete the projects web and api in ana": its projects go
+/// first, since they run on clusters, and so does a subscription that will
+/// charge again. None when it can go now.
+///
+/// # Errors
+///
+/// When the database fails.
+pub(crate) async fn before_deleting(
+	tx: &Tx,
+	organization: &Org,
+) -> leptoskit_db::Result<Vec<String>> {
+	let organization_id = organization.id;
+	let mut first = Vec::new();
+	let projects = Project::query()
+		.filter(|row| row.organization_id.eq(organization_id))
+		.all(tx)
+		.await?;
+
+	if !projects.is_empty() {
+		let mut names: Vec<String> = projects.into_iter().map(|project| project.slug).collect();
+		names.sort();
+		first.push(format!(
+			"delete the {} {} in {}",
+			if names.len() == 1 {
+				"project"
+			} else {
+				"projects"
+			},
+			and_list(&names),
+			organization.slug
+		));
+	}
+
+	if renews(tx, organization_id).await? {
+		first.push(format!(
+			"cancel {}'s subscription on its Billing page",
+			organization.slug
+		));
+	}
+
+	Ok(first)
 }
 
 /// Whether `organization`'s subscription will charge again, on either
@@ -272,7 +290,7 @@ async fn carry_out(tx: &Tx, account: Id<Account>, plan: Plan) -> leptoskit_auth:
 }
 
 /// `a`, `a and b`, or `a, b and c`.
-fn and_list(items: &[String]) -> String {
+pub(crate) fn and_list(items: &[String]) -> String {
 	match items {
 		[] => String::new(),
 		[only] => only.clone(),

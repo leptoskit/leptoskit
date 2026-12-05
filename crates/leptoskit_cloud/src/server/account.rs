@@ -43,6 +43,14 @@ use crate::tables::Project;
 /// How long an invitation's link works.
 const INVITATION_LIFETIME: chrono::TimeDelta = chrono::TimeDelta::days(7);
 
+/// The console's page an invitation's link opens, with `?invitation=`: the
+/// cloud's own invitations and auth's both link there.
+pub(crate) const INVITATION_PAGE: &str = "/organizations/join";
+
+/// The console's page an organisation's setup link opens, with `?setup=`,
+/// where its IT admin sets up single sign-on and directory sync.
+pub(crate) const SETUP_PAGE: &str = "/organizations/setup";
+
 /// The longest organisation name.
 const MAX_NAME_LEN: usize = 100;
 
@@ -555,7 +563,7 @@ pub(crate) async fn invite_member(
 	// may read (only a person invites). Nobody else's address is read here:
 	// that would take a second connection while this transaction holds one.
 	let inviter = super::primary_email(cx.tx(), access.caller.account()).await?;
-	let link = format!("{}/invitations/{token}", services.origin());
+	let link = format!("{}{INVITATION_PAGE}?invitation={token}", services.origin());
 	let mail = super::emails::organization_invitation_mail(
 		email.to_string(),
 		inviter.as_deref(),
@@ -704,20 +712,9 @@ pub(crate) async fn accept_invitation(
 
 	// Team members invited into an existing organisation are automatically
 	// admitted when the control plane runs in invite-only mode.
-	let granted = crate::tables::CloudGrant::query()
-		.filter(|row| row.account_id.eq(account))
-		.first(cx.tx())
-		.await?;
-	if granted.is_none() {
-		crate::tables::NewCloudGrant {
-			account_id: account,
-			invite_id: None,
-		}
-		.insert(cx.tx())
+	super::waitlist::admit_member(cx.tx(), account)
 		.await
 		.map_err(super::retry_conflict)?;
-		super::waitlist::admitted_otherwise(cx.tx(), account).await?;
-	}
 
 	audit::record(
 		cx.tx(),
