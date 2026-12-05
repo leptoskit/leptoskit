@@ -260,6 +260,63 @@ async fn single_row_writes_are_recorded_with_who_and_what() {
 }
 
 #[tokio::test]
+async fn a_requests_transaction_does_the_systems_part_with_it() {
+	on_both(async |db| {
+		let ada = Uuid::now_v7();
+		let grace = Uuid::now_v7();
+		let as_ada = acting(&db, ada);
+
+		// Ada may write only her own wallet; the system's part of her
+		// request writes Grace's, in the same transaction, recorded with
+		// its reason and Ada as the actor.
+		let tx = as_ada.begin().await.unwrap();
+		let refused = wallet(grace, "grace").insert(&tx).await.unwrap_err();
+		assert!(refused.is_forbidden(), "{refused:?}");
+		tx.rollback().await.unwrap();
+		let tx = as_ada.begin().await.unwrap();
+		wallet(ada, "ada").insert(&tx).await.unwrap();
+		let system = tx.system("opening a wallet for a referral").unwrap();
+		wallet(grace, "grace").insert(&system).await.unwrap();
+		assert_eq!(Wallet::query().count(&system).await.unwrap(), 2);
+		tx.commit().await.unwrap();
+
+		let entries = log(&db).await;
+		assert_eq!(entries.len(), 2);
+		assert!(
+			entries
+				.iter()
+				.all(|entry| entry.actor() == Some(Actor::from_uuid(ada)))
+		);
+		let reasons: Vec<Option<&str>> = entries
+			.iter()
+			.map(|entry| entry.reason.as_deref())
+			.collect();
+		assert_eq!(reasons, [None, Some("opening a wallet for a referral")]);
+
+		// It rolls back with the rest.
+		let tx = as_ada.begin().await.unwrap();
+		wallet(grace, "lin")
+			.insert(&tx.system("another referral").unwrap())
+			.await
+			.unwrap();
+		tx.rollback().await.unwrap();
+		assert_eq!(
+			Wallet::query().count(&db.system("counting")).await.unwrap(),
+			2
+		);
+		assert_eq!(log(&db).await.len(), 2);
+
+		// Under row-level security Postgres filters the transaction as the
+		// request, so it can't act as the system.
+		if let Ok(secured) = as_ada.with_row_security() {
+			let tx = secured.begin().await.unwrap();
+			assert!(tx.system("anything").is_err());
+		}
+	})
+	.await;
+}
+
+#[tokio::test]
 async fn refused_and_rolled_back_writes_record_nothing() {
 	on_both(async |db| {
 		let ada = Uuid::now_v7();

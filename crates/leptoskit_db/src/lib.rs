@@ -153,6 +153,8 @@ pub use db::ChannelListener;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use db::Db;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use db::SystemTx;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use db::Tx;
 #[cfg(feature = "server")]
 pub use error::DbError;
