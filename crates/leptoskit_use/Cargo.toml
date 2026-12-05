@@ -1,6 +1,6 @@
 [package]
 name = "leptoskit_use"
-version = "0.4.0"
+version = "0.5.0"
 authors.workspace = true
 categories = ["gui", "web-programming"]
 documentation = "https://docs.rs/leptoskit_use"
@@ -63,7 +63,14 @@ local-storage = [
 # `use_clock`, a clock that advances by itself on the platform's timer.
 clock = ["dep:leptoskit_query"]
 # Browser-only hooks over DOM and media APIs.
-web = ["dep:js-sys", "dep:wasm-bindgen", "dep:web-sys", "leptoskit_plugin_posture/web", "leptoskit_query?/browser", "leptoskit_reactive/wasm-bindgen"]
+web = [
+	"dep:js-sys",
+	"dep:wasm-bindgen",
+	"dep:web-sys",
+	"leptoskit_plugin_posture/web",
+	"leptoskit_query?/browser",
+	"leptoskit_reactive/wasm-bindgen",
+]
 
 [[test]]
 name = "clock"

@@ -4,6 +4,46 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.0) (2026-12-05)
+
+### Features
+
+#### Opt-in foreground-only mode for the location plugin
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1190](https://github.com/leptoskit/leptoskit/pull/1190)
+
+Apps that only need location while they are in use can now opt in to foreground-only host generation under `[native.plugin-options.location]`:
+
+```toml
+[native]
+plugins = ["location"]
+
+[native.plugin-options.location]
+foreground-only = true
+```
+
+When `foreground-only = true` is set, the iOS host requires only `NSLocationWhenInUseUsageDescription` and does not add `location` to `UIBackgroundModes`, and the Android manifest omits `ACCESS_BACKGROUND_LOCATION` and `FOREGROUND_SERVICE_LOCATION` (keeping only `ACCESS_COARSE_LOCATION` and `ACCESS_FINE_LOCATION`). At runtime in a foreground-only host, `request_background_permission` and `start_updates` with `background: true` return `Unavailable` explicitly instead of silently doing nothing or raising an OS exception, while all foreground permission, fix, and update paths work unchanged.
+
+When the setting is omitted (or `foreground-only = false`), generated output and runtime behaviour stay unchanged.
+
+### Fixes
+
+- **Compile the location plugin in generated Android hosts.** The manifest lookup added with foreground-only mode returned the platform's `Array<out String!>` where `Array<String>` was declared, so a generated Android host that selected the location plugin failed to compile. The lookup now copies the declared permissions into an `Array<String>`. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1191](https://github.com/leptoskit/leptoskit/pull/1191)
+
+#### Port reactive runtime and wire causal observability
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1173](https://github.com/leptoskit/leptoskit/pull/1173)
+
+Core UI, routing, hooks, plugin, and app crates now run on `leptoskit_reactive` instead of `reactive_graph`, `reactive_stores`, and `any_spawner`, removing `wasm-bindgen` imports completely from native Wasm guests (verified on `hooks_guest_probe`, `agent_ui_guest_probe`, `soundboard_example`, and `leptoskit` with `guest,devtools`).
+
+Causal reactive graph snapshots and zero-PII flight-recorder breadcrumbs are now wired end to end:
+
+- `leptoskit_log` panic reports include recent reactive flight-recorder breadcrumbs with exact `file:line:col` call sites and zero signal values.
+- `leptoskit_apm` snapshots carry zero-PII `ReactiveEvidence` breadcrumbs.
+- `leptoskit_devtools_protocol`, `leptoskit_plugin_devtools`, and `leptoskit_devtools` expose live reactive graph nodes, edges, causal execution triggers, dependency cycles, disposal records, use-after-dispose violations, and flight-recorder trails.
+- `leptoskit mcp` adds `inspect_reactive_graph`, `why_rendered`, and `flight_recorder` tools and surfaces reactive cycles and use-after-dispose faults in `runtime_errors`.
+- `leptoskit_reactive` adds `ArcField<T>`, `From<T>` / `From<&str>` conversions on `Signal<T>`, callable write syntax on `WriteSignal` / `ArcWriteSignal`, and a transitional `leptos-bridge` feature (enabled only for web/query builds, never for native guests).
+
 ## [0.4.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.4.0) (2026-12-02)
 
 ### Features

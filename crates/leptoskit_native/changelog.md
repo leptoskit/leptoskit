@@ -4,6 +4,305 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.0) (2026-12-05)
+
+### Breaking changes
+
+#### Drop external Leptos stack in favor of owned runtime
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1220](https://github.com/leptoskit/leptoskit/pull/1220)
+
+Completes the migration of the entire `leptoskit` workspace, CLI templates, examples, and docs off the external upstream Leptos stack (`leptos`, `leptos_axum`, `leptos_meta`, `leptos_router`, `tachys`, `reactive_graph`, `reactive_stores`, `hydration_context`, `any_spawner`, `typed-builder`, `server_fn`):
+
+- **Owned Web & Reactive Core (`leptoskit_web`, `leptoskit_reactive`, `leptoskit`):** Removes the `leptos` feature and `leptos`/`leptos_axum`/`leptos_meta`/`leptos_router` re-exports from `leptoskit`, wiring `web`, `csr`, `hydrate`, `islands`, `ssr`, and `server` directly to `leptoskit_web` and `leptoskit_axum`. Removes the legacy `leptos-bridge` compatibility layer from `leptoskit_reactive` and moves web rendering out of `leptoskit_native` into `leptoskit_web`.
+- **Owned Server Functions & Data (`leptoskit_rpc`, `leptoskit_rpc_macros`, `leptoskit_query`, `leptoskit_router`, `leptoskit_auth`, `leptoskit_idp`):** Provides owned `#[server]`, `ServerFn`, `ServerFnError`, HTTP codecs, `ArcAsyncDerived`, `Action`, and `SuspenseContext` with zero dependency on external `leptos` or `any_spawner`.
+- **Owned HTML Tooling & UI (`leptoskit_docs`, `leptoskit_db`, `leptoskit_admin*`, `leptoskit_deploy_console`, `leptoskit_cli`):** Ports the docs generator, database studio, admin console, deploy console, project scaffolds (`leptoskit new` / `generate auth`), examples, and benchmarks onto `leptoskit_web` and `leptoskit_reactive`.
+
+### Features
+
+#### Auto-install [theme] tokens across web and native hosts
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1317](https://github.com/leptoskit/leptoskit/pull/1317) · _Closed issues:_ [#638](https://github.com/leptoskit/leptoskit/issues/638), [#647](https://github.com/leptoskit/leptoskit/issues/647)
+
+- Add a process-wide fallback store and `Theme::install_global_json` in `leptoskit_native` so theme tokens installed by a host on startup are visible across guest/worker threads.
+- Export `lk_theme_install` (C ABI + JNI) in `leptoskit_bridge_ffi` and automatically install bundled `theme.json` during iOS, macOS, and Android host startup before the first guest render.
+- Emit and auto-link `leptoskit-theme.css` during web and browser extension builds and write `theme.json` beside `fonts.json` for native builds, eliminating manual Rust token duplication.
+
+- **A mutation batch takes a sixteenth of the memory.** `Mutation::Create` and `Mutation::UpdateProps` now hold their props as `Box<NativeProps>`. Every mutation took the space of the largest one, 672 bytes, so a batch of frame updates and child inserts copied whole sets of props it did not carry each time the batch grew or moved; a mutation is now 40 bytes. Code that builds these two mutations wraps the props in `Box::new`; code that reads them is unchanged, and the JSON a backend receives is the same. In the native screen benchmark this cuts host CPU instructions by 1.6%. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1146](https://github.com/leptoskit/leptoskit/pull/1146)
+
+#### A size-class allocator for native Wasm guests
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1127](https://github.com/leptoskit/leptoskit/pull/1127)
+
+A native guest that rebuilds its screen after an event allocates thousands of blocks of a handful of sizes, and frees most of them in the next frame. The allocator Rust gives `wasm32-unknown-unknown`, dlmalloc, is charged about 1,750 units of fuel to place each element list, between a seventh and a fifth of such a frame's fuel. The new `allocator` feature of `leptoskit_native` installs an allocator that keeps a free list per size class, so taking or returning one of those blocks costs a few dozen instructions; larger and over-aligned requests still go to dlmalloc. `leptoskit/guest` turns it on. A guest that sets its own `#[global_allocator]` now gets a conflict: depend on `leptoskit_native` with `guest` alone to keep yours.
+
+In the native screen benchmark, the host's CPU instructions fall 5% for a ticker frame, 2–4% for creating or updating 1,000 cards, 3% for mounting the 10,000-item feed, and 4–8% for a scroll step through it. The guest's fuel, which the performance check tracks, falls 17%, 20%, 18%, and 12–28%. Memory a class frees stays with that class, so a guest's heap holds the most each class held at once.
+
+#### Build a native screen once per event, or not at all
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1166](https://github.com/leptoskit/leptoskit/pull/1166)
+
+Inside an event handler, or a task the runtime polls, `leptoskit::guest::render()` now asks for one build when the turn ends instead of building at once, however many times it is called. A handler that renders by hand on a screen that keeps its state in plain values used to build it twice, and a task spawned from a handler now settles with the handler's turn rather than in the middle of it.
+
+The new `leptoskit::guest::unchanged()` tells the runtime that the event being handled changed nothing the screen shows, so a screen that keeps its state in plain values is not built again for it. A signal the handler wrote still updates what reads it.
+
+- **Fill elements and patch lists in place.** Three methods let a host that builds elements from another tree, as the Wasm host does from a guest's wire nodes, fill each element where it will stay instead of moving it through the builder: `Element::set_key` gives the key `Element::key` gives, `Element::try_add_class` appends classes as `Element::try_class` does and leaves them unchanged on an error, and `NativeSurface::try_patch_from` commits a list of patches as `try_patch` does, then empties the list and keeps its capacity for the next frame. Elements are large, and a list of them as long as a screen's rows is a large allocation. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1184](https://github.com/leptoskit/leptoskit/pull/1184)
+- **Keep unchanged children in a subtree patch.** `Element::kept(kind, key)` stands, inside a `SourcePatch::Subtree`, for the committed child with that key and kind. The surface puts the committed child back in its place, wherever the new child list moves it, and keeps its widgets and everything below them without resolving or comparing them again. A kept child is resolved again only when what it inherits from its parent changes. A patch whose stand-in names no committed child of that kind, or sits under a new element, is declined, and the caller commits in full. `Element::is_kept` tells a stand-in from a full element. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+
+#### Keep a wrapper along with the memoized child it holds
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1154](https://github.com/leptoskit/leptoskit/pull/1154)
+
+`Element::memo_around(deps, child, wrap)` keeps the element `wrap` builds around a child that comes from `Element::memo`, for as long as `deps` and the child's own dependencies are unchanged. A wrapper that only places a memoized child, such as a list's row container, was otherwise built and compared on every render while its child was kept. A child that is not memoized is wrapped every time.
+
+Memo dependencies also hash faster: the renderer's hasher now folds a `u32` or `usize` in one step instead of byte by byte.
+
+- **Keep a list whole while every row it shows is kept.** `element.memo_children(deps)` keeps the element, with its children, when `deps` and every child are unchanged since the screen last showed it, and every child comes from `Element::memo` or `Element::memo_around`. A list whose rows were all kept was otherwise still built and handed a stand-in per row to match on every render. With a child that is not memoized, the element is used as it is, every time. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1166](https://github.com/leptoskit/leptoskit/pull/1166)
+
+#### Add native Form, HiddenInput, and named form controls
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1254](https://github.com/leptoskit/leptoskit/pull/1254) · _Closed issues:_ [#763](https://github.com/leptoskit/leptoskit/issues/763)
+
+Adds first-class cross-platform form primitives and HTML form attributes so forms round-trip cleanly through web SSR/CSR (including progressive enhancement without JavaScript) and coordinate submission natively:
+
+- `Form()` (`NativeKind::Form`) renders `<form>` on web with safe `action`, `method` (`FormMethod`), `enctype` (`FormEnctype`), `novalidate`, and `on_submit` (preventing default only when handled). On native surfaces, pressing a descendant `Button::submit()` dispatches `NativeEvent::Submit` to the enclosing `Form`.
+- `HiddenInput(name, value)` (`NativeKind::HiddenInput`) renders `<input type="hidden">` on web and stays non-visual on native hosts.
+- `Button::submit()` / `Button::button_type(ButtonType::{Button, Submit, Reset})` and `name`/`value` support on `Button`.
+- `.name(...)`, `.required(...)`, `.pattern(...)`, `.value(...)` (for `Checkbox`, `Radio`, `Switch`, `HiddenInput`, `Button`, including checkbox groups like `repositories[]`), and `.indeterminate(...)` on `Checkbox` (`aria-checked="mixed"` + live DOM `.indeterminate`).
+- Upgrades `leptoskit_form` (`input`, `submit_button`, and new `form_element`) to emit named, required inputs, `<button type="submit">`, and `<form>`.
+
+#### Send ARIA props packed to hosts that read them
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+
+A native host now also offers `wire::WIRE_PACKED_ARIA`. Once offered, a guest sends an element's ARIA properties as packed bytes, after a second presence word that the new `wire::BINARY_MAGIC_EXTENDED` lead byte announces, instead of serializing them into the binary format's JSON tail for the host to parse back. A virtual list row, which sets a role and its place in the set, then sends no JSON at all. A guest that is not offered the feature, such as one delivered by code push to an older host, still sends JSON, and hosts still read it.
+
+In the native benchmark's screen guest this cuts host CPU instructions by 7.5% for a scroll jump to unrelated offsets, 3.6% for a flung scroll step, and 1.8% for a dragged one. A ticker frame and the card scenarios, which set no ARIA, cost about 0.4% more, from code generation around the encoder in the guest.
+
+#### Port reactive runtime and wire causal observability
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1173](https://github.com/leptoskit/leptoskit/pull/1173)
+
+Core UI, routing, hooks, plugin, and app crates now run on `leptoskit_reactive` instead of `reactive_graph`, `reactive_stores`, and `any_spawner`, removing `wasm-bindgen` imports completely from native Wasm guests (verified on `hooks_guest_probe`, `agent_ui_guest_probe`, `soundboard_example`, and `leptoskit` with `guest,devtools`).
+
+Causal reactive graph snapshots and zero-PII flight-recorder breadcrumbs are now wired end to end:
+
+- `leptoskit_log` panic reports include recent reactive flight-recorder breadcrumbs with exact `file:line:col` call sites and zero signal values.
+- `leptoskit_apm` snapshots carry zero-PII `ReactiveEvidence` breadcrumbs.
+- `leptoskit_devtools_protocol`, `leptoskit_plugin_devtools`, and `leptoskit_devtools` expose live reactive graph nodes, edges, causal execution triggers, dependency cycles, disposal records, use-after-dispose violations, and flight-recorder trails.
+- `leptoskit mcp` adds `inspect_reactive_graph`, `why_rendered`, and `flight_recorder` tools and surfaces reactive cycles and use-after-dispose faults in `runtime_errors`.
+- `leptoskit_reactive` adds `ArcField<T>`, `From<T>` / `From<&str>` conversions on `Signal<T>`, callable write syntax on `WriteSignal` / `ArcWriteSignal`, and a transitional `leptos-bridge` feature (enabled only for web/query builds, never for native guests).
+
+#### Add Props, slot, Store, Patch, island, and lazy macros
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1162](https://github.com/leptoskit/leptoskit/pull/1162)
+
+Adds the core component, props, slots, store, and code-splitting macros to `leptoskit_macros` and re-exports them through `leptoskit`:
+
+- `#[derive(Props)]` generates compile-time-checked builders for explicit prop structs with required/optional/default/`into`/single & repeated `#[prop(slot)]` fields and `.child(...)`/`.children(...)` helpers without `typed-builder`.
+- `#[slot]` declares Leptos-style slot structs with typed builders and the `Slot` marker trait.
+- `#[component]` supports uppercase explicit prop-struct components (`fn Card(props: CardProps)` and destructured `fn Card(CardProps { .. }: CardProps)`), `#[component(props)]`, `#[component(island)]`, `#[component(island, lazy)]`, and the `#[island]` shorthand.
+- `#[derive(Store)]` and `#[derive(Patch)]` target `leptoskit_reactive::store` for zero-capture `Subfield` getters and path-minimal `.patch(next)` diffing.
+- `#[lazy]` provides unified fallible-by-default Wasm code splitting through `wasm_split_helpers` (`leptoskit::split::SplitLoaderError`).
+
+#### Keep rarely set props behind one pointer
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+
+`NativeProps` now holds the props most widgets set (text, source, colors, borders, opacity, fonts, alignment, direction, ARIA, and id) and keeps the rest in `RareProps`, behind one pointer in its `rare` field that stays unset until one of them is set. The props shrink from 640 to 192 bytes and an element from 1,000 to 552, so comparing, copying, and dropping a common widget touches about half the memory it did. In the native benchmark's screen guest, each scenario costs 6–12% fewer host CPU instructions: drag scrolling 9.9%, fling scrolling 9.5%, a ticker frame 12.2%, creating 1,000 cards 9.9%, and updating them 11.5%.
+
+Reading and assigning a rarely set prop is unchanged: `props.checked` reads `props.rare.checked` through `Deref`, and `props.checked = Some(true)` sets it through `DerefMut`. Serialized props keep the same flat keys. Code that names rarely set props in a `NativeProps` struct literal or pattern moves them into `RareProps`:
+
+```rust
+let props = NativeProps {
+	text: Some("Search".into()),
+	rare: RareProps {
+		placeholder: Some("Type to search".into()),
+		..RareProps::default()
+	}
+	.into(),
+	..NativeProps::default()
+};
+```
+
+Moving a rarely set prop out of owned props takes it from `props.rare.into_props()`, or clones it. To clear one without allocating, check `props.rare.get_mut_if_set()` first.
+
+#### Draw focus by hand on Skribble controls
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1187](https://github.com/leptoskit/leptoskit/pull/1187)
+
+A focused Skribble control now shows focus by redrawing its own hand-drawn outline in the focus colour with a heavier stroke, and no platform focus ring appears on it. Before, a focused `WiredInput` on macOS showed AppKit's crisp blue rounded ring around the real text field, inset inside the pen-drawn frame and over a bezelled fill of its own, so the field read as a box inside a box; browsers drew their outline the same way.
+
+- `WiredInput` redraws its frame while the field holds focus. `WiredButton`, `WiredCheckbox`, `WiredRadio`, `WiredSwitch`, the map's zoom buttons and pressable pins redraw their outline after keyboard navigation and not after a click, as the web's `:focus-visible` does. Each takes a `focus` tone; the default, `focus::FOCUS`, is a blue ballpoint that keeps 3:1 against the paper in light and dark, drawn at twice the theme's line (at least 3 points). On a filled control the outline is drawn over a band of paper, so it stands apart from a fill close to the pen. The outline covers the control like its border does, so focus moves nothing.
+- `leptoskit_skribble::focus` holds the rule and `FocusOutline`, which a control you draw yourself uses to follow it: put `indicator()` after the border and pass the focusable element through `control()`.
+- `Element::draws_own_focus` says the app draws a control's focus indicator, so the platform draws none: the web sets `outline: none`, macOS turns off the field's or button's focus ring, iOS sets a focus effect that draws nothing, and Android turns off the default focus highlight. `Element::focus_indicator` marks the drawn indicator; the web shows it only while focus is inside its frame (`FocusIndicator::WhileFocused`) or the control has keyboard focus (`FocusIndicator::WhileFocusVisible`).
+- The generated macOS app draws no bezel or fill of its own inside a text field the app paints (a background, border, or corners), as the AppKit backend and text areas already did, and reports focus when a field gains it rather than at the first keystroke.
+- The AppKit backend turns a painted field's focus ring off only when the app draws its own, so a painted field without a drawn indicator keeps the system ring.
+
+#### Support rgb/rgba, focus-visible, and custom theme tokens
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1313](https://github.com/leptoskit/leptoskit/pull/1313) · _Closed issues:_ [#641](https://github.com/leptoskit/leptoskit/issues/641), [#642](https://github.com/leptoskit/leptoskit/issues/642), [#765](https://github.com/leptoskit/leptoskit/issues/765)
+
+- Parse `rgb()` and `rgba()` colors (both comma-separated and CSS Color 4 space/slash forms) in `[theme.colors]` and Tailwind arbitrary color utilities.
+- Add the web-only `focus-visible:` Tailwind variant alongside `hover:`.
+- Resolve named `[theme.colors]` tokens directly in color utilities (`bg-brand`, `text-mute`) and add `Theme::allow_classes` / `Theme::set_allow_unknown_classes` (plus `[theme]` config fields) so custom `@theme` stylesheet classes pass through cleanly.
+
+#### Web labels lay out as blocks
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1233](https://github.com/leptoskit/leptoskit/pull/1233)
+
+A `Text` holding only its own words now renders with `display:block` instead of as a flex container, unless something arranges its words: a typed or utility flex direction, wrap, gap, justification, child or content alignment, or a grid. As a flex container its words sat in an anonymous flex item, one more layout object for every label. The two lay out the same, because that item stretched across the label as a block's lines do. A screen of changing labels now lays out a third faster: in the web arena's ticker, layout time is down 33% and total time 17%, level with React Native Web's layout.
+
+`Tailwind::arranges_children` tells whether any utility in a class list arranges an element's children rather than the element itself.
+
+#### The web renderer keeps memoized rows
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1236](https://github.com/leptoskit/leptoskit/pull/1236)
+
+A browser screen built again keeps every `Element::memo` subtree it already shows when its dependencies are unchanged, as the native guest does. It neither builds, compiles nor compares the subtree. A scrolled virtual list now does the work of the rows that scroll in rather than of every row it shows: in the web arena's autoscroll, script time is down 31% and total time 11%.
+
+A subtree tied to the rest of the screen is always built: one holding a value bound with `text_from`, an id, a text field or other input, a focus, scroll or reveal request, or an overlay. So is one whose parent now disables or hides it. A memoized element that a disabled or hidden parent wraps now shows that state, which it did not when only its dependencies were compared.
+
+Only an element that can scroll listens for scroll events, rather than every element inside one with a scroll handler. Scroll events reach only the element that scrolls, so every row of a list attached and detached a listener it never used.
+
+`leptoskit_native::memo` is public for renderers that keep what they show. `memo::keep` opens a render that skips the elements it names, and `memo::release` closes it. `Element::shown_memo` names an element for the next render. `Tailwind::may_scroll` is now public.
+
+#### Send a native guest's styles packed when its host reads them
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+
+A native host now offers a guest the wire formats it reads through a new optional export, `leptoskit_wire_features(i64)`, which the host calls on load before any other entry point and the `guest` feature of `leptoskit_native` provides. Once offered `wire::WIRE_PACKED_STYLE`, a guest sends each element's style as `Style::write_packed` bytes rather than in the JSON tail. A bundle delivered by code push to a host that predates the export still sends JSON, and a host still reads guests that send JSON.
+
+In the native benchmark's screen guest this cuts host CPU instructions by 10% for a scroll jump to unrelated offsets, 5% for mounting the feed, 4% for a flung scroll step, and 1% for a dragged one. A ticker frame and the card scenarios, whose elements carry classes rather than styles, cost about 1% more.
+
+- **Read a wire node in place.** `WireNode::read_wire(&mut self, bytes)` reads a node the guest sent into an existing node, replacing everything it held, as `WireNode::from_wire` reads a new one. A wire node is large, and a host that decodes one for every changed node each frame can now decode into a spare node and swap it into place instead of moving each decoded node through several `Result`s. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1186](https://github.com/leptoskit/leptoskit/pull/1186)
+
+### Fixes
+
+- **Take and return guest blocks inside the allocator's shim.** The guest allocator's `alloc` and `dealloc` are always inlined into the global allocator's shim, so taking or returning a small block no longer makes a second call. In the native benchmark's screen guest, every scenario costs 0.3% to 1.0% fewer host instructions, and the first showing of a screen 2.5% fewer with one codegen unit. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+- **Bound the mutation log's size instead of serializing it.** A `HeadlessBackend` with a mutation log limit, which every wasm host on Android, iOS, and macOS sets, no longer serializes each batch's props to JSON only to count its bytes. It charges a bound of the batch's size, which for plain props and list rows' ARIA takes a few field checks, and counts the log exactly only when the bounds reach the limit, so a recorder still fails at the same byte. In the native benchmark's screen guest, host instructions fall 3.8% for a ticker frame, 4.3% for creating 1,000 cards, 3.0% for marking them, 3.7% for jumps, 1.9% for fling scrolling, 1.0% for drag scrolling, and 1.3% for mount. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+- **Encode guest elements without comparing whole styles.** `Style::is_default` says whether a style is the default by comparing each field with a constant, and a native guest now asks it of each element it sends instead of comparing the whole style with a default copy, which cost about 4,000 host instructions per element inside the interpreter. The guest's encoder also skips the rarely set props in one check when an element sets none, and `Rare::get_if_set` gives other code the same check. In the native benchmark's screen guest, a ticker frame costs 6.1% fewer host CPU instructions, creating 1,000 cards 8.0%, updating them 5.8%, a jump to an unrelated scroll offset 4.1%, fling scrolling 2.0%, and drag scrolling and mounting about 1%. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+- **Checking a native screen's tree costs less per element.** A native guest checks every element of every frame against the control and accessibility rules before it renders. The rules for particular kinds, such as inputs, media, and radios, now sit behind one test, so a plain `View` or `Text` meets only the rules that apply to any element. The rules and the errors they report are unchanged. In the native screen benchmark this cuts guest fuel by 3–4% for a ticker frame, creating 1,000 cards, and a scroll step, and host CPU instructions by 0.4%. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1140](https://github.com/leptoskit/leptoskit/pull/1140)
+- **Parse motion and grid classes only in apps that use them.** Each class utility is tried against the utility families in turn, so a color class also ran the motion and grid parsers before reaching its own, and under the interpreter, which compiles a function whole the first time it runs, every app compiled both at startup. A cheap check of the prefixes every motion and grid utility starts with now comes first, and the parsers themselves run only for a utility that could be one. On the benchmark screen, which uses neither, starting the app and showing the feed costs 3.6% fewer host instructions. Parsing results are unchanged. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1166](https://github.com/leptoskit/leptoskit/pull/1166)
+- **Remember which nodes have a default style.** The native guest's tree remembers whether each node's style is the default. Classes carry most elements' look, so most styles are, and a rebuilt element whose style is the default now needs only that one check, which encoding reuses, instead of a field-by-field comparison with the old style. In the native benchmark's screen guest a ticker frame costs 3.6% fewer host instructions, the first showing of a screen 2.6% fewer, scrolling 1.2% to 1.6% fewer, and showing 1,000 cards 0.5% fewer. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+- **Building an element's children moves each child once.** `Element::children` now writes each child straight into the element's list instead of passing it through a push, so a child is moved once rather than several times. Elements are large, so this cuts the cost of building a tree: 8% fewer instructions to build 1,000 cards natively, 1.5% fewer host instructions to create them in the native Wasm guest, and 3–4% less guest fuel per scroll step through a feed. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1128](https://github.com/leptoskit/leptoskit/pull/1128)
+
+#### GTK leaves out views that only arrange children
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1198](https://github.com/leptoskit/leptoskit/pull/1198)
+
+A `View` with no background, border, corners, opacity, transform, clipping, accessibility or id draws nothing, yet on Linux each one was a GTK widget: created, styled, laid out and drawn. Android and iOS already leave such views out and place their children in the nearest view that draws, as React Native's view flattening does; GTK now does the same. Hit testing and events run on the surface's own tree, so they are unchanged, and the gallery renders pixel for pixel as before.
+
+With 1,000 cards in the arena, mounting, updating and clearing them five times takes 23% fewer instructions, and creating them 30% less time under Xvfb.
+
+`Flattener::presenting_overlays` makes a flattener for a backend that presents `Modal` and `Popover` itself: their frames are in viewport coordinates, so the containers flattened above them no longer move them.
+
+#### Read only the labels whose signals changed
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1201](https://github.com/leptoskit/leptoskit/pull/1201)
+
+A label bound to state with `Text(move || …)` or `Element::text_from`, and a background bound with `Element::background_from`, was read again whenever the native guest settled a turn, which it does on every frame it is woken for. A screen of a thousand cards each with a bound title formatted all thousand titles every frame to find the hundred that changed. On a screen of more than sixteen bound labels and backgrounds, each bound node now subscribes to the signals its binding reads, the first time a refresh reads it, and a refresh reads only the nodes whose signals changed since. A screen of sixteen or fewer still reads them all, which costs less than following their signals: on the interpreter, following the starter counter's one label made each tap take half again as long.
+
+There, a binding follows the signals it reads, as it does on the web. A value it reads from state kept outside a signal reaches the screen when the view is built again, not on the next frame.
+
+In the arena's Linux mount scenario (1,000 cards created, a hundred titles updated, and the cards cleared, five times), the whole app ran 8% fewer instructions, and the guest's share fell from 160,000 title reads to about 5,500.
+
+- **Start native screens faster under the interpreter.** The interpreter compiles a guest function whole the first time it runs, so rarely used code inside a hot function costs every app at startup. Two such paths now live in functions of their own: the JSON parsing of text, toggle, value, and key events, and the JSON tail of element properties the compact wire form has no field for, such as `test_id`. On the benchmark screen, showing the feed the first time costs 7% fewer host instructions and creating 1,000 cards 1% fewer; a screen whose elements set none of those properties also starts about 5 million host instructions sooner. Scrolling is unchanged. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1166](https://github.com/leptoskit/leptoskit/pull/1166)
+- **Preserve custom local executors when mounting native guests.** `leptoskit_native::guest::mount` now installs the runtime's built-in local pool only when the guest has not already installed a custom thread-local executor, using the new `leptoskit_reactive::Executor::try_init_local_custom_executor`. Guests that install and poll their own local executor before mounting — such as the database and auth scaffolds' `tasks` pool — no longer lose query refetches, mutations, or sign-in tasks into the unpolled runtime pool. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1247](https://github.com/leptoskit/leptoskit/pull/1247)
+- **Look up a memoized element inline in each memo call.** The lookup that decides whether a `memo` call can hand back a stand-in is inlined into the app's `memo` calls instead of called across crates. In the native benchmark's screen guest, drag scrolling costs 2.4% fewer host instructions and fling scrolling 1.4%. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+- **Reuse a kept item's stand-in for the row around it.** When `Element::memo_around` keeps a row whose memoized item was kept too, the item's stand-in now becomes the row's, instead of being dropped for a new stand-in built from scratch. Each kept row of a scrolled virtual list builds and drops one placeholder element fewer, which cost about 1,800 host instructions inside the native guest's interpreter. In the native benchmark's screen guest, drag scrolling costs 4.9% fewer host CPU instructions and fling scrolling 2.8%; other scenarios are unchanged. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+- **Match a scrolled list's rows by position first.** Matching a rebuilt element's keyed children against its previous children looks first at the previous child just past the last one matched, then scans, and builds a map of keys only when many children moved. A scrolled list keeps its rows in order, so a frame no longer hashes every row's key. With one codegen unit, the native benchmark's screen guest spends 1.4% fewer host instructions per drag step and 2.2% fewer per fling step. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+- **Find a kind's wire code with a match.** `wire::kind_code` matches the kind to its code instead of searching the list of kinds, and inlines into the native guest's tree. In the native benchmark's screen guest, every scenario costs 0.5% to 0.9% fewer host instructions, except the first showing of a screen, which is unchanged. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+
+#### Add `leptoskit_web` zero-Tachys DOM, SSR, and Axum runtime
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1176](https://github.com/leptoskit/leptoskit/pull/1176)
+
+Introduces `leptoskit_web` as the owned web runtime for `leptoskit`, with zero dependency on `leptos`, `tachys`, `leptos_meta`, `leptos_axum`, `reactive_graph`, `hydration_context`, or `any_spawner`:
+
+- **DOM & Reconciliation (`dom`, `vdom`, `semantics`, `styles`):** Compiles `leptoskit_native::Element` directly to semantic HTML, ARIA attributes, `<label for>`, inline SVG drawings, and deterministic scoped Tailwind CSS with a keyed LIS reconciler, `Element::memo` subtree short-circuiting, controlled input restoration, and both a browser `web_sys` backend (`csr`/`hydrate`) and a host-testable `MemoryDom` driver.
+- **Async SSR & Hydration (`ssr`, `suspense`, `html`):** Provides XSS-safe HTML/attribute/JSON script escaping, `ShellOptions` with CSP nonces, `MetaContext`, `SuspenseContext` + `ErrorBoundary`, `MemorySharedContext::wait_idle()` settling, and single-pass hydration with `FlightRecorder` mismatch breadcrumbs.
+- **Islands & Code Splitting (`islands`, `split`):** Global island registry, `<lk-island>` SSR serialization, eager and lazy hydration, and fallible `SplitLoaderError` helpers.
+- **Axum 0.8 Integration (`axum`):** Direct `ResponseOptions`, `RequestParts`, `redirect`, `render_app_async`, and `LeptoskitRoutes` without `leptos_axum`.
+
+- **Keep a memo's claim on its entry.** A native guest records that a render handed a memoized element a stand-in on that element's entry in the memo map, as the render's number, instead of in a set of its own. A stand-in then takes one probe of the map instead of two, and a render no longer clears the set. In the native benchmark's screen guest, drag scrolling costs 4.9% fewer host instructions and fling scrolling 2.9%. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+- **Name a memo's call site by its address.** `Element::memo` and `Element::memo_around` hash their call site as the address of its `Location` instead of its file name, line, and column. Every call site has its own `Location` for as long as the program runs, and memo hashes never leave it, so the same elements are kept; a `memo` call no longer reads its file name's bytes. In the native benchmark's screen guest, where each visible row of a scrolled list makes two such calls per frame, drag scrolling costs 4.8% fewer host instructions and fling scrolling 2.9%. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+
+#### Keep enough text sizes for a long list
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1201](https://github.com/leptoskit/leptoskit/pull/1201)
+
+Every native surface keeps the sizes its platform measured, by text, style and width, so a label showing a text another label measured is not measured again. It kept 1,024 sizes, fewer than a list of 1,000 cards with a title and a subtitle shows, so rebuilding that list with the same rows measured every row again. It now keeps up to 4,096, and grows its tables as it fills them instead of reserving the room up front, so a screen with a few labels keeps a few sizes.
+
+On Linux, the arena's `mount` scenario (1,000 cards created, updated and cleared five times) runs 24% fewer instructions, and creating the cards takes 35–40 ms instead of 51 ms under Xvfb. Measuring text through JNI on Android costs more than through Pango, so a list rebuilt there saves more.
+
+- **Encode each element's wire props in one pass.** The binary wire encoder now writes each set prop and its presence bit together and fills in the header last, instead of checking every prop once to build the header and again to write it. The bytes are the same. Inside the native guest's interpreter, where encoding is 10% to 15% of the host's CPU work, a ticker frame costs 1.2% fewer host instructions, creating 1,000 cards 1.6%, updating them 1.1%, a jump to an unrelated scroll offset 1.0%, and mounting and scrolling the feed up to 0.7%. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+- **Patch elements in place instead of copying them.** An incremental commit copied each patched element, about 1 KB, roughly thirteen times on its way into the committed tree: into a sorted list, out of it, around placeholders, and again for each `Result` and list it passed through. The surface now sorts its patches by index and swaps each element into place, the wasm host builds each changed region's element inside the patch the surface reads, and checking a single node no longer allocates. In the native benchmark's screen guest, a jump to an unrelated scroll offset and a ticker frame each cost 4.8% fewer host CPU instructions, and the other scenarios cost up to 1% fewer. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+- **Find a patched node's place with one allocation.** Each patch to a committed tree first finds its node's path from the root. The path now counts its levels before it is filled, so it is allocated once at its size instead of growing level by level. A jump through the native benchmark's feed, which patches the rows it shows again, costs 1.2% fewer host instructions on the compiled engine and 0.7% fewer interpreted. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1183](https://github.com/leptoskit/leptoskit/pull/1183)
+- **Read plain scroll offsets without the float parser.** A native guest reads a scroll offset written as plain digits, such as `1234.5`, with one exact division when its digits fit an `f32`'s mantissa, and uses the full float parser only for other forms. The value is the same. In the native benchmark's screen guest, drag steps cost 0.4% to 1.6% fewer host instructions. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+- **Keep memo and class state in plain statics on wasm.** A wasm module built without the `atomics` feature keeps the render's memoized elements and the parsed class strings in plain statics instead of `thread_local!`, which reached them through an indirect call on every access. In the native benchmark's screen guest, drag scrolling costs 6.2% fewer host instructions, fling scrolling 4.0%, jumps 2.1%, and the first showing of a screen 2.2%. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+- **Find recently used class strings without hashing them.** `Tailwind::parse` looks for a class string it has parsed in a small table placed by the string's length and end bytes before hashing the whole string into its map. Inside the native guest's interpreter, a cached `.class(...)` call costs about a third less, and the ticker benchmark's frames about 4% less. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+- **Read scroll events without the JSON parser.** A native guest reads a scroll event's `{"x":…,"y":…}` payload, in the exact shape hosts send it, with two number parses instead of the general JSON parser, and falls back to the parser for any other shape. Every scroll step sends one. In the native benchmark's screen guest, drag scrolling costs 0.8% fewer host instructions and fling scrolling 0.4%. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+- **Share measured text sizes across labels.** A surface now keeps the sizes its text measurer returned, by text, style, and width, and every label reads them, so text one label measured is not measured again for another: a ticker that shifts its numbers along a row of tiles, a list scrolled back to rows it showed before, or the same title on every row. On a device each measurement is a call into the platform's text layout. The newest 512 sizes are kept, with the 512 before them while they are still read, and replacing the measurer forgets them. In the native benchmark's screen, a ticker frame that rewrites 300 labels now measures 1 instead of 300. With the benchmark's approximate measurer, which costs about as little as a lookup, scrolling costs 1% to 1.5% fewer host instructions and creating 1,000 cards 1.2% more. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1183](https://github.com/leptoskit/leptoskit/pull/1183)
+- **Skip dropping stand-ins that own nothing.** When a memoized row is kept, the guest tree no longer runs the drop code for the stand-in element the row was given if that element owns no heap memory. In the native benchmark's screen guest, dragging a list costs 0.6% to 1.8% fewer host instructions and flinging one 0.4% to 1.1% fewer, with other scenarios unchanged. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+- **Measure each list label once instead of twice.** A label in a column that shrinks to fit its text, as in most list rows, was measured twice when it first showed: once in the row's width and again in the column's, which is the width the label measured. Lines break greedily on every platform, so text that came out no wider than the width it is offered breaks the same way there and has the same size. The surface now reuses that measurement instead of asking the platform again; buttons, whose native chrome is laid out with their title, still measure each width. In the native benchmark's screen, scrolling now measures half as many labels (jump: 4,804 to 2,402; drag: 84 to 42; fling: 448 to 224), which on Linux, Android, and the Apple platforms are calls into the platform's text layout. With the benchmark's approximate measurer, jump costs 2.7% fewer host instructions on the compiled engine and 1.5% fewer interpreted; fling 1.4% and 0.7%; drag 0.9% and 0.6%. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1177](https://github.com/leptoskit/leptoskit/pull/1177)
+- **Validate rarely set props only where they are set.** The element checks every guest frame runs now look at media, scroll offsets, and overlays only when an element sets one of its rarely set props, which most elements never do. In the native benchmark's screen guest, a ticker frame and a jump to an unrelated scroll offset cost 0.8% fewer host instructions, and drag scrolling 0.4%. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+- **Leave stand-ins out of a tree's validation walk.** Validating an element tree leaves memo stand-ins out of its walk as it reaches them, instead of queuing each and skipping it later. A scrolled list's children are nearly all stand-ins, so its walk no longer grows a queue for them. With one codegen unit, the native benchmark's screen guest spends 1.1% fewer host instructions per drag step. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+
+#### Update bound web labels without rebuilding the screen
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1206](https://github.com/leptoskit/leptoskit/pull/1206)
+
+On the web, a label made with `Element::text_from` (or `Text(move || …)`) now rewrites its own text node when a signal it read changes, and a colour bound with `background(move || …)` sets its own node's colour. Before, building the screen read every bound value in the screen's own effect, so changing one label rebuilt the whole screen around it, as `move || leptoskit::web::render(screen())` does. Binding reads while an element is built are now untracked on every platform; the native guest already refreshed its bindings on its own.
+
+In the arena's `mount` scenario in headless Chromium, marking 100 of 1,000 cards now reaches the screen in one frame (update 19.5 → 16.4 ms), and the script it runs drops from 6.4 ms to 0.4 ms. Creating and clearing the cards cost the same as before: each label subscribes through one small subscriber rather than an effect, and the labels whose signals changed are refreshed together in one task.
+
+A text field's bound value and a switch's bound colour are still read by the screen, which rebuilds when they change.
+
+#### Cache the web renderer's repeated strings
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1206](https://github.com/leptoskit/leptoskit/pull/1206)
+
+The web renderer sends the browser the same few strings for every element: attribute names such as `data-lk-style` and `class`, tag names, and the style scope and class string that elements which look alike share. Each one was copied out of wasm memory and decoded again. leptoskit now turns on `wasm-bindgen`'s string cache and adds those strings to it, so they cross as one cached JavaScript string.
+
+Creating 1,000 cards in the screens benchmark decodes 2,000 strings instead of 16,000, and its script time is 6–16% lower in headless Chromium. The cache keeps at most 2,048 style strings and starts over past that, so styles that change every frame cannot grow it without bound. The wasm grows by about 3 KB gzipped.
+
+#### Adopt web scoped styles as constructed stylesheets
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1210](https://github.com/leptoskit/leptoskit/pull/1210)
+
+In a browser that adopts constructed stylesheets, the web renderer now adds each element's scoped styles to the document once, in stylesheets the document adopts, and selects them by a class the element carries. Before, every render wrote all the scopes it showed into its own `<style>` and named its root after that set, so a list that scrolled a row with a new look into view replaced the whole sheet, and the browser parsed it again and restyled every element. A render now builds the CSS of only the scopes the document has not seen, and puts them in a new small sheet: a rule added to a sheet the document already holds makes the browser analyse that whole sheet again and restyle the page, while a new sheet costs it only its own rules. Small sheets merge in pairs of like size, up to 256 scopes, so the document keeps a few dozen at most. The render's own `<style>` keeps the defaults, and adopted sheets come after it in the cascade, so the computed styles are the same as before on every arena screen.
+
+In the arena's `autoscroll` scenario in headless Chromium, the page spends 21% less time in script and 72% less restyling than with one sheet that gains rules, and creating 1,000 cards in `mount` takes 3.9% less time. The `ticker` scenario is unchanged within noise.
+
+A server render, and a browser without adopted stylesheets, writes every scope into the render's `<style>` as before. `leptoskit_testing_library` leaves the scope classes out of the markup it compares, as it already did for the scope attribute.
+
+#### Match keyed web children by key, not position
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1210](https://github.com/leptoskit/leptoskit/pull/1210)
+
+On the web, a child with a key (`Element::key`) now keeps the DOM node of the child that had its key when the screen is built again, as the native renderers already did. Before, the web renderer matched children by position, so a virtual list that scrolled by one row rewrote every row it kept with its neighbour's text, colour, place, and position in the set, and the browser restyled them all. A list that recycles its children (`Element::recycle_children`) hands the node of a row that left to the row that arrived. Children without a key still match by position, and the server's markup is unchanged.
+
+In the arena's `autoscroll` scenario in headless Chromium, the feed's DOM writes over two seconds of scrolling drop from 1,858 text and 1,858 class changes to 54 of each, layout time drops by 66%, and script time by 7.5%. Creating, updating, and clearing the `mount` scenario's 1,000 cards cost the same as before.
+
+#### Lay out plain web texts as blocks, not flex boxes
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1206](https://github.com/leptoskit/leptoskit/pull/1206)
+
+On the web every element was a flex container, a `Text` included, so the browser wrapped each label's own text in an anonymous flex item and ran the flex algorithm around it. A `Text` that holds only its text, with no class or style that sets its display or how it arranges content, is now a block: it lays the text out exactly where the flex box put it, without the flex pass. The benchmark screens render pixel for pixel as before.
+
+In headless Chromium, creating 1,000 cards (2,000 labels) takes 19% less time and their layout 44% less; marking every tenth card takes 10% less, and a ticker frame of 300 labels 17% less.
+
+- **Scan a web root for radios only when it has some.** On the web, a screen that is built again no longer searches its whole DOM for radios, rewrites its radio scope attribute, and adds its touch listener on every render. The root does that work when it is first built, and again on later renders only when its tree holds radios to name. A scrolled list rebuilt on every frame skipped none of it before. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1210](https://github.com/leptoskit/leptoskit/pull/1210)
+
+#### Keep web event listeners attached across renders
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1210](https://github.com/leptoskit/leptoskit/pull/1210)
+
+On the web, an element's press, key, focus, blur, scroll, and text input listeners now stay attached while the screen is built again, and call the handlers of the latest render. Before, each rebuild removed every listener and added a new one with a new JavaScript function, since one closure cannot be told from another. Every node inside a scroll view listens for scroll, because a scroll event does not bubble, so a scrolled list re-attached a listener for each node of each row it showed on every frame.
+
+In the arena in headless Chromium, the `autoscroll` scenario runs 27% less script and `ticker` 5.8% less. Pressing a button still reaches the app, and the `mount` scenario is unchanged.
+
 ## [0.4.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.4.0) (2026-12-02)
 
 ### Features
