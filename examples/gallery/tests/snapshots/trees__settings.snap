@@ -3,70 +3,70 @@ source: examples/gallery/tests/trees.rs
 expression: "lines.join(\"\\n\")"
 ---
 ScrollView [h-full w-full] #523399810a59
-  View [flex-col gap-6 pb-safe-offset-6 pt-safe-offset-4 px-4] #a544f5dd3c58
-    View [flex-col gap-3] #623bd7ea9d3c
+  View [flex-col gap-6 pb-safe-offset-6 pt-safe-offset-4 px-4] #b4806e2915fe
+    View [flex-col gap-3] #a97ff315a603
       Text "Settings" #b5b07975352c
-      View [bg-[#e3e3e8] flex-row gap-2 h-9 items-center px-3 py-0 rounded-[10px]] #31eafdc3adea
+      View [bg-[#e3e3e8] flex-row gap-2 h-9 items-center px-3 py-0 rounded-[10px]] #57bee92d5131
         View [h-[13px] rounded-[6.5px] w-[13px]] #682890305ae9
         TextInput [bg-[#00000000] flex-1 h-5] #26afbc39b992
-    View [flex-row gap-3 items-center px-4 py-3 rounded-[12px]] #06142bbefd31
+    View [flex-row gap-3 items-center px-4 py-3 rounded-[12px]] #15329b0a0774
       Image [h-[60px] rounded-[30px] w-[60px]] #5fb0f838aada
-      View [flex-1 flex-col gap-0.5] #7ecda25d1000
+      View [flex-1 flex-col gap-0.5] #25f43b45b7b7
         Text "Tolu Bankole" #31ee144fd517
         Text "Account, backups, and purchases" #d5438c62210d
       Text "›" [font-normal text-[22px]] #6950e62e1d6b
-    View [flex-col rounded-[12px]] #2d81d665c081
-      View [flex-row gap-3 h-[46px] items-center px-4 py-0] #8d3d7aae27cf
-        View [h-[30px] items-center justify-center rounded-[7px] w-[30px]] #98903176ddca
+    View [flex-col rounded-[12px]] #bacf013e3f14
+      View [flex-row gap-3 h-[46px] items-center px-4 py-0] #31844282778a
+        View [h-[30px] items-center justify-center rounded-[7px] w-[30px]] #90bae0e08599
           View [h-3 rounded-[3px] w-3] #d091b3f119e0
         Text "Airplane Mode" [flex-1] #cdaf2982e040
         Switch #6aadb7933090
       View [h-[1px] ml-[58px]] #13e8570e2d82
-      View [flex-row gap-3 h-[46px] items-center px-4 py-0] #8d3d7aae27cf
-        View [h-[30px] items-center justify-center rounded-[7px] w-[30px]] #c23639f4cba0
+      View [flex-row gap-3 h-[46px] items-center px-4 py-0] #31844282778a
+        View [h-[30px] items-center justify-center rounded-[7px] w-[30px]] #6fdc93fbef18
           View [h-3.5 rounded-[7px] w-3.5] #24c5e2cb7730
         Text "Wi-Fi" [flex-1] #641a155210a1
-        View [flex-row gap-2 items-center] #536e9bfa373a
+        View [flex-row gap-2 items-center] #cda499422128
           Text "Home 5G" #03dcc4306636
           Text "›" [font-normal text-[22px]] #6950e62e1d6b
       View [h-[1px] ml-[58px]] #13e8570e2d82
-      View [flex-row gap-3 h-[46px] items-center px-4 py-0] #8d3d7aae27cf
-        View [h-[30px] items-center justify-center rounded-[7px] w-[30px]] #c23639f4cba0
+      View [flex-row gap-3 h-[46px] items-center px-4 py-0] #31844282778a
+        View [h-[30px] items-center justify-center rounded-[7px] w-[30px]] #6fdc93fbef18
           View #86da75b1a196
         Text "Bluetooth" [flex-1] #befc58ea4a25
-        View [flex-row gap-2 items-center] #536e9bfa373a
+        View [flex-row gap-2 items-center] #cda499422128
           Text "On" #378929faf95f
           Text "›" [font-normal text-[22px]] #6950e62e1d6b
       View [h-[1px] ml-[58px]] #13e8570e2d82
-      View [flex-row gap-3 h-[46px] items-center px-4 py-0] #8d3d7aae27cf
-        View [h-[30px] items-center justify-center rounded-[7px] w-[30px]] #35b5c0d6857c
+      View [flex-row gap-3 h-[46px] items-center px-4 py-0] #31844282778a
+        View [h-[30px] items-center justify-center rounded-[7px] w-[30px]] #d4ea6c9541a5
           View [h-1 rounded-[2px] w-3.5] #4334c20739dc
         Text "Mobile Data" [flex-1] #e6510ab9a8a0
         Text "›" [font-normal text-[22px]] #6950e62e1d6b
-    View [flex-col gap-2] #48f8165fd7c4
-      View [flex-col rounded-[12px]] #2d81d665c081
-        View [flex-row gap-3 h-[46px] items-center px-4 py-0] #8d3d7aae27cf
-          View [h-[30px] items-center justify-center rounded-[7px] w-[30px]] #8dcbe170b582
+    View [flex-col gap-2] #9fca8d8df129
+      View [flex-col rounded-[12px]] #bacf013e3f14
+        View [flex-row gap-3 h-[46px] items-center px-4 py-0] #31844282778a
+          View [h-[30px] items-center justify-center rounded-[7px] w-[30px]] #39923fb84082
             View #86da75b1a196
           Text "Notifications" [flex-1] #c4dfea7aa8f8
           Text "›" [font-normal text-[22px]] #6950e62e1d6b
         View [h-[1px] ml-[58px]] #13e8570e2d82
-        View [flex-row gap-3 h-[46px] items-center px-4 py-0] #8d3d7aae27cf
-          View [h-[30px] items-center justify-center rounded-[7px] w-[30px]] #45ef45a34fef
+        View [flex-row gap-3 h-[46px] items-center px-4 py-0] #31844282778a
+          View [h-[30px] items-center justify-center rounded-[7px] w-[30px]] #b459b03eab19
             View [h-3.5 rounded-[7px] w-3.5] #24c5e2cb7730
           Text "Focus" [flex-1] #903b492eb52d
-          View [flex-row gap-2 items-center] #536e9bfa373a
+          View [flex-row gap-2 items-center] #cda499422128
             Text "Off" #d88b85919912
             Text "›" [font-normal text-[22px]] #6950e62e1d6b
         View [h-[1px] ml-[58px]] #13e8570e2d82
-        View [flex-row gap-3 h-[46px] items-center px-4 py-0] #8d3d7aae27cf
-          View [h-[30px] items-center justify-center rounded-[7px] w-[30px]] #d6c17d7f6a34
+        View [flex-row gap-3 h-[46px] items-center px-4 py-0] #31844282778a
+          View [h-[30px] items-center justify-center rounded-[7px] w-[30px]] #bb9fea6989d3
             View [h-1 rounded-[2px] w-3.5] #4334c20739dc
           Text "Haptics" [flex-1] #bf6ad0ca4d7b
           Switch #38f47039e31d
         View [h-[1px] ml-[58px]] #13e8570e2d82
-        View [flex-row gap-3 h-[46px] items-center px-4 py-0] #8d3d7aae27cf
-          View [h-[30px] items-center justify-center rounded-[7px] w-[30px]] #40b1c09e83cf
+        View [flex-row gap-3 h-[46px] items-center px-4 py-0] #31844282778a
+          View [h-[30px] items-center justify-center rounded-[7px] w-[30px]] #3fb90a871a9f
             View [h-3 rounded-[3px] w-3] #d091b3f119e0
           Text "Low Power Mode" [flex-1] #fad45a1a9ca9
           Switch #80dafeeb903e
