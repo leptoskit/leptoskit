@@ -125,11 +125,13 @@ pub struct NoMatch;
 #[doc(hidden)]
 pub mod __private {
 	pub use leptoskit_native::Element;
+	pub use leptoskit_native::components::View;
 	pub use leptoskit_native::view::Fragment;
 	pub use leptoskit_native::view::IntoView;
 
 	pub use crate::pattern::Captures;
 	pub use crate::pattern::Shape;
+	pub use crate::router::render_lazy;
 
 	/// Reads a route from a shape's captures and the URL's query, or `None`
 	/// when its path values do not parse.

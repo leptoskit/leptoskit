@@ -126,6 +126,9 @@ pub(crate) struct ComponentExport {
 	pub(crate) line: usize,
 	/// The parameters, in order: the router passes each one by name.
 	pub(crate) params: Vec<Param>,
+	/// Whether the export is `async fn` or annotated with `#[lazy]` /
+	/// `#[leptos::lazy]` / `#[wasm_split]`.
+	pub(crate) is_lazy: bool,
 }
 
 /// One parameter of a rendering export.
@@ -286,6 +289,7 @@ fn read_function(
 			name: name.clone(),
 			line,
 			params: params(&function.sig),
+			is_lazy: function.sig.asyncness.is_some() || is_annotated_lazy(attributes),
 		};
 
 		if exports.components.insert(component, export).is_some() {
@@ -334,6 +338,18 @@ fn is_annotated_component(attributes: &[syn::Attribute]) -> bool {
 			.segments
 			.last()
 			.is_some_and(|segment| segment.ident == "component")
+	})
+}
+
+/// Any attribute that marks a route export for lazy code splitting:
+/// `#[lazy]`, `#[leptos::lazy]`, `#[leptoskit::lazy]`, or `#[wasm_split]`.
+fn is_annotated_lazy(attributes: &[syn::Attribute]) -> bool {
+	attributes.iter().any(|attribute| {
+		attribute
+			.path()
+			.segments
+			.last()
+			.is_some_and(|segment| segment.ident == "lazy" || segment.ident == "wasm_split")
 	})
 }
 
