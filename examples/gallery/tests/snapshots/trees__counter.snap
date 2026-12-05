@@ -2,25 +2,25 @@
 source: examples/gallery/tests/trees.rs
 expression: "lines.join(\"\\n\")"
 ---
-ScrollView [h-full w-full] #62115da41461
-  View [flex-col gap-6 min-h-full pb-safe-offset-4 pt-safe-offset-4 px-6] #9447d1e1958d
-    View [flex-col gap-1] #e0e56c880195
-      Text "LEPTOSKIT" #90a07eff3db9
-      Text "Daily taps" #fb7381ac4ceb
-    View [flex-1] #2da8315ca2f8
-    View [flex-col gap-2 items-center px-6 py-8 rounded-[28px]] #ec1a223092ff
-      Text "TODAY" #48e7a23973d0
-      Text "12" [font-bold text-[112px]] #9165ec41702e
-      Text "8 taps to go" #6a71f4efe152
-      View [flex-col gap-2 pt-4 self-stretch] #d6fc20605a8c
-        View [h-2 rounded-[4px]] #8192618d5eb0
-          View [h-full rounded-[4px]] #75d55e08bd1a
-        View [flex-row items-center justify-between] #e4fd33cf6713
-          Text "12 of 20" #57f93469d0d7
-          Text "60%" #720dbf87a7f2
-    View [flex-1] #2da8315ca2f8
-    View [flex-row gap-3 items-center] #0fff541a17d7
-      Button "−" [font-medium h-16 rounded-[32px] text-[28px] w-16] #035d7abb88ed
-      Button "Add one" [flex-1 font-semibold h-16 rounded-[32px] text-[#ffffff] text-[17px]] #bdf2c1779f79
-    Button "Reset" [h-11] #bfb15a9307bb
-    Text "One leptoskit screen, on every platform" [text-center] #e85a6b5f06e9
+ScrollView [h-full w-full] #fdc91c3fc6ad
+  View [flex-col gap-6 min-h-full pb-safe-offset-4 pt-safe-offset-4 px-6] #7fbae800f621
+    View [flex-col gap-1] #28e059df4ca1
+      Text "LEPTOSKIT" #d91d6a3d9575
+      Text "Daily taps" #70c24739aea4
+    View [flex-1] #8c7e957d1880
+    View [flex-col gap-2 items-center px-6 py-8 rounded-[28px]] #73ad4950c50e
+      Text "TODAY" #74f47d0a9986
+      Text "12" [font-bold text-[112px]] #21c4fd08d32c
+      Text "8 taps to go" #738a4253187a
+      View [flex-col gap-2 pt-4 self-stretch] #ab0f17716f30
+        View [h-2 rounded-[4px]] #b2e80436da56
+          View [h-full rounded-[4px]] #7942f5451656
+        View [flex-row items-center justify-between] #a4ecdf1a72a7
+          Text "12 of 20" #e090ec627a4f
+          Text "60%" #e59967095957
+    View [flex-1] #8c7e957d1880
+    View [flex-row gap-3 items-center] #a88960491065
+      Button "−" [font-medium h-16 rounded-[32px] text-[28px] w-16] #88d1402d5148
+      Button "Add one" [flex-1 font-semibold h-16 rounded-[32px] text-[#ffffff] text-[17px]] #9ba6bcc0d4bb
+    Button "Reset" [h-11] #927d9a2544cb
+    Text "One leptoskit screen, on every platform" [text-center] #c8882fa3bec2
