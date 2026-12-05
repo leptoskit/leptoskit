@@ -509,6 +509,22 @@ fn the_request_rides_in_the_redirect_deflated() {
 }
 
 #[test]
+fn the_request_rides_in_a_post_as_it_is() {
+	let request = authn_request(
+		"_abc",
+		now(),
+		AUDIENCE,
+		ACS,
+		"https://idp.example/sso",
+		true,
+	);
+	let posted = base64::engine::general_purpose::STANDARD
+		.decode(post_request(&request))
+		.expect("base64");
+	assert_eq!(posted, request.as_bytes());
+}
+
+#[test]
 fn the_apps_metadata_names_it_and_where_responses_go() {
 	let metadata = service_provider_metadata(AUDIENCE, ACS);
 	let document = roxmltree::Document::parse(&metadata).expect("well-formed");
@@ -560,6 +576,9 @@ fn an_identity_providers_metadata_is_read() {
 	let read = read_metadata(&okta_metadata("")).expect("reads");
 	assert_eq!(read.entity_id, "http://www.okta.com/exk1");
 	assert_eq!(read.sso_url, "https://acme.okta.com/app/acme/exk1/sso/saml");
+	// It lists HTTP POST first, but takes HTTP redirect too, which needs
+	// no page of the app's own.
+	assert_eq!(read.binding, crate::SamlBinding::Redirect);
 	// Only the signing certificate.
 	let certificates = split_certificates(&read.certificates);
 	assert_eq!(certificates.len(), 1);
@@ -588,6 +607,21 @@ fn an_identity_providers_metadata_is_read() {
 		read_metadata(&wrapped).expect("reads").entity_id,
 		"http://www.okta.com/exk1"
 	);
+
+	// Only HTTP POST, as Google Workspace lists, at its own address.
+	let post_only = okta_metadata("")
+		.replace("bindings:HTTP-Redirect", "bindings:HTTP-Artifact")
+		.replacen(
+			"https://acme.okta.com/app/acme/exk1/sso/saml",
+			"https://acme.okta.com/app/acme/exk1/sso/saml/post",
+			1,
+		);
+	let read = read_metadata(&post_only).expect("reads");
+	assert_eq!(
+		read.sso_url,
+		"https://acme.okta.com/app/acme/exk1/sso/saml/post"
+	);
+	assert_eq!(read.binding, crate::SamlBinding::Post);
 }
 
 #[test]
@@ -603,11 +637,13 @@ fn metadata_this_app_cant_use_is_refused() {
 			.starts_with("the identity provider wants signed sign-in requests")
 	);
 
-	let post_only = okta_metadata("").replace("bindings:HTTP-Redirect", "bindings:HTTP-Artifact");
+	let artifact_only = okta_metadata("")
+		.replace("bindings:HTTP-Redirect", "bindings:HTTP-Artifact")
+		.replace("bindings:HTTP-POST", "bindings:HTTP-Artifact");
 	assert_eq!(
-		read_metadata(&post_only),
+		read_metadata(&artifact_only),
 		Err(Refused(
-			"the identity provider takes no sign-in requests by HTTP redirect"
+			"the identity provider takes sign-in requests by neither HTTP redirect nor HTTP POST"
 		))
 	);
 

@@ -3,7 +3,7 @@ source: examples/demo_service/tests/schema_snapshot.rs
 expression: snapshot
 ---
 {
-  "admin_schema_json": "9a4e18e27577679b1f8579ded2b3f42012f1bb01f3751cf72e3307f9c19a3170",
+  "admin_schema_json": "7bda6ba5d0c055c39c9a4ddcc71c7a9b7b25cb719a826b9d7d94459f84af1109",
   "admin_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -118,8 +118,6 @@ expression: snapshot
       "idp_signing_keys_kid_key",
       "ingestion_warnings_at_idx",
       "insights_created_at_idx",
-      "invitations_organization_id_email_idx",
-      "invitations_token_hash_key",
       "jobs_deployment_id_idx",
       "jobs_state_created_at_idx",
       "live_changes_txid_idx",
@@ -130,8 +128,6 @@ expression: snapshot
       "log_chunks_expires_at_idx",
       "log_chunks_job_id_attempt_seq_key",
       "log_usage_organization_id_key",
-      "memberships_account_id_idx",
-      "memberships_organization_id_account_id_key",
       "meter_exports_organization_id_period_meter_key",
       "meter_states_organization_id_key",
       "notification_category_preferences_category_opted_out_idx",
@@ -148,8 +144,6 @@ expression: snapshot
       "notification_tenants_environment_id_key",
       "notification_wakes_person_key",
       "operators_account_id_key",
-      "organizations_personal_owner_key",
-      "organizations_slug_key",
       "payment_events_event_key",
       "person_attributes_key_value_idx",
       "person_attributes_person_key_key",
@@ -188,6 +182,7 @@ expression: snapshot
       "solana_collection_attempts_organization_id_key",
       "source_archives_expires_at_idx",
       "source_archives_organization_id_digest_key",
+      "tenants_personal_owner_key",
       "topic_subscriptions_person_topic_key",
       "topic_subscriptions_topic_person_idx",
       "usage_totals_organization_id_period_idx",
@@ -266,13 +261,11 @@ expression: snapshot
       "ingest_ticks",
       "ingestion_warnings",
       "insights",
-      "invitations",
       "jobs",
       "live_changes",
       "live_commits",
       "log_chunks",
       "log_usage",
-      "memberships",
       "meter_exports",
       "meter_states",
       "notification_category_preferences",
@@ -282,7 +275,6 @@ expression: snapshot
       "notification_tenants",
       "notification_wakes",
       "operators",
-      "organizations",
       "payment_events",
       "person_attributes",
       "person_distinct_ids",
@@ -303,6 +295,7 @@ expression: snapshot
       "sessions",
       "solana_collection_attempts",
       "source_archives",
+      "tenants",
       "topic_subscriptions",
       "usage_totals",
       "variables",
@@ -356,8 +349,8 @@ expression: snapshot
       "live_topic_subscriptions_insert",
       "live_topic_subscriptions_update"
     ],
-    "objects": 349,
-    "sql_sha256": "46d4f0b78b4841799a86a7463655e7f9f23bbe3f1d602d65bd0241fc8b998374"
+    "objects": 342,
+    "sql_sha256": "50ad47caab3f6e85d3ae9b310eb0b5d88db4c024c6e3594e2e1fe460b3e09658"
   },
   "analytics_sqlite_master": {
     "names": [
@@ -438,8 +431,8 @@ expression: snapshot
     "objects": 11,
     "sql_sha256": "bbf053fc26946fc27ad5b928e6112e5c3ba51165d2d6fbd77854eb87823ff70f"
   },
-  "fingerprint": "d19a4f511685f19897bff8798849c87ffb0343ee7a4127583e187dd510a242e1",
-  "format": 23,
+  "fingerprint": "98256a71213119db9d04310da6fdc5a490c9c9c6b7799cf437e43c4a0f083b28",
+  "format": 24,
   "site_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -554,8 +547,6 @@ expression: snapshot
       "idp_signing_keys_kid_key",
       "ingestion_warnings_at_idx",
       "insights_created_at_idx",
-      "invitations_organization_id_email_idx",
-      "invitations_token_hash_key",
       "jobs_deployment_id_idx",
       "jobs_state_created_at_idx",
       "live_changes_txid_idx",
@@ -566,8 +557,6 @@ expression: snapshot
       "log_chunks_expires_at_idx",
       "log_chunks_job_id_attempt_seq_key",
       "log_usage_organization_id_key",
-      "memberships_account_id_idx",
-      "memberships_organization_id_account_id_key",
       "meter_exports_organization_id_period_meter_key",
       "meter_states_organization_id_key",
       "notification_category_preferences_category_opted_out_idx",
@@ -584,8 +573,6 @@ expression: snapshot
       "notification_tenants_environment_id_key",
       "notification_wakes_person_key",
       "operators_account_id_key",
-      "organizations_personal_owner_key",
-      "organizations_slug_key",
       "payment_events_event_key",
       "person_attributes_key_value_idx",
       "person_attributes_person_key_key",
@@ -624,6 +611,7 @@ expression: snapshot
       "solana_collection_attempts_organization_id_key",
       "source_archives_expires_at_idx",
       "source_archives_organization_id_digest_key",
+      "tenants_personal_owner_key",
       "topic_subscriptions_person_topic_key",
       "topic_subscriptions_topic_person_idx",
       "usage_totals_organization_id_period_idx",
@@ -702,13 +690,11 @@ expression: snapshot
       "ingest_ticks",
       "ingestion_warnings",
       "insights",
-      "invitations",
       "jobs",
       "live_changes",
       "live_commits",
       "log_chunks",
       "log_usage",
-      "memberships",
       "meter_exports",
       "meter_states",
       "notification_category_preferences",
@@ -718,7 +704,6 @@ expression: snapshot
       "notification_tenants",
       "notification_wakes",
       "operators",
-      "organizations",
       "payment_events",
       "person_attributes",
       "person_distinct_ids",
@@ -739,6 +724,7 @@ expression: snapshot
       "sessions",
       "solana_collection_attempts",
       "source_archives",
+      "tenants",
       "topic_subscriptions",
       "usage_totals",
       "variables",
@@ -792,7 +778,7 @@ expression: snapshot
       "live_topic_subscriptions_insert",
       "live_topic_subscriptions_update"
     ],
-    "objects": 349,
-    "sql_sha256": "46d4f0b78b4841799a86a7463655e7f9f23bbe3f1d602d65bd0241fc8b998374"
+    "objects": 342,
+    "sql_sha256": "50ad47caab3f6e85d3ae9b310eb0b5d88db4c024c6e3594e2e1fe460b3e09658"
   }
 }

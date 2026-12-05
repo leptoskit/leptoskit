@@ -2,9 +2,12 @@
 //! of the [Web Browser SSO
 //! profile](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf),
 //! started by the app. The sign-in request goes to the identity provider by
-//! HTTP redirect, and its response comes back by HTTP POST to the same
-//! `/auth/callback/sso-…` address an organization's OpenID Connect provider
-//! returns to.
+//! HTTP redirect, which SAML's [conformance
+//! rules](https://docs.oasis-open.org/security/saml/v2.0/saml-conformance-2.0-os.pdf)
+//! require every identity provider to take, or, for one whose metadata
+//! offers only HTTP POST, in a form a page on this site posts. Its response
+//! comes back by HTTP POST to the same `/auth/callback/sso-…` address an
+//! organization's OpenID Connect provider returns to.
 //!
 //! Like [`xmldsig`](crate::xmldsig), it reads a strict subset: the response
 //! must answer a request this browser started (`InResponseTo`, which is
@@ -116,8 +119,10 @@ pub(crate) struct IdentityProvider {
 	pub name: String,
 	/// Its entity ID, which its responses name as their issuer.
 	pub entity_id: String,
-	/// Where it takes sign-in requests, by HTTP redirect.
+	/// Where it takes sign-in requests.
 	pub sso_url: String,
+	/// How it takes them there.
+	pub binding: crate::SamlBinding,
 	/// The keys that may sign its responses.
 	pub keys: Vec<PublicKey>,
 }
@@ -753,6 +758,12 @@ pub(crate) fn authn_request(
 	)
 }
 
+/// `request` as the HTTP-POST binding sends it, in a form's `SAMLRequest`:
+/// base64-encoded, without the HTTP-Redirect binding's DEFLATE.
+pub(crate) fn post_request(request: &str) -> String {
+	base64::engine::general_purpose::STANDARD.encode(request)
+}
+
 /// Where the browser goes to send `request` to the identity provider by
 /// the HTTP-Redirect binding: its SSO URL with the request deflated and
 /// base64-encoded in `SAMLRequest`, and `relay_state` to come back with.
@@ -815,8 +826,11 @@ pub(crate) fn service_provider_metadata(entity_id: &str, acs_url: &str) -> Strin
 pub(crate) struct IdentityProviderMetadata {
 	/// Its entity ID.
 	pub entity_id: String,
-	/// Where it takes sign-in requests by HTTP redirect.
+	/// Where it takes sign-in requests.
 	pub sso_url: String,
+	/// How it takes them there: by HTTP redirect when it offers that, which
+	/// needs nothing from this site, and otherwise by HTTP POST.
+	pub binding: crate::SamlBinding,
 	/// Its signing certificates, as PEM.
 	pub certificates: String,
 }
@@ -875,14 +889,22 @@ pub(crate) fn read_metadata(xml: &str) -> Result<IdentityProviderMetadata, Refus
 		.children()
 		.filter(|node| xmldsig::is(*node, METADATA, "SingleSignOnService"))
 		.collect();
-	let sso_url = services
-		.iter()
-		.find(|service| service.attribute("Binding") == Some(HTTP_REDIRECT))
-		.and_then(|service| service.attribute("Location"))
+	let location = |binding: &str| {
+		services
+			.iter()
+			.find(|service| service.attribute("Binding") == Some(binding))
+			.and_then(|service| service.attribute("Location"))
+	};
+	let (sso_url, binding) = location(HTTP_REDIRECT)
+		.map(|url| (url, crate::SamlBinding::Redirect))
+		.or_else(|| location(HTTP_POST).map(|url| (url, crate::SamlBinding::Post)))
 		.ok_or(if services.is_empty() {
 			Refused("the metadata names no single sign-on service")
 		} else {
-			Refused("the identity provider takes no sign-in requests by HTTP redirect")
+			Refused(
+				"the identity provider takes sign-in requests by neither HTTP redirect nor HTTP \
+				 POST",
+			)
 		})?;
 	let mut certificates = String::new();
 
@@ -911,6 +933,7 @@ pub(crate) fn read_metadata(xml: &str) -> Result<IdentityProviderMetadata, Refus
 	Ok(IdentityProviderMetadata {
 		entity_id: entity_id.trim().to_owned(),
 		sso_url: sso_url.trim().to_owned(),
+		binding,
 		certificates,
 	})
 }
@@ -972,6 +995,109 @@ fn escape(text: &str) -> String {
 	}
 
 	escaped
+}
+
+/// The response and metadata checks, for the fuzz targets in `fuzz/` to
+/// call from outside the crate. Only a build for fuzzing has it: `cargo
+/// fuzz` sets `--cfg fuzzing`. It isn't part of the API.
+#[cfg(fuzzing)]
+pub mod fuzzing {
+	use super::Assertion;
+	use super::Expected;
+	use super::PublicKey;
+
+	/// What an accepted response says about who signed in, to compare.
+	#[derive(Clone, Debug, PartialEq, Eq)]
+	pub struct Said(Assertion);
+
+	/// The settings a response is checked with.
+	pub struct Settings {
+		keys: Vec<PublicKey>,
+		issuer: String,
+		audience: String,
+		recipient: String,
+		request_id: String,
+		now: leptoskit_db::Timestamp,
+	}
+
+	impl Settings {
+		/// Settings with the keys of `certificates` (PEM, or a metadata
+		/// file's signing certificates), checked at `now` (RFC 3339).
+		///
+		/// # Panics
+		///
+		/// When a certificate or `now` doesn't read.
+		#[must_use]
+		pub fn new(
+			certificates: &str,
+			issuer: &str,
+			audience: &str,
+			recipient: &str,
+			request_id: &str,
+			now: &str,
+		) -> Self {
+			let pems = if certificates.contains("-----BEGIN") {
+				super::split_certificates(certificates)
+			} else {
+				let document = roxmltree::Document::parse(certificates).expect("metadata");
+				document
+					.descendants()
+					.filter(|node| super::xmldsig::is(*node, super::METADATA, "KeyDescriptor"))
+					.filter(|key| {
+						key.attribute("use")
+							.is_none_or(|purpose| purpose == "signing")
+					})
+					.flat_map(|key| key.descendants())
+					.filter(|node| super::xmldsig::is(*node, super::xmldsig::DS, "X509Certificate"))
+					.flat_map(|node| super::split_certificates(node.text().unwrap_or_default()))
+					.collect()
+			};
+
+			Self {
+				keys: pems
+					.iter()
+					.map(|pem| PublicKey::from_certificate(pem).expect("a certificate"))
+					.collect(),
+				issuer: issuer.to_owned(),
+				audience: audience.to_owned(),
+				recipient: recipient.to_owned(),
+				request_id: request_id.to_owned(),
+				now: chrono::DateTime::parse_from_rfc3339(now)
+					.expect("an RFC 3339 time")
+					.with_timezone(&chrono::Utc),
+			}
+		}
+
+		/// Checks `xml` as the response to this sign-in.
+		///
+		/// # Errors
+		///
+		/// Why it's refused.
+		pub fn check(&self, xml: &str) -> Result<Said, String> {
+			let expected = Expected {
+				issuer: &self.issuer,
+				audience: &self.audience,
+				recipient: &self.recipient,
+				request_id: &self.request_id,
+				now: self.now,
+				max_age: None,
+			};
+			super::check_response(xml, &self.keys, &expected)
+				.map(Said)
+				.map_err(|refused| refused.to_string())
+		}
+	}
+
+	/// Reads `xml` as an identity provider's metadata.
+	///
+	/// # Errors
+	///
+	/// Why it's refused.
+	pub fn read_metadata(xml: &str) -> Result<(), String> {
+		super::read_metadata(xml)
+			.map(drop)
+			.map_err(|refused| refused.to_string())
+	}
 }
 
 #[cfg(test)]

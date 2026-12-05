@@ -2104,6 +2104,9 @@ pub struct SsoConnectionInfo {
 	/// SAML: where the identity provider takes sign-in requests.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub sso_url: Option<String>,
+	/// SAML: how it takes them.
+	#[serde(default)]
+	pub sso_binding: crate::SamlBinding,
 	/// SAML: the certificates it signs with.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub certificates: Vec<SsoCertificate>,
@@ -2215,10 +2218,16 @@ pub struct SaveSsoConnection {
 	/// certificates where they're left out.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub metadata: Option<String>,
-	/// SAML: where the identity provider takes sign-in requests by HTTP
-	/// redirect. `None` keeps the one kept already, or reads `metadata`.
+	/// SAML: where the identity provider takes sign-in requests. `None`
+	/// keeps the one kept already, or reads `metadata`.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub sso_url: Option<String>,
+	/// SAML: how it takes them there. `None` goes with where the SSO URL
+	/// came from: the binding `metadata` names for it (HTTP-Redirect when
+	/// it names both), the one kept with the same URL, or HTTP-Redirect,
+	/// which every identity provider takes.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub sso_binding: Option<crate::SamlBinding>,
 	/// SAML: the certificates it signs with, as PEM, one after another.
 	/// `None` keeps the ones kept already, or reads `metadata`.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2240,6 +2249,7 @@ impl std::fmt::Debug for SaveSsoConnection {
 			.field("issuer", &self.issuer)
 			.field("client_id", &self.client_id)
 			.field("sso_url", &self.sso_url)
+			.field("sso_binding", &self.sso_binding)
 			.field("enabled", &self.enabled)
 			.field("trust_idp_mfa", &self.trust_idp_mfa)
 			.finish_non_exhaustive()

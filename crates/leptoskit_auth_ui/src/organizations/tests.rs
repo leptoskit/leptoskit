@@ -1293,6 +1293,35 @@ fn an_owner_sees_what_to_enter_for_saml_and_its_certificates() {
 		!screen.has(&Finder::text("Redirect URI")),
 		"a SAML provider takes the entity ID and ACS URL instead"
 	);
+	assert!(
+		!screen.has(&Finder::text("Sign-in requests go by form post")),
+		"by redirect, as most go"
+	);
+}
+
+#[test]
+fn a_saml_connection_that_posts_its_requests_says_so() {
+	let mut screen = Screen::open(Session::In("owner"), OrganizationProfile::new);
+	let acme: leptoskit_db::Id<leptoskit_auth::Organization> = from(json!(ACME));
+	let mut google = okta_saml();
+	google["name"] = json!("Google Workspace");
+	google["sso_binding"] = json!("post");
+	screen.fill(|cache| {
+		cache.set_query_data(
+			&client::organization_sso(),
+			acme,
+			from(with_saml(sso(&["acme.com"], Some(&google)))),
+		);
+	});
+
+	assert!(screen.has(&Finder::text("Sign-in requests go by form post")));
+
+	screen.tap(NativeKind::Button, "Edit single sign-on");
+
+	assert!(
+		screen.has(&Finder::text("By form post (HTTP POST)")),
+		"the form shows how it's saved"
+	);
 }
 
 #[test]
@@ -1356,6 +1385,14 @@ fn an_owner_sets_up_single_sign_on_over_saml() {
 		"Identity provider SSO URL",
 		"https://acme.okta.com/app/exk1acme/sso/saml",
 	);
+
+	assert!(
+		screen.has(&Finder::text("By redirect")),
+		"as every identity provider takes them"
+	);
+	screen.tap(NativeKind::Pressable, "Sign-in requests");
+	screen.tap(NativeKind::Button, "By form post (HTTP POST)");
+	assert!(screen.has(&Finder::text("By form post (HTTP POST)")));
 
 	assert_eq!(
 		screen.button("Save single sign-on").props.enabled,

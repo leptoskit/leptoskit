@@ -3,11 +3,20 @@
 //! binding cookie, and single-use state. The sign-in request's ID is made
 //! from the flow's nonce, sealed on the server, so only the response to
 //! this browser's request is accepted, and only once.
+//!
+//! An identity provider that takes requests only by HTTP POST gets them
+//! from a page on this site, `GET /auth/sso/request`, whose address carries
+//! what it posts sealed with the server's keys: it posts only a request
+//! this server made, to the identity provider it was made for, while the
+//! flow lasts.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use leptoskit_db::Id;
+use leptoskit_db::Timestamp;
+use serde::Deserialize;
+use serde::Serialize;
 
 use super::FLOW_LIFETIME;
 use super::ProviderOptions;
@@ -19,6 +28,7 @@ use crate::Organization;
 use crate::Purpose;
 use crate::RequestInfo;
 use crate::Result;
+use crate::SamlBinding;
 use crate::SamlServiceProvider;
 use crate::SessionToken;
 use crate::providers::CallbackParams;
@@ -37,11 +47,33 @@ const MAX_RESPONSE: usize = 256 * 1024;
 /// largest response this takes, even wrapped across lines.
 pub(super) const MAX_KEPT: usize = 2 * MAX_RESPONSE.div_ceil(3) * 4;
 
+/// What a request posted by HTTP POST is sealed for.
+const POST_CONTEXT: &[u8] = b"leptoskit/saml-post-request";
+
+/// The longest sealed request `GET /auth/sso/request` reads: far more than
+/// one with the longest SSO URL a connection keeps.
+const MAX_SEALED_POST: usize = 8 * 1024;
+
+/// A sign-in request on its way to an identity provider by HTTP POST, as
+/// `GET /auth/sso/request` posts it.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct SamlPost {
+	/// Where the identity provider takes requests.
+	pub sso_url: String,
+	/// The request, as the form's `SAMLRequest`.
+	pub request: String,
+	/// The flow's state, as the form's `RelayState`.
+	pub relay_state: String,
+	/// When the flow it starts expires.
+	pub until: Timestamp,
+}
+
 impl Auth {
 	/// Starts signing in through `idp`, `provider`'s SAML identity
 	/// provider, or a test of it, as `intent` says: keeps the flow, and
 	/// sends the browser there with a sign-in request, the flow's state
-	/// riding along as its `RelayState`.
+	/// riding along as its `RelayState`: straight there by HTTP redirect,
+	/// or by way of the page that posts it.
 	#[allow(
 		clippy::too_many_arguments,
 		reason = "the flow's parts, as an OAuth flow starts with them"
@@ -113,10 +145,19 @@ impl Auth {
 			&idp.sso_url,
 			force,
 		);
-		let url = crate::saml::redirect_url(&idp.sso_url, &authn_request, state.expose())
-			.ok_or_else(|| {
-				AuthError::Config(format!("`{provider}` has a bad single sign-on URL"))
-			})?;
+		let url = match idp.binding {
+			SamlBinding::Redirect => {
+				crate::saml::redirect_url(&idp.sso_url, &authn_request, state.expose()).ok_or_else(
+					|| AuthError::Config(format!("`{provider}` has a bad single sign-on URL")),
+				)?
+			}
+			SamlBinding::Post => self.saml_post_url(&SamlPost {
+				sso_url: idp.sso_url.clone(),
+				request: crate::saml::post_request(&authn_request),
+				relay_state: state.expose().to_owned(),
+				until: leptoskit_db::now() + FLOW_LIFETIME,
+			})?,
+		};
 
 		Ok(ProviderStart {
 			url,
@@ -184,6 +225,52 @@ impl Auth {
 		};
 
 		Ok(profile)
+	}
+
+	/// The page that posts `post` to its identity provider: `GET
+	/// /auth/sso/request`, with `post` sealed in its query.
+	fn saml_post_url(&self, post: &SamlPost) -> Result<String> {
+		let origin = self
+			.inner
+			.origin
+			.as_deref()
+			.ok_or_else(|| AuthError::Config("single sign-on needs `[auth] origin`".into()))?;
+		let json = serde_json::to_vec(post)
+			.map_err(|_| AuthError::Config("a sign-in request couldn't be sealed".into()))?;
+		let sealed = self.inner.keys.seal(&[POST_CONTEXT], &json)?;
+		Ok(format!(
+			"{origin}/auth/sso/request?r={}",
+			URL_SAFE_NO_PAD.encode(sealed)
+		))
+	}
+
+	/// The sign-in request `GET /auth/sso/request` posts, from the `r` in
+	/// its query, which [`Auth::begin_saml`] sealed.
+	///
+	/// # Errors
+	///
+	/// [`AuthError::SignInExpired`] when it isn't one this server sealed,
+	/// or its flow has expired.
+	pub(crate) fn saml_post(&self, sealed: &str) -> Result<SamlPost> {
+		if sealed.len() > MAX_SEALED_POST {
+			return Err(AuthError::SignInExpired);
+		}
+
+		let sealed = URL_SAFE_NO_PAD
+			.decode(sealed)
+			.map_err(|_| AuthError::SignInExpired)?;
+		let json = self
+			.inner
+			.keys
+			.open(&[POST_CONTEXT], &sealed)
+			.map_err(|_| AuthError::SignInExpired)?;
+		let post: SamlPost = serde_json::from_slice(&json).map_err(|_| AuthError::SignInExpired)?;
+
+		if post.until <= leptoskit_db::now() {
+			return Err(AuthError::SignInExpired);
+		}
+
+		Ok(post)
 	}
 
 	/// The app as `organization`'s SAML identity provider knows it: its
