@@ -38,7 +38,6 @@ use serde_json::Map;
 use serde_json::Value;
 use serde_json::json;
 
-use super::server::end_membership;
 use super::server::require_another_owner;
 use super::setup::Part;
 use crate::Account;
@@ -52,7 +51,6 @@ use crate::MANAGE_SSO;
 use crate::Membership;
 use crate::NewAccount;
 use crate::NewEmailAddress;
-use crate::NewMembership;
 use crate::NewScimDirectory;
 use crate::NewScimUser;
 use crate::OWNER_ROLE;
@@ -751,13 +749,16 @@ impl Directory<'_> {
 		if member == 0 {
 			super::domains::forget_request(tx, organization, account).await?;
 			let options = self.auth.organization_options()?;
-			NewMembership {
-				organization_id: organization,
-				account_id: account,
-				role: options.default_role.clone(),
-			}
-			.insert(tx)
-			.await?;
+			self.auth
+				.add_member(
+					tx,
+					organization,
+					account,
+					&options.default_role,
+					super::Joining::Directory,
+					None,
+				)
+				.await?;
 			self.record(tx, account, EventKind::OrganizationJoined)
 				.await?;
 		}
@@ -847,7 +848,9 @@ impl Directory<'_> {
 				require_another_owner(tx, organization, account).await?;
 			}
 
-			end_membership(tx, &membership).await?;
+			self.auth
+				.end_membership(tx, &membership, super::Leaving::Directory, None)
+				.await?;
 			super::domains::turn_away(tx, organization, account).await?;
 		}
 

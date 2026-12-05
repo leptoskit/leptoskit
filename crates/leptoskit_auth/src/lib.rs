@@ -317,8 +317,16 @@ pub use operators::OPERATOR_WINDOW;
 pub use operators::Operator;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use organizations::CLOUDFLARE_DNS;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use organizations::Joining;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use organizations::Leaving;
 #[cfg(all(feature = "scim", any(feature = "postgres", feature = "sqlite")))]
 pub use organizations::MAX_SCIM_BODY;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use organizations::OnOrganization;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use organizations::OrganizationChange;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use organizations::OrganizationOptions;
 #[cfg(all(feature = "scim", any(feature = "postgres", feature = "sqlite")))]

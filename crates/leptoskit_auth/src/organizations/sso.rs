@@ -34,7 +34,6 @@ use crate::EventKind;
 use crate::Identity;
 use crate::MANAGE_SSO;
 use crate::Membership;
-use crate::NewMembership;
 use crate::NewSsoConnection;
 use crate::Organization;
 use crate::OrganizationDomain;
@@ -147,7 +146,7 @@ impl Auth {
 		let name = save.name.trim();
 
 		if name.is_empty() || name.chars().count() > 100 {
-			return Err(AuthError::OrganizationRefused(
+			return Err(AuthError::organization_refused(
 				"name the provider, such as Okta, in 100 characters or fewer",
 			));
 		}
@@ -267,7 +266,7 @@ impl Auth {
 		let client_id = save.client_id.trim();
 
 		if client_id.is_empty() || client_id.len() > 512 {
-			return Err(AuthError::OrganizationRefused(
+			return Err(AuthError::organization_refused(
 				"enter the client ID the provider gave this app",
 			));
 		}
@@ -276,7 +275,7 @@ impl Auth {
 			.is_ok_and(|url| url.query().is_none() && url.fragment().is_none());
 
 		if issuer.len() > 2048 || !plain || crate::net::refusal(issuer).is_some() {
-			return Err(AuthError::OrganizationRefused(
+			return Err(AuthError::organization_refused(
 				"the issuer must be an https URL on the public internet, such as \
 				 https://acme.okta.com",
 			));
@@ -383,24 +382,24 @@ impl Auth {
 		};
 		let issuer = given(Some(&save.issuer))
 			.or_else(|| metadata.as_ref().map(|read| read.entity_id.clone()))
-			.ok_or(AuthError::OrganizationRefused(
+			.ok_or(AuthError::organization_refused(
 				"enter the identity provider's entity ID, or its metadata",
 			))?;
 		let sso_url = given(save.sso_url.as_deref())
 			.or_else(|| metadata.as_ref().map(|read| read.sso_url.clone()))
 			.or_else(|| kept.and_then(|row| row.sso_url.clone()))
-			.ok_or(AuthError::OrganizationRefused(
+			.ok_or(AuthError::organization_refused(
 				"enter the identity provider's single sign-on URL, or its metadata",
 			))?;
 		let certificates = given(save.certificates.as_deref())
 			.or_else(|| metadata.as_ref().map(|read| read.certificates.clone()))
 			.or_else(|| kept.and_then(|row| row.certificates.clone()))
-			.ok_or(AuthError::OrganizationRefused(
+			.ok_or(AuthError::organization_refused(
 				"enter the certificate the identity provider signs with, or its metadata",
 			))?;
 
 		if issuer.len() < 9 || issuer.len() > 1024 || issuer.contains(char::is_whitespace) {
-			return Err(AuthError::OrganizationRefused(
+			return Err(AuthError::organization_refused(
 				"the entity ID must be 9 to 1,024 characters with no spaces, as the identity \
 				 provider shows it",
 			));
@@ -410,7 +409,7 @@ impl Auth {
 			.is_ok_and(|url| url.scheme() == "https" && url.fragment().is_none());
 
 		if sso_url.len() > 2048 || !secure {
-			return Err(AuthError::OrganizationRefused(
+			return Err(AuthError::organization_refused(
 				"the single sign-on URL must be an https URL, as the identity provider shows it",
 			));
 		}
@@ -418,7 +417,7 @@ impl Auth {
 		let pems = crate::saml::split_certificates(&certificates);
 
 		if pems.is_empty() || pems.len() > 4 {
-			return Err(AuthError::OrganizationRefused(
+			return Err(AuthError::organization_refused(
 				"give one to four certificates the identity provider signs with",
 			));
 		}
@@ -722,14 +721,14 @@ impl Auth {
 			.filter(|row| row.organization_id.eq(organization) & row.enabled.eq(true))
 			.first(db)
 			.await?
-			.ok_or(AuthError::OrganizationRefused(
+			.ok_or(AuthError::organization_refused(
 				"this organization's single sign-on is off; sign in another way",
 			))?;
 		let address = profile
 			.email
 			.as_deref()
 			.and_then(|email| Email::parse(email).ok())
-			.ok_or(AuthError::OrganizationRefused(
+			.ok_or(AuthError::organization_refused(
 				"your company's sign-in didn't say your email address",
 			))?;
 		let domain = domain_of(&address).to_owned();
@@ -743,7 +742,7 @@ impl Auth {
 			.await?;
 
 		if owned == 0 {
-			return Err(AuthError::OrganizationRefused(
+			return Err(AuthError::organization_refused(
 				"your company's sign-in vouched for an address at a domain this organization \
 				 hasn't verified by DNS",
 			));
@@ -780,12 +779,14 @@ impl Auth {
 		}
 
 		forget_request(tx, sso.organization, account).await?;
-		NewMembership {
-			organization_id: sso.organization,
-			account_id: account,
-			role: options.default_role.clone(),
-		}
-		.insert(tx)
+		self.add_member(
+			tx,
+			sso.organization,
+			account,
+			&options.default_role,
+			super::Joining::SingleSignOn,
+			None,
+		)
 		.await?;
 		self.record(
 			tx,

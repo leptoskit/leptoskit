@@ -60,6 +60,8 @@ pub(crate) struct Inner {
 	pub limiter: Arc<dyn RateLimiter>,
 	pub sign_up: SignUpHook,
 	pub on_delete: DeleteHook,
+	#[cfg_attr(not(feature = "organizations"), allow(dead_code))]
+	pub on_organization: crate::organizations::OrganizationHook,
 	pub app_name: String,
 	pub sessions: SessionLifetimes,
 	pub codes: CodeRules,
@@ -161,6 +163,7 @@ impl Auth {
 			limiter: None,
 			sign_up: |_, _, _| Box::pin(async { Ok(()) }),
 			on_delete: |_, _| Box::pin(async { Ok(()) }),
+			on_organization: |_, _, _, _| Box::pin(async { Ok(()) }),
 			app_name: "this app".into(),
 			sessions: SessionLifetimes::default(),
 			codes: CodeRules::default(),
@@ -236,6 +239,7 @@ pub struct AuthBuilder {
 	limiter: Option<Arc<dyn RateLimiter>>,
 	sign_up: SignUpHook,
 	on_delete: DeleteHook,
+	on_organization: crate::organizations::OrganizationHook,
 	app_name: String,
 	sessions: SessionLifetimes,
 	codes: CodeRules,
@@ -495,6 +499,16 @@ impl AuthBuilder {
 		self
 	}
 
+	/// Runs `U::on_organization` for every change auth makes to an
+	/// organization or who's in it, in the transaction that makes it, so
+	/// the app's own rows follow, or it refuses.
+	pub fn on_organization<U: crate::OnOrganization + 'static>(mut self) -> Self {
+		self.on_organization = |tx, organization, actor, change| {
+			Box::pin(U::on_organization(tx, organization, actor, change))
+		};
+		self
+	}
+
 	/// Reads domains' DNS records your own way when an organization proves
 	/// it controls one, instead of asking
 	/// [`OrganizationOptions::dns_resolver`](crate::OrganizationOptions::dns_resolver)
@@ -721,6 +735,7 @@ impl AuthBuilder {
 				limiter,
 				sign_up: self.sign_up,
 				on_delete: self.on_delete,
+				on_organization: self.on_organization,
 				app_name: self.app_name,
 				sessions: self.sessions,
 				codes: self.codes,

@@ -179,7 +179,7 @@ impl Auth {
 					.ok_or(AuthError::NotFound)
 			}
 			Some(_) if matches!(refused, AuthError::NotFound) => Err(
-				AuthError::OrganizationRefused("your setup link doesn't cover that"),
+				AuthError::organization_refused("your setup link doesn't cover that"),
 			),
 			_ => Err(refused),
 		}
@@ -261,13 +261,15 @@ impl Auth {
 		let parts = new.parts;
 
 		if parts.is_empty() {
-			return Err(AuthError::OrganizationRefused(
+			return Err(AuthError::organization_refused(
 				"a setup link must set up something",
 			));
 		}
 
 		if (parts.sso && !cfg!(feature = "oauth")) || (parts.directory && !cfg!(feature = "scim")) {
-			return Err(AuthError::OrganizationRefused("this app can't set that up"));
+			return Err(AuthError::organization_refused(
+				"this app can't set that up",
+			));
 		}
 
 		let address = new
@@ -450,12 +452,12 @@ impl Auth {
 
 		match link.account_id {
 			Some(account) if account == me.account => {}
-			Some(_) => return Err(AuthError::OrganizationRefused(SOMEONE_ELSE)),
+			Some(_) => return Err(AuthError::organization_refused(SOMEONE_ELSE)),
 			None => {
 				if let Some(address) = &link.email
 					&& !self.has_confirmed(me.account, address).await?
 				{
-					return Err(AuthError::OrganizationRefused(OTHER_ADDRESS));
+					return Err(AuthError::organization_refused(OTHER_ADDRESS));
 				}
 
 				let row = Organization::find(db, link.organization_id)
@@ -473,7 +475,7 @@ impl Auth {
 						.await?;
 
 					if claimed == 0 {
-						return Err(AuthError::OrganizationRefused(SOMEONE_ELSE));
+						return Err(AuthError::organization_refused(SOMEONE_ELSE));
 					}
 
 					self.record(
