@@ -140,6 +140,15 @@ pub async fn l6_write(cx: &rpc::MutationCx, body: String) -> rpc::Result<()> {
 	Ok(())
 }
 
+/// Writes a note as whoever the connection is signed in as, so a queued
+/// write shows whose authority it ran under.
+#[rpc::mutation]
+pub async fn l6_write_as(cx: &rpc::MutationCx, body: String) -> rpc::Result<()> {
+	let owner = cx.identity().caller.clone();
+	NewNote { owner, body }.insert(cx.tx()).await?;
+	Ok(())
+}
+
 /// Writes a note through a mutation, from an action.
 #[rpc::action]
 pub async fn l6_write_later(cx: &rpc::ActionCx, body: String) -> rpc::Result<()> {
@@ -982,6 +991,7 @@ async fn replaying_after_a_restart(db: Db) {
 				name: "l6_write_later".into(),
 				args: json!({ "body": "never sent" }),
 				key: None,
+				as_identity: None,
 			},
 		])
 		.await;
@@ -994,6 +1004,138 @@ async fn replaying_after_a_restart(db: Db) {
 			})
 			.await;
 			assert_eq!(note_bodies(&db).await, ["kept", "never sent"]);
+			assert_eq!(queue.calls(), [] as [QueuedCall; 0]);
+		})
+		.await;
+}
+
+/// A call queued offline belongs to the identity that queued it: a
+/// reconnect or a restart as somebody else fails it instead of running it
+/// under the new account, and the same identity still replays it.
+#[allow(clippy::too_many_lines, reason = "one story, step by step")]
+async fn a_queued_mutation_stays_with_its_identity(db: Db) {
+	start();
+	let server = live(&db);
+	let clients = LiveClients::new(&server);
+	let queue = MemoryQueue::new();
+	let token = Token::default();
+	let config = ClientConfig::new()
+		.credentials(token.clone())
+		.offline_store(queue.clone());
+
+	// Ada queues a write while the network is down.
+	token.set(Some("ada"));
+	clients.outage(true);
+	LocalSet::new()
+		.run_until(async {
+			let client = clients.client(&config);
+			let answer = client.mutate(
+				"l6_write_as",
+				json!({ "body": "first" }),
+				Some("k-first".into()),
+			);
+			wait_for("the device's copy", || {
+				queue
+					.calls()
+					.first()
+					.is_some_and(|call| call.as_identity.is_some())
+			})
+			.await;
+
+			// Switching accounts on the same device fails the call instead of
+			// sending it as whoever holds the connection now.
+			token.set(Some("bob"));
+			client.reauthenticate();
+			clients.outage(false);
+			let error = tokio::time::timeout(Duration::from_secs(20), answer)
+				.await
+				.expect("the answer arrives")
+				.unwrap_err();
+			assert!(
+				matches!(&error, FnError::Server(message) if message.contains("another sign-in")),
+				"{error:?}"
+			);
+			assert_eq!(client.status().queued, 0);
+			wait_for("the device's copy to drop the call", || {
+				queue.calls().is_empty()
+			})
+			.await;
+			assert_eq!(note_bodies(&db).await, [] as [String; 0]);
+		})
+		.await;
+
+	// Ada queues another write, and the app closes.
+	token.set(Some("ada"));
+	clients.outage(true);
+	LocalSet::new()
+		.run_until(async {
+			let client = clients.client(&config);
+			let _pending = client.mutate(
+				"l6_write_as",
+				json!({ "body": "second" }),
+				Some("k-second".into()),
+			);
+			wait_for("the device's copy", || {
+				queue
+					.calls()
+					.first()
+					.is_some_and(|call| call.as_identity.is_some())
+			})
+			.await;
+			assert!(
+				!serde_json::to_string(&queue.calls()[0])
+					.unwrap()
+					.contains("Bearer"),
+				"the record keeps a stamp of the identity, not the credential"
+			);
+		})
+		.await;
+	assert_eq!(note_bodies(&db).await, [] as [String; 0]);
+
+	// A restart under Bob drops what Ada queued instead of running it.
+	token.set(Some("bob"));
+	clients.outage(false);
+	LocalSet::new()
+		.run_until(async {
+			let client = clients.client(&config);
+			wait_for("Bob's start without Ada's call", || {
+				client.status().is_live() && client.status().queued == 0 && queue.calls().is_empty()
+			})
+			.await;
+			assert_eq!(note_bodies(&db).await, [] as [String; 0]);
+		})
+		.await;
+
+	// The same identity still replays what it queued.
+	clients.outage(true);
+	LocalSet::new()
+		.run_until(async {
+			let client = clients.client(&config);
+			let _pending = client.mutate(
+				"l6_write_as",
+				json!({ "body": "bob's own" }),
+				Some("k-own".into()),
+			);
+			wait_for("the device's copy", || !queue.calls().is_empty()).await;
+		})
+		.await;
+
+	clients.outage(false);
+	LocalSet::new()
+		.run_until(async {
+			let client = clients.client(&config);
+			wait_for("the replay as Bob", || {
+				client.status().is_live() && client.status().queued == 0
+			})
+			.await;
+			let notes = Note::query()
+				.order_by(|note| note.id.asc())
+				.all(&db)
+				.await
+				.unwrap();
+			assert_eq!(notes.len(), 1);
+			assert_eq!(notes[0].owner.as_deref(), Some("bob"), "as Bob, not Ada");
+			assert_eq!(notes[0].body, "bob's own");
 			assert_eq!(queue.calls(), [] as [QueuedCall; 0]);
 		})
 		.await;
@@ -1268,6 +1410,7 @@ on_sqlite!(
 	pages_stay_put,
 	the_offline_queue,
 	replaying_after_a_restart,
+	a_queued_mutation_stays_with_its_identity,
 	reauthenticating,
 	streams_through_the_client,
 );
@@ -1289,6 +1432,7 @@ async fn on_postgres() {
 	pages_stay_put(fresh().await).await;
 	the_offline_queue(fresh().await).await;
 	replaying_after_a_restart(fresh().await).await;
+	a_queued_mutation_stays_with_its_identity(fresh().await).await;
 	reauthenticating(fresh().await).await;
 	streams_through_the_client(fresh().await).await;
 }

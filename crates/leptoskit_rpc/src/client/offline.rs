@@ -34,6 +34,12 @@ pub struct QueuedCall {
 	/// A mutation's idempotency key, which makes its replay run once.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub key: Option<String>,
+	/// A stamp of the identity that dispatched the call, so a client that
+	/// starts or reconnects as somebody else drops it instead of sending it
+	/// under the new identity. Records written before the stamp load as
+	/// `None`, which only a client without credentials keeps.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub as_identity: Option<String>,
 }
 
 /// What kind of call a [`QueuedCall`] is.
@@ -215,10 +221,23 @@ mod tests {
 			name: "send".to_owned(),
 			args: serde_json::json!({ "body": "hi" }),
 			key: Some("k".to_owned()),
+			as_identity: Some("5f4c".to_owned()),
 		};
 		let text = serde_json::to_string(&call).unwrap();
 		assert_eq!(serde_json::from_str::<QueuedCall>(&text).unwrap(), call);
+		assert!(!text.contains("Bearer"), "the stamp is not the credential");
 		assert!(platform_store().is_none());
+	}
+
+	/// A record written before the stamp existed loads as unscoped, so an
+	/// old queue still deserializes.
+	#[test]
+	fn a_record_without_a_stamp_loads_as_unscoped() {
+		let call: QueuedCall = serde_json::from_str(
+			r#"{"kind":"mutation","name":"send","args":{"body":"hi"},"key":"k"}"#,
+		)
+		.unwrap();
+		assert_eq!(call.as_identity, None);
 	}
 
 	#[test]
@@ -230,6 +249,7 @@ mod tests {
 			name: "charge".to_owned(),
 			args: Value::Null,
 			key: None,
+			as_identity: None,
 		}]));
 		assert_eq!(other.calls().len(), 1);
 		let loaded = futures::executor::block_on(other.load());
