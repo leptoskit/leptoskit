@@ -194,6 +194,12 @@ pub enum AuthError {
 	/// server's logs.
 	#[error("the domain's DNS records couldn't be read: {0}")]
 	Dns(String),
+	/// An organization's single sign-on issuer couldn't be read: no
+	/// discovery document there, one naming another issuer, or one with an
+	/// endpoint that isn't `https`. The message says which, for whoever is
+	/// setting it up.
+	#[error("{0}")]
+	SsoIssuer(String),
 	/// This server or this device can't do that yet, such as passkeys
 	/// without the `passkey` feature.
 	#[error("{0}")]

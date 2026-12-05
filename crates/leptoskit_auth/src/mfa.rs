@@ -101,6 +101,10 @@ struct SecondStep {
 	/// Seconds since the epoch, such as a provider's `auth_time`.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	authenticated_at: Option<i64>,
+	/// The organization the session works in once it starts, such as the
+	/// one whose single sign-on the first step went through.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	organization: Option<Id<crate::Organization>>,
 }
 
 impl SecondStep {
@@ -116,6 +120,7 @@ impl SecondStep {
 			Ok(Self {
 				then: Some(crate::passwords::Then::open(bytes)?),
 				authenticated_at: None,
+				organization: None,
 			})
 		})
 	}
@@ -363,6 +368,21 @@ impl Auth {
 		then: Option<crate::passwords::Then>,
 		authenticated_at: Option<Timestamp>,
 	) -> Result<SecondFactorChallenge> {
+		self.second_factor_challenge_in(tx, account, factors, then, authenticated_at, None)
+			.await
+	}
+
+	/// [`Auth::second_factor_challenge`], for a session that works in
+	/// `organization` once it starts.
+	pub(crate) async fn second_factor_challenge_in(
+		&self,
+		tx: &Tx,
+		account: Id<Account>,
+		factors: Vec<Factor>,
+		then: Option<crate::passwords::Then>,
+		authenticated_at: Option<Timestamp>,
+		organization: Option<Id<crate::Organization>>,
+	) -> Result<SecondFactorChallenge> {
 		let now = leptoskit_db::now();
 		let token = SessionToken::generate()?;
 		let expires_at = now + SECOND_FACTOR_LIFETIME;
@@ -380,8 +400,12 @@ impl Auth {
 		let step = SecondStep {
 			then,
 			authenticated_at: authenticated_at.map(|at| at.timestamp()),
+			organization,
 		};
-		let state = if step.then.is_some() || step.authenticated_at.is_some() {
+		let state = if step.then.is_some()
+			|| step.authenticated_at.is_some()
+			|| step.organization.is_some()
+		{
 			let context = crate::passkeys::ceremony_context(Purpose::SecondFactor, &subject, &hash);
 			Some(self.inner.keys.seal(&context, &step.seal()?)?)
 		} else {
@@ -575,6 +599,7 @@ impl Auth {
 		// or earlier, when a provider said the person authenticated there
 		// before that.
 		let mut authenticated_at = challenge.created_at;
+		let mut organization = None;
 
 		if let Some(sealed) = &challenge.state {
 			let context = crate::passkeys::ceremony_context(
@@ -594,12 +619,23 @@ impl Auth {
 			if let Some(then) = step.then {
 				self.then(tx, account, then, request).await?;
 			}
+
+			organization = step.organization;
 		}
 
 		let now = leptoskit_db::now();
-		let sign_in = self
+		#[cfg_attr(not(feature = "organizations"), allow(unused_mut))]
+		let mut sign_in = self
 			.start_session(tx, account, Aal::Two, authenticated_at, Some(now), request)
 			.await?;
+
+		#[cfg(feature = "organizations")]
+		if let Some(organization) = organization {
+			self.work_in(tx, &mut sign_in, organization).await?;
+		}
+
+		#[cfg(not(feature = "organizations"))]
+		let _ = organization;
 		record(tx, Some(account), EventKind::SignedIn, request).await?;
 
 		if used == Used::RecoveryCode {
@@ -1547,14 +1583,17 @@ mod tests {
 
 	#[test]
 	fn a_second_step_keeps_when_the_first_happened_and_reads_older_ones() {
+		let organization = Id::new();
 		let step = SecondStep {
 			then: Some(crate::passwords::Then::ResetPassword {
 				hash: "hash".into(),
 			}),
 			authenticated_at: Some(1_800_000_000),
+			organization: Some(organization),
 		};
 		let opened = SecondStep::open(&step.seal().unwrap()).unwrap();
 		assert_eq!(opened.authenticated_at, Some(1_800_000_000));
+		assert_eq!(opened.organization, Some(organization));
 		assert!(matches!(
 			opened.then,
 			Some(crate::passwords::Then::ResetPassword { hash }) if hash == "hash"
@@ -1563,6 +1602,7 @@ mod tests {
 		// A step sealed before it kept a time held only what to do next.
 		let older = SecondStep::open(br#"{"ResetPassword":{"hash":"old"}}"#).unwrap();
 		assert_eq!(older.authenticated_at, None);
+		assert_eq!(older.organization, None);
 		assert!(matches!(
 			older.then,
 			Some(crate::passwords::Then::ResetPassword { hash }) if hash == "old"

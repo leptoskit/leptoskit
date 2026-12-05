@@ -506,6 +506,12 @@ pub(crate) trait Api: Send + Sync + 'static {
 	) -> Pending<'_, Vec<crate::MembershipRequestInfo>> {
 		Box::pin(remote::membership_requests(self, organization))
 	}
+	fn organization_sso(
+		&self,
+		organization: Id<crate::Organization>,
+	) -> Pending<'_, Option<crate::SsoConnectionInfo>> {
+		Box::pin(remote::organization_sso(self, organization))
+	}
 	fn organization_suggestions(&self) -> Pending<'_, Vec<crate::OrganizationSuggestion>> {
 		Box::pin(remote::organization_suggestions(self))
 	}

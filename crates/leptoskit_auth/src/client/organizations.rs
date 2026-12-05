@@ -46,6 +46,10 @@ use crate::OrganizationInfo;
 use crate::OrganizationSuggestion;
 use crate::PendingInvitation;
 use crate::RoleInfo;
+use crate::SaveSsoConnection;
+use crate::SsoConnectionInfo;
+use crate::SsoLookup;
+use crate::SsoRoute;
 use crate::UpdateDomain;
 use crate::UpdateOrganization;
 
@@ -140,6 +144,16 @@ pub fn membership_requests()
 -> QueryScope<Id<Organization>, Vec<MembershipRequestInfo>, ErrorResponse> {
 	QueryScope::new(|organization: Id<Organization>| async move {
 		api().membership_requests(organization).await
+	})
+}
+
+/// An organization's single sign-on, if it has one: its provider, the
+/// redirect URI to register there, and the domains it signs people in for.
+/// Needs `sso:manage`, which only owners have unless the app gives it.
+pub fn organization_sso() -> QueryScope<Id<Organization>, Option<SsoConnectionInfo>, ErrorResponse>
+{
+	QueryScope::new(|organization: Id<Organization>| async move {
+		api().organization_sso(organization).await
 	})
 }
 
@@ -654,6 +668,79 @@ pub fn decline_membership_request() -> MutationScope<RequestOf, (), ErrorRespons
 	})
 }
 
+/// The single sign-on [`save_organization_sso`] sets up for an
+/// organization.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SsoChange {
+	/// The organization.
+	pub organization: Id<Organization>,
+	/// Its provider, and whether it's on.
+	pub save: SaveSsoConnection,
+}
+
+/// Refetches an organization's single sign-on after it changed.
+async fn sso_changed(client: &QueryClient, organization: &Id<Organization>) {
+	client
+		.invalidate_query(&organization_sso(), organization)
+		.await;
+}
+
+/// Sets up an organization's single sign-on, or changes it. Needs
+/// `sso:manage` and a fresh sign-in. The server reads the issuer's
+/// discovery document first. Fails with `organization_refused` for a
+/// missing name or client ID, or an issuer that isn't `https` on the
+/// public internet, `sso_issuer` when the discovery document can't be read
+/// or doesn't check out, or `fresh_sign_in_required`.
+pub fn save_organization_sso() -> MutationScope<SsoChange, SsoConnectionInfo, ErrorResponse> {
+	MutationScope::new(|input: SsoChange| async move {
+		request::<SsoConnectionInfo>(
+			Method::Post,
+			format!("/auth/organizations/{}/sso", input.organization),
+			Some(json(&input.save)),
+		)
+		.await
+	})
+	.with_on_success(|args| {
+		args.client.set_query_data(
+			&organization_sso(),
+			args.variables.organization,
+			Some(args.data.clone()),
+		);
+	})
+}
+
+/// Takes away an organization's single sign-on: its people sign in the
+/// other ways the app offers. Needs `sso:manage`.
+pub fn remove_organization_sso() -> MutationScope<Id<Organization>, (), ErrorResponse> {
+	MutationScope::new(|organization: Id<Organization>| async move {
+		act(
+			Method::Delete,
+			format!("/auth/organizations/{organization}/sso"),
+			None,
+		)
+		.await
+	})
+	.with_on_success_async(|args| async move {
+		sso_changed(&args.client, &args.variables).await;
+	})
+}
+
+/// Where someone signs in whose address is the one given: its
+/// organization's single sign-on, when the address is at a domain one
+/// proved by DNS and its sign-on is on; `None` otherwise. Start it with
+/// [`start_provider`](super::start_provider) and the route's provider.
+/// Works signed out.
+pub fn sso_lookup() -> MutationScope<String, Option<SsoRoute>, ErrorResponse> {
+	MutationScope::new(|email: String| async move {
+		request(
+			Method::Post,
+			"/auth/sso/lookup".into(),
+			Some(json(&SsoLookup { email })),
+		)
+		.await
+	})
+}
+
 /// Has the session work in another organization, or in none. The active
 /// organization query holds the answer at once; the app's own queries that
 /// depend on it should key on its ID.
@@ -718,6 +805,14 @@ pub(super) mod remote {
 		organization: Id<Organization>,
 	) -> Result<Vec<DomainInfo>, ErrorResponse> {
 		let path = format!("/auth/organizations/{organization}/domains");
+		ask(api, Method::Get, path, None).await
+	}
+
+	pub(in super::super) async fn organization_sso<A: Api + ?Sized>(
+		api: &A,
+		organization: Id<Organization>,
+	) -> Result<Option<SsoConnectionInfo>, ErrorResponse> {
+		let path = format!("/auth/organizations/{organization}/sso");
 		ask(api, Method::Get, path, None).await
 	}
 

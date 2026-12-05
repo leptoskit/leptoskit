@@ -362,6 +362,12 @@ pub enum EventKind {
 	/// They asked to join an organization whose domain their address is
 	/// at. `detail` names it.
 	OrganizationJoinRequested,
+	/// They set up or changed an organization's single sign-on. `detail`
+	/// names the organization.
+	SsoConnectionSaved,
+	/// They removed an organization's single sign-on. `detail` names the
+	/// organization.
+	SsoConnectionRemoved,
 }
 
 /// The audit trail: what happened to an account, and from where. Never
@@ -822,6 +828,44 @@ pub struct MembershipRequest {
 	pub created_at: Timestamp,
 }
 
+/// An organization's single sign-on: its people sign in at their company's
+/// identity provider, such as Okta or Entra ID, over OpenID Connect. Only
+/// addresses at the domains the organization proved by DNS sign in through
+/// it, and someone typing one is sent there.
+#[table(name = "sso_connections", pack = "auth", unique(organization_id))]
+#[policy(select, |_, _| leptoskit_db::Expr::never())]
+pub struct SsoConnection {
+	pub id: Id<Self>,
+	#[db(on_delete = cascade)]
+	pub organization_id: Id<Organization>,
+	/// What people call the provider, such as "Okta".
+	#[db(min_len = 1, max_len = 100)]
+	pub name: String,
+	/// The provider's issuer, an `https` URL, whose discovery document
+	/// names its endpoints.
+	#[db(min_len = 9, max_len = 2048)]
+	pub issuer: String,
+	/// The app's client ID there.
+	#[db(min_len = 1, max_len = 512)]
+	pub client_id: String,
+	/// The client secret, sealed with the server's keys. `None` for a
+	/// public client, which PKCE alone protects.
+	#[db(private)]
+	pub client_secret: Option<Vec<u8>>,
+	/// Whether people sign in through it now.
+	pub enabled: bool,
+	/// Whether the provider saying it asked for a second factor (its ID
+	/// token's `amr`) counts as the app's second step.
+	pub trust_idp_mfa: bool,
+	/// Who set it up, while their account exists.
+	#[db(on_delete = set_null, private)]
+	pub created_by: Option<Id<Account>>,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+	#[db(updated_at)]
+	pub updated_at: Timestamp,
+}
+
 leptoskit_db::schema_pack!(
 	name = "auth",
 	tables = [
@@ -844,5 +888,6 @@ leptoskit_db::schema_pack!(
 		Invitation,
 		OrganizationDomain,
 		MembershipRequest,
+		SsoConnection,
 	],
 );

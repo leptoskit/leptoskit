@@ -291,6 +291,11 @@ impl Auth {
 			router = organization_routes(router);
 		}
 
+		#[cfg(all(feature = "organizations", feature = "oauth"))]
+		if self.has_organizations() {
+			router = sso_routes(router);
+		}
+
 		if self.has_operators() {
 			router = router
 				.route("/auth/operator/accounts", get(operator_search))
@@ -965,6 +970,7 @@ impl AuthError {
 			Self::InvalidInvitation => (StatusCode::NOT_FOUND, "invalid_invitation"),
 			Self::DomainUnproven => (StatusCode::CONFLICT, "domain_unproven"),
 			Self::Dns(_) => (StatusCode::BAD_GATEWAY, "dns"),
+			Self::SsoIssuer(_) => (StatusCode::UNPROCESSABLE_ENTITY, "sso_issuer"),
 			Self::Unsupported(_) => (StatusCode::NOT_IMPLEMENTED, "unsupported"),
 			Self::Mail(_) => (StatusCode::BAD_GATEWAY, "mail"),
 			Self::SignUp(_) => (StatusCode::UNPROCESSABLE_ENTITY, "sign_up"),
@@ -3077,6 +3083,60 @@ async fn decline_invitation(
 ) -> Result<StatusCode, AuthError> {
 	auth.decline_invitation(&me, invitation).await?;
 	Ok(StatusCode::NO_CONTENT)
+}
+
+/// The routes of organizations' single sign-on.
+#[cfg(all(feature = "organizations", feature = "oauth"))]
+fn sso_routes(router: Router<Auth>) -> Router<Auth> {
+	router
+		.route(
+			"/auth/organizations/{id}/sso",
+			get(organization_sso)
+				.post(save_organization_sso)
+				.delete(remove_organization_sso),
+		)
+		.route("/auth/sso/lookup", post(sso_lookup))
+}
+
+#[cfg(all(feature = "organizations", feature = "oauth"))]
+async fn organization_sso(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	Path(id): Path<Id<crate::Organization>>,
+) -> Result<Json<Option<crate::SsoConnectionInfo>>, AuthError> {
+	Ok(Json(auth.organization_sso(&me, id).await?))
+}
+
+#[cfg(all(feature = "organizations", feature = "oauth"))]
+async fn save_organization_sso(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Path(id): Path<Id<crate::Organization>>,
+	Json(body): Json<crate::SaveSsoConnection>,
+) -> Result<Json<crate::SsoConnectionInfo>, AuthError> {
+	Ok(Json(
+		auth.save_organization_sso(&me, id, &body, &request).await?,
+	))
+}
+
+#[cfg(all(feature = "organizations", feature = "oauth"))]
+async fn remove_organization_sso(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Path(id): Path<Id<crate::Organization>>,
+) -> Result<StatusCode, AuthError> {
+	auth.remove_organization_sso(&me, id, &request).await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(all(feature = "organizations", feature = "oauth"))]
+async fn sso_lookup(
+	State(auth): State<Auth>,
+	Json(body): Json<crate::SsoLookup>,
+) -> Result<Json<Option<crate::SsoRoute>>, AuthError> {
+	Ok(Json(auth.sso_for_email(&body.email).await?))
 }
 
 #[cfg(feature = "organizations")]

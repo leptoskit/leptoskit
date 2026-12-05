@@ -333,6 +333,14 @@ fn what(kind: EventKind, detail: Option<&str>) -> String {
 		EventKind::OrganizationJoinRequested => {
 			named("Asked to join an organization", "Asked to join")
 		}
+		EventKind::SsoConnectionSaved => named(
+			"Set up an organization's single sign-on",
+			"Set up single sign-on for",
+		),
+		EventKind::SsoConnectionRemoved => named(
+			"Removed an organization's single sign-on",
+			"Removed single sign-on from",
+		),
 	}
 }
 
