@@ -15,6 +15,7 @@ use super::identity::client;
 use super::jobs;
 use super::jobs::Queue;
 use super::jobs::StoredInput;
+use super::organizations::Org;
 use super::projects::environment;
 use super::services;
 use super::storage::archive_key;
@@ -25,7 +26,6 @@ use crate::operator::JobState;
 use crate::publishing::PublicationSummary;
 use crate::tables::Environment;
 use crate::tables::Job;
-use crate::tables::Organization;
 use crate::tables::Project;
 use crate::tables::Secret;
 use crate::workers::APPLE_STORES;
@@ -430,11 +430,7 @@ pub(crate) async fn credentials(
 	else {
 		return Ok(Err("its project was removed".to_owned()));
 	};
-	let Some(organization) = Organization::query()
-		.filter(|row| row.id.eq(project.organization_id))
-		.first(tx)
-		.await?
-	else {
+	let Some(organization) = Org::find(tx, project.organization_id).await? else {
 		return Ok(Err("its organisation was removed".to_owned()));
 	};
 

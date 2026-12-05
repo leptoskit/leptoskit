@@ -30,6 +30,7 @@
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 
+use leptoskit_auth::Organization;
 use leptoskit_cloud_runtime::Observed;
 use leptoskit_db::Id;
 use leptoskit_db::Timestamp;
@@ -51,7 +52,6 @@ use crate::tables::LogUsage;
 use crate::tables::MeterState;
 use crate::tables::NewMeterState;
 use crate::tables::NewUsageTotal;
-use crate::tables::Organization;
 use crate::tables::Project;
 use crate::tables::SourceArchive;
 use crate::tables::UsageTotal;

@@ -12,6 +12,7 @@ use super::audit;
 use super::audit::Actor;
 use super::authorize;
 use super::identity::client;
+use super::organizations::Org;
 use super::projects::environment;
 use super::services;
 use super::vault::Place;
@@ -30,7 +31,6 @@ use crate::tables::Job;
 use crate::tables::NewSecret;
 use crate::tables::NewSecretLease;
 use crate::tables::NewVariable;
-use crate::tables::Organization;
 use crate::tables::Project;
 use crate::tables::Secret;
 use crate::tables::Worker;
@@ -591,7 +591,7 @@ pub(crate) async fn missing(
 pub(crate) struct Lessee<'a> {
 	pub(crate) job: &'a Job,
 	pub(crate) worker: Id<Worker>,
-	pub(crate) organization: &'a Organization,
+	pub(crate) organization: &'a Org,
 	pub(crate) project: &'a Project,
 	pub(crate) environment: &'a Environment,
 }

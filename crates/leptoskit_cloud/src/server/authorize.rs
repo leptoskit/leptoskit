@@ -13,17 +13,18 @@ use leptoskit_rpc as rpc;
 
 use super::identity::Caller;
 use super::identity::caller;
+use super::organizations::Directory;
+use super::organizations::Org;
+use super::organizations::membership_of;
 use crate::access::Permission;
 use crate::access::Role;
-use crate::tables::Membership;
-use crate::tables::Organization;
 use crate::tables::Project;
 
 /// What a caller may do in an organisation, after the checks.
 #[derive(Clone, Debug)]
 pub(crate) struct Access {
 	pub(crate) caller: Caller,
-	pub(crate) organization: Organization,
+	pub(crate) organization: Org,
 	/// The person's role, or the role of the person a token acts for, as
 	/// it is now.
 	pub(crate) role: Role,
@@ -96,7 +97,7 @@ pub(crate) fn person_required(what: &str) -> rpc::Error {
 /// `Unauthorized` for an anonymous caller; `NotFound` for an organisation
 /// they can't see; `Forbidden` when they may not do this.
 pub(crate) async fn organization(
-	db: &impl leptoskit_db::Read,
+	db: &impl Directory,
 	context: &Context,
 	slug: &str,
 	permission: Permission,
@@ -114,7 +115,7 @@ pub(crate) async fn organization(
 /// As [`organization`], and `NotFound` for a project they can't see, which
 /// includes every other project for a project-bound token.
 pub(crate) async fn project(
-	db: &impl leptoskit_db::Read,
+	db: &impl Directory,
 	context: &Context,
 	organization: &str,
 	project: &str,
@@ -150,7 +151,7 @@ pub(crate) async fn project(
 /// The organisation `slug` names, if the caller is in it or it's their
 /// token's, with the caller's current role. Nothing about permissions yet.
 pub(crate) async fn visible_organization(
-	db: &impl leptoskit_db::Read,
+	db: &impl Directory,
 	context: &Context,
 	slug: &str,
 ) -> rpc::Result<Access> {
@@ -160,11 +161,7 @@ pub(crate) async fn visible_organization(
 			"organization_not_found: there is no organisation `{slug}` that you can see"
 		))
 	};
-	let organization = Organization::query()
-		.filter(|organization| organization.slug.eq(slug))
-		.first(db)
-		.await?
-		.ok_or_else(not_found)?;
+	let organization = Org::by_slug(db, slug).await?.ok_or_else(not_found)?;
 
 	if let Some(token) = caller.token()
 		&& token.organization != organization.id
@@ -172,18 +169,14 @@ pub(crate) async fn visible_organization(
 		return Err(not_found());
 	}
 
-	let account = caller.account();
-	let organization_id = organization.id;
-	let membership = Membership::query()
-		.filter(|member| member.organization_id.eq(organization_id) & member.account_id.eq(account))
-		.first(db)
+	let (_, role) = membership_of(db, organization.id, caller.account())
 		.await?
 		.ok_or_else(not_found)?;
 
 	Ok(Access {
 		caller,
 		organization,
-		role: membership.role,
+		role,
 	})
 }
 

@@ -15,6 +15,7 @@
 use std::collections::HashMap;
 use std::future::Future;
 
+use leptoskit_auth::Organization;
 use leptoskit_axum::axum::body::Body;
 use leptoskit_axum::axum::extract::State;
 use leptoskit_axum::axum::http::HeaderMap;
@@ -32,6 +33,7 @@ use super::authorize;
 use super::identity::client;
 use super::jobs;
 use super::metering;
+use super::organizations::Org;
 use super::payments;
 use super::payments::Checkout;
 use super::payments::Event;
@@ -68,7 +70,6 @@ use crate::tables::MeterExport;
 use crate::tables::NewBillingAccount;
 use crate::tables::NewMeterExport;
 use crate::tables::NewPaymentEvent;
-use crate::tables::Organization;
 use crate::tables::PaymentEvent;
 
 /// Where the payment provider sends its events.
@@ -774,10 +775,7 @@ async fn apply(
 	}
 
 	account.save(tx).await?;
-	let mut organization = Organization::query()
-		.filter(|row| row.id.eq(organization_id))
-		.one(tx)
-		.await?;
+	let mut organization = Org::one(tx, organization_id).await?;
 	let mut woke = false;
 	let moved = plans::settle(tx, &mut organization).await?;
 
@@ -1029,10 +1027,7 @@ async fn misplaced(services: &Services, most: u64) -> rpc::Result<Vec<BillingAcc
 		let page_len = accounts.len();
 		cursor = accounts.last().map(|row| row.id);
 		let ids: Vec<Id<Organization>> = accounts.iter().map(|row| row.organization_id).collect();
-		let written = Organization::query()
-			.filter(|row| row.id.in_list(ids))
-			.all(db)
-			.await?;
+		let written = Org::all_of(db, ids).await?;
 		let mut decided = written.clone();
 		plans::current(db, decided.iter_mut()).await?;
 		let mut wrong: Vec<Id<Organization>> = written
@@ -1879,10 +1874,7 @@ async fn commit_solana_subscription(
 		}
 	};
 
-	let mut organization = Organization::query()
-		.filter(|row| row.id.eq(organization_id))
-		.one(cx.tx())
-		.await?;
+	let mut organization = Org::one(cx.tx(), organization_id).await?;
 	let mut woke = false;
 	let moved = plans::settle(cx.tx(), &mut organization).await?;
 
@@ -2242,10 +2234,7 @@ pub(crate) async fn apply_synced_solana(
 
 				billing_account.subscribed_plan = paid_for;
 				billing_account.save(tx).await?;
-				let mut organization = Organization::query()
-					.filter(|row| row.id.eq(organization_id))
-					.one(tx)
-					.await?;
+				let mut organization = Org::one(tx, organization_id).await?;
 				let Some(from) = plans::settle(tx, &mut organization).await? else {
 					return Ok(false);
 				};
@@ -2261,10 +2250,7 @@ pub(crate) async fn apply_synced_solana(
 
 			billing_account.subscribed_plan = None;
 			billing_account.save(tx).await?;
-			let mut organization = Organization::query()
-				.filter(|row| row.id.eq(organization_id))
-				.one(tx)
-				.await?;
+			let mut organization = Org::one(tx, organization_id).await?;
 			// A grant that hasn't ended keeps the organisation on its plan.
 			let Some(from) = plans::settle(tx, &mut organization).await? else {
 				return Ok(false);

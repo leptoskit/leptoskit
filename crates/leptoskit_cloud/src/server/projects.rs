@@ -487,7 +487,7 @@ pub(crate) async fn delete_environment(
 /// many removals it queued.
 async fn before_removal(
 	cx: &rpc::MutationCx,
-	organization: &crate::tables::Organization,
+	organization: &super::organizations::Org,
 	project: &Project,
 ) -> rpc::Result<usize> {
 	let project_id = project.id;

@@ -3,7 +3,13 @@
 use std::time::Duration;
 
 use leptoskit_auth::Account;
+use leptoskit_auth::Invitation;
+use leptoskit_auth::InvitationOutcome;
+use leptoskit_auth::InvitationRow;
 use leptoskit_auth::Mailer as _;
+use leptoskit_auth::Membership;
+use leptoskit_auth::Organization;
+use leptoskit_auth::organization_rows;
 use leptoskit_db::Id;
 use leptoskit_rpc as rpc;
 use uuid::Uuid;
@@ -15,6 +21,11 @@ use super::identity::Caller;
 use super::identity::caller;
 use super::identity::client;
 use super::jobs;
+use super::organizations::Directory;
+use super::organizations::NewOrg;
+use super::organizations::Org;
+use super::organizations::membership_of;
+use super::organizations::writing;
 use super::secret;
 use super::services;
 use crate::access::Permission;
@@ -27,12 +38,6 @@ use crate::account::PendingInvitation;
 use crate::account::WhoAmI;
 use crate::tables::ApiToken;
 use crate::tables::Deployment;
-use crate::tables::Invitation;
-use crate::tables::Membership;
-use crate::tables::NewInvitation;
-use crate::tables::NewMembership;
-use crate::tables::NewOrganization;
-use crate::tables::Organization;
 use crate::tables::Project;
 
 /// How long an invitation's link works.
@@ -66,10 +71,7 @@ pub(crate) async fn whoami(cx: &rpc::QueryCx) -> rpc::Result<WhoAmI> {
 			None,
 		),
 		Caller::Token(token) => {
-			let organization = Organization::query()
-				.filter(|row| row.id.eq(token.organization))
-				.one(cx.db())
-				.await?;
+			let organization = Org::get(cx.db(), token.organization).await?;
 			let project = match token.project {
 				Some(project) => Some(
 					Project::query()
@@ -123,14 +125,14 @@ pub(crate) async fn organizations(cx: &rpc::QueryCx) -> rpc::Result<Vec<Organiza
 
 /// Every organisation `caller` can see, with their role in each.
 async fn visible_organizations(
-	db: &impl leptoskit_db::Read,
+	db: &impl Directory,
 	caller: &Caller,
 ) -> rpc::Result<Vec<OrganizationSummary>> {
 	let account = caller.account();
 	let memberships = Membership::query()
 		.filter(|member| member.account_id.eq(account))
 		.order_by(|member| member.created_at.asc())
-		.all(db)
+		.all(&db.directory()?)
 		.await?;
 	let mut out = Vec::with_capacity(memberships.len());
 
@@ -142,19 +144,22 @@ async fn visible_organizations(
 			continue;
 		}
 
-		let mut organization = Organization::query()
-			.filter(|row| row.id.eq(membership.organization_id))
-			.one(db)
-			.await?;
+		// Auth's organisations the cloud doesn't keep aren't its.
+		let Some(mut organization) = Org::find(db, membership.organization_id).await? else {
+			continue;
+		};
 		// The plan in force now, not one an ended grant left behind.
 		super::plans::current(db, [&mut organization]).await?;
-		out.push(summary(&organization, membership.role));
+		out.push(summary(
+			&organization,
+			Role::from_auth_name(&membership.role),
+		));
 	}
 
 	Ok(out)
 }
 
-pub(crate) fn summary(organization: &Organization, role: Role) -> OrganizationSummary {
+pub(crate) fn summary(organization: &Org, role: Role) -> OrganizationSummary {
 	OrganizationSummary {
 		id: organization.id.uuid(),
 		slug: organization.slug.clone(),
@@ -218,23 +223,18 @@ pub(crate) async fn create_organization(
 	check_organization_slug(&slug)?;
 	let name = check_name(&name)?;
 	super::billing::refuse_another_organization(cx.tx(), services.shipping(), *account).await?;
-	let organization = NewOrganization {
-		slug: slug.clone(),
-		name,
-		plan: super::personal::STARTING_PLAN.to_owned(),
-		personal_owner: None,
-		created_by: *account,
-	}
-	.insert(cx.tx())
+	let organization = Org::create(
+		cx.tx(),
+		NewOrg {
+			slug: &slug,
+			name: &name,
+			plan: super::personal::STARTING_PLAN,
+			personal_owner: None,
+			owner: *account,
+		},
+	)
 	.await
-	.map_err(|error| slug_taken(error, &slug))?;
-	NewMembership {
-		organization_id: organization.id,
-		account_id: *account,
-		role: Role::Owner,
-	}
-	.insert(cx.tx())
-	.await?;
+	.map_err(|error| auth_refusal(error, &slug))?;
 	audit::record(
 		cx.tx(),
 		&Actor::from(caller),
@@ -290,9 +290,10 @@ pub(crate) async fn rename_organization(
 
 	row.slug.clone_from(&new_slug);
 	row.name.clone_from(&new_name);
-	row.save(cx.tx())
+	organization_rows(&writing(cx.tx())?)
+		.rename(row.id, &new_slug, &new_name)
 		.await
-		.map_err(|error| slug_taken(error, &new_slug))?;
+		.map_err(|error| auth_refusal(error, &new_slug))?;
 	audit::record(
 		cx.tx(),
 		&Actor::from(&access.caller),
@@ -313,7 +314,7 @@ pub(crate) async fn rename_organization(
 /// no longer finds it.
 async fn refuse_while_deploying(
 	db: &impl leptoskit_db::Read,
-	organization: &Organization,
+	organization: &Org,
 ) -> rpc::Result<()> {
 	let organization_id = organization.id;
 
@@ -350,6 +351,19 @@ fn rename_target(old_slug: &str, new_slug: &str, old_name: &str, new_name: &str)
 	changes.join("; ")
 }
 
+/// Auth's refusal of a slug or name as the cloud says it: `Conflict`
+/// (`slug_taken`) for a slug in use, `Invalid` for one auth won't keep, and
+/// anything else as itself.
+pub(crate) fn auth_refusal(error: leptoskit_auth::AuthError, slug: &str) -> rpc::Error {
+	match error {
+		leptoskit_auth::AuthError::SlugTaken => {
+			rpc::Error::conflict(format!("slug_taken: `{slug}` is taken; choose another"))
+		}
+		leptoskit_auth::AuthError::Db(error) => error.into(),
+		other => rpc::Error::invalid(format!("invalid_slug: {other}")),
+	}
+}
+
 /// A unique violation on a slug as `Conflict` (`slug_taken`); anything else
 /// as itself.
 pub(crate) fn slug_taken(error: leptoskit_db::DbError, slug: &str) -> rpc::Error {
@@ -370,19 +384,14 @@ pub(crate) async fn members(cx: &rpc::QueryCx, organization: &str) -> rpc::Resul
 	)
 	.await?;
 	let services = services(cx.context())?;
-	let organization_id = access.organization.id;
-	let rows = Membership::query()
-		.filter(|member| member.organization_id.eq(organization_id))
-		.order_by(|member| member.created_at.asc())
-		.all(cx.db())
-		.await?;
+	let rows = super::organizations::members_of(cx.db(), access.organization.id).await?;
 	let mut out = Vec::with_capacity(rows.len());
 
-	for row in rows {
+	for (row, role) in rows {
 		out.push(Member {
 			account: row.account_id.uuid(),
 			email: super::primary_email(services.db(), row.account_id).await?,
-			role: row.role,
+			role,
 			joined_at: row.created_at,
 		});
 	}
@@ -391,11 +400,9 @@ pub(crate) async fn members(cx: &rpc::QueryCx, organization: &str) -> rpc::Resul
 }
 
 /// An address as invitations keep it: trimmed, lowercased, and checked.
-fn normalize_email(email: &str) -> rpc::Result<String> {
-	let normalized = email.trim().to_ascii_lowercase();
-	leptoskit_db::Email::parse(&normalized)
-		.map_err(|_| rpc::Error::invalid("invalid_email: that isn't an email address"))?;
-	Ok(normalized)
+fn normalize_email(email: &str) -> rpc::Result<leptoskit_db::Email> {
+	leptoskit_db::Email::parse(email.trim().to_ascii_lowercase())
+		.map_err(|_| rpc::Error::invalid("invalid_email: that isn't an email address"))
 }
 
 /// Refuses an invitation to `email` once `organization` has mailed it
@@ -408,9 +415,9 @@ fn normalize_email(email: &str) -> rpc::Result<String> {
 /// reach the limit, saying how long until the oldest leaves the window;
 /// when the database fails.
 async fn check_invitation_mail(
-	tx: &impl leptoskit_db::Read,
+	tx: &impl Directory,
 	organization: Id<Organization>,
-	email: &str,
+	email: &leptoskit_db::Email,
 ) -> rpc::Result<()> {
 	let now = leptoskit_db::now();
 	let window = super::delta(INVITATION_MAIL_WINDOW);
@@ -422,7 +429,7 @@ async fn check_invitation_mail(
 		})
 		.order_by(|row| row.created_at.asc())
 		.limit(MAX_INVITATION_MAIL_PER_ADDRESS)
-		.all(tx)
+		.all(&tx.directory()?)
 		.await?;
 	let sent = u64::try_from(mailed.len()).unwrap_or(u64::MAX);
 
@@ -463,31 +470,26 @@ pub(crate) async fn invite_member(
 	let email = normalize_email(&email)?;
 	let organization_id = access.organization.id;
 	let now = leptoskit_db::now();
+	let directory = writing(cx.tx())?;
 	// Inviting an address again replaces its pending invitations, which is
 	// revoking each: the caller needs the authority to revoke every one,
 	// so an admin can't cancel an owner's invitation this way.
 	let replaced = Invitation::query()
 		.filter(|row| {
 			row.organization_id.eq(organization_id)
-				& row.email.eq(email.clone())
-				& row.accepted_at.is_null()
-				& row.revoked_at.is_null()
+				& row.email.eq(&email)
+				& row.closed_at.is_null()
 				& row.expires_at.gt(now)
 		})
-		.all(cx.tx())
+		.all(&directory)
 		.await?;
 
 	for row in &replaced {
-		access.require_to_give(row.role)?;
+		access.require_to_give(Role::from_auth_name(&row.role))?;
 	}
 
 	for row in &replaced {
-		let id = row.id;
-		Invitation::update()
-			.filter(|row| row.id.eq(id))
-			.set(|row| row.revoked_at, Some(now))
-			.run(cx.tx())
-			.await?;
+		revoke(&directory, row.id).await?;
 	}
 
 	// Inviting an address again mails it again, and replaces rather than
@@ -497,11 +499,10 @@ pub(crate) async fn invite_member(
 	let pending = Invitation::query()
 		.filter(|row| {
 			row.organization_id.eq(organization_id)
-				& row.accepted_at.is_null()
-				& row.revoked_at.is_null()
+				& row.closed_at.is_null()
 				& row.expires_at.gt(now)
 		})
-		.count(cx.tx())
+		.count(&directory)
 		.await?;
 
 	if pending >= MAX_PENDING_INVITATIONS {
@@ -513,19 +514,17 @@ pub(crate) async fn invite_member(
 
 	let token = secret::random_hex(32)
 		.map_err(|_| rpc::Error::server("the server has no randomness to make a link with"))?;
-	let invitation = NewInvitation {
-		organization_id,
-		email: email.clone(),
-		role,
-		token_hash: secret::hash(&token),
-		expires_at: now + INVITATION_LIFETIME,
-		invited_by: access.caller.account(),
-		accepted_at: None,
-		accepted_by: None,
-		revoked_at: None,
-	}
-	.insert(cx.tx())
-	.await?;
+	let invitation = organization_rows(&directory)
+		.invite(InvitationRow {
+			organization: organization_id,
+			email: &email,
+			role: role.auth_name(),
+			token_hash: &secret::hash(&token),
+			expires_at: now + INVITATION_LIFETIME,
+			invited_by: Some(access.caller.account()),
+		})
+		.await
+		.map_err(auth_error)?;
 	audit::record(
 		cx.tx(),
 		&Actor::from(&access.caller),
@@ -558,7 +557,7 @@ pub(crate) async fn invite_member(
 	let inviter = super::primary_email(cx.tx(), access.caller.account()).await?;
 	let link = format!("{}/invitations/{token}", services.origin());
 	let mail = super::emails::organization_invitation_mail(
-		email,
+		email.to_string(),
 		inviter.as_deref(),
 		&access.organization.name,
 		role,
@@ -580,11 +579,31 @@ pub(crate) async fn invite_member(
 fn pending_of(invitation: &Invitation) -> PendingInvitation {
 	PendingInvitation {
 		id: invitation.id.uuid(),
-		email: invitation.email.clone(),
-		role: invitation.role,
-		invited_by: invitation.invited_by.uuid(),
+		email: invitation.email.to_string(),
+		role: Role::from_auth_name(&invitation.role),
+		invited_by: invitation
+			.invited_by
+			.map(|id| id.uuid())
+			.unwrap_or_default(),
 		expires_at: invitation.expires_at,
 		created_at: invitation.created_at,
+	}
+}
+
+/// Takes back the invitation `id`, if it's still open.
+async fn revoke(directory: &impl leptoskit_db::Connection, id: Id<Invitation>) -> rpc::Result<()> {
+	organization_rows(directory)
+		.close_invitation(id, InvitationOutcome::Revoked)
+		.await
+		.map_err(auth_error)?;
+	Ok(())
+}
+
+/// An error from auth's tables, which only fail as the database does.
+pub(crate) fn auth_error(error: leptoskit_auth::AuthError) -> rpc::Error {
+	match error {
+		leptoskit_auth::AuthError::Db(error) => error.into(),
+		other => rpc::Error::server(other.to_string()),
 	}
 }
 
@@ -606,30 +625,40 @@ pub(crate) async fn accept_invitation(
 		)
 	};
 	let hash = secret::hash(token.trim());
+	let directory = writing(cx.tx())?;
 	let invitation = Invitation::query()
 		.filter(|row| row.token_hash.eq(hash))
-		.first(cx.tx())
+		.first(&directory)
 		.await?
 		.ok_or_else(invalid)?;
 	let now = leptoskit_db::now();
-	let organization = Organization::query()
-		.filter(|row| row.id.eq(invitation.organization_id))
-		.one(cx.tx())
-		.await?;
+	let Some(organization) = Org::find(cx.tx(), invitation.organization_id).await? else {
+		return Err(invalid());
+	};
+	let offered = Role::from_auth_name(&invitation.role);
+	// The caller must have verified the invited address: their own rows,
+	// which the auth tables' policy lets them read.
+	let verified = leptoskit_auth::EmailAddress::query()
+		.filter(|row| {
+			row.account_id.eq(account)
+				& row.address.eq(&invitation.email)
+				& row.verified_at.is_not_null()
+		})
+		.first(cx.tx())
+		.await?
+		.is_some();
 
-	if let Some(accepted_by) = invitation.accepted_by {
-		if accepted_by != account {
-			return Err(invalid());
-		}
-
-		// Accepting again answers the same.
-		let membership = membership_of(cx.tx(), organization.id, account)
+	if invitation.outcome == Some(InvitationOutcome::Accepted) {
+		// Accepting again answers the same, for whoever holds the address
+		// and is in.
+		let (_, role) = membership_of(cx.tx(), organization.id, account)
 			.await?
+			.filter(|_| verified)
 			.ok_or_else(invalid)?;
-		return Ok(summary(&organization, membership.role));
+		return Ok(summary(&organization, role));
 	}
 
-	if invitation.revoked_at.is_some() || invitation.expires_at <= now {
+	if invitation.closed_at.is_some() || invitation.expires_at <= now {
 		return Err(invalid());
 	}
 
@@ -637,25 +666,16 @@ pub(crate) async fn accept_invitation(
 	// whose inviter has left, or holds a role that can no longer give the
 	// role it offers, is no invitation. Demoting or removing someone
 	// revokes these too; this holds however their role changed.
-	let inviter = membership_of(cx.tx(), organization.id, invitation.invited_by).await?;
+	let inviter = match invitation.invited_by {
+		Some(inviter) => membership_of(cx.tx(), organization.id, inviter).await?,
+		None => None,
+	};
 
-	if !inviter.is_some_and(|inviter| inviter.role.may_give(invitation.role)) {
+	if !inviter.is_some_and(|(_, role)| role.may_give(offered)) {
 		return Err(invalid());
 	}
 
-	// The caller must have verified the invited address: their own rows,
-	// which the auth tables' policy lets them read.
-	let Ok(address) = leptoskit_db::Email::parse(&invitation.email) else {
-		return Err(invalid());
-	};
-	let verified = leptoskit_auth::EmailAddress::query()
-		.filter(|row| {
-			row.account_id.eq(account) & row.address.eq(address) & row.verified_at.is_not_null()
-		})
-		.first(cx.tx())
-		.await?;
-
-	if verified.is_none() {
+	if !verified {
 		return Err(rpc::Error::forbidden(
 			"wrong_email: sign in with the address this invitation was sent to, and verify it",
 		));
@@ -663,26 +683,24 @@ pub(crate) async fn accept_invitation(
 
 	// Someone already in keeps their role. An acceptance racing this one to
 	// the membership retries, and answers as accepting again does.
-	let role = if let Some(existing) = membership_of(cx.tx(), organization.id, account).await? {
-		existing.role
+	let role = if let Some((_, existing)) = membership_of(cx.tx(), organization.id, account).await?
+	{
+		existing
 	} else {
-		NewMembership {
-			organization_id: organization.id,
-			account_id: account,
-			role: invitation.role,
-		}
-		.insert(cx.tx())
-		.await
-		.map_err(super::retry_conflict)?;
-		invitation.role
+		organization_rows(&directory)
+			.add_member(organization.id, account, offered.auth_name())
+			.await
+			.map_err(|error| match error {
+				leptoskit_auth::AuthError::Db(error) => super::retry_conflict(error),
+				other => auth_error(other),
+			})?;
+		offered
 	};
 
-	Invitation::update()
-		.filter(|row| row.id.eq(invitation.id))
-		.set(|row| row.accepted_at, Some(now))
-		.set(|row| row.accepted_by, Some(account))
-		.run(cx.tx())
-		.await?;
+	organization_rows(&directory)
+		.close_invitation(invitation.id, InvitationOutcome::Accepted)
+		.await
+		.map_err(auth_error)?;
 
 	// Team members invited into an existing organisation are automatically
 	// admitted when the control plane runs in invite-only mode.
@@ -893,17 +911,6 @@ async fn admitted_with(
 		.await
 }
 
-async fn membership_of(
-	db: &impl leptoskit_db::Read,
-	organization: Id<Organization>,
-	account: Id<Account>,
-) -> rpc::Result<Option<Membership>> {
-	Ok(Membership::query()
-		.filter(|member| member.organization_id.eq(organization) & member.account_id.eq(account))
-		.first(db)
-		.await?)
-}
-
 pub(crate) async fn invitations(
 	cx: &rpc::QueryCx,
 	organization: &str,
@@ -920,12 +927,11 @@ pub(crate) async fn invitations(
 	let rows = Invitation::query()
 		.filter(|row| {
 			row.organization_id.eq(organization_id)
-				& row.accepted_at.is_null()
-				& row.revoked_at.is_null()
+				& row.closed_at.is_null()
 				& row.expires_at.gt(now)
 		})
 		.order_by(|row| row.created_at.asc())
-		.all(cx.db())
+		.all(&cx.db().directory()?)
 		.await?;
 	Ok(rows.iter().map(pending_of).collect())
 }
@@ -944,26 +950,20 @@ pub(crate) async fn revoke_invitation(
 	.await?;
 	let organization_id = access.organization.id;
 	let id: Id<Invitation> = Id::from_uuid(invitation);
+	let directory = writing(cx.tx())?;
 	let row = Invitation::query()
 		.filter(|row| {
-			row.id.eq(id)
-				& row.organization_id.eq(organization_id)
-				& row.accepted_at.is_null()
-				& row.revoked_at.is_null()
+			row.id.eq(id) & row.organization_id.eq(organization_id) & row.closed_at.is_null()
 		})
-		.first(cx.tx())
+		.first(&directory)
 		.await?
 		.ok_or_else(|| {
 			rpc::Error::not_found(format!(
 				"invitation_not_found: `{organization}` has no pending invitation {invitation}"
 			))
 		})?;
-	access.require_to_give(row.role)?;
-	Invitation::update()
-		.filter(|row| row.id.eq(id))
-		.set(|row| row.revoked_at, Some(leptoskit_db::now()))
-		.run(cx.tx())
-		.await?;
+	access.require_to_give(Role::from_auth_name(&row.role))?;
+	revoke(&directory, id).await?;
 	audit::record(
 		cx.tx(),
 		&Actor::from(&access.caller),
@@ -979,10 +979,10 @@ pub(crate) async fn revoke_invitation(
 
 /// The member `account` of the organisation `access` names, or `NotFound`.
 async fn member(
-	db: &impl leptoskit_db::Read,
+	db: &impl Directory,
 	access: &authorize::Access,
 	account: Uuid,
-) -> rpc::Result<Membership> {
+) -> rpc::Result<(Membership, Role)> {
 	membership_of(db, access.organization.id, Id::from_uuid(account))
 		.await?
 		.ok_or_else(|| {
@@ -995,19 +995,15 @@ async fn member(
 
 /// `Conflict` (`last_owner`) when `member` is the organisation's only owner.
 async fn keep_an_owner(
-	db: &impl leptoskit_db::Read,
+	db: &impl Directory,
 	access: &authorize::Access,
-	member: &Membership,
+	role: Role,
 ) -> rpc::Result<()> {
-	if member.role != Role::Owner {
+	if role != Role::Owner {
 		return Ok(());
 	}
 
-	let organization_id = access.organization.id;
-	let owners = Membership::query()
-		.filter(|row| row.organization_id.eq(organization_id) & row.role.eq(Role::Owner))
-		.count(db)
-		.await?;
+	let owners = super::organizations::count_with(db, access.organization.id, Role::Owner).await?;
 
 	if owners <= 1 {
 		return Err(rpc::Error::conflict(format!(
@@ -1032,27 +1028,26 @@ pub(crate) async fn set_member_role(
 		Permission::ManageMembers,
 	)
 	.await?;
-	let target = member(cx.tx(), &access, account).await?;
-	access.require_to_give(target.role)?;
+	let (target, current) = member(cx.tx(), &access, account).await?;
+	access.require_to_give(current)?;
 	access.require_to_give(role)?;
 
-	if target.role != role {
+	if current != role {
 		if role != Role::Owner {
-			keep_an_owner(cx.tx(), &access, &target).await?;
+			keep_an_owner(cx.tx(), &access, current).await?;
 		}
 
-		Membership::update()
-			.filter(|row| row.id.eq(target.id))
-			.set(|row| row.role, role)
-			.run(cx.tx())
-			.await?;
+		organization_rows(&writing(cx.tx())?)
+			.set_role(target.id, role.auth_name())
+			.await
+			.map_err(auth_error)?;
 		audit::record(
 			cx.tx(),
 			&Actor::from(&access.caller),
 			"member.set_role",
 			Some(access.organization.id),
 			None,
-			Some(format!("{account} {} -> {role}", target.role)),
+			Some(format!("{account} {current} -> {role}")),
 			&client(cx.context()),
 		)
 		.await?;
@@ -1073,27 +1068,23 @@ async fn revoke_invitations_beyond(
 ) -> rpc::Result<()> {
 	let organization_id = access.organization.id;
 	let now = leptoskit_db::now();
+	let directory = writing(cx.tx())?;
 	let pending = Invitation::query()
 		.filter(|row| {
 			row.organization_id.eq(organization_id)
-				& row.invited_by.eq(inviter)
-				& row.accepted_at.is_null()
-				& row.revoked_at.is_null()
+				& row.invited_by.eq(Some(inviter))
+				& row.closed_at.is_null()
 				& row.expires_at.gt(now)
 		})
-		.all(cx.tx())
+		.all(&directory)
 		.await?;
 
 	for row in pending
 		.iter()
-		.filter(|row| !role.is_some_and(|role| role.may_give(row.role)))
+		.filter(|row| !role.is_some_and(|role| role.may_give(Role::from_auth_name(&row.role))))
 	{
 		let id = row.id;
-		Invitation::update()
-			.filter(|row| row.id.eq(id))
-			.set(|row| row.revoked_at, Some(now))
-			.run(cx.tx())
-			.await?;
+		revoke(&directory, id).await?;
 		audit::record(
 			cx.tx(),
 			&Actor::from(&access.caller),
@@ -1115,19 +1106,22 @@ pub(crate) async fn remove_member(
 	account: Uuid,
 ) -> rpc::Result<()> {
 	let access = authorize::visible_organization(cx.tx(), cx.context(), organization).await?;
-	let target = member(cx.tx(), &access, account).await?;
+	let (target, role) = member(cx.tx(), &access, account).await?;
 	// Anyone may leave; removing someone else is managing members.
 	let leaving =
 		matches!(access.caller, Caller::Person { account: me, .. } if me == target.account_id);
 
 	if !leaving {
-		access.require_to_give(target.role)?;
+		access.require_to_give(role)?;
 	}
 
-	keep_an_owner(cx.tx(), &access, &target).await?;
+	keep_an_owner(cx.tx(), &access, role).await?;
 	let organization_id = access.organization.id;
 	let removed_account = target.account_id;
-	target.destroy(cx.tx()).await?;
+	organization_rows(&writing(cx.tx())?)
+		.remove_member(&target)
+		.await
+		.map_err(auth_error)?;
 	// Their tokens stop with them.
 	let now = leptoskit_db::now();
 	ApiToken::update()
