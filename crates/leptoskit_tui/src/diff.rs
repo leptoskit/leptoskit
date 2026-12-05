@@ -224,6 +224,13 @@ impl<W: Write> Painter<'_, W> {
 			return Ok(());
 		}
 
+		// The painter never emits a raw control character, whatever put it
+		// in a cell: the buffer refuses control glyphs already, so this only
+		// catches cells built by hand.
+		if cell.symbol.is_control() {
+			return Ok(());
+		}
+
 		let mut symbol = [0u8; 4];
 		self.out
 			.write_all(cell.symbol.encode_utf8(&mut symbol).as_bytes())?;
@@ -258,8 +265,14 @@ fn same_cell(previous: &Buffer, next: &Buffer, col: u16, row: u16) -> bool {
 	}
 }
 
-/// The cells one glyph advances the cursor.
+/// The cells one glyph advances the cursor. A control character is never a
+/// printable cell, so it advances none, matching the measurer and the
+/// painter.
 fn width_of(symbol: char) -> u16 {
+	if symbol.is_control() {
+		return 0;
+	}
+
 	unicode_width::UnicodeWidthChar::width(symbol)
 		.map_or(1, |width| u16::try_from(width).unwrap_or(1))
 		.max(1)

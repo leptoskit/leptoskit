@@ -1161,3 +1161,140 @@ fn a_resize_redraws_what_the_old_frame_also_showed() {
 
 	assert_eq!(screen.lines(), large.to_plain_lines());
 }
+
+#[test]
+fn measurement_counts_no_cell_for_a_control_character() {
+	let style = TextStyle::default();
+	let measurer = TuiTextMeasurer;
+
+	// The audit's payloads: an OSC 52 clipboard write and a CSI device
+	// query. Their control characters ride in no cell, so layout agrees
+	// with the stripped paint and nothing after them shifts.
+	assert_eq!(display_width("a\u{1b}]52;c;SGVsbG8=\u{7}"), 15);
+	assert_eq!(display_width("x\u{1b}[6n"), 4);
+
+	let free = measurer.measure(
+		"\u{1b}\u{7}",
+		style,
+		Size::new(AvailableSpace::MaxContent, AvailableSpace::MaxContent),
+	);
+	assert_eq!(free, Size::new(0.0, CELL_HEIGHT));
+}
+
+#[test]
+fn the_differ_never_streams_a_control_character_from_a_cell() {
+	// The buffer refuses control glyphs; a cell built by hand is the only
+	// way one reaches the differ, and the painter must never emit it.
+	let mut next = Buffer::new(4, 1);
+
+	if let Some(cell) = next.cell_mut(1, 0) {
+		*cell = Cell::styled(
+			'\u{1b}',
+			TuiColor::Default,
+			TuiColor::Default,
+			Attributes::EMPTY,
+		);
+	}
+
+	let mut out = Vec::new();
+	diff(&Buffer::new(4, 1), &next, ColorDepth::Mono, &mut out).unwrap();
+	let text = String::from_utf8(out).unwrap();
+	// Only the writer's own protocol carries ESC: every ESC in the stream
+	// is its CSI introducer, and no glyph bytes follow the style sequence.
+	assert_eq!(
+		text.matches('\u{1b}').count(),
+		text.matches("\u{1b}[").count(),
+		"every ESC is the writer's own CSI introducer: {text:?}"
+	);
+	assert!(!text.contains('\u{7}'), "no BEL: {text:?}");
+	assert!(!text.contains("\u{1b}]"), "no OSC: {text:?}");
+}
+
+#[test]
+fn a_terminal_title_loses_its_control_characters() {
+	use leptoskit_tui::TuiOptions;
+	use leptoskit_tui::terminal::setup_sequence;
+
+	let options = TuiOptions {
+		title: "a\u{1b}[6nb\u{7}".into(),
+		alternate_screen: false,
+		mouse: false,
+		..TuiOptions::default()
+	};
+	let setup = String::from_utf8(setup_sequence(&options)).unwrap();
+
+	assert!(
+		setup.contains("\x1b]0;a[6nb\x07"),
+		"the title rides in its one OSC sequence, controls stripped: {setup:?}"
+	);
+	assert!(
+		!setup.contains("\x1b[6n"),
+		"no device query escapes the title: {setup:?}"
+	);
+
+	// A title that was only control characters sets nothing.
+	let blank = TuiOptions {
+		title: "\u{1b}\u{7}".into(),
+		alternate_screen: false,
+		mouse: false,
+		..TuiOptions::default()
+	};
+	assert_eq!(setup_sequence(&blank), b"\x1b[?25l");
+}
+
+#[test]
+fn a_terminal_reply_never_reaches_the_app_as_keystrokes() {
+	use leptoskit_native::components::TextInput;
+	use leptoskit_tui::Exit;
+	use leptoskit_tui::TuiHost;
+	use leptoskit_tui::TuiOptions;
+	use leptoskit_tui::host::SourceEvent;
+	use leptoskit_tui::testing::Recorder;
+	use leptoskit_tui::testing::Scripted;
+	use leptoskit_tui::testing::surface_app;
+
+	// The keystrokes crossterm decodes from an OSC 52 clipboard reply:
+	// `ESC ]52;c;<payload> BEL`.
+	let mut reply = vec![SourceEvent::Key(Key {
+		code: KeyCode::Char(']'),
+		ctrl: false,
+		alt: true,
+	})];
+	reply.extend(
+		"52;c;aGVsbG8="
+			.chars()
+			.map(|c| SourceEvent::Key(Key::plain(KeyCode::Char(c)))),
+	);
+	reply.push(SourceEvent::Key(Key::controlled(KeyCode::Char('g'))));
+
+	// The field is focused before the reply arrives, so without the guard
+	// the reply's payload would type straight into it.
+	let events = [
+		vec![SourceEvent::Key(Key::plain(KeyCode::Tab))],
+		reply,
+		vec![
+			SourceEvent::Key(Key::plain(KeyCode::Char('h'))),
+			SourceEvent::Key(Key::plain(KeyCode::Char('i'))),
+		],
+	]
+	.concat();
+
+	let mut surface = leptoskit_native::NativeSurface::new(leptoskit_tui::TuiBackend::new());
+	let mut app = surface_app(&mut surface, || {
+		TextInput().placeholder("Type").class("w-20")
+	});
+	let mut source = Scripted::new(events);
+	let mut sink = Recorder::new(24, 2);
+
+	let exit = TuiHost::new(TuiOptions::default())
+		.run(&mut *app, &mut source, &mut sink)
+		.unwrap();
+	assert_eq!(exit, Exit::SourceEnded);
+
+	let focused = surface.backend().focused().expect("tab focused the field");
+	assert_eq!(
+		surface.backend().draft(focused).unwrap().value,
+		"hi",
+		"the reply's payload never typed"
+	);
+}
