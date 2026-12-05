@@ -407,6 +407,7 @@ fn terminal_setup_and_restore_sequences_round_trip() {
 	let setup = setup_sequence(&full);
 	let setup = String::from_utf8(setup).unwrap();
 	assert!(setup.contains("\x1b[?1049h"), "enters the alternate screen");
+	assert!(setup.contains("\x1b[?2004h"), "enables bracketed paste");
 	assert!(setup.contains("\x1b[?25l"), "hides the cursor");
 	assert!(setup.contains("Dashboard"), "sets the title");
 
@@ -415,6 +416,7 @@ fn terminal_setup_and_restore_sequences_round_trip() {
 	assert!(setup.contains("\x1b[?1000h"), "captures the mouse");
 
 	let restore = String::from_utf8(restore_sequence(true, true)).unwrap();
+	assert!(restore.contains("\x1b[?2004l"), "disables bracketed paste");
 	assert!(restore.contains("\x1b[?25h"), "shows the cursor");
 	assert!(
 		restore.contains("\x1b[?1049l"),
@@ -429,8 +431,8 @@ fn terminal_setup_and_restore_sequences_round_trip() {
 		mouse: false,
 		..TuiOptions::default()
 	});
-	assert_eq!(bare, b"\x1b[?25l");
-	assert_eq!(restore_sequence(false, false), b"\x1b[?25h");
+	assert_eq!(bare, b"\x1b[?2004h\x1b[?25l");
+	assert_eq!(restore_sequence(false, false), b"\x1b[?2004l\x1b[?25h");
 }
 
 #[test]
@@ -491,6 +493,64 @@ fn crossterm_events_translate_and_drop_what_is_not_routed() {
 }
 
 #[test]
+fn an_unrouted_event_keeps_the_stream_reading_instead_of_ending_it() {
+	use std::io;
+
+	use crossterm::event::Event;
+	use crossterm::event::KeyEvent;
+	use crossterm::event::KeyEventKind;
+	use crossterm::event::KeyModifiers;
+	use crossterm::event::MouseButton;
+	use crossterm::event::MouseEvent;
+	use crossterm::event::MouseEventKind;
+	use leptoskit_tui::SourceEvent;
+	use leptoskit_tui::terminal::read_routed;
+
+	// A mouse that reports only its presses still raises releases, and a
+	// terminal can report focus changes and pastes. None of the unrouted
+	// kinds is the source ending: the stream is read on until real input
+	// arrives, where the audit saw each one stop the session.
+	let press = || {
+		KeyEvent::new_with_kind(
+			crossterm::event::KeyCode::Char('x'),
+			KeyModifiers::NONE,
+			KeyEventKind::Press,
+		)
+	};
+	let stream = [
+		Event::FocusGained,
+		Event::Mouse(MouseEvent {
+			kind: MouseEventKind::Up(MouseButton::Left),
+			column: 10,
+			row: 5,
+			modifiers: KeyModifiers::NONE,
+		}),
+		Event::FocusLost,
+		Event::Paste("pasted".to_owned()),
+		Event::Key(press()),
+	];
+	let mut remaining = stream.into_iter();
+
+	let read = read_routed(&mut || {
+		remaining
+			.next()
+			.ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "the stream ended"))
+	})
+	.unwrap();
+
+	assert_eq!(
+		read,
+		Some(SourceEvent::Paste("pasted".to_owned())),
+		"the paste arrives as text, and everything before it was dropped"
+	);
+	assert_eq!(
+		remaining.next(),
+		Some(Event::Key(press())),
+		"the stream was read to the key, not ended early"
+	);
+}
+
+#[test]
 fn a_source_that_ends_after_poll_stops_the_host() {
 	use std::time::Duration;
 
@@ -523,6 +583,110 @@ fn a_source_that_ends_after_poll_stops_the_host() {
 	assert_eq!(host.options().tick, Duration::from_millis(80));
 	let exit = host.run(&mut *app, &mut Ending, &mut sink).unwrap();
 	assert_eq!(exit, Exit::SourceEnded);
+}
+
+#[test]
+fn a_paste_lands_as_literal_text_and_never_actuates_keys() {
+	use leptoskit_native::EventOutcome;
+	use leptoskit_native::NativeEvent;
+	use leptoskit_native::NativeSurface;
+	use leptoskit_native::components::Button;
+	use leptoskit_native::components::TextInput;
+	use leptoskit_native::components::View;
+	use leptoskit_tui::Exit;
+	use leptoskit_tui::TuiApplication;
+	use leptoskit_tui::TuiBackend;
+	use leptoskit_tui::TuiHost;
+	use leptoskit_tui::TuiOptions;
+	use leptoskit_tui::host::SourceEvent;
+	use leptoskit_tui::testing::Recorder;
+	use leptoskit_tui::testing::Scripted;
+
+	/// An application that records every event the host dispatches, so the
+	/// test can prove a paste raises no submit, press, or key.
+	struct Recording {
+		surface: NativeSurface<TuiBackend>,
+		view: Box<dyn FnMut() -> leptoskit_native::Element>,
+		dispatched: Vec<NativeEvent>,
+	}
+
+	impl TuiApplication for Recording {
+		fn backend(&mut self) -> &mut TuiBackend {
+			self.surface.backend_mut()
+		}
+
+		fn dispatch(&mut self, node: leptoskit_yoga::NodeId, event: &NativeEvent) -> EventOutcome {
+			let outcome = self.surface.dispatch_event(node, event);
+			self.dispatched.push(event.clone());
+			self.surface.set_root(&(self.view)());
+			outcome
+		}
+
+		fn resize(&mut self, cols: u16, rows: u16) {
+			let (width, height) = leptoskit_tui::viewport(cols, rows);
+			self.surface.set_viewport(width, height);
+		}
+
+		fn mount(&mut self) {
+			self.surface.set_root(&(self.view)());
+		}
+	}
+
+	let screen = || {
+		View()
+			.child(TextInput().placeholder("Type").class("w-20"))
+			.child(Button("Go"))
+	};
+
+	// The paste carries a Tab that would move focus to the button and a
+	// newline that would submit the field or press the button.
+	let events = [
+		vec![SourceEvent::Key(Key::plain(KeyCode::Tab))],
+		vec![SourceEvent::Paste("hello\tworld\n".to_owned())],
+	]
+	.concat();
+
+	let mut app = Recording {
+		surface: NativeSurface::new(TuiBackend::new()),
+		view: Box::new(screen),
+		dispatched: Vec::new(),
+	};
+	let mut source = Scripted::new(events);
+	let mut sink = Recorder::new(24, 2);
+
+	let exit = TuiHost::new(TuiOptions::default())
+		.run(&mut app, &mut source, &mut sink)
+		.unwrap();
+	assert_eq!(exit, Exit::SourceEnded);
+
+	let focused = app.backend().focused().expect("tab focused the field");
+	assert_eq!(
+		app.backend().draft(focused).unwrap().value,
+		"helloworld",
+		"the paste landed as text: its control characters never acted as Tab or Enter"
+	);
+
+	// Everything the host raised: the tab that focuses the field, the focus
+	// that moved, and the paste as one change — never a second key, a
+	// submit, or a press.
+	assert_eq!(
+		app.dispatched,
+		[
+			NativeEvent::Key(leptoskit_native::KeyPress {
+				key: "Tab".to_owned(),
+				ctrl: false,
+				alt: false,
+				shift: false,
+				meta: false,
+			}),
+			NativeEvent::Focus,
+			NativeEvent::Change {
+				value: "helloworld".to_owned(),
+			},
+		],
+		"the paste raised one change and never acted as keys: {:?}",
+		app.dispatched
+	);
 }
 
 #[test]
@@ -1239,7 +1403,7 @@ fn a_terminal_title_loses_its_control_characters() {
 		mouse: false,
 		..TuiOptions::default()
 	};
-	assert_eq!(setup_sequence(&blank), b"\x1b[?25l");
+	assert_eq!(setup_sequence(&blank), b"\x1b[?2004h\x1b[?25l");
 }
 
 #[test]
