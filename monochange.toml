@@ -1025,6 +1025,431 @@ match = { paths = ["crates/leptoskit_android/Cargo.toml"] }
 rules = { "cargo/publishable-dependencies" = "off" }
 
 # =============================================================================
+# CI gatekeeper
+# =============================================================================
+
+# `monochange ci decide` (through the `gate` job of each gated workflow) reads
+# this section to decide which CI jobs a pull request requires. Each job names
+# its root packages — the crates whose builds and tests it runs, with the
+# features it builds them with — and monochange derives their transitive
+# dependencies from the workspace graph. Every push to `main` still runs
+# everything through `[ci.run_everything]`, while `ci-verify` records any false
+# negatives in `.monochange/ci-memory.json`.
+[ci]
+default = "run"
+rigor = "strict"
+model = "off"
+
+# Events, branches, and shared build/workflow inputs that always run every job.
+# Naming `main` in `branches` keeps every push to `main` running the full suite.
+[ci.run_everything]
+events = ["schedule", "workflow_dispatch"]
+branches = ["main", "release/*", "monochange/release/*", "refs/tags/v*"]
+paths = [
+	"Cargo.lock",
+	"rust-toolchain.toml",
+	".github/workflows/**",
+	".github/actions/**",
+]
+
+# Prose and documentation edits never trigger a code job on their own.
+[ci.ignore]
+paths = ["**/*.md", "docs/**"]
+
+# The five jobs in `.github/workflows/ci.yml` stay on for every pull request
+# (`release-sdk-acceptance` and `release-project-acceptance` keep their own
+# release-PR guard in the workflow file).
+[ci.jobs.fmt]
+always = true
+
+[ci.jobs.lint]
+always = true
+
+[ci.jobs.release-sdk-acceptance]
+always = true
+
+[ci.jobs.release-project-acceptance]
+always = true
+
+[ci.jobs.build]
+always = true
+
+# `.github/workflows/main-verification.yml`: the four Linux shards together run
+# `cargo test --locked --all-features` over every workspace package, plus the
+# three standalone workspaces under `examples/` and `devtools/`.
+[ci.jobs.linux-shards]
+default = "skip"
+packages = ["*"]
+paths = [
+	"setup/scripts/test-shard.sh",
+	"setup/scripts/run_displayed.sh",
+	"examples/file_routes/**",
+	"examples/dev_client/**",
+	"devtools/**",
+]
+
+# `.github/workflows/main-verification.yml`: code push (`--all-features`),
+# async-host and guest-isolation checks, arbitrary-precision wire tests, the
+# compiled Wasm guest probes, Kotlin/JNI smoke and lifecycle tests (owned by
+# `leptoskit_bridge_ffi`), and GTK4 grid layout parity.
+[ci.jobs.linux-guests-and-jni]
+default = "skip"
+packages = [
+	"leptoskit_codepush",
+	{ name = "leptoskit_bridge", features = ["async-host"] },
+	{ name = "leptoskit_bridge", default_features = false, features = ["guest"] },
+	{ name = "leptoskit_bridge", default_features = false },
+	{ name = "leptoskit_bridge_ffi", features = ["async-host"] },
+	{ name = "leptoskit_bridge_ffi", features = ["devtools"] },
+	{ name = "leptoskit_plugin_http", features = ["async-host"] },
+	{ name = "leptoskit_plugin_http", default_features = false, features = ["guest"] },
+	{ name = "leptoskit_plugin_websocket", features = ["async-host"] },
+	{ name = "leptoskit_plugin_websocket", default_features = false, features = ["guest"] },
+	{ name = "leptoskit_native", features = ["guest", "rive"] },
+	{ name = "leptoskit_wasm" },
+	{ name = "plugin_guest_probe" },
+	{ name = "plugin_replies_probe" },
+	{ name = "analytics_guest_probe", features = ["typed"] },
+	{ name = "timer_guest_probe" },
+	{ name = "notifications_guest_probe" },
+	{ name = "hooks_guest_probe", features = ["devtools"] },
+	{ name = "rebuild_guest_probe" },
+	{ name = "plain_guest_probe" },
+	{ name = "agent_ui_guest_probe" },
+	{ name = "soundboard_example" },
+	{ name = "leptoskit_plugin_audio" },
+	{ name = "leptoskit_gtk" },
+]
+paths = ["setup/scripts/run_displayed.sh"]
+
+# `.github/workflows/main-verification.yml`: `clippy.sh wasm32-unknown-unknown`
+# (its exact `wasm_full`, `wasm_library`, `wasm_default_library`, `wasm_default`
+# and feature-pinned groups), Deno and native Rive tests, and the Chrome
+# `wasm-bindgen-test` component, Rive, and plugin suites.
+[ci.jobs.linux-wasm-and-browser]
+default = "skip"
+packages = [
+	# `clippy.sh` `wasm_full` (`--all-features --all-targets`)
+	"gallery",
+	"leptoskit_3d",
+	"leptoskit_bench_counter",
+	"leptoskit_bench_guest",
+	"leptoskit_bench_screen",
+	"leptoskit_bridge",
+	"leptoskit_canvas",
+	"leptoskit_canvist",
+	"leptoskit_extension",
+	"leptoskit_l10n",
+	"leptoskit_plugin_accelerometer",
+	"leptoskit_plugin_age_range",
+	"leptoskit_plugin_android_alarm_manager",
+	"leptoskit_plugin_android_intent",
+	"leptoskit_plugin_app_integrity",
+	"leptoskit_plugin_app_usage",
+	"leptoskit_plugin_application",
+	"leptoskit_plugin_asset",
+	"leptoskit_plugin_audio",
+	"leptoskit_plugin_autostart",
+	"leptoskit_plugin_background_task",
+	"leptoskit_plugin_barometer",
+	"leptoskit_plugin_battery",
+	"leptoskit_plugin_blob",
+	"leptoskit_plugin_brightness",
+	"leptoskit_plugin_calendar",
+	"leptoskit_plugin_camera",
+	"leptoskit_plugin_cellular",
+	"leptoskit_plugin_contacts",
+	"leptoskit_plugin_crypto",
+	"leptoskit_plugin_device_keys",
+	"leptoskit_plugin_device_motion",
+	"leptoskit_plugin_diagnostics",
+	"leptoskit_plugin_dialog",
+	"leptoskit_plugin_document_picker",
+	"leptoskit_plugin_global_shortcut",
+	"leptoskit_plugin_gyroscope",
+	"leptoskit_plugin_health",
+	"leptoskit_plugin_home_widgets",
+	"leptoskit_plugin_http",
+	"leptoskit_plugin_image_manipulator",
+	"leptoskit_plugin_image_picker",
+	"leptoskit_plugin_light_sensor",
+	"leptoskit_plugin_local_authentication",
+	"leptoskit_plugin_magnetometer",
+	"leptoskit_plugin_maps",
+	"leptoskit_plugin_media_library",
+	"leptoskit_plugin_menu",
+	"leptoskit_plugin_network_info",
+	"leptoskit_plugin_os",
+	"leptoskit_plugin_passkeys",
+	"leptoskit_plugin_pedometer",
+	"leptoskit_plugin_print",
+	"leptoskit_plugin_recorder",
+	"leptoskit_plugin_screen_capture",
+	"leptoskit_plugin_secure_store",
+	"leptoskit_plugin_sensors",
+	"leptoskit_plugin_sharing",
+	"leptoskit_plugin_shell",
+	"leptoskit_plugin_single_instance",
+	"leptoskit_plugin_sqlite",
+	"leptoskit_plugin_store_review",
+	"leptoskit_plugin_thermal",
+	"leptoskit_plugin_tracking_transparency",
+	"leptoskit_plugin_tray",
+	"leptoskit_plugin_web_auth",
+	"leptoskit_plugin_websocket",
+	"leptoskit_plugin_window_state",
+	"leptoskit_query",
+	"leptoskit_rive",
+	"leptoskit_router",
+	"leptoskit_testing_library",
+	"plugin_guest_probe",
+	"plugin_replies_probe",
+	"sketchnote_example",
+	"timer_guest_probe",
+	# `clippy.sh` `wasm_library` (`--all-features --lib`)
+	"leptoskit_native",
+	"leptoskit_plugin_arguments",
+	"leptoskit_plugin_clipboard",
+	"leptoskit_plugin_device",
+	"leptoskit_plugin_filesystem",
+	"leptoskit_plugin_haptics",
+	"leptoskit_plugin_keep_awake",
+	"leptoskit_plugin_linking",
+	"leptoskit_plugin_live_photo",
+	"leptoskit_plugin_localization",
+	"leptoskit_plugin_location",
+	"leptoskit_plugin_logging",
+	"leptoskit_plugin_network",
+	"leptoskit_plugin_notifications",
+	"leptoskit_plugin_permissions",
+	"leptoskit_plugin_screen_orientation",
+	"leptoskit_plugin_speech",
+	"leptoskit_sensor",
+	"leptoskit_testing",
+	"leptoskit_use",
+	"leptoskit_xr",
+	# `clippy.sh` `wasm_default_library` and `wasm_default` (plus browser suite features)
+	{ name = "hooks_guest_probe" },
+	{ name = "islands_example" },
+	{ name = "leptoskit" },
+	{ name = "leptoskit_analytics", features = ["web", "derive", "typed"] },
+	{ name = "leptoskit_auth" },
+	{ name = "leptoskit_codepush" },
+	{ name = "leptoskit_db" },
+	{ name = "leptoskit_plugin_store", features = ["async-storage"] },
+	{ name = "leptoskit_tui" },
+	{ name = "soundboard_example" },
+	{ name = "leptoskit_plugin_posture" },
+	{ name = "opencode_example" },
+	# Feature-pinned Wasm Clippy groups and native Rive tests
+	{ name = "leptoskit_devtools", default_features = false, features = ["web", "query", "form"] },
+	{ name = "leptoskit_rpc", default_features = false, features = ["web"] },
+	{ name = "leptoskit_rpc", default_features = false, features = ["guest"] },
+	{ name = "huddle_app", features = ["csr"] },
+	{ name = "huddle_app", features = ["native"] },
+	{ name = "leptoskit_app", features = ["csr"] },
+	{ name = "leptoskit_app", features = ["native"] },
+	{ name = "leptoskit_deploy_console", features = ["csr"] },
+	{ name = "auth_pages_example", features = ["web"] },
+	{ name = "leptoskit_notifications", default_features = false, features = ["browser"] },
+	{ name = "solana_kit_leptoskit", features = ["wallet-session", "wallet-ui"] },
+	{ name = "solana_kit_leptoskit", features = ["wallet-browser-ui"] },
+	{ name = "leptoskit_wasm", features = ["rive"] },
+	{ name = "leptoskit_bridge_ffi", features = ["app"] },
+]
+paths = [
+	"setup/scripts/clippy.sh",
+	"setup/scripts/chrome_for_tests.sh",
+	"webdriver.json",
+	"examples/file_routes/**",
+	"devtools/**",
+]
+
+# `.github/workflows/main-verification.yml`: `clippy.sh` host leg compiles the
+# whole workspace plus standalone workspaces; the job also runs the `macos`
+# shard, `platform_probe`, `swiftlint`, and SwiftPM tests/builds for
+# `leptoskit_bridge_ffi`, `leptoskit_sensor`, and every `leptoskit_plugin_*`.
+[ci.jobs.macos]
+default = "skip"
+packages = ["*"]
+paths = [
+	"setup/scripts/clippy.sh",
+	"setup/scripts/test-shard.sh",
+	".swiftlint.yml",
+	"examples/file_routes/**",
+	"examples/dev_client/**",
+	"devtools/**",
+]
+
+# `.github/workflows/main-verification.yml`: `test-shard.sh macos-cli` runs
+# `leptoskit_cli` with `--all-features`; its `generated_app_swift_typechecks`
+# tests compile Swift directly from `leptoskit_bridge_ffi`,
+# `leptoskit_plugin_notifications`, and `leptoskit_plugin_background`.
+[ci.jobs.macos-cli]
+default = "skip"
+packages = [
+	"leptoskit_cli",
+	{ name = "leptoskit_bridge_ffi" },
+	{ name = "leptoskit_plugin_notifications" },
+	{ name = "leptoskit_plugin_background" },
+]
+paths = ["setup/scripts/test-shard.sh"]
+
+# `.github/workflows/main-verification.yml`: `clippy.sh` host leg compiles the
+# whole workspace plus standalone workspaces, followed by the `windows` shard
+# and `platform_probe`.
+[ci.jobs.windows]
+default = "skip"
+packages = ["*"]
+paths = [
+	"setup/scripts/clippy.sh",
+	"setup/scripts/test-shard.sh",
+	"examples/file_routes/**",
+	"examples/dev_client/**",
+	"devtools/**",
+]
+
+# `.github/workflows/main-verification.yml`: `test-shard.sh windows-cli` runs
+# `leptoskit_app` and `leptoskit_cli` with `--all-features`.
+[ci.jobs.windows-cli]
+default = "skip"
+packages = ["leptoskit_app", "leptoskit_cli"]
+paths = ["setup/scripts/test-shard.sh"]
+
+# `.github/workflows/main-verification.yml`: `clippy.sh aarch64-apple-ios`
+# compiles the whole workspace with `--all-features --all-targets`, followed by
+# the simulator `platform_probe` and `mobile_codepush` journey.
+[ci.jobs.ios]
+default = "skip"
+packages = ["*"]
+paths = [
+	"setup/scripts/clippy.sh",
+	"setup/scripts/ios_probe_run.sh",
+]
+
+# `.github/workflows/main-verification.yml`: `clippy.sh aarch64-linux-android`
+# compiles the whole workspace with `--all-features --all-targets`, followed by
+# the emulator `platform_probe` and `mobile_codepush` journey.
+[ci.jobs.android]
+default = "skip"
+packages = ["*"]
+paths = [
+	"setup/scripts/clippy.sh",
+	"setup/scripts/android_sdk_install.sh",
+	"setup/scripts/android_settle.sh",
+	"setup/scripts/android_probe_run.sh",
+]
+
+# `.github/workflows/native-ui.yml`: iOS and Android dialog/pixel conformance
+# builds `leptoskit_testing --features native-ui` (which owns `fixtures/`).
+[ci.jobs.native-ui-mobile]
+default = "skip"
+packages = [{ name = "leptoskit_testing", features = ["native-ui"] }]
+paths = [
+	"setup/native-ui/package.json",
+	"setup/native-ui/package-lock.json",
+	"setup/scripts/native_wda_build_test.py",
+	"setup/scripts/native_wda_build.sh",
+	"setup/scripts/native_mobile_run.sh",
+	"setup/scripts/native_fixture_ios.sh",
+	"setup/scripts/native_fixture_android.sh",
+	"setup/scripts/android_sdk_install.sh",
+	"setup/scripts/android_settle.sh",
+]
+
+# `.github/workflows/native-ui.yml`: macOS conformance builds `leptoskit_testing`
+# with `native-ui` and `leptoskit_plugin_dialog`'s native fixture.
+[ci.jobs.native-ui-macos]
+default = "skip"
+packages = [
+	{ name = "leptoskit_testing", features = ["native-ui"] },
+	{ name = "leptoskit_plugin_dialog" },
+]
+paths = [
+	"setup/native-ui/package.json",
+	"setup/native-ui/package-lock.json",
+	"setup/scripts/native_macos_run.sh",
+	"setup/scripts/native_fixture_macos.sh",
+]
+
+# `.github/workflows/native-ui.yml`: Windows conformance builds
+# `leptoskit_testing` with `native-ui` and `leptoskit_plugin_dialog`'s fixture.
+[ci.jobs.native-ui-windows]
+default = "skip"
+packages = [
+	{ name = "leptoskit_testing", features = ["native-ui"] },
+	{ name = "leptoskit_plugin_dialog" },
+]
+paths = [
+	"setup/native-ui/package.json",
+	"setup/native-ui/package-lock.json",
+	"setup/scripts/native_windows_run.ps1",
+]
+
+# `.github/workflows/native-ui.yml`: isolated Linux desktop conformance builds
+# `leptoskit_testing` with `native-ui`, `leptoskit_plugin_dialog`'s fixture,
+# and the Wayland/KDE desktop container.
+[ci.jobs.native-ui-linux]
+default = "skip"
+packages = [
+	{ name = "leptoskit_testing", features = ["native-ui"] },
+	{ name = "leptoskit_plugin_dialog" },
+]
+paths = [
+	"setup/native-ui/Dockerfile",
+	"setup/scripts/native_linux_vgem.sh",
+	"setup/scripts/native_linux_run.sh",
+	"setup/scripts/native_linux_session.sh",
+]
+
+# `.github/workflows/harmonyos.yml`: ArkTS render and posture tests, CLI
+# HarmonyOS host contracts and SDK HAP packaging (which compiles the generated
+# host against `leptoskit_bridge_ffi`), and `harmonyos_plugins` for OHOS arm64.
+[ci.jobs.harmonyos-sdk]
+default = "skip"
+packages = [
+	{ name = "leptoskit_cli" },
+	"leptoskit_bridge_ffi",
+	{ name = "harmonyos_plugins" },
+	"leptoskit_plugin_*",
+]
+paths = [
+	"setup/harmonyos/**",
+	"setup/scripts/harmonyos_plugins_build.sh",
+]
+
+# `.github/workflows/notifications-native.yml`: SwiftLint, the notifications
+# plugin's SwiftPM tests against `leptoskit_bridge_ffi` (`async-host`), and
+# `leptoskit_cli`'s `generated_app_swift_typechecks` (which compiles the bridge,
+# notifications, and background Swift modules).
+[ci.jobs.notifications-apple]
+default = "skip"
+packages = [
+	{ name = "leptoskit_bridge_ffi", features = ["async-host"] },
+	{ name = "leptoskit_plugin_notifications" },
+	{ name = "leptoskit_plugin_background" },
+	{ name = "leptoskit_cli" },
+]
+paths = [".swiftlint.yml"]
+
+# `.github/workflows/notifications-native.yml`: `native_plugin_suite` scaffolds
+# and compiles both the full plugin suite app (`leptoskit_bridge_ffi`,
+# `leptoskit_sensor`, and plugin Kotlin/Rust hosts) and the push-enabled
+# notifications app on the Android emulator.
+[ci.jobs.notifications-android]
+default = "skip"
+packages = [
+	{ name = "leptoskit_cli" },
+	"leptoskit_bridge_ffi",
+	"leptoskit_sensor",
+	"leptoskit_plugin_*",
+]
+paths = [
+	"setup/scripts/android_sdk_install.sh",
+	"setup/scripts/android_settle.sh",
+]
+
+# =============================================================================
 # CLI commands
 # =============================================================================
 

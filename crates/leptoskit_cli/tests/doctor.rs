@@ -575,15 +575,29 @@ fn project_checks_report_configuration_and_lockfile_problems() {
 	mismatched.config("[app]\nname = \"app\"\n");
 	mismatched
 		.lockfile("version = 4\n\n[[package]]\nname = \"wasm-bindgen\"\nversion = \"0.2.1\"\n");
+	let mismatched_root = fs::canonicalize(mismatched.path()).expect("canonical scratch path");
+	let mismatched_lockfile = mismatched_root.join("Cargo.lock");
+	let mismatched_manifest = mismatched_root.join("Cargo.toml");
 	let output = mismatched.doctor(&[], &[]);
 	fails(&output);
-	carries(&output, "the project locks wasm-bindgen 0.2.1");
+	carries(&output, "✖ project wasm-bindgen");
+	carries(
+		&output,
+		&format!("{} locks wasm-bindgen 0.2.1", mismatched_lockfile.display()),
+	);
+	carries(&output, "but leptoskit embeds wasm-bindgen");
+	carries(
+		&output,
+		&format!("--manifest-path {}", mismatched_manifest.display()),
+	);
+	carries(&output, "[workspace.dependencies]");
 
 	let malformed = Lab::new();
 	malformed.config("[app]\nname = \"app\"\n");
 	malformed.lockfile("[[[");
 	let output = malformed.doctor(&[], &[]);
 	fails(&output);
+	carries(&output, "✖ project wasm-bindgen");
 	carries(&output, "could not parse Cargo.lock");
 }
 

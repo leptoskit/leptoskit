@@ -15,4 +15,10 @@ export CXX_aarch64_unknown_linux_ohos="$tools/clang++"
 export AR_aarch64_unknown_linux_ohos="$tools/llvm-ar"
 export CFLAGS_aarch64_unknown_linux_ohos="$flags"
 export CXXFLAGS_aarch64_unknown_linux_ohos="$flags"
+if [ -z "${AWS_LC_SYS_CMAKE_TOOLCHAIN_FILE_aarch64_unknown_linux_ohos+x}" ] \
+  && [ -z "${AWS_LC_SYS_CMAKE_TOOLCHAIN_FILE+x}" ] \
+  && [ -z "${CMAKE_TOOLCHAIN_FILE_aarch64_unknown_linux_ohos+x}" ] \
+  && [ -z "${CMAKE_TOOLCHAIN_FILE+x}" ]; then
+  export CMAKE_TOOLCHAIN_FILE_aarch64_unknown_linux_ohos="$ndk/build/cmake/ohos.toolchain.cmake"
+fi
 exec cargo build --locked -p harmonyos_plugins --target aarch64-unknown-linux-ohos

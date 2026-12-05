@@ -368,40 +368,17 @@ pub fn spawn_env(root: &Path, port: u16, overrides: &[(&str, String)]) -> Server
 	spawn_with_variables(variables)
 }
 
-/// Descriptors above the standard streams that are still open. The
-/// directory handle used to list them is closed before the result is
-/// returned, so it is not included.
-#[cfg(target_os = "linux")]
-fn leaked_fds() -> Vec<i32> {
-	let numbers: Vec<i32> = std::fs::read_dir("/proc/self/fd")
-		.expect("the test can list its descriptors")
-		.filter_map(|entry| {
-			entry
-				.ok()?
-				.file_name()
-				.to_string_lossy()
-				.parse::<i32>()
-				.ok()
-		})
-		.filter(|fd| *fd > 2)
-		.collect();
-	numbers
-		.into_iter()
-		.filter(|fd| std::fs::read_link(format!("/proc/self/fd/{fd}")).is_ok())
-		.collect()
-}
-
 /// A command that execs `binary` without the pipes this test inherited.
 ///
 /// nextest, xvfb, and dbus leave pipes that are not close-on-exec. The
 /// service refuses to start while any of those would survive `exec`, so
 /// the proofs would be about the runner rather than the binary.
 ///
-/// The descriptors are closed in the forked child, just before `exec`.
-/// A `sh -c` helper cannot do that portably: `/bin/sh` is dash on the
-/// Linux runners, and dash reads a redirection over a single-digit
-/// number as a command, so `exec 142<&-` runs a program named `142`
-/// instead of closing descriptor 142.
+/// Each descriptor above the standard streams is marked close-on-exec in
+/// the forked child just before `exec`. A `sh -c` helper cannot do that
+/// portably: `/bin/sh` is dash on the Linux runners, and dash reads a
+/// redirection over a single-digit number as a command, so `exec 142<&-`
+/// runs a program named `142` instead of closing descriptor 142.
 pub fn command_with_clean_fds(binary: &str) -> Command {
 	#[cfg(target_os = "linux")]
 	{
@@ -413,29 +390,70 @@ pub fn command_with_clean_fds(binary: &str) -> Command {
 	}
 }
 
-/// Closes every descriptor `leaked_fds` listed, in the child and before
-/// `exec`, whatever their numbers. The standard streams are set up
-/// before the hook runs, and the stderr pipe is created after the
-/// numbers were listed, so neither is closed.
+/// Marks every descriptor above the standard streams close-on-exec in the
+/// single-threaded forked child right before `exec`.
+///
+/// Enumerating `/proc/self/fd` after `fork` (rather than snapshotting it
+/// in the multi-threaded test process beforehand) prevents sibling test
+/// threads from closing or reusing a descriptor between enumeration and
+/// `exec`, which previously passed closed numbers to `rustix::io::close`
+/// and tripped `rustix`'s debug `-EBADF` assertion. Setting `FD_CLOEXEC`
+/// instead of closing preserves `std`'s internal exec-error pipe until
+/// `exec` succeeds and closes every descriptor `> 2`.
 #[cfg(target_os = "linux")]
-#[allow(unsafe_code, reason = "a raw descriptor can only be closed unsafely")]
+#[allow(
+	unsafe_code,
+	reason = "pre_exec and borrowing a raw descriptor after fork are unsafe"
+)]
 fn command_without_inherited_descriptors(binary: &str) -> Command {
-	let leaked = leaked_fds();
 	let mut command = Command::new(binary);
-	// SAFETY: the hook runs between `fork` and `exec` and only closes
-	// descriptors this process holds, through a syscall that allocates
-	// nothing and takes no locks.
+	// SAFETY: `mark_inherited_descriptors_cloexec` runs in the
+	// single-threaded forked child between `fork` and `exec`, uses only
+	// async-signal-safe syscalls with a stack buffer, and performs no
+	// heap allocation or locking.
 	unsafe {
-		command.pre_exec(move || {
-			for fd in &leaked {
-				// SAFETY: `leaked_fds` saw each number open in this
-				// process, and the child starts with a copy of that table.
-				rustix::io::close(*fd);
-			}
-			Ok(())
-		});
+		command.pre_exec(mark_inherited_descriptors_cloexec);
 	}
 	command
+}
+
+#[cfg(target_os = "linux")]
+#[allow(
+	unsafe_code,
+	reason = "raw descriptors after fork can only be borrowed unsafely"
+)]
+fn mark_inherited_descriptors_cloexec() -> std::io::Result<()> {
+	use std::mem::MaybeUninit;
+	use std::os::fd::AsRawFd as _;
+	use std::os::fd::BorrowedFd;
+	use std::os::fd::RawFd;
+
+	let dir = rustix::fs::open(
+		c"/proc/self/fd",
+		rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::DIRECTORY | rustix::fs::OFlags::CLOEXEC,
+		rustix::fs::Mode::empty(),
+	)?;
+	let dir_fd = dir.as_raw_fd();
+	let mut buffer = [MaybeUninit::uninit(); 2048];
+	let mut entries = rustix::fs::RawDir::new(&dir, &mut buffer);
+	while let Some(entry) = entries.next() {
+		let entry = entry?;
+		let Ok(name) = entry.file_name().to_str() else {
+			continue;
+		};
+		let Ok(fd) = name.parse::<RawFd>() else {
+			continue;
+		};
+		if fd <= 2 || fd == dir_fd {
+			continue;
+		}
+		// SAFETY: `fd` was just read from this single-threaded child's
+		// `/proc/self/fd` and is not `dir_fd`, so it stays open and valid
+		// for the duration of this `fcntl` call.
+		let borrowed = unsafe { BorrowedFd::borrow_raw(fd) };
+		rustix::io::fcntl_setfd(borrowed, rustix::io::FdFlags::CLOEXEC)?;
+	}
+	Ok(())
 }
 
 fn spawn_with_variables(variables: Vec<(String, String)>) -> Server {

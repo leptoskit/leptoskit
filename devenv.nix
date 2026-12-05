@@ -10,6 +10,7 @@ let
   currentDir = builtins.dirOf __curPos.file;
   xpkgs = inputs.xpkgs.packages.${pkgs.stdenv.hostPlatform.system};
   monostyle = inputs.monostyle.packages.${pkgs.stdenv.hostPlatform.system}.monostyle;
+  monochange = inputs.monochange.packages.${pkgs.stdenv.hostPlatform.system}.monochange;
   # macOS 27 cannot load stripped proc-macro dylibs (rust-lang/rust#157750),
   # and cargo strips release build dependencies by default. .cargo/config.toml
   # keeps them unstripped for builds in this checkout, but `cargo install` of a
@@ -80,7 +81,7 @@ in
       uv
       xpkgs.mbx
       xpkgs.mdt
-      xpkgs.monochange
+      monochange
       monostyle
       xpkgs.swift-format
       zip
@@ -1383,6 +1384,19 @@ in
         monochange check
       '';
       description = "Validate the release configuration and changesets.";
+      binary = "bash";
+    };
+    "lint:ci" = {
+      exec = ''
+        set -euo pipefail
+        monochange ci check \
+          --workflow .github/workflows/ci.yml \
+          --workflow .github/workflows/main-verification.yml \
+          --workflow .github/workflows/native-ui.yml \
+          --workflow .github/workflows/harmonyos.yml \
+          --workflow .github/workflows/notifications-native.yml
+      '';
+      description = "Check the [ci] gate configuration against the five gated GitHub workflows.";
       binary = "bash";
     };
     "release:preview" = {

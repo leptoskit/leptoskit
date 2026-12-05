@@ -3178,6 +3178,17 @@ mod tests {
 			}),
 			"{harmony_environment:?}"
 		);
+		assert!(
+			harmony_environment.iter().any(|(key, value)| {
+				key == "CMAKE_TOOLCHAIN_FILE_aarch64_unknown_linux_ohos"
+					&& value
+						== &ohos
+							.join("build/cmake/ohos.toolchain.cmake")
+							.display()
+							.to_string()
+			}),
+			"{harmony_environment:?}"
+		);
 	}
 
 	#[test]

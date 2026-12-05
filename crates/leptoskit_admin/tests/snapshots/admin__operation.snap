@@ -11,7 +11,7 @@ main [main]
   "Plan changes"
   span [phase]
     "✓ Succeeded"
-  "Started by ada@example.com · just now · took 0s"
+  "Started by ada@example.com · just now · took <duration>"
   div [card:operation]
     "Timeline"
     button [workings-tab:operation] label="Show workings: lk console status"

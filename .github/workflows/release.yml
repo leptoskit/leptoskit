@@ -98,16 +98,23 @@ jobs:
         with:
           tool: dprint
 
-      # Built from monochange main at the #861 merge until it ships in a release: 0.21.0 uploads one git
-      # blob per release file, and this repository's 110-file release trips GitHub's secondary
-      # rate limit, so the release PR never opens. #861 sends the files inline in one tree request.
-      # Return to the binstall install the other jobs use once a release includes the fix.
+      - name: install cargo-binstall
+        uses: taiki-e/install-action@e407f7bafb71fd004bc5c2da3032e5470cbb6ef0 # v2.87.24
+        with:
+          tool: cargo-binstall
+
       - name: install monochange
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # monochange_classification uses `#![feature(coverage_attribute)]` upstream.
-          RUSTC_BOOTSTRAP=1 cargo install --locked --git https://github.com/monochange/monochange \
-            --rev 4a1f2e77f28b817f04296590e9059990e6144c85 monochange
+          # 0.24.0 includes the inline release tree from monochange#861, so this job no longer
+          # needs the git revision it used while that fix was unreleased.
+          #
+          # The published crate uses `#![feature(coverage_attribute)]`, so the source fallback
+          # needs RUSTC_BOOTSTRAP under the repository's stable toolchain.
+          cargo binstall --no-confirm --disable-strategies compile monochange@0.24.0 \
+            || RUSTC_BOOTSTRAP=1 cargo install --locked --version 0.24.0 monochange
 
       - name: validate the release configuration
         run: monochange step validate
@@ -204,8 +211,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          cargo binstall --no-confirm --disable-strategies compile monochange@0.21.0 \
-            || RUSTC_BOOTSTRAP=1 cargo install --locked --version 0.21.0 monochange
+          cargo binstall --no-confirm --disable-strategies compile monochange@0.24.0 \
+            || RUSTC_BOOTSTRAP=1 cargo install --locked --version 0.24.0 monochange
 
       - name: validate the release configuration
         run: monochange step validate
@@ -335,8 +342,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          cargo binstall --no-confirm --disable-strategies compile monochange@0.21.0 \
-            || RUSTC_BOOTSTRAP=1 cargo install --locked --version 0.21.0 monochange
+          cargo binstall --no-confirm --disable-strategies compile monochange@0.24.0 \
+            || RUSTC_BOOTSTRAP=1 cargo install --locked --version 0.24.0 monochange
 
       - name: confirm the commit is a release commit
         id: record

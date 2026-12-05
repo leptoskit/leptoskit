@@ -1,5 +1,8 @@
 name: harmonyos
 on:
+  pull_request:
+  schedule:
+    - cron: "17 3 * * *"
   workflow_dispatch:
 permissions:
   contents: read
@@ -8,8 +11,43 @@ concurrency:
   group: harmonyos-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
+  gate:
+    name: ci gatekeeper
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # Reserved for a future OIDC-authenticated model call.
+      id-token: write
+    outputs:
+      decisions: ${{ steps.gate.outputs.decisions }}
+      run-all: ${{ steps.gate.outputs.run-all }}
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: restore the gate decision memory
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .monochange/ci-memory.json
+          key: monochange-ci-memory-verified-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            monochange-ci-memory-verified-
+            monochange-ci-memory-
+
+      - name: decide which jobs must run
+        id: gate
+        uses: monochange/actions/ci@faa18e1f7384008da6929b66f2a059614a094d4b # v0.12.5
+        with:
+          on-error: run-all
+
   sdk:
     name: harmonyos SDK, guest, and render tests
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['harmonyos-sdk'] }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:

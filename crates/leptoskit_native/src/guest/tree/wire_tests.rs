@@ -18,11 +18,14 @@ use super::kind_code;
 use crate::Appearance;
 use crate::Aria;
 use crate::BorderWidths;
+use crate::ButtonType;
 use crate::Capitalize;
 use crate::Color;
 use crate::Current;
 use crate::Element;
 use crate::FontWeight;
+use crate::FormEnctype;
+use crate::FormMethod;
 use crate::HasPopup;
 use crate::Invalid;
 use crate::Keyboard;
@@ -519,6 +522,53 @@ fn a_date_field_crosses_with_its_kind_bounds_and_value() {
 }
 
 #[test]
+fn form_and_hidden_input_cross_with_their_wire_contract() {
+	let (code, bytes, props) = sent(
+		Element::form()
+			.action("/projects/update")
+			.method(FormMethod::Post)
+			.enctype(FormEnctype::Multipart)
+			.novalidate(true),
+	);
+	let node = WireNode::from_wire(&bytes).expect("the host reads a Form");
+	assert_eq!(wire::kind(code), Some(NativeKind::Form));
+	assert_eq!(node.props, props);
+	assert_eq!(node.props.form_action(), Some("/projects/update"));
+	assert_eq!(node.props.form_method(), Some(FormMethod::Post));
+	assert_eq!(node.props.form_enctype(), Some(FormEnctype::Multipart));
+	assert!(node.props.form_novalidate());
+
+	let (code, bytes, props) = sent(Element::hidden_input("csrf", "token-123"));
+	let node = WireNode::from_wire(&bytes).expect("the host reads a HiddenInput");
+	assert_eq!(wire::kind(code), Some(NativeKind::HiddenInput));
+	assert_eq!(node.props, props);
+	assert_eq!(node.props.name(), Some("csrf"));
+	assert_eq!(node.props.value.as_deref(), Some("token-123"));
+	assert_eq!(node.props.hidden, Some(true));
+	assert_eq!(node.style.display, leptoskit_yoga::Display::None);
+
+	let (code, bytes, props) = sent(Element::button("Save").submit());
+	let node = WireNode::from_wire(&bytes).expect("the host reads a submit Button");
+	assert_eq!(wire::kind(code), Some(NativeKind::Button));
+	assert_eq!(node.props, props);
+	assert_eq!(node.props.button_type(), ButtonType::Submit);
+
+	let (code, bytes, props) = sent(
+		Element::text_input()
+			.placeholder("Email")
+			.name("email")
+			.required(true)
+			.pattern(r"^[^@]+@[^@]+$"),
+	);
+	let node = WireNode::from_wire(&bytes).expect("the host reads a named TextInput");
+	assert_eq!(wire::kind(code), Some(NativeKind::TextInput));
+	assert_eq!(node.props, props);
+	assert_eq!(node.props.name(), Some("email"));
+	assert!(node.props.required());
+	assert_eq!(node.props.pattern(), Some(r"^[^@]+@[^@]+$"));
+}
+
+#[test]
 fn each_prop_crosses_alone() {
 	let bytes = encode_json(&every_prop(), &leptoskit_yoga::Style::default(), "");
 	let serde_json::Value::Object(sent) = serde_json::from_slice(&bytes).expect("a JSON object")
@@ -586,6 +636,32 @@ fn common_props(kind: NativeKind) -> Element {
 		NativeKind::Slider => props.slider = all.slider,
 		NativeKind::LinearProgressIndicator => props.progress = all.progress,
 		NativeKind::Text | NativeKind::TextRun | NativeKind::Button => props.text = all.text,
+		NativeKind::Form => {
+			props.extra.insert(
+				NativeProps::FORM_ACTION.to_owned(),
+				PropValue::Str("/submit".to_owned()),
+			);
+			props.extra.insert(
+				NativeProps::FORM_METHOD.to_owned(),
+				PropValue::Str(FormMethod::Post.as_str().to_owned()),
+			);
+			props.extra.insert(
+				NativeProps::FORM_ENCTYPE.to_owned(),
+				PropValue::Str(FormEnctype::Multipart.as_str().to_owned()),
+			);
+			props.extra.insert(
+				NativeProps::FORM_NOVALIDATE.to_owned(),
+				PropValue::Bool(true),
+			);
+		}
+		NativeKind::HiddenInput => {
+			props.hidden = Some(true);
+			props.value = all.value.clone();
+			props.extra.insert(
+				NativeProps::NAME.to_owned(),
+				PropValue::Str("csrf".to_owned()),
+			);
+		}
 		_ => {}
 	})
 }
@@ -664,7 +740,9 @@ fn every_kind_has_the_code_both_sides_read() {
 			| NativeKind::LivePhoto
 			| NativeKind::Modal
 			| NativeKind::Popover
-			| NativeKind::CanvistEditor => {}
+			| NativeKind::CanvistEditor
+			| NativeKind::Form
+			| NativeKind::HiddenInput => {}
 			NativeKind::Custom(name) => panic!("custom widget `{name}` has a code"),
 		}
 	}

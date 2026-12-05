@@ -404,6 +404,26 @@ fn concurrent_operations_and_redirected_state_directories_are_refused() {
 	assert!(directory(root.path(), &config).is_err());
 }
 
+#[cfg(unix)]
+#[test]
+fn dropping_operation_lock_releases_it_even_with_inherited_descriptor() {
+	let (_root, _config, dir) = fixture();
+	let first = lock(&dir).unwrap();
+	// Simulate a descriptor to the same open file description inherited by a
+	// forked child before execve/exit.
+	let inherited = first.file.try_clone().unwrap();
+	assert!(lock(&dir).is_err());
+
+	drop(first);
+	let second = lock(&dir).unwrap();
+
+	// Closing the stale inherited descriptor must not release the new lock.
+	drop(inherited);
+	assert!(lock(&dir).is_err());
+	drop(second);
+	assert!(lock(&dir).is_ok());
+}
+
 #[test]
 #[cfg_attr(not(unix), ignore = "graph provisioning requires a Unix operator host")]
 fn historical_recovery_checks_exact_retained_files_without_regenerating_them() {
