@@ -878,12 +878,9 @@ pub(crate) fn read_metadata(xml: &str) -> Result<IdentityProviderMetadata, Refus
 		return Err(Refused("the identity provider doesn't speak SAML 2.0"));
 	}
 
-	if descriptor.attribute("WantAuthnRequestsSigned") == Some("true") {
-		return Err(Refused(
-			"the identity provider wants signed sign-in requests, which this app doesn't send: \
-			 turn that off there",
-		));
-	}
+	// `WantAuthnRequestsSigned` is no reason to refuse: Keycloak says it of
+	// every realm, whatever each client needs. An identity provider that
+	// does insist on signed requests shows its own error at the test sign-in.
 
 	let services: Vec<_> = descriptor
 		.children()

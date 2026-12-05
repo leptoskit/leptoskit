@@ -17,7 +17,7 @@ What it refuses on purpose:
 - **Encrypted assertions.** The refusal tells the admin to turn encryption off at the identity provider.
 - **Sign-ins the identity provider started**, because the app must know which sign-in a response answers.
 - **DTDs, comments, and processing instructions** anywhere in a response.
-- **Identity providers that want signed requests.** The app doesn't sign its `AuthnRequest`.
+- **Signing its requests.** The app doesn't sign its `AuthnRequest`. Metadata that asks for signed requests is still read, since Keycloak's asks for them of every realm, whatever its clients need; an identity provider that does insist on them shows its own error at the test sign-in.
 - **The artifact binding, single logout, and ECP.**
 
 ## What to read
