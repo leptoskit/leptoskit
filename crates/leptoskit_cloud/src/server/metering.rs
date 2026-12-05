@@ -28,6 +28,7 @@
 //! so a report or a finish that is retried is never counted twice.
 
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::collections::HashMap;
 
 use leptoskit_cloud_runtime::Observed;
@@ -572,6 +573,7 @@ async fn sweep_object_storage(services: &Services) -> rpc::Result<()> {
 		}
 	}
 
+	let billed: BTreeSet<Id<Organization>> = bytes_by_org.keys().copied().collect();
 	for (org_id, total_bytes) in bytes_by_org {
 		jobs::serializable(db, move |tx| {
 			Box::pin(async move {
@@ -610,6 +612,44 @@ async fn sweep_object_storage(services: &Services) -> rpc::Result<()> {
 			})
 		})
 		.await?;
+	}
+
+	// Advance the cursor for organisations this sweep billed nothing for, so a
+	// zero-byte period never freezes it and bytes that reappear are billable
+	// only from the moment they reappeared.
+	let mut cursor: Option<Id<MeterState>> = None;
+	loop {
+		let batch = MeterState::query()
+			.filter(|row| match cursor {
+				Some(after) => row.id.gt(after),
+				None => row.id.is_not_null(),
+			})
+			.order_by(|row| row.id.asc())
+			.limit(ID_CHUNK as u64)
+			.all(db)
+			.await?;
+		let count = batch.len();
+		for state in &batch {
+			if billed.contains(&state.organization_id) {
+				continue;
+			}
+			let org_id = state.organization_id;
+			jobs::serializable(db, move |tx| {
+				Box::pin(async move {
+					MeterState::update()
+						.filter(|row| row.organization_id.eq(org_id))
+						.set(|row| row.object_storage_metered_at, leptoskit_db::now())
+						.run(tx)
+						.await?;
+					Ok(())
+				})
+			})
+			.await?;
+		}
+		cursor = batch.last().map(|row| row.id);
+		if count < ID_CHUNK {
+			break;
+		}
 	}
 
 	Ok(())
