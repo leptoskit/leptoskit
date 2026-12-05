@@ -152,6 +152,12 @@ mod totp;
 mod user_agent;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod wallets;
+#[cfg(feature = "saml")]
+#[cfg_attr(
+	not(test),
+	expect(dead_code, reason = "SAML sign-in, which reads it, is the next step")
+)]
+mod xmldsig;
 
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use addresses::AddressRules;

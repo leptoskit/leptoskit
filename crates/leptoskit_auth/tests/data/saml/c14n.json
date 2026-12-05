@@ -1,0 +1,1142 @@
+[
+	{
+		"name": "ancestor namespaces",
+		"xml": "<a xmlns:x=\"urn:x\" xmlns:y=\"urn:y\"><x:b ID=\"t\" y:c=\"1\"><x:d/></x:b></a>",
+		"prefixes": [],
+		"c14n": "<x:b xmlns:x=\"urn:x\" xmlns:y=\"urn:y\" ID=\"t\" y:c=\"1\"><x:d></x:d></x:b>"
+	},
+	{
+		"name": "unused namespaces dropped",
+		"xml": "<a xmlns:x=\"urn:x\" xmlns:z=\"urn:z\"><b ID=\"t\" xmlns:q=\"urn:q\"><x:c/></b></a>",
+		"prefixes": [],
+		"c14n": "<b ID=\"t\"><x:c xmlns:x=\"urn:x\"></x:c></b>"
+	},
+	{
+		"name": "default namespace",
+		"xml": "<a xmlns=\"urn:d\"><b ID=\"t\"><c/></b></a>",
+		"prefixes": [],
+		"c14n": "<b xmlns=\"urn:d\" ID=\"t\"><c></c></b>"
+	},
+	{
+		"name": "default undeclared under a default",
+		"xml": "<a xmlns=\"urn:d\"><b ID=\"t\"><c xmlns=\"\"><e/></c></b></a>",
+		"prefixes": [],
+		"c14n": "<b xmlns=\"urn:d\" ID=\"t\"><c xmlns=\"\"><e></e></c></b>"
+	},
+	{
+		"name": "no default at the apex",
+		"xml": "<a xmlns=\"urn:d\"><b xmlns=\"\" ID=\"t\"><c/></b></a>",
+		"prefixes": [],
+		"c14n": "<b ID=\"t\"><c></c></b>"
+	},
+	{
+		"name": "attributes sorted",
+		"xml": "<a xmlns:z=\"urn:a\" xmlns:b=\"urn:b\"><e ID=\"t\" z:k=\"1\" b:k=\"2\" y=\"3\" x=\"4\" z:a=\"5\"/></a>",
+		"prefixes": [],
+		"c14n": "<e xmlns:b=\"urn:b\" xmlns:z=\"urn:a\" ID=\"t\" x=\"4\" y=\"3\" z:a=\"5\" z:k=\"1\" b:k=\"2\"></e>"
+	},
+	{
+		"name": "escaping",
+		"xml": "<a><e ID=\"t\" v=\"&amp;&lt;&gt;&quot;&#9;&#10;&#13;'\">&amp;&lt;&gt;\"'&#13;&#9;</e></a>",
+		"prefixes": [],
+		"c14n": "<e ID=\"t\" v=\"&amp;&lt;>&quot;&#x9;&#xA;&#xD;'\">&amp;&lt;&gt;\"'&#xD;\t</e>"
+	},
+	{
+		"name": "cdata",
+		"xml": "<a><e ID=\"t\"><![CDATA[<x> & y]]>z</e></a>",
+		"prefixes": [],
+		"c14n": "<e ID=\"t\">&lt;x&gt; &amp; yz</e>"
+	},
+	{
+		"name": "whitespace kept",
+		"xml": "<a><e ID=\"t\">\n  <f> a </f>\n\t<g/>\n</e></a>",
+		"prefixes": [],
+		"c14n": "<e ID=\"t\">\n  <f> a </f>\n\t<g></g>\n</e>"
+	},
+	{
+		"name": "redeclared prefix",
+		"xml": "<a xmlns:p=\"urn:one\"><p:e ID=\"t\"><p:f xmlns:p=\"urn:two\"><p:g/></p:f></p:e></a>",
+		"prefixes": [],
+		"c14n": "<p:e xmlns:p=\"urn:one\" ID=\"t\"><p:f xmlns:p=\"urn:two\"><p:g></p:g></p:f></p:e>"
+	},
+	{
+		"name": "same prefix again",
+		"xml": "<a xmlns:p=\"urn:one\"><p:e ID=\"t\"><p:f xmlns:p=\"urn:one\"/></p:e></a>",
+		"prefixes": [],
+		"c14n": "<p:e xmlns:p=\"urn:one\" ID=\"t\"><p:f></p:f></p:e>"
+	},
+	{
+		"name": "two prefixes one uri",
+		"xml": "<a xmlns:p=\"urn:one\" xmlns:q=\"urn:one\"><p:e ID=\"t\" q:k=\"1\"/></a>",
+		"prefixes": [],
+		"c14n": "<p:e xmlns:p=\"urn:one\" xmlns:q=\"urn:one\" ID=\"t\" q:k=\"1\"></p:e>"
+	},
+	{
+		"name": "xml attributes",
+		"xml": "<a xml:lang=\"en\"><e ID=\"t\" xml:space=\"preserve\"> x </e></a>",
+		"prefixes": [],
+		"c14n": "<e ID=\"t\" xml:space=\"preserve\"> x </e>"
+	},
+	{
+		"name": "prefix list",
+		"xml": "<a xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><e ID=\"t\"><v xsi:type=\"xs:string\">x</v></e></a>",
+		"prefixes": [
+			"xs"
+		],
+		"c14n": "<e xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\"><v xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:type=\"xs:string\">x</v></e>"
+	},
+	{
+		"name": "prefix list unused",
+		"xml": "<a xmlns:xs=\"urn:xs\"><e ID=\"t\"/></a>",
+		"prefixes": [
+			"xs",
+			"nope"
+		],
+		"c14n": "<e xmlns:xs=\"urn:xs\" ID=\"t\"></e>"
+	},
+	{
+		"name": "prefix list below",
+		"xml": "<a><e ID=\"t\"><f xmlns:xs=\"urn:xs\"><g/></f></e></a>",
+		"prefixes": [
+			"xs"
+		],
+		"c14n": "<e ID=\"t\"><f xmlns:xs=\"urn:xs\"><g></g></f></e>"
+	},
+	{
+		"name": "text and markup",
+		"xml": "<a><e ID=\"t\">one<b>two</b>three<c/>four</e></a>",
+		"prefixes": [],
+		"c14n": "<e ID=\"t\">one<b>two</b>three<c></c>four</e>"
+	},
+	{
+		"name": "unicode",
+		"xml": "<a><e ID=\"t\" n=\"é😀\">ünï ✓ &#x1F600;</e></a>",
+		"prefixes": [],
+		"c14n": "<e ID=\"t\" n=\"é😀\">ünï ✓ 😀</e>"
+	},
+	{
+		"name": "namespaced attribute only",
+		"xml": "<a xmlns:x=\"urn:x\"><e ID=\"t\" x:k=\"v\"/></a>",
+		"prefixes": [],
+		"c14n": "<e xmlns:x=\"urn:x\" ID=\"t\" x:k=\"v\"></e>"
+	},
+	{
+		"name": "default and prefixed",
+		"xml": "<a xmlns=\"urn:d\" xmlns:p=\"urn:d\"><p:e ID=\"t\"><f/></p:e></a>",
+		"prefixes": [],
+		"c14n": "<p:e xmlns:p=\"urn:d\" ID=\"t\"><f xmlns=\"urn:d\"></f></p:e>"
+	},
+	{
+		"name": "literal whitespace in attributes",
+		"xml": "<a><e ID=\"t\" v=\"a\tb\nc\r\nd\"/></a>",
+		"prefixes": [],
+		"c14n": "<e ID=\"t\" v=\"a b c d\"></e>"
+	},
+	{
+		"name": "line ends in text",
+		"xml": "<a><e ID=\"t\">one\r\ntwo\rthree\n</e></a>",
+		"prefixes": [],
+		"c14n": "<e ID=\"t\">one\ntwo\nthree\n</e>"
+	},
+	{
+		"name": "entities in names' values",
+		"xml": "<a><e ID=\"t\" v=\"&#x41;&#66;\">&#x43;&apos;&quot;</e></a>",
+		"prefixes": [],
+		"c14n": "<e ID=\"t\" v=\"AB\">C'\"</e>"
+	},
+	{
+		"name": "random 0",
+		"xml": "<a:e xmlns=\"http://www.w3.org/2001/XMLSchema\" xmlns:a=\"http://www.w3.org/2001/XMLSchema\" xmlns:b=\"urn:three\" n=\"1\">é<xs:g xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" a:g=\"&lt;&#10;&#10;\" b:g=\"x&#13;&#10; &#9;&#9;\" n=\"2\"><xs:g xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" e=\" &gt;é\" f=\"&quot;&#13;😀\" b:g=\"😀x&#9;éx&#9;\" ID=\"t\">\"y</xs:g>\ny\n x</xs:g></a:e>",
+		"prefixes": [],
+		"c14n": "<xs:g xmlns:b=\"urn:three\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\" e=\" >é\" f=\"&quot;&#xD;😀\" b:g=\"😀x&#x9;éx&#x9;\">\"y</xs:g>"
+	},
+	{
+		"name": "random 1",
+		"xml": "<a:g xmlns:a=\"http://www.w3.org/2001/XMLSchema\" xmlns:xs=\"urn:three\" xmlns:b=\"urn:one\" a:f=\"\" b:g=\"xéx&#9;&#13;x\" ID=\"t\">''&amp;\t '</a:g>",
+		"prefixes": [],
+		"c14n": "<a:g xmlns:a=\"http://www.w3.org/2001/XMLSchema\" xmlns:b=\"urn:one\" ID=\"t\" a:f=\"\" b:g=\"xéx&#x9;&#xD;x\">''&amp;\t '</a:g>"
+	},
+	{
+		"name": "random 2",
+		"xml": "<xs:g xmlns:xs=\"urn:two\" xmlns:a=\"urn:three\" a:k=\"&#9;&#9; &lt;\" xs:k=\"&lt;\" ID=\"t\">\t&amp;é\t&gt;\"<k xmlns:b=\"urn:three\" f=\"x&lt;&lt;'&gt;\" n=\"2\"><xs:e n=\"3\">é<xs:e xmlns=\"\" a:k=\"😀x&amp;'&quot;\" xs:k=\"\" n=\"4\"></xs:e><e xmlns=\"\" f=\"\" a:e=\"&quot;&amp;é\" n=\"5\"></e></xs:e></k></xs:g>",
+		"prefixes": [
+			"a",
+			"b"
+		],
+		"c14n": "<xs:g xmlns:a=\"urn:three\" xmlns:xs=\"urn:two\" ID=\"t\" a:k=\"&#x9;&#x9; &lt;\" xs:k=\"&lt;\">\t&amp;é\t&gt;\"<k xmlns:b=\"urn:three\" f=\"x&lt;&lt;'>\" n=\"2\"><xs:e n=\"3\">é<xs:e n=\"4\" a:k=\"😀x&amp;'&quot;\" xs:k=\"\"></xs:e><e f=\"\" n=\"5\" a:e=\"&quot;&amp;é\"></e></xs:e></k></xs:g>"
+	},
+	{
+		"name": "random 3",
+		"xml": "<a:e xmlns:a=\"urn:one\" xmlns:b=\"urn:two\" e=\"x \" a:g=\"y&amp;&#13;xé'\" ID=\"t\">&gt;y😀x<g xmlns=\"urn:one\" b:f=\"&quot;''&#10;&lt;\" e=\"&#13; &amp;x' \" g=\"&quot;'x''\" n=\"2\">\t&lt;'xé\n</g></a:e>",
+		"prefixes": [
+			"a",
+			"b"
+		],
+		"c14n": "<a:e xmlns:a=\"urn:one\" xmlns:b=\"urn:two\" ID=\"t\" e=\"x \" a:g=\"y&amp;&#xD;xé'\">&gt;y😀x<g xmlns=\"urn:one\" e=\"&#xD; &amp;x' \" g=\"&quot;'x''\" n=\"2\" b:f=\"&quot;''&#xA;&lt;\">\t&lt;'xé\n</g></a:e>"
+	},
+	{
+		"name": "random 4",
+		"xml": "<b:g xmlns:b=\"urn:one\" f=\"&#13;&quot;&lt;&lt;😀&lt;\" ID=\"t\"><xs:g xmlns=\"urn:one\" xmlns:xs=\"urn:three\" k=\"y' \" b:f=\"&#10;'\" xs:e=\"'\" n=\"2\"><b:e b:g=\"&gt;x&quot;é\" e=\"\" f=\"😀\" n=\"3\">&amp;é\t</b:e><k xmlns:a=\"urn:one\" n=\"4\">&lt;</k></xs:g></b:g>",
+		"prefixes": [],
+		"c14n": "<b:g xmlns:b=\"urn:one\" ID=\"t\" f=\"&#xD;&quot;&lt;&lt;😀&lt;\"><xs:g xmlns:xs=\"urn:three\" k=\"y' \" n=\"2\" b:f=\"&#xA;'\" xs:e=\"'\"><b:e e=\"\" f=\"😀\" n=\"3\" b:g=\">x&quot;é\">&amp;é\t</b:e><k xmlns=\"urn:one\" n=\"4\">&lt;</k></xs:g></b:g>"
+	},
+	{
+		"name": "random 5",
+		"xml": "<a:g xmlns:a=\"urn:one\" f=\"é&#9;\" ID=\"t\">\"&#13;&lt;\n\n &amp;'&lt;</a:g>",
+		"prefixes": [
+			"b",
+			"xs"
+		],
+		"c14n": "<a:g xmlns:a=\"urn:one\" ID=\"t\" f=\"é&#x9;\">\"&#xD;&lt;\n\n &amp;'&lt;</a:g>"
+	},
+	{
+		"name": "random 6",
+		"xml": "<b:f xmlns:b=\"urn:three\" f=\"\" ID=\"t\"></b:f>",
+		"prefixes": [],
+		"c14n": "<b:f xmlns:b=\"urn:three\" ID=\"t\" f=\"\"></b:f>"
+	},
+	{
+		"name": "random 7",
+		"xml": "<a:k xmlns=\"urn:three\" xmlns:a=\"http://www.w3.org/2001/XMLSchema\" xmlns:xs=\"urn:two\" k=\"&lt;&#10;&quot;&gt;x\" f=\"&lt;&#10;&#10;\" n=\"1\"><a:g xmlns=\"urn:one\" f=\"&#13;&#13;  &#10;\" e=\"é\" k=\"&#10;&#9; y😀&quot;\" n=\"2\"><k k=\"\" e=\"é&#10;'x\" n=\"3\"><k n=\"4\"></k> &lt;&lt;éy&#13;</k>'😀'😀é\n&gt;'é</a:g><xs:e xmlns:b=\"urn:three\" b:g=\"&quot;&lt;&quot;y&#9;y\" n=\"5\"><g xmlns=\"http://www.w3.org/2001/XMLSchema\" g=\"&gt;'\" k=\"&#13;é'&gt;'y\" ID=\"t\"></g>\n\ty\"x&amp;</xs:e></a:k>",
+		"prefixes": [],
+		"c14n": "<g xmlns=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\" g=\">'\" k=\"&#xD;é'>'y\"></g>"
+	},
+	{
+		"name": "random 8",
+		"xml": "<a:f xmlns=\"urn:one\" xmlns:a=\"urn:three\" k=\"\" a:k=\"&#9;  &amp;&#10;\" ID=\"t\"></a:f>",
+		"prefixes": [
+			"a"
+		],
+		"c14n": "<a:f xmlns:a=\"urn:three\" ID=\"t\" k=\"\" a:k=\"&#x9;  &amp;&#xA;\"></a:f>"
+	},
+	{
+		"name": "random 9",
+		"xml": "<a:g xmlns:a=\"urn:one\" g=\"&#13;  '\" n=\"1\"><k xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\"><a:f xmlns:b=\"urn:two\" a:k=\"&amp;x'\" n=\"3\"><a:k xmlns:a=\"urn:three\" n=\"4\"></a:k><b:e xs:g=\"&#13;😀'\" b:e=\"&gt;&#13;y&lt;\" n=\"5\"></b:e></a:f></k><g xmlns:xs=\"urn:two\" xs:f=\"&lt;&gt; \" e=\"&quot;&#9;&amp;é\" xs:g=\" &quot; y\" n=\"6\"></g></a:g>",
+		"prefixes": [],
+		"c14n": "<k ID=\"t\"><a:f xmlns:a=\"urn:one\" n=\"3\" a:k=\"&amp;x'\"><a:k xmlns:a=\"urn:three\" n=\"4\"></a:k><b:e xmlns:b=\"urn:two\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" n=\"5\" xs:g=\"&#xD;😀'\" b:e=\">&#xD;y&lt;\"></b:e></a:f></k>"
+	},
+	{
+		"name": "random 10",
+		"xml": "<xs:e xmlns:xs=\"urn:three\" xmlns:a=\"urn:one\" k=\"y😀&gt;y\" a:g=\"😀&#13;\" ID=\"t\"><xs:e n=\"2\">\nx\n&amp;</xs:e><k xmlns=\"http://www.w3.org/2001/XMLSchema\" xmlns:b=\"urn:one\" f=\"&lt; é\" a:f=\" &lt;😀y\" n=\"3\"></k>\n</xs:e>",
+		"prefixes": [
+			"b",
+			"a"
+		],
+		"c14n": "<xs:e xmlns:a=\"urn:one\" xmlns:xs=\"urn:three\" ID=\"t\" k=\"y😀>y\" a:g=\"😀&#xD;\"><xs:e n=\"2\">\nx\n&amp;</xs:e><k xmlns=\"http://www.w3.org/2001/XMLSchema\" xmlns:b=\"urn:one\" f=\"&lt; é\" n=\"3\" a:f=\" &lt;😀y\"></k>\n</xs:e>"
+	},
+	{
+		"name": "random 11",
+		"xml": "<k xmlns=\"\" xmlns:b=\"urn:three\" b:e=\"\" ID=\"t\"><e xmlns:xs=\"urn:three\" xmlns:b=\"urn:three\" g=\"é\" b:e=\"&#9; &#10;\" n=\"2\"><e xmlns=\"urn:two\" xmlns:b=\"urn:one\" k=\"é&#10;&#10; \" n=\"3\"><g xmlns=\"urn:one\" xmlns:a=\"http://www.w3.org/2001/XMLSchema\" b:g=\"yé&#9;&#9;\" n=\"4\"></g><e xmlns=\"urn:one\" n=\"5\"></e></e><g xs:f=\"x'&lt;&#9;&amp;\" n=\"6\">é&#13;é  &amp;&#13;<k n=\"7\"></k></g></e><xs:g xmlns:xs=\"urn:one\" xmlns:a=\"http://www.w3.org/2001/XMLSchema\" n=\"8\">&lt;y&#13;\t</xs:g></k>",
+		"prefixes": [],
+		"c14n": "<k xmlns:b=\"urn:three\" ID=\"t\" b:e=\"\"><e g=\"é\" n=\"2\" b:e=\"&#x9; &#xA;\"><e xmlns=\"urn:two\" k=\"é&#xA;&#xA; \" n=\"3\"><g xmlns=\"urn:one\" xmlns:b=\"urn:one\" n=\"4\" b:g=\"yé&#x9;&#x9;\"></g><e xmlns=\"urn:one\" n=\"5\"></e></e><g xmlns:xs=\"urn:three\" n=\"6\" xs:f=\"x'&lt;&#x9;&amp;\">é&#xD;é  &amp;&#xD;<k n=\"7\"></k></g></e><xs:g xmlns:xs=\"urn:one\" n=\"8\">&lt;y&#xD;\t</xs:g></k>"
+	},
+	{
+		"name": "random 12",
+		"xml": "<xs:f xmlns:xs=\"urn:two\" e=\"😀&#9;&quot;&amp;&gt;&#13;\" f=\"&#9;\" ID=\"t\"></xs:f>",
+		"prefixes": [],
+		"c14n": "<xs:f xmlns:xs=\"urn:two\" ID=\"t\" e=\"😀&#x9;&quot;&amp;>&#xD;\" f=\"&#x9;\"></xs:f>"
+	},
+	{
+		"name": "random 13",
+		"xml": "<xs:f xmlns:xs=\"urn:three\" xmlns:b=\"http://www.w3.org/2001/XMLSchema\" n=\"1\"><e xmlns=\"urn:three\" g=\"&amp;é&#9;\" ID=\"t\"><a:e xmlns:a=\"urn:two\" a:k=\"&#13;&quot;\" n=\"3\"> &lt;<xs:k n=\"4\"></xs:k></a:e>é\t😀xx</e><a:e xmlns=\"urn:two\" xmlns:a=\"urn:two\" n=\"5\">&gt;\t' &lt;</a:e></xs:f>",
+		"prefixes": [],
+		"c14n": "<e xmlns=\"urn:three\" ID=\"t\" g=\"&amp;é&#x9;\"><a:e xmlns:a=\"urn:two\" n=\"3\" a:k=\"&#xD;&quot;\"> &lt;<xs:k xmlns:xs=\"urn:three\" n=\"4\"></xs:k></a:e>é\t😀xx</e>"
+	},
+	{
+		"name": "random 14",
+		"xml": "<f xmlns:xs=\"urn:three\" k=\"&#13;&quot;&#13;&lt; &#13;\" g=\"&amp;&#13;\" n=\"1\"><b:g xmlns:b=\"urn:two\" g=\"é😀&lt;\" b:k=\" x&#13;\" ID=\"t\">\"yé\"\n\"&gt;</b:g></f>",
+		"prefixes": [
+			"b",
+			"a"
+		],
+		"c14n": "<b:g xmlns:b=\"urn:two\" ID=\"t\" g=\"é😀&lt;\" b:k=\" x&#xD;\">\"yé\"\n\"&gt;</b:g>"
+	},
+	{
+		"name": "random 15",
+		"xml": "<k xmlns:b=\"http://www.w3.org/2001/XMLSchema\" g=\"&amp;\" ID=\"t\"><xs:e xmlns:xs=\"urn:one\" xmlns:a=\"urn:two\" a:f=\"y'😀&amp;&#13;&lt;\" a:e=\"&gt;'&lt;&quot;&#10;\" n=\"2\">😀x é&#13;\t&gt;&#13;x\t</xs:e><g xmlns:xs=\"urn:three\" f=\"ééé&#10;x&lt;\" k=\"\" n=\"3\">é😀&gt;&#13;y</g><b:e xmlns:xs=\"urn:one\" n=\"4\"><xs:f xs:g=\"&#9;😀&amp;&#10;\" b:f=\"&lt;&#13;&#9;&lt;&amp;x\" g=\"'😀&amp;\" n=\"5\"></xs:f></b:e></k>",
+		"prefixes": [],
+		"c14n": "<k ID=\"t\" g=\"&amp;\"><xs:e xmlns:a=\"urn:two\" xmlns:xs=\"urn:one\" n=\"2\" a:e=\">'&lt;&quot;&#xA;\" a:f=\"y'😀&amp;&#xD;&lt;\">😀x é&#xD;\t&gt;&#xD;x\t</xs:e><g f=\"ééé&#xA;x&lt;\" k=\"\" n=\"3\">é😀&gt;&#xD;y</g><b:e xmlns:b=\"http://www.w3.org/2001/XMLSchema\" n=\"4\"><xs:f xmlns:xs=\"urn:one\" g=\"'😀&amp;\" n=\"5\" b:f=\"&lt;&#xD;&#x9;&lt;&amp;x\" xs:g=\"&#x9;😀&amp;&#xA;\"></xs:f></b:e></k>"
+	},
+	{
+		"name": "random 16",
+		"xml": "<b:e xmlns:b=\"urn:three\" xmlns:xs=\"urn:three\" n=\"1\"><b:g xmlns:a=\"urn:one\" g=\"\" a:g=\"&#13;&#9;&quot;&#13;&#10;\" n=\"2\"><f g=\"\" a:f=\"&lt; ''&quot;&#13;\" n=\"3\"></f><e e=\"😀&gt;&quot;&amp;\" b:f=\"é'😀 xé\" g=\"&#13;&quot;\" n=\"4\"><g xmlns=\"urn:two\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" xmlns:b=\"urn:one\" n=\"5\"></g><f f=\"x&#9;&gt;\" k=\"&amp;&amp;&lt;\" n=\"6\"></f></e>é\n</b:g><f xmlns:a=\"urn:one\" b:k=\"&lt;&quot;é\" n=\"7\">'</f><g xmlns=\"\" b:e=\"\" xs:k=\"é '\" n=\"8\">😀 &gt;'\"<xs:g e=\"&lt;&#9;&gt;&gt;&#10;x\" xs:g=\"'&quot;&quot;😀&gt;&amp;\" g=\" &lt; &#13;\" ID=\"t\">&amp;</xs:g></g></b:e>",
+		"prefixes": [],
+		"c14n": "<xs:g xmlns:xs=\"urn:three\" ID=\"t\" e=\"&lt;&#x9;>>&#xA;x\" g=\" &lt; &#xD;\" xs:g=\"'&quot;&quot;😀>&amp;\">&amp;</xs:g>"
+	},
+	{
+		"name": "random 17",
+		"xml": "<b:k xmlns:b=\"http://www.w3.org/2001/XMLSchema\" xmlns:xs=\"urn:one\" b:e=\"'😀x\" ID=\"t\"><a:k xmlns:a=\"urn:two\" f=\"😀😀x&lt;x\" n=\"2\"><xs:e xmlns:xs=\"urn:three\" xs:g=\"é😀😀&#13;x\" xs:k=\"é&#9;''\" n=\"3\">😀' &amp;é&gt;&#13;&amp;</xs:e></a:k> </b:k>",
+		"prefixes": [],
+		"c14n": "<b:k xmlns:b=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\" b:e=\"'😀x\"><a:k xmlns:a=\"urn:two\" f=\"😀😀x&lt;x\" n=\"2\"><xs:e xmlns:xs=\"urn:three\" n=\"3\" xs:g=\"é😀😀&#xD;x\" xs:k=\"é&#x9;''\">😀' &amp;é&gt;&#xD;&amp;</xs:e></a:k> </b:k>"
+	},
+	{
+		"name": "random 18",
+		"xml": "<e xmlns:b=\"urn:three\" g=\"é\" n=\"1\">y<f xmlns=\"urn:three\" xmlns:xs=\"urn:one\" f=\"😀&lt;\" n=\"2\"><b:e xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" xmlns:a=\"urn:one\" xs:f=\"x&lt;&lt;yé&quot;\" k=\"&amp; &#13;\" n=\"3\"><xs:f xmlns=\"urn:three\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" k=\"\" ID=\"t\"></xs:f><f xmlns=\"urn:two\" xs:e=\"yx😀é&quot;&gt;\" n=\"5\"></f></b:e></f></e>",
+		"prefixes": [
+			"b"
+		],
+		"c14n": "<xs:f xmlns:b=\"urn:three\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\" k=\"\"></xs:f>"
+	},
+	{
+		"name": "random 19",
+		"xml": "<e xmlns=\"urn:three\" xmlns:b=\"http://www.w3.org/2001/XMLSchema\" xmlns:a=\"urn:three\" a:k=\"''\" ID=\"t\">&amp;&gt;😀\né\"😀&amp;\n😀</e>",
+		"prefixes": [],
+		"c14n": "<e xmlns=\"urn:three\" xmlns:a=\"urn:three\" ID=\"t\" a:k=\"''\">&amp;&gt;😀\né\"😀&amp;\n😀</e>"
+	},
+	{
+		"name": "random 20",
+		"xml": "<e k=\"x&gt;&gt;y'\" e=\"&amp;&#13;&amp;&gt;\" n=\"1\">&gt;\n\n<b:f xmlns:b=\"urn:two\" f=\"y&amp;\" ID=\"t\"></b:f></e>",
+		"prefixes": [],
+		"c14n": "<b:f xmlns:b=\"urn:two\" ID=\"t\" f=\"y&amp;\"></b:f>"
+	},
+	{
+		"name": "random 21",
+		"xml": "<b:k xmlns=\"urn:one\" xmlns:b=\"urn:two\" xmlns:a=\"urn:three\" b:f=\"y\" ID=\"t\"></b:k>",
+		"prefixes": [],
+		"c14n": "<b:k xmlns:b=\"urn:two\" ID=\"t\" b:f=\"y\"></b:k>"
+	},
+	{
+		"name": "random 22",
+		"xml": "<xs:f xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" f=\"x&quot;&lt;\" k=\"''yy&lt;&lt;\" ID=\"t\"><b:f xmlns:b=\"urn:two\" k=\"&gt;\" n=\"2\"></b:f></xs:f>",
+		"prefixes": [],
+		"c14n": "<xs:f xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\" f=\"x&quot;&lt;\" k=\"''yy&lt;&lt;\"><b:f xmlns:b=\"urn:two\" k=\">\" n=\"2\"></b:f></xs:f>"
+	},
+	{
+		"name": "random 23",
+		"xml": "<g xmlns:a=\"urn:two\" g=\"😀&amp;\" a:e=\"&#13;'x'é\" ID=\"t\">\t&#13;é&gt;\né</g>",
+		"prefixes": [],
+		"c14n": "<g xmlns:a=\"urn:two\" ID=\"t\" g=\"😀&amp;\" a:e=\"&#xD;'x'é\">\t&#xD;é&gt;\né</g>"
+	},
+	{
+		"name": "random 24",
+		"xml": "<f xmlns:b=\"urn:three\" ID=\"t\"></f>",
+		"prefixes": [
+			"a"
+		],
+		"c14n": "<f ID=\"t\"></f>"
+	},
+	{
+		"name": "random 25",
+		"xml": "<f xmlns:xs=\"urn:three\" xmlns:b=\"urn:two\" f=\"&lt;&#10;&#9;😀\" k=\"😀\" g=\"y&#10;'😀\" ID=\"t\"></f>",
+		"prefixes": [],
+		"c14n": "<f ID=\"t\" f=\"&lt;&#xA;&#x9;😀\" g=\"y&#xA;'😀\" k=\"😀\"></f>"
+	},
+	{
+		"name": "random 26",
+		"xml": "<a:k xmlns=\"urn:three\" xmlns:a=\"urn:one\" n=\"1\"><g xmlns=\"http://www.w3.org/2001/XMLSchema\" xmlns:b=\"urn:three\" b:k=\"&#9;\" n=\"2\"><b:g g=\"é😀😀xy \" e=\"😀\" a:g=\"&gt;\" n=\"3\"></b:g></g><f xmlns=\"urn:three\" a:e=\"'éé&gt;&#13; \" n=\"4\">\n<a:e k=\"&lt;yé&lt;&lt;\" f=\"&lt;😀'xy&#13;\" n=\"5\"><xs:g xmlns:xs=\"urn:one\" xmlns:b=\"urn:two\" a:k=\" &#13; &quot;'\" a:g=\"&#13;&quot;\" b:e=\"&lt;&#13;\" n=\"6\"></xs:g></a:e>\n\"&amp;\"&#13;'</f><e a:k=\"&gt;&lt;&amp;x&#10;\" a:e=\"\" e=\"&gt;y\" n=\"7\"><xs:e xmlns=\"http://www.w3.org/2001/XMLSchema\" xmlns:xs=\"urn:two\" xmlns:b=\"urn:one\" a:e=\"é&#13;&amp;😀&#9;\" ID=\"t\">&gt;</xs:e>éx&gt;😀😀</e></a:k>",
+		"prefixes": [],
+		"c14n": "<xs:e xmlns:a=\"urn:one\" xmlns:xs=\"urn:two\" ID=\"t\" a:e=\"é&#xD;&amp;😀&#x9;\">&gt;</xs:e>"
+	},
+	{
+		"name": "random 27",
+		"xml": "<a:g xmlns=\"urn:one\" xmlns:a=\"urn:two\" xmlns:b=\"urn:one\" k=\"'\" ID=\"t\"></a:g>",
+		"prefixes": [
+			"a"
+		],
+		"c14n": "<a:g xmlns:a=\"urn:two\" ID=\"t\" k=\"'\"></a:g>"
+	},
+	{
+		"name": "random 28",
+		"xml": "<xs:g xmlns:xs=\"urn:three\" xmlns:b=\"http://www.w3.org/2001/XMLSchema\" g=\"&gt;&gt; y\" b:k=\"\" n=\"1\"><a:g xmlns:a=\"urn:one\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\"><f xmlns:xs=\"urn:one\" n=\"3\"><f xs:e=\"😀  &gt;\" n=\"4\"></f></f></a:g></xs:g>",
+		"prefixes": [],
+		"c14n": "<a:g xmlns:a=\"urn:one\" ID=\"t\"><f n=\"3\"><f xmlns:xs=\"urn:one\" n=\"4\" xs:e=\"😀  >\"></f></f></a:g>"
+	},
+	{
+		"name": "random 29",
+		"xml": "<k xmlns=\"http://www.w3.org/2001/XMLSchema\" xmlns:xs=\"urn:three\" e=\"&#13;&amp; 😀'&quot;\" ID=\"t\">\t&gt;'&gt;xxé\"</k>",
+		"prefixes": [],
+		"c14n": "<k xmlns=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\" e=\"&#xD;&amp; 😀'&quot;\">\t&gt;'&gt;xxé\"</k>"
+	},
+	{
+		"name": "random 30",
+		"xml": "<a:g xmlns:a=\"http://www.w3.org/2001/XMLSchema\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" n=\"1\">é\n&gt;<a:k xmlns=\"urn:one\" e=\"&quot;&gt;\" ID=\"t\"></a:k>😀</a:g>",
+		"prefixes": [],
+		"c14n": "<a:k xmlns:a=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\" e=\"&quot;>\"></a:k>"
+	},
+	{
+		"name": "random 31",
+		"xml": "<g g=\"&gt;&#13;'''\" e=\"xy&gt; 😀\" ID=\"t\"></g>",
+		"prefixes": [],
+		"c14n": "<g ID=\"t\" e=\"xy> 😀\" g=\">&#xD;'''\"></g>"
+	},
+	{
+		"name": "random 32",
+		"xml": "<a:g xmlns=\"\" xmlns:a=\"urn:two\" xmlns:b=\"http://www.w3.org/2001/XMLSchema\" f=\"\" e=\"é\" ID=\"t\"></a:g>",
+		"prefixes": [],
+		"c14n": "<a:g xmlns:a=\"urn:two\" ID=\"t\" e=\"é\" f=\"\"></a:g>"
+	},
+	{
+		"name": "random 33",
+		"xml": "<g xmlns:b=\"urn:two\" ID=\"t\">&#13;é&amp;\"</g>",
+		"prefixes": [],
+		"c14n": "<g ID=\"t\">&#xD;é&amp;\"</g>"
+	},
+	{
+		"name": "random 34",
+		"xml": "<k n=\"1\">\n\"&amp;&gt;x&amp;\"<g xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" xmlns:a=\"urn:two\" g=\"&amp;&#10;é\" n=\"2\"><b:k xmlns:b=\"urn:two\" ID=\"t\"></b:k><k n=\"4\"><g xmlns=\"http://www.w3.org/2001/XMLSchema\" xmlns:b=\"urn:three\" k=\" '\" n=\"5\"></g></k></g></k>",
+		"prefixes": [
+			"a",
+			"xs"
+		],
+		"c14n": "<b:k xmlns:a=\"urn:two\" xmlns:b=\"urn:two\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\"></b:k>"
+	},
+	{
+		"name": "random 35",
+		"xml": "<xs:f xmlns=\"\" xmlns:xs=\"urn:one\" g=\"😀&#9;&#9;\" ID=\"t\"></xs:f>",
+		"prefixes": [
+			"xs",
+			"b"
+		],
+		"c14n": "<xs:f xmlns:xs=\"urn:one\" ID=\"t\" g=\"😀&#x9;&#x9;\"></xs:f>"
+	},
+	{
+		"name": "random 36",
+		"xml": "<a:f xmlns:a=\"urn:three\" xmlns:b=\"http://www.w3.org/2001/XMLSchema\" b:e=\"é &quot;\" ID=\"t\"><xs:f xmlns:xs=\"urn:two\" n=\"2\"><e xmlns=\"http://www.w3.org/2001/XMLSchema\" b:g=\"&quot;&#9;&lt;\" xs:f=\"&#13;y&#13;y&#9;😀\" n=\"3\"></e></xs:f>xy&#13;&gt;&#13;\né&lt;</a:f>",
+		"prefixes": [],
+		"c14n": "<a:f xmlns:a=\"urn:three\" xmlns:b=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\" b:e=\"é &quot;\"><xs:f xmlns:xs=\"urn:two\" n=\"2\"><e xmlns=\"http://www.w3.org/2001/XMLSchema\" n=\"3\" b:g=\"&quot;&#x9;&lt;\" xs:f=\"&#xD;y&#xD;y&#x9;😀\"></e></xs:f>xy&#xD;&gt;&#xD;\né&lt;</a:f>"
+	},
+	{
+		"name": "random 37",
+		"xml": "<b:e xmlns:b=\"http://www.w3.org/2001/XMLSchema\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" b:k=\"&#13;&#9;&#9;\" ID=\"t\"></b:e>",
+		"prefixes": [
+			"a"
+		],
+		"c14n": "<b:e xmlns:b=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\" b:k=\"&#xD;&#x9;&#x9;\"></b:e>"
+	},
+	{
+		"name": "random 38",
+		"xml": "<b:k xmlns:b=\"urn:three\" e=\" &amp;x'é\" f=\"y\" ID=\"t\"> \t''é &#13;&gt;'y'</b:k>",
+		"prefixes": [],
+		"c14n": "<b:k xmlns:b=\"urn:three\" ID=\"t\" e=\" &amp;x'é\" f=\"y\"> \t''é &#xD;&gt;'y'</b:k>"
+	},
+	{
+		"name": "random 39",
+		"xml": "<k xmlns=\"urn:two\" xmlns:b=\"urn:two\" xmlns:xs=\"urn:three\" ID=\"t\"></k>",
+		"prefixes": [],
+		"c14n": "<k xmlns=\"urn:two\" ID=\"t\"></k>"
+	},
+	{
+		"name": "random 40",
+		"xml": "<b:f xmlns:b=\"urn:three\" xmlns:a=\"urn:two\" ID=\"t\"><xs:f xmlns:xs=\"urn:one\" n=\"2\"></xs:f>é\té\n\n&#13;</b:f>",
+		"prefixes": [],
+		"c14n": "<b:f xmlns:b=\"urn:three\" ID=\"t\"><xs:f xmlns:xs=\"urn:one\" n=\"2\"></xs:f>é\té\n\n&#xD;</b:f>"
+	},
+	{
+		"name": "random 41",
+		"xml": "<a:g xmlns:a=\"urn:two\" xmlns:xs=\"urn:one\" n=\"1\"><k xs:k=\"&quot;&quot;&lt;&quot;é\" n=\"2\"><e xmlns:b=\"urn:one\" a:e=\"\" f=\"'\" ID=\"t\">é'\"'\tx<xs:e xmlns=\"\" xs:k=\"😀&#9;&#13;&#10;&#10;&#9;\" n=\"4\"></xs:e></e><e xmlns:b=\"urn:three\" xmlns:a=\"urn:two\" b:f=\"&lt;\" n=\"5\"></e></k></a:g>",
+		"prefixes": [],
+		"c14n": "<e xmlns:a=\"urn:two\" ID=\"t\" f=\"'\" a:e=\"\">é'\"'\tx<xs:e xmlns:xs=\"urn:one\" n=\"4\" xs:k=\"😀&#x9;&#xD;&#xA;&#xA;&#x9;\"></xs:e></e>"
+	},
+	{
+		"name": "random 42",
+		"xml": "<f xmlns:b=\"urn:one\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" f=\"😀\" ID=\"t\"><xs:g xmlns:xs=\"urn:one\" g=\"😀&amp;y\" n=\"2\">&lt;x😀'<b:g n=\"3\"></b:g></xs:g></f>",
+		"prefixes": [
+			"xs",
+			"b"
+		],
+		"c14n": "<f xmlns:b=\"urn:one\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\" f=\"😀\"><xs:g xmlns:xs=\"urn:one\" g=\"😀&amp;y\" n=\"2\">&lt;x😀'<b:g n=\"3\"></b:g></xs:g></f>"
+	},
+	{
+		"name": "random 43",
+		"xml": "<a:f xmlns=\"urn:one\" xmlns:a=\"http://www.w3.org/2001/XMLSchema\" k=\"&amp;&lt;\" ID=\"t\"></a:f>",
+		"prefixes": [
+			"xs"
+		],
+		"c14n": "<a:f xmlns:a=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\" k=\"&amp;&lt;\"></a:f>"
+	},
+	{
+		"name": "random 44",
+		"xml": "<b:g xmlns=\"http://www.w3.org/2001/XMLSchema\" xmlns:b=\"urn:three\" ID=\"t\"></b:g>",
+		"prefixes": [],
+		"c14n": "<b:g xmlns:b=\"urn:three\" ID=\"t\"></b:g>"
+	},
+	{
+		"name": "random 45",
+		"xml": "<a:f xmlns=\"urn:two\" xmlns:a=\"urn:two\" ID=\"t\">&gt; &gt;\t\"&gt;\"\"&amp;&amp;&amp;</a:f>",
+		"prefixes": [],
+		"c14n": "<a:f xmlns:a=\"urn:two\" ID=\"t\">&gt; &gt;\t\"&gt;\"\"&amp;&amp;&amp;</a:f>"
+	},
+	{
+		"name": "random 46",
+		"xml": "<e ID=\"t\">xé&#13;\nx&#13;</e>",
+		"prefixes": [],
+		"c14n": "<e ID=\"t\">xé&#xD;\nx&#xD;</e>"
+	},
+	{
+		"name": "random 47",
+		"xml": "<a:e xmlns:a=\"urn:one\" xmlns:xs=\"urn:three\" ID=\"t\"><a:e xmlns=\"http://www.w3.org/2001/XMLSchema\" xmlns:a=\"http://www.w3.org/2001/XMLSchema\" n=\"2\">x😀y<xs:k xmlns:xs=\"urn:two\" n=\"3\"><a:g xmlns:b=\"urn:two\" g=\"é&#10;&gt;😀&amp;&#9;\" e=\"&#10; &#10;é'&#10;\" n=\"4\"></a:g>\"yxx\"\"</xs:k><k xmlns:b=\"urn:two\" n=\"5\"><a:k n=\"6\"></a:k></k></a:e></a:e>",
+		"prefixes": [],
+		"c14n": "<a:e xmlns:a=\"urn:one\" ID=\"t\"><a:e xmlns:a=\"http://www.w3.org/2001/XMLSchema\" n=\"2\">x😀y<xs:k xmlns:xs=\"urn:two\" n=\"3\"><a:g e=\"&#xA; &#xA;é'&#xA;\" g=\"é&#xA;>😀&amp;&#x9;\" n=\"4\"></a:g>\"yxx\"\"</xs:k><k xmlns=\"http://www.w3.org/2001/XMLSchema\" n=\"5\"><a:k n=\"6\"></a:k></k></a:e></a:e>"
+	},
+	{
+		"name": "random 48",
+		"xml": "<b:g xmlns:b=\"urn:two\" xmlns:a=\"urn:three\" ID=\"t\">'</b:g>",
+		"prefixes": [],
+		"c14n": "<b:g xmlns:b=\"urn:two\" ID=\"t\">'</b:g>"
+	},
+	{
+		"name": "random 49",
+		"xml": "<xs:e xmlns:xs=\"urn:three\" ID=\"t\"></xs:e>",
+		"prefixes": [],
+		"c14n": "<xs:e xmlns:xs=\"urn:three\" ID=\"t\"></xs:e>"
+	},
+	{
+		"name": "random 50",
+		"xml": "<xs:f xmlns:xs=\"urn:one\" n=\"1\"><b:k xmlns:b=\"urn:three\" n=\"2\"><b:g b:k=\"\" g=\"x&#10;&quot;y\" n=\"3\"><a:e xmlns=\"\" xmlns:a=\"urn:two\" a:k=\"\" n=\"4\"></a:e>é\n</b:g>y y</b:k><k xmlns:a=\"urn:one\" a:k=\"y\" g=\"&amp;yé\" n=\"5\"><e xmlns=\"http://www.w3.org/2001/XMLSchema\" a:k=\"y\" xs:e=\"&amp;\" n=\"6\"><e xmlns:a=\"http://www.w3.org/2001/XMLSchema\" e=\"&#10;y&quot;\" f=\"&amp;\" ID=\"t\"></e></e>x'\n😀<f k=\"éx&lt;&lt; '\" e=\"é&#9;&#10;&gt;\" n=\"8\"><e xmlns=\"urn:three\" xmlns:b=\"http://www.w3.org/2001/XMLSchema\" xs:k=\"&gt;\" b:f=\"&#10;&lt;&#13;yé&gt;\" e=\"&amp;&#10;\" n=\"9\"></e><k k=\"'&quot;y'&#9;'\" f=\" é&#9; yy\" a:k=\"\" n=\"10\"></k></f></k></xs:f>",
+		"prefixes": [],
+		"c14n": "<e xmlns=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\" e=\"&#xA;y&quot;\" f=\"&amp;\"></e>"
+	},
+	{
+		"name": "random 51",
+		"xml": "<g xmlns=\"urn:three\" xmlns:b=\"urn:three\" ID=\"t\">\"</g>",
+		"prefixes": [],
+		"c14n": "<g xmlns=\"urn:three\" ID=\"t\">\"</g>"
+	},
+	{
+		"name": "random 52",
+		"xml": "<xs:k xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" xs:k=\"'😀&#10;&#9;&lt; \" g=\"&#10;é\" e=\"&#13; &#13;😀\" ID=\"t\"> &gt;</xs:k>",
+		"prefixes": [],
+		"c14n": "<xs:k xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\" e=\"&#xD; &#xD;😀\" g=\"&#xA;é\" xs:k=\"'😀&#xA;&#x9;&lt; \"> &gt;</xs:k>"
+	},
+	{
+		"name": "random 53",
+		"xml": "<b:e xmlns=\"urn:two\" xmlns:b=\"urn:two\" ID=\"t\"></b:e>",
+		"prefixes": [],
+		"c14n": "<b:e xmlns:b=\"urn:two\" ID=\"t\"></b:e>"
+	},
+	{
+		"name": "random 54",
+		"xml": "<a:f xmlns=\"urn:three\" xmlns:a=\"urn:one\" k=\"x\" n=\"1\"><e xmlns=\"\" n=\"2\"><a:e a:k=\"\" k=\"&gt;&#13;yy&amp;\" n=\"3\"><b:e xmlns:b=\"urn:two\" b:e=\"\" n=\"4\"></b:e><b:g xmlns:b=\"http://www.w3.org/2001/XMLSchema\" b:f=\"😀 \" f=\"&#9;&gt;&gt;x\" ID=\"t\"></b:g></a:e>&gt;'</e></a:f>",
+		"prefixes": [
+			"b",
+			"a"
+		],
+		"c14n": "<b:g xmlns:a=\"urn:one\" xmlns:b=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\" f=\"&#x9;>>x\" b:f=\"😀 \"></b:g>"
+	},
+	{
+		"name": "random 55",
+		"xml": "<b:g xmlns:b=\"urn:three\" xmlns:xs=\"urn:two\" ID=\"t\">&#13;&#13;&amp;&lt;\"\t</b:g>",
+		"prefixes": [],
+		"c14n": "<b:g xmlns:b=\"urn:three\" ID=\"t\">&#xD;&#xD;&amp;&lt;\"\t</b:g>"
+	},
+	{
+		"name": "random 56",
+		"xml": "<a:e xmlns:a=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\"><g n=\"2\"></g></a:e>",
+		"prefixes": [],
+		"c14n": "<a:e xmlns:a=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\"><g n=\"2\"></g></a:e>"
+	},
+	{
+		"name": "random 57",
+		"xml": "<b:g xmlns:b=\"http://www.w3.org/2001/XMLSchema\" k=\"\" n=\"1\"><a:e xmlns=\"\" xmlns:a=\"http://www.w3.org/2001/XMLSchema\" xmlns:xs=\"urn:two\" a:f=\"&#9;&#9;&#10;\" n=\"2\"><a:f g=\"é&#13;&quot;x\" n=\"3\"><f g=\"é&#9;\" xs:f=\"é&lt;&quot;&quot;\" ID=\"t\"></f>&lt; &lt;😀\t</a:f>&amp;\tx\"\tx</a:e><f b:f=\"'&amp;&quot;'\" b:e=\"é&quot;&quot;&lt;\" n=\"5\"></f></b:g>",
+		"prefixes": [],
+		"c14n": "<f xmlns:xs=\"urn:two\" ID=\"t\" g=\"é&#x9;\" xs:f=\"é&lt;&quot;&quot;\"></f>"
+	},
+	{
+		"name": "random 58",
+		"xml": "<xs:e xmlns:xs=\"urn:two\" xmlns:b=\"urn:one\" xs:e=\"😀&quot;&lt;&lt;&gt;&quot;\" k=\"&gt;&lt;\" e=\"😀&quot;y 😀é\" ID=\"t\">'\"\"<f xmlns=\"urn:one\" e=\"&lt;é\" n=\"2\">x&gt;\"\"&lt;😀&lt;</f><xs:k xmlns:b=\"urn:one\" xs:e=\"😀x'&gt;y&gt;\" b:g=\"xy&amp;\" xs:f=\"y&#9;😀xy\" n=\"3\"><b:g xmlns=\"urn:three\" n=\"4\"><f xs:f=\" &gt;\" n=\"5\"></f><a:e xmlns:a=\"http://www.w3.org/2001/XMLSchema\" xs:f=\"y&#13;\" n=\"6\"></a:e></b:g>&lt;<xs:g xmlns=\"http://www.w3.org/2001/XMLSchema\" xmlns:a=\"urn:two\" xmlns:b=\"urn:two\" a:e=\"\" n=\"7\">&#13;&lt;&#13;&lt;'\"</xs:g></xs:k></xs:e>",
+		"prefixes": [],
+		"c14n": "<xs:e xmlns:xs=\"urn:two\" ID=\"t\" e=\"😀&quot;y 😀é\" k=\">&lt;\" xs:e=\"😀&quot;&lt;&lt;>&quot;\">'\"\"<f xmlns=\"urn:one\" e=\"&lt;é\" n=\"2\">x&gt;\"\"&lt;😀&lt;</f><xs:k xmlns:b=\"urn:one\" n=\"3\" b:g=\"xy&amp;\" xs:e=\"😀x'>y>\" xs:f=\"y&#x9;😀xy\"><b:g n=\"4\"><f xmlns=\"urn:three\" n=\"5\" xs:f=\" >\"></f><a:e xmlns:a=\"http://www.w3.org/2001/XMLSchema\" n=\"6\" xs:f=\"y&#xD;\"></a:e></b:g>&lt;<xs:g xmlns:a=\"urn:two\" n=\"7\" a:e=\"\">&#xD;&lt;&#xD;&lt;'\"</xs:g></xs:k></xs:e>"
+	},
+	{
+		"name": "random 59",
+		"xml": "<b:e xmlns:b=\"urn:two\" xmlns:a=\"urn:two\" a:g=\" \" k=\"&#9;&#10;&#10;&#13;&gt;\" b:k=\"&#10;&amp;x&#13;\" ID=\"t\">xy&gt;</b:e>",
+		"prefixes": [],
+		"c14n": "<b:e xmlns:a=\"urn:two\" xmlns:b=\"urn:two\" ID=\"t\" k=\"&#x9;&#xA;&#xA;&#xD;>\" a:g=\" \" b:k=\"&#xA;&amp;x&#xD;\">xy&gt;</b:e>"
+	},
+	{
+		"name": "random 60",
+		"xml": "<xs:k xmlns:xs=\"urn:two\" xmlns:b=\"urn:three\" b:k=\"\" xs:g=\"&amp;&gt;\" b:g=\"x&gt;&#13;\" n=\"1\"><a:g xmlns:a=\"urn:two\" e=\"\" n=\"2\">y\t&lt;</a:g><a:k xmlns=\"http://www.w3.org/2001/XMLSchema\" xmlns:a=\"urn:three\" a:e=\"&#10;😀😀😀&amp;\" xs:e=\"é \" g=\"😀&gt;é😀\" n=\"3\"><e xmlns=\"urn:three\" xs:g=\"&#9;&gt;éy&#13;\" g=\"&quot;yyy😀\" n=\"4\"></e>&gt;&lt;y<a:f a:g=\"\" b:e=\" é😀\" a:f=\"x&lt;'&quot;\" ID=\"t\">y&amp;\n\téxy</a:f></a:k><xs:f k=\"xx&#9;&lt;😀y\" xs:g=\"\" n=\"6\">\"éy<xs:e xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" xs:g=\"&#10;\" xs:f=\"😀&amp;&#9;&lt;&#9;\" n=\"7\"><b:e f=\"x\" e=\"é&#13;y&quot;\" n=\"8\"></b:e></xs:e></xs:f></xs:k>",
+		"prefixes": [
+			"b",
+			"xs"
+		],
+		"c14n": "<a:f xmlns:a=\"urn:three\" xmlns:b=\"urn:three\" xmlns:xs=\"urn:two\" ID=\"t\" b:e=\" é😀\" a:f=\"x&lt;'&quot;\" a:g=\"\">y&amp;\n\téxy</a:f>"
+	},
+	{
+		"name": "random 61",
+		"xml": "<a:e xmlns=\"urn:one\" xmlns:a=\"urn:two\" n=\"1\"><k a:f=\"y\" f=\"\" ID=\"t\"><f xmlns:b=\"urn:three\" e=\"\" g=\"\" n=\"3\"></f>'éy</k><b:g xmlns:b=\"http://www.w3.org/2001/XMLSchema\" xmlns:a=\"urn:one\" b:g=\"&#9;\" g=\"&#10;&lt;x\" b:e=\"\" n=\"4\">&#13;\t😀\"<k xmlns=\"urn:one\" a:k=\"&quot;x\" b:g=\"'&lt;xy \" f=\"&lt;&gt;\" n=\"5\"><xs:k xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" n=\"6\"></xs:k><a:e k=\"  😀\" n=\"7\"></a:e>é</k><xs:g xmlns:xs=\"urn:two\" k=\"😀\" n=\"8\"><a:e f=\"y&#10;  \" xs:f=\"y\" n=\"9\"></a:e>\"</xs:g></b:g></a:e>",
+		"prefixes": [],
+		"c14n": "<k xmlns=\"urn:one\" xmlns:a=\"urn:two\" ID=\"t\" f=\"\" a:f=\"y\"><f e=\"\" g=\"\" n=\"3\"></f>'éy</k>"
+	},
+	{
+		"name": "random 62",
+		"xml": "<k xmlns=\"urn:two\" xmlns:b=\"http://www.w3.org/2001/XMLSchema\" f=\"'é\" n=\"1\"><b:e xmlns:b=\"urn:two\" g=\"x&gt;\" k=\"'&#10;é '&lt;\" ID=\"t\"></b:e>😀x&gt;\n&gt;y</k>",
+		"prefixes": [],
+		"c14n": "<b:e xmlns:b=\"urn:two\" ID=\"t\" g=\"x>\" k=\"'&#xA;é '&lt;\"></b:e>"
+	},
+	{
+		"name": "random 63",
+		"xml": "<xs:g xmlns:xs=\"urn:three\" xmlns:a=\"urn:three\" a:k=\"&quot;&lt;&lt; &gt;\" ID=\"t\">😀x&#13;&amp;\"\"</xs:g>",
+		"prefixes": [
+			"xs"
+		],
+		"c14n": "<xs:g xmlns:a=\"urn:three\" xmlns:xs=\"urn:three\" ID=\"t\" a:k=\"&quot;&lt;&lt; >\">😀x&#xD;&amp;\"\"</xs:g>"
+	},
+	{
+		"name": "random 64",
+		"xml": "<k xmlns:xs=\"urn:three\" ID=\"t\">x😀'&#13;&#13;y😀'\n\"&#13;&lt;</k>",
+		"prefixes": [],
+		"c14n": "<k ID=\"t\">x😀'&#xD;&#xD;y😀'\n\"&#xD;&lt;</k>"
+	},
+	{
+		"name": "random 65",
+		"xml": "<a:g xmlns:a=\"urn:two\" e=\"&lt;&gt;x&#13; \" a:f=\"\" ID=\"t\"><k xmlns=\"urn:three\" n=\"2\"><a:f xmlns:b=\"urn:two\" b:f=\"\" n=\"3\">&gt;\té&amp;😀</a:f><a:e xmlns=\"urn:three\" g=\"\" a:g=\"&amp;&quot; '&amp;\" n=\"4\">é'&gt;</a:e></k>'é<a:g a:e=\"😀\" n=\"5\">&gt;' </a:g></a:g>",
+		"prefixes": [
+			"b",
+			"xs"
+		],
+		"c14n": "<a:g xmlns:a=\"urn:two\" ID=\"t\" e=\"&lt;>x&#xD; \" a:f=\"\"><k xmlns=\"urn:three\" n=\"2\"><a:f xmlns:b=\"urn:two\" n=\"3\" b:f=\"\">&gt;\té&amp;😀</a:f><a:e g=\"\" n=\"4\" a:g=\"&amp;&quot; '&amp;\">é'&gt;</a:e></k>'é<a:g n=\"5\" a:e=\"😀\">&gt;' </a:g></a:g>"
+	},
+	{
+		"name": "random 66",
+		"xml": "<xs:f xmlns=\"http://www.w3.org/2001/XMLSchema\" xmlns:xs=\"urn:three\" n=\"1\"><xs:f xmlns:b=\"urn:one\" xmlns:a=\"urn:one\" b:g=\"&#9;y&amp;'&#10;\" xs:k=\"'x&quot;&#9;'\" n=\"2\">\t\ty\néx<xs:f xmlns=\"urn:one\" xmlns:a=\"urn:two\" g=\"'\" b:f=\"😀yéé&lt;\" ID=\"t\">&gt;y😀</xs:f></xs:f><b:k xmlns:b=\"http://www.w3.org/2001/XMLSchema\" xs:e=\"x\" n=\"4\">😀&lt;é<k b:g=\"&quot;&amp;&quot;'&quot;\" e=\"é&#10;\" n=\"5\"> \t&#13;😀&#13;y&lt;😀\n é\t&gt;</k>'y\"'😀</b:k><e xmlns=\"http://www.w3.org/2001/XMLSchema\" f=\"&gt;\" n=\"6\"></e></xs:f>",
+		"prefixes": [
+			"b"
+		],
+		"c14n": "<xs:f xmlns:b=\"urn:one\" xmlns:xs=\"urn:three\" ID=\"t\" g=\"'\" b:f=\"😀yéé&lt;\">&gt;y😀</xs:f>"
+	},
+	{
+		"name": "random 67",
+		"xml": "<xs:g xmlns=\"urn:three\" xmlns:xs=\"urn:three\" ID=\"t\"></xs:g>",
+		"prefixes": [],
+		"c14n": "<xs:g xmlns:xs=\"urn:three\" ID=\"t\"></xs:g>"
+	},
+	{
+		"name": "random 68",
+		"xml": "<xs:f xmlns:xs=\"urn:three\" xmlns:b=\"urn:two\" ID=\"t\"> 😀' </xs:f>",
+		"prefixes": [
+			"b",
+			"a"
+		],
+		"c14n": "<xs:f xmlns:b=\"urn:two\" xmlns:xs=\"urn:three\" ID=\"t\"> 😀' </xs:f>"
+	},
+	{
+		"name": "random 69",
+		"xml": "<xs:e xmlns:xs=\"urn:two\" n=\"1\"><a:e xmlns=\"urn:one\" xmlns:a=\"urn:one\" f=\"&gt;&quot;&#10;\" g=\"&amp;&#9;&lt;&amp;\" n=\"2\"><xs:k xmlns:xs=\"urn:one\" xmlns:b=\"urn:three\" ID=\"t\"><b:k b:f=\"&#9;&gt;&amp;&quot;'\" n=\"4\"></b:k></xs:k>é&#13;&gt;</a:e>xé\n\n&#13;x</xs:e>",
+		"prefixes": [],
+		"c14n": "<xs:k xmlns:xs=\"urn:one\" ID=\"t\"><b:k xmlns:b=\"urn:three\" n=\"4\" b:f=\"&#x9;>&amp;&quot;'\"></b:k></xs:k>"
+	},
+	{
+		"name": "random 70",
+		"xml": "<k xmlns:xs=\"urn:one\" xmlns:a=\"http://www.w3.org/2001/XMLSchema\" f=\"\" ID=\"t\">\n&#13;</k>",
+		"prefixes": [],
+		"c14n": "<k ID=\"t\" f=\"\">\n&#xD;</k>"
+	},
+	{
+		"name": "random 71",
+		"xml": "<b:e xmlns=\"urn:three\" xmlns:b=\"urn:three\" f=\"&lt;&quot; &amp;\" e=\"x&amp;&lt;&lt;\" k=\"é&#10;x'\" ID=\"t\"><a:g xmlns:a=\"urn:two\" b:e=\"\" b:g=\"&gt;\" n=\"2\"><xs:g xmlns=\"http://www.w3.org/2001/XMLSchema\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" n=\"3\"><xs:f xmlns:xs=\"urn:two\" xmlns:a=\"http://www.w3.org/2001/XMLSchema\" b:e=\"&#9;é&lt;&lt;\" n=\"4\"></xs:f></xs:g>é&#13;x😀&gt;&lt;</a:g><b:e xmlns:a=\"urn:three\" f=\"\" g=\" \" b:g=\"\" n=\"5\">x&gt;<e a:e=\"x😀😀 &#10;\" k=\"&amp;&gt;😀y\" n=\"6\"></e></b:e></b:e>",
+		"prefixes": [],
+		"c14n": "<b:e xmlns:b=\"urn:three\" ID=\"t\" e=\"x&amp;&lt;&lt;\" f=\"&lt;&quot; &amp;\" k=\"é&#xA;x'\"><a:g xmlns:a=\"urn:two\" n=\"2\" b:e=\"\" b:g=\">\"><xs:g xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" n=\"3\"><xs:f xmlns:xs=\"urn:two\" n=\"4\" b:e=\"&#x9;é&lt;&lt;\"></xs:f></xs:g>é&#xD;x😀&gt;&lt;</a:g><b:e f=\"\" g=\" \" n=\"5\" b:g=\"\">x&gt;<e xmlns=\"urn:three\" xmlns:a=\"urn:three\" k=\"&amp;>😀y\" n=\"6\" a:e=\"x😀😀 &#xA;\"></e></b:e></b:e>"
+	},
+	{
+		"name": "random 72",
+		"xml": "<e xmlns:b=\"urn:two\" b:f=\"é&#10;\" g=\"\" ID=\"t\"></e>",
+		"prefixes": [],
+		"c14n": "<e xmlns:b=\"urn:two\" ID=\"t\" g=\"\" b:f=\"é&#xA;\"></e>"
+	},
+	{
+		"name": "random 73",
+		"xml": "<g xmlns:a=\"urn:one\" f=\" 😀\" n=\"1\"><b:f xmlns:b=\"urn:two\" n=\"2\">😀\n&#13;é&#13;\t<xs:g xmlns:xs=\"urn:two\" xmlns:b=\"http://www.w3.org/2001/XMLSchema\" n=\"3\"><k b:k=\"&quot;&#9;x&gt;'😀\" b:e=\"xx\" ID=\"t\"></k></xs:g><k xmlns:b=\"urn:three\" n=\"5\"></k></b:f></g>",
+		"prefixes": [],
+		"c14n": "<k xmlns:b=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\" b:e=\"xx\" b:k=\"&quot;&#x9;x>'😀\"></k>"
+	},
+	{
+		"name": "random 74",
+		"xml": "<xs:g xmlns=\"urn:three\" xmlns:xs=\"urn:three\" g=\"'&quot;é'\" e=\"x\" f=\"\" ID=\"t\"><a:e xmlns=\"urn:one\" xmlns:a=\"urn:one\" xmlns:xs=\"urn:two\" xmlns:b=\"http://www.w3.org/2001/XMLSchema\" xs:k=\"&amp;&gt;😀\" g=\"😀😀\" n=\"2\">\" y</a:e>éx\n</xs:g>",
+		"prefixes": [],
+		"c14n": "<xs:g xmlns:xs=\"urn:three\" ID=\"t\" e=\"x\" f=\"\" g=\"'&quot;é'\"><a:e xmlns:a=\"urn:one\" xmlns:xs=\"urn:two\" g=\"😀😀\" n=\"2\" xs:k=\"&amp;>😀\">\" y</a:e>éx\n</xs:g>"
+	},
+	{
+		"name": "random 75",
+		"xml": "<f xmlns=\"urn:three\" xmlns:a=\"urn:three\" ID=\"t\"><k e=\"&lt;x&gt;&#13;xé\" a:g=\"&#9;&lt;&gt;&#9;😀y\" f=\"😀😀&#10;'&#9;\" n=\"2\">&gt;\"&lt;\n\t&amp;<a:e xmlns:xs=\"urn:one\" a:g=\"😀 éyé&lt;\" a:f=\"x&lt;\" n=\"3\"><xs:e xmlns=\"urn:three\" xmlns:b=\"urn:three\" xs:e=\"\" xs:f=\"&lt; \" a:g=\"&#9;\" n=\"4\"></xs:e></a:e>'</k><b:f xmlns:b=\"urn:three\" xmlns:xs=\"urn:two\" b:k=\"&#13;x é\" n=\"5\">\n😀x  é&amp;' é</b:f><xs:k xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" n=\"6\"><a:g xmlns=\"\" xmlns:b=\"http://www.w3.org/2001/XMLSchema\" xs:f=\"y&gt;\" n=\"7\">\"&lt;x<xs:f xmlns=\"http://www.w3.org/2001/XMLSchema\" a:e=\"&gt;é'\" b:g=\"&#9;x&quot;&quot;\" e=\"yx&quot;&amp;x\" n=\"8\"></xs:f>&gt;</a:g></xs:k></f>",
+		"prefixes": [],
+		"c14n": "<f xmlns=\"urn:three\" ID=\"t\"><k xmlns:a=\"urn:three\" e=\"&lt;x>&#xD;xé\" f=\"😀😀&#xA;'&#x9;\" n=\"2\" a:g=\"&#x9;&lt;>&#x9;😀y\">&gt;\"&lt;\n\t&amp;<a:e n=\"3\" a:f=\"x&lt;\" a:g=\"😀 éyé&lt;\"><xs:e xmlns:xs=\"urn:one\" n=\"4\" xs:e=\"\" xs:f=\"&lt; \" a:g=\"&#x9;\"></xs:e></a:e>'</k><b:f xmlns:b=\"urn:three\" n=\"5\" b:k=\"&#xD;x é\">\n😀x  é&amp;' é</b:f><xs:k xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" n=\"6\"><a:g xmlns:a=\"urn:three\" n=\"7\" xs:f=\"y>\">\"&lt;x<xs:f xmlns:b=\"http://www.w3.org/2001/XMLSchema\" e=\"yx&quot;&amp;x\" n=\"8\" b:g=\"&#x9;x&quot;&quot;\" a:e=\">é'\"></xs:f>&gt;</a:g></xs:k></f>"
+	},
+	{
+		"name": "random 76",
+		"xml": "<xs:k xmlns:xs=\"urn:two\" g=\"'😀x&amp;'y\" k=\"&#10;😀x' \" n=\"1\">&lt;<a:f xmlns:a=\"urn:one\" a:f=\"&amp;&lt;&#13;é&amp;\" n=\"2\">'x😀y<k xs:g=\"&gt;'&gt;😀\" a:e=\"&lt;'&#13;é&#9;&lt;\" xs:f=\"éx&gt; &#13;é\" n=\"3\"><xs:g xmlns:b=\"http://www.w3.org/2001/XMLSchema\" e=\"&#9;&#10;é  é\" k=\"&quot;'\" g=\" &#9;&#9;&amp;&lt;\" ID=\"t\"></xs:g></k>&gt;&lt;\t&#13;y</a:f>&gt;&lt;</xs:k>",
+		"prefixes": [
+			"b"
+		],
+		"c14n": "<xs:g xmlns:b=\"http://www.w3.org/2001/XMLSchema\" xmlns:xs=\"urn:two\" ID=\"t\" e=\"&#x9;&#xA;é  é\" g=\" &#x9;&#x9;&amp;&lt;\" k=\"&quot;'\"></xs:g>"
+	},
+	{
+		"name": "random 77",
+		"xml": "<xs:g xmlns:xs=\"urn:one\" xmlns:b=\"urn:two\" k=\"'\" b:k=\"&#9;\" f=\" 😀\" ID=\"t\"></xs:g>",
+		"prefixes": [],
+		"c14n": "<xs:g xmlns:b=\"urn:two\" xmlns:xs=\"urn:one\" ID=\"t\" f=\" 😀\" k=\"'\" b:k=\"&#x9;\"></xs:g>"
+	},
+	{
+		"name": "random 78",
+		"xml": "<e f=\"😀xé&lt;\" e=\"😀&amp;&#13;😀&#13;\" ID=\"t\"></e>",
+		"prefixes": [],
+		"c14n": "<e ID=\"t\" e=\"😀&amp;&#xD;😀&#xD;\" f=\"😀xé&lt;\"></e>"
+	},
+	{
+		"name": "random 79",
+		"xml": "<xs:e xmlns=\"urn:two\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\">\t&#13;<b:f xmlns=\"http://www.w3.org/2001/XMLSchema\" xmlns:b=\"http://www.w3.org/2001/XMLSchema\" xmlns:xs=\"urn:one\" n=\"2\">&amp;\n 'x<b:e xmlns=\"http://www.w3.org/2001/XMLSchema\" g=\"\" n=\"3\"></b:e></b:f></xs:e>",
+		"prefixes": [
+			"b"
+		],
+		"c14n": "<xs:e xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\">\t&#xD;<b:f xmlns:b=\"http://www.w3.org/2001/XMLSchema\" n=\"2\">&amp;\n 'x<b:e g=\"\" n=\"3\"></b:e></b:f></xs:e>"
+	},
+	{
+		"name": "random 80",
+		"xml": "<xs:g xmlns:xs=\"urn:three\" xmlns:b=\"urn:one\" g=\"&lt;&#10;\" xs:k=\"'&quot; \" ID=\"t\">x\n </xs:g>",
+		"prefixes": [],
+		"c14n": "<xs:g xmlns:xs=\"urn:three\" ID=\"t\" g=\"&lt;&#xA;\" xs:k=\"'&quot; \">x\n </xs:g>"
+	},
+	{
+		"name": "random 81",
+		"xml": "<xs:f xmlns=\"http://www.w3.org/2001/XMLSchema\" xmlns:xs=\"urn:three\" xs:k=\"\" ID=\"t\"></xs:f>",
+		"prefixes": [],
+		"c14n": "<xs:f xmlns:xs=\"urn:three\" ID=\"t\" xs:k=\"\"></xs:f>"
+	},
+	{
+		"name": "random 82",
+		"xml": "<e g=\"x😀\" k=\"😀\" n=\"1\"><a:e xmlns:a=\"urn:one\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\"><a:g n=\"3\">\t&gt;\"'\n\n\" 'y </a:g> &amp;</a:e></e>",
+		"prefixes": [
+			"xs"
+		],
+		"c14n": "<a:e xmlns:a=\"urn:one\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\"><a:g n=\"3\">\t&gt;\"'\n\n\" 'y </a:g> &amp;</a:e>"
+	},
+	{
+		"name": "random 83",
+		"xml": "<f xmlns:xs=\"urn:two\" e=\"&gt;&quot;😀&gt;&#13;\" xs:g=\"\" xs:f=\"'é &amp;'\" n=\"1\"><b:f xmlns:b=\"urn:three\" xmlns:a=\"urn:two\" xs:g=\"&#13;&amp;y&amp;\" n=\"2\"><xs:e n=\"3\"><b:e b:e=\"\" xs:g=\"&#13;&amp;é&#10;&quot;\" ID=\"t\"></b:e><xs:g xs:k=\"&gt;\" e=\"&#13;&#13;😀&quot;\" b:e=\"&lt;y&gt;\" n=\"5\"></xs:g></xs:e>&lt;</b:f>x\"\"&amp;&amp;</f>",
+		"prefixes": [],
+		"c14n": "<b:e xmlns:b=\"urn:three\" xmlns:xs=\"urn:two\" ID=\"t\" b:e=\"\" xs:g=\"&#xD;&amp;é&#xA;&quot;\"></b:e>"
+	},
+	{
+		"name": "random 84",
+		"xml": "<b:k xmlns:b=\"urn:three\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" b:f=\" yy\" k=\"&gt;é😀é &amp;\" xs:f=\"&#9;&lt;&#13;\" n=\"1\"><f xmlns:a=\"urn:one\" xs:e=\"&amp;\" n=\"2\">'\"y&lt;y&amp;<b:k xmlns=\"urn:three\" xmlns:xs=\"urn:three\" f=\"\" n=\"3\"></b:k><a:k xmlns=\"http://www.w3.org/2001/XMLSchema\" xmlns:b=\"urn:one\" xmlns:xs=\"urn:one\" a:g=\"\" n=\"4\"><b:g xs:f=\"x😀😀' x\" n=\"5\"></b:g><a:e xmlns=\"urn:three\" a:e=\"y&#10;y😀&amp;\" n=\"6\"></a:e><f xmlns=\"http://www.w3.org/2001/XMLSchema\" b:e=\"&#10;&amp;&quot;'&#13;\" k=\"''\" ID=\"t\"></f></a:k></f>&amp;\n\"</b:k>",
+		"prefixes": [
+			"xs"
+		],
+		"c14n": "<f xmlns=\"http://www.w3.org/2001/XMLSchema\" xmlns:b=\"urn:one\" xmlns:xs=\"urn:one\" ID=\"t\" k=\"''\" b:e=\"&#xA;&amp;&quot;'&#xD;\"></f>"
+	},
+	{
+		"name": "random 85",
+		"xml": "<xs:g xmlns=\"urn:two\" xmlns:xs=\"urn:two\" k=\"\" g=\"x&#13;&gt; &#10;\" ID=\"t\"><b:e xmlns=\"\" xmlns:b=\"urn:two\" xmlns:a=\"http://www.w3.org/2001/XMLSchema\" n=\"2\">&gt; &gt;&gt;&lt;\n'&amp;&#13;\"\t</b:e></xs:g>",
+		"prefixes": [],
+		"c14n": "<xs:g xmlns:xs=\"urn:two\" ID=\"t\" g=\"x&#xD;> &#xA;\" k=\"\"><b:e xmlns:b=\"urn:two\" n=\"2\">&gt; &gt;&gt;&lt;\n'&amp;&#xD;\"\t</b:e></xs:g>"
+	},
+	{
+		"name": "random 86",
+		"xml": "<g e=\"y\" f=\"&gt; &gt;\" k=\"x&#10;\" n=\"1\"><xs:g xmlns:xs=\"urn:one\" xmlns:b=\"urn:three\" g=\"&lt;&gt;&amp;\" n=\"2\"><a:e xmlns:a=\"urn:one\" g=\"\" xs:e=\"😀&lt;&#9;&#13;😀\" ID=\"t\"><e xs:f=\"😀&lt;&#13;&lt; &gt;\" e=\"\" n=\"4\"></e><b:g n=\"5\"></b:g><a:f g=\"'&gt;&amp;xx\" f=\"&quot;&amp;éy&#10;'\" n=\"6\"></a:f></a:e><f k=\"\" xs:k=\"\" n=\"7\">&gt;\txx&#13;\"é</f></xs:g></g>",
+		"prefixes": [],
+		"c14n": "<a:e xmlns:a=\"urn:one\" xmlns:xs=\"urn:one\" ID=\"t\" g=\"\" xs:e=\"😀&lt;&#x9;&#xD;😀\"><e e=\"\" n=\"4\" xs:f=\"😀&lt;&#xD;&lt; >\"></e><b:g xmlns:b=\"urn:three\" n=\"5\"></b:g><a:f f=\"&quot;&amp;éy&#xA;'\" g=\"'>&amp;xx\" n=\"6\"></a:f></a:e>"
+	},
+	{
+		"name": "random 87",
+		"xml": "<b:g xmlns=\"urn:one\" xmlns:b=\"http://www.w3.org/2001/XMLSchema\" f=\"&#10;&quot;&gt;&#13;y \" ID=\"t\"></b:g>",
+		"prefixes": [],
+		"c14n": "<b:g xmlns:b=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\" f=\"&#xA;&quot;>&#xD;y \"></b:g>"
+	},
+	{
+		"name": "random 88",
+		"xml": "<xs:g xmlns:xs=\"urn:one\" xmlns:a=\"urn:one\" f=\"y&#13;\" ID=\"t\"><xs:f xs:e=\"&#10;xxx&amp;&#10;\" n=\"2\"> x&#13;</xs:f><b:e xmlns:b=\"http://www.w3.org/2001/XMLSchema\" n=\"3\"><b:f xmlns=\"urn:one\" xs:g=\"é😀&#10;😀\" k=\"x&gt;&#9;é&quot;\" n=\"4\"><b:f n=\"5\"></b:f>x&amp;'&#13;'\t</b:f>xx&gt; &amp;'</b:e><e xmlns:b=\"urn:three\" n=\"6\"></e></xs:g>",
+		"prefixes": [],
+		"c14n": "<xs:g xmlns:xs=\"urn:one\" ID=\"t\" f=\"y&#xD;\"><xs:f n=\"2\" xs:e=\"&#xA;xxx&amp;&#xA;\"> x&#xD;</xs:f><b:e xmlns:b=\"http://www.w3.org/2001/XMLSchema\" n=\"3\"><b:f k=\"x>&#x9;é&quot;\" n=\"4\" xs:g=\"é😀&#xA;😀\"><b:f n=\"5\"></b:f>x&amp;'&#xD;'\t</b:f>xx&gt; &amp;'</b:e><e n=\"6\"></e></xs:g>"
+	},
+	{
+		"name": "random 89",
+		"xml": "<b:f xmlns=\"urn:three\" xmlns:b=\"urn:one\" n=\"1\"><k b:g=\"y&#9; 😀&gt;&#10;\" ID=\"t\"></k><b:f xmlns=\"urn:one\" xmlns:xs=\"urn:three\" xs:e=\"😀&#13;y\" n=\"3\"></b:f></b:f>",
+		"prefixes": [],
+		"c14n": "<k xmlns=\"urn:three\" xmlns:b=\"urn:one\" ID=\"t\" b:g=\"y&#x9; 😀>&#xA;\"></k>"
+	},
+	{
+		"name": "random 90",
+		"xml": "<b:k xmlns:b=\"urn:three\" ID=\"t\">\t\t &amp;</b:k>",
+		"prefixes": [],
+		"c14n": "<b:k xmlns:b=\"urn:three\" ID=\"t\">\t\t &amp;</b:k>"
+	},
+	{
+		"name": "random 91",
+		"xml": "<a:k xmlns:a=\"urn:two\" xmlns:b=\"urn:two\" e=\"  &quot;&quot;\" f=\"éx &#9; \" k=\" \" ID=\"t\"></a:k>",
+		"prefixes": [],
+		"c14n": "<a:k xmlns:a=\"urn:two\" ID=\"t\" e=\"  &quot;&quot;\" f=\"éx &#x9; \" k=\" \"></a:k>"
+	},
+	{
+		"name": "random 92",
+		"xml": "<e xmlns:b=\"urn:one\" n=\"1\"><b:k xmlns=\"\" xmlns:b=\"urn:two\" k=\"' 'é \" e=\"&quot;x&#10;\" ID=\"t\">xé\t</b:k><b:k xmlns:b=\"urn:three\" b:g=\"&#9;&#9;y\" n=\"3\"><f xmlns:b=\"urn:three\" f=\"\" n=\"4\">\n\t\n&#13;&amp;&lt;&#13;</f></b:k></e>",
+		"prefixes": [],
+		"c14n": "<b:k xmlns:b=\"urn:two\" ID=\"t\" e=\"&quot;x&#xA;\" k=\"' 'é \">xé\t</b:k>"
+	},
+	{
+		"name": "random 93",
+		"xml": "<a:k xmlns:a=\"urn:two\" k=\"😀&quot;&#13;\" g=\"&quot;&quot;😀&#9;\" e=\"&gt;&gt;&lt; éy\" ID=\"t\">x\"&amp;<b:k xmlns:b=\"http://www.w3.org/2001/XMLSchema\" xmlns:xs=\"urn:two\" e=\"&#13;\" n=\"2\">  <a:e xmlns=\"urn:three\" a:f=\"y\" n=\"3\"><g g=\"\" b:f=\"😀&#13;\" n=\"4\"></g></a:e><b:k xs:k=\"&quot;&quot;&lt;\" n=\"5\">&amp;</b:k></b:k></a:k>",
+		"prefixes": [],
+		"c14n": "<a:k xmlns:a=\"urn:two\" ID=\"t\" e=\">>&lt; éy\" g=\"&quot;&quot;😀&#x9;\" k=\"😀&quot;&#xD;\">x\"&amp;<b:k xmlns:b=\"http://www.w3.org/2001/XMLSchema\" e=\"&#xD;\" n=\"2\">  <a:e n=\"3\" a:f=\"y\"><g xmlns=\"urn:three\" g=\"\" n=\"4\" b:f=\"😀&#xD;\"></g></a:e><b:k xmlns:xs=\"urn:two\" n=\"5\" xs:k=\"&quot;&quot;&lt;\">&amp;</b:k></b:k></a:k>"
+	},
+	{
+		"name": "random 94",
+		"xml": "<b:f xmlns:b=\"urn:three\" g=\"&gt;&#13;&amp;\" ID=\"t\">\"x \n</b:f>",
+		"prefixes": [],
+		"c14n": "<b:f xmlns:b=\"urn:three\" ID=\"t\" g=\">&#xD;&amp;\">\"x \n</b:f>"
+	},
+	{
+		"name": "random 95",
+		"xml": "<f xmlns=\"urn:one\" xmlns:b=\"urn:three\" b:k=\"'x&quot; 😀\" n=\"1\">&gt;\"&#13;<xs:e xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" b:g=\"&#9;&quot;'&#13;&#9;\" e=\"&#10;&gt;&#13;&gt;\" k=\"&#13;😀&#9;yy\" n=\"2\"><a:k xmlns:a=\"urn:three\" b:e=\"&lt;&lt;&lt;&amp;\" a:g=\"😀&#13;\" n=\"3\"><a:f b:f=\"\" n=\"4\"></a:f><xs:e a:e=\"😀\" xs:k=\"\" f=\"&#10;😀 \" ID=\"t\"></xs:e></a:k><b:g xmlns=\"urn:two\" xmlns:a=\"urn:two\" e=\"\" n=\"6\">y<xs:g g=\"&#9;xy&#13;\" k=\"é&amp;y&#10;\" n=\"7\"></xs:g></b:g>&amp;y</xs:e></f>",
+		"prefixes": [],
+		"c14n": "<xs:e xmlns:a=\"urn:three\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\" f=\"&#xA;😀 \" xs:k=\"\" a:e=\"😀\"></xs:e>"
+	},
+	{
+		"name": "random 96",
+		"xml": "<b:e xmlns=\"\" xmlns:b=\"urn:two\" xmlns:a=\"urn:one\" f=\"&quot;y'x''\" a:g=\"&#9;y&lt;&#10;\" n=\"1\"><k xmlns=\"urn:one\" n=\"2\">\t&amp;é\"' <g xmlns:xs=\"urn:two\" a:f=\" \" k=\"\" xs:e=\"&lt;&#13;é\" n=\"3\">\"&gt;x&amp;'yyx\t</g>\néxyé</k><f xmlns=\"urn:three\" xmlns:xs=\"urn:two\" e=\" &#10;'x&#13;&#10;\" k=\"&#13;&amp;&gt;&lt;\" ID=\"t\">\t&#13;\n'😀<a:e g=\"&lt;\" n=\"5\">\t&amp;yé\tx&amp;\n&lt;</a:e></f></b:e>",
+		"prefixes": [
+			"xs",
+			"b"
+		],
+		"c14n": "<f xmlns=\"urn:three\" xmlns:b=\"urn:two\" xmlns:xs=\"urn:two\" ID=\"t\" e=\" &#xA;'x&#xD;&#xA;\" k=\"&#xD;&amp;>&lt;\">\t&#xD;\n'😀<a:e xmlns:a=\"urn:one\" g=\"&lt;\" n=\"5\">\t&amp;yé\tx&amp;\n&lt;</a:e></f>"
+	},
+	{
+		"name": "random 97",
+		"xml": "<e xmlns:a=\"urn:one\" xmlns:xs=\"urn:three\" e=\"'y é&gt;x\" g=\"&quot;&gt;&#10;&lt; &gt;\" a:k=\"&quot;&amp;&#13;&gt;&#9;x\" n=\"1\"><a:e xmlns=\"urn:three\" f=\"x\" n=\"2\"></a:e><xs:g xmlns=\"urn:three\" xmlns:xs=\"urn:three\" e=\"😀&#9;\" n=\"3\"></xs:g><b:f xmlns=\"urn:two\" xmlns:b=\"urn:three\" xmlns:a=\"urn:three\" xs:f=\"\" a:k=\"y&gt;😀&lt;\" g=\"&#10;&#13;éy&#10; \" ID=\"t\"><f n=\"5\"><k xmlns=\"urn:one\" xmlns:xs=\"urn:two\" a:k=\"&quot;\" n=\"6\"></k></f></b:f></e>",
+		"prefixes": [
+			"xs",
+			"a"
+		],
+		"c14n": "<b:f xmlns:a=\"urn:three\" xmlns:b=\"urn:three\" xmlns:xs=\"urn:three\" ID=\"t\" g=\"&#xA;&#xD;éy&#xA; \" xs:f=\"\" a:k=\"y>😀&lt;\"><f xmlns=\"urn:two\" n=\"5\"><k xmlns=\"urn:one\" xmlns:xs=\"urn:two\" n=\"6\" a:k=\"&quot;\"></k></f></b:f>"
+	},
+	{
+		"name": "random 98",
+		"xml": "<f f=\"&#10; \" ID=\"t\">&lt;&#13;\"<b:f xmlns=\"urn:two\" xmlns:b=\"urn:one\" xmlns:a=\"urn:one\" a:k=\"&#9;&amp;&lt; \" n=\"2\">&gt;é''</b:f></f>",
+		"prefixes": [],
+		"c14n": "<f ID=\"t\" f=\"&#xA; \">&lt;&#xD;\"<b:f xmlns:a=\"urn:one\" xmlns:b=\"urn:one\" n=\"2\" a:k=\"&#x9;&amp;&lt; \">&gt;é''</b:f></f>"
+	},
+	{
+		"name": "random 99",
+		"xml": "<xs:e xmlns:xs=\"urn:one\" xmlns:b=\"urn:one\" k=\"&#10;\" xs:k=\"y&#13;&gt;'y\" xs:e=\"&quot;y&#10;😀\" n=\"1\"><g ID=\"t\"></g><b:g k=\"&quot; &gt;&#10;&#13;&gt;\" xs:f=\"&#9;'é&#13;é\" b:k=\"\" n=\"3\"><a:f xmlns:a=\"urn:three\" k=\" x&#10;\" a:f=\"xyx😀\" n=\"4\"><a:f n=\"5\"></a:f></a:f>&amp;é </b:g><xs:k k=\"&#9;&#9;y&gt;\" n=\"6\">é😀y&#13;x&#13;&#13;x</xs:k></xs:e>",
+		"prefixes": [],
+		"c14n": "<g ID=\"t\"></g>"
+	},
+	{
+		"name": "random 100",
+		"xml": "<xs:e xmlns:xs=\"urn:one\" xmlns:a=\"urn:one\" n=\"1\"><a:k xmlns:a=\"urn:two\" g=\"&#13;&#13;&#13;\" a:f=\"&lt;😀\" n=\"2\"><g g=\"\" ID=\"t\"></g>''&lt;\"'&gt;'x</a:k></xs:e>",
+		"prefixes": [],
+		"c14n": "<g ID=\"t\" g=\"\"></g>"
+	},
+	{
+		"name": "random 101",
+		"xml": "<k xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" xs:e=\"xé\" f=\"&lt;é&amp;\" ID=\"t\">x&lt;\t&#13;x&lt;<e xmlns:a=\"urn:two\" e=\"😀y\" n=\"2\"><f a:f=\"&lt;'&#13;&#10;&gt;&#9;\" xs:f=\"&amp;\" n=\"3\"></f></e></k>",
+		"prefixes": [
+			"a"
+		],
+		"c14n": "<k xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\" f=\"&lt;é&amp;\" xs:e=\"xé\">x&lt;\t&#xD;x&lt;<e xmlns:a=\"urn:two\" e=\"😀y\" n=\"2\"><f n=\"3\" xs:f=\"&amp;\" a:f=\"&lt;'&#xD;&#xA;>&#x9;\"></f></e></k>"
+	},
+	{
+		"name": "random 102",
+		"xml": "<f e=\"'&quot;😀x\" k=\"&#10;😀éy\" n=\"1\"><xs:k xmlns:xs=\"urn:two\" ID=\"t\"><f xmlns=\"urn:three\" n=\"3\"></f></xs:k></f>",
+		"prefixes": [],
+		"c14n": "<xs:k xmlns:xs=\"urn:two\" ID=\"t\"><f xmlns=\"urn:three\" n=\"3\"></f></xs:k>"
+	},
+	{
+		"name": "random 103",
+		"xml": "<xs:g xmlns:xs=\"urn:three\" k=\"\" g=\"\" e=\"😀&amp;&#9; &quot;😀\" ID=\"t\"></xs:g>",
+		"prefixes": [],
+		"c14n": "<xs:g xmlns:xs=\"urn:three\" ID=\"t\" e=\"😀&amp;&#x9; &quot;😀\" g=\"\" k=\"\"></xs:g>"
+	},
+	{
+		"name": "random 104",
+		"xml": "<k k=\"&gt;\" ID=\"t\">&lt;\"'\"&lt;&#13;</k>",
+		"prefixes": [],
+		"c14n": "<k ID=\"t\" k=\">\">&lt;\"'\"&lt;&#xD;</k>"
+	},
+	{
+		"name": "random 105",
+		"xml": "<xs:k xmlns=\"http://www.w3.org/2001/XMLSchema\" xmlns:xs=\"urn:one\" xmlns:b=\"urn:three\" xmlns:a=\"urn:one\" a:f=\"&#13;&#10;\" xs:e=\"&amp;y&amp;&#13;\" ID=\"t\"></xs:k>",
+		"prefixes": [],
+		"c14n": "<xs:k xmlns:a=\"urn:one\" xmlns:xs=\"urn:one\" ID=\"t\" xs:e=\"&amp;y&amp;&#xD;\" a:f=\"&#xD;&#xA;\"></xs:k>"
+	},
+	{
+		"name": "random 106",
+		"xml": "<a:e xmlns:a=\"urn:two\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" g=\"&quot;'\" xs:e=\"y\" a:f=\"\" ID=\"t\">&#13;&lt;\n</a:e>",
+		"prefixes": [
+			"a",
+			"xs"
+		],
+		"c14n": "<a:e xmlns:a=\"urn:two\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\" g=\"&quot;'\" xs:e=\"y\" a:f=\"\">&#xD;&lt;\n</a:e>"
+	},
+	{
+		"name": "random 107",
+		"xml": "<b:f xmlns=\"urn:three\" xmlns:b=\"urn:one\" b:f=\"&amp;&gt;&#13;é\" ID=\"t\"></b:f>",
+		"prefixes": [],
+		"c14n": "<b:f xmlns:b=\"urn:one\" ID=\"t\" b:f=\"&amp;>&#xD;é\"></b:f>"
+	},
+	{
+		"name": "random 108",
+		"xml": "<b:f xmlns:b=\"urn:three\" xmlns:a=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\">&gt;</b:f>",
+		"prefixes": [
+			"b",
+			"xs"
+		],
+		"c14n": "<b:f xmlns:b=\"urn:three\" ID=\"t\">&gt;</b:f>"
+	},
+	{
+		"name": "random 109",
+		"xml": "<g xmlns:b=\"urn:three\" f=\"é&lt;y😀 y\" ID=\"t\"></g>",
+		"prefixes": [],
+		"c14n": "<g ID=\"t\" f=\"é&lt;y😀 y\"></g>"
+	},
+	{
+		"name": "random 110",
+		"xml": "<a:f xmlns:a=\"urn:three\" a:f=\"\" a:e=\"y'y  \" n=\"1\"><b:e xmlns:b=\"urn:one\" f=\"&#13;x&gt;\" n=\"2\"><g xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" b:g=\"😀 😀\" a:f=\"xy\" ID=\"t\"></g><b:g xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" g=\"xx&#10;\" a:g=\"\" xs:g=\"\" n=\"4\"><b:f xmlns:a=\"urn:one\" xmlns:xs=\"urn:three\" a:f=\"&#10;'&amp;y&lt;\" n=\"5\"></b:f><a:g a:g=\"y&lt;\" b:k=\"😀\" b:f=\"&gt;&#13;&quot; \" n=\"6\"></a:g><xs:f xmlns=\"urn:one\" n=\"7\"></xs:f></b:g></b:e>&gt;</a:f>",
+		"prefixes": [
+			"xs",
+			"a"
+		],
+		"c14n": "<g xmlns:a=\"urn:three\" xmlns:b=\"urn:one\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\" b:g=\"😀 😀\" a:f=\"xy\"></g>"
+	},
+	{
+		"name": "random 111",
+		"xml": "<a:k xmlns:a=\"urn:one\" xmlns:xs=\"urn:one\" a:k=\" y é\" ID=\"t\"><g xmlns:b=\"urn:three\" n=\"2\"></g></a:k>",
+		"prefixes": [
+			"xs"
+		],
+		"c14n": "<a:k xmlns:a=\"urn:one\" xmlns:xs=\"urn:one\" ID=\"t\" a:k=\" y é\"><g n=\"2\"></g></a:k>"
+	},
+	{
+		"name": "random 112",
+		"xml": "<xs:f xmlns:xs=\"urn:two\" xs:f=\" &lt;'&amp;xx\" ID=\"t\"></xs:f>",
+		"prefixes": [
+			"xs",
+			"b"
+		],
+		"c14n": "<xs:f xmlns:xs=\"urn:two\" ID=\"t\" xs:f=\" &lt;'&amp;xx\"></xs:f>"
+	},
+	{
+		"name": "random 113",
+		"xml": "<f ID=\"t\">x&gt;</f>",
+		"prefixes": [],
+		"c14n": "<f ID=\"t\">x&gt;</f>"
+	},
+	{
+		"name": "random 114",
+		"xml": "<a:e xmlns=\"urn:two\" xmlns:a=\"urn:one\" g=\"yx&#10;😀\" ID=\"t\"></a:e>",
+		"prefixes": [],
+		"c14n": "<a:e xmlns:a=\"urn:one\" ID=\"t\" g=\"yx&#xA;😀\"></a:e>"
+	},
+	{
+		"name": "random 115",
+		"xml": "<b:g xmlns:b=\"urn:two\" xmlns:a=\"urn:two\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" b:g=\"&#9;😀&quot;&#13;\" ID=\"t\"><k xmlns=\"urn:two\" xmlns:xs=\"urn:two\" n=\"2\"><b:f xmlns:b=\"urn:three\" xs:e=\"&#9;&amp;&quot;'&#9;\" a:g=\"&gt;é&quot;\" n=\"3\"></b:f><a:f xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" f=\"'é&quot;\" xs:g=\"\" n=\"4\"><xs:f xmlns:xs=\"urn:two\" k=\"&gt;&#9;'😀&amp;&lt;\" a:k=\"&gt;\" n=\"5\"></xs:f></a:f><b:f xmlns=\"urn:two\" b:k=\"&quot;&#10;éyé\" n=\"6\">\"'\"\"é\"</b:f></k>x</b:g>",
+		"prefixes": [
+			"b"
+		],
+		"c14n": "<b:g xmlns:b=\"urn:two\" ID=\"t\" b:g=\"&#x9;😀&quot;&#xD;\"><k xmlns=\"urn:two\" n=\"2\"><b:f xmlns:a=\"urn:two\" xmlns:b=\"urn:three\" xmlns:xs=\"urn:two\" n=\"3\" xs:e=\"&#x9;&amp;&quot;'&#x9;\" a:g=\">é&quot;\"></b:f><a:f xmlns:a=\"urn:two\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" f=\"'é&quot;\" n=\"4\" xs:g=\"\"><xs:f xmlns:xs=\"urn:two\" k=\">&#x9;'😀&amp;&lt;\" n=\"5\" a:k=\">\"></xs:f></a:f><b:f n=\"6\" b:k=\"&quot;&#xA;éyé\">\"'\"\"é\"</b:f></k>x</b:g>"
+	},
+	{
+		"name": "random 116",
+		"xml": "<xs:k xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" e=\"x&#13;x&#9;y&lt;\" xs:k=\"\" ID=\"t\"><a:f xmlns:a=\"http://www.w3.org/2001/XMLSchema\" xmlns:b=\"urn:one\" a:g=\"\" xs:e=\"'😀&lt;\" n=\"2\">\"\"xy 'xéy</a:f><e xs:k=\"é&#10;&#13;&#9;&#13;&amp;\" k=\"\" xs:f=\"&#13;&#9;&lt;\" n=\"3\">\"\t&gt;</e></xs:k>",
+		"prefixes": [],
+		"c14n": "<xs:k xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\" e=\"x&#xD;x&#x9;y&lt;\" xs:k=\"\"><a:f xmlns:a=\"http://www.w3.org/2001/XMLSchema\" n=\"2\" xs:e=\"'😀&lt;\" a:g=\"\">\"\"xy 'xéy</a:f><e k=\"\" n=\"3\" xs:f=\"&#xD;&#x9;&lt;\" xs:k=\"é&#xA;&#xD;&#x9;&#xD;&amp;\">\"\t&gt;</e></xs:k>"
+	},
+	{
+		"name": "random 117",
+		"xml": "<f f=\"😀&#13;y\" g=\"y\" n=\"1\"><e g=\"&amp;yx&#13;x\" n=\"2\"><xs:g xmlns=\"urn:three\" xmlns:xs=\"urn:two\" xs:g=\"&gt;\" n=\"3\"><e xmlns:a=\"urn:three\" n=\"4\"></e>x'&lt;\"<xs:e xmlns:b=\"urn:three\" xs:f=\"y&lt;&lt;éx\" f=\"&gt;&quot;\" g=\" ' \" ID=\"t\"></xs:e></xs:g><k xmlns:b=\"urn:three\" xmlns:xs=\"urn:three\" e=\" &gt;\" f=\"&#9;\" n=\"6\">\té&gt;&amp; <b:f xmlns=\"http://www.w3.org/2001/XMLSchema\" g=\"&#9;x\" xs:k=\"y&lt;&gt;&amp;&quot;\" n=\"7\"></b:f>&lt;</k></e></f>",
+		"prefixes": [
+			"a"
+		],
+		"c14n": "<xs:e xmlns:xs=\"urn:two\" ID=\"t\" f=\">&quot;\" g=\" ' \" xs:f=\"y&lt;&lt;éx\"></xs:e>"
+	},
+	{
+		"name": "random 118",
+		"xml": "<b:f xmlns:b=\"urn:one\" f=\"&#10;\" b:f=\"&lt;&gt;&lt;\" ID=\"t\"></b:f>",
+		"prefixes": [],
+		"c14n": "<b:f xmlns:b=\"urn:one\" ID=\"t\" f=\"&#xA;\" b:f=\"&lt;>&lt;\"></b:f>"
+	},
+	{
+		"name": "random 119",
+		"xml": "<a:f xmlns:a=\"http://www.w3.org/2001/XMLSchema\" xmlns:xs=\"urn:two\" f=\"😀&#13;😀é&#9;\" ID=\"t\"><g xmlns=\"http://www.w3.org/2001/XMLSchema\" xmlns:b=\"urn:two\" n=\"2\"><xs:f xmlns:a=\"urn:three\" b:f=\"&gt;&#13;&lt;y&amp;&gt;\" a:e=\"x &amp;&gt;😀&lt;\" n=\"3\"><a:e xmlns=\"http://www.w3.org/2001/XMLSchema\" xmlns:a=\"http://www.w3.org/2001/XMLSchema\" a:e=\"&quot;&quot;&#13;&#13;\" n=\"4\"></a:e>&gt;\n'yx<a:k f=\"'&#9;y😀\" b:g=\" \" n=\"5\"></a:k></xs:f></g></a:f>",
+		"prefixes": [],
+		"c14n": "<a:f xmlns:a=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\" f=\"😀&#xD;😀é&#x9;\"><g xmlns=\"http://www.w3.org/2001/XMLSchema\" n=\"2\"><xs:f xmlns:a=\"urn:three\" xmlns:b=\"urn:two\" xmlns:xs=\"urn:two\" n=\"3\" a:e=\"x &amp;>😀&lt;\" b:f=\">&#xD;&lt;y&amp;>\"><a:e xmlns:a=\"http://www.w3.org/2001/XMLSchema\" n=\"4\" a:e=\"&quot;&quot;&#xD;&#xD;\"></a:e>&gt;\n'yx<a:k f=\"'&#x9;y😀\" n=\"5\" b:g=\" \"></a:k></xs:f></g></a:f>"
+	},
+	{
+		"name": "random 120",
+		"xml": "<b:k xmlns:b=\"http://www.w3.org/2001/XMLSchema\" xmlns:a=\"http://www.w3.org/2001/XMLSchema\" k=\"&#9;&quot;&lt;&amp;\" a:e=\"&amp; é&gt;&gt;&#13;\" ID=\"t\">y&lt;</b:k>",
+		"prefixes": [],
+		"c14n": "<b:k xmlns:a=\"http://www.w3.org/2001/XMLSchema\" xmlns:b=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\" k=\"&#x9;&quot;&lt;&amp;\" a:e=\"&amp; é>>&#xD;\">y&lt;</b:k>"
+	},
+	{
+		"name": "random 121",
+		"xml": "<e xmlns=\"http://www.w3.org/2001/XMLSchema\" xmlns:xs=\"urn:one\" xmlns:b=\"urn:two\" g=\"x&amp;&#13; &quot;\" b:e=\"é&quot;&lt;xy&#9;\" b:f=\"&#13;&#9;&#9;&#10;\" ID=\"t\"></e>",
+		"prefixes": [],
+		"c14n": "<e xmlns=\"http://www.w3.org/2001/XMLSchema\" xmlns:b=\"urn:two\" ID=\"t\" g=\"x&amp;&#xD; &quot;\" b:e=\"é&quot;&lt;xy&#x9;\" b:f=\"&#xD;&#x9;&#x9;&#xA;\"></e>"
+	},
+	{
+		"name": "random 122",
+		"xml": "<e xmlns:xs=\"urn:one\" f=\"&#13;&#10;&gt;\" e=\"'&#9;\" n=\"1\"><xs:f xmlns:b=\"urn:three\" b:e=\"&#10;&#13;&gt;&gt;\" xs:g=\"\" n=\"2\"></xs:f><b:k xmlns=\"urn:one\" xmlns:b=\"urn:two\" ID=\"t\"></b:k></e>",
+		"prefixes": [],
+		"c14n": "<b:k xmlns:b=\"urn:two\" ID=\"t\"></b:k>"
+	},
+	{
+		"name": "random 123",
+		"xml": "<e xmlns:xs=\"urn:two\" xmlns:b=\"urn:three\" e=\"&amp;&#13;y\" k=\"&#9;'&#10;&#13;\" ID=\"t\"><a:e xmlns=\"\" xmlns:a=\"urn:one\" xs:g=\"x&#13; x\" n=\"2\">&lt;y\n\t\ty\n</a:e></e>",
+		"prefixes": [],
+		"c14n": "<e ID=\"t\" e=\"&amp;&#xD;y\" k=\"&#x9;'&#xA;&#xD;\"><a:e xmlns:a=\"urn:one\" xmlns:xs=\"urn:two\" n=\"2\" xs:g=\"x&#xD; x\">&lt;y\n\t\ty\n</a:e></e>"
+	},
+	{
+		"name": "random 124",
+		"xml": "<xs:e xmlns:xs=\"urn:two\" xmlns:b=\"http://www.w3.org/2001/XMLSchema\" n=\"1\">xx<k n=\"2\"><e xmlns=\"urn:three\" b:g=\"yy \" ID=\"t\"></e></k></xs:e>",
+		"prefixes": [],
+		"c14n": "<e xmlns=\"urn:three\" xmlns:b=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\" b:g=\"yy \"></e>"
+	},
+	{
+		"name": "random 125",
+		"xml": "<k k=\"&#13;&#13;x&#13;😀é\" n=\"1\"><a:k xmlns:a=\"http://www.w3.org/2001/XMLSchema\" xmlns:b=\"urn:two\" f=\"\" n=\"2\">y<b:f xmlns:xs=\"urn:two\" ID=\"t\">&gt;&gt;x é<f xmlns:a=\"urn:two\" xs:e=\"&#10;&amp;&#9;é&gt;\" n=\"4\"></f></b:f>&gt;&lt;😀x</a:k></k>",
+		"prefixes": [],
+		"c14n": "<b:f xmlns:b=\"urn:two\" ID=\"t\">&gt;&gt;x é<f xmlns:xs=\"urn:two\" n=\"4\" xs:e=\"&#xA;&amp;&#x9;é>\"></f></b:f>"
+	},
+	{
+		"name": "random 126",
+		"xml": "<f xmlns=\"urn:three\" xmlns:b=\"urn:one\" f=\"&quot; x\" n=\"1\"><a:g xmlns:a=\"urn:three\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" b:f=\"é&quot;  \" e=\"&amp;é'😀&#13;\" g=\"\" n=\"2\"><g a:e=\"&lt;\" g=\"&#13;&amp;&amp;ééé\" b:k=\"😀é&quot;éx&amp;\" n=\"3\"></g></a:g><b:k xmlns=\"\" xmlns:a=\"http://www.w3.org/2001/XMLSchema\" k=\"&amp;éé&gt;\" a:f=\"&lt;\" n=\"4\">\ty<k xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" a:f=\"é' \" ID=\"t\">&gt;&amp;</k></b:k>&amp;😀</f>",
+		"prefixes": [
+			"a"
+		],
+		"c14n": "<k xmlns:a=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\" a:f=\"é' \">&gt;&amp;</k>"
+	},
+	{
+		"name": "random 127",
+		"xml": "<e ID=\"t\">😀'&#13;y</e>",
+		"prefixes": [],
+		"c14n": "<e ID=\"t\">😀'&#xD;y</e>"
+	},
+	{
+		"name": "random 128",
+		"xml": "<xs:k xmlns:xs=\"urn:one\" xmlns:b=\"http://www.w3.org/2001/XMLSchema\" f=\"&quot;😀\" k=\"\" xs:g=\"&#10;\" ID=\"t\">x'\t😀</xs:k>",
+		"prefixes": [],
+		"c14n": "<xs:k xmlns:xs=\"urn:one\" ID=\"t\" f=\"&quot;😀\" k=\"\" xs:g=\"&#xA;\">x'\t😀</xs:k>"
+	},
+	{
+		"name": "random 129",
+		"xml": "<b:k xmlns:b=\"urn:three\" f=\"&#9;&#13;x\" e=\"&#10;\" b:e=\"😀&amp;&quot;x&#13;😀\" n=\"1\">\t<g k=\"x&gt;😀&#9;&#10;&amp;\" b:g=\"😀&quot;&gt;é&#10;😀\" e=\"\" n=\"2\"><g xmlns=\"http://www.w3.org/2001/XMLSchema\" b:e=\"é&#10;&#13;' &#13;\" n=\"3\"><f b:k=\"x&#9;&gt;\" f=\"&amp;&#10;&#13;é&#13;&gt;\" e=\"\" n=\"4\"></f></g>\n\t\t</g><k b:g=\"&quot;😀&#10;&gt;&#13;\" g=\"&amp;&amp;&gt; \" n=\"5\"><f k=\"&gt;x&quot;&lt;\" f=\"&#9;&amp;x&#9;&#10;\" n=\"6\"><b:f xmlns=\"http://www.w3.org/2001/XMLSchema\" xmlns:b=\"urn:one\" e=\"&lt;&amp;&#13;\" g=\"\" f=\"\" ID=\"t\"></b:f>&lt;\t😀é \t</f></k></b:k>",
+		"prefixes": [],
+		"c14n": "<b:f xmlns:b=\"urn:one\" ID=\"t\" e=\"&lt;&amp;&#xD;\" f=\"\" g=\"\"></b:f>"
+	},
+	{
+		"name": "random 130",
+		"xml": "<f xmlns:b=\"http://www.w3.org/2001/XMLSchema\" xmlns:xs=\"urn:two\" g=\"&quot;&lt;&#9;y&#10;y\" f=\"''&gt; x😀\" xs:g=\"x\" ID=\"t\"></f>",
+		"prefixes": [],
+		"c14n": "<f xmlns:xs=\"urn:two\" ID=\"t\" f=\"''> x😀\" g=\"&quot;&lt;&#x9;y&#xA;y\" xs:g=\"x\"></f>"
+	},
+	{
+		"name": "random 131",
+		"xml": "<xs:k xmlns=\"urn:one\" xmlns:xs=\"urn:two\" xmlns:a=\"urn:two\" xs:f=\"&gt;&amp;\" a:g=\"&#9;é\" f=\"&#9;&#13;&#10;&amp;&#9;é\" ID=\"t\"><b:g xmlns:b=\"urn:one\" b:k=\"\" a:g=\"&amp;x😀&gt;&#13;'\" n=\"2\"></b:g><b:e xmlns=\"http://www.w3.org/2001/XMLSchema\" xmlns:b=\"urn:one\" n=\"3\"><f xmlns=\"urn:three\" e=\"' &#10;\" a:g=\"&gt;&#10;&#13;\" b:k=\"&quot;'\" n=\"4\"><b:g xmlns:a=\"urn:one\" n=\"5\"></b:g></f></b:e></xs:k>",
+		"prefixes": [],
+		"c14n": "<xs:k xmlns:a=\"urn:two\" xmlns:xs=\"urn:two\" ID=\"t\" f=\"&#x9;&#xD;&#xA;&amp;&#x9;é\" xs:f=\">&amp;\" a:g=\"&#x9;é\"><b:g xmlns:b=\"urn:one\" n=\"2\" b:k=\"\" a:g=\"&amp;x😀>&#xD;'\"></b:g><b:e xmlns:b=\"urn:one\" n=\"3\"><f xmlns=\"urn:three\" e=\"' &#xA;\" n=\"4\" b:k=\"&quot;'\" a:g=\">&#xA;&#xD;\"><b:g n=\"5\"></b:g></f></b:e></xs:k>"
+	},
+	{
+		"name": "random 132",
+		"xml": "<e xmlns:a=\"urn:three\" a:e=\"\" f=\"x\" a:g=\"&lt;&lt;é&#13;'\" ID=\"t\">é 😀y </e>",
+		"prefixes": [],
+		"c14n": "<e xmlns:a=\"urn:three\" ID=\"t\" f=\"x\" a:e=\"\" a:g=\"&lt;&lt;é&#xD;'\">é 😀y </e>"
+	},
+	{
+		"name": "random 133",
+		"xml": "<xs:f xmlns:xs=\"urn:two\" ID=\"t\"></xs:f>",
+		"prefixes": [
+			"b"
+		],
+		"c14n": "<xs:f xmlns:xs=\"urn:two\" ID=\"t\"></xs:f>"
+	},
+	{
+		"name": "random 134",
+		"xml": "<k xmlns=\"urn:two\" xmlns:a=\"urn:three\" xmlns:b=\"urn:one\" f=\"&#9;&#9;\" ID=\"t\"><f a:e=\"&#10;&quot;&gt;\" k=\"\" n=\"2\"><b:g xmlns=\"http://www.w3.org/2001/XMLSchema\" xmlns:xs=\"urn:one\" a:k=\"&#10;&gt;&#9;y\" g=\"'&#13;x\" n=\"3\">&gt;é\n</b:g>y'\"é&lt;</f></k>",
+		"prefixes": [],
+		"c14n": "<k xmlns=\"urn:two\" ID=\"t\" f=\"&#x9;&#x9;\"><f xmlns:a=\"urn:three\" k=\"\" n=\"2\" a:e=\"&#xA;&quot;>\"><b:g xmlns:b=\"urn:one\" g=\"'&#xD;x\" n=\"3\" a:k=\"&#xA;>&#x9;y\">&gt;é\n</b:g>y'\"é&lt;</f></k>"
+	},
+	{
+		"name": "random 135",
+		"xml": "<b:g xmlns:b=\"urn:two\" xmlns:xs=\"urn:one\" b:e=\"&gt;\" e=\"&#9;é\" n=\"1\">&#13;<xs:k xmlns=\"urn:three\" xmlns:a=\"urn:one\" xs:k=\"'&#10;xy\" ID=\"t\">x\"' </xs:k></b:g>",
+		"prefixes": [],
+		"c14n": "<xs:k xmlns:xs=\"urn:one\" ID=\"t\" xs:k=\"'&#xA;xy\">x\"' </xs:k>"
+	},
+	{
+		"name": "random 136",
+		"xml": "<f e=\"&amp;&amp;&amp;\" ID=\"t\"></f>",
+		"prefixes": [],
+		"c14n": "<f ID=\"t\" e=\"&amp;&amp;&amp;\"></f>"
+	},
+	{
+		"name": "random 137",
+		"xml": "<b:g xmlns=\"\" xmlns:b=\"urn:one\" g=\"&gt;\" b:g=\"yy&lt;&lt;\" ID=\"t\">\t' é\t<b:g xmlns=\"urn:three\" f=\"y😀'\" b:g=\"&lt;&#10;\" n=\"2\"></b:g></b:g>",
+		"prefixes": [
+			"a",
+			"b"
+		],
+		"c14n": "<b:g xmlns:b=\"urn:one\" ID=\"t\" g=\">\" b:g=\"yy&lt;&lt;\">\t' é\t<b:g f=\"y😀'\" n=\"2\" b:g=\"&lt;&#xA;\"></b:g></b:g>"
+	},
+	{
+		"name": "random 138",
+		"xml": "<b:e xmlns:b=\"urn:two\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" xs:g=\"&gt;&#9;\" f=\"&#13;&gt;&lt;&amp;\" xs:k=\"&amp;\" ID=\"t\">x 😀😀 x<g xmlns:a=\"urn:three\" a:f=\"\" g=\"&gt;&#10;\" n=\"2\"><b:g xmlns=\"http://www.w3.org/2001/XMLSchema\" k=\"&gt;&#13;'é&quot;x\" n=\"3\"></b:g>\t&amp; ' <e n=\"4\">\n&lt;'\"'</e></g></b:e>",
+		"prefixes": [],
+		"c14n": "<b:e xmlns:b=\"urn:two\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\" f=\"&#xD;>&lt;&amp;\" xs:g=\">&#x9;\" xs:k=\"&amp;\">x 😀😀 x<g xmlns:a=\"urn:three\" g=\">&#xA;\" n=\"2\" a:f=\"\"><b:g k=\">&#xD;'é&quot;x\" n=\"3\"></b:g>\t&amp; ' <e n=\"4\">\n&lt;'\"'</e></g></b:e>"
+	},
+	{
+		"name": "random 139",
+		"xml": "<xs:f xmlns=\"urn:two\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" xmlns:a=\"urn:three\" a:e=\"éy&lt;  &#9;\" xs:k=\"&lt;&gt;yxx&#9;\" xs:e=\"&lt;y&amp;\" ID=\"t\"> &amp;x</xs:f>",
+		"prefixes": [],
+		"c14n": "<xs:f xmlns:a=\"urn:three\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\" xs:e=\"&lt;y&amp;\" xs:k=\"&lt;>yxx&#x9;\" a:e=\"éy&lt;  &#x9;\"> &amp;x</xs:f>"
+	},
+	{
+		"name": "random 140",
+		"xml": "<k xmlns:a=\"urn:two\" f=\"&lt;\" ID=\"t\"></k>",
+		"prefixes": [],
+		"c14n": "<k ID=\"t\" f=\"&lt;\"></k>"
+	},
+	{
+		"name": "random 141",
+		"xml": "<b:f xmlns:b=\"urn:two\" xmlns:a=\"urn:two\" f=\" y&#10;'\" a:e=\"&quot;&#10;&lt;é&#9;\" k=\"y&#10;&#10;😀&gt;&amp;\" n=\"1\">😀y&gt;<b:e g=\"&#13;😀 &gt;\" a:g=\"&amp;x&amp;&amp;\" f=\"&lt;&lt;\" ID=\"t\"></b:e><a:g xmlns=\"urn:one\" a:f=\"&amp; \" f=\"y&quot;&#10;&lt;&gt; \" g=\"&#9;&gt;&gt;&#9;é\" n=\"3\"></a:g></b:f>",
+		"prefixes": [],
+		"c14n": "<b:e xmlns:a=\"urn:two\" xmlns:b=\"urn:two\" ID=\"t\" f=\"&lt;&lt;\" g=\"&#xD;😀 >\" a:g=\"&amp;x&amp;&amp;\"></b:e>"
+	},
+	{
+		"name": "random 142",
+		"xml": "<a:e xmlns:a=\"urn:two\" xmlns:b=\"urn:three\" b:g=\"xy&gt;&#10;éy\" g=\"xé'&lt;\" f=\"&lt; &amp;😀&quot;&gt;\" ID=\"t\"></a:e>",
+		"prefixes": [],
+		"c14n": "<a:e xmlns:a=\"urn:two\" xmlns:b=\"urn:three\" ID=\"t\" f=\"&lt; &amp;😀&quot;>\" g=\"xé'&lt;\" b:g=\"xy>&#xA;éy\"></a:e>"
+	},
+	{
+		"name": "random 143",
+		"xml": "<f n=\"1\">  y<a:e xmlns:a=\"urn:one\" xmlns:b=\"http://www.w3.org/2001/XMLSchema\" n=\"2\"><a:k xmlns=\"\" xmlns:xs=\"urn:two\" n=\"3\">\n&lt;</a:k><f xmlns:xs=\"urn:three\" b:f=\"&#9;&#9;'\" n=\"4\"><b:k xmlns:b=\"urn:one\" ID=\"t\"></b:k>&amp;</f></a:e>&gt;\"</f>",
+		"prefixes": [],
+		"c14n": "<b:k xmlns:b=\"urn:one\" ID=\"t\"></b:k>"
+	},
+	{
+		"name": "random 144",
+		"xml": "<g xmlns:xs=\"urn:one\" k=\"y&#13;&#10;\" e=\"&gt;\" n=\"1\"><xs:f xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" xmlns:b=\"http://www.w3.org/2001/XMLSchema\" b:g=\"&#13;&#13;\" e=\"&lt;\" b:f=\"\" ID=\"t\">&lt;&amp;''<b:f xmlns:b=\"http://www.w3.org/2001/XMLSchema\" xmlns:xs=\"urn:one\" xs:e=\"&lt;'&lt;&amp;\" f=\"\" b:g=\" '&lt;&lt;&#10;&amp;\" n=\"3\"><a:e xmlns:a=\"urn:one\" xmlns:b=\"urn:three\" g=\"'\" n=\"4\"></a:e> y\"yy&#13;</b:f><f xmlns=\"http://www.w3.org/2001/XMLSchema\" xmlns:xs=\"urn:two\" b:g=\"&amp;\" xs:g=\"x&gt;&quot;😀é&gt;\" n=\"5\">\t</f></xs:f></g>",
+		"prefixes": [],
+		"c14n": "<xs:f xmlns:b=\"http://www.w3.org/2001/XMLSchema\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\" e=\"&lt;\" b:f=\"\" b:g=\"&#xD;&#xD;\">&lt;&amp;''<b:f xmlns:xs=\"urn:one\" f=\"\" n=\"3\" b:g=\" '&lt;&lt;&#xA;&amp;\" xs:e=\"&lt;'&lt;&amp;\"><a:e xmlns:a=\"urn:one\" g=\"'\" n=\"4\"></a:e> y\"yy&#xD;</b:f><f xmlns=\"http://www.w3.org/2001/XMLSchema\" xmlns:xs=\"urn:two\" n=\"5\" b:g=\"&amp;\" xs:g=\"x>&quot;😀é>\">\t</f></xs:f>"
+	},
+	{
+		"name": "random 145",
+		"xml": "<b:e xmlns=\"urn:one\" xmlns:b=\"http://www.w3.org/2001/XMLSchema\" xmlns:a=\"urn:three\" b:g=\"😀&quot;&#10; 😀😀\" ID=\"t\"></b:e>",
+		"prefixes": [],
+		"c14n": "<b:e xmlns:b=\"http://www.w3.org/2001/XMLSchema\" ID=\"t\" b:g=\"😀&quot;&#xA; 😀😀\"></b:e>"
+	},
+	{
+		"name": "random 146",
+		"xml": "<g xmlns=\"urn:three\" xmlns:xs=\"urn:three\" xs:f=\"&amp;&#10;&#13;&lt;y\" k=\"\" ID=\"t\">x\n\t&#13;\"</g>",
+		"prefixes": [],
+		"c14n": "<g xmlns=\"urn:three\" xmlns:xs=\"urn:three\" ID=\"t\" k=\"\" xs:f=\"&amp;&#xA;&#xD;&lt;y\">x\n\t&#xD;\"</g>"
+	},
+	{
+		"name": "random 147",
+		"xml": "<b:k xmlns:b=\"urn:two\" xmlns:xs=\"urn:one\" b:g=\"\" xs:k=\"\" e=\"😀&quot;\" ID=\"t\">\ny&#13;</b:k>",
+		"prefixes": [],
+		"c14n": "<b:k xmlns:b=\"urn:two\" xmlns:xs=\"urn:one\" ID=\"t\" e=\"😀&quot;\" xs:k=\"\" b:g=\"\">\ny&#xD;</b:k>"
+	},
+	{
+		"name": "random 148",
+		"xml": "<e xmlns:a=\"urn:one\" a:g=\"\" k=\"\" n=\"1\">x\t\nyé<k xmlns=\"urn:three\" xmlns:xs=\"urn:three\" xmlns:b=\"urn:two\" n=\"2\"><b:g xmlns:a=\"urn:two\" g=\" \" xs:e=\"&#10;😀&gt;'\" xs:k=\"\" n=\"3\"><a:k g=\" \" ID=\"t\"></a:k></b:g></k></e>",
+		"prefixes": [],
+		"c14n": "<a:k xmlns:a=\"urn:two\" ID=\"t\" g=\" \"></a:k>"
+	},
+	{
+		"name": "random 149",
+		"xml": "<e xmlns:b=\"urn:two\" ID=\"t\"><g xmlns:xs=\"urn:two\" n=\"2\">&#13;&#13;'&gt;</g></e>",
+		"prefixes": [
+			"xs"
+		],
+		"c14n": "<e ID=\"t\"><g xmlns:xs=\"urn:two\" n=\"2\">&#xD;&#xD;'&gt;</g></e>"
+	}
+]
