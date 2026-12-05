@@ -3098,11 +3098,13 @@ async fn subscribes(
 }
 
 /// For [`the_usage_report_charges_only_what_is_paid`]: an ordinary
-/// subscriber and an ordinary `hobby` organisation, with no grant, are
-/// reported as they always were.
+/// subscriber (without metered billing enabled) and an ordinary `hobby`
+/// organisation keep cap usage in `over` without billing unbillable overage in
+/// `total`.
 async fn ordinary_ones_are_reported_as_before(app: &App, till: &Till) {
-	// Bob pays for `pro`, with no grant: `pro`'s price, and ten beyond what
-	// it includes.
+	// Bob pays for `pro`, with no grant and no Stripe metered billing
+	// configured: `pro`'s price is charged, cap usage `over` is 10, and
+	// `total` is `pro`'s price alone.
 	let bob = app.sign_in("bob@example.com").await;
 	let bob_org = app.personal(As::Session(&bob)).await;
 	subscribes(
@@ -3118,26 +3120,23 @@ async fn ordinary_ones_are_reported_as_before(app: &App, till: &Till) {
 	built_this_month(app, &bob, &bob_org, 3).await;
 	assert_eq!(
 		charged(app, &bob, &bob_org).await,
-		json!(["pro", 2000, 2010, 10])
+		json!(["pro", 2000, 2000, 10])
 	);
 
-	// Cy is on `hobby`: free, with two minutes allowed, so one is billed.
+	// Cy is on `hobby`: free, with two minutes allowed, so cap usage `over` is
+	// 10 while `total` stays 0 because `hobby` never bills overage.
 	let cy = app.sign_in("cy@example.com").await;
 	let cy_org = app.personal(As::Session(&cy)).await;
 	built_this_month(app, &cy, &cy_org, 3).await;
-	assert_eq!(
-		charged(app, &cy, &cy_org).await,
-		json!(["hobby", 0, 10, 10])
-	);
+	assert_eq!(charged(app, &cy, &cy_org).await, json!(["hobby", 0, 0, 10]));
 }
 
-/// The usage report's plan charge is the one in force. On a granted priced
-/// plan nothing pays for, the plan costs nothing; on a plan granted by
-/// agreement, it has no price. With a subscription beside a grant of
-/// another plan, the plan the subscription pays for is charged (R1). An
-/// ordinary subscriber and an ordinary `hobby` organisation are reported
-/// as they always were. Usage beyond the plan is priced as it always was:
-/// `total` is the plan's charge plus `over`.
+/// The usage report's plan charge is the one in force, and `total` reflects
+/// what is actually billed rather than adding unbillable overage: on a granted
+/// priced plan nothing pays for, the plan and total cost nothing; on a plan
+/// granted by agreement, it has no price; with a subscription beside a grant of
+/// another plan, the subscribed plan's price is charged (R1) while R2 waives
+/// new overage. Cap usage stays in `over` throughout.
 pub async fn the_usage_report_charges_only_what_is_paid(app: &App, till: &Till) {
 	let ops = shipping::operator(app).await;
 	let grant = async |organization: &str, plan: &str| {
@@ -3151,18 +3150,16 @@ pub async fn the_usage_report_charges_only_what_is_paid(app: &App, till: &Till) 
 	};
 
 	// Ana is granted `pro`, and nothing pays. Three Linux build minutes at
-	// ten each: thirty, ten past the twenty `pro` includes.
+	// ten each: thirty, ten past the twenty `pro` includes (`over = 10`),
+	// while nothing is billed (`total = 0`).
 	let ana = app.sign_in("ana@example.com").await;
 	let ana_org = app.personal(As::Session(&ana)).await;
 	grant(&ana_org, "pro").await;
 	built_this_month(app, &ana, &ana_org, 3).await;
-	assert_eq!(
-		charged(app, &ana, &ana_org).await,
-		json!(["pro", 0, 10, 10])
-	);
+	assert_eq!(charged(app, &ana, &ana_org).await, json!(["pro", 0, 0, 10]));
 
 	// Ana subscribes to `team` while the grant of `pro` lasts: `team`'s
-	// price is charged.
+	// price is charged (R1) and new overage is waived in the grant month (R2).
 	let charged_ids = ("sub_charged", "cus_1");
 	subscribes(
 		app,
@@ -3176,11 +3173,11 @@ pub async fn the_usage_report_charges_only_what_is_paid(app: &App, till: &Till) 
 	.await;
 	assert_eq!(
 		charged(app, &ana, &ana_org).await,
-		json!(["pro", 5000, 5010, 10])
+		json!(["pro", 5000, 5000, 10])
 	);
 
 	// The subscription ends, and Ana is granted `staff`, priced by
-	// agreement: no plan price, and thirty beyond the nothing it includes.
+	// agreement: no plan price, `over = 30` as cap usage, `total = 0`.
 	provider_says(
 		app,
 		till,
@@ -3193,7 +3190,7 @@ pub async fn the_usage_report_charges_only_what_is_paid(app: &App, till: &Till) 
 	grant(&ana_org, "staff").await;
 	assert_eq!(
 		charged(app, &ana, &ana_org).await,
-		json!(["staff", null, 30, 30])
+		json!(["staff", null, 0, 30])
 	);
 
 	ordinary_ones_are_reported_as_before(app, till).await;
