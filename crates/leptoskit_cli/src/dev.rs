@@ -12,9 +12,12 @@
 //! `db::dev_server`) and keeps it in step with the tables as they change.
 
 mod guests;
+pub mod hot_patch;
 mod native;
 mod session;
 mod stop;
+
+use std::collections::BTreeMap;
 
 use std::net::IpAddr;
 use std::net::SocketAddr;
@@ -795,13 +798,18 @@ struct Web {
 	server_packages: std::collections::BTreeSet<String>,
 	/// Directories copied without a compile.
 	asset_dirs: Vec<PathBuf>,
+	/// Last-seen contents of workspace `.rs` files for subsecond `.class(...)`
+	/// literal hot-patching.
+	source_snapshots: BTreeMap<PathBuf, String>,
+	/// Monotonic hot-patch version counter.
+	hot_patch_version: u64,
 }
 
 /// The services `leptoskit dev` runs, and what the app receives for them.
 #[derive(Default)]
 struct DevServices {
 	/// Each service's token, kept across rebuilds.
-	tokens: std::collections::BTreeMap<String, String>,
+	tokens: BTreeMap<String, String>,
 	running: crate::services::run::Running,
 	/// The variables the app receives for the services.
 	app_env: Vec<(String, String)>,
@@ -861,6 +869,9 @@ impl Web {
 			Some(listener)
 		};
 
+		let source_roots: Vec<PathBuf> = packages.iter().map(|pkg| pkg.dir.join("src")).collect();
+		let source_snapshots = hot_patch::seed_snapshots(&source_roots);
+
 		let mut web = Self {
 			config: config.clone(),
 			root: root.to_path_buf(),
@@ -878,6 +889,8 @@ impl Web {
 			client_packages,
 			server_packages,
 			asset_dirs,
+			source_snapshots,
+			hot_patch_version: 0,
 		};
 		web.start_services(&output.services)?;
 
@@ -1005,17 +1018,63 @@ impl Web {
 		}
 	}
 
-	fn rebuild(&mut self, paths: &[PathBuf]) {
-		let edit = classify_edit(
+	/// Classifies an edit for the web target, recognizing `[theme]`-only
+	/// `leptoskit.toml` updates so stylesheets refresh without invoking Cargo.
+	fn classify_web_edit(&mut self, paths: &[PathBuf]) -> Rebuild {
+		if crate::budgets::is_config_only_edit(paths)
+			&& let Ok((reloaded, _)) = LeptoskitConfig::load()
+		{
+			let edit = crate::budgets::classify_config_change(&self.config, &reloaded);
+			self.config = reloaded;
+			return edit;
+		}
+		classify_edit(
 			paths,
 			&self.packages,
 			&self.client_packages,
 			&self.server_packages,
 			&self.asset_dirs,
-		);
+		)
+	}
+
+	fn rebuild(&mut self, paths: &[PathBuf]) {
+		let edit = self.classify_web_edit(paths);
+		let out_dir = self.root.join(self.config.output_directory(DEV_OUT));
+
+		if edit.compiles_client() || edit.compiles_server() {
+			let patch_started = Instant::now();
+			match hot_patch::try_patch_files(
+				paths,
+				&mut self.source_snapshots,
+				&out_dir,
+				&mut self.hot_patch_version,
+			) {
+				Ok(hot_patch::HotPatchOutcome::Patched(patch)) => {
+					let elapsed = patch_started.elapsed();
+					ui::tagged(
+						"web",
+						format_args!(
+							"{GOOD}hot-patched{GOOD:#} {} {DIM}in {} (inside the {} edit budget); \
+							 syncing compiled build...{DIM:#}",
+							ui::count(patch.replacements.len(), "class literal"),
+							ui::seconds(elapsed),
+							ui::seconds(crate::budgets::EDIT_TO_PRESENT),
+						),
+					);
+				}
+				Ok(hot_patch::HotPatchOutcome::Unchanged) => {
+					return;
+				}
+				Ok(hot_patch::HotPatchOutcome::NeedsFullRebuild) => {}
+				Err(error) => {
+					ui::warning(format_args!("could not write hot-patch styles: {error:#}"));
+				}
+			}
+		}
+
 		// Stop the app server and the services before cargo replaces their
 		// binaries: Windows refuses to overwrite a running executable. An
-		// asset or client-only edit leaves the server running.
+		// asset, theme, or client-only edit leaves the server running.
 		let restarts = edit.compiles_server();
 
 		if restarts {
@@ -1027,6 +1086,9 @@ impl Web {
 
 		match crate::build::run_dev(edit) {
 			Ok(output) => {
+				if edit.compiles_client() || edit.compiles_server() {
+					hot_patch::clear_patch(output.out_dir.as_std_path());
+				}
 				let elapsed = started.elapsed();
 				let budget = crate::budgets::EDIT_TO_PRESENT;
 				let place = if elapsed <= budget {
@@ -2054,6 +2116,8 @@ mod tests {
 			client_packages: std::collections::BTreeSet::new(),
 			server_packages: std::collections::BTreeSet::new(),
 			asset_dirs: Vec::new(),
+			source_snapshots: BTreeMap::new(),
+			hot_patch_version: 0,
 		};
 		assert_eq!(web.url(), "http://127.0.0.1:4810");
 		web.stop_app_server();
@@ -2081,6 +2145,8 @@ mod tests {
 			client_packages: std::collections::BTreeSet::new(),
 			server_packages: std::collections::BTreeSet::new(),
 			asset_dirs: Vec::new(),
+			source_snapshots: BTreeMap::new(),
+			hot_patch_version: 0,
 		};
 
 		running.stop_app_server();
@@ -2110,6 +2176,8 @@ mod tests {
 			client_packages: std::collections::BTreeSet::new(),
 			server_packages: std::collections::BTreeSet::new(),
 			asset_dirs: Vec::new(),
+			source_snapshots: BTreeMap::new(),
+			hot_patch_version: 0,
 		};
 
 		drop(doomed);
