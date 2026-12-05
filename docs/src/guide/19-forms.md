@@ -45,6 +45,16 @@ A field's error first appears when the user leaves the field — focus moves awa
 
 Build custom inputs from `field_wiring` when `TextInput` is not the control; everything the state produces is public.
 
+## Native `<form>` and input primitives
+
+Every form control is available directly as a leptoskit builder in `leptoskit::prelude`, without writing raw HTML:
+
+- **`Form()`** renders a real `<form>` on the web (with `.action(...)`, `.method(FormMethod::Post)`, `.enctype(FormEnctype::Multipart)`, `.novalidate(true)`, and `.on_submit(Fn())`) and coordinates submit triggers on native platforms and the terminal.
+- **`HiddenInput(name, value)`** emits `<input type="hidden">` on the web and takes zero layout space natively.
+- **`Select()`**, **`NumberInput()`**, **`DatePicker()`**, **`TimePicker()`**, **`DateTimePicker()`**, **`FileInput()`**, **`ColorPicker()`**, **`TextInput()`**, **`PasswordInput()`**, **`TextArea()`**, **`Checkbox(checked).indeterminate(...)`**, **`Radio(group, checked)`**, and **`Button(label).submit()`** emit semantic HTML elements with `.name(...)`, `.required(true)`, `.pattern(...)`, `.min(...)`, `.max(...)`, `.step(...)`, `.accept(...)`, and `.multiple(true)` attributes so server-rendered pages progressively enhance before Wasm hydrates.
+
+Try every form control live in the [Forms and inputs component library](../components/forms.md).
+
 ## What comes next
 
 Async validators, form-level rules across fields, and dirty tracking follow the same reducer pattern; server-side validation results merge through the same `errors` map.
