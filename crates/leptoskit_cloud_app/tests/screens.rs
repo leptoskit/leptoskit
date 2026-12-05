@@ -13,6 +13,7 @@ use insta::assert_snapshot;
 use leptoskit::appearance::Appearance as AppearanceChoice;
 use leptoskit::auth::ProviderInfo;
 use leptoskit::auth::PublicSession;
+use leptoskit::auth::SsoRoute;
 use leptoskit::auth::WalletSettings;
 use leptoskit::auth::client::WalletApp;
 use leptoskit::idp::DeviceRequest;
@@ -644,6 +645,57 @@ fn sign_in_from_a_terminal_says_the_terminal_is_waiting_and_names_a_failed_provi
 		.get_by_text(
 			"✕ GitHub didn't sign you in: the request was cancelled. Try again, or use another \
 			 way.",
+		)
+		.expect("the problem");
+}
+
+#[test]
+fn an_address_with_single_sign_on_continues_with_its_organisation() {
+	let mut screen = Screen::open(sign_in(None), &World::signed_out(), DESKTOP);
+	let flow = screen.console.sign_in;
+	flow.email.set("ana@acme.example".to_owned());
+	// What the lookup answers for an address at a domain Acme proved.
+	flow.sso_route.set(Some(SsoRoute {
+		provider: "sso-0195f1c2-4b4e-7000-8000-0000000000aa".to_owned(),
+		name: "Okta".to_owned(),
+		organization: "Acme".to_owned(),
+	}));
+	screen.tester.pump();
+	assert_snapshot!("sign_in_sso_semantics", screen.semantics());
+	let semantics = screen.semantics();
+	assert!(semantics.contains("Acme signs you in with Okta."));
+	assert!(!semantics.contains("Continue with GitHub"));
+	let okta = semantics.find("Continue with Okta").expect("Okta");
+	let code = semantics.find("Email me a code instead").expect("a code");
+	assert!(okta < code, "the organisation's way comes first");
+
+	screen
+		.tester
+		.tap(&Finder::label("Use another address"))
+		.expect("pressing");
+	screen.tester.pump();
+	assert_eq!(flow.sso_route.get_untracked(), None);
+	let semantics = screen.semantics();
+	assert!(semantics.contains("Continue with GitHub"));
+	assert!(semantics.contains("Email me a code"));
+	assert!(!semantics.contains("Continue with Okta"));
+}
+
+#[test]
+fn a_failed_single_sign_on_is_named_as_such() {
+	let route = SignIn {
+		next: None,
+		via: Some("sso-0195f1c2-4b4e-7000-8000-0000000000aa".to_owned()),
+		auth: Some("error".to_owned()),
+		auth_error: Some("access_denied".to_owned()),
+		auth_factors: None,
+	};
+	let screen = Screen::open(route, &World::signed_out(), DESKTOP);
+	screen
+		.tester
+		.get_by_text(
+			"✕ Single sign-on didn't sign you in: the request was cancelled. Try again, or use \
+			 another way.",
 		)
 		.expect("the problem");
 }
