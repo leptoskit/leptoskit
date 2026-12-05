@@ -1,0 +1,23 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="_r1" Version="2.0" IssueInstant="2026-12-05T10:00:00Z" Destination="https://app.example/auth/callback/sso-org" InResponseTo="_req1">
+  <saml:Issuer>https://idp.example/metadata</saml:Issuer>
+  <samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status>
+  <saml:Assertion xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" ID="_a1" Version="2.0" IssueInstant="2026-12-05T10:00:00Z">
+    <saml:Issuer>https://idp.example/metadata</saml:Issuer>
+    <ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:SignedInfo><ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><ds:Reference URI="#_a1"><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/><ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><ds:DigestValue>W4bMyRb+gW+UBFjF6dm6guAUsX1rnsHuiFg3SzIx7H8=</ds:DigestValue></ds:Reference></ds:SignedInfo><ds:SignatureValue>pMcjgPviFc+DjZ+2hWVeQ3QGBr5gYxTPi4orw/y54IJKo0+d+YWY/BUyiL8wmSRy83s9P9dbZJZt0TO03+66yvwJK5aphrOnoUwM72zrVKOjcYsq9wOj7KNPpnSNT/t79N/SaKiQyMTgSGEHkXwdf0rHvWRkZJyqAjwdCLI3VB0psdseqJO+uwl5GQKagvMlNSqvkI0tUfzE0qjr5SWs8xhVwd30TW5M3PiJRBjaHkMCPCd7GfvG6cMDPXH/KYHrzNvBqM8ZShQLiYcJpAwl9M3GzC5JGpIAPM1cpITEFc4CJGI1MFxIyO10INsLOXivPaa/MA2Su3SuF/V4dmhKWQ==</ds:SignatureValue><ds:KeyInfo><ds:X509Data><ds:X509Certificate>MIICwDCCAaigAwIBAgIUeMynCPnphoAkeRE9w9cQySXCgX0wDQYJKoZIhvcNAQELBQAwGjEYMBYGA1UEAwwPaWRwLmV4YW1wbGUgUlNBMB4XDTI2MTIwMTAwMDAwMFoXDTM2MTEyODAwMDAwMFowGjEYMBYGA1UEAwwPaWRwLmV4YW1wbGUgUlNBMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtYdvKmNmXtz0JETg00IE5c+SiesFQ4oa/fpOwJUHOp99DPXGsUHv2i9KwVW2OU6nZKmeQ4xxquY5ZUWqmwhNWPupIoKnXvKcjU7LcJEpy98VvngA7QHjXCX1eSkoV7VCkOYvxz/CRrRiQkKdUfJZpbl08BGwKeFpgVc5pPeOeUnO+FkTZ+njuGrvbIkgVpNqnYwT6YX+WUfIeovwkSdlOQLsCN3wPJ8rWeawZnNX2w++C18Hjclcbwyr8v5WV96Jy0cd/GrSW0RgPGDWhnq+atQwxMV3SX/jo3O4wuazh8f2lDj3RKyhzgJ0H00Cfde1sXTALWCc3SJd3/3Lv1dqewIDAQABMA0GCSqGSIb3DQEBCwUAA4IBAQALxF7wuwyZ7kUnjrSOY3v5PBbyehwWPkQD8H5h5Q4gL/EBHk7m+Ra4t80BRzQiLp/jFktI000OkYESbhScinLrS3eYfVk+yjrCCA14ICiVZ4v7lLgcs4Je2EgSAJonRE/ja7cxYrRDuk7gt5p/yG63ipxnLlvwK/qntjqS4kN2HkefBcRWC4VfviJ0P9kr3S0uM3JdjezpMBLWwTMKp62l1V2knms9y8yu68WtaXgkxW3Q/cPzJc3xHIOdL5CcWrsWzbTg9OGmiN+8XGLN+y23LglbNVZoK0m5NGI+L18ob+nyB2zKKzD8fnbT8OMPsQLY+3fgz8sQbMoqAUyJfpGD</ds:X509Certificate></ds:X509Data></ds:KeyInfo></ds:Signature><saml:Subject>
+      <saml:NameID Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress">ada@acme.example</saml:NameID>
+      <saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer">
+        <saml:SubjectConfirmationData InResponseTo="_req1" NotOnOrAfter="2026-12-05T10:05:00Z" Recipient="https://app.example/auth/callback/sso-org"/>
+      </saml:SubjectConfirmation>
+    </saml:Subject>
+    <saml:Conditions NotBefore="2026-12-05T09:59:00Z" NotOnOrAfter="2026-12-05T10:05:00Z">
+      <saml:AudienceRestriction><saml:Audience>https://app.example/auth/sso/org/metadata</saml:Audience></saml:AudienceRestriction>
+    </saml:Conditions>
+    <saml:AuthnStatement AuthnInstant="2026-12-05T09:59:30Z" SessionIndex="_s1">
+      <saml:AuthnContext><saml:AuthnContextClassRef>urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport</saml:AuthnContextClassRef></saml:AuthnContext>
+    </saml:AuthnStatement>
+    <saml:AttributeStatement>
+      <saml:Attribute Name="email"><saml:AttributeValue xsi:type="xs:string">ada@acme.example</saml:AttributeValue></saml:Attribute>
+    </saml:AttributeStatement>
+  </saml:Assertion>
+</samlp:Response>
