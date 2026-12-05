@@ -1,5 +1,6 @@
 //! The organization page's General page: its name, short name and logo,
-//! its verified domains and single sign-on, leaving it, and deleting it.
+//! what sets it up (its verified domains, single sign-on, directory sync,
+//! and its IT admin's setup link), leaving it, and deleting it.
 
 use leptoskit_auth::ActiveOrganization;
 use leptoskit_auth::ErrorResponse;
@@ -99,14 +100,12 @@ impl GeneralState {
 		self.update.reset();
 	}
 
-	/// The page's sections, with `domains`, `sso` and `directory` after the
-	/// profile; `left` runs once the person is out of it.
+	/// The page's sections, with the `setup` ones after the profile; `left`
+	/// runs once the person is out of it.
 	pub(super) fn view(
 		&self,
 		organization: &ActiveOrganization,
-		domains: Option<Element>,
-		sso: Option<Element>,
-		directory: Option<Element>,
+		setup: impl IntoIterator<Item = Element>,
 		left: Option<&Then>,
 	) -> Vec<Element> {
 		let messages = use_messages();
@@ -118,9 +117,7 @@ impl GeneralState {
 			self.profile(organization),
 		)]
 		.into_iter()
-		.chain(domains)
-		.chain(sso)
-		.chain(directory)
+		.chain(setup)
 		.chain([section(
 			messages.leave_organization_title(),
 			messages.leave_organization_description(&organization.name),

@@ -416,6 +416,25 @@ impl Api for Server {
 		Box::pin(organization_reads::organization_suggestions())
 	}
 
+	#[cfg(all(
+		feature = "organizations",
+		any(feature = "postgres", feature = "sqlite")
+	))]
+	fn setup_link(
+		&self,
+		organization: Id<crate::Organization>,
+	) -> Pending<'_, Option<crate::SetupLinkInfo>> {
+		Box::pin(organization_reads::setup_link(organization))
+	}
+
+	#[cfg(all(
+		feature = "organizations",
+		any(feature = "postgres", feature = "sqlite")
+	))]
+	fn setup_invitation(&self, token: String) -> Pending<'_, crate::SetupInvitation> {
+		Box::pin(organization_reads::setup_invitation(token))
+	}
+
 	/// The RPC identifies the request being rendered itself.
 	#[cfg(feature = "rpc")]
 	fn authorization(&self) -> Pending<'_, Option<String>> {
@@ -535,6 +554,22 @@ mod organization_reads {
 		let me = crate::require_signed_in()?;
 		let auth: Auth = crate::guards::extension()?;
 		Ok(auth.organization_suggestions(&me).await?)
+	}
+
+	pub(super) async fn setup_link(
+		organization: Id<Organization>,
+	) -> Result<Option<crate::SetupLinkInfo>, ErrorResponse> {
+		let me = crate::require_signed_in()?;
+		let auth: Auth = crate::guards::extension()?;
+		Ok(auth.setup_link(&me, organization).await?)
+	}
+
+	pub(super) async fn setup_invitation(
+		token: String,
+	) -> Result<crate::SetupInvitation, ErrorResponse> {
+		let me = crate::current_session()?.signed_in;
+		let auth: Auth = crate::guards::extension()?;
+		Ok(auth.setup_invitation(me.as_ref(), &token).await?)
 	}
 }
 

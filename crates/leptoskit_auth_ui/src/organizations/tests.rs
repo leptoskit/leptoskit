@@ -20,6 +20,7 @@ use serde_json::json;
 
 use super::JoinOrganization;
 use super::OrganizationProfile;
+use super::OrganizationSetup;
 use super::OrganizationSwitcher;
 use crate::Appearance;
 use crate::screens;
@@ -285,6 +286,55 @@ fn okta_directory() -> Value {
 /// The invitation link's token.
 const TOKEN: &str = "a-token-from-the-link";
 
+/// The setup link's token.
+const SETUP_TOKEN: &str = "lksetup_a-token-from-the-setup-link";
+
+/// Acme's setup link for its IT admin, for single sign-on and directory
+/// sync, which `opened_by` opened.
+fn setup_link(opened_by: Option<&str>) -> Value {
+	json!({
+		"id": "00000000-0000-4000-8000-0000000000a9",
+		"token_hint": "Kp2x",
+		"email": "it@contractor.example",
+		"parts": { "domains": false, "sso": true, "directory": true },
+		"claimed_by": opened_by,
+		"claimed_at": opened_by.map(|_| "2026-12-05T10:00:00Z"),
+		"expires_at": "2026-12-12T09:00:00Z",
+		"created_by": "grace@example.com",
+		"created_at": "2026-12-05T09:00:00Z",
+	})
+}
+
+/// What Acme's setup link asks of whoever opens it, for `parts`: opened
+/// by someone else when `claimed`, and by the signed-in person when
+/// `access` is the organization as they set it up.
+fn setup_invitation(parts: &Value, claimed: bool, access: Option<&Value>) -> Value {
+	json!({
+		"organization_id": ACME,
+		"organization": "Acme Corp",
+		"image_url": null,
+		"parts": parts,
+		"email": "it@contractor.example",
+		"invited_by": "grace@example.com",
+		"expires_at": "2026-12-12T09:00:00Z",
+		"claimed": claimed || access.is_some(),
+		"yours": access.is_some(),
+		"access": access,
+	})
+}
+
+/// Acme as its IT admin sets up its domains and single sign-on.
+fn setup_access() -> Value {
+	json!({
+		"id": ACME,
+		"slug": "acme",
+		"name": "Acme Corp",
+		"image_url": null,
+		"role": "setup",
+		"permissions": ["domains:manage", "sso:manage"],
+	})
+}
+
 struct Screen {
 	tester: WidgetTester,
 	owner: Owner,
@@ -364,6 +414,16 @@ impl Screen {
 				acme,
 				from(directory_sync(&["acme.com"], None)),
 			);
+			cache.set_query_data(&client::setup_link(), acme, None);
+			cache.set_query_data(
+				&client::setup_invitation(),
+				SETUP_TOKEN.to_owned(),
+				from(setup_invitation(
+					&json!({ "domains": false, "sso": true, "directory": true }),
+					false,
+					None,
+				)),
+			);
 			cache.set_query_data(
 				&client::organization_roles(),
 				(),
@@ -417,7 +477,7 @@ impl Screen {
 			// The tester draws again on `pump`, so drawing tracks nothing.
 			move || drawing.with(|| untrack(|| draw().into_view())),
 			480.0,
-			2600.0,
+			3200.0,
 		)
 		.expect("the screen draws");
 
@@ -1389,6 +1449,10 @@ fn an_admin_doesnt_see_directory_sync() {
 
 	assert!(screen.has(&Finder::text("Verified domains")));
 	assert!(!screen.has(&Finder::text("Directory sync")));
+	assert!(
+		!screen.has(&Finder::text("IT admin setup")),
+		"only those who may set up single sign-on send setup links"
+	);
 }
 
 #[test]
@@ -1495,4 +1559,251 @@ fn turning_directory_sync_off_asks_first() {
 	let working = screen.button("Working…");
 	assert_eq!(working.props.enabled, Some(false));
 	assert_eq!(working.props.aria().busy, Some(true));
+}
+
+#[test]
+fn an_owner_chooses_what_their_it_admin_sets_up() {
+	let mut screen = Screen::open(Session::In("owner"), OrganizationProfile::new);
+	let outline = screen.tester.semantics();
+	let at = |name: &str| {
+		outline
+			.find(name)
+			.unwrap_or_else(|| panic!("{name} in {outline}"))
+	};
+	assert!(at("Directory sync") < at("IT admin setup"));
+	assert!(at("IT admin setup") < at("Leave organization"));
+
+	for part in ["Domains", "Single sign-on", "Directory sync"] {
+		let choice = screen
+			.tester
+			.find(&Finder::role(NativeKind::Pressable, part))
+			.unwrap_or_else(|error| panic!("{part}: {error}"));
+		assert_eq!(
+			choice.props.aria().pressed,
+			Some(leptoskit_native::Tristate::True),
+			"{part}"
+		);
+	}
+
+	screen.tap(NativeKind::Pressable, "Domains");
+	let domains = screen
+		.tester
+		.find(&Finder::role(NativeKind::Pressable, "Domains"))
+		.expect("the choice");
+	assert_eq!(
+		domains.props.aria().pressed,
+		Some(leptoskit_native::Tristate::False)
+	);
+
+	screen
+		.tester
+		.enter_text(
+			&Finder::label("IT admin's email (optional)"),
+			"it@contractor.example",
+		)
+		.expect("the field");
+	screen.tap(NativeKind::Button, "Make a link");
+
+	let making = screen.button("Working…");
+	assert_eq!(making.props.enabled, Some(false));
+	assert_eq!(making.props.aria().busy, Some(true));
+}
+
+#[test]
+fn a_setup_link_needs_something_to_set_up() {
+	let mut screen = Screen::open(Session::In("owner"), OrganizationProfile::new);
+
+	for part in ["Domains", "Single sign-on", "Directory sync"] {
+		screen.tap(NativeKind::Pressable, part);
+	}
+
+	assert_eq!(screen.button("Make a link").props.enabled, Some(false));
+}
+
+#[test]
+fn a_new_setup_link_shows_once_until_its_copied() {
+	let mut screen = Screen::open(Session::In("owner"), OrganizationProfile::new);
+	// What the server answers with a link made and emailed.
+	let made: leptoskit_auth::SetupLinkMade = from(json!({
+		"link": format!("https://huddle.example/setup?setup={SETUP_TOKEN}"),
+		"emailed": true,
+		"setup": setup_link(None),
+	}));
+	let link = made.setup.clone();
+	screen.fill(|cache| {
+		cache.set_query_data(&client::setup_link(), from(json!(ACME)), Some(link));
+	});
+	screen.owner.with(|| {
+		screens::organization_profile().setup_link().show_link(made);
+	});
+	screen.tester.pump();
+
+	assert_snapshot!(screen.tester.semantics());
+	for text in [
+		"We emailed this link to it@contractor.example. You'll only see it here this once.",
+		"https://huddle.example/setup?setup=lksetup_a-token-from-the-setup-link",
+		"For it@contractor.example, who hasn't opened it yet",
+		"Sets up single sign-on and directory sync · works until 12 December 2026",
+	] {
+		assert!(screen.has(&Finder::text(text)), "{text}");
+	}
+	assert!(
+		!screen.has(&Finder::role(NativeKind::Button, "Make a link")),
+		"one link at a time"
+	);
+
+	screen.tap(NativeKind::Button, "I've copied it");
+	assert!(!screen.has(&Finder::text(
+		"https://huddle.example/setup?setup=lksetup_a-token-from-the-setup-link"
+	)));
+	assert!(screen.has(&Finder::text(
+		"For it@contractor.example, who hasn't opened it yet"
+	)));
+}
+
+#[test]
+fn an_owner_sees_who_opened_the_setup_link_and_ends_it() {
+	let mut screen = Screen::open(Session::In("owner"), OrganizationProfile::new);
+	screen.fill(|cache| {
+		cache.set_query_data(
+			&client::setup_link(),
+			from(json!(ACME)),
+			Some(from(setup_link(Some("it@contractor.example")))),
+		);
+	});
+
+	assert!(screen.has(&Finder::text("Opened")));
+	assert!(screen.has(&Finder::text(
+		"Opened by it@contractor.example on 5 December 2026"
+	)));
+
+	screen.tap(NativeKind::Button, "End the setup link");
+
+	let ending = screen.button("End the setup link");
+	assert!(screen.has(&Finder::text("Working…")));
+	assert_eq!(ending.props.enabled, Some(false));
+	assert_eq!(ending.props.aria().busy, Some(true));
+}
+
+#[test]
+fn the_setup_page_shows_the_link_above_sign_in() {
+	let screen = Screen::open(Session::SignedOut, || {
+		OrganizationSetup::new(Some(SETUP_TOKEN))
+	});
+
+	assert!(screen.has(&Finder::text(
+		"grace@example.com asked you to set up single sign-on and directory sync for Acme Corp."
+	)));
+	assert!(screen.has(&Finder::text("Sign in as it@contractor.example to start.")));
+	assert!(!screen.has(&Finder::role(NativeKind::Button, "Start")));
+}
+
+#[test]
+fn signed_in_the_setup_page_starts() {
+	let mut screen = Screen::open(Session::Personal, || {
+		OrganizationSetup::new(Some(SETUP_TOKEN))
+	});
+
+	assert_snapshot!(screen.tester.semantics());
+
+	screen.tap(NativeKind::Button, "Start");
+
+	let starting = screen.button("Working…");
+	assert_eq!(starting.props.enabled, Some(false));
+	assert_eq!(starting.props.aria().busy, Some(true));
+}
+
+#[test]
+fn the_setup_page_says_when_someone_else_opened_the_link() {
+	let mut screen = Screen::open(Session::Personal, || {
+		OrganizationSetup::new(Some(SETUP_TOKEN))
+	});
+	screen.fill(|cache| {
+		cache.set_query_data(
+			&client::setup_invitation(),
+			SETUP_TOKEN.to_owned(),
+			from(setup_invitation(&json!({ "sso": true }), true, None)),
+		);
+	});
+
+	assert!(screen.has(&Finder::text(
+		"Someone else opened this setup link. Ask whoever sent it for a new one."
+	)));
+	assert!(!screen.has(&Finder::role(NativeKind::Button, "Start")));
+}
+
+#[test]
+fn the_setup_page_needs_the_link() {
+	let screen = Screen::open(Session::Personal, || OrganizationSetup::new(None));
+
+	assert!(screen.has(&Finder::text(
+		"This page needs the setup link you were sent. Open it again from there."
+	)));
+}
+
+/// The setup page, once the signed-in person opened the link for Acme's
+/// domains and single sign-on.
+fn setting_up() -> Screen {
+	let mut screen = Screen::open(Session::Personal, || {
+		OrganizationSetup::new(Some(SETUP_TOKEN))
+	});
+	screen.fill(|cache| {
+		cache.set_query_data(
+			&client::setup_invitation(),
+			SETUP_TOKEN.to_owned(),
+			from(setup_invitation(
+				&json!({ "domains": true, "sso": true, "directory": false }),
+				true,
+				Some(&setup_access()),
+			)),
+		);
+	});
+	screen
+}
+
+#[test]
+fn an_it_admin_sets_up_only_what_the_link_covers() {
+	let screen = setting_up();
+
+	assert_snapshot!(screen.tester.semantics());
+	assert!(screen.has(&Finder::text("Set up Acme Corp")));
+	assert!(screen.has(&Finder::text(
+		"You can set things up until 12 December 2026."
+	)));
+	assert!(screen.has(&Finder::text("Verified domains")));
+	assert!(screen.has(&Finder::text("Single sign-on")));
+	assert!(
+		!screen.has(&Finder::text("Directory sync")),
+		"the link doesn't cover it"
+	);
+	assert!(!screen.has(&Finder::text("IT admin setup")));
+	// They prove domains, but only members remove them or choose who
+	// joins.
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Verify acme.org")));
+	assert!(!screen.has(&Finder::role(NativeKind::Button, "Remove acme.com")));
+	assert!(!screen.has(&Finder::role(
+		NativeKind::Pressable,
+		"How people at acme.com join"
+	)));
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Edit single sign-on")));
+}
+
+#[test]
+fn saying_done_ends_the_link() {
+	let mut screen = setting_up();
+	screen.tap(NativeKind::Button, "I'm done");
+
+	let finishing = screen.button("Working…");
+	assert_eq!(finishing.props.enabled, Some(false));
+	assert_eq!(finishing.props.aria().busy, Some(true));
+
+	screen.owner.with(|| {
+		screens::organization_setup().show_finished("Acme Corp");
+	});
+	screen.tester.pump();
+
+	assert!(screen.has(&Finder::text(
+		"You're done setting up Acme Corp. The link has stopped working."
+	)));
+	assert!(!screen.has(&Finder::text("Verified domains")));
 }

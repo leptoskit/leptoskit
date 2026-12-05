@@ -34,12 +34,52 @@ use leptoskit_auth::EventKind;
 use leptoskit_auth::Factor;
 use leptoskit_auth::MergeData;
 use leptoskit_auth::MergeFate;
+use leptoskit_auth::SetupParts;
 use leptoskit_auth::SsoProtocol;
 use leptoskit_db::Timestamp;
 use leptoskit_reactive::provide_context;
 use leptoskit_reactive::use_context;
 
 use crate::FooterLink;
+
+/// A part of an organization's setup a setup link covers, as
+/// [`Messages::setup_part`] names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SetupPart {
+	/// Its domains: adding and verifying them.
+	Domains,
+	/// Its single sign-on.
+	Sso,
+	/// Its directory sync.
+	Directory,
+}
+
+impl SetupPart {
+	/// Every part, in the order a page offers them.
+	pub const ALL: [Self; 3] = [Self::Domains, Self::Sso, Self::Directory];
+
+	/// Whether `parts` covers it.
+	#[must_use]
+	pub const fn covered_by(self, parts: SetupParts) -> bool {
+		match self {
+			Self::Domains => parts.domains,
+			Self::Sso => parts.sso,
+			Self::Directory => parts.directory,
+		}
+	}
+
+	/// `parts` with it covered, or not.
+	#[must_use]
+	pub const fn set(self, parts: SetupParts, covered: bool) -> SetupParts {
+		let mut parts = parts;
+		match self {
+			Self::Domains => parts.domains = covered,
+			Self::Sso => parts.sso = covered,
+			Self::Directory => parts.directory = covered,
+		}
+		parts
+	}
+}
 
 /// The words of the sign-in and account screens. See the [module
 /// notes](self).
@@ -1468,6 +1508,172 @@ pub trait Messages: Send + Sync + 'static {
 	}
 	fn directory_turned_off(&self) -> String {
 		"Directory sync is off.".to_owned()
+	}
+
+	// An organization's setup link, for its IT admin.
+	fn setup_link_title(&self) -> String {
+		"IT admin setup".to_owned()
+	}
+	fn setup_link_description(&self) -> String {
+		"Send your IT admin a link to set up what you choose here without joining. It works for \
+		 7 days, until they say they're done, or until you end it."
+			.to_owned()
+	}
+	/// The domains, single sign-on, or directory sync, as one thing to
+	/// choose.
+	fn setup_part(&self, part: SetupPart) -> String {
+		match part {
+			SetupPart::Domains => "Domains",
+			SetupPart::Sso => "Single sign-on",
+			SetupPart::Directory => "Directory sync",
+		}
+		.to_owned()
+	}
+	/// What choosing a part lets the IT admin do.
+	fn setup_part_detail(&self, part: SetupPart) -> String {
+		match part {
+			SetupPart::Domains => {
+				"Add and verify domains. Only members remove them or choose who joins."
+			}
+			SetupPart::Sso => "Set up sign-in through your identity provider.",
+			SetupPart::Directory => "Connect your identity provider's directory over SCIM.",
+		}
+		.to_owned()
+	}
+	/// What a link sets up, in a sentence, such as "single sign-on and
+	/// directory sync".
+	fn setup_parts(&self, parts: SetupParts) -> String {
+		let named: Vec<&str> = [
+			(parts.domains, "domains"),
+			(parts.sso, "single sign-on"),
+			(parts.directory, "directory sync"),
+		]
+		.into_iter()
+		.filter_map(|(wanted, name)| wanted.then_some(name))
+		.collect();
+
+		match named.as_slice() {
+			[] => String::new(),
+			[one] => (*one).to_owned(),
+			[rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+		}
+	}
+	fn setup_link_email(&self) -> String {
+		"IT admin's email (optional)".to_owned()
+	}
+	fn setup_link_email_hint(&self) -> String {
+		"We'll email them the link, and only someone with this address can open it. Without one, \
+		 whoever opens the link first may use it."
+			.to_owned()
+	}
+	fn setup_link_make(&self) -> String {
+		"Make a link".to_owned()
+	}
+	/// Said above the link just made, `emailed` to this address or not.
+	fn setup_link_once(&self, emailed: Option<&str>) -> String {
+		match emailed {
+			Some(address) => {
+				format!("We emailed this link to {address}. You'll only see it here this once.")
+			}
+			None => {
+				"Send this link to your IT admin. You'll only see it here this once.".to_owned()
+			}
+		}
+	}
+	fn setup_link_label(&self) -> String {
+		"Setup link".to_owned()
+	}
+	/// The badge of a link someone opened.
+	fn setup_link_opened_badge(&self) -> String {
+		"Opened".to_owned()
+	}
+	/// Who a link is for, while no one has opened it.
+	fn setup_link_for(&self, email: Option<&str>) -> String {
+		match email {
+			Some(email) => format!("For {email}, who hasn't opened it yet"),
+			None => "For whoever opens it first".to_owned(),
+		}
+	}
+	/// Who opened a link, and when.
+	fn setup_link_opened(&self, by: Option<&str>, at: &str) -> String {
+		match by {
+			Some(by) => format!("Opened by {by} on {at}"),
+			None => format!("Opened on {at}"),
+		}
+	}
+	/// What a link sets up, and until when.
+	fn setup_link_covers(&self, parts: &str, until: &str) -> String {
+		format!("Sets up {parts} · works until {until}")
+	}
+	fn setup_link_end(&self) -> String {
+		"End".to_owned()
+	}
+	/// What a screen reader says for "End".
+	fn setup_link_end_label(&self) -> String {
+		"End the setup link".to_owned()
+	}
+	fn setup_link_ended(&self) -> String {
+		"The setup link has ended.".to_owned()
+	}
+
+	// The page a setup link opens, for the IT admin.
+	/// The setup page's title, once it knows the organization.
+	fn setup_title(&self, organization: Option<&str>) -> String {
+		match organization {
+			Some(organization) => format!("Set up {organization}"),
+			None => "Set up an organization".to_owned(),
+		}
+	}
+	/// Who asked the IT admin, to set up what.
+	fn setup_invited(&self, invited_by: Option<&str>, organization: &str, parts: &str) -> String {
+		match invited_by {
+			Some(who) => format!("{who} asked you to set up {parts} for {organization}."),
+			None => format!("You're asked to set up {parts} for {organization}."),
+		}
+	}
+	/// What opening the link does, and doesn't.
+	fn setup_not_joining(&self, organization: &str, until: &str) -> String {
+		format!(
+			"You won't join {organization}: you'll set up only what the link covers, until {until} \
+			 or until you say you're done."
+		)
+	}
+	/// Said to someone signed out, with the address the link is for.
+	fn setup_sign_in(&self, email: Option<&str>) -> String {
+		match email {
+			Some(email) => format!("Sign in as {email} to start."),
+			None => "Sign in, or sign up, to start.".to_owned(),
+		}
+	}
+	fn setup_start(&self) -> String {
+		"Start".to_owned()
+	}
+	fn setup_missing(&self) -> String {
+		"This page needs the setup link you were sent. Open it again from there.".to_owned()
+	}
+	/// Said when the link has ended, expired, or never was.
+	fn setup_ended(&self) -> String {
+		"This setup link has ended or expired. Ask whoever sent it for a new one.".to_owned()
+	}
+	/// Said to someone the link isn't theirs to use.
+	fn setup_taken(&self) -> String {
+		"Someone else opened this setup link. Ask whoever sent it for a new one.".to_owned()
+	}
+	/// Under the title while setting up.
+	fn setup_until(&self, until: &str) -> String {
+		format!("You can set things up until {until}.")
+	}
+	fn setup_done_title(&self) -> String {
+		"When you're done".to_owned()
+	}
+	fn setup_done_description(&self) -> String {
+		"Say so, and the link stops working.".to_owned()
+	}
+	fn setup_done(&self) -> String {
+		"I'm done".to_owned()
+	}
+	fn setup_finished(&self, organization: &str) -> String {
+		format!("You're done setting up {organization}. The link has stopped working.")
 	}
 
 	// The page an invitation's link opens.

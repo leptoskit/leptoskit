@@ -6,6 +6,7 @@ use std::sync::Arc;
 use leptoskit_auth::ActiveOrganization;
 use leptoskit_auth::ErrorResponse;
 use leptoskit_auth::PublicSession;
+use leptoskit_auth::SetupParts;
 use leptoskit_auth::client::active_organization;
 use leptoskit_auth::client::mfa;
 use leptoskit_auth::client::use_auth;
@@ -25,6 +26,7 @@ use leptoskit_reactive::Effect;
 use leptoskit_reactive::Get;
 use leptoskit_reactive::RwSignal;
 use leptoskit_reactive::Set;
+use leptoskit_reactive::Signal;
 
 use super::Then;
 use super::directory::DirectoryState;
@@ -32,6 +34,7 @@ use super::domains::DomainsState;
 use super::general::GeneralState;
 use super::logo;
 use super::members::MembersState;
+use super::setup_link::SetupLinkState;
 use super::sso::SsoState;
 use crate::Element as Part;
 use crate::parts::unloaded;
@@ -46,13 +49,13 @@ type Render = Arc<dyn Fn(&ActiveOrganization) -> Element + Send + Sync>;
 /// The organization page, like Clerk's `<OrganizationProfile />`: the
 /// organization the session works in, on a General page with its name,
 /// short name and logo, its verified domains, its single sign-on and
-/// directory sync (for those who may set them up), leaving it, and (for
-/// owners) deleting it, and
-/// a Members page with who's in it and their roles, the
-/// requests to join from people at its domains, inviting more people by
-/// email, and the invitations no one has answered yet. Each person sees
-/// and changes what their role lets them; deleting, setting up single
-/// sign-on, and making a directory token ask them to prove it's them
+/// directory sync, and a setup link that lets its IT admin set them up
+/// (for those who may set them up), leaving it, and (for owners) deleting
+/// it, and a Members page with who's in it and their roles, the requests
+/// to join from people at its domains, inviting more people by email, and
+/// the invitations no one has answered yet. Each person sees and changes
+/// what their role lets them; deleting, setting up single sign-on, making
+/// a directory token, and making a setup link ask them to prove it's them
 /// ("Confirm it's you") first.
 ///
 /// It shows the organization chosen with
@@ -156,9 +159,7 @@ impl OrganizationProfile {
 		let page = match showing {
 			GENERAL => state.general.view(
 				&organization,
-				state.domains.view(&organization),
-				state.sso.view(&organization),
-				state.directory.view(&organization),
+				state.setup(&organization),
 				self.left.as_ref(),
 			),
 			MEMBERS => state.members.view(&organization),
@@ -213,6 +214,7 @@ pub(crate) struct ProfileState {
 	domains: DomainsState,
 	sso: SsoState,
 	directory: DirectoryState,
+	setup_link: SetupLinkState,
 	members: MembersState,
 	showing: RwSignal<usize>,
 }
@@ -237,13 +239,12 @@ impl ProfileState {
 		);
 		let proof = Proof::new(mfa);
 		let general = GeneralState::new(proof);
-		let domains = DomainsState::new(active, move || signed_in() && showing.get() == GENERAL);
-		let sso = SsoState::new(proof, active, move || {
-			signed_in() && showing.get() == GENERAL
-		});
-		let directory = DirectoryState::new(proof, active, move || {
-			signed_in() && showing.get() == GENERAL
-		});
+		let working_in = Signal::derive(move || active.data().flatten());
+		let on_general = move || signed_in() && showing.get() == GENERAL;
+		let domains = DomainsState::new(working_in, on_general);
+		let sso = SsoState::new(proof, working_in, on_general);
+		let directory = DirectoryState::new(proof, working_in, on_general);
+		let setup_link = SetupLinkState::new(proof, working_in, on_general);
 		let members = MembersState::new(active, move || signed_in() && showing.get() == MEMBERS);
 		// Another organization: nothing typed for the last one stays.
 		let shown = RwSignal::new(None);
@@ -256,6 +257,7 @@ impl ProfileState {
 				domains.reset();
 				sso.reset();
 				directory.reset();
+				setup_link.reset();
 				members.reset();
 			}
 		});
@@ -268,9 +270,31 @@ impl ProfileState {
 			domains,
 			sso,
 			directory,
+			setup_link,
 			members,
 			showing,
 		}
+	}
+
+	/// The General page's sections that set the organization up: its
+	/// domains, single sign-on, and directory sync, for those who may, and
+	/// the link that lets its IT admin set up what of them the server
+	/// offers.
+	fn setup(&self, organization: &ActiveOrganization) -> Vec<Element> {
+		let domains = self.domains.view(organization);
+		let sso = self.sso.view(organization);
+		let directory = self.directory.view(organization);
+		let available = SetupParts {
+			domains: domains.is_some(),
+			sso: sso.is_some(),
+			directory: directory.is_some(),
+		};
+		let link = self.setup_link.view(organization, available);
+
+		[domains, sso, directory, link]
+			.into_iter()
+			.flatten()
+			.collect()
 	}
 
 	/// The directory sync section, for a test to show what a change that
@@ -278,6 +302,12 @@ impl ProfileState {
 	#[cfg(test)]
 	pub(super) fn directory(&self) -> DirectoryState {
 		self.directory
+	}
+
+	/// The setup link section, for the same.
+	#[cfg(test)]
+	pub(super) fn setup_link(&self) -> SetupLinkState {
+		self.setup_link
 	}
 
 	/// The organization's logo and name, and the navigation between pages.

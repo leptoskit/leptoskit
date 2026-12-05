@@ -1361,6 +1361,8 @@ The IT admin signs in, or signs up with an emailed code, and opens it. `POST /au
 
 Holding a link isn't a membership: `auth.memberships` never lists the IT admin, so the app's own checks of who's in the organization keep its data from them. The link ends when they say they're done (`POST /auth/organizations/{id}/setup/finish`), when an owner ends it or makes another, or when its week is up.
 
+The drop-in [`OrganizationProfile`](#in-the-app) makes and ends links on its General page, and [`OrganizationSetup`](#in-the-app) is the page they open. In the client, `setup_link()` reads an organization's link, `create_setup_link()` makes one, and `revoke_setup_link()` ends it; `setup_invitation()` reads what a link asks, with `access`, the organization as the IT admin sets it up, once it's theirs, `claim_setup_link()` opens it, and `finish_setup()` ends it when they're done.
+
 ### The organization a session works in
 
 Each session works in one organization, or in none. Making or joining one switches to it; `POST /auth/session/organization` (`auth.choose_organization`) switches between them, and a new sign-in starts where the person's last session was. `GET /auth/session` says which, with the role and permissions there, so the pages scope what they show by it. A session whose person leaves or is removed works in none again.
@@ -1395,7 +1397,7 @@ fn header() -> Element {
 
 Turn off `personal_account(false)` when everything in the app belongs to an organization, and `create_organization(false)` when `self_serve` is off. It draws with the same appearance as the other screens, and `Element::OrganizationButton` and `Element::OrganizationLogo` take more classes.
 
-`OrganizationProfile` is the organization's own page, for the one the session works in. Its General page changes the name, short name, and logo, leaves the organization, and, for an owner, deletes it once they type its name and [prove it's them](#sensitive-actions-step-up). For someone with `domains:manage`, it lists the organization's verified domains too: adding one, verifying it with a code sent to an address there or by showing the DNS record to add and checking it, choosing how people there join, and removing it. For someone with `sso:manage`, in an app with `oauth`, it sets up [single sign-on](#single-sign-on): it shows the redirect URI to register at the provider, takes the provider's name, issuer, client ID, and secret, and whether its second step counts, then turns it on or off, edits it, or removes it, asking them to [prove it's them](#sensitive-actions-step-up) when the sign-in is old. Where the server has `saml`, it offers [SAML](#over-saml) too: it then shows the entity ID and ACS URL to enter at the provider instead, and takes the provider's metadata URL or XML, or its issuer, SSO URL, and signing certificate, and lists each saved certificate's fingerprint and expiry, saying when one expires within 30 days. Where the server has `scim`, the same people set up [directory sync](#directory-sync): it shows the SCIM base URL, makes a token and shows it once until they say they've copied it, lists the token's last characters, when the provider last synced, and how many people it keeps, and makes a new token or turns sync off once they confirm. Its Members page lists who's in it with their roles, answers requests to join with Accept or Decline, invites people by email with a role from `GET /auth/organizations/roles`, and revokes invitations no one has answered. Each person sees only what their role lets them change: a member sees who's there, an admin manages everyone but the owners, and only an owner makes or changes an owner. Add the app's own pages, such as billing, after Members:
+`OrganizationProfile` is the organization's own page, for the one the session works in. Its General page changes the name, short name, and logo, leaves the organization, and, for an owner, deletes it once they type its name and [prove it's them](#sensitive-actions-step-up). For someone with `domains:manage`, it lists the organization's verified domains too: adding one, verifying it with a code sent to an address there or by showing the DNS record to add and checking it, choosing how people there join, and removing it. For someone with `sso:manage`, in an app with `oauth`, it sets up [single sign-on](#single-sign-on): it shows the redirect URI to register at the provider, takes the provider's name, issuer, client ID, and secret, and whether its second step counts, then turns it on or off, edits it, or removes it, asking them to [prove it's them](#sensitive-actions-step-up) when the sign-in is old. Where the server has `saml`, it offers [SAML](#over-saml) too: it then shows the entity ID and ACS URL to enter at the provider instead, and takes the provider's metadata URL or XML, or its issuer, SSO URL, and signing certificate, and lists each saved certificate's fingerprint and expiry, saying when one expires within 30 days. Where the server has `scim`, the same people set up [directory sync](#directory-sync): it shows the SCIM base URL, makes a token and shows it once until they say they've copied it, lists the token's last characters, when the provider last synced, and how many people it keeps, and makes a new token or turns sync off once they confirm. Under them, "IT admin setup" makes a [setup link](#setup-links) for what of those the server offers: they choose its parts, may give the IT admin's address to email it to, and see the link once until they say they've copied it, then who it's for or who opened it, what it sets up, until when, and End. Its Members page lists who's in it with their roles, answers requests to join with Accept or Decline, invites people by email with a role from `GET /auth/organizations/roles`, and revokes invitations no one has answered. Each person sees only what their role lets them change: a member sees who's there, an admin manages everyone but the owners, and only an owner makes or changes an owner. Add the app's own pages, such as billing, after Members:
 
 ```rust
 use leptoskit::auth_ui::OrganizationProfile;
@@ -1415,6 +1417,16 @@ use leptoskit::auth_ui::JoinOrganization;
 
 fn join(invitation: Option<&str>) -> Element {
 	JoinOrganization::new(invitation).on_joined(|_| navigate("/")).into_view()
+}
+```
+
+`OrganizationSetup` is the page a [setup link](#setup-links) opens, at `setup_page`. It says who asked the IT admin to set up what, for which organization, and that they won't join it, then offers Start. Someone signed out sees the link above the sign-in screen. Once they've opened it, the page shows only the sections the link covers, the same ones `OrganizationProfile` shows, without removing domains or choosing how people at them join, and "I'm done", which ends the link:
+
+```rust
+use leptoskit::auth_ui::OrganizationSetup;
+
+fn setup(setup: Option<&str>) -> Element {
+	OrganizationSetup::new(setup).on_done(|| navigate("/")).into_view()
 }
 ```
 

@@ -1646,14 +1646,22 @@ fn templates_keep_their_organization_lines_only_with_organizations() {
 			.iter()
 			.map(|(file, _)| *file)
 			.collect::<Vec<_>>(),
-		["sign-in.rs", "account.rs", "organization.rs", "join.rs"]
+		[
+			"sign-in.rs",
+			"account.rs",
+			"organization.rs",
+			"join.rs",
+			"setup.rs"
+		]
 	);
 	let ejected = Mode {
 		eject: true,
 		..organizations
 	};
 	assert!(
-		routes(ejected).iter().all(|(file, _)| *file != "join.rs"),
+		routes(ejected)
+			.iter()
+			.all(|(file, _)| *file != "join.rs" && *file != "setup.rs"),
 		"the organization screens come as drop-in ones only"
 	);
 }
@@ -1676,6 +1684,7 @@ fn organizations_mount_the_switcher_the_organization_page_and_join() {
 			"updated app_app/src/auth/mod.rs: added the organization screens",
 			"created app_app/src/routes/organization.rs",
 			"created app_app/src/routes/join.rs",
+			"created app_app/src/routes/setup.rs",
 		]
 	);
 	assert!(
@@ -1685,8 +1694,10 @@ fn organizations_mount_the_switcher_the_organization_page_and_join() {
 	);
 	assert_eq!(read(path, "app_app/src/auth/mod.rs"), pages(mode)[0].1);
 	assert_eq!(read(path, "app_app/src/routes/join.rs"), routes(mode)[3].1);
+	assert_eq!(read(path, "app_app/src/routes/setup.rs"), routes(mode)[4].1);
 	let routes_module = read(path, "app_app/src/routes.rs");
 	assert!(routes_module.contains("Join"), "{routes_module}");
+	assert!(routes_module.contains("Setup"), "{routes_module}");
 	assert!(routes_module.contains("Organization"), "{routes_module}");
 
 	let again = mount(path, false);
@@ -1721,4 +1732,36 @@ fn invitations_on_another_page_or_ejected_screens_get_a_next_step() {
 		report.next
 	);
 	assert!(!path.join("app_app/src/routes/join.rs").exists());
+	assert!(!path.join("app_app/src/routes/setup.rs").exists());
+}
+
+#[test]
+fn setup_links_on_another_page_get_a_next_step() {
+	let root = with_router(false);
+	let path = root.path();
+	turn_on_organizations(path, "/join");
+	let text = read(path, "leptoskit.toml");
+	fs::write(
+		path.join("leptoskit.toml"),
+		format!("{text}setup_page = \"/it-setup\"\n"),
+	)
+	.unwrap();
+	let report = mount(path, false);
+
+	assert!(
+		report
+			.next
+			.iter()
+			.any(|step| step.starts_with("Setup links open /it-setup")),
+		"{:?}",
+		report.next
+	);
+	assert!(
+		!report
+			.next
+			.iter()
+			.any(|step| step.starts_with("Invitation links open")),
+		"{:?}",
+		report.next
+	);
 }

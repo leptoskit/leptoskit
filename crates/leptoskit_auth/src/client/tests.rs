@@ -3726,6 +3726,7 @@ async fn manages_an_organization(server: &Server, device: impl Fn() -> Device) {
 
 	let acme = makes_and_renames_an_organization(api).await;
 	invites_and_revokes(server, api, acme.id).await;
+	sends_a_setup_link(api, acme.id).await;
 
 	let none: Option<crate::ActiveOrganization> = ask(
 		api,
@@ -3827,6 +3828,45 @@ async fn invites_and_revokes(server: &Server, api: &dyn Api, acme: Id<crate::Org
 	assert!(api.organization_invitations(acme).await.unwrap().is_empty());
 	assert_eq!(api.members(acme).await.unwrap().len(), 1);
 	assert!(api.my_invitations().await.unwrap().is_empty());
+}
+
+/// Makes a setup link for Acme's domains, reads it as its owner and as
+/// whoever has the link, and ends it.
+#[cfg(feature = "organizations")]
+async fn sends_a_setup_link(api: &dyn Api, acme: Id<crate::Organization>) {
+	use super::organizations::ask;
+
+	assert_eq!(api.setup_link(acme).await.unwrap(), None);
+	let made: crate::SetupLinkMade = ask(
+		api,
+		Method::Post,
+		format!("/auth/organizations/{acme}/setup-link"),
+		Some(protocol::json(&crate::CreateSetupLink {
+			email: None,
+			parts: crate::SetupParts {
+				domains: true,
+				..crate::SetupParts::default()
+			},
+		})),
+	)
+	.await
+	.unwrap();
+	assert!(!made.emailed);
+	assert_eq!(api.setup_link(acme).await.unwrap(), Some(made.setup));
+	let token = made.link.split_once("setup=").unwrap().1.to_owned();
+	let asked = api.setup_invitation(token).await.unwrap();
+	assert_eq!(asked.organization, "Acme Labs");
+	assert!(asked.parts.domains && !asked.claimed && asked.access.is_none());
+	let ended = api
+		.send(
+			Method::Delete,
+			format!("/auth/organizations/{acme}/setup-link"),
+			None,
+		)
+		.await
+		.unwrap();
+	assert_eq!(ended.status, 204);
+	assert_eq!(api.setup_link(acme).await.unwrap(), None);
 }
 
 #[cfg(feature = "organizations")]

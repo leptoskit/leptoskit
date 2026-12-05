@@ -112,6 +112,18 @@ fn described(parts: SetupParts) -> String {
 	}
 }
 
+/// The organization as a link's IT admin sets it up.
+fn access(row: &Organization, parts: SetupParts) -> ActiveOrganization {
+	ActiveOrganization {
+		id: row.id,
+		slug: row.slug.clone(),
+		name: row.name.clone(),
+		image_url: row.image_url.clone(),
+		role: SETUP_ROLE.to_owned(),
+		permissions: permissions_for(parts),
+	}
+}
+
 /// The permissions a link's parts need, as its IT admin's
 /// [`ActiveOrganization`] shows them.
 fn permissions_for(parts: SetupParts) -> Vec<String> {
@@ -399,16 +411,20 @@ impl Auth {
 			None => None,
 		};
 
+		let parts = parts_of(&link);
+		let yours = me.is_some_and(|me| link.account_id == Some(me.account));
+
 		Ok(SetupInvitation {
 			organization_id: row.id,
+			access: yours.then(|| access(&row, parts)),
 			organization: row.name,
 			image_url: row.image_url,
-			parts: parts_of(&link),
+			parts,
 			email: link.email,
 			invited_by,
 			expires_at: link.expires_at,
 			claimed: link.account_id.is_some(),
-			yours: me.is_some_and(|me| link.account_id == Some(me.account)),
+			yours,
 		})
 	}
 
@@ -480,14 +496,7 @@ impl Auth {
 		let parts = parts_of(&link);
 
 		Ok(SetupAccess {
-			organization: ActiveOrganization {
-				id: row.id,
-				slug: row.slug,
-				name: row.name,
-				image_url: row.image_url,
-				role: SETUP_ROLE.to_owned(),
-				permissions: permissions_for(parts),
-			},
+			organization: access(&row, parts),
 			parts,
 			expires_at: link.expires_at,
 		})

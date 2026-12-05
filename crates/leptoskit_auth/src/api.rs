@@ -2394,6 +2394,11 @@ pub struct SetupInvitation {
 	pub claimed: bool,
 	/// Whether that's the signed-in person.
 	pub yours: bool,
+	/// The organization as they set it up, once it's theirs: with the role
+	/// [`SETUP_ROLE`](crate::SETUP_ROLE) and the permissions its parts
+	/// need, as [`SetupAccess`] has it.
+	#[serde(default)]
+	pub access: Option<ActiveOrganization>,
 }
 
 /// What an opened setup link lets the person do, as `POST /auth/setup/claim`
