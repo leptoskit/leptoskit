@@ -3,6 +3,9 @@
 //! voice's end reaches the screen.
 #![cfg(not(target_arch = "wasm32"))]
 
+#[path = "../../leptoskit_wasm/tests/common/mod.rs"]
+mod guest_fixture;
+
 use leptoskit_bridge::AppContext;
 use leptoskit_bridge::Plugin;
 use leptoskit_native::HeadlessBackend;
@@ -18,11 +21,17 @@ use leptoskit_wasm::WasmHost;
 const RATE: u32 = 48_000;
 
 #[test]
-#[ignore = "run test:plugins:guest to compile and load the soundboard guest"]
 fn the_soundboard_plays_a_sound_on_a_press_and_reports_its_end() {
-	let path = std::env::var("LEPTOSKIT_SOUNDBOARD_GUEST").expect("guest wasm path");
-	let mut host =
-		WasmHost::headless(&std::fs::read(path).expect("guest wasm")).expect("the guest loads");
+	let Some(wasm) = guest_fixture::load_guest_fixture(guest_fixture::GuestFixture {
+		env_var: "LEPTOSKIT_SOUNDBOARD_GUEST",
+		package: "soundboard_example",
+		release: false,
+		features: &[],
+		target_subdir: "",
+	}) else {
+		return;
+	};
+	let mut host = WasmHost::headless(&wasm).expect("the guest loads");
 	let plugin = host
 		.plugins()
 		.register(NAME, METHODS.iter().copied())

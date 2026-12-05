@@ -3,6 +3,8 @@
 //! offline, so the event is saved in the app's files. The second restores
 //! the person and that event, and sends both runs' events in one batch.
 
+mod common;
+
 use std::collections::BTreeMap;
 use std::time::Duration;
 use std::time::Instant;
@@ -211,11 +213,31 @@ fn names(body: &[u8]) -> Vec<(String, String)> {
 		.collect()
 }
 
+fn plain_analytics_guest() -> Option<Vec<u8>> {
+	common::load_guest_fixture(common::GuestFixture {
+		env_var: "LEPTOSKIT_ANALYTICS_GUEST",
+		package: "analytics_guest_probe",
+		release: true,
+		features: &[],
+		target_subdir: "",
+	})
+}
+
+fn typed_analytics_guest() -> Option<Vec<u8>> {
+	common::load_guest_fixture(common::GuestFixture {
+		env_var: "LEPTOSKIT_ANALYTICS_TYPED_GUEST",
+		package: "analytics_guest_probe",
+		release: true,
+		features: &["typed"],
+		target_subdir: "analytics-typed",
+	})
+}
+
 #[test]
-#[ignore = "run by test:plugins:guest, which compiles the Rust wasm fixture"]
 fn events_recorded_offline_are_sent_on_the_next_run() {
-	let path = std::env::var("LEPTOSKIT_ANALYTICS_GUEST").expect("fixture wasm path");
-	let wasm = std::fs::read(path).expect("read fixture");
+	let Some(wasm) = plain_analytics_guest() else {
+		return;
+	};
 	let mut files = BTreeMap::new();
 
 	let first = run(&wasm, &mut files, None);
@@ -256,10 +278,10 @@ fn events_recorded_offline_are_sent_on_the_next_run() {
 }
 
 #[test]
-#[ignore = "run by test:plugins:guest, which compiles the Rust wasm fixture"]
 fn a_failed_checkpoint_write_retries_without_recording_another_event() {
-	let path = std::env::var("LEPTOSKIT_ANALYTICS_GUEST").expect("fixture wasm path");
-	let wasm = std::fs::read(path).expect("read fixture");
+	let Some(wasm) = plain_analytics_guest() else {
+		return;
+	};
 	for failed_path in [
 		"leptoskit_analytics/queue-1-0",
 		"leptoskit_analytics/queue-manifest",
@@ -296,10 +318,10 @@ fn a_failed_checkpoint_write_retries_without_recording_another_event() {
 }
 
 #[test]
-#[ignore = "run by test:plugins:guest, which compiles the Rust wasm fixture"]
 fn restarting_while_opted_out_cannot_resurrect_older_events_after_opt_in() {
-	let path = std::env::var("LEPTOSKIT_ANALYTICS_GUEST").expect("fixture wasm path");
-	let wasm = std::fs::read(path).expect("read fixture");
+	let Some(wasm) = plain_analytics_guest() else {
+		return;
+	};
 	let mut files = BTreeMap::new();
 	run(&wasm, &mut files, None);
 	files.insert("leptoskit_analytics/opted_out".into(), b"1".to_vec());
@@ -315,10 +337,10 @@ fn restarting_while_opted_out_cannot_resurrect_older_events_after_opt_in() {
 }
 
 #[test]
-#[ignore = "run by test:plugins:guest with the typed Rust wasm fixture"]
 fn typed_guest_events_unknown_to_the_service_retry_with_names() {
-	let path = std::env::var("LEPTOSKIT_ANALYTICS_TYPED_GUEST").expect("typed fixture wasm path");
-	let wasm = std::fs::read(path).expect("read fixture");
+	let Some(wasm) = typed_analytics_guest() else {
+		return;
+	};
 	let run = run(&wasm, &mut BTreeMap::new(), Some(200));
 	assert_eq!(run.sent.len(), 2);
 	let first = wire::decode(&run.sent[0], &wire::Limits::default()).unwrap();
@@ -335,10 +357,10 @@ fn typed_guest_events_unknown_to_the_service_retry_with_names() {
 }
 
 #[test]
-#[ignore = "run by test:plugins:guest with both Rust wasm fixtures"]
 fn typed_offline_events_survive_a_build_without_the_old_event_schema() {
-	let typed = std::fs::read(std::env::var("LEPTOSKIT_ANALYTICS_TYPED_GUEST").unwrap()).unwrap();
-	let plain = std::fs::read(std::env::var("LEPTOSKIT_ANALYTICS_GUEST").unwrap()).unwrap();
+	let (Some(typed), Some(plain)) = (typed_analytics_guest(), plain_analytics_guest()) else {
+		return;
+	};
 	let mut files = BTreeMap::new();
 	let offline = run(&typed, &mut files, None);
 	let online = run(&plain, &mut files, Some(200));

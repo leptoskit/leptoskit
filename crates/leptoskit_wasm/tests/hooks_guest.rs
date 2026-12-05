@@ -5,16 +5,24 @@
 //! `reactive_graph`, so pure native Wasm guests no longer pull in
 //! `wasm-bindgen` glue.
 
+mod common;
+
 use leptoskit_native::HeadlessBackend;
 use leptoskit_native::NativeEvent;
 use leptoskit_native::NativeKind;
 use leptoskit_wasm::WasmHost;
 
 #[test]
-#[ignore = "run test:plugins:guest to compile and load the Rust wasm fixture"]
 fn compiled_hooks_guest_instantiates_and_renders_reactive_state() {
-	let path = std::env::var("LEPTOSKIT_HOOKS_GUEST").expect("fixture wasm path");
-	let bytes = std::fs::read(path).expect("fixture wasm");
+	let Some(bytes) = common::load_guest_fixture(common::GuestFixture {
+		env_var: "LEPTOSKIT_HOOKS_GUEST",
+		package: "hooks_guest_probe",
+		release: false,
+		features: &[],
+		target_subdir: "",
+	}) else {
+		return;
+	};
 	let engine = wasmi::Engine::default();
 	let module = wasmi::Module::new(&engine, &bytes).expect("valid wasm module");
 	let wbg_imports: Vec<_> = module
