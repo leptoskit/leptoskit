@@ -186,7 +186,7 @@ fn locate(
 				));
 			}
 
-			let outside = cargo_metadata(&canonical, &["--no-deps"])?;
+			let outside = cargo_metadata(&canonical, &["--no-deps"], None)?;
 			let package = outside
 				.packages
 				.iter()
@@ -296,8 +296,20 @@ fn fetch(
 	}
 
 	let manifest = directory.join("Cargo.toml");
-	let resolved = cargo_metadata(&manifest, if locked { &["--locked"] } else { &[] })
-		.context("cargo couldn't fetch the installed services")?;
+	// Resolving runs the programs the discovered configuration names, and a
+	// cloud worker starts this fetch about a tenant's extracted source, so
+	// it never runs where the project's `.cargo/config.toml` would be
+	// discovered: the tenant's configuration chooses nothing the host
+	// executes.
+	let detached = tempfile::tempdir().context(
+		"could not create a working directory outside the project for the services fetch",
+	)?;
+	let resolved = cargo_metadata(
+		&manifest,
+		if locked { &["--locked"] } else { &[] },
+		Some(detached.path()),
+	)
+	.context("cargo couldn't fetch the installed services")?;
 
 	if !locked
 		&& let Ok(text) = std::fs::read_to_string(&lock)
@@ -428,14 +440,25 @@ struct FetchedMetadata {
 	packages: Vec<FetchedPackage>,
 }
 
-/// `cargo metadata` for `manifest`, with `args`.
-fn cargo_metadata(manifest: &Path, args: &[&str]) -> Result<FetchedMetadata> {
-	let output = Command::new("cargo")
+/// `cargo metadata` for `manifest`, with `args`, run in `working_directory`
+/// when one is given. Cargo discovers `.cargo/config.toml` from the working
+/// directory, not from `--manifest-path`, so a caller can keep a project's
+/// Cargo configuration — which may name programs cargo runs while
+/// resolving, a credential provider above all — out of a fetch.
+fn cargo_metadata(
+	manifest: &Path,
+	args: &[&str],
+	working_directory: Option<&Path>,
+) -> Result<FetchedMetadata> {
+	let mut command = Command::new("cargo");
+	command
 		.args(["metadata", "--format-version", "1", "--manifest-path"])
 		.arg(manifest)
-		.args(args)
-		.output()
-		.context("could not run cargo metadata")?;
+		.args(args);
+	if let Some(directory) = working_directory {
+		command.current_dir(directory);
+	}
+	let output = command.output().context("could not run cargo metadata")?;
 	anyhow::ensure!(
 		output.status.success(),
 		"cargo metadata failed: {}",
