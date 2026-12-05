@@ -2,6 +2,8 @@
 //! when the guest drops a call, and never pretends an unsupported host
 //! completed at once.
 
+mod common;
+
 use std::time::Duration;
 use std::time::Instant;
 
@@ -214,13 +216,22 @@ fn a_rejected_timer_wakes_the_guest_without_waiting_for_a_deadline() {
 	assert!(!host.pump_timers().expect("already delivered"));
 }
 
-/// Run by `devenv shell test:plugins:guest`, which compiles the Rust guest.
+fn timer_guest_wasm() -> Option<Vec<u8>> {
+	common::load_guest_fixture(common::GuestFixture {
+		env_var: "LEPTOSKIT_TIMER_GUEST",
+		package: "timer_guest_probe",
+		release: true,
+		features: &[],
+		target_subdir: "",
+	})
+}
+
 /// The fixture sleeps for real, drops an abandoned sleep, and reports both.
 #[test]
-#[ignore = "run by test:plugins:guest, which compiles the Rust wasm fixture"]
 fn compiled_rust_guest_sleeps_and_cancels() {
-	let path = std::env::var("LEPTOSKIT_TIMER_GUEST").expect("fixture wasm path");
-	let wasm = std::fs::read(path).expect("read fixture");
+	let Some(wasm) = timer_guest_wasm() else {
+		return;
+	};
 	let mut host = WasmHost::headless(&wasm).expect("compile fixture");
 	register_panic_report(&mut host);
 	host.enable_timers().expect("enable timers");
@@ -261,10 +272,10 @@ fn compiled_rust_guest_sleeps_and_cancels() {
 }
 
 #[test]
-#[ignore = "run by test:plugins:guest, which compiles the Rust wasm fixture"]
 fn compiled_rust_guest_reports_missing_timer_as_an_error() {
-	let path = std::env::var("LEPTOSKIT_TIMER_GUEST").expect("fixture wasm path");
-	let wasm = std::fs::read(path).expect("read fixture");
+	let Some(wasm) = timer_guest_wasm() else {
+		return;
+	};
 	let mut host = WasmHost::headless(&wasm).expect("compile fixture");
 	register_panic_report(&mut host);
 	let result = host.start(100.0, 100.0);

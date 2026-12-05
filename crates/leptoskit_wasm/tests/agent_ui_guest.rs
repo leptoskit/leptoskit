@@ -6,6 +6,8 @@
 //! at runtime, and the guest that interprets it is the app's ordinary
 //! interface bundle, so nothing about the host changes.
 
+mod common;
+
 use leptoskit_native::Color;
 use leptoskit_native::HeadlessBackend;
 use leptoskit_native::NativeEvent;
@@ -14,11 +16,18 @@ use leptoskit_wasm::WasmHost;
 use leptoskit_yoga::NodeId;
 
 #[test]
-#[ignore = "run test:plugins:guest to compile and load the Rust wasm fixture"]
 fn compiled_agent_ui_guest_follows_its_variables_and_sends_actions() {
-	let path = std::env::var("LEPTOSKIT_AGENT_UI_GUEST").expect("fixture wasm path");
-	let mut host = WasmHost::headless(&std::fs::read(path).expect("fixture wasm"))
-		.expect("a guest linking leptoskit_agent_ui instantiates");
+	let Some(wasm) = common::load_guest_fixture(common::GuestFixture {
+		env_var: "LEPTOSKIT_AGENT_UI_GUEST",
+		package: "agent_ui_guest_probe",
+		release: false,
+		features: &[],
+		target_subdir: "",
+	}) else {
+		return;
+	};
+	let mut host =
+		WasmHost::headless(&wasm).expect("a guest linking leptoskit_agent_ui instantiates");
 	host.start(390.0, 844.0).expect("the agent UI guest mounts");
 
 	let shown = texts(&host);

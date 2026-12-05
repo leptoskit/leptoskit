@@ -1,3 +1,5 @@
+mod common;
+
 use leptoskit_bridge::Bytes;
 use leptoskit_bridge::MethodId;
 use leptoskit_bridge::codec::Encoder;
@@ -6,10 +8,17 @@ use leptoskit_wasm::EventKind;
 use leptoskit_wasm::WasmHost;
 
 #[test]
-#[ignore = "run by test:plugins:guest, which compiles the wasm fixture; https://github.com/leptoskit/leptoskit/issues/86"]
 fn compiled_rust_guest_validates_plugin_acknowledgements_and_batch_cardinality() {
-	let path = std::env::var("LEPTOSKIT_PLUGIN_REPLY_GUEST").expect("fixture wasm path");
-	let mut host = WasmHost::headless(&std::fs::read(path).unwrap()).unwrap();
+	let Some(wasm) = common::load_guest_fixture(common::GuestFixture {
+		env_var: "LEPTOSKIT_PLUGIN_REPLY_GUEST",
+		package: "plugin_replies_probe",
+		release: true,
+		features: &[],
+		target_subdir: "",
+	}) else {
+		return;
+	};
+	let mut host = WasmHost::headless(&wasm).unwrap();
 
 	for (name, count) in [("filesystem", 7), ("haptics", 4), ("sqlite", 4)] {
 		let plugin = host
