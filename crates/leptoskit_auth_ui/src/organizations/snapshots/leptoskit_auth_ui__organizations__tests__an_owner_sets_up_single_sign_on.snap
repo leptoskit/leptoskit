@@ -1,0 +1,66 @@
+---
+source: crates/leptoskit_auth_ui/src/organizations/tests.rs
+expression: screen.tester.semantics()
+---
+heading(1) "Organization"
+text "Acme Corp"
+navigation "Organization"
+  button "General" [current=page]
+  button "Members"
+region "General"
+  heading(2) "General"
+  heading(3) "Organization profile"
+  text "Its name, short name and logo, which everyone in it sees."
+  text "Name"
+  textbox "Name" [required=true]
+  text "Short name"
+  textbox "Short name" [required=true]
+  text "Lowercase letters, digits and dashes, used in links. Leave it empty to make one from the name."
+  text "Logo"
+  textbox "Logo"
+  text "The https address of a square picture. Leave it empty to show its initials."
+  button "Save" [disabled]
+  heading(3) "Verified domains"
+  text "People with a confirmed address at these domains can join, or ask to, without an invitation. Verify each one with an address there or a DNS record."
+  text "acme.com"
+  text "Verified"
+  text "Verified by DNS on 2 December 2026"
+  button "How people at acme.com join" description="Anyone there can join"
+  popover "How people at acme.com join"
+  button "Remove acme.com"
+  text "acme.org"
+  text "Unverified"
+  text "Another organization verified this domain by DNS, so its setting applies until you verify it by DNS too."
+  button "How people at acme.org join" [disabled] description="Invitation only"
+  popover "How people at acme.org join"
+  button "Verify acme.org"
+  button "Remove acme.org"
+  button "Add domain"
+  heading(3) "Single sign-on"
+  text "People at your verified domains sign in with your company's identity provider, such as Okta, Microsoft Entra ID, or Google Workspace, and join the organization the first time."
+  text "It signs in only people at domains verified by DNS: verify one above first."
+  text "Redirect URI"
+  text "https://huddle.example/auth/callback/sso-00000000-0000-4000-8000-0000000000c1"
+  text "Register this as the sign-in redirect URI of the app you create at your identity provider, then enter what it gives you here."
+  text "Provider name"
+  textbox "Provider name" [required=true]
+  text "Issuer URL"
+  textbox "Issuer URL" [required=true]
+  text "Client ID"
+  textbox "Client ID" [required=true]
+  text "Client secret"
+  textbox "Client secret"
+  text "Leave it empty for a public client, which PKCE protects."
+  text "Two-step verification"
+  button "Two-step verification" description="Ask for their own too"
+  popover "Two-step verification"
+  text "The provider's counts only when its sign-in says it asked for a second factor."
+  button "Save single sign-on" [disabled]
+  button "Cancel"
+  heading(3) "Leave organization"
+  text "You'll lose access to Acme Corp until someone invites you again."
+  button "Leave organization"
+  heading(3) "Delete organization"
+  text "Deletes the organization, with its members and invitations. This can't be undone."
+  button "Delete organization"
+dialog "Confirm it's you"

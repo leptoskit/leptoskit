@@ -22,8 +22,20 @@ pub struct Account {
 	/// When the account was disabled. A disabled account can't sign in, and
 	/// its sessions stop working.
 	pub disabled_at: Option<Timestamp>,
+	/// Why an operator disabled it, for other operators: the person isn't
+	/// shown it.
+	#[db(max_len = 500, private)]
+	pub disabled_reason: Option<String>,
+	/// When a disabled account may sign in again by itself. `None` keeps it
+	/// disabled until an operator enables it.
+	#[db(private)]
+	pub disabled_until: Option<Timestamp>,
 	/// Until when sign-in is refused, after too many failed attempts.
 	pub locked_until: Option<Timestamp>,
+	/// The second factor the person chose to be asked for first, a passkey
+	/// or the authenticator app. `None` until they choose, which starts with
+	/// a passkey.
+	pub default_factor: Option<crate::Factor>,
 }
 
 /// An email address an account has proved it receives mail at.
@@ -127,6 +139,16 @@ pub struct Session {
 	pub device_hash: Option<Vec<u8>>,
 	/// When it was signed out or revoked.
 	pub revoked_at: Option<Timestamp>,
+	/// The operator signed in as the account, when one is impersonating it.
+	/// Every event the session causes names them as its actor, and the
+	/// session never counts as stepped up.
+	#[db(on_delete = cascade, private)]
+	pub impersonator_id: Option<Id<Account>>,
+	/// The organization the session is working in, which the person
+	/// chooses among theirs: the app scopes what it shows by it. `None` for
+	/// their own things, or when the app has no organizations.
+	#[db(on_delete = set_null)]
+	pub organization_id: Option<Id<Organization>>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
 }
@@ -171,6 +193,13 @@ pub enum Purpose {
 	/// subject is the account, and its secret covers the address too, so
 	/// the code proves only that address, for only that account.
 	AddEmail,
+	/// A link an operator follows to sign in as an account. Its subject is
+	/// the account, and its state the operator's account ID.
+	Impersonation,
+	/// A code sent to an address at an organization's domain, to prove
+	/// someone there receives its mail. Its subject is the domain's row,
+	/// and its secret covers the address too.
+	DomainCode,
 }
 
 /// A short-lived secret a sign-in method sent or expects, such as an email
@@ -301,6 +330,44 @@ pub enum EventKind {
 	EmailRemoved,
 	/// Another address became the one the account's mail goes to.
 	PrimaryEmailChanged,
+	/// An operator disabled the account, and its sessions ended.
+	Disabled,
+	/// An operator let the disabled account sign in again.
+	Enabled,
+	/// An operator signed in as the account, to see what its owner sees.
+	Impersonated,
+	/// They made an organization, and are its owner. `detail` names it.
+	OrganizationCreated,
+	/// They deleted an organization they owned. `detail` names it.
+	OrganizationDeleted,
+	/// They joined an organization, from an invitation, its email domain,
+	/// or an accepted request. `detail` names it.
+	OrganizationJoined,
+	/// They left an organization. `detail` names it.
+	OrganizationLeft,
+	/// Someone who may manage an organization's members removed them from
+	/// it. `detail` names it.
+	OrganizationRemoved,
+	/// Their role in an organization changed. `detail` names it and the
+	/// new role.
+	OrganizationRoleChanged,
+	/// They invited someone to an organization. `detail` names it.
+	OrganizationInvited,
+	/// They proved an organization's email domain, by a code emailed there
+	/// or a DNS record. `detail` names the domain.
+	OrganizationDomainVerified,
+	/// They removed an email domain from an organization. `detail` names
+	/// the domain.
+	OrganizationDomainRemoved,
+	/// They asked to join an organization whose domain their address is
+	/// at. `detail` names it.
+	OrganizationJoinRequested,
+	/// They set up or changed an organization's single sign-on. `detail`
+	/// names the organization.
+	SsoConnectionSaved,
+	/// They removed an organization's single sign-on. `detail` names the
+	/// organization.
+	SsoConnectionRemoved,
 }
 
 /// The audit trail: what happened to an account, and from where. Never
@@ -316,6 +383,10 @@ pub struct Event {
 	pub id: Id<Self>,
 	#[db(on_delete = cascade, backlink = events)]
 	pub account_id: Option<Id<Account>>,
+	/// Who did it, when it wasn't the account's owner: an operator acting
+	/// on the account, or impersonating it.
+	#[db(on_delete = set_null)]
+	pub actor_id: Option<Id<Account>>,
 	pub kind: EventKind,
 	/// What it concerns, such as the app that was connected: never a
 	/// credential.
@@ -413,6 +484,12 @@ pub struct Passkey {
 	/// Whether it's synced to other devices, such as through a password
 	/// manager, rather than bound to one.
 	pub backed_up: bool,
+	/// Whether the password manager saved it on its own, right after a
+	/// password sign-in, without the person seeing it made. It signs in,
+	/// but only becomes a second step once the account has one the person
+	/// chose: a passkey they added, or an authenticator app.
+	#[db(default = false)]
+	pub automatic: bool,
 	/// When it last signed in or confirmed it's them.
 	pub last_used_at: Option<Timestamp>,
 	#[db(created_at)]
@@ -565,6 +642,230 @@ pub struct RateLimit {
 	pub count: i32,
 }
 
+/// A group of people who share the app's things, such as a company: its
+/// members each have a role, which says what they may do in it. Only
+/// members see it.
+#[table(name = "organizations", pack = "auth", public, live)]
+#[policy(select, |organization, cx| cx.exists(Membership::query()
+	.filter(|member| member.organization_id.eq(organization.id)
+		& member.account_id.eq(cx.setting::<crate::SignedIn>()))))]
+pub struct Organization {
+	pub id: Id<Self>,
+	/// What addresses and other apps call it, such as `acme`: lowercase
+	/// letters, digits, and dashes, unique.
+	#[db(unique, min_len = 2, max_len = 48)]
+	pub slug: String,
+	/// What people call it, such as "Acme".
+	#[db(min_len = 1, max_len = 100)]
+	pub name: String,
+	/// Its logo, as an `https` address.
+	#[db(max_len = 2048)]
+	pub image_url: Option<String>,
+	/// Who made it, while their account exists.
+	#[db(on_delete = set_null, private)]
+	pub created_by: Option<Id<Account>>,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+	#[db(updated_at)]
+	pub updated_at: Timestamp,
+}
+
+/// Someone in an organization, with their role there: one row per person
+/// and organization. People see their own memberships; who else is in an
+/// organization comes from `Auth::members`, since a policy that counted
+/// this table's own rows couldn't be row-level security.
+#[table(
+	name = "memberships",
+	pack = "auth",
+	public,
+	live,
+	unique(organization_id, account_id),
+	index(account_id)
+)]
+#[policy(select, |member, cx| member.account_id.eq(cx.setting::<crate::SignedIn>()))]
+pub struct Membership {
+	pub id: Id<Self>,
+	#[db(on_delete = cascade, backlink = members)]
+	pub organization_id: Id<Organization>,
+	#[db(on_delete = cascade, backlink = memberships)]
+	pub account_id: Id<Account>,
+	/// Their role, such as `owner`, `admin`, `member`, or one of the app's
+	/// own.
+	#[db(min_len = 1, max_len = 64)]
+	pub role: String,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+	#[db(updated_at)]
+	pub updated_at: Timestamp,
+}
+
+/// An invitation to join an organization, sent by email. Its link works
+/// once, until it expires, for whoever has the invited address on their
+/// account; only the link token's hash is kept.
+#[table(
+	name = "invitations",
+	pack = "auth",
+	index(organization_id),
+	index(email)
+)]
+#[policy(select, |_, _| leptoskit_db::Expr::never())]
+pub struct Invitation {
+	pub id: Id<Self>,
+	#[db(on_delete = cascade)]
+	pub organization_id: Id<Organization>,
+	/// The invited address, trimmed and lowercased.
+	#[db(private)]
+	pub email: leptoskit_db::Email,
+	/// The role joining gives.
+	#[db(min_len = 1, max_len = 64)]
+	pub role: String,
+	/// The SHA-256 of the link's token.
+	#[db(unique, secret)]
+	pub token_hash: Vec<u8>,
+	pub expires_at: Timestamp,
+	/// Who sent it, while their account exists.
+	#[db(on_delete = set_null)]
+	pub invited_by: Option<Id<Account>>,
+	/// When it was accepted, declined, or revoked: then it's done.
+	pub closed_at: Option<Timestamp>,
+	/// How it was closed.
+	pub outcome: Option<InvitationOutcome>,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+}
+
+/// How an [`Invitation`] ended.
+#[derive(Enum, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum InvitationOutcome {
+	/// The invited person joined.
+	Accepted,
+	/// The invited person said no.
+	Declined,
+	/// Someone who manages the organization's members took it back.
+	Revoked,
+}
+
+/// An email domain an organization claims, such as `acme.com`. Once proven,
+/// people with a confirmed address there may join the organization, or ask
+/// to, as its [`DomainEnrollment`] says.
+///
+/// A code emailed to an address there proves someone at the domain added
+/// it; a DNS record proves the organization controls the domain, a higher
+/// bar. Several
+/// organizations may have the same domain, but only one owns it by DNS at
+/// a time, and then only its enrollment applies.
+#[table(
+	name = "organization_domains",
+	pack = "auth",
+	unique(organization_id, domain),
+	index(domain)
+)]
+#[policy(select, |_, _| leptoskit_db::Expr::never())]
+pub struct OrganizationDomain {
+	pub id: Id<Self>,
+	#[db(on_delete = cascade)]
+	pub organization_id: Id<Organization>,
+	/// The domain, lowercase, such as `acme.com`. Only addresses at exactly
+	/// it match: `eu.acme.com` is another domain.
+	#[db(min_len = 3, max_len = 253)]
+	pub domain: String,
+	/// How people with an address there join.
+	pub enrollment: DomainEnrollment,
+	/// When someone proved they receive mail at the domain.
+	pub affiliated_at: Option<Timestamp>,
+	/// When a DNS record proved the organization controls the domain.
+	pub owned_at: Option<Timestamp>,
+	/// The value of the DNS `TXT` record that proves it.
+	#[db(min_len = 16, max_len = 64, private)]
+	pub dns_token: String,
+	/// Who added it, while their account exists.
+	#[db(on_delete = set_null, private)]
+	pub created_by: Option<Id<Account>>,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+	#[db(updated_at)]
+	pub updated_at: Timestamp,
+}
+
+/// How people with a confirmed address at an organization's proven domain
+/// join it. The API and the database spell it in `snake_case`, such as
+/// `automatic_invitation`.
+#[derive(Enum, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum DomainEnrollment {
+	/// Only by invitation: the domain is proven, and nothing more.
+	#[default]
+	Manual,
+	/// They're invited: they join with the default role when they choose.
+	AutomaticInvitation,
+	/// They're told it's there, and may ask to join; a member manager
+	/// accepts or declines.
+	AutomaticSuggestion,
+}
+
+/// Someone who asked to join an organization because their address is at
+/// one of its domains, or whom it turned away. A declined request, or a
+/// member's removal, stays, so its domains stop offering it to them; an
+/// invitation brings them back.
+#[table(
+	name = "membership_requests",
+	pack = "auth",
+	unique(organization_id, account_id),
+	index(account_id)
+)]
+#[policy(select, |_, _| leptoskit_db::Expr::never())]
+pub struct MembershipRequest {
+	pub id: Id<Self>,
+	#[db(on_delete = cascade)]
+	pub organization_id: Id<Organization>,
+	#[db(on_delete = cascade)]
+	pub account_id: Id<Account>,
+	/// Their address at the domain, when they asked.
+	#[db(private)]
+	pub email: Option<leptoskit_db::Email>,
+	/// When it was declined, or they were removed: then it's closed.
+	pub closed_at: Option<Timestamp>,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+}
+
+/// An organization's single sign-on: its people sign in at their company's
+/// identity provider, such as Okta or Entra ID, over OpenID Connect. Only
+/// addresses at the domains the organization proved by DNS sign in through
+/// it, and someone typing one is sent there.
+#[table(name = "sso_connections", pack = "auth", unique(organization_id))]
+#[policy(select, |_, _| leptoskit_db::Expr::never())]
+pub struct SsoConnection {
+	pub id: Id<Self>,
+	#[db(on_delete = cascade)]
+	pub organization_id: Id<Organization>,
+	/// What people call the provider, such as "Okta".
+	#[db(min_len = 1, max_len = 100)]
+	pub name: String,
+	/// The provider's issuer, an `https` URL, whose discovery document
+	/// names its endpoints.
+	#[db(min_len = 9, max_len = 2048)]
+	pub issuer: String,
+	/// The app's client ID there.
+	#[db(min_len = 1, max_len = 512)]
+	pub client_id: String,
+	/// The client secret, sealed with the server's keys. `None` for a
+	/// public client, which PKCE alone protects.
+	#[db(private)]
+	pub client_secret: Option<Vec<u8>>,
+	/// Whether people sign in through it now.
+	pub enabled: bool,
+	/// Whether the provider saying it asked for a second factor (its ID
+	/// token's `amr`) counts as the app's second step.
+	pub trust_idp_mfa: bool,
+	/// Who set it up, while their account exists.
+	#[db(on_delete = set_null, private)]
+	pub created_by: Option<Id<Account>>,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+	#[db(updated_at)]
+	pub updated_at: Timestamp,
+}
+
 leptoskit_db::schema_pack!(
 	name = "auth",
 	tables = [
@@ -582,5 +883,11 @@ leptoskit_db::schema_pack!(
 		Wallet,
 		MergedAccount,
 		RateLimit,
+		Organization,
+		Membership,
+		Invitation,
+		OrganizationDomain,
+		MembershipRequest,
+		SsoConnection,
 	],
 );

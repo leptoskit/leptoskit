@@ -2,6 +2,7 @@
 //! passkey, or a wallet. And when a provider's address turned out to be
 //! another account's, the choice between that account and a new one.
 
+use leptoskit_auth::ErrorResponse;
 use leptoskit_auth::ProviderOutcome;
 use leptoskit_auth::StartProvider;
 use leptoskit_auth::client::PasskeyMode;
@@ -62,14 +63,21 @@ impl SignInState {
 		let this = *self;
 		let email = self.email;
 		let sending = self.send.is_pending();
+		// Asking where the address signs in comes first, and says nothing
+		// about a code yet.
+		let looking = self.sso.is_pending();
 		let label = messages.email_label();
 		let hint = messages.email_hint();
-		let send = self.wait.label(
-			sending,
-			messages.continue_button(),
-			messages.sending_code(),
-			|seconds| messages.try_again_in(seconds),
-		);
+		let send = if looking {
+			messages.continue_button()
+		} else {
+			self.wait.label(
+				sending,
+				messages.continue_button(),
+				messages.sending_code(),
+				|seconds| messages.try_again_in(seconds),
+			)
+		};
 
 		View()
 			.class(appearance.class(Part::Form))
@@ -97,7 +105,7 @@ impl SignInState {
 							.placeholder(messages.email_placeholder())
 							.value(email.get_untracked())
 							.on_change(move |text| email.set(text.to_owned()))
-							.on_key(on_enter(move || this.send_code()))
+							.on_key(on_enter(move || this.submit_email()))
 							.class(appearance.class(Part::Input)),
 					)
 					.child(Text(hint).class(appearance.class(Part::Hint))),
@@ -106,9 +114,9 @@ impl SignInState {
 			.children(self.came_back())
 			.child(
 				Button(send)
-					.enabled(!sending && self.wait.left() == 0)
-					.aria_busy(sending)
-					.on_press(move || this.send_code())
+					.enabled(!sending && !looking && self.wait.left() == 0)
+					.aria_busy(sending || looking)
+					.on_press(move || this.submit_email())
 					.class(appearance.class(Part::PrimaryButton)),
 			)
 	}
@@ -252,7 +260,10 @@ impl SignInState {
 				move || this.use_password(true),
 			)
 		}));
-		way.extend(self.passkey.error().filter(|_| asked).map(|error| {
+		// A passkey picked from the email field's suggestions that failed
+		// says why too.
+		let shown = |error: &ErrorResponse| asked || error.passkey_was_chosen();
+		way.extend(self.passkey.error().filter(shown).map(|error| {
 			Alert(messages.passkey_failed(&error)).class(appearance.class(Part::Alert))
 		}));
 
@@ -260,7 +271,7 @@ impl SignInState {
 	}
 
 	/// Why a provider sign-in that came back failed.
-	fn came_back(&self) -> Option<Element> {
+	pub(super) fn came_back(&self) -> Option<Element> {
 		let appearance = use_appearance();
 		let messages = use_messages();
 
@@ -332,7 +343,7 @@ impl SignInState {
 	/// Signs in with a provider. A browser leaves for its page and reads
 	/// how it ended when it comes back; a native app learns once the
 	/// system browser closes.
-	fn continue_with(&self, provider: String, redirect_to: Option<String>) {
+	pub(super) fn continue_with(&self, provider: String, redirect_to: Option<String>) {
 		if self.provider.is_pending() {
 			return;
 		}
@@ -347,8 +358,18 @@ impl SignInState {
 				redirect_to,
 				prompt: None,
 			},
-			MutateCallbacks::new()
-				.on_success(move |_| show_outcome(this.outcome, this.second, provider_outcome())),
+			MutateCallbacks::new().on_success(move |_| {
+				show_outcome(this.outcome, this.second, provider_outcome());
+
+				// Signed in, or on to the second step: an organization's single
+				// sign-on that started it is done. A failure stays to say why.
+				if !matches!(
+					this.outcome.get_untracked(),
+					None | Some(ProviderOutcome::Failed(_))
+				) {
+					this.sso_route.set(None);
+				}
+			}),
 		);
 	}
 

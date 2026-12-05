@@ -30,7 +30,7 @@ leptoskit generate auth
 
 It mounts leptoskit's drop-in screens from `leptoskit::auth_ui`, in one module in an `auth/` folder beside your client crate's root source file (normally `src/auth/mod.rs`):
 
-- **`SignIn`**: an emailed code, a passkey button and the email field's passkey suggestions, a "Continue with …" button with its mark for each provider, a password when the server takes them, the second step when an account has one, and "Last used" on the way this device signed in before.
+- **`SignIn`**: an emailed code, a passkey button and the email field's passkey suggestions, a "Continue with …" button with its mark for each provider, a password when the server takes them, an organization's [single sign-on](#single-sign-on) for an address at its domains, the second step when an account has one, and "Last used" on the way this device signed in before.
 - **`Account`**: the account page, with email addresses, connected accounts, the password, passkeys, the authenticator app with its QR code and backup codes, where they're signed in, recent activity, and deleting the account.
 - **`UserButton`**: the signed-in person's initials or picture, with a menu to manage the account or sign out.
 
@@ -233,6 +233,7 @@ The routes take and return JSON:
 | `POST /auth/sessions/revoke-all`    |                       | Ends every one, this one included, and clears the cookie.   |
 | `POST /auth/second-factor`          | `{ "code" }`          | Finishes signing in with an authenticator or recovery code. |
 | `GET /auth/mfa`                     |                       | Whether an authenticator is on, and recovery codes left.    |
+| `POST /auth/mfa/default`            | `{ "factor" }`        | Which second factor is asked for first.                     |
 | `POST /auth/step-up`                | `{ "code" }`          | Confirms it's still the signed-in person.                   |
 | `POST /auth/totp`                   |                       | Starts turning an authenticator app on.                     |
 | `POST /auth/totp/confirm`           | `{ "code" }`          | Turns it on with a code from it.                            |
@@ -407,7 +408,7 @@ The details follow the device: once a minute at most, a request from a new addre
 
 When someone signs in from a device the account hasn't used, on a network it hasn't used either, the account's primary address gets an email: "New sign-in from Chrome 131 on macOS", saying roughly where and when, and what to do if it wasn't them. Both have to be new, so a new laptop at home, or a phone that travels, stays quiet, while someone else's computer somewhere else doesn't.
 
-- **The device** is a browser's device cookie (`__Host-device`): a random key it gets at its first sign-in, and keeps for 400 days. It's never sent anywhere else, and says nothing about the browser but that it signed in before. A native app is known by its device name and `User-Agent`.
+- **The device** is a browser's device cookie (`__Host-device`): a random key it gets at its first sign-in, and keeps for 400 days. It's never sent anywhere else, and says nothing about the browser but that it signed in before. A native app keeps a key like it in the secure store, given at its first sign-in and sent as the `leptoskit-device` header; one that has none yet, such as an app built before it got one, is known by its device name and `User-Agent`.
 - **The network** is the same /24 for IPv4, or /48 for IPv6, as any of the account's earlier sign-ins, or the same city when [an edge says](#serve-sign-in).
 - An account's first sign-in never sends one, nor does a request whose address the server doesn't know.
 
@@ -568,6 +569,10 @@ Step-up gives the session a new token, so one copied before stops working. In ha
 
 `disable_totp()` turns the authenticator off and deletes the recovery codes; `regenerate_recovery_codes()` replaces the codes, and the old ones stop working. Both need step-up first. Turning it off also signs out every other device and emails the account.
 
+### Choose which comes first
+
+An account with both an authenticator app and a passkey is asked for the passkey first, since a passkey can't be phished, and the screens keep the codes behind "Use another method". The person can choose the app instead: `set_default_factor()` takes `Factor::Totp` or `Factor::Passkey`, and from then on the second step and step-up start with it. The others still work. `use_mfa()` says which comes first in `default_factor`, and `Account` marks it "Default", with "Make default" on the other. Choosing a factor the account doesn't have, or recovery codes, which only stand in for the others, answers `unavailable_factor`. On the server it's `auth.set_default_factor(&me, factor)`. When the chosen factor is removed, the passkey comes first again.
+
 ### On every platform
 
 Authenticator codes and recovery codes work the same in the browser and in native apps: the same functions, the same screens, and the same error codes. The only difference is where the session lives, which the client handles.
@@ -645,21 +650,43 @@ passkey.mutate(PasskeyMode::Autofill);         // offered in the email field's s
 
 No email address is needed: the device offers the person's passkeys for your site. `Autofill` waits for them to pick one from the email field's suggestions, so start it when the screen opens, and give the field `.autocomplete("username webauthn")`. `cancel_passkey_sign_in()` stops it when they choose another way. A passkey that checks who's holding the device is two factors at once, so passkey sign-in starts an `aal2` session, with no second step.
 
-Once an account has a passkey, signing in with an emailed code asks for it as the second step, with `Factor::Passkey` first in the prompt's factors. `complete_sign_in_with_passkey()` finishes, and `step_up_with_passkey()` answers `step_up_required`. Recovery codes stand in for a lost passkey, as they do for a lost phone.
+Once an account has a passkey, signing in with an emailed code asks for it as the second step, with `Factor::Passkey` first in the prompt's factors, unless the person [chose the authenticator app](#choose-which-comes-first). `complete_sign_in_with_passkey()` finishes, and `step_up_with_passkey()` answers `step_up_required`. Recovery codes stand in for a lost passkey, as they do for a lost phone.
 
 ### Manage them
 
 `use_passkeys()` lists them, newest first: each one's name, whether it's synced to the person's other devices, when it was added, and when it was last used. `rename_passkey()` renames one; `remove_passkey()` removes one after step-up, and signs out every other device.
 
+### Keep the passkey manager in step
+
+A passkey removed here stays in the person's passkey manager, which goes on offering it. Where the browser has the [WebAuthn Signal API](https://developer.chrome.com/docs/identity/webauthn-signal-api) (Chrome and Edge 132 and later, and [Safari 26](https://web-platform-dx.github.io/web-features-explorer/features/webauthn-signals/)), the client keeps the two in step for you:
+
+- After each sign-in, each passkey added or removed, and each change of primary address, it asks `GET /auth/passkeys/signals` which passkeys the account still has, and tells the passkey manager. It stops offering the others, and shows the primary address on each one.
+- Signing in with a passkey no account has answers `unknown_passkey`, "That passkey no longer signs in here", and the client tells the passkey manager to forget it.
+
+A browser without the API isn't asked anything, so this costs the server nothing there, and native apps don't do it yet. Passkeys that came along when [two accounts merged](#connecting-disconnecting-and-merging) keep the other account's user handle, so the passkey manager hears about both. Google Password Manager hides a passkey it's told is gone, and shows it again if a later list includes it. Apple's Passwords deletes it, keeping it in Recently Deleted for 30 days, and [a reported WebKit bug](https://www.corbado.com/blog/signal-api-ios-passkey-deletion-bug) can delete another account's passkey for the same site with it.
+
+### Saved after a password sign-in
+
+Where [passwords](#passwords) are on, someone who signs in with one can come away with a passkey without being asked. Once the password, and the second step when the account has one, is done, the client asks the browser to let the password manager save a passkey quietly, with [conditional create](https://developer.chrome.com/docs/identity/webauthn-conditional-create). Google Password Manager in [Chrome on desktop](https://developer.chrome.com/blog/passkey-automatic-upgrades) and [on Android](https://developer.chrome.com/blog/automatic-passkey-creation-android), and [Apple Passwords in Safari 18 and later](https://www.corbado.com/blog/ios-18-passkeys-automatic-passkey-upgrades), do; other passkey managers decide for themselves, and a browser without it isn't asked. The password manager tells the person it saved one, and next time they can sign in with it instead.
+
+The passkey is named as any other, appears in `use_passkeys()` with `automatic: true`, and the account is emailed, as when one is added by hand. Because nobody confirmed it with a fingerprint or screen lock when it was saved, it doesn't turn on two-step verification and brings no recovery codes: the account stays as it was until the person adds an authenticator or a passkey themselves. After that, it counts as a second step like any other passkey. Signing in with it later does check the person, so it signs in at `aal2` on its own.
+
+The routes are `POST /auth/passkey/upgrade/options` and `POST /auth/passkey/upgrade`, for a session signed in within the last ten minutes. To keep password managers from saving passkeys on their own:
+
+```toml
+[auth]
+automatic_passkeys = false # the routes then answer `unsupported`
+```
+
 ### On every platform
 
-| Platform                 | Passkeys                                                                                                               |
-| ------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| Web                      | Everything above; `Autofill` where the browser offers passkeys in suggestions                                          |
-| iOS and macOS apps       | Everything above with the system's passkey sheet, once your site vouches for the app; `Autofill` answers `unsupported` |
-| Android apps             | Everything above with Credential Manager, once your site vouches for the app; `Autofill` answers `unsupported`         |
-| Windows and Linux apps   | The same functions answer `unsupported`; listing, renaming, and removing still work                                    |
-| HarmonyOS (experimental) | As Windows and Linux                                                                                                   |
+| Platform                 | Passkeys                                                                                                                                                                     |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Web                      | Everything above; `Autofill` where the browser offers passkeys in suggestions, and saving after a password sign-in where the browser offers it                               |
+| iOS and macOS apps       | Everything above with the system's passkey sheet, once your site vouches for the app; `Autofill` answers `unsupported`, and no passkey is saved after a password sign-in yet |
+| Android apps             | Everything above with Credential Manager, once your site vouches for the app; `Autofill` answers `unsupported`, and no passkey is saved after a password sign-in yet         |
+| Windows and Linux apps   | The same functions answer `unsupported`; listing, renaming, and removing still work                                                                                          |
+| HarmonyOS (experimental) | As Windows and Linux                                                                                                                                                         |
 
 The same passkey works on your site and in your apps, because they share the relying party: your site's host. A native app's text fields offer no passkey suggestions, so start `Autofill` anyway and let it fail quietly, as the generated screen does; the "Sign in with a passkey" button uses the sheet. [Native apps](#native-apps) says how your site vouches for its apps.
 
@@ -667,8 +694,8 @@ The same passkey works on your site and in your apps, because they share the rel
 
 - The server stores only public keys. A copy of the database signs no one in.
 - Each ceremony's challenge is kept on the server, encrypted, for five minutes, and works once, even when the answer is wrong. The browser holds only a random token in an `HttpOnly` cookie.
-- Passkeys must verify their user, and a signature counter that goes backwards, which can mean a cloned key, is refused.
-- A passkey from another site, or registered to another account, is refused, and the attempt recorded.
+- Passkeys must verify their user when they sign in, and a signature counter that goes backwards, which can mean a cloned key, is refused. Only one a password manager saves on its own, right after a password sign-in, is accepted without the person present; it signs nobody in until it verifies them, and it isn't trusted as a second step until the person has chosen one themselves.
+- A passkey from another site, or registered to another account, is refused, and the attempt recorded. One registered to an account since merged into this one signs in as this one.
 
 ## Passwords
 
@@ -679,6 +706,7 @@ Some people expect a password, and some apps have audiences that do. Passwords a
 enabled = true
 min_length = 15 # the default; 8 is only enough when everyone has two-step verification
 breach_check = false # the default; see below
+confirm_new_devices = true # the default; see "On a new device"
 ```
 
 Turn on the `auth-passwords` feature on your server's `leptoskit` dependency. `AuthBuilder::passwords(auth::PasswordOptions { … })` does the same in code.
@@ -692,7 +720,7 @@ auth.set_password(&me, "correct horse battery staple", &request).await?;
 let step = auth.sign_in_with_password("ada@example.com", "correct horse battery staple", &request).await?;
 ```
 
-`sign_in_with_password` answers like an emailed code: a session, or the second step when the account has two-step verification. A password is one factor, so two-step verification and step-up work as they do after an emailed code. `remove_password(&me, …)` turns it off again; the account keeps its other ways to sign in. The routes are `POST /auth/password/sign-in`, `POST /auth/password` (set or change), `POST /auth/password/remove`, `POST /auth/password/reset`, and `GET /auth/password/config`, which says whether passwords are on and how long they must be.
+`sign_in_with_password` answers like an emailed code: a session, or the second step when the account has two-step verification. On a device the account hasn't used, it may ask for an emailed code too: see [On a new device](#on-a-new-device). A password is one factor, so two-step verification and step-up work as they do after an emailed code. `remove_password(&me, …)` turns it off again; the account keeps its other ways to sign in. The routes are `POST /auth/password/sign-in`, `POST /auth/password` (set or change), `POST /auth/password/remove`, `POST /auth/password/reset`, and `GET /auth/password/config`, which says whether passwords are on and how long they must be.
 
 ### From the app
 
@@ -708,7 +736,7 @@ let sign_in = use_mutation(sign_in_with_password());
 sign_in.mutate(EmailPassword { email, password });   // SignInStep, as `verify_code()` answers
 ```
 
-`set_password()` and `remove_password()` change the signed-in person's password, answering `step_up_required` or `reauthenticate` when their sign-in isn't fresh, as turning on an authenticator does; `reset_password()` takes a `PasswordReset { email, code, password }`, with the code from `send_code()`. Errors are `invalid_password`, `weak_password` (its message says what's wrong), and `rate_limited`.
+`set_password()` and `remove_password()` change the signed-in person's password, answering `step_up_required` or `reauthenticate` when their sign-in isn't fresh, as turning on an authenticator does; `reset_password()` takes a `PasswordReset { email, code, password }`, with the code from `send_code()`. Errors are `invalid_password`, `new_device` (below), `weak_password` (its message says what's wrong), and `rate_limited`.
 
 | Platform                 | Passwords                                                                                                                                           |
 | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -720,6 +748,17 @@ sign_in.mutate(EmailPassword { email, password });   // SignInStep, as `verify_c
 | Server rendering         | `password_settings()` reads in process; the others run in the browser and answer `server`                                                           |
 
 When `[auth.passwords] enabled` is set, `leptoskit generate auth` turns on `auth-passwords` for your server and gives its screens password fields. The sign-in screen offers **Sign in with a password**, and **Forgot your password?** resets one with an emailed code. The security screen sets, changes, and removes the password, with the server's minimum length beside the field. The fields are `PasswordInput`s, which hide what's typed on the web and in every native app, marked `current-password` or `new-password` so the browser's or the system's password manager fills and saves them. If you turn passwords on after generating the screens, run `leptoskit generate auth` again: it adds the fields to screens you haven't changed, and leaves the ones you have alone unless you pass `--force`.
+
+### On a new device
+
+Passwords get reused, phished, and leaked from other sites, and a leaked list gets tried against every app at once. So when the right password signs in on a device that hasn't signed in to the account before, and the account has no second step, the server emails the address a code and answers `AuthError::NewDevice` (`new_device`, "this device is new to your account, so we emailed you a code to confirm it's you"), as [Clerk](https://clerk.com/docs/guides/secure/device-trust) does. The code is an ordinary sign-in code: `verify_email_code` (or the client's `verify_code()`) with it signs in, and the device is known from then on, signed in or not. The email names the device and roughly where it was, such as "Chrome 133 on Windows near Lagos, NG", so someone who didn't sign in learns their password is known and is told to change it.
+
+A device is known when one of the account's sessions, current or ended, came from it:
+
+- A browser is known by its device cookie (`__Host-device`), which it's given at its first sign-in and keeps after signing out. A private window, or a browser whose cookies were cleared, is new each time.
+- A native app is given a device key at its first sign-in, in `Tokens::device_key`. The client keeps it in the secure store beside the refresh token, past signing out, and sends it with each request as the `leptoskit-device` header.
+
+An account with two-step verification is asked for that instead, so nothing is emailed; passkeys, providers, and emailed codes are never asked. The drop-in and generated sign-in screens move to the code by themselves, saying why. To let a password sign in alone anywhere, set `confirm_new_devices = false`, or `PasswordOptions { confirm_new_devices: false, … }`.
 
 ### The rules
 
@@ -749,6 +788,7 @@ The new password is checked before the code is used, so a refused one leaves the
 - A wrong password and an address without an account or a password answer the same, `invalid_password`, in the same time.
 - Each address gets 10 tries every 15 minutes. After 20 wrong passwords in a day, signing in with a password is paused for an hour for that address, whether or not it has an account, and the account's owner is emailed. Emailed codes, passkeys, and providers keep working, so nobody can lock someone out by guessing.
 - Changing a password ends the account's other sessions; a reset ends all of them. Each change emails the account.
+- A password signs in alone only on a device the account knows, unless the account has two-step verification or the app turns that off. Elsewhere it emails a code, within the same limits as sign-in codes, and only for the right password, so a guess emails nothing.
 
 ## Sign in with other sites
 
@@ -1060,6 +1100,238 @@ pub struct Vault {
 
 The auth tables have policies of their own. A signed-in person reads only their own account, emails, sessions, and events, and nobody reads codes or rate-limit counters. Only `leptoskit_auth` writes any of them.
 
+## Which addresses may sign up
+
+By default any address may sign up. `[auth.addresses]` narrows that:
+
+```toml
+[auth.addresses]
+allow = [
+	"example.com",
+	"*.example.org",
+	"ada@gmail.com",
+] # only these, when any are named
+block = ["contractors.example.com"] # never these, even when allowed
+block_disposable = true # no throwaway domains
+block_subaddresses = true # no ada+trial2@example.com
+```
+
+Each entry is a domain (`example.com` itself), every domain under one (`*.example.org`), or one address, compared without case. A company's own app sets `allow` to its domain; a free trial that people sign up for again and again sets `block_disposable` and `block_subaddresses`. The throwaway domains are the 10,000-odd of the [disposable-email-domains](https://github.com/disposable-email-domains/disposable-email-domains) list (CC0), bundled with `leptoskit_auth`, and every domain under them. `AuthBuilder::addresses(auth::AddressRules { … })` does the same in code.
+
+An address the rules refuse is refused with `AuthError::AddressNotAllowed` (`address_not_allowed`, saying why in words) wherever it enters: no code is emailed to it, no account is made for it, it can't be added to an account, and a provider's sign-up with it fails. With an allow list, a provider's sign-up needs an address the provider [vouched for](#which-addresses-a-provider-vouches-for), since an unchecked address proves nothing about its domain. The rules don't reach accounts that already exist: they keep signing in with passkeys, providers, and passwords, though a refused address gets no more codes. Every address gets the same answer whether or not it has an account, so the rules reveal nothing about who has one.
+
+## Bot checks
+
+Bots send emailed codes in bulk, to fill strangers' inboxes or make accounts, and try leaked passwords against every app at once. A bot check asks for proof a person is there before either: before a code is emailed (which signs in, signs up, and resets a password) and before a password is checked. [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) is built in. Turn on `leptoskit`'s `auth-turnstile` feature in the server's crate (or `leptoskit_auth`'s `turnstile`), make a widget in the Cloudflare dashboard for your site's host, and add:
+
+```toml
+[auth.human_check]
+kind = "turnstile"
+site_key = "0x4AAAAAAA…" # public: the browser runs the widget with it
+secret_env = "TURNSTILE_SECRET_KEY" # the default
+native_apps = false # the default; see below
+```
+
+`leptoskit generate auth` turns `auth-turnstile` on for your server when the table is there, and `leptoskit auth doctor` checks that the secret is set.
+
+Nothing else changes in the app. A request without proof is refused with `AuthError::NotHuman` (`human_check`), and the browser client then reads the check from `GET /auth/human-check`, runs Turnstile's widget in `interaction-only` mode, and sends the request again with the token in the `leptoskit-human` header. Most people never see the widget; the few Turnstile isn't sure about get its box over the page, as [Clerk's challenges](https://clerk.com/docs/guides/protect/bot-protection) show. After the first refusal the client runs the check before each guarded request, so it isn't refused again. The page's Content Security Policy must allow `https://challenges.cloudflare.com` as a script and frame source.
+
+The server asks [`siteverify`](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/) about each token, with the request's IP address. A token works once, for five minutes, only for the action it was made for (`send_code` or `password_sign_in`), and only on the host of `[auth] origin`. The check runs before rate limits count the request, so a bot's tries don't use up a person's. When Cloudflare can't be reached the request is refused, since letting it through would let every bot through.
+
+Native apps can't run the widget yet. With `native_apps = false`, their emailed codes and passwords answer `human_check`, and they sign in with passkeys and providers; that suits an app that's only on the web. `native_apps = true` lets requests that say they come from a native app (the `leptoskit-client: native` header the native client sends) through without a token. Any client can say that, so it lets bots that do through too, as Clerk's native apps are let through; rate limits still apply.
+
+For another check, such as hCaptcha or one that only asks unfamiliar networks, implement `auth::HumanCheck` and pass it to `AuthBuilder::human_check`. Its `check` sees the action, the proof, and the request; `challenge` is what `GET /auth/human-check` serves.
+
+## Operators
+
+Support staff need to look someone up, see what that person sees, and act: disable an account, let it in again, unlock it, reset two-step verification for someone who lost their phone, or delete it. Operators do that, and the admin's Users area is built on them. An operator is anyone with one of the `[auth] operator_roles` (`["admin"]` by default), as the app's [roles hook](#require-it) says:
+
+```toml
+[auth]
+operator_roles = ["admin", "support"]
+```
+
+```rust
+let operator = auth.operator(&me).await?; // `AuthError::NotAllowed` for anyone else
+let found = operator.search("ada@").await?; // part of an address, or an account's ID
+let ada = operator.overview(found[0].id).await?; // addresses, factors, passkeys, devices, activity
+operator
+	.disable(ada.id, "chargebacks", Some(next_week), &request)
+	.await?;
+```
+
+`Operator` also enables, unlocks, resets two-step verification (`reset_two_step`), deletes (through the app's [`OnDeleteAccount`](#let-them-delete-their-account), which may still refuse), and signs in as the account (below). Reading needs only the role. Each change also needs the operator to have stepped up in the last five minutes (`auth::OPERATOR_WINDOW`), or, without a second factor, to have signed in that recently; it never touches an operator's account, the operator's own included (`AuthError::OperatorRefused`); and the audit trail names the operator as the event's actor. The account's owner sees the entry marked `by_operator` in their [recent activity](#show-what-happened-lately), without the operator's device or whereabouts. A disabled account's sessions end at once and it can't sign in; `until` lets it in again by itself, and the reason is for other operators, not shown to its owner.
+
+The same actions are routes, for an admin on another site: `GET /auth/operator/accounts?q=`, `GET /auth/operator/accounts/{id}` (and `/activity`), and `POST /auth/operator/accounts/{id}/` + `disable`, `enable`, `unlock`, `reset-two-step`, `delete`, or `impersonate`. They exist only while someone can be an operator. Called with the operator's own access token from [`leptoskit::idp`](./25-sign-in-with-your-app.md), the token needs the `operate` scope (`auth::OPERATE_SCOPE`), and a change needs its sign-in to be under five minutes old.
+
+### Sign in as someone
+
+To see exactly what a person sees, `operator.impersonate(account, &request)` (or `POST …/impersonate`) gives a link to this site's `/auth/impersonate` that works once, for a minute, in a browser already signed in here as that operator. Following it ends the operator's own session and starts one as the account that lasts an hour (`auth::IMPERSONATION_LIFETIME`) however it's used. `GET /auth/session` says `impersonated: true`, so the pages can show a banner, and every event the session causes names the operator. It never counts as a fresh sign-in or a second factor, so it can't change how the account signs in, its addresses, or delete it (`AuthError::OperatorRefused`). Signing out ends it.
+
+## Organizations
+
+Many apps are used by teams: a company's workspace, a club's shared notes. An organization is that group. People make one, invite others by email, and give each member a role; the app scopes what it shows by the organization a session works in. Turn on `leptoskit`'s `auth-organizations` feature in the server's crate (or `leptoskit_auth`'s `organizations`), and add:
+
+```toml
+[auth.organizations]
+self_serve = true # people make their own; false: only the app's code does
+max_owned = 10 # the most one person may make and own
+invitation_days = 7 # how long an invitation's link works
+invitation_page = "/join" # the page it opens, with ?invitation=<token>
+default_role = "member" # what an invitation gives unless it names a role
+dns_resolver = "https://cloudflare-dns.com/dns-query" # reads domains' DNS records
+
+[auth.organizations.roles]
+billing = ["billing:manage", "members:read"] # the app's own roles
+member = ["projects:read"] # adds to a built-in role
+```
+
+`leptoskit generate auth` turns `auth-organizations` on for your server when the table is there, and mounts the [organization screens](#in-the-app): the switcher in the bar over the app, `/organization`, and `/join`.
+
+Every organization has a name, a slug for its URLs (made from the name, or chosen), and an optional logo. Each member has one role, and a role is a set of permissions such as `projects:write`. Three are built in:
+
+| Role     | May                                                                                                                                      |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `owner`  | everything, including deleting the organization, making other owners, and setting up [single sign-on](#single-sign-on) (`sso:manage`)    |
+| `admin`  | change the organization (`organization:update`), its members (`members:manage`), and its [domains](#verified-domains) (`domains:manage`) |
+| `member` | see who else is there (`members:read`), and what `[auth.organizations.roles]` gives it                                                   |
+
+Whoever makes one is its owner, and there's always at least one: the last owner can't leave, step down, or delete their account while anyone else is in it, and is told to make someone else an owner first. Only an owner makes someone an owner or changes an owner's role. The app checks its own permissions where it acts:
+
+```rust
+if !auth
+	.organization_allows(me.account, project.organization_id, "projects:write")
+	.await?
+{
+	return Err(AppError::Forbidden);
+}
+```
+
+`OrganizationInfo::can` answers the same for the pages, from the permissions `GET /auth/organizations` lists. A [rule](#rules-about-the-signed-in-person) can keep an organization's rows to its members:
+
+```rust
+#[db::table(name = "projects")]
+#[db::policy(select, |project, cx| cx.signed_in(|me| cx.exists(auth::Membership::query()
+	.filter(|member| member.organization_id.eq(project.organization_id)
+		& member.account_id.eq(me.account)))))]
+pub struct Project {
+	pub id: Id<Project>,
+	#[db(on_delete = cascade)]
+	pub organization_id: Id<auth::Organization>,
+	pub name: String,
+}
+```
+
+People read their own memberships and the organizations they're in; who else is in one comes from `auth.members`, since a rule on `memberships` that read `memberships` couldn't become Postgres row-level security.
+
+### Invitations
+
+`auth.invite(&me, organization, &InviteMember { email, role }, &request)` emails a link to the address, which works once, for `invitation_days`, and only for whoever signs in with that address: someone signed in with another one is asked to sign in with it, or add it to their account, first. A newer invitation to the same address replaces the older one, an admin can revoke one, and the invitee can decline. The page the link opens reads the invitation with `POST /auth/invitations/link` to say who invited them to what, has them sign in (or sign up) with the address, and joins with `POST /auth/invitations/accept`. People signed in see invitations to any of their confirmed addresses at `GET /auth/invitations`, and join or decline from there. The email is `EmailRenderer::organization_invitation`, in the same layout as the others. An organization may send 50 an hour.
+
+### Verified domains
+
+An organization can claim the email domain its people use, such as `acme.com`, so they join without an invitation each. Someone with `domains:manage` adds it with `auth.add_organization_domain(&me, organization, "acme.com", &request)`, then proves it one of two ways, as [Clerk](https://clerk.com/docs/guides/organizations/domain-verification) and [WorkOS](https://workos.com/docs/authkit/domain-verification) each do one of:
+
+- **An address there.** Adding a domain they have a confirmed address at proves it at once. Otherwise `send_domain_code` emails a code to an address there (`EmailRenderer::domain_code`), and `confirm_domain` takes it. This shows someone at the domain added it.
+- **A DNS record.** `DomainInfo::record` names a `TXT` record, such as `_notes-challenge.acme.com` holding `notes-domain-verification=…`, and `check_domain_record` looks for it. This shows the organization controls the domain, which single sign-on will need. The records are read over [DNS-over-HTTPS](https://www.rfc-editor.org/rfc/rfc8484), from Cloudflare's resolver unless `dns_resolver` names another; `AuthBuilder::domain_records` reads them your own way.
+
+Once a domain is proven, its enrollment says what someone with a confirmed address at exactly that domain (not `eu.acme.com`) may do:
+
+| Enrollment             | They                                                                                            |
+| ---------------------- | ----------------------------------------------------------------------------------------------- |
+| `manual` (the default) | need an invitation, as everyone else does                                                       |
+| `automatic_invitation` | see it at `GET /auth/organizations/suggestions` and join at once, with the default role         |
+| `automatic_suggestion` | see it, and ask to join; someone with `members:manage` accepts or declines at `…/{id}/requests` |
+
+`POST /auth/organizations/{id}/join` (`auth.join_organization`) joins or asks, as the domain says. Someone declined, or removed from the organization, isn't offered it again by its domains; an invitation brings them back. Public email domains, such as `gmail.com`, and throwaway ones can't be claimed, and an organization may have ten domains.
+
+Anyone at a company may set up their own organization with its domain, so several organizations may have the same one. Once one proves it by DNS, only that organization's enrollment applies, and the others see `owned_elsewhere`; if another later proves it by DNS too, DNS says who controls the domain now, and the latest proof wins.
+
+### Single sign-on
+
+With the `oauth` feature too, an organization can have its people sign in at their company's identity provider, such as Okta, Microsoft Entra ID, or Google Workspace, over [OpenID Connect](https://openid.net/specs/openid-connect-core-1_0.html), as [WorkOS](https://workos.com/docs/sso) and [Clerk's enterprise connections](https://clerk.com/docs/authentication/enterprise-connections/overview) do. Someone with `sso:manage`, which only owners have unless `[auth.organizations.roles]` gives it to another role, reads `auth.organization_sso(&me, organization)` for the redirect URI to register at the provider, then saves the issuer, client ID, and secret the provider gives, after a [fresh sign-in](#a-fresh-sign-in-for-a-dangerous-action):
+
+```rust
+let sso = auth
+	.save_organization_sso(&me, organization, &SaveSsoConnection {
+		name: "Okta".into(),
+		issuer: "https://acme.okta.com".into(),
+		client_id: "0oa…".into(),
+		client_secret: Some(secret), // None keeps the one saved
+		enabled: true,
+		trust_idp_mfa: false,
+	}, &request)
+	.await?;
+```
+
+Saving reads the issuer's discovery document, so a mistyped issuer fails at once with `sso_issuer`. A new issuer or client ID forgets the identities the old one gave, since another client's subjects may name other people; each person signs in again and joins the account with their address. The issuer is the organization's to choose, so the server reaches it only over `https`, at public addresses: never `localhost`, a private or link-local address (a cloud's metadata service among them), or a name that resolves to one. The secret is kept sealed with the server's keys.
+
+It signs people in only for the domains the organization [proved by DNS](#verified-domains), since those are the ones it controls. `POST /auth/sso/lookup` (`auth.sso_for_email`) says where someone typing such an address signs in, and the provider flow starts with the provider it names, `sso-` and the organization's ID, as with any other provider. The drop-in `SignIn` asks before it sends a code: someone at such a domain sees that the organization signs them in with its provider, with "Continue with Okta", "Email me a code instead", and "Use a different address". In an app without single sign-on, the lookup's `404` sends the code without asking again. When they come back:
+
+- The address the provider vouched for must be at one of those domains, or the sign-in is refused (`organization_refused`), so an organization's provider can't sign anyone in elsewhere.
+- The identity it gave is kept; the first time, it joins the account with that address, confirmed, or a new account is made. Another account that named the address without proving it loses it, since the organization controls the domain.
+- They join the organization with the default role if they weren't in it, and the session works in it.
+- The account's own [second step](#two-step-verification) is still asked for. With `trust_idp_mfa`, the provider's word counts instead, when its ID token's `amr` ([RFC 8176](https://www.rfc-editor.org/rfc/rfc8176)) says `mfa` or two kinds of factor, such as `pwd` and `otp`; the session then has two.
+
+Single sign-on only signs people in: it can't be connected to an account from Connected accounts. Turning it off (`enabled: false`) or removing it (`DELETE /auth/organizations/{id}/sso`) leaves its people to sign in the other ways the app offers.
+
+### The organization a session works in
+
+Each session works in one organization, or in none. Making or joining one switches to it; `POST /auth/session/organization` (`auth.choose_organization`) switches between them, and a new sign-in starts where the person's last session was. `GET /auth/session` says which, with the role and permissions there, so the pages scope what they show by it. A session whose person leaves or is removed works in none again.
+
+### What stays, and what goes
+
+Deleting an organization (an owner, after a [fresh sign-in](#a-fresh-sign-in-for-a-dangerous-action)) deletes its memberships and invitations, and sessions working in it work in none. Point the app's own rows at `auth::Organization` with a foreign key, and they go as it says. Deleting an account deletes the organizations it was alone in. Merging accounts moves the other account's memberships; where both were in one, the merged account keeps its role, or becomes an owner if the other account was one. The audit trail records making, deleting, joining, leaving, being removed, role changes, invitations, asking to join, and setting up or removing single sign-on, each naming the organization, and verifying or removing a domain, naming it.
+
+The routes, all for the signed-in person: `GET`/`POST /auth/organizations`; `GET`/`PATCH`/`DELETE /auth/organizations/{id}`; `GET …/{id}/members`; `PATCH`/`DELETE …/{id}/members/{account}`; `POST …/{id}/leave`; `GET`/`POST …/{id}/invitations` and `DELETE …/{id}/invitations/{invitation}`; `GET`/`POST …/{id}/domains`, `PATCH`/`DELETE …/{id}/domains/{domain}`, and `POST …/{id}/domains/{domain}/code`, `/confirm` or `/check`; `POST …/{id}/join`; `GET …/{id}/requests` and `POST …/{id}/requests/{request}/accept` or `/decline`; `GET`/`POST`/`DELETE …/{id}/sso`, with `oauth`; `GET /auth/organizations/roles` and `GET /auth/organizations/suggestions`; `GET /auth/invitations`, `POST /auth/invitations/link`, `POST /auth/invitations/accept`, and `POST /auth/invitations/{invitation}/accept` or `/decline`; and `GET`/`POST /auth/session/organization`. Only `POST /auth/sso/lookup` works signed out, besides `POST /auth/invitations/link`. They exist only when the app has organizations.
+
+### In the app
+
+The [sign-in client](#build-the-sign-in-screen) has a query or a change for each route, the same in the browser, in native apps, and while the server renders a page: `use_organizations()` and `use_active_organization()` read them, `members()`, `organization_invitations()`, `my_invitations()`, `organization_domains()`, `membership_requests()`, `organization_suggestions()` and `organization_sso()` are query scopes, and `create_organization()`, `choose_organization()`, `invite_member()`, `accept_invitation()`, `add_domain()`, `join_organization()`, `save_organization_sso()`, `sso_lookup()` and the rest are mutations that refresh what they change. `ActiveOrganization::can("projects:write")` tells a page whether to show a button.
+
+The drop-in `OrganizationSwitcher` shows the organization the session works in, with its logo or initials. Its menu has "Manage organization", which opens `OrganizationProfile` (below) in a dialog unless the app goes to its own route, switches to the person's other organizations or to their personal account, lists the invitations waiting for them with "Join", suggests the organizations whose [verified domains](#verified-domains) let them in, with "Join" or "Request to join", and makes a new organization in a dialog:
+
+```rust
+use leptoskit::auth_ui::OrganizationSwitcher;
+
+fn header() -> Element {
+	View()
+		.class("flex-row items-center justify-between p-4")
+		.child(
+			OrganizationSwitcher::new()
+				.manage_organization(|| navigate("/organization"))
+				.on_switch(|_| navigate("/"))
+				.into_view(),
+		)
+		.child(UserButton::new().into_view())
+}
+```
+
+Turn off `personal_account(false)` when everything in the app belongs to an organization, and `create_organization(false)` when `self_serve` is off. It draws with the same appearance as the other screens, and `Element::OrganizationButton` and `Element::OrganizationLogo` take more classes.
+
+`OrganizationProfile` is the organization's own page, for the one the session works in. Its General page changes the name, short name, and logo, leaves the organization, and, for an owner, deletes it once they type its name and [prove it's them](#sensitive-actions-step-up). For someone with `domains:manage`, it lists the organization's verified domains too: adding one, verifying it with a code sent to an address there or by showing the DNS record to add and checking it, choosing how people there join, and removing it. For someone with `sso:manage`, in an app with `oauth`, it sets up [single sign-on](#single-sign-on): it shows the redirect URI to register at the provider, takes the provider's name, issuer, client ID, and secret, and whether its second step counts, then turns it on or off, edits it, or removes it, asking them to [prove it's them](#sensitive-actions-step-up) when the sign-in is old. Its Members page lists who's in it with their roles, answers requests to join with Accept or Decline, invites people by email with a role from `GET /auth/organizations/roles`, and revokes invitations no one has answered. Each person sees only what their role lets them change: a member sees who's there, an admin manages everyone but the owners, and only an owner makes or changes an owner. Add the app's own pages, such as billing, after Members:
+
+```rust
+use leptoskit::auth_ui::OrganizationProfile;
+
+fn organization() -> Element {
+	OrganizationProfile::new()
+		.page("Billing", |organization| billing(organization.id))
+		.on_left(|| navigate("/"))
+		.into_view()
+}
+```
+
+`JoinOrganization` is the page an invitation's link opens, at `invitation_page`. It says who invited the person to what, and as what, then offers Join and Decline. Someone signed out sees the invitation above the sign-in screen, and signing in (or up) with the invited address brings them back to Join:
+
+```rust
+use leptoskit::auth_ui::JoinOrganization;
+
+fn join(invitation: Option<&str>) -> Element {
+	JoinOrganization::new(invitation).on_joined(|_| navigate("/")).into_view()
+}
+```
+
 ## Limits
 
 Every step is rate limited, by address and by IP address:
@@ -1074,8 +1346,9 @@ Every step is rate limited, by address and by IP address:
 | Wrong second factors                            | 20 per account per day, then locked for an hour      |
 | Passwords tried for one address                 | 10 per 15 minutes                                    |
 | Wrong passwords for one address                 | 20 per day, then password sign-in pauses for an hour |
+| Invitations from one organization               | 50 per hour                                          |
 
-Change them with `Limits`. An attempt over the limit fails with `AuthError::RateLimited`, which says how long to wait. An IPv6 caller is counted by their /64 rather than their exact address: one network hands a machine a whole /64, so changing address inside it doesn't reset the count. The counters live in `auth.rate_limits`, and concurrent attempts can't both take the last one. To count somewhere faster, such as Redis, implement `auth::RateLimiter`.
+A [bot check](#bot-checks) can refuse emailed codes and password sign-ins before they count. Change the limits with `Limits`. An attempt over the limit fails with `AuthError::RateLimited`, which says how long to wait. An IPv6 caller is counted by their /64 rather than their exact address: one network hands a machine a whole /64, so changing address inside it doesn't reset the count. The counters live in `auth.rate_limits`, and concurrent attempts can't both take the last one. To count somewhere faster, such as Redis, implement `auth::RateLimiter`.
 
 ## Test sign-in
 

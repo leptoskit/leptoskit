@@ -70,6 +70,20 @@ pub struct SignInCodeEmail<'a> {
 	pub expires_minutes: u64,
 }
 
+/// Data for rendering the code that confirms a password sign-in on a
+/// device the account hasn't used, when it has no second step.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewDeviceCodeEmail<'a> {
+	/// The code, and who it's for.
+	pub code: SignInCodeEmail<'a>,
+	/// The device that signed in, such as "Firefox 133 on Windows".
+	pub device: &'a str,
+	/// Roughly where it was, such as "Lagos, Nigeria", when the server knew.
+	pub place: Option<&'a str>,
+	/// Its IP address, when the server knew.
+	pub ip: Option<&'a str>,
+}
+
 /// Data for rendering an account security notification email.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SecurityNoticeEmail<'a> {
@@ -83,6 +97,37 @@ pub struct SecurityNoticeEmail<'a> {
 	pub title: &'a str,
 	/// Detailed explanation and recommended action.
 	pub message: &'a str,
+}
+
+/// Data for rendering an invitation to join an organization.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InvitationEmail<'a> {
+	/// The app's display name (`AuthBuilder::app_name`).
+	pub app_name: &'a str,
+	/// The invited address.
+	pub recipient: &'a str,
+	/// What people call the organization.
+	pub organization: &'a str,
+	/// The address of whoever sent it.
+	pub inviter: Option<&'a str>,
+	/// The role joining gives, such as `member`.
+	pub role: &'a str,
+	/// The link that opens the invitation: the app's invitation page.
+	pub link: &'a str,
+	/// How many days the link works.
+	pub expires_days: u64,
+}
+
+/// Data for rendering the code that proves someone receives mail at an
+/// organization's email domain.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DomainCodeEmail<'a> {
+	/// The code, and the address at the domain it went to.
+	pub code: SignInCodeEmail<'a>,
+	/// What people call the organization.
+	pub organization: &'a str,
+	/// The domain, such as `acme.com`.
+	pub domain: &'a str,
 }
 
 /// Rendered subject, plain-text fallback, and optional HTML body.
@@ -109,8 +154,28 @@ pub trait EmailRenderer: Send + Sync + 'static {
 		code_mail(info, CodeWords::confirm_email(info))
 	}
 
+	/// Renders the code that confirms a password sign-in on a device the
+	/// account hasn't used, when it has no second step: it says which
+	/// device, so someone who didn't sign in learns their password is
+	/// known. By default, [`DefaultEmailRenderer`]'s.
+	fn new_device_code(&self, info: &NewDeviceCodeEmail<'_>) -> RenderedMail {
+		code_mail(&info.code, CodeWords::new_device(info))
+	}
+
 	/// Renders an account security notification email.
 	fn security_notice(&self, info: &SecurityNoticeEmail<'_>) -> RenderedMail;
+
+	/// Renders an invitation to join an organization. By default,
+	/// [`DefaultEmailRenderer`]'s.
+	fn organization_invitation(&self, info: &InvitationEmail<'_>) -> RenderedMail {
+		invitation_mail(info)
+	}
+
+	/// Renders the code that proves someone receives mail at an
+	/// organization's email domain. By default, [`DefaultEmailRenderer`]'s.
+	fn domain_code(&self, info: &DomainCodeEmail<'_>) -> RenderedMail {
+		code_mail(&info.code, CodeWords::domain(info))
+	}
 }
 
 /// What a code email says around its code.
@@ -136,6 +201,70 @@ impl CodeWords {
 			lead: format!(
 				"Enter this one-time code to sign in to {app}. It works once and expires in \
 				 {minutes} minutes."
+			),
+		}
+	}
+
+	fn new_device(info: &NewDeviceCodeEmail<'_>) -> Self {
+		let SignInCodeEmail {
+			app_name: app,
+			code,
+			expires_minutes: minutes,
+			..
+		} = info.code;
+		let device = info.device;
+		let from = match (info.place, info.ip) {
+			(Some(place), Some(ip)) => format!(" near {place} ({ip})"),
+			(Some(place), None) => format!(" near {place}"),
+			(None, Some(ip)) => format!(" at IP address {ip}"),
+			(None, None) => String::new(),
+		};
+		Self {
+			subject: format!("Confirm it's you signing in to {app}: {code}"),
+			text: format!(
+				"Someone just signed in to {app} with your password on {device}{from}, which \
+				 hasn't signed in to your account before. If it was you, enter {code} to \
+				 finish. It works once, for the next {minutes} minutes.\n\nIf it wasn't you, \
+				 someone knows your password: don't share this code with anyone, and change \
+				 your password."
+			),
+			preview: format!(
+				"Enter {code} to finish signing in on {device}. If it wasn't you, change your \
+				 password."
+			),
+			heading: "Confirm it's you",
+			lead: format!(
+				"Someone just signed in to {app} with your password on {device}{from}, which \
+				 hasn't signed in to your account before. If it was you, enter this code to \
+				 finish; it works once and expires in {minutes} minutes. If it wasn't, change \
+				 your password, and don't share this code."
+			),
+		}
+	}
+
+	fn domain(info: &DomainCodeEmail<'_>) -> Self {
+		let SignInCodeEmail {
+			app_name: app,
+			code,
+			expires_minutes: minutes,
+			..
+		} = info.code;
+		let (organization, domain) = (info.organization, info.domain);
+		Self {
+			subject: format!("Your {app} code to verify {domain}: {code}"),
+			text: format!(
+				"Your code to verify {domain} for {organization} on {app} is {code}.\n\nIt \
+				 works once, for the next {minutes} minutes. Once {domain} is verified, people \
+				 with an address there may be able to join {organization}. If you didn't ask for \
+				 it, you can ignore this email: nothing changes without it."
+			),
+			preview: format!(
+				"Your code to verify {domain} is {code} — valid for {minutes} minutes."
+			),
+			heading: "Verify your organization's domain",
+			lead: format!(
+				"Enter this one-time code in {app} to verify {domain} for {organization}. It works \
+				 once and expires in {minutes} minutes."
 			),
 		}
 	}
@@ -295,6 +424,90 @@ fn code_mail(info: &SignInCodeEmail<'_>, words: CodeWords) -> RenderedMail {
 		subject: words.subject,
 		text: words.text,
 		html: Some(render_html(&document)),
+	}
+}
+
+/// [`DefaultEmailRenderer`]'s invitation to join an organization.
+fn invitation_mail(info: &InvitationEmail<'_>) -> RenderedMail {
+	let (app, organization, days) = (info.app_name, info.organization, info.expires_days);
+	let who = info.inviter.map_or_else(
+		|| "You've been".to_owned(),
+		|inviter| format!("{inviter} has"),
+	);
+	let role = info.role;
+	let subject = format!("Join {organization} on {app}");
+	let lead = format!(
+		"{who} invited you to join {organization} on {app}, as {} {role}. The link works \
+		 for {days} days, for {} only.",
+		article(role),
+		info.recipient
+	);
+	let text = format!(
+		"{lead}\n\nOpen it to join: {}\n\nIf you weren't expecting it, you can ignore \
+		 this email: nothing happens without you.",
+		info.link
+	);
+	let document = Html()
+		.child(Head().title(&subject))
+		.child(Preview(&lead))
+		.child(
+			Body()
+				.class(
+					"bg-[#f4f4f5] dark:bg-[#09090b] font-sans text-[#18181b] \
+					 dark:text-[#fafafa] py-10 px-4 antialiased",
+				)
+				.child(
+					Container()
+						.class(
+							"max-w-[560px] bg-white dark:bg-[#18181b] rounded-xl border \
+							 border-[#e4e4e7] dark:border-[#27272a] p-8",
+						)
+						.child(Text(app).class(
+							"m-0 mb-5 text-sm font-semibold tracking-wide text-[#52525b] \
+							 dark:text-[#a1a1aa]",
+						))
+						.child(Heading(format!("Join {organization}")).class(
+							"m-0 mb-3 text-2xl font-semibold leading-tight text-[#18181b] \
+							 dark:text-[#fafafa]",
+						))
+						.child(Text(&lead).class(
+							"m-0 mb-6 text-sm leading-relaxed text-[#52525b] \
+							 dark:text-[#d4d4d8]",
+						))
+						.child(Section().class("pt-2 pb-2").child(
+							Button(format!("Join {organization}"), info.link).class(
+								"bg-[#18181b] dark:bg-[#fafafa] text-white \
+									 dark:text-[#18181b] px-5 py-3 rounded-lg text-sm \
+									 font-semibold",
+							),
+						))
+						.child(Hr().class("my-6 border-[#e4e4e7] dark:border-[#27272a]"))
+						.child(
+							Text(
+								"If you weren't expecting this invitation, you can ignore this \
+								 email: nothing happens without you.",
+							)
+							.class(
+								"m-0 text-xs leading-relaxed text-[#71717a] \
+								 dark:text-[#a1a1aa]",
+							),
+						),
+				),
+		);
+
+	RenderedMail {
+		subject,
+		text,
+		html: Some(render_html(&document)),
+	}
+}
+
+/// "a" or "an", for `word`.
+fn article(word: &str) -> &'static str {
+	if word.starts_with(['a', 'e', 'i', 'o', 'u']) {
+		"an"
+	} else {
+		"a"
 	}
 }
 

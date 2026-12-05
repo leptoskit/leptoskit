@@ -1032,6 +1032,7 @@ mod browser {
 	use leptoskit_native::NativeEventSlot;
 	use leptoskit_native::NativeKind;
 	use leptoskit_native::SliderState;
+	use leptoskit_native::memo;
 	use leptoskit_native::remember::ScreenState;
 	use leptoskit_reactive::MemorySharedContext;
 	use leptoskit_reactive::Owner;
@@ -1051,6 +1052,7 @@ mod browser {
 	use crate::vdom::AttrPatch;
 	use crate::vdom::ChildOp;
 	use crate::vdom::Handlers;
+	use crate::vdom::KeptNodes;
 	use crate::vdom::NodePatch;
 	use crate::vdom::ScopedTree;
 	use crate::vdom::VNode;
@@ -1114,16 +1116,42 @@ mod browser {
 
 	/// Compiles `element` for a root whose sheets `styles` keeps, adopting
 	/// the scopes it adds and marking it with the root's first scope.
+	/// Builds and compiles the screen `build` returns, keeping the memoized
+	/// subtrees of `shown`, the tree on screen, that the screen still holds.
 	fn scoped_root(
 		doc: &web_sys::Document,
 		styles: &RefCell<RootStyles>,
-		element: Element,
+		shown: Option<&VNode>,
+		build: impl Fn() -> Element,
 	) -> VNode {
 		let mut styles = styles.borrow_mut();
 		styles.begin(doc);
+		// A kept subtree's scopes must already be in the document, and the
+		// devtools paths of a kept subtree would not follow it as it moves.
+		let kept = shown
+			.filter(|_| styles.keeps() && !cfg!(feature = "devtools"))
+			.map(KeptNodes::collect);
+		let element = match &kept {
+			Some(kept) => {
+				memo::keep(kept.shown());
+				let element = build();
+				memo::release();
+				element
+			}
+			None => build(),
+		};
+		let mut tree = compile_scoped(element, styles.known(), kept.as_ref());
+		if tree.stale {
+			// A kept subtree no longer fits where the screen puts it.
+			tree = compile_scoped(build(), styles.known(), None);
+		}
 		let ScopedTree {
-			mut root, sheets, ..
-		} = compile_scoped(element, styles.known());
+			mut root,
+			sheets,
+			keepable,
+			..
+		} = tree;
+		styles.hold(keepable);
 		styles.sync(doc, &sheets);
 		mark_root(&mut root, styles.scope(&sheets));
 		root
@@ -1974,9 +2002,17 @@ mod browser {
 				cleanup_styles.borrow_mut().remove(&cleanup_doc);
 			});
 			RenderEffect::new(move |_| {
-				let element =
-					leptoskit_native::reactive::defer_regions_scope(|| screen_state.build(&view));
-				let root = scoped_root(&doc, &styles, element);
+				let screen = || {
+					leptoskit_native::reactive::defer_regions_scope(|| screen_state.build(&view))
+				};
+				let shown = state.borrow();
+				let root = scoped_root(
+					&doc,
+					&styles,
+					shown.as_ref().map(|(shown, _)| shown),
+					screen,
+				);
+				drop(shown);
 				let mut slot = state.borrow_mut();
 				if let Some((old_vnode, browser_node)) = slot.as_mut() {
 					if let Some(patch) = diff_node(old_vnode, &root) {
@@ -2097,9 +2133,17 @@ mod browser {
 			let state: MountedSlot = SendWrapper::new(Rc::new(RefCell::new(None)));
 			let styles = SendWrapper::new(Rc::new(RefCell::new(RootStyles::new())));
 			RenderEffect::new(move |_| {
-				let element =
-					leptoskit_native::reactive::defer_regions_scope(|| screen_state.build(&view));
-				let root = scoped_root(&doc, &styles, element);
+				let screen = || {
+					leptoskit_native::reactive::defer_regions_scope(|| screen_state.build(&view))
+				};
+				let shown = state.borrow();
+				let root = scoped_root(
+					&doc,
+					&styles,
+					shown.as_ref().map(|(shown, _)| shown),
+					screen,
+				);
+				drop(shown);
 				let mut slot = state.borrow_mut();
 				if let Some((old_vnode, browser_node)) = slot.as_mut() {
 					if let Some(patch) = diff_node(old_vnode, &root) {

@@ -38,7 +38,9 @@ use axum::response::IntoResponse;
 use axum::response::Response;
 use axum::routing::get;
 use axum::routing::post;
+use leptoskit_db::Id;
 
+use crate::Account;
 use crate::Activity;
 use crate::ActivityQuery;
 use crate::AddEmail;
@@ -59,10 +61,12 @@ use crate::MakeEmailPrimary;
 use crate::MergeAccounts;
 use crate::MergeOffer;
 use crate::MfaStatus;
+use crate::Operator;
 use crate::PasskeyAddedResponse;
 use crate::PasskeyAssertion;
 use crate::PasskeyInfo;
 use crate::PasskeyOptions;
+use crate::PasskeySignals;
 use crate::PasskeyStep;
 use crate::ProveWallet;
 use crate::ProviderFinished;
@@ -84,6 +88,7 @@ use crate::SendCode;
 use crate::Session;
 use crate::SessionResponse;
 use crate::SessionToken;
+use crate::SetDefaultFactor;
 use crate::SignIn;
 use crate::SignInStep;
 use crate::SignedIn;
@@ -183,6 +188,7 @@ impl Auth {
 	/// | `POST /auth/account/delete`          | deletes the account, after step-up                 |
 	/// | `POST /auth/second-factor`           | finishes signing in ([`SecondFactorCode`])          |
 	/// | `GET /auth/mfa`                      | the account's second factors ([`MfaStatus`])        |
+	/// | `POST /auth/mfa/default`             | which is asked first ([`SetDefaultFactor`])         |
 	/// | `POST /auth/step-up`                 | confirms it's still them ([`FactorCode`])           |
 	/// | `POST /auth/totp`                    | starts an authenticator app ([`TotpSetup`])         |
 	/// | `POST /auth/totp/confirm`            | turns it on ([`FactorCode`])                        |
@@ -193,9 +199,11 @@ impl Auth {
 	/// | `POST /auth/passkey/second-factor/…` | the second step with a passkey: `options`, then it |
 	/// | `POST /auth/passkey/step-up/…`       | step-up with a passkey: `options`, then it         |
 	/// | `POST /auth/passkey/register/…`      | adds a passkey: `options`, then it ([`AddPasskey`]) |
+	/// | `POST /auth/passkey/upgrade/…`       | the password manager saves one: `options`, then it |
 	/// | `GET /auth/passkeys`                 | the account's passkeys ([`PasskeyInfo`])            |
 	/// | `POST /auth/passkeys/rename`         | renames one ([`RenamePasskey`])                     |
 	/// | `POST /auth/passkeys/remove`         | removes one, after step-up ([`RemovePasskey`])      |
+	/// | `GET /auth/passkeys/signals`         | for the passkey manager ([`PasskeySignals`])        |
 	/// | `GET /auth/providers`                | third-party providers ([`ProviderInfo`])            |
 	/// | `POST /auth/oauth/start`             | signs in with one ([`StartProviderRequest`])        |
 	/// | `POST /auth/oauth/link`              | connects one to the account, likewise              |
@@ -215,6 +223,11 @@ impl Auth {
 	/// | `POST /auth/wallets/update`          | label, public, signs in ([`UpdateWallet`])          |
 	/// | `POST /auth/wallets/unlink`          | unlinks one ([`UnlinkWallet`])                      |
 	/// | `POST /auth/wallets/sign-in/…`       | signs in: `options`, then it ([`WalletSignIn`])     |
+	/// | `GET /auth/operator/accounts`        | an operator's search ([`AccountSummary`])          |
+	/// | `GET /auth/operator/accounts/{id}`   | an account, to an operator ([`AccountOverview`])   |
+	/// | `GET /auth/operator/accounts/{id}/…` | `activity`, a page at a time ([`Activity`])        |
+	/// | `POST /auth/operator/…/{id}/disable` | disables one ([`DisableAccount`])                  |
+	/// | `POST /auth/operator/…/{id}/…`       | `enable`, `unlock`, `reset-two-step`, `delete`     |
 	///
 	/// The routes a way to sign in needs exist only while
 	/// [`AuthBuilder::sign_in_methods`](crate::AuthBuilder::sign_in_methods)
@@ -222,6 +235,10 @@ impl Auth {
 	/// discover none of it. `GET /auth/password/config` and
 	/// `GET /auth/wallets/config` stay, and say those are off. Without it,
 	/// every route is here.
+	///
+	/// The `/auth/operator` routes, for [`Operator`]s, exist only while
+	/// someone can be one: see
+	/// [`AuthBuilder::operator_roles`](crate::AuthBuilder::operator_roles).
 	///
 	/// In development,
 	/// [`AuthBuilder::dev_mailbox`](crate::AuthBuilder::dev_mailbox)
@@ -253,6 +270,7 @@ impl Auth {
 			.route("/auth/account/delete", post(delete_account))
 			.route("/auth/second-factor", post(second_factor))
 			.route("/auth/mfa", get(mfa))
+			.route("/auth/mfa/default", post(default_factor))
 			.route("/auth/step-up", post(step_up))
 			.route("/auth/totp", post(begin_totp))
 			.route("/auth/totp/confirm", post(confirm_totp))
@@ -268,9 +286,46 @@ impl Auth {
 				.route("/auth/email/verify", post(verify_code));
 		}
 
-		// Whether passwords and wallets work here is always answered, so the
-		// pages can ask before they offer either.
+		#[cfg(feature = "organizations")]
+		if self.has_organizations() {
+			router = organization_routes(router);
+		}
+
+		#[cfg(all(feature = "organizations", feature = "oauth"))]
+		if self.has_organizations() {
+			router = sso_routes(router);
+		}
+
+		if self.has_operators() {
+			router = router
+				.route("/auth/operator/accounts", get(operator_search))
+				.route("/auth/operator/accounts/{id}", get(operator_overview))
+				.route(
+					"/auth/operator/accounts/{id}/activity",
+					get(operator_activity),
+				)
+				.route(
+					"/auth/operator/accounts/{id}/disable",
+					post(operator_disable),
+				)
+				.route("/auth/operator/accounts/{id}/enable", post(operator_enable))
+				.route("/auth/operator/accounts/{id}/unlock", post(operator_unlock))
+				.route(
+					"/auth/operator/accounts/{id}/reset-two-step",
+					post(operator_reset_two_step),
+				)
+				.route("/auth/operator/accounts/{id}/delete", post(operator_delete))
+				.route(
+					"/auth/operator/accounts/{id}/impersonate",
+					post(operator_impersonate),
+				)
+				.route("/auth/impersonate", get(impersonate));
+		}
+
+		// Whether passwords and wallets work here, and which bot check runs,
+		// is always answered, so the pages and clients can ask first.
 		router = router
+			.route("/auth/human-check", get(human_challenge))
 			.route("/auth/password/config", get(password_settings))
 			.route("/auth/wallets/config", get(wallet_settings));
 
@@ -308,9 +363,15 @@ impl Auth {
 					post(passkey_register_options),
 				)
 				.route("/auth/passkey/register", post(passkey_register))
+				.route(
+					"/auth/passkey/upgrade/options",
+					post(passkey_upgrade_options),
+				)
+				.route("/auth/passkey/upgrade", post(passkey_upgrade))
 				.route("/auth/passkeys", get(passkeys))
 				.route("/auth/passkeys/rename", post(rename_passkey))
-				.route("/auth/passkeys/remove", post(remove_passkey));
+				.route("/auth/passkeys/remove", post(remove_passkey))
+				.route("/auth/passkeys/signals", get(passkey_signals));
 		}
 
 		if wallet {
@@ -390,7 +451,12 @@ impl Auth {
 			},
 
 			device_name: None,
-			device_key: cookie(headers, self.device_cookie_name()),
+			device_key: cookie(headers, self.device_cookie_name()).or_else(|| device_key(headers)),
+			human_proof: human_proof(headers),
+			native_app: headers
+				.get(crate::CLIENT_HEADER)
+				.is_some_and(|client| client.as_bytes().eq_ignore_ascii_case(b"native")),
+			actor: None,
 		}
 	}
 
@@ -410,6 +476,12 @@ impl Auth {
 			None => None,
 		};
 
+		// Everything a session signed in as someone else does is the
+		// operator's doing.
+		let request = RequestInfo {
+			actor: resolved.as_ref().and_then(|resolved| resolved.impersonator),
+			..request
+		};
 		let (signed_in, enrolling) = match resolved {
 			Some(resolved) if resolved.enrolling => (None, Some(resolved.signed_in)),
 			Some(resolved) => (Some(resolved.signed_in), None),
@@ -660,7 +732,8 @@ impl Auth {
 	/// the cookie.
 	fn signed_in_response(&self, sign_in: SignIn) -> Response {
 		let tokens = sign_in.tokens();
-		let device_key = sign_in.device_key.clone();
+		// A native app's device key comes in its tokens instead.
+		let device_key = sign_in.device_key.clone().filter(|_| tokens.is_none());
 		let cookie = tokens
 			.is_none()
 			.then(|| self.session_cookie(&sign_in.token));
@@ -691,6 +764,25 @@ fn bearer(headers: &HeaderMap) -> Option<SessionToken> {
 	scheme
 		.eq_ignore_ascii_case("bearer")
 		.then(|| SessionToken::new(token.trim()))
+}
+
+/// A native app's device key, from [`crate::DEVICE_KEY_HEADER`]. One no
+/// server could have made is ignored.
+fn device_key(headers: &HeaderMap) -> Option<SessionToken> {
+	let key = headers.get(crate::DEVICE_KEY_HEADER)?.to_str().ok()?.trim();
+	(!key.is_empty() && key.len() <= 128).then(|| SessionToken::new(key))
+}
+
+/// Proof a person made the request, from [`crate::HUMAN_PROOF_HEADER`].
+/// Turnstile's tokens are at most 2,048 characters; anything longer is
+/// ignored.
+fn human_proof(headers: &HeaderMap) -> Option<String> {
+	let proof = headers
+		.get(crate::HUMAN_PROOF_HEADER)?
+		.to_str()
+		.ok()?
+		.trim();
+	(!proof.is_empty() && proof.len() <= 2048).then(|| proof.to_owned())
 }
 
 fn cookie(headers: &HeaderMap, name: &str) -> Option<SessionToken> {
@@ -849,6 +941,7 @@ impl AuthError {
 			Self::NotEnrolled => (StatusCode::CONFLICT, "not_enrolled"),
 			Self::MfaRequired => (StatusCode::FORBIDDEN, "mfa_required"),
 			Self::PasskeyFailed => (StatusCode::BAD_REQUEST, "passkey_failed"),
+			Self::UnknownPasskey => (StatusCode::NOT_FOUND, "unknown_passkey"),
 			Self::LastSignInMethod => (StatusCode::CONFLICT, "last_sign_in_method"),
 			Self::AlreadyAdded => (StatusCode::CONFLICT, "already_added"),
 			Self::PrimaryEmail => (StatusCode::CONFLICT, "primary_email"),
@@ -866,7 +959,18 @@ impl AuthError {
 			Self::MergeConflict(_) => (StatusCode::CONFLICT, "merge_conflict"),
 			Self::DeleteRefused(_) => (StatusCode::CONFLICT, "delete_refused"),
 			Self::InvalidPassword => (StatusCode::BAD_REQUEST, "invalid_password"),
+			Self::NewDevice => (StatusCode::FORBIDDEN, "new_device"),
+			Self::NotHuman => (StatusCode::FORBIDDEN, "human_check"),
+			Self::AddressNotAllowed(_) => (StatusCode::FORBIDDEN, "address_not_allowed"),
 			Self::WeakPassword(_) => (StatusCode::BAD_REQUEST, "weak_password"),
+			Self::UnavailableFactor(_) => (StatusCode::CONFLICT, "unavailable_factor"),
+			Self::OperatorRefused(_) => (StatusCode::FORBIDDEN, "operator_refused"),
+			Self::OrganizationRefused(_) => (StatusCode::FORBIDDEN, "organization_refused"),
+			Self::SlugTaken => (StatusCode::CONFLICT, "slug_taken"),
+			Self::InvalidInvitation => (StatusCode::NOT_FOUND, "invalid_invitation"),
+			Self::DomainUnproven => (StatusCode::CONFLICT, "domain_unproven"),
+			Self::Dns(_) => (StatusCode::BAD_GATEWAY, "dns"),
+			Self::SsoIssuer(_) => (StatusCode::UNPROCESSABLE_ENTITY, "sso_issuer"),
 			Self::Unsupported(_) => (StatusCode::NOT_IMPLEMENTED, "unsupported"),
 			Self::Mail(_) => (StatusCode::BAD_GATEWAY, "mail"),
 			Self::SignUp(_) => (StatusCode::UNPROCESSABLE_ENTITY, "sign_up"),
@@ -885,6 +989,7 @@ impl AuthError {
 			Self::Mail(_) => "the email couldn't be sent; try again".to_owned(),
 			Self::SignUp(_) => "the account couldn't be created".to_owned(),
 			Self::Provider(_) => "signing in with that account didn't work; try again".to_owned(),
+			Self::Dns(_) => "the domain's DNS records couldn't be read; try again".to_owned(),
 			Self::MergeConflict(_) => {
 				"the other account's data couldn't move here, so nothing changed; try moving only \
 				 its sign-in methods"
@@ -1106,6 +1211,140 @@ impl<S: Send + Sync> FromRequestParts<S> for RequestInfo {
 	}
 }
 
+/// The operator a request is from: its session's owner, or, through an
+/// access token another app of the site's sent, such as the admin's, the
+/// token's person, when it carries [`OPERATE_SCOPE`](crate::OPERATE_SCOPE).
+struct AsOperator(Operator);
+
+impl<S: Send + Sync> FromRequestParts<S> for AsOperator {
+	type Rejection = AuthError;
+
+	async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+		let auth =
+			parts.extensions.get::<Auth>().cloned().ok_or_else(|| {
+				AuthError::Config("add `auth.layer()` to the server's router".into())
+			})?;
+		let current = parts
+			.extensions
+			.get::<CurrentSession>()
+			.ok_or(AuthError::SignedOut)?;
+		let me = current.signed_in.as_ref().ok_or(AuthError::SignedOut)?;
+
+		let operator = match &current.delegation {
+			Some(delegation) => {
+				let operate = delegation
+					.scopes
+					.iter()
+					.any(|scope| scope == crate::OPERATE_SCOPE);
+
+				if !operate {
+					return Err(AuthError::NotAllowed);
+				}
+
+				auth.delegated_operator(me).await?
+			}
+			None => auth.operator(me).await?,
+		};
+
+		Ok(Self(operator))
+	}
+}
+
+async fn operator_search(
+	AsOperator(operator): AsOperator,
+	Query(query): Query<crate::AccountSearch>,
+) -> Result<Json<Vec<crate::AccountSummary>>, AuthError> {
+	Ok(Json(operator.search(&query.q).await?))
+}
+
+async fn operator_overview(
+	AsOperator(operator): AsOperator,
+	Path(account): Path<Id<Account>>,
+) -> Result<Json<crate::AccountOverview>, AuthError> {
+	Ok(Json(operator.overview(account).await?))
+}
+
+async fn operator_activity(
+	AsOperator(operator): AsOperator,
+	Path(account): Path<Id<Account>>,
+	Query(query): Query<ActivityQuery>,
+) -> Result<Json<Vec<Activity>>, AuthError> {
+	Ok(Json(operator.activity(account, query.before).await?))
+}
+
+async fn operator_disable(
+	AsOperator(operator): AsOperator,
+	Path(account): Path<Id<Account>>,
+	request: RequestInfo,
+	Json(body): Json<crate::DisableAccount>,
+) -> Result<StatusCode, AuthError> {
+	operator
+		.disable(account, &body.reason, body.until, &request)
+		.await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+async fn operator_enable(
+	AsOperator(operator): AsOperator,
+	Path(account): Path<Id<Account>>,
+	request: RequestInfo,
+) -> Result<StatusCode, AuthError> {
+	operator.enable(account, &request).await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+async fn operator_unlock(
+	AsOperator(operator): AsOperator,
+	Path(account): Path<Id<Account>>,
+	request: RequestInfo,
+) -> Result<StatusCode, AuthError> {
+	operator.unlock(account, &request).await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+async fn operator_reset_two_step(
+	AsOperator(operator): AsOperator,
+	Path(account): Path<Id<Account>>,
+	request: RequestInfo,
+) -> Result<StatusCode, AuthError> {
+	operator.reset_two_step(account, &request).await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+async fn operator_delete(
+	AsOperator(operator): AsOperator,
+	Path(account): Path<Id<Account>>,
+	request: RequestInfo,
+) -> Result<StatusCode, AuthError> {
+	operator.delete(account, &request).await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+async fn operator_impersonate(
+	AsOperator(operator): AsOperator,
+	Path(account): Path<Id<Account>>,
+	request: RequestInfo,
+) -> Result<Json<crate::ImpersonationLink>, AuthError> {
+	Ok(Json(operator.impersonate(account, &request).await?))
+}
+
+/// Follows an operator's link: the browser, signed in as the operator,
+/// signs in as the account instead, and goes to the site's home page.
+async fn impersonate(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Query(query): Query<crate::ImpersonationQuery>,
+) -> Result<Response, AuthError> {
+	let token = SessionToken::new(query.token);
+	let sign_in = auth.impersonate_with(&token, &me, &request).await?;
+	let mut response = (StatusCode::SEE_OTHER, [(header::LOCATION, "/")]).into_response();
+	response
+		.headers_mut()
+		.insert(header::SET_COOKIE, auth.session_cookie(&sign_in.token));
+	Ok(response)
+}
+
 async fn emails(State(auth): State<Auth>, me: SignedIn) -> Result<Json<Vec<EmailInfo>>, AuthError> {
 	Ok(Json(auth.emails(me.account).await?))
 }
@@ -1254,6 +1493,13 @@ async fn second_factor(
 	Ok(response)
 }
 
+/// The app's bot check's challenge, or `404 not_found` without one.
+async fn human_challenge(
+	State(auth): State<Auth>,
+) -> Result<Json<crate::HumanChallenge>, AuthError> {
+	auth.human_challenge().map(Json).ok_or(AuthError::NotFound)
+}
+
 async fn password_settings(State(auth): State<Auth>) -> Json<crate::PasswordSettings> {
 	Json(auth.password_settings())
 }
@@ -1334,6 +1580,14 @@ async fn mfa(
 	Ok(Json(auth.mfa_status(me.account).await?))
 }
 
+async fn default_factor(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	Json(body): Json<SetDefaultFactor>,
+) -> Result<Json<MfaStatus>, AuthError> {
+	Ok(Json(auth.set_default_factor(&me, body.factor).await?))
+}
+
 async fn step_up(
 	State(auth): State<Auth>,
 	Enrolling(me): Enrolling,
@@ -1391,14 +1645,25 @@ async fn session(
 	State(auth): State<Auth>,
 	Extension(current): Extension<CurrentSession>,
 ) -> Result<Json<SessionResponse>, AuthError> {
-	let session = match current.signed_in.or(current.enrolling) {
+	let session = match current.signed_in.as_ref().or(current.enrolling.as_ref()) {
 		Some(me) => Session::find(&auth.inner.db, me.session)
 			.await?
 			.map(PublicSession::from),
 		None => None,
 	};
+	#[cfg(feature = "organizations")]
+	let organization = match &current.signed_in {
+		Some(me) => auth.active_organization(me).await?,
+		None => None,
+	};
+	#[cfg(not(feature = "organizations"))]
+	let organization = None;
 
-	Ok(Json(SessionResponse { session }))
+	Ok(Json(SessionResponse {
+		impersonated: session.is_some() && current.request.actor.is_some(),
+		session,
+		organization,
+	}))
 }
 
 async fn sign_out(
@@ -1720,11 +1985,37 @@ async fn passkey_register(
 	Ok(Auth::rotated_response(response, cookie))
 }
 
+async fn passkey_upgrade_options(
+	State(auth): State<Auth>,
+	me: SignedIn,
+) -> Result<Json<crate::CreationChallengeResponse>, AuthError> {
+	Ok(Json(auth.begin_passkey_upgrade(&me).await?))
+}
+
+async fn passkey_upgrade(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Json(body): Json<AddPasskey>,
+) -> Result<Json<PasskeyInfo>, AuthError> {
+	Ok(Json(
+		auth.finish_passkey_upgrade(&me, &body.credential, &request)
+			.await?,
+	))
+}
+
 async fn passkeys(
 	State(auth): State<Auth>,
 	Enrolling(me): Enrolling,
 ) -> Result<Json<Vec<PasskeyInfo>>, AuthError> {
 	Ok(Json(auth.passkeys(me.account).await?))
+}
+
+async fn passkey_signals(
+	State(auth): State<Auth>,
+	Enrolling(me): Enrolling,
+) -> Result<Json<PasskeySignals>, AuthError> {
+	Ok(Json(auth.passkey_signals(me.account).await?))
 }
 
 async fn rename_passkey(
@@ -2523,6 +2814,488 @@ fn rpc_error(error: &AuthError) -> leptoskit_rpc::Error {
 		StatusCode::FORBIDDEN => leptoskit_rpc::Error::forbidden(body.message),
 		_ => leptoskit_rpc::Error::server(body.message),
 	}
+}
+
+/// The `/auth/organizations` and `/auth/invitations` routes.
+#[cfg(feature = "organizations")]
+fn organization_routes(router: Router<Auth>) -> Router<Auth> {
+	use axum::routing::patch;
+
+	router
+		.route(
+			"/auth/organizations",
+			get(organizations).post(create_organization),
+		)
+		.route("/auth/organizations/roles", get(organization_roles))
+		.route(
+			"/auth/organizations/suggestions",
+			get(organization_suggestions),
+		)
+		.route(
+			"/auth/organizations/{id}",
+			get(organization)
+				.patch(update_organization)
+				.delete(delete_organization),
+		)
+		.route("/auth/organizations/{id}/members", get(members))
+		.route(
+			"/auth/organizations/{id}/members/{account}",
+			patch(set_member_role).delete(remove_member),
+		)
+		.route("/auth/organizations/{id}/leave", post(leave_organization))
+		.route("/auth/organizations/{id}/join", post(join_organization))
+		.route(
+			"/auth/organizations/{id}/domains",
+			get(organization_domains).post(add_organization_domain),
+		)
+		.route(
+			"/auth/organizations/{id}/domains/{domain}",
+			patch(set_domain_enrollment).delete(remove_organization_domain),
+		)
+		.route(
+			"/auth/organizations/{id}/domains/{domain}/code",
+			post(send_domain_code),
+		)
+		.route(
+			"/auth/organizations/{id}/domains/{domain}/confirm",
+			post(confirm_domain),
+		)
+		.route(
+			"/auth/organizations/{id}/domains/{domain}/check",
+			post(check_domain_record),
+		)
+		.route(
+			"/auth/organizations/{id}/requests",
+			get(membership_requests),
+		)
+		.route(
+			"/auth/organizations/{id}/requests/{request}/accept",
+			post(accept_membership_request),
+		)
+		.route(
+			"/auth/organizations/{id}/requests/{request}/decline",
+			post(decline_membership_request),
+		)
+		.route(
+			"/auth/organizations/{id}/invitations",
+			get(organization_invitations).post(invite),
+		)
+		.route(
+			"/auth/organizations/{id}/invitations/{invitation}",
+			axum::routing::delete(revoke_invitation),
+		)
+		.route("/auth/invitations", get(my_invitations))
+		.route("/auth/invitations/link", post(invitation_for_link))
+		.route("/auth/invitations/accept", post(accept_invitation))
+		.route(
+			"/auth/invitations/{invitation}/accept",
+			post(accept_invitation_by_id),
+		)
+		.route(
+			"/auth/invitations/{invitation}/decline",
+			post(decline_invitation),
+		)
+		.route(
+			"/auth/session/organization",
+			get(active_organization).post(choose_organization),
+		)
+}
+
+#[cfg(feature = "organizations")]
+async fn organizations(
+	State(auth): State<Auth>,
+	me: SignedIn,
+) -> Result<Json<Vec<crate::OrganizationInfo>>, AuthError> {
+	Ok(Json(auth.organizations_of(me.account).await?))
+}
+
+#[cfg(feature = "organizations")]
+async fn create_organization(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Json(body): Json<crate::CreateOrganization>,
+) -> Result<(StatusCode, Json<crate::OrganizationInfo>), AuthError> {
+	let created = auth.create_organization(&me, &body, &request).await?;
+	Ok((StatusCode::CREATED, Json(created)))
+}
+
+#[cfg(feature = "organizations")]
+async fn organization(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	Path(id): Path<Id<crate::Organization>>,
+) -> Result<Json<crate::OrganizationInfo>, AuthError> {
+	Ok(Json(auth.organization(&me, id).await?))
+}
+
+#[cfg(feature = "organizations")]
+async fn update_organization(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	Path(id): Path<Id<crate::Organization>>,
+	Json(body): Json<crate::UpdateOrganization>,
+) -> Result<Json<crate::OrganizationInfo>, AuthError> {
+	Ok(Json(auth.update_organization(&me, id, &body).await?))
+}
+
+#[cfg(feature = "organizations")]
+async fn delete_organization(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Path(id): Path<Id<crate::Organization>>,
+) -> Result<StatusCode, AuthError> {
+	auth.delete_organization(&me, id, &request).await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(feature = "organizations")]
+async fn members(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	Path(id): Path<Id<crate::Organization>>,
+) -> Result<Json<Vec<crate::MemberInfo>>, AuthError> {
+	Ok(Json(auth.members(&me, id).await?))
+}
+
+#[cfg(feature = "organizations")]
+async fn set_member_role(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Path((id, account)): Path<(Id<crate::Organization>, Id<Account>)>,
+	Json(body): Json<crate::ChangeRole>,
+) -> Result<Json<crate::MemberInfo>, AuthError> {
+	Ok(Json(
+		auth.set_member_role(&me, id, account, &body.role, &request)
+			.await?,
+	))
+}
+
+#[cfg(feature = "organizations")]
+async fn remove_member(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Path((id, account)): Path<(Id<crate::Organization>, Id<Account>)>,
+) -> Result<StatusCode, AuthError> {
+	auth.remove_member(&me, id, account, &request).await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(feature = "organizations")]
+async fn leave_organization(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Path(id): Path<Id<crate::Organization>>,
+) -> Result<StatusCode, AuthError> {
+	auth.leave_organization(&me, id, &request).await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(feature = "organizations")]
+async fn organization_invitations(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	Path(id): Path<Id<crate::Organization>>,
+) -> Result<Json<Vec<crate::InvitationInfo>>, AuthError> {
+	Ok(Json(auth.invitations(&me, id).await?))
+}
+
+#[cfg(feature = "organizations")]
+async fn invite(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Path(id): Path<Id<crate::Organization>>,
+	Json(body): Json<crate::InviteMember>,
+) -> Result<(StatusCode, Json<crate::InvitationInfo>), AuthError> {
+	let invitation = auth.invite(&me, id, &body, &request).await?;
+	Ok((StatusCode::CREATED, Json(invitation)))
+}
+
+#[cfg(feature = "organizations")]
+async fn revoke_invitation(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	Path((id, invitation)): Path<(Id<crate::Organization>, Id<crate::Invitation>)>,
+) -> Result<StatusCode, AuthError> {
+	auth.revoke_invitation(&me, id, invitation).await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(feature = "organizations")]
+async fn my_invitations(
+	State(auth): State<Auth>,
+	me: SignedIn,
+) -> Result<Json<Vec<crate::PendingInvitation>>, AuthError> {
+	Ok(Json(auth.my_invitations(&me).await?))
+}
+
+#[cfg(feature = "organizations")]
+async fn organization_roles(
+	State(auth): State<Auth>,
+	_me: SignedIn,
+) -> Result<Json<Vec<crate::RoleInfo>>, AuthError> {
+	Ok(Json(auth.organization_roles()?))
+}
+
+#[cfg(feature = "organizations")]
+async fn invitation_for_link(
+	State(auth): State<Auth>,
+	Json(body): Json<crate::InvitationToken>,
+) -> Result<Json<crate::PendingInvitation>, AuthError> {
+	Ok(Json(auth.invitation_for_link(&body.token).await?))
+}
+
+#[cfg(feature = "organizations")]
+async fn accept_invitation(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Json(body): Json<crate::InvitationToken>,
+) -> Result<Json<crate::OrganizationInfo>, AuthError> {
+	Ok(Json(
+		auth.accept_invitation(&me, &body.token, &request).await?,
+	))
+}
+
+#[cfg(feature = "organizations")]
+async fn accept_invitation_by_id(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Path(invitation): Path<Id<crate::Invitation>>,
+) -> Result<Json<crate::OrganizationInfo>, AuthError> {
+	Ok(Json(
+		auth.accept_invitation_by_id(&me, invitation, &request)
+			.await?,
+	))
+}
+
+#[cfg(feature = "organizations")]
+async fn decline_invitation(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	Path(invitation): Path<Id<crate::Invitation>>,
+) -> Result<StatusCode, AuthError> {
+	auth.decline_invitation(&me, invitation).await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+/// The routes of organizations' single sign-on.
+#[cfg(all(feature = "organizations", feature = "oauth"))]
+fn sso_routes(router: Router<Auth>) -> Router<Auth> {
+	router
+		.route(
+			"/auth/organizations/{id}/sso",
+			get(organization_sso)
+				.post(save_organization_sso)
+				.delete(remove_organization_sso),
+		)
+		.route("/auth/sso/lookup", post(sso_lookup))
+}
+
+#[cfg(all(feature = "organizations", feature = "oauth"))]
+async fn organization_sso(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	Path(id): Path<Id<crate::Organization>>,
+) -> Result<Json<crate::OrganizationSso>, AuthError> {
+	Ok(Json(auth.organization_sso(&me, id).await?))
+}
+
+#[cfg(all(feature = "organizations", feature = "oauth"))]
+async fn save_organization_sso(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Path(id): Path<Id<crate::Organization>>,
+	Json(body): Json<crate::SaveSsoConnection>,
+) -> Result<Json<crate::OrganizationSso>, AuthError> {
+	Ok(Json(
+		auth.save_organization_sso(&me, id, &body, &request).await?,
+	))
+}
+
+#[cfg(all(feature = "organizations", feature = "oauth"))]
+async fn remove_organization_sso(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Path(id): Path<Id<crate::Organization>>,
+) -> Result<StatusCode, AuthError> {
+	auth.remove_organization_sso(&me, id, &request).await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(all(feature = "organizations", feature = "oauth"))]
+async fn sso_lookup(
+	State(auth): State<Auth>,
+	Json(body): Json<crate::SsoLookup>,
+) -> Result<Json<Option<crate::SsoRoute>>, AuthError> {
+	Ok(Json(auth.sso_for_email(&body.email).await?))
+}
+
+#[cfg(feature = "organizations")]
+async fn organization_domains(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	Path(id): Path<Id<crate::Organization>>,
+) -> Result<Json<Vec<crate::DomainInfo>>, AuthError> {
+	Ok(Json(auth.organization_domains(&me, id).await?))
+}
+
+#[cfg(feature = "organizations")]
+async fn add_organization_domain(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Path(id): Path<Id<crate::Organization>>,
+	Json(body): Json<crate::AddDomain>,
+) -> Result<(StatusCode, Json<crate::DomainInfo>), AuthError> {
+	let added = auth
+		.add_organization_domain(&me, id, &body.domain, &request)
+		.await?;
+	Ok((StatusCode::CREATED, Json(added)))
+}
+
+#[cfg(feature = "organizations")]
+async fn set_domain_enrollment(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	Path((id, domain)): Path<(Id<crate::Organization>, Id<crate::OrganizationDomain>)>,
+	Json(body): Json<crate::UpdateDomain>,
+) -> Result<Json<crate::DomainInfo>, AuthError> {
+	Ok(Json(
+		auth.set_domain_enrollment(&me, id, domain, body.enrollment)
+			.await?,
+	))
+}
+
+#[cfg(feature = "organizations")]
+async fn remove_organization_domain(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Path((id, domain)): Path<(Id<crate::Organization>, Id<crate::OrganizationDomain>)>,
+) -> Result<StatusCode, AuthError> {
+	auth.remove_organization_domain(&me, id, domain, &request)
+		.await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(feature = "organizations")]
+async fn send_domain_code(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Path((id, domain)): Path<(Id<crate::Organization>, Id<crate::OrganizationDomain>)>,
+	Json(body): Json<crate::DomainCode>,
+) -> Result<StatusCode, AuthError> {
+	auth.send_domain_code(&me, id, domain, &body, &request)
+		.await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(feature = "organizations")]
+async fn confirm_domain(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Path((id, domain)): Path<(Id<crate::Organization>, Id<crate::OrganizationDomain>)>,
+	Json(body): Json<crate::ConfirmDomain>,
+) -> Result<Json<crate::DomainInfo>, AuthError> {
+	Ok(Json(
+		auth.confirm_domain(&me, id, domain, &body, &request)
+			.await?,
+	))
+}
+
+#[cfg(feature = "organizations")]
+async fn check_domain_record(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Path((id, domain)): Path<(Id<crate::Organization>, Id<crate::OrganizationDomain>)>,
+) -> Result<Json<crate::DomainInfo>, AuthError> {
+	Ok(Json(
+		auth.check_domain_record(&me, id, domain, &request).await?,
+	))
+}
+
+#[cfg(feature = "organizations")]
+async fn organization_suggestions(
+	State(auth): State<Auth>,
+	me: SignedIn,
+) -> Result<Json<Vec<crate::OrganizationSuggestion>>, AuthError> {
+	Ok(Json(auth.organization_suggestions(&me).await?))
+}
+
+#[cfg(feature = "organizations")]
+async fn join_organization(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Path(id): Path<Id<crate::Organization>>,
+) -> Result<Json<crate::JoinOutcome>, AuthError> {
+	Ok(Json(auth.join_organization(&me, id, &request).await?))
+}
+
+#[cfg(feature = "organizations")]
+async fn membership_requests(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	Path(id): Path<Id<crate::Organization>>,
+) -> Result<Json<Vec<crate::MembershipRequestInfo>>, AuthError> {
+	Ok(Json(auth.membership_requests(&me, id).await?))
+}
+
+#[cfg(feature = "organizations")]
+async fn accept_membership_request(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Path((id, asked)): Path<(Id<crate::Organization>, Id<crate::MembershipRequest>)>,
+) -> Result<StatusCode, AuthError> {
+	auth.accept_membership_request(&me, id, asked, &request)
+		.await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(feature = "organizations")]
+async fn decline_membership_request(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	Path((id, asked)): Path<(Id<crate::Organization>, Id<crate::MembershipRequest>)>,
+) -> Result<StatusCode, AuthError> {
+	auth.decline_membership_request(&me, id, asked).await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+/// The organization the session works in: none when signed out.
+#[cfg(feature = "organizations")]
+async fn active_organization(
+	State(auth): State<Auth>,
+	Extension(current): Extension<CurrentSession>,
+) -> Result<Json<Option<crate::ActiveOrganization>>, AuthError> {
+	Ok(Json(match &current.signed_in {
+		Some(me) => auth.active_organization(me).await?,
+		None => None,
+	}))
+}
+
+#[cfg(feature = "organizations")]
+async fn choose_organization(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	Json(body): Json<crate::ChooseOrganization>,
+) -> Result<Json<Option<crate::ActiveOrganization>>, AuthError> {
+	Ok(Json(
+		auth.choose_organization(&me, body.organization_id).await?,
+	))
 }
 
 #[cfg(test)]

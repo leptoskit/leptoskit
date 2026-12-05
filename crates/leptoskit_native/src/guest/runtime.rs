@@ -184,7 +184,10 @@ fn ensure_owner() {
 			created.set();
 			*owner = Some(created);
 			SPAWNER.with(|_| ());
-			leptoskit_reactive::Executor::init_local_custom_executor(GuestExecutor);
+			// Install the runtime's pool only as a fallback: a guest that
+			// already installed its own local executor (such as a scaffold's
+			// `tasks::start()`) polls that pool instead of `guest::poll()`.
+			let _ = leptoskit_reactive::Executor::try_init_local_custom_executor(GuestExecutor);
 		}
 	});
 }

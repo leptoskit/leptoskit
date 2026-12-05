@@ -64,6 +64,7 @@ impl From<Passkey> for PasskeyInfo {
 			id: passkey.id,
 			name: passkey.name,
 			backed_up: passkey.backed_up,
+			automatic: passkey.automatic,
 			created_at: passkey.created_at,
 			last_used_at: passkey.last_used_at,
 		}
@@ -375,7 +376,10 @@ pub(crate) fn ceremony_context<'a>(
 		Purpose::WalletProof => b"wallet-proof",
 		Purpose::WalletSignIn => b"wallet-sign-in",
 		Purpose::PasswordPause => b"password-pause",
-		Purpose::EmailCode | Purpose::SecondFactor | Purpose::AddEmail => b"code",
+		Purpose::Impersonation => b"impersonation",
+		Purpose::EmailCode | Purpose::SecondFactor | Purpose::AddEmail | Purpose::DomainCode => {
+			b"code"
+		}
 	};
 
 	[b"ceremony", purpose, subject.as_bytes(), hash]
@@ -426,6 +430,49 @@ pub(crate) fn attested_aaguid(attestation_object: &[u8]) -> Option<[u8; 16]> {
 		.flatten()
 }
 
+/// The subject of the ceremony in which `session`'s password manager saves
+/// a passkey on its own.
+pub(crate) fn upgrade_subject(session: Id<crate::Session>) -> String {
+	format!("upgrade:{session}")
+}
+
+/// `credential` as `webauthn-rs` checks it, for a passkey the password
+/// manager saved on its own: such a passkey asks the person nothing, so its
+/// flags say no one was present or verified, which `webauthn-rs` refuses.
+/// They're set here, and every other check still applies: the challenge,
+/// the origin, the relying party, and the key. Only an answer whose flags
+/// nothing signs can be read this way, one without attestation, which is
+/// what passkeys are asked for. `None` for any other.
+#[cfg(feature = "passkey")]
+pub(crate) fn unattended(
+	credential: &crate::RegisterPublicKeyCredential,
+) -> Option<crate::RegisterPublicKeyCredential> {
+	use serde_cbor_2::Value;
+
+	/// The user present and user verified flags.
+	const ATTENDED: u8 = 0x01 | 0x04;
+	/// Where the flags are: after the RP ID hash.
+	const FLAGS: usize = 32;
+
+	let Ok(Value::Map(mut object)) =
+		serde_cbor_2::from_slice(credential.response.attestation_object.as_ref())
+	else {
+		return None;
+	};
+
+	if object.get(&Value::Text("fmt".into())) != Some(&Value::Text("none".into())) {
+		return None;
+	}
+
+	let Some(Value::Bytes(data)) = object.get_mut(&Value::Text("authData".into())) else {
+		return None;
+	};
+	*data.get_mut(FLAGS)? |= ATTENDED;
+	let mut credential = credential.clone();
+	credential.response.attestation_object = serde_cbor_2::to_vec(&Value::Map(object)).ok()?.into();
+	Some(credential)
+}
+
 /// The subject of the passkey ceremony for the second step `challenge`.
 pub(crate) fn second_factor_subject(challenge: Id<Challenge>) -> String {
 	format!("second-factor:{challenge}")
@@ -471,6 +518,7 @@ mod ceremonies {
 	use webauthn_rs::prelude::PasskeyRegistration;
 	use webauthn_rs::prelude::Url;
 	use webauthn_rs_proto::ResidentKeyRequirement;
+	use webauthn_rs_proto::UserVerificationPolicy;
 
 	use super::Checked;
 	use super::PasskeyAdded;
@@ -486,9 +534,11 @@ mod ceremonies {
 	use crate::Challenge;
 	use crate::CreationChallengeResponse;
 	use crate::EventKind;
+	use crate::MergedAccount;
 	use crate::NewPasskey;
 	use crate::Passkey;
 	use crate::PasskeyInfo;
+	use crate::PasskeySignals;
 	use crate::PublicKeyCredential;
 	use crate::Purpose;
 	use crate::RecoveryCode;
@@ -584,6 +634,41 @@ mod ceremonies {
 			&self,
 			me: &SignedIn,
 		) -> Result<CreationChallengeResponse> {
+			self.begin_creation(me, &me.session.to_string(), false)
+				.await
+		}
+
+		/// Starts the person's password manager saving a passkey on its own,
+		/// right after a password sign-in: the options for
+		/// `navigator.credentials.create` with `mediation: "conditional"`.
+		/// The browser makes one only when the person just signed in with a
+		/// password it filled in, without asking them anything, and refuses
+		/// quietly otherwise. [`Auth::finish_passkey_upgrade`] keeps it.
+		///
+		/// It needs a fresh sign-in, as adding a passkey does.
+		///
+		/// # Errors
+		///
+		/// [`AuthError::Unsupported`] when the app turned
+		/// [`automatic_passkeys`](crate::AuthBuilder::automatic_passkeys) off,
+		/// or as [`Auth::begin_passkey_registration`].
+		pub async fn begin_passkey_upgrade(
+			&self,
+			me: &SignedIn,
+		) -> Result<CreationChallengeResponse> {
+			self.automatic_passkeys()?;
+			self.begin_creation(me, &super::upgrade_subject(me.session), true)
+				.await
+		}
+
+		/// Starts a passkey for `me`'s account, in the ceremony `subject`:
+		/// one the password manager makes on its own when `automatic`.
+		async fn begin_creation(
+			&self,
+			me: &SignedIn,
+			subject: &str,
+			automatic: bool,
+		) -> Result<CreationChallengeResponse> {
 			let db = &self.inner.db;
 			self.require_fresh(db, me).await?;
 			let existing = keys(db, me.account).await?;
@@ -608,18 +693,105 @@ mod ceremonies {
 			if let Some(selection) = options.public_key.authenticator_selection.as_mut() {
 				selection.resident_key = Some(ResidentKeyRequirement::Required);
 				selection.require_resident_key = true;
+
+				// A password manager saving one on its own asks the person
+				// nothing, and a browser refuses to try when told it must
+				// verify them. Each sign-in with it still has to.
+				if automatic {
+					selection.user_verification = UserVerificationPolicy::Preferred;
+				}
 			}
 
 			let state = serde_json::to_vec(&state)
 				.map_err(|_| AuthError::Config("a passkey couldn't be started".into()))?;
-			self.store_ceremony(
-				db,
-				Purpose::PasskeyRegistration,
-				&me.session.to_string(),
-				&state,
-			)
-			.await?;
+			self.store_ceremony(db, Purpose::PasskeyRegistration, subject, &state)
+				.await?;
 			Ok(options)
+		}
+
+		/// Keeps the passkey the password manager saved on its own for
+		/// [`Auth::begin_passkey_upgrade`]'s options. It signs in like any
+		/// other, but isn't a second step until the account has one the
+		/// person chose, so the session, the account's two-step
+		/// verification, and its recovery codes stay as they were. The
+		/// account is emailed, as for any new passkey.
+		///
+		/// # Errors
+		///
+		/// [`AuthError::PasskeyFailed`] when there's no ceremony to finish, or
+		/// the answer doesn't check out, or the passkey is already someone's;
+		/// or as [`Auth::begin_passkey_upgrade`].
+		pub async fn finish_passkey_upgrade(
+			&self,
+			me: &SignedIn,
+			credential: &RegisterPublicKeyCredential,
+			request: &RequestInfo,
+		) -> Result<PasskeyInfo> {
+			self.automatic_passkeys()?;
+			let db = &self.inner.db;
+			self.require_fresh(db, me).await?;
+			let state = self
+				.take_ceremony(
+					Purpose::PasskeyRegistration,
+					&super::upgrade_subject(me.session),
+					None,
+				)
+				.await?
+				.ok_or(AuthError::PasskeyFailed)?;
+			let state: PasskeyRegistration =
+				serde_json::from_slice(&state).map_err(|_| AuthError::PasskeyFailed)?;
+			let key = super::unattended(credential).and_then(|unattended| {
+				self.webauthn()
+					.ok()?
+					.finish_passkey_registration(&unattended, &state)
+					.ok()
+			});
+			let Some(key) = key else {
+				record(db, Some(me.account), EventKind::PasskeyFailed, request).await?;
+
+				return Err(AuthError::PasskeyFailed);
+			};
+			let aaguid = super::attested_aaguid(credential.response.attestation_object.as_ref());
+			let row = NewPasskey {
+				account_id: me.account,
+				credential_id: key.cred_id().to_vec(),
+				credential: encode(&key)?,
+				name: super::default_passkey_name(aaguid, request),
+				backed_up: Credential::from(key.clone()).backup_state,
+				automatic: true,
+				last_used_at: None,
+			};
+			let tx = db.begin().await?;
+			let result = async {
+				let row = row.insert(&tx).await.map_err(|error| match error {
+					leptoskit_db::DbError::Conflict { .. } => AuthError::PasskeyFailed,
+					error => error.into(),
+				})?;
+				record(&tx, Some(me.account), EventKind::PasskeyAdded, request).await?;
+				Ok(PasskeyInfo::from(row))
+			}
+			.await;
+			let added = finish(tx, result).await?;
+			self.notify(
+				me.account,
+				"A passkey was saved",
+				"Your password manager saved a passkey for your account after you signed in with \
+				 your password, so next time you can sign in with it instead. If that wasn't you, \
+				 sign in, remove it, and sign out everywhere.",
+			)
+			.await;
+			Ok(added)
+		}
+
+		/// Refuses automatic passkeys when the app turned them off.
+		fn automatic_passkeys(&self) -> Result<()> {
+			if self.inner.automatic_passkeys {
+				Ok(())
+			} else {
+				Err(AuthError::Unsupported(
+					"this app doesn't let password managers save passkeys on their own",
+				))
+			}
 		}
 
 		/// Adds the passkey the device made for
@@ -672,6 +844,7 @@ mod ceremonies {
 					credential: encode(&key)?,
 					name: passkey_name(&name).unwrap_or_else(|| "Passkey".to_owned()),
 					backed_up: Credential::from(key.clone()).backup_state,
+					automatic: false,
 					last_used_at: None,
 				}
 				.insert(&tx)
@@ -708,6 +881,56 @@ mod ceremonies {
 			)
 			.await;
 			Ok(added)
+		}
+
+		/// What the signed-in person's passkey manager needs to keep its
+		/// list of their passkeys for this site true: every passkey the
+		/// account has, the user handles they carry, and the name they show.
+		/// [`PasskeySignals`] says how a device uses it.
+		///
+		/// # Errors
+		///
+		/// [`AuthError::Config`] without an origin to be the relying party,
+		/// or when the database fails.
+		pub async fn passkey_signals(&self, account: Id<Account>) -> Result<PasskeySignals> {
+			use base64::Engine as _;
+			use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+
+			self.webauthn()?;
+			let rp_id = self
+				.inner
+				.origin
+				.as_deref()
+				.and_then(|origin| Url::parse(origin).ok())
+				.and_then(|url| url.host_str().map(str::to_owned))
+				.ok_or_else(|| AuthError::Config("passkeys need `[auth] origin`".into()))?;
+			let db = &self.inner.db;
+			let credential_ids = Passkey::query()
+				.filter(|row| row.account_id.eq(account))
+				.order_by(|row| row.created_at.asc())
+				.all(db)
+				.await?
+				.into_iter()
+				.map(|row| URL_SAFE_NO_PAD.encode(row.credential_id))
+				.collect();
+			let merged = MergedAccount::query()
+				.filter(|row| row.survivor_id.eq(account))
+				.order_by(|row| row.merged_at.asc())
+				.all(db)
+				.await?;
+			let user_ids = std::iter::once(account)
+				.chain(merged.into_iter().map(|row| row.absorbed_id))
+				.map(|account| URL_SAFE_NO_PAD.encode(account.uuid().as_bytes()))
+				.collect();
+			let name = crate::mfa::primary_email(db, account)
+				.await?
+				.unwrap_or_else(|| self.inner.app_name.clone());
+			Ok(PasskeySignals {
+				rp_id,
+				user_ids,
+				credential_ids,
+				name,
+			})
 		}
 
 		/// Starts signing in with a passkey, without a username: the device
@@ -775,15 +998,19 @@ mod ceremonies {
 			let (user, credential_id) = webauthn
 				.identify_discoverable_authentication(credential)
 				.map_err(|_| AuthError::PasskeyFailed)?;
+			// A passkey no account has anymore is worth saying so about: the
+			// device's passkey manager can stop offering it.
 			let row = Passkey::query()
 				.filter(|row| row.credential_id.eq(credential_id.to_vec()))
 				.first(db)
 				.await?
-				.ok_or(AuthError::PasskeyFailed)?;
+				.ok_or(AuthError::UnknownPasskey)?;
 
-			// The device says whose passkey it is; it must be the account the
-			// passkey was registered to.
-			if row.account_id.uuid() != user {
+			// The device says whose passkey it is: the account it was added
+			// to, or one since merged into it, which brought it along.
+			if row.account_id.uuid() != user
+				&& self.resolve_merged(Id::from_uuid(user)).await? != row.account_id
+			{
 				return Err(AuthError::PasskeyFailed);
 			}
 
@@ -1017,6 +1244,8 @@ mod unsupported {
 	use crate::Auth;
 	use crate::AuthError;
 	use crate::CreationChallengeResponse;
+	use crate::PasskeyInfo;
+	use crate::PasskeySignals;
 	use crate::PublicKeyCredential;
 	use crate::RegisterPublicKeyCredential;
 	use crate::RequestChallengeResponse;
@@ -1049,6 +1278,26 @@ mod unsupported {
 			_name: Option<&str>,
 			_request: &RequestInfo,
 		) -> Result<PasskeyAdded> {
+			Err(OFF)
+		}
+
+		pub async fn passkey_signals(&self, _account: Id<Account>) -> Result<PasskeySignals> {
+			Err(OFF)
+		}
+
+		pub async fn begin_passkey_upgrade(
+			&self,
+			_me: &SignedIn,
+		) -> Result<CreationChallengeResponse> {
+			Err(OFF)
+		}
+
+		pub async fn finish_passkey_upgrade(
+			&self,
+			_me: &SignedIn,
+			_credential: &RegisterPublicKeyCredential,
+			_request: &RequestInfo,
+		) -> Result<PasskeyInfo> {
 			Err(OFF)
 		}
 

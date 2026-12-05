@@ -552,6 +552,35 @@
 				}
 			]
 		},
+		"AuthAddressesConfig": {
+			"description": "Which email addresses may sign up, be sent codes, and be added to\naccounts, `[auth.addresses]`. Each entry of `allow` and `block` is a\ndomain such as `example.com`, every domain under one as\n`*.example.com`, or one address.",
+			"type": "object",
+			"properties": {
+				"allow": {
+					"description": "Only these may be used, when any are named.",
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"block": {
+					"description": "These may never be used, even when `allow` names them.",
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"block_disposable": {
+					"description": "Refuses the throwaway domains of the bundled\ndisposable-email-domains list.",
+					"type": "boolean"
+				},
+				"block_subaddresses": {
+					"description": "Refuses addresses with a `+tag`, such as `ada+trial2@example.com`.",
+					"type": "boolean"
+				}
+			},
+			"additionalProperties": false
+		},
 		"AuthConfig": {
 			"description": "Sign-in, through `leptoskit::auth`. Secrets are never written here:\neach one is named by the environment variable that holds it.",
 			"type": "object",
@@ -575,6 +604,10 @@
 					"type": "boolean",
 					"default": true
 				},
+				"addresses": {
+					"description": "Which email addresses may be used: only some domains, never some\nothers, no throwaway domains, no `+tag` subaddresses. Everything is\nallowed by default.",
+					"$ref": "#/$defs/AuthAddressesConfig"
+				},
 				"app_name": {
 					"description": "The app's name, as emails say it. Defaults to `app.name`.",
 					"type": [
@@ -582,11 +615,27 @@
 						"null"
 					]
 				},
+				"automatic_passkeys": {
+					"description": "Whether a password manager may save a passkey on its own, right\nafter someone signs in with a password it filled in. On by default.",
+					"type": "boolean",
+					"default": true
+				},
 				"client_ip_header": {
 					"description": "The header a proxy in front of the server puts the client's IP\naddress in, such as `fly-client-ip`.",
 					"type": [
 						"string",
 						"null"
+					]
+				},
+				"human_check": {
+					"description": "A bot check before emailing a code or checking a password, such as\nCloudflare Turnstile. None by default. Needs `leptoskit_auth`'s\n`turnstile` feature.",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/AuthHumanCheckConfig"
+						},
+						{
+							"type": "null"
+						}
 					]
 				},
 				"idle_days": {
@@ -646,6 +695,24 @@
 					"type": "boolean",
 					"default": true
 				},
+				"operator_roles": {
+					"description": "Roles whose holders are operators, who may look people's accounts up\nand disable, enable, unlock, reset two-step verification, or delete\nthem, as the admin's Users area does. The app says who has which\nrole; empty, no one is.",
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"organizations": {
+					"description": "Organizations: people make them, invite others by email, and give\neach member a role. Off unless this table is here. Needs\n`leptoskit_auth`'s `organizations` feature.",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/AuthOrganizationsConfig"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
 				"origin": {
 					"description": "The site's origin, such as `https://myapp.com`. State-changing\nrequests from anywhere else are refused. Only `localhost` may use\nplain `http`.",
 					"type": [
@@ -695,6 +762,44 @@
 					"description": "None.",
 					"type": "string",
 					"const": "never"
+				}
+			]
+		},
+		"AuthHumanCheckConfig": {
+			"description": "A bot check, `[auth.human_check]`: proof a person, not a bot, asked\nfor an emailed code or tried a password.",
+			"type": "object",
+			"properties": {
+				"kind": {
+					"description": "Which check: `turnstile`, Cloudflare Turnstile.",
+					"$ref": "#/$defs/AuthHumanCheckKind"
+				},
+				"native_apps": {
+					"description": "Whether requests that say they come from a native app go through\nwithout the check, since native apps can't run the widget. Anyone\ncan say so, so it lets every client that does through. Off by\ndefault: native apps' emailed codes and passwords then answer\n`human_check`, and only the web signs in that way.",
+					"type": "boolean"
+				},
+				"secret_env": {
+					"description": "The environment variable holding the secret key, which only the\nserver sees. Defaults to `TURNSTILE_SECRET_KEY`.",
+					"type": "string",
+					"default": "TURNSTILE_SECRET_KEY"
+				},
+				"site_key": {
+					"description": "The widget's site key, from the Cloudflare dashboard. It's public:\nthe browser runs the widget with it.",
+					"type": "string"
+				}
+			},
+			"additionalProperties": false,
+			"required": [
+				"kind",
+				"site_key"
+			]
+		},
+		"AuthHumanCheckKind": {
+			"description": "A bot check leptoskit knows.",
+			"oneOf": [
+				{
+					"description": "[Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/).",
+					"type": "string",
+					"const": "turnstile"
 				}
 			]
 		},
@@ -892,6 +997,56 @@
 				}
 			]
 		},
+		"AuthOrganizationsConfig": {
+			"description": "Organizations, `[auth.organizations]`: groups of people sharing the\napp's things, such as a company's workspace. Every member has a role:\n`owner` may do everything, `admin` may change the organization and its\nmembers, `member` may see who else is there, and `roles` adds the app's\nown.",
+			"type": "object",
+			"properties": {
+				"default_role": {
+					"description": "The role an invitation gives unless it names another.",
+					"type": "string",
+					"default": "member"
+				},
+				"dns_resolver": {
+					"description": "The DNS-over-HTTPS resolver (RFC 8484) that reads a domain's `TXT`\nrecord when an organization proves it controls the domain:\nCloudflare's by default.",
+					"type": "string"
+				},
+				"invitation_days": {
+					"description": "Days an invitation's link works.",
+					"type": "integer",
+					"format": "uint32",
+					"default": 7,
+					"minimum": 0
+				},
+				"invitation_page": {
+					"description": "The app's page an invitation's link opens, with its token as the\n`invitation` parameter. The drop-in screens serve `/join`.",
+					"type": "string",
+					"default": "/join"
+				},
+				"max_owned": {
+					"description": "The most organizations one person may make and own.",
+					"type": "integer",
+					"format": "uint32",
+					"default": 10,
+					"minimum": 0
+				},
+				"roles": {
+					"description": "The app's own roles and the permissions each has, such as\n`billing = [\"billing:manage\", \"members:read\"]`. Naming `admin` or\n`member` adds permissions to the built-in role; `owner` already has\nevery permission.",
+					"type": "object",
+					"additionalProperties": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						}
+					}
+				},
+				"self_serve": {
+					"description": "Whether people may make organizations themselves. Off, only the\napp's code makes them.",
+					"type": "boolean",
+					"default": true
+				}
+			},
+			"additionalProperties": false
+		},
 		"AuthPasswordsConfig": {
 			"description": "Passwords, as a way to sign in with the account's email address. Off by\ndefault: passkeys and emailed codes do the same with less to steal.",
 			"type": "object",
@@ -899,6 +1054,11 @@
 				"breach_check": {
 					"description": "Whether new passwords are checked against Have I Been Pwned's list\nof breached passwords. Off by default, since it's a request to\nanother service; only the first 5 characters of the password's\nSHA-1 hash are sent, never the password.",
 					"type": "boolean"
+				},
+				"confirm_new_devices": {
+					"description": "Whether a password on a device that hasn't signed in to the account\nbefore also asks for a code emailed to the address, when the account\nhas no second step. On by default, so a password stolen or reused\nelsewhere signs in on no one else's device.",
+					"type": "boolean",
+					"default": true
 				},
 				"enabled": {
 					"description": "Whether people may set a password and sign in with it.",

@@ -57,6 +57,19 @@ const MOUNTED_ROUTES: [(&str, Option<&str>, Option<&str>); 4] = [
 	),
 ];
 
+/// The route files that mount the organization screens, relative to the
+/// routes directory, for `[auth.organizations]`.
+const ORGANIZATION_ROUTES: [(&str, &str); 2] = [
+	(
+		"organization.rs",
+		include_str!("auth_pages/templates/route_organization.rs"),
+	),
+	(
+		"join.rs",
+		include_str!("auth_pages/templates/route_join.rs"),
+	),
+];
+
 /// The ejected screens, relative to the client crate's `src/`, and whether
 /// each is only for `--idp`. The templates hold every optional part;
 /// [`render`] leaves out the ones a [`Mode`] doesn't write.
@@ -168,6 +181,11 @@ const IDP_TABLE: &str = "
 /// each part's lines between `// leptoskit: <part>` and `// leptoskit: end
 /// <part>`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[expect(
+	clippy::struct_excessive_bools,
+	reason = "each is a part a template keeps or leaves out on its own, and `Mode::ALL` lists \
+	          every combination"
+)]
 pub(crate) struct Mode {
 	/// The screens' source, for `--eject`, in place of the drop-in screens.
 	pub(crate) eject: bool,
@@ -176,23 +194,29 @@ pub(crate) struct Mode {
 	/// Password sign-in, reset, and settings in the ejected screens, for
 	/// `[auth.passwords] enabled`. The drop-in screens ask the server.
 	pub(crate) passwords: bool,
+	/// The organization switcher, the organization page, and the page an
+	/// invitation's link opens, for `[auth.organizations]`. They come as
+	/// drop-in screens only.
+	pub(crate) organizations: bool,
 }
 
 impl Mode {
 	/// Every mode, to recognise a file as another one wrote it.
-	const ALL: [Self; 8] = {
+	const ALL: [Self; 16] = {
 		let mut all = [Self {
 			eject: false,
 			idp: false,
 			passwords: false,
-		}; 8];
+			organizations: false,
+		}; 16];
 		let mut index = 0;
 
-		while index < 8 {
+		while index < 16 {
 			all[index] = Self {
 				eject: index & 1 != 0,
 				idp: index & 2 != 0,
 				passwords: index & 4 != 0,
+				organizations: index & 8 != 0,
 			};
 			index += 1;
 		}
@@ -211,11 +235,15 @@ impl Mode {
 		(self.ejected() || !other.ejected())
 			&& (self.idp || !other.idp)
 			&& (self.passwords || !other.passwords)
+			&& (self.organizations || !other.organizations)
 	}
 
 	/// How many parts this mode writes.
 	fn parts(self) -> u8 {
-		u8::from(self.ejected()) + u8::from(self.idp) + u8::from(self.passwords)
+		u8::from(self.ejected())
+			+ u8::from(self.idp)
+			+ u8::from(self.passwords)
+			+ u8::from(self.organizations)
 	}
 
 	/// What this mode writes that `earlier` didn't, for the report.
@@ -224,6 +252,10 @@ impl Mode {
 			(self.ejected() && !earlier.ejected(), "the screens' source"),
 			(self.idp && !earlier.idp, "what --idp needs"),
 			(self.passwords && !earlier.passwords, "the password fields"),
+			(
+				self.organizations && !earlier.organizations,
+				"the organization screens",
+			),
 		]
 		.into_iter()
 		.filter_map(|(added, part)| added.then_some(part))
@@ -239,6 +271,7 @@ pub(crate) fn render(template: &str, mode: Mode) -> String {
 	let mut out = String::with_capacity(template.len());
 	let mut in_idp = false;
 	let mut in_passwords = false;
+	let mut in_organizations = false;
 
 	for line in template.split_inclusive('\n') {
 		match line.trim() {
@@ -246,8 +279,12 @@ pub(crate) fn render(template: &str, mode: Mode) -> String {
 			"// leptoskit: end idp" => in_idp = false,
 			"// leptoskit: passwords" => in_passwords = true,
 			"// leptoskit: end passwords" => in_passwords = false,
+			"// leptoskit: organizations" => in_organizations = true,
+			"// leptoskit: end organizations" => in_organizations = false,
 
-			_ if (in_idp && !mode.idp) || (in_passwords && !mode.passwords) => {}
+			_ if (in_idp && !mode.idp)
+				|| (in_passwords && !mode.passwords)
+				|| (in_organizations && !mode.organizations) => {}
 			_ => out.push_str(line),
 		}
 	}
@@ -277,12 +314,23 @@ pub(crate) fn routes(mode: Mode) -> Vec<(&'static str, String)> {
 		&MOUNTED_ROUTES
 	};
 
+	let organizations: &[_] = if mode.organizations && !mode.ejected() {
+		&ORGANIZATION_ROUTES
+	} else {
+		&[]
+	};
+
 	table
 		.iter()
 		.filter_map(|(file, base, with_idp)| {
 			let template = if mode.idp { with_idp.or(*base) } else { *base };
 			template.map(|template| (*file, render(template, mode)))
 		})
+		.chain(
+			organizations
+				.iter()
+				.map(|(file, template)| (*file, render(template, mode))),
+		)
 		.collect()
 }
 
@@ -429,6 +477,10 @@ pub fn generate(root: &Path, config: &LeptoskitConfig, options: Options) -> Resu
 			.auth
 			.as_ref()
 			.is_some_and(|auth| auth.passwords.enabled),
+		organizations: config
+			.auth
+			.as_ref()
+			.is_some_and(|auth| auth.organizations.is_some()),
 	};
 	let root = std::fs::canonicalize(root).context("resolve auth project directory")?;
 	let root = root.as_path();
@@ -488,8 +540,13 @@ pub fn generate(root: &Path, config: &LeptoskitConfig, options: Options) -> Resu
 		&mut report,
 	)?;
 
-	if let Some(routes) = routes_dir(root, config) {
-		add_routes(root, config, &routes, mode, force, &mut report)?;
+	let routes = routes_dir(root, config);
+	if let Some(routes) = &routes {
+		add_routes(root, config, routes, mode, force, &mut report)?;
+	}
+
+	if mode.organizations {
+		organization_steps(config, mode, routes.is_some(), &mut report);
 	}
 
 	if config.auth.is_none() {
@@ -534,6 +591,36 @@ pub fn generate(root: &Path, config: &LeptoskitConfig, options: Options) -> Resu
 
 	server(root, config, &layout, idp, force, &mut report)?;
 	Ok(report)
+}
+
+/// What's left for the organization screens: mounting them where the
+/// generator couldn't.
+fn organization_steps(config: &LeptoskitConfig, mode: Mode, routed: bool, report: &mut Report) {
+	if mode.ejected() {
+		report.next.push(
+			"The organization screens come as drop-in ones only: show \
+			 `leptoskit::auth_ui::OrganizationSwitcher`, `OrganizationProfile`, and \
+			 `JoinOrganization` where you like, with leptoskit's `auth-ui` feature."
+				.to_owned(),
+		);
+		return;
+	}
+
+	let page = config
+		.auth
+		.as_ref()
+		.and_then(|auth| auth.organizations.as_ref())
+		.map_or("/join", |organizations| {
+			organizations.invitation_page.as_str()
+		});
+
+	if !routed || page != "/join" {
+		report.next.push(format!(
+			"Invitation links open {page}: show `auth::screens().join(invitation)` there, with \
+			 the link's `?invitation=`, and `auth::screens().organization()` wherever the app \
+			 manages its organization."
+		));
+	}
 }
 
 /// The server's side: its sign-in module and the `auth` feature, when the
@@ -586,7 +673,7 @@ fn server(
 	let other = Mode {
 		eject: true,
 		idp: !idp,
-		passwords: false,
+		..Mode::default()
 	};
 	let file = Template {
 		contents: &contents,
@@ -594,7 +681,7 @@ fn server(
 		mode: Mode {
 			eject: true,
 			idp,
-			passwords: false,
+			..Mode::default()
 		},
 	};
 	write_template(root, &module, &file, force, report)?;
@@ -605,6 +692,16 @@ fn server(
 		.auth
 		.as_ref()
 		.is_some_and(|auth| auth.passwords.enabled);
+	// Turnstile's tokens are checked on the server too.
+	let turnstile = config
+		.auth
+		.as_ref()
+		.is_some_and(|auth| auth.human_check.is_some());
+	// So are organizations.
+	let organizations = config
+		.auth
+		.as_ref()
+		.is_some_and(|auth| auth.organizations.is_some());
 
 	if layout.client.manifest == server.manifest {
 		if !has_feature(manifest, "leptoskit", "server")? {
@@ -623,11 +720,29 @@ fn server(
 					.to_owned(),
 			);
 		}
+		if turnstile && !has_feature(manifest, "leptoskit", "auth-turnstile")? {
+			report.next.push(
+				"A bot check is set up in [auth.human_check]: turn on leptoskit's \
+				 `auth-turnstile` feature for the server's build only, such as through the \
+				 feature your server build turns on."
+					.to_owned(),
+			);
+		}
+		if organizations && !has_feature(manifest, "leptoskit", "auth-organizations")? {
+			report.next.push(
+				"Organizations are on in [auth.organizations]: turn on leptoskit's \
+				 `auth-organizations` feature for the server's build only, such as through the \
+				 feature your server build turns on."
+					.to_owned(),
+			);
+		}
 	} else {
 		let features: Vec<&str> = ["server", "auth"]
 			.into_iter()
 			.chain(idp.then_some("idp"))
 			.chain(passwords.then_some("auth-passwords"))
+			.chain(turnstile.then_some("auth-turnstile"))
+			.chain(organizations.then_some("auth-organizations"))
 			.collect();
 		add_features(root, manifest, &features, report)?;
 	}

@@ -51,7 +51,7 @@ on:
         required: true
         type: string
       preflight_only:
-        description: "Run server-side dry-run preflight only (LK_DEPLOY_PREFLIGHT=1, zero cluster mutations)"
+        description: "Run server-side dry-run + TLS SMTP connectivity preflight only (zero cluster mutations, zero email sent)"
         required: false
         default: false
         type: boolean
@@ -155,6 +155,7 @@ jobs:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
           LK_DEPLOY_PREFLIGHT: ${{ inputs.preflight_only && '1' || '0' }}
           LK_DEPLOY_VERIFY_READYZ: ${{ inputs.preflight_only && '0' || '1' }}
+          LK_DEPLOY_VERIFY_SMTP: "1"
           LK_DEPLOY_NOTIFY_ON_CHANGE: ${{ inputs.preflight_only && '0' || '1' }}
           LK_DEPLOY_ALERT_EMAIL: ${{ vars.LEPTOSKIT_CLOUD_ALERT_EMAIL || '' }}
           RELEASE_TAG: ${{ inputs.release_tag }}

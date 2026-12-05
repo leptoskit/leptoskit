@@ -279,6 +279,91 @@ async fn auth_is_configured_from_leptoskit_toml() {
 		"{failed}"
 	);
 
+	// Address rules.
+	let ruled = AuthConfig {
+		addresses: leptoskit_config::AuthAddressesConfig {
+			block_disposable: true,
+			..leptoskit_config::AuthAddressesConfig::default()
+		},
+		..auth_config.clone()
+	};
+	let auth = Auth::from_config(&db, &config(Some(ruled)))
+		.unwrap()
+		.build()
+		.unwrap();
+	assert!(matches!(
+		auth.send_email_code("x@mailinator.com", &request).await,
+		Err(AuthError::AddressNotAllowed(_))
+	));
+
+	// A bot check: Turnstile, with its secret from the environment and
+	// its host from the origin.
+	#[cfg(feature = "turnstile")]
+	{
+		use leptoskit_config::AuthHumanCheckConfig;
+		use leptoskit_config::AuthHumanCheckKind;
+
+		let turnstile = AuthConfig {
+			human_check: Some(AuthHumanCheckConfig {
+				kind: AuthHumanCheckKind::Turnstile,
+				site_key: "0x4AAAAAAAsitekey".into(),
+				secret_env: "LEPTOSKIT_AUTH_CONFIG_TEST_TURNSTILE".into(),
+				native_apps: false,
+			}),
+			..auth_config.clone()
+		};
+		let missing = Auth::from_config(&db, &config(Some(turnstile.clone()))).unwrap_err();
+		assert!(
+			missing
+				.to_string()
+				.contains("LEPTOSKIT_AUTH_CONFIG_TEST_TURNSTILE"),
+			"{missing}"
+		);
+		unsafe {
+			std::env::set_var("LEPTOSKIT_AUTH_CONFIG_TEST_TURNSTILE", "secret");
+		}
+		let auth = Auth::from_config(&db, &config(Some(turnstile)))
+			.unwrap()
+			.build()
+			.unwrap();
+		assert_eq!(
+			auth.human_challenge().map(|challenge| challenge.site_key),
+			Some("0x4AAAAAAAsitekey".to_owned())
+		);
+		assert!(matches!(
+			auth.send_email_code("ada@example.com", &request).await,
+			Err(AuthError::NotHuman)
+		));
+	}
+
+	// Organizations, with the app's own roles; without the feature,
+	// asking for them says what to turn on.
+	let organized = AuthConfig {
+		organizations: Some(leptoskit_config::AuthOrganizationsConfig {
+			roles: [("billing".to_owned(), vec!["billing:manage".to_owned()])].into(),
+			..leptoskit_config::AuthOrganizationsConfig::default()
+		}),
+		..auth_config.clone()
+	};
+
+	#[cfg(feature = "organizations")]
+	{
+		let auth = Auth::from_config(&db, &config(Some(organized)))
+			.unwrap()
+			.build()
+			.unwrap();
+		assert!(auth.has_organizations());
+	}
+
+	#[cfg(not(feature = "organizations"))]
+	{
+		let error = Auth::from_config(&db, &config(Some(organized))).unwrap_err();
+		assert!(
+			error.to_string().contains("`organizations` feature"),
+			"{error}"
+		);
+	}
+
 	// SMTP is configured the same way.
 	let smtp = AuthConfig {
 		mail: AuthMailConfig {

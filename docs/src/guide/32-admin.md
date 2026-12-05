@@ -9,6 +9,7 @@ The admin is a separate app with its own address, such as `admin.notes.example`.
 - **Infrastructure** shows what's serving, the changes waiting in `leptoskit.toml`, releases, operations, health, backups, and the configuration. Plan, apply, deploy, first release, maintenance, roll back, health checks, and backup verification each ask you to confirm, run on the [deployment service](28-deployment-service.md)'s worker, and are recorded under your name. The page follows each one live, and the work carries on if you close the tab.
 - **Analytics** reads your site's [product analytics](40-product-analytics.md): the web overview, trends, funnels, retention, people, a live event tail, and saved insights on dashboards. Before it's connected, it shows how to connect it rather than empty charts.
 - **Messaging** reads your site's [notifications](notifications/readme.md): how many people a send can reach, who has a device for push, what was sent and how much of it was read, each send's results, and what an audience can be built from. Before it's connected, it says what to set.
+- **Users** looks people up in your site's accounts and helps them: see how they sign in, their devices and what happened lately; disable an account with a reason, enable it, unlock it, reset its two-step verification, delete it, or sign in as its owner to see what they see. It acts as you, through your site's [operators](23-sign-in.md#operators), so it needs the `operate` scope (below).
 - **Learn** has short lessons that tick themselves when they're true of your data: you applied a plan, a backup restored, a typed event arrived, you saved a funnel, you sent a test notification to your own phone. The **Glossary** has the words the admin uses.
 
 Every card has a **Workings** drawer that walks what's on screen back to where it comes from: the `leptoskit.toml` lines that declare it, the `main.tf.json` they generate, the plan OpenTofu makes, the command the worker runs, and the check that says it's done. Press `W` to open it, and `Shift+W` to keep each card's source showing.
@@ -262,7 +263,31 @@ The admin keeps the five minutes it asked for on its own server, with the rest o
 
 A fresh sign-in is only as strong as the way someone signs in at your site. `signed_in_within` says their session there started recently, or, through a provider that says when, that they authenticated there recently. A session your site started with an email code, or with a provider that doesn't send `auth_time`, is dated by when it started, so someone at a laptop left open could start one without any password: with a code from an inbox open in the next tab, or a provider the browser is still signed in to. Sign-ins with a passkey, a password, or a provider your site trusts for `auth_time` prove more; see [what `authenticated_within` proves](23-sign-in.md#a-fresh-sign-in-for-a-dangerous-action).
 
-In the admin, sending a broadcast from the composer asks for one.
+In the admin, sending a broadcast from the composer asks for one, and so does every change in **Users**.
+
+## Help people with their accounts
+
+The **Users** area is your site's [operators](23-sign-in.md#operators), on a screen. The admin keeps no copy of your accounts: it calls your site's `/auth/operator/*` routes with your own access token from your site, so your site decides, on each call, that you're one of its operators. That token needs the `operate` scope, which only your own first-party apps may ask for. Register the admin with it, and turn it on where the admin runs:
+
+```sh
+lk auth idp client add "Notes admin" --first-party --secret-post \
+  --redirect https://admin.notes.example/auth/callback/main \
+  --post-logout-redirect https://admin.notes.example/_leptoskit/admin/sign-in \
+  --scopes openid,email,profile,roles,operate
+
+lk admin serve --operate …
+```
+
+From Rust, it's `MainSite::new(…).operate(true)`. Ask for it only once the registration has it: your site refuses a sign-in that asks for a scope the admin wasn't registered with. A registration can't gain a scope yet, so an admin registered without it is registered again: `lk auth idp client remove` the old one, add it as above, and give the admin the new client ID and secret. Then sign in to the admin again, so it holds a token with the scope. The admin keeps that token, sealed with its session keys, beside the session, and refreshes it as it expires.
+
+Your site's operators are the people its `Roles` hook gives one of `[auth] operator_roles`, `["admin"]` by default, so whoever may open the admin is usually one. Someone who may open the admin but isn't an operator sees why, and nothing else.
+
+- **The list** searches by address, part of one, or an account ID, and shows the newest 50 without a search. Each row says whether the account is disabled or locked.
+- **A person's page** shows their addresses, password, connected accounts, passkeys, authenticator app and backup codes left, wallets, the devices they're signed in on with the place and when each was last used, and their recent activity, with what support did marked **by support**.
+- **Disable** asks why, for other operators, and for how long: until you enable it, or a day, a week, or 30 days. It ends their sessions. **Enable** lets them in again; **Unlock** lifts the lock too many wrong second steps put on them; **Reset two-step** removes their authenticator app, backup codes and passkeys, for someone who lost them; **Delete** asks you to type their address first.
+- **Sign in as them** opens your site as them, in your browser, for an hour. It can't change their sign-in methods or delete the account, everything it does is recorded as yours, and they see it in their activity. Signing out ends it; see [sign in as someone](23-sign-in.md#sign-in-as-someone).
+
+Every change needs a sign-in at your site from the last five minutes, which the admin asks for first, and your site checks it again. Operators can't act on each other's accounts here. Each card's **Workings** shows the call the page made and the `Operator` method behind it.
 
 ## Embed it in your own server
 
@@ -292,7 +317,7 @@ cd crates/leptoskit_admin_pages
 leptoskit build --release --platform web --out /var/lib/notes-admin/client
 ```
 
-Pass that directory to `lk admin serve --client-dir` (or set `LEPTOSKIT_ADMIN_CLIENT_DIR`), or to the library with `.client_dir("/var/lib/notes-admin/client")`. `.embedded_client()` serves the built-in one instead, when the crate came from crates.io. Without it, those pages render and stay as the server drew them: links work, but the theme switch, the account menu and search don't. So far that is Learn, its lessons, the Glossary, Projects, each operation's page, every project tab except Health, the analytics Library, People, and each person's page.
+Pass that directory to `lk admin serve --client-dir` (or set `LEPTOSKIT_ADMIN_CLIENT_DIR`), or to the library with `.client_dir("/var/lib/notes-admin/client")`. `.embedded_client()` serves the built-in one instead, when the crate came from crates.io. Without it, those pages render and stay as the server drew them: links work, but the theme switch, the account menu and search don't. So far that is Learn, its lessons, the Glossary, Projects, each operation's page, every project tab except Health, the analytics Library, People, each person's page, and Users.
 
 ## Try it on your machine
 

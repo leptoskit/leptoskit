@@ -61,10 +61,14 @@ pub enum AuthError {
 	/// set it up or used it: it may only do that, or sign out.
 	#[error("set up two-step verification to continue")]
 	MfaRequired,
-	/// The passkey was refused: unknown, cancelled, for another site, or a
-	/// signature that didn't check out.
+	/// The passkey was refused: cancelled, for another site, or a signature
+	/// that didn't check out.
 	#[error("that passkey didn't work; try again")]
 	PasskeyFailed,
+	/// No account here has that passkey anymore: it was removed, or its
+	/// account deleted. The device's passkey manager can stop offering it.
+	#[error("that passkey no longer signs in here; sign in another way")]
+	UnknownPasskey,
 	/// Removing it would leave the account with no way to sign in, or
 	/// without the second factor it must have.
 	#[error("keep at least one way to sign in, and a second factor if your account needs one")]
@@ -135,9 +139,67 @@ pub enum AuthError {
 	/// never said.
 	#[error("that email and password didn't match")]
 	InvalidPassword,
+	/// The password was right, but this device hasn't signed in to the
+	/// account before, and the account has no second step: a code went to
+	/// the address, and [`Auth::verify_email_code`](crate::Auth) with it
+	/// signs in. A stolen password alone signs in on no new device.
+	#[error("this device is new to your account, so we emailed you a code to confirm it's you")]
+	NewDevice,
+	/// The app's bot check, such as Cloudflare Turnstile, wants proof a
+	/// person made this request, and it came without any, or with proof
+	/// that didn't pass. The client runs the check from
+	/// `GET /auth/human-check` and sends its token as
+	/// [`HUMAN_PROOF_HEADER`](crate::HUMAN_PROOF_HEADER).
+	#[error("we need to check you're a person, not a bot, first")]
+	NotHuman,
+	/// The app's [`AddressRules`](crate::AddressRules) refuse this email
+	/// address: it isn't on the allow list, it's on the block list, it's a
+	/// throwaway one, or it has a `+tag`. The message says which, in
+	/// words.
+	#[error("{0}")]
+	AddressNotAllowed(&'static str),
 	/// A new password breaks a rule.
 	#[error("{0}")]
 	WeakPassword(PasswordProblem),
+	/// The second factor chosen to be asked for first isn't one the
+	/// account has, or is a recovery code, which only stands in for the
+	/// others.
+	#[error("{0}")]
+	UnavailableFactor(&'static str),
+	/// An operator can't do that: the account is an operator's, or the
+	/// operator's own, or the request breaks a rule, such as disabling
+	/// without a reason. The message says which.
+	#[error("{0}")]
+	OperatorRefused(&'static str),
+	/// The organization doesn't allow it: the person's role there may not,
+	/// it would leave the organization without an owner, or the request
+	/// breaks a rule, such as a slug with spaces. The message says which.
+	#[error("{0}")]
+	OrganizationRefused(&'static str),
+	/// Another organization already has that slug.
+	#[error("another organization already has that address; try another")]
+	SlugTaken,
+	/// The invitation's link is wrong, was already answered or taken back,
+	/// or expired.
+	#[error("that invitation doesn't work anymore; ask for a new one")]
+	InvalidInvitation,
+	/// The domain's DNS has no `TXT` record holding the organization's
+	/// token yet. A new record can take a few minutes to be seen.
+	#[error(
+		"that DNS record isn't there yet; check its name and value, and try again in a few \
+		 minutes"
+	)]
+	DomainUnproven,
+	/// The domain's DNS records couldn't be read. The details are for the
+	/// server's logs.
+	#[error("the domain's DNS records couldn't be read: {0}")]
+	Dns(String),
+	/// An organization's single sign-on issuer couldn't be read: no
+	/// discovery document there, one naming another issuer, or one with an
+	/// endpoint that isn't `https`. The message says which, for whoever is
+	/// setting it up.
+	#[error("{0}")]
+	SsoIssuer(String),
 	/// This server or this device can't do that yet, such as passkeys
 	/// without the `passkey` feature.
 	#[error("{0}")]

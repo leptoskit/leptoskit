@@ -52,6 +52,8 @@ pub(crate) struct Resolved {
 	/// Whether its account must have a second factor, and the session
 	/// hasn't used one, so it may only set one up.
 	pub enrolling: bool,
+	/// The operator signed in as the account, when one is.
+	pub impersonator: Option<Id<Account>>,
 }
 
 /// A session that just started: the token for the device, and its row.
@@ -66,8 +68,10 @@ pub struct SignIn {
 	pub session: Session,
 	/// Whether the account was created by this sign-in.
 	pub signed_up: bool,
-	/// A browser's device key, to keep in its device cookie: the one it
-	/// sent, or a new one for a browser signing in here for the first time.
+	/// The device's key: a browser's, to keep in its device cookie, the
+	/// one it sent or a new one for a browser signing in here for the
+	/// first time; a native app's only when it's new, to keep beside its
+	/// refresh token.
 	pub device_key: Option<SessionToken>,
 }
 
@@ -86,6 +90,7 @@ impl SignIn {
 			access_token: self.token.expose().to_owned(),
 			refresh_token: refresh.expose().to_owned(),
 			expires_in: u64::try_from(left).unwrap_or_default(),
+			device_key: self.device_key.as_ref().map(|key| key.expose().to_owned()),
 		})
 	}
 }
@@ -159,6 +164,7 @@ impl Auth {
 		Ok(Some(Resolved {
 			signed_in: signed_in(&session),
 			enrolling,
+			impersonator: session.impersonator_id,
 		}))
 	}
 
@@ -314,10 +320,20 @@ impl Auth {
 	///
 	/// When the database fails.
 	pub async fn devices(&self, me: &SignedIn) -> Result<Vec<Device>> {
+		self.devices_of(me.account, Some(me.session)).await
+	}
+
+	/// `account`'s live sessions, most recently used first, with `current`
+	/// marked.
+	pub(crate) async fn devices_of(
+		&self,
+		account: Id<Account>,
+		current: Option<Id<Session>>,
+	) -> Result<Vec<Device>> {
 		let now = leptoskit_db::now();
 		let sessions = Session::query()
 			.filter(|session| {
-				session.account_id.eq(me.account)
+				session.account_id.eq(account)
 					& session.revoked_at.is_null()
 					& session.expires_at.gt(now)
 					& session.idle_expires_at.gt(now)
@@ -328,7 +344,7 @@ impl Auth {
 
 		Ok(sessions
 			.into_iter()
-			.map(|session| device(session, me.session))
+			.map(|session| device(session, current))
 			.collect())
 	}
 
@@ -401,6 +417,10 @@ impl Auth {
 	///
 	/// [`AuthError::SignedOut`] when the session already ended.
 	pub async fn rotate(&self, me: &SignedIn, request: &RequestInfo) -> Result<SignIn> {
+		if request.actor.is_some() {
+			return Err(AuthError::OperatorRefused(crate::operators::IMPERSONATING));
+		}
+
 		let tx = self.inner.db.begin().await?;
 		let result = async {
 			let ended = Session::update()
@@ -440,7 +460,7 @@ impl Auth {
 	}
 
 	/// Starts a session for `account`, inside the transaction that signed
-	/// it in. A browser signing in here for the first time gets its device
+	/// it in. A device signing in here for the first time gets its device
 	/// key, and a sign-in from a new device on a new network emails the
 	/// account.
 	pub(crate) async fn start_session(
@@ -452,8 +472,11 @@ impl Auth {
 		mfa_at: Option<Timestamp>,
 		request: &RequestInfo,
 	) -> Result<SignIn> {
+		let unfamiliar =
+			self.inner.new_sign_in_notices && self.unfamiliar(connection, account, request).await?;
 		let keyed;
-		let request = if request.transport == Transport::Cookie && request.device_key.is_none() {
+		let new_device = request.device_key.is_none();
+		let request = if new_device {
 			keyed = RequestInfo {
 				device_key: Some(SessionToken::generate()?),
 				..request.clone()
@@ -462,13 +485,13 @@ impl Auth {
 		} else {
 			request
 		};
-		let unfamiliar =
-			self.inner.new_sign_in_notices && self.unfamiliar(connection, account, request).await?;
 		let mut sign_in = self
 			.open_session(connection, account, aal, authenticated_at, mfa_at, request)
 			.await?;
 
-		if request.transport == Transport::Cookie {
+		// A browser's cookie is set again with each sign-in; a native app
+		// keeps its key once it has one.
+		if request.transport == Transport::Cookie || new_device {
 			sign_in.device_key.clone_from(&request.device_key);
 		}
 
@@ -480,12 +503,34 @@ impl Auth {
 		Ok(sign_in)
 	}
 
+	/// Whether `request` comes from a device that has signed in to
+	/// `account` before: one of its sessions, ended or not, has the
+	/// device's key. A device without a key, such as a browser that cleared
+	/// its cookies or a private window, is new each time.
+	pub(crate) async fn known_device(
+		&self,
+		connection: &impl Connection,
+		account: Id<Account>,
+		request: &RequestInfo,
+	) -> Result<bool> {
+		let Some(key) = &request.device_key else {
+			return Ok(false);
+		};
+		let hash = key.hash();
+		let known = Session::query()
+			.filter(|session| session.account_id.eq(account) & session.device_hash.eq(hash))
+			.first(connection)
+			.await?;
+		Ok(known.is_some())
+	}
+
 	/// Whether `request` comes from a device `account` hasn't signed in
 	/// from, on a network it hasn't used: no earlier session has its device
-	/// key (or, for a native app, its name and `User-Agent`), and none was
-	/// used from the same network or city. An account's first sign-in, and
-	/// one whose sessions all predate the noting of addresses, is never
-	/// unfamiliar, nor is a request whose address isn't known.
+	/// key (or, for a native app that sends none, its name and
+	/// `User-Agent`), and none was used from the same network or city. An
+	/// account's first sign-in, and one whose sessions all predate the
+	/// noting of addresses, is never unfamiliar, nor is a request whose
+	/// address isn't known.
 	async fn unfamiliar(
 		&self,
 		connection: &impl Connection,
@@ -511,8 +556,10 @@ impl Auth {
 		let label = request.device();
 		let known_device = earlier.iter().any(|session| match &device_hash {
 			Some(hash) => session.device_hash.as_ref() == Some(hash),
+			// A native app that keeps no key yet is known by its name and
+			// agent; a browser without its cookie is new.
 			None => {
-				session.device_hash.is_none()
+				request.transport == Transport::Bearer
 					&& session.user_agent == agent
 					&& session.device == label
 			}
@@ -591,6 +638,10 @@ impl Auth {
 			),
 		};
 
+		#[cfg(feature = "organizations")]
+		let organization_id = self.starting_organization(connection, account).await?;
+		#[cfg(not(feature = "organizations"))]
+		let organization_id = None;
 		let session = NewSession {
 			account_id: account,
 			token_hash: token.hash(),
@@ -614,6 +665,8 @@ impl Auth {
 				.and_then(|place| place.country.clone()),
 			device_hash: request.device_key.as_ref().map(SessionToken::hash),
 			revoked_at: None,
+			impersonator_id: request.actor,
+			organization_id,
 		}
 		.insert(connection)
 		.await?;
@@ -628,7 +681,10 @@ impl Auth {
 	}
 
 	/// Disables `account`: it can't sign in, and every session it has ends
-	/// now. For moderators and administrators; check that the caller may.
+	/// now. For the app's own code, such as a moderation rule; check that
+	/// the caller may. People disable accounts through
+	/// [`Operator::disable`](crate::Operator::disable), which records who
+	/// and why.
 	///
 	/// # Errors
 	///
@@ -637,11 +693,16 @@ impl Auth {
 		let tx = self.inner.db.begin().await?;
 		let result = async {
 			let now = leptoskit_db::now();
-			Account::update()
+			let disabled = Account::update()
 				.filter(|row| row.id.eq(account) & row.disabled_at.is_null())
 				.set(|row| row.disabled_at, Some(now))
 				.run(&tx)
 				.await?;
+
+			if disabled > 0 {
+				record(&tx, Some(account), EventKind::Disabled, request).await?;
+			}
+
 			end_all(&tx, account, request).await?;
 			Ok(())
 		}
@@ -676,6 +737,8 @@ impl Auth {
 		Account::update()
 			.filter(|row| row.id.eq(account))
 			.set(|row| row.disabled_at, None)
+			.set(|row| row.disabled_reason, None)
+			.set(|row| row.disabled_until, None)
 			.run(&self.inner.db)
 			.await?;
 		Ok(())
@@ -705,9 +768,10 @@ fn same_network(a: IpAddr, b: IpAddr) -> bool {
 	}
 }
 
-/// The title and text of the email about a sign-in from a new device, at
-/// `at`.
-fn new_sign_in_words(app: &str, request: &RequestInfo, at: Timestamp) -> (String, String) {
+/// How an email names the device `request` came from, such as "Firefox
+/// 133 on macOS" or a native app's name for it, and roughly where it was,
+/// such as "Lagos, Nigeria", when the server knew.
+pub(crate) fn device_words(request: &RequestInfo) -> (String, Option<String>) {
 	let agent = Agent::parse(request.user_agent.as_deref().unwrap_or_default());
 	let device = match (agent.browser, agent.version.as_deref(), agent.os) {
 		_ if request.transport == Transport::Bearer => request.device(),
@@ -728,6 +792,14 @@ fn new_sign_in_words(app: &str, request: &RequestInfo, at: Timestamp) -> (String
 				.join(", ")
 		})
 		.filter(|place| !place.is_empty());
+
+	(device, place)
+}
+
+/// The title and text of the email about a sign-in from a new device, at
+/// `at`.
+fn new_sign_in_words(app: &str, request: &RequestInfo, at: Timestamp) -> (String, String) {
+	let (device, place) = device_words(request);
 	let from = match (place, request.ip_text()) {
 		(Some(place), Some(ip)) => format!(" near {place} ({ip})"),
 		(Some(place), None) => format!(" near {place}"),
@@ -774,7 +846,7 @@ fn seen_from(
 }
 
 /// `session` for the list of devices, marked current when it's `current`.
-fn device(session: Session, current: Id<Session>) -> Device {
+fn device(session: Session, current: Option<Id<Session>>) -> Device {
 	let agent = Agent::parse(session.user_agent.as_deref().unwrap_or_default());
 	// A native app signs in with tokens: it has a refresh token, and a
 	// browser's cookie doesn't.
@@ -785,7 +857,7 @@ fn device(session: Session, current: Id<Session>) -> Device {
 	});
 
 	Device {
-		current: session.id == current,
+		current: Some(session.id) == current,
 		browser: agent.browser.filter(|_| !app).map(str::to_owned),
 		browser_version: agent.version.filter(|_| !app),
 		os: agent.os.map(str::to_owned),
@@ -799,7 +871,7 @@ fn device(session: Session, current: Id<Session>) -> Device {
 /// Whether `account` may still be signed in: it exists, and isn't disabled.
 async fn usable(connection: &impl Connection, account: Id<Account>) -> Result<bool> {
 	let account = Account::find(connection, account).await?;
-	Ok(account.is_some_and(|account| account.disabled_at.is_none()))
+	Ok(account.is_some_and(|account| !crate::email::disabled(&account)))
 }
 
 /// Ends every live session of `account`'s, and records it if there were
@@ -910,7 +982,10 @@ mod tests {
 		let system = db.system("test");
 		let account = NewAccount {
 			disabled_at: None,
+			disabled_reason: None,
+			disabled_until: None,
 			locked_until: None,
+			default_factor: None,
 		}
 		.insert(&system)
 		.await
@@ -957,7 +1032,10 @@ mod tests {
 		let system = db.system("test");
 		let account = NewAccount {
 			disabled_at: None,
+			disabled_reason: None,
+			disabled_until: None,
 			locked_until: None,
+			default_factor: None,
 		}
 		.insert(&system)
 		.await

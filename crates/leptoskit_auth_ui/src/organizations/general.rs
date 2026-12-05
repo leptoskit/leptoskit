@@ -1,0 +1,483 @@
+//! The organization page's General page: its name, short name and logo,
+//! its verified domains and single sign-on, leaving it, and deleting it.
+
+use leptoskit_auth::ActiveOrganization;
+use leptoskit_auth::ErrorResponse;
+use leptoskit_auth::Organization;
+use leptoskit_auth::OrganizationInfo;
+use leptoskit_auth::UpdateOrganization;
+use leptoskit_auth::client::OrganizationChanges;
+use leptoskit_auth::client::delete_organization;
+use leptoskit_auth::client::leave_organization;
+use leptoskit_auth::client::update_organization;
+use leptoskit_db::Id;
+use leptoskit_native::Element;
+use leptoskit_native::Keyboard;
+use leptoskit_native::components::Button;
+use leptoskit_native::components::Status;
+use leptoskit_native::components::Text;
+use leptoskit_native::components::TextInput;
+use leptoskit_native::components::View;
+use leptoskit_query::MutateCallbacks;
+use leptoskit_query::MutationHandle;
+use leptoskit_query::use_mutation;
+use leptoskit_reactive::Get;
+use leptoskit_reactive::GetUntracked;
+use leptoskit_reactive::RwSignal;
+use leptoskit_reactive::Set;
+use leptoskit_reactive::With;
+use leptoskit_reactive::WithUntracked;
+use leptoskit_reactive::untrack;
+
+use super::Then;
+use super::logo;
+use crate::Element as Part;
+use crate::parts::field;
+use crate::parts::on_enter;
+use crate::parts::problem;
+use crate::parts::row;
+use crate::parts::section;
+use crate::proof::Proof;
+use crate::use_appearance;
+use crate::use_messages;
+
+/// The permission that changes an organization's profile.
+const UPDATE: &str = "organization:update";
+
+/// The General page's state.
+#[derive(Clone, Copy)]
+pub(super) struct GeneralState {
+	proof: Proof,
+	update: MutationHandle<OrganizationChanges, OrganizationInfo, ErrorResponse>,
+	leave: MutationHandle<Id<Organization>, (), ErrorResponse>,
+	delete: MutationHandle<Id<Organization>, (), ErrorResponse>,
+	/// What's typed in each field, once it's been changed.
+	name: RwSignal<Option<String>>,
+	slug: RwSignal<Option<String>>,
+	image: RwSignal<Option<String>>,
+	saved: RwSignal<bool>,
+	problem: RwSignal<Option<ErrorResponse>>,
+	/// Whether "Leave" asks to be sure.
+	leaving: RwSignal<bool>,
+	/// Whether the form that deletes it is open, and what's typed there.
+	deleting: RwSignal<bool>,
+	typed: RwSignal<String>,
+	/// Why leaving or deleting failed.
+	refused: RwSignal<Option<ErrorResponse>>,
+}
+
+impl GeneralState {
+	pub(super) fn new(proof: Proof) -> Self {
+		Self {
+			proof,
+			update: use_mutation(update_organization()),
+			leave: use_mutation(leave_organization()),
+			delete: use_mutation(delete_organization()),
+			name: RwSignal::new(None),
+			slug: RwSignal::new(None),
+			image: RwSignal::new(None),
+			saved: RwSignal::new(false),
+			problem: RwSignal::new(None),
+			leaving: RwSignal::new(false),
+			deleting: RwSignal::new(false),
+			typed: RwSignal::new(String::new()),
+			refused: RwSignal::new(None),
+		}
+	}
+
+	/// Forgets what was typed, for another organization.
+	pub(super) fn reset(&self) {
+		self.name.set(None);
+		self.slug.set(None);
+		self.image.set(None);
+		self.saved.set(false);
+		self.problem.set(None);
+		self.leaving.set(false);
+		self.deleting.set(false);
+		self.typed.set(String::new());
+		self.refused.set(None);
+		self.update.reset();
+	}
+
+	/// The page's sections, with `domains` after the profile; `left` runs
+	/// once the person is out of it.
+	pub(super) fn view(
+		&self,
+		organization: &ActiveOrganization,
+		domains: Option<Element>,
+		sso: Option<Element>,
+		left: Option<&Then>,
+	) -> Vec<Element> {
+		let messages = use_messages();
+		let owner = organization.role == leptoskit_auth::OWNER_ROLE;
+
+		[section(
+			messages.organization_profile_title(),
+			messages.organization_profile_description(),
+			self.profile(organization),
+		)]
+		.into_iter()
+		.chain(domains)
+		.chain(sso)
+		.chain([section(
+			messages.leave_organization_title(),
+			messages.leave_organization_description(&organization.name),
+			[self.leaving(organization, left.cloned())],
+		)])
+		.chain(owner.then(|| {
+			section(
+				messages.delete_organization_title(),
+				messages.delete_organization_description(),
+				[self.deleting(organization, left)],
+			)
+		}))
+		.collect()
+	}
+
+	/// The name, short name and logo: a form for those who may change
+	/// them, and what they are for everyone else.
+	fn profile(&self, organization: &ActiveOrganization) -> Vec<Element> {
+		let appearance = use_appearance();
+		let messages = use_messages();
+		let image = organization.image_url.as_deref();
+
+		if !organization.can(UPDATE) {
+			return vec![
+				View()
+					.class(appearance.class(Part::MenuHeader))
+					.child(logo(image, &organization.name).aria_hidden(true))
+					.child(row(
+						organization.name.clone(),
+						[],
+						[organization.slug.clone()],
+						[],
+					)),
+			];
+		}
+
+		let this = *self;
+		let id = organization.id;
+		let current = Current {
+			name: organization.name.clone(),
+			slug: organization.slug.clone(),
+			image: organization.image_url.clone().unwrap_or_default(),
+		};
+		let changed = self.changes(&current).is_some();
+		let saving = self.update.is_pending();
+		let save = move || this.save(id, &current);
+		let input = |label: String, value: String, signal: RwSignal<Option<String>>| {
+			TextInput()
+				.aria_label(label)
+				.value(signal.get_untracked().unwrap_or(value))
+				.on_change(move |text| signal.set(Some(text.to_owned())))
+				.on_key(on_enter(save.clone()))
+				.class(appearance.class(Part::Input))
+		};
+		let hinted = |input: Element, hint: String| {
+			View()
+				.class(appearance.class(Part::Field))
+				.child(input)
+				.child(Text(hint).class(appearance.class(Part::Hint)))
+		};
+
+		vec![
+			View()
+				.class(appearance.class(Part::Form))
+				.child(field(
+					messages.organization_name_label(),
+					input(
+						messages.organization_name_label(),
+						organization.name.clone(),
+						self.name,
+					)
+					.aria_required(true)
+					.autocomplete("organization"),
+				))
+				.child(field(
+					messages.organization_slug_label(),
+					hinted(
+						input(
+							messages.organization_slug_label(),
+							organization.slug.clone(),
+							self.slug,
+						)
+						.aria_required(true)
+						.autocomplete("off"),
+						messages.organization_slug_hint(),
+					),
+				))
+				.child(field(
+					messages.organization_logo_label(),
+					hinted(
+						input(
+							messages.organization_logo_label(),
+							organization.image_url.clone().unwrap_or_default(),
+							self.image,
+						)
+						.keyboard(Keyboard::Url)
+						.autocomplete("url")
+						.placeholder("https://"),
+						messages.organization_logo_hint(),
+					),
+				))
+				.children(self.saved.get().then(|| {
+					Status(messages.organization_saved()).class(appearance.class(Part::Notice))
+				}))
+				.children(problem(self.problem.get()))
+				.child(
+					View().class(appearance.class(Part::RowActions)).child(
+						Button(if saving {
+							messages.working()
+						} else {
+							messages.save()
+						})
+						.enabled(!saving && changed)
+						.aria_busy(saving)
+						.on_press(save)
+						.class(appearance.class(Part::PrimaryButton)),
+					),
+				),
+		]
+	}
+
+	/// What differs from `current`, if anything.
+	fn changes(&self, current: &Current) -> Option<UpdateOrganization> {
+		let edited = |signal: RwSignal<Option<String>>, was: &str| {
+			signal
+				.with(|typed| typed.as_deref().map(str::trim).map(str::to_owned))
+				.filter(|typed| typed != was)
+		};
+		let changes = UpdateOrganization {
+			name: edited(self.name, &current.name),
+			slug: edited(self.slug, &current.slug),
+			image_url: edited(self.image, &current.image),
+		};
+
+		(changes != UpdateOrganization::default()).then_some(changes)
+	}
+
+	/// Saves what changed.
+	fn save(&self, organization: Id<Organization>, current: &Current) {
+		let Some(changes) = untrack(|| self.changes(current)) else {
+			return;
+		};
+
+		if self.update.is_pending() {
+			return;
+		}
+
+		let this = *self;
+		self.saved.set(false);
+		self.problem.set(None);
+		self.update.mutate_with(
+			OrganizationChanges {
+				organization,
+				changes,
+			},
+			MutateCallbacks::new()
+				.on_success(move |_| {
+					this.name.set(None);
+					this.slug.set(None);
+					this.image.set(None);
+					this.saved.set(true);
+				})
+				.on_error(move |args| this.problem.set(Some(args.error))),
+		);
+	}
+
+	/// "Leave organization", and then the button that does it.
+	fn leaving(&self, organization: &ActiveOrganization, left: Option<Then>) -> Element {
+		let appearance = use_appearance();
+		let messages = use_messages();
+		let this = *self;
+		let id = organization.id;
+		let busy = self.leave.is_pending() || self.delete.is_pending();
+
+		if !self.leaving.get() {
+			return View().class(appearance.class(Part::RowActions)).child(
+				Button(messages.leave_organization())
+					.enabled(!busy)
+					.on_press(move || {
+						this.close();
+						this.leaving.set(true);
+					})
+					.class(appearance.class(Part::DangerButton)),
+			);
+		}
+
+		let going = self.leave.is_pending();
+
+		View()
+			.class(appearance.class(Part::Form))
+			.children(problem(self.refused.get()))
+			.child(
+				View()
+					.class(appearance.class(Part::RowActions))
+					.child(
+						Button(if going {
+							messages.working()
+						} else {
+							messages.leave_organization_confirm(&organization.name)
+						})
+						.enabled(!busy)
+						.aria_busy(going)
+						.on_press(move || this.leave(id, left.clone()))
+						.class(appearance.class(Part::DangerButton)),
+					)
+					.child(
+						Button(messages.cancel())
+							.enabled(!going)
+							.on_press(move || this.close())
+							.class(appearance.class(Part::LinkButton)),
+					),
+			)
+	}
+
+	/// "Delete organization", and then the form that does it once its name
+	/// is typed.
+	fn deleting(&self, organization: &ActiveOrganization, left: Option<&Then>) -> Element {
+		let appearance = use_appearance();
+		let messages = use_messages();
+		let this = *self;
+		let id = organization.id;
+		let busy = self.leave.is_pending() || self.delete.is_pending();
+
+		if !self.deleting.get() {
+			return View().class(appearance.class(Part::RowActions)).child(
+				Button(messages.delete_organization())
+					.enabled(!busy)
+					.on_press(move || {
+						this.close();
+						this.deleting.set(true);
+					})
+					.class(appearance.class(Part::DangerButton)),
+			);
+		}
+
+		let typed = self.typed;
+		let name = organization.name.clone();
+		let prompt = messages.delete_organization_prompt(&name);
+		let matches = typed.with(|typed| confirms(typed, &name));
+		let deleting = self.delete.is_pending();
+		let send = {
+			let left = left.cloned();
+			let name = name.clone();
+			move || {
+				if typed.with_untracked(|typed| confirms(typed, &name)) {
+					this.delete(id, left.clone());
+				}
+			}
+		};
+
+		View()
+			.class(appearance.class(Part::Form))
+			.child(field(
+				prompt.clone(),
+				TextInput()
+					.aria_label(prompt)
+					.aria_required(true)
+					.autocomplete("off")
+					.placeholder(name)
+					.value(typed.get_untracked())
+					.on_change(move |text| typed.set(text.to_owned()))
+					.on_key(on_enter(send.clone()))
+					.class(appearance.class(Part::Input)),
+			))
+			.children(problem(self.refused.get()))
+			.child(
+				View()
+					.class(appearance.class(Part::RowActions))
+					.child(
+						Button(if deleting {
+							messages.working()
+						} else {
+							messages.delete_organization_confirm()
+						})
+						.enabled(matches && !busy)
+						.aria_busy(deleting)
+						.on_press(send)
+						.class(appearance.class(Part::DangerButton)),
+					)
+					.child(
+						Button(messages.cancel())
+							.enabled(!deleting)
+							.on_press(move || this.close())
+							.class(appearance.class(Part::LinkButton)),
+					),
+			)
+	}
+
+	/// Closes "Leave" and "Delete", keeping nothing typed.
+	fn close(&self) {
+		self.leaving.set(false);
+		self.deleting.set(false);
+		self.typed.set(String::new());
+		self.refused.set(None);
+	}
+
+	/// Leaves the organization; `left` runs after.
+	fn leave(&self, organization: Id<Organization>, left: Option<Then>) {
+		if self.leave.is_pending() {
+			return;
+		}
+
+		let this = *self;
+		self.refused.set(None);
+		self.leave.mutate_with(
+			organization,
+			MutateCallbacks::new()
+				.on_success(move |_| {
+					this.close();
+					if let Some(left) = left {
+						left();
+					}
+				})
+				.on_error(move |args| this.refused.set(Some(args.error))),
+		);
+	}
+
+	/// Deletes the organization, once the person proves it's them if the
+	/// server asks; `left` runs after.
+	fn delete(&self, organization: Id<Organization>, left: Option<Then>) {
+		if self.delete.is_pending() {
+			return;
+		}
+
+		let this = *self;
+		let again = left.clone();
+		self.refused.set(None);
+		self.delete.mutate_with(
+			organization,
+			MutateCallbacks::new()
+				.on_success(move |_| {
+					this.close();
+					if let Some(left) = left {
+						left();
+					}
+				})
+				.on_error(move |args| {
+					if !this.proof.refused(&args.error, move || {
+						this.delete(organization, again.clone());
+					}) {
+						this.refused.set(Some(args.error));
+					}
+				}),
+		);
+	}
+}
+
+/// An organization's profile as it is.
+#[derive(Clone)]
+struct Current {
+	name: String,
+	slug: String,
+	/// Its logo's address, or empty.
+	image: String,
+}
+
+/// Whether `typed` is the organization's name, without regard to case or
+/// the spaces around it.
+fn confirms(typed: &str, name: &str) -> bool {
+	let typed = typed.trim();
+	!typed.is_empty() && typed.to_lowercase() == name.trim().to_lowercase()
+}

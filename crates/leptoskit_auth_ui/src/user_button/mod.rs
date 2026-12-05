@@ -371,7 +371,7 @@ fn avatar(picture: Option<&str>, initials: String) -> Element {
 
 /// Up to two initials: the first and last words of the name, or the first
 /// letter of the address.
-fn initials(name: Option<&str>, who: Option<&str>) -> String {
+pub(crate) fn initials(name: Option<&str>, who: Option<&str>) -> String {
 	let first = |word: &str| word.chars().next().into_iter().flat_map(char::to_uppercase);
 
 	match name.map(|name| name.split_whitespace().collect::<Vec<_>>()) {

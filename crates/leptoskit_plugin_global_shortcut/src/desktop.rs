@@ -356,8 +356,13 @@ mod tests {
 		);
 	}
 
+	/// Held by every test that claims the process-wide owner slot, so tests
+	/// running on parallel threads take turns with it.
+	static OWNER_SLOT: Mutex<()> = Mutex::new(());
+
 	#[test]
 	fn process_owner_slot_is_exclusive_and_released() {
+		let _slot = OWNER_SLOT.lock();
 		let owner = Exclusive::acquire().unwrap();
 		assert!(matches!(Exclusive::acquire(), Err(Error::AlreadyOwned)));
 		drop(owner);
@@ -721,6 +726,7 @@ mod tests {
 		// Exercises the live WAYLAND_DISPLAY / XDG_SESSION_TYPE probe. On X11
 		// (this agent) construction may still fail natively; it must not be
 		// Unavailable from a Wayland false positive.
+		let _slot = OWNER_SLOT.lock();
 		match GlobalShortcuts::with_waker(|| {}) {
 			Ok(owner) => drop(owner),
 			Err(Error::Native(_) | Error::AlreadyOwned) => {}

@@ -44,21 +44,21 @@ use crate::scope::ScopeLike;
 use crate::state::QueryState;
 
 /// The cache every query and mutation lives in, and the API for working with
-/// it outside of a reactive scope.
+/// it outside of components.
 ///
 /// Create one at the root of the app and [`provide`](Self::provide) it;
 /// hooks find it through context and anything else reaches it with
 /// [`use_query_client`].
 ///
 /// ```
+/// use leptoskit_native::Element;
+/// use leptoskit_native::components::View;
 /// use leptoskit_query::QueryClient;
-/// use leptoskit_reactive::prelude::*;
 ///
-/// // Where the app starts: one client for every screen below it.
-/// Owner::new().with(|| {
+/// fn app() -> Element {
 /// 	QueryClient::new().provide();
-/// 	assert!(use_context::<QueryClient>().is_some());
-/// });
+/// 	View() // ...the app's screens
+/// }
 /// ```
 ///
 /// Cloning is cheap: every clone is the same cache.
@@ -124,17 +124,17 @@ impl QueryClient {
 		*self.inner.defaults.write() = defaults;
 	}
 
-	/// Provides the client to the current reactive owner and everything below
-	/// it, and wires it to window focus and network events.
+	/// Provides the client to the component tree and wires it to window
+	/// focus and network events.
 	///
 	/// ```
-	/// use leptoskit_query::QueryClient;
-	/// use leptoskit_reactive::prelude::*;
-	///
-	/// Owner::new().with(|| {
+	/// # use leptoskit_native::Element;
+	/// # use leptoskit_native::components::View;
+	/// # use leptoskit_query::QueryClient;
+	/// fn app() -> Element {
 	/// 	QueryClient::new().provide();
-	/// 	assert!(use_context::<QueryClient>().is_some());
-	/// });
+	/// 	View() // ...the app's screens
+	/// }
 	/// ```
 	pub fn provide(&self) {
 		self.mount();

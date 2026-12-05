@@ -63,7 +63,9 @@ impl Auth {
 
 		builder = locate(builder, auth.location_headers)?
 			.new_sign_in_notices(auth.new_sign_in_email)
-			.account_deletion(auth.account_deletion);
+			.account_deletion(auth.account_deletion)
+			.automatic_passkeys(auth.automatic_passkeys)
+			.operator_roles(auth.operator_roles.iter().map(String::as_str));
 
 		builder = builder.mfa(MfaPolicy {
 			required: auth.mfa == AuthMfa::Required,
@@ -87,9 +89,18 @@ impl Auth {
 			builder = builder.passwords(crate::PasswordOptions {
 				min_length: auth.passwords.min_length,
 				breach_check: auth.passwords.breach_check,
+				confirm_new_devices: auth.passwords.confirm_new_devices,
 			});
 		}
 
+		builder = builder.addresses(crate::AddressRules {
+			allow: auth.addresses.allow.clone(),
+			block: auth.addresses.block.clone(),
+			block_disposable: auth.addresses.block_disposable,
+			block_subaddresses: auth.addresses.block_subaddresses,
+		});
+		builder = human_check(builder, auth)?;
+		builder = organizations(builder, auth)?;
 		builder = providers(builder, auth)?;
 		mailer(builder, auth)
 	}
@@ -272,6 +283,86 @@ fn development_mailbox(_builder: AuthBuilder) -> Result<AuthBuilder> {
 		 mailbox"
 			.into(),
 	))
+}
+
+/// Adds `[auth.human_check]`, with Turnstile's secret from the
+/// environment and the token's host from `[auth] origin`.
+#[cfg(feature = "turnstile")]
+fn human_check(builder: AuthBuilder, auth: &AuthConfig) -> Result<AuthBuilder> {
+	use leptoskit_config::AuthHumanCheckKind;
+
+	let Some(check) = &auth.human_check else {
+		return Ok(builder);
+	};
+
+	match check.kind {
+		AuthHumanCheckKind::Turnstile => {
+			let mut turnstile = crate::Turnstile::new(&check.site_key, env(&check.secret_env)?)
+				.native_apps(check.native_apps);
+
+			if let Some(host) = auth.origin.as_deref().and_then(origin_host) {
+				turnstile = turnstile.hostname(host);
+			}
+
+			Ok(builder.human_check(turnstile))
+		}
+	}
+}
+
+#[cfg(not(feature = "turnstile"))]
+fn human_check(builder: AuthBuilder, auth: &AuthConfig) -> Result<AuthBuilder> {
+	if auth.human_check.is_some() {
+		return Err(AuthError::Config(
+			"[auth.human_check] runs Cloudflare Turnstile; turn on leptoskit_auth's `turnstile` \
+			 feature"
+				.into(),
+		));
+	}
+
+	Ok(builder)
+}
+
+/// Adds `[auth.organizations]`.
+#[cfg(feature = "organizations")]
+#[expect(
+	clippy::unnecessary_wraps,
+	reason = "matches the build without the feature"
+)]
+fn organizations(builder: AuthBuilder, auth: &AuthConfig) -> Result<AuthBuilder> {
+	let Some(organizations) = &auth.organizations else {
+		return Ok(builder);
+	};
+
+	Ok(builder.organizations(crate::OrganizationOptions {
+		self_serve: organizations.self_serve,
+		max_owned: organizations.max_owned,
+		invitation_lifetime: Duration::from_secs(u64::from(organizations.invitation_days) * DAY),
+		invitation_page: organizations.invitation_page.clone(),
+		default_role: organizations.default_role.clone(),
+		roles: organizations.roles.clone(),
+		dns_resolver: organizations.dns_resolver.clone(),
+	}))
+}
+
+#[cfg(not(feature = "organizations"))]
+fn organizations(builder: AuthBuilder, auth: &AuthConfig) -> Result<AuthBuilder> {
+	if auth.organizations.is_some() {
+		return Err(AuthError::Config(
+			"[auth.organizations] needs leptoskit_auth's `organizations` feature".into(),
+		));
+	}
+
+	Ok(builder)
+}
+
+/// The host of an origin such as `https://example.com:8443`.
+#[cfg(feature = "turnstile")]
+fn origin_host(origin: &str) -> Option<&str> {
+	let authority = origin.split_once("://")?.1.trim_end_matches('/');
+	let host = authority
+		.rsplit_once(':')
+		.map_or(authority, |(host, _)| host);
+	(!host.is_empty()).then_some(host)
 }
 
 fn env(name: &str) -> Result<String> {

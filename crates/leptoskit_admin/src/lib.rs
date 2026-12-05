@@ -1,12 +1,14 @@
 //! One admin web app for a leptoskit site: its analytics, its
-//! infrastructure, and lessons in both, signed in through the site's own
-//! sign-in.
+//! infrastructure, its accounts, and lessons, signed in through the site's
+//! own sign-in.
 //!
 //! The admin is its own deployable web app. People sign in on the main
 //! site, which must run `leptoskit_idp` and register the admin as a
 //! first-party app, and only accounts the main site gives the `admin` role
 //! get in. Infrastructure actions run through the deploy console's control
-//! [`Service`], recorded under the signed-in admin's name.
+//! [`Service`], recorded under the signed-in admin's name. With
+//! [`MainSite::operate`], the Users area acts on the main site's accounts as
+//! one of its operators, with the signed-in admin's own access token.
 //!
 //! ```no_run
 //! # async fn run(service: leptoskit_deploy_console::control::Service) -> Result<(), Box<dyn std::error::Error>> {
@@ -41,6 +43,7 @@ mod live;
 mod notifications;
 mod server;
 mod signin;
+mod users;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -92,6 +95,7 @@ pub struct MainSite {
 	client_id: String,
 	client_secret: String,
 	name: Option<String>,
+	operate: bool,
 }
 
 impl MainSite {
@@ -108,6 +112,7 @@ impl MainSite {
 			client_id: client_id.into(),
 			client_secret: client_secret.into(),
 			name: None,
+			operate: false,
 		}
 	}
 
@@ -116,6 +121,18 @@ impl MainSite {
 	#[must_use]
 	pub fn name(mut self, name: impl Into<String>) -> Self {
 		self.name = Some(name.into());
+		self
+	}
+
+	/// Asks the main site for the `operate` scope too, which the admin's
+	/// Users area needs to look people up and act on their accounts there,
+	/// with the signed-in admin's own access token. Register the admin with
+	/// it first (`--scopes openid,email,profile,roles,operate`): a main site
+	/// that didn't refuses the sign-in. Off by default, and the Users area
+	/// then explains how to turn it on.
+	#[must_use]
+	pub fn operate(mut self, operate: bool) -> Self {
+		self.operate = operate;
 		self
 	}
 
@@ -132,6 +149,7 @@ impl std::fmt::Debug for MainSite {
 			.field("issuer", &self.issuer)
 			.field("client_id", &self.client_id)
 			.field("name", &self.name)
+			.field("operate", &self.operate)
 			.finish_non_exhaustive()
 	}
 }
@@ -684,8 +702,16 @@ impl AdminBuilder {
 		.userinfo(true)
 		// Each session is dated by when its owner last signed in at the main
 		// site, so a dangerous action can ask for a fresh sign-in there.
-		.trust_auth_time(true)
-		.scopes(["openid", "email", "profile", "roles"]);
+		.trust_auth_time(true);
+		// The Users area calls the main site with the admin's own token, so
+		// it keeps the token, sealed, beside the session.
+		let provider = if main_site.operate {
+			provider
+				.scopes(["openid", "email", "profile", "roles", "operate"])
+				.store_tokens(true)
+		} else {
+			provider.scopes(["openid", "email", "profile", "roles"])
+		};
 		let mut auth = Auth::builder(&db, keys)
 			.app_name(format!("{} admin", self.app_name))
 			.origin(&origin)
@@ -696,6 +722,11 @@ impl AdminBuilder {
 			})
 			.roles::<access::AdminRoles>()
 			.sign_in_methods([format!("oidc:{}", access::PROVIDER)]);
+
+		let main_site_http: Arc<dyn ProviderHttp> = match &self.http {
+			Some(http) => Arc::new(http.clone()),
+			None => Arc::new(users::Network::new()),
+		};
 
 		if let Some(http) = self.http {
 			auth = auth.provider_http(http);
@@ -728,6 +759,7 @@ impl AdminBuilder {
 			notification_person: self.notification_person,
 			simulated_infrastructure: self.simulated_infrastructure,
 			client,
+			main_site_http,
 		})))
 	}
 }
@@ -757,6 +789,8 @@ pub(crate) struct Inner {
 	pub simulated_infrastructure: bool,
 	/// The pages' browser half.
 	pub client: client::Client,
+	/// How the Users area reaches the main site's operator routes.
+	pub main_site_http: Arc<dyn ProviderHttp>,
 }
 
 impl Admin {

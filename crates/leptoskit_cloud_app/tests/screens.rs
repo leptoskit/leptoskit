@@ -942,6 +942,7 @@ fn fill_account(client: &QueryClient) {
 			"passkeys": 2,
 			"required": false,
 			"password": false,
+			"default_factor": "passkey",
 		}))
 		.expect("an account fixture"),
 	);

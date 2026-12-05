@@ -211,6 +211,8 @@ impl Auth {
 		let tx = self.inner.db.begin().await?;
 		let result = async {
 			(self.inner.on_delete)(&tx, account).await?;
+			#[cfg(feature = "organizations")]
+			self.organizations_before_deleting(&tx, account).await?;
 			let ended = self.take_provider_tokens(&tx, account, None).await?;
 			Account::query()
 				.filter(|row| row.id.eq(account))

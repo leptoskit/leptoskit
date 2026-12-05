@@ -133,6 +133,9 @@ pub struct SignIn {
 	using_password: RwSignal<bool>,
 	/// Whether the code the screen asks for resets a forgotten password.
 	resetting: RwSignal<bool>,
+	/// Whether the code the screen asks for confirms a password on a device
+	/// the account hasn't used.
+	new_device: RwSignal<bool>,
 	password_settings: QueryHandle<PasswordSettings, ErrorResponse>,
 	with_password: MutationHandle<EmailPassword, SignInStep, ErrorResponse>,
 	reset: MutationHandle<PasswordReset, SignInStep, ErrorResponse>,
@@ -205,6 +208,7 @@ impl SignIn {
 			password: RwSignal::new(String::new()),
 			using_password: RwSignal::new(false),
 			resetting: RwSignal::new(false),
+			new_device: RwSignal::new(false),
 			password_settings: use_password_settings(),
 			with_password: use_mutation(sign_in_with_password()),
 			reset: use_mutation(reset_password()),
@@ -344,7 +348,9 @@ impl SignIn {
 			.children(
 				self.passkey
 					.error()
-					.filter(|_| self.asked_for_passkey.get())
+					// A passkey picked from the email field's suggestions
+					// that failed says why too.
+					.filter(|error| self.asked_for_passkey.get() || error.passkey_was_chosen())
 					.map(|error| Alert(passkey_problem(&error)).class("text-sm text-rose-300")),
 			);
 
@@ -467,14 +473,22 @@ impl SignIn {
 			seconds => format!("Try again in {seconds} s"),
 		};
 
+		let status = format!("Check {email} for a code. It works for 10 minutes.");
+		// leptoskit: passwords
+		// A password asked for it, on a device the account hasn't used.
+		let status = if self.new_device.get() {
+			format!(
+				"This device is new to your account, so we sent a code to {email} to confirm \
+				 it's you."
+			)
+		} else {
+			status
+		};
+		// leptoskit: end passwords
+
 		View()
 			.class("gap-3")
-			.child(
-				Status(format!(
-					"Check {email} for a code. It works for 10 minutes."
-				))
-				.class("text-sm text-slate-300"),
-			)
+			.child(Status(status).class("text-sm text-slate-300"))
 			.child(Text("Code").class("text-sm font-semibold"))
 			.child(
 				TextInput()
@@ -789,6 +803,7 @@ impl SignIn {
 		// leptoskit: passwords
 		self.password.set(String::new());
 		self.resetting.set(false);
+		self.new_device.set(false);
 		self.with_password.reset();
 		self.reset.reset();
 		// leptoskit: end passwords
@@ -968,6 +983,7 @@ impl SignIn {
 		self.problem.set(None);
 		self.send.reset();
 		let this = *self;
+		let address = email.clone();
 		self.with_password.mutate_with(
 			EmailPassword { email, password },
 			MutateCallbacks::new()
@@ -981,7 +997,18 @@ impl SignIn {
 						this.second.set(Some(prompt.clone()));
 					}
 				})
-				.on_error(move |failed| {
+				.on_error(move |failed: ErrorArgs<ErrorResponse, EmailPassword, ()>| {
+					// The password was right on a device the account hasn't
+					// used: the code it emailed signs in.
+					if failed.error.error == "new_device" {
+						this.password.set(String::new());
+						this.code.set(String::new());
+						this.new_device.set(true);
+						this.sent_to.set(Some(address.clone()));
+						this.with_password.reset();
+						return;
+					}
+
 					hold_off(this.wait, this.manual, this.countdown, &failed.error);
 				}),
 		);

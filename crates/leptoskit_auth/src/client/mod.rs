@@ -23,9 +23,9 @@
 //! [`use_auth`] re-renders.
 //!
 //! Two-step verification is the same everywhere too: [`use_mfa`] says what's
-//! on; [`enroll_totp`], [`confirm_totp`], [`disable_totp`], and
-//! [`regenerate_recovery_codes`] change it; and [`step_up`] answers the
-//! `step_up_required` that sensitive actions return.
+//! on; [`enroll_totp`], [`confirm_totp`], [`disable_totp`],
+//! [`regenerate_recovery_codes`], and [`set_default_factor`] change it; and
+//! [`step_up`] answers the `step_up_required` that sensitive actions return.
 //!
 //! Solana wallets are the same everywhere too: [`use_wallet_apps`] lists
 //! the wallets this device offers, [`link_wallet`] and [`wallet_sign_in`]
@@ -34,6 +34,11 @@
 //! through the Wallet Standard; a native app answers `unsupported` for the
 //! calls that need a wallet to sign until a native wallet adapter exists,
 //! and manages linked wallets like any other device.
+//!
+//! Organizations are the same everywhere too: [`use_organizations`] and
+//! [`use_active_organization`] say which the person is in and which the
+//! session works in; [`create_organization`], [`choose_organization`],
+//! [`invite_member`], [`accept_invitation`] and the rest change them.
 //!
 //! Every target speaks the `/auth` routes. What differs is where the
 //! session lives, and the client picks that itself:
@@ -61,6 +66,7 @@ pub use protocol::Method;
 use serde::Deserialize;
 use serde::Serialize;
 
+pub use self::organizations::*;
 pub use self::qr::QrCode;
 pub use self::qr::qr_code;
 use crate::Activity;
@@ -105,6 +111,7 @@ mod browser;
 	all(feature = "guest", target_arch = "wasm32"),
 ))]
 mod native;
+mod organizations;
 mod protocol;
 mod qr;
 #[cfg(feature = "ssr")]
@@ -112,6 +119,8 @@ mod server;
 
 #[cfg(all(test, feature = "axum", feature = "sqlite"))]
 mod tests;
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+mod turnstile;
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
 mod wallet_standard;
 
@@ -406,6 +415,7 @@ pub(crate) trait Api: Send + Sync + 'static {
 	fn confirm_totp(&self, code: String) -> Pending<'_, TotpConfirmation>;
 	fn disable_totp(&self) -> Pending<'_, ()>;
 	fn regenerate_recovery_codes(&self) -> Pending<'_, RecoveryCodes>;
+	fn set_default_factor(&self, factor: Factor) -> Pending<'_, MfaStatus>;
 	fn password_settings(&self) -> Pending<'_, PasswordSettings>;
 	fn sign_in_with_password(&self, input: EmailPassword) -> Pending<'_, SignInStep>;
 	fn set_password(&self, password: String) -> Pending<'_, ()>;
@@ -456,6 +466,54 @@ pub(crate) trait Api: Send + Sync + 'static {
 	/// How this device signed in last, kept on the device only.
 	fn last_sign_in(&self) -> Pending<'_, Option<SignInMethod>> {
 		Box::pin(std::future::ready(Ok(None)))
+	}
+	fn organizations(&self) -> Pending<'_, Vec<crate::OrganizationInfo>> {
+		Box::pin(remote::organizations(self))
+	}
+	fn active_organization(&self) -> Pending<'_, Option<crate::ActiveOrganization>> {
+		Box::pin(remote::active_organization(self))
+	}
+	fn members(
+		&self,
+		organization: Id<crate::Organization>,
+	) -> Pending<'_, Vec<crate::MemberInfo>> {
+		Box::pin(remote::members(self, organization))
+	}
+	fn organization_invitations(
+		&self,
+		organization: Id<crate::Organization>,
+	) -> Pending<'_, Vec<crate::InvitationInfo>> {
+		Box::pin(remote::organization_invitations(self, organization))
+	}
+	fn my_invitations(&self) -> Pending<'_, Vec<crate::PendingInvitation>> {
+		Box::pin(remote::my_invitations(self))
+	}
+	fn organization_roles(&self) -> Pending<'_, Vec<crate::RoleInfo>> {
+		Box::pin(remote::organization_roles(self))
+	}
+	fn invitation(&self, token: String) -> Pending<'_, crate::PendingInvitation> {
+		Box::pin(remote::invitation(self, token))
+	}
+	fn organization_domains(
+		&self,
+		organization: Id<crate::Organization>,
+	) -> Pending<'_, Vec<crate::DomainInfo>> {
+		Box::pin(remote::organization_domains(self, organization))
+	}
+	fn membership_requests(
+		&self,
+		organization: Id<crate::Organization>,
+	) -> Pending<'_, Vec<crate::MembershipRequestInfo>> {
+		Box::pin(remote::membership_requests(self, organization))
+	}
+	fn organization_sso(
+		&self,
+		organization: Id<crate::Organization>,
+	) -> Pending<'_, crate::OrganizationSso> {
+		Box::pin(remote::organization_sso(self, organization))
+	}
+	fn organization_suggestions(&self) -> Pending<'_, Vec<crate::OrganizationSuggestion>> {
+		Box::pin(remote::organization_suggestions(self))
 	}
 	fn send(&self, method: Method, path: String, body: Option<String>)
 	-> Pending<'_, HttpResponse>;
@@ -739,6 +797,19 @@ pub fn regenerate_recovery_codes() -> MutationScope<(), RecoveryCodes, ErrorResp
 	MutationScope::new(|()| async { api().regenerate_recovery_codes().await })
 		.with_on_success_async(|args| async move {
 			args.client.invalidate_scope(&mfa()).await;
+		})
+}
+
+/// Makes a factor the one the second step of signing in, and step-up,
+/// start with: [`Factor::Passkey`] or [`Factor::Totp`]. On success, the
+/// two-step query holds the new status.
+///
+/// Fails with `unavailable_factor` when the account doesn't have that
+/// factor, or for recovery codes.
+pub fn set_default_factor() -> MutationScope<Factor, MfaStatus, ErrorResponse> {
+	MutationScope::new(|factor: Factor| async move { api().set_default_factor(factor).await })
+		.with_on_success(|args| {
+			args.client.set_query_data(&mfa(), (), args.data);
 		})
 }
 

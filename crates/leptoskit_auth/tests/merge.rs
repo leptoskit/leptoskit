@@ -938,8 +938,10 @@ async fn the_other_accounts_passkey_is_what_proves_it() {
 
 	let mut absorbed = Browser::default();
 	email_sign_in(&app, &mut absorbed, "old@example.com").await;
+	let old = account_of(&mut absorbed, &app).await;
 	let mut survivor = Browser::default();
 	email_sign_in(&app, &mut survivor, "ada@example.com").await;
+	let ada = account_of(&mut survivor, &app).await;
 
 	// The other account adds a passkey.
 	let mut device = passkey::SoftPasskey::new(ORIGIN);
@@ -1036,6 +1038,43 @@ async fn the_other_accounts_passkey_is_what_proves_it() {
 		.await;
 	assert_eq!(merged.status(), StatusCode::NO_CONTENT);
 	assert_eq!(survivor.offer(&app).await, None);
+
+	// The passkey came along under the other account's user handle, and
+	// signs in on its own, as the account it's part of now.
+	let mut later = Browser::default();
+	let started: leptoskit_auth::PasskeyOptions = serde_json::from_value(
+		json_body(
+			later
+				.post(&app, "/auth/passkey/sign-in/options", json!({}))
+				.await,
+		)
+		.await,
+	)
+	.unwrap();
+	let signed_in = later
+		.post(
+			&app,
+			"/auth/passkey/sign-in",
+			json!({ "credential": device.sign(&started.options) }),
+		)
+		.await;
+	assert_eq!(signed_in.status(), StatusCode::OK);
+	assert_eq!(account_of(&mut later, &app).await, ada);
+
+	// Its passkey manager hears of both handles, so the passkey shows this
+	// account's name too.
+	let signals: leptoskit_auth::PasskeySignals =
+		serde_json::from_value(json_body(later.get(&app, "/auth/passkeys/signals").await).await)
+			.unwrap();
+	let handle = |account: Id<Account>| {
+		base64::Engine::encode(
+			&base64::engine::general_purpose::URL_SAFE_NO_PAD,
+			account.uuid().as_bytes(),
+		)
+	};
+	assert_eq!(signals.user_ids, [handle(ada), handle(old)]);
+	assert_eq!(signals.credential_ids.len(), 1);
+	assert_eq!(signals.name, "ada@example.com");
 }
 
 #[tokio::test]
@@ -1050,4 +1089,88 @@ async fn an_offer_for_an_account_that_is_gone_is_no_offer() {
 		.unwrap();
 
 	assert_eq!(pair.survivor.offer(&app).await, None);
+}
+
+#[cfg(feature = "organizations")]
+#[tokio::test]
+async fn a_merge_brings_the_other_accounts_organizations() {
+	use leptoskit_auth::Membership;
+
+	let cluster = PostgresCluster::start();
+
+	for db in databases(cluster.as_ref()).await {
+		let app = app_with(&db, |builder| {
+			builder
+				.on_merge::<User>()
+				.organizations(leptoskit_auth::OrganizationOptions::default())
+		});
+		let mut pair = pair(&app, &db).await;
+
+		// The other account owns one alone, and one where the survivor is a
+		// member.
+		let mut made = Vec::new();
+
+		for name in ["Old", "Shared"] {
+			let created = pair
+				.absorbed
+				.post(&app, "/auth/organizations", json!({ "name": name }))
+				.await;
+			assert_eq!(created.status(), StatusCode::CREATED);
+			made.push(json_body(created).await["id"].as_str().unwrap().to_owned());
+		}
+
+		let invited = pair
+			.absorbed
+			.post(
+				&app,
+				&format!("/auth/organizations/{}/invitations", made[1]),
+				json!({ "email": "ada@example.com" }),
+			)
+			.await;
+		assert_eq!(invited.status(), StatusCode::CREATED);
+		let mail = app.mailbox.latest_to("ada@example.com").unwrap();
+		let token = mail.text.split_once("invitation=").unwrap().1;
+		let token = token.split_whitespace().next().unwrap();
+		let joined = pair
+			.survivor
+			.post(&app, "/auth/invitations/accept", json!({ "token": token }))
+			.await;
+		assert_eq!(json_body(joined).await["role"], "member");
+
+		let merged = pair
+			.survivor
+			.post(
+				&app,
+				"/auth/merge",
+				json!({ "mode": "bring_data", "confirm": true }),
+			)
+			.await;
+		assert_eq!(merged.status(), StatusCode::NO_CONTENT);
+
+		// Both are the survivor's now, as their owner, once each.
+		let system = db.system("test: memberships");
+		let mut roles: Vec<(String, String)> = Membership::query()
+			.filter(|row| row.account_id.eq(pair.survivor_id))
+			.all(&system)
+			.await
+			.unwrap()
+			.into_iter()
+			.map(|membership| (membership.organization_id.to_string(), membership.role))
+			.collect();
+		roles.sort();
+		let mut expected: Vec<(String, String)> = made
+			.into_iter()
+			.map(|id| (id, "owner".to_owned()))
+			.collect();
+		expected.sort();
+		assert_eq!(roles, expected);
+		assert_eq!(
+			Membership::query()
+				.filter(|row| row.account_id.eq(pair.absorbed_id))
+				.count(&system)
+				.await
+				.unwrap(),
+			0
+		);
+	}
 }

@@ -488,10 +488,12 @@ impl Tailwind {
 			.map(|rule| rule.class.as_str())
 	}
 
-	/// Structural contracts prohibit scrollable descendants of buttons at
-	/// every breakpoint, including rules inactive in the current environment.
+	/// Whether any rule, active here or not, lets the element scroll, as
+	/// `overflow-scroll` does. Structural contracts prohibit scrollable
+	/// descendants of buttons at every breakpoint.
 	#[inline]
-	pub(crate) fn may_scroll(&self) -> bool {
+	#[must_use]
+	pub fn may_scroll(&self) -> bool {
 		self.0
 			.as_deref()
 			.is_some_and(|inner| inner.flags & FLAG_MAY_SCROLL != 0)
@@ -631,7 +633,7 @@ impl Tailwind {
 	}
 
 	/// Generates utilities restricted to a trusted CSS selector, such as
-	/// `[data-lk-style="hash"]`, so independent component styles cannot
+	/// `.lk-<hash>`, so independent component styles cannot
 	/// conflict.
 	///
 	/// `scope` is a selector supplied by the web adapter, not a utility value.

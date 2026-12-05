@@ -1786,8 +1786,12 @@ impl Element {
 	/// in a kept element. Elements that rebuild their own children, such as
 	/// [`For`](crate::reactive::For), are always built.
 	///
-	/// Renderers other than the native guest build the element every time,
-	/// so `memo` changes how much work a frame does, never what it shows.
+	/// The web renderer keeps the elements it shows the same way, except one
+	/// that holds something tied to the rest of the screen: a value bound
+	/// with [`Element::text_from`], an id, a text field or other input, a
+	/// focus, scroll or reveal request, or an overlay. Other renderers build
+	/// the element every time, so there `memo` changes how much work a frame
+	/// does, never what it shows.
 	///
 	/// ```
 	/// use leptoskit_native::Element;
@@ -3229,6 +3233,20 @@ impl Element {
 	#[must_use]
 	pub fn memo_hash(&self) -> Option<u64> {
 		self.memo.map(Memo::hash)
+	}
+
+	/// The element as [`memo::keep`](crate::memo::keep) names it, when
+	/// [`Element::memo`] built it: a renderer that keeps what it shows hands
+	/// it to its next render, which may then skip the build.
+	#[must_use]
+	pub fn shown_memo(&self) -> Option<crate::memo::Shown> {
+		self.memo
+			.filter(|memo| !memo.skipped())
+			.map(|memo| crate::memo::Shown {
+				hash: memo.hash(),
+				kind: self.kind,
+				keying: self.keying,
+			})
 	}
 
 	/// Recognizers for pointers that hit this element.

@@ -1278,6 +1278,9 @@ fn the_auth_table_reads_where_requests_come_from_and_its_switches() {
 	assert!(!quiet.auth.expect("auth").new_sign_in_email);
 	let kept = load("auth_kept", "[auth]\naccount_deletion = false\n").expect("load");
 	assert!(!kept.auth.expect("auth").account_deletion);
+	assert!(auth.automatic_passkeys, "on unless turned off");
+	let asked = load("auth_asked", "[auth]\nautomatic_passkeys = false\n").expect("load");
+	assert!(!asked.auth.expect("auth").automatic_passkeys);
 }
 
 #[test]
@@ -1660,6 +1663,115 @@ fn passwords_are_off_unless_turned_on() {
 	assert!(passwords.enabled && passwords.breach_check);
 
 	assert_eq!(passwords.min_length, 8);
+}
+
+#[test]
+fn a_bot_check_is_off_unless_set_up() {
+	let config = load("auth_no_human_check", "[auth]\n").expect("load");
+	assert_eq!(config.auth.expect("auth").human_check, None);
+	let config = load(
+		"auth_turnstile",
+		"[auth.human_check]\nkind = \"turnstile\"\nsite_key = \"0x4AAAAAAA\"\n",
+	)
+	.expect("load");
+	let check = config.auth.expect("auth").human_check.expect("human_check");
+	assert_eq!(check.kind, leptoskit_config::AuthHumanCheckKind::Turnstile);
+	assert_eq!(check.site_key, "0x4AAAAAAA");
+	assert_eq!(check.secret_env, "TURNSTILE_SECRET_KEY");
+	assert!(!check.native_apps);
+
+	let config = load(
+		"auth_addresses",
+		"[auth.addresses]\nallow = [\"example.com\", \"*.example.org\", \"ada@gmail.com\"]\nblock_disposable = true\n",
+	)
+	.expect("load");
+	let auth = config.auth.expect("auth");
+	assert_eq!(
+		auth.operator_roles,
+		["admin"],
+		"admins are operators by default"
+	);
+	let addresses = auth.addresses;
+	assert_eq!(addresses.allow.len(), 3);
+	assert!(addresses.block_disposable && !addresses.block_subaddresses);
+
+	let config = load(
+		"auth_operators",
+		"[auth]\noperator_roles = [\"support\", \"admin\"]\n",
+	)
+	.expect("load");
+	assert_eq!(
+		config.auth.expect("auth").operator_roles,
+		["support", "admin"]
+	);
+
+	let config = load("auth_no_organizations", "[auth]\n").expect("load");
+	assert_eq!(config.auth.expect("auth").organizations, None);
+	let config = load(
+		"auth_organizations",
+		"[auth.organizations]\ninvitation_days = 3\n[auth.organizations.roles]\nbilling = \
+		 [\"billing:manage\"]\n",
+	)
+	.expect("load");
+	let organizations = config
+		.auth
+		.expect("auth")
+		.organizations
+		.expect("organizations");
+	assert!(organizations.self_serve);
+	assert_eq!(organizations.max_owned, 10);
+	assert_eq!(organizations.invitation_days, 3);
+	assert_eq!(organizations.invitation_page, "/join");
+	assert_eq!(organizations.default_role, "member");
+	assert_eq!(organizations.roles["billing"], ["billing:manage"]);
+
+	for (settings, message) in [
+		(
+			"[auth.organizations]\ninvitation_days = 0",
+			"invitation_days",
+		),
+		(
+			"[auth.organizations]\ninvitation_page = \"join\"",
+			"invitation_page",
+		),
+		(
+			"[auth.organizations]\ndefault_role = \"billing\"",
+			"default_role `billing`",
+		),
+		(
+			"[auth.organizations.roles]\nowner = [\"a:b\"]",
+			"can't name `owner`",
+		),
+		(
+			"[auth.addresses]\nallow = [\"example\"]",
+			"auth.addresses entry `example`",
+		),
+		(
+			"[auth.addresses]\nblock = [\"@example.com\"]",
+			"auth.addresses entry",
+		),
+		(
+			"[auth.addresses]\nblock = [\"*.*.example.com\"]",
+			"auth.addresses entry",
+		),
+		("[auth.addresses]\ndisposable = true", "could not parse"),
+		(
+			"[auth.human_check]\nkind = \"turnstile\"\nsite_key = \" \"",
+			"site_key",
+		),
+		(
+			"[auth.human_check]\nkind = \"turnstile\"\nsite_key = \"k\"\nsecret_env = \"\"",
+			"secret_env",
+		),
+		(
+			"[auth.human_check]\nkind = \"recaptcha\"\nsite_key = \"k\"",
+			"could not parse",
+		),
+		("operator_roles = [\" \"]", "auth.operator_roles"),
+	] {
+		let error = load("auth_bad_human_check", &format!("[auth]\n{settings}\n")).unwrap_err();
+		assert!(error.to_string().contains(message), "{settings}: {error}");
+	}
 }
 
 #[test]

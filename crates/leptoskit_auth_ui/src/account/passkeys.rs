@@ -125,7 +125,8 @@ impl PasskeysState {
 	}
 
 	/// One passkey: its name, when it was added and last used, whether it's
-	/// synced, and renaming or removing it.
+	/// synced, whether the password manager saved it on its own, and
+	/// renaming or removing it.
 	fn row(&self, passkey: &PasskeyInfo, busy: bool) -> Element {
 		let appearance = use_appearance();
 		let messages = use_messages();
@@ -136,7 +137,13 @@ impl PasskeysState {
 		let details = [
 			messages.passkey_times(&messages.date(passkey.created_at), used.as_deref()),
 			messages.passkey_synced(passkey.backed_up),
-		];
+		]
+		.into_iter()
+		.chain(
+			passkey
+				.automatic
+				.then(|| messages.passkey_saved_automatically()),
+		);
 
 		row(
 			passkey.name.clone(),

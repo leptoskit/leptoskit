@@ -23,6 +23,11 @@
 //! ```
 //! use std::time::Duration;
 //!
+//! use leptoskit_native::Element;
+//! use leptoskit_native::components::Button;
+//! use leptoskit_native::components::Text;
+//! use leptoskit_native::components::View;
+//! use leptoskit_native::reactive::Show;
 //! use leptoskit_reactive::prelude::*;
 //! use leptoskit_query::prelude::*;
 //!
@@ -48,29 +53,23 @@
 //! 		})
 //! }
 //!
-//! // Where the app starts, inside the runtime's root owner: one client for
-//! // every screen below it.
-//! fn app() {
+//! fn app() -> Element {
 //! 	QueryClient::new().provide();
+//! 	todo_view(RwSignal::new(1))
 //! }
 //!
-//! // A screen reads the handle's signals; the renderer decides how to draw
-//! // loading, data, and error states.
-//! fn todo_view(id: RwSignal<u32>) -> impl Fn() -> Option<String> {
+//! fn todo_view(id: RwSignal<u32>) -> Element {
 //! 	let todo = use_query(todo(), move || id.get());
-//! 	// `todo.is_loading()` and `todo.error()` are signals too.
-//! 	move || todo.data().map(|todo| todo.title)
-//! }
-//!
-//! // Event handlers run the mutation. While it is pending the handle says so,
-//! // so the button can disable itself.
-//! fn rename_button(id: RwSignal<u32>) -> impl Fn() {
 //! 	let rename = use_mutation(rename());
-//! 	move || rename.mutate((id.get(), "Done".to_owned()))
+//! 	View()
+//! 		.child(Show(move || todo.is_loading(), || Text("Loading…")))
+//! 		.child(Text(move || todo.data().map(|todo| todo.title).unwrap_or_default()))
+//! 		.child(Button("Rename").on_press(move || {
+//! 			if !rename.is_pending() {
+//! 				rename.mutate((id.get(), "Done".to_owned()));
+//! 			}
+//! 		}))
 //! }
-//! # fn main() {
-//! # 	Owner::new().with(app);
-//! # }
 //! ```
 //!
 //! # Feature map

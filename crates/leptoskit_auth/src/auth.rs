@@ -46,6 +46,10 @@ pub struct Auth {
 	pub(crate) inner: Arc<Inner>,
 }
 
+#[expect(
+	clippy::struct_excessive_bools,
+	reason = "each is a switch of its own, set by its own builder method"
+)]
 pub(crate) struct Inner {
 	/// The app's database, bypassing policies: only this crate's own
 	/// queries run on it.
@@ -80,12 +84,26 @@ pub(crate) struct Inner {
 	pub new_sign_in_notices: bool,
 	/// Whether people may delete their own account.
 	pub account_deletion: bool,
+	/// Whether a password manager may save a passkey on its own, right
+	/// after a password sign-in.
+	#[cfg_attr(
+		not(feature = "passkey"),
+		allow(dead_code, reason = "only the passkey ceremonies read it")
+	)]
+	pub automatic_passkeys: bool,
 	/// Who must have a second factor.
 	pub mfa: MfaPolicy,
 	/// The app's roles for an account, for [`MfaPolicy::required_for`].
 	pub roles: Option<RolesHook>,
 	/// The app's gate, which every sign-in must pass.
 	pub gate: Option<Arc<GateHook>>,
+	/// The app's bot check, which sending a code and a password sign-in
+	/// must pass.
+	pub human_check: Option<Arc<dyn HumanFn>>,
+	/// Which email addresses may be used.
+	pub addresses: crate::AddressRules,
+	/// The roles whose holders may act on other people's accounts.
+	pub operator_roles: Vec<String>,
 	/// The ways people may sign in, when the app named them: everything
 	/// otherwise.
 	pub methods: Option<Vec<String>>,
@@ -103,6 +121,10 @@ pub(crate) struct Inner {
 	/// The third-party sign-in providers.
 	#[cfg(feature = "oauth")]
 	pub providers: crate::oauth::Providers,
+	/// What's been fetched from organizations' single sign-on providers,
+	/// which are reached at public addresses only.
+	#[cfg(all(feature = "oauth", feature = "organizations"))]
+	pub organization_providers: crate::oauth::Providers,
 	/// How wallets work here.
 	pub solana: crate::SolanaOptions,
 	/// How accounts' data moves when they merge, when the app moves some
@@ -113,6 +135,19 @@ pub(crate) struct Inner {
 	/// Where new passwords are checked for breaches, when that's on.
 	#[cfg(feature = "password")]
 	pub breaches: Option<Arc<dyn crate::BreachedPasswords>>,
+	/// How organizations work, when the app has them.
+	#[cfg_attr(
+		not(feature = "organizations"),
+		allow(dead_code, reason = "only the organizations feature reads it")
+	)]
+	pub organizations: Option<crate::OrganizationOptions>,
+	/// Where proving a domain by DNS reads its records, when the app has
+	/// organizations.
+	#[cfg_attr(
+		not(feature = "organizations"),
+		allow(dead_code, reason = "only the organizations feature reads it")
+	)]
+	pub domain_records: Option<Arc<dyn crate::dns::RecordsFn>>,
 }
 
 impl Auth {
@@ -138,9 +173,13 @@ impl Auth {
 			dev_sign_in: false,
 			new_sign_in_notices: true,
 			account_deletion: true,
+			automatic_passkeys: true,
 			mfa: MfaPolicy::default(),
 			roles: None,
 			gate: None,
+			human_check: None,
+			addresses: crate::AddressRules::default(),
+			operator_roles: vec!["admin".to_owned()],
 			methods: None,
 			solana: crate::SolanaOptions::default(),
 			on_merge: None,
@@ -152,6 +191,8 @@ impl Auth {
 			passwords: None,
 			#[cfg(feature = "password")]
 			breaches: None,
+			organizations: None,
+			domain_records: None,
 		}
 	}
 
@@ -183,6 +224,10 @@ impl std::fmt::Debug for Auth {
 
 /// Configures an [`Auth`].
 #[must_use]
+#[expect(
+	clippy::struct_excessive_bools,
+	reason = "each is a switch of its own, set by its own builder method"
+)]
 pub struct AuthBuilder {
 	db: Db,
 	keys: Keys,
@@ -203,10 +248,16 @@ pub struct AuthBuilder {
 	dev_sign_in: bool,
 	new_sign_in_notices: bool,
 	account_deletion: bool,
+	automatic_passkeys: bool,
 	mfa: MfaPolicy,
 	roles: Option<RolesHook>,
 	gate: Option<Arc<GateHook>>,
+	human_check: Option<Arc<dyn HumanFn>>,
+	addresses: crate::AddressRules,
+	operator_roles: Vec<String>,
 	methods: Option<Vec<String>>,
+	organizations: Option<crate::OrganizationOptions>,
+	domain_records: Option<Arc<dyn crate::dns::RecordsFn>>,
 	solana: crate::SolanaOptions,
 	on_merge: Option<crate::merge::MergeHooks>,
 	native: NativeApps,
@@ -320,6 +371,17 @@ impl AuthBuilder {
 		self
 	}
 
+	/// Whether a password manager may save a passkey on its own, right after
+	/// someone signs in with a password it filled in, so next time they
+	/// sign in with the passkey instead. On by default; the browser client
+	/// asks where the browser can, and the person sees only their password
+	/// manager's note that it saved one. Such a passkey signs in, but isn't
+	/// a second step until the account has one the person chose.
+	pub fn automatic_passkeys(mut self, on: bool) -> Self {
+		self.automatic_passkeys = on;
+		self
+	}
+
 	/// Development only: keeps every email in a mailbox instead of sending
 	/// it, and shows them at `/_leptoskit/mail`. Release builds don't have
 	/// this method.
@@ -354,25 +416,6 @@ impl AuthBuilder {
 		self
 	}
 
-	/// Checks every sign-in with `G::check` before a session starts: a
-	/// refusal ends the sign-in, with no session and no account made, and
-	/// the person sees [`AuthError::NotAllowed`]. It runs once per sign-in,
-	/// when its first factor checks out — a provider sign-in after the ID
-	/// token (and `userinfo`, when on) checked out, an emailed code or
-	/// password when the code or password is right, and so on. The second
-	/// factor completes the same sign-in and isn't checked again.
-	///
-	/// ```ignore
-	/// impl auth::SignInGate for AdminGate {
-	/// 	async fn check(&self, attempt: &auth::SignInAttempt<'_>) -> auth::Result<()> {
-	/// 		if attempt.roles().iter().any(|role| *role == "admin") {
-	/// 			Ok(())
-	/// 		} else {
-	/// 			Err(auth::AuthError::NotAllowed)
-	/// 		}
-	/// 	}
-	/// }
-	/// ```
 	/// Checks every sign-in with `gate.check` before a session starts: a
 	/// refusal ends the sign-in, with no session and no account made, and
 	/// the person sees [`AuthError::NotAllowed`]. It runs once per sign-in,
@@ -383,7 +426,7 @@ impl AuthBuilder {
 	///
 	/// ```ignore
 	/// impl auth::SignInGate for AdminGate {
-	/// 	async fn check(&self, attempt: &auth::SignInAttempt<'_>) -> auth::Result<()> {
+	/// 	async fn check(&self, _tx: &auth::Tx, attempt: &auth::SignInAttempt<'_>) -> auth::Result<()> {
 	/// 		if attempt.roles().iter().any(|role| *role == "admin") {
 	/// 			Ok(())
 	/// 		} else {
@@ -395,6 +438,69 @@ impl AuthBuilder {
 	pub fn gate(mut self, gate: impl SignInGate + 'static) -> Self {
 		let gate: Arc<GateHook> = Arc::new(Gated(gate));
 		self.gate = Some(gate);
+		self
+	}
+
+	/// Asks for proof a person, not a bot, is there before emailing a code
+	/// (which signs in, signs up, and resets passwords) and before checking
+	/// a password: the requests bots make in bulk, to send mail to people
+	/// who didn't ask for it, make accounts, or try leaked passwords.
+	/// [`Turnstile`](crate::Turnstile) is built in, with the `turnstile`
+	/// feature; `[auth.human_check]` in `leptoskit.toml` sets it up.
+	///
+	/// A refused request answers [`AuthError::NotHuman`] (`human_check`),
+	/// and the browser client runs the check in [`HumanCheck::challenge`]
+	/// and sends it again, so the app's screens need nothing more.
+	pub fn human_check(mut self, check: impl HumanCheck + 'static) -> Self {
+		self.human_check = Some(Arc::new(Human(check)));
+		self
+	}
+
+	/// Says which email addresses may be used here: only some domains,
+	/// never some others, no throwaway domains, or no `+tag`
+	/// subaddresses. An address the rules refuse gets no code, makes no
+	/// account, can't be added to one, and can't come with a provider's
+	/// sign-up; it answers [`AuthError::AddressNotAllowed`]. With an allow
+	/// list, a provider's sign-up needs an address the provider vouched
+	/// for. `[auth.addresses]` in `leptoskit.toml` sets them.
+	///
+	/// They don't touch accounts that exist, which keep signing in with
+	/// passkeys, providers, and passwords; only their emailed codes stop.
+	pub fn addresses(mut self, rules: crate::AddressRules) -> Self {
+		self.addresses = rules;
+		self
+	}
+
+	/// Names the roles whose holders are operators, who may look people's
+	/// accounts up and act on them through [`Auth::operator`]: disable,
+	/// enable, unlock, reset two-step verification, and delete. `["admin"]`
+	/// by default; empty, no one is. Roles come from the [`Roles`] hook,
+	/// so without one there are no operators. `[auth] operator_roles` in
+	/// `leptoskit.toml` sets them.
+	pub fn operator_roles<I, R>(mut self, roles: I) -> Self
+	where
+		I: IntoIterator<Item = R>,
+		R: Into<String>,
+	{
+		self.operator_roles = roles.into_iter().map(Into::into).collect();
+		self
+	}
+
+	/// Turns organizations on: people make them, invite others by email,
+	/// give members roles, and choose the one their session works in.
+	/// Needs the `organizations` feature. `[auth.organizations]` in
+	/// `leptoskit.toml` sets them.
+	pub fn organizations(mut self, options: crate::OrganizationOptions) -> Self {
+		self.organizations = Some(options);
+		self
+	}
+
+	/// Reads domains' DNS records your own way when an organization proves
+	/// it controls one, instead of asking
+	/// [`OrganizationOptions::dns_resolver`](crate::OrganizationOptions::dns_resolver)
+	/// over DNS-over-HTTPS: tests answer with fixed records.
+	pub fn domain_records(mut self, records: impl crate::DomainRecords + 'static) -> Self {
+		self.domain_records = Some(Arc::new(crate::dns::Records(records)));
 		self
 	}
 
@@ -532,8 +638,20 @@ impl AuthBuilder {
 		for provider in &mut list {
 			provider.name_by_document(self.origin.as_deref())?;
 			provider.check_config()?;
+
+			if provider.id().starts_with(crate::oauth::SSO_PREFIX) {
+				return Err(AuthError::Config(format!(
+					"provider ID `{}` starts with `{}`, which organizations' single sign-on \
+					 keeps for itself",
+					provider.id(),
+					crate::oauth::SSO_PREFIX
+				)));
+			}
 		}
 
+		#[cfg(all(feature = "oauth", feature = "organizations"))]
+		let organization_providers =
+			crate::oauth::Providers::for_organizations(self.provider_http.clone());
 		#[cfg(feature = "oauth")]
 		let providers = crate::oauth::Providers::new(list, self.provider_http);
 
@@ -562,6 +680,26 @@ impl AuthBuilder {
 			}
 		}
 
+		if let Some(options) = &self.organizations {
+			if !cfg!(feature = "organizations") {
+				return Err(AuthError::Config(
+					"organizations need leptoskit_auth's `organizations` feature".into(),
+				));
+			}
+
+			options.check()?;
+		}
+
+		#[cfg(feature = "organizations")]
+		let domain_records = self.domain_records.or_else(|| {
+			let options = self.organizations.as_ref()?;
+			let reader: Arc<dyn crate::dns::RecordsFn> = Arc::new(crate::dns::Records(
+				crate::DnsOverHttps::new(options.dns_resolver.clone()),
+			));
+			Some(reader)
+		});
+		#[cfg(not(feature = "organizations"))]
+		let domain_records = self.domain_records;
 		#[cfg(feature = "password")]
 		let breaches = self
 			.passwords
@@ -595,9 +733,13 @@ impl AuthBuilder {
 				dev_sign_in: self.dev_sign_in,
 				new_sign_in_notices: self.new_sign_in_notices,
 				account_deletion: self.account_deletion,
+				automatic_passkeys: self.automatic_passkeys,
 				mfa: self.mfa,
 				roles: self.roles,
 				gate: self.gate,
+				human_check: self.human_check,
+				addresses: self.addresses,
+				operator_roles: self.operator_roles,
 				methods,
 				solana: self.solana,
 				on_merge: self.on_merge,
@@ -606,9 +748,13 @@ impl AuthBuilder {
 				webauthn,
 				#[cfg(feature = "oauth")]
 				providers,
+				#[cfg(all(feature = "oauth", feature = "organizations"))]
+				organization_providers,
 				passwords: self.passwords,
 				#[cfg(feature = "password")]
 				breaches,
+				domain_records,
+				organizations: self.organizations,
 			}),
 		})
 	}
@@ -709,10 +855,22 @@ pub struct RequestInfo {
 	/// Roughly where the request came from, when an edge network in front
 	/// of the server, or the app's [`Locate`](crate::Locate), says.
 	pub place: Option<Place>,
-	/// The browser's device key, from its device cookie: given at its first
-	/// sign-in here, it tells a browser that signed in before from a new
+	/// The device's key, from a browser's device cookie or a native app's
+	/// [`DEVICE_KEY_HEADER`](crate::DEVICE_KEY_HEADER): given at its first
+	/// sign-in here, it tells a device that signed in before from a new
 	/// one.
 	pub device_key: Option<SessionToken>,
+	/// Proof a person made the request, from
+	/// [`HUMAN_PROOF_HEADER`](crate::HUMAN_PROOF_HEADER), for the app's
+	/// [`HumanCheck`].
+	pub human_proof: Option<String>,
+	/// Whether the request says it came from a native app, with
+	/// [`CLIENT_HEADER`](crate::CLIENT_HEADER). Anyone can say so.
+	pub native_app: bool,
+	/// Who acted, when it wasn't the account's owner: an operator acting
+	/// on the account through [`Operator`](crate::Operator). The audit
+	/// trail records them as each event's actor.
+	pub actor: Option<Id<Account>>,
 }
 
 /// The longest device name kept, in characters.
@@ -993,6 +1151,113 @@ impl<G: SignInGate> GateFn for Gated<G> {
 		attempt: &'a SignInAttempt<'a>,
 	) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
 		Box::pin(self.0.check(tx, attempt))
+	}
+}
+
+/// A request a bot check guards, for [`HumanCheck::check`].
+#[derive(Clone, Copy, Debug)]
+pub struct HumanAttempt<'a> {
+	/// What the request does.
+	pub action: crate::HumanAction,
+	/// The proof it came with, from
+	/// [`HUMAN_PROOF_HEADER`](crate::HUMAN_PROOF_HEADER), if any.
+	pub proof: Option<&'a str>,
+	/// Where it came from.
+	pub request: &'a RequestInfo,
+}
+
+/// The app's bot check: whether a person, not a bot, made a request that
+/// sends email or checks a password. Register one with
+/// [`AuthBuilder::human_check`]; [`Turnstile`](crate::Turnstile) is one.
+///
+/// ```ignore
+/// struct OfficeOnly;
+///
+/// impl auth::HumanCheck for OfficeOnly {
+/// 	fn challenge(&self) -> auth::HumanChallenge {
+/// 		auth::HumanChallenge { kind: "office".into(), site_key: String::new() }
+/// 	}
+///
+/// 	async fn check(&self, attempt: &auth::HumanAttempt<'_>) -> auth::Result<()> {
+/// 		match attempt.request.ip {
+/// 			Some(ip) if OFFICE.contains(&ip) => Ok(()),
+/// 			_ => Err(auth::AuthError::NotHuman),
+/// 		}
+/// 	}
+/// }
+/// ```
+pub trait HumanCheck: Send + Sync {
+	/// What a client runs to get proof, served at `GET /auth/human-check`.
+	/// The browser client runs `turnstile` itself.
+	fn challenge(&self) -> crate::HumanChallenge;
+
+	/// Whether a person made this request. [`AuthError::NotHuman`] refuses
+	/// it, and the client may run the challenge and try again; any other
+	/// error refuses it too. It runs before rate limits count the request,
+	/// so a bot can't spend a person's tries.
+	fn check(&self, attempt: &HumanAttempt<'_>) -> impl Future<Output = Result<()>> + Send;
+}
+
+/// The dyn-friendly form of [`HumanCheck`].
+pub(crate) trait HumanFn: Send + Sync {
+	fn challenge(&self) -> crate::HumanChallenge;
+
+	fn check<'a>(
+		&'a self,
+		attempt: &'a HumanAttempt<'a>,
+	) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
+}
+
+/// Erases the app's bot check type.
+struct Human<H>(H);
+
+impl<H: HumanCheck> HumanFn for Human<H> {
+	fn challenge(&self) -> crate::HumanChallenge {
+		self.0.challenge()
+	}
+
+	fn check<'a>(
+		&'a self,
+		attempt: &'a HumanAttempt<'a>,
+	) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+		Box::pin(self.0.check(attempt))
+	}
+}
+
+impl Auth {
+	/// The app's bot check's challenge, for `GET /auth/human-check`: none
+	/// without one.
+	pub fn human_challenge(&self) -> Option<crate::HumanChallenge> {
+		self.inner
+			.human_check
+			.as_ref()
+			.map(|check| check.challenge())
+	}
+
+	/// Refuses `address` when the app's [`AddressRules`](crate::AddressRules)
+	/// do.
+	pub(crate) fn check_address(&self, address: &Email) -> Result<()> {
+		match self.inner.addresses.refuses(address) {
+			Some(refusal) => Err(AuthError::AddressNotAllowed(refusal.message())),
+			None => Ok(()),
+		}
+	}
+
+	/// Runs the app's bot check on a request that does `action`.
+	pub(crate) async fn check_human(
+		&self,
+		action: crate::HumanAction,
+		request: &RequestInfo,
+	) -> Result<()> {
+		let Some(check) = &self.inner.human_check else {
+			return Ok(());
+		};
+		let attempt = HumanAttempt {
+			action,
+			proof: request.human_proof.as_deref(),
+			request,
+		};
+		check.check(&attempt).await
 	}
 }
 

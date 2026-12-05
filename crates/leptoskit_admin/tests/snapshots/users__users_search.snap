@@ -1,0 +1,29 @@
+---
+source: crates/leptoskit_admin/tests/users.rs
+expression: "redact(&regions(&outline(&html), &[\"main\"]), &ids)"
+---
+main [main]
+  div [notice] role=status
+  div [users]
+    "Users"
+    "the accounts at your main site, as its operators see them"
+    div [card:users]
+      "Accounts"
+      "best 50 matches"
+      button [workings-tab:users] label="Show workings: GET /auth/operator/accounts"
+        div [mint-piece]
+        "Workings"
+        span [mint-source]
+          "GET /auth/operator/accounts"
+      input [users-search] label="Search accounts" placeholder="an address, part of one, or an account id"
+      button [users-find]
+        "Search"
+      div [note:users-support]
+        "This is what your main site's operators see. Whatever you do here is done with your own account there, needs a sign-in from the last five minutes, and goes in the account's activity as done by support."
+        button [note-dismiss:users-support]
+          "Got it"
+      ul [user-rows]
+        a [user-row] label="grace@example.com" href=/_leptoskit/admin/users/<grace>
+          "G"
+          "grace@example.com"
+          "joined <today>"

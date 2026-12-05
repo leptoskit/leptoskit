@@ -4,8 +4,18 @@
 Reads credentials and non-secret event metadata exclusively from mode-0600 JSON
 files (never CLI arguments or environment variables), enforces strict TLS
 (`smtps://` or `smtp://` with `tls=required`), validates all changed env var
-names against the fixed allowlist, and never prints credentials or secret values
-to stdout or stderr.
+names against the fixed allowlist, and never prints credentials, hostnames, or
+secret values to stdout or stderr.
+
+Modes:
+  notify_cloud_secret_change.py <auth-json> <event-json>
+      Send the alert email over strict TLS SMTP.
+  notify_cloud_secret_change.py <auth-json> <event-json> --render-only
+      Validate auth + event and print only non-secret Subject + Body.
+  notify_cloud_secret_change.py <auth-json> --verify-connectivity
+      Verify TCP connect, strict TLS, EHLO, AUTH (when credentials exist),
+      NOOP, and QUIT without sending any email (never invokes MAIL FROM,
+      RCPT TO, or DATA).
 """
 
 from __future__ import annotations
@@ -67,8 +77,15 @@ def require_single_line(value: object, label: str, allow_empty: bool = False) ->
     return value
 
 
-def parse_smtp_url(raw_url: str) -> tuple[str, str, int, str | None, str | None]:
-    parsed = urllib.parse.urlsplit(raw_url)
+def parse_smtp_url(
+    raw_url: str,
+) -> tuple[str, str, int, str | None, str | None, str | None]:
+    if any(ch.isspace() for ch in raw_url):
+        fail("smtp-url must not contain whitespace")
+    try:
+        parsed = urllib.parse.urlsplit(raw_url)
+    except ValueError:
+        fail("smtp-url is malformed")
     scheme = parsed.scheme.lower()
     if scheme not in ("smtps", "smtp"):
         fail("smtp-url must use smtps:// or smtp://...?tls=required")
@@ -90,7 +107,18 @@ def parse_smtp_url(raw_url: str) -> tuple[str, str, int, str | None, str | None]
     password = (
         urllib.parse.unquote(parsed.password) if parsed.password is not None else None
     )
-    return scheme, parsed.hostname, port, username, password
+    raw_ehlo = parsed.path.lstrip("/")
+    ehlo_name: str | None = None
+    if raw_ehlo:
+        if "/" in raw_ehlo or any(ch.isspace() for ch in raw_ehlo):
+            fail("smtp-url contains an invalid EHLO path")
+        ehlo_name = raw_ehlo
+    return scheme, parsed.hostname, port, username, password, ehlo_name
+
+
+def transport_summary(scheme: str, port: int) -> str:
+    mode = "smtps" if scheme == "smtps" else "smtp+starttls"
+    return f"scheme={mode}, port={port}"
 
 
 def build_message(
@@ -172,44 +200,93 @@ def build_message(
     return msg
 
 
-def send_tls_email(smtp_url: str, msg: email.message.EmailMessage) -> None:
-    scheme, host, port, username, password = parse_smtp_url(smtp_url)
+def _run_smtp_operation(
+    smtp_url: str,
+    operation: str,
+    msg: email.message.EmailMessage | None = None,
+) -> str:
+    scheme, host, port, username, password, ehlo_name = parse_smtp_url(smtp_url)
+    transport = transport_summary(scheme, port)
     tls_context = ssl.create_default_context()
+
+    def _ehlo(client: smtplib.SMTP) -> None:
+        code, _ = client.ehlo(ehlo_name) if ehlo_name is not None else client.ehlo()
+        if not (200 <= code < 300):
+            fail(f"SMTP server rejected EHLO ({transport}, code={code})")
+
+    def _perform(client: smtplib.SMTP) -> None:
+        if username is not None and password is not None:
+            client.login(username, password)
+        if operation == "verify":
+            code, _ = client.noop()
+            if not (200 <= code < 300):
+                fail(
+                    f"SMTP server rejected NOOP during preflight ({transport}, code={code})"
+                )
+        else:
+            assert msg is not None
+            client.send_message(msg)
+
     try:
         if scheme == "smtps":
             with smtplib.SMTP_SSL(
                 host, port, timeout=15, context=tls_context
             ) as client:
-                client.ehlo()
-                if username is not None and password is not None:
-                    client.login(username, password)
-                client.send_message(msg)
+                _ehlo(client)
+                _perform(client)
         else:
             with smtplib.SMTP(host, port, timeout=15) as client:
-                client.ehlo()
+                _ehlo(client)
                 client.starttls(context=tls_context)
-                client.ehlo()
-                if username is not None and password is not None:
-                    client.login(username, password)
-                client.send_message(msg)
-    except smtplib.SMTPAuthenticationError:
-        fail("SMTP server rejected authentication credentials")
+                _ehlo(client)
+                _perform(client)
+    except smtplib.SMTPAuthenticationError as exc:
+        fail(
+            f"SMTP server rejected authentication credentials ({transport}, code={exc.smtp_code})"
+        )
     except smtplib.SMTPRecipientsRefused:
-        fail("SMTP server refused the alert recipient address")
+        fail(f"SMTP server refused the alert recipient address ({transport})")
     except smtplib.SMTPSenderRefused:
-        fail("SMTP server refused the configured mail-from sender")
+        fail(f"SMTP server refused the configured mail-from sender ({transport})")
     except ssl.SSLError as exc:
         fail(
-            f"TLS handshake failed while connecting to SMTP server ({type(exc).__name__})"
+            f"TLS handshake failed while connecting to SMTP server ({transport}, error={type(exc).__name__})"
+        )
+    except smtplib.SMTPResponseException as exc:
+        fail(
+            f"SMTP server returned unexpected response ({transport}, error={type(exc).__name__}, code={exc.smtp_code})"
         )
     except (smtplib.SMTPException, OSError) as exc:
-        fail(f"failed to deliver alert email ({type(exc).__name__})")
+        if operation == "verify":
+            fail(
+                f"SMTP connectivity preflight failed ({transport}, error={type(exc).__name__})"
+            )
+        fail(f"failed to deliver alert email ({transport}, error={type(exc).__name__})")
+    return transport
+
+
+def verify_smtp_connectivity(smtp_url: str) -> str:
+    return _run_smtp_operation(smtp_url, "verify")
+
+
+def send_tls_email(smtp_url: str, msg: email.message.EmailMessage) -> str:
+    return _run_smtp_operation(smtp_url, "send", msg)
 
 
 def main(argv: list[str]) -> int:
+    if len(argv) == 3 and argv[2] == "--verify-connectivity":
+        auth = read_private_json(argv[1], "auth", require_0600=True)
+        smtp_url = require_single_line(auth.get("smtp_url"), "smtp_url")
+        require_single_line(auth.get("mail_from"), "mail_from")
+        transport = verify_smtp_connectivity(smtp_url)
+        print(
+            f"PASS verified TLS SMTP connectivity and auth ({transport}; zero email sent)"
+        )
+        return 0
+
     if len(argv) not in (3, 4) or (len(argv) == 4 and argv[3] != "--render-only"):
         fail(
-            "usage: notify_cloud_secret_change.py <auth-json> <event-json> [--render-only]"
+            "usage: notify_cloud_secret_change.py <auth-json> <event-json> [--render-only] | <auth-json> --verify-connectivity"
         )
 
     auth = read_private_json(argv[1], "auth", require_0600=True)
@@ -231,8 +308,8 @@ def main(argv: list[str]) -> int:
         print(msg.get_content(), end="")
         return 0
 
-    send_tls_email(smtp_url, msg)
-    print("PASS delivered runtime secret change alert via TLS SMTP")
+    transport = send_tls_email(smtp_url, msg)
+    print(f"PASS delivered runtime secret change alert via TLS SMTP ({transport})")
     return 0
 
 

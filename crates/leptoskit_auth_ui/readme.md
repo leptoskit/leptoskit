@@ -39,13 +39,13 @@
 - **A passkey**, from its button or, in a browser that offers them, from the email field's suggestions as soon as the screen opens. **A Solana wallet**, with its own icon, when the server lets wallets sign in.
 - **A password**, when the server takes them, with fields password managers fill and save, and a forgotten one reset with an emailed code and a new password.
 - **"Last used"** on the way this device signed in last time, which goes first, so the person doesn't make a second account by choosing another. The device keeps it and never sends it to the server.
-- **The second step** for an account with two-step verification, after any of these: the authenticator app's code, a backup code, or its passkey, offering only what the account has. **`SecondStep`** shows that step on its own, for a page a provider sign-in comes back to that doesn't show `SignIn`.
+- **The second step** for an account with two-step verification, after any of these: the authenticator app's code, a backup code, or its passkey, offering only what the account has and starting with the person's default, a passkey unless they chose the app, with "Use another method" for the rest. **`SecondStep`** shows that step on its own, for a page a provider sign-in comes back to that doesn't show `SignIn`.
 - **The `Layout`'s** logo and app name ("Sign in to Acme") at the top, and its Help, Privacy and Terms links under the card. `SignIn::signed_in` shows the app's own screen once someone is signed in.
 
 **`Account`** is the account page, like Clerk's `<UserProfile />`:
 
 - **Profile:** the person's email addresses, with a Primary badge on the one their mail goes to; they add another with a code sent to it, make a confirmed one primary, or remove one. Then their connected accounts (Google, GitHub, any provider the server offers) to connect or disconnect, and their Solana wallets when the server takes them. When connecting finds another account of theirs, the page offers to merge it in, with or without its data. `Account::profile_details` adds the app's own name and picture fields at the top.
-- **Security:** their password (set, change or remove, when the server takes passwords); their passkeys, named, with when each was created and last used, to add, rename or remove; two-step verification, with an authenticator app set up from a QR code drawn on the device and backup codes shown once; then their active devices, each with its browser and version ("Chrome 131 on macOS"), where it was last used from, when it signed in and was last used, and a "This device" badge; signing out any of them, or every other one. Then their recent activity, newest first, and deleting the account once they type a phrase. `Account::on_deleted` says where to go once it's gone, such as a fresh sign-in page; `Account::delete_account(false)` hides it where the server's `[auth] account_deletion` is off.
+- **Security:** their password (set, change or remove, when the server takes passwords); their passkeys, named, with when each was created and last used, to add, rename or remove; two-step verification, with an authenticator app set up from a QR code drawn on the device, backup codes shown once, and which factor is asked for first ("Default", or "Make default"); then their active devices, each with its browser and version ("Chrome 131 on macOS"), where it was last used from, when it signed in and was last used, and a "This device" badge; signing out any of them, or every other one. Then their recent activity, newest first, and deleting the account once they type a phrase. `Account::on_deleted` says where to go once it's gone, such as a fresh sign-in page; `Account::delete_account(false)` hides it where the server's `[auth] account_deletion` is off.
 - **Confirm it's you:** a change the server wants fresh proof for opens a dialog that offers the account's own factors (a passkey, the authenticator app, or a backup code), then goes through. When only a fresh sign-in will do, it says so.
 - **The app's own pages**, such as Billing, after Security, with `Account::new().page("Billing", billing)`.
 
@@ -65,6 +65,13 @@ leptoskit's Tailwind compiler reads classes when a screen renders, on every plat
 - **A menu** with their name and primary address at the top, then "Manage account", the app's own entries (`.item("Billing", go_to_billing)` or `.link("Help", url)`), and "Sign out".
 - **"Manage account"** opens `Account` in a dialog, with the app's pages and profile details, or runs the app's own `.manage_account(..)`, such as going to a settings route, which reads better on a phone.
 - **The app's** name and picture for the person, with `.name(..)` and `.picture(..)`, since they live in the app's tables; `.show_name(true)` shows the name beside the picture. It shows nothing while no one is signed in.
+
+**`OrganizationSwitcher`** is the organization the session works in, like Clerk's `<OrganizationSwitcher />`, when the server has organizations:
+
+- **A menu** with the organization and the person's role at the top, then "Manage organization", which opens `OrganizationProfile` in a dialog or runs the app's own `.manage_organization(..)`, their other organizations, their personal account, the invitations waiting for them with "Join", and "Create organization", which asks for a name in a dialog.
+- **Switching** has the server keep the choice for the session and their next sign-in; `.on_switch(..)` runs after, to go to the organization's home, say. `.personal_account(false)` and `.create_organization(false)` take those entries away.
+
+**`OrganizationProfile`** is the organization's page, like Clerk's `<OrganizationProfile />`: General, with its name, short name and logo, leaving it, and deleting it (owners only, after "Confirm it's you"), and Members, with everyone's roles, inviting people by email, and the invitations no one has answered. Each person sees what their role lets them change, and `.page(..)` adds the app's own pages. **`JoinOrganization`** is the page an invitation's link opens: who invited them to what, then Join or Decline, with the sign-in screen first for someone signed out.
 
 With the `idp` feature, when the app lets other apps sign in with it, two more screens draw its side of that:
 
@@ -99,6 +106,7 @@ Then draw the sign-in screen, the account page wherever the app keeps its settin
 
 ```rust
 use leptoskit_auth_ui::Account;
+use leptoskit_auth_ui::OrganizationSwitcher;
 use leptoskit_auth_ui::SignIn;
 use leptoskit_auth_ui::UserButton;
 use leptoskit_native::Element;
@@ -113,7 +121,10 @@ fn settings() -> Element {
 }
 
 fn header() -> Element {
-    UserButton::new().name("Ada Lovelace").into_view()
+    View()
+        .class("flex-row items-center justify-between")
+        .child(OrganizationSwitcher::new().into_view())
+        .child(UserButton::new().name("Ada Lovelace").into_view())
 }
 ```
 

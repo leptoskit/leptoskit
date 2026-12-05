@@ -226,11 +226,11 @@ impl Idp {
 	}
 
 	/// Whether `client` may ask for `scope` for a person, in any flow: the
-	/// scope is known and registered for it, and `roles` only for one of
-	/// your own first-party apps, since the roles a person has here are
-	/// yours, not another site's.
+	/// scope is known and registered for it, and `roles` and `operate` only
+	/// for one of your own first-party apps, since the roles a person has
+	/// here are yours, not another site's, and so is acting on accounts.
 	pub(crate) fn client_may_ask(&self, client: &crate::tables::Client, scope: &str) -> bool {
-		(scope != ROLES_SCOPE || client.first_party)
+		(!FIRST_PARTY_SCOPES.contains(&scope) || client.first_party)
 			&& client.scopes.iter().any(|registered| registered == scope)
 			&& self.knows_scope(scope)
 	}
@@ -272,6 +272,16 @@ pub const ROLES_SCOPE: &str = "roles";
 
 /// What the consent screen says the `roles` scope does.
 const ROLES_DESCRIPTION: &str = "See which of this app's roles your account has.";
+
+/// What the consent screen says the `operate` scope does.
+const OPERATE_DESCRIPTION: &str =
+	"Look up people's accounts and act on them, as one of this app's operators.";
+
+/// The scopes only the site's own first-party apps may ask for: `roles`,
+/// and `operate`, [`leptoskit_auth::OPERATE_SCOPE`], which lets an access
+/// token reach the `/auth/operator` routes for an operator, as the admin's
+/// Users area does.
+const FIRST_PARTY_SCOPES: [&str; 2] = [ROLES_SCOPE, leptoskit_auth::OPERATE_SCOPE];
 
 /// Configures an [`Idp`].
 #[must_use]
@@ -491,6 +501,14 @@ impl IdpBuilder {
 			scopes.push(ScopeDescription {
 				name: ROLES_SCOPE.into(),
 				description: ROLES_DESCRIPTION.into(),
+			});
+		}
+
+		// Likewise `operate`, only when someone can be an operator.
+		if self.auth.has_operators() {
+			scopes.push(ScopeDescription {
+				name: leptoskit_auth::OPERATE_SCOPE.into(),
+				description: OPERATE_DESCRIPTION.into(),
 			});
 		}
 

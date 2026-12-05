@@ -148,6 +148,63 @@ pub struct Tokens {
 	pub refresh_token: String,
 	/// Seconds until the access token stops working.
 	pub expires_in: u64,
+	/// This device's key, the first time it signs in: the app keeps it
+	/// beside the refresh token, past signing out, and sends it as
+	/// [`DEVICE_KEY_HEADER`] so the server knows the device next time. A
+	/// browser's is in its device cookie instead.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub device_key: Option<String>,
+}
+
+/// The header a native app sends its device key in: what a browser's
+/// device cookie holds, so the server can tell a device that signed in
+/// before from a new one.
+pub const DEVICE_KEY_HEADER: &str = "leptoskit-device";
+
+/// The header that carries proof a person, not a bot, made a request: the
+/// token the app's bot check, such as Cloudflare Turnstile, gave the
+/// browser. Sending an emailed code and signing in with a password ask for
+/// it when the app has a bot check.
+pub const HUMAN_PROOF_HEADER: &str = "leptoskit-human";
+
+/// The header a native app marks its requests with, `native`, so a bot
+/// check that lets native apps through can tell them apart. Anyone can send
+/// it: a bot check that trusts it trusts every client that does.
+pub const CLIENT_HEADER: &str = "leptoskit-client";
+
+/// What a bot check guards: the requests that send email or guess a
+/// secret, which bots make in bulk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HumanAction {
+	/// `POST /auth/email/send`: a code that signs in, signs up, or resets a
+	/// password.
+	SendCode,
+	/// `POST /auth/password/sign-in`.
+	PasswordSignIn,
+}
+
+impl HumanAction {
+	/// Its name, as a Turnstile widget's `action` carries it:
+	/// `send_code` or `password_sign_in`.
+	pub const fn as_str(self) -> &'static str {
+		match self {
+			Self::SendCode => "send_code",
+			Self::PasswordSignIn => "password_sign_in",
+		}
+	}
+}
+
+/// How a client proves a person is there, from `GET /auth/human-check`:
+/// the client runs it when a request is refused with `human_check`, then
+/// sends what it gave as [`HUMAN_PROOF_HEADER`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HumanChallenge {
+	/// Which check: `turnstile` for Cloudflare Turnstile, which the
+	/// browser client runs itself, or the app's own name for another.
+	pub kind: String,
+	/// The key the widget runs with, which is public.
+	pub site_key: String,
 }
 
 impl std::fmt::Debug for Tokens {
@@ -225,9 +282,9 @@ impl std::fmt::Debug for SecondFactor {
 	}
 }
 
-/// A way to prove who you are a second time.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+/// A way to prove who you are a second time. It's written in `snake_case`,
+/// in JSON and in the database.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, leptoskit_db::Enum)]
 pub enum Factor {
 	/// A six-digit code from an authenticator app.
 	Totp,
@@ -365,7 +422,9 @@ pub struct MfaStatus {
 	pub totp: bool,
 	/// How many unused recovery codes are left.
 	pub recovery_codes: u32,
-	/// How many passkeys the account has.
+	/// How many passkeys can be the second step: every one the account has,
+	/// except while its only passkeys are ones the password manager saved
+	/// on its own ([`PasskeyInfo::automatic`]), when none can.
 	#[serde(default)]
 	pub passkeys: u32,
 	/// Whether the account must have a second factor, as `[auth] mfa` or
@@ -377,6 +436,12 @@ pub struct MfaStatus {
 	/// emailed code, never a second one.
 	#[serde(default)]
 	pub password: bool,
+	/// The factor the second step of signing in, and step-up, start with:
+	/// [`Factor::Passkey`] or [`Factor::Totp`], whichever the person chose
+	/// with `POST /auth/mfa/default`, or a passkey when they haven't chosen.
+	/// `None` without either.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub default_factor: Option<Factor>,
 }
 
 impl MfaStatus {
@@ -385,6 +450,14 @@ impl MfaStatus {
 	pub const fn enrolled(&self) -> bool {
 		self.totp || self.passkeys > 0
 	}
+}
+
+/// The body of `POST /auth/mfa/default`: the factor the second step of
+/// signing in starts with, [`Factor::Passkey`] or [`Factor::Totp`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetDefaultFactor {
+	/// The factor, which the account must have.
+	pub factor: Factor,
 }
 
 /// A new authenticator app's secret, from `POST /auth/totp`. Show `uri` as
@@ -440,6 +513,14 @@ pub struct TotpConfirmedResponse {
 pub struct SessionResponse {
 	/// The request's session, or `None` when it's signed out.
 	pub session: Option<PublicSession>,
+	/// Whether an operator is signed in as the account, to see what its
+	/// owner sees: the pages should say so.
+	#[serde(default)]
+	pub impersonated: bool,
+	/// The organization the session is working in, with the person's role
+	/// there, when the app has organizations and they chose one.
+	#[serde(default)]
+	pub organization: Option<ActiveOrganization>,
 }
 
 /// One of the signed-in person's sessions, as `GET /auth/sessions` lists
@@ -485,6 +566,10 @@ pub struct Activity {
 	pub id: Id<Event>,
 	/// What happened, such as `signed_in` or `passkey_added`.
 	pub kind: EventKind,
+	/// Whether an operator did it, such as support disabling the account,
+	/// rather than its owner. Their device and whereabouts aren't given.
+	#[serde(default)]
+	pub by_operator: bool,
 	/// What it concerns, such as the app that was connected.
 	#[serde(default)]
 	pub detail: Option<String>,
@@ -575,13 +660,14 @@ pub struct ErrorResponse {
 	/// `invalid_code`, `rate_limited`, `disabled`, `locked`, `signed_out`,
 	/// `sign_in_expired`, `step_up_required`, `reauthenticate`,
 	/// `already_enrolled`, `not_enrolled`, `mfa_required`, `passkey_failed`,
+	/// `unknown_passkey`, `unavailable_factor`,
 	/// `last_sign_in_method`, `already_added`, `primary_email`,
 	/// `email_in_use`, `not_found`, `invalid_name`,
 	/// `unknown_provider`, `provider`, `invalid_redirect`, `cancelled`,
 	/// `wallet_failed`, `wallet_in_use`, `unknown_wallet`, `proof_required`,
-	/// `merge_conflict`, `invalid_password`, `weak_password`, `unsupported`,
-	/// `forbidden`, `mail`, `sign_up`, or
-	/// `server`; and from
+	/// `merge_conflict`, `invalid_password`, `weak_password`, `new_device`,
+	/// `human_check`, `address_not_allowed`, `operator_refused`,
+	/// `unsupported`, `forbidden`, `mail`, `sign_up`, or `server`; and from
 	/// the client, `network` when the server can't be reached, `config` when
 	/// the app isn't set up to reach it, `storage` when a native app's secure
 	/// store fails, `cancelled` when the person dismissed a passkey or wallet
@@ -596,6 +682,20 @@ pub struct ErrorResponse {
 	pub retry_after: Option<u64>,
 }
 
+impl ErrorResponse {
+	/// Whether a passkey sign-in failed after the person chose a passkey,
+	/// rather than being stopped or never offered: worth telling them even
+	/// when it began in the email field's autofill, since they picked one
+	/// there.
+	#[must_use]
+	pub fn passkey_was_chosen(&self) -> bool {
+		matches!(
+			self.error.as_str(),
+			"unknown_passkey" | "passkey_failed" | "disabled" | "locked"
+		)
+	}
+}
+
 /// One of the signed-in person's passkeys, as `GET /auth/passkeys` lists
 /// them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -607,10 +707,37 @@ pub struct PasskeyInfo {
 	/// Whether it's synced to their other devices, such as through a
 	/// password manager.
 	pub backed_up: bool,
+	/// Whether their password manager saved it on its own, right after a
+	/// password sign-in. It signs in, but only becomes a second step once
+	/// they add a passkey themselves or turn on an authenticator app.
+	#[serde(default)]
+	pub automatic: bool,
 	/// When it was added.
 	pub created_at: Timestamp,
 	/// When it last signed in or confirmed it's them.
 	pub last_used_at: Option<Timestamp>,
+}
+
+/// What a device's passkey manager needs to keep its list of the signed-in
+/// person's passkeys for this site true, as `GET /auth/passkeys/signals`
+/// answers: the [WebAuthn Signal API]'s `signalAllAcceptedCredentials` and
+/// `signalCurrentUserDetails`, for each of `user_ids`. A passkey removed
+/// here stops being offered, and each shows the name the account has now.
+///
+/// [WebAuthn Signal API]: https://w3c.github.io/webauthn/#sctn-signal-methods
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PasskeySignals {
+	/// The relying party: the site's host.
+	pub rp_id: String,
+	/// The user handles the account's passkeys carry, base64url: its own,
+	/// then those of accounts merged into it, whose passkeys came along.
+	pub user_ids: Vec<String>,
+	/// Every passkey the account has, base64url. One its passkey manager
+	/// holds that isn't here was removed.
+	pub credential_ids: Vec<String>,
+	/// The name its passkeys show: the primary email, or the app's name,
+	/// as when they were added.
+	pub name: String,
 }
 
 /// What a device needs to ask its passkeys for a signature: the WebAuthn
@@ -679,7 +806,8 @@ impl std::fmt::Debug for PasskeyAssertion {
 }
 
 /// The body of `POST /auth/passkey/register`: the new passkey, and what to
-/// call it.
+/// call it. `POST /auth/passkey/upgrade` takes it too, without a name: a
+/// passkey the password manager saved on its own is named after it.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct AddPasskey {
 	/// What `navigator.credentials.create` returned.
@@ -1474,4 +1602,593 @@ mod tests {
 		};
 		assert_eq!(format!("{factor:?}"), "FactorCode { .. }");
 	}
+}
+
+/// The scope an access token needs for the `/auth/operator` routes, which
+/// an admin app on another site, signed in through this site, sends with
+/// the operator's own token. Only the app's first-party clients may ask
+/// for it.
+pub const OPERATE_SCOPE: &str = "operate";
+
+/// The query of `GET /auth/operator/accounts`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct AccountSearch {
+	/// What to look for: part of an email address, or an account's ID.
+	/// Empty lists the newest accounts.
+	#[serde(default)]
+	pub q: String,
+}
+
+/// An account, as an operator's search lists it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountSummary {
+	/// The account.
+	pub id: Id<crate::Account>,
+	/// The address its mail goes to, if it has one.
+	#[serde(default)]
+	pub email: Option<leptoskit_db::Email>,
+	/// When it was made.
+	pub created_at: Timestamp,
+	/// Whether it's disabled now.
+	pub disabled: bool,
+	/// Whether too many failed attempts locked it.
+	pub locked: bool,
+}
+
+/// Why and until when an operator disabled an account.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Disabled {
+	/// When.
+	pub at: Timestamp,
+	/// Why, as the operator put it.
+	#[serde(default)]
+	pub reason: Option<String>,
+	/// When it may sign in again by itself, if ever.
+	#[serde(default)]
+	pub until: Option<Timestamp>,
+}
+
+/// Everything an operator sees about an account, from
+/// `GET /auth/operator/accounts/{id}`: what its owner's own account pages
+/// show, and its state.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AccountOverview {
+	/// The account.
+	pub id: Id<crate::Account>,
+	/// When it was made.
+	pub created_at: Timestamp,
+	/// Whether it's disabled now, and why.
+	#[serde(default)]
+	pub disabled: Option<Disabled>,
+	/// Until when failed attempts locked it.
+	#[serde(default)]
+	pub locked_until: Option<Timestamp>,
+	/// Whether it's an operator's, which operators can't act on.
+	pub operator: bool,
+	/// Its addresses, the primary one first.
+	pub emails: Vec<EmailInfo>,
+	/// Its second factors, and whether it has a password.
+	pub mfa: MfaStatus,
+	/// Its passkeys.
+	pub passkeys: Vec<PasskeyInfo>,
+	/// Its connected accounts at providers.
+	pub identities: Vec<IdentityInfo>,
+	/// Its linked wallets.
+	pub wallets: Vec<WalletInfo>,
+	/// Its signed-in devices, with where each was last used.
+	pub devices: Vec<Device>,
+	/// What happened to it lately, newest first: the first page of
+	/// `GET /auth/operator/accounts/{id}/activity`.
+	pub activity: Vec<Activity>,
+}
+
+/// The body of `POST /auth/operator/accounts/{id}/disable`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DisableAccount {
+	/// Why, for other operators: its owner isn't shown it.
+	pub reason: String,
+	/// When it may sign in again by itself. `None` keeps it disabled until
+	/// an operator enables it.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub until: Option<Timestamp>,
+}
+
+/// What `POST /auth/operator/accounts/{id}/impersonate` answers: a link
+/// that signs the operator in as the account.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImpersonationLink {
+	/// Where to send the operator's browser: this site's
+	/// `/auth/impersonate`, with a token that works once.
+	pub url: String,
+	/// When the link stops working, a minute after it was made.
+	pub expires_at: Timestamp,
+}
+
+/// The query of `GET /auth/impersonate`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImpersonationQuery {
+	/// The link's token.
+	pub token: String,
+}
+
+/// The role of whoever made an organization: they may do everything in it,
+/// including delete it and make others owners. An organization always has
+/// at least one.
+pub const OWNER_ROLE: &str = "owner";
+
+/// A role that may change the organization and manage its members, except
+/// its owners.
+pub const ADMIN_ROLE: &str = "admin";
+
+/// The role an invitation gives unless it names another: sees the other
+/// members, and whatever the app's own permissions for it allow.
+pub const MEMBER_ROLE: &str = "member";
+
+/// Changing an organization's name, slug, and logo.
+pub const UPDATE_ORGANIZATION: &str = "organization:update";
+
+/// Inviting people, taking invitations back, changing members' roles, and
+/// removing members. Only owners may touch owners.
+pub const MANAGE_MEMBERS: &str = "members:manage";
+
+/// Seeing who's in an organization. Every member may.
+pub const READ_MEMBERS: &str = "members:read";
+
+/// Adding an organization's email domains, proving them, and choosing how
+/// people with an address at them join.
+pub const MANAGE_DOMAINS: &str = "domains:manage";
+
+/// Setting up an organization's single sign-on. Owners have it; give it to
+/// another role only if its people may decide who signs in as anyone at
+/// the organization's domains.
+pub const MANAGE_SSO: &str = "sso:manage";
+
+/// One of the signed-in person's organizations, with their role there and
+/// what it lets them do. `GET /auth/organizations` lists them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrganizationInfo {
+	/// The organization.
+	pub id: Id<crate::Organization>,
+	/// What addresses call it, such as `acme`.
+	pub slug: String,
+	/// What people call it.
+	pub name: String,
+	/// Its logo, as an `https` address.
+	#[serde(default)]
+	pub image_url: Option<String>,
+	/// Their role in it, such as `owner`.
+	pub role: String,
+	/// What the role lets them do, such as `members:manage`. An owner's
+	/// lists every permission the app knows.
+	pub permissions: Vec<String>,
+	/// How many people are in it.
+	pub members: u64,
+	/// When it was made.
+	pub created_at: Timestamp,
+}
+
+impl OrganizationInfo {
+	/// Whether their role lets them do `permission`, such as
+	/// `members:manage`.
+	#[must_use]
+	pub fn can(&self, permission: &str) -> bool {
+		self.role == OWNER_ROLE || self.permissions.iter().any(|known| known == permission)
+	}
+}
+
+/// Someone in an organization, as `GET /auth/organizations/{id}/members`
+/// lists them, to its other members.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemberInfo {
+	/// Their account.
+	pub account_id: Id<crate::Account>,
+	/// The address their mail goes to, if they have one.
+	#[serde(default)]
+	pub email: Option<leptoskit_db::Email>,
+	/// Their role in it.
+	pub role: String,
+	/// When they joined.
+	pub joined_at: Timestamp,
+	/// Whether it's the signed-in person.
+	pub you: bool,
+}
+
+/// An invitation still waiting for an answer, as the organization's
+/// member managers see it at `GET /auth/organizations/{id}/invitations`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InvitationInfo {
+	/// The invitation.
+	pub id: Id<crate::Invitation>,
+	/// The address it went to.
+	pub email: leptoskit_db::Email,
+	/// The role joining gives.
+	pub role: String,
+	/// When its link stops working.
+	pub expires_at: Timestamp,
+	/// The address of whoever sent it, while their account exists.
+	#[serde(default)]
+	pub invited_by: Option<leptoskit_db::Email>,
+	/// When it was sent.
+	pub created_at: Timestamp,
+}
+
+/// An invitation to the person, from `GET /auth/invitations` (those sent to
+/// any of their confirmed addresses) or `POST /auth/invitations/link` (the
+/// one an emailed link names, before they sign in).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingInvitation {
+	/// The invitation.
+	pub id: Id<crate::Invitation>,
+	/// The organization's ID.
+	pub organization_id: Id<crate::Organization>,
+	/// What people call the organization.
+	pub organization: String,
+	/// Its logo, as an `https` address.
+	#[serde(default)]
+	pub image_url: Option<String>,
+	/// The address it went to.
+	pub email: leptoskit_db::Email,
+	/// The role joining gives.
+	pub role: String,
+	/// The address of whoever sent it, while their account exists.
+	#[serde(default)]
+	pub invited_by: Option<leptoskit_db::Email>,
+	/// When it stops working.
+	pub expires_at: Timestamp,
+}
+
+/// The organization a session is working in, as `GET /auth/session`
+/// reports it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActiveOrganization {
+	/// The organization.
+	pub id: Id<crate::Organization>,
+	/// What addresses call it.
+	pub slug: String,
+	/// What people call it.
+	pub name: String,
+	/// Its logo, as an `https` address.
+	#[serde(default)]
+	pub image_url: Option<String>,
+	/// Their role in it.
+	pub role: String,
+	/// What the role lets them do.
+	pub permissions: Vec<String>,
+}
+
+impl ActiveOrganization {
+	/// Whether the role lets them do `permission`, such as
+	/// `members:manage`. An owner may do everything.
+	#[must_use]
+	pub fn can(&self, permission: &str) -> bool {
+		self.role == OWNER_ROLE || self.permissions.iter().any(|known| known == permission)
+	}
+}
+
+impl From<OrganizationInfo> for ActiveOrganization {
+	fn from(info: OrganizationInfo) -> Self {
+		Self {
+			id: info.id,
+			slug: info.slug,
+			name: info.name,
+			image_url: info.image_url,
+			role: info.role,
+			permissions: info.permissions,
+		}
+	}
+}
+
+/// A role an organization's members may have, as
+/// `GET /auth/organizations/roles` lists them: `owner`, `admin`, and
+/// `member`, then the app's own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoleInfo {
+	/// Its name, such as `admin`.
+	pub name: String,
+	/// What it lets members do. An owner's lists every permission the app
+	/// knows.
+	pub permissions: Vec<String>,
+	/// Whether an invitation gives it unless it names another: the app's
+	/// `default_role`.
+	#[serde(default)]
+	pub default: bool,
+}
+
+/// The body of `POST /auth/organizations`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateOrganization {
+	/// What people call it.
+	pub name: String,
+	/// What addresses call it: made from the name when left out.
+	#[serde(default)]
+	pub slug: Option<String>,
+}
+
+/// The body of `PATCH /auth/organizations/{id}`: each field left out stays
+/// as it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateOrganization {
+	/// A new name.
+	#[serde(default)]
+	pub name: Option<String>,
+	/// A new slug.
+	#[serde(default)]
+	pub slug: Option<String>,
+	/// A new logo address; empty removes it.
+	#[serde(default)]
+	pub image_url: Option<String>,
+}
+
+/// The body of `POST /auth/organizations/{id}/invitations`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InviteMember {
+	/// The address to invite.
+	pub email: String,
+	/// The role joining gives: the app's default role when left out.
+	#[serde(default)]
+	pub role: Option<String>,
+}
+
+/// The body of `PATCH /auth/organizations/{id}/members/{account}`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangeRole {
+	/// Their new role.
+	pub role: String,
+}
+
+/// The body of `POST /auth/invitations/accept` and
+/// `POST /auth/invitations/link`: the token from an invitation's link.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InvitationToken {
+	/// The `invitation` parameter of the emailed link.
+	pub token: String,
+}
+
+impl std::fmt::Debug for InvitationToken {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("InvitationToken").finish_non_exhaustive()
+	}
+}
+
+/// One of an organization's email domains, as
+/// `GET /auth/organizations/{id}/domains` lists them to those who may
+/// manage them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DomainInfo {
+	/// The domain's row.
+	pub id: Id<crate::OrganizationDomain>,
+	/// The domain, such as `acme.com`.
+	pub domain: String,
+	/// How people with an address there join.
+	pub enrollment: crate::DomainEnrollment,
+	/// When someone proved they receive mail there, by a code emailed to
+	/// an address there or one already on their account.
+	#[serde(default)]
+	pub affiliated_at: Option<Timestamp>,
+	/// When a DNS record proved the organization controls it.
+	#[serde(default)]
+	pub owned_at: Option<Timestamp>,
+	/// Whether another organization owns it by DNS: then this one's
+	/// enrollment waits until this one proves it by DNS too.
+	#[serde(default)]
+	pub owned_elsewhere: bool,
+	/// The DNS `TXT` record that proves the organization controls it.
+	pub record: DnsRecord,
+	/// When it was added.
+	pub created_at: Timestamp,
+}
+
+impl DomainInfo {
+	/// Whether it's proven, by either way, so its enrollment may apply.
+	#[must_use]
+	pub const fn verified(&self) -> bool {
+		self.affiliated_at.is_some() || self.owned_at.is_some()
+	}
+}
+
+/// A DNS `TXT` record to publish: `name` holds `value`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DnsRecord {
+	/// Its full name, such as `_myapp-challenge.acme.com`.
+	pub name: String,
+	/// What it holds.
+	pub value: String,
+}
+
+/// The body of `POST /auth/organizations/{id}/domains`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AddDomain {
+	/// The email domain, such as `acme.com`: the part of the members'
+	/// addresses after the `@`.
+	pub domain: String,
+}
+
+/// The body of `PATCH /auth/organizations/{id}/domains/{domain}`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateDomain {
+	/// How people with an address there join.
+	pub enrollment: crate::DomainEnrollment,
+}
+
+/// The body of `POST /auth/organizations/{id}/domains/{domain}/code`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DomainCode {
+	/// An address at the domain to email a code to.
+	pub email: String,
+}
+
+/// The body of `POST /auth/organizations/{id}/domains/{domain}/confirm`.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfirmDomain {
+	/// The address the code went to.
+	pub email: String,
+	/// The code.
+	pub code: String,
+}
+
+impl std::fmt::Debug for ConfirmDomain {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("ConfirmDomain")
+			.field("email", &self.email)
+			.finish_non_exhaustive()
+	}
+}
+
+/// An organization's single sign-on, as `GET /auth/organizations/{id}/sso`
+/// shows it to those who may set it up: where the provider sends people
+/// back, which is known before it's set up, the domains it signs people in
+/// for, and the connection once there is one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrganizationSso {
+	/// Where the provider sends people back: the redirect URI to register
+	/// there.
+	pub redirect_uri: String,
+	/// The domains it signs people in for: the organization's, proven by
+	/// DNS. Without one, no one signs in through it.
+	#[serde(default)]
+	pub domains: Vec<String>,
+	/// The connection, once it's set up: everything but the secret.
+	pub connection: Option<SsoConnectionInfo>,
+}
+
+/// An organization's connection to its identity provider.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SsoConnectionInfo {
+	/// The connection.
+	pub id: Id<crate::SsoConnection>,
+	/// What people call the provider, such as "Okta".
+	pub name: String,
+	/// The provider's issuer.
+	pub issuer: String,
+	/// The app's client ID there.
+	pub client_id: String,
+	/// Whether a client secret is kept: `false` for a public client.
+	pub has_secret: bool,
+	/// Whether people sign in through it now.
+	pub enabled: bool,
+	/// Whether the provider's word that it asked for a second factor
+	/// counts as the app's second step.
+	pub trust_idp_mfa: bool,
+	/// When it was set up.
+	pub created_at: Timestamp,
+	/// When it last changed.
+	pub updated_at: Timestamp,
+}
+
+/// The body of `POST /auth/organizations/{id}/sso`, which sets up or
+/// changes the organization's single sign-on. Saving reads the issuer's
+/// discovery document, so a mistyped issuer fails at once. A new issuer or
+/// client ID forgets the identities the old one gave: people sign in again
+/// and join the accounts with their addresses.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaveSsoConnection {
+	/// What people call the provider, such as "Okta".
+	pub name: String,
+	/// The provider's issuer, such as `https://acme.okta.com`.
+	pub issuer: String,
+	/// The app's client ID there.
+	pub client_id: String,
+	/// The client secret: `None` keeps the one kept already, and an empty
+	/// one makes it a public client.
+	#[serde(default)]
+	pub client_secret: Option<String>,
+	/// Whether people sign in through it now.
+	#[serde(default)]
+	pub enabled: bool,
+	/// Whether the provider's word that it asked for a second factor
+	/// counts as the app's second step.
+	#[serde(default)]
+	pub trust_idp_mfa: bool,
+}
+
+impl std::fmt::Debug for SaveSsoConnection {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("SaveSsoConnection")
+			.field("name", &self.name)
+			.field("issuer", &self.issuer)
+			.field("client_id", &self.client_id)
+			.field("enabled", &self.enabled)
+			.field("trust_idp_mfa", &self.trust_idp_mfa)
+			.finish_non_exhaustive()
+	}
+}
+
+/// The body of `POST /auth/sso/lookup`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SsoLookup {
+	/// The address typed to sign in.
+	pub email: String,
+}
+
+/// Where someone signs in whose address is at a domain with single sign-on,
+/// as `POST /auth/sso/lookup` answers: start the provider flow with
+/// `provider`, as with any other provider.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SsoRoute {
+	/// The provider ID to sign in with: `sso-` and the organization's ID.
+	pub provider: String,
+	/// What people call the provider, such as "Okta".
+	pub name: String,
+	/// The organization whose sign-in it is.
+	pub organization: String,
+}
+
+/// An organization the signed-in person may join, or ask to, because a
+/// confirmed address of theirs is at one of its proven domains, as
+/// `GET /auth/organizations/suggestions` lists them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrganizationSuggestion {
+	/// The organization.
+	pub organization_id: Id<crate::Organization>,
+	/// What people call it.
+	pub organization: String,
+	/// Its logo, as an `https` address.
+	#[serde(default)]
+	pub image_url: Option<String>,
+	/// The domain their address is at.
+	pub domain: String,
+	/// [`DomainEnrollment::AutomaticInvitation`](crate::DomainEnrollment::AutomaticInvitation)
+	/// when they may join now, or
+	/// [`DomainEnrollment::AutomaticSuggestion`](crate::DomainEnrollment::AutomaticSuggestion)
+	/// when they may ask.
+	pub enrollment: crate::DomainEnrollment,
+	/// Whether they asked, and wait for an answer.
+	#[serde(default)]
+	pub requested: bool,
+}
+
+/// What `POST /auth/organizations/{id}/join` did.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum JoinOutcome {
+	/// They're in, and their session works in it.
+	Joined {
+		/// The organization, with their role.
+		organization: OrganizationInfo,
+	},
+	/// They asked to join, and someone who manages its members will answer.
+	Requested,
+}
+
+/// A request to join an organization waiting for an answer, as its member
+/// managers see it at `GET /auth/organizations/{id}/requests`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MembershipRequestInfo {
+	/// The request.
+	pub id: Id<crate::MembershipRequest>,
+	/// Who asked.
+	pub account_id: Id<crate::Account>,
+	/// Their address at the organization's domain.
+	#[serde(default)]
+	pub email: Option<leptoskit_db::Email>,
+	/// When they asked.
+	pub created_at: Timestamp,
+}
+
+/// The body of `POST /auth/session/organization`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChooseOrganization {
+	/// The organization to work in, or `None` for their own things.
+	#[serde(default)]
+	pub organization_id: Option<Id<crate::Organization>>,
 }

@@ -37,6 +37,7 @@ use crate::EmailConfirmed;
 use crate::EmailInfo;
 use crate::ErrorResponse;
 use crate::Event;
+use crate::Factor;
 use crate::FactorCode;
 use crate::FinishProvider;
 use crate::Identity;
@@ -95,13 +96,18 @@ use crate::WalletSettings;
 use crate::WalletSignIn;
 use crate::WalletSignInStart;
 
-/// `GET` or `POST`, the only methods the routes use.
+/// The methods the routes use: `GET` and `POST`, and for organizations'
+/// routes `PATCH` and `DELETE`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Method {
 	/// A read.
 	Get,
 	/// A change, with a JSON body or none.
 	Post,
+	/// A change to part of something, with a JSON body.
+	Patch,
+	/// Taking something away.
+	Delete,
 }
 
 impl Method {
@@ -110,6 +116,8 @@ impl Method {
 		match self {
 			Self::Get => "GET",
 			Self::Post => "POST",
+			Self::Patch => "PATCH",
+			Self::Delete => "DELETE",
 		}
 	}
 }
@@ -122,6 +130,14 @@ pub(crate) struct HttpRequest {
 	pub url: String,
 	/// `Bearer …`, for a native app.
 	pub authorization: Option<String>,
+	/// A native app's device key, sent as [`crate::DEVICE_KEY_HEADER`]. A
+	/// browser's is in its device cookie.
+	pub device: Option<String>,
+	/// Proof a person made the request, sent as
+	/// [`crate::HUMAN_PROOF_HEADER`] after the app's bot check asked.
+	pub human: Option<String>,
+	/// Whether it's a native app's, sent as [`crate::CLIENT_HEADER`].
+	pub native: bool,
 	/// A JSON body.
 	pub body: Option<String>,
 }
@@ -137,6 +153,18 @@ impl HttpRequest {
 
 		if let Some(authorization) = &self.authorization {
 			headers.push(("authorization", authorization));
+		}
+
+		if let Some(device) = &self.device {
+			headers.push((crate::DEVICE_KEY_HEADER, device));
+		}
+
+		if let Some(human) = &self.human {
+			headers.push((crate::HUMAN_PROOF_HEADER, human));
+		}
+
+		if self.native {
+			headers.push((crate::CLIENT_HEADER, "native"));
 		}
 
 		headers
@@ -191,6 +219,13 @@ pub(crate) trait Credentials: Send + Sync + 'static {
 
 	/// The second step's token, to send back with the code.
 	fn second_factor(&self) -> Option<String>;
+
+	/// The key the server gave this device at its first sign-in, which it
+	/// sends with each request so the server knows it next time. A
+	/// browser's is in its device cookie, so it holds none.
+	fn device_key(&self) -> BoxFuture<'_, Option<String>> {
+		Box::pin(std::future::ready(None))
+	}
 }
 
 /// A native app's system-browser session that has begun: its ID, and where
@@ -277,6 +312,38 @@ pub(crate) trait Platform: Send + Sync + 'static {
 	/// Whether it offers passkeys in the email field's autofill.
 	fn autofill(&self) -> bool {
 		true
+	}
+
+	/// Tells the device's passkey manager, in the background, which of the
+	/// signed-in person's passkeys still work and the name they show, from
+	/// the [`PasskeySignals`](crate::PasskeySignals) at `url`, so it stops
+	/// offering removed ones. A browser with the WebAuthn Signal API asks
+	/// with its cookie; other devices don't listen yet, and do nothing.
+	fn signal_passkeys(&self, _url: String) {}
+
+	/// Tells the device's passkey manager that no account here has the
+	/// passkey `credential_id` (base64url) for `rp_id` anymore, so it can
+	/// stop offering it. Only a browser with the Signal API listens yet.
+	fn forget_passkey(&self, _rp_id: &str, _credential_id: &str) {}
+
+	/// Asks the device's password manager, in the background, to save a
+	/// passkey on its own after a password sign-in: from the options at
+	/// `options_url`, kept at `finish_url`. A browser that can
+	/// (`conditionalCreate`) asks, and its password manager saves one only
+	/// when the person just used a password it filled in, telling them so;
+	/// everything else is quiet. Other devices don't ask yet.
+	fn upgrade_to_passkey(&self, _options_url: String, _finish_url: String) {}
+
+	/// Runs the app's bot check, such as Cloudflare Turnstile's widget, for
+	/// a request that does `action`: the token it gave, or `None` when the
+	/// device can't run it or the person didn't pass. A browser runs
+	/// `turnstile`; native apps can't yet.
+	fn prove_human(
+		&self,
+		_challenge: crate::HumanChallenge,
+		_action: crate::HumanAction,
+	) -> BoxFuture<'static, Option<String>> {
+		Box::pin(std::future::ready(None))
 	}
 
 	/// For a native app: begins a system-browser session.
@@ -409,6 +476,7 @@ impl<H: Http> Endpoint<H> {
 		method: Method,
 		path: &str,
 		authorization: Option<String>,
+		device: Option<String>,
 		body: Option<String>,
 	) -> Result<HttpResponse, ErrorResponse> {
 		self.http
@@ -416,6 +484,9 @@ impl<H: Http> Endpoint<H> {
 				method,
 				url: self.url(path),
 				authorization,
+				device,
+				human: None,
+				native: false,
 				body,
 			})
 			.await
@@ -425,7 +496,7 @@ impl<H: Http> Endpoint<H> {
 	pub(crate) async fn refresh(&self, refresh_token: String) -> Result<Tokens, ErrorResponse> {
 		let body = json(&RefreshTokens { refresh_token });
 		let response = self
-			.send(Method::Post, "/auth/refresh", None, Some(body))
+			.send(Method::Post, "/auth/refresh", None, None, Some(body))
 			.await?;
 		decode(&response)
 	}
@@ -440,6 +511,11 @@ pub(crate) struct Remote<H, C> {
 	/// A native app's last provider sign-in: how it ended, and its binding
 	/// while a sign-up waits for the person's choice. In memory only.
 	provider: std::sync::Mutex<NativeProvider>,
+	/// Whether the second step waiting to finish followed a password, so
+	/// the password manager may save a passkey once it's done.
+	after_password: std::sync::atomic::AtomicBool,
+	/// The app's bot check, once a request was refused with `human_check`.
+	human_check: std::sync::Mutex<Option<crate::HumanChallenge>>,
 }
 
 /// Where a native app's provider sign-in got to. A browser's arrives in
@@ -460,6 +536,8 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 			device_name: config.device_name,
 			platform: Box::new(NoPlatform),
 			provider: std::sync::Mutex::new(NativeProvider::default()),
+			after_password: std::sync::atomic::AtomicBool::new(false),
+			human_check: std::sync::Mutex::new(None),
 		}
 	}
 
@@ -486,7 +564,6 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 	) -> Result<HttpResponse, ErrorResponse> {
 		let authorization = self.credentials.authorization(&self.server).await?;
 		let response = self
-			.server
 			.send(method, path, authorization.clone(), body.clone())
 			.await?;
 
@@ -500,8 +577,109 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 		}
 
 		let authorization = self.credentials.authorization(&self.server).await?;
-		self.server.send(method, path, authorization, body).await
+		self.send(method, path, authorization, body).await
 	}
+
+	/// Sends a request with this device's key, when it keeps one.
+	async fn send(
+		&self,
+		method: Method,
+		path: &str,
+		authorization: Option<String>,
+		body: Option<String>,
+	) -> Result<HttpResponse, ErrorResponse> {
+		self.send_with(method, path, authorization, None, body)
+			.await
+	}
+
+	/// [`Self::send`], with proof a person made the request.
+	async fn send_with(
+		&self,
+		method: Method,
+		path: &str,
+		authorization: Option<String>,
+		human: Option<String>,
+		body: Option<String>,
+	) -> Result<HttpResponse, ErrorResponse> {
+		let device = self.credentials.device_key().await;
+		self.server
+			.http
+			.send(HttpRequest {
+				method,
+				url: self.server.url(path),
+				authorization,
+				device,
+				human,
+				native: C::TRANSPORT == Transport::Bearer,
+				body,
+			})
+			.await
+	}
+
+	/// Sends a request the app's bot check guards. Once the device knows
+	/// the app has one, it runs it first; until then, a refusal with
+	/// `human_check` has it run the check and send the request once more
+	/// with the proof. When the device can't run it, the refusal is the
+	/// answer.
+	async fn guarded(
+		&self,
+		action: crate::HumanAction,
+		path: &str,
+		body: String,
+	) -> Result<HttpResponse, ErrorResponse> {
+		let known = self
+			.human_check
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner)
+			.clone();
+
+		if let Some(challenge) = known {
+			let proof = self.platform.prove_human(challenge, action).await;
+			return self
+				.send_with(Method::Post, path, None, proof, Some(body))
+				.await;
+		}
+
+		let response = self
+			.send(Method::Post, path, None, Some(body.clone()))
+			.await?;
+
+		if !wants_proof(&response) {
+			return Ok(response);
+		}
+
+		let Some(challenge) = self.human_challenge().await else {
+			return Ok(response);
+		};
+		let Some(proof) = self.platform.prove_human(challenge, action).await else {
+			return Ok(response);
+		};
+		self.send_with(Method::Post, path, None, Some(proof), Some(body))
+			.await
+	}
+
+	/// The app's bot check, from `GET /auth/human-check`, kept for the
+	/// requests after.
+	async fn human_challenge(&self) -> Option<crate::HumanChallenge> {
+		let response = self
+			.send(Method::Get, "/auth/human-check", None, None)
+			.await
+			.ok()?;
+		let challenge: crate::HumanChallenge = decode(&response).ok()?;
+		*self
+			.human_check
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner) = Some(challenge.clone());
+		Some(challenge)
+	}
+}
+
+/// Whether the server refused a request until a person proves they made
+/// it.
+fn wants_proof(response: &HttpResponse) -> bool {
+	response.status == 403
+		&& serde_json::from_slice::<ErrorResponse>(&response.body)
+			.is_ok_and(|refusal| refusal.error == "human_check")
 }
 
 impl<H: Http, C: Credentials> Remote<H, C> {
@@ -574,8 +752,7 @@ impl<H: Http, C: Credentials> Api for Remote<H, C> {
 		Box::pin(async move {
 			let body = json(&SendCode { email });
 			let response = self
-				.server
-				.send(Method::Post, "/auth/email/send", None, Some(body))
+				.guarded(crate::HumanAction::SendCode, "/auth/email/send", body)
 				.await?;
 			succeeded(&response)
 		})
@@ -590,7 +767,6 @@ impl<H: Http, C: Credentials> Api for Remote<H, C> {
 				device_name: self.device_name(),
 			});
 			let response = self
-				.server
 				.send(Method::Post, "/auth/email/verify", None, Some(body))
 				.await?;
 			let step = self.first_step(&response).await?;
@@ -608,7 +784,6 @@ impl<H: Http, C: Credentials> Api for Remote<H, C> {
 				device_name: self.device_name(),
 			});
 			let response = self
-				.server
 				.send(Method::Post, "/auth/second-factor", None, Some(body))
 				.await?;
 			let signed_in = decode::<SignedInResponse>(&response).inspect_err(|refused| {
@@ -619,6 +794,8 @@ impl<H: Http, C: Credentials> Api for Remote<H, C> {
 			})?;
 			self.credentials.hold_second_factor(None);
 			self.credentials.keep(signed_in.tokens).await?;
+			self.signal_passkeys();
+			self.second_step_done();
 			Ok(signed_in.session)
 		})
 	}
@@ -686,10 +863,19 @@ impl<H: Http, C: Credentials> Api for Remote<H, C> {
 		})
 	}
 
+	fn set_default_factor(&self, factor: Factor) -> Pending<'_, MfaStatus> {
+		Box::pin(async move {
+			let body = json(&crate::SetDefaultFactor { factor });
+			let response = self
+				.call(Method::Post, "/auth/mfa/default", Some(body), unauthorized)
+				.await?;
+			decode(&response)
+		})
+	}
+
 	fn password_settings(&self) -> Pending<'_, crate::PasswordSettings> {
 		Box::pin(async move {
 			let response = self
-				.server
 				.send(Method::Get, "/auth/password/config", None, None)
 				.await?;
 			decode(&response)
@@ -705,11 +891,15 @@ impl<H: Http, C: Credentials> Api for Remote<H, C> {
 				device_name: self.device_name(),
 			});
 			let response = self
-				.server
-				.send(Method::Post, "/auth/password/sign-in", None, Some(body))
+				.guarded(
+					crate::HumanAction::PasswordSignIn,
+					"/auth/password/sign-in",
+					body,
+				)
 				.await?;
 			let step = self.first_step(&response).await?;
 			self.remember(SignInMethod::Password).await;
+			self.password_signed_in(&step);
 			Ok(step)
 		})
 	}
@@ -743,11 +933,11 @@ impl<H: Http, C: Credentials> Api for Remote<H, C> {
 				device_name: self.device_name(),
 			});
 			let response = self
-				.server
 				.send(Method::Post, "/auth/password/reset", None, Some(body))
 				.await?;
 			let step = self.first_step(&response).await?;
 			self.remember(SignInMethod::Password).await;
+			self.password_signed_in(&step);
 			Ok(step)
 		})
 	}
@@ -869,7 +1059,10 @@ impl<H: Http, C: Credentials> Api for Remote<H, C> {
 					unauthorized,
 				)
 				.await?;
-			succeeded(&response)
+			succeeded(&response)?;
+			// Its passkeys show the primary address.
+			self.signal_passkeys();
+			Ok(())
 		})
 	}
 
@@ -1056,10 +1249,15 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 	/// Keeps what a first factor's answer returned: a session, or the second
 	/// step's token.
 	async fn first_step(&self, response: &HttpResponse) -> Result<SignInStep, ErrorResponse> {
-		match decode(response)? {
+		let step = decode(response)?;
+		self.after_password
+			.store(false, std::sync::atomic::Ordering::Relaxed);
+
+		match step {
 			VerifyResponse::SignedIn(signed_in) => {
 				self.credentials.hold_second_factor(None);
 				self.credentials.keep(signed_in.tokens).await?;
+				self.signal_passkeys();
 				Ok(SignInStep::SignedIn(signed_in.session))
 			}
 			VerifyResponse::SecondFactor(step) => {
@@ -1077,7 +1275,47 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 	async fn signed_in(&self, response: &HttpResponse) -> Result<PublicSession, ErrorResponse> {
 		let signed_in: SignedInResponse = decode(response)?;
 		self.credentials.keep(signed_in.tokens).await?;
+		self.signal_passkeys();
 		Ok(signed_in.session)
+	}
+
+	/// Asks the device's passkey manager, in the background, to offer only
+	/// the passkeys the signed-in person still has, under the name their
+	/// account has now: after each sign-in, and each change to either.
+	fn signal_passkeys(&self) {
+		self.platform
+			.signal_passkeys(self.server.url("/auth/passkeys/signals"));
+	}
+
+	/// After a password's first step: signed in, the password manager may
+	/// save a passkey now; with a second step to go, once it's done.
+	fn password_signed_in(&self, step: &SignInStep) {
+		match step {
+			SignInStep::SignedIn(_) => self.upgrade_to_passkey(),
+			SignInStep::SecondFactor(_) => self
+				.after_password
+				.store(true, std::sync::atomic::Ordering::Relaxed),
+		}
+	}
+
+	/// After the second step signed in: the password manager may save a
+	/// passkey when a password came first.
+	fn second_step_done(&self) {
+		if self
+			.after_password
+			.swap(false, std::sync::atomic::Ordering::Relaxed)
+		{
+			self.upgrade_to_passkey();
+		}
+	}
+
+	/// Asks the password manager, in the background, to save a passkey on
+	/// its own, right after a password sign-in.
+	fn upgrade_to_passkey(&self) {
+		self.platform.upgrade_to_passkey(
+			self.server.url("/auth/passkey/upgrade/options"),
+			self.server.url("/auth/passkey/upgrade"),
+		);
 	}
 
 	pub(crate) async fn passkey_sign_in(
@@ -1095,7 +1333,6 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 			transport: C::TRANSPORT,
 		});
 		let response = self
-			.server
 			.send(
 				Method::Post,
 				"/auth/passkey/sign-in/options",
@@ -1110,7 +1347,9 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 			started.options.mediation = None;
 		}
 
+		let rp_id = started.options.public_key.rp_id.clone();
 		let credential = self.platform.get(started.options, autofill).await?;
+		let credential_id = credential.id.clone();
 		let body = json(&PasskeyAssertion {
 			credential,
 			token: started.token,
@@ -1118,10 +1357,13 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 			device_name: self.device_name(),
 		});
 		let response = self
-			.server
 			.send(Method::Post, "/auth/passkey/sign-in", None, Some(body))
 			.await?;
-		self.signed_in(&response).await
+		self.signed_in(&response).await.inspect_err(|refused| {
+			if refused.error == "unknown_passkey" {
+				self.platform.forget_passkey(&rp_id, &credential_id);
+			}
+		})
 	}
 
 	pub(crate) async fn add_passkey(
@@ -1150,6 +1392,7 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 			.await?;
 		let added: PasskeyAddedResponse = decode(&response)?;
 		self.rotated(added.tokens).await?;
+		self.signal_passkeys();
 		Ok(PasskeyAdded {
 			passkey: added.passkey,
 			session: added.session,
@@ -1167,7 +1410,6 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 			transport: C::TRANSPORT,
 		});
 		let response = self
-			.server
 			.send(
 				Method::Post,
 				"/auth/passkey/second-factor/options",
@@ -1184,7 +1426,6 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 			device_name: self.device_name(),
 		});
 		let response = self
-			.server
 			.send(
 				Method::Post,
 				"/auth/passkey/second-factor",
@@ -1198,6 +1439,7 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 			}
 		})?;
 		self.credentials.hold_second_factor(None);
+		self.second_step_done();
 		Ok(session)
 	}
 
@@ -1261,12 +1503,13 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 				unauthorized,
 			)
 			.await?;
-		succeeded(&response)
+		succeeded(&response)?;
+		self.signal_passkeys();
+		Ok(())
 	}
 
 	pub(crate) async fn providers(&self) -> Result<Vec<ProviderInfo>, ErrorResponse> {
 		let response = self
-			.server
 			.send(Method::Get, "/auth/providers", None, None)
 			.await?;
 		decode(&response)
@@ -1421,7 +1664,6 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 		let token = finish.token.clone();
 		let provider = finish.provider.clone();
 		let response = self
-			.server
 			.send(
 				Method::Post,
 				"/auth/oauth/finish",
@@ -1441,6 +1683,7 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 		if let Some(signed_in) = finished.signed_in {
 			self.credentials.hold_second_factor(None);
 			self.credentials.keep(signed_in.tokens).await?;
+			self.signal_passkeys();
 		}
 
 		if let Some(step) = finished.second_factor {
@@ -1484,7 +1727,6 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 		};
 
 		let response = self
-			.server
 			.send(Method::Post, "/auth/oauth/continue", None, body)
 			.await?;
 		let session = self.signed_in(&response).await?;
@@ -1521,6 +1763,10 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 				self.platform
 					.remember_sign_in(SignInMethod::Provider(provider).to_device()),
 			);
+
+			if outcome == ProviderOutcome::SignedIn {
+				self.signal_passkeys();
+			}
 		}
 
 		Some(outcome)
@@ -1584,7 +1830,10 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 		let response = self
 			.call(Method::Post, "/auth/merge", Some(body), unauthorized)
 			.await?;
-		succeeded(&response)
+		succeeded(&response)?;
+		// The other account's passkeys came along, under its user handle.
+		self.signal_passkeys();
+		Ok(())
 	}
 
 	pub(crate) async fn cancel_merge(&self) -> Result<(), ErrorResponse> {
@@ -1609,7 +1858,6 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 
 	pub(crate) async fn wallet_settings(&self) -> Result<WalletSettings, ErrorResponse> {
 		let response = self
-			.server
 			.send(Method::Get, "/auth/wallets/config", None, None)
 			.await?;
 		decode(&response)
@@ -1720,7 +1968,6 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 			transport: C::TRANSPORT,
 		});
 		let response = self
-			.server
 			.send(
 				Method::Post,
 				"/auth/wallets/sign-in/options",
@@ -1740,7 +1987,6 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 			device_name: self.device_name(),
 		});
 		let response = self
-			.server
 			.send(Method::Post, "/auth/wallets/sign-in", None, Some(body))
 			.await?;
 		self.first_step(&response).await
@@ -1824,7 +2070,7 @@ pub(crate) fn error(code: &str, message: &str) -> ErrorResponse {
 	}
 }
 
-fn json(body: &impl Serialize) -> String {
+pub(crate) fn json(body: &impl Serialize) -> String {
 	serde_json::to_string(body).expect("request bodies are plain structs, which always serialize")
 }
 
@@ -1835,12 +2081,19 @@ pub(crate) fn decode<T: DeserializeOwned>(response: &HttpResponse) -> Result<T, 
 		.map_err(|_| error("server", "the server's answer didn't make sense; try again"))
 }
 
-/// The error the server sent, if it didn't succeed.
+/// The error the server sent, if it didn't succeed. A route the server
+/// doesn't have, such as organizations' in an app without them, answers
+/// `not_found`.
 fn succeeded(response: &HttpResponse) -> Result<(), ErrorResponse> {
 	if (200..300).contains(&response.status) {
 		return Ok(());
 	}
 
-	Err(serde_json::from_slice(&response.body)
-		.unwrap_or_else(|_| error("server", "something went wrong; try again")))
+	Err(serde_json::from_slice(&response.body).unwrap_or_else(|_| {
+		if response.status == 404 {
+			error("not_found", "this server doesn't do that")
+		} else {
+			error("server", "something went wrong; try again")
+		}
+	}))
 }

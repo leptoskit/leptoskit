@@ -56,6 +56,11 @@ struct Server {
 
 impl Server {
 	async fn new() -> Self {
+		Self::with(|auth| auth).await
+	}
+
+	/// A server whose `Auth` is set up as usual, then by `change`.
+	async fn with(change: impl FnOnce(crate::AuthBuilder) -> crate::AuthBuilder) -> Self {
 		let db = leptoskit_db::testing::sqlite().await;
 		let mailbox = Mailbox::new();
 		let plenty = Limit::new(1000, Duration::from_secs(60));
@@ -77,7 +82,7 @@ impl Server {
 			});
 		#[cfg(feature = "password")]
 		let auth = auth.passwords(crate::PasswordOptions::default());
-		let auth = auth.build().unwrap();
+		let auth = change(auth).build().unwrap();
 		let router = Router::new().merge(auth.router()).layer(auth.layer());
 
 		Self {
@@ -268,9 +273,9 @@ impl Http for InMemory {
 	}
 }
 
-/// A secure store in memory.
+/// A secure store in memory: the refresh token, and the device's key.
 #[derive(Clone, Default)]
-struct Memory(Arc<Mutex<Option<String>>>);
+struct Memory(Arc<Mutex<Option<String>>>, Arc<Mutex<Option<String>>>);
 
 impl Memory {
 	fn held(&self) -> Option<String> {
@@ -290,6 +295,15 @@ impl SecretStore for Memory {
 
 	fn delete(&self) -> BoxFuture<'_, Result<(), ErrorResponse>> {
 		*self.0.lock().unwrap() = None;
+		Box::pin(std::future::ready(Ok(())))
+	}
+
+	fn device_key(&self) -> BoxFuture<'_, Result<Option<String>, ErrorResponse>> {
+		Box::pin(std::future::ready(Ok(self.1.lock().unwrap().clone())))
+	}
+
+	fn set_device_key(&self, key: String) -> BoxFuture<'_, Result<(), ErrorResponse>> {
+		*self.1.lock().unwrap() = Some(key);
 		Box::pin(std::future::ready(Ok(())))
 	}
 }
@@ -495,8 +509,17 @@ async fn turns_on(server: &Server, laptop: &Device) -> Vec<String> {
 			totp: true,
 			recovery_codes: 10,
 			password: false,
+			default_factor: Some(Factor::Totp),
 		}
 	);
+	// The authenticator can be asked for first; a missing passkey or the
+	// recovery codes can't.
+	let status = laptop.api.set_default_factor(Factor::Totp).await.unwrap();
+	assert_eq!(status.default_factor, Some(Factor::Totp));
+	for factor in [Factor::Passkey, Factor::RecoveryCode] {
+		let refused = laptop.api.set_default_factor(factor).await.unwrap_err();
+		assert_eq!(refused.error, "unavailable_factor", "{factor:?}");
+	}
 	confirmed.recovery_codes.unwrap().codes
 }
 
@@ -626,7 +649,10 @@ async fn manages_email_addresses(server: &Server, device: impl Fn() -> Device) {
 #[tokio::test]
 async fn a_browser_manages_email_addresses_with_its_cookies() {
 	let server = Server::new().await;
-	manages_email_addresses(&server, || server.browser()).await;
+	let page = Page::default();
+	manages_email_addresses(&server, || server.browser_on(&page)).await;
+	// The sign-in, then the new primary address, which its passkeys show.
+	assert_eq!(page.signalled.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -732,7 +758,7 @@ const GOOD_PASSWORD: &str = "correct horse battery staple";
 #[cfg(feature = "password")]
 async fn uses_a_password(server: &Server, device: impl Fn() -> Device) {
 	let laptop = sets_a_password(server, &device).await;
-	let phone = signs_in_with_a_password(&device).await;
+	let phone = signs_in_with_a_password(server, &device).await;
 	let tablet = device();
 	tablet.api.send_code(ADA.to_owned()).await.unwrap();
 	let reset = tablet
@@ -775,7 +801,7 @@ async fn sets_a_password(server: &Server, device: &impl Fn() -> Device) -> Devic
 }
 
 #[cfg(feature = "password")]
-async fn signs_in_with_a_password(device: &impl Fn() -> Device) -> Device {
+async fn signs_in_with_a_password(server: &Server, device: &impl Fn() -> Device) -> Device {
 	let phone = device();
 	let wrong = phone
 		.api
@@ -792,6 +818,27 @@ async fn signs_in_with_a_password(device: &impl Fn() -> Device) -> Device {
 		password: GOOD_PASSWORD.to_owned(),
 	};
 	assert!(!format!("{input:?}").contains(GOOD_PASSWORD));
+
+	// A device the account hasn't used is asked for the code the password
+	// emailed, and is known from then on, past signing out.
+	let new = phone
+		.api
+		.sign_in_with_password(input.clone())
+		.await
+		.unwrap_err();
+	assert_eq!(new.error, "new_device");
+	assert!(!(phone.held)());
+	let step = phone
+		.api
+		.verify_code(EmailCode {
+			email: ADA.to_owned(),
+			code: server.code(),
+		})
+		.await
+		.unwrap();
+	assert!(matches!(step, SignInStep::SignedIn(_)), "{step:?}");
+	phone.api.sign_out().await.unwrap();
+	assert!(!(phone.held)());
 	let step = phone.api.sign_in_with_password(input).await.unwrap();
 	assert!(matches!(step, SignInStep::SignedIn(_)), "{step:?}");
 	assert!((phone.held)());
@@ -803,6 +850,60 @@ async fn signs_in_with_a_password(device: &impl Fn() -> Device) -> Device {
 async fn a_browser_uses_a_password_with_its_cookie() {
 	let server = Server::new().await;
 	uses_a_password(&server, || server.browser()).await;
+}
+
+#[cfg(feature = "password")]
+#[tokio::test]
+async fn a_password_sign_in_lets_the_password_manager_save_a_passkey() {
+	let server = Server::new().await;
+	let page = Page::default();
+	let upgrades = || page.upgrades.lock().unwrap().len();
+	uses_a_password(&server, || server.browser_on(&page)).await;
+	// The password sign-in and the reset asked; the emailed codes didn't.
+	assert_eq!(upgrades(), 2);
+	assert_eq!(
+		page.upgrades.lock().unwrap()[0],
+		(
+			"/auth/passkey/upgrade/options".to_owned(),
+			"/auth/passkey/upgrade".to_owned()
+		)
+	);
+
+	// With a second step, once it's done.
+	let laptop = server.browser_on(&page);
+	let codes = turns_on(&server, &laptop).await;
+	laptop
+		.api
+		.set_password(GOOD_PASSWORD.to_owned())
+		.await
+		.unwrap();
+	let phone = server.browser_on(&page);
+	let step = phone
+		.api
+		.sign_in_with_password(EmailPassword {
+			email: ADA.to_owned(),
+			password: GOOD_PASSWORD.to_owned(),
+		})
+		.await
+		.unwrap();
+	assert!(matches!(step, SignInStep::SecondFactor(_)), "{step:?}");
+	assert_eq!(upgrades(), 2);
+	phone.api.complete_sign_in(codes[0].clone()).await.unwrap();
+	assert_eq!(upgrades(), 3);
+
+	// An emailed code's second step doesn't ask.
+	let tablet = server.browser_on(&page);
+	tablet.api.send_code(ADA.to_owned()).await.unwrap();
+	tablet
+		.api
+		.verify_code(EmailCode {
+			email: ADA.to_owned(),
+			code: server.code(),
+		})
+		.await
+		.unwrap();
+	tablet.api.complete_sign_in(codes[1].clone()).await.unwrap();
+	assert_eq!(upgrades(), 3);
 }
 
 #[cfg(feature = "password")]
@@ -1044,6 +1145,14 @@ async fn odd_answers_become_errors() {
 	assert_eq!(failed.sign_out().await.unwrap_err().error, "server");
 	assert_eq!(failed.revoke(Id::new()).await.unwrap_err().error, "server");
 
+	// A route the server doesn't have, such as organizations' where the app
+	// has none.
+	let missing = Remote::new(config.clone(), Answer(404, ""), Cookie);
+	assert_eq!(
+		missing.organizations().await.unwrap_err().error,
+		"not_found"
+	);
+
 	let limited = Remote::new(
 		config.clone(),
 		Answer(
@@ -1078,6 +1187,9 @@ fn requests_say_what_they_carry() {
 		method: Method::Post,
 		url: "/auth/email/send".to_owned(),
 		authorization: None,
+		device: None,
+		human: None,
+		native: false,
 		body: Some("{}".to_owned()),
 	};
 	assert_eq!(
@@ -1092,6 +1204,9 @@ fn requests_say_what_they_carry() {
 		method: Method::Get,
 		url: format!("{ORIGIN}/auth/session"),
 		authorization: Some("Bearer abc".to_owned()),
+		device: None,
+		human: None,
+		native: false,
 		body: None,
 	};
 	assert_eq!(
@@ -1102,6 +1217,25 @@ fn requests_say_what_they_carry() {
 		]
 	);
 	assert_eq!(request.method.as_str(), "GET");
+
+	let request = HttpRequest {
+		method: Method::Post,
+		url: format!("{ORIGIN}/auth/email/send"),
+		authorization: None,
+		device: Some("key".to_owned()),
+		human: Some("token".to_owned()),
+		native: true,
+		body: None,
+	};
+	assert_eq!(
+		request.headers(),
+		[
+			("accept", "application/json"),
+			("leptoskit-device", "key"),
+			("leptoskit-human", "token"),
+			("leptoskit-client", "native")
+		]
+	);
 
 	let config = ClientConfig::new().origin(ORIGIN).device_name("Desk");
 	assert_eq!(config.origin.as_deref(), Some(ORIGIN));
@@ -1485,6 +1619,9 @@ async fn server_rendering_reads_the_requests_session() {
 					method: Method::Get,
 					url: "/auth/render".to_owned(),
 					authorization: None,
+					device: None,
+					human: None,
+					native: false,
 					body: None,
 				})
 				.await
@@ -1530,6 +1667,7 @@ async fn server_rendering_reads_the_requests_session() {
 		Rendering.confirm_totp("123456".into()).await.map(|_| ()),
 		Rendering.disable_totp().await,
 		Rendering.regenerate_recovery_codes().await.map(|_| ()),
+		Rendering.set_default_factor(Factor::Totp).await.map(|_| ()),
 		Rendering
 			.sign_in_with_password(EmailPassword {
 				email: ADA.to_owned(),
@@ -1709,6 +1847,16 @@ struct Page {
 	last_sign_in: Arc<Mutex<Option<String>>>,
 	/// The provider a sign-in left the page for.
 	leaving_for: Arc<Mutex<Option<String>>>,
+	/// Where the passkey manager was asked to hear from, each time.
+	signalled: Arc<Mutex<Vec<String>>>,
+	/// The passkeys the passkey manager was told no account has.
+	forgotten: Arc<Mutex<Vec<(String, String)>>>,
+	/// Where the password manager was asked to save a passkey on its own.
+	upgrades: Arc<Mutex<Vec<(String, String)>>>,
+	/// The bot checks the page ran: the site key and the action.
+	checked: Arc<Mutex<Vec<(String, crate::HumanAction)>>>,
+	/// Whether the person fails the bot check.
+	fails_check: Arc<AtomicBool>,
 }
 
 impl Page {
@@ -1806,6 +1954,39 @@ impl protocol::Platform for Page {
 		self.leaving_for.lock().unwrap().clone()
 	}
 
+	fn signal_passkeys(&self, url: String) {
+		self.signalled.lock().unwrap().push(url);
+	}
+
+	fn forget_passkey(&self, rp_id: &str, credential_id: &str) {
+		self.forgotten
+			.lock()
+			.unwrap()
+			.push((rp_id.to_owned(), credential_id.to_owned()));
+	}
+
+	fn upgrade_to_passkey(&self, options_url: String, finish_url: String) {
+		self.upgrades
+			.lock()
+			.unwrap()
+			.push((options_url, finish_url));
+	}
+
+	fn prove_human(
+		&self,
+		challenge: crate::HumanChallenge,
+		action: crate::HumanAction,
+	) -> BoxFuture<'static, Option<String>> {
+		assert_eq!(challenge.kind, "turnstile");
+		self.checked
+			.lock()
+			.unwrap()
+			.push((challenge.site_key, action));
+		let proof = (!self.fails_check.load(Ordering::SeqCst))
+			.then(|| format!("person:{}", action.as_str()));
+		Box::pin(std::future::ready(proof))
+	}
+
 	fn wallet_apps(&self) -> BoxFuture<'static, Result<Vec<WalletApp>, ErrorResponse>> {
 		let apps = self
 			.wallet
@@ -1881,10 +2062,14 @@ impl Server {
 async fn a_browser_adds_passkeys_and_signs_in_with_them() {
 	let server = Server::new().await;
 	let page = Page::default();
+	let signalled = || page.signalled.lock().unwrap().len();
 	let laptop = server.browser_on(&page);
 	sign_in(&server, &laptop).await;
+	// Each sign-in tells the passkey manager which passkeys still work.
+	assert_eq!(*page.signalled.lock().unwrap(), ["/auth/passkeys/signals"]);
 
 	let added = laptop.api.add_passkey(Some("Laptop".into())).await.unwrap();
+	assert_eq!(signalled(), 2, "and each passkey added");
 	assert_eq!(added.passkey.name, "Laptop");
 	assert_eq!(added.session.aal, crate::Aal::Two);
 	assert_eq!(added.recovery_codes.unwrap().codes.len(), 10);
@@ -1927,6 +2112,17 @@ async fn a_browser_adds_passkeys_and_signs_in_with_them() {
 		.unwrap();
 	other.api.cancel_passkey();
 	assert!(page.cancelled.load(Ordering::SeqCst));
+	assert_eq!(signalled(), 4);
+	let signals: crate::PasskeySignals = protocol::decode(
+		&other
+			.api
+			.send(Method::Get, "/auth/passkeys/signals".into(), None)
+			.await
+			.unwrap(),
+	)
+	.unwrap();
+	assert_eq!(signals.rp_id, "notes.example");
+	assert_eq!(signals.credential_ids.len(), 1);
 
 	// An emailed code now asks for the passkey second.
 	let tablet = server.browser_on(&page);
@@ -1943,26 +2139,47 @@ async fn a_browser_adds_passkeys_and_signs_in_with_them() {
 		panic!("a second factor");
 	};
 	assert_eq!(prompt.factors[0], Factor::Passkey);
+	assert_eq!(signalled(), 4, "not until the second step");
 	let session = tablet.api.complete_sign_in_with_passkey().await.unwrap();
 	assert_eq!(session.aal, crate::Aal::Two);
+	assert_eq!(signalled(), 5);
 
 	// Step-up with the passkey, then removing it.
 	tablet.api.step_up_with_passkey().await.unwrap();
 	tablet.api.remove_passkey(listed[0].id).await.unwrap();
 	assert_eq!(tablet.api.passkeys().await.unwrap(), [] as [PasskeyInfo; 0]);
 	assert_eq!(session_id(&laptop).await, None, "other devices signed out");
+	assert_eq!(signalled(), 6, "and each one removed");
 
-	// With no passkey left, the device has nothing to offer.
-	let stranger = server.browser_on(&Page::default());
-	assert_eq!(
-		stranger
-			.api
-			.passkey_sign_in(PasskeyMode::Prompt)
-			.await
-			.unwrap_err()
-			.error,
-		"cancelled"
+	// Where the passkey manager still offers it, the server says no account
+	// has it, and the page tells the passkey manager so.
+	let returning = server.browser_on(&page);
+	let unknown = returning
+		.api
+		.passkey_sign_in(PasskeyMode::Prompt)
+		.await
+		.unwrap_err();
+	assert_eq!(unknown.error, "unknown_passkey");
+	assert!(
+		unknown.passkey_was_chosen(),
+		"worth saying from autofill too"
 	);
+	assert_eq!(
+		*page.forgotten.lock().unwrap(),
+		[(signals.rp_id, signals.credential_ids[0].clone())]
+	);
+	assert_eq!(signalled(), 6);
+
+	// A device without one has nothing to offer, which autofill keeps quiet
+	// about.
+	let stranger = server.browser_on(&Page::default());
+	let nothing = stranger
+		.api
+		.passkey_sign_in(PasskeyMode::Prompt)
+		.await
+		.unwrap_err();
+	assert_eq!(nothing.error, "cancelled");
+	assert!(!nothing.passkey_was_chosen());
 }
 
 #[tokio::test]
@@ -2109,6 +2326,7 @@ async fn a_browser_goes_to_providers_and_reads_where_it_came_back() {
 	*page.query.lock().unwrap() = Some("?auth=error&auth_error=cancelled".into());
 	browser.api.provider_outcome();
 	assert_eq!(browser.api.last_sign_in().await.unwrap(), None);
+	assert_eq!(*page.signalled.lock().unwrap(), [] as [String; 0]);
 	*page.query.lock().unwrap() = Some("?auth=signed_in".into());
 	assert_eq!(
 		browser.api.provider_outcome(),
@@ -2119,6 +2337,9 @@ async fn a_browser_goes_to_providers_and_reads_where_it_came_back() {
 		Some(SignInMethod::Provider("google".into()))
 	);
 	assert_eq!(*page.leaving_for.lock().unwrap(), None);
+	// Signed in: the passkey manager hears which passkeys still work, once.
+	browser.api.provider_outcome();
+	assert_eq!(*page.signalled.lock().unwrap(), ["/auth/passkeys/signals"]);
 }
 
 #[tokio::test]
@@ -2374,7 +2595,7 @@ async fn the_passkey_and_provider_scopes_call_the_configured_client() {
 		let signed_in = use_mutation_in(client.clone(), passkey_sign_in())
 			.mutate_async(PasskeyMode::Prompt)
 			.await;
-		assert_eq!(signed_in.unwrap_err().error, "passkey_failed");
+		assert_eq!(signed_in.unwrap_err().error, "unknown_passkey");
 		assert_eq!(
 			use_mutation_in(client.clone(), complete_sign_in_with_passkey())
 				.mutate_async(())
@@ -3407,4 +3628,219 @@ async fn a_native_app_makes_and_uses_passkeys_with_the_device() {
 	assert!(stepped.mfa_at.is_some());
 	device.api.cancel_passkey();
 	assert!(phone.page.cancelled.load(Ordering::SeqCst));
+}
+
+/// A bot check that takes `person:<action>` as proof, and lets native apps
+/// through.
+struct Bouncer;
+
+impl crate::HumanCheck for Bouncer {
+	fn challenge(&self) -> crate::HumanChallenge {
+		crate::HumanChallenge {
+			kind: "turnstile".to_owned(),
+			site_key: "site-key".to_owned(),
+		}
+	}
+
+	fn check(
+		&self,
+		attempt: &crate::HumanAttempt<'_>,
+	) -> impl Future<Output = crate::Result<()>> + Send {
+		let wanted = format!("person:{}", attempt.action.as_str());
+		let person = attempt.request.native_app || attempt.proof == Some(wanted.as_str());
+		std::future::ready(if person {
+			Ok(())
+		} else {
+			Err(crate::AuthError::NotHuman)
+		})
+	}
+}
+
+#[tokio::test]
+async fn the_browser_runs_the_bot_check_when_the_server_asks() {
+	let server = Server::with(|auth| auth.human_check(Bouncer)).await;
+	let page = Page::default();
+	let browser = server.browser_on(&page);
+
+	browser.api.send_code(ADA.to_owned()).await.unwrap();
+	assert_eq!(
+		*page.checked.lock().unwrap(),
+		[("site-key".to_owned(), crate::HumanAction::SendCode)]
+	);
+	assert_eq!(
+		browser.http.count("/auth/email/send"),
+		2,
+		"refused, then proved"
+	);
+
+	// Now it knows, so it runs the check first.
+	browser.api.send_code(ADA.to_owned()).await.unwrap();
+	assert_eq!(page.checked.lock().unwrap().len(), 2);
+	assert_eq!(browser.http.count("/auth/email/send"), 1);
+	assert_eq!(browser.http.count("/auth/human-check"), 0);
+
+	let step = browser
+		.api
+		.verify_code(EmailCode {
+			email: ADA.to_owned(),
+			code: server.code(),
+		})
+		.await
+		.unwrap();
+	assert!(matches!(step, SignInStep::SignedIn(_)));
+
+	// Someone who doesn't pass gets the refusal.
+	page.fails_check.store(true, Ordering::SeqCst);
+	let refused = browser.api.send_code(ADA.to_owned()).await.unwrap_err();
+	assert_eq!(refused.error, "human_check");
+
+	// A native app says it's one, which this check lets through.
+	let phone = server.native();
+	phone.api.send_code(ADA.to_owned()).await.unwrap();
+	assert_eq!(phone.http.count("/auth/human-check"), 0);
+}
+
+#[tokio::test]
+async fn a_device_that_cant_run_the_bot_check_gets_the_refusal() {
+	let server = Server::with(|auth| auth.human_check(Bouncer)).await;
+	let browser = server.browser();
+
+	let refused = browser.api.send_code(ADA.to_owned()).await.unwrap_err();
+	assert_eq!(refused.error, "human_check");
+	assert_eq!(browser.http.count("/auth/email/send"), 1);
+	assert!(server.mailbox.latest_to(ADA).is_none());
+}
+
+/// Makes an organization, renames it, invites someone and takes it back,
+/// switches away from it, and deletes it, the same on every platform:
+/// `PATCH` and `DELETE` go through each device's transport.
+#[cfg(feature = "organizations")]
+async fn manages_an_organization(server: &Server, device: impl Fn() -> Device) {
+	use super::organizations::ask;
+
+	let laptop = device();
+	sign_in(server, &laptop).await;
+	let api = &*laptop.api;
+	assert_eq!(api.active_organization().await.unwrap(), None);
+	assert!(api.organizations().await.unwrap().is_empty());
+
+	let acme = makes_and_renames_an_organization(api).await;
+	invites_and_revokes(server, api, acme.id).await;
+
+	let none: Option<crate::ActiveOrganization> = ask(
+		api,
+		Method::Post,
+		"/auth/session/organization".into(),
+		Some(protocol::json(&crate::ChooseOrganization::default())),
+	)
+	.await
+	.unwrap();
+	assert_eq!(none, None);
+	assert_eq!(api.active_organization().await.unwrap(), None);
+
+	let deleted = api
+		.send(
+			Method::Delete,
+			format!("/auth/organizations/{}", acme.id),
+			None,
+		)
+		.await
+		.unwrap();
+	assert_eq!(deleted.status, 204);
+	assert!(api.organizations().await.unwrap().is_empty());
+}
+
+/// Makes "Acme", which the session then works in, and renames it.
+#[cfg(feature = "organizations")]
+async fn makes_and_renames_an_organization(api: &dyn Api) -> crate::OrganizationInfo {
+	use super::organizations::ask;
+
+	let acme: crate::OrganizationInfo = ask(
+		api,
+		Method::Post,
+		"/auth/organizations".into(),
+		Some(protocol::json(&crate::CreateOrganization {
+			name: "Acme".into(),
+			slug: None,
+		})),
+	)
+	.await
+	.unwrap();
+	assert_eq!(
+		api.active_organization().await.unwrap().unwrap().id,
+		acme.id
+	);
+	let renamed: crate::OrganizationInfo = ask(
+		api,
+		Method::Patch,
+		format!("/auth/organizations/{}", acme.id),
+		Some(protocol::json(&crate::UpdateOrganization {
+			name: Some("Acme Labs".into()),
+			..crate::UpdateOrganization::default()
+		})),
+	)
+	.await
+	.unwrap();
+	assert_eq!(renamed.name, "Acme Labs");
+	assert_eq!(api.organizations().await.unwrap()[0].name, "Acme Labs");
+	let roles = api.organization_roles().await.unwrap();
+	assert_eq!(roles[0].name, "owner");
+	assert!(
+		roles
+			.iter()
+			.any(|role| role.name == "member" && role.default)
+	);
+	renamed
+}
+
+/// Invites Grace, reads the invitation her link names, and takes it back.
+#[cfg(feature = "organizations")]
+async fn invites_and_revokes(server: &Server, api: &dyn Api, acme: Id<crate::Organization>) {
+	use super::organizations::ask;
+
+	let invited: crate::InvitationInfo = ask(
+		api,
+		Method::Post,
+		format!("/auth/organizations/{acme}/invitations"),
+		Some(protocol::json(&crate::InviteMember {
+			email: "grace@example.org".into(),
+			role: None,
+		})),
+	)
+	.await
+	.unwrap();
+	let mail = server.mailbox.latest_to("grace@example.org").unwrap();
+	let token = mail.text.split_once("invitation=").unwrap().1;
+	let token = token.split_whitespace().next().unwrap().to_owned();
+	let pending = api.invitation(token).await.unwrap();
+	assert_eq!(pending.organization, "Acme Labs");
+	assert_eq!(api.organization_invitations(acme).await.unwrap().len(), 1);
+	let revoked = api
+		.send(
+			Method::Delete,
+			format!("/auth/organizations/{acme}/invitations/{}", invited.id),
+			None,
+		)
+		.await
+		.unwrap();
+	assert_eq!(revoked.status, 204);
+	assert!(api.organization_invitations(acme).await.unwrap().is_empty());
+	assert_eq!(api.members(acme).await.unwrap().len(), 1);
+	assert!(api.my_invitations().await.unwrap().is_empty());
+}
+
+#[cfg(feature = "organizations")]
+#[tokio::test]
+async fn a_browser_manages_an_organization() {
+	let server =
+		Server::with(|auth| auth.organizations(crate::OrganizationOptions::default())).await;
+	manages_an_organization(&server, || server.browser()).await;
+}
+
+#[cfg(feature = "organizations")]
+#[tokio::test]
+async fn a_native_app_manages_an_organization() {
+	let server =
+		Server::with(|auth| auth.organizations(crate::OrganizationOptions::default())).await;
+	manages_an_organization(&server, || server.native().device()).await;
 }

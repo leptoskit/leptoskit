@@ -33,10 +33,10 @@
 //! ```no_run
 //! use leptoskit_rpc::FnError;
 //! use leptoskit_rpc::RetryPolicy;
-//! use leptoskit_rpc::ServerFnError;
 //! use leptoskit_rpc::mutation;
 //! use leptoskit_rpc::query;
 //!
+//! # use leptoskit_rpc::ServerFnError;
 //! # async fn list_todos() -> Result<Vec<String>, ServerFnError> { unimplemented!() }
 //! # async fn create_todo(title: String) -> Result<(), ServerFnError> { unimplemented!() }
 //! // Reads retry automatically and stay reactive.

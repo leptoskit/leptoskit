@@ -3220,6 +3220,9 @@ pub struct AuthConfig {
 	/// page. On by default, as app stores require; administrators can
 	/// delete accounts either way.
 	pub account_deletion: bool,
+	/// Whether a password manager may save a passkey on its own, right
+	/// after someone signs in with a password it filled in. On by default.
+	pub automatic_passkeys: bool,
 	/// Days a session lasts unused.
 	pub idle_days: u32,
 	/// Days a session lasts however often it's used.
@@ -3234,6 +3237,12 @@ pub struct AuthConfig {
 	/// `optional`, such as `["Admin"]`. The app says who has which role.
 	#[serde(skip_serializing_if = "Vec::is_empty")]
 	pub required_for: Vec<String>,
+	/// Roles whose holders are operators, who may look people's accounts up
+	/// and disable, enable, unlock, reset two-step verification, or delete
+	/// them, as the admin's Users area does. The app says who has which
+	/// role; empty, no one is.
+	#[serde(skip_serializing_if = "default_operator_roles")]
+	pub operator_roles: Vec<String>,
 	/// How email is sent.
 	#[serde(skip_serializing_if = "AuthMailConfig::is_default")]
 	pub mail: AuthMailConfig,
@@ -3254,6 +3263,21 @@ pub struct AuthConfig {
 	/// `password` feature.
 	#[serde(skip_serializing_if = "AuthPasswordsConfig::is_default")]
 	pub passwords: AuthPasswordsConfig,
+	/// A bot check before emailing a code or checking a password, such as
+	/// Cloudflare Turnstile. None by default. Needs `leptoskit_auth`'s
+	/// `turnstile` feature.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub human_check: Option<AuthHumanCheckConfig>,
+	/// Which email addresses may be used: only some domains, never some
+	/// others, no throwaway domains, no `+tag` subaddresses. Everything is
+	/// allowed by default.
+	#[serde(skip_serializing_if = "AuthAddressesConfig::is_default")]
+	pub addresses: AuthAddressesConfig,
+	/// Organizations: people make them, invite others by email, and give
+	/// each member a role. Off unless this table is here. Needs
+	/// `leptoskit_auth`'s `organizations` feature.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub organizations: Option<AuthOrganizationsConfig>,
 	/// The ways people may sign in, when you'd rather they didn't have all
 	/// of them: `email` (emailed codes), `password`, `passkey`, `wallet`,
 	/// or a provider as `<kind>:<id>` or just `<id>`, such as
@@ -3282,6 +3306,11 @@ pub struct AuthPasswordsConfig {
 	/// SHA-1 hash are sent, never the password.
 	#[serde(skip_serializing_if = "std::ops::Not::not")]
 	pub breach_check: bool,
+	/// Whether a password on a device that hasn't signed in to the account
+	/// before also asks for a code emailed to the address, when the account
+	/// has no second step. On by default, so a password stolen or reused
+	/// elsewhere signs in on no one else's device.
+	pub confirm_new_devices: bool,
 }
 
 impl Default for AuthPasswordsConfig {
@@ -3290,6 +3319,7 @@ impl Default for AuthPasswordsConfig {
 			enabled: false,
 			min_length: 15,
 			breach_check: false,
+			confirm_new_devices: true,
 		}
 	}
 }
@@ -3463,6 +3493,222 @@ pub struct AuthProviderConfig {
 	/// every other provider.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub email_trust: Option<AuthEmailTrust>,
+}
+
+/// A bot check, `[auth.human_check]`: proof a person, not a bot, asked
+/// for an emailed code or tried a password.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct AuthHumanCheckConfig {
+	/// Which check: `turnstile`, Cloudflare Turnstile.
+	pub kind: AuthHumanCheckKind,
+	/// The widget's site key, from the Cloudflare dashboard. It's public:
+	/// the browser runs the widget with it.
+	pub site_key: String,
+	/// The environment variable holding the secret key, which only the
+	/// server sees. Defaults to `TURNSTILE_SECRET_KEY`.
+	#[serde(default = "AuthHumanCheckConfig::default_secret_env")]
+	pub secret_env: String,
+	/// Whether requests that say they come from a native app go through
+	/// without the check, since native apps can't run the widget. Anyone
+	/// can say so, so it lets every client that does through. Off by
+	/// default: native apps' emailed codes and passwords then answer
+	/// `human_check`, and only the web signs in that way.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub native_apps: bool,
+}
+
+impl AuthHumanCheckConfig {
+	fn default_secret_env() -> String {
+		"TURNSTILE_SECRET_KEY".to_owned()
+	}
+
+	fn problem(&self) -> Option<String> {
+		if self.site_key.trim().is_empty() {
+			return Some("auth.human_check.site_key must be the widget's site key".to_owned());
+		}
+
+		self.secret_env
+			.trim()
+			.is_empty()
+			.then(|| "auth.human_check.secret_env must name an environment variable".to_owned())
+	}
+}
+
+/// Organizations, `[auth.organizations]`: groups of people sharing the
+/// app's things, such as a company's workspace. Every member has a role:
+/// `owner` may do everything, `admin` may change the organization and its
+/// members, `member` may see who else is there, and `roles` adds the app's
+/// own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, default)]
+pub struct AuthOrganizationsConfig {
+	/// Whether people may make organizations themselves. Off, only the
+	/// app's code makes them.
+	pub self_serve: bool,
+	/// The most organizations one person may make and own.
+	pub max_owned: u32,
+	/// Days an invitation's link works.
+	pub invitation_days: u32,
+	/// The app's page an invitation's link opens, with its token as the
+	/// `invitation` parameter. The drop-in screens serve `/join`.
+	pub invitation_page: String,
+	/// The role an invitation gives unless it names another.
+	pub default_role: String,
+	/// The app's own roles and the permissions each has, such as
+	/// `billing = ["billing:manage", "members:read"]`. Naming `admin` or
+	/// `member` adds permissions to the built-in role; `owner` already has
+	/// every permission.
+	#[serde(skip_serializing_if = "BTreeMap::is_empty")]
+	pub roles: BTreeMap<String, Vec<String>>,
+	/// The DNS-over-HTTPS resolver (RFC 8484) that reads a domain's `TXT`
+	/// record when an organization proves it controls the domain:
+	/// Cloudflare's by default.
+	#[serde(skip_serializing_if = "is_default_resolver")]
+	pub dns_resolver: String,
+}
+
+impl Default for AuthOrganizationsConfig {
+	fn default() -> Self {
+		Self {
+			self_serve: true,
+			max_owned: 10,
+			invitation_days: 7,
+			invitation_page: "/join".to_owned(),
+			default_role: "member".to_owned(),
+			roles: BTreeMap::new(),
+			dns_resolver: DEFAULT_DNS_RESOLVER.to_owned(),
+		}
+	}
+}
+
+/// The longest an invitation's link may work.
+const MAX_INVITATION_DAYS: u32 = 30;
+
+/// Cloudflare's DNS-over-HTTPS resolver.
+const DEFAULT_DNS_RESOLVER: &str = "https://cloudflare-dns.com/dns-query";
+
+/// Whether `resolver` is the default one, which needn't be written out.
+fn is_default_resolver(resolver: &str) -> bool {
+	resolver == DEFAULT_DNS_RESOLVER
+}
+
+impl AuthOrganizationsConfig {
+	fn problem(&self) -> Option<String> {
+		if !(1..=MAX_INVITATION_DAYS).contains(&self.invitation_days) {
+			return Some(format!(
+				"auth.organizations.invitation_days must be between 1 and {MAX_INVITATION_DAYS}"
+			));
+		}
+
+		if !self.invitation_page.starts_with('/') || self.invitation_page.starts_with("//") {
+			return Some(
+				"auth.organizations.invitation_page must be a path on the site, such as \"/join\""
+					.to_owned(),
+			);
+		}
+
+		if self.roles.contains_key("owner") {
+			return Some(
+				"auth.organizations.roles can't name `owner`, which has every permission"
+					.to_owned(),
+			);
+		}
+
+		if !self.dns_resolver.starts_with("https://") {
+			return Some(
+				"auth.organizations.dns_resolver must be a DNS-over-HTTPS address, such as \
+				 \"https://cloudflare-dns.com/dns-query\""
+					.to_owned(),
+			);
+		}
+
+		let known =
+			|role: &str| matches!(role, "admin" | "member") || self.roles.contains_key(role);
+
+		if !known(&self.default_role) {
+			return Some(format!(
+				"auth.organizations.default_role `{}` must be admin, member, or one of \
+				 auth.organizations.roles",
+				self.default_role
+			));
+		}
+
+		None
+	}
+}
+
+/// Which email addresses may sign up, be sent codes, and be added to
+/// accounts, `[auth.addresses]`. Each entry of `allow` and `block` is a
+/// domain such as `example.com`, every domain under one as
+/// `*.example.com`, or one address.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, default)]
+pub struct AuthAddressesConfig {
+	/// Only these may be used, when any are named.
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	pub allow: Vec<String>,
+	/// These may never be used, even when `allow` names them.
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	pub block: Vec<String>,
+	/// Refuses the throwaway domains of the bundled
+	/// disposable-email-domains list.
+	#[serde(skip_serializing_if = "std::ops::Not::not")]
+	pub block_disposable: bool,
+	/// Refuses addresses with a `+tag`, such as `ada+trial2@example.com`.
+	#[serde(skip_serializing_if = "std::ops::Not::not")]
+	pub block_subaddresses: bool,
+}
+
+impl AuthAddressesConfig {
+	fn is_default(&self) -> bool {
+		*self == Self::default()
+	}
+
+	fn problem(&self) -> Option<String> {
+		self.allow
+			.iter()
+			.chain(&self.block)
+			.find(|entry| !address_rule(entry))
+			.map(|entry| {
+				format!(
+					"auth.addresses entry `{entry}` must be a domain such as \"example.com\", \
+					 \"*.example.com\", or one address"
+				)
+			})
+	}
+}
+
+/// Whether `entry` is a domain, `*.` and a domain, or an address.
+fn address_rule(entry: &str) -> bool {
+	let domain = |text: &str| {
+		text.contains('.')
+			&& !text.starts_with('.')
+			&& !text.ends_with('.')
+			&& text
+				.chars()
+				.all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+	};
+	let entry = entry.trim();
+
+	match entry.split_once('@') {
+		Some((local, host)) => {
+			!local.is_empty() && !local.contains(char::is_whitespace) && domain(host)
+		}
+		None => domain(entry.strip_prefix("*.").unwrap_or(entry)),
+	}
+}
+
+/// A bot check leptoskit knows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum AuthHumanCheckKind {
+	/// [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/).
+	Turnstile,
 }
 
 /// An edge network whose headers say roughly where a request came from.
@@ -3668,6 +3914,11 @@ impl AuthProviderConfig {
 	}
 }
 
+/// Whether `roles` are the operator roles `[auth]` has by default.
+fn default_operator_roles(roles: &[String]) -> bool {
+	roles == ["admin"]
+}
+
 impl Default for AuthConfig {
 	fn default() -> Self {
 		Self {
@@ -3678,16 +3929,21 @@ impl Default for AuthConfig {
 			location_headers: None,
 			new_sign_in_email: true,
 			account_deletion: true,
+			automatic_passkeys: true,
 			idle_days: 14,
 			absolute_days: 90,
 			access_minutes: 15,
 			mfa: AuthMfa::Optional,
 			required_for: Vec::new(),
+			operator_roles: vec!["admin".to_owned()],
 			mail: AuthMailConfig::default(),
 			providers: BTreeMap::new(),
 			solana: AuthSolanaConfig::default(),
 			idp: None,
 			passwords: AuthPasswordsConfig::default(),
+			human_check: None,
+			addresses: AuthAddressesConfig::default(),
+			organizations: None,
 			methods: None,
 		}
 	}
@@ -3742,6 +3998,14 @@ impl AuthConfig {
 			return Some("auth.required_for names roles, which can't be empty".to_owned());
 		}
 
+		if self
+			.operator_roles
+			.iter()
+			.any(|role| role.trim().is_empty())
+		{
+			return Some("auth.operator_roles names roles, which can't be empty".to_owned());
+		}
+
 		if let Some(problem) = self
 			.providers
 			.iter()
@@ -3759,6 +4023,26 @@ impl AuthConfig {
 		}
 
 		if let Some(problem) = self.passwords.problem() {
+			return Some(problem);
+		}
+
+		if let Some(problem) = self
+			.human_check
+			.as_ref()
+			.and_then(AuthHumanCheckConfig::problem)
+		{
+			return Some(problem);
+		}
+
+		if let Some(problem) = self.addresses.problem() {
+			return Some(problem);
+		}
+
+		if let Some(problem) = self
+			.organizations
+			.as_ref()
+			.and_then(AuthOrganizationsConfig::problem)
+		{
 			return Some(problem);
 		}
 

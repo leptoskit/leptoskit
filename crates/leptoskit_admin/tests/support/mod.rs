@@ -340,6 +340,17 @@ pub async fn world_configured(
 	simulated: bool,
 	configure: impl FnOnce(leptoskit_admin::AdminBuilder) -> leptoskit_admin::AdminBuilder,
 ) -> World {
+	world_operating(analytics, simulated, false, configure).await
+}
+
+/// Both sites, with the admin asking the main site for `operate` when
+/// `operate` says so; the main site lets it ask either way.
+pub async fn world_operating(
+	analytics: Option<leptoskit_admin::AnalyticsService>,
+	simulated: bool,
+	operate: bool,
+	configure: impl FnOnce(leptoskit_admin::AdminBuilder) -> leptoskit_admin::AdminBuilder,
+) -> World {
 	let notes_db = Db::connect("sqlite::memory:").await.unwrap();
 	let admin_db = Db::connect("sqlite::memory:").await.unwrap();
 	leptoskit_db::testing::create_tables(&notes_db)
@@ -374,7 +385,7 @@ pub async fn world_configured(
 			name: "Notes admin".into(),
 			redirect_uris: vec![format!("{ADMIN}/auth/callback/main")],
 			post_logout_redirect_uris: vec![format!("{ADMIN}{BASE}/sign-in")],
-			scopes: ["openid", "email", "profile", "roles"]
+			scopes: ["openid", "email", "profile", "roles", "operate"]
 				.map(str::to_owned)
 				.to_vec(),
 			auth_method: ClientAuth::SecretPost,
@@ -412,7 +423,7 @@ pub async fn world_configured(
 
 	let mut admin = Admin::builder("Notes")
 		.origin(ADMIN)
-		.main_site(MainSite::new(NOTES, client.client_id, secret.unwrap()))
+		.main_site(MainSite::new(NOTES, client.client_id, secret.unwrap()).operate(operate))
 		.keys(Keys::single("admin", [7; 32]))
 		.database(admin_db.clone())
 		.control(service.clone())

@@ -67,6 +67,8 @@ struct World {
 	signed_in: bool,
 	passkeys: u32,
 	totp: bool,
+	/// Whether the person made the authenticator app their default.
+	default_totp: bool,
 	/// Whether the server takes passwords.
 	passwords: bool,
 	/// Whether the person has one.
@@ -86,6 +88,7 @@ impl Default for World {
 			signed_in: true,
 			passkeys: 1,
 			totp: true,
+			default_totp: false,
 			passwords: true,
 			password: false,
 			wallets: true,
@@ -120,6 +123,17 @@ impl Default for World {
 }
 
 impl World {
+	/// The factor the second step starts with, as the server says.
+	fn default_factor(&self) -> Value {
+		if self.totp && (self.default_totp || self.passkeys == 0) {
+			json!("totp")
+		} else if self.passkeys > 0 {
+			json!("passkey")
+		} else {
+			Value::Null
+		}
+	}
+
 	fn fill(&self, cache: &QueryClient) {
 		cache.set_query_data(
 			&client::session(),
@@ -135,6 +149,7 @@ impl World {
 				"passkeys": self.passkeys,
 				"required": false,
 				"password": self.password,
+				"default_factor": self.default_factor(),
 			})),
 		);
 		cache.set_query_data(
@@ -148,6 +163,7 @@ impl World {
 					"id": format!("00000000-0000-4000-8000-0000000000b{index}"),
 					"name": if index == 0 { "1Password".to_owned() } else { format!("Passkey {index}") },
 					"backed_up": index == 0,
+					"automatic": index == 1,
 					"created_at": "2026-12-01T10:00:00Z",
 					"last_used_at": (index == 0).then_some("2026-12-03T17:05:00Z"),
 				})
@@ -413,6 +429,34 @@ fn the_security_page_lists_devices_and_activity() {
 	);
 }
 
+#[test]
+fn the_factor_asked_for_first_is_marked_and_can_be_changed() {
+	let mut screen = Screen::open(&World::default(), Account::new);
+	screen.tap(NativeKind::Button, "Security");
+
+	// A passkey comes first until the person chooses the app.
+	assert!(screen.has(&Finder::text("Your passkey works as the second step too.")));
+	assert!(!screen.has(&Finder::role(NativeKind::Button, "Ask for a passkey first")));
+	screen.tap(NativeKind::Button, "Ask for the authenticator app first");
+	assert!(
+		!screen.enabled(NativeKind::Button, "Turn off the authenticator app"),
+		"one change at a time"
+	);
+
+	// Once the app is the default, the passkey can be again.
+	let world = World {
+		default_totp: true,
+		..World::default()
+	};
+	let mut screen = Screen::open(&world, Account::new);
+	screen.tap(NativeKind::Button, "Security");
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Ask for a passkey first")));
+	assert!(!screen.has(&Finder::role(
+		NativeKind::Button,
+		"Ask for the authenticator app first"
+	)));
+}
+
 #[cfg(feature = "idp")]
 #[test]
 fn a_connected_app_can_be_disconnected() {
@@ -542,6 +586,20 @@ fn no_passkeys_says_so() {
 
 	assert!(screen.has(&Finder::text("No passkeys yet.")));
 	assert!(screen.has(&Finder::role(NativeKind::Button, "Add a passkey")));
+}
+
+#[test]
+fn a_passkey_the_password_manager_saved_says_so() {
+	let world = World {
+		passkeys: 2,
+		..World::default()
+	};
+	let mut screen = Screen::open(&world, Account::new);
+	screen.tap(NativeKind::Button, "Security");
+
+	let saved =
+		Finder::text("Saved by your password manager when you signed in with your password");
+	assert_eq!(screen.tester.find_all(&saved).len(), 1, "only the second");
 }
 
 #[test]
@@ -889,6 +947,12 @@ fn a_change_that_needs_a_step_up_asks_for_it() {
 	screen.tester.pump();
 
 	assert!(refused);
+	// The passkey comes first, with the codes one press away.
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Use a passkey")));
+	assert!(!screen.has(&Finder::label(
+		"Code from your authenticator app, or a backup code"
+	)));
+	screen.tap(NativeKind::Button, "Use another method");
 	assert!(screen.has(&Finder::role(NativeKind::Button, "Use a passkey")));
 	assert!(screen.has(&Finder::label(
 		"Code from your authenticator app, or a backup code"
@@ -923,6 +987,22 @@ fn a_step_up_offers_only_the_factors_the_account_has() {
 
 	assert!(!screen.has(&Finder::role(NativeKind::Button, "Use a passkey")));
 	assert!(screen.has(&Finder::role(NativeKind::Button, "Confirm")));
+
+	// With the app as the default, its code comes first, then the passkey.
+	let world = World {
+		default_totp: true,
+		..World::default()
+	};
+	let mut screen = Screen::open(&world, Account::new);
+	screen
+		.state()
+		.proof
+		.refused(&refusal("step_up_required"), || {});
+	screen.tester.pump();
+
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Confirm")));
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Use a passkey")));
+	assert!(!screen.has(&Finder::role(NativeKind::Button, "Use another method")));
 
 	let world = World {
 		totp: false,
@@ -982,6 +1062,29 @@ fn an_empty_history_says_so() {
 
 	assert!(screen.has(&Finder::text("Nothing has happened yet.")));
 	assert!(!screen.has(&Finder::role(NativeKind::Button, "Show older activity")));
+}
+
+#[test]
+fn what_support_did_says_so() {
+	let world = World {
+		activity: json!([{
+			"id": "00000000-0000-4000-8000-0000000000e3",
+			"kind": "disabled",
+			"by_operator": true,
+			"detail": null,
+			"at": "2026-12-03T17:05:00Z",
+		}]),
+		..World::default()
+	};
+	let mut screen = Screen::open(&world, Account::new);
+	screen.tap(NativeKind::Button, "Security");
+	let at = serde_json::from_value(json!("2026-12-03T17:05:00Z")).unwrap();
+
+	assert!(screen.has(&Finder::text("Disabled the account")));
+	assert!(screen.has(&Finder::text(format!(
+		"{} · By support",
+		English.date_time(at)
+	))));
 }
 
 #[test]

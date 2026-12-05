@@ -73,9 +73,13 @@ mod http;
 mod live_identity;
 
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
+mod addresses;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod auth;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod config;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+mod dns;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod email;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
@@ -85,6 +89,8 @@ mod error;
 
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod events;
+#[cfg(all(feature = "turnstile", any(feature = "postgres", feature = "sqlite")))]
+mod human;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod limits;
 #[cfg(all(feature = "axum", any(feature = "postgres", feature = "sqlite")))]
@@ -98,12 +104,22 @@ mod mailers;
 mod merge;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod mfa;
+#[cfg(all(
+	feature = "oauth",
+	feature = "organizations",
+	any(feature = "postgres", feature = "sqlite")
+))]
+mod net;
 #[cfg(all(feature = "oauth", any(feature = "postgres", feature = "sqlite")))]
 #[cfg_attr(
 	not(feature = "axum"),
 	allow(dead_code, reason = "the provider routes finish the flows")
 )]
 mod oauth;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+mod operators;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+mod organizations;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 #[cfg_attr(
 	not(all(feature = "axum", feature = "passkey")),
@@ -137,6 +153,8 @@ mod user_agent;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod wallets;
 
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use addresses::AddressRules;
 pub use api::*;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use auth::Auth;
@@ -144,6 +162,10 @@ pub use auth::Auth;
 pub use auth::AuthBuilder;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use auth::CodeRules;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use auth::HumanAttempt;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use auth::HumanCheck;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use auth::MfaPolicy;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
@@ -166,6 +188,13 @@ pub use auth::SignInAttempt;
 pub use auth::SignInGate;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use auth::context;
+#[cfg(all(
+	feature = "organizations",
+	any(feature = "postgres", feature = "sqlite")
+))]
+pub use dns::DnsOverHttps;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use dns::DomainRecords;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use email::ensure_verified_email_account;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
@@ -188,6 +217,8 @@ pub use http::SessionLayer;
 pub use http::SessionService;
 #[cfg(all(feature = "axum", any(feature = "postgres", feature = "sqlite")))]
 pub use http::WithRole;
+#[cfg(all(feature = "turnstile", any(feature = "postgres", feature = "sqlite")))]
+pub use human::Turnstile;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use limits::DbRateLimiter;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
@@ -205,7 +236,11 @@ pub use locate::Locate;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use mail::DefaultEmailRenderer;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use mail::DomainCodeEmail;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use mail::EmailRenderer;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use mail::InvitationEmail;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use mail::Mail;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
@@ -216,6 +251,8 @@ pub use mail::MailFuture;
 pub use mail::Mailbox;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use mail::Mailer;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use mail::NewDeviceCodeEmail;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use mail::RenderedMail;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
@@ -258,6 +295,16 @@ pub use oauth::ProviderResponse;
 pub use oauth::ProviderStart;
 #[cfg(all(feature = "oauth", any(feature = "postgres", feature = "sqlite")))]
 pub use oauth::VERIFIED as PROVIDERS_VERIFIED;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use operators::IMPERSONATION_LIFETIME;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use operators::OPERATOR_WINDOW;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use operators::Operator;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use organizations::CLOUDFLARE_DNS;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use organizations::OrganizationOptions;
 pub use passkey_providers::passkey_provider;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use passkeys::PasskeyAdded;

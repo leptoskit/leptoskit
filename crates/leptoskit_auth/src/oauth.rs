@@ -54,6 +54,10 @@ pub use catalog::GITLAB_COM;
 pub(crate) use catalog::built_in;
 use profiles::ApiProfile;
 
+/// What the provider IDs of organizations' single sign-on start with, such
+/// as `sso-…`: the rest is the organization's ID.
+pub(crate) const SSO_PREFIX: &str = "sso-";
+
 /// How long a provider has to send the person back: long enough to sign
 /// in there, with its own second factor.
 const FLOW_LIFETIME: chrono::TimeDelta = chrono::TimeDelta::minutes(10);
@@ -71,6 +75,29 @@ const SKEW: i64 = 60;
 
 /// The most a provider's answer may hold.
 const MAX_BODY: usize = 1024 * 1024;
+
+/// The provider a flow uses.
+pub(crate) enum FlowProvider<'a> {
+	/// One the app configured.
+	Configured(&'a Provider),
+	/// An organization's single sign-on.
+	#[cfg_attr(
+		not(feature = "organizations"),
+		allow(dead_code, reason = "only organizations set up single sign-on")
+	)]
+	Organization(Box<Provider>),
+}
+
+impl std::ops::Deref for FlowProvider<'_> {
+	type Target = Provider;
+
+	fn deref(&self) -> &Provider {
+		match self {
+			Self::Configured(provider) => provider,
+			Self::Organization(provider) => provider,
+		}
+	}
+}
 
 /// A third-party sign-in provider: what it is, and the app's credentials
 /// there.
@@ -932,19 +959,34 @@ pub trait ProviderHttp: Send + Sync + 'static {
 	fn send(&self, request: ProviderRequest) -> ProviderFuture<'_>;
 }
 
-/// The network, through `reqwest`.
-struct Network(reqwest::Client);
+/// The network, through `reqwest`. `strict` for URLs an organization gave,
+/// which must be `https` at a public address.
+struct Network {
+	client: reqwest::Client,
+	#[cfg_attr(
+		not(feature = "organizations"),
+		allow(dead_code, reason = "only organizations' providers are strict")
+	)]
+	strict: bool,
+}
 
 impl ProviderHttp for Network {
 	fn send(&self, request: ProviderRequest) -> ProviderFuture<'_> {
 		Box::pin(async move {
+			#[cfg(feature = "organizations")]
+			if self.strict
+				&& let Some(why) = crate::net::refusal(&request.url)
+			{
+				return Err(format!("the URL {why}"));
+			}
+
 			let method = if request.method == "POST" {
 				reqwest::Method::POST
 			} else {
 				reqwest::Method::GET
 			};
 
-			let mut builder = self.0.request(method, &request.url);
+			let mut builder = self.client.request(method, &request.url);
 
 			for (name, value) in &request.headers {
 				builder = builder.header(name, value);
@@ -975,26 +1017,58 @@ impl ProviderHttp for Network {
 pub(crate) struct Providers {
 	list: Vec<Provider>,
 	http: Arc<dyn ProviderHttp>,
+	/// Whether its providers came from organizations rather than the app:
+	/// then every URL must be `https`, never `http` on this machine.
+	strict: bool,
 	discovered: Mutex<HashMap<String, (Instant, Endpoints)>>,
 	keys: Mutex<HashMap<String, (Instant, Jwks)>>,
 }
 
 impl Providers {
 	pub(crate) fn new(list: Vec<Provider>, http: Option<Arc<dyn ProviderHttp>>) -> Self {
+		Self::made(list, http, false)
+	}
+
+	/// The registry for providers organizations set up, such as their
+	/// single sign-on: reached over `https` at public addresses only,
+	/// unless the app's tests answer for the network.
+	#[cfg(feature = "organizations")]
+	pub(crate) fn for_organizations(http: Option<Arc<dyn ProviderHttp>>) -> Self {
+		Self::made(Vec::new(), http, true)
+	}
+
+	fn made(list: Vec<Provider>, http: Option<Arc<dyn ProviderHttp>>, strict: bool) -> Self {
 		let http = http.unwrap_or_else(|| {
-			let client = reqwest::Client::builder()
+			let builder = reqwest::Client::builder()
 				.timeout(Duration::from_secs(10))
 				.redirect(reqwest::redirect::Policy::none())
-				.user_agent(concat!("leptoskit-auth/", env!("CARGO_PKG_VERSION")))
-				.build()
-				.unwrap_or_default();
-			Arc::new(Network(client))
+				.user_agent(concat!("leptoskit-auth/", env!("CARGO_PKG_VERSION")));
+			#[cfg(feature = "organizations")]
+			let builder = if strict {
+				builder
+					.https_only(true)
+					.dns_resolver(Arc::new(crate::net::PublicOnly))
+			} else {
+				builder
+			};
+			let client = builder.build().unwrap_or_default();
+			Arc::new(Network { client, strict })
 		});
 		Self {
 			list,
 			http,
+			strict,
 			discovered: Mutex::new(HashMap::new()),
 			keys: Mutex::new(HashMap::new()),
+		}
+	}
+
+	/// Whether `url` may be one of its providers' endpoints.
+	fn allows(&self, url: &str) -> bool {
+		if self.strict {
+			url::Url::parse(url).is_ok_and(|url| url.scheme() == "https")
+		} else {
+			secure_url(url)
 		}
 	}
 
@@ -1038,7 +1112,7 @@ impl Providers {
 
 	/// The provider's endpoints: fixed, or from its discovery document,
 	/// whose issuer must be exactly the one configured.
-	async fn endpoints(&self, provider: &Provider) -> Result<Endpoints> {
+	pub(crate) async fn endpoints(&self, provider: &Provider) -> Result<Endpoints> {
 		if let Some(endpoints) = &provider.endpoints {
 			return Ok(endpoints.clone());
 		}
@@ -1074,7 +1148,7 @@ impl Providers {
 			endpoints.revocation_endpoint.as_ref(),
 		];
 
-		if urls.into_iter().flatten().any(|url| !secure_url(url)) || endpoints.jwks_uri.is_none() {
+		if urls.into_iter().flatten().any(|url| !self.allows(url)) || endpoints.jwks_uri.is_none() {
 			return Err(AuthError::Provider(format!(
 				"{issuer}'s discovery document has an endpoint that isn't https, or no keys"
 			)));
@@ -1888,6 +1962,42 @@ fn extra_params(quirks: &Quirks, offline: Option<Offline>) -> Vec<(&'static str,
 }
 
 impl Auth {
+	/// The provider a flow uses: one the app configured, or an
+	/// organization's single sign-on, made from its connection.
+	#[cfg_attr(
+		not(feature = "organizations"),
+		allow(
+			clippy::unused_async,
+			clippy::unused_async_trait_impl,
+			reason = "organizations' connections are read"
+		)
+	)]
+	pub(crate) async fn flow_provider(&self, id: &str) -> Result<FlowProvider<'_>> {
+		#[cfg(feature = "organizations")]
+		if let Some(organization) = id.strip_prefix(SSO_PREFIX) {
+			let organization = organization
+				.parse()
+				.map_err(|_| AuthError::UnknownProvider)?;
+			let provider = self.sso_provider(organization).await?;
+			return Ok(FlowProvider::Organization(Box::new(provider)));
+		}
+
+		self.provider(id).map(FlowProvider::Configured)
+	}
+
+	/// Where `provider`'s documents, keys, and tokens are fetched: the
+	/// app's registry, or the organizations' one, which reaches only public
+	/// addresses.
+	pub(crate) fn registry(&self, provider: &Provider) -> &Providers {
+		#[cfg(feature = "organizations")]
+		if provider.id.starts_with(SSO_PREFIX) {
+			return &self.inner.organization_providers;
+		}
+
+		let _ = provider;
+		&self.inner.providers
+	}
+
 	pub(crate) fn provider(&self, id: &str) -> Result<&Provider> {
 		if !self.allows_provider(id) {
 			return Err(AuthError::UnknownProvider);
@@ -1919,6 +2029,10 @@ impl Auth {
 
 	/// The name of the provider `id`, for lists of connected accounts.
 	pub(crate) fn provider_name(&self, id: &str) -> String {
+		if id.starts_with(SSO_PREFIX) {
+			return "Single sign-on".to_owned();
+		}
+
 		self.inner
 			.providers
 			.get(id)
@@ -1927,11 +2041,16 @@ impl Auth {
 
 	/// Where the provider sends people back to.
 	fn redirect_uri(&self, provider: &Provider) -> Result<String> {
+		self.redirect_uri_for(&provider.id)
+	}
+
+	/// Where the provider with ID `id` sends people back to.
+	pub(crate) fn redirect_uri_for(&self, id: &str) -> Result<String> {
 		let origin =
 			self.inner.origin.as_deref().ok_or_else(|| {
 				AuthError::Config("third-party sign-in needs `[auth] origin`".into())
 			})?;
-		Ok(format!("{origin}/auth/callback/{}", provider.id))
+		Ok(format!("{origin}/auth/callback/{id}"))
 	}
 
 	/// The metadata document a [`leptoskit`](Provider::leptoskit) provider
@@ -2149,7 +2268,15 @@ impl Auth {
 		options: ProviderOptions,
 		request: &RequestInfo,
 	) -> Result<ProviderStart> {
-		let provider = self.provider(provider)?;
+		let resolved = self.flow_provider(provider).await?;
+		let provider: &Provider = &resolved;
+
+		if me.is_some() && matches!(resolved, FlowProvider::Organization(_)) {
+			return Err(AuthError::Unsupported(
+				"single sign-on signs people in; it doesn't connect to an account",
+			));
+		}
+
 		let redirect_to = crate::providers::return_path(redirect_to)?;
 		let options = if me.is_none() {
 			options.asked_on_the_way_to(&redirect_to)
@@ -2184,7 +2311,7 @@ impl Auth {
 			None => Intent::SignIn,
 		};
 
-		let endpoints = self.inner.providers.endpoints(provider).await?;
+		let endpoints = self.registry(provider).endpoints(provider).await?;
 
 		if provider.names_by_document() && !endpoints.client_id_metadata_document_supported {
 			return Err(AuthError::Provider(format!(
@@ -2416,7 +2543,8 @@ impl Auth {
 		params: &CallbackParams,
 		mode: Mode,
 	) -> Result<(Flow, ProviderProfile)> {
-		let provider = self.provider(provider_id)?;
+		let resolved = self.flow_provider(provider_id).await?;
+		let provider: &Provider = &resolved;
 
 		if let Some(error) = &params.error {
 			return Err(refusal(error));
@@ -2444,7 +2572,7 @@ impl Auth {
 			.code
 			.as_deref()
 			.ok_or_else(|| AuthError::Provider("no authorization code".into()))?;
-		let providers = &self.inner.providers;
+		let providers = self.registry(provider);
 		let endpoints = providers.endpoints(provider).await?;
 		let redirect_uri = self.redirect_uri(provider)?;
 		let user_agent = self.provider_user_agent(provider);

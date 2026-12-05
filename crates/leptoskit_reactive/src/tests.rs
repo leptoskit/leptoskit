@@ -504,3 +504,43 @@ fn memo_pulled_before_downstream_memo_still_propagates_change() {
 	});
 	owner.dispose();
 }
+
+#[test]
+fn try_init_local_custom_executor_preserves_existing_executor() {
+	struct CountingExecutor(Arc<AtomicUsize>);
+
+	impl crate::LocalCustomExecutor for CountingExecutor {
+		fn spawn_local(&self, _fut: crate::PinnedLocalFuture<()>) {
+			self.0.fetch_add(1, Ordering::SeqCst);
+		}
+	}
+
+	// Run on a dedicated thread so thread-local executor state stays isolated
+	// from any other test in the process.
+	thread::spawn(|| {
+		let primary = Arc::new(AtomicUsize::new(0));
+		let fallback = Arc::new(AtomicUsize::new(0));
+
+		assert!(crate::Executor::try_init_local_custom_executor(
+			CountingExecutor(Arc::clone(&primary)),
+		));
+		assert!(!crate::Executor::try_init_local_custom_executor(
+			CountingExecutor(Arc::clone(&fallback)),
+		));
+
+		crate::Executor::spawn_local(async {});
+		assert_eq!(primary.load(Ordering::SeqCst), 1);
+		assert_eq!(fallback.load(Ordering::SeqCst), 0);
+
+		crate::Executor::clear_local_executor();
+		assert!(crate::Executor::try_init_local_custom_executor(
+			CountingExecutor(Arc::clone(&fallback)),
+		));
+
+		crate::Executor::spawn_local(async {});
+		assert_eq!(primary.load(Ordering::SeqCst), 1);
+		assert_eq!(fallback.load(Ordering::SeqCst), 1);
+	})
+	.join()
+	.expect("executor test thread finished cleanly");
+}

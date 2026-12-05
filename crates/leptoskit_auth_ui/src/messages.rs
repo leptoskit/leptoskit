@@ -28,6 +28,7 @@ use std::sync::Arc;
 use std::sync::LazyLock;
 
 use leptoskit_auth::DeviceKind;
+use leptoskit_auth::DomainEnrollment;
 use leptoskit_auth::ErrorResponse;
 use leptoskit_auth::EventKind;
 use leptoskit_auth::Factor;
@@ -413,6 +414,11 @@ pub trait Messages: Send + Sync + 'static {
 		}
 		.to_owned()
 	}
+	/// A passkey the password manager saved on its own, right after a
+	/// password sign-in.
+	fn passkey_saved_automatically(&self) -> String {
+		"Saved by your password manager when you signed in with your password".to_owned()
+	}
 	fn rename(&self) -> String {
 		"Rename".to_owned()
 	}
@@ -464,6 +470,32 @@ pub trait Messages: Send + Sync + 'static {
 	}
 	fn turn_off_authenticator_label(&self) -> String {
 		"Turn off the authenticator app".to_owned()
+	}
+	/// Marks the factor the second step of signing in starts with.
+	fn default_badge(&self) -> String {
+		"Default".to_owned()
+	}
+	fn make_default(&self) -> String {
+		"Make default".to_owned()
+	}
+	/// What "Make default" does, for screen readers.
+	fn make_default_label(&self, factor: Factor) -> String {
+		match factor {
+			Factor::Passkey => "Ask for a passkey first",
+			Factor::Totp | Factor::RecoveryCode => "Ask for the authenticator app first",
+		}
+		.to_owned()
+	}
+	/// A passkey, as a second step, in two-step verification.
+	fn passkey_factor(&self) -> String {
+		"Passkey".to_owned()
+	}
+	/// Under "Passkey" in two-step verification.
+	fn passkey_factor_detail(&self, passkeys: u32) -> String {
+		match passkeys {
+			1 => "Your passkey works as the second step too.".to_owned(),
+			count => format!("Any of your {count} passkeys works as the second step too."),
+		}
 	}
 	fn backup_codes(&self) -> String {
 		"Backup codes".to_owned()
@@ -551,6 +583,11 @@ pub trait Messages: Send + Sync + 'static {
 	fn activity(&self, kind: EventKind, detail: Option<&str>) -> String {
 		activity(kind, detail)
 	}
+	/// Beside something the app's support staff did, rather than the
+	/// account's owner.
+	fn by_operator(&self) -> String {
+		"By support".to_owned()
+	}
 
 	// Delete account.
 	fn delete_account_title(&self) -> String {
@@ -584,6 +621,11 @@ pub trait Messages: Send + Sync + 'static {
 	}
 	fn use_passkey(&self) -> String {
 		"Use a passkey".to_owned()
+	}
+	/// Offers the codes when the second step, or "Confirm it's you", starts
+	/// with a passkey.
+	fn use_another_method(&self) -> String {
+		"Use another method".to_owned()
 	}
 	fn step_up_code_label(&self) -> String {
 		"Code from your authenticator app, or a backup code".to_owned()
@@ -648,6 +690,14 @@ pub trait Messages: Send + Sync + 'static {
 	fn check_email(&self, email: &str) -> String {
 		format!("We sent a code to {email}. It works for 10 minutes.")
 	}
+	/// Above the code a password asked for, on a device the account
+	/// hasn't used.
+	fn confirm_new_device(&self, email: &str) -> String {
+		format!(
+			"This device is new to your account, so we sent a code to {email} to confirm it's \
+			 you."
+		)
+	}
 	fn code_placeholder(&self) -> String {
 		"ABCD-EFGH".to_owned()
 	}
@@ -662,6 +712,11 @@ pub trait Messages: Send + Sync + 'static {
 	}
 	fn send_new_code(&self) -> String {
 		"Send a new code".to_owned()
+	}
+	/// On the sign-in screen, for an address at a domain with single
+	/// sign-on.
+	fn sso_found(&self, organization: &str, provider: &str) -> String {
+		format!("{organization} signs you in with {provider}.")
 	}
 	fn use_another_address(&self) -> String {
 		"Use a different address".to_owned()
@@ -733,6 +788,7 @@ pub trait Messages: Send + Sync + 'static {
 			"disabled" => "This account is disabled.",
 			"locked" => "This account is locked for a while after too many attempts.",
 			"unknown_provider" => "That sign-in isn't set up.",
+			"address_not_allowed" => "That account's email address can't be used here.",
 			_ => "Signing in with that account didn't work. Try again.",
 		}
 		.to_owned()
@@ -809,6 +865,485 @@ pub trait Messages: Send + Sync + 'static {
 	}
 	fn close(&self) -> String {
 		"Close".to_owned()
+	}
+
+	// The organization switcher.
+	/// What the button that opens the organization menu is called to a
+	/// screen reader, and the menu itself.
+	fn organization_menu(&self) -> String {
+		"Organization menu".to_owned()
+	}
+	/// Working in no organization: the person's own things.
+	fn personal_account(&self) -> String {
+		"Personal account".to_owned()
+	}
+	/// The switcher's button when the app has no personal account and none
+	/// is chosen yet.
+	fn choose_organization(&self) -> String {
+		"Choose an organization".to_owned()
+	}
+	/// A role's name, such as "Admin" for `admin`. The app's own roles are
+	/// shown as they're named, with a capital.
+	fn organization_role(&self, role: &str) -> String {
+		sentence(&role.replace(['_', '-'], " "))
+			.trim_end_matches('.')
+			.to_owned()
+	}
+	fn create_organization(&self) -> String {
+		"Create organization".to_owned()
+	}
+	fn create_organization_description(&self) -> String {
+		"A place to work together. You'll be its owner, and can invite others.".to_owned()
+	}
+	fn organization_name_label(&self) -> String {
+		"Name".to_owned()
+	}
+	fn organization_slug_label(&self) -> String {
+		"Short name".to_owned()
+	}
+	fn organization_slug_hint(&self) -> String {
+		"Lowercase letters, digits and dashes, used in links. Leave it empty to make one from \
+		 the name."
+			.to_owned()
+	}
+	fn create(&self) -> String {
+		"Create".to_owned()
+	}
+	fn manage_organization(&self) -> String {
+		"Manage organization".to_owned()
+	}
+	/// Invitations waiting for the person, in the organization menu.
+	fn my_invitations_title(&self) -> String {
+		"Invitations".to_owned()
+	}
+	/// An invitation in the menu: the organization and the role it gives.
+	fn invited_as(&self, role: &str) -> String {
+		format!("As {}", article_with(&self.organization_role(role)))
+	}
+	fn join(&self) -> String {
+		"Join".to_owned()
+	}
+	/// Organizations the person may join, or ask to, by their address at a
+	/// domain it verified, in the organization menu.
+	fn suggestions_title(&self) -> String {
+		"Suggestions".to_owned()
+	}
+	/// Why an organization is suggested: the domain of the person's
+	/// address.
+	fn suggested_for(&self, domain: &str) -> String {
+		format!("For people at {domain}")
+	}
+	fn request_to_join(&self) -> String {
+		"Request to join".to_owned()
+	}
+	/// A suggestion the person asked to join, waiting for an answer.
+	fn requested_badge(&self) -> String {
+		"Requested".to_owned()
+	}
+	/// What asking to join did.
+	fn join_requested(&self, organization: &str) -> String {
+		format!("You asked to join {organization}. Someone there will answer.")
+	}
+
+	// The organization page.
+	fn organization_title(&self) -> String {
+		"Organization".to_owned()
+	}
+	fn general_page(&self) -> String {
+		"General".to_owned()
+	}
+	fn members_page(&self) -> String {
+		"Members".to_owned()
+	}
+	/// The organization page while the session works in none.
+	fn no_organization(&self) -> String {
+		"Choose an organization to manage it.".to_owned()
+	}
+	fn organization_profile_title(&self) -> String {
+		"Organization profile".to_owned()
+	}
+	fn organization_profile_description(&self) -> String {
+		"Its name, short name and logo, which everyone in it sees.".to_owned()
+	}
+	fn organization_logo_label(&self) -> String {
+		"Logo".to_owned()
+	}
+	fn organization_logo_hint(&self) -> String {
+		"The https address of a square picture. Leave it empty to show its initials.".to_owned()
+	}
+	fn organization_saved(&self) -> String {
+		"Saved.".to_owned()
+	}
+	fn leave_organization_title(&self) -> String {
+		"Leave organization".to_owned()
+	}
+	fn leave_organization_description(&self, organization: &str) -> String {
+		format!("You'll lose access to {organization} until someone invites you again.")
+	}
+	fn leave_organization(&self) -> String {
+		"Leave organization".to_owned()
+	}
+	fn leave_organization_confirm(&self, organization: &str) -> String {
+		format!("Leave {organization}")
+	}
+	fn delete_organization_title(&self) -> String {
+		"Delete organization".to_owned()
+	}
+	fn delete_organization_description(&self) -> String {
+		"Deletes the organization, with its members and invitations. This can't be undone."
+			.to_owned()
+	}
+	fn delete_organization(&self) -> String {
+		"Delete organization".to_owned()
+	}
+	/// What to type to delete an organization: its name.
+	fn delete_organization_prompt(&self, organization: &str) -> String {
+		format!("To confirm, type “{organization}”.")
+	}
+	fn delete_organization_confirm(&self) -> String {
+		"Delete this organization".to_owned()
+	}
+	fn members_title(&self) -> String {
+		"Members".to_owned()
+	}
+	fn members_description(&self) -> String {
+		"Who's in the organization, and what their role lets them do.".to_owned()
+	}
+	/// The signed-in person, in the members list.
+	fn you_badge(&self) -> String {
+		"You".to_owned()
+	}
+	/// A member whose account has no address left.
+	fn member_without_email(&self) -> String {
+		"No email address".to_owned()
+	}
+	fn joined_on(&self, date: &str) -> String {
+		format!("Joined {date}")
+	}
+	/// The button that opens a member's role menu.
+	fn role_of(&self, who: &str) -> String {
+		format!("Role of {who}")
+	}
+	fn remove_member_label(&self, who: &str) -> String {
+		format!("Remove {who}")
+	}
+	fn invite_title(&self) -> String {
+		"Invite members".to_owned()
+	}
+	fn invite_description(&self) -> String {
+		"They'll get an email with a link to join, which works for a few days.".to_owned()
+	}
+	fn role_label(&self) -> String {
+		"Role".to_owned()
+	}
+	fn send_invitation(&self) -> String {
+		"Send invitation".to_owned()
+	}
+	fn invitation_sent(&self, email: &str) -> String {
+		format!("Invitation sent to {email}.")
+	}
+	fn pending_invitations_title(&self) -> String {
+		"Pending invitations".to_owned()
+	}
+	fn pending_invitations_description(&self) -> String {
+		"Invitations no one has answered yet.".to_owned()
+	}
+	fn no_pending_invitations(&self) -> String {
+		"No invitations are waiting.".to_owned()
+	}
+	/// An invitation's role and when its link stops working.
+	fn invitation_detail(&self, role: &str, expires: &str) -> String {
+		format!("{} · Expires {expires}", self.organization_role(role))
+	}
+	fn revoke(&self) -> String {
+		"Revoke".to_owned()
+	}
+	fn revoke_invitation_label(&self, email: &str) -> String {
+		format!("Revoke the invitation to {email}")
+	}
+	fn requests_title(&self) -> String {
+		"Requests".to_owned()
+	}
+	fn requests_description(&self) -> String {
+		"People at your verified domains who asked to join. Accepting gives them the default role."
+			.to_owned()
+	}
+	/// When someone asked to join.
+	fn requested_on(&self, date: &str) -> String {
+		format!("Asked {date}")
+	}
+	fn accept(&self) -> String {
+		"Accept".to_owned()
+	}
+	fn accept_request_label(&self, who: &str) -> String {
+		format!("Accept the request from {who}")
+	}
+	fn decline_request_label(&self, who: &str) -> String {
+		format!("Decline the request from {who}")
+	}
+
+	// An organization's verified domains, on its General page.
+	fn domains_title(&self) -> String {
+		"Verified domains".to_owned()
+	}
+	fn domains_description(&self) -> String {
+		"People with a confirmed address at these domains can join, or ask to, without an \
+		 invitation. Verify each one with an address there or a DNS record."
+			.to_owned()
+	}
+	fn no_domains(&self) -> String {
+		"No domains yet.".to_owned()
+	}
+	fn verified_badge(&self) -> String {
+		"Verified".to_owned()
+	}
+	fn unverified_badge(&self) -> String {
+		"Unverified".to_owned()
+	}
+	/// A domain someone proved they get mail at.
+	fn domain_verified_by_email(&self, date: &str) -> String {
+		format!("Verified by email on {date}")
+	}
+	/// A domain a DNS record proved the organization controls.
+	fn domain_verified_by_dns(&self, date: &str) -> String {
+		format!("Verified by DNS on {date}")
+	}
+	/// A domain another organization proved by DNS, whose settings win.
+	fn domain_owned_elsewhere(&self) -> String {
+		"Another organization verified this domain by DNS, so its setting applies until you \
+		 verify it by DNS too."
+			.to_owned()
+	}
+	/// How people with an address at a domain join, as its menu shows it.
+	fn enrollment(&self, enrollment: DomainEnrollment) -> String {
+		match enrollment {
+			DomainEnrollment::Manual => "Invitation only",
+			DomainEnrollment::AutomaticInvitation => "Anyone there can join",
+			DomainEnrollment::AutomaticSuggestion => "Anyone there can ask to join",
+		}
+		.to_owned()
+	}
+	/// The button that opens a domain's enrollment menu.
+	fn enrollment_of(&self, domain: &str) -> String {
+		format!("How people at {domain} join")
+	}
+	fn add_domain(&self) -> String {
+		"Add domain".to_owned()
+	}
+	fn domain_label(&self) -> String {
+		"Domain".to_owned()
+	}
+	fn domain_hint(&self) -> String {
+		"Your organization's email domain, such as acme.com. Public ones like gmail.com can't \
+		 be added."
+			.to_owned()
+	}
+	fn add(&self) -> String {
+		"Add".to_owned()
+	}
+	fn verify(&self) -> String {
+		"Verify".to_owned()
+	}
+	fn verify_by_dns(&self) -> String {
+		"Verify by DNS".to_owned()
+	}
+	fn verify_domain_label(&self, domain: &str) -> String {
+		format!("Verify {domain}")
+	}
+	fn remove_domain_label(&self, domain: &str) -> String {
+		format!("Remove {domain}")
+	}
+	/// The first way to verify a domain: a code at an address there.
+	fn domain_email_hint(&self, domain: &str) -> String {
+		format!("Get a code at an address at {domain}.")
+	}
+	fn domain_code_sent(&self, email: &str) -> String {
+		format!("We sent a code to {email}. Enter it to verify the domain.")
+	}
+	/// The other way: a DNS record. `verified` when an address there
+	/// verified it already, and DNS would make its setting win.
+	fn domain_dns_hint(&self, domain: &str, verified: bool) -> String {
+		if verified {
+			format!(
+				"Add this TXT record to {domain}'s DNS, then check it. Verifying by DNS has \
+				 your setting win over any other organization's."
+			)
+		} else {
+			format!(
+				"Or add this TXT record to {domain}'s DNS, then check it. It can take a few \
+				 minutes to show."
+			)
+		}
+	}
+	fn dns_record_type(&self) -> String {
+		"Type".to_owned()
+	}
+	fn dns_record_name(&self) -> String {
+		"Name".to_owned()
+	}
+	fn dns_record_value(&self) -> String {
+		"Value".to_owned()
+	}
+	fn check_dns_record(&self) -> String {
+		"Check DNS record".to_owned()
+	}
+	fn domain_verified(&self, domain: &str) -> String {
+		format!("{domain} is verified.")
+	}
+
+	// An organization's single sign-on.
+	fn sso_title(&self) -> String {
+		"Single sign-on".to_owned()
+	}
+	fn sso_description(&self) -> String {
+		"People at your verified domains sign in with your company's identity provider, such as \
+		 Okta, Microsoft Entra ID, or Google Workspace, and join the organization the first time."
+			.to_owned()
+	}
+	/// Said while the organization has no domain verified by DNS.
+	fn sso_needs_domain(&self) -> String {
+		"It signs in only people at domains verified by DNS: verify one above first.".to_owned()
+	}
+	fn sso_redirect_uri(&self) -> String {
+		"Redirect URI".to_owned()
+	}
+	fn sso_redirect_uri_hint(&self) -> String {
+		"Register this as the sign-in redirect URI of the app you create at your identity \
+		 provider, then enter what it gives you here."
+			.to_owned()
+	}
+	fn sso_set_up(&self) -> String {
+		"Set up single sign-on".to_owned()
+	}
+	fn sso_on_badge(&self) -> String {
+		"On".to_owned()
+	}
+	fn sso_off_badge(&self) -> String {
+		"Off".to_owned()
+	}
+	fn sso_client_id(&self, client_id: &str) -> String {
+		format!("Client ID {client_id}")
+	}
+	fn sso_trusts_provider_mfa(&self) -> String {
+		"The provider's two-step verification counts".to_owned()
+	}
+	fn sso_asks_own_second_step(&self) -> String {
+		"People's own two-step verification is asked for too".to_owned()
+	}
+	/// The domains it signs people in for, joined with commas.
+	fn sso_domains(&self, domains: &str) -> String {
+		format!("For {domains}")
+	}
+	fn sso_turn_on(&self) -> String {
+		"Turn on".to_owned()
+	}
+	fn sso_turn_off(&self) -> String {
+		"Turn off".to_owned()
+	}
+	/// What a screen reader says for "Turn on" or "Turn off".
+	fn sso_turn_label(&self, on: bool) -> String {
+		if on {
+			"Turn on single sign-on".to_owned()
+		} else {
+			"Turn off single sign-on".to_owned()
+		}
+	}
+	fn sso_edit(&self) -> String {
+		"Edit".to_owned()
+	}
+	/// What a screen reader says for "Edit".
+	fn sso_edit_label(&self) -> String {
+		"Edit single sign-on".to_owned()
+	}
+	/// What a screen reader says for "Save" in the form.
+	fn sso_save_label(&self) -> String {
+		"Save single sign-on".to_owned()
+	}
+	/// What removing it does, said before it's confirmed.
+	fn sso_remove_warning(&self) -> String {
+		"People at your domains sign in another way after this, such as an emailed code.".to_owned()
+	}
+	fn sso_remove_confirm(&self) -> String {
+		"Remove single sign-on".to_owned()
+	}
+	fn sso_name(&self) -> String {
+		"Provider name".to_owned()
+	}
+	fn sso_issuer(&self) -> String {
+		"Issuer URL".to_owned()
+	}
+	fn sso_client_id_label(&self) -> String {
+		"Client ID".to_owned()
+	}
+	fn sso_client_secret(&self) -> String {
+		"Client secret".to_owned()
+	}
+	/// Under the secret: whether leaving it empty keeps one already saved.
+	fn sso_client_secret_hint(&self, saved: bool) -> String {
+		if saved {
+			"Leave it empty to keep the secret saved.".to_owned()
+		} else {
+			"Leave it empty for a public client, which PKCE protects.".to_owned()
+		}
+	}
+	fn sso_second_step_label(&self) -> String {
+		"Two-step verification".to_owned()
+	}
+	/// Whether the provider's own second step counts, or people's own is
+	/// asked for too.
+	fn sso_second_step(&self, trust_provider: bool) -> String {
+		if trust_provider {
+			"Trust the provider's".to_owned()
+		} else {
+			"Ask for their own too".to_owned()
+		}
+	}
+	fn sso_second_step_hint(&self) -> String {
+		"The provider's counts only when its sign-in says it asked for a second factor.".to_owned()
+	}
+	fn sso_saved(&self) -> String {
+		"Single sign-on is saved.".to_owned()
+	}
+	fn sso_turned_on(&self) -> String {
+		"Single sign-on is on.".to_owned()
+	}
+	fn sso_turned_off(&self) -> String {
+		"Single sign-on is off.".to_owned()
+	}
+	fn sso_removed(&self) -> String {
+		"Single sign-on is removed.".to_owned()
+	}
+
+	// The page an invitation's link opens.
+	/// The join page's title, once it knows the organization.
+	fn join_title(&self, organization: Option<&str>) -> String {
+		match organization {
+			Some(organization) => format!("Join {organization}"),
+			None => "Join an organization".to_owned(),
+		}
+	}
+	/// Who invited the person, to what, and as what.
+	fn join_invited(&self, invited_by: Option<&str>, organization: &str, role: &str) -> String {
+		let role = article_with(&self.organization_role(role));
+		match invited_by {
+			Some(who) => format!("{who} invited you to join {organization} as {role}."),
+			None => format!("You're invited to join {organization} as {role}."),
+		}
+	}
+	fn join_sign_in(&self, email: &str) -> String {
+		format!("Sign in as {email} to join.")
+	}
+	fn join_missing(&self) -> String {
+		"This page needs the link from your invitation email. Open it again from there.".to_owned()
+	}
+	fn joined(&self, organization: &str) -> String {
+		format!("You've joined {organization}.")
+	}
+	fn decline(&self) -> String {
+		"Decline".to_owned()
+	}
+	fn invitation_declined(&self) -> String {
+		"You declined the invitation.".to_owned()
 	}
 
 	// Another app asking to use the account (the `idp` feature).
@@ -1071,6 +1606,13 @@ pub fn sentence(message: &str) -> String {
 	sentence
 }
 
+/// "a member", or "an admin".
+fn article_with(role: &str) -> String {
+	let lower = role.to_lowercase();
+	let vowel = lower.starts_with(['a', 'e', 'i', 'o', 'u']);
+	format!("{} {lower}", if vowel { "an" } else { "a" })
+}
+
 fn activity(kind: EventKind, detail: Option<&str>) -> String {
 	let detail = detail.filter(|detail| !detail.trim().is_empty());
 	// Words without the detail, or with it.
@@ -1142,5 +1684,52 @@ fn activity(kind: EventKind, detail: Option<&str>) -> String {
 		EventKind::PrimaryEmailChanged => either("Changed the primary email address", &|email| {
 			format!("Made {email} the primary address")
 		}),
+		EventKind::Disabled => "Disabled the account".to_owned(),
+		EventKind::Enabled => "Enabled the account again".to_owned(),
+		EventKind::Impersonated => "Signed in as you to help".to_owned(),
+		EventKind::OrganizationCreated => {
+			either("Made an organization", &|name| format!("Made {name}"))
+		}
+		EventKind::OrganizationDeleted => {
+			either("Deleted an organization", &|name| format!("Deleted {name}"))
+		}
+		EventKind::OrganizationJoined => {
+			either("Joined an organization", &|name| format!("Joined {name}"))
+		}
+		EventKind::OrganizationLeft => {
+			either("Left an organization", &|name| format!("Left {name}"))
+		}
+		EventKind::OrganizationRemoved => either("Removed from an organization", &|name| {
+			format!("Removed from {name}")
+		}),
+		EventKind::OrganizationRoleChanged => either("Role changed in an organization", &|role| {
+			format!("Role changed in {role}")
+		}),
+		EventKind::OrganizationInvited => either("Invited someone to an organization", &|name| {
+			format!("Invited someone to {name}")
+		}),
+		EventKind::OrganizationDomainVerified => {
+			either("Verified an organization's domain", &|domain| {
+				format!("Verified {domain}")
+			})
+		}
+		EventKind::OrganizationDomainRemoved => {
+			either("Removed an organization's domain", &|domain| {
+				format!("Removed {domain}")
+			})
+		}
+		EventKind::OrganizationJoinRequested => either("Asked to join an organization", &|name| {
+			format!("Asked to join {name}")
+		}),
+		EventKind::SsoConnectionSaved => {
+			either("Set up an organization's single sign-on", &|name| {
+				format!("Set up single sign-on for {name}")
+			})
+		}
+		EventKind::SsoConnectionRemoved => {
+			either("Removed an organization's single sign-on", &|name| {
+				format!("Removed single sign-on from {name}")
+			})
+		}
 	}
 }

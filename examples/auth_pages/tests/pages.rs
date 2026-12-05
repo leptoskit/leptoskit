@@ -700,11 +700,11 @@ async fn security_lists_sign_in_methods_and_preserves_them_when_changes_fail() {
 			cache.set_query_data(&auth_client::passkeys(), (), vec![
 				leptoskit::auth::PasskeyInfo {
 					id: leptoskit::db::Id::parse("00000000-0000-4000-8000-000000000011").unwrap(),
-					name: "Laptop".into(), backed_up: true, created_at: now, last_used_at: Some(now),
+					name: "Laptop".into(), backed_up: true, automatic: false, created_at: now, last_used_at: Some(now),
 				},
 				leptoskit::auth::PasskeyInfo {
 					id: leptoskit::db::Id::parse("00000000-0000-4000-8000-000000000012").unwrap(),
-					name: "Security key".into(), backed_up: false, created_at: now, last_used_at: None,
+					name: "Security key".into(), backed_up: false, automatic: false, created_at: now, last_used_at: None,
 				},
 			]);
 			cache.set_query_data(&auth_client::providers(), (), serde_json::from_value(serde_json::json!([

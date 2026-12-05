@@ -82,7 +82,7 @@ leptoskit_plugin_secure_store = { workspace = true, optional = true, features = 
 send_wrapper = { workspace = true, optional = true, features = ["futures"] }
 wasm-bindgen = { workspace = true, optional = true }
 wasm-bindgen-futures = { workspace = true, optional = true }
-web-sys = { workspace = true, optional = true, features = ["AbortController", "AbortSignal", "CredentialCreationOptions", "CredentialRequestOptions", "CredentialsContainer", "CustomEvent", "CustomEventInit", "Event", "EventTarget", "Headers", "Location", "Navigator", "PublicKeyCredential", "Request", "RequestCredentials", "RequestInit", "RequestMode", "Response", "Storage", "Window"] }
+web-sys = { workspace = true, optional = true, features = ["AbortController", "AbortSignal", "CredentialCreationOptions", "CredentialRequestOptions", "CredentialsContainer", "CustomEvent", "CustomEventInit", "Document", "Element", "Event", "EventTarget", "Headers", "Location", "Navigator", "Node", "PublicKeyCredential", "Request", "RequestCredentials", "RequestInit", "RequestMode", "Response", "Storage", "Window"] }
 js-sys = { workspace = true, optional = true }
 
 [dev-dependencies]
@@ -154,6 +154,12 @@ oauth = ["server", "dep:reqwest", "dep:ring", "dep:url"]
 ## rules with a local list of common passwords, an optional Have I Been
 ## Pwned check, and resets through emailed codes.
 password = ["server", "dep:argon2", "dep:reqwest", "dep:tokio", "dep:unicode-normalization"]
+## Organizations: people make them, invite others by email, give members
+## roles with permissions, and choose the one their session works in. Their
+## email domains, proven by an emailed code or a DNS record read over
+## DNS-over-HTTPS, let people at them join. With `oauth`, each can sign its
+## people in through its own OpenID Connect provider.
+organizations = ["server", "dep:reqwest", "dep:tokio", "tokio/net"]
 ## Solana wallets: linking with Sign-In With Solana proofs, fresh proofs,
 ## and optional sign-in, verified as ed25519. Needs `[auth] origin`, whose
 ## host the messages are bound to.
@@ -162,6 +168,10 @@ solana = ["server", "dep:ed25519-dalek"]
 smtp = ["server", "dep:lettre"]
 ## Sends email as a signed webhook, with `WebhookMailer`.
 webhook = ["server", "dep:reqwest", "dep:serde_json"]
+## Cloudflare Turnstile as the bot check, with `Turnstile` and
+## `[auth.human_check]`: emailed codes and password sign-ins ask for a
+## token the browser's widget gives.
+turnstile = ["server", "dep:reqwest", "dep:serde_json"]
 ## Guards for server functions: `require_signed_in` and `request_db`.
 leptos = ["axum", "dep:leptoskit_reactive"]
 ## The headless client: the query and mutation scopes a sign-in screen is

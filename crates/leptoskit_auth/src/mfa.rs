@@ -101,6 +101,10 @@ struct SecondStep {
 	/// Seconds since the epoch, such as a provider's `auth_time`.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	authenticated_at: Option<i64>,
+	/// The organization the session works in once it starts, such as the
+	/// one whose single sign-on the first step went through.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	organization: Option<Id<crate::Organization>>,
 }
 
 impl SecondStep {
@@ -116,6 +120,7 @@ impl SecondStep {
 			Ok(Self {
 				then: Some(crate::passwords::Then::open(bytes)?),
 				authenticated_at: None,
+				organization: None,
 			})
 		})
 	}
@@ -232,21 +237,59 @@ impl Auth {
 			.filter(|code| code.account_id.eq(account) & code.used_at.is_null())
 			.count(db)
 			.await?;
-		let passkeys = Passkey::query()
-			.filter(|passkey| passkey.account_id.eq(account))
-			.count(db)
-			.await?;
+		let passkeys = second_step_passkeys(db, account, totp).await?;
 		let password = crate::Password::query()
 			.filter(|password| password.account_id.eq(account))
 			.count(db)
 			.await?;
+		let chosen = chosen_factor(db, account).await?;
 		Ok(MfaStatus {
 			totp,
 			recovery_codes: u32::try_from(left).unwrap_or(u32::MAX),
 			passkeys: u32::try_from(passkeys).unwrap_or(u32::MAX),
 			required: self.mfa_required(db, account).await?,
 			password: password > 0,
+			default_factor: first_factor(chosen, totp, passkeys > 0),
 		})
+	}
+
+	/// Makes `factor` the one the second step of signing in, and step-up,
+	/// start with: [`Factor::Passkey`] or [`Factor::Totp`], which the account
+	/// must have. The others still work; this only changes which is offered
+	/// first. Returns the account's two-step status after the change.
+	///
+	/// # Errors
+	///
+	/// [`AuthError::UnavailableFactor`] for a factor the account doesn't
+	/// have, or for recovery codes, which stand in for the others and are
+	/// never asked for first.
+	pub async fn set_default_factor(&self, me: &SignedIn, factor: Factor) -> Result<MfaStatus> {
+		let db = &self.inner.db;
+		let missing = match factor {
+			Factor::Totp => confirmed_totp(db, me.account)
+				.await?
+				.is_none()
+				.then_some("set up an authenticator app before choosing it"),
+			Factor::Passkey => {
+				let totp = confirmed_totp(db, me.account).await?.is_some();
+				(second_step_passkeys(db, me.account, totp).await? == 0)
+					.then_some("add a passkey before choosing it")
+			}
+			Factor::RecoveryCode => Some(
+				"backup codes stand in when the other factors are lost, so they can't come first",
+			),
+		};
+
+		if let Some(why) = missing {
+			return Err(AuthError::UnavailableFactor(why));
+		}
+
+		Account::update()
+			.filter(|row| row.id.eq(me.account))
+			.set(|row| row.default_factor, Some(factor))
+			.run(db)
+			.await?;
+		self.mfa_status(me.account).await
 	}
 
 	/// Whether `account` must have a second factor, as the [`MfaPolicy`]
@@ -271,24 +314,31 @@ impl Auth {
 		Ok(roles.iter().any(|role| policy.required_for.contains(role)))
 	}
 
-	/// The factors `account` can use as a second step, best first.
+	/// The factors `account` can use as a second step: the one the person
+	/// chose first, or a passkey, then the authenticator app, then recovery
+	/// codes.
 	pub(crate) async fn factors(
 		&self,
 		connection: &impl Connection,
 		account: Id<Account>,
 	) -> Result<Vec<Factor>> {
 		let mut factors = Vec::new();
-		let passkeys = Passkey::query()
-			.filter(|passkey| passkey.account_id.eq(account))
-			.count(connection)
-			.await?;
+		let totp = confirmed_totp(connection, account).await?.is_some();
+		let passkey = second_step_passkeys(connection, account, totp).await? > 0;
 
-		if passkeys > 0 {
+		if passkey {
 			factors.push(Factor::Passkey);
 		}
 
-		if confirmed_totp(connection, account).await?.is_some() {
+		if totp {
 			factors.push(Factor::Totp);
+		}
+
+		if factors.len() > 1
+			&& first_factor(chosen_factor(connection, account).await?, totp, passkey)
+				== Some(Factor::Totp)
+		{
+			factors.reverse();
 		}
 
 		if !factors.is_empty() {
@@ -318,6 +368,21 @@ impl Auth {
 		then: Option<crate::passwords::Then>,
 		authenticated_at: Option<Timestamp>,
 	) -> Result<SecondFactorChallenge> {
+		self.second_factor_challenge_in(tx, account, factors, then, authenticated_at, None)
+			.await
+	}
+
+	/// [`Auth::second_factor_challenge`], for a session that works in
+	/// `organization` once it starts.
+	pub(crate) async fn second_factor_challenge_in(
+		&self,
+		tx: &Tx,
+		account: Id<Account>,
+		factors: Vec<Factor>,
+		then: Option<crate::passwords::Then>,
+		authenticated_at: Option<Timestamp>,
+		organization: Option<Id<crate::Organization>>,
+	) -> Result<SecondFactorChallenge> {
 		let now = leptoskit_db::now();
 		let token = SessionToken::generate()?;
 		let expires_at = now + SECOND_FACTOR_LIFETIME;
@@ -335,8 +400,12 @@ impl Auth {
 		let step = SecondStep {
 			then,
 			authenticated_at: authenticated_at.map(|at| at.timestamp()),
+			organization,
 		};
-		let state = if step.then.is_some() || step.authenticated_at.is_some() {
+		let state = if step.then.is_some()
+			|| step.authenticated_at.is_some()
+			|| step.organization.is_some()
+		{
 			let context = crate::passkeys::ceremony_context(Purpose::SecondFactor, &subject, &hash);
 			Some(self.inner.keys.seal(&context, &step.seal()?)?)
 		} else {
@@ -530,6 +599,7 @@ impl Auth {
 		// or earlier, when a provider said the person authenticated there
 		// before that.
 		let mut authenticated_at = challenge.created_at;
+		let mut organization = None;
 
 		if let Some(sealed) = &challenge.state {
 			let context = crate::passkeys::ceremony_context(
@@ -549,12 +619,23 @@ impl Auth {
 			if let Some(then) = step.then {
 				self.then(tx, account, then, request).await?;
 			}
+
+			organization = step.organization;
 		}
 
 		let now = leptoskit_db::now();
-		let sign_in = self
+		#[cfg_attr(not(feature = "organizations"), allow(unused_mut))]
+		let mut sign_in = self
 			.start_session(tx, account, Aal::Two, authenticated_at, Some(now), request)
 			.await?;
+
+		#[cfg(feature = "organizations")]
+		if let Some(organization) = organization {
+			self.work_in(tx, &mut sign_in, organization).await?;
+		}
+
+		#[cfg(not(feature = "organizations"))]
+		let _ = organization;
 		record(tx, Some(account), EventKind::SignedIn, request).await?;
 
 		if used == Used::RecoveryCode {
@@ -900,12 +981,20 @@ impl Auth {
 
 	/// Whether `me` may change their sign-in methods: step-up when the
 	/// account has a second factor, and otherwise a sign-in within the
-	/// step-up window.
+	/// step-up window. An operator signed in as the account never may.
 	pub(crate) async fn require_fresh(
 		&self,
 		connection: &impl Connection,
 		me: &SignedIn,
 	) -> Result<()> {
+		let impersonated = Session::find(connection, me.session)
+			.await?
+			.is_some_and(|session| session.impersonator_id.is_some());
+
+		if impersonated {
+			return Err(AuthError::OperatorRefused(crate::operators::IMPERSONATING));
+		}
+
 		if !self.factors(connection, me.account).await?.is_empty() {
 			return me.require_step_up(STEP_UP_WINDOW);
 		}
@@ -1126,12 +1215,9 @@ impl Auth {
 		tx: &Tx,
 		account: Id<Account>,
 	) -> Result<()> {
-		let passkeys = Passkey::query()
-			.filter(|passkey| passkey.account_id.eq(account))
-			.count(tx)
-			.await?;
+		let totp = confirmed_totp(tx, account).await?.is_some();
 
-		if passkeys == 0 && confirmed_totp(tx, account).await?.is_none() {
+		if !totp && second_step_passkeys(tx, account, totp).await? == 0 {
 			RecoveryCode::query()
 				.filter(|code| code.account_id.eq(account))
 				.delete(tx)
@@ -1329,6 +1415,50 @@ impl Auth {
 	}
 }
 
+/// How many of the account's passkeys can be its second step: every one,
+/// once the account has a second step the person chose (a passkey they
+/// added, or an authenticator app, `totp`), and none while its only
+/// passkeys are ones the password manager saved on its own. Those sign in,
+/// but turning on two-step verification without the person seeing it would
+/// leave them a step they never set up, with no backup codes for it.
+pub(crate) async fn second_step_passkeys(
+	connection: &impl Connection,
+	account: Id<Account>,
+	totp: bool,
+) -> Result<u64> {
+	let all = Passkey::query()
+		.filter(|passkey| passkey.account_id.eq(account))
+		.count(connection)
+		.await?;
+	let chosen = totp
+		|| Passkey::query()
+			.filter(|passkey| passkey.account_id.eq(account) & passkey.automatic.eq(false))
+			.count(connection)
+			.await? > 0;
+	Ok(if chosen { all } else { 0 })
+}
+
+/// The factor the person chose to be asked for first, if they did.
+async fn chosen_factor(
+	connection: &impl Connection,
+	account: Id<Account>,
+) -> Result<Option<Factor>> {
+	Ok(Account::find(connection, account)
+		.await?
+		.and_then(|account| account.default_factor))
+}
+
+/// The factor the second step starts with: the one chosen, while the
+/// account still has it, and otherwise a passkey before the authenticator
+/// app, since a passkey can't be phished.
+fn first_factor(chosen: Option<Factor>, totp: bool, passkey: bool) -> Option<Factor> {
+	match chosen {
+		Some(Factor::Totp) if totp => Some(Factor::Totp),
+		_ if passkey => Some(Factor::Passkey),
+		_ => totp.then_some(Factor::Totp),
+	}
+}
+
 /// The account's authenticator, once confirmed.
 async fn confirmed_totp(
 	connection: &impl Connection,
@@ -1439,15 +1569,31 @@ mod tests {
 	use super::*;
 
 	#[test]
+	fn the_chosen_factor_goes_first_while_the_account_has_it() {
+		let totp = Some(Factor::Totp);
+		let passkey = Some(Factor::Passkey);
+		assert_eq!(first_factor(None, true, true), passkey);
+		assert_eq!(first_factor(totp, true, true), totp);
+		assert_eq!(first_factor(passkey, true, true), passkey);
+		assert_eq!(first_factor(totp, false, true), passkey);
+		assert_eq!(first_factor(passkey, true, false), totp);
+		assert_eq!(first_factor(None, true, false), totp);
+		assert_eq!(first_factor(totp, false, false), None);
+	}
+
+	#[test]
 	fn a_second_step_keeps_when_the_first_happened_and_reads_older_ones() {
+		let organization = Id::new();
 		let step = SecondStep {
 			then: Some(crate::passwords::Then::ResetPassword {
 				hash: "hash".into(),
 			}),
 			authenticated_at: Some(1_800_000_000),
+			organization: Some(organization),
 		};
 		let opened = SecondStep::open(&step.seal().unwrap()).unwrap();
 		assert_eq!(opened.authenticated_at, Some(1_800_000_000));
+		assert_eq!(opened.organization, Some(organization));
 		assert!(matches!(
 			opened.then,
 			Some(crate::passwords::Then::ResetPassword { hash }) if hash == "hash"
@@ -1456,6 +1602,7 @@ mod tests {
 		// A step sealed before it kept a time held only what to do next.
 		let older = SecondStep::open(br#"{"ResetPassword":{"hash":"old"}}"#).unwrap();
 		assert_eq!(older.authenticated_at, None);
+		assert_eq!(older.organization, None);
 		assert!(matches!(
 			older.then,
 			Some(crate::passwords::Then::ResetPassword { hash }) if hash == "old"

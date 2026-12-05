@@ -106,7 +106,7 @@ pub async fn start(store: Store, data: &Path) -> Result<MainSite> {
 			name: "Notes admin".into(),
 			redirect_uris: vec![format!("{ADMIN}/auth/callback/main")],
 			post_logout_redirect_uris: vec![format!("{ADMIN}{}/sign-in", leptoskit_admin::BASE)],
-			scopes: ["openid", "email", "profile", "roles"]
+			scopes: ["openid", "email", "profile", "roles", "operate"]
 				.map(str::to_owned)
 				.to_vec(),
 			auth_method: ClientAuth::SecretPost,
