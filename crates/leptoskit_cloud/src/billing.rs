@@ -105,21 +105,40 @@ pub struct ProjectUsage {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct UsageBill {
 	pub currency: String,
-	/// The plan charge in force: the monthly price of the plan a running
-	/// subscription pays for, which can differ from the report's `plan`
-	/// while a grant lasts; zero while a grant lasts and nothing pays; else
-	/// the plan's own; or `None` when the plan is priced by agreement.
+	/// The plan charge in force for this period: from recorded payment
+	/// collections when present for a closed period, else the monthly price of
+	/// the plan a running subscription pays for (which can differ from the
+	/// report's `plan` while a grant lasts), zero while a grant lasts and
+	/// nothing pays, or `None` when the plan is priced by agreement.
 	pub plan_price: Option<u64>,
 	pub lines: Vec<CostLine>,
 	/// The lines' amounts added up.
 	pub usage: u64,
 	/// The part of `usage` the plan's price already pays for.
 	pub included: u64,
-	/// `plan_price`, plus usage beyond what the plan includes (`over`). Not
-	/// a record of what was charged (issue #1158).
+	/// Billed total for the period: `plan_price` plus billed overage.
+	///
+	/// When payment rails are configured, this includes `recorded_overage`
+	/// (including overage exported or collected earlier in the month before a
+	/// grant arrived) and does not bill unbillable usage such as `hobby` past
+	/// its zero cap, grant-waived months, or subscriptions with overages
+	/// disabled. When [`Self::estimated`] is true, part or all of the total is
+	/// recomputed from current plan pricing rather than read solely from
+	/// recorded receipts.
 	pub total: u64,
 	/// Usage beyond what the plan includes: what the spend cap limits.
 	pub over: u64,
+	/// Overage already recorded for this period by the payment rails (Stripe
+	/// metered exports priced with the catalogue, plus recorded Solana
+	/// collections), in minor units.
+	#[serde(default)]
+	pub recorded_overage: u64,
+	/// Whether `plan_price` or `total` includes a recomputed estimate rather
+	/// than coming solely from recorded charges (for example: a past period
+	/// priced with today's plan, unexported current-month metered overage, or a
+	/// control plane with no payment rail configured).
+	#[serde(default)]
+	pub estimated: bool,
 	/// The spend cap in force, or `None` when there is none.
 	pub spend_cap: Option<u64>,
 	/// Whether the organisation set that cap itself.
@@ -379,10 +398,9 @@ pub async fn plans(cx: &rpc::QueryCx) -> rpc::Result<PlanList> {
 }
 
 /// What `organization` used in `period`, a month as `2026-11`, or in this
-/// month without one, priced on the plan it is on now, with the plan
-/// charge in force: nothing for a granted plan nobody pays for. Usage
-/// beyond the plan is priced as a recomputation, not read from the charges
-/// recorded (issue #1158).
+/// month without one. Cap usage stays in `over`, recorded charges come from
+/// exported meter events and Solana collection receipts (`recorded_overage`),
+/// and anything recomputed from current plan pricing is marked `estimated`.
 ///
 /// # Errors
 ///
