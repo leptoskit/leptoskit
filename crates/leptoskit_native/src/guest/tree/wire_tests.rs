@@ -664,7 +664,9 @@ fn every_kind_has_the_code_both_sides_read() {
 			| NativeKind::LivePhoto
 			| NativeKind::Modal
 			| NativeKind::Popover
-			| NativeKind::CanvistEditor => {}
+			| NativeKind::CanvistEditor
+			| NativeKind::Form
+			| NativeKind::HiddenInput => {}
 			NativeKind::Custom(name) => panic!("custom widget `{name}` has a code"),
 		}
 	}

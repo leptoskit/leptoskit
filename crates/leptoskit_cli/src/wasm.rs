@@ -1462,8 +1462,11 @@ mod tests {
 		let nested =
 			mismatch_message_for(Path::new("app/native/Cargo.lock"), &["0.2.130".to_owned()]);
 		assert!(nested.contains("app/native/Cargo.lock"), "{nested}");
+		// `Path::join` uses the platform's separator: `app/native\Cargo.toml`
+		// on Windows.
+		let manifest = Path::new("app/native").join("Cargo.toml");
 		assert!(
-			nested.contains("--manifest-path app/native/Cargo.toml"),
+			nested.contains(&format!("--manifest-path {}", manifest.display())),
 			"{nested}"
 		);
 		assert!(nested.contains("[workspace.dependencies]"), "{nested}");

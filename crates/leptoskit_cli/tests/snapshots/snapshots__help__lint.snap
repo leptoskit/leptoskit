@@ -25,6 +25,12 @@ Options:
       --deny-warnings
           Fail on warnings as well as errors
 
+      --workspaces
+          Discover and lint every `leptoskit.toml` project under the current directory (or given paths) and aggregate the results
+
+      --suggest-components
+          List `snake_case` functions returning views (`IntoView`, `AnyView`, `Element`, `Fragment`) that are candidates to migrate to `PascalCase` `#[component]` functions
+
   -h, --help
           Print help (see a summary with '-h')
 
