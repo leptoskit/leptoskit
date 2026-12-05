@@ -28,6 +28,9 @@ leptoskit is a full-stack Rust toolkit for taking an app from a single codebase 
 	<Card title="Build a shared screen" href="guide/07-shared-components.md">
 		Write one screen with the built-in components and Tailwind, and render it on the web and natively.
 	</Card>
+	<Card title="Component library" href="components/readme.md">
+		Interact with every form, overlay, navigation, and content component live in your browser.
+	</Card>
 	<Card title="Ship to LeptosKit Cloud" href="guide/41-leptoskit-cloud.md">
 		Launch a full-stack Rust app with Postgres, secrets, domains, and logs straight from `leptoskit.toml`.
 	</Card>

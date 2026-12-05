@@ -20,17 +20,20 @@ pub struct Example {
 	/// page change its path only when the page keeps its origin, so these
 	/// frames are sandboxed with `allow-same-origin` as well.
 	pub routes: bool,
+	/// Whether the app embeds native `<form>` demos that submit in place.
+	pub forms: bool,
 }
 
 impl Example {
 	/// The frame's `sandbox` flags: the fewest the app needs. Every example
-	/// runs scripts; only a routed one keeps its origin, and none can
-	/// navigate the docs page, open windows, or submit forms.
+	/// runs scripts; only a routed one keeps its origin, only a form demo
+	/// submits forms, and none can navigate the docs page or open windows.
 	pub fn sandbox(&self) -> &'static str {
-		if self.routes {
-			"allow-scripts allow-same-origin"
-		} else {
-			"allow-scripts"
+		match (self.routes, self.forms) {
+			(true, true) => "allow-scripts allow-same-origin allow-forms",
+			(true, false) => "allow-scripts allow-same-origin",
+			(false, true) => "allow-scripts allow-forms",
+			(false, false) => "allow-scripts",
 		}
 	}
 }
@@ -41,21 +44,25 @@ pub const EXAMPLES: [Example; 4] = [
 		name: "gallery",
 		directory: "examples/gallery",
 		routes: false,
+		forms: true,
 	},
 	Example {
 		name: "observatory",
 		directory: "examples/observatory",
 		routes: false,
+		forms: false,
 	},
 	Example {
 		name: "postcard",
 		directory: "examples/postcard",
 		routes: false,
+		forms: false,
 	},
 	Example {
 		name: "field",
 		directory: "examples/file_routes",
 		routes: true,
+		forms: false,
 	},
 ];
 
@@ -175,7 +182,11 @@ mod tests {
 
 	#[test]
 	fn only_routed_examples_keep_their_origin() {
-		assert_eq!(example("gallery").unwrap().sandbox(), "allow-scripts");
+		assert_eq!(
+			example("gallery").unwrap().sandbox(),
+			"allow-scripts allow-forms"
+		);
+		assert_eq!(example("observatory").unwrap().sandbox(), "allow-scripts");
 		assert_eq!(
 			example("field").unwrap().sandbox(),
 			"allow-scripts allow-same-origin"
