@@ -204,9 +204,9 @@ pub fn SkeletonText(lines: usize) -> Element {
 			.with_style(|style| {
 				style.height = Dimension::Points(12.0);
 				style.width = if is_last {
-					Dimension::Percent(65.0)
+					Dimension::Percent(0.65)
 				} else {
-					Dimension::Percent(100.0)
+					Dimension::Percent(1.0)
 				};
 			});
 		stack = stack.child(line);
