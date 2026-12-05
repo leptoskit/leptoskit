@@ -51,13 +51,13 @@ use crate::state::QueryState;
 /// [`use_query_client`].
 ///
 /// ```
-/// use leptoskit_reactive::prelude::*;
+/// use leptoskit_native::Element;
+/// use leptoskit_native::components::View;
 /// use leptoskit_query::QueryClient;
 ///
-/// #[component]
-/// fn App() -> impl IntoView {
+/// fn app() -> Element {
 /// 	QueryClient::new().provide();
-/// 	// ...
+/// 	View() // ...the app's screens
 /// }
 /// ```
 ///
@@ -128,12 +128,12 @@ impl QueryClient {
 	/// focus and network events.
 	///
 	/// ```
-	/// # use leptoskit_reactive::prelude::*;
+	/// # use leptoskit_native::Element;
+	/// # use leptoskit_native::components::View;
 	/// # use leptoskit_query::QueryClient;
-	/// #[component]
-	/// fn App() -> impl IntoView {
+	/// fn app() -> Element {
 	/// 	QueryClient::new().provide();
-	/// 	// ...
+	/// 	View() // ...the app's screens
 	/// }
 	/// ```
 	pub fn provide(&self) {

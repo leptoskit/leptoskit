@@ -143,10 +143,14 @@ where
 /// # #[derive(Clone, Debug)] struct ApiError;
 /// # async fn fetch_user(id: u32) -> Result<User, ApiError> { let _ = id; Ok(User) }
 /// # fn user() -> QueryScope<u32, User, ApiError> { QueryScope::new(|id| async move { fetch_user(id).await }) }
-/// #[component]
-/// fn Team(member_ids: RwSignal<Vec<u32>>) -> impl IntoView {
+/// # use leptoskit_native::Element;
+/// # use leptoskit_native::components::Text;
+/// fn team(member_ids: RwSignal<Vec<u32>>) -> Element {
 /// 	let members = use_queries(user(), move || member_ids.get());
-/// 	move || members.all_data().map(|users| users.len())
+/// 	Text(move || match members.all_data() {
+/// 		Some(users) => format!("{} members", users.len()),
+/// 		None => "Loading…".to_owned(),
+/// 	})
 /// }
 /// ```
 #[track_caller]

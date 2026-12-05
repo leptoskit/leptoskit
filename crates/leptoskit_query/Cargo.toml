@@ -53,6 +53,8 @@ wasm-bindgen = { workspace = true, optional = true }
 web-sys = { workspace = true, optional = true, features = ["BroadcastChannel", "Document", "Event", "EventTarget", "MessageEvent", "Navigator", "VisibilityState", "Window"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+# The screens in the doc examples are written with its builders.
+leptoskit_native = { workspace = true }
 leptoskit_web = { workspace = true, features = ["ssr"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util", "time"] }
 

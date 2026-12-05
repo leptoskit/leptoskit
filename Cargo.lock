@@ -7708,6 +7708,7 @@ dependencies = [
  "leptoskit_bridge",
  "leptoskit_db",
  "leptoskit_log",
+ "leptoskit_native",
  "leptoskit_reactive",
  "leptoskit_web",
  "parking_lot 0.12.5",

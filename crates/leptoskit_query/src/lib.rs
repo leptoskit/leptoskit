@@ -23,6 +23,11 @@
 //! ```
 //! use std::time::Duration;
 //!
+//! use leptoskit_native::Element;
+//! use leptoskit_native::components::Button;
+//! use leptoskit_native::components::Text;
+//! use leptoskit_native::components::View;
+//! use leptoskit_native::reactive::Show;
 //! use leptoskit_reactive::prelude::*;
 //! use leptoskit_query::prelude::*;
 //!
@@ -48,26 +53,22 @@
 //! 		})
 //! }
 //!
-//! #[component]
-//! fn App() -> impl IntoView {
+//! fn app() -> Element {
 //! 	QueryClient::new().provide();
-//! 	view! { <TodoView id=RwSignal::new(1) /> }
+//! 	todo_view(RwSignal::new(1))
 //! }
 //!
-//! #[component]
-//! fn TodoView(id: RwSignal<u32>) -> impl IntoView {
+//! fn todo_view(id: RwSignal<u32>) -> Element {
 //! 	let todo = use_query(todo(), move || id.get());
 //! 	let rename = use_mutation(rename());
-//! 	view! {
-//! 		<Show when=move || todo.is_loading()>"Loading…"</Show>
-//! 		<p>{move || todo.data().map(|todo| todo.title)}</p>
-//! 		<button
-//! 			disabled=move || rename.is_pending()
-//! 			on:click=move |_| rename.mutate((id.get(), "Done".to_owned()))
-//! 		>
-//! 			"Rename"
-//! 		</button>
-//! 	}
+//! 	View()
+//! 		.child(Show(move || todo.is_loading(), || Text("Loading…")))
+//! 		.child(Text(move || todo.data().map(|todo| todo.title).unwrap_or_default()))
+//! 		.child(Button("Rename").on_press(move || {
+//! 			if !rename.is_pending() {
+//! 				rename.mutate((id.get(), "Done".to_owned()));
+//! 			}
+//! 		}))
 //! }
 //! ```
 //!
