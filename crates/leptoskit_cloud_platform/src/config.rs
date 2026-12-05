@@ -13,6 +13,10 @@ use crate::PlatformError;
 /// Tested k3s release: <https://github.com/k3s-io/k3s/releases/tag/v1.35.10%2Bk3s1>
 pub const K3S_VERSION: &str = "v1.35.10+k3s1";
 
+/// The most a `control_plane.price_catalogue` may weigh: a Kubernetes
+/// `ConfigMap` value may be 1 MiB, and a catalogue of prices is far under.
+pub const MAX_PRICE_CATALOGUE_BYTES: usize = 1_048_576;
+
 /// Verified point release: <https://gvisor.dev/docs/user_guide/install/#point-release>.
 pub const GVISOR_RELEASE: &str = "20261116.0";
 
@@ -121,6 +125,12 @@ pub struct ControlPlaneConfig {
 	/// `cf-connecting-ip` behind Cloudflare).
 	#[serde(default = "default_client_ip_header")]
 	pub client_ip_header: String,
+	/// The price catalogue the control plane runs on, as JSON. Defaults to the
+	/// shipped catalogue; set it to the operator's own prices. The generated
+	/// manifests mount it read-only and hand it to the control plane through
+	/// `LEPTOSKIT_CLOUD_PRICE_CATALOGUE`, which it refuses to start without.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub price_catalogue: Option<String>,
 }
 
 /// `[workers]`: in-cluster `leptoskit-cloud-worker` Deployments (cluster role
@@ -1114,6 +1124,29 @@ impl PlatformConfig {
 				"control_plane.client_ip_header must name a single-IP proxy header, never \
 				 x-forwarded-for or forwarded",
 			)?;
+			if let Some(catalogue) = &cp.price_catalogue {
+				require(
+					catalogue.len() <= MAX_PRICE_CATALOGUE_BYTES,
+					"control_plane.price_catalogue must fit a Kubernetes ConfigMap value \
+					 (1 MiB)",
+				)?;
+				let catalogue: serde_json::Value =
+					serde_json::from_str(catalogue).map_err(|_| {
+						PlatformError::Invalid(
+							"control_plane.price_catalogue must be price catalogue JSON".into(),
+						)
+					})?;
+				require(
+					catalogue["currency"].is_string(),
+					"control_plane.price_catalogue must name a currency",
+				)?;
+				require(
+					catalogue["plans"]
+						.as_array()
+						.is_some_and(|plans| plans.iter().all(|plan| plan["id"].is_string())),
+					"control_plane.price_catalogue must offer plans, each with an id",
+				)?;
+			}
 		}
 		if let Some(workers) = &self.workers {
 			require(
@@ -1324,7 +1357,13 @@ fn validate_strings(value: &serde_json::Value) -> Result<(), PlatformError> {
 				 characters or template expressions",
 		),
 		serde_json::Value::Object(map) => {
-			for value in map.values() {
+			for (key, value) in map {
+				// A price catalogue is JSON, not one bounded literal: it is
+				// checked for being a catalogue, with its own bound, where
+				// `control_plane` is validated.
+				if key == "price_catalogue" {
+					continue;
+				}
 				validate_strings(value)?;
 			}
 			Ok(())
