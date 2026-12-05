@@ -100,15 +100,17 @@ Use `lk infra` when the owner explicitly wants to host on their own Hetzner, Dig
 - `lk infra apm` returns read-only JSON evidence from one running instance. Read the release/instance identity, time coverage, collection loss and limitations before drawing conclusions. Browser reports are untrusted; HTTP latency alone does not establish host or database saturation. Request correlation is not a complete distributed trace, and snapshots reset on restart.
 - Use static operation/route names. Never include raw URLs, SQL, request bodies, exception messages or user identifiers. The APM read key stays out of browser code, source control, logs and agent reports. APM findings never authorize provider writes; propose changes with their evidence and cost.
 
-## Write builder calls
+## Component markup style (respect `[lint].markup`)
 
-Write leptoskit component trees with builder calls:
+Always check `[lint].markup` in `leptoskit.toml` before writing or refactoring UI code:
 
-- **The compiler sees them directly.** Errors point at the call that is wrong, rust-analyzer completes every method, and there is no macro expansion between your code and the diagnostic.
-- **They build faster.** There is no `rstml` or `view!` proc macro to run over every tree.
-- **They are just Rust.** Loops, conditionals, and helper functions compose the way any Rust does: `.children(items.iter().map(row))`, `.children(error.map(Alert))`.
+- **Default / `markup = "builder"` (and all new projects):** write leptoskit component trees with builder calls (`View().class(…).child(Text(…))`).
+  - **The compiler sees them directly.** Errors point at the call that is wrong, rust-analyzer completes every method, and there is no macro expansion between your code and the diagnostic.
+  - **They build faster.** There is no `rstml` or `view!` proc macro to run over every tree.
+  - **They are just Rust.** Loops, conditionals, and helper functions compose the way any Rust does: `.children(items.iter().map(row))`, `.children(error.map(Alert))`.
+- **Human-maintained `markup = "view"` projects:** keep writing `view! { <…/> }` markup and `#[component]` functions to match the project's existing style. Do **not** flip `[lint].markup` to `"builder"` or rewrite existing `view!` screens into builder calls unless explicitly asked.
 
-### Enforce it in the projects you work on
+### Enforce the project's configured style
 
 `leptoskit lint` defaults to builder style (`markup = "builder"` in `[lint]` of `leptoskit.toml`). `leptoskit new` writes builder lint explicitly for new apps (the starter file-router screens are builders, with `#[component]` on each `Page` / `Layout`):
 
@@ -121,7 +123,7 @@ markup_style = "deny"
 component_attribute = "deny"
 ```
 
-Rewrite any legacy leptoskit component `view!` the lint reports. Keep `leptoskit lint --deny-warnings` passing.
+In a human-maintained `view!` project that sets `markup = "view"` and `markup_style = "deny"`, keep that setting intact and write `view!` trees. Keep `leptoskit lint --deny-warnings` passing (use `leptoskit lint --workspaces --deny-warnings` from a monorepo root).
 
 ### Match the CLI to the crates
 
