@@ -18,6 +18,18 @@ const SMTP_PASSWORD: &str = "hunter2";
 const S3_SECRET: &str = "wJalrXUtnFEMI-hunter3";
 /// The address `LEPTOSKIT_CLOUD_BOOTSTRAP_OPERATOR_EMAIL` names.
 const BOOTSTRAP_OPERATOR: &str = "ops@example.com";
+/// A price catalogue with one plan, the one every organisation starts on.
+const CATALOGUE: &str = r#"{
+	"currency": "usd",
+	"plans": [
+		{
+			"id": "hobby", "name": "Hobby", "monthly": 0,
+			"allowances": { "build_minutes_linux": 2 },
+			"limits": { "organizations": 2, "projects": 1, "custom_domains": 0 }
+		}
+	],
+	"meters": { "build_minutes_linux": { "minor": 10 } }
+}"#;
 
 /// The binary with only `vars` in its environment.
 fn control(vars: &[(&str, &str)], args: &[&str]) -> Command {
@@ -31,8 +43,8 @@ fn control(vars: &[(&str, &str)], args: &[&str]) -> Command {
 }
 
 /// A production environment over the SQLite file at `path`, listening on a
-/// port of the system's choosing.
-fn production(path: &Path) -> Vec<(&'static str, String)> {
+/// port of the system's choosing, with a price catalogue at `catalogue`.
+fn production(path: &Path, catalogue: &Path) -> Vec<(&'static str, String)> {
 	vec![
 		(
 			"LEPTOSKIT_CLOUD_DATABASE_URL",
@@ -60,6 +72,10 @@ fn production(path: &Path) -> Vec<(&'static str, String)> {
 		(
 			"LEPTOSKIT_CLOUD_REGISTRY",
 			"registry.example.com/leptoskit".to_owned(),
+		),
+		(
+			"LEPTOSKIT_CLOUD_PRICE_CATALOGUE",
+			catalogue.display().to_string(),
 		),
 		// Never contacted: nothing in these tests uploads, and nothing expires.
 		(
@@ -127,6 +143,9 @@ async fn development_serves_identity_protocol_and_readiness_routes() {
 		&[
 			("LEPTOSKIT_CLOUD_DATABASE_URL", "sqlite::memory:"),
 			("LEPTOSKIT_CLOUD_BIND", "127.0.0.1:0"),
+			// `--dev` alone isn't the opt-in: running without a price
+			// catalogue is written down, like it is for an operator.
+			("LEPTOSKIT_CLOUD_ALLOW_UNPRICED", "true"),
 		],
 		&["serve", "--dev"],
 	))
@@ -191,6 +210,7 @@ async fn development_listens_on_this_machine_only() {
 		&[
 			("LEPTOSKIT_CLOUD_DATABASE_URL", "sqlite::memory:"),
 			("LEPTOSKIT_CLOUD_BIND", "0.0.0.0:8080"),
+			("LEPTOSKIT_CLOUD_ALLOW_UNPRICED", "true"),
 		],
 		&["serve", "--dev"],
 	))
@@ -202,7 +222,9 @@ async fn development_listens_on_this_machine_only() {
 #[tokio::test]
 async fn serving_without_keys_is_refused_without_repeating_secrets() {
 	let directory = tempfile::tempdir().expect("a directory");
-	let vars: Vec<_> = production(&directory.path().join("cloud.db"))
+	let catalogue = directory.path().join("catalogue.json");
+	std::fs::write(&catalogue, CATALOGUE).expect("a catalogue file");
+	let vars: Vec<_> = production(&directory.path().join("cloud.db"), &catalogue)
 		.into_iter()
 		.filter(|(name, _)| *name != "LEPTOSKIT_CLOUD_AUTH_KEYS")
 		.collect();
@@ -226,10 +248,71 @@ async fn serving_without_keys_is_refused_without_repeating_secrets() {
 	assert!(!stderr.contains("secretish"), "{stderr}");
 }
 
+/// A control plane with no price catalogue refuses to start: nothing would
+/// cap or limit an organisation. Only `--dev`, with `--dev`'s own opt-in
+/// written, runs without one.
+#[tokio::test]
+async fn serving_without_a_price_catalogue_is_refused_unless_the_opt_in_says_so() {
+	let directory = tempfile::tempdir().expect("a directory");
+	let vars: Vec<_> = production(
+		&directory.path().join("cloud.db"),
+		&directory.path().join("catalogue.json"),
+	)
+	.into_iter()
+	.filter(|(name, _)| *name != "LEPTOSKIT_CLOUD_PRICE_CATALOGUE")
+	.collect();
+	let vars = borrowed(&vars);
+
+	// The database is ready to serve: the catalogue is checked last, after
+	// everything the refusal would otherwise be about.
+	let (ok, _, stderr) = finish(control(&vars, &["migrate"])).await;
+	assert!(ok, "{stderr}");
+
+	// Outside `--dev` there is no opt-in at all, and the refusal says what
+	// to give the control plane instead.
+	let (ok, _, stderr) = finish(control(&vars, &["serve"])).await;
+	assert!(!ok);
+	assert!(stderr.contains("no price catalogue"), "{stderr}");
+
+	// The opt-in itself is `--dev` only.
+	let mut outside = vars.clone();
+	outside.push(("LEPTOSKIT_CLOUD_ALLOW_UNPRICED", "true"));
+	let (ok, _, stderr) = finish(control(&outside, &["serve"])).await;
+	assert!(!ok);
+	assert!(stderr.contains("--dev"), "{stderr}");
+
+	// `--dev` is reached at this machine only, so the dev runs drop the
+	// machine's origin: the missing catalogue is then what's wrong.
+	let dev_vars: Vec<_> = vars
+		.iter()
+		.copied()
+		.filter(|(name, _)| *name != "LEPTOSKIT_CLOUD_ORIGIN")
+		.collect();
+
+	// `--dev` without the written opt-in is refused the same way...
+	let (ok, _, stderr) = finish(control(&dev_vars, &["serve", "--dev"])).await;
+	assert!(!ok);
+	assert!(stderr.contains("no price catalogue"), "{stderr}");
+
+	// ...and with it, the control plane starts and serves.
+	let mut dev = dev_vars.clone();
+	dev.push(("LEPTOSKIT_CLOUD_ALLOW_UNPRICED", "true"));
+	let server = start(control(&dev, &["serve", "--dev"])).await;
+	let client = reqwest::Client::new();
+	let ready = client
+		.get(format!("{}/readyz", server.origin))
+		.send()
+		.await
+		.expect("/readyz");
+	assert_eq!(ready.status().as_u16(), 200);
+}
+
 #[tokio::test]
 async fn a_migrated_database_serves_and_is_ready() {
 	let directory = tempfile::tempdir().expect("a directory");
-	let vars = production(&directory.path().join("cloud.db"));
+	let catalogue = directory.path().join("catalogue.json");
+	std::fs::write(&catalogue, CATALOGUE).expect("a catalogue file");
+	let vars = production(&directory.path().join("cloud.db"), &catalogue);
 	let vars = borrowed(&vars);
 
 	let (ok, _, stderr) = finish(control(&vars, &["serve"])).await;
@@ -287,6 +370,7 @@ async fn the_oauth_provider_answers_beside_the_probes() {
 	let vars = [
 		("LEPTOSKIT_CLOUD_DATABASE_URL", "sqlite::memory:"),
 		("LEPTOSKIT_CLOUD_BIND", "127.0.0.1:0"),
+		("LEPTOSKIT_CLOUD_ALLOW_UNPRICED", "true"),
 	];
 	let server = start(control(&vars, &["serve", "--dev"])).await;
 	let client = reqwest::Client::new();
@@ -348,6 +432,7 @@ async fn operators_are_granted_on_the_command_line() {
 	let vars = [
 		("LEPTOSKIT_CLOUD_DATABASE_URL", database.as_str()),
 		("LEPTOSKIT_CLOUD_BIND", "127.0.0.1:0"),
+		("LEPTOSKIT_CLOUD_ALLOW_UNPRICED", "true"),
 	];
 	let server = start(control(&vars, &["serve", "--dev"])).await;
 	let client = reqwest::Client::new();
