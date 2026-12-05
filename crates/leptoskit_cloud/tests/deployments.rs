@@ -570,6 +570,11 @@ async fn a_removed_secret_never_comes_back() {
 }
 
 #[tokio::test]
+async fn a_wake_refuses_a_secret_unset_while_suspended() {
+	config::a_wake_refuses_a_secret_unset_while_suspended(&support::app().await).await;
+}
+
+#[tokio::test]
 async fn a_verified_domain_reaches_the_release() {
 	domains::a_verified_domain_reaches_the_release(&support::app().await).await;
 }
@@ -597,6 +602,12 @@ async fn a_detached_domain_is_held_until_it_stops_serving() {
 #[tokio::test]
 async fn a_hostname_is_held_while_the_cluster_may_route_it() {
 	domains::a_hostname_is_held_while_the_cluster_may_route_it(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn a_resume_release_leaves_out_a_domain_detached_while_suspended() {
+	domains::a_resume_release_leaves_out_a_domain_detached_while_suspended(&support::app().await)
+		.await;
 }
 
 #[tokio::test]
