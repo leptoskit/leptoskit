@@ -708,10 +708,15 @@ impl Auth {
 fn certificates_of(row: &SsoConnection) -> Vec<crate::SsoCertificate> {
 	#[cfg(feature = "saml")]
 	{
+		let now = leptoskit_db::now();
+		let soon = now + chrono::TimeDelta::days(30);
+
 		crate::saml::split_certificates(row.certificates.as_deref().unwrap_or_default())
 			.iter()
 			.filter_map(|pem| crate::xmldsig::Certificate::read(pem).ok())
 			.map(|certificate| crate::SsoCertificate {
+				expired: certificate.expires_at <= now,
+				expires_soon: certificate.expires_at > now && certificate.expires_at <= soon,
 				subject: certificate.subject,
 				sha256: certificate.sha256,
 				expires_at: certificate.expires_at,

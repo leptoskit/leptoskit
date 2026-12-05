@@ -34,6 +34,7 @@ use leptoskit_auth::EventKind;
 use leptoskit_auth::Factor;
 use leptoskit_auth::MergeData;
 use leptoskit_auth::MergeFate;
+use leptoskit_auth::SsoProtocol;
 use leptoskit_db::Timestamp;
 use leptoskit_reactive::provide_context;
 use leptoskit_reactive::use_context;
@@ -1300,6 +1301,75 @@ pub trait Messages: Send + Sync + 'static {
 	}
 	fn sso_second_step_hint(&self) -> String {
 		"The provider's counts only when its sign-in says it asked for a second factor.".to_owned()
+	}
+	fn sso_protocol_label(&self) -> String {
+		"Protocol".to_owned()
+	}
+	fn sso_protocol(&self, protocol: SsoProtocol) -> String {
+		match protocol {
+			SsoProtocol::Oidc => "OpenID Connect".to_owned(),
+			SsoProtocol::Saml => "SAML".to_owned(),
+		}
+	}
+	/// The app's entity ID, to enter at a SAML identity provider.
+	fn sso_entity_id(&self) -> String {
+		"Entity ID (audience)".to_owned()
+	}
+	/// Where a SAML identity provider posts its response, to enter there.
+	fn sso_acs_url(&self) -> String {
+		"ACS URL (reply URL)".to_owned()
+	}
+	fn sso_saml_hint(&self) -> String {
+		"Enter these in the SAML app you create at your identity provider. One that reads \
+		 metadata can take them from the entity ID, which is where the app's metadata is."
+			.to_owned()
+	}
+	fn sso_metadata(&self) -> String {
+		"Identity provider metadata".to_owned()
+	}
+	fn sso_metadata_hint(&self) -> String {
+		"Its metadata URL, or the XML itself. Filled in, it sets the three fields below.".to_owned()
+	}
+	/// A SAML identity provider's entity ID, which names it as the issuer
+	/// of its responses.
+	fn sso_saml_issuer(&self) -> String {
+		"Identity provider issuer (entity ID)".to_owned()
+	}
+	/// Where a SAML identity provider takes sign-in requests.
+	fn sso_saml_url(&self) -> String {
+		"Identity provider SSO URL".to_owned()
+	}
+	fn sso_certificates(&self) -> String {
+		"Signing certificate".to_owned()
+	}
+	/// Under the certificate: whether leaving it empty keeps those already
+	/// saved.
+	fn sso_certificates_hint(&self, saved: bool) -> String {
+		if saved {
+			"Leave it empty to keep the certificates saved. When the provider changes keys, \
+			 give its old and new certificates together."
+				.to_owned()
+		} else {
+			"Paste it as PEM, from the provider's setup page. When it changes keys, give its \
+			 old and new certificates together."
+				.to_owned()
+		}
+	}
+	/// A certificate a SAML identity provider signs with: its subject,
+	/// SHA-256 fingerprint, and [`Messages::sso_certificate_expiry`].
+	fn sso_certificate(&self, subject: &str, sha256: &str, expiry: &str) -> String {
+		format!("{subject}, SHA-256 {sha256}. {expiry}")
+	}
+	/// When a certificate expires, on `date`, and whether it has or soon
+	/// will.
+	fn sso_certificate_expiry(&self, date: &str, expired: bool, soon: bool) -> String {
+		if expired {
+			format!("Expired {date}: add the provider's new certificate.")
+		} else if soon {
+			format!("Expires {date}: add the provider's next certificate soon.")
+		} else {
+			format!("Expires {date}.")
+		}
 	}
 	fn sso_saved(&self) -> String {
 		"Single sign-on is saved.".to_owned()

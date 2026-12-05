@@ -2117,6 +2117,13 @@ pub struct SsoCertificate {
 	/// When it expires. Its key's signatures still count afterwards, but
 	/// the provider is likely to change keys around then.
 	pub expires_at: Timestamp,
+	/// Whether it had expired when this was read.
+	#[serde(default)]
+	pub expired: bool,
+	/// Whether it expires within 30 days of when this was read: time to
+	/// add the provider's next certificate beside it.
+	#[serde(default)]
+	pub expires_soon: bool,
 }
 
 /// The body of `POST /auth/organizations/{id}/sso`, which sets up or
