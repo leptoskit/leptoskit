@@ -3,10 +3,11 @@
 //!
 //! One JSON-RPC dispatcher answers both transports. `leptoskit mcp` speaks
 //! newline-delimited JSON-RPC on standard input and output, which MCP clients
-//! launch as a command. `leptoskit mcp serve` accepts the same messages as
-//! HTTP POST bodies on loopback, so anything that can POST JSON — a script,
-//! a test, an agent with nothing but curl — can drive devices without an MCP
-//! client at all.
+//! launch as a command. `leptoskit mcp http` accepts the same messages as
+//! HTTP POST bodies, so a script, a test, an agent with nothing but curl can
+//! drive devices without an MCP client — with the bearer token the first run
+//! generated, since the tools act with the developer's own credentials and
+//! devices, and anything that can merely reach the port must not drive them.
 //!
 //! The tools map straight onto the control document: `list_devices` reports
 //! the inventory, `control` runs a whole document, and `screenshot` returns a
@@ -39,7 +40,8 @@ const LEGACY_PROTOCOL_VERSION: &str = "2024-11-05";
 pub enum McpCommand {
 	/// Serves MCP on standard input and output, as clients launch it.
 	Serve,
-	/// Serves MCP over HTTP POST on loopback, for direct JSON calls.
+	/// Serves MCP over HTTP POST, for direct JSON calls; requests need the
+	/// generated bearer token.
 	Http {
 		/// The address to bind; loopback only by default.
 		#[arg(long, default_value = "127.0.0.1")]
@@ -92,13 +94,19 @@ fn serve(input: impl BufRead, mut output: impl Write) -> Result<()> {
 	Ok(())
 }
 
-/// The HTTP transport's app: one route, the dispatcher behind it, and a
-/// guard that keeps web pages out.
+/// The HTTP transport's app: one route, the dispatcher behind it, and the
+/// guards that keep every caller but the developer's own out — a bearer
+/// token first, then a check that keeps web pages out.
 ///
 /// `hosts` lists the `Host` headers the server answers. With `None` (a
 /// server bound to every interface) any host is accepted, since anything on
-/// the network can reach it already.
-fn http_router(hosts: Option<Vec<String>>) -> axum::Router {
+/// the network can reach it already. `dispatcher` answers the JSON-RPC
+/// bodies; tests pass a stand-in so they can see what reaches it.
+fn http_router(
+	hosts: Option<Vec<String>>,
+	token: &str,
+	dispatcher: fn(&Value) -> Option<Value>,
+) -> axum::Router {
 	use axum::Router;
 	use axum::extract::State;
 	use axum::http::StatusCode;
@@ -149,10 +157,16 @@ fn http_router(hosts: Option<Vec<String>>) -> axum::Router {
 				)
 			}),
 		)
-		.with_state(Dispatcher(dispatch))
+		.with_state(Dispatcher(dispatcher))
 		.layer(axum::middleware::from_fn_with_state(
 			std::sync::Arc::new(hosts),
 			refuse_web_pages,
+		))
+		// The last layer wraps the rest, so the token is checked before a
+		// request reaches the page guard or the tools.
+		.layer(axum::middleware::from_fn_with_state(
+			std::sync::Arc::new(token.to_owned()),
+			require_bearer_token,
 		))
 }
 
@@ -203,6 +217,43 @@ async fn refuse_web_pages(
 	next.run(request).await
 }
 
+/// Refuses requests without the transport's bearer token, compared in
+/// constant time. The tools act with the developer's own credentials — the
+/// cloud tools spend the stored cloud session, the control tool drives real
+/// devices — so a caller that can merely reach the port, such as another
+/// local user or a sandboxed process, must not run them. The token lives in
+/// a private file (`http_token`), so reaching the port is not enough.
+async fn require_bearer_token(
+	axum::extract::State(expected): axum::extract::State<std::sync::Arc<String>>,
+	request: axum::extract::Request,
+	next: axum::middleware::Next,
+) -> axum::response::Response {
+	use axum::http::StatusCode;
+	use axum::response::IntoResponse;
+	use subtle::ConstantTimeEq as _;
+
+	let presented = request
+		.headers()
+		.get(axum::http::header::AUTHORIZATION)
+		.and_then(|value| value.to_str().ok())
+		.and_then(|value| value.strip_prefix("Bearer "));
+
+	// The comparison runs in constant time, so timing the refusal does not
+	// walk an attacker towards the token.
+	let authorized =
+		presented.is_some_and(|token| token.as_bytes().ct_eq(expected.as_bytes()).into());
+
+	if !authorized {
+		return (
+			StatusCode::UNAUTHORIZED,
+			"missing or invalid mcp bearer token",
+		)
+			.into_response();
+	}
+
+	next.run(request).await
+}
+
 /// The `Host` headers a server bound to `address` answers: the loopback
 /// names, plus the address itself. A server on every interface answers any.
 fn allowed_hosts(address: &str, port: u16) -> Option<Vec<String>> {
@@ -230,8 +281,12 @@ fn allowed_hosts(address: &str, port: u16) -> Option<Vec<String>> {
 	Some(hosts)
 }
 
-/// Answers HTTP `POSTed` JSON-RPC bodies on one loopback listener.
+/// Answers HTTP `POSTed` JSON-RPC bodies on one listener, loopback by
+/// default. Every request must carry the bearer token [`http_token`] keeps
+/// in a private file, so only callers the developer equipped can run the
+/// tools.
 fn http(address: &str, port: u16) -> Result<()> {
+	let (token, token_path) = http_token()?;
 	let runtime = tokio::runtime::Builder::new_multi_thread()
 		.enable_all()
 		.build()?;
@@ -239,19 +294,154 @@ fn http(address: &str, port: u16) -> Result<()> {
 	let bound = runtime
 		.block_on(async { tokio::net::TcpListener::bind((address.as_str(), port)).await })?;
 	let port = bound.local_addr()?.port();
-	let router = http_router(allowed_hosts(&address, port));
+	let router = http_router(allowed_hosts(&address, port), &token, dispatch);
 	println!("leptoskit mcp listening on http://{address}:{port}");
+	println!(
+		"send requests with `Authorization: Bearer <token>`; the token is kept in {}",
+		token_path.display()
+	);
 
 	if address
 		.parse::<std::net::IpAddr>()
 		.map_or(address != "localhost", |ip| !ip.is_loopback())
 	{
 		eprintln!(
-			"warning: {address} is not a loopback address; anything that can reach it can run the \
-			 control tool, with no authentication"
+			"warning: {address} is not a loopback address; requests must carry the bearer token, \
+			 which plain HTTP sends in the clear"
 		);
 	}
 	runtime.block_on(async { axum::serve(bound, router).await })?;
+	Ok(())
+}
+
+/// The HTTP transport's bearer token, and the private file that keeps it.
+/// The first run generates the token and every run after reads the same one,
+/// so a developer can put it in their MCP client's configuration once. The
+/// file is `0o600` inside a `0o700` directory, the way the cloud credential
+/// store keeps sessions: a caller that cannot read the developer's files
+/// cannot learn the token, and a caller that cannot reach the file cannot
+/// borrow the tools either.
+fn http_token() -> Result<(String, std::path::PathBuf)> {
+	let path = http_token_path()?;
+
+	if let Some(token) = stored_token(&path)? {
+		return Ok((token, path));
+	}
+
+	let mut bytes = [0_u8; 32];
+	getrandom::fill(&mut bytes).map_err(|error| anyhow::anyhow!("no randomness: {error}"))?;
+	let token = hex::encode(bytes);
+	write_token(&path, &token)?;
+	// A second transport started at the same moment may have stored its own
+	// token first; whichever reached the file is the one to use.
+	let token = stored_token(&path)?.context("the mcp http token did not stay stored")?;
+	println!(
+		"the mcp http bearer token, kept in {}: {token}",
+		path.display()
+	);
+	Ok((token, path))
+}
+
+/// The file the HTTP transport's bearer token is kept in, under the
+/// configuration root next to the cloud session.
+fn http_token_path() -> Result<std::path::PathBuf> {
+	let root = match std::env::var_os("XDG_CONFIG_HOME") {
+		Some(root) => std::path::PathBuf::from(root),
+		None => std::path::PathBuf::from(
+			std::env::var_os("HOME").context("Set HOME or XDG_CONFIG_HOME.")?,
+		)
+		.join(".config"),
+	};
+	Ok(root.join("leptoskit/mcp-http.token"))
+}
+
+/// Reads the stored token, if there is one, refusing a file or directory
+/// that is a symbolic link or wider than private.
+fn stored_token(path: &std::path::Path) -> Result<Option<String>> {
+	if !path.try_exists()? {
+		return Ok(None);
+	}
+
+	let parent = path.parent().context("The token file needs a parent.")?;
+	check_private(parent, 0o700)?;
+	check_private(path, 0o600)?;
+
+	let token = std::fs::read_to_string(path)?;
+	anyhow::ensure!(
+		!token.trim().is_empty(),
+		"The mcp http token file is empty. Delete it and start `leptoskit mcp http` again."
+	);
+	Ok(Some(token.trim().to_owned()))
+}
+
+/// Stores the token as a `0o600` file inside a `0o700` directory. If another
+/// transport stored one first, it keeps that token and this one is dropped.
+fn write_token(path: &std::path::Path, token: &str) -> Result<()> {
+	let parent = path.parent().context("The token file needs a parent.")?;
+	#[cfg(unix)]
+	{
+		use std::os::unix::fs::DirBuilderExt as _;
+		std::fs::DirBuilder::new()
+			.recursive(true)
+			.mode(0o700)
+			.create(parent)?;
+	}
+	#[cfg(not(unix))]
+	std::fs::create_dir_all(parent)?;
+
+	let mut options = std::fs::OpenOptions::new();
+	options.write(true).create_new(true);
+	#[cfg(unix)]
+	{
+		use std::os::unix::fs::OpenOptionsExt as _;
+		options.mode(0o600);
+	}
+
+	match options.open(path) {
+		Ok(mut file) => {
+			use std::io::Write as _;
+			file.write_all(token.as_bytes())?;
+			check_private(parent, 0o700)?;
+			check_private(path, 0o600)?;
+			Ok(())
+		}
+		Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+		Err(error) => Err(error.into()),
+	}
+}
+
+/// Refuses a path that is a symbolic link or wider than `mode`, the way the
+/// cloud credential store keeps sessions private.
+#[cfg_attr(
+	not(unix),
+	expect(
+		clippy::unnecessary_wraps,
+		reason = "the same signature as on Unix, where the check can fail"
+	)
+)]
+fn check_private(path: &std::path::Path, mode: u32) -> Result<()> {
+	#[cfg(unix)]
+	{
+		use std::os::unix::fs::PermissionsExt as _;
+
+		use anyhow::ensure;
+
+		let metadata = std::fs::symlink_metadata(path)?;
+		ensure!(
+			!metadata.file_type().is_symlink(),
+			"{} must not be a symbolic link.",
+			path.display()
+		);
+		ensure!(
+			metadata.permissions().mode() & 0o777 == mode,
+			"{} must be private. Run: chmod {mode:o} '{}'",
+			path.display(),
+			path.display()
+		);
+	}
+	// Elsewhere the file is private by where the account keeps it.
+	#[cfg(not(unix))]
+	let _ = (path, mode);
 	Ok(())
 }
 
@@ -547,6 +737,24 @@ fn text_result(text: &str) -> Value {
 mod tests {
 	use super::*;
 
+	/// What `http_router` takes as the transport's stored token in tests.
+	const TEST_TOKEN: &str = "test-mcp-http-token";
+	/// The `Authorization` header a request with that token carries.
+	const TEST_TOKEN_HEADER: &str = "Bearer test-mcp-http-token";
+	/// The messages that have reached the counting dispatcher.
+	static DISPATCHED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+	/// Counts the messages that reach the dispatcher, so the auth test can
+	/// prove a refusal happens before any tool runs.
+	#[expect(
+		clippy::unnecessary_wraps,
+		reason = "the dispatcher state is a fn pointer returning an Option"
+	)]
+	fn counting_dispatch(_message: &Value) -> Option<Value> {
+		DISPATCHED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+		Some(json!({"counted": true}))
+	}
+
 	#[test]
 	fn initialize_answers_the_client_revision_or_ours() {
 		let request = json!({
@@ -797,12 +1005,13 @@ mod tests {
 		use axum::http::StatusCode;
 		use tower::ServiceExt;
 
-		let app = http_router(allowed_hosts("127.0.0.1", 7331));
+		let app = http_router(allowed_hosts("127.0.0.1", 7331), TEST_TOKEN, dispatch);
 		let ping = app
 			.clone()
 			.oneshot(
 				Request::post("/")
 					.header("host", "127.0.0.1:7331")
+					.header("authorization", TEST_TOKEN_HEADER)
 					.header("content-type", "application/json")
 					.body(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#.to_owned())
 					.unwrap(),
@@ -831,6 +1040,7 @@ mod tests {
 			.oneshot(
 				Request::post("/")
 					.header("host", "localhost:7331")
+					.header("authorization", TEST_TOKEN_HEADER)
 					.header("content-type", "application/json")
 					.body(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.to_owned())
 					.unwrap(),
@@ -844,6 +1054,7 @@ mod tests {
 			.oneshot(
 				Request::post("/")
 					.header("host", "[::1]:7331")
+					.header("authorization", TEST_TOKEN_HEADER)
 					.header("content-type", "application/json")
 					.body("not json".to_owned())
 					.unwrap(),
@@ -856,6 +1067,7 @@ mod tests {
 			.oneshot(
 				Request::get("/")
 					.header("host", "127.0.0.1:7331")
+					.header("authorization", TEST_TOKEN_HEADER)
 					.body(axum::body::Body::empty())
 					.unwrap(),
 			)
@@ -870,7 +1082,7 @@ mod tests {
 		use axum::http::StatusCode;
 		use tower::ServiceExt;
 
-		let app = http_router(allowed_hosts("127.0.0.1", 7331));
+		let app = http_router(allowed_hosts("127.0.0.1", 7331), TEST_TOKEN, dispatch);
 		let ping = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
 		let send = |request: Request<String>| {
 			let app = app.clone();
@@ -880,6 +1092,7 @@ mod tests {
 		// A page's `fetch(..., {mode: "no-cors"})` carries its Origin.
 		let cross_origin = Request::post("/")
 			.header("host", "127.0.0.1:7331")
+			.header("authorization", TEST_TOKEN_HEADER)
 			.header("origin", "https://attacker.example")
 			.header("content-type", "application/json")
 			.body(ping.to_owned())
@@ -891,6 +1104,7 @@ mod tests {
 		for kind in ["text/plain", "application/x-www-form-urlencoded"] {
 			let simple = Request::post("/")
 				.header("host", "127.0.0.1:7331")
+				.header("authorization", TEST_TOKEN_HEADER)
 				.header("content-type", kind)
 				.body(ping.to_owned())
 				.unwrap();
@@ -900,6 +1114,7 @@ mod tests {
 		// A DNS name rebound to loopback still names itself in Host.
 		let rebound = Request::post("/")
 			.header("host", "attacker.example:7331")
+			.header("authorization", TEST_TOKEN_HEADER)
 			.header("content-type", "application/json")
 			.body(ping.to_owned())
 			.unwrap();
@@ -907,11 +1122,101 @@ mod tests {
 
 		let fetch_metadata = Request::post("/")
 			.header("host", "127.0.0.1:7331")
+			.header("authorization", TEST_TOKEN_HEADER)
 			.header("sec-fetch-site", "cross-site")
 			.header("content-type", "application/json")
 			.body(ping.to_owned())
 			.unwrap();
 		assert_eq!(send(fetch_metadata).await, StatusCode::FORBIDDEN);
+	}
+
+	#[tokio::test]
+	async fn the_http_transport_refuses_requests_without_its_bearer_token() {
+		use axum::http::Request;
+		use axum::http::StatusCode;
+		use std::sync::atomic::Ordering;
+		use tower::ServiceExt;
+
+		let app = http_router(
+			allowed_hosts("127.0.0.1", 7331),
+			TEST_TOKEN,
+			counting_dispatch,
+		);
+		let send = |authorization: Option<&'static str>| {
+			let app = app.clone();
+			let mut request = Request::post("/")
+				.header("host", "127.0.0.1:7331")
+				.header("content-type", "application/json")
+				.body(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#.to_owned())
+				.unwrap();
+			if let Some(authorization) = authorization {
+				request.headers_mut().insert(
+					axum::http::header::AUTHORIZATION,
+					authorization.parse().unwrap(),
+				);
+			}
+			async move {
+				let response = app.oneshot(request).await.unwrap();
+				let status = response.status();
+				let body = axum::body::to_bytes(response.into_body(), 4096)
+					.await
+					.unwrap();
+				(status, body)
+			}
+		};
+
+		// No token, a wrong token, and a truncated token are all refused
+		// before the dispatcher runs.
+		for authorization in [
+			None,
+			Some("Bearer not-the-token"),
+			Some("Bearer test-mcp-http-toke"),
+		] {
+			let (status, body) = send(authorization).await;
+			assert_eq!(status, StatusCode::UNAUTHORIZED, "{authorization:?}");
+			assert!(std::str::from_utf8(&body).unwrap().contains("bearer token"));
+		}
+		assert_eq!(DISPATCHED.load(Ordering::SeqCst), 0);
+
+		// The stored token reaches the dispatcher.
+		let (status, body) = send(Some(TEST_TOKEN_HEADER)).await;
+		assert_eq!(status, StatusCode::OK);
+		assert!(
+			std::str::from_utf8(&body)
+				.unwrap()
+				.contains(r#""counted":true"#)
+		);
+		assert_eq!(DISPATCHED.load(Ordering::SeqCst), 1);
+	}
+
+	#[test]
+	fn the_http_token_is_stored_once_in_a_private_file() {
+		let root = tempfile::tempdir().unwrap();
+		let path = root.path().join("leptoskit").join("mcp-http.token");
+
+		// Nothing stored yet; a write creates the directory and the file.
+		assert!(stored_token(&path).unwrap().is_none());
+		write_token(&path, "generated").unwrap();
+
+		// A second transport keeps the stored token instead of replacing it.
+		write_token(&path, "another").unwrap();
+		assert_eq!(stored_token(&path).unwrap().as_deref(), Some("generated"));
+
+		#[cfg(unix)]
+		{
+			use std::os::unix::fs::PermissionsExt as _;
+
+			assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+			let directory = path.parent().unwrap();
+			assert_eq!(
+				directory.metadata().unwrap().permissions().mode() & 0o777,
+				0o700
+			);
+
+			// A file widened after the fact is refused, not read.
+			std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+			assert!(stored_token(&path).is_err());
+		}
 	}
 
 	#[test]
