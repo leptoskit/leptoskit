@@ -160,6 +160,106 @@ impl ComponentNames {
 	}
 }
 
+/// A `snake_case` free function returning a view that is a candidate to
+/// migrate to a `PascalCase` `#[component]` function.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComponentCandidate {
+	/// Where the function name appears.
+	pub start: Location,
+	/// The current `snake_case` function name.
+	pub name: String,
+	/// The suggested `PascalCase` component name.
+	pub suggested_name: String,
+	/// Parameter names currently taken by reference (`&T`), which typically
+	/// need owned types or `#[prop(into)]` when converted into a component.
+	pub borrowed_params: Vec<String>,
+}
+
+/// Entrypoint and file-router helper names that intentionally stay lowercase
+/// and should not be suggested as `PascalCase` components.
+const SKIPPED_SUGGESTION_NAMES: &[&str] = &[
+	"main", "app", "shell", "screen", "page", "layout", "loading", "error", "head", "html",
+	"hydrate",
+];
+
+/// Lists free `snake_case` functions in `file` that return a view (`impl IntoView`,
+/// `Element`, `Fragment`, `AnyView`, or `HtmlNode`) without `#[component]`.
+///
+/// Trait methods such as `LazyRoute::view` (`syn::ImplItemFn`) and `#[test]`
+/// functions are skipped automatically.
+#[must_use]
+pub fn suggest_file_components(file: &syn::File) -> Vec<ComponentCandidate> {
+	struct Suggester {
+		candidates: Vec<ComponentCandidate>,
+	}
+
+	impl<'ast> Visit<'ast> for Suggester {
+		fn visit_item_fn(&mut self, function: &'ast ItemFn) {
+			let name = function.sig.ident.to_string();
+			let is_snake = name
+				.chars()
+				.next()
+				.is_some_and(|ch| ch.is_ascii_lowercase());
+			let is_test = function.attrs.iter().any(|attr| {
+				attr.path()
+					.segments
+					.last()
+					.is_some_and(|seg| seg.ident == "test")
+			});
+			if is_snake
+				&& !is_test && !SKIPPED_SUGGESTION_NAMES.contains(&name.as_str())
+				&& !is_component(&function.attrs)
+				&& returns_view(&function.sig.output)
+			{
+				let borrowed_params = function
+					.sig
+					.inputs
+					.iter()
+					.filter_map(|arg| match arg {
+						syn::FnArg::Typed(typed) if matches!(*typed.ty, Type::Reference(_)) => {
+							Some(match typed.pat.as_ref() {
+								syn::Pat::Ident(ident) => ident.ident.to_string(),
+								_ => "<pattern>".to_owned(),
+							})
+						}
+						_ => None,
+					})
+					.collect();
+				self.candidates.push(ComponentCandidate {
+					start: function.sig.ident.span().start().into(),
+					suggested_name: to_pascal_case(&name),
+					name,
+					borrowed_params,
+				});
+			}
+
+			syn::visit::visit_item_fn(self, function);
+		}
+	}
+
+	let mut suggester = Suggester {
+		candidates: Vec::new(),
+	};
+	suggester.visit_file(file);
+	suggester
+		.candidates
+		.sort_by_key(|candidate| candidate.start);
+	suggester.candidates
+}
+
+fn to_pascal_case(name: &str) -> String {
+	name.split('_')
+		.filter(|segment| !segment.is_empty())
+		.map(|segment| {
+			let mut chars = segment.chars();
+			match chars.next() {
+				Some(first) => first.to_ascii_uppercase().to_string() + chars.as_str(),
+				None => String::new(),
+			}
+		})
+		.collect()
+}
+
 /// Checks a parsed file against every rule the configuration turns on.
 ///
 /// `source` is the text `file` was parsed from: a `// leptoskit-lint:
