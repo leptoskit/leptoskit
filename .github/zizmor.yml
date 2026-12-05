@@ -38,6 +38,7 @@ rules:
       - notifications-native.yml
       - publish.yml
       - release.yml
+      - saml-interop.yml
 
       # Acceptance uses the composite actions from the checked-out release
       # revision, which can differ from the workflow caller's revision.

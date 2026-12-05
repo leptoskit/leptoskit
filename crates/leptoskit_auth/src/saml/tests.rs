@@ -622,21 +622,21 @@ fn an_identity_providers_metadata_is_read() {
 		"https://acme.okta.com/app/acme/exk1/sso/saml/post"
 	);
 	assert_eq!(read.binding, crate::SamlBinding::Post);
+
+	// Keycloak says every realm wants signed requests, whether or not the
+	// app's client does.
+	let keycloak = okta_metadata("").replace(
+		"WantAuthnRequestsSigned=\"false\"",
+		"WantAuthnRequestsSigned=\"true\"",
+	);
+	assert_eq!(
+		read_metadata(&keycloak).expect("reads").entity_id,
+		"http://www.okta.com/exk1"
+	);
 }
 
 #[test]
 fn metadata_this_app_cant_use_is_refused() {
-	let signed_requests = okta_metadata("").replace(
-		"WantAuthnRequestsSigned=\"false\"",
-		"WantAuthnRequestsSigned=\"true\"",
-	);
-	assert!(
-		read_metadata(&signed_requests)
-			.expect_err("signed requests")
-			.0
-			.starts_with("the identity provider wants signed sign-in requests")
-	);
-
 	let artifact_only = okta_metadata("")
 		.replace("bindings:HTTP-Redirect", "bindings:HTTP-Artifact")
 		.replace("bindings:HTTP-POST", "bindings:HTTP-Artifact");

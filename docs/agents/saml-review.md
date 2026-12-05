@@ -17,7 +17,7 @@ What it refuses on purpose:
 - **Encrypted assertions.** The refusal tells the admin to turn encryption off at the identity provider.
 - **Sign-ins the identity provider started**, because the app must know which sign-in a response answers.
 - **DTDs, comments, and processing instructions** anywhere in a response.
-- **Identity providers that want signed requests.** The app doesn't sign its `AuthnRequest`.
+- **Signing its requests.** The app doesn't sign its `AuthnRequest`. Metadata that asks for signed requests is still read, since Keycloak's asks for them of every realm, whatever its clients need; an identity provider that does insist on them shows its own error at the test sign-in.
 - **The artifact binding, single logout, and ECP.**
 
 ## What to read
@@ -59,21 +59,22 @@ The rules follow GitHub's account of [ruby-saml's parser differentials](https://
 - **Mutations** (`saml/corpus/mutations.rs`). Each accepted response is mutated with a fixed seed: bytes flipped, ranges cut, copied and moved, whole elements copied, XML and SAML pieces put in, text swapped for the attacker's address. The checks must not panic, and a mutant they accept must say exactly what the original says. The library's tests run 2,000 mutants a response. Three deeper runs of 100,000 a response (seeds 1, 2 and 3, 2.7 million mutants) found nothing; about 85,000 were accepted, all saying the same as their originals.
 - **Fuzzing** (`crates/leptoskit_auth/fuzz`). Two `cargo fuzz` targets: `saml_response` (the same two properties, with libFuzzer's coverage guidance, from the corpus and a dictionary) and `saml_metadata` (never panics). A 30-minute run of `saml_response` (two workers, 41.5 million inputs) and a 10-minute run of `saml_metadata` (8.5 million) found no panic, timeout, or out-of-memory, and no accepted response that said anything else.
 - **The flow** (`tests/organization_sso.rs`, module `saml`). Signing in through a test identity provider over SQLite and Postgres: set up from metadata, each way a response is posted back, a test sign-in before the connection is on, a native app, the POST binding's page, and switching protocols.
+- **A running identity provider** (`saml::keycloak_signs_its_people_in`, with `tests/support/keycloak.rs`; `.github/workflows/saml-interop.yml` runs it on pushes to `main` and pull requests that touch auth). Keycloak 26.8.2 in a container, over `https`. The test sets up a realm, a person and the app's client through Keycloak's admin API, reads the realm's metadata, runs the test sign-in, then signs in through Keycloak's own login form: by redirect, with the response signed and the address as the `NameID`, then by HTTP POST, with only the assertion signed, a persistent `NameID` and the address as an attribute. Writing it found that Keycloak's metadata says every realm wants signed requests, which setup refused, so no Keycloak realm could be set up from its metadata until #1347.
 
 To run them:
 
 ```sh
 cargo test -p leptoskit_auth --features saml,sqlite --lib -- saml:: xmldsig::
-cargo test -p leptoskit_auth --features sqlite,axum,oauth,organizations,saml --test organization_sso -- saml
+cargo test -p leptoskit_auth --features postgres,sqlite,axum,oauth,organizations,saml --test organization_sso -- saml
 SAML_MUTATIONS=100000 SAML_MUTATION_SEED=7 cargo test -p leptoskit_auth --features saml,sqlite --lib \
   -- saml::corpus::mutations --nocapture
 ```
 
-`crates/leptoskit_auth/fuzz/README.md` says how to run the fuzz targets.
+`crates/leptoskit_auth/fuzz/README.md` says how to run the fuzz targets. The Keycloak test needs `LEPTOSKIT_KEYCLOAK_URL` and `LEPTOSKIT_KEYCLOAK_CA` (the PEM file of the CA its certificate is from), and does nothing without them; `.github/workflows/saml-interop.yml` shows how to start Keycloak for it.
 
 ## What's open
 
-- **No live identity provider.** Every response in the corpus is one an identity provider sent once, published by another project. Nothing has signed in through a running Keycloak, Okta, or Entra ID tenant yet. A run against Keycloak in a CI service container is the obvious next step.
+- **One running identity provider.** Keycloak is signed in through on every change to auth; Okta, Entra ID, and Google Workspace only by the responses they sent once, which another project published. Running them takes tenants and accounts the project doesn't have.
 - **Metadata isn't verified.** Its signature, if any, isn't checked: whoever sets the connection up vouches for it, as for values typed in. It's fetched over `https` only.
 - **Expired certificates still count.** Their keys' signatures are accepted after the certificate expires; the settings page warns 30 days before. Identity providers often keep signing with an expired certificate, and refusing would lock an organization out.
 - **The response's own `Destination` and `InResponseTo` are optional**, as SAML allows, and checked when present. The assertion's `SubjectConfirmationData` must have both `Recipient` and `InResponseTo`.

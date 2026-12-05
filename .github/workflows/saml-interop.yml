@@ -1,0 +1,106 @@
+name: saml interop
+# Signs in through a running Keycloak over SAML, by redirect and by HTTP POST,
+# with its response signed and then only its assertion: the one identity
+# provider the auth tests reach for real, beside the recorded corpus. Keycloak
+# serves https on localhost with a certificate from a CA made for the run.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - crates/leptoskit_auth/**
+      - crates/leptoskit_db/**
+      - Cargo.lock
+      - .github/workflows/saml-interop.yml
+  pull_request:
+    paths:
+      - crates/leptoskit_auth/**
+      - crates/leptoskit_db/**
+      - Cargo.lock
+      - .github/workflows/saml-interop.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_NET_RETRY: 10
+concurrency:
+  group: saml-interop-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  keycloak:
+    name: sign in through Keycloak
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: start Keycloak
+        shell: bash
+        run: |
+          set -euo pipefail
+          certs="$RUNNER_TEMP/keycloak"
+          mkdir -p "$certs"
+          cd "$certs"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=saml interop CA" \
+            -keyout ca.key -out ca.pem
+          openssl req -newkey rsa:2048 -nodes -subj "/CN=localhost" -keyout key.pem -out server.csr
+          printf '%s\n' \
+            'subjectAltName=DNS:localhost' \
+            'basicConstraints=critical,CA:FALSE' \
+            'keyUsage=critical,digitalSignature,keyEncipherment' \
+            'extendedKeyUsage=serverAuth' > server.ext
+          openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 2 \
+            -extfile server.ext -out cert.pem
+          openssl verify -CAfile ca.pem cert.pem
+          chmod 644 key.pem cert.pem
+          docker run --detach --name keycloak --publish 8443:8443 --volume "$certs:/certs:ro" \
+            --env KC_BOOTSTRAP_ADMIN_USERNAME=admin --env KC_BOOTSTRAP_ADMIN_PASSWORD=admin \
+            quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3 \
+            start-dev --https-certificate-file=/certs/cert.pem --https-certificate-key-file=/certs/key.pem
+
+      - name: install rust
+        uses: ./.github/actions/rust
+
+      - name: cache rust artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: saml-interop
+
+      - name: build the SAML tests
+        run: >-
+          cargo test --locked --package leptoskit_auth
+          --features postgres,sqlite,axum,oauth,organizations,saml
+          --test organization_sso --no-run
+
+      - name: wait for Keycloak
+        shell: bash
+        run: |
+          set -euo pipefail
+          for _ in $(seq 1 90); do
+            if curl --silent --fail --cacert "$RUNNER_TEMP/keycloak/ca.pem" \
+              https://localhost:8443/realms/master >/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs keycloak
+          exit 1
+
+      - name: sign in through Keycloak
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LEPTOSKIT_KEYCLOAK_URL=https://localhost:8443
+          export LEPTOSKIT_KEYCLOAK_CA="$RUNNER_TEMP/keycloak/ca.pem"
+          cargo test --locked --package leptoskit_auth \
+            --features postgres,sqlite,axum,oauth,organizations,saml \
+            --test organization_sso -- saml::keycloak_signs_its_people_in --exact --nocapture
+
+      - name: Keycloak's log
+        if: failure()
+        run: docker logs keycloak 2>&1 | tail -n 300
