@@ -63,6 +63,7 @@ The [packaged consumer acceptance](packaged-consumer-acceptance.md) checks indep
 | [analytics-module-design.md](analytics-module-design.md)             | Proposed: how analytics and the admin become opt-in modules (an `ops` feature, the APM rename, the admin out of the default `lk`), with the owner's open questions.                                          |
 | [js-to-wasm-audit.md](js-to-wasm-audit.md)                           | Every behaviour in `admin.mjs` and `demo.js`, sorted by whether leptoskit can express it today, with a proposed API for each of 17 gaps.                                                                     |
 | [canvist-editor-design.md](canvist-editor-design.md)                 | How a canvist-powered editor component fits into leptoskit on each platform. The handover records where the owner overrode it.                                                                               |
+| [lk-pod-evaluation.md](lk-pod-evaluation.md)                         | Evaluation of the parked LK Pod binary TLV wire format (#790 / #791) vs shipped JSON RPC (#695), concluding JSON stays the sole wire transport and defining criteria to revisit.                             |
 
 The Flutter widget audit behind the component catalog's Flutter table is [`.audit/component-catalog/flutter-widgets.tsv`](../../.audit/component-catalog/flutter-widgets.tsv): all 229 entries in the published Flutter index as of 20 October 2026, each with its mapping or missing foundation.
 
