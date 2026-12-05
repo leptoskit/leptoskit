@@ -2821,6 +2821,7 @@ fn organization_routes(router: Router<Auth>) -> Router<Auth> {
 	let router = sso_routes(router);
 	#[cfg(feature = "scim")]
 	let router = directory_routes(router);
+	let router = setup_routes(router);
 
 	router
 		.route(
@@ -3098,6 +3099,87 @@ fn sso_routes(router: Router<Auth>) -> Router<Auth> {
 		)
 		.route("/auth/sso/lookup", post(sso_lookup))
 		.route("/auth/sso/{id}/metadata", get(saml_metadata))
+}
+
+/// The routes of setup links: an organization's, for those who make them,
+/// and the IT admin's, who opens one, then says when they're done.
+#[cfg(feature = "organizations")]
+fn setup_routes(router: Router<Auth>) -> Router<Auth> {
+	router
+		.route(
+			"/auth/organizations/{id}/setup-link",
+			get(setup_link)
+				.post(create_setup_link)
+				.delete(revoke_setup_link),
+		)
+		.route("/auth/organizations/{id}/setup/finish", post(finish_setup))
+		.route("/auth/setup/lookup", post(setup_invitation))
+		.route("/auth/setup/claim", post(claim_setup_link))
+}
+
+#[cfg(feature = "organizations")]
+async fn setup_link(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	Path(id): Path<Id<crate::Organization>>,
+) -> Result<Json<Option<crate::SetupLinkInfo>>, AuthError> {
+	Ok(Json(auth.setup_link(&me, id).await?))
+}
+
+#[cfg(feature = "organizations")]
+async fn create_setup_link(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Path(id): Path<Id<crate::Organization>>,
+	Json(body): Json<crate::CreateSetupLink>,
+) -> Result<Json<crate::SetupLinkMade>, AuthError> {
+	Ok(Json(
+		auth.create_setup_link(&me, id, &body, &request).await?,
+	))
+}
+
+#[cfg(feature = "organizations")]
+async fn revoke_setup_link(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Path(id): Path<Id<crate::Organization>>,
+) -> Result<StatusCode, AuthError> {
+	auth.revoke_setup_link(&me, id, &request).await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(feature = "organizations")]
+async fn finish_setup(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Path(id): Path<Id<crate::Organization>>,
+) -> Result<StatusCode, AuthError> {
+	auth.finish_setup(&me, id, &request).await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(feature = "organizations")]
+async fn setup_invitation(
+	State(auth): State<Auth>,
+	me: Option<SignedIn>,
+	Json(body): Json<crate::SetupToken>,
+) -> Result<Json<crate::SetupInvitation>, AuthError> {
+	Ok(Json(auth.setup_invitation(me.as_ref(), &body.token).await?))
+}
+
+#[cfg(feature = "organizations")]
+async fn claim_setup_link(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Json(body): Json<crate::SetupToken>,
+) -> Result<Json<crate::SetupAccess>, AuthError> {
+	Ok(Json(
+		auth.claim_setup_link(&me, &body.token, &request).await?,
+	))
 }
 
 /// The routes of organizations' directory sync: its settings, and the

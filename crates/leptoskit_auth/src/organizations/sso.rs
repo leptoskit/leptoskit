@@ -26,7 +26,7 @@ use leptoskit_db::Id;
 use leptoskit_db::Tx;
 
 use super::domains::forget_request;
-use super::server::permit;
+use super::setup::Part;
 use crate::Account;
 use crate::Auth;
 use crate::AuthError;
@@ -101,9 +101,8 @@ impl Auth {
 		me: &SignedIn,
 		organization: Id<Organization>,
 	) -> Result<OrganizationSso> {
-		let options = self.organization_options()?;
-		let (_, mine) = self.membership_of(me.account, organization).await?;
-		permit(options, &mine, MANAGE_SSO)?;
+		self.authority(me, organization, MANAGE_SSO, Some(Part::Sso))
+			.await?;
 		let row = connection_of(&self.inner.db, organization).await?;
 		self.sso_of(organization, row.as_ref()).await
 	}
@@ -133,9 +132,9 @@ impl Auth {
 		save: &SaveSsoConnection,
 		request: &RequestInfo,
 	) -> Result<OrganizationSso> {
-		let options = self.organization_options()?;
-		let (row, mine) = self.membership_of(me.account, organization).await?;
-		permit(options, &mine, MANAGE_SSO)?;
+		let row = self
+			.authority(me, organization, MANAGE_SSO, Some(Part::Sso))
+			.await?;
 		self.require_fresh(&self.inner.db, me).await?;
 		let name = save.name.trim();
 
@@ -436,9 +435,9 @@ impl Auth {
 		organization: Id<Organization>,
 		request: &RequestInfo,
 	) -> Result<()> {
-		let options = self.organization_options()?;
-		let (row, mine) = self.membership_of(me.account, organization).await?;
-		permit(options, &mine, MANAGE_SSO)?;
+		let row = self
+			.authority(me, organization, MANAGE_SSO, Some(Part::Sso))
+			.await?;
 		let tx = self.inner.db.begin().await?;
 		let result = async {
 			let removed = SsoConnection::query()

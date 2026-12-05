@@ -118,6 +118,27 @@ pub struct InvitationEmail<'a> {
 	pub expires_days: u64,
 }
 
+/// Data for rendering the setup link an organization's owner sends its IT
+/// admin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SetupLinkEmail<'a> {
+	/// The app's display name (`AuthBuilder::app_name`).
+	pub app_name: &'a str,
+	/// The address it's sent to, which opening it needs.
+	pub recipient: Option<&'a str>,
+	/// What people call the organization.
+	pub organization: &'a str,
+	/// The address of whoever made it.
+	pub inviter: Option<&'a str>,
+	/// What it sets up, in words, such as "single sign-on and directory
+	/// sync".
+	pub parts: &'a str,
+	/// The link: the app's setup page.
+	pub link: &'a str,
+	/// How many days the link works.
+	pub expires_days: u64,
+}
+
 /// Data for rendering the code that proves someone receives mail at an
 /// organization's email domain.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -175,6 +196,12 @@ pub trait EmailRenderer: Send + Sync + 'static {
 	/// organization's email domain. By default, [`DefaultEmailRenderer`]'s.
 	fn domain_code(&self, info: &DomainCodeEmail<'_>) -> RenderedMail {
 		code_mail(&info.code, CodeWords::domain(info))
+	}
+
+	/// Renders the setup link an organization's owner sends its IT admin.
+	/// By default, [`DefaultEmailRenderer`]'s.
+	fn setup_link(&self, info: &SetupLinkEmail<'_>) -> RenderedMail {
+		setup_link_mail(info)
 	}
 }
 
@@ -435,7 +462,6 @@ fn invitation_mail(info: &InvitationEmail<'_>) -> RenderedMail {
 		|inviter| format!("{inviter} has"),
 	);
 	let role = info.role;
-	let subject = format!("Join {organization} on {app}");
 	let lead = format!(
 		"{who} invited you to join {organization} on {app}, as {} {role}. The link works \
 		 for {days} days, for {} only.",
@@ -447,9 +473,75 @@ fn invitation_mail(info: &InvitationEmail<'_>) -> RenderedMail {
 		 this email: nothing happens without you.",
 		info.link
 	);
+
+	link_mail(&LinkWords {
+		app,
+		subject: format!("Join {organization} on {app}"),
+		heading: format!("Join {organization}"),
+		lead,
+		text,
+		button: format!("Join {organization}"),
+		link: info.link,
+		footer: "If you weren't expecting this invitation, you can ignore this email: nothing \
+		         happens without you.",
+	})
+}
+
+/// [`DefaultEmailRenderer`]'s setup link for an organization's IT admin.
+fn setup_link_mail(info: &SetupLinkEmail<'_>) -> RenderedMail {
+	let (app, organization, days) = (info.app_name, info.organization, info.expires_days);
+	let who = info.inviter.map_or_else(
+		|| "You've been".to_owned(),
+		|inviter| format!("{inviter} has"),
+	);
+	let lead = format!(
+		"{who} asked you to set up {} for {organization} on {app}. The link works for \
+		 {days} days{}, and you don't join {organization} by using it.",
+		info.parts,
+		if info.recipient.is_some() {
+			", once you sign in with this address"
+		} else {
+			""
+		},
+	);
+	let text = format!(
+		"{lead}\n\nOpen it to start: {}\n\nIf you weren't expecting it, you can ignore \
+		 this email: nothing changes without you.",
+		info.link
+	);
+
+	link_mail(&LinkWords {
+		app,
+		subject: format!("Set up {organization} on {app}"),
+		heading: format!("Set up {organization}"),
+		lead,
+		text,
+		button: "Start setting up".to_owned(),
+		link: info.link,
+		footer: "If you weren't expecting this, you can ignore this email: nothing changes \
+		         without you.",
+	})
+}
+
+/// What an email that leads to one link says.
+struct LinkWords<'a> {
+	app: &'a str,
+	subject: String,
+	heading: String,
+	lead: String,
+	/// The whole plain-text body.
+	text: String,
+	button: String,
+	link: &'a str,
+	/// The small print under the button.
+	footer: &'a str,
+}
+
+/// An email that leads to one link, with a button for it.
+fn link_mail(words: &LinkWords<'_>) -> RenderedMail {
 	let document = Html()
-		.child(Head().title(&subject))
-		.child(Preview(&lead))
+		.child(Head().title(&words.subject))
+		.child(Preview(&words.lead))
 		.child(
 			Body()
 				.class(
@@ -462,42 +554,36 @@ fn invitation_mail(info: &InvitationEmail<'_>) -> RenderedMail {
 							"max-w-[560px] bg-white dark:bg-[#18181b] rounded-xl border \
 							 border-[#e4e4e7] dark:border-[#27272a] p-8",
 						)
-						.child(Text(app).class(
+						.child(Text(words.app).class(
 							"m-0 mb-5 text-sm font-semibold tracking-wide text-[#52525b] \
 							 dark:text-[#a1a1aa]",
 						))
-						.child(Heading(format!("Join {organization}")).class(
+						.child(Heading(words.heading.clone()).class(
 							"m-0 mb-3 text-2xl font-semibold leading-tight text-[#18181b] \
 							 dark:text-[#fafafa]",
 						))
-						.child(Text(&lead).class(
+						.child(Text(&words.lead).class(
 							"m-0 mb-6 text-sm leading-relaxed text-[#52525b] \
 							 dark:text-[#d4d4d8]",
 						))
 						.child(Section().class("pt-2 pb-2").child(
-							Button(format!("Join {organization}"), info.link).class(
+							Button(words.button.clone(), words.link).class(
 								"bg-[#18181b] dark:bg-[#fafafa] text-white \
 									 dark:text-[#18181b] px-5 py-3 rounded-lg text-sm \
 									 font-semibold",
 							),
 						))
 						.child(Hr().class("my-6 border-[#e4e4e7] dark:border-[#27272a]"))
-						.child(
-							Text(
-								"If you weren't expecting this invitation, you can ignore this \
-								 email: nothing happens without you.",
-							)
-							.class(
-								"m-0 text-xs leading-relaxed text-[#71717a] \
-								 dark:text-[#a1a1aa]",
-							),
-						),
+						.child(Text(words.footer).class(
+							"m-0 text-xs leading-relaxed text-[#71717a] \
+							 dark:text-[#a1a1aa]",
+						)),
 				),
 		);
 
 	RenderedMail {
-		subject,
-		text,
+		subject: words.subject.clone(),
+		text: words.text.clone(),
 		html: Some(render_html(&document)),
 	}
 }

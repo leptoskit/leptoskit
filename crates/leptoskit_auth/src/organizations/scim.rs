@@ -39,8 +39,8 @@ use serde_json::Value;
 use serde_json::json;
 
 use super::server::end_membership;
-use super::server::permit;
 use super::server::require_another_owner;
+use super::setup::Part;
 use crate::Account;
 use crate::Auth;
 use crate::AuthError;
@@ -199,9 +199,8 @@ impl Auth {
 		me: &SignedIn,
 		organization: Id<Organization>,
 	) -> Result<OrganizationDirectory> {
-		let options = self.organization_options()?;
-		let (_, mine) = self.membership_of(me.account, organization).await?;
-		permit(options, &mine, MANAGE_SSO)?;
+		self.authority(me, organization, MANAGE_SSO, Some(Part::Directory))
+			.await?;
 		self.directory_of(organization).await
 	}
 
@@ -220,9 +219,9 @@ impl Auth {
 		organization: Id<Organization>,
 		request: &RequestInfo,
 	) -> Result<DirectoryToken> {
-		let options = self.organization_options()?;
-		let (row, mine) = self.membership_of(me.account, organization).await?;
-		permit(options, &mine, MANAGE_SSO)?;
+		let row = self
+			.authority(me, organization, MANAGE_SSO, Some(Part::Directory))
+			.await?;
 		self.require_fresh(&self.inner.db, me).await?;
 		self.scim_base_url(organization)?;
 		let token = format!("{TOKEN_PREFIX}{}", SessionToken::generate()?.expose());
@@ -284,9 +283,9 @@ impl Auth {
 		organization: Id<Organization>,
 		request: &RequestInfo,
 	) -> Result<()> {
-		let options = self.organization_options()?;
-		let (row, mine) = self.membership_of(me.account, organization).await?;
-		permit(options, &mine, MANAGE_SSO)?;
+		let row = self
+			.authority(me, organization, MANAGE_SSO, Some(Part::Directory))
+			.await?;
 		let tx = self.inner.db.begin().await?;
 		let result = async {
 			let removed = ScimDirectory::query()

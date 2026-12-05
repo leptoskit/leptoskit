@@ -1043,6 +1043,11 @@
 					"description": "Whether people may make organizations themselves. Off, only the\napp's code makes them.",
 					"type": "boolean",
 					"default": true
+				},
+				"setup_page": {
+					"description": "The app's page a setup link for an organization's IT admin opens,\nwith its token as the `setup` parameter. The drop-in screens serve\n`/setup`.",
+					"type": "string",
+					"default": "/setup"
 				}
 			},
 			"additionalProperties": false

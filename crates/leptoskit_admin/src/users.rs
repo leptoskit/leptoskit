@@ -357,6 +357,21 @@ fn what(kind: EventKind, detail: Option<&str>) -> String {
 			"Turned back on by an organization's directory",
 			"Turned back on by the directory of",
 		),
+		EventKind::SetupLinkCreated => named(
+			"Made a setup link for an organization",
+			"Made a setup link for",
+		),
+		EventKind::SetupLinkRevoked => named(
+			"Ended an organization's setup link",
+			"Ended the setup link for",
+		),
+		EventKind::SetupLinkClaimed => named(
+			"Opened a setup link for an organization",
+			"Opened the setup link for",
+		),
+		EventKind::SetupFinished => {
+			named("Finished setting up an organization", "Finished setting up")
+		}
 	}
 }
 

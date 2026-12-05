@@ -338,6 +338,7 @@ fn organizations(builder: AuthBuilder, auth: &AuthConfig) -> Result<AuthBuilder>
 		max_owned: organizations.max_owned,
 		invitation_lifetime: Duration::from_secs(u64::from(organizations.invitation_days) * DAY),
 		invitation_page: organizations.invitation_page.clone(),
+		setup_page: organizations.setup_page.clone(),
 		default_role: organizations.default_role.clone(),
 		roles: organizations.roles.clone(),
 		dns_resolver: organizations.dns_resolver.clone(),

@@ -381,6 +381,18 @@ pub enum EventKind {
 	/// Their organization's directory turned them back on. `detail` names
 	/// it.
 	Reprovisioned,
+	/// They made a setup link for an organization's IT admin. `detail`
+	/// names the organization.
+	SetupLinkCreated,
+	/// They ended an organization's setup link before it expired.
+	/// `detail` names the organization.
+	SetupLinkRevoked,
+	/// They opened an organization's setup link, which lets them set it up
+	/// from then on. `detail` names the organization.
+	SetupLinkClaimed,
+	/// They said they finished setting an organization up, which ended its
+	/// setup link. `detail` names the organization.
+	SetupFinished,
 }
 
 /// The audit trail: what happened to an account, and from where. Never
@@ -934,6 +946,57 @@ pub struct ScimDirectory {
 	pub updated_at: Timestamp,
 }
 
+/// A link an organization's owner sends its IT admin, who sets up its
+/// domains, single sign-on, or directory sync with it without joining the
+/// organization, as other auth services' setup links do. The first person
+/// to open it signed in claims it, and only they may use it after; one
+/// sent to an address needs that address confirmed on their account. It
+/// works until it expires, its owner ends it, or the IT admin says they're
+/// done, and an organization has one at a time. Only its token's hash is
+/// kept.
+#[table(
+	name = "setup_links",
+	pack = "auth",
+	unique(organization_id),
+	index(account_id)
+)]
+#[policy(select, |_, _| leptoskit_db::Expr::never())]
+pub struct SetupLink {
+	pub id: Id<Self>,
+	#[db(on_delete = cascade)]
+	pub organization_id: Id<Organization>,
+	/// The SHA-256 of the link's token.
+	#[db(unique, secret)]
+	pub token_hash: Vec<u8>,
+	/// The token's last characters, to tell it apart.
+	#[db(min_len = 1, max_len = 8)]
+	pub token_hint: String,
+	/// The address it was sent to: only an account with it confirmed may
+	/// claim it.
+	#[db(private)]
+	pub email: Option<leptoskit_db::Email>,
+	/// Whether it sets up the organization's domains.
+	pub domains: bool,
+	/// Whether it sets up its single sign-on.
+	pub sso: bool,
+	/// Whether it sets up its directory sync.
+	pub directory: bool,
+	/// Who claimed it.
+	#[db(on_delete = cascade)]
+	pub account_id: Option<Id<Account>>,
+	/// When they claimed it.
+	pub claimed_at: Option<Timestamp>,
+	/// When it stops working.
+	pub expires_at: Timestamp,
+	/// Who made it, while their account exists.
+	#[db(on_delete = set_null, private)]
+	pub created_by: Option<Id<Account>>,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+	#[db(updated_at)]
+	pub updated_at: Timestamp,
+}
+
 /// Someone an organization's directory provisioned: the SCIM user its
 /// identity provider keeps, and the account it stands for while they're
 /// active. The row's ID is the user's SCIM `id`.
@@ -1004,5 +1067,6 @@ leptoskit_db::schema_pack!(
 		SsoConnection,
 		ScimDirectory,
 		ScimUser,
+		SetupLink,
 	],
 );
