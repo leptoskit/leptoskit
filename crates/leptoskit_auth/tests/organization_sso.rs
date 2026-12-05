@@ -41,6 +41,7 @@ use leptoskit_auth::EmailAddress;
 use leptoskit_auth::Event;
 use leptoskit_auth::EventKind;
 use leptoskit_auth::Factor;
+use leptoskit_auth::Identity;
 use leptoskit_auth::Keys;
 use leptoskit_auth::Mailbox;
 use leptoskit_auth::OrganizationOptions;
@@ -360,7 +361,16 @@ async fn an_organizations_provider_signs_its_people_in_and_they_join() {
 		let app = app(&db);
 		let ada = sign_in(&app, "ada@acme.com").await;
 		let acme = acme(&app, &ada).await;
-		assert_eq!(app.auth.organization_sso(&ada, acme).await.unwrap(), None);
+		// The redirect URI to register names the organization, so it's
+		// there before anything is set up.
+		let provider = format!("sso-{acme}");
+		let unset = app.auth.organization_sso(&ada, acme).await.unwrap();
+		assert_eq!(unset.connection, None);
+		assert_eq!(
+			unset.redirect_uri,
+			format!("{ORIGIN}/auth/callback/{provider}")
+		);
+		assert_eq!(unset.domains, ["acme.com"]);
 		assert_eq!(app.auth.sso_for_email("bob@acme.com").await.unwrap(), None);
 
 		// What can't be an issuer: never this server's own network.
@@ -445,19 +455,12 @@ async fn an_organizations_provider_signs_its_people_in_and_they_join() {
 			.save_organization_sso(&ada, acme, &okta(), &request())
 			.await
 			.unwrap();
-		let provider = format!("sso-{}", saved.id);
-		assert_eq!(saved.name, "Okta");
-		assert_eq!(saved.issuer, oidc::ISSUER);
-		assert!(saved.has_secret);
-		assert_eq!(
-			saved.redirect_uri,
-			format!("{ORIGIN}/auth/callback/{provider}")
-		);
-		assert_eq!(saved.domains, ["acme.com"]);
-		assert_eq!(
-			app.auth.organization_sso(&ada, acme).await.unwrap(),
-			Some(saved.clone())
-		);
+		assert_eq!(saved.redirect_uri, unset.redirect_uri);
+		let connection = saved.connection.clone().unwrap();
+		assert_eq!(connection.name, "Okta");
+		assert_eq!(connection.issuer, oidc::ISSUER);
+		assert!(connection.has_secret);
+		assert_eq!(app.auth.organization_sso(&ada, acme).await.unwrap(), saved);
 
 		// Typing an address at the domain finds it; any other doesn't.
 		let route = app
@@ -530,6 +533,39 @@ async fn an_organizations_provider_signs_its_people_in_and_they_join() {
 		assert_eq!(claims.len(), 1);
 		assert_eq!(claims[0].account_id, dave_me.account);
 
+		// Another client at the provider may give its people other
+		// subjects, so the old identities go; Carol signs in again and joins
+		// the same account, by her address.
+		let identities = |db: &Db| {
+			let provider = provider.clone();
+			let system = db.system("test: read identities");
+			async move {
+				Identity::query()
+					.filter(|identity| identity.provider.eq(provider.clone()))
+					.count(&system)
+					.await
+					.unwrap()
+			}
+		};
+		assert_eq!(identities(&db).await, 3);
+		let moved = SaveSsoConnection {
+			client_id: "acme-client-2".into(),
+			client_secret: None,
+			..okta()
+		};
+		app.auth
+			.save_organization_sso(&ada, acme, &moved, &request())
+			.await
+			.unwrap();
+		assert_eq!(identities(&db).await, 0);
+		let mut again = Browser::default();
+		let landed = again
+			.through(&app, &provider, person("okta2-carol", "carol@acme.com"))
+			.await;
+		assert_eq!(outcome(&landed), ProviderOutcome::SignedIn);
+		assert_eq!(again.me(&app).await.account, carol_me.account);
+		assert_eq!(identities(&db).await, 1);
+
 		// The provider can't vouch for anyone outside the organization's
 		// domains.
 		let mut eve = Browser::default();
@@ -579,12 +615,11 @@ async fn the_accounts_second_step_holds_unless_the_provider_did_one_and_it_is_tr
 		let app = app(&db);
 		let ada = sign_in(&app, "ada@acme.com").await;
 		let acme = acme(&app, &ada).await;
-		let saved = app
-			.auth
+		app.auth
 			.save_organization_sso(&ada, acme, &okta(), &request())
 			.await
 			.unwrap();
-		let provider = format!("sso-{}", saved.id);
+		let provider = format!("sso-{acme}");
 
 		// Carol signs up through it, then turns on an authenticator.
 		let mut carol = Browser::default();
@@ -646,8 +681,9 @@ async fn the_accounts_second_step_holds_unless_the_provider_did_one_and_it_is_tr
 			.save_organization_sso(&ada, acme, &trusting, &request())
 			.await
 			.unwrap();
-		assert!(saved.has_secret);
-		assert!(saved.trust_idp_mfa);
+		let connection = saved.connection.unwrap();
+		assert!(connection.has_secret);
+		assert!(connection.trust_idp_mfa);
 		let mut phone = Browser::default();
 		let landed = phone.through(&app, &provider, strong()).await;
 		assert_eq!(outcome(&landed), ProviderOutcome::SignedIn);
@@ -672,12 +708,11 @@ async fn turned_off_or_taken_away_it_signs_no_one_in() {
 		let app = app(&db);
 		let ada = sign_in(&app, "ada@acme.com").await;
 		let acme = acme(&app, &ada).await;
-		let saved = app
-			.auth
+		app.auth
 			.save_organization_sso(&ada, acme, &okta(), &request())
 			.await
 			.unwrap();
-		let provider = format!("sso-{}", saved.id);
+		let provider = format!("sso-{acme}");
 
 		// It signs people in; it doesn't connect to an account.
 		let mut browser = Browser::default();
@@ -733,7 +768,20 @@ async fn turned_off_or_taken_away_it_signs_no_one_in() {
 			.remove_organization_sso(&ada, acme, &request())
 			.await
 			.unwrap();
-		assert_eq!(app.auth.organization_sso(&ada, acme).await.unwrap(), None);
+		assert_eq!(
+			app.auth
+				.organization_sso(&ada, acme)
+				.await
+				.unwrap()
+				.connection,
+			None
+		);
+		let left = Identity::query()
+			.filter(|identity| identity.provider.eq(provider.clone()))
+			.count(&db.system("test: read identities"))
+			.await
+			.unwrap();
+		assert_eq!(left, 0, "its identities go with it");
 		assert!(matches!(
 			app.auth
 				.remove_organization_sso(&ada, acme, &request())
@@ -779,7 +827,12 @@ async fn the_routes_set_it_up_and_find_it() {
 
 		let none = browser.call(&app, "GET", &path, json!(null)).await;
 		assert_eq!(none.status(), StatusCode::OK);
-		assert_eq!(json_body(none).await, Value::Null);
+		let none = json_body(none).await;
+		assert_eq!(none["connection"], Value::Null);
+		assert_eq!(
+			none["redirect_uri"],
+			format!("{ORIGIN}/auth/callback/sso-{acme}")
+		);
 
 		let wrong = browser
 			.post(
@@ -806,18 +859,15 @@ async fn the_routes_set_it_up_and_find_it() {
 			.await;
 		assert_eq!(saved.status(), StatusCode::OK, "{}", text(saved).await);
 		let saved = json_body(saved).await;
-		assert_eq!(saved["has_secret"], true);
-		assert!(saved.get("client_secret").is_none());
+		assert_eq!(saved["connection"]["has_secret"], true);
+		assert!(saved["connection"].get("client_secret").is_none());
 
 		let found = browser
 			.post(&app, "/auth/sso/lookup", json!({ "email": "bob@acme.com" }))
 			.await;
 		assert_eq!(found.status(), StatusCode::OK);
 		let found = json_body(found).await;
-		assert_eq!(
-			found["provider"],
-			format!("sso-{}", saved["id"].as_str().unwrap())
-		);
+		assert_eq!(found["provider"], format!("sso-{acme}"));
 		assert_eq!(found["organization"], "Acme");
 
 		// Signed out, too: it's what the sign-in screen asks.

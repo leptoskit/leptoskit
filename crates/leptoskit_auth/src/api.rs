@@ -2034,8 +2034,24 @@ impl std::fmt::Debug for ConfirmDomain {
 	}
 }
 
-/// An organization's single sign-on, as
-/// `GET /auth/organizations/{id}/sso` shows it: everything but the secret.
+/// An organization's single sign-on, as `GET /auth/organizations/{id}/sso`
+/// shows it to those who may set it up: where the provider sends people
+/// back, which is known before it's set up, the domains it signs people in
+/// for, and the connection once there is one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrganizationSso {
+	/// Where the provider sends people back: the redirect URI to register
+	/// there.
+	pub redirect_uri: String,
+	/// The domains it signs people in for: the organization's, proven by
+	/// DNS. Without one, no one signs in through it.
+	#[serde(default)]
+	pub domains: Vec<String>,
+	/// The connection, once it's set up: everything but the secret.
+	pub connection: Option<SsoConnectionInfo>,
+}
+
+/// An organization's connection to its identity provider.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SsoConnectionInfo {
 	/// The connection.
@@ -2053,13 +2069,6 @@ pub struct SsoConnectionInfo {
 	/// Whether the provider's word that it asked for a second factor
 	/// counts as the app's second step.
 	pub trust_idp_mfa: bool,
-	/// Where the provider sends people back: the redirect URI to register
-	/// there.
-	pub redirect_uri: String,
-	/// The domains it signs people in for: the organization's, proven by
-	/// DNS.
-	#[serde(default)]
-	pub domains: Vec<String>,
 	/// When it was set up.
 	pub created_at: Timestamp,
 	/// When it last changed.
@@ -2068,7 +2077,9 @@ pub struct SsoConnectionInfo {
 
 /// The body of `POST /auth/organizations/{id}/sso`, which sets up or
 /// changes the organization's single sign-on. Saving reads the issuer's
-/// discovery document, so a mistyped issuer fails at once.
+/// discovery document, so a mistyped issuer fails at once. A new issuer or
+/// client ID forgets the identities the old one gave: people sign in again
+/// and join the accounts with their addresses.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SaveSsoConnection {
 	/// What people call the provider, such as "Okta".
@@ -2114,7 +2125,7 @@ pub struct SsoLookup {
 /// `provider`, as with any other provider.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SsoRoute {
-	/// The provider ID to sign in with, such as `sso-…`.
+	/// The provider ID to sign in with: `sso-` and the organization's ID.
 	pub provider: String,
 	/// What people call the provider, such as "Okta".
 	pub name: String,

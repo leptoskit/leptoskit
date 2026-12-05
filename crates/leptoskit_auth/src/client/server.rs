@@ -382,7 +382,7 @@ impl Api for Server {
 	fn organization_sso(
 		&self,
 		organization: Id<crate::Organization>,
-	) -> Pending<'_, Option<crate::SsoConnectionInfo>> {
+	) -> Pending<'_, crate::OrganizationSso> {
 		Box::pin(organization_reads::organization_sso(organization))
 	}
 
@@ -493,7 +493,7 @@ mod organization_reads {
 	#[cfg(feature = "oauth")]
 	pub(super) async fn organization_sso(
 		organization: Id<Organization>,
-	) -> Result<Option<crate::SsoConnectionInfo>, ErrorResponse> {
+	) -> Result<crate::OrganizationSso, ErrorResponse> {
 		let me = crate::require_signed_in()?;
 		let auth: Auth = crate::guards::extension()?;
 		Ok(auth.organization_sso(&me, organization).await?)

@@ -1249,10 +1249,10 @@ Anyone at a company may set up their own organization with its domain, so severa
 
 ### Single sign-on
 
-With the `oauth` feature too, an organization can have its people sign in at their company's identity provider, such as Okta, Microsoft Entra ID, or Google Workspace, over [OpenID Connect](https://openid.net/specs/openid-connect-core-1_0.html), as [WorkOS](https://workos.com/docs/sso) and [Clerk's enterprise connections](https://clerk.com/docs/authentication/enterprise-connections/overview) do. Someone with `sso:manage`, which only owners have unless `[auth.organizations.roles]` gives it to another role, registers the app at the provider and saves its issuer, client ID, and secret, after a [fresh sign-in](#a-fresh-sign-in-for-a-dangerous-action):
+With the `oauth` feature too, an organization can have its people sign in at their company's identity provider, such as Okta, Microsoft Entra ID, or Google Workspace, over [OpenID Connect](https://openid.net/specs/openid-connect-core-1_0.html), as [WorkOS](https://workos.com/docs/sso) and [Clerk's enterprise connections](https://clerk.com/docs/authentication/enterprise-connections/overview) do. Someone with `sso:manage`, which only owners have unless `[auth.organizations.roles]` gives it to another role, reads `auth.organization_sso(&me, organization)` for the redirect URI to register at the provider, then saves the issuer, client ID, and secret the provider gives, after a [fresh sign-in](#a-fresh-sign-in-for-a-dangerous-action):
 
 ```rust
-let connection = auth
+let sso = auth
 	.save_organization_sso(&me, organization, &SaveSsoConnection {
 		name: "Okta".into(),
 		issuer: "https://acme.okta.com".into(),
@@ -1262,12 +1262,11 @@ let connection = auth
 		trust_idp_mfa: false,
 	}, &request)
 	.await?;
-// Register connection.redirect_uri at the provider.
 ```
 
-Saving reads the issuer's discovery document, so a mistyped issuer fails at once with `sso_issuer`. The issuer is the organization's to choose, so the server reaches it only over `https`, at public addresses: never `localhost`, a private or link-local address (a cloud's metadata service among them), or a name that resolves to one. The secret is kept sealed with the server's keys.
+Saving reads the issuer's discovery document, so a mistyped issuer fails at once with `sso_issuer`. A new issuer or client ID forgets the identities the old one gave, since another client's subjects may name other people; each person signs in again and joins the account with their address. The issuer is the organization's to choose, so the server reaches it only over `https`, at public addresses: never `localhost`, a private or link-local address (a cloud's metadata service among them), or a name that resolves to one. The secret is kept sealed with the server's keys.
 
-It signs people in only for the domains the organization [proved by DNS](#verified-domains), since those are the ones it controls. `POST /auth/sso/lookup` (`auth.sso_for_email`) says where someone typing such an address signs in, and the sign-in screen starts the provider flow with the provider it names, `sso-…`, as with any other provider. When they come back:
+It signs people in only for the domains the organization [proved by DNS](#verified-domains), since those are the ones it controls. `POST /auth/sso/lookup` (`auth.sso_for_email`) says where someone typing such an address signs in, and the sign-in screen starts the provider flow with the provider it names, `sso-` and the organization's ID, as with any other provider. When they come back:
 
 - The address the provider vouched for must be at one of those domains, or the sign-in is refused (`organization_refused`), so an organization's provider can't sign anyone in elsewhere.
 - The identity it gave is kept; the first time, it joins the account with that address, confirmed, or a new account is made. Another account that named the address without proving it loses it, since the organization controls the domain.

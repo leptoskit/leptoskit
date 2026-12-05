@@ -31,12 +31,14 @@ use crate::Account;
 use crate::Auth;
 use crate::AuthError;
 use crate::EventKind;
+use crate::Identity;
 use crate::MANAGE_SSO;
 use crate::Membership;
 use crate::NewMembership;
 use crate::NewSsoConnection;
 use crate::Organization;
 use crate::OrganizationDomain;
+use crate::OrganizationSso;
 use crate::Provider;
 use crate::RequestInfo;
 use crate::Result;
@@ -63,8 +65,9 @@ pub(crate) struct SsoSignIn {
 }
 
 impl Auth {
-	/// `organization`'s single sign-on, if it has one, for those who may
-	/// set it up.
+	/// `organization`'s single sign-on, for those who may set it up: the
+	/// redirect URI to register at the provider, the domains it signs people
+	/// in for, and the connection, once it has one.
 	///
 	/// # Errors
 	///
@@ -76,26 +79,28 @@ impl Auth {
 		&self,
 		me: &SignedIn,
 		organization: Id<Organization>,
-	) -> Result<Option<SsoConnectionInfo>> {
+	) -> Result<OrganizationSso> {
 		let options = self.organization_options()?;
 		let (_, mine) = self.membership_of(me.account, organization).await?;
 		permit(options, &mine, MANAGE_SSO)?;
-		let Some(row) = connection_of(&self.inner.db, organization).await? else {
-			return Ok(None);
-		};
-		Ok(Some(self.sso_info(&row).await?))
+		let row = connection_of(&self.inner.db, organization).await?;
+		self.sso_of(organization, row.as_ref()).await
 	}
 
 	/// Sets up `organization`'s single sign-on, or changes it, after a
 	/// fresh sign-in: reads the issuer's discovery document, then keeps the
-	/// connection, its secret sealed with the server's keys.
+	/// connection, its secret sealed with the server's keys. A new issuer or
+	/// client ID forgets the identities the old one gave, since its subjects
+	/// may name other people: each signs in again and joins the account
+	/// with their address.
 	///
 	/// # Errors
 	///
 	/// [`AuthError::OrganizationRefused`] for a missing name or client ID,
 	/// or an issuer that isn't `https` at a public address;
 	/// [`AuthError::SsoIssuer`] when its discovery document can't be read
-	/// or doesn't check out; [`AuthError::FreshSignInRequired`]; as
+	/// or doesn't check out; [`AuthError::StepUpRequired`] or
+	/// [`AuthError::Reauthenticate`] without a fresh sign-in; as
 	/// [`Auth::organization_sso`].
 	pub async fn save_organization_sso(
 		&self,
@@ -103,7 +108,7 @@ impl Auth {
 		organization: Id<Organization>,
 		save: &SaveSsoConnection,
 		request: &RequestInfo,
-	) -> Result<SsoConnectionInfo> {
+	) -> Result<OrganizationSso> {
 		let options = self.organization_options()?;
 		let (row, mine) = self.membership_of(me.account, organization).await?;
 		permit(options, &mine, MANAGE_SSO)?;
@@ -147,7 +152,7 @@ impl Auth {
 		// Read the discovery document now, so a mistyped issuer fails here
 		// rather than when someone signs in.
 		let checking = Provider::oidc(
-			format!("{SSO_PREFIX}check"),
+			provider_id(organization),
 			name,
 			issuer,
 			client_id,
@@ -178,6 +183,10 @@ impl Auth {
 		let result = async {
 			let saved = match &existing {
 				Some(row) => {
+					if row.issuer != issuer || row.client_id != client_id {
+						forget_identities(&tx, organization).await?;
+					}
+
 					SsoConnection::update()
 						.filter(|connection| connection.id.eq(row.id))
 						.set(|connection| connection.name, name.to_owned())
@@ -217,11 +226,11 @@ impl Auth {
 		}
 		.await;
 		let saved = finish(tx, result).await?;
-		self.sso_info(&saved).await
+		self.sso_of(organization, Some(&saved)).await
 	}
 
-	/// Takes away `organization`'s single sign-on: its people sign in the
-	/// other ways the app offers.
+	/// Takes away `organization`'s single sign-on, and the identities it
+	/// gave: its people sign in the other ways the app offers.
 	///
 	/// # Errors
 	///
@@ -246,6 +255,8 @@ impl Auth {
 			if removed == 0 {
 				return Err(AuthError::NotFound);
 			}
+
+			forget_identities(&tx, organization).await?;
 
 			self.record(
 				&tx,
@@ -296,25 +307,25 @@ impl Auth {
 		let organization = Organization::get(db, owned.organization_id).await?;
 
 		Ok(Some(SsoRoute {
-			provider: format!("{SSO_PREFIX}{}", connection.id),
+			provider: provider_id(owned.organization_id),
 			name: connection.name,
 			organization: organization.name,
 		}))
 	}
 
-	/// The provider an organization's connection signs in with, while it's
+	/// The provider `organization`'s connection signs in with, while it's
 	/// on.
-	pub(crate) async fn sso_provider(&self, connection: Id<SsoConnection>) -> Result<Provider> {
+	pub(crate) async fn sso_provider(&self, organization: Id<Organization>) -> Result<Provider> {
 		self.organization_options()
 			.map_err(|_| AuthError::UnknownProvider)?;
 		let row = SsoConnection::query()
-			.filter(|row| row.id.eq(connection) & row.enabled.eq(true))
+			.filter(|row| row.organization_id.eq(organization) & row.enabled.eq(true))
 			.first(&self.inner.db)
 			.await?
 			.ok_or(AuthError::UnknownProvider)?;
 		let secret = self.open_secret(&row)?;
 		Provider::oidc(
-			format!("{SSO_PREFIX}{}", row.id),
+			provider_id(organization),
 			row.name,
 			row.issuer,
 			row.client_id,
@@ -330,13 +341,13 @@ impl Auth {
 		provider: &str,
 		profile: &ProviderProfile,
 	) -> Result<SsoSignIn> {
-		let connection: Id<SsoConnection> = provider
+		let organization: Id<Organization> = provider
 			.strip_prefix(SSO_PREFIX)
 			.and_then(|id| id.parse().ok())
 			.ok_or(AuthError::UnknownProvider)?;
 		let db = &self.inner.db;
 		let row = SsoConnection::query()
-			.filter(|row| row.id.eq(connection) & row.enabled.eq(true))
+			.filter(|row| row.organization_id.eq(organization) & row.enabled.eq(true))
 			.first(db)
 			.await?
 			.ok_or(AuthError::OrganizationRefused(
@@ -427,18 +438,15 @@ impl Auth {
 			.transpose()
 	}
 
-	/// A connection as those who set it up see it.
-	async fn sso_info(&self, row: &SsoConnection) -> Result<SsoConnectionInfo> {
-		let provider = Provider::oidc(
-			format!("{SSO_PREFIX}{}", row.id),
-			row.name.clone(),
-			row.issuer.clone(),
-			row.client_id.clone(),
-			None,
-		)?;
+	/// `organization`'s single sign-on as those who set it up see it.
+	async fn sso_of(
+		&self,
+		organization: Id<Organization>,
+		row: Option<&SsoConnection>,
+	) -> Result<OrganizationSso> {
 		let domains = OrganizationDomain::query()
 			.filter(|domains| {
-				domains.organization_id.eq(row.organization_id) & domains.owned_at.is_not_null()
+				domains.organization_id.eq(organization) & domains.owned_at.is_not_null()
 			})
 			.order_by(|domains| domains.domain.asc())
 			.all(&self.inner.db)
@@ -447,18 +455,22 @@ impl Auth {
 			.map(|domain| domain.domain)
 			.collect();
 
-		Ok(SsoConnectionInfo {
-			id: row.id,
-			name: row.name.clone(),
-			issuer: row.issuer.clone(),
-			client_id: row.client_id.clone(),
-			has_secret: row.client_secret.is_some(),
-			enabled: row.enabled,
-			trust_idp_mfa: row.trust_idp_mfa,
-			redirect_uri: self.redirect_uri(&provider)?,
+		Ok(OrganizationSso {
+			// It names the organization, so it's known before the connection
+			// is set up, while the app is being registered at the provider.
+			redirect_uri: self.redirect_uri_for(&provider_id(organization))?,
 			domains,
-			created_at: row.created_at,
-			updated_at: row.updated_at,
+			connection: row.map(|row| SsoConnectionInfo {
+				id: row.id,
+				name: row.name.clone(),
+				issuer: row.issuer.clone(),
+				client_id: row.client_id.clone(),
+				has_secret: row.client_secret.is_some(),
+				enabled: row.enabled,
+				trust_idp_mfa: row.trust_idp_mfa,
+				created_at: row.created_at,
+				updated_at: row.updated_at,
+			}),
 		})
 	}
 }
@@ -472,6 +484,23 @@ async fn connection_of(
 		.filter(|row| row.organization_id.eq(organization))
 		.first(connection)
 		.await?)
+}
+
+/// The provider ID an organization's single sign-on signs in with, which
+/// names the organization: one connection each.
+pub(crate) fn provider_id(organization: Id<Organization>) -> String {
+	format!("{SSO_PREFIX}{organization}")
+}
+
+/// Forgets the identities `organization`'s provider gave, when it changes or
+/// goes: another provider's subjects may name other people.
+async fn forget_identities(tx: &Tx, organization: Id<Organization>) -> Result<()> {
+	let provider = provider_id(organization);
+	Identity::query()
+		.filter(|identity| identity.provider.eq(provider.clone()))
+		.delete(tx)
+		.await?;
+	Ok(())
 }
 
 /// What an organization's client secret is sealed under: its ID, so a

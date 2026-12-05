@@ -3103,7 +3103,7 @@ async fn organization_sso(
 	State(auth): State<Auth>,
 	me: SignedIn,
 	Path(id): Path<Id<crate::Organization>>,
-) -> Result<Json<Option<crate::SsoConnectionInfo>>, AuthError> {
+) -> Result<Json<crate::OrganizationSso>, AuthError> {
 	Ok(Json(auth.organization_sso(&me, id).await?))
 }
 
@@ -3114,7 +3114,7 @@ async fn save_organization_sso(
 	request: RequestInfo,
 	Path(id): Path<Id<crate::Organization>>,
 	Json(body): Json<crate::SaveSsoConnection>,
-) -> Result<Json<crate::SsoConnectionInfo>, AuthError> {
+) -> Result<Json<crate::OrganizationSso>, AuthError> {
 	Ok(Json(
 		auth.save_organization_sso(&me, id, &body, &request).await?,
 	))

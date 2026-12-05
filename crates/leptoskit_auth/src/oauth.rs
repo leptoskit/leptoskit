@@ -55,7 +55,7 @@ pub(crate) use catalog::built_in;
 use profiles::ApiProfile;
 
 /// What the provider IDs of organizations' single sign-on start with, such
-/// as `sso-…`: the rest is the connection's ID.
+/// as `sso-…`: the rest is the organization's ID.
 pub(crate) const SSO_PREFIX: &str = "sso-";
 
 /// How long a provider has to send the person back: long enough to sign
@@ -1974,9 +1974,11 @@ impl Auth {
 	)]
 	pub(crate) async fn flow_provider(&self, id: &str) -> Result<FlowProvider<'_>> {
 		#[cfg(feature = "organizations")]
-		if let Some(connection) = id.strip_prefix(SSO_PREFIX) {
-			let connection = connection.parse().map_err(|_| AuthError::UnknownProvider)?;
-			let provider = self.sso_provider(connection).await?;
+		if let Some(organization) = id.strip_prefix(SSO_PREFIX) {
+			let organization = organization
+				.parse()
+				.map_err(|_| AuthError::UnknownProvider)?;
+			let provider = self.sso_provider(organization).await?;
 			return Ok(FlowProvider::Organization(Box::new(provider)));
 		}
 
@@ -2038,12 +2040,17 @@ impl Auth {
 	}
 
 	/// Where the provider sends people back to.
-	pub(crate) fn redirect_uri(&self, provider: &Provider) -> Result<String> {
+	fn redirect_uri(&self, provider: &Provider) -> Result<String> {
+		self.redirect_uri_for(&provider.id)
+	}
+
+	/// Where the provider with ID `id` sends people back to.
+	pub(crate) fn redirect_uri_for(&self, id: &str) -> Result<String> {
 		let origin =
 			self.inner.origin.as_deref().ok_or_else(|| {
 				AuthError::Config("third-party sign-in needs `[auth] origin`".into())
 			})?;
-		Ok(format!("{origin}/auth/callback/{}", provider.id))
+		Ok(format!("{origin}/auth/callback/{id}"))
 	}
 
 	/// The metadata document a [`leptoskit`](Provider::leptoskit) provider

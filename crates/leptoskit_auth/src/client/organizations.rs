@@ -43,11 +43,11 @@ use crate::MembershipRequestInfo;
 use crate::Organization;
 use crate::OrganizationDomain;
 use crate::OrganizationInfo;
+use crate::OrganizationSso;
 use crate::OrganizationSuggestion;
 use crate::PendingInvitation;
 use crate::RoleInfo;
 use crate::SaveSsoConnection;
-use crate::SsoConnectionInfo;
 use crate::SsoLookup;
 use crate::SsoRoute;
 use crate::UpdateDomain;
@@ -147,11 +147,11 @@ pub fn membership_requests()
 	})
 }
 
-/// An organization's single sign-on, if it has one: its provider, the
-/// redirect URI to register there, and the domains it signs people in for.
-/// Needs `sso:manage`, which only owners have unless the app gives it.
-pub fn organization_sso() -> QueryScope<Id<Organization>, Option<SsoConnectionInfo>, ErrorResponse>
-{
+/// An organization's single sign-on: the redirect URI to register at its
+/// provider, the domains it signs people in for, and the connection once
+/// it's set up. Needs `sso:manage`, which only owners have unless the app
+/// gives it.
+pub fn organization_sso() -> QueryScope<Id<Organization>, OrganizationSso, ErrorResponse> {
 	QueryScope::new(|organization: Id<Organization>| async move {
 		api().organization_sso(organization).await
 	})
@@ -690,10 +690,12 @@ async fn sso_changed(client: &QueryClient, organization: &Id<Organization>) {
 /// discovery document first. Fails with `organization_refused` for a
 /// missing name or client ID, or an issuer that isn't `https` on the
 /// public internet, `sso_issuer` when the discovery document can't be read
-/// or doesn't check out, or `fresh_sign_in_required`.
-pub fn save_organization_sso() -> MutationScope<SsoChange, SsoConnectionInfo, ErrorResponse> {
+/// or doesn't check out, or `step_up_required` or `reauthenticate` without
+/// a fresh sign-in. A new issuer or client ID forgets the identities the
+/// old one gave.
+pub fn save_organization_sso() -> MutationScope<SsoChange, OrganizationSso, ErrorResponse> {
 	MutationScope::new(|input: SsoChange| async move {
-		request::<SsoConnectionInfo>(
+		request::<OrganizationSso>(
 			Method::Post,
 			format!("/auth/organizations/{}/sso", input.organization),
 			Some(json(&input.save)),
@@ -704,7 +706,7 @@ pub fn save_organization_sso() -> MutationScope<SsoChange, SsoConnectionInfo, Er
 		args.client.set_query_data(
 			&organization_sso(),
 			args.variables.organization,
-			Some(args.data.clone()),
+			args.data.clone(),
 		);
 	})
 }
@@ -811,7 +813,7 @@ pub(super) mod remote {
 	pub(in super::super) async fn organization_sso<A: Api + ?Sized>(
 		api: &A,
 		organization: Id<Organization>,
-	) -> Result<Option<SsoConnectionInfo>, ErrorResponse> {
+	) -> Result<OrganizationSso, ErrorResponse> {
 		let path = format!("/auth/organizations/{organization}/sso");
 		ask(api, Method::Get, path, None).await
 	}
