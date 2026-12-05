@@ -1,5 +1,5 @@
-//! Choosing a role: a button with the role's name, which opens a menu of
-//! the roles to choose from.
+//! Choosing one of a few: a button showing the choice, which opens a menu
+//! of the others, such as a member's role or how people at a domain join.
 
 use leptoskit_auth::RoleInfo;
 use leptoskit_native::Current;
@@ -19,26 +19,34 @@ use crate::Element as Part;
 use crate::use_appearance;
 use crate::use_messages;
 
-/// Which role menu is open, by its button's `id`: one at a time.
+/// Which menu is open, by its button's `id`: one at a time.
 pub(super) type OpenMenu = RwSignal<Option<String>>;
 
-/// A role chooser named `label`, showing `current`, whose menu offers
-/// `roles` and runs `pick` with the one chosen. `id` names its button, and
-/// must be unique on the screen.
-pub(super) fn role_menu(
+/// One entry of a [`choice_menu`].
+pub(super) struct Choice<T> {
+	/// What it's called.
+	pub(super) label: String,
+	/// What choosing it passes on.
+	pub(super) value: T,
+	/// Whether it's the one chosen now.
+	pub(super) current: bool,
+}
+
+/// A chooser named `label`, showing `shown`, whose menu offers `choices`
+/// and runs `pick` with the one chosen. `id` names its button, and must be
+/// unique on the screen.
+pub(super) fn choice_menu<T: Clone + Send + Sync + 'static>(
 	id: &str,
 	label: String,
-	current: &str,
-	roles: &[RoleInfo],
+	shown: String,
+	choices: Vec<Choice<T>>,
 	open: OpenMenu,
 	enabled: bool,
-	pick: impl Fn(String) + Clone + Send + Sync + 'static,
+	pick: impl Fn(T) + Clone + Send + Sync + 'static,
 ) -> [Element; 2] {
 	let appearance = use_appearance();
-	let messages = use_messages();
 	let menu = format!("{id}-menu");
 	let showing = enabled && open.get().as_deref() == Some(id);
-	let shown = messages.organization_role(current);
 	let toggle = {
 		let id = id.to_owned();
 		move || {
@@ -56,22 +64,22 @@ pub(super) fn role_menu(
 		.on_press(toggle)
 		.class(appearance.class(Part::SecondaryButton))
 		.child(Text(shown).aria_hidden(true));
-	let choices: Vec<Element> = if showing {
-		roles
-			.iter()
-			.map(|role| {
+	let entries: Vec<Element> = if showing {
+		choices
+			.into_iter()
+			.map(|choice| {
 				let pick = pick.clone();
-				let name = role.name.clone();
+				let value = choice.value;
 
-				Button(messages.organization_role(&role.name))
-					.aria_current(if role.name == current {
+				Button(choice.label)
+					.aria_current(if choice.current {
 						Current::True
 					} else {
 						Current::False
 					})
 					.on_press(move || {
 						open.set(None);
-						pick(name.clone());
+						pick(value.clone());
 					})
 					.class(appearance.class(Part::MenuItem))
 			})
@@ -85,7 +93,39 @@ pub(super) fn role_menu(
 		.aria_label(label)
 		.on_dismiss(move || open.set(None))
 		.class(appearance.class(Part::Menu))
-		.children(choices);
+		.children(entries);
 
 	[button, popover]
+}
+
+/// A role chooser named `label`, showing `current`, whose menu offers
+/// `roles` and runs `pick` with the one chosen.
+pub(super) fn role_menu(
+	id: &str,
+	label: String,
+	current: &str,
+	roles: &[RoleInfo],
+	open: OpenMenu,
+	enabled: bool,
+	pick: impl Fn(String) + Clone + Send + Sync + 'static,
+) -> [Element; 2] {
+	let messages = use_messages();
+	let choices = roles
+		.iter()
+		.map(|role| Choice {
+			label: messages.organization_role(&role.name),
+			value: role.name.clone(),
+			current: role.name == current,
+		})
+		.collect();
+
+	choice_menu(
+		id,
+		label,
+		messages.organization_role(current),
+		choices,
+		open,
+		enabled,
+		pick,
+	)
 }

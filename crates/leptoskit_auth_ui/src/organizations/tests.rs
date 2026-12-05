@@ -73,7 +73,12 @@ const IN_ACME: Session = Session::In("admin");
 /// What `role` may do in Acme.
 fn permissions(role: &str) -> Value {
 	match role {
-		"owner" | "admin" => json!(["members:manage", "members:read", "organization:update"]),
+		"owner" | "admin" => json!([
+			"domains:manage",
+			"members:manage",
+			"members:read",
+			"organization:update"
+		]),
 		_ => json!(["members:read"]),
 	}
 }
@@ -90,6 +95,83 @@ fn member(id: &str, email: &str, role: &str, you: bool) -> Value {
 
 fn role(name: &str, default: bool) -> Value {
 	json!({ "name": name, "permissions": permissions(name), "default": default })
+}
+
+/// Acme's domains and the requests to join it, and what Ada's address
+/// suggests she join.
+fn domains(cache: &QueryClient, acme: leptoskit_db::Id<leptoskit_auth::Organization>) {
+	cache.set_query_data(
+		&client::organization_domains(),
+		acme,
+		from(json!([
+			{
+				"id": "00000000-0000-4000-8000-0000000000f1",
+				"domain": "acme.com",
+				"enrollment": "automatic_invitation",
+				"affiliated_at": "2026-12-01T09:00:00Z",
+				"owned_at": "2026-12-02T09:00:00Z",
+				"owned_elsewhere": false,
+				"record": {
+					"name": "_huddle-challenge.acme.com",
+					"value": "huddle-domain-verification=0123456789abcdef",
+				},
+				"created_at": "2026-12-01T09:00:00Z",
+			},
+			{
+				"id": "00000000-0000-4000-8000-0000000000f2",
+				"domain": "acme.org",
+				"enrollment": "manual",
+				"affiliated_at": null,
+				"owned_at": null,
+				"owned_elsewhere": true,
+				"record": {
+					"name": "_huddle-challenge.acme.org",
+					"value": "huddle-domain-verification=fedcba9876543210",
+				},
+				"created_at": "2026-12-03T09:00:00Z",
+			},
+		])),
+	);
+	cache.set_query_data(
+		&client::membership_requests(),
+		acme,
+		from(json!([{
+			"id": "00000000-0000-4000-8000-0000000000a1",
+			"account_id": "00000000-0000-4000-8000-000000000005",
+			"email": "linus@acme.com",
+			"created_at": "2026-12-04T10:00:00Z",
+		}])),
+	);
+	cache.set_query_data(
+		&client::organization_suggestions(),
+		(),
+		from(json!([
+			{
+				"organization_id": "00000000-0000-4000-8000-0000000000c4",
+				"organization": "Hooli",
+				"image_url": null,
+				"domain": "hooli.example",
+				"enrollment": "automatic_invitation",
+				"requested": false,
+			},
+			{
+				"organization_id": "00000000-0000-4000-8000-0000000000c5",
+				"organization": "Pied Piper",
+				"image_url": null,
+				"domain": "piedpiper.example",
+				"enrollment": "automatic_suggestion",
+				"requested": false,
+			},
+			{
+				"organization_id": "00000000-0000-4000-8000-0000000000c6",
+				"organization": "Umbrella",
+				"image_url": null,
+				"domain": "umbrella.example",
+				"enrollment": "automatic_suggestion",
+				"requested": true,
+			},
+		])),
+	);
 }
 
 /// The invitation link's token.
@@ -162,6 +244,7 @@ impl Screen {
 					"created_at": "2026-12-04T09:00:00Z",
 				}])),
 			);
+			domains(&cache, acme);
 			cache.set_query_data(
 				&client::organization_roles(),
 				(),
@@ -328,7 +411,11 @@ fn choosing_an_organization_waits_while_it_runs() {
 
 	assert_eq!(screen.button("Globex").props.enabled, Some(false));
 	assert_eq!(screen.button("Personal account").props.enabled, Some(false));
-	assert_eq!(screen.button("Join").props.enabled, Some(false));
+	let joins = screen
+		.tester
+		.find_all(&Finder::role(NativeKind::Button, "Join"));
+	assert_eq!(joins.len(), 2, "Initech's invitation, and Hooli by domain");
+	assert!(joins.iter().all(|join| join.props.enabled == Some(false)));
 }
 
 #[test]
@@ -619,4 +706,190 @@ fn the_join_page_needs_the_link() {
 	assert!(screen.has(&Finder::text(
 		"This page needs the link from your invitation email. Open it again from there."
 	)));
+}
+
+#[test]
+fn the_menu_suggests_organizations_the_persons_address_lets_them_join() {
+	let mut screen = Screen::open(IN_ACME, OrganizationSwitcher::new);
+	screen.open_menu();
+	let outline = screen.tester.semantics();
+	let at = |name: &str| {
+		outline
+			.find(name)
+			.unwrap_or_else(|| panic!("{name} in {outline}"))
+	};
+	assert!(at("Initech") < at("Suggestions"));
+	assert!(at("Suggestions") < at("Hooli"));
+	assert!(at("Umbrella") < at("Create organization"));
+	assert!(screen.has(&Finder::text("For people at hooli.example")));
+	assert!(screen.has(&Finder::text("Requested")));
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Request to join")));
+
+	screen.tap(NativeKind::Button, "Request to join");
+
+	assert_eq!(
+		screen.button("Request to join").props.enabled,
+		Some(false),
+		"waits while it asks"
+	);
+	assert_eq!(screen.button("Globex").props.enabled, Some(false));
+}
+
+#[test]
+fn an_admin_sees_the_organizations_domains_on_the_general_page() {
+	let screen = Screen::open(IN_ACME, OrganizationProfile::new);
+	let outline = screen.tester.semantics();
+	let at = |name: &str| {
+		outline
+			.find(name)
+			.unwrap_or_else(|| panic!("{name} in {outline}"))
+	};
+	assert!(at("Organization profile") < at("Verified domains"));
+	assert!(at("Verified domains") < at("Leave organization"));
+
+	assert!(screen.has(&Finder::text("Verified by DNS on 2 December 2026")));
+	assert!(screen.has(&Finder::text(
+		"Another organization verified this domain by DNS, so its setting applies until you \
+		 verify it by DNS too."
+	)));
+	let verified = screen
+		.tester
+		.find(&Finder::role(
+			NativeKind::Pressable,
+			"How people at acme.com join",
+		))
+		.expect("acme.com's enrollment");
+	assert_eq!(
+		verified.props.aria().description.as_deref(),
+		Some("Anyone there can join")
+	);
+	assert_eq!(verified.props.enabled, Some(true));
+	let unverified = screen
+		.tester
+		.find(&Finder::role(
+			NativeKind::Pressable,
+			"How people at acme.org join",
+		))
+		.expect("acme.org's enrollment");
+	assert_eq!(
+		unverified.props.enabled,
+		Some(false),
+		"only invitations until it's verified"
+	);
+	assert!(
+		!screen.has(&Finder::role(NativeKind::Button, "Verify acme.com")),
+		"verified by DNS already"
+	);
+}
+
+#[test]
+fn an_admin_changes_how_people_at_a_domain_join() {
+	let mut screen = Screen::open(IN_ACME, OrganizationProfile::new);
+	screen.tap(NativeKind::Pressable, "How people at acme.com join");
+
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Invitation only")));
+
+	screen.tap(NativeKind::Button, "Anyone there can ask to join");
+
+	assert!(!screen.has(&Finder::role(NativeKind::Button, "Invitation only")));
+	assert_eq!(
+		screen.button("Remove acme.com").props.enabled,
+		Some(false),
+		"waits while it changes"
+	);
+}
+
+#[test]
+fn verifying_a_domain_offers_a_code_or_a_dns_record() {
+	let mut screen = Screen::open(IN_ACME, OrganizationProfile::new);
+	screen.tap(NativeKind::Button, "Verify acme.org");
+
+	assert_snapshot!(screen.tester.semantics());
+	assert!(screen.has(&Finder::text("_huddle-challenge.acme.org")));
+	assert!(screen.has(&Finder::text("huddle-domain-verification=fedcba9876543210")));
+	assert_eq!(screen.button("Send a code").props.enabled, Some(false));
+
+	screen.tap(NativeKind::Button, "Cancel");
+
+	assert!(!screen.has(&Finder::text("_huddle-challenge.acme.org")));
+
+	screen.tap(NativeKind::Button, "Verify acme.org");
+	screen
+		.tester
+		.enter_text(&Finder::label("Email address"), "ada@acme.org")
+		.expect("the address");
+	screen.tap(NativeKind::Button, "Send a code");
+
+	assert_eq!(screen.button("Working…").props.enabled, Some(false));
+	assert_eq!(screen.button("Check DNS record").props.enabled, Some(false));
+}
+
+#[test]
+fn checking_a_domains_dns_record_waits_while_it_looks() {
+	let mut screen = Screen::open(IN_ACME, OrganizationProfile::new);
+	screen.tap(NativeKind::Button, "Verify acme.org");
+	screen.tap(NativeKind::Button, "Check DNS record");
+
+	assert_eq!(screen.button("Working…").props.enabled, Some(false));
+	assert_eq!(screen.button("Remove acme.org").props.enabled, Some(false));
+}
+
+#[test]
+fn adding_a_domain_waits_while_it_runs() {
+	let mut screen = Screen::open(IN_ACME, OrganizationProfile::new);
+	screen.tap(NativeKind::Button, "Add domain");
+
+	assert_eq!(screen.button("Add").props.enabled, Some(false));
+
+	screen
+		.tester
+		.enter_text(&Finder::label("Domain"), "acme.net")
+		.expect("the domain");
+	screen.tap(NativeKind::Button, "Add");
+
+	assert_eq!(screen.button("Working…").props.enabled, Some(false));
+}
+
+#[test]
+fn a_member_doesnt_see_the_domains() {
+	let screen = Screen::open(Session::In("member"), OrganizationProfile::new);
+
+	assert!(!screen.has(&Finder::text("Verified domains")));
+}
+
+#[test]
+fn an_admin_answers_requests_to_join() {
+	let mut screen = Screen::open(IN_ACME, OrganizationProfile::new);
+	screen.tap(NativeKind::Button, "Members");
+	let outline = screen.tester.semantics();
+	let at = |name: &str| {
+		outline
+			.find(name)
+			.unwrap_or_else(|| panic!("{name} in {outline}"))
+	};
+	assert!(at("bob@example.com") < at("Requests"));
+	assert!(at("Requests") < at("Invite members"));
+	assert!(screen.has(&Finder::text("Asked 4 December 2026")));
+
+	screen.tap(NativeKind::Button, "Accept the request from linus@acme.com");
+
+	assert_eq!(
+		screen
+			.button("Decline the request from linus@acme.com")
+			.props
+			.enabled,
+		Some(false)
+	);
+	assert_eq!(
+		screen.button("Remove bob@example.com").props.enabled,
+		Some(false)
+	);
+}
+
+#[test]
+fn a_member_doesnt_see_requests() {
+	let mut screen = Screen::open(Session::In("member"), OrganizationProfile::new);
+	screen.tap(NativeKind::Button, "Members");
+
+	assert!(!screen.has(&Finder::text("Requests")));
 }

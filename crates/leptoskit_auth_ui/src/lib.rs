@@ -20,11 +20,13 @@
 //! - **[`OrganizationSwitcher`]**: the organization the session works in,
 //!   like Clerk's `<OrganizationSwitcher />`. Its menu switches to another
 //!   of the person's organizations or to their personal account, joins one
-//!   they were invited to, and makes a new one.
+//!   they were invited to or one their address's domain lets them into (or
+//!   asks to), and makes a new one.
 //! - **[`OrganizationProfile`]**: the organization page, like Clerk's
-//!   `<OrganizationProfile />`. Its name, short name and logo, its members
-//!   and their roles, inviting people by email, leaving it, and deleting
-//!   it, as far as the person's role lets them.
+//!   `<OrganizationProfile />`. Its name, short name and logo, its verified
+//!   domains, its members and their roles, requests to join, inviting
+//!   people by email, leaving it, and deleting it, as far as the person's
+//!   role lets them.
 //! - **[`JoinOrganization`]**: the page an invitation's link opens: who
 //!   invited them to what, then Join or Decline, after signing in.
 //! - **`Consent`** and **`DeviceCode`**, with the `idp` feature: the

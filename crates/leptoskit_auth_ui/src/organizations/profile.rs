@@ -27,6 +27,7 @@ use leptoskit_reactive::RwSignal;
 use leptoskit_reactive::Set;
 
 use super::Then;
+use super::domains::DomainsState;
 use super::general::GeneralState;
 use super::logo;
 use super::members::MembersState;
@@ -42,8 +43,9 @@ type Render = Arc<dyn Fn(&ActiveOrganization) -> Element + Send + Sync>;
 
 /// The organization page, like Clerk's `<OrganizationProfile />`: the
 /// organization the session works in, on a General page with its name,
-/// short name and logo, leaving it, and (for owners) deleting it, and a
-/// Members page with who's in it and their roles, inviting more people by
+/// short name and logo, its verified domains, leaving it, and (for owners)
+/// deleting it, and a Members page with who's in it and their roles, the
+/// requests to join from people at its domains, inviting more people by
 /// email, and the invitations no one has answered yet. Each person sees
 /// and changes what their role lets them; deleting asks them to prove
 /// it's them ("Confirm it's you") first.
@@ -147,7 +149,11 @@ impl OrganizationProfile {
 			.collect();
 		let showing = state.showing.get().min(labels.len() - 1);
 		let page = match showing {
-			GENERAL => state.general.view(&organization, self.left.as_ref()),
+			GENERAL => state.general.view(
+				&organization,
+				state.domains.view(&organization),
+				self.left.as_ref(),
+			),
 			MEMBERS => state.members.view(&organization),
 			other => vec![(self.pages[other - 2].render)(&organization)],
 		};
@@ -197,6 +203,7 @@ pub(crate) struct ProfileState {
 	active: QueryHandle<Option<ActiveOrganization>, ErrorResponse>,
 	proof: Proof,
 	general: GeneralState,
+	domains: DomainsState,
 	members: MembersState,
 	showing: RwSignal<usize>,
 }
@@ -221,6 +228,7 @@ impl ProfileState {
 		);
 		let proof = Proof::new(mfa);
 		let general = GeneralState::new(proof);
+		let domains = DomainsState::new(active, move || signed_in() && showing.get() == GENERAL);
 		let members = MembersState::new(active, move || signed_in() && showing.get() == MEMBERS);
 		// Another organization: nothing typed for the last one stays.
 		let shown = RwSignal::new(None);
@@ -230,6 +238,7 @@ impl ProfileState {
 			if shown.get() != now {
 				shown.set(now);
 				general.reset();
+				domains.reset();
 				members.reset();
 			}
 		});
@@ -239,6 +248,7 @@ impl ProfileState {
 			active,
 			proof,
 			general,
+			domains,
 			members,
 			showing,
 		}

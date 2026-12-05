@@ -1,0 +1,54 @@
+---
+source: crates/leptoskit_auth_ui/src/organizations/tests.rs
+expression: screen.tester.semantics()
+---
+heading(1) "Organization"
+text "Acme Corp"
+navigation "Organization"
+  button "General" [current=page]
+  button "Members"
+region "General"
+  heading(2) "General"
+  heading(3) "Organization profile"
+  text "Its name, short name and logo, which everyone in it sees."
+  text "Name"
+  textbox "Name" [required=true]
+  text "Short name"
+  textbox "Short name" [required=true]
+  text "Lowercase letters, digits and dashes, used in links. Leave it empty to make one from the name."
+  text "Logo"
+  textbox "Logo"
+  text "The https address of a square picture. Leave it empty to show its initials."
+  button "Save" [disabled]
+  heading(3) "Verified domains"
+  text "People with a confirmed address at these domains can join, or ask to, without an invitation. Verify each one with an address there or a DNS record."
+  text "acme.com"
+  text "Verified"
+  text "Verified by DNS on 2 December 2026"
+  button "How people at acme.com join" description="Anyone there can join"
+  popover "How people at acme.com join"
+  button "Remove acme.com"
+  text "acme.org"
+  text "Unverified"
+  text "Another organization verified this domain by DNS, so its setting applies until you verify it by DNS too."
+  button "How people at acme.org join" [disabled] description="Invitation only"
+  popover "How people at acme.org join"
+  button "Remove acme.org"
+  text "Get a code at an address at acme.org."
+  text "Email address"
+  textbox "Email address" [required=true]
+  button "Send a code" [disabled]
+  text "Or add this TXT record to acme.org's DNS, then check it. It can take a few minutes to show."
+  text "Type"
+  text "TXT"
+  text "Name"
+  text "_huddle-challenge.acme.org"
+  text "Value"
+  text "huddle-domain-verification=fedcba9876543210"
+  button "Check DNS record"
+  button "Cancel"
+  button "Add domain"
+  heading(3) "Leave organization"
+  text "You'll lose access to Acme Corp until someone invites you again."
+  button "Leave organization"
+dialog "Confirm it's you"

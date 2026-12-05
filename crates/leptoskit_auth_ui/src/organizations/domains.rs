@@ -1,0 +1,659 @@
+//! The organization page's verified domains, on its General page: adding
+//! an email domain, verifying it with a code sent to an address there or
+//! with a DNS record, how people at it join, and removing it.
+
+use leptoskit_auth::ActiveOrganization;
+use leptoskit_auth::ConfirmDomain;
+use leptoskit_auth::DomainEnrollment;
+use leptoskit_auth::DomainInfo;
+use leptoskit_auth::ErrorResponse;
+use leptoskit_auth::MANAGE_DOMAINS;
+use leptoskit_auth::Organization;
+use leptoskit_auth::OrganizationDomain;
+use leptoskit_auth::client::DomainChange;
+use leptoskit_auth::client::DomainCodeFor;
+use leptoskit_auth::client::DomainConfirmation;
+use leptoskit_auth::client::DomainOf;
+use leptoskit_auth::client::NewDomain;
+use leptoskit_auth::client::add_domain;
+use leptoskit_auth::client::check_domain_record;
+use leptoskit_auth::client::confirm_domain;
+use leptoskit_auth::client::organization_domains;
+use leptoskit_auth::client::remove_domain;
+use leptoskit_auth::client::send_domain_code;
+use leptoskit_auth::client::set_domain_enrollment;
+use leptoskit_db::Id;
+use leptoskit_native::Element;
+use leptoskit_native::Keyboard;
+use leptoskit_native::components::Button;
+use leptoskit_native::components::Status;
+use leptoskit_native::components::Text;
+use leptoskit_native::components::TextInput;
+use leptoskit_native::components::View;
+use leptoskit_query::MutateCallbacks;
+use leptoskit_query::MutationHandle;
+use leptoskit_query::QueryHandle;
+use leptoskit_query::QueryObserverOptions;
+use leptoskit_query::SuccessArgs;
+use leptoskit_query::use_mutation;
+use leptoskit_query::use_query_with;
+use leptoskit_reactive::Get;
+use leptoskit_reactive::GetUntracked;
+use leptoskit_reactive::RwSignal;
+use leptoskit_reactive::Set;
+use leptoskit_reactive::With;
+use leptoskit_reactive::WithUntracked;
+
+use super::menus::Choice;
+use super::menus::OpenMenu;
+use super::menus::choice_menu;
+use crate::Element as Part;
+use crate::parts::field;
+use crate::parts::on_enter;
+use crate::parts::problem;
+use crate::parts::row;
+use crate::parts::section;
+use crate::parts::unloaded;
+use crate::use_appearance;
+use crate::use_messages;
+
+/// How people at a domain may join, in the order its menu offers them.
+const ENROLLMENTS: [DomainEnrollment; 3] = [
+	DomainEnrollment::Manual,
+	DomainEnrollment::AutomaticInvitation,
+	DomainEnrollment::AutomaticSuggestion,
+];
+
+/// How far verifying a domain by email has got.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Step {
+	/// Typing an address at the domain.
+	Address,
+	/// A code went to this address.
+	Code(String),
+}
+
+/// The verified domains section's state.
+#[derive(Clone, Copy)]
+pub(super) struct DomainsState {
+	list: QueryHandle<Vec<DomainInfo>, ErrorResponse>,
+	add: MutationHandle<NewDomain, DomainInfo, ErrorResponse>,
+	remove: MutationHandle<DomainOf, (), ErrorResponse>,
+	enrollment: MutationHandle<DomainChange, DomainInfo, ErrorResponse>,
+	send_code: MutationHandle<DomainCodeFor, (), ErrorResponse>,
+	confirm: MutationHandle<DomainConfirmation, DomainInfo, ErrorResponse>,
+	check: MutationHandle<DomainOf, DomainInfo, ErrorResponse>,
+	/// Which enrollment menu is open.
+	open: OpenMenu,
+	/// Whether the form that adds a domain is open, and what's typed there.
+	adding: RwSignal<bool>,
+	typed: RwSignal<String>,
+	/// The domain being verified, and how far by email.
+	verifying: RwSignal<Option<(Id<OrganizationDomain>, Step)>>,
+	address: RwSignal<String>,
+	code: RwSignal<String>,
+	/// The domain just verified.
+	verified: RwSignal<Option<String>>,
+	/// Why changing a domain's enrollment, or removing it, failed.
+	problem: RwSignal<Option<ErrorResponse>>,
+	/// Why verifying failed.
+	refused: RwSignal<Option<ErrorResponse>>,
+}
+
+impl DomainsState {
+	/// The list loads while `shown` and the session works in an
+	/// organization whose domains the person manages.
+	pub(super) fn new(
+		active: QueryHandle<Option<ActiveOrganization>, ErrorResponse>,
+		shown: impl Fn() -> bool + Send + Sync + 'static,
+	) -> Self {
+		let organization = move || active.data().flatten().map(|organization| organization.id);
+		let managing = move || {
+			shown()
+				&& active
+					.data()
+					.flatten()
+					.is_some_and(|organization| organization.can(MANAGE_DOMAINS))
+		};
+
+		Self {
+			list: use_query_with(
+				organization_domains(),
+				organization,
+				QueryObserverOptions::default().with_enabled(managing),
+			),
+			add: use_mutation(add_domain()),
+			remove: use_mutation(remove_domain()),
+			enrollment: use_mutation(set_domain_enrollment()),
+			send_code: use_mutation(send_domain_code()),
+			confirm: use_mutation(confirm_domain()),
+			check: use_mutation(check_domain_record()),
+			open: RwSignal::new(None),
+			adding: RwSignal::new(false),
+			typed: RwSignal::new(String::new()),
+			verifying: RwSignal::new(None),
+			address: RwSignal::new(String::new()),
+			code: RwSignal::new(String::new()),
+			verified: RwSignal::new(None),
+			problem: RwSignal::new(None),
+			refused: RwSignal::new(None),
+		}
+	}
+
+	/// Forgets what was typed, for another organization.
+	pub(super) fn reset(&self) {
+		self.open.set(None);
+		self.adding.set(false);
+		self.typed.set(String::new());
+		self.verified.set(None);
+		self.problem.set(None);
+		self.stop_verifying();
+		self.add.reset();
+	}
+
+	/// The section, for those who manage the organization's domains.
+	pub(super) fn view(&self, organization: &ActiveOrganization) -> Option<Element> {
+		if !organization.can(MANAGE_DOMAINS) {
+			return None;
+		}
+
+		let appearance = use_appearance();
+		let messages = use_messages();
+		let mut body = Vec::new();
+
+		match self.list.data() {
+			Some(domains) if domains.is_empty() => {
+				body.push(Text(messages.no_domains()).class(appearance.class(Part::RowDetail)));
+			}
+			Some(domains) => {
+				let busy = self.is_busy();
+				let verifying = self.verifying.get();
+
+				for domain in &domains {
+					body.push(self.row(organization.id, domain, busy));
+
+					if let Some((_, step)) = verifying.as_ref().filter(|(id, _)| *id == domain.id) {
+						body.push(self.verifying(organization.id, domain, step));
+					}
+				}
+			}
+			None => {
+				let list = self.list;
+				body.push(unloaded(self.list.error(), move || drop(list.refetch())));
+			}
+		}
+
+		body.extend(self.verified.get().map(|domain| {
+			Status(messages.domain_verified(&domain)).class(appearance.class(Part::Notice))
+		}));
+		body.extend(problem(self.problem.get()));
+		body.push(self.adding(organization.id));
+
+		Some(section(
+			messages.domains_title(),
+			messages.domains_description(),
+			body,
+		))
+	}
+
+	fn is_busy(&self) -> bool {
+		self.add.is_pending()
+			|| self.remove.is_pending()
+			|| self.enrollment.is_pending()
+			|| self.send_code.is_pending()
+			|| self.confirm.is_pending()
+			|| self.check.is_pending()
+	}
+
+	/// One domain: whether and how it's verified, how people there join,
+	/// and Verify and Remove.
+	fn row(&self, organization: Id<Organization>, domain: &DomainInfo, busy: bool) -> Element {
+		let appearance = use_appearance();
+		let messages = use_messages();
+		let this = *self;
+		let id = domain.id;
+		let name = domain.domain.clone();
+		let verified = domain.verified();
+		let badge = if verified {
+			messages.verified_badge()
+		} else {
+			messages.unverified_badge()
+		};
+		let details = domain
+			.owned_at
+			.map(|at| messages.domain_verified_by_dns(&messages.date(at)))
+			.or_else(|| {
+				domain
+					.affiliated_at
+					.map(|at| messages.domain_verified_by_email(&messages.date(at)))
+			})
+			.into_iter()
+			.chain(
+				(domain.owned_elsewhere && domain.owned_at.is_none())
+					.then(|| messages.domain_owned_elsewhere()),
+			);
+		let choices = ENROLLMENTS
+			.into_iter()
+			.map(|enrollment| Choice {
+				label: messages.enrollment(enrollment),
+				value: enrollment,
+				current: enrollment == domain.enrollment,
+			})
+			.collect();
+		// Anything but invitations needs a verified domain.
+		let [chooser, menu] = choice_menu(
+			&format!("lk-enrollment-{id}"),
+			messages.enrollment_of(&name),
+			messages.enrollment(domain.enrollment),
+			choices,
+			self.open,
+			!busy && verified,
+			move |enrollment| this.set_enrollment(organization, id, enrollment),
+		);
+		let open = self
+			.verifying
+			.with(|verifying| verifying.as_ref().is_some_and(|(at, _)| *at == id));
+		let verify = (domain.owned_at.is_none() && !open).then(|| {
+			Button(if verified {
+				messages.verify_by_dns()
+			} else {
+				messages.verify()
+			})
+			.aria_label(messages.verify_domain_label(&name))
+			.enabled(!busy)
+			.on_press(move || this.start_verifying(id))
+			.class(appearance.class(Part::LinkButton))
+		});
+		let actions = [chooser, menu]
+			.into_iter()
+			.chain(verify)
+			.chain([Button(messages.remove())
+				.aria_label(messages.remove_domain_label(&name))
+				.enabled(!busy)
+				.on_press(move || this.remove(organization, id))
+				.class(appearance.class(Part::LinkButton))]);
+
+		row(name, [badge], details, actions)
+	}
+
+	/// The ways to verify `domain`: a code sent to an address there, until
+	/// it's verified, and its DNS record.
+	fn verifying(
+		&self,
+		organization: Id<Organization>,
+		domain: &DomainInfo,
+		step: &Step,
+	) -> Element {
+		let appearance = use_appearance();
+		let messages = use_messages();
+		let this = *self;
+		let id = domain.id;
+		let name = domain.domain.clone();
+		let busy = self.is_busy();
+		let by_email = (!domain.verified()).then(|| match step {
+			Step::Address => {
+				let address = self.address;
+				let label = messages.email_label();
+				let sending = self.send_code.is_pending();
+				let send = move || this.send_code(organization, id);
+
+				View()
+					.class(appearance.class(Part::Form))
+					.child(
+						Text(messages.domain_email_hint(&name)).class(appearance.class(Part::Hint)),
+					)
+					.child(field(
+						label.clone(),
+						TextInput()
+							.aria_label(label)
+							.aria_required(true)
+							.keyboard(Keyboard::Email)
+							.autocomplete("email")
+							.placeholder(format!("you@{name}"))
+							.value(address.get_untracked())
+							.on_change(move |text| address.set(text.to_owned()))
+							.on_key(on_enter(send))
+							.class(appearance.class(Part::Input)),
+					))
+					.child(
+						View().class(appearance.class(Part::RowActions)).child(
+							Button(if sending {
+								messages.working()
+							} else {
+								messages.send_code()
+							})
+							.enabled(!busy && address.with(|address| !address.trim().is_empty()))
+							.aria_busy(sending)
+							.on_press(send)
+							.class(appearance.class(Part::PrimaryButton)),
+						),
+					)
+			}
+			Step::Code(email) => {
+				let code = self.code;
+				let label = messages.code_label();
+				let confirming = self.confirm.is_pending();
+				let send = move || this.confirm(organization, id);
+
+				View()
+					.class(appearance.class(Part::Form))
+					.child(
+						Status(messages.domain_code_sent(email))
+							.class(appearance.class(Part::Notice)),
+					)
+					.child(field(
+						label.clone(),
+						TextInput()
+							.aria_label(label)
+							.aria_required(true)
+							.keyboard(Keyboard::Number)
+							.autocomplete("one-time-code")
+							.value(code.get_untracked())
+							.on_change(move |text| code.set(text.to_owned()))
+							.on_key(on_enter(send))
+							.class(appearance.class(Part::CodeInput)),
+					))
+					.child(
+						View().class(appearance.class(Part::RowActions)).child(
+							Button(if confirming {
+								messages.working()
+							} else {
+								messages.verify()
+							})
+							.enabled(!busy && code.with(|code| !code.trim().is_empty()))
+							.aria_busy(confirming)
+							.on_press(send)
+							.class(appearance.class(Part::PrimaryButton)),
+						),
+					)
+			}
+		});
+		let checking = self.check.is_pending();
+		let by_dns = View()
+			.class(appearance.class(Part::Form))
+			.child(
+				Text(messages.domain_dns_hint(&name, domain.verified()))
+					.class(appearance.class(Part::Hint)),
+			)
+			.child(field(
+				messages.dns_record_type(),
+				Text("TXT").class(appearance.class(Part::Secret)),
+			))
+			.child(field(
+				messages.dns_record_name(),
+				Text(domain.record.name.clone()).class(appearance.class(Part::Secret)),
+			))
+			.child(field(
+				messages.dns_record_value(),
+				Text(domain.record.value.clone()).class(appearance.class(Part::Secret)),
+			))
+			.child(
+				View()
+					.class(appearance.class(Part::RowActions))
+					.child(
+						Button(if checking {
+							messages.working()
+						} else {
+							messages.check_dns_record()
+						})
+						.enabled(!busy)
+						.aria_busy(checking)
+						.on_press(move || this.check(organization, id))
+						.class(appearance.class(Part::SecondaryButton)),
+					)
+					.child(
+						Button(messages.cancel())
+							.enabled(!busy)
+							.on_press(move || this.stop_verifying())
+							.class(appearance.class(Part::LinkButton)),
+					),
+			);
+
+		View()
+			.class(appearance.class(Part::Form))
+			.children(by_email)
+			.child(by_dns)
+			.children(problem(self.refused.get()))
+	}
+
+	/// The button that starts adding a domain, or the form that adds it.
+	fn adding(&self, organization: Id<Organization>) -> Element {
+		let appearance = use_appearance();
+		let messages = use_messages();
+		let this = *self;
+		let busy = self.is_busy();
+
+		if !self.adding.get() {
+			return View().class(appearance.class(Part::RowActions)).child(
+				Button(messages.add_domain())
+					.enabled(!busy)
+					.on_press(move || {
+						this.add.reset();
+						this.typed.set(String::new());
+						this.adding.set(true);
+					})
+					.class(appearance.class(Part::SecondaryButton)),
+			);
+		}
+
+		let typed = self.typed;
+		let label = messages.domain_label();
+		let sending = self.add.is_pending();
+		let send = move || this.add(organization);
+
+		View()
+			.class(appearance.class(Part::Form))
+			.child(field(
+				label.clone(),
+				View()
+					.class(appearance.class(Part::Field))
+					.child(
+						TextInput()
+							.aria_label(label)
+							.aria_required(true)
+							.keyboard(Keyboard::Url)
+							.autocomplete("off")
+							.placeholder("acme.com")
+							.value(typed.get_untracked())
+							.on_change(move |text| typed.set(text.to_owned()))
+							.on_key(on_enter(send))
+							.class(appearance.class(Part::Input)),
+					)
+					.child(Text(messages.domain_hint()).class(appearance.class(Part::Hint))),
+			))
+			.children(problem(self.add.error()))
+			.child(
+				View()
+					.class(appearance.class(Part::RowActions))
+					.child(
+						Button(if sending {
+							messages.working()
+						} else {
+							messages.add()
+						})
+						.enabled(!busy && typed.with(|typed| !typed.trim().is_empty()))
+						.aria_busy(sending)
+						.on_press(send)
+						.class(appearance.class(Part::PrimaryButton)),
+					)
+					.child(
+						Button(messages.cancel())
+							.enabled(!sending)
+							.on_press(move || {
+								this.adding.set(false);
+								this.typed.set(String::new());
+								this.add.reset();
+							})
+							.class(appearance.class(Part::LinkButton)),
+					),
+			)
+	}
+
+	/// Adds the domain typed, and asks to verify it unless the person's
+	/// own address there did already.
+	fn add(&self, organization: Id<Organization>) {
+		let domain = self.typed.get_untracked().trim().to_owned();
+
+		if domain.is_empty() || self.add.is_pending() {
+			return;
+		}
+
+		let this = *self;
+		self.verified.set(None);
+		self.problem.set(None);
+		self.add.mutate_with(
+			NewDomain {
+				organization,
+				domain,
+			},
+			MutateCallbacks::new().on_success(
+				move |args: SuccessArgs<DomainInfo, NewDomain, ()>| {
+					this.adding.set(false);
+					this.typed.set(String::new());
+
+					if args.data.verified() {
+						this.verified.set(Some(args.data.domain));
+					} else {
+						this.start_verifying(args.data.id);
+					}
+				},
+			),
+		);
+	}
+
+	fn remove(&self, organization: Id<Organization>, domain: Id<OrganizationDomain>) {
+		let this = *self;
+		self.problem.set(None);
+		self.verified.set(None);
+
+		if self
+			.verifying
+			.with_untracked(|verifying| verifying.as_ref().is_some_and(|(at, _)| *at == domain))
+		{
+			self.stop_verifying();
+		}
+
+		self.remove.mutate_with(
+			DomainOf {
+				organization,
+				domain,
+			},
+			MutateCallbacks::new().on_error(move |args| this.problem.set(Some(args.error))),
+		);
+	}
+
+	fn set_enrollment(
+		&self,
+		organization: Id<Organization>,
+		domain: Id<OrganizationDomain>,
+		enrollment: DomainEnrollment,
+	) {
+		let this = *self;
+		self.problem.set(None);
+		self.enrollment.mutate_with(
+			DomainChange {
+				organization,
+				domain,
+				enrollment,
+			},
+			MutateCallbacks::new().on_error(move |args| this.problem.set(Some(args.error))),
+		);
+	}
+
+	/// Opens the ways to verify `domain`, starting with an address there.
+	fn start_verifying(&self, domain: Id<OrganizationDomain>) {
+		self.stop_verifying();
+		self.verified.set(None);
+		self.verifying.set(Some((domain, Step::Address)));
+	}
+
+	/// Closes them, keeping nothing typed.
+	fn stop_verifying(&self) {
+		self.verifying.set(None);
+		self.address.set(String::new());
+		self.code.set(String::new());
+		self.refused.set(None);
+	}
+
+	/// The domain is verified: the ways to verify it close, and say so.
+	fn done(&self, domain: String) {
+		self.stop_verifying();
+		self.verified.set(Some(domain));
+	}
+
+	/// Sends a code to the address typed.
+	fn send_code(&self, organization: Id<Organization>, domain: Id<OrganizationDomain>) {
+		let email = self.address.get_untracked().trim().to_owned();
+
+		if email.is_empty() || self.send_code.is_pending() {
+			return;
+		}
+
+		let this = *self;
+		self.refused.set(None);
+		self.send_code.mutate_with(
+			DomainCodeFor {
+				organization,
+				domain,
+				email: email.clone(),
+			},
+			MutateCallbacks::new()
+				.on_success(move |_| {
+					this.code.set(String::new());
+					this.verifying
+						.set(Some((domain, Step::Code(email.clone()))));
+				})
+				.on_error(move |args| this.refused.set(Some(args.error))),
+		);
+	}
+
+	/// Verifies the domain with the code its address was sent.
+	fn confirm(&self, organization: Id<Organization>, domain: Id<OrganizationDomain>) {
+		let Some((_, Step::Code(email))) = self.verifying.get_untracked() else {
+			return;
+		};
+		let code = self.code.get_untracked().trim().to_owned();
+
+		if code.is_empty() || self.confirm.is_pending() {
+			return;
+		}
+
+		let this = *self;
+		self.refused.set(None);
+		self.confirm.mutate_with(
+			DomainConfirmation {
+				organization,
+				domain,
+				confirm: ConfirmDomain { email, code },
+			},
+			MutateCallbacks::new()
+				.on_success(
+					move |args: SuccessArgs<DomainInfo, DomainConfirmation, ()>| {
+						this.done(args.data.domain);
+					},
+				)
+				.on_error(move |args| this.refused.set(Some(args.error))),
+		);
+	}
+
+	/// Looks for the domain's DNS record.
+	fn check(&self, organization: Id<Organization>, domain: Id<OrganizationDomain>) {
+		if self.check.is_pending() {
+			return;
+		}
+
+		let this = *self;
+		self.refused.set(None);
+		self.check.mutate_with(
+			DomainOf {
+				organization,
+				domain,
+			},
+			MutateCallbacks::new()
+				.on_success(move |args: SuccessArgs<DomainInfo, DomainOf, ()>| {
+					this.done(args.data.domain);
+				})
+				.on_error(move |args| this.refused.set(Some(args.error))),
+		);
+	}
+}
