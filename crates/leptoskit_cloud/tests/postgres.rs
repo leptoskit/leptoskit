@@ -796,6 +796,13 @@ mod billing {
 	}
 
 	#[tokio::test]
+	async fn a_zero_byte_sweep_keeps_the_meter_moving() {
+		if let Some((_postgres, app)) = app().await {
+			billing::a_zero_byte_sweep_keeps_the_meter_moving(&app).await;
+		}
+	}
+
+	#[tokio::test]
 	async fn a_plans_limits_are_counted() {
 		if let Some((_postgres, app)) = app().await {
 			billing::a_plans_limits_are_counted(&app).await;
