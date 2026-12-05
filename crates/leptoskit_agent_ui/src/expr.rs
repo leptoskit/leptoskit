@@ -437,15 +437,18 @@ pub(crate) trait Scope {
 pub(crate) struct Budget {
 	fuel: usize,
 	max_list: usize,
+	/// How many more bytes of values this evaluation may still build.
+	max_bytes: usize,
 	/// How many derived variables are being evaluated inside one another.
 	pub(crate) depth: u32,
 }
 
 impl Budget {
-	pub(crate) const fn new(fuel: usize, max_list: usize) -> Self {
+	pub(crate) const fn new(fuel: usize, max_list: usize, max_bytes: usize) -> Self {
 		Self {
 			fuel,
 			max_list,
+			max_bytes,
 			depth: 0,
 		}
 	}
@@ -457,6 +460,17 @@ impl Budget {
 				Ok(())
 			}
 			None => error("the formula does too much work"),
+		}
+	}
+
+	/// Sets aside the bytes the next value will occupy, before it is built.
+	fn reserve_bytes(&mut self, bytes: usize) -> Result<(), FormulaError> {
+		match self.max_bytes.checked_sub(bytes) {
+			Some(left) => {
+				self.max_bytes = left;
+				Ok(())
+			}
+			None => error("the formula produces a value that is too large"),
 		}
 	}
 
@@ -486,6 +500,7 @@ impl Expr {
 				None => error(format!("there is no variable `{name}`")),
 			},
 			Self::List(items) => {
+				budget.reserve_bytes(items.len() * 8 + 8)?;
 				let values = items
 					.iter()
 					.map(|item| item.eval(scope, budget))
@@ -624,6 +639,7 @@ fn binary(
 		&& (matches!(left, Value::Text(_)) || matches!(right, Value::Text(_)))
 		&& (left.as_number().is_none() || right.as_number().is_none())
 	{
+		budget.reserve_bytes(left.weight() + right.weight())?;
 		let joined = format!("{left}{right}");
 		budget.spend(joined.len() / 64)?;
 
@@ -1101,6 +1117,7 @@ fn lists(arguments: &Arguments, budget: &mut Budget) -> Result<Value, FormulaErr
 				return error(format!("`range` makes at most {} items", budget.max_list));
 			}
 
+			budget.reserve_bytes(count as usize * 8 + 8)?;
 			budget.list(
 				(0..count as usize)
 					.map(|offset| Value::Number(start + offset as f64))
@@ -1110,13 +1127,20 @@ fn lists(arguments: &Arguments, budget: &mut Budget) -> Result<Value, FormulaErr
 		"repeat" => {
 			arguments.count(2, 2)?;
 			let count = arguments.count_argument(1, budget)?;
-			budget.list(vec![arguments.value(0).clone(); count])
+			let item = arguments.value(0);
+			let bytes = item
+				.weight()
+				.checked_mul(count)
+				.and_then(|bytes| bytes.checked_add(8));
+			budget.reserve_bytes(bytes.unwrap_or(usize::MAX))?;
+			budget.list(vec![item.clone(); count])
 		}
 		"cumsum" => {
 			arguments.count(1, 1)?;
+			let numbers = arguments.numbers()?;
+			budget.reserve_bytes(numbers.len() * 8 + 8)?;
 			let mut total = 0.0;
-			let items = arguments
-				.numbers()?
+			let items = numbers
 				.into_iter()
 				.map(|number| {
 					total += number;
@@ -1130,6 +1154,7 @@ fn lists(arguments: &Arguments, budget: &mut Budget) -> Result<Value, FormulaErr
 			let start = arguments.number(0)?;
 			let rate = arguments.number(1)?;
 			let count = arguments.count_argument(2, budget)?;
+			budget.reserve_bytes(count * 8 + 8)?;
 			let mut value = start;
 			let items = (0..count)
 				.map(|_| {
@@ -1153,8 +1178,9 @@ fn more_lists(arguments: &Arguments, budget: &mut Budget) -> Result<Value, Formu
 		"pluck" => {
 			arguments.count(2, 2)?;
 			let field = arguments.value(1).to_string();
-			let items = arguments
-				.list(0)?
+			let rows = arguments.list(0)?;
+			budget.reserve_bytes(rows.len() * 8 + 8)?;
+			let items = rows
 				.iter()
 				.map(|item| match item {
 					Value::Record(fields) => fields.get(&field).cloned().unwrap_or_default(),
@@ -1179,12 +1205,25 @@ fn more_lists(arguments: &Arguments, budget: &mut Budget) -> Result<Value, Formu
 				other => other.to_string(),
 			};
 
-			let parts: Vec<String> = arguments.list(0)?.iter().map(ToString::to_string).collect();
-			Ok(Value::Text(parts.join(&separator)))
+			let mut joined = String::new();
+			for (index, part) in arguments.list(0)?.iter().enumerate() {
+				if index > 0 {
+					budget.reserve_bytes(separator.len())?;
+					joined.push_str(&separator);
+				}
+
+				let part = part.to_string();
+				budget.reserve_bytes(part.len())?;
+				joined.push_str(&part);
+			}
+
+			Ok(Value::Text(joined))
 		}
 		"reverse" => {
 			arguments.count(1, 1)?;
-			budget.list(arguments.list(0)?.iter().rev().cloned().collect())
+			let items = arguments.list(0)?;
+			budget.reserve_bytes(items.len() * 8 + 8)?;
+			budget.list(items.iter().rev().cloned().collect())
 		}
 		_ => {
 			arguments.count(2, 3)?;
@@ -1192,6 +1231,7 @@ fn more_lists(arguments: &Arguments, budget: &mut Budget) -> Result<Value, Formu
 			let start = (arguments.number(1)?.max(0.0) as usize).min(items.len());
 			let end = (arguments.number_or(2, items.len() as f64)?.max(0.0) as usize)
 				.clamp(start, items.len());
+			budget.reserve_bytes((end - start) * 8 + 8)?;
 			budget.list(items[start..end].to_vec())
 		}
 	}
@@ -1245,7 +1285,12 @@ mod tests {
 	}
 
 	fn eval(source: &str) -> Result<Value, FormulaError> {
-		eval_in(&fixed(), source, Budget::new(10_000, 1000))
+		eval_in(&fixed(), source, Budget::new(10_000, 1000, 100_000))
+	}
+
+	/// The default limits' byte budget, for tests about what a formula builds.
+	fn eval_bounded(source: &str) -> Result<Value, FormulaError> {
+		eval_in(&fixed(), source, Budget::new(10_000, 1000, 64 * 1024))
 	}
 
 	fn eval_in(scope: &Fixed, source: &str, mut budget: Budget) -> Result<Value, FormulaError> {
@@ -1346,8 +1391,86 @@ mod tests {
 	fn runs_out_of_fuel_instead_of_running_forever() {
 		let scope = Fixed::default();
 		let expr = Expr::parse("sum(range(1000)) + sum(range(1000))").unwrap();
-		assert!(expr.eval(&scope, &mut Budget::new(500, 1000)).is_err());
-		assert!(expr.eval(&scope, &mut Budget::new(10_000, 1000)).is_ok());
+		assert!(
+			expr.eval(&scope, &mut Budget::new(500, 1000, 100_000))
+				.is_err()
+		);
+		assert!(
+			expr.eval(&scope, &mut Budget::new(10_000, 1000, 100_000))
+				.is_ok()
+		);
+	}
+
+	#[test]
+	fn refuses_to_build_more_than_the_byte_budget() {
+		// Nesting `repeat` multiplies the bytes a formula builds while
+		// spending little fuel, so each level must be refused before any of
+		// its clones are made.
+		assert_eq!(
+			eval_bounded("repeat(repeat(range(1000), 1000), 1000)")
+				.unwrap_err()
+				.to_string(),
+			"the formula produces a value that is too large"
+		);
+		assert_eq!(
+			eval_bounded("repeat(repeat(range(100), 100), 100)")
+				.unwrap_err()
+				.to_string(),
+			"the formula produces a value that is too large"
+		);
+		assert_eq!(
+			eval_bounded("repeat(range(1000), 1000)")
+				.unwrap_err()
+				.to_string(),
+			"the formula produces a value that is too large"
+		);
+
+		// Formulas within the limits keep working.
+		assert_eq!(
+			eval_bounded("len(range(1000))").unwrap(),
+			Value::Number(1000.0)
+		);
+		assert_eq!(
+			eval_bounded("sum(range(1000)) + sum(range(1000))").unwrap(),
+			Value::Number(999_000.0)
+		);
+	}
+
+	#[test]
+	fn charges_text_it_builds_against_the_byte_budget() {
+		let mut scope = Fixed::default();
+		scope
+			.0
+			.insert("blurb".to_owned(), Value::from("abcdefghij"));
+
+		assert!(
+			eval_in(
+				&scope,
+				"blurb + blurb + blurb + blurb + blurb",
+				Budget::new(10_000, 1000, 40)
+			)
+			.is_err()
+		);
+		assert_eq!(
+			eval_in(&scope, "blurb + blurb", Budget::new(10_000, 1000, 40)).unwrap(),
+			Value::from("abcdefghijabcdefghij")
+		);
+		assert!(
+			eval_in(
+				&fixed(),
+				"join(repeat(\"abcdefghij\", 10), \"-\")",
+				Budget::new(10_000, 1000, 200)
+			)
+			.is_err()
+		);
+		assert!(
+			eval_in(
+				&fixed(),
+				"growth(1000, 0.1, 1000)",
+				Budget::new(10_000, 1000, 5_000)
+			)
+			.is_err()
+		);
 	}
 
 	#[test]
@@ -1470,8 +1593,8 @@ mod tests {
 	#[test]
 	fn fails_a_list_whose_item_fails() {
 		assert_eq!(error("[1, missing]"), "there is no variable `missing`");
-		assert!(eval_in(&fixed(), "[1, 2, 3]", Budget::new(100, 2)).is_err());
-		assert!(eval_in(&fixed(), "[1] + [2]", Budget::new(100, 0)).is_err());
+		assert!(eval_in(&fixed(), "[1, 2, 3]", Budget::new(100, 2, 10_000)).is_err());
+		assert!(eval_in(&fixed(), "[1] + [2]", Budget::new(100, 0, 10_000)).is_err());
 	}
 
 	#[test]
@@ -1635,7 +1758,7 @@ mod tests {
 		let scope = Fixed::default();
 		let expr = Expr::Call("nope".to_owned(), Vec::new());
 		assert_eq!(
-			expr.eval(&scope, &mut Budget::new(100, 10))
+			expr.eval(&scope, &mut Budget::new(100, 10, 10_000))
 				.unwrap_err()
 				.to_string(),
 			"there is no function `nope`"
