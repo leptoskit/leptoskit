@@ -215,7 +215,10 @@ async fn expire_links(db: &Db) {
 }
 
 #[tokio::test]
-#[expect(clippy::too_many_lines, reason = "one IT admin's setup, start to finish")]
+#[expect(
+	clippy::too_many_lines,
+	reason = "one IT admin's setup, start to finish"
+)]
 async fn the_it_admin_sets_up_only_what_the_link_covers_without_joining() {
 	let cluster = PostgresCluster::start();
 
