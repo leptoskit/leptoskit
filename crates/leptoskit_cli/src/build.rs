@@ -324,6 +324,7 @@ fn run_with(
 	if platform == Platform::Web {
 		collect_assets(&config, &root, &out_dir)?;
 		write_web_branding(&root, &config, out_dir.as_std_path())?;
+		crate::theme::write_web(&config, out_dir.as_std_path())?;
 		crate::fonts::write_web(root.as_std_path(), &config, out_dir.as_std_path())?;
 	}
 
@@ -476,6 +477,7 @@ fn copy_assets_only(
 ) -> Result<BuildOutput> {
 	collect_assets(config, root, &out_dir)?;
 	write_web_branding(root, config, out_dir.as_std_path())?;
+	crate::theme::write_web(config, out_dir.as_std_path())?;
 	crate::fonts::write_web(root.as_std_path(), config, out_dir.as_std_path())?;
 	crate::ui::success(format_args!("copied assets into {out_dir}"));
 	Ok(BuildOutput {

@@ -401,6 +401,10 @@ fn assemble(root: &Path, config: &LeptoskitConfig, binary: &Path) -> Result<std:
 		&super::generated_dir(root, Target::Macos).join("mobile/fonts.json"),
 		&bundle.join("Resources/fonts.json"),
 	)?;
+	let theme_manifest = super::generated_dir(root, Target::Macos).join("mobile/theme.json");
+	if theme_manifest.is_file() {
+		copy(&theme_manifest, &bundle.join("Resources/theme.json"))?;
+	}
 	// The app's `assets/`, staged for the bundle, where `asset://` images,
 	// 3D models, and sounds read it.
 	super::sync_folder(

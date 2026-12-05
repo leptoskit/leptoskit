@@ -40,6 +40,7 @@ pub(super) fn generate(
 		(BUNDLE_FILE, "app.lkb"),
 		(UPDATE_FILE, "codepush.json"),
 		(FONTS_FILE, "fonts.json"),
+		(THEME_FILE, "theme.json"),
 	] {
 		writeln!(
 			objects,
@@ -755,6 +756,8 @@ const APP_DEBUG: usize = 42;
 const APP_RELEASE: usize = 43;
 const FONTS_FILE: usize = 44;
 const FONTS_BUILD: usize = 45;
+const THEME_FILE: usize = 46;
+const THEME_BUILD: usize = 47;
 
 const TEST_SOURCE: usize = 50;
 const TEST_SOURCE_BUILD: usize = 51;
@@ -824,12 +827,13 @@ fn build_phases(
 	)?;
 	writeln!(
 		objects,
-		"{} = {{isa = PBXGroup; children = ({source_refs}{},{},{},{},{},{}); sourceTree = \
+		"{} = {{isa = PBXGroup; children = ({source_refs}{},{},{},{},{},{},{}); sourceTree = \
 		 \"<group>\"; }};",
 		id(ROOT_GROUP),
 		id(BUNDLE_FILE),
 		id(UPDATE_FILE),
 		id(FONTS_FILE),
+		id(THEME_FILE),
 		id(APP_PRODUCT),
 		id(TEST_SOURCE),
 		id(TEST_PRODUCT)
@@ -844,11 +848,12 @@ fn build_phases(
 	writeln!(
 		objects,
 		"{} = {{isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = \
-		 ({},{},{}{resources}); runOnlyForDeploymentPostprocessing = 0; }};",
+		 ({},{},{},{}{resources}); runOnlyForDeploymentPostprocessing = 0; }};",
 		id(RESOURCE_PHASE),
 		id(BUNDLE_BUILD),
 		id(UPDATE_BUILD),
-		id(FONTS_BUILD)
+		id(FONTS_BUILD),
+		id(THEME_BUILD)
 	)?;
 	writeln!(
 		objects,
@@ -1340,11 +1345,28 @@ mod tests {
 			super::id(super::FONTS_BUILD),
 			super::id(super::FONTS_FILE)
 		)));
+		let theme = format!(
+			"{} = {{isa = PBXFileReference; lastKnownFileType = file; path = {};",
+			super::id(super::THEME_FILE),
+			super::quote(
+				&crate::native::generated_dir(root, crate::native::Target::Ios)
+					.join("mobile")
+					.join("theme.json"),
+			)
+			.unwrap()
+		);
+		assert!(project.contains(&theme), "{project}");
 		assert!(project.contains(&format!(
-			"{},{},{}",
+			"{} = {{isa = PBXBuildFile; fileRef = {}; }};",
+			super::id(super::THEME_BUILD),
+			super::id(super::THEME_FILE)
+		)));
+		assert!(project.contains(&format!(
+			"{},{},{},{}",
 			super::id(super::BUNDLE_BUILD),
 			super::id(super::UPDATE_BUILD),
-			super::id(super::FONTS_BUILD)
+			super::id(super::FONTS_BUILD),
+			super::id(super::THEME_BUILD)
 		)));
 		// Without app.icon, the launch screen's colour still needs the catalog,
 		// but no AppIcon set.

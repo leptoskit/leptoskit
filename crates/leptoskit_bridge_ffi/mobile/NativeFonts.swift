@@ -43,11 +43,22 @@ enum NativeFonts {
     private static var declared: [Declared] = []
     private static var fonts: [Key: CTFont] = [:]
 
-    /// Registers and installs the fonts `bundle` declares; later calls change
-    /// nothing. A bundle built without `fonts.json` declares no fonts.
+    /// Registers and installs the theme tokens and fonts `bundle` declares;
+    /// later calls change nothing. A bundle built without `theme.json` or
+    /// `fonts.json` skips whichever manifest is absent.
     static func install(bundle: Bundle = .main) throws {
         guard !installed else { return }
         installed = true
+
+        if let themeURL = bundle.url(forResource: "theme", withExtension: "json") {
+            let theme = try Data(contentsOf: themeURL)
+            let status = theme.withUnsafeBytes { bytes in
+                lk_theme_install(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+            }
+            guard status == 0 else {
+                throw NativeAppError(message: "The app's theme could not be installed (status \(status))")
+            }
+        }
 
         guard let manifestURL = bundle.url(forResource: "fonts", withExtension: "json"),
               let resources = bundle.resourceURL

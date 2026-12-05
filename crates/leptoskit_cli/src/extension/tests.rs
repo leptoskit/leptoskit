@@ -620,8 +620,9 @@ fn unzip_for_test(archive: &[u8]) -> std::collections::BTreeMap<String, Vec<u8>>
 #[test]
 fn extension_package_writes_and_links_declared_fonts() {
 	let toml = format!(
-		"{COMMONPLACE}\n[theme.fonts.display]\nfamily = \"Bricolage Grotesque\"\nfaces = [{{ file \
-		 = \"fonts/Bricolage-ExtraBold.ttf\", weight = 800 }}]\n"
+		"{COMMONPLACE}\n[theme.colors]\nbrand = \"#2563eb\"\n[theme.fonts.display]\nfamily = \
+		 \"Bricolage Grotesque\"\nfaces = [{{ file = \"fonts/Bricolage-ExtraBold.ttf\", weight = \
+		 800 }}]\n"
 	);
 	let config = config(&toml);
 	let extension = config.extension.as_ref().unwrap();
@@ -655,6 +656,9 @@ fn extension_package_writes_and_links_declared_fonts() {
 	)
 	.unwrap();
 
+	let theme_css = std::fs::read_to_string(out.join("leptoskit-theme.css")).unwrap();
+	assert!(theme_css.contains("--brand: #2563eb;"), "{theme_css}");
+
 	let fonts_css = std::fs::read_to_string(out.join("leptoskit-fonts.css")).unwrap();
 	assert!(
 		fonts_css.contains("font-family: \"Bricolage Grotesque\""),
@@ -672,6 +676,9 @@ fn extension_package_writes_and_links_declared_fonts() {
 
 	for page in ["popup.html", "options.html", "overlay.html"] {
 		let html = std::fs::read_to_string(out.join(page)).unwrap();
+		let theme_pos = html
+			.find("<link rel=\"stylesheet\" href=\"leptoskit-theme.css\" />")
+			.unwrap_or_else(|| panic!("{page} missing leptoskit-theme.css link: {html}"));
 		let fonts_pos = html
 			.find("<link rel=\"stylesheet\" href=\"leptoskit-fonts.css\" />")
 			.unwrap_or_else(|| panic!("{page} missing leptoskit-fonts.css link: {html}"));
@@ -679,8 +686,8 @@ fn extension_package_writes_and_links_declared_fonts() {
 			.find("<link rel=\"stylesheet\" href=\"assets/app.css\" />")
 			.unwrap_or_else(|| panic!("{page} missing assets/app.css link: {html}"));
 		assert!(
-			fonts_pos < app_pos,
-			"{page} should link fonts before app.css"
+			theme_pos < fonts_pos && fonts_pos < app_pos,
+			"{page} should link theme before fonts before app.css"
 		);
 	}
 }

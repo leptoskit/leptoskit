@@ -259,6 +259,11 @@ fn write_package(
 	let title = manifest::display_name(input);
 	let mut stylesheets = Vec::new();
 
+	if let Some(theme_css) = crate::theme::stylesheet(input.config) {
+		write(crate::theme::STYLESHEET, &theme_css)?;
+		stylesheets.push(crate::theme::STYLESHEET);
+	}
+
 	if let Some(fonts_css) = crate::fonts::stylesheet(input.config) {
 		write(crate::fonts::STYLESHEET, &fonts_css)?;
 		stylesheets.push(crate::fonts::STYLESHEET);

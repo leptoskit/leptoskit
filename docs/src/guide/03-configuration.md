@@ -145,16 +145,24 @@ pad = "16px"
 
 Installed `[theme.colors]` keys work both via arbitrary `var()` syntax (`bg-[var(--brand)]`) and directly as named color utilities (`bg-brand`, `text-ink`, `border-brand/50`). Use 8-digit hex (`#rrggbbaa`), `rgba(r, g, b, a)`, or CSS Color 4 `rgb(r g b / a)` for translucent tokens.
 
-Install them once at app startup so native paint and the web `:root` sheet agree:
+**Automatic installation:** you do not need to duplicate `[theme]` tokens in Rust for apps built with `leptoskit build`:
+
+- **Web and browser extensions** automatically write `leptoskit-theme.css` (`:root { --name: value; }`) and link it into `index.html` and every generated extension HTML page.
+- **Generated iOS, Android, and macOS apps** automatically bundle `theme.json` beside `fonts.json` and install it process-wide (`lk_theme_install`) before the first guest render, so `var(--name)` and named theme colors resolve identically across UI and worker threads.
+
+If you drive a custom Rust server or native backend directly outside `leptoskit build`, install the maps once at startup:
 
 ```rust,no_run
 use leptoskit::prelude::*;
 
 let (config, _) = LeptoskitConfig::load()?;
 if let Some(theme) = &config.theme {
-	Theme::install_maps(&theme.colors, &theme.lengths)?;
-	Theme::replace_allowed_classes(&theme.allow_classes);
-	Theme::set_allow_unknown_classes(theme.allow_unknown_classes);
+	Theme::install_global_config(
+		&theme.colors,
+		&theme.lengths,
+		&theme.allow_classes,
+		theme.allow_unknown_classes,
+	)?;
 }
 ```
 
