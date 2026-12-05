@@ -1734,6 +1734,10 @@ pub const MANAGE_MEMBERS: &str = "members:manage";
 /// Seeing who's in an organization. Every member may.
 pub const READ_MEMBERS: &str = "members:read";
 
+/// Adding an organization's email domains, proving them, and choosing how
+/// people with an address at them join.
+pub const MANAGE_DOMAINS: &str = "domains:manage";
+
 /// One of the signed-in person's organizations, with their role there and
 /// what it lets them do. `GET /auth/organizations` lists them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1939,6 +1943,142 @@ impl std::fmt::Debug for InvitationToken {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		f.debug_struct("InvitationToken").finish_non_exhaustive()
 	}
+}
+
+/// One of an organization's email domains, as
+/// `GET /auth/organizations/{id}/domains` lists them to those who may
+/// manage them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DomainInfo {
+	/// The domain's row.
+	pub id: Id<crate::OrganizationDomain>,
+	/// The domain, such as `acme.com`.
+	pub domain: String,
+	/// How people with an address there join.
+	pub enrollment: crate::DomainEnrollment,
+	/// When someone proved they receive mail there, by a code emailed to
+	/// an address there or one already on their account.
+	#[serde(default)]
+	pub affiliated_at: Option<Timestamp>,
+	/// When a DNS record proved the organization controls it.
+	#[serde(default)]
+	pub owned_at: Option<Timestamp>,
+	/// Whether another organization owns it by DNS: then this one's
+	/// enrollment waits until this one proves it by DNS too.
+	#[serde(default)]
+	pub owned_elsewhere: bool,
+	/// The DNS `TXT` record that proves the organization controls it.
+	pub record: DnsRecord,
+	/// When it was added.
+	pub created_at: Timestamp,
+}
+
+impl DomainInfo {
+	/// Whether it's proven, by either way, so its enrollment may apply.
+	#[must_use]
+	pub const fn verified(&self) -> bool {
+		self.affiliated_at.is_some() || self.owned_at.is_some()
+	}
+}
+
+/// A DNS `TXT` record to publish: `name` holds `value`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DnsRecord {
+	/// Its full name, such as `_myapp-challenge.acme.com`.
+	pub name: String,
+	/// What it holds.
+	pub value: String,
+}
+
+/// The body of `POST /auth/organizations/{id}/domains`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AddDomain {
+	/// The email domain, such as `acme.com`: the part of the members'
+	/// addresses after the `@`.
+	pub domain: String,
+}
+
+/// The body of `PATCH /auth/organizations/{id}/domains/{domain}`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateDomain {
+	/// How people with an address there join.
+	pub enrollment: crate::DomainEnrollment,
+}
+
+/// The body of `POST /auth/organizations/{id}/domains/{domain}/code`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DomainCode {
+	/// An address at the domain to email a code to.
+	pub email: String,
+}
+
+/// The body of `POST /auth/organizations/{id}/domains/{domain}/confirm`.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfirmDomain {
+	/// The address the code went to.
+	pub email: String,
+	/// The code.
+	pub code: String,
+}
+
+impl std::fmt::Debug for ConfirmDomain {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("ConfirmDomain")
+			.field("email", &self.email)
+			.finish_non_exhaustive()
+	}
+}
+
+/// An organization the signed-in person may join, or ask to, because a
+/// confirmed address of theirs is at one of its proven domains, as
+/// `GET /auth/organizations/suggestions` lists them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrganizationSuggestion {
+	/// The organization.
+	pub organization_id: Id<crate::Organization>,
+	/// What people call it.
+	pub organization: String,
+	/// Its logo, as an `https` address.
+	#[serde(default)]
+	pub image_url: Option<String>,
+	/// The domain their address is at.
+	pub domain: String,
+	/// [`DomainEnrollment::AutomaticInvitation`](crate::DomainEnrollment::AutomaticInvitation)
+	/// when they may join now, or
+	/// [`DomainEnrollment::AutomaticSuggestion`](crate::DomainEnrollment::AutomaticSuggestion)
+	/// when they may ask.
+	pub enrollment: crate::DomainEnrollment,
+	/// Whether they asked, and wait for an answer.
+	#[serde(default)]
+	pub requested: bool,
+}
+
+/// What `POST /auth/organizations/{id}/join` did.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum JoinOutcome {
+	/// They're in, and their session works in it.
+	Joined {
+		/// The organization, with their role.
+		organization: OrganizationInfo,
+	},
+	/// They asked to join, and someone who manages its members will answer.
+	Requested,
+}
+
+/// A request to join an organization waiting for an answer, as its member
+/// managers see it at `GET /auth/organizations/{id}/requests`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MembershipRequestInfo {
+	/// The request.
+	pub id: Id<crate::MembershipRequest>,
+	/// Who asked.
+	pub account_id: Id<crate::Account>,
+	/// Their address at the organization's domain.
+	#[serde(default)]
+	pub email: Option<leptoskit_db::Email>,
+	/// When they asked.
+	pub created_at: Timestamp,
 }
 
 /// The body of `POST /auth/session/organization`.

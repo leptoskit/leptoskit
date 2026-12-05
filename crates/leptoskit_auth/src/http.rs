@@ -963,6 +963,8 @@ impl AuthError {
 			Self::OrganizationRefused(_) => (StatusCode::FORBIDDEN, "organization_refused"),
 			Self::SlugTaken => (StatusCode::CONFLICT, "slug_taken"),
 			Self::InvalidInvitation => (StatusCode::NOT_FOUND, "invalid_invitation"),
+			Self::DomainUnproven => (StatusCode::CONFLICT, "domain_unproven"),
+			Self::Dns(_) => (StatusCode::BAD_GATEWAY, "dns"),
 			Self::Unsupported(_) => (StatusCode::NOT_IMPLEMENTED, "unsupported"),
 			Self::Mail(_) => (StatusCode::BAD_GATEWAY, "mail"),
 			Self::SignUp(_) => (StatusCode::UNPROCESSABLE_ENTITY, "sign_up"),
@@ -981,6 +983,7 @@ impl AuthError {
 			Self::Mail(_) => "the email couldn't be sent; try again".to_owned(),
 			Self::SignUp(_) => "the account couldn't be created".to_owned(),
 			Self::Provider(_) => "signing in with that account didn't work; try again".to_owned(),
+			Self::Dns(_) => "the domain's DNS records couldn't be read; try again".to_owned(),
 			Self::MergeConflict(_) => {
 				"the other account's data couldn't move here, so nothing changed; try moving only \
 				 its sign-in methods"
@@ -2819,6 +2822,10 @@ fn organization_routes(router: Router<Auth>) -> Router<Auth> {
 		)
 		.route("/auth/organizations/roles", get(organization_roles))
 		.route(
+			"/auth/organizations/suggestions",
+			get(organization_suggestions),
+		)
+		.route(
 			"/auth/organizations/{id}",
 			get(organization)
 				.patch(update_organization)
@@ -2830,6 +2837,39 @@ fn organization_routes(router: Router<Auth>) -> Router<Auth> {
 			patch(set_member_role).delete(remove_member),
 		)
 		.route("/auth/organizations/{id}/leave", post(leave_organization))
+		.route("/auth/organizations/{id}/join", post(join_organization))
+		.route(
+			"/auth/organizations/{id}/domains",
+			get(organization_domains).post(add_organization_domain),
+		)
+		.route(
+			"/auth/organizations/{id}/domains/{domain}",
+			patch(set_domain_enrollment).delete(remove_organization_domain),
+		)
+		.route(
+			"/auth/organizations/{id}/domains/{domain}/code",
+			post(send_domain_code),
+		)
+		.route(
+			"/auth/organizations/{id}/domains/{domain}/confirm",
+			post(confirm_domain),
+		)
+		.route(
+			"/auth/organizations/{id}/domains/{domain}/check",
+			post(check_domain_record),
+		)
+		.route(
+			"/auth/organizations/{id}/requests",
+			get(membership_requests),
+		)
+		.route(
+			"/auth/organizations/{id}/requests/{request}/accept",
+			post(accept_membership_request),
+		)
+		.route(
+			"/auth/organizations/{id}/requests/{request}/decline",
+			post(decline_membership_request),
+		)
 		.route(
 			"/auth/organizations/{id}/invitations",
 			get(organization_invitations).post(invite),
@@ -3036,6 +3076,142 @@ async fn decline_invitation(
 	Path(invitation): Path<Id<crate::Invitation>>,
 ) -> Result<StatusCode, AuthError> {
 	auth.decline_invitation(&me, invitation).await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(feature = "organizations")]
+async fn organization_domains(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	Path(id): Path<Id<crate::Organization>>,
+) -> Result<Json<Vec<crate::DomainInfo>>, AuthError> {
+	Ok(Json(auth.organization_domains(&me, id).await?))
+}
+
+#[cfg(feature = "organizations")]
+async fn add_organization_domain(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Path(id): Path<Id<crate::Organization>>,
+	Json(body): Json<crate::AddDomain>,
+) -> Result<(StatusCode, Json<crate::DomainInfo>), AuthError> {
+	let added = auth
+		.add_organization_domain(&me, id, &body.domain, &request)
+		.await?;
+	Ok((StatusCode::CREATED, Json(added)))
+}
+
+#[cfg(feature = "organizations")]
+async fn set_domain_enrollment(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	Path((id, domain)): Path<(Id<crate::Organization>, Id<crate::OrganizationDomain>)>,
+	Json(body): Json<crate::UpdateDomain>,
+) -> Result<Json<crate::DomainInfo>, AuthError> {
+	Ok(Json(
+		auth.set_domain_enrollment(&me, id, domain, body.enrollment)
+			.await?,
+	))
+}
+
+#[cfg(feature = "organizations")]
+async fn remove_organization_domain(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Path((id, domain)): Path<(Id<crate::Organization>, Id<crate::OrganizationDomain>)>,
+) -> Result<StatusCode, AuthError> {
+	auth.remove_organization_domain(&me, id, domain, &request)
+		.await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(feature = "organizations")]
+async fn send_domain_code(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Path((id, domain)): Path<(Id<crate::Organization>, Id<crate::OrganizationDomain>)>,
+	Json(body): Json<crate::DomainCode>,
+) -> Result<StatusCode, AuthError> {
+	auth.send_domain_code(&me, id, domain, &body, &request)
+		.await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(feature = "organizations")]
+async fn confirm_domain(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Path((id, domain)): Path<(Id<crate::Organization>, Id<crate::OrganizationDomain>)>,
+	Json(body): Json<crate::ConfirmDomain>,
+) -> Result<Json<crate::DomainInfo>, AuthError> {
+	Ok(Json(
+		auth.confirm_domain(&me, id, domain, &body, &request)
+			.await?,
+	))
+}
+
+#[cfg(feature = "organizations")]
+async fn check_domain_record(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Path((id, domain)): Path<(Id<crate::Organization>, Id<crate::OrganizationDomain>)>,
+) -> Result<Json<crate::DomainInfo>, AuthError> {
+	Ok(Json(
+		auth.check_domain_record(&me, id, domain, &request).await?,
+	))
+}
+
+#[cfg(feature = "organizations")]
+async fn organization_suggestions(
+	State(auth): State<Auth>,
+	me: SignedIn,
+) -> Result<Json<Vec<crate::OrganizationSuggestion>>, AuthError> {
+	Ok(Json(auth.organization_suggestions(&me).await?))
+}
+
+#[cfg(feature = "organizations")]
+async fn join_organization(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Path(id): Path<Id<crate::Organization>>,
+) -> Result<Json<crate::JoinOutcome>, AuthError> {
+	Ok(Json(auth.join_organization(&me, id, &request).await?))
+}
+
+#[cfg(feature = "organizations")]
+async fn membership_requests(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	Path(id): Path<Id<crate::Organization>>,
+) -> Result<Json<Vec<crate::MembershipRequestInfo>>, AuthError> {
+	Ok(Json(auth.membership_requests(&me, id).await?))
+}
+
+#[cfg(feature = "organizations")]
+async fn accept_membership_request(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Path((id, asked)): Path<(Id<crate::Organization>, Id<crate::MembershipRequest>)>,
+) -> Result<StatusCode, AuthError> {
+	auth.accept_membership_request(&me, id, asked, &request)
+		.await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(feature = "organizations")]
+async fn decline_membership_request(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	Path((id, asked)): Path<(Id<crate::Organization>, Id<crate::MembershipRequest>)>,
+) -> Result<StatusCode, AuthError> {
+	auth.decline_membership_request(&me, id, asked).await?;
 	Ok(StatusCode::NO_CONTENT)
 }
 

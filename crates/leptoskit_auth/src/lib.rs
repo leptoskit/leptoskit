@@ -79,6 +79,8 @@ mod auth;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod config;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
+mod dns;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod email;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod emails;
@@ -180,6 +182,13 @@ pub use auth::SignInAttempt;
 pub use auth::SignInGate;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use auth::context;
+#[cfg(all(
+	feature = "organizations",
+	any(feature = "postgres", feature = "sqlite")
+))]
+pub use dns::DnsOverHttps;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use dns::DomainRecords;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use email::ensure_verified_email_account;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
@@ -220,6 +229,8 @@ pub use locate::EdgeHeaders;
 pub use locate::Locate;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use mail::DefaultEmailRenderer;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use mail::DomainCodeEmail;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use mail::EmailRenderer;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
@@ -284,6 +295,8 @@ pub use operators::IMPERSONATION_LIFETIME;
 pub use operators::OPERATOR_WINDOW;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use operators::Operator;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use organizations::CLOUDFLARE_DNS;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use organizations::OrganizationOptions;
 pub use passkey_providers::passkey_provider;

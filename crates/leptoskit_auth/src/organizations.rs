@@ -5,6 +5,9 @@
 //! choose the one their session works in, which the app scopes what it
 //! shows by.
 //!
+//! An organization's email domains, once proven, let people with an
+//! address there join it, or ask to: see the `domains` module.
+//!
 //! The tables are always there; the routes and methods need the
 //! `organizations` feature and [`AuthBuilder::organizations`](crate::AuthBuilder::organizations).
 
@@ -18,12 +21,20 @@ use std::time::Duration;
 
 use crate::ADMIN_ROLE;
 use crate::AuthError;
+use crate::MANAGE_DOMAINS;
 use crate::MANAGE_MEMBERS;
 use crate::MEMBER_ROLE;
 use crate::OWNER_ROLE;
 use crate::READ_MEMBERS;
 use crate::Result;
 use crate::UPDATE_ORGANIZATION;
+
+#[cfg(feature = "organizations")]
+mod domains;
+
+/// The DNS-over-HTTPS resolver that reads a domain's records when it's
+/// proven by DNS: Cloudflare's.
+pub const CLOUDFLARE_DNS: &str = "https://cloudflare-dns.com/dns-query";
 
 /// How organizations work here, for
 /// [`AuthBuilder::organizations`](crate::AuthBuilder::organizations).
@@ -48,10 +59,17 @@ pub struct OrganizationOptions {
 	/// The app's own roles, and its own permissions for the built-in ones,
 	/// such as `billing = ["billing:manage", "members:read"]` or
 	/// `member = ["projects:read"]`. `admin` always has
-	/// [`UPDATE_ORGANIZATION`], [`MANAGE_MEMBERS`] and [`READ_MEMBERS`],
+	/// [`UPDATE_ORGANIZATION`], [`MANAGE_MEMBERS`], [`READ_MEMBERS`] and
+	/// [`MANAGE_DOMAINS`],
 	/// `member` has [`READ_MEMBERS`], and `owner` has every permission
 	/// named anywhere.
 	pub roles: BTreeMap<String, Vec<String>>,
+	/// The DNS-over-HTTPS resolver ([RFC 8484](https://www.rfc-editor.org/rfc/rfc8484))
+	/// that reads a domain's `TXT` record when an organization proves it
+	/// controls the domain: [`CLOUDFLARE_DNS`] by default.
+	/// [`AuthBuilder::domain_records`](crate::AuthBuilder::domain_records)
+	/// replaces it.
+	pub dns_resolver: String,
 }
 
 impl Default for OrganizationOptions {
@@ -63,6 +81,7 @@ impl Default for OrganizationOptions {
 			invitation_page: "/join".to_owned(),
 			default_role: MEMBER_ROLE.to_owned(),
 			roles: BTreeMap::new(),
+			dns_resolver: CLOUDFLARE_DNS.to_owned(),
 		}
 	}
 }
@@ -114,6 +133,14 @@ impl OrganizationOptions {
 			return problem("invitations must last a while".into());
 		}
 
+		if !self.dns_resolver.starts_with("https://") {
+			return problem(
+				"the DNS resolver must be a DNS-over-HTTPS address, such as \
+				 https://cloudflare-dns.com/dns-query"
+					.into(),
+			);
+		}
+
 		Ok(())
 	}
 
@@ -130,7 +157,12 @@ impl OrganizationOptions {
 		}
 
 		let built_in: &[&str] = match role {
-			ADMIN_ROLE => &[UPDATE_ORGANIZATION, MANAGE_MEMBERS, READ_MEMBERS],
+			ADMIN_ROLE => &[
+				UPDATE_ORGANIZATION,
+				MANAGE_MEMBERS,
+				READ_MEMBERS,
+				MANAGE_DOMAINS,
+			],
 			_ => &[READ_MEMBERS],
 		};
 		let mut permissions: Vec<String> = built_in.iter().map(|&known| known.to_owned()).collect();
@@ -151,11 +183,16 @@ impl OrganizationOptions {
 
 	/// Every permission named anywhere: the built-in ones and the app's.
 	fn every_permission(&self) -> Vec<String> {
-		let mut permissions: Vec<String> = [UPDATE_ORGANIZATION, MANAGE_MEMBERS, READ_MEMBERS]
-			.iter()
-			.map(|&known| known.to_owned())
-			.chain(self.roles.values().flatten().cloned())
-			.collect();
+		let mut permissions: Vec<String> = [
+			UPDATE_ORGANIZATION,
+			MANAGE_MEMBERS,
+			READ_MEMBERS,
+			MANAGE_DOMAINS,
+		]
+		.iter()
+		.map(|&known| known.to_owned())
+		.chain(self.roles.values().flatten().cloned())
+		.collect();
 		permissions.sort();
 		permissions.dedup();
 		permissions
@@ -852,6 +889,9 @@ mod server {
 			let tx = self.inner.db.begin().await?;
 			let result = async {
 				end_membership(&tx, &theirs).await?;
+				// Their address may be at one of its domains: it stops
+				// offering the organization to them, until an invitation.
+				super::domains::turn_away(&tx, organization, account).await?;
 				self.record(
 					&tx,
 					Some(account),
@@ -1292,6 +1332,7 @@ mod server {
 			let tx = self.inner.db.begin().await?;
 			let result = async {
 				close(&tx, invitation.id, InvitationOutcome::Accepted).await?;
+				super::domains::forget_request(&tx, organization, me.account).await?;
 
 				if !already {
 					NewMembership {
@@ -1444,7 +1485,7 @@ mod server {
 		}
 
 		/// `organization` and `account`'s membership of it.
-		async fn membership_of(
+		pub(super) async fn membership_of(
 			&self,
 			account: Id<Account>,
 			organization: Id<Organization>,
@@ -1462,7 +1503,7 @@ mod server {
 		}
 
 		/// How many people are in `organization`.
-		async fn member_count(&self, organization: Id<Organization>) -> Result<u64> {
+		pub(super) async fn member_count(&self, organization: Id<Organization>) -> Result<u64> {
 			Ok(Membership::query()
 				.filter(|row| row.organization_id.eq(organization))
 				.count(&self.inner.db)
@@ -1563,7 +1604,7 @@ mod server {
 	}
 
 	/// The API's view of `organization`, for `membership`'s holder.
-	fn info(
+	pub(super) fn info(
 		options: &OrganizationOptions,
 		organization: &Organization,
 		membership: &Membership,
@@ -1582,7 +1623,7 @@ mod server {
 	}
 
 	/// Refuses unless `membership`'s role may do `permission`.
-	fn permit(
+	pub(super) fn permit(
 		options: &OrganizationOptions,
 		membership: &Membership,
 		permission: &str,
@@ -1650,7 +1691,7 @@ mod server {
 	}
 
 	/// The primary addresses of `accounts`.
-	async fn addresses_of(
+	pub(super) async fn addresses_of(
 		connection: &impl Connection,
 		accounts: Vec<Id<Account>>,
 	) -> Result<Vec<EmailAddress>> {
@@ -1712,9 +1753,11 @@ mod tests {
 		assert!(options.allows(OWNER_ROLE, "billing:manage"));
 		assert!(options.allows(OWNER_ROLE, "anything:at-all"));
 		assert!(options.allows(ADMIN_ROLE, MANAGE_MEMBERS));
+		assert!(options.allows(ADMIN_ROLE, MANAGE_DOMAINS));
 		assert!(!options.allows(ADMIN_ROLE, "billing:manage"));
 		assert!(options.allows(MEMBER_ROLE, "projects:read"));
 		assert!(!options.allows(MEMBER_ROLE, MANAGE_MEMBERS));
+		assert!(!options.allows(MEMBER_ROLE, MANAGE_DOMAINS));
 		assert_eq!(
 			options.permissions("billing"),
 			["billing:manage", READ_MEMBERS]
@@ -1724,6 +1767,7 @@ mod tests {
 			options.permissions(OWNER_ROLE),
 			[
 				"billing:manage",
+				MANAGE_DOMAINS,
 				MANAGE_MEMBERS,
 				READ_MEMBERS,
 				UPDATE_ORGANIZATION,

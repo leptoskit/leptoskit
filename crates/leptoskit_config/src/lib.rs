@@ -3563,6 +3563,11 @@ pub struct AuthOrganizationsConfig {
 	/// every permission.
 	#[serde(skip_serializing_if = "BTreeMap::is_empty")]
 	pub roles: BTreeMap<String, Vec<String>>,
+	/// The DNS-over-HTTPS resolver (RFC 8484) that reads a domain's `TXT`
+	/// record when an organization proves it controls the domain:
+	/// Cloudflare's by default.
+	#[serde(skip_serializing_if = "is_default_resolver")]
+	pub dns_resolver: String,
 }
 
 impl Default for AuthOrganizationsConfig {
@@ -3574,12 +3579,21 @@ impl Default for AuthOrganizationsConfig {
 			invitation_page: "/join".to_owned(),
 			default_role: "member".to_owned(),
 			roles: BTreeMap::new(),
+			dns_resolver: DEFAULT_DNS_RESOLVER.to_owned(),
 		}
 	}
 }
 
 /// The longest an invitation's link may work.
 const MAX_INVITATION_DAYS: u32 = 30;
+
+/// Cloudflare's DNS-over-HTTPS resolver.
+const DEFAULT_DNS_RESOLVER: &str = "https://cloudflare-dns.com/dns-query";
+
+/// Whether `resolver` is the default one, which needn't be written out.
+fn is_default_resolver(resolver: &str) -> bool {
+	resolver == DEFAULT_DNS_RESOLVER
+}
 
 impl AuthOrganizationsConfig {
 	fn problem(&self) -> Option<String> {
@@ -3599,6 +3613,14 @@ impl AuthOrganizationsConfig {
 		if self.roles.contains_key("owner") {
 			return Some(
 				"auth.organizations.roles can't name `owner`, which has every permission"
+					.to_owned(),
+			);
+		}
+
+		if !self.dns_resolver.starts_with("https://") {
+			return Some(
+				"auth.organizations.dns_resolver must be a DNS-over-HTTPS address, such as \
+				 \"https://cloudflare-dns.com/dns-query\""
 					.to_owned(),
 			);
 		}

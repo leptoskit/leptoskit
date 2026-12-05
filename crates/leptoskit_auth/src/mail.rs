@@ -118,6 +118,18 @@ pub struct InvitationEmail<'a> {
 	pub expires_days: u64,
 }
 
+/// Data for rendering the code that proves someone receives mail at an
+/// organization's email domain.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DomainCodeEmail<'a> {
+	/// The code, and the address at the domain it went to.
+	pub code: SignInCodeEmail<'a>,
+	/// What people call the organization.
+	pub organization: &'a str,
+	/// The domain, such as `acme.com`.
+	pub domain: &'a str,
+}
+
 /// Rendered subject, plain-text fallback, and optional HTML body.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RenderedMail {
@@ -157,6 +169,12 @@ pub trait EmailRenderer: Send + Sync + 'static {
 	/// [`DefaultEmailRenderer`]'s.
 	fn organization_invitation(&self, info: &InvitationEmail<'_>) -> RenderedMail {
 		invitation_mail(info)
+	}
+
+	/// Renders the code that proves someone receives mail at an
+	/// organization's email domain. By default, [`DefaultEmailRenderer`]'s.
+	fn domain_code(&self, info: &DomainCodeEmail<'_>) -> RenderedMail {
+		code_mail(&info.code, CodeWords::domain(info))
 	}
 }
 
@@ -220,6 +238,33 @@ impl CodeWords {
 				 hasn't signed in to your account before. If it was you, enter this code to \
 				 finish; it works once and expires in {minutes} minutes. If it wasn't, change \
 				 your password, and don't share this code."
+			),
+		}
+	}
+
+	fn domain(info: &DomainCodeEmail<'_>) -> Self {
+		let SignInCodeEmail {
+			app_name: app,
+			code,
+			expires_minutes: minutes,
+			..
+		} = info.code;
+		let (organization, domain) = (info.organization, info.domain);
+		Self {
+			subject: format!("Your {app} code to verify {domain}: {code}"),
+			text: format!(
+				"Your code to verify {domain} for {organization} on {app} is {code}.\n\nIt \
+				 works once, for the next {minutes} minutes. Once {domain} is verified, people \
+				 with an address there may be able to join {organization}. If you didn't ask for \
+				 it, you can ignore this email: nothing changes without it."
+			),
+			preview: format!(
+				"Your code to verify {domain} is {code} — valid for {minutes} minutes."
+			),
+			heading: "Verify your organization's domain",
+			lead: format!(
+				"Enter this one-time code in {app} to verify {domain} for {organization}. It works \
+				 once and expires in {minutes} minutes."
 			),
 		}
 	}

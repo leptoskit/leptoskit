@@ -23,19 +23,30 @@ use super::api;
 use super::protocol::decode;
 use super::protocol::json;
 use crate::ActiveOrganization;
+use crate::AddDomain;
 use crate::ChangeRole;
 use crate::ChooseOrganization;
+use crate::ConfirmDomain;
 use crate::CreateOrganization;
+use crate::DomainCode;
+use crate::DomainEnrollment;
+use crate::DomainInfo;
 use crate::ErrorResponse;
 use crate::Invitation;
 use crate::InvitationInfo;
 use crate::InvitationToken;
 use crate::InviteMember;
+use crate::JoinOutcome;
 use crate::MemberInfo;
+use crate::MembershipRequest;
+use crate::MembershipRequestInfo;
 use crate::Organization;
+use crate::OrganizationDomain;
 use crate::OrganizationInfo;
+use crate::OrganizationSuggestion;
 use crate::PendingInvitation;
 use crate::RoleInfo;
+use crate::UpdateDomain;
 use crate::UpdateOrganization;
 
 /// Sends a request to an organization route and reads its answer.
@@ -113,6 +124,29 @@ pub fn organization_invitations() -> QueryScope<Id<Organization>, Vec<Invitation
 /// app's own, each with what it lets them do, for choosing one.
 pub fn organization_roles() -> QueryScope<(), Vec<RoleInfo>, ErrorResponse> {
 	QueryScope::new(|()| async { api().organization_roles().await })
+}
+
+/// An organization's email domains, oldest first, with the DNS record that
+/// proves each. Needs `domains:manage`.
+pub fn organization_domains() -> QueryScope<Id<Organization>, Vec<DomainInfo>, ErrorResponse> {
+	QueryScope::new(|organization: Id<Organization>| async move {
+		api().organization_domains(organization).await
+	})
+}
+
+/// The requests to join an organization waiting for an answer, oldest
+/// first. Needs `members:manage`.
+pub fn membership_requests()
+-> QueryScope<Id<Organization>, Vec<MembershipRequestInfo>, ErrorResponse> {
+	QueryScope::new(|organization: Id<Organization>| async move {
+		api().membership_requests(organization).await
+	})
+}
+
+/// The organizations the signed-in person may join, or ask to, because a
+/// confirmed address of theirs is at one of their verified domains.
+pub fn organization_suggestions() -> QueryScope<(), Vec<OrganizationSuggestion>, ErrorResponse> {
+	QueryScope::new(|()| async { api().organization_suggestions().await })
 }
 
 /// The invitations waiting for the signed-in person, to any of their
@@ -365,6 +399,261 @@ pub fn decline_invitation() -> MutationScope<Id<Invitation>, (), ErrorResponse> 
 	})
 }
 
+/// A domain [`add_domain`] adds to an organization.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewDomain {
+	/// The organization.
+	pub organization: Id<Organization>,
+	/// The email domain, such as `acme.com`.
+	pub domain: String,
+}
+
+/// One of an organization's domains.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DomainOf {
+	/// The organization.
+	pub organization: Id<Organization>,
+	/// The domain's row.
+	pub domain: Id<OrganizationDomain>,
+}
+
+/// How [`set_domain_enrollment`] lets people at a domain join.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DomainChange {
+	/// The organization.
+	pub organization: Id<Organization>,
+	/// The domain's row.
+	pub domain: Id<OrganizationDomain>,
+	/// How people with an address there join.
+	pub enrollment: DomainEnrollment,
+}
+
+/// Where [`send_domain_code`] emails a code.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DomainCodeFor {
+	/// The organization.
+	pub organization: Id<Organization>,
+	/// The domain's row.
+	pub domain: Id<OrganizationDomain>,
+	/// An address at the domain.
+	pub email: String,
+}
+
+/// The code [`confirm_domain`] proves a domain with.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DomainConfirmation {
+	/// The organization.
+	pub organization: Id<Organization>,
+	/// The domain's row.
+	pub domain: Id<OrganizationDomain>,
+	/// The address and the code it was sent.
+	pub confirm: ConfirmDomain,
+}
+
+/// Refetches an organization's domains after `organization`'s changed.
+async fn domains_changed(client: &QueryClient, organization: &Id<Organization>) {
+	client
+		.invalidate_query(&organization_domains(), organization)
+		.await;
+}
+
+/// Adds an email domain to an organization. Needs `domains:manage`. It's
+/// verified at once when the person has confirmed an address there;
+/// otherwise [`send_domain_code`] or [`check_domain_record`] verifies it.
+/// Fails with `organization_refused` for something that isn't a domain, a
+/// public or throwaway one, one it has, or past ten.
+pub fn add_domain() -> MutationScope<NewDomain, DomainInfo, ErrorResponse> {
+	MutationScope::new(|input: NewDomain| async move {
+		request(
+			Method::Post,
+			format!("/auth/organizations/{}/domains", input.organization),
+			Some(json(&AddDomain {
+				domain: input.domain,
+			})),
+		)
+		.await
+	})
+	.with_on_success_async(|args| async move {
+		domains_changed(&args.client, &args.variables.organization).await;
+	})
+}
+
+/// Takes an email domain away from an organization. Needs
+/// `domains:manage`.
+pub fn remove_domain() -> MutationScope<DomainOf, (), ErrorResponse> {
+	MutationScope::new(|input: DomainOf| async move {
+		act(
+			Method::Delete,
+			format!(
+				"/auth/organizations/{}/domains/{}",
+				input.organization, input.domain
+			),
+			None,
+		)
+		.await
+	})
+	.with_on_success_async(|args| async move {
+		domains_changed(&args.client, &args.variables.organization).await;
+	})
+}
+
+/// Says how people with a confirmed address at a domain join. Needs
+/// `domains:manage`, and anything but `manual` a verified domain: it fails
+/// with `organization_refused` until then.
+pub fn set_domain_enrollment() -> MutationScope<DomainChange, DomainInfo, ErrorResponse> {
+	MutationScope::new(|input: DomainChange| async move {
+		request(
+			Method::Patch,
+			format!(
+				"/auth/organizations/{}/domains/{}",
+				input.organization, input.domain
+			),
+			Some(json(&UpdateDomain {
+				enrollment: input.enrollment,
+			})),
+		)
+		.await
+	})
+	.with_on_success_async(|args| async move {
+		domains_changed(&args.client, &args.variables.organization).await;
+	})
+}
+
+/// Emails a code to an address at the domain, which [`confirm_domain`]
+/// takes. Needs `domains:manage`. Fails with `invalid_email`,
+/// `organization_refused` for an address at another domain,
+/// `address_not_allowed`, or `rate_limited`.
+pub fn send_domain_code() -> MutationScope<DomainCodeFor, (), ErrorResponse> {
+	MutationScope::new(|input: DomainCodeFor| async move {
+		act(
+			Method::Post,
+			format!(
+				"/auth/organizations/{}/domains/{}/code",
+				input.organization, input.domain
+			),
+			Some(json(&DomainCode { email: input.email })),
+		)
+		.await
+	})
+}
+
+/// Verifies a domain with the code [`send_domain_code`] emailed. Fails with
+/// `invalid_code`.
+pub fn confirm_domain() -> MutationScope<DomainConfirmation, DomainInfo, ErrorResponse> {
+	MutationScope::new(|input: DomainConfirmation| async move {
+		request(
+			Method::Post,
+			format!(
+				"/auth/organizations/{}/domains/{}/confirm",
+				input.organization, input.domain
+			),
+			Some(json(&input.confirm)),
+		)
+		.await
+	})
+	.with_on_success_async(|args| async move {
+		domains_changed(&args.client, &args.variables.organization).await;
+	})
+}
+
+/// Verifies the organization controls a domain by its DNS `TXT` record,
+/// [`DomainInfo::record`]. Needs `domains:manage`. Fails with
+/// `domain_unproven` until the record shows, `dns` when the records
+/// couldn't be read, or `rate_limited`.
+pub fn check_domain_record() -> MutationScope<DomainOf, DomainInfo, ErrorResponse> {
+	MutationScope::new(|input: DomainOf| async move {
+		request(
+			Method::Post,
+			format!(
+				"/auth/organizations/{}/domains/{}/check",
+				input.organization, input.domain
+			),
+			None,
+		)
+		.await
+	})
+	.with_on_success_async(|args| async move {
+		domains_changed(&args.client, &args.variables.organization).await;
+	})
+}
+
+/// Joins one of [`organization_suggestions`]: at once when its domain
+/// invites them, and the session works in it; or by asking, when it
+/// suggests it. Fails with `organization_refused` when none of its domains
+/// offers it to them.
+pub fn join_organization() -> MutationScope<Id<Organization>, JoinOutcome, ErrorResponse> {
+	MutationScope::new(|organization: Id<Organization>| async move {
+		request(
+			Method::Post,
+			format!("/auth/organizations/{organization}/join"),
+			None,
+		)
+		.await
+	})
+	.with_on_success_async(|args| async move {
+		args.client
+			.invalidate_scope(&organization_suggestions())
+			.await;
+		refresh(&args.client).await;
+	})
+}
+
+/// One request to join one organization.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestOf {
+	/// The organization.
+	pub organization: Id<Organization>,
+	/// The request.
+	pub request: Id<MembershipRequest>,
+}
+
+/// Refetches what answering a request to join changes.
+async fn request_answered(client: &QueryClient, organization: &Id<Organization>) {
+	client
+		.invalidate_query(&membership_requests(), organization)
+		.await;
+	client.invalidate_query(&members(), organization).await;
+	refresh(client).await;
+}
+
+/// Lets in someone who asked to join, with the default role. Needs
+/// `members:manage`.
+pub fn accept_membership_request() -> MutationScope<RequestOf, (), ErrorResponse> {
+	MutationScope::new(|input: RequestOf| async move {
+		act(
+			Method::Post,
+			format!(
+				"/auth/organizations/{}/requests/{}/accept",
+				input.organization, input.request
+			),
+			None,
+		)
+		.await
+	})
+	.with_on_success_async(|args| async move {
+		request_answered(&args.client, &args.variables.organization).await;
+	})
+}
+
+/// Turns away someone who asked to join: the organization's domains stop
+/// offering it to them. Needs `members:manage`.
+pub fn decline_membership_request() -> MutationScope<RequestOf, (), ErrorResponse> {
+	MutationScope::new(|input: RequestOf| async move {
+		act(
+			Method::Post,
+			format!(
+				"/auth/organizations/{}/requests/{}/decline",
+				input.organization, input.request
+			),
+			None,
+		)
+		.await
+	})
+	.with_on_success_async(|args| async move {
+		request_answered(&args.client, &args.variables.organization).await;
+	})
+}
+
 /// Has the session work in another organization, or in none. The active
 /// organization query holds the answer at once; the app's own queries that
 /// depend on it should key on its ID.
@@ -422,6 +711,34 @@ pub(super) mod remote {
 		api: &A,
 	) -> Result<Vec<RoleInfo>, ErrorResponse> {
 		ask(api, Method::Get, "/auth/organizations/roles".into(), None).await
+	}
+
+	pub(in super::super) async fn organization_domains<A: Api + ?Sized>(
+		api: &A,
+		organization: Id<Organization>,
+	) -> Result<Vec<DomainInfo>, ErrorResponse> {
+		let path = format!("/auth/organizations/{organization}/domains");
+		ask(api, Method::Get, path, None).await
+	}
+
+	pub(in super::super) async fn membership_requests<A: Api + ?Sized>(
+		api: &A,
+		organization: Id<Organization>,
+	) -> Result<Vec<MembershipRequestInfo>, ErrorResponse> {
+		let path = format!("/auth/organizations/{organization}/requests");
+		ask(api, Method::Get, path, None).await
+	}
+
+	pub(in super::super) async fn organization_suggestions<A: Api + ?Sized>(
+		api: &A,
+	) -> Result<Vec<OrganizationSuggestion>, ErrorResponse> {
+		ask(
+			api,
+			Method::Get,
+			"/auth/organizations/suggestions".into(),
+			None,
+		)
+		.await
 	}
 
 	pub(in super::super) async fn my_invitations<A: Api + ?Sized>(

@@ -183,6 +183,17 @@ pub enum AuthError {
 	/// or expired.
 	#[error("that invitation doesn't work anymore; ask for a new one")]
 	InvalidInvitation,
+	/// The domain's DNS has no `TXT` record holding the organization's
+	/// token yet. A new record can take a few minutes to be seen.
+	#[error(
+		"that DNS record isn't there yet; check its name and value, and try again in a few \
+		 minutes"
+	)]
+	DomainUnproven,
+	/// The domain's DNS records couldn't be read. The details are for the
+	/// server's logs.
+	#[error("the domain's DNS records couldn't be read: {0}")]
+	Dns(String),
 	/// This server or this device can't do that yet, such as passkeys
 	/// without the `passkey` feature.
 	#[error("{0}")]
