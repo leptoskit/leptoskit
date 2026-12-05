@@ -1,5 +1,7 @@
 //! Every devtools tool against a fake hub on an ephemeral port.
 
+use std::io::Read as _;
+use std::io::Write as _;
 use std::sync::Arc;
 use std::sync::Mutex;
 
@@ -679,4 +681,157 @@ fn reactive_graph_why_rendered_flight_recorder_and_reactive_errors() {
 		errs.contains("reactive use-after-dispose: get on signal#30 at src/stale.rs:99:5 (disposed at src/stale.rs:40:3)"),
 		"{errs}"
 	);
+}
+
+/// A loopback listener nothing is meant to connect to.
+fn silent_listener() -> std::net::TcpListener {
+	let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+	listener.set_nonblocking(true).unwrap();
+	listener
+}
+
+fn listener_port(listener: &std::net::TcpListener) -> u16 {
+	listener.local_addr().unwrap().port()
+}
+
+/// Fails when anything has connected to `listener`.
+fn nothing_connected(listener: &std::net::TcpListener) {
+	let error = listener
+		.accept()
+		.expect_err("a request reached an origin the config may not name");
+	assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
+}
+
+/// Runs one tool against a hub config a contributor could have planted.
+fn call_with_config(url: &str) -> Value {
+	let project = tempfile::tempdir().unwrap();
+	write_config(project.path(), url, std::process::id());
+	call_at(project.path(), "devtools_sessions", &json!({}))
+}
+
+/// The origin is refused, the file is named, and nothing was sent.
+fn refused_before_any_request(url: &str, listener: Option<&std::net::TcpListener>) -> String {
+	let result = call_with_config(url);
+	assert!(is_error(&result), "{result}");
+	let message = text(&result).to_owned();
+	assert!(
+		message.contains("does not name a hub this CLI will call"),
+		"{message}"
+	);
+	assert!(message.contains("devtools.json"), "{message}");
+	assert!(!message.contains("could not reach"), "{message}");
+
+	if let Some(listener) = listener {
+		nothing_connected(listener);
+	}
+
+	message
+}
+
+#[test]
+fn an_https_origin_is_refused_before_any_request() {
+	let listener = silent_listener();
+	let url = format!("https://127.0.0.1:{}", listener_port(&listener));
+	refused_before_any_request(&url, Some(&listener));
+}
+
+#[test]
+fn a_remote_origin_is_refused_before_any_request() {
+	let url = "http://hub.example.com:8787";
+	refused_before_any_request(url, None);
+}
+
+#[test]
+fn an_origin_with_a_path_is_refused_before_any_request() {
+	let listener = silent_listener();
+	let url = format!("http://127.0.0.1:{}/hub", listener_port(&listener));
+	refused_before_any_request(&url, Some(&listener));
+}
+
+#[test]
+fn an_origin_with_a_query_is_refused_before_any_request() {
+	let listener = silent_listener();
+	let url = format!("http://127.0.0.1:{}?port=1", listener_port(&listener));
+	refused_before_any_request(&url, Some(&listener));
+}
+
+#[test]
+fn an_origin_with_a_fragment_is_refused_before_any_request() {
+	let listener = silent_listener();
+	let url = format!("http://127.0.0.1:{}#hub", listener_port(&listener));
+	refused_before_any_request(&url, Some(&listener));
+}
+
+#[test]
+fn an_origin_with_credentials_is_refused_before_any_request() {
+	let listener = silent_listener();
+	let url = format!("http://user:pass@127.0.0.1:{}", listener_port(&listener));
+	refused_before_any_request(&url, Some(&listener));
+}
+
+#[test]
+fn the_loopback_http_origin_a_hub_writes_is_accepted() {
+	// A free port: the call gets past origin validation, then cannot reach
+	// the hub that is no longer there.
+	let unused = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+	let url = format!("http://localhost:{}", unused.local_addr().unwrap().port());
+	drop(unused);
+
+	let result = call_with_config(&url);
+	assert!(is_error(&result));
+	assert!(
+		text(&result).starts_with(&format!("{NO_HUB} (could not reach {url}")),
+		"{}",
+		text(&result)
+	);
+}
+
+#[test]
+fn a_redirect_from_the_hub_is_never_followed() {
+	// A "hub" that answers the sessions list with a redirect elsewhere.
+	let hub = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+	let hub_port = hub.local_addr().unwrap().port();
+	let elsewhere = silent_listener();
+	let elsewhere_port = listener_port(&elsewhere);
+
+	let server = std::thread::spawn(move || -> std::io::Result<String> {
+		let (mut socket, _) = hub.accept().unwrap();
+		let mut request = Vec::new();
+		let mut buffer = [0_u8; 1024];
+
+		while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+			let read = socket.read(&mut buffer)?;
+
+			if read == 0 {
+				break;
+			}
+
+			request.extend_from_slice(&buffer[..read]);
+		}
+
+		let request_line = String::from_utf8_lossy(&request).into_owned();
+		socket.write_all(
+			format!(
+				"HTTP/1.1 302 Found\r\nlocation: \
+				 http://127.0.0.1:{elsewhere_port}/next\r\ncontent-length: 0\r\n\r\n"
+			)
+			.as_bytes(),
+		)?;
+		Ok(request_line)
+	});
+
+	let result = call_with_config(&format!("http://127.0.0.1:{hub_port}"));
+	let request_line = server.join().unwrap().unwrap();
+	assert!(
+		request_line.starts_with("GET /api/sessions "),
+		"{request_line}"
+	);
+
+	assert!(is_error(&result));
+	assert!(
+		text(&result).contains("the hub answered 302"),
+		"{}",
+		text(&result)
+	);
+	nothing_connected(&elsewhere);
 }
