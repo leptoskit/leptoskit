@@ -137,6 +137,19 @@ pub(crate) async fn ensure(
 	mut planned: PlannedDatabase,
 ) -> rpc::Result<()> {
 	if let Some(mut row) = for_environment(tx, environment.id).await? {
+		// The tiers can't be crossed yet: nothing tears down the dedicated
+		// CloudNativePG cluster the environment leaves behind, which then
+		// runs unbilled, and nothing drops the shared database it leaves
+		// behind at removal. Sizes inside a tier still change in place.
+		let was_shared = row.settings.0.size == crate::size::DatabaseSize::Shared;
+		if was_shared != (planned.size == crate::size::DatabaseSize::Shared) {
+			return Err(rpc::Error::conflict(
+				"database_tier_change: `[cloud.database]` can't move between `shared` and a \
+				 dedicated size yet; keep the size the environment already runs, or ask the \
+				 operator to migrate the database",
+			));
+		}
+
 		// Preserve the shard the database was originally created on so
 		// subsequent deployments never move a live shared database.
 		if planned.size == crate::size::DatabaseSize::Shared {

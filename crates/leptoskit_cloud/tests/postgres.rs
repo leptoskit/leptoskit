@@ -681,6 +681,13 @@ mod databases {
 				.await;
 		}
 	}
+
+	#[tokio::test]
+	async fn a_database_tier_change_is_refused_and_leaves_nothing_behind() {
+		if let Some((_postgres, app)) = app().await {
+			databases::a_database_tier_change_is_refused_and_leaves_nothing_behind(&app).await;
+		}
+	}
 }
 
 /// Backups and restores (`support/backups.rs`), on Postgres.
