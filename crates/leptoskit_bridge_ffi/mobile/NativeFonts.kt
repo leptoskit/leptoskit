@@ -36,13 +36,29 @@ internal object NativeFonts {
 
     private val loaded = ConcurrentHashMap<Int, Typeface>()
 
+    /** The theme manifest, at the root of the APK's assets beside `fonts.json`. */
+    private const val THEME_MANIFEST = "theme.json"
+
     /**
-     * Installs the app's fonts for this process from [assets]; later calls
-     * change nothing. An app built without `fonts.json` declares no fonts.
+     * Installs the app's theme tokens and fonts for this process from [assets];
+     * later calls change nothing. An app built without `theme.json` or
+     * `fonts.json` skips whichever manifest is absent.
      */
     @Synchronized
     fun install(assets: AssetManager) {
         if (this.assets != null) return
+
+        val themeManifest =
+            try {
+                assets.open(THEME_MANIFEST).use { it.readBytes() }
+            } catch (_: FileNotFoundException) {
+                null
+            }
+
+        if (themeManifest != null) {
+            val status = NativeApp.installTheme(themeManifest)
+            check(status == 0) { "The app's theme could not be installed: $status" }
+        }
 
         val manifest =
             try {

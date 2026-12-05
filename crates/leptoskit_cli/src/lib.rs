@@ -73,6 +73,7 @@ pub mod services;
 pub mod skill;
 pub mod split;
 pub mod testing;
+mod theme;
 pub mod ui;
 pub mod verify;
 pub mod wasm;

@@ -128,6 +128,10 @@ int32_t lk_fonts_install(const uint8_t *manifest, size_t len, const uint8_t *roo
  * (1-1000) and italic: 1 and out[0] its position in fonts.json, out[1] the
  * weight to draw it at; 0 when the text draws in the system font. */
 int32_t lk_fonts_select(uint32_t family, uint32_t weight, bool italic, uint32_t *out);
+/* The app's declared [theme] design tokens. Before creating the first app, the
+ * host installs len bytes of theme.json so var(--name) and named theme colors
+ * resolve across every thread. 0, or a negative error. */
+int32_t lk_theme_install(const uint8_t *manifest, size_t len);
 /* Measure text with the host's fonts and lay the tree out again. Null
  * callbacks retain caller ownership; a null app releases the context. */
 int32_t lk_app_set_text_measurer(lk_app *app, lk_text_measurer measurer);

@@ -10,6 +10,9 @@ use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
+use std::sync::LazyLock;
+use std::sync::PoisonError;
+use std::sync::RwLock;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 
@@ -20,6 +23,23 @@ static THEME_GENERATION: AtomicUsize = AtomicUsize::new(1);
 
 fn bump_generation() {
 	THEME_GENERATION.fetch_add(1, Ordering::Relaxed);
+}
+
+#[derive(Default)]
+struct GlobalTheme {
+	colors: HashMap<Box<str>, Color, FastHash>,
+	lengths: HashMap<Box<str>, ThemeLength, FastHash>,
+	allowed_classes: Vec<Box<str>>,
+	allow_unknown_classes: bool,
+}
+
+static GLOBAL: LazyLock<RwLock<GlobalTheme>> =
+	LazyLock::new(|| RwLock::new(GlobalTheme::default()));
+
+fn matches_pattern(pattern: &str, class: &str) -> bool {
+	pattern
+		.strip_suffix('*')
+		.map_or_else(|| pattern == class, |prefix| class.starts_with(prefix))
 }
 
 thread_local! {
@@ -128,14 +148,32 @@ impl Theme {
 	#[must_use]
 	pub fn color(name: &str) -> Option<Color> {
 		let name = normalize_name(name);
-		COLORS.with(|colors| colors.borrow().get(&name).copied())
+		COLORS
+			.with(|colors| colors.borrow().get(&name).copied())
+			.or_else(|| {
+				GLOBAL
+					.read()
+					.unwrap_or_else(PoisonError::into_inner)
+					.colors
+					.get(&name)
+					.copied()
+			})
 	}
 
 	/// The length for `name`, if one was set. Accepts `--gap` or `gap`.
 	#[must_use]
 	pub fn length(name: &str) -> Option<ThemeLength> {
 		let name = normalize_name(name);
-		LENGTHS.with(|lengths| lengths.borrow().get(&name).copied())
+		LENGTHS
+			.with(|lengths| lengths.borrow().get(&name).copied())
+			.or_else(|| {
+				GLOBAL
+					.read()
+					.unwrap_or_else(PoisonError::into_inner)
+					.lengths
+					.get(&name)
+					.copied()
+			})
 	}
 
 	/// Replaces every color with `entries`, leaving lengths alone.
@@ -216,14 +254,19 @@ impl Theme {
 	/// Whether `class` matches an entry in the external CSS allow-list.
 	#[must_use]
 	pub fn is_allowed_class(class: &str) -> bool {
-		ALLOWED_CLASSES.with(|allowed| {
-			allowed.borrow().iter().any(|pattern| {
-				pattern.strip_suffix('*').map_or_else(
-					|| pattern.as_ref() == class,
-					|prefix| class.starts_with(prefix),
-				)
-			})
-		})
+		let local = ALLOWED_CLASSES.with(|allowed| {
+			allowed
+				.borrow()
+				.iter()
+				.any(|pattern| matches_pattern(pattern, class))
+		});
+		local
+			|| GLOBAL
+				.read()
+				.unwrap_or_else(PoisonError::into_inner)
+				.allowed_classes
+				.iter()
+				.any(|pattern| matches_pattern(pattern, class))
 	}
 
 	/// Controls whether unrecognized class tokens pass through verbatim into
@@ -240,10 +283,14 @@ impl Theme {
 	#[must_use]
 	pub fn allow_unknown_classes() -> bool {
 		ALLOW_UNKNOWN_CLASSES.with(Cell::get)
+			|| GLOBAL
+				.read()
+				.unwrap_or_else(PoisonError::into_inner)
+				.allow_unknown_classes
 	}
 
 	/// Parses color and length maps (as in `leptoskit.toml`'s `[theme]` table)
-	/// and replaces the current theme. Color values accept hex (`#rgb`,
+	/// and replaces the current thread's theme. Color values accept hex (`#rgb`,
 	/// `#rgba`, `#rrggbb`, `#rrggbbaa`), `rgb(...)`, `rgba(...)`, `black`,
 	/// `white`, and `transparent`. Length values accept `px`, `rem`, `%`,
 	/// `vw`, and `vh`.
@@ -255,29 +302,97 @@ impl Theme {
 		colors: &BTreeMap<String, String>,
 		lengths: &BTreeMap<String, String>,
 	) -> Result<(), String> {
-		let mut parsed_colors = Vec::with_capacity(colors.len());
-
-		for (name, value) in colors {
-			let color = parse_theme_color(value)
-				.map_err(|reason| format!("theme.colors.{name}: {reason}"))?;
-			parsed_colors.push((name.as_str(), color));
-		}
-
-		let mut parsed_lengths = Vec::with_capacity(lengths.len());
-
-		for (name, value) in lengths {
-			let length = ThemeLength::parse(value)
-				.map_err(|reason| format!("theme.lengths.{name}: {reason}"))?;
-			parsed_lengths.push((name.as_str(), length));
-		}
-
+		let (parsed_colors, parsed_lengths) = parse_maps(colors, lengths)?;
 		Self::replace_colors(parsed_colors);
 		Self::replace_lengths(parsed_lengths);
 		Ok(())
 	}
 
+	/// Parses color and length maps and installs them process-wide so every
+	/// thread (including native guest worker threads) resolves the same theme.
+	///
+	/// # Errors
+	///
+	/// Returns a message naming the first entry that cannot be parsed.
+	pub fn install_global_maps(
+		colors: &BTreeMap<String, String>,
+		lengths: &BTreeMap<String, String>,
+	) -> Result<(), String> {
+		Self::install_global_config(colors, lengths, &[], false)
+	}
+
+	/// Parses color and length maps plus external class allow-list settings and
+	/// installs them process-wide across all threads.
+	///
+	/// # Errors
+	///
+	/// Returns a message naming the first entry that cannot be parsed.
+	pub fn install_global_config(
+		colors: &BTreeMap<String, String>,
+		lengths: &BTreeMap<String, String>,
+		allow_classes: &[String],
+		allow_unknown_classes: bool,
+	) -> Result<(), String> {
+		let (parsed_colors, parsed_lengths) = parse_maps(colors, lengths)?;
+		let mut global = GLOBAL.write().unwrap_or_else(PoisonError::into_inner);
+		global.colors.clear();
+		for (name, color) in parsed_colors {
+			global.colors.insert(normalize_name(name), color);
+		}
+		global.lengths.clear();
+		for (name, length) in parsed_lengths {
+			global.lengths.insert(normalize_name(name), length);
+		}
+		global.allowed_classes.clear();
+		for pattern in allow_classes {
+			let pattern = pattern.trim();
+			if !pattern.is_empty()
+				&& !global
+					.allowed_classes
+					.iter()
+					.any(|existing| existing.as_ref() == pattern)
+			{
+				global.allowed_classes.push(pattern.into());
+			}
+		}
+		global.allow_unknown_classes = allow_unknown_classes;
+		drop(global);
+		bump_generation();
+		Ok(())
+	}
+
+	/// Parses a `theme.json` manifest (as packaged by native builds from
+	/// `[theme]` in `leptoskit.toml`) and installs it process-wide.
+	///
+	/// # Errors
+	///
+	/// Returns an error if the JSON is malformed or contains invalid tokens.
+	#[cfg(feature = "serde")]
+	pub fn install_global_json(manifest: &[u8]) -> Result<(), String> {
+		#[derive(serde::Deserialize)]
+		struct ThemeManifest {
+			#[serde(default)]
+			colors: BTreeMap<String, String>,
+			#[serde(default)]
+			lengths: BTreeMap<String, String>,
+			#[serde(default)]
+			allow_classes: Vec<String>,
+			#[serde(default)]
+			allow_unknown_classes: bool,
+		}
+
+		let parsed: ThemeManifest = serde_json::from_slice(manifest)
+			.map_err(|error| format!("theme.json is not a valid manifest: {error}"))?;
+		Self::install_global_config(
+			&parsed.colors,
+			&parsed.lengths,
+			&parsed.allow_classes,
+			parsed.allow_unknown_classes,
+		)
+	}
+
 	/// Removes every color, length, and external class allow-list rule from the
-	/// theme and resets unknown-class passthrough to `false`.
+	/// current thread's theme and resets its unknown-class passthrough to `false`.
 	pub fn clear() {
 		COLORS.with(|colors| colors.borrow_mut().clear());
 		LENGTHS.with(|lengths| lengths.borrow_mut().clear());
@@ -286,31 +401,53 @@ impl Theme {
 		bump_generation();
 	}
 
+	/// Clears the process-wide fallback theme installed by
+	/// [`Self::install_global_maps`] or [`Self::install_global_json`].
+	pub fn clear_global() {
+		let mut global = GLOBAL.write().unwrap_or_else(PoisonError::into_inner);
+		global.colors.clear();
+		global.lengths.clear();
+		global.allowed_classes.clear();
+		global.allow_unknown_classes = false;
+		drop(global);
+		bump_generation();
+	}
+
 	/// A `:root { --name:…; … }` sheet for the current theme, or an empty
 	/// string when nothing is set.
 	#[must_use]
 	pub fn css() -> String {
+		let global = GLOBAL.read().unwrap_or_else(PoisonError::into_inner);
 		COLORS.with(|colors| {
 			LENGTHS.with(|lengths| {
 				let colors = colors.borrow();
 				let lengths = lengths.borrow();
-				if colors.is_empty() && lengths.is_empty() {
+				if colors.is_empty()
+					&& lengths.is_empty()
+					&& global.colors.is_empty()
+					&& global.lengths.is_empty()
+				{
 					return String::new();
 				}
 
-				let mut names: Vec<_> = colors
+				let mut names: Vec<_> = global
+					.colors
 					.keys()
+					.chain(global.lengths.keys())
+					.chain(colors.keys())
+					.chain(lengths.keys())
 					.cloned()
-					.chain(lengths.keys().cloned())
 					.collect();
 				names.sort_unstable();
 				names.dedup();
 				let mut css = String::from(":root{");
 				for name in names {
 					use std::fmt::Write as _;
-					if let Some(color) = colors.get(&name) {
+					if let Some(color) = colors.get(&name).or_else(|| global.colors.get(&name)) {
 						let _ = write!(css, "{name}:#{:08x};", color.0);
-					} else if let Some(length) = lengths.get(&name) {
+					} else if let Some(length) =
+						lengths.get(&name).or_else(|| global.lengths.get(&name))
+					{
 						let _ = write!(css, "{name}:{};", length.css());
 					}
 				}
@@ -320,6 +457,31 @@ impl Theme {
 			})
 		})
 	}
+}
+
+type ParsedTokens<'a> = (Vec<(&'a str, Color)>, Vec<(&'a str, ThemeLength)>);
+
+fn parse_maps<'a>(
+	colors: &'a BTreeMap<String, String>,
+	lengths: &'a BTreeMap<String, String>,
+) -> Result<ParsedTokens<'a>, String> {
+	let mut parsed_colors = Vec::with_capacity(colors.len());
+
+	for (name, value) in colors {
+		let color =
+			parse_theme_color(value).map_err(|reason| format!("theme.colors.{name}: {reason}"))?;
+		parsed_colors.push((name.as_str(), color));
+	}
+
+	let mut parsed_lengths = Vec::with_capacity(lengths.len());
+
+	for (name, value) in lengths {
+		let length = ThemeLength::parse(value)
+			.map_err(|reason| format!("theme.lengths.{name}: {reason}"))?;
+		parsed_lengths.push((name.as_str(), length));
+	}
+
+	Ok((parsed_colors, parsed_lengths))
 }
 
 fn normalize_name(name: &str) -> Box<str> {

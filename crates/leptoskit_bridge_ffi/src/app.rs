@@ -49,6 +49,7 @@ mod rive;
 mod plugin_host;
 mod services;
 mod text;
+mod theme;
 pub use fonts::lk_fonts_install;
 pub use fonts::lk_fonts_select;
 #[cfg(not(target_arch = "wasm32"))]
@@ -80,6 +81,7 @@ pub use services::lk_app_poll_service;
 pub use services::lk_app_set_service_wake_reason;
 pub use text::NativeTextMeasurer;
 pub use text::lk_app_set_text_measurer;
+pub use theme::lk_theme_install;
 
 #[cfg(feature = "async-host")]
 mod async_jobs;
