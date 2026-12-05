@@ -22,6 +22,9 @@ pub const fn focusable_kind(kind: NativeKind) -> bool {
 			| NativeKind::Radio
 			| NativeKind::Slider
 			| NativeKind::Select
+			| NativeKind::NumberInput
+			| NativeKind::FileInput
+			| NativeKind::ColorPicker
 			| NativeKind::ScrollView
 	)
 }

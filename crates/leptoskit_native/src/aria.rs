@@ -400,7 +400,11 @@ impl Role {
 			| NativeKind::TextArea
 			| NativeKind::PasswordInput
 			| NativeKind::CanvistEditor => Some(Self::TextBox),
-			NativeKind::Button | NativeKind::Pressable => Some(Self::Button),
+			NativeKind::Button
+			| NativeKind::Pressable
+			| NativeKind::FileInput
+			| NativeKind::ColorPicker => Some(Self::Button),
+			NativeKind::NumberInput => Some(Self::SpinButton),
 			NativeKind::Switch => Some(Self::Switch),
 			NativeKind::Checkbox => Some(Self::Checkbox),
 			NativeKind::Radio => Some(Self::Radio),

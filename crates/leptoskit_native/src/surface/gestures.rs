@@ -115,7 +115,10 @@ fn native_participant(kind: NativeKind) -> Option<bool> {
 		| NativeKind::Switch
 		| NativeKind::Checkbox
 		| NativeKind::Radio
-		| NativeKind::Select => Some(false),
+		| NativeKind::Select
+		| NativeKind::NumberInput
+		| NativeKind::FileInput
+		| NativeKind::ColorPicker => Some(false),
 		_ => None,
 	}
 }

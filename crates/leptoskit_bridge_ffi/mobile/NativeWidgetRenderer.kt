@@ -400,7 +400,7 @@ internal class NativeWidgetRenderer(
         val id = item.id
         val widget =
             when (val kind = item.kind) {
-                "view", "View", "form", "Form", "hidden_input", "HiddenInput", "select", "Select" -> {
+                "view", "View", "form", "Form", "hidden_input", "HiddenInput", "select", "Select", "file_input", "FileInput", "color_picker", "ColorPicker" -> {
                     recycledViews.removeLastOrNull() ?: container()
                 }
 
@@ -470,7 +470,7 @@ internal class NativeWidgetRenderer(
                     ProgressBar(context)
                 }
 
-                "text_input", "TextInput" -> {
+                "text_input", "TextInput", "number_input", "NumberInput" -> {
                     textInput(id, secure = false)
                 }
 

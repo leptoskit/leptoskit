@@ -290,6 +290,8 @@ pub fn delta_for(element: &Element, root: bool) -> String {
 			| NativeKind::Slider
 			| NativeKind::LinearProgressIndicator
 			| NativeKind::Select
+			| NativeKind::FileInput
+			| NativeKind::ColorPicker
 	) {
 		css.push_str("appearance:auto;accent-color:currentColor;");
 	}
