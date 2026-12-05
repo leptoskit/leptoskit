@@ -393,3 +393,47 @@ fn a_long_scrolled_list_shows_its_first_rows() {
 	assert_eq!(rows[0].trim_end(), "Row 0");
 	assert_eq!(rows[2].trim_end(), "Row 2");
 }
+
+#[test]
+fn escape_sequences_in_widget_text_cannot_reach_the_terminal() {
+	// The audit's payloads: an OSC 52 clipboard write and a CSI device
+	// query, each carried by a trailing-ESC text node, a spacer whose cell
+	// nobody repaints, and the rest of the sequence. Text is data: the
+	// control characters must never reach a cell, so the streamed bytes
+	// cannot assemble them into a sequence.
+	let tree = Row()
+		.child(Text("a\u{1b}"))
+		.child(View().class("w-2"))
+		.child(Text("]52;c;SGVsbG8=\u{7}"))
+		.child(Text("x\u{1b}"))
+		.child(View().class("w-2"))
+		.child(Text("[6n"));
+	let surface = surface(&tree, 40, 3);
+	let buffer = surface.backend().render(40, 3);
+
+	for row in 0..buffer.height() {
+		for col in 0..buffer.width() {
+			let symbol = buffer.cell(col, row).unwrap().symbol;
+			assert!(!symbol.is_control(), "cell ({col}, {row}) holds {symbol:?}");
+		}
+	}
+
+	// The streamed bytes carry the writer's protocol and nothing the text
+	// hid in the cells.
+	let mut out = Vec::new();
+	let mut frames = leptoskit_tui::terminal::FrameWriter::new(leptoskit_tui::ColorDepth::Mono);
+	frames.draw(&buffer, &mut out).unwrap();
+	let text = String::from_utf8(out).unwrap();
+	assert!(
+		!text.contains("\u{1b}]"),
+		"no OSC leaves the renderer: {text:?}"
+	);
+	assert!(
+		!text.contains('\u{7}'),
+		"no BEL leaves the renderer: {text:?}"
+	);
+	assert!(
+		!text.contains("\u{1b}[6n"),
+		"no device query leaves the renderer: {text:?}"
+	);
+}
