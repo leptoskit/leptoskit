@@ -244,10 +244,12 @@ fn lockfile_wasm_bindgen_must_share_the_embedded_schema() {
 	wasm::ensure_wasm_bindgen_compatible(&lockfile).expect("a missing lockfile passes");
 	std::fs::write(&lockfile, lock("0.2.1")).expect("write lock");
 	let error = wasm::ensure_wasm_bindgen_compatible(&lockfile).expect_err("mismatch");
+	let manifest = scratch.path.join("Cargo.toml");
 	assert!(
-		error
-			.to_string()
-			.contains("cargo update --package wasm-bindgen --precise"),
+		error.to_string().contains(&format!(
+			"cargo update --manifest-path {} --package wasm-bindgen --precise",
+			manifest.display()
+		)),
 		"got {error}"
 	);
 }

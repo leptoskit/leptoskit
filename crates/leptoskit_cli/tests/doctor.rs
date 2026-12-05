@@ -577,7 +577,10 @@ fn project_checks_report_configuration_and_lockfile_problems() {
 		.lockfile("version = 4\n\n[[package]]\nname = \"wasm-bindgen\"\nversion = \"0.2.1\"\n");
 	let output = mismatched.doctor(&[], &[]);
 	fails(&output);
-	carries(&output, "the project locks wasm-bindgen 0.2.1");
+	// The message names the lockfile it read, so a nested workspace updates
+	// its own lockfile rather than the outer one.
+	carries(&output, "Cargo.lock locks wasm-bindgen 0.2.1");
+	carries(&output, "--manifest-path");
 
 	let malformed = Lab::new();
 	malformed.config("[app]\nname = \"app\"\n");
