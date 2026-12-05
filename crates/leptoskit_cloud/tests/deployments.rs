@@ -835,6 +835,15 @@ async fn spend_cap_automatically_sleeps_and_resumes_environments() {
 	billing::spend_cap_automatically_sleeps_and_resumes_environments(&app).await;
 }
 
+/// A scale edit can't wake an environment the spend cap put to sleep; the
+/// sweep's resume does, once the cap no longer holds.
+#[tokio::test]
+async fn a_scale_edit_cannot_wake_a_spend_cap_suspended_environment() {
+	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
+	let app = support::app_with(db, |config| config.catalogue = Some(billing::catalogue())).await;
+	billing::a_scale_edit_cannot_wake_a_spend_cap_suspended_environment(&app).await;
+}
+
 #[tokio::test]
 async fn a_plan_follows_the_providers_subscription() {
 	let till = subscriptions::Till::default();
