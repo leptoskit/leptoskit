@@ -1126,7 +1126,30 @@ pub fn mismatch_message(locked: &[String]) -> String {
 	format!(
 		"the project locks wasm-bindgen {}, but leptoskit embeds wasm-bindgen {embedded}, which \
 		 binds wasm from wasm-bindgen {schema} through {embedded} only; run `cargo update \
-		 --package wasm-bindgen --precise {embedded}`",
+		 --package wasm-bindgen --precise {embedded}` or pin `wasm-bindgen = \"={embedded}\"` in \
+		 `[workspace.dependencies]`",
+		locked.join(", ")
+	)
+}
+
+/// The error message for a mismatched `lockfile`, naming its exact path and
+/// `--manifest-path` so nested workspaces do not update the outer monorepo's
+/// lockfile by mistake.
+#[must_use]
+pub fn mismatch_message_for(lockfile: &Path, locked: &[String]) -> String {
+	let embedded = embedded_wasm_bindgen();
+	let schema = wasm_bindgen_shared::SCHEMA_VERSION;
+	let manifest_flag = lockfile
+		.parent()
+		.filter(|dir| !dir.as_os_str().is_empty() && *dir != Path::new("."))
+		.map(|dir| format!(" --manifest-path {}", dir.join("Cargo.toml").display()))
+		.unwrap_or_default();
+	format!(
+		"{} locks wasm-bindgen {}, but leptoskit embeds wasm-bindgen {embedded}, which binds wasm \
+		 from wasm-bindgen {schema} through {embedded} only; run `cargo update{manifest_flag} \
+		 --package wasm-bindgen --precise {embedded}` or pin `wasm-bindgen = \"={embedded}\"` in \
+		 `[workspace.dependencies]`",
+		lockfile.display(),
 		locked.join(", ")
 	)
 }
@@ -1148,7 +1171,9 @@ pub fn ensure_wasm_bindgen_compatible(lockfile: &Path) -> Result<()> {
 		.with_context(|| format!("could not check {}", lockfile.display()))?
 	{
 		BindgenCompatibility::NotLocked | BindgenCompatibility::Compatible => Ok(()),
-		BindgenCompatibility::Mismatch { locked } => anyhow::bail!(mismatch_message(&locked)),
+		BindgenCompatibility::Mismatch { locked } => {
+			anyhow::bail!(mismatch_message_for(lockfile, &locked))
+		}
 	}
 }
 
@@ -1430,5 +1455,21 @@ mod tests {
 				 BINARYEN_MIN_VERSION and BINARYEN_TESTED_VERSION are the source of truth"
 			);
 		}
+	}
+
+	#[test]
+	fn mismatch_message_for_names_nested_lockfile_and_manifest_path() {
+		let nested =
+			mismatch_message_for(Path::new("app/native/Cargo.lock"), &["0.2.130".to_owned()]);
+		assert!(nested.contains("app/native/Cargo.lock"), "{nested}");
+		assert!(
+			nested.contains("--manifest-path app/native/Cargo.toml"),
+			"{nested}"
+		);
+		assert!(nested.contains("[workspace.dependencies]"), "{nested}");
+
+		let root = mismatch_message_for(Path::new("Cargo.lock"), &["0.2.130".to_owned()]);
+		assert!(root.contains("Cargo.lock"), "{root}");
+		assert!(!root.contains("--manifest-path"), "{root}");
 	}
 }
