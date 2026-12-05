@@ -158,4 +158,19 @@ markup_style = "deny"
 component_attribute = "deny"
 ```
 
-leptoskit ships an agent skill that walks through the builder API, `#[derive(Props)]`, and `#[slot]`. Install it with `gh skill install leptoskit/leptoskit leptoskit`, or copy `skills/leptoskit` from the repository into your agent's skills directory.
+### Human-maintained `view!` projects with coding agents
+
+If your team maintains an existing Leptos `view!` codebase and brings in coding agents for PRs, keep `markup = "view"` and deny drift in the opposite direction:
+
+```toml
+[lint]
+markup = "view"
+
+[lint.rules]
+component_attribute = "deny"
+markup_style = "deny"
+```
+
+With this configuration, `leptoskit lint --deny-warnings` blocks accidental builder rewrites while still enforcing `#[component]` on capitalized views. The shipped `leptoskit` agent skill reads `[lint].markup` in `leptoskit.toml` first and follows `view!` when `markup = "view"` is set, so agents and humans do not fight over markup style mid-PR.
+
+Install the agent skill with `gh skill install leptoskit/leptoskit leptoskit`, or copy `skills/leptoskit` from the repository into your agent's skills directory.
