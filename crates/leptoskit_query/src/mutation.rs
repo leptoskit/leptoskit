@@ -1129,17 +1129,15 @@ fn schedule_gc<V, T, E, C>(
 /// # #[derive(Clone, Debug)] struct ApiError;
 /// # async fn create_todo(title: String) -> Result<Todo, ApiError> { let _ = title; Ok(Todo) }
 /// # fn add_todo() -> MutationScope<String, Todo, ApiError> { MutationScope::new(|title: String| async move { create_todo(title).await }) }
-/// #[component]
-/// fn AddTodo() -> impl IntoView {
+/// # use leptoskit_native::Element;
+/// # use leptoskit_native::components::Button;
+/// fn add_todo_button() -> Element {
 /// 	let add = use_mutation(add_todo());
-/// 	view! {
-/// 		<button
-/// 			disabled=move || add.is_pending()
-/// 			on:click=move |_| add.mutate("Buy milk".to_owned())
-/// 		>
-/// 			"Add"
-/// 		</button>
-/// 	}
+/// 	Button("Add").on_press(move || {
+/// 		if !add.is_pending() {
+/// 			add.mutate("Buy milk".to_owned());
+/// 		}
+/// 	})
 /// }
 /// ```
 #[track_caller]

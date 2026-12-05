@@ -588,6 +588,10 @@ where
 /// unsubscribes when the component unmounts.
 ///
 /// ```
+/// use leptoskit_native::Element;
+/// use leptoskit_native::components::Text;
+/// use leptoskit_native::components::View;
+/// use leptoskit_native::reactive::Show;
 /// use leptoskit_reactive::prelude::*;
 /// use leptoskit_query::*;
 ///
@@ -598,13 +602,11 @@ where
 /// 	QueryScope::new(|id| async move { fetch_todo(id).await })
 /// }
 ///
-/// #[component]
-/// fn TodoView(id: RwSignal<u32>) -> impl IntoView {
+/// fn todo_view(id: RwSignal<u32>) -> Element {
 /// 	let todo = use_query(todo(), move || id.get());
-/// 	view! {
-/// 		<Show when=move || todo.is_loading()>"Loading…"</Show>
-/// 		{move || todo.data().map(|todo| todo.title)}
-/// 	}
+/// 	View()
+/// 		.child(Show(move || todo.is_loading(), || Text("Loading…")))
+/// 		.child(Text(move || todo.data().map(|todo| todo.title).unwrap_or_default()))
 /// }
 /// ```
 #[track_caller]
