@@ -277,6 +277,13 @@ mod shipping {
 	}
 
 	#[tokio::test]
+	async fn a_notifications_code_pairs_one_worker_per_shard() {
+		if let Some((_postgres, app)) = app().await {
+			shipping::a_notifications_code_pairs_one_worker_per_shard(&app).await;
+		}
+	}
+
+	#[tokio::test]
 	async fn deleting_an_environment_tears_it_down() {
 		if let Some((_postgres, app)) = app().await {
 			shipping::deleting_an_environment_tears_it_down(&app).await;

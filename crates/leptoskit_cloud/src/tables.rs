@@ -431,8 +431,9 @@ pub struct Worker {
 	pub created_at: Timestamp,
 }
 
-/// A one-use code that pairs one worker, for ten minutes. Only its SHA-256
-/// is kept.
+/// A code that pairs workers, for ten minutes: one worker, unless it was
+/// issued for a sharded notifications hub, which pairs one worker per shard.
+/// Only its SHA-256 is kept.
 #[table(name = "worker_pairings")]
 pub struct Pairing {
 	pub id: Id<Self>,
@@ -444,9 +445,14 @@ pub struct Pairing {
 	pub cluster_id: Option<Id<Cluster>>,
 	pub expires_at: Timestamp,
 	pub used_at: Option<Timestamp>,
-	/// The worker it paired.
+	/// The first worker it paired.
 	#[db(no_foreign_key)]
 	pub worker_id: Option<Id<Worker>>,
+	/// How many more workers may pair with it: `1`, except a code issued
+	/// for a sharded notifications hub, which pairs one worker per shard.
+	/// `0` keeps an existing row spent, as single-use codes were.
+	#[db(default = 0)]
+	pub uses_left: i64,
 	#[db(no_foreign_key)]
 	pub issued_by: Id<Account>,
 	#[db(created_at)]

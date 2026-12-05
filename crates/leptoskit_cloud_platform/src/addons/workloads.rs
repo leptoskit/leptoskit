@@ -954,7 +954,12 @@ fn notifications_documents(
 		hub_env.push(
 			json!({"name": "LEPTOSKIT_CLOUD_NOTIFICATIONS_SHARD_COUNT", "value": shards.to_string()}),
 		);
-		hub_env.push(json!({"name": "LEPTOSKIT_CLOUD_NOTIFICATIONS_POD_NAME", "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}}}));
+		// The hub reads its shard index from this pod's `StatefulSet`
+		// ordinal, which `leptoskit-cloud-notifications` reads from the
+		// pod's `POD_NAME`.
+		hub_env.push(
+			json!({"name": "POD_NAME", "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}}}),
+		);
 	}
 	pod["containers"] = json!([{
 		"name": "hub",
@@ -1064,12 +1069,28 @@ fn notifications_documents(
 		),
 	));
 
+	// Every shard pairs itself with this one code, so a sharded hub's code
+	// is issued with as many uses as the cluster runs shards.
+	let (purpose, source) = if shards == 1 {
+		(
+			"One-time pairing code for the notifications hub, read only while its state is unpaired; delete it once the hub has paired".to_owned(),
+			"issue_pairing for the notifications role and this cluster".to_owned(),
+		)
+	} else {
+		(
+			"Pairing code for the notifications hub; it pairs one worker per shard, read only while their state is unpaired; delete it once the hub has paired".to_owned(),
+			format!(
+				"issue_pairing for the notifications role and this cluster, with uses = {shards}"
+			),
+		)
+	};
 	let required = vec![json!({
 		"namespace": NOTIFICATIONS_NAMESPACE,
 		"name": "hub-pairing",
 		"keys": ["code"],
-		"purpose": "One-time pairing code for the notifications hub, read only while its state is unpaired; delete it once the hub has paired",
-		"source": "issue_pairing for the notifications role and this cluster",
+		"uses": shards,
+		"purpose": purpose,
+		"source": source,
 		"createdBy": "operator"
 	})];
 
