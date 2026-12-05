@@ -34,6 +34,7 @@ use leptoskit_auth::EventKind;
 use leptoskit_auth::Factor;
 use leptoskit_auth::MergeData;
 use leptoskit_auth::MergeFate;
+use leptoskit_auth::SamlBinding;
 use leptoskit_auth::SetupParts;
 use leptoskit_auth::SsoProtocol;
 use leptoskit_db::Timestamp;
@@ -1368,7 +1369,7 @@ pub trait Messages: Send + Sync + 'static {
 		"Identity provider metadata".to_owned()
 	}
 	fn sso_metadata_hint(&self) -> String {
-		"Its metadata URL, or the XML itself. Filled in, it sets the three fields below.".to_owned()
+		"Its metadata URL, or the XML itself. Filled in, it sets the four fields below.".to_owned()
 	}
 	/// A SAML identity provider's entity ID, which names it as the issuer
 	/// of its responses.
@@ -1378,6 +1379,25 @@ pub trait Messages: Send + Sync + 'static {
 	/// Where a SAML identity provider takes sign-in requests.
 	fn sso_saml_url(&self) -> String {
 		"Identity provider SSO URL".to_owned()
+	}
+	/// How a SAML identity provider takes sign-in requests.
+	fn sso_binding_label(&self) -> String {
+		"Sign-in requests".to_owned()
+	}
+	fn sso_binding(&self, binding: SamlBinding) -> String {
+		match binding {
+			SamlBinding::Redirect => "By redirect".to_owned(),
+			SamlBinding::Post => "By form post (HTTP POST)".to_owned(),
+		}
+	}
+	fn sso_binding_hint(&self) -> String {
+		"Every identity provider takes them by redirect. Choose form post only for one whose \
+		 metadata offers nothing else."
+			.to_owned()
+	}
+	/// In a SAML connection's details, when its requests go by form post.
+	fn sso_requests_posted(&self) -> String {
+		"Sign-in requests go by form post".to_owned()
 	}
 	fn sso_certificates(&self) -> String {
 		"Signing certificate".to_owned()

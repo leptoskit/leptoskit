@@ -1187,6 +1187,7 @@ mod saml {
 	use leptoskit_auth::ProviderHttp;
 	use leptoskit_auth::ProviderRequest;
 	use leptoskit_auth::ProviderResponse;
+	use leptoskit_auth::SamlBinding;
 	use leptoskit_auth::SsoProtocol;
 
 	use super::*;
@@ -1313,9 +1314,27 @@ mod saml {
 		}
 	}
 
+	/// The value of the attribute `name` in `html`'s first element that has
+	/// `marker` before it, unescaped.
+	fn attribute(html: &str, marker: &str, name: &str) -> String {
+		let (_, after) = html
+			.split_once(marker)
+			.unwrap_or_else(|| panic!("{marker} in {html}"));
+		let (_, value) = after
+			.split_once(&format!("{name}=\""))
+			.unwrap_or_else(|| panic!("{name} in {after}"));
+		value
+			.split_once('"')
+			.unwrap()
+			.0
+			.replace("&quot;", "\"")
+			.replace("&amp;", "&")
+	}
+
 	impl Browser {
 		/// Starts signing in with `provider`, and reads the request the
-		/// browser is sent to the identity provider with.
+		/// browser is sent to the identity provider with: in the query, or
+		/// by way of the app's page that posts it.
 		async fn start_saml(&mut self, app: &App, provider: &str) -> Started {
 			let started = self
 				.post(
@@ -1326,7 +1345,51 @@ mod saml {
 				.await;
 			assert_eq!(started.status(), StatusCode::OK, "{}", text(started).await);
 			let url = json_body(started).await["url"].as_str().unwrap().to_owned();
-			sent(&url, provider)
+
+			if url.starts_with(&format!("{ORIGIN}/auth/sso/request?")) {
+				self.posted(app, &url, provider).await
+			} else {
+				sent(&url, provider)
+			}
+		}
+
+		/// Opens the app's page at `url` that posts a sign-in request to the
+		/// identity provider, for `provider`, and reads what it posts.
+		async fn posted(&mut self, app: &App, url: &str, provider: &str) -> Started {
+			let path = url.strip_prefix(ORIGIN).unwrap();
+			let page = self.send(app, Request::get(path), Body::empty()).await;
+			assert_eq!(page.status(), StatusCode::OK);
+			let policy = page.headers()[header::CONTENT_SECURITY_POLICY]
+				.to_str()
+				.unwrap()
+				.to_owned();
+			assert!(
+				policy.starts_with("default-src 'none'; script-src 'sha256-"),
+				"{policy}"
+			);
+			// The identity provider may send the browser on to another site
+			// of its own.
+			assert!(!policy.contains("form-action"), "{policy}");
+			assert_eq!(page.headers()[header::CACHE_CONTROL], "no-store");
+			assert_eq!(page.headers()[header::REFERRER_POLICY], "no-referrer");
+			let html = text(page).await;
+			assert_eq!(attribute(&html, "<form", "action"), SSO_URL);
+			let request = STANDARD
+				.decode(attribute(&html, "name=SAMLRequest", "value"))
+				.unwrap();
+			let request = String::from_utf8(request).unwrap();
+			let document = roxmltree::Document::parse(&request).unwrap();
+			let root = document.root_element();
+			assert_eq!(root.tag_name().name(), "AuthnRequest");
+			assert_eq!(root.attribute("Destination"), Some(SSO_URL));
+			assert_eq!(
+				root.attribute("AssertionConsumerServiceURL"),
+				Some(format!("{ORIGIN}/auth/callback/{provider}").as_str())
+			);
+			Started {
+				request_id: root.attribute("ID").unwrap().to_owned(),
+				relay_state: attribute(&html, "name=RelayState", "value"),
+			}
 		}
 
 		/// Tests `organization`'s SAML connection from `/org`, with `change`
@@ -1859,6 +1922,122 @@ mod saml {
 			Some(format!("{ORIGIN}/auth/sso/{acme}/metadata").as_str())
 		);
 		assert!(metadata.contains(&format!("Location=\"{ORIGIN}/auth/callback/sso-{acme}\"")));
+	}
+
+	#[tokio::test]
+	async fn an_identity_provider_that_takes_requests_only_by_post_gets_them_posted() {
+		let cluster = PostgresCluster::start();
+
+		for db in databases(cluster.as_ref()).await {
+			let app = saml_app(&db);
+			let ada = sign_in(&app, "ada@acme.com").await;
+			let acme = acme(&app, &ada).await;
+			let provider = format!("sso-{acme}");
+			let audience = format!("{ORIGIN}/auth/sso/{acme}/metadata");
+
+			// Its metadata offers HTTP POST alone, as Google Workspace's
+			// does.
+			let post_only = SaveSsoConnection {
+				metadata: Some(metadata().replace("bindings:HTTP-Redirect", "bindings:HTTP-POST")),
+				..okta_saml()
+			};
+			let saved = app
+				.auth
+				.save_organization_sso(&ada, acme, &post_only, &request())
+				.await
+				.unwrap();
+			assert_eq!(saved.connection.unwrap().sso_binding, SamlBinding::Post);
+
+			// The browser goes to a page of the app's own, which posts the
+			// request there, and Bob signs in as ever.
+			let mut bob = Browser::default();
+			let landed = bob
+				.through_saml(&app, &provider, &audience, person("00ubob", "bob@acme.com"))
+				.await;
+			assert_eq!(outcome(&landed), ProviderOutcome::SignedIn, "{landed}");
+			bob.me(&app).await;
+
+			// The page posts only what the app sealed, while its sign-in
+			// lasts: changed or made up, it posts nothing.
+			let started = Browser::default()
+				.post(
+					&app,
+					"/auth/oauth/start",
+					json!({ "provider": provider, "redirect_to": "/home" }),
+				)
+				.await;
+			let url = json_body(started).await["url"].as_str().unwrap().to_owned();
+			let sealed = url.split_once("?r=").unwrap().1.to_owned();
+			let middle = sealed.len() / 2;
+			let changed = format!(
+				"{}{}{}",
+				&sealed[..middle],
+				if &sealed[middle..=middle] == "A" {
+					'B'
+				} else {
+					'A'
+				},
+				&sealed[middle + 1..]
+			);
+
+			for query in [
+				format!("r={changed}"),
+				"r=bm90LXNlYWxlZA".to_owned(),
+				"r=".to_owned(),
+				String::new(),
+				format!("r={}", "A".repeat(9000)),
+			] {
+				let page = Browser::default()
+					.send(
+						&app,
+						Request::get(format!("/auth/sso/request?{query}")),
+						Body::empty(),
+					)
+					.await;
+				assert_eq!(page.status(), StatusCode::BAD_REQUEST, "{query}");
+				let html = text(page).await;
+				assert!(html.contains("This sign-in has expired"), "{html}");
+				assert!(!html.contains("<form"), "{html}");
+			}
+
+			// Chosen by hand, the binding goes as chosen, and the same SSO
+			// URL typed in again keeps it.
+			let by_hand = SaveSsoConnection {
+				issuer: ENTITY.into(),
+				metadata: None,
+				sso_url: Some(SSO_URL.into()),
+				..okta_saml()
+			};
+			let kept = app
+				.auth
+				.save_organization_sso(&ada, acme, &by_hand, &request())
+				.await
+				.unwrap();
+			assert_eq!(kept.connection.unwrap().sso_binding, SamlBinding::Post);
+			let redirect = SaveSsoConnection {
+				sso_binding: Some(SamlBinding::Redirect),
+				..by_hand
+			};
+			let switched = app
+				.auth
+				.save_organization_sso(&ada, acme, &redirect, &request())
+				.await
+				.unwrap();
+			assert_eq!(
+				switched.connection.unwrap().sso_binding,
+				SamlBinding::Redirect
+			);
+			let mut carol = Browser::default();
+			let landed = carol
+				.through_saml(
+					&app,
+					&provider,
+					&audience,
+					person("00ucarol", "carol@acme.com"),
+				)
+				.await;
+			assert_eq!(outcome(&landed), ProviderOutcome::SignedIn, "{landed}");
+		}
 	}
 
 	#[tokio::test]

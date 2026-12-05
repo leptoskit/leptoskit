@@ -36,7 +36,7 @@ Every response from Google Workspace, Entra ID, ADFS, Okta and PingFederate that
 
 All of them must be refused.
 
-`metadata` says how the app reads each identity provider's metadata. Google Workspace and Secureworks list only the HTTP-POST binding for sign-in requests, and the app sends them by HTTP redirect, so their metadata is refused for now.
+`metadata` says how the app reads each identity provider's metadata: where it takes sign-in requests, and how. Entra ID lists HTTP redirect, which every identity provider must take, so the app sends requests that way. Google Workspace and Secureworks list only HTTP POST, so the app posts their requests from a page of its own.
 
 ## Adding a response
 

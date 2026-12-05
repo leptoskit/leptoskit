@@ -44,8 +44,13 @@ struct Metadata {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum MetadataOutcome {
-	/// It's read, and names this provider.
-	Read { entity_id: String, sso_url: String },
+	/// It's read, and names this provider, and where and how it takes
+	/// sign-in requests.
+	Read {
+		entity_id: String,
+		sso_url: String,
+		binding: crate::SamlBinding,
+	},
 	/// It's refused, with a reason that says this.
 	Refused(String),
 }
@@ -237,8 +242,15 @@ fn real_metadata_reads_as_the_corpus_says() {
 	for metadata in corpus().metadata {
 		let read = read_metadata(&read(&format!("metadata/{}", metadata.file)));
 		let right = match (&read, &metadata.outcome) {
-			(Ok(read), MetadataOutcome::Read { entity_id, sso_url }) => {
-				read.entity_id == *entity_id && read.sso_url == *sso_url
+			(
+				Ok(read),
+				MetadataOutcome::Read {
+					entity_id,
+					sso_url,
+					binding,
+				},
+			) => {
+				read.entity_id == *entity_id && read.sso_url == *sso_url && read.binding == *binding
 			}
 			(Err(refused), MetadataOutcome::Refused(reason)) => refused.0.contains(reason.as_str()),
 			_ => false,
