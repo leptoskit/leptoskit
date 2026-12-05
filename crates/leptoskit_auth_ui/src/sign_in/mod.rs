@@ -7,12 +7,15 @@
 //! offers them, from the email field's suggestions as soon as the screen
 //! opens. Each provider the server set up gets a "Continue with …" button,
 //! and, when wallets may sign in, each Solana wallet app gets a "Sign in
-//! with …" button.
+//! with …" button. An address at a domain an organization proved, whose
+//! single sign-on is on, goes to its provider instead of being sent a
+//! code.
 
 mod code;
 mod first;
 mod password;
 mod second;
+mod sso;
 #[cfg(test)]
 mod tests;
 mod wait;
@@ -24,6 +27,7 @@ use leptoskit_auth::PasswordSettings;
 use leptoskit_auth::ProviderInfo;
 use leptoskit_auth::ProviderOutcome;
 use leptoskit_auth::PublicSession;
+use leptoskit_auth::SsoRoute;
 use leptoskit_auth::StartProvider;
 use leptoskit_auth::WalletSettings;
 use leptoskit_auth::client::EmailCode;
@@ -48,6 +52,7 @@ use leptoskit_auth::client::send_code;
 use leptoskit_auth::client::sign_in_with_password;
 use leptoskit_auth::client::sign_in_with_provider;
 use leptoskit_auth::client::sign_out_mutation;
+use leptoskit_auth::client::sso_lookup;
 use leptoskit_auth::client::use_auth;
 use leptoskit_auth::client::verify_code;
 use leptoskit_auth::client::wallet_apps;
@@ -230,6 +235,9 @@ enum Step {
 	Password,
 	/// The code emailed to the address, with a new password.
 	Reset(String),
+	/// The address is at an organization's domain, and it signs its
+	/// people in with its own provider.
+	Sso(SsoRoute),
 }
 
 /// The sign-in screen's state, made once under the app's root owner (see
@@ -289,6 +297,13 @@ pub(crate) struct SignInState {
 	return_to: RwSignal<Option<String>>,
 	/// Whether the browser was sent there.
 	going: RwSignal<bool>,
+	/// Asks where an address signs in, before a code is sent to it.
+	sso: MutationHandle<String, Option<SsoRoute>, ErrorResponse>,
+	/// The organization's single sign-on the address goes to.
+	sso_route: RwSignal<Option<SsoRoute>>,
+	/// Whether the server has no single sign-on, so addresses are sent a
+	/// code without asking.
+	sso_off: RwSignal<bool>,
 }
 
 impl SignInState {
@@ -406,6 +421,9 @@ impl SignInState {
 			),
 			return_to,
 			going,
+			sso: use_mutation(sso_lookup()),
+			sso_route: RwSignal::new(None),
+			sso_off: RwSignal::new(false),
 		}
 	}
 
@@ -496,10 +514,11 @@ impl SignInState {
 			(None, Some(email), _) if self.resetting.get() => Step::Reset(email),
 			(None, Some(email), _) => Step::Code(email),
 			(None, None, Some(ProviderOutcome::EmailInUse)) => Step::EmailInUse,
-			(None, None, _) if self.using_password.get() && self.passwords().is_some() => {
-				Step::Password
-			}
-			(None, None, _) => Step::Email,
+			(None, None, _) => match self.sso_route.get() {
+				Some(route) => Step::Sso(route),
+				None if self.using_password.get() && self.passwords().is_some() => Step::Password,
+				None => Step::Email,
+			},
 		}
 	}
 
@@ -555,6 +574,13 @@ impl SignInState {
 					Status(messages.second_step_hint(&self.shown_factors(&prompt))),
 				),
 				self.second_step(&prompt),
+			),
+			Step::Sso(route) => (
+				header(
+					messages.sign_in_title(app.as_deref()),
+					Status(messages.sso_found(&route.organization, &route.name)),
+				),
+				self.sso_step(&route, redirect_to),
 			),
 		};
 
@@ -680,6 +706,8 @@ impl SignInState {
 		self.new_device.set(false);
 		self.with_password.reset();
 		self.reset.reset();
+		self.sso_route.set(None);
+		self.sso.reset();
 	}
 }
 

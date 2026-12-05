@@ -8,6 +8,7 @@ mod join;
 mod members;
 mod menus;
 mod profile;
+mod sso;
 mod switcher;
 #[cfg(test)]
 mod tests;

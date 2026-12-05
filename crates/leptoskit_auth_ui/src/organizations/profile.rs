@@ -31,6 +31,7 @@ use super::domains::DomainsState;
 use super::general::GeneralState;
 use super::logo;
 use super::members::MembersState;
+use super::sso::SsoState;
 use crate::Element as Part;
 use crate::parts::unloaded;
 use crate::proof::Proof;
@@ -43,12 +44,13 @@ type Render = Arc<dyn Fn(&ActiveOrganization) -> Element + Send + Sync>;
 
 /// The organization page, like Clerk's `<OrganizationProfile />`: the
 /// organization the session works in, on a General page with its name,
-/// short name and logo, its verified domains, leaving it, and (for owners)
-/// deleting it, and a Members page with who's in it and their roles, the
+/// short name and logo, its verified domains, its single sign-on (for
+/// those who may set it up), leaving it, and (for owners) deleting it, and
+/// a Members page with who's in it and their roles, the
 /// requests to join from people at its domains, inviting more people by
 /// email, and the invitations no one has answered yet. Each person sees
-/// and changes what their role lets them; deleting asks them to prove
-/// it's them ("Confirm it's you") first.
+/// and changes what their role lets them; deleting, and setting up single
+/// sign-on, ask them to prove it's them ("Confirm it's you") first.
 ///
 /// It shows the organization chosen with
 /// [`OrganizationSwitcher`](crate::OrganizationSwitcher), and asks for one
@@ -152,6 +154,7 @@ impl OrganizationProfile {
 			GENERAL => state.general.view(
 				&organization,
 				state.domains.view(&organization),
+				state.sso.view(&organization),
 				self.left.as_ref(),
 			),
 			MEMBERS => state.members.view(&organization),
@@ -204,6 +207,7 @@ pub(crate) struct ProfileState {
 	proof: Proof,
 	general: GeneralState,
 	domains: DomainsState,
+	sso: SsoState,
 	members: MembersState,
 	showing: RwSignal<usize>,
 }
@@ -229,6 +233,9 @@ impl ProfileState {
 		let proof = Proof::new(mfa);
 		let general = GeneralState::new(proof);
 		let domains = DomainsState::new(active, move || signed_in() && showing.get() == GENERAL);
+		let sso = SsoState::new(proof, active, move || {
+			signed_in() && showing.get() == GENERAL
+		});
 		let members = MembersState::new(active, move || signed_in() && showing.get() == MEMBERS);
 		// Another organization: nothing typed for the last one stays.
 		let shown = RwSignal::new(None);
@@ -239,6 +246,7 @@ impl ProfileState {
 				shown.set(now);
 				general.reset();
 				domains.reset();
+				sso.reset();
 				members.reset();
 			}
 		});
@@ -249,6 +257,7 @@ impl ProfileState {
 			proof,
 			general,
 			domains,
+			sso,
 			members,
 			showing,
 		}

@@ -2081,12 +2081,19 @@ pub(crate) fn decode<T: DeserializeOwned>(response: &HttpResponse) -> Result<T, 
 		.map_err(|_| error("server", "the server's answer didn't make sense; try again"))
 }
 
-/// The error the server sent, if it didn't succeed.
+/// The error the server sent, if it didn't succeed. A route the server
+/// doesn't have, such as organizations' in an app without them, answers
+/// `not_found`.
 fn succeeded(response: &HttpResponse) -> Result<(), ErrorResponse> {
 	if (200..300).contains(&response.status) {
 		return Ok(());
 	}
 
-	Err(serde_json::from_slice(&response.body)
-		.unwrap_or_else(|_| error("server", "something went wrong; try again")))
+	Err(serde_json::from_slice(&response.body).unwrap_or_else(|_| {
+		if response.status == 404 {
+			error("not_found", "this server doesn't do that")
+		} else {
+			error("server", "something went wrong; try again")
+		}
+	}))
 }

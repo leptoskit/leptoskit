@@ -1,0 +1,9 @@
+---
+source: crates/leptoskit_auth_ui/src/sign_in/tests.rs
+expression: screen.tester.semantics()
+---
+heading(1) "Sign in"
+status "Acme Corp signs you in with Okta." live=polite atomic
+button "Continue with Okta"
+button "Email me a code instead"
+button "Use a different address"

@@ -1,5 +1,5 @@
 //! The organization page's General page: its name, short name and logo,
-//! its verified domains, leaving it, and deleting it.
+//! its verified domains and single sign-on, leaving it, and deleting it.
 
 use leptoskit_auth::ActiveOrganization;
 use leptoskit_auth::ErrorResponse;
@@ -105,6 +105,7 @@ impl GeneralState {
 		&self,
 		organization: &ActiveOrganization,
 		domains: Option<Element>,
+		sso: Option<Element>,
 		left: Option<&Then>,
 	) -> Vec<Element> {
 		let messages = use_messages();
@@ -117,6 +118,7 @@ impl GeneralState {
 		)]
 		.into_iter()
 		.chain(domains)
+		.chain(sso)
 		.chain([section(
 			messages.leave_organization_title(),
 			messages.leave_organization_description(&organization.name),
