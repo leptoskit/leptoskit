@@ -1,5 +1,5 @@
 //! The organization page's General page: its name, short name and logo,
-//! leaving it, and deleting it.
+//! its verified domains, leaving it, and deleting it.
 
 use leptoskit_auth::ActiveOrganization;
 use leptoskit_auth::ErrorResponse;
@@ -99,28 +99,29 @@ impl GeneralState {
 		self.update.reset();
 	}
 
-	/// The page's sections; `left` runs once the person is out of it.
+	/// The page's sections, with `domains` after the profile; `left` runs
+	/// once the person is out of it.
 	pub(super) fn view(
 		&self,
 		organization: &ActiveOrganization,
+		domains: Option<Element>,
 		left: Option<&Then>,
 	) -> Vec<Element> {
 		let messages = use_messages();
 		let owner = organization.role == leptoskit_auth::OWNER_ROLE;
 
-		[
-			section(
-				messages.organization_profile_title(),
-				messages.organization_profile_description(),
-				self.profile(organization),
-			),
-			section(
-				messages.leave_organization_title(),
-				messages.leave_organization_description(&organization.name),
-				[self.leaving(organization, left.cloned())],
-			),
-		]
+		[section(
+			messages.organization_profile_title(),
+			messages.organization_profile_description(),
+			self.profile(organization),
+		)]
 		.into_iter()
+		.chain(domains)
+		.chain([section(
+			messages.leave_organization_title(),
+			messages.leave_organization_description(&organization.name),
+			[self.leaving(organization, left.cloned())],
+		)])
 		.chain(owner.then(|| {
 			section(
 				messages.delete_organization_title(),

@@ -2,11 +2,12 @@
 //! a session works in; the organization page, which manages it; and the
 //! page an invitation's link opens.
 
+mod domains;
 mod general;
 mod join;
 mod members;
+mod menus;
 mod profile;
-mod roles;
 mod switcher;
 #[cfg(test)]
 mod tests;

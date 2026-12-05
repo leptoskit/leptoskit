@@ -1,19 +1,26 @@
 //! The organization page's Members page: who's in it with their roles,
-//! inviting more people, and the invitations no one has answered yet.
+//! the requests to join from people at its verified domains, inviting more
+//! people, and the invitations no one has answered yet.
 
 use leptoskit_auth::ActiveOrganization;
 use leptoskit_auth::ErrorResponse;
 use leptoskit_auth::InvitationInfo;
 use leptoskit_auth::InviteMember;
 use leptoskit_auth::MemberInfo;
+use leptoskit_auth::MembershipRequest;
+use leptoskit_auth::MembershipRequestInfo;
 use leptoskit_auth::OWNER_ROLE;
 use leptoskit_auth::Organization;
 use leptoskit_auth::RoleInfo;
 use leptoskit_auth::client::InvitationOf;
 use leptoskit_auth::client::Invite;
 use leptoskit_auth::client::MemberChange;
+use leptoskit_auth::client::RequestOf;
+use leptoskit_auth::client::accept_membership_request;
+use leptoskit_auth::client::decline_membership_request;
 use leptoskit_auth::client::invite_member;
 use leptoskit_auth::client::members;
+use leptoskit_auth::client::membership_requests;
 use leptoskit_auth::client::organization_invitations;
 use leptoskit_auth::client::organization_roles;
 use leptoskit_auth::client::remove_member;
@@ -40,8 +47,8 @@ use leptoskit_reactive::RwSignal;
 use leptoskit_reactive::Set;
 use leptoskit_reactive::With;
 
-use super::roles::OpenMenu;
-use super::roles::role_menu;
+use super::menus::OpenMenu;
+use super::menus::role_menu;
 use crate::Element as Part;
 use crate::parts::field;
 use crate::parts::on_enter;
@@ -64,10 +71,13 @@ pub(super) struct MembersState {
 	list: QueryHandle<Vec<MemberInfo>, ErrorResponse>,
 	invitations: QueryHandle<Vec<InvitationInfo>, ErrorResponse>,
 	roles: QueryHandle<Vec<RoleInfo>, ErrorResponse>,
+	requests: QueryHandle<Vec<MembershipRequestInfo>, ErrorResponse>,
 	set_role: MutationHandle<MemberChange, MemberInfo, ErrorResponse>,
 	remove: MutationHandle<MemberChange, (), ErrorResponse>,
 	invite: MutationHandle<Invite, InvitationInfo, ErrorResponse>,
 	revoke: MutationHandle<InvitationOf, (), ErrorResponse>,
+	accept: MutationHandle<RequestOf, (), ErrorResponse>,
+	decline: MutationHandle<RequestOf, (), ErrorResponse>,
 	/// Which role menu is open.
 	open: OpenMenu,
 	/// The invite form: the address, and the role, until the default is
@@ -80,12 +90,14 @@ pub(super) struct MembersState {
 	problem: RwSignal<Option<ErrorResponse>>,
 	/// Why inviting failed.
 	invite_problem: RwSignal<Option<ErrorResponse>>,
+	/// Why answering a request failed.
+	answer_problem: RwSignal<Option<ErrorResponse>>,
 }
 
 impl MembersState {
 	/// The lists load while `shown` and the session works in an
-	/// organization; its invitations and the roles to choose from only for
-	/// those who manage members.
+	/// organization; its invitations, its requests, and the roles to choose
+	/// from only for those who manage members.
 	pub(super) fn new(
 		active: QueryHandle<Option<ActiveOrganization>, ErrorResponse>,
 		shown: impl Fn() -> bool + Clone + Send + Sync + 'static,
@@ -116,18 +128,26 @@ impl MembersState {
 			roles: use_query_with(
 				organization_roles(),
 				|| (),
+				QueryObserverOptions::default().with_enabled(managing.clone()),
+			),
+			requests: use_query_with(
+				membership_requests(),
+				organization,
 				QueryObserverOptions::default().with_enabled(managing),
 			),
 			set_role: use_mutation(set_member_role()),
 			remove: use_mutation(remove_member()),
 			invite: use_mutation(invite_member()),
 			revoke: use_mutation(revoke_invitation()),
+			accept: use_mutation(accept_membership_request()),
+			decline: use_mutation(decline_membership_request()),
 			open: RwSignal::new(None),
 			email: RwSignal::new(String::new()),
 			role: RwSignal::new(None),
 			sent: RwSignal::new(None),
 			problem: RwSignal::new(None),
 			invite_problem: RwSignal::new(None),
+			answer_problem: RwSignal::new(None),
 		}
 	}
 
@@ -139,6 +159,7 @@ impl MembersState {
 		self.sent.set(None);
 		self.problem.set(None);
 		self.invite_problem.set(None);
+		self.answer_problem.set(None);
 	}
 
 	/// The page's sections.
@@ -152,6 +173,7 @@ impl MembersState {
 			self.members(organization, manages),
 		)]
 		.into_iter()
+		.chain(manages.then(|| self.requests(organization.id)).flatten())
 		.chain(manages.then(|| {
 			section(
 				messages.invite_title(),
@@ -170,7 +192,90 @@ impl MembersState {
 	}
 
 	fn is_busy(&self) -> bool {
-		self.set_role.is_pending() || self.remove.is_pending() || self.revoke.is_pending()
+		self.set_role.is_pending()
+			|| self.remove.is_pending()
+			|| self.revoke.is_pending()
+			|| self.accept.is_pending()
+			|| self.decline.is_pending()
+	}
+
+	/// The requests to join waiting for an answer, each with Accept and
+	/// Decline: nothing while there are none, so an organization without
+	/// verified domains doesn't show an empty list.
+	fn requests(&self, organization: Id<Organization>) -> Option<Element> {
+		let messages = use_messages();
+		let body = match self.requests.data() {
+			Some(requests) if requests.is_empty() => return None,
+			Some(requests) => {
+				let busy = self.is_busy();
+				requests
+					.iter()
+					.map(|request| self.request(organization, request, busy))
+					.chain(problem(self.answer_problem.get()))
+					.collect()
+			}
+			None => {
+				let error = self.requests.error()?;
+				let requests = self.requests;
+				vec![unloaded(Some(error), move || drop(requests.refetch()))]
+			}
+		};
+
+		Some(section(
+			messages.requests_title(),
+			messages.requests_description(),
+			body,
+		))
+	}
+
+	/// Someone who asked to join: their address, when they asked, and
+	/// Accept and Decline.
+	fn request(
+		&self,
+		organization: Id<Organization>,
+		request: &MembershipRequestInfo,
+		busy: bool,
+	) -> Element {
+		let appearance = use_appearance();
+		let messages = use_messages();
+		let this = *self;
+		let id = request.id;
+		let who = request.email.as_ref().map_or_else(
+			|| messages.member_without_email(),
+			|email| email.as_str().to_owned(),
+		);
+
+		row(
+			who.clone(),
+			[],
+			[messages.requested_on(&messages.date(request.created_at))],
+			[
+				Button(messages.accept())
+					.aria_label(messages.accept_request_label(&who))
+					.enabled(!busy)
+					.on_press(move || this.answer(organization, id, true))
+					.class(appearance.class(Part::SecondaryButton)),
+				Button(messages.decline())
+					.aria_label(messages.decline_request_label(&who))
+					.enabled(!busy)
+					.on_press(move || this.answer(organization, id, false))
+					.class(appearance.class(Part::LinkButton)),
+			],
+		)
+	}
+
+	/// Lets someone in who asked to, or turns them away.
+	fn answer(&self, organization: Id<Organization>, request: Id<MembershipRequest>, accept: bool) {
+		let this = *self;
+		let mutation = if accept { self.accept } else { self.decline };
+		self.answer_problem.set(None);
+		mutation.mutate_with(
+			RequestOf {
+				organization,
+				request,
+			},
+			MutateCallbacks::new().on_error(move |args| this.answer_problem.set(Some(args.error))),
+		);
 	}
 
 	/// Who's in it: each with their role, which those who manage members

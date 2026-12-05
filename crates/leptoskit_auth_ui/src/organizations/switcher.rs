@@ -1,22 +1,27 @@
 //! The organization switcher: the organization the session works in, which
-//! opens a menu to switch to another, join one the person was invited to,
-//! or make a new one.
+//! opens a menu to switch to another, join one the person was invited to
+//! or one their address's domain lets them join, or make a new one.
 
 use std::sync::Arc;
 
 use leptoskit_auth::ActiveOrganization;
 use leptoskit_auth::CreateOrganization;
+use leptoskit_auth::DomainEnrollment;
 use leptoskit_auth::ErrorResponse;
 use leptoskit_auth::Invitation;
+use leptoskit_auth::JoinOutcome;
 use leptoskit_auth::Organization;
 use leptoskit_auth::OrganizationInfo;
+use leptoskit_auth::OrganizationSuggestion;
 use leptoskit_auth::PendingInvitation;
 use leptoskit_auth::PublicSession;
 use leptoskit_auth::client::accept_my_invitation;
 use leptoskit_auth::client::active_organization;
 use leptoskit_auth::client::choose_organization;
 use leptoskit_auth::client::create_organization;
+use leptoskit_auth::client::join_organization;
 use leptoskit_auth::client::my_invitations;
+use leptoskit_auth::client::organization_suggestions;
 use leptoskit_auth::client::organizations;
 use leptoskit_auth::client::use_auth;
 use leptoskit_db::Id;
@@ -29,6 +34,7 @@ use leptoskit_native::components::Modal;
 use leptoskit_native::components::Popover;
 use leptoskit_native::components::Pressable;
 use leptoskit_native::components::ScrollView;
+use leptoskit_native::components::Status;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::TextInput;
 use leptoskit_native::components::View;
@@ -48,6 +54,7 @@ use leptoskit_reactive::With;
 use super::OrganizationProfile;
 use super::logo;
 use crate::Element as Part;
+use crate::parts::badge;
 use crate::parts::field;
 use crate::parts::on_enter;
 use crate::parts::problem;
@@ -69,7 +76,9 @@ type Switched = Arc<dyn Fn(Option<ActiveOrganization>) + Send + Sync>;
 /// The organization switcher, like Clerk's `<OrganizationSwitcher />`: the
 /// organization the session works in, with its logo or initials, which
 /// opens a menu of the person's other organizations, their personal
-/// account, the invitations waiting for them, and "Create organization".
+/// account, the invitations waiting for them, the organizations whose
+/// verified domains let them join ("Join") or ask to ("Request to join"),
+/// and "Create organization".
 /// Choosing one has the session work in it, which the server keeps for
 /// their next sign-in too. "Manage organization" opens the
 /// [`OrganizationProfile`] in a dialog, or runs the app's own
@@ -197,7 +206,10 @@ impl OrganizationSwitcher {
 			.aria_expanded(open)
 			.aria_controls([MENU])
 			.aria_description(label.clone())
-			.on_press(move || state.open.set(!state.open.get_untracked()))
+			.on_press(move || {
+				state.requested.set(None);
+				state.open.set(!state.open.get_untracked());
+			})
 			.class(appearance.class(Part::OrganizationButton))
 			.children(active.as_ref().map(|organization| {
 				logo(organization.image_url.as_deref(), &organization.name).aria_hidden(true)
@@ -285,6 +297,7 @@ impl OrganizationSwitcher {
 				})
 			}))
 			.children(self.invitations(state, busy))
+			.children(self.suggestions(state, busy))
 			.children(self.create.then(|| {
 				item(messages.create_organization(), !busy, move || {
 					state.open.set(false);
@@ -336,6 +349,64 @@ impl OrganizationSwitcher {
 		});
 
 		std::iter::once(title).chain(rows).collect()
+	}
+
+	/// The organizations the person's address lets them join, each with
+	/// "Join" or "Request to join", or "Requested" once they asked.
+	fn suggestions(&self, state: SwitcherState, busy: bool) -> Vec<Element> {
+		let appearance = use_appearance();
+		let messages = use_messages();
+		let suggestions: Vec<OrganizationSuggestion> = state.suggestions.data().unwrap_or_default();
+
+		if suggestions.is_empty() {
+			return Vec::new();
+		}
+
+		let title = Text(messages.suggestions_title()).class(appearance.class(Part::MenuDetail));
+		let rows = suggestions.into_iter().map(|suggestion| {
+			let switched = self.switched.clone();
+			let id = suggestion.organization_id;
+			let action = if suggestion.requested {
+				badge(messages.requested_badge())
+			} else {
+				let name = suggestion.organization.clone();
+				Button(match suggestion.enrollment {
+					DomainEnrollment::AutomaticInvitation => messages.join(),
+					_ => messages.request_to_join(),
+				})
+				.enabled(!busy)
+				.aria_description(suggestion.organization.clone())
+				.on_press(move || state.join_suggested(id, &name, switched.clone()))
+				.class(appearance.class(Part::SecondaryButton))
+			};
+
+			View()
+				.class(appearance.class(Part::MenuHeader))
+				.child(
+					logo(suggestion.image_url.as_deref(), &suggestion.organization)
+						.aria_hidden(true),
+				)
+				.child(
+					View()
+						.class(appearance.class(Part::RowText))
+						.child(
+							Text(suggestion.organization).class(appearance.class(Part::MenuTitle)),
+						)
+						.child(
+							Text(messages.suggested_for(&suggestion.domain))
+								.class(appearance.class(Part::MenuDetail)),
+						),
+				)
+				.child(action)
+		});
+		let requested = state.requested.get().map(|organization| {
+			Status(messages.join_requested(&organization)).class(appearance.class(Part::Notice))
+		});
+
+		std::iter::once(title)
+			.chain(rows)
+			.chain(requested)
+			.collect()
 	}
 
 	/// The organization page, in a dialog over the screen. Leaving the
@@ -500,9 +571,11 @@ pub(crate) struct SwitcherState {
 	active: QueryHandle<Option<ActiveOrganization>, ErrorResponse>,
 	organizations: QueryHandle<Vec<OrganizationInfo>, ErrorResponse>,
 	invitations: QueryHandle<Vec<PendingInvitation>, ErrorResponse>,
+	suggestions: QueryHandle<Vec<OrganizationSuggestion>, ErrorResponse>,
 	choose: MutationHandle<Option<Id<Organization>>, Option<ActiveOrganization>, ErrorResponse>,
 	create: MutationHandle<CreateOrganization, OrganizationInfo, ErrorResponse>,
 	join: MutationHandle<Id<Invitation>, OrganizationInfo, ErrorResponse>,
+	join_suggested: MutationHandle<Id<Organization>, JoinOutcome, ErrorResponse>,
 	/// Whether the menu is open.
 	open: RwSignal<bool>,
 	/// Whether the dialog that makes an organization is open.
@@ -513,6 +586,8 @@ pub(crate) struct SwitcherState {
 	slug: RwSignal<String>,
 	/// Why choosing or joining failed.
 	problem: RwSignal<Option<ErrorResponse>>,
+	/// The organization the person just asked to join.
+	requested: RwSignal<Option<String>>,
 }
 
 impl SwitcherState {
@@ -553,20 +628,30 @@ impl SwitcherState {
 				|| (),
 				QueryObserverOptions::default().with_enabled(listing),
 			),
+			suggestions: use_query_with(
+				organization_suggestions(),
+				|| (),
+				QueryObserverOptions::default().with_enabled(listing),
+			),
 			choose: use_mutation(choose_organization()),
 			create: use_mutation(create_organization()),
 			join: use_mutation(accept_my_invitation()),
+			join_suggested: use_mutation(join_organization()),
 			open,
 			creating,
 			managing,
 			name: RwSignal::new(String::new()),
 			slug: RwSignal::new(String::new()),
 			problem: RwSignal::new(None),
+			requested: RwSignal::new(None),
 		}
 	}
 
 	fn is_busy(&self) -> bool {
-		self.choose.is_pending() || self.create.is_pending() || self.join.is_pending()
+		self.choose.is_pending()
+			|| self.create.is_pending()
+			|| self.join.is_pending()
+			|| self.join_suggested.is_pending()
 	}
 
 	/// Has the session work in `organization`, or in none, then closes the
@@ -608,6 +693,38 @@ impl SwitcherState {
 					if let Some(switched) = switched {
 						switched(Some(ActiveOrganization::from(args.data)));
 					}
+				})
+				.on_error(move |args| this.problem.set(Some(args.error))),
+		);
+	}
+
+	/// Joins an organization the person's address lets them join, which the
+	/// session then works in; or asks to, and says so.
+	fn join_suggested(
+		&self,
+		organization: Id<Organization>,
+		name: &str,
+		switched: Option<Switched>,
+	) {
+		if self.is_busy() {
+			return;
+		}
+
+		let this = *self;
+		let name = name.to_owned();
+		self.problem.set(None);
+		self.requested.set(None);
+		self.join_suggested.mutate_with(
+			organization,
+			MutateCallbacks::new()
+				.on_success(move |args| match args.data {
+					JoinOutcome::Joined { organization } => {
+						this.open.set(false);
+						if let Some(switched) = &switched {
+							switched(Some(ActiveOrganization::from(organization)));
+						}
+					}
+					JoinOutcome::Requested => this.requested.set(Some(name.clone())),
 				})
 				.on_error(move |args| this.problem.set(Some(args.error))),
 		);

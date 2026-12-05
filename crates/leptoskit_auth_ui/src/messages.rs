@@ -28,6 +28,7 @@ use std::sync::Arc;
 use std::sync::LazyLock;
 
 use leptoskit_auth::DeviceKind;
+use leptoskit_auth::DomainEnrollment;
 use leptoskit_auth::ErrorResponse;
 use leptoskit_auth::EventKind;
 use leptoskit_auth::Factor;
@@ -917,6 +918,27 @@ pub trait Messages: Send + Sync + 'static {
 	fn join(&self) -> String {
 		"Join".to_owned()
 	}
+	/// Organizations the person may join, or ask to, by their address at a
+	/// domain it verified, in the organization menu.
+	fn suggestions_title(&self) -> String {
+		"Suggestions".to_owned()
+	}
+	/// Why an organization is suggested: the domain of the person's
+	/// address.
+	fn suggested_for(&self, domain: &str) -> String {
+		format!("For people at {domain}")
+	}
+	fn request_to_join(&self) -> String {
+		"Request to join".to_owned()
+	}
+	/// A suggestion the person asked to join, waiting for an answer.
+	fn requested_badge(&self) -> String {
+		"Requested".to_owned()
+	}
+	/// What asking to join did.
+	fn join_requested(&self, organization: &str) -> String {
+		format!("You asked to join {organization}. Someone there will answer.")
+	}
 
 	// The organization page.
 	fn organization_title(&self) -> String {
@@ -1033,6 +1055,135 @@ pub trait Messages: Send + Sync + 'static {
 	}
 	fn revoke_invitation_label(&self, email: &str) -> String {
 		format!("Revoke the invitation to {email}")
+	}
+	fn requests_title(&self) -> String {
+		"Requests".to_owned()
+	}
+	fn requests_description(&self) -> String {
+		"People at your verified domains who asked to join. Accepting gives them the default role."
+			.to_owned()
+	}
+	/// When someone asked to join.
+	fn requested_on(&self, date: &str) -> String {
+		format!("Asked {date}")
+	}
+	fn accept(&self) -> String {
+		"Accept".to_owned()
+	}
+	fn accept_request_label(&self, who: &str) -> String {
+		format!("Accept the request from {who}")
+	}
+	fn decline_request_label(&self, who: &str) -> String {
+		format!("Decline the request from {who}")
+	}
+
+	// An organization's verified domains, on its General page.
+	fn domains_title(&self) -> String {
+		"Verified domains".to_owned()
+	}
+	fn domains_description(&self) -> String {
+		"People with a confirmed address at these domains can join, or ask to, without an \
+		 invitation. Verify each one with an address there or a DNS record."
+			.to_owned()
+	}
+	fn no_domains(&self) -> String {
+		"No domains yet.".to_owned()
+	}
+	fn verified_badge(&self) -> String {
+		"Verified".to_owned()
+	}
+	fn unverified_badge(&self) -> String {
+		"Unverified".to_owned()
+	}
+	/// A domain someone proved they get mail at.
+	fn domain_verified_by_email(&self, date: &str) -> String {
+		format!("Verified by email on {date}")
+	}
+	/// A domain a DNS record proved the organization controls.
+	fn domain_verified_by_dns(&self, date: &str) -> String {
+		format!("Verified by DNS on {date}")
+	}
+	/// A domain another organization proved by DNS, whose settings win.
+	fn domain_owned_elsewhere(&self) -> String {
+		"Another organization verified this domain by DNS, so its setting applies until you \
+		 verify it by DNS too."
+			.to_owned()
+	}
+	/// How people with an address at a domain join, as its menu shows it.
+	fn enrollment(&self, enrollment: DomainEnrollment) -> String {
+		match enrollment {
+			DomainEnrollment::Manual => "Invitation only",
+			DomainEnrollment::AutomaticInvitation => "Anyone there can join",
+			DomainEnrollment::AutomaticSuggestion => "Anyone there can ask to join",
+		}
+		.to_owned()
+	}
+	/// The button that opens a domain's enrollment menu.
+	fn enrollment_of(&self, domain: &str) -> String {
+		format!("How people at {domain} join")
+	}
+	fn add_domain(&self) -> String {
+		"Add domain".to_owned()
+	}
+	fn domain_label(&self) -> String {
+		"Domain".to_owned()
+	}
+	fn domain_hint(&self) -> String {
+		"Your organization's email domain, such as acme.com. Public ones like gmail.com can't \
+		 be added."
+			.to_owned()
+	}
+	fn add(&self) -> String {
+		"Add".to_owned()
+	}
+	fn verify(&self) -> String {
+		"Verify".to_owned()
+	}
+	fn verify_by_dns(&self) -> String {
+		"Verify by DNS".to_owned()
+	}
+	fn verify_domain_label(&self, domain: &str) -> String {
+		format!("Verify {domain}")
+	}
+	fn remove_domain_label(&self, domain: &str) -> String {
+		format!("Remove {domain}")
+	}
+	/// The first way to verify a domain: a code at an address there.
+	fn domain_email_hint(&self, domain: &str) -> String {
+		format!("Get a code at an address at {domain}.")
+	}
+	fn domain_code_sent(&self, email: &str) -> String {
+		format!("We sent a code to {email}. Enter it to verify the domain.")
+	}
+	/// The other way: a DNS record. `verified` when an address there
+	/// verified it already, and DNS would make its setting win.
+	fn domain_dns_hint(&self, domain: &str, verified: bool) -> String {
+		if verified {
+			format!(
+				"Add this TXT record to {domain}'s DNS, then check it. Verifying by DNS has \
+				 your setting win over any other organization's."
+			)
+		} else {
+			format!(
+				"Or add this TXT record to {domain}'s DNS, then check it. It can take a few \
+				 minutes to show."
+			)
+		}
+	}
+	fn dns_record_type(&self) -> String {
+		"Type".to_owned()
+	}
+	fn dns_record_name(&self) -> String {
+		"Name".to_owned()
+	}
+	fn dns_record_value(&self) -> String {
+		"Value".to_owned()
+	}
+	fn check_dns_record(&self) -> String {
+		"Check DNS record".to_owned()
+	}
+	fn domain_verified(&self, domain: &str) -> String {
+		format!("{domain} is verified.")
 	}
 
 	// The page an invitation's link opens.
