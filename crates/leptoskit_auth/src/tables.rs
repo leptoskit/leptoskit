@@ -868,6 +868,20 @@ pub enum SsoProtocol {
 	Saml,
 }
 
+/// How a SAML identity provider takes sign-in requests. The API and the
+/// database spell it `redirect` or `post`.
+#[derive(Enum, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SamlBinding {
+	/// HTTP-Redirect: the browser is sent to the SSO URL with the request
+	/// in its query. Every identity provider takes requests this way, as
+	/// SAML's conformance rules require.
+	#[default]
+	Redirect,
+	/// HTTP-POST: a page on this site posts the request to the SSO URL, for
+	/// an identity provider whose metadata offers no other way.
+	Post,
+}
+
 /// An organization's single sign-on: its people sign in at their company's
 /// identity provider, such as Okta or Entra ID, over OpenID Connect or
 /// SAML. Only addresses at the domains the organization proved by DNS sign
@@ -900,10 +914,12 @@ pub struct SsoConnection {
 	pub client_secret: Option<Vec<u8>>,
 	/// Whether people sign in through it now.
 	pub enabled: bool,
-	/// SAML: where the identity provider takes sign-in requests, by HTTP
-	/// redirect.
+	/// SAML: where the identity provider takes sign-in requests.
 	#[db(max_len = 2048)]
 	pub sso_url: Option<String>,
+	/// SAML: how it takes them there.
+	#[db(default = "redirect")]
+	pub sso_binding: SamlBinding,
 	/// SAML: the certificates whose keys may sign its responses, as PEM:
 	/// more than one while it rotates its key.
 	#[db(max_len = 32768)]

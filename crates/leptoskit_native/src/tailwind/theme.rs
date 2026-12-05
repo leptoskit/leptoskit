@@ -51,6 +51,7 @@ thread_local! {
 		const { RefCell::new(HashMap::with_hasher(FastHash::new())) };
 	#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
 	static ALLOWED_CLASSES: RefCell<Vec<Box<str>>> = const { RefCell::new(Vec::new()) };
+	#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
 	static ALLOW_UNKNOWN_CLASSES: Cell<bool> = const { Cell::new(false) };
 }
 

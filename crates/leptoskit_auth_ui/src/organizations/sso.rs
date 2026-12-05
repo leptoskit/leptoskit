@@ -13,6 +13,7 @@ use leptoskit_auth::ErrorResponse;
 use leptoskit_auth::MANAGE_SSO;
 use leptoskit_auth::Organization;
 use leptoskit_auth::OrganizationSso;
+use leptoskit_auth::SamlBinding;
 use leptoskit_auth::SamlServiceProvider;
 use leptoskit_auth::SaveSsoConnection;
 use leptoskit_auth::SsoConnectionInfo;
@@ -76,6 +77,8 @@ struct Draft {
 	metadata: String,
 	/// SAML: where the provider takes sign-in requests.
 	sso_url: String,
+	/// SAML: how it takes them there.
+	binding: SamlBinding,
 	/// SAML: new certificates, as PEM; empty keeps those saved.
 	certificates: String,
 	/// Whether certificates are saved, which leaving them empty keeps.
@@ -92,6 +95,7 @@ impl Draft {
 			issuer: connection.issuer.clone(),
 			client_id: connection.client_id.clone().unwrap_or_default(),
 			sso_url: connection.sso_url.clone().unwrap_or_default(),
+			binding: connection.sso_binding,
 			has_certificates: !connection.certificates.is_empty(),
 			trust_idp_mfa: connection.trust_idp_mfa,
 			..Self::default()
@@ -163,6 +167,7 @@ impl Draft {
 				None => SaveSsoConnection {
 					issuer: self.issuer.trim().to_owned(),
 					sso_url: given(&self.sso_url),
+					sso_binding: Some(self.binding),
 					certificates: given(&self.certificates),
 					..base
 				},
@@ -386,6 +391,9 @@ impl SsoState {
 					.map(|client_id| messages.sso_client_id(client_id)),
 				SsoProtocol::Saml => Some(messages.sso_protocol(SsoProtocol::Saml)),
 			},
+			(connection.protocol == SsoProtocol::Saml
+				&& connection.sso_binding == SamlBinding::Post)
+				.then(|| messages.sso_requests_posted()),
 			Some(if connection.trust_idp_mfa {
 				messages.sso_trusts_provider_mfa()
 			} else {
@@ -505,7 +513,16 @@ impl SsoState {
 
 		match draft.protocol {
 			SsoProtocol::Oidc => fields.extend(form.oidc_fields(draft, connection)),
-			SsoProtocol::Saml => fields.extend(form.saml_fields(draft)),
+			SsoProtocol::Saml => {
+				let [metadata, issuer, sso_url, certificates] = form.saml_fields(draft);
+				fields.extend([
+					metadata,
+					issuer,
+					sso_url,
+					self.binding_field(draft),
+					certificates,
+				]);
+			}
 		}
 
 		fields.push(self.second_step_field(draft));
@@ -617,6 +634,45 @@ impl SsoState {
 				.child(chooser)
 				.child(menu)
 				.child(Text(messages.sso_second_step_hint()).class(appearance.class(Part::Hint))),
+		)
+	}
+
+	/// How a SAML provider takes sign-in requests.
+	fn binding_field(&self, draft: &Draft) -> Element {
+		let appearance = use_appearance();
+		let messages = use_messages();
+		let editing = self.editing;
+		let choices = [SamlBinding::Redirect, SamlBinding::Post]
+			.into_iter()
+			.map(|binding| Choice {
+				label: messages.sso_binding(binding),
+				value: binding,
+				current: binding == draft.binding,
+			})
+			.collect();
+		let [chooser, menu] = choice_menu(
+			"lk-sso-binding",
+			messages.sso_binding_label(),
+			messages.sso_binding(draft.binding),
+			choices,
+			self.open,
+			!self.is_busy(),
+			move |binding| {
+				editing.update(|draft| {
+					if let Some(draft) = draft {
+						draft.binding = binding;
+					}
+				});
+			},
+		);
+
+		field(
+			messages.sso_binding_label(),
+			View()
+				.class(appearance.class(Part::Field))
+				.child(chooser)
+				.child(menu)
+				.child(Text(messages.sso_binding_hint()).class(appearance.class(Part::Hint))),
 		)
 	}
 
@@ -963,6 +1019,7 @@ fn service_provider(saml: &SamlServiceProvider) -> [Element; 2] {
 
 #[cfg(test)]
 mod tests {
+	use leptoskit_auth::SamlBinding;
 	use leptoskit_auth::SsoProtocol;
 
 	use super::Draft;
@@ -975,6 +1032,7 @@ mod tests {
 			metadata: " https://acme.okta.com/metadata ".into(),
 			issuer: "http://www.okta.com/old".into(),
 			sso_url: "https://acme.okta.com/old".into(),
+			binding: SamlBinding::Post,
 			has_certificates: true,
 			trust_idp_mfa: true,
 			..Draft::default()
@@ -989,6 +1047,7 @@ mod tests {
 		);
 		assert_eq!(save.issuer, "", "the metadata's issuer wins");
 		assert_eq!(save.sso_url, None);
+		assert_eq!(save.sso_binding, None, "the metadata says how");
 		assert_eq!(save.certificates, None);
 		assert!(save.enabled && save.trust_idp_mfa);
 	}
@@ -1000,6 +1059,7 @@ mod tests {
 			name: "Okta".into(),
 			issuer: " http://www.okta.com/exk1 ".into(),
 			sso_url: "https://acme.okta.com/sso".into(),
+			binding: SamlBinding::Post,
 			has_certificates: true,
 			..Draft::default()
 		};
@@ -1010,6 +1070,7 @@ mod tests {
 		assert_eq!(save.metadata, None);
 		assert_eq!(save.issuer, "http://www.okta.com/exk1");
 		assert_eq!(save.sso_url.as_deref(), Some("https://acme.okta.com/sso"));
+		assert_eq!(save.sso_binding, Some(SamlBinding::Post));
 		assert_eq!(save.certificates, None, "the saved ones are kept");
 		assert!(!save.enabled);
 		assert!(

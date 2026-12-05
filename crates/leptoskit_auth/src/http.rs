@@ -2398,6 +2398,36 @@ async fn provider_callback_post(
 
 /// The page that posts a provider's answer again, from this site.
 fn repost(provider: &str, params: &crate::CallbackParams) -> Response {
+	let fields = [
+		("code", &params.code),
+		("state", &params.state),
+		("error", &params.error),
+		("user", &params.user),
+		("SAMLResponse", &params.saml_response),
+	];
+	let fields: Vec<_> = fields
+		.iter()
+		.filter_map(|(name, value)| Some((*name, value.as_deref()?)))
+		.collect();
+	// `no-referrer` would send `Origin: null`, which the post back needs.
+	auto_post(
+		&format!("/auth/callback/{provider}"),
+		&fields,
+		"form-action 'self'",
+		"same-origin",
+	)
+}
+
+/// A page that posts `fields` to `action` at once, or when its button is
+/// pressed where scripts don't run. Its script is the only one its
+/// `Content-Security-Policy` lets run, with `policy` added; it's never
+/// kept in a cache; and `referrer` is its `Referrer-Policy`.
+fn auto_post(
+	action: &str,
+	fields: &[(&str, &str)],
+	policy: &str,
+	referrer: &'static str,
+) -> Response {
 	use base64::Engine;
 	use sha2::Digest;
 
@@ -2405,26 +2435,14 @@ fn repost(provider: &str, params: &crate::CallbackParams) -> Response {
 	let hash = base64::engine::general_purpose::STANDARD.encode(sha2::Sha256::digest(SCRIPT));
 	let mut page =
 		String::from("<!doctype html><meta charset=utf-8><title>Signing in…</title><body>");
-	let _ = write!(
-		page,
-		"<form method=post action=\"/auth/callback/{}\">",
-		escape(provider)
-	);
+	let _ = write!(page, "<form method=post action=\"{}\">", escape(action));
 
-	for (name, value) in [
-		("code", &params.code),
-		("state", &params.state),
-		("error", &params.error),
-		("user", &params.user),
-		("SAMLResponse", &params.saml_response),
-	] {
-		if let Some(value) = value {
-			let _ = write!(
-				page,
-				"<input type=hidden name={name} value=\"{}\">",
-				escape(value)
-			);
-		}
+	for (name, value) in fields {
+		let _ = write!(
+			page,
+			"<input type=hidden name={name} value=\"{}\">",
+			escape(value)
+		);
 	}
 
 	let _ = write!(
@@ -2433,19 +2451,14 @@ fn repost(provider: &str, params: &crate::CallbackParams) -> Response {
 	);
 	let mut response = Html(page).into_response();
 	let headers = response.headers_mut();
+	let policy =
+		format!("default-src 'none'; script-src 'sha256-{hash}'; base-uri 'none'; {policy}");
 	headers.insert(
 		header::CONTENT_SECURITY_POLICY,
-		HeaderValue::from_str(&format!(
-			"default-src 'none'; script-src 'sha256-{hash}'; form-action 'self'"
-		))
-		.expect("the policy is ASCII"),
+		HeaderValue::from_str(policy.trim_end_matches([';', ' '])).expect("the policy is ASCII"),
 	);
 	headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-	// `no-referrer` would send `Origin: null`, which the post back needs.
-	headers.insert(
-		header::REFERRER_POLICY,
-		HeaderValue::from_static("same-origin"),
-	);
+	headers.insert(header::REFERRER_POLICY, HeaderValue::from_static(referrer));
 	response
 }
 
@@ -3120,6 +3133,7 @@ fn sso_routes(router: Router<Auth>) -> Router<Auth> {
 			post(test_organization_sso),
 		)
 		.route("/auth/sso/lookup", post(sso_lookup))
+		.route("/auth/sso/request", get(saml_request))
 		.route("/auth/sso/{id}/metadata", get(saml_metadata))
 }
 
@@ -3326,6 +3340,54 @@ async fn saml_metadata(
 #[cfg(all(feature = "organizations", feature = "oauth", not(feature = "saml")))]
 #[allow(clippy::unused_async, reason = "it stands in for SAML")]
 async fn saml_metadata() -> Result<Response, AuthError> {
+	Err(AuthError::NotFound)
+}
+
+/// The query of `GET /auth/sso/request`.
+#[cfg(all(feature = "organizations", feature = "saml"))]
+#[derive(serde::Deserialize)]
+struct SamlRequestQuery {
+	/// The request, sealed.
+	#[serde(default)]
+	r: String,
+}
+
+/// Sends a sign-in request to an identity provider that takes requests
+/// only by HTTP POST: a page that posts it there, as the sign-in's start
+/// sealed it in the query. The identity provider is another site, which
+/// may send the browser on to another again, so where the form may go
+/// isn't limited, and the page sends no `Referer`.
+#[cfg(all(feature = "organizations", feature = "saml"))]
+async fn saml_request(State(auth): State<Auth>, Query(query): Query<SamlRequestQuery>) -> Response {
+	if let Ok(post) = auth.saml_post(&query.r) {
+		return auto_post(
+			&post.sso_url,
+			&[
+				("SAMLRequest", &post.request),
+				("RelayState", &post.relay_state),
+			],
+			"",
+			"no-referrer",
+		);
+	}
+
+	let mut response = (
+		StatusCode::BAD_REQUEST,
+		Html(
+			"<!doctype html><meta charset=utf-8><title>This sign-in has expired</title>\
+			 <p>This sign-in has expired. Go back and start it again.</p>",
+		),
+	)
+		.into_response();
+	response
+		.headers_mut()
+		.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+	response
+}
+
+#[cfg(all(feature = "organizations", feature = "oauth", not(feature = "saml")))]
+#[allow(clippy::unused_async, reason = "it stands in for SAML")]
+async fn saml_request() -> Result<Response, AuthError> {
 	Err(AuthError::NotFound)
 }
 

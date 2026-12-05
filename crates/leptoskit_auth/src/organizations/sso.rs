@@ -76,6 +76,7 @@ struct Settings {
 	/// The client secret, sealed.
 	client_secret: Option<Vec<u8>>,
 	sso_url: Option<String>,
+	sso_binding: crate::SamlBinding,
 	certificates: Option<String>,
 }
 
@@ -175,6 +176,7 @@ impl Auth {
 						|| row.issuer != settings.issuer
 						|| row.client_id != settings.client_id
 						|| row.sso_url != settings.sso_url
+						|| row.sso_binding != settings.sso_binding
 						|| row.certificates != settings.certificates
 						|| (settings.protocol == SsoProtocol::Oidc && save.client_secret.is_some());
 					let mut update = SsoConnection::update();
@@ -203,6 +205,7 @@ impl Auth {
 							settings.client_secret.clone(),
 						)
 						.set(|connection| connection.sso_url, settings.sso_url.clone())
+						.set(|connection| connection.sso_binding, settings.sso_binding)
 						.set(
 							|connection| connection.certificates,
 							settings.certificates.clone(),
@@ -222,6 +225,7 @@ impl Auth {
 						client_id: settings.client_id.clone(),
 						client_secret: settings.client_secret.clone(),
 						sso_url: settings.sso_url.clone(),
+						sso_binding: settings.sso_binding,
 						certificates: settings.certificates.clone(),
 						enabled: save.enabled,
 						trust_idp_mfa: save.trust_idp_mfa,
@@ -324,13 +328,14 @@ impl Auth {
 			client_id: Some(client_id.to_owned()),
 			client_secret,
 			sso_url: None,
+			sso_binding: crate::SamlBinding::default(),
 			certificates: None,
 		})
 	}
 
 	/// The settings of a SAML connection, checked: the entity ID, SSO URL,
 	/// and certificates given, or else read from the metadata, or else the
-	/// ones kept.
+	/// ones kept. The binding goes with the SSO URL, unless it's given.
 	#[cfg(feature = "saml")]
 	async fn saml_settings(
 		&self,
@@ -385,12 +390,23 @@ impl Auth {
 			.ok_or(AuthError::organization_refused(
 				"enter the identity provider's entity ID, or its metadata",
 			))?;
-		let sso_url = given(save.sso_url.as_deref())
-			.or_else(|| metadata.as_ref().map(|read| read.sso_url.clone()))
-			.or_else(|| kept.and_then(|row| row.sso_url.clone()))
+		let (sso_url, sso_binding) = given(save.sso_url.as_deref())
+			.map(|url| {
+				let binding = kept
+					.filter(|row| row.sso_url.as_ref() == Some(&url))
+					.map(|row| row.sso_binding);
+				(url, binding.unwrap_or_default())
+			})
+			.or_else(|| {
+				metadata
+					.as_ref()
+					.map(|read| (read.sso_url.clone(), read.binding))
+			})
+			.or_else(|| kept.and_then(|row| Some((row.sso_url.clone()?, row.sso_binding))))
 			.ok_or(AuthError::organization_refused(
 				"enter the identity provider's single sign-on URL, or its metadata",
 			))?;
+		let sso_binding = save.sso_binding.unwrap_or(sso_binding);
 		let certificates = given(save.certificates.as_deref())
 			.or_else(|| metadata.as_ref().map(|read| read.certificates.clone()))
 			.or_else(|| kept.and_then(|row| row.certificates.clone()))
@@ -434,6 +450,7 @@ impl Auth {
 			client_id: None,
 			client_secret: None,
 			sso_url: Some(sso_url),
+			sso_binding,
 			certificates: Some(pems.concat()),
 		})
 	}
@@ -695,6 +712,7 @@ impl Auth {
 					name: row.name,
 					entity_id: row.issuer,
 					sso_url: row.sso_url.ok_or(AuthError::UnknownProvider)?,
+					binding: row.sso_binding,
 					keys,
 				})))
 			}
@@ -846,6 +864,7 @@ impl Auth {
 				client_id: row.client_id.clone(),
 				has_secret: row.client_secret.is_some(),
 				sso_url: row.sso_url.clone(),
+				sso_binding: row.sso_binding,
 				certificates: certificates_of(row),
 				enabled: row.enabled,
 				trust_idp_mfa: row.trust_idp_mfa,
