@@ -271,3 +271,18 @@ impl ::leptoskit_router::Render for Route {
         }
     }
 }
+/// Wraps `view` in the top-level `+html.rs` document shell for server
+/// rendering.
+#[allow(dead_code, reason = "client-rendered apps do not need the SSR document shell")]
+pub fn html_shell(
+    _navigation: &Navigation,
+    _view: ::leptoskit_router::__private::Element,
+) -> ::leptoskit_router::__private::Element {
+    ::leptoskit_router::__private::IntoView::into_view(html::html())
+}
+/// Renders the router's current route wrapped in the top-level
+/// `+html.rs` document shell for server rendering.
+#[allow(dead_code, reason = "client-rendered apps do not need the SSR document shell")]
+pub fn render_html(navigation: &Navigation) -> ::leptoskit_router::__private::Element {
+    html_shell(navigation, navigation.render())
+}

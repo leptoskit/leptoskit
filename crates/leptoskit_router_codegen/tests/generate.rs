@@ -575,3 +575,143 @@ fn names_that_are_not_utf8_are_reported() {
 	let error = leptoskit_router_codegen::generate(&tree.dir()).expect_err("not UTF-8");
 	assert!(error.to_string().contains("must be UTF-8"), "{error}");
 }
+
+#[test]
+fn html_shell_emits_and_compiles_with_props_and_rejects_bad_props() {
+	let tree = Tree::new(&[
+		("index.rs", PAGE),
+		(
+			"+html.rs",
+			"#[component]\npub fn Html(children: Children, route: &Route, navigation: &Navigation) \
+			 {}",
+		),
+	]);
+	let generated = leptoskit_router_codegen::generate(&tree.dir()).expect("valid tree");
+	assert!(generated.source.contains("pub fn html_shell("));
+	assert!(generated.source.contains("pub fn render_html("));
+	assert!(
+		generated.source.contains("html::Html("),
+		"{}",
+		generated.source
+	);
+	assert!(
+		generated
+			.source
+			.contains("::leptoskit_router::__private::Fragment::new().with(view)"),
+		"{}",
+		generated.source
+	);
+	assert!(generated.source.contains("&route"), "{}", generated.source);
+
+	// Verify the emitted `html_shell` and `render_html` items compile cleanly
+	// under `rustc -Dwarnings` with both props-taking and 0-arg `+html.rs`.
+	for (label, html_src, stub_sig) in [
+		(
+			"with_props",
+			"#[component]\npub fn Html(children: Children, route: &Route, navigation: &Navigation) \
+			 {}",
+			"#[allow(non_snake_case)] pub fn Html(_c: super::Fragment, _r: &super::Route, _n: \
+			 &super::Navigation) -> super::Element { super::Element }",
+		),
+		(
+			"zero_args",
+			"pub fn html() {}",
+			"pub fn html() -> super::Element { super::Element }",
+		),
+	] {
+		let case = Tree::new(&[("index.rs", PAGE), ("+html.rs", html_src)]);
+		let out = leptoskit_router_codegen::generate(&case.dir()).expect("valid tree");
+		let syntax = syn::parse_file(&out.source).expect("parse generated");
+		let helpers: Vec<_> = syntax
+			.items
+			.iter()
+			.filter(|item| {
+				matches!(
+					item,
+					syn::Item::Fn(f) if f.sig.ident == "html_shell" || f.sig.ident == "render_html"
+				)
+			})
+			.collect();
+		assert_eq!(
+			helpers.len(),
+			2,
+			"{label}: expected html_shell + render_html"
+		);
+		let helpers_code = quote::quote!(#(#helpers)*).to_string();
+
+		let dir = case.project.path().join(label);
+		std::fs::create_dir(&dir).unwrap();
+		let src = dir.join("lib.rs");
+		std::fs::write(
+			&src,
+			format!(
+				r"
+extern crate self as leptoskit_router;
+pub struct Element;
+pub struct Fragment;
+impl Fragment {{
+    pub fn new() -> Self {{ Self }}
+    pub fn with(self, _: Element) -> Self {{ self }}
+}}
+pub trait IntoView {{ fn into_view(self) -> Element; }}
+impl IntoView for Element {{ fn into_view(self) -> Element {{ self }} }}
+pub mod __private {{
+    pub use super::{{Element, Fragment, IntoView}};
+}}
+#[derive(Clone)]
+pub struct Route;
+pub struct Navigation;
+impl Navigation {{
+    pub fn current(&self) -> Route {{ Route }}
+    pub fn render(&self) -> Element {{ Element }}
+}}
+mod html {{
+    {stub_sig}
+}}
+{helpers_code}
+pub fn use_shell(nav: &Navigation) -> Element {{ render_html(nav) }}
+"
+			),
+		)
+		.unwrap();
+		let output = std::process::Command::new("rustc")
+			.args(["--edition=2024", "--crate-type=lib", "-Dwarnings"])
+			.arg("--out-dir")
+			.arg(&dir)
+			.arg(&src)
+			.output()
+			.expect("rustc");
+		assert!(
+			output.status.success(),
+			"{label} failed to compile:\n{}",
+			String::from_utf8_lossy(&output.stderr)
+		);
+	}
+
+	// Invalid props on `+html.rs` produce clear diagnostics.
+	let bad = Tree::new(&[
+		("index.rs", PAGE),
+		(
+			"+html.rs",
+			"pub fn html(children: &Children, theme: String) {}",
+		),
+	]);
+	let messages: Vec<String> = leptoskit_router_codegen::generate(&bad.dir())
+		.expect_err("invalid +html.rs props")
+		.0
+		.iter()
+		.map(|d| d.relative_to(&bad.dir()))
+		.collect();
+	assert!(
+		messages
+			.iter()
+			.any(|m| m.contains("takes `children` by reference")),
+		"{messages:?}"
+	);
+	assert!(
+		messages
+			.iter()
+			.any(|m| m.contains("takes `theme`, but `+html.rs` receives only")),
+		"{messages:?}"
+	);
+}

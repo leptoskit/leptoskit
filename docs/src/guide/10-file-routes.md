@@ -102,7 +102,7 @@ The generator reads these names from each file without running it:
 | `load`, `prerender`                         | route files  | data and static parameters                   |
 | `navigator`, `redirect`                     | `_layout.rs` | the directory's navigator and guard          |
 
-Only `pub` items are exports: a private function is the file's own helper, whatever its name. A capitalised export without `#[component]`, both spellings in one file, or a `_layout.rs` without a `layout`, is an error. The router renders `page`, `layout`, and `navigator` today; `redirect`, `load`, and the other hooks are recognised and checked now, and the router uses them as it gains those features.
+Only `pub` items are exports: a private function is the file's own helper, whatever its name. A capitalised export without `#[component]`, both spellings in one file, or a `_layout.rs` without a `layout`, is an error. The router renders `page`, `layout`, `navigator`, and a top-level `+html.rs` document shell today (`routes::html_shell(&navigation, view)` and `routes::render_html(&navigation)`); `redirect`, `load`, and the other hooks are recognised and checked now, and the router uses them as it gains those features.
 
 ## Navigators
 
