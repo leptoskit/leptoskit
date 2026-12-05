@@ -439,7 +439,9 @@ pub struct ProcessFacts {
 
 /// One migration the built server carries: its name and checksum, as
 /// `leptoskit_db` records them.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[derive(
+	Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 pub struct MigrationFingerprint {
 	pub name: String,
 	pub checksum: String,
@@ -579,28 +581,73 @@ pub const MAX_BUILD_STEPS: usize = 200;
 /// a longer one is cut, saying so.
 pub const MAX_BUILD_STEP_NAME: usize = 500;
 
+/// The most bytes any one text of a build report keeps: a migration's name
+/// and checksum, a process's name, a command word, an argument, a ready or
+/// live path, an image repository, a web asset's path. A checksum is 64 hex
+/// digits and the rest name things the plan already said, so this keeps any
+/// honest one whole.
+pub const MAX_BUILD_TEXT: usize = 500;
+
+/// The most migrations a build report keeps: the schema check compares them
+/// against the database's history in order, so the first ones are kept and
+/// the rest are left out, and a report cut like this fails the check rather
+/// than inventing history. The platform's own apps carry a few dozen.
+pub const MAX_BUILD_MIGRATIONS: usize = 1_000;
+
+/// The most processes a build report keeps: the app, then each service the
+/// plan names. Past this many the rest are left out.
+pub const MAX_BUILD_PROCESSES: usize = 32;
+
 /// `name` cut to [`MAX_BUILD_STEP_NAME`] bytes at a character boundary,
 /// ending in `…` when it was cut: the ellipsis is part of the bound, so a
 /// cut name never runs past the one it documents.
 fn cut(name: &str) -> String {
-	if name.len() <= MAX_BUILD_STEP_NAME {
-		return name.to_owned();
+	cut_to(name, MAX_BUILD_STEP_NAME)
+}
+
+/// `text` cut to `max` bytes at a character boundary, ending in `…` when it
+/// was cut: the ellipsis is part of the bound, so a cut text never runs
+/// past the one it documents.
+fn cut_to(text: &str, max: usize) -> String {
+	if text.len() <= max {
+		return text.to_owned();
 	}
 
 	let suffix = '…';
-	let mut end = MAX_BUILD_STEP_NAME.saturating_sub(suffix.len_utf8());
+	let mut end = max.saturating_sub(suffix.len_utf8());
 
-	while !name.is_char_boundary(end) {
+	while !text.is_char_boundary(end) {
 		end -= 1;
 	}
 
-	format!("{}…", &name[..end])
+	format!("{}…", &text[..end])
+}
+
+/// `reason` with its control characters spaced, cut to `max` bytes at a
+/// character boundary: the way a publish's failure reason is kept.
+fn cut_reason(reason: &str, max: usize) -> String {
+	let mut reason: String = reason
+		.chars()
+		.map(|c| if c.is_control() { ' ' } else { c })
+		.collect();
+	let mut end = reason.len().min(max);
+
+	while !reason.is_char_boundary(end) {
+		end -= 1;
+	}
+
+	reason.truncate(end);
+	reason
 }
 
 impl BuildOutcome {
-	/// The outcome held to [`MAX_BUILD_STEPS`] steps, each name cut to
-	/// [`MAX_BUILD_STEP_NAME`] bytes, whatever the worker sent: when steps
-	/// are left out, the last one kept says how many.
+	/// The outcome held to its bounds, whatever the worker sent: at most
+	/// [`MAX_BUILD_STEPS`] steps, [`MAX_BUILD_MIGRATIONS`] migrations, and
+	/// [`MAX_BUILD_PROCESSES`] processes, every name, checksum, command
+	/// word, argument, and path cut to [`MAX_BUILD_TEXT`] bytes, and a
+	/// failure reason cut the way a publish's is. When steps are left out,
+	/// the last one kept says how many; migrations and processes keep the
+	/// first ones, in the order they apply and run.
 	#[must_use]
 	pub fn bounded(self) -> Self {
 		fn steps(mut steps: Vec<BuildStep>) -> Vec<BuildStep> {
@@ -625,16 +672,72 @@ impl BuildOutcome {
 			steps
 		}
 
+		fn migrations(mut migrations: Vec<MigrationFingerprint>) -> Vec<MigrationFingerprint> {
+			migrations.truncate(MAX_BUILD_MIGRATIONS);
+
+			for migration in &mut migrations {
+				migration.name = cut_to(&migration.name, MAX_BUILD_TEXT);
+				migration.checksum = cut_to(&migration.checksum, MAX_BUILD_TEXT);
+			}
+
+			migrations
+		}
+
+		fn processes(mut processes: Vec<ProcessFacts>) -> Vec<ProcessFacts> {
+			processes.truncate(MAX_BUILD_PROCESSES);
+
+			for process in &mut processes {
+				process.name = cut_to(&process.name, MAX_BUILD_TEXT);
+				process.ready_path = cut_to(&process.ready_path, MAX_BUILD_TEXT);
+				process.live_path = cut_to(&process.live_path, MAX_BUILD_TEXT);
+
+				for words in [&mut process.command, &mut process.args] {
+					for word in words.iter_mut() {
+						*word = cut_to(word, MAX_BUILD_TEXT);
+					}
+				}
+
+				if let Some(image) = &mut process.image {
+					image.repository = cut_to(&image.repository, MAX_BUILD_TEXT);
+				}
+			}
+
+			processes
+		}
+
+		fn web_assets(web_assets: Option<WebAssets>) -> Option<WebAssets> {
+			web_assets.map(|assets| match assets {
+				WebAssets::InImage { path } => WebAssets::InImage {
+					path: cut_to(&path, MAX_BUILD_TEXT),
+				},
+				WebAssets::Offloaded(mut offloaded) => {
+					offloaded.prefix = cut_to(&offloaded.prefix, MAX_BUILD_TEXT);
+					offloaded.manifest_digest = cut_to(&offloaded.manifest_digest, MAX_BUILD_TEXT);
+					offloaded.location = offloaded
+						.location
+						.take()
+						.map(|location| cut_to(&location, MAX_BUILD_TEXT));
+					WebAssets::Offloaded(offloaded)
+				}
+			})
+		}
+
 		match self {
 			Self::Succeeded(output) => Self::Succeeded(BuildServerOutput {
+				image: BuiltImage {
+					repository: cut_to(&output.image.repository, MAX_BUILD_TEXT),
+					digest: output.image.digest,
+				},
+				processes: processes(output.processes),
+				web_assets: web_assets(output.web_assets),
+				migrations: migrations(output.migrations),
 				steps: steps(output.steps),
-				..output
 			}),
 			Self::Failed {
 				reason,
 				steps: reported,
 			} => Self::Failed {
-				reason,
+				reason: cut_reason(&reason, MAX_PUBLISH_REASON),
 				steps: steps(reported),
 			},
 			Self::Stopped => Self::Stopped,
@@ -649,20 +752,9 @@ impl PublishOutcome {
 	pub fn bounded(self, stores: &[String]) -> Self {
 		match self {
 			Self::Published(report) => Self::Published(report.bounded(stores)),
-			Self::Failed { reason } => {
-				let mut reason: String = reason
-					.chars()
-					.map(|c| if c.is_control() { ' ' } else { c })
-					.collect();
-				let mut end = reason.len().min(MAX_PUBLISH_REASON);
-
-				while !reason.is_char_boundary(end) {
-					end -= 1;
-				}
-
-				reason.truncate(end);
-				Self::Failed { reason }
-			}
+			Self::Failed { reason } => Self::Failed {
+				reason: cut_reason(&reason, MAX_PUBLISH_REASON),
+			},
 			Self::Stopped => Self::Stopped,
 		}
 	}
@@ -1340,9 +1432,11 @@ pub async fn append_log(
 /// release may still send the outcome it saved: the control plane was
 /// waiting to learn it.
 ///
-/// A build's outcome is kept with at most [`MAX_BUILD_STEPS`] steps, each
-/// name at most [`MAX_BUILD_STEP_NAME`] bytes, whatever the worker sent; the
-/// last step kept says when any were left out.
+/// A build's outcome is held to its bounds, whatever the worker sent: at
+/// most [`MAX_BUILD_STEPS`] steps, [`MAX_BUILD_MIGRATIONS`] migrations, and
+/// [`MAX_BUILD_PROCESSES`] processes, every name, checksum, command word,
+/// argument, and path cut to [`MAX_BUILD_TEXT`] bytes; the last step kept
+/// says when any were left out.
 ///
 /// # Errors
 ///
@@ -1530,6 +1624,160 @@ mod tests {
 				.name
 				.contains("more steps not kept")
 		);
+	}
+
+	#[test]
+	fn a_build_outcome_within_its_bounds_is_kept_exactly() {
+		let digest = || Digest::parse(&format!("sha256:{}", "3a".repeat(32))).expect("a digest");
+		let outcome = BuildOutcome::Succeeded(BuildServerOutput {
+			image: BuiltImage {
+				repository: "registry.example.test/notes/server".to_owned(),
+				digest: digest(),
+			},
+			processes: vec![ProcessFacts {
+				name: "app".to_owned(),
+				image: None,
+				command: vec!["/app/server".to_owned()],
+				args: vec!["--listen".to_owned()],
+				port: 8080,
+				ready_path: "/readyz".to_owned(),
+				live_path: "/healthz".to_owned(),
+			}],
+			web_assets: Some(WebAssets::Offloaded(Box::new(OffloadedWebAssets {
+				prefix: "/pkg".to_owned(),
+				manifest_digest: format!("sha256:{}", "3a".repeat(32)),
+				file_count: 3,
+				total_bytes: 900,
+				location: Some("s3://assets/notes".to_owned()),
+			}))),
+			migrations: vec![MigrationFingerprint {
+				name: "0001_notes".to_owned(),
+				checksum: "cafe".to_owned(),
+			}],
+			steps: vec![BuildStep {
+				name: "cargo build".to_owned(),
+				millis: 1_200,
+				cached_percent: Some(80),
+			}],
+		});
+
+		assert_eq!(outcome.clone().bounded(), outcome);
+	}
+
+	#[test]
+	fn a_build_outcome_keeps_its_whole_report_inside_its_bounds() {
+		let long = "x".repeat(MAX_BUILD_TEXT * 2);
+		let migrations: Vec<MigrationFingerprint> = (0..=MAX_BUILD_MIGRATIONS)
+			.map(|n| MigrationFingerprint {
+				name: format!("{n:06}_{long}"),
+				checksum: format!("{n:064}{long}"),
+			})
+			.collect();
+		let processes: Vec<ProcessFacts> = (0..=MAX_BUILD_PROCESSES)
+			.map(|n| ProcessFacts {
+				name: format!("{n}_{long}"),
+				image: Some(BuiltImage {
+					repository: format!("{n}_{long}"),
+					digest: Digest::parse(&format!("sha256:{}", "3a".repeat(32)))
+						.expect("a digest"),
+				}),
+				command: vec![format!("/app/{n}/{long}")],
+				args: vec![format!("--listen={long}")],
+				port: 8080,
+				ready_path: format!("/ready{n}/{long}"),
+				live_path: format!("/live{n}/{long}"),
+			})
+			.collect();
+		let steps: Vec<BuildStep> = (0..=MAX_BUILD_STEPS)
+			.map(|n| BuildStep {
+				name: format!("{n}_{long}"),
+				millis: 0,
+				cached_percent: None,
+			})
+			.collect();
+
+		let BuildOutcome::Succeeded(output) = BuildOutcome::Succeeded(BuildServerOutput {
+			image: BuiltImage {
+				repository: format!("registry/{long}"),
+				digest: Digest::parse(&format!("sha256:{}", "3a".repeat(32))).expect("a digest"),
+			},
+			processes,
+			web_assets: Some(WebAssets::InImage {
+				path: format!("/pkg/{long}"),
+			}),
+			migrations,
+			steps,
+		})
+		.bounded() else {
+			panic!("a succeeded build stays succeeded");
+		};
+
+		// The first migrations, in the order they apply: the schema check
+		// reads the report's start against the database's history, and each
+		// name and checksum is cut, not dropped.
+		assert_eq!(output.migrations.len(), MAX_BUILD_MIGRATIONS);
+		assert_eq!(
+			output.migrations[0],
+			MigrationFingerprint {
+				name: cut_to(&format!("000000_{long}"), MAX_BUILD_TEXT),
+				checksum: cut_to(&format!("{}{long}", "0".repeat(64)), MAX_BUILD_TEXT),
+			}
+		);
+		assert!(
+			output
+				.migrations
+				.iter()
+				.all(|migration| migration.name.len() <= MAX_BUILD_TEXT
+					&& migration.checksum.len() <= MAX_BUILD_TEXT)
+		);
+
+		// The first processes, with every text cut and every number kept.
+		assert_eq!(output.processes.len(), MAX_BUILD_PROCESSES);
+		assert!(
+			output
+				.processes
+				.iter()
+				.enumerate()
+				.all(
+					|(n, process)| process.name == cut_to(&format!("{n}_{long}"), MAX_BUILD_TEXT)
+						&& process.command
+							== vec![cut_to(&format!("/app/{n}/{long}"), MAX_BUILD_TEXT)]
+						&& process.args
+							== vec![cut_to(&format!("--listen={long}"), MAX_BUILD_TEXT)]
+						&& process.port == 8080
+						&& process.image.as_ref().expect("an image").repository.len()
+							<= MAX_BUILD_TEXT
+				)
+		);
+
+		assert!(output.image.repository.len() <= MAX_BUILD_TEXT);
+		assert!(matches!(
+			&output.web_assets,
+			Some(WebAssets::InImage { path }) if path.len() <= MAX_BUILD_TEXT
+		));
+
+		// The steps keep their own bounds, as before.
+		assert_eq!(output.steps.len(), MAX_BUILD_STEPS);
+	}
+
+	#[test]
+	fn a_failed_build_keeps_its_reason_inside_the_bound() {
+		let BuildOutcome::Failed { reason, steps } = BuildOutcome::Failed {
+			reason: format!(
+				"boom {}\n\n{}",
+				"x".repeat(MAX_PUBLISH_REASON),
+				"y".repeat(500)
+			),
+			steps: Vec::new(),
+		}
+		.bounded() else {
+			panic!("a failed build stays failed");
+		};
+
+		assert!(reason.len() <= MAX_PUBLISH_REASON, "{}", reason.len());
+		assert!(reason.starts_with("boom "), "{reason}");
+		assert!(!reason.contains('\n'), "{reason}");
+		assert!(steps.is_empty());
 	}
 
 	#[test]

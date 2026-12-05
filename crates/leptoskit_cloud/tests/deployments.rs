@@ -132,6 +132,11 @@ async fn a_build_that_forgets_migrations_fails() {
 }
 
 #[tokio::test]
+async fn an_oversized_build_report_is_held_to_its_bounds() {
+	shipping::an_oversized_build_report_is_held_to_its_bounds(&support::app().await).await;
+}
+
+#[tokio::test]
 async fn races_have_one_winner() {
 	shipping::races_have_one_winner(&support::app().await).await;
 }
