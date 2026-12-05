@@ -790,6 +790,15 @@ mod billing {
 			billing::spend_cap_automatically_sleeps_and_resumes_environments(&app).await;
 		}
 	}
+
+	/// A scale edit can't wake an environment the spend cap put to sleep; the
+	/// sweep's resume does, once the cap no longer holds.
+	#[tokio::test]
+	async fn a_scale_edit_cannot_wake_a_spend_cap_suspended_environment() {
+		if let Some((_postgres, app)) = app().await {
+			billing::a_scale_edit_cannot_wake_a_spend_cap_suspended_environment(&app).await;
+		}
+	}
 }
 
 /// Subscriptions and the provider's events (`support/subscriptions.rs`), on
