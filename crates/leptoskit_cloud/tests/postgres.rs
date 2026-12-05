@@ -1560,6 +1560,15 @@ mod grants {
 	}
 
 	#[tokio::test]
+	async fn a_removed_or_demoted_personal_owner_cannot_redeem_an_invite() {
+		if let Some((_postgres, db)) = db().await {
+			let till = Till::default();
+			let app = support::app_with(db, grants::trialling_by_invite(&till)).await;
+			grants::a_removed_or_demoted_personal_owner_cannot_redeem_an_invite(&app).await;
+		}
+	}
+
+	#[tokio::test]
 	async fn metered_overage_skips_unpaid_grants_agreement_plans_and_expired_grants() {
 		if let Some((_postgres, db)) = db().await {
 			let till = Till::default();
