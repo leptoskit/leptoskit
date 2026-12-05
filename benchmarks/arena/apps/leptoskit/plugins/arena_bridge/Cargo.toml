@@ -22,7 +22,7 @@ rust-type = "desktop::Arena"
 guest = ["leptoskit_bridge/guest"]
 
 [dependencies]
-leptoskit_bridge = { version = "=0.4.0", path = "../../../../../../crates/leptoskit_bridge" }
+leptoskit_bridge = { version = "=0.5.0", path = "../../../../../../crates/leptoskit_bridge" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 serde_json = "1"

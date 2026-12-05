@@ -95,13 +95,13 @@ Legacy `view!` invocations targeting leptoskit components are reported at their 
 
 These rules inspect your builder trees directly, borrowed from rules React Native and Flutter teams rely on.
 
-| Rule             | Reports                                                                                                                               | Borrowed from                            |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
-| `redundant_view` | A `View` with no classes, props, or handlers that wraps one child. Use the child directly.                                            | Flutter's `avoid_unnecessary_containers` |
-| `spacer_view`    | An empty `View` sized only to push its siblings apart, such as `View().class("h-4")`. Use `gap-*` on the parent, or `Spacer()`.       | Flutter's `sized_box_for_whitespace`     |
-| `children_last`  | A builder property set after `.child(…)`. Set every property first, so a builder tree reads top-down consistently.                    | Flutter's `sort_child_properties_last`   |
-| `image_label`    | An `Image` with no accessible name. Describe it with `accessibility_label`, or mark decoration with `aria_hidden`.                    | React Native's accessibility lints       |
-| `color_literal`  | A color written out by hand, as `bg-[#1e293b]` or `Color::rgba(…)`, instead of a theme color. Off by default.                         | React Native's `no-color-literals`       |
+| Rule             | Reports                                                                                                                         | Borrowed from                            |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| `redundant_view` | A `View` with no classes, props, or handlers that wraps one child. Use the child directly.                                      | Flutter's `avoid_unnecessary_containers` |
+| `spacer_view`    | An empty `View` sized only to push its siblings apart, such as `View().class("h-4")`. Use `gap-*` on the parent, or `Spacer()`. | Flutter's `sized_box_for_whitespace`     |
+| `children_last`  | A builder property set after `.child(…)`. Set every property first, so a builder tree reads top-down consistently.              | Flutter's `sort_child_properties_last`   |
+| `image_label`    | An `Image` with no accessible name. Describe it with `accessibility_label`, or mark decoration with `aria_hidden`.              | React Native's accessibility lints       |
+| `color_literal`  | A color written out by hand, as `bg-[#1e293b]` or `Color::rgba(…)`, instead of a theme color. Off by default.                   | React Native's `no-color-literals`       |
 
 ```rust,ignore
 // warning[leptoskit::image_label]: this image has no accessible name
