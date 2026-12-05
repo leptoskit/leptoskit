@@ -633,6 +633,10 @@ pub enum BuildSandboxProfile {
 	HardenedContainer,
 	/// External microVM runner (such as `Firecracker`, `Kata`, or a `bwrap`
 	/// wrapper invoked via `LEPTOSKIT_CLOUD_BUILDER_SANDBOX_RUNNER`).
+	///
+	/// Not delivered: nothing ships a microVM runner in the build-worker
+	/// image, so selecting it fails validation rather than generating build
+	/// workers that run tenant builds unsandboxed.
 	#[serde(rename = "external-microvm")]
 	ExternalMicroVm,
 }
@@ -733,6 +737,18 @@ impl ScalingConfig {
 		require(
 			self.trial_plan.is_some() == self.trial_days.is_some(),
 			"scaling.trial_plan and scaling.trial_days are set together",
+		)?;
+		// `external-microvm` promises a sandbox boundary nothing delivers: no
+		// runner ships with the build-worker image, so the generated pod would
+		// run tenant builds unsandboxed while the operator believes a microVM
+		// is in force. Refuse loudly instead of generating that pod.
+		require(
+			self.build_sandbox_profile != BuildSandboxProfile::ExternalMicroVm,
+			"scaling.build_sandbox_profile `external-microvm` is not delivered: no microVM \
+			 sandbox runner ships with the build-worker image, so tenant builds would run \
+			 unsandboxed; use `hardened-container` (its pod hardening is delivered) or provide \
+			 the runner yourself with a manifest overlay that sets \
+			 LEPTOSKIT_CLOUD_BUILDER_SANDBOX_RUNNER or --build-sandbox",
 		)?;
 		if let Some(plan) = &self.trial_plan {
 			require(

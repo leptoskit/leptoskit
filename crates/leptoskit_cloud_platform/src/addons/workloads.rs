@@ -720,6 +720,11 @@ pub(super) fn worker_documents(
 			}
 		});
 		let mut build_env: Vec<Value> = Vec::new();
+		// A profile must configure a real mechanism, never just a label:
+		// validation refuses `external-microvm` (no runner ships with the
+		// build-worker image), `hardened-container`'s pod hardening is
+		// delivered here, and the worker itself refuses to start when a pod
+		// claims a profile it cannot honour (worker `validate_build_sandbox`).
 		match config.scaling.build_sandbox_profile {
 			BuildSandboxProfile::RootlessBuildkit => {}
 			BuildSandboxProfile::HardenedContainer => {
