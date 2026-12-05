@@ -85,9 +85,9 @@ fn the_editor_is_a_text_box_with_its_own_wire_code() {
 		Some(Role::TextBox)
 	);
 	assert_eq!(NativeKind::CanvistEditor.wire_name(), "canvist_editor");
-	// Codes are append-only, so CanvistEditor keeps wire code 25 as newer kinds are added.
+	// Codes are append-only, so the editor keeps the code it was given.
 	assert_eq!(wire::kind_code(NativeKind::CanvistEditor), Some(25));
-	assert_eq!(wire::kind(25), Some(NativeKind::CanvistEditor));
+	assert_eq!(wire::KINDS[25], NativeKind::CanvistEditor);
 
 	let props = NativeProps {
 		rare: leptoskit_native::RareProps {

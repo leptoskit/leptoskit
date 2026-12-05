@@ -1459,16 +1459,14 @@ mod tests {
 
 	#[test]
 	fn mismatch_message_for_names_nested_lockfile_and_manifest_path() {
-		let nested_dir = Path::new("app").join("native");
-		let nested_lock = nested_dir.join("Cargo.lock");
-		let nested_manifest = nested_dir.join("Cargo.toml");
-		let nested = mismatch_message_for(&nested_lock, &["0.2.130".to_owned()]);
+		let nested =
+			mismatch_message_for(Path::new("app/native/Cargo.lock"), &["0.2.130".to_owned()]);
+		assert!(nested.contains("app/native/Cargo.lock"), "{nested}");
+		// `Path::join` uses the platform's separator: `app/native\Cargo.toml`
+		// on Windows.
+		let manifest = Path::new("app/native").join("Cargo.toml");
 		assert!(
-			nested.contains(&nested_lock.display().to_string()),
-			"{nested}"
-		);
-		assert!(
-			nested.contains(&format!("--manifest-path {}", nested_manifest.display())),
+			nested.contains(&format!("--manifest-path {}", manifest.display())),
 			"{nested}"
 		);
 		assert!(nested.contains("[workspace.dependencies]"), "{nested}");

@@ -16,6 +16,9 @@
 	feature = "organizations"
 ))]
 
+#[cfg(feature = "saml")]
+#[path = "support/keycloak.rs"]
+mod keycloak;
 #[path = "support/oidc.rs"]
 mod oidc;
 #[path = "../../leptoskit_db/tests/support/postgres.rs"]
@@ -2208,5 +2211,229 @@ mod saml {
 					.is_err()
 			);
 		}
+	}
+
+	/// Carol's password at Keycloak.
+	const PASSWORD: &str = "a long password for carol";
+
+	impl Browser {
+		/// Where the app sends the browser with its request, at `url`, as
+		/// Keycloak's driver takes it: straight there, or by way of the
+		/// app's page that posts it.
+		async fn keycloak_request(&mut self, app: &App, url: &str) -> keycloak::Sent {
+			let Some(path) = url.strip_prefix(&format!("{ORIGIN}/auth/sso/request?")) else {
+				return keycloak::Sent::Redirect(url.to_owned());
+			};
+			let page = self
+				.send(
+					app,
+					Request::get(format!("/auth/sso/request?{path}")),
+					Body::empty(),
+				)
+				.await;
+			assert_eq!(page.status(), StatusCode::OK);
+			let html = text(page).await;
+			keycloak::Sent::Post {
+				action: attribute(&html, "<form", "action"),
+				fields: vec![
+					(
+						"SAMLRequest".into(),
+						attribute(&html, "name=SAMLRequest", "value"),
+					),
+					(
+						"RelayState".into(),
+						attribute(&html, "name=RelayState", "value"),
+					),
+				],
+			}
+		}
+
+		/// Signs Carol in through Keycloak, with `provider`, and returns her
+		/// session.
+		async fn through_keycloak(
+			&mut self,
+			app: &App,
+			keycloak: &keycloak::Keycloak,
+			provider: &str,
+		) -> SignedIn {
+			let started = self
+				.post(
+					app,
+					"/auth/oauth/start",
+					json!({ "provider": provider, "redirect_to": "/home" }),
+				)
+				.await;
+			assert_eq!(started.status(), StatusCode::OK, "{}", text(started).await);
+			let url = json_body(started).await["url"].as_str().unwrap().to_owned();
+			let sent = self.keycloak_request(app, &url).await;
+			let posted = keycloak.sign_in(sent, "carol", PASSWORD).await;
+			assert_eq!(posted.action, format!("{ORIGIN}/auth/callback/{provider}"));
+			let landed = self
+				.post_back(
+					app,
+					provider,
+					&posted.saml_response,
+					&posted.relay_state,
+					true,
+				)
+				.await;
+			assert_eq!(landed.status(), StatusCode::SEE_OTHER);
+			let location = landed.headers()[header::LOCATION].to_str().unwrap();
+			assert_eq!(
+				outcome(location),
+				ProviderOutcome::SignedIn,
+				"{location}: {}",
+				posted.saml_response
+			);
+			self.me(app).await
+		}
+	}
+
+	/// Signs in through a running Keycloak, when `LEPTOSKIT_KEYCLOAK_URL`
+	/// names one and `LEPTOSKIT_KEYCLOAK_CA` is the PEM file of the CA its
+	/// certificate is from, as the `saml interop` workflow sets them.
+	/// Without them, it does nothing.
+	#[tokio::test]
+	async fn keycloak_signs_its_people_in() {
+		let (Ok(url), Ok(ca)) = (
+			std::env::var("LEPTOSKIT_KEYCLOAK_URL"),
+			std::env::var("LEPTOSKIT_KEYCLOAK_CA"),
+		) else {
+			eprintln!(
+				"no Keycloak to sign in through: LEPTOSKIT_KEYCLOAK_URL and LEPTOSKIT_KEYCLOAK_CA \
+				 aren't set"
+			);
+			return;
+		};
+		let keycloak = keycloak::Keycloak::new(&url, &ca);
+		let db = databases(None).await.remove(0);
+		let app = saml_app(&db);
+		let ada = sign_in(&app, "ada@acme.com").await;
+		let acme = acme(&app, &ada).await;
+		let provider = format!("sso-{acme}");
+		let entity_id = format!("{ORIGIN}/auth/sso/{acme}/metadata");
+		let acs = format!("{ORIGIN}/auth/callback/{provider}");
+		keycloak
+			.realm_with("carol", "carol@acme.com", PASSWORD)
+			.await;
+
+		// Keycloak signs the response, and names Carol by her address.
+		keycloak
+			.client(
+				&entity_id,
+				&acs,
+				&keycloak::ClientOptions {
+					sign_response: true,
+					sign_assertion: false,
+					persistent: false,
+				},
+			)
+			.await;
+		let metadata = keycloak.metadata().await;
+		let save = |enabled: bool, binding: Option<SamlBinding>| SaveSsoConnection {
+			name: "Keycloak".into(),
+			protocol: SsoProtocol::Saml,
+			metadata: Some(metadata.clone()),
+			sso_binding: binding,
+			enabled,
+			..SaveSsoConnection::default()
+		};
+
+		// Its metadata says the realm wants signed requests, as it says of
+		// every realm; this client doesn't.
+		assert!(
+			metadata.contains("WantAuthnRequestsSigned=\"true\""),
+			"{metadata}"
+		);
+		let connection = app
+			.auth
+			.save_organization_sso(&ada, acme, &save(false, None), &request())
+			.await
+			.unwrap()
+			.connection
+			.unwrap();
+		assert_eq!(connection.issuer, keycloak.issuer());
+		assert_eq!(
+			connection.sso_url,
+			Some(format!("{}/protocol/saml", keycloak.issuer()))
+		);
+		assert_eq!(connection.sso_binding, SamlBinding::Redirect);
+
+		// Ada tests it before turning it on, signing in at Keycloak as
+		// Carol.
+		let mut browser = Browser::default();
+		browser.sign_in(&app, "ada@acme.com").await;
+		let started = browser
+			.post(
+				&app,
+				&format!("/auth/organizations/{acme}/sso/test"),
+				json!({ "redirect_to": "/org" }),
+			)
+			.await;
+		assert_eq!(started.status(), StatusCode::OK, "{}", text(started).await);
+		let url = json_body(started).await["url"].as_str().unwrap().to_owned();
+		let sent = browser.keycloak_request(&app, &url).await;
+		let posted = keycloak.sign_in(sent, "carol", PASSWORD).await;
+		assert_eq!(posted.action, acs);
+		// For the record, what Keycloak sent.
+		eprintln!(
+			"{}",
+			String::from_utf8_lossy(&STANDARD.decode(&posted.saml_response).unwrap())
+		);
+		let landed = browser
+			.post_back(
+				&app,
+				&provider,
+				&posted.saml_response,
+				&posted.relay_state,
+				true,
+			)
+			.await;
+		assert_eq!(landed.status(), StatusCode::SEE_OTHER);
+		assert_eq!(landed.headers()[header::LOCATION], "/org?auth=sso_tested");
+		let test = last_test(&app, &ada, acme).await.unwrap();
+		assert_eq!(test.error, None, "{:?}", posted.saml_response);
+		assert_eq!(test.email, Some(Email::parse("carol@acme.com").unwrap()));
+		assert_eq!(test.subject.as_deref(), Some("carol@acme.com"));
+		assert!(test.domain_verified);
+
+		// On, Carol signs in, and joins Acme.
+		app.auth
+			.save_organization_sso(&ada, acme, &save(true, None), &request())
+			.await
+			.unwrap();
+		let carol = Browser::default()
+			.through_keycloak(&app, &keycloak, &provider)
+			.await;
+		let emails = app.auth.emails(carol.account).await.unwrap();
+		assert_eq!(emails[0].email, "carol@acme.com");
+		let working = app.auth.active_organization(&carol).await.unwrap().unwrap();
+		assert_eq!(working.id, acme);
+
+		// Keycloak signs only the assertion, and names her by a persistent
+		// ID with her address an attribute; the request goes by HTTP POST.
+		keycloak
+			.client(
+				&entity_id,
+				&acs,
+				&keycloak::ClientOptions {
+					sign_response: false,
+					sign_assertion: true,
+					persistent: true,
+				},
+			)
+			.await;
+		let connection = app
+			.auth
+			.save_organization_sso(&ada, acme, &save(true, Some(SamlBinding::Post)), &request())
+			.await
+			.unwrap()
+			.connection
+			.unwrap();
+		assert_eq!(connection.sso_binding, SamlBinding::Post);
+		let again = Browser::default()
+			.through_keycloak(&app, &keycloak, &provider)
+			.await;
+		assert_eq!(again.account, carol.account);
 	}
 }
