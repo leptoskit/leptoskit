@@ -67,6 +67,8 @@ pub(crate) struct Table {
 	/// Every route's shapes as `(route, shape)` indices, most specific first:
 	/// the order the generated code tries them in.
 	pub(crate) matches: Vec<(usize, usize)>,
+	/// The top-level `+html.rs` document shell, when present and valid.
+	pub(crate) html: Option<Call>,
 }
 
 /// A page or layout the generated code calls, with what to pass it.
@@ -96,6 +98,8 @@ pub(crate) enum Prop {
 const PAGE_PROPS: &str = "`route` and `navigation`";
 /// The props a layout receives.
 const LAYOUT_PROPS: &str = "`children`, `route` and `navigation`";
+/// The props a document shell (`+html.rs`) receives.
+const HTML_PROPS: &str = "`children`, `route` and `navigation`";
 
 /// The most optional segments one route may have. Each doubles the shapes of
 /// URL the route matches, and so its entries in the generated table.
@@ -108,6 +112,12 @@ impl Route {
 	}
 }
 
+struct Collector<'a> {
+	routes: Vec<Route>,
+	html: Option<Call>,
+	diagnostics: &'a mut Vec<Diagnostic>,
+}
+
 /// Builds the ordered table, adding a diagnostic for every problem.
 ///
 /// Precedence is decided per shape, not per route: `[[lang]]/about.rs`
@@ -115,9 +125,15 @@ impl Route {
 /// a parameter, while `/fr/about` starts with a parameter, so `fr/[page].rs`
 /// wins it.
 pub(crate) fn build(root: &Directory, dir: &Path, diagnostics: &mut Vec<Diagnostic>) -> Table {
-	let mut routes = Vec::new();
-	collect(root, &[], &[], &[], true, &mut routes, diagnostics);
-	check_names(&routes, dir, diagnostics);
+	let mut collector = Collector {
+		routes: Vec::new(),
+		html: None,
+		diagnostics,
+	};
+	collect(root, &[], &[], &[], true, &mut collector);
+	let mut routes = collector.routes;
+	let html = collector.html;
+	check_names(&routes, dir, collector.diagnostics);
 	routes.sort_by_cached_key(|route| {
 		route
 			.shapes
@@ -133,8 +149,12 @@ pub(crate) fn build(root: &Directory, dir: &Path, diagnostics: &mut Vec<Diagnost
 	matches.sort_by_cached_key(|&(route, shape)| {
 		order_key(&routes[route], &routes[route].shapes[shape])
 	});
-	check_duplicates(&routes, &matches, dir, diagnostics);
-	Table { routes, matches }
+	check_duplicates(&routes, &matches, dir, collector.diagnostics);
+	Table {
+		routes,
+		matches,
+		html,
+	}
 }
 
 /// A route file's path relative to the routes directory, for messages that
@@ -149,11 +169,10 @@ fn collect(
 	modules: &[String],
 	layouts: &[Call],
 	is_root: bool,
-	routes: &mut Vec<Route>,
-	diagnostics: &mut Vec<Diagnostic>,
+	collector: &mut Collector<'_>,
 ) {
 	let mut layouts = layouts.to_vec();
-	layouts.extend(directory_layout(directory, modules, diagnostics));
+	layouts.extend(directory_layout(directory, modules, collector.diagnostics));
 	let layouts = layouts.as_slice();
 
 	for file in &directory.files {
@@ -162,36 +181,40 @@ fn collect(
 
 		match &file.name {
 			Name::Index => {
-				routes.extend(route_file(
+				collector.routes.extend(route_file(
 					file,
 					prefix.to_vec(),
 					file_modules,
 					layouts,
-					diagnostics,
+					collector.diagnostics,
 				));
 			}
 			Name::Segment(segment) => {
 				let mut segments = prefix.to_vec();
 				segments.push(segment.clone());
-				routes.extend(route_file(
+				collector.routes.extend(route_file(
 					file,
 					segments,
 					file_modules,
 					layouts,
-					diagnostics,
+					collector.diagnostics,
 				));
 			}
 			Name::NotFound => {
-				routes.extend(not_found_file(
+				collector.routes.extend(not_found_file(
 					file,
 					prefix,
 					file_modules,
 					layouts,
-					diagnostics,
+					collector.diagnostics,
 				));
 			}
-			Name::Layout => check_layout(file, diagnostics),
-			Name::Html => check_html(file, is_root, diagnostics),
+			Name::Layout => check_layout(file, collector.diagnostics),
+			Name::Html => {
+				if let Some(call) = check_html(file, file_modules, is_root, collector.diagnostics) {
+					collector.html = Some(call);
+				}
+			}
 			Name::Group(_) | Name::Private(_) => {}
 		}
 	}
@@ -211,8 +234,7 @@ fn collect(
 			&child_modules,
 			layouts,
 			false,
-			routes,
-			diagnostics,
+			collector,
 		);
 	}
 }
@@ -665,7 +687,12 @@ fn check_layout(file: &File, diagnostics: &mut Vec<Diagnostic>) {
 	report(file, problems, diagnostics);
 }
 
-fn check_html(file: &File, is_root: bool, diagnostics: &mut Vec<Diagnostic>) {
+fn check_html(
+	file: &File,
+	modules: Vec<String>,
+	is_root: bool,
+	diagnostics: &mut Vec<Diagnostic>,
+) -> Option<Call> {
 	let mut problems = Vec::new();
 
 	if !is_root {
@@ -676,16 +703,67 @@ fn check_html(file: &File, is_root: bool, diagnostics: &mut Vec<Diagnostic>) {
 		));
 	}
 
-	if let Some(exports) = &file.exports
-		&& !exports.components.contains_key(&Component::Html)
-	{
+	let Some(exports) = &file.exports else {
+		report(file, problems, diagnostics);
+		return None;
+	};
+
+	let Some(export) = exports.components.get(&Component::Html) else {
 		problems.push(missing_export(
 			exports,
 			Component::Html,
 			"`+html.rs` exports `pub fn html`, or `pub fn Html` annotated with `#[component]`",
 		));
+		report(file, problems, diagnostics);
+		return None;
+	};
+
+	let mut props = Vec::new();
+
+	for param in &export.params {
+		let prop = match param.name.as_str() {
+			"children" if param.by_ref => {
+				problems.push((
+					Some(export.line),
+					format!(
+						"`{}` takes `children` by reference, but it owns them: declare `children: \
+						 Children`",
+						export.name
+					),
+				));
+				continue;
+			}
+			"children" => Prop::Children,
+			"route" => Prop::Route {
+				by_ref: param.by_ref,
+			},
+			"navigation" => Prop::Navigation {
+				by_ref: param.by_ref,
+			},
+			name => {
+				problems.push((
+					Some(export.line),
+					format!(
+						"`{}` takes `{name}`, but `+html.rs` receives only {HTML_PROPS}",
+						export.name
+					),
+				));
+				continue;
+			}
+		};
+
+		props.push(prop);
 	}
+
+	let valid = problems.is_empty();
 	report(file, problems, diagnostics);
+
+	valid.then(|| Call {
+		modules,
+		function: export.name.clone(),
+		props,
+		navigator: false,
+	})
 }
 
 fn belongs_in(component: Component) -> &'static str {

@@ -116,6 +116,7 @@ fn routes_code(table: &Table) -> Result<TokenStream, String> {
 
 	let shapes = shapes_code(table)?;
 	let render = render_code(table)?;
+	let html_shell = html_shell_code(table)?;
 	let axum_paths = axum_paths_code(table)?;
 
 	Ok(quote! {
@@ -170,7 +171,77 @@ fn routes_code(table: &Table) -> Result<TokenStream, String> {
 		pub type Navigation = #runtime::Router<Route>;
 
 		#render
+
+		#html_shell
 	})
+}
+
+/// `html_shell` and `render_html`: wraps a rendered route in the top-level
+/// `+html.rs` document shell when one is declared.
+fn html_shell_code(table: &Table) -> Result<Option<TokenStream>, String> {
+	let Some(html) = &table.html else {
+		return Ok(None);
+	};
+	let private = quote!(::leptoskit_router::__private);
+	let uses_route = html
+		.props
+		.iter()
+		.any(|prop| matches!(prop, Prop::Route { .. }));
+	let uses_navigation = uses_route
+		|| html
+			.props
+			.iter()
+			.any(|prop| matches!(prop, Prop::Navigation { .. }));
+	let uses_children = html.props.contains(&Prop::Children);
+
+	let navigation_param = if uses_navigation {
+		quote!(navigation)
+	} else {
+		quote!(_navigation)
+	};
+	let view_param = if uses_children {
+		quote!(view)
+	} else {
+		quote!(_view)
+	};
+	let route_binding = if uses_route {
+		quote!(let route = navigation.current();)
+	} else {
+		quote!()
+	};
+	let html_call = call(html, |by_ref| {
+		if by_ref {
+			quote!(&route)
+		} else {
+			quote!(::core::clone::Clone::clone(&route))
+		}
+	})?;
+
+	Ok(Some(quote! {
+		/// Wraps `view` in the top-level `+html.rs` document shell for server
+		/// rendering.
+		#[allow(
+			dead_code,
+			reason = "client-rendered apps do not need the SSR document shell"
+		)]
+		pub fn html_shell(
+			#navigation_param: &Navigation,
+			#view_param: #private::Element,
+		) -> #private::Element {
+			#route_binding
+			#private::IntoView::into_view(#html_call)
+		}
+
+		/// Renders the router's current route wrapped in the top-level
+		/// `+html.rs` document shell for server rendering.
+		#[allow(
+			dead_code,
+			reason = "client-rendered apps do not need the SSR document shell"
+		)]
+		pub fn render_html(navigation: &Navigation) -> #private::Element {
+			html_shell(navigation, navigation.render())
+		}
+	}))
 }
 
 /// `axum_route_list`: one axum path per route file, in variant order.
