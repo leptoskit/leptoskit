@@ -475,6 +475,7 @@ fn render_code(table: &Table) -> Result<TokenStream, String> {
 
 	Ok(quote! {
 		impl ::leptoskit_router::Render for Route {
+			#[allow(clippy::too_many_lines, reason = "one match arm for each route")]
 			fn render(&self, #navigation: &Navigation) -> #private::Element {
 				match self {
 					#(#arms)*
