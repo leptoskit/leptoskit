@@ -1537,6 +1537,37 @@ pub(crate) async fn rollback(
 		.first(cx.tx())
 		.await?;
 	rollback_target(&target, placement.as_ref())?;
+	// A rollback queues the target's recorded spec, so its database must
+	// still be the shape the environment runs: a release that changed the
+	// engine, or moved managed Postgres between `shared` and a dedicated
+	// size, can only be undone by a fix forward.
+	let Some(live) = Deployment::query()
+		.filter(|row| row.live_environment.eq(Some(environment_id)))
+		.first(cx.tx())
+		.await?
+	else {
+		return Err(rpc::Error::conflict(format!(
+			"rollback_unavailable: #{to} has no live deployment to compare its database \
+			 against; deploy a fix forward instead"
+		)));
+	};
+	if target.plan.0.sqlite != live.plan.0.sqlite
+		|| target.plan.0.postgres.is_some() != live.plan.0.postgres.is_some()
+		|| target
+			.plan
+			.0
+			.postgres
+			.as_ref()
+			.zip(live.plan.0.postgres.as_ref())
+			.is_some_and(|(target_database, live_database)| {
+				(target_database.size == crate::size::DatabaseSize::Shared)
+					!= (live_database.size == crate::size::DatabaseSize::Shared)
+			}) {
+		return Err(rpc::Error::conflict(format!(
+			"rollback_unavailable: #{to} used a different database than what is live now; \
+			 deploy a fix forward instead"
+		)));
+	}
 	refuse_in_flight(cx.tx(), &environment).await?;
 	super::backups::refuse_restoring(cx.tx(), &environment).await?;
 	super::billing::refuse_over_cap(cx.tx(), services.shipping(), &access.organization).await?;
