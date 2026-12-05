@@ -1806,18 +1806,23 @@ async fn finish_fanout(db: &Db, send_key: &str, spec: &crate::SendSpec) -> rpc::
 	Ok(())
 }
 
-/// Marks a fanning send cancelled, in the cancel mutation's transaction:
-/// the fanout's next step checks the state before it writes, so nothing
-/// more is delivered from the moment this commits.
+/// Marks a send cancelled while nothing of it is visible yet, in the
+/// cancel mutation's transaction: a fanning send's next step checks the
+/// state before it writes, and the push rounds check it too, so nothing
+/// more is delivered from the moment this commits — however much of the
+/// rows' own cancellation a background job still owes.
 ///
 /// # Errors
 ///
 /// Whatever the write fails with.
-pub(crate) async fn cancel_fanout(tx: &leptoskit_db::Tx, send_key: &str) -> rpc::Result<()> {
+pub(crate) async fn cancel_send(tx: &leptoskit_db::Tx, send_key: &str) -> rpc::Result<()> {
 	AppSend::update()
 		.filter(|send| {
 			send.idempotency_key.eq(send_key.to_owned())
-				& send.state.eq(crate::SendState::FanningOut.as_str())
+				& send.state.in_list([
+					crate::SendState::FanningOut.as_str(),
+					crate::SendState::Complete.as_str(),
+				])
 		})
 		.set(|send| send.state, crate::SendState::Cancelled.as_str())
 		.run(tx)
@@ -1910,11 +1915,12 @@ pub(crate) async fn cancel(cx: &rpc::MutationCx, send_key: &str) -> rpc::Result<
 		));
 	}
 
-	if fanning {
+	if !partial {
 		// The state the fanout's next step checks, and the push rounds
 		// too: once this commits, no later batch of this send writes
-		// anything, and nothing more of it is pushed.
-		cancel_fanout(tx, send_key).await?;
+		// anything, and nothing more of it is pushed — whatever stage the
+		// batch cancellation that follows has reached.
+		cancel_send(tx, send_key).await?;
 	}
 
 	let stoppable = |notification: &<Notification as leptoskit_db::Table>::Columns| {

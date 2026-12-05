@@ -3180,6 +3180,184 @@ async fn cancelled_sends_never_push() {
 	assert!(mock.requests_to(APNS_HOST).is_empty());
 }
 
+/// Cancelling a completed scheduled send whose audience spans more than
+/// one batch hands its rows to the background `cancel_rows` job. The send
+/// itself reads cancelled from the moment the cancel commits, so a push
+/// round that runs before the job drains delivers nothing; the drain then
+/// clears the rows, and the queue's leftovers answer cancelled.
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelling_a_completed_large_scheduled_send_stops_its_pushes_at_once() {
+	use leptoskit_notifications::CancelRows;
+	use leptoskit_notifications::FANOUT_BATCH;
+	use leptoskit_notifications::FanoutSend;
+	use leptoskit_notifications::SendProgress;
+	use leptoskit_notifications::SendState;
+	use leptoskit_rpc::Job as _;
+
+	async fn status_of(service: &Service, key: &str) -> SendProgress {
+		let (code, body) = post(
+			service,
+			"send_status",
+			json!({ "idempotency_key": key }),
+			Some(TOKEN),
+		)
+		.await;
+		assert_eq!(code, 200, "{body}");
+
+		serde_json::from_str(&body).expect("a send's progress")
+	}
+
+	let mock = Mock::new();
+	let service = service(&mock, &all_transports()).await;
+
+	// An audience just over a batch, each person one enrolled APNs
+	// endpoint: more rows than the cancel's own transaction writes, so
+	// their cancellation is handed to the background job.
+	let audience: Vec<Uuid> = (0..=FANOUT_BATCH)
+		.map(|n| {
+			Uuid::from_u128(
+				0xB16_0000_0000_0000_0000_0000_0000_0000
+					| u128::try_from(n).expect("a small audience"),
+			)
+		})
+		.collect();
+	enroll_directly(&service, &audience).await;
+
+	let (status, body) = post(
+		&service,
+		"subscribe_to_topic",
+		json!({ "topic": "news.push", "persons": audience }),
+		Some(TOKEN),
+	)
+	.await;
+	assert_eq!(status, 200, "{body}");
+
+	// Scheduled two seconds out, then walked to completion by hand: no
+	// worker runs in this test, so the cancel's `cancel_rows` job stays
+	// exactly where the cancel leaves it.
+	let due = (chrono::Utc::now() + chrono::Duration::seconds(2)).to_rfc3339();
+	let (status, body) = post(
+		&service,
+		"send",
+		json!({
+			"idempotency_key": "big-scheduled",
+			"spec": json!({ "category": "news", "title": "Later", "visible_at": due }),
+			"target": { "topic": "news.push" },
+		}),
+		Some(TOKEN),
+	)
+	.await;
+	assert_eq!(status, 200, "{body}");
+
+	for step in 0..4_u32 {
+		let cx = rpc::JobCx::new(
+			service.db.system("a test walking a fanout to completion"),
+			rpc::server::Identity::anonymous(),
+			format!("test:big-scheduled:{step}"),
+			1,
+		);
+		FanoutSend {
+			send_key: "big-scheduled".to_owned(),
+			step,
+		}
+		.run(&cx)
+		.await
+		.expect("the step runs");
+
+		if status_of(&service, "big-scheduled").await.state != SendState::FanningOut {
+			break;
+		}
+	}
+
+	let progress = status_of(&service, "big-scheduled").await;
+	assert_eq!(progress.state, SendState::Complete, "{progress:?}");
+	assert_eq!(
+		progress.delivered,
+		u32::try_from(audience.len()).expect("a small audience"),
+		"the fanout is over, before the send is due: {progress:?}"
+	);
+
+	let (status, body) = post(
+		&service,
+		"cancel",
+		json!({ "idempotency_key": "big-scheduled" }),
+		Some(TOKEN),
+	)
+	.await;
+	assert_eq!(status, 200, "{body}");
+	assert_eq!(body, "501", "every row of the audience answers");
+
+	// From the moment the cancel commits, the send itself reads
+	// cancelled — though the job has yet to cancel one row.
+	let progress = status_of(&service, "big-scheduled").await;
+	assert_eq!(progress.state, SendState::Cancelled, "{progress:?}");
+	let cancelled = rows(
+		&service,
+		"SELECT count(*) FROM notification_messages WHERE send_key = 'big-scheduled' AND \
+		 cancelled_at IS NOT NULL",
+	)
+	.await;
+	assert_eq!(
+		text(&cancelled[0][0]),
+		"0",
+		"the background job has not run: no row is cancelled yet"
+	);
+
+	// The send falls due, and a round runs over rows that still stand.
+	tokio::time::sleep(Duration::from_millis(2_300)).await;
+	spawn_round(&service, "big-scheduled", 0)
+		.await
+		.expect("the round runs");
+
+	assert!(
+		mock.requests_to(APNS_HOST).is_empty(),
+		"a cancelled send pushes nothing more, whatever its rows say yet"
+	);
+
+	// The rows drain, as the job would, and nothing of the send is left
+	// live; the queue's leftovers all answer cancelled.
+	let cx = rpc::JobCx::new(
+		service.db.system("a test draining a cancelled send's rows"),
+		rpc::server::Identity::anonymous(),
+		"test:cancel:big-scheduled".to_owned(),
+		1,
+	);
+	CancelRows {
+		send_key: "big-scheduled".to_owned(),
+	}
+	.run(&cx)
+	.await
+	.expect("the rows drain");
+
+	let live = rows(
+		&service,
+		"SELECT count(*) FROM notification_messages WHERE send_key = 'big-scheduled' AND \
+		 cancelled_at IS NULL",
+	)
+	.await;
+	assert_eq!(
+		text(&live[0][0]),
+		"0",
+		"no row of the send is left standing"
+	);
+
+	spawn_round(&service, "big-scheduled", 1)
+		.await
+		.expect("the round runs");
+
+	let skipped = rows(
+		&service,
+		"SELECT count(*) FROM push_deliveries WHERE send_key = 'big-scheduled' AND state = \
+		 'skipped' AND reason = 'cancelled'",
+	)
+	.await;
+	assert_eq!(
+		text(&skipped[0][0]),
+		"501",
+		"every delivery of the cancelled send answers cancelled"
+	);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_scheduled_send_pushes_when_it_becomes_visible() {
 	let mock = Mock::new();
