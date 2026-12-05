@@ -27,7 +27,9 @@
 //! queue is also kept on the device, so what was dispatched before the app
 //! closed goes out when it next starts: mutations with the idempotency key
 //! they were dispatched with, so a replay runs once, and actions only if
-//! they were never sent.
+//! they were never sent. What is kept is stamped as whoever dispatched it,
+//! so a client that starts or reconnects as somebody else drops it rather
+//! than send it under the new identity.
 //!
 //! When the app's sign-in changes, [`reauthenticate`] has the connection
 //! read as the new identity: a bearer token goes in an `auth` frame on the
@@ -127,7 +129,8 @@ pub struct LiveClient {
 struct Inner {
 	transport: Arc<dyn Transport>,
 	credentials: Option<Arc<dyn Credentials>>,
-	/// The authorization header actually sent on this connection.
+	/// The authorization header of the last auth frame sent, if any: what a
+	/// refresh renews, and the stamp a queued call is kept and replayed by.
 	authorization: Mutex<Option<String>>,
 	commands: UnboundedSender<Command>,
 	subscribers: Mutex<HashMap<u32, Subscriber>>,
@@ -192,6 +195,8 @@ struct Subscriber {
 struct PendingAction {
 	name: String,
 	args: Value,
+	/// A stamp of whoever dispatched it: only they send it.
+	as_identity: Option<String>,
 	/// Whether it went out on the current connection, which, if it drops,
 	/// leaves the action's fate unknown.
 	sent: bool,
@@ -207,6 +212,8 @@ struct PendingMutation {
 	name: String,
 	args: Value,
 	key: Option<String>,
+	/// A stamp of whoever dispatched it: only they send it again.
+	as_identity: Option<String>,
 	/// Whether it went out on the current connection.
 	sent: bool,
 }
@@ -550,6 +557,7 @@ impl LiveClient {
 				name: name.to_owned(),
 				args,
 				key,
+				as_identity: current_stamp(&self.inner),
 				sent: false,
 			},
 		);
@@ -580,6 +588,7 @@ impl LiveClient {
 			PendingAction {
 				name: name.to_owned(),
 				args,
+				as_identity: current_stamp(&self.inner),
 				sent: false,
 			},
 		);
@@ -800,6 +809,7 @@ impl Inner {
 						name: mutation.name.clone(),
 						args: mutation.args.clone(),
 						key: mutation.key.clone(),
+						as_identity: mutation.as_identity.clone(),
 					});
 				}
 
@@ -811,6 +821,7 @@ impl Inner {
 						name: action.name.clone(),
 						args: action.args.clone(),
 						key: None,
+						as_identity: action.as_identity.clone(),
 					})
 			})
 			.collect()
@@ -832,6 +843,7 @@ impl Inner {
 							name: call.name,
 							args: call.args,
 							key: call.key,
+							as_identity: call.as_identity,
 							sent: false,
 						},
 					);
@@ -842,6 +854,7 @@ impl Inner {
 						PendingAction {
 							name: call.name,
 							args: call.args,
+							as_identity: call.as_identity,
 							sent: false,
 						},
 					);
@@ -999,7 +1012,18 @@ async fn run(inner: Arc<Inner>, commands: UnboundedReceiver<Command>) {
 	let mut commands = commands.peekable();
 
 	if let Some(offline) = &inner.offline {
-		let calls = offline.store.load().await;
+		// Whichever identity the credentials hold keeps only what it
+		// dispatched: a restart as somebody else never replays the queue,
+		// and restoring rewrites the device's copy to what is kept.
+		let stamp = stamp_identity(inner.as_ref()).await;
+		restamp_calls(inner.as_ref(), stamp.as_ref());
+		let calls = offline
+			.store
+			.load()
+			.await
+			.into_iter()
+			.filter(|call| call.as_identity.as_deref() == stamp.as_deref())
+			.collect();
 		inner.restore(calls);
 	}
 
@@ -1074,7 +1098,7 @@ async fn connected(
 				if renewed {
 					inner.reauthenticate.store(true, Ordering::SeqCst);
 					if !matches!(
-						read_as_new_identity(inner, connection).await,
+						read_as_new_identity(inner, connection, true).await,
 						Reauthenticated::InPlace
 					) {
 						break;
@@ -1084,7 +1108,7 @@ async fn connected(
 				}
 			}
 			Either::Left((Some(Command::Reauthenticate), _)) => {
-				match read_as_new_identity(inner, connection).await {
+				match read_as_new_identity(inner, connection, false).await {
 					Reauthenticated::InPlace => {}
 					Reauthenticated::Reconnect => {
 						at_once = true;
@@ -1157,8 +1181,14 @@ async fn wait_for_retry_command(commands: &mut Peekable<UnboundedReceiver<Comman
 
 /// Reads as the identity the credentials now hold: a bearer token in an
 /// `auth` frame on this connection, or a fresh connection for anything
-/// else.
-async fn read_as_new_identity(inner: &Inner, connection: &dyn Connection) -> Reauthenticated {
+/// else. A `refreshed` re-authentication re-proves the same identity with a
+/// new header, so what is queued keeps going out restamped; any other
+/// change of identity drops what another one queued.
+async fn read_as_new_identity(
+	inner: &Inner,
+	connection: &dyn Connection,
+	refreshed: bool,
+) -> Reauthenticated {
 	if !inner.reauthenticate.swap(false, Ordering::SeqCst) {
 		// A reconnect already read as the new identity.
 		return Reauthenticated::InPlace;
@@ -1168,6 +1198,12 @@ async fn read_as_new_identity(inner: &Inner, connection: &dyn Connection) -> Rea
 	inner.forget_results();
 
 	if let Some(token) = token(inner).await {
+		if refreshed {
+			restamp_calls(inner, current_stamp(inner).as_ref());
+		} else {
+			drop_foreign_calls(inner);
+		}
+
 		if send(connection, &ClientFrame::Auth { token }).await {
 			Reauthenticated::InPlace
 		} else {
@@ -1175,6 +1211,7 @@ async fn read_as_new_identity(inner: &Inner, connection: &dyn Connection) -> Rea
 		}
 	} else {
 		inner.forget_results();
+		drop_foreign_calls(inner);
 		Reauthenticated::Reconnect
 	}
 }
@@ -1227,6 +1264,8 @@ async fn handshake(inner: &Inner, connection: &dyn Connection) -> bool {
 	}
 
 	resubscribe(inner, connection, epoch).await;
+	// Whoever the handshake signed in as keeps only what they dispatched.
+	drop_foreign_calls(inner);
 	resend_calls(inner, connection).await;
 	reopen_streams(inner, connection).await;
 	rejoin(inner, connection).await;
@@ -1647,11 +1686,101 @@ async fn rejoin(inner: &Inner, connection: &dyn Connection) {
 	}
 }
 
+/// Stamps an authorization header: a record of who queued a call, which
+/// never holds the credential itself. A stamp only has to agree with itself
+/// on this device, so the standard hasher's guarantees are enough: a
+/// changed stamp at worst drops what is queued.
+fn header_stamp(header: &str) -> String {
+	let mut hasher = std::collections::hash_map::DefaultHasher::new();
+	std::hash::Hash::hash(&header, &mut hasher);
+	format!("{:016x}", std::hash::Hasher::finish(&hasher))
+}
+
+/// Stamps whoever the credentials hold now, and leaves the header where the
+/// dispatch path reads it: the stamp the next handshake would send. `None`
+/// when the identity is a cookie's, or nobody's.
+async fn stamp_identity(inner: &Inner) -> Option<String> {
+	let header = match inner.credentials.as_ref() {
+		Some(credentials) => credentials.authorization().await.ok().flatten(),
+		None => None,
+	};
+	lock(&inner.authorization).clone_from(&header);
+	header.as_deref().map(header_stamp)
+}
+
+/// The stamp of the header the last handshake or refresh sent: whoever the
+/// connection is signed in as, as the dispatch path saw it.
+fn current_stamp(inner: &Inner) -> Option<String> {
+	lock(&inner.authorization).as_deref().map(header_stamp)
+}
+
+/// Stamps every queued call as whoever the credentials hold now: a refresh
+/// re-proves the same identity with a new header, and a call dispatched
+/// before the client first read the credentials was always theirs.
+fn restamp_calls(inner: &Inner, stamp: Option<&String>) {
+	let queue: Vec<u32> = inner.queue().iter().copied().collect();
+	let mut mutations = inner.mutations();
+	let mut actions = inner.actions();
+
+	for id in queue {
+		if let Some(mutation) = mutations.get_mut(&id) {
+			mutation.as_identity = stamp.cloned();
+		} else if let Some(action) = actions.get_mut(&id) {
+			action.as_identity = stamp.cloned();
+		}
+	}
+}
+
+/// Takes every queued call stamped for another identity off the queue, and
+/// fails the calls waiting on it: a queued call goes out only as whoever
+/// dispatched it. The device's copy is rewritten to what is left; restored
+/// calls wait on nobody, the run that dispatched them being gone.
+fn drop_foreign_calls(inner: &Inner) {
+	let stamp = current_stamp(inner);
+	let queued: Vec<u32> = inner.queue().iter().copied().collect();
+	let mut dropped = Vec::new();
+
+	for id in queued {
+		let as_identity = if let Some(mutation) = inner.mutations().get(&id) {
+			mutation.as_identity.clone()
+		} else {
+			match inner.actions().get(&id) {
+				Some(action) => action.as_identity.clone(),
+				None => continue,
+			}
+		};
+
+		if as_identity.as_deref() != stamp.as_deref() {
+			inner.dequeue(id);
+			dropped.push(id);
+		}
+	}
+
+	if dropped.is_empty() {
+		return;
+	}
+
+	let error = WireError {
+		status: 401,
+		message: "queued as another sign-in; it was not sent".to_owned(),
+		code: None,
+		retry_after: None,
+	};
+
+	for id in dropped {
+		if let Some(pending) = inner.pending().remove(&id) {
+			let _ = pending.send(Err(error.clone()));
+		}
+	}
+}
+
 async fn token(inner: &Inner) -> Option<String> {
 	let credentials = inner.credentials.as_ref()?;
-	let header = credentials.authorization().await.ok().flatten()?;
-	*lock(&inner.authorization) = Some(header.clone());
-	header.strip_prefix("Bearer ").map(str::to_owned)
+	let header = credentials.authorization().await.ok().flatten();
+	lock(&inner.authorization).clone_from(&header);
+	header
+		.as_deref()
+		.and_then(|header| header.strip_prefix("Bearer ").map(str::to_owned))
 }
 
 static CLIENT: OnceLock<LiveClient> = OnceLock::new();
