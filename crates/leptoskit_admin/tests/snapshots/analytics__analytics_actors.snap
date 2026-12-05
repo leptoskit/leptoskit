@@ -4,7 +4,7 @@ expression: "redact(&by_actor_name(&regions(&outline(&html), &[\"main\", \"drawe
 ---
 main [main]
   div [notice] role=status
-  a label="← Back to the chart" href=/_leptoskit/admin/analytics/retention?from=2026-10-05&amp;kind=first&amp;period=week&amp;return=note_created&amp;start=signed_up&amp;to=2026-11-02
+  a label="← Back to the chart" href=/_leptoskit/admin/analytics/retention?from=2026-10-05&kind=first&period=week&return=note_created&start=signed_up&to=2026-11-02
     "← Back to the chart"
   "Week 1's cohort, back the same week"
   "Actors: the people behind one point of a query"
