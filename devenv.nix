@@ -1519,6 +1519,20 @@ in
       description = "Serve the documentation site with live reload.";
       binary = "bash";
     };
+    "site:serve" = {
+      exec = ''
+        set -euo pipefail
+        ${keepProcMacrosLoadable}
+        repo_root="$(git rev-parse --show-toplevel)"
+        cargo build --locked -p leptoskit_cli --bin leptoskit
+        cargo build --locked -p leptoskit_app --features site --bin leptoskit-site
+        "$repo_root/target/debug/leptoskit-site" --public-only --url http://127.0.0.1:4400 \
+          --cli "$repo_root/target/debug/leptoskit" --out "$repo_root/docs/dist"
+        python3 -m http.server 4400 --bind 127.0.0.1 --directory "$repo_root/docs/dist"
+      '';
+      description = "Package and serve the full public website including playable Wasm examples.";
+      binary = "bash";
+    };
 
     "setup:vscode" = {
       exec = ''
