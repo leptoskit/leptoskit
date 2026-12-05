@@ -1,0 +1,42 @@
+<samlp:Response Version="2.0" ID="ooMjMMJLM9vD6OI4Fln1z8y_yhu" IssueInstant="2017-09-02T23:50:08.465Z" InResponseTo="_315ab173-992a-4c1b-b99a-faccfd8ecea0" xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol"><saml:Issuer xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion">https://saml.test.nope:9031/eid/sxpmrhbkzn</saml:Issuer><samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status><saml:Assertion ID="i_.nKxOGR5-jtF1vPZpT5cfsi1c" IssueInstant="2017-09-02T23:50:08.469Z" Version="2.0" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion"><saml:Issuer>https://saml.test.nope:9031/eid/sxpmrhbkzn</saml:Issuer><ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#">
+<ds:SignedInfo>
+<ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/>
+<ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/>
+<ds:Reference URI="#i_.nKxOGR5-jtF1vPZpT5cfsi1c">
+<ds:Transforms>
+<ds:Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/>
+<ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/>
+</ds:Transforms>
+<ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/>
+<ds:DigestValue>Ww+b3/cmt/ammNO2iXiwpIMNDlUW7CQg6IUBkiniq6A=</ds:DigestValue>
+</ds:Reference>
+</ds:SignedInfo>
+<ds:SignatureValue>
+J4zPSloxnvDvB2XzWn5vuuzhz4EmEqqOl2R9878uz01nd52j8+128jw4ZH5gS2EL+KHUQAySfSE1
+2nxhGu38zdTq56A5E4XSdtk9ZIekp7n8EI0Tpa4ulzGjSZO/v7W+bEM/hC2N/xhTiXEZqt7jzYR5
+XWu3dmKg4JaUSYA0CSuLonMDnn3Z3AZQAQwUjNh5XSqWhPpaoqFkUptJJqVkk+OlDqzoACEcC7qq
+QBAg7ThZoCW2T0eGiKv3niw5sJlSanC+nj9ZXLXkmINYqY3/kq8CU9eN86lX5iCm4/bVs4wL6wV1
+Se51oUZd8yD9X8CniPJOQVvpC+ZgNWdYQ10iDg==
+</ds:SignatureValue>
+<ds:KeyInfo>
+<ds:X509Data>
+<ds:X509Certificate>
+MIIDPjCCAiagAwIBAgIJAMQeWnDJVaTyMA0GCSqGSIb3DQEBCwUAMFUxCzAJBgNVBAYTAlVTMRMw
+EQYDVQQIEwpDYWxpZm9ybmlhMRgwFgYDVQQKEw9TQU1MIFRlc3QgTm9wZS4xFzAVBgNVBAMTDnNh
+bWwudGVzdC5ub3BlMCAXDTE3MDgwODE3NDIyN1oYDzIxMTcwNzE1MTc0MjI3WjBVMQswCQYDVQQG
+EwJVUzETMBEGA1UECBMKQ2FsaWZvcm5pYTEYMBYGA1UEChMPU0FNTCBUZXN0IE5vcGUuMRcwFQYD
+VQQDEw5zYW1sLnRlc3Qubm9wZTCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBAOwVVXE6
+7dWFWQGnFyWLQyaAqco+hargHNq5DWTiQM5EG1GELt5QqW7XQJwgwfIHic7zMBDU13F6IUrh310g
+Nm0Nygg7DWEREBNZvTdjg999pbRyt5IgeihKh5NEwpH9TGXnbow8QjI79AqsB9Irn0fEuLKb1KOF
+0EMt5XqJnW2oqJrvTdYeGoi7Ckpg9J986XMqLMp48Gd9/ATo83GHsO7w+NKs0mAxB/Tffh6hrbIL
+tMVMENQB6lv3dIrdmQqPGJ120xO6dmHqLTj+tNSjhkznSKXBDHT/7vGt3Ra38P6mGCKrDAloAz2X
+dXJcdiY57PxeQvc0zwRtJtOxphA5WHMCAwEAAaMPMA0wCwYDVR0PBAQDAgeAMA0GCSqGSIb3DQEB
+CwUAA4IBAQAQ2P9aUBaM1kC0XJF86A4aYkqRVuyspJT6+DOYA/pcifZ3zhpXPe2+TY2gKsGkqfYm
+a7ch6dq4zVErFMwkn8qM7PD1knK/P8SZuUPC3LTH3ETH+beb1lM9NICOItkhu7RIwwwwhAZKP52/
+Ww0F59PCv1SPZJ1NkF8XWak4Df8l4un4xsX1jcFkFlUxCDh6simdFOK3ibMHUZxyGbvK/MwJfKQm
+Mcjo/fIaukv1/2tKXnilSDhQS1161yiX7ooFdD+y55KaGF5O50K/9DW30E9ZgrSDltD/6aGt17Vr
+X5wnkoUb68CqYfUrRjhpbPYILGu96alI6+eLeIwZKpKSbMj4
+</ds:X509Certificate>
+</ds:X509Data>
+</ds:KeyInfo>
+</ds:Signature><saml:Subject><saml:NameID Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress">firstlast@saml.test.nope</saml:NameID><saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData Recipient="https://saml.test.nope/session/sso/saml/acs/hp24dqnpvq" NotOnOrAfter="2017-09-02T23:55:08.469Z" InResponseTo="_315ab173-992a-4c1b-b99a-faccfd8ecea0"/></saml:SubjectConfirmation></saml:Subject><saml:Conditions NotBefore="2017-09-02T23:45:08.469Z" NotOnOrAfter="2017-09-02T23:55:08.469Z"><saml:AudienceRestriction><saml:Audience>https://saml.test.nope/session/sso/saml/spentityid/hp24dqnpvq</saml:Audience></saml:AudienceRestriction></saml:Conditions><saml:AuthnStatement SessionIndex="i_.nKxOGR5-jtF1vPZpT5cfsi1c" AuthnInstant="2017-09-02T23:50:08.000Z"><saml:AuthnContext><saml:AuthnContextClassRef>urn:oasis:names:tc:SAML:2.0:ac:classes:Password</saml:AuthnContextClassRef></saml:AuthnContext></saml:AuthnStatement><saml:AttributeStatement><saml:Attribute Name="firstname" NameFormat="urn:oasis:names:tc:SAML:2.0:attrname-format:unspecified"><saml:AttributeValue xsi:type="xs:string" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">First</saml:AttributeValue></saml:Attribute><saml:Attribute Name="group" NameFormat="urn:oasis:names:tc:SAML:2.0:attrname-format:unspecified"><saml:AttributeValue xsi:type="xs:string" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">red,green,blue</saml:AttributeValue></saml:Attribute><saml:Attribute Name="lastname" NameFormat="urn:oasis:names:tc:SAML:2.0:attrname-format:unspecified"><saml:AttributeValue xsi:type="xs:string" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">Last</saml:AttributeValue></saml:Attribute></saml:AttributeStatement></saml:Assertion></samlp:Response>

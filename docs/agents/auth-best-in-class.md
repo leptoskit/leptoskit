@@ -188,6 +188,6 @@ Merging: each PR in this stream is squash-merged as soon as it's ready, without 
 
 ## Risks
 
-- **SAML is where auth libraries get broken** (signature wrapping, comment truncation, canonicalisation bugs). It ships only after the corpus, fuzzing, and an external review, which the plan already asks for before a stable release.
+- **SAML is where auth libraries get broken** (signature wrapping, comment truncation, canonicalisation bugs). It ships only after the corpus, fuzzing, and an external review, which the plan already asks for before a stable release. The corpus is in `crates/leptoskit_auth/tests/data/saml/corpus/`: responses from Google Workspace, Entra ID's wire format, ADFS, Okta, PingFederate, Auth0, Oracle Access Manager, OneLogin, Secureworks, and Okta's SAML security test tool, with 47 signature-wrapping and comment attacks made from them. Fuzzing and the external review are still to come.
 - **Changing the email trust defaults changes behaviour** for apps that relied on GitHub's or Discord's flag. The changeset says so, and the confirm-by-code step (step 3) lands first, so sign-ups still end with a confirmed address.
 - **Session columns** (user agent, IP address, place) are new columns in the `auth` pack, so apps generate a migration, LeptosKit Cloud's included. The IP address is `private`, and the place is coarse (a city at most).

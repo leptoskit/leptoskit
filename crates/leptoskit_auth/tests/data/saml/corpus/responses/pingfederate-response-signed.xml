@@ -1,0 +1,21 @@
+<samlp:Response Version="2.0" ID="OyDuc8VO_V6Pfe-C.4yXC2hKLQ0" IssueInstant="2017-09-02T00:12:06.505Z" InResponseTo="_27242a27-9aea-40d6-b603-c1d6daa198d4" Destination="https://saml.test.nope/session/sso/saml/acs/hp24dqnpvq" xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol"><saml:Issuer xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion">https://saml.test.nope:9031/eid/sxpmrhbkzn</saml:Issuer><ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#">
+<ds:SignedInfo>
+<ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/>
+<ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/>
+<ds:Reference URI="#OyDuc8VO_V6Pfe-C.4yXC2hKLQ0">
+<ds:Transforms>
+<ds:Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/>
+<ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/>
+</ds:Transforms>
+<ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/>
+<ds:DigestValue>xNXPttrxTlQYO0hwQhR/Lp6uIucW/szvZssoeRLjKtc=</ds:DigestValue>
+</ds:Reference>
+</ds:SignedInfo>
+<ds:SignatureValue>
+Ph27mXBliVkJK10FUAmCJOfjnEZgUd5YWspWgIwA4EpyEnG3aKeSdTvhw73uUnUl6uQ3bN2DpOrN
+5w9UzhoEBquJ28Xm2UZFoh0jIL+g+inwNtOGmmDtUZHn/vVUItAy7D+eV2JcKihmOjTM4z2mEobU
+jGSAbKfjT0+y1rC86Fvfe5L+ejnfCqbo/BwjWjsv/1PtM/9Iu4v8F1aV68RjELPltsVKtAE9Dyrr
+Tb8qJewAqpQU2RfRcaPuv/IAMG7VeLsSln+Zt66qQ/U7yvKFX8ho4Rbfwl0VDzVoihIZORV3XF7y
+lJqHnfIEaJ6crGjNZbKh6eKRaWdtEqvKLZbK1A==
+</ds:SignatureValue>
+</ds:Signature><samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status><saml:Assertion ID="vh-SHkkePjqZeG7n6JCdHO0ozET" IssueInstant="2017-09-02T00:12:06.516Z" Version="2.0" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion"><saml:Issuer>https://saml.test.nope:9031/eid/sxpmrhbkzn</saml:Issuer><saml:Subject><saml:NameID Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress">firstlast@saml.test.nope</saml:NameID><saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData Recipient="https://saml.test.nope/session/sso/saml/acs/hp24dqnpvq" NotOnOrAfter="2017-09-02T00:17:06.516Z" InResponseTo="_27242a27-9aea-40d6-b603-c1d6daa198d4"/></saml:SubjectConfirmation></saml:Subject><saml:Conditions NotBefore="2017-09-02T00:07:06.516Z" NotOnOrAfter="2017-09-02T00:17:06.516Z"><saml:AudienceRestriction><saml:Audience>https://saml.test.nope/session/sso/saml/spentityid/hp24dqnpvq</saml:Audience></saml:AudienceRestriction></saml:Conditions><saml:AuthnStatement SessionIndex="vh-SHkkePjqZeG7n6JCdHO0ozET" AuthnInstant="2017-09-02T00:12:06.000Z"><saml:AuthnContext><saml:AuthnContextClassRef>urn:oasis:names:tc:SAML:2.0:ac:classes:Password</saml:AuthnContextClassRef></saml:AuthnContext></saml:AuthnStatement><saml:AttributeStatement><saml:Attribute Name="firstname" NameFormat="urn:oasis:names:tc:SAML:2.0:attrname-format:unspecified"><saml:AttributeValue xsi:type="xs:string" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">First</saml:AttributeValue></saml:Attribute><saml:Attribute Name="group" NameFormat="urn:oasis:names:tc:SAML:2.0:attrname-format:unspecified"><saml:AttributeValue xsi:type="xs:string" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">red,green,blue</saml:AttributeValue></saml:Attribute><saml:Attribute Name="lastname" NameFormat="urn:oasis:names:tc:SAML:2.0:attrname-format:unspecified"><saml:AttributeValue xsi:type="xs:string" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">Last</saml:AttributeValue></saml:Attribute></saml:AttributeStatement></saml:Assertion></samlp:Response>
