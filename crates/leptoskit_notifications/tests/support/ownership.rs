@@ -955,6 +955,82 @@ pub async fn an_erasure_leaves_a_marker_holding_nothing_but_the_identifier(
 	);
 }
 
+/// A stored campaign that names a person as a recipient stops naming them
+/// when they are forgotten: the identifier no longer sits in any
+/// campaign's stored target, the draft keeps its other recipients, and
+/// launching it afterwards writes the forgotten nothing.
+pub async fn forgetting_a_person_takes_them_out_of_a_campaign(
+	address: std::net::SocketAddr,
+	db: &Db,
+) {
+	let saved = ok(
+		address,
+		"create_campaign",
+		json!({
+			"draft": {
+				"name": "Forget me too",
+				"spec": { "category": "news", "title": "Forget me too", "body": "It is here." },
+				"target": { "recipients": [ALICE, BOB] },
+			},
+			"by": "ada@example.test",
+		}),
+		None,
+	)
+	.await;
+	let id = saved["id"]
+		.as_str()
+		.expect("a campaign has an id")
+		.to_owned();
+
+	ok(address, "forget_person", json!({ "person": ALICE }), None).await;
+
+	// The stored audience no longer holds the forgotten id, and the draft
+	// keeps its other recipient.
+	async fn campaigns_naming(db: &Db, person: Uuid) -> i64 {
+		let found = rows(
+			db,
+			format!("SELECT count(*) FROM campaigns WHERE target LIKE '%{person}%'"),
+		)
+		.await;
+
+		match found[0][0] {
+			leptoskit_db::Value::Int(count) => count,
+			ref other => panic!("not a count: {other:?}"),
+		}
+	}
+	assert_eq!(
+		campaigns_naming(db, ALICE).await,
+		0,
+		"no stored campaign names the forgotten person"
+	);
+	assert_eq!(
+		campaigns_naming(db, BOB).await,
+		1,
+		"the draft still names its other recipient"
+	);
+
+	// So launching the draft afterwards writes the forgotten person
+	// nothing, and its other recipient what it always did.
+	let (status, body) = call(
+		address,
+		"launch_campaign",
+		json!({ "id": id, "revision": 1, "by": "ada@example.test" }),
+		None,
+	)
+	.await;
+	assert_eq!(status, 200, "{body}");
+	assert_eq!(
+		held(db, "notification_messages", ALICE).await,
+		0,
+		"launching the draft wrote the forgotten person nothing"
+	);
+	assert_eq!(
+		held(db, "notification_messages", BOB).await,
+		1,
+		"the other recipient still gets it"
+	);
+}
+
 /// A pinned inbox page — one whose arguments name the row it ends at — is
 /// bounded like any other: naming the oldest possible row doesn't read a
 /// person's whole history in one answer.
