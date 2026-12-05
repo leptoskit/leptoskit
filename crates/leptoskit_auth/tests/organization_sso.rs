@@ -1217,6 +1217,10 @@ mod saml {
 			assert!(!connection.has_secret);
 			assert_eq!(connection.certificates.len(), 1);
 			assert_eq!(connection.certificates[0].subject, "CN=idp.example RSA");
+			assert!(
+				!connection.certificates[0].expired && !connection.certificates[0].expires_soon,
+				"the test certificate lasts ten years"
+			);
 
 			// Bob is new: he signs up through it and joins.
 			let mut bob = Browser::default();

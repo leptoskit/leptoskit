@@ -206,6 +206,59 @@ fn okta() -> Value {
 	})
 }
 
+/// `sso` where the server has SAML: with what to enter at a SAML identity
+/// provider.
+fn with_saml(mut sso: Value) -> Value {
+	sso["saml"] = json!({
+		"entity_id": format!("https://huddle.example/auth/sso/{ACME}/metadata"),
+		"acs_url": format!("https://huddle.example/auth/callback/sso-{ACME}"),
+		"metadata_url": format!("https://huddle.example/auth/sso/{ACME}/metadata"),
+	});
+	sso
+}
+
+/// The current certificate's SHA-256 fingerprint.
+const CURRENT_SHA256: &str = "0B:30:55:7A:9F:C4:E9:0E:33:58:7D:A2:C7:EC:11:36:5B:80:A5:CA:EF:14:\
+                              39:5E:83:A8:CD:F2:17:3C:61:86";
+/// The fingerprint of the one that expires soon.
+const EXPIRING_SHA256: &str = "05:3A:6F:A4:D9:0E:43:78:AD:E2:17:4C:81:B6:EB:20:55:8A:BF:F4:29:\
+                               5E:93:C8:FD:32:67:9C:D1:06:3B:70";
+
+/// Acme's Okta over SAML, on, trusting its second step, with two
+/// certificates while it changes keys: the one it's moving off expires
+/// soon.
+fn okta_saml() -> Value {
+	json!({
+		"id": "00000000-0000-4000-8000-0000000000b2",
+		"name": "Okta",
+		"protocol": "saml",
+		"issuer": "http://www.okta.com/exk1acme",
+		"client_id": null,
+		"has_secret": false,
+		"sso_url": "https://acme.okta.com/app/exk1acme/sso/saml",
+		"certificates": [
+			{
+				"subject": "CN=acme.okta.com",
+				"sha256": CURRENT_SHA256,
+				"expires_at": "2036-11-28T00:00:00Z",
+				"expired": false,
+				"expires_soon": false,
+			},
+			{
+				"subject": "CN=acme.okta.com",
+				"sha256": EXPIRING_SHA256,
+				"expires_at": "2026-12-20T00:00:00Z",
+				"expired": false,
+				"expires_soon": true,
+			},
+		],
+		"enabled": true,
+		"trust_idp_mfa": true,
+		"created_at": "2026-12-04T09:00:00Z",
+		"updated_at": "2026-12-04T09:00:00Z",
+	})
+}
+
 /// The invitation link's token.
 const TOKEN: &str = "a-token-from-the-link";
 
@@ -1039,6 +1092,176 @@ fn an_owner_sets_up_single_sign_on() {
 	assert_eq!(saving.props.enabled, Some(false));
 	assert_eq!(saving.props.aria().busy, Some(true));
 	assert_eq!(screen.button("Cancel").props.enabled, Some(false));
+}
+
+#[test]
+fn an_owner_sees_what_to_enter_for_saml_and_its_certificates() {
+	let mut screen = Screen::open(Session::In("owner"), OrganizationProfile::new);
+	let acme: leptoskit_db::Id<leptoskit_auth::Organization> = from(json!(ACME));
+	screen.fill(|cache| {
+		cache.set_query_data(
+			&client::organization_sso(),
+			acme,
+			from(with_saml(sso(&["acme.com"], Some(&okta_saml())))),
+		);
+	});
+
+	for text in [
+		format!("https://huddle.example/auth/sso/{ACME}/metadata"),
+		format!("https://huddle.example/auth/callback/sso-{ACME}"),
+		"http://www.okta.com/exk1acme".to_owned(),
+		"SAML".to_owned(),
+		"The provider's two-step verification counts".to_owned(),
+		format!("CN=acme.okta.com, SHA-256 {CURRENT_SHA256}. Expires 28 November 2036."),
+		format!(
+			"CN=acme.okta.com, SHA-256 {EXPIRING_SHA256}. Expires 20 December 2026: add the \
+			 provider's next certificate soon."
+		),
+		"For acme.com".to_owned(),
+	] {
+		assert!(screen.has(&Finder::text(&text)), "{text}");
+	}
+	assert!(screen.has(&Finder::text("Entity ID (audience)")));
+	assert!(
+		!screen.has(&Finder::text("Redirect URI")),
+		"a SAML provider takes the entity ID and ACS URL instead"
+	);
+}
+
+#[test]
+fn an_owner_sets_up_single_sign_on_over_saml() {
+	let mut screen = Screen::open(Session::In("owner"), OrganizationProfile::new);
+	let acme: leptoskit_db::Id<leptoskit_auth::Organization> = from(json!(ACME));
+	screen.fill(|cache| {
+		cache.set_query_data(
+			&client::organization_sso(),
+			acme,
+			from(with_saml(sso(&["acme.com"], None))),
+		);
+	});
+	screen.tap(NativeKind::Button, "Set up single sign-on");
+
+	assert!(
+		screen.has(&Finder::text("Redirect URI")),
+		"OpenID Connect first"
+	);
+	assert!(screen.has(&Finder::label("Client ID")));
+
+	screen.tap(NativeKind::Pressable, "Protocol");
+	screen.tap(NativeKind::Button, "SAML");
+
+	assert_snapshot!(screen.tester.semantics());
+	assert!(!screen.has(&Finder::text("Redirect URI")));
+	assert!(!screen.has(&Finder::label("Client ID")));
+	assert!(screen.has(&Finder::text("Entity ID (audience)")));
+	assert_eq!(
+		screen.button("Save single sign-on").props.enabled,
+		Some(false)
+	);
+
+	let enter = |screen: &mut Screen, label: &str, text: &str| {
+		screen
+			.tester
+			.enter_text(&Finder::label(label), text)
+			.unwrap_or_else(|error| panic!("{label}: {error}"));
+	};
+	enter(&mut screen, "Provider name", "Okta");
+	enter(
+		&mut screen,
+		"Identity provider metadata",
+		"https://acme.okta.com/app/exk1acme/sso/saml/metadata",
+	);
+
+	assert_eq!(
+		screen.button("Save single sign-on").props.enabled,
+		Some(true),
+		"the metadata gives the rest"
+	);
+
+	enter(&mut screen, "Identity provider metadata", "");
+	enter(
+		&mut screen,
+		"Identity provider issuer (entity ID)",
+		"http://www.okta.com/exk1acme",
+	);
+	enter(
+		&mut screen,
+		"Identity provider SSO URL",
+		"https://acme.okta.com/app/exk1acme/sso/saml",
+	);
+
+	assert_eq!(
+		screen.button("Save single sign-on").props.enabled,
+		Some(false),
+		"without metadata, it needs a certificate too"
+	);
+
+	enter(
+		&mut screen,
+		"Signing certificate",
+		"-----BEGIN CERTIFICATE-----\nMIIC\n-----END CERTIFICATE-----",
+	);
+	screen.tap(NativeKind::Button, "Save single sign-on");
+
+	assert_eq!(
+		screen.button("Save single sign-on").props.aria().busy,
+		Some(true)
+	);
+}
+
+#[test]
+fn editing_a_saml_connection_keeps_its_certificates() {
+	let mut screen = Screen::open(Session::In("owner"), OrganizationProfile::new);
+	let acme: leptoskit_db::Id<leptoskit_auth::Organization> = from(json!(ACME));
+	screen.fill(|cache| {
+		cache.set_query_data(
+			&client::organization_sso(),
+			acme,
+			from(with_saml(sso(&["acme.com"], Some(&okta_saml())))),
+		);
+	});
+	screen.tap(NativeKind::Button, "Edit single sign-on");
+
+	assert!(screen.has(&Finder::text(
+		"Leave it empty to keep the certificates saved. When the provider changes keys, give its \
+		 old and new certificates together."
+	)));
+	assert_eq!(
+		screen.button("Save single sign-on").props.enabled,
+		Some(true),
+		"filled in from what's saved"
+	);
+
+	screen.tap(NativeKind::Pressable, "Protocol");
+	screen.tap(NativeKind::Button, "OpenID Connect");
+
+	assert!(screen.has(&Finder::text("Redirect URI")));
+	assert_eq!(
+		screen.button("Save single sign-on").props.enabled,
+		Some(false),
+		"OpenID Connect needs its own issuer and client"
+	);
+	assert!(screen.has(&Finder::text(
+		"Leave it empty for a public client, which PKCE protects."
+	)));
+
+	screen.tap(NativeKind::Pressable, "Protocol");
+	screen.tap(NativeKind::Button, "SAML");
+
+	assert_eq!(
+		screen.button("Save single sign-on").props.enabled,
+		Some(true),
+		"back to what's saved"
+	);
+}
+
+#[test]
+fn without_saml_the_form_offers_no_protocol() {
+	let mut screen = Screen::open(Session::In("owner"), OrganizationProfile::new);
+	screen.tap(NativeKind::Button, "Edit single sign-on");
+
+	assert!(screen.has(&Finder::label("Issuer URL")));
+	assert!(!screen.has(&Finder::role(NativeKind::Pressable, "Protocol")));
 }
 
 #[test]
