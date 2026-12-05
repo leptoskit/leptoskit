@@ -57,8 +57,9 @@ use sha2::Sha256;
 /// until when an account is disabled, who did each thing to it, and who
 /// is signed in as it. Format 17 includes organizations, their members
 /// and invitations, and the organization each session works in; format 18
-/// their email domains and requests to join.
-pub const GENERATION_FORMAT: u32 = 18;
+/// their email domains and requests to join; format 19 their single
+/// sign-on connections.
+pub const GENERATION_FORMAT: u32 = 19;
 
 /// `published` inside the generation directory.
 const FILE: &str = "published";

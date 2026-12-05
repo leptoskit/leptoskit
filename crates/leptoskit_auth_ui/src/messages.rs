@@ -1593,5 +1593,15 @@ fn activity(kind: EventKind, detail: Option<&str>) -> String {
 		EventKind::OrganizationJoinRequested => either("Asked to join an organization", &|name| {
 			format!("Asked to join {name}")
 		}),
+		EventKind::SsoConnectionSaved => {
+			either("Set up an organization's single sign-on", &|name| {
+				format!("Set up single sign-on for {name}")
+			})
+		}
+		EventKind::SsoConnectionRemoved => {
+			either("Removed an organization's single sign-on", &|name| {
+				format!("Removed single sign-on from {name}")
+			})
+		}
 	}
 }

@@ -306,6 +306,16 @@ impl Auth {
 		binding: &SessionToken,
 		request: &RequestInfo,
 	) -> Result<ProviderResult> {
+		#[cfg(all(feature = "organizations", feature = "oauth"))]
+		if flow.provider.starts_with(crate::oauth::SSO_PREFIX) {
+			return match flow.intent {
+				Intent::SignIn => self.finish_sso(flow, profile, request).await,
+				Intent::Link { .. } => Err(AuthError::Unsupported(
+					"single sign-on signs people in; it doesn't connect to an account",
+				)),
+			};
+		}
+
 		let existing = self.identity_for(&flow.provider, &profile.subject).await?;
 
 		match &flow.intent {
@@ -325,6 +335,149 @@ impl Auth {
 				.await
 			}
 		}
+	}
+
+	/// Signs in through an organization's single sign-on: the identity it
+	/// gave, or the account with the address it vouched for (at one of the
+	/// organization's domains, which it controls), or a new account; then
+	/// the person joins the organization if they weren't in it, and works in
+	/// it. The account's second step is asked for unless the connection
+	/// trusts the provider's, and the provider says it asked for one.
+	#[cfg(all(feature = "organizations", feature = "oauth"))]
+	async fn finish_sso(
+		&self,
+		flow: &Flow,
+		profile: &ProviderProfile,
+		request: &RequestInfo,
+	) -> Result<ProviderResult> {
+		let sso = self.sso_checks(&flow.provider, profile).await?;
+		let profile = ProviderProfile {
+			email: Some(sso.address.as_str().to_owned()),
+			email_verified: true,
+			..profile.clone()
+		};
+		let strong = sso.trust_mfa && crate::organizations::strong_amr(profile.claims.as_ref());
+		let existing = self.identity_for(&flow.provider, &profile.subject).await?;
+		let tx = self.inner.db.begin().await?;
+		let result = async {
+			let (account, signed_up) = match existing {
+				Some(identity) => {
+					refresh_identity(&tx, identity.id, &profile).await?;
+					(identity.account_id, false)
+				}
+				None => {
+					self.sso_account(&tx, &flow.provider, &profile, request)
+						.await?
+				}
+			};
+			refuse_unusable(&Account::get(&tx, account).await?)?;
+			self.check_gate(&tx, &profile.attempt(&flow.provider))
+				.await?;
+			self.join_through_sso(&tx, account, &sso, request).await?;
+			let factors = self.factors(&tx, account).await?;
+
+			if !factors.is_empty() && !strong {
+				let challenge = self
+					.second_factor_challenge_in(
+						&tx,
+						account,
+						factors,
+						None,
+						profile.provider_authenticated_at(),
+						Some(sso.organization),
+					)
+					.await?;
+				return Ok(ProviderResult::SecondFactor(challenge));
+			}
+
+			let now = leptoskit_db::now();
+			// The provider asked for a second factor, and the organization
+			// trusts it to: the session has two.
+			let (aal, mfa_at) = if strong {
+				(Aal::Two, Some(now))
+			} else {
+				(Aal::One, None)
+			};
+			let mut sign_in = self
+				.start_session(
+					&tx,
+					account,
+					aal,
+					profile.authenticated_at(now),
+					mfa_at,
+					request,
+				)
+				.await?;
+			self.work_in(&tx, &mut sign_in, sso.organization).await?;
+			record(&tx, Some(account), EventKind::SignedIn, request).await?;
+			sign_in.signed_up = signed_up;
+			Ok(ProviderResult::SignedIn(Box::new(sign_in)))
+		}
+		.await;
+		finish(tx, result).await
+	}
+
+	/// The account a new single sign-on identity belongs to: the one with
+	/// its address, confirmed, or a new one. An unconfirmed claim on the
+	/// address by another account gives way, since the organization
+	/// controls its domain. `true` when it's new.
+	#[cfg(all(feature = "organizations", feature = "oauth"))]
+	async fn sso_account(
+		&self,
+		tx: &Tx,
+		provider: &str,
+		profile: &ProviderProfile,
+		request: &RequestInfo,
+	) -> Result<(Id<Account>, bool)> {
+		let address = profile.verified_email().ok_or(AuthError::InvalidEmail)?;
+		let holder = EmailAddress::query()
+			.filter(|email| email.address.eq(&address))
+			.first(tx)
+			.await?;
+
+		match holder {
+			Some(holder) if holder.verified_at.is_some() => {
+				insert_identity(tx, holder.account_id, provider, profile).await?;
+				record(
+					tx,
+					Some(holder.account_id),
+					EventKind::IdentityLinked,
+					request,
+				)
+				.await?;
+				return Ok((holder.account_id, false));
+			}
+			Some(unconfirmed) => {
+				EmailAddress::query()
+					.filter(|email| email.id.eq(unconfirmed.id))
+					.delete(tx)
+					.await?;
+			}
+			None => {}
+		}
+
+		self.check_provider_address(profile)?;
+		let account = NewAccount {
+			disabled_at: None,
+			disabled_reason: None,
+			disabled_until: None,
+			locked_until: None,
+			default_factor: None,
+		}
+		.insert(tx)
+		.await?;
+		insert_identity(tx, account.id, provider, profile).await?;
+		NewEmailAddress {
+			account_id: account.id,
+			address,
+			verified_at: Some(leptoskit_db::now()),
+			is_primary: true,
+		}
+		.insert(tx)
+		.await?;
+		(self.inner.sign_up)(tx, account.id, &profile.profile()).await?;
+		record(tx, Some(account.id), EventKind::SignedUp, request).await?;
+		Ok((account.id, true))
 	}
 
 	/// The identity `provider` gave `subject`, if it is known.

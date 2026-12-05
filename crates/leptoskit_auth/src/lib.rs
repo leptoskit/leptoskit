@@ -104,6 +104,12 @@ mod mailers;
 mod merge;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod mfa;
+#[cfg(all(
+	feature = "oauth",
+	feature = "organizations",
+	any(feature = "postgres", feature = "sqlite")
+))]
+mod net;
 #[cfg(all(feature = "oauth", any(feature = "postgres", feature = "sqlite")))]
 #[cfg_attr(
 	not(feature = "axum"),

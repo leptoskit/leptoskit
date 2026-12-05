@@ -121,6 +121,10 @@ pub(crate) struct Inner {
 	/// The third-party sign-in providers.
 	#[cfg(feature = "oauth")]
 	pub providers: crate::oauth::Providers,
+	/// What's been fetched from organizations' single sign-on providers,
+	/// which are reached at public addresses only.
+	#[cfg(all(feature = "oauth", feature = "organizations"))]
+	pub organization_providers: crate::oauth::Providers,
 	/// How wallets work here.
 	pub solana: crate::SolanaOptions,
 	/// How accounts' data moves when they merge, when the app moves some
@@ -634,8 +638,20 @@ impl AuthBuilder {
 		for provider in &mut list {
 			provider.name_by_document(self.origin.as_deref())?;
 			provider.check_config()?;
+
+			if provider.id().starts_with(crate::oauth::SSO_PREFIX) {
+				return Err(AuthError::Config(format!(
+					"provider ID `{}` starts with `{}`, which organizations' single sign-on \
+					 keeps for itself",
+					provider.id(),
+					crate::oauth::SSO_PREFIX
+				)));
+			}
 		}
 
+		#[cfg(all(feature = "oauth", feature = "organizations"))]
+		let organization_providers =
+			crate::oauth::Providers::for_organizations(self.provider_http.clone());
 		#[cfg(feature = "oauth")]
 		let providers = crate::oauth::Providers::new(list, self.provider_http);
 
@@ -732,6 +748,8 @@ impl AuthBuilder {
 				webauthn,
 				#[cfg(feature = "oauth")]
 				providers,
+				#[cfg(all(feature = "oauth", feature = "organizations"))]
+				organization_providers,
 				passwords: self.passwords,
 				#[cfg(feature = "password")]
 				breaches,

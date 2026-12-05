@@ -1192,7 +1192,7 @@ Every organization has a name, a slug for its URLs (made from the name, or chose
 
 | Role     | May                                                                                                                                      |
 | -------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `owner`  | everything, including deleting the organization and making other owners                                                                  |
+| `owner`  | everything, including deleting the organization, making other owners, and setting up [single sign-on](#single-sign-on) (`sso:manage`)    |
 | `admin`  | change the organization (`organization:update`), its members (`members:manage`), and its [domains](#verified-domains) (`domains:manage`) |
 | `member` | see who else is there (`members:read`), and what `[auth.organizations.roles]` gives it                                                   |
 
@@ -1247,19 +1247,47 @@ Once a domain is proven, its enrollment says what someone with a confirmed addre
 
 Anyone at a company may set up their own organization with its domain, so several organizations may have the same one. Once one proves it by DNS, only that organization's enrollment applies, and the others see `owned_elsewhere`; if another later proves it by DNS too, DNS says who controls the domain now, and the latest proof wins.
 
+### Single sign-on
+
+With the `oauth` feature too, an organization can have its people sign in at their company's identity provider, such as Okta, Microsoft Entra ID, or Google Workspace, over [OpenID Connect](https://openid.net/specs/openid-connect-core-1_0.html), as [WorkOS](https://workos.com/docs/sso) and [Clerk's enterprise connections](https://clerk.com/docs/authentication/enterprise-connections/overview) do. Someone with `sso:manage`, which only owners have unless `[auth.organizations.roles]` gives it to another role, reads `auth.organization_sso(&me, organization)` for the redirect URI to register at the provider, then saves the issuer, client ID, and secret the provider gives, after a [fresh sign-in](#a-fresh-sign-in-for-a-dangerous-action):
+
+```rust
+let sso = auth
+	.save_organization_sso(&me, organization, &SaveSsoConnection {
+		name: "Okta".into(),
+		issuer: "https://acme.okta.com".into(),
+		client_id: "0oa…".into(),
+		client_secret: Some(secret), // None keeps the one saved
+		enabled: true,
+		trust_idp_mfa: false,
+	}, &request)
+	.await?;
+```
+
+Saving reads the issuer's discovery document, so a mistyped issuer fails at once with `sso_issuer`. A new issuer or client ID forgets the identities the old one gave, since another client's subjects may name other people; each person signs in again and joins the account with their address. The issuer is the organization's to choose, so the server reaches it only over `https`, at public addresses: never `localhost`, a private or link-local address (a cloud's metadata service among them), or a name that resolves to one. The secret is kept sealed with the server's keys.
+
+It signs people in only for the domains the organization [proved by DNS](#verified-domains), since those are the ones it controls. `POST /auth/sso/lookup` (`auth.sso_for_email`) says where someone typing such an address signs in, and the sign-in screen starts the provider flow with the provider it names, `sso-` and the organization's ID, as with any other provider. When they come back:
+
+- The address the provider vouched for must be at one of those domains, or the sign-in is refused (`organization_refused`), so an organization's provider can't sign anyone in elsewhere.
+- The identity it gave is kept; the first time, it joins the account with that address, confirmed, or a new account is made. Another account that named the address without proving it loses it, since the organization controls the domain.
+- They join the organization with the default role if they weren't in it, and the session works in it.
+- The account's own [second step](#two-step-verification) is still asked for. With `trust_idp_mfa`, the provider's word counts instead, when its ID token's `amr` ([RFC 8176](https://www.rfc-editor.org/rfc/rfc8176)) says `mfa` or two kinds of factor, such as `pwd` and `otp`; the session then has two.
+
+Single sign-on only signs people in: it can't be connected to an account from Connected accounts. Turning it off (`enabled: false`) or removing it (`DELETE /auth/organizations/{id}/sso`) leaves its people to sign in the other ways the app offers.
+
 ### The organization a session works in
 
 Each session works in one organization, or in none. Making or joining one switches to it; `POST /auth/session/organization` (`auth.choose_organization`) switches between them, and a new sign-in starts where the person's last session was. `GET /auth/session` says which, with the role and permissions there, so the pages scope what they show by it. A session whose person leaves or is removed works in none again.
 
 ### What stays, and what goes
 
-Deleting an organization (an owner, after a [fresh sign-in](#a-fresh-sign-in-for-a-dangerous-action)) deletes its memberships and invitations, and sessions working in it work in none. Point the app's own rows at `auth::Organization` with a foreign key, and they go as it says. Deleting an account deletes the organizations it was alone in. Merging accounts moves the other account's memberships; where both were in one, the merged account keeps its role, or becomes an owner if the other account was one. The audit trail records making, deleting, joining, leaving, being removed, role changes, invitations, and asking to join, each naming the organization, and verifying or removing a domain, naming it.
+Deleting an organization (an owner, after a [fresh sign-in](#a-fresh-sign-in-for-a-dangerous-action)) deletes its memberships and invitations, and sessions working in it work in none. Point the app's own rows at `auth::Organization` with a foreign key, and they go as it says. Deleting an account deletes the organizations it was alone in. Merging accounts moves the other account's memberships; where both were in one, the merged account keeps its role, or becomes an owner if the other account was one. The audit trail records making, deleting, joining, leaving, being removed, role changes, invitations, asking to join, and setting up or removing single sign-on, each naming the organization, and verifying or removing a domain, naming it.
 
-The routes, all for the signed-in person: `GET`/`POST /auth/organizations`; `GET`/`PATCH`/`DELETE /auth/organizations/{id}`; `GET …/{id}/members`; `PATCH`/`DELETE …/{id}/members/{account}`; `POST …/{id}/leave`; `GET`/`POST …/{id}/invitations` and `DELETE …/{id}/invitations/{invitation}`; `GET`/`POST …/{id}/domains`, `PATCH`/`DELETE …/{id}/domains/{domain}`, and `POST …/{id}/domains/{domain}/code`, `/confirm` or `/check`; `POST …/{id}/join`; `GET …/{id}/requests` and `POST …/{id}/requests/{request}/accept` or `/decline`; `GET /auth/organizations/roles` and `GET /auth/organizations/suggestions`; `GET /auth/invitations`, `POST /auth/invitations/link`, `POST /auth/invitations/accept`, and `POST /auth/invitations/{invitation}/accept` or `/decline`; and `GET`/`POST /auth/session/organization`. They exist only when the app has organizations.
+The routes, all for the signed-in person: `GET`/`POST /auth/organizations`; `GET`/`PATCH`/`DELETE /auth/organizations/{id}`; `GET …/{id}/members`; `PATCH`/`DELETE …/{id}/members/{account}`; `POST …/{id}/leave`; `GET`/`POST …/{id}/invitations` and `DELETE …/{id}/invitations/{invitation}`; `GET`/`POST …/{id}/domains`, `PATCH`/`DELETE …/{id}/domains/{domain}`, and `POST …/{id}/domains/{domain}/code`, `/confirm` or `/check`; `POST …/{id}/join`; `GET …/{id}/requests` and `POST …/{id}/requests/{request}/accept` or `/decline`; `GET`/`POST`/`DELETE …/{id}/sso`, with `oauth`; `GET /auth/organizations/roles` and `GET /auth/organizations/suggestions`; `GET /auth/invitations`, `POST /auth/invitations/link`, `POST /auth/invitations/accept`, and `POST /auth/invitations/{invitation}/accept` or `/decline`; and `GET`/`POST /auth/session/organization`. Only `POST /auth/sso/lookup` works signed out, besides `POST /auth/invitations/link`. They exist only when the app has organizations.
 
 ### In the app
 
-The [sign-in client](#build-the-sign-in-screen) has a query or a change for each route, the same in the browser, in native apps, and while the server renders a page: `use_organizations()` and `use_active_organization()` read them, `members()`, `organization_invitations()`, `my_invitations()`, `organization_domains()`, `membership_requests()` and `organization_suggestions()` are query scopes, and `create_organization()`, `choose_organization()`, `invite_member()`, `accept_invitation()`, `add_domain()`, `join_organization()` and the rest are mutations that refresh what they change. `ActiveOrganization::can("projects:write")` tells a page whether to show a button.
+The [sign-in client](#build-the-sign-in-screen) has a query or a change for each route, the same in the browser, in native apps, and while the server renders a page: `use_organizations()` and `use_active_organization()` read them, `members()`, `organization_invitations()`, `my_invitations()`, `organization_domains()`, `membership_requests()`, `organization_suggestions()` and `organization_sso()` are query scopes, and `create_organization()`, `choose_organization()`, `invite_member()`, `accept_invitation()`, `add_domain()`, `join_organization()`, `save_organization_sso()`, `sso_lookup()` and the rest are mutations that refresh what they change. `ActiveOrganization::can("projects:write")` tells a page whether to show a button.
 
 The drop-in `OrganizationSwitcher` shows the organization the session works in, with its logo or initials. Its menu has "Manage organization", which opens `OrganizationProfile` (below) in a dialog unless the app goes to its own route, switches to the person's other organizations or to their personal account, lists the invitations waiting for them with "Join", suggests the organizations whose [verified domains](#verified-domains) let them in, with "Join" or "Request to join", and makes a new organization in a dialog:
 

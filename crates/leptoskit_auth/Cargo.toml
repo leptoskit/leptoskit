@@ -157,8 +157,9 @@ password = ["server", "dep:argon2", "dep:reqwest", "dep:tokio", "dep:unicode-nor
 ## Organizations: people make them, invite others by email, give members
 ## roles with permissions, and choose the one their session works in. Their
 ## email domains, proven by an emailed code or a DNS record read over
-## DNS-over-HTTPS, let people at them join.
-organizations = ["server", "dep:reqwest"]
+## DNS-over-HTTPS, let people at them join. With `oauth`, each can sign its
+## people in through its own OpenID Connect provider.
+organizations = ["server", "dep:reqwest", "dep:tokio", "tokio/net"]
 ## Solana wallets: linking with Sign-In With Solana proofs, fresh proofs,
 ## and optional sign-in, verified as ed25519. Needs `[auth] origin`, whose
 ## host the messages are bound to.

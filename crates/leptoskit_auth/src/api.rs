@@ -1738,6 +1738,11 @@ pub const READ_MEMBERS: &str = "members:read";
 /// people with an address at them join.
 pub const MANAGE_DOMAINS: &str = "domains:manage";
 
+/// Setting up an organization's single sign-on. Owners have it; give it to
+/// another role only if its people may decide who signs in as anyone at
+/// the organization's domains.
+pub const MANAGE_SSO: &str = "sso:manage";
+
 /// One of the signed-in person's organizations, with their role there and
 /// what it lets them do. `GET /auth/organizations` lists them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2027,6 +2032,105 @@ impl std::fmt::Debug for ConfirmDomain {
 			.field("email", &self.email)
 			.finish_non_exhaustive()
 	}
+}
+
+/// An organization's single sign-on, as `GET /auth/organizations/{id}/sso`
+/// shows it to those who may set it up: where the provider sends people
+/// back, which is known before it's set up, the domains it signs people in
+/// for, and the connection once there is one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrganizationSso {
+	/// Where the provider sends people back: the redirect URI to register
+	/// there.
+	pub redirect_uri: String,
+	/// The domains it signs people in for: the organization's, proven by
+	/// DNS. Without one, no one signs in through it.
+	#[serde(default)]
+	pub domains: Vec<String>,
+	/// The connection, once it's set up: everything but the secret.
+	pub connection: Option<SsoConnectionInfo>,
+}
+
+/// An organization's connection to its identity provider.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SsoConnectionInfo {
+	/// The connection.
+	pub id: Id<crate::SsoConnection>,
+	/// What people call the provider, such as "Okta".
+	pub name: String,
+	/// The provider's issuer.
+	pub issuer: String,
+	/// The app's client ID there.
+	pub client_id: String,
+	/// Whether a client secret is kept: `false` for a public client.
+	pub has_secret: bool,
+	/// Whether people sign in through it now.
+	pub enabled: bool,
+	/// Whether the provider's word that it asked for a second factor
+	/// counts as the app's second step.
+	pub trust_idp_mfa: bool,
+	/// When it was set up.
+	pub created_at: Timestamp,
+	/// When it last changed.
+	pub updated_at: Timestamp,
+}
+
+/// The body of `POST /auth/organizations/{id}/sso`, which sets up or
+/// changes the organization's single sign-on. Saving reads the issuer's
+/// discovery document, so a mistyped issuer fails at once. A new issuer or
+/// client ID forgets the identities the old one gave: people sign in again
+/// and join the accounts with their addresses.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaveSsoConnection {
+	/// What people call the provider, such as "Okta".
+	pub name: String,
+	/// The provider's issuer, such as `https://acme.okta.com`.
+	pub issuer: String,
+	/// The app's client ID there.
+	pub client_id: String,
+	/// The client secret: `None` keeps the one kept already, and an empty
+	/// one makes it a public client.
+	#[serde(default)]
+	pub client_secret: Option<String>,
+	/// Whether people sign in through it now.
+	#[serde(default)]
+	pub enabled: bool,
+	/// Whether the provider's word that it asked for a second factor
+	/// counts as the app's second step.
+	#[serde(default)]
+	pub trust_idp_mfa: bool,
+}
+
+impl std::fmt::Debug for SaveSsoConnection {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("SaveSsoConnection")
+			.field("name", &self.name)
+			.field("issuer", &self.issuer)
+			.field("client_id", &self.client_id)
+			.field("enabled", &self.enabled)
+			.field("trust_idp_mfa", &self.trust_idp_mfa)
+			.finish_non_exhaustive()
+	}
+}
+
+/// The body of `POST /auth/sso/lookup`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SsoLookup {
+	/// The address typed to sign in.
+	pub email: String,
+}
+
+/// Where someone signs in whose address is at a domain with single sign-on,
+/// as `POST /auth/sso/lookup` answers: start the provider flow with
+/// `provider`, as with any other provider.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SsoRoute {
+	/// The provider ID to sign in with: `sso-` and the organization's ID.
+	pub provider: String,
+	/// What people call the provider, such as "Okta".
+	pub name: String,
+	/// The organization whose sign-in it is.
+	pub organization: String,
 }
 
 /// An organization the signed-in person may join, or ask to, because a

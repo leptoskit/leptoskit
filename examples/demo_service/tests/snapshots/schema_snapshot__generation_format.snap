@@ -3,7 +3,7 @@ source: examples/demo_service/tests/schema_snapshot.rs
 expression: snapshot
 ---
 {
-  "admin_schema_json": "a6f67b66e58a810b024eca676b27e91221053e1b2464c9e17ca9e3d420534a40",
+  "admin_schema_json": "598610a88e303860678ebfe6465e058ed25835e408ad49fd234c88ddc5adc1a4",
   "admin_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -43,6 +43,7 @@ expression: snapshot
       "auth_sessions_previous_refresh_hash_key",
       "auth_sessions_refresh_hash_key",
       "auth_sessions_token_hash_key",
+      "auth_sso_connections_organization_id_key",
       "auth_totp_account_id_key",
       "auth_wallets_account_id_idx",
       "auth_wallets_chain_address_key",
@@ -211,6 +212,7 @@ expression: snapshot
       "auth_rate_limits",
       "auth_recovery_codes",
       "auth_sessions",
+      "auth_sso_connections",
       "auth_totp",
       "auth_wallets",
       "billing_accounts",
@@ -343,8 +345,8 @@ expression: snapshot
       "live_topic_subscriptions_insert",
       "live_topic_subscriptions_update"
     ],
-    "objects": 336,
-    "sql_sha256": "957d4c45600465dffc2c63486f1ab9cb7ae4517f5acd5b7b1f0913562f26399f"
+    "objects": 338,
+    "sql_sha256": "94a3b7b31f7867cef68da24e32276b8733c97b10674e04dd3df58ad52609a96e"
   },
   "analytics_sqlite_master": {
     "names": [
@@ -425,8 +427,8 @@ expression: snapshot
     "objects": 11,
     "sql_sha256": "bbf053fc26946fc27ad5b928e6112e5c3ba51165d2d6fbd77854eb87823ff70f"
   },
-  "fingerprint": "d49259465b348f0fdbc93a43e58f1f3766ffc141c00d879265c4f54365cd4497",
-  "format": 18,
+  "fingerprint": "5ef75b8a56feb5c23227bdb60e00f367fa2f34448fa404e7ff253282d346ad45",
+  "format": 19,
   "site_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -466,6 +468,7 @@ expression: snapshot
       "auth_sessions_previous_refresh_hash_key",
       "auth_sessions_refresh_hash_key",
       "auth_sessions_token_hash_key",
+      "auth_sso_connections_organization_id_key",
       "auth_totp_account_id_key",
       "auth_wallets_account_id_idx",
       "auth_wallets_chain_address_key",
@@ -634,6 +637,7 @@ expression: snapshot
       "auth_rate_limits",
       "auth_recovery_codes",
       "auth_sessions",
+      "auth_sso_connections",
       "auth_totp",
       "auth_wallets",
       "billing_accounts",
@@ -766,7 +770,7 @@ expression: snapshot
       "live_topic_subscriptions_insert",
       "live_topic_subscriptions_update"
     ],
-    "objects": 336,
-    "sql_sha256": "957d4c45600465dffc2c63486f1ab9cb7ae4517f5acd5b7b1f0913562f26399f"
+    "objects": 338,
+    "sql_sha256": "94a3b7b31f7867cef68da24e32276b8733c97b10674e04dd3df58ad52609a96e"
   }
 }

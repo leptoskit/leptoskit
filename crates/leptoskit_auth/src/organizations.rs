@@ -23,6 +23,7 @@ use crate::ADMIN_ROLE;
 use crate::AuthError;
 use crate::MANAGE_DOMAINS;
 use crate::MANAGE_MEMBERS;
+use crate::MANAGE_SSO;
 use crate::MEMBER_ROLE;
 use crate::OWNER_ROLE;
 use crate::READ_MEMBERS;
@@ -31,6 +32,10 @@ use crate::UPDATE_ORGANIZATION;
 
 #[cfg(feature = "organizations")]
 mod domains;
+#[cfg(all(feature = "organizations", feature = "oauth"))]
+mod sso;
+#[cfg(all(feature = "organizations", feature = "oauth"))]
+pub(crate) use sso::strong_amr;
 
 /// The DNS-over-HTTPS resolver that reads a domain's records when it's
 /// proven by DNS: Cloudflare's.
@@ -62,7 +67,8 @@ pub struct OrganizationOptions {
 	/// [`UPDATE_ORGANIZATION`], [`MANAGE_MEMBERS`], [`READ_MEMBERS`] and
 	/// [`MANAGE_DOMAINS`],
 	/// `member` has [`READ_MEMBERS`], and `owner` has every permission
-	/// named anywhere.
+	/// named anywhere, [`MANAGE_SSO`] among them, which no other role has
+	/// unless the app gives it.
 	pub roles: BTreeMap<String, Vec<String>>,
 	/// The DNS-over-HTTPS resolver ([RFC 8484](https://www.rfc-editor.org/rfc/rfc8484))
 	/// that reads a domain's `TXT` record when an organization proves it
@@ -188,6 +194,7 @@ impl OrganizationOptions {
 			MANAGE_MEMBERS,
 			READ_MEMBERS,
 			MANAGE_DOMAINS,
+			MANAGE_SSO,
 		]
 		.iter()
 		.map(|&known| known.to_owned())
@@ -338,6 +345,7 @@ mod server {
 	use crate::RoleInfo;
 	use crate::Session;
 	use crate::SessionToken;
+	use crate::SignIn;
 	use crate::SignedIn;
 	use crate::UPDATE_ORGANIZATION;
 	use crate::UpdateOrganization;
@@ -1484,6 +1492,35 @@ mod server {
 			Ok(member.then_some(organization))
 		}
 
+		/// Has a new session work in `organization`, while its account is in
+		/// it.
+		pub(crate) async fn work_in(
+			&self,
+			tx: &Tx,
+			sign_in: &mut SignIn,
+			organization: Id<Organization>,
+		) -> Result<()> {
+			let member = Membership::query()
+				.filter(|row| {
+					row.organization_id.eq(organization)
+						& row.account_id.eq(sign_in.session.account_id)
+				})
+				.count(tx)
+				.await?;
+
+			if member == 0 {
+				return Ok(());
+			}
+
+			Session::update()
+				.filter(|row| row.id.eq(sign_in.session.id))
+				.set(|row| row.organization_id, Some(organization))
+				.run(tx)
+				.await?;
+			sign_in.session.organization_id = Some(organization);
+			Ok(())
+		}
+
 		/// `organization` and `account`'s membership of it.
 		pub(super) async fn membership_of(
 			&self,
@@ -1769,6 +1806,7 @@ mod tests {
 				"billing:manage",
 				MANAGE_DOMAINS,
 				MANAGE_MEMBERS,
+				MANAGE_SSO,
 				READ_MEMBERS,
 				UPDATE_ORGANIZATION,
 				"projects:read"
