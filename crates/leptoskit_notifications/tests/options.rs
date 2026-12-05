@@ -498,16 +498,34 @@ async fn a_data_send_pushes_without_surfacing() {
 		0
 	);
 
-	// The delivery is real, accepted, and reported like any send's.
-	let (status, body) = post(
-		&service,
-		"push_deliveries",
-		json!({ "send_key": "silent-sync", "page": { "limit": 10 } }),
-		Some(TOKEN),
-	)
-	.await;
-	assert_eq!(status, 200, "{body}");
-	let page: Value = serde_json::from_str(&body).unwrap();
+	// The delivery is real, accepted, and reported like any send's. The
+	// worker makes the attempt and records the provider's acceptance after
+	// `send` has answered, so wait for it, bounded, before asking.
+	let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+	let page = loop {
+		let (status, body) = post(
+			&service,
+			"push_deliveries",
+			json!({ "send_key": "silent-sync", "page": { "limit": 10 } }),
+			Some(TOKEN),
+		)
+		.await;
+		assert_eq!(status, 200, "{body}");
+		let page: Value = serde_json::from_str(&body).unwrap();
+
+		if page["items"]
+			.as_array()
+			.is_some_and(|items| items.len() == 1 && items[0]["state"] == "accepted")
+		{
+			break page;
+		}
+
+		assert!(
+			tokio::time::Instant::now() < deadline,
+			"the delivery was never accepted: {page}"
+		);
+		tokio::time::sleep(Duration::from_millis(50)).await;
+	};
 	assert_eq!(page["items"].as_array().map(Vec::len), Some(1));
 	assert_eq!(page["items"][0]["state"], "accepted", "{page}");
 

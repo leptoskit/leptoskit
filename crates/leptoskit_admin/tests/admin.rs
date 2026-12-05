@@ -51,6 +51,14 @@ fn redact(world: &World, text: &str) -> String {
 	out
 }
 
+fn expected_duration(seconds: u64) -> String {
+	match seconds {
+		0..60 => format!("{seconds}s"),
+		60..3600 => format!("{}m {}s", seconds / 60, seconds % 60),
+		_ => format!("{}h {}m", seconds / 3600, seconds % 3600 / 60),
+	}
+}
+
 /// The `<html>` element's own attributes.
 /// The opening tag of the element with `test_id`.
 fn tag_of<'a>(html: &'a str, test_id: &str) -> &'a str {
@@ -388,10 +396,11 @@ async fn key_screens() {
 
 	// The operation's timeline.
 	let (_, html) = page(&world, &mut ada, &format!("{BASE}/infra/operations/{plan}")).await;
-	insta::assert_snapshot!(
-		"operation",
-		redact(&world, &regions(&outline(&html), &["main", "drawer-aside"]))
-	);
+	let operation = world.service.operation(&Principal::owner(), &plan).unwrap();
+	let duration = expected_duration(operation.updated.saturating_sub(operation.created));
+	let snapshot = redact(&world, &regions(&outline(&html), &["main", "drawer-aside"]))
+		.replace(&format!(" · took {duration}\""), " · took <duration>\"");
+	insta::assert_snapshot!("operation", snapshot);
 
 	// Health, with what one instance reported.
 	let analytics = leptoskit::apm::Analytics::new(

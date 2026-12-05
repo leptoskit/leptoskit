@@ -587,6 +587,7 @@ fn project_checks_report_configuration_and_lockfile_problems() {
 	malformed.lockfile("[[[");
 	let output = malformed.doctor(&[], &[]);
 	fails(&output);
+	carries(&output, "✖ project wasm-bindgen");
 	carries(&output, "could not parse Cargo.lock");
 }
 

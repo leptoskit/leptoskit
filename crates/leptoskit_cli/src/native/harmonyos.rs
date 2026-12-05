@@ -162,8 +162,8 @@ fn validate_ndk(path: &Path) -> Result<()> {
 	Ok(())
 }
 
-/// Configure Rust's linker and cc-rs for exactly the selected OHOS
-/// architecture.
+/// Configure Rust's linker, cc-rs, and `CMake` toolchain for exactly the
+/// selected OHOS architecture.
 pub(super) fn configure_cargo(command: &mut Command, ndk: &Path, target: Target) {
 	let triple = target.rust();
 	let clang_target = if matches!(target, Target::HarmonyosX86_64) {
@@ -214,6 +214,19 @@ pub(super) fn configure_cargo(command: &mut Command, ndk: &Path, target: Target)
 			format!("CXXFLAGS_{key}"),
 			format!("--target={clang_target} --sysroot='{escaped_sysroot}' -D__MUSL__"),
 		);
+
+	// aws-lc-sys 0.47 appends `/native/build/cmake/ohos.toolchain.cmake` to
+	// `OHOS_NDK_HOME` unless one of its `CMAKE_TOOLCHAIN_FILE` env vars is set.
+	// Point the target-scoped variable at the validated native toolchain file
+	// without clobbering any explicit caller override.
+	let toolchain_key = format!("CMAKE_TOOLCHAIN_FILE_{key}");
+	if std::env::var_os(format!("AWS_LC_SYS_{toolchain_key}")).is_none()
+		&& std::env::var_os("AWS_LC_SYS_CMAKE_TOOLCHAIN_FILE").is_none()
+		&& std::env::var_os(&toolchain_key).is_none()
+		&& std::env::var_os("CMAKE_TOOLCHAIN_FILE").is_none()
+	{
+		command.env(toolchain_key, ndk.join("build/cmake/ohos.toolchain.cmake"));
+	}
 }
 
 /// Create user-owned DevEco sources once; only derived build inputs regenerate.

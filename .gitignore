@@ -4,9 +4,12 @@ __pycache__/
 /.direnv
 /result
 
-# monochange's local cache is rebuilt on every run. Release records under
-# .monochange/releases are committed release state, so only the cache is ignored.
+# monochange's local cache and CI gate state are rebuilt or restored per run.
+# Release records under .monochange/releases are committed release state, so
+# only local/ephemeral files are ignored.
 .monochange/local/
+.monochange/ci-memory.json
+.monochange/ci-auth.json
 
 # Devenv
 .devenv*

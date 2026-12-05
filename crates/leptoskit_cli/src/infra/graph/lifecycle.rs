@@ -76,7 +76,24 @@ pub(in crate::infra) fn directory(root: &Path, config: &LeptoskitConfig) -> Resu
 	Ok(dir)
 }
 
-pub(in crate::infra) fn lock(dir: &Path) -> Result<fs::File> {
+/// Exclusive graph operation lock, released when the guard drops rather than
+/// waiting for the last inherited descriptor to close.
+#[derive(Debug)]
+pub(in crate::infra) struct OperationLock {
+	file: fs::File,
+}
+
+impl Drop for OperationLock {
+	fn drop(&mut self) {
+		// On Unix, flock belongs to the open file description. A child forked by
+		// a concurrent spawn inherits a duplicate descriptor until it execs or
+		// exits, so closing alone leaves the lock held across that window.
+		// Unlocking explicitly releases the claim as soon as the guard drops.
+		let _ = fs4::FileExt::unlock(&self.file);
+	}
+}
+
+pub(in crate::infra) fn lock(dir: &Path) -> Result<OperationLock> {
 	#[cfg(unix)]
 	{
 		use rustix::fs::Mode;
@@ -93,7 +110,7 @@ pub(in crate::infra) fn lock(dir: &Path) -> Result<fs::File> {
 		);
 		fs4::FileExt::try_lock(&file)
 			.context("another graph infrastructure operation is running")?;
-		Ok(file)
+		Ok(OperationLock { file })
 	}
 	#[cfg(not(unix))]
 	{

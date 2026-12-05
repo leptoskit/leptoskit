@@ -1474,5 +1474,10 @@ mod tests {
 		let root = mismatch_message_for(Path::new("Cargo.lock"), &["0.2.130".to_owned()]);
 		assert!(root.contains("Cargo.lock"), "{root}");
 		assert!(!root.contains("--manifest-path"), "{root}");
+
+		let dotted =
+			mismatch_message_for(&Path::new(".").join("Cargo.lock"), &["0.2.130".to_owned()]);
+		assert!(dotted.contains("Cargo.lock"), "{dotted}");
+		assert!(!dotted.contains("--manifest-path"), "{dotted}");
 	}
 }

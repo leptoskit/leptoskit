@@ -56,7 +56,7 @@ pub fn home(session: Session) -> Element {
 				match client.scan().await {
 					Ok(text) => {
 						typed.set(text.clone());
-						submit(platform, &text, &message, &connect);
+						submit(platform, &text, message, &connect);
 					}
 					Err(_) => {
 						message.set("Paste the address from the terminal.".to_owned());

@@ -1301,25 +1301,47 @@ mod tests {
 		config
 	}
 
+	/// The immutable program every fake links to, which runs the script beside
+	/// the link.
+	#[cfg(unix)]
+	const LAUNCHER: &str = concat!(
+		env!("CARGO_MANIFEST_DIR"),
+		"/tests/fixtures/fake_launcher.sh"
+	);
+
 	/// A program standing in for adb, xcrun, `open`, the emulator, or a built
-	/// app: a shell script that appends each call's arguments to
-	/// `<name>.log` beside it, then runs `body`.
+	/// app: a symlink to [`LAUNCHER`] that runs the `<name>.sh` script beside
+	/// it, which appends each call's arguments to `<name>.log`, then runs
+	/// `body`.
+	///
+	/// The executable a test starts is never written: a test thread that forks
+	/// while the file is open for writing can leave a child holding that write
+	/// fd, and exec'ing the file then fails with `ETXTBSY`. Replacing `name`
+	/// only rewrites the script, which is never executed directly.
 	#[cfg(unix)]
 	fn fake(dir: &Path, name: &str, body: &str) -> PathBuf {
-		use std::os::unix::fs::PermissionsExt as _;
+		use std::io::Write as _;
 
 		std::fs::create_dir_all(dir).unwrap();
-		let path = dir.join(name);
+		let script = dir.join(format!("{name}.sh"));
 		let log = dir.join(format!("{name}.log"));
-		std::fs::write(
-			&path,
-			format!(
-				"#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n{body}\n",
-				log.display()
-			),
+		let mut staged = tempfile::NamedTempFile::new_in(dir).unwrap();
+		write!(
+			staged,
+			"printf '%s\\n' \"$*\" >> '{}'\n{body}\n",
+			log.display()
 		)
 		.unwrap();
-		std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+		staged.persist(&script).unwrap();
+
+		let path = dir.join(name);
+
+		if std::fs::read_link(&path).is_ok_and(|target| target.as_path() == Path::new(LAUNCHER)) {
+			return path;
+		}
+
+		let _ = std::fs::remove_file(&path);
+		std::os::unix::fs::symlink(LAUNCHER, &path).unwrap();
 		path
 	}
 

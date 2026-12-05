@@ -23,8 +23,43 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  gate:
+    name: ci gatekeeper
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # Reserved for a future OIDC-authenticated model call.
+      id-token: write
+    outputs:
+      decisions: ${{ steps.gate.outputs.decisions }}
+      run-all: ${{ steps.gate.outputs.run-all }}
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: restore the gate decision memory
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .monochange/ci-memory.json
+          key: monochange-ci-memory-verified-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            monochange-ci-memory-verified-
+            monochange-ci-memory-
+
+      - name: decide which jobs must run
+        id: gate
+        uses: monochange/actions/ci@faa18e1f7384008da6929b66f2a059614a094d4b # v0.12.5
+        with:
+          on-error: run-all
+
   fmt:
     name: fmt
+    needs: gate
+    if: ${{ !cancelled() && (needs.gate.result != 'success' || needs.gate.outputs.run-all == 'true' || fromJSON(needs.gate.outputs.decisions)['fmt']) }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -57,6 +92,8 @@ jobs:
 
   lint:
     name: workflow lint
+    needs: gate
+    if: ${{ !cancelled() && (needs.gate.result != 'success' || needs.gate.outputs.run-all == 'true' || fromJSON(needs.gate.outputs.decisions)['lint']) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -77,30 +114,42 @@ jobs:
   # Check the candidate commit itself, which remains fixed if the branch moves.
   release-sdk-acceptance:
     name: verify generated SDKs before merge
+    needs: gate
     if: >-
+      !cancelled() &&
+      (needs.gate.result != 'success' || needs.gate.outputs.run-all == 'true' || fromJSON(needs.gate.outputs.decisions)['release-sdk-acceptance']) &&
+      (
       github.event_name == 'pull_request' &&
       github.base_ref == 'main' &&
       github.head_ref == 'monochange/release/release' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.user.login == 'monochange[bot]'
+      )
     uses: ./.github/workflows/sdk-acceptance.yml
     with:
       revision: ${{ github.event.pull_request.head.sha }}
 
   release-project-acceptance:
     name: verify generated projects before merge
+    needs: gate
     if: >-
+      !cancelled() &&
+      (needs.gate.result != 'success' || needs.gate.outputs.run-all == 'true' || fromJSON(needs.gate.outputs.decisions)['release-project-acceptance']) &&
+      (
       github.event_name == 'pull_request' &&
       github.base_ref == 'main' &&
       github.head_ref == 'monochange/release/release' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.user.login == 'monochange[bot]'
+      )
     uses: ./.github/workflows/project-acceptance.yml
     with:
       revision: ${{ github.event.pull_request.head.sha }}
 
   build:
     name: clippy, build, and unit tests
+    needs: gate
+    if: ${{ !cancelled() && (needs.gate.result != 'success' || needs.gate.outputs.run-all == 'true' || fromJSON(needs.gate.outputs.decisions)['build']) }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
