@@ -1089,8 +1089,8 @@ pub async fn metered_usage_exports_to_provider_and_allows_raising_spend_cap(
 	app: &App,
 	till: &Till,
 ) {
+	use leptoskit_auth::Organization;
 	use leptoskit_cloud::tables::MeterExport;
-	use leptoskit_cloud::tables::Organization;
 
 	let shop = Shop::open(app).await;
 	let (org, ana) = (shop.org.as_str(), shop.as_ana());
@@ -1964,9 +1964,9 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 	app: &App,
 	solana: &SolanaTestCluster,
 ) {
+	use leptoskit_auth::Organization;
 	use leptoskit_cloud::solana::SolanaAddress;
 	use leptoskit_cloud::tables::MeterExport;
-	use leptoskit_cloud::tables::Organization;
 	use leptoskit_cloud::tables::Placement;
 
 	let shop = Shop::open(app).await;
@@ -2416,8 +2416,8 @@ pub async fn a_collection_records_to_its_organisation_after_the_slug_changes_han
 	app: &App,
 	solana: &SolanaTestCluster,
 ) {
+	use leptoskit_auth::Organization;
 	use leptoskit_cloud::solana::SolanaAddress;
-	use leptoskit_cloud::tables::Organization;
 
 	let ana = app.sign_in("ana-moves@example.com").await;
 	let slug = app.personal(As::Session(&ana)).await;
@@ -2490,13 +2490,14 @@ pub async fn a_collection_records_to_its_organisation_after_the_slug_changes_han
 	// and Bob's takes it.
 	solana.seed_subscription_with_pulled(subscriber, solana.amount * 2, 0, amount);
 	solana.seed_collection(&blockhash, subscriber, &signature, amount);
-	let mut moved = row(slug.clone()).await;
-	"ana-moved".clone_into(&mut moved.slug);
-	moved.save(&app.system()).await.expect("ana's new slug");
-	let mut taker = row(bob_slug.clone()).await;
-	taker.slug.clone_from(&slug);
-	taker
-		.save(&app.system())
+	let moved = row(slug.clone()).await;
+	leptoskit_auth::organization_rows(&app.system())
+		.rename(moved.id, "ana-moved", &moved.name)
+		.await
+		.expect("ana's new slug");
+	let taker = row(bob_slug.clone()).await;
+	leptoskit_auth::organization_rows(&app.system())
+		.rename(taker.id, &slug, &taker.name)
 		.await
 		.expect("bob takes ana's old slug");
 

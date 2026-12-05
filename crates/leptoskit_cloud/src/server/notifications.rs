@@ -21,6 +21,7 @@
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
+use leptoskit_auth::Organization;
 use leptoskit_cloud_runtime::ReleaseSpec;
 use leptoskit_db::Id;
 use leptoskit_db::Json;
@@ -32,6 +33,7 @@ use uuid::Uuid;
 use super::authorize;
 use super::config::Lessee;
 use super::identity::worker;
+use super::organizations::Org;
 use super::projects::environment;
 use super::secret;
 use super::services;
@@ -77,7 +79,6 @@ use crate::tables::NewNotificationLease;
 use crate::tables::NewNotificationTenant;
 use crate::tables::NewSecretLease;
 use crate::tables::NotificationTenant;
-use crate::tables::Organization;
 use crate::tables::Placement;
 use crate::tables::Project;
 use crate::tables::Secret;
@@ -249,7 +250,7 @@ pub(crate) async fn summary(
 pub(crate) async fn ensure(
 	tx: &impl leptoskit_db::Connection,
 	vault: &Vault,
-	organization: &Organization,
+	organization: &Org,
 	project: &Project,
 	environment: &Environment,
 	cluster: Id<Cluster>,
@@ -755,7 +756,7 @@ async fn data_key(
 pub(crate) async fn credentials(
 	db: &impl leptoskit_db::Read,
 	vault: &Vault,
-	organization: &Organization,
+	organization: &Org,
 	environment: &Environment,
 	cluster: Id<Cluster>,
 	spec: &ReleaseSpec,
@@ -1098,7 +1099,7 @@ async fn answer(
 /// Everything the hub is given for `row`, and the names of the values in
 /// it, for the lease.
 async fn config(
-	tx: &impl leptoskit_db::Connection,
+	tx: &(impl leptoskit_db::Connection + super::organizations::Directory),
 	vault: &Vault,
 	row: &NotificationTenant,
 	cluster: Id<Cluster>,
@@ -1117,10 +1118,7 @@ async fn config(
 		.one(tx)
 		.await?;
 	let organization_id = row.organization_id;
-	let organization = Organization::query()
-		.filter(|organization| organization.id.eq(organization_id))
-		.one(tx)
-		.await?;
+	let organization = Org::one(tx, organization_id).await?;
 
 	if project.organization_id != organization.id {
 		return Ok(Err("its environment isn't its organisation's".to_owned()));

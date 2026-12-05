@@ -2854,7 +2854,7 @@ pub async fn sharded_postgres_assigns_persists_propagates_and_guards_shard_remov
 	reason = "a scenario is one story, read top to bottom; its asserts are what count"
 )]
 pub async fn a_build_is_named_by_ids_whatever_its_slug_becomes(app: &App) {
-	use leptoskit_cloud::tables::Organization;
+	use leptoskit_auth::Organization;
 	use leptoskit_cloud::tables::Project;
 
 	async fn by_slug(app: &App, slug: &str) -> Organization {
@@ -2887,9 +2887,10 @@ pub async fn a_build_is_named_by_ids_whatever_its_slug_becomes(app: &App) {
 		.expect(200);
 
 	// Ana's organisation takes another slug while its build is queued.
-	let mut moved = ana.clone();
-	"ana-moved".clone_into(&mut moved.slug);
-	moved.save(&app.system()).await.expect("a new slug");
+	leptoskit_auth::organization_rows(&app.system())
+		.rename(ana.id, "ana-moved", &ana.name)
+		.await
+		.expect("a new slug");
 
 	let first = shop.build.take().await;
 	assert_eq!(first["input"]["kind"], "build_server");
@@ -2911,9 +2912,11 @@ pub async fn a_build_is_named_by_ids_whatever_its_slug_becomes(app: &App) {
 	// the same name. Its build names the same slugs, and other IDs.
 	let bob = app.sign_in("bob@example.com").await;
 	let bob_slug = app.personal(As::Session(&bob)).await;
-	let mut taker = by_slug(app, &bob_slug).await;
-	taker.slug.clone_from(&slug);
-	taker.save(&app.system()).await.expect("the freed slug");
+	let taker = by_slug(app, &bob_slug).await;
+	leptoskit_auth::organization_rows(&app.system())
+		.rename(taker.id, &slug, &taker.name)
+		.await
+		.expect("the freed slug");
 	app.project(As::Session(&bob), &slug, "notes").await;
 	let digest = upload(app, As::Session(&bob), &slug, "notes", b"bob's build").await;
 	app.call(

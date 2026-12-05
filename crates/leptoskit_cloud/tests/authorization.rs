@@ -557,7 +557,7 @@ impl Fixture {
 	/// The organisation's ID, as an operator's quote names it.
 	async fn organization_id(&self) -> uuid::Uuid {
 		let slug = self.organization.as_str();
-		leptoskit_cloud::tables::Organization::query()
+		leptoskit_auth::Organization::query()
 			.filter(|row| row.slug.eq(slug))
 			.one(&self.app.system())
 			.await

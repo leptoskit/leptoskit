@@ -38,6 +38,7 @@ pub(crate) mod logs;
 pub(crate) mod metering;
 pub(crate) mod notifications;
 pub(crate) mod operator;
+pub(crate) mod organizations;
 mod payments;
 mod personal;
 pub(crate) mod plans;

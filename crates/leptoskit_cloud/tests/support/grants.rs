@@ -26,7 +26,6 @@ use leptoskit_cloud::tables::CloudInvite;
 use leptoskit_cloud::tables::CloudInviteRedemption;
 use leptoskit_cloud::tables::CollectionAttempt;
 use leptoskit_cloud::tables::GrantMonth;
-use leptoskit_cloud::tables::Organization;
 use leptoskit_cloud::tables::Placement;
 use leptoskit_cloud::tables::PlanGrant;
 use serde_json::Value;
@@ -170,13 +169,7 @@ async fn ends_now(app: &App, organization: &str) {
 
 /// Moves the grant of `organization` to end `from_now` from now.
 async fn ends_in(app: &App, organization: &str, from_now: chrono::TimeDelta) {
-	let slug = organization.to_owned();
-	let id = Organization::query()
-		.filter(|row| row.slug.eq(slug.as_str()))
-		.one(&app.system())
-		.await
-		.expect("the organisation")
-		.id;
+	let id = super::org(&app.system(), organization).await.id;
 	PlanGrant::update()
 		.filter(|row| row.organization_id.eq(id))
 		.set(|row| row.expires_at, Some(leptoskit_db::now() + from_now))
@@ -186,13 +179,8 @@ async fn ends_in(app: &App, organization: &str, from_now: chrono::TimeDelta) {
 }
 
 /// The organisation `slug`.
-async fn organization(app: &App, slug: &str) -> Organization {
-	let slug = slug.to_owned();
-	Organization::query()
-		.filter(|row| row.slug.eq(slug.as_str()))
-		.one(&app.system())
-		.await
-		.expect("the organisation")
+async fn organization(app: &App, slug: &str) -> super::Org {
+	super::org(&app.system(), slug).await
 }
 
 /// The billing account of the organisation `slug`.
@@ -977,6 +965,18 @@ pub async fn the_migration_keeps_every_plan(
 		.await
 		.expect("the migrations before it apply");
 	let system = db.system("migration test");
+	let now = match db.dialect() {
+		leptoskit_db::Dialect::Sqlite => "'2026-12-01T00:00:00.000Z'",
+		leptoskit_db::Dialect::Postgres => "now()",
+	};
+
+	/// An organisation as the cloud kept them before they moved to auth's
+	/// tables.
+	struct Before {
+		id: leptoskit_db::Id<leptoskit_auth::Organization>,
+		slug: &'static str,
+	}
+
 	let mut organizations = Vec::new();
 
 	for (slug, plan) in [
@@ -985,23 +985,19 @@ pub async fn the_migration_keeps_every_plan(
 		("starting", "hobby"),
 		("lapsed", "pro"),
 	] {
-		let organization = leptoskit_cloud::tables::NewOrganization {
-			slug: slug.to_owned(),
-			name: slug.to_owned(),
-			plan: plan.to_owned(),
-			personal_owner: None,
-			created_by: leptoskit_db::Id::new(),
-		}
-		.insert(&system)
-		.await
-		.expect("an organisation");
-		organizations.push(organization);
+		let id = leptoskit_db::Id::new();
+		system
+			.run_script(&format!(
+				"INSERT INTO \"organizations\" (\"id\", \"slug\", \"name\", \"plan\", \
+				 \"created_by\", \"created_at\") VALUES ({}, '{slug}', '{slug}', '{plan}', {}, \
+				 {now})",
+				id_literal(db, id.uuid()),
+				id_literal(db, uuid::Uuid::now_v7()),
+			))
+			.await
+			.expect("an organisation");
+		organizations.push(Before { id, slug });
 	}
-
-	let now = match db.dialect() {
-		leptoskit_db::Dialect::Sqlite => "'2026-12-01T00:00:00.000Z'",
-		leptoskit_db::Dialect::Postgres => "now()",
-	};
 
 	for (organization, status) in [
 		(&organizations[1], "active"),
@@ -1052,7 +1048,7 @@ pub async fn the_migration_keeps_every_plan(
 			(None, false, "kept from before plan grants")
 		);
 		kept.push((
-			organization.slug.clone(),
+			organization.slug.to_owned(),
 			grant.plan,
 			grant.granted_by.is_none(),
 		));
@@ -1818,12 +1814,7 @@ pub async fn concurrent_grant_and_invite_mutations_retry_unique_races(app: &App)
 	// unique-key collision by holding an uncommitted `plan_grants` insert
 	// while `grant_plan` reads `None` and blocks on its own insert.
 	if app.system().dialect() == leptoskit_db::Dialect::Postgres {
-		let org_id = Organization::query()
-			.filter(|row| row.slug.eq(ana_org.as_str()))
-			.one(&app.system())
-			.await
-			.expect("ana org")
-			.id;
+		let org_id = super::org(&app.system(), &ana_org).await.id;
 		let blocker = app.system().begin().await.expect("begin blocker");
 		leptoskit_cloud::tables::NewPlanGrant {
 			organization_id: org_id,
@@ -1963,17 +1954,9 @@ pub async fn concurrent_grant_and_invite_mutations_retry_unique_races(app: &App)
 	if app.system().dialect() == leptoskit_db::Dialect::Postgres {
 		// Deterministic `personal::ensure_in_tx` slug collision.
 		let zoe = app.sign_in("zoe@example.com").await;
+		let squatter = app.account_id("squatter@example.com").await;
 		let blocker = app.system().begin().await.expect("begin slug blocker");
-		leptoskit_cloud::tables::NewOrganization {
-			slug: "zoe".to_owned(),
-			name: "Zoe Blocker".to_owned(),
-			plan: "hobby".to_owned(),
-			personal_owner: None,
-			created_by: leptoskit_db::Id::new(),
-		}
-		.insert(&blocker)
-		.await
-		.expect("insert slug blocker");
+		super::make_org(&blocker, "zoe", "hobby", squatter).await;
 		let redeem_zoe = app.call(
 			"redeem_cloud_invite",
 			json!({ "code": plain }),
@@ -2582,12 +2565,7 @@ pub async fn the_sweeper_puts_right_a_plan_an_earlier_release_wrote(
 		subscriptions::TEAM_PRICE,
 	);
 	let id = organization(app, &org).await.id;
-	Organization::update()
-		.filter(|row| row.id.eq(id))
-		.set(|row| row.plan, "team".to_owned())
-		.run(&app.system())
-		.await
-		.expect("an earlier release's plan change");
+	super::set_plan(&app.system(), id, "team").await;
 
 	// A subscription an earlier release started, with no `subscribed_plan`.
 	let bob = app.sign_in("bob@example.com").await;
@@ -2615,12 +2593,7 @@ pub async fn the_sweeper_puts_right_a_plan_an_earlier_release_wrote(
 		.await
 		.expect("an earlier release's subscription");
 	let bob_id = organization(app, &bob_org).await.id;
-	Organization::update()
-		.filter(|row| row.id.eq(bob_id))
-		.set(|row| row.plan, "pro".to_owned())
-		.run(&app.system())
-		.await
-		.expect("an earlier release's plan");
+	super::set_plan(&app.system(), bob_id, "pro").await;
 
 	// A Solana subscription whose plan was never recorded, its organisation
 	// since settled where everyone starts.
@@ -2635,12 +2608,7 @@ pub async fn the_sweeper_puts_right_a_plan_an_earlier_release_wrote(
 		.await
 		.expect("an unrecorded plan");
 	let cy_id = organization(app, &cy_org).await.id;
-	Organization::update()
-		.filter(|row| row.id.eq(cy_id))
-		.set(|row| row.plan, "hobby".to_owned())
-		.run(&app.system())
-		.await
-		.expect("settled without it");
+	super::set_plan(&app.system(), cy_id, "hobby").await;
 
 	app.control.sweep().await.expect("a sweep");
 

@@ -2,10 +2,11 @@
 //! (`control.rs`) and Postgres (`postgres.rs`).
 
 use leptoskit_auth::Account;
+use leptoskit_auth::Invitation;
+use leptoskit_auth::Membership;
+use leptoskit_auth::Organization;
 use leptoskit_cloud::tables::ApiToken;
 use leptoskit_cloud::tables::AuditEvent;
-use leptoskit_cloud::tables::Invitation;
-use leptoskit_cloud::tables::Organization;
 use leptoskit_db::Id;
 use serde_json::Value;
 use serde_json::json;
@@ -29,13 +30,13 @@ pub async fn a_personal_organization_is_made_once(app: &App) {
 	}
 
 	let account: Id<Account> = id(&app.account(As::Session(&ana)).await);
-	let owned = Organization::query()
-		.filter(|organization| organization.personal_owner.eq(Some(account)))
+	let owned = leptoskit_cloud::tables::Tenant::query()
+		.filter(|tenant| tenant.personal_owner.eq(Some(account)))
 		.all(&app.system())
 		.await
 		.expect("read");
 	assert_eq!(owned.len(), 1);
-	assert_eq!(owned[0].slug, "ana");
+	assert_eq!(owned[0].id, super::org(&app.system(), "ana").await.id);
 
 	let whoami = app.call("whoami", json!({}), As::Session(&ana)).await;
 	let whoami = whoami.expect(200).json();
@@ -511,14 +512,22 @@ pub async fn invitations_work_once_for_their_address(app: &App) {
 	let expired_token = app
 		.invite(As::Session(&ana), &org, "carol@example.com", "viewer")
 		.await;
-	Invitation::update()
+	let carol_address = leptoskit_db::Email::parse("carol@example.com").expect("an address");
+	let open = Invitation::query()
 		.filter(|invitation| {
-			invitation.email.eq("carol@example.com") & invitation.revoked_at.is_null()
+			invitation.email.eq(carol_address.clone()) & invitation.closed_at.is_null()
 		})
-		.set(|invitation| invitation.expires_at, leptoskit_db::now())
-		.run(&app.system())
+		.one(&app.system())
 		.await
-		.expect("expire it");
+		.expect("her open invitation");
+	super::set_in_auth(
+		&app.system(),
+		"invitations",
+		"expires_at",
+		leptoskit_db::Value::Timestamp(leptoskit_db::now()),
+		&[("id", leptoskit_db::Value::Uuid(open.id.uuid()))],
+	)
+	.await;
 	let expired = app
 		.call(
 			"accept_invitation",
@@ -1340,12 +1349,13 @@ pub async fn an_invitation_needs_its_inviters_authority(app: &App) {
 		.invite(As::Session(&bea), &org, "fay@example.com", "viewer")
 		.await;
 	let bea_id: Id<Account> = id(&bea_account);
-	leptoskit_cloud::tables::Membership::update()
-		.filter(|member| {
-			member.account_id.eq(bea_id) & member.role.eq(leptoskit_cloud::access::Role::Admin)
-		})
-		.set(|member| member.role, leptoskit_cloud::access::Role::Billing)
-		.run(&app.system())
+	let beas = Membership::query()
+		.filter(|member| member.account_id.eq(bea_id) & member.role.eq("admin"))
+		.one(&app.system())
+		.await
+		.expect("her membership");
+	leptoskit_auth::organization_rows(&app.system())
+		.set_role(beas.id, "billing")
 		.await
 		.expect("demote her underneath");
 	let fay = app.sign_in("fay@example.com").await;
@@ -1556,21 +1566,21 @@ pub async fn an_organisation_mails_an_address_a_few_times_an_hour(app: &App) {
 
 	// Once the hour's invitations to the address are an hour old, another
 	// goes.
-	let organization = Organization::query()
-		.filter(|row| row.slug.eq(org.clone()))
-		.one(&app.system())
-		.await
-		.expect("the organisation");
-	let organization_id = organization.id;
-	Invitation::update()
-		.filter(|row| row.organization_id.eq(organization_id) & row.email.eq(victim))
-		.set(
-			|row| row.created_at,
-			leptoskit_db::now() - chrono::TimeDelta::hours(2),
-		)
-		.run(&app.system())
-		.await
-		.expect("age the invitations");
+	let organization_id = super::org(&app.system(), &org).await.id;
+	super::set_in_auth(
+		&app.system(),
+		"invitations",
+		"created_at",
+		leptoskit_db::Value::Timestamp(leptoskit_db::now() - chrono::TimeDelta::hours(2)),
+		&[
+			(
+				"organization_id",
+				leptoskit_db::Value::Uuid(organization_id.uuid()),
+			),
+			("email", leptoskit_db::Value::Text(victim.to_owned())),
+		],
+	)
+	.await;
 	invite(victim).await.expect(200);
 	when_the_mail_has_gone(app).await;
 	assert_eq!(mailed_to(app, victim), LIMIT + 1);
@@ -1739,11 +1749,8 @@ pub async fn the_last_owner_stays_under_concurrent_changes(app: &App) {
 			.await
 			.expect("the organisation");
 		let organization_id = organization.id;
-		let owners = leptoskit_cloud::tables::Membership::query()
-			.filter(|member| {
-				member.organization_id.eq(organization_id)
-					& member.role.eq(leptoskit_cloud::access::Role::Owner)
-			})
+		let owners = Membership::query()
+			.filter(|member| member.organization_id.eq(organization_id) & member.role.eq("owner"))
 			.count(&app.system())
 			.await
 			.expect("count");

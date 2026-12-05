@@ -2,6 +2,7 @@
 //! operator: a person in the `operators` table, never a token or a worker.
 
 use leptoskit_auth::Account;
+use leptoskit_auth::Organization;
 use leptoskit_db::Id;
 use leptoskit_db::Json;
 use leptoskit_rpc as rpc;
@@ -17,6 +18,7 @@ use super::identity::caller;
 use super::identity::client;
 use super::is_operator;
 use super::jobs;
+use super::organizations::Org;
 use super::secret;
 use super::services;
 use crate::operator::ClusterFacts;
@@ -30,7 +32,6 @@ use crate::tables::Cluster;
 use crate::tables::Job;
 use crate::tables::NewCluster;
 use crate::tables::NewPairing;
-use crate::tables::Organization;
 use crate::tables::Placement;
 use crate::tables::Worker;
 use crate::workers::JobKind;
@@ -638,17 +639,11 @@ async fn issue(cx: &rpc::MutationCx, args: IssuePairing) -> rpc::Result<IssuedPa
 	}
 
 	let organization = match &args.organization {
-		Some(slug) => Some(
-			Organization::query()
-				.filter(|row| row.slug.eq(slug.as_str()))
-				.first(cx.tx())
-				.await?
-				.ok_or_else(|| {
-					rpc::Error::not_found(format!(
-						"organization_not_found: there is no organisation `{slug}`"
-					))
-				})?,
-		),
+		Some(slug) => Some(Org::by_slug(cx.tx(), slug.as_str()).await?.ok_or_else(|| {
+			rpc::Error::not_found(format!(
+				"organization_not_found: there is no organisation `{slug}`"
+			))
+		})?),
 		None => None,
 	};
 	let cluster = match &args.cluster {
@@ -1200,23 +1195,17 @@ async fn load_collectible_candidates(
 	let filter_org = match &args.organization {
 		Collectible::All => None,
 		Collectible::Slug(slug) => {
-			let org = Organization::query()
-				.filter(|row| row.slug.eq(slug.as_str()))
-				.first(cx.db())
-				.await?
-				.ok_or_else(|| {
-					rpc::Error::not_found(format!(
-						"organization_not_found: there is no organisation `{}`",
-						super::shown(slug)
-					))
-				})?;
+			let org = Org::by_slug(cx.db(), slug.as_str()).await?.ok_or_else(|| {
+				rpc::Error::not_found(format!(
+					"organization_not_found: there is no organisation `{}`",
+					super::shown(slug)
+				))
+			})?;
 			Some(org)
 		}
 		Collectible::Id(id) => {
 			let id = Id::<Organization>::from_uuid(*id);
-			let org = Organization::query()
-				.filter(|row| row.id.eq(id))
-				.first(cx.db())
+			let org = Org::find(cx.db(), id)
 				.await?
 				.ok_or_else(|| rpc::Error::not_found("organization_not_found"))?;
 			Some(org)
@@ -1257,18 +1246,13 @@ async fn load_collectible_candidates(
 		return Ok(Vec::new());
 	}
 
-	let orgs: std::collections::HashMap<Id<Organization>, Organization> = if let Some(org) =
-		filter_org
-	{
+	let orgs: std::collections::HashMap<Id<Organization>, Org> = if let Some(org) = filter_org {
 		std::collections::HashMap::from([(org.id, org)])
 	} else {
 		let mut organizations = std::collections::HashMap::with_capacity(billing_accounts.len());
 		for batch in billing_accounts.chunks(SOLANA_ORG_BATCH) {
 			let ids: Vec<_> = batch.iter().map(|row| row.organization_id).collect();
-			let rows = Organization::query()
-				.filter(|row| row.id.in_list(ids))
-				.all(cx.db())
-				.await?;
+			let rows = Org::all_of(cx.db(), ids).await?;
 			organizations.extend(rows.into_iter().map(|org| (org.id, org)));
 		}
 		organizations
@@ -1747,9 +1731,7 @@ async fn record_solana_collection_tx(
 	}
 
 	let org_id = Id::<Organization>::from_uuid(args.organization);
-	let org = Organization::query()
-		.filter(|row| row.id.eq(org_id))
-		.first(cx.tx())
+	let org = Org::find(cx.tx(), org_id)
 		.await?
 		.ok_or_else(|| rpc::Error::not_found("organization_not_found"))?;
 	// Serialize allocations against this billing account before comparing
@@ -1862,9 +1844,7 @@ pub(crate) async fn record_solana_collection(
 	let signature =
 		super::subscriptions::validate_tx_signature(Some(tx_signature))?.ok_or_else(invalid)?;
 	let org_id = Id::<Organization>::from_uuid(organization);
-	let org = Organization::query()
-		.filter(|r| r.id.eq(org_id))
-		.first(services.db())
+	let org = Org::find(services.db(), org_id)
 		.await?
 		.ok_or_else(|| rpc::Error::not_found("organization_not_found"))?;
 	let pending = crate::tables::CollectionAttempt::query()

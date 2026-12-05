@@ -108,13 +108,11 @@ fn pairing_invalid() -> rpc::Error {
 /// `worker` as operators see it, with its organisation's and cluster's
 /// names.
 pub(crate) async fn summary(
-	db: &impl leptoskit_db::Read,
+	db: &impl super::organizations::Directory,
 	worker: &Worker,
 ) -> rpc::Result<WorkerSummary> {
 	let organization = match worker.organization_id {
-		Some(id) => crate::tables::Organization::query()
-			.filter(|row| row.id.eq(id))
-			.first(db)
+		Some(id) => super::organizations::Org::find(db, id)
 			.await?
 			.map(|row| row.slug),
 		None => None,
@@ -786,7 +784,7 @@ async fn append_chunk(cx: &rpc::MutationCx, args: AppendChunk) -> rpc::Result<St
 /// goes down as the sweeper deletes chunks.
 async fn charge_log(
 	tx: &Tx,
-	organization: Id<crate::tables::Organization>,
+	organization: Id<leptoskit_auth::Organization>,
 	bytes: i64,
 	settings: &super::ShippingSettings,
 ) -> rpc::Result<()> {
@@ -1971,7 +1969,7 @@ const MAX_CLUSTER_ENV_PAGE: u32 = 5_000;
 /// Resolves a batch of at most [`CLUSTER_ENV_CHUNK`] placements into
 /// [`ClusterEnvironment`] entries using 3 batched `in_list` queries.
 async fn resolve_placement_batch(
-	db: &impl leptoskit_db::Read,
+	db: &impl super::organizations::Directory,
 	placements: &[Placement],
 	out: &mut Vec<ClusterEnvironment>,
 ) -> rpc::Result<()> {
@@ -2007,7 +2005,7 @@ async fn resolve_placement_batch(
 			.map(|row| (row.id, row))
 			.collect();
 
-	let mut org_ids: Vec<Id<crate::tables::Organization>> = projects
+	let mut org_ids: Vec<Id<leptoskit_auth::Organization>> = projects
 		.values()
 		.map(|project| project.organization_id)
 		.collect();
@@ -2017,10 +2015,8 @@ async fn resolve_placement_batch(
 		return Ok(());
 	}
 
-	let organizations: HashMap<Id<crate::tables::Organization>, crate::tables::Organization> =
-		crate::tables::Organization::query()
-			.filter(|row| row.id.in_list(org_ids))
-			.all(db)
+	let organizations: HashMap<Id<leptoskit_auth::Organization>, super::organizations::Org> =
+		super::organizations::Org::all_of(db, org_ids)
 			.await?
 			.into_iter()
 			.map(|row| (row.id, row))

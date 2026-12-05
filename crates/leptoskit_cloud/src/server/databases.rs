@@ -20,6 +20,7 @@ use leptoskit_rpc as rpc;
 
 use super::authorize;
 use super::config::Lessee;
+use super::organizations::Org;
 use super::projects::environment;
 use super::secret;
 use super::vault;
@@ -35,7 +36,6 @@ use crate::tables::Database;
 use crate::tables::Environment;
 use crate::tables::NewDatabase;
 use crate::tables::NewSecretLease;
-use crate::tables::Organization;
 use crate::workers::DatabaseStep;
 
 /// How many random bytes a role's password is made of.
@@ -130,7 +130,7 @@ pub(crate) async fn database(
 pub(crate) async fn ensure(
 	tx: &impl leptoskit_db::Connection,
 	vault: &Vault,
-	organization: &Organization,
+	organization: &Org,
 	environment: &Environment,
 	cluster: Id<Cluster>,
 	server: Option<&ClusterPostgres>,
@@ -311,7 +311,7 @@ pub(crate) fn dedicated_url(name: &str, password: &str) -> String {
 pub(crate) async fn address(
 	db: &impl leptoskit_db::Read,
 	vault: &Vault,
-	organization: &Organization,
+	organization: &Org,
 	environment: &Environment,
 	cluster: Id<Cluster>,
 	door: Option<&DatabaseAccess>,
