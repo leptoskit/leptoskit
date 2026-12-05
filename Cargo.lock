@@ -5929,6 +5929,7 @@ dependencies = [
  "png 0.17.16",
  "postgres-protocol",
  "postgresql_embedded",
+ "proc-macro2",
  "qrcode",
  "quote",
  "rayon",

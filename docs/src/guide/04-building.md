@@ -116,6 +116,8 @@ leptoskit dev --timings
 **Keep crates split along change boundaries.** `leptoskit new` separates the workspace into the UI crate (`<name>_app`), the backend crate (`<name>_backend`), and the thin server binary. `leptoskit dev` inspects the dependency graph and only recompiles the side an edit touches:
 
 - Editing files under `web/`, `public/`, or `assets/` copies them directly without invoking Cargo.
+- Editing only `[theme]` in `leptoskit.toml` regenerates the theme and font stylesheets directly without invoking Cargo or restarting the server.
+- Editing only string literals inside `.class("...")` calls compiles the updated Tailwind CSS in milliseconds into `dist/_leptoskit/hot-patch.css` and `hot-patch.json` while Cargo syncs the compiled binary in the background. Structural Rust edits fall straight back to a normal incremental rebuild.
 - Editing `<name>_backend` recompiles only the server binary and leaves the Wasm client untouched.
 - Editing `<name>_app` in CSR mode recompiles only the Wasm client; in SSR mode, both sides compile in parallel in separate target directories using the `leptoskit-dev` line-tables profile.
 - For large apps, split stable design-system components and shared data models into their own workspace crates so screen edits only relink the leaf UI crate.
@@ -124,7 +126,7 @@ leptoskit dev --timings
 
 | Platform / edit kind                    | Cold build  | Incremental rebuild |
 | --------------------------------------- | ----------- | ------------------- |
-| Web asset edit (`web/`, `assets/`)      | —           | < 100 ms            |
+| Web asset, `[theme]`, or `.class("...")` hot-patch | —  | < 100 ms            |
 | Web dev (server-only edit, `mold`/`lld`) | 45–90 s     | 1–3 s               |
 | Web dev (UI crate edit, SSR parallel)   | 60–120 s    | 2–6 s               |
 | Web release (`--release`, `wasm-opt`)   | 90–180 s    | 15–40 s             |
