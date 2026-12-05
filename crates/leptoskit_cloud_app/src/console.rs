@@ -14,6 +14,7 @@ use leptoskit::auth::ErrorResponse;
 use leptoskit::auth::Organization;
 use leptoskit::auth::ProviderInfo;
 use leptoskit::auth::PublicSession;
+use leptoskit::auth::SsoRoute;
 use leptoskit::auth::StartProvider;
 use leptoskit::auth::WalletSettings;
 use leptoskit::auth::client::EmailCode;
@@ -177,6 +178,11 @@ pub struct SignInFlow {
 	pub passkey: MutationHandle<PasskeyMode, PublicSession, ErrorResponse>,
 	/// Signing in with a Solana wallet.
 	pub wallet: MutationHandle<String, SignInStep, ErrorResponse>,
+	/// Asking whether the address signs in with its organisation's single
+	/// sign-on.
+	pub sso: MutationHandle<String, Option<SsoRoute>, ErrorResponse>,
+	/// The single sign-on the address signs in with, once asked.
+	pub sso_route: RwSignal<Option<SsoRoute>>,
 }
 
 /// The device sheet's state.
@@ -636,6 +642,8 @@ impl SignInFlow {
 			provider: use_mutation(leptoskit::auth::client::sign_in_with_provider()),
 			passkey: use_mutation(leptoskit::auth::client::passkey_sign_in()),
 			wallet: use_mutation(leptoskit::auth::client::wallet_sign_in()),
+			sso: use_mutation(leptoskit::auth::client::sso_lookup()),
+			sso_route: RwSignal::new(None),
 		}
 	}
 }
