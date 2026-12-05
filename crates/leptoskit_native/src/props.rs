@@ -89,6 +89,15 @@ pub enum NativeKind {
 	/// A controlled dropdown/picker selection control (`<select>` on web,
 	/// native dropdown/picker on desktop, mobile, and terminal).
 	Select,
+	/// A numeric form input (`<input type="number">` on web, numeric text/stepper
+	/// field on native and terminal).
+	NumberInput,
+	/// A file selection control (`<input type="file">` on web, document picker
+	/// trigger on native and terminal).
+	FileInput,
+	/// A color selection control (`<input type="color">` on web, color picker on
+	/// native and terminal).
+	ColorPicker,
 	/// A platform-defined widget referenced by registered name.
 	Custom(&'static str),
 }
@@ -136,6 +145,9 @@ impl NativeKind {
 			Self::Form => "form",
 			Self::HiddenInput => "hidden_input",
 			Self::Select => "select",
+			Self::NumberInput => "number_input",
+			Self::FileInput => "file_input",
+			Self::ColorPicker => "color_picker",
 			Self::Custom(name) => name,
 		}
 	}
@@ -186,6 +198,9 @@ impl<'de> serde::de::Visitor<'de> for NativeKindVisitor {
 			"form" | "Form" => Ok(NativeKind::Form),
 			"hidden_input" | "HiddenInput" => Ok(NativeKind::HiddenInput),
 			"select" | "Select" => Ok(NativeKind::Select),
+			"number_input" | "NumberInput" => Ok(NativeKind::NumberInput),
+			"file_input" | "FileInput" => Ok(NativeKind::FileInput),
+			"color_picker" | "ColorPicker" => Ok(NativeKind::ColorPicker),
 			"button" | "Button" => Ok(NativeKind::Button),
 			"switch" | "Switch" => Ok(NativeKind::Switch),
 			"checkbox" | "Checkbox" => Ok(NativeKind::Checkbox),
@@ -1029,6 +1044,9 @@ impl ButtonType {
 }
 
 impl NativeProps {
+	/// The key in [`extra`](RareProps::extra) that holds accepted file MIME
+	/// types or extensions for a `FileInput` (e.g. `".png,.jpg,image/*"`).
+	pub const ACCEPT: &'static str = "accept";
 	/// The key in [`extra`](RareProps::extra) that holds a button's form type.
 	pub const BUTTON_TYPE: &'static str = "button_type";
 	/// The key in [`extra`](RareProps::extra) that holds the file name of a
@@ -1060,11 +1078,11 @@ impl NativeProps {
 	pub const INDETERMINATE: &'static str = "indeterminate";
 	/// The key in [`extra`](RareProps::extra) that holds where a link opens.
 	pub const LINK_TARGET: &'static str = "link_target";
-	/// The key in [`extra`](RareProps::extra) that holds a date or time field's
-	/// latest value, set by [`Element::max`](crate::Element::max).
+	/// The key in [`extra`](RareProps::extra) that holds a date, time, or numeric
+	/// field's maximum value, set by [`Element::max`](crate::Element::max).
 	pub const MAX: &'static str = "max";
-	/// The key in [`extra`](RareProps::extra) that holds a date or time field's
-	/// earliest value, set by [`Element::min`](crate::Element::min).
+	/// The key in [`extra`](RareProps::extra) that holds a date, time, or numeric
+	/// field's minimum value, set by [`Element::min`](crate::Element::min).
 	pub const MIN: &'static str = "min";
 	/// The key in [`extra`](RareProps::extra) that marks a `Select` or file
 	/// input as allowing multiple selections.
@@ -1078,6 +1096,9 @@ impl NativeProps {
 	/// The key in [`extra`](RareProps::extra) that marks a form control as
 	/// required.
 	pub const REQUIRED: &'static str = "required";
+	/// The key in [`extra`](RareProps::extra) that holds a numeric or date/time
+	/// field's step increment (such as `"0.5"`, `"1"`, or `"any"`).
+	pub const STEP: &'static str = "step";
 	/// The key in [`extra`](RareProps::extra) that holds a test identifier.
 	pub const TEST_ID: &'static str = "test_id";
 
@@ -1271,6 +1292,62 @@ impl NativeProps {
 
 		match self.extra.get(key) {
 			Some(PropValue::Str(bound)) if keyboard.is_well_formed(bound) => Some(bound),
+			_ => None,
+		}
+	}
+
+	/// The numeric lower bound of a `NumberInput`, set by
+	/// [`Element::min`](crate::Element::min), when it parses as a finite number.
+	#[must_use]
+	pub fn numeric_min(&self) -> Option<&str> {
+		self.numeric_bound(Self::MIN)
+	}
+
+	/// The numeric upper bound of a `NumberInput`, set by
+	/// [`Element::max`](crate::Element::max), when it parses as a finite number.
+	#[must_use]
+	pub fn numeric_max(&self) -> Option<&str> {
+		self.numeric_bound(Self::MAX)
+	}
+
+	fn numeric_bound(&self, key: &str) -> Option<&str> {
+		match self.extra.get(key) {
+			Some(PropValue::Str(bound))
+				if bound.trim().parse::<f64>().is_ok_and(f64::is_finite) =>
+			{
+				Some(bound.trim())
+			}
+			_ => None,
+		}
+	}
+
+	/// The step increment of a numeric or date/time field (either `"any"` or a
+	/// positive finite number), set by [`Element::step`](crate::Element::step).
+	#[must_use]
+	pub fn step(&self) -> Option<&str> {
+		match self.extra.get(Self::STEP) {
+			Some(PropValue::Str(step)) => {
+				let trimmed = step.trim();
+				if trimmed.eq_ignore_ascii_case("any")
+					|| trimmed
+						.parse::<f64>()
+						.is_ok_and(|value| value.is_finite() && value > 0.0)
+				{
+					Some(trimmed)
+				} else {
+					None
+				}
+			}
+			_ => None,
+		}
+	}
+
+	/// The accepted file MIME types or extensions of a `FileInput`, set by
+	/// [`Element::accept`](crate::Element::accept).
+	#[must_use]
+	pub fn accept(&self) -> Option<&str> {
+		match self.extra.get(Self::ACCEPT) {
+			Some(PropValue::Str(accept)) if !accept.trim().is_empty() => Some(accept.trim()),
 			_ => None,
 		}
 	}

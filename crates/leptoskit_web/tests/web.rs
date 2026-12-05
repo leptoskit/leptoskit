@@ -1482,3 +1482,73 @@ fn select_renders_options_optgroups_and_label_for() {
 		"{html}"
 	);
 }
+
+#[test]
+fn number_file_color_and_date_inputs_render_native_html() {
+	use leptoskit_native::components::ColorPicker;
+	use leptoskit_native::components::DatePicker;
+	use leptoskit_native::components::DateTimePicker;
+	use leptoskit_native::components::FileInput;
+	use leptoskit_native::components::Form;
+	use leptoskit_native::components::NumberInput;
+	use leptoskit_native::components::TimePicker;
+
+	let tree = Form()
+		.child(Text("Quantity").id("qty-label"))
+		.child(
+			NumberInput()
+				.id("qty-field")
+				.name("quantity")
+				.min("1")
+				.max("50")
+				.step("0.5")
+				.required(true)
+				.value("2.5")
+				.aria_labelled_by(["qty-label"]),
+		)
+		.child(
+			FileInput()
+				.name("attachments[]")
+				.accept(".pdf,image/*")
+				.multiple(true)
+				.aria_label("Attachments"),
+		)
+		.child(
+			ColorPicker()
+				.name("brand_color")
+				.value("#3B82F6")
+				.aria_label("Brand color"),
+		)
+		.child(DatePicker().name("start_date").min("2026-01-01"))
+		.child(TimePicker().name("start_time").step("60"))
+		.child(DateTimePicker().name("scheduled_at"));
+
+	let html = render(tree).to_html();
+	assert!(html.contains(r#"for="qty-field""#), "{html}");
+	assert!(
+		html.contains(
+			r#"<input type="number" name="quantity" required min="1" max="50" step="0.5" value="2.5""#
+		),
+		"{html}"
+	);
+	assert!(
+		html.contains(r#"<input type="file" name="attachments[]" accept=".pdf,image/*" multiple"#),
+		"{html}"
+	);
+	assert!(
+		html.contains(r##"<input type="color" name="brand_color" value="#3b82f6""##),
+		"{html}"
+	);
+	assert!(
+		html.contains(r#"<input type="date" name="start_date""#),
+		"{html}"
+	);
+	assert!(
+		html.contains(r#"<input type="time" name="start_time""#) && html.contains(r#"step="60""#),
+		"{html}"
+	);
+	assert!(
+		html.contains(r#"<input type="datetime-local" name="scheduled_at""#),
+		"{html}"
+	);
+}

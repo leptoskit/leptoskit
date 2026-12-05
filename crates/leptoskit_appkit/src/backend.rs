@@ -466,6 +466,8 @@ impl AppKitBackend {
 			| NativeKind::Form
 			| NativeKind::HiddenInput
 			| NativeKind::Select
+			| NativeKind::FileInput
+			| NativeKind::ColorPicker
 			| NativeKind::Custom(_)
 			| NativeKind::Scene3d
 			| NativeKind::Video
@@ -484,7 +486,9 @@ impl AppKitBackend {
 			NativeKind::LinearProgressIndicator | NativeKind::ActivityIndicator => {
 				build_progress(mtm, kind)
 			}
-			NativeKind::TextInput | NativeKind::PasswordInput => build_input(mtm, kind, target()),
+			NativeKind::TextInput | NativeKind::PasswordInput | NativeKind::NumberInput => {
+				build_input(mtm, kind, target())
+			}
 			NativeKind::TextArea => build_area(mtm, target()),
 			NativeKind::Image | NativeKind::Rive => build_image(mtm),
 			NativeKind::Vector => {

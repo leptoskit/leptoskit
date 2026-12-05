@@ -301,7 +301,8 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
     private func create(_ item: Change.Widget) throws {
         let widget: NSView
         switch item.kind {
-        case "view", "View", "form", "Form", "hidden_input", "HiddenInput", "select", "Select":
+        case "view", "View", "form", "Form", "hidden_input", "HiddenInput",
+            "select", "Select", "file_input", "FileInput", "color_picker", "ColorPicker":
             widget = FlippedView()
         case "modal", "Modal": widget = overlay(.sheet, item.id)
         case "popover", "Popover": widget = overlay(.popover, item.id)
@@ -318,7 +319,7 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
                 NSClickGestureRecognizer(
                     target: self, action: #selector(clicked(_:))))
             widget = press
-        case "text_input", "TextInput", "password_input", "PasswordInput":
+        case "text_input", "TextInput", "password_input", "PasswordInput", "number_input", "NumberInput":
             let secure = ["password_input", "PasswordInput"].contains(item.kind)
             let report: () -> Void = { [weak self] in self?.focused(item.id) }
             if secure {

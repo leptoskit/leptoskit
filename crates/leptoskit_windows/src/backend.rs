@@ -1975,7 +1975,9 @@ fn create_windows(parking: HWND, kind: NativeKind) -> (HWND, HWND, Option<HWND>,
 			}
 			NativeKind::Switch | NativeKind::Checkbox => Some((w!("BUTTON"), BS_CHECKBOX as u32)),
 			NativeKind::Radio => Some((w!("BUTTON"), BS_RADIOBUTTON as u32)),
-			NativeKind::TextInput => Some((w!("EDIT"), ES_AUTOHSCROLL as u32)),
+			NativeKind::TextInput | NativeKind::NumberInput => {
+				Some((w!("EDIT"), ES_AUTOHSCROLL as u32))
+			}
 			NativeKind::PasswordInput => Some((w!("EDIT"), (ES_AUTOHSCROLL | ES_PASSWORD) as u32)),
 			// A multi-line edit wraps at its width, scrolls vertically, and
 			// keeps Enter for a new line.

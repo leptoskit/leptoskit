@@ -381,7 +381,7 @@ impl UIKitBackend {
 					Control::Slider { slider, target },
 				)
 			}
-			NativeKind::TextInput | NativeKind::PasswordInput => {
+			NativeKind::TextInput | NativeKind::PasswordInput | NativeKind::NumberInput => {
 				build_input(self.mtm, kind, frame, target())
 			}
 			NativeKind::TextArea => build_area(self.mtm, frame, target()),
@@ -451,6 +451,8 @@ impl UIKitBackend {
 			| NativeKind::Form
 			| NativeKind::HiddenInput
 			| NativeKind::Select
+			| NativeKind::FileInput
+			| NativeKind::ColorPicker
 			| NativeKind::Custom(_)
 			| NativeKind::Scene3d
 			| NativeKind::Video

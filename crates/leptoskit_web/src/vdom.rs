@@ -788,6 +788,9 @@ fn compile_element_node(
 			| NativeKind::Radio
 			| NativeKind::Slider
 			| NativeKind::Select
+			| NativeKind::NumberInput
+			| NativeKind::FileInput
+			| NativeKind::ColorPicker
 			| NativeKind::Modal
 			| NativeKind::Popover
 	);
@@ -829,7 +832,10 @@ fn compile_element_node(
 	);
 	let is_text_input = matches!(
 		kind,
-		NativeKind::TextInput | NativeKind::TextArea | NativeKind::PasswordInput
+		NativeKind::TextInput
+			| NativeKind::TextArea
+			| NativeKind::PasswordInput
+			| NativeKind::NumberInput
 	);
 
 	let mut content_nodes = Vec::new();
@@ -1088,7 +1094,10 @@ fn build_typed_velement(
 		| NativeKind::Checkbox
 		| NativeKind::Radio
 		| NativeKind::Slider
-		| NativeKind::Select => build_form_control_velement(kind, props, input_text, enabled),
+		| NativeKind::Select
+		| NativeKind::NumberInput
+		| NativeKind::FileInput
+		| NativeKind::ColorPicker => build_form_control_velement(kind, props, input_text, enabled),
 		NativeKind::LinearProgressIndicator => {
 			let mut el = VElement::new("progress");
 			el.set_attr("max", "1");
@@ -1214,13 +1223,14 @@ fn build_form_control_velement(
 			let name = props.name().map(str::to_owned);
 			let required = props.required();
 			let pattern = props.pattern().map(str::to_owned);
-			let (min, max) = if kind == NativeKind::TextInput {
+			let (min, max, step) = if kind == NativeKind::TextInput {
 				(
 					props.min().map(str::to_owned),
 					props.max().map(str::to_owned),
+					props.step().map(str::to_owned),
 				)
 			} else {
-				(None, None)
+				(None, None, None)
 			};
 			let rare = props.rare.into_props();
 			let value = rare.value.unwrap_or(input_text);
@@ -1257,6 +1267,7 @@ fn build_form_control_velement(
 			el.set_attr_opt("inputmode", input_mode.map(str::to_owned));
 			el.set_attr_opt("min", min);
 			el.set_attr_opt("max", max);
+			el.set_attr_opt("step", step);
 			el.set_bool_attr("readonly", rare.read_only == Some(true));
 			el.set_attr_opt("maxlength", rare.max_length.map(|l| l.to_string()));
 			el.set_attr_opt(
@@ -1347,7 +1358,87 @@ fn build_form_control_velement(
 			el
 		}
 		NativeKind::Select => build_select_velement(props, enabled),
+		NativeKind::NumberInput => build_number_velement(props, input_text, enabled),
+		NativeKind::FileInput => build_file_velement(props, enabled),
+		NativeKind::ColorPicker => build_color_velement(props, enabled),
 		_ => unreachable!("non-form-control kind routed to build_form_control_velement"),
+	}
+}
+
+fn build_number_velement(props: NativeProps, input_text: String, enabled: bool) -> VElement {
+	let name = props.name().map(str::to_owned);
+	let required = props.required();
+	let min = props.numeric_min().map(str::to_owned);
+	let max = props.numeric_max().map(str::to_owned);
+	let step = props.step().map(str::to_owned);
+	let rare = props.rare.into_props();
+	let value = rare.value.unwrap_or(input_text);
+
+	let mut el = VElement::new("input");
+	el.set_attr("type", "number");
+	el.set_attr_opt("name", name);
+	el.set_bool_attr("disabled", !enabled);
+	el.set_bool_attr("required", required);
+	el.set_bool_attr("readonly", rare.read_only == Some(true));
+	el.set_attr_opt("placeholder", rare.placeholder.filter(|p| !p.is_empty()));
+	el.set_attr_opt("autocomplete", rare.autocomplete);
+	el.set_attr_opt("min", min);
+	el.set_attr_opt("max", max);
+	el.set_attr_opt("step", step);
+	el.set_attr("value", value.clone());
+	el.set_attr("data-lk-value", value.clone());
+	el.set_prop("value", value);
+	el
+}
+
+fn build_file_velement(props: NativeProps, enabled: bool) -> VElement {
+	let name = props.name().map(str::to_owned);
+	let required = props.required();
+	let multiple = props.multiple();
+	let accept = props.accept().map(str::to_owned);
+	let rare = props.rare.into_props();
+
+	let mut el = VElement::new("input");
+	el.set_attr("type", "file");
+	el.set_attr_opt("name", name);
+	el.set_attr_opt("accept", accept);
+	el.set_bool_attr("multiple", multiple);
+	el.set_bool_attr("disabled", !enabled);
+	el.set_bool_attr("required", required);
+	if let Some(selected) = rare.value.filter(|v| !v.is_empty()) {
+		el.set_attr("data-lk-value", selected);
+	}
+	el
+}
+
+fn build_color_velement(props: NativeProps, enabled: bool) -> VElement {
+	let name = props.name().map(str::to_owned);
+	let required = props.required();
+	let rare = props.rare.into_props();
+	let value = rare
+		.value
+		.as_deref()
+		.and_then(normalize_hex_color)
+		.unwrap_or_else(|| "#000000".to_owned());
+
+	let mut el = VElement::new("input");
+	el.set_attr("type", "color");
+	el.set_attr_opt("name", name);
+	el.set_bool_attr("disabled", !enabled);
+	el.set_bool_attr("required", required);
+	el.set_attr("value", value.clone());
+	el.set_attr("data-lk-value", value.clone());
+	el.set_prop("value", value);
+	el
+}
+
+fn normalize_hex_color(raw: &str) -> Option<String> {
+	let trimmed = raw.trim();
+	let hex = trimmed.strip_prefix('#')?;
+	if hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+		Some(format!("#{}", hex.to_ascii_lowercase()))
+	} else {
+		None
 	}
 }
 
