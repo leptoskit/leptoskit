@@ -110,6 +110,52 @@ pub enum Exit {
 	SourceEnded,
 }
 
+/// The keystrokes a terminal's reply to a query decodes into, swallowed so
+/// none of it reaches the app.
+///
+/// The host never asks the terminal anything, and widget text can no longer
+/// carry a query, but a reply can still arrive on stdin — a terminal
+/// answering a frame already on screen, or another program sharing the input.
+/// Crossterm has no reply parser: `ESC ]52;c;<payload> BEL` decodes as
+/// `Alt+]`, the payload characters, then `Ctrl+G`, which read as typing. None
+/// of a reply is input, so the introducer opens a swallow that the reply's
+/// terminator (`Ctrl+G` for BEL, `Alt+\` for ST) closes, bounded so a reply
+/// cut short cannot hide real keystrokes forever.
+#[derive(Debug, Clone)]
+struct ReplyGuard {
+	/// Keys the open swallow may still drop; zero when idle.
+	remaining: usize,
+}
+
+/// The most payload a reply may swallow before the guard gives up.
+const REPLY_LIMIT: usize = 4096;
+
+impl ReplyGuard {
+	const fn fresh() -> Self {
+		Self { remaining: 0 }
+	}
+
+	/// Whether a decoded key is input. The reply's introducer opens the
+	/// swallow, its terminator closes it, and both are dropped with the
+	/// payload between them.
+	fn admit(&mut self, key: Key) -> bool {
+		if self.remaining > 0 {
+			let terminator = (key.code == KeyCode::Char('g') && key.ctrl)
+				|| (key.code == KeyCode::Char('\\') && key.alt);
+			self.remaining = if terminator { 0 } else { self.remaining - 1 };
+
+			return false;
+		}
+
+		if key.alt && !key.ctrl && key.code == KeyCode::Char(']') {
+			self.remaining = REPLY_LIMIT;
+			return false;
+		}
+
+		true
+	}
+}
+
 /// Terminal host options.
 #[derive(Debug, Clone)]
 pub struct TuiOptions {
@@ -152,6 +198,8 @@ impl Default for TuiOptions {
 pub struct TuiHost {
 	options: TuiOptions,
 	size: (u16, u16),
+	/// Swallows the keystrokes terminal replies decode into.
+	replies: ReplyGuard,
 }
 
 impl TuiHost {
@@ -160,6 +208,7 @@ impl TuiHost {
 		Self {
 			options,
 			size: (1, 1),
+			replies: ReplyGuard::fresh(),
 		}
 	}
 
@@ -233,8 +282,19 @@ impl TuiHost {
 	/// ends.
 	fn handle(&mut self, app: &mut dyn TuiApplication, event: SourceEvent) -> Option<Exit> {
 		match event {
-			SourceEvent::Key(key) if self.is_exit(key) => return Some(Exit::ExitKey),
-			SourceEvent::Key(key) => Self::key(app, key),
+			SourceEvent::Key(key) => {
+				// A reply is dropped before anything reads it as a key, so
+				// the exit chord inside one is not the exit key either.
+				if !self.replies.admit(key) {
+					return None;
+				}
+
+				if self.is_exit(key) {
+					return Some(Exit::ExitKey);
+				}
+
+				Self::key(app, key);
+			}
 			SourceEvent::Mouse(mouse) => {
 				for dispatch in app.backend().handle_mouse(&mouse) {
 					app.dispatch(dispatch.node, &dispatch.event);
@@ -310,4 +370,95 @@ impl TuiHost {
 /// A terminal size with at least one cell of each dimension.
 fn clamped(size: (u16, u16)) -> (u16, u16) {
 	(size.0.max(1), size.1.max(1))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::ReplyGuard;
+	use crate::input::Key;
+	use crate::input::KeyCode;
+
+	/// The introducer crossterm decodes an OSC reply's `ESC ]` into.
+	fn introducer() -> Key {
+		Key {
+			code: KeyCode::Char(']'),
+			ctrl: false,
+			alt: true,
+		}
+	}
+
+	/// The keystrokes crossterm decodes from the OSC 52 clipboard reply
+	/// `ESC ]52;c;aGVsbG8= BEL`.
+	fn osc_52_reply() -> Vec<Key> {
+		let mut keys = vec![introducer()];
+		keys.extend(
+			"52;c;aGVsbG8="
+				.chars()
+				.map(|c| Key::plain(KeyCode::Char(c))),
+		);
+		keys.push(Key::controlled(KeyCode::Char('g')));
+
+		keys
+	}
+
+	#[test]
+	fn a_reply_is_never_delivered_as_keystrokes() {
+		let mut guard = ReplyGuard::fresh();
+
+		for key in osc_52_reply() {
+			assert!(!guard.admit(key), "{key:?} belongs to the reply");
+		}
+
+		// The reply is over: real typing flows again.
+		assert!(guard.admit(Key::plain(KeyCode::Char('x'))));
+	}
+
+	#[test]
+	fn a_reply_terminated_by_the_string_terminator_closes_too() {
+		let mut guard = ReplyGuard::fresh();
+		assert!(!guard.admit(introducer()));
+		assert!(!guard.admit(Key::plain(KeyCode::Char('5'))));
+		assert!(
+			!guard.admit(Key {
+				code: KeyCode::Char('\\'),
+				ctrl: false,
+				alt: true,
+			}),
+			"`ESC \\` decodes as `Alt+\\` and ends the reply"
+		);
+		assert!(guard.admit(Key::plain(KeyCode::Char('x'))));
+	}
+
+	#[test]
+	fn ordinary_typing_passes_the_idle_guard() {
+		let mut guard = ReplyGuard::fresh();
+
+		for key in [
+			Key::plain(KeyCode::Char('a')),
+			Key::controlled(KeyCode::Char('c')),
+			Key::plain(KeyCode::Tab),
+			Key {
+				code: KeyCode::Char('k'),
+				ctrl: false,
+				alt: true,
+			},
+		] {
+			assert!(guard.admit(key), "{key:?} is input");
+		}
+	}
+
+	#[test]
+	fn a_reply_cut_short_cannot_hide_typing_forever() {
+		let mut guard = ReplyGuard::fresh();
+		assert!(!guard.admit(introducer()));
+
+		for _ in 0..super::REPLY_LIMIT {
+			assert!(!guard.admit(Key::plain(KeyCode::Char('5'))));
+		}
+
+		assert!(
+			guard.admit(Key::plain(KeyCode::Char('x'))),
+			"the swallow gives up and typing flows again"
+		);
+	}
 }

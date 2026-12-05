@@ -29,7 +29,9 @@ pub fn display_width(text: &str) -> usize {
 	text.chars().map(char_width).sum()
 }
 
-/// The width of one glyph; zero-width joins do not advance.
+/// The width of one glyph; zero-width joins do not advance, and neither do
+/// control characters: the buffer refuses them, so measurement, painting,
+/// and the differ all count no cell for one.
 fn char_width(symbol: char) -> usize {
 	unicode_width::UnicodeWidthChar::width(symbol).unwrap_or(0)
 }
