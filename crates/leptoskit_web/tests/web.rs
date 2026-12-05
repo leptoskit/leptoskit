@@ -1595,3 +1595,67 @@ fn rich_text_renders_sanitized_html_and_links_emit_target_and_rel() {
 		"{html}"
 	);
 }
+
+#[test]
+fn composable_ui_kit_renders_accessible_html() {
+	use leptoskit_native::components::Accordion;
+	use leptoskit_native::components::AccordionItem;
+	use leptoskit_native::components::AlertDialog;
+	use leptoskit_native::components::Avatar;
+	use leptoskit_native::components::AvatarSize;
+	use leptoskit_native::components::Breadcrumb;
+	use leptoskit_native::components::BreadcrumbItem;
+	use leptoskit_native::components::Button;
+	use leptoskit_native::components::Callout;
+	use leptoskit_native::components::CalloutTone;
+	use leptoskit_native::components::Pagination;
+	use leptoskit_native::components::SegmentedControl;
+	use leptoskit_native::components::SegmentedOption;
+	use leptoskit_native::components::Tooltip;
+
+	let tree = View()
+		.child(Callout(CalloutTone::Danger, "Failed", "Check logs."))
+		.child(Avatar("Ada Lovelace", None, AvatarSize::Md))
+		.child(Breadcrumb(&[
+			BreadcrumbItem::link("Home", "/"),
+			BreadcrumbItem::current("Billing"),
+		]))
+		.child(Pagination(1, 3, |_| {}))
+		.child(SegmentedControl(
+			"View",
+			&[
+				SegmentedOption::new("list", "List"),
+				SegmentedOption::new("grid", "Grid"),
+			],
+			"grid",
+			|_| {},
+		))
+		.child(Accordion(
+			"docs",
+			vec![AccordionItem::new("one", "Intro", Text("Hello world"))],
+			Some(0),
+			|_| {},
+		))
+		.child(Button("Help").id("help-btn"))
+		.child(Tooltip("help-btn", "Keyboard shortcuts", true))
+		.child(AlertDialog(
+			"confirm",
+			"Archive?",
+			"You can restore later.",
+			"Archive",
+			"Cancel",
+			true,
+			|| {},
+			|| {},
+		));
+
+	let html = render(tree).to_html();
+	assert!(html.contains(r#"role="alert""#), "{html}");
+	assert!(html.contains(">AL<"), "{html}");
+	assert!(html.contains("<nav "), "{html}");
+	assert!(html.contains(r#"aria-current="page""#), "{html}");
+	assert!(html.contains(r#"role="radiogroup""#), "{html}");
+	assert!(html.contains(r#"aria-expanded="true""#), "{html}");
+	assert!(html.contains(r#"role="tooltip""#), "{html}");
+	assert!(html.contains(r#"role="alertdialog""#), "{html}");
+}
