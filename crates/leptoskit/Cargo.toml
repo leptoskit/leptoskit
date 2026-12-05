@@ -271,6 +271,10 @@ auth-solana = ["auth", "leptoskit_auth/solana"]
 ## the browser client runs the widget. Turn it on for the server's crate
 ## only.
 auth-turnstile = ["auth", "leptoskit_auth/turnstile"]
+## Organizations on the server, as `[auth.organizations]` sets them up:
+## people make them, invite others by email, and give each member a role,
+## and each session works in one. Turn it on for the server's crate only.
+auth-organizations = ["auth", "leptoskit_auth/organizations"]
 linux = ["gtk"]
 macos = ["appkit"]
 ## Durable notifications: `leptoskit::notifications`, the send format the

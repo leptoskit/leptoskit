@@ -702,6 +702,17 @@
 						"type": "string"
 					}
 				},
+				"organizations": {
+					"description": "Organizations: people make them, invite others by email, and give\neach member a role. Off unless this table is here. Needs\n`leptoskit_auth`'s `organizations` feature.",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/AuthOrganizationsConfig"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
 				"origin": {
 					"description": "The site's origin, such as `https://myapp.com`. State-changing\nrequests from anywhere else are refused. Only `localhost` may use\nplain `http`.",
 					"type": [
@@ -985,6 +996,52 @@
 					"const": "required"
 				}
 			]
+		},
+		"AuthOrganizationsConfig": {
+			"description": "Organizations, `[auth.organizations]`: groups of people sharing the\napp's things, such as a company's workspace. Every member has a role:\n`owner` may do everything, `admin` may change the organization and its\nmembers, `member` may see who else is there, and `roles` adds the app's\nown.",
+			"type": "object",
+			"properties": {
+				"default_role": {
+					"description": "The role an invitation gives unless it names another.",
+					"type": "string",
+					"default": "member"
+				},
+				"invitation_days": {
+					"description": "Days an invitation's link works.",
+					"type": "integer",
+					"format": "uint32",
+					"default": 7,
+					"minimum": 0
+				},
+				"invitation_page": {
+					"description": "The app's page an invitation's link opens, with its token as the\n`invitation` parameter. The drop-in screens serve `/join`.",
+					"type": "string",
+					"default": "/join"
+				},
+				"max_owned": {
+					"description": "The most organizations one person may make and own.",
+					"type": "integer",
+					"format": "uint32",
+					"default": 10,
+					"minimum": 0
+				},
+				"roles": {
+					"description": "The app's own roles and the permissions each has, such as\n`billing = [\"billing:manage\", \"members:read\"]`. Naming `admin` or\n`member` adds permissions to the built-in role; `owner` already has\nevery permission.",
+					"type": "object",
+					"additionalProperties": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						}
+					}
+				},
+				"self_serve": {
+					"description": "Whether people may make organizations themselves. Off, only the\napp's code makes them.",
+					"type": "boolean",
+					"default": true
+				}
+			},
+			"additionalProperties": false
 		},
 		"AuthPasswordsConfig": {
 			"description": "Passwords, as a way to sign in with the account's email address. Off by\ndefault: passkeys and emailed codes do the same with less to steal.",

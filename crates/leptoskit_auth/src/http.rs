@@ -286,6 +286,11 @@ impl Auth {
 				.route("/auth/email/verify", post(verify_code));
 		}
 
+		#[cfg(feature = "organizations")]
+		if self.has_organizations() {
+			router = organization_routes(router);
+		}
+
 		if self.has_operators() {
 			router = router
 				.route("/auth/operator/accounts", get(operator_search))
@@ -955,6 +960,9 @@ impl AuthError {
 			Self::WeakPassword(_) => (StatusCode::BAD_REQUEST, "weak_password"),
 			Self::UnavailableFactor(_) => (StatusCode::CONFLICT, "unavailable_factor"),
 			Self::OperatorRefused(_) => (StatusCode::FORBIDDEN, "operator_refused"),
+			Self::OrganizationRefused(_) => (StatusCode::FORBIDDEN, "organization_refused"),
+			Self::SlugTaken => (StatusCode::CONFLICT, "slug_taken"),
+			Self::InvalidInvitation => (StatusCode::NOT_FOUND, "invalid_invitation"),
 			Self::Unsupported(_) => (StatusCode::NOT_IMPLEMENTED, "unsupported"),
 			Self::Mail(_) => (StatusCode::BAD_GATEWAY, "mail"),
 			Self::SignUp(_) => (StatusCode::UNPROCESSABLE_ENTITY, "sign_up"),
@@ -1628,16 +1636,24 @@ async fn session(
 	State(auth): State<Auth>,
 	Extension(current): Extension<CurrentSession>,
 ) -> Result<Json<SessionResponse>, AuthError> {
-	let session = match current.signed_in.or(current.enrolling) {
+	let session = match current.signed_in.as_ref().or(current.enrolling.as_ref()) {
 		Some(me) => Session::find(&auth.inner.db, me.session)
 			.await?
 			.map(PublicSession::from),
 		None => None,
 	};
+	#[cfg(feature = "organizations")]
+	let organization = match &current.signed_in {
+		Some(me) => auth.active_organization(me).await?,
+		None => None,
+	};
+	#[cfg(not(feature = "organizations"))]
+	let organization = None;
 
 	Ok(Json(SessionResponse {
 		impersonated: session.is_some() && current.request.actor.is_some(),
 		session,
+		organization,
 	}))
 }
 
@@ -2789,6 +2805,237 @@ fn rpc_error(error: &AuthError) -> leptoskit_rpc::Error {
 		StatusCode::FORBIDDEN => leptoskit_rpc::Error::forbidden(body.message),
 		_ => leptoskit_rpc::Error::server(body.message),
 	}
+}
+
+/// The `/auth/organizations` and `/auth/invitations` routes.
+#[cfg(feature = "organizations")]
+fn organization_routes(router: Router<Auth>) -> Router<Auth> {
+	use axum::routing::patch;
+
+	router
+		.route(
+			"/auth/organizations",
+			get(organizations).post(create_organization),
+		)
+		.route(
+			"/auth/organizations/{id}",
+			get(organization)
+				.patch(update_organization)
+				.delete(delete_organization),
+		)
+		.route("/auth/organizations/{id}/members", get(members))
+		.route(
+			"/auth/organizations/{id}/members/{account}",
+			patch(set_member_role).delete(remove_member),
+		)
+		.route("/auth/organizations/{id}/leave", post(leave_organization))
+		.route(
+			"/auth/organizations/{id}/invitations",
+			get(organization_invitations).post(invite),
+		)
+		.route(
+			"/auth/organizations/{id}/invitations/{invitation}",
+			axum::routing::delete(revoke_invitation),
+		)
+		.route("/auth/invitations", get(my_invitations))
+		.route("/auth/invitations/link", post(invitation_for_link))
+		.route("/auth/invitations/accept", post(accept_invitation))
+		.route(
+			"/auth/invitations/{invitation}/accept",
+			post(accept_invitation_by_id),
+		)
+		.route(
+			"/auth/invitations/{invitation}/decline",
+			post(decline_invitation),
+		)
+		.route("/auth/session/organization", post(choose_organization))
+}
+
+#[cfg(feature = "organizations")]
+async fn organizations(
+	State(auth): State<Auth>,
+	me: SignedIn,
+) -> Result<Json<Vec<crate::OrganizationInfo>>, AuthError> {
+	Ok(Json(auth.organizations_of(me.account).await?))
+}
+
+#[cfg(feature = "organizations")]
+async fn create_organization(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Json(body): Json<crate::CreateOrganization>,
+) -> Result<(StatusCode, Json<crate::OrganizationInfo>), AuthError> {
+	let created = auth.create_organization(&me, &body, &request).await?;
+	Ok((StatusCode::CREATED, Json(created)))
+}
+
+#[cfg(feature = "organizations")]
+async fn organization(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	Path(id): Path<Id<crate::Organization>>,
+) -> Result<Json<crate::OrganizationInfo>, AuthError> {
+	Ok(Json(auth.organization(&me, id).await?))
+}
+
+#[cfg(feature = "organizations")]
+async fn update_organization(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	Path(id): Path<Id<crate::Organization>>,
+	Json(body): Json<crate::UpdateOrganization>,
+) -> Result<Json<crate::OrganizationInfo>, AuthError> {
+	Ok(Json(auth.update_organization(&me, id, &body).await?))
+}
+
+#[cfg(feature = "organizations")]
+async fn delete_organization(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Path(id): Path<Id<crate::Organization>>,
+) -> Result<StatusCode, AuthError> {
+	auth.delete_organization(&me, id, &request).await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(feature = "organizations")]
+async fn members(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	Path(id): Path<Id<crate::Organization>>,
+) -> Result<Json<Vec<crate::MemberInfo>>, AuthError> {
+	Ok(Json(auth.members(&me, id).await?))
+}
+
+#[cfg(feature = "organizations")]
+async fn set_member_role(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Path((id, account)): Path<(Id<crate::Organization>, Id<Account>)>,
+	Json(body): Json<crate::ChangeRole>,
+) -> Result<Json<crate::MemberInfo>, AuthError> {
+	Ok(Json(
+		auth.set_member_role(&me, id, account, &body.role, &request)
+			.await?,
+	))
+}
+
+#[cfg(feature = "organizations")]
+async fn remove_member(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Path((id, account)): Path<(Id<crate::Organization>, Id<Account>)>,
+) -> Result<StatusCode, AuthError> {
+	auth.remove_member(&me, id, account, &request).await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(feature = "organizations")]
+async fn leave_organization(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Path(id): Path<Id<crate::Organization>>,
+) -> Result<StatusCode, AuthError> {
+	auth.leave_organization(&me, id, &request).await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(feature = "organizations")]
+async fn organization_invitations(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	Path(id): Path<Id<crate::Organization>>,
+) -> Result<Json<Vec<crate::InvitationInfo>>, AuthError> {
+	Ok(Json(auth.invitations(&me, id).await?))
+}
+
+#[cfg(feature = "organizations")]
+async fn invite(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Path(id): Path<Id<crate::Organization>>,
+	Json(body): Json<crate::InviteMember>,
+) -> Result<(StatusCode, Json<crate::InvitationInfo>), AuthError> {
+	let invitation = auth.invite(&me, id, &body, &request).await?;
+	Ok((StatusCode::CREATED, Json(invitation)))
+}
+
+#[cfg(feature = "organizations")]
+async fn revoke_invitation(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	Path((id, invitation)): Path<(Id<crate::Organization>, Id<crate::Invitation>)>,
+) -> Result<StatusCode, AuthError> {
+	auth.revoke_invitation(&me, id, invitation).await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(feature = "organizations")]
+async fn my_invitations(
+	State(auth): State<Auth>,
+	me: SignedIn,
+) -> Result<Json<Vec<crate::PendingInvitation>>, AuthError> {
+	Ok(Json(auth.my_invitations(&me).await?))
+}
+
+#[cfg(feature = "organizations")]
+async fn invitation_for_link(
+	State(auth): State<Auth>,
+	Json(body): Json<crate::InvitationToken>,
+) -> Result<Json<crate::PendingInvitation>, AuthError> {
+	Ok(Json(auth.invitation_for_link(&body.token).await?))
+}
+
+#[cfg(feature = "organizations")]
+async fn accept_invitation(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Json(body): Json<crate::InvitationToken>,
+) -> Result<Json<crate::OrganizationInfo>, AuthError> {
+	Ok(Json(
+		auth.accept_invitation(&me, &body.token, &request).await?,
+	))
+}
+
+#[cfg(feature = "organizations")]
+async fn accept_invitation_by_id(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Path(invitation): Path<Id<crate::Invitation>>,
+) -> Result<Json<crate::OrganizationInfo>, AuthError> {
+	Ok(Json(
+		auth.accept_invitation_by_id(&me, invitation, &request)
+			.await?,
+	))
+}
+
+#[cfg(feature = "organizations")]
+async fn decline_invitation(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	Path(invitation): Path<Id<crate::Invitation>>,
+) -> Result<StatusCode, AuthError> {
+	auth.decline_invitation(&me, invitation).await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(feature = "organizations")]
+async fn choose_organization(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	Json(body): Json<crate::ChooseOrganization>,
+) -> Result<Json<Option<crate::ActiveOrganization>>, AuthError> {
+	Ok(Json(
+		auth.choose_organization(&me, body.organization_id).await?,
+	))
 }
 
 #[cfg(test)]

@@ -99,6 +99,25 @@ pub struct SecurityNoticeEmail<'a> {
 	pub message: &'a str,
 }
 
+/// Data for rendering an invitation to join an organization.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InvitationEmail<'a> {
+	/// The app's display name (`AuthBuilder::app_name`).
+	pub app_name: &'a str,
+	/// The invited address.
+	pub recipient: &'a str,
+	/// What people call the organization.
+	pub organization: &'a str,
+	/// The address of whoever sent it.
+	pub inviter: Option<&'a str>,
+	/// The role joining gives, such as `member`.
+	pub role: &'a str,
+	/// The link that opens the invitation: the app's invitation page.
+	pub link: &'a str,
+	/// How many days the link works.
+	pub expires_days: u64,
+}
+
 /// Rendered subject, plain-text fallback, and optional HTML body.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RenderedMail {
@@ -133,6 +152,12 @@ pub trait EmailRenderer: Send + Sync + 'static {
 
 	/// Renders an account security notification email.
 	fn security_notice(&self, info: &SecurityNoticeEmail<'_>) -> RenderedMail;
+
+	/// Renders an invitation to join an organization. By default,
+	/// [`DefaultEmailRenderer`]'s.
+	fn organization_invitation(&self, info: &InvitationEmail<'_>) -> RenderedMail {
+		invitation_mail(info)
+	}
 }
 
 /// What a code email says around its code.
@@ -354,6 +379,90 @@ fn code_mail(info: &SignInCodeEmail<'_>, words: CodeWords) -> RenderedMail {
 		subject: words.subject,
 		text: words.text,
 		html: Some(render_html(&document)),
+	}
+}
+
+/// [`DefaultEmailRenderer`]'s invitation to join an organization.
+fn invitation_mail(info: &InvitationEmail<'_>) -> RenderedMail {
+	let (app, organization, days) = (info.app_name, info.organization, info.expires_days);
+	let who = info.inviter.map_or_else(
+		|| "You've been".to_owned(),
+		|inviter| format!("{inviter} has"),
+	);
+	let role = info.role;
+	let subject = format!("Join {organization} on {app}");
+	let lead = format!(
+		"{who} invited you to join {organization} on {app}, as {} {role}. The link works \
+		 for {days} days, for {} only.",
+		article(role),
+		info.recipient
+	);
+	let text = format!(
+		"{lead}\n\nOpen it to join: {}\n\nIf you weren't expecting it, you can ignore \
+		 this email: nothing happens without you.",
+		info.link
+	);
+	let document = Html()
+		.child(Head().title(&subject))
+		.child(Preview(&lead))
+		.child(
+			Body()
+				.class(
+					"bg-[#f4f4f5] dark:bg-[#09090b] font-sans text-[#18181b] \
+					 dark:text-[#fafafa] py-10 px-4 antialiased",
+				)
+				.child(
+					Container()
+						.class(
+							"max-w-[560px] bg-white dark:bg-[#18181b] rounded-xl border \
+							 border-[#e4e4e7] dark:border-[#27272a] p-8",
+						)
+						.child(Text(app).class(
+							"m-0 mb-5 text-sm font-semibold tracking-wide text-[#52525b] \
+							 dark:text-[#a1a1aa]",
+						))
+						.child(Heading(format!("Join {organization}")).class(
+							"m-0 mb-3 text-2xl font-semibold leading-tight text-[#18181b] \
+							 dark:text-[#fafafa]",
+						))
+						.child(Text(&lead).class(
+							"m-0 mb-6 text-sm leading-relaxed text-[#52525b] \
+							 dark:text-[#d4d4d8]",
+						))
+						.child(Section().class("pt-2 pb-2").child(
+							Button(format!("Join {organization}"), info.link).class(
+								"bg-[#18181b] dark:bg-[#fafafa] text-white \
+									 dark:text-[#18181b] px-5 py-3 rounded-lg text-sm \
+									 font-semibold",
+							),
+						))
+						.child(Hr().class("my-6 border-[#e4e4e7] dark:border-[#27272a]"))
+						.child(
+							Text(
+								"If you weren't expecting this invitation, you can ignore this \
+								 email: nothing happens without you.",
+							)
+							.class(
+								"m-0 text-xs leading-relaxed text-[#71717a] \
+								 dark:text-[#a1a1aa]",
+							),
+						),
+				),
+		);
+
+	RenderedMail {
+		subject,
+		text,
+		html: Some(render_html(&document)),
+	}
+}
+
+/// "a" or "an", for `word`.
+fn article(word: &str) -> &'static str {
+	if word.starts_with(['a', 'e', 'i', 'o', 'u']) {
+		"an"
+	} else {
+		"a"
 	}
 }
 

@@ -1195,5 +1195,26 @@ fn activity(kind: EventKind, detail: Option<&str>) -> String {
 		EventKind::Disabled => "Disabled the account".to_owned(),
 		EventKind::Enabled => "Enabled the account again".to_owned(),
 		EventKind::Impersonated => "Signed in as you to help".to_owned(),
+		EventKind::OrganizationCreated => {
+			either("Made an organization", &|name| format!("Made {name}"))
+		}
+		EventKind::OrganizationDeleted => {
+			either("Deleted an organization", &|name| format!("Deleted {name}"))
+		}
+		EventKind::OrganizationJoined => {
+			either("Joined an organization", &|name| format!("Joined {name}"))
+		}
+		EventKind::OrganizationLeft => {
+			either("Left an organization", &|name| format!("Left {name}"))
+		}
+		EventKind::OrganizationRemoved => either("Removed from an organization", &|name| {
+			format!("Removed from {name}")
+		}),
+		EventKind::OrganizationRoleChanged => either("Role changed in an organization", &|role| {
+			format!("Role changed in {role}")
+		}),
+		EventKind::OrganizationInvited => either("Invited someone to an organization", &|name| {
+			format!("Invited someone to {name}")
+		}),
 	}
 }

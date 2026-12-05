@@ -1090,3 +1090,87 @@ async fn an_offer_for_an_account_that_is_gone_is_no_offer() {
 
 	assert_eq!(pair.survivor.offer(&app).await, None);
 }
+
+#[cfg(feature = "organizations")]
+#[tokio::test]
+async fn a_merge_brings_the_other_accounts_organizations() {
+	use leptoskit_auth::Membership;
+
+	let cluster = PostgresCluster::start();
+
+	for db in databases(cluster.as_ref()).await {
+		let app = app_with(&db, |builder| {
+			builder
+				.on_merge::<User>()
+				.organizations(leptoskit_auth::OrganizationOptions::default())
+		});
+		let mut pair = pair(&app, &db).await;
+
+		// The other account owns one alone, and one where the survivor is a
+		// member.
+		let mut made = Vec::new();
+
+		for name in ["Old", "Shared"] {
+			let created = pair
+				.absorbed
+				.post(&app, "/auth/organizations", json!({ "name": name }))
+				.await;
+			assert_eq!(created.status(), StatusCode::CREATED);
+			made.push(json_body(created).await["id"].as_str().unwrap().to_owned());
+		}
+
+		let invited = pair
+			.absorbed
+			.post(
+				&app,
+				&format!("/auth/organizations/{}/invitations", made[1]),
+				json!({ "email": "ada@example.com" }),
+			)
+			.await;
+		assert_eq!(invited.status(), StatusCode::CREATED);
+		let mail = app.mailbox.latest_to("ada@example.com").unwrap();
+		let token = mail.text.split_once("invitation=").unwrap().1;
+		let token = token.split_whitespace().next().unwrap();
+		let joined = pair
+			.survivor
+			.post(&app, "/auth/invitations/accept", json!({ "token": token }))
+			.await;
+		assert_eq!(json_body(joined).await["role"], "member");
+
+		let merged = pair
+			.survivor
+			.post(
+				&app,
+				"/auth/merge",
+				json!({ "mode": "bring_data", "confirm": true }),
+			)
+			.await;
+		assert_eq!(merged.status(), StatusCode::NO_CONTENT);
+
+		// Both are the survivor's now, as their owner, once each.
+		let system = db.system("test: memberships");
+		let mut roles: Vec<(String, String)> = Membership::query()
+			.filter(|row| row.account_id.eq(pair.survivor_id))
+			.all(&system)
+			.await
+			.unwrap()
+			.into_iter()
+			.map(|membership| (membership.organization_id.to_string(), membership.role))
+			.collect();
+		roles.sort();
+		let mut expected: Vec<(String, String)> = made
+			.into_iter()
+			.map(|id| (id, "owner".to_owned()))
+			.collect();
+		expected.sort();
+		assert_eq!(roles, expected);
+		assert_eq!(
+			Membership::query()
+				.filter(|row| row.account_id.eq(pair.absorbed_id))
+				.count(&system)
+				.await
+				.unwrap(),
+			0
+		);
+	}
+}

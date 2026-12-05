@@ -336,6 +336,34 @@ async fn auth_is_configured_from_leptoskit_toml() {
 		));
 	}
 
+	// Organizations, with the app's own roles; without the feature,
+	// asking for them says what to turn on.
+	let organized = AuthConfig {
+		organizations: Some(leptoskit_config::AuthOrganizationsConfig {
+			roles: [("billing".to_owned(), vec!["billing:manage".to_owned()])].into(),
+			..leptoskit_config::AuthOrganizationsConfig::default()
+		}),
+		..auth_config.clone()
+	};
+
+	#[cfg(feature = "organizations")]
+	{
+		let auth = Auth::from_config(&db, &config(Some(organized)))
+			.unwrap()
+			.build()
+			.unwrap();
+		assert!(auth.has_organizations());
+	}
+
+	#[cfg(not(feature = "organizations"))]
+	{
+		let error = Auth::from_config(&db, &config(Some(organized))).unwrap_err();
+		assert!(
+			error.to_string().contains("`organizations` feature"),
+			"{error}"
+		);
+	}
+
 	// SMTP is configured the same way.
 	let smtp = AuthConfig {
 		mail: AuthMailConfig {

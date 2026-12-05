@@ -517,6 +517,10 @@ pub struct SessionResponse {
 	/// owner sees: the pages should say so.
 	#[serde(default)]
 	pub impersonated: bool,
+	/// The organization the session is working in, with the person's role
+	/// there, when the app has organizations and they chose one.
+	#[serde(default)]
+	pub organization: Option<ActiveOrganization>,
 }
 
 /// One of the signed-in person's sessions, as `GET /auth/sessions` lists
@@ -1705,4 +1709,211 @@ pub struct ImpersonationLink {
 pub struct ImpersonationQuery {
 	/// The link's token.
 	pub token: String,
+}
+
+/// The role of whoever made an organization: they may do everything in it,
+/// including delete it and make others owners. An organization always has
+/// at least one.
+pub const OWNER_ROLE: &str = "owner";
+
+/// A role that may change the organization and manage its members, except
+/// its owners.
+pub const ADMIN_ROLE: &str = "admin";
+
+/// The role an invitation gives unless it names another: sees the other
+/// members, and whatever the app's own permissions for it allow.
+pub const MEMBER_ROLE: &str = "member";
+
+/// Changing an organization's name, slug, and logo.
+pub const UPDATE_ORGANIZATION: &str = "organization:update";
+
+/// Inviting people, taking invitations back, changing members' roles, and
+/// removing members. Only owners may touch owners.
+pub const MANAGE_MEMBERS: &str = "members:manage";
+
+/// Seeing who's in an organization. Every member may.
+pub const READ_MEMBERS: &str = "members:read";
+
+/// One of the signed-in person's organizations, with their role there and
+/// what it lets them do. `GET /auth/organizations` lists them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrganizationInfo {
+	/// The organization.
+	pub id: Id<crate::Organization>,
+	/// What addresses call it, such as `acme`.
+	pub slug: String,
+	/// What people call it.
+	pub name: String,
+	/// Its logo, as an `https` address.
+	#[serde(default)]
+	pub image_url: Option<String>,
+	/// Their role in it, such as `owner`.
+	pub role: String,
+	/// What the role lets them do, such as `members:manage`. An owner's
+	/// lists every permission the app knows.
+	pub permissions: Vec<String>,
+	/// How many people are in it.
+	pub members: u64,
+	/// When it was made.
+	pub created_at: Timestamp,
+}
+
+impl OrganizationInfo {
+	/// Whether their role lets them do `permission`, such as
+	/// `members:manage`.
+	#[must_use]
+	pub fn can(&self, permission: &str) -> bool {
+		self.role == OWNER_ROLE || self.permissions.iter().any(|known| known == permission)
+	}
+}
+
+/// Someone in an organization, as `GET /auth/organizations/{id}/members`
+/// lists them, to its other members.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemberInfo {
+	/// Their account.
+	pub account_id: Id<crate::Account>,
+	/// The address their mail goes to, if they have one.
+	#[serde(default)]
+	pub email: Option<leptoskit_db::Email>,
+	/// Their role in it.
+	pub role: String,
+	/// When they joined.
+	pub joined_at: Timestamp,
+	/// Whether it's the signed-in person.
+	pub you: bool,
+}
+
+/// An invitation still waiting for an answer, as the organization's
+/// member managers see it at `GET /auth/organizations/{id}/invitations`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InvitationInfo {
+	/// The invitation.
+	pub id: Id<crate::Invitation>,
+	/// The address it went to.
+	pub email: leptoskit_db::Email,
+	/// The role joining gives.
+	pub role: String,
+	/// When its link stops working.
+	pub expires_at: Timestamp,
+	/// The address of whoever sent it, while their account exists.
+	#[serde(default)]
+	pub invited_by: Option<leptoskit_db::Email>,
+	/// When it was sent.
+	pub created_at: Timestamp,
+}
+
+/// An invitation to the person, from `GET /auth/invitations` (those sent to
+/// any of their confirmed addresses) or `GET /auth/invitations/link` (the
+/// one an emailed link names, before they sign in).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingInvitation {
+	/// The invitation.
+	pub id: Id<crate::Invitation>,
+	/// The organization's ID.
+	pub organization_id: Id<crate::Organization>,
+	/// What people call the organization.
+	pub organization: String,
+	/// Its logo, as an `https` address.
+	#[serde(default)]
+	pub image_url: Option<String>,
+	/// The address it went to.
+	pub email: leptoskit_db::Email,
+	/// The role joining gives.
+	pub role: String,
+	/// The address of whoever sent it, while their account exists.
+	#[serde(default)]
+	pub invited_by: Option<leptoskit_db::Email>,
+	/// When it stops working.
+	pub expires_at: Timestamp,
+}
+
+/// The organization a session is working in, as `GET /auth/session`
+/// reports it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActiveOrganization {
+	/// The organization.
+	pub id: Id<crate::Organization>,
+	/// What addresses call it.
+	pub slug: String,
+	/// What people call it.
+	pub name: String,
+	/// Its logo, as an `https` address.
+	#[serde(default)]
+	pub image_url: Option<String>,
+	/// Their role in it.
+	pub role: String,
+	/// What the role lets them do.
+	pub permissions: Vec<String>,
+}
+
+impl From<OrganizationInfo> for ActiveOrganization {
+	fn from(info: OrganizationInfo) -> Self {
+		Self {
+			id: info.id,
+			slug: info.slug,
+			name: info.name,
+			image_url: info.image_url,
+			role: info.role,
+			permissions: info.permissions,
+		}
+	}
+}
+
+/// The body of `POST /auth/organizations`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateOrganization {
+	/// What people call it.
+	pub name: String,
+	/// What addresses call it: made from the name when left out.
+	#[serde(default)]
+	pub slug: Option<String>,
+}
+
+/// The body of `PATCH /auth/organizations/{id}`: each field left out stays
+/// as it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateOrganization {
+	/// A new name.
+	#[serde(default)]
+	pub name: Option<String>,
+	/// A new slug.
+	#[serde(default)]
+	pub slug: Option<String>,
+	/// A new logo address; empty removes it.
+	#[serde(default)]
+	pub image_url: Option<String>,
+}
+
+/// The body of `POST /auth/organizations/{id}/invitations`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InviteMember {
+	/// The address to invite.
+	pub email: String,
+	/// The role joining gives: the app's default role when left out.
+	#[serde(default)]
+	pub role: Option<String>,
+}
+
+/// The body of `PATCH /auth/organizations/{id}/members/{account}`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangeRole {
+	/// Their new role.
+	pub role: String,
+}
+
+/// The body of `POST /auth/invitations/accept` and
+/// `GET /auth/invitations/link`: the token from an invitation's link.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InvitationToken {
+	/// The `invitation` parameter of the emailed link.
+	pub token: String,
+}
+
+/// The body of `POST /auth/session/organization`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChooseOrganization {
+	/// The organization to work in, or `None` for their own things.
+	#[serde(default)]
+	pub organization_id: Option<Id<crate::Organization>>,
 }

@@ -1168,6 +1168,75 @@ The same actions are routes, for an admin on another site: `GET /auth/operator/a
 
 To see exactly what a person sees, `operator.impersonate(account, &request)` (or `POST …/impersonate`) gives a link to this site's `/auth/impersonate` that works once, for a minute, in a browser already signed in here as that operator. Following it ends the operator's own session and starts one as the account that lasts an hour (`auth::IMPERSONATION_LIFETIME`) however it's used. `GET /auth/session` says `impersonated: true`, so the pages can show a banner, and every event the session causes names the operator. It never counts as a fresh sign-in or a second factor, so it can't change how the account signs in, its addresses, or delete it (`AuthError::OperatorRefused`). Signing out ends it.
 
+## Organizations
+
+Many apps are used by teams: a company's workspace, a club's shared notes. An organization is that group. People make one, invite others by email, and give each member a role; the app scopes what it shows by the organization a session works in. Turn on `leptoskit`'s `auth-organizations` feature in the server's crate (or `leptoskit_auth`'s `organizations`), and add:
+
+```toml
+[auth.organizations]
+self_serve = true # people make their own; false: only the app's code does
+max_owned = 10 # the most one person may make and own
+invitation_days = 7 # how long an invitation's link works
+invitation_page = "/join" # the page it opens, with ?invitation=<token>
+default_role = "member" # what an invitation gives unless it names a role
+
+[auth.organizations.roles]
+billing = ["billing:manage", "members:read"] # the app's own roles
+member = ["projects:read"] # adds to a built-in role
+```
+
+`leptoskit generate auth` turns `auth-organizations` on for your server when the table is there.
+
+Every organization has a name, a slug for its URLs (made from the name, or chosen), and an optional logo. Each member has one role, and a role is a set of permissions such as `projects:write`. Three are built in:
+
+| Role     | May                                                                                    |
+| -------- | -------------------------------------------------------------------------------------- |
+| `owner`  | everything, including deleting the organization and making other owners                |
+| `admin`  | change the organization (`organization:update`) and its members (`members:manage`)     |
+| `member` | see who else is there (`members:read`), and what `[auth.organizations.roles]` gives it |
+
+Whoever makes one is its owner, and there's always at least one: the last owner can't leave, step down, or delete their account while anyone else is in it, and is told to make someone else an owner first. Only an owner makes someone an owner or changes an owner's role. The app checks its own permissions where it acts:
+
+```rust
+if !auth
+	.organization_allows(me.account, project.organization_id, "projects:write")
+	.await?
+{
+	return Err(AppError::Forbidden);
+}
+```
+
+`OrganizationInfo::can` answers the same for the pages, from the permissions `GET /auth/organizations` lists. A [rule](#rules-about-the-signed-in-person) can keep an organization's rows to its members:
+
+```rust
+#[db::table(name = "projects")]
+#[db::policy(select, |project, cx| cx.signed_in(|me| cx.exists(auth::Membership::query()
+	.filter(|member| member.organization_id.eq(project.organization_id)
+		& member.account_id.eq(me.account)))))]
+pub struct Project {
+	pub id: Id<Project>,
+	#[db(on_delete = cascade)]
+	pub organization_id: Id<auth::Organization>,
+	pub name: String,
+}
+```
+
+People read their own memberships and the organizations they're in; who else is in one comes from `auth.members`, since a rule on `memberships` that read `memberships` couldn't become Postgres row-level security.
+
+### Invitations
+
+`auth.invite(&me, organization, &InviteMember { email, role }, &request)` emails a link to the address, which works once, for `invitation_days`, and only for whoever signs in with that address: someone signed in with another one is asked to sign in with it, or add it to their account, first. A newer invitation to the same address replaces the older one, an admin can revoke one, and the invitee can decline. The page the link opens reads the invitation with `POST /auth/invitations/link` to say who invited them to what, has them sign in (or sign up) with the address, and joins with `POST /auth/invitations/accept`. People signed in see invitations to any of their confirmed addresses at `GET /auth/invitations`, and join or decline from there. The email is `EmailRenderer::organization_invitation`, in the same layout as the others. An organization may send 50 an hour.
+
+### The organization a session works in
+
+Each session works in one organization, or in none. Making or joining one switches to it; `POST /auth/session/organization` (`auth.choose_organization`) switches between them, and a new sign-in starts where the person's last session was. `GET /auth/session` says which, with the role and permissions there, so the pages scope what they show by it. A session whose person leaves or is removed works in none again.
+
+### What stays, and what goes
+
+Deleting an organization (an owner, after a [fresh sign-in](#a-fresh-sign-in-for-a-dangerous-action)) deletes its memberships and invitations, and sessions working in it work in none. Point the app's own rows at `auth::Organization` with a foreign key, and they go as it says. Deleting an account deletes the organizations it was alone in. Merging accounts moves the other account's memberships; where both were in one, the merged account keeps its role, or becomes an owner if the other account was one. The audit trail records making, deleting, joining, leaving, being removed, role changes, and invitations, each naming the organization.
+
+The routes, all for the signed-in person: `GET`/`POST /auth/organizations`; `GET`/`PATCH`/`DELETE /auth/organizations/{id}`; `GET …/{id}/members`; `PATCH`/`DELETE …/{id}/members/{account}`; `POST …/{id}/leave`; `GET`/`POST …/{id}/invitations` and `DELETE …/{id}/invitations/{invitation}`; `GET /auth/invitations`, `POST /auth/invitations/link`, `POST /auth/invitations/accept`, and `POST /auth/invitations/{invitation}/accept` or `/decline`; and `POST /auth/session/organization`. They exist only when the app has organizations.
+
 ## Limits
 
 Every step is rate limited, by address and by IP address:
@@ -1182,6 +1251,7 @@ Every step is rate limited, by address and by IP address:
 | Wrong second factors                            | 20 per account per day, then locked for an hour      |
 | Passwords tried for one address                 | 10 per 15 minutes                                    |
 | Wrong passwords for one address                 | 20 per day, then password sign-in pauses for an hour |
+| Invitations from one organization               | 50 per hour                                          |
 
 A [bot check](#bot-checks) can refuse emailed codes and password sign-ins before they count. Change the limits with `Limits`. An attempt over the limit fails with `AuthError::RateLimited`, which says how long to wait. An IPv6 caller is counted by their /64 rather than their exact address: one network hands a machine a whole /64, so changing address inside it doesn't reset the count. The counters live in `auth.rate_limits`, and concurrent attempts can't both take the last one. To count somewhere faster, such as Redis, implement `auth::RateLimiter`.
 
