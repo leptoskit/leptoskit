@@ -1179,6 +1179,7 @@ max_owned = 10 # the most one person may make and own
 invitation_days = 7 # how long an invitation's link works
 invitation_page = "/join" # the page it opens, with ?invitation=<token>
 default_role = "member" # what an invitation gives unless it names a role
+dns_resolver = "https://cloudflare-dns.com/dns-query" # reads domains' DNS records
 
 [auth.organizations.roles]
 billing = ["billing:manage", "members:read"] # the app's own roles
@@ -1189,11 +1190,11 @@ member = ["projects:read"] # adds to a built-in role
 
 Every organization has a name, a slug for its URLs (made from the name, or chosen), and an optional logo. Each member has one role, and a role is a set of permissions such as `projects:write`. Three are built in:
 
-| Role     | May                                                                                    |
-| -------- | -------------------------------------------------------------------------------------- |
-| `owner`  | everything, including deleting the organization and making other owners                |
-| `admin`  | change the organization (`organization:update`) and its members (`members:manage`)     |
-| `member` | see who else is there (`members:read`), and what `[auth.organizations.roles]` gives it |
+| Role     | May                                                                                                                                      |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `owner`  | everything, including deleting the organization and making other owners                                                                  |
+| `admin`  | change the organization (`organization:update`), its members (`members:manage`), and its [domains](#verified-domains) (`domains:manage`) |
+| `member` | see who else is there (`members:read`), and what `[auth.organizations.roles]` gives it                                                   |
 
 Whoever makes one is its owner, and there's always at least one: the last owner can't leave, step down, or delete their account while anyone else is in it, and is told to make someone else an owner first. Only an owner makes someone an owner or changes an owner's role. The app checks its own permissions where it acts:
 
@@ -1227,19 +1228,38 @@ People read their own memberships and the organizations they're in; who else is 
 
 `auth.invite(&me, organization, &InviteMember { email, role }, &request)` emails a link to the address, which works once, for `invitation_days`, and only for whoever signs in with that address: someone signed in with another one is asked to sign in with it, or add it to their account, first. A newer invitation to the same address replaces the older one, an admin can revoke one, and the invitee can decline. The page the link opens reads the invitation with `POST /auth/invitations/link` to say who invited them to what, has them sign in (or sign up) with the address, and joins with `POST /auth/invitations/accept`. People signed in see invitations to any of their confirmed addresses at `GET /auth/invitations`, and join or decline from there. The email is `EmailRenderer::organization_invitation`, in the same layout as the others. An organization may send 50 an hour.
 
+### Verified domains
+
+An organization can claim the email domain its people use, such as `acme.com`, so they join without an invitation each. Someone with `domains:manage` adds it with `auth.add_organization_domain(&me, organization, "acme.com", &request)`, then proves it one of two ways, as [Clerk](https://clerk.com/docs/guides/organizations/domain-verification) and [WorkOS](https://workos.com/docs/authkit/domain-verification) each do one of:
+
+- **An address there.** Adding a domain they have a confirmed address at proves it at once. Otherwise `send_domain_code` emails a code to an address there (`EmailRenderer::domain_code`), and `confirm_domain` takes it. This shows someone at the domain added it.
+- **A DNS record.** `DomainInfo::record` names a `TXT` record, such as `_notes-challenge.acme.com` holding `notes-domain-verification=…`, and `check_domain_record` looks for it. This shows the organization controls the domain, which single sign-on will need. The records are read over [DNS-over-HTTPS](https://www.rfc-editor.org/rfc/rfc8484), from Cloudflare's resolver unless `dns_resolver` names another; `AuthBuilder::domain_records` reads them your own way.
+
+Once a domain is proven, its enrollment says what someone with a confirmed address at exactly that domain (not `eu.acme.com`) may do:
+
+| Enrollment             | They                                                                                            |
+| ---------------------- | ----------------------------------------------------------------------------------------------- |
+| `manual` (the default) | need an invitation, as everyone else does                                                       |
+| `automatic_invitation` | see it at `GET /auth/organizations/suggestions` and join at once, with the default role         |
+| `automatic_suggestion` | see it, and ask to join; someone with `members:manage` accepts or declines at `…/{id}/requests` |
+
+`POST /auth/organizations/{id}/join` (`auth.join_organization`) joins or asks, as the domain says. Someone declined, or removed from the organization, isn't offered it again by its domains; an invitation brings them back. Public email domains, such as `gmail.com`, and throwaway ones can't be claimed, and an organization may have ten domains.
+
+Anyone at a company may set up their own organization with its domain, so several organizations may have the same one. Once one proves it by DNS, only that organization's enrollment applies, and the others see `owned_elsewhere`; if another later proves it by DNS too, DNS says who controls the domain now, and the latest proof wins.
+
 ### The organization a session works in
 
 Each session works in one organization, or in none. Making or joining one switches to it; `POST /auth/session/organization` (`auth.choose_organization`) switches between them, and a new sign-in starts where the person's last session was. `GET /auth/session` says which, with the role and permissions there, so the pages scope what they show by it. A session whose person leaves or is removed works in none again.
 
 ### What stays, and what goes
 
-Deleting an organization (an owner, after a [fresh sign-in](#a-fresh-sign-in-for-a-dangerous-action)) deletes its memberships and invitations, and sessions working in it work in none. Point the app's own rows at `auth::Organization` with a foreign key, and they go as it says. Deleting an account deletes the organizations it was alone in. Merging accounts moves the other account's memberships; where both were in one, the merged account keeps its role, or becomes an owner if the other account was one. The audit trail records making, deleting, joining, leaving, being removed, role changes, and invitations, each naming the organization.
+Deleting an organization (an owner, after a [fresh sign-in](#a-fresh-sign-in-for-a-dangerous-action)) deletes its memberships and invitations, and sessions working in it work in none. Point the app's own rows at `auth::Organization` with a foreign key, and they go as it says. Deleting an account deletes the organizations it was alone in. Merging accounts moves the other account's memberships; where both were in one, the merged account keeps its role, or becomes an owner if the other account was one. The audit trail records making, deleting, joining, leaving, being removed, role changes, invitations, and asking to join, each naming the organization, and verifying or removing a domain, naming it.
 
-The routes, all for the signed-in person: `GET`/`POST /auth/organizations`; `GET`/`PATCH`/`DELETE /auth/organizations/{id}`; `GET …/{id}/members`; `PATCH`/`DELETE …/{id}/members/{account}`; `POST …/{id}/leave`; `GET`/`POST …/{id}/invitations` and `DELETE …/{id}/invitations/{invitation}`; `GET /auth/organizations/roles`; `GET /auth/invitations`, `POST /auth/invitations/link`, `POST /auth/invitations/accept`, and `POST /auth/invitations/{invitation}/accept` or `/decline`; and `GET`/`POST /auth/session/organization`. They exist only when the app has organizations.
+The routes, all for the signed-in person: `GET`/`POST /auth/organizations`; `GET`/`PATCH`/`DELETE /auth/organizations/{id}`; `GET …/{id}/members`; `PATCH`/`DELETE …/{id}/members/{account}`; `POST …/{id}/leave`; `GET`/`POST …/{id}/invitations` and `DELETE …/{id}/invitations/{invitation}`; `GET`/`POST …/{id}/domains`, `PATCH`/`DELETE …/{id}/domains/{domain}`, and `POST …/{id}/domains/{domain}/code`, `/confirm` or `/check`; `POST …/{id}/join`; `GET …/{id}/requests` and `POST …/{id}/requests/{request}/accept` or `/decline`; `GET /auth/organizations/roles` and `GET /auth/organizations/suggestions`; `GET /auth/invitations`, `POST /auth/invitations/link`, `POST /auth/invitations/accept`, and `POST /auth/invitations/{invitation}/accept` or `/decline`; and `GET`/`POST /auth/session/organization`. They exist only when the app has organizations.
 
 ### In the app
 
-The [sign-in client](#build-the-sign-in-screen) has a query or a change for each route, the same in the browser, in native apps, and while the server renders a page: `use_organizations()` and `use_active_organization()` read them, `members()`, `organization_invitations()` and `my_invitations()` are query scopes, and `create_organization()`, `choose_organization()`, `invite_member()`, `accept_invitation()` and the rest are mutations that refresh what they change. `ActiveOrganization::can("projects:write")` tells a page whether to show a button.
+The [sign-in client](#build-the-sign-in-screen) has a query or a change for each route, the same in the browser, in native apps, and while the server renders a page: `use_organizations()` and `use_active_organization()` read them, `members()`, `organization_invitations()`, `my_invitations()`, `organization_domains()`, `membership_requests()` and `organization_suggestions()` are query scopes, and `create_organization()`, `choose_organization()`, `invite_member()`, `accept_invitation()`, `add_domain()`, `join_organization()` and the rest are mutations that refresh what they change. `ActiveOrganization::can("projects:write")` tells a page whether to show a button.
 
 The drop-in `OrganizationSwitcher` shows the organization the session works in, with its logo or initials. Its menu has "Manage organization", which opens `OrganizationProfile` (below) in a dialog unless the app goes to its own route, switches to the person's other organizations or to their personal account, lists the invitations waiting for them with "Join", and makes a new organization in a dialog:
 

@@ -111,7 +111,7 @@ fn matches(rule: &str, address: &str, domain: &str) -> bool {
 }
 
 /// Whether `domain`, or a domain it's under, is on the throwaway list.
-fn disposable(domain: &str) -> bool {
+pub(crate) fn disposable(domain: &str) -> bool {
 	static DOMAINS: OnceLock<HashSet<&'static str>> = OnceLock::new();
 	let domains = DOMAINS.get_or_init(|| {
 		DISPOSABLE

@@ -1006,6 +1006,10 @@
 					"type": "string",
 					"default": "member"
 				},
+				"dns_resolver": {
+					"description": "The DNS-over-HTTPS resolver (RFC 8484) that reads a domain's `TXT`\nrecord when an organization proves it controls the domain:\nCloudflare's by default.",
+					"type": "string"
+				},
 				"invitation_days": {
 					"description": "Days an invitation's link works.",
 					"type": "integer",

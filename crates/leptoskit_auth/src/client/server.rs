@@ -352,6 +352,36 @@ impl Api for Server {
 		Box::pin(organization_reads::invitation(token))
 	}
 
+	#[cfg(all(
+		feature = "organizations",
+		any(feature = "postgres", feature = "sqlite")
+	))]
+	fn organization_domains(
+		&self,
+		organization: Id<crate::Organization>,
+	) -> Pending<'_, Vec<crate::DomainInfo>> {
+		Box::pin(organization_reads::organization_domains(organization))
+	}
+
+	#[cfg(all(
+		feature = "organizations",
+		any(feature = "postgres", feature = "sqlite")
+	))]
+	fn membership_requests(
+		&self,
+		organization: Id<crate::Organization>,
+	) -> Pending<'_, Vec<crate::MembershipRequestInfo>> {
+		Box::pin(organization_reads::membership_requests(organization))
+	}
+
+	#[cfg(all(
+		feature = "organizations",
+		any(feature = "postgres", feature = "sqlite")
+	))]
+	fn organization_suggestions(&self) -> Pending<'_, Vec<crate::OrganizationSuggestion>> {
+		Box::pin(organization_reads::organization_suggestions())
+	}
+
 	/// The RPC identifies the request being rendered itself.
 	#[cfg(feature = "rpc")]
 	fn authorization(&self) -> Pending<'_, Option<String>> {
@@ -374,11 +404,14 @@ mod organization_reads {
 
 	use crate::ActiveOrganization;
 	use crate::Auth;
+	use crate::DomainInfo;
 	use crate::ErrorResponse;
 	use crate::InvitationInfo;
 	use crate::MemberInfo;
+	use crate::MembershipRequestInfo;
 	use crate::Organization;
 	use crate::OrganizationInfo;
+	use crate::OrganizationSuggestion;
 	use crate::PendingInvitation;
 	use crate::RoleInfo;
 
@@ -427,6 +460,29 @@ mod organization_reads {
 	pub(super) async fn invitation(token: String) -> Result<PendingInvitation, ErrorResponse> {
 		let auth: Auth = crate::guards::extension()?;
 		Ok(auth.invitation_for_link(&token).await?)
+	}
+
+	pub(super) async fn organization_domains(
+		organization: Id<Organization>,
+	) -> Result<Vec<DomainInfo>, ErrorResponse> {
+		let me = crate::require_signed_in()?;
+		let auth: Auth = crate::guards::extension()?;
+		Ok(auth.organization_domains(&me, organization).await?)
+	}
+
+	pub(super) async fn membership_requests(
+		organization: Id<Organization>,
+	) -> Result<Vec<MembershipRequestInfo>, ErrorResponse> {
+		let me = crate::require_signed_in()?;
+		let auth: Auth = crate::guards::extension()?;
+		Ok(auth.membership_requests(&me, organization).await?)
+	}
+
+	pub(super) async fn organization_suggestions()
+	-> Result<Vec<OrganizationSuggestion>, ErrorResponse> {
+		let me = crate::require_signed_in()?;
+		let auth: Auth = crate::guards::extension()?;
+		Ok(auth.organization_suggestions(&me).await?)
 	}
 }
 

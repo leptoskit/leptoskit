@@ -1429,5 +1429,18 @@ fn activity(kind: EventKind, detail: Option<&str>) -> String {
 		EventKind::OrganizationInvited => either("Invited someone to an organization", &|name| {
 			format!("Invited someone to {name}")
 		}),
+		EventKind::OrganizationDomainVerified => {
+			either("Verified an organization's domain", &|domain| {
+				format!("Verified {domain}")
+			})
+		}
+		EventKind::OrganizationDomainRemoved => {
+			either("Removed an organization's domain", &|domain| {
+				format!("Removed {domain}")
+			})
+		}
+		EventKind::OrganizationJoinRequested => either("Asked to join an organization", &|name| {
+			format!("Asked to join {name}")
+		}),
 	}
 }

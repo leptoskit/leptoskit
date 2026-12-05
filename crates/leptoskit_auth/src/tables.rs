@@ -196,6 +196,10 @@ pub enum Purpose {
 	/// A link an operator follows to sign in as an account. Its subject is
 	/// the account, and its state the operator's account ID.
 	Impersonation,
+	/// A code sent to an address at an organization's domain, to prove
+	/// someone there receives its mail. Its subject is the domain's row,
+	/// and its secret covers the address too.
+	DomainCode,
 }
 
 /// A short-lived secret a sign-in method sent or expects, such as an email
@@ -336,7 +340,8 @@ pub enum EventKind {
 	OrganizationCreated,
 	/// They deleted an organization they owned. `detail` names it.
 	OrganizationDeleted,
-	/// They joined an organization, from an invitation. `detail` names it.
+	/// They joined an organization, from an invitation, its email domain,
+	/// or an accepted request. `detail` names it.
 	OrganizationJoined,
 	/// They left an organization. `detail` names it.
 	OrganizationLeft,
@@ -348,6 +353,15 @@ pub enum EventKind {
 	OrganizationRoleChanged,
 	/// They invited someone to an organization. `detail` names it.
 	OrganizationInvited,
+	/// They proved an organization's email domain, by a code emailed there
+	/// or a DNS record. `detail` names the domain.
+	OrganizationDomainVerified,
+	/// They removed an email domain from an organization. `detail` names
+	/// the domain.
+	OrganizationDomainRemoved,
+	/// They asked to join an organization whose domain their address is
+	/// at. `detail` names it.
+	OrganizationJoinRequested,
 }
 
 /// The audit trail: what happened to an account, and from where. Never
@@ -725,6 +739,89 @@ pub enum InvitationOutcome {
 	Revoked,
 }
 
+/// An email domain an organization claims, such as `acme.com`. Once proven,
+/// people with a confirmed address there may join the organization, or ask
+/// to, as its [`DomainEnrollment`] says.
+///
+/// A code emailed to an address there proves someone at the domain added
+/// it; a DNS record proves the organization controls the domain, a higher
+/// bar. Several
+/// organizations may have the same domain, but only one owns it by DNS at
+/// a time, and then only its enrollment applies.
+#[table(
+	name = "organization_domains",
+	pack = "auth",
+	unique(organization_id, domain),
+	index(domain)
+)]
+#[policy(select, |_, _| leptoskit_db::Expr::never())]
+pub struct OrganizationDomain {
+	pub id: Id<Self>,
+	#[db(on_delete = cascade)]
+	pub organization_id: Id<Organization>,
+	/// The domain, lowercase, such as `acme.com`. Only addresses at exactly
+	/// it match: `eu.acme.com` is another domain.
+	#[db(min_len = 3, max_len = 253)]
+	pub domain: String,
+	/// How people with an address there join.
+	pub enrollment: DomainEnrollment,
+	/// When someone proved they receive mail at the domain.
+	pub affiliated_at: Option<Timestamp>,
+	/// When a DNS record proved the organization controls the domain.
+	pub owned_at: Option<Timestamp>,
+	/// The value of the DNS `TXT` record that proves it.
+	#[db(min_len = 16, max_len = 64, private)]
+	pub dns_token: String,
+	/// Who added it, while their account exists.
+	#[db(on_delete = set_null, private)]
+	pub created_by: Option<Id<Account>>,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+	#[db(updated_at)]
+	pub updated_at: Timestamp,
+}
+
+/// How people with a confirmed address at an organization's proven domain
+/// join it. The API and the database spell it in `snake_case`, such as
+/// `automatic_invitation`.
+#[derive(Enum, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum DomainEnrollment {
+	/// Only by invitation: the domain is proven, and nothing more.
+	#[default]
+	Manual,
+	/// They're invited: they join with the default role when they choose.
+	AutomaticInvitation,
+	/// They're told it's there, and may ask to join; a member manager
+	/// accepts or declines.
+	AutomaticSuggestion,
+}
+
+/// Someone who asked to join an organization because their address is at
+/// one of its domains, or whom it turned away. A declined request, or a
+/// member's removal, stays, so its domains stop offering it to them; an
+/// invitation brings them back.
+#[table(
+	name = "membership_requests",
+	pack = "auth",
+	unique(organization_id, account_id),
+	index(account_id)
+)]
+#[policy(select, |_, _| leptoskit_db::Expr::never())]
+pub struct MembershipRequest {
+	pub id: Id<Self>,
+	#[db(on_delete = cascade)]
+	pub organization_id: Id<Organization>,
+	#[db(on_delete = cascade)]
+	pub account_id: Id<Account>,
+	/// Their address at the domain, when they asked.
+	#[db(private)]
+	pub email: Option<leptoskit_db::Email>,
+	/// When it was declined, or they were removed: then it's closed.
+	pub closed_at: Option<Timestamp>,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+}
+
 leptoskit_db::schema_pack!(
 	name = "auth",
 	tables = [
@@ -745,5 +842,7 @@ leptoskit_db::schema_pack!(
 		Organization,
 		Membership,
 		Invitation,
+		OrganizationDomain,
+		MembershipRequest,
 	],
 );

@@ -324,6 +324,15 @@ fn what(kind: EventKind, detail: Option<&str>) -> String {
 		EventKind::OrganizationInvited => {
 			named("Invited someone to an organization", "Invited someone to")
 		}
+		EventKind::OrganizationDomainVerified => {
+			named("Verified an organization's domain", "Verified")
+		}
+		EventKind::OrganizationDomainRemoved => {
+			named("Removed an organization's domain", "Removed")
+		}
+		EventKind::OrganizationJoinRequested => {
+			named("Asked to join an organization", "Asked to join")
+		}
 	}
 }
 

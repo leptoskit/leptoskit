@@ -340,6 +340,7 @@ fn organizations(builder: AuthBuilder, auth: &AuthConfig) -> Result<AuthBuilder>
 		invitation_page: organizations.invitation_page.clone(),
 		default_role: organizations.default_role.clone(),
 		roles: organizations.roles.clone(),
+		dns_resolver: organizations.dns_resolver.clone(),
 	}))
 }
 

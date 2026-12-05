@@ -137,6 +137,13 @@ pub(crate) struct Inner {
 		allow(dead_code, reason = "only the organizations feature reads it")
 	)]
 	pub organizations: Option<crate::OrganizationOptions>,
+	/// Where proving a domain by DNS reads its records, when the app has
+	/// organizations.
+	#[cfg_attr(
+		not(feature = "organizations"),
+		allow(dead_code, reason = "only the organizations feature reads it")
+	)]
+	pub domain_records: Option<Arc<dyn crate::dns::RecordsFn>>,
 }
 
 impl Auth {
@@ -181,6 +188,7 @@ impl Auth {
 			#[cfg(feature = "password")]
 			breaches: None,
 			organizations: None,
+			domain_records: None,
 		}
 	}
 
@@ -245,6 +253,7 @@ pub struct AuthBuilder {
 	operator_roles: Vec<String>,
 	methods: Option<Vec<String>>,
 	organizations: Option<crate::OrganizationOptions>,
+	domain_records: Option<Arc<dyn crate::dns::RecordsFn>>,
 	solana: crate::SolanaOptions,
 	on_merge: Option<crate::merge::MergeHooks>,
 	native: NativeApps,
@@ -482,6 +491,15 @@ impl AuthBuilder {
 		self
 	}
 
+	/// Reads domains' DNS records your own way when an organization proves
+	/// it controls one, instead of asking
+	/// [`OrganizationOptions::dns_resolver`](crate::OrganizationOptions::dns_resolver)
+	/// over DNS-over-HTTPS: tests answer with fixed records.
+	pub fn domain_records(mut self, records: impl crate::DomainRecords + 'static) -> Self {
+		self.domain_records = Some(Arc::new(crate::dns::Records(records)));
+		self
+	}
+
 	/// Names the ways people may sign in, such as
 	/// `["email", "oidc:main"]`: `email` (emailed codes), `password`,
 	/// `passkey`, `wallet`, or a provider as `<kind>:<id>`, or `<id>` for
@@ -656,6 +674,16 @@ impl AuthBuilder {
 			options.check()?;
 		}
 
+		#[cfg(feature = "organizations")]
+		let domain_records = self.domain_records.or_else(|| {
+			let options = self.organizations.as_ref()?;
+			let reader: Arc<dyn crate::dns::RecordsFn> = Arc::new(crate::dns::Records(
+				crate::DnsOverHttps::new(options.dns_resolver.clone()),
+			));
+			Some(reader)
+		});
+		#[cfg(not(feature = "organizations"))]
+		let domain_records = self.domain_records;
 		#[cfg(feature = "password")]
 		let breaches = self
 			.passwords
@@ -707,6 +735,7 @@ impl AuthBuilder {
 				passwords: self.passwords,
 				#[cfg(feature = "password")]
 				breaches,
+				domain_records,
 				organizations: self.organizations,
 			}),
 		})
