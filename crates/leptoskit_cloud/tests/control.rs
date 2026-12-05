@@ -10,6 +10,7 @@
 mod support;
 
 use leptoskit_cloud::server::Control;
+use support::disabling;
 use support::grants;
 use support::leaving;
 use support::merging;
@@ -90,6 +91,11 @@ async fn merging_an_account_retires_its_credentials_and_moves_its_memberships() 
 		&support::app().await,
 	)
 	.await;
+}
+
+#[tokio::test]
+async fn disabling_an_account_stops_its_api_tokens() {
+	disabling::disabling_an_account_stops_its_api_tokens(&support::app().await).await;
 }
 
 /// The CLI's client is registered once, however often the server starts.
