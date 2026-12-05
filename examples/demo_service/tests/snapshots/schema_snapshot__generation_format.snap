@@ -3,7 +3,7 @@ source: examples/demo_service/tests/schema_snapshot.rs
 expression: snapshot
 ---
 {
-  "admin_schema_json": "00c7cbb902fd2650a3a2af40051cc43cbaf97ce3e3b438a2abe766d6488fa8ce",
+  "admin_schema_json": "a6f67b66e58a810b024eca676b27e91221053e1b2464c9e17ca9e3d420534a40",
   "admin_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -24,9 +24,13 @@ expression: snapshot
       "auth_invitations_email_idx",
       "auth_invitations_organization_id_idx",
       "auth_invitations_token_hash_key",
+      "auth_membership_requests_account_id_idx",
+      "auth_membership_requests_organization_id_account_id_key",
       "auth_memberships_account_id_idx",
       "auth_memberships_organization_id_account_id_key",
       "auth_merged_accounts_absorbed_id_key",
+      "auth_organization_domains_domain_idx",
+      "auth_organization_domains_organization_id_domain_key",
       "auth_organizations_slug_key",
       "auth_passkeys_account_id_idx",
       "auth_passkeys_credential_id_key",
@@ -196,8 +200,10 @@ expression: snapshot
       "auth_events",
       "auth_identities",
       "auth_invitations",
+      "auth_membership_requests",
       "auth_memberships",
       "auth_merged_accounts",
+      "auth_organization_domains",
       "auth_organizations",
       "auth_passkeys",
       "auth_passwords",
@@ -337,8 +343,8 @@ expression: snapshot
       "live_topic_subscriptions_insert",
       "live_topic_subscriptions_update"
     ],
-    "objects": 330,
-    "sql_sha256": "cc530adc2f48516082f961b4d0525f3dd9fc25efc71675f40d2efb4f4a5f6070"
+    "objects": 336,
+    "sql_sha256": "957d4c45600465dffc2c63486f1ab9cb7ae4517f5acd5b7b1f0913562f26399f"
   },
   "analytics_sqlite_master": {
     "names": [
@@ -419,8 +425,8 @@ expression: snapshot
     "objects": 11,
     "sql_sha256": "bbf053fc26946fc27ad5b928e6112e5c3ba51165d2d6fbd77854eb87823ff70f"
   },
-  "fingerprint": "79410123f0ef8b746eb4cb26a88cace333c1895229ad7e86c32ca7d6c5ffce7c",
-  "format": 17,
+  "fingerprint": "d49259465b348f0fdbc93a43e58f1f3766ffc141c00d879265c4f54365cd4497",
+  "format": 18,
   "site_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -441,9 +447,13 @@ expression: snapshot
       "auth_invitations_email_idx",
       "auth_invitations_organization_id_idx",
       "auth_invitations_token_hash_key",
+      "auth_membership_requests_account_id_idx",
+      "auth_membership_requests_organization_id_account_id_key",
       "auth_memberships_account_id_idx",
       "auth_memberships_organization_id_account_id_key",
       "auth_merged_accounts_absorbed_id_key",
+      "auth_organization_domains_domain_idx",
+      "auth_organization_domains_organization_id_domain_key",
       "auth_organizations_slug_key",
       "auth_passkeys_account_id_idx",
       "auth_passkeys_credential_id_key",
@@ -613,8 +623,10 @@ expression: snapshot
       "auth_events",
       "auth_identities",
       "auth_invitations",
+      "auth_membership_requests",
       "auth_memberships",
       "auth_merged_accounts",
+      "auth_organization_domains",
       "auth_organizations",
       "auth_passkeys",
       "auth_passwords",
@@ -754,7 +766,7 @@ expression: snapshot
       "live_topic_subscriptions_insert",
       "live_topic_subscriptions_update"
     ],
-    "objects": 330,
-    "sql_sha256": "cc530adc2f48516082f961b4d0525f3dd9fc25efc71675f40d2efb4f4a5f6070"
+    "objects": 336,
+    "sql_sha256": "957d4c45600465dffc2c63486f1ab9cb7ae4517f5acd5b7b1f0913562f26399f"
   }
 }
