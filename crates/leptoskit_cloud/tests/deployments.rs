@@ -1681,3 +1681,10 @@ async fn sharded_postgres_assigns_persists_propagates_and_guards_shard_removal()
 	let app = support::app().await;
 	shipping::sharded_postgres_assigns_persists_propagates_and_guards_shard_removal(&app).await;
 }
+
+#[tokio::test]
+async fn a_zero_byte_sweep_keeps_the_meter_moving() {
+	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
+	let app = support::app_with(db, |config| config.catalogue = Some(billing::catalogue())).await;
+	billing::a_zero_byte_sweep_keeps_the_meter_moving(&app).await;
+}
