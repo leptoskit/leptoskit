@@ -55,8 +55,7 @@ See the [formatter guide](https://leptoskit.dev/docs/guide/12-formatting.html) f
 
 <!-- {=fmtSummary} -->
 
-Parallel, content-cached `rustfmt` behind `leptoskit format`. It runs in editor integrations,
-pre-commit, and CI with the project's own `rustfmt.toml`.
+Parallel, content-cached `rustfmt` behind `leptoskit format`. It runs in editor integrations, pre-commit, and CI with the project's own `rustfmt.toml`.
 
 <!-- {/fmtSummary} -->
 

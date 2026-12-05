@@ -14,15 +14,4 @@ leptoskit_reactive = { path = "../../../../../crates/leptoskit_reactive", featur
 leptoskit_web = { path = "../../../../../crates/leptoskit_web", features = ["csr"] }
 send_wrapper = "0.6"
 wasm-bindgen = "=0.2.129"
-web-sys = { version = "0.3", features = [
-	"CharacterData",
-	"Document",
-	"DocumentFragment",
-	"Element",
-	"Event",
-	"EventTarget",
-	"HtmlElement",
-	"Node",
-	"Text",
-	"Window",
-] }
+web-sys = { version = "0.3", features = ["CharacterData", "Document", "DocumentFragment", "Element", "Event", "EventTarget", "HtmlElement", "Node", "Text", "Window"] }

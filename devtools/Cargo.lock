@@ -936,7 +936,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "leptoskit"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "leptoskit_3d",
  "leptoskit_auth",
@@ -962,7 +962,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_3d"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "bytemuck",
  "glam",
@@ -984,11 +984,11 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_animation"
-version = "0.4.0"
+version = "0.5.0"
 
 [[package]]
 name = "leptoskit_auth"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -1011,7 +1011,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_bridge"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "bytes",
  "futures",
@@ -1024,7 +1024,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_config"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "semver",
  "serde",
@@ -1036,7 +1036,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_db"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "chrono",
  "leptoskit_db_macros",
@@ -1048,7 +1048,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_db_macros"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "convert_case",
  "proc-macro-crate",
@@ -1062,7 +1062,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_devtools"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "gloo-net",
  "gloo-timers",
@@ -1079,7 +1079,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_devtools_protocol"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1105,7 +1105,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_extension"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "futures",
  "js-sys",
@@ -1122,7 +1122,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_idp"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "chrono",
  "leptoskit_auth",
@@ -1135,7 +1135,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_l10n"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "intl_pluralrules",
  "js-sys",
@@ -1147,7 +1147,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_log"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "cc",
  "leptoskit_reactive",
@@ -1158,7 +1158,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_macros"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1167,7 +1167,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_native"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "leptoskit_3d",
  "leptoskit_animation",
@@ -1180,7 +1180,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_plugin"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "leptoskit_config",
  "serde",
@@ -1191,7 +1191,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_plugin_posture"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "futures",
  "gloo-events",
@@ -1203,7 +1203,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_plugin_websocket"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "futures",
  "gloo-timers",
@@ -1219,7 +1219,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_query"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "futures",
  "leptoskit_log",
@@ -1235,7 +1235,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_reactive"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "parking_lot",
  "tokio",
@@ -1244,7 +1244,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_rive"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "cc",
  "js-sys",
@@ -1256,7 +1256,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_router"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "leptoskit_native",
  "leptoskit_reactive",
@@ -1267,7 +1267,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_router_macros"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1276,7 +1276,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_rpc"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "futures",
  "http",
@@ -1296,7 +1296,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_rpc_macros"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "convert_case",
  "proc-macro2",
@@ -1307,7 +1307,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_testing"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "leptoskit_native",
  "leptoskit_yoga",
@@ -1317,7 +1317,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_use"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "futures",
  "js-sys",
@@ -1332,7 +1332,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_web"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "js-sys",
  "leptoskit_log",
@@ -1351,7 +1351,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_yoga"
-version = "0.4.0"
+version = "0.5.0"
 
 [[package]]
 name = "libc"

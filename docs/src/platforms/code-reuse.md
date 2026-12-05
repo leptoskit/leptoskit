@@ -72,14 +72,14 @@ The screen tree is shared. The host still owns its window, run loop, viewport, a
 
 ## Shared layers
 
-| Layer                             | Shared implementation                     |
-| --------------------------------- | ----------------------------------------- |
-| Components and callbacks          | `leptoskit::components` and `Element`     |
-| Reactive graph and stores         | `leptoskit_reactive`                      |
-| Tailwind parsing and declarations | `leptoskit_native::tailwind`              |
-| Native layout and reconciliation  | `leptoskit_yoga` and `leptoskit_native`   |
+| Layer                             | Shared implementation                             |
+| --------------------------------- | ------------------------------------------------- |
+| Components and callbacks          | `leptoskit::components` and `Element`             |
+| Reactive graph and stores         | `leptoskit_reactive`                              |
+| Tailwind parsing and declarations | `leptoskit_native::tailwind`                      |
+| Native layout and reconciliation  | `leptoskit_yoga` and `leptoskit_native`           |
 | Browser DOM, SSR, and islands     | `leptoskit_web` (re-exported at `leptoskit::web`) |
-| Native wasm runtime and updates   | `leptoskit_wasm` and `leptoskit_codepush` |
-| Configuration                     | `leptoskit_config`                        |
+| Native wasm runtime and updates   | `leptoskit_wasm` and `leptoskit_codepush`         |
+| Configuration                     | `leptoskit_config`                                |
 
 The [shared component guide](../guide/07-shared-components.md) covers class validation, typed base styles, controls, and scrolling. The [platform probe](https://github.com/leptoskit/leptoskit/tree/main/examples/platform_probe) exercises native runtime and update contracts. It does not substitute for a platform widget backend or CSS conformance tests.
