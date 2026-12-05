@@ -4,6 +4,14 @@
 
 [Examples](examples.md)
 
+# Component Library
+
+- [Overview](components/readme.md)
+- [Forms and inputs](components/forms.md)
+- [Overlays and feedback](components/overlays.md)
+- [Navigation and layout](components/navigation.md)
+- [Rich content and data](components/content.md)
+
 # Guide
 
 - [Installation](guide/01-installation.md)

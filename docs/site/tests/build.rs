@@ -81,7 +81,7 @@ fn renders_the_leptoskit_components() {
 	let examples = read(out.path().join("examples.html"));
 	assert!(examples.contains("class=\"lk-play lk-play-wide\""));
 	assert!(examples.contains(
-		"data-src=\"play/gallery/?screen=dashboard\" sandbox=\"allow-scripts\" \
+		"data-src=\"play/gallery/?screen=dashboard\" sandbox=\"allow-scripts allow-forms\" \
 		 referrerpolicy=\"no-referrer\" width=\"1200\" height=\"800\""
 	));
 	assert!(examples.contains(

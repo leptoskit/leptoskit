@@ -121,6 +121,48 @@ const PLAYS = {
 			);
 		},
 	},
+	"lk-play-forms-studio": {
+		target: find.css("#field-name"),
+		async play(player) {
+			await player.press(this.target);
+			await player.type("Acme Portal");
+			await player.press(find.css('button[type="submit"]'));
+			await player.until(
+				`document.body.textContent.includes("Submitted 1×")`,
+				"the form submitting and updating its live status",
+			);
+		},
+	},
+	"lk-play-overlays-studio": {
+		target: find.text("button", "Open AlertDialog"),
+		async play(player) {
+			await player.press(this.target);
+			await player.until(
+				`document.body.textContent.includes("Delete preview environment?")`,
+				"the AlertDialog opening in the top layer",
+			);
+		},
+	},
+	"lk-play-navigation-studio": {
+		target: find.text("button", "Enterprise"),
+		async play(player) {
+			await player.press(this.target);
+			await player.until(
+				`document.body.textContent.includes("Billing interval: enterprise")`,
+				"the segmented control switching to enterprise",
+			);
+		},
+	},
+	"lk-play-rich-content-studio": {
+		target: find.text("button", "Test interaction"),
+		async play(player) {
+			await player.press(this.target);
+			await player.until(
+				`document.body.textContent.includes("Interactive clicks recorded: 13")`,
+				"the interaction counter reaching 13",
+			);
+		},
+	},
 	"lk-play-observatory": {
 		target: find.css('button[aria-label="Night 3"]'),
 		async play(player) {
@@ -533,15 +575,18 @@ async function playAll(page, frames, errors) {
 		unknown.length === 0,
 		`give these players an interaction in PLAYS: ${unknown.join(", ")}`,
 	);
-	// Players load as they near the viewport, so the first is still waiting.
-	assert(
-		await page.evaluate(
-			`document.getElementById(${
-				JSON.stringify(ids.at(-1))
-			}).dataset.state === "idle"`,
-		),
-		"a player far below the viewport should not load yet",
-	);
+	// Players load as they near the viewport, so on multi-player pages the last
+	// player below the fold is still waiting.
+	if (ids.length > 1) {
+		assert(
+			await page.evaluate(
+				`document.getElementById(${
+					JSON.stringify(ids.at(-1))
+				}).dataset.state === "idle"`,
+			),
+			"a player far below the viewport should not load yet",
+		);
+	}
 
 	for (const id of ids) {
 		await page.evaluate(
@@ -589,6 +634,22 @@ Deno.test({
 	name: "every example on the home page plays",
 	async fn() {
 		await browse("/docs/", playAll);
+	},
+});
+
+Deno.test({
+	name: "every component library studio plays",
+	async fn() {
+		for (
+			const path of [
+				"/docs/components/forms.html",
+				"/docs/components/overlays.html",
+				"/docs/components/navigation.html",
+				"/docs/components/content.html",
+			]
+		) {
+			await browse(path, playAll);
+		}
 	},
 });
 
