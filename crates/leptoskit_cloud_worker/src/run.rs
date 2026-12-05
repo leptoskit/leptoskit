@@ -551,24 +551,28 @@ impl<B: Builder> Worker<B> {
 			.await
 			.map_err(|error| format!("the workspace couldn't be made: {}", error.kind()))?;
 		log.line("worker: fetching the source");
-		let fetched = {
-			let mut stop = stop.clone();
-			tokio::select! {
-				fetched = crate::build::fetch(&self.downloads, input.into(), &source, &scratch) => Some(fetched),
-				() = stop.stopped() => None,
-			}
-		};
+		let mut fetching = stop.clone();
+		let fetched = crate::build::fetch(
+			&self.downloads,
+			input.into(),
+			&source,
+			&scratch,
+			&mut fetching,
+		)
+		.await;
 		let outcome = match fetched {
-			None => Ok(BuildOutcome::Stopped),
-			Some(Err(SourceError::Wrong(reason))) => {
+			// The fetch waited for the unpack it started, so nothing is
+			// left writing in the workspace.
+			Err(SourceError::Stopped) => Ok(BuildOutcome::Stopped),
+			Err(SourceError::Wrong(reason)) => {
 				log.line(format!("worker: {reason}"));
 				Ok(BuildOutcome::Failed {
 					reason,
 					steps: Vec::new(),
 				})
 			}
-			Some(Err(error)) => Err(error.to_string()),
-			Some(Ok(unpacked)) => {
+			Err(error) => Err(error.to_string()),
+			Ok(unpacked) => {
 				log.line(format!(
 					"worker: unpacked {} files, {} bytes",
 					unpacked.files.len(),
@@ -620,23 +624,27 @@ impl<B: Builder> Worker<B> {
 			.await
 			.map_err(|error| format!("the workspace couldn't be made: {}", error.kind()))?;
 		log.line("worker: fetching the source");
-		let fetched = {
-			let mut stop = stop.clone();
-			tokio::select! {
-				fetched = crate::build::fetch(&self.downloads, input.into(), &source, &scratch) => Some(fetched),
-				() = stop.stopped() => None,
-			}
-		};
+		let mut fetching = stop.clone();
+		let fetched = crate::build::fetch(
+			&self.downloads,
+			input.into(),
+			&source,
+			&scratch,
+			&mut fetching,
+		)
+		.await;
 		let outcome = match fetched {
-			None => Ok(PublishOutcome::Stopped),
+			// The fetch waited for the unpack it started, so nothing is
+			// left writing in the workspace.
+			Err(SourceError::Stopped) => Ok(PublishOutcome::Stopped),
 			// Nothing reached a store, but a publish is never run again.
-			Some(Err(error)) => {
+			Err(error) => {
 				log.line(format!("worker: {error}"));
 				Ok(PublishOutcome::Failed {
 					reason: error.to_string(),
 				})
 			}
-			Some(Ok(unpacked)) => {
+			Ok(unpacked) => {
 				log.line(format!(
 					"worker: unpacked {} files, {} bytes",
 					unpacked.files.len(),
