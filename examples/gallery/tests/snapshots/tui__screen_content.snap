@@ -1,0 +1,34 @@
+---
+source: examples/gallery/tests/tui.rs
+expression: text
+---
+                                                                                                                                                      
+   04 / RICH CONTENT & DATA                                                                                                                           
+   RichText, Vectors & Tables                                                                                                                         
+                                                                                                                                                      
+   Sanitized HTML fragments, crisp vector paths, and accessible tabular views.                                                                        
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                                                                      
+   ╭─────────────────────────────────────────────────────────────────────╮  ╭─────────────────────────────────────────────────────────────────────╮   
+   │  ▒▒▒                                                                │  │  Component Coverage Matrix                                          │   
+   │  ▒▒▒  Sanitized RichText                                            │  │                                                                     │   
+   │                                                                     │  │  ╭───────────────────────────────────────────────────────────────╮  │   
+   │  Release v0.4 Highlights                                            │  │  │───────────────────────────────────────────────────────────────│  │   
+   │  RichText renders sanitized HTML on the web and automatically       │  │  │                                                               │  │   
+   │  extracts clean plain text on native platforms and terminals.       │  │  │ Form & HiddenInput        <form>, <input            Shipped   │  │   
+   │  Native <form>, <select>, <input type="number|file|color|date">.    │  │  │───────────────────────────────────────────────────────────────│  │   
+   │  Automatic rel="noopener noreferrer" on external links.             │  │  │                                                               │  │   
+   │  Built-in allow-list sanitizer strips scripts and inline handlers.  │  │  │───────────────────────────────────────────────────────────────│  │   
+   │                                                                     │  │  │                                                               │  │   
+   │                                                                     │  │  │ Number / File / Color     <input                    Shipped   │  │   
+   │   Typography scale                                                  │  │  │───────────────────────────────────────────────────────────────│  │   
+   │   Heading 2 — Section                                               │  │  │                                                               │  │   
+   │   Heading 3 — Group                                                 │  │  │───────────────────────────────────────────────────────────────│  │   
+   │   Heading 4 — Detail                                                │  │  │                                                               │  │   
+   │                                                                     │  │  │ Composable UI Kit         Accordion, Sheet, Dialog  Shipped   │  │   
+   │  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │  │  ╰───────────────────────────────────────────────────────────────╯  │   
+   │                                                                     │  │                                                                     │   
+   │                                                                     │  │                                                 Test interaction    │   
+   │                                                                     │  │  Interactive clicks recorded: 12                                    │   
+   │                                                                     │  │                                                                     │   
+   ╰─────────────────────────────────────────────────────────────────────╯  ╰─────────────────────────────────────────────────────────────────────╯
