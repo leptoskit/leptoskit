@@ -341,6 +341,22 @@ fn what(kind: EventKind, detail: Option<&str>) -> String {
 			"Removed an organization's single sign-on",
 			"Removed single sign-on from",
 		),
+		EventKind::DirectoryTokenCreated => named(
+			"Made an organization's directory sync token",
+			"Made a directory sync token for",
+		),
+		EventKind::DirectoryRemoved => named(
+			"Turned off an organization's directory sync",
+			"Turned off directory sync for",
+		),
+		EventKind::Deprovisioned => named(
+			"Turned off by an organization's directory",
+			"Turned off by the directory of",
+		),
+		EventKind::Reprovisioned => named(
+			"Turned back on by an organization's directory",
+			"Turned back on by the directory of",
+		),
 	}
 }
 

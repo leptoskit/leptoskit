@@ -1801,5 +1801,23 @@ fn activity(kind: EventKind, detail: Option<&str>) -> String {
 				format!("Removed single sign-on from {name}")
 			})
 		}
+		EventKind::DirectoryTokenCreated => {
+			either("Made an organization's directory sync token", &|name| {
+				format!("Made a directory sync token for {name}")
+			})
+		}
+		EventKind::DirectoryRemoved => {
+			either("Turned off an organization's directory sync", &|name| {
+				format!("Turned off directory sync for {name}")
+			})
+		}
+		EventKind::Deprovisioned => either("Turned off by an organization's directory", &|name| {
+			format!("Turned off by the directory of {name}")
+		}),
+		EventKind::Reprovisioned => {
+			either("Turned back on by an organization's directory", &|name| {
+				format!("Turned back on by the directory of {name}")
+			})
+		}
 	}
 }
