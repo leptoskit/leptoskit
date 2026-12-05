@@ -3,7 +3,7 @@ source: examples/demo_service/tests/schema_snapshot.rs
 expression: snapshot
 ---
 {
-  "admin_schema_json": "9a59a8247dec04adf7f4aa39c80c7a5dd39b7421c5a333d26ab9d69ee04130f1",
+  "admin_schema_json": "b975618f47e37b0eb9d7dbac31e0d9e8fdf04fae1fc131529715aa23cba9e4d8",
   "admin_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -39,6 +39,11 @@ expression: snapshot
       "auth_provider_tokens_identity_id_key",
       "auth_rate_limits_key_key",
       "auth_recovery_codes_account_id_idx",
+      "auth_scim_directories_organization_id_key",
+      "auth_scim_directories_token_hash_key",
+      "auth_scim_users_account_id_idx",
+      "auth_scim_users_directory_id_external_id_idx",
+      "auth_scim_users_directory_id_user_name_key_key",
       "auth_sessions_account_id_created_at_idx",
       "auth_sessions_previous_refresh_hash_key",
       "auth_sessions_refresh_hash_key",
@@ -211,6 +216,8 @@ expression: snapshot
       "auth_provider_tokens",
       "auth_rate_limits",
       "auth_recovery_codes",
+      "auth_scim_directories",
+      "auth_scim_users",
       "auth_sessions",
       "auth_sso_connections",
       "auth_totp",
@@ -345,8 +352,8 @@ expression: snapshot
       "live_topic_subscriptions_insert",
       "live_topic_subscriptions_update"
     ],
-    "objects": 338,
-    "sql_sha256": "16b30a3b5aedd372bad283a30c503886652fafc92168ac8f85fc2c719906055d"
+    "objects": 345,
+    "sql_sha256": "aaf9e34dc43ef07c9075e4f7d11d3756dae6bf0b5287d4f0b28e68cf9b85be6f"
   },
   "analytics_sqlite_master": {
     "names": [
@@ -427,8 +434,8 @@ expression: snapshot
     "objects": 11,
     "sql_sha256": "bbf053fc26946fc27ad5b928e6112e5c3ba51165d2d6fbd77854eb87823ff70f"
   },
-  "fingerprint": "99ff83f6ca39c98604864e9866b6c77305f98fc4c0bbc4e4572f39d721b71b77",
-  "format": 20,
+  "fingerprint": "4ca421ce1b08246ccf2729ea6974ef2d005d130d4d26c527e095e198dee8f139",
+  "format": 21,
   "site_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -464,6 +471,11 @@ expression: snapshot
       "auth_provider_tokens_identity_id_key",
       "auth_rate_limits_key_key",
       "auth_recovery_codes_account_id_idx",
+      "auth_scim_directories_organization_id_key",
+      "auth_scim_directories_token_hash_key",
+      "auth_scim_users_account_id_idx",
+      "auth_scim_users_directory_id_external_id_idx",
+      "auth_scim_users_directory_id_user_name_key_key",
       "auth_sessions_account_id_created_at_idx",
       "auth_sessions_previous_refresh_hash_key",
       "auth_sessions_refresh_hash_key",
@@ -636,6 +648,8 @@ expression: snapshot
       "auth_provider_tokens",
       "auth_rate_limits",
       "auth_recovery_codes",
+      "auth_scim_directories",
+      "auth_scim_users",
       "auth_sessions",
       "auth_sso_connections",
       "auth_totp",
@@ -770,7 +784,7 @@ expression: snapshot
       "live_topic_subscriptions_insert",
       "live_topic_subscriptions_update"
     ],
-    "objects": 338,
-    "sql_sha256": "16b30a3b5aedd372bad283a30c503886652fafc92168ac8f85fc2c719906055d"
+    "objects": 345,
+    "sql_sha256": "aaf9e34dc43ef07c9075e4f7d11d3756dae6bf0b5287d4f0b28e68cf9b85be6f"
   }
 }

@@ -2,6 +2,8 @@
 "leptoskit_auth": minor
 "leptoskit": minor
 "leptoskit_cloud": patch
+"leptoskit_auth_ui": patch
+"leptoskit_admin": patch
 ---
 
 # Organizations sync their people over SCIM 2.0
