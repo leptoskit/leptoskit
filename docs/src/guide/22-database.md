@@ -668,6 +668,18 @@ A `Db` made by `Db::connect` acts for an empty context, so a forgotten `with_con
 let admin = db.system("nightly purge");
 ```
 
+Part of a request's own work may need the same, once your code has checked the request may do it: keeping another pack's rows in step, say, whose rules see only the request's own. `tx.system("…")` acts as the system in the request's transaction, so that part commits or rolls back with the rest, and the audit log records the reason with the request's actor:
+
+```rust
+let tx = db.begin().await?;
+NewProject { team_id, name }.insert(&tx).await?;
+let system = tx.system("a project's owner joins its team")?;
+NewTeamMember { team_id, account: me }.insert(&system).await?;
+tx.commit().await?;
+```
+
+Under [row-level security](#enforce-policies-in-the-database-too) Postgres filters the transaction itself as the request, so `tx.system` refuses there; begin one on `db.system(…)` instead.
+
 Write `#[db::policy]` below `#[db::table]`, which reads it.
 
 ### Rules about linked rows
