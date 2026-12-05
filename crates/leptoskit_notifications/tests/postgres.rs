@@ -1390,6 +1390,18 @@ async fn an_erasure_leaves_a_marker_holding_nothing_but_the_identifier_on_postgr
 	ownership::an_erasure_leaves_a_marker_holding_nothing_but_the_identifier(address, &db).await;
 }
 
+/// A stored campaign that names a forgotten person stops naming them, on
+/// Postgres too.
+#[tokio::test(flavor = "multi_thread")]
+#[cfg(feature = "service")]
+async fn forgetting_a_person_takes_them_out_of_a_campaign_on_postgres() {
+	let Some(postgres) = Postgres::start() else {
+		return;
+	};
+	let (address, db) = ownership_service(&postgres).await;
+	ownership::forgetting_a_person_takes_them_out_of_a_campaign(address, &db).await;
+}
+
 /// A pinned inbox page is bounded on Postgres too.
 #[tokio::test(flavor = "multi_thread")]
 #[cfg(feature = "service")]
