@@ -53,6 +53,7 @@ pub(crate) struct Resolved {
 	/// hasn't used one, so it may only set one up.
 	pub enrolling: bool,
 	/// The operator signed in as the account, when one is.
+	#[cfg(feature = "axum")]
 	pub impersonator: Option<Id<Account>>,
 }
 
@@ -164,6 +165,7 @@ impl Auth {
 		Ok(Some(Resolved {
 			signed_in: signed_in(&session),
 			enrolling,
+			#[cfg(feature = "axum")]
 			impersonator: session.impersonator_id,
 		}))
 	}

@@ -409,10 +409,10 @@ pub async fn invitations_work_once_for_their_address(app: &App) {
 		.invite(As::Session(&ana), &org, "Bob@Example.com", "developer")
 		.await;
 	let mail = app.mailbox.latest_to("bob@example.com").expect("mailed");
-	assert!(
-		mail.text
-			.contains(&format!("{}/organizations/join?invitation={token}", app.origin))
-	);
+	assert!(mail.text.contains(&format!(
+		"{}/organizations/join?invitation={token}",
+		app.origin
+	)));
 	assert!(mail.text.contains("ana@example.com invited you"));
 	assert_eq!(token.len(), 64);
 
