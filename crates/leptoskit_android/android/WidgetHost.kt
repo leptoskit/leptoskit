@@ -795,7 +795,7 @@ class WidgetHost(
                     null
                 }
 
-                "text", "text_run" -> {
+                "text", "text_run", "rich_text" -> {
                     Label(context).apply {
                         TextLayout.apply(this)
                         gravity = Gravity.TOP or Gravity.START

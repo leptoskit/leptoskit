@@ -335,7 +335,7 @@ impl UIKitBackend {
 		let target = || ActionTarget::new(self.mtm, id, kind, Rc::clone(&self.sink));
 
 		let (view, control) = match kind {
-			NativeKind::Text | NativeKind::TextRun => {
+			NativeKind::Text | NativeKind::TextRun | NativeKind::RichText => {
 				let label = UILabel::initWithFrame(UILabel::alloc(self.mtm), frame);
 				label.setNumberOfLines(0);
 				label.setLineBreakMode(objc2_ui_kit::NSLineBreakMode::ByWordWrapping);

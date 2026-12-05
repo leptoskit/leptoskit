@@ -842,6 +842,10 @@ fn compile_element_node(
 	let mut input_text = String::new();
 	if is_text_input {
 		input_text = props.text.take().unwrap_or_default();
+	} else if kind == NativeKind::RichText {
+		// Web renders the sanitized HTML fragment via `props.rich_html()`;
+		// `props.text` carries the plain-text fallback for native/TUI hosts.
+		let _ = props.text.take();
 	} else if let Some(spans) = props
 		.rare
 		.get_mut_if_set()
@@ -999,7 +1003,20 @@ fn build_typed_velement(
 		}
 		NativeKind::Pressable => {
 			if let Some(href) = href {
-				let new_tab = enabled && props.link_target() == LinkTarget::NewTab;
+				let target = enabled
+					.then(|| props.link_target_attr().map(str::to_owned))
+					.flatten();
+				let rel = if enabled {
+					if target.as_deref() == Some("_blank") {
+						Some(leptoskit_native::rich_text::merge_blank_rel(
+							props.link_rel(),
+						))
+					} else {
+						props.link_rel().map(str::to_owned)
+					}
+				} else {
+					None
+				};
 				let download = enabled
 					.then(|| props.download().map(str::to_owned))
 					.flatten();
@@ -1007,10 +1024,8 @@ fn build_typed_velement(
 				if enabled {
 					el.set_attr("href", href);
 				}
-				if new_tab {
-					el.set_attr("target", "_blank");
-					el.set_attr("rel", "noopener noreferrer");
-				}
+				el.set_attr_opt("target", target);
+				el.set_attr_opt("rel", rel);
 				el.set_attr_opt("download", download);
 				el.children = child_nodes;
 				el
@@ -1160,6 +1175,16 @@ fn build_typed_velement(
 			el.set_attr("data-lk-placement", overlay.placement.as_str());
 			el.set_attr_opt("data-lk-initial-focus", overlay.initial_focus);
 			el.children = child_nodes;
+			el
+		}
+		NativeKind::RichText => {
+			let mut el = VElement::new("div");
+			el.set_attr("data-lk-rich-text", "true");
+			if let Some(html) = props.rich_html()
+				&& !html.is_empty()
+			{
+				el.children.push(VNode::RawHtml(RawHtml::trusted(html)));
+			}
 			el
 		}
 		NativeKind::Custom(name) => {

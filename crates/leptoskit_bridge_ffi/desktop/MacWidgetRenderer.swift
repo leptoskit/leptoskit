@@ -306,7 +306,7 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
             widget = FlippedView()
         case "modal", "Modal": widget = overlay(.sheet, item.id)
         case "popover", "Popover": widget = overlay(.popover, item.id)
-        case "text", "text_run", "Text", "TextRun": widget = TextLabel()
+        case "text", "text_run", "Text", "TextRun", "rich_text", "RichText": widget = TextLabel()
         case "button", "Button":
             let button = PressButton(title: "", target: self, action: #selector(pressed(_:)))
             button.bezelStyle = .rounded

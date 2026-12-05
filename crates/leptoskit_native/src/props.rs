@@ -98,6 +98,9 @@ pub enum NativeKind {
 	/// A color selection control (`<input type="color">` on web, color picker on
 	/// native and terminal).
 	ColorPicker,
+	/// A sanitized rich-text HTML fragment (`<div data-lk-rich-text>` on web,
+	/// plain-text fallback on native and terminal).
+	RichText,
 	/// A platform-defined widget referenced by registered name.
 	Custom(&'static str),
 }
@@ -148,6 +151,7 @@ impl NativeKind {
 			Self::NumberInput => "number_input",
 			Self::FileInput => "file_input",
 			Self::ColorPicker => "color_picker",
+			Self::RichText => "rich_text",
 			Self::Custom(name) => name,
 		}
 	}
@@ -201,6 +205,7 @@ impl<'de> serde::de::Visitor<'de> for NativeKindVisitor {
 			"number_input" | "NumberInput" => Ok(NativeKind::NumberInput),
 			"file_input" | "FileInput" => Ok(NativeKind::FileInput),
 			"color_picker" | "ColorPicker" => Ok(NativeKind::ColorPicker),
+			"rich_text" | "RichText" => Ok(NativeKind::RichText),
 			"button" | "Button" => Ok(NativeKind::Button),
 			"switch" | "Switch" => Ok(NativeKind::Switch),
 			"checkbox" | "Checkbox" => Ok(NativeKind::Checkbox),
@@ -852,7 +857,7 @@ impl std::ops::DerefMut for NativeProps {
 static EMPTY_ARIA: Aria = Aria::EMPTY;
 
 /// Restricts navigation before a raw prop can reach an anchor attribute.
-fn is_safe_href(href: &str) -> bool {
+pub(crate) fn is_safe_href(href: &str) -> bool {
 	// Browsers remove leading controls and embedded tabs/newlines before
 	// interpreting schemes. Reject them rather than validating a different URL.
 	if href.is_empty()
@@ -923,8 +928,12 @@ pub enum LinkTarget {
 	/// nothing is set.
 	#[default]
 	SameTab,
-	/// In a new browser tab, leaving the page as it is.
+	/// In a new browser tab, leaving the page as it is (`target="_blank"`).
 	NewTab,
+	/// In the parent browsing context (`target="_parent"`).
+	Parent,
+	/// In the topmost browsing context (`target="_top"`).
+	Top,
 }
 
 impl LinkTarget {
@@ -933,6 +942,20 @@ impl LinkTarget {
 		match self {
 			Self::SameTab => "same_tab",
 			Self::NewTab => "new_tab",
+			Self::Parent => "_parent",
+			Self::Top => "_top",
+		}
+	}
+
+	/// The HTML `target` attribute value, or `None` for the default same-tab
+	/// navigation.
+	#[must_use]
+	pub const fn html_attr(self) -> Option<&'static str> {
+		match self {
+			Self::SameTab => None,
+			Self::NewTab => Some("_blank"),
+			Self::Parent => Some("_parent"),
+			Self::Top => Some("_top"),
 		}
 	}
 }
@@ -1076,6 +1099,9 @@ impl NativeProps {
 	/// The key in [`extra`](RareProps::extra) that marks a `Checkbox` as mixed /
 	/// indeterminate.
 	pub const INDETERMINATE: &'static str = "indeterminate";
+	/// The key in [`extra`](RareProps::extra) that holds link relation tokens
+	/// (`rel="..."`) set by [`Element::rel`](crate::Element::rel).
+	pub const LINK_REL: &'static str = "link_rel";
 	/// The key in [`extra`](RareProps::extra) that holds where a link opens.
 	pub const LINK_TARGET: &'static str = "link_target";
 	/// The key in [`extra`](RareProps::extra) that holds a date, time, or numeric
@@ -1096,6 +1122,9 @@ impl NativeProps {
 	/// The key in [`extra`](RareProps::extra) that marks a form control as
 	/// required.
 	pub const REQUIRED: &'static str = "required";
+	/// The key in [`extra`](RareProps::extra) that holds the sanitized HTML
+	/// fragment of a [`RichText`](crate::components::RichText) element.
+	pub const RICH_HTML: &'static str = "rich_html";
 	/// The key in [`extra`](RareProps::extra) that holds a numeric or date/time
 	/// field's step increment (such as `"0.5"`, `"1"`, or `"any"`).
 	pub const STEP: &'static str = "step";
@@ -1153,10 +1182,70 @@ impl NativeProps {
 	#[must_use]
 	pub fn link_target(&self) -> LinkTarget {
 		match self.extra.get(Self::LINK_TARGET) {
-			Some(PropValue::Str(target)) if target == LinkTarget::NewTab.wire_name() => {
-				LinkTarget::NewTab
-			}
+			Some(PropValue::Str(target)) => match target.as_str() {
+				"new_tab" | "_blank" => LinkTarget::NewTab,
+				"_parent" => LinkTarget::Parent,
+				"_top" => LinkTarget::Top,
+				_ => LinkTarget::SameTab,
+			},
 			_ => LinkTarget::SameTab,
+		}
+	}
+
+	/// The HTML `target` attribute value to emit on a web anchor, supporting
+	/// both [`LinkTarget`] variants and custom browsing-context names set via
+	/// [`Element::target_name`](crate::Element::target_name).
+	#[must_use]
+	pub fn link_target_attr(&self) -> Option<&str> {
+		match self.extra.get(Self::LINK_TARGET) {
+			Some(PropValue::Str(target)) => match target.as_str() {
+				"" | "same_tab" | "_self" => None,
+				"new_tab" | "_blank" => Some("_blank"),
+				"_parent" => Some("_parent"),
+				"_top" => Some("_top"),
+				other
+					if !other.starts_with('_')
+						&& other
+							.bytes()
+							.all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') =>
+				{
+					Some(other)
+				}
+				_ => None,
+			},
+			_ => None,
+		}
+	}
+
+	/// The space-separated link relation tokens set by
+	/// [`Element::rel`](crate::Element::rel), when valid.
+	#[must_use]
+	pub fn link_rel(&self) -> Option<&str> {
+		match self.extra.get(Self::LINK_REL) {
+			Some(PropValue::Str(rel)) => {
+				let trimmed = rel.trim();
+				if !trimmed.is_empty()
+					&& trimmed.split_whitespace().all(|token| {
+						token
+							.bytes()
+							.all(|b| b.is_ascii_alphanumeric() || b == b'-')
+					}) {
+					Some(trimmed)
+				} else {
+					None
+				}
+			}
+			_ => None,
+		}
+	}
+
+	/// The sanitized HTML fragment of a `RichText` element. Always re-runs the
+	/// sanitizer so untrusted wire payloads cannot bypass it.
+	#[must_use]
+	pub fn rich_html(&self) -> Option<String> {
+		match self.extra.get(Self::RICH_HTML) {
+			Some(PropValue::Str(html)) => Some(crate::rich_text::sanitize_html(html)),
+			_ => None,
 		}
 	}
 
