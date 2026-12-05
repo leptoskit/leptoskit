@@ -1519,3 +1519,286 @@ async fn developers_register_and_manage_their_own_apps() {
 		.build();
 	assert!(built.is_err());
 }
+
+/// A public app of `developer`'s, registered through the portal with every
+/// scope, for the narrowing tests below.
+async fn portal_app(app: &App, developer: &str, grant_types: Vec<GrantType>) -> String {
+	let created = app
+		.post_json(
+			"/oauth/apps",
+			serde_json::to_value(NewApp {
+				name: "Partner".into(),
+				redirect_uris: vec![CALLBACK.into()],
+				post_logout_redirect_uris: Vec::new(),
+				scopes: vec!["openid".into(), "notes:read".into(), "notes:write".into()],
+				auth_method: ClientAuth::None,
+				grant_types,
+				jwks: None,
+			})
+			.unwrap(),
+			Some(developer),
+		)
+		.await;
+	assert_eq!(created.status(), StatusCode::CREATED);
+	let created: RegisteredApp = body(created).await;
+	assert_eq!(created.secret, None);
+	created.app.client_id
+}
+
+/// Narrows `client_id` to `scopes`, as its developer would.
+async fn narrow_app(app: &App, developer: &str, client_id: &str, scopes: &[&str]) {
+	let updated = app
+		.post_json(
+			"/oauth/apps/update",
+			serde_json::to_value(AppChanges {
+				client_id: client_id.into(),
+				name: "Partner".into(),
+				redirect_uris: vec![CALLBACK.into()],
+				post_logout_redirect_uris: Vec::new(),
+				scopes: scopes.iter().map(|scope| (*scope).to_owned()).collect(),
+				jwks: None,
+			})
+			.unwrap(),
+			Some(developer),
+		)
+		.await;
+	assert_eq!(updated.status(), StatusCode::OK);
+}
+
+/// The scopes `cookie`'s person has granted, in grant order.
+async fn granted_scopes(app: &App, cookie: &str) -> Vec<String> {
+	let connected: Vec<ConnectedApp> = body(app.get("/oauth/grants", Some(cookie)).await).await;
+	connected
+		.into_iter()
+		.flat_map(|connected| connected.scopes.into_iter().map(|scope| scope.name))
+		.collect()
+}
+
+#[tokio::test]
+async fn narrowing_ends_unused_authorization_codes_but_keeps_used_ones() {
+	let cluster = PostgresCluster::start();
+
+	for db in databases(cluster.as_ref()).await {
+		let app = app_with(db, |idp| {
+			idp.developer_portal(Portal { apps_per_person: 1 })
+		})
+		.await;
+		let developer = app.sign_in("dev@example.com").await;
+		let ada = app.sign_in("ada@example.com").await;
+		let client_id = portal_app(&app, &developer, leptoskit_idp::default_grant_types()).await;
+
+		// A baseline sign-in, and a second code nobody has traded yet.
+		let code = app
+			.code(&client_id, "openid notes:read notes:write", &ada)
+			.await;
+		let tokens: TokenResponse =
+			body(app.exchange(&client_id, None, &code, VERIFIER).await).await;
+		assert_eq!(tokens.scope, "openid notes:read notes:write");
+		let unredeemed = app
+			.code(&client_id, "openid notes:read notes:write", &ada)
+			.await;
+
+		narrow_app(&app, &developer, &client_id, &["openid", "notes:read"]).await;
+		assert_eq!(granted_scopes(&app, &ada).await, ["openid", "notes:read"]);
+
+		// The code minted before the narrowing can't mint what was removed.
+		let redeemed = app.exchange(&client_id, None, &unredeemed, VERIFIER).await;
+		assert_eq!(
+			App::error(redeemed, StatusCode::BAD_REQUEST).await,
+			"invalid_grant"
+		);
+
+		// What the app kept still signs in.
+		let kept = app.code(&client_id, "openid notes:read", &ada).await;
+		let kept: TokenResponse = body(app.exchange(&client_id, None, &kept, VERIFIER).await).await;
+		assert_eq!(kept.scope, "openid notes:read");
+	}
+}
+
+#[tokio::test]
+async fn narrowing_ends_device_codes_nobody_has_polled_yet() {
+	let cluster = PostgresCluster::start();
+
+	for db in databases(cluster.as_ref()).await {
+		let app = app_with(db, |idp| {
+			idp.developer_portal(Portal { apps_per_person: 1 })
+		})
+		.await;
+		let developer = app.sign_in("dev@example.com").await;
+		let ada = app.sign_in("ada@example.com").await;
+		let client_id = portal_app(
+			&app,
+			&developer,
+			vec![GrantType::AuthorizationCode, GrantType::DeviceCode],
+		)
+		.await;
+
+		// The device asks, and Ada approves it, but the CLI hasn't polled.
+		let device = app
+			.start_device(&client_id, "openid notes:read notes:write")
+			.await;
+		let typed = device.user_code.to_lowercase().replace('-', "");
+		let approved = app
+			.post_json(
+				"/oauth/device",
+				json!({ "user_code": typed, "approve": true }),
+				Some(&ada),
+			)
+			.await;
+		assert_eq!(approved.status(), StatusCode::NO_CONTENT);
+
+		narrow_app(&app, &developer, &client_id, &["openid", "notes:read"]).await;
+		assert_eq!(granted_scopes(&app, &ada).await, ["openid", "notes:read"]);
+
+		// The poll finds nothing: the approval can't mint what was removed.
+		let polled = app.poll(&client_id, &device.device_code).await;
+		assert_eq!(
+			App::error(polled, StatusCode::BAD_REQUEST).await,
+			"invalid_grant"
+		);
+	}
+}
+
+#[tokio::test]
+async fn narrowing_stops_pending_device_approvals_from_restoring_removed_scopes() {
+	let cluster = PostgresCluster::start();
+
+	for db in databases(cluster.as_ref()).await {
+		let app = app_with(db, |idp| {
+			idp.developer_portal(Portal { apps_per_person: 1 })
+		})
+		.await;
+		let developer = app.sign_in("dev@example.com").await;
+		let ada = app.sign_in("ada@example.com").await;
+		let client_id = portal_app(
+			&app,
+			&developer,
+			vec![GrantType::AuthorizationCode, GrantType::DeviceCode],
+		)
+		.await;
+
+		// Ada connects for `openid` only, and a device of hers asks for
+		// everything, still waiting for her answer.
+		let code = app.code(&client_id, "openid", &ada).await;
+		let tokens: TokenResponse =
+			body(app.exchange(&client_id, None, &code, VERIFIER).await).await;
+		assert_eq!(tokens.scope, "openid");
+		let device = app
+			.start_device(&client_id, "openid notes:read notes:write")
+			.await;
+		let typed = device.user_code.to_lowercase().replace('-', "");
+
+		// Taking every scope she granted away deletes her grant, and the
+		// waiting device code goes with it.
+		narrow_app(&app, &developer, &client_id, &["notes:read"]).await;
+		assert_eq!(granted_scopes(&app, &ada).await, [] as [String; 0]);
+
+		// So approving it finds nothing, and can't bring the grant back.
+		let approved = app
+			.post_json(
+				"/oauth/device",
+				json!({ "user_code": typed, "approve": true }),
+				Some(&ada),
+			)
+			.await;
+		assert_eq!(approved.status(), StatusCode::NOT_FOUND);
+		assert_eq!(granted_scopes(&app, &ada).await, [] as [String; 0]);
+		let polled = app.poll(&client_id, &device.device_code).await;
+		assert_eq!(
+			App::error(polled, StatusCode::BAD_REQUEST).await,
+			"invalid_grant"
+		);
+	}
+}
+
+#[tokio::test]
+async fn narrowing_stops_pending_consent_from_restoring_removed_scopes() {
+	let cluster = PostgresCluster::start();
+
+	for db in databases(cluster.as_ref()).await {
+		let app = app_with(db, |idp| {
+			idp.developer_portal(Portal { apps_per_person: 1 })
+		})
+		.await;
+		let developer = app.sign_in("dev@example.com").await;
+		let bob = app.sign_in("bob@example.com").await;
+		let client_id = portal_app(&app, &developer, leptoskit_idp::default_grant_types()).await;
+
+		// Bob connects for `openid` only, and asks again for everything,
+		// still waiting at the consent screen.
+		let code = app.code(&client_id, "openid", &bob).await;
+		let tokens: TokenResponse =
+			body(app.exchange(&client_id, None, &code, VERIFIER).await).await;
+		assert_eq!(tokens.scope, "openid");
+		let asked = app
+			.get(
+				&App::authorize_url(&client_id, "openid notes:read notes:write", &[]),
+				Some(&bob),
+			)
+			.await;
+		let handle = param(&location(&asked), "request").unwrap();
+
+		// Taking every scope he granted away deletes his grant, and the
+		// waiting consent goes with it.
+		narrow_app(&app, &developer, &client_id, &["notes:read"]).await;
+		assert_eq!(granted_scopes(&app, &bob).await, [] as [String; 0]);
+
+		// So approving it finds nothing, and can't bring the grant back.
+		let decided = app
+			.post_json(
+				"/oauth/consent",
+				json!({ "request": handle, "approve": true }),
+				Some(&bob),
+			)
+			.await;
+		assert_eq!(decided.status(), StatusCode::NOT_FOUND);
+		assert_eq!(granted_scopes(&app, &bob).await, [] as [String; 0]);
+	}
+}
+
+#[tokio::test]
+async fn narrowing_keeps_removed_scopes_out_of_families_minted_afterwards() {
+	let cluster = PostgresCluster::start();
+
+	for db in databases(cluster.as_ref()).await {
+		let app = app_with(db, |idp| {
+			idp.developer_portal(Portal { apps_per_person: 1 })
+		})
+		.await;
+		let developer = app.sign_in("dev@example.com").await;
+		let ada = app.sign_in("ada@example.com").await;
+		let client_id = portal_app(&app, &developer, leptoskit_idp::default_grant_types()).await;
+
+		// Ada signs in, and her code is traded, so the row stays for replay
+		// detection.
+		let code = app
+			.code(&client_id, "openid notes:read notes:write", &ada)
+			.await;
+		let tokens: TokenResponse =
+			body(app.exchange(&client_id, None, &code, VERIFIER).await).await;
+		assert_eq!(tokens.scope, "openid notes:read notes:write");
+
+		narrow_app(&app, &developer, &client_id, &["openid"]).await;
+
+		// A code read just before the narrowing may still reach the token
+		// endpoint just after it, so minting a family re-checks what the app
+		// may ask for. Bring the traded code back as an untraded one to
+		// stand in for it.
+		let table = match app.db.dialect() {
+			leptoskit_db::Dialect::Postgres => "idp.authorizations",
+			leptoskit_db::Dialect::Sqlite => "idp_authorizations",
+		};
+		app.db
+			.run_script(&format!(
+				"UPDATE {table} SET used_at = NULL WHERE used_at IS NOT NULL"
+			))
+			.await
+			.unwrap();
+
+		let raced = app.exchange(&client_id, None, &code, VERIFIER).await;
+		assert_eq!(
+			App::error(raced, StatusCode::BAD_REQUEST).await,
+			"invalid_grant"
+		);
+	}
+}
