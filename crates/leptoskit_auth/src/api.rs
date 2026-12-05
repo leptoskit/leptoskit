@@ -1804,7 +1804,7 @@ pub struct InvitationInfo {
 }
 
 /// An invitation to the person, from `GET /auth/invitations` (those sent to
-/// any of their confirmed addresses) or `GET /auth/invitations/link` (the
+/// any of their confirmed addresses) or `POST /auth/invitations/link` (the
 /// one an emailed link names, before they sign in).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingInvitation {
@@ -1867,6 +1867,22 @@ impl From<OrganizationInfo> for ActiveOrganization {
 			permissions: info.permissions,
 		}
 	}
+}
+
+/// A role an organization's members may have, as
+/// `GET /auth/organizations/roles` lists them: `owner`, `admin`, and
+/// `member`, then the app's own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoleInfo {
+	/// Its name, such as `admin`.
+	pub name: String,
+	/// What it lets members do. An owner's lists every permission the app
+	/// knows.
+	pub permissions: Vec<String>,
+	/// Whether an invitation gives it unless it names another: the app's
+	/// `default_role`.
+	#[serde(default)]
+	pub default: bool,
 }
 
 /// The body of `POST /auth/organizations`.

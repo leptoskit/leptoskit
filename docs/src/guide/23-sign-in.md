@@ -1235,7 +1235,7 @@ Each session works in one organization, or in none. Making or joining one switch
 
 Deleting an organization (an owner, after a [fresh sign-in](#a-fresh-sign-in-for-a-dangerous-action)) deletes its memberships and invitations, and sessions working in it work in none. Point the app's own rows at `auth::Organization` with a foreign key, and they go as it says. Deleting an account deletes the organizations it was alone in. Merging accounts moves the other account's memberships; where both were in one, the merged account keeps its role, or becomes an owner if the other account was one. The audit trail records making, deleting, joining, leaving, being removed, role changes, and invitations, each naming the organization.
 
-The routes, all for the signed-in person: `GET`/`POST /auth/organizations`; `GET`/`PATCH`/`DELETE /auth/organizations/{id}`; `GET …/{id}/members`; `PATCH`/`DELETE …/{id}/members/{account}`; `POST …/{id}/leave`; `GET`/`POST …/{id}/invitations` and `DELETE …/{id}/invitations/{invitation}`; `GET /auth/invitations`, `POST /auth/invitations/link`, `POST /auth/invitations/accept`, and `POST /auth/invitations/{invitation}/accept` or `/decline`; and `GET`/`POST /auth/session/organization`. They exist only when the app has organizations.
+The routes, all for the signed-in person: `GET`/`POST /auth/organizations`; `GET`/`PATCH`/`DELETE /auth/organizations/{id}`; `GET …/{id}/members`; `PATCH`/`DELETE …/{id}/members/{account}`; `POST …/{id}/leave`; `GET`/`POST …/{id}/invitations` and `DELETE …/{id}/invitations/{invitation}`; `GET /auth/organizations/roles`; `GET /auth/invitations`, `POST /auth/invitations/link`, `POST /auth/invitations/accept`, and `POST /auth/invitations/{invitation}/accept` or `/decline`; and `GET`/`POST /auth/session/organization`. They exist only when the app has organizations.
 
 ### In the app
 
@@ -1260,6 +1260,29 @@ fn header() -> Element {
 ```
 
 Turn off `personal_account(false)` when everything in the app belongs to an organization, and `create_organization(false)` when `self_serve` is off. It draws with the same appearance as the other screens, and `Element::OrganizationButton` and `Element::OrganizationLogo` take more classes.
+
+`OrganizationProfile` is the organization's own page, for the one the session works in. Its General page changes the name, short name, and logo, leaves the organization, and, for an owner, deletes it once they type its name and [prove it's them](#sensitive-actions-step-up). Its Members page lists who's in it with their roles, invites people by email with a role from `GET /auth/organizations/roles`, and revokes invitations no one has answered. Each person sees only what their role lets them change: a member sees who's there, an admin manages everyone but the owners, and only an owner makes or changes an owner. Add the app's own pages, such as billing, after Members:
+
+```rust
+use leptoskit::auth_ui::OrganizationProfile;
+
+fn organization() -> Element {
+	OrganizationProfile::new()
+		.page("Billing", |organization| billing(organization.id))
+		.on_left(|| navigate("/"))
+		.into_view()
+}
+```
+
+`JoinOrganization` is the page an invitation's link opens, at `invitation_page`. It says who invited the person to what, and as what, then offers Join and Decline. Someone signed out sees the invitation above the sign-in screen, and signing in (or up) with the invited address brings them back to Join:
+
+```rust
+use leptoskit::auth_ui::JoinOrganization;
+
+fn join(invitation: Option<&str>) -> Element {
+	JoinOrganization::new(invitation).on_joined(|_| navigate("/")).into_view()
+}
+```
 
 ## Limits
 

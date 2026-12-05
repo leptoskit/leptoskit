@@ -21,6 +21,12 @@
 //!   like Clerk's `<OrganizationSwitcher />`. Its menu switches to another
 //!   of the person's organizations or to their personal account, joins one
 //!   they were invited to, and makes a new one.
+//! - **[`OrganizationProfile`]**: the organization page, like Clerk's
+//!   `<OrganizationProfile />`. Its name, short name and logo, its members
+//!   and their roles, inviting people by email, leaving it, and deleting
+//!   it, as far as the person's role lets them.
+//! - **[`JoinOrganization`]**: the page an invitation's link opens: who
+//!   invited them to what, then Join or Decline, after signing in.
 //! - **`Consent`** and **`DeviceCode`**, with the `idp` feature: the
 //!   screens "Sign in with your app" needs. Another app asks to use the
 //!   person's account, or a CLI or a TV shows a code to type here, and
@@ -106,6 +112,8 @@ pub use messages::Messages;
 pub use messages::provide_messages;
 pub use messages::sentence;
 pub use messages::use_messages;
+pub use organizations::JoinOrganization;
+pub use organizations::OrganizationProfile;
 pub use organizations::OrganizationSwitcher;
 pub use screens::provide;
 pub use sign_in::SecondStep;

@@ -1,0 +1,300 @@
+//! The organization page: the organization the session works in, on a
+//! General page and a Members page, beside any pages the app adds.
+
+use std::sync::Arc;
+
+use leptoskit_auth::ActiveOrganization;
+use leptoskit_auth::ErrorResponse;
+use leptoskit_auth::PublicSession;
+use leptoskit_auth::client::active_organization;
+use leptoskit_auth::client::mfa;
+use leptoskit_auth::client::use_auth;
+use leptoskit_native::Current;
+use leptoskit_native::Element;
+use leptoskit_native::IntoView;
+use leptoskit_native::Role;
+use leptoskit_native::components::Button;
+use leptoskit_native::components::Heading;
+use leptoskit_native::components::Status;
+use leptoskit_native::components::Text;
+use leptoskit_native::components::View;
+use leptoskit_query::QueryHandle;
+use leptoskit_query::QueryObserverOptions;
+use leptoskit_query::use_query_with;
+use leptoskit_reactive::Effect;
+use leptoskit_reactive::Get;
+use leptoskit_reactive::RwSignal;
+use leptoskit_reactive::Set;
+
+use super::Then;
+use super::general::GeneralState;
+use super::logo;
+use super::members::MembersState;
+use crate::Element as Part;
+use crate::parts::unloaded;
+use crate::proof::Proof;
+use crate::screens;
+use crate::use_appearance;
+use crate::use_messages;
+
+/// Draws one of the app's pages.
+type Render = Arc<dyn Fn(&ActiveOrganization) -> Element + Send + Sync>;
+
+/// The organization page, like Clerk's `<OrganizationProfile />`: the
+/// organization the session works in, on a General page with its name,
+/// short name and logo, leaving it, and (for owners) deleting it, and a
+/// Members page with who's in it and their roles, inviting more people by
+/// email, and the invitations no one has answered yet. Each person sees
+/// and changes what their role lets them; deleting asks them to prove
+/// it's them ("Confirm it's you") first.
+///
+/// It shows the organization chosen with
+/// [`OrganizationSwitcher`](crate::OrganizationSwitcher), and asks for one
+/// while the session works in none. It reads the app's
+/// [`Appearance`](crate::Appearance) and [`Messages`](crate::Messages), and
+/// needs [`provide`](crate::provide) when the app starts.
+///
+/// ```ignore
+/// use leptoskit::auth_ui::OrganizationProfile;
+///
+/// fn organization() -> Element {
+/// 	OrganizationProfile::new()
+/// 		.page("Billing", |organization| billing(organization.id))
+/// 		.on_left(|| navigate("/"))
+/// 		.into_view()
+/// }
+/// ```
+#[derive(Clone, Default)]
+pub struct OrganizationProfile {
+	pages: Vec<AppPage>,
+	left: Option<Then>,
+}
+
+/// A page the app adds after General and Members.
+#[derive(Clone)]
+struct AppPage {
+	label: String,
+	render: Render,
+}
+
+impl OrganizationProfile {
+	/// The page, for the organization the session works in.
+	#[must_use]
+	pub fn new() -> Self {
+		Self::default()
+	}
+
+	/// Adds a page of the app's own, such as "Billing", after Members.
+	/// `render` draws it for the organization when it's chosen.
+	#[must_use]
+	pub fn page(
+		mut self,
+		label: impl Into<String>,
+		render: impl Fn(&ActiveOrganization) -> Element + Send + Sync + 'static,
+	) -> Self {
+		self.pages.push(AppPage {
+			label: label.into(),
+			render: Arc::new(render),
+		});
+		self
+	}
+
+	/// What happens once the person has left the organization or deleted
+	/// it, such as going home. Without it, the page asks them to choose
+	/// another.
+	#[must_use]
+	pub fn on_left(mut self, then: impl Fn() + Send + Sync + 'static) -> Self {
+		self.left = Some(Arc::new(then));
+		self
+	}
+
+	fn render(&self) -> Element {
+		let appearance = use_appearance();
+		let messages = use_messages();
+		let state = screens::organization_profile();
+		let root = View().class(appearance.class(Part::Root));
+
+		match state.session.data() {
+			Some(Some(_)) => {}
+			Some(None) => {
+				return root
+					.child(Status(messages.signed_out()).class(appearance.class(Part::Empty)));
+			}
+			None => {
+				let session = state.session;
+				return root.child(unloaded(state.session.error(), move || {
+					drop(session.refetch());
+				}));
+			}
+		}
+
+		let organization = match (state.active.data(), state.active.error()) {
+			(Some(Some(organization)), _) => organization,
+			(Some(None), _) => {
+				return root.child(
+					Status(messages.no_organization()).class(appearance.class(Part::Empty)),
+				);
+			}
+			(None, error) => {
+				let active = state.active;
+				return root.child(unloaded(error, move || drop(active.refetch())));
+			}
+		};
+
+		let labels: Vec<String> = [messages.general_page(), messages.members_page()]
+			.into_iter()
+			.chain(self.pages.iter().map(|page| page.label.clone()))
+			.collect();
+		let showing = state.showing.get().min(labels.len() - 1);
+		let page = match showing {
+			GENERAL => state.general.view(&organization, self.left.as_ref()),
+			MEMBERS => state.members.view(&organization),
+			other => vec![(self.pages[other - 2].render)(&organization)],
+		};
+
+		root.child(
+			View()
+				.class(appearance.class(Part::Page))
+				.child(state.sidebar(&organization, &labels, showing))
+				.child(
+					View()
+						.class(appearance.class(Part::PageBody))
+						.role(Role::Region)
+						.aria_label(labels[showing].clone())
+						.child(
+							Heading(2, labels[showing].clone())
+								.class(appearance.class(Part::Title)),
+						)
+						.children(page),
+				),
+		)
+		.child(state.proof.view())
+	}
+}
+
+impl From<OrganizationProfile> for Element {
+	fn from(profile: OrganizationProfile) -> Self {
+		profile.render()
+	}
+}
+
+impl IntoView for OrganizationProfile {
+	fn into_view(self) -> Element {
+		self.render()
+	}
+}
+
+/// The General page's place in the navigation.
+const GENERAL: usize = 0;
+/// The Members page's place in the navigation.
+const MEMBERS: usize = 1;
+
+/// The organization page's state, made once under the app's root owner
+/// (see [`screens`]) so its queries outlive any one render.
+#[derive(Clone, Copy)]
+pub(crate) struct ProfileState {
+	session: QueryHandle<Option<PublicSession>, ErrorResponse>,
+	active: QueryHandle<Option<ActiveOrganization>, ErrorResponse>,
+	proof: Proof,
+	general: GeneralState,
+	members: MembersState,
+	showing: RwSignal<usize>,
+}
+
+impl ProfileState {
+	/// Made in the owner that holds the `QueryClient`. The organization
+	/// loads while someone is signed in, and its members while the Members
+	/// page shows.
+	pub(crate) fn new() -> Self {
+		let session = use_auth();
+		let showing = RwSignal::new(GENERAL);
+		let signed_in = move || matches!(session.data(), Some(Some(_)));
+		let active = use_query_with(
+			active_organization(),
+			|| (),
+			QueryObserverOptions::default().with_enabled(signed_in),
+		);
+		let mfa = use_query_with(
+			mfa(),
+			|| (),
+			QueryObserverOptions::default().with_enabled(signed_in),
+		);
+		let proof = Proof::new(mfa);
+		let general = GeneralState::new(proof);
+		let members = MembersState::new(active, move || signed_in() && showing.get() == MEMBERS);
+		// Another organization: nothing typed for the last one stays.
+		let shown = RwSignal::new(None);
+		Effect::new_isomorphic(move |_| {
+			let now = active.data().flatten().map(|organization| organization.id);
+
+			if shown.get() != now {
+				shown.set(now);
+				general.reset();
+				members.reset();
+			}
+		});
+
+		Self {
+			session,
+			active,
+			proof,
+			general,
+			members,
+			showing,
+		}
+	}
+
+	/// The organization's logo and name, and the navigation between pages.
+	fn sidebar(
+		&self,
+		organization: &ActiveOrganization,
+		labels: &[String],
+		showing: usize,
+	) -> Element {
+		let appearance = use_appearance();
+		let messages = use_messages();
+		let title = messages.organization_title();
+		let navigation = View()
+			.class(appearance.class(Part::Navigation))
+			.role(Role::Navigation)
+			.aria_label(title.clone())
+			.children(labels.iter().enumerate().map(|(index, label)| {
+				let pages = self.showing;
+				let current = index == showing;
+
+				Button(label.clone())
+					.aria_current(if current {
+						Current::Page
+					} else {
+						Current::False
+					})
+					.on_press(move || pages.set(index))
+					.class(appearance.class(if current {
+						Part::NavigationItemActive
+					} else {
+						Part::NavigationItem
+					}))
+			}));
+
+		View()
+			.class(appearance.class(Part::Sidebar))
+			.child(
+				View()
+					.class(appearance.class(Part::SidebarHeader))
+					.child(Heading(1, title).class(appearance.class(Part::Title)))
+					.child(
+						View()
+							.class(appearance.class(Part::MenuHeader))
+							.child(
+								logo(organization.image_url.as_deref(), &organization.name)
+									.aria_hidden(true),
+							)
+							.child(
+								Text(organization.name.clone())
+									.class(appearance.class(Part::Subtitle)),
+							),
+					),
+			)
+			.child(navigation)
+	}
+}

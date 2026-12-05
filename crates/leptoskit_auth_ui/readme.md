@@ -71,6 +71,8 @@ leptoskit's Tailwind compiler reads classes when a screen renders, on every plat
 - **A menu** with the organization and the person's role at the top, then "Manage organization" when the app adds it with `.manage_organization(..)`, their other organizations, their personal account, the invitations waiting for them with "Join", and "Create organization", which asks for a name in a dialog.
 - **Switching** has the server keep the choice for the session and their next sign-in; `.on_switch(..)` runs after, to go to the organization's home, say. `.personal_account(false)` and `.create_organization(false)` take those entries away.
 
+**`OrganizationProfile`** is the organization's page, like Clerk's `<OrganizationProfile />`: General, with its name, short name and logo, leaving it, and deleting it (owners only, after "Confirm it's you"), and Members, with everyone's roles, inviting people by email, and the invitations no one has answered. Each person sees what their role lets them change, and `.page(..)` adds the app's own pages. **`JoinOrganization`** is the page an invitation's link opens: who invited them to what, then Join or Decline, with the sign-in screen first for someone signed out.
+
 With the `idp` feature, when the app lets other apps sign in with it, two more screens draw its side of that:
 
 - **`Consent`** names the app that asks, the host it's served from when it names itself by a URL, what it may do, and where the person goes back to. It warns when the answer goes back to their own device, where any app could be listening, and allowing or cancelling sends them back.

@@ -3775,6 +3775,13 @@ async fn makes_and_renames_an_organization(api: &dyn Api) -> crate::Organization
 	.unwrap();
 	assert_eq!(renamed.name, "Acme Labs");
 	assert_eq!(api.organizations().await.unwrap()[0].name, "Acme Labs");
+	let roles = api.organization_roles().await.unwrap();
+	assert_eq!(roles[0].name, "owner");
+	assert!(
+		roles
+			.iter()
+			.any(|role| role.name == "member" && role.default)
+	);
 	renamed
 }
 

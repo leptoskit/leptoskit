@@ -18,6 +18,8 @@ use leptoskit_testing::WidgetTester;
 use serde_json::Value;
 use serde_json::json;
 
+use super::JoinOrganization;
+use super::OrganizationProfile;
 use super::OrganizationSwitcher;
 use crate::Appearance;
 use crate::screens;
@@ -39,6 +41,9 @@ fn from<T: serde::de::DeserializeOwned>(value: Value) -> T {
 
 const ACME: &str = "00000000-0000-4000-8000-0000000000c1";
 const GLOBEX: &str = "00000000-0000-4000-8000-0000000000c2";
+const ADA: &str = "00000000-0000-4000-8000-000000000002";
+const GRACE: &str = "00000000-0000-4000-8000-000000000003";
+const BOB: &str = "00000000-0000-4000-8000-000000000004";
 
 fn organization(id: &str, slug: &str, name: &str, role: &str) -> Value {
 	json!({
@@ -58,15 +63,44 @@ fn organization(id: &str, slug: &str, name: &str, role: &str) -> Value {
 enum Session {
 	SignedOut,
 	Personal,
-	InAcme,
+	/// In Acme, with this role.
+	In(&'static str),
 }
+
+/// Ada works in Acme as an admin.
+const IN_ACME: Session = Session::In("admin");
+
+/// What `role` may do in Acme.
+fn permissions(role: &str) -> Value {
+	match role {
+		"owner" | "admin" => json!(["members:manage", "members:read", "organization:update"]),
+		_ => json!(["members:read"]),
+	}
+}
+
+fn member(id: &str, email: &str, role: &str, you: bool) -> Value {
+	json!({
+		"account_id": id,
+		"email": email,
+		"role": role,
+		"joined_at": "2026-11-20T09:00:00Z",
+		"you": you,
+	})
+}
+
+fn role(name: &str, default: bool) -> Value {
+	json!({ "name": name, "permissions": permissions(name), "default": default })
+}
+
+/// The invitation link's token.
+const TOKEN: &str = "a-token-from-the-link";
 
 struct Screen {
 	tester: WidgetTester,
 }
 
 impl Screen {
-	fn open(session: Session, draw: impl Fn() -> OrganizationSwitcher + 'static) -> Self {
+	fn open<V: IntoView>(session: Session, draw: impl Fn() -> V + 'static) -> Self {
 		leptoskit_reactive::Executor::init_custom_executor(Still);
 		let owner = Owner::new();
 		owner.with(|| {
@@ -94,16 +128,63 @@ impl Screen {
 			cache.set_query_data(
 				&client::active_organization(),
 				(),
-				matches!(session, Session::InAcme).then(|| {
-					from(json!({
+				match session {
+					Session::In(role) => Some(from(json!({
 						"id": ACME,
 						"slug": "acme",
 						"name": "Acme Corp",
 						"image_url": null,
-						"role": "admin",
-						"permissions": ["members:manage", "members:read", "organization:update"],
-					}))
-				}),
+						"role": role,
+						"permissions": permissions(role),
+					}))),
+					_ => None,
+				},
+			);
+			let acme: leptoskit_db::Id<leptoskit_auth::Organization> = from(json!(ACME));
+			cache.set_query_data(
+				&client::members(),
+				acme,
+				from(json!([
+					member(GRACE, "grace@example.com", "owner", false),
+					member(ADA, "ada@example.com", "admin", true),
+					member(BOB, "bob@example.com", "member", false),
+				])),
+			);
+			cache.set_query_data(
+				&client::organization_invitations(),
+				acme,
+				from(json!([{
+					"id": "00000000-0000-4000-8000-0000000000e1",
+					"email": "linus@example.com",
+					"role": "member",
+					"expires_at": "2026-12-11T09:00:00Z",
+					"invited_by": "ada@example.com",
+					"created_at": "2026-12-04T09:00:00Z",
+				}])),
+			);
+			cache.set_query_data(
+				&client::organization_roles(),
+				(),
+				from(json!([
+					role("owner", false),
+					role("admin", false),
+					role("member", true),
+					role("billing", false),
+				])),
+			);
+			cache.set_query_data(
+				&client::invitation(),
+				TOKEN.to_owned(),
+				from(json!({
+					"id": "00000000-0000-4000-8000-0000000000d1",
+					"organization_id": "00000000-0000-4000-8000-0000000000c3",
+					"organization": "Initech",
+					"image_url": null,
+					"email": "ada@example.com",
+					"role": "admin",
+					"invited_by": "bill@initech.example",
+					"expires_at": "2026-12-11T09:00:00Z",
+				})),
 			);
 			cache.set_query_data(
 				&client::organizations(),
@@ -133,9 +214,9 @@ impl Screen {
 			// The tester draws again on `pump`, so drawing tracks nothing.
 			move || owner.with(|| untrack(|| draw().into_view())),
 			480.0,
-			900.0,
+			1600.0,
 		)
-		.expect("the switcher draws");
+		.expect("the screen draws");
 
 		Self { tester }
 	}
@@ -171,7 +252,7 @@ fn nothing_shows_while_signed_out() {
 
 #[test]
 fn the_button_shows_the_organization_and_opens_the_menu() {
-	let mut screen = Screen::open(Session::InAcme, OrganizationSwitcher::new);
+	let mut screen = Screen::open(IN_ACME, OrganizationSwitcher::new);
 	let button = screen
 		.tester
 		.find(&Finder::role(NativeKind::Pressable, "Organization menu"))
@@ -239,7 +320,7 @@ fn without_a_personal_account_the_button_asks_for_an_organization() {
 
 #[test]
 fn choosing_an_organization_waits_while_it_runs() {
-	let mut screen = Screen::open(Session::InAcme, OrganizationSwitcher::new);
+	let mut screen = Screen::open(IN_ACME, OrganizationSwitcher::new);
 	screen.open_menu();
 	assert_eq!(screen.button("Globex").props.enabled, Some(true));
 
@@ -254,7 +335,7 @@ fn choosing_an_organization_waits_while_it_runs() {
 fn manage_organization_runs_the_apps_own_route() {
 	let pressed = Arc::new(AtomicUsize::new(0));
 	let counted = Arc::clone(&pressed);
-	let mut screen = Screen::open(Session::InAcme, move || {
+	let mut screen = Screen::open(IN_ACME, move || {
 		let counted = Arc::clone(&counted);
 		OrganizationSwitcher::new().manage_organization(move || {
 			counted.fetch_add(1, Ordering::SeqCst);
@@ -327,4 +408,198 @@ fn creating_an_organization_waits_while_it_runs() {
 
 	assert_eq!(screen.button("Working…").props.enabled, Some(false));
 	assert_eq!(screen.button("Cancel").props.enabled, Some(false));
+}
+
+#[test]
+fn the_organization_page_asks_for_an_organization_while_in_none() {
+	let screen = Screen::open(Session::Personal, OrganizationProfile::new);
+
+	assert!(screen.has(&Finder::text("Choose an organization to manage it.")));
+	assert!(!screen.has(&Finder::role(NativeKind::Button, "Members")));
+}
+
+#[test]
+fn an_admin_changes_the_organizations_profile() {
+	let mut screen = Screen::open(IN_ACME, OrganizationProfile::new);
+
+	assert_snapshot!(screen.tester.semantics());
+	assert_eq!(screen.button("Save").props.enabled, Some(false));
+	assert!(
+		!screen.has(&Finder::role(NativeKind::Button, "Delete organization")),
+		"only owners delete it"
+	);
+
+	screen
+		.tester
+		.enter_text(&Finder::label("Name"), "Acme Labs")
+		.expect("the name");
+
+	assert_eq!(screen.button("Save").props.enabled, Some(true));
+
+	screen.tap(NativeKind::Button, "Save");
+
+	assert_eq!(screen.button("Working…").props.enabled, Some(false));
+}
+
+#[test]
+fn a_member_sees_the_profile_and_may_leave() {
+	let mut screen = Screen::open(Session::In("member"), OrganizationProfile::new);
+
+	assert!(screen.has(&Finder::text("Acme Corp")));
+	assert!(!screen.has(&Finder::role(NativeKind::Button, "Save")));
+
+	screen.tap(NativeKind::Button, "Leave organization");
+	screen.tap(NativeKind::Button, "Leave Acme Corp");
+
+	assert_eq!(screen.button("Working…").props.enabled, Some(false));
+}
+
+#[test]
+fn an_owner_deletes_the_organization_by_typing_its_name() {
+	let mut screen = Screen::open(Session::In("owner"), OrganizationProfile::new);
+	screen.tap(NativeKind::Button, "Delete organization");
+
+	assert_eq!(
+		screen.button("Delete this organization").props.enabled,
+		Some(false)
+	);
+
+	screen
+		.tester
+		.enter_text(&Finder::label("To confirm, type “Acme Corp”."), "acme corp")
+		.expect("the name");
+
+	assert_eq!(
+		screen.button("Delete this organization").props.enabled,
+		Some(true)
+	);
+}
+
+#[test]
+fn an_admin_manages_members_and_invitations() {
+	let mut screen = Screen::open(IN_ACME, OrganizationProfile::new);
+	screen.tap(NativeKind::Button, "Members");
+
+	assert_snapshot!(screen.tester.semantics());
+	assert!(
+		!screen.has(&Finder::role(
+			NativeKind::Pressable,
+			"Role of ada@example.com"
+		)),
+		"not their own role"
+	);
+	assert!(
+		!screen.has(&Finder::role(
+			NativeKind::Button,
+			"Remove grace@example.com"
+		)),
+		"only owners touch owners"
+	);
+
+	screen.tap(NativeKind::Pressable, "Role of bob@example.com");
+
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Billing")));
+	assert!(
+		!screen.has(&Finder::role(NativeKind::Button, "Owner")),
+		"only owners make owners"
+	);
+
+	screen.tap(NativeKind::Button, "Admin");
+
+	assert!(!screen.has(&Finder::role(NativeKind::Button, "Billing")));
+	assert_eq!(
+		screen.button("Remove bob@example.com").props.enabled,
+		Some(false),
+		"waits while the role changes"
+	);
+}
+
+#[test]
+fn an_owner_may_change_another_owner() {
+	let mut screen = Screen::open(Session::In("owner"), OrganizationProfile::new);
+	screen.tap(NativeKind::Button, "Members");
+
+	assert!(screen.has(&Finder::role(
+		NativeKind::Button,
+		"Remove grace@example.com"
+	)));
+
+	screen.tap(NativeKind::Pressable, "Role of grace@example.com");
+
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Owner")));
+}
+
+#[test]
+fn inviting_someone_waits_while_it_sends() {
+	let mut screen = Screen::open(IN_ACME, OrganizationProfile::new);
+	screen.tap(NativeKind::Button, "Members");
+	let role = screen
+		.tester
+		.find(&Finder::role(NativeKind::Pressable, "Role"))
+		.expect("the role to give");
+	assert_eq!(role.props.aria().description.as_deref(), Some("Member"));
+	assert_eq!(screen.button("Send invitation").props.enabled, Some(false));
+
+	screen
+		.tester
+		.enter_text(&Finder::label("Email address"), "linus@example.com")
+		.expect("the address");
+	screen.tap(NativeKind::Button, "Send invitation");
+
+	assert_eq!(screen.button("Working…").props.enabled, Some(false));
+}
+
+#[test]
+fn a_member_sees_who_is_there_and_nothing_to_manage() {
+	let mut screen = Screen::open(Session::In("member"), OrganizationProfile::new);
+	screen.tap(NativeKind::Button, "Members");
+
+	assert!(screen.has(&Finder::text("grace@example.com")));
+	assert!(!screen.has(&Finder::text("Invite members")));
+	assert!(!screen.has(&Finder::text("Pending invitations")));
+	assert!(!screen.has(&Finder::role(NativeKind::Button, "Remove bob@example.com")));
+}
+
+#[test]
+fn the_apps_own_pages_come_after_members() {
+	let mut screen = Screen::open(IN_ACME, || {
+		OrganizationProfile::new().page("Billing", |organization| {
+			leptoskit_native::components::Text(format!("Billing for {}", organization.slug))
+		})
+	});
+	screen.tap(NativeKind::Button, "Billing");
+
+	assert!(screen.has(&Finder::text("Billing for acme")));
+}
+
+#[test]
+fn the_join_page_shows_the_invitation_above_sign_in() {
+	let screen = Screen::open(Session::SignedOut, || JoinOrganization::new(Some(TOKEN)));
+
+	assert!(screen.has(&Finder::text(
+		"bill@initech.example invited you to join Initech as an admin."
+	)));
+	assert!(screen.has(&Finder::text("Sign in as ada@example.com to join.")));
+	assert!(!screen.has(&Finder::role(NativeKind::Button, "Join")));
+}
+
+#[test]
+fn signed_in_the_join_page_joins() {
+	let mut screen = Screen::open(Session::Personal, || JoinOrganization::new(Some(TOKEN)));
+
+	assert_snapshot!(screen.tester.semantics());
+
+	screen.tap(NativeKind::Button, "Join");
+
+	assert_eq!(screen.button("Working…").props.enabled, Some(false));
+	assert_eq!(screen.button("Decline").props.enabled, Some(false));
+}
+
+#[test]
+fn the_join_page_needs_the_link() {
+	let screen = Screen::open(Session::Personal, || JoinOrganization::new(Some("  ")));
+
+	assert!(screen.has(&Finder::text(
+		"This page needs the link from your invitation email. Open it again from there."
+	)));
 }

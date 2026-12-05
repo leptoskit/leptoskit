@@ -2817,6 +2817,7 @@ fn organization_routes(router: Router<Auth>) -> Router<Auth> {
 			"/auth/organizations",
 			get(organizations).post(create_organization),
 		)
+		.route("/auth/organizations/roles", get(organization_roles))
 		.route(
 			"/auth/organizations/{id}",
 			get(organization)
@@ -2985,6 +2986,14 @@ async fn my_invitations(
 	me: SignedIn,
 ) -> Result<Json<Vec<crate::PendingInvitation>>, AuthError> {
 	Ok(Json(auth.my_invitations(&me).await?))
+}
+
+#[cfg(feature = "organizations")]
+async fn organization_roles(
+	State(auth): State<Auth>,
+	_me: SignedIn,
+) -> Result<Json<Vec<crate::RoleInfo>>, AuthError> {
+	Ok(Json(auth.organization_roles()?))
 }
 
 #[cfg(feature = "organizations")]

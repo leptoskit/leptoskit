@@ -488,6 +488,9 @@ pub(crate) trait Api: Send + Sync + 'static {
 	fn my_invitations(&self) -> Pending<'_, Vec<crate::PendingInvitation>> {
 		Box::pin(remote::my_invitations(self))
 	}
+	fn organization_roles(&self) -> Pending<'_, Vec<crate::RoleInfo>> {
+		Box::pin(remote::organization_roles(self))
+	}
 	fn invitation(&self, token: String) -> Pending<'_, crate::PendingInvitation> {
 		Box::pin(remote::invitation(self, token))
 	}

@@ -417,6 +417,10 @@ async fn people_make_as_many_as_the_app_lets_them() {
 		Err(AuthError::Unsupported(_))
 	));
 	assert_eq!(plain.active_organization(&ada).await.unwrap(), None);
+	assert!(matches!(
+		plain.organization_roles(),
+		Err(AuthError::Unsupported(_))
+	));
 }
 
 #[tokio::test]
@@ -999,6 +1003,34 @@ async fn the_routes_serve_organizations() {
 	)
 	.await;
 	assert_eq!((status, clash["error"].as_str()), (409, Some("slug_taken")));
+
+	// The roles to choose from: the built-in ones, then the app's.
+	let (status, roles) = call(
+		&router,
+		"GET",
+		"/auth/organizations/roles",
+		Some(&access),
+		None,
+	)
+	.await;
+	assert_eq!(status, 200, "{roles}");
+	let names: Vec<&str> = roles
+		.as_array()
+		.unwrap()
+		.iter()
+		.map(|role| role["name"].as_str().unwrap())
+		.collect();
+	assert_eq!(names, ["owner", "admin", "member", "billing"]);
+	assert_eq!(
+		roles[2]["permissions"],
+		json!(["members:read", "projects:read"])
+	);
+	assert_eq!(
+		roles[3]["permissions"],
+		json!(["billing:manage", "members:read"])
+	);
+	assert_eq!(roles[2]["default"], true, "invitations make members");
+	assert_eq!(roles[1]["default"], false);
 
 	// The session says which one it works in.
 	let (_, session) = call(&router, "GET", "/auth/session", Some(&access), None).await;

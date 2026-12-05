@@ -340,6 +340,14 @@ impl Api for Server {
 		feature = "organizations",
 		any(feature = "postgres", feature = "sqlite")
 	))]
+	fn organization_roles(&self) -> Pending<'_, Vec<crate::RoleInfo>> {
+		Box::pin(std::future::ready(organization_reads::organization_roles()))
+	}
+
+	#[cfg(all(
+		feature = "organizations",
+		any(feature = "postgres", feature = "sqlite")
+	))]
 	fn invitation(&self, token: String) -> Pending<'_, crate::PendingInvitation> {
 		Box::pin(organization_reads::invitation(token))
 	}
@@ -372,6 +380,7 @@ mod organization_reads {
 	use crate::Organization;
 	use crate::OrganizationInfo;
 	use crate::PendingInvitation;
+	use crate::RoleInfo;
 
 	pub(super) async fn organizations() -> Result<Vec<OrganizationInfo>, ErrorResponse> {
 		let me = crate::require_signed_in()?;
@@ -407,6 +416,12 @@ mod organization_reads {
 		let me = crate::require_signed_in()?;
 		let auth: Auth = crate::guards::extension()?;
 		Ok(auth.my_invitations(&me).await?)
+	}
+
+	pub(super) fn organization_roles() -> Result<Vec<RoleInfo>, ErrorResponse> {
+		crate::require_signed_in()?;
+		let auth: Auth = crate::guards::extension()?;
+		Ok(auth.organization_roles()?)
 	}
 
 	pub(super) async fn invitation(token: String) -> Result<PendingInvitation, ErrorResponse> {

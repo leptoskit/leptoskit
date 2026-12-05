@@ -272,6 +272,7 @@ mod server {
 	use super::checked_name;
 	use super::checked_slug;
 	use super::slug_from;
+	use crate::ADMIN_ROLE;
 	use crate::Account;
 	use crate::ActiveOrganization;
 	use crate::Auth;
@@ -284,6 +285,7 @@ mod server {
 	use crate::InvitationOutcome;
 	use crate::InviteMember;
 	use crate::MANAGE_MEMBERS;
+	use crate::MEMBER_ROLE;
 	use crate::MemberInfo;
 	use crate::Membership;
 	use crate::NewInvitation;
@@ -296,6 +298,7 @@ mod server {
 	use crate::READ_MEMBERS;
 	use crate::RequestInfo;
 	use crate::Result;
+	use crate::RoleInfo;
 	use crate::Session;
 	use crate::SessionToken;
 	use crate::SignedIn;
@@ -329,6 +332,32 @@ mod server {
 		/// Whether the app has organizations.
 		pub fn has_organizations(&self) -> bool {
 			self.inner.organizations.is_some()
+		}
+
+		/// The roles members may have: `owner`, `admin`, and `member`, then
+		/// the app's own by name, each with what it lets them do.
+		///
+		/// # Errors
+		///
+		/// [`AuthError::Unsupported`] when the app has no organizations.
+		pub fn organization_roles(&self) -> Result<Vec<RoleInfo>> {
+			let options = self.organization_options()?;
+			let own = options
+				.roles
+				.keys()
+				.filter(|role| !matches!(role.as_str(), ADMIN_ROLE | MEMBER_ROLE))
+				.cloned();
+
+			Ok([OWNER_ROLE, ADMIN_ROLE, MEMBER_ROLE]
+				.into_iter()
+				.map(str::to_owned)
+				.chain(own)
+				.map(|name| RoleInfo {
+					permissions: options.permissions(&name),
+					default: name == options.default_role,
+					name,
+				})
+				.collect())
 		}
 
 		/// Makes an organization with `me` as its owner, and has their

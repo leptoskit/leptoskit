@@ -35,6 +35,7 @@ use crate::MemberInfo;
 use crate::Organization;
 use crate::OrganizationInfo;
 use crate::PendingInvitation;
+use crate::RoleInfo;
 use crate::UpdateOrganization;
 
 /// Sends a request to an organization route and reads its answer.
@@ -106,6 +107,12 @@ pub fn organization_invitations() -> QueryScope<Id<Organization>, Vec<Invitation
 	QueryScope::new(|organization: Id<Organization>| async move {
 		api().organization_invitations(organization).await
 	})
+}
+
+/// The roles members may have: `owner`, `admin`, and `member`, then the
+/// app's own, each with what it lets them do, for choosing one.
+pub fn organization_roles() -> QueryScope<(), Vec<RoleInfo>, ErrorResponse> {
+	QueryScope::new(|()| async { api().organization_roles().await })
 }
 
 /// The invitations waiting for the signed-in person, to any of their
@@ -409,6 +416,12 @@ pub(super) mod remote {
 	) -> Result<Vec<InvitationInfo>, ErrorResponse> {
 		let path = format!("/auth/organizations/{organization}/invitations");
 		ask(api, Method::Get, path, None).await
+	}
+
+	pub(in super::super) async fn organization_roles<A: Api + ?Sized>(
+		api: &A,
+	) -> Result<Vec<RoleInfo>, ErrorResponse> {
+		ask(api, Method::Get, "/auth/organizations/roles".into(), None).await
 	}
 
 	pub(in super::super) async fn my_invitations<A: Api + ?Sized>(

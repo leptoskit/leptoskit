@@ -1,20 +1,35 @@
 //! The organization screens: the switcher, which chooses the organization
-//! a session works in.
+//! a session works in; the organization page, which manages it; and the
+//! page an invitation's link opens.
 
+mod general;
+mod join;
+mod members;
+mod profile;
+mod roles;
 mod switcher;
 #[cfg(test)]
 mod tests;
 
+use std::sync::Arc;
+
+pub use join::JoinOrganization;
+pub(crate) use join::JoinState;
 use leptoskit_native::Element;
 use leptoskit_native::components::Image;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::View;
+pub use profile::OrganizationProfile;
+pub(crate) use profile::ProfileState;
 pub use switcher::OrganizationSwitcher;
 pub(crate) use switcher::SwitcherState;
 
 use crate::Element as Part;
 use crate::use_appearance;
 use crate::user_button::initials;
+
+/// What the app does after something happened.
+type Then = Arc<dyn Fn() + Send + Sync>;
 
 /// An organization's logo, or the initials of its name.
 fn logo(image_url: Option<&str>, name: &str) -> Element {
