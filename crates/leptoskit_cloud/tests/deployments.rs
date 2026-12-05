@@ -636,6 +636,12 @@ async fn a_dedicated_database_is_planned_leased_and_removed_with_its_namespace()
 }
 
 #[tokio::test]
+async fn a_database_tier_change_is_refused_and_leaves_nothing_behind() {
+	databases::a_database_tier_change_is_refused_and_leaves_nothing_behind(&support::app().await)
+		.await;
+}
+
+#[tokio::test]
 async fn an_app_with_notifications_is_served_by_the_hub() {
 	notifications::an_app_with_notifications_is_served_by_the_hub(&support::app().await).await;
 }
