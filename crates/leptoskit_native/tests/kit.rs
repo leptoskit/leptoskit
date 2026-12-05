@@ -117,3 +117,21 @@ fn composable_ui_kit_commits_cleanly_on_headless_surface() {
 	assert_eq!(tree.children[11].props.aria().role, Some(Role::Tooltip));
 	assert_eq!(tree.children[12].props.aria().role, Some(Role::AlertDialog));
 }
+
+#[test]
+fn skeleton_text_lines_stay_within_container_width() {
+	let tree = View().class("w-[200px]").child(SkeletonText(2));
+	let mut surface = NativeSurface::new(HeadlessBackend::new());
+	surface.set_viewport(400.0, 200.0);
+	surface.set_root(&tree);
+
+	let root = surface.root().expect("root committed");
+	let stack = surface.children(root)[0];
+	let lines = surface.children(stack);
+	assert_eq!(lines.len(), 2);
+
+	let first = surface.frame(lines[0]).expect("first line frame");
+	let second = surface.frame(lines[1]).expect("second line frame");
+	assert!((first.width - 200.0).abs() < 0.01, "got {}", first.width);
+	assert!((second.width - 130.0).abs() < 0.01, "got {}", second.width);
+}
