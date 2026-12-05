@@ -97,6 +97,10 @@ fn start_studio(
 /// is the one platform named, or when nothing is named and it is the app's
 /// default platform.
 #[derive(Debug, Clone, Copy)]
+#[expect(
+	clippy::struct_excessive_bools,
+	reason = "each bool is an independent `dev` flag"
+)]
 pub struct Options<'a> {
 	/// Open the web app after it starts.
 	pub open: bool,
@@ -112,6 +116,10 @@ pub struct Options<'a> {
 	pub devtools_port: Option<u16>,
 	/// Serve the database studio beside the app.
 	pub studio: bool,
+	/// Serve the compiled guests on every network interface, so a phone on
+	/// the same network can load the app; the printed link then carries the
+	/// run's token. Loopback only otherwise.
+	pub expose_guests: bool,
 	/// Browser used by the extension platform.
 	pub browser: crate::extension::browser::ExtensionBrowser,
 }
@@ -128,6 +136,7 @@ pub fn run(options: Options<'_>) -> Result<()> {
 		no_devtools,
 		devtools_port,
 		studio,
+		expose_guests,
 		browser,
 	} = options;
 	let (config, root) = LeptoskitConfig::load()?;
@@ -175,6 +184,7 @@ pub fn run(options: Options<'_>) -> Result<()> {
 				no_devtools,
 				devtools_port,
 				studio,
+				expose_guests,
 				database,
 			})
 		},
@@ -294,6 +304,8 @@ struct Start<'a> {
 	no_devtools: bool,
 	devtools_port: Option<u16>,
 	studio: bool,
+	/// Serve the guests on every network interface, not loopback only.
+	expose_guests: bool,
 	/// The development database, started before the watcher, which follows
 	/// its tables.
 	database: Option<crate::db::DevDatabase>,
@@ -312,6 +324,7 @@ impl Started {
 			no_devtools,
 			devtools_port,
 			studio,
+			expose_guests,
 			database,
 		} = start;
 		let devtools = if no_devtools {
@@ -348,8 +361,15 @@ impl Started {
 			None
 		} else {
 			starting()?;
-			let mut native =
-				native::NativeDev::start(root, config, &selection.native, devices, tools, runtime)?;
+			let mut native = native::NativeDev::start(
+				root,
+				config,
+				&selection.native,
+				devices,
+				tools,
+				runtime,
+				expose_guests,
+			)?;
 
 			for platform in phones {
 				if native.serves(platform) {
@@ -367,7 +387,7 @@ impl Started {
 				}
 			}
 
-			session::print_session(native.port());
+			session::print_session(native.port(), native.token(), expose_guests);
 			anyhow::ensure!(
 				web.is_some() || extension.is_some() || !native.is_empty(),
 				"no platform started"

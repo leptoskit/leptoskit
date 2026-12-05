@@ -30,17 +30,32 @@ pub fn qr_text(text: &str) -> Option<String> {
 	)
 }
 
-/// Prints how a phone reaches the development guests on `port`.
-pub fn print_session(port: u16) {
-	let lan = lan_address().and_then(|address| session_link(address, port));
+/// Prints how a phone reaches the development guests on `port`. The session
+/// link carries the run's `token`, which the server requires of every
+/// request; the guests are reachable from the network only when `exposed`.
+/// Returns the link printed for a phone, when one was.
+pub fn print_session(port: u16, token: &str, exposed: bool) -> Option<String> {
+	let lan = exposed
+		.then(|| lan_address().and_then(|address| session_link(address, port, token)))
+		.flatten();
+	let session = format!("/_leptoskit/dev/{token}");
 	anstream::println!();
 	anstream::println!("{DIM}Open the LeptosKit app and enter this address, or scan it.{DIM:#}");
 	print_lan(lan.as_deref());
-	anstream::println!("{DIM}This computer:{DIM:#} http://127.0.0.1:{port}/_leptoskit/dev");
-	anstream::println!("{DIM}Android emulator:{DIM:#} http://10.0.2.2:{port}/_leptoskit/dev");
+	anstream::println!("{DIM}This computer:{DIM:#} http://127.0.0.1:{port}{session}");
+	anstream::println!("{DIM}Android emulator:{DIM:#} http://10.0.2.2:{port}{session}");
+
+	if !exposed {
+		anstream::println!(
+			"{DIM}A phone on the network cannot reach this server. Run again with \
+			 --expose-guests to serve one.{DIM:#}"
+		);
+	}
+
 	anstream::println!(
 		"{DIM}The guest is unsigned. Only a debug build of the LeptosKit app will run it.{DIM:#}"
 	);
+	lan
 }
 
 fn print_lan(link: Option<&str>) {
@@ -77,5 +92,26 @@ mod tests {
 	#[test]
 	fn a_lan_lookup_does_not_panic() {
 		let _ = lan_address();
+	}
+
+	/// The link a phone scans carries the run's token, and without exposure
+	/// no link is printed for a phone at all.
+	#[test]
+	fn the_printed_session_link_carries_the_run_token_only_when_exposed() {
+		let link = session_link(
+			IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20)),
+			43123,
+			"run-token",
+		)
+		.unwrap();
+		assert!(link.ends_with("/_leptoskit/dev/run-token"), "{link}");
+
+		assert_eq!(print_session(43123, "run-token", false), None);
+		assert!(
+			print_session(43123, "run-token", true)
+				.into_iter()
+				.all(|link| link.contains("run-token")),
+			"every printed link carries the run's token"
+		);
 	}
 }

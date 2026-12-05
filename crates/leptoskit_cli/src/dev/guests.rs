@@ -17,6 +17,7 @@ use axum::response::IntoResponse;
 use axum::response::Response;
 use axum::routing::get;
 use leptoskit_codepush::dev::WAIT;
+use leptoskit_codepush::dev::token_matches;
 use serde::Deserialize;
 use tokio::sync::watch;
 
@@ -70,12 +71,14 @@ impl Guests {
 		});
 	}
 
-	/// The routes, at [`leptoskit_codepush::dev::guest_path`] for each
-	/// platform.
-	pub fn router(&self) -> Router {
+	/// The routes, at [`leptoskit_codepush::dev::guest_path`] under `token`
+	/// for each platform. A request whose token segment does not match is
+	/// refused before any platform is looked up, so a wrong token answers
+	/// like an unknown platform.
+	pub fn router(&self, token: &str) -> Router {
 		Router::new()
-			.route("/_leptoskit/dev/{platform}/guest", get(guest))
-			.with_state(self.clone())
+			.route("/_leptoskit/dev/{token}/{platform}/guest", get(guest))
+			.with_state((self.clone(), token.to_owned()))
 	}
 }
 
@@ -85,12 +88,17 @@ struct GuestQuery {
 }
 
 /// Answers with the platform's guest once its hash differs from `after`, or
-/// `204 No Content` when none does within the wait.
+/// `204 No Content` when none does within the wait. The session token comes
+/// first: without it nothing is served and nothing waits.
 async fn guest(
-	State(guests): State<Guests>,
-	Path(platform): Path<String>,
+	State((guests, token)): State<(Guests, String)>,
+	Path((presented, platform)): Path<(String, String)>,
 	Query(query): Query<GuestQuery>,
 ) -> Response {
+	if !token_matches(&presented, &token) {
+		return StatusCode::NOT_FOUND.into_response();
+	}
+
 	let Some(channel) = guests.channels.get(&platform) else {
 		return StatusCode::NOT_FOUND.into_response();
 	};
@@ -131,16 +139,16 @@ mod tests {
 
 	use super::*;
 
-	/// Serves `guests`, holding idle requests briefly, on an ephemeral
-	/// loopback port.
-	fn serve(mut guests: Guests) -> (tokio::runtime::Runtime, SocketAddr) {
+	/// Serves `guests` under `token`, holding idle requests briefly, on an
+	/// ephemeral loopback port.
+	fn serve(mut guests: Guests, token: &str) -> (tokio::runtime::Runtime, SocketAddr) {
 		guests.wait = Duration::from_millis(200);
 		let runtime = tokio::runtime::Runtime::new().unwrap();
 		let listener = runtime
 			.block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
 			.unwrap();
 		let address = listener.local_addr().unwrap();
-		let router = guests.router();
+		let router = guests.router(token);
 		runtime.spawn(async move { axum::serve(listener, router).await.unwrap() });
 		(runtime, address)
 	}
@@ -149,8 +157,8 @@ mod tests {
 	fn an_app_receives_each_new_guest_and_skips_the_one_it_runs() {
 		let guests = Guests::new(["ios", "android"].map(String::from));
 		guests.publish("ios", b"first".to_vec());
-		let (_runtime, address) = serve(guests.clone());
-		let url = format!("http://{address}{}", guest_path("ios"));
+		let (_runtime, address) = serve(guests.clone(), "session");
+		let url = format!("http://{address}{}", guest_path("session", "ios"));
 
 		let mut client = DevGuests::new(&url, b"embedded").unwrap();
 		assert_eq!(client.next_guest().unwrap().as_deref(), Some(&b"first"[..]));
@@ -179,15 +187,36 @@ mod tests {
 		let guests = Guests::new([String::from("macos")]);
 		guests.publish("macos", b"current".to_vec());
 		guests.publish("windows", b"not served".to_vec());
-		let (_runtime, address) = serve(guests);
+		let (_runtime, address) = serve(guests, "session");
 
-		let url = format!("http://{address}{}", guest_path("macos"));
+		let url = format!("http://{address}{}", guest_path("session", "macos"));
 		let mut client = DevGuests::new(&url, b"current").unwrap();
 		assert_eq!(client.next_guest().unwrap(), None);
 
-		let url = format!("http://{address}{}", guest_path("windows"));
+		let url = format!("http://{address}{}", guest_path("session", "windows"));
 		let mut client = DevGuests::new(&url, b"anything").unwrap();
 		let error = client.next_guest().unwrap_err();
 		assert!(error.to_string().contains("HTTP 404"), "{error}");
+	}
+
+	/// The token gates everything: a request without it gets no guest bytes,
+	/// no long-poll hold, and no hint about which platforms exist, while the
+	/// same request with it is served.
+	#[test]
+	fn a_request_without_the_session_token_answers_missing() {
+		let guests = Guests::new(["ios", "android"].map(String::from));
+		guests.publish("ios", b"first".to_vec());
+		let (_runtime, address) = serve(guests, "session");
+
+		for platform in ["ios", "windows"] {
+			let url = format!("http://{address}{}", guest_path("wrong", platform));
+			let mut client = DevGuests::new(&url, b"").unwrap();
+			let error = client.next_guest().unwrap_err();
+			assert!(error.to_string().contains("HTTP 404"), "{error}");
+		}
+
+		let url = format!("http://{address}{}", guest_path("session", "ios"));
+		let mut client = DevGuests::new(&url, b"").unwrap();
+		assert_eq!(client.next_guest().unwrap().as_deref(), Some(&b"first"[..]));
 	}
 }
