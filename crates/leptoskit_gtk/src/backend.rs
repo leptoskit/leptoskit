@@ -1001,6 +1001,8 @@ impl NativeBackend for GtkBackend {
 			// holds their place as an empty view.
 			NativeKind::Modal
 			| NativeKind::Popover
+			| NativeKind::Form
+			| NativeKind::HiddenInput
 			| NativeKind::Custom(_)
 			| NativeKind::Scene3d
 			| NativeKind::Video

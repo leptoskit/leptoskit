@@ -722,3 +722,50 @@ fn overlay_dismiss_and_tree_scan_flags() {
 		Some("closed")
 	);
 }
+
+#[test]
+fn form_submit_dispatch_and_indeterminate_prop() {
+	use leptoskit_native::FormMethod;
+	use leptoskit_native::components::Form;
+
+	let owner = Owner::new();
+	let submits = owner.with(|| RwSignal::new(0_u32));
+	let indeterminate = owner.with(|| RwSignal::new(true));
+	let dom = MemoryDom::new();
+
+	let _handle = dom.mount_element(move || {
+		Form()
+			.test_id("signup-form")
+			.action("/signup")
+			.method(FormMethod::Post)
+			.on_submit(move || submits.set(submits.get_untracked() + 1))
+			.child(
+				Checkbox(false)
+					.test_id("mixed-box")
+					.name("items[]")
+					.value("all")
+					.indeterminate(indeterminate.get())
+					.aria_label("Select all"),
+			)
+			.child(Button("Submit").submit().test_id("submit-btn"))
+	});
+
+	let form_id = dom.find_by_testid("signup-form").unwrap();
+	let box_id = dom.find_by_testid("mixed-box").unwrap();
+	let btn_id = dom.find_by_testid("submit-btn").unwrap();
+
+	assert_eq!(
+		dom.node_prop(box_id, "indeterminate").as_deref(),
+		Some("true")
+	);
+	assert_eq!(dom.node_attr(btn_id, "type").as_deref(), Some("submit"));
+
+	assert_eq!(dom.dispatch_submit(form_id), EventOutcome::Handled);
+	assert_eq!(submits.get_untracked(), 1);
+
+	indeterminate.set(false);
+	assert_eq!(
+		dom.node_prop(box_id, "indeterminate").as_deref(),
+		Some("false")
+	);
+}

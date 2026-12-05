@@ -55,7 +55,47 @@ impl<B: NativeBackend> NativeSurface<B> {
 			return EventOutcome::Handled;
 		}
 
+		// A submit button press submits its nearest enclosing Form on native
+		// hosts, matching browser `<button type="submit">` inside `<form>`.
+		if matches!(*event, NativeEvent::Press)
+			&& self.is_submit_button(target)
+			&& let Some(form_id) = self.enclosing_form(target)
+		{
+			return self.dispatch_handlers(
+				form_id,
+				&NativeEvent::Submit {
+					value: String::new(),
+				},
+			);
+		}
+
 		EventOutcome::Unhandled
+	}
+
+	/// Whether `target` (or its nearest `Button` ancestor) is a submit button.
+	fn is_submit_button(&self, target: NodeId) -> bool {
+		let mut current = Some(target);
+		while let Some(id) = current {
+			let shadow = &self.shadows[id.index()];
+			if shadow.kind == NativeKind::Button {
+				return shadow.props.button_type() == crate::ButtonType::Submit;
+			}
+			current = shadow.parent;
+		}
+		false
+	}
+
+	/// The nearest enclosing `Form` around `target`, if any.
+	fn enclosing_form(&self, target: NodeId) -> Option<NodeId> {
+		let mut current = self.shadows[target.index()].parent;
+		while let Some(id) = current {
+			let shadow = &self.shadows[id.index()];
+			if shadow.kind == NativeKind::Form {
+				return Some(id);
+			}
+			current = shadow.parent;
+		}
+		None
 	}
 
 	/// The link a press at `target` is on: the nearest pressable around it

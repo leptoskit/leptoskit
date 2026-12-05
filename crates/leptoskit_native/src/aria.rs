@@ -384,7 +384,9 @@ impl Role {
 			| NativeKind::TextRun
 			| NativeKind::ScrollView
 			| NativeKind::Popover
+			| NativeKind::HiddenInput
 			| NativeKind::Custom(_) => None,
+			NativeKind::Form => Some(Self::Form),
 			NativeKind::Modal => Some(Self::Dialog),
 			NativeKind::Image
 			| NativeKind::Vector

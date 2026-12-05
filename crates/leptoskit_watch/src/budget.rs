@@ -168,6 +168,8 @@ fn refuse_kind(kind: NativeKind) -> Result<(), WatchError> {
 		NativeKind::Map => Err(WatchError::UnsupportedKind("Map")),
 		NativeKind::LivePhoto => Err(WatchError::UnsupportedKind("LivePhoto")),
 		NativeKind::CanvistEditor => Err(WatchError::UnsupportedKind("CanvistEditor")),
+		NativeKind::Form => Err(WatchError::UnsupportedKind("Form")),
+		NativeKind::HiddenInput => Err(WatchError::UnsupportedKind("HiddenInput")),
 		NativeKind::Custom(name) => Err(WatchError::UnsupportedKind(name)),
 	}
 }

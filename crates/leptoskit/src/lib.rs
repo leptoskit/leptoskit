@@ -700,11 +700,14 @@ pub mod prelude {
 	pub use leptoskit_macros::lazy;
 	pub use leptoskit_macros::platform_module;
 	pub use leptoskit_macros::slot;
+	pub use leptoskit_native::ButtonType;
 	pub use leptoskit_native::Color;
 	pub use leptoskit_native::Element;
 	pub use leptoskit_native::EventOutcome;
 	pub use leptoskit_native::FocusIndicator;
 	pub use leptoskit_native::FocusRequest;
+	pub use leptoskit_native::FormEnctype;
+	pub use leptoskit_native::FormMethod;
 	pub use leptoskit_native::Gesture;
 	pub use leptoskit_native::GestureEvent;
 	pub use leptoskit_native::GestureState;
