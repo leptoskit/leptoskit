@@ -1,17 +1,25 @@
 //! A compiled guest keeps what a screen remembers across the rebuilds the
 //! native runtime runs, and releases it when the screen goes.
 
+mod common;
+
 use leptoskit_native::HeadlessBackend;
 use leptoskit_native::NativeEvent;
 use leptoskit_native::NativeKind;
 use leptoskit_wasm::WasmHost;
 
 #[test]
-#[ignore = "run test:plugins:guest to compile and load the Rust wasm fixture"]
 fn remembered_state_survives_a_rebuild_and_leaves_with_its_screen() {
-	let path = std::env::var("LEPTOSKIT_REBUILD_GUEST").expect("fixture wasm path");
-	let mut host = WasmHost::headless(&std::fs::read(path).expect("fixture wasm"))
-		.expect("the rebuild guest instantiates");
+	let Some(wasm) = common::load_guest_fixture(common::GuestFixture {
+		env_var: "LEPTOSKIT_REBUILD_GUEST",
+		package: "rebuild_guest_probe",
+		release: false,
+		features: &[],
+		target_subdir: "",
+	}) else {
+		return;
+	};
+	let mut host = WasmHost::headless(&wasm).expect("the rebuild guest instantiates");
 	host.start(320.0, 480.0).expect("the rebuild guest mounts");
 	assert_eq!(texts(&host), ["Tap", "Remembered: 0", "Fresh: 0", "Leave"]);
 

@@ -243,10 +243,10 @@ jobs:
           guest_target="$PWD/target"
           cargo build --locked --release --target wasm32-unknown-unknown --package plugin_guest_probe
           LEPTOSKIT_PLUGIN_GUEST="$guest_target/wasm32-unknown-unknown/release/plugin_guest_probe.wasm" \
-            cargo test --locked --package leptoskit_wasm --test plugins compiled_rust_guest -- --ignored
+            cargo test --locked --package leptoskit_wasm --test plugins compiled_rust_guest
           cargo build --locked --release --target wasm32-unknown-unknown --package plugin_replies_probe
           LEPTOSKIT_PLUGIN_REPLY_GUEST="$guest_target/wasm32-unknown-unknown/release/plugin_replies_probe.wasm" \
-            cargo test --locked --package leptoskit_wasm --test plugin_replies -- --ignored
+            cargo test --locked --package leptoskit_wasm --test plugin_replies
           cargo build --locked --release --target wasm32-unknown-unknown --package analytics_guest_probe
           analytics_probes="$(mktemp -d)"
           trap 'rm -rf "$analytics_probes"' EXIT
@@ -254,39 +254,40 @@ jobs:
           cargo build --locked --release --target wasm32-unknown-unknown --package analytics_guest_probe --features typed
           LEPTOSKIT_ANALYTICS_GUEST="$analytics_probes/plain.wasm" \
             LEPTOSKIT_ANALYTICS_TYPED_GUEST="$guest_target/wasm32-unknown-unknown/release/analytics_guest_probe.wasm" \
-            cargo test --locked --package leptoskit_wasm --test analytics_guest -- --ignored
+            cargo test --locked --package leptoskit_wasm --test analytics_guest
           cargo build --locked --release --target wasm32-unknown-unknown --package timer_guest_probe
           LEPTOSKIT_TIMER_GUEST="$guest_target/wasm32-unknown-unknown/release/timer_guest_probe.wasm" \
-            cargo test --locked --package leptoskit_wasm --test timers -- --ignored
+            cargo test --locked --package leptoskit_wasm --test timers compiled_rust_guest
           cargo build --locked --release --target wasm32-unknown-unknown --package notifications_guest_probe
           LEPTOSKIT_NOTIFICATIONS_GUEST="$guest_target/wasm32-unknown-unknown/release/notifications_guest_probe.wasm" \
-            cargo test --locked --package leptoskit_wasm --test notifications_guest -- --ignored
+            cargo test --locked --package leptoskit_wasm --test notifications_guest
           cargo build --locked --target wasm32-unknown-unknown --package hooks_guest_probe
           LEPTOSKIT_HOOKS_GUEST="$guest_target/wasm32-unknown-unknown/debug/hooks_guest_probe.wasm" \
-            cargo test --locked --package leptoskit_wasm --test hooks_guest -- --ignored
+            cargo test --locked --package leptoskit_wasm --test hooks_guest
           cargo build --locked --target wasm32-unknown-unknown --package rebuild_guest_probe
           LEPTOSKIT_REBUILD_GUEST="$guest_target/wasm32-unknown-unknown/debug/rebuild_guest_probe.wasm" \
-            cargo test --locked --package leptoskit_wasm --test rebuild_guest -- --ignored
+            cargo test --locked --package leptoskit_wasm --test rebuild_guest
           cargo build --locked --target wasm32-unknown-unknown --package plain_guest_probe
           LEPTOSKIT_PLAIN_GUEST="$guest_target/wasm32-unknown-unknown/debug/plain_guest_probe.wasm" \
-            cargo test --locked --package leptoskit_wasm --test plain_guest -- --ignored
+            cargo test --locked --package leptoskit_wasm --test plain_guest
           cargo build --locked --target wasm32-unknown-unknown --package agent_ui_guest_probe
           LEPTOSKIT_AGENT_UI_GUEST="$guest_target/wasm32-unknown-unknown/debug/agent_ui_guest_probe.wasm" \
-            cargo test --locked --package leptoskit_wasm --test agent_ui_guest -- --ignored
+            cargo test --locked --package leptoskit_wasm --test agent_ui_guest
           cargo build --locked --target wasm32-unknown-unknown --package soundboard_example
           LEPTOSKIT_SOUNDBOARD_GUEST="$guest_target/wasm32-unknown-unknown/debug/soundboard_example.wasm" \
-            cargo test --locked --package leptoskit_plugin_audio --test soundboard_guest -- --ignored
+            cargo test --locked --package leptoskit_plugin_audio --test soundboard_guest
           cargo build --locked --target wasm32-unknown-unknown --package hooks_guest_probe \
             --features devtools --target-dir "$guest_target/devtools-guest"
           LEPTOSKIT_DEVTOOLS_GUEST="$guest_target/devtools-guest/wasm32-unknown-unknown/debug/hooks_guest_probe.wasm" \
-            cargo test --locked --package leptoskit_bridge_ffi --features devtools --test devtools_guest -- --ignored
+            cargo test --locked --package leptoskit_bridge_ffi --features devtools --test devtools_guest
 
       - name: run Kotlin/JNI bridge smoke and lifecycle tests
         shell: bash
         run: |
           set -euo pipefail
-          cargo test --locked --package leptoskit_bridge_ffi --features async-host \
-            --test jni_async_lifecycle -- --ignored
+          LEPTOSKIT_REQUIRE_JNI_TESTS=1 \
+            cargo test --locked --package leptoskit_bridge_ffi --features async-host \
+              --test jni_async_lifecycle
           cargo build --locked --package leptoskit_bridge_ffi
           mkdir -p target/plugin-jni
           task_jdk="${JAVA_HOME:-$(dirname "$(dirname "$(realpath "$(command -v javac)")")")}"
