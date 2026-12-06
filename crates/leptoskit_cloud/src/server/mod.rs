@@ -35,6 +35,7 @@ mod jobs;
 mod leaving;
 mod lifecycle;
 pub(crate) mod logs;
+mod merging;
 pub(crate) mod metering;
 pub(crate) mod notifications;
 pub(crate) mod operator;

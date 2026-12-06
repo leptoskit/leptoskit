@@ -33,6 +33,7 @@ use super::identity::CloudIdentify;
 use super::jobs;
 use super::jobs::Swept;
 use super::leaving::Leaving;
+use super::merging::Merging;
 use super::storage::ObjectStore;
 use super::storage::StorageConfig;
 use crate::OAuthScope;
@@ -834,9 +835,10 @@ fn check_registry(registry: &str) -> Result<(), ControlError> {
 /// Sign-in: emailed codes, passkeys, Solana wallets, and GitHub and Google
 /// when they're configured. No passwords.
 ///
-/// People delete their own accounts from the console's account page:
-/// [`Leaving`] deals with their organisations first, or refuses and says
-/// what has to happen before.
+/// People delete their own accounts from the console's account page. Cloud
+/// keeps its members without a foreign key, so [`Leaving`] deals with their
+/// organisations first, or refuses and says what has to happen before, and
+/// [`Merging`] deals with the rows of one that is merged into another.
 ///
 /// Organisations are auth's, with single sign-on, directory sync, verified
 /// domains, and setup links, but only the cloud's operations make them,
@@ -855,6 +857,7 @@ fn auth(db: &Db, origin: &str, config: &ControlConfig) -> Result<Auth, ControlEr
 		.mailer(config.mailer.clone())
 		.email_renderer(super::emails::CloudEmailRenderer)
 		.on_delete_account::<Leaving>()
+		.on_merge::<Merging>()
 		.organizations(leptoskit_auth::OrganizationOptions {
 			self_serve: false,
 			roles: [
