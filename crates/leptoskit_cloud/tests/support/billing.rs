@@ -159,6 +159,22 @@ pub async fn usage(shop: &Shop<'_>) -> Value {
 		.json()
 }
 
+/// The revision `production` carries now: every write to the environment
+/// bumps it.
+async fn environment_revision(shop: &Shop<'_>) -> i64 {
+	shop.app
+		.call(
+			"environments",
+			json!({ "organization": shop.org, "project": "notes" }),
+			shop.as_ana(),
+		)
+		.await
+		.expect(200)
+		.json()[0]["revision"]
+		.as_i64()
+		.expect("a revision")
+}
+
 /// Puts `shop`'s organisation on `plan` as a running subscription to it
 /// would, without a provider: its billing account pays for `plan`, and the
 /// organisation is on what that decides. The plan column alone is not
@@ -987,6 +1003,147 @@ pub async fn spend_cap_automatically_sleeps_and_resumes_environments(app: &App) 
 		.expect("resume audits");
 	assert_eq!(suspends.len(), 2);
 	assert_eq!(resumes.len(), 2);
+}
+
+/// A scale edit cannot wake an environment the spend cap put to sleep: while
+/// it is suspended the edit is refused and queues nothing, the suspension
+/// keeps its reason, and the sweep's resume — which re-checks the limits —
+/// is what wakes it once the cap no longer holds.
+#[expect(
+	clippy::cognitive_complexity,
+	reason = "one end-to-end billing scenario: suspend, refuse, then resume"
+)]
+pub async fn a_scale_edit_cannot_wake_a_spend_cap_suspended_environment(app: &App) {
+	use leptoskit_cloud::tables::Placement;
+
+	let shop = Shop::open(app).await;
+
+	// Two builds stay within Hobby's two build-minute allowance, and
+	// production is made always-on at size `m`, so a smaller size remains to
+	// edit to once the cap suspends it.
+	ship_after(&shop, b"one", 5).await;
+	ship_after(&shop, b"two", 5).await;
+	app.call(
+		"update_environment",
+		json!({
+			"organization": shop.org,
+			"project": "notes",
+			"environment": "production",
+			"revision": environment_revision(&shop).await,
+			"scale": {
+				"app": { "size": "m", "min": 1, "max": 1, "sleep": "never" },
+				"services": {},
+			},
+		}),
+		shop.as_ana(),
+	)
+	.await
+	.expect(200);
+	let scaling = shop.cluster.take().await;
+	assert_eq!(scaling["input"]["kind"], "release");
+	shop.cluster.finish(&scaling, applied()).await.expect(200);
+
+	// The third build passes the allowance and the zero cap, and the sweep
+	// puts production to sleep.
+	ship_after(&shop, b"three", 5).await;
+	assert_eq!(usage(&shop).await["cost"]["cap_reached"], true);
+	shop.sweep().await;
+	let placement = Placement::query()
+		.first(&app.system())
+		.await
+		.expect("placement")
+		.expect("placement exists");
+	assert_eq!(
+		placement.suspended_reason.as_deref(),
+		Some("spend_cap_reached")
+	);
+	assert!(placement.suspended_at.is_some());
+	let suspend_job = shop.cluster.take().await;
+	assert_eq!(suspend_job["input"]["kind"], "suspend_environment");
+	shop.cluster
+		.finish(
+			&suspend_job,
+			json!({ "kind": "suspend_environment", "result": "suspended" }),
+		)
+		.await
+		.expect(200);
+
+	// A wake is refused while the cap stands, and queues nothing.
+	app.call(
+		"wake_environment",
+		json!({
+			"organization": shop.org,
+			"project": "notes",
+			"environment": "production",
+		}),
+		shop.as_ana(),
+	)
+	.await
+	.refused(409, "spend_cap_reached");
+	assert!(shop.cluster.claim().await.is_none());
+
+	// Scaling down while suspended is refused outright: nothing is queued,
+	// the stored scale keeps the size the environment ran at, and the
+	// suspension keeps its reason.
+	app.call(
+		"update_environment",
+		json!({
+			"organization": shop.org,
+			"project": "notes",
+			"environment": "production",
+			"revision": environment_revision(&shop).await,
+			"scale": {
+				"app": { "size": "s", "min": 1, "max": 1, "sleep": "never" },
+				"services": {},
+			},
+		}),
+		shop.as_ana(),
+	)
+	.await
+	.refused(409, "spend_cap_reached");
+	assert!(
+		shop.cluster.claim().await.is_none(),
+		"a suspended environment takes no scale release"
+	);
+	let placement = Placement::query()
+		.first(&app.system())
+		.await
+		.expect("placement")
+		.expect("placement exists");
+	assert_eq!(
+		placement.suspended_reason.as_deref(),
+		Some("spend_cap_reached")
+	);
+	assert!(placement.suspended_at.is_some());
+	assert_eq!(
+		shop.app
+			.call(
+				"environments",
+				json!({ "organization": shop.org, "project": "notes" }),
+				shop.as_ana(),
+			)
+			.await
+			.expect(200)
+			.json()[0]["scale"]["app"]["size"],
+		"m"
+	);
+
+	// Moving to `pro` brings the usage back under its cap, and the sweep's
+	// resume — the path that re-checks the limits before queueing — wakes
+	// the environment with a resume release, and the suspension and its date
+	// are gone.
+	put_on(&shop, "pro").await;
+	shop.sweep().await;
+	let placement = Placement::query()
+		.first(&app.system())
+		.await
+		.expect("placement")
+		.expect("placement exists");
+	assert_eq!(placement.suspended_reason, None);
+	assert_eq!(placement.suspended_at, None);
+	let resume = shop.cluster.take().await;
+	assert_eq!(resume["input"]["kind"], "release");
+	shop.cluster.finish(&resume, applied()).await.expect(200);
 }
 
 /// Sleeping environments idle for `hibernation_after_days` are queued for
