@@ -17,6 +17,18 @@ use crate::gpu::Gpu;
 use crate::gpu::Pipelines;
 use crate::gpu::Shared;
 use crate::gpu::Variant;
+use crate::graph::FrameProfile;
+use crate::graph::GpuTimestampProfiler;
+use crate::graph::PassKind;
+use crate::graph::RenderGraph;
+use crate::graph::TransientTextureDesc;
+use crate::graph::TransientTexturePool;
+use crate::ibl::BakedEnvironment;
+use crate::ibl::HdrImage;
+use crate::ibl::IblBaker;
+use crate::ibl::probe_to_sh_uniforms;
+use crate::lighting::ModernLightingState;
+use crate::post::HdrPostProcessor;
 use crate::protocol::Backdrop;
 use crate::protocol::Blend;
 use crate::protocol::Ink;
@@ -525,6 +537,7 @@ struct FramePass<'a> {
 	knockout_solid: Option<&'a [wgpu::RenderPipeline; 6]>,
 	knockout_discard: Option<&'a [wgpu::RenderPipeline; 6]>,
 	globals: &'a wgpu::BindGroup,
+	forward_plus: Option<&'a wgpu::BindGroup>,
 	background: Option<&'a wgpu::BindGroup>,
 	assets: &'a [Arc<GpuAsset>],
 	draws: &'a [Draw],
@@ -1339,6 +1352,16 @@ pub struct Renderer {
 	attachments: Option<Attachments>,
 	scratch: FrameScratch,
 	stats: FrameStats,
+	environment: Option<Arc<BakedEnvironment>>,
+	rdg_pool: TransientTexturePool,
+	last_profile: FrameProfile,
+	timestamp_profiler: Option<GpuTimestampProfiler>,
+	gpu_profiling: bool,
+	hdr_post: Option<HdrPostProcessor>,
+	hdr_post_checked: bool,
+	modern_lighting: Option<ModernLightingState>,
+	modern_lighting_checked: bool,
+	last_dt: f32,
 }
 
 impl Renderer {
@@ -1379,6 +1402,16 @@ impl Renderer {
 			attachments: None,
 			scratch: FrameScratch::default(),
 			stats: FrameStats::default(),
+			environment: None,
+			rdg_pool: TransientTexturePool::new(),
+			last_profile: FrameProfile::default(),
+			timestamp_profiler: None,
+			gpu_profiling: false,
+			hdr_post: None,
+			hdr_post_checked: false,
+			modern_lighting: None,
+			modern_lighting_checked: false,
+			last_dt: 1.0 / 60.0,
 		}
 	}
 
@@ -1408,8 +1441,53 @@ impl Renderer {
 		self.stats
 	}
 
+	/// Installs a GPU-baked HDR environment map (cubemap + SH9 irradiance) on
+	/// this renderer; pass `None` to revert to the shared default studio sky.
+	pub fn set_environment(&mut self, environment: Option<Arc<BakedEnvironment>>) {
+		self.environment = environment;
+		self.data_gen = self.data_gen.wrapping_add(1);
+	}
+
+	/// Bakes an equirectangular [`HdrImage`] on the GPU via compute shader and
+	/// installs it as this renderer's active IBL environment map.
+	///
+	/// Returns `None` on `RenderTier::Compat` devices lacking compute shaders.
+	pub fn bake_and_set_environment(
+		&mut self,
+		image: &HdrImage,
+		face_size: u32,
+	) -> Option<Arc<BakedEnvironment>> {
+		let baker = IblBaker::new(&self.gpu)?;
+		let env = baker.bake(&self.gpu, image, face_size);
+		self.set_environment(Some(Arc::clone(&env)));
+		Some(env)
+	}
+
+	/// Enables or disables hardware GPU timestamp profiling of Render Graph
+	/// passes (effective when `Capabilities::supports_timestamps` is `true`).
+	pub fn set_gpu_profiling(&mut self, enabled: bool) {
+		self.gpu_profiling = enabled;
+		if enabled && self.timestamp_profiler.is_none() {
+			self.timestamp_profiler =
+				GpuTimestampProfiler::new(self.gpu.device(), self.gpu.queue());
+		}
+	}
+
+	/// Returns the Render Graph execution profile (pass list, dead-pass count,
+	/// transient texture aliasing ratio, and optional GPU timestamps) of the
+	/// most recent frame.
+	#[must_use]
+	pub fn last_frame_profile(&self) -> &FrameProfile {
+		&self.last_profile
+	}
+
 	/// Moves the scene's time forward by `elapsed` seconds.
 	pub fn advance(&mut self, elapsed: f32) {
+		self.last_dt = if elapsed.is_finite() && elapsed >= 0.0 {
+			elapsed.min(0.25)
+		} else {
+			0.0
+		};
 		self.world.advance(elapsed);
 	}
 
@@ -1456,15 +1534,28 @@ impl Renderer {
 			_ => None,
 		};
 
+		let (use_forward_plus, use_hdr_post) =
+			self.prepare_modern_features(target, multiview_mask.is_some());
+		let scene_format = if use_hdr_post {
+			wgpu::TextureFormat::Rgba16Float
+		} else {
+			target.format
+		};
+
 		self.world
 			.set_aspect(views[0].viewport[2] / views[0].viewport[3].max(1.0));
 		self.scratch
 			.build(&self.world, &self.shared, &self.gpu, views);
 		self.scratch.batch(&mut self.instances, &self.gpu);
 		self.upload_data();
-		let shadow_count = self.upload_shadows();
+		// When real Cascaded Shadow Maps are active, skip the fake ground disc.
+		let shadow_count = if use_forward_plus && self.world.settings.shadows.enabled {
+			0
+		} else {
+			self.upload_shadows()
+		};
 
-		self.write_globals(target, views);
+		self.write_globals(target, views, scene_format, use_hdr_post);
 		// The style alone decides, so the attachments and the pipeline set
 		// stay put while knockout figures walk in and out of view.
 		let use_stencil = matches!(
@@ -1480,15 +1571,30 @@ impl Renderer {
 		let samples = if external_mv_depth.is_some() {
 			1
 		} else {
-			self.gpu.samples(target.format, use_stencil)
+			self.gpu.samples(scene_format, use_stencil)
 		};
-		let pipelines = self.shared.pipelines(
-			self.gpu.device(),
-			target.format,
-			samples,
-			use_stencil,
-			multiview_mask,
-		);
+		let pipelines = if use_forward_plus {
+			let group3 = &self
+				.modern_lighting
+				.as_ref()
+				.expect("checked above")
+				.group3_layout;
+			self.shared.forward_plus_pipelines(
+				self.gpu.device(),
+				group3,
+				scene_format,
+				samples,
+				use_stencil,
+			)
+		} else {
+			self.shared.pipelines(
+				self.gpu.device(),
+				scene_format,
+				samples,
+				use_stencil,
+				multiview_mask,
+			)
+		};
 		let outline_count = self
 			.scratch
 			.draws
@@ -1524,27 +1630,90 @@ impl Renderer {
 			self.prepare_attachments(
 				width,
 				height,
-				target.format,
+				scene_format,
 				samples,
 				use_stencil,
 				array_layers,
 			);
 		}
 		self.ensure_globals_bind_group(target.occlusion.as_ref(), multiview_mask.is_some());
-		self.ensure_background_bind_group(target);
+		self.ensure_background_bind_group(target, scene_format, use_hdr_post);
 
-		let globals =
-			self.active_globals_bind_group(target.occlusion.is_some(), multiview_mask.is_some());
-		let background = matches!(target.background, Background::Camera(_))
-			.then(|| self.cached_bg.as_ref().map(|(_, _, bg)| bg))
-			.flatten();
 		let mut encoder =
 			self.gpu
 				.device()
 				.create_command_encoder(&wgpu::CommandEncoderDescriptor {
 					label: Some("leptoskit_3d"),
 				});
-		let clear = self.clear_color(target);
+		let clear = self.clear_color(target, scene_format, use_hdr_post);
+
+		if self.gpu_profiling
+			&& let Some(profiler) = &mut self.timestamp_profiler
+		{
+			profiler.begin_frame();
+		}
+
+		// Compile and realize the declarative Render Graph when Modern Forward+ or HDR Post is active.
+		let hdr_graph_plan =
+			self.plan_modern_render_graph(use_forward_plus, use_hdr_post, [width, height]);
+
+		// 1. Modern Forward+ pre-passes: GPU Clustered light culling + CSM/local shadow maps.
+		let forward_plus_bg = if use_forward_plus {
+			let primary_view = &views[0];
+			let view_inv = primary_view.view.inverse();
+			let toward = light_toward(&self.world.settings.light, &view_inv);
+			let data_view = &self.data.as_ref().expect("data uploaded").1;
+			let instances = &self.instances;
+			let no_morphs = &self.shared.no_morphs;
+			let assets = &self.scratch.assets;
+			let draws = &self.scratch.draws;
+			let profiler = if self.gpu_profiling {
+				self.timestamp_profiler.as_mut()
+			} else {
+				None
+			};
+			let ml = self
+				.modern_lighting
+				.as_mut()
+				.expect("modern lighting initialized");
+			let bg = ml.prepare_and_record(
+				&self.gpu,
+				&mut encoder,
+				primary_view.view,
+				primary_view.projection,
+				primary_view.viewport,
+				toward,
+				&self.world.settings.punctual_lights,
+				&self.world.settings.shadows,
+				data_view,
+				|pass, static_pipe, skinned_pipe| {
+					draw_shadow_casters(
+						instances,
+						no_morphs,
+						assets,
+						draws,
+						pass,
+						static_pipe,
+						skinned_pipe,
+					);
+				},
+				profiler,
+			);
+			Some(bg)
+		} else {
+			None
+		};
+
+		let globals = active_globals_bg(
+			self.cached_globals_bg.as_ref(),
+			self.cached_mv_globals_bg.as_ref(),
+			self.cached_occ_bg.as_ref(),
+			target.occlusion.is_some(),
+			multiview_mask.is_some(),
+		);
+		let background = matches!(target.background, Background::Camera(_))
+			.then(|| self.cached_bg.as_ref().map(|(_, _, bg)| bg))
+			.flatten();
 
 		let frame = FramePass {
 			views,
@@ -1553,6 +1722,7 @@ impl Renderer {
 			knockout_solid,
 			knockout_discard,
 			globals,
+			forward_plus: forward_plus_bg,
 			background,
 			assets: &self.scratch.assets,
 			draws: &self.scratch.draws,
@@ -1562,27 +1732,114 @@ impl Renderer {
 			occluded,
 		};
 
+		let scene_ts = if self.gpu_profiling {
+			self.timestamp_profiler
+				.as_mut()
+				.and_then(|p| p.render_pass_timestamps("scene_main"))
+		} else {
+			None
+		};
+
 		match target.color {
 			TargetColor::View(view) => {
-				self.record_pass(&mut encoder, view, 0..views.len(), &frame);
+				if let Some((compiled, slot_to_pool, hdr_res, bloom_res)) = hdr_graph_plan {
+					let hdr_view = self
+						.rdg_pool
+						.view(slot_to_pool[compiled.resource_slots[&hdr_res]]);
+					record_pass_inner(
+						self.attachments.as_ref().expect("attachments prepared"),
+						&self.instances,
+						&self.shadows,
+						&self.shared.no_morphs,
+						&mut encoder,
+						hdr_view,
+						0..views.len(),
+						&frame,
+						scene_ts,
+					);
+					let profiler = if self.gpu_profiling {
+						self.timestamp_profiler.as_mut()
+					} else {
+						None
+					};
+					let post = self.hdr_post.as_mut().expect("hdr post initialized");
+					post.execute(
+						&self.gpu,
+						&mut encoder,
+						&self.rdg_pool,
+						&compiled,
+						&slot_to_pool,
+						hdr_res,
+						&bloom_res,
+						[width, height],
+						view,
+						target.format,
+						self.world.settings.exposure,
+						self.last_dt,
+						&self.world.settings.post_process,
+						profiler,
+					);
+				} else {
+					record_pass_inner(
+						self.attachments.as_ref().expect("attachments prepared"),
+						&self.instances,
+						&self.shadows,
+						&self.shared.no_morphs,
+						&mut encoder,
+						view,
+						0..views.len(),
+						&frame,
+						scene_ts,
+					);
+				}
 			}
 			TargetColor::Layers(layers) => {
+				let mut ts_opt = scene_ts;
 				for (index, view) in layers.iter().enumerate() {
-					self.record_pass(&mut encoder, view, index..index + 1, &frame);
+					record_pass_inner(
+						self.attachments.as_ref().expect("attachments prepared"),
+						&self.instances,
+						&self.shadows,
+						&self.shared.no_morphs,
+						&mut encoder,
+						view,
+						index..index + 1,
+						&frame,
+						ts_opt.take(),
+					);
 				}
 			}
 			TargetColor::Multiview { color, .. } => {
-				self.record_multiview_pass(
+				record_multiview_pass_inner(
+					self.attachments.as_ref(),
+					&self.instances,
+					&self.shadows,
+					&self.shared.no_morphs,
 					&mut encoder,
 					color,
 					external_mv_depth,
 					multiview_mask,
 					&frame,
+					scene_ts,
 				);
 			}
 		}
 
+		if self.gpu_profiling
+			&& let Some(profiler) = &self.timestamp_profiler
+		{
+			profiler.resolve(&mut encoder);
+		}
+
 		self.gpu.queue().submit([encoder.finish()]);
+
+		#[cfg(not(target_arch = "wasm32"))]
+		if self.gpu_profiling
+			&& let Some(profiler) = &self.timestamp_profiler
+		{
+			self.last_profile.gpu_timings = profiler.readback_sync(self.gpu.device());
+		}
+
 		let instances = self
 			.scratch
 			.draws
@@ -1603,183 +1860,6 @@ impl Renderer {
 			outlines: outline_count,
 		};
 		Ok(self.stats)
-	}
-
-	fn record_pass(
-		&self,
-		encoder: &mut wgpu::CommandEncoder,
-		view: &wgpu::TextureView,
-		range: std::ops::Range<usize>,
-		frame: &FramePass<'_>,
-	) {
-		let attachments = self
-			.attachments
-			.as_ref()
-			.expect("attachments were prepared");
-		let (color_view, resolve) = match &attachments.color {
-			Some(msaa) => (msaa, Some(view)),
-			None => (view, None),
-		};
-
-		let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-			label: Some("leptoskit_3d"),
-			color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-				view: color_view,
-				depth_slice: None,
-				resolve_target: resolve,
-				ops: wgpu::Operations {
-					load: wgpu::LoadOp::Clear(frame.clear),
-					store: if resolve.is_some() {
-						wgpu::StoreOp::Discard
-					} else {
-						wgpu::StoreOp::Store
-					},
-				},
-			})],
-			depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-				view: &attachments.depth,
-				depth_ops: Some(wgpu::Operations {
-					load: wgpu::LoadOp::Clear(1.0),
-					store: wgpu::StoreOp::Discard,
-				}),
-				stencil_ops: frame.use_stencil.then_some(wgpu::Operations {
-					load: wgpu::LoadOp::Clear(0),
-					store: wgpu::StoreOp::Discard,
-				}),
-			}),
-			..wgpu::RenderPassDescriptor::default()
-		});
-
-		for index in range {
-			let [x, y, w, h] = frame.views[index].viewport;
-			pass.set_viewport(x, y, w, h, 0.0, 1.0);
-
-			if let Some(background) = frame.background {
-				pass.set_pipeline(&frame.pipelines.background);
-				pass.set_bind_group(0, background, &[]);
-				pass.draw(0..3, 0..1);
-			}
-
-			let offset = (index as u64 * GLOBALS_STRIDE) as u32;
-			pass.set_bind_group(0, frame.globals, &[offset]);
-			self.record_view_draws(&mut pass, frame);
-		}
-	}
-
-	fn record_multiview_pass(
-		&self,
-		encoder: &mut wgpu::CommandEncoder,
-		color: &wgpu::TextureView,
-		external_depth: Option<&wgpu::TextureView>,
-		multiview_mask: Option<std::num::NonZeroU32>,
-		frame: &FramePass<'_>,
-	) {
-		let (color_view, resolve, depth_view, store_depth) = if let Some(ext_depth) = external_depth
-		{
-			(color, None, ext_depth, true)
-		} else {
-			let attachments = self
-				.attachments
-				.as_ref()
-				.expect("multiview attachments were prepared");
-			let (cv, res) = match &attachments.color {
-				Some(msaa) => (msaa, Some(color)),
-				None => (color, None),
-			};
-			(cv, res, &attachments.depth, false)
-		};
-
-		let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-			label: Some("leptoskit_3d multiview"),
-			color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-				view: color_view,
-				depth_slice: None,
-				resolve_target: resolve,
-				ops: wgpu::Operations {
-					load: wgpu::LoadOp::Clear(frame.clear),
-					store: if resolve.is_some() {
-						wgpu::StoreOp::Discard
-					} else {
-						wgpu::StoreOp::Store
-					},
-				},
-			})],
-			depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-				view: depth_view,
-				depth_ops: Some(wgpu::Operations {
-					load: wgpu::LoadOp::Clear(1.0),
-					store: if store_depth {
-						wgpu::StoreOp::Store
-					} else {
-						wgpu::StoreOp::Discard
-					},
-				}),
-				stencil_ops: frame.use_stencil.then_some(wgpu::Operations {
-					load: wgpu::LoadOp::Clear(0),
-					store: wgpu::StoreOp::Discard,
-				}),
-			}),
-			multiview_mask,
-			..wgpu::RenderPassDescriptor::default()
-		});
-
-		let [x, y, w, h] = frame.views[0].viewport;
-		pass.set_viewport(x, y, w, h, 0.0, 1.0);
-
-		if let Some(background) = frame.background {
-			pass.set_pipeline(&frame.pipelines.background);
-			pass.set_bind_group(0, background, &[]);
-			pass.draw(0..3, 0..1);
-		}
-
-		pass.set_bind_group(0, frame.globals, &[]);
-		self.record_view_draws(&mut pass, frame);
-	}
-
-	fn record_view_draws<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, frame: &FramePass<'a>) {
-		self.draw_meshes(
-			pass,
-			frame.pipelines,
-			frame.assets,
-			frame.draws,
-			frame.use_stencil,
-			|draw| !draw.variant.blend,
-		);
-
-		// After the opaque meshes, so most of the hull fails the depth
-		// test early, and before anything blended.
-		if let Some(outlines) = frame.outlines {
-			self.draw_outlines(pass, outlines, frame.assets, frame.draws, frame.use_stencil);
-		}
-
-		if frame.shadow_count > 0
-			&& let Some(buffer) = &self.shadows.buffer
-		{
-			pass.set_pipeline(&frame.pipelines.shadow);
-			pass.set_vertex_buffer(0, buffer.slice(..));
-			pass.draw(0..4, 0..frame.shadow_count);
-		}
-
-		// After the shadows, which it covers: the knockout writes no
-		// depth, so a shadow drawn later would darken the paper.
-		if frame.use_stencil {
-			self.draw_knockout(
-				pass,
-				frame.knockout_solid,
-				frame.knockout_discard,
-				frame.occluded,
-				frame.assets,
-				frame.draws,
-			);
-		}
-		self.draw_meshes(
-			pass,
-			frame.pipelines,
-			frame.assets,
-			frame.draws,
-			false,
-			|draw| draw.variant.blend,
-		);
 	}
 
 	fn views(&self, target: &RenderTarget<'_>) -> Result<([ViewParams; MAX_VIEWS], usize), Error> {
@@ -1872,9 +1952,35 @@ impl Renderer {
 		self.scratch.shadow_records.len() as u32
 	}
 
-	fn write_globals(&self, target: &RenderTarget<'_>, views: &[ViewParams]) {
+	fn write_globals(
+		&self,
+		target: &RenderTarget<'_>,
+		views: &[ViewParams],
+		scene_format: wgpu::TextureFormat,
+		is_hdr: bool,
+	) {
 		let settings = &self.world.settings;
 		let light = settings.light;
+		let sh = if let Some(probe) = &settings.environment_probe {
+			probe_to_sh_uniforms(probe)
+		} else if let Some(env) = &self.environment {
+			env.irradiance
+		} else {
+			self.shared.irradiance
+		};
+		let env_last_mip = self
+			.environment
+			.as_ref()
+			.map_or(crate::environment::MIPS - 1, |env| {
+				env.mips.saturating_sub(1)
+			}) as f32;
+		let encode_param = if is_hdr {
+			-1.0
+		} else if scene_format.is_srgb() {
+			0.0
+		} else {
+			1.0
+		};
 
 		let (occlusion_x, occlusion_y, occlusion_params, occluding) = match &target.occlusion {
 			Some(occlusion) => (
@@ -1903,13 +2009,8 @@ impl Renderer {
 					light.color[2],
 					light.ambient,
 				],
-				sh: self.shared.irradiance,
-				params: [
-					settings.exposure,
-					if target.format.is_srgb() { 0.0 } else { 1.0 },
-					occluding,
-					(crate::environment::MIPS - 1) as f32,
-				],
+				sh,
+				params: [settings.exposure, encode_param, occluding, env_last_mip],
 				viewport: view.viewport,
 				occlusion_x,
 				occlusion_y,
@@ -1991,6 +2092,10 @@ impl Renderer {
 		multiview: bool,
 	) -> wgpu::BindGroup {
 		let data = &self.data.as_ref().expect("the data texture was uploaded").1;
+		let env_view = self
+			.environment
+			.as_ref()
+			.map_or(&self.shared.environment, |env| &env.cubemap_view);
 		let (layout, size) = if multiview {
 			(
 				&self.shared.multiview(self.gpu.device()).globals_layout,
@@ -2018,7 +2123,7 @@ impl Renderer {
 					},
 					wgpu::BindGroupEntry {
 						binding: 1,
-						resource: wgpu::BindingResource::TextureView(&self.shared.environment),
+						resource: wgpu::BindingResource::TextureView(env_view),
 					},
 					wgpu::BindGroupEntry {
 						binding: 2,
@@ -2071,29 +2176,12 @@ impl Renderer {
 		}
 	}
 
-	fn active_globals_bind_group(&self, occluded: bool, multiview: bool) -> &wgpu::BindGroup {
-		if occluded {
-			&self
-				.cached_occ_bg
-				.as_ref()
-				.expect("occlusion globals bind group was prepared")
-				.3
-		} else if multiview {
-			&self
-				.cached_mv_globals_bg
-				.as_ref()
-				.expect("multiview globals bind group was prepared")
-				.1
-		} else {
-			&self
-				.cached_globals_bg
-				.as_ref()
-				.expect("globals bind group was prepared")
-				.1
-		}
-	}
-
-	fn ensure_background_bind_group(&mut self, target: &RenderTarget<'_>) {
+	fn ensure_background_bind_group(
+		&mut self,
+		target: &RenderTarget<'_>,
+		scene_format: wgpu::TextureFormat,
+		is_hdr: bool,
+	) {
 		let Background::Camera(image) = target.background else {
 			self.cached_bg = None;
 			return;
@@ -2109,7 +2197,11 @@ impl Renderer {
 			transform_y: row(&image.transform, 1),
 			mode: [
 				mode,
-				if target.format.is_srgb() { 0.0 } else { 1.0 },
+				if is_hdr || scene_format.is_srgb() {
+					0.0
+				} else {
+					1.0
+				},
 				0.0,
 				0.0,
 			],
@@ -2154,7 +2246,12 @@ impl Renderer {
 
 	/// The colour the target clears to, premultiplied and encoded for its
 	/// format.
-	fn clear_color(&self, target: &RenderTarget<'_>) -> wgpu::Color {
+	fn clear_color(
+		&self,
+		target: &RenderTarget<'_>,
+		scene_format: wgpu::TextureFormat,
+		is_hdr: bool,
+	) -> wgpu::Color {
 		let color = match target.background {
 			Background::Color(color) => color,
 			Background::Camera(_) => [0.0, 0.0, 0.0, 1.0],
@@ -2166,7 +2263,7 @@ impl Renderer {
 
 		let encode = |value: f32| {
 			let value = value.clamp(0.0, 1.0);
-			f64::from(if target.format.is_srgb() {
+			f64::from(if is_hdr || scene_format.is_srgb() {
 				value
 			} else {
 				linear_to_srgb(value)
@@ -2178,249 +2275,6 @@ impl Renderer {
 			g: encode(color[1]) * alpha,
 			b: encode(color[2]) * alpha,
 			a: alpha,
-		}
-	}
-
-	fn draw_meshes(
-		&self,
-		pass: &mut wgpu::RenderPass<'_>,
-		pipelines: &Pipelines,
-		assets: &[Arc<GpuAsset>],
-		draws: &[Draw],
-		write_stencil: bool,
-		include: impl Fn(&Draw) -> bool,
-	) {
-		let Some(instances) = &self.instances.buffer else {
-			return;
-		};
-		let mut current: Option<Variant> = None;
-		let mut current_ref: Option<u8> = None;
-		let mut current_mat: Option<(usize, usize)> = None;
-		let mut current_asset: Option<usize> = None;
-		let mut current_vb0: Option<(usize, u64)> = None;
-		let mut current_skin: Option<(usize, u64)> = None;
-		let mut instances_bound = false;
-
-		for draw in draws.iter().filter(|draw| include(draw)) {
-			if current != Some(draw.variant) {
-				pass.set_pipeline(&pipelines.meshes[&draw.variant]);
-				current = Some(draw.variant);
-			}
-			if !instances_bound {
-				pass.set_vertex_buffer(1, instances.slice(..));
-				instances_bound = true;
-			}
-			if write_stencil && current_ref != Some(draw.stencil_ref) {
-				pass.set_stencil_reference(u32::from(draw.stencil_ref));
-				current_ref = Some(draw.stencil_ref);
-			}
-
-			let asset = &assets[draw.asset];
-
-			if current_mat != Some((draw.asset, draw.material)) {
-				pass.set_bind_group(1, &asset.materials[draw.material].bind_group, &[]);
-				current_mat = Some((draw.asset, draw.material));
-			}
-			if current_asset != Some(draw.asset) {
-				pass.set_bind_group(
-					2,
-					asset.morphs.as_ref().unwrap_or(&self.shared.no_morphs),
-					&[],
-				);
-				pass.set_index_buffer(asset.indices.slice(..), wgpu::IndexFormat::Uint32);
-				current_asset = Some(draw.asset);
-			}
-			if current_vb0 != Some((draw.asset, draw.vertex_offset)) {
-				pass.set_vertex_buffer(0, asset.vertices.slice(draw.vertex_offset..));
-				current_vb0 = Some((draw.asset, draw.vertex_offset));
-			}
-			if let (Some(offset), Some(skin)) = (draw.skin_offset, &asset.skin)
-				&& current_skin != Some((draw.asset, offset))
-			{
-				pass.set_vertex_buffer(2, skin.slice(offset..));
-				current_skin = Some((draw.asset, offset));
-			}
-
-			pass.draw_indexed(
-				draw.first_index..draw.first_index + draw.index_count,
-				0,
-				draw.instances.clone(),
-			);
-		}
-	}
-
-	/// Draws the ink outline of every opaque draw that has one, with the
-	/// same instances and indices as its mesh.
-	fn draw_outlines(
-		&self,
-		pass: &mut wgpu::RenderPass<'_>,
-		pipelines: &[wgpu::RenderPipeline; 4],
-		assets: &[Arc<GpuAsset>],
-		draws: &[Draw],
-		write_stencil: bool,
-	) {
-		let Some(instances) = &self.instances.buffer else {
-			return;
-		};
-		let mut current: Option<(bool, bool)> = None;
-		let mut current_ref: Option<u8> = None;
-		let mut current_mat: Option<(usize, usize)> = None;
-		let mut current_asset: Option<usize> = None;
-		let mut current_vb0: Option<(usize, u64)> = None;
-		let mut current_ink: Option<(usize, u64)> = None;
-		let mut current_skin: Option<(usize, u64)> = None;
-		let mut instances_bound = false;
-
-		for draw in draws
-			.iter()
-			.filter(|draw| draw.outlined && !draw.variant.blend)
-		{
-			let key = (draw.variant.skinned, draw.variant.mirrored);
-
-			if current != Some(key) {
-				let slot = usize::from(key.0) + usize::from(key.1) * 2;
-				pass.set_pipeline(&pipelines[slot]);
-				current = Some(key);
-			}
-			if !instances_bound {
-				pass.set_vertex_buffer(1, instances.slice(..));
-				instances_bound = true;
-			}
-			if write_stencil && current_ref != Some(draw.stencil_ref) {
-				pass.set_stencil_reference(u32::from(draw.stencil_ref));
-				current_ref = Some(draw.stencil_ref);
-			}
-
-			let asset = &assets[draw.asset];
-
-			if current_mat != Some((draw.asset, draw.material)) {
-				pass.set_bind_group(1, &asset.materials[draw.material].bind_group, &[]);
-				current_mat = Some((draw.asset, draw.material));
-			}
-			if current_asset != Some(draw.asset) {
-				pass.set_bind_group(
-					2,
-					asset.morphs.as_ref().unwrap_or(&self.shared.no_morphs),
-					&[],
-				);
-				pass.set_index_buffer(asset.indices.slice(..), wgpu::IndexFormat::Uint32);
-				current_asset = Some(draw.asset);
-			}
-			if current_vb0 != Some((draw.asset, draw.vertex_offset)) {
-				pass.set_vertex_buffer(0, asset.vertices.slice(draw.vertex_offset..));
-				current_vb0 = Some((draw.asset, draw.vertex_offset));
-			}
-			if current_ink != Some((draw.asset, draw.ink_offset)) {
-				pass.set_vertex_buffer(2, asset.ink.slice(draw.ink_offset..));
-				current_ink = Some((draw.asset, draw.ink_offset));
-			}
-			if let (Some(offset), Some(skin)) = (draw.skin_offset, &asset.skin)
-				&& current_skin != Some((draw.asset, offset))
-			{
-				pass.set_vertex_buffer(3, skin.slice(offset..));
-				current_skin = Some((draw.asset, offset));
-			}
-
-			pass.draw_indexed(
-				draw.first_index..draw.first_index + draw.index_count,
-				0,
-				draw.instances.clone(),
-			);
-		}
-	}
-
-	/// Draws each figure's outer relief-print paper knockout hull in the same
-	/// render pass, testing stencil `NotEqual` against that figure's reference.
-	fn draw_knockout(
-		&self,
-		pass: &mut wgpu::RenderPass<'_>,
-		solid: Option<&[wgpu::RenderPipeline; 6]>,
-		discard: Option<&[wgpu::RenderPipeline; 6]>,
-		occluded: bool,
-		assets: &[Arc<GpuAsset>],
-		draws: &[Draw],
-	) {
-		let Some(instances) = &self.instances.buffer else {
-			return;
-		};
-		let mut current_pipeline: Option<(bool, usize)> = None;
-		let mut current_ref: Option<u8> = None;
-		let mut current_mat: Option<(usize, usize)> = None;
-		let mut current_asset: Option<usize> = None;
-		let mut current_vb0: Option<(usize, u64)> = None;
-		let mut current_normals: Option<(usize, bool, u64)> = None;
-		let mut current_skin: Option<(usize, u64)> = None;
-		let mut instances_bound = false;
-
-		for draw in draws.iter().filter(|draw| !draw.variant.blend) {
-			let Some(ko) = draw.knockout else {
-				continue;
-			};
-			let use_discard = occluded || ko.masked;
-			let cull_slot = if ko.open_edges {
-				2
-			} else {
-				usize::from(draw.variant.mirrored)
-			};
-			let slot = cull_slot * 2 + usize::from(draw.variant.skinned);
-
-			if current_pipeline != Some((use_discard, slot)) {
-				let set = if use_discard { discard } else { solid };
-				let Some(pipelines) = set else {
-					continue;
-				};
-				pass.set_pipeline(&pipelines[slot]);
-				current_pipeline = Some((use_discard, slot));
-			}
-			if !instances_bound {
-				pass.set_vertex_buffer(1, instances.slice(..));
-				instances_bound = true;
-			}
-			if current_ref != Some(draw.stencil_ref) {
-				pass.set_stencil_reference(u32::from(draw.stencil_ref));
-				current_ref = Some(draw.stencil_ref);
-			}
-
-			let asset = &assets[draw.asset];
-			let normals = if ko.open_edges {
-				asset.knockout.as_ref().unwrap_or(&asset.ink)
-			} else {
-				&asset.ink
-			};
-
-			if current_mat != Some((draw.asset, draw.material)) {
-				pass.set_bind_group(1, &asset.materials[draw.material].bind_group, &[]);
-				current_mat = Some((draw.asset, draw.material));
-			}
-			if current_asset != Some(draw.asset) {
-				pass.set_bind_group(
-					2,
-					asset.morphs.as_ref().unwrap_or(&self.shared.no_morphs),
-					&[],
-				);
-				pass.set_index_buffer(asset.indices.slice(..), wgpu::IndexFormat::Uint32);
-				current_asset = Some(draw.asset);
-			}
-			if current_vb0 != Some((draw.asset, draw.vertex_offset)) {
-				pass.set_vertex_buffer(0, asset.vertices.slice(draw.vertex_offset..));
-				current_vb0 = Some((draw.asset, draw.vertex_offset));
-			}
-			if current_normals != Some((draw.asset, ko.open_edges, draw.ink_offset)) {
-				pass.set_vertex_buffer(2, normals.slice(draw.ink_offset..));
-				current_normals = Some((draw.asset, ko.open_edges, draw.ink_offset));
-			}
-			if let (Some(offset), Some(skin)) = (draw.skin_offset, &asset.skin)
-				&& current_skin != Some((draw.asset, offset))
-			{
-				pass.set_vertex_buffer(3, skin.slice(offset..));
-				current_skin = Some((draw.asset, offset));
-			}
-
-			pass.draw_indexed(
-				draw.first_index..draw.first_index + draw.index_count,
-				0,
-				draw.instances.clone(),
-			);
 		}
 	}
 
@@ -2542,6 +2396,628 @@ impl Renderer {
 		}
 
 		Ok(pixels)
+	}
+	fn prepare_modern_features(
+		&mut self,
+		target: &RenderTarget<'_>,
+		is_multiview: bool,
+	) -> (bool, bool) {
+		let caps = self.gpu.capabilities();
+		let want_forward_plus = caps.is_modern()
+			&& caps.supports_compute
+			&& caps.supports_storage_in_fragment
+			&& (!self.world.settings.punctual_lights.is_empty()
+				|| self.world.settings.shadows.enabled)
+			&& !is_multiview;
+		let want_hdr_post = caps.is_modern()
+			&& caps.supports_hdr_rgba16f_render
+			&& caps.supports_compute
+			&& self.world.settings.post_process.is_active()
+			&& matches!(target.color, TargetColor::View(_));
+
+		if want_forward_plus && !self.modern_lighting_checked {
+			self.modern_lighting_checked = true;
+			let (v_layout, s_layout, i_layout) = crate::gpu::shadow_vertex_layouts();
+			self.modern_lighting = ModernLightingState::new(
+				&self.gpu,
+				&self.shared.morph_layout,
+				v_layout,
+				s_layout,
+				i_layout,
+			);
+		}
+		if want_hdr_post && !self.hdr_post_checked {
+			self.hdr_post_checked = true;
+			self.hdr_post = HdrPostProcessor::new(&self.gpu);
+		}
+		(
+			want_forward_plus && self.modern_lighting.is_some(),
+			want_hdr_post && self.hdr_post.is_some(),
+		)
+	}
+
+	fn plan_modern_render_graph(
+		&mut self,
+		use_forward_plus: bool,
+		use_hdr_post: bool,
+		size: [u32; 2],
+	) -> Option<(
+		crate::graph::CompiledGraph,
+		Vec<usize>,
+		crate::graph::ResourceId,
+		Vec<crate::graph::ResourceId>,
+	)> {
+		if !(use_forward_plus || use_hdr_post) {
+			return None;
+		}
+		let mut graph = RenderGraph::new();
+		if use_forward_plus && !self.world.settings.punctual_lights.is_empty() {
+			graph.add_pass("clustered_light_cull", PassKind::Compute, &[], &[], true);
+		}
+		if use_forward_plus && self.world.settings.shadows.enabled {
+			graph.add_pass("csm_shadows", PassKind::Render, &[], &[], true);
+		}
+		if use_hdr_post {
+			let hdr_res = graph.declare_texture(
+				"hdr_scene",
+				TransientTextureDesc::render_target(
+					size[0],
+					size[1],
+					wgpu::TextureFormat::Rgba16Float,
+				),
+			);
+			graph.add_pass("scene_hdr", PassKind::Render, &[], &[hdr_res], false);
+			let bloom_res = HdrPostProcessor::declare_graph_passes(
+				&mut graph,
+				hdr_res,
+				size,
+				&self.world.settings.post_process,
+			);
+			let compiled = graph.compile().expect("internal render graph is acyclic");
+			let slot_to_pool = self.rdg_pool.realize(self.gpu.device(), &compiled);
+			self.last_profile = FrameProfile {
+				pass_names: compiled.pass_names.clone(),
+				culled_passes: compiled.culled_passes,
+				logical_textures: compiled.logical_resource_count(),
+				physical_textures: compiled.physical_texture_count(),
+				gpu_timings: Vec::new(),
+			};
+			Some((compiled, slot_to_pool, hdr_res, bloom_res))
+		} else {
+			graph.add_pass("scene_forward_plus", PassKind::Render, &[], &[], true);
+			let compiled = graph.compile().expect("internal render graph is acyclic");
+			let logical_textures = compiled.logical_resource_count();
+			let physical_textures = compiled.physical_texture_count();
+			self.last_profile = FrameProfile {
+				pass_names: compiled.pass_names,
+				culled_passes: compiled.culled_passes,
+				logical_textures,
+				physical_textures,
+				gpu_timings: Vec::new(),
+			};
+			None
+		}
+	}
+}
+
+fn active_globals_bg<'a>(
+	cached_globals_bg: Option<&'a (u64, wgpu::BindGroup)>,
+	cached_mv_globals_bg: Option<&'a (u64, wgpu::BindGroup)>,
+	cached_occ_bg: Option<&'a (u64, bool, wgpu::TextureView, wgpu::BindGroup)>,
+	occluded: bool,
+	multiview: bool,
+) -> &'a wgpu::BindGroup {
+	if occluded {
+		&cached_occ_bg
+			.expect("occlusion globals bind group was prepared")
+			.3
+	} else if multiview {
+		&cached_mv_globals_bg
+			.expect("multiview globals bind group was prepared")
+			.1
+	} else {
+		&cached_globals_bg
+			.expect("globals bind group was prepared")
+			.1
+	}
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_pass_inner(
+	attachments: &Attachments,
+	instances: &Growable,
+	shadows: &Growable,
+	no_morphs: &wgpu::BindGroup,
+	encoder: &mut wgpu::CommandEncoder,
+	view: &wgpu::TextureView,
+	range: std::ops::Range<usize>,
+	frame: &FramePass<'_>,
+	timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
+) {
+	let (color_view, resolve) = match &attachments.color {
+		Some(msaa) => (msaa, Some(view)),
+		None => (view, None),
+	};
+
+	let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+		label: Some("leptoskit_3d"),
+		color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+			view: color_view,
+			depth_slice: None,
+			resolve_target: resolve,
+			ops: wgpu::Operations {
+				load: wgpu::LoadOp::Clear(frame.clear),
+				store: if resolve.is_some() {
+					wgpu::StoreOp::Discard
+				} else {
+					wgpu::StoreOp::Store
+				},
+			},
+		})],
+		depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+			view: &attachments.depth,
+			depth_ops: Some(wgpu::Operations {
+				load: wgpu::LoadOp::Clear(1.0),
+				store: wgpu::StoreOp::Discard,
+			}),
+			stencil_ops: frame.use_stencil.then_some(wgpu::Operations {
+				load: wgpu::LoadOp::Clear(0),
+				store: wgpu::StoreOp::Discard,
+			}),
+		}),
+		timestamp_writes,
+		occlusion_query_set: None,
+		multiview_mask: None,
+	});
+
+	for index in range {
+		let [x, y, w, h] = frame.views[index].viewport;
+		pass.set_viewport(x, y, w, h, 0.0, 1.0);
+
+		if let Some(background) = frame.background {
+			pass.set_pipeline(&frame.pipelines.background);
+			pass.set_bind_group(0, background, &[]);
+			pass.draw(0..3, 0..1);
+		}
+
+		let offset = (index as u64 * GLOBALS_STRIDE) as u32;
+		pass.set_bind_group(0, frame.globals, &[offset]);
+		record_view_draws_inner(instances, shadows, no_morphs, &mut pass, frame);
+	}
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_multiview_pass_inner(
+	attachments: Option<&Attachments>,
+	instances: &Growable,
+	shadows: &Growable,
+	no_morphs: &wgpu::BindGroup,
+	encoder: &mut wgpu::CommandEncoder,
+	color: &wgpu::TextureView,
+	external_depth: Option<&wgpu::TextureView>,
+	multiview_mask: Option<std::num::NonZeroU32>,
+	frame: &FramePass<'_>,
+	timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
+) {
+	let (color_view, resolve, depth_view, store_depth) = if let Some(ext_depth) = external_depth {
+		(color, None, ext_depth, true)
+	} else {
+		let attachments = attachments.expect("multiview attachments were prepared");
+		let (cv, res) = match &attachments.color {
+			Some(msaa) => (msaa, Some(color)),
+			None => (color, None),
+		};
+		(cv, res, &attachments.depth, false)
+	};
+
+	let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+		label: Some("leptoskit_3d multiview"),
+		color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+			view: color_view,
+			depth_slice: None,
+			resolve_target: resolve,
+			ops: wgpu::Operations {
+				load: wgpu::LoadOp::Clear(frame.clear),
+				store: if resolve.is_some() {
+					wgpu::StoreOp::Discard
+				} else {
+					wgpu::StoreOp::Store
+				},
+			},
+		})],
+		depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+			view: depth_view,
+			depth_ops: Some(wgpu::Operations {
+				load: wgpu::LoadOp::Clear(1.0),
+				store: if store_depth {
+					wgpu::StoreOp::Store
+				} else {
+					wgpu::StoreOp::Discard
+				},
+			}),
+			stencil_ops: frame.use_stencil.then_some(wgpu::Operations {
+				load: wgpu::LoadOp::Clear(0),
+				store: wgpu::StoreOp::Discard,
+			}),
+		}),
+		timestamp_writes,
+		occlusion_query_set: None,
+		multiview_mask,
+	});
+
+	let [x, y, w, h] = frame.views[0].viewport;
+	pass.set_viewport(x, y, w, h, 0.0, 1.0);
+
+	if let Some(background) = frame.background {
+		pass.set_pipeline(&frame.pipelines.background);
+		pass.set_bind_group(0, background, &[]);
+		pass.draw(0..3, 0..1);
+	}
+
+	pass.set_bind_group(0, frame.globals, &[]);
+	record_view_draws_inner(instances, shadows, no_morphs, &mut pass, frame);
+}
+
+fn record_view_draws_inner<'a>(
+	instances: &'a Growable,
+	shadows: &'a Growable,
+	no_morphs: &'a wgpu::BindGroup,
+	pass: &mut wgpu::RenderPass<'a>,
+	frame: &FramePass<'a>,
+) {
+	draw_meshes_inner(
+		instances,
+		no_morphs,
+		pass,
+		frame.pipelines,
+		frame.forward_plus,
+		frame.assets,
+		frame.draws,
+		frame.use_stencil,
+		|draw| !draw.variant.blend,
+	);
+
+	// After the opaque meshes, so most of the hull fails the depth
+	// test early, and before anything blended.
+	if let Some(outlines) = frame.outlines {
+		draw_outlines_inner(
+			instances,
+			no_morphs,
+			pass,
+			outlines,
+			frame.assets,
+			frame.draws,
+			frame.use_stencil,
+		);
+	}
+
+	if frame.shadow_count > 0
+		&& let Some(buffer) = &shadows.buffer
+	{
+		pass.set_pipeline(&frame.pipelines.shadow);
+		pass.set_vertex_buffer(0, buffer.slice(..));
+		pass.draw(0..4, 0..frame.shadow_count);
+	}
+
+	// After the shadows, which it covers: the knockout writes no
+	// depth, so a shadow drawn later would darken the paper.
+	if frame.use_stencil {
+		draw_knockout_inner(
+			instances,
+			no_morphs,
+			pass,
+			frame.knockout_solid,
+			frame.knockout_discard,
+			frame.occluded,
+			frame.assets,
+			frame.draws,
+		);
+	}
+	draw_meshes_inner(
+		instances,
+		no_morphs,
+		pass,
+		frame.pipelines,
+		frame.forward_plus,
+		frame.assets,
+		frame.draws,
+		false,
+		|draw| draw.variant.blend,
+	);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_meshes_inner<'a>(
+	instances: &'a Growable,
+	no_morphs: &'a wgpu::BindGroup,
+	pass: &mut wgpu::RenderPass<'a>,
+	pipelines: &'a Pipelines,
+	forward_plus: Option<&'a wgpu::BindGroup>,
+	assets: &'a [Arc<GpuAsset>],
+	draws: &[Draw],
+	write_stencil: bool,
+	include: impl Fn(&Draw) -> bool,
+) {
+	let Some(instances) = &instances.buffer else {
+		return;
+	};
+	let mut current: Option<Variant> = None;
+	let mut current_ref: Option<u8> = None;
+	let mut current_mat: Option<(usize, usize)> = None;
+	let mut current_asset: Option<usize> = None;
+	let mut current_vb0: Option<(usize, u64)> = None;
+	let mut current_skin: Option<(usize, u64)> = None;
+	let mut instances_bound = false;
+	let mut group3_bound = false;
+
+	for draw in draws.iter().filter(|draw| include(draw)) {
+		if current != Some(draw.variant) {
+			pass.set_pipeline(&pipelines.meshes[&draw.variant]);
+			current = Some(draw.variant);
+		}
+		if !group3_bound && let Some(fp_bg) = forward_plus {
+			pass.set_bind_group(3, fp_bg, &[]);
+			group3_bound = true;
+		}
+		if !instances_bound {
+			pass.set_vertex_buffer(1, instances.slice(..));
+			instances_bound = true;
+		}
+		if write_stencil && current_ref != Some(draw.stencil_ref) {
+			pass.set_stencil_reference(u32::from(draw.stencil_ref));
+			current_ref = Some(draw.stencil_ref);
+		}
+
+		let asset = &assets[draw.asset];
+
+		if current_mat != Some((draw.asset, draw.material)) {
+			pass.set_bind_group(1, &asset.materials[draw.material].bind_group, &[]);
+			current_mat = Some((draw.asset, draw.material));
+		}
+		if current_asset != Some(draw.asset) {
+			pass.set_bind_group(2, asset.morphs.as_ref().unwrap_or(no_morphs), &[]);
+			pass.set_index_buffer(asset.indices.slice(..), wgpu::IndexFormat::Uint32);
+			current_asset = Some(draw.asset);
+		}
+		if current_vb0 != Some((draw.asset, draw.vertex_offset)) {
+			pass.set_vertex_buffer(0, asset.vertices.slice(draw.vertex_offset..));
+			current_vb0 = Some((draw.asset, draw.vertex_offset));
+		}
+		if let (Some(offset), Some(skin)) = (draw.skin_offset, &asset.skin)
+			&& current_skin != Some((draw.asset, offset))
+		{
+			pass.set_vertex_buffer(2, skin.slice(offset..));
+			current_skin = Some((draw.asset, offset));
+		}
+
+		pass.draw_indexed(
+			draw.first_index..draw.first_index + draw.index_count,
+			0,
+			draw.instances.clone(),
+		);
+	}
+}
+
+/// Depth-only opaque caster draw pass for CSM directional cascades and local spot shadow tiles.
+fn draw_shadow_casters(
+	instances: &Growable,
+	no_morphs: &wgpu::BindGroup,
+	assets: &[Arc<GpuAsset>],
+	draws: &[Draw],
+	pass: &mut wgpu::RenderPass<'_>,
+	static_pipeline: &wgpu::RenderPipeline,
+	skinned_pipeline: &wgpu::RenderPipeline,
+) {
+	let Some(instances) = &instances.buffer else {
+		return;
+	};
+	let mut current_skinned: Option<bool> = None;
+	let mut current_asset: Option<usize> = None;
+	let mut current_vb0: Option<(usize, u64)> = None;
+	let mut current_skin: Option<(usize, u64)> = None;
+	let mut instances_bound = false;
+
+	for draw in draws.iter().filter(|draw| !draw.variant.blend) {
+		let skinned = draw.variant.skinned;
+		if current_skinned != Some(skinned) {
+			pass.set_pipeline(if skinned {
+				skinned_pipeline
+			} else {
+				static_pipeline
+			});
+			current_skinned = Some(skinned);
+		}
+		if !instances_bound {
+			pass.set_vertex_buffer(1, instances.slice(..));
+			instances_bound = true;
+		}
+		let asset = &assets[draw.asset];
+		if current_asset != Some(draw.asset) {
+			pass.set_bind_group(1, asset.morphs.as_ref().unwrap_or(no_morphs), &[]);
+			pass.set_index_buffer(asset.indices.slice(..), wgpu::IndexFormat::Uint32);
+			current_asset = Some(draw.asset);
+		}
+		if current_vb0 != Some((draw.asset, draw.vertex_offset)) {
+			pass.set_vertex_buffer(0, asset.vertices.slice(draw.vertex_offset..));
+			current_vb0 = Some((draw.asset, draw.vertex_offset));
+		}
+		if let (Some(offset), Some(skin)) = (draw.skin_offset, &asset.skin)
+			&& current_skin != Some((draw.asset, offset))
+		{
+			pass.set_vertex_buffer(2, skin.slice(offset..));
+			current_skin = Some((draw.asset, offset));
+		}
+		pass.draw_indexed(
+			draw.first_index..draw.first_index + draw.index_count,
+			0,
+			draw.instances.clone(),
+		);
+	}
+}
+
+fn draw_outlines_inner<'a>(
+	instances: &'a Growable,
+	no_morphs: &'a wgpu::BindGroup,
+	pass: &mut wgpu::RenderPass<'a>,
+	pipelines: &'a [wgpu::RenderPipeline; 4],
+	assets: &'a [Arc<GpuAsset>],
+	draws: &[Draw],
+	write_stencil: bool,
+) {
+	let Some(instances) = &instances.buffer else {
+		return;
+	};
+	let mut current: Option<(bool, bool)> = None;
+	let mut current_ref: Option<u8> = None;
+	let mut current_mat: Option<(usize, usize)> = None;
+	let mut current_asset: Option<usize> = None;
+	let mut current_vb0: Option<(usize, u64)> = None;
+	let mut current_ink: Option<(usize, u64)> = None;
+	let mut current_skin: Option<(usize, u64)> = None;
+	let mut instances_bound = false;
+
+	for draw in draws
+		.iter()
+		.filter(|draw| draw.outlined && !draw.variant.blend)
+	{
+		let key = (draw.variant.skinned, draw.variant.mirrored);
+
+		if current != Some(key) {
+			let slot = usize::from(key.0) + usize::from(key.1) * 2;
+			pass.set_pipeline(&pipelines[slot]);
+			current = Some(key);
+		}
+		if !instances_bound {
+			pass.set_vertex_buffer(1, instances.slice(..));
+			instances_bound = true;
+		}
+		if write_stencil && current_ref != Some(draw.stencil_ref) {
+			pass.set_stencil_reference(u32::from(draw.stencil_ref));
+			current_ref = Some(draw.stencil_ref);
+		}
+
+		let asset = &assets[draw.asset];
+
+		if current_mat != Some((draw.asset, draw.material)) {
+			pass.set_bind_group(1, &asset.materials[draw.material].bind_group, &[]);
+			current_mat = Some((draw.asset, draw.material));
+		}
+		if current_asset != Some(draw.asset) {
+			pass.set_bind_group(2, asset.morphs.as_ref().unwrap_or(no_morphs), &[]);
+			pass.set_index_buffer(asset.indices.slice(..), wgpu::IndexFormat::Uint32);
+			current_asset = Some(draw.asset);
+		}
+		if current_vb0 != Some((draw.asset, draw.vertex_offset)) {
+			pass.set_vertex_buffer(0, asset.vertices.slice(draw.vertex_offset..));
+			current_vb0 = Some((draw.asset, draw.vertex_offset));
+		}
+		if current_ink != Some((draw.asset, draw.ink_offset)) {
+			pass.set_vertex_buffer(2, asset.ink.slice(draw.ink_offset..));
+			current_ink = Some((draw.asset, draw.ink_offset));
+		}
+		if let (Some(offset), Some(skin)) = (draw.skin_offset, &asset.skin)
+			&& current_skin != Some((draw.asset, offset))
+		{
+			pass.set_vertex_buffer(3, skin.slice(offset..));
+			current_skin = Some((draw.asset, offset));
+		}
+
+		pass.draw_indexed(
+			draw.first_index..draw.first_index + draw.index_count,
+			0,
+			draw.instances.clone(),
+		);
+	}
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_knockout_inner<'a>(
+	instances: &'a Growable,
+	no_morphs: &'a wgpu::BindGroup,
+	pass: &mut wgpu::RenderPass<'a>,
+	solid: Option<&'a [wgpu::RenderPipeline; 6]>,
+	discard: Option<&'a [wgpu::RenderPipeline; 6]>,
+	occluded: bool,
+	assets: &'a [Arc<GpuAsset>],
+	draws: &[Draw],
+) {
+	let Some(instances) = &instances.buffer else {
+		return;
+	};
+	let mut current_pipeline: Option<(bool, usize)> = None;
+	let mut current_ref: Option<u8> = None;
+	let mut current_mat: Option<(usize, usize)> = None;
+	let mut current_asset: Option<usize> = None;
+	let mut current_vb0: Option<(usize, u64)> = None;
+	let mut current_normals: Option<(usize, bool, u64)> = None;
+	let mut current_skin: Option<(usize, u64)> = None;
+	let mut instances_bound = false;
+
+	for draw in draws.iter().filter(|draw| !draw.variant.blend) {
+		let Some(ko) = draw.knockout else {
+			continue;
+		};
+		let use_discard = occluded || ko.masked;
+		let cull_slot = if ko.open_edges {
+			2
+		} else {
+			usize::from(draw.variant.mirrored)
+		};
+		let slot = cull_slot * 2 + usize::from(draw.variant.skinned);
+
+		if current_pipeline != Some((use_discard, slot)) {
+			let set = if use_discard { discard } else { solid };
+			let Some(pipelines) = set else {
+				continue;
+			};
+			pass.set_pipeline(&pipelines[slot]);
+			current_pipeline = Some((use_discard, slot));
+		}
+		if !instances_bound {
+			pass.set_vertex_buffer(1, instances.slice(..));
+			instances_bound = true;
+		}
+		if current_ref != Some(draw.stencil_ref) {
+			pass.set_stencil_reference(u32::from(draw.stencil_ref));
+			current_ref = Some(draw.stencil_ref);
+		}
+
+		let asset = &assets[draw.asset];
+		let normals = if ko.open_edges {
+			asset.knockout.as_ref().unwrap_or(&asset.ink)
+		} else {
+			&asset.ink
+		};
+
+		if current_mat != Some((draw.asset, draw.material)) {
+			pass.set_bind_group(1, &asset.materials[draw.material].bind_group, &[]);
+			current_mat = Some((draw.asset, draw.material));
+		}
+		if current_asset != Some(draw.asset) {
+			pass.set_bind_group(2, asset.morphs.as_ref().unwrap_or(no_morphs), &[]);
+			pass.set_index_buffer(asset.indices.slice(..), wgpu::IndexFormat::Uint32);
+			current_asset = Some(draw.asset);
+		}
+		if current_vb0 != Some((draw.asset, draw.vertex_offset)) {
+			pass.set_vertex_buffer(0, asset.vertices.slice(draw.vertex_offset..));
+			current_vb0 = Some((draw.asset, draw.vertex_offset));
+		}
+		if current_normals != Some((draw.asset, ko.open_edges, draw.ink_offset)) {
+			pass.set_vertex_buffer(2, normals.slice(draw.ink_offset..));
+			current_normals = Some((draw.asset, ko.open_edges, draw.ink_offset));
+		}
+		if let (Some(offset), Some(skin)) = (draw.skin_offset, &asset.skin)
+			&& current_skin != Some((draw.asset, offset))
+		{
+			pass.set_vertex_buffer(3, skin.slice(offset..));
+			current_skin = Some((draw.asset, offset));
+		}
+
+		pass.draw_indexed(
+			draw.first_index..draw.first_index + draw.index_count,
+			0,
+			draw.instances.clone(),
+		);
 	}
 }
 

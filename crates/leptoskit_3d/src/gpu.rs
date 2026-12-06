@@ -405,6 +405,54 @@ const _: () = {
 	assert!(size_of::<InstanceRecord>() == 144);
 };
 
+const SHADOW_VERTEX_ATTRS: [wgpu::VertexAttribute; 2] =
+	wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
+const SHADOW_SKIN_ATTRS: [wgpu::VertexAttribute; 2] =
+	wgpu::vertex_attr_array![12 => Uint16x4, 13 => Unorm16x4];
+const SHADOW_INSTANCE_ATTRS: [wgpu::VertexAttribute; 5] = [
+	wgpu::VertexAttribute {
+		format: wgpu::VertexFormat::Float32x4,
+		offset: 0,
+		shader_location: 4,
+	},
+	wgpu::VertexAttribute {
+		format: wgpu::VertexFormat::Float32x4,
+		offset: 16,
+		shader_location: 5,
+	},
+	wgpu::VertexAttribute {
+		format: wgpu::VertexFormat::Float32x4,
+		offset: 32,
+		shader_location: 6,
+	},
+	wgpu::VertexAttribute {
+		format: wgpu::VertexFormat::Float32x4,
+		offset: 48,
+		shader_location: 7,
+	},
+	wgpu::VertexAttribute {
+		format: wgpu::VertexFormat::Uint32x4,
+		offset: 112,
+		shader_location: 11,
+	},
+];
+
+/// Vertex, skin, and instance buffer layouts for depth-only CSM & local shadow passes.
+pub(crate) fn shadow_vertex_layouts() -> (
+	wgpu::VertexBufferLayout<'static>,
+	wgpu::VertexBufferLayout<'static>,
+	wgpu::VertexBufferLayout<'static>,
+) {
+	(
+		buffer_layout::<crate::asset::Vertex>(wgpu::VertexStepMode::Vertex, &SHADOW_VERTEX_ATTRS),
+		buffer_layout::<crate::asset::SkinVertex>(wgpu::VertexStepMode::Vertex, &SHADOW_SKIN_ATTRS),
+		buffer_layout::<crate::upload::InstanceRecord>(
+			wgpu::VertexStepMode::Instance,
+			&SHADOW_INSTANCE_ATTRS,
+		),
+	)
+}
+
 /// Hardware single-pass stereo `MULTIVIEW` shader and layouts, created lazily
 /// only on devices that enable `wgpu::Features::MULTIVIEW` and render a
 /// [`TargetColor::Multiview`](crate::TargetColor::Multiview) target.
@@ -412,6 +460,13 @@ pub(crate) struct MultiviewShared {
 	pub globals_layout: wgpu::BindGroupLayout,
 	mesh_layout: wgpu::PipelineLayout,
 	shadow_layout: wgpu::PipelineLayout,
+	mesh_shader: wgpu::ShaderModule,
+}
+
+/// Modern Forward+ shader and pipeline layout with `@group(3)` CSM shadows
+/// and 3D Clustered Forward+ punctual lights, created lazily on `RenderTier::Modern`.
+pub(crate) struct ForwardPlusShared {
+	mesh_layout: wgpu::PipelineLayout,
 	mesh_shader: wgpu::ShaderModule,
 }
 
@@ -545,6 +600,7 @@ pub(crate) struct Shared {
 	shadow_layout: wgpu::PipelineLayout,
 	background_pipeline_layout: wgpu::PipelineLayout,
 	multiview: OnceLock<MultiviewShared>,
+	forward_plus: OnceLock<ForwardPlusShared>,
 	pub environment: wgpu::TextureView,
 	pub irradiance: [[f32; 4]; 9],
 	pub linear_sampler: wgpu::Sampler,
@@ -556,8 +612,14 @@ pub(crate) struct Shared {
 	assets: Mutex<UploadedAssets>,
 }
 
-/// Cache key for compiled render pipelines: `(target_format, samples, stencil, multiview_mask)`.
-type PipelineKey = (wgpu::TextureFormat, u32, bool, Option<std::num::NonZeroU32>);
+/// Cache key for compiled render pipelines: `(target_format, samples, stencil, multiview_mask, forward_plus)`.
+type PipelineKey = (
+	wgpu::TextureFormat,
+	u32,
+	bool,
+	Option<std::num::NonZeroU32>,
+	bool,
+);
 
 /// Uploaded copies by the address of the asset they copy, with a weak
 /// reference that tells when no scene holds it any more.
@@ -826,10 +888,41 @@ impl Shared {
 			shadow_layout,
 			background_pipeline_layout,
 			multiview: OnceLock::new(),
+			forward_plus: OnceLock::new(),
 			linear_sampler,
 			pipelines: Mutex::new(HashMap::new()),
 			assets: Mutex::new(HashMap::new()),
 		}
+	}
+
+	/// Lazily creates the Modern Forward+ shader and 4-group pipeline layout.
+	fn forward_plus(
+		&self,
+		device: &wgpu::Device,
+		group3_layout: &wgpu::BindGroupLayout,
+	) -> &ForwardPlusShared {
+		self.forward_plus.get_or_init(|| {
+			let mesh_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+				label: Some("leptoskit_3d forward+ meshes"),
+				bind_group_layouts: &[
+					Some(&self.globals_layout),
+					Some(&self.material_layout),
+					Some(&self.morph_layout),
+					Some(group3_layout),
+				],
+				immediate_size: 0,
+			});
+			let mesh_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+				label: Some("leptoskit_3d forward+ meshes"),
+				source: wgpu::ShaderSource::Wgsl(
+					crate::lighting::forward_plus_shader_source().into(),
+				),
+			});
+			ForwardPlusShared {
+				mesh_layout,
+				mesh_shader,
+			}
+		})
 	}
 
 	/// Lazily creates the hardware `MULTIVIEW` stereo shader and layouts.
@@ -893,9 +986,30 @@ impl Shared {
 			.lock()
 			.unwrap_or_else(std::sync::PoisonError::into_inner);
 		pipelines
-			.entry((format, samples, stencil, multiview_mask))
+			.entry((format, samples, stencil, multiview_mask, false))
 			.or_insert_with(|| {
-				Arc::new(self.compile(device, format, samples, stencil, multiview_mask))
+				Arc::new(self.compile(device, format, samples, stencil, multiview_mask, None))
+			})
+			.clone()
+	}
+
+	/// Forward+ pipelines (`@group(3)` CSM shadows + 3D Clustered Forward+ punctual lights).
+	pub fn forward_plus_pipelines(
+		&self,
+		device: &wgpu::Device,
+		group3_layout: &wgpu::BindGroupLayout,
+		format: wgpu::TextureFormat,
+		samples: u32,
+		stencil: bool,
+	) -> Arc<Pipelines> {
+		let mut pipelines = self
+			.pipelines
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner);
+		pipelines
+			.entry((format, samples, stencil, None, true))
+			.or_insert_with(|| {
+				Arc::new(self.compile(device, format, samples, stencil, None, Some(group3_layout)))
 			})
 			.clone()
 	}
@@ -939,7 +1053,7 @@ impl Shared {
 	}
 
 	/// Compiles every pipeline for one target format, sample count, and
-	/// optional hardware stereo `multiview_mask`.
+	/// optional hardware stereo `multiview_mask` or Forward+ `@group(3)` layout.
 	fn compile(
 		&self,
 		device: &wgpu::Device,
@@ -947,6 +1061,7 @@ impl Shared {
 		samples: u32,
 		stencil: bool,
 		multiview_mask: Option<std::num::NonZeroU32>,
+		forward_plus_group3: Option<&wgpu::BindGroupLayout>,
 	) -> Pipelines {
 		let multisample = wgpu::MultisampleState {
 			count: samples,
@@ -972,6 +1087,7 @@ impl Shared {
 							multisample,
 							stencil,
 							multiview_mask,
+							forward_plus_group3,
 							variant,
 						),
 					)
@@ -988,6 +1104,7 @@ impl Shared {
 		}
 	}
 
+	#[allow(clippy::too_many_arguments)]
 	fn mesh_pipeline(
 		&self,
 		device: &wgpu::Device,
@@ -995,6 +1112,7 @@ impl Shared {
 		multisample: wgpu::MultisampleState,
 		stencil: bool,
 		multiview_mask: Option<std::num::NonZeroU32>,
+		forward_plus_group3: Option<&wgpu::BindGroupLayout>,
 		variant: Variant,
 	) -> wgpu::RenderPipeline {
 		let vertex =
@@ -1027,6 +1145,9 @@ impl Shared {
 		let (layout, shader) = if multiview_mask.is_some() {
 			let mv = self.multiview(device);
 			(&mv.mesh_layout, &mv.mesh_shader)
+		} else if let Some(group3) = forward_plus_group3 {
+			let fp = self.forward_plus(device, group3);
+			(&fp.mesh_layout, &fp.mesh_shader)
 		} else {
 			(&self.mesh_layout, &self.mesh_shader)
 		};

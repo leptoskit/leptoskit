@@ -90,6 +90,12 @@ pub const MAX_FADE_PX: f32 = 64.0;
 pub const MAX_SIDE_WEIGHT: f32 = 4.0;
 /// The finest wobble noise grid, in cells per metre.
 pub const MAX_WOBBLE_FREQUENCY: f32 = 128.0;
+/// The most dynamic punctual lights in one scene.
+pub const MAX_PUNCTUAL_LIGHTS: usize = 1024;
+/// The widest Cascaded Shadow Map per cascade, in texels.
+pub const MAX_CSM_RESOLUTION: u32 = 4096;
+/// The narrowest Cascaded Shadow Map per cascade, in texels.
+pub const MIN_CSM_RESOLUTION: u32 = 256;
 
 /// A finite value clamped to `[min, max]`; an infinity or NaN becomes the
 /// bound closest to zero.
@@ -490,12 +496,128 @@ impl Op {
 				x: unit(x),
 				y: unit(y),
 			},
+			Self::SetPostProcess(cfg) => Self::SetPostProcess(cfg.sanitized()),
+			Self::SetPunctualLights(mut lights) => {
+				lights.truncate(MAX_PUNCTUAL_LIGHTS);
+				for light in &mut lights {
+					*light = light.sanitized();
+				}
+				Self::SetPunctualLights(lights)
+			}
+			Self::SetShadows(cfg) => Self::SetShadows(cfg.sanitized()),
+			Self::SetEnvironmentProbe(probe) => {
+				Self::SetEnvironmentProbe(probe.map(EnvironmentProbe::sanitized))
+			}
 			op @ (Self::UnloadAsset { .. }
 			| Self::Spawn { .. }
 			| Self::Remove { .. }
 			| Self::SetVisible { .. }
 			| Self::SetShadow { .. }
 			| Self::SetBackdrop(_)) => op,
+		}
+	}
+}
+
+impl PostProcessConfig {
+	/// Bounds bloom, auto-exposure, and tonemap parameters to safe GPU values.
+	#[must_use]
+	pub fn sanitized(self) -> Self {
+		let min_ev = bounded(self.auto_exposure.min_ev, -16.0, 16.0);
+		let max_ev = bounded(self.auto_exposure.max_ev, min_ev + 0.1, 20.0);
+		Self {
+			hdr: self.hdr,
+			tonemap: self.tonemap,
+			bloom: BloomConfig {
+				enabled: self.bloom.enabled,
+				threshold: bounded(self.bloom.threshold, 0.0, MAX_INTENSITY),
+				soft_knee: unit(self.bloom.soft_knee),
+				intensity: bounded(self.bloom.intensity, 0.0, 8.0),
+				mip_count: self.bloom.mip_count.clamp(1, 6),
+			},
+			auto_exposure: AutoExposureConfig {
+				enabled: self.auto_exposure.enabled,
+				min_ev,
+				max_ev,
+				adaptation_speed_up: bounded(self.auto_exposure.adaptation_speed_up, 0.05, 50.0),
+				adaptation_speed_down: bounded(
+					self.auto_exposure.adaptation_speed_down,
+					0.05,
+					50.0,
+				),
+				key_value: bounded(self.auto_exposure.key_value, 0.01, 2.0),
+			},
+		}
+	}
+}
+
+impl PunctualLight {
+	/// Bounds position, unit direction, cone angles, color, intensity, and range.
+	#[must_use]
+	pub fn sanitized(self) -> Self {
+		let kind = match self.kind {
+			PunctualLightKind::Point => PunctualLightKind::Point,
+			PunctualLightKind::Spot {
+				inner_cone,
+				outer_cone,
+			} => {
+				let outer = bounded(outer_cone, 0.01, std::f32::consts::FRAC_PI_2 - 0.01);
+				let inner = bounded(inner_cone, 0.0, outer);
+				PunctualLightKind::Spot {
+					inner_cone: inner,
+					outer_cone: outer,
+				}
+			}
+			PunctualLightKind::AreaRect { width, height } => PunctualLightKind::AreaRect {
+				width: bounded(width, 0.01, 1000.0),
+				height: bounded(height, 0.01, 1000.0),
+			},
+		};
+		Self {
+			kind,
+			position: coordinates(self.position),
+			direction: direction(self.direction, [0.0, -1.0, 0.0]),
+			color: self.color.map(|c| bounded(c, 0.0, 100.0)),
+			intensity: bounded(self.intensity, 0.0, MAX_INTENSITY),
+			range: bounded(self.range, 0.05, MAX_FAR),
+			casts_shadow: self.casts_shadow,
+		}
+	}
+}
+
+impl ShadowConfig {
+	/// Bounds cascade count, texture resolution, split lambda, and biases.
+	#[must_use]
+	pub fn sanitized(self) -> Self {
+		let resolution = self
+			.resolution
+			.clamp(MIN_CSM_RESOLUTION, MAX_CSM_RESOLUTION)
+			.next_power_of_two()
+			.min(MAX_CSM_RESOLUTION);
+		Self {
+			enabled: self.enabled,
+			cascades: self.cascades.clamp(1, 4),
+			resolution,
+			max_distance: bounded(self.max_distance, 1.0, MAX_FAR),
+			split_lambda: unit(self.split_lambda),
+			depth_bias: bounded(self.depth_bias, 0.0, 0.05),
+			normal_bias: bounded(self.normal_bias, 0.0, 1.0),
+			pcf_radius: bounded(self.pcf_radius, 0.0, 8.0),
+			pcss_light_size: bounded(self.pcss_light_size, 0.0, 10.0),
+		}
+	}
+}
+
+impl EnvironmentProbe {
+	/// Bounds spherical-harmonic irradiance coefficients and intensity to finite values.
+	#[must_use]
+	pub fn sanitized(self) -> Self {
+		let mut sh = [[0.0_f32; 3]; 9];
+		for (dst, src) in sh.iter_mut().zip(self.sh.iter()) {
+			*dst = src.map(|c| bounded(c, -MAX_INTENSITY, MAX_INTENSITY));
+		}
+		Self {
+			sh,
+			intensity: bounded(self.intensity, 0.0, MAX_EXPOSURE),
 		}
 	}
 }

@@ -4030,3 +4030,355 @@ fn single_pass_multiview_matches_two_pass_stereo_and_exports_depth() {
 		"expected stored depth < 1.0 in eye 1 depth swapchain, got {min_depth}"
 	);
 }
+
+#[test]
+fn csm_real_shadows_darken_occluded_receiver() {
+	let Some(gpu) = gpu() else { return };
+	if !gpu.capabilities().is_modern() {
+		return;
+	}
+
+	let mut renderer = renderer(gpu);
+	// Large neutral back wall at z = -1.5 facing +Z, with a blocking cube in front at z = 0.0.
+	spawn(
+		&mut renderer,
+		1,
+		1,
+		&fixture::flat_quad([-4.0, -4.0], [4.0, 4.0], -1.5, "wall"),
+	);
+	spawn(&mut renderer, 2, 2, &fixture::lit_cube());
+	renderer.world_mut().apply([
+		Op::SetTransform {
+			node: NodeId(2),
+			transform: Transform::from_translation(0.0, 0.0, 0.2).with_scale(0.55),
+		},
+		Op::SetCamera {
+			transform: Transform::from_translation(0.0, 0.0, 3.8),
+			fov_y: 0.9,
+			near: 0.1,
+			far: 50.0,
+		},
+		Op::SetLight(Light {
+			// Light travelling toward -Z (along camera view) casts shadow straight onto wall behind cube,
+			// shifted slightly right (+X) so shadow is clearly visible beside the occluder!
+			direction: [0.45, -0.2, -1.0],
+			color: [1.0, 1.0, 1.0],
+			intensity: 4.0,
+			ambient: 0.15,
+			shadow: 0.0,
+			camera_space: false,
+		}),
+		Op::SetShadows(ShadowConfig {
+			enabled: true,
+			cascades: 4,
+			resolution: 512,
+			max_distance: 30.0,
+			depth_bias: 0.001,
+			normal_bias: 0.02,
+			pcf_radius: 1.5,
+			..ShadowConfig::default()
+		}),
+	]);
+	renderer.advance(0.0);
+	let shadowed = draw(&mut renderer);
+	assert!(
+		renderer
+			.last_frame_profile()
+			.pass_names
+			.iter()
+			.any(|n| n == "csm_shadows"),
+		"RenderGraph must record csm_shadows pass"
+	);
+
+	// Disable shadows and render reference; shadow pixels on the right side of the cube must brighten.
+	renderer.world_mut().apply([Op::SetShadows(ShadowConfig {
+		enabled: false,
+		..ShadowConfig::default()
+	})]);
+	let unshadowed = draw(&mut renderer);
+
+	let mut darkened_pixels = 0_usize;
+	for y in 12..SIZE - 12 {
+		for x in (SIZE / 2 + 8)..SIZE - 8 {
+			let s = shadowed.at(x, y);
+			let u = unshadowed.at(x, y);
+			if u[0] > 80 && i32::from(u[0]) - i32::from(s[0]) > 40 {
+				darkened_pixels += 1;
+			}
+		}
+	}
+	assert!(
+		darkened_pixels > 40,
+		"expected real CSM shadow to darken >40 receiver pixels, got {darkened_pixels}"
+	);
+}
+
+#[test]
+fn clustered_forward_plus_point_and_spot_lights_illuminate_distinct_regions() {
+	let Some(gpu) = gpu() else { return };
+	if !gpu.capabilities().is_modern() {
+		return;
+	}
+
+	let mut renderer = renderer(gpu);
+	spawn(
+		&mut renderer,
+		1,
+		1,
+		&fixture::flat_quad([-4.0, -4.0], [4.0, 4.0], 0.0, "wall"),
+	);
+	renderer.world_mut().apply([
+		Op::SetCamera {
+			transform: Transform::from_translation(0.0, 0.0, 4.0),
+			fov_y: 0.9,
+			near: 0.1,
+			far: 50.0,
+		},
+		// Turn off sun & ambient so ONLY clustered punctual lights illuminate the wall.
+		Op::SetLight(Light {
+			direction: [0.0, -1.0, 0.0],
+			color: [1.0, 1.0, 1.0],
+			intensity: 0.0,
+			ambient: 0.0,
+			shadow: 0.0,
+			camera_space: false,
+		}),
+		Op::SetPunctualLights(vec![
+			PunctualLight::point([-1.2, 0.0, 0.8], [1.0, 0.05, 0.05], 8.0, 3.0),
+			PunctualLight::spot(
+				[1.2, 0.0, 1.2],
+				[0.0, 0.0, -1.0],
+				[0.05, 0.1, 1.0],
+				12.0,
+				4.0,
+				0.25,
+				0.55,
+			),
+		]),
+	]);
+	renderer.advance(0.0);
+	let img = draw(&mut renderer);
+	assert!(
+		renderer
+			.last_frame_profile()
+			.pass_names
+			.iter()
+			.any(|n| n == "clustered_light_cull")
+	);
+
+	let left = img.at(SIZE / 4, SIZE / 2);
+	let right = img.at(SIZE * 3 / 4, SIZE / 2);
+	assert!(
+		left[0] > 90 && left[0] > left[2].saturating_add(50),
+		"left side must be lit red by PointLight, got {left:?}"
+	);
+	assert!(
+		right[2] > 90 && right[2] > right[0].saturating_add(50),
+		"right side must be lit blue by SpotLight, got {right:?}"
+	);
+}
+
+#[test]
+fn hdr_bloom_agx_aces_and_auto_exposure_render_via_render_graph() {
+	let Some(gpu) = gpu() else { return };
+	if !gpu.capabilities().is_modern() || !gpu.capabilities().supports_hdr_rgba16f_render {
+		return;
+	}
+
+	let mut renderer = renderer(gpu);
+	renderer.set_gpu_profiling(true);
+	spawn(&mut renderer, 1, 1, &fixture::lit_sphere(24, None));
+	renderer.world_mut().apply([
+		Op::SetBackdrop(Backdrop::Color([0.0, 0.0, 0.0, 1.0])),
+		Op::SetTransform {
+			node: NodeId(1),
+			transform: Transform::from_translation(0.0, 0.0, 0.0).with_scale(0.35),
+		},
+		Op::SetCamera {
+			transform: Transform::from_translation(0.0, 0.0, 3.0),
+			fov_y: 0.9,
+			near: 0.1,
+			far: 50.0,
+		},
+		Op::SetMaterial {
+			node: NodeId(1),
+			part: None,
+			material: MaterialOverride {
+				emissive: Some([1.0, 0.6, 0.1]),
+				emissive_strength: Some(12.0),
+				..MaterialOverride::default()
+			},
+		},
+		Op::SetPostProcess(PostProcessConfig {
+			hdr: true,
+			tonemap: ToneMapper::AgX,
+			bloom: BloomConfig {
+				enabled: true,
+				threshold: 1.0,
+				soft_knee: 0.5,
+				intensity: 0.9,
+				mip_count: 4,
+			},
+			auto_exposure: AutoExposureConfig {
+				enabled: true,
+				..AutoExposureConfig::default()
+			},
+		}),
+	]);
+	renderer.advance(1.0 / 60.0);
+	let bloom_agx = draw(&mut renderer);
+	let profile = renderer.last_frame_profile().clone();
+	assert!(profile.pass_names.iter().any(|n| n == "hdr_composite"));
+	assert!(
+		profile
+			.pass_names
+			.iter()
+			.any(|n| n == "auto_exposure_histogram")
+	);
+	assert!(profile.physical_textures > 0);
+	// Check halo outside the small center sphere (radius ~0.35 -> ~20px at SIZE=96) has glow!
+	let halo = bloom_agx.at(SIZE / 2 + 12, SIZE / 2);
+	assert!(
+		halo[0] > 10,
+		"expected Dual-Kawase HDR bloom halo outside emissive sphere, got {halo:?}"
+	);
+
+	// Also verify ACES Fitted tonemapper renders cleanly without Bloom.
+	renderer
+		.world_mut()
+		.apply([Op::SetPostProcess(PostProcessConfig {
+			hdr: true,
+			tonemap: ToneMapper::AcesFitted,
+			bloom: BloomConfig::default(),
+			auto_exposure: AutoExposureConfig::default(),
+		})]);
+	let no_bloom_aces = draw(&mut renderer);
+	let center = no_bloom_aces.at(SIZE / 2, SIZE / 2);
+	let halo_off = no_bloom_aces.at(SIZE / 2 + 12, SIZE / 2);
+	assert!(
+		center[0] > 180,
+		"emissive core should stay bright under ACES, got {center:?}"
+	);
+	assert!(
+		halo[0] > halo_off[0] + 8,
+		"bloom halo ({halo:?}) must brighten dark surround over no-bloom ({halo_off:?})"
+	);
+}
+
+#[test]
+fn gpu_baked_hdr_ibl_and_ar_probe_tint_surface() {
+	let Some(gpu) = gpu() else { return };
+	if !gpu.capabilities().is_modern() {
+		return;
+	}
+
+	let mut renderer = renderer(gpu);
+	spawn(&mut renderer, 1, 1, &fixture::lit_sphere(24, None));
+	renderer.world_mut().apply([Op::SetLight(Light {
+		direction: [0.0, -1.0, 0.0],
+		color: [1.0, 1.0, 1.0],
+		intensity: 0.0,
+		ambient: 1.5,
+		shadow: 0.0,
+		camera_space: false,
+	})]);
+	renderer.advance(0.0);
+
+	// Encode and decode a warm-orange Radiance .hdr sky and bake on GPU!
+	let warm_hdr = HdrImage::procedural_sky(
+		[2.0, 0.5, 0.05],
+		[1.8, 0.4, 0.05],
+		[0.6, 0.15, 0.02],
+		[0.0, 1.0, 0.0],
+		[2.0, 0.6, 0.1],
+		4.0,
+		64,
+		32,
+	);
+	let decoded = HdrImage::from_radiance_hdr(&warm_hdr.to_radiance_hdr()).expect("valid HDR");
+	assert!(renderer.bake_and_set_environment(&decoded, 32).is_some());
+	let warm_img = draw(&mut renderer);
+	let warm_px = warm_img.at(SIZE / 2, SIZE / 2);
+	assert!(
+		warm_px[0] > warm_px[2].saturating_add(40),
+		"warm HDR IBL must tint sphere orange/red, got {warm_px:?}"
+	);
+
+	// Now push a live cool-blue AR spherical-harmonic probe and verify the shift.
+	let mut cool_probe = EnvironmentProbe::default();
+	cool_probe.sh[0] = [0.05, 0.15, 1.8];
+	renderer
+		.world_mut()
+		.apply([Op::SetEnvironmentProbe(Some(cool_probe))]);
+	let cool_img = draw(&mut renderer);
+	let cool_px = cool_img.at(SIZE / 2, SIZE / 2);
+	assert!(
+		cool_px[2] > cool_px[0].saturating_add(40),
+		"cool AR probe must tint sphere blue, got {cool_px:?}"
+	);
+}
+
+#[test]
+fn protocol_round_trips_modern_lighting_shadows_post_and_probe_ops() {
+	let ops = vec![
+		Op::SetPostProcess(PostProcessConfig {
+			hdr: true,
+			tonemap: ToneMapper::AgX,
+			bloom: BloomConfig {
+				enabled: true,
+				threshold: 1.2,
+				soft_knee: 0.4,
+				intensity: 0.35,
+				mip_count: 5,
+			},
+			auto_exposure: AutoExposureConfig {
+				enabled: true,
+				min_ev: -3.0,
+				max_ev: 7.0,
+				adaptation_speed_up: 2.5,
+				adaptation_speed_down: 1.2,
+				key_value: 0.18,
+			},
+		}),
+		Op::SetPunctualLights(vec![
+			PunctualLight::point([1.0, 2.0, 3.0], [1.0, 0.8, 0.6], 10.0, 8.0),
+			PunctualLight::spot(
+				[0.0, 5.0, 0.0],
+				[0.0, -1.0, 0.0],
+				[0.2, 0.4, 1.0],
+				20.0,
+				12.0,
+				0.3,
+				0.6,
+			)
+			.with_shadow(true),
+			PunctualLight::area_rect(
+				[0.0, 3.0, 2.0],
+				[0.0, 0.0, -1.0],
+				[1.0, 1.0, 1.0],
+				6.0,
+				10.0,
+				2.0,
+				1.0,
+			),
+		]),
+		Op::SetShadows(ShadowConfig {
+			enabled: true,
+			cascades: 4,
+			resolution: 1024,
+			max_distance: 80.0,
+			split_lambda: 0.7,
+			depth_bias: 0.0008,
+			normal_bias: 0.025,
+			pcf_radius: 2.0,
+			pcss_light_size: 0.5,
+		}),
+		Op::SetEnvironmentProbe(Some(EnvironmentProbe {
+			sh: [[0.5, 0.6, 0.7]; 9],
+			intensity: 1.25,
+		})),
+	];
+	let encoded = encode_ops(&ops);
+	let decoded = decode_ops(&encoded).expect("valid encoded ops");
+	assert_eq!(decoded, ops);
+}

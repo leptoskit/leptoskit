@@ -40,10 +40,18 @@ pub mod gltf;
 
 #[cfg(feature = "renderer")]
 mod gpu;
+#[cfg(feature = "renderer")]
+pub mod graph;
 #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
 pub mod host;
 #[cfg(feature = "renderer")]
+pub mod ibl;
+#[cfg(feature = "renderer")]
 mod image;
+#[cfg(feature = "renderer")]
+pub mod lighting;
+#[cfg(feature = "renderer")]
+mod post;
 #[cfg(feature = "renderer")]
 mod raycast;
 
@@ -81,8 +89,48 @@ pub use gpu::GpuDevice;
 pub use gpu::RenderTier;
 #[cfg(feature = "renderer")]
 pub use gpu::multiview_shader_source;
+#[cfg(feature = "renderer")]
+pub use graph::CompiledGraph;
+#[cfg(feature = "renderer")]
+pub use graph::FrameProfile;
+#[cfg(feature = "renderer")]
+pub use graph::GraphError;
+#[cfg(feature = "renderer")]
+pub use graph::PassKind;
+#[cfg(feature = "renderer")]
+pub use graph::PassTiming;
+#[cfg(feature = "renderer")]
+pub use graph::RenderGraph;
+#[cfg(feature = "renderer")]
+pub use graph::ResourceId;
+#[cfg(feature = "renderer")]
+pub use graph::TransientTextureDesc;
+#[cfg(feature = "renderer")]
+pub use ibl::BakedEnvironment;
+#[cfg(feature = "renderer")]
+pub use ibl::HdrImage;
+#[cfg(feature = "renderer")]
+pub use ibl::IblBaker;
+#[cfg(feature = "renderer")]
+pub use ibl::IblError;
+#[cfg(feature = "renderer")]
+pub use ibl::ibl_shader_source;
+#[cfg(feature = "renderer")]
+pub use lighting::CsmCascades;
+#[cfg(feature = "renderer")]
+pub use lighting::clustered_shader_source;
+#[cfg(feature = "renderer")]
+pub use lighting::compute_csm_cascades;
+#[cfg(feature = "renderer")]
+pub use lighting::compute_spot_shadow_matrix;
+#[cfg(feature = "renderer")]
+pub use lighting::csm_shader_source;
+#[cfg(feature = "renderer")]
+pub use lighting::forward_plus_shader_source;
 pub use pointer::PointerInput;
 pub use pointer::PointerPhase;
+#[cfg(feature = "renderer")]
+pub use post::post_shader_source;
 pub use protocol::*;
 #[cfg(feature = "renderer")]
 pub use renderer::*;

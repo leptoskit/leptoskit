@@ -646,7 +646,12 @@ fn fs_mesh(in: Varyings, @builtin(front_facing) front: bool) -> @location(0) vec
 		color += in.rim.rgb * in.rim.w * rim;
 	}
 
-	color = tonemap(color * globals.params.x);
+	// Skip inline tonemapping when rendering into an Rgba16Float HDR target
+	// (`globals.params.y < -0.5`) so downstream bloom, auto-exposure, and
+	// filmic tonemapping operate on linear scene radiance.
+	if (globals.params.y >= -0.5) {
+		color = tonemap(color * globals.params.x);
+	}
 	// Ink drawn on the surface, in the part's ink colour exactly: hatching in
 	// the darkest band and the inner line. Both conditions are uniform, so
 	// the inner line's derivatives are too.

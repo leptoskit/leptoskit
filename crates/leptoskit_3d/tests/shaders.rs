@@ -160,6 +160,53 @@ fn multiview_shader_translates_for_msl_spv_and_hlsl() {
 }
 
 #[test]
+fn modern_tier_shaders_translate_for_msl_spv_and_hlsl() {
+	let forward_plus = leptoskit_3d::forward_plus_shader_source();
+	let shaders: [(&str, &str); 5] = [
+		("post.wgsl", leptoskit_3d::post_shader_source()),
+		("clustered.wgsl", leptoskit_3d::clustered_shader_source()),
+		("shadow_csm.wgsl", leptoskit_3d::csm_shader_source()),
+		("ibl.wgsl", leptoskit_3d::ibl_shader_source()),
+		("shader_forward_plus.wgsl", &forward_plus),
+	];
+
+	for (name, source) in shaders {
+		let module = naga::front::wgsl::parse_str(source)
+			.unwrap_or_else(|error| panic!("{}", error.emit_to_string_with_path(source, name)));
+		let info = Validator::new(
+			ValidationFlags::all(),
+			Capabilities::SHADER_FLOAT16_IN_FLOAT32,
+		)
+		.validate(&module)
+		.unwrap_or_else(|error| panic!("{}", error.emit_to_string_with_path(source, name)));
+
+		msl::write_string(
+			&module,
+			&info,
+			&msl::Options {
+				lang_version: (2, 3),
+				..msl::Options::default()
+			},
+			&msl::PipelineOptions::default(),
+		)
+		.unwrap_or_else(|error| panic!("{name} as MSL: {error}"));
+		spv::write_vec(&module, &info, &spv::Options::default(), None)
+			.unwrap_or_else(|error| panic!("{name} as SPIR-V: {error}"));
+		let mut hlsl_source = String::new();
+		hlsl::Writer::new(
+			&mut hlsl_source,
+			&hlsl::Options {
+				shader_model: hlsl::ShaderModel::V6_0,
+				..hlsl::Options::default()
+			},
+			&hlsl::PipelineOptions::default(),
+		)
+		.write(&module, &info, None)
+		.unwrap_or_else(|error| panic!("{name} as HLSL: {error}"));
+	}
+}
+
+#[test]
 fn vertex_stages_fit_webgl2() {
 	let mut vertex_stages = 0;
 

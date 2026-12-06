@@ -758,13 +758,17 @@ impl Camera {
 	}
 }
 
-/// Scene-wide settings: the light, what draws behind, exposure, and style.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// Scene-wide settings: lighting, backdrop, exposure, style, shadows, and post-processing.
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Settings {
 	pub light: Light,
 	pub backdrop: Backdrop,
 	pub exposure: f32,
 	pub style: Style,
+	pub post_process: PostProcessConfig,
+	pub punctual_lights: Vec<PunctualLight>,
+	pub shadows: ShadowConfig,
+	pub environment_probe: Option<EnvironmentProbe>,
 }
 
 impl Default for Settings {
@@ -774,6 +778,10 @@ impl Default for Settings {
 			backdrop: Backdrop::Transparent,
 			exposure: 1.0,
 			style: Style::default(),
+			post_process: PostProcessConfig::default(),
+			punctual_lights: Vec::new(),
+			shadows: ShadowConfig::default(),
+			environment_probe: None,
 		}
 	}
 }
@@ -1161,6 +1169,10 @@ impl World {
 				let hits = self.raycast_screen(x, y);
 				self.push_event(Event::RaycastHits { request, hits });
 			}
+			Op::SetPostProcess(cfg) => self.settings.post_process = cfg,
+			Op::SetPunctualLights(lights) => self.settings.punctual_lights = lights,
+			Op::SetShadows(cfg) => self.settings.shadows = cfg,
+			Op::SetEnvironmentProbe(probe) => self.settings.environment_probe = probe,
 		}
 	}
 
