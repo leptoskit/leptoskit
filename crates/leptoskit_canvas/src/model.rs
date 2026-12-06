@@ -857,6 +857,102 @@ impl RuntimeEffect {
 	}
 }
 
+/// Horizontal text alignment within a text block.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum TextAlign {
+	/// Left-aligned (or logical start).
+	#[default]
+	Start,
+	/// Centered around the layout width.
+	Center,
+	/// Right-aligned (or logical end).
+	End,
+}
+
+/// Styling and paragraph wrapping parameters for [`Command::DrawText`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct TextStyle {
+	/// Registered font face id (`FontId::DEFAULT` uses the built-in geometric
+	/// fallback unless a TrueType face is registered at id `0`).
+	#[cfg_attr(feature = "serde", serde(default))]
+	pub font: crate::protocol::FontId,
+	/// Font size in logical points.
+	pub size: f32,
+	/// Line-height multiplier relative to `size` (defaults to `1.25`).
+	pub line_height: f32,
+	/// Extra horizontal tracking between characters in logical points.
+	#[cfg_attr(feature = "serde", serde(default))]
+	pub letter_spacing: f32,
+	/// Horizontal line alignment.
+	#[cfg_attr(feature = "serde", serde(default))]
+	pub align: TextAlign,
+	/// Optional wrap width in logical points.
+	#[cfg_attr(feature = "serde", serde(default))]
+	pub max_width: Option<f32>,
+	/// Text fill colour.
+	pub color: Color,
+}
+
+impl Default for TextStyle {
+	fn default() -> Self {
+		Self::new(16.0, Color::BLACK)
+	}
+}
+
+impl TextStyle {
+	/// Creates a text style at `size` logical points in `color`.
+	#[must_use]
+	pub const fn new(size: f32, color: Color) -> Self {
+		Self {
+			font: crate::protocol::FontId::DEFAULT,
+			size,
+			line_height: 1.25,
+			letter_spacing: 0.0,
+			align: TextAlign::Start,
+			max_width: None,
+			color,
+		}
+	}
+
+	/// Selects the font face id.
+	#[must_use]
+	pub const fn font(mut self, font: crate::protocol::FontId) -> Self {
+		self.font = font;
+		self
+	}
+
+	/// Sets the line-height multiplier.
+	#[must_use]
+	pub const fn line_height(mut self, line_height: f32) -> Self {
+		self.line_height = line_height;
+		self
+	}
+
+	/// Sets extra letter spacing in logical points.
+	#[must_use]
+	pub const fn letter_spacing(mut self, letter_spacing: f32) -> Self {
+		self.letter_spacing = letter_spacing;
+		self
+	}
+
+	/// Sets horizontal alignment.
+	#[must_use]
+	pub const fn align(mut self, align: TextAlign) -> Self {
+		self.align = align;
+		self
+	}
+
+	/// Sets optional word-wrapping width in logical points.
+	#[must_use]
+	pub const fn max_width(mut self, max_width: f32) -> Self {
+		self.max_width = Some(max_width);
+		self
+	}
+}
+
 /// One drawing instruction. Commands draw in order, each over the ones
 /// before it. Every push must be closed by the matching pop, innermost
 /// first, the way the canvas pairs `save` and `restore`.
@@ -929,6 +1025,13 @@ pub enum Command {
 		radii: CornerRadii,
 		uniforms: [f32; 4],
 		extra: [f32; 4],
+	},
+	/// Draws shaped, kerned, optionally wrapped text using the GPU glyph atlas.
+	/// `origin` is the top-left of the text block in logical points.
+	DrawText {
+		text: String,
+		origin: Point,
+		style: TextStyle,
 	},
 	/// Limits drawing to a rectangle, optionally rounded, until `PopClip`.
 	/// Nested clips intersect.
@@ -1128,6 +1231,16 @@ impl Scene {
 			radii: radii.into(),
 			uniforms,
 			extra,
+		})
+	}
+
+	/// Draws shaped, kerned, optionally word-wrapped text at top-left `origin`.
+	#[must_use]
+	pub fn draw_text(self, text: impl Into<String>, origin: Point, style: TextStyle) -> Self {
+		self.with(Command::DrawText {
+			text: text.into(),
+			origin,
+			style,
 		})
 	}
 

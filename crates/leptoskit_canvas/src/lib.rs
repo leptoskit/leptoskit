@@ -42,11 +42,14 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+#[cfg(feature = "renderer")]
+mod atlas;
 pub mod color;
 #[cfg(feature = "renderer")]
 pub mod effects;
 #[cfg(feature = "renderer")]
 mod encode;
+pub mod font;
 #[cfg(feature = "renderer")]
 pub mod hub;
 mod model;
@@ -55,6 +58,7 @@ pub mod protocol;
 #[cfg(feature = "renderer")]
 mod renderer;
 mod sanitize;
+pub mod text;
 
 #[cfg(feature = "renderer")]
 pub use effects::MAX_EFFECT_SOURCE_BYTES;
@@ -64,6 +68,11 @@ pub use effects::MAX_EFFECTS;
 pub use effects::RuntimeEffectError;
 #[cfg(feature = "renderer")]
 pub use effects::validate_and_wrap_effect;
+pub use font::FontError;
+pub use font::FontFace;
+pub use font::FontMetrics;
+pub use font::MAX_FONT_BYTES;
+pub use font::MAX_FONTS;
 #[cfg(feature = "renderer")]
 pub use hub::CanvasHub;
 #[cfg(feature = "renderer")]
@@ -76,6 +85,7 @@ pub use protocol::CanvasId;
 pub use protocol::CanvasOp;
 pub use protocol::DecodeError;
 pub use protocol::EffectId;
+pub use protocol::FontId;
 pub use protocol::ImageId;
 pub use protocol::MAX_CANVASES;
 pub use protocol::MAX_OPS;
@@ -97,6 +107,10 @@ pub use renderer::headless_device;
 #[cfg(all(feature = "renderer", not(target_arch = "wasm32")))]
 pub use renderer::render_to_rgba;
 pub use sanitize::*;
+pub use text::PositionedGlyph;
+pub use text::TextLayout;
+pub use text::layout_text;
+pub use text::measure_text;
 /// The wgpu the renderer is built on, so hosts create devices and textures
 /// with the same version.
 #[cfg(feature = "renderer")]

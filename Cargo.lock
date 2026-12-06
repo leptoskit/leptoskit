@@ -7757,6 +7757,7 @@ dependencies = [
  "cc",
  "flate2",
  "js-sys",
+ "leptoskit_canvas",
  "leptoskit_rive_runtime",
  "serde",
  "serde_json",

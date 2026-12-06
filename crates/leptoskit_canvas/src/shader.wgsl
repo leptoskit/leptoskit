@@ -535,3 +535,69 @@ fn fs_composite(i: CompositeOut) -> @location(0) vec4<f32> {
 	let coord = clamp(vec2<i32>(floor(i.uv_px)), vec2<i32>(0), dims - vec2<i32>(1));
 	return textureLoad(layer, coord, 0) * i.opacity;
 }
+
+// ---------------------------------------------------------------------------
+// Instanced GPU Glyph Atlas Pipeline (R8Unorm single-draw text rendering)
+// ---------------------------------------------------------------------------
+
+struct GlyphIn {
+	@builtin(vertex_index) vi: u32,
+	@location(0) rect: vec4<f32>,
+	@location(1) atlas: vec4<f32>,
+	@location(2) m0: vec4<f32>,
+	@location(3) m1: vec4<f32>,
+	@location(4) color: vec4<f32>,
+};
+
+struct GlyphOut {
+	@builtin(position) pos: vec4<f32>,
+	@location(0) atlas_px: vec2<f32>,
+	@location(1) @interpolate(flat) atlas_bounds: vec4<f32>,
+	@location(2) @interpolate(flat) color: vec4<f32>,
+};
+
+@vertex
+fn vs_glyph(i: GlyphIn) -> GlyphOut {
+	let corner = vec2<f32>(f32(i.vi & 1u), f32(i.vi >> 1u));
+	let p = i.rect.xy + i.rect.zw * corner;
+	let screen = vec2<f32>(
+		i.m0.x * p.x + i.m0.z * p.y + i.m1.x,
+		i.m0.y * p.x + i.m0.w * p.y + i.m1.y,
+	);
+	var o: GlyphOut;
+	o.pos = to_clip(screen);
+	o.atlas_px = i.atlas.xy + i.atlas.zw * corner;
+	o.atlas_bounds = vec4<f32>(
+		i.atlas.x,
+		i.atlas.y,
+		i.atlas.x + max(i.atlas.z - 1.0, 0.0),
+		i.atlas.y + max(i.atlas.w - 1.0, 0.0),
+	);
+	o.color = i.color;
+	return o;
+}
+
+fn load_glyph_alpha(coord: vec2<i32>, lo: vec2<i32>, hi: vec2<i32>) -> f32 {
+	if (coord.x < lo.x || coord.x > hi.x || coord.y < lo.y || coord.y > hi.y) {
+		return 0.0;
+	}
+	return textureLoad(layer, coord, 0).r;
+}
+
+@fragment
+fn fs_glyph(i: GlyphOut) -> @location(0) vec4<f32> {
+	let lo = vec2<i32>(floor(i.atlas_bounds.xy + vec2<f32>(0.5)));
+	let hi = vec2<i32>(floor(i.atlas_bounds.zw + vec2<f32>(0.5)));
+	let texel = i.atlas_px - vec2<f32>(0.5);
+	let base = vec2<i32>(floor(texel));
+	let f = texel - vec2<f32>(base);
+	let a00 = load_glyph_alpha(base, lo, hi);
+	let a10 = load_glyph_alpha(base + vec2<i32>(1, 0), lo, hi);
+	let a01 = load_glyph_alpha(base + vec2<i32>(0, 1), lo, hi);
+	let a11 = load_glyph_alpha(base + vec2<i32>(1, 1), lo, hi);
+	let alpha = mix(mix(a00, a10, f.x), mix(a01, a11, f.x), f.y);
+	if (alpha <= 0.0) {
+		return vec4<f32>(0.0);
+	}
+	return output(i.color * alpha);
+}

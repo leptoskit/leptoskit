@@ -20,6 +20,7 @@ serde = { workspace = true, optional = true, features = ["derive"] }
 thiserror = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+leptoskit_canvas = { workspace = true, optional = true }
 leptoskit_rive_runtime = { workspace = true, optional = true }
 tiny-skia = { workspace = true, optional = true }
 
@@ -42,6 +43,8 @@ web-sys = { workspace = true, features = ["Blob", "BlobPropertyBag", "CanvasRend
 
 [features]
 default = []
+gpu = ["native", "dep:leptoskit_canvas"]
+gpu-renderer = ["gpu", "leptoskit_canvas/renderer"]
 native = ["dep:tiny-skia", "dep:leptoskit_rive_runtime"]
 serde = ["dep:base64", "dep:serde"]
 web = ["dep:js-sys", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys"]

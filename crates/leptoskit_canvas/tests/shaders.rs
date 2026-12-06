@@ -20,7 +20,7 @@ use naga::valid::ValidationFlags;
 use naga::valid::Validator;
 
 const SHADERS: &[(&str, &str, usize)] = &[
-	("shader.wgsl", include_str!("../src/shader.wgsl"), 5),
+	("shader.wgsl", include_str!("../src/shader.wgsl"), 6),
 	("kawase.wgsl", include_str!("../src/kawase.wgsl"), 1),
 	("blend.wgsl", include_str!("../src/blend.wgsl"), 1),
 	("backdrop.wgsl", include_str!("../src/backdrop.wgsl"), 1),

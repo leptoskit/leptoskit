@@ -20,10 +20,15 @@ use lyon_tessellation::math::point;
 use lyon_tessellation::path::Winding;
 use lyon_tessellation::path::builder::BorderRadii;
 
+use crate::atlas::GlyphAtlas;
+use crate::atlas::GlyphKey;
 use crate::color::mix_premultiplied;
+use crate::font::FontFace;
 use crate::model::*;
 use crate::protocol::EffectId;
+use crate::protocol::FontId;
 use crate::protocol::ImageId;
+use crate::text::layout_text;
 
 /// The most path vertices one frame keeps; paths past it are skipped.
 pub(crate) const MAX_VERTICES: usize = 2_000_000;
@@ -87,6 +92,18 @@ pub(crate) struct ImageQuadInstance {
 	pub uv_rect: [f32; 4],
 	pub tint: [f32; 4],
 	pub flags: [f32; 4],
+}
+
+/// One glyph quad reading coverage from the `R8Unorm` GPU glyph atlas;
+/// see `GlyphIn` in `shader.wgsl`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub(crate) struct GlyphInstance {
+	pub rect: [f32; 4],
+	pub atlas: [f32; 4],
+	pub m0: [f32; 4],
+	pub m1: [f32; 4],
+	pub color: [f32; 4],
 }
 
 /// One fill stored as four `Rgba32Float` texels in the universal paint
@@ -249,6 +266,8 @@ pub(crate) enum Draw {
 	Backdrop(usize),
 	/// Draws a registered sandboxed custom WGSL `RuntimeEffect`.
 	Effect(usize),
+	/// Instanced glyph quads sampling the `R8Unorm` GPU glyph atlas.
+	Glyphs(Range<u32>),
 }
 
 /// A draw, the stencil reference it tests against, and the hardware scissor
@@ -279,6 +298,7 @@ pub(crate) struct Frame {
 	pub mesh: VertexBuffers<MeshVertex, u32>,
 	pub color_mesh: VertexBuffers<ColorMeshVertex, u32>,
 	pub image_quads: Vec<ImageQuadInstance>,
+	pub glyphs: Vec<GlyphInstance>,
 	pub paints: Vec<PaintRecord>,
 	/// Premultiplied RGBA8 ramps, [`RAMP_WIDTH`] texels a row.
 	pub ramps: Vec<u8>,
@@ -478,6 +498,8 @@ struct Encoder<'a> {
 	frame: Frame,
 	pool: &'a mut TessellatorPool,
 	image_sizes: &'a HashMap<ImageId, (u32, u32)>,
+	fonts: &'a HashMap<FontId, FontFace>,
+	atlas: &'a mut GlyphAtlas,
 	canvas: ScissorRect,
 	scale: f32,
 	transform: Affine,
@@ -491,16 +513,22 @@ struct Encoder<'a> {
 }
 
 /// Encodes a sanitized scene with a fresh [`TessellatorPool`] and no uploaded
-/// images.
+/// images or fonts.
 #[cfg(test)]
 pub(crate) fn encode(scene: &Scene, width: u32, height: u32, scale: f32) -> Frame {
 	let mut pool = TessellatorPool::new();
 	let images = HashMap::new();
-	encode_with(scene, width, height, scale, &mut pool, &images)
+	let fonts = HashMap::new();
+	let mut atlas = GlyphAtlas::new();
+	encode_with(
+		scene, width, height, scale, &mut pool, &images, &fonts, &mut atlas,
+	)
 }
 
 /// Encodes a scene that has already been sanitized, reusing `pool`'s Lyon
-/// tessellators and local-space tessellation cache.
+/// tessellators and local-space tessellation cache and `atlas`'s GPU glyph
+/// cache.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn encode_with(
 	scene: &Scene,
 	width: u32,
@@ -508,6 +536,8 @@ pub(crate) fn encode_with(
 	scale: f32,
 	pool: &mut TessellatorPool,
 	image_sizes: &HashMap<ImageId, (u32, u32)>,
+	fonts: &HashMap<FontId, FontFace>,
+	atlas: &mut GlyphAtlas,
 ) -> Frame {
 	let canvas = ScissorRect::new(0, 0, width, height);
 	let mut encoder = Encoder {
@@ -517,6 +547,8 @@ pub(crate) fn encode_with(
 		},
 		pool,
 		image_sizes,
+		fonts,
+		atlas,
 		canvas,
 		scale,
 		transform: Affine::IDENTITY,
@@ -637,6 +669,15 @@ impl Encoder<'_> {
 					self.draw_effect(*effect, *rect, *radii, *uniforms, *extra);
 				}
 			}
+			Command::DrawText {
+				text,
+				origin,
+				style,
+			} => {
+				if !self.scissor.is_empty() {
+					self.draw_text(text, *origin, *style);
+				}
+			}
 			Command::PushClip { rect, radii } => self.push_rect_clip(*rect, *radii),
 			Command::PushClipPath { path, rule } => {
 				if self.scissor.is_empty() {
@@ -681,7 +722,8 @@ impl Encoder<'_> {
 			| Command::FillMeshGradient { .. }
 			| Command::DrawImage { .. }
 			| Command::BackdropFilter { .. }
-			| Command::DrawEffect { .. } => {}
+			| Command::DrawEffect { .. }
+			| Command::DrawText { .. } => {}
 		}
 	}
 
@@ -929,6 +971,7 @@ impl Encoder<'_> {
 				(Draw::Quads(a), Draw::Quads(b))
 				| (Draw::Mesh(a), Draw::Mesh(b))
 				| (Draw::ColorMesh(a), Draw::ColorMesh(b))
+				| (Draw::Glyphs(a), Draw::Glyphs(b))
 					if a.end == b.start =>
 				{
 					a.end = b.end;
@@ -1475,6 +1518,105 @@ impl Encoder<'_> {
 			extra,
 		});
 		self.step(Draw::Effect(idx));
+	}
+
+	fn draw_text(&mut self, text: &str, origin: Point, style: TextStyle) {
+		if text.is_empty() || style.color.a <= 0.0 {
+			return;
+		}
+		let Some(px) = self.pixels_per_unit() else {
+			return;
+		};
+		let face = self.fonts.get(&style.font);
+		let layout = layout_text(text, style, face);
+		if layout.glyphs.is_empty() {
+			return;
+		}
+		let pad = style.size * 0.5;
+		let lo = Point::new(origin.x - pad, origin.y - pad);
+		let hi = Point::new(
+			origin.x + layout.width + pad,
+			origin.y + layout.height + pad,
+		);
+		if !self.visible(lo, hi) {
+			return;
+		}
+
+		let size_px = (style.size * px).clamp(1.0, 240.0);
+		let size_quarter_px = (size_px * 4.0).round().clamp(4.0, 960.0) as u16;
+		let color = style.color.premultiplied();
+		let Affine(m) = self.device();
+		let axis_aligned =
+			m[1].abs() < 1e-4 && m[2].abs() < 1e-4 && (m[0] - m[3]).abs() < 1e-4 && m[0] > 0.0;
+
+		let start = self.frame.glyphs.len() as u32;
+		for glyph in &layout.glyphs {
+			let local_x = origin.x + glyph.x;
+			let local_y = origin.y + glyph.y;
+			if axis_aligned {
+				let dev_x = local_x * m[0] + m[4];
+				let dev_y = local_y * m[3] + m[5];
+				let sub_x = ((dev_x.fract() + 1.0).fract() * 4.0).floor() as u8 & 3;
+				let key = GlyphKey {
+					font: style.font,
+					glyph_id: glyph.glyph_id,
+					size_quarter_px,
+					subpixel_x: sub_x,
+				};
+				let Some(entry) = self.atlas.get_or_rasterize(key, glyph.ch, size_px, face) else {
+					continue;
+				};
+				self.frame.glyphs.push(GlyphInstance {
+					rect: [
+						dev_x.floor() + entry.bearing[0],
+						dev_y.round() + entry.bearing[1],
+						entry.rect[2] as f32,
+						entry.rect[3] as f32,
+					],
+					atlas: [
+						entry.rect[0] as f32,
+						entry.rect[1] as f32,
+						entry.rect[2] as f32,
+						entry.rect[3] as f32,
+					],
+					m0: [1.0, 0.0, 0.0, 1.0],
+					m1: [0.0, 0.0, 0.0, 0.0],
+					color,
+				});
+			} else {
+				let key = GlyphKey {
+					font: style.font,
+					glyph_id: glyph.glyph_id,
+					size_quarter_px,
+					subpixel_x: 0,
+				};
+				let Some(entry) = self.atlas.get_or_rasterize(key, glyph.ch, size_px, face) else {
+					continue;
+				};
+				let inv_px = 1.0 / px;
+				self.frame.glyphs.push(GlyphInstance {
+					rect: [
+						local_x + entry.bearing[0] * inv_px,
+						local_y + entry.bearing[1] * inv_px,
+						entry.rect[2] as f32 * inv_px,
+						entry.rect[3] as f32 * inv_px,
+					],
+					atlas: [
+						entry.rect[0] as f32,
+						entry.rect[1] as f32,
+						entry.rect[2] as f32,
+						entry.rect[3] as f32,
+					],
+					m0: [m[0], m[1], m[2], m[3]],
+					m1: [m[4], m[5], 0.0, 0.0],
+					color,
+				});
+			}
+		}
+		let end = self.frame.glyphs.len() as u32;
+		if end > start {
+			self.step(Draw::Glyphs(start..end));
+		}
 	}
 
 	/// Registers a fill and returns its index in the universal paint texture.
@@ -2240,9 +2382,15 @@ mod tests {
 			.sanitized();
 		let mut pool = TessellatorPool::new();
 		let images = HashMap::new();
-		let first = encode_with(&scene, 100, 100, 1.0, &mut pool, &images);
+		let fonts = HashMap::new();
+		let mut atlas = GlyphAtlas::new();
+		let first = encode_with(
+			&scene, 100, 100, 1.0, &mut pool, &images, &fonts, &mut atlas,
+		);
 		assert_eq!(pool.stats(), (0, 2));
-		let second = encode_with(&scene, 100, 100, 1.0, &mut pool, &images);
+		let second = encode_with(
+			&scene, 100, 100, 1.0, &mut pool, &images, &fonts, &mut atlas,
+		);
 		assert_eq!(pool.stats(), (2, 2));
 		assert_eq!(first.mesh.vertices.len(), second.mesh.vertices.len());
 		assert_eq!(first.mesh.indices, second.mesh.indices);

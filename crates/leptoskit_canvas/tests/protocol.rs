@@ -330,6 +330,16 @@ fn lk2d_round_trips_rich_paints_images_blends_glass_and_effects() {
 			[1.0, 2.0, 3.0, 4.0],
 			[5.0, 6.0, 7.0, 8.0],
 		)
+		.draw_text(
+			"Hello Café\nWorld",
+			Point::new(12.0, 18.0),
+			TextStyle::new(24.0, Color::rgb8(30, 40, 50))
+				.font(FontId(3))
+				.line_height(1.4)
+				.letter_spacing(0.5)
+				.align(TextAlign::Center)
+				.max_width(240.0),
+		)
 		.push_layer_with(
 			0.75,
 			BlendMode::Luminosity,

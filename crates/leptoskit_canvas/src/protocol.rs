@@ -75,6 +75,16 @@ id!(
 	/// A registered sandboxed WGSL runtime effect stored on the host.
 	EffectId
 );
+id!(
+	/// A registered TrueType/OpenType font face stored on the host.
+	FontId
+);
+
+impl FontId {
+	/// Built-in default font id (uses the geometric fallback font unless a
+	/// TrueType face is registered at `FontId(0)`).
+	pub const DEFAULT: Self = Self(0);
+}
 
 /// Why decoding a binary `LK2D` batch failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -634,6 +644,35 @@ fn write_command(out: &mut Vec<u8>, command: &Command) {
 				}
 			}
 		}
+		Command::DrawText {
+			text,
+			origin,
+			style,
+		} => {
+			out.push(16);
+			let bytes = text.as_bytes();
+			let len = bytes.len().min(MAX_TEXT_BYTES);
+			write_u32(out, len as u32);
+			out.extend_from_slice(&bytes[..len]);
+			write_point(out, *origin);
+			write_u32(out, style.font.0);
+			write_f32(out, style.size);
+			write_f32(out, style.line_height);
+			write_f32(out, style.letter_spacing);
+			out.push(match style.align {
+				TextAlign::Start => 0,
+				TextAlign::Center => 1,
+				TextAlign::End => 2,
+			});
+			match style.max_width {
+				None => out.push(0),
+				Some(width) => {
+					out.push(1);
+					write_f32(out, width);
+				}
+			}
+			write_color(out, style.color);
+		}
 	}
 }
 
@@ -976,6 +1015,7 @@ impl<'a> Reader<'a> {
 		Ok(Path { commands })
 	}
 
+	#[allow(clippy::too_many_lines)]
 	fn command(&mut self) -> Result<Command, DecodeError> {
 		match self.u8()? {
 			0 => {
@@ -1123,6 +1163,46 @@ impl<'a> Reader<'a> {
 					opacity,
 					blend,
 					effect,
+				})
+			}
+			16 => {
+				let len = self.u32()? as usize;
+				if len > MAX_TEXT_BYTES {
+					return Err(DecodeError("LK2D text length exceeds limit"));
+				}
+				let bytes = self.bytes(len)?;
+				let text = std::str::from_utf8(bytes)
+					.map_err(|_| DecodeError("LK2D text is not valid UTF-8"))?
+					.to_owned();
+				let origin = self.point()?;
+				let font = FontId(self.u32()?);
+				let size = self.f32()?;
+				let line_height = self.f32()?;
+				let letter_spacing = self.f32()?;
+				let align = match self.u8()? {
+					0 => TextAlign::Start,
+					1 => TextAlign::Center,
+					2 => TextAlign::End,
+					_ => return Err(DecodeError("unknown LK2D text align")),
+				};
+				let max_width = match self.u8()? {
+					0 => None,
+					1 => Some(self.f32()?),
+					_ => return Err(DecodeError("invalid LK2D text max_width flag")),
+				};
+				let color = self.color()?;
+				Ok(Command::DrawText {
+					text,
+					origin,
+					style: TextStyle {
+						font,
+						size,
+						line_height,
+						letter_spacing,
+						align,
+						max_width,
+						color,
+					},
 				})
 			}
 			_ => Err(DecodeError("unknown LK2D draw command")),
