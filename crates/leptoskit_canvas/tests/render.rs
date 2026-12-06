@@ -1022,3 +1022,101 @@ fn gpu_glyph_atlas_renders_fallback_and_truetype_text_cleanly() {
 	);
 	assert!(red_ink > 100, "expected rotated TTF red ink, got {red_ink}");
 }
+
+#[test]
+fn compute_vector_renderer_rasterizes_curves_and_even_odd_holes() {
+	let Ok(gpu) = leptoskit_gpu::GpuDevice::headless() else {
+		eprintln!("skipping: no GPU");
+		return;
+	};
+	let Some(compute) = ComputeVectorRenderer::from_gpu(&gpu) else {
+		eprintln!("skipping: Compat GPU has no compute shaders");
+		return;
+	};
+
+	// Concentric outer + inner circles with EvenOdd rule -> clean ring with transparent hole.
+	let ring = Path::new()
+		.circle(48.0, 48.0, 34.0)
+		.circle(48.0, 48.0, 14.0);
+	// Translucent blue squircle overlapping the ring to verify multi-fill compositing.
+	let badge = Path::new().squircle(Rect::new(40.0, 40.0, 44.0, 44.0), 12.0, 0.6);
+	let fills = [
+		ComputeFill {
+			path: &ring,
+			rule: FillRule::EvenOdd,
+			color: RED,
+			transform: Affine::IDENTITY,
+		},
+		ComputeFill {
+			path: &badge,
+			rule: FillRule::NonZero,
+			color: Color::rgba(0.0, 0.0, 1.0, 0.5),
+			transform: Affine::IDENTITY,
+		},
+	];
+	let pixels = compute
+		.render_fills_to_rgba(&fills, 96, 96)
+		.expect("compute vector render");
+	let img = Image { pixels, width: 96 };
+
+	// Outside everything is transparent.
+	assert_eq!(img.at(4, 4), [0, 0, 0, 0]);
+	// Top of the red ring (48, 22) is solid red (outside the badge).
+	assert!(near(img.at(48, 22), [255, 0, 0, 255], 3));
+	// Center hole (48, 48) has NO red (EvenOdd cut it out), only 50% blue badge!
+	let hole = img.at(48, 48);
+	assert_eq!(hole[0], 0, "EvenOdd hole must stay free of red: {hole:?}");
+	assert!(
+		near(hole, [0, 0, 128, 128], 4),
+		"expected translucent blue over empty hole, got {hole:?}"
+	);
+	// Overlap of 50% blue over solid red at (62, 62): premul (128, 0, 128, 255).
+	assert!(
+		near(img.at(62, 62), [128, 0, 128, 255], 6),
+		"expected blended red+blue overlap, got {:?}",
+		img.at(62, 62)
+	);
+}
+
+#[test]
+fn hdr_rgba16float_pipeline_preserves_wide_gamut_and_extended_range() {
+	let Ok(gpu) = leptoskit_gpu::GpuDevice::headless() else {
+		eprintln!("skipping: no GPU");
+		return;
+	};
+	let mut renderer = Renderer::from_gpu(&gpu, wgpu::TextureFormat::Rgba16Float);
+
+	let p3_red = HdrColor::display_p3(1.0, 0.0, 0.0, 1.0);
+	let hdr_glow = HdrColor::linear(3.5, 1.5, 0.25, 1.0);
+	let scene = Scene::new()
+		// Left third: Display P3 pure red (r ≈ 1.225, g ≈ -0.042 in linear sRGB).
+		.fill_rect(Rect::new(0.0, 0.0, 20.0, 32.0), p3_red)
+		// Middle third: 3.5× HDR peak luminance colour.
+		.fill_rect(Rect::new(20.0, 0.0, 20.0, 32.0), hdr_glow)
+		// Right third: regular sRGB 50% gray (decodes to ~0.214 linear in Rgba16Float).
+		.fill_rect(Rect::new(40.0, 0.0, 20.0, 32.0), Color::rgb8(128, 128, 128));
+
+	let pixels = renderer
+		.render_to_rgba16f(&scene, 60, 32, 1.0)
+		.expect("render Rgba16Float");
+	let at = |x: u32, y: u32| pixels[(y * 60 + x) as usize];
+
+	let p3 = at(10, 16);
+	assert!(
+		p3[0] > 1.20 && p3[1] < -0.03 && (p3[3] - 1.0).abs() < 1e-2,
+		"expected wide-gamut Display P3 red preserved in Rgba16Float, got {p3:?}"
+	);
+
+	let hdr = at(30, 16);
+	assert!(
+		(hdr[0] - 3.5).abs() < 0.02 && (hdr[1] - 1.5).abs() < 0.02 && (hdr[2] - 0.25).abs() < 0.02,
+		"expected extended HDR values preserved in Rgba16Float, got {hdr:?}"
+	);
+
+	let sdr = at(50, 16);
+	let expected_lin = color::srgb_channel_to_linear(128.0 / 255.0);
+	assert!(
+		(sdr[0] - expected_lin).abs() < 0.02,
+		"expected sRGB decoded to linear light ({expected_lin}) in Rgba16Float, got {sdr:?}"
+	);
+}

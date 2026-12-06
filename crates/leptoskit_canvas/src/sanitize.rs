@@ -83,11 +83,31 @@ fn unit(value: f32) -> f32 {
 	bounded(value, 0.0, 1.0)
 }
 
+/// Minimum extended-linear RGB channel accepted by [`HdrColor`] (allows
+/// wide-gamut negative primaries such as Display P3 / Rec.2020 in `scRGB`).
+pub const MIN_HDR_CHANNEL: f32 = -2.0;
+/// Maximum extended-linear RGB channel accepted by [`HdrColor`] (16× SDR white).
+pub const MAX_HDR_CHANNEL: f32 = 16.0;
+
 impl Color {
 	/// Channels finite and between 0 and 1.
 	#[must_use]
 	pub fn sanitized(self) -> Self {
 		Self::rgba(unit(self.r), unit(self.g), unit(self.b), unit(self.a))
+	}
+}
+
+impl HdrColor {
+	/// Extended linear RGB finite and within `[MIN_HDR_CHANNEL, MAX_HDR_CHANNEL]`,
+	/// alpha in `[0, 1]`.
+	#[must_use]
+	pub fn sanitized(self) -> Self {
+		Self::linear(
+			bounded(self.r, MIN_HDR_CHANNEL, MAX_HDR_CHANNEL),
+			bounded(self.g, MIN_HDR_CHANNEL, MAX_HDR_CHANNEL),
+			bounded(self.b, MIN_HDR_CHANNEL, MAX_HDR_CHANNEL),
+			unit(self.a),
+		)
 	}
 }
 
@@ -249,6 +269,7 @@ impl Paint {
 				filter: *filter,
 				opacity: unit(*opacity),
 			},
+			Self::HdrSolid(color) => Self::HdrSolid(color.sanitized()),
 			Self::LinearGradient { .. }
 			| Self::RadialGradient { .. }
 			| Self::LinearGradientEx { .. }
@@ -281,6 +302,7 @@ impl Paint {
 				stops.first().map_or(Color::TRANSPARENT, |stop| stop.color)
 			}
 			Self::ImagePattern { .. } => Color::TRANSPARENT,
+			Self::HdrSolid(color) => color.to_srgb_clamped(),
 		}
 	}
 }

@@ -1273,7 +1273,13 @@ impl Renderer {
 	/// least at that level's clip-bounded size.
 	#[allow(clippy::too_many_lines)]
 	fn prepare(&mut self, frame: &Frame, width: u32, height: u32) {
-		let srgb = if self.format.is_srgb() { 1.0 } else { 0.0 };
+		let srgb = if self.format == wgpu::TextureFormat::Rgba16Float {
+			2.0
+		} else if self.format.is_srgb() {
+			1.0
+		} else {
+			0.0
+		};
 		let stride = self.globals_stride as usize;
 		let total_globals = frame.segments.len().max(1) * stride;
 		self.globals_staging.clear();
@@ -2608,6 +2614,114 @@ impl Renderer {
 
 		Ok(pixels)
 	}
+
+	/// Draws `scene` into an offscreen `Rgba16Float` HDR target and reads back
+	/// premultiplied extended linear sRGB (`scRGB`) pixels as `[r, g, b, a]`
+	/// `f32` quads. Preserves wide-gamut Display P3 (negative / >1.0 channels)
+	/// and HDR values above SDR white (`1.0`).
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn render_to_rgba16f(
+		&mut self,
+		scene: &Scene,
+		width: u32,
+		height: u32,
+		scale: f32,
+	) -> Result<Vec<[f32; 4]>, Error> {
+		if self.format != wgpu::TextureFormat::Rgba16Float {
+			return Err(Error::UnsupportedFormat(self.format));
+		}
+		if width == 0 || height == 0 {
+			return Ok(Vec::new());
+		}
+
+		let size = wgpu::Extent3d {
+			width,
+			height,
+			depth_or_array_layers: 1,
+		};
+		let limit = self.device.limits().max_texture_dimension_2d;
+		if width > limit || height > limit {
+			return Err(Error::TooLarge {
+				width,
+				height,
+				limit,
+			});
+		}
+
+		let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+			label: Some("leptoskit_canvas hdr offscreen"),
+			size,
+			mip_level_count: 1,
+			sample_count: 1,
+			dimension: wgpu::TextureDimension::D2,
+			format: wgpu::TextureFormat::Rgba16Float,
+			usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+			view_formats: &[],
+		});
+		let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+		self.render(scene, &view, width, height, scale)?;
+
+		let row_bytes = width as usize * 8;
+		let padded = row_bytes.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize);
+		let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+			label: Some("leptoskit_canvas hdr readback"),
+			size: (padded * height as usize) as u64,
+			usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+			mapped_at_creation: false,
+		});
+		let mut encoder = self
+			.device
+			.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+				label: Some("leptoskit_canvas hdr readback"),
+			});
+		encoder.copy_texture_to_buffer(
+			texture.as_image_copy(),
+			wgpu::TexelCopyBufferInfo {
+				buffer: &buffer,
+				layout: wgpu::TexelCopyBufferLayout {
+					offset: 0,
+					bytes_per_row: Some(padded as u32),
+					rows_per_image: None,
+				},
+			},
+			size,
+		);
+		self.queue.submit([encoder.finish()]);
+		let (sender, receiver) = std::sync::mpsc::channel();
+		buffer.map_async(wgpu::MapMode::Read, .., move |result| {
+			let _ = sender.send(result);
+		});
+		self.device
+			.poll(wgpu::PollType::wait_indefinitely())
+			.map_err(|error| Error::Readback(error.to_string()))?;
+		receiver
+			.recv()
+			.map_err(|error| Error::Readback(error.to_string()))?
+			.map_err(|error| Error::Readback(error.to_string()))?;
+		let mapped = buffer
+			.get_mapped_range(..)
+			.map_err(|error| Error::Readback(error.to_string()))?;
+
+		let mut pixels = Vec::with_capacity(width as usize * height as usize);
+		for line in mapped.chunks(padded) {
+			for texel in line[..row_bytes].as_chunks::<8>().0 {
+				let r = u16::from_le_bytes([texel[0], texel[1]]);
+				let g = u16::from_le_bytes([texel[2], texel[3]]);
+				let b = u16::from_le_bytes([texel[4], texel[5]]);
+				let a = u16::from_le_bytes([texel[6], texel[7]]);
+				pixels.push([
+					crate::color::f16_to_f32(r),
+					crate::color::f16_to_f32(g),
+					crate::color::f16_to_f32(b),
+					crate::color::f16_to_f32(a),
+				]);
+			}
+		}
+
+		drop(mapped);
+		buffer.unmap();
+		Ok(pixels)
+	}
 }
 
 /// Creates a device with no window, for drawing offscreen.
@@ -2639,6 +2753,24 @@ pub fn render_to_rgba(
 	})?;
 	Renderer::from_gpu(&gpu, wgpu::TextureFormat::Rgba8Unorm)
 		.render_to_rgba(scene, width, height, scale)
+}
+
+/// Draws `scene` on a headless GPU device into an `Rgba16Float` extended-linear
+/// HDR / wide-gamut target and returns premultiplied `[r, g, b, a]` `f32`
+/// pixels.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn render_to_rgba16f(
+	scene: &Scene,
+	width: u32,
+	height: u32,
+	scale: f32,
+) -> Result<Vec<[f32; 4]>, Error> {
+	let gpu = leptoskit_gpu::GpuDevice::headless().map_err(|error| match error {
+		leptoskit_gpu::GpuError::NoAdapter(msg) => Error::NoAdapter(msg),
+		other => Error::Device(other.to_string()),
+	})?;
+	Renderer::from_gpu(&gpu, wgpu::TextureFormat::Rgba16Float)
+		.render_to_rgba16f(scene, width, height, scale)
 }
 
 #[cfg(test)]

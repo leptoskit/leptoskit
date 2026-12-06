@@ -46,6 +46,8 @@
 mod atlas;
 pub mod color;
 #[cfg(feature = "renderer")]
+pub mod compute;
+#[cfg(feature = "renderer")]
 pub mod effects;
 #[cfg(feature = "renderer")]
 mod encode;
@@ -53,13 +55,19 @@ pub mod font;
 #[cfg(feature = "renderer")]
 pub mod hub;
 mod model;
+pub mod motion;
 pub mod path_ops;
 pub mod protocol;
 #[cfg(feature = "renderer")]
 mod renderer;
 mod sanitize;
+pub mod spatial;
 pub mod text;
 
+#[cfg(feature = "renderer")]
+pub use compute::ComputeFill;
+#[cfg(feature = "renderer")]
+pub use compute::ComputeVectorRenderer;
 #[cfg(feature = "renderer")]
 pub use effects::MAX_EFFECT_SOURCE_BYTES;
 #[cfg(feature = "renderer")]
@@ -80,6 +88,9 @@ pub use hub::HubError;
 #[cfg(feature = "renderer")]
 pub use leptoskit_gpu;
 pub use model::*;
+pub use motion::InkSample;
+pub use motion::InkStrokeBuilder;
+pub use motion::SpringTrack;
 pub use path_ops::PathBooleanOp;
 pub use protocol::CanvasId;
 pub use protocol::CanvasOp;
@@ -106,7 +117,12 @@ pub use renderer::Renderer;
 pub use renderer::headless_device;
 #[cfg(all(feature = "renderer", not(target_arch = "wasm32")))]
 pub use renderer::render_to_rgba;
+#[cfg(all(feature = "renderer", not(target_arch = "wasm32")))]
+pub use renderer::render_to_rgba16f;
 pub use sanitize::*;
+pub use spatial::Damage;
+pub use spatial::DamageTracker;
+pub use spatial::SceneHitIndex;
 pub use text::PositionedGlyph;
 pub use text::TextLayout;
 pub use text::layout_text;

@@ -55,6 +55,11 @@ fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
 	return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
 }
 
+fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
+	let clamped = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+	return select(1.055 * pow(clamped, vec3<f32>(1.0 / 2.4)) - 0.055, clamped * 12.92, clamped <= vec3<f32>(0.0031308));
+}
+
 fn output(c: vec4<f32>) -> vec4<f32> {
 	if (g.srgb < 0.5 || c.a <= 0.0) {
 		return c;
@@ -81,6 +86,21 @@ fn tile_coord(t: f32, mode: u32) -> f32 {
 		return select(2.0 - m, m, m <= 1.0);
 	}
 	return clamp(t, 0.0, 1.0);
+}
+
+fn paint_output(id: u32, p_in: vec2<f32>, frag_xy: vec2<f32>) -> vec4<f32> {
+	let base_x = i32((id & (PAINTS_PER_ROW - 1u)) * PAINT_TEXELS);
+	let row_y = i32(id / PAINTS_PER_ROW);
+	let header = textureLoad(paints, vec2<i32>(base_x, row_y), 0);
+	let kind = u32(header.x + 0.5);
+	if (kind == 5u) {
+		let c = textureLoad(paints, vec2<i32>(base_x + 1, row_y), 0);
+		if (g.srgb >= 0.5 || c.a <= 0.0) {
+			return c;
+		}
+		return vec4<f32>(linear_to_srgb(c.rgb / c.a) * c.a, c.a);
+	}
+	return output(paint(id, p_in, frag_xy));
 }
 
 fn paint(id: u32, p_in: vec2<f32>, frag_xy: vec2<f32>) -> vec4<f32> {
@@ -284,13 +304,13 @@ fn fs_quad(i: QuadOut) -> @location(0) vec4<f32> {
 		}
 		return output(i.color * shadow(q, half, sigma, min(corner, min(half.x, half.y))));
 	}
-	let fill = paint(i.paint, i.p, i.pos.xy);
+	let fill = paint_output(i.paint, i.p, i.pos.xy);
 	let bw = i.params.y;
 	if (bw > 0.0) {
 		let inner = clamp(0.5 - (d + bw) * i.px, 0.0, 1.0);
-		return output(fill * inner + i.color * (cov - inner));
+		return fill * inner + output(i.color * (cov - inner));
 	}
-	return output(fill * cov);
+	return fill * cov;
 }
 
 // ---------------------------------------------------------------------------
@@ -320,7 +340,7 @@ fn vs_mesh(i: MeshIn) -> MeshOut {
 
 @fragment
 fn fs_mesh(i: MeshOut) -> @location(0) vec4<f32> {
-	return output(paint(i.paint, i.local, i.pos.xy));
+	return paint_output(i.paint, i.local, i.pos.xy);
 }
 
 @fragment

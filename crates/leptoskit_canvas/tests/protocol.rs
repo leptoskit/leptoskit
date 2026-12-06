@@ -340,6 +340,10 @@ fn lk2d_round_trips_rich_paints_images_blends_glass_and_effects() {
 				.align(TextAlign::Center)
 				.max_width(240.0),
 		)
+		.fill_rect(
+			Rect::new(0.0, 0.0, 20.0, 20.0),
+			HdrColor::display_p3(1.0, 0.0, 0.0, 1.0),
+		)
 		.push_layer_with(
 			0.75,
 			BlendMode::Luminosity,

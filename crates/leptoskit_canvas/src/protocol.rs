@@ -412,6 +412,13 @@ fn write_paint(out: &mut Vec<u8>, paint: &Paint) {
 			write_filter_quality(out, *filter);
 			write_f32(out, *opacity);
 		}
+		Paint::HdrSolid(color) => {
+			out.push(7);
+			write_f32(out, color.r);
+			write_f32(out, color.g);
+			write_f32(out, color.b);
+			write_f32(out, color.a);
+		}
 	}
 }
 
@@ -991,6 +998,12 @@ impl<'a> Reader<'a> {
 				filter: self.filter_quality()?,
 				opacity: self.f32()?,
 			}),
+			7 => Ok(Paint::HdrSolid(HdrColor::linear(
+				self.f32()?,
+				self.f32()?,
+				self.f32()?,
+				self.f32()?,
+			))),
 			_ => Err(DecodeError("unknown LK2D paint kind")),
 		}
 	}
