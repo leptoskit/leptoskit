@@ -1,0 +1,47 @@
+---
+source: crates/leptoskit_cloud_app/tests/screens.rs
+expression: "readable(desktop.palette(Appearance::Dark))"
+---
+"ana"                                        #f4efe8 on #1d1726 15.26
+"/"                                          #c9c0d0 on #1d1726  9.92
+"notes"                                      #f4efe8 on #1d1726 15.26
+"Hobby"                                      #c9c0d0 on #1d1726  9.92
+"A"                                          #f4efe8 on #251e30 14.05
+"ana"                                        #f4efe8 on #1d1726 15.26
+"Filter projects"                            #c9c0d0 on #1d1726  9.92
+"/"                                          #9d93a8 on #1d1726  5.96
+"Projects"                                   #c9c0d0 on #1d1726  9.92
+"PROJECTS"                                   #9d93a8 on #1d1726  5.96
+"N"                                          #f4efe8 on #251e30 14.05
+"notes"                                      #f4efe8 on #251e30 14.05
+"B"                                          #c9c0d0 on #251e30  9.13
+"Blog"                                       #c9c0d0 on #1d1726  9.92
+"New project"                                #c9c0d0 on #1d1726  9.92
+"Billing"                                    #c9c0d0 on #1d1726  9.92
+"Organisation"                               #c9c0d0 on #1d1726  9.92
+"notes"                                      #f4efe8 on #16111f 16.19
+"ana/notes"                                  #c9c0d0 on #16111f 10.52
+"Region eu-central · since 2 Nov 2026"       #9d93a8 on #16111f  6.32
+"Environments"                               #f4efe8 on #16111f 16.19
+"production"                                 #16111f on #ff5a73  6.14
+"staging"                                    #ff5a73 on #16111f  6.14
+"pr-81"                                      #c9c0d0 on #251e30  9.13
+"pr-80"                                      #c9c0d0 on #251e30  9.13
+"production"                                 #f4efe8 on #1d1726 15.26
+"Workings"                                   #5ef2c2 on #11302a 10.10
+"What people use."                           #c9c0d0 on #1d1726  9.92
+"app: s, 256 MiB · 1–3 copies · always on"   #f4efe8 on #1d1726 15.26
+"search: m, 512 MiB · up to 2 copies · sl"   #f4efe8 on #1d1726 15.26
+"staging"                                    #f4efe8 on #1d1726 15.26
+"Workings"                                   #5ef2c2 on #11302a 10.10
+"For trying things before production."       #c9c0d0 on #1d1726  9.92
+"app: s, 256 MiB · 1 copy · always on"       #f4efe8 on #1d1726 15.26
+"! Changed here since the last release's "   #e3b341 on #1d1726  8.97
+"pr-81"                                      #f4efe8 on #1d1726 15.26
+"Workings"                                   #5ef2c2 on #11302a 10.10
+"A short-lived copy, such as one for a pu"   #c9c0d0 on #1d1726  9.92
+"app: xs, 128 MiB · up to 1 copy · sleeps"   #f4efe8 on #1d1726 15.26
+"pr-80"                                      #f4efe8 on #1d1726 15.26
+"Workings"                                   #5ef2c2 on #11302a 10.10
+"A short-lived copy, such as one for a pu"   #c9c0d0 on #1d1726  9.92
+"app: xs, 128 MiB · up to 1 copy · sleeps"   #f4efe8 on #1d1726 15.26

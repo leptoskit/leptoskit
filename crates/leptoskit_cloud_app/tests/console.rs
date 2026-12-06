@@ -532,6 +532,35 @@ async fn signed_in_pages_render_with_their_status() {
 		);
 	}
 
+	// A project's overview and its environment's page, once there's a
+	// project.
+	app.post_json(
+		"/rpc/create_project",
+		&json!({ "organization": personal, "slug": "notes", "name": "Notes" }),
+		cookie,
+	)
+	.await
+	.expect(200);
+
+	for (path, shows) in [
+		(format!("/{personal}/notes"), "Environments"),
+		(
+			format!("/{personal}/notes/production"),
+			"Nothing has shipped to production yet.",
+		),
+	] {
+		let page = app.get(&path, cookie).await;
+		page.expect(200).shows(shows);
+		only_the_framework_loader(&path, &page.text);
+	}
+
+	for path in [
+		format!("/{personal}/missing"),
+		format!("/{personal}/notes/nope"),
+	] {
+		app.get(&path, cookie).await.expect(404).shows("Not here.");
+	}
+
 	let missing = app.get("/someone-else", cookie).await;
 	missing.expect(404).shows("Not here.");
 	only_the_framework_loader("/someone-else", &missing.text);
@@ -549,6 +578,8 @@ const QUERIES_IN_ORDER: &[&str] = &[
 	"leptoskit_auth::client::wallet_settings",
 	"rpc:whoami",
 	"rpc:organizations",
+	"rpc:project",
+	"rpc:environment_status",
 	"leptoskit_idp::client::device_request",
 	"rpc:subscription",
 	"rpc:plans",
@@ -608,10 +639,19 @@ async fn pages_number_their_queries_in_the_order_the_console_makes_them() {
 		"/device?user_code={}",
 		started["user_code"].as_str().expect("a user code")
 	);
+	app.post_json(
+		"/rpc/create_project",
+		&json!({ "organization": "ana", "slug": "notes", "name": "Notes" }),
+		cookie,
+	)
+	.await
+	.expect(200);
 
 	for path in [
 		"/welcome",
 		"/ana",
+		"/ana/notes",
+		"/ana/notes/production",
 		"/organizations",
 		"/account",
 		device.as_str(),
@@ -624,7 +664,12 @@ async fn pages_number_their_queries_in_the_order_the_console_makes_them() {
 			.map(|(_, name)| {
 				QUERIES_IN_ORDER
 					.iter()
-					.position(|query| name.starts_with(query))
+					.position(|query| {
+						// `rpc:project` names one query, not `rpc:projects` too.
+						name.strip_prefix(query).is_some_and(|rest| {
+							!rest.starts_with(|c: char| c.is_alphanumeric() || c == '_')
+						})
+					})
 					.unwrap_or_else(|| panic!("{path} hands over an unknown query {name}"))
 			})
 			.collect();
@@ -644,7 +689,19 @@ async fn pages_number_their_queries_in_the_order_the_console_makes_them() {
 		// `/someone-else` answer is a failure, which names no query.)
 		assert_eq!(
 			queries.iter().any(|(_, name)| name == "rpc:projects"),
-			path == "/ana",
+			path.starts_with("/ana"),
+			"{path}: {queries:?}"
+		);
+		assert_eq!(
+			queries.iter().any(|(_, name)| name == "rpc:project"),
+			path.starts_with("/ana/notes"),
+			"{path}: {queries:?}"
+		);
+		assert_eq!(
+			queries
+				.iter()
+				.any(|(_, name)| name == "rpc:environment_status"),
+			path == "/ana/notes/production",
 			"{path}: {queries:?}"
 		);
 	}

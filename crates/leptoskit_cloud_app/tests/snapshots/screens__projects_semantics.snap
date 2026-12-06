@@ -1,6 +1,5 @@
 ---
 source: crates/leptoskit_cloud_app/tests/screens.rs
-assertion_line: 563
 expression: desktop.semantics()
 ---
 banner
@@ -26,12 +25,12 @@ main
   button "New project"
   list "Projects"
     listitem
-      heading(2) "notes"
+      button "notes"
       button "Show workings for notes: projects::projects"
       text "ana/notes"
       text "Region eu-central · since 2 Nov 2026"
     listitem
-      heading(2) "Blog"
+      button "Blog"
       button "Show workings for Blog: projects::projects"
       text "ana/blog"
       text "Region eu-central · since 2 Nov 2026"

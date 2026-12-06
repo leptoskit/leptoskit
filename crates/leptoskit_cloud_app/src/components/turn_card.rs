@@ -162,6 +162,9 @@ pub struct TurnCard {
 	pub id: String,
 	/// The card's title, on both faces.
 	pub title: String,
+	/// Where the title on the front goes, when the card stands for a page,
+	/// such as a project's overview.
+	pub href: Option<String>,
 	/// Where the card's data comes from, such as `projects::projects`.
 	pub source: String,
 	/// Its place on the screen, which staggers turning every card.
@@ -224,12 +227,26 @@ impl TurnCard {
 				EventOutcome::Unhandled
 			});
 
+		let title = Heading(2, self.title.clone()).class(style::CARD_TITLE);
+		let title = match &self.href {
+			Some(href) => Pressable(self.title.clone())
+				.href(href.clone())
+				.class("min-h-11 flex-col justify-center gap-px cursor-pointer")
+				.child(title)
+				.child(
+					View()
+						.class("h-px w-full rounded-full bg-[var(--cloud-line-strong)]")
+						.aria_hidden(true),
+				),
+			None => title,
+		};
+
 		View()
 			.class(style::CARD)
 			.child(
 				View()
 					.class(style::CARD_HEADER)
-					.child(Heading(2, self.title.clone()).class(style::CARD_TITLE))
+					.child(title)
 					.child(View().class("grow"))
 					.child(tab),
 			)
