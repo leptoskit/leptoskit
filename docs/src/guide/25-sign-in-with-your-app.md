@@ -238,7 +238,7 @@ let decide = use_mutation(
 	decide_consent().with_on_success(move |args| navigate(&args.data.redirect_to)),
 );
 
-decide.mutate(ConsentDecision { request, approve: true });
+decide.mutate(ConsentDecision::approve(request));
 ```
 
 The hooks behave the same on every platform. In the browser they send the session cookie, which scripts can't read; in a native app they send the access token the [sign-in client](23-sign-in.md) keeps, renewing it when it runs out; while the server renders a page, they read the request's own session. A request expires after 10 minutes, belongs to the person it was made for, and can be answered once. Saying no sends the app `access_denied`.

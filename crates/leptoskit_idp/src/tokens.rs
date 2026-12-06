@@ -542,20 +542,23 @@ impl Idp {
 		let id_token_claims = self
 			.id_token_claims(account, &scopes, &family.id_token_claims)
 			.await?;
+		let keep_refresh = self.keeps_refresh_token(client);
 		let tx = self.inner.db.begin().await?;
 		let result = async {
-			let used = RefreshToken::update()
-				.filter(|row| row.id.eq(token.id) & row.used_at.is_null())
-				.set(|row| row.used_at, Some(now))
-				.run(&tx)
-				.await?;
-
-			if used == 0 {
-				// Another request traded it first: one of the two is a copy.
-				self.end_reused(&tx, family.id, Some(account), client, info)
+			if !keep_refresh {
+				let used = RefreshToken::update()
+					.filter(|row| row.id.eq(token.id) & row.used_at.is_null())
+					.set(|row| row.used_at, Some(now))
+					.run(&tx)
 					.await?;
 
-				return Ok(None);
+				if used == 0 {
+					// Another request traded it first: one of the two is a copy.
+					self.end_reused(&tx, family.id, Some(account), client, info)
+						.await?;
+
+					return Ok(None);
+				}
 			}
 
 			if !usable(&tx, account).await? {
@@ -575,7 +578,7 @@ impl Idp {
 				&Json(scopes.clone()),
 				Extras {
 					id_token_claims,
-					refresh: true,
+					refresh: !keep_refresh,
 					dpop: request.dpop_jkt.as_deref(),
 					..Extras::default()
 				},
@@ -589,6 +592,29 @@ impl Idp {
 		finish(tx, result).await?.ok_or_else(|| {
 			IdpError::invalid_grant("that refresh token was already used; sign in again")
 		})
+	}
+
+	/// Whether `client` keeps one non-rotating refresh token instead of
+	/// rotating on every refresh: only a confidential (`client_secret_post` or
+	/// `client_secret_basic`), non-CIMD client whose every registered redirect
+	/// URI is Google's `https://oauth-redirect*.googleusercontent.com/...`, as
+	/// Gemini Connected Apps ("Persistent Linking") requires. Every public and
+	/// CIMD client always rotates with reuse revocation.
+	fn keeps_refresh_token(&self, client: &Client) -> bool {
+		if !self.inner.gemini_non_rotating_refresh
+			|| client.document_refresh_at.is_some()
+			|| !matches!(
+				client.auth_method,
+				ClientAuth::SecretBasic | ClientAuth::SecretPost
+			) || client.redirect_uris.is_empty()
+		{
+			return false;
+		}
+
+		client
+			.redirect_uris
+			.iter()
+			.all(|uri| is_google_oauth_redirect(uri))
 	}
 
 	/// Ends a family whose code or refresh token was used twice, and says so
@@ -1264,6 +1290,36 @@ pub(crate) fn required<'a>(value: Option<&'a String>, name: &str) -> Result<&'a 
 		.map(String::as_str)
 		.filter(|value| !value.is_empty())
 		.ok_or_else(|| IdpError::invalid_request(format!("{name} is missing")))
+}
+
+/// Whether `uri` is one of Google's Gemini Connected Apps OAuth redirect URIs
+/// (`https://oauth-redirect.googleusercontent.com/...` or
+/// `https://oauth-redirect-*.googleusercontent.com/...`).
+fn is_google_oauth_redirect(uri: &str) -> bool {
+	let Ok(url) = url::Url::parse(uri) else {
+		return false;
+	};
+	if url.scheme() != "https"
+		|| url.fragment().is_some()
+		|| !url.username().is_empty()
+		|| url.password().is_some()
+	{
+		return false;
+	}
+	let Some(host) = url.host_str() else {
+		return false;
+	};
+	let host = host.to_ascii_lowercase();
+	host == "oauth-redirect.googleusercontent.com"
+		|| host
+			.strip_prefix("oauth-redirect-")
+			.and_then(|rest| rest.strip_suffix(".googleusercontent.com"))
+			.is_some_and(|label| {
+				!label.is_empty()
+					&& label
+						.chars()
+						.all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-')
+			})
 }
 
 /// Ends a transaction: commits it when `result` is `Ok`, and rolls it back

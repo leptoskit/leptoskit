@@ -419,6 +419,112 @@ impl Server {
 		}
 	}
 
+	/// Identifies the caller of `parts` using this server's configured
+	/// [`Identify`] hook (such as `leptoskit_auth::Auth`).
+	///
+	/// # Errors
+	///
+	/// Returns any error produced by the configured [`Identify`] hook.
+	pub async fn identify_caller(
+		&self,
+		parts: &http::request::Parts,
+	) -> crate::Result<super::Identity> {
+		self.inner.identify.identify(parts).await
+	}
+
+	/// Runs a registered query, mutation, or action by `name` with JSON
+	/// `arguments` on behalf of the request `parts`, enforcing the same
+	/// [`Identify`], [`Guard`](super::Guard), [`RateLimit`](super::RateLimit),
+	/// [`OperationLimits`](super::OperationLimits), timeout, transaction, and
+	/// mutation idempotency-receipt semantics as HTTP calls.
+	///
+	/// Intended for non-HTTP RPC frontends such as `leptoskit_mcp` (`Via::Mcp`).
+	///
+	/// # Errors
+	///
+	/// Returns [`Error::not_found`] when no non-job operation with `name` is
+	/// registered on this server, [`Error::invalid`] when `arguments` is
+	/// neither a JSON object nor `null`, or any error from identification,
+	/// guards, timeouts, or the operation itself.
+	pub async fn dispatch_json(
+		&self,
+		parts: &http::request::Parts,
+		name: &str,
+		arguments: serde_json::Value,
+		request_id: Option<String>,
+		via: super::Via,
+	) -> crate::Result<serde_json::Value> {
+		let identity = self.inner.identify.identify(parts).await?;
+		let address = self.inner.guards.address(parts);
+		self.dispatch_json_with_identity(identity, address, name, arguments, request_id, via)
+			.await
+	}
+
+	/// Like [`dispatch_json`](Self::dispatch_json), when the caller's
+	/// [`Identity`] and optional client IP address have already been resolved
+	/// (for example over MCP `stdio` or in-process tests).
+	///
+	/// # Errors
+	///
+	/// Returns [`Error::not_found`] when no non-job operation with `name` is
+	/// registered on this server, [`Error::invalid`] when `arguments` is
+	/// neither a JSON object nor `null`, or any error from guards, timeouts,
+	/// or the operation itself.
+	pub async fn dispatch_json_with_identity(
+		&self,
+		identity: super::Identity,
+		address: Option<std::net::IpAddr>,
+		name: &str,
+		arguments: serde_json::Value,
+		request_id: Option<String>,
+		via: super::Via,
+	) -> crate::Result<serde_json::Value> {
+		let registration = super::registrations_in(self.inner.service)
+			.map_err(|error| Error::server(error.to_string()))?
+			.into_iter()
+			.find(|reg| reg.name == name && reg.kind != Kind::Job)
+			.ok_or_else(|| Error::not_found(format!("no operation named `{name}`")))?;
+
+		let arguments = match arguments {
+			serde_json::Value::Null => serde_json::Value::Object(serde_json::Map::new()),
+			value @ serde_json::Value::Object(_) => value,
+			_ => {
+				return Err(Error::invalid(
+					"send the arguments as one JSON object, such as `{\"limit\": 10}`",
+				));
+			}
+		};
+
+		let guards = &self.inner.guards;
+		guards
+			.check(&super::Call {
+				name: registration.name,
+				kind: registration.kind,
+				identity: &identity,
+				address,
+				via,
+				limits: &registration.limits,
+			})
+			.await?;
+
+		let request_id = (registration.kind == Kind::Mutation)
+			.then_some(request_id)
+			.flatten();
+		let run = Self::invoke(
+			&self.inner.db,
+			registration,
+			identity,
+			crate::wire::WireArgs::Json(arguments),
+			crate::wire::Transport::Json,
+			request_id,
+		);
+		match guards.within(&registration.limits, run).await? {
+			crate::wire::WireBody::Json(value) => Ok(value),
+			crate::wire::WireBody::Wire(bytes) => leptoskit_wire::to_json_value(&bytes)
+				.map_err(|error| Error::Server(format!("wire decode failed: {error}"))),
+		}
+	}
+
 	/// Runs `registration` for the request `parts` came with, in process:
 	/// a call the server makes while it renders that request, which was
 	/// checked when it arrived, so no guard runs again.

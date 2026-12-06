@@ -143,6 +143,8 @@ pub enum Via {
 	Http,
 	/// A frame on a live connection: a WebSocket, or server-sent events.
 	Live,
+	/// A Model Context Protocol (`tools/call`) invocation.
+	Mcp,
 }
 
 /// One call a client sent, as a [`Guard`] sees it.

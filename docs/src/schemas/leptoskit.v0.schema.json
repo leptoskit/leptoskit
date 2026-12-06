@@ -146,6 +146,17 @@
 			"description": "What `leptoskit lint` checks. Omitted from serialized configuration\nwhile it holds the defaults.",
 			"$ref": "#/$defs/LintConfig"
 		},
+		"mcp": {
+			"description": "Model Context Protocol server and AI provider plugin generation.\nPresent when the app sets `[mcp]`.",
+			"anyOf": [
+				{
+					"$ref": "#/$defs/McpConfig"
+				},
+				{
+					"type": "null"
+				}
+			]
+		},
 		"native": {
 			"description": "Native app settings.",
 			"$ref": "#/$defs/NativeConfig",
@@ -865,6 +876,10 @@
 					"type": "boolean",
 					"default": false
 				},
+				"gemini_non_rotating_refresh": {
+					"description": "Allows confidential clients whose registered redirect URIs are all\nGoogle's `oauth-redirect*.googleusercontent.com` to keep a single\nnon-rotating refresh token, as Gemini Connected Apps requires. Public\nand CIMD clients always rotate. Defaults to `true`.",
+					"type": "boolean"
+				},
 				"id_token_minutes": {
 					"description": "Minutes an ID token lasts.",
 					"type": "integer",
@@ -878,6 +893,17 @@
 						"string",
 						"null"
 					]
+				},
+				"oauth_rate_limits": {
+					"description": "Enforces per-IP OAuth endpoint rate limits (`60/m` register, `30/m`\nauthorize, `600/m` token, `120/m` revoke). Defaults to `true`.",
+					"type": "boolean"
+				},
+				"redirect_schemes": {
+					"description": "Additional custom URL schemes allowed for desktop OAuth redirect URIs,\nbeyond the built-in editor schemes (`cursor`, `vscode`,\n`vscode-insiders`, `windsurf`) and RFC 8252 reverse-domain schemes.",
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
 				},
 				"refresh_days": {
 					"description": "Days an app stays signed in, however often it refreshes.",
@@ -922,6 +948,13 @@
 					"type": "integer",
 					"format": "uint32",
 					"default": 30,
+					"minimum": 0
+				},
+				"trusted_proxy_hops": {
+					"description": "Number of trusted reverse-proxy hops in front of `/oauth/*` when reading\nclient IPs from `X-Forwarded-For` for per-IP OAuth rate limits. `0`\n(the default) uses `Auth`'s configured IP resolution / peer address.",
+					"type": "integer",
+					"format": "uint8",
+					"maximum": 255,
 					"minimum": 0
 				}
 			},
@@ -1805,6 +1838,53 @@
 				"name",
 				"route"
 			]
+		},
+		"CustomMcpPluginConfig": {
+			"description": "A user-defined or external provider plugin declared under\n`[mcp.plugins.custom.<id>]`.",
+			"type": "object",
+			"properties": {
+				"command": {
+					"description": "Optional external generator command (program and arguments). When set,\n`leptoskit mcp plugin generate` invokes it with the MCP specification\nJSON on stdin and expects a JSON file map on stdout.",
+					"type": [
+						"array",
+						"null"
+					],
+					"items": {
+						"type": "string"
+					}
+				},
+				"enabled": {
+					"description": "Whether this custom provider runs during plugin generation. Defaults to\n`true`.",
+					"type": "boolean"
+				},
+				"manifest_path": {
+					"description": "Relative manifest path written inside the plugin directory (for example\n`\".acme-plugin/plugin.json\"`).",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"name": {
+					"description": "Human-readable display name for this provider.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"options": {
+					"description": "Arbitrary provider-specific options passed to templates or external\ngenerator commands.",
+					"type": "object",
+					"additionalProperties": true
+				},
+				"template": {
+					"description": "Optional template file relative to the project root used to render the\nmanifest.",
+					"type": [
+						"string",
+						"null"
+					]
+				}
+			},
+			"additionalProperties": false
 		},
 		"DatabaseSize": {
 			"description": "The database an environment gets when the app has a Postgres `[db]`.",
@@ -2799,6 +2879,17 @@
 				"static",
 				"ssr"
 			]
+		},
+		"GoogleMcpConfig": {
+			"description": "Google / Gemini Connected Apps settings under `[mcp.providers.google]`.",
+			"type": "object",
+			"properties": {
+				"non_rotating_refresh": {
+					"description": "Keeps refresh tokens non-rotating for confidential clients whose\nregistered redirect URIs are all Google's\n`oauth-redirect*.googleusercontent.com` (\"Persistent Linking\"). Public\nand CIMD clients always rotate. Defaults to `true`.",
+					"type": "boolean"
+				}
+			},
+			"additionalProperties": false
 		},
 		"HarmonyDeviceType": {
 			"description": "HarmonyOS `module.json5` device type entry.",
@@ -3900,6 +3991,286 @@
 				}
 			]
 		},
+		"McpAuthMode": {
+			"description": "How the MCP endpoint authenticates callers.",
+			"oneOf": [
+				{
+					"description": "Uses `leptoskit_idp` OAuth 2.1 when `[auth.idp]` is present; otherwise\nruns without authentication.",
+					"type": "string",
+					"const": "auto"
+				},
+				{
+					"description": "Requires an OAuth 2.1 access token issued by `leptoskit_idp`.",
+					"type": "string",
+					"const": "idp"
+				},
+				{
+					"description": "Requires a scoped Personal Access Token (PAT).",
+					"type": "string",
+					"const": "pat"
+				},
+				{
+					"description": "Accepts either a `leptoskit_idp` OAuth 2.1 access token or a scoped PAT.",
+					"type": "string",
+					"const": "idp_and_pat"
+				},
+				{
+					"description": "Uses an application-supplied bearer token verifier.",
+					"type": "string",
+					"const": "bearer"
+				},
+				{
+					"description": "No authentication (intended for public read-only servers or local dev).",
+					"type": "string",
+					"const": "none"
+				}
+			]
+		},
+		"McpConfig": {
+			"description": "Model Context Protocol settings from the `[mcp]` table.\n\n```toml\n[mcp]\npath = \"/mcp\"\nexpose = \"annotated\"\nauth = \"auto\"\n\n[mcp.plugins]\nout = \"integrations\"\nhomepage = \"https://myapp.com\"\n```",
+			"type": "object",
+			"properties": {
+				"allowed_origins": {
+					"description": "Explicit browser `Origin` allowlist for `/mcp`. Requests without an\n`Origin` header (CLIs, desktop clients, server-to-server) are always\nallowed; browser requests with an unlisted `Origin` are rejected with\n`403`. When empty, only the app's own origin is accepted.",
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"apps": {
+					"description": "Enables MCP Apps (`io.modelcontextprotocol/ui`) interactive widgets.\nDefaults to `true`.",
+					"type": "boolean"
+				},
+				"auth": {
+					"description": "How MCP requests authenticate. Defaults to `\"auto\"` (use `leptoskit_idp`\nwhen `[auth.idp]` is configured, otherwise unauthenticated).",
+					"$ref": "#/$defs/McpAuthMode"
+				},
+				"description": {
+					"description": "Short summary of what the app's MCP server does.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"enabled": {
+					"description": "Turns the MCP server on or off without removing the `[mcp]` table.\nDefaults to `true` when `[mcp]` is present.",
+					"type": "boolean"
+				},
+				"events": {
+					"description": "Enables opt-in `#[mcp::event]` outbound webhooks and SSE event\nsubscriptions. Defaults to `false`.",
+					"type": "boolean"
+				},
+				"exclude": {
+					"description": "Operation names excluded from MCP exposure even when matched by\n`expose`.",
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"expose": {
+					"description": "Default policy deciding which `#[api]` operations are published as MCP\ntools. Individual operations can opt in with `#[mcp::tool]` or opt out\nwith `#[mcp::hidden]`. Defaults to `\"annotated\"` (explicit opt-in).",
+					"$ref": "#/$defs/McpExpose"
+				},
+				"instructions": {
+					"description": "Server-level instructions returned during MCP initialization.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"max_body_bytes": {
+					"description": "Maximum HTTP request body size accepted on `/mcp`, in bytes. Checked\nbefore authentication; oversized requests return `413`. Defaults to\n1 MiB.",
+					"type": "integer",
+					"format": "uint",
+					"minimum": 0
+				},
+				"name": {
+					"description": "MCP server implementation name. Defaults to `app.name`.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"path": {
+					"description": "Mount path for the Streamable HTTP MCP endpoint. Defaults to `\"/mcp\"`.",
+					"type": "string"
+				},
+				"plugins": {
+					"description": "Generated plugin and marketplace packaging settings for\n`leptoskit mcp plugin generate`.",
+					"$ref": "#/$defs/McpPluginsConfig"
+				},
+				"providers": {
+					"description": "Provider-specific runtime settings (`OpenAI` verification, Google refresh\npolicy, and extensible custom provider tables).",
+					"$ref": "#/$defs/McpProvidersConfig"
+				},
+				"rate_limit_per_minute": {
+					"description": "Default per-caller request rate limit on `/mcp`, per minute. Defaults\nto 120.",
+					"type": "integer",
+					"format": "uint32",
+					"minimum": 0
+				},
+				"scope_visibility": {
+					"description": "Controls whether `tools/list` filters out tools the caller lacks scopes\nfor (`\"filtered\"`, the default) or lists all tools with\n`securitySchemes` and returns in-band step-up challenges on call\n(`\"all\"`).",
+					"$ref": "#/$defs/McpScopeVisibility"
+				},
+				"serve_connect_metadata": {
+					"description": "Serves connection discovery metadata for `<ConnectAi />` and CLI tools.\nDefaults to `true`.",
+					"type": "boolean"
+				},
+				"tags": {
+					"description": "When non-empty, restricts automatic exposure (`scoped` / `public`) to\n`#[api(tag = \"...\")]` operations carrying at least one listed tag.",
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"tasks": {
+					"description": "Enables MCP Tasks (`io.modelcontextprotocol/tasks`) backed by\n`#[rpc::job]`. Defaults to `true`.",
+					"type": "boolean"
+				},
+				"title": {
+					"description": "Human-readable server title shown in clients and generated plugins.",
+					"type": [
+						"string",
+						"null"
+					]
+				}
+			},
+			"additionalProperties": false
+		},
+		"McpExpose": {
+			"description": "Which `#[api]` operations are exposed as MCP tools by default.",
+			"oneOf": [
+				{
+					"description": "Only operations explicitly annotated with `#[mcp::tool]` (default).",
+					"type": "string",
+					"const": "annotated"
+				},
+				{
+					"description": "Every `#[api(scope = ...)]` operation unless marked `#[mcp::hidden]`.",
+					"type": "string",
+					"const": "scoped"
+				},
+				{
+					"description": "Every non-internal `#[api]` operation unless marked `#[mcp::hidden]`.",
+					"type": "string",
+					"const": "public"
+				}
+			]
+		},
+		"McpPluginsConfig": {
+			"description": "Plugin and marketplace generation settings under `[mcp.plugins]`.",
+			"type": "object",
+			"properties": {
+				"custom": {
+					"description": "Custom or third-party provider plugin definitions, keyed by provider ID\n(for example `[mcp.plugins.custom.acme]`). Allows plugging future AI\nplatforms into `leptoskit mcp plugin generate` without waiting on a\nframework release.",
+					"type": "object",
+					"additionalProperties": {
+						"$ref": "#/$defs/CustomMcpPluginConfig"
+					}
+				},
+				"homepage": {
+					"description": "Public homepage URL written into plugin manifests and `server.json`.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"icon": {
+					"description": "Public icon URL for provider directories and registries.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"keywords": {
+					"description": "Search keywords included in generated plugin manifests.",
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"license": {
+					"description": "SPDX license expression (for example `\"MIT\"` or `\"Apache-2.0\"`).",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"marketplace": {
+					"description": "Also emit repository-root marketplace indexes\n(`.claude-plugin/marketplace.json`, `.agents/plugins/marketplace.json`,\n`.grok-plugin/marketplace.json`). Defaults to `true`.",
+					"type": "boolean"
+				},
+				"out": {
+					"description": "Output directory for generated plugin bundles, relative to the project\nroot. Defaults to `\"integrations\"`.",
+					"type": "string"
+				},
+				"privacy_policy": {
+					"description": "Privacy policy URL required by provider connector reviews.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"providers": {
+					"description": "Selected provider IDs to generate (for example `[\"claude\", \"chatgpt\",\n\"gemini\", \"grok\", \"muse\", \"cursor\", \"vscode\", \"registry\"]`). When empty,\nevery built-in provider and enabled custom provider is generated.",
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"repository": {
+					"description": "Source repository URL written into plugin manifests and `server.json`.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"support_url": {
+					"description": "Support URL shown in connector listings.",
+					"type": [
+						"string",
+						"null"
+					]
+				}
+			},
+			"additionalProperties": false
+		},
+		"McpProvidersConfig": {
+			"description": "Provider-specific runtime settings under `[mcp.providers]`.",
+			"type": "object",
+			"properties": {
+				"extra": {
+					"description": "Extensible configuration tables for additional or custom providers,\nkeyed by provider ID (for example `[mcp.providers.extra.acme]`).",
+					"type": "object",
+					"additionalProperties": true
+				},
+				"google": {
+					"description": "Google / Gemini Connected Apps compatibility settings.",
+					"$ref": "#/$defs/GoogleMcpConfig"
+				},
+				"openai": {
+					"description": "`OpenAI` / `ChatGPT` Apps SDK connector settings.",
+					"$ref": "#/$defs/OpenAiMcpConfig"
+				}
+			},
+			"additionalProperties": false
+		},
+		"McpScopeVisibility": {
+			"description": "How `tools/list` treats tools whose required scopes exceed the caller's token.",
+			"oneOf": [
+				{
+					"description": "Hide tools the caller's token cannot currently invoke (default).",
+					"type": "string",
+					"const": "filtered"
+				},
+				{
+					"description": "List every exposed tool with its `securitySchemes` and return an\nin-band `_meta[\"mcp/www_authenticate\"]` step-up challenge if called\nwithout sufficient scope.",
+					"type": "string",
+					"const": "all"
+				}
+			]
+		},
 		"MissingPlugins": {
 			"description": "What a native build does with a selected plugin that has no\nimplementation on the platform being built.",
 			"oneOf": [
@@ -4161,6 +4532,20 @@
 					"const": "linux"
 				}
 			]
+		},
+		"OpenAiMcpConfig": {
+			"description": "`OpenAI` / `ChatGPT` connector settings under `[mcp.providers.openai]`.",
+			"type": "object",
+			"properties": {
+				"domain_challenge_env": {
+					"description": "Environment variable holding the verification token served at\n`GET /.well-known/openai-apps-challenge`.",
+					"type": [
+						"string",
+						"null"
+					]
+				}
+			},
+			"additionalProperties": false
 		},
 		"Optimize": {
 			"description": "How hard a release build optimizes the wasm client for size.",

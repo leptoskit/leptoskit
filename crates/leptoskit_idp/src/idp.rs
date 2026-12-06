@@ -71,6 +71,19 @@ pub(crate) struct Inner {
 	pub registration: Option<Registration>,
 	/// Whether apps may name themselves by their metadata document's URL.
 	pub documents: Option<crate::documents::Documents>,
+	/// Additional custom desktop redirect URL schemes allowed beyond the
+	/// built-in editor schemes and RFC 8252 reverse-domain schemes.
+	pub redirect_schemes: Vec<String>,
+	/// Trusted reverse-proxy hops when extracting client IPs from
+	/// `X-Forwarded-For` for OAuth endpoint rate limits.
+	#[cfg_attr(not(feature = "axum"), allow(dead_code))]
+	pub trusted_proxy_hops: u8,
+	/// Enforces per-IP OAuth endpoint rate limits.
+	#[cfg_attr(not(feature = "axum"), allow(dead_code))]
+	pub oauth_rate_limits: bool,
+	/// Keeps refresh tokens non-rotating for confidential Google Gemini
+	/// Connected Apps clients (`oauth-redirect*.googleusercontent.com`).
+	pub gemini_non_rotating_refresh: bool,
 	/// Public keys by key ID, with when each leaves the key set: they never
 	/// change, so once read they're kept.
 	pub verifying_keys: Mutex<HashMap<String, (PublicKey, Timestamp)>>,
@@ -98,6 +111,10 @@ impl Idp {
 			dpop: false,
 			registration: None,
 			documents: None,
+			redirect_schemes: Vec::new(),
+			trusted_proxy_hops: 0,
+			oauth_rate_limits: true,
+			gemini_non_rotating_refresh: true,
 		}
 	}
 
@@ -319,6 +336,10 @@ pub struct IdpBuilder {
 	dpop: bool,
 	registration: Option<Registration>,
 	documents: Option<ClientDocuments>,
+	redirect_schemes: Vec<String>,
+	trusted_proxy_hops: u8,
+	oauth_rate_limits: bool,
+	gemini_non_rotating_refresh: bool,
 }
 
 impl std::fmt::Debug for IdpBuilder {
@@ -474,6 +495,49 @@ impl IdpBuilder {
 		self
 	}
 
+	/// Allows additional desktop custom URL schemes for OAuth redirect URIs
+	/// beyond the built-in editor schemes (`cursor`, `vscode`,
+	/// `vscode-insiders`, `windsurf`) and RFC 8252 reverse-domain schemes.
+	pub fn redirect_schemes<S: Into<String>>(
+		mut self,
+		schemes: impl IntoIterator<Item = S>,
+	) -> Self {
+		self.redirect_schemes
+			.extend(schemes.into_iter().map(Into::into));
+		self
+	}
+
+	/// Allows one additional desktop custom URL scheme for OAuth redirect
+	/// URIs.
+	pub fn allow_redirect_scheme(mut self, scheme: impl Into<String>) -> Self {
+		self.redirect_schemes.push(scheme.into());
+		self
+	}
+
+	/// Number of trusted reverse-proxy hops in front of `/oauth/*` when
+	/// extracting client IPs from `X-Forwarded-For` for per-IP OAuth rate
+	/// limits. Defaults to `0`.
+	pub fn trusted_proxy_hops(mut self, hops: u8) -> Self {
+		self.trusted_proxy_hops = hops;
+		self
+	}
+
+	/// Toggles per-IP OAuth endpoint rate limits (`60/m` register, `30/m`
+	/// authorize, `600/m` token, `120/m` revoke). Enabled by default.
+	pub fn oauth_rate_limits(mut self, on: bool) -> Self {
+		self.oauth_rate_limits = on;
+		self
+	}
+
+	/// Toggles non-rotating refresh tokens for confidential Google Gemini
+	/// Connected Apps clients whose registered redirect URIs are all
+	/// `https://oauth-redirect*.googleusercontent.com/...`. Public and CIMD
+	/// clients always rotate. Enabled by default.
+	pub fn gemini_non_rotating_refresh(mut self, on: bool) -> Self {
+		self.gemini_non_rotating_refresh = on;
+		self
+	}
+
 	/// The configured provider.
 	///
 	/// # Errors
@@ -578,6 +642,20 @@ impl IdpBuilder {
 			));
 		}
 
+		let mut redirect_schemes = Vec::with_capacity(self.redirect_schemes.len());
+		for scheme in &self.redirect_schemes {
+			let normalized = crate::clients::normalize_redirect_scheme(scheme)?;
+			if !redirect_schemes.contains(&normalized) {
+				redirect_schemes.push(normalized);
+			}
+		}
+
+		if self.trusted_proxy_hops > 16 {
+			return Err(IdpError::Config(
+				"trusted_proxy_hops must be at most 16".into(),
+			));
+		}
+
 		let documents = self
 			.documents
 			.map(|documents| crate::documents::Documents::new(documents, &issuer))
@@ -602,6 +680,10 @@ impl IdpBuilder {
 				dpop: self.dpop,
 				registration: self.registration,
 				documents,
+				redirect_schemes,
+				trusted_proxy_hops: self.trusted_proxy_hops,
+				oauth_rate_limits: self.oauth_rate_limits,
+				gemini_non_rotating_refresh: self.gemini_non_rotating_refresh,
 				verifying_keys: Mutex::new(HashMap::new()),
 			}),
 		})
