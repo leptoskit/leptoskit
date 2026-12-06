@@ -567,6 +567,11 @@ async fn a_rollback_finds_its_database_where_it_is_now() {
 }
 
 #[tokio::test]
+async fn a_rollback_refuses_a_database_the_live_release_changed() {
+	shipping::a_rollback_refuses_a_database_the_live_release_changed(&support::app().await).await;
+}
+
+#[tokio::test]
 async fn a_deleted_environment_takes_its_database() {
 	databases::a_deleted_environment_takes_its_database(&support::app().await).await;
 }

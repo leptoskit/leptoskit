@@ -700,6 +700,88 @@ pub async fn a_deployment_goes_live(app: &App) {
 	assert_eq!(older.expect(200).json().as_array().map(Vec::len), Some(2));
 }
 
+/// Deploys a managed Postgres app and takes it live through both workers.
+/// Returns its number.
+async fn ship_postgres(shop: &Shop<'_>, bytes: &[u8]) -> u64 {
+	let digest = shop.upload(bytes).await;
+	let deployed = shop
+		.deploy("production", &digest, json!({ "database": "postgres" }))
+		.await;
+	let number = deployed.expect(200).json()["number"]
+		.as_u64()
+		.expect("a number");
+	let build = shop.build.take().await;
+	shop.build
+		.finish(&build, built(&build, bytes, &[]))
+		.await
+		.expect(200);
+	let release = shop.cluster.take().await;
+	assert!(
+		release["input"]["database"].is_object(),
+		"the release carries its database: {release}"
+	);
+	shop.cluster.finish(&release, applied()).await.expect(200);
+	assert_eq!(
+		shop.state("production", number).await,
+		json!({ "state": "live" })
+	);
+	number
+}
+
+/// A rollback across a database the live release changed — its engine, or
+/// managed Postgres between `shared` and a dedicated size — is refused and
+/// queues nothing, while a rollback within the same shape still goes out.
+pub async fn a_rollback_refuses_a_database_the_live_release_changed(app: &App) {
+	let shop = Shop::open(app).await;
+	super::databases::with_postgres(&shop, 5432).await;
+	let rollback = |to: u64| {
+		app.call(
+			"rollback",
+			json!({
+				"organization": shop.org,
+				"project": "notes",
+				"environment": "production",
+				"to": to,
+			}),
+			shop.as_ana(),
+		)
+	};
+
+	// #1 runs SQLite, and #2 moves the app to managed Postgres with the
+	// same (empty) migration list.
+	let first = shop.ship("production", b"first", &[]).await;
+	let second = ship_postgres(&shop, b"second").await;
+
+	let refused = rollback(first).await;
+	refused.refused(409, "rollback_unavailable");
+	assert!(
+		refused.message().contains("a different database"),
+		"{}",
+		refused.text
+	);
+	assert!(shop.cluster.claim().await.is_none(), "nothing was queued");
+	assert_eq!(
+		shop.state("production", second).await,
+		json!({ "state": "live" })
+	);
+
+	// Back to a deployment of the shape the environment already runs, and
+	// the rollback goes out with its database.
+	let third = ship_postgres(&shop, b"third").await;
+	let rolled = rollback(second).await;
+	let rolled = rolled.expect(200).json();
+	assert_eq!(rolled["number"], third + 1);
+	assert_eq!(rolled["rollback_of"], second);
+	let release = shop.cluster.take().await;
+	assert!(release["input"]["database"].is_object(), "{release}");
+	assert_eq!(release["input"]["migration"]["kind"], "none");
+	shop.cluster.finish(&release, applied()).await.expect(200);
+	assert_eq!(
+		shop.state("production", third + 1).await,
+		json!({ "state": "live" })
+	);
+}
+
 /// What a cluster says it runs reaches `environment_status` and the
 /// runtime logs, redacted and filtered; a cluster worker can't report on an
 /// environment that isn't on its cluster.
