@@ -1,0 +1,19 @@
+---
+source: crates/leptoskit_auth_ui/src/operator/tests.rs
+expression: screen.tester.semantics()
+---
+region "Users"
+  heading(2) "Users"
+  heading(3) "Accounts"
+  text "The newest accounts first, 50 at a time."
+  search
+    textbox "Search accounts"
+    button "Search"
+  text "bob@example.com"
+  text "Disabled"
+  text "Locked"
+  text "Made 18 November 2026"
+  button "Open bob@example.com"
+  text "ada@example.com"
+  text "Made 18 November 2026"
+  button "Open ada@example.com"

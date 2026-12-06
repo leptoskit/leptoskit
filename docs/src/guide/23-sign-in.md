@@ -1166,6 +1166,20 @@ A search lists 50 accounts, newest first; `operator.search_before(query, Some(la
 
 The same actions are routes, for an admin on another site: `GET /auth/operator/accounts?q=` (with `&before=` for the next page), `GET /auth/operator/accounts/{id}` (and `/activity`), `GET /auth/operator/summary`, and `POST /auth/operator/accounts/{id}/` + `disable`, `enable`, `unlock`, `reset-two-step`, `sign-out`, `delete`, or `impersonate`. They exist only while someone can be an operator. Called with the operator's own access token from [`leptoskit::idp`](./25-sign-in-with-your-app.md), the token needs the `operate` scope (`auth::OPERATE_SCOPE`), and a change needs its sign-in to be under five minutes old.
 
+The drop-in screens put them on a page. `auth_ui::operator::Users` lists the accounts with a search field, whether each is disabled or locked, and Open; `auth_ui::operator::User` shows one account whole, with its addresses, how it signs in, where it's signed in, its organizations, and its activity naming who did each change, and the buttons for each action. Each asks before it acts, disabling asks why and for how long, deleting asks for the account's address to be typed, and a change the server wants fresh proof for opens "Confirm it's you". An operator's account only shows.
+
+```rust
+use leptoskit::auth_ui::operator::User;
+use leptoskit::auth_ui::operator::Users;
+
+let list = Users::new().on_open(|account| navigate(&format!("/support/{account}")));
+let page = User::new(account)
+	.on_deleted(|| navigate("/support"))
+	.on_organization(|organization| navigate(&format!("/support/organizations/{organization}")));
+```
+
+Both read this site's `/auth/operator` routes. `.routes("/admin/api/operator")` reads them through another path instead, such as an admin site's that passes them on to the main site. In the client, `operator_accounts()`, `operator_account()`, `operator_activity()`, `operator_change()`, and `operator_impersonate()` call them, and take that path as their first part (`client::OPERATOR_ROUTES` for this site's own).
+
 ### Help an organization
 
 With [organizations](#organizations), operators help them too, as [WorkOS's dashboard](https://workos.com/docs/admin-portal/a-setup-link-from-workos-dashboard) does. `operator.search_organizations(query, before)` finds them by part of a name or slug, or by ID, 50 at a time, newest first (`auth::OrganizationSummary`). `operator.organization_overview(id)` shows one's members, waiting invitations, domains, sign-in policy, single sign-on connection, directory, and setup link (`auth::OrganizationOverview`), and an account's overview lists the organizations it's in.

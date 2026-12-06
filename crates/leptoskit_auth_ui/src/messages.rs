@@ -631,6 +631,11 @@ pub trait Messages: Send + Sync + 'static {
 	fn by_operator(&self) -> String {
 		"By support".to_owned()
 	}
+	/// Who did it, to an operator: one of them, or someone acting for the
+	/// platform hosting the app, such as "LeptosKit Cloud: Ana Lima".
+	fn by_named(&self, name: &str) -> String {
+		format!("By {name}")
+	}
 
 	// Delete account.
 	fn delete_account_title(&self) -> String {
@@ -2088,6 +2093,236 @@ pub trait Messages: Send + Sync + 'static {
 	}
 	fn register_without_secret(&self) -> String {
 		"Register without a secret".to_owned()
+	}
+
+	// The operator screens: the app's support staff, or the platform
+	// hosting it, finding people's accounts and helping them.
+	fn operator_users_title(&self) -> String {
+		"Users".to_owned()
+	}
+	fn operator_search_accounts(&self) -> String {
+		"Search accounts".to_owned()
+	}
+	fn operator_search(&self) -> String {
+		"Search".to_owned()
+	}
+	fn operator_accounts_title(&self) -> String {
+		"Accounts".to_owned()
+	}
+	/// Under the list: what it shows.
+	fn operator_accounts_description(&self, searched: Option<&str>) -> String {
+		match searched {
+			Some(searched) => format!("Matching \u{201c}{searched}\u{201d}, newest first."),
+			None => "The newest accounts first, 50 at a time.".to_owned(),
+		}
+	}
+	fn operator_no_accounts(&self) -> String {
+		"No accounts yet.".to_owned()
+	}
+	fn operator_no_matches(&self) -> String {
+		"Nothing matches.".to_owned()
+	}
+	/// The button that shows the next 50.
+	fn operator_next_page(&self) -> String {
+		"Show more".to_owned()
+	}
+	/// The button that goes back to the first 50.
+	fn operator_first_page(&self) -> String {
+		"Back to the first page".to_owned()
+	}
+	fn operator_open(&self) -> String {
+		"Open".to_owned()
+	}
+	/// The button that opens `name`'s page, to a screen reader.
+	fn operator_open_label(&self, name: &str) -> String {
+		format!("Open {name}")
+	}
+	fn disabled_badge(&self) -> String {
+		"Disabled".to_owned()
+	}
+	fn locked_badge(&self) -> String {
+		"Locked".to_owned()
+	}
+	fn operator_badge(&self) -> String {
+		"Operator".to_owned()
+	}
+	/// When an account or an organization was made.
+	fn made_on(&self, date: &str) -> String {
+		format!("Made {date}")
+	}
+	/// An account's or an organization's ID.
+	fn id_detail(&self, id: &str) -> String {
+		format!("ID {id}")
+	}
+
+	// One account, to an operator.
+	fn operator_account_title(&self) -> String {
+		"Account".to_owned()
+	}
+	fn operator_account_description(&self) -> String {
+		"Its state, and what support can do. Each change needs a recent sign-in, and its \
+		 activity names who made it."
+			.to_owned()
+	}
+	/// Why and until when an operator disabled it.
+	fn operator_disabled_detail(
+		&self,
+		at: &str,
+		reason: Option<&str>,
+		until: Option<&str>,
+	) -> String {
+		let mut detail = format!("Disabled {at}");
+
+		if let Some(reason) = reason {
+			detail.push_str(": ");
+			detail.push_str(reason.trim_end_matches('.'));
+		}
+
+		detail.push('.');
+
+		if let Some(until) = until {
+			detail.push_str(" It may sign in again ");
+			detail.push_str(until);
+			detail.push('.');
+		}
+
+		detail
+	}
+	fn operator_locked_until(&self, until: &str) -> String {
+		format!("Too many failed attempts locked it until {until}.")
+	}
+	fn operator_account_note(&self) -> String {
+		"It's an operator's account: operators can't change each other's accounts.".to_owned()
+	}
+	fn operator_disable(&self) -> String {
+		"Disable".to_owned()
+	}
+	fn operator_enable(&self) -> String {
+		"Enable".to_owned()
+	}
+	fn operator_unlock(&self) -> String {
+		"Unlock".to_owned()
+	}
+	fn operator_sign_out(&self) -> String {
+		"Sign out everywhere".to_owned()
+	}
+	fn operator_reset_two_step(&self) -> String {
+		"Reset two-step verification".to_owned()
+	}
+	fn operator_impersonate(&self) -> String {
+		"Sign in as them".to_owned()
+	}
+	fn operator_delete(&self) -> String {
+		"Delete account".to_owned()
+	}
+	fn operator_disable_explained(&self) -> String {
+		"Ends every session it has, and it can't sign in until you enable it or the time you \
+		 choose runs out. Its owner is told it's disabled, but not why."
+			.to_owned()
+	}
+	fn operator_disable_reason(&self) -> String {
+		"Why, for other operators".to_owned()
+	}
+	fn operator_disable_for(&self) -> String {
+		"For how long".to_owned()
+	}
+	/// One of the lengths a disable may last: `None` until enabled.
+	fn operator_disable_days(&self, days: Option<u32>) -> String {
+		match days {
+			None => "Until it's enabled".to_owned(),
+			Some(1) => "A day".to_owned(),
+			Some(7) => "A week".to_owned(),
+			Some(days) => format!("{days} days"),
+		}
+	}
+	fn operator_sign_out_explained(&self) -> String {
+		"Ends every session it has, on every device. It can sign in again.".to_owned()
+	}
+	fn operator_reset_explained(&self) -> String {
+		"Removes its authenticator app, recovery codes and passkeys, and ends every session, \
+		 for someone who lost them. Be sure it's them asking: whoever signs in next with the \
+		 address gets in with no second step."
+			.to_owned()
+	}
+	fn operator_reset(&self) -> String {
+		"Reset".to_owned()
+	}
+	fn operator_impersonate_explained(&self) -> String {
+		"Opens the app signed in as them, in this browser, for an hour, to see what they see. \
+		 It can't change how they sign in or delete the account, and their activity shows what \
+		 it does as done by support."
+			.to_owned()
+	}
+	/// What to type to delete the account called `name`.
+	fn operator_delete_prompt(&self, name: &str) -> String {
+		format!("Type {name} to delete the account and everything the app keeps with it, for good.")
+	}
+	fn operator_disabled(&self) -> String {
+		"Disabled. Its sessions ended.".to_owned()
+	}
+	fn operator_enabled(&self) -> String {
+		"Enabled. It can sign in again.".to_owned()
+	}
+	fn operator_unlocked(&self) -> String {
+		"Unlocked.".to_owned()
+	}
+	fn operator_signed_out(&self) -> String {
+		"Signed out everywhere.".to_owned()
+	}
+	fn operator_was_reset(&self) -> String {
+		"Two-step verification reset. Its sessions ended.".to_owned()
+	}
+	fn operator_deleted(&self) -> String {
+		"Deleted, with everything the app kept with it.".to_owned()
+	}
+	fn operator_emails_description(&self) -> String {
+		"Codes and notices go to the primary one.".to_owned()
+	}
+	fn operator_methods_title(&self) -> String {
+		"Signs in with".to_owned()
+	}
+	fn operator_methods_description(&self) -> String {
+		"Its password, second factors, passkeys, connected accounts and wallets.".to_owned()
+	}
+	/// Whether it has a password.
+	fn operator_password(&self, set: bool) -> String {
+		if set { "Set" } else { "Not set" }.to_owned()
+	}
+	/// Whether it has the authenticator app, and its recovery codes.
+	fn operator_totp(&self, on: bool, recovery_codes: u32) -> String {
+		match (on, recovery_codes) {
+			(false, _) => "Off".to_owned(),
+			(true, 1) => "On, with 1 recovery code left".to_owned(),
+			(true, codes) => format!("On, with {codes} recovery codes left"),
+		}
+	}
+	fn passkey_badge(&self) -> String {
+		"Passkey".to_owned()
+	}
+	fn wallet_badge(&self) -> String {
+		"Wallet".to_owned()
+	}
+	/// When something was added, and last used.
+	fn added_and_used(&self, added: &str, used: Option<&str>) -> String {
+		match used {
+			Some(used) => format!("Added {added} · last used {used}"),
+			None => format!("Added {added} · never used"),
+		}
+	}
+	fn operator_devices_description(&self) -> String {
+		"Where it's signed in now.".to_owned()
+	}
+	fn operator_no_devices(&self) -> String {
+		"Signed in nowhere.".to_owned()
+	}
+	fn operator_organizations_title(&self) -> String {
+		"Organizations".to_owned()
+	}
+	fn operator_account_organizations_description(&self) -> String {
+		"The organizations it's in, and its role in each.".to_owned()
+	}
+	fn operator_activity_description(&self) -> String {
+		"Sign-ins and changes, newest first, with who made them.".to_owned()
 	}
 
 	// The sign-in screen, when it was opened to go somewhere afterwards,

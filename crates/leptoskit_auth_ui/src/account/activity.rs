@@ -104,8 +104,9 @@ impl ActivityState {
 	}
 }
 
-/// One entry: what happened, when, from which browser, and where.
-fn entry(activity: &Activity) -> Element {
+/// One entry: what happened, when, who did it if support did, from which
+/// browser, and where.
+pub(crate) fn entry(activity: &Activity) -> Element {
 	let messages = use_messages();
 	let what = messages.activity(activity.kind, activity.detail.as_deref());
 	let when = messages.date_time(activity.at);
@@ -116,7 +117,11 @@ fn entry(activity: &Activity) -> Element {
 		activity.os.as_deref(),
 	);
 	let from = whereabouts(activity.place.as_ref(), activity.ip_address.as_deref());
-	let by = activity.by_operator.then(|| messages.by_operator());
+	// Only operators are told which of them, or which platform, did it.
+	let by = match activity.actor_name.as_deref() {
+		Some(name) => Some(messages.by_named(name)),
+		None => activity.by_operator.then(|| messages.by_operator()),
+	};
 	let detail = [Some(when), by, browser, from]
 		.into_iter()
 		.flatten()
