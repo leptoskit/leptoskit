@@ -923,7 +923,8 @@ pub async fn upload_staged_web_assets(
 			|| entry.blob != format!("blobs/sha256/{}", entry.sha256)
 			|| entry.path.split('/').any(|part| {
 				part.is_empty()
-					|| part == "." || part == ".."
+					|| part == "."
+					|| part == ".."
 					|| part.contains(['\\', '?', '#'])
 					|| part.chars().any(char::is_control)
 			}) {
@@ -1580,26 +1581,6 @@ pub fn extract_digest_from_metadata(bytes: &[u8]) -> Result<Digest, String> {
 		.map_err(|error| format!("invalid image digest `{raw}` in build metadata: {error}"))
 }
 
-/// Constructs the [`BuildServerOutput`] for a built image from `request`,
-/// defaulting web assets to `InImage { path: "/app/dist" }`.
-#[must_use]
-pub fn build_server_output(
-	request: &BuildRequest,
-	digest: Digest,
-	port: u16,
-	steps: Vec<BuildStep>,
-) -> BuildServerOutput {
-	build_server_output_with_assets(
-		request,
-		digest,
-		port,
-		steps,
-		Some(WebAssets::InImage {
-			path: "/app/dist".to_owned(),
-		}),
-	)
-}
-
 /// Constructs the [`BuildServerOutput`] for a built image with an explicit
 /// `web_assets` payload (in-image or offloaded static assets).
 #[must_use]
@@ -1834,7 +1815,15 @@ mod tests {
 		// Neither a remote service nor one the cloud hosts is built.
 		let request = sample_request();
 		let digest = Digest::of(b"image");
-		let output = build_server_output(&request, digest.clone(), DEFAULT_APP_PORT, Vec::new());
+		let output = build_server_output_with_assets(
+			&request,
+			digest.clone(),
+			DEFAULT_APP_PORT,
+			Vec::new(),
+			Some(WebAssets::InImage {
+				path: "/app/dist".to_owned(),
+			}),
+		);
 
 		assert_eq!(output.image.repository, request.image_repository);
 		assert_eq!(output.image.digest, digest);

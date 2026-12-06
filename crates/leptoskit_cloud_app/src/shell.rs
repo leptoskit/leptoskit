@@ -275,22 +275,21 @@ fn signed_in(console: &Console, chrome: &Chrome, children: Children) -> Element 
 }
 
 fn top_bar(console: &Console, chrome: &Chrome) -> Element {
-	let services = console.services();
 	let organization = chrome.organization.as_ref();
 	let home = organization.map_or_else(
 		|| "/organizations".to_owned(),
 		|org| format!("/{}", org.slug),
 	);
-	let shipping = organization.and_then(|org| {
+	let shipping = organization.and_then(|_| {
 		ShippingChip {
-			in_flight: services.deployments.in_flight(&org.slug),
+			in_flight: crate::data::InFlight::NotAvailable,
 		}
 		.build()
 	});
 	let cost = organization.map(|org| {
 		CostMeter {
 			plan: org.plan.clone(),
-			spend: services.billing.spend(&org.slug),
+			spend: crate::data::Spend::NotAvailable,
 			href: None,
 		}
 		.build()

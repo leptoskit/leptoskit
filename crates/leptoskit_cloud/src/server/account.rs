@@ -774,44 +774,6 @@ pub(crate) async fn redeem_cloud_invite(
 		return Ok(summary(&org, Role::Owner));
 	}
 
-	// An admission naming this invite is proof the caller redeemed it: an
-	// earlier release admitted them with it, spending a use, without
-	// recording the redemption or giving the plan it carries. Record it now,
-	// spend no second use, and give the plan they were promised where it may
-	// be given.
-	if admitted_with(tx, account, invite.id).await? {
-		super::plans::record_redemption(tx, invite.id, account).await?;
-		let mut org =
-			super::personal::ensure_in_tx(tx, services, account, &client_desc, trial).await?;
-		let woke = match super::plans::offer_invite_plan(tx, services, &mut org, &invite).await? {
-			super::plans::OfferOutcome::Applied { woke } => {
-				audit::record(
-					tx,
-					&Actor::from(caller),
-					"cloud_invite.redeem",
-					Some(org.id),
-					None,
-					Some(format!(
-						"{} (lki_{}), granting {} to an earlier admission",
-						invite.id, invite.prefix, org.plan
-					)),
-					&client_desc,
-				)
-				.await?;
-				woke
-			}
-			super::plans::OfferOutcome::NoPlan
-			| super::plans::OfferOutcome::KeptExisting { .. } => false,
-		};
-
-		if woke {
-			let waker = services.clone();
-			cx.after_commit(async move { jobs::wake(&waker) });
-		}
-
-		return Ok(summary(&org, Role::Owner));
-	}
-
 	let now = leptoskit_db::now();
 	if invite.revoked_at.is_some()
 		|| invite.expires_at.is_some_and(|expires| expires <= now)
@@ -894,18 +856,6 @@ pub(crate) async fn redeem_cloud_invite(
 	}
 
 	Ok(summary(&org, Role::Owner))
-}
-
-/// Whether `account` was admitted to the cloud with `invite`.
-async fn admitted_with(
-	tx: &leptoskit_db::Tx,
-	account: Id<Account>,
-	invite: Id<crate::tables::CloudInvite>,
-) -> leptoskit_db::Result<bool> {
-	crate::tables::CloudGrant::query()
-		.filter(|row| row.account_id.eq(account) & row.invite_id.eq(Some(invite)))
-		.exists(tx)
-		.await
 }
 
 pub(crate) async fn invitations(

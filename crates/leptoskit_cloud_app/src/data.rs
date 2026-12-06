@@ -1,13 +1,8 @@
-//! What the console shows that the control plane can't answer yet.
+//! Placeholder state enums for console widgets whose backing endpoints
+//! (`deployments::in_flight` and org-level header summary) are not yet wired.
 //!
-//! `docs/agents/cloud-design.md` §20 lists the operations the design needs.
-//! Two of UI 1's don't exist: `deployments::in_flight` (item 3), behind the
-//! shipping chip, and `billing::plans` with `usage` (item 9), behind the cost
-//! chip and the plan's terms. Each is a trait here with one implementation,
-//! [`NotAvailableYet`], which answers that the console can't know, so the
-//! screens show their honest "not available yet" states and never a number
-//! the cloud didn't give. When the operations land, an implementation that
-//! calls them replaces it, and the screens don't change.
+//! Each screen renders its explicit `NotAvailable` state directly instead of
+//! allocating trait objects around a stub implementation.
 
 /// A release on its way out, as the shipping chip shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,40 +56,6 @@ pub enum PlanTerms {
 	},
 }
 
-/// `deployments::in_flight`: releases in flight in an organisation.
-pub trait Deployments: Send + Sync {
-	/// What's shipping in `organization`.
-	fn in_flight(&self, organization: &str) -> InFlight;
-}
-
-/// `billing::plans` and `usage`.
-pub trait Billing: Send + Sync {
-	/// What `organization` has spent.
-	fn spend(&self, organization: &str) -> Spend;
-	/// What the plan `slug` includes.
-	fn plan(&self, slug: &str) -> PlanTerms;
-}
-
-/// The answer until the operations exist: the console can't know.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct NotAvailableYet;
-
-impl Deployments for NotAvailableYet {
-	fn in_flight(&self, _organization: &str) -> InFlight {
-		InFlight::NotAvailable
-	}
-}
-
-impl Billing for NotAvailableYet {
-	fn spend(&self, _organization: &str) -> Spend {
-		Spend::NotAvailable
-	}
-
-	fn plan(&self, _slug: &str) -> PlanTerms {
-		PlanTerms::NotAvailable
-	}
-}
-
 /// A plan's slug as a name: `hobby` is "Hobby".
 #[must_use]
 pub fn plan_name(slug: &str) -> String {
@@ -107,13 +68,6 @@ pub fn plan_name(slug: &str) -> String {
 #[cfg(test)]
 mod tests {
 	use super::*;
-
-	#[test]
-	fn nothing_is_invented_until_the_operations_exist() {
-		assert_eq!(NotAvailableYet.in_flight("acme"), InFlight::NotAvailable);
-		assert_eq!(NotAvailableYet.spend("acme"), Spend::NotAvailable);
-		assert_eq!(NotAvailableYet.plan("hobby"), PlanTerms::NotAvailable);
-	}
 
 	#[test]
 	fn plan_slugs_read_as_names() {

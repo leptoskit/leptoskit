@@ -908,7 +908,6 @@ async fn sweep_stripe(services: &Services, config: &PaymentsConfig) -> rpc::Resu
 		.all(services.db())
 		.await?;
 	let mut asked = 0;
-	let mut asked_about = Vec::with_capacity(unheard.len());
 
 	for mut account in unheard {
 		if let Some(id) = account.subscription.clone() {
@@ -919,17 +918,6 @@ async fn sweep_stripe(services: &Services, config: &PaymentsConfig) -> rpc::Resu
 				// newer overdue accounts past `ASK_BATCH`.
 				let _ = account.save(services.db()).await;
 			}
-			asked_about.push(account.id);
-			asked += 1;
-		}
-	}
-
-	for account in misplaced(services, ASK_BATCH).await? {
-		if asked_about.contains(&account.id) {
-			continue;
-		}
-		if let Some(id) = account.subscription.as_deref() {
-			follow(services, config, id, None).await;
 			asked += 1;
 		}
 	}
@@ -1026,8 +1014,8 @@ async fn retry_reconcile_holds(services: &Services, config: &PaymentsConfig) -> 
 					.await?
 					.is_some_and(|acct| {
 						provider_of(&acct) != Some(BillingProvider::Solana)
-							&& plans::pays(&acct) && acct.subscription.as_deref()
-							== Some(hold.subscription.as_str())
+							&& plans::pays(&acct)
+							&& acct.subscription.as_deref() == Some(hold.subscription.as_str())
 					});
 			if !still_active_stripe {
 				let sub = hold.subscription.clone();
@@ -1136,76 +1124,6 @@ async fn reconcile_running(services: &Services) -> rpc::Result<u64> {
 
 		if page_len < EXPORT_CHUNK {
 			return Ok(asked);
-		}
-	}
-}
-
-/// Up to `most` running Stripe subscriptions whose organisation is not on
-/// the plan [`plans::decide`] gives it, so what was written about the
-/// subscription is not what it pays for: one written by an earlier release
-/// that kept no `subscribed_plan`, during a rollout. Asking the provider
-/// writes what it says and settles the organisation ([`apply`]).
-async fn misplaced(services: &Services, most: u64) -> rpc::Result<Vec<BillingAccount>> {
-	let db = services.db();
-	let mut found = Vec::new();
-	let mut cursor: Option<Id<BillingAccount>> = None;
-
-	loop {
-		let accounts = BillingAccount::query()
-			.filter(|row| {
-				let running = (row.provider.is_null()
-					| row.provider.eq(BillingProvider::Stripe.code()))
-					& row.subscription.is_not_null()
-					& (row.status.eq(SubscriptionStatus::Trialing.code())
-						| row.status.eq(SubscriptionStatus::Active.code())
-						| row.status.eq(SubscriptionStatus::PastDue.code()));
-				match cursor {
-					Some(after) => running & row.id.gt(after),
-					None => running,
-				}
-			})
-			.order_by(|row| row.id.asc())
-			.limit(EXPORT_CHUNK as u64)
-			.all(db)
-			.await?;
-		if accounts.is_empty() {
-			return Ok(found);
-		}
-		let page_len = accounts.len();
-		cursor = accounts.last().map(|row| row.id);
-		let ids: Vec<Id<Organization>> = accounts.iter().map(|row| row.organization_id).collect();
-		let written = Org::all_of(db, ids).await?;
-		let mut decided = written.clone();
-		plans::current(db, decided.iter_mut()).await?;
-		let mut wrong: Vec<Id<Organization>> = written
-			.iter()
-			.zip(&decided)
-			.filter(|(written, decided)| written.plan != decided.plan)
-			.map(|(written, _)| written.id)
-			.collect();
-
-		// A grant past its date explains the difference, and the grant
-		// sweep that follows ends it: no reason to ask.
-		if !wrong.is_empty() {
-			let now = leptoskit_db::now();
-			let ending: Vec<Id<Organization>> = crate::tables::PlanGrant::query()
-				.filter(|row| row.organization_id.in_list(wrong.clone()) & row.expires_at.lte(now))
-				.all(db)
-				.await?
-				.into_iter()
-				.map(|grant| grant.organization_id)
-				.collect();
-			wrong.retain(|id| !ending.contains(id));
-		}
-		found.extend(
-			accounts
-				.into_iter()
-				.filter(|account| wrong.contains(&account.organization_id)),
-		);
-
-		if u64::try_from(found.len()).unwrap_or(u64::MAX) >= most || page_len < EXPORT_CHUNK {
-			found.truncate(usize::try_from(most).unwrap_or(usize::MAX));
-			return Ok(found);
 		}
 	}
 }

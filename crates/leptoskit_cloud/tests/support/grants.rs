@@ -2523,78 +2523,14 @@ pub async fn replacing_an_ended_grant_records_its_expiry_once(app: &App) {
 	assert_eq!(audited(app, "plan_grant.expire").await, 1);
 }
 
-/// What a subscription pays for, written wrong or not at all by an earlier
-/// release while a rollout runs, is put right from the provider by the
-/// sweeper and the organisation settled on it: on Stripe for a running
-/// subscription whose organisation isn't on the plan it decides, and on
-/// Solana from the plan the delegation pays for. Run with
+/// A Solana subscription whose recorded `subscribed_plan` was cleared is
+/// restored by the sweeper from the on-chain delegation's plan. Run with
 /// [`metered_granting_and_solana`].
-#[expect(
-	clippy::cognitive_complexity,
-	reason = "a scenario is one story, read top to bottom; its asserts are what count"
-)]
 pub async fn the_sweeper_puts_right_a_plan_an_earlier_release_wrote(
 	app: &App,
-	till: &Till,
+	_till: &Till,
 	solana: &SolanaTestCluster,
 ) {
-	// A change to `team` an earlier release wrote: the plan column moved,
-	// what the subscription pays for didn't.
-	let ana = app.sign_in("ana@example.com").await;
-	let org = app.personal(As::Session(&ana)).await;
-	app.call(
-		"checkout",
-		json!({ "organization": org, "plan": "pro" }),
-		As::Session(&ana),
-	)
-	.await
-	.expect(200);
-	provider_says(
-		app,
-		till,
-		"evt_rp_1",
-		("sub_rp_1", "cus_1"),
-		SubscriptionStatus::Active,
-		subscriptions::PRO_PRICE,
-	)
-	.await;
-	till.subscribe(
-		"sub_rp_1",
-		"cus_1",
-		SubscriptionStatus::Active,
-		subscriptions::TEAM_PRICE,
-	);
-	let id = organization(app, &org).await.id;
-	super::set_plan(&app.system(), id, "team").await;
-
-	// A subscription an earlier release started, with no `subscribed_plan`.
-	let bob = app.sign_in("bob@example.com").await;
-	let bob_org = app.personal(As::Session(&bob)).await;
-	app.call(
-		"checkout",
-		json!({ "organization": bob_org, "plan": "pro" }),
-		As::Session(&bob),
-	)
-	.await
-	.expect(200);
-	till.subscribe(
-		"sub_rp_2",
-		"cus_2",
-		SubscriptionStatus::Active,
-		subscriptions::PRO_PRICE,
-	);
-	let mut written = billing_account(app, &bob_org).await;
-	written.subscription = Some("sub_rp_2".to_owned());
-	written.status = Some(SubscriptionStatus::Active.code().to_owned());
-	written.provider = Some("stripe".to_owned());
-	written.subscribed_plan = None;
-	written
-		.save(&app.system())
-		.await
-		.expect("an earlier release's subscription");
-	let bob_id = organization(app, &bob_org).await.id;
-	super::set_plan(&app.system(), bob_id, "pro").await;
-
 	// A Solana subscription whose plan was never recorded, its organisation
 	// since settled where everyone starts.
 	let cy = app.sign_in("cy@example.com").await;
@@ -2612,79 +2548,18 @@ pub async fn the_sweeper_puts_right_a_plan_an_earlier_release_wrote(
 
 	app.control.sweep().await.expect("a sweep");
 
-	for (slug, plan) in [(&org, "team"), (&bob_org, "pro"), (&cy_org, "pro")] {
-		assert_eq!(
-			billing_account(app, slug).await.subscribed_plan.as_deref(),
-			Some(plan),
-			"{slug}"
-		);
-		assert_eq!(organization(app, slug).await.plan, plan, "{slug}");
-	}
+	assert_eq!(
+		billing_account(app, &cy_org)
+			.await
+			.subscribed_plan
+			.as_deref(),
+		Some("pro"),
+		"{cy_org}"
+	);
+	assert_eq!(organization(app, &cy_org).await.plan, "pro", "{cy_org}");
 	assert_eq!(
 		audited(app, "billing.solana_plan_changed").await,
 		changed + 1
-	);
-	assert_eq!(
-		subscription(app, &org, As::Session(&ana)).await["plan"],
-		"team"
-	);
-}
-
-/// An admission by invite an earlier release recorded without a
-/// redemption, while a rollout runs, is given one by the sweeper, once.
-pub async fn the_sweeper_records_a_redemption_an_earlier_release_left_out(app: &App) {
-	let ops = shipping::operator(app).await;
-	let (_, invite) = issue(app, &ops, json!({ "max_uses": 5 })).await;
-	let invite = leptoskit_db::Id::<CloudInvite>::from_uuid(
-		invite["id"]
-			.as_str()
-			.expect("an invite id")
-			.parse()
-			.expect("a uuid"),
-	);
-	let account = leptoskit_db::Id::new();
-	leptoskit_cloud::tables::NewCloudGrant {
-		account_id: account,
-		invite_id: Some(invite),
-	}
-	.insert(&app.system())
-	.await
-	.expect("an earlier release's admission");
-
-	assert_eq!(
-		app.control
-			.sweep()
-			.await
-			.expect("a sweep")
-			.invite_redemptions,
-		1
-	);
-	let recorded = CloudInviteRedemption::query()
-		.all(&app.system())
-		.await
-		.expect("redemptions");
-	assert_eq!(
-		recorded
-			.iter()
-			.map(|row| (row.invite_id, row.account_id))
-			.collect::<Vec<_>>(),
-		[(invite, account)]
-	);
-
-	assert_eq!(
-		app.control
-			.sweep()
-			.await
-			.expect("a sweep")
-			.invite_redemptions,
-		0
-	);
-	assert_eq!(
-		CloudInviteRedemption::query()
-			.count(&app.system())
-			.await
-			.expect("redemptions"),
-		1
 	);
 }
 
@@ -2953,106 +2828,6 @@ pub async fn a_control_plane_asks_about_every_subscription_before_it_exports(
 		assert!(event.identifier.ends_with(":5"), "{events:?}");
 		assert_eq!(event.value, 5, "{events:?}");
 	}
-}
-
-/// An invite an earlier release admitted someone with, spending a use and
-/// recording no redemption, redeemed again on this one: the admission is
-/// the proof. Before the sweeper records the redemption, the retry records
-/// it, spends no second use (the invite, used up, isn't refused), and gives
-/// the plan the invite carries in place of the trial. After the sweeper has
-/// recorded it, the retry is a redemption already made: no use, and the
-/// invite's plan isn't given.
-pub async fn an_admission_by_an_earlier_release_is_a_redemption(app: &App) {
-	let ops = shipping::operator(app).await;
-	let admitted_earlier = async |email: &str| {
-		let (code, invite) = issue(
-			app,
-			&ops,
-			json!({ "plan": "team", "plan_days": 30, "max_uses": 1 }),
-		)
-		.await;
-		let id = invite["id"].as_str().expect("an id").to_owned();
-		let invite_id = leptoskit_db::Id::<CloudInvite>::from_uuid(id.parse().expect("a uuid"));
-		let person = app.sign_in(email).await;
-		let account = app.account(As::Session(&person)).await;
-		leptoskit_cloud::tables::NewCloudGrant {
-			account_id: leptoskit_db::Id::from_uuid(account.parse().expect("a uuid")),
-			invite_id: Some(invite_id),
-		}
-		.insert(&app.system())
-		.await
-		.expect("an earlier release's admission");
-		CloudInvite::update()
-			.filter(|row| row.id.eq(invite_id))
-			.set(|row| row.uses, 1)
-			.run(&app.system())
-			.await
-			.expect("its use");
-		(person, code, id)
-	};
-	let redemptions = async |id: &str| {
-		let id = leptoskit_db::Id::<CloudInvite>::from_uuid(id.parse().expect("a uuid"));
-		CloudInviteRedemption::query()
-			.filter(|row| row.invite_id.eq(id))
-			.count(&app.system())
-			.await
-			.expect("redemptions")
-	};
-
-	// Retried before the sweeper records it.
-	let (dan, code, id) = admitted_earlier("dan@example.com").await;
-	let redeemed = app
-		.call(
-			"redeem_cloud_invite",
-			json!({ "code": code }),
-			As::Session(&dan),
-		)
-		.await
-		.expect(200)
-		.json();
-	let dans = redeemed["slug"].as_str().expect("a slug").to_owned();
-	assert_eq!(uses(app, &id).await, 1);
-	assert_eq!(redemptions(&id).await, 1);
-	assert_eq!(
-		subscription(app, &dans, As::Session(&dan)).await["plan"],
-		"team"
-	);
-	assert_eq!(
-		app.control
-			.sweep()
-			.await
-			.expect("a sweep")
-			.invite_redemptions,
-		0
-	);
-
-	// Retried after the sweeper recorded it.
-	let (erin, code, id) = admitted_earlier("erin@example.com").await;
-	assert_eq!(
-		app.control
-			.sweep()
-			.await
-			.expect("a sweep")
-			.invite_redemptions,
-		1
-	);
-	let redeemed = app
-		.call(
-			"redeem_cloud_invite",
-			json!({ "code": code }),
-			As::Session(&erin),
-		)
-		.await
-		.expect(200)
-		.json();
-	let erins = redeemed["slug"].as_str().expect("a slug").to_owned();
-	assert_eq!(uses(app, &id).await, 1);
-	assert_eq!(redemptions(&id).await, 1);
-	// The organisation keeps what it had: the trial an admitted person's
-	// organisation starts with, not the invite's `team`.
-	let summary = subscription(app, &erins, As::Session(&erin)).await;
-	assert_eq!(summary["plan"], "pro", "{summary}");
-	assert_eq!(summary["grant"]["trial"], true, "{summary}");
 }
 
 /// What the usage report says about `organization`, as `person` asks:

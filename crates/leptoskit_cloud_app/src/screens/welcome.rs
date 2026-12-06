@@ -92,13 +92,12 @@ pub fn page(navigation: &Navigation) -> Element {
 		redirect(navigation, &format!("/{}", organization.slug));
 	}
 
-	let billing = console.services().billing;
 	view(
 		&console,
 		&WelcomeSheet {
 			name: organization.name.clone(),
 			host: console.host(),
-			plan: billing.plan(&organization.plan),
+			plan: PlanTerms::NotAvailable,
 			plan_slug: organization.plan.clone(),
 			organization: organization.slug,
 		},

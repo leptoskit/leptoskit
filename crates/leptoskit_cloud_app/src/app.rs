@@ -15,7 +15,6 @@ use leptoskit::rpc::client::LiveState;
 
 use crate::components::Connection;
 use crate::console::Console;
-use crate::console::Services;
 use crate::routes::Navigation;
 use crate::routes::Route;
 
@@ -75,7 +74,7 @@ pub fn init_console() -> (Navigation, Console) {
 	leptoskit::query::QueryClient::new().provide();
 	let navigation = navigation();
 	provide_context(navigation.clone());
-	let console = Console::new(&navigation, Services::default(), host()).provide();
+	let console = Console::new(&navigation, host()).provide();
 	(navigation, console)
 }
 
