@@ -370,6 +370,9 @@ pub enum Command {
 		/// does.
 		#[arg(long)]
 		studio: bool,
+		/// Print a per-phase timing breakdown for every build and rebuild.
+		#[arg(long)]
+		timings: bool,
 	},
 	/// Builds or runs a game: Rust gameplay, leptoskit menus, a wgpu picture.
 	Game {
@@ -396,6 +399,9 @@ pub enum Command {
 		/// omit to build all units. Unselected services are not rebuilt.
 		#[arg(long)]
 		unit: Vec<String>,
+		/// Print a per-phase timing breakdown at the end of the build.
+		#[arg(long)]
+		timings: bool,
 		#[command(flatten)]
 		options: crate::native::signing::ReleaseOptions,
 	},
@@ -967,16 +973,20 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 			no_devtools,
 			devtools_port,
 			studio,
-		} => dev::run(dev::Options {
-			open,
-			port,
-			platforms: &platforms,
-			devices: &devices,
-			no_devtools,
-			devtools_port,
-			studio,
-			browser,
-		}),
+			timings,
+		} => {
+			build::set_timings(timings);
+			dev::run(dev::Options {
+				open,
+				port,
+				platforms: &platforms,
+				devices: &devices,
+				no_devtools,
+				devtools_port,
+				studio,
+				browser,
+			})
+		}
 		Command::Game { command } => crate::game::run(command),
 		Command::Build {
 			release,
@@ -984,8 +994,12 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 			optimize,
 			out,
 			unit,
+			timings,
 			options,
-		} => build::command_selected(release, platform, optimize, out.as_deref(), &unit, options),
+		} => {
+			build::set_timings(timings);
+			build::command_selected(release, platform, optimize, out.as_deref(), &unit, options)
+		}
 		Command::Serve { dir, port } => serve_cmd::run(&dir, port),
 		Command::Services { json } => crate::services::command(json),
 		Command::Routes { check } => routes::command(check),
