@@ -275,8 +275,20 @@ fn validate_authority_label(value: &str, kind: &str) -> Result<(), Error> {
 	Ok(())
 }
 
+/// Rejects strings containing NUL bytes, which POSIX `$(…)` command
+/// substitution silently drops and local `Command` refuses.
+pub(crate) fn validate_no_nul(value: &str, what: &str) -> Result<(), Error> {
+	if value.contains('\0') {
+		return Err(Error::Configuration(format!(
+			"{what} {value:?} must not contain NUL bytes"
+		)));
+	}
+	Ok(())
+}
+
 fn validate_path_entry(entry: &str) -> Result<(), Error> {
-	if entry.is_empty() || entry.contains('\0') || entry.contains('\n') || entry.contains('\r') {
+	validate_no_nul(entry, "remote path entry")?;
+	if entry.is_empty() || entry.contains('\n') || entry.contains('\r') {
 		return Err(Error::Configuration(format!(
 			"invalid remote path entry {entry:?}: must be non-empty without control characters"
 		)));
@@ -363,15 +375,25 @@ fn split_host_port(host_port: &str) -> Result<(&str, Option<u16>), Error> {
 	}
 }
 
-/// Parses an Appium endpoint URL (`http[s]://host[:port][/path]`).
+/// Parses an Appium HTTP endpoint URL (`http://host[:port][/path]`).
+///
+/// Only `http://` is accepted for `remotes.<name>.appium` because SSH port
+/// forwarding connects to `127.0.0.1`, which would fail TLS hostname
+/// verification against an `https://` certificate; directly reachable TLS
+/// endpoints must use `target.endpoint` instead.
 pub fn parse_appium_endpoint(url: &str) -> Result<AppiumTarget, Error> {
-	let (scheme, default_port, rest) = if let Some(rest) = url.strip_prefix("http://") {
-		("http", 80u16, rest)
-	} else if let Some(rest) = url.strip_prefix("https://") {
-		("https", 443u16, rest)
-	} else {
+	let Some(rest) = url.strip_prefix("http://") else {
+		if url.starts_with("https://") {
+			return Err(Error::Configuration(format!(
+				"remote appium URL {url:?} cannot use https:// through an SSH port forward \
+				 (the certificate will not match 127.0.0.1); use an http:// address for the \
+				 forwarded remote server, or set target.endpoint for a directly reachable TLS \
+				 endpoint"
+			)));
+		}
 		return Err(Error::Configuration(format!(
-			"remote appium URL {url:?} must start with `http://` or `https://`"
+			"remote appium URL {url:?} must start with `http://` (set target.endpoint for a \
+			 directly reachable TLS endpoint)"
 		)));
 	};
 
@@ -382,9 +404,9 @@ pub fn parse_appium_endpoint(url: &str) -> Result<AppiumTarget, Error> {
 	let (host, port) = split_host_port(host_port)?;
 	validate_host(host)?;
 	Ok(AppiumTarget {
-		scheme: scheme.to_owned(),
+		scheme: "http".to_owned(),
 		host: host.to_owned(),
-		port: port.unwrap_or(default_port),
+		port: port.unwrap_or(80),
 		path: path.to_owned(),
 	})
 }
@@ -397,12 +419,91 @@ pub fn ssh_program() -> OsString {
 }
 
 /// Returns a short `ControlPath` template (ending with `/%C`) under the user's
-/// runtime or cache directory, creating the directory with `0700` permissions
-/// on Unix.
-pub fn ssh_control_path() -> PathBuf {
+/// runtime or cache directory when the directory is safe to trust, or [`None`]
+/// to fall back to `ControlMaster=no`.
+///
+/// On Unix the directory must be a real directory (not a symlink), owned by
+/// the current effective user, with no group or other permission bits set.
+pub fn ssh_control_path() -> Option<PathBuf> {
 	let base = ssh_control_dir();
-	ensure_control_dir(&base);
-	base.join("%C")
+	ssh_control_path_in(&base)
+}
+
+/// Validates (or creates with `0700`) `dir` and returns `dir/%C` when safe, or
+/// [`None`] when unsafe.
+pub fn ssh_control_path_in(dir: &Path) -> Option<PathBuf> {
+	match ensure_safe_control_dir(dir) {
+		Ok(()) => Some(dir.join("%C")),
+		Err(reason) => {
+			warn_unsafe_control_dir_once(dir, &reason);
+			None
+		}
+	}
+}
+
+fn warn_unsafe_control_dir_once(dir: &Path, reason: &str) {
+	static WARNED: std::sync::Once = std::sync::Once::new();
+	WARNED.call_once(|| {
+		eprintln!(
+			"warning: disabling SSH connection sharing because {} {reason}",
+			dir.display()
+		);
+	});
+}
+
+fn ensure_safe_control_dir(dir: &Path) -> Result<(), String> {
+	#[cfg(unix)]
+	{
+		use std::os::unix::fs::DirBuilderExt as _;
+
+		let missing = match std::fs::symlink_metadata(dir) {
+			Ok(_) => false,
+			Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+			Err(error) => return Err(format!("could not be inspected: {error}")),
+		};
+		if missing
+			&& let Err(error) = std::fs::DirBuilder::new()
+				.recursive(true)
+				.mode(0o700)
+				.create(dir)
+			&& error.kind() != std::io::ErrorKind::AlreadyExists
+		{
+			return Err(format!("could not be created: {error}"));
+		}
+		verify_unix_control_dir(dir)
+	}
+	#[cfg(not(unix))]
+	{
+		std::fs::create_dir_all(dir).map_err(|error| format!("could not be created: {error}"))
+	}
+}
+
+#[cfg(unix)]
+fn verify_unix_control_dir(dir: &Path) -> Result<(), String> {
+	use std::os::unix::fs::MetadataExt as _;
+
+	let metadata = std::fs::symlink_metadata(dir)
+		.map_err(|error| format!("could not be inspected: {error}"))?;
+	if metadata.file_type().is_symlink() {
+		return Err("is a symlink".to_owned());
+	}
+	if !metadata.file_type().is_dir() {
+		return Err("is not a directory".to_owned());
+	}
+	let current_uid = rustix::process::geteuid().as_raw();
+	if metadata.uid() != current_uid {
+		return Err(format!(
+			"is owned by uid {}, expected {current_uid}",
+			metadata.uid()
+		));
+	}
+	let mode = metadata.mode() & 0o777;
+	if mode & 0o077 != 0 {
+		return Err(format!(
+			"has group or other permissions (mode {mode:04o}; expected 0700)"
+		));
+	}
+	Ok(())
 }
 
 fn ssh_control_dir() -> PathBuf {
@@ -431,24 +532,6 @@ fn fallback_control_dir() -> PathBuf {
 	#[cfg(not(unix))]
 	{
 		std::env::temp_dir().join("lk-ssh")
-	}
-}
-
-fn ensure_control_dir(dir: &Path) {
-	if dir.is_dir() {
-		return;
-	}
-	#[cfg(unix)]
-	{
-		use std::os::unix::fs::DirBuilderExt as _;
-		let _ = std::fs::DirBuilder::new()
-			.recursive(true)
-			.mode(0o700)
-			.create(dir);
-	}
-	#[cfg(not(unix))]
-	{
-		let _ = std::fs::create_dir_all(dir);
 	}
 }
 
@@ -516,9 +599,14 @@ pub fn posix_exec_script(
 	program: &str,
 	args: &[String],
 ) -> Result<String, Error> {
+	for entry in extra_paths {
+		validate_path_entry(entry)?;
+	}
+	validate_no_nul(program, "remote program")?;
 	let mut script = path_preamble(extra_paths);
 	for (key, value) in env {
 		validate_env_name(key)?;
+		validate_no_nul(value, &format!("environment variable {key}"))?;
 		script.push_str("export ");
 		script.push_str(key);
 		script.push('=');
@@ -528,6 +616,7 @@ pub fn posix_exec_script(
 	script.push_str("exec ");
 	script.push_str(&posix_quote(program));
 	for arg in args {
+		validate_no_nul(arg, "remote argument")?;
 		script.push(' ');
 		script.push_str(&posix_quote(arg));
 	}
@@ -536,7 +625,15 @@ pub fn posix_exec_script(
 
 /// Builds a POSIX script that spawns `program` detached in the background so it
 /// outlives the SSH session (used for `start_emulator`).
-pub fn posix_detached_script(extra_paths: &[String], program: &str, args: &[String]) -> String {
+pub fn posix_detached_script(
+	extra_paths: &[String],
+	program: &str,
+	args: &[String],
+) -> Result<String, Error> {
+	for entry in extra_paths {
+		validate_path_entry(entry)?;
+	}
+	validate_no_nul(program, "remote program")?;
 	let mut script = path_preamble(extra_paths);
 	let quoted_program = posix_quote(program);
 	script.push_str("command -v ");
@@ -545,11 +642,12 @@ pub fn posix_detached_script(extra_paths: &[String], program: &str, args: &[Stri
 	script.push_str("nohup ");
 	script.push_str(&quoted_program);
 	for arg in args {
+		validate_no_nul(arg, "remote argument")?;
 		script.push(' ');
 		script.push_str(&posix_quote(arg));
 	}
 	script.push_str(" </dev/null >/dev/null 2>&1 &\n");
-	script
+	Ok(script)
 }
 
 /// Builds an `ssh` [`Command`] for running `script` on `remote`.
@@ -560,7 +658,7 @@ pub fn ssh_command(remote: &Remote, script: &str) -> Result<Command, Error> {
 		remote,
 		script,
 		DEFAULT_SSH_CONNECT_TIMEOUT_SECS,
-		Some(&control),
+		control.as_deref(),
 	)
 }
 
@@ -572,6 +670,7 @@ pub fn ssh_command_with(
 	connect_timeout_secs: u64,
 	control_path: Option<&Path>,
 ) -> Result<Command, Error> {
+	validate_no_nul(script, "remote script")?;
 	let Transport::Ssh { user, host, port } = &remote.transport else {
 		return Err(Error::Configuration(format!(
 			"remote {:?} is not an ssh:// remote",
@@ -773,7 +872,7 @@ pub fn probe_ssh(
 	total_timeout: Duration,
 	use_control_master: bool,
 ) -> Result<RemoteProbe, Error> {
-	let control = use_control_master.then(ssh_control_path);
+	let control = use_control_master.then(ssh_control_path).flatten();
 	probe_ssh_with(
 		&ssh_program(),
 		remote,
@@ -965,6 +1064,25 @@ impl Drop for SshTunnel {
 /// Opens an SSH local port forward to `remote.appium` for the lifetime of the
 /// returned [`SshTunnel`].
 pub fn open_appium_tunnel(remote: &Remote) -> Result<SshTunnel, Error> {
+	let local_port = tools::free_port().ok_or_else(|| {
+		Error::Configuration("no free loopback port for SSH Appium tunnel".to_owned())
+	})?;
+	open_appium_tunnel_with(
+		&ssh_program(),
+		remote,
+		local_port,
+		Duration::from_secs(DEFAULT_SSH_CONNECT_TIMEOUT_SECS + 2),
+	)
+}
+
+/// [`open_appium_tunnel`] with explicit `ssh` program, local port, and timeout
+/// (for tests).
+pub fn open_appium_tunnel_with(
+	program: &OsStr,
+	remote: &Remote,
+	local_port: u16,
+	ready_timeout: Duration,
+) -> Result<SshTunnel, Error> {
 	let Transport::Ssh { user, host, port } = &remote.transport else {
 		return Err(Error::Configuration(format!(
 			"driver steps on adb:// remote {:?} require an explicit target.endpoint",
@@ -972,15 +1090,12 @@ pub fn open_appium_tunnel(remote: &Remote) -> Result<SshTunnel, Error> {
 		)));
 	};
 	let appium = parse_appium_endpoint(&remote.appium)?;
-	let local_port = tools::free_port().ok_or_else(|| {
-		Error::Configuration("no free loopback port for SSH Appium tunnel".to_owned())
-	})?;
 	let destination = match user {
 		Some(user) => format!("{user}@{host}"),
 		None => host.clone(),
 	};
 
-	let mut command = Command::new(ssh_program());
+	let mut command = Command::new(program);
 	command.args([
 		"-N",
 		"-T",
@@ -1007,63 +1122,74 @@ pub fn open_appium_tunnel(remote: &Remote) -> Result<SshTunnel, Error> {
 		.stdout(Stdio::null())
 		.stderr(Stdio::piped());
 
-	let mut child = command.spawn().map_err(|error| Error::Tool {
+	let child = command.spawn().map_err(|error| Error::Tool {
 		name: format!("ssh ({})", remote.name),
 		detail: format!("starting Appium tunnel: {error}"),
 	})?;
 
-	wait_for_tunnel_ready(&remote.name, &mut child, local_port)?;
-
-	Ok(SshTunnel {
+	// Place `child` in its `Drop` guard immediately so any early error or panic
+	// terminates and reaps the SSH process.
+	let mut tunnel = SshTunnel {
 		child,
 		local_endpoint: format!("{}://127.0.0.1:{local_port}{}", appium.scheme, appium.path),
-	})
+	};
+
+	wait_for_tunnel_ready(&remote.name, &mut tunnel.child, local_port, ready_timeout)?;
+	Ok(tunnel)
 }
 
 /// Polls the forwarded loopback port until `ssh -L` begins accepting
-/// connections, or fails fast with the classified SSH error if the tunnel
-/// process exits early or exceeds the connect deadline.
+/// connections AND remains running afterwards, failing with SSH's stderr if
+/// `ssh` exits (for instance because another process owns `local_port`).
 fn wait_for_tunnel_ready(
 	remote_name: &str,
 	child: &mut Child,
 	local_port: u16,
+	ready_timeout: Duration,
 ) -> Result<(), Error> {
-	let deadline = Instant::now() + Duration::from_secs(DEFAULT_SSH_CONNECT_TIMEOUT_SECS + 2);
+	let deadline = Instant::now() + ready_timeout;
 	loop {
-		if TcpStream::connect(("127.0.0.1", local_port)).is_ok() {
+		check_tunnel_alive(remote_name, child)?;
+		if let Ok(stream) = TcpStream::connect(("127.0.0.1", local_port)) {
+			drop(stream);
+			// Brief confirmation beat: if another listener grabbed `local_port`,
+			// `ssh -o ExitOnForwardFailure=yes` exits with `Address already in use`.
+			std::thread::sleep(Duration::from_millis(50));
+			check_tunnel_alive(remote_name, child)?;
 			return Ok(());
 		}
-		match child.try_wait() {
-			Ok(Some(status)) => {
-				let mut stderr = String::new();
-				if let Some(mut pipe) = child.stderr.take() {
-					let _ = std::io::Read::read_to_string(&mut pipe, &mut stderr);
-				}
-				let output = tools::ToolOutput {
-					stdout: String::new(),
-					stderr,
-					raw: Vec::new(),
-					code: status.code(),
-				};
-				return Err(classify_ssh_failure(remote_name, "ssh tunnel", &output));
-			}
-			Ok(None) => {}
-			Err(error) => {
-				return Err(Error::Tool {
-					name: format!("ssh ({remote_name})"),
-					detail: format!("checking Appium tunnel: {error}"),
-				});
-			}
-		}
 		if Instant::now() >= deadline {
-			let _ = tools::terminate_child(child);
-			let _ = child.wait();
 			return Err(Error::Tool {
 				name: format!("ssh ({remote_name})"),
 				detail: format!("timed out opening Appium port forward to remote {remote_name:?}"),
 			});
 		}
 		std::thread::sleep(Duration::from_millis(25));
+	}
+}
+
+/// Returns `Ok(())` when `child` is still running, or the classified SSH error
+/// if it exited (or `try_wait` itself failed).
+fn check_tunnel_alive(remote_name: &str, child: &mut Child) -> Result<(), Error> {
+	match child.try_wait() {
+		Ok(None) => Ok(()),
+		Ok(Some(status)) => {
+			let mut stderr = String::new();
+			if let Some(mut pipe) = child.stderr.take() {
+				let _ = std::io::Read::read_to_string(&mut pipe, &mut stderr);
+			}
+			let output = tools::ToolOutput {
+				stdout: String::new(),
+				stderr,
+				raw: Vec::new(),
+				code: status.code(),
+			};
+			Err(classify_ssh_failure(remote_name, "ssh tunnel", &output))
+		}
+		Err(error) => Err(Error::Tool {
+			name: format!("ssh ({remote_name})"),
+			detail: format!("checking Appium tunnel: {error}"),
+		}),
 	}
 }
 
@@ -1376,5 +1502,142 @@ mod tests {
 			None
 		);
 		assert!(parsed.has_device_tool());
+	}
+
+	#[test]
+	fn nul_bytes_are_rejected_in_program_args_env_paths_and_scripts() {
+		let err = posix_exec_script(&[], &[], "a\0b", &[]).unwrap_err();
+		assert!(err.to_string().contains("a\\0b"), "{err}");
+
+		let err = posix_exec_script(&[], &[], "adb", &["demo\0device".to_owned()]).unwrap_err();
+		assert!(err.to_string().contains("demo\\0device"), "{err}");
+
+		let err = posix_exec_script(&[], &[("FOO".to_owned(), "val\0ue".to_owned())], "adb", &[])
+			.unwrap_err();
+		assert!(err.to_string().contains("val\\0ue"), "{err}");
+
+		let err = posix_exec_script(&["/opt/\0bin".to_owned()], &[], "adb", &[]).unwrap_err();
+		assert!(err.to_string().contains("/opt/\\0bin"), "{err}");
+
+		let err = posix_detached_script(&[], "emulator", &["avd\0name".to_owned()]).unwrap_err();
+		assert!(err.to_string().contains("avd\\0name"), "{err}");
+
+		let remote = Remote::new("studio", "ssh://macbookpro", None, vec![]).unwrap();
+		let err =
+			ssh_command_with(OsStr::new("ssh"), &remote, "echo hi\0there", 10, None).unwrap_err();
+		assert!(err.to_string().contains("hi\\0there"), "{err}");
+	}
+
+	#[test]
+	fn appium_endpoint_rejects_https_and_points_at_target_endpoint() {
+		assert!(parse_appium_endpoint("http://127.0.0.1:4723").is_ok());
+		assert!(parse_appium_endpoint("http://localhost:4723/wd/hub").is_ok());
+
+		let https_err = parse_appium_endpoint("https://127.0.0.1:4723").unwrap_err();
+		let msg = https_err.to_string();
+		assert!(msg.contains("https://"), "{msg}");
+		assert!(msg.contains("target.endpoint"), "{msg}");
+
+		let remote_err = Remote::new(
+			"studio",
+			"ssh://macbookpro",
+			Some("https://appium.internal:4723"),
+			vec![],
+		)
+		.unwrap_err();
+		assert!(
+			remote_err.to_string().contains("target.endpoint"),
+			"{remote_err}"
+		);
+
+		assert!(parse_appium_endpoint("ws://127.0.0.1:4723").is_err());
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn control_dir_rejects_symlinks_non_dirs_and_group_or_other_permissions() {
+		use std::os::unix::fs::PermissionsExt as _;
+
+		let base = std::env::temp_dir().join(format!(
+			"leptoskit-ctrl-dir-{}-{}",
+			std::process::id(),
+			std::time::SystemTime::now()
+				.duration_since(std::time::UNIX_EPOCH)
+				.unwrap()
+				.as_nanos()
+		));
+		std::fs::create_dir_all(&base).unwrap();
+
+		// Safe newly-created directory works.
+		let fresh = base.join("fresh");
+		let path = ssh_control_path_in(&fresh).expect("fresh dir should succeed");
+		assert_eq!(path, fresh.join("%C"));
+
+		// Directory with group/other permissions is rejected.
+		let world = base.join("world");
+		std::fs::create_dir_all(&world).unwrap();
+		std::fs::set_permissions(&world, std::fs::Permissions::from_mode(0o755)).unwrap();
+		assert!(ssh_control_path_in(&world).is_none());
+
+		let group = base.join("group");
+		std::fs::create_dir_all(&group).unwrap();
+		std::fs::set_permissions(&group, std::fs::Permissions::from_mode(0o770)).unwrap();
+		assert!(ssh_control_path_in(&group).is_none());
+
+		// Symlink pointing to a 0700 directory is still rejected.
+		let link = base.join("link");
+		std::os::unix::fs::symlink(&fresh, &link).unwrap();
+		assert!(ssh_control_path_in(&link).is_none());
+
+		// Regular file is rejected.
+		let file = base.join("file");
+		std::fs::write(&file, b"x").unwrap();
+		assert!(ssh_control_path_in(&file).is_none());
+
+		let _ = std::fs::remove_dir_all(&base);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn tunnel_fails_when_another_listener_owns_the_port_and_ssh_exits() {
+		use std::net::TcpListener;
+		use std::os::unix::fs::PermissionsExt as _;
+
+		let dir = std::env::temp_dir().join(format!(
+			"leptoskit-tunnel-race-{}-{}",
+			std::process::id(),
+			std::time::SystemTime::now()
+				.duration_since(std::time::UNIX_EPOCH)
+				.unwrap()
+				.as_nanos()
+		));
+		std::fs::create_dir_all(&dir).unwrap();
+
+		// Someone else holds the loopback port before ssh binds it.
+		let occupant = TcpListener::bind("127.0.0.1:0").unwrap();
+		let port = occupant.local_addr().unwrap().port();
+
+		// Stub ssh fails bind like `-o ExitOnForwardFailure=yes` and exits 255.
+		let stub = dir.join("fail-bind-ssh");
+		std::fs::write(
+			&stub,
+			"#!/bin/sh\n\
+			 printf 'bind [127.0.0.1]:%s: Address already in use\\n' \"$1\" >&2\n\
+			 exit 255\n",
+		)
+		.unwrap();
+		std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+		let remote = Remote::new("studio", "ssh://macbookpro", None, vec![]).unwrap();
+		let err = open_appium_tunnel_with(stub.as_os_str(), &remote, port, Duration::from_secs(2))
+			.err()
+			.expect("must fail when ssh exits even though another listener accepts TCP");
+		assert!(
+			err.to_string().contains("Address already in use"),
+			"expected ssh stderr in error, got: {err}"
+		);
+
+		drop(occupant);
+		let _ = std::fs::remove_dir_all(&dir);
 	}
 }

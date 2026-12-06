@@ -74,6 +74,16 @@ pub fn shutdown(target: &Target, remote: Option<&Remote>, timeout: Duration) -> 
 		}
 
 		TargetKind::Android if id.starts_with("emulator-") => {
+			if let Some(remote) = remote
+				&& remote.is_adb_server()
+			{
+				return Err(Error::Configuration(format!(
+					"stopping an Android emulator requires an ssh:// remote; adb:// remote {:?} \
+					 cannot stop a remote emulator because `adb emu kill` connects to the local \
+					 emulator console",
+					remote.name
+				)));
+			}
 			let mut command = tools::adb_command(remote, id, &["emu", "kill"])?;
 			tools::run_checked(remote, "adb", &mut command, timeout)?;
 			Ok(())
@@ -163,7 +173,7 @@ pub fn start_emulator(
 				"-no-audio".to_owned(),
 				"-no-snapshot-save".to_owned(),
 			],
-		);
+		)?;
 		let mut command = remote::ssh_command(remote, &script)?;
 		tools::run_checked(Some(remote), "emulator", &mut command, timeout)?;
 		wait_for_remote_emulator(remote, &serial, timeout)?;
@@ -491,6 +501,23 @@ pub fn screenshot(
 	}
 }
 
+/// Builds the remote POSIX script for capturing an iOS simulator screenshot to
+/// a temporary file, streaming it back on stdout, and deleting it on exit or
+/// hang-up.
+fn simctl_screenshot_script(extra_paths: &[String], udid: &str) -> Result<String, Error> {
+	remote::validate_no_nul(udid, "simulator UDID")?;
+	let quoted_udid = remote::posix_quote(udid);
+	Ok(format!(
+		"{}\
+		tmpbase=\"${{TMPDIR:-/tmp}}\"\n\
+		case \"$tmpbase\" in -*) tmpbase=\"./$tmpbase\" ;; esac\n\
+		tmp=$(mktemp -- \"$tmpbase/leptoskit-shot.XXXXXX\") || exit 1\n\
+		trap 'rm -f -- \"$tmp\"' EXIT HUP INT TERM\n\
+		xcrun simctl io {quoted_udid} screenshot --type=png \"$tmp\" >/dev/null && cat -- \"$tmp\"\n",
+		remote::path_preamble(extra_paths)
+	))
+}
+
 fn simctl_screenshot(
 	remote: Option<&Remote>,
 	udid: &str,
@@ -526,14 +553,7 @@ fn simctl_screenshot(
 		)));
 	}
 
-	let quoted_udid = remote::posix_quote(udid);
-	let script = format!(
-		"{}\
-		tmp=$(mktemp \"${{TMPDIR:-/tmp}}/leptoskit-shot.XXXXXX\") || exit 1\n\
-		trap 'rm -f \"$tmp\"' EXIT\n\
-		xcrun simctl io {quoted_udid} screenshot --type=png \"$tmp\" >/dev/null && cat \"$tmp\"\n",
-		remote::path_preamble(&remote.path)
-	);
+	let script = simctl_screenshot_script(&remote.path, udid)?;
 	let mut command = remote::ssh_command(remote, &script)?;
 	Ok(tools::run_checked(Some(remote), "simctl", &mut command, timeout)?.raw)
 }
@@ -748,6 +768,93 @@ fn install_desktop_check(
 	}
 }
 
+/// Minimum timeout for uploading and installing a mobile package over SSH.
+const UPLOAD_MIN_TIMEOUT: Duration = Duration::from_mins(2);
+
+/// Maximum automatic timeout for package upload and install (30 minutes).
+const UPLOAD_MAX_TIMEOUT: Duration = Duration::from_mins(30);
+
+/// Conservative throughput floor used to scale upload deadlines (256 KiB/s,
+/// adding 4 seconds per MiB on top of [`UPLOAD_MIN_TIMEOUT`]).
+const UPLOAD_BYTES_PER_SECOND: u64 = 256 * 1024;
+
+/// Computes a deadline suited to uploading `payload_bytes` over SSH and
+/// installing the staged package, without shrinking an explicit larger
+/// `base_timeout`.
+pub(crate) fn upload_timeout(base_timeout: Duration, payload_bytes: usize) -> Duration {
+	let transfer_secs = (payload_bytes as u64).div_ceil(UPLOAD_BYTES_PER_SECOND);
+	let computed = UPLOAD_MIN_TIMEOUT.saturating_add(Duration::from_secs(transfer_secs));
+	computed.min(UPLOAD_MAX_TIMEOUT).max(base_timeout)
+}
+
+/// Archives `file_name` under `parent` into tar bytes using `--` and a `./`
+/// prefix so names starting with `-` (such as `--version`) are never read as
+/// `tar` options.
+fn pack_directory_for_upload(
+	parent: &Path,
+	file_name: &str,
+	timeout: Duration,
+) -> Result<Vec<u8>, Error> {
+	let mut tar = Command::new("tar");
+	tar.args(["-cf", "-", "-C"])
+		.arg(parent)
+		.arg("--")
+		.arg(format!("./{file_name}"));
+	let packed = tools::run(&mut tar, timeout)?;
+	if !packed.success() {
+		return Err(Error::Tool {
+			name: "tar".to_owned(),
+			detail: packed.failure(),
+		});
+	}
+	Ok(packed.raw)
+}
+
+/// Builds the remote POSIX script that stages an uploaded package into a
+/// temporary directory, installs it, and removes the staging directory on exit
+/// or hang-up.
+fn install_package_script(
+	extra_paths: &[String],
+	kind: TargetKind,
+	device: &str,
+	file_name: &str,
+	unpack_cmd: &str,
+) -> Result<(&'static str, String), Error> {
+	remote::validate_no_nul(device, "device id")?;
+	remote::validate_no_nul(file_name, "package name")?;
+	let quoted_device = remote::posix_quote(device);
+	let quoted_name = remote::posix_quote(file_name);
+	let (tool_name, install_cmd) = match kind {
+		TargetKind::Android => ("adb", format!("adb -s {quoted_device} install -r \"$pkg\"")),
+		TargetKind::IosSimulator => (
+			"simctl",
+			format!("xcrun simctl install {quoted_device} \"$pkg\""),
+		),
+		TargetKind::IosDevice => (
+			"devicectl",
+			format!("xcrun devicectl device install app --device {quoted_device} \"$pkg\""),
+		),
+		_ => {
+			return Err(Error::Configuration(format!(
+				"cannot upload package for {kind:?}"
+			)));
+		}
+	};
+
+	let script = format!(
+		"{}\
+		tmpbase=\"${{TMPDIR:-/tmp}}\"\n\
+		case \"$tmpbase\" in -*) tmpbase=\"./$tmpbase\" ;; esac\n\
+		dir=$(mktemp -d -- \"$tmpbase/leptoskit-pkg.XXXXXX\") || exit 1\n\
+		trap 'rm -rf -- \"$dir\"' EXIT HUP INT TERM\n\
+		pkg=\"$dir/\"{quoted_name}\n\
+		{unpack_cmd} || exit 1\n\
+		{install_cmd} </dev/null\n",
+		remote::path_preamble(extra_paths)
+	);
+	Ok((tool_name, script))
+}
+
 fn install_package_over_ssh(
 	remote: &Remote,
 	kind: TargetKind,
@@ -770,51 +877,18 @@ fn install_package_over_ssh(
 			.parent()
 			.filter(|dir| !dir.as_os_str().is_empty())
 			.unwrap_or_else(|| Path::new("."));
-		let mut tar = Command::new("tar");
-		tar.args(["-cf", "-", "-C"]).arg(parent).arg(file_name);
-		let packed = tools::run(&mut tar, timeout)?;
-		if !packed.success() {
-			return Err(Error::Tool {
-				name: "tar".to_owned(),
-				detail: packed.failure(),
-			});
-		}
-		(packed.raw, "tar -xf - -C \"$dir\"".to_owned())
+		let raw = pack_directory_for_upload(parent, file_name, timeout)?;
+		(raw, "tar -xf - -C \"$dir\"")
 	} else {
 		let bytes = std::fs::read(path)?;
-		(bytes, "cat > \"$pkg\"".to_owned())
+		(bytes, "cat > \"$pkg\"")
 	};
 
-	let quoted_device = remote::posix_quote(device);
-	let quoted_name = remote::posix_quote(file_name);
-	let (tool_name, install_cmd) = match kind {
-		TargetKind::Android => ("adb", format!("adb -s {quoted_device} install -r \"$pkg\"")),
-		TargetKind::IosSimulator => (
-			"simctl",
-			format!("xcrun simctl install {quoted_device} \"$pkg\""),
-		),
-		TargetKind::IosDevice => (
-			"devicectl",
-			format!("xcrun devicectl device install app --device {quoted_device} \"$pkg\""),
-		),
-		_ => {
-			return Err(Error::Configuration(format!(
-				"cannot upload package for {kind:?}"
-			)));
-		}
-	};
-
-	let script = format!(
-		"{}\
-		dir=$(mktemp -d \"${{TMPDIR:-/tmp}}/leptoskit-pkg.XXXXXX\") || exit 1\n\
-		trap 'rm -rf \"$dir\"' EXIT\n\
-		pkg=\"$dir/\"{quoted_name}\n\
-		{unpack_cmd} || exit 1\n\
-		{install_cmd} </dev/null\n",
-		remote::path_preamble(&remote.path)
-	);
+	let (tool_name, script) =
+		install_package_script(&remote.path, kind, device, file_name, unpack_cmd)?;
 	let mut command = remote::ssh_command(remote, &script)?;
-	let output = tools::run_feeding(&mut command, timeout, Some(&payload))?;
+	let effective_timeout = upload_timeout(timeout, payload.len());
+	let output = tools::run_feeding(&mut command, effective_timeout, Some(&payload))?;
 	if !output.success() {
 		return Err(remote::classify_ssh_failure(
 			&remote.name,
@@ -1246,7 +1320,7 @@ pub(super) fn run_plan(
 						remote.name
 					)));
 				}
-				let script = remote::posix_detached_script(&remote.path, program, args);
+				let script = remote::posix_detached_script(&remote.path, program, args)?;
 				let mut command = remote::ssh_command(remote, &script)?;
 				tools::run_checked(Some(remote), program, &mut command, timeout)?;
 				return Ok(String::new());
@@ -1753,5 +1827,138 @@ mod plan_tests {
 		);
 		assert_eq!(super::parse_display_size("Physical size: 1x640\n"), None);
 		assert_eq!(super::parse_display_size("no size here"), None);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn pack_directory_handles_leading_dash_bundle_names() {
+		let root = std::env::temp_dir().join(format!(
+			"leptoskit-tar-opt-{}-{}",
+			std::process::id(),
+			std::time::SystemTime::now()
+				.duration_since(std::time::UNIX_EPOCH)
+				.unwrap()
+				.as_nanos()
+		));
+		let src = root.join("src");
+		let bundle = src.join("--version");
+		let dst = root.join("dst");
+		std::fs::create_dir_all(&bundle).unwrap();
+		std::fs::create_dir_all(&dst).unwrap();
+		std::fs::write(bundle.join("Info.plist"), b"plist-body").unwrap();
+
+		let archive =
+			super::pack_directory_for_upload(&src, "--version", Duration::from_secs(5)).unwrap();
+		// Unpack with the exact command the remote script uses.
+		let mut unpack = std::process::Command::new("tar");
+		unpack.args(["-xf", "-", "-C"]).arg(&dst);
+		let out =
+			super::tools::run_feeding(&mut unpack, Duration::from_secs(5), Some(&archive)).unwrap();
+		assert!(out.success(), "{out:?}");
+		assert_eq!(
+			std::fs::read(dst.join("--version").join("Info.plist")).unwrap(),
+			b"plist-body"
+		);
+
+		let _ = std::fs::remove_dir_all(&root);
+	}
+
+	#[test]
+	fn shutdown_refuses_adb_server_remotes_to_avoid_killing_local_emulators() {
+		let remote =
+			super::Remote::new("farm", "adb://192.168.1.5:5037", None, Vec::new()).unwrap();
+		let target = Target {
+			kind: TargetKind::Android,
+			device: Some("emulator-5554".to_owned()),
+			remote: Some("farm".to_owned()),
+			application: None,
+			url: None,
+			browser: None,
+			endpoint: None,
+			capabilities: super::BTreeMap::new(),
+			headless: true,
+			startup_seconds: 30,
+			command_seconds: 30,
+			wait_seconds: 15,
+			artifacts: std::path::PathBuf::from("target/leptoskit-control"),
+		};
+		let err = super::shutdown(&target, Some(&remote), Duration::from_secs(5)).unwrap_err();
+		let msg = err.to_string();
+		assert!(msg.contains("ssh://"), "{msg}");
+		assert!(msg.contains("farm"), "{msg}");
+	}
+
+	#[test]
+	fn upload_timeout_scales_with_payload_size_and_respects_bounds() {
+		let base = Duration::from_mins(1);
+		assert_eq!(super::upload_timeout(base, 0), Duration::from_mins(2));
+		// 50 MiB at 256 KiB/s floor -> 120 + 200 = 320s.
+		assert_eq!(
+			super::upload_timeout(base, 50 * 1024 * 1024),
+			Duration::from_secs(320)
+		);
+		// Huge payload is capped at 30 minutes unless caller requested more.
+		assert_eq!(
+			super::upload_timeout(base, 2 * 1024 * 1024 * 1024),
+			Duration::from_mins(30)
+		);
+		assert_eq!(
+			super::upload_timeout(Duration::from_mins(40), 1024),
+			Duration::from_mins(40)
+		);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn remote_temp_scripts_trap_hup_and_clean_up_on_sighup() {
+		let shot = super::simctl_screenshot_script(&[], "UDID-1").unwrap();
+		assert!(
+			shot.contains("trap 'rm -f -- \"$tmp\"' EXIT HUP INT TERM"),
+			"{shot}"
+		);
+		assert!(shot.contains("mktemp -- "), "{shot}");
+		assert!(shot.contains("cat -- \"$tmp\""), "{shot}");
+
+		let (_, pkg) = super::install_package_script(
+			&[],
+			TargetKind::Android,
+			"SERIAL-1",
+			"app.apk",
+			"cat > \"$pkg\"",
+		)
+		.unwrap();
+		assert!(
+			pkg.contains("trap 'rm -rf -- \"$dir\"' EXIT HUP INT TERM"),
+			"{pkg}"
+		);
+		assert!(pkg.contains("mktemp -d -- "), "{pkg}");
+
+		// Verify a POSIX `sh` subshell with the same trap cleans up on SIGHUP.
+		let marker = std::env::temp_dir().join(format!(
+			"leptoskit-hup-marker-{}-{}",
+			std::process::id(),
+			std::time::SystemTime::now()
+				.duration_since(std::time::UNIX_EPOCH)
+				.unwrap()
+				.as_nanos()
+		));
+		let mut cmd = std::process::Command::new("sh");
+		cmd.args([
+			"-c",
+			"tmp=$(mktemp -- \"${TMPDIR:-/tmp}/leptoskit-hup.XXXXXX\") || exit 1\n\
+			 trap 'rm -f -- \"$tmp\"' EXIT HUP INT TERM\n\
+			 printf '%s' \"$tmp\" > \"$1\"\n\
+			 kill -HUP $$\n",
+			"_",
+		])
+		.arg(&marker);
+		let _ = super::tools::run(&mut cmd, Duration::from_secs(5)).unwrap();
+		let staged = std::fs::read_to_string(&marker).unwrap();
+		let _ = std::fs::remove_file(&marker);
+		assert!(!staged.is_empty());
+		assert!(
+			!std::path::Path::new(&staged).exists(),
+			"staged temp file {staged:?} survived SIGHUP"
+		);
 	}
 }
