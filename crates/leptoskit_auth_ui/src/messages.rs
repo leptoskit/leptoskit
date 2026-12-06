@@ -2253,6 +2253,20 @@ pub trait Messages: Send + Sync + 'static {
 		 it does as done by support."
 			.to_owned()
 	}
+	/// The field for why an operator signs in as someone, where the routes
+	/// keep a reason.
+	fn operator_impersonate_reason(&self) -> String {
+		"Why are you signing in as them?".to_owned()
+	}
+	/// Under that field: who keeps the reason, and whether it may be left
+	/// out.
+	fn operator_impersonate_reason_hint(&self, required: bool) -> String {
+		if required {
+			"Their activity and the audit log keep what you write.".to_owned()
+		} else {
+			"Optional. Their activity and the audit log keep what you write.".to_owned()
+		}
+	}
 	/// What to type to delete the account called `name`.
 	fn operator_delete_prompt(&self, name: &str) -> String {
 		format!("Type {name} to delete the account and everything the app keeps with it, for good.")
