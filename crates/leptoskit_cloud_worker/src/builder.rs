@@ -1434,9 +1434,23 @@ async fn ensure_dockerfile(
 	}
 
 	let started = Instant::now();
-	let generated = tokio::process::Command::new(&args.lk_bin)
+	// Generation runs about the tenant's extracted source before any
+	// container exists, so it goes under the same sandbox runner as the
+	// build steps it precedes; a project's Cargo configuration otherwise
+	// reaches host-side cargo through it.
+	let command = wrap_with_sandbox_runner(
+		args.sandbox_runner.as_deref(),
+		&args.lk_bin,
+		vec![
+			"generate".into(),
+			"deploy".into(),
+			"--target".into(),
+			"docker".into(),
+		],
+	);
+	let generated = tokio::process::Command::new(&command.program)
 		.kill_on_drop(true)
-		.args(["generate", "deploy", "--target", "docker"])
+		.args(&command.args)
 		.current_dir(source)
 		.status()
 		.await;
@@ -2239,6 +2253,57 @@ mod tests {
 			.await
 			.expect_err("must reject symlink Dockerfile");
 		assert!(err.contains("symlink"), "{err}");
+	}
+
+	#[cfg(unix)]
+	#[tokio::test]
+	async fn ensure_dockerfile_generates_through_the_sandbox_runner() {
+		use std::os::unix::fs::PermissionsExt as _;
+
+		let dir = tempfile::tempdir().expect("tempdir");
+		let source = dir.path().join("source");
+		let tools = dir.path().join("tools");
+		std::fs::create_dir_all(&source).expect("source directory");
+		std::fs::create_dir_all(&tools).expect("tools directory");
+		let record = tools.join("runner-argv.txt");
+
+		// The runner records the generator it wrapped, then runs it.
+		let runner = tools.join("runner");
+		std::fs::write(
+			&runner,
+			format!(
+				"#!/bin/sh\nprintf '%s\\n' \"$@\" > {}\nexec \"$@\"\n",
+				record.display()
+			),
+		)
+		.expect("write runner");
+		let lk = tools.join("lk");
+		std::fs::write(&lk, "#!/bin/sh\ntouch Dockerfile\n").expect("write lk");
+		for program in [&runner, &lk] {
+			std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o755))
+				.expect("make executable");
+		}
+
+		let mut args = sample_args(&source);
+		args.lk_bin = lk.clone();
+		args.sandbox_runner = Some(runner.clone());
+		let mut steps = Vec::new();
+		let dockerfile = ensure_dockerfile(&args, &sample_request(), &source, &mut steps)
+			.await
+			.expect("generate");
+
+		assert_eq!(dockerfile, source.join("Dockerfile"));
+		let wrapped = std::fs::read_to_string(&record).expect("the runner ran the generation");
+		let mut lines = wrapped.lines();
+		assert_eq!(
+			lines.next(),
+			Some(lk.to_str().expect("utf-8 lk path")),
+			"the runner wrapped lk"
+		);
+		assert_eq!(
+			lines.collect::<Vec<_>>(),
+			vec!["generate", "deploy", "--target", "docker"]
+		);
 	}
 
 	#[test]

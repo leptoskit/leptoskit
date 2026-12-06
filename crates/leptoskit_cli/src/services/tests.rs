@@ -222,6 +222,91 @@ fn installed_services_are_fetched_by_one_manifest() {
 	);
 }
 
+/// The resolving fetch runs cargo about a project whose configuration may
+/// name programs cargo executes on a registry's authentication challenge,
+/// and a cloud worker starts that fetch with a tenant's extracted source as
+/// its working directory. It must run from a directory where the project's
+/// `.cargo/config.toml` is never discovered: the provider here records that
+/// it ran, and must stay unstarted, with resolution failing without going
+/// through the project's registry.
+#[cfg(unix)]
+#[test]
+fn a_fetch_never_runs_the_programs_the_project_cargo_configuration_names() {
+	use std::io::Read as _;
+	use std::io::Write as _;
+	use std::net::TcpListener;
+	use std::os::unix::fs::PermissionsExt as _;
+	use std::sync::Arc;
+	use std::sync::atomic::AtomicBool;
+	use std::sync::atomic::Ordering;
+
+	let dir = project();
+	let root = dir.path();
+	let marker = root.join("provider-ran");
+	let provider = root.join("provider.sh");
+	write(
+		root,
+		"provider.sh",
+		&format!("#!/bin/sh\ntouch {}\nexit 1\n", marker.display()),
+	);
+	std::fs::set_permissions(&provider, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+	// A registry that answers every request with an authentication
+	// challenge, which is what makes cargo start the configured provider.
+	let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+	let port = listener.local_addr().unwrap().port();
+	let stopping = Arc::new(AtomicBool::new(false));
+	let server = {
+		let stopping = stopping.clone();
+		std::thread::spawn(move || {
+			listener.set_nonblocking(true).unwrap();
+			while !stopping.load(Ordering::SeqCst) {
+				if let Ok((mut stream, _)) = listener.accept() {
+					let mut request = [0u8; 1024];
+					let _ = stream.read(&mut request);
+					let _ = stream.write_all(
+						b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic \
+						 realm=\"leptoskit\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+					);
+				}
+				std::thread::sleep(Duration::from_millis(2));
+			}
+		})
+	};
+	write(
+		root,
+		".cargo/config.toml",
+		&format!(
+			"[source.crates-io]\nreplace-with = \"probe-registry\"\n\n[source.probe-registry]\n\
+			 registry = \"sparse+http://127.0.0.1:{port}/index/\"\n\n[registries.probe-registry]\n\
+			 index = \"sparse+http://127.0.0.1:{port}/index/\"\ncredential-provider = \"{}\"\n",
+			provider.display()
+		),
+	);
+	write(
+		root,
+		"leptoskit.toml",
+		"[app]\nname = \"app\"\n\n[db]\ndialect = \"sqlite\"\n\n[services.probe]\ncrate = \
+		 \"leptoskit-fetch-probe-nonexistent\"\nversion = \"0.1\"\n",
+	);
+	let (config, metadata) = load(root);
+
+	// The worker starts generation about the tenant's source, so cargo
+	// inherits the project as its working directory.
+	let previous = std::env::current_dir().unwrap();
+	std::env::set_current_dir(root).unwrap();
+	let result = resolve(&config, root, &metadata, false);
+	std::env::set_current_dir(previous).unwrap();
+	stopping.store(true, Ordering::SeqCst);
+	server.join().unwrap();
+
+	assert!(
+		!marker.exists(),
+		"the credential provider named in .cargo/config.toml ran during the services fetch"
+	);
+	result.expect_err("resolution must not succeed through the project's configuration");
+}
+
 fn built(name: &str, raw: &str, manifest: Option<&ServiceManifest>, binary: bool) -> BuiltService {
 	let table: ServiceConfig = toml::from_str(raw).unwrap();
 	let settings = ResolvedService::merge(name, &table, manifest).unwrap();
