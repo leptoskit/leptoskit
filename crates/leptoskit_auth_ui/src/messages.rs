@@ -684,6 +684,11 @@ pub trait Messages: Send + Sync + 'static {
 	fn sign_out_to_sign_in_again(&self) -> String {
 		"Sign out to sign in again".to_owned()
 	}
+	/// The button that signs in again the app's way, when it provides one
+	/// ([`provide_sign_in_again`](crate::provide_sign_in_again)).
+	fn sign_in_again_elsewhere(&self) -> String {
+		"Sign in again".to_owned()
+	}
 
 	// Signing in.
 	/// The sign-in screen's title, with the app's name when the

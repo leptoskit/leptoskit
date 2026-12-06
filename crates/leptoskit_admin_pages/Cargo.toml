@@ -25,9 +25,10 @@ console_error_panic_hook = { workspace = true, optional = true }
 futures = { workspace = true }
 # The browser's own time zone, which a new schedule starts in.
 js-sys = { workspace = true, optional = true }
-# `apm`: the fleet's measurements, which Health draws. `clock`: the
-# composer saves and measures once typing stops.
-leptoskit = { workspace = true, features = ["apm", "aria", "auth", "clock", "query", "rpc", "web"] }
+# `apm`: the fleet's measurements, which Health draws. `auth-ui`: the
+# Users area's operator screens. `clock`: the composer saves and measures
+# once typing stops.
+leptoskit = { workspace = true, features = ["apm", "aria", "auth", "auth-ui", "clock", "query", "rpc", "web"] }
 # The insights engine's types: a query, and what it answered.
 leptoskit_analytics = { workspace = true, features = ["insights"] }
 # The notifications service's shared types, with no feature: a send's

@@ -64,6 +64,22 @@ pub(crate) fn go(address: &str) {
 	let _ = address;
 }
 
+/// The page the browser is on: its path and query. On the server there is
+/// no page, as in [`go`].
+pub(crate) fn here() -> Option<String> {
+	#[cfg(all(feature = "hydrate", target_arch = "wasm32"))]
+	{
+		let location = web_sys::window()?.location();
+		Some(format!(
+			"{}{}",
+			location.pathname().ok()?,
+			location.search().ok()?
+		))
+	}
+	#[cfg(not(all(feature = "hydrate", target_arch = "wasm32")))]
+	None
+}
+
 /// A key that makes a retried action count once.
 pub(crate) fn idempotency_key() -> String {
 	#[cfg(feature = "hydrate")]
@@ -210,6 +226,7 @@ pub fn document() -> leptoskit_web::HtmlNode {
 
 	// Signing out is a mutation, which keeps its state here.
 	leptoskit::query::QueryClient::new().provide();
+	pages::provide_auth_screens();
 	let shell = shell::Shell::new(model);
 	let build = pages::screen_of(&shell);
 
@@ -252,6 +269,7 @@ fn hydrate_in_browser() {
 	let build = app_owner.with(|| {
 		// Signing out is a mutation, which keeps its state here.
 		leptoskit::query::QueryClient::new().provide();
+		pages::provide_auth_screens();
 		let shell = shell::Shell::new(model);
 		pages::screen_of(&shell)
 	});
