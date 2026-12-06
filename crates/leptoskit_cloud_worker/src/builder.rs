@@ -961,8 +961,7 @@ pub async fn upload_staged_web_assets(
 			|| entry.blob != format!("blobs/sha256/{}", entry.sha256)
 			|| entry.path.split('/').any(|part| {
 				part.is_empty()
-					|| part == "."
-					|| part == ".."
+					|| part == "." || part == ".."
 					|| part.contains(['\\', '?', '#'])
 					|| part.chars().any(char::is_control)
 			}) {

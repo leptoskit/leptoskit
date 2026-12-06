@@ -1003,8 +1003,7 @@ pub(crate) async fn finish(
 			Some(JobOutcome::DestroyEnvironment(
 				DestroyOutcome::Failed { .. }
 			))
-		)
-		&& outcome == JobOutcome::DestroyEnvironment(DestroyOutcome::Destroyed);
+		) && outcome == JobOutcome::DestroyEnvironment(DestroyOutcome::Destroyed);
 
 	if let Some(recorded) = row.outcome.0.as_ref().filter(|_| !retried_removal) {
 		return if *recorded == outcome {

@@ -3168,8 +3168,7 @@ pub(crate) async fn release_finished(
 				if let Some(mut env_row) = Environment::query()
 					.filter(|row| row.id.eq(environment_id))
 					.first(tx)
-					.await?
-					&& (env_row.scale_differs || env_row.scale.0 != deployed_scale)
+					.await? && (env_row.scale_differs || env_row.scale.0 != deployed_scale)
 				{
 					env_row.scale = Json(deployed_scale);
 					env_row.scale_differs = false;
