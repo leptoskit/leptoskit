@@ -600,6 +600,13 @@ pub mod idp {
 	pub use leptoskit_idp::*;
 }
 
+#[cfg(feature = "mcp")]
+pub mod mcp {
+	//! Model Context Protocol server, macros, access levels, guides, and
+	//! scoped Personal Access Tokens for connecting external AI agents.
+	pub use leptoskit_mcp::*;
+}
+
 #[cfg(feature = "l10n")]
 pub mod l10n {
 	//! Typed translations: locales, negotiation, plural rules, and the

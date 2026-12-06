@@ -546,6 +546,13 @@ async fn admit(
 	resource: &str,
 	mut request: Request<Body>,
 ) -> Result<Request<Body>, Box<Response>> {
+	// An outer authentication layer (such as `leptoskit_mcp::Server::layer`
+	// verifying a scoped Personal Access Token) may already have attached a
+	// verified `Delegation`.
+	if request.extensions().get::<Delegation>().is_some() {
+		return Ok(request);
+	}
+
 	let metadata = idp.metadata_url(resource);
 	let path = request.uri().path().to_owned();
 

@@ -1594,6 +1594,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "leptoskit_canvas"
+version = "0.4.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "leptoskit_codepush"
 version = "0.4.0"
 dependencies = [
@@ -1657,6 +1664,7 @@ version = "0.4.0"
 dependencies = [
  "leptoskit_3d",
  "leptoskit_animation",
+ "leptoskit_canvas",
  "leptoskit_log",
  "leptoskit_macros",
  "leptoskit_reactive",

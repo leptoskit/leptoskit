@@ -5373,6 +5373,7 @@ dependencies = [
  "leptoskit_idp",
  "leptoskit_l10n",
  "leptoskit_macros",
+ "leptoskit_mcp",
  "leptoskit_native",
  "leptoskit_notifications",
  "leptoskit_plugin",
@@ -6568,6 +6569,47 @@ version = "0.4.0"
 dependencies = [
  "leptoskit",
  "trybuild",
+]
+
+[[package]]
+name = "leptoskit_mcp"
+version = "0.4.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "getrandom 0.4.3",
+ "hex",
+ "http",
+ "http-body-util",
+ "inventory",
+ "leptoskit_auth",
+ "leptoskit_config",
+ "leptoskit_db",
+ "leptoskit_idp",
+ "leptoskit_log",
+ "leptoskit_mcp_macros",
+ "leptoskit_rpc",
+ "parking_lot 0.12.5",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "leptoskit_mcp_macros"
+version = "0.4.0"
+dependencies = [
+ "prettyplease 0.3.0",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
 ]
 
 [[package]]
