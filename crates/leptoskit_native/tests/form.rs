@@ -109,6 +109,7 @@ fn wire_codes_roundtrip_form_and_hidden_input() {
 		NativeKind::NumberInput,
 		NativeKind::FileInput,
 		NativeKind::ColorPicker,
+		NativeKind::RichText,
 	] {
 		let code = wire::kind_code(kind).expect("built-in kind has code");
 		assert_eq!(wire::kind(code), Some(kind));
@@ -152,4 +153,33 @@ fn number_file_color_and_date_builders_carry_props() {
 	assert_eq!(DatePicker().props.keyboard, Some(Keyboard::Date));
 	assert_eq!(TimePicker().props.keyboard, Some(Keyboard::Time));
 	assert_eq!(DateTimePicker().props.keyboard, Some(Keyboard::DateTime));
+}
+
+#[test]
+fn rich_text_and_link_rel_target_builders_work() {
+	use leptoskit_native::LinkTarget;
+	use leptoskit_native::components::Link;
+	use leptoskit_native::components::RichText;
+	use leptoskit_native::components::SanitizedHtml;
+
+	let rich = RichText("<h2>Hello</h2><p>Safe <strong>text</strong></p><script>bad()</script>");
+	assert_eq!(
+		rich.props.rich_html().as_deref(),
+		Some("<h2>Hello</h2><p>Safe <strong>text</strong></p>")
+	);
+	assert_eq!(rich.props.text.as_deref(), Some("Hello\nSafe text"));
+
+	let alias = SanitizedHtml("<p>Notes</p>");
+	assert_eq!(alias.props.text.as_deref(), Some("Notes"));
+
+	let link = Link("Docs", "https://leptoskit.dev")
+		.target(LinkTarget::NewTab)
+		.rel("nofollow external");
+	assert_eq!(link.props.href(), Some("https://leptoskit.dev"));
+	assert_eq!(link.props.link_target(), LinkTarget::NewTab);
+	assert_eq!(link.props.link_target_attr(), Some("_blank"));
+	assert_eq!(link.props.link_rel(), Some("nofollow external"));
+
+	let framed = Link("Preview", "/preview").target_name("preview-pane");
+	assert_eq!(framed.props.link_target_attr(), Some("preview-pane"));
 }

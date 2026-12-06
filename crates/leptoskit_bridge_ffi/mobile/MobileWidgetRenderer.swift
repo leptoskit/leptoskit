@@ -273,7 +273,7 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         case "view", "View", "form", "Form", "hidden_input", "HiddenInput",
             "select", "Select", "file_input", "FileInput", "color_picker", "ColorPicker":
             widget = recycled.views.popLast() ?? UIView()
-        case "text", "text_run", "Text", "TextRun": widget = makeLabel()
+        case "text", "text_run", "Text", "TextRun", "rich_text", "RichText": widget = makeLabel()
         case "button", "Button": widget = makeButton(item.id)
         case "pressable", "Pressable": widget = makePressable(item.id)
         case "text_input", "TextInput", "password_input", "PasswordInput", "number_input", "NumberInput":

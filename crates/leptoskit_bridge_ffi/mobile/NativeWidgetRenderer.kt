@@ -404,7 +404,7 @@ internal class NativeWidgetRenderer(
                     recycledViews.removeLastOrNull() ?: container()
                 }
 
-                "text", "text_run", "Text", "TextRun" -> {
+                "text", "text_run", "Text", "TextRun", "rich_text", "RichText" -> {
                     recycledTexts.removeLastOrNull() ?: NativeLabel(context)
                 }
 

@@ -385,6 +385,7 @@ impl Role {
 			| NativeKind::ScrollView
 			| NativeKind::Popover
 			| NativeKind::HiddenInput
+			| NativeKind::RichText
 			| NativeKind::Custom(_) => None,
 			NativeKind::Form => Some(Self::Form),
 			NativeKind::Modal => Some(Self::Dialog),
