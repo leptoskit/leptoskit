@@ -4,6 +4,1529 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.0) (2026-12-05)
+
+Grouped release for `release`.
+
+### Breaking changes
+
+#### Drop external Leptos stack in favor of owned runtime
+
+_Packages:_ 🟠 _leptoskit_testing_library_, 🟠 _leptoskit_deploy_console_, 🟠 _leptoskit_admin_, 🟠 _leptoskit_admin_pages_, 🟠 _leptoskit_axum_, 🟠 _leptoskit_rpc_macros_, 🟠 _leptoskit_reactive_, 🟠 _leptoskit_web_, 🟠 _leptoskit_db_, 🟠 _leptoskit_auth_, 🟠 _leptoskit_auth_ui_, 🟠 _leptoskit_idp_, 🟠 _leptoskit_extension_, 🟠 _leptoskit_devtools_, 🟠 _leptoskit_cli_, 🔴 _leptoskit_native_, 🔴 _leptoskit_rpc_, 🔴 _leptoskit_query_, 🔴 _leptoskit_docs_, 🔴 _leptoskit_router_, 🔴 _leptoskit_, 🟢 _leptoskit_log_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1220](https://github.com/leptoskit/leptoskit/pull/1220)
+
+Completes the migration of the entire `leptoskit` workspace, CLI templates, examples, and docs off the external upstream Leptos stack (`leptos`, `leptos_axum`, `leptos_meta`, `leptos_router`, `tachys`, `reactive_graph`, `reactive_stores`, `hydration_context`, `any_spawner`, `typed-builder`, `server_fn`):
+
+- **Owned Web & Reactive Core (`leptoskit_web`, `leptoskit_reactive`, `leptoskit`):** Removes the `leptos` feature and `leptos`/`leptos_axum`/`leptos_meta`/`leptos_router` re-exports from `leptoskit`, wiring `web`, `csr`, `hydrate`, `islands`, `ssr`, and `server` directly to `leptoskit_web` and `leptoskit_axum`. Removes the legacy `leptos-bridge` compatibility layer from `leptoskit_reactive` and moves web rendering out of `leptoskit_native` into `leptoskit_web`.
+- **Owned Server Functions & Data (`leptoskit_rpc`, `leptoskit_rpc_macros`, `leptoskit_query`, `leptoskit_router`, `leptoskit_auth`, `leptoskit_idp`):** Provides owned `#[server]`, `ServerFn`, `ServerFnError`, HTTP codecs, `ArcAsyncDerived`, `Action`, and `SuspenseContext` with zero dependency on external `leptos` or `any_spawner`.
+- **Owned HTML Tooling & UI (`leptoskit_docs`, `leptoskit_db`, `leptoskit_admin*`, `leptoskit_deploy_console`, `leptoskit_cli`):** Ports the docs generator, database studio, admin console, deploy console, project scaffolds (`leptoskit new` / `generate auth`), examples, and benchmarks onto `leptoskit_web` and `leptoskit_reactive`.
+
+#### Prefix the notifications service's tables
+
+_Packages:_ 🟢 _leptoskit_admin_pages_, 🔴 _leptoskit_notifications_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1204](https://github.com/leptoskit/leptoskit/pull/1204)
+
+Four of the notifications service's tables had names an app could easily have used for one of its own. They are renamed:
+
+| Before                 | After                               |
+| ---------------------- | ----------------------------------- |
+| `notifications`        | `notification_messages`             |
+| `sends`                | `notification_sends`                |
+| `wakes`                | `notification_wakes`                |
+| `category_preferences` | `notification_category_preferences` |
+
+Apps pick the rename up on their next migrate: the service's migration `prefix_notification_tables` renames the tables in place when it starts, on SQLite and on Postgres, and every row stays where it was. Nothing is copied. On Postgres the indexes and constraints are renamed too, which takes a moment however large the tables are. SQLite can't rename an index, so there the migration builds the renamed tables' indexes again; on a large database, writes wait while it does. A hosted service on LeptosKit Cloud renames them the next time it opens your database.
+
+Nothing changes for code that calls the service. If you wrote SQL of your own against the service's database, such as a report or a dashboard query, change it to the new names. It fails against the old ones once the service has started on this version.
+
+The admin's Workings now names the `notification_sends` row.
+
+#### The facade's `analytics` alias of `apm` is gone
+
+_Packages:_ 🔴 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1134](https://github.com/leptoskit/leptoskit/pull/1134)
+
+The `leptoskit` facade no longer has an `analytics` feature or a `leptoskit::analytics` module. They were the old names of `apm` and `leptoskit::apm`, kept for one release. If your `Cargo.toml` turns on `analytics` on `leptoskit`, turn on `apm` instead, and change `leptoskit::analytics` imports to `leptoskit::apm`.
+
+Product analytics, the events your app records about its people, comes from the `leptoskit_analytics` crate, which you depend on directly.
+
+### Features
+
+#### Email cloud admins when deployment env vars change
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1092](https://github.com/leptoskit/leptoskit/pull/1092)
+
+- Added `environment_variables_changed_mail` to `crates/leptoskit_cloud/src/server/emails.rs` using `leptoskit_email` so `LeptosKit` Cloud sends branded responsive HTML + plain-text `multipart/alternative` config alerts with a warning whenever any control-plane environment variable is added, modified, or removed.
+- Added `control_env_snapshots` (SQLite and Postgres migrations) and `crates/leptoskit_cloud/src/server/env_monitor.rs` to detect environment variable changes on control-plane startup using vault-keyed HMAC-SHA256 fingerprints (never storing raw values or unkeyed hashes), deduplicate alerts across concurrent replicas via optimistic concurrency, record an append-only `control.env.changed` audit entry, and notify every active cloud operator's verified email address.
+- Wired `leptoskit-cloud-control` (`crates/leptoskit_cloud_app`) to track all `LEPTOSKIT_CLOUD_*` environment variables (including unknown/custom ones from the process environment) plus security-sensitive runtime variables (`HTTPS_PROXY`, `SSL_CERT_FILE`, `LD_PRELOAD`, `RUST_LOG`, etc.) in `ControlConfig.environment_variables`.
+
+#### Port reactive runtime and wire causal observability
+
+_Packages:_ 🟢 _leptoskit_testing_library_, 🟢 _leptoskit_analytics_, 🟢 _leptoskit_deploy_console_, 🟢 _leptoskit_admin_, 🟢 _leptoskit_admin_pages_, 🟢 _leptoskit_plugin_clipboard_, 🟢 _leptoskit_plugin_battery_, 🟢 _leptoskit_plugin_secure_store_, 🟢 _leptoskit_plugin_network_, 🟢 _leptoskit_plugin_posture_, 🟢 _leptoskit_plugin_store_, 🟢 _leptoskit_plugin_location_, 🟢 _leptoskit_axum_, 🟢 _leptoskit_skribble_, 🟢 _leptoskit_cloud_app_, 🟢 _leptoskit_plugin_devtools_, 🟠 _leptoskit_use_, 🟠 _leptoskit_native_, 🟠 _leptoskit_aria_, 🟠 _leptoskit_apm_, 🟠 _leptoskit_log_, 🟠 _leptoskit_reactive_, 🟠 _leptoskit_agent_ui_, 🟠 _leptoskit_router_, 🟠 _leptoskit_devtools_protocol_, 🟠 _leptoskit_devtools_, 🟠 _leptoskit_l10n_, 🟠 _leptoskit_cli_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1173](https://github.com/leptoskit/leptoskit/pull/1173)
+
+Core UI, routing, hooks, plugin, and app crates now run on `leptoskit_reactive` instead of `reactive_graph`, `reactive_stores`, and `any_spawner`, removing `wasm-bindgen` imports completely from native Wasm guests (verified on `hooks_guest_probe`, `agent_ui_guest_probe`, `soundboard_example`, and `leptoskit` with `guest,devtools`).
+
+Causal reactive graph snapshots and zero-PII flight-recorder breadcrumbs are now wired end to end:
+
+- `leptoskit_log` panic reports include recent reactive flight-recorder breadcrumbs with exact `file:line:col` call sites and zero signal values.
+- `leptoskit_apm` snapshots carry zero-PII `ReactiveEvidence` breadcrumbs.
+- `leptoskit_devtools_protocol`, `leptoskit_plugin_devtools`, and `leptoskit_devtools` expose live reactive graph nodes, edges, causal execution triggers, dependency cycles, disposal records, use-after-dispose violations, and flight-recorder trails.
+- `leptoskit mcp` adds `inspect_reactive_graph`, `why_rendered`, and `flight_recorder` tools and surfaces reactive cycles and use-after-dispose faults in `runtime_errors`.
+- `leptoskit_reactive` adds `ArcField<T>`, `From<T>` / `From<&str>` conversions on `Signal<T>`, callable write syntax on `WriteSignal` / `ArcWriteSignal`, and a transitional `leptos-bridge` feature (enabled only for web/query builds, never for native guests).
+
+- **Encode guest elements without comparing whole styles.** `Style::is_default` says whether a style is the default by comparing each field with a constant, and a native guest now asks it of each element it sends instead of comparing the whole style with a default copy, which cost about 4,000 host instructions per element inside the interpreter. The guest's encoder also skips the rarely set props in one check when an element sets none, and `Rare::get_if_set` gives other code the same check. In the native benchmark's screen guest, a ticker frame costs 6.1% fewer host CPU instructions, creating 1,000 cards 8.0%, updating them 5.8%, a jump to an unrelated scroll offset 4.1%, fling scrolling 2.0%, and drag scrolling and mounting about 1%. _Packages:_ 🟠 _leptoskit_yoga_, 🟢 _leptoskit_native_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+- **Write a style as compact bytes.** `Style::write_packed` appends a field mask and only the fields that differ from `Style::default`, with a rect writing only the edges that differ from its field's default; `Style::read_packed` reads them back and fills the rest from the default. A style with grid properties has no packed form, and `write_packed` returns `false` without writing. Malformed bytes are refused with a `PackedStyleError`. _Packages:_ 🟠 _leptoskit_yoga_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+
+#### Auto-install [theme] tokens across web and native hosts
+
+_Packages:_ 🟠 _leptoskit_native_, 🟠 _leptoskit_bridge_ffi_, 🟠 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1317](https://github.com/leptoskit/leptoskit/pull/1317) · _Closed issues:_ [#638](https://github.com/leptoskit/leptoskit/issues/638), [#647](https://github.com/leptoskit/leptoskit/issues/647)
+
+- Add a process-wide fallback store and `Theme::install_global_json` in `leptoskit_native` so theme tokens installed by a host on startup are visible across guest/worker threads.
+- Export `lk_theme_install` (C ABI + JNI) in `leptoskit_bridge_ffi` and automatically install bundled `theme.json` during iOS, macOS, and Android host startup before the first guest render.
+- Emit and auto-link `leptoskit-theme.css` during web and browser extension builds and write `theme.json` beside `fonts.json` for native builds, eliminating manual Rust token duplication.
+
+- **A mutation batch takes a sixteenth of the memory.** `Mutation::Create` and `Mutation::UpdateProps` now hold their props as `Box<NativeProps>`. Every mutation took the space of the largest one, 672 bytes, so a batch of frame updates and child inserts copied whole sets of props it did not carry each time the batch grew or moved; a mutation is now 40 bytes. Code that builds these two mutations wraps the props in `Box::new`; code that reads them is unchanged, and the JSON a backend receives is the same. In the native screen benchmark this cuts host CPU instructions by 1.6%. _Packages:_ 🟠 _leptoskit_native_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1146](https://github.com/leptoskit/leptoskit/pull/1146)
+
+#### A size-class allocator for native Wasm guests
+
+_Packages:_ 🟠 _leptoskit_native_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1127](https://github.com/leptoskit/leptoskit/pull/1127)
+
+A native guest that rebuilds its screen after an event allocates thousands of blocks of a handful of sizes, and frees most of them in the next frame. The allocator Rust gives `wasm32-unknown-unknown`, dlmalloc, is charged about 1,750 units of fuel to place each element list, between a seventh and a fifth of such a frame's fuel. The new `allocator` feature of `leptoskit_native` installs an allocator that keeps a free list per size class, so taking or returning one of those blocks costs a few dozen instructions; larger and over-aligned requests still go to dlmalloc. `leptoskit/guest` turns it on. A guest that sets its own `#[global_allocator]` now gets a conflict: depend on `leptoskit_native` with `guest` alone to keep yours.
+
+In the native screen benchmark, the host's CPU instructions fall 5% for a ticker frame, 2–4% for creating or updating 1,000 cards, 3% for mounting the 10,000-item feed, and 4–8% for a scroll step through it. The guest's fuel, which the performance check tracks, falls 17%, 20%, 18%, and 12–28%. Memory a class frees stays with that class, so a guest's heap holds the most each class held at once.
+
+- **Preserve custom local executors when mounting native guests.** `leptoskit_native::guest::mount` now installs the runtime's built-in local pool only when the guest has not already installed a custom thread-local executor, using the new `leptoskit_reactive::Executor::try_init_local_custom_executor`. Guests that install and poll their own local executor before mounting — such as the database and auth scaffolds' `tasks` pool — no longer lose query refetches, mutations, or sign-in tasks into the unpolled runtime pool. _Packages:_ 🟢 _leptoskit_native_, 🟠 _leptoskit_reactive_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1247](https://github.com/leptoskit/leptoskit/pull/1247)
+
+#### Build a native screen once per event, or not at all
+
+_Packages:_ 🟠 _leptoskit_native_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1166](https://github.com/leptoskit/leptoskit/pull/1166)
+
+Inside an event handler, or a task the runtime polls, `leptoskit::guest::render()` now asks for one build when the turn ends instead of building at once, however many times it is called. A handler that renders by hand on a screen that keeps its state in plain values used to build it twice, and a task spawned from a handler now settles with the handler's turn rather than in the middle of it.
+
+The new `leptoskit::guest::unchanged()` tells the runtime that the event being handled changed nothing the screen shows, so a screen that keeps its state in plain values is not built again for it. A signal the handler wrote still updates what reads it.
+
+- **Fill elements and patch lists in place.** Three methods let a host that builds elements from another tree, as the Wasm host does from a guest's wire nodes, fill each element where it will stay instead of moving it through the builder: `Element::set_key` gives the key `Element::key` gives, `Element::try_add_class` appends classes as `Element::try_class` does and leaves them unchanged on an error, and `NativeSurface::try_patch_from` commits a list of patches as `try_patch` does, then empties the list and keeps its capacity for the next frame. Elements are large, and a list of them as long as a screen's rows is a large allocation. _Packages:_ 🟠 _leptoskit_native_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1184](https://github.com/leptoskit/leptoskit/pull/1184)
+- **Keep unchanged children in a subtree patch.** `Element::kept(kind, key)` stands, inside a `SourcePatch::Subtree`, for the committed child with that key and kind. The surface puts the committed child back in its place, wherever the new child list moves it, and keeps its widgets and everything below them without resolving or comparing them again. A kept child is resolved again only when what it inherits from its parent changes. A patch whose stand-in names no committed child of that kind, or sits under a new element, is declined, and the caller commits in full. `Element::is_kept` tells a stand-in from a full element. _Packages:_ 🟠 _leptoskit_native_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+
+#### Add `leptoskit_web` zero-Tachys DOM, SSR, and Axum runtime
+
+_Packages:_ 🟢 _leptoskit_native_, 🟢 _leptoskit_reactive_, 🟠 _leptoskit_web_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1176](https://github.com/leptoskit/leptoskit/pull/1176)
+
+Introduces `leptoskit_web` as the owned web runtime for `leptoskit`, with zero dependency on `leptos`, `tachys`, `leptos_meta`, `leptos_axum`, `reactive_graph`, `hydration_context`, or `any_spawner`:
+
+- **DOM & Reconciliation (`dom`, `vdom`, `semantics`, `styles`):** Compiles `leptoskit_native::Element` directly to semantic HTML, ARIA attributes, `<label for>`, inline SVG drawings, and deterministic scoped Tailwind CSS with a keyed LIS reconciler, `Element::memo` subtree short-circuiting, controlled input restoration, and both a browser `web_sys` backend (`csr`/`hydrate`) and a host-testable `MemoryDom` driver.
+- **Async SSR & Hydration (`ssr`, `suspense`, `html`):** Provides XSS-safe HTML/attribute/JSON script escaping, `ShellOptions` with CSP nonces, `MetaContext`, `SuspenseContext` + `ErrorBoundary`, `MemorySharedContext::wait_idle()` settling, and single-pass hydration with `FlightRecorder` mismatch breadcrumbs.
+- **Islands & Code Splitting (`islands`, `split`):** Global island registry, `<lk-island>` SSR serialization, eager and lazy hydration, and fallible `SplitLoaderError` helpers.
+- **Axum 0.8 Integration (`axum`):** Direct `ResponseOptions`, `RequestParts`, `redirect`, `render_app_async`, and `LeptoskitRoutes` without `leptos_axum`.
+
+#### Keep a wrapper along with the memoized child it holds
+
+_Packages:_ 🟠 _leptoskit_native_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1154](https://github.com/leptoskit/leptoskit/pull/1154)
+
+`Element::memo_around(deps, child, wrap)` keeps the element `wrap` builds around a child that comes from `Element::memo`, for as long as `deps` and the child's own dependencies are unchanged. A wrapper that only places a memoized child, such as a list's row container, was otherwise built and compared on every render while its child was kept. A child that is not memoized is wrapped every time.
+
+Memo dependencies also hash faster: the renderer's hasher now folds a `u32` or `usize` in one step instead of byte by byte.
+
+- **Keep a list whole while every row it shows is kept.** `element.memo_children(deps)` keeps the element, with its children, when `deps` and every child are unchanged since the screen last showed it, and every child comes from `Element::memo` or `Element::memo_around`. A list whose rows were all kept was otherwise still built and handed a stand-in per row to match on every render. With a child that is not memoized, the element is used as it is, every time. _Packages:_ 🟠 _leptoskit_native_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1166](https://github.com/leptoskit/leptoskit/pull/1166)
+
+#### Add native Form, HiddenInput, and named form controls
+
+_Packages:_ 🟠 _leptoskit_native_, 🟠 _leptoskit_form_, 🟠 _leptoskit_web_, 🟠 _leptoskit_, 🟢 _leptoskit_tui_, 🟢 _leptoskit_appkit_, 🟢 _leptoskit_uikit_, 🟢 _leptoskit_android_, 🟢 _leptoskit_gtk_, 🟢 _leptoskit_windows_, 🟢 _leptoskit_watch_, 🟢 _leptoskit_bridge_ffi_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1254](https://github.com/leptoskit/leptoskit/pull/1254) · _Closed issues:_ [#763](https://github.com/leptoskit/leptoskit/issues/763)
+
+Adds first-class cross-platform form primitives and HTML form attributes so forms round-trip cleanly through web SSR/CSR (including progressive enhancement without JavaScript) and coordinate submission natively:
+
+- `Form()` (`NativeKind::Form`) renders `<form>` on web with safe `action`, `method` (`FormMethod`), `enctype` (`FormEnctype`), `novalidate`, and `on_submit` (preventing default only when handled). On native surfaces, pressing a descendant `Button::submit()` dispatches `NativeEvent::Submit` to the enclosing `Form`.
+- `HiddenInput(name, value)` (`NativeKind::HiddenInput`) renders `<input type="hidden">` on web and stays non-visual on native hosts.
+- `Button::submit()` / `Button::button_type(ButtonType::{Button, Submit, Reset})` and `name`/`value` support on `Button`.
+- `.name(...)`, `.required(...)`, `.pattern(...)`, `.value(...)` (for `Checkbox`, `Radio`, `Switch`, `HiddenInput`, `Button`, including checkbox groups like `repositories[]`), and `.indeterminate(...)` on `Checkbox` (`aria-checked="mixed"` + live DOM `.indeterminate`).
+- Upgrades `leptoskit_form` (`input`, `submit_button`, and new `form_element`) to emit named, required inputs, `<button type="submit">`, and `<form>`.
+
+#### Send ARIA props packed to hosts that read them
+
+_Packages:_ 🟠 _leptoskit_native_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+
+A native host now also offers `wire::WIRE_PACKED_ARIA`. Once offered, a guest sends an element's ARIA properties as packed bytes, after a second presence word that the new `wire::BINARY_MAGIC_EXTENDED` lead byte announces, instead of serializing them into the binary format's JSON tail for the host to parse back. A virtual list row, which sets a role and its place in the set, then sends no JSON at all. A guest that is not offered the feature, such as one delivered by code push to an older host, still sends JSON, and hosts still read it.
+
+In the native benchmark's screen guest this cuts host CPU instructions by 7.5% for a scroll jump to unrelated offsets, 3.6% for a flung scroll step, and 1.8% for a dragged one. A ticker frame and the card scenarios, which set no ARIA, cost about 0.4% more, from code generation around the encoder in the guest.
+
+#### Add Props, slot, Store, Patch, island, and lazy macros
+
+_Packages:_ 🟠 _leptoskit_native_, 🟠 _leptoskit_macros_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1162](https://github.com/leptoskit/leptoskit/pull/1162)
+
+Adds the core component, props, slots, store, and code-splitting macros to `leptoskit_macros` and re-exports them through `leptoskit`:
+
+- `#[derive(Props)]` generates compile-time-checked builders for explicit prop structs with required/optional/default/`into`/single & repeated `#[prop(slot)]` fields and `.child(...)`/`.children(...)` helpers without `typed-builder`.
+- `#[slot]` declares Leptos-style slot structs with typed builders and the `Slot` marker trait.
+- `#[component]` supports uppercase explicit prop-struct components (`fn Card(props: CardProps)` and destructured `fn Card(CardProps { .. }: CardProps)`), `#[component(props)]`, `#[component(island)]`, `#[component(island, lazy)]`, and the `#[island]` shorthand.
+- `#[derive(Store)]` and `#[derive(Patch)]` target `leptoskit_reactive::store` for zero-capture `Subfield` getters and path-minimal `.patch(next)` diffing.
+- `#[lazy]` provides unified fallible-by-default Wasm code splitting through `wasm_split_helpers` (`leptoskit::split::SplitLoaderError`).
+
+#### Keep rarely set props behind one pointer
+
+_Packages:_ 🟠 _leptoskit_native_, 🟢 _leptoskit_tui_, 🟢 _leptoskit_android_, 🟢 _leptoskit_bridge_ffi_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+
+`NativeProps` now holds the props most widgets set (text, source, colors, borders, opacity, fonts, alignment, direction, ARIA, and id) and keeps the rest in `RareProps`, behind one pointer in its `rare` field that stays unset until one of them is set. The props shrink from 640 to 192 bytes and an element from 1,000 to 552, so comparing, copying, and dropping a common widget touches about half the memory it did. In the native benchmark's screen guest, each scenario costs 6–12% fewer host CPU instructions: drag scrolling 9.9%, fling scrolling 9.5%, a ticker frame 12.2%, creating 1,000 cards 9.9%, and updating them 11.5%.
+
+Reading and assigning a rarely set prop is unchanged: `props.checked` reads `props.rare.checked` through `Deref`, and `props.checked = Some(true)` sets it through `DerefMut`. Serialized props keep the same flat keys. Code that names rarely set props in a `NativeProps` struct literal or pattern moves them into `RareProps`:
+
+```rust
+let props = NativeProps {
+	text: Some("Search".into()),
+	rare: RareProps {
+		placeholder: Some("Type to search".into()),
+		..RareProps::default()
+	}
+	.into(),
+	..NativeProps::default()
+};
+```
+
+Moving a rarely set prop out of owned props takes it from `props.rare.into_props()`, or clones it. To clear one without allocating, check `props.rare.get_mut_if_set()` first.
+
+#### Draw focus by hand on Skribble controls
+
+_Packages:_ 🟠 _leptoskit_native_, 🟠 _leptoskit_skribble_, 🟢 _leptoskit_appkit_, 🟢 _leptoskit_bridge_ffi_, 🟢 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1187](https://github.com/leptoskit/leptoskit/pull/1187)
+
+A focused Skribble control now shows focus by redrawing its own hand-drawn outline in the focus colour with a heavier stroke, and no platform focus ring appears on it. Before, a focused `WiredInput` on macOS showed AppKit's crisp blue rounded ring around the real text field, inset inside the pen-drawn frame and over a bezelled fill of its own, so the field read as a box inside a box; browsers drew their outline the same way.
+
+- `WiredInput` redraws its frame while the field holds focus. `WiredButton`, `WiredCheckbox`, `WiredRadio`, `WiredSwitch`, the map's zoom buttons and pressable pins redraw their outline after keyboard navigation and not after a click, as the web's `:focus-visible` does. Each takes a `focus` tone; the default, `focus::FOCUS`, is a blue ballpoint that keeps 3:1 against the paper in light and dark, drawn at twice the theme's line (at least 3 points). On a filled control the outline is drawn over a band of paper, so it stands apart from a fill close to the pen. The outline covers the control like its border does, so focus moves nothing.
+- `leptoskit_skribble::focus` holds the rule and `FocusOutline`, which a control you draw yourself uses to follow it: put `indicator()` after the border and pass the focusable element through `control()`.
+- `Element::draws_own_focus` says the app draws a control's focus indicator, so the platform draws none: the web sets `outline: none`, macOS turns off the field's or button's focus ring, iOS sets a focus effect that draws nothing, and Android turns off the default focus highlight. `Element::focus_indicator` marks the drawn indicator; the web shows it only while focus is inside its frame (`FocusIndicator::WhileFocused`) or the control has keyboard focus (`FocusIndicator::WhileFocusVisible`).
+- The generated macOS app draws no bezel or fill of its own inside a text field the app paints (a background, border, or corners), as the AppKit backend and text areas already did, and reports focus when a field gains it rather than at the first keystroke.
+- The AppKit backend turns a painted field's focus ring off only when the app draws its own, so a painted field without a drawn indicator keeps the system ring.
+
+#### Support rgb/rgba, focus-visible, and custom theme tokens
+
+_Packages:_ 🟠 _leptoskit_native_, 🟠 _leptoskit_config_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1313](https://github.com/leptoskit/leptoskit/pull/1313) · _Closed issues:_ [#641](https://github.com/leptoskit/leptoskit/issues/641), [#642](https://github.com/leptoskit/leptoskit/issues/642), [#765](https://github.com/leptoskit/leptoskit/issues/765)
+
+- Parse `rgb()` and `rgba()` colors (both comma-separated and CSS Color 4 space/slash forms) in `[theme.colors]` and Tailwind arbitrary color utilities.
+- Add the web-only `focus-visible:` Tailwind variant alongside `hover:`.
+- Resolve named `[theme.colors]` tokens directly in color utilities (`bg-brand`, `text-mute`) and add `Theme::allow_classes` / `Theme::set_allow_unknown_classes` (plus `[theme]` config fields) so custom `@theme` stylesheet classes pass through cleanly.
+
+#### Web labels lay out as blocks
+
+_Packages:_ 🟠 _leptoskit_native_, 🟢 _leptoskit_web_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1233](https://github.com/leptoskit/leptoskit/pull/1233)
+
+A `Text` holding only its own words now renders with `display:block` instead of as a flex container, unless something arranges its words: a typed or utility flex direction, wrap, gap, justification, child or content alignment, or a grid. As a flex container its words sat in an anonymous flex item, one more layout object for every label. The two lay out the same, because that item stretched across the label as a block's lines do. A screen of changing labels now lays out a third faster: in the web arena's ticker, layout time is down 33% and total time 17%, level with React Native Web's layout.
+
+`Tailwind::arranges_children` tells whether any utility in a class list arranges an element's children rather than the element itself.
+
+#### The web renderer keeps memoized rows
+
+_Packages:_ 🟠 _leptoskit_native_, 🟠 _leptoskit_web_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1236](https://github.com/leptoskit/leptoskit/pull/1236)
+
+A browser screen built again keeps every `Element::memo` subtree it already shows when its dependencies are unchanged, as the native guest does. It neither builds, compiles nor compares the subtree. A scrolled virtual list now does the work of the rows that scroll in rather than of every row it shows: in the web arena's autoscroll, script time is down 31% and total time 11%.
+
+A subtree tied to the rest of the screen is always built: one holding a value bound with `text_from`, an id, a text field or other input, a focus, scroll or reveal request, or an overlay. So is one whose parent now disables or hides it. A memoized element that a disabled or hidden parent wraps now shows that state, which it did not when only its dependencies were compared.
+
+Only an element that can scroll listens for scroll events, rather than every element inside one with a scroll handler. Scroll events reach only the element that scrolls, so every row of a list attached and detached a listener it never used.
+
+`leptoskit_native::memo` is public for renderers that keep what they show. `memo::keep` opens a render that skips the elements it names, and `memo::release` closes it. `Element::shown_memo` names an element for the next render. `Tailwind::may_scroll` is now public.
+
+#### Send a native guest's styles packed when its host reads them
+
+_Packages:_ 🟠 _leptoskit_native_, 🟠 _leptoskit_wasm_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+
+A native host now offers a guest the wire formats it reads through a new optional export, `leptoskit_wire_features(i64)`, which the host calls on load before any other entry point and the `guest` feature of `leptoskit_native` provides. Once offered `wire::WIRE_PACKED_STYLE`, a guest sends each element's style as `Style::write_packed` bytes rather than in the JSON tail. A bundle delivered by code push to a host that predates the export still sends JSON, and a host still reads guests that send JSON.
+
+In the native benchmark's screen guest this cuts host CPU instructions by 10% for a scroll jump to unrelated offsets, 5% for mounting the feed, 4% for a flung scroll step, and 1% for a dragged one. A ticker frame and the card scenarios, whose elements carry classes rather than styles, cost about 1% more.
+
+- **Read a wire node in place.** `WireNode::read_wire(&mut self, bytes)` reads a node the guest sent into an existing node, replacing everything it held, as `WireNode::from_wire` reads a new one. A wire node is large, and a host that decodes one for every changed node each frame can now decode into a spare node and swap it into place instead of moving each decoded node through several `Result`s. _Packages:_ 🟠 _leptoskit_native_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1186](https://github.com/leptoskit/leptoskit/pull/1186)
+- **Compose a notification to everyone except some people.** In the notification composer, a sentence made only of _unless_ clauses ("Everyone, unless subscribed to `terms.accepted` or whose plan is free") now saves as `SendTarget::EveryoneExcept`, and so does a condition written by hand as one `!( … )` around the whole. It is a broadcast whatever it counts to: the meter says it needs the broadcast role, and sending needs that role, a fresh sign-in and the count typed. The Workings, the copied Rust, the send list and the results say who it leaves out. _Packages:_ 🟠 _leptoskit_admin_, 🟠 _leptoskit_admin_pages_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1200](https://github.com/leptoskit/leptoskit/pull/1200)
+
+#### The admin's Users area helps people with their accounts
+
+_Packages:_ 🟠 _leptoskit_admin_, 🟠 _leptoskit_admin_pages_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1262](https://github.com/leptoskit/leptoskit/pull/1262)
+
+The admin has a **Users** area: search the main site's accounts by address or ID, open one to see how it signs in, its devices with places, and its recent activity, and act on it as support: disable it with a reason for a while or until enabled, enable it, unlock it, reset its two-step verification, delete it once its address is typed, or sign in as its owner for an hour to see what they see.
+
+- The admin keeps no copy of the accounts. It calls the main site's `/auth/operator/*` routes with the signed-in admin's own access token, so the main site checks they're one of its operators on every call.
+- Turn it on with `MainSite::operate(true)`, or `lk admin serve --operate`, once the admin's registration has the `operate` scope. The admin then asks for the scope and keeps the token, sealed, beside its session. Until then the area explains what to set.
+- Every change asks for a sign-in at the main site from the last five minutes first, as a broadcast does. Operators' own accounts offer nothing to do, and what support did shows in the account's activity as **by support**.
+- Each card's Workings drawer shows the call behind it and the `Operator` method that does the same from the main site's code.
+- The confirm sheet can keep its line of text for every choice (`Ask::for_every_choice`), for a reason asked whatever the period.
+
+#### Organizations sync their people over SCIM 2.0
+
+_Packages:_ 🟢 _leptoskit_admin_, 🟢 _leptoskit_auth_ui_, 🟢 _leptoskit_cloud_, 🟠 _leptoskit_auth_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1303](https://github.com/leptoskit/leptoskit/pull/1303)
+
+With `leptoskit_auth`'s new `scim` feature (`auth-scim` in `leptoskit`), an organization's identity provider, such as Okta or Entra ID, adds its people, changes them, and turns them off over SCIM 2.0. Someone with `sso:manage` reads `Auth::organization_directory` for the base URL, `/auth/scim/{organization}/v2`, and makes a bearer token with `Auth::create_directory_token` after a fresh sign-in. The token starts with `lkscim_`, is shown once, and replaces the older one at once; `Auth::remove_directory` turns sync off. The routes are `GET` and `DELETE /auth/organizations/{id}/directory` and `POST /auth/organizations/{id}/directory/token`.
+
+The endpoint serves discovery and `Users`: pages with `eq` filters, create, read, `PUT`, `PATCH` (with Entra ID's capitalised ops and string booleans), and `DELETE`. `Groups` lists none and refuses changes with `501`. `Auth::scim` answers a `ScimRequest` for servers on other frameworks. Active users at the organization's DNS-proven domains are joined to the account with the address, or a new one, and join with the default role. Turning a user off disables an account the organization manages and ends its sessions, keeping its role for when it's turned back on; any other account leaves the organization, never its last owner. Two tables, `auth.scim_directories` and `auth.scim_users`, and four event kinds come with it: run the new migration.
+
+#### Verified domains: people at a company join its organization
+
+_Packages:_ 🟢 _leptoskit_admin_, 🟢 _leptoskit_auth_ui_, 🟢 _leptoskit_cloud_, 🟠 _leptoskit_config_, 🟠 _leptoskit_auth_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1271](https://github.com/leptoskit/leptoskit/pull/1271)
+
+An organization can claim the email domain its people use, such as `acme.com`. Someone with the new `domains:manage` permission (owners and admins) adds it with `Auth::add_organization_domain` or `POST /auth/organizations/{id}/domains`, and proves it by an address there: one already confirmed on their account, or a code `send_domain_code` emails to one (`EmailRenderer::domain_code`) and `confirm_domain` takes. Or they prove the organization controls the domain with a DNS `TXT` record (`DomainInfo::record`, `check_domain_record`), read over DNS-over-HTTPS from Cloudflare's resolver unless `[auth.organizations] dns_resolver` names another; `AuthBuilder::domain_records` (`DomainRecords`, `DnsOverHttps`) reads records another way. Public email domains, such as `gmail.com`, and throwaway ones can't be claimed.
+
+Each proven domain's `DomainEnrollment` says what people with a confirmed address there may do: nothing more (`manual`, the default), join at once with the default role (`automatic_invitation`), or ask to join (`automatic_suggestion`), which someone with `members:manage` accepts or declines. `GET /auth/organizations/suggestions` lists what a person may join, `POST /auth/organizations/{id}/join` joins or asks (`JoinOutcome`), and `GET /auth/organizations/{id}/requests` lists the requests. Someone declined or removed isn't offered the organization again by its domains until an invitation. Several organizations may have one domain, but once one proves it by DNS only its enrollment applies, and the latest DNS proof wins. The client has a query or a change for each: `organization_domains()`, `membership_requests()`, `organization_suggestions()`, `add_domain()`, `remove_domain()`, `set_domain_enrollment()`, `send_domain_code()`, `confirm_domain()`, `check_domain_record()`, `join_organization()`, `accept_membership_request()`, and `decline_membership_request()`.
+
+Auth tables gain `organization_domains` and `membership_requests`, with event kinds for verifying and removing a domain and asking to join: run `lk db migration create` in apps with their own migrations. LeptosKit Cloud has its migration.
+
+#### Organizations sign their people in with their own SSO
+
+_Packages:_ 🟢 _leptoskit_admin_, 🟢 _leptoskit_auth_ui_, 🟢 _leptoskit_cloud_, 🟠 _leptoskit_auth_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1280](https://github.com/leptoskit/leptoskit/pull/1280)
+
+With `oauth` and `organizations`, an organization can have its people sign in at their company's identity provider, such as Okta, Entra ID, or Google Workspace, over OpenID Connect. Someone with the new `sso:manage` permission (owners only, unless the app gives it to another role) registers the app at the provider with the redirect URI that `Auth::organization_sso` (`OrganizationSso`) gives, then saves its issuer, client ID, and secret after a fresh sign-in, with `Auth::save_organization_sso` or `POST /auth/organizations/{id}/sso` (`SaveSsoConnection`). A new issuer or client ID forgets the identities the old one gave. Saving reads the issuer's discovery document and fails with `sso_issuer` when it doesn't check out. Organizations' providers are reached only over `https` at public addresses: never `localhost`, a private or link-local address, or a name that resolves to one. The secret is sealed with the server's keys.
+
+It signs people in only for the domains the organization proved by DNS. `POST /auth/sso/lookup` (`Auth::sso_for_email`, `SsoRoute`) says where someone typing such an address signs in, and the provider flow starts with its provider, `sso-` and the organization's ID, as with any other. The address the provider vouches for must be at one of those domains. The identity joins the account with that address, confirmed, or makes a new one. The person joins the organization with the default role, and the session works in it. The account's own second step is still asked for unless the connection sets `trust_idp_mfa` and the ID token's `amr` says the provider asked for more than one factor. Single sign-on signs people in only; it can't be connected to an account. The client has `organization_sso()`, `save_organization_sso()`, `remove_organization_sso()`, and `sso_lookup()`.
+
+Auth tables gain `sso_connections`, with event kinds for saving and removing one: run `lk db migration create` in apps with their own migrations. LeptosKit Cloud has its migration.
+
+#### Organizations: teams, roles, and invitations by email
+
+_Packages:_ 🟢 _leptoskit_admin_, 🟢 _leptoskit_auth_ui_, 🟢 _leptoskit_cloud_, 🟢 _leptoskit_cli_, 🟠 _leptoskit_config_, 🟠 _leptoskit_auth_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1264](https://github.com/leptoskit/leptoskit/pull/1264)
+
+`leptoskit_auth`'s new `organizations` feature (`auth-organizations` in `leptoskit`) and `[auth.organizations]` (or `AuthBuilder::organizations` with `OrganizationOptions`) let people make organizations, invite others by email, and give each member a role. `owner` may do everything, `admin` may change the organization and its members, `member` may see who else is there, and `[auth.organizations.roles]` adds the app's own roles and permissions, such as `billing = ["billing:manage"]`; `Auth::organization_allows` checks one. Every organization keeps an owner: its last one can't leave, step down, or delete their account while others are in it.
+
+An invitation's emailed link (`EmailRenderer::organization_invitation`) opens the app's `invitation_page` (`/join` by default), works once for `invitation_days` (7), and only for someone signed in with the invited address. Each session works in one organization, which `GET /auth/session` reports as `organization` with its role and permissions; `POST /auth/session/organization` switches it, and a new sign-in starts where the last one was. Deleting an account deletes the organizations it was alone in, and merging accounts moves memberships. The routes live under `/auth/organizations`, `/auth/invitations`, and `/auth/session/organization`, and exist only when the app has organizations. `lk generate auth` turns `auth-organizations` on for the server when the table is there.
+
+Auth tables gain `organizations`, `memberships`, `invitations`, and `sessions.organization_id`, with new event kinds for making, deleting, joining, leaving, removal, role changes, and invitations: run `lk db migration create` in apps with their own migrations. LeptosKit Cloud has its migration.
+
+#### Owners send their IT admin a setup link
+
+_Packages:_ 🟢 _leptoskit_admin_, 🟢 _leptoskit_auth_ui_, 🟢 _leptoskit_cloud_, 🟠 _leptoskit_config_, 🟠 _leptoskit_auth_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1312](https://github.com/leptoskit/leptoskit/pull/1312)
+
+Someone with `sso:manage` makes a setup link for their organization's IT admin with `Auth::create_setup_link`, after a fresh sign-in, naming what it sets up: the domains, single sign-on, directory sync, or several. It's emailed when it names an address and shown once either way, works for seven days, and replaces the organization's older link. `Auth::setup_link` reads it and `Auth::revoke_setup_link` ends it, at `GET`, `POST`, and `DELETE /auth/organizations/{id}/setup-link`.
+
+The IT admin signs in and opens it: `POST /auth/setup/lookup` says what it asks, even signed out, and `POST /auth/setup/claim` opens it, each with the token in the body. The first person to open it holds it, and a link sent to an address needs that address confirmed. They then set up what it covers through the usual routes, without joining the organization, so the app's own membership checks keep its data from them. Removing domains and choosing how people there join stay the owners'. `POST /auth/organizations/{id}/setup/finish` ends the link when they're done.
+
+`[auth.organizations] setup_page` (`/setup` by default) is the page the link opens, and `setup` can't name an app's role. `EmailRenderer::setup_link` renders the email. A new table, `auth.setup_links`, and four event kinds come with it: run the new migration.
+
+#### Test single sign-on before turning it on
+
+_Packages:_ 🟢 _leptoskit_admin_, 🟢 _leptoskit_cloud_app_, 🟠 _leptoskit_auth_, 🟠 _leptoskit_auth_ui_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1321](https://github.com/leptoskit/leptoskit/pull/1321)
+
+`Auth::test_organization_sso` (`POST /auth/organizations/{id}/sso/test`) starts a test sign-in through an organization's single sign-on, on or off, for anyone who may set it up, an IT admin with a setup link among them. The browser signs in at the identity provider and comes back to the page it started on with `auth=sso_tested` (`ProviderOutcome::SsoTested`). No one is signed in and nothing else changes. `SsoConnectionInfo::last_test` (`SsoTestInfo`) keeps how it went until the connection's issuer, client, certificates, or protocol change: why it failed, or the address the provider vouched for, whether that address's domain is verified, its ID for the person, whether it asked for a second factor, and the names of the claims or SAML attributes it sent. Each test is recorded as `EventKind::SsoTested`.
+
+`sso_connections` gains `tested_at`, `test_error`, `test_email`, `test_subject`, `test_mfa`, and `test_claims`, and `auth.events` takes the new kind: generate a migration.
+
+The client has `test_organization_sso()`, and `Api::page_path` for the page a test comes back to, its query kept without the last outcome. The single sign-on section of `OrganizationProfile`, and of the setup link's page, has a Test button, shows the last result, and asks for a test before a connection that's off is turned on. `Messages` has the words, from `sso_test` to `sso_test_claims`.
+
+#### Choose which email addresses may sign up
+
+_Packages:_ 🟠 _leptoskit_config_, 🟠 _leptoskit_auth_, 🟢 _leptoskit_auth_ui_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1258](https://github.com/leptoskit/leptoskit/pull/1258)
+
+`[auth.addresses]` (`AuthBuilder::addresses(auth::AddressRules { … })`) narrows which addresses may be used: `allow` names the only domains, `*.` domains, or addresses allowed, `block` names ones never allowed, `block_disposable` refuses the 10,000-odd throwaway domains of the bundled disposable-email-domains list (CC0) and the domains under them, and `block_subaddresses` refuses `+tag` addresses. Everything is allowed by default.
+
+A refused address gets `AuthError::AddressNotAllowed` (`address_not_allowed`, saying why) wherever it enters: sending it a code, an emailed sign-up, adding it to an account, and a provider's sign-up, which needs an address the provider vouched for when there's an allow list. Accounts that exist keep signing in with passkeys, providers, and passwords. The drop-in sign-in screen words a provider sign-up refused this way.
+
+#### Password managers save passkeys after password sign-ins
+
+_Packages:_ 🟠 _leptoskit_config_, 🟠 _leptoskit_auth_, 🟢 _leptoskit_auth_ui_, 🟢 _leptoskit_cloud_, 🟢 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1251](https://github.com/leptoskit/leptoskit/pull/1251)
+
+After someone signs in with a password, and its second step when the account has one, the browser client asks the password manager to save a passkey quietly with WebAuthn conditional create. Google Password Manager in Chrome and Apple Passwords in Safari 18 and later do, so the next sign-in can use the passkey instead.
+
+- `POST /auth/passkey/upgrade/options` and `POST /auth/passkey/upgrade` (`Auth::begin_passkey_upgrade`, `Auth::finish_passkey_upgrade`) take the saved passkey for a session signed in within ten minutes. The passkey is named like any other and the account is emailed.
+- Nobody confirms a passkey saved this way, so `Passkey::automatic` and `PasskeyInfo::automatic` mark it, and it turns on no two-step verification and brings no recovery codes until the person adds an authenticator or a passkey themselves. Signing in with it still checks the person, at `aal2`.
+- `[auth] automatic_passkeys = false` (or `AuthBuilder::automatic_passkeys(false)`) turns it off; the routes then answer `unsupported`.
+- The drop-in Security screen and the generated one say "Saved by your password manager" beside such a passkey.
+
+The auth tables gain `auth_passkeys.automatic`: run `lk db migration create` in apps with their own migrations.
+
+#### Ask Cloudflare Turnstile before emailing codes or passwords
+
+_Packages:_ 🟠 _leptoskit_config_, 🟠 _leptoskit_auth_, 🟠 _leptoskit_, 🟢 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1257](https://github.com/leptoskit/leptoskit/pull/1257)
+
+Apps can now ask for proof a person, not a bot, is there before a sign-in code is emailed (which signs in, signs up, and resets a password) and before a password is checked. Cloudflare Turnstile is built in: turn on `leptoskit`'s `auth-turnstile` feature (`leptoskit_auth`'s `turnstile`) on the server and add `[auth.human_check]` with `kind = "turnstile"`, the widget's `site_key`, and `secret_env` (default `TURNSTILE_SECRET_KEY`). `AuthBuilder::human_check` takes `auth::Turnstile` or any `auth::HumanCheck` of your own.
+
+A request without proof is refused with `AuthError::NotHuman` (`human_check`) before rate limits count it. The browser client then reads `GET /auth/human-check`, runs Turnstile's widget in `interaction-only` mode, showing its box over the page only when Turnstile asks something, and sends the request again with the token in the `leptoskit-human` header; after that it runs the check first. The server accepts a token only from `siteverify`, only for its action (`send_code` or `password_sign_in`), and only on the host of `[auth] origin`, and refuses when Cloudflare can't be reached.
+
+Native apps can't run the widget yet: their requests carry `leptoskit-client: native`, and `native_apps = true` lets them through without a token, which any client can claim. `leptoskit generate auth` turns `auth-turnstile` on for the server when `[auth.human_check]` is set, and `leptoskit auth doctor` checks the secret and warns about native apps.
+
+#### Sign in with another leptoskit app by its address
+
+_Packages:_ 🟠 _leptoskit_config_, 🟠 _leptoskit_auth_, 🟠 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1237](https://github.com/leptoskit/leptoskit/pull/1237)
+
+`kind = "leptoskit"`, or `Provider::leptoskit`, signs in with another leptoskit app from its `issuer` alone: "Sign in with MyApp", with no client ID and nothing registered there. This app serves a metadata document about itself at `/auth/client/{id}` (`Auth::client_document`), and sends that document's URL as its client ID. The other app, with `[auth.idp] client_documents = true`, reads the document and asks each person once whether to let this app in. This app needs an `https` `[auth] origin`, or `http` on `localhost` while the other app is there too. Without `client_documents` there, starting a sign-in fails with an error that says so.
+
+`leptoskit auth provider add myapp --app https://myapp.com` writes the table, and `leptoskit auth doctor` says where the document is and what the other app needs.
+
+#### Confirm a password sign-in from a new device by email
+
+_Packages:_ 🟠 _leptoskit_config_, 🟠 _leptoskit_auth_, 🟢 _leptoskit_auth_ui_, 🟢 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1256](https://github.com/leptoskit/leptoskit/pull/1256)
+
+A right password on a device that hasn't signed in to the account before, on an account with no second step, no longer signs in on its own: the server emails the person a sign-in code, saying which device and where it was, and answers `AuthError::NewDevice` (403 `new_device`). Entering the code with `verify_email_code` finishes signing in, and the device is known from then on. Accounts with a second step get that step instead, as before. Clerk calls this device trust.
+
+Browsers are known by the `__Host-device` cookie they already had. Native apps now get a device key from the server in `Tokens::device_key` the first time they sign in on a device; the client keeps it in the secure store, past sign-out, and sends it as the `leptoskit-device` header (`DEVICE_KEY_HEADER`). Custom `Credentials` stores can implement `device_key`, which defaults to none.
+
+`[auth.passwords] confirm_new_devices = false` (`PasswordOptions::confirm_new_devices`) turns it off. `EmailRenderer` gains `new_device_code`, which renders the built-in email unless you override it. The drop-in `SignIn` and the screens `lk generate auth --passwords` writes move to the code step with a message saying why.
+
+#### Operators act on accounts, and can sign in as one
+
+_Packages:_ 🟠 _leptoskit_config_, 🟠 _leptoskit_auth_, 🟢 _leptoskit_auth_ui_, 🟢 _leptoskit_cloud_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1259](https://github.com/leptoskit/leptoskit/pull/1259)
+
+`Auth::operator` gives anyone with one of the new `[auth] operator_roles` (`["admin"]` by default, read through the app's `Roles` hook) an `Operator`, for support staff and the admin's Users area. It searches accounts by part of an address or by ID, shows an account's overview (addresses, factors, passkeys, connected accounts, wallets, devices with places, and recent activity), and disables with a reason and an optional end, enables, unlocks, resets two-step verification, deletes, or signs in as the account. Changes need the operator's step-up, or sign-in, within the last five minutes (`OPERATOR_WINDOW`), never touch an operator's account (`AuthError::OperatorRefused`, `operator_refused`), and record the operator on the audit trail as `events.actor_id`; the owner's activity marks them `by_operator`, and the drop-in Security screen says "By support" beside them.
+
+The same actions are `/auth/operator/*` routes; an access token from `leptoskit_idp` reaches them only with the `operate` scope (`OPERATE_SCOPE`).
+
+Signing in as someone takes a one-time link, good for a minute in the operator's own signed-in browser, and starts an hour-long session (`IMPERSONATION_LIFETIME`) that `GET /auth/session` reports as `impersonated`, that names the operator on every event, and that can't change how the account signs in or delete it.
+
+A disabled account's `disabled_until` lets it in again by itself. Auth tables gain `accounts.disabled_reason`, `accounts.disabled_until`, `sessions.impersonator_id`, and `events.actor_id`, with new event kinds `disabled`, `enabled`, and `impersonated`: run `lk db migration create` in apps with their own migrations. LeptosKit Cloud has its migration.
+
+#### Let people delete their account and see recent activity
+
+_Packages:_ 🟠 _leptoskit_config_, 🟠 _leptoskit_auth_, 🟢 _leptoskit_cloud_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1211](https://github.com/leptoskit/leptoskit/pull/1211)
+
+People can now delete their own account, as Apple's and Google's app stores require of apps that make accounts. `Auth::delete_own_account`, `POST /auth/account/delete`, and the client's `delete_account()` mutation ask for a step-up when the account has a second factor, or otherwise a sign-in within the last 10 minutes, then delete the account and email its primary address that it's gone. A native app forgets its tokens, and a browser its session cookie.
+
+- `OnDeleteAccount`, added with `AuthBuilder::on_delete_account::<T>()`, runs in the transaction that deletes an account, before it goes, so an app can deal with rows that don't cascade from it, or refuse with `AuthError::delete_refused("…")`, which people see as `delete_refused`. It runs for `Auth::delete_account` too.
+- `[auth] account_deletion = false` or `AuthBuilder::account_deletion(false)` turns self-service deletion off; an administrator can still delete accounts. LeptosKit Cloud turns it off until its console can deal with organisations and billing.
+
+People can also see what happened to their account lately: `Auth::activity`, `GET /auth/activity`, and the client's `use_activity()` list sign-ins, failed attempts, new passkeys, changed passwords, connected apps and the rest, newest first, 50 at a time, each with the browser, operating system, IP address, and place (`Activity`). `ActivityQuery { before }` pages back.
+
+The `auth` pack's audit trail now keeps each event's city and country, private like its IP address, and sessions, events, and email addresses gain an index on their account, which deleting an account, the device list, and recent activity all read by. Apps generate a migration with `lk db migration create`; LeptosKit Cloud's migrations are included.
+
+#### Apps sign in by the URL of their own document
+
+_Packages:_ 🟠 _leptoskit_config_, 🟠 _leptoskit_idp_, 🟢 _leptoskit_cloud_, 🟢 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1235](https://github.com/leptoskit/leptoskit/pull/1235)
+
+With `[auth.idp] client_documents = true`, or `IdpBuilder::client_documents`, an app can send the URL of a metadata document describing it as its `client_id`, as MCP clients such as Claude and VS Code do (Client ID Metadata Documents). Nobody registers it first. The provider fetches the document, checks it, and keeps it as an app of its own, so grants and pairwise subjects carry on. It fetches the document again after its `Cache-Control` says, between five minutes and a day. Discovery says `client_id_metadata_document_supported`. `client_document_hosts` limits which hosts documents may come from.
+
+Such an app is public with PKCE or uses `private_key_jwt`, with keys in `jwks` or at `jwks_uri`. It can't act as itself or introspect tokens, and people always consent to it. A document that can't be fetched or used stops the sign-in on the provider's error page, which says why. The provider fetches only from public addresses, which it resolves itself and then connects to. It follows no redirects, uses no proxy, reads at most 5 KB, and gives up after five seconds. `ClientDocuments::fetch_with` swaps in a fetcher of your own.
+
+`AppInfo.site` carries the document's host to consent, device and connected-app screens. `ConsentRequest.returns_to_device` flags such an app sending people back to their own device, where any app could be listening. The generated consent page shows both, and `leptoskit auth idp client list` marks these apps. The clients table's `client_id` now holds up to 2048 characters, and the new `document_refresh_at` column records when to fetch again. Both need a migration.
+
+#### Tokens for one server, and OAuth metadata for MCP
+
+_Packages:_ 🟠 _leptoskit_config_, 🟠 _leptoskit_idp_, 🟢 _leptoskit_cloud_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1232](https://github.com/leptoskit/leptoskit/pull/1232)
+
+Sign in with your app now speaks the two standards MCP clients look for first.
+
+- `/.well-known/oauth-authorization-server` (RFC 8414) serves the discovery document beside `/.well-known/openid-configuration`, and the document lists the servers its tokens are for as `protected_resources` (RFC 9728 §4).
+- An app may name the server it wants a token for, such as an MCP server, as the `resource` (RFC 8707) at `/oauth/authorize`, `/oauth/par`, `/oauth/device_authorization`, or, acting as itself, `/oauth/token`. The access token's `aud` is then that server, and the code, device code or refresh token keeps it, so it can't be traded for another server's tokens. A server the provider doesn't know is refused with `invalid_target`.
+
+Register the servers with `IdpBuilder::resource` or `[auth.idp] resources`, as a path on the issuer's origin such as `/mcp` or as an `https` URL. `Idp::verify_access_token_for` checks a token for one of them; `verify_access_token` and `#[api]` functions still take only tokens for the provider's audience, while `userinfo` and introspection read any, and introspection reports the token's own `aud`. `AccessToken` gains `audience`, `TokenRequest` and `AuthorizeRequest` gain `resource`, and `Idp::authorize_device` takes the resource as a third argument.
+
+The `idp` tables `authorizations`, `device_codes` and `families` gain a `resource` column, so apps with the `idp` pack need a migration. LeptosKit Cloud's are included.
+
+#### Native guests always compile for speed
+
+_Packages:_ 🟢 _leptoskit_config_, 🟠 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1152](https://github.com/leptoskit/leptoskit/pull/1152)
+
+Release builds of a native app now compile its wasm guest with a `leptoskit-guest` profile: `release` with fat LTO and one codegen unit at `opt-level = 3`, whatever `bundle.optimize` says. The guest runs under an interpreter, which executes size-optimized code far slower. On leptoskit's screen benchmark, after `wasm-opt`, this profile made scrolling a list 5% to 7% cheaper and the module 5% smaller than plain `release`, while `optimize = "smallest"`'s `opt-level = "z"` had made the same scrolling 56% to 59% more expensive.
+
+`optimize = "smallest"` still shrinks web clients and native host libraries, a debug build still compiles its guest with plain `release` so rebuilds stay quick, and `bundle.cargo_profile` still picks your own profile for both.
+
+#### Email the account about a sign-in from a new device
+
+_Packages:_ 🟠 _leptoskit_config_, 🟠 _leptoskit_auth_, 🟢 _leptoskit_cloud_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1203](https://github.com/leptoskit/leptoskit/pull/1203)
+
+A sign-in from a device the account hasn't used, on a network it hasn't used either, now emails the account's primary address: "New sign-in from Chrome 131 on macOS", with roughly where (the city, when an edge says, and the IP address) and when, and what to do if it wasn't them. Needing both to be new keeps it quiet for a new laptop at home or a phone that travels, and not for someone else's computer somewhere else.
+
+- A browser is known by a new device cookie, `__Host-device` (`device` over plain HTTP): a random key it gets at its first sign-in and keeps for 400 days. `RequestInfo::device_key` carries it, `SignIn::device_key` is the one to set, and sessions keep its hash. A native app is known by its device name and `User-Agent`.
+- A network is known when any of the account's earlier sessions or sign-ins came from the same /24 (IPv4) or /48 (IPv6), or its session was in the same city.
+- An account's first sign-in never sends one, nor does a request with no known address.
+
+The email is a security notice, so a custom `EmailRenderer` styles it. `[auth] new_sign_in_email = false` or `AuthBuilder::new_sign_in_notices(false)` turns it off.
+
+The `auth` pack's `sessions` table gains a secret `device_hash` column, so apps generate a migration with `lk db migration create`. LeptosKit Cloud's migrations are included.
+
+#### Believe only the addresses a provider can vouch for
+
+_Packages:_ 🟠 _leptoskit_config_, 🟠 _leptoskit_auth_, 🟢 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1199](https://github.com/leptoskit/leptoskit/pull/1199)
+
+Each sign-in provider now has an `email_trust`, which says which of its email addresses join an account already confirmed, and can make a sign-up ask about another account that has the address:
+
+- `"authoritative"`: only addresses the provider hosts itself and says it checked. Google vouches for Gmail addresses and Google Workspace accounts' (whose ID token carries `hd`), as [Google advises](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token). Apple vouches for `icloud.com`, `me.com`, `mac.com`, and Hide My Email (`privaterelay.appleid.com`) addresses. Only Google and Apple have this, and `AuthBuilder::build` refuses it on any other provider.
+- `"verified"`: any address the provider says it checked: the ID token's `email_verified`, the API's flag, or, for Microsoft, the `xms_edov` optional claim.
+- `"never"`: none.
+
+Set it with `[auth.providers.<id>] email_trust` or `Provider::email_trust(EmailTrust::…)`.
+
+**This changes what an existing app believes.** Google and Apple now default to `"authoritative"`, and every other provider to `"never"`. Before, every provider's flag was believed except Microsoft's, Facebook's, X's, Spotify's, Reddit's, Amazon's, Notion's, and TikTok's. A provider that checked an address once, when the account was made, still says so after the mailbox has changed hands, and some let an administrator set any address, so believing them let someone claim an address before its owner signed up. To keep the old behaviour for a provider, set `email_trust = "verified"` on it, for example for your company's own sign-in.
+
+- An address the provider doesn't vouch for stays on the connected account. The person adds it with the emailed code from `add_email`. `IdentityInfo::email_confirmed` says whether a connected account's address is already one of the account's confirmed addresses, so an app can offer to add it.
+- Addresses already on accounts stay where they are.
+- `leptoskit auth doctor` says which addresses each provider vouches for. It warns when `email_trust = "verified"` is set on a provider that never says whether it checked an address.
+
+#### Remove `rstml` and `leptoskit::view!` in favor of builders
+
+_Packages:_ 🟠 _leptoskit_config_, 🟠 _leptoskit_docs_, 🟠 _leptoskit_macros_, 🟠 _leptoskit_fmt_, 🟠 _leptoskit_lint_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1168](https://github.com/leptoskit/leptoskit/pull/1168)
+
+- Removes `rstml`, `proc-macro2-diagnostics`, and the `leptoskit::view!` markup macro from `leptoskit_macros`, `leptoskit`, `leptoskit_fmt`, `leptoskit_lint`, and `leptoskit_docs`.
+- Converts all workspace examples, tests, playground starters, and documentation snippets to typed uppercase builder calls (`View()`, `Text(…)`, `Button(…)`, `#[component]`, `#[derive(Props)]`, and `#[slot]`).
+- Simplifies `leptoskit_fmt` to delegate directly to parallel cached `rustfmt` with no markup parser.
+- Defaults `[lint] markup` in `leptoskit_config` to `"builder"` and replaces `rstml` in `leptoskit_lint` with a lightweight `proc_macro2` root-tag check.
+
+#### Say which browser each device is, and roughly where
+
+_Packages:_ 🟠 _leptoskit_config_, 🟠 _leptoskit_auth_, 🟢 _leptoskit_cloud_, 🟢 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1202](https://github.com/leptoskit/leptoskit/pull/1202)
+
+The list of signed-in devices now tells devices apart the way people do. Each `Device` gains:
+
+- `browser` and `browser_version`, such as "Edge" and "131.0.2903.86". Browsers built on Chrome, such as Edge, Opera, Samsung Internet, Vivaldi, and Electron apps, are named as themselves rather than as Chrome.
+- `os`: iOS, iPadOS, Android, ChromeOS, Windows, macOS, or Linux.
+- `kind`: a `DeviceKind` of `Desktop`, `Phone`, `Tablet`, `App` for a native app or extension that signed in with tokens, or `Unknown`.
+- `ip_address`: where it was last used from.
+- `place`: that address's city and country, when something says.
+
+A session notes a new address, with its place, and a browser's new version at most once a minute, alongside its last use, and a token refresh notes them too. A place the new address has no answer for clears the old one, so a city never names an address it wasn't seen at.
+
+The "where you're signed in" screen from `leptoskit generate auth` names each one like "Chrome 131 on macOS" and shows where it was last used, such as "Lagos, NG · 203.0.113.9".
+
+Where a request came from comes from the edge network in front of the server: `[auth] location_headers = "cloudflare"`, `"vercel"`, or `"cloudfront"` reads the city and country headers each one sets, and `AuthBuilder::locate(EdgeHeaders::…)` does the same in code. Any other source, such as a GeoIP database, plugs in through the `Locate` trait or a closure. Only the city and the country are kept.
+
+The `auth` pack's `sessions` table gains the private `user_agent`, `ip_address`, `city`, and `country` columns, so apps generate a migration with `lk db migration create`. Sessions from before it fill these in the next time they're used. LeptosKit Cloud's migrations are included.
+
+#### Switch toolchain to stable Rust and drop `nightly` features
+
+_Packages:_ 🟠 _leptoskit_config_, 🟠 _leptoskit_rpc_, 🟠 _leptoskit_query_, 🟠 _leptoskit_cli_, 🟠 _leptoskit_fmt_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1163](https://github.com/leptoskit/leptoskit/pull/1163)
+
+Removes the nightly Rust compiler requirement across the workspace, scaffolds, CI, and formatting:
+
+- Pins `rust-toolchain.toml`, generated app scaffolds, Dockerfiles, and CI workflows to stable Rust `1.98.0` (retaining MSRV `1.95.0` due to `wasm_split_cli_support`'s `if let` match guards and `Atomic*::try_update`).
+- Removes unstable-only `rustfmt.toml` options and defaults `[format] rustfmt_toolchain` to `"stable"`.
+- Removes the `nightly` Cargo feature from `leptoskit`, `leptoskit_query`, and `leptoskit_rpc`.
+
+- **Run release Android apps as machine code.** `leptoskit native build android --release` (and the other Android targets: `android-x86_64`, Wear OS and Quest) compiles the guest to machine code for the phone, `.leptoskit/<host>/app.cwasm`, with `leptoskit_wasm::package`, and the generated registrant embeds it and creates the app through the new `leptoskit_bridge_ffi::app::create_packaged_with_context`. The host builds with the bridge's new `compiled` feature, which runs that machine code on Wasmtime's runtime. A guest code push delivered after the store build doesn't match the package's fingerprint, so the app interprets it, as it does every guest in a debug build or with a bridge that lacks the feature. `App::packaged` loads a guest the same way from Rust, and app creation logs whether the guest runs as machine code. `WasmHost::packaged` now logs a package from another guest at info rather than as a warning, since code push makes it routine. _Packages:_ 🟠 _leptoskit_bridge_ffi_, 🟠 _leptoskit_cli_, 🟢 _leptoskit_wasm_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1172](https://github.com/leptoskit/leptoskit/pull/1172)
+
+#### Give Linux apps the display frame clock
+
+_Packages:_ 🟠 _leptoskit_bridge_ffi_, 🟢 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1188](https://github.com/leptoskit/leptoskit/pull/1188)
+
+`leptoskit::guest::next_frame` answered `Unavailable` on Linux, because the GTK runner offered no frame clock, so an app animating there could only follow a timer. `PluginHost` now offers one: `enable_frames` registers it, `wants_frame` says whether the guest waits for a frame, and `frame` resolves every wait and lets the guest render inside the same callback. `Frame` is re-exported from `leptoskit_bridge_ffi::app`.
+
+The Linux runner that `leptoskit new` writes turns it on and drives it from the window's GTK frame clock, only while the guest waits, so an idle app draws no frames. An existing Linux runner gets it by calling `plugins.enable_frames(&mut host)?` after `generated::plugins` and running `PluginHost::frame` from a tick callback while `wants_frame` holds; see the runner template's `GuestWake`.
+
+- **Accept files dropped on a Mac app window.** The native document picker can report file drag enter, leave, and drop events. Apps can read several dropped files using the picker's byte limits, without receiving their paths or granting lasting access to them. _Packages:_ 🟠 _leptoskit_bridge_ffi_, 🟠 _leptoskit_plugin_document_picker_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1182](https://github.com/leptoskit/leptoskit/pull/1182)
+
+#### Opt-in foreground-only mode for the location plugin
+
+_Packages:_ 🟠 _leptoskit_plugin_location_, 🟠 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1190](https://github.com/leptoskit/leptoskit/pull/1190)
+
+Apps that only need location while they are in use can now opt in to foreground-only host generation under `[native.plugin-options.location]`:
+
+```toml
+[native]
+plugins = ["location"]
+
+[native.plugin-options.location]
+foreground-only = true
+```
+
+When `foreground-only = true` is set, the iOS host requires only `NSLocationWhenInUseUsageDescription` and does not add `location` to `UIBackgroundModes`, and the Android manifest omits `ACCESS_BACKGROUND_LOCATION` and `FOREGROUND_SERVICE_LOCATION` (keeping only `ACCESS_COARSE_LOCATION` and `ACCESS_FINE_LOCATION`). At runtime in a foreground-only host, `request_background_permission` and `start_updates` with `background: true` return `Unavailable` explicitly instead of silently doing nothing or raising an OS exception, while all foreground permission, fix, and update paths work unchanged.
+
+When the setting is omitted (or `foreground-only = false`), generated output and runtime behaviour stay unchanged.
+
+#### Run a guest compiled when the app is built, on Wasmtime
+
+_Packages:_ 🟠 _leptoskit_wasm_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1167](https://github.com/leptoskit/leptoskit/pull/1167)
+
+With the new `compiled` feature, `WasmHost::from_precompiled` runs a guest that `precompile` (the `precompile` feature, for build tools) compiled to machine code for the app's target, on Wasmtime's runtime instead of the wasmi interpreter. It links the same imports and keeps the same resource limits and fuel metering; `WasmHost::engine` says which engine runs a host. In the native benchmark's screen, a compiled guest costs 41–52% fewer host instructions than an interpreted one for scrolling, ticking, and creating cards, and 70% fewer for first showing the feed.
+
+The interpreter stays the default, and the only engine where executable memory is forbidden (iOS) and for guests fetched by code push. Wasmtime refuses a precompiled guest built by another version, with other settings, or for CPU features the device lacks, with `WasmError::Compile`; load the guest's wasm with `WasmHost::new` then. On Android, compiled guests check memory bounds explicitly rather than with fault handlers. The compiled engine carries no garbage collector, so it refuses modules that use `externref`, and it charges a memory or table growth one unit of fuel whatever its size; the resource limits bound growth on both engines. With `precompile`, `LEPTOSKIT_WASM_ENGINE=compiled` runs every host on the compiled engine, so a test suite can cover both.
+
+- **Run release desktop apps as machine code.** `leptoskit build --release` for Windows, Linux, and the terminal compiles the app's guest to machine code for the build machine, `assets/app.cwasm` beside `app.wasm`, with the new `leptoskit_wasm::package`, which heads the code with a fingerprint of the wasm it came from, and builds the runner with the facade's new `compiled` feature. New runners load it through `runtime::host`, which calls the new `WasmHost::packaged`: it runs the machine code when this build can and the fingerprint matches the wasm, and otherwise logs why and interprets the wasm, as on a machine whose CPU lacks what the code was compiled for or after code push replaced the guest. Debug builds, and builds of runners that don't call `WasmHost::packaged`, package no machine code and leave the compiled engine out, so an older runner keeps building as it did. A guest the compiler refuses is packaged without machine code, with a warning. _Packages:_ 🟠 _leptoskit_wasm_, 🟠 _leptoskit_cli_, 🟠 _leptoskit_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1169](https://github.com/leptoskit/leptoskit/pull/1169)
+
+#### Auto-init browser wasm executor in RPC client configure
+
+_Packages:_ 🟢 _leptoskit_rpc_, 🟠 _leptoskit_reactive_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1318](https://github.com/leptoskit/leptoskit/pull/1318) · _Closed issues:_ [#666](https://github.com/leptoskit/leptoskit/issues/666)
+
+- Add `Executor::try_init_wasm_bindgen()` in `leptoskit_reactive` so framework entrypoints can install the browser wasm executor without overwriting a caller's custom executor.
+- Enable `leptoskit_reactive/wasm-bindgen` from `leptoskit_rpc`'s `web` feature and call `Executor::try_init_wasm_bindgen()` inside `LiveClient::new` / `live::install` so calling `leptoskit_rpc::client::configure` before `hydrate_body` or `hydrate_lazy` never panics in the browser.
+
+#### Add `leptoskit_reactive` core and causal observability
+
+_Packages:_ 🟠 _leptoskit_reactive_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1159](https://github.com/leptoskit/leptoskit/pull/1159)
+
+Adds the new `leptoskit_reactive` crate as the foundation for decoupling `leptoskit` from upstream `reactive_graph`, `reactive_stores`, `hydration_context`, and `any_spawner`:
+
+- Push-pull glitch-free reactive primitives (`RwSignal`, `ReadSignal`, `WriteSignal`, `ArcRwSignal`, `ArcTrigger`, `Trigger`, `Signal`, `Memo`, `ArcMemo`, `Effect`, `ImmediateEffect`, `RenderEffect`, `StoredValue`, `LocalStoredValue`) backed by `parking_lot::RwLock` so multi-threaded SSR contention never triggers false disposal panics.
+- Stable-Rust callable syntax (`signal()`) with zero nightly compiler requirement.
+- Field-level reactive stores (`ArcStore`, `Store`, `Subfield`, `PatchField`).
+- Target-neutral async `Executor` and `ScopedFuture`, plus `SharedContext` / `MemorySharedContext` for SSR hydration.
+- First-class causal observability: zero-cost-when-off `Observer` hooks and `GraphRecorder` (`why_ran` causal chains), automatic cycle and infinite-effect-loop detection, exact `file:line:col` use-after-dispose tombstones, and a bounded zero-PII production `FlightRecorder` with compact `SiteId` symbol maps.
+- Zero `web-sys`, `js-sys`, or `wasm-bindgen` dependencies by default on `wasm32-unknown-unknown`.
+
+- **Web style scopes are classes.** An element's style scope is now a class (`class="… lk-<hash>"`), and its rules select `.lk-<hash>`. `data-lk-style` stays on every styled element as a bare marker. A browser that adopts a sheet of new attribute rules restyles every element with that attribute, while new class rules restyle only the elements with those classes. A scrolled list adds a sheet for the rows that scroll in, so it restyled the whole screen on every step: in the web arena's autoscroll, style time is down 32% and total time 6%. _Packages:_ 🟠 _leptoskit_web_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1252](https://github.com/leptoskit/leptoskit/pull/1252)
+- **Add `MemoVirtualList`, which skips a kept window whole.** `MemoVirtualList` is a `VirtualList` that takes each item's dependencies. A scroll that leaves the same items in the window, with the same dependencies, skips the window without calling the item builder or building anything for its rows; an item that scrolled in, or whose dependencies changed, is built as before. In the native benchmark's feed, a dragged scroll step costs about 13% less than with memoized items in a `VirtualList`, and first showing the feed about 5% less. The benchmark screen and the arena's feed now use it. _Packages:_ 🟠 _leptoskit_virtual_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1166](https://github.com/leptoskit/leptoskit/pull/1166)
+- **Add `Virtualizer::range` to compare scroll windows.** `Virtualizer::range` returns the indexes `items` would return, without building them. Compare it across a scroll to skip rebuilding a screen whose window kept every row: in the native benchmark's feed, where a slow drag keeps its window on two of every three steps, a slow drag costs about 20% less. The benchmark screen and the arena's feed now skip those scrolls. _Packages:_ 🟠 _leptoskit_virtual_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1166](https://github.com/leptoskit/leptoskit/pull/1166)
+
+#### Support #[lazy] and async pages in file routes
+
+_Packages:_ 🟠 _leptoskit_router_, 🟠 _leptoskit_router_codegen_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1322](https://github.com/leptoskit/leptoskit/pull/1322) · _Closed issues:_ [#771](https://github.com/leptoskit/leptoskit/issues/771)
+
+- Add `leptoskit_router::__private::render_lazy` with instant noop-poll for already-loaded chunks, reactive completion updates, and stale-navigation cancellation.
+- Recognise `#[lazy]`, `#[leptos::lazy]`, `#[wasm_split]`, and `async fn` on route `page`/`Page` exports in `leptoskit_router_codegen`, wiring optional `loading`/`Loading` fallbacks in `Render::render` and emitting `Route::is_lazy` and `Route::render_async` for SSR `wasm-split` chunk preloading.
+- Report a clear diagnostic when a lazy/async page takes `route` or `navigation` by reference instead of by value.
+
+#### Emit html_shell and render_html for top-level +html.rs
+
+_Packages:_ 🟠 _leptoskit_router_codegen_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1319](https://github.com/leptoskit/leptoskit/pull/1319) · _Closed issues:_ [#764](https://github.com/leptoskit/leptoskit/issues/764)
+
+- Validate `+html.rs` props (`children`, `route`, `navigation`) during route-table construction instead of ignoring the export after validation.
+- Emit `html_shell(&Navigation, Element) -> Element` and `render_html(&Navigation) -> Element` in generated `routes.rs` whenever a top-level `+html.rs` is present so SSR entrypoints wrap routed views in the document shell.
+
+- **A request's transaction can act as the system.** `Tx::system(reason)` returns a `SystemTx`, which reads and writes in the same transaction while bypassing policies, as `Db::system` does for the pool. It's for the part of a request's work that its own checks allow but the request's rules wouldn't, such as keeping another pack's rows in step: that part commits or rolls back with the rest, and the audit log records the reason with the request's actor. Under row-level security, where Postgres filters the transaction as the request, it refuses. _Packages:_ 🟠 _leptoskit_db_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1332](https://github.com/leptoskit/leptoskit/pull/1332)
+
+#### Add, confirm, and manage email addresses
+
+_Packages:_ 🟠 _leptoskit_auth_, 🟢 _leptoskit_cloud_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1196](https://github.com/leptoskit/leptoskit/pull/1196)
+
+Signed-in people can now add more email addresses, each confirmed with a code sent to it, choose which one gets the account's mail, and remove one. `Auth::emails`, `add_email`, `confirm_email`, `make_email_primary`, and `remove_email` do it on the server, under `GET`/`POST /auth/emails`, `/auth/emails/confirm`, `/auth/emails/primary`, and `/auth/emails/remove`; the client has the `use_emails()` query and the `add_email()`, `confirm_email()`, `make_email_primary()`, and `remove_email()` mutations, the same on every platform. Changes need a recent sign-in or step-up, and the primary address hears about each one.
+
+Confirming an address another account already has offers to merge that account (`EmailConfirmed::Merge`), since whoever receives its mail can sign in to it anyway; where emailed codes don't sign in, it answers `email_in_use`. `EmailRenderer` gains `confirm_email_code`, which renders the built-in email unless you override it.
+
+The `auth` pack's `challenges.purpose` and `events.kind` columns take new values (`add_email`; `email_added`, `email_removed`, `primary_email_changed`), so apps generate a migration with `lk db migration create`. LeptosKit Cloud's migrations are included.
+
+#### The person chooses which second factor comes first
+
+_Packages:_ 🟠 _leptoskit_auth_, 🟠 _leptoskit_auth_ui_, 🟢 _leptoskit_cloud_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1245](https://github.com/leptoskit/leptoskit/pull/1245)
+
+An account with both a passkey and an authenticator app can choose which the second step of signing in, and step-up, ask for first. A passkey comes first until they choose, since it can't be phished. `Auth::set_default_factor`, `POST /auth/mfa/default` and the client's `set_default_factor()` take `Factor::Totp` or `Factor::Passkey`; a factor the account doesn't have, or recovery codes, answer `unavailable_factor`. `MfaStatus::default_factor` says which comes first, and the second step's factors list it first. Accounts gain a nullable `default_factor` column, so apps need a migration.
+
+In `leptoskit_auth_ui`, two-step verification on `Account`'s Security page lists the passkeys beside the authenticator app, marks the first one "Default", and offers "Make default" on the other. `SignIn`, `SecondStep` and "Confirm it's you" start with a passkey on its own when it comes first, with the codes behind "Use another method", and with the code field when the app does.
+
+LeptosKit Cloud's control plane gets the migration.
+
+#### Remember how this device signed in last
+
+_Packages:_ 🟠 _leptoskit_auth_, 🟠 _leptoskit_auth_ui_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1219](https://github.com/leptoskit/leptoskit/pull/1219)
+
+`leptoskit::auth::client::last_sign_in()` and `use_last_sign_in()` say how this device signed in last, as a `SignInMethod`: an emailed code, a password, a passkey, a provider such as `google`, or a wallet such as `Phantom`. Every first step that works keeps its way, in the browser's `localStorage` or a native app's secure store. It never leaves the device, and signing out keeps it.
+
+`SignIn` puts that way first and marks it "Last used", so the person comes back the way they came before instead of making a second account. The words come from `Messages::last_used`.
+
+- **Native apps sign in through SAML single sign-on.** `start_native_provider` now takes an organization's SAML provider with `NativeStart::Browser`, so a native app signs in through SAML in the system browser, as with any other provider. The identity provider's response is too large for the app's return address, so the server keeps the first one posted, sealed with the sign-in, and sends the app only its state. `finish_native_provider` checks it when the app finishes with its binding, so a refused response reaches the app with its reason. Sign in with Apple on the device (`NativeStart::AppleId`) is still refused for SAML. _Packages:_ 🟠 _leptoskit_auth_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1299](https://github.com/leptoskit/leptoskit/pull/1299)
+
+#### Keep an app's own rows in step with organizations
+
+_Packages:_ 🟠 _leptoskit_auth_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1331](https://github.com/leptoskit/leptoskit/pull/1331)
+
+`OnOrganization`, registered with `AuthBuilder::on_organization`, hears every change auth makes to an organization or who's in it, in the transaction that makes it: `OrganizationChange::Create`, `Update`, `Delete`, `Invite`, `Join` (with what let them in, as `Joining`: an invitation, a domain, a request, single sign-on, or a directory), `Role`, and `Leave` (`Leaving`: they left, were removed, or their directory turned them off), and who made it. The app's rows follow in the same transaction, or it refuses with `AuthError::organization_refused`, which rolls back the change and tells the person why. Deleting an account that was alone in an organization tells it too.
+
+`AuthError::OrganizationRefused` now holds a `Cow<'static, str>`, so its reason can be the app's own.
+
+- **Change organizations from the app's own code.** `organization_rows(&connection)` (`OrganizationRows`) changes organizations, members, and invitations from the app's own code, on its own connection or transaction, as Clerk's Backend API and WorkOS's Organizations API do beside their screens: `create`, `rename`, `delete`, `add_member`, `set_role`, `remove_member` (which stops the person's sessions working there and its domains offering it to them again), `invite` (`InvitationRow`, with the app's own token, hashed as auth's are, so the invitation page opens it), and `close_invitation`. It skips the checks people get, records no event, and doesn't call `OnOrganization`, since the app makes its own checks and keeps its own records. The tables' rules let a request write none of them, so a request's part runs on `Tx::system`. _Packages:_ 🟠 _leptoskit_auth_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1333](https://github.com/leptoskit/leptoskit/pull/1333)
+
+#### Organization switcher, organization page, and join page
+
+_Packages:_ 🟠 _leptoskit_auth_, 🟠 _leptoskit_auth_ui_, 🟠 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1268](https://github.com/leptoskit/leptoskit/pull/1268)
+
+`leptoskit_auth`'s client has a query or a change for each organization route, the same in the browser, in native apps, and while the server renders a page: `use_organizations()`, `use_active_organization()`, `members()`, `organization_invitations()`, `my_invitations()`, and `invitation()`, and `organization_roles()` read them, and `create_organization()`, `update_organization()`, `delete_organization()`, `set_member_role()`, `remove_member()`, `leave_organization()`, `invite_member()`, `revoke_invitation()`, `accept_invitation()`, `accept_my_invitation()`, `decline_invitation()`, and `choose_organization()` change them and refresh what they touch. The new `GET /auth/session/organization` answers which organization the session works in, `GET /auth/organizations/roles` (`Auth::organization_roles`, `RoleInfo`) lists the roles to choose from with the default one marked, and `ActiveOrganization::can` checks a permission, with an owner allowed everything.
+
+`leptoskit_auth_ui` adds `OrganizationSwitcher`, like Clerk's `<OrganizationSwitcher />`: the organization the session works in, with its logo or initials, and a menu that switches to the person's other organizations or their personal account, joins the ones they were invited to, and makes a new one in a dialog. "Manage organization" opens `OrganizationProfile` in a dialog, or runs `.manage_organization(..)`, `.on_switch(..)` runs after a switch, and `Element::OrganizationButton` and `Element::OrganizationLogo` take more classes.
+
+`OrganizationProfile`, like Clerk's `<OrganizationProfile />`, is the organization's page: General changes its name, short name and logo, leaves it, and deletes it for an owner who types its name and confirms it's them; Members lists everyone with their roles, invites people by email with a role, and revokes unanswered invitations, each as far as the person's role allows; `.page(..)` adds the app's own pages. `JoinOrganization` is the page an invitation's link opens: who invited them to what, then Join or Decline, with the sign-in screen first for someone signed out.
+
+With `[auth.organizations]`, `lk generate auth` puts `OrganizationSwitcher` in the bar over the app and adds `/organization` and `/join` routes (or `auth::screens().organization()` and `.join(invitation)` for apps without the file router).
+
+#### Passkey managers drop removed passkeys
+
+_Packages:_ 🟠 _leptoskit_auth_, 🟢 _leptoskit_auth_ui_, 🟢 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1250](https://github.com/leptoskit/leptoskit/pull/1250)
+
+The browser client now keeps the person's passkey manager in step with the server, through the [WebAuthn Signal API](https://developer.chrome.com/docs/identity/webauthn-signal-api), where the browser has it (Chrome and Edge 132 and later, Safari 26).
+
+- After each sign-in, each passkey added or removed, and each change of primary address, it reads the new `GET /auth/passkeys/signals` (`PasskeySignals`) and tells the passkey manager which passkeys the account still has, and the name they show. It stops offering removed ones. A browser without the API asks nothing.
+- Signing in with a passkey no account has answers `404 unknown_passkey` (`AuthError::UnknownPasskey`) instead of `passkey_failed`, and the client tells the passkey manager to forget it.
+- A passkey that came along when two accounts merged now signs in on its own. It carries the other account's user handle, which sign-in used to refuse.
+- `ErrorResponse::passkey_was_chosen()` says whether a passkey sign-in failed after the person picked a passkey. The drop-in `SignIn`, the generated sign-in page, and Huddle now show such a failure when it began in the email field's suggestions, not only from the "Sign in with a passkey" button.
+
+#### Send SAML sign-in requests by HTTP POST
+
+_Packages:_ 🟠 _leptoskit_auth_, 🟠 _leptoskit_auth_ui_, 🟢 _leptoskit_cloud_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1344](https://github.com/leptoskit/leptoskit/pull/1344)
+
+An identity provider whose metadata offers only HTTP POST for sign-in requests, as Google Workspace's and Secureworks' do, can now be set up from its metadata, which was refused before. The browser goes to `GET /auth/sso/request`, a page on the app's own site that posts the request to the identity provider. What it posts rides in its address sealed with the server's keys, so it posts only a request the server made, to the identity provider it was made for, while the sign-in lasts. Metadata that offers HTTP redirect too is still read that way, since SAML's conformance rules require every identity provider to take it, and it needs no page.
+
+`SamlBinding` (`redirect` or `post`) says which. `SsoConnectionInfo::sso_binding` shows it, and `SaveSsoConnection::sso_binding` sets it; left out, it follows where the SSO URL came from. Changing it forgets the last test sign-in. `sso_connections` gains `sso_binding`: generate a migration.
+
+The single sign-on form in `OrganizationProfile`, and on the setup link's page, has a "Sign-in requests" choice under the SSO URL, and a connection that posts its requests says so. `Messages` has the words, from `sso_binding_label` to `sso_requests_posted`.
+
+#### Organizations sign their people in over SAML too
+
+_Packages:_ 🟠 _leptoskit_auth_, 🟠 _leptoskit_, 🟢 _leptoskit_auth_ui_, 🟢 _leptoskit_cloud_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1294](https://github.com/leptoskit/leptoskit/pull/1294)
+
+With `leptoskit_auth`'s new `saml` feature (`auth-saml` in `leptoskit`), an organization's single sign-on can speak SAML 2.0 as well as OpenID Connect. `SaveSsoConnection` has a `protocol` (`SsoProtocol::Oidc` or `SsoProtocol::Saml`). A SAML connection takes the identity provider's `metadata`, as its XML or the `https` URL it's published at, or its entity ID (`issuer`), `sso_url`, and signing `certificates` as PEM. Saving reads each certificate, and `SsoConnectionInfo` lists them (`SsoCertificate`: subject, SHA-256 fingerprint, and expiry). `OrganizationSso::saml` (`SamlServiceProvider`) gives what to type in at the provider: the app's entity ID, `/auth/sso/{organization}/metadata`, which serves the app's SAML metadata, and its ACS URL, the `/auth/callback/sso-{organization}` an OpenID Connect provider returns to. Switching protocols forgets the old identities, as a new issuer does.
+
+The sign-in request goes by HTTP redirect. The signed response is posted back and checked strictly, in Rust, with no C library. It must answer this browser's request, once, and be sent to the ACS URL. It must be meant for the app's entity ID, come from the provider's, and be in force now. It must hold exactly one assertion, signed, or inside a signed response, by a key in the saved certificates. The person is read from that assertion only. With `trust_idp_mfa`, an authentication context of REFEDS MFA or Microsoft's `multipleauthn` counts as the second step, and sign-in gates see it as `amr: ["mfa"]`. Encrypted assertions, transient name IDs, and native apps aren't supported yet.
+
+`SsoConnectionInfo::client_id` is now an `Option`: SAML connections have none. `auth.sso_connections` gains `protocol`, `sso_url`, and `certificates`, and its `client_id` may be empty: apps that export the auth tables need a migration (`lk db migration create`).
+
+#### Drop-in consent and device screens
+
+_Packages:_ 🟠 _leptoskit_auth_, 🟠 _leptoskit_auth_ui_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1238](https://github.com/leptoskit/leptoskit/pull/1238)
+
+With the `idp` feature (on in `leptoskit` when `auth-ui` and `idp` are), `leptoskit_auth_ui` has the two screens "Sign in with your app" needs, in the look of the other drop-in screens. `Consent::new(request)` names the app asking, and the host it's served from when it signs in by URL. It lists what the app asks for, warns when it sends people back to their own device, and goes back to the app after either answer. `DeviceCode::new(user_code)` takes the code a CLI or a TV shows, or reads it from the device's link, then asks the same way. Someone signed out sees `SignIn` first. `Element::Permissions` and `Element::Permission` style the list of what an app asks for, and `Messages` has their words.
+
+`leptoskit_auth::client::go_to` sends the browser to an address, such as back to the app a consent page answered.
+
+#### The organization page sets up directory sync
+
+_Packages:_ 🟠 _leptoskit_auth_, 🟠 _leptoskit_auth_ui_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1311](https://github.com/leptoskit/leptoskit/pull/1311)
+
+`OrganizationProfile`'s General page has a Directory sync section, under single sign-on, for someone with `sso:manage` where the server has `scim`. It shows the SCIM base URL to enter at the identity provider and makes the token after a fresh sign-in. The token is shown once, until they say they've copied it. The section lists the token's last characters, when the provider last synced, and how many people it keeps, active or not. It makes a new token or turns sync off once they confirm. On a server without `scim` the section isn't there.
+
+The client has `organization_directory()`, `create_directory_token()`, and `remove_directory()`, with `Api::organization_directory` for a custom client. While the server renders, a server without `scim` answers `not_found`, as its routes do. `Messages` has the section's words, from `directory_title` to `directory_turned_off`.
+
+#### Screens set up an organization's SSO and sign in with it
+
+_Packages:_ 🟢 _leptoskit_auth_, 🟠 _leptoskit_auth_ui_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1287](https://github.com/leptoskit/leptoskit/pull/1287)
+
+`OrganizationProfile`'s General page has a "Single sign-on" section for someone with `sso:manage`. It shows the redirect URI to register at the company's identity provider, then takes the provider's name, issuer, client ID, and secret, and whether the provider's own second step counts. A blank secret keeps the saved one. Once it's set up, the section turns it on or off, edits it, or removes it after saying what removing does. Each change asks the person to confirm it's them when their sign-in is old. The section hides itself on a server without single sign-on.
+
+`SignIn` asks where an address signs in before it emails a code. Someone at a domain an organization proved, whose single sign-on is on, is told the organization signs them in with its provider. They get "Continue with" that provider, "Email me a code instead", and "Use a different address". On a server without single sign-on, the lookup's `404` sends the code, and later addresses get one without asking.
+
+The auth client reads a `404` with no error body, from a route the server doesn't have, as `not_found` instead of `server`.
+
+#### Sign-in goes back to the app; connected apps listed
+
+_Packages:_ 🟢 _leptoskit_auth_, 🟢 _leptoskit_cloud_app_, 🟠 _leptoskit_auth_ui_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1239](https://github.com/leptoskit/leptoskit/pull/1239)
+
+`SignIn::return_to` takes the sign-in page's `?return_to=`, such as `/oauth/authorize?…` when another app sent someone to sign in with yours, and goes there once they sign in, by any method. Only a path on your own site is followed. Someone already signed in is asked to continue or to sign in as someone else, so an app that asks people to sign in again can't loop. A provider sign-in comes back to the sign-in page with the same `?return_to=`, so a second step is finished there first.
+
+A provider sign-in on its way back to a sign-in page whose `?return_to=` is `/oauth/authorize` now asks the provider for that request's `max_age`, and `prompt=login` with `login_after`, as one going straight there does.
+
+With the `idp` feature, `Account`'s Security page lists the apps the person let use their account, after their devices: each app's name, the host it's served from when it names itself by a URL, what it may do, and when it was last used, with Disconnect. LeptosKit Cloud's console shows the CLI there once it signs in.
+
+#### Set up SAML single sign-on from the organization page
+
+_Packages:_ 🟢 _leptoskit_auth_, 🟠 _leptoskit_auth_ui_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1298](https://github.com/leptoskit/leptoskit/pull/1298)
+
+Where the server has SAML (`leptoskit_auth`'s `saml` feature), `OrganizationProfile`'s single sign-on form offers a choice of OpenID Connect or SAML. For SAML, it shows the app's entity ID and ACS URL to enter at the identity provider in place of the redirect URI. It then takes the provider's metadata, as its URL or XML, or its issuer, SSO URL, and signing certificate. A blank certificate keeps the ones saved. The connection lists each certificate's subject, SHA-256 fingerprint, and expiry, and warns when one has expired or expires within 30 days. `Messages` gains the words for these (`sso_protocol`, `sso_entity_id`, `sso_acs_url`, `sso_metadata`, `sso_certificate`, and others), with English defaults.
+
+`SsoCertificate` gains `expired` and `expires_soon`: whether the certificate had expired, or expires within 30 days, when the server answered.
+
+#### IT admins set up an organization from its setup link
+
+_Packages:_ 🟠 _leptoskit_auth_, 🟠 _leptoskit_auth_ui_, 🟠 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1320](https://github.com/leptoskit/leptoskit/pull/1320)
+
+`OrganizationProfile`'s General page has an "IT admin setup" section for members with `sso:manage`. They choose what the link sets up, of the domains, single sign-on, and directory sync the server offers, and may give the IT admin's address to email it to. "Make a link" asks them to confirm it's them when the sign-in is old. The link is shown once, until they say they've copied it. Then the section says who it's for or who opened it, what it sets up, and until when, with End.
+
+`OrganizationSetup` is the page the link opens, at `setup_page`. It says who asked the IT admin to set up what, and that they won't join the organization, with the sign-in screen first for someone signed out, then Start. Once they've opened it, it shows only the sections the link covers, the same ones the organization page shows, without removing domains or choosing who joins through them, and "I'm done", which ends the link. `lk generate auth` mounts it at `/setup` for `[auth.organizations]`.
+
+The client has `setup_link()`, `create_setup_link()`, `revoke_setup_link()`, `setup_invitation()`, `claim_setup_link()`, and `finish_setup()`, with `Api::setup_link` and `Api::setup_invitation` for a custom client. `SetupInvitation::access` is the organization as the IT admin sets it up, once the link is theirs. `Messages` has the words, from `setup_link_title` to `setup_finished`, and `SetupPart` names each part.
+
+#### Name, rename and remove passkeys in the console
+
+_Packages:_ 🟢 _leptoskit_auth_, 🟠 _leptoskit_cloud_app_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1137](https://github.com/leptoskit/leptoskit/pull/1137)
+
+The Cloud console's account page now asks for a passkey's name before the browser asks for the passkey, starting from the name the server would give it ("Passkey on Firefox on macOS"). Each passkey has a pencil button that renames it in place, with the server's rules (1 to 100 characters) checked before anything is sent, and a bin button that asks "Remove …?" in the row before removing it. Both icon buttons keep a 44-pixel target, the focus ring and a spoken name such as "Remove Work laptop". Focus moves into a field when it opens and back to the button that opened it when it closes; `Enter` saves and `Escape` cancels. While the browser asks for the passkey, the page says so.
+
+Adding a passkey no longer waits for the "A passkey was added" email. `leptoskit_auth` sends its security notices (a passkey, authenticator, wallet, password or provider added or removed) without holding up the answer, so a slow mail server no longer keeps the page waiting after the person has confirmed. The notice is still sent, and a mailer that delivers at once, such as the development mailbox, has delivered it before the answer goes.
+
+- **Name new passkeys after their provider.** A passkey added without a name is now called after the passkey provider that saved it, such as "1Password", "Apple Passwords", or "Google Password Manager", read from the AAGUID in its attestation. When the device doesn't say, the name is still "Passkey on" the device, as before. `leptoskit_auth::passkey_provider` looks up a name for an AAGUID. The names are a snapshot of the community passkey provider list, taken on 4 December 2026; nothing is fetched at run time. _Packages:_ 🟠 _leptoskit_auth_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1194](https://github.com/leptoskit/leptoskit/pull/1194)
+
+#### Drop in an account page with `Account`
+
+_Packages:_ 🟠 _leptoskit_auth_ui_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1213](https://github.com/leptoskit/leptoskit/pull/1213)
+
+`leptoskit_auth_ui::Account` is a drop-in account page, like Clerk's `<UserProfile />`, on the web and natively. Call `leptoskit_auth_ui::provide(appearance)` once when the app starts, then draw `Account::new()` wherever the app keeps its settings.
+
+- **Profile** lists the person's email addresses with Primary and Unconfirmed badges. They add another with a code sent to it, make a confirmed one primary, or remove one.
+- **Security** lists their active devices ("Firefox 133 on macOS", "Lagos, NG · 203.0.113.9", "This device") with a sign-out button for each and for every other device, then their recent activity a page at a time, then deleting the account once they type "delete my account". `Account::delete_account(false)` hides that for apps that turn `[auth] account_deletion` off.
+- A change the server wants fresh proof for opens a "Confirm it's you" dialog that offers only the factors the account has: a passkey, the authenticator app, or a backup code. Then the change goes through. When the server wants a fresh sign-in instead, the dialog says so and offers to sign out.
+- `Account::page("Billing", billing)` adds the app's own pages after Security.
+
+Every word comes from the new `Messages` trait, with English defaults for each method. Override the ones you change, or answer them from `leptoskit_l10n`, and pass yours to `provide_messages`. Each page's queries run only while it's shown. New `Element` parts (`Sidebar`, `SidebarHeader`, `Overlay`, `RowText`, `RowHeading`, `RowActions`) take classes like the rest.
+
+#### Connected accounts, wallets, and merging on Account
+
+_Packages:_ 🟠 _leptoskit_auth_ui_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1216](https://github.com/leptoskit/leptoskit/pull/1216)
+
+The `Account` page's Profile page now has everything Clerk's does, plus merging:
+
+- **Connected accounts** list each provider the person signs in with ("Google", "Ada Lovelace · connected 18 November 2026"), with Disconnect, and a Connect button for each provider the server offers that isn't connected yet. Coming back from the provider, the page says whether it connected, was already connected, or why it failed. When a provider gave an address it doesn't vouch for, "Add ada@users.example" sends that address a code through Email addresses.
+- **Merging.** When connecting a provider or a wallet, or adding an address, finds another account of the person's, the page offers to merge it in. The offer says when that account was made and what moves (addresses, connected accounts, wallets, passkeys). The person chooses whether its data comes too, with the app's preview ("Moves 12 posts."). The page asks for the other account's code or passkey when it has two-step verification.
+- **Wallets**, when the server takes them: each linked Solana wallet with Private or Public and Can sign in, showing or hiding it on the profile, letting it sign in or not, and unlinking it. There is a Link button for each wallet app the browser offers.
+- `Account::profile_details(render)` puts the app's own profile details, such as a name and picture, at the top of the page.
+
+New `Element` parts `Choice` and `ChoiceSelected` take classes like the rest, and `Messages` gains the words for these sections.
+
+#### Manage passkeys and two-step on the Account page
+
+_Packages:_ 🟠 _leptoskit_auth_ui_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1215](https://github.com/leptoskit/leptoskit/pull/1215)
+
+The `Account` page's Security page now covers every way the person signs in, above their devices:
+
+- **Password**, when the server takes passwords: set one, change it (which signs out other devices), or remove it. The rules show under the field, and an empty, short or long password is caught before it's sent.
+- **Passkeys**, each named ("1Password"), with when it was created and last used and whether it's synced. Add one, rename it in place, or remove it.
+- **Two-step verification**: set up an authenticator app from a QR code drawn on the device (or the setup key, in groups of four), turn it on with a code from it, or turn it off. Backup codes show how many are left and can be made again. New codes, from the first second factor or made again, show once with "I've saved them".
+
+Every change goes through "Confirm it's you" when the server asks for it. Closing a passkey prompt shows no error. New `Element` parts `QrCode`, `Secret` and `Codes` take classes like the rest, and `Messages` gains the words for these sections.
+
+#### Style the drop-in sign-in screens with an Appearance
+
+_Packages:_ 🟠 _leptoskit_auth_ui_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1212](https://github.com/leptoskit/leptoskit/pull/1212)
+
+A new crate, `leptoskit_auth_ui` (the `auth-ui` feature, `leptoskit::auth_ui`), will hold drop-in sign-in and account screens. This first part is the `Appearance` they draw with, on the web and natively:
+
+- `Variables` sets a light and a dark colour for each `Role` (`primary`, `card`, `muted-foreground`, and the rest), the corner radii, and a typeface. Each colour is a CSS custom property (`--lk-auth-primary`, `--lk-auth-primary-dark`) with the appearance's colour as its fallback, so a stylesheet or `Theme::set_color` can recolour the screens too.
+- `Appearance::element(Element::PrimaryButton, "rounded-full")` gives any part more Tailwind classes. A default class gives way to an app class that sets the same properties, so `bg-violet-600` replaces the default background in light and dark and on hover without `!important`, while `px-6` refines the default padding.
+- `Appearance::unstyled()` keeps only the classes each part needs to work.
+- `Layout` holds the app's logo and name, where the provider buttons go, and the footer's links.
+
+`provide_appearance` and `use_appearance` pass it to the screens. The default colours reach WCAG's 4.5:1 for text and 3:1 for field edges in both appearances.
+
+- **A Developers page for the apps people register.** With the `idp` feature, `Account::developer_apps()` adds a Developers page after Security, for a server whose `[auth.idp] developer_portal` is on. It lists the apps the person registered, each with its client ID, where its sign-in comes back to, and what it may ask for; a form registers another, with a secret or without one for a browser or phone app; and "New secret" and "Delete" each say what they'll do and ask first. A new secret is shown once, beside the app's client ID, until the person says they copied it. _Packages:_ 🟠 _leptoskit_auth_ui_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1240](https://github.com/leptoskit/leptoskit/pull/1240)
+
+#### Organization screens for verified domains and requests
+
+_Packages:_ 🟠 _leptoskit_auth_ui_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1278](https://github.com/leptoskit/leptoskit/pull/1278)
+
+`OrganizationProfile`'s General page lists the organization's verified domains for those with `domains:manage`. They add a domain and verify it with a code sent to an address there, or by adding the DNS record it shows and checking it. They choose how people there join: invitation only, join at once, or ask to join. They can also remove a domain. Its Members page lists requests to join, with Accept and Decline. `OrganizationSwitcher`'s menu suggests the organizations whose domains let the person in, with "Join" or "Request to join", and shows "Requested" until someone answers.
+
+`Messages` gains the words for these, such as `domains_title`, `enrollment`, `domain_dns_hint`, `requests_title`, and `suggestions_title`.
+
+#### Passwords and provider marks on SignIn
+
+_Packages:_ 🟠 _leptoskit_auth_ui_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1218](https://github.com/leptoskit/leptoskit/pull/1218)
+
+`SignIn` signs in with a password when the server takes them. "Sign in with a password" opens the address and password fields, which tell password managers what they hold. "Forgot your password?" emails a code, and the reset step takes the code and a new password, checked against the server's length rules before it's sent.
+
+Provider buttons show the provider's mark: all 20 built-in providers have one, Google's and Microsoft's in their colours and the rest in the button's text colour, so they read in light and dark. Past three providers, the `Layout`'s automatic style shows a row of marks, each named for screen readers. A provider without a mark shows its name. Wallet buttons show the wallet app's own icon.
+
+#### Drop-in SignIn and SecondStep screens
+
+_Packages:_ 🟠 _leptoskit_auth_ui_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1217](https://github.com/leptoskit/leptoskit/pull/1217)
+
+`leptoskit_auth_ui::SignIn` is the sign-in screen, like Clerk's `<SignIn />`, drawn from leptoskit's components so it renders in the browser and natively:
+
+- An email address, then the code emailed to it. The same steps sign up a new address. The code field offers the code from the email where the system can, and a rate limit counts down on the button ("Try again in 30 s").
+- "Continue with …" for every provider the server set up, above or below the address as the `Layout` says, as buttons with words or, past three, a row. Coming back from a provider, the screen says how it ended, and offers a separate account when the provider's address belongs to another one.
+- A passkey, from its button or the email field's suggestions, and a Solana wallet when wallets may sign in.
+- The second step for an account with two-step verification, after any first step: the authenticator app, a backup code, or a passkey, offering only what the account has.
+- The `Layout`'s logo and app name ("Sign in to Acme") and its footer links. `SignIn::redirect_to` names the page a provider sign-in comes back to, and `SignIn::signed_in` shows the app's own screen once someone is signed in.
+
+`SecondStep` shows the second step on its own, for a page a provider sign-in comes back to that doesn't show `SignIn`. New `Element` parts `Providers` and `ProviderRow` take classes like the rest, the footer's links sit further apart, and `Messages` gains the sign-in words.
+
+- **Apps can keep an organization from being deleted.** `OrganizationProfile::undeletable(why)` keeps the drop-in organization page from offering to delete the organization. Its owner reads `why` where the button would be, such as for an organization that goes with its owner's account. _Packages:_ 🟠 _leptoskit_auth_ui_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1337](https://github.com/leptoskit/leptoskit/pull/1337)
+
+#### Add the drop-in UserButton
+
+_Packages:_ 🟠 _leptoskit_auth_ui_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1221](https://github.com/leptoskit/leptoskit/pull/1221)
+
+`UserButton` is the signed-in person's picture, or their initials, like Clerk's `<UserButton />`. Pressing it opens a menu with their name and primary address, "Manage account", the app's own entries (`item` and `link`), and "Sign out". "Manage account" opens the `Account` page in a dialog, or runs the app's `manage_account`, such as going to a settings route. The app gives the person's name and picture with `name` and `picture`, and `show_name` shows the name beside the picture. The button shows nothing while no one is signed in, and the menu and dialog close when the person is signed out some other way.
+
+New `Element` parts restyle the menu's top (`MenuHeader`, `MenuTitle`, `MenuDetail`) and the dialog (`Dialog`, `DialogClose`). New `Messages`: `account_menu`, `manage_account`, `close`.
+
+#### People can delete their Cloud account
+
+_Packages:_ 🟠 _leptoskit_auth_ui_, 🟠 _leptoskit_cloud_, 🟠 _leptoskit_cloud_app_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1229](https://github.com/leptoskit/leptoskit/pull/1229)
+
+The console's Security page now offers **Delete account**. The control plane deletes the person's own organisations along with the account, once those have no projects and no subscription that will charge again. It takes them out of organisations other people stay in, stopping their tokens and the invitations they sent there, and takes away their operator role.
+
+Some things have to be dealt with first: being the only owner of a team others are in, an organisation that still has projects or a renewing subscription, or being this cloud's only operator. When any of these remain, nothing is deleted, and one sentence names all of them. Once the account is gone, the browser loads a fresh sign-in page.
+
+`leptoskit_auth_ui`'s `Account` gains `on_deleted`, which says where to go once the account is gone. Its alerts and notices now wrap a long message inside their box instead of cutting it off.
+
+#### Cloud's account page is the drop-in Account
+
+_Packages:_ 🟢 _leptoskit_auth_ui_, 🟠 _leptoskit_cloud_app_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1227](https://github.com/leptoskit/leptoskit/pull/1227)
+
+LeptosKit Cloud's `/account` is now `leptoskit::auth_ui::Account` in the console's own look, so the console gains what apps get from `lk generate auth`: email addresses with a primary one, connected accounts, passkeys named after their provider, an authenticator app and backup codes, devices with their browser and version, and recent activity. The username stays first on Profile, Sign out stays under the panel, and deleting the account stays off until it can hand over the person's organisations. The panel's colours are the console's tokens (`--lk-auth-<role>: var(--cloud-<token>)`), and while focus is in it, `/` and `W` stay in its fields.
+
+`Account` no longer claims the `main` landmark (its page is a labelled region, since the app's page or a dialog holds it), and it's as tall as what it shows: stacked under its navigation on a phone, or in a scrolling page, it no longer grows to the window's height.
+
+#### The admin acts on accounts with the `operate` scope
+
+_Packages:_ 🟠 _leptoskit_idp_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1261](https://github.com/leptoskit/leptoskit/pull/1261)
+
+Your own first-party apps may now ask for `operate`, and an access token with it reaches the `/auth/operator/*` routes for the operator it was issued to: search accounts, see one, disable, enable, unlock, reset two-step verification, delete, or sign in as someone. This is how the admin's Users area calls your main site.
+
+- The scope is offered, in discovery and to apps, only while someone can be an operator: a `Roles` hook exists and `[auth] operator_roles` isn't empty.
+- Another site's app can't ask for it (`invalid_scope`), and no app gets it acting as itself: operating is something a person does.
+- A token without it gets `403` with `WWW-Authenticate: Bearer error="insufficient_scope", scope="operate"`. A changing action still needs the operator's sign-in at the main site to be under five minutes old.
+- An app may ask for OpenID Connect's `offline_access` without registering it, and is granted nothing more: every app already gets a refresh token with a person's sign-in. Another leptoskit app that keeps its tokens (`store_tokens`) asks for it, and was refused before.
+
+#### An MCP server is protected by naming it
+
+_Packages:_ 🟠 _leptoskit_idp_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1234](https://github.com/leptoskit/leptoskit/pull/1234)
+
+A resource on the app's own site, such as `[auth.idp] resources = ["/mcp"]`, is now guarded by `Idp::layer`. Every path under it takes only an access token for that resource, and the handler runs as the person who consented, with the `AccessToken` in the request's extensions. Anything else is refused with `401` and `WWW-Authenticate: Bearer resource_metadata="…"`.
+
+The layer serves each server's protected resource metadata (RFC 9728) at `/.well-known/oauth-protected-resource` and the server's path. The metadata names the provider as the authorization server and lists the app's scopes, which is how an MCP client finds where to sign in. `Idp::protected_resource_metadata` writes the document for a server on another origin to serve itself. The API's own refusals now name its metadata too. A resource on the app's site must have a path, since the site's root would take in its sign-in pages.
+
+#### Send to everyone except the people a condition matches
+
+_Packages:_ 🟠 _leptoskit_notifications_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1200](https://github.com/leptoskit/leptoskit/pull/1200)
+
+`SendTarget::EveryoneExcept(condition)` reaches every person in the service's registry except the ones the condition matches, as `!(condition)` would judge them: a device predicate leaves out devices, not people. The condition is one `SendTarget::Condition` would take. It walks the whole registry like `SendTarget::Everyone`, and it is as loud: `launch_campaign` and `create_recurrence` refuse it without `broadcast: true`, and `SendTarget::is_broadcast()` says which targets need that. Send lists name it with `TargetKind::EveryoneExcept` and the condition. No migration.
+
+#### Name build caches and collections by organisation ID
+
+_Packages:_ 🟠 _leptoskit_cloud_, 🟢 _leptoskit_cloud_worker_, 🟢 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1138](https://github.com/leptoskit/leptoskit/pull/1138)
+
+A build worker's caches are now named by the organisation's and project's IDs instead of their slugs: the folder that holds Cargo, sccache and BuildKit state (`tenants/org_<id>/project_<id>`), the remote S3 cache, and the fallback Dockerfile's cache mounts. A slug can be given up and taken by another organisation, and a cache named by it would have handed the new holder the last one's compiled output and private checkouts. `claim` sends the IDs with every build and publish as `tenant`, read from the job's row, so a build queued before a slug changed is named the same as one queued after. A job from a control plane that sends no IDs is still named by its slugs, apart from any ID's.
+
+The upgrade costs each project one cold build on each worker; the caches named by slugs expire as any unused cache does, after 7 idle days by default.
+
+Solana collection is now settled against the organisation ID a quote names. `reserve_solana_collection` and `record_solana_collection` take `organization_id` in place of the `organization` slug, and `lk cloud operator solana collect` sends it, so a slug that changes hands between quoting and recording never moves a payment to another organisation.
+
+- **Cloud's devices show where they are.** `LEPTOSKIT_CLOUD_LOCATION_HEADERS` tells the control plane which headers the edge in front of it says a request's city and country in: `cloudflare`, `vercel`, `cloudfront`, or two headers' names such as `x-geo-city,x-geo-country`. The account page's devices then show a place beside their address. `ControlConfig` gains `location_headers`, which `leptoskit_auth`'s `AuthBuilder::locate` reads. Set it only behind an edge that always sets those headers. _Packages:_ 🟠 _leptoskit_cloud_, 🟠 _leptoskit_cloud_app_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1228](https://github.com/leptoskit/leptoskit/pull/1228)
+
+#### Cloud organisations get single sign-on and directory sync
+
+_Packages:_ 🟠 _leptoskit_cloud_, 🟠 _leptoskit_cloud_app_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1335](https://github.com/leptoskit/leptoskit/pull/1335)
+
+Each organisation has a settings page in the console, `/<org>/settings/organization`, with an **Organisation** item in the rail. It is leptoskit's drop-in organization page in the console's look: the name and slug, verified domains, single sign-on over OpenID Connect or SAML, directory sync over SCIM, a setup link for the organisation's IT admin, leaving, and deleting, then the members, their roles, requests to join, and invitations. Each person sees and changes what their role lets them.
+
+An invitation's link opens `/organizations/join?invitation=…`, and a setup link opens `/organizations/setup?setup=…`, each after signing in. Invitations sent with `lk cloud` link there too, and those sent from the settings page are the cloud's own branded mail.
+
+The control plane turns on auth's organization routes for these, with the cloud's rules on top:
+
+- only the console's Organisations page and `lk cloud org create` make an organisation;
+- only an owner renames one, to a slug the console can route, and not while a deployment is under way;
+- one is deleted only after its projects and any subscription that would charge again, and someone's own organisation only with their account;
+- joining, by invitation, a verified domain, single sign-on, or a directory, lets someone into an invite-only cloud;
+- someone who leaves or is removed takes their API tokens and their invitations with them, and someone whose role drops takes the invitations they could no longer send.
+
+Each change is in the audit log, by the system when an identity provider or a directory made it.
+
+#### Cloud's organisations live in auth's tables
+
+_Packages:_ 🟠 _leptoskit_cloud_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1334](https://github.com/leptoskit/leptoskit/pull/1334)
+
+An organisation's slug, name, and who is in it with what role are now auth's rows (`auth.organizations`, `auth.memberships`, and `auth.invitations`), so single sign-on, directory sync, verified domains, and setup links can work on them. What only the cloud knows about each, its plan and whose personal organisation it is, is in the new `tenants` table, with the same ID, and every table that names an organisation points at `auth.organizations`. A viewer is auth's built-in `member`.
+
+The cloud makes its own checks and reads and writes auth's tables as the system, in the request's transaction. The operations answer as before.
+
+One migration for each dialect copies the rows. A membership whose account has gone, and an invitation to an address auth wouldn't keep, are left behind. An invitation whose inviter has gone keeps no inviter.
+
+#### Grant cloud plans, invite with a plan, and a trial
+
+_Packages:_ 🟠 _leptoskit_cloud_, 🟠 _leptoskit_cloud_platform_, 🟠 _leptoskit_cloud_app_, 🟠 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1148](https://github.com/leptoskit/leptoskit/pull/1148) · _Related issues:_ [#1142](https://github.com/leptoskit/leptoskit/issues/1142)
+
+An operator can now put an organisation on a plan without payment: `lk cloud operator plan grant <org> --plan pro --days 30` for a month, or with no `--days` until `lk cloud operator plan revoke <org>`. `lk cloud operator plan list` shows every live grant and when it ends. A plan is granted only to an organisation nothing pays for: granting one to an organisation with a running subscription is refused with `subscribed`, naming the plan it pays for. An organisation on a grant may subscribe, and the grant outlasts the subscription's events: while it lasts the organisation stays on the granted plan, and when it ends, on its date or revoked, the organisation is on the plan its subscription pays for, or on `hobby`. Nothing is deleted when a plan ends; environments the new plan doesn't allow are put to sleep.
+
+On a granted plan with a monthly price and no subscription paying, usage stops at what the plan includes, as it does on a free plan: deploys are refused, environments sleep, hosted pushes pause (from the start of the month on a plan that includes none), and the spend cap can't be raised. A grant decides nothing once its date has passed, whether or not the sweeper has ended it yet, and an environment is woken or put to sleep only by the plan in force when that is queued.
+
+A subscription is always charged for the plan it was started on, on Stripe and on Solana, never for a granted one. From the moment an organisation holds a grant or a trial, no usage beyond a plan's allowance is charged for the rest of that calendar month (UTC), nor for any later month in which it still holds the grant at any moment, even after the grant ends or once a subscription starts; what was already charged stays charged. A plan with no monthly price is priced by agreement and keeps the catalogue's own limits; the default catalogue now has such a plan, `staff`, for operators to grant themselves.
+
+Invites can carry a plan: `lk cloud operator invite issue --plan pro --plan-days 30` gives that plan to whoever redeems it, replacing a trial or an expired grant; an already-admitted organisation with a live non-trial grant or a running subscription keeps its plan and is refused with `plan_not_applied` without consuming a use. Someone admitted with an invite by an earlier release who redeems it again spends no second use. Issue invites with a plan once every control-plane pod runs this release.
+
+A control plane can give every new personal organisation a trial with `LEPTOSKIT_CLOUD_TRIAL_PLAN` and `LEPTOSKIT_CLOUD_TRIAL_DAYS` (`[scaling] trial_plan` and `trial_days` in the platform config), once per person. It refuses to start with a trial plan its catalogue doesn't have. `lk cloud billing status` shows the grant or trial and when it ends.
+
+When it starts, a control plane asks the payment provider about every running Stripe subscription once, before it exports any metered usage, so a plan change it missed is charged on the right plan.
+
+#### Rename an organisation or change your username
+
+_Packages:_ 🟠 _leptoskit_cloud_, 🟠 _leptoskit_cloud_app_, 🟠 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1139](https://github.com/leptoskit/leptoskit/pull/1139)
+
+An organisation's owner can now give it a new slug, a new name, or both: `rename_organization` in the control plane, `lk cloud org rename <org> --slug <slug> --name <name>` on the command line, and, for your own organisation, the username on the console's account page, which opens in place with **Save** and **Cancel**.
+
+```sh
+lk cloud org rename ana --slug ana-lima
+```
+
+Everything the organisation has is found by its ID, so projects, environments, tokens, members, billing, logs and image repositories follow the new slug without moving. Deployed environments keep their addresses. The old slug is free for anyone at once and nothing redirects from it, so update `[cloud].organization` in any `leptoskit.toml` that names it, and use `--org` with the new one. A slug can't change while one of the organisation's deployments is in flight (`deployment_in_flight`), and a slug in use is refused (`slug_taken`). Only an owner may rename, and only when signed in as themselves: API tokens can't.
+
+#### A waitlist for invite-only clouds
+
+_Packages:_ 🟠 _leptoskit_cloud_, 🟠 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1149](https://github.com/leptoskit/leptoskit/pull/1149) · _Related issues:_ [#1142](https://github.com/leptoskit/leptoskit/issues/1142)
+
+On an invite-only cloud, someone who has signed in without an invite can now join a waitlist with `lk cloud waitlist join`, using the email address they verified. Joining again keeps their place, and `lk cloud whoami` says whether they are still waiting.
+
+Operators see everyone who joined, oldest first, with `lk cloud operator waitlist list`, and let someone in with `lk cloud operator waitlist admit <id>`. That admits the account, makes the person's organisation on the trial, or on a plan the operator names with `--plan pro --days 30`, and mails them that they're in. Someone who joined and then redeemed an invite or accepted an organisation's invitation is shown as in already. A plan named on admission is a grant like any other: it is never given to an organisation a subscription pays for, never replaces a plan an operator or an invite already granted, and while it lasts no usage beyond its allowance is charged. Someone who is in already another way is only marked in, with no plan and no second mail; the command says when either happens.
+
+Accepting an organisation's invitation from two places at once now answers both the same, instead of refusing one with a conflict.
+
+#### An operator screen for invites, the waitlist and plan grants
+
+_Packages:_ 🟠 _leptoskit_cloud_app_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1157](https://github.com/leptoskit/leptoskit/pull/1157) · _Related issues:_ [#1142](https://github.com/leptoskit/leptoskit/issues/1142)
+
+While a cloud is invite-only, its operators now run admission from the console at `/operator`, which appears in the rail as **Operator** only for them. Anyone else gets the not-found page there, and their browser asks the server for none of it.
+
+The **Invites** card issues an invite with a note, an optional address, a number of uses, an expiry and a plan from the catalogue for some days. The new code is shown once, in the mono face, with a copy button and the warning that it won't be shown again. The list shows each invite newest first with the start of its code, its uses, the plan it grants and when it expires, stamps the ones revoked, expired or used up, and revokes a live one after asking in its row.
+
+The **Waitlist** card lists who is waiting, the longest first. **Let in** opens in the row to choose a plan and its days, and the card says what happened, including when the person was already in or kept the plan they had. Those let in sit in a quieter group below.
+
+The **Plan grants** card grants an organisation a plan, says in plain words when there is no such organisation or plan or the organisation pays for one already, and lists the live grants, the soonest to end first, each taken away after asking in its row.
+
+#### Join the waitlist and see a granted plan in the console
+
+_Packages:_ 🟠 _leptoskit_cloud_app_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1156](https://github.com/leptoskit/leptoskit/pull/1156) · _Related issues:_ [#1142](https://github.com/leptoskit/leptoskit/issues/1142)
+
+On an invite-only cloud, the invite sheet now has a second, quieter way in under the invite code: **Join the waitlist**. It names the address the "you're in" mail goes to. Once joined, the sheet says you're on the waitlist and since when, and the invite code still lets you in straight away. Someone who turns out to be in already goes to their console.
+
+Redeeming an invite whose plan can't be applied, because the organisation already has a plan of its own, shows a plain note under the field naming both plans and saying the code wasn't used up, instead of an error.
+
+The billing page shows a granted plan at the top of the plan card: the plan, a `TRIAL` stamp on a trial, and when it ends, or that it runs until it is taken away. On a grant nothing pays for it says usage stops at what the plan includes and nothing is charged; beside a running subscription it says the subscription is still charged and no usage beyond the plan is billed for a month with a grant in it. On a trial, **Subscribe to Pro** comes first, with a sentence saying when the trial ends and that the subscription is charged from today.
+
+- **Cloud's sign-in sends company addresses to single sign-on.** The console's sign-in sheet asks whether an address is at a domain an organisation proved, with its single sign-on on, before it emails a code. When it is, the sheet offers **Continue with** the organisation's identity provider, with **Email me a code instead** and **Use another address** under it. When the server can't say, the code goes out as before. _Packages:_ 🟠 _leptoskit_cloud_app_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1336](https://github.com/leptoskit/leptoskit/pull/1336)
+
+#### `--idp` mounts the drop-in screens; `auth idp enable`
+
+_Packages:_ 🟠 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1241](https://github.com/leptoskit/leptoskit/pull/1241)
+
+`leptoskit generate auth --idp` no longer ejects every screen. It mounts `leptoskit::auth_ui`'s drop-in ones, as a plain run does, and adds `/consent` and `/device`, which mount `Consent` and `DeviceCode`, and a `/sign-in` that goes back to `/oauth/authorize` with `?return_to=`. The account page lists the person's connected apps by itself, so there are no `/connected-apps` or `/developer-apps` pages, and the drop-in screens go back to the app with `go_to`, so there's no `navigate_with` step. `--idp --eject` writes their source as before, and an app that ejected its screens keeps them.
+
+`leptoskit auth idp enable` does the same in one command: `[auth.idp]` in leptoskit.toml, the `idp` feature, the screens, and the provider's builder on the server, then lists what's left to wire. It takes `--eject` and `--force` too.
+
+- **Bundle [theme.fonts] stylesheets in browser extensions.** Validate `[theme.fonts]` files during extension builds, write `leptoskit-fonts.css` into every packaged extension, and link it automatically in all generated extension HTML pages before `assets/app.css`. _Packages:_ 🟠 _leptoskit_cli_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1316](https://github.com/leptoskit/leptoskit/pull/1316) · _Closed issues:_ [#640](https://github.com/leptoskit/leptoskit/issues/640)
+
+#### generate auth mounts the drop-in screens
+
+_Packages:_ 🟠 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1224](https://github.com/leptoskit/leptoskit/pull/1224)
+
+`leptoskit generate auth` and `leptoskit new --auth` now mount `leptoskit::auth_ui`'s drop-in screens (`SignIn`, `Account`, and `UserButton`) from one small `src/auth/mod.rs`, which the app restyles in its `appearance()`. They turn on leptoskit's `auth-ui` feature, and with the file router write `/sign-in` and `/account`. Signed in, `auth::screens().gate(..)` shows the app under a bar with the user button.
+
+`leptoskit generate auth --eject` writes the screens' source into `src/auth/` as before, with `/sign-in`, `/devices`, and `/security`. `--idp` ejects too, since its screens have no drop-in version yet, and a run in an app that ejected its screens before keeps them. The ejected screens gain `Screens::account`, so an `/account` route written before ejecting still builds.
+
+#### Add --workspaces and --suggest-components to lint
+
+_Packages:_ 🟠 _leptoskit_cli_, 🟠 _leptoskit_lint_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1324](https://github.com/leptoskit/leptoskit/pull/1324) · _Closed issues:_ [#636](https://github.com/leptoskit/leptoskit/issues/636), [#644](https://github.com/leptoskit/leptoskit/issues/644)
+
+- Add `leptoskit_lint::discover_projects` and `leptoskit lint --workspaces` (plus `leptoskit-lint --workspaces`) to discover every `leptoskit.toml` under a monorepo root, apply each project's own `[lint]` config, and print one aggregated summary for CI.
+- Add `leptoskit_lint::suggest_components` and `--suggest-components` to list `snake_case` free functions returning views (`IntoView`, `AnyView`, `Element`, `Fragment`) alongside their suggested PascalCase `#[component]` names and any borrowed parameters, while skipping `impl` trait methods such as `LazyRoute::view`.
+
+- **Run release macOS apps as machine code.** `leptoskit build --platform macos --release` now compiles the guest to machine code for the Mac it builds on, as Android release builds do, and the AppKit host runs that instead of interpreting the wasm. Debug builds still interpret. `leptoskit publish macos` signs the distributed app with `com.apple.security.cs.allow-unsigned-executable-memory`, which the hardened runtime requires before Wasmtime can map the machine code, since Wasmtime has no `MAP_JIT` support for the narrower `allow-jit` entitlement (bytecodealliance/wasmtime#11989). A push-enabled app gets the APNs environment in the same entitlements, as before. _Packages:_ 🟠 _leptoskit_cli_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1195](https://github.com/leptoskit/leptoskit/pull/1195)
+
+### Fixes
+
+#### Adopt web scoped styles as constructed stylesheets
+
+_Packages:_ 🟢 _leptoskit_testing_library_, 🟢 _leptoskit_native_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1210](https://github.com/leptoskit/leptoskit/pull/1210)
+
+In a browser that adopts constructed stylesheets, the web renderer now adds each element's scoped styles to the document once, in stylesheets the document adopts, and selects them by a class the element carries. Before, every render wrote all the scopes it showed into its own `<style>` and named its root after that set, so a list that scrolled a row with a new look into view replaced the whole sheet, and the browser parsed it again and restyled every element. A render now builds the CSS of only the scopes the document has not seen, and puts them in a new small sheet: a rule added to a sheet the document already holds makes the browser analyse that whole sheet again and restyle the page, while a new sheet costs it only its own rules. Small sheets merge in pairs of like size, up to 256 scopes, so the document keeps a few dozen at most. The render's own `<style>` keeps the defaults, and adopted sheets come after it in the cascade, so the computed styles are the same as before on every arena screen.
+
+In the arena's `autoscroll` scenario in headless Chromium, the page spends 21% less time in script and 72% less restyling than with one sheet that gains rules, and creating 1,000 cards in `mount` takes 3.9% less time. The `ticker` scenario is unchanged within noise.
+
+A server render, and a browser without adopted stylesheets, writes every scope into the render's `<style>` as before. `leptoskit_testing_library` leaves the scope classes out of the markup it compares, as it already did for the scope attribute.
+
+- **Resolve a box's padding and size limits once per style.** Layout resolves each node's padding, border, size, and size limits several times a pass: as an item of its parent while finding its flex base and cross size, and again as a box of its own. Without a percentage among them they cannot depend on the containing block, which holds for nearly every node (99.5% of those the native benchmark's screen lays out), so they are now resolved when the style is set and read from it after. On the native benchmark's screen this costs 2.3% to 4% fewer host instructions on the compiled engine and 1.3% to 2.1% fewer interpreted: a ticker frame 4.0% (2.1%), jumping through the feed 3.0% (1.7%), flinging 3.0% (1.4%), creating 1,000 cards 2.7% (1.5%), and dragging 2.3% (1.3%). _Packages:_ 🟢 _leptoskit_yoga_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1185](https://github.com/leptoskit/leptoskit/pull/1185)
+- **Build the default style from one constant.** `Style::default` now copies one constant instead of setting each field. Inside a wasm interpreter, such as the native guest's, one bulk copy costs less than a store per field, and every element builds a default style. In the native benchmark's screen guest, a ticker frame and updating 1,000 cards cost 1.9% fewer host CPU instructions, drag scrolling 2.2%, fling scrolling and creating 1,000 cards 1.5%, and a jump to an unrelated scroll offset 0.6%; mounting the feed costs 0.7% more, in the interpreter's one-time compilation of the changed code. _Packages:_ 🟢 _leptoskit_yoga_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+- **Stop checking a style at its first non-default field.** `Style::is_default` returns at the first field that differs from the default instead of comparing every field before deciding. In the native benchmark's screen guest, replacing every row of a list costs 0.9% fewer host instructions, and the other scenarios 0.2% to 0.7% fewer. _Packages:_ 🟢 _leptoskit_yoga_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+- **Lay out text with a decided size without measuring it.** A text leaf whose width and height are both decided by its style or its parent (a fixed-size badge, a stretched label in a sized row) now takes that size without calling the text measurer, since the measured size could not change it. The cards scenario measures about 0.4% fewer host instructions on the compiled engine. _Packages:_ 🟢 _leptoskit_yoga_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1183](https://github.com/leptoskit/leptoskit/pull/1183)
+- **Skip placing flex items when only measuring.** A flex container measured for its size, as a parent sizing its children does before placing them, no longer lays out and positions its own items at their final sizes; the run that commits the layout does that once. Yoga skips positioning the same way when it is not performing layout. On the native benchmark's screen this costs 3.8% fewer host instructions to create 1,000 cards on the compiled engine (2.2% interpreted), and 2.1% fewer for a jump through the feed (1.2% interpreted). _Packages:_ 🟢 _leptoskit_yoga_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1183](https://github.com/leptoskit/leptoskit/pull/1183)
+- **Write packed styles against the default constant.** `Style::write_packed` compares each field with the default style constant in place instead of a copy of it, and writes each edge of a rectangle with a direct call. A build that puts the default style and the writer in separate codegen units no longer copies the default for every packed style: in the native benchmark's screen guest built with sixteen codegen units, replacing every row of a list costs 1.0% fewer host instructions. _Packages:_ 🟢 _leptoskit_yoga_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+- **A native guest sends only the style fields it changed.** With the `serde` feature, a `Style` now writes only the fields that differ from `Style::default()`, and reading one fills the missing fields from the default, as it already did. A native guest sends each styled element's layout style this way, so a virtual list row that sets a position, an offset, and a size sends those fields instead of all twenty-seven, and the host parses as little. In the native screen benchmark this cuts host CPU instructions by 28% for a scroll jump, 10% for mounting the feed and for a fling step, and 5% for a drag step. Ticker frames and cards, which style through classes, are unchanged. _Packages:_ 🟢 _leptoskit_yoga_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1145](https://github.com/leptoskit/leptoskit/pull/1145)
+- **Compare a style's rectangles in place.** `Style`'s equality compares the edges of its gap, inset, margin, padding, and border in place instead of calling a comparison for each rectangle. In the native benchmark's screen guest, scrolling costs 0.8% to 2.2% fewer host instructions and a ticker frame 1.9% to 2.7% fewer, while the first showing of a screen, which translates the larger comparison once, costs 0.7% to 1.0% more. _Packages:_ 🟢 _leptoskit_yoga_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+- **Take and return guest blocks inside the allocator's shim.** The guest allocator's `alloc` and `dealloc` are always inlined into the global allocator's shim, so taking or returning a small block no longer makes a second call. In the native benchmark's screen guest, every scenario costs 0.3% to 1.0% fewer host instructions, and the first showing of a screen 2.5% fewer with one codegen unit. _Packages:_ 🟢 _leptoskit_native_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+- **Bound the mutation log's size instead of serializing it.** A `HeadlessBackend` with a mutation log limit, which every wasm host on Android, iOS, and macOS sets, no longer serializes each batch's props to JSON only to count its bytes. It charges a bound of the batch's size, which for plain props and list rows' ARIA takes a few field checks, and counts the log exactly only when the bounds reach the limit, so a recorder still fails at the same byte. In the native benchmark's screen guest, host instructions fall 3.8% for a ticker frame, 4.3% for creating 1,000 cards, 3.0% for marking them, 3.7% for jumps, 1.9% for fling scrolling, 1.0% for drag scrolling, and 1.3% for mount. _Packages:_ 🟢 _leptoskit_native_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+- **Checking a native screen's tree costs less per element.** A native guest checks every element of every frame against the control and accessibility rules before it renders. The rules for particular kinds, such as inputs, media, and radios, now sit behind one test, so a plain `View` or `Text` meets only the rules that apply to any element. The rules and the errors they report are unchanged. In the native screen benchmark this cuts guest fuel by 3–4% for a ticker frame, creating 1,000 cards, and a scroll step, and host CPU instructions by 0.4%. _Packages:_ 🟢 _leptoskit_native_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1140](https://github.com/leptoskit/leptoskit/pull/1140)
+- **Parse motion and grid classes only in apps that use them.** Each class utility is tried against the utility families in turn, so a color class also ran the motion and grid parsers before reaching its own, and under the interpreter, which compiles a function whole the first time it runs, every app compiled both at startup. A cheap check of the prefixes every motion and grid utility starts with now comes first, and the parsers themselves run only for a utility that could be one. On the benchmark screen, which uses neither, starting the app and showing the feed costs 3.6% fewer host instructions. Parsing results are unchanged. _Packages:_ 🟢 _leptoskit_native_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1166](https://github.com/leptoskit/leptoskit/pull/1166)
+- **Remember which nodes have a default style.** The native guest's tree remembers whether each node's style is the default. Classes carry most elements' look, so most styles are, and a rebuilt element whose style is the default now needs only that one check, which encoding reuses, instead of a field-by-field comparison with the old style. In the native benchmark's screen guest a ticker frame costs 3.6% fewer host instructions, the first showing of a screen 2.6% fewer, scrolling 1.2% to 1.6% fewer, and showing 1,000 cards 0.5% fewer. _Packages:_ 🟢 _leptoskit_native_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+- **Building an element's children moves each child once.** `Element::children` now writes each child straight into the element's list instead of passing it through a push, so a child is moved once rather than several times. Elements are large, so this cuts the cost of building a tree: 8% fewer instructions to build 1,000 cards natively, 1.5% fewer host instructions to create them in the native Wasm guest, and 3–4% less guest fuel per scroll step through a feed. _Packages:_ 🟢 _leptoskit_native_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1128](https://github.com/leptoskit/leptoskit/pull/1128)
+
+#### GTK leaves out views that only arrange children
+
+_Packages:_ 🟢 _leptoskit_native_, 🟢 _leptoskit_gtk_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1198](https://github.com/leptoskit/leptoskit/pull/1198)
+
+A `View` with no background, border, corners, opacity, transform, clipping, accessibility or id draws nothing, yet on Linux each one was a GTK widget: created, styled, laid out and drawn. Android and iOS already leave such views out and place their children in the nearest view that draws, as React Native's view flattening does; GTK now does the same. Hit testing and events run on the surface's own tree, so they are unchanged, and the gallery renders pixel for pixel as before.
+
+With 1,000 cards in the arena, mounting, updating and clearing them five times takes 23% fewer instructions, and creating them 30% less time under Xvfb.
+
+`Flattener::presenting_overlays` makes a flattener for a backend that presents `Modal` and `Popover` itself: their frames are in viewport coordinates, so the containers flattened above them no longer move them.
+
+#### Read only the labels whose signals changed
+
+_Packages:_ 🟢 _leptoskit_native_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1201](https://github.com/leptoskit/leptoskit/pull/1201)
+
+A label bound to state with `Text(move || …)` or `Element::text_from`, and a background bound with `Element::background_from`, was read again whenever the native guest settled a turn, which it does on every frame it is woken for. A screen of a thousand cards each with a bound title formatted all thousand titles every frame to find the hundred that changed. On a screen of more than sixteen bound labels and backgrounds, each bound node now subscribes to the signals its binding reads, the first time a refresh reads it, and a refresh reads only the nodes whose signals changed since. A screen of sixteen or fewer still reads them all, which costs less than following their signals: on the interpreter, following the starter counter's one label made each tap take half again as long.
+
+There, a binding follows the signals it reads, as it does on the web. A value it reads from state kept outside a signal reaches the screen when the view is built again, not on the next frame.
+
+In the arena's Linux mount scenario (1,000 cards created, a hundred titles updated, and the cards cleared, five times), the whole app ran 8% fewer instructions, and the guest's share fell from 160,000 title reads to about 5,500.
+
+- **Start native screens faster under the interpreter.** The interpreter compiles a guest function whole the first time it runs, so rarely used code inside a hot function costs every app at startup. Two such paths now live in functions of their own: the JSON parsing of text, toggle, value, and key events, and the JSON tail of element properties the compact wire form has no field for, such as `test_id`. On the benchmark screen, showing the feed the first time costs 7% fewer host instructions and creating 1,000 cards 1% fewer; a screen whose elements set none of those properties also starts about 5 million host instructions sooner. Scrolling is unchanged. _Packages:_ 🟢 _leptoskit_native_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1166](https://github.com/leptoskit/leptoskit/pull/1166)
+- **Look up a memoized element inline in each memo call.** The lookup that decides whether a `memo` call can hand back a stand-in is inlined into the app's `memo` calls instead of called across crates. In the native benchmark's screen guest, drag scrolling costs 2.4% fewer host instructions and fling scrolling 1.4%. _Packages:_ 🟢 _leptoskit_native_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+- **Reuse a kept item's stand-in for the row around it.** When `Element::memo_around` keeps a row whose memoized item was kept too, the item's stand-in now becomes the row's, instead of being dropped for a new stand-in built from scratch. Each kept row of a scrolled virtual list builds and drops one placeholder element fewer, which cost about 1,800 host instructions inside the native guest's interpreter. In the native benchmark's screen guest, drag scrolling costs 4.9% fewer host CPU instructions and fling scrolling 2.8%; other scenarios are unchanged. _Packages:_ 🟢 _leptoskit_native_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+- **Match a scrolled list's rows by position first.** Matching a rebuilt element's keyed children against its previous children looks first at the previous child just past the last one matched, then scans, and builds a map of keys only when many children moved. A scrolled list keeps its rows in order, so a frame no longer hashes every row's key. With one codegen unit, the native benchmark's screen guest spends 1.4% fewer host instructions per drag step and 2.2% fewer per fling step. _Packages:_ 🟢 _leptoskit_native_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+- **Find a kind's wire code with a match.** `wire::kind_code` matches the kind to its code instead of searching the list of kinds, and inlines into the native guest's tree. In the native benchmark's screen guest, every scenario costs 0.5% to 0.9% fewer host instructions, except the first showing of a screen, which is unchanged. _Packages:_ 🟢 _leptoskit_native_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+- **Keep a memo's claim on its entry.** A native guest records that a render handed a memoized element a stand-in on that element's entry in the memo map, as the render's number, instead of in a set of its own. A stand-in then takes one probe of the map instead of two, and a render no longer clears the set. In the native benchmark's screen guest, drag scrolling costs 4.9% fewer host instructions and fling scrolling 2.9%. _Packages:_ 🟢 _leptoskit_native_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+- **Name a memo's call site by its address.** `Element::memo` and `Element::memo_around` hash their call site as the address of its `Location` instead of its file name, line, and column. Every call site has its own `Location` for as long as the program runs, and memo hashes never leave it, so the same elements are kept; a `memo` call no longer reads its file name's bytes. In the native benchmark's screen guest, where each visible row of a scrolled list makes two such calls per frame, drag scrolling costs 4.8% fewer host instructions and fling scrolling 2.9%. _Packages:_ 🟢 _leptoskit_native_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+
+#### Keep enough text sizes for a long list
+
+_Packages:_ 🟢 _leptoskit_native_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1201](https://github.com/leptoskit/leptoskit/pull/1201)
+
+Every native surface keeps the sizes its platform measured, by text, style and width, so a label showing a text another label measured is not measured again. It kept 1,024 sizes, fewer than a list of 1,000 cards with a title and a subtitle shows, so rebuilding that list with the same rows measured every row again. It now keeps up to 4,096, and grows its tables as it fills them instead of reserving the room up front, so a screen with a few labels keeps a few sizes.
+
+On Linux, the arena's `mount` scenario (1,000 cards created, updated and cleared five times) runs 24% fewer instructions, and creating the cards takes 35–40 ms instead of 51 ms under Xvfb. Measuring text through JNI on Android costs more than through Pango, so a list rebuilt there saves more.
+
+- **Encode each element's wire props in one pass.** The binary wire encoder now writes each set prop and its presence bit together and fills in the header last, instead of checking every prop once to build the header and again to write it. The bytes are the same. Inside the native guest's interpreter, where encoding is 10% to 15% of the host's CPU work, a ticker frame costs 1.2% fewer host instructions, creating 1,000 cards 1.6%, updating them 1.1%, a jump to an unrelated scroll offset 1.0%, and mounting and scrolling the feed up to 0.7%. _Packages:_ 🟢 _leptoskit_native_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+- **Patch elements in place instead of copying them.** An incremental commit copied each patched element, about 1 KB, roughly thirteen times on its way into the committed tree: into a sorted list, out of it, around placeholders, and again for each `Result` and list it passed through. The surface now sorts its patches by index and swaps each element into place, the wasm host builds each changed region's element inside the patch the surface reads, and checking a single node no longer allocates. In the native benchmark's screen guest, a jump to an unrelated scroll offset and a ticker frame each cost 4.8% fewer host CPU instructions, and the other scenarios cost up to 1% fewer. _Packages:_ 🟢 _leptoskit_native_, 🟢 _leptoskit_wasm_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+- **Find a patched node's place with one allocation.** Each patch to a committed tree first finds its node's path from the root. The path now counts its levels before it is filled, so it is allocated once at its size instead of growing level by level. A jump through the native benchmark's feed, which patches the rows it shows again, costs 1.2% fewer host instructions on the compiled engine and 0.7% fewer interpreted. _Packages:_ 🟢 _leptoskit_native_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1183](https://github.com/leptoskit/leptoskit/pull/1183)
+- **Read plain scroll offsets without the float parser.** A native guest reads a scroll offset written as plain digits, such as `1234.5`, with one exact division when its digits fit an `f32`'s mantissa, and uses the full float parser only for other forms. The value is the same. In the native benchmark's screen guest, drag steps cost 0.4% to 1.6% fewer host instructions. _Packages:_ 🟢 _leptoskit_native_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+- **Keep memo and class state in plain statics on wasm.** A wasm module built without the `atomics` feature keeps the render's memoized elements and the parsed class strings in plain statics instead of `thread_local!`, which reached them through an indirect call on every access. In the native benchmark's screen guest, drag scrolling costs 6.2% fewer host instructions, fling scrolling 4.0%, jumps 2.1%, and the first showing of a screen 2.2%. _Packages:_ 🟢 _leptoskit_native_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+- **Find recently used class strings without hashing them.** `Tailwind::parse` looks for a class string it has parsed in a small table placed by the string's length and end bytes before hashing the whole string into its map. Inside the native guest's interpreter, a cached `.class(...)` call costs about a third less, and the ticker benchmark's frames about 4% less. _Packages:_ 🟢 _leptoskit_native_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+- **Read scroll events without the JSON parser.** A native guest reads a scroll event's `{"x":…,"y":…}` payload, in the exact shape hosts send it, with two number parses instead of the general JSON parser, and falls back to the parser for any other shape. Every scroll step sends one. In the native benchmark's screen guest, drag scrolling costs 0.8% fewer host instructions and fling scrolling 0.4%. _Packages:_ 🟢 _leptoskit_native_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+- **Share measured text sizes across labels.** A surface now keeps the sizes its text measurer returned, by text, style, and width, and every label reads them, so text one label measured is not measured again for another: a ticker that shifts its numbers along a row of tiles, a list scrolled back to rows it showed before, or the same title on every row. On a device each measurement is a call into the platform's text layout. The newest 512 sizes are kept, with the 512 before them while they are still read, and replacing the measurer forgets them. In the native benchmark's screen, a ticker frame that rewrites 300 labels now measures 1 instead of 300. With the benchmark's approximate measurer, which costs about as little as a lookup, scrolling costs 1% to 1.5% fewer host instructions and creating 1,000 cards 1.2% more. _Packages:_ 🟢 _leptoskit_native_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1183](https://github.com/leptoskit/leptoskit/pull/1183)
+- **Skip dropping stand-ins that own nothing.** When a memoized row is kept, the guest tree no longer runs the drop code for the stand-in element the row was given if that element owns no heap memory. In the native benchmark's screen guest, dragging a list costs 0.6% to 1.8% fewer host instructions and flinging one 0.4% to 1.1% fewer, with other scenarios unchanged. _Packages:_ 🟢 _leptoskit_native_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+- **Measure each list label once instead of twice.** A label in a column that shrinks to fit its text, as in most list rows, was measured twice when it first showed: once in the row's width and again in the column's, which is the width the label measured. Lines break greedily on every platform, so text that came out no wider than the width it is offered breaks the same way there and has the same size. The surface now reuses that measurement instead of asking the platform again; buttons, whose native chrome is laid out with their title, still measure each width. In the native benchmark's screen, scrolling now measures half as many labels (jump: 4,804 to 2,402; drag: 84 to 42; fling: 448 to 224), which on Linux, Android, and the Apple platforms are calls into the platform's text layout. With the benchmark's approximate measurer, jump costs 2.7% fewer host instructions on the compiled engine and 1.5% fewer interpreted; fling 1.4% and 0.7%; drag 0.9% and 0.6%. _Packages:_ 🟢 _leptoskit_native_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1177](https://github.com/leptoskit/leptoskit/pull/1177)
+- **Validate rarely set props only where they are set.** The element checks every guest frame runs now look at media, scroll offsets, and overlays only when an element sets one of its rarely set props, which most elements never do. In the native benchmark's screen guest, a ticker frame and a jump to an unrelated scroll offset cost 0.8% fewer host instructions, and drag scrolling 0.4%. _Packages:_ 🟢 _leptoskit_native_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+- **Leave stand-ins out of a tree's validation walk.** Validating an element tree leaves memo stand-ins out of its walk as it reaches them, instead of queuing each and skipping it later. A scrolled list's children are nearly all stand-ins, so its walk no longer grows a queue for them. With one codegen unit, the native benchmark's screen guest spends 1.1% fewer host instructions per drag step. _Packages:_ 🟢 _leptoskit_native_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+
+#### Update bound web labels without rebuilding the screen
+
+_Packages:_ 🟢 _leptoskit_native_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1206](https://github.com/leptoskit/leptoskit/pull/1206)
+
+On the web, a label made with `Element::text_from` (or `Text(move || …)`) now rewrites its own text node when a signal it read changes, and a colour bound with `background(move || …)` sets its own node's colour. Before, building the screen read every bound value in the screen's own effect, so changing one label rebuilt the whole screen around it, as `move || leptoskit::web::render(screen())` does. Binding reads while an element is built are now untracked on every platform; the native guest already refreshed its bindings on its own.
+
+In the arena's `mount` scenario in headless Chromium, marking 100 of 1,000 cards now reaches the screen in one frame (update 19.5 → 16.4 ms), and the script it runs drops from 6.4 ms to 0.4 ms. Creating and clearing the cards cost the same as before: each label subscribes through one small subscriber rather than an effect, and the labels whose signals changed are refreshed together in one task.
+
+A text field's bound value and a switch's bound colour are still read by the screen, which rebuilds when they change.
+
+#### Cache the web renderer's repeated strings
+
+_Packages:_ 🟢 _leptoskit_native_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1206](https://github.com/leptoskit/leptoskit/pull/1206)
+
+The web renderer sends the browser the same few strings for every element: attribute names such as `data-lk-style` and `class`, tag names, and the style scope and class string that elements which look alike share. Each one was copied out of wasm memory and decoded again. leptoskit now turns on `wasm-bindgen`'s string cache and adds those strings to it, so they cross as one cached JavaScript string.
+
+Creating 1,000 cards in the screens benchmark decodes 2,000 strings instead of 16,000, and its script time is 6–16% lower in headless Chromium. The cache keeps at most 2,048 style strings and starts over past that, so styles that change every frame cannot grow it without bound. The wasm grows by about 3 KB gzipped.
+
+#### Match keyed web children by key, not position
+
+_Packages:_ 🟢 _leptoskit_native_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1210](https://github.com/leptoskit/leptoskit/pull/1210)
+
+On the web, a child with a key (`Element::key`) now keeps the DOM node of the child that had its key when the screen is built again, as the native renderers already did. Before, the web renderer matched children by position, so a virtual list that scrolled by one row rewrote every row it kept with its neighbour's text, colour, place, and position in the set, and the browser restyled them all. A list that recycles its children (`Element::recycle_children`) hands the node of a row that left to the row that arrived. Children without a key still match by position, and the server's markup is unchanged.
+
+In the arena's `autoscroll` scenario in headless Chromium, the feed's DOM writes over two seconds of scrolling drop from 1,858 text and 1,858 class changes to 54 of each, layout time drops by 66%, and script time by 7.5%. Creating, updating, and clearing the `mount` scenario's 1,000 cards cost the same as before.
+
+#### Lay out plain web texts as blocks, not flex boxes
+
+_Packages:_ 🟢 _leptoskit_native_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1206](https://github.com/leptoskit/leptoskit/pull/1206)
+
+On the web every element was a flex container, a `Text` included, so the browser wrapped each label's own text in an anonymous flex item and ran the flex algorithm around it. A `Text` that holds only its text, with no class or style that sets its display or how it arranges content, is now a block: it lays the text out exactly where the flex box put it, without the flex pass. The benchmark screens render pixel for pixel as before.
+
+In headless Chromium, creating 1,000 cards (2,000 labels) takes 19% less time and their layout 44% less; marking every tenth card takes 10% less, and a ticker frame of 300 labels 17% less.
+
+- **Scan a web root for radios only when it has some.** On the web, a screen that is built again no longer searches its whole DOM for radios, rewrites its radio scope attribute, and adds its touch listener on every render. The root does that work when it is first built, and again on later renders only when its tree holds radios to name. A scrolled list rebuilt on every frame skipped none of it before. _Packages:_ 🟢 _leptoskit_native_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1210](https://github.com/leptoskit/leptoskit/pull/1210)
+
+#### Keep web event listeners attached across renders
+
+_Packages:_ 🟢 _leptoskit_native_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1210](https://github.com/leptoskit/leptoskit/pull/1210)
+
+On the web, an element's press, key, focus, blur, scroll, and text input listeners now stay attached while the screen is built again, and call the handlers of the latest render. Before, each rebuild removed every listener and added a new one with a new JavaScript function, since one closure cannot be told from another. Every node inside a scroll view listens for scroll, because a scroll event does not bubble, so a scrolled list re-attached a listener for each node of each row it showed on every frame.
+
+In the arena in headless Chromium, the `autoscroll` scenario runs 27% less script and `ticker` 5.8% less. Pressing a button still reaches the app, and the `mount` scenario is unchanged.
+
+- **The Android backend takes the boxed mutation props.** `Mutation::Create` and `Mutation::UpdateProps` hold their props as `Box<NativeProps>`. The Android backend unwraps them where it keeps a widget's props for its event callbacks and boxes them where it builds a mutation, as every other backend does, so an Android app builds against the boxed mutations. The widget host receives exactly the same JSON as before. _Packages:_ 🟢 _leptoskit_android_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1161](https://github.com/leptoskit/leptoskit/pull/1161)
+
+#### Animate scroll offsets on GTK
+
+_Packages:_ 🟢 _leptoskit_gtk_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1198](https://github.com/leptoskit/leptoskit/pull/1198)
+
+A scroll offset marked `animated` jumped to its place at once on Linux, since GTK animates no scroll of its own. It now moves there over a quarter second, easing out, as Android's `smoothScrollTo` and UIKit's animated `setContentOffset` do, and the scroll view reports each offset it passes as the person's own scrolling would. A later offset, or the person scrolling, stops the animation where it is.
+
+The arena's `busy` scenario, which blocks app logic while the platform animates a scroll, measured nothing on Linux before: the scroll ended within one frame, before the first block.
+
+#### Draw the text layout Yoga already measured
+
+_Packages:_ 🟢 _leptoskit_gtk_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1198](https://github.com/leptoskit/leptoskit/pull/1198)
+
+Yoga measured each text by shaping it in a Pango layout, and the text widget then shaped the same text again in a layout of its own to draw it. On the GTK thread the measurer now shapes with the Pango contexts GTK draws with and keeps each layout until the commit after next, and the text widget draws the one measured for its text, font, and direction when that layout breaks the text into the lines its own width would. A layout kept at a wider width puts a centered or right-aligned line elsewhere, so the widget places a single such line where Pango would at its own width, and lays a paragraph aligned so out again.
+
+Measurement also uses the italic face when a node sets `italic`, as drawing already did.
+
+With 1,000 cards in the arena under callgrind, mounting, updating, and clearing them five times went from 8.9 to 7.8 billion instructions. The gallery draws the same pixels.
+
+#### Draw only the rows a GTK scroll view shows
+
+_Packages:_ 🟢 _leptoskit_gtk_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1198](https://github.com/leptoskit/leptoskit/pull/1198)
+
+GTK draws every child a widget hands it, and its Cairo renderer has no culling, so a scroll view over a thousand cards drew the text of all thousand to show the twenty in view, on every frame it painted. A scroll view's content, and any frame inside it with sixteen or more children, now draws only the children within half a page of what the viewport shows, and draws again whenever the viewport scrolls or its content changes size.
+
+With 1,000 cards in the arena, mounting, updating and clearing them five times took 18% fewer instructions, and drawing them 92% fewer. A screen capture of the arena's fast autoscroll shows every row drawn in every frame.
+
+#### Make fewer GTK objects for each node
+
+_Packages:_ 🟢 _leptoskit_gtk_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1198](https://github.com/leptoskit/leptoskit/pull/1198)
+
+Every node made a frame for children and a stylesheet, whether it used them or not. Only views, pressables, and scroll views show a children frame, and only controls that set a font or theme chrome need a stylesheet, so the rest now make neither until something asks for it.
+
+A view also no longer gets a stylesheet for its text color. The surface already copies a view's color and font to every element inside it, so the stylesheet repeated what each child already had, and each one cost a style cascade that GTK searched again whenever another was dropped. A view that a plugin fills keeps its stylesheet, since the plugin's own GTK widgets inherit color only through CSS.
+
+With 1,000 cards in the arena under callgrind, mounting, updating, and clearing them five times went from 10.1 to 8.9 billion instructions.
+
+- **Give GTK text and plain views no stylesheet of their own.** Every control got a stylesheet of its own, and GTK keeps a style cascade for each, parses each stylesheet, and searches every other cascade's signal handlers when one is dropped. Text now sets its font and color itself, and a plain view gets a stylesheet only when it has a color for the text inside to inherit. The backend also hashes node ids with a multiply-rotate hash instead of `SipHash`, and inserting a child no longer copies its siblings' ids. Mounting 1,000 cards in the arena under Xvfb now runs 10.1 billion instructions, against 59.8 billion before these GTK changes, and creating them takes about 160 ms, against 375 ms. _Packages:_ 🟢 _leptoskit_gtk_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1198](https://github.com/leptoskit/leptoskit/pull/1198)
+
+#### Spare GTK's object system work for each widget
+
+_Packages:_ 🟢 _leptoskit_gtk_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1198](https://github.com/leptoskit/leptoskit/pull/1198)
+
+The widget classes the GTK backend defines in Rust got their own property notification hooks from the Rust bindings, and with them the object system emitted a `notify` signal for every property change, even with nothing listening. GTK changes a widget's parent, root and state several times while showing it, so each widget paid for a handful of signals nobody received. The classes now keep GTK's own hooks, and the object system skips those signals.
+
+A frame also tells the backend it was mapped or unmapped from its own `map` and `unmap`, where before the backend connected two signal handlers to every frame and dropped them again when the frame went away.
+
+With 1,000 cards in the arena, mounting them took 8% fewer instructions.
+
+#### Shape short text once when measuring it on GTK
+
+_Packages:_ 🟢 _leptoskit_gtk_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1198](https://github.com/leptoskit/leptoskit/pull/1198)
+
+Pango shapes every run of a wrapping layout twice: once to find where lines break and again to place the run on its line. A label short enough for one line now gets measured without wrapping first, so Pango shapes it once, and it wraps only when it turns out wider than the space it has. Its lines and position are the same either way.
+
+With 1,000 cards in the arena, measuring their text took 30% fewer instructions, and mounting them 5% fewer.
+
+#### Take removed subtrees off the screen at once
+
+_Packages:_ 🟢 _leptoskit_gtk_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1198](https://github.com/leptoskit/leptoskit/pull/1198)
+
+The surface removes a subtree children first, so the backend took each frame out of its parent while that parent was still on screen: GTK unmapped and unrealized it, invalidated the parent's style and size, and a deleted frame was then made insensitive and hidden. When a parent goes in the same batch as its child, the child's frame now stays in the parent's until GTK drops the parent, which takes the whole subtree off the screen in one pass. A deleted frame that is in no tree is no longer made insensitive and hidden, since nothing draws it or sends it input, and children leave the backend's lists from the end, where removals start.
+
+With 1,000 cards in the arena under callgrind, mounting, updating, and clearing them five times went from 7.8 to 7.4 billion instructions.
+
+#### Restyle only the GTK widgets that changed
+
+_Packages:_ 🟢 _leptoskit_gtk_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1198](https://github.com/leptoskit/leptoskit/pull/1198)
+
+Every commit, and every event a control sent, configured every widget in the tree again. Setting a label's font, even the same one, makes GTK lay the label out again, so a commit that changed one card measured the text of every card on screen once more. The backend now configures the widgets created or given new props since the last refresh, the ones GTK mapped or unmapped, and the controls a person can change. A label gets new attributes only when its font changes.
+
+A frame also gets its corner-radius stylesheet only once it has corners. GTK keeps a style cascade for each widget with its own stylesheet, and dropping one searches the signal handlers of all the others, so removing many widgets took time quadratic in their number.
+
+With 1,000 cards in the arena under Xvfb, updating a hundred titles went from 183 ms to 17 ms, clearing the cards from 724 ms to 203 ms, and creating them from 375 ms to 311 ms.
+
+#### Reuse GTK frames from deleted text and views
+
+_Packages:_ 🟢 _leptoskit_gtk_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1198](https://github.com/leptoskit/leptoskit/pull/1198)
+
+GTK spends about 50,000 instructions making a widget and dropping it again, and a list that replaces its rows or scrolls through them does both all the time. The GTK backend now keeps the frames of deleted text and plain views and gives them to the next text and views it creates, as the Android renderer already does with its labels and containers. A frame is kept only when nothing it was given outlasts the props of its next node: it has no explicit accessible role or other accessibility property, no stylesheet of its own, and no child it could not give back.
+
+With 1,000 cards in the arena, mounting, updating and clearing them five times took 16% fewer instructions, and under Xvfb creating the cards took 59 ms and clearing them 16 ms.
+
+- **Report the offset a GTK scroll view ends at.** A scroll view given a `scroll_offset` scrolled there, but its `Scroll` event was dropped because events are held back while a commit applies, so an app that set the offset never heard where the view ended up. The backend now reports it once the commit ends, as the event's contract says. _Packages:_ 🟢 _leptoskit_gtk_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1188](https://github.com/leptoskit/leptoskit/pull/1188)
+
+#### Round GTK frames from one shared stylesheet
+
+_Packages:_ 🟢 _leptoskit_gtk_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1198](https://github.com/leptoskit/leptoskit/pull/1198)
+
+A frame with rounded corners gave GTK its corner radius through a stylesheet of its own, so GTK kept a style cascade for each rounded frame. Dropping a cascade searches the signal handlers of every other one, which made removing many rounded cards take time quadratic in their number. Frames now take a class, one for each radius, from a single stylesheet on the display.
+
+With 1,000 rounded cards in the arena, mounting them took 10% fewer instructions.
+
+- **Measure Linux text on Pango's shared font map.** `GtkTextMeasurer` measured every label on a font map of its own, which loaded the system fonts again each time: about 1.3 ms per label with Pango 1.52, so a list that showed 100 new labels spent over 100 ms measuring them. It now measures on the calling thread's default font map, the one GTK draws labels with, at about 45 µs per label. The sizes are the same: both maps read the same fontconfig setup. _Packages:_ 🟢 _leptoskit_gtk_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1175](https://github.com/leptoskit/leptoskit/pull/1175)
+
+#### Make each text one GTK widget
+
+_Packages:_ 🟢 _leptoskit_gtk_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1198](https://github.com/leptoskit/leptoskit/pull/1198)
+
+A text was a frame that drew its background and border around a text widget that drew the text, so every text cost GTK two widgets. The text widget is now a frame of its own, with the `label` CSS name and role it had: it draws its background, then its text clipped to its bounds as before, then its border, and Yoga's frame places it directly.
+
+With 1,000 cards in the arena under callgrind, mounting, updating, and clearing them five times went from 6.7 to 5.3 billion instructions. The gallery draws the same pixels, and GTK's grid layout parity check finds no mismatches.
+
+- **Shape GTK text once, in the frame Yoga measured.** Text drew with `GtkLabel`, which measures its own size. For wrapping text its minimum width lays the text out at zero width, one shaped line per character, and GTK asks for it before every height-for-width query, so a new label was shaped about four times before it drew. Yoga has already measured the text, so text now draws with a widget that asks GTK for no size and shapes its text once, at the width it is given. It draws as the label did: the same Pango layout, alignment, and line height, in the color of a `label` CSS node, so themes still style it. The gallery's screens draw the same pixels. Creating 1,000 cards in the arena under Xvfb went from about 311 ms to 205 ms, and GTK's layout pass from a third of the work to 2%. _Packages:_ 🟢 _leptoskit_gtk_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1198](https://github.com/leptoskit/leptoskit/pull/1198)
+
+#### Make each view one GTK widget
+
+_Packages:_ 🟢 _leptoskit_gtk_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1198](https://github.com/leptoskit/leptoskit/pull/1198)
+
+A view was a frame that drew its background and border around a second frame that held its children, so every view cost GTK two widgets to create, style, lay out, give an accessible, and drop. The view's frame now holds its children itself, between its background and its border as before, and carries the view's accessible role and labels.
+
+With 1,000 cards in the arena under callgrind, mounting, updating, and clearing them five times went from 7.4 to 6.7 billion instructions. The gallery draws the same pixels, and GTK's grid layout parity check finds no mismatches.
+
+- **Keep editors visible above the iOS keyboard.** Generated iOS apps resize their main screen above the docked keyboard. If a focused editor sits low in a scroll view, the app scrolls it into view when the screen shrinks. Scrolling stays under the person's control between viewport changes. _Packages:_ 🟢 _leptoskit_bridge_ffi_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1180](https://github.com/leptoskit/leptoskit/pull/1180)
+- **Build the camera plugin in generated Apple hosts.** The plugin's metadata declared `apple-context = true`, so generated iOS and macOS hosts constructed `CameraPlugin(context: context)` even though its Swift type only offers `init()`. Selecting the camera plugin made the generated host fail to compile. Dropping the declaration makes the registrants construct `CameraPlugin()`, and a new test checks every plugin's `apple-context` against its Swift initialiser. _Packages:_ 🟢 _leptoskit_plugin_camera_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1189](https://github.com/leptoskit/leptoskit/pull/1189)
+- **Release the instance lock when its guard drops.** Dropping an `InstanceGuard` now unlocks the identity before closing its descriptor. On macOS and Linux a lock belongs to the open file description, and a child forked by a concurrent subprocess spawn briefly inherits that description. Closing the guard's descriptor alone left the identity locked until the child exec'd, so a relaunch in that window believed another instance was running and exited as a second launch. _Packages:_ 🟢 _leptoskit_plugin_single_instance_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1141](https://github.com/leptoskit/leptoskit/pull/1141)
+- **Compile the location plugin in generated Android hosts.** The manifest lookup added with foreground-only mode returned the platform's `Array<out String!>` where `Array<String>` was declared, so a generated Android host that selected the location plugin failed to compile. The lookup now copies the declared permissions into an `Array<String>`. _Packages:_ 🟢 _leptoskit_plugin_location_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1191](https://github.com/leptoskit/leptoskit/pull/1191)
+- **A native app starts its guest a third faster.** Loading a native guest checked every function in the module before the app could start, and most of them never run in the first frames. At launch the host now checks each function when it is first called. In the native screen benchmark, loading the guest takes 79% fewer host CPU instructions and loading it and drawing the first frame 35% fewer. A function body that is not valid Wasm now traps when it is called instead of failing the load. Replacing a running guest, as `leptoskit dev` does on every reload, still checks every function first, so a broken replacement is refused and the running guest keeps working. _Packages:_ 🟢 _leptoskit_wasm_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1154](https://github.com/leptoskit/leptoskit/pull/1154)
+- **A changed child list keeps the rows that did not change.** When a wasm guest changes a node's children, the native host now sends each committed child that did not change, with nothing changed below it, as a kept stand-in instead of rebuilding it. In the native benchmark's 10,000-item feed a dragged scroll step costs 25% fewer host CPU instructions and a flung one 35% fewer. A jump to an unrelated offset, where every row is new, costs 0.7% more, and the other scenarios are within 0.3%. _Packages:_ 🟢 _leptoskit_wasm_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1165](https://github.com/leptoskit/leptoskit/pull/1165)
+- **Plan patches without climbing to the root for each node.** Before patching a committed tree, the host checks that each changed node still hangs from the root and that no node above it was rebuilt. It used to climb from every changed node to the root, twice; now one climb answers both, and every node it passes keeps the answer for the rest of the plan, so a changed row's siblings and cousins stop at the first ancestor already climbed. A jump through the native benchmark's feed, which patches every row it shows again, costs 1.1% fewer host instructions on the compiled engine and 0.6% fewer interpreted. _Packages:_ 🟢 _leptoskit_wasm_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1183](https://github.com/leptoskit/leptoskit/pull/1183)
+- **The host rebuilds a changed subtree with fewer moves.** When the guest changes a subtree, the host assembles its elements before patching the screen. It built every element first and then assembled them, moving each 1,000-byte element through two growing lists. It now builds each element when it reaches the node and hands it to its parent once its own children are in. A drag scroll step of the native benchmark's feed takes 1.6% fewer host instructions, and so does creating 1,000 cards. _Packages:_ 🟢 _leptoskit_wasm_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1135](https://github.com/leptoskit/leptoskit/pull/1135)
+- **Build patched elements in place and reuse patch lists.** The host now fills each element it builds from the guest's tree where it will stay, in the patch list or under its parent, rather than building it and moving it there several times, and keeps its patch lists from one frame to the next. On the native benchmark's screen every scenario costs about 3% fewer host instructions on the compiled engine and 1.5% to 2% fewer interpreted: jumping through the feed 2.9% (1.5% interpreted), dragging 2.7% (1.4%), flinging 2.7% (1.6%), a ticker frame 2.9% (1.5%), and creating 1,000 cards 3.0% (2.0%). _Packages:_ 🟢 _leptoskit_wasm_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1184](https://github.com/leptoskit/leptoskit/pull/1184)
+- **Decode a node's props in place.** `node_set_props` now decodes each node into a spare node the host keeps and swaps it into the tree, rather than decoding a new node and moving it into place about five times. On the native benchmark's screen this costs about 1% fewer host instructions on the compiled engine for jumping through the feed, dragging, and creating 1,000 cards, and up to 0.6% fewer interpreted. _Packages:_ 🟢 _leptoskit_wasm_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1186](https://github.com/leptoskit/leptoskit/pull/1186)
+- **Leave a child the guest inserts where it already is.** When a parent's children change, the guest lists every child again, and in a scrolled list most rows keep their place. The host now leaves a child that is already at the index it is inserted at, rather than detaching and reinserting it. The render budget charges the same. _Packages:_ 🟢 _leptoskit_wasm_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1166](https://github.com/leptoskit/leptoskit/pull/1166)
+
+#### Finish a live mutation that changes no live query
+
+_Packages:_ 🟢 _leptoskit_rpc_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1143](https://github.com/leptoskit/leptoskit/pull/1143)
+
+A mutation sent over the live connection could stay pending for good although the server had saved it and answered. It happened on a connection that had not yet been sent any live update, when the mutation wrote nothing a live query reads, or was a repeat answered from its stored result. The server answered with the version the connection opened at, which the app had never been sent, so the app kept waiting for it. In the LeptosKit Cloud console, saving a new username or creating an organisation left the button on "Saving…" or "Creating…" until the page was reloaded.
+
+The server now sends the app that version when it answers such a call, so the mutation finishes at once and its screen moves on.
+
+- **Shrink the reactive graph in browser clients.** Single-threaded Wasm builds keep the graph's state behind the standard library's locks instead of `parking_lot`'s, so a browser client no longer carries the parking machinery that only threads need. `format_for_panic` formats the ring buffer directly, without registering a site for each event, and the Leptos bridge keeps its subscribers in a sorted list instead of a hash map. Tracking a read and storing a new node no longer compile once per value type. Native builds still use `parking_lot`, and the panic trail's text is unchanged. On the public website, the initial load falls from 184.3 KiB to 179.7 KiB brotli-compressed, back under its 180 KiB budget. _Packages:_ 🟢 _leptoskit_reactive_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1209](https://github.com/leptoskit/leptoskit/pull/1209)
+
+#### Restore browser overlays, focus, and radio scoping
+
+_Packages:_ 🟢 _leptoskit_web_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1253](https://github.com/leptoskit/leptoskit/pull/1253)
+
+`leptoskit_web`'s browser renderer now executes the post-commit pass flagged by `TreeScan` after every mount, hydration, and reactive patch:
+
+- `Modal` dialogs open and close in the browser's top layer (`showModal()` / `close()`), trap Tab focus inside the dialog, focus `initial_focus` elements, and dispatch `NativeEvent::Dismiss` on Escape (`cancel`), browser-initiated `close`, and backdrop clicks.
+- `Popover` surfaces synchronize with `showPopover()` / `hidePopover()`, position beside their anchor with RTL mirroring and viewport scroll/resize tracking, bind anchor buttons with `popoverTargetAction="hide"`, and dispatch `NativeEvent::Dismiss` on light-dismiss `toggle`.
+- `focused`, `focus_request`, `scroll_offset`, and `reveal` directives run in browser post-commit passes, respecting `prefers-reduced-motion`.
+- Unnamed `Radio` inputs carrying `data-lk-radio-group` receive per-root scoped `name` attributes and restore sibling checked state on controlled updates, while preserving any explicit `name` attribute.
+
+#### Browser renders add only new styles and keep listeners
+
+_Packages:_ 🟢 _leptoskit_web_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1230](https://github.com/leptoskit/leptoskit/pull/1230)
+
+A browser root mounted with `mount_element_to`, `mount_element_to_body`, or `hydrate_element_body` no longer rewrites the whole `<style data-lk-styles>` element on every render. Each style scope is parsed once: the scopes a render adds go into one new constructed stylesheet adopted after the others, and a render skips building CSS for scopes the page already has. The root keeps the scope it first rendered with, so its base defaults no longer change, and restyle the whole page, when a scope comes or goes. A browser without constructed stylesheets still gets one `<style data-lk-styles>` element.
+
+Elements keep their DOM listeners across renders: a render that brings new handlers swaps what the listeners call instead of removing and adding them. Children are only reordered when a render moved or inserted one.
+
+In the web arena against the previous renderer, autoscroll spends 60% less time on style and 20% less in total, and the ticker 11% less in script.
+
+- **A scrolled virtual list keeps the rows it still shows.** When a `VirtualList`'s items come from `Element::memo`, each row's container is now kept with its item while the row stays at the same place in the list. A scroll step in a native app no longer builds, compares, and drops a container for every row it shows. In the native benchmark's 10,000-item feed this cuts host CPU instructions by 23% for a dragged scroll step and 12% for a flung one; a jump to an unrelated offset, where every row is new, costs 1.2% more. _Packages:_ 🟢 _leptoskit_virtual_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1154](https://github.com/leptoskit/leptoskit/pull/1154)
+- **Skip a virtual list's window when a scroll keeps every row.** A `VirtualList` whose items are memoized now keeps its whole window when a scroll leaves the same items in it: the guest no longer matches a stand-in for every row it shows. A dragged scroll step costs about 8% less in the native guest; a hard fling, whose window changes on every frame, about 0.6% more. _Packages:_ 🟢 _leptoskit_virtual_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1166](https://github.com/leptoskit/leptoskit/pull/1166)
+- **`VirtualList` adds its rows in one call.** `VirtualList` added each row to its content with its own `child` call, moving the content element in and out of every call and growing its child list one row at a time. It now hands all of the window's rows to one `children` call, which reserves the list once. A drag scroll step of the native benchmark's 10,000-item feed takes 1.7% fewer CPU instructions. _Packages:_ 🟢 _leptoskit_virtual_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1133](https://github.com/leptoskit/leptoskit/pull/1133)
+- **Build Skribble controls outside a reactive owner.** A focusable Skribble control (`WiredButton`, `WiredCheckbox`, `WiredRadio`, `WiredSwitch`, `WiredInput`, a pressable map pin, or a `FocusOutline` of your own) built outside any reactive owner no longer panics with "the `sandboxed-arenas` feature is active, but no Arena is active". Such a build happens when a test renders a control once, and the panic came whenever leptos' `sandboxed-arenas` feature was on, which a server build that links `leptos_axum` turns on. `FocusOutline` now keeps its focus state in a reference-counted signal, which needs no arena; under a screen it still remembers that state across rebuilds as before. _Packages:_ 🟢 _leptoskit_skribble_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1197](https://github.com/leptoskit/leptoskit/pull/1197)
+- **Long route tables pass clippy's line limit.** The generated `Route::render` has one match arm for each route, so an app with a few dozen routes went past `clippy::too_many_lines` and needed the lint allowed for the whole crate. The generated function now allows it on its own, with the reason. Run `lk routes` again to pick it up. _Packages:_ 🟢 _leptoskit_router_codegen_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1330](https://github.com/leptoskit/leptoskit/pull/1330)
+- **Connecting a provider comes back to the same page.** `link_provider()` without a `redirect_to` used to come back to `/`, so the drop-in `Account` page, wherever an app mounts it, never saw how connecting GitHub or Google went. A browser now comes back to the page it was on, such as `/account`, which reads the outcome from its address. A `redirect_to` the app gives still wins, and signing in with a provider keeps the server's default. _Packages:_ 🟢 _leptoskit_auth_, 🟢 _leptoskit_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1225](https://github.com/leptoskit/leptoskit/pull/1225)
+- **Read Keycloak's SAML metadata.** Setting up SAML single sign-on from Keycloak's metadata failed with "the identity provider wants signed sign-in requests". Keycloak's metadata says that of every realm, whether or not the app's client needs them, so metadata that asks for signed requests is now read like any other. The app still doesn't sign its requests: an identity provider that does insist on them shows its own error at the test sign-in. _Packages:_ 🟢 _leptoskit_auth_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1347](https://github.com/leptoskit/leptoskit/pull/1347)
+- **Password and wallet settings answer when they're off.** `GET /auth/password/config` and `GET /auth/wallets/config` now answer even when `sign_in_methods` leaves passwords or wallets out, and say they're off, so the drop-in `Account` asks without a 404 in the browser's console. `Auth::password_settings` and `Auth::wallet_settings` say the same. A row's actions in `Account` now go under its words once the words would be narrower than 180px, rather than squeezing them. _Packages:_ 🟢 _leptoskit_auth_, 🟢 _leptoskit_auth_ui_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1227](https://github.com/leptoskit/leptoskit/pull/1227)
+
+#### Show no plan charge on a granted plan nobody pays
+
+_Packages:_ 🟢 _leptoskit_cloud_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1170](https://github.com/leptoskit/leptoskit/pull/1170) · _Related issues:_ [#1142](https://github.com/leptoskit/leptoskit/issues/1142), [#1158](https://github.com/leptoskit/leptoskit/issues/1158)
+
+The usage report's plan charge is now the one in force. On a granted plan with no subscription, `plan_price` is `0` and isn't added to `total`, so the billing page no longer shows the plan's monthly price on a trial or other grant nobody pays for. With a subscription beside a grant on another plan, `plan_price` is the price of the plan the subscription pays for. Usage beyond the plan (`over`, and its part of `total`) is reported exactly as before.
+
+A Solana collection reserved from a quote with overage in it is now refused as `stale_collection_quote` when a plan was granted for that month while the reservation waited on the chain, so overage a grant waives is never collected.
+
+A grant put as a month turns is recorded for the month its row was made in: a grant whose mutation read the time just before midnight and wrote its row just after no longer waives the month before, and a sweep that read the time before midnight no longer records that month for a grant made after it.
+
+#### Console details after the operator screen
+
+_Packages:_ 🟢 _leptoskit_cloud_app_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1171](https://github.com/leptoskit/leptoskit/pull/1171) · _Related issues:_ [#1142](https://github.com/leptoskit/leptoskit/issues/1142)
+
+- Granting a plan, taking one away or letting someone in on one now updates the plan the top bar, the rail and the billing page show without a reload, including when the organisation is the operator's own.
+- Changing your username no longer leaves the console asking the server for the old one: what it held under the old name is dropped before anything is asked for again.
+- The code sheet after signing in by email no longer says "We sent another code" when only one was sent. It says "another" only after you ask for another.
+- The operator page has a quiet **Refresh** button at the top that asks again for the invites, the waitlist and the plan grants, so someone who joins the waitlist in another browser shows up without a reload. The lists are also asked for again when the tab comes back into view.
+- The questions asked in a row before removing a passkey, revoking an invite or taking a grant away now span the row, with the confirming button and Cancel together on one line under them, on a phone as on a desktop. Escape cancels each of them, and focus goes back to the bin.
+
+#### Set the Cloud console in Skribble with a theme switch
+
+_Packages:_ 🟢 _leptoskit_cloud_app_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1136](https://github.com/leptoskit/leptoskit/pull/1136)
+
+The console now reads as one hand-drawn design. Skribble Noto Sketch is its face for everything that isn't code: body text, headings, buttons, fields and navigation. Skribble Mono stays for code, identifiers, prices, capitals labels and stamps.
+
+The sketch face has one weight, so the console no longer asks for bold and the browser never fakes it. Titles are larger, supporting text is lighter ink, and state that used to be bold is a shape: the current rail entry is outlined, the chosen option has an ink outline and a ✓, and links have a pencil line under them. Body text is 15px and nothing in the sketch face is smaller than 13px.
+
+The light and dark choice moved from a card on the account page to a sun and moon button in the top bar, beside the avatar. Its name says what pressing it does. The browser remembers the choice and puts it back when the console loads.
+
+- **Cloud's organisation settings use the cloud's roles.** The settings page calls auth's `member` role the cloud's **Viewer**, and a personal organisation's owner reads that it goes with the account it's named for, instead of a **Delete organization** button the server would refuse. _Packages:_ 🟢 _leptoskit_cloud_app_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1337](https://github.com/leptoskit/leptoskit/pull/1337)
+
+#### Make doctor wasm-bindgen check advisory on native apps
+
+_Packages:_ 🟢 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1323](https://github.com/leptoskit/leptoskit/pull/1323) · _Closed issues:_ [#646](https://github.com/leptoskit/leptoskit/issues/646)
+
+- Treat `project wasm-bindgen` in `leptoskit doctor` as advisory (`required: false`) when a project targets only native platforms (`android`, `ios`, desktop, `tui`, `harmonyos`), since native guest builds do not run `wasm-bindgen`.
+- Include the exact `Cargo.lock` path, `--manifest-path <workspace>/Cargo.toml` update command, and `[workspace.dependencies]` pin hint in `wasm-bindgen` mismatch messages so nested monorepo workspaces update the right lockfile.
+
+- **wasm-opt optimizes native guests for speed.** Release builds of a native app now run `wasm-opt -O3` over the guest instead of `-Oz`, and stop binaryen from inlining a function into its only caller just for having one. The interpreter translates each function the first time it is called, so a large inlined body that the first frames never run still cost the first showing of a screen. On leptoskit's screen benchmark, the first showing of a screen costs 14% fewer host instructions and creating 1,000 cards 6% fewer, scrolling stays within 0.3%, and the module compresses no larger. _Packages:_ 🟢 _leptoskit_cli_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1153](https://github.com/leptoskit/leptoskit/pull/1153)
+- **The lint knows the Form and HiddenInput components.** `Form` and `HiddenInput` are on the lint's list of built-in components, so the rules treat them like `View` and `Button` instead of as unknown names. _Packages:_ 🟢 _leptoskit_lint_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1349](https://github.com/leptoskit/leptoskit/pull/1349)
+- **Publish `solana_kit_leptoskit` with LeptosKit.** `solana_kit_leptoskit` now depends on the Solana Kit SDK from crates.io (0.2.2+, which includes the Android Kotlin wallet sources) instead of a pinned git revision, and joins the lockstep LeptosKit release group so its version follows LeptosKit on every release. A one-time 0.4.0 backfill publishes `solana_kit_leptoskit` 0.4.0 for LeptosKit 0.4.0 users. _Packages:_ 🟢 _solana_kit_leptoskit_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1090](https://github.com/leptoskit/leptoskit/pull/1090)
+
 ## [0.4.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.4.0) (2026-12-02)
 
 Grouped release for `release`.

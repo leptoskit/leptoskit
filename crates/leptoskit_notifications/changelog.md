@@ -4,6 +4,37 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.0) (2026-12-05)
+
+### Breaking changes
+
+#### Prefix the notifications service's tables
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1204](https://github.com/leptoskit/leptoskit/pull/1204)
+
+Four of the notifications service's tables had names an app could easily have used for one of its own. They are renamed:
+
+| Before                 | After                               |
+| ---------------------- | ----------------------------------- |
+| `notifications`        | `notification_messages`             |
+| `sends`                | `notification_sends`                |
+| `wakes`                | `notification_wakes`                |
+| `category_preferences` | `notification_category_preferences` |
+
+Apps pick the rename up on their next migrate: the service's migration `prefix_notification_tables` renames the tables in place when it starts, on SQLite and on Postgres, and every row stays where it was. Nothing is copied. On Postgres the indexes and constraints are renamed too, which takes a moment however large the tables are. SQLite can't rename an index, so there the migration builds the renamed tables' indexes again; on a large database, writes wait while it does. A hosted service on LeptosKit Cloud renames them the next time it opens your database.
+
+Nothing changes for code that calls the service. If you wrote SQL of your own against the service's database, such as a report or a dashboard query, change it to the new names. It fails against the old ones once the service has started on this version.
+
+The admin's Workings now names the `notification_sends` row.
+
+### Features
+
+#### Send to everyone except the people a condition matches
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1200](https://github.com/leptoskit/leptoskit/pull/1200)
+
+`SendTarget::EveryoneExcept(condition)` reaches every person in the service's registry except the ones the condition matches, as `!(condition)` would judge them: a device predicate leaves out devices, not people. The condition is one `SendTarget::Condition` would take. It walks the whole registry like `SendTarget::Everyone`, and it is as loud: `launch_campaign` and `create_recurrence` refuse it without `broadcast: true`, and `SendTarget::is_broadcast()` says which targets need that. Send lists name it with `TargetKind::EveryoneExcept` and the condition. No migration.
+
 ## [0.4.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.4.0) (2026-12-02)
 
 ### Features

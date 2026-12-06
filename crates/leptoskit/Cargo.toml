@@ -1,6 +1,6 @@
 [package]
 name = "leptoskit"
-version = "0.4.0"
+version = "0.5.0"
 authors.workspace = true
 categories = ["wasm", "web-programming", "gui"]
 documentation = "https://docs.rs/leptoskit"
@@ -291,7 +291,13 @@ macos = ["appkit"]
 ## itself is `leptoskit_notifications`'s `service` feature.
 notifications = ["dep:leptoskit_notifications"]
 query = ["dep:leptoskit_query", "leptoskit_devtools?/query"]
-rive = ["dep:leptoskit_rive", "leptoskit_rive/native", "leptoskit_native/rive", "leptoskit_web?/rive", "leptoskit_wasm?/rive"]
+rive = [
+	"dep:leptoskit_rive",
+	"leptoskit_rive/native",
+	"leptoskit_native/rive",
+	"leptoskit_web?/rive",
+	"leptoskit_wasm?/rive",
+]
 uikit = ["dep:leptoskit_uikit"]
 use = ["dep:leptoskit_use"]
 # `use_clock`: a clock that advances on the platform's own timer.

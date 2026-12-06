@@ -135,13 +135,13 @@ gap = "1rem"
 pad = "16px"
 ```
 
-| Key                     | Default | Meaning                                                                                                                                      |
-| ----------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `colors`                | `{}`    | Color tokens as hex (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`), `rgb(...)`, `rgba(...)`, `black`, `white`, or `transparent`.                  |
-| `lengths`               | `{}`    | Length tokens as `px`, `rem`, `%`, `vw`, or `vh`.                                                                                            |
-| `fonts`                 | `{}`    | Typefaces the app bundles, one table per family. See [Fonts](42-fonts.md).                                                                   |
-| `allow_classes`         | `[]`    | External CSS class names or trailing-`*` prefix patterns (such as `"bg-brand-*"`) allowed to pass through verbatim when styled by your CSS.  |
-| `allow_unknown_classes` | `false` | When `true`, unrecognized class tokens pass through verbatim into web `class` attributes instead of failing Tailwind validation.             |
+| Key                     | Default | Meaning                                                                                                                                     |
+| ----------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `colors`                | `{}`    | Color tokens as hex (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`), `rgb(...)`, `rgba(...)`, `black`, `white`, or `transparent`.                 |
+| `lengths`               | `{}`    | Length tokens as `px`, `rem`, `%`, `vw`, or `vh`.                                                                                           |
+| `fonts`                 | `{}`    | Typefaces the app bundles, one table per family. See [Fonts](42-fonts.md).                                                                  |
+| `allow_classes`         | `[]`    | External CSS class names or trailing-`*` prefix patterns (such as `"bg-brand-*"`) allowed to pass through verbatim when styled by your CSS. |
+| `allow_unknown_classes` | `false` | When `true`, unrecognized class tokens pass through verbatim into web `class` attributes instead of failing Tailwind validation.            |
 
 Installed `[theme.colors]` keys work both via arbitrary `var()` syntax (`bg-[var(--brand)]`) and directly as named color utilities (`bg-brand`, `text-ink`, `border-brand/50`). Use 8-digit hex (`#rrggbbaa`), `rgba(r, g, b, a)`, or CSS Color 4 `rgb(r g b / a)` for translucent tokens.
 
