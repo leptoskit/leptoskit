@@ -1935,6 +1935,7 @@ fn load_primitive(
 	let morph = load_morphs(&reader, asset, target_count, &positions, &mut bounds)?;
 
 	let first_index = asset.indices.len() as u32;
+	let bvh = crate::bvh::MeshBvh::build(&asset.vertices, base_vertex, &indices);
 	asset.indices.extend_from_slice(&indices);
 	let default_material = asset.materials.len() - 1;
 	Ok(Some(Primitive {
@@ -1950,6 +1951,7 @@ fn load_primitive(
 		skin_base,
 		morph,
 		has_open_edges: false,
+		bvh,
 	}))
 }
 
@@ -3029,6 +3031,7 @@ mod tests {
 				skin_base: None,
 				morph: None,
 				has_open_edges: false,
+				bvh: crate::bvh::MeshBvh::default(),
 			}],
 			..Mesh::default()
 		});

@@ -114,6 +114,52 @@ fn shaders_translate_for_every_backend() {
 }
 
 #[test]
+fn multiview_shader_translates_for_msl_spv_and_hlsl() {
+	let source = leptoskit_3d::multiview_shader_source();
+	let module = naga::front::wgsl::parse_str(&source).unwrap_or_else(|error| {
+		panic!(
+			"{}",
+			error.emit_to_string_with_path(&source, "shader_multiview.wgsl")
+		)
+	});
+	let info = Validator::new(
+		ValidationFlags::all(),
+		Capabilities::MULTIVIEW | Capabilities::SHADER_FLOAT16_IN_FLOAT32,
+	)
+	.validate(&module)
+	.unwrap_or_else(|error| {
+		panic!(
+			"{}",
+			error.emit_to_string_with_path(&source, "shader_multiview.wgsl")
+		)
+	});
+
+	msl::write_string(
+		&module,
+		&info,
+		&msl::Options {
+			lang_version: (2, 3),
+			..msl::Options::default()
+		},
+		&msl::PipelineOptions::default(),
+	)
+	.unwrap_or_else(|error| panic!("shader_multiview.wgsl as MSL: {error}"));
+	spv::write_vec(&module, &info, &spv::Options::default(), None)
+		.unwrap_or_else(|error| panic!("shader_multiview.wgsl as SPIR-V: {error}"));
+	let mut hlsl_source = String::new();
+	hlsl::Writer::new(
+		&mut hlsl_source,
+		&hlsl::Options {
+			shader_model: hlsl::ShaderModel::V6_1,
+			..hlsl::Options::default()
+		},
+		&hlsl::PipelineOptions::default(),
+	)
+	.write(&module, &info, None)
+	.unwrap_or_else(|error| panic!("shader_multiview.wgsl as HLSL: {error}"));
+}
+
+#[test]
 fn vertex_stages_fit_webgl2() {
 	let mut vertex_stages = 0;
 

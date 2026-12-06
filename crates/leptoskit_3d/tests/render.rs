@@ -3829,3 +3829,204 @@ fn print_keeps_the_transparent_texels_of_a_blended_texture_clear() {
 		 {clear:?})"
 	);
 }
+
+fn create_stereo_texture(gpu: &Gpu, label: &str, format: wgpu::TextureFormat) -> wgpu::Texture {
+	gpu.device().create_texture(&wgpu::TextureDescriptor {
+		label: Some(label),
+		size: wgpu::Extent3d {
+			width: SIZE,
+			height: SIZE,
+			depth_or_array_layers: 2,
+		},
+		mip_level_count: 1,
+		sample_count: 1,
+		dimension: wgpu::TextureDimension::D2,
+		format,
+		usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+		view_formats: &[],
+	})
+}
+
+fn read_texture_layer(
+	gpu: &Gpu,
+	tex: &wgpu::Texture,
+	layer: u32,
+	aspect: wgpu::TextureAspect,
+) -> Vec<u8> {
+	let row = SIZE as usize * 4;
+	let padded = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize);
+	let buf = gpu.device().create_buffer(&wgpu::BufferDescriptor {
+		label: None,
+		size: (padded * SIZE as usize) as u64,
+		usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+		mapped_at_creation: false,
+	});
+	let mut enc = gpu
+		.device()
+		.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+	enc.copy_texture_to_buffer(
+		wgpu::TexelCopyTextureInfo {
+			texture: tex,
+			mip_level: 0,
+			origin: wgpu::Origin3d {
+				x: 0,
+				y: 0,
+				z: layer,
+			},
+			aspect,
+		},
+		wgpu::TexelCopyBufferInfo {
+			buffer: &buf,
+			layout: wgpu::TexelCopyBufferLayout {
+				offset: 0,
+				bytes_per_row: Some(padded as u32),
+				rows_per_image: None,
+			},
+		},
+		wgpu::Extent3d {
+			width: SIZE,
+			height: SIZE,
+			depth_or_array_layers: 1,
+		},
+	);
+	gpu.queue().submit([enc.finish()]);
+	let (tx, rx) = std::sync::mpsc::channel();
+	buf.map_async(wgpu::MapMode::Read, .., move |r| {
+		let _ = tx.send(r);
+	});
+	gpu.device()
+		.poll(wgpu::PollType::wait_indefinitely())
+		.unwrap();
+	rx.recv().unwrap().unwrap();
+	let mapped = buf.get_mapped_range(..).unwrap();
+	let mut out = Vec::with_capacity(row * SIZE as usize);
+	for line in mapped.chunks(padded) {
+		out.extend_from_slice(&line[..row]);
+	}
+	drop(mapped);
+	buf.unmap();
+	out
+}
+
+#[test]
+fn single_pass_multiview_matches_two_pass_stereo_and_exports_depth() {
+	let Some(gpu) = gpu() else { return };
+	if !gpu.device().features().contains(wgpu::Features::MULTIVIEW) {
+		eprintln!("skipping: adapter lacks Features::MULTIVIEW");
+		return;
+	}
+
+	let mut renderer = renderer(gpu);
+	spawn(&mut renderer, 1, 1, &fixture::lit_sphere(32, Some(1.0)));
+	renderer
+		.world_mut()
+		.apply([style(Shading::Pbr, Some(red_ink(2.0)))]);
+	renderer.advance(0.0);
+
+	let projection = glam::camera::rh::proj::directx::perspective(0.8, 1.0, 0.1, 50.0);
+	let views = [
+		ViewParams {
+			view: Mat4::from_translation(Vec3::new(0.4, 0.0, -3.5)),
+			projection,
+			viewport: [0.0, 0.0, SIZE as f32, SIZE as f32],
+		},
+		ViewParams {
+			view: Mat4::from_translation(Vec3::new(-0.4, 0.0, -3.5)),
+			projection,
+			viewport: [0.0, 0.0, SIZE as f32, SIZE as f32],
+		},
+	];
+
+	let tex_ref = create_stereo_texture(gpu, "stereo ref", wgpu::TextureFormat::Rgba8Unorm);
+	let layer0 = tex_ref.create_view(&wgpu::TextureViewDescriptor {
+		dimension: Some(wgpu::TextureViewDimension::D2),
+		base_array_layer: 0,
+		array_layer_count: Some(1),
+		..wgpu::TextureViewDescriptor::default()
+	});
+	let layer1 = tex_ref.create_view(&wgpu::TextureViewDescriptor {
+		dimension: Some(wgpu::TextureViewDimension::D2),
+		base_array_layer: 1,
+		array_layer_count: Some(1),
+		..wgpu::TextureViewDescriptor::default()
+	});
+	let layer_views = [&layer0, &layer1];
+	renderer
+		.render(&RenderTarget {
+			color: TargetColor::Layers(&layer_views),
+			format: wgpu::TextureFormat::Rgba8Unorm,
+			size: [SIZE, SIZE],
+			views: &views,
+			background: Background::Scene,
+			occlusion: None,
+		})
+		.expect("two-pass stereo render");
+
+	let tex_mv = create_stereo_texture(gpu, "stereo mv color", wgpu::TextureFormat::Rgba8Unorm);
+	let depth_mv = create_stereo_texture(gpu, "stereo mv depth", wgpu::TextureFormat::Depth32Float);
+	let array_desc = wgpu::TextureViewDescriptor {
+		dimension: Some(wgpu::TextureViewDimension::D2Array),
+		base_array_layer: 0,
+		array_layer_count: Some(2),
+		..wgpu::TextureViewDescriptor::default()
+	};
+	let mv_color_view = tex_mv.create_view(&array_desc);
+	let mv_depth_view = depth_mv.create_view(&array_desc);
+	renderer
+		.render(&RenderTarget {
+			color: TargetColor::Multiview {
+				color: &mv_color_view,
+				depth: Some(&mv_depth_view),
+			},
+			format: wgpu::TextureFormat::Rgba8Unorm,
+			size: [SIZE, SIZE],
+			views: &views,
+			background: Background::Scene,
+			occlusion: None,
+		})
+		.expect("single-pass multiview render");
+
+	let read_color = |tex: &wgpu::Texture, layer: u32| Image {
+		pixels: read_texture_layer(gpu, tex, layer, wgpu::TextureAspect::All),
+		width: SIZE,
+	};
+	let (ref_left, ref_right) = (read_color(&tex_ref, 0), read_color(&tex_ref, 1));
+	let (mv_left, mv_right) = (read_color(&tex_mv, 0), read_color(&tex_mv, 1));
+
+	assert_ne!(
+		mv_left.pixels, mv_right.pixels,
+		"stereo eyes must show parallax"
+	);
+	assert!(ink_count(&mv_left) > 20, "multiview left eye must draw ink");
+	assert!(
+		ink_count(&mv_right) > 20,
+		"multiview right eye must draw ink"
+	);
+
+	for (eye, (mv_eye, ref_eye)) in [(&mv_left, &ref_left), (&mv_right, &ref_right)]
+		.into_iter()
+		.enumerate()
+	{
+		let matched = (0..SIZE)
+			.flat_map(|y| (0..SIZE).map(move |x| (x, y)))
+			.filter(|&(x, y)| near(mv_eye.at(x, y), ref_eye.at(x, y), 18))
+			.count();
+		assert!(
+			matched > (SIZE * SIZE) as usize * 90 / 100,
+			"single-pass multiview eye {eye} must match 2-pass reference ({matched}/{} pixels)",
+			SIZE * SIZE
+		);
+	}
+
+	let depth_bytes = read_texture_layer(gpu, &depth_mv, 1, wgpu::TextureAspect::DepthOnly);
+	let min_depth = depth_bytes
+		.as_chunks::<4>()
+		.0
+		.iter()
+		.map(|b| f32::from_le_bytes(*b))
+		.fold(1.0_f32, f32::min);
+	assert!(
+		min_depth < 0.99,
+		"expected stored depth < 1.0 in eye 1 depth swapchain, got {min_depth}"
+	);
+}

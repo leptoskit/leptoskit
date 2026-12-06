@@ -32,6 +32,8 @@ mod animation;
 #[cfg(feature = "renderer")]
 mod asset;
 #[cfg(feature = "renderer")]
+mod bvh;
+#[cfg(feature = "renderer")]
 mod environment;
 #[cfg(feature = "renderer")]
 pub mod gltf;
@@ -77,6 +79,8 @@ pub use gpu::Gpu;
 pub use gpu::GpuDevice;
 #[cfg(feature = "renderer")]
 pub use gpu::RenderTier;
+#[cfg(feature = "renderer")]
+pub use gpu::multiview_shader_source;
 pub use pointer::PointerInput;
 pub use pointer::PointerPhase;
 pub use protocol::*;

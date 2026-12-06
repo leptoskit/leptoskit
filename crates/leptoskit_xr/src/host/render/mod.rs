@@ -122,19 +122,26 @@ pub enum CameraViews<'a> {
 }
 
 /// Keeps a frame's pictures on the GPU, reusing the textures from frame to
-/// frame.
+/// frame, or borrowing zero-copy native camera/depth views directly (e.g.
+/// `CVMetalTextureCache` on iOS or `AHardwareBuffer` on Android).
 #[derive(Debug, Default)]
 pub struct FrameTextures {
 	luma: Option<Slot>,
 	chroma: Option<Slot>,
 	rgba: Option<Slot>,
 	depth: Option<Slot>,
+	external_ycbcr: Option<(wgpu::TextureView, wgpu::TextureView)>,
+	external_rgba: Option<wgpu::TextureView>,
+	external_depth: Option<wgpu::TextureView>,
 	camera: Option<(bool, Affine2)>,
 	depth_transform: Option<Affine2>,
 	/// The CPU pixels uploaded last, kept so their address can't be reused
 	/// by a newer picture while it is compared.
 	camera_pixels: Option<Arc<[u8]>>,
 	depth_pixels: Option<Arc<[u8]>>,
+	/// Reusable conversion buffer for 16-bit millimetre depth maps (zero
+	/// per-frame / per-row heap allocations).
+	depth_scratch: Vec<u8>,
 }
 
 /// Whether `data` is the very buffer `last` holds.
@@ -149,9 +156,45 @@ impl FrameTextures {
 		Self::default()
 	}
 
+	/// Adopts zero-copy native YCbCr camera views (`R8Unorm` luma + `Rg8Unorm`
+	/// chroma) directly without CPU staging or texture upload.
+	pub fn set_external_camera_ycbcr(
+		&mut self,
+		y: wgpu::TextureView,
+		cbcr: wgpu::TextureView,
+		display_transform: Affine2,
+	) {
+		self.external_rgba = None;
+		self.external_ycbcr = Some((y, cbcr));
+		self.camera_pixels = None;
+		self.camera = Some((true, display_transform));
+	}
+
+	/// Adopts a zero-copy native RGBA camera view directly without CPU staging.
+	pub fn set_external_camera_rgba(
+		&mut self,
+		rgba: wgpu::TextureView,
+		display_transform: Affine2,
+	) {
+		self.external_ycbcr = None;
+		self.external_rgba = Some(rgba);
+		self.camera_pixels = None;
+		self.camera = Some((false, display_transform));
+	}
+
+	/// Adopts a zero-copy native `R32Float` / `R16Float` depth view directly.
+	pub fn set_external_depth(&mut self, depth: wgpu::TextureView, display_transform: Affine2) {
+		self.external_depth = Some(depth);
+		self.depth_pixels = None;
+		self.depth_transform = Some(display_transform);
+	}
+
 	/// Uploads `frame`'s camera and depth pictures. Missing pictures leave
 	/// [`FrameTextures::camera`] or [`FrameTextures::depth`] empty.
 	pub fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, frame: &XrFrame) {
+		self.external_ycbcr = None;
+		self.external_rgba = None;
+		self.external_depth = None;
 		self.camera = frame
 			.camera_image
 			.as_ref()
@@ -235,7 +278,8 @@ impl FrameTextures {
 		}
 	}
 
-	/// Uploads depth as `R32Float` metres, converting millimetres.
+	/// Uploads depth as `R32Float` metres, converting millimetres into a
+	/// reusable scratch buffer without per-frame heap allocations.
 	fn upload_depth(
 		&mut self,
 		device: &wgpu::Device,
@@ -270,36 +314,42 @@ impl FrameTextures {
 		match depth.format {
 			DepthFormat::Meters32 => slot.write(queue, &depth.data, depth.row_stride),
 			DepthFormat::Millimeters16 => {
-				let meters: Vec<u8> = (0..depth.height as usize)
-					.flat_map(|row| {
-						let start = row * depth.row_stride as usize;
-						depth.data[start..start + depth.width as usize * 2]
-							.as_chunks::<2>()
-							.0
-							.iter()
-							.flat_map(|raw| {
-								(f32::from(u16::from_le_bytes(*raw)) / 1000.0).to_le_bytes()
-							})
-							.collect::<Vec<u8>>()
-					})
-					.collect();
-				slot.write(queue, &meters, depth.width * 4);
+				let total_bytes = (depth.width as usize) * (depth.height as usize) * 4;
+				self.depth_scratch.clear();
+				self.depth_scratch.reserve(total_bytes);
+				for row in 0..depth.height as usize {
+					let start = row * depth.row_stride as usize;
+					for raw in depth.data[start..start + depth.width as usize * 2]
+						.as_chunks::<2>()
+						.0
+					{
+						let meters = f32::from(u16::from_le_bytes(*raw)) * 0.001;
+						self.depth_scratch.extend_from_slice(&meters.to_le_bytes());
+					}
+				}
+				slot.write(queue, &self.depth_scratch, depth.width * 4);
 			}
 		}
 
 		Some(depth.display_transform)
 	}
 
-	/// The camera picture uploaded last, and the transform from the view to
-	/// its texture coordinates.
+	/// The camera picture uploaded or imported last, and the transform from
+	/// the view to its texture coordinates.
 	#[must_use]
 	pub fn camera(&self) -> Option<(CameraViews<'_>, Affine2)> {
 		let (ycbcr, transform) = self.camera?;
 		let views = if ycbcr {
-			CameraViews::YCbCr {
-				y: &self.luma.as_ref()?.view,
-				cbcr: &self.chroma.as_ref()?.view,
+			if let Some((y, cbcr)) = &self.external_ycbcr {
+				CameraViews::YCbCr { y, cbcr }
+			} else {
+				CameraViews::YCbCr {
+					y: &self.luma.as_ref()?.view,
+					cbcr: &self.chroma.as_ref()?.view,
+				}
 			}
+		} else if let Some(rgba) = &self.external_rgba {
+			CameraViews::Rgba(rgba)
 		} else {
 			CameraViews::Rgba(&self.rgba.as_ref()?.view)
 		};
@@ -307,10 +357,14 @@ impl FrameTextures {
 		Some((views, transform))
 	}
 
-	/// The depth picture uploaded last (`R32Float` metres, zero unknown), and
-	/// the transform from the view to its texture coordinates.
+	/// The depth picture uploaded or imported last (`R32Float` metres, zero
+	/// unknown), and the transform from the view to its texture coordinates.
 	#[must_use]
 	pub fn depth(&self) -> Option<(&wgpu::TextureView, Affine2)> {
-		Some((&self.depth.as_ref()?.view, self.depth_transform?))
+		let view = self
+			.external_depth
+			.as_ref()
+			.or_else(|| self.depth.as_ref().map(|slot| &slot.view))?;
+		Some((view, self.depth_transform?))
 	}
 }

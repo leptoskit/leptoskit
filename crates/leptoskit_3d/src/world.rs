@@ -1220,6 +1220,23 @@ impl World {
 		crate::raycast::raycast(self, origin, direction, max_distance)
 	}
 
+	/// Casts a ray against the scene in its last computed pose, nearest hit first.
+	///
+	/// Non-finite inputs, zero-length directions, or non-positive distances return
+	/// an empty list. Call [`Self::advance`] after transform updates so node
+	/// matrices reflect the latest pose.
+	#[must_use]
+	pub fn raycast(&self, origin: [f32; 3], direction: [f32; 3], max_distance: f32) -> Vec<Hit> {
+		let origin = Vec3::from(origin);
+		let Some(direction) = Vec3::from(direction).try_normalize() else {
+			return Vec::new();
+		};
+		if !origin.is_finite() || !max_distance.is_finite() || max_distance <= 0.0 {
+			return Vec::new();
+		}
+		crate::raycast::raycast(self, origin, direction, max_distance)
+	}
+
 	/// Moves time forward by `elapsed` seconds: advances every clip and
 	/// recomputes every transform.
 	pub fn advance(&mut self, elapsed: f32) {
@@ -1634,7 +1651,8 @@ mod tests {
 		assert!(
 			Quat::from_array(end.rotation)
 				.dot(Quat::from_array(target.rotation))
-				.abs() > 0.99999,
+				.abs()
+				> 0.99999,
 			"expected final rotation {:?}, got {:?}",
 			target.rotation,
 			end.rotation
