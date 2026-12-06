@@ -78,6 +78,8 @@ leptoskit_fmt = { workspace = true, features = ["cli"] }
 leptoskit_idp = { workspace = true }
 leptoskit_l10n_codegen = { workspace = true }
 leptoskit_lint = { workspace = true }
+leptoskit_mcp = { workspace = true }
+leptoskit_mcp_codegen = { workspace = true }
 leptoskit_native = { workspace = true }
 leptoskit_platform = { workspace = true }
 leptoskit_platform_harmonyos = { workspace = true }

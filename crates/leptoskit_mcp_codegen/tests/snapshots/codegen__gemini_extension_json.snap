@@ -1,0 +1,15 @@
+---
+source: crates/leptoskit_mcp_codegen/tests/codegen.rs
+expression: "by_path[\"bundle:gemini-extension.json\"].as_str().unwrap()"
+---
+{
+  "contextFileName": "GEMINI.md",
+  "description": "Zero-based envelope budgeting over MCP.",
+  "mcpServers": {
+    "openbudget": {
+      "httpUrl": "https://openbudget.fun/mcp"
+    }
+  },
+  "name": "openbudget",
+  "version": "1.2.0"
+}

@@ -20,7 +20,7 @@ Commands:
   device       Controls attached devices, apps, and websites: list, boot, drive, and inspect them, one command or one JSON document at a time
   devtools     Manages the `DevTools` interface that `leptoskit dev`'s hub serves
   debug        Prints how a running app's tree, errors, and commits look, from the devtools hub. `open` prints the hub address for the inspector page
-  mcp          Serves the device control API over the Model Context Protocol, on standard input and output or over HTTP
+  mcp          Serves LeptosKit's device/devtools MCP server (`serve`, `http`) and manages your app's MCP server, plugins, diagnostics, and client installs
   publish      Uploads the app to the stores `[publish]` in leptoskit.toml names, and lists what is left to do in each store's dashboard. Nothing reaches users without `--submit`
   skill        Prints the leptoskit skill for coding agents, or installs it with `install`. The skill matches this CLI's version
   rpc          Describes the published RPC and generates clients for it

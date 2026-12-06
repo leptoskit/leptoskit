@@ -2,14 +2,21 @@
 source: crates/leptoskit_cli/tests/snapshots.rs
 expression: "normalize(&stdout(&output), &scratch.path)"
 ---
-Serves the device control API over the Model Context Protocol, on standard input and output or over HTTP
+Serves LeptosKit's device/devtools MCP server (`serve`, `http`) and manages your app's MCP server, plugins, diagnostics, and client installs
 
 Usage: leptoskit mcp [OPTIONS] <COMMAND>
 
 Commands:
-  serve  Serves MCP on standard input and output, as clients launch it
-  http   Serves MCP over HTTP POST on loopback, for direct JSON calls
-  help   Print this message or the help of the given subcommand(s)
+  serve    Serves MCP on standard input and output, as clients launch it
+  http     Serves MCP over HTTP POST on loopback, for direct JSON calls
+  enable   Enables `[mcp]` (and recommended `[auth.idp]` OAuth 2.1 flags) in `leptoskit.toml`
+  spec     Exports the app's compiled MCP manifest JSON (`LEPTOSKIT_MCP_SPEC_OUT`)
+  list     Lists published MCP tools, access levels, review classes, resources, and prompts
+  doctor   Audits `[mcp]`, `[auth.idp]`, provider compatibility, and generated plugin drift
+  plugin   Generates or lists AI provider plugins, `.mcpb` bundles, `TOOLS.md`, `server.json`, and marketplace indexes
+  install  Installs this app's MCP server into a local AI client config (or prints its one-click deeplink / connector instructions)
+  call     Calls one MCP tool over Streamable HTTP (`2026-07-28`) and prints the JSON-RPC response
+  help     Print this message or the help of the given subcommand(s)
 
 Options:
       --app-target <NAME>  Select a named target from the root leptoskit.toml

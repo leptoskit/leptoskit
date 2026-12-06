@@ -1,0 +1,32 @@
+[package]
+name = "leptoskit_mcp_codegen"
+version = "0.4.0"
+authors.workspace = true
+categories = ["development-tools", "web-programming"]
+edition.workspace = true
+homepage.workspace = true
+keywords = ["mcp", "ai", "plugin", "codegen", "leptoskit"]
+license.workspace = true
+readme = "readme.md"
+repository.workspace = true
+rust-version.workspace = true
+description = "Extensible AI provider plugin, marketplace, desktop bundle (.mcpb), and local installer codegen for leptoskit MCP servers."
+
+[dependencies]
+base64 = { workspace = true }
+crc32fast = { workspace = true }
+flate2 = { workspace = true }
+leptoskit_config = { workspace = true }
+leptoskit_mcp = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+toml = { workspace = true }
+url = { workspace = true }
+
+[dev-dependencies]
+insta = { workspace = true, features = ["json"] }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

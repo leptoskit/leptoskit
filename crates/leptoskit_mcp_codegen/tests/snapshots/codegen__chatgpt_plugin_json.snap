@@ -1,0 +1,26 @@
+---
+source: crates/leptoskit_mcp_codegen/tests/codegen.rs
+expression: "by_path[\"bundle:plugin.json\"].as_str().unwrap()"
+---
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.json",
+  "description": "Zero-based envelope budgeting over MCP.",
+  "homepage": "https://openbudget.fun",
+  "icon": "https://openbudget.fun/icon.png",
+  "interface": {
+    "displayName": "OpenBudget",
+    "privacyPolicyURL": "https://openbudget.fun/privacy",
+    "shortDescription": "Zero-based envelope budgeting over MCP.",
+    "supportURL": "https://openbudget.fun/support"
+  },
+  "keywords": [
+    "budgeting",
+    "finance"
+  ],
+  "license": "MIT",
+  "mcpServers": "./mcp.json",
+  "name": "openbudget",
+  "repository": "https://github.com/openbudgetfun/openbudget",
+  "skills": "./skills/",
+  "version": "1.2.0"
+}
