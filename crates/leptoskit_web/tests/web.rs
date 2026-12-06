@@ -1659,3 +1659,60 @@ fn composable_ui_kit_renders_accessible_html() {
 	assert!(html.contains(r#"role="tooltip""#), "{html}");
 	assert!(html.contains(r#"role="alertdialog""#), "{html}");
 }
+
+#[test]
+fn sticky_overflow_axes_z_index_shadow_corner_radii_theme_scope_and_rich_spans() {
+	use leptoskit_native::BoxShadow;
+	use leptoskit_native::CornerRadii;
+	use leptoskit_native::TextSpan;
+	use leptoskit_native::ThemeOverrides;
+	use leptoskit_native::ThemeScope;
+
+	let card = View()
+		.class("sticky top-0 overflow-x-scroll overflow-y-hidden")
+		.z_index(25)
+		.box_shadow(BoxShadow::new(0.0, 4.0, 8.0, 0.0, Color::rgba(0, 0, 0, 51)))
+		.corner_radii(CornerRadii {
+			top_left: 12.0,
+			top_right: 12.0,
+			bottom_right: 0.0,
+			bottom_left: 0.0,
+		})
+		.child(ThemeScope(
+			ThemeOverrides::new().semantic_color(
+				"card-bg",
+				Color::rgba(255, 255, 255, 255),
+				Color::rgba(15, 23, 42, 255),
+			),
+			Text("").spans([
+				TextSpan::new("See "),
+				TextSpan::new("guide")
+					.font_size(15.0)
+					.underline()
+					.href("https://leptoskit.dev/guide"),
+				TextSpan::new(" blocked").href("javascript:alert(1)"),
+			]),
+		));
+
+	let html = render(card).to_html();
+	assert!(html.contains("position:sticky"), "{html}");
+	assert!(html.contains("overflow-x:scroll"), "{html}");
+	assert!(html.contains("overflow-y:hidden"), "{html}");
+	assert!(html.contains("z-index:25;"), "{html}");
+	assert!(
+		html.contains("box-shadow:0px 4px 8px 0px rgba(0,0,0,"),
+		"{html}"
+	);
+	assert!(html.contains("border-radius:12px 12px 0px 0px;"), "{html}");
+	assert!(
+		html.contains("--card-bg:light-dark(#ffffffff,#0f172aff);"),
+		"{html}"
+	);
+	assert!(
+		html.contains(r#"<a href="https://leptoskit.dev/guide""#),
+		"{html}"
+	);
+	assert!(html.contains("font-size:15px;"), "{html}");
+	assert!(html.contains("text-decoration:underline;"), "{html}");
+	assert!(!html.contains("javascript:"), "{html}");
+}

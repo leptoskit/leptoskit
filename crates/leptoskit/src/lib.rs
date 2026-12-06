@@ -700,8 +700,10 @@ pub mod prelude {
 	pub use leptoskit_macros::lazy;
 	pub use leptoskit_macros::platform_module;
 	pub use leptoskit_macros::slot;
+	pub use leptoskit_native::BoxShadow;
 	pub use leptoskit_native::ButtonType;
 	pub use leptoskit_native::Color;
+	pub use leptoskit_native::CornerRadii;
 	pub use leptoskit_native::Element;
 	pub use leptoskit_native::ErrorBoundary;
 	pub use leptoskit_native::EventOutcome;
@@ -728,6 +730,7 @@ pub mod prelude {
 	pub use leptoskit_native::ScrollAlign;
 	pub use leptoskit_native::SelectOption;
 	pub use leptoskit_native::Suspense;
+	pub use leptoskit_native::ThemeScope;
 	pub use leptoskit_native::WheelEvent;
 	pub use leptoskit_native::components::*;
 	pub use leptoskit_native::motion::Easing;
@@ -753,6 +756,7 @@ pub mod prelude {
 	pub use leptoskit_native::tailwind::Tailwind;
 	pub use leptoskit_native::tailwind::Theme;
 	pub use leptoskit_native::tailwind::ThemeLength;
+	pub use leptoskit_native::tailwind::ThemeOverrides;
 	pub use leptoskit_native::target::Capability;
 	pub use leptoskit_native::target::CapabilitySupport;
 	pub use leptoskit_native::target::PlatformCapabilities;

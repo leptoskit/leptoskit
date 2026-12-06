@@ -8,6 +8,10 @@ use leptoskit_native::Role;
 use leptoskit_native::components::Status;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::View;
+use leptoskit_virtual::Axis;
+use leptoskit_virtual::InvalidEstimate;
+use leptoskit_virtual::VirtualList;
+use leptoskit_virtual::Virtualizer;
 
 use crate::Column;
 use crate::SortDirection;
@@ -22,6 +26,29 @@ const CELL_CLASS: &str = "flex-1 min-w-0 px-2 py-1";
 
 /// Formats the page status from the one-based page and the page count.
 type PageStatus = Arc<dyn Fn(usize, usize) -> String + Send + Sync>;
+
+/// Visual and layout options for [`DataTableWithOptions`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DataTableOptions {
+	/// Keeps the header row pinned to the top of its scroll container via
+	/// `position: sticky; top: 0; z-index: 10`.
+	pub sticky_header: bool,
+}
+
+impl DataTableOptions {
+	/// Default options (non-sticky header).
+	#[must_use]
+	pub fn new() -> Self {
+		Self::default()
+	}
+
+	/// Enables or disables a sticky header row (`sticky top-0 z-10`).
+	#[must_use]
+	pub fn sticky_header(mut self, sticky: bool) -> Self {
+		self.sticky_header = sticky;
+		self
+	}
+}
 
 /// The words a [`DataTable`] shows and announces, so a translated screen
 /// translates its table too. [`Default`] is English.
@@ -75,11 +102,11 @@ impl fmt::Debug for TableLabels {
 
 /// A table rendered from columns, data, and state, in the style of
 /// `TanStack Table`'s materialization: headers that sort on press, cells from
-/// the columns' readers, a global filter field, and pagination when the state
-/// has a page size.
+/// the columns' readers (or custom [`Column::cell_view`] renderers), a global
+/// filter field, and pagination when the state has a page size.
 ///
 /// The grid is ARIA roles over the shared tree — `table`, `row`,
-/// `columnheader`, `cell` — and the sorted header carries `aria-sort`. A
+/// `columnheader`, `cell` — and sorted headers carry `aria-sort`. A
 /// sortable header holds a button, so it is announced as both a column
 /// header and a control. Style it with Tailwind classes like any component;
 /// build a custom grid from [`rows`](crate::rows) and the same roles when
@@ -132,39 +159,45 @@ pub fn DataTable<T>(
 	labels: &TableLabels,
 	on_change: impl Fn(TableState) + Send + Sync + 'static,
 ) -> Element {
+	DataTableWithOptions(
+		columns,
+		data,
+		state,
+		labels,
+		&DataTableOptions::default(),
+		on_change,
+	)
+}
+
+/// Like [`DataTable`], with explicit [`DataTableOptions`] (such as
+/// [`DataTableOptions::sticky_header`]).
+#[track_caller]
+pub fn DataTableWithOptions<T>(
+	columns: &[Column<T>],
+	data: &[T],
+	state: &TableState,
+	labels: &TableLabels,
+	options: &DataTableOptions,
+	on_change: impl Fn(TableState) + Send + Sync + 'static,
+) -> Element {
 	let table = rows(data, columns, state);
 	let on_change: Arc<dyn Fn(TableState) + Send + Sync> = Arc::new(on_change);
 
 	let mut grid = View()
 		.role(Role::Table)
 		.class("flex-col w-full")
-		.child(header_row(columns, state, &on_change));
+		.child(header_row(
+			columns,
+			state,
+			&on_change,
+			options.sticky_header,
+		));
 
 	for row in &table.rows {
-		let mut cells = View().role(Role::Row).class("flex-row");
-
-		for column in columns {
-			cells = cells.child(
-				View()
-					.role(Role::Cell)
-					.class(CELL_CLASS)
-					.child(Text(column.cell_text(row))),
-			);
-		}
-
-		grid = grid.child(cells);
+		grid = grid.child(body_row(columns, row));
 	}
 
-	let filter_field = {
-		let state = state.clone();
-		let on_change = Arc::clone(&on_change);
-		Element::text_input()
-			.aria_label(labels.filter.clone())
-			.placeholder(labels.filter.clone())
-			.value(state.filter.clone())
-			.on_change(move |text| on_change(for_filter(&state, text)))
-			.class("h-8 rounded-md px-2")
-	};
+	let filter_field = filter_input(state, labels, &on_change);
 
 	let screen = View()
 		.class("flex-col gap-2 w-full")
@@ -206,19 +239,125 @@ pub fn DataTable<T>(
 	)
 }
 
+/// A virtualized data table backed by [`leptoskit_virtual::VirtualList`].
+///
+/// Renders a sticky header row (`sticky top-0 z-10`) above a virtualized body
+/// that materializes only the rows intersecting `virtualizer`'s viewport —
+/// scaling cleanly to 50,000+ rows while preserving filtering, multi-column
+/// sorting, and custom [`Column::cell_view`] cell renderers.
+///
+/// ```
+/// use leptoskit_table::Column;
+/// use leptoskit_table::TableLabels;
+/// use leptoskit_table::TableState;
+/// use leptoskit_table::VirtualizedDataTable;
+/// use leptoskit_virtual::VirtualOptions;
+/// use leptoskit_virtual::Virtualizer;
+///
+/// let data: Vec<usize> = (0..10_000).collect();
+/// let columns = [Column::new("id", "ID", |n: &usize| n.to_string()).sortable()];
+/// let mut virtualizer = Virtualizer::new(VirtualOptions::fixed(data.len(), 36.0));
+/// virtualizer.set_viewport(360.0);
+///
+/// let table = VirtualizedDataTable(
+/// 	&columns,
+/// 	&data,
+/// 	&TableState::new(),
+/// 	&TableLabels::default(),
+/// 	&virtualizer,
+/// 	|_| (),
+/// 	|_| (),
+/// )
+/// .expect("fixed estimate is valid");
+///
+/// // Filter input + table container (sticky header + virtualized list of 10 rows).
+/// assert_eq!(table.children.len(), 2);
+/// let grid = &table.children[1];
+/// assert_eq!(grid.children.len(), 2);
+/// assert_eq!(grid.children[1].children[0].children.len(), 10);
+/// ```
+#[track_caller]
+pub fn VirtualizedDataTable<T>(
+	columns: &[Column<T>],
+	data: &[T],
+	state: &TableState,
+	labels: &TableLabels,
+	virtualizer: &Virtualizer,
+	on_scroll: impl Fn(f64) + Send + Sync + 'static,
+	on_change: impl Fn(TableState) + Send + Sync + 'static,
+) -> Result<Element, InvalidEstimate> {
+	let table = rows(data, columns, state);
+	let on_change: Arc<dyn Fn(TableState) + Send + Sync> = Arc::new(on_change);
+
+	let body = VirtualList(virtualizer, Axis::Vertical, on_scroll, |item| {
+		if let Some(row) = table.rows.get(item.index) {
+			body_row(columns, row)
+		} else {
+			View().role(Role::Row).class("flex-row")
+		}
+	})?;
+
+	let grid = View()
+		.role(Role::Table)
+		.aria_attr("aria-rowcount", (table.rows.len() + 1).to_string())
+		.class("flex-col flex-1 min-h-0 w-full")
+		.child(header_row(columns, state, &on_change, true))
+		.child(body);
+
+	let filter_field = filter_input(state, labels, &on_change);
+
+	Ok(View()
+		.class("flex-col gap-2 flex-1 min-h-0 w-full")
+		.child(filter_field)
+		.child(grid))
+}
+
+fn filter_input(
+	state: &TableState,
+	labels: &TableLabels,
+	on_change: &Arc<dyn Fn(TableState) + Send + Sync>,
+) -> Element {
+	let state = state.clone();
+	let on_change = Arc::clone(on_change);
+	Element::text_input()
+		.aria_label(labels.filter.clone())
+		.placeholder(labels.filter.clone())
+		.value(state.filter.clone())
+		.on_change(move |text| on_change(for_filter(&state, text)))
+		.class("h-8 rounded-md px-2")
+}
+
+fn body_row<T>(columns: &[Column<T>], row: &T) -> Element {
+	let mut cells = View().role(Role::Row).class("flex-row");
+
+	for column in columns {
+		cells = cells.child(
+			View()
+				.role(Role::Cell)
+				.class(CELL_CLASS)
+				.child(column.render_cell(row)),
+		);
+	}
+
+	cells
+}
+
 /// The header row: one `columnheader` per column. A sortable column's header
-/// holds a button that proposes the next sort, and the sorted column's header
-/// carries `aria-sort` with a visual mark that screen readers skip, since
-/// `aria-sort` already says it.
+/// holds a button that proposes the next sort, and sorted columns carry
+/// `aria-sort` with a visual mark that screen readers skip, since `aria-sort`
+/// already says it.
 fn header_row<T>(
 	columns: &[Column<T>],
 	state: &TableState,
 	on_change: &Arc<dyn Fn(TableState) + Send + Sync>,
+	sticky: bool,
 ) -> Element {
 	// Centered, so plain headers line up with the sort buttons beside them.
-	let mut row = View()
-		.role(Role::Row)
-		.class("flex-row items-center font-semibold");
+	let mut row = View().role(Role::Row).class(if sticky {
+		"flex-row items-center font-semibold sticky top-0 z-10"
+	} else {
+		"flex-row items-center font-semibold"
+	});
 
 	for column in columns {
 		if !column.is_sortable() {
@@ -245,13 +384,7 @@ fn header_row<T>(
 			.class("flex-row items-center gap-1")
 			.child(Element::button(column.header.clone()).on_press(press));
 
-		let direction = state
-			.sorting
-			.as_ref()
-			.filter(|sort| sort.column == column.id)
-			.map(|sort| sort.direction);
-
-		if let Some(direction) = direction {
+		if let Some(direction) = state.sort_direction(&column.id) {
 			let (mark, value) = match direction {
 				SortDirection::Ascending => ("▲", "ascending"),
 				SortDirection::Descending => ("▼", "descending"),

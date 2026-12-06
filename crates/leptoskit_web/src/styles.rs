@@ -381,13 +381,26 @@ pub fn delta_for(element: &Element, root: bool) -> String {
 		);
 	}
 
-	let final_overflow = if props.clip == Some(true) && element.kind != NativeKind::ScrollView {
+	let final_overflow = if props.clip == Some(true)
+		&& element.kind != NativeKind::ScrollView
+		&& style.overflow_x.is_none()
+		&& style.overflow_y.is_none()
+	{
 		"hidden"
 	} else {
 		overflow(element.kind, style.overflow)
 	};
 	if final_overflow != "visible" {
 		property(&mut css, "overflow", final_overflow);
+	}
+	if let Some(ox) = style.overflow_x {
+		property(&mut css, "overflow-x", overflow(element.kind, ox));
+	}
+	if let Some(oy) = style.overflow_y {
+		property(&mut css, "overflow-y", overflow(element.kind, oy));
+	}
+	if let Some(z) = style.z_index.or(props.z_index) {
+		let _ = write!(css, "z-index:{z};");
 	}
 
 	if style.flex_grow != 0.0 {
@@ -506,7 +519,11 @@ fn base(element: &Element, root: bool) -> String {
 	corners(&mut css, &element.props);
 	motion_decl(&mut css, &element.props);
 	text(&mut css, element);
-	if element.props.clip == Some(true) && element.kind != NativeKind::ScrollView {
+	if element.props.clip == Some(true)
+		&& element.kind != NativeKind::ScrollView
+		&& element.style.overflow_x.is_none()
+		&& element.style.overflow_y.is_none()
+	{
 		property(&mut css, "overflow", "hidden");
 	}
 	if element.props.hidden == Some(true) {
@@ -564,6 +581,15 @@ fn box_layout(css: &mut String, element: &Element) {
 		("overflow", overflow(element.kind, style.overflow)),
 	] {
 		property(css, name, value);
+	}
+	if let Some(ox) = style.overflow_x {
+		property(css, "overflow-x", overflow(element.kind, ox));
+	}
+	if let Some(oy) = style.overflow_y {
+		property(css, "overflow-y", overflow(element.kind, oy));
+	}
+	if let Some(z) = style.z_index.or(element.props.z_index) {
+		let _ = write!(css, "z-index:{z};");
 	}
 	let _ = write!(
 		css,
@@ -694,36 +720,62 @@ fn paints(css: &mut String, props: &NativeProps) {
 			write_color(css, name, color);
 		}
 	}
+	let mut shadows = Vec::new();
 	if let Some(widths) = props.border_widths {
-		let shadows = [
+		for (width, x, y) in [
 			(widths.top, 0.0, 1.0),
 			(widths.right, -1.0, 0.0),
 			(widths.bottom, 0.0, -1.0),
 			(widths.left, 1.0, 0.0),
-		]
-		.into_iter()
-		.filter(|(width, ..)| *width > 0.0)
-		.map(|(width, x, y)| {
-			format!(
-				"inset {}px {}px 0 0 var(--lk-border-color)",
-				x * width,
-				y * width
-			)
-		})
-		.collect::<Vec<_>>();
-		if !shadows.is_empty() {
-			property(css, "box-shadow", &shadows.join(","));
+		] {
+			if width > 0.0 {
+				shadows.push(format!(
+					"inset {}px {}px 0 0 var(--lk-border-color)",
+					x * width,
+					y * width
+				));
+			}
 		}
 	} else if let Some(width) = props.border_width {
-		let _ = write!(
-			css,
-			"box-shadow:inset 0 0 0 {width}px var(--lk-border-color);"
-		);
+		shadows.push(format!("inset 0 0 0 {width}px var(--lk-border-color)"));
+	}
+	if let Some(shadow) = props.box_shadow {
+		shadows.push(shadow.to_css());
+	}
+	if !shadows.is_empty() {
+		property(css, "box-shadow", &shadows.join(","));
+	}
+	if let Some(vars) = props.theme_vars.as_ref() {
+		for (name, value) in vars {
+			if leptoskit_native::tailwind::is_valid_css_var_name(name)
+				&& leptoskit_native::tailwind::is_valid_css_var_value(value)
+			{
+				let _ = write!(css, "{name}:{value};");
+			}
+		}
 	}
 }
 
 fn corners(css: &mut String, props: &NativeProps) {
-	if let Some(radius) = props.corner_radius {
+	if let Some(radii) = props.corner_radii {
+		let _ = write!(
+			css,
+			"border-radius:{}px {}px {}px {}px;",
+			radii.top_left, radii.top_right, radii.bottom_right, radii.bottom_left
+		);
+		property(
+			css,
+			"clip-path",
+			&if radii.any() {
+				format!(
+					"inset(0 round {}px {}px {}px {}px)",
+					radii.top_left, radii.top_right, radii.bottom_right, radii.bottom_left
+				)
+			} else {
+				"none".to_owned()
+			},
+		);
+	} else if let Some(radius) = props.corner_radius {
 		let _ = write!(css, "border-radius:{radius}px;");
 		property(
 			css,
@@ -838,11 +890,21 @@ pub fn span_css(span: &TextSpan) -> String {
 	if let Some(background) = span.background {
 		write_color(&mut css, "background-color", background);
 	}
+	if let Some(size) = span.font_size {
+		let _ = write!(css, "font-size:{size}px;");
+	}
 	if let Some(weight) = span.font_weight {
 		property(&mut css, "font-weight", keyword::font_weight(weight));
 	}
 	if let Some(italic) = span.italic {
 		property(&mut css, "font-style", keyword::font_style(italic));
+	}
+	if let Some(underline) = span.underline {
+		property(
+			&mut css,
+			"text-decoration",
+			if underline { "underline" } else { "none" },
+		);
 	}
 	css
 }

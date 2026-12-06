@@ -29,6 +29,7 @@ pub fn position(value: PositionType) -> &'static str {
 		PositionType::Relative => "relative",
 		PositionType::Absolute => "absolute",
 		PositionType::Fixed => "fixed",
+		PositionType::Sticky => "sticky",
 	}
 }
 

@@ -248,3 +248,74 @@ fn labels_translate_the_controls() -> Result<(), TestError> {
 	tester.find(&Finder::text("Página 1 de 2"))?;
 	Ok(())
 }
+
+#[test]
+fn custom_cell_view_sticky_header_and_virtualized_data_table() -> Result<(), TestError> {
+	use leptoskit_native::components::Button;
+	use leptoskit_table::DataTableOptions;
+	use leptoskit_table::DataTableWithOptions;
+	use leptoskit_table::VirtualizedDataTable;
+	use leptoskit_virtual::VirtualOptions;
+	use leptoskit_virtual::Virtualizer;
+
+	let columns = vec![
+		Column::new("name", "Name", |planet: &Planet| planet.name.to_owned())
+			.sortable()
+			.cell_view(|planet| Button(format!("Inspect {}", planet.name))),
+		Column::new("moons", "Moons", |planet: &Planet| planet.moons.to_string())
+			.sort_by(|a, b| a.moons.cmp(&b.moons)),
+	];
+
+	// Custom cell_view renders rich Button controls while sticky_header sets sticky + z-10.
+	let sticky_tree = DataTableWithOptions(
+		&columns,
+		&DATA,
+		&TableState::new(),
+		&TableLabels::default(),
+		&DataTableOptions::new().sticky_header(true),
+		|_| (),
+	);
+	let sticky_header = &sticky_tree.children[1].children[0];
+	assert!(sticky_header.classes().classes().contains("sticky"));
+	assert!(sticky_header.classes().classes().contains("z-10"));
+
+	let cols_for_tester = columns.clone();
+	let tester = WidgetTester::new(
+		move || {
+			DataTable(
+				&cols_for_tester,
+				&DATA,
+				&TableState::new(),
+				&TableLabels::default(),
+				|_| (),
+			)
+		},
+		800.0,
+		600.0,
+	)?;
+	tester.find(&Finder::aria_role(Role::Button, "Inspect Jupiter"))?;
+	tester.find(&Finder::aria_role(Role::Button, "Inspect Mars"))?;
+
+	// VirtualizedDataTable materializes only visible rows out of 50,000.
+	let large: Vec<usize> = (0..50_000).collect();
+	let large_cols = [Column::new("id", "ID", |n: &usize| format!("Row {n}")).sortable()];
+	let mut virtualizer = Virtualizer::new(VirtualOptions::fixed(large.len(), 36.0));
+	virtualizer.set_viewport(360.0);
+	virtualizer.scroll_to(36_000.0); // row 1,000..1,010
+
+	let vtable = VirtualizedDataTable(
+		&large_cols,
+		&large,
+		&TableState::new(),
+		&TableLabels::default(),
+		&virtualizer,
+		|_| (),
+		|_| (),
+	)
+	.expect("valid estimate");
+	let grid = &vtable.children[1];
+	assert!(grid.children[0].classes().classes().contains("sticky"));
+	let rendered_rows = &grid.children[1].children[0].children;
+	assert_eq!(rendered_rows.len(), 10, "only 10 rows built out of 50,000");
+	Ok(())
+}

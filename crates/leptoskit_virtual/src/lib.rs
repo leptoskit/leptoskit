@@ -61,10 +61,14 @@
 // Component builders keep their PascalCase names, like the built-ins.
 #![allow(non_snake_case)]
 
+mod grid;
 mod list;
 mod virtualizer;
 
+pub use grid::VirtualCell;
+pub use grid::VirtualGrid;
 pub use list::Axis;
+pub use list::DynamicVirtualList;
 pub use list::MemoVirtualList;
 pub use list::VirtualList;
 pub use virtualizer::Align;

@@ -4,10 +4,15 @@ use std::cmp::Ordering;
 use std::cmp::Reverse;
 use std::sync::Arc;
 
+use leptoskit_native::Element;
+use leptoskit_native::components::Text;
+
 use crate::SortDirection;
 
 /// How a row's cell reads.
 type CellReader<T> = Arc<dyn Fn(&T) -> String + Send + Sync>;
+/// How a row's cell renders as an element tree.
+type CellView<T> = Arc<dyn Fn(&T) -> Element + Send + Sync>;
 /// How a column compares two rows.
 type RowCompare<T> = Arc<dyn Fn(&T, &T) -> Ordering + Send + Sync>;
 /// How a column matches the global filter.
@@ -21,13 +26,44 @@ enum SortBy<T> {
 	Custom(RowCompare<T>),
 }
 
+/// Precomputed sort key state for one active column in a multi-column sort.
+pub(crate) enum PreparedSort<'a, T> {
+	/// Precomputed text keys, indexed by row position before sorting.
+	Text {
+		keys: Vec<String>,
+		direction: SortDirection,
+	},
+	/// Direct row comparator with its sort direction.
+	Custom {
+		compare: &'a RowCompare<T>,
+		direction: SortDirection,
+	},
+}
+
+impl<T> PreparedSort<'_, T> {
+	/// Compares row indices `left` and `right` within `rows`.
+	pub(crate) fn compare(&self, rows: &[&T], left: usize, right: usize) -> Ordering {
+		match self {
+			Self::Text { keys, direction } => match direction {
+				SortDirection::Ascending => keys[left].cmp(&keys[right]),
+				SortDirection::Descending => keys[right].cmp(&keys[left]),
+			},
+			Self::Custom { compare, direction } => match direction {
+				SortDirection::Ascending => compare(rows[left], rows[right]),
+				SortDirection::Descending => compare(rows[right], rows[left]),
+			},
+		}
+	}
+}
+
 /// One column of a [`Table`](crate): its identity, its header, and how each
-/// row's cell reads, sorts, and filters.
+/// row's cell reads, renders, sorts, and filters.
 ///
 /// A column is data, not state: build the set once and pass it to
 /// [`rows`](crate::rows) and [`DataTable`](crate::DataTable) on every render.
-/// The cell reads a string; sorting and filtering are defined over the row
-/// itself, so they never depend on how a cell happens to format.
+/// The cell reads a string (and may optionally render a rich [`Element`] via
+/// [`cell_view`](Self::cell_view)); sorting and filtering are defined over the
+/// row itself, so they never depend on how a cell happens to format.
 ///
 /// ```
 /// use leptoskit_table::Column;
@@ -54,6 +90,7 @@ pub struct Column<T> {
 	/// The header cell's visible text.
 	pub header: String,
 	cell: CellReader<T>,
+	view: Option<CellView<T>>,
 	sort: Option<SortBy<T>>,
 	filter: Option<FilterRule<T>>,
 }
@@ -64,6 +101,7 @@ impl<T> Clone for Column<T> {
 			id: self.id.clone(),
 			header: self.header.clone(),
 			cell: Arc::clone(&self.cell),
+			view: self.view.as_ref().map(Arc::clone),
 
 			sort: match &self.sort {
 				Some(SortBy::Text) => Some(SortBy::Text),
@@ -83,6 +121,7 @@ impl<T> std::fmt::Debug for Column<T> {
 			.field("id", &self.id)
 			.field("header", &self.header)
 			.field("sortable", &self.sort.is_some())
+			.field("custom_view", &self.view.is_some())
 			.finish_non_exhaustive()
 	}
 }
@@ -99,9 +138,22 @@ impl<T> Column<T> {
 			id: id.into(),
 			header: header.into(),
 			cell: Arc::new(cell),
+			view: None,
 			sort: None,
 			filter: None,
 		}
+	}
+
+	/// Sets a custom element renderer for cells in this column.
+	///
+	/// When set, [`DataTable`](crate::DataTable) and
+	/// [`VirtualizedDataTable`](crate::VirtualizedDataTable) render each cell
+	/// with `render(row)` instead of plain [`Text`], while [`cell_text`](Self::cell_text)
+	/// continues to power sorting and filtering.
+	#[must_use]
+	pub fn cell_view(mut self, render: impl Fn(&T) -> Element + Send + Sync + 'static) -> Self {
+		self.view = Some(Arc::new(render));
+		self
 	}
 
 	/// Makes the column sortable, lexically over its cell text.
@@ -140,6 +192,16 @@ impl<T> Column<T> {
 		(self.cell)(row)
 	}
 
+	/// Renders the cell as a leptoskit [`Element`], using [`cell_view`](Self::cell_view)
+	/// when set or falling back to plain [`Text`] over [`cell_text`](Self::cell_text).
+	#[must_use]
+	pub fn render_cell(&self, row: &T) -> Element {
+		match &self.view {
+			Some(render) => render(row),
+			None => Text(self.cell_text(row)),
+		}
+	}
+
 	/// Whether the row's cell in this column matches the global filter.
 	///
 	/// `query_lowercase` is `query` lowercased once by the caller, so the
@@ -148,6 +210,23 @@ impl<T> Column<T> {
 		match &self.filter {
 			Some(predicate) => predicate(row, query),
 			None => self.cell_text(row).to_lowercase().contains(query_lowercase),
+		}
+	}
+
+	/// Prepares this column for multi-column sorting, precomputing text keys
+	/// once per row so `O(N log N)` comparisons never re-allocate strings.
+	pub(crate) fn prepare_sort<'a>(
+		&'a self,
+		rows: &[&T],
+		direction: SortDirection,
+	) -> Option<PreparedSort<'a, T>> {
+		match &self.sort {
+			Some(SortBy::Text) => Some(PreparedSort::Text {
+				keys: rows.iter().map(|row| self.cell_text(row)).collect(),
+				direction,
+			}),
+			Some(SortBy::Custom(compare)) => Some(PreparedSort::Custom { compare, direction }),
+			None => None,
 		}
 	}
 

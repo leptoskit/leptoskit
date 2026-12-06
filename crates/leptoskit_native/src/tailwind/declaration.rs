@@ -111,6 +111,25 @@ pub(super) enum Track {
 	MinMax(Box<Self>, Box<Self>),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Corner {
+	TopLeft,
+	TopRight,
+	BottomRight,
+	BottomLeft,
+}
+
+impl Corner {
+	fn css(self) -> &'static str {
+		match self {
+			Self::TopLeft => "border-top-left-radius",
+			Self::TopRight => "border-top-right-radius",
+			Self::BottomRight => "border-bottom-right-radius",
+			Self::BottomLeft => "border-bottom-left-radius",
+		}
+	}
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Declaration {
 	Size(SizeField, Length),
@@ -122,6 +141,10 @@ pub(super) enum Declaration {
 	Position(PositionType),
 	BoxSizing(BoxSizing),
 	Overflow(Overflow),
+	/// Horizontal (`overflow-x-*`) or vertical (`overflow-y-*`) overflow.
+	OverflowAxis(Axis, Overflow),
+	/// Stacking order (`z-*`, `-z-*`).
+	ZIndex(i32),
 	FlexDirection(FlexDirection),
 	FlexWrap(FlexWrap),
 	Flex(f32, f32, Length),
@@ -146,6 +169,10 @@ pub(super) enum Declaration {
 	/// the like.
 	EdgeBorderWidth(&'static [Edge], Length),
 	Radius(Length),
+	/// Per-corner radius (`rounded-t-*`, `rounded-tl-*`, …).
+	CornerRadii(&'static [Corner], Length),
+	/// Drop shadow (`shadow-none`, `shadow-sm`, `shadow`, `shadow-md`, …).
+	BoxShadow(Option<crate::props::BoxShadow>),
 	Opacity(f32),
 	/// A transform or animation utility.
 	Motion(super::motion::Motion),
@@ -265,6 +292,7 @@ impl Declaration {
 			| Self::BorderWidth(length)
 			| Self::EdgeBorderWidth(_, length)
 			| Self::Radius(length)
+			| Self::CornerRadii(_, length)
 			| Self::LineHeight(Leading::Length(length))
 			| Self::Motion(super::motion::Motion::Translate(_, length)) => length.uses_viewport(),
 			Self::GridTracks(_, tracks) => tracks.iter().any(Track::uses_viewport),
@@ -277,6 +305,12 @@ impl Declaration {
 	/// `context.safe_area`.
 	pub(super) fn uses_safe_area(&self) -> bool {
 		matches!(self, Self::SafePadding(_, _))
+	}
+
+	/// Whether this declaration references a CSS variable color whose value may
+	/// change between light and dark mode.
+	pub(super) fn uses_var_color(&self) -> bool {
+		matches!(self, Self::Color(_, value) if value.uses_var())
 	}
 
 	/// Whether this declaration changes how an element arranges what it
@@ -365,7 +399,22 @@ impl Declaration {
 			Self::BoxSizing(value) => style.box_sizing = *value,
 			Self::Overflow(value) => {
 				style.overflow = *value;
+				style.overflow_x = None;
+				style.overflow_y = None;
 				props.clip = Some(*value != Overflow::Visible);
+			}
+			Self::OverflowAxis(axis, value) => {
+				match axis {
+					Axis::X => style.overflow_x = Some(*value),
+					Axis::Y => style.overflow_y = Some(*value),
+				}
+				let clips = style.effective_overflow_x() != Overflow::Visible
+					|| style.effective_overflow_y() != Overflow::Visible;
+				props.clip = Some(clips);
+			}
+			Self::ZIndex(value) => {
+				style.z_index = Some(*value);
+				props.z_index = Some(*value);
 			}
 			Self::FlexDirection(value) => style.flex_direction = *value,
 			Self::FlexWrap(value) => style.flex_wrap = *value,
@@ -439,7 +488,7 @@ impl Declaration {
 	fn apply_paint(&self, style: &mut Style, props: &mut NativeProps, context: &StyleContext) {
 		match self {
 			Self::Color(field, value) => {
-				let Some(resolved) = value.resolve() else {
+				let Some(resolved) = value.resolve_for(context.dark) else {
 					return;
 				};
 				match *field {
@@ -491,7 +540,37 @@ impl Declaration {
 
 				props.border_widths = Some(widths);
 			}
-			Self::Radius(value) => props.corner_radius = Some(value.points(context)),
+			Self::Radius(value) => {
+				let radius = value.points(context);
+				props.corner_radius = Some(radius);
+				if let Some(radii) = props
+					.rare
+					.get_mut_if_set()
+					.and_then(|rare| rare.corner_radii.as_mut())
+				{
+					*radii = crate::props::CornerRadii::uniform(radius);
+				}
+			}
+			Self::CornerRadii(corners, value) => {
+				let radius = value.points(context);
+				let mut radii = props.resolved_corner_radii();
+				for &corner in *corners {
+					*match corner {
+						Corner::TopLeft => &mut radii.top_left,
+						Corner::TopRight => &mut radii.top_right,
+						Corner::BottomRight => &mut radii.bottom_right,
+						Corner::BottomLeft => &mut radii.bottom_left,
+					} = radius;
+				}
+				props.corner_radii = Some(radii);
+			}
+			Self::BoxShadow(shadow) => {
+				if let Some(shadow) = shadow {
+					props.box_shadow = Some(*shadow);
+				} else if let Some(rare) = props.rare.get_mut_if_set() {
+					rare.box_shadow = None;
+				}
+			}
 			Self::Opacity(value) => props.opacity = Some(*value),
 			Self::Motion(motion) => motion.apply(props, context),
 			_ => {}
@@ -522,16 +601,18 @@ impl Declaration {
 				write(output, important, "box-sizing", keyword::box_sizing(*value));
 			}
 			Self::Overflow(value) => {
+				write(output, important, "overflow", overflow_css(*value));
+			}
+			Self::OverflowAxis(axis, value) => {
 				write(
 					output,
 					important,
-					"overflow",
-					match value {
-						Overflow::Visible => "visible",
-						Overflow::Hidden => "hidden",
-						Overflow::Scroll => "scroll",
-					},
+					axis.property("overflow-x", "overflow-y"),
+					overflow_css(*value),
 				);
+			}
+			Self::ZIndex(value) => {
+				write(output, important, "z-index", &value.to_string());
 			}
 
 			Self::FlexDirection(value) => {
@@ -763,6 +844,16 @@ impl Declaration {
 
 				write(output, important, "clip-path", &clip);
 			}
+			Self::CornerRadii(corners, value) => {
+				let radius = value.css();
+				for corner in *corners {
+					write(output, important, corner.css(), &radius);
+				}
+			}
+			Self::BoxShadow(shadow) => {
+				let css = shadow.map_or_else(|| "none".to_owned(), crate::props::BoxShadow::to_css);
+				write(output, important, "box-shadow", &css);
+			}
 			Self::Opacity(value) => write(output, important, "opacity", &value.to_string()),
 			Self::Motion(motion) => motion.css(output, important),
 			Self::FontFamily(family) => write(output, important, "font-family", &family.css()),
@@ -786,6 +877,14 @@ impl Declaration {
 			Self::Cursor(cursor) => write(output, important, "cursor", cursor),
 			_ => {}
 		}
+	}
+}
+
+fn overflow_css(value: Overflow) -> &'static str {
+	match value {
+		Overflow::Visible => "visible",
+		Overflow::Hidden => "hidden",
+		Overflow::Scroll => "scroll",
 	}
 }
 

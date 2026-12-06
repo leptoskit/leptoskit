@@ -290,6 +290,10 @@ struct FlatWireNode {
 	corner_radius: Option<f32>,
 	border_width: Option<f32>,
 	border_widths: Option<BorderWidths>,
+	corner_radii: Option<crate::props::CornerRadii>,
+	box_shadow: Option<crate::props::BoxShadow>,
+	z_index: Option<i32>,
+	theme_vars: Option<BTreeMap<String, String>>,
 	border_color: Option<Color>,
 	opacity: Option<f32>,
 	transform: Option<Transform>,
@@ -371,6 +375,10 @@ impl From<FlatWireNode> for WireNode {
 					running: flat.running,
 					drawing: flat.drawing,
 					border_widths: flat.border_widths,
+					corner_radii: flat.corner_radii,
+					box_shadow: flat.box_shadow,
+					z_index: flat.z_index,
+					theme_vars: flat.theme_vars,
 					transform: flat.transform,
 					animation: flat.animation,
 					spans: flat.spans,
@@ -443,6 +451,14 @@ struct RestWireNode<'a> {
 	#[serde(skip_serializing_if = "Option::is_none")]
 	border_widths: Option<BorderWidths>,
 	#[serde(skip_serializing_if = "Option::is_none")]
+	corner_radii: Option<crate::props::CornerRadii>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	box_shadow: Option<crate::props::BoxShadow>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	z_index: Option<i32>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	theme_vars: Option<&'a BTreeMap<String, String>>,
+	#[serde(skip_serializing_if = "Option::is_none")]
 	transform: Option<Transform>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	animation: Option<&'a crate::Animation>,
@@ -490,6 +506,10 @@ struct RestWireNodeOwned {
 	drawing: Option<Drawing>,
 	aria: Option<Box<Aria>>,
 	border_widths: Option<BorderWidths>,
+	corner_radii: Option<crate::props::CornerRadii>,
+	box_shadow: Option<crate::props::BoxShadow>,
+	z_index: Option<i32>,
+	theme_vars: Option<BTreeMap<String, String>>,
 	transform: Option<Transform>,
 	animation: Option<Box<crate::Animation>>,
 	font_family: Option<FontFamily>,
@@ -625,6 +645,10 @@ fn has_rest_fields(
 		running: _,
 		drawing,
 		border_widths,
+		corner_radii,
+		box_shadow,
+		z_index,
+		theme_vars,
 		transform,
 		animation,
 		spans,
@@ -658,6 +682,10 @@ fn has_rest_fields(
 		|| progress.is_some()
 		|| drawing.is_some()
 		|| border_widths.is_some()
+		|| corner_radii.is_some()
+		|| box_shadow.is_some()
+		|| z_index.is_some()
+		|| theme_vars.is_some()
 		|| transform.is_some()
 		|| animation.is_some()
 		|| spans.is_some()
@@ -972,6 +1000,10 @@ fn write_rest(
 			props.aria.as_deref()
 		},
 		border_widths: props.border_widths,
+		corner_radii: props.corner_radii,
+		box_shadow: props.box_shadow,
+		z_index: props.z_index,
+		theme_vars: props.theme_vars.as_ref(),
 		transform: props.transform,
 		animation: props.animation.as_deref(),
 		font_family: props.font_family,
@@ -1306,6 +1338,10 @@ impl WireNode {
 				progress,
 				drawing,
 				border_widths,
+				corner_radii,
+				box_shadow,
+				z_index,
+				theme_vars,
 				transform,
 				animation,
 				spans,

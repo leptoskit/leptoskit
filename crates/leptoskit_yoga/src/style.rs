@@ -129,6 +129,9 @@ pub enum PositionType {
 	/// Out-of-flow. Currently laid out exactly like [`PositionType::Absolute`],
 	/// against the parent's padding box rather than the viewport.
 	Fixed,
+	/// In-flow during layout, then pinned inside its nearest scroll ancestor
+	/// according to `inset` during scrolling and compositing.
+	Sticky,
 }
 
 /// The writing direction of the layout.
@@ -493,6 +496,12 @@ pub struct Style {
 	pub flex_wrap: FlexWrap,
 	/// Overflow behavior, carried through for the backend.
 	pub overflow: Overflow,
+	/// Optional horizontal overflow override (`overflow-x-*`).
+	pub overflow_x: Option<Overflow>,
+	/// Optional vertical overflow override (`overflow-y-*`).
+	pub overflow_y: Option<Overflow>,
+	/// Optional stacking order (`z-*`).
+	pub z_index: Option<i32>,
 	/// Which box dimensions, min/max constraints, and flex basis size.
 	pub box_sizing: BoxSizing,
 	/// Grow factor in the flex algorithm.
@@ -532,7 +541,7 @@ pub struct Style {
 /// Writes only the fields that differ from [`Style::default`]; reading fills
 /// the rest from it. A native guest sends an element's style this way, so a
 /// row that sets a position and an inset sends those two fields, not all
-/// twenty-seven, and the host parses as little.
+/// thirty, and the host parses as little.
 #[cfg(feature = "serde")]
 impl serde::Serialize for Style {
 	#[inline(never)]
@@ -556,6 +565,9 @@ impl serde::Serialize for Style {
 			align_content,
 			flex_wrap,
 			overflow,
+			overflow_x,
+			overflow_y,
+			z_index,
 			box_sizing,
 			flex_grow,
 			flex_shrink,
@@ -604,6 +616,9 @@ impl serde::Serialize for Style {
 			align_content,
 			flex_wrap,
 			overflow,
+			overflow_x,
+			overflow_y,
+			z_index,
 			box_sizing,
 			flex_grow,
 			flex_shrink,
@@ -653,6 +668,9 @@ pub(crate) const DEFAULT: Style = {
 		align_content: Align::Auto,
 		flex_wrap: FlexWrap::NoWrap,
 		overflow: Overflow::Visible,
+		overflow_x: None,
+		overflow_y: None,
+		z_index: None,
 		box_sizing: BoxSizing::BorderBox,
 		flex_grow: 0.0,
 		flex_shrink: 0.0,
@@ -703,6 +721,9 @@ impl PartialEq for Style {
 			align_content,
 			flex_wrap,
 			overflow,
+			overflow_x,
+			overflow_y,
+			z_index,
 			box_sizing,
 			flex_grow,
 			flex_shrink,
@@ -732,6 +753,9 @@ impl PartialEq for Style {
 			&& *align_content == other.align_content
 			&& *flex_wrap == other.flex_wrap
 			&& *overflow == other.overflow
+			&& *overflow_x == other.overflow_x
+			&& *overflow_y == other.overflow_y
+			&& *z_index == other.z_index
 			&& *box_sizing == other.box_sizing
 			&& *flex_grow == other.flex_grow
 			&& *flex_shrink == other.flex_shrink
@@ -772,6 +796,24 @@ impl Style {
 		}
 	}
 
+	/// Effective horizontal overflow (`overflow_x` when set, else `overflow`).
+	#[must_use]
+	pub const fn effective_overflow_x(&self) -> Overflow {
+		match self.overflow_x {
+			Some(overflow) => overflow,
+			None => self.overflow,
+		}
+	}
+
+	/// Effective vertical overflow (`overflow_y` when set, else `overflow`).
+	#[must_use]
+	pub const fn effective_overflow_y(&self) -> Overflow {
+		match self.overflow_y {
+			Some(overflow) => overflow,
+			None => self.overflow,
+		}
+	}
+
 	/// Whether this is [`Style::default`], bit for bit.
 	///
 	/// Faster than `*self == Style::default()`: it compares each field with
@@ -798,6 +840,9 @@ impl Style {
 			align_content,
 			flex_wrap,
 			overflow,
+			overflow_x,
+			overflow_y,
+			z_index,
 			box_sizing,
 			flex_grow,
 			flex_shrink,
@@ -832,6 +877,9 @@ impl Style {
 			&& (*align_content == Align::Auto)
 			&& (*flex_wrap == FlexWrap::NoWrap)
 			&& (*overflow == Overflow::Visible)
+			&& overflow_x.is_none()
+			&& overflow_y.is_none()
+			&& z_index.is_none()
 			&& (*box_sizing == BoxSizing::BorderBox)
 			&& ((flex_grow.to_bits() | flex_shrink.to_bits()) == 0)
 			&& auto(flex_basis)
@@ -853,7 +901,8 @@ impl Style {
 				| border.right.to_bits()
 				| border.bottom.to_bits()
 				| border.left.to_bits())
-				== 0) && grid.is_none()
+				== 0)
+			&& grid.is_none()
 	}
 }
 
@@ -868,7 +917,7 @@ mod tests {
 	}
 
 	/// One change to each field.
-	const CHANGES: [fn(&mut Style); 27] = [
+	const CHANGES: [fn(&mut Style); 30] = [
 		|style| style.display = Display::None,
 		|style| style.position = PositionType::Absolute,
 		|style| style.direction = Direction::Rtl,
@@ -879,6 +928,9 @@ mod tests {
 		|style| style.align_content = Align::Center,
 		|style| style.flex_wrap = FlexWrap::Wrap,
 		|style| style.overflow = Overflow::Hidden,
+		|style| style.overflow_x = Some(Overflow::Scroll),
+		|style| style.overflow_y = Some(Overflow::Hidden),
+		|style| style.z_index = Some(10),
 		|style| style.box_sizing = BoxSizing::ContentBox,
 		|style| style.flex_grow = 1.0,
 		|style| style.flex_shrink = 1.0,

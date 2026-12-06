@@ -1341,6 +1341,26 @@ impl Element {
 		parent: InheritedProps,
 		held: Option<&[usize]>,
 	) -> (Self, bool) {
+		if let Some(vars) = self
+			.props
+			.rare
+			.get_if_set()
+			.and_then(|rare| rare.theme_vars.as_ref())
+		{
+			crate::Theme::with_css_vars(vars, || {
+				self.resolve_inherited_inner(context, parent, held)
+			})
+		} else {
+			self.resolve_inherited_inner(context, parent, held)
+		}
+	}
+
+	fn resolve_inherited_inner(
+		&self,
+		context: &StyleContext,
+		parent: InheritedProps,
+		held: Option<&[usize]>,
+	) -> (Self, bool) {
 		let mut element = self.resolve_own(context, parent, held);
 		let uses_aria = element.declares_relationships();
 		let child_parent = InheritedProps::from_props(&element.props);
@@ -2184,35 +2204,6 @@ impl Element {
 			keying,
 			memo,
 		} = self;
-		let Style {
-			display,
-			position,
-			direction,
-			flex_direction,
-			justify_content,
-			align_items,
-			align_self,
-			align_content,
-			flex_wrap,
-			overflow,
-			box_sizing,
-			flex_grow,
-			flex_shrink,
-			flex_basis,
-			gap,
-			width,
-			height,
-			min_width,
-			max_width,
-			min_height,
-			max_height,
-			aspect_ratio,
-			inset,
-			margin,
-			padding,
-			border,
-			grid,
-		} = style;
 		let NativeProps {
 			text,
 			source: media_source,
@@ -2242,32 +2233,6 @@ impl Element {
 			kind,
 			keying,
 			memo,
-			display,
-			position,
-			direction,
-			flex_direction,
-			justify_content,
-			align_items,
-			align_self,
-			align_content,
-			flex_wrap,
-			overflow,
-			box_sizing,
-			flex_grow,
-			flex_shrink,
-			flex_basis,
-			gap,
-			width,
-			height,
-			min_width,
-			max_width,
-			min_height,
-			max_height,
-			aspect_ratio,
-			inset,
-			margin,
-			padding,
-			border,
 			color,
 			background,
 			enabled,
@@ -2285,6 +2250,8 @@ impl Element {
 			text_align,
 			text_direction
 		);
+
+		let style_grid_none = Self::style_owns_nothing(style);
 		#[cfg(feature = "devtools")]
 		frees_nothing!(source, component);
 
@@ -2293,7 +2260,7 @@ impl Element {
 		#[cfg(not(feature = "devtools"))]
 		let applied = true;
 
-		grid.is_none()
+		style_grid_none
 			&& text.is_none()
 			&& media_source.is_none()
 			&& accessibility_label.is_none()
@@ -2307,6 +2274,84 @@ impl Element {
 			&& bindings.is_none()
 			&& region.is_none()
 			&& applied
+	}
+
+	#[cfg(any(target_arch = "wasm32", test))]
+	fn style_owns_nothing(style: &Style) -> bool {
+		macro_rules! frees_nothing {
+			($($field:expr),* $(,)?) => {
+				$(frees_nothing($field);)*
+			};
+		}
+
+		const fn frees_nothing<T>(_: &T) {
+			const { assert!(!std::mem::needs_drop::<T>()) }
+		}
+
+		let Style {
+			display,
+			position,
+			direction,
+			flex_direction,
+			justify_content,
+			align_items,
+			align_self,
+			align_content,
+			flex_wrap,
+			overflow,
+			overflow_x,
+			overflow_y,
+			z_index,
+			box_sizing,
+			flex_grow,
+			flex_shrink,
+			flex_basis,
+			gap,
+			width,
+			height,
+			min_width,
+			max_width,
+			min_height,
+			max_height,
+			aspect_ratio,
+			inset,
+			margin,
+			padding,
+			border,
+			grid,
+		} = style;
+		frees_nothing!(
+			display,
+			position,
+			direction,
+			flex_direction,
+			justify_content,
+			align_items,
+			align_self,
+			align_content,
+			flex_wrap,
+			overflow,
+			overflow_x,
+			overflow_y,
+			z_index,
+			box_sizing,
+			flex_grow,
+			flex_shrink,
+			flex_basis,
+			gap,
+			width,
+			height,
+			min_width,
+			max_width,
+			min_height,
+			max_height,
+			aspect_ratio,
+			inset,
+			margin,
+			padding,
+			border
+		);
+		grid.is_none()
 	}
 
 	/// Whether this element stands for a committed one, as [`kept`](Self::kept)
@@ -3208,6 +3253,30 @@ impl Element {
 		self
 	}
 
+	/// Rounds each corner independently (top-left, top-right, bottom-right,
+	/// bottom-left), taking precedence over [`corner_radius`](Self::corner_radius).
+	#[must_use]
+	pub fn corner_radii(mut self, radii: crate::CornerRadii) -> Self {
+		self.props.corner_radii = Some(radii);
+		self
+	}
+
+	/// Draws an elevation drop shadow behind the widget.
+	#[must_use]
+	pub fn box_shadow(mut self, shadow: crate::BoxShadow) -> Self {
+		self.props.box_shadow = Some(shadow);
+		self
+	}
+
+	/// Sets the stacking order (`z-index`) among sibling widgets.
+	#[must_use]
+	pub fn z_index(mut self, z: i32) -> Self {
+		let clamped = z.clamp(-100_000, 100_000);
+		self.style.z_index = Some(clamped);
+		self.props.z_index = Some(clamped);
+		self
+	}
+
 	/// Draws a border stroke of the given width and color.
 	///
 	/// The stroke is visual only; set the style's `border` as well when it
@@ -3799,6 +3868,10 @@ fn has_no_props_other_than_text(props: &NativeProps) -> bool {
 		running,
 		drawing,
 		border_widths,
+		corner_radii,
+		box_shadow,
+		z_index,
+		theme_vars,
 		transform,
 		animation,
 		spans,
@@ -3846,6 +3919,10 @@ fn has_no_props_other_than_text(props: &NativeProps) -> bool {
 		&& corner_radius.is_none()
 		&& border_width.is_none()
 		&& border_widths.is_none()
+		&& corner_radii.is_none()
+		&& box_shadow.is_none()
+		&& z_index.is_none()
+		&& theme_vars.is_none()
 		&& border_color.is_none()
 		&& opacity.is_none()
 		&& transform.is_none()

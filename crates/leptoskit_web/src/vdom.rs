@@ -669,6 +669,8 @@ fn compile_element_node(
 	let base = styles::delta_for(&element, inherited.root);
 	let scrolls = element.kind == NativeKind::ScrollView
 		|| element.style.overflow == Overflow::Scroll
+		|| element.style.overflow_x == Some(Overflow::Scroll)
+		|| element.style.overflow_y == Some(Overflow::Scroll)
 		|| element.classes().may_scroll();
 	let styles_active = element.classes().active_class().is_some();
 	let motion = element
@@ -934,7 +936,17 @@ fn compile_element_node(
 
 fn compile_span(span: TextSpan) -> VNode {
 	let style = styles::span_css(&span);
-	let mut el = VElement::new("span");
+	let safe_href = span
+		.href
+		.filter(|href| leptoskit_native::props::is_safe_href(href));
+	let mut el = if safe_href.is_some() {
+		VElement::new("a")
+	} else {
+		VElement::new("span")
+	};
+	if let Some(href) = safe_href {
+		el.set_attr("href", href);
+	}
 	if !style.is_empty() {
 		el.set_attr("style", style);
 	}
@@ -1740,8 +1752,9 @@ pub fn diff_node(old: &VNode, new: &VNode) -> Option<NodePatch> {
 			// in the same context: a parent that disables or hides its children
 			// changes what a memoized child shows.
 			if let (Some(ha), Some(hb)) = (a.memo_hash, b.memo_hash)
-				&& ha == hb && a.keepable.map(|keepable| keepable.inherited)
-				== b.keepable.map(|keepable| keepable.inherited)
+				&& ha == hb
+				&& a.keepable.map(|keepable| keepable.inherited)
+					== b.keepable.map(|keepable| keepable.inherited)
 			{
 				return None;
 			}

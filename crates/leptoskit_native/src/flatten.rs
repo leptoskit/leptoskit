@@ -106,6 +106,11 @@ pub fn is_layout_only(kind: NativeKind, props: &NativeProps) -> bool {
 		running,
 		drawing,
 		border_widths,
+		corner_radii,
+		box_shadow,
+		z_index,
+		// Theme vars are web CSS custom properties; native resolves colors before flatten.
+		theme_vars: _,
 		transform,
 		animation,
 		spans,
@@ -155,6 +160,9 @@ pub fn is_layout_only(kind: NativeKind, props: &NativeProps) -> bool {
 		&& corner_radius.is_none()
 		&& border_width.is_none()
 		&& border_widths.is_none()
+		&& corner_radii.is_none()
+		&& box_shadow.is_none()
+		&& z_index.is_none()
 		&& border_color.is_none()
 		&& opacity.is_none()
 		&& transform.is_none()

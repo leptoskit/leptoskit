@@ -205,6 +205,24 @@ fn every_prop() -> NativeProps {
 				bottom: 0.0,
 				left: 4.0,
 			}),
+			corner_radii: Some(crate::CornerRadii {
+				top_left: 8.0,
+				top_right: 8.0,
+				bottom_right: 0.0,
+				bottom_left: 4.0,
+			}),
+			box_shadow: Some(crate::BoxShadow::new(
+				0.0,
+				4.0,
+				6.0,
+				-1.0,
+				Color::rgba(0, 0, 0, 31),
+			)),
+			z_index: Some(20),
+			theme_vars: Some(BTreeMap::from([(
+				"--brand".to_owned(),
+				"#2563ebff".to_owned(),
+			)])),
 			transform: Some(transform),
 			animation: Some(Box::new(Animation {
 				transition: Some(Transition::timing(150.0, Easing::Linear).delay(20.0)),
@@ -224,8 +242,13 @@ fn every_prop() -> NativeProps {
 				..Animation::default()
 			})),
 			spans: Some(vec![
-				TextSpan::new("The dead market ").color(Color(0xFFFF_FFFF)),
-				TextSpan::new("did not stay dead.").background(Color(0x0000_00FF)),
+				TextSpan::new("The dead market ")
+					.color(Color(0xFFFF_FFFF))
+					.font_size(18.0)
+					.underline(),
+				TextSpan::new("did not stay dead.")
+					.background(Color(0x0000_00FF))
+					.href("https://leptoskit.dev"),
 			]),
 			focused: Some(true),
 			focus_request: Some(11),
