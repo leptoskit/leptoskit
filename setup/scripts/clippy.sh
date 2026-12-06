@@ -96,10 +96,12 @@ wasm() {
 	wasm_group "every feature, library" "${wasm_library[@]/#/--package=}" --all-features --lib
 	wasm_group "default features, library" "${wasm_default_library[@]/#/--package=}" --lib
 	wasm_group "default features, every target" "${wasm_default[@]/#/--package=}" --all-targets
-	# The DevTools interface is its own workspace, and a browser client only;
-	# its `extension` feature builds the browser DevTools panel instead.
-	wasm_group "the DevTools interface" --manifest-path devtools/Cargo.toml --lib
+	# The DevTools interface is its own workspace: a browser client (`web`),
+	# the browser DevTools panel (`extension`), and the standalone desktop
+	# debugger guest (`native`).
+	wasm_group "the DevTools interface" --manifest-path devtools/Cargo.toml --lib --features web
 	wasm_group "the DevTools panel" --manifest-path devtools/Cargo.toml --lib --features extension
+	wasm_group "the DevTools desktop guest" --manifest-path devtools/Cargo.toml --lib --features native
 	# The DevTools web agent and its hooks; the `host` agent is native only.
 	wasm_group "the DevTools web agent" --package=leptoskit_devtools --no-default-features --features web,query,form --lib
 	# The RPC client, once per way it reaches the server: its server features

@@ -10,7 +10,9 @@ use leptoskit_devtools_protocol::Capability;
 use leptoskit_devtools_protocol::Node;
 use leptoskit_devtools_protocol::Value;
 
+use crate::hub;
 use crate::model::Connection;
+use crate::model::Desktop;
 use crate::model::Live;
 use crate::model::Model;
 use crate::model::Moment;
@@ -52,16 +54,136 @@ pub fn page() -> Element {
 /// The interface for `model`.
 #[must_use]
 pub fn screen(model: &Model) -> Element {
+	let body = match &model.desktop {
+		Some(desktop) if desktop.editing || model.hub.is_none() => connect_screen(model, desktop),
+		_ => View()
+			.class("flex-1 flex-row min-h-0")
+			.children((!model.embed).then(|| sidebar(model)))
+			.child(tree_column(model))
+			.child(panel_column(model)),
+	};
+
 	View()
 		.class(PAGE)
 		.child(header(model))
 		.children(model.notice.as_deref().map(notice))
+		.child(body)
+}
+
+fn connect_screen(model: &Model, desktop: &Desktop) -> Element {
+	ConnectScreen(ConnectScreenProps {
+		address: desktop.address.clone(),
+		draft: desktop.draft.clone(),
+		connection: model.connection.clone(),
+		hub_version: model.hub.as_ref().map(|hub| hub.version.clone()),
+		error: desktop.error.clone(),
+		can_return: desktop.editing && model.hub.is_some(),
+	})
+}
+
+/// Props for [`ConnectScreen`].
+#[derive(Props)]
+struct ConnectScreenProps {
+	address: String,
+	draft: String,
+	connection: Connection,
+	hub_version: Option<String>,
+	error: Option<String>,
+	can_return: bool,
+}
+
+/// Standalone desktop connect screen: hub address field, connection state, and
+/// instructions for starting a hub when none answers.
+#[component]
+fn ConnectScreen(props: ConnectScreenProps) -> Element {
+	let parsed = hub::native::parse_hub_address(&props.draft);
+	let valid = parsed.is_ok();
+	let status_text = match (&props.connection, &props.hub_version) {
+		(Connection::Connecting, _) => format!("Connecting to {}…", props.address),
+		(Connection::Live, Some(version)) => {
+			format!("Connected to leptoskit {version} at {}", props.address)
+		}
+		(Connection::Live, None) => format!("Connected to {}", props.address),
+		(Connection::Lost, _) => format!("No hub answered at {}", props.address),
+	};
+	let hint = parsed.err().map(str::to_owned).or(props.error);
+	let missing_hub = props.connection == Connection::Lost || props.hub_version.is_none();
+
+	View()
+		.test_id("connect-screen")
+		.class("flex-1 items-center justify-center p-6")
 		.child(
 			View()
-				.class("flex-1 flex-row min-h-0")
-				.children((!model.embed).then(|| sidebar(model)))
-				.child(tree_column(model))
-				.child(panel_column(model)),
+				.class(format!("w-full max-w-lg gap-4 rounded border p-5 {LINE}"))
+				.child(
+					View()
+						.class("gap-1")
+						.child(
+							Heading(2, "Connect to a DevTools hub")
+								.class("text-base font-semibold"),
+						)
+						.child(Status(status_text).class(QUIET)),
+				)
+				.child(
+					View()
+						.class("gap-2")
+						.child(Text("Hub address").class(LABEL))
+						.child(
+							View()
+								.class("flex-row items-center gap-2")
+								.child(
+									TextInput()
+										.class(FIELD)
+										.class("flex-1")
+										.accessibility_label("Hub address")
+										.placeholder(hub::native::DEFAULT_ADDRESS)
+										.value(props.draft)
+										.on_change(store::edit_hub_address),
+								)
+								.child(
+									Button("Connect")
+										.class(if valid { CONTROL_ON } else { CONTROL })
+										.enabled(valid)
+										.on_press(store::connect_hub),
+								)
+								.children(props.can_return.then(|| {
+									Button("Back").class(CONTROL).on_press(store::close_connect)
+								})),
+						)
+						.children(hint.map(|message| {
+							Text(message).class("text-xs text-amber-700 dark:text-amber-300")
+						})),
+				)
+				.children(missing_hub.then(|| {
+					View()
+						.class(CARD)
+						.child(Text("Start a hub").class(LABEL))
+						.child(
+							Text(
+								"Run leptoskit dev in your app's folder to start the DevTools hub:",
+							)
+							.class("text-xs"),
+						)
+						.child(
+							View()
+								.class("rounded bg-slate-50 p-2 dark:bg-slate-900")
+								.child(Text("leptoskit dev").class("text-xs font-semibold")),
+						)
+						.child(
+							Text(format!(
+								"It listens at {} by default (use --devtools-port to change it). \
+								 The debugger connects automatically as soon as the hub answers.",
+								hub::native::DEFAULT_ADDRESS,
+							))
+							.class(QUIET),
+						)
+						.children((props.connection == Connection::Lost).then(|| {
+							Button("Retry now")
+								.class(CONTROL)
+								.class("self-start")
+								.on_press(store::retry_hub)
+						}))
+				})),
 		)
 }
 
@@ -72,20 +194,38 @@ fn header(model: &Model) -> Element {
 		Connection::Lost => "reconnecting…",
 	};
 
+	let title = if model.desktop.is_some() {
+		"leptoskit debugger"
+	} else {
+		"leptoskit devtools"
+	};
+
 	let version = model
 		.hub
 		.as_ref()
 		.map(|hub| format!("leptoskit {}", hub.version))
 		.unwrap_or_default();
 
+	let desktop_bar = model.desktop.as_ref().map(|desktop| {
+		View()
+			.class("flex-1 flex-row items-center justify-end gap-2")
+			.child(Text(desktop.address.clone()).class(QUIET))
+			.children((!desktop.editing && model.hub.is_some()).then(|| {
+				Button("Change hub")
+					.class(CONTROL)
+					.on_press(store::open_connect)
+			}))
+	});
+
 	View()
 		.class(format!(
 			"flex-row flex-wrap items-center gap-3 border-b px-3 py-2 {LINE}"
 		))
-		.child(Text("leptoskit devtools").class("text-sm font-semibold"))
+		.child(Text(title).class("text-sm font-semibold"))
 		.child(Text(version).class(QUIET))
 		.child(Status(status).class(QUIET))
 		.children(model.embed.then(|| session_chips(model)))
+		.children(desktop_bar)
 }
 
 /// The sessions as a row of chips, for the panel, which has no sidebar.
