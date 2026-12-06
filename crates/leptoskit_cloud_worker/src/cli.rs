@@ -573,7 +573,8 @@ fn validate_build_sandbox(
 			if !has_build_sandbox && !has_builder_runner {
 				return Err(CommandError::Usage(
 					"LEPTOSKIT_CLOUD_BUILDER_SANDBOX_PROFILE=external-microvm requires \
-					 --build-sandbox or LEPTOSKIT_CLOUD_BUILDER_SANDBOX_RUNNER"
+					 --build-sandbox or LEPTOSKIT_CLOUD_BUILDER_SANDBOX_RUNNER; refusing to run \
+					 tenant builds unsandboxed"
 						.to_owned(),
 				));
 			}
@@ -1256,6 +1257,76 @@ mod tests {
 				.contains("--build-cache-max-used-percent"),
 			"{refused}"
 		);
+	}
+
+	#[test]
+	fn a_promised_build_sandbox_profile_needs_a_mechanism_the_worker_has() {
+		let Command::Run(arguments) =
+			Command::parse_from(["leptoskit-cloud-worker", "run", "--state", "/tmp/state"])
+		else {
+			panic!("expected Run");
+		};
+
+		// Delivered pod profiles are honoured for the built-in builder; bare
+		// runs with no profile and no sandbox fail closed unless opted out.
+		assert!(validate_build_sandbox(&arguments, None, None).is_err());
+		assert!(validate_build_sandbox(&arguments, Some("rootless-buildkit"), None).is_ok());
+		assert!(validate_build_sandbox(&arguments, Some("hardened-container"), None).is_ok());
+		assert!(validate_build_sandbox(&arguments, Some(""), None).is_err());
+
+		// A profile that needs a runner is refused without one: a silently
+		// unsandboxed tenant build is the failure this guards against.
+		let refused = validate_build_sandbox(&arguments, Some("external-microvm"), None)
+			.expect_err("external-microvm without a mechanism must be refused");
+		assert!(
+			refused
+				.to_string()
+				.contains("LEPTOSKIT_CLOUD_BUILDER_SANDBOX_PROFILE")
+				&& refused.to_string().contains("unsandboxed"),
+			"{refused}"
+		);
+		assert!(validate_build_sandbox(&arguments, Some("something-new"), None).is_err());
+
+		// `--build-sandbox` honours the profile; the runner variable does
+		// too, but only for the built-in builder, which is the only path it
+		// is forwarded on.
+		assert!(
+			validate_build_sandbox(
+				&arguments,
+				Some("external-microvm"),
+				Some("/usr/local/bin/lk-microvm-run")
+			)
+			.is_ok()
+		);
+		let Command::Run(custom) = Command::parse_from([
+			"leptoskit-cloud-worker",
+			"run",
+			"--state",
+			"/tmp/state",
+			"--build-command",
+			"/usr/local/bin/custom-builder",
+		]) else {
+			panic!("expected Run");
+		};
+		assert!(
+			validate_build_sandbox(
+				&custom,
+				Some("external-microvm"),
+				Some("/usr/local/bin/lk-microvm-run")
+			)
+			.is_err()
+		);
+
+		let Command::Run(arguments) = Command::parse_from([
+			"leptoskit-cloud-worker",
+			"run",
+			"--state",
+			"/tmp/state",
+			"--build-sandbox=bwrap",
+		]) else {
+			panic!("expected Run");
+		};
+		assert!(validate_build_sandbox(&arguments, Some("external-microvm"), None).is_ok());
 	}
 
 	#[test]
