@@ -122,18 +122,14 @@ async fn reach(admin: &Admin, me: &SignedIn, screen: &Screen, here: &str) -> Rea
 		return Reach::NotConfigured;
 	}
 
-	match inner
+	if let Ok(None) = inner
 		.auth
 		.provider_access_token(me.account, access::PROVIDER)
 		.await
 	{
-		Ok(None) => {
-			return Reach::SignInAgain(crate::fresh::path(here).unwrap_or_else(|| here.to_owned()));
-		}
-		// A token, or a failure the screen says in its own words when it
-		// asks.
-		Ok(Some(_)) | Err(_) => {}
+		return Reach::SignInAgain(crate::fresh::path(here).unwrap_or_else(|| here.to_owned()));
 	}
+	// A token, or a failure the screen says in its own words when it asks.
 
 	// A main site without organizations has no routes for them: say so,
 	// rather than let the screen fail to find them.
@@ -320,7 +316,7 @@ async fn pass_on(
 	};
 	let answer = match send(&admin, &me, change, &path_and_query, &body).await {
 		Ok(answer) => answer,
-		Err(response) => return response,
+		Err(response) => return *response,
 	};
 	let data: Value = serde_json::from_slice(&answer.body).unwrap_or(Value::Null);
 
@@ -367,7 +363,7 @@ async fn send(
 	change: bool,
 	path_and_query: &str,
 	body: &[u8],
-) -> Result<ProviderResponse, Response> {
+) -> Result<ProviderResponse, Box<Response>> {
 	let inner = admin.inner();
 	let token = match inner
 		.auth
@@ -375,13 +371,13 @@ async fn send(
 		.await
 	{
 		Ok(Some(token)) => token,
-		Ok(None) => return Err(sign_in_again()),
+		Ok(None) => return Err(Box::new(sign_in_again())),
 		Err(error) => {
-			return Err(server::problem(
+			return Err(Box::new(server::problem(
 				StatusCode::BAD_GATEWAY,
 				"main_site",
 				&error.to_string(),
-			));
+			)));
 		}
 	};
 	let mut sent = vec![
@@ -409,11 +405,11 @@ async fn send(
 		})
 		.await
 		.map_err(|error| {
-			server::problem(
+			Box::new(server::problem(
 				StatusCode::BAD_GATEWAY,
 				"main_site",
 				&format!("The main site didn't answer: {error}"),
-			)
+			))
 		})
 }
 
