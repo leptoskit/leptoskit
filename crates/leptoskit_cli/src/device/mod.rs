@@ -22,6 +22,7 @@ use anyhow::bail;
 use clap::Args;
 use clap::Subcommand;
 use clap::ValueEnum;
+use leptoskit_testing::control::Appearance;
 use leptoskit_testing::control::Browser;
 use leptoskit_testing::control::Document;
 use leptoskit_testing::control::Injector;
@@ -145,6 +146,59 @@ pub enum DeviceCommand {
 		#[command(flatten)]
 		target: TargetArgs,
 	},
+	/// Reads a compact screen tree with refs (`@e1`, `@e2`, …) that `tap` and
+	/// `enter-text` can target via `--locator-ref`.
+	Snapshot {
+		#[command(flatten)]
+		target: TargetArgs,
+		/// Print only actionable elements.
+		#[arg(long)]
+		interactive: bool,
+		/// Maximum kept tree depth.
+		#[arg(long)]
+		depth: Option<u32>,
+		/// Return `unchanged hash=<hex>` without writing an artifact when the
+		/// screen hash matches.
+		#[arg(long)]
+		unchanged_since: Option<String>,
+		/// On Android, read through an Appium driver session instead of `adb`.
+		#[arg(long)]
+		driver: bool,
+		/// Print the full JSON outcome instead of the snapshot text.
+		#[arg(long)]
+		json: bool,
+	},
+	/// Opens a URL or deep link on an Android device or iOS simulator.
+	OpenUrl {
+		/// What to drive; inferred from `--device` when omitted.
+		#[arg(long, value_enum)]
+		kind: Option<DeviceKindArg>,
+		/// The simulator UDID, device UDID, or adb serial.
+		#[arg(long)]
+		device: Option<String>,
+		/// Configured remote machine name; omit to infer from `--device` or target locally.
+		#[arg(long)]
+		remote: Option<String>,
+		/// The URL to open.
+		#[arg(long)]
+		url: String,
+	},
+	/// Sets light or dark appearance on an Android device or iOS simulator.
+	Appearance {
+		#[command(flatten)]
+		target: TargetArgs,
+		/// Target color mode (`light` or `dark`).
+		#[arg(long, value_enum)]
+		mode: AppearanceArg,
+	},
+	/// Clears an installed Android app's stored data (`pm clear`).
+	ClearAppData {
+		#[command(flatten)]
+		target: TargetArgs,
+		/// The Android package name.
+		#[arg(long)]
+		identifier: String,
+	},
 	/// Launches an installed app by bundle id or package.
 	StartApp {
 		#[command(flatten)]
@@ -222,6 +276,9 @@ pub struct LocatorArgs {
 	/// An explicit `XPath` into the native tree or the DOM.
 	#[arg(long)]
 	pub locator_xpath: Option<String>,
+	/// A ref from the last `snapshot` (`e3` or `@e3`); supported by `tap` and `enter-text`.
+	#[arg(long)]
+	pub locator_ref: Option<String>,
 }
 
 impl LocatorArgs {
@@ -247,6 +304,10 @@ impl LocatorArgs {
 				locator_xpath: Some(value),
 				..
 			} => Locator::Xpath(value.clone()),
+			Self {
+				locator_ref: Some(value),
+				..
+			} => Locator::Ref(value.clone()),
 			_ => unreachable!("clap requires exactly one locator flag"),
 		}
 	}
@@ -316,6 +377,24 @@ impl From<DeviceKindArg> for TargetKind {
 			DeviceKindArg::Windows => Self::Windows,
 			DeviceKindArg::Linux => Self::Linux,
 			DeviceKindArg::Web => Self::Web,
+		}
+	}
+}
+
+/// The CLI mirror of [`Appearance`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum AppearanceArg {
+	/// Light appearance.
+	Light,
+	/// Dark appearance.
+	Dark,
+}
+
+impl From<AppearanceArg> for Appearance {
+	fn from(mode: AppearanceArg) -> Self {
+		match mode {
+			AppearanceArg::Light => Self::Light,
+			AppearanceArg::Dark => Self::Dark,
 		}
 	}
 }
@@ -572,8 +651,37 @@ pub fn run(command: DeviceCommand) -> Result<()> {
 		}
 		DeviceCommand::Remote { command } => remote::run(command),
 		command @ DeviceCommand::Sanity { .. } => execute_sanity(command),
+		command @ DeviceCommand::Snapshot { .. } => execute_snapshot(command),
 		other => execute(&document(other)?),
 	}
+}
+
+/// Runs `device snapshot`, printing the snapshot text itself on stdout unless
+/// `--json` is passed.
+fn execute_snapshot(command: DeviceCommand) -> Result<()> {
+	let json = matches!(command, DeviceCommand::Snapshot { json: true, .. });
+	let built = document(command)?;
+	if json {
+		return execute(&built);
+	}
+	let configured = config::load_remotes()?;
+	let outcome = leptoskit_testing::control::run_with_remotes(&built, &configured);
+	if !outcome.passed {
+		let message = outcome
+			.error
+			.unwrap_or_else(|| "snapshot failed".to_owned());
+		eprintln!("{message}");
+		std::process::exit(1);
+	}
+	if let Some(text) = outcome
+		.steps
+		.first()
+		.and_then(|step| step.value.as_ref())
+		.and_then(serde_json::Value::as_str)
+	{
+		println!("{text}");
+	}
+	Ok(())
 }
 
 /// Prints the sanity suite's coverage beside the step outcome, as one JSON
@@ -635,23 +743,27 @@ fn command_local_only(command: &DeviceCommand) -> bool {
 		| DeviceCommand::ExpectVisible { target, .. }
 		| DeviceCommand::ExpectText { target, .. }
 		| DeviceCommand::Source { target, .. }
+		| DeviceCommand::Snapshot { target, .. }
+		| DeviceCommand::Appearance { target, .. }
+		| DeviceCommand::ClearAppData { target, .. }
 		| DeviceCommand::StartApp { target, .. }
 		| DeviceCommand::StopApp { target, .. }
 		| DeviceCommand::Logs { target, .. }
 		| DeviceCommand::Install { target, .. }
 		| DeviceCommand::Open { target, .. }
 		| DeviceCommand::Sanity { target, .. } => target.local,
-		DeviceCommand::List { .. } | DeviceCommand::Remote { .. } | DeviceCommand::Run { .. } => {
-			false
-		}
+		DeviceCommand::OpenUrl { .. }
+		| DeviceCommand::List { .. }
+		| DeviceCommand::Remote { .. }
+		| DeviceCommand::Run { .. } => false,
 	}
 }
 
 fn command_remote_filter(command: &DeviceCommand) -> Option<&str> {
 	match command {
-		DeviceCommand::Boot { remote, .. } | DeviceCommand::Shutdown { remote, .. } => {
-			remote.as_deref()
-		}
+		DeviceCommand::Boot { remote, .. }
+		| DeviceCommand::Shutdown { remote, .. }
+		| DeviceCommand::OpenUrl { remote, .. } => remote.as_deref(),
 		DeviceCommand::Screenshot { target, .. }
 		| DeviceCommand::Tap { target, .. }
 		| DeviceCommand::EnterText { target, .. }
@@ -659,6 +771,9 @@ fn command_remote_filter(command: &DeviceCommand) -> Option<&str> {
 		| DeviceCommand::ExpectVisible { target, .. }
 		| DeviceCommand::ExpectText { target, .. }
 		| DeviceCommand::Source { target, .. }
+		| DeviceCommand::Snapshot { target, .. }
+		| DeviceCommand::Appearance { target, .. }
+		| DeviceCommand::ClearAppData { target, .. }
 		| DeviceCommand::StartApp { target, .. }
 		| DeviceCommand::StopApp { target, .. }
 		| DeviceCommand::Logs { target, .. }
@@ -678,6 +793,7 @@ fn needs_inventory(command: &DeviceCommand) -> bool {
 			false
 		}
 		DeviceCommand::Boot { .. } | DeviceCommand::Shutdown { .. } => true,
+		DeviceCommand::OpenUrl { kind, device, .. } => kind.is_none() && device.is_some(),
 		DeviceCommand::Screenshot { target, .. }
 		| DeviceCommand::Tap { target, .. }
 		| DeviceCommand::EnterText { target, .. }
@@ -685,6 +801,9 @@ fn needs_inventory(command: &DeviceCommand) -> bool {
 		| DeviceCommand::ExpectVisible { target, .. }
 		| DeviceCommand::ExpectText { target, .. }
 		| DeviceCommand::Source { target, .. }
+		| DeviceCommand::Snapshot { target, .. }
+		| DeviceCommand::Appearance { target, .. }
+		| DeviceCommand::ClearAppData { target, .. }
 		| DeviceCommand::StartApp { target, .. }
 		| DeviceCommand::StopApp { target, .. }
 		| DeviceCommand::Logs { target, .. }
@@ -772,6 +891,56 @@ pub fn document_with(command: DeviceCommand, inventory: &inventory::Inventory) -
 			schema_version: SCHEMA_VERSION,
 			target: target.resolve_with(inventory)?,
 			steps: vec![Step::Source],
+		}),
+		DeviceCommand::Snapshot {
+			target,
+			interactive,
+			depth,
+			unchanged_since,
+			driver,
+			json: _,
+		} => Ok(Document {
+			schema_version: SCHEMA_VERSION,
+			target: target.resolve_with(inventory)?,
+			steps: vec![Step::Snapshot {
+				interactive,
+				depth,
+				unchanged_since,
+				driver,
+			}],
+		}),
+		DeviceCommand::OpenUrl {
+			kind,
+			device,
+			remote,
+			url,
+		} => {
+			let target_args = TargetArgs {
+				kind,
+				device,
+				remote,
+				local: false,
+				app: None,
+				url: None,
+				browser: None,
+				endpoint: None,
+				headful: false,
+			};
+			Ok(Document {
+				schema_version: SCHEMA_VERSION,
+				target: target_args.resolve_with(inventory)?,
+				steps: vec![Step::OpenUrl { url }],
+			})
+		}
+		DeviceCommand::Appearance { target, mode } => Ok(Document {
+			schema_version: SCHEMA_VERSION,
+			target: target.resolve_with(inventory)?,
+			steps: vec![Step::SetAppearance { mode: mode.into() }],
+		}),
+		DeviceCommand::ClearAppData { target, identifier } => Ok(Document {
+			schema_version: SCHEMA_VERSION,
+			target: target.resolve_with(inventory)?,
+			steps: vec![Step::ClearAppData { identifier }],
 		}),
 		DeviceCommand::StartApp { target, identifier } => Ok(Document {
 			schema_version: SCHEMA_VERSION,
@@ -1150,22 +1319,23 @@ mod tests {
 		assert_eq!(
 			locator(LocatorArgs {
 				locator_accessibility_id: Some("save".to_owned()),
-				locator_text: None,
-				locator_id: None,
-				locator_css: None,
-				locator_xpath: None,
+				..Default::default()
 			}),
 			Locator::AccessibilityId("save".to_owned())
 		);
 		assert_eq!(
 			locator(LocatorArgs {
-				locator_accessibility_id: None,
-				locator_text: None,
-				locator_id: None,
 				locator_css: Some("#go".to_owned()),
-				locator_xpath: None,
+				..Default::default()
 			}),
 			Locator::Css("#go".to_owned())
+		);
+		assert_eq!(
+			locator(LocatorArgs {
+				locator_ref: Some("e3".to_owned()),
+				..Default::default()
+			}),
+			Locator::Ref("e3".to_owned())
 		);
 	}
 

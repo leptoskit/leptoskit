@@ -16,6 +16,7 @@ mod device;
 mod gestures;
 pub mod inventory;
 pub mod remote;
+pub mod snapshot;
 mod tools;
 mod web;
 
@@ -52,6 +53,9 @@ pub const DEFAULT_APPIUM_ENDPOINT: &str = "http://127.0.0.1:4723";
 
 /// The environment variable overriding the Appium endpoint.
 pub const APPIUM_ENDPOINT_VARIABLE: &str = "LEPTOSKIT_APPIUM_ENDPOINT";
+
+/// Maximum duration accepted by [`Step::Wait`].
+pub const MAX_WAIT_MILLISECONDS: u64 = 60_000;
 
 /// Device control failure.
 #[derive(Debug, thiserror::Error)]
@@ -144,6 +148,31 @@ impl TargetKind {
 	fn is_mobile(self) -> bool {
 		matches!(self, Self::IosSimulator | Self::IosDevice | Self::Android)
 	}
+
+	/// Snake-case wire name for this target kind.
+	#[must_use]
+	pub const fn as_str(self) -> &'static str {
+		match self {
+			Self::IosSimulator => "ios_simulator",
+			Self::IosDevice => "ios_device",
+			Self::Android => "android",
+			Self::Macos => "macos",
+			Self::Windows => "windows",
+			Self::Linux => "linux",
+			Self::Web => "web",
+		}
+	}
+}
+
+/// System color appearance mode for [`Step::SetAppearance`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum Appearance {
+	/// Light mode.
+	Light,
+	/// Dark mode.
+	Dark,
 }
 
 /// Session setup for one target.
@@ -248,6 +277,9 @@ pub enum Locator {
 	Css(String),
 	/// An explicit `XPath` into the native tree or the DOM.
 	Xpath(String),
+	/// A short ref from the last `snapshot` step (e.g. `"e3"` or `"@e3"`).
+	/// Supported by `tap` and `enter_text` only.
+	Ref(String),
 }
 
 impl Locator {
@@ -261,6 +293,13 @@ impl Locator {
 			Self::Css(_) => {
 				return Err(Error::Configuration(
 					"css selectors need a web target".to_owned(),
+				));
+			}
+			Self::Ref(_) => {
+				return Err(Error::Configuration(
+					"ref locators only support `tap` and `enter_text`; use a `text` or `id` \
+					 locator for expectations"
+						.to_owned(),
 				));
 			}
 		};
@@ -339,6 +378,45 @@ pub enum Step {
 	},
 	/// Read the accessibility tree (native) or page source (web).
 	Source,
+	/// Read a compact screen tree with short refs (`@e1`, `@e2`, …) that later
+	/// `tap` and `enter_text` steps can target. Uses `adb` directly on Android
+	/// unless a driver session is already open or `driver` is true.
+	Snapshot {
+		/// When true, print only actionable nodes.
+		#[serde(default, skip_serializing_if = "is_false")]
+		interactive: bool,
+		/// Optional maximum kept tree depth.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		depth: Option<u32>,
+		/// Hash from a previous snapshot; returns `unchanged hash=<hex>` with
+		/// no artifact when the screen has not changed.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		unchanged_since: Option<String>,
+		/// On Android, force reading through an Appium driver session instead
+		/// of `adb uiautomator dump`.
+		#[serde(default, skip_serializing_if = "is_false")]
+		driver: bool,
+	},
+	/// Sleep for `milliseconds` (at most 60,000).
+	Wait {
+		/// How long to sleep, in milliseconds (0..=60000).
+		milliseconds: u64,
+	},
+	/// Open a URL or deep link on an Android device or iOS simulator.
+	OpenUrl {
+		/// The URL to open.
+		url: String,
+	},
+	/// Set light or dark appearance on an Android device or iOS simulator.
+	SetAppearance {
+		/// Target color mode (`light` or `dark`).
+		mode: Appearance,
+	},
+	/// Clear an installed Android app's stored data (`pm clear`).
+	ClearAppData {
+		/// The Android package name.
+		identifier: String,
+	},
 	/// Execute a driver extension: `mobile:` commands on Appium, JavaScript
 	/// on the web.
 	NativeCommand {
@@ -537,6 +615,11 @@ impl Step {
 			Self::DismissAlert => "dismiss_alert",
 			Self::Screenshot { .. } => "screenshot",
 			Self::Source => "source",
+			Self::Snapshot { .. } => "snapshot",
+			Self::Wait { .. } => "wait",
+			Self::OpenUrl { .. } => "open_url",
+			Self::SetAppearance { .. } => "set_appearance",
+			Self::ClearAppData { .. } => "clear_app_data",
 			Self::NativeCommand { .. } => "native_command",
 			Self::PerformActions { .. } => "perform_actions",
 			Self::Boot => "boot",
@@ -580,6 +663,11 @@ pub struct Document {
 
 fn default_schema_version() -> u8 {
 	SCHEMA_VERSION
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_false(value: &bool) -> bool {
+	!*value
 }
 
 impl Document {
@@ -631,14 +719,14 @@ impl Document {
 				));
 			}
 
-			// Every step but StartEmulator reaches the device itself: driver
-			// steps through `appium:udid`, device steps through the tools.
+			// Every step but StartEmulator and Wait reaches the device itself:
+			// driver steps through `appium:udid`, device steps through the tools.
 			// StartEmulator picks its own serial, so a boot-only document
 			// needs none.
 			let needs_device = self
 				.steps
 				.iter()
-				.any(|step| !matches!(step, Step::StartEmulator { .. }));
+				.any(|step| !matches!(step, Step::StartEmulator { .. } | Step::Wait { .. }));
 
 			if target.kind.is_mobile() && needs_device {
 				let empty = target
@@ -652,6 +740,33 @@ impl Document {
 						target.kind
 					)));
 				}
+			}
+		}
+
+		for step in &self.steps {
+			match step {
+				Step::Wait { milliseconds } if *milliseconds > MAX_WAIT_MILLISECONDS => {
+					return Err(Error::Configuration(format!(
+						"wait cannot exceed {MAX_WAIT_MILLISECONDS} milliseconds"
+					)));
+				}
+				Step::ExpectVisible {
+					locator: Locator::Ref(_),
+				}
+				| Step::ExpectAbsent {
+					locator: Locator::Ref(_),
+				}
+				| Step::ExpectText {
+					locator: Locator::Ref(_),
+					..
+				} => {
+					return Err(Error::Configuration(
+						"ref locators only support `tap` and `enter_text`; use a `text` or `id` \
+						 locator for expectations"
+							.to_owned(),
+					));
+				}
+				_ => {}
 			}
 		}
 
@@ -932,7 +1047,14 @@ impl ExecutionContext {
 	#[allow(clippy::too_many_lines)]
 	fn step(&mut self, step: &Step, index: usize) -> Result<StepValue, Error> {
 		match step {
+			Step::Tap {
+				locator: Locator::Ref(raw_ref),
+			} => self.tap_ref(raw_ref),
 			Step::Tap { locator } => self.driver()?.tap(locator).map(|()| StepValue::default()),
+			Step::EnterText {
+				locator: Locator::Ref(raw_ref),
+				text,
+			} => self.enter_text_ref(raw_ref, text),
 			Step::EnterText { locator, text } => self
 				.driver()?
 				.enter_text(locator, text)
@@ -950,6 +1072,20 @@ impl ExecutionContext {
 				.driver()?
 				.swipe(*start, *end, *duration_ms)
 				.map(|()| StepValue::default()),
+			Step::ExpectVisible {
+				locator: Locator::Ref(_),
+			}
+			| Step::ExpectAbsent {
+				locator: Locator::Ref(_),
+			}
+			| Step::ExpectText {
+				locator: Locator::Ref(_),
+				..
+			} => Err(Error::Configuration(
+				"ref locators only support `tap` and `enter_text`; use a `text` or `id` locator \
+				 for expectations"
+					.to_owned(),
+			)),
 			Step::ExpectVisible { locator } => self
 				.driver()?
 				.expect_visible(locator)
@@ -980,6 +1116,52 @@ impl ExecutionContext {
 				})
 			}
 			Step::Source => self.capture_source(index),
+			Step::Snapshot {
+				interactive,
+				depth,
+				unchanged_since,
+				driver,
+			} => self.capture_snapshot(
+				index,
+				*interactive,
+				*depth,
+				unchanged_since.as_deref(),
+				*driver,
+			),
+			Step::Wait { milliseconds } => {
+				if *milliseconds > MAX_WAIT_MILLISECONDS {
+					return Err(Error::Configuration(format!(
+						"wait cannot exceed {MAX_WAIT_MILLISECONDS} milliseconds"
+					)));
+				}
+				std::thread::sleep(Duration::from_millis(*milliseconds));
+				Ok(StepValue::default())
+			}
+			Step::OpenUrl { url } => {
+				device::open_url(&self.target, self.remote.as_ref(), url, self.tool_timeout()).map(
+					|value| StepValue {
+						value: (!value.trim().is_empty()).then_some(Value::String(value)),
+						artifact: None,
+					},
+				)
+			}
+			Step::SetAppearance { mode } => device::set_appearance(
+				&self.target,
+				self.remote.as_ref(),
+				*mode,
+				self.tool_timeout(),
+			)
+			.map(|()| StepValue::default()),
+			Step::ClearAppData { identifier } => device::clear_app_data(
+				&self.target,
+				self.remote.as_ref(),
+				identifier,
+				self.tool_timeout(),
+			)
+			.map(|value| StepValue {
+				value: (!value.trim().is_empty()).then_some(Value::String(value)),
+				artifact: None,
+			}),
 			Step::NativeCommand { script, arguments } => self
 				.driver()?
 				.execute(script, arguments)
@@ -1185,6 +1367,126 @@ impl ExecutionContext {
 			value: Some(Value::String(truncate_chars(&source, VALUE_TEXT_LIMIT))),
 			artifact: Some(path),
 		})
+	}
+
+	/// Captures a compact accessibility tree with refs and persists the ref
+	/// table for subsequent `tap` / `enter_text` calls.
+	fn capture_snapshot(
+		&mut self,
+		index: usize,
+		interactive: bool,
+		depth: Option<u32>,
+		unchanged_since: Option<&str>,
+		use_driver: bool,
+	) -> Result<StepValue, Error> {
+		let (raw_xml, source) = match self.target.kind {
+			TargetKind::Android => {
+				if self.driver.is_some() || use_driver {
+					(self.driver()?.source()?, snapshot::SnapshotSource::Driver)
+				} else {
+					(
+						device::android_uiautomator_dump(
+							&self.target,
+							self.remote.as_ref(),
+							self.tool_timeout(),
+						)?,
+						snapshot::SnapshotSource::Adb,
+					)
+				}
+			}
+			TargetKind::IosSimulator | TargetKind::IosDevice | TargetKind::Macos => {
+				(self.driver()?.source()?, snapshot::SnapshotSource::Driver)
+			}
+			kind => {
+				return Err(Error::Configuration(format!(
+					"snapshot is not supported on {} targets; use the `source` step instead",
+					kind.as_str()
+				)));
+			}
+		};
+
+		let options = snapshot::SnapshotOptions {
+			interactive,
+			depth,
+			unchanged_since: unchanged_since.map(str::to_owned),
+		};
+		let rendered = snapshot::render_snapshot(&raw_xml, &options)?;
+
+		let table = snapshot::RefTable {
+			target: snapshot::RefTarget::from_target(&self.target),
+			source,
+			hash: rendered.hash.clone(),
+			width: rendered.width,
+			height: rendered.height,
+			refs: rendered.refs,
+		};
+		snapshot::save_ref_table(&snapshot::ref_table_path(&self.target), &table)?;
+
+		let artifact = if rendered.unchanged {
+			None
+		} else {
+			let path = self.artifacts.join(format!("{index:02}-snapshot.txt"));
+			std::fs::write(&path, &rendered.output)?;
+			Some(path)
+		};
+
+		Ok(StepValue {
+			value: Some(Value::String(rendered.output)),
+			artifact,
+		})
+	}
+
+	fn resolve_ref(&self, raw_ref: &str) -> Result<(snapshot::SnapshotSource, (i64, i64)), Error> {
+		let path = snapshot::ref_table_path(&self.target);
+		let table = snapshot::load_ref_table(&path)?;
+		let expected = snapshot::RefTarget::from_target(&self.target);
+		let entry = table.resolve(&expected, raw_ref)?;
+		Ok((table.source, entry.bounds.center()))
+	}
+
+	fn tap_ref(&mut self, raw_ref: &str) -> Result<StepValue, Error> {
+		let (source, (x, y)) = self.resolve_ref(raw_ref)?;
+		match source {
+			snapshot::SnapshotSource::Adb => {
+				device::tap_point(
+					&self.target,
+					self.remote.as_ref(),
+					x,
+					y,
+					self.tool_timeout(),
+				)?;
+			}
+			snapshot::SnapshotSource::Driver => {
+				self.driver()?.tap_at(x, y)?;
+			}
+		}
+		Ok(StepValue::default())
+	}
+
+	fn enter_text_ref(&mut self, raw_ref: &str, text: &str) -> Result<StepValue, Error> {
+		let (source, (x, y)) = self.resolve_ref(raw_ref)?;
+		match source {
+			snapshot::SnapshotSource::Adb => {
+				device::tap_point(
+					&self.target,
+					self.remote.as_ref(),
+					x,
+					y,
+					self.tool_timeout(),
+				)?;
+				device::input_text(
+					&self.target,
+					self.remote.as_ref(),
+					text,
+					self.tool_timeout(),
+				)?;
+			}
+			snapshot::SnapshotSource::Driver => {
+				self.driver()?.tap_at(x, y)?;
+				self.driver()?.type_text(text)?;
+			}
+		}
+		Ok(StepValue::default())
 	}
 
 	/// Validates the PNG and writes it under a sanitized label.
@@ -1722,28 +2024,133 @@ mod tests {
 	#[test]
 	fn web_locators_map_to_standard_strategies() {
 		assert_eq!(
-			Locator::Text("Sign in".to_owned()).web(),
+			Locator::Text("Sign in".to_owned()).web().unwrap(),
 			crate::webdriver::Selector::new("xpath", "//*[text()='Sign in']")
 		);
 		assert_eq!(
-			Locator::Id("email".to_owned()).web(),
+			Locator::Id("email".to_owned()).web().unwrap(),
 			crate::webdriver::Selector::new("xpath", "//*[@id='email']")
 		);
 		assert_eq!(
-			Locator::Css("#email".to_owned()).web(),
+			Locator::Css("#email".to_owned()).web().unwrap(),
 			crate::webdriver::Selector::new("css selector", "#email")
 		);
 		assert_eq!(
-			Locator::AccessibilityId("send".to_owned()).web(),
+			Locator::AccessibilityId("send".to_owned()).web().unwrap(),
 			crate::webdriver::Selector::new(
 				"xpath",
 				"//*[@aria-label='send' or @data-testid='send']"
 			)
 		);
 		assert_eq!(
-			Locator::Xpath("//a".to_owned()).web(),
+			Locator::Xpath("//a".to_owned()).web().unwrap(),
 			crate::webdriver::Selector::new("xpath", "//a")
 		);
+		assert!(Locator::Ref("e1".to_owned()).web().is_err());
+	}
+
+	#[test]
+	fn snapshot_ref_locator_and_four_device_steps_parse_and_validate() {
+		let document: Document = serde_json::from_str(
+			r#"{
+				"schema_version": 1,
+				"target": {
+					"kind": "android",
+					"device": "SM02E4060324957",
+					"remote": "studio"
+				},
+				"steps": [
+					{"action": "snapshot", "interactive": true, "depth": 3, "unchanged_since": "0123456789ab", "driver": false},
+					{"action": "tap", "locator": {"by": "ref", "value": "e3"}},
+					{"action": "enter_text", "locator": {"by": "ref", "value": "@e2"}, "text": "hello"},
+					{"action": "wait", "milliseconds": 250},
+					{"action": "open_url", "url": "https://example.com/?a=1&b=two"},
+					{"action": "set_appearance", "mode": "dark"},
+					{"action": "clear_app_data", "identifier": "dev.example.app"}
+				]
+			}"#,
+		)
+		.unwrap();
+		document.validate().unwrap();
+		assert_eq!(document.steps.len(), 7);
+		assert_eq!(document.steps[0].action_name(), "snapshot");
+		assert_eq!(document.steps[3].action_name(), "wait");
+		assert_eq!(document.steps[4].action_name(), "open_url");
+		assert_eq!(document.steps[5].action_name(), "set_appearance");
+		assert_eq!(document.steps[6].action_name(), "clear_app_data");
+
+		// Wait above 60_000 ms is rejected.
+		let mut too_long = document.clone();
+		too_long.steps = vec![Step::Wait {
+			milliseconds: 60_001,
+		}];
+		assert!(
+			too_long
+				.validate()
+				.unwrap_err()
+				.to_string()
+				.contains("60000")
+		);
+
+		// Expectations with ref locators are rejected with a helpful message.
+		for step in [
+			Step::ExpectVisible {
+				locator: Locator::Ref("e1".to_owned()),
+			},
+			Step::ExpectAbsent {
+				locator: Locator::Ref("e1".to_owned()),
+			},
+			Step::ExpectText {
+				locator: Locator::Ref("e1".to_owned()),
+				text: "Hi".to_owned(),
+			},
+		] {
+			let mut bad = document.clone();
+			bad.steps = vec![step];
+			let err = bad.validate().unwrap_err().to_string();
+			assert!(err.contains("tap") && err.contains("enter_text"), "{err}");
+		}
+
+		// Snapshot on unsupported kinds fails cleanly pointing at `source`.
+		for kind in [TargetKind::Web, TargetKind::Windows, TargetKind::Linux] {
+			let mut unsupported = Document {
+				schema_version: SCHEMA_VERSION,
+				target: Target {
+					kind,
+					device: None,
+					remote: None,
+					application: None,
+					url: (kind == TargetKind::Web).then(|| "https://example.com".to_owned()),
+					browser: None,
+					endpoint: None,
+					capabilities: BTreeMap::new(),
+					headless: true,
+					startup_seconds: 5,
+					command_seconds: 5,
+					wait_seconds: 5,
+					artifacts: std::env::temp_dir().join("leptoskit-control-snapshot-unsupported"),
+				},
+				steps: vec![Step::Snapshot {
+					interactive: false,
+					depth: None,
+					unchanged_since: None,
+					driver: false,
+				}],
+			};
+			let outcome = run(&unsupported);
+			assert!(!outcome.passed);
+			let err = outcome.error.as_deref().unwrap_or("");
+			assert!(err.contains("source"), "{kind:?}: {err}");
+			if let Some(dir) = outcome.artifacts {
+				let _ = std::fs::remove_dir_all(dir);
+			}
+			unsupported.steps = vec![Step::Wait { milliseconds: 1 }];
+			let waited = run(&unsupported);
+			assert!(waited.passed, "{:?}", waited.error);
+			if let Some(dir) = waited.artifacts {
+				let _ = std::fs::remove_dir_all(dir);
+			}
+		}
 	}
 
 	#[test]
