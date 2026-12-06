@@ -23,6 +23,7 @@ use leptoskit_testing::WidgetTester;
 use serde_json::Value;
 use serde_json::json;
 
+use super::AskWhy;
 use super::Organization;
 use super::Organizations;
 use super::User;
@@ -536,6 +537,38 @@ fn disabling_asks_why_and_for_how_long() {
 	screen.tap(NativeKind::Button, "Cancel");
 
 	assert!(screen.has_button("Delete account"));
+}
+
+#[test]
+fn signing_in_as_them_asks_why_where_the_routes_keep_it() {
+	let reason = "Why are you signing in as them?";
+	let mut screen = Screen::open(|| User::new(ada()));
+	screen.tap(NativeKind::Button, "Sign in as them");
+	assert!(
+		!screen.has(&Finder::label(reason)),
+		"an app's own routes take no reason"
+	);
+	assert_eq!(screen.button("Sign in as them").props.enabled, Some(true));
+
+	let mut screen = Screen::open(|| User::new(ada()).ask_why(AskWhy::Required));
+	screen.tap(NativeKind::Button, "Sign in as them");
+	assert!(screen.has_text("Their activity and the audit log keep what you write."));
+	assert_eq!(
+		screen.button("Sign in as them").props.enabled,
+		Some(false),
+		"not without a reason"
+	);
+	screen.type_in(reason, "   ");
+	assert_eq!(screen.button("Sign in as them").props.enabled, Some(false));
+	screen.type_in(reason, "Ticket 4512: checkout fails for them");
+	assert_eq!(screen.button("Sign in as them").props.enabled, Some(true));
+	screen.tap(NativeKind::Button, "Sign in as them");
+	assert!(screen.has_button("Working…"), "the request is on its way");
+
+	let mut screen = Screen::open(|| User::new(ada()).ask_why(AskWhy::Optional));
+	screen.tap(NativeKind::Button, "Sign in as them");
+	assert!(screen.has_text("Optional. Their activity and the audit log keep what you write."));
+	assert_eq!(screen.button("Sign in as them").props.enabled, Some(true));
 }
 
 #[test]

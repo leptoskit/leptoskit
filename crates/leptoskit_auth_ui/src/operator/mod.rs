@@ -50,6 +50,7 @@ pub use organization::Organization;
 pub(crate) use organization::OrganizationState;
 pub use organizations::Organizations;
 pub(crate) use organizations::OrganizationsState;
+pub use user::AskWhy;
 pub use user::User;
 pub(crate) use user::UserState;
 pub use users::Users;

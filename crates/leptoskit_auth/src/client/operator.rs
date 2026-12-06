@@ -224,15 +224,40 @@ pub fn operator_change() -> MutationScope<AccountChange, (), ErrorResponse> {
 	})
 }
 
+/// An operator signing in as an account, to see what its owner sees.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Impersonation {
+	/// Where the operator routes are, such as [`OPERATOR_ROUTES`].
+	pub routes: String,
+	/// The account.
+	pub account: Id<Account>,
+	/// Why, for routes that keep a reason, such as a platform's that
+	/// records it in its audit log and the account's activity. It goes as
+	/// `{"reason": …}`; an app's own routes take none.
+	pub reason: Option<String>,
+}
+
+/// The body of an impersonation that says why.
+#[derive(Serialize)]
+struct Why<'a> {
+	reason: &'a str,
+}
+
 /// A link that signs the operator in as an account at `routes`, for a
 /// minute: send the browser there with [`go_to`](super::go_to).
-pub fn operator_impersonate()
--> MutationScope<(String, Id<Account>), ImpersonationLink, ErrorResponse> {
-	MutationScope::new(|(routes, account): (String, Id<Account>)| async move {
+pub fn operator_impersonate() -> MutationScope<Impersonation, ImpersonationLink, ErrorResponse> {
+	MutationScope::new(|impersonation: Impersonation| async move {
+		let body = impersonation
+			.reason
+			.as_deref()
+			.map(|reason| json(&Why { reason }));
 		request(
 			Method::Post,
-			at(&routes, &format!("/accounts/{account}/impersonate")),
-			None,
+			at(
+				&impersonation.routes,
+				&format!("/accounts/{}/impersonate", impersonation.account),
+			),
+			body,
 		)
 		.await
 	})

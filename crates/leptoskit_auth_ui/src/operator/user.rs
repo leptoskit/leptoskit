@@ -15,6 +15,7 @@ use leptoskit_auth::Organization;
 use leptoskit_auth::client::AccountAction;
 use leptoskit_auth::client::AccountChange;
 use leptoskit_auth::client::ActivityPage;
+use leptoskit_auth::client::Impersonation;
 use leptoskit_auth::client::OPERATOR_ROUTES;
 use leptoskit_auth::client::go_to;
 use leptoskit_auth::client::mfa;
@@ -76,6 +77,19 @@ const LENGTHS: [Option<u32>; 4] = [None, Some(1), Some(7), Some(30)];
 /// A day, in milliseconds.
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 
+/// Whether signing in as an account asks the operator why.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AskWhy {
+	/// It doesn't: an app's own operator routes take no reason.
+	#[default]
+	No,
+	/// It asks, and goes on without an answer.
+	Optional,
+	/// It asks, and waits for an answer, as LeptosKit Cloud does for a
+	/// production environment.
+	Required,
+}
+
 /// One account, as an app's operators see it, like a user's page in
 /// Clerk's dashboard: whether it's disabled or locked, its addresses, its
 /// password, second factors, passkeys, connected accounts and wallets,
@@ -108,6 +122,7 @@ const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 pub struct User {
 	account: Id<Account>,
 	routes: String,
+	why: AskWhy,
 	deleted: Option<Then>,
 	organization: Option<Open<Organization>>,
 }
@@ -119,6 +134,7 @@ impl User {
 		Self {
 			account,
 			routes: OPERATOR_ROUTES.to_owned(),
+			why: AskWhy::No,
 			deleted: None,
 			organization: None,
 		}
@@ -129,6 +145,15 @@ impl User {
 	#[must_use]
 	pub fn routes(mut self, routes: impl Into<String>) -> Self {
 		self.routes = routes.into();
+		self
+	}
+
+	/// Whether signing in as the account asks why, and sends the answer,
+	/// for routes that keep it, such as a platform's that records it in
+	/// its audit log and the account's activity.
+	#[must_use]
+	pub fn ask_why(mut self, why: AskWhy) -> Self {
+		self.why = why;
 		self
 	}
 
@@ -154,6 +179,11 @@ impl User {
 	fn render(&self) -> Element {
 		let state = screens::operator_user();
 		state.at(&self.routes, self.account);
+
+		if state.why.get_untracked() != self.why {
+			state.why.set(self.why);
+		}
+
 		state.view(self.deleted.as_ref(), self.organization.as_ref())
 	}
 }
@@ -228,9 +258,11 @@ pub(crate) struct UserState {
 	older: QueryHandle<Vec<Activity>, ErrorResponse>,
 	proof: Proof,
 	change: MutationHandle<AccountChange, (), ErrorResponse>,
-	impersonate: MutationHandle<(String, Id<Account>), ImpersonationLink, ErrorResponse>,
+	impersonate: MutationHandle<Impersonation, ImpersonationLink, ErrorResponse>,
+	/// Whether signing in as it asks why.
+	why: RwSignal<AskWhy>,
 	asking: RwSignal<Option<Asking>>,
-	/// Why the operator disables it.
+	/// Why the operator disables it, or signs in as it.
 	reason: RwSignal<String>,
 	/// For how many days, or until enabled.
 	days: RwSignal<Option<u32>>,
@@ -283,6 +315,7 @@ impl UserState {
 			proof: Proof::new(mfa),
 			change: use_mutation(operator_change()),
 			impersonate: use_mutation(operator_impersonate()),
+			why: RwSignal::new(AskWhy::No),
 			asking: RwSignal::new(None),
 			reason: RwSignal::new(String::new()),
 			days: RwSignal::new(None),
@@ -567,16 +600,9 @@ impl UserState {
 					.class(appearance.class(Part::DangerButton))
 			}
 			Asking::Impersonate => {
-				form = form.child(
-					Text(messages.operator_impersonate_explained())
-						.class(appearance.class(Part::Hint)),
-				);
-
-				Button(working(messages.operator_impersonate()))
-					.enabled(!busy)
-					.aria_busy(busy)
-					.on_press(move || this.sign_in_as())
-					.class(appearance.class(Part::PrimaryButton))
+				let (asked, go) = self.impersonation(busy);
+				form = form.children(asked);
+				go
 			}
 			Asking::Delete => {
 				let typed = self.typed;
@@ -624,6 +650,54 @@ impl UserState {
 						.class(appearance.class(Part::LinkButton)),
 				),
 		)
+	}
+
+	/// What signing in as the account asks: what it does, and why, where
+	/// the routes keep a reason; and its button, which waits for a reason
+	/// that's needed.
+	fn impersonation(&self, busy: bool) -> (Vec<Element>, Element) {
+		let appearance = use_appearance();
+		let messages = use_messages();
+		let this = *self;
+		let why = self.why.get();
+		let reason = self.reason;
+		let given = reason.with(|reason| !reason.trim().is_empty());
+		let mut asked = vec![
+			Text(messages.operator_impersonate_explained()).class(appearance.class(Part::Hint)),
+		];
+
+		if why != AskWhy::No {
+			let label = messages.operator_impersonate_reason();
+			let required = why == AskWhy::Required;
+
+			asked.push(field(
+				label.clone(),
+				TextInput()
+					.aria_label(label)
+					.aria_required(required)
+					.autocomplete("off")
+					.value(reason.get_untracked())
+					.on_change(move |text| reason.set(text.to_owned()))
+					.on_key(on_enter(move || this.sign_in_as()))
+					.class(appearance.class(Part::Input)),
+			));
+			asked.push(
+				Text(messages.operator_impersonate_reason_hint(required))
+					.class(appearance.class(Part::Hint)),
+			);
+		}
+
+		let go = Button(if busy {
+			messages.working()
+		} else {
+			messages.operator_impersonate()
+		})
+		.enabled(!busy && (why != AskWhy::Required || given))
+		.aria_busy(busy)
+		.on_press(move || this.sign_in_as())
+		.class(appearance.class(Part::PrimaryButton));
+
+		(asked, go)
 	}
 
 	/// What happened to it, newest first, with who did it.
@@ -779,17 +853,29 @@ impl UserState {
 			return;
 		}
 
+		let why = self.why.get_untracked();
+		let reason = Some(self.reason.get_untracked().trim().to_owned())
+			.filter(|reason| why != AskWhy::No && !reason.is_empty());
+
+		if why == AskWhy::Required && reason.is_none() {
+			return;
+		}
+
 		let this = *self;
 		self.problem.set(None);
 		self.impersonate.mutate_with(
-			(self.routes.get_untracked(), account),
+			Impersonation {
+				routes: self.routes.get_untracked(),
+				account,
+				reason,
+			},
 			MutateCallbacks::new()
 				.on_success(
-					move |args: SuccessArgs<ImpersonationLink, (String, Id<Account>), ()>| {
-						match go_to(&args.data.url) {
-							Ok(()) => this.close(),
-							Err(error) => this.problem.set(Some(error)),
-						}
+					move |args: SuccessArgs<ImpersonationLink, Impersonation, ()>| match go_to(
+						&args.data.url,
+					) {
+						Ok(()) => this.close(),
+						Err(error) => this.problem.set(Some(error)),
 					},
 				)
 				.on_error(move |args| {
