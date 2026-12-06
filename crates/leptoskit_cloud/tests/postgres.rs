@@ -455,6 +455,13 @@ mod config {
 	}
 
 	#[tokio::test]
+	async fn a_failed_release_keeps_no_secret_value() {
+		if let Some((_postgres, app)) = app().await {
+			config::a_failed_release_keeps_no_secret_value(&app).await;
+		}
+	}
+
+	#[tokio::test]
 	async fn a_copied_secret_opens_nowhere_else() {
 		if let Some((_postgres, app)) = app().await {
 			config::a_copied_secret_opens_nowhere_else(&app).await;
