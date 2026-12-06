@@ -5921,6 +5921,7 @@ dependencies = [
  "leptoskit_rpc",
  "leptoskit_rpc_codegen",
  "leptoskit_testing",
+ "leptoskit_trace",
  "leptoskit_wasm",
  "leptoskit_yoga",
  "md-5",
