@@ -5,7 +5,7 @@
 "leptoskit_cli": minor
 ---
 
-# Register `leptoskit_wire` for release and add multi-transport support to generated CLIs and `rpc generate`
+# Add multi-transport CLI support and register leptoskit_wire
 
 - Registered `leptoskit_wire` in `monochange.toml` (lockstep crates.io release group, package declaration, `#![no_std]` Wasm CI matrix, and benchmark lockfile refreshes) and `setup/scripts/clippy.sh`.
 - Added `--transport <json|wire|wire+raw|wire+lz4|wire+deflate>` (plus `<PKG>_TRANSPORT` / `LEPTOSKIT_RPC_TRANSPORT` env fallback and the missing `leptoskit_wire` dependency in `Cargo.toml`) to generated `--target cli` crates when binary wire is enabled.
