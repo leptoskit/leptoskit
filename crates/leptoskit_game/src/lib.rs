@@ -15,21 +15,42 @@
 //! [`Game::tick`]; messages a button posts with [`post`] arrive on the
 //! following tick.
 
+pub mod anim_ik;
+pub mod audio;
 pub mod ecs;
 #[cfg(not(target_arch = "wasm32"))]
 mod font;
+pub mod hierarchy;
 #[cfg(not(target_arch = "wasm32"))]
 mod host;
 #[cfg(not(target_arch = "wasm32"))]
 mod overlay;
+pub mod physics;
 mod project;
 #[cfg(not(target_arch = "wasm32"))]
 mod raster;
+pub mod render3d;
 #[cfg(not(target_arch = "wasm32"))]
 mod scene;
 mod sim;
 mod world;
 
+pub use anim_ik::BlendSpace1D;
+pub use anim_ik::BlendSpace2D;
+pub use anim_ik::FabrikSolver;
+pub use anim_ik::PoseTransform;
+pub use anim_ik::SkeletonPose;
+pub use anim_ik::TwoBoneIkResult;
+pub use anim_ik::solve_two_bone_ik;
+pub use audio::AudioClip;
+pub use audio::AudioClipId;
+pub use audio::AudioListener;
+pub use audio::AudioMixer;
+pub use audio::AudioPlugin;
+pub use audio::SpatialAudioSource;
+pub use audio::SpatialGain;
+pub use audio::compute_spatial_gain;
+pub use audio::sync_spatial_audio;
 pub use ecs::Added;
 pub use ecs::ArchetypeId;
 pub use ecs::Bundle;
@@ -38,6 +59,7 @@ pub use ecs::Commands;
 pub use ecs::Component;
 pub use ecs::ComponentId;
 pub use ecs::ComponentTicks;
+pub use ecs::EcsReadView;
 pub use ecs::Entity;
 pub use ecs::EventCursor;
 pub use ecs::EventId;
@@ -60,6 +82,14 @@ pub use ecs::Trigger;
 pub use ecs::With;
 pub use ecs::Without;
 pub use ecs::WriteQuery;
+pub use hierarchy::Children;
+pub use hierarchy::GlobalTransform;
+pub use hierarchy::Parent;
+pub use hierarchy::Transform3d;
+pub use hierarchy::TransformHierarchyPlugin;
+pub use hierarchy::detach_parent;
+pub use hierarchy::propagate_transforms;
+pub use hierarchy::set_parent;
 #[cfg(not(target_arch = "wasm32"))]
 pub use host::Options;
 #[cfg(not(target_arch = "wasm32"))]
@@ -70,7 +100,39 @@ pub use host::Report;
 pub use host::run;
 #[cfg(not(target_arch = "wasm32"))]
 pub use host::run_with;
+pub use leptoskit_3d;
+pub use physics::BodyKind;
+pub use physics::CharacterController;
+pub use physics::CharacterMoveResult;
+pub use physics::Collider;
+pub use physics::ColliderShape;
+pub use physics::CollisionEvent;
+pub use physics::PhysicsConfig;
+pub use physics::PhysicsPlugin;
+pub use physics::PhysicsRaycastHit;
+pub use physics::RigidBody;
+pub use physics::move_character;
+pub use physics::physics_raycast;
+pub use physics::physics_sphere_cast;
+pub use physics::step_physics;
 pub use project::Camera;
+pub use render3d::Camera3d;
+pub use render3d::DirectionalLight3d;
+#[cfg(not(target_arch = "wasm32"))]
+pub use render3d::GameRenderer3d;
+#[cfg(not(target_arch = "wasm32"))]
+pub use render3d::GameSession;
+pub use render3d::Mesh3d;
+pub use render3d::PointLight3d;
+pub use render3d::Render3dSettings;
+pub use render3d::SpotLight3d;
+pub use render3d::WorldUiHit;
+pub use render3d::WorldUiPanelId;
+pub use render3d::WorldUiQuad;
+pub use render3d::WorldUiStore;
+pub use render3d::WorldUiSurface;
+pub use render3d::intersect_world_ui_quad;
+pub use render3d::raycast_world_ui;
 pub use sim::Game;
 pub use sim::Input;
 pub use sim::Sim;

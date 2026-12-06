@@ -163,6 +163,12 @@ impl ComponentRegistry {
 		self.by_type.get(&TypeId::of::<T>()).copied()
 	}
 
+	/// Looks up an already-registered component id by `TypeId`.
+	#[inline]
+	pub(crate) fn id_of_type_id(&self, type_id: TypeId) -> Option<ComponentId> {
+		self.by_type.get(&type_id).copied()
+	}
+
 	/// Creates a fresh empty typed column for `id`.
 	#[inline]
 	pub(crate) fn make_column(&self, id: ComponentId) -> Box<dyn Column> {

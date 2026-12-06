@@ -6434,6 +6434,7 @@ name = "leptoskit_game"
 version = "0.4.0"
 dependencies = [
  "glam",
+ "leptoskit_3d",
  "leptoskit_canvas",
  "leptoskit_native",
  "leptoskit_yoga",

@@ -283,3 +283,29 @@ pub(crate) fn downcast_col_mut<T: Component>(col: &mut dyn Column) -> &mut Typed
 		.downcast_mut::<TypedColumn<T>>()
 		.expect("column type mismatch")
 }
+
+/// Zero-size placeholder swapped into an archetype slot while a parallel
+/// schedule wave holds exclusive ownership of the real column on a worker thread.
+pub(crate) struct EmptyColumn;
+
+impl Column for EmptyColumn {
+	fn as_any(&self) -> &dyn Any {
+		self
+	}
+
+	fn as_any_mut(&mut self) -> &mut dyn Any {
+		self
+	}
+
+	fn swap_remove_drop(&mut self, _row: usize) {}
+
+	fn move_row_to(&mut self, _row: usize, _dst: &mut dyn Column) {}
+
+	fn max_added_tick(&self) -> u32 {
+		0
+	}
+
+	fn max_changed_tick(&self) -> u32 {
+		0
+	}
+}

@@ -220,13 +220,34 @@ impl SystemAccess {
 }
 
 type SystemFn = Box<dyn FnMut(&mut World)>;
+type ParallelReadFn = Box<dyn Fn(&crate::ecs::EcsReadView<'_>) + Send + Sync>;
+type ParallelWriteFn = Box<
+	dyn Fn(&mut [crate::ecs::ExtractedColumn], &crate::ecs::EcsReadView<'_>, u32) + Send + Sync,
+>;
 type ConditionFn = Box<dyn Fn(&World) -> bool>;
 
+enum SystemBody {
+	Exclusive(SystemFn),
+	ParallelRead(ParallelReadFn),
+	ParallelWrite {
+		write_type: TypeId,
+		run: ParallelWriteFn,
+	},
+}
+
+impl SystemBody {
+	#[inline]
+	const fn is_parallel(&self) -> bool {
+		matches!(self, Self::ParallelRead(_) | Self::ParallelWrite { .. })
+	}
+}
+
 /// Descriptor for a single scheduled system, supporting named ordering
-/// constraints (`.before()`, `.after()`) and run conditions (`.run_if()`).
+/// constraints (`.before()`, `.after()`), run conditions (`.run_if()`),
+/// and automatic multi-core conflict-free parallel wave execution.
 pub struct SystemConfig {
 	name: String,
-	func: SystemFn,
+	body: SystemBody,
 	condition: Option<ConditionFn>,
 	before: Vec<String>,
 	after: Vec<String>,
@@ -234,15 +255,97 @@ pub struct SystemConfig {
 }
 
 impl SystemConfig {
-	/// Creates a system configuration from a name and closure/function.
+	/// Creates an exclusive `&mut World` system configuration from a name and
+	/// closure/function.
 	pub fn new(name: impl Into<String>, func: impl FnMut(&mut World) + 'static) -> Self {
 		Self {
 			name: name.into(),
-			func: Box::new(func),
+			body: SystemBody::Exclusive(Box::new(func)),
 			condition: None,
 			before: Vec::new(),
 			after: Vec::new(),
 			access: SystemAccess::exclusive(),
+		}
+	}
+
+	/// Creates a read-only parallel system that executes concurrently with
+	/// other non-conflicting systems in the same schedule wave via `rayon`.
+	pub fn parallel_read(
+		name: impl Into<String>,
+		access: SystemAccess,
+		func: impl Fn(&crate::ecs::EcsReadView<'_>) + Send + Sync + 'static,
+	) -> Self {
+		debug_assert!(
+			!access.exclusive && access.writes.is_empty(),
+			"parallel_read systems must declare non-exclusive read-only access"
+		);
+		Self {
+			name: name.into(),
+			body: SystemBody::ParallelRead(Box::new(func)),
+			condition: None,
+			before: Vec::new(),
+			after: Vec::new(),
+			access,
+		}
+	}
+
+	/// Creates a parallel system writing contiguous slices `&mut [A]` while
+	/// optionally reading any other non-conflicting components via
+	/// [`EcsReadView`](crate::ecs::EcsReadView).
+	pub fn parallel_write_1<A: crate::ecs::Component>(
+		name: impl Into<String>,
+		func: impl Fn(&mut [A], &crate::ecs::EcsReadView<'_>) + Send + Sync + 'static,
+	) -> Self {
+		Self {
+			name: name.into(),
+			body: SystemBody::ParallelWrite {
+				write_type: TypeId::of::<A>(),
+				run: Box::new(move |cols, view, tick| {
+					for item in cols.iter_mut() {
+						let slice = crate::ecs::column::downcast_col_mut::<A>(item.column.as_mut())
+							.as_mut_slice_unchecked_ticks(tick);
+						func(slice, view);
+					}
+				}),
+			},
+			condition: None,
+			before: Vec::new(),
+			after: Vec::new(),
+			access: SystemAccess::default().write::<A>(),
+		}
+	}
+
+	/// Creates a parallel system writing contiguous slices `&mut [A]` paired
+	/// with read-only `&[B]` from every matching archetype, executing
+	/// concurrently with all non-conflicting systems in the same wave via `rayon`.
+	pub fn parallel_write_2<A: crate::ecs::Component, B: crate::ecs::Component>(
+		name: impl Into<String>,
+		func: impl Fn(&mut [A], &[B], &crate::ecs::EcsReadView<'_>) + Send + Sync + 'static,
+	) -> Self {
+		assert_ne!(
+			TypeId::of::<A>(),
+			TypeId::of::<B>(),
+			"parallel_write_2 cannot read and write the same component type"
+		);
+		Self {
+			name: name.into(),
+			body: SystemBody::ParallelWrite {
+				write_type: TypeId::of::<A>(),
+				run: Box::new(move |cols, view, tick| {
+					for item in cols.iter_mut() {
+						if let Some(read_slice) = view.archetype_slice::<B>(item.arch_idx) {
+							let write_slice =
+								crate::ecs::column::downcast_col_mut::<A>(item.column.as_mut())
+									.as_mut_slice_unchecked_ticks(tick);
+							func(write_slice, read_slice, view);
+						}
+					}
+				}),
+			},
+			condition: None,
+			before: Vec::new(),
+			after: Vec::new(),
+			access: SystemAccess::default().write::<A>().read::<B>(),
 		}
 	}
 
@@ -400,20 +503,136 @@ impl Schedule {
 		self.dirty = false;
 	}
 
-	/// Runs all enabled systems in compiled order and flushes deferred commands
-	/// after each system.
+	/// Runs all enabled systems wave-by-wave: conflict-free parallel waves
+	/// execute concurrently across CPU cores via `rayon::scope` on native
+	/// targets (and deterministically sequentially on `wasm32`), while exclusive
+	/// systems flush deferred commands cleanly between runs.
 	pub fn run(&mut self, world: &mut World) {
 		self.build();
-		for &idx in &self.order {
-			world.increment_change_tick();
-			let should_run = self.systems[idx]
-				.condition
-				.as_ref()
-				.is_none_or(|cond| cond(world));
-			if should_run {
-				(self.systems[idx].func)(world);
+		for wave_idx in 0..self.waves.len() {
+			let enabled: Vec<usize> = self.waves[wave_idx]
+				.iter()
+				.copied()
+				.filter(|&idx| {
+					self.systems[idx]
+						.condition
+						.as_ref()
+						.is_none_or(|cond| cond(world))
+				})
+				.collect();
+			if enabled.is_empty() {
+				continue;
+			}
+			let can_parallel = enabled.len() > 1
+				&& enabled
+					.iter()
+					.all(|&idx| self.systems[idx].body.is_parallel());
+			if can_parallel {
+				self.run_parallel_wave(&enabled, world);
+			} else {
+				for idx in enabled {
+					self.run_single_system(idx, world);
+				}
+			}
+		}
+	}
+
+	fn run_single_system(&mut self, idx: usize, world: &mut World) {
+		let tick = world.increment_change_tick();
+		match &mut self.systems[idx].body {
+			SystemBody::Exclusive(func) => {
+				func(world);
 				world.flush_commands();
 			}
+			SystemBody::ParallelRead(func) => {
+				let view = world.ecs_read_view();
+				func(&view);
+			}
+			SystemBody::ParallelWrite { write_type, run } => {
+				let mut cols = world.ecs_mut().extract_columns_by_type(*write_type);
+				let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+					let view = crate::ecs::EcsReadView::new(world.ecs_ref());
+					run(&mut cols, &view, tick);
+				}));
+				world.ecs_mut().restore_columns(cols);
+				if let Err(payload) = result {
+					std::panic::resume_unwind(payload);
+				}
+			}
+		}
+	}
+
+	fn run_parallel_wave(&self, enabled: &[usize], world: &mut World) {
+		let tick = world.increment_change_tick();
+		let mut batches: Vec<Vec<crate::ecs::ExtractedColumn>> = Vec::with_capacity(enabled.len());
+		for &idx in enabled {
+			match &self.systems[idx].body {
+				SystemBody::ParallelWrite { write_type, .. } => {
+					batches.push(world.ecs_mut().extract_columns_by_type(*write_type));
+				}
+				SystemBody::ParallelRead(_) | SystemBody::Exclusive(_) => {
+					batches.push(Vec::new());
+				}
+			}
+		}
+
+		enum ParallelTask<'a> {
+			Read(&'a (dyn Fn(&crate::ecs::EcsReadView<'_>) + Send + Sync)),
+			Write(
+				&'a (
+				        dyn Fn(
+					&mut [crate::ecs::ExtractedColumn],
+					&crate::ecs::EcsReadView<'_>,
+					u32,
+				) + Send
+				            + Sync
+				    ),
+				&'a mut [crate::ecs::ExtractedColumn],
+			),
+		}
+
+		let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+			let view = crate::ecs::EcsReadView::new(world.ecs_ref());
+			let mut tasks: Vec<ParallelTask<'_>> = Vec::with_capacity(enabled.len());
+			for (&idx, cols) in enabled.iter().zip(batches.iter_mut()) {
+				match &self.systems[idx].body {
+					SystemBody::ParallelRead(func) => tasks.push(ParallelTask::Read(func.as_ref())),
+					SystemBody::ParallelWrite { run, .. } => {
+						tasks.push(ParallelTask::Write(run.as_ref(), cols.as_mut_slice()));
+					}
+					SystemBody::Exclusive(_) => {}
+				}
+			}
+			#[cfg(not(target_arch = "wasm32"))]
+			{
+				rayon::scope(|scope| {
+					for task in tasks {
+						scope.spawn(move |_| match task {
+							ParallelTask::Read(func) => func(&view),
+							ParallelTask::Write(run, cols) => run(cols, &view, tick),
+						});
+					}
+				});
+			}
+			#[cfg(target_arch = "wasm32")]
+			{
+				for task in tasks {
+					match task {
+						ParallelTask::Read(func) => func(&view),
+						ParallelTask::Write(run, cols) => run(cols, &view, tick),
+					}
+				}
+			}
+		}));
+
+		// Always restore extracted columns before propagating any panic.
+		for cols in batches {
+			if !cols.is_empty() {
+				world.ecs_mut().restore_columns(cols);
+			}
+		}
+		if let Err(payload) = result {
+			std::panic::resume_unwind(payload);
 		}
 	}
 
@@ -421,6 +640,19 @@ impl Schedule {
 	pub fn wave_count(&mut self) -> usize {
 		self.build();
 		self.waves.len()
+	}
+
+	/// Names of systems grouped into each conflict-free execution wave.
+	pub fn waves_info(&mut self) -> Vec<Vec<&str>> {
+		self.build();
+		self.waves
+			.iter()
+			.map(|wave| {
+				wave.iter()
+					.map(|&idx| self.systems[idx].name.as_str())
+					.collect()
+			})
+			.collect()
 	}
 
 	/// System names in compiled execution order (useful for diagnostics and
