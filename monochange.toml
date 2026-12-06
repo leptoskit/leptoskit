@@ -57,7 +57,9 @@ directory = ".changeset"
 [group.release]
 packages = [
 	"leptoskit_testing_library",
+	"leptoskit_wire",
 	"leptoskit_yoga",
+	"leptoskit_gpu",
 	"leptoskit_canvas",
 	"leptoskit_3d",
 	"leptoskit_game",
@@ -289,6 +291,14 @@ type = "cargo"
 
 [package.leptoskit_yoga]
 path = "crates/leptoskit_yoga"
+type = "cargo"
+
+[package.leptoskit_wire]
+path = "crates/leptoskit_wire"
+type = "cargo"
+
+[package.leptoskit_gpu]
+path = "crates/leptoskit_gpu"
 type = "cargo"
 
 [package.leptoskit_canvas]
