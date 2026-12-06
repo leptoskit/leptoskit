@@ -69,6 +69,7 @@ const ICON_BELL: &str = "M6 16V11a6 6 0 0 1 12 0v5l2 2H4z|M10 20a2 2 0 0 0 4 0";
 const ICON_AUDIENCES: &str = "M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z|M3 19c0-3 3-5 6-5s6 2 6 5|M16 \
                               5a3 3 0 0 1 0 6|M18 14c2 .6 3 2.4 3 5";
 const ICON_USERS: &str = "M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z|M9.5 12l2 2 3.5-4";
+const ICON_ORGANIZATIONS: &str = "M4 21V7l8-4 8 4v14|M4 21h16|M9 21v-5h6v5|M8 9h.01|M12 9h.01|M16 9h.01|M8 13h.01|M12 13h.01|M16 13h.01";
 const ICON_SERVER: &str = "M4 4h16v7H4z|M4 13h16v7H4z|M8 7.5h.01|M8 16.5h.01";
 const ICON_HEALTH: &str = "M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.5-7 10-7 10z";
 const ICON_CLOCK: &str = "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z|M12 7v5l3 2";
@@ -282,6 +283,12 @@ pub fn rail(viewer: &Viewer, section: &Section) -> Element {
 			ICON_USERS,
 			*section == Section::Users,
 		))
+		.child(item(
+			"Organizations",
+			format!("{BASE}/organizations"),
+			ICON_ORGANIZATIONS,
+			*section == Section::Organizations,
+		))
 		.child(group("Infrastructure"));
 
 	if viewer.projects.is_empty() {
@@ -377,7 +384,7 @@ pub fn tab_bar(section: &Section, viewer: &Viewer, search: Element) -> Element {
 			| Section::People
 	);
 	let messaging = matches!(section, Section::Notifications | Section::Audiences);
-	let users = *section == Section::Users;
+	let users = matches!(section, Section::Users | Section::Organizations);
 	let learn = matches!(section, Section::Learn | Section::Glossary);
 	let infra_href = match viewer.projects.first() {
 		Some(project) if viewer.projects.len() == 1 => {
@@ -540,6 +547,7 @@ pub fn search_targets(viewer: &Viewer) -> Vec<Target> {
 		target("Notifications", "/notifications"),
 		target("Audiences", "/notifications/audiences"),
 		target("Users", "/users"),
+		target("Organizations", "/organizations"),
 	];
 
 	if viewer.projects.is_empty() {
@@ -994,8 +1002,7 @@ fn asks(page: &Page) -> bool {
 		| Page::Insight(_)
 		| Page::Notifications(_)
 		| Page::NotificationResults(_)
-		| Page::Composer(_)
-		| Page::User(_) => true,
+		| Page::Composer(_) => true,
 		Page::Glossary
 		| Page::Learn(_)
 		| Page::Lesson(_)

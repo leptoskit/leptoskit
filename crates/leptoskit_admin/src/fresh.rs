@@ -98,7 +98,7 @@ pub(crate) async fn start(
 /// must then be `same-origin` or `none`; without it, the `Origin`, or else
 /// the `Referer`, must be the admin's. A request that says nothing is
 /// refused: a page of the admin's own always sends one of them.
-fn from_the_admin(headers: &HeaderMap, origin: &str) -> bool {
+pub(crate) fn from_the_admin(headers: &HeaderMap, origin: &str) -> bool {
 	let text = |name| {
 		headers
 			.get(name)

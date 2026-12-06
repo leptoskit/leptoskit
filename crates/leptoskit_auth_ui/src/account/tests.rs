@@ -1039,6 +1039,32 @@ fn a_change_that_needs_a_fresh_sign_in_says_so() {
 }
 
 #[test]
+fn an_app_can_say_how_to_sign_in_again() {
+	use std::sync::Arc;
+	use std::sync::atomic::AtomicBool;
+	use std::sync::atomic::Ordering;
+
+	let mut screen = Screen::open(&World::default(), Account::new);
+	let sent = Arc::new(AtomicBool::new(false));
+	screen.owner.with(|| {
+		let sent = Arc::clone(&sent);
+		crate::provide_sign_in_again(move || sent.store(true, Ordering::SeqCst));
+	});
+	screen
+		.state()
+		.proof
+		.refused(&refusal("reauthenticate"), || {});
+	screen.tester.pump();
+
+	assert!(!screen.has(&Finder::role(
+		NativeKind::Button,
+		"Sign out to sign in again"
+	)));
+	screen.tap(NativeKind::Button, "Sign in again");
+	assert!(sent.load(Ordering::SeqCst));
+}
+
+#[test]
 fn other_errors_are_not_a_request_for_proof() {
 	let screen = Screen::open(&World::default(), Account::new);
 

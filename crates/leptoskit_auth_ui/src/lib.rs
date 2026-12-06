@@ -128,6 +128,7 @@ pub use organizations::JoinOrganization;
 pub use organizations::OrganizationProfile;
 pub use organizations::OrganizationSetup;
 pub use organizations::OrganizationSwitcher;
+pub use proof::provide_sign_in_again;
 pub use screens::provide;
 pub use sign_in::SecondStep;
 pub use sign_in::SignIn;

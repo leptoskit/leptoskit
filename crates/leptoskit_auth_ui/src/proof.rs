@@ -6,6 +6,10 @@
 //! account has one. The server refuses with `step_up_required` or
 //! `reauthenticate`; [`Proof::refused`] keeps the change, asks for the proof
 //! in a dialog, and runs the change again once it's given.
+//!
+//! Signing in again means signing out here, unless the app says how with
+//! [`provide_sign_in_again`]: an app whose sessions come from another site,
+//! such as an admin signed in through its main site, sends the person there.
 
 use std::sync::Arc;
 
@@ -36,6 +40,8 @@ use leptoskit_reactive::GetUntracked;
 use leptoskit_reactive::RwSignal;
 use leptoskit_reactive::Set;
 use leptoskit_reactive::With;
+use leptoskit_reactive::provide_context;
+use leptoskit_reactive::use_context;
 
 use crate::Element as Part;
 use crate::parts::field;
@@ -43,6 +49,23 @@ use crate::parts::on_enter;
 use crate::parts::problem;
 use crate::use_appearance;
 use crate::use_messages;
+
+/// How the app signs someone in again, when it isn't signing out here.
+#[derive(Clone)]
+struct SignInAgain(Arc<dyn Fn() + Send + Sync>);
+
+/// Says how someone signs in again when a change needs a recent sign-in:
+/// "Sign in again" runs `sign_in_again` in place of signing out here. An
+/// app whose sessions come from another site provides it, such as an admin
+/// that sends the person to its main site and back to the page they were
+/// on. Call it once, beside [`provide`](crate::provide).
+///
+/// ```ignore
+/// leptoskit::auth_ui::provide_sign_in_again(|| go("/sign-in/fresh?return_to=/users"));
+/// ```
+pub fn provide_sign_in_again(sign_in_again: impl Fn() + Send + Sync + 'static) {
+	provide_context(SignInAgain(Arc::new(sign_in_again)));
+}
 
 /// A change to run again once the person has proved it's them.
 #[derive(Clone)]
@@ -262,8 +285,25 @@ impl Proof {
 		let messages = use_messages();
 		let this = *self;
 		let signing_out = self.sign_out.is_pending();
+		let panel = Self::panel(self.why.get().unwrap_or_else(|| messages.sign_in_again()));
+		let cancel = Button(messages.cancel())
+			.on_press(move || this.cancel())
+			.class(appearance.class(Part::LinkButton));
 
-		Self::panel(self.why.get().unwrap_or_else(|| messages.sign_in_again())).child(
+		if let Some(SignInAgain(sign_in_again)) = use_context::<SignInAgain>() {
+			return panel.child(
+				View()
+					.class(appearance.class(Part::Form))
+					.child(
+						Button(messages.sign_in_again_elsewhere())
+							.on_press(move || sign_in_again())
+							.class(appearance.class(Part::PrimaryButton)),
+					)
+					.child(cancel),
+			);
+		}
+
+		panel.child(
 			View()
 				.class(appearance.class(Part::Form))
 				.child(
@@ -281,11 +321,7 @@ impl Proof {
 						.class(appearance.class(Part::PrimaryButton)),
 				)
 				.children(problem(self.sign_out.error()))
-				.child(
-					Button(messages.cancel())
-						.on_press(move || this.cancel())
-						.class(appearance.class(Part::LinkButton)),
-				),
+				.child(cancel),
 		)
 	}
 
