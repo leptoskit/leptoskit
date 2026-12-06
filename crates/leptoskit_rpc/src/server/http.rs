@@ -103,6 +103,19 @@ impl Server {
 		})
 	}
 
+	/// Enables optional LKW v1 binary wire (`application/vnd.leptoskit.wire.v1`)
+	/// alongside JSON on every operation route.
+	#[must_use]
+	pub fn with_wire(self) -> Self {
+		self.with(|inner| inner.transports.wire = true)
+	}
+
+	/// Sets the exact [`TransportSet`](crate::wire::TransportSet) served on operation routes.
+	#[must_use]
+	pub fn transports(self, transports: crate::wire::TransportSet) -> Self {
+		self.with(|inner| inner.transports = transports)
+	}
+
 	/// Tells callers apart with `identify`, such as `leptoskit_auth`'s
 	/// `Auth`.
 	#[must_use]
@@ -355,18 +368,24 @@ impl Server {
 			request_transport,
 		);
 
-		let arguments = if bytes.is_empty() || bytes.iter().all(u8::is_ascii_whitespace) {
-			crate::wire::WireArgs::empty(request_transport)
-		} else {
-			let crate::wire::Transport::Json = request_transport;
-			match serde_json::from_slice(&bytes) {
-				Ok(value @ serde_json::Value::Object(_)) => crate::wire::WireArgs::Json(value),
-				Ok(_) | Err(_) => {
-					return failure(&Error::invalid(
-						"send the arguments as one JSON object, such as `{\"limit\": 10}`",
-					));
+		let arguments = match request_transport {
+			crate::wire::Transport::Json => {
+				if bytes.is_empty() || bytes.iter().all(u8::is_ascii_whitespace) {
+					crate::wire::WireArgs::empty(request_transport)
+				} else {
+					match serde_json::from_slice(&bytes) {
+						Ok(value @ serde_json::Value::Object(_)) => {
+							crate::wire::WireArgs::Json(value)
+						}
+						Ok(_) | Err(_) => {
+							return failure(&Error::invalid(
+								"send the arguments as one JSON object, such as `{\"limit\": 10}`",
+							));
+						}
+					}
 				}
 			}
+			crate::wire::Transport::Wire(_) => crate::wire::WireArgs::Wire(bytes),
 		};
 
 		let request_id = (registration.kind == Kind::Mutation)
@@ -446,15 +465,24 @@ impl Server {
 
 impl crate::wire::WireBody {
 	pub(crate) fn into_response(self) -> Response {
-		let Self::Json(value) = self;
-		(
-			[(
-				header::CONTENT_TYPE,
-				HeaderValue::from_static(crate::JSON_CONTENT_TYPE),
-			)],
-			value.to_string(),
-		)
-			.into_response()
+		match self {
+			Self::Json(value) => (
+				[(
+					header::CONTENT_TYPE,
+					HeaderValue::from_static(crate::JSON_CONTENT_TYPE),
+				)],
+				value.to_string(),
+			)
+				.into_response(),
+			Self::Wire(bytes) => (
+				[(
+					header::CONTENT_TYPE,
+					HeaderValue::from_static(crate::wire::WIRE_CONTENT_TYPE),
+				)],
+				bytes,
+			)
+				.into_response(),
+		}
 	}
 }
 

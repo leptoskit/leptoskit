@@ -35,7 +35,7 @@ impl Script {
 	fn answer(self, status: u16, body: &str) -> Self {
 		self.answers.lock().unwrap().push_back(Ok(HttpResponse {
 			status,
-			body: body.as_bytes().to_vec(),
+			body: bytes::Bytes::copy_from_slice(body.as_bytes()),
 		}));
 		self
 	}
@@ -94,13 +94,7 @@ mod configured_roundtrip {
 					.await
 					.unwrap();
 				let status = response.status().as_u16();
-				let body = response
-					.into_body()
-					.collect()
-					.await
-					.unwrap()
-					.to_bytes()
-					.to_vec();
+				let body = response.into_body().collect().await.unwrap().to_bytes();
 				Ok(HttpResponse { status, body })
 			})
 		}
@@ -128,6 +122,32 @@ mod configured_roundtrip {
 			.await
 			.unwrap();
 		assert_eq!(result, json!(3));
+
+		// Also verify end-to-end LKW v1 binary wire negotiation and decoding.
+		let wire_config = leptoskit_config::RpcConfig {
+			path: "/gateway".to_owned(),
+			transports: vec!["json".to_owned(), "wire".to_owned()],
+			..leptoskit_config::RpcConfig::default()
+		};
+		let wire_db = leptoskit_db::testing::sqlite().await;
+		let wire_router = crate::server::Server::new(wire_db)
+			.rpc_config(&wire_config)
+			.router();
+		let wire_client = Remote::new(
+			ClientConfig::new().rpc_path(&wire_config.path).wire_lz4(),
+			RouterHttp(wire_router),
+		);
+		let args = bytes::Bytes::from(leptoskit_wire::to_bytes(&RemoteMountCount {}).unwrap());
+		let raw = wire_client
+			.call_wire(
+				<RemoteMountCount as crate::Operation>::NAME,
+				args,
+				Key::None,
+			)
+			.await
+			.unwrap();
+		let decoded: u32 = leptoskit_wire::from_bytes(&raw).unwrap();
+		assert_eq!(decoded, 3);
 	}
 }
 
@@ -171,7 +191,7 @@ async fn calls_post_the_arguments_to_the_operations_route() {
 	let sent = script.sent();
 	assert_eq!(sent.len(), 1);
 	assert_eq!(sent[0].url, "https://notes.example/rpc/notes");
-	assert_eq!(sent[0].body, r#"{"starting":"m"}"#);
+	assert_eq!(sent[0].body.as_ref(), br#"{"starting":"m"}"#);
 	assert_eq!(
 		sent[0].headers(),
 		[
@@ -279,7 +299,7 @@ async fn a_keyed_call_is_sent_again_with_the_same_key_when_the_network_drops_it(
 fn answers_decode_as_values_or_classified_errors() {
 	let response = |status: u16, body: &str| HttpResponse {
 		status,
-		body: body.as_bytes().to_vec(),
+		body: bytes::Bytes::copy_from_slice(body.as_bytes()),
 	};
 	assert_eq!(decode(&response(200, "")), Ok(json!(null)));
 	assert_eq!(decode(&response(200, "[1]")), Ok(json!([1])));
@@ -484,7 +504,7 @@ async fn a_service_is_signed_with_the_persons_token_for_it_until_the_sign_in_cha
 	assert_eq!(sent.len(), 1);
 	assert_eq!(sent[0].url, "https://app.example/rpc/rpc.service_token");
 	assert_eq!(
-		serde_json::from_str::<serde_json::Value>(&sent[0].body).unwrap(),
+		serde_json::from_slice::<serde_json::Value>(&sent[0].body).unwrap(),
 		json!({ "service": "analytics" })
 	);
 

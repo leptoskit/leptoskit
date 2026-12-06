@@ -127,6 +127,7 @@ pub(crate) fn for_service(config: &ClientConfig, service: &str) -> ClientConfig 
 		// generated clients a service exported point at its own.
 		rpc_path: crate::RPC_ROUTE_PREFIX.to_owned(),
 		live_path: crate::live::LIVE_PATH.to_owned(),
+		transport: config.transport,
 	}
 }
 

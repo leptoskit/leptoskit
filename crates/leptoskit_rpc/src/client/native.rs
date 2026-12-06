@@ -41,14 +41,14 @@ impl Http for Plugin {
 					method: Method::Post,
 					url: request.url,
 					headers,
-					body: request.body.into_bytes(),
+					body: request.body.to_vec(),
 				})
 				.await
 				.map_err(http_failed)?;
 
 			Ok(HttpResponse {
 				status: response.status,
-				body: response.body,
+				body: bytes::Bytes::from(response.body),
 			})
 		})
 	}

@@ -27,17 +27,18 @@ pub(crate) struct HttpRequest {
 	pub authorization: Option<String>,
 	/// A mutation's idempotency key.
 	pub idempotency_key: Option<String>,
-	/// The arguments, as a JSON object.
-	pub body: String,
+	/// `Accept` header value.
+	pub accept: &'static str,
+	/// `Content-Type` header value.
+	pub content_type: &'static str,
+	/// The encoded arguments (UTF-8 JSON or LKW v1 binary frame).
+	pub body: bytes::Bytes,
 }
 
 impl HttpRequest {
 	/// The headers every sender puts on the request.
 	pub(crate) fn headers(&self) -> Vec<(&'static str, &str)> {
-		let mut headers = vec![
-			("accept", "application/json"),
-			("content-type", "application/json"),
-		];
+		let mut headers = vec![("accept", self.accept), ("content-type", self.content_type)];
 
 		if let Some(authorization) = &self.authorization {
 			headers.push(("authorization", authorization));
@@ -55,7 +56,7 @@ impl HttpRequest {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct HttpResponse {
 	pub status: u16,
-	pub body: Vec<u8>,
+	pub body: bytes::Bytes,
 }
 
 /// Sends requests: `fetch` in the browser, the HTTP plugin in a native app.
@@ -104,6 +105,7 @@ struct Inner<H> {
 	path: String,
 	http: H,
 	credentials: Option<Arc<dyn Credentials>>,
+	transport: crate::wire::Transport,
 }
 
 impl<H: Http> Remote<H> {
@@ -118,6 +120,7 @@ impl<H: Http> Remote<H> {
 				path: config.rpc_path,
 				http,
 				credentials: config.credentials,
+				transport: config.transport,
 			}),
 		}
 	}
@@ -136,14 +139,18 @@ impl<H: Http> Inner<H> {
 	async fn send(
 		&self,
 		url: &str,
-		body: &str,
+		accept: &'static str,
+		content_type: &'static str,
+		body: &bytes::Bytes,
 		idempotency_key: Option<&String>,
 	) -> Result<HttpResponse, FnError> {
 		let request = |authorization| HttpRequest {
 			url: url.to_owned(),
 			authorization,
 			idempotency_key: idempotency_key.cloned(),
-			body: body.to_owned(),
+			accept,
+			content_type,
+			body: body.clone(),
 		};
 		let authorization = self.authorization().await?;
 		let response = self.http.send(request(authorization.clone())).await?;
@@ -165,14 +172,15 @@ impl<H: Http> Inner<H> {
 		self.http.send(request(authorization)).await
 	}
 
-	async fn call(
+	async fn send_with_retries(
 		&self,
 		name: &'static str,
-		arguments: Value,
+		accept: &'static str,
+		content_type: &'static str,
+		body: bytes::Bytes,
 		idempotency_key: Option<String>,
-	) -> Result<Value, FnError> {
+	) -> Result<HttpResponse, FnError> {
 		let url = format!("{}{}/{}", self.origin, self.path, name);
-		let body = arguments.to_string();
 		// Only a keyed call is safe to send again: the server runs it once.
 		let attempts = if idempotency_key.is_some() {
 			KEYED_ATTEMPTS
@@ -182,10 +190,13 @@ impl<H: Http> Inner<H> {
 
 		let mut attempt = 0;
 
-		let response = loop {
+		loop {
 			attempt += 1;
 
-			match self.send(&url, &body, idempotency_key.as_ref()).await {
+			match self
+				.send(&url, accept, content_type, &body, idempotency_key.as_ref())
+				.await
+			{
 				Err(error @ FnError::Network(_)) if attempt < attempts => {
 					// A host with no usable timer cannot pace a retry. Report
 					// the network failure instead of waiting forever: the
@@ -201,9 +212,45 @@ impl<H: Http> Inner<H> {
 
 				outcome => break outcome,
 			}
-		}?;
+		}
+	}
 
+	async fn call(
+		&self,
+		name: &'static str,
+		arguments: Value,
+		idempotency_key: Option<String>,
+	) -> Result<Value, FnError> {
+		let body = bytes::Bytes::from(arguments.to_string().into_bytes());
+		let response = self
+			.send_with_retries(
+				name,
+				crate::JSON_CONTENT_TYPE,
+				crate::JSON_CONTENT_TYPE,
+				body,
+				idempotency_key,
+			)
+			.await?;
 		decode(&response)
+	}
+
+	async fn call_wire(
+		&self,
+		name: &'static str,
+		arguments: bytes::Bytes,
+		idempotency_key: Option<String>,
+	) -> Result<bytes::Bytes, FnError> {
+		let response = self
+			.send_with_retries(
+				name,
+				self.transport.accept_header(),
+				self.transport.content_type(),
+				arguments,
+				idempotency_key,
+			)
+			.await?;
+		check_status(&response)?;
+		Ok(response.body)
 	}
 }
 
@@ -217,23 +264,43 @@ impl<H: Http> Api for Remote<H> {
 		let inner = Arc::clone(&self.inner);
 		Box::pin(async move { inner.call(name, arguments, key.resolve().await).await })
 	}
+
+	fn transport(&self) -> crate::wire::Transport {
+		self.inner.transport
+	}
+
+	fn call_wire(
+		&self,
+		name: &'static str,
+		arguments: bytes::Bytes,
+		key: Key,
+	) -> BoxFuture<'static, Result<bytes::Bytes, FnError>> {
+		let inner = Arc::clone(&self.inner);
+		Box::pin(async move { inner.call_wire(name, arguments, key.resolve().await).await })
+	}
+}
+
+fn check_status(response: &HttpResponse) -> Result<(), FnError> {
+	if (200..300).contains(&response.status) {
+		return Ok(());
+	}
+
+	let text = String::from_utf8_lossy(&response.body);
+	if text.trim().is_empty() {
+		return Err(FnError::Other(format!(
+			"the server answered HTTP {}",
+			response.status
+		)));
+	}
+
+	Err(FnError::from_wire(&text))
 }
 
 /// A successful answer's value, or the error the server sent instead, as
 /// [`FnError::from_wire`] classifies it.
 pub(crate) fn decode(response: &HttpResponse) -> Result<Value, FnError> {
+	check_status(response)?;
 	let text = String::from_utf8_lossy(&response.body);
-
-	if !(200..300).contains(&response.status) {
-		if text.trim().is_empty() {
-			return Err(FnError::Other(format!(
-				"the server answered HTTP {}",
-				response.status
-			)));
-		}
-
-		return Err(FnError::from_wire(&text));
-	}
 
 	if text.trim().is_empty() {
 		return Ok(Value::Null);

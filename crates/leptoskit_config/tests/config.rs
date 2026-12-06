@@ -447,16 +447,28 @@ fn unknown_fields_are_rejected() {
 }
 
 #[test]
-fn rpc_transports_name_json_only() {
+fn rpc_transports_name_json_and_wire() {
 	let valid = LeptoskitConfig::from_toml(
 		"[rpc]\ntransports = [\"json\"]\ndefault_transport = \"json\"\n",
 		std::path::Path::new("notes"),
 	)
-	.expect("valid");
+	.expect("valid json");
 	assert!(valid.rpc.serves_json());
+	assert!(!valid.rpc.serves_wire());
+
+	let both = LeptoskitConfig::from_toml(
+		"[rpc]\ntransports = [\"json\", \"wire\"]\ndefault_transport = \"wire\"\n",
+		std::path::Path::new("notes"),
+	)
+	.expect("valid json + wire");
+	assert!(both.rpc.serves_json());
+	assert!(both.rpc.serves_wire());
 
 	for (raw, message) in [
-		("[rpc]\ntransports = []\n", "must list `json`"),
+		(
+			"[rpc]\ntransports = []\n",
+			"must list at least one transport",
+		),
 		(
 			"[rpc]\ntransports = [\"json\", \"pod\"]\n",
 			"unknown rpc transport `pod`",
@@ -464,6 +476,10 @@ fn rpc_transports_name_json_only() {
 		(
 			"[rpc]\ndefault_transport = \"pod\"\n",
 			"unknown rpc.default_transport `pod`",
+		),
+		(
+			"[rpc]\ntransports = [\"json\"]\ndefault_transport = \"wire\"\n",
+			"must be one of rpc.transports",
 		),
 	] {
 		let error = LeptoskitConfig::from_toml(raw, std::path::Path::new("notes")).unwrap_err();

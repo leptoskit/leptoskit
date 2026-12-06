@@ -135,6 +135,11 @@ pub struct ClientConfig {
 	/// `[rpc]` live mount — or [`live_path`](Self::live_path) says
 	/// otherwise. It must match where the server's live router is nested.
 	pub live_path: String,
+	/// Wire transport for HTTP RPC calls: [`crate::wire::Transport::Json`]
+	/// by default, or [`crate::wire::Transport::WIRE`] / `WIRE_LZ4` /
+	/// `WIRE_DEFLATE` for LKW v1 binary columnar frames when the server
+	/// enables `wire`.
+	pub transport: crate::wire::Transport,
 }
 
 impl Default for ClientConfig {
@@ -150,7 +155,17 @@ impl Default for ClientConfig {
 				option_env!("LEPTOSKIT_RPC_LIVE_PATH"),
 				crate::live::LIVE_PATH,
 			),
+			transport: default_transport(option_env!("LEPTOSKIT_RPC_DEFAULT_TRANSPORT")),
 		}
+	}
+}
+
+/// Resolves the compile-time `[rpc].default_transport` value (`wire` or `json`).
+fn default_transport(value: Option<&str>) -> crate::wire::Transport {
+	if value.is_some_and(|v| v.trim().eq_ignore_ascii_case("wire")) {
+		crate::wire::Transport::WIRE
+	} else {
+		crate::wire::Transport::Json
 	}
 }
 
@@ -206,6 +221,38 @@ impl ClientConfig {
 		self
 	}
 
+	/// Selects the HTTP RPC wire transport (JSON by default, or LKW v1 binary).
+	#[must_use]
+	pub fn transport(mut self, transport: crate::wire::Transport) -> Self {
+		self.transport = transport;
+		self
+	}
+
+	/// Uses LKW v1 binary columnar wire (`application/vnd.leptoskit.wire.v1`) with
+	/// smart Auto-LZ4 compression (skips payloads < 384 B and incompressible data).
+	#[must_use]
+	pub fn wire(self) -> Self {
+		self.transport(crate::wire::Transport::WIRE)
+	}
+
+	/// Uses uncompressed LKW v1 binary columnar wire (`compress=none`).
+	#[must_use]
+	pub fn wire_raw(self) -> Self {
+		self.transport(crate::wire::Transport::WIRE_RAW)
+	}
+
+	/// Alias for [`Self::wire`] (smart Auto-LZ4).
+	#[must_use]
+	pub fn wire_lz4(self) -> Self {
+		self.transport(crate::wire::Transport::WIRE_LZ4)
+	}
+
+	/// Uses Raw-Deflate-compressed LKW v1 binary columnar wire.
+	#[must_use]
+	pub fn wire_deflate(self) -> Self {
+		self.transport(crate::wire::Transport::WIRE_DEFLATE)
+	}
+
 	/// Keeps mutations and actions dispatched while the live connection is
 	/// down, in order, until it comes back: in `localStorage` in the
 	/// browser and in the store plugin in a native app, so they go out
@@ -252,6 +299,7 @@ impl std::fmt::Debug for ClientConfig {
 			.field("offline_queue", &self.offline_queue)
 			.field("rpc_path", &self.rpc_path)
 			.field("live_path", &self.live_path)
+			.field("transport", &self.transport)
 			.field(
 				"service_credentials",
 				&self.service_credentials.keys().collect::<Vec<_>>(),
@@ -305,8 +353,9 @@ impl Key {
 }
 
 /// What every target's client can do: call an operation by name, with its
-/// arguments as JSON. Whatever the call needs from where it was made, such
-/// as the request being rendered, is read before this returns.
+/// arguments as JSON or LKW v1 binary wire. Whatever the call needs from
+/// where it was made, such as the request being rendered, is read before
+/// this returns.
 pub(crate) trait Api: Send + Sync + 'static {
 	fn call(
 		&self,
@@ -314,6 +363,25 @@ pub(crate) trait Api: Send + Sync + 'static {
 		arguments: Value,
 		key: Key,
 	) -> BoxFuture<'static, Result<Value, FnError>>;
+
+	/// Preferred HTTP wire transport for typed RPC calls. Defaults to JSON.
+	fn transport(&self) -> crate::wire::Transport {
+		crate::wire::Transport::Json
+	}
+
+	/// Calls an operation with an LKW v1 binary wire frame, bypassing
+	/// `serde_json::Value` completely.
+	fn call_wire(
+		&self,
+		name: &'static str,
+		arguments: bytes::Bytes,
+		key: Key,
+	) -> BoxFuture<'static, Result<bytes::Bytes, FnError>> {
+		let _ = (name, arguments, key);
+		Box::pin(std::future::ready(Err(FnError::Other(
+			"this client does not support LKW wire transport".to_owned(),
+		))))
+	}
 }
 
 static CLIENT: RwLock<Option<Arc<dyn Api>>> = RwLock::new(None);
@@ -515,16 +583,8 @@ pub fn call_as_app<O: Operation>(
 		Some(service) => Ok(services::as_app(service)),
 	};
 
-	let pending = api.and_then(|api| {
-		serde_json::to_value(&op)
-			.map(|arguments| api.call(O::NAME, arguments, key))
-			.map_err(|error| FnError::Invalid(format!("the arguments aren't JSON: {error}")))
-	});
-	async move {
-		let value = pending?.await?;
-		serde_json::from_value(value)
-			.map_err(|error| FnError::Decode(format!("`{}` answered with {error}", O::NAME)))
-	}
+	let pending = api.and_then(|api| start_call(api.as_ref(), &op, key));
+	finish_call::<O>(pending)
 }
 
 /// Calls one service's operations as the app, from a process that was told
@@ -582,9 +642,7 @@ impl AppCaller {
 			Key::None
 		};
 		let pending = if O::SERVICE == Some(self.service) {
-			serde_json::to_value(&op)
-				.map(|arguments| self.api.call(O::NAME, arguments, key))
-				.map_err(|error| FnError::Invalid(format!("the arguments aren't JSON: {error}")))
+			start_call(self.api.as_ref(), &op, key)
 		} else {
 			Err(FnError::Other(format!(
 				"`{}` isn't one of the `{}` service's operations",
@@ -592,11 +650,7 @@ impl AppCaller {
 				self.service
 			)))
 		};
-		async move {
-			let value = pending?.await?;
-			serde_json::from_value(value)
-				.map_err(|error| FnError::Decode(format!("`{}` answered with {error}", O::NAME)))
-		}
+		finish_call::<O>(pending)
 	}
 }
 
@@ -609,19 +663,57 @@ impl std::fmt::Debug for AppCaller {
 	}
 }
 
+enum PendingCall {
+	Json(BoxFuture<'static, Result<Value, FnError>>),
+	Wire(BoxFuture<'static, Result<bytes::Bytes, FnError>>),
+}
+
+fn start_call<O: Operation>(api: &dyn Api, op: &O, key: Key) -> Result<PendingCall, FnError> {
+	match api.transport() {
+		crate::wire::Transport::Json => serde_json::to_value(op)
+			.map(|arguments| PendingCall::Json(api.call(O::NAME, arguments, key)))
+			.map_err(|error| FnError::Invalid(format!("the arguments aren't JSON: {error}"))),
+		crate::wire::Transport::Wire(compression) => {
+			let opts = leptoskit_wire::Options {
+				compression,
+				human_readable: true,
+				..leptoskit_wire::Options::default()
+			};
+			leptoskit_wire::to_bytes_with(op, opts)
+				.map(|arguments| {
+					PendingCall::Wire(api.call_wire(O::NAME, bytes::Bytes::from(arguments), key))
+				})
+				.map_err(|error| {
+					FnError::Invalid(format!("the arguments aren't valid LKW wire: {error}"))
+				})
+		}
+	}
+}
+
+async fn finish_call<O: Operation>(
+	pending: Result<PendingCall, FnError>,
+) -> Result<O::Output, FnError> {
+	match pending? {
+		PendingCall::Json(fut) => {
+			let value = fut.await?;
+			serde_json::from_value(value)
+				.map_err(|error| FnError::Decode(format!("`{}` answered with {error}", O::NAME)))
+		}
+		PendingCall::Wire(fut) => {
+			let bytes = fut.await?;
+			leptoskit_wire::from_bytes_with(&bytes, None, &leptoskit_wire::Limits::rpc(), true)
+				.map_err(|error| FnError::Decode(format!("`{}` answered with {error}", O::NAME)))
+		}
+	}
+}
+
 fn send<O: Operation>(
 	op: &O,
 	key: Key,
 ) -> impl Future<Output = Result<O::Output, FnError>> + Send + 'static + use<O> {
 	let api = api_for(O::SERVICE);
-	let pending = serde_json::to_value(op)
-		.map(|arguments| api.call(O::NAME, arguments, key))
-		.map_err(|error| FnError::Invalid(format!("the arguments aren't JSON: {error}")));
-	async move {
-		let value = pending?.await?;
-		serde_json::from_value(value)
-			.map_err(|error| FnError::Decode(format!("`{}` answered with {error}", O::NAME)))
-	}
+	let pending = start_call(api.as_ref(), op, key);
+	finish_call::<O>(pending)
 }
 
 /// A query's arguments as a cache key: two keys are equal when their
