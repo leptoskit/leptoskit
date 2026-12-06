@@ -4,11 +4,15 @@
 
 use std::path::Path;
 
+use leptoskit_cloud::access::RESERVED_ENVIRONMENT_NAMES;
 use leptoskit_cloud::access::RESERVED_ORGANIZATION_SLUGS;
+use leptoskit_cloud::access::RESERVED_PROJECT_SLUGS;
 use leptoskit_cloud_app::routes::Device;
 use leptoskit_cloud_app::routes::Invitations;
 use leptoskit_cloud_app::routes::Org;
 use leptoskit_cloud_app::routes::OrgBilling;
+use leptoskit_cloud_app::routes::OrgProject;
+use leptoskit_cloud_app::routes::OrgProjectEnv;
 use leptoskit_cloud_app::routes::Route;
 use leptoskit_cloud_app::routes::SignIn;
 use leptoskit_cloud_app::routes::SignInEmail;
@@ -91,6 +95,21 @@ fn every_page_has_its_address() {
 				org: "acme".to_owned(),
 			}),
 		),
+		(
+			"/acme/notes",
+			Route::OrgProject(OrgProject {
+				org: "acme".to_owned(),
+				project: "notes".to_owned(),
+			}),
+		),
+		(
+			"/acme/notes/production",
+			Route::OrgProjectEnv(OrgProjectEnv {
+				org: "acme".to_owned(),
+				project: "notes".to_owned(),
+				env: "production".to_owned(),
+			}),
+		),
 	];
 
 	for (url, route) in cases {
@@ -133,4 +152,51 @@ fn no_organisation_can_take_a_path_the_console_uses() {
 			"`/{word}` is a console page, so `{word}` must be a reserved organisation slug"
 		);
 	}
+}
+
+#[test]
+fn no_project_or_environment_can_take_a_path_the_console_uses() {
+	let paths = leptoskit_cloud_app::routes::axum_route_list();
+	let segments = |path: &str| -> Vec<String> {
+		path.trim_start_matches('/')
+			.split('/')
+			.map(str::to_owned)
+			.collect()
+	};
+	let named = |segment: &str| !segment.is_empty() && !segment.starts_with(['{', ':']);
+
+	for path in &paths {
+		let segments = segments(path);
+
+		// `/<org>/<word>…`: a word where a project's slug could be.
+		if let [org, word, ..] = segments.as_slice()
+			&& !named(org)
+			&& named(word)
+		{
+			assert!(
+				RESERVED_PROJECT_SLUGS.contains(&word.as_str()),
+				"`{path}` is a console page, so `{word}` must be a reserved project slug"
+			);
+		}
+
+		// `/<org>/<project>/<word>…`: a word where an environment's name
+		// could be.
+		if let [org, project, word, ..] = segments.as_slice()
+			&& !named(org)
+			&& !named(project)
+			&& named(word)
+		{
+			assert!(
+				RESERVED_ENVIRONMENT_NAMES.contains(&word.as_str()),
+				"`{path}` is a console page, so `{word}` must be a reserved environment name"
+			);
+		}
+	}
+
+	assert!(
+		paths
+			.iter()
+			.any(|path| segments(path).len() == 3 && segments(path).iter().all(|s| !named(s))),
+		"the environment pages are in the list: {paths:?}"
+	);
 }

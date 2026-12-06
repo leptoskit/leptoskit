@@ -1,0 +1,39 @@
+---
+source: crates/leptoskit_cloud_app/tests/screens.rs
+expression: "readable(desktop.palette(Appearance::Light))"
+---
+"ana"                                        #16111f on #fffdf8 18.22
+"/"                                          #4d4558 on #fffdf8  8.95
+"notes"                                      #16111f on #fffdf8 18.22
+"staging"                                    #c42a47 on #fffdf8  5.48
+"Hobby"                                      #4d4558 on #fffdf8  8.95
+"A"                                          #16111f on #f3ede4 15.91
+"ana"                                        #16111f on #fffdf8 18.22
+"Filter projects"                            #4d4558 on #fffdf8  8.95
+"/"                                          #6e6578 on #fffdf8  5.44
+"Projects"                                   #4d4558 on #fffdf8  8.95
+"PROJECTS"                                   #6e6578 on #fffdf8  5.44
+"N"                                          #16111f on #f3ede4 15.91
+"notes"                                      #16111f on #f3ede4 15.91
+"B"                                          #4d4558 on #f3ede4  7.82
+"Blog"                                       #4d4558 on #fffdf8  8.95
+"New project"                                #4d4558 on #fffdf8  8.95
+"Billing"                                    #4d4558 on #fffdf8  8.95
+"Organisation"                               #4d4558 on #fffdf8  8.95
+"notes"                                      #16111f on #faf6f0 17.20
+"ana/notes overview"                         #0a6e59 on #faf6f0  5.76
+"production"                                 #ffffff on #c42a47  5.57
+"staging"                                    #c42a47 on #faf6f0  5.17
+"pr-81"                                      #4d4558 on #f3ede4  7.82
+"pr-80"                                      #4d4558 on #f3ede4  7.82
+"Now running"                                #16111f on #fffdf8 18.22
+"Workings"                                   #0a6e59 on #e3f6ee  5.52
+"Nothing has shipped to staging yet."        #16111f on #fffdf8 18.22
+"$"                                          #6e6578 on #f3ede4  4.75
+"lk cloud deploy --environment staging"      #16111f on #f3ede4 15.91
+"Copy"                                       #16111f on #f3ede4 15.91
+"Scale"                                      #16111f on #fffdf8 18.22
+"Workings"                                   #0a6e59 on #e3f6ee  5.52
+"For trying things before production."       #4d4558 on #fffdf8  8.95
+"app: s, 256 MiB · 1 copy · always on"       #16111f on #fffdf8 18.22
+"! Changed here since the last release's "   #9a5b00 on #fffdf8  5.34

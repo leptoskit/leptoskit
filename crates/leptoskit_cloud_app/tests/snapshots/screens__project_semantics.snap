@@ -1,0 +1,63 @@
+---
+source: crates/leptoskit_cloud_app/tests/screens.rs
+expression: desktop.semantics()
+---
+banner
+  button "LeptosKit Cloud: your projects"
+  button "ana: projects"
+  button "notes: overview"
+  status "Plan: Hobby. Spend isn't available yet." live=polite atomic
+  button "Switch to dark appearance"
+  button "Your account"
+navigation "Console"
+  text "ana"
+  textbox "Filter projects"
+  button "Projects"
+  list "Projects"
+    listitem
+      button "notes" [current=page]
+    listitem
+      button "Blog"
+  button "New project"
+  button "Billing"
+  button "Organisation settings"
+main
+  heading(1) "notes"
+  text "ana/notes"
+  text "Region eu-central · since 2 Nov 2026"
+  heading(2) "Environments"
+  list "Environments"
+    listitem
+      button "Environment production"
+    listitem
+      button "Environment staging"
+    listitem
+      button "Environment pr-81"
+    listitem
+      button "Environment pr-80"
+  list "Environments, with their scale"
+    listitem
+      button "production"
+      button "Show workings for production: projects::project"
+      text "What people use."
+      text "app: s, 256 MiB · 1–3 copies · always on"
+      text "search: m, 512 MiB · up to 2 copies · sleeps when idle"
+    listitem
+      button "staging"
+      button "Show workings for staging: projects::project"
+      text "For trying things before production."
+      text "app: s, 256 MiB · 1 copy · always on"
+      text "! Changed here since the last release's leptoskit.toml"
+    listitem
+      button "pr-81"
+      button "Show workings for pr-81: projects::project"
+      text "A short-lived copy, such as one for a pull request."
+      text "app: xs, 128 MiB · up to 1 copy · sleeps when idle"
+    listitem
+      button "pr-80"
+      button "Show workings for pr-80: projects::project"
+      text "A short-lived copy, such as one for a pull request."
+      text "app: xs, 128 MiB · up to 1 copy · sleeps when idle"
+navigation "Sections"
+  button "Apps" [current=page]
+  button "You"

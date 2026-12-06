@@ -93,7 +93,7 @@ impl EnvRow {
 				pill = pill.aria_current(Current::Page);
 			}
 
-			pill
+			View().role(Role::ListItem).child(pill)
 		});
 
 		View()

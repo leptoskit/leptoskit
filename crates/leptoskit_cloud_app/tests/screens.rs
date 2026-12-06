@@ -31,6 +31,11 @@ use leptoskit_cloud::account::OrganizationSummary;
 use leptoskit_cloud::account::Organizations;
 use leptoskit_cloud::account::WhoAmI;
 use leptoskit_cloud::account::Whoami;
+use leptoskit_cloud::deployments::EnvironmentStatus;
+use leptoskit_cloud::projects;
+use leptoskit_cloud::projects::EnvironmentKind;
+use leptoskit_cloud::projects::EnvironmentSummary;
+use leptoskit_cloud::projects::ProjectDetail;
 use leptoskit_cloud::projects::ProjectSummary;
 use leptoskit_cloud::projects::Projects;
 use leptoskit_cloud_app::components::CommandBlock;
@@ -50,6 +55,8 @@ use leptoskit_cloud_app::routes::Invitations;
 use leptoskit_cloud_app::routes::Join;
 use leptoskit_cloud_app::routes::Navigation;
 use leptoskit_cloud_app::routes::Org;
+use leptoskit_cloud_app::routes::OrgProject;
+use leptoskit_cloud_app::routes::OrgProjectEnv;
 use leptoskit_cloud_app::routes::OrgSettings;
 use leptoskit_cloud_app::routes::Route;
 use leptoskit_cloud_app::routes::Setup;
@@ -178,6 +185,11 @@ struct World {
 	wallet_apps: Option<Vec<WalletApp>>,
 	me: Option<WhoAmI>,
 	projects: Option<(String, Vec<ProjectSummary>)>,
+	/// A project with its environments, by its organisation's slug.
+	project: Option<(String, ProjectDetail)>,
+	/// What an environment's cluster said, by its organisation's slug and
+	/// its project's.
+	status: Option<(String, String, EnvironmentStatus)>,
 	organizations: Option<Vec<OrganizationSummary>>,
 	device: Option<DeviceRequest>,
 	/// Whether the account panel's lists are in the cache.
@@ -263,6 +275,29 @@ impl World {
 					organization: organization.clone(),
 				}),
 				projects.clone(),
+			);
+		}
+
+		if let Some((organization, detail)) = &self.project {
+			client.set_query_data(
+				&query_scope::<projects::Project>(),
+				Args::new(projects::Project {
+					organization: organization.clone(),
+					slug: detail.project.slug.clone(),
+				}),
+				detail.clone(),
+			);
+		}
+
+		if let Some((organization, project, status)) = &self.status {
+			client.set_query_data(
+				&query_scope::<projects::EnvironmentStatus>(),
+				Args::new(projects::EnvironmentStatus {
+					organization: organization.clone(),
+					project: project.clone(),
+					environment: status.environment.clone(),
+				}),
+				status.clone(),
 			);
 		}
 
@@ -3650,4 +3685,304 @@ fn a_setup_link_opens_the_setup_sheet() {
 		"{semantics}"
 	);
 	assert!(semantics.contains("button \"Start\""), "{semantics}");
+}
+
+fn environment(
+	id: &str,
+	name: &str,
+	kind: EnvironmentKind,
+	created: &str,
+	scale: serde_json::Value,
+) -> EnvironmentSummary {
+	EnvironmentSummary {
+		id: format!("00000000-0000-4000-8000-0000000000{id}")
+			.parse()
+			.expect("an ID"),
+		name: name.to_owned(),
+		kind,
+		scale: serde_json::from_value(scale).expect("a scale"),
+		revision: 3,
+		scale_differs: kind == EnvironmentKind::Staging,
+		created_at: serde_json::from_value(json!(created)).expect("a time"),
+		updated_at: serde_json::from_value(json!("2026-11-20T09:30:00Z")).expect("a time"),
+	}
+}
+
+/// Ana's notes, with production, staging and two previews, listed as the
+/// server might: not in the console's order.
+fn notes() -> ProjectDetail {
+	ProjectDetail {
+		project: project("notes", "notes"),
+		environments: vec![
+			environment(
+				"e1",
+				"pr-80",
+				EnvironmentKind::Preview,
+				"2026-11-10T10:00:00Z",
+				json!({ "app": { "size": "xs", "min": 0, "max": 1, "sleep": "when-idle" } }),
+			),
+			environment(
+				"e2",
+				"staging",
+				EnvironmentKind::Staging,
+				"2026-11-03T10:00:00Z",
+				json!({ "app": { "size": "s", "min": 1, "max": 1, "sleep": "never" } }),
+			),
+			environment(
+				"e3",
+				"production",
+				EnvironmentKind::Production,
+				"2026-11-02T10:00:00Z",
+				json!({
+					"app": { "size": "s", "min": 1, "max": 3, "sleep": "never" },
+					"services": { "search": { "size": "m", "min": 0, "max": 2, "sleep": "when-idle" } },
+				}),
+			),
+			environment(
+				"e4",
+				"pr-81",
+				EnvironmentKind::Preview,
+				"2026-11-12T10:00:00Z",
+				json!({ "app": { "size": "xs", "min": 0, "max": 1, "sleep": "when-idle" } }),
+			),
+		],
+		detected: serde_json::from_value(json!({ "targets": [], "variables": [] }))
+			.expect("nothing detected"),
+	}
+}
+
+/// What production's cluster said: the app ready, search asleep.
+fn production_running() -> EnvironmentStatus {
+	serde_json::from_value(json!({
+		"environment": "production",
+		"cluster": "eu-central-1",
+		"hostname": "notes-ana.apps.example.test",
+		"reported_at": "2026-11-20T14:02:00Z",
+		"processes": [
+			{
+				"name": "app",
+				"ready": 2,
+				"desired": 2,
+				"image": "registry.example.test/ana/notes@sha256:3f9c2e1",
+				"restarts": 1,
+				"last_oom_kill_at": null,
+				"state": { "state": "ready" },
+			},
+			{
+				"name": "search",
+				"ready": 0,
+				"desired": 0,
+				"image": "registry.example.test/ana/notes-search@sha256:9b1d0a4",
+				"restarts": 0,
+				"last_oom_kill_at": null,
+				"state": { "state": "sleeping" },
+			},
+		],
+	}))
+	.expect("a status")
+}
+
+/// Ana with her notes in the cache, and what `environment`'s cluster said.
+fn ana_s_notes(status: Option<EnvironmentStatus>) -> World {
+	World {
+		project: Some(("ana".to_owned(), notes())),
+		status: status.map(|status| ("ana".to_owned(), "notes".to_owned(), status)),
+		..World::ana(vec![project("notes", "notes"), project("blog", "Blog")])
+	}
+}
+
+fn notes_overview() -> OrgProject {
+	OrgProject {
+		org: "ana".to_owned(),
+		project: "notes".to_owned(),
+	}
+}
+
+fn notes_in(env: &str) -> OrgProjectEnv {
+	OrgProjectEnv {
+		org: "ana".to_owned(),
+		project: "notes".to_owned(),
+		env: env.to_owned(),
+	}
+}
+
+/// Where the links labelled `label` go: every one of them, the same place.
+fn href(screen: &Screen, label: &str) -> String {
+	let hrefs: Vec<String> = screen
+		.tester
+		.find_all(&Finder::label(label))
+		.into_iter()
+		.map(|widget| {
+			widget
+				.props
+				.href()
+				.unwrap_or_else(|| panic!("{label} is a link"))
+				.to_owned()
+		})
+		.collect();
+	let first = hrefs
+		.first()
+		.unwrap_or_else(|| panic!("no link {label}"))
+		.clone();
+	assert!(
+		hrefs.iter().all(|href| *href == first),
+		"{label} goes to one place: {hrefs:?}"
+	);
+	first
+}
+
+#[test]
+fn a_project_lists_its_environments_production_first() {
+	let world = ana_s_notes(None);
+	snapshot_screen("project", |width| {
+		Screen::open(notes_overview(), &world, width)
+	});
+
+	let screen = Screen::open(notes_overview(), &world, DESKTOP);
+	let semantics = screen.semantics();
+	let order = ["production", "staging", "pr-81", "pr-80"].map(|name| {
+		semantics
+			.find(&format!("Show workings for {name}:"))
+			.expect(name)
+	});
+	assert!(
+		order.is_sorted(),
+		"production, staging, then the newest preview first: {semantics}"
+	);
+
+	for name in ["production", "staging", "pr-81", "pr-80"] {
+		assert_eq!(
+			href(&screen, &format!("Environment {name}")),
+			format!("/ana/notes/{name}"),
+			"the switch's pill"
+		);
+		assert_eq!(
+			href(&screen, name),
+			format!("/ana/notes/{name}"),
+			"the card's title"
+		);
+	}
+
+	assert_eq!(
+		href(&screen, "notes: overview"),
+		"/ana/notes",
+		"the top bar names the project"
+	);
+	screen
+		.tester
+		.get_by_text("app: s, 256 MiB · 1–3 copies · always on")
+		.expect("production's app");
+	screen
+		.tester
+		.get_by_text("search: m, 512 MiB · up to 2 copies · sleeps when idle")
+		.expect("production's service");
+	screen
+		.tester
+		.get_by_text("! Changed here since the last release's leptoskit.toml")
+		.expect("staging's scale was changed here");
+}
+
+#[test]
+fn a_project_card_opens_the_project() {
+	let screen = Screen::open(
+		Org {
+			org: "ana".to_owned(),
+		},
+		&ana_s_notes(None),
+		DESKTOP,
+	);
+
+	// The rail's link and the card's title.
+	assert_eq!(screen.tester.find_all(&Finder::label("notes")).len(), 2);
+	assert_eq!(href(&screen, "notes"), "/ana/notes");
+	assert_eq!(href(&screen, "Blog"), "/ana/blog");
+}
+
+#[test]
+fn an_environment_says_what_runs_and_its_switch_keeps_the_page() {
+	let world = ana_s_notes(Some(production_running()));
+	snapshot_screen("environment", |width| {
+		Screen::open(notes_in("production"), &world, width)
+	});
+
+	let screen = Screen::open(notes_in("production"), &world, DESKTOP);
+	assert_eq!(href(&screen, "Environment staging"), "/ana/notes/staging");
+	assert_eq!(href(&screen, "Environment pr-81"), "/ana/notes/pr-81");
+	assert_eq!(
+		href(&screen, "notes-ana.apps.example.test ↗"),
+		"https://notes-ana.apps.example.test"
+	);
+	screen
+		.tester
+		.get_by_text("✓ app: 2 of 2 ready · restarted once")
+		.expect("the app");
+	screen
+		.tester
+		.get_by_text("• search: asleep; the next request wakes it")
+		.expect("the service");
+}
+
+#[test]
+fn an_environment_with_nothing_shipped_says_how_to_ship_to_it() {
+	let world = ana_s_notes(Some(
+		serde_json::from_value(json!({
+			"environment": "staging",
+			"cluster": null,
+			"hostname": null,
+			"reported_at": null,
+			"processes": [],
+		}))
+		.expect("a status"),
+	));
+	snapshot_screen("environment_unshipped", |width| {
+		Screen::open(notes_in("staging"), &world, width)
+	});
+
+	let screen = Screen::open(notes_in("staging"), &world, DESKTOP);
+	screen
+		.tester
+		.get_by_text("Nothing has shipped to staging yet.")
+		.expect("nothing yet");
+	screen
+		.tester
+		.get_by_text("lk cloud deploy --environment staging")
+		.expect("how to ship");
+}
+
+#[test]
+fn an_environment_waits_for_its_project_and_its_cluster() {
+	let loading = Screen::open(notes_in("production"), &World::ana(Vec::new()), DESKTOP);
+	assert!(
+		loading.semantics().contains("Loading the environment"),
+		"{}",
+		loading.semantics()
+	);
+
+	let screen = Screen::open(notes_in("production"), &ana_s_notes(None), DESKTOP);
+	let semantics = screen.semantics();
+	assert!(semantics.contains("Loading what's running"), "{semantics}");
+	assert!(semantics.contains("heading(2) \"Scale\""), "{semantics}");
+}
+
+#[test]
+fn a_project_or_environment_that_is_not_there_says_so() {
+	let screen = Screen::open(notes_in("nope"), &ana_s_notes(None), DESKTOP);
+	screen
+		.tester
+		.get_by_text("notes has no environment nope.")
+		.expect("no such environment");
+	assert_eq!(href(&screen, "notes overview →"), "/ana/notes");
+
+	let screen = Screen::open(
+		OrgProject {
+			org: "acme".to_owned(),
+			project: "notes".to_owned(),
+		},
+		&ana_s_notes(None),
+		DESKTOP,
+	);
+	screen
+		.tester
+		.get_by_text("There's no organisation at acme, or you can't see it.")
+		.expect("no such organisation");
 }
