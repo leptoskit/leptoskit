@@ -1354,6 +1354,42 @@ async fn forgetting_a_long_history_is_batched_on_postgres() {
 	ownership::forgetting_a_long_history_is_batched(address, &db).await;
 }
 
+/// A wake job writes nothing for a person an erasure has begun on, on
+/// Postgres too.
+#[tokio::test(flavor = "multi_thread")]
+#[cfg(feature = "service")]
+async fn a_wake_job_writes_nothing_for_a_forgotten_person_on_postgres() {
+	let Some(postgres) = Postgres::start() else {
+		return;
+	};
+	let (address, db) = ownership_service(&postgres).await;
+	ownership::a_wake_job_writes_nothing_for_a_forgotten_person(address, &db).await;
+}
+
+/// A fanout batch writes nothing for a person an erasure has begun on, on
+/// Postgres too.
+#[tokio::test(flavor = "multi_thread")]
+#[cfg(feature = "service")]
+async fn a_fanout_batch_writes_nothing_for_a_forgotten_person_on_postgres() {
+	let Some(postgres) = Postgres::start() else {
+		return;
+	};
+	let (address, db) = ownership_service(&postgres).await;
+	ownership::a_fanout_batch_writes_nothing_for_a_forgotten_person(address, &db).await;
+}
+
+/// The erasure's marker holds the identifier and nothing else, on Postgres
+/// too.
+#[tokio::test(flavor = "multi_thread")]
+#[cfg(feature = "service")]
+async fn an_erasure_leaves_a_marker_holding_nothing_but_the_identifier_on_postgres() {
+	let Some(postgres) = Postgres::start() else {
+		return;
+	};
+	let (address, db) = ownership_service(&postgres).await;
+	ownership::an_erasure_leaves_a_marker_holding_nothing_but_the_identifier(address, &db).await;
+}
+
 /// A pinned inbox page is bounded on Postgres too.
 #[tokio::test(flavor = "multi_thread")]
 #[cfg(feature = "service")]
