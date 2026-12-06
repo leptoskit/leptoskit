@@ -44,7 +44,7 @@ pub struct TreeFrame {
 }
 
 /// Plain description of one committed element, available without `devtools`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct TreeNode {
 	/// Surface node id.
 	pub id: u64,
@@ -59,6 +59,15 @@ pub struct TreeNode {
 	/// Displayed text content, when present.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub text: Option<String>,
+	/// Accessibility label or input placeholder, when present.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub label: Option<String>,
+	/// Source location (`file:line:column`) where the node was created, when known.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub source: Option<String>,
+	/// Component name whose body created the node, when known.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub component: Option<String>,
 	/// Computed layout frame, when available.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub frame: Option<TreeFrame>,

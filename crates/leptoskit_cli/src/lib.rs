@@ -74,6 +74,7 @@ pub mod skill;
 pub mod split;
 pub mod testing;
 mod theme;
+pub mod trace_store;
 pub mod ui;
 pub mod verify;
 pub mod wasm;
