@@ -2551,6 +2551,9 @@ pub(crate) async fn forget_person(cx: &rpc::MutationCx, person: Uuid) -> rpc::Re
 	// A stored recurrence that names the person as a recipient stops
 	// naming them, so no later occurrence is sent to them.
 	recurrence::forget(tx, person).await?;
+	// The same for a stored campaign: a draft that named them as
+	// recipients stops naming them, so no later launch is sent to them.
+	campaign::forget(tx, person).await?;
 
 	// The hold the service's own jobs read: a wake job or a fanout batch
 	// still in flight when this commits writes nothing for them again.
