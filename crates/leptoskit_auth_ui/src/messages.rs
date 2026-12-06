@@ -1984,6 +1984,16 @@ pub trait Messages: Send + Sync + 'static {
 	fn device_refused(&self) -> String {
 		"Cancelled. Your device won't be signed in.".to_owned()
 	}
+	/// Why allowing a device waits for a step-up: it asked for a recent
+	/// sign-in.
+	fn device_confirm(&self, app: &str) -> String {
+		format!("{app} asks for a recent sign-in. Confirm it's you to let it in.")
+	}
+	/// Why allowing a device waits for a new sign-in, when the account has
+	/// no second factor to step up with.
+	fn device_sign_in_again(&self, app: &str) -> String {
+		format!("{app} asks for a recent sign-in. Sign in again, then allow it.")
+	}
 
 	// The apps that use the account, on the Security page (the `idp`
 	// feature).

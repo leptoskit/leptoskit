@@ -343,7 +343,7 @@ fn cloud_device_login_pending_slow_down_approved_denied_and_expired() {
 		let directory = private_directory();
 		let client = Client::new(&server.url, directory.path(), None).unwrap();
 		let mut printed = String::new();
-		let result = client.login(|verification| {
+		let result = client.login(false, |verification| {
 			printed = format!("{verification:?}");
 			Ok(())
 		});
@@ -355,6 +355,32 @@ fn cloud_device_login_pending_slow_down_approved_denied_and_expired() {
 		for secret in ["known-device", "known-access", "known-refresh"] {
 			assert!(!printed.contains(secret));
 		}
+	}
+}
+
+#[test]
+fn a_fresh_login_asks_the_browser_for_a_recent_sign_in() {
+	for fresh in [false, true] {
+		let origin = Arc::new(Mutex::new(String::new()));
+		let host = Arc::clone(&origin);
+		let asked = Arc::new(Mutex::new(String::new()));
+		let seen = Arc::clone(&asked);
+		let server = server(move |path, _, body| {
+			if path == "/identity/device" {
+				body.clone_into(&mut seen.lock().unwrap());
+				return json_response(
+					json!({ "device_code": "known-device", "user_code": "ABCD-EFGH", "verification_uri": format!("{}/device", host.lock().unwrap()), "interval": 1, "expires_in": 60 }),
+				);
+			}
+			json_response(
+				json!({ "access_token": "known-access", "refresh_token": "known-refresh", "expires_in": 3600 }),
+			)
+		});
+		*origin.lock().unwrap() = server.url.clone();
+		let directory = private_directory();
+		let client = Client::new(&server.url, directory.path(), None).unwrap();
+		client.login(fresh, |_| Ok(())).unwrap();
+		assert_eq!(asked.lock().unwrap().contains("max_age=0"), fresh);
 	}
 }
 

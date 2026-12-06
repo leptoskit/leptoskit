@@ -133,6 +133,12 @@ pub enum CloudCommand {
 		/// Prints the URL and code without opening a browser.
 		#[arg(long)]
 		no_browser: bool,
+		/// Confirms it's you in the browser first, with a passkey, your
+		/// authenticator app, or a new sign-in. Changes that need a recent
+		/// sign-in, such as changing an app's users, then work for five
+		/// minutes.
+		#[arg(long)]
+		fresh: bool,
 	},
 	/// Revokes your login and removes the local credentials.
 	Logout,
@@ -686,8 +692,8 @@ fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 		),
 		CloudCommand::Estimate => deploy::estimate(args, context),
 		CloudCommand::Open { print } => deploy::open(args, context, *print),
-		CloudCommand::Login { no_browser } => {
-			client.login(|verification| {
+		CloudCommand::Login { no_browser, fresh } => {
+			client.login(*fresh, |verification| {
 				if args.json {
 					anstream::eprintln!(
 						"Open {} and enter {}",

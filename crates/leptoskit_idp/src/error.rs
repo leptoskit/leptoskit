@@ -73,6 +73,8 @@ impl IdpError {
 			Self::SignedOut => "login_required",
 			Self::NotFound => "not_found",
 			Self::Auth(AuthError::RateLimited { .. }) => "rate_limited",
+			Self::Auth(AuthError::StepUpRequired) => "step_up_required",
+			Self::Auth(AuthError::Reauthenticate) => "reauthenticate",
 			Self::Config(_) | Self::Auth(_) | Self::Db(_) => "server_error",
 		}
 	}
@@ -91,7 +93,11 @@ impl IdpError {
 	pub fn description(&self) -> String {
 		match self {
 			Self::OAuth { description, .. } => description.clone(),
-			Self::Auth(error @ AuthError::RateLimited { .. }) => error.to_string(),
+			Self::Auth(
+				error @ (AuthError::RateLimited { .. }
+				| AuthError::StepUpRequired
+				| AuthError::Reauthenticate),
+			) => error.to_string(),
 			Self::Config(_) | Self::Auth(_) | Self::Db(_) => {
 				"something went wrong; try again".into()
 			}
@@ -125,6 +131,14 @@ mod tests {
 		assert_eq!(limited.retry_after().unwrap().as_secs(), 30);
 
 		assert_eq!(IdpError::NotFound.retry_after(), None);
+		assert_eq!(
+			IdpError::Auth(AuthError::StepUpRequired).code(),
+			"step_up_required"
+		);
+		assert_eq!(
+			IdpError::Auth(AuthError::Reauthenticate).code(),
+			"reauthenticate"
+		);
 		assert_eq!(IdpError::NotFound.description(), "that no longer exists");
 	}
 }

@@ -523,6 +523,26 @@ impl App {
 	}
 }
 
+/// Dates every session's sign-in at `then`, as a sign-in that took a while
+/// to come back would be, or one from long ago.
+pub async fn signed_in_at(app: &App, then: leptoskit_db::Timestamp) -> leptoskit_db::Timestamp {
+	let (table, value) = match app.db.dialect() {
+		leptoskit_db::Dialect::Postgres => (
+			"auth.sessions",
+			format!("'{}'::timestamptz", then.to_rfc3339()),
+		),
+		leptoskit_db::Dialect::Sqlite => (
+			"auth_sessions",
+			format!("'{}'", then.format("%Y-%m-%dT%H:%M:%S%.3fZ")),
+		),
+	};
+	app.db
+		.run_script(&format!("UPDATE {table} SET authenticated_at = {value}"))
+		.await
+		.unwrap();
+	then
+}
+
 /// The partner app, as the tests register it, before any changes.
 pub fn spec(auth_method: ClientAuth, scopes: &[&str]) -> NewClientSpec {
 	NewClientSpec {

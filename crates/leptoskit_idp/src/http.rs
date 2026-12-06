@@ -38,6 +38,7 @@ use axum::response::IntoResponse;
 use axum::response::Response;
 use axum::routing::get;
 use axum::routing::post;
+use leptoskit_auth::AuthError;
 use leptoskit_auth::CurrentSession;
 use leptoskit_auth::Delegation;
 use leptoskit_auth::RequestInfo;
@@ -687,6 +688,9 @@ fn json_error(error: &IdpError) -> Response {
 		IdpError::OAuth { .. } => StatusCode::BAD_REQUEST,
 		IdpError::SignedOut => StatusCode::UNAUTHORIZED,
 		IdpError::NotFound => StatusCode::NOT_FOUND,
+		IdpError::Auth(AuthError::StepUpRequired | AuthError::Reauthenticate) => {
+			StatusCode::FORBIDDEN
+		}
 
 		_ if error.retry_after().is_some() => StatusCode::TOO_MANY_REQUESTS,
 		_ => StatusCode::INTERNAL_SERVER_ERROR,
@@ -1324,6 +1328,9 @@ struct DeviceForm {
 	scope: Option<String>,
 	#[serde(default)]
 	resource: Option<String>,
+	/// The most seconds since the person last proved who they are.
+	#[serde(default)]
+	max_age: Option<String>,
 	#[serde(flatten)]
 	client: ClientForm,
 }
@@ -1347,6 +1354,7 @@ async fn device_authorization(
 			&credentials,
 			form.scope.as_deref(),
 			form.resource.as_deref(),
+			form.max_age.as_deref(),
 		)
 		.await
 	{
@@ -1513,7 +1521,7 @@ mod tests {
 			status(IdpError::Config("x".into())),
 			StatusCode::INTERNAL_SERVER_ERROR
 		);
-		let limited = json_error(&IdpError::Auth(leptoskit_auth::AuthError::RateLimited {
+		let limited = json_error(&IdpError::Auth(AuthError::RateLimited {
 			retry_after: std::time::Duration::from_secs(9),
 		}));
 		assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);

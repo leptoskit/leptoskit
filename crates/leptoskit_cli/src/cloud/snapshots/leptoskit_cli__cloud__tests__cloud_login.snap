@@ -13,6 +13,9 @@ Options:
       --url <URL>
           Cloud origin; overrides `LEPTOSKIT_CLOUD_URL` and [cloud].url
 
+      --fresh
+          Confirms it's you in the browser first, with a passkey, your authenticator app, or a new sign-in. Changes that need a recent sign-in, such as changing an app's users, then work for five minutes
+
       --json
           Prints the documented JSON result
 
