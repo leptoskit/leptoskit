@@ -999,3 +999,160 @@ async fn real_generated_rust_client_wire_interop() {{
 		String::from_utf8_lossy(&out.stderr)
 	);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_multi_transport_wire_interop() {
+	let addr = start_server().await;
+	let base_url = format!("http://{addr}");
+	let dir = tempfile::Builder::new()
+		.prefix("lkw_cli_sdk_")
+		.tempdir()
+		.unwrap();
+	generate_wire_sdk(TargetLanguage::Cli, "wire_cli", true, dir.path());
+
+	let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+	let workspace_root = manifest_dir
+		.parent()
+		.and_then(Path::parent)
+		.expect("workspace root");
+	let wire_crate_path = workspace_root.join("crates/leptoskit_wire");
+	let cargo_toml_path = dir.path().join("Cargo.toml");
+	let cargo_toml = std::fs::read_to_string(&cargo_toml_path).unwrap();
+	assert!(
+		cargo_toml.contains("leptoskit_wire = \"0.4\""),
+		"generated CLI Cargo.toml missing leptoskit_wire dep"
+	);
+	let patched = cargo_toml.replace(
+		"leptoskit_wire = \"0.4\"",
+		&format!("leptoskit_wire = {{ path = {wire_crate_path:?} }}"),
+	);
+	std::fs::write(&cargo_toml_path, patched).unwrap();
+	std::fs::copy(
+		workspace_root.join("Cargo.lock"),
+		dir.path().join("Cargo.lock"),
+	)
+	.unwrap();
+
+	let build = Command::new("cargo")
+		.args(["build", "--offline"])
+		.env("CARGO_BUILD_JOBS", "4")
+		.current_dir(dir.path())
+		.output()
+		.expect("build generated CLI");
+	assert!(
+		build.status.success(),
+		"generated CLI failed to build:\nstdout: {}\nstderr: {}",
+		String::from_utf8_lossy(&build.stdout),
+		String::from_utf8_lossy(&build.stderr)
+	);
+
+	let bin = dir.path().join("target/debug/wire_cli");
+
+	// 1. Default transport (compiled with default_wire = true) works without --transport.
+	let def = Command::new(&bin)
+		.args(["--server-url", &base_url, "wire-ping"])
+		.output()
+		.expect("run wire_cli default");
+	assert!(
+		def.status.success(),
+		"default ping failed: {}",
+		String::from_utf8_lossy(&def.stderr)
+	);
+	assert_eq!(String::from_utf8_lossy(&def.stdout).trim(), "\"pong\"");
+
+	// 2. Exercise all 5 transports via --transport across query + mutation.
+	let mut baseline: Option<serde_json::Value> = None;
+	for transport in ["json", "wire", "wire+raw", "wire+lz4", "wire+deflate"] {
+		let snap_out = Command::new(&bin)
+			.args([
+				"--server-url",
+				&base_url,
+				"--transport",
+				transport,
+				"wire-snapshot",
+				"--count",
+				"32",
+				"--prefix",
+				"\"cli-test\"",
+			])
+			.output()
+			.expect("run wire-snapshot");
+		assert!(
+			snap_out.status.success(),
+			"wire-snapshot failed for {transport}: {}",
+			String::from_utf8_lossy(&snap_out.stderr)
+		);
+		let snap: serde_json::Value = serde_json::from_slice(&snap_out.stdout)
+			.unwrap_or_else(|e| panic!("invalid JSON stdout for {transport}: {e}"));
+		assert_eq!(snap["readings"].as_array().unwrap().len(), 32);
+		assert_eq!(snap["tags"][0], "cli-test/café-🚀-000");
+		if let Some(ref expected) = baseline {
+			assert_eq!(
+				&snap, expected,
+				"snapshot mismatch for --transport {transport}"
+			);
+		} else {
+			baseline = Some(snap.clone());
+		}
+
+		let readings_slice =
+			serde_json::to_string(&snap["readings"].as_array().unwrap()[..8]).unwrap();
+		let dry_run = if transport == "json" { "false" } else { "true" };
+		let ingest_out = Command::new(&bin)
+			.args([
+				"--server-url",
+				&base_url,
+				"--transport",
+				transport,
+				"wire-ingest",
+				"--batch-name",
+				&format!("\"cli-{transport}\""),
+				"--readings",
+				&readings_slice,
+				"--dry-run",
+				dry_run,
+			])
+			.output()
+			.expect("run wire-ingest");
+		assert!(
+			ingest_out.status.success(),
+			"wire-ingest failed for {transport}: {}",
+			String::from_utf8_lossy(&ingest_out.stderr)
+		);
+		let receipt: serde_json::Value = serde_json::from_slice(&ingest_out.stdout).unwrap();
+		assert_eq!(receipt["accepted"], 8);
+		assert_eq!(receipt["batch_name"], format!("cli-{transport}"));
+		assert_eq!(receipt["dry_run"], transport != "json");
+	}
+
+	// 3. Environment variable override (both package-specific and LEPTOSKIT_RPC_TRANSPORT).
+	for (env_key, env_val) in [
+		("WIRE_CLI_TRANSPORT", "wire+raw"),
+		("LEPTOSKIT_RPC_TRANSPORT", "wire+deflate"),
+	] {
+		let env_out = Command::new(&bin)
+			.args(["--server-url", &base_url, "wire-ping"])
+			.env(env_key, env_val)
+			.output()
+			.expect("run wire_cli with env transport");
+		assert!(
+			env_out.status.success(),
+			"{env_key}={env_val} failed: {}",
+			String::from_utf8_lossy(&env_out.stderr)
+		);
+		assert_eq!(String::from_utf8_lossy(&env_out.stdout).trim(), "\"pong\"");
+	}
+
+	// 4. Invalid env transport exits non-zero with a clear diagnostic.
+	let bad_env = Command::new(&bin)
+		.args(["--server-url", &base_url, "wire-ping"])
+		.env("WIRE_CLI_TRANSPORT", "pod")
+		.output()
+		.expect("run wire_cli with invalid env transport");
+	assert!(!bad_env.status.success());
+	assert!(
+		String::from_utf8_lossy(&bad_env.stderr).contains("WIRE_CLI_TRANSPORT"),
+		"stderr: {}",
+		String::from_utf8_lossy(&bad_env.stderr)
+	);
+}

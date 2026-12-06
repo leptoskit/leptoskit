@@ -615,6 +615,13 @@ mod tests {
 				"transport: Transport::Json,",
 				"transport: Transport::Wire,",
 			),
+			(
+				TargetLanguage::Cli,
+				"Cargo.toml",
+				"src/api/mod.rs",
+				"transport: Transport::Json,",
+				"transport: Transport::Wire,",
+			),
 		];
 
 		for (language, wire_file, client_file, json_default, wire_default) in cases {
@@ -657,6 +664,31 @@ mod tests {
 				client_wire.contents.contains(wire_default),
 				"{language} expected `{wire_default}`"
 			);
+
+			if language == TargetLanguage::Cli {
+				let cargo = wire_default_gen
+					.files
+					.iter()
+					.find(|file| file.path == Path::new("Cargo.toml"))
+					.expect("CLI Cargo.toml");
+				assert!(
+					cargo.contents.contains("leptoskit_wire = "),
+					"CLI Cargo.toml should include leptoskit_wire when wire is enabled"
+				);
+				let main_rs = wire_default_gen
+					.files
+					.iter()
+					.find(|file| file.path == Path::new("src/main.rs"))
+					.expect("CLI src/main.rs");
+				assert!(
+					main_rs.contents.contains("enum CliTransport")
+						&& main_rs.contents.contains("transport: Option<CliTransport>")
+						&& main_rs.contents.contains("wire+raw")
+						&& main_rs.contents.contains("wire+deflate")
+						&& main_rs.contents.contains("WIRE_APP_TRANSPORT"),
+					"CLI src/main.rs should expose --transport supporting all wire transports and env fallback"
+				);
+			}
 		}
 	}
 }

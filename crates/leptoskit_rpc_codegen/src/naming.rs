@@ -442,6 +442,7 @@ pub(crate) const RUST_RESERVED_TYPES: &[&str] = &[
 	"Result",
 	"Serialize",
 	"String",
+	"Transport",
 	"Vec",
 ];
 
@@ -450,6 +451,7 @@ pub(crate) const RUST_RESERVED_TYPES: &[&str] = &[
 pub(crate) const RUST_CLI_RESERVED_TYPES: &[&str] = &[
 	"Box",
 	"Cli",
+	"CliTransport",
 	"Client",
 	"Command",
 	"Default",
@@ -465,6 +467,7 @@ pub(crate) const RUST_CLI_RESERVED_TYPES: &[&str] = &[
 	"Serialize",
 	"String",
 	"Subcommand",
+	"Transport",
 	"Vec",
 ];
 
@@ -488,6 +491,11 @@ pub(crate) const RUST_RESERVED_METHODS: &[&str] = &[
 	"with_live_options",
 	"with_live_token",
 	"with_server_url",
+	"with_transport",
+	"with_wire",
+	"with_wire_deflate",
+	"with_wire_lz4",
+	"with_wire_raw",
 ];
 
 /// Flags clap or the CLI already defines, which an argument would collide
@@ -500,8 +508,10 @@ pub(crate) const RUST_CLI_RESERVED_ARGUMENTS: &[&str] = &[
 	"idempotency_key",
 	"print_changes",
 	"print_channel",
+	"resolve_transport",
 	"run",
 	"server_url",
+	"transport",
 	"version",
 	"wire",
 ];
@@ -514,8 +524,10 @@ pub(crate) const RUST_CLI_RESERVED_QUERY_ARGUMENTS: &[&str] = &[
 	"idempotency_key",
 	"print_changes",
 	"print_channel",
+	"resolve_transport",
 	"run",
 	"server_url",
+	"transport",
 	"version",
 	"watch",
 	"wire",
@@ -530,8 +542,10 @@ pub(crate) const RUST_CLI_RESERVED_CHANNEL_ARGUMENTS: &[&str] = &[
 	"presence",
 	"print_changes",
 	"print_channel",
+	"resolve_transport",
 	"run",
 	"server_url",
+	"transport",
 	"version",
 	"wire",
 ];

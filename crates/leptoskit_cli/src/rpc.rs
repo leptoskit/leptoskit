@@ -71,6 +71,8 @@ pub fn run(command: RpcCommand) -> Result<()> {
 			scaffold,
 			build,
 			strict,
+			transport,
+			default_transport,
 		} => generate(
 			&config,
 			&root,
@@ -84,6 +86,8 @@ pub fn run(command: RpcCommand) -> Result<()> {
 				scaffold,
 				build,
 				strict,
+				transport,
+				default_transport,
 			},
 		),
 	}
@@ -218,6 +222,65 @@ struct GenerateRequest {
 	scaffold: Option<String>,
 	build: bool,
 	strict: bool,
+	transport: Vec<String>,
+	default_transport: Option<String>,
+}
+
+/// Resolves `(wire_enabled, default_wire)` from CLI `--transport` / `--default-transport`
+/// overrides and `[rpc]` config, supporting single or multiple transports (`json` and `wire`).
+fn resolve_transports(
+	config: &LeptoskitConfig,
+	cli_transports: &[String],
+	cli_default: Option<&str>,
+) -> Result<(bool, bool)> {
+	const KNOWN: &[&str] = &["json", "wire"];
+
+	let active: Vec<String> = if cli_transports.is_empty() {
+		config.rpc.transports.clone()
+	} else {
+		let mut list = Vec::with_capacity(cli_transports.len());
+		for raw in cli_transports {
+			let normalized = raw.trim().to_ascii_lowercase();
+			anyhow::ensure!(
+				KNOWN.contains(&normalized.as_str()),
+				"unknown `--transport` `{raw}`; supported transports are `json` and `wire`"
+			);
+			if !list.contains(&normalized) {
+				list.push(normalized);
+			}
+		}
+		list
+	};
+
+	let wire_enabled = active.iter().any(|transport| transport == "wire");
+	let default_name = if let Some(raw) = cli_default {
+		let normalized = raw.trim().to_ascii_lowercase();
+		anyhow::ensure!(
+			KNOWN.contains(&normalized.as_str()),
+			"unknown `--default-transport` `{raw}`; supported transports are `json` and `wire`"
+		);
+		anyhow::ensure!(
+			active.iter().any(|transport| transport == &normalized),
+			"`--default-transport {normalized}` must be one of the enabled transports ({})",
+			active.join(", ")
+		);
+		normalized
+	} else if !cli_transports.is_empty() {
+		if wire_enabled && !active.iter().any(|transport| transport == "json") {
+			"wire".to_owned()
+		} else if active
+			.iter()
+			.any(|transport| transport == &config.rpc.default_transport)
+		{
+			config.rpc.default_transport.clone()
+		} else {
+			"json".to_owned()
+		}
+	} else {
+		config.rpc.default_transport.clone()
+	};
+
+	Ok((wire_enabled, default_name == "wire"))
 }
 
 /// Resolves configured targets and preserves each target's scaffold policy.
@@ -232,7 +295,11 @@ fn generate(config: &LeptoskitConfig, root: &Utf8PathBuf, request: GenerateReque
 		scaffold,
 		build,
 		strict,
+		transport,
+		default_transport,
 	} = request;
+	let (wire, default_wire) =
+		resolve_transports(config, &transport, default_transport.as_deref())?;
 	let spec = acquire_spec(config, root, from.as_deref())?;
 	let plan = plan_targets(config, &target, out.as_deref())?;
 	let scaffold_override: Option<Scaffold> = scaffold.as_deref().map(str::parse).transpose()?;
@@ -266,8 +333,8 @@ fn generate(config: &LeptoskitConfig, root: &Utf8PathBuf, request: GenerateReque
 					.or_else(|| config.rpc.servers.first().cloned()),
 				include_internal,
 				exclude: config.rpc.exclude.clone(),
-				wire: config.rpc.serves_wire(),
-				default_wire: config.rpc.default_transport == "wire",
+				wire,
+				default_wire,
 			};
 			Ok((scaffold, options))
 		})
@@ -542,6 +609,52 @@ mod tests {
 			"my_app"
 		);
 		assert_eq!(default_package_name(TargetLanguage::Go, "my-app"), "my-app");
+	}
+
+	#[test]
+	fn resolve_transports_supports_multiple_transports_and_overrides() {
+		let mut config = LeptoskitConfig::default();
+		// Default config: json only.
+		assert_eq!(
+			resolve_transports(&config, &[], None).unwrap(),
+			(false, false)
+		);
+
+		// Config with multiple transports + wire default.
+		config.rpc.transports = vec!["json".into(), "wire".into()];
+		config.rpc.default_transport = "wire".into();
+		assert_eq!(
+			resolve_transports(&config, &[], None).unwrap(),
+			(true, true)
+		);
+
+		// CLI override: multiple transports, explicit json default.
+		assert_eq!(
+			resolve_transports(&config, &["json".into(), "wire".into()], Some("json")).unwrap(),
+			(true, false)
+		);
+
+		// CLI override: wire-only automatically defaults to wire.
+		let json_config = LeptoskitConfig::default();
+		assert_eq!(
+			resolve_transports(&json_config, &["wire".into()], None).unwrap(),
+			(true, true)
+		);
+
+		// CLI override: json + wire on a json-only config defaults to json unless overridden.
+		assert_eq!(
+			resolve_transports(&json_config, &["json".into(), "wire".into()], None).unwrap(),
+			(true, false)
+		);
+		assert_eq!(
+			resolve_transports(&json_config, &["json".into(), "wire".into()], Some("wire"),)
+				.unwrap(),
+			(true, true)
+		);
+
+		// Rejects unknown transports and mismatched defaults.
+		assert!(resolve_transports(&json_config, &["pod".into()], None).is_err());
+		assert!(resolve_transports(&json_config, &["json".into()], Some("wire")).is_err());
 	}
 }
 

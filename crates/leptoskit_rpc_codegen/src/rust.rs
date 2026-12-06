@@ -979,10 +979,7 @@ fn client_module(
 		} else {
 			""
 		},
-		runtime = rust_runtime(
-			context.options.wire && models_import,
-			context.options.default_wire,
-		),
+		runtime = rust_runtime(context.options.wire, context.options.default_wire),
 		server_url = rust_string(
 			context
 				.server_url

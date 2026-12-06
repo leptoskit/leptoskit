@@ -207,6 +207,7 @@ pub(crate) fn request_transport(
 }
 
 /// Negotiates the response [`Transport`] from the HTTP `Accept` header,
+/// honoring comma-separated media types and `q=` quality weights (RFC 9110),
 /// falling back to the request transport (or whichever transport is enabled).
 #[cfg(any(test, feature = "server"))]
 #[must_use]
@@ -215,19 +216,52 @@ pub(crate) fn response_transport(
 	allowed: TransportSet,
 	request: Transport,
 ) -> Transport {
+	let mut best: Option<(u16, Transport)> = None;
+	let mut wire_rejected = false;
+	let mut json_rejected = false;
+
 	if let Some(header) = accept {
 		for entry in header.split(',') {
 			let mt = media_type(entry);
-			if mt == WIRE_CONTENT_TYPE && allowed.wire {
-				return Transport::Wire(parse_wire_compression(entry));
+			if mt.is_empty() {
+				continue;
 			}
-			if mt == JSON_CONTENT_TYPE && allowed.json {
-				return Transport::Json;
+			let q = parse_q_milli(entry);
+			if mt.eq_ignore_ascii_case(WIRE_CONTENT_TYPE) {
+				if q == 0 {
+					wire_rejected = true;
+				} else if allowed.wire && best.is_none_or(|(bq, _)| q > bq) {
+					best = Some((q, Transport::Wire(parse_wire_compression(entry))));
+				}
+			} else if mt.eq_ignore_ascii_case(JSON_CONTENT_TYPE) {
+				if q == 0 {
+					json_rejected = true;
+				} else if allowed.json && best.is_none_or(|(bq, _)| q > bq) {
+					best = Some((q, Transport::Json));
+				}
 			}
 		}
 	}
 
-	if allowed.allows(request) {
+	if let Some((_, transport)) = best {
+		return transport;
+	}
+
+	let fallback_allows = |t: Transport| {
+		allowed.allows(t)
+			&& match t {
+				Transport::Json => !json_rejected,
+				Transport::Wire(_) => !wire_rejected,
+			}
+	};
+
+	if fallback_allows(request) {
+		request
+	} else if fallback_allows(Transport::Json) {
+		Transport::Json
+	} else if fallback_allows(Transport::WIRE) {
+		Transport::WIRE
+	} else if allowed.allows(request) {
 		request
 	} else if allowed.json {
 		Transport::Json
@@ -239,6 +273,32 @@ pub(crate) fn response_transport(
 #[cfg(any(test, feature = "server"))]
 fn media_type(value: &str) -> &str {
 	value.split(';').next().unwrap_or(value).trim()
+}
+
+/// Parses an HTTP `Accept` `q=` quality factor into integer milli-units `0..=1000`.
+/// Absent `q=` defaults to `1000` (`1.0`); invalid values yield `0`.
+#[cfg(any(test, feature = "server"))]
+fn parse_q_milli(entry: &str) -> u16 {
+	for param in entry.split(';').skip(1) {
+		let Some((k, v)) = param.split_once('=') else {
+			continue;
+		};
+		if k.trim().eq_ignore_ascii_case("q") {
+			let Ok(parsed) = v.trim().parse::<f32>() else {
+				return 0;
+			};
+			if !parsed.is_finite() || parsed <= 0.0 {
+				return 0;
+			}
+			#[expect(
+				clippy::cast_possible_truncation,
+				clippy::cast_sign_loss,
+				reason = "clamped to 0.0..=1000.0"
+			)]
+			return (parsed.min(1.0) * 1000.0).round() as u16;
+		}
+	}
+	1000
 }
 
 #[cfg(any(test, feature = "server"))]
@@ -340,6 +400,61 @@ mod tests {
 		);
 		assert_eq!(
 			response_transport(Some("application/json"), both, Transport::WIRE),
+			Transport::Json
+		);
+	}
+
+	#[test]
+	fn negotiate_multi_transport_accept_q_values() {
+		let both = TransportSet::json_and_wire();
+		let json_only = TransportSet::default();
+
+		// Higher q-value wins even when listed second.
+		assert_eq!(
+			response_transport(
+				Some("application/json;q=0.5, application/vnd.leptoskit.wire.v1;q=1.0"),
+				both,
+				Transport::Json,
+			),
+			Transport::WIRE
+		);
+		// Compression hint paired with q-value picks the highest-weighted variant.
+		assert_eq!(
+			response_transport(
+				Some(
+					"application/vnd.leptoskit.wire.v1;compress=deflate;q=0.7, \
+					 application/vnd.leptoskit.wire.v1;compress=none;q=0.9"
+				),
+				both,
+				Transport::Json,
+			),
+			Transport::WIRE_RAW
+		);
+		// Equal q-values keep declaration order.
+		assert_eq!(
+			response_transport(
+				Some("application/vnd.leptoskit.wire.v1;q=0.8, application/json;q=0.8"),
+				both,
+				Transport::Json,
+			),
+			Transport::WIRE
+		);
+		// q=0 excludes a transport cleanly.
+		assert_eq!(
+			response_transport(
+				Some("application/vnd.leptoskit.wire.v1;q=0, application/json;q=0.5"),
+				both,
+				Transport::WIRE,
+			),
+			Transport::Json
+		);
+		// Multi-transport Accept gracefully falls back to JSON on a JSON-only server.
+		assert_eq!(
+			response_transport(
+				Some("application/vnd.leptoskit.wire.v1;q=1.0, application/json;q=0.5"),
+				json_only,
+				Transport::Json,
+			),
 			Transport::Json
 		);
 	}

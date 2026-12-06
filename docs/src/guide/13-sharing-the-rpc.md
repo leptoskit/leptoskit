@@ -762,8 +762,9 @@ Every generated client — TypeScript, Python (`Client` and `AsyncClient`), Go, 
 - **Go:** `&todos.Client{ServerURL: "https://api.todos.example", Transport: todos.TransportWire}`
 - **Dart / Flutter:** `Client(serverUrl: 'https://api.todos.example', transport: WireTransport.wire)`
 - **Rust:** `Client::with_server_url("https://api.todos.example").with_wire()`
+- **Command line (`--target cli`):** `todos-cli --transport wire …` (accepts `json`, `wire`, `wire+raw`, `wire+lz4`, or `wire+deflate`, or reads `<CLI>_TRANSPORT` / `LEPTOSKIT_RPC_TRANSPORT`)
 
-Setting `default_transport = "wire"` in `leptoskit.toml` makes `"wire"` the default constructor transport when `leptoskit rpc generate` runs, so callers do not need to pass the option explicitly. See [RPC wire](../rpc/wire.md) for compression modes and platform behavior.
+Setting `default_transport = "wire"` in `leptoskit.toml` — or passing `--transport json,wire --default-transport wire` to `leptoskit rpc generate` — makes `"wire"` the default transport for newly generated clients, so callers do not need to pass the option explicitly. See [RPC wire](../rpc/wire.md) for compression modes and platform behavior.
 
 ## Checking compatibility
 
