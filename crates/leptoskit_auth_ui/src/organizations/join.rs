@@ -7,6 +7,7 @@ use leptoskit_auth::ActiveOrganization;
 use leptoskit_auth::ErrorResponse;
 use leptoskit_auth::Invitation;
 use leptoskit_auth::OrganizationInfo;
+use leptoskit_auth::OrganizationNeed;
 use leptoskit_auth::PendingInvitation;
 use leptoskit_auth::PublicSession;
 use leptoskit_auth::client::accept_invitation;
@@ -86,7 +87,9 @@ impl JoinOrganization {
 
 	/// What happens once they've joined, such as going to the
 	/// organization's home; the session works in it already. Without it,
-	/// the page says they've joined.
+	/// the page says they've joined. When the organization's sign-in
+	/// policy asks more of the session first, it doesn't run, and the page
+	/// says what the organization asks.
 	#[must_use]
 	pub fn on_joined(
 		mut self,
@@ -183,6 +186,9 @@ fn card(title: String, invitation: Option<&PendingInvitation>, body: Element) ->
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Answered {
 	Joined(String),
+	/// Joined, but the session doesn't work in the organization until it
+	/// does what the organization's policy asks.
+	JoinedBut(String, OrganizationNeed),
 	Declined,
 }
 
@@ -245,6 +251,9 @@ impl JoinState {
 				None,
 				Status(match answered {
 					Answered::Joined(organization) => messages.joined(&organization),
+					Answered::JoinedBut(organization, need) => {
+						messages.joined_but(&organization, &need)
+					}
 					Answered::Declined => messages.invitation_declined(),
 				})
 				.class(appearance.class(Part::Notice)),
@@ -296,9 +305,16 @@ impl JoinState {
 		self.accept.mutate_with(
 			token,
 			MutateCallbacks::new().on_success(
-				move |args: SuccessArgs<OrganizationInfo, String, ()>| match &joined {
-					Some(joined) => joined(ActiveOrganization::from(args.data)),
-					None => this.answered.set(Some(Answered::Joined(args.data.name))),
+				move |args: SuccessArgs<OrganizationInfo, String, ()>| match (
+					&joined,
+					args.data.needs.clone(),
+				) {
+					(_, Some(need)) => {
+						this.answered
+							.set(Some(Answered::JoinedBut(args.data.name, need)));
+					}
+					(Some(joined), None) => joined(ActiveOrganization::from(args.data)),
+					(None, None) => this.answered.set(Some(Answered::Joined(args.data.name))),
 				},
 			),
 		);

@@ -410,6 +410,11 @@ impl Screen {
 				from(sso(&["acme.com"], Some(&okta()))),
 			);
 			cache.set_query_data(
+				&client::organization_policy(),
+				acme,
+				leptoskit_auth::OrganizationPolicy::default(),
+			);
+			cache.set_query_data(
 				&client::organization_directory(),
 				acme,
 				from(directory_sync(&["acme.com"], None)),
@@ -1525,6 +1530,269 @@ fn with_directory(screen: &mut Screen, domains: &[&str], directory: Option<&Valu
 			from(directory_sync(domains, directory)),
 		);
 	});
+}
+
+/// Acme's sign-in policy, in the cache.
+fn with_policy(screen: &mut Screen, policy: leptoskit_auth::OrganizationPolicy) {
+	let acme: leptoskit_db::Id<leptoskit_auth::Organization> = from(json!(ACME));
+	screen.fill(|cache| cache.set_query_data(&client::organization_policy(), acme, policy));
+}
+
+/// What a chooser on the page shows, and whether it can be used.
+fn chooser(screen: &Screen, label: &str) -> (Option<String>, Option<bool>) {
+	let chooser = screen
+		.tester
+		.find(&Finder::role(NativeKind::Pressable, label))
+		.unwrap_or_else(|error| panic!("{label}: {error}"));
+	(
+		chooser.props.aria().description.clone(),
+		chooser.props.enabled,
+	)
+}
+
+#[test]
+fn an_owner_sets_how_members_sign_in() {
+	let mut screen = Screen::open(Session::In("owner"), OrganizationProfile::new);
+	let outline = screen.tester.semantics();
+	let at = |name: &str| {
+		outline
+			.find(name)
+			.unwrap_or_else(|| panic!("{name} in {outline}"))
+	};
+	assert!(at("Single sign-on") < at("Sign-in policy"));
+	assert!(at("Sign-in policy") < at("Directory sync"));
+
+	assert_eq!(
+		chooser(&screen, "Sign in through").0.as_deref(),
+		Some("Any way the app offers")
+	);
+	assert_eq!(
+		chooser(&screen, "Members' two-step verification")
+			.0
+			.as_deref(),
+		Some("Optional")
+	);
+	assert_eq!(
+		chooser(&screen, "Sign in again").0.as_deref(),
+		Some("Not asked")
+	);
+	assert!(screen.has(&Finder::text(
+		"Owners can still come in another way with two-step verification, so an identity \
+		 provider that breaks can't lock everyone out."
+	)));
+
+	screen.tap(NativeKind::Pressable, "Sign in again");
+	for choice in [
+		"Not asked",
+		"Every hour",
+		"Every 8 hours",
+		"Every day",
+		"Every week",
+		"Every 30 days",
+	] {
+		assert!(
+			screen.has(&Finder::role(NativeKind::Button, choice)),
+			"{choice}"
+		);
+	}
+	screen.tap(NativeKind::Button, "Every day");
+
+	assert_eq!(
+		chooser(&screen, "Members' two-step verification").1,
+		Some(false),
+		"waits while it saves"
+	);
+}
+
+#[test]
+fn the_policy_shows_what_it_asks_now() {
+	let mut screen = Screen::open(Session::In("owner"), OrganizationProfile::new);
+	with_policy(
+		&mut screen,
+		leptoskit_auth::OrganizationPolicy {
+			require_sso: true,
+			require_second_step: true,
+			session_hours: Some(12),
+		},
+	);
+
+	assert_eq!(
+		chooser(&screen, "Sign in through").0.as_deref(),
+		Some("Okta only")
+	);
+	assert_eq!(
+		chooser(&screen, "Members' two-step verification")
+			.0
+			.as_deref(),
+		Some("Required")
+	);
+	assert_eq!(
+		chooser(&screen, "Sign in again").0.as_deref(),
+		Some("Every 12 hours")
+	);
+
+	screen.tap(NativeKind::Pressable, "Sign in again");
+	assert!(
+		screen.has(&Finder::role(NativeKind::Button, "Every 12 hours")),
+		"hours the menu wouldn't offer stay a choice"
+	);
+}
+
+#[test]
+fn single_sign_on_is_asked_for_only_while_its_on() {
+	let mut screen = Screen::open(Session::In("owner"), OrganizationProfile::new);
+	let acme: leptoskit_db::Id<leptoskit_auth::Organization> = from(json!(ACME));
+	let mut off = okta();
+	off["enabled"] = json!(false);
+	screen.fill(|cache| {
+		cache.set_query_data(
+			&client::organization_sso(),
+			acme,
+			from(sso(&["acme.com"], Some(&off))),
+		);
+	});
+
+	assert!(screen.has(&Finder::text("Sign-in policy")));
+	assert!(!screen.has(&Finder::role(NativeKind::Pressable, "Sign in through")));
+
+	with_policy(
+		&mut screen,
+		leptoskit_auth::OrganizationPolicy {
+			require_sso: true,
+			..leptoskit_auth::OrganizationPolicy::default()
+		},
+	);
+
+	assert_eq!(
+		chooser(&screen, "Sign in through").0.as_deref(),
+		Some("Okta only"),
+		"so it can be undone"
+	);
+	assert!(screen.has(&Finder::text(
+		"Single sign-on is off, so this asks nothing until it's on again."
+	)));
+}
+
+#[test]
+fn an_admin_doesnt_see_the_sign_in_policy() {
+	let screen = Screen::open(IN_ACME, OrganizationProfile::new);
+
+	assert!(!screen.has(&Finder::text("Sign-in policy")));
+}
+
+/// Ada's organizations, where Globex asks `need` of her session.
+fn globex_asks(screen: &mut Screen, need: Value) {
+	let mut globex = organization(GLOBEX, "globex", "Globex", "member");
+	globex["needs"] = need;
+	screen.fill(|cache| {
+		cache.set_query_data(
+			&client::organizations(),
+			(),
+			from(json!([
+				organization(ACME, "acme", "Acme Corp", "admin"),
+				globex
+			])),
+		);
+		cache.set_query_data(
+			&client::mfa(),
+			(),
+			from(json!({
+				"totp": true,
+				"recovery_codes": 8,
+				"passkeys": 0,
+				"default_factor": null,
+			})),
+		);
+	});
+}
+
+#[test]
+fn the_menu_says_what_an_organization_asks_and_a_second_step_lets_her_in() {
+	let mut screen = Screen::open(IN_ACME, OrganizationSwitcher::new);
+	globex_asks(
+		&mut screen,
+		json!({ "kind": "second_step", "enrolled": true }),
+	);
+	screen.open_menu();
+
+	let globex = screen.button("Globex");
+	assert_eq!(
+		globex.props.aria().description.as_deref(),
+		Some("Confirm it's you to switch")
+	);
+	assert!(screen.has(&Finder::text("Confirm it's you to switch")));
+
+	screen.tap(NativeKind::Button, "Globex");
+
+	assert!(screen.has(&Finder::text(
+		"Globex asks for two-step verification. Confirm it's you to work in it."
+	)));
+	assert!(screen.has(&Finder::label(
+		"Code from your authenticator app, or a backup code"
+	)));
+}
+
+#[test]
+fn a_second_step_the_account_hasnt_set_up_is_said_in_the_menu() {
+	let mut screen = Screen::open(IN_ACME, OrganizationSwitcher::new);
+	globex_asks(
+		&mut screen,
+		json!({ "kind": "second_step", "enrolled": false }),
+	);
+	screen.open_menu();
+	screen.tap(NativeKind::Button, "Globex");
+
+	assert!(screen.has(&Finder::text(
+		"Globex asks for two-step verification. Set it up in your account, then switch to it."
+	)));
+	assert_eq!(
+		screen.button("Globex").props.enabled,
+		Some(true),
+		"nothing ran"
+	);
+}
+
+#[test]
+fn an_organization_that_asks_for_a_recent_sign_in_offers_signing_in_again() {
+	let mut screen = Screen::open(IN_ACME, OrganizationSwitcher::new);
+	globex_asks(&mut screen, json!({ "kind": "sign_in_again", "hours": 8 }));
+	screen.open_menu();
+
+	assert!(screen.has(&Finder::text("Sign in again to switch")));
+
+	screen.tap(NativeKind::Button, "Globex");
+
+	assert!(screen.has(&Finder::text(
+		"Globex asks you to sign in again every 8 hours."
+	)));
+	assert!(screen.has(&Finder::role(
+		NativeKind::Button,
+		"Sign out to sign in again"
+	)));
+}
+
+#[test]
+fn an_organization_that_asks_for_its_sign_on_goes_there() {
+	let mut screen = Screen::open(IN_ACME, OrganizationSwitcher::new);
+	globex_asks(
+		&mut screen,
+		json!({
+			"kind": "single_sign_on",
+			"provider": format!("sso-{GLOBEX}"),
+			"name": "Okta",
+		}),
+	);
+	screen.open_menu();
+
+	assert!(screen.has(&Finder::text("Sign in with Okta to switch")));
+
+	screen.tap(NativeKind::Button, "Globex");
+
+	assert_eq!(
+		screen.button("Globex").props.enabled,
+		Some(false),
+		"waits while it goes"
+	);
 }
 
 #[test]

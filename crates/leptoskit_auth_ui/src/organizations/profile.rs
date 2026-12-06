@@ -34,6 +34,7 @@ use super::domains::DomainsState;
 use super::general::GeneralState;
 use super::logo;
 use super::members::MembersState;
+use super::policy::PolicyState;
 use super::setup_link::SetupLinkState;
 use super::sso::SsoState;
 use crate::Element as Part;
@@ -225,6 +226,7 @@ pub(crate) struct ProfileState {
 	general: GeneralState,
 	domains: DomainsState,
 	sso: SsoState,
+	policy: PolicyState,
 	directory: DirectoryState,
 	setup_link: SetupLinkState,
 	members: MembersState,
@@ -255,6 +257,7 @@ impl ProfileState {
 		let on_general = move || signed_in() && showing.get() == GENERAL;
 		let domains = DomainsState::new(working_in, on_general);
 		let sso = SsoState::new(proof, working_in, on_general);
+		let policy = PolicyState::new(proof, working_in, on_general);
 		let directory = DirectoryState::new(proof, working_in, on_general);
 		let setup_link = SetupLinkState::new(proof, working_in, on_general);
 		let members = MembersState::new(active, move || signed_in() && showing.get() == MEMBERS);
@@ -268,6 +271,7 @@ impl ProfileState {
 				general.reset();
 				domains.reset();
 				sso.reset();
+				policy.reset();
 				directory.reset();
 				setup_link.reset();
 				members.reset();
@@ -281,6 +285,7 @@ impl ProfileState {
 			general,
 			domains,
 			sso,
+			policy,
 			directory,
 			setup_link,
 			members,
@@ -289,12 +294,13 @@ impl ProfileState {
 	}
 
 	/// The General page's sections that set the organization up: its
-	/// domains, single sign-on, and directory sync, for those who may, and
-	/// the link that lets its IT admin set up what of them the server
-	/// offers.
+	/// domains, single sign-on, how its members sign in, and directory
+	/// sync, for those who may, and the link that lets its IT admin set up
+	/// what of them the server offers.
 	fn setup(&self, organization: &ActiveOrganization) -> Vec<Element> {
 		let domains = self.domains.view(organization);
 		let sso = self.sso.view(organization);
+		let policy = self.policy.view(organization);
 		let directory = self.directory.view(organization);
 		let available = SetupParts {
 			domains: domains.is_some(),
@@ -303,7 +309,7 @@ impl ProfileState {
 		};
 		let link = self.setup_link.view(organization, available);
 
-		[domains, sso, directory, link]
+		[domains, sso, policy, directory, link]
 			.into_iter()
 			.flatten()
 			.collect()

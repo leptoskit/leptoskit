@@ -10,8 +10,10 @@ use leptoskit_auth::DomainEnrollment;
 use leptoskit_auth::ErrorResponse;
 use leptoskit_auth::Invitation;
 use leptoskit_auth::JoinOutcome;
+use leptoskit_auth::MfaStatus;
 use leptoskit_auth::Organization;
 use leptoskit_auth::OrganizationInfo;
+use leptoskit_auth::OrganizationNeed;
 use leptoskit_auth::OrganizationSuggestion;
 use leptoskit_auth::PendingInvitation;
 use leptoskit_auth::PublicSession;
@@ -20,14 +22,17 @@ use leptoskit_auth::client::active_organization;
 use leptoskit_auth::client::choose_organization;
 use leptoskit_auth::client::create_organization;
 use leptoskit_auth::client::join_organization;
+use leptoskit_auth::client::mfa;
 use leptoskit_auth::client::my_invitations;
 use leptoskit_auth::client::organization_suggestions;
 use leptoskit_auth::client::organizations;
+use leptoskit_auth::client::sign_in_through_organization;
 use leptoskit_auth::client::use_auth;
 use leptoskit_db::Id;
 use leptoskit_native::Element;
 use leptoskit_native::IntoView;
 use leptoskit_native::Placement;
+use leptoskit_native::components::Alert;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::Heading;
 use leptoskit_native::components::Modal;
@@ -58,6 +63,7 @@ use crate::parts::badge;
 use crate::parts::field;
 use crate::parts::on_enter;
 use crate::parts::problem;
+use crate::proof::Proof;
 use crate::screens;
 use crate::use_appearance;
 use crate::use_messages;
@@ -80,7 +86,10 @@ type Switched = Arc<dyn Fn(Option<ActiveOrganization>) + Send + Sync>;
 /// verified domains let them join ("Join") or ask to ("Request to join"),
 /// and "Create organization".
 /// Choosing one has the session work in it, which the server keeps for
-/// their next sign-in too. "Manage organization" opens the
+/// their next sign-in too. An organization whose sign-in policy asks more
+/// of the session says so under its name, and choosing it asks for that:
+/// signing in through its single sign-on, confirming it's them with a
+/// second step, or signing in again. "Manage organization" opens the
 /// [`OrganizationProfile`] in a dialog, or runs the app's own
 /// [`manage_organization`](Self::manage_organization), such as going to an
 /// organization settings route, which reads better on a phone.
@@ -186,6 +195,7 @@ impl OrganizationSwitcher {
 			.child(self.menu(state))
 			.children(self.create.then(|| self.dialog(state)))
 			.children(self.manage.is_none().then(|| self.profile_dialog(state)))
+			.child(state.proof.view())
 	}
 
 	/// The active organization, or the personal account, that opens the
@@ -208,6 +218,7 @@ impl OrganizationSwitcher {
 			.aria_description(label.clone())
 			.on_press(move || {
 				state.requested.set(None);
+				state.asked.set(None);
 				state.open.set(!state.open.get_untracked());
 			})
 			.class(appearance.class(Part::OrganizationButton))
@@ -280,15 +291,34 @@ impl OrganizationSwitcher {
 			.children(others.into_iter().map(|organization| {
 				let switched = switched.clone();
 				let id = organization.id;
-				Button(organization.name.clone())
+				let detail = organization
+					.needs
+					.as_ref()
+					.map(|need| messages.organization_need(need));
+				let asks = organization.needs.clone().map(|need| Asks {
+					why: messages.organization_asks(&organization.name, &need),
+					organization: organization.name.clone(),
+					need,
+				});
+				let button = Button(organization.name.clone())
 					.enabled(!busy)
-					.on_press(move || state.choose(Some(id), switched.clone()))
+					.on_press(move || state.enter(id, asks.clone(), switched.clone()))
 					.class(appearance.class(Part::MenuItem))
 					.child(
 						logo(organization.image_url.as_deref(), &organization.name)
 							.aria_hidden(true),
-					)
-					.child(Text(organization.name).aria_hidden(true))
+					);
+
+				match detail {
+					Some(detail) => button.aria_description(detail.clone()).child(
+						View()
+							.class(appearance.class(Part::RowText))
+							.aria_hidden(true)
+							.child(Text(organization.name))
+							.child(Text(detail).class(appearance.class(Part::MenuDetail))),
+					),
+					None => button.child(Text(organization.name).aria_hidden(true)),
+				}
 			}))
 			.children((self.personal && active.is_some()).then(|| {
 				let switched = switched.clone();
@@ -303,6 +333,15 @@ impl OrganizationSwitcher {
 					state.open.set(false);
 					state.creating.set(true);
 				})
+			}))
+			.children(state.asked.get().map(|asked| {
+				Alert(match asked {
+					Asked::Needs(organization, need) => {
+						messages.organization_asks(&organization, &need)
+					}
+					Asked::Joined(organization, need) => messages.joined_but(&organization, &need),
+				})
+				.class(appearance.class(Part::Alert))
 			}))
 			.children(problem(state.problem.get()))
 	}
@@ -555,6 +594,26 @@ impl IntoView for OrganizationSwitcher {
 	}
 }
 
+/// What an organization's sign-in policy asks of the session before it
+/// works there, with the words that say so.
+#[derive(Clone)]
+struct Asks {
+	organization: String,
+	need: OrganizationNeed,
+	/// The organization and what it asks, for the dialog that asks for it.
+	why: String,
+}
+
+/// What an organization asks that the menu says, since it can't be done
+/// from there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Asked {
+	/// Choosing it: a second step the account hasn't set up.
+	Needs(String, OrganizationNeed),
+	/// Joining it went through, but the session doesn't work there yet.
+	Joined(String, OrganizationNeed),
+}
+
 /// An entry in the menu.
 fn item(label: String, enabled: bool, press: impl Fn() + Send + Sync + 'static) -> Element {
 	Button(label)
@@ -576,6 +635,12 @@ pub(crate) struct SwitcherState {
 	create: MutationHandle<CreateOrganization, OrganizationInfo, ErrorResponse>,
 	join: MutationHandle<Id<Invitation>, OrganizationInfo, ErrorResponse>,
 	join_suggested: MutationHandle<Id<Organization>, JoinOutcome, ErrorResponse>,
+	/// Signs in through an organization's single sign-on, which its policy
+	/// asks for, by the provider's ID.
+	sso: MutationHandle<String, (), ErrorResponse>,
+	/// Asks for a second step, or a fresh sign-in, an organization's
+	/// policy wants.
+	proof: Proof,
 	/// Whether the menu is open.
 	open: RwSignal<bool>,
 	/// Whether the dialog that makes an organization is open.
@@ -588,6 +653,8 @@ pub(crate) struct SwitcherState {
 	problem: RwSignal<Option<ErrorResponse>>,
 	/// The organization the person just asked to join.
 	requested: RwSignal<Option<String>>,
+	/// What an organization asks that the person must do elsewhere.
+	asked: RwSignal<Option<Asked>>,
 }
 
 impl SwitcherState {
@@ -601,6 +668,11 @@ impl SwitcherState {
 		let creating = RwSignal::new(false);
 		let managing = RwSignal::new(false);
 		let listing = move || signed_in() && open.get();
+		let factors: QueryHandle<MfaStatus, ErrorResponse> = use_query_with(
+			mfa(),
+			|| (),
+			QueryObserverOptions::default().with_enabled(listing),
+		);
 		// Signed out some other way: the menu and the dialog close, so the
 		// next person doesn't find them open.
 		Effect::new_isomorphic(move |_| {
@@ -637,6 +709,8 @@ impl SwitcherState {
 			create: use_mutation(create_organization()),
 			join: use_mutation(accept_my_invitation()),
 			join_suggested: use_mutation(join_organization()),
+			sso: use_mutation(sign_in_through_organization()),
+			proof: Proof::new(factors),
 			open,
 			creating,
 			managing,
@@ -644,6 +718,7 @@ impl SwitcherState {
 			slug: RwSignal::new(String::new()),
 			problem: RwSignal::new(None),
 			requested: RwSignal::new(None),
+			asked: RwSignal::new(None),
 		}
 	}
 
@@ -652,6 +727,48 @@ impl SwitcherState {
 			|| self.create.is_pending()
 			|| self.join.is_pending()
 			|| self.join_suggested.is_pending()
+			|| self.sso.is_pending()
+	}
+
+	/// Has the session work in `organization`, after what its sign-in
+	/// policy `asks`, if anything: its single sign-on, which leaves the
+	/// page; a second step, then choosing it; or signing in again.
+	fn enter(
+		&self,
+		organization: Id<Organization>,
+		asks: Option<Asks>,
+		switched: Option<Switched>,
+	) {
+		let Some(asks) = asks else {
+			self.choose(Some(organization), switched);
+			return;
+		};
+
+		if self.is_busy() {
+			return;
+		}
+
+		let this = *self;
+		self.problem.set(None);
+		self.asked.set(None);
+
+		match asks.need {
+			OrganizationNeed::SingleSignOn { provider, .. } => self.sso.mutate_with(
+				provider,
+				MutateCallbacks::new().on_error(move |args| this.problem.set(Some(args.error))),
+			),
+			OrganizationNeed::SecondStep { enrolled: true } => {
+				self.open.set(false);
+				self.proof.step_up_for(asks.why, move || {
+					this.choose(Some(organization), switched.clone());
+				});
+			}
+			OrganizationNeed::SignInAgain { .. } => {
+				self.open.set(false);
+				self.proof.sign_in_again_for(asks.why);
+			}
+			need => self.asked.set(Some(Asked::Needs(asks.organization, need))),
+		}
 	}
 
 	/// Has the session work in `organization`, or in none, then closes the
@@ -685,15 +802,11 @@ impl SwitcherState {
 
 		let this = *self;
 		self.problem.set(None);
+		self.asked.set(None);
 		self.join.mutate_with(
 			invitation,
 			MutateCallbacks::new()
-				.on_success(move |args| {
-					this.open.set(false);
-					if let Some(switched) = switched {
-						switched(Some(ActiveOrganization::from(args.data)));
-					}
-				})
+				.on_success(move |args| this.joined(args.data, switched.as_ref()))
 				.on_error(move |args| this.problem.set(Some(args.error))),
 		);
 	}
@@ -714,20 +827,33 @@ impl SwitcherState {
 		let name = name.to_owned();
 		self.problem.set(None);
 		self.requested.set(None);
+		self.asked.set(None);
 		self.join_suggested.mutate_with(
 			organization,
 			MutateCallbacks::new()
 				.on_success(move |args| match args.data {
 					JoinOutcome::Joined { organization } => {
-						this.open.set(false);
-						if let Some(switched) = &switched {
-							switched(Some(ActiveOrganization::from(organization)));
-						}
+						this.joined(organization, switched.as_ref());
 					}
 					JoinOutcome::Requested => this.requested.set(Some(name.clone())),
 				})
 				.on_error(move |args| this.problem.set(Some(args.error))),
 		);
+	}
+
+	/// After joining `organization`: the session works in it, and the menu
+	/// closes, unless its sign-in policy asks more first, which the menu
+	/// then says.
+	fn joined(&self, organization: OrganizationInfo, switched: Option<&Switched>) {
+		if let Some(need) = organization.needs.clone() {
+			self.asked.set(Some(Asked::Joined(organization.name, need)));
+			return;
+		}
+
+		self.open.set(false);
+		if let Some(switched) = switched {
+			switched(Some(ActiveOrganization::from(organization)));
+		}
 	}
 
 	/// Makes the organization the dialog describes, which the session then

@@ -9,6 +9,7 @@ mod general;
 mod join;
 mod members;
 mod menus;
+mod policy;
 mod profile;
 mod setup;
 mod setup_link;

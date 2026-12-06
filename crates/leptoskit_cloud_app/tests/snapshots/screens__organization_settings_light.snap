@@ -32,6 +32,14 @@ expression: "readable(desktop.palette(Appearance::Light))"
 "Redirect URI"                               #16111f on #fffdf8 18.22
 "https://cloud.example.test/auth/callback"   #16111f on #fffdf8 18.22
 "Register this as the sign-in redirect UR"   #4d4558 on #fffdf8  8.95
+"Sign-in policy"                             #16111f on #fffdf8 18.22
+"How members must have signed in to work "   #4d4558 on #fffdf8  8.95
+"Members' two-step verification"             #16111f on #fffdf8 18.22
+"Optional"                                   #16111f on #fffdf8 18.22
+"The identity provider's counts when sing"   #4d4558 on #fffdf8  8.95
+"Sign in again"                              #16111f on #fffdf8 18.22
+"Not asked"                                  #16111f on #fffdf8 18.22
+"Counted from when they last signed in."     #4d4558 on #fffdf8  8.95
 "Directory sync"                             #16111f on #fffdf8 18.22
 "Your identity provider, such as Okta or "   #4d4558 on #fffdf8  8.95
 "It adds only people at domains verified "   #4d4558 on #fffdf8  8.95

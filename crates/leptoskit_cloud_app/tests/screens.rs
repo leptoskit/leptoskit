@@ -3419,6 +3419,11 @@ fn fill_settings(cache: &QueryClient, working: Working) {
 			"directory": null,
 		})),
 	);
+	cache.set_query_data(
+		&client::organization_policy(),
+		ana,
+		leptoskit::auth::OrganizationPolicy::default(),
+	);
 	cache.set_query_data(&client::setup_link(), ana, None);
 }
 

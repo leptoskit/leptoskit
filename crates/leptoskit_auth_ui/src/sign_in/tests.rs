@@ -373,6 +373,22 @@ fn an_organizations_address_may_still_get_a_code_or_be_changed() {
 }
 
 #[test]
+fn an_organization_that_asks_for_its_sign_on_offers_no_code() {
+	let mut screen = Screen::sign_in(&World::default());
+	screen.change(|state| {
+		state.email.set("ada@acme.com".to_owned());
+		state.sso_route.set(Some(SsoRoute {
+			required: true,
+			..acme()
+		}));
+	});
+
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Continue with Okta")));
+	assert!(!screen.has(&Finder::role(NativeKind::Button, "Email me a code instead")));
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Use a different address")));
+}
+
+#[test]
 fn starting_over_forgets_the_organizations_sign_on() {
 	let mut screen = Screen::sign_in(&World::default());
 	screen.change(|state| {
