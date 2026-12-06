@@ -382,6 +382,12 @@ pub enum Command {
 		/// Print a per-phase timing breakdown for every build and rebuild.
 		#[arg(long)]
 		timings: bool,
+		/// Serve the compiled guests on every network interface, so a phone on
+		/// the same network can load the app from the printed link. The link
+		/// carries a token for this run, which the server requires of every
+		/// request; without the flag the guests are loopback only.
+		#[arg(long)]
+		expose_guests: bool,
 	},
 	/// Builds or runs a game: Rust gameplay, leptoskit menus, a wgpu picture.
 	Game {
@@ -983,6 +989,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 			devtools_port,
 			studio,
 			timings,
+			expose_guests,
 		} => {
 			build::set_timings(timings);
 			dev::run(dev::Options {
@@ -993,6 +1000,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 				no_devtools,
 				devtools_port,
 				studio,
+				expose_guests,
 				browser,
 			})
 		}

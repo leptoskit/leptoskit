@@ -12,4 +12,4 @@ leptoskit build --platform android
 leptoskit build --platform ios
 ```
 
-An emulator reaches the computer at `http://10.0.2.2:<port>/_leptoskit/dev`. A phone on the same Wi-Fi uses the address in the QR code.
+An emulator reaches the computer at `http://10.0.2.2:<port>/_leptoskit/dev/<token>`. A phone on the same Wi-Fi uses the address in the QR code, which `leptoskit dev --expose-guests` prints with the run's token.
