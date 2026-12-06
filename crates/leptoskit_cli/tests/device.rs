@@ -171,6 +171,7 @@ fn snapshot_ref_and_four_device_commands_build_documents() {
 				kind: Some(DeviceKindArg::Android),
 				device: Some("serial".to_owned()),
 				remote: None,
+				local: false,
 				url: "https://example.com/?a=1&b=two".to_owned(),
 			},
 			"open_url",
