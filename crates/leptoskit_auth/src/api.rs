@@ -1631,6 +1631,38 @@ pub struct AccountSearch {
 	/// Empty lists the newest accounts.
 	#[serde(default)]
 	pub q: String,
+	/// The last account the previous page listed, for the next page.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub before: Option<Id<crate::Account>>,
+}
+
+/// An app's sign-in at a glance, as `GET /auth/operator/summary` gives it
+/// to an operator: how many accounts it has, how many were made and used
+/// lately, and the ways in it offers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthSummary {
+	/// Every account.
+	pub accounts: u64,
+	/// The accounts made in the last [`days`](Self::days).
+	pub signed_up: u64,
+	/// The accounts with a session in use in the last
+	/// [`days`](Self::days).
+	pub active: u64,
+	/// The days those count over: 30.
+	pub days: u64,
+	/// The ways people sign in, besides providers, as
+	/// [`AuthBuilder::sign_in_methods`](crate::AuthBuilder::sign_in_methods)
+	/// names them: `email` for emailed codes, `password`, `passkey`, and
+	/// `wallet`.
+	pub methods: Vec<String>,
+	/// The providers they may sign in with.
+	pub providers: Vec<ProviderInfo>,
+	/// Whether everyone must have a second step.
+	pub second_step_required: bool,
+	/// The roles whose people must have one.
+	pub second_step_roles: Vec<String>,
+	/// Whether the app has organizations.
+	pub organizations: bool,
 }
 
 /// An account, as an operator's search lists it.
@@ -1751,6 +1783,8 @@ pub enum PlatformOperation {
 	Delete,
 	/// Sign in as an account, to see what its owner sees.
 	Impersonate,
+	/// End every session an account has.
+	SignOut,
 }
 
 /// The claims of a platform's token, in [`PLATFORM_HEADER`]: signed by the

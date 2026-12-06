@@ -28,6 +28,7 @@ use leptoskit_auth::AccountOverview;
 use leptoskit_auth::AccountSummary;
 use leptoskit_auth::Auth;
 use leptoskit_auth::AuthError;
+use leptoskit_auth::AuthSummary;
 use leptoskit_auth::EmailAddress;
 use leptoskit_auth::Event;
 use leptoskit_auth::EventKind;
@@ -451,6 +452,7 @@ async fn the_platform_changes_accounts_and_the_trail_names_who() {
 			("enable", "enable"),
 			("unlock", "unlock"),
 			("reset_two_step", "reset-two-step"),
+			("sign_out", "sign-out"),
 			("delete", "delete"),
 		] {
 			let path = format!("/auth/operator/accounts/{ada_id}/{action}");
@@ -649,6 +651,17 @@ async fn only_an_app_that_trusts_a_platform_takes_its_tokens() {
 			.0,
 		401
 	);
+	let (status, summary) = call(
+		&router,
+		"GET",
+		"/auth/operator/summary",
+		Some(&cloud.token("read", |_| {})),
+		None,
+	)
+	.await;
+	assert_eq!(status, 200);
+	let summary: AuthSummary = serde_json::from_value(summary).unwrap();
+	assert_eq!((summary.accounts, summary.days), (0, 30));
 
 	// A platform needs its audience and name, and an issuer at `https`.
 	for platform in [

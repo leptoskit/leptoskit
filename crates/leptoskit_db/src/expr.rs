@@ -885,6 +885,11 @@ pub trait Aggregate<T: Table>: Copy {
 	fn sql(&self) -> &'static str;
 	/// The totaled column.
 	fn column(&self) -> &'static str;
+	/// Whether each value counts once however often it repeats:
+	/// `count(DISTINCT column)`.
+	fn distinct(&self) -> bool {
+		false
+	}
 	/// The database's answer.
 	fn decode(&self, value: Option<Value>) -> crate::Result<Self::Output>;
 }
@@ -936,6 +941,41 @@ impl<T: Table, V: Column> Clone for Max<T, V> {
 }
 
 impl<T: Table, V: Column> Copy for Max<T, V> {}
+
+/// How many different values a column has over a query's matching rows,
+/// leaving out `NULL`: `count(DISTINCT column)`. No row matching makes it
+/// 0.
+#[must_use = "a total does nothing until a query aggregates it"]
+pub struct CountDistinct<T, V>(pub Col<T, V>);
+
+impl<T: Table, V: Column> Clone for CountDistinct<T, V> {
+	fn clone(&self) -> Self {
+		*self
+	}
+}
+
+impl<T: Table, V: Column> Copy for CountDistinct<T, V> {}
+
+impl<T: Table, V: Column> Aggregate<T> for CountDistinct<T, V> {
+	type Output = u64;
+
+	fn sql(&self) -> &'static str {
+		"count"
+	}
+
+	fn column(&self) -> &'static str {
+		self.0.name()
+	}
+
+	fn distinct(&self) -> bool {
+		true
+	}
+
+	fn decode(&self, value: Option<Value>) -> crate::Result<u64> {
+		let count = integer_total("count", value.as_ref())?.unwrap_or_default();
+		u64::try_from(count).map_err(|_| invalid("count(…) returned a negative number"))
+	}
+}
 
 macro_rules! integer_sum {
 	($($ty:ty)*) => {

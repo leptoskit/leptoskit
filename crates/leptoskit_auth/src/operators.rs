@@ -9,6 +9,7 @@
 use std::time::Duration;
 
 use chrono::TimeDelta;
+use leptoskit_db::CountDistinct;
 use leptoskit_db::Id;
 use leptoskit_db::Timestamp;
 
@@ -19,6 +20,7 @@ use crate::AccountSummary;
 use crate::Activity;
 use crate::Auth;
 use crate::AuthError;
+use crate::AuthSummary;
 use crate::Challenge;
 use crate::Disabled;
 use crate::EmailAddress;
@@ -42,6 +44,9 @@ pub const OPERATOR_WINDOW: Duration = Duration::from_mins(5);
 
 /// The most accounts one search lists.
 const SEARCH_LIMIT: u64 = 50;
+
+/// The days an operator's summary counts new and active accounts over.
+const SUMMARY_DAYS: i64 = 30;
 
 /// The longest reason kept for disabling an account, in characters.
 const REASON_LENGTH: usize = 500;
@@ -222,21 +227,47 @@ impl Operator {
 
 	/// Accounts whose address contains `query`, ignoring case, or the
 	/// account whose ID it is; the newest accounts when it's empty. 50 at
-	/// most, newest first.
+	/// most, newest first: [`Operator::search_before`] reads the next 50.
 	///
 	/// # Errors
 	///
 	/// When the database fails.
 	pub async fn search(&self, query: &str) -> Result<Vec<AccountSummary>> {
+		self.search_before(query, None).await
+	}
+
+	/// As [`Operator::search`], but only accounts made before `before`, the
+	/// last account the previous page listed: the next page. A search by ID
+	/// has no next page.
+	///
+	/// # Errors
+	///
+	/// When the database fails.
+	pub async fn search_before(
+		&self,
+		query: &str,
+		before: Option<Id<Account>>,
+	) -> Result<Vec<AccountSummary>> {
 		self.permits(crate::PlatformOperation::Read)?;
 		let db = &self.auth.inner.db;
 		let query = query.trim();
 
+		// IDs are made in time order, so they page by when an account was
+		// made, and break its ties.
 		let accounts = if let Ok(id) = Id::<Account>::parse(query) {
-			Account::find(db, id).await?.into_iter().collect()
+			match before {
+				Some(_) => Vec::new(),
+				None => Account::find(db, id).await?.into_iter().collect(),
+			}
 		} else if query.is_empty() {
-			Account::query()
-				.order_by(|account| account.created_at.desc())
+			let mut newest = Account::query();
+
+			if let Some(before) = before {
+				newest = newest.filter(|account| account.id.lt(before));
+			}
+
+			newest
+				.order_by(|account| account.id.desc())
 				.limit(SEARCH_LIMIT)
 				.all(db)
 				.await?
@@ -248,18 +279,27 @@ impl Operator {
 				.filter(|character| !matches!(character, '%' | '\\'))
 				.collect();
 			let pattern = format!("%{needle}%");
-			let ids: Vec<Id<Account>> = EmailAddress::query()
-				.filter(|email| email.address.ilike(&pattern))
+			let mut addresses = EmailAddress::query().filter(|email| email.address.ilike(&pattern));
+
+			if let Some(before) = before {
+				addresses = addresses.filter(|email| email.account_id.lt(before));
+			}
+
+			// An account may have several addresses that match: read enough
+			// to fill a page, then keep each account once.
+			let mut ids: Vec<Id<Account>> = addresses
+				.order_by(|email| email.account_id.desc())
 				.limit(SEARCH_LIMIT * 4)
 				.all(db)
 				.await?
 				.into_iter()
 				.map(|email| email.account_id)
 				.collect();
+			ids.dedup();
+			ids.truncate(usize::try_from(SEARCH_LIMIT).unwrap_or(usize::MAX));
 			Account::query()
 				.filter(|account| account.id.in_list(ids))
-				.order_by(|account| account.created_at.desc())
-				.limit(SEARCH_LIMIT)
+				.order_by(|account| account.id.desc())
 				.all(db)
 				.await?
 		};
@@ -448,6 +488,66 @@ impl Operator {
 		self.auth.delete_account(account, &request).await
 	}
 
+	/// Ends every session `account` has, on every device, as its owner's
+	/// "Sign out everywhere" does, and says how many. It can sign in again.
+	///
+	/// # Errors
+	///
+	/// As [`Operator::disable`].
+	pub async fn sign_out_everywhere(
+		&self,
+		account: Id<Account>,
+		request: &RequestInfo,
+	) -> Result<u64> {
+		let request = self
+			.may_change(crate::PlatformOperation::SignOut, account, request)
+			.await?;
+		self.auth.sign_out_everywhere(account, &request).await
+	}
+
+	/// The app's sign-in at a glance: how many accounts it has, how many
+	/// were made and used in the last 30 days, and the ways in it offers.
+	///
+	/// # Errors
+	///
+	/// When the database fails.
+	pub async fn summary(&self) -> Result<AuthSummary> {
+		self.permits(crate::PlatformOperation::Read)?;
+		let auth = &self.auth;
+		let db = &auth.inner.db;
+		let since = leptoskit_db::now() - TimeDelta::days(SUMMARY_DAYS);
+
+		Ok(AuthSummary {
+			accounts: Account::query().count(db).await?,
+			signed_up: Account::query()
+				.filter(|account| account.created_at.gt(since))
+				.count(db)
+				.await?,
+			active: Session::query()
+				.filter(|session| session.last_seen_at.gt(since))
+				.aggregate(|session| CountDistinct(session.account_id), db)
+				.await?,
+			days: SUMMARY_DAYS.unsigned_abs(),
+			methods: [
+				("email", auth.allows_method("email")),
+				("password", auth.password_settings().enabled),
+				(
+					"passkey",
+					auth.allows_method("passkey") && auth.passkeys_ready(),
+				),
+				("wallet", auth.wallet_settings().sign_in),
+			]
+			.into_iter()
+			.filter(|(_, on)| *on)
+			.map(|(method, _)| method.to_owned())
+			.collect(),
+			providers: auth.providers(),
+			second_step_required: auth.inner.mfa.required,
+			second_step_roles: auth.inner.mfa.required_for.clone(),
+			organizations: cfg!(feature = "organizations") && auth.inner.organizations.is_some(),
+		})
+	}
+
 	/// A link that signs the operator in as `account`, to see what its owner
 	/// sees: it works once, within a minute, in a browser already signed in
 	/// here as the operator. The session it starts ends that browser's own
@@ -573,6 +673,21 @@ impl Operator {
 					me.require_step_up(OPERATOR_WINDOW)
 				}
 			}
+		}
+	}
+}
+
+impl Auth {
+	/// Whether passkeys work here: the `passkey` feature and an origin with
+	/// a host name, which is the relying party.
+	fn passkeys_ready(&self) -> bool {
+		#[cfg(feature = "passkey")]
+		{
+			self.inner.webauthn.is_some()
+		}
+		#[cfg(not(feature = "passkey"))]
+		{
+			false
 		}
 	}
 }

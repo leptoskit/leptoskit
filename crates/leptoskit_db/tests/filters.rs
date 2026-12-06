@@ -8,6 +8,7 @@ mod support;
 use std::future::Future;
 
 use leptoskit_db::Avg;
+use leptoskit_db::CountDistinct;
 use leptoskit_db::Db;
 use leptoskit_db::Id;
 use leptoskit_db::Max;
@@ -212,7 +213,32 @@ async fn totals_read_matching_rows() {
 			Some("grace".to_owned())
 		);
 
-		// No row matching makes every total `None`, as SQL does.
+		// Three stories by two authors, one of them with an editor.
+		assert_eq!(
+			Story::query()
+				.aggregate(|story| CountDistinct(story.author_id), &db)
+				.await
+				.unwrap(),
+			2
+		);
+		assert_eq!(
+			Story::query()
+				.aggregate(|story| CountDistinct(story.editor_id), &db)
+				.await
+				.unwrap(),
+			1
+		);
+
+		// No row matching makes every total `None`, as SQL does, and a
+		// count 0.
+		assert_eq!(
+			Story::query()
+				.filter(|story| story.title.eq("Poems"))
+				.aggregate(|story| CountDistinct(story.author_id), &db)
+				.await
+				.unwrap(),
+			0
+		);
 		let none = Writer::query().filter(|writer| writer.karma.gt(100));
 		assert_eq!(
 			none.aggregate(|writer| Sum(writer.karma), &db)
