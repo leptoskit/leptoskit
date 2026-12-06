@@ -229,6 +229,7 @@ async fn serve(config: ServeConfig) -> Result<(), Error> {
 		.local_addr()
 		.map_err(|error| Error::Serve(error.to_string()))?;
 	let dev = config.control.dev.is_some();
+	let unpriced = config.control.allow_unpriced && config.control.catalogue.is_none();
 	#[cfg(feature = "ssr")]
 	let site = config.site.clone();
 	let control = Control::start(&db, config.control_for(address)).await?;
@@ -245,6 +246,12 @@ async fn serve(config: ServeConfig) -> Result<(), Error> {
 			live.drain();
 		});
 	announce(address, dev);
+	if unpriced {
+		println!(
+			"running unpriced: nothing is billed, capped, or limited ({}=true)",
+			config::ALLOW_UNPRICED
+		);
+	}
 	leptoskit_axum::serve_listener_with(listener, router, shutdown)
 		.await
 		.map_err(|error| Error::Serve(error.to_string()))

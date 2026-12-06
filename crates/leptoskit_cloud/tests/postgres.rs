@@ -618,6 +618,24 @@ mod notifications {
 		notifications::a_plan_that_includes_no_pushes_stops_them_from_the_start_of_the_month(&app)
 			.await;
 	}
+
+	#[tokio::test]
+	async fn a_plan_the_catalogue_dropped_stops_pushes() {
+		let Some(server) = super::postgres::Postgres::start() else {
+			return;
+		};
+		let db = leptoskit_db::Db::connect(&server.database())
+			.await
+			.expect("connect");
+		db.migrate(leptoskit_cloud::POSTGRES_MIGRATIONS)
+			.await
+			.expect("the Postgres migrations apply");
+		let app = super::support::app_with(db, |config| {
+			config.catalogue = Some(notifications::catalogue_with_hobby_alone());
+		})
+		.await;
+		notifications::a_plan_the_catalogue_dropped_stops_pushes(&app).await;
+	}
 }
 
 /// Managed Postgres databases (`support/databases.rs`), on Postgres.
