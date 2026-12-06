@@ -11,6 +11,7 @@
 use leptoskit::native::Current;
 use leptoskit::native::Role;
 use leptoskit::prelude::*;
+use leptoskit_cloud::access::Permission;
 use leptoskit_cloud::account::OrganizationSummary;
 use leptoskit_cloud::deployments::EnvironmentStatus;
 use leptoskit_cloud::deployments::ProcessCondition;
@@ -125,24 +126,54 @@ impl EnvironmentFrame {
 }
 
 /// Where the environment switch's pills go from `route`: the same page of
-/// each environment, with `{env}` where its name goes. Environment names are
-/// slugs, so the name goes into the path as it is.
+/// each environment, with `{env}` where its name goes, or the same list from
+/// one user or organization, which belongs to its own environment's app.
+/// Environment names are slugs, so the name goes into the path as it is.
 #[must_use]
 pub fn switch_href(route: &Route) -> String {
-	match route {
-		Route::OrgProjectEnv(route) => format!("/{}/{}/{{env}}", route.org, route.project),
-		_ => String::new(),
-	}
+	let Some((org, project, _)) = environment_in(route) else {
+		return String::new();
+	};
+	let section = match route {
+		Route::EnvUsers(_) | Route::EnvUser(_) => "/users",
+		Route::EnvOrganizations(_) | Route::EnvOrganization(_) => "/organizations",
+		_ => "",
+	};
+
+	format!("/{org}/{project}/{{env}}{section}")
 }
 
 /// The sections of an environment, each a page in the frame: the words,
-/// where it is, and whether `route` is it.
+/// where it is, and whether `route` is in it. The app's users and
+/// organizations are for those of the team who may see them.
 fn sections(route: &Route, place: &Place) -> Vec<(&'static str, String, bool)> {
 	let base = format!(
 		"/{}/{}/{}",
 		place.organization.slug, place.project.slug, place.environment.name
 	);
-	vec![("Overview", base, matches!(route, Route::OrgProjectEnv(_)))]
+	let mut sections = vec![(
+		"Overview",
+		base.clone(),
+		matches!(route, Route::OrgProjectEnv(_)),
+	)];
+
+	if place.organization.role.allows(Permission::ViewUsers) {
+		sections.push((
+			"Users",
+			format!("{base}/users"),
+			matches!(route, Route::EnvUsers(_) | Route::EnvUser(_)),
+		));
+		sections.push((
+			"Organisations",
+			format!("{base}/organizations"),
+			matches!(
+				route,
+				Route::EnvOrganizations(_) | Route::EnvOrganization(_)
+			),
+		));
+	}
+
+	sections
 }
 
 /// The frame around `children`, an environment's page.

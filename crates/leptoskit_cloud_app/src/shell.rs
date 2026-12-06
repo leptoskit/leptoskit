@@ -65,7 +65,11 @@ pub fn current_organization<'a>(route: &Route, me: &'a WhoAmI) -> Option<&'a Org
 		| Route::OrgBilling(crate::routes::OrgBilling { org })
 		| Route::OrgSettings(crate::routes::OrgSettings { org })
 		| Route::OrgProject(crate::routes::OrgProject { org, .. })
-		| Route::OrgProjectEnv(crate::routes::OrgProjectEnv { org, .. }) => me
+		| Route::OrgProjectEnv(crate::routes::OrgProjectEnv { org, .. })
+		| Route::EnvUsers(crate::routes::EnvUsers { org, .. })
+		| Route::EnvUser(crate::routes::EnvUser { org, .. })
+		| Route::EnvOrganizations(crate::routes::EnvOrganizations { org, .. })
+		| Route::EnvOrganization(crate::routes::EnvOrganization { org, .. }) => me
 			.organizations
 			.iter()
 			.find(|organization| &organization.slug == org),
@@ -670,6 +674,10 @@ fn tab_bar(chrome: &Chrome) -> Element {
 			| Route::OrgSettings(_)
 			| Route::OrgProject(_)
 			| Route::OrgProjectEnv(_)
+			| Route::EnvUsers(_)
+			| Route::EnvUser(_)
+			| Route::EnvOrganizations(_)
+			| Route::EnvOrganization(_)
 	);
 	let on_you = matches!(chrome.route, Route::Account | Route::Organizations);
 

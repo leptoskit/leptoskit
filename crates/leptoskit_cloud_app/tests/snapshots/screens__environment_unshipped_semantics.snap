@@ -34,6 +34,10 @@ main
       button "Environment pr-81"
     listitem
       button "Environment pr-80"
+  navigation "In staging"
+    button "Overview" [current=page]
+    button "Users"
+    button "Organisations"
   heading(2) "Now running"
   button "Show workings for Now running: projects::environment_status"
   text "Nothing has shipped to staging yet."

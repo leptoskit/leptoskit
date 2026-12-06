@@ -75,7 +75,7 @@ view text=None label=None value=None frame=(0.0,0.0,1280.0,1600.0) visible=true 
     view text=None label=None value=None frame=(240.0,57.0,1.0,1543.0) visible=true enabled=true
     scroll_view text=None label=None value=None frame=(241.0,57.0,1039.0,1543.0) visible=true enabled=true
       view text=None label=None value=None frame=(241.0,57.0,1039.0,1543.0) visible=true enabled=true
-        view text=None label=None value=None frame=(273.0,81.0,975.0,401.5) visible=true enabled=true
+        view text=None label=None value=None frame=(273.0,81.0,975.0,449.5) visible=true enabled=true
           view text=None label=None value=None frame=(273.0,81.0,975.0,141.5) visible=true enabled=true
             view text=None label=None value=None frame=(273.0,81.0,975.0,85.5) visible=true enabled=true
               text text=Some("notes") label=None value=None frame=(273.0,81.0,975.0,37.5) visible=true enabled=true
@@ -100,36 +100,45 @@ view text=None label=None value=None frame=(0.0,0.0,1280.0,1600.0) visible=true 
                 pressable text=None label=Some("Environment pr-80") value=None frame=(534.4,178.5,61.1,44.0) visible=true enabled=true
                   text text=Some("pr-80") label=None value=None frame=(538.4,188.1,53.1,18.9) visible=true enabled=true
                   view text=None label=None value=None frame=(538.4,210.9,53.1,2.0) visible=true enabled=true
-          view text=None label=None value=None frame=(273.0,246.5,975.0,0.0) visible=false enabled=true
-          view text=None label=None value=None frame=(273.0,270.5,975.0,212.0) visible=true enabled=true
-            view text=None label=None value=None frame=(273.0,270.5,975.0,212.0) visible=true enabled=true
-              view text=None label=None value=None frame=(273.0,270.5,479.5,212.0) visible=true enabled=true
-                view text=None label=None value=None frame=(273.0,270.5,479.5,198.5) visible=true enabled=true
-                  view text=None label=None value=None frame=(294.0,291.5,437.5,44.0) visible=true enabled=true
-                    text text=Some("Now running") label=None value=None frame=(294.0,301.1,113.1,24.8) visible=true enabled=true
-                    view text=None label=None value=None frame=(415.1,313.5,212.9,0.0) visible=false enabled=true
-                    pressable text=None label=Some("Show workings for Now running: projects::environment_status") value=None frame=(636.1,291.5,95.4,44.0) visible=true enabled=true
-                      view text=None label=None value=None frame=(643.1,307.5,12.0,12.0) visible=true enabled=true
-                      text text=Some("Workings") label=None value=None frame=(661.1,306.1,59.4,14.9) visible=true enabled=true
-                  text text=Some("Nothing has shipped to staging yet.") label=None value=None frame=(294.0,347.5,437.5,22.5) visible=true enabled=true
-                  view text=None label=None value=None frame=(294.0,382.0,437.5,66.0) visible=true enabled=true
-                    view text=None label=None value=None frame=(295.0,404.4,361.2,21.1) visible=true enabled=true
-                      view text=None label=None value=None frame=(295.0,404.4,361.2,21.1) visible=true enabled=true
-                        text text=Some("$") label=None value=None frame=(307.0,404.4,7.4,21.1) visible=true enabled=true
-                        text text=Some("lk cloud deploy --environment staging") label=None value=None frame=(322.4,404.4,274.9,21.1) visible=true enabled=true
-                    pressable text=None label=Some("Copy lk cloud deploy --environment staging") value=None frame=(664.2,393.0,58.3,44.0) visible=true enabled=true
-                      text text=Some("Copy") label=None value=None frame=(676.2,406.4,34.3,17.1) visible=true enabled=true
-              view text=None label=None value=None frame=(768.5,270.5,479.5,212.0) visible=true enabled=true
-                view text=None label=None value=None frame=(768.5,270.5,479.5,212.0) visible=true enabled=true
-                  view text=None label=None value=None frame=(789.5,291.5,437.5,44.0) visible=true enabled=true
-                    text text=Some("Scale") label=None value=None frame=(789.5,301.1,51.4,24.8) visible=true enabled=true
-                    view text=None label=None value=None frame=(848.9,313.5,274.6,0.0) visible=false enabled=true
-                    pressable text=None label=Some("Show workings for Scale: projects::project") value=None frame=(1131.6,291.5,95.4,44.0) visible=true enabled=true
-                      view text=None label=None value=None frame=(1138.6,307.5,12.0,12.0) visible=true enabled=true
-                      text text=Some("Workings") label=None value=None frame=(1156.6,306.1,59.4,14.9) visible=true enabled=true
-                  text text=Some("For trying things before production.") label=None value=None frame=(789.5,347.5,437.5,22.5) visible=true enabled=true
-                  text text=Some("app: s, 256 MiB · 1 copy · always on") label=None value=None frame=(789.5,382.0,437.5,22.5) visible=true enabled=true
-                  text text=Some("! Changed here since the last release's leptoskit.toml") label=None value=None frame=(789.5,416.5,437.5,45.0) visible=true enabled=true
+          view text=None label=Some("In staging") value=None frame=(273.0,246.5,975.0,48.0) visible=true enabled=true
+            view text=None label=None value=None frame=(273.0,246.5,98.6,48.0) visible=true enabled=true
+              pressable text=None label=Some("Overview") value=None frame=(275.0,248.5,94.6,44.0) visible=true enabled=true
+                text text=Some("Overview") label=None value=None frame=(288.0,261.9,68.6,17.1) visible=true enabled=true
+            view text=None label=None value=None frame=(375.6,246.5,72.9,48.0) visible=true enabled=true
+              pressable text=None label=Some("Users") value=None frame=(377.6,248.5,68.9,44.0) visible=true enabled=true
+                text text=Some("Users") label=None value=None frame=(390.6,261.9,42.9,17.1) visible=true enabled=true
+            view text=None label=None value=None frame=(452.4,246.5,141.4,48.0) visible=true enabled=true
+              pressable text=None label=Some("Organisations") value=None frame=(454.4,248.5,137.4,44.0) visible=true enabled=true
+                text text=Some("Organisations") label=None value=None frame=(467.4,261.9,111.4,17.1) visible=true enabled=true
+          view text=None label=None value=None frame=(273.0,318.5,975.0,212.0) visible=true enabled=true
+            view text=None label=None value=None frame=(273.0,318.5,975.0,212.0) visible=true enabled=true
+              view text=None label=None value=None frame=(273.0,318.5,479.5,212.0) visible=true enabled=true
+                view text=None label=None value=None frame=(273.0,318.5,479.5,198.5) visible=true enabled=true
+                  view text=None label=None value=None frame=(294.0,339.5,437.5,44.0) visible=true enabled=true
+                    text text=Some("Now running") label=None value=None frame=(294.0,349.1,113.1,24.8) visible=true enabled=true
+                    view text=None label=None value=None frame=(415.1,361.5,212.9,0.0) visible=false enabled=true
+                    pressable text=None label=Some("Show workings for Now running: projects::environment_status") value=None frame=(636.1,339.5,95.4,44.0) visible=true enabled=true
+                      view text=None label=None value=None frame=(643.1,355.5,12.0,12.0) visible=true enabled=true
+                      text text=Some("Workings") label=None value=None frame=(661.1,354.1,59.4,14.9) visible=true enabled=true
+                  text text=Some("Nothing has shipped to staging yet.") label=None value=None frame=(294.0,395.5,437.5,22.5) visible=true enabled=true
+                  view text=None label=None value=None frame=(294.0,430.0,437.5,66.0) visible=true enabled=true
+                    view text=None label=None value=None frame=(295.0,452.4,361.2,21.1) visible=true enabled=true
+                      view text=None label=None value=None frame=(295.0,452.4,361.2,21.1) visible=true enabled=true
+                        text text=Some("$") label=None value=None frame=(307.0,452.4,7.4,21.1) visible=true enabled=true
+                        text text=Some("lk cloud deploy --environment staging") label=None value=None frame=(322.4,452.4,274.9,21.1) visible=true enabled=true
+                    pressable text=None label=Some("Copy lk cloud deploy --environment staging") value=None frame=(664.2,441.0,58.3,44.0) visible=true enabled=true
+                      text text=Some("Copy") label=None value=None frame=(676.2,454.4,34.3,17.1) visible=true enabled=true
+              view text=None label=None value=None frame=(768.5,318.5,479.5,212.0) visible=true enabled=true
+                view text=None label=None value=None frame=(768.5,318.5,479.5,212.0) visible=true enabled=true
+                  view text=None label=None value=None frame=(789.5,339.5,437.5,44.0) visible=true enabled=true
+                    text text=Some("Scale") label=None value=None frame=(789.5,349.1,51.4,24.8) visible=true enabled=true
+                    view text=None label=None value=None frame=(848.9,361.5,274.6,0.0) visible=false enabled=true
+                    pressable text=None label=Some("Show workings for Scale: projects::project") value=None frame=(1131.6,339.5,95.4,44.0) visible=true enabled=true
+                      view text=None label=None value=None frame=(1138.6,355.5,12.0,12.0) visible=true enabled=true
+                      text text=Some("Workings") label=None value=None frame=(1156.6,354.1,59.4,14.9) visible=true enabled=true
+                  text text=Some("For trying things before production.") label=None value=None frame=(789.5,395.5,437.5,22.5) visible=true enabled=true
+                  text text=Some("app: s, 256 MiB · 1 copy · always on") label=None value=None frame=(789.5,430.0,437.5,22.5) visible=true enabled=true
+                  text text=Some("! Changed here since the last release's leptoskit.toml") label=None value=None frame=(789.5,464.5,437.5,45.0) visible=true enabled=true
   view text=None label=None value=None frame=(0.0,0.0,0.0,0.0) visible=false enabled=true
   view text=None label=Some("Sections") value=None frame=(0.0,0.0,0.0,0.0) visible=false enabled=true
     pressable text=None label=Some("Apps") value=None frame=(0.0,0.0,0.0,0.0) visible=false enabled=true

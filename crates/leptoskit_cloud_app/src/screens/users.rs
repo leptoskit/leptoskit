@@ -1,0 +1,334 @@
+//! An environment's users and organizations: the app's own, which live in
+//! its database (`docs/agents/cloud-hosted-auth.md`).
+//!
+//! Each page is one of `leptoskit_auth_ui`'s operator screens, the ones an
+//! app's admin uses, reading and changing the app through the cloud's
+//! operator routes for the environment
+//! ([`operator_routes`](leptoskit_cloud::users::operator_routes)). The
+//! control plane passes each call on to the app's own auth, after checking
+//! the person's role and a recent sign-in, and writes its audit log first.
+//!
+//! Signing in as one of the app's users asks why: in production it waits for
+//! an answer, elsewhere it goes on without one. An environment with nothing
+//! shipped has no users to show, so its pages say how to ship instead of
+//! asking the app.
+
+use leptoskit::auth::Account;
+use leptoskit::auth::Organization;
+use leptoskit::auth_ui::operator;
+use leptoskit::auth_ui::operator::AskWhy;
+use leptoskit::db::Id;
+use leptoskit::prelude::*;
+use leptoskit_cloud::access::Permission;
+use leptoskit_cloud::access::Role;
+use leptoskit_cloud::projects::EnvironmentKind;
+use leptoskit_cloud::projects::EnvironmentSummary;
+use leptoskit_cloud::users::operator_routes;
+
+use super::environment::EnvironmentFrame;
+use super::environment::deploy_command;
+use crate::components::CommandBlock;
+use crate::components::notice;
+use crate::console::Console;
+use crate::console::Load;
+use crate::console::rpc_problem;
+use crate::routes::EnvOrganization;
+use crate::routes::EnvOrganizations;
+use crate::routes::EnvUser;
+use crate::routes::EnvUsers;
+use crate::routes::Navigation;
+use crate::routes::Route;
+use crate::style;
+
+/// What an environment's users or organizations page shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Section {
+	/// The frame stands in for the page: it's loading, or not there.
+	Hidden,
+	/// The person's role doesn't see the app's users.
+	NotAllowed {
+		/// The organisation's name.
+		organization: String,
+		/// The person's role in it.
+		role: Role,
+	},
+	/// What the environment runs hasn't loaded.
+	Loading,
+	/// Nothing has shipped to it, so there are no users to show.
+	NotShipped(EnvironmentSummary),
+	/// The app's users, through the cloud's routes.
+	Ready(Reach),
+}
+
+/// How the console reaches an environment's app.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reach {
+	/// The cloud's operator routes for the environment.
+	pub routes: String,
+	/// The environment.
+	pub environment: EnvironmentSummary,
+	/// Whether the person may change the app's users here: owners and
+	/// admins anywhere, developers outside production.
+	pub changes: bool,
+}
+
+impl Section {
+	/// The section the console's state calls for on `route`.
+	#[must_use]
+	pub fn read(console: &Console, route: &Route) -> Self {
+		let EnvironmentFrame::Environment(place) = EnvironmentFrame::read(console, route) else {
+			return Self::Hidden;
+		};
+		let role = place.organization.role;
+
+		if !role.allows(Permission::ViewUsers) {
+			return Self::NotAllowed {
+				organization: place.organization.name.clone(),
+				role,
+			};
+		}
+
+		let production = place.environment.kind == EnvironmentKind::Production;
+		let changes = role.allows(if production {
+			Permission::ManageProductionUsers
+		} else {
+			Permission::ManageUsers
+		});
+
+		match Load::of(&console.environment, rpc_problem) {
+			Load::Loading => Self::Loading,
+			// What the cluster said about this environment, not the one
+			// before it.
+			Load::Ready(status) if status.environment != place.environment.name => Self::Loading,
+			Load::Ready(status) if status.hostname.is_none() => Self::NotShipped(place.environment),
+			// When the status didn't load, the app may still answer: ask it.
+			Load::Ready(_) | Load::Failed(_) => Self::Ready(Reach {
+				routes: operator_routes(
+					&place.organization.slug,
+					&place.project.slug,
+					&place.environment.name,
+				),
+				environment: place.environment,
+				changes,
+			}),
+		}
+	}
+}
+
+/// `/<org>/<project>/<env>/users`.
+pub fn users(route: &EnvUsers, _navigation: &Navigation) -> Element {
+	let console = Console::get();
+	let section = Section::read(&console, &Route::EnvUsers(route.clone()));
+	let route = route.clone();
+
+	view(&console, &section, move |reach| {
+		let navigation = console.navigation();
+		let route = route.clone();
+		operator::Users::new()
+			.routes(reach.routes.clone())
+			.on_open(move |account| {
+				navigation.navigate(Route::EnvUser(EnvUser {
+					org: route.org.clone(),
+					project: route.project.clone(),
+					env: route.env.clone(),
+					user: account.to_string(),
+				}));
+			})
+			.into_view()
+	})
+}
+
+/// `/<org>/<project>/<env>/users/<user>`.
+pub fn user(route: &EnvUser, _navigation: &Navigation) -> Element {
+	let console = Console::get();
+	let section = Section::read(&console, &Route::EnvUser(route.clone()));
+	let Ok(account) = route.user.parse::<Id<Account>>() else {
+		return missing(&section, &format!("There's no user {} here.", route.user));
+	};
+	let route = route.clone();
+
+	view(&console, &section, move |reach| {
+		let navigation = console.navigation();
+		let to_list = {
+			let navigation = navigation.clone();
+			let route = route.clone();
+			move || {
+				navigation.navigate(Route::EnvUsers(EnvUsers {
+					org: route.org.clone(),
+					project: route.project.clone(),
+					env: route.env.clone(),
+				}));
+			}
+		};
+		let to_organization = {
+			let route = route.clone();
+			move |organization: Id<Organization>| {
+				navigation.navigate(Route::EnvOrganization(EnvOrganization {
+					org: route.org.clone(),
+					project: route.project.clone(),
+					env: route.env.clone(),
+					organization: organization.to_string(),
+				}));
+			}
+		};
+
+		operator::User::new(account)
+			.routes(reach.routes.clone())
+			.ask_why(ask_why(&reach.environment))
+			.on_deleted(to_list)
+			.on_organization(to_organization)
+			.into_view()
+	})
+}
+
+/// `/<org>/<project>/<env>/organizations`.
+pub fn organizations(route: &EnvOrganizations, _navigation: &Navigation) -> Element {
+	let console = Console::get();
+	let section = Section::read(&console, &Route::EnvOrganizations(route.clone()));
+	let route = route.clone();
+
+	view(&console, &section, move |reach| {
+		let navigation = console.navigation();
+		let route = route.clone();
+		operator::Organizations::new()
+			.routes(reach.routes.clone())
+			.on_open(move |organization| {
+				navigation.navigate(Route::EnvOrganization(EnvOrganization {
+					org: route.org.clone(),
+					project: route.project.clone(),
+					env: route.env.clone(),
+					organization: organization.to_string(),
+				}));
+			})
+			.into_view()
+	})
+}
+
+/// `/<org>/<project>/<env>/organizations/<organization>`.
+pub fn organization(route: &EnvOrganization, _navigation: &Navigation) -> Element {
+	let console = Console::get();
+	let section = Section::read(&console, &Route::EnvOrganization(route.clone()));
+	let Ok(organization) = route.organization.parse::<Id<Organization>>() else {
+		return missing(
+			&section,
+			&format!("There's no organisation {} here.", route.organization),
+		);
+	};
+	let route = route.clone();
+
+	view(&console, &section, move |reach| {
+		let navigation = console.navigation();
+		let to_list = {
+			let navigation = navigation.clone();
+			let route = route.clone();
+			move || {
+				navigation.navigate(Route::EnvOrganizations(EnvOrganizations {
+					org: route.org.clone(),
+					project: route.project.clone(),
+					env: route.env.clone(),
+				}));
+			}
+		};
+		let to_user = {
+			let route = route.clone();
+			move |account: Id<Account>| {
+				navigation.navigate(Route::EnvUser(EnvUser {
+					org: route.org.clone(),
+					project: route.project.clone(),
+					env: route.env.clone(),
+					user: account.to_string(),
+				}));
+			}
+		};
+
+		operator::Organization::new(organization)
+			.routes(reach.routes.clone())
+			.on_deleted(to_list)
+			.on_account(to_user)
+			.into_view()
+	})
+}
+
+/// Whether signing in as one of `environment`'s users asks why: production
+/// waits for an answer, which its audit log and the user's activity keep.
+#[must_use]
+pub fn ask_why(environment: &EnvironmentSummary) -> AskWhy {
+	match environment.kind {
+		EnvironmentKind::Production => AskWhy::Required,
+		EnvironmentKind::Staging | EnvironmentKind::Preview => AskWhy::Optional,
+	}
+}
+
+/// The page for `section`, with `screen` drawing the app's own once the
+/// console can reach it.
+pub fn view(
+	console: &Console,
+	section: &Section,
+	screen: impl FnOnce(&Reach) -> Element,
+) -> Element {
+	let console = *console;
+	let body = match section {
+		Section::Hidden => Vec::new(),
+		Section::NotAllowed { organization, role } => vec![
+			Text(format!(
+				"As {} of {organization}, you don't see the app's users. Owners, admins and \
+				 developers do.",
+				role_words(*role)
+			))
+			.class(style::SECONDARY),
+		],
+		Section::Loading => vec![super::loading(
+			"Loading the app's users",
+			&["h-11 w-full", "h-40 w-full"],
+		)],
+		Section::NotShipped(environment) => vec![
+			Text(format!(
+				"Nothing has shipped to {} yet, so its app has no users or organisations to show.",
+				environment.name
+			))
+			.class(style::BODY),
+			CommandBlock::one(deploy_command(environment)).build(console.copied),
+		],
+		Section::Ready(reach) => {
+			let mut body = Vec::new();
+
+			if !reach.changes {
+				body.push(notice(format!(
+					"As a developer, you can see {}'s users. An owner or an admin can change \
+					 them.",
+					reach.environment.name
+				)));
+			}
+
+			body.push(screen(reach));
+			body
+		}
+	};
+
+	View()
+		.class("flex-col gap-4 w-full")
+		.test_id("app-users")
+		.children(body)
+}
+
+/// The page for an address whose ID isn't one: a 404 once the frame shows
+/// the environment.
+fn missing(section: &Section, sentence: &str) -> Element {
+	if matches!(section, Section::Hidden) {
+		return View();
+	}
+
+	super::respond_with(404);
+	Text(sentence.to_owned()).class(style::SECONDARY)
+}
+
+/// A role, as a sentence names it: "a viewer", "an admin".
+fn role_words(role: Role) -> &'static str {
+	match role {
+		Role::Owner => "an owner",
+		Role::Admin => "an admin",
+		Role::Developer => "a developer",
+		Role::Billing => "a billing member",
+		Role::Viewer => "a viewer",
+	}
+}
