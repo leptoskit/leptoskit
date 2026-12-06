@@ -8,6 +8,7 @@ use std::sync::Mutex;
 use insta::assert_snapshot;
 use leptoskit_auth::Account;
 use leptoskit_auth::AccountSearch;
+use leptoskit_auth::OrganizationSearch;
 use leptoskit_auth::client;
 use leptoskit_auth::client::ActivityPage;
 use leptoskit_auth::client::OPERATOR_ROUTES;
@@ -22,6 +23,8 @@ use leptoskit_testing::WidgetTester;
 use serde_json::Value;
 use serde_json::json;
 
+use super::Organization;
+use super::Organizations;
 use super::User;
 use super::Users;
 use crate::Appearance;
@@ -188,6 +191,95 @@ fn overview() -> Value {
 	})
 }
 
+fn acme() -> Id<leptoskit_auth::Organization> {
+	from(json!(ACME))
+}
+
+/// Acme, whole, as an operator sees it: Grace owns it, Ada is an admin,
+/// and the operator is a member.
+fn acme_overview() -> Value {
+	json!({
+		"id": ACME,
+		"slug": "acme",
+		"name": "Acme Corp",
+		"image_url": null,
+		"created_at": "2026-11-18T09:00:00Z",
+		"members": [
+			{
+				"account_id": "00000000-0000-4000-8000-000000000003",
+				"email": "grace@example.com",
+				"role": "owner",
+				"joined_at": "2026-11-18T09:00:00Z",
+				"you": false,
+			},
+			{
+				"account_id": ADA,
+				"email": "ada@example.com",
+				"role": "admin",
+				"joined_at": "2026-11-20T09:00:00Z",
+				"you": false,
+			},
+			{
+				"account_id": "00000000-0000-4000-8000-000000000009",
+				"email": "support@example.com",
+				"role": "member",
+				"joined_at": "2026-11-21T09:00:00Z",
+				"you": true,
+			},
+		],
+		"invitations": [{
+			"id": "00000000-0000-4000-8000-0000000000e1",
+			"email": "linus@example.com",
+			"role": "member",
+			"expires_at": "2026-12-11T09:00:00Z",
+			"invited_by": "ada@example.com",
+			"created_at": "2026-12-04T09:00:00Z",
+		}],
+		"domains": [{
+			"id": "00000000-0000-4000-8000-0000000000f1",
+			"domain": "acme.com",
+			"enrollment": "automatic_invitation",
+			"affiliated_at": "2026-12-01T09:00:00Z",
+			"owned_at": "2026-12-02T09:00:00Z",
+			"owned_elsewhere": false,
+			"record": {
+				"name": "_huddle-challenge.acme.com",
+				"value": "huddle-domain-verification=0123456789abcdef",
+			},
+			"created_at": "2026-12-01T09:00:00Z",
+		}],
+		"policy": { "require_sso": true, "require_second_step": false, "session_hours": 24 },
+		"sso": {
+			"id": "00000000-0000-4000-8000-0000000000b1",
+			"name": "Okta",
+			"issuer": "https://acme.okta.com",
+			"client_id": "0oa1b2c3d4",
+			"has_secret": true,
+			"enabled": true,
+			"trust_idp_mfa": false,
+			"last_test": {
+				"tested_at": "2026-12-04T10:00:00Z",
+				"error": null,
+				"email": "grace@acme.com",
+				"domain_verified": true,
+			},
+			"created_at": "2026-12-04T09:00:00Z",
+			"updated_at": "2026-12-04T09:00:00Z",
+		},
+		"directory": {
+			"id": "00000000-0000-4000-8000-0000000000f1",
+			"token_hint": "Qx7w",
+			"token_created_at": "2026-12-04T09:00:00Z",
+			"last_used_at": "2026-12-05T08:31:00Z",
+			"users": 12,
+			"active_users": 11,
+			"created_at": "2026-12-04T09:00:00Z",
+		},
+		"setup_link": null,
+		"offers": { "domains": true, "sso": true, "directory": false },
+	})
+}
+
 struct Screen {
 	tester: WidgetTester,
 	owner: Owner,
@@ -223,6 +315,33 @@ impl Screen {
 				&client::operator_account(),
 				(routes(), ada()),
 				from(overview),
+			);
+			cache.set_query_data(
+				&client::operator_organizations(),
+				(routes(), OrganizationSearch::default()),
+				from(json!([
+					{
+						"id": ACME,
+						"slug": "acme",
+						"name": "Acme Corp",
+						"image_url": null,
+						"members": 3,
+						"created_at": "2026-11-18T09:00:00Z",
+					},
+					{
+						"id": "00000000-0000-4000-8000-0000000000c2",
+						"slug": "globex",
+						"name": "Globex",
+						"image_url": null,
+						"members": 1,
+						"created_at": "2026-11-17T09:00:00Z",
+					},
+				])),
+			);
+			cache.set_query_data(
+				&client::operator_organization(),
+				(routes(), acme()),
+				from(acme_overview()),
 			);
 			screens::provide(Appearance::default());
 		});
@@ -547,4 +666,135 @@ fn another_account_starts_over() {
 
 	assert!(!screen.has_text("Chargeback"));
 	assert!(screen.has_text("Loading…"));
+}
+
+#[test]
+fn the_organizations_list_shows_each_with_its_people() {
+	let opened = Arc::new(Mutex::new(Vec::new()));
+	let mut screen = Screen::open({
+		let opened = opened.clone();
+		move || {
+			let opened = opened.clone();
+			Organizations::new()
+				.on_open(move |organization| opened.lock().unwrap().push(organization))
+		}
+	});
+
+	assert_snapshot!(screen.tester.semantics());
+
+	screen.tap(NativeKind::Button, "Open Acme Corp");
+
+	assert_eq!(*opened.lock().unwrap(), vec![acme()]);
+}
+
+#[test]
+fn the_organization_page_shows_it_whole() {
+	let screen = Screen::open(|| Organization::new(acme()).on_account(|_| {}));
+
+	assert_snapshot!(screen.tester.semantics());
+}
+
+#[test]
+fn making_a_member_an_owner_asks_first() {
+	let mut screen = Screen::open(|| Organization::new(acme()));
+	screen.tap(NativeKind::Button, "Make ada@example.com an owner");
+
+	assert!(screen.has_text(
+		"ada@example.com becomes an owner of Acme Corp, who may change anything in it, delete it \
+		 included."
+	));
+	assert!(
+		!screen.has_button("Remove grace@example.com"),
+		"one question at a time"
+	);
+
+	screen.tap(NativeKind::Button, "Make owner");
+
+	assert!(screen.has_button("Working…"), "the change is on its way");
+}
+
+#[test]
+fn the_operators_own_membership_and_owners_only_show_what_fits() {
+	let screen = Screen::open(|| Organization::new(acme()));
+
+	assert!(!screen.has_button("Remove support@example.com"));
+	assert!(!screen.has_button("Make support@example.com an owner"));
+	assert!(
+		!screen.has_button("Make grace@example.com an owner"),
+		"she is one"
+	);
+	assert!(screen.has_button("Remove grace@example.com"));
+}
+
+#[test]
+fn deleting_an_organization_waits_for_its_slug() {
+	let mut screen = Screen::open(|| Organization::new(acme()));
+	screen.tap(NativeKind::Button, "Delete organization");
+	let prompt = "Type acme to delete the organization with its memberships, invitations, \
+	              domains and connections, for good. Its people keep their accounts.";
+
+	screen.type_in(prompt, "acm");
+	assert_eq!(
+		screen.button("Delete organization").props.enabled,
+		Some(false)
+	);
+
+	screen.type_in(prompt, "ACME");
+	assert_eq!(
+		screen.button("Delete organization").props.enabled,
+		Some(true)
+	);
+}
+
+#[test]
+fn a_setup_link_offers_what_the_app_has() {
+	let mut screen = Screen::open(|| Organization::new(acme()));
+
+	assert!(screen.has(&Finder::role(NativeKind::Pressable, "Domains")));
+	assert!(screen.has(&Finder::role(NativeKind::Pressable, "Single sign-on")));
+	assert!(!screen.has(&Finder::role(NativeKind::Pressable, "Directory sync")));
+
+	screen.tap(NativeKind::Pressable, "Domains");
+	screen.tap(NativeKind::Pressable, "Single sign-on");
+
+	assert_eq!(screen.button("Make a link").props.enabled, Some(false));
+
+	screen.tap(NativeKind::Pressable, "Single sign-on");
+	screen.tap(NativeKind::Button, "Make a link");
+
+	assert!(screen.has_button("Working…"));
+}
+
+#[test]
+fn a_working_setup_link_can_be_ended() {
+	let mut screen = Screen::open(|| Organization::new(acme()));
+	let mut overview = acme_overview();
+	overview["setup_link"] = json!({
+		"id": "00000000-0000-4000-8000-0000000000a9",
+		"token_hint": "Kp2x",
+		"email": "it@contractor.example",
+		"parts": { "domains": false, "sso": true, "directory": false },
+		"claimed_by": null,
+		"claimed_at": null,
+		"expires_at": "2026-12-12T09:00:00Z",
+		"created_by": null,
+		"created_at": "2026-12-05T09:00:00Z",
+	});
+	screen.fill(|cache| {
+		cache.set_query_data(
+			&client::operator_organization(),
+			(routes(), acme()),
+			from(overview),
+		);
+	});
+
+	assert!(!screen.has_button("Make a link"));
+
+	screen.tap(NativeKind::Button, "End the setup link");
+
+	assert_eq!(
+		screen.button("End the setup link").props.enabled,
+		Some(false),
+		"ending"
+	);
 }

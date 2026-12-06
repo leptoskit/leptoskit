@@ -283,6 +283,14 @@ async fn operators_find_organizations_and_fix_what_owners_cant() {
 		assert!(!overview.policy.require_sso);
 		assert!(overview.sso.is_none() && overview.directory.is_none());
 		assert!(overview.setup_link.is_none());
+		assert_eq!(
+			overview.offers,
+			SetupParts {
+				domains: true,
+				sso: cfg!(feature = "oauth"),
+				directory: cfg!(feature = "scim"),
+			}
+		);
 		assert!(
 			operator
 				.organization_overview(initech)

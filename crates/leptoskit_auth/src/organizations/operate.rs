@@ -23,6 +23,7 @@ use crate::PlatformOperation;
 use crate::RequestInfo;
 use crate::Result;
 use crate::SetupLinkMade;
+use crate::SetupParts;
 
 /// The most organizations one search lists.
 const SEARCH_LIMIT: u64 = 50;
@@ -137,6 +138,11 @@ impl Operator {
 			sso,
 			directory,
 			setup_link: auth.current_link(organization).await?,
+			offers: SetupParts {
+				domains: true,
+				sso: cfg!(feature = "oauth"),
+				directory: cfg!(feature = "scim"),
+			},
 			id: row.id,
 			slug: row.slug,
 			name: row.name,

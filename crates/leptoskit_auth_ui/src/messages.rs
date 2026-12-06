@@ -2325,6 +2325,129 @@ pub trait Messages: Send + Sync + 'static {
 		"Sign-ins and changes, newest first, with who made them.".to_owned()
 	}
 
+	// The operators' list of organizations, and one organization.
+	fn operator_all_organizations(&self) -> String {
+		"All organizations".to_owned()
+	}
+	/// Under the list: what it shows.
+	fn operator_organizations_description(&self, searched: Option<&str>) -> String {
+		match searched {
+			Some(searched) => format!("Matching \u{201c}{searched}\u{201d}, newest first."),
+			None => "The newest organizations first, 50 at a time.".to_owned(),
+		}
+	}
+	fn operator_search_organizations(&self) -> String {
+		"Search organizations".to_owned()
+	}
+	fn operator_no_organizations(&self) -> String {
+		"No organizations yet.".to_owned()
+	}
+	/// How many people are in an organization.
+	fn operator_members_count(&self, members: u64) -> String {
+		match members {
+			1 => "1 member".to_owned(),
+			members => format!("{members} members"),
+		}
+	}
+	fn operator_organization_title(&self) -> String {
+		"Organization".to_owned()
+	}
+	fn operator_organization_description(&self) -> String {
+		"Its name and address, and what support can do. Each change needs a recent sign-in, and \
+		 its members' activity names who made it."
+			.to_owned()
+	}
+	fn operator_delete_organization(&self) -> String {
+		"Delete organization".to_owned()
+	}
+	/// What to type to delete the organization whose address is `slug`.
+	fn operator_delete_organization_prompt(&self, slug: &str) -> String {
+		format!(
+			"Type {slug} to delete the organization with its memberships, invitations, domains and \
+			 connections, for good. Its people keep their accounts."
+		)
+	}
+	fn operator_organization_deleted(&self) -> String {
+		"Deleted. Its people keep their accounts.".to_owned()
+	}
+	fn operator_members_description(&self) -> String {
+		"Who's in it, and their roles. Support can make someone an owner, such as after the last \
+		 one left, or take them out."
+			.to_owned()
+	}
+	fn operator_make_owner(&self) -> String {
+		"Make owner".to_owned()
+	}
+	/// The button that makes `who` an owner, to a screen reader.
+	fn operator_make_owner_label(&self, who: &str) -> String {
+		format!("Make {who} an owner")
+	}
+	/// What making `who` an owner of `organization` does.
+	fn operator_make_owner_explained(&self, who: &str, organization: &str) -> String {
+		format!(
+			"{who} becomes an owner of {organization}, who may change anything in it, delete it included."
+		)
+	}
+	/// What taking `who` out of `organization` does.
+	fn operator_remove_explained(&self, who: &str, organization: &str) -> String {
+		format!("{who} leaves {organization}, and what it let them do. Their account stays.")
+	}
+	fn operator_made_owner(&self, who: &str) -> String {
+		format!("{who} is an owner now.")
+	}
+	fn operator_removed(&self, who: &str) -> String {
+		format!("{who} isn't in it any more.")
+	}
+	fn operator_no_members(&self) -> String {
+		"No one is in it.".to_owned()
+	}
+	/// Who sent an invitation, when someone did.
+	fn operator_invited_by(&self, by: &str) -> String {
+		format!("Invited by {by}")
+	}
+	fn operator_domains_description(&self) -> String {
+		"The domains its people's addresses are at, and how it proved them.".to_owned()
+	}
+	fn operator_sign_in_title(&self) -> String {
+		"Sign-in".to_owned()
+	}
+	fn operator_sign_in_description(&self) -> String {
+		"How its people sign in. Its owners change it on its own page, or its IT admin with a \
+		 setup link."
+			.to_owned()
+	}
+	/// Whether its members must use a second step, as a line under the
+	/// policy.
+	fn operator_policy_second_step(&self, required: bool) -> String {
+		format!(
+			"{}: {}",
+			self.policy_second_step_label(),
+			self.policy_second_step(required)
+		)
+	}
+	/// How often its members sign in again, as a line under the policy.
+	fn operator_policy_hours(&self, hours: Option<u32>) -> String {
+		format!(
+			"{}: {}",
+			self.policy_hours_label(),
+			self.policy_hours(hours)
+		)
+	}
+	/// Whether its members must sign in through single sign-on, as a line
+	/// under the policy.
+	fn operator_policy_sso(&self, required: bool, provider: &str) -> String {
+		format!(
+			"{}: {}",
+			self.policy_sso_label(),
+			self.policy_sso(required, provider)
+		)
+	}
+	fn operator_setup_link_description(&self) -> String {
+		"A link that lets its IT admin set up its domains, single sign-on or directory sync \
+		 without joining it. Its email names the app, not you."
+			.to_owned()
+	}
+
 	// The sign-in screen, when it was opened to go somewhere afterwards,
 	// such as back to an app signing in with this one.
 	fn continue_signed_in(&self) -> String {
