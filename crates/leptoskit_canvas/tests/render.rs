@@ -946,3 +946,79 @@ fn sandboxed_runtime_effect_renders_and_rejects_unsafe_wgsl() {
 	// Normal rect drawn after custom effect renders crisp red.
 	assert_eq!(img.at(4, 4), [255, 0, 0, 255]);
 }
+
+#[test]
+fn gpu_glyph_atlas_renders_fallback_and_truetype_text_cleanly() {
+	let Ok((device, queue)) = headless_device() else {
+		eprintln!("skipping: no GPU");
+		return;
+	};
+	let mut renderer = Renderer::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
+
+	// 1. Built-in geometric vector fallback font (zero TTF registration required).
+	let fallback_scene =
+		Scene::new().draw_text("HELLO 123", Point::new(8.0, 8.0), TextStyle::new(24.0, RED));
+	let px = renderer
+		.render_to_rgba(&fallback_scene, 180, 48, 1.0)
+		.expect("render fallback text");
+	let lit_red = px
+		.as_chunks::<4>()
+		.0
+		.iter()
+		.filter(|p| p[0] > 160 && p[1] == 0 && p[2] == 0 && p[3] > 160)
+		.count();
+	assert!(
+		lit_red > 150,
+		"expected crisp fallback text ink, got only {lit_red} lit pixels"
+	);
+	// Warm second frame hits glyph cache cleanly with identical output.
+	let px2 = renderer
+		.render_to_rgba(&fallback_scene, 180, 48, 1.0)
+		.expect("render cached text");
+	assert_eq!(px, px2);
+
+	// 2. Real TrueType font (DejaVuSans.ttf) with word wrapping, centering, and composite glyph `é`.
+	let Ok(ttf_bytes) = std::fs::read("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf") else {
+		return;
+	};
+	renderer
+		.register_font(FontId(1), &ttf_bytes)
+		.expect("register DejaVuSans.ttf");
+	let ttf_scene = Scene::new()
+		.draw_text(
+			"Café AVATAR",
+			Point::new(8.0, 6.0),
+			TextStyle::new(28.0, BLUE)
+				.font(FontId(1))
+				.max_width(140.0)
+				.align(TextAlign::Center),
+		)
+		.push_transform(Affine::translate(10.0, 90.0).then(Affine::rotate(-0.15)))
+		.draw_text(
+			"Rotated",
+			Point::new(0.0, 0.0),
+			TextStyle::new(20.0, RED).font(FontId(1)),
+		)
+		.pop_transform();
+
+	let out = renderer
+		.render_to_rgba(&ttf_scene, 180, 120, 1.0)
+		.expect("render TrueType text");
+	let blue_ink = out
+		.as_chunks::<4>()
+		.0
+		.iter()
+		.filter(|p| p[2] > 160 && p[0] == 0 && p[3] > 160)
+		.count();
+	let red_ink = out
+		.as_chunks::<4>()
+		.0
+		.iter()
+		.filter(|p| p[0] > 160 && p[2] == 0 && p[3] > 160)
+		.count();
+	assert!(
+		blue_ink > 300,
+		"expected wrapped TTF blue ink, got {blue_ink}"
+	);
+	assert!(red_ink > 100, "expected rotated TTF red ink, got {red_ink}");
+}

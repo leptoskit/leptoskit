@@ -2,6 +2,8 @@
 
 use std::collections::HashMap;
 
+use crate::atlas::ATLAS_SIZE;
+use crate::atlas::GlyphAtlas;
 use crate::effects::MAX_EFFECTS;
 use crate::effects::RuntimeEffectError;
 use crate::effects::validate_and_wrap_effect;
@@ -9,6 +11,7 @@ use crate::encode::ColorMeshVertex;
 use crate::encode::CompositeInstance;
 use crate::encode::Draw;
 use crate::encode::Frame;
+use crate::encode::GlyphInstance;
 use crate::encode::ImageQuadInstance;
 use crate::encode::Instance;
 use crate::encode::MeshVertex;
@@ -20,11 +23,15 @@ use crate::encode::RAMP_WIDTH;
 use crate::encode::ScissorRect;
 use crate::encode::TessellatorPool;
 use crate::encode::encode_with;
+use crate::font::FontError;
+use crate::font::FontFace;
+use crate::font::MAX_FONTS;
 use crate::model::BlendMode;
 use crate::model::ImageData;
 use crate::model::RuntimeEffect;
 use crate::model::Scene;
 use crate::protocol::EffectId;
+use crate::protocol::FontId;
 use crate::protocol::ImageId;
 
 /// Default samples per pixel when the caller does not probe hardware limits.
@@ -220,6 +227,7 @@ enum ActivePipeline {
 	Mesh,
 	ColorMesh,
 	Image,
+	Glyph,
 	ClipPush,
 	ClipPop,
 	Composite(BlendMode),
@@ -233,6 +241,7 @@ enum Group1Key {
 	Layer(usize),
 	BlurredLayer(usize, u32, u32),
 	Image(ImageId),
+	GlyphAtlas,
 }
 
 /// Tracks bound render-pass state to skip redundant wgpu state calls.
@@ -248,9 +257,10 @@ struct PassState {
 
 /// Draws [`Scene`]s with wgpu into textures of one format.
 ///
-/// It keeps its pipelines, buffers, tessellation cache, images, custom
-/// [`RuntimeEffect`] pipelines, and layer textures between frames, so keep one
-/// renderer per surface and call [`Renderer::render`] each frame.
+/// It keeps its pipelines, buffers, tessellation cache, glyph atlas, fonts,
+/// images, custom [`RuntimeEffect`] pipelines, and layer textures between
+/// frames, so keep one renderer per surface and call [`Renderer::render`] each
+/// frame.
 pub struct Renderer {
 	device: wgpu::Device,
 	queue: wgpu::Queue,
@@ -266,6 +276,7 @@ pub struct Renderer {
 	mesh: wgpu::RenderPipeline,
 	color_mesh: wgpu::RenderPipeline,
 	image_quad: wgpu::RenderPipeline,
+	glyph_quad: wgpu::RenderPipeline,
 	clip_push: wgpu::RenderPipeline,
 	clip_pop: wgpu::RenderPipeline,
 	composite: wgpu::RenderPipeline,
@@ -292,6 +303,7 @@ pub struct Renderer {
 	color_vertices: Growable,
 	color_indices: Growable,
 	image_instances: Growable,
+	glyph_instances: Growable,
 	composites: Growable,
 	kawase_uniforms: Growable,
 	kawase_staging: Vec<u8>,
@@ -306,6 +318,10 @@ pub struct Renderer {
 	paint_staging: Vec<PaintRecord>,
 	ramps: Option<(wgpu::Texture, u32)>,
 	bind_group: Option<wgpu::BindGroup>,
+	glyph_atlas_tex: wgpu::Texture,
+	glyph_atlas_bg: wgpu::BindGroup,
+	glyph_atlas: GlyphAtlas,
+	fonts: HashMap<FontId, FontFace>,
 	levels: Vec<Level>,
 	level0_color: Option<ColorTarget>,
 	blur_scratch: HashMap<(u32, u32), BlurScratch>,
@@ -827,6 +843,32 @@ impl Renderer {
 			},
 		);
 
+		let glyph_attributes = wgpu::vertex_attr_array![
+			0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
+		];
+		let glyph_buffers = [Some(wgpu::VertexBufferLayout {
+			array_stride: size_of::<GlyphInstance>() as u64,
+			step_mode: wgpu::VertexStepMode::Instance,
+			attributes: &glyph_attributes,
+		})];
+		let glyph_quad = create_pipeline(
+			device,
+			&shader,
+			format,
+			PipelineSpec {
+				label: "leptoskit_canvas glyph",
+				layout: &composite_layout,
+				vertex: "vs_glyph",
+				fragment: "fs_glyph",
+				buffers: &glyph_buffers,
+				topology: wgpu::PrimitiveTopology::TriangleStrip,
+				stencil: Some(stencil(equal, keep)),
+				blend: premul,
+				color: true,
+				sample_count,
+			},
+		);
+
 		let composite = create_composite_pipeline(
 			device,
 			&shader,
@@ -895,6 +937,30 @@ impl Renderer {
 			},
 		);
 
+		let glyph_atlas_tex = device.create_texture(&wgpu::TextureDescriptor {
+			label: Some("leptoskit_canvas glyph atlas"),
+			size: wgpu::Extent3d {
+				width: ATLAS_SIZE,
+				height: ATLAS_SIZE,
+				depth_or_array_layers: 1,
+			},
+			mip_level_count: 1,
+			sample_count: 1,
+			dimension: wgpu::TextureDimension::D2,
+			format: wgpu::TextureFormat::R8Unorm,
+			usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+			view_formats: &[],
+		});
+		let glyph_atlas_view = glyph_atlas_tex.create_view(&wgpu::TextureViewDescriptor::default());
+		let glyph_atlas_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+			label: Some("leptoskit_canvas glyph atlas"),
+			layout: &layouts.layer,
+			entries: &[wgpu::BindGroupEntry {
+				binding: 0,
+				resource: wgpu::BindingResource::TextureView(&glyph_atlas_view),
+			}],
+		});
+
 		let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
 			label: Some("leptoskit_canvas linear"),
 			mag_filter: wgpu::FilterMode::Linear,
@@ -919,6 +985,7 @@ impl Renderer {
 			mesh,
 			color_mesh,
 			image_quad,
+			glyph_quad,
 			clip_push,
 			clip_pop,
 			composite,
@@ -954,6 +1021,10 @@ impl Renderer {
 				"leptoskit_canvas image instances",
 				wgpu::BufferUsages::VERTEX,
 			),
+			glyph_instances: Growable::new(
+				"leptoskit_canvas glyph instances",
+				wgpu::BufferUsages::VERTEX,
+			),
 			composites: Growable::new("leptoskit_canvas composites", wgpu::BufferUsages::VERTEX),
 			kawase_uniforms: Growable::new("leptoskit_canvas kawase", wgpu::BufferUsages::UNIFORM),
 			kawase_staging: Vec::new(),
@@ -971,6 +1042,10 @@ impl Renderer {
 			paint_staging: Vec::new(),
 			ramps: None,
 			bind_group: None,
+			glyph_atlas_tex,
+			glyph_atlas_bg,
+			glyph_atlas: GlyphAtlas::new(),
+			fonts: HashMap::new(),
 			levels: Vec::new(),
 			level0_color: None,
 			blur_scratch: HashMap::new(),
@@ -1116,6 +1191,29 @@ impl Renderer {
 		self.effects.remove(&id).is_some()
 	}
 
+	/// Parses and registers raw TrueType (`.ttf`) font bytes under `id` for
+	/// [`Command::DrawText`](crate::Command::DrawText).
+	pub fn register_font(&mut self, id: FontId, bytes: &[u8]) -> Result<(), FontError> {
+		let face = FontFace::parse(bytes)?;
+		self.register_font_face(id, face)
+	}
+
+	/// Registers a pre-parsed [`FontFace`] under `id`.
+	pub fn register_font_face(&mut self, id: FontId, face: FontFace) -> Result<(), FontError> {
+		if !self.fonts.contains_key(&id) && self.fonts.len() >= MAX_FONTS {
+			return Err(FontError::LimitReached);
+		}
+		self.fonts.insert(id, face);
+		self.glyph_atlas.invalidate_font(id);
+		Ok(())
+	}
+
+	/// Unregisters a font face and invalidates any cached glyphs for `id`.
+	pub fn remove_font(&mut self, id: FontId) -> bool {
+		self.glyph_atlas.invalidate_font(id);
+		self.fonts.remove(&id).is_some()
+	}
+
 	/// Draws `scene` into `target`, a single-sampled view `width` by
 	/// `height` pixels in the renderer's format, replacing what it held
 	/// with transparency first. `scale` is how many pixels make one point
@@ -1156,6 +1254,8 @@ impl Renderer {
 			scale,
 			&mut self.pool,
 			&self.image_sizes,
+			&self.fonts,
+			&mut self.glyph_atlas,
 		);
 		self.prepare(&frame, width, height);
 		let mut encoder = self
@@ -1361,6 +1461,8 @@ impl Renderer {
 		);
 		self.image_instances
 			.upload(device, queue, bytemuck::cast_slice(&frame.image_quads));
+		self.glyph_instances
+			.upload(device, queue, bytemuck::cast_slice(&frame.glyphs));
 		self.composites
 			.upload(device, queue, bytemuck::cast_slice(&frame.composites));
 		self.kawase_uniforms
@@ -1392,6 +1494,7 @@ impl Renderer {
 
 		stale |= self.upload_paints(frame);
 		stale |= self.upload_ramps(frame);
+		self.upload_dirty_glyphs();
 
 		if stale || self.bind_group.is_none() {
 			self.bind_group = self.globals_bind_group();
@@ -1525,6 +1628,52 @@ impl Renderer {
 				&self.layer_layout,
 			)
 		});
+	}
+
+	fn upload_dirty_glyphs(&mut self) {
+		let (atlas_cleared, dirty_glyphs) = self.glyph_atlas.take_dirty();
+		if atlas_cleared {
+			let zeros = vec![0u8; (ATLAS_SIZE * ATLAS_SIZE) as usize];
+			self.queue.write_texture(
+				self.glyph_atlas_tex.as_image_copy(),
+				&zeros,
+				wgpu::TexelCopyBufferLayout {
+					offset: 0,
+					bytes_per_row: Some(ATLAS_SIZE),
+					rows_per_image: None,
+				},
+				wgpu::Extent3d {
+					width: ATLAS_SIZE,
+					height: ATLAS_SIZE,
+					depth_or_array_layers: 1,
+				},
+			);
+		}
+		for glyph in dirty_glyphs {
+			self.queue.write_texture(
+				wgpu::TexelCopyTextureInfo {
+					texture: &self.glyph_atlas_tex,
+					mip_level: 0,
+					origin: wgpu::Origin3d {
+						x: glyph.x,
+						y: glyph.y,
+						z: 0,
+					},
+					aspect: wgpu::TextureAspect::All,
+				},
+				&glyph.alpha,
+				wgpu::TexelCopyBufferLayout {
+					offset: 0,
+					bytes_per_row: Some(glyph.width),
+					rows_per_image: None,
+				},
+				wgpu::Extent3d {
+					width: glyph.width,
+					height: glyph.height,
+					depth_or_array_layers: 1,
+				},
+			);
+		}
 	}
 
 	/// Writes the frame's paint records into the universal `Rgba32Float` 2D
@@ -2329,6 +2478,25 @@ impl Renderer {
 				pass.set_bind_group(0, bg, &[off]);
 				state.globals_bound = false;
 				pass.draw(0..4, 0..1);
+			}
+			Draw::Glyphs(range) => {
+				let Some(instances) = self.glyph_instances.slice() else {
+					return;
+				};
+				if range.is_empty() {
+					return;
+				}
+				ensure_globals(pass, state);
+				if state.pipeline != Some(ActivePipeline::Glyph) {
+					pass.set_pipeline(&self.glyph_quad);
+					pass.set_vertex_buffer(0, instances);
+					state.pipeline = Some(ActivePipeline::Glyph);
+				}
+				if state.group1 != Some(Group1Key::GlyphAtlas) {
+					pass.set_bind_group(1, &self.glyph_atlas_bg, &[]);
+					state.group1 = Some(Group1Key::GlyphAtlas);
+				}
+				pass.draw(0..4, range.clone());
 			}
 		}
 	}

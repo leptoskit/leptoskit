@@ -252,8 +252,7 @@ fn paint_with(
 	}
 	let scene = scene::to_scene(list, width, height);
 	match gpu(&scene, width, height) {
-		Ok(mut rgba) => {
-			crate::raster::stamp_glyphs(&mut rgba, list, width, height);
+		Ok(rgba) => {
 			*pixels = rgba;
 			Ok("gpu")
 		}

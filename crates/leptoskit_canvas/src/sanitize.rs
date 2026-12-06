@@ -30,6 +30,36 @@ pub const MAX_DEPTH: usize = 32;
 /// The most layers open at once; each one holds a texture the size of the
 /// canvas.
 pub const MAX_LAYER_DEPTH: usize = 8;
+/// The most UTF-8 bytes kept in a single [`Command::DrawText`] call.
+pub const MAX_TEXT_BYTES: usize = 16_384;
+/// The largest font size in logical points accepted by [`Command::DrawText`].
+pub const MAX_FONT_SIZE: f32 = 512.0;
+
+fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
+	if s.len() <= max_bytes {
+		return s;
+	}
+	let mut end = max_bytes;
+	while end > 0 && !s.is_char_boundary(end) {
+		end -= 1;
+	}
+	&s[..end]
+}
+
+impl TextStyle {
+	#[must_use]
+	pub fn sanitized(self) -> Self {
+		Self {
+			font: self.font,
+			size: bounded(self.size, 1.0, MAX_FONT_SIZE),
+			line_height: bounded(self.line_height, 0.5, 10.0),
+			letter_spacing: bounded(self.letter_spacing, -MAX_FONT_SIZE, MAX_FONT_SIZE),
+			align: self.align,
+			max_width: self.max_width.map(|w| length(w, MAX_COORDINATE)),
+			color: self.color.sanitized(),
+		}
+	}
+}
 
 /// A finite value clamped to `[min, max]`; an infinity or NaN becomes the
 /// bound closest to zero.
@@ -584,6 +614,18 @@ impl Command {
 					radii: radii.sanitized(rect),
 					uniforms: uniforms.map(coordinate),
 					extra: extra.map(coordinate),
+				}
+			}
+			Self::DrawText {
+				text,
+				origin,
+				style,
+			} => {
+				let truncated = truncate_utf8(text, MAX_TEXT_BYTES);
+				Self::DrawText {
+					text: truncated.to_owned(),
+					origin: origin.sanitized(),
+					style: style.sanitized(),
 				}
 			}
 			Self::PushClip { rect, radii } => {
