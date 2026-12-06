@@ -141,7 +141,6 @@ pub(crate) async fn set_variable(
 		)));
 	}
 
-	let updated_by = access.caller.account();
 	let mut rows = crate::tables::Variable::query()
 		.filter(|row| row.environment_id.eq(environment_id))
 		.all(cx.tx())
@@ -166,7 +165,6 @@ pub(crate) async fn set_variable(
 
 	let row = if let Some(mut row) = existing {
 		row.value = value;
-		row.updated_by = updated_by;
 		row.save(cx.tx()).await?;
 		row
 	} else {
@@ -181,7 +179,6 @@ pub(crate) async fn set_variable(
 			environment_id,
 			name,
 			value,
-			updated_by,
 		}
 		.insert(cx.tx())
 		.await?
@@ -383,7 +380,6 @@ async fn store(cx: &rpc::MutationCx, args: StoreSecret) -> rpc::Result<SecretSum
 	let key = vault
 		.data_key_for_writing(cx.tx(), access.organization.id)
 		.await?;
-	let updated_by = access.caller.account();
 	let mut rows = Secret::query()
 		.filter(|row| row.environment_id.eq(environment_id))
 		.all(cx.tx())
@@ -407,7 +403,6 @@ async fn store(cx: &rpc::MutationCx, args: StoreSecret) -> rpc::Result<SecretSum
 			name,
 			version: 0,
 			sealed: Vec::new(),
-			updated_by,
 		}
 		.insert(cx.tx())
 		.await?
@@ -438,7 +433,6 @@ async fn store(cx: &rpc::MutationCx, args: StoreSecret) -> rpc::Result<SecretSum
 	}
 
 	row.version = version;
-	row.updated_by = updated_by;
 	row.save(cx.tx()).await?;
 
 	if crate::notifications::is_setting(&row.name) {

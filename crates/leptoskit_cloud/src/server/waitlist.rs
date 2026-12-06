@@ -36,9 +36,8 @@ use super::services;
 use crate::account::WaitlistPlace;
 use crate::operator::AdmissionSkipped;
 use crate::operator::WaitlistEntrySummary;
-use crate::tables::NewCloudGrant;
-use crate::tables::NewWaitlistEntry;
-use crate::tables::WaitlistEntry;
+use crate::tables::CloudAdmission;
+use crate::tables::NewCloudAdmission;
 
 /// How many entries one read of the list takes.
 const ENTRY_BATCH: u64 = 1_000;
@@ -52,52 +51,46 @@ pub(crate) async fn is_waiting(
 	db: &impl leptoskit_db::Read,
 	account: Id<Account>,
 ) -> leptoskit_db::Result<bool> {
-	WaitlistEntry::query()
-		.filter(|row| row.account_id.eq(account) & row.admitted_at.is_null())
+	CloudAdmission::query()
+		.filter(|row| {
+			row.account_id.eq(account)
+				& row.waitlist_joined_at.is_not_null()
+				& row.admitted_at.is_null()
+		})
 		.exists(db)
 		.await
 }
 
-/// Lets `account` in, as someone who joined an organisation: whoever brought
-/// them in is in already, so an invite-only cloud admits them too. Someone
-/// in already stays as they were.
+/// Admits `account` directly (without an operator, e.g. via an invite code or
+/// an organisation invitation). If `account` already has a waiting waitlist
+/// row, marks it admitted in place; otherwise inserts a direct admission row.
 ///
 /// # Errors
 ///
-/// When the database fails, and `Conflict` when another admission of
-/// theirs commits first.
+/// When the database fails, or `Conflict` when a concurrent admission races.
 pub(crate) async fn admit_member(tx: &Tx, account: Id<Account>) -> leptoskit_db::Result<()> {
-	let granted = crate::tables::CloudGrant::query()
+	let now = leptoskit_db::now();
+	if let Some(mut existing) = CloudAdmission::query()
 		.filter(|row| row.account_id.eq(account))
-		.exists(tx)
-		.await?;
-
-	if !granted {
-		NewCloudGrant {
-			account_id: account,
-			invite_id: None,
+		.first(tx)
+		.await?
+	{
+		if existing.admitted_at.is_none() {
+			existing.admitted_at = Some(now);
+			existing.save(tx).await?;
 		}
-		.insert(tx)
-		.await?;
-		admitted_otherwise(tx, account).await?;
+		return Ok(());
 	}
 
-	Ok(())
-}
-
-/// Marks `account`'s entry admitted, with no operator, when it waits and
-/// was just let in another way: by an invite or an organisation's
-/// invitation.
-///
-/// # Errors
-///
-/// When the database fails.
-pub(crate) async fn admitted_otherwise(tx: &Tx, account: Id<Account>) -> leptoskit_db::Result<()> {
-	WaitlistEntry::update()
-		.filter(|row| row.account_id.eq(account) & row.admitted_at.is_null())
-		.set(|row| row.admitted_at, Some(leptoskit_db::now()))
-		.run(tx)
-		.await?;
+	NewCloudAdmission {
+		account_id: account,
+		email: None,
+		waitlist_joined_at: None,
+		admitted_at: Some(now),
+		admitted_by: None,
+	}
+	.insert(tx)
+	.await?;
 	Ok(())
 }
 
@@ -117,7 +110,7 @@ pub(crate) async fn join_waitlist(cx: &rpc::MutationCx) -> rpc::Result<WaitlistP
 		));
 	}
 
-	let entry = WaitlistEntry::query()
+	let entry = CloudAdmission::query()
 		.filter(|row| row.account_id.eq(account))
 		.first(cx.tx())
 		.await?;
@@ -125,14 +118,16 @@ pub(crate) async fn join_waitlist(cx: &rpc::MutationCx) -> rpc::Result<WaitlistP
 	if super::personal::is_admitted(cx.tx(), account).await? {
 		return Ok(WaitlistPlace {
 			admitted: true,
-			joined_at: entry.map(|entry| entry.joined_at),
+			joined_at: entry.and_then(|entry| entry.waitlist_joined_at),
 		});
 	}
 
-	if let Some(entry) = entry {
+	if let Some(entry) = entry
+		&& let Some(joined_at) = entry.waitlist_joined_at
+	{
 		return Ok(WaitlistPlace {
 			admitted: false,
-			joined_at: Some(entry.joined_at),
+			joined_at: Some(joined_at),
 		});
 	}
 
@@ -141,9 +136,11 @@ pub(crate) async fn join_waitlist(cx: &rpc::MutationCx) -> rpc::Result<WaitlistP
 			"email_required: verify an email address first: it is where you hear that you're in",
 		));
 	};
-	let entry = NewWaitlistEntry {
+	let now = leptoskit_db::now();
+	let entry = NewCloudAdmission {
 		account_id: account,
-		email,
+		email: Some(email),
+		waitlist_joined_at: Some(now),
 		admitted_at: None,
 		admitted_by: None,
 	}
@@ -164,16 +161,16 @@ pub(crate) async fn join_waitlist(cx: &rpc::MutationCx) -> rpc::Result<WaitlistP
 	.await?;
 	Ok(WaitlistPlace {
 		admitted: false,
-		joined_at: Some(entry.joined_at),
+		joined_at: entry.waitlist_joined_at,
 	})
 }
 
-fn summary(entry: &WaitlistEntry) -> WaitlistEntrySummary {
+fn summary(entry: &CloudAdmission) -> WaitlistEntrySummary {
 	WaitlistEntrySummary {
 		id: entry.id.uuid(),
 		account: entry.account_id.uuid(),
-		email: entry.email.clone(),
-		joined_at: entry.joined_at,
+		email: entry.email.clone().unwrap_or_default(),
+		joined_at: entry.waitlist_joined_at.unwrap_or(entry.created_at),
 		admitted_at: entry.admitted_at,
 		admitted_by: entry.admitted_by.map(|id| id.uuid()),
 		skipped: None,
@@ -183,15 +180,18 @@ fn summary(entry: &WaitlistEntry) -> WaitlistEntrySummary {
 pub(crate) async fn waitlist(cx: &rpc::QueryCx) -> rpc::Result<Vec<WaitlistEntrySummary>> {
 	super::operator::operator(cx.db(), cx.context()).await?;
 	let mut entries = Vec::new();
-	let mut after: Option<Id<WaitlistEntry>> = None;
+	let mut after: Option<Id<CloudAdmission>> = None;
 
 	// IDs are time-ordered, so paging by them reads the whole list oldest
 	// first without one unbounded read.
 	loop {
-		let page = WaitlistEntry::query()
-			.filter(|row| match after {
-				Some(after) => row.id.gt(after),
-				None => row.id.is_not_null(),
+		let page = CloudAdmission::query()
+			.filter(|row| {
+				let waitlisted = row.waitlist_joined_at.is_not_null();
+				match after {
+					Some(after) => waitlisted & row.id.gt(after),
+					None => waitlisted,
+				}
 			})
 			.order_by(|row| row.id.asc())
 			.limit(ENTRY_BATCH)
@@ -227,9 +227,9 @@ pub(crate) async fn admit_from_waitlist(
 		None => None,
 	};
 	super::plans::check_days(days)?;
-	let id = Id::<WaitlistEntry>::from_uuid(entry);
-	let mut entry = WaitlistEntry::query()
-		.filter(|row| row.id.eq(id))
+	let id = Id::<CloudAdmission>::from_uuid(entry);
+	let mut entry = CloudAdmission::query()
+		.filter(|row| row.id.eq(id) & row.waitlist_joined_at.is_not_null())
 		.first(cx.tx())
 		.await?
 		.ok_or_else(|| rpc::Error::not_found("entry_not_found: there is no such waitlist entry"))?;
@@ -264,16 +264,6 @@ pub(crate) async fn admit_from_waitlist(
 			..summary(&entry)
 		});
 	}
-
-	NewCloudGrant {
-		account_id: account,
-		invite_id: None,
-	}
-	.insert(cx.tx())
-	.await
-	// A concurrent admission of the same account inserted first: retry,
-	// and find them in already.
-	.map_err(super::retry_conflict)?;
 
 	let mut organization =
 		super::personal::ensure_in_tx(cx.tx(), services, account, &client, plan.is_none()).await?;
@@ -318,24 +308,29 @@ pub(crate) async fn admit_from_waitlist(
 	)
 	.await?;
 
-	let mail = super::emails::waitlist_admission_mail(
-		entry.email.clone(),
-		&organization.slug,
-		&organization.plan,
-		services.origin(),
-	);
-	let mailer = services.mailer().clone();
-	let waker = services.clone();
-	// The mail goes once the admission is kept, and never for a retried
-	// run. A failure to send is the mailer's to log; the person is in
-	// either way and can sign in.
-	cx.after_commit(async move {
-		let _ = mailer.send(mail).await;
+	if let Some(email) = entry.email.clone() {
+		let mail = super::emails::waitlist_admission_mail(
+			email,
+			&organization.slug,
+			&organization.plan,
+			services.origin(),
+		);
+		let mailer = services.mailer().clone();
+		let waker = services.clone();
+		// The mail goes once the admission is kept, and never for a retried
+		// run. A failure to send is the mailer's to log; the person is in
+		// either way and can sign in.
+		cx.after_commit(async move {
+			let _ = mailer.send(mail).await;
 
-		if woke {
-			jobs::wake(&waker);
-		}
-	});
+			if woke {
+				jobs::wake(&waker);
+			}
+		});
+	} else if woke {
+		let waker = services.clone();
+		cx.after_commit(async move { jobs::wake(&waker) });
+	}
 
 	Ok(WaitlistEntrySummary {
 		skipped,

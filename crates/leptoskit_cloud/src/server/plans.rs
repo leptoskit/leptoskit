@@ -1184,13 +1184,10 @@ mod tests {
 			period_end: None,
 			cancel_at_period_end: None,
 			provider: None,
-			solana_subscriber: None,
-			solana_plan_pda: None,
-			solana_delegation_pda: None,
-			solana_authority_pda: None,
-			solana_mint: None,
-			solana_tx_signature: None,
+			solana: None,
 			subscribed_plan: plan.map(str::to_owned),
+			reconcile_held: false,
+			pending_export_periods: None,
 			created_at: leptoskit_db::now(),
 			updated_at: leptoskit_db::now(),
 		}
@@ -1542,13 +1539,10 @@ mod tests {
 				period_end: None,
 				cancel_at_period_end: None,
 				provider: Some(provider.to_owned()),
-				solana_subscriber: None,
-				solana_plan_pda: None,
-				solana_delegation_pda: None,
-				solana_authority_pda: None,
-				solana_mint: None,
-				solana_tx_signature: None,
+				solana: None,
 				subscribed_plan: Some("pro".to_owned()),
+				reconcile_held: false,
+				pending_export_periods: None,
 			}
 			.insert(self.db())
 			.await

@@ -35,11 +35,10 @@ use crate::access::Role;
 use crate::billing::SubscriptionStatus;
 use crate::tables::ApiToken;
 use crate::tables::BillingAccount;
-use crate::tables::CloudGrant;
+use crate::tables::CloudAdmission;
 use crate::tables::Operator;
 use crate::tables::Project;
 use crate::tables::Tenant;
-use crate::tables::WaitlistEntry;
 
 /// Where the audit log says these changes came from.
 const CLIENT: &str = "account deletion";
@@ -278,11 +277,7 @@ async fn carry_out(tx: &Tx, account: Id<Account>, plan: Plan) -> leptoskit_auth:
 		audit::record_system(tx, "operator.revoke", Some(account.to_string())).await?;
 	}
 
-	WaitlistEntry::query()
-		.filter(|row| row.account_id.eq(account))
-		.destroy(tx)
-		.await?;
-	CloudGrant::query()
+	CloudAdmission::query()
 		.filter(|row| row.account_id.eq(account))
 		.destroy(tx)
 		.await?;

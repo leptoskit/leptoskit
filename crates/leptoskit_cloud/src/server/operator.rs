@@ -673,8 +673,6 @@ async fn issue(cx: &rpc::MutationCx, args: IssuePairing) -> rpc::Result<IssuedPa
 		cluster_id: cluster.as_ref().map(|row| row.id),
 		expires_at,
 		used_at: None,
-		worker_id: None,
-		issued_by: account,
 	}
 	.insert(cx.tx())
 	.await?;
@@ -1222,8 +1220,7 @@ async fn load_collectible_candidates(
 			let eligible = row
 				.provider
 				.eq(crate::billing::BillingProvider::Solana.code())
-				& row.solana_subscriber.is_not_null()
-				& row.solana_plan_pda.is_not_null()
+				& row.solana.is_not_null()
 				& (row
 					.status
 					.eq(crate::billing::SubscriptionStatus::Trialing.code())
@@ -1262,17 +1259,16 @@ async fn load_collectible_candidates(
 	let mut out = Vec::with_capacity(billing_accounts.len());
 
 	for account in billing_accounts {
+		let Some(solana) = account.solana.as_ref().map(|row| &row.0) else {
+			continue;
+		};
 		if let Some(config) = &services.shipping().solana_payments
-			&& account.solana_mint.as_deref() != Some(config.mint.to_string().as_str())
+			&& solana.mint != config.mint.to_string()
 		{
 			continue;
 		}
-		let (Some(subscriber), Some(plan_pda)) = (
-			account.solana_subscriber.clone(),
-			account.solana_plan_pda.clone(),
-		) else {
-			continue;
-		};
+		let subscriber = solana.subscriber.clone();
+		let plan_pda = solana.plan_pda.clone();
 		let Some(org) = orgs.get(&account.organization_id) else {
 			continue;
 		};
@@ -1610,63 +1606,6 @@ impl rpc::Operation for RecordSolanaCollectionTx {
 	}
 }
 
-async fn insert_collection_event(
-	tx: &leptoskit_db::Tx,
-	org_id: Id<Organization>,
-	args: &RecordSolanaCollectionTx,
-) -> rpc::Result<(bool, leptoskit_db::Timestamp)> {
-	use leptoskit_db::Dialect;
-	use leptoskit_db::Read as _;
-	use leptoskit_db::Statement;
-	use leptoskit_db::Value;
-	let event_key = format!("solana_collect:{}", args.tx_signature);
-	let atomic = i64::try_from(args.amount_atomic).map_err(|_| {
-		rpc::Error::invalid("invalid_amount: transfer quantity exceeds ledger range")
-	})?;
-	let delta = i64::try_from(args.overage_amount_minor)
-		.map_err(|_| rpc::Error::invalid("invalid_amount: metered amount exceeds ledger range"))?;
-	let placeholders = match tx.dialect() {
-		Dialect::Postgres => "$1,$2,$3,$4,$5,$6,$7,$8",
-		Dialect::Sqlite => "?1,?2,?3,?4,?5,?6,?7,?8",
-	};
-	let inserted = tx
-		.fetch(Statement {
-			sql: format!(
-				"INSERT INTO payment_events \
-				 (id,event,kind,organization_id,created_at,collection_period,\
-				 collection_amount_atomic,collection_overage_minor) VALUES ({placeholders}) ON \
-				 CONFLICT (event) DO NOTHING RETURNING id"
-			),
-			args: vec![
-				Value::Uuid(Uuid::now_v7()),
-				Value::Text(event_key.clone()),
-				Value::Text(SOLANA_COLLECTION_EVENT_KIND.into()),
-				Value::Uuid(org_id.uuid()),
-				Value::Timestamp(leptoskit_db::now()),
-				Value::Text(args.billing_period.clone()),
-				Value::Int(atomic),
-				Value::Int(delta),
-			],
-		})
-		.await?;
-	let recorded = !inserted.is_empty();
-	let event = crate::tables::PaymentEvent::query()
-		.filter(|row| row.event.eq(event_key.as_str()))
-		.first(tx)
-		.await?
-		.ok_or_else(|| rpc::Error::server("collection event is missing"))?;
-	if event.organization_id != Some(org_id)
-		|| event.collection_period.as_deref() != Some(&args.billing_period)
-		|| event.collection_amount_atomic != Some(atomic)
-		|| event.collection_overage_minor != Some(delta)
-	{
-		return Err(rpc::Error::conflict(
-			"collection_already_recorded: signature has a different allocation",
-		));
-	}
-	Ok((recorded, event.created_at))
-}
-
 async fn increment_collected_overage(
 	tx: &leptoskit_db::Tx,
 	org_id: Id<Organization>,
@@ -1703,6 +1642,55 @@ async fn increment_collected_overage(
 	})
 	.await?;
 	Ok(())
+}
+
+async fn settle_new_collection_event(
+	tx: &leptoskit_db::Tx,
+	org_id: Id<Organization>,
+	event_key: String,
+	args: &RecordSolanaCollectionTx,
+) -> rpc::Result<leptoskit_db::Timestamp> {
+	i64::try_from(args.amount_atomic).map_err(|_| {
+		rpc::Error::invalid("invalid_amount: transfer quantity exceeds ledger range")
+	})?;
+	i64::try_from(args.overage_amount_minor)
+		.map_err(|_| rpc::Error::invalid("invalid_amount: metered amount exceeds ledger range"))?;
+	let pending = crate::tables::CollectionAttempt::query()
+		.filter(|r| r.organization_id.eq(org_id))
+		.first(tx)
+		.await?
+		.ok_or_else(|| rpc::Error::conflict("collection_not_reserved"))?;
+	let intent = &pending.attempt.0.intent;
+	if intent.tx_signature != args.tx_signature
+		|| intent.amount_atomic != args.amount_atomic
+		|| intent.overage_minor != args.overage_amount_minor
+		|| intent.billing_period != args.billing_period
+	{
+		return Err(rpc::Error::conflict("collection_allocation_changed"));
+	}
+	let inserted = match (crate::tables::NewPaymentEvent {
+		event: event_key,
+		kind: SOLANA_COLLECTION_EVENT_KIND.into(),
+		organization_id: Some(org_id),
+		collection_terms: Some(pending.attempt.clone()),
+	})
+	.insert(tx)
+	.await
+	{
+		Ok(row) => row,
+		Err(leptoskit_db::DbError::Conflict { .. }) => {
+			return Err(rpc::Error::conflict(
+				"collection_already_recorded: signature has a different allocation",
+			));
+		}
+		Err(err) => return Err(err.into()),
+	};
+	pending.destroy(tx).await?;
+	if args.overage_amount_minor > 0 {
+		increment_collected_overage(tx, org_id, &args.billing_period, args.overage_amount_minor)
+			.await?;
+	}
+	Ok(inserted.created_at)
 }
 
 async fn record_solana_collection_tx(
@@ -1755,45 +1743,39 @@ async fn record_solana_collection_tx(
 		.await?
 		.filter(|row| {
 			row.provider.as_deref() == Some(crate::billing::BillingProvider::Solana.code())
-				&& row.solana_subscriber.as_ref() == Some(&args.verified_subscriber)
-				&& row.solana_plan_pda.as_ref() == Some(&args.verified_plan)
-				&& row.solana_mint.as_ref() == Some(&args.verified_mint)
-				&& row.solana_delegation_pda.as_ref() == Some(&args.verified_delegation)
+				&& super::subscriptions::solana_delegation_pda(row)
+					== Some(args.verified_delegation.as_str())
+				&& row.solana.as_ref().is_some_and(|solana| {
+					solana.0.subscriber == args.verified_subscriber
+						&& solana.0.plan_pda == args.verified_plan
+						&& solana.0.mint == args.verified_mint
+				})
 		});
-	let (recorded, collected_at) = insert_collection_event(tx, org_id, &args).await?;
-	if recorded {
-		let pending = crate::tables::CollectionAttempt::query()
-			.filter(|r| r.organization_id.eq(org_id))
-			.first(tx)
-			.await?
-			.ok_or_else(|| rpc::Error::conflict("collection_not_reserved"))?;
-		let intent = &pending.attempt.0.intent;
-		if intent.tx_signature != args.tx_signature
-			|| intent.amount_atomic != args.amount_atomic
-			|| intent.overage_minor != args.overage_amount_minor
-			|| intent.billing_period != args.billing_period
+	let event_key = format!("solana_collect:{}", args.tx_signature);
+	let (recorded, collected_at) = if let Some(event) = crate::tables::PaymentEvent::query()
+		.filter(|row| row.event.eq(event_key.as_str()))
+		.first(tx)
+		.await?
+	{
+		let matches_allocation = event.organization_id == Some(org_id)
+			&& event.collection_terms.as_ref().is_some_and(|terms| {
+				let intent = &terms.0.intent;
+				intent.billing_period == args.billing_period
+					&& intent.amount_atomic == args.amount_atomic
+					&& intent.overage_minor == args.overage_amount_minor
+			});
+		if !matches_allocation {
+			return Err(rpc::Error::conflict(
+				"collection_already_recorded: signature has a different allocation",
+			));
+		}
+		(false, event.created_at)
+	} else {
+		let collected_at = settle_new_collection_event(tx, org_id, event_key, &args).await?;
+		if let Some(account) = billing_account.as_mut()
+			&& let Some(solana) = account.solana.as_mut()
 		{
-			return Err(rpc::Error::conflict("collection_allocation_changed"));
-		}
-		let event_key = format!("solana_collect:{}", args.tx_signature);
-		let mut event = crate::tables::PaymentEvent::query()
-			.filter(|r| r.event.eq(event_key.as_str()))
-			.one(tx)
-			.await?;
-		event.collection_terms = Some(pending.attempt.clone());
-		event.save(tx).await?;
-		pending.destroy(tx).await?;
-		if args.overage_amount_minor > 0 {
-			increment_collected_overage(
-				tx,
-				org_id,
-				&args.billing_period,
-				args.overage_amount_minor,
-			)
-			.await?;
-		}
-		if let Some(account) = billing_account.as_mut() {
-			account.solana_tx_signature = Some(tx_signature.clone());
+			solana.0.tx_signature = Some(tx_signature.clone());
 			account.save(tx).await?;
 		}
 		audit::record(
@@ -1809,8 +1791,12 @@ async fn record_solana_collection_tx(
 			&client(cx.context()),
 		)
 		.await?;
-	}
+		(true, collected_at)
+	};
 
+	let (subscriber, plan_pda) = billing_account
+		.and_then(|a| a.solana)
+		.map_or((None, None), |s| (Some(s.0.subscriber), Some(s.0.plan_pda)));
 	Ok(RecordSolanaCollectionOutcome {
 		receipt: crate::operator::RecordedSolanaCollection {
 			organization_id: org_id.uuid(),
@@ -1823,10 +1809,8 @@ async fn record_solana_collection_tx(
 			collected_at,
 			synced: false,
 		},
-		subscriber: billing_account
-			.as_ref()
-			.and_then(|a| a.solana_subscriber.clone()),
-		plan_pda: billing_account.and_then(|a| a.solana_plan_pda),
+		subscriber,
+		plan_pda,
 	})
 }
 
@@ -1860,16 +1844,13 @@ pub(crate) async fn record_solana_collection(
 		if event.organization_id != Some(org.id) {
 			return Err(rpc::Error::conflict("collection_already_recorded"));
 		}
-		if event.collection_period.as_ref() != Some(&billing_period)
-			|| event
-				.collection_amount_atomic
-				.and_then(|v| u64::try_from(v).ok())
-				!= Some(amount_atomic)
-			|| event
-				.collection_overage_minor
-				.and_then(|v| u64::try_from(v).ok())
-				!= Some(overage_amount_minor)
-		{
+		let matches_allocation = event.collection_terms.as_ref().is_some_and(|terms| {
+			let intent = &terms.0.intent;
+			intent.billing_period == billing_period
+				&& intent.amount_atomic == amount_atomic
+				&& intent.overage_minor == overage_amount_minor
+		});
+		if !matches_allocation {
 			return Err(rpc::Error::conflict(
 				"collection_already_recorded: signature has a different allocation",
 			));

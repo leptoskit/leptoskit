@@ -11,8 +11,8 @@ use std::path::Path;
 use leptoskit_cloud::tables::Job;
 use leptoskit_cloud::tables::LogChunk;
 use leptoskit_cloud::tables::LogKind;
-use leptoskit_cloud::tables::LogUsage;
 use leptoskit_cloud::tables::NewLogChunk;
+use leptoskit_cloud::tables::OrgMeteringState;
 use leptoskit_cloud::workers::JobKind;
 use leptoskit_cloud::workers::MAX_BUILD_LOG_CHUNKS;
 use serde_json::json;
@@ -49,7 +49,7 @@ async fn charged(app: &App) -> [i64; 3] {
 		.all(&app.system())
 		.await
 		.expect("the job's chunks");
-	let organisation = LogUsage::query()
+	let organisation = OrgMeteringState::query()
 		.filter(|usage| usage.organization_id.eq(job.organization_id))
 		.first(&app.system())
 		.await
@@ -58,7 +58,7 @@ async fn charged(app: &App) -> [i64; 3] {
 	[
 		job.log_bytes,
 		rows.iter().map(|chunk| chunk.bytes).sum(),
-		organisation.map_or(0, |usage| usage.bytes),
+		organisation.map_or(0, |usage| usage.log_bytes),
 	]
 }
 

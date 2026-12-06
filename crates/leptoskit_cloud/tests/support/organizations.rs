@@ -7,7 +7,7 @@ use leptoskit_auth::Invitation;
 use leptoskit_auth::InvitationOutcome;
 use leptoskit_cloud::tables::ApiToken;
 use leptoskit_cloud::tables::AuditEvent;
-use leptoskit_cloud::tables::CloudGrant;
+use leptoskit_cloud::tables::CloudAdmission;
 use reqwest::Method;
 use serde_json::Value;
 use serde_json::json;
@@ -249,11 +249,11 @@ async fn joining(app: &App, ana: &str, org: &str) {
 		"{members}"
 	);
 	assert_eq!(
-		CloudGrant::query()
-			.filter(|row| row.account_id.eq(dee_id))
+		CloudAdmission::query()
+			.filter(|row| row.account_id.eq(dee_id) & row.admitted_at.is_not_null())
 			.count(&app.system())
 			.await
-			.expect("grants"),
+			.expect("admissions"),
 		1
 	);
 }

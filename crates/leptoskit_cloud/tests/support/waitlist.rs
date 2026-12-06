@@ -6,8 +6,8 @@ use leptoskit_auth::Account;
 use leptoskit_auth::Invitation;
 use leptoskit_auth::InvitationOutcome;
 use leptoskit_cloud::tables::AuditEvent;
-use leptoskit_cloud::tables::NewCloudGrant;
-use leptoskit_cloud::tables::NewWaitlistEntry;
+use leptoskit_cloud::tables::CloudAdmission;
+use leptoskit_cloud::tables::NewCloudAdmission;
 use leptoskit_db::Id;
 use serde_json::Value;
 use serde_json::json;
@@ -462,9 +462,10 @@ pub async fn concurrent_joins_and_admissions_retry_unique_races(app: &App) {
 				.expect("an account"),
 		);
 		let blocker = app.system().begin().await.expect("begin the blocker");
-		NewWaitlistEntry {
+		NewCloudAdmission {
 			account_id: account,
-			email: "kim@example.com".to_owned(),
+			email: Some("kim@example.com".to_owned()),
+			waitlist_joined_at: Some(leptoskit_db::now()),
 			admitted_at: None,
 			admitted_by: None,
 		}
@@ -483,16 +484,15 @@ pub async fn concurrent_joins_and_admissions_retry_unique_races(app: &App) {
 		assert_eq!(place["joined_at"], entry["joined_at"], "{place}");
 
 		// And hold an uncommitted admission for the same account while
-		// `admit_from_waitlist` reads none and blocks on its own insert:
-		// once it retries, they are in already.
+		// `admit_from_waitlist` reads the waiting row and blocks on its own
+		// save: once it retries, they are admitted already.
 		let blocker = app.system().begin().await.expect("begin the blocker");
-		NewCloudGrant {
-			account_id: account,
-			invite_id: None,
-		}
-		.insert(&blocker)
-		.await
-		.expect("the blocker's admission");
+		CloudAdmission::update()
+			.filter(|row| row.account_id.eq(account))
+			.set(|row| row.admitted_at, Some(leptoskit_db::now()))
+			.run(&blocker)
+			.await
+			.expect("the blocker's admission");
 		let admit = app.call(
 			"admit_from_waitlist",
 			json!({ "entry": entry["id"], "plan": "team" }),
@@ -503,8 +503,7 @@ pub async fn concurrent_joins_and_admissions_retry_unique_races(app: &App) {
 			blocker.commit().await.expect("commit the blocker");
 		};
 		let (answer, ()) = tokio::join!(admit, commit);
-		let admitted = answer.expect(200).json();
-		assert_eq!(admitted["skipped"]["reason"], "already_in", "{admitted}");
+		answer.refused(409, "already_admitted");
 		mailed_none(app, "kim@example.com").await;
 	}
 

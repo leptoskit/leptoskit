@@ -1797,7 +1797,6 @@ pub async fn caps_hold_under_concurrent_creates(app: &App) {
 			region: "eu-central".to_owned(),
 			detected_targets: leptoskit_db::Json(Vec::new()),
 			detected_variables: leptoskit_db::Json(Vec::new()),
-			created_by: account,
 		}
 		.insert(&system)
 		.await

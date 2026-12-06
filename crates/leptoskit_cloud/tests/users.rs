@@ -138,7 +138,6 @@ impl Shop {
 			migrations: Json(Vec::new()),
 			schema_uncertain: false,
 			suspended_reason: None,
-			suspended_at: None,
 		}
 		.insert(&system)
 		.await

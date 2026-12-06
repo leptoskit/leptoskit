@@ -23,7 +23,7 @@ use super::audit;
 use super::identity::ClientDescription;
 use super::organizations::NewOrg;
 use super::organizations::Org;
-use crate::tables::CloudGrant;
+use crate::tables::CloudAdmission;
 
 /// The plan a new organisation starts on.
 pub(crate) const STARTING_PLAN: &str = "hobby";
@@ -49,8 +49,8 @@ pub(crate) fn invite_required() -> rpc::Error {
 }
 
 /// Whether `account` is admitted on an invite-only cloud: operators, accounts
-/// with a [`CloudGrant`], accounts that already own a personal organisation,
-/// or accounts with any existing organisation membership.
+/// with an admitted [`CloudAdmission`], accounts that already own a personal
+/// organisation, or accounts with any existing organisation membership.
 pub(crate) async fn is_admitted(
 	db: &impl super::organizations::Directory,
 	account: Id<Account>,
@@ -58,11 +58,10 @@ pub(crate) async fn is_admitted(
 	if super::is_operator(db, account).await? {
 		return Ok(true);
 	}
-	if CloudGrant::query()
-		.filter(|row| row.account_id.eq(account))
-		.first(db)
+	if CloudAdmission::query()
+		.filter(|row| row.account_id.eq(account) & row.admitted_at.is_not_null())
+		.exists(db)
 		.await?
-		.is_some()
 	{
 		return Ok(true);
 	}
