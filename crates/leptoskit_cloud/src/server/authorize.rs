@@ -229,5 +229,9 @@ fn describe(permission: Permission) -> &'static str {
 		Permission::ViewBilling => "see its usage and what it costs",
 		Permission::ManageBilling => "change its spend cap, its subscription and how it pays",
 		Permission::ManageCryptoBilling => "manage its Solana subscriptions",
+		Permission::ViewUsers => "see an app's users",
+		Permission::ManageUsers => "help an app's users outside production",
+		Permission::ManageProductionUsers => "help an app's users in production",
+		Permission::DeleteUsers => "delete an app's users or organizations",
 	}
 }

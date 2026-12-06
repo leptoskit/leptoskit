@@ -2464,7 +2464,12 @@ pub(crate) async fn release_claimed(tx: &Tx, job: &Job, attempt: u32) -> rpc::Re
 /// # Errors
 ///
 /// When the database fails.
-pub(crate) async fn build_finished(tx: &Tx, job: &Job, outcome: &BuildOutcome) -> rpc::Result<()> {
+pub(crate) async fn build_finished(
+	tx: &Tx,
+	job: &Job,
+	outcome: &BuildOutcome,
+	issuer: &str,
+) -> rpc::Result<()> {
 	let Some(mut changing) = changing_for(tx, job).await? else {
 		return Ok(());
 	};
@@ -2488,7 +2493,7 @@ pub(crate) async fn build_finished(tx: &Tx, job: &Job, outcome: &BuildOutcome) -
 				return Ok(());
 			}
 
-			built(tx, changing, output).await
+			built(tx, changing, output, issuer).await
 		}
 		BuildOutcome::Failed { reason, steps } => {
 			changing.steps(&LineKind::Server, steps.clone());
@@ -2592,8 +2597,14 @@ fn stamp_built(changing: &mut Changing, output: &BuildServerOutput) {
 }
 
 /// A build that succeeded: its spec is made, the schema checked, and its
-/// release queued.
-async fn built(tx: &Tx, mut changing: Changing, output: &BuildServerOutput) -> rpc::Result<()> {
+/// release queued. The release trusts `issuer`, the cloud's, on its
+/// `/auth/operator` routes.
+async fn built(
+	tx: &Tx,
+	mut changing: Changing,
+	output: &BuildServerOutput,
+	issuer: &str,
+) -> rpc::Result<()> {
 	stamp_built(&mut changing, output);
 	let (organization, project, environment) = owners(tx, &changing.row).await?;
 	let cluster_id = changing.row.cluster_id;
@@ -2628,6 +2639,7 @@ async fn built(tx: &Tx, mut changing: Changing, output: &BuildServerOutput) -> r
 		secrets: &secrets,
 		domains: &domains,
 		notifications: tenant,
+		platform: Some(issuer),
 	};
 	let spec = match release::spec(&changing.row.plan.0, output, &target) {
 		Ok(spec) => spec,

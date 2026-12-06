@@ -591,6 +591,7 @@ impl ServeConfig {
 				vault,
 				mailer,
 				resolver,
+				apps: None,
 				github: oauth_app(vars, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET)?,
 				google: oauth_app(vars, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET)?,
 				default_region,

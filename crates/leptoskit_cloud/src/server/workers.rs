@@ -1055,7 +1055,13 @@ pub(crate) async fn finish(
 	match &outcome {
 		JobOutcome::BuildServer(outcome) => {
 			super::metering::build_ended(tx, &row, leptoskit_db::now()).await?;
-			Box::pin(super::deployments::build_finished(tx, &row, outcome)).await?;
+			Box::pin(super::deployments::build_finished(
+				tx,
+				&row,
+				outcome,
+				services.origin(),
+			))
+			.await?;
 		}
 		JobOutcome::Release(outcome) => {
 			super::deployments::release_finished(tx, &row, outcome).await?;
