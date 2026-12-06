@@ -9,12 +9,21 @@ use super::ALWAYS_EXCLUDED;
 /// loop, as Linux's `ELOOP` limit.
 const MAX_LINK_HOPS: usize = 40;
 
+/// The longest path an entry may have: Linux's `PATH_MAX`. A longer one
+/// could not be written, and the work done per entry grows with the number
+/// of its components, so this keeps that work small too.
+const MAX_PATH_BYTES: usize = 4096;
+
 /// What is wrong with a path in an archive, or `None` when it is a
 /// relative, `/`-separated path with no empty, `.`, or `..` component and no
 /// backslash or NUL.
 pub(super) fn path_problem(path: &str) -> Option<&'static str> {
 	if path.is_empty() {
 		return Some("is empty");
+	}
+
+	if path.len() >= MAX_PATH_BYTES {
+		return Some("is 4096 bytes or longer");
 	}
 
 	if path.starts_with('/') || has_drive(path) {
@@ -163,6 +172,20 @@ mod tests {
 		] {
 			assert!(path_problem(path).is_some(), "{path:?}");
 		}
+	}
+
+	#[test]
+	fn a_path_at_the_path_limit_is_refused() {
+		let longest = "a".repeat(MAX_PATH_BYTES - 1);
+		assert_eq!(path_problem(&longest), None);
+
+		let at_limit = "a".repeat(MAX_PATH_BYTES);
+		assert_eq!(path_problem(&at_limit), Some("is 4096 bytes or longer"));
+
+		// As many components as fit under the limit still pass.
+		let deep = format!("{}a", "a/".repeat(MAX_PATH_BYTES / 2 - 1));
+		assert_eq!(deep.len(), MAX_PATH_BYTES - 1);
+		assert_eq!(path_problem(&deep), None);
 	}
 
 	#[test]
