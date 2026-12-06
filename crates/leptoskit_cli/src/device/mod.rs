@@ -1,0 +1,1557 @@
+//! The `leptoskit device` section: what is attached (locally and on configured
+//! remotes), and everything an agent can do to it.
+//!
+//! Every action command builds one control document, runs it, prints the
+//! outcome as JSON, and exits non-zero when a step failed — so the same
+//! command works for a human glancing at output and a machine parsing it.
+//! `device run` is the escape hatch that takes a whole document, from a file
+//! or standard input.
+
+pub mod config;
+pub mod remote;
+pub mod scan;
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::io::Read;
+use std::path::PathBuf;
+
+use anyhow::Context;
+use anyhow::Result;
+use anyhow::bail;
+use clap::Args;
+use clap::Subcommand;
+use clap::ValueEnum;
+use leptoskit_testing::control::Browser;
+use leptoskit_testing::control::Document;
+use leptoskit_testing::control::Injector;
+use leptoskit_testing::control::Locator;
+use leptoskit_testing::control::SCHEMA_VERSION;
+use leptoskit_testing::control::Step;
+use leptoskit_testing::control::SuiteRequest;
+use leptoskit_testing::control::Target;
+use leptoskit_testing::control::TargetKind;
+use leptoskit_testing::control::default_injector;
+use leptoskit_testing::control::inventory;
+use leptoskit_testing::control::remote::validate_name;
+use leptoskit_testing::control::suite;
+use leptoskit_testing::native::Application;
+pub use remote::RemoteCommand;
+
+/// The device commands.
+#[derive(Debug, Subcommand)]
+pub enum DeviceCommand {
+	/// Lists everything attached right now, locally and on configured remotes:
+	/// simulators, phones, emulators, AVDs, desktops, and local browsers with
+	/// installed drivers.
+	List {
+		/// Print the machine-readable inventory instead of a table.
+		#[arg(long)]
+		json: bool,
+		/// List local devices only and skip configured remotes.
+		#[arg(long, conflicts_with = "remotes")]
+		local: bool,
+		/// Limit remote discovery to these configured remote names (in addition
+		/// to local devices). Repeatable.
+		#[arg(long = "remote", value_name = "NAME")]
+		remotes: Vec<String>,
+	},
+	/// Manages configured remote machines (`ssh://` or `adb://`).
+	Remote {
+		#[command(subcommand)]
+		command: RemoteCommand,
+	},
+	/// Boots a simulator or AVD and waits for it to finish.
+	Boot {
+		/// The simulator UDID or AVD name, as `device list` prints it.
+		id: String,
+		/// Configured remote machine name; inferred from the device id when omitted.
+		#[arg(long, conflicts_with = "local")]
+		remote: Option<String>,
+		/// Target this machine only and skip remote discovery.
+		#[arg(long, conflicts_with = "remote")]
+		local: bool,
+	},
+	/// Shuts a simulator down, or stops the emulator behind a serial.
+	Shutdown {
+		/// The simulator UDID or `emulator-PORT` serial.
+		id: String,
+		/// Configured remote machine name; inferred from the device id when omitted.
+		#[arg(long, conflicts_with = "local")]
+		remote: Option<String>,
+		/// Target this machine only and skip remote discovery.
+		#[arg(long, conflicts_with = "remote")]
+		local: bool,
+	},
+	/// Runs one control document from a file or standard input.
+	Run {
+		/// The document's path, or `-` for standard input.
+		#[arg(long, default_value = "-")]
+		from: String,
+	},
+	/// Saves a screenshot: the device's whole screen, or the app's window
+	/// when `--app` or `--url` names a session.
+	Screenshot {
+		#[command(flatten)]
+		target: TargetArgs,
+		/// Names the saved file.
+		#[arg(long, default_value = "screenshot")]
+		label: String,
+	},
+	/// Clicks a visible control.
+	Tap {
+		#[command(flatten)]
+		target: TargetArgs,
+		#[command(flatten)]
+		locator: LocatorArgs,
+	},
+	/// Replaces the text of a visible input.
+	EnterText {
+		#[command(flatten)]
+		target: TargetArgs,
+		#[command(flatten)]
+		locator: LocatorArgs,
+		/// The full replacement text.
+		#[arg(long)]
+		text: String,
+	},
+	/// Types into whatever has focus.
+	TypeText {
+		#[command(flatten)]
+		target: TargetArgs,
+		/// The text to send as keystrokes.
+		#[arg(long)]
+		text: String,
+	},
+	/// Waits for exactly one visible control.
+	ExpectVisible {
+		#[command(flatten)]
+		target: TargetArgs,
+		#[command(flatten)]
+		locator: LocatorArgs,
+	},
+	/// Waits for a control's exact visible text.
+	ExpectText {
+		#[command(flatten)]
+		target: TargetArgs,
+		#[command(flatten)]
+		locator: LocatorArgs,
+		/// The text it must show.
+		#[arg(long)]
+		text: String,
+	},
+	/// Reads the accessibility tree or page source.
+	Source {
+		#[command(flatten)]
+		target: TargetArgs,
+	},
+	/// Launches an installed app by bundle id or package.
+	StartApp {
+		#[command(flatten)]
+		target: TargetArgs,
+		/// The bundle identifier or package name.
+		#[arg(long)]
+		identifier: String,
+	},
+	/// Terminates an installed app.
+	StopApp {
+		#[command(flatten)]
+		target: TargetArgs,
+		/// The bundle identifier or package name.
+		#[arg(long)]
+		identifier: String,
+	},
+	/// Reads recent system logs.
+	Logs {
+		#[command(flatten)]
+		target: TargetArgs,
+		/// The most recent lines to keep; 500 when unset.
+		#[arg(long)]
+		tail: Option<u64>,
+	},
+	/// Installs an app package, or checks that a desktop path exists.
+	Install {
+		#[command(flatten)]
+		target: TargetArgs,
+		/// The `.apk`, `.ipa`, `.app`, or desktop path.
+		#[arg(long)]
+		path: String,
+	},
+	/// Opens an installed app, or launches a desktop binary.
+	Open {
+		#[command(flatten)]
+		target: TargetArgs,
+		/// Bundle id, package, or path. Defaults to `--app`.
+		#[arg(long)]
+		identifier: Option<String>,
+	},
+	/// Installs, opens, and runs tap, long press, pan, and pinch where the
+	/// target can inject them.
+	Sanity {
+		#[command(flatten)]
+		target: TargetArgs,
+		/// A package to install before the app is opened.
+		#[arg(long)]
+		path: Option<String>,
+		/// Drive gestures through a UI session. Phones and Linux can pinch.
+		#[arg(long, conflicts_with = "pointer")]
+		driver: bool,
+		/// Drive Linux with `xdotool`. Pinch is omitted.
+		#[arg(long, conflicts_with = "driver")]
+		pointer: bool,
+	},
+}
+
+/// How one locator is selected: exactly one flag per command.
+#[derive(Debug, Default, Args)]
+#[group(required = true, multiple = false)]
+pub struct LocatorArgs {
+	/// Accessibility identifier, `AutomationId`, content description, or on
+	/// the web `aria-label`/`data-testid`.
+	#[arg(long)]
+	pub locator_accessibility_id: Option<String>,
+	/// Visible text or accessible name.
+	#[arg(long)]
+	pub locator_text: Option<String>,
+	/// Native resource or HTML element id.
+	#[arg(long)]
+	pub locator_id: Option<String>,
+	/// A CSS selector; web targets only.
+	#[arg(long)]
+	pub locator_css: Option<String>,
+	/// An explicit `XPath` into the native tree or the DOM.
+	#[arg(long)]
+	pub locator_xpath: Option<String>,
+}
+
+impl LocatorArgs {
+	fn locator(&self) -> Locator {
+		match self {
+			Self {
+				locator_accessibility_id: Some(value),
+				..
+			} => Locator::AccessibilityId(value.clone()),
+			Self {
+				locator_text: Some(value),
+				..
+			} => Locator::Text(value.clone()),
+			Self {
+				locator_id: Some(value),
+				..
+			} => Locator::Id(value.clone()),
+			Self {
+				locator_css: Some(value),
+				..
+			} => Locator::Css(value.clone()),
+			Self {
+				locator_xpath: Some(value),
+				..
+			} => Locator::Xpath(value.clone()),
+			_ => unreachable!("clap requires exactly one locator flag"),
+		}
+	}
+}
+
+/// The target every action command shares.
+#[derive(Debug, Args)]
+pub struct TargetArgs {
+	/// What to drive; inferred from `--device` or `--url` when omitted.
+	#[arg(long, value_enum)]
+	pub kind: Option<DeviceKindArg>,
+	/// The simulator UDID, device UDID, or adb serial.
+	#[arg(long)]
+	pub device: Option<String>,
+	/// Configured remote machine name; omit to infer from `--device` or target locally.
+	#[arg(long, conflicts_with = "local")]
+	pub remote: Option<String>,
+	/// Target this machine only and skip remote discovery.
+	#[arg(long, conflicts_with = "remote")]
+	pub local: bool,
+	/// The app a session launches or attaches to: an installed identity, a
+	/// path containing a separator, or `desktop` for the whole Windows or
+	/// Linux screen.
+	#[arg(long)]
+	pub app: Option<String>,
+	/// The page a web target opens; implies `--kind web`.
+	#[arg(long)]
+	pub url: Option<String>,
+	/// The browser a web target uses.
+	#[arg(long, value_enum)]
+	pub browser: Option<BrowserArg>,
+	/// A W3C endpoint instead of the default: the Appium server, or a remote
+	/// browser driver that is then not spawned locally.
+	#[arg(long)]
+	pub endpoint: Option<String>,
+	/// Show the browser window; headless is the default.
+	#[arg(long)]
+	pub headful: bool,
+}
+
+/// The CLI mirror of [`TargetKind`], named for humans.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum DeviceKindArg {
+	/// An Apple simulator, selected by UDID.
+	IosSimulator,
+	/// A physically connected iPhone or iPad, selected by UDID.
+	IosDevice,
+	/// An Android device or emulator, selected by adb serial.
+	Android,
+	/// A native app on this Mac, through an Appium Mac2 driver.
+	Macos,
+	/// A native app on this Windows desktop, through an Appium driver.
+	Windows,
+	/// A native app on this Linux desktop, through an Appium driver.
+	Linux,
+	/// A website in a real browser.
+	Web,
+}
+
+impl From<DeviceKindArg> for TargetKind {
+	fn from(kind: DeviceKindArg) -> Self {
+		match kind {
+			DeviceKindArg::IosSimulator => Self::IosSimulator,
+			DeviceKindArg::IosDevice => Self::IosDevice,
+			DeviceKindArg::Android => Self::Android,
+			DeviceKindArg::Macos => Self::Macos,
+			DeviceKindArg::Windows => Self::Windows,
+			DeviceKindArg::Linux => Self::Linux,
+			DeviceKindArg::Web => Self::Web,
+		}
+	}
+}
+
+/// The CLI mirror of [`Browser`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum BrowserArg {
+	/// Chrome through chromedriver.
+	Chrome,
+	/// Firefox through geckodriver.
+	Firefox,
+	/// Safari through the macOS safaridriver.
+	Safari,
+}
+
+impl From<BrowserArg> for Browser {
+	fn from(browser: BrowserArg) -> Self {
+		match browser {
+			BrowserArg::Chrome => Self::Chrome,
+			BrowserArg::Firefox => Self::Firefox,
+			BrowserArg::Safari => Self::Safari,
+		}
+	}
+}
+
+/// Whether `--app` means a path, an installed identity, or the desktop.
+/// Separators decide, because identifiers like `dev.example.app` end in the
+/// same suffixes artifact paths do.
+fn application(value: &str) -> Application {
+	if value == "desktop" {
+		Application::Desktop
+	} else if value.contains('/') || value.contains('\\') {
+		Application::Path(value.to_owned())
+	} else {
+		Application::Identifier(value.to_owned())
+	}
+}
+
+impl TargetArgs {
+	/// Builds the document target, inferring the kind (and remote, when
+	/// unambiguous) from the inventory when only a device id is given.
+	pub fn resolve(&self) -> Result<Target> {
+		if self.needs_inventory() {
+			let listed = discover_for_lookup(self.local, self.remote.as_deref())?;
+			self.resolve_with(&listed)
+		} else {
+			self.resolve_with(&inventory::Inventory::empty())
+		}
+	}
+
+	/// Whether resolving needs the device listing: only a bare `--device`
+	/// without `--kind` or `--url` does. Passing `--remote` and `--kind`
+	/// explicitly skips remote discovery completely.
+	pub fn needs_inventory(&self) -> bool {
+		self.url.is_none() && self.kind.is_none() && self.device.is_some()
+	}
+
+	/// [`Self::resolve`] against a given inventory, for callers that already
+	/// listed the devices.
+	pub fn resolve_with(&self, inventory: &inventory::Inventory) -> Result<Target> {
+		if self.local && self.remote.is_some() {
+			bail!("--local cannot be combined with --remote");
+		}
+		if let Some(name) = self.remote.as_deref() {
+			validate_name(name)?;
+		}
+		let (kind, remote) = if self.url.is_some() {
+			if self.remote.is_some() {
+				bail!(
+					"web targets do not use --remote; pass --endpoint for a remote browser driver"
+				);
+			}
+			(TargetKind::Web, None)
+		} else if let Some(kind) = self.kind {
+			(
+				kind.into(),
+				if self.local {
+					None
+				} else {
+					self.remote.clone()
+				},
+			)
+		} else if let Some(device) = &self.device {
+			let entry = find_unique_device(device, self.local, self.remote.as_deref(), inventory)?;
+			let kind = inventory.target_kind(entry).with_context(|| {
+				format!(
+					"cannot tell what {device:?} is; pass --kind or pick from `{} device list`",
+					crate::cli::invoked_name()
+				)
+			})?;
+			(kind, entry.remote.clone())
+		} else {
+			bail!(
+				"pass --device, --url, or --kind; `{} device list` shows every target",
+				crate::cli::invoked_name()
+			);
+		};
+
+		Ok(Target {
+			kind,
+			device: self.device.clone(),
+			remote,
+			application: self.app.as_deref().map(application),
+			url: self.url.clone(),
+			browser: self.browser.map(Into::into),
+			endpoint: self.endpoint.clone(),
+			capabilities: BTreeMap::default(),
+			headless: !self.headful,
+			startup_seconds: 300,
+			command_seconds: 30,
+			wait_seconds: 15,
+			artifacts: PathBuf::from("target/leptoskit-control"),
+		})
+	}
+}
+
+/// Lists local and/or configured remotes according to `--local` / `--remote`.
+pub fn list_inventory(local_only: bool, remote_names: &[String]) -> Result<inventory::Inventory> {
+	if local_only {
+		return Ok(inventory::list());
+	}
+	let configured = config::load_remotes()?;
+	let selected = if remote_names.is_empty() {
+		configured
+	} else {
+		config::select_remotes(&configured, remote_names)?
+	};
+	Ok(inventory::list_with_remotes(true, &selected))
+}
+
+fn discover_for_lookup(
+	local_only: bool,
+	remote_filter: Option<&str>,
+) -> Result<inventory::Inventory> {
+	if local_only {
+		return Ok(inventory::list());
+	}
+	let configured = config::load_remotes()?;
+	if let Some(name) = remote_filter {
+		let selected = config::select_remotes(&configured, &[name.to_owned()])?;
+		return Ok(inventory::list_with_remotes(false, &selected));
+	}
+	Ok(inventory::list_with_remotes(true, &configured))
+}
+
+/// Formats `inventory` as a human-readable table sized to the widest cell in
+/// each column, adding a `REMOTE` column only when at least one remote device
+/// is present and listing unreachable remotes with their reason after the table.
+pub fn format_inventory_table(inventory: &inventory::Inventory) -> String {
+	let mut out = String::new();
+	let has_remote_device = inventory
+		.devices
+		.iter()
+		.any(|device| device.remote.is_some());
+
+	let rows: Vec<[String; 5]> = inventory
+		.devices
+		.iter()
+		.map(|device| {
+			[
+				device.id.clone(),
+				device.kind.to_string(),
+				device.state.clone(),
+				device.remote.as_deref().unwrap_or("local").to_owned(),
+				device.name.clone(),
+			]
+		})
+		.collect();
+
+	let id_w = column_width("ID", rows.iter().map(|row| row[0].as_str()));
+	let kind_w = column_width("KIND", rows.iter().map(|row| row[1].as_str()));
+	let state_w = column_width("STATE", rows.iter().map(|row| row[2].as_str()));
+
+	if has_remote_device {
+		let remote_w = column_width("REMOTE", rows.iter().map(|row| row[3].as_str()));
+		let _ = writeln!(
+			out,
+			"{:<id_w$}  {:<kind_w$}  {:<state_w$}  {:<remote_w$}  NAME",
+			"ID", "KIND", "STATE", "REMOTE"
+		);
+		for row in &rows {
+			let _ = writeln!(
+				out,
+				"{:<id_w$}  {:<kind_w$}  {:<state_w$}  {:<remote_w$}  {}",
+				row[0], row[1], row[2], row[3], row[4]
+			);
+		}
+	} else {
+		let _ = writeln!(
+			out,
+			"{:<id_w$}  {:<kind_w$}  {:<state_w$}  NAME",
+			"ID", "KIND", "STATE"
+		);
+		for row in &rows {
+			let _ = writeln!(
+				out,
+				"{:<id_w$}  {:<kind_w$}  {:<state_w$}  {}",
+				row[0], row[1], row[2], row[4]
+			);
+		}
+	}
+
+	let degraded: Vec<&inventory::RemoteStatus> = inventory
+		.remotes
+		.iter()
+		.filter(|status| !status.is_complete())
+		.collect();
+	if !degraded.is_empty() {
+		let _ = writeln!(out);
+		for status in degraded {
+			if status.reachable {
+				let _ = writeln!(
+					out,
+					"remote {:?} ({}): incomplete — {}",
+					status.name,
+					status.url,
+					status.incomplete.join("; ")
+				);
+			} else {
+				let reason = status.error.as_deref().unwrap_or("unreachable");
+				let _ = writeln!(
+					out,
+					"remote {:?} ({}): unreachable — {reason}",
+					status.name, status.url
+				);
+			}
+		}
+	}
+
+	out
+}
+
+fn column_width<'a>(header: &str, values: impl Iterator<Item = &'a str>) -> usize {
+	values
+		.map(|value| value.chars().count())
+		.fold(header.chars().count(), usize::max)
+}
+
+/// Dispatches the device commands.
+pub fn run(command: DeviceCommand) -> Result<()> {
+	match command {
+		DeviceCommand::List {
+			json,
+			local,
+			remotes,
+		} => {
+			let inventory = list_inventory(local, &remotes)?;
+			if json {
+				println!("{}", serde_json::to_string_pretty(&inventory)?);
+			} else {
+				print!("{}", format_inventory_table(&inventory));
+			}
+			Ok(())
+		}
+		DeviceCommand::Remote { command } => remote::run(command),
+		command @ DeviceCommand::Sanity { .. } => execute_sanity(command),
+		other => execute(&document(other)?),
+	}
+}
+
+/// Prints the sanity suite's coverage beside the step outcome, as one JSON
+/// document.
+fn execute_sanity(command: DeviceCommand) -> Result<()> {
+	let DeviceCommand::Sanity {
+		target,
+		path,
+		driver,
+		pointer,
+	} = command
+	else {
+		unreachable!("only the sanity command");
+	};
+	let listed = if target.needs_inventory() {
+		discover_for_lookup(target.local, target.remote.as_deref())?
+	} else {
+		inventory::Inventory::empty()
+	};
+	let built = sanity_suite(&target, path.as_deref(), driver, pointer, &listed)?;
+	let configured = config::load_remotes()?;
+	let outcome = leptoskit_testing::control::run_with_remotes(&built.document, &configured);
+	let mut report = serde_json::to_value(&outcome)?;
+	report["gestures"] = serde_json::to_value(&built.gestures)?;
+	report["omitted"] = serde_json::to_value(&built.omitted)?;
+	report["arena"] = serde_json::Value::Bool(built.arena);
+	report["notes"] = serde_json::to_value(&built.notes)?;
+	println!("{}", serde_json::to_string_pretty(&report)?);
+
+	if !outcome.passed {
+		std::process::exit(1);
+	}
+
+	Ok(())
+}
+
+/// The document one action command stands for, built without running it, so
+/// the command surface itself stays testable without devices attached.
+pub fn document(command: DeviceCommand) -> Result<Document> {
+	let inventory = if needs_inventory(&command) {
+		discover_for_lookup(
+			command_local_only(&command),
+			command_remote_filter(&command),
+		)?
+	} else {
+		inventory::Inventory::empty()
+	};
+
+	document_with(command, &inventory)
+}
+
+fn command_local_only(command: &DeviceCommand) -> bool {
+	match command {
+		DeviceCommand::Boot { local, .. } | DeviceCommand::Shutdown { local, .. } => *local,
+		DeviceCommand::Screenshot { target, .. }
+		| DeviceCommand::Tap { target, .. }
+		| DeviceCommand::EnterText { target, .. }
+		| DeviceCommand::TypeText { target, .. }
+		| DeviceCommand::ExpectVisible { target, .. }
+		| DeviceCommand::ExpectText { target, .. }
+		| DeviceCommand::Source { target, .. }
+		| DeviceCommand::StartApp { target, .. }
+		| DeviceCommand::StopApp { target, .. }
+		| DeviceCommand::Logs { target, .. }
+		| DeviceCommand::Install { target, .. }
+		| DeviceCommand::Open { target, .. }
+		| DeviceCommand::Sanity { target, .. } => target.local,
+		DeviceCommand::List { .. } | DeviceCommand::Remote { .. } | DeviceCommand::Run { .. } => {
+			false
+		}
+	}
+}
+
+fn command_remote_filter(command: &DeviceCommand) -> Option<&str> {
+	match command {
+		DeviceCommand::Boot { remote, .. } | DeviceCommand::Shutdown { remote, .. } => {
+			remote.as_deref()
+		}
+		DeviceCommand::Screenshot { target, .. }
+		| DeviceCommand::Tap { target, .. }
+		| DeviceCommand::EnterText { target, .. }
+		| DeviceCommand::TypeText { target, .. }
+		| DeviceCommand::ExpectVisible { target, .. }
+		| DeviceCommand::ExpectText { target, .. }
+		| DeviceCommand::Source { target, .. }
+		| DeviceCommand::StartApp { target, .. }
+		| DeviceCommand::StopApp { target, .. }
+		| DeviceCommand::Logs { target, .. }
+		| DeviceCommand::Install { target, .. }
+		| DeviceCommand::Open { target, .. }
+		| DeviceCommand::Sanity { target, .. } => target.remote.as_deref(),
+		DeviceCommand::List { .. } | DeviceCommand::Remote { .. } | DeviceCommand::Run { .. } => {
+			None
+		}
+	}
+}
+
+/// Whether building `command`'s document needs the device listing.
+fn needs_inventory(command: &DeviceCommand) -> bool {
+	match command {
+		DeviceCommand::List { .. } | DeviceCommand::Remote { .. } | DeviceCommand::Run { .. } => {
+			false
+		}
+		DeviceCommand::Boot { .. } | DeviceCommand::Shutdown { .. } => true,
+		DeviceCommand::Screenshot { target, .. }
+		| DeviceCommand::Tap { target, .. }
+		| DeviceCommand::EnterText { target, .. }
+		| DeviceCommand::TypeText { target, .. }
+		| DeviceCommand::ExpectVisible { target, .. }
+		| DeviceCommand::ExpectText { target, .. }
+		| DeviceCommand::Source { target, .. }
+		| DeviceCommand::StartApp { target, .. }
+		| DeviceCommand::StopApp { target, .. }
+		| DeviceCommand::Logs { target, .. }
+		| DeviceCommand::Install { target, .. }
+		| DeviceCommand::Open { target, .. }
+		| DeviceCommand::Sanity { target, .. } => target.needs_inventory(),
+	}
+}
+
+/// [`document`] against a given inventory, so tests can shape the devices.
+pub fn document_with(command: DeviceCommand, inventory: &inventory::Inventory) -> Result<Document> {
+	match command {
+		DeviceCommand::List { .. } | DeviceCommand::Remote { .. } => {
+			unreachable!("list and remote commands take no document")
+		}
+		DeviceCommand::Boot { id, remote, local } => {
+			boot_document(id, local, remote.as_deref(), inventory)
+		}
+		DeviceCommand::Shutdown { id, remote, local } => {
+			shutdown_document(id, local, remote.as_deref(), inventory)
+		}
+		DeviceCommand::Run { from } => read_document(&from),
+		DeviceCommand::Screenshot { target, label } => {
+			let resolved = target.resolve_with(inventory)?;
+			let step = if resolved.application.is_none()
+				&& resolved.kind != TargetKind::Web
+				&& matches!(
+					resolved.kind,
+					TargetKind::IosSimulator | TargetKind::Android
+				) {
+				Step::DeviceScreenshot { label }
+			} else {
+				Step::Screenshot { label }
+			};
+			Ok(Document {
+				schema_version: SCHEMA_VERSION,
+				target: resolved,
+				steps: vec![step],
+			})
+		}
+		DeviceCommand::Tap { target, locator } => Ok(Document {
+			schema_version: SCHEMA_VERSION,
+			target: target.resolve_with(inventory)?,
+			steps: vec![Step::Tap {
+				locator: locator.locator(),
+			}],
+		}),
+		DeviceCommand::EnterText {
+			target,
+			locator,
+			text,
+		} => Ok(Document {
+			schema_version: SCHEMA_VERSION,
+			target: target.resolve_with(inventory)?,
+			steps: vec![Step::EnterText {
+				locator: locator.locator(),
+				text,
+			}],
+		}),
+		DeviceCommand::TypeText { target, text } => Ok(Document {
+			schema_version: SCHEMA_VERSION,
+			target: target.resolve_with(inventory)?,
+			steps: vec![Step::TypeText { text }],
+		}),
+		DeviceCommand::ExpectVisible { target, locator } => Ok(Document {
+			schema_version: SCHEMA_VERSION,
+			target: target.resolve_with(inventory)?,
+			steps: vec![Step::ExpectVisible {
+				locator: locator.locator(),
+			}],
+		}),
+		DeviceCommand::ExpectText {
+			target,
+			locator,
+			text,
+		} => Ok(Document {
+			schema_version: SCHEMA_VERSION,
+			target: target.resolve_with(inventory)?,
+			steps: vec![Step::ExpectText {
+				locator: locator.locator(),
+				text,
+			}],
+		}),
+		DeviceCommand::Source { target } => Ok(Document {
+			schema_version: SCHEMA_VERSION,
+			target: target.resolve_with(inventory)?,
+			steps: vec![Step::Source],
+		}),
+		DeviceCommand::StartApp { target, identifier } => Ok(Document {
+			schema_version: SCHEMA_VERSION,
+			target: target.resolve_with(inventory)?,
+			steps: vec![Step::StartApp {
+				identifier,
+				arguments: Vec::new(),
+				environment: BTreeMap::default(),
+			}],
+		}),
+		DeviceCommand::StopApp { target, identifier } => Ok(Document {
+			schema_version: SCHEMA_VERSION,
+			target: target.resolve_with(inventory)?,
+			steps: vec![Step::StopApp { identifier }],
+		}),
+		DeviceCommand::Logs { target, tail } => logs_document(&target, tail, inventory),
+		DeviceCommand::Install { target, path } => install_document(&target, path, inventory),
+		DeviceCommand::Open { target, identifier } => open_document(&target, identifier, inventory),
+		DeviceCommand::Sanity {
+			target,
+			path,
+			driver,
+			pointer,
+		} => Ok(sanity_suite(&target, path.as_deref(), driver, pointer, inventory)?.document),
+	}
+}
+
+fn boot_document(
+	id: String,
+	local_only: bool,
+	remote_filter: Option<&str>,
+	inventory: &inventory::Inventory,
+) -> Result<Document> {
+	let (entry, kind) = resolve_bootable(&id, local_only, remote_filter, inventory)?;
+	if entry.kind == inventory::DeviceKind::AndroidEmulator {
+		bail!("{id:?} is an emulator that is already running; nothing to boot");
+	}
+	let resolved_remote = entry.remote.clone();
+	let (step, device) = if kind == TargetKind::IosSimulator {
+		(Step::Boot, Some(id))
+	} else {
+		// The step picks the emulator's own free port and serial.
+		(
+			Step::StartEmulator {
+				avd: id,
+				port: None,
+			},
+			None,
+		)
+	};
+
+	Ok(Document {
+		schema_version: SCHEMA_VERSION,
+		target: device_only_target(kind, device, resolved_remote),
+		steps: vec![step],
+	})
+}
+
+fn shutdown_document(
+	id: String,
+	local_only: bool,
+	remote_filter: Option<&str>,
+	inventory: &inventory::Inventory,
+) -> Result<Document> {
+	let (entry, kind) = resolve_bootable(&id, local_only, remote_filter, inventory)?;
+	Ok(Document {
+		schema_version: SCHEMA_VERSION,
+		target: device_only_target(kind, Some(id), entry.remote.clone()),
+		steps: vec![Step::Shutdown],
+	})
+}
+
+fn logs_document(
+	target: &TargetArgs,
+	tail: Option<u64>,
+	inventory: &inventory::Inventory,
+) -> Result<Document> {
+	Ok(Document {
+		schema_version: SCHEMA_VERSION,
+		target: target.resolve_with(inventory)?,
+		steps: vec![Step::Logs {
+			tail,
+			minutes: None,
+		}],
+	})
+}
+
+fn install_document(
+	target: &TargetArgs,
+	path: String,
+	inventory: &inventory::Inventory,
+) -> Result<Document> {
+	Ok(Document {
+		schema_version: SCHEMA_VERSION,
+		target: target.resolve_with(inventory)?,
+		steps: vec![Step::InstallApp { path }],
+	})
+}
+
+fn open_document(
+	target: &TargetArgs,
+	identifier: Option<String>,
+	inventory: &inventory::Inventory,
+) -> Result<Document> {
+	let identifier = identifier
+		.or_else(|| target.app.clone())
+		.context("pass --identifier or --app")?;
+	Ok(Document {
+		schema_version: SCHEMA_VERSION,
+		target: target.resolve_with(inventory)?,
+		steps: vec![Step::OpenApp { identifier }],
+	})
+}
+
+fn sanity_suite(
+	target: &TargetArgs,
+	path: Option<&str>,
+	driver: bool,
+	pointer: bool,
+	inventory: &inventory::Inventory,
+) -> Result<leptoskit_testing::control::Suite> {
+	let identifier = target
+		.app
+		.clone()
+		.context("pass --app with the bundle id, package, or desktop path")?;
+	let resolved = target.resolve_with(inventory)?;
+	let injector = if driver {
+		Injector::Driver
+	} else if pointer {
+		Injector::Xdotool
+	} else {
+		default_injector(resolved.kind)?
+	};
+	Ok(suite(SuiteRequest {
+		target: resolved,
+		identifier: &identifier,
+		install: path,
+		injector,
+	})?)
+}
+
+/// A target with just enough defaults for one device-only step.
+fn device_only_target(kind: TargetKind, device: Option<String>, remote: Option<String>) -> Target {
+	Target {
+		kind,
+		device,
+		remote,
+		application: None,
+		url: None,
+		browser: None,
+		endpoint: None,
+		capabilities: BTreeMap::default(),
+		headless: true,
+		startup_seconds: 300,
+		command_seconds: 30,
+		wait_seconds: 15,
+		artifacts: PathBuf::from("target/leptoskit-control"),
+	}
+}
+
+fn select_unique_device<'a>(
+	id: &str,
+	local_only: bool,
+	remote_filter: Option<&str>,
+	inventory: &'a inventory::Inventory,
+	not_found_message: &str,
+) -> Result<&'a inventory::Device> {
+	if local_only && remote_filter.is_some() {
+		bail!("--local cannot be combined with --remote");
+	}
+	if let Some(name) = remote_filter {
+		validate_name(name)?;
+	}
+	let matches: Vec<&inventory::Device> = inventory
+		.devices
+		.iter()
+		.filter(|entry| {
+			entry.id == id
+				&& if local_only {
+					entry.remote.is_none()
+				} else if let Some(name) = remote_filter {
+					entry.remote.as_deref() == Some(name)
+				} else {
+					true
+				}
+		})
+		.collect();
+
+	if matches.len() > 1 {
+		let machines: Vec<&str> = matches
+			.iter()
+			.map(|entry| entry.remote.as_deref().unwrap_or("local"))
+			.collect();
+		bail!(
+			"{id:?} exists on multiple machines ({}); pass --remote <name> or --local to pick one",
+			machines.join(", ")
+		);
+	}
+
+	let degraded: Vec<&inventory::RemoteStatus> = if local_only {
+		Vec::new()
+	} else {
+		inventory
+			.remotes
+			.iter()
+			.filter(|status| {
+				!status.is_complete()
+					&& remote_filter.is_none_or(|requested| status.name == requested)
+			})
+			.collect()
+	};
+
+	if !degraded.is_empty() {
+		if let Some(name) = remote_filter {
+			let status = degraded[0];
+			if !status.reachable {
+				let summary = format_degraded_remotes(&degraded);
+				bail!("remote {name:?} did not answer: {summary}");
+			}
+			// Explicit `--remote <name>` matched the device on that remote even
+			// though another listing tool on the same host failed.
+			if matches.is_empty() {
+				let summary = format_degraded_remotes(&degraded);
+				bail!("remote {name:?} returned an incomplete listing: {summary}");
+			}
+		} else {
+			let summary = format_degraded_remotes(&degraded);
+			let all_unreachable = degraded.iter().all(|status| !status.reachable);
+			let problem = if all_unreachable {
+				"did not answer"
+			} else {
+				"did not return a complete listing"
+			};
+			if matches.len() == 1 {
+				bail!(
+					"cannot confirm {id:?} is unique because remote(s) {problem}: {summary}; \
+					 pass --remote <name> or --local"
+				);
+			}
+			bail!(
+				"{id:?} was not found on reachable machines and remote(s) {problem}: {summary}; \
+				 pass --remote <name> or --local"
+			);
+		}
+	}
+
+	match matches.as_slice() {
+		[only] => Ok(*only),
+		[] => bail!("{not_found_message}"),
+		_ => unreachable!("handled above"),
+	}
+}
+
+fn format_degraded_remotes(remotes: &[&inventory::RemoteStatus]) -> String {
+	remotes
+		.iter()
+		.map(|status| {
+			if status.reachable {
+				format!(
+					"{:?} (incomplete: {})",
+					status.name,
+					status.incomplete.join("; ")
+				)
+			} else {
+				let reason = status.error.as_deref().unwrap_or("unreachable");
+				format!("{:?} ({reason})", status.name)
+			}
+		})
+		.collect::<Vec<_>>()
+		.join("; ")
+}
+
+fn find_unique_device<'a>(
+	id: &str,
+	local_only: bool,
+	remote_filter: Option<&str>,
+	inventory: &'a inventory::Inventory,
+) -> Result<&'a inventory::Device> {
+	let not_found = format!(
+		"cannot tell what {id:?} is; pass --kind or pick from `{} device list`",
+		crate::cli::invoked_name()
+	);
+	select_unique_device(id, local_only, remote_filter, inventory, &not_found)
+}
+
+fn resolve_bootable<'a>(
+	id: &str,
+	local_only: bool,
+	remote_filter: Option<&str>,
+	inventory: &'a inventory::Inventory,
+) -> Result<(&'a inventory::Device, TargetKind)> {
+	let not_found = format!(
+		"{id:?} is not in `{} device list`; AVDs and simulators appear there",
+		crate::cli::invoked_name()
+	);
+	let entry = select_unique_device(id, local_only, remote_filter, inventory, &not_found)?;
+	let kind = match entry.kind {
+		inventory::DeviceKind::IosSimulator => TargetKind::IosSimulator,
+		inventory::DeviceKind::AndroidAvd | inventory::DeviceKind::AndroidEmulator => {
+			TargetKind::Android
+		}
+		_ => bail!("{id:?} is not bootable here"),
+	};
+	Ok((entry, kind))
+}
+
+/// What `device boot <id>` is booting: an iOS simulator, or an Android AVD.
+pub fn infer_kind(id: &str, inventory: &inventory::Inventory) -> Result<TargetKind> {
+	resolve_bootable(id, false, None, inventory).map(|(_, kind)| kind)
+}
+
+/// Reads a document from a path, or standard input for `-`.
+fn read_document(from: &str) -> Result<Document> {
+	if from == "-" {
+		read_document_from(std::io::stdin().lock(), from)
+	} else {
+		read_document_from(
+			std::fs::File::open(from).with_context(|| format!("reading {from}"))?,
+			from,
+		)
+	}
+}
+
+/// Reads a document from any reader; `from` names it in errors.
+pub fn read_document_from(mut reader: impl Read, from: &str) -> Result<Document> {
+	let mut bytes = Vec::new();
+	reader
+		.read_to_end(&mut bytes)
+		.with_context(|| format!("reading {from}"))?;
+	parse_document(&bytes, from)
+}
+
+/// Parses one document, naming its source in errors.
+pub fn parse_document(bytes: &[u8], source: &str) -> Result<Document> {
+	serde_json::from_slice(bytes).with_context(|| format!("parsing {source} as a control document"))
+}
+
+/// Runs one document, prints its outcome, and fails the command on a failed
+/// step.
+pub fn execute(document: &Document) -> Result<()> {
+	let configured = config::load_remotes()?;
+	let outcome = leptoskit_testing::control::run_with_remotes(document, &configured);
+	println!("{}", serde_json::to_string_pretty(&outcome)?);
+
+	if !outcome.passed {
+		std::process::exit(1);
+	}
+
+	Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn apps_resolve_by_shape() {
+		assert!(matches!(
+			application("dev.example.app"),
+			Application::Identifier(id) if id == "dev.example.app"
+		));
+		assert!(matches!(
+			application("build/App.app"),
+			Application::Path(path) if path == "build/App.app"
+		));
+		assert!(matches!(
+			application("C:/Apps/App.exe"),
+			Application::Path(path) if path == "C:/Apps/App.exe"
+		));
+		assert!(matches!(application("desktop"), Application::Desktop));
+	}
+
+	#[test]
+	fn exactly_one_locator_flag_builds_its_locator() {
+		let locator = |args: LocatorArgs| args.locator();
+		assert_eq!(
+			locator(LocatorArgs {
+				locator_accessibility_id: Some("save".to_owned()),
+				locator_text: None,
+				locator_id: None,
+				locator_css: None,
+				locator_xpath: None,
+			}),
+			Locator::AccessibilityId("save".to_owned())
+		);
+		assert_eq!(
+			locator(LocatorArgs {
+				locator_accessibility_id: None,
+				locator_text: None,
+				locator_id: None,
+				locator_css: Some("#go".to_owned()),
+				locator_xpath: None,
+			}),
+			Locator::Css("#go".to_owned())
+		);
+	}
+
+	fn target_args(kind: Option<DeviceKindArg>, url: Option<&str>) -> TargetArgs {
+		TargetArgs {
+			kind,
+			device: Some("emulator-5554".to_owned()),
+			remote: None,
+			local: false,
+			app: None,
+			url: url.map(str::to_owned),
+			browser: None,
+			endpoint: None,
+			headful: false,
+		}
+	}
+
+	#[test]
+	fn only_a_bare_device_id_lists_devices() {
+		// A URL or a kind says what the target is; listing would ask every
+		// simulator and Android tool for nothing.
+		assert!(!target_args(None, Some("https://example.com")).needs_inventory());
+		assert!(!target_args(Some(DeviceKindArg::IosDevice), None).needs_inventory());
+		let mut explicit_remote = target_args(Some(DeviceKindArg::Android), None);
+		explicit_remote.remote = Some("studio".to_owned());
+		assert!(!explicit_remote.needs_inventory());
+
+		let mut bare = target_args(None, None);
+		bare.device = Some("278DD3BE".to_owned());
+		assert!(bare.needs_inventory());
+		assert!(needs_inventory(&DeviceCommand::Boot {
+			id: "278DD3BE".to_owned(),
+			remote: None,
+			local: false,
+		}));
+		assert!(!needs_inventory(&DeviceCommand::List {
+			json: true,
+			local: false,
+			remotes: Vec::new(),
+		}));
+		assert!(!needs_inventory(&DeviceCommand::Screenshot {
+			target: target_args(None, Some("https://example.com")),
+			label: "page".to_owned(),
+		}));
+
+		assert_eq!(inventory::Inventory::empty().devices, Vec::new());
+	}
+
+	#[test]
+	fn urls_win_and_kinds_apply_without_inventory_lookup() {
+		let url = target_args(None, Some("https://example.com"))
+			.resolve()
+			.unwrap();
+		assert_eq!(url.kind, TargetKind::Web);
+		assert_eq!(url.url.as_deref(), Some("https://example.com"));
+		let kind = target_args(Some(DeviceKindArg::IosDevice), None)
+			.resolve()
+			.unwrap();
+		assert_eq!(kind.kind, TargetKind::IosDevice);
+	}
+
+	#[test]
+	fn device_inference_resolves_unique_remote_and_rejects_ambiguous_ids() {
+		let inv = inventory::Inventory {
+			schema_version: 1,
+			devices: vec![
+				inventory::Device {
+					id: "SM02E4060324957".to_owned(),
+					name: "Seeker".to_owned(),
+					kind: inventory::DeviceKind::AndroidDevice,
+					state: "device".to_owned(),
+					remote: Some("studio".to_owned()),
+				},
+				inventory::Device {
+					id: "emulator-5554".to_owned(),
+					name: "local-emu".to_owned(),
+					kind: inventory::DeviceKind::AndroidEmulator,
+					state: "device".to_owned(),
+					remote: None,
+				},
+				inventory::Device {
+					id: "emulator-5554".to_owned(),
+					name: "remote-emu".to_owned(),
+					kind: inventory::DeviceKind::AndroidEmulator,
+					state: "device".to_owned(),
+					remote: Some("studio".to_owned()),
+				},
+			],
+			remotes: vec![inventory::RemoteStatus {
+				name: "studio".to_owned(),
+				url: "ssh://macbookpro".to_owned(),
+				reachable: true,
+				os: Some("macos".to_owned()),
+				error: None,
+				incomplete: Vec::new(),
+			}],
+		};
+
+		// Unique device on a remote resolves both kind and remote.
+		let mut unique = target_args(None, None);
+		unique.device = Some("SM02E4060324957".to_owned());
+		let resolved = unique.resolve_with(&inv).unwrap();
+		assert_eq!(resolved.kind, TargetKind::Android);
+		assert_eq!(resolved.remote.as_deref(), Some("studio"));
+
+		// Ambiguous device across local and studio fails listing both machines.
+		let ambiguous = target_args(None, None).resolve_with(&inv).unwrap_err();
+		let msg = ambiguous.to_string();
+		assert!(msg.contains("local") && msg.contains("studio"), "{msg}");
+		assert!(msg.contains("--remote"), "{msg}");
+
+		// Disambiguating with --remote succeeds.
+		let mut picked = target_args(None, None);
+		picked.remote = Some("studio".to_owned());
+		let resolved = picked.resolve_with(&inv).unwrap();
+		assert_eq!(resolved.kind, TargetKind::Android);
+		assert_eq!(resolved.remote.as_deref(), Some("studio"));
+	}
+
+	#[test]
+	fn inventory_table_adds_remote_column_only_when_needed_and_lists_unreachable() {
+		let local_only = inventory::Inventory {
+			schema_version: 1,
+			devices: vec![inventory::Device {
+				id: "host".to_owned(),
+				name: "workstation".to_owned(),
+				kind: inventory::DeviceKind::Host,
+				state: "available".to_owned(),
+				remote: None,
+			}],
+			remotes: Vec::new(),
+		};
+		let table = format_inventory_table(&local_only);
+		assert!(!table.contains("REMOTE"), "{table}");
+
+		let with_remote = inventory::Inventory {
+			schema_version: 1,
+			devices: vec![
+				inventory::Device {
+					id: "host".to_owned(),
+					name: "workstation".to_owned(),
+					kind: inventory::DeviceKind::Host,
+					state: "available".to_owned(),
+					remote: None,
+				},
+				inventory::Device {
+					id: "SM02E4060324957".to_owned(),
+					name: "Seeker".to_owned(),
+					kind: inventory::DeviceKind::AndroidDevice,
+					state: "device".to_owned(),
+					remote: Some("studio".to_owned()),
+				},
+			],
+			remotes: vec![inventory::RemoteStatus {
+				name: "mini01".to_owned(),
+				url: "ssh://mini01".to_owned(),
+				reachable: false,
+				os: None,
+				error: Some("authentication failed".to_owned()),
+				incomplete: Vec::new(),
+			}],
+		};
+		let table = format_inventory_table(&with_remote);
+		assert!(table.contains("REMOTE"), "{table}");
+		assert!(table.contains("studio"), "{table}");
+		assert!(table.contains("mini01"), "{table}");
+		assert!(table.contains("authentication failed"), "{table}");
+	}
+
+	#[test]
+	fn bare_device_refuses_single_match_when_any_remote_did_not_answer() {
+		let inv = inventory::Inventory {
+			schema_version: 1,
+			devices: vec![
+				inventory::Device {
+					id: "emulator-5554".to_owned(),
+					name: "local-emu".to_owned(),
+					kind: inventory::DeviceKind::AndroidEmulator,
+					state: "device".to_owned(),
+					remote: None,
+				},
+				inventory::Device {
+					id: "SM02E4060324957".to_owned(),
+					name: "Seeker".to_owned(),
+					kind: inventory::DeviceKind::AndroidDevice,
+					state: "device".to_owned(),
+					remote: Some("studio".to_owned()),
+				},
+			],
+			remotes: vec![
+				inventory::RemoteStatus {
+					name: "studio".to_owned(),
+					url: "ssh://macbookpro".to_owned(),
+					reachable: true,
+					os: Some("macos".to_owned()),
+					error: None,
+					incomplete: Vec::new(),
+				},
+				inventory::RemoteStatus {
+					name: "bogus".to_owned(),
+					url: "ssh://no-such-host-for-test".to_owned(),
+					reachable: false,
+					os: None,
+					error: Some("Could not resolve hostname".to_owned()),
+					incomplete: Vec::new(),
+				},
+			],
+		};
+
+		// Bare --device fails even with one match because "bogus" did not answer.
+		let err = target_args(None, None).resolve_with(&inv).unwrap_err();
+		let msg = err.to_string();
+		assert!(msg.contains("bogus"), "{msg}");
+		assert!(msg.contains("Could not resolve hostname"), "{msg}");
+		assert!(msg.contains("--remote"), "{msg}");
+		assert!(msg.contains("--local"), "{msg}");
+
+		// --local gets past it and resolves the local emulator.
+		let mut local_args = target_args(None, None);
+		local_args.local = true;
+		let local = local_args.resolve_with(&inv).unwrap();
+		assert_eq!(local.kind, TargetKind::Android);
+		assert_eq!(local.remote, None);
+
+		// --remote studio gets past it and resolves Seeker on studio.
+		let mut studio_args = target_args(None, None);
+		studio_args.device = Some("SM02E4060324957".to_owned());
+		studio_args.remote = Some("studio".to_owned());
+		let studio = studio_args.resolve_with(&inv).unwrap();
+		assert_eq!(studio.kind, TargetKind::Android);
+		assert_eq!(studio.remote.as_deref(), Some("studio"));
+
+		// Combining --local and --remote is rejected.
+		let mut both = target_args(None, None);
+		both.local = true;
+		both.remote = Some("studio".to_owned());
+		assert!(both.resolve_with(&inv).is_err());
+	}
+
+	#[test]
+	fn bare_device_refuses_single_match_when_any_remote_is_incomplete_and_table_reports_it() {
+		let inv = inventory::Inventory {
+			schema_version: 1,
+			devices: vec![
+				inventory::Device {
+					id: "emulator-5554".to_owned(),
+					name: "local-emu".to_owned(),
+					kind: inventory::DeviceKind::AndroidEmulator,
+					state: "device".to_owned(),
+					remote: None,
+				},
+				inventory::Device {
+					id: "host".to_owned(),
+					name: "studio-mac".to_owned(),
+					kind: inventory::DeviceKind::Host,
+					state: "available".to_owned(),
+					remote: Some("studio".to_owned()),
+				},
+			],
+			remotes: vec![inventory::RemoteStatus {
+				name: "studio".to_owned(),
+				url: "ssh://macbookpro".to_owned(),
+				reachable: true,
+				os: Some("macos".to_owned()),
+				error: None,
+				incomplete: vec!["adb devices: exceeded 15 seconds".to_owned()],
+			}],
+		};
+
+		// Bare --device fails even though `emulator-5554` only appeared locally,
+		// because `studio` had an incomplete Android listing.
+		let err = target_args(None, None).resolve_with(&inv).unwrap_err();
+		let msg = err.to_string();
+		assert!(msg.contains("studio"), "{msg}");
+		assert!(msg.contains("adb devices: exceeded 15 seconds"), "{msg}");
+		assert!(msg.contains("--remote"), "{msg}");
+		assert!(msg.contains("--local"), "{msg}");
+
+		// --local gets past it and picks the local emulator.
+		let mut local_args = target_args(None, None);
+		local_args.local = true;
+		let local = local_args.resolve_with(&inv).unwrap();
+		assert_eq!(local.kind, TargetKind::Android);
+		assert_eq!(local.remote, None);
+
+		// --remote studio still resolves a device that WAS listed on studio,
+		// and reports the incomplete listing if the device is missing there.
+		let mut studio_host = target_args(None, None);
+		studio_host.device = Some("host".to_owned());
+		studio_host.remote = Some("studio".to_owned());
+		let resolved_host = studio_host.resolve_with(&inv).unwrap();
+		assert_eq!(resolved_host.kind, TargetKind::Macos);
+		assert_eq!(resolved_host.remote.as_deref(), Some("studio"));
+
+		let mut studio_missing = target_args(None, None);
+		studio_missing.device = Some("emulator-5554".to_owned());
+		studio_missing.remote = Some("studio".to_owned());
+		let missing_err = studio_missing.resolve_with(&inv).unwrap_err();
+		assert!(
+			missing_err
+				.to_string()
+				.contains("adb devices: exceeded 15 seconds"),
+			"{missing_err}"
+		);
+
+		// `device list` prints incomplete remotes after the table.
+		let table = format_inventory_table(&inv);
+		assert!(
+			table.contains(
+				"remote \"studio\" (ssh://macbookpro): incomplete — adb devices: exceeded 15 seconds"
+			),
+			"{table}"
+		);
+	}
+
+	#[test]
+	fn inventory_table_sizes_columns_to_widest_cell_including_long_states() {
+		let inv = inventory::Inventory {
+			schema_version: 1,
+			devices: vec![
+				inventory::Device {
+					id: "host".to_owned(),
+					name: "desktop".to_owned(),
+					kind: inventory::DeviceKind::Host,
+					state: "available".to_owned(),
+					remote: None,
+				},
+				inventory::Device {
+					id: "00008030-000A788A0AB8402E".to_owned(),
+					name: "iPhone SE".to_owned(),
+					kind: inventory::DeviceKind::IosDevice,
+					state: "unavailable".to_owned(),
+					remote: Some("studio".to_owned()),
+				},
+				inventory::Device {
+					id: "00008130-001C090114B8001C".to_owned(),
+					name: "iPhone 16".to_owned(),
+					kind: inventory::DeviceKind::IosDevice,
+					state: "disconnected".to_owned(),
+					remote: Some("studio-long-lab".to_owned()),
+				},
+				inventory::Device {
+					id: "SM02E4060324957".to_owned(),
+					name: "Seeker".to_owned(),
+					kind: inventory::DeviceKind::AndroidDevice,
+					state: "device".to_owned(),
+					remote: Some("studio".to_owned()),
+				},
+			],
+			remotes: Vec::new(),
+		};
+
+		let table = format_inventory_table(&inv);
+		let lines: Vec<&str> = table.lines().collect();
+		assert_eq!(lines.len(), 5, "{table}");
+		let kind_col = lines[0].find("KIND").unwrap();
+		let state_col = lines[0].find("STATE").unwrap();
+		let remote_col = lines[0].find("REMOTE").unwrap();
+		let name_col = lines[0].find("NAME").unwrap();
+
+		for (idx, (kind, state, remote, name)) in [
+			("host", "available", "local", "desktop"),
+			("ios_device", "unavailable", "studio", "iPhone SE"),
+			("ios_device", "disconnected", "studio-long-lab", "iPhone 16"),
+			("android_device", "device", "studio", "Seeker"),
+		]
+		.iter()
+		.enumerate()
+		{
+			let line = lines[idx + 1];
+			assert!(
+				line[kind_col..].starts_with(kind),
+				"row {idx} KIND misaligned:\n{table}"
+			);
+			assert!(
+				line[state_col..].starts_with(state),
+				"row {idx} STATE misaligned:\n{table}"
+			);
+			assert!(
+				line[remote_col..].starts_with(remote),
+				"row {idx} REMOTE misaligned:\n{table}"
+			);
+			assert!(
+				line[name_col..].starts_with(name),
+				"row {idx} NAME misaligned:\n{table}"
+			);
+		}
+	}
+}

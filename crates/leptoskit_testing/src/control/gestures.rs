@@ -410,6 +410,17 @@ fn application_from(identifier: &str) -> Application {
 	}
 }
 
+/// Prefixes a relative path that starts with `-` with `./` so downstream
+/// platform tools (`adb install`, `simctl install`, `devicectl`, `open`) never
+/// interpret a leading-dash filename as an option flag.
+fn safe_path_arg(path: &str) -> String {
+	if path.starts_with('-') {
+		format!("./{path}")
+	} else {
+		path.to_owned()
+	}
+}
+
 /// `xcrun simctl install`, `xcrun devicectl device install app`, or
 /// `adb install -r`.
 ///
@@ -423,6 +434,7 @@ pub fn install_plan(kind: TargetKind, device: &str, path: &str) -> Result<ToolPl
 			"install needs a device id and a package path".to_owned(),
 		));
 	}
+	let path = safe_path_arg(path);
 
 	match kind {
 		TargetKind::IosSimulator => Ok(ToolPlan::Command {
@@ -431,7 +443,7 @@ pub fn install_plan(kind: TargetKind, device: &str, path: &str) -> Result<ToolPl
 				"simctl".to_owned(),
 				"install".to_owned(),
 				device.to_owned(),
-				path.to_owned(),
+				path,
 			],
 			detach: false,
 		}),
@@ -444,13 +456,13 @@ pub fn install_plan(kind: TargetKind, device: &str, path: &str) -> Result<ToolPl
 				"app".to_owned(),
 				"--device".to_owned(),
 				device.to_owned(),
-				path.to_owned(),
+				path,
 			],
 			detach: false,
 		}),
 		TargetKind::Android => Ok(ToolPlan::Adb {
 			device: device.to_owned(),
-			args: vec!["install".to_owned(), "-r".to_owned(), path.to_owned()],
+			args: vec!["install".to_owned(), "-r".to_owned(), path],
 			stdin: None,
 			stdin_then: None,
 		}),
@@ -481,7 +493,7 @@ pub fn open_plan(kind: TargetKind, identifier: &str) -> Result<ToolPlan, Error> 
 		)),
 		TargetKind::Macos if identifier.contains('/') => Ok(ToolPlan::Command {
 			program: "open".to_owned(),
-			args: vec!["-n".to_owned(), identifier.to_owned()],
+			args: vec!["-n".to_owned(), safe_path_arg(identifier)],
 			detach: false,
 		}),
 		TargetKind::Macos => Ok(ToolPlan::Command {
@@ -1106,6 +1118,7 @@ fn bare(kind: TargetKind, device: Option<&str>) -> Target {
 	Target {
 		kind,
 		device: device.map(str::to_owned),
+		remote: None,
 		application: None,
 		url: None,
 		browser: None,
@@ -1446,6 +1459,9 @@ mod tests {
 		let android = install_plan(TargetKind::Android, "emulator-5554", "app.apk").unwrap();
 		assert!(matches!(android, ToolPlan::Adb { device, args, .. }
 			if device == "emulator-5554" && args == ["install", "-r", "app.apk"]));
+		let dash = install_plan(TargetKind::Android, "emulator-5554", "--version.apk").unwrap();
+		assert!(matches!(dash, ToolPlan::Adb { args, .. }
+			if args == ["install", "-r", "./--version.apk"]));
 		assert!(install_plan(TargetKind::Macos, "x", "y").is_err());
 		assert!(install_plan(TargetKind::Linux, "x", "y").is_err());
 		assert!(install_plan(TargetKind::Windows, "x", "y").is_err());

@@ -108,6 +108,73 @@ Native UI sessions expect an Appium server at `LEPTOSKIT_APPIUM_ENDPOINT` (defau
 
 HarmonyOS devices cannot be driven yet; the experimental ArkUI host has no automation driver.
 
+## Devices on other machines
+
+Your build machine is not always the machine with the phone plugged in. A Linux workstation may drive an iOS simulator or an Android phone attached to a Mac across the network, or a shared lab machine with several devices on USB. Registering that machine once as a named **remote** makes its devices appear beside local ones without installing anything extra on the remote machine.
+
+```sh
+leptoskit device remote add studio ssh://macbookpro
+leptoskit device remote check studio
+leptoskit device list
+leptoskit device screenshot --device SM02E4060324957
+leptoskit device logs --device SM02E4060324957 --tail 100
+```
+
+When `--device` matches a device on only one machine and every configured remote returned a complete listing, `leptoskit` picks that machine automatically. When the same id exists on more than one machine (such as `emulator-5554` or `host`), it lists those machines and asks for `--remote <name>` or `--local`. If any configured remote did not answer or returned an incomplete listing (for example, `adb devices` failed or timed out), a single match cannot prove uniqueness, so the command fails, names the affected remote(s) and failed listing(s), and asks you to pass `--remote <name>` or `--local`. Pass `--local` on any device command to target this machine only and skip remote discovery (conflicting with `--remote`), or pass `--kind` alongside `--remote` to skip remote discovery altogether.
+
+`leptoskit device list` queries local tools and every configured remote concurrently. Pass `--local` to skip remotes, or `--remote <name>` (repeatable) to query only those remotes alongside local devices. Unreachable remotes and remotes with incomplete listings are printed after the table with the reason rather than failing the whole listing.
+
+To find candidate SSH machines automatically from online non-mobile Tailscale peers and concrete `Host` entries in `~/.ssh/config`, run:
+
+```sh
+leptoskit device remote scan        # probe candidates and print what answered
+leptoskit device remote scan --add  # register reachable hosts that have device tools
+```
+
+Manage registered remotes with `leptoskit device remote list`, `leptoskit device remote check [<name>]`, and `leptoskit device remote remove <name>`. Remotes are stored in one user-level file at `$XDG_CONFIG_HOME/leptoskit/devices.toml` (or `$HOME/.config/leptoskit/devices.toml`):
+
+```toml
+[remotes.studio]
+url = "ssh://macbookpro"
+# Optional: where Appium listens on that machine (defaults to http://127.0.0.1:4723)
+appium = "http://127.0.0.1:4723"
+# Optional: extra directories to search for platform tools on that machine
+path = ["/opt/android/platform-tools"]
+```
+
+Control documents, CLI target flags, and MCP calls refer to a remote only by its registered name (never a URL), so a document or agent call cannot open connections to an unregistered machine:
+
+```json
+{
+	"schema_version": 1,
+	"target": {
+		"kind": "android",
+		"device": "SM02E4060324957",
+		"remote": "studio"
+	},
+	"steps": [
+		{ "action": "device_screenshot", "label": "home" },
+		{ "action": "logs", "tail": 50 }
+	]
+}
+```
+
+### What each transport needs and what does not work
+
+| Transport                  | What the remote needs                                                                               | What works                                                                                                                              |
+| -------------------------- | --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `ssh://[user@]host[:port]` | Non-interactive SSH key login (`BatchMode=yes`) and the platform tools (`adb`, `xcrun`, `emulator`) | Simulators, iPhones, Android devices and emulators, AVDs, macOS/Linux desktop host, package uploads for `install_app`, and Appium steps |
+| `adb://host[:port]` (5037) | A reachable `adb` server over TCP and a local `adb` binary                                          | Android devices and emulators through `adb -H host -P port`; driver steps need an explicit `target.endpoint`                            |
+
+On `ssh://` remotes, driver steps open a local SSH port forward to the remote's `appium` address (`http://127.0.0.1:4723` by default; `remotes.<name>.appium` only accepts `http://`) unless `target.endpoint` is set, and close it when the run ends. An explicit `target.endpoint` (or `--endpoint`) is used **exactly as given** even when the target names a remote, without opening an SSH tunnel — so it must be an address reachable from this machine that reaches the Appium server on that remote (for example, a direct `https://` Appium server). Screenshots, sources, and logs are always saved locally in the run's artifacts directory.
+
+Current limits for remotes:
+
+- **Remote Windows machines** are not supported.
+- **Remote browsers** are not listed or spawned through remotes; pass `--endpoint` (or `target.endpoint`) to drive a remote WebDriver server instead.
+- **Remote Linux pointer injection and binary launch**: `inject_tap`, `inject_long_press`, `inject_pan` (which use `xdotool`), and `open_app` cannot drive a remote Linux desktop without a display session; use a UI driver session instead.
+- **`adb://` remotes** handle Android devices only — they do not list or control iOS simulators, physical iPhones, AVDs, or desktop hosts, and cannot start or shut down emulators (use an `ssh://` remote for emulator lifecycle commands).
+
 ## Agents: MCP
 
 `leptoskit mcp serve` speaks the Model Context Protocol on standard input and output, the way MCP clients launch servers:
@@ -120,7 +187,7 @@ HarmonyOS devices cannot be driven yet; the experimental ArkUI host has no autom
 }
 ```
 
-Four tools cover device control: `list_devices` reports the inventory, `control` runs a whole document (its JSON Schema ships with the tool, so clients validate journeys before sending them), `screenshot` returns the capture as image content with its saved path, so vision-capable agents see the screen inline, and `read_logs` reads recent Android or iOS simulator logs.
+Four tools cover device control: `list_devices` reports the merged local and remote inventory (accepting optional `local` and `remotes` filters), `control` runs a whole document (its JSON Schema ships with the tool, so clients validate journeys before sending them), `screenshot` returns the capture as image content with its saved path, so vision-capable agents see the screen inline, and `read_logs` reads recent Android or iOS simulator logs (accepting an optional configured `remote` name).
 
 `leptoskit mcp http --port 7331` accepts the identical JSON-RPC messages as POST bodies on loopback — no MCP client required:
 

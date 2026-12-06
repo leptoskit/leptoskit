@@ -2,12 +2,14 @@
 source: crates/leptoskit_cli/tests/snapshots.rs
 expression: "normalize(&stdout(&output), &scratch.path)"
 ---
-Lists everything attached right now: simulators, phones, emulators, AVDs, the desktop, and browsers with installed drivers
+Lists everything attached right now, locally and on configured remotes: simulators, phones, emulators, AVDs, desktops, and local browsers with installed drivers
 
 Usage: leptoskit device list [OPTIONS]
 
 Options:
       --app-target <NAME>  Select a named target from the root leptoskit.toml
       --json               Print the machine-readable inventory instead of a table
+      --local              List local devices only and skip configured remotes
+      --remote <NAME>      Limit remote discovery to these configured remote names (in addition to local devices). Repeatable
   -h, --help               Print help
   -V, --version            Print version
