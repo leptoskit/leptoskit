@@ -441,9 +441,17 @@ pub struct NativeSurface<B: NativeBackend> {
 	/// The committed nodes that the patch being reconciled keeps as they are
 	/// ([`Element::kept`]), with everything below them. Empty outside a patch.
 	kept: std::collections::HashSet<NodeId, crate::hash::FastHash>,
+	/// Deleted nodes queued for slot recycling after the current commit's
+	/// `Mutation::Delete` batch has been applied by the backend. Deferring the
+	/// recycle guarantees a single commit never emits `Delete` and `Create`
+	/// for the same dense slot index.
+	pending_free: Vec<NodeId>,
 	#[cfg(feature = "devtools")]
 	devtools: Devtools,
 }
+
+static EMPTY_PROPS: std::sync::LazyLock<NativeProps> =
+	std::sync::LazyLock::new(NativeProps::default);
 
 impl<B: NativeBackend> NativeSurface<B> {
 	/// Creates a surface over a backend.
@@ -480,6 +488,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 			reveals: Vec::new(),
 			scrolled: RefCell::default(),
 			kept: std::collections::HashSet::default(),
+			pending_free: Vec::new(),
 			#[cfg(feature = "devtools")]
 			devtools: Devtools::default(),
 		}
@@ -618,9 +627,11 @@ impl<B: NativeBackend> NativeSurface<B> {
 	/// Other kinds, detached nodes, and nodes that are disabled or hidden,
 	/// or inside a disabled or hidden ancestor, are ignored.
 	pub fn press_in(&mut self, target: NodeId) {
-		let Some(shadow) = self.shadows.get(target.index()) else {
+		if !self.is_alive(target) {
 			return;
-		};
+		}
+
+		let shadow = &self.shadows[target.index()];
 
 		if self.pressed == Some(target)
 			|| !crate::element::is_pressable(shadow.kind)
@@ -650,10 +661,23 @@ impl<B: NativeBackend> NativeSurface<B> {
 		self.pressed
 	}
 
-	/// Whether a node is part of the committed tree, rather than a slot left
-	/// behind by a teardown.
+	/// Whether `id` still refers to a live node (matching both its dense slot
+	/// index and its generation).
+	#[inline]
+	pub fn is_alive(&self, id: NodeId) -> bool {
+		self.yoga.is_alive(id)
+	}
+
+	/// Number of currently live shadow nodes in the surface.
+	#[inline]
+	pub fn live_nodes(&self) -> usize {
+		self.yoga.live_node_count()
+	}
+
+	/// Whether a node is part of the committed tree, rather than a retired or
+	/// recycled handle.
 	fn is_committed(&self, id: NodeId) -> bool {
-		self.root == Some(id) || self.shadows[id.index()].parent.is_some()
+		self.is_alive(id) && (self.root == Some(id) || self.shadows[id.index()].parent.is_some())
 	}
 
 	/// The child indices from the root down to a committed node.
@@ -695,11 +719,19 @@ impl<B: NativeBackend> NativeSurface<B> {
 
 	/// The committed frame of a node.
 	pub fn frame(&self, id: NodeId) -> Option<Frame> {
+		if !self.is_alive(id) {
+			return None;
+		}
+
 		self.frames.get(id.index()).copied().flatten()
 	}
 
 	/// The committed children of a node, in order.
 	pub fn children(&self, id: NodeId) -> &[NodeId] {
+		if !self.is_alive(id) {
+			return &[];
+		}
+
 		&self.shadows[id.index()].children
 	}
 
@@ -712,6 +744,10 @@ impl<B: NativeBackend> NativeSurface<B> {
 
 	/// The parent of a node, if it has one.
 	pub fn parent(&self, id: NodeId) -> Option<NodeId> {
+		if !self.is_alive(id) {
+			return None;
+		}
+
 		self.shadows[id.index()].parent
 	}
 
@@ -720,14 +756,19 @@ impl<B: NativeBackend> NativeSurface<B> {
 		self.shadows[id.index()].kind
 	}
 
-	/// The committed props of a node.
+	/// The committed props of a node, or default empty props for a retired
+	/// handle whose slot has been freed or recycled.
 	pub fn props(&self, id: NodeId) -> &NativeProps {
+		if !self.is_alive(id) {
+			return &EMPTY_PROPS;
+		}
+
 		&self.shadows[id.index()].props
 	}
 
-	/// Number of allocated shadow slots, including inert deleted nodes.
-	/// IDs remain stable for the surface's lifetime, so sandbox hosts use
-	/// this count to bound cumulative widget replacement allocations.
+	/// High-water shadow slot capacity of the arena. Deleted slots are
+	/// recycled with bumped generations after their commit completes, keeping
+	/// this count bounded by peak live nodes across long-running sessions.
 	pub fn allocated_nodes(&self) -> usize {
 		self.shadows.len()
 	}

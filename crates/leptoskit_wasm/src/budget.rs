@@ -5,8 +5,9 @@ use super::host_trap;
 
 /// Maximum live wire nodes, including detached and implicitly created nodes.
 pub const MAX_RENDER_NODES: usize = 4096;
-/// Maximum cumulative native shadow slots before the guest must be reloaded.
-/// The renderer preserves deleted IDs as inert slots rather than reusing them.
+/// Maximum peak native shadow slot capacity for a single guest surface.
+/// Deleted slots are recycled with incremented generations after commit,
+/// so long-running sessions stay well below this bound.
 pub const MAX_RENDER_ALLOCATED_NODES: usize = 65536;
 /// Maximum JSON bytes accepted by one `node_set_props` call.
 pub const MAX_NODE_PROPERTY_BYTES: usize = 64 * 1024;

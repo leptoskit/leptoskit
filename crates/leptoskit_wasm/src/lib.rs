@@ -380,8 +380,10 @@ impl HostState {
 	}
 
 	#[inline]
-	fn clear_wire_by_node(&mut self, index: usize) {
-		if let Some(slot) = self.wire_by_node.get_mut(index) {
+	fn clear_wire_by_node(&mut self, index: usize, expected_wire: i64) {
+		if let Some(slot) = self.wire_by_node.get_mut(index)
+			&& *slot == Some(expected_wire)
+		{
 			*slot = None;
 		}
 	}
@@ -1355,6 +1357,10 @@ impl<B: NativeBackend> WasmHost<B> {
 	/// the guest did not build, such as one inherited from a replaced guest
 	/// that has not committed yet.
 	pub fn wire_node(&self, node: NodeId) -> Option<&WireNode> {
+		if !self.surface.is_alive(node) {
+			return None;
+		}
+
 		let state = self.runtime.state();
 		let wire = state.wire_for_node(node.index())?;
 		state.nodes.get(&wire).map(|node| &node.wire)
@@ -1412,6 +1418,10 @@ impl<B: NativeBackend> WasmHost<B> {
 
 		if !self.allow_render(self.committed_nodes()) {
 			return Err(host_trap(self.render_error().expect("rendering was rejected")).into());
+		}
+
+		if !self.surface.is_alive(target) {
+			return Ok(EventOutcome::Unhandled);
 		}
 
 		match event {
