@@ -71,6 +71,10 @@ id!(
 	/// A retained sub-scene (vector picture) stored on the host for replay.
 	PictureId
 );
+id!(
+	/// A registered sandboxed WGSL runtime effect stored on the host.
+	EffectId
+);
 
 /// Why decoding a binary `LK2D` batch failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -227,6 +231,19 @@ fn write_stroke(out: &mut Vec<u8>, stroke: Stroke) {
 		LineJoin::Bevel => 2,
 	});
 	write_f32(out, stroke.miter_limit);
+	out.push(match stroke.alignment {
+		StrokeAlignment::Center => 0,
+		StrokeAlignment::Inner => 1,
+		StrokeAlignment::Outer => 2,
+	});
+	let dash_len = stroke.dash.len.min(8);
+	out.push(dash_len);
+	if dash_len > 0 {
+		write_f32(out, stroke.dash.offset);
+		for &v in &stroke.dash.intervals[..dash_len as usize] {
+			write_f32(out, v);
+		}
+	}
 }
 
 fn write_stops(out: &mut Vec<u8>, stops: &[GradientStop]) {
@@ -235,6 +252,62 @@ fn write_stops(out: &mut Vec<u8>, stops: &[GradientStop]) {
 		write_f32(out, stop.offset);
 		write_color(out, stop.color);
 	}
+}
+
+fn write_tile_mode(out: &mut Vec<u8>, mode: TileMode) {
+	out.push(match mode {
+		TileMode::Clamp => 0,
+		TileMode::Repeat => 1,
+		TileMode::Mirror => 2,
+		TileMode::Decal => 3,
+	});
+}
+
+fn write_color_space(out: &mut Vec<u8>, space: ColorSpace) {
+	out.push(match space {
+		ColorSpace::Srgb => 0,
+		ColorSpace::LinearSrgb => 1,
+		ColorSpace::Oklab => 2,
+		ColorSpace::Oklch => 3,
+	});
+}
+
+fn write_filter_quality(out: &mut Vec<u8>, filter: FilterQuality) {
+	out.push(match filter {
+		FilterQuality::Nearest => 0,
+		FilterQuality::Linear => 1,
+		FilterQuality::Bicubic => 2,
+	});
+}
+
+fn write_blend_mode(out: &mut Vec<u8>, mode: BlendMode) {
+	out.push(match mode {
+		BlendMode::SrcOver => 0,
+		BlendMode::Src => 1,
+		BlendMode::DstOver => 2,
+		BlendMode::SrcIn => 3,
+		BlendMode::DstIn => 4,
+		BlendMode::SrcOut => 5,
+		BlendMode::DstOut => 6,
+		BlendMode::SrcAtop => 7,
+		BlendMode::Xor => 8,
+		BlendMode::Plus => 9,
+		BlendMode::Multiply => 10,
+		BlendMode::Screen => 11,
+		BlendMode::Overlay => 12,
+		BlendMode::Darken => 13,
+		BlendMode::Lighten => 14,
+		BlendMode::ColorDodge => 15,
+		BlendMode::ColorBurn => 16,
+		BlendMode::HardLight => 17,
+		BlendMode::SoftLight => 18,
+		BlendMode::Difference => 19,
+		BlendMode::Exclusion => 20,
+		BlendMode::Hue => 21,
+		BlendMode::Saturation => 22,
+		BlendMode::Color => 23,
+		BlendMode::Luminosity => 24,
+	});
 }
 
 fn write_paint(out: &mut Vec<u8>, paint: &Paint) {
@@ -258,6 +331,76 @@ fn write_paint(out: &mut Vec<u8>, paint: &Paint) {
 			write_point(out, *center);
 			write_f32(out, *radius);
 			write_stops(out, stops);
+		}
+		Paint::LinearGradientEx {
+			start,
+			end,
+			stops,
+			tile_mode,
+			color_space,
+			transform,
+		} => {
+			out.push(3);
+			write_point(out, *start);
+			write_point(out, *end);
+			write_tile_mode(out, *tile_mode);
+			write_color_space(out, *color_space);
+			write_affine(out, *transform);
+			write_stops(out, stops);
+		}
+		Paint::TwoPointRadialGradient {
+			start_center,
+			start_radius,
+			end_center,
+			end_radius,
+			stops,
+			tile_mode,
+			color_space,
+			transform,
+		} => {
+			out.push(4);
+			write_point(out, *start_center);
+			write_f32(out, *start_radius);
+			write_point(out, *end_center);
+			write_f32(out, *end_radius);
+			write_tile_mode(out, *tile_mode);
+			write_color_space(out, *color_space);
+			write_affine(out, *transform);
+			write_stops(out, stops);
+		}
+		Paint::SweepGradient {
+			center,
+			start_angle,
+			end_angle,
+			stops,
+			tile_mode,
+			color_space,
+			transform,
+		} => {
+			out.push(5);
+			write_point(out, *center);
+			write_f32(out, *start_angle);
+			write_f32(out, *end_angle);
+			write_tile_mode(out, *tile_mode);
+			write_color_space(out, *color_space);
+			write_affine(out, *transform);
+			write_stops(out, stops);
+		}
+		Paint::ImagePattern {
+			image,
+			tile_x,
+			tile_y,
+			transform,
+			filter,
+			opacity,
+		} => {
+			out.push(6);
+			write_u32(out, image.0);
+			write_tile_mode(out, *tile_x);
+			write_tile_mode(out, *tile_y);
+			write_affine(out, *transform);
+			write_filter_quality(out, *filter);
+			write_f32(out, *opacity);
 		}
 	}
 }
@@ -290,6 +433,7 @@ fn write_path(out: &mut Vec<u8>, path: &Path) {
 	}
 }
 
+#[allow(clippy::too_many_lines)]
 fn write_command(out: &mut Vec<u8>, command: &Command) {
 	match command {
 		Command::FillRect {
@@ -362,6 +506,134 @@ fn write_command(out: &mut Vec<u8>, command: &Command) {
 			write_affine(out, *affine);
 		}
 		Command::PopTransform => out.push(10),
+		Command::FillMeshGradient { patch } => {
+			out.push(11);
+			for p in patch.corners {
+				write_point(out, p);
+			}
+			for c in patch.colors {
+				write_color(out, c);
+			}
+			for p in patch.top {
+				write_point(out, p);
+			}
+			for p in patch.right {
+				write_point(out, p);
+			}
+			for p in patch.bottom {
+				write_point(out, p);
+			}
+			for p in patch.left {
+				write_point(out, p);
+			}
+			write_color_space(out, patch.color_space);
+		}
+		Command::DrawImage {
+			image,
+			dst,
+			src,
+			radii,
+			filter,
+			tint,
+			opacity,
+			nine_slice,
+		} => {
+			out.push(12);
+			write_u32(out, image.0);
+			write_rect(out, *dst);
+			match src {
+				None => out.push(0),
+				Some(r) => {
+					out.push(1);
+					write_rect(out, *r);
+				}
+			}
+			write_radii(out, *radii);
+			write_filter_quality(out, *filter);
+			write_color(out, *tint);
+			write_f32(out, *opacity);
+			match nine_slice {
+				None => out.push(0),
+				Some(ns) => {
+					out.push(1);
+					write_f32(out, ns.left);
+					write_f32(out, ns.top);
+					write_f32(out, ns.right);
+					write_f32(out, ns.bottom);
+				}
+			}
+		}
+		Command::BackdropFilter {
+			rect,
+			radii,
+			filter,
+		} => {
+			out.push(13);
+			write_rect(out, *rect);
+			write_radii(out, *radii);
+			match *filter {
+				BackdropEffect::Blur {
+					radius,
+					saturation,
+					tint,
+				} => {
+					out.push(0);
+					write_f32(out, radius);
+					write_f32(out, saturation);
+					write_color(out, tint);
+				}
+				BackdropEffect::LiquidGlass {
+					blur_radius,
+					refraction,
+					dispersion,
+					fresnel_strength,
+					tint,
+					edge_thickness,
+				} => {
+					out.push(1);
+					write_f32(out, blur_radius);
+					write_f32(out, refraction);
+					write_f32(out, dispersion);
+					write_f32(out, fresnel_strength);
+					write_color(out, tint);
+					write_f32(out, edge_thickness);
+				}
+			}
+		}
+		Command::DrawEffect {
+			effect,
+			rect,
+			radii,
+			uniforms,
+			extra,
+		} => {
+			out.push(14);
+			write_u32(out, effect.0);
+			write_rect(out, *rect);
+			write_radii(out, *radii);
+			for v in *uniforms {
+				write_f32(out, v);
+			}
+			for v in *extra {
+				write_f32(out, v);
+			}
+		}
+		Command::PushLayerWith {
+			opacity,
+			blend,
+			effect,
+		} => {
+			out.push(15);
+			write_f32(out, *opacity);
+			write_blend_mode(out, *blend);
+			match effect {
+				None => out.push(0),
+				Some(LayerEffect::Blur { radius }) => {
+					out.push(1);
+					write_f32(out, *radius);
+				}
+			}
+		}
 	}
 }
 
@@ -532,12 +804,92 @@ impl<'a> Reader<'a> {
 			_ => return Err(DecodeError("unknown LK2D line join")),
 		};
 		let miter_limit = self.f32()?;
+		let alignment = match self.u8()? {
+			0 => StrokeAlignment::Center,
+			1 => StrokeAlignment::Inner,
+			2 => StrokeAlignment::Outer,
+			_ => return Err(DecodeError("unknown LK2D stroke alignment")),
+		};
+		let dash_len = self.u8()?;
+		if dash_len > 8 {
+			return Err(DecodeError("LK2D dash pattern exceeds 8 intervals"));
+		}
+		let mut dash = DashPattern::default();
+		if dash_len > 0 {
+			dash.len = dash_len;
+			dash.offset = self.f32()?;
+			for i in 0..dash_len as usize {
+				dash.intervals[i] = self.f32()?;
+			}
+		}
 		Ok(Stroke {
 			width,
 			cap,
 			join,
 			miter_limit,
+			alignment,
+			dash,
 		})
+	}
+
+	fn tile_mode(&mut self) -> Result<TileMode, DecodeError> {
+		match self.u8()? {
+			0 => Ok(TileMode::Clamp),
+			1 => Ok(TileMode::Repeat),
+			2 => Ok(TileMode::Mirror),
+			3 => Ok(TileMode::Decal),
+			_ => Err(DecodeError("unknown LK2D tile mode")),
+		}
+	}
+
+	fn color_space(&mut self) -> Result<ColorSpace, DecodeError> {
+		match self.u8()? {
+			0 => Ok(ColorSpace::Srgb),
+			1 => Ok(ColorSpace::LinearSrgb),
+			2 => Ok(ColorSpace::Oklab),
+			3 => Ok(ColorSpace::Oklch),
+			_ => Err(DecodeError("unknown LK2D colour space")),
+		}
+	}
+
+	fn filter_quality(&mut self) -> Result<FilterQuality, DecodeError> {
+		match self.u8()? {
+			0 => Ok(FilterQuality::Nearest),
+			1 => Ok(FilterQuality::Linear),
+			2 => Ok(FilterQuality::Bicubic),
+			_ => Err(DecodeError("unknown LK2D filter quality")),
+		}
+	}
+
+	fn blend_mode(&mut self) -> Result<BlendMode, DecodeError> {
+		match self.u8()? {
+			0 => Ok(BlendMode::SrcOver),
+			1 => Ok(BlendMode::Src),
+			2 => Ok(BlendMode::DstOver),
+			3 => Ok(BlendMode::SrcIn),
+			4 => Ok(BlendMode::DstIn),
+			5 => Ok(BlendMode::SrcOut),
+			6 => Ok(BlendMode::DstOut),
+			7 => Ok(BlendMode::SrcAtop),
+			8 => Ok(BlendMode::Xor),
+			9 => Ok(BlendMode::Plus),
+			10 => Ok(BlendMode::Multiply),
+			11 => Ok(BlendMode::Screen),
+			12 => Ok(BlendMode::Overlay),
+			13 => Ok(BlendMode::Darken),
+			14 => Ok(BlendMode::Lighten),
+			15 => Ok(BlendMode::ColorDodge),
+			16 => Ok(BlendMode::ColorBurn),
+			17 => Ok(BlendMode::HardLight),
+			18 => Ok(BlendMode::SoftLight),
+			19 => Ok(BlendMode::Difference),
+			20 => Ok(BlendMode::Exclusion),
+			21 => Ok(BlendMode::Hue),
+			22 => Ok(BlendMode::Saturation),
+			23 => Ok(BlendMode::Color),
+			24 => Ok(BlendMode::Luminosity),
+			_ => Err(DecodeError("unknown LK2D blend mode")),
+		}
 	}
 
 	fn stops(&mut self) -> Result<Vec<GradientStop>, DecodeError> {
@@ -564,6 +916,41 @@ impl<'a> Reader<'a> {
 				center: self.point()?,
 				radius: self.f32()?,
 				stops: self.stops()?,
+			}),
+			3 => Ok(Paint::LinearGradientEx {
+				start: self.point()?,
+				end: self.point()?,
+				tile_mode: self.tile_mode()?,
+				color_space: self.color_space()?,
+				transform: self.affine()?,
+				stops: self.stops()?,
+			}),
+			4 => Ok(Paint::TwoPointRadialGradient {
+				start_center: self.point()?,
+				start_radius: self.f32()?,
+				end_center: self.point()?,
+				end_radius: self.f32()?,
+				tile_mode: self.tile_mode()?,
+				color_space: self.color_space()?,
+				transform: self.affine()?,
+				stops: self.stops()?,
+			}),
+			5 => Ok(Paint::SweepGradient {
+				center: self.point()?,
+				start_angle: self.f32()?,
+				end_angle: self.f32()?,
+				tile_mode: self.tile_mode()?,
+				color_space: self.color_space()?,
+				transform: self.affine()?,
+				stops: self.stops()?,
+			}),
+			6 => Ok(Paint::ImagePattern {
+				image: ImageId(self.u32()?),
+				tile_x: self.tile_mode()?,
+				tile_y: self.tile_mode()?,
+				transform: self.affine()?,
+				filter: self.filter_quality()?,
+				opacity: self.f32()?,
 			}),
 			_ => Err(DecodeError("unknown LK2D paint kind")),
 		}
@@ -646,6 +1033,98 @@ impl<'a> Reader<'a> {
 			8 => Ok(Command::PopLayer),
 			9 => Ok(Command::PushTransform(self.affine()?)),
 			10 => Ok(Command::PopTransform),
+			11 => Ok(Command::FillMeshGradient {
+				patch: Box::new(CoonsPatch {
+					corners: [self.point()?, self.point()?, self.point()?, self.point()?],
+					colors: [self.color()?, self.color()?, self.color()?, self.color()?],
+					top: [self.point()?, self.point()?],
+					right: [self.point()?, self.point()?],
+					bottom: [self.point()?, self.point()?],
+					left: [self.point()?, self.point()?],
+					color_space: self.color_space()?,
+				}),
+			}),
+			12 => {
+				let image = ImageId(self.u32()?);
+				let dst = self.rect()?;
+				let src = match self.u8()? {
+					0 => None,
+					1 => Some(self.rect()?),
+					_ => return Err(DecodeError("invalid LK2D optional src rect tag")),
+				};
+				let radii = self.radii()?;
+				let filter = self.filter_quality()?;
+				let tint = self.color()?;
+				let opacity = self.f32()?;
+				let nine_slice = match self.u8()? {
+					0 => None,
+					1 => Some(NineSlice {
+						left: self.f32()?,
+						top: self.f32()?,
+						right: self.f32()?,
+						bottom: self.f32()?,
+					}),
+					_ => return Err(DecodeError("invalid LK2D optional nine-slice tag")),
+				};
+				Ok(Command::DrawImage {
+					image,
+					dst,
+					src,
+					radii,
+					filter,
+					tint,
+					opacity,
+					nine_slice,
+				})
+			}
+			13 => {
+				let rect = self.rect()?;
+				let radii = self.radii()?;
+				let filter = match self.u8()? {
+					0 => BackdropEffect::Blur {
+						radius: self.f32()?,
+						saturation: self.f32()?,
+						tint: self.color()?,
+					},
+					1 => BackdropEffect::LiquidGlass {
+						blur_radius: self.f32()?,
+						refraction: self.f32()?,
+						dispersion: self.f32()?,
+						fresnel_strength: self.f32()?,
+						tint: self.color()?,
+						edge_thickness: self.f32()?,
+					},
+					_ => return Err(DecodeError("unknown LK2D backdrop filter kind")),
+				};
+				Ok(Command::BackdropFilter {
+					rect,
+					radii,
+					filter,
+				})
+			}
+			14 => Ok(Command::DrawEffect {
+				effect: EffectId(self.u32()?),
+				rect: self.rect()?,
+				radii: self.radii()?,
+				uniforms: [self.f32()?, self.f32()?, self.f32()?, self.f32()?],
+				extra: [self.f32()?, self.f32()?, self.f32()?, self.f32()?],
+			}),
+			15 => {
+				let opacity = self.f32()?;
+				let blend = self.blend_mode()?;
+				let effect = match self.u8()? {
+					0 => None,
+					1 => Some(LayerEffect::Blur {
+						radius: self.f32()?,
+					}),
+					_ => return Err(DecodeError("unknown LK2D layer effect kind")),
+				};
+				Ok(Command::PushLayerWith {
+					opacity,
+					blend,
+					effect,
+				})
+			}
 			_ => Err(DecodeError("unknown LK2D draw command")),
 		}
 	}

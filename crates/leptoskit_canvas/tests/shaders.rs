@@ -1,7 +1,8 @@
-//! Validates `shader.wgsl` and translates every entry point for each GPU
-//! backend the crate draws with: Metal Shading Language, SPIR-V for Vulkan,
-//! HLSL for Direct3D 12, and GLSL ES 3.0 for OpenGL ES and WebGL2, within
-//! WebGL2's limits on vertex inputs, varyings, and storage bindings.
+//! Validates all `leptoskit_canvas` WGSL shaders and sandboxed `RuntimeEffect`
+//! wrappers, translating every entry point for each GPU backend the crate
+//! draws with: Metal Shading Language, SPIR-V for Vulkan, HLSL for Direct3D 12,
+//! and GLSL ES 3.0 for OpenGL ES and WebGL2, within WebGL2's limits on vertex
+//! inputs, varyings, and storage bindings.
 #![cfg(all(feature = "renderer", not(target_arch = "wasm32")))]
 
 use naga::AddressSpace;
@@ -18,7 +19,12 @@ use naga::valid::ModuleInfo;
 use naga::valid::ValidationFlags;
 use naga::valid::Validator;
 
-const SHADER: (&str, &str) = ("shader.wgsl", include_str!("../src/shader.wgsl"));
+const SHADERS: &[(&str, &str, usize)] = &[
+	("shader.wgsl", include_str!("../src/shader.wgsl"), 5),
+	("kawase.wgsl", include_str!("../src/kawase.wgsl"), 1),
+	("blend.wgsl", include_str!("../src/blend.wgsl"), 1),
+	("backdrop.wgsl", include_str!("../src/backdrop.wgsl"), 1),
+];
 
 /// WebGL2's guaranteed `MAX_VERTEX_ATTRIBS`, the lowest of every backend.
 const MAX_VERTEX_INPUTS: usize = 16;
@@ -46,9 +52,7 @@ fn locations(module: &naga::Module, ty: Handle<naga::Type>, binding: Option<&Bin
 	}
 }
 
-#[test]
-fn shader_translates_for_msl_spv_hlsl_and_webgl2() {
-	let (name, source) = SHADER;
+fn verify_all_backends(name: &str, source: &str, expected_vertex_stages: usize) {
 	let (module, info) = parse(name, source);
 
 	msl::write_string(
@@ -96,12 +100,6 @@ fn shader_translates_for_msl_spv_hlsl_and_webgl2() {
 		.and_then(|mut writer| writer.write())
 		.unwrap_or_else(|error| panic!("{name}'s {} as GLSL ES 3.0: {error}", entry.name));
 	}
-}
-
-#[test]
-fn shader_has_no_storage_buffers_and_fits_webgl2_limits() {
-	let (name, source) = SHADER;
-	let (module, _) = parse(name, source);
 
 	for (_, global) in module.global_variables.iter() {
 		assert!(
@@ -141,5 +139,29 @@ fn shader_has_no_storage_buffers_and_fits_webgl2_limits() {
 		);
 		vertex_stages += 1;
 	}
-	assert_eq!(vertex_stages, 3, "vs_quad, vs_mesh, vs_composite");
+	assert_eq!(
+		vertex_stages, expected_vertex_stages,
+		"{name} expected {expected_vertex_stages} vertex stages"
+	);
+}
+
+#[test]
+fn all_canvas_shaders_translate_for_msl_spv_hlsl_and_webgl2() {
+	for &(name, source, vertex_stages) in SHADERS {
+		verify_all_backends(name, source, vertex_stages);
+	}
+}
+
+#[test]
+fn wrapped_runtime_effect_translates_for_all_backends() {
+	let effect = leptoskit_canvas::RuntimeEffect::new(
+		r"
+		fn effect(pos: vec2<f32>, size: vec2<f32>, uniforms: vec4<f32>, extra: vec4<f32>) -> vec4<f32> {
+			let uv = pos / max(size, vec2<f32>(1.0));
+			return vec4<f32>(uv.x * uniforms.x, uv.y * uniforms.y, extra.z, 1.0);
+		}
+		",
+	);
+	let wrapped = leptoskit_canvas::validate_and_wrap_effect(&effect).expect("valid effect");
+	verify_all_backends("runtime_effect.wgsl", &wrapped, 1);
 }

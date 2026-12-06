@@ -216,3 +216,129 @@ fn canvas_hub_enforces_bounds_and_renders_retained_canvas() {
 		Err(err) => panic!("unexpected hub render error: {err}"),
 	}
 }
+
+#[test]
+fn lk2d_round_trips_rich_paints_images_blends_glass_and_effects() {
+	let scene = Scene::new()
+		.fill_rect(
+			Rect::new(0.0, 0.0, 40.0, 40.0),
+			Paint::LinearGradientEx {
+				start: Point::new(0.0, 0.0),
+				end: Point::new(40.0, 0.0),
+				stops: vec![
+					GradientStop::new(0.0, Color::rgb8(255, 0, 0)),
+					GradientStop::new(1.0, Color::rgb8(0, 0, 255)),
+				],
+				tile_mode: TileMode::Mirror,
+				color_space: ColorSpace::Oklch,
+				transform: Affine::rotate(0.5),
+			},
+		)
+		.fill_rect(
+			Rect::new(0.0, 0.0, 40.0, 40.0),
+			Paint::TwoPointRadialGradient {
+				start_center: Point::new(10.0, 10.0),
+				start_radius: 2.0,
+				end_center: Point::new(20.0, 20.0),
+				end_radius: 18.0,
+				stops: vec![
+					GradientStop::new(0.0, Color::WHITE),
+					GradientStop::new(1.0, Color::BLACK),
+				],
+				tile_mode: TileMode::Repeat,
+				color_space: ColorSpace::Oklab,
+				transform: Affine::scale(1.5, 1.5),
+			},
+		)
+		.fill_rect(
+			Rect::new(0.0, 0.0, 40.0, 40.0),
+			Paint::SweepGradient {
+				center: Point::new(20.0, 20.0),
+				start_angle: 0.25,
+				end_angle: std::f32::consts::PI,
+				stops: vec![
+					GradientStop::new(0.0, Color::WHITE),
+					GradientStop::new(1.0, Color::BLACK),
+				],
+				tile_mode: TileMode::Decal,
+				color_space: ColorSpace::LinearSrgb,
+				transform: Affine::IDENTITY,
+			},
+		)
+		.fill_rect(
+			Rect::new(0.0, 0.0, 40.0, 40.0),
+			Paint::ImagePattern {
+				image: ImageId(42),
+				tile_x: TileMode::Repeat,
+				tile_y: TileMode::Mirror,
+				filter: FilterQuality::Bicubic,
+				opacity: 0.8,
+				transform: Affine::translate(2.0, 3.0),
+			},
+		)
+		.stroke_path(
+			Path::new().squircle(Rect::new(2.0, 2.0, 20.0, 20.0), 6.0, 0.6),
+			Stroke::new(3.0)
+				.alignment(StrokeAlignment::Inner)
+				.dashed(&[6.0, 3.0, 2.0, 3.0], 1.5),
+			Color::BLACK,
+		)
+		.fill_mesh_gradient(CoonsPatch::rect(
+			Rect::new(0.0, 0.0, 30.0, 30.0),
+			[Color::WHITE, Color::BLACK, Color::WHITE, Color::BLACK],
+		))
+		.with(Command::DrawImage {
+			image: ImageId(7),
+			src: Some(Rect::new(1.0, 2.0, 16.0, 16.0)),
+			dst: Rect::new(4.0, 5.0, 32.0, 32.0),
+			radii: CornerRadii::all(4.0),
+			opacity: 0.9,
+			tint: Color::rgb8(255, 200, 150),
+			filter: FilterQuality::Bicubic,
+			nine_slice: Some(NineSlice {
+				left: 4.0,
+				top: 5.0,
+				right: 6.0,
+				bottom: 7.0,
+			}),
+		})
+		.with(Command::BackdropFilter {
+			rect: Rect::new(0.0, 0.0, 20.0, 20.0),
+			radii: CornerRadii::all(6.0),
+			filter: BackdropEffect::Blur {
+				radius: 12.0,
+				tint: Color::rgba(1.0, 1.0, 1.0, 0.2),
+				saturation: 1.5,
+			},
+		})
+		.with(Command::BackdropFilter {
+			rect: Rect::new(5.0, 5.0, 25.0, 25.0),
+			radii: CornerRadii::all(10.0),
+			filter: BackdropEffect::LiquidGlass {
+				blur_radius: 8.0,
+				refraction: 12.0,
+				dispersion: 2.5,
+				fresnel_strength: 0.85,
+				tint: Color::rgba(0.9, 0.95, 1.0, 0.15),
+				edge_thickness: 12.0,
+			},
+		})
+		.draw_effect(
+			EffectId(11),
+			Rect::new(0.0, 0.0, 40.0, 40.0),
+			CornerRadii::all(8.0),
+			[1.0, 2.0, 3.0, 4.0],
+			[5.0, 6.0, 7.0, 8.0],
+		)
+		.push_layer_with(
+			0.75,
+			BlendMode::Luminosity,
+			Some(LayerEffect::Blur { radius: 6.0 }),
+		)
+		.pop_layer();
+
+	let ops = vec![CanvasOp::SetScene { scene }];
+	let bytes = encode_ops(&ops);
+	let decoded = decode_ops(&bytes).expect("round-trip rich LK2D ops");
+	assert_eq!(decoded, ops);
+}
