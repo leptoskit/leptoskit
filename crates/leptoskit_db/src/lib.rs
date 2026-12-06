@@ -178,6 +178,8 @@ pub use expr::ConflictTarget;
 #[cfg(feature = "server")]
 pub use expr::Contained;
 #[cfg(feature = "server")]
+pub use expr::CountDistinct;
+#[cfg(feature = "server")]
 pub use expr::Expr;
 #[cfg(feature = "server")]
 pub use expr::Max;

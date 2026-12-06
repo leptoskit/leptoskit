@@ -365,6 +365,103 @@ async fn operators_disable_with_a_reason_and_an_end() {
 }
 
 #[tokio::test]
+async fn operators_page_through_accounts_sign_them_out_and_sum_up() {
+	let cluster = PostgresCluster::start();
+
+	for db in databases(cluster.as_ref()).await {
+		let mailbox = Mailbox::new();
+		let auth = auth(&db, &mailbox);
+		let ada = sign_in(&auth, &mailbox, "ada@example.com").await;
+		let ada_id = ada.session.account_id;
+		let grace = sign_in(&auth, &mailbox, "grace@example.org").await;
+		let support = sign_in(&auth, &mailbox, "support@notes.example").await;
+		let operator = auth.operator(&support.signed_in()).await.unwrap();
+
+		// Newest first, and the next page starts after the last one listed.
+		let newest = operator.search("").await.unwrap();
+		assert_eq!(
+			newest.iter().map(|found| found.id).collect::<Vec<_>>(),
+			[support.session.account_id, grace.session.account_id, ada_id]
+		);
+		let next = operator
+			.search_before("", Some(newest[0].id))
+			.await
+			.unwrap();
+		assert_eq!(next.len(), 2);
+		assert_eq!(next[0].id, grace.session.account_id);
+		assert!(
+			operator
+				.search_before("", Some(ada_id))
+				.await
+				.unwrap()
+				.is_empty()
+		);
+		let example = operator
+			.search_before("example.", Some(grace.session.account_id))
+			.await
+			.unwrap();
+		assert_eq!(
+			example.iter().map(|found| found.id).collect::<Vec<_>>(),
+			[ada_id]
+		);
+		assert!(
+			operator
+				.search_before(&ada_id.to_string(), Some(ada_id))
+				.await
+				.unwrap()
+				.is_empty()
+		);
+
+		// Signing someone out everywhere ends each session they have, and
+		// the trail names the operator.
+		let again = sign_in(&auth, &mailbox, "ada@example.com").await;
+		assert_eq!(
+			operator
+				.sign_out_everywhere(ada_id, &request())
+				.await
+				.unwrap(),
+			2
+		);
+		assert_eq!(auth.resolve(&ada.token).await.unwrap(), None);
+		assert_eq!(auth.resolve(&again.token).await.unwrap(), None);
+		let revoked = events(&db, ada_id)
+			.await
+			.into_iter()
+			.rfind(|event| event.kind == EventKind::SessionRevoked)
+			.unwrap();
+		assert_eq!(revoked.actor_id, Some(support.session.account_id));
+		assert!(matches!(
+			operator
+				.sign_out_everywhere(support.session.account_id, &request())
+				.await,
+			Err(AuthError::OperatorRefused(_))
+		));
+
+		// The app at a glance.
+		let summary = operator.summary().await.unwrap();
+		assert_eq!(
+			(
+				summary.accounts,
+				summary.signed_up,
+				summary.active,
+				summary.days
+			),
+			(3, 3, 3, 30)
+		);
+		// Passkeys too with the `passkey` feature, as the app has an origin.
+		assert_eq!(summary.methods[0], "email");
+		assert!(
+			summary
+				.methods
+				.iter()
+				.all(|method| method == "email" || method == "passkey")
+		);
+		assert!(summary.providers.is_empty());
+		assert!(!summary.second_step_required && !summary.organizations);
+	}
+}
+
+#[tokio::test]
 async fn changes_need_the_operator_to_have_proved_it_lately() {
 	let cluster = PostgresCluster::start();
 

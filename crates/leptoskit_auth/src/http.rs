@@ -223,11 +223,12 @@ impl Auth {
 	/// | `POST /auth/wallets/update`          | label, public, signs in ([`UpdateWallet`])          |
 	/// | `POST /auth/wallets/unlink`          | unlinks one ([`UnlinkWallet`])                      |
 	/// | `POST /auth/wallets/sign-in/…`       | signs in: `options`, then it ([`WalletSignIn`])     |
+	/// | `GET /auth/operator/summary`         | the app's sign-in at a glance ([`AuthSummary`])    |
 	/// | `GET /auth/operator/accounts`        | an operator's search ([`AccountSummary`])          |
 	/// | `GET /auth/operator/accounts/{id}`   | an account, to an operator ([`AccountOverview`])   |
 	/// | `GET /auth/operator/accounts/{id}/…` | `activity`, a page at a time ([`Activity`])        |
 	/// | `POST /auth/operator/…/{id}/disable` | disables one ([`DisableAccount`])                  |
-	/// | `POST /auth/operator/…/{id}/…`       | `enable`, `unlock`, `reset-two-step`, `delete`     |
+	/// | `POST /auth/operator/…/{id}/…`       | `enable`, `unlock`, `reset-two-step`, `sign-out`, `delete` |
 	///
 	/// The routes a way to sign in needs exist only while
 	/// [`AuthBuilder::sign_in_methods`](crate::AuthBuilder::sign_in_methods)
@@ -300,29 +301,7 @@ impl Auth {
 		let operated = self.has_operators();
 
 		if operated {
-			router = router
-				.route("/auth/operator/accounts", get(operator_search))
-				.route("/auth/operator/accounts/{id}", get(operator_overview))
-				.route(
-					"/auth/operator/accounts/{id}/activity",
-					get(operator_activity),
-				)
-				.route(
-					"/auth/operator/accounts/{id}/disable",
-					post(operator_disable),
-				)
-				.route("/auth/operator/accounts/{id}/enable", post(operator_enable))
-				.route("/auth/operator/accounts/{id}/unlock", post(operator_unlock))
-				.route(
-					"/auth/operator/accounts/{id}/reset-two-step",
-					post(operator_reset_two_step),
-				)
-				.route("/auth/operator/accounts/{id}/delete", post(operator_delete))
-				.route(
-					"/auth/operator/accounts/{id}/impersonate",
-					post(operator_impersonate),
-				)
-				.route("/auth/impersonate", get(impersonate));
+			router = operator_routes(router);
 		}
 
 		// Whether passwords and wallets work here, and which bot check runs,
@@ -1279,7 +1258,22 @@ async fn operator_search(
 	AsOperator(operator): AsOperator,
 	Query(query): Query<crate::AccountSearch>,
 ) -> Result<Json<Vec<crate::AccountSummary>>, AuthError> {
-	Ok(Json(operator.search(&query.q).await?))
+	Ok(Json(operator.search_before(&query.q, query.before).await?))
+}
+
+async fn operator_summary(
+	AsOperator(operator): AsOperator,
+) -> Result<Json<crate::AuthSummary>, AuthError> {
+	Ok(Json(operator.summary().await?))
+}
+
+async fn operator_sign_out(
+	AsOperator(operator): AsOperator,
+	Path(account): Path<Id<Account>>,
+	request: RequestInfo,
+) -> Result<StatusCode, AuthError> {
+	operator.sign_out_everywhere(account, &request).await?;
+	Ok(StatusCode::NO_CONTENT)
 }
 
 async fn operator_overview(
@@ -2876,6 +2870,38 @@ fn rpc_error(error: &AuthError) -> leptoskit_rpc::Error {
 }
 
 /// The `/auth/organizations` and `/auth/invitations` routes.
+/// The `/auth/operator` routes, and following an operator's link.
+fn operator_routes(router: Router<Auth>) -> Router<Auth> {
+	router
+		.route("/auth/operator/accounts", get(operator_search))
+		.route("/auth/operator/accounts/{id}", get(operator_overview))
+		.route(
+			"/auth/operator/accounts/{id}/activity",
+			get(operator_activity),
+		)
+		.route(
+			"/auth/operator/accounts/{id}/disable",
+			post(operator_disable),
+		)
+		.route("/auth/operator/accounts/{id}/enable", post(operator_enable))
+		.route("/auth/operator/accounts/{id}/unlock", post(operator_unlock))
+		.route(
+			"/auth/operator/accounts/{id}/reset-two-step",
+			post(operator_reset_two_step),
+		)
+		.route("/auth/operator/accounts/{id}/delete", post(operator_delete))
+		.route(
+			"/auth/operator/accounts/{id}/sign-out",
+			post(operator_sign_out),
+		)
+		.route("/auth/operator/summary", get(operator_summary))
+		.route(
+			"/auth/operator/accounts/{id}/impersonate",
+			post(operator_impersonate),
+		)
+		.route("/auth/impersonate", get(impersonate))
+}
+
 #[cfg(feature = "organizations")]
 fn organization_routes(router: Router<Auth>) -> Router<Auth> {
 	use axum::routing::patch;

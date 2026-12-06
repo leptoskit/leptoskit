@@ -193,7 +193,8 @@ impl<T: Table> Query<T> {
 
 	/// A total over the matching rows: [`Sum`](crate::Sum),
 	/// [`Avg`](crate::Avg), [`Min`](crate::Min), or [`Max`](crate::Max) of a
-	/// column. `None` when no row matches, as SQL returns.
+	/// column, `None` when no row matches, as SQL returns; or how many
+	/// different values it has, [`CountDistinct`](crate::CountDistinct).
 	///
 	/// ```ignore
 	/// let karma: Option<i64> = User::query()
@@ -208,11 +209,13 @@ impl<T: Table> Query<T> {
 	) -> Result<A::Output> {
 		let aggregate = total(T::columns());
 		let mut sql = Sql::new(connection.dialect());
-		sql.push("SELECT ")
-			.push(aggregate.sql())
-			.push("(")
-			.identifier(aggregate.column())
-			.push(")");
+		sql.push("SELECT ").push(aggregate.sql()).push("(");
+
+		if aggregate.distinct() {
+			sql.push("DISTINCT ");
+		}
+
+		sql.identifier(aggregate.column()).push(")");
 		// Postgres averages into `numeric`, which nothing here reads; a
 		// fraction is what the callers of `avg` want anyway.
 		if connection.dialect() == leptoskit_db_schema::Dialect::Postgres
