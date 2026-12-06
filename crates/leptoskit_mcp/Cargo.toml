@@ -1,0 +1,106 @@
+[package]
+name = "leptoskit_mcp"
+version = "0.4.0"
+authors.workspace = true
+categories = ["web-programming", "network-programming", "authentication"]
+edition.workspace = true
+homepage.workspace = true
+keywords = ["mcp", "ai", "agent", "oauth", "leptoskit"]
+license.workspace = true
+readme = "readme.md"
+repository.workspace = true
+rust-version.workspace = true
+description = "First-class Model Context Protocol (MCP) server, macros, hierarchical access levels, guides, and scoped Personal Access Tokens for leptoskit apps."
+
+[dependencies]
+axum = { workspace = true, optional = true, features = ["json"] }
+base64 = { workspace = true, optional = true }
+chrono = { workspace = true }
+getrandom = { workspace = true, optional = true }
+hex = { workspace = true, optional = true }
+http = { workspace = true, optional = true }
+inventory = { workspace = true, optional = true }
+leptoskit_auth = { workspace = true }
+leptoskit_config = { workspace = true, optional = true }
+leptoskit_db = { workspace = true }
+leptoskit_idp = { workspace = true, optional = true }
+leptoskit_log = { workspace = true, optional = true }
+leptoskit_mcp_macros = { workspace = true, optional = true }
+leptoskit_rpc = { workspace = true }
+parking_lot = { workspace = true, optional = true }
+schemars = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, optional = true, features = ["io-std", "io-util", "sync", "time"] }
+tower = { workspace = true, optional = true }
+url = { workspace = true, optional = true }
+uuid = { workspace = true, optional = true }
+
+[dev-dependencies]
+axum = { workspace = true, features = ["tokio"] }
+http = { workspace = true }
+http-body-util = "0.1"
+leptoskit_auth = { workspace = true, features = ["sqlite", "axum", "rpc"] }
+leptoskit_db = { workspace = true, features = ["sqlite"] }
+leptoskit_idp = { workspace = true, features = ["sqlite", "axum"] }
+leptoskit_rpc = { workspace = true, features = ["sqlite", "server", "ssr"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tower = { workspace = true, features = ["util"] }
+
+[features]
+default = []
+## Procedural macros: `#[mcp::tool]`, `#[mcp::hidden]`, `#[mcp::resource]`,
+## and `#[mcp::prompt]`.
+macros = ["dep:leptoskit_mcp_macros"]
+## The MCP server runtime: owned `2026-07-28` + legacy stateless JSON-RPC
+## dispatcher, Axum Streamable HTTP router, `stdio` transport, audit sink,
+## spec export, and `testing::TestClient`.
+server = [
+	"macros",
+	"leptoskit_mcp_macros/server",
+	"dep:axum",
+	"dep:base64",
+	"dep:getrandom",
+	"dep:hex",
+	"dep:http",
+	"dep:inventory",
+	"dep:leptoskit_config",
+	"dep:leptoskit_idp",
+	"dep:leptoskit_log",
+	"dep:parking_lot",
+	"dep:tokio",
+	"dep:tower",
+	"dep:url",
+	"dep:uuid",
+	"leptoskit_auth/server",
+	"leptoskit_auth/axum",
+	"leptoskit_auth/rpc",
+	"leptoskit_db/server",
+	"leptoskit_idp/server",
+	"leptoskit_idp/axum",
+	"leptoskit_rpc/server",
+	"leptoskit_rpc/ssr",
+]
+## Database-backed RPC bridge, `leptoskit_idp` OAuth 2.1, and scoped Personal
+## Access Tokens on Postgres.
+postgres = [
+	"server",
+	"leptoskit_db/postgres",
+	"leptoskit_auth/postgres",
+	"leptoskit_idp/postgres",
+	"leptoskit_rpc/postgres",
+]
+## Database-backed RPC bridge, `leptoskit_idp` OAuth 2.1, and scoped Personal
+## Access Tokens on SQLite.
+sqlite = [
+	"server",
+	"leptoskit_db/sqlite",
+	"leptoskit_auth/sqlite",
+	"leptoskit_idp/sqlite",
+	"leptoskit_rpc/sqlite",
+]
+
+[lints]
+workspace = true
