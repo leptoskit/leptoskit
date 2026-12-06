@@ -28,6 +28,7 @@ pub mod deployment;
 pub mod extension;
 pub mod graph;
 pub mod infra;
+pub mod mcp;
 pub mod migration;
 pub mod publish;
 #[cfg(feature = "schema")]
@@ -47,6 +48,16 @@ pub use cloud::CloudConfig;
 pub use extension::Browser;
 pub use extension::ContentScript;
 pub use extension::ExtensionConfig;
+pub use mcp::CustomMcpPluginConfig;
+pub use mcp::GoogleMcpConfig;
+pub use mcp::McpAuthMode;
+pub use mcp::McpConfig;
+pub use mcp::McpExpose;
+pub use mcp::McpPluginsConfig;
+pub use mcp::McpProvidersConfig;
+pub use mcp::McpScopeVisibility;
+pub use mcp::OpenAiMcpConfig;
+pub use mcp::ProviderExtras;
 pub use publish::PublishConfig;
 pub use services::ResolvedService;
 pub use services::ServiceConfig;
@@ -106,6 +117,10 @@ pub struct LeptoskitConfig {
 	/// The published RPC: what `leptoskit rpc` describes and generates
 	/// clients for.
 	pub rpc: RpcConfig,
+	/// Model Context Protocol server and AI provider plugin generation.
+	/// Present when the app sets `[mcp]`.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub mcp: Option<McpConfig>,
 	/// File routes. The router is on when the table is present, even empty.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub router: Option<RouterConfig>,
@@ -173,6 +188,7 @@ impl Default for LeptoskitConfig {
 			native: NativeConfig::default(),
 			codepush: CodePushConfig::default(),
 			rpc: RpcConfig::default(),
+			mcp: None,
 			router: None,
 			l10n: None,
 			db: None,
@@ -4317,6 +4333,26 @@ pub struct AuthIdpConfig {
 	/// `*.example.com` for every host under a domain. Any host when empty.
 	#[serde(skip_serializing_if = "Vec::is_empty")]
 	pub client_document_hosts: Vec<String>,
+	/// Additional custom URL schemes allowed for desktop OAuth redirect URIs,
+	/// beyond the built-in editor schemes (`cursor`, `vscode`,
+	/// `vscode-insiders`, `windsurf`) and RFC 8252 reverse-domain schemes.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub redirect_schemes: Vec<String>,
+	/// Number of trusted reverse-proxy hops in front of `/oauth/*` when reading
+	/// client IPs from `X-Forwarded-For` for per-IP OAuth rate limits. `0`
+	/// (the default) uses `Auth`'s configured IP resolution / peer address.
+	#[serde(default, skip_serializing_if = "is_zero_u8")]
+	pub trusted_proxy_hops: u8,
+	/// Enforces per-IP OAuth endpoint rate limits (`60/m` register, `30/m`
+	/// authorize, `600/m` token, `120/m` revoke). Defaults to `true`.
+	#[serde(default = "default_true", skip_serializing_if = "is_true")]
+	pub oauth_rate_limits: bool,
+	/// Allows confidential clients whose registered redirect URIs are all
+	/// Google's `oauth-redirect*.googleusercontent.com` to keep a single
+	/// non-rotating refresh token, as Gemini Connected Apps requires. Public
+	/// and CIMD clients always rotate. Defaults to `true`.
+	#[serde(default = "default_true", skip_serializing_if = "is_true")]
+	pub gemini_non_rotating_refresh: bool,
 }
 
 impl Default for AuthIdpConfig {
@@ -4341,6 +4377,10 @@ impl Default for AuthIdpConfig {
 			registration_token_env: None,
 			client_documents: false,
 			client_document_hosts: Vec::new(),
+			redirect_schemes: Vec::new(),
+			trusted_proxy_hops: 0,
+			oauth_rate_limits: true,
+			gemini_non_rotating_refresh: true,
 		}
 	}
 }
@@ -4404,8 +4444,62 @@ impl AuthIdpConfig {
 			);
 		}
 
-		None
+		if self.trusted_proxy_hops > 16 {
+			return Some("auth.idp.trusted_proxy_hops must be at most 16".to_owned());
+		}
+
+		validate_idp_redirect_schemes(&self.redirect_schemes)
 	}
+}
+
+/// Schemes that can never be added to `auth.idp.redirect_schemes`.
+const BLOCKED_REDIRECT_SCHEMES: [&str; 13] = [
+	"http",
+	"https",
+	"javascript",
+	"data",
+	"file",
+	"about",
+	"blob",
+	"vbscript",
+	"intent",
+	"ms-settings",
+	"tel",
+	"mailto",
+	"ftp",
+];
+
+fn validate_idp_redirect_schemes(schemes: &[String]) -> Option<String> {
+	for raw in schemes {
+		let scheme = raw.trim().to_ascii_lowercase();
+		let mut chars = scheme.chars();
+		let valid_syntax = chars.next().is_some_and(|first| first.is_ascii_lowercase())
+			&& chars.all(|ch| {
+				ch.is_ascii_lowercase() || ch.is_ascii_digit() || matches!(ch, '+' | '-' | '.')
+			});
+
+		if !valid_syntax {
+			return Some(format!(
+				"auth.idp.redirect_schemes `{raw}` must be a valid URL scheme such as \"zed\""
+			));
+		}
+
+		if BLOCKED_REDIRECT_SCHEMES.contains(&scheme.as_str()) {
+			return Some(format!(
+				"auth.idp.redirect_schemes `{raw}` is not allowed as a custom redirect scheme"
+			));
+		}
+	}
+
+	None
+}
+
+#[allow(
+	clippy::trivially_copy_pass_by_ref,
+	reason = "serde skip_serializing_if passes a reference"
+)]
+const fn is_zero_u8(value: &u8) -> bool {
+	*value == 0
 }
 
 /// How sign-in email is sent: over SMTP, or as a signed webhook to a URL
@@ -4795,6 +4889,25 @@ impl LeptoskitConfig {
 
 		if let Some(problem) = self.auth.as_ref().and_then(AuthConfig::problem) {
 			return Err(ConfigError::InvalidAuth(problem));
+		}
+
+		if let Some(mcp) = &self.mcp {
+			if let Some(problem) = mcp.problem() {
+				return Err(ConfigError::InvalidMcp(problem));
+			}
+
+			if mcp.enabled
+				&& mcp.auth.requires_idp()
+				&& self
+					.auth
+					.as_ref()
+					.and_then(|auth| auth.idp.as_ref())
+					.is_none()
+			{
+				return Err(ConfigError::InvalidMcp(
+					"mcp.auth requires an [auth.idp] table in leptoskit.toml".to_owned(),
+				));
+			}
 		}
 
 		let graph = deployment::compile(self).map_err(ConfigError::InvalidInfra)?;
@@ -5397,6 +5510,9 @@ pub enum ConfigError {
 	/// `[auth]` can't work as written.
 	#[error("invalid [auth]: {0}")]
 	InvalidAuth(String),
+	/// `[mcp]` can't work as written.
+	#[error("invalid [mcp]: {0}")]
+	InvalidMcp(String),
 	/// `[theme]` can't work as written.
 	#[error("invalid [theme]: {0}")]
 	InvalidTheme(String),

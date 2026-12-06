@@ -61,6 +61,49 @@ pub struct ConsentDecision {
 	pub request: String,
 	/// Whether the person allowed it.
 	pub approve: bool,
+	/// Optional narrowed scopes the person chose to grant (for example,
+	/// downgrading from write access to read-only). When `None`, every
+	/// requested scope is granted; when `Some`, must be a non-empty subset
+	/// of the requested scopes.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub scopes: Option<Vec<String>>,
+}
+
+impl ConsentDecision {
+	/// Approves the consent request with every scope the app asked for.
+	#[must_use]
+	pub fn approve(request: impl Into<String>) -> Self {
+		Self {
+			request: request.into(),
+			approve: true,
+			scopes: None,
+		}
+	}
+
+	/// Approves the consent request with a narrowed subset of the requested
+	/// scopes.
+	#[must_use]
+	pub fn approve_scopes<I, S>(request: impl Into<String>, scopes: I) -> Self
+	where
+		I: IntoIterator<Item = S>,
+		S: Into<String>,
+	{
+		Self {
+			request: request.into(),
+			approve: true,
+			scopes: Some(scopes.into_iter().map(Into::into).collect()),
+		}
+	}
+
+	/// Refuses the consent request, sending `access_denied` back to the app.
+	#[must_use]
+	pub fn deny(request: impl Into<String>) -> Self {
+		Self {
+			request: request.into(),
+			approve: false,
+			scopes: None,
+		}
+	}
 }
 
 /// The answer to `POST /oauth/consent`: where to send the browser next,

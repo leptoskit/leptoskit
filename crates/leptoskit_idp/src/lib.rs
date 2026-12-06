@@ -97,6 +97,8 @@ pub use authorize::AuthorizeRequest;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use clients::ClientCredentials;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use clients::DEFAULT_DESKTOP_REDIRECT_SCHEMES;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use documents::ClientDocuments;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use documents::FetchDocument;
@@ -142,6 +144,8 @@ pub use leptoskit_rpc::scopes;
 pub use registration::ClientMetadata;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use registration::ClientRegistration;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use registration::DEFAULT_UNUSED_DCR_TTL;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use secrets::ClientSecret;
 pub use tables::*;

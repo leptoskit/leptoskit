@@ -153,6 +153,11 @@ pub struct Delegation {
 	pub client_id: String,
 	/// What they let it do.
 	pub scopes: Vec<String>,
+	/// Stable identifier for this delegated grant or credential (such as an
+	/// OAuth token family ID or a Personal Access Token ID), used to keep
+	/// RPC rate limits and mutation idempotency receipts isolated per grant
+	/// instead of colliding on the nil session ID.
+	pub grant_id: Option<String>,
 }
 
 impl Auth {
@@ -2856,6 +2861,21 @@ async fn wallet_sign_in(
 	Ok(response)
 }
 
+/// Derives a stable, isolated RPC caller key for a delegated request so
+/// separate users, grants, and machine clients never collide on the nil
+/// session ID used by delegated `SignedIn` records.
+#[cfg(feature = "rpc")]
+fn delegated_caller(delegation: &Delegation, signed_in: Option<&SignedIn>) -> String {
+	if let Some(grant_id) = delegation.grant_id.as_deref().filter(|id| !id.is_empty()) {
+		return format!("delegation:{grant_id}");
+	}
+
+	match signed_in {
+		Some(me) => format!("delegation:{}:{}", delegation.client_id, me.account),
+		None => format!("client:{}", delegation.client_id),
+	}
+}
+
 /// Queries and mutations run as the signed-in person: the session the
 /// layer resolved for the request, or, when the layer didn't run, the
 /// request's own cookie or bearer token. Each session's idempotency keys are
@@ -2881,7 +2901,11 @@ impl leptoskit_rpc::Identify for Auth {
 					.map_err(|error| rpc_error(&error))?
 			};
 
-			let caller = current.signed_in.as_ref().map(|me| me.session.to_string());
+			let caller = if let Some(delegation) = &current.delegation {
+				Some(delegated_caller(delegation, current.signed_in.as_ref()))
+			} else {
+				current.signed_in.as_ref().map(|me| me.session.to_string())
+			};
 			let mut context = crate::context(current.signed_in);
 			if caller.is_some()
 				&& let Some(token) = current.token

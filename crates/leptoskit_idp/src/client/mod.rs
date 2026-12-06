@@ -9,7 +9,7 @@
 //!
 //! let request = use_consent(move || handle.get());          // the app asking, and what for
 //! let decide = use_mutation(decide_consent());
-//! decide.mutate(ConsentDecision { request: handle.get(), approve: true });
+//! decide.mutate(ConsentDecision::approve(handle.get()));
 //! // then navigate to the answer's `redirect_to`
 //!
 //! let apps = use_connected_apps();                         // what they've connected

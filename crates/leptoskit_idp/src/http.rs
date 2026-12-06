@@ -87,8 +87,19 @@ const ENDPOINTS: [&str; 9] = [
 /// `GET`, which carries the session cookie and passes the same-site check.
 const FORM_POSTS: [&str; 2] = ["/oauth/authorize", "/oauth/end_session"];
 
-/// The largest form body the layer reads from a cross-site post.
+/// The largest form or JSON body accepted on `/oauth/*` endpoints before
+/// parsing or authentication: 64 KiB.
 const MAX_FORM: usize = 64 * 1024;
+
+/// Per-IP rate limits on `/oauth/*` endpoints when `oauth_rate_limits` is on.
+const REGISTER_IP_LIMIT: leptoskit_auth::Limit =
+	leptoskit_auth::Limit::new(60, std::time::Duration::from_mins(1));
+const AUTHORIZE_IP_LIMIT: leptoskit_auth::Limit =
+	leptoskit_auth::Limit::new(30, std::time::Duration::from_mins(1));
+const TOKEN_IP_LIMIT: leptoskit_auth::Limit =
+	leptoskit_auth::Limit::new(600, std::time::Duration::from_mins(1));
+const REVOKE_IP_LIMIT: leptoskit_auth::Limit =
+	leptoskit_auth::Limit::new(120, std::time::Duration::from_mins(1));
 
 /// Where an endpoint's request came from, which the layer works out before
 /// the session layer would.
@@ -141,7 +152,9 @@ impl Idp {
 				.route("/oauth/apps/delete", post(delete_app));
 		}
 
-		router.with_state(self.clone())
+		router
+			.layer(axum::middleware::from_fn(limit_oauth_router_body))
+			.with_state(self.clone())
 	}
 
 	/// The layer that serves what other apps' servers and browsers call,
@@ -308,13 +321,7 @@ where
 				let mut response = if preflight {
 					StatusCode::NO_CONTENT.into_response()
 				} else {
-					let source = Source(idp.inner.auth.request_info(&request));
-					request.extensions_mut().insert(source);
-					let Ok(response) = endpoints
-						.oneshot(request)
-						.await
-						.map_err(|never: Infallible| never);
-					response
+					serve_idp_endpoint(&idp, endpoints, request).await
 				};
 
 				allow_any_origin(response.headers_mut(), preflight);
@@ -390,6 +397,145 @@ where
 	}
 }
 
+/// Handles one `/oauth/*` or `/.well-known/*` endpoint served directly by
+/// [`IdpLayer`]: enforces the pre-auth 64 KiB body cap, resolves the client IP
+/// (honoring `trusted_proxy_hops`), and checks per-IP OAuth rate limits before
+/// invoking the endpoint router.
+async fn serve_idp_endpoint(idp: &Idp, endpoints: Router, request: Request<Body>) -> Response {
+	let request = match enforce_oauth_body_limit(request).await {
+		Ok(request) => request,
+		Err(response) => return *response,
+	};
+	let mut info = idp.inner.auth.request_info(&request);
+	if let Some(ip) = forwarded_client_ip(request.headers(), idp.inner.trusted_proxy_hops) {
+		info.ip = Some(ip);
+	}
+	if let Some(response) = check_oauth_rate_limit(idp, request.uri().path(), &info).await {
+		return response;
+	}
+	let mut request = request;
+	request.extensions_mut().insert(Source(info));
+	let Ok(response) = endpoints
+		.oneshot(request)
+		.await
+		.map_err(|never: Infallible| never);
+	response
+}
+
+/// Middleware enforcing the pre-auth 64 KiB body cap on [`Idp::router`] routes.
+async fn limit_oauth_router_body(request: Request<Body>, next: axum::middleware::Next) -> Response {
+	match enforce_oauth_body_limit(request).await {
+		Ok(request) => next.run(request).await,
+		Err(response) => *response,
+	}
+}
+
+/// Rejects any `/oauth/*` request whose body exceeds [`MAX_FORM`] (64 KiB)
+/// before deserialization or authentication: `413 Payload Too Large` on token,
+/// registration, and management endpoints, `400 invalid_request` on
+/// `/oauth/par`, and delegating browser `FORM_POSTS` to `form_post`'s own 64 KiB
+/// HTML error page.
+async fn enforce_oauth_body_limit(request: Request<Body>) -> Result<Request<Body>, Box<Response>> {
+	let path = request.uri().path();
+	if request.method() == Method::POST && FORM_POSTS.contains(&path) {
+		return Ok(request);
+	}
+
+	let reject = |path: &str| {
+		Box::new(if path == "/oauth/par" {
+			json_error(&IdpError::invalid_request(format!(
+				"request body exceeds {MAX_FORM} bytes"
+			)))
+		} else {
+			payload_too_large()
+		})
+	};
+
+	if let Some(length) = request
+		.headers()
+		.get(header::CONTENT_LENGTH)
+		.and_then(|value| value.to_str().ok())
+		.and_then(|value| value.parse::<usize>().ok())
+		&& length > MAX_FORM
+	{
+		return Err(reject(path));
+	}
+
+	let path = path.to_owned();
+	let (parts, body) = request.into_parts();
+	let Ok(bytes) = axum::body::to_bytes(body, MAX_FORM).await else {
+		return Err(reject(&path));
+	};
+	Ok(Request::from_parts(parts, Body::from(bytes)))
+}
+
+fn payload_too_large() -> Response {
+	no_store(
+		(
+			StatusCode::PAYLOAD_TOO_LARGE,
+			Json(OAuthError {
+				error: "invalid_request".to_owned(),
+				error_description: Some(format!("request body exceeds {MAX_FORM} bytes")),
+			}),
+		)
+			.into_response(),
+	)
+}
+
+/// Parses `X-Forwarded-For` right-to-left when `trusted_proxy_hops > 0`,
+/// picking the client IP just before the trusted proxy chain.
+fn forwarded_client_ip(headers: &HeaderMap, trusted_proxy_hops: u8) -> Option<std::net::IpAddr> {
+	if trusted_proxy_hops == 0 {
+		return None;
+	}
+
+	let mut ips: Vec<std::net::IpAddr> = Vec::new();
+	for value in headers.get_all("x-forwarded-for") {
+		let Ok(text) = value.to_str() else {
+			continue;
+		};
+		for part in text.split(',') {
+			if let Ok(ip) = part.trim().parse::<std::net::IpAddr>() {
+				ips.push(ip);
+			}
+		}
+	}
+
+	let skip = usize::from(trusted_proxy_hops).saturating_sub(1);
+	if ips.len() <= skip {
+		return ips.first().copied();
+	}
+	ips.get(ips.len() - 1 - skip).copied()
+}
+
+/// Enforces per-IP OAuth endpoint rate limits when enabled on `idp`.
+async fn check_oauth_rate_limit(idp: &Idp, path: &str, info: &RequestInfo) -> Option<Response> {
+	if !idp.inner.oauth_rate_limits {
+		return None;
+	}
+
+	let (bucket, limit) = oauth_limit_for(path)?;
+	let source = info
+		.ip
+		.map_or_else(|| "unknown".to_owned(), |ip| ip.to_string());
+	idp.inner
+		.auth
+		.limit_attempts(bucket, &source, limit)
+		.await
+		.err()
+		.map(|error| json_error(&IdpError::Auth(error)))
+}
+
+fn oauth_limit_for(path: &str) -> Option<(&'static str, leptoskit_auth::Limit)> {
+	match path {
+		"/oauth/register" => Some(("idp:ip:register", REGISTER_IP_LIMIT)),
+		"/oauth/authorize" => Some(("idp:ip:authorize", AUTHORIZE_IP_LIMIT)),
+		"/oauth/token" => Some(("idp:ip:token", TOKEN_IP_LIMIT)),
+		"/oauth/revoke" => Some(("idp:ip:revoke", REVOKE_IP_LIMIT)),
+		_ => None,
+	}
+}
+
 /// Lets a request reach `resource`, one of the app's own servers, when it
 /// carries a token for that server, as whoever the token acts for. Without
 /// one, or with any other token, it's refused, pointing at the server's
@@ -443,6 +589,7 @@ fn delegate(request: &mut Request<Body>, access: AccessToken) {
 		signed_in: access.signed_in(),
 		client_id: access.client_id.clone(),
 		scopes: access.scopes.clone(),
+		grant_id: Some(access.family.to_string()),
 	});
 	request.extensions_mut().insert(access);
 }
@@ -795,9 +942,17 @@ where
 async fn authorize(
 	State(idp): State<Idp>,
 	current: Option<Extension<CurrentSession>>,
-	info: RequestInfo,
+	headers: HeaderMap,
+	mut info: RequestInfo,
 	query: Result<Query<AuthorizeRequest>, QueryRejection>,
 ) -> Response {
+	if let Some(ip) = forwarded_client_ip(&headers, idp.inner.trusted_proxy_hops) {
+		info.ip = Some(ip);
+	}
+	if let Some(response) = check_oauth_rate_limit(&idp, "/oauth/authorize", &info).await {
+		return response;
+	}
+
 	let Ok(Query(request)) = query else {
 		return error_page(&IdpError::invalid_request(
 			"the sign-in link's parameters are malformed or repeated",
@@ -851,7 +1006,13 @@ async fn decide(
 	};
 
 	match idp
-		.decide(me, &decision.request, decision.approve, &info)
+		.decide_with_scopes(
+			me,
+			&decision.request,
+			decision.approve,
+			decision.scopes.as_deref(),
+			&info,
+		)
 		.await
 	{
 		Ok(redirect_to) => no_store(Json(ConsentRedirect { redirect_to }).into_response()),

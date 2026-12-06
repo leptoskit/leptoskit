@@ -1105,7 +1105,32 @@ fn check_attributes(kind: OperationKind, function: &ItemFn) -> syn::Result<()> {
 		));
 	}
 
+	if let Some(mcp_attr) = function.attrs.iter().find(|attr| is_mcp_attribute(attr)) {
+		return Err(syn::Error::new_spanned(
+			mcp_attr,
+			format!(
+				"put #[mcp::...] above #[rpc::{attribute}], so it sees the operation it decorates"
+			),
+		));
+	}
+
 	Ok(())
+}
+
+/// Whether `attr` is an MCP decorator such as `#[mcp::tool]` or `#[mcp::hidden]`.
+fn is_mcp_attribute(attr: &Attribute) -> bool {
+	let segments: Vec<String> = attr
+		.path()
+		.segments
+		.iter()
+		.map(|segment| segment.ident.to_string())
+		.collect();
+	let names: Vec<&str> = segments.iter().map(String::as_str).collect();
+	matches!(
+		names.as_slice(),
+		["mcp" | "leptoskit_mcp", "tool" | "hidden" | "app"]
+			| ["leptoskit", "mcp", "tool" | "hidden" | "app"]
+	)
 }
 
 /// Whether `ty` is `rpc::Failed<…>`: a mutation taking only one is a job's
