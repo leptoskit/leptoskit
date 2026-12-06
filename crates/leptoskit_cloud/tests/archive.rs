@@ -4,6 +4,8 @@
 #![cfg(unix)]
 
 use std::fs;
+use std::io::Read as _;
+use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::fs::symlink;
 use std::path::Path;
@@ -12,6 +14,7 @@ use std::time::Duration;
 use std::time::SystemTime;
 
 use flate2::Compression;
+use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use leptoskit_cloud::archive::Digest;
 use leptoskit_cloud::archive::Limits;
@@ -544,4 +547,255 @@ fn the_destination_must_be_empty() {
 		"{result:?}"
 	);
 	assert!(!parent.path().join("out/a").exists());
+}
+
+/// Byte limits small enough that a bypass is visible at fixture scale,
+/// the way the audit's demonstration sized them.
+fn fixture_limits() -> Limits {
+	Limits {
+		max_files: 10,
+		max_bytes: 1024,
+		max_file_bytes: 512,
+	}
+}
+
+/// One entry whose header can say anything a hostile client's can: `size`
+/// and `payload` need not agree, a directory or symlink may carry a
+/// payload `tar::Builder` would never write, and PAX or GNU records can
+/// say what the ustar header hides.
+fn raw_entry(
+	kind: tar::EntryType,
+	name: &str,
+	link_name: &str,
+	size: u64,
+	payload: &[u8],
+) -> Vec<u8> {
+	let mut header = tar::Header::new_ustar();
+	let old = header.as_old_mut();
+	old.name.fill(0);
+	old.name[..name.len()].copy_from_slice(name.as_bytes());
+	old.linkname.fill(0);
+	old.linkname[..link_name.len()].copy_from_slice(link_name.as_bytes());
+	header.set_entry_type(kind);
+	header.set_mode(0o644);
+	header.set_size(size);
+	header.set_cksum();
+
+	let mut bytes = header.as_bytes().to_vec();
+	bytes.extend_from_slice(payload);
+	bytes.resize(bytes.len() + (512 - payload.len() % 512) % 512, 0);
+	bytes
+}
+
+/// One PAX record: the record's own length, then `key=value`, then a
+/// newline, as PAX headers spell their extensions.
+fn pax_record(key: &str, value: &str) -> Vec<u8> {
+	let mut length = key.len() + value.len() + 3;
+	length += length.to_string().len();
+	format!("{length} {key}={value}\n").into_bytes()
+}
+
+/// Packs `entries` as one gzipped tar, ending with the two zero blocks a
+/// tar ends with.
+fn gzipped_tar(entries: &[Vec<u8>]) -> Vec<u8> {
+	let mut bytes = Vec::new();
+
+	for entry in entries {
+		bytes.extend_from_slice(entry);
+	}
+
+	bytes.extend_from_slice(&[0; 1024]);
+
+	let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+	encoder.write_all(&bytes).unwrap();
+	encoder.finish().unwrap()
+}
+
+/// The fixture's true decompressed length, so a refusal can be judged
+/// against what the stream really carried.
+fn decompressed_len(archive: &[u8]) -> u64 {
+	let mut plain = Vec::new();
+	GzDecoder::new(archive).read_to_end(&mut plain).unwrap();
+	plain.len() as u64
+}
+
+/// Whatever happened, the destination held nothing and nothing appeared
+/// beside it.
+fn assert_nothing_written(parent: &TempDir) {
+	let written: Vec<String> = fs::read_dir(parent.path().join("out"))
+		.unwrap()
+		.map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+		.collect();
+	assert!(written.is_empty(), "left on disk: {written:?}");
+	assert_contained(parent);
+}
+
+/// A GNU long-link record and a PAX header whose payloads `tar` buffers
+/// whole before the unpacker's loop sees the one entry the archive yields
+/// inflate the decompressed stream past the byte limit: the entry the loop
+/// would see is within every limit, so only a bound on the stream itself
+/// can refuse it.
+#[test]
+fn a_stream_that_inflates_past_the_byte_limit_is_refused() {
+	let limits = fixture_limits();
+	let long_payload = vec![b'a'; 64 * 1024];
+	let pax_payload = "20 mtime=1700000000\n".repeat(64 * 1024 / 20).into_bytes();
+	let entries = [
+		raw_entry(
+			tar::EntryType::GNULongLink,
+			"././@LongLink",
+			"",
+			long_payload.len() as u64,
+			&long_payload,
+		),
+		raw_entry(
+			tar::EntryType::XHeader,
+			"PaxHeader",
+			"",
+			pax_payload.len() as u64,
+			&pax_payload,
+		),
+		raw_entry(tar::EntryType::Regular, "ok.txt", "", 1, b"1"),
+	];
+	let archive = gzipped_tar(&entries);
+
+	let inflated = decompressed_len(&archive);
+	assert!(
+		inflated > limits.max_bytes,
+		"control: the stream inflates to {inflated} bytes, within the {}-byte budget",
+		limits.max_bytes
+	);
+
+	let parent = tempfile::tempdir().unwrap();
+	let result = unpack(archive.as_slice(), &parent.path().join("out"), &limits);
+	assert!(
+		matches!(&result, Err(UnpackError::TooInflated)),
+		"{result:?}"
+	);
+	assert_nothing_written(&parent);
+}
+
+/// An oversized GNU long-link record is refused before its payload is
+/// buffered whole, and a target the stream budget allows but no operating
+/// system could create (`PATH_MAX`) is refused with its own error instead
+/// of the link call's name-too-long failure.
+#[test]
+fn an_oversized_long_link_header_is_refused() {
+	let limits = fixture_limits();
+	let target = vec![b'a'; 1 << 21];
+	let entries = [
+		raw_entry(
+			tar::EntryType::GNULongLink,
+			"././@LongLink",
+			"",
+			target.len() as u64,
+			&target,
+		),
+		raw_entry(tar::EntryType::Symlink, "lnk", "", 0, &[]),
+		raw_entry(tar::EntryType::Regular, "ok3.txt", "", 1, b"1"),
+	];
+	let archive = gzipped_tar(&entries);
+
+	let inflated = decompressed_len(&archive);
+	assert!(
+		inflated > limits.max_bytes,
+		"control: the stream inflates to {inflated} bytes, within the {}-byte budget",
+		limits.max_bytes
+	);
+
+	let parent = tempfile::tempdir().unwrap();
+	let result = unpack(archive.as_slice(), &parent.path().join("out"), &limits);
+	assert!(
+		matches!(&result, Err(UnpackError::TooInflated)),
+		"{result:?}"
+	);
+	assert_nothing_written(&parent);
+
+	let target = vec![b'a'; 4096];
+	let entries = [
+		raw_entry(
+			tar::EntryType::GNULongLink,
+			"././@LongLink",
+			"",
+			target.len() as u64,
+			&target,
+		),
+		raw_entry(tar::EntryType::Symlink, "lnk", "", 0, &[]),
+		raw_entry(tar::EntryType::Regular, "ok3.txt", "", 1, b"1"),
+	];
+	let archive = gzipped_tar(&entries);
+	let parent = tempfile::tempdir().unwrap();
+	let result = unpack(archive.as_slice(), &parent.path().join("out"), &limits);
+	assert!(
+		matches!(&result, Err(UnpackError::Path { reason, .. }) if reason.contains("symlink target")),
+		"{result:?}"
+	);
+	assert_nothing_written(&parent);
+}
+
+/// A PAX `size` record that disagrees with the ustar header's zero makes
+/// `tar` carry four mebibytes the header-based size check never sees; the
+/// entry's real size counts toward the limits.
+#[test]
+fn a_pax_size_override_counts_toward_the_limits() {
+	let limits = fixture_limits();
+	let payload = vec![0_u8; 4 * 1024 * 1024];
+	let record = pax_record("size", "4194304");
+	let entries = [
+		raw_entry(
+			tar::EntryType::XHeader,
+			"PaxHeader",
+			"",
+			record.len() as u64,
+			&record,
+		),
+		raw_entry(tar::EntryType::Regular, "ok2.txt", "", 0, &payload),
+		raw_entry(tar::EntryType::Regular, "after.txt", "", 1, b"1"),
+	];
+	let archive = gzipped_tar(&entries);
+
+	let inflated = decompressed_len(&archive);
+	assert!(
+		inflated > limits.max_bytes,
+		"control: the stream inflates to {inflated} bytes, within the {}-byte budget",
+		limits.max_bytes
+	);
+
+	let parent = tempfile::tempdir().unwrap();
+	let result = unpack(archive.as_slice(), &parent.path().join("out"), &limits);
+	assert!(
+		matches!(&result, Err(UnpackError::FileTooLarge { path, bytes, .. }) if path == "ok2.txt" && *bytes == 4_194_304),
+		"{result:?}"
+	);
+	assert_nothing_written(&parent);
+}
+
+/// A directory entry whose header declares a four-mebibyte payload makes
+/// `tar` read the payload through to reach the next entry, past a byte
+/// limit the directory was never counted against; the declared payload
+/// counts toward the limits before anything is written.
+#[test]
+fn a_directory_s_declared_payload_counts_toward_the_limits() {
+	let limits = fixture_limits();
+	let payload = vec![0_u8; 4 * 1024 * 1024];
+	let entries = [
+		raw_entry(tar::EntryType::Directory, "big", "", 4_194_304, &payload),
+		raw_entry(tar::EntryType::Regular, "ok.txt", "", 1, b"1"),
+	];
+	let archive = gzipped_tar(&entries);
+
+	let inflated = decompressed_len(&archive);
+	assert!(
+		inflated > limits.max_bytes,
+		"control: the stream inflates to {inflated} bytes, within the {}-byte budget",
+		limits.max_bytes
+	);
+
+	let parent = tempfile::tempdir().unwrap();
+	let result = unpack(archive.as_slice(), &parent.path().join("out"), &limits);
+	assert!(
+		matches!(&result, Err(UnpackError::FileTooLarge { path, bytes, .. }) if path == "big" && *bytes == 4_194_304),
+		"{result:?}"
+	);
+	assert_nothing_written(&parent);
 }
