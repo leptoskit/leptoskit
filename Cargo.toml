@@ -429,6 +429,7 @@ leptoskit_watchos = { path = "crates/leptoskit_watchos", version = "0.4.0" }
 leptoskit_wearos = { path = "crates/leptoskit_wearos", version = "0.4.0" }
 leptoskit_web = { path = "crates/leptoskit_web", version = "0.4.0" }
 leptoskit_windows = { path = "crates/leptoskit_windows", version = "0.4.0" }
+leptoskit_wire = { path = "crates/leptoskit_wire", version = "0.4.0" }
 leptoskit_xr = { path = "crates/leptoskit_xr", version = "0.4.0" }
 leptoskit_yoga = { path = "crates/leptoskit_yoga", version = "0.4.0" }
 solana_kit_leptoskit = { path = "crates/solana_kit_leptoskit", version = "0.4.0" }
