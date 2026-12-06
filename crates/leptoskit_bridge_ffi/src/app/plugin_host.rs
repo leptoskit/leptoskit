@@ -249,6 +249,12 @@ impl PluginHost {
 		self.generation += 1;
 	}
 
+	/// Whether any off-thread worker or async plugin call is currently running.
+	#[must_use]
+	pub fn has_running(&self) -> bool {
+		!self.running.is_empty()
+	}
+
 	/// Cancels, starts, and completes plugin calls, and lets the guest read
 	/// the replies. Call it after each guest entry point and after the wake.
 	///
@@ -258,7 +264,21 @@ impl PluginHost {
 	/// # Errors
 	/// A guest trap while it reads replies.
 	pub fn pump<B: NativeBackend>(&mut self, host: &mut WasmHost<B>) -> Result<(), WasmError> {
+		self.pump_changed(host).map(|_| ())
+	}
+
+	/// Like [`Self::pump`], also reporting whether any plugin reply woke the
+	/// guest so poll-driven hosts (such as Windows and terminal runners) know
+	/// when to repaint or remount.
+	///
+	/// # Errors
+	/// A guest trap while it reads replies.
+	pub fn pump_changed<B: NativeBackend>(
+		&mut self,
+		host: &mut WasmHost<B>,
+	) -> Result<bool, WasmError> {
 		let mut answered = 0;
+		let mut woke = false;
 
 		loop {
 			self.cancel(host);
@@ -274,6 +294,7 @@ impl PluginHost {
 			}
 
 			if completed {
+				woke = true;
 				match host.wake_plugins() {
 					Ok(()) | Err(WasmError::MissingExport(_)) => {}
 					Err(error) => return Err(error),
@@ -283,11 +304,11 @@ impl PluginHost {
 			if answered >= PUMP_LIMIT {
 				(self.wake)();
 
-				return Ok(());
+				return Ok(woke);
 			}
 
 			if !completed {
-				return Ok(());
+				return Ok(woke);
 			}
 		}
 	}

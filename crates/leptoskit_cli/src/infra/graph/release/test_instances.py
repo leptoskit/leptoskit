@@ -338,6 +338,30 @@ class ExecutableReleases(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "changed beyond"):
             render_edge(template, previous, {})
 
+    def test_unit_order_starts_dependencies_before_dependents_and_rejects_invalid_lists(self):
+        request = self.request(unit="services.api")
+        db_binary = b"db-binary"
+        db_contract = copy.deepcopy(request["host"]["executables"]["services.api"])
+        db_contract["account"] = "lk-db"
+        db_contract["address"] = "127.0.0.1:9002"
+        db_contract["environment"]["PLAY_BIND"] = "127.0.0.1:9002"
+        db_contract["backend"] = {"mode": 0o755, "size": len(db_binary), "sha256": digest(db_binary)}
+        request["host"]["units"]["services.zdb"] = {}
+        request["host"]["executables"]["services.zdb"] = db_contract
+        request["backends"]["services.zdb"] = base64.b64encode(db_binary).decode()
+        # zdb sorts AFTER api alphabetically, so unit_order must force zdb first.
+        request["host"]["unit_order"] = ["services.zdb", "services.api"]
+        request["operation"] = digest(canonical(request["host"]))
+        self.deploy(request)
+
+        starts = [entry[1] for entry in self.runtime.processes.events if entry[0] == "start"]
+        self.assertEqual(starts[:2], [self.release("v1", "services.zdb"), self.release("v1", "services.api")])
+
+        invalid = copy.deepcopy(request)
+        invalid["host"]["unit_order"] = ["services.zdb"]
+        with self.assertRaisesRegex(ValueError, "unit_order must name every selected unit"):
+            self.machine.run(invalid)
+
 
 if __name__ == "__main__":
     unittest.main()

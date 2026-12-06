@@ -35,8 +35,17 @@ fn async_metadata() -> Metadata {
 	value
 }
 
-fn registry(config: &LeptoskitConfig, target: Target) -> Registry {
-	let mut registry = resolve_metadata(metadata("Plugin"), config).expect("registry");
+fn service_metadata() -> Metadata {
+	let mut value = metadata("Plugin");
+	value.packages[2].metadata = json!({"leptoskit": {"runtime": {
+		"name": "echo",
+		"rust-service-factory": "service"
+	}}});
+	value
+}
+
+fn registry_with(meta: Metadata, config: &LeptoskitConfig, target: Target) -> Registry {
+	let mut registry = resolve_metadata(meta, config).expect("registry");
 	registry
 		.select(target, config.native.missing_plugins)
 		.expect("select");
@@ -47,10 +56,10 @@ fn registry(config: &LeptoskitConfig, target: Target) -> Registry {
 fn required_missing_capability_fails_but_an_optional_omission_only_warns() {
 	let mut config = echo_config();
 	config.native.required_plugins = vec!["echo".into()];
-	let registry = registry(&config, Target::Tui);
+	let registry = registry_with(service_metadata(), &config, Target::Tui);
 
 	let error = enforce_required(&config, Target::Tui, &registry.plugins, &registry.missing)
-		.expect_err("the terminal cannot run plugins");
+		.expect_err("the terminal cannot run plugin services");
 	assert!(error.to_string().contains("plugin.echo"), "{error}");
 
 	config.native.required_plugins.clear();
@@ -68,7 +77,7 @@ fn an_optional_plugin_never_turns_missing_plugins_error_into_a_failure() {
 	let mut config = echo_config();
 	config.native.missing_plugins = MissingPlugins::Error;
 	config.native.optional_plugins = vec!["echo".into()];
-	let registry = resolve_metadata(metadata("Plugin"), &config).expect("registry");
+	let registry = resolve_metadata(service_metadata(), &config).expect("registry");
 
 	let (kept, missing) = select_for_target(
 		registry.plugins,
@@ -82,7 +91,7 @@ fn an_optional_plugin_never_turns_missing_plugins_error_into_a_failure() {
 
 	assert!(
 		select_for_target(
-			resolve_metadata(metadata("Plugin"), &echo_config())
+			resolve_metadata(service_metadata(), &echo_config())
 				.expect("registry")
 				.plugins,
 			Target::Tui,
@@ -92,6 +101,25 @@ fn an_optional_plugin_never_turns_missing_plugins_error_into_a_failure() {
 		.is_err(),
 		"an unlisted grant still fails"
 	);
+}
+
+#[test]
+fn windows_and_tui_support_sync_worker_and_async_rust_plugins() {
+	let config = async_config();
+	let registry = resolve_metadata(async_metadata(), &config).expect("registry");
+	for target in [Target::Windows, Target::Tui, Target::Linux] {
+		let contract = descriptor(&config, target, &registry.plugins, &registry.missing);
+		assert_eq!(
+			contract.state_of("plugin.echo"),
+			Some((&CapabilityState::Available, None)),
+			"{target:?}"
+		);
+		assert_eq!(
+			contract.state_of(CAP_HOST_PLUGIN_RUST_ASYNC),
+			Some((&CapabilityState::Available, None)),
+			"{target:?}"
+		);
+	}
 }
 
 #[test]

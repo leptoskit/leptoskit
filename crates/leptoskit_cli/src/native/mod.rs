@@ -194,7 +194,8 @@ impl Target {
 		matches!(
 			self,
 			Self::Macos
-				| Self::Ios | Self::IosSimulator
+				| Self::Ios
+				| Self::IosSimulator
 				| Self::Android
 				| Self::AndroidX86_64
 				| Self::Quest
@@ -985,6 +986,97 @@ pub(crate) fn install_ios_pods(root: &Path) -> Result<()> {
 	Ok(())
 }
 
+/// Checks whether `dir` looks like a JDK/JBR home containing `bin/java`.
+fn is_valid_java_home(dir: &Path) -> bool {
+	let java = if cfg!(windows) {
+		"bin/java.exe"
+	} else {
+		"bin/java"
+	};
+	dir.join(java).is_file()
+}
+
+/// Candidate Android Studio bundled JBR locations for the current host OS.
+fn android_studio_jbr_candidates() -> Vec<PathBuf> {
+	let mut candidates = Vec::new();
+	let home = std::env::var_os("HOME")
+		.or_else(|| std::env::var_os("USERPROFILE"))
+		.map(PathBuf::from);
+
+	if cfg!(target_os = "macos") {
+		candidates.push(PathBuf::from(
+			"/Applications/Android Studio.app/Contents/jbr/Contents/Home",
+		));
+		candidates.push(PathBuf::from(
+			"/Applications/Android Studio Preview.app/Contents/jbr/Contents/Home",
+		));
+		if let Some(home) = &home {
+			candidates
+				.push(home.join("Applications/Android Studio.app/Contents/jbr/Contents/Home"));
+			candidates.push(
+				home.join("Applications/Android Studio Preview.app/Contents/jbr/Contents/Home"),
+			);
+			let toolbox =
+				home.join("Library/Application Support/JetBrains/Toolbox/apps/AndroidStudio/ch-0");
+			if let Ok(entries) = std::fs::read_dir(toolbox) {
+				let mut versions: Vec<PathBuf> = entries
+					.flatten()
+					.map(|entry| {
+						entry
+							.path()
+							.join("Android Studio.app/Contents/jbr/Contents/Home")
+					})
+					.collect();
+				versions.sort();
+				versions.reverse();
+				candidates.extend(versions);
+			}
+		}
+	} else if cfg!(windows) {
+		if let Some(program_files) = std::env::var_os("ProgramFiles") {
+			candidates.push(PathBuf::from(program_files).join("Android/Android Studio/jbr"));
+		}
+		if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
+			candidates.push(PathBuf::from(local_app_data).join("Programs/Android Studio/jbr"));
+		}
+	} else {
+		candidates.push(PathBuf::from("/opt/android-studio/jbr"));
+		candidates.push(PathBuf::from("/usr/local/android-studio/jbr"));
+		if let Some(home) = &home {
+			candidates.push(home.join("android-studio/jbr"));
+			candidates.push(home.join(".local/share/JetBrains/Toolbox/apps/android-studio/jbr"));
+		}
+	}
+
+	candidates
+}
+
+/// Returns an Android Studio JBR path to set as `JAVA_HOME` when the current
+/// `JAVA_HOME` is unset or does not contain a `bin/java` executable.
+fn resolve_android_java_home(
+	current_java_home: Option<&Path>,
+	candidates: &[PathBuf],
+) -> Option<PathBuf> {
+	if current_java_home.is_some_and(is_valid_java_home) {
+		return None;
+	}
+
+	candidates
+		.iter()
+		.find(|candidate| is_valid_java_home(candidate))
+		.cloned()
+}
+
+/// Auto-detects Android Studio's bundled JBR when `JAVA_HOME` is unset or
+/// points to a missing/invalid directory.
+pub(crate) fn detect_android_java_home() -> Option<PathBuf> {
+	let current = std::env::var_os("JAVA_HOME")
+		.filter(|value| !value.is_empty())
+		.map(PathBuf::from);
+	let candidates = android_studio_jbr_candidates();
+	resolve_android_java_home(current.as_deref(), &candidates)
+}
+
 /// The Gradle wrapper invocation that assembles the generated Android host,
 /// and for an unsigned release, its App Bundle too.
 fn gradle_build(root: &Path, target: Target, release: bool, build_number: Option<u64>) -> Command {
@@ -998,6 +1090,10 @@ fn gradle_build(root: &Path, target: Target, release: bool, build_number: Option
 	command
 		.current_dir(&android)
 		.args(["--no-daemon", "--console=plain", "--quiet"]);
+
+	if let Some(java_home) = detect_android_java_home() {
+		command.env("JAVA_HOME", java_home);
+	}
 
 	if release {
 		// The APK installs directly; Google Play takes the App Bundle.
@@ -2796,6 +2892,51 @@ mod tests {
 		assert_eq!(
 			arguments(&debug),
 			["--no-daemon", "--console=plain", "--quiet", "assembleDebug"]
+		);
+	}
+
+	#[test]
+	fn detects_android_studio_jbr_only_when_java_home_is_missing_or_invalid() {
+		let dir = tempfile::tempdir().unwrap();
+		let java_rel = if cfg!(windows) {
+			"bin/java.exe"
+		} else {
+			"bin/java"
+		};
+
+		let valid_env_jdk = dir.path().join("env-jdk");
+		std::fs::create_dir_all(valid_env_jdk.join("bin")).unwrap();
+		std::fs::write(valid_env_jdk.join(java_rel), b"").unwrap();
+
+		let broken_env_jdk = dir.path().join("broken-jdk");
+		std::fs::create_dir_all(&broken_env_jdk).unwrap();
+
+		let missing_jbr = dir.path().join("missing-jbr");
+		let studio_jbr = dir.path().join("android-studio/jbr");
+		std::fs::create_dir_all(studio_jbr.join("bin")).unwrap();
+		std::fs::write(studio_jbr.join(java_rel), b"").unwrap();
+
+		let candidates = vec![missing_jbr, studio_jbr.clone()];
+
+		// Explicit valid JAVA_HOME is never overridden.
+		assert_eq!(
+			resolve_android_java_home(Some(&valid_env_jdk), &candidates),
+			None
+		);
+		// Missing JAVA_HOME falls back to the first valid JBR candidate.
+		assert_eq!(
+			resolve_android_java_home(None, &candidates),
+			Some(studio_jbr.clone())
+		);
+		// Stale/invalid JAVA_HOME falls back to the bundled JBR.
+		assert_eq!(
+			resolve_android_java_home(Some(&broken_env_jdk), &candidates),
+			Some(studio_jbr)
+		);
+		// No valid candidates -> None.
+		assert_eq!(
+			resolve_android_java_home(None, &[dir.path().join("nope")]),
+			None
 		);
 	}
 

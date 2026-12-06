@@ -393,7 +393,8 @@ pub(crate) const AUTH_DEV_ORIGINS: [&str; 2] = ["http://localhost:3000", "http:/
 
 /// The platforms whose hosts run runtime plugins, and so depend on the
 /// sign-in client's.
-pub(crate) const PLUGIN_PLATFORMS: [&str; 4] = ["ios", "android", "macos", "linux"];
+pub(crate) const PLUGIN_PLATFORMS: [&str; 6] =
+	["ios", "android", "macos", "linux", "windows", "tui"];
 
 /// `[native]` for a new app with sign-in: the plugins granted, and the
 /// development server as the HTTP plugin's only origins.
@@ -2017,13 +2018,13 @@ fn startup() {
 		assert!(
 			windows.contains("features = [\"wasm\", \"rive\", \"windows\", \"codepush-http\"]")
 		);
-		// The Windows runner can't host plugins, so it doesn't link sign-in's.
-		assert!(!windows.contains("leptoskit_plugin_http"), "{windows}");
+		assert!(windows.contains("leptoskit_plugin_http"), "{windows}");
+		assert!(manifest.contains("leptoskit_plugin_http"), "{manifest}");
 	}
 
 	#[test]
 	fn plugin_hosts_depend_on_the_sign_in_plugins_only_with_sign_in() {
-		for platform in ["ios", "android", "macos", "linux"] {
+		for platform in ["ios", "android", "macos", "linux", "windows", "tui"] {
 			let with = host_manifest("demo", platform, None, true, true).unwrap();
 			assert!(
 				with.contains("leptoskit_plugin_http = { version = "),
@@ -2041,7 +2042,7 @@ fn startup() {
 
 	#[test]
 	fn database_hosts_depend_on_the_http_plugin() {
-		for platform in ["ios", "android", "macos", "linux"] {
+		for platform in ["ios", "android", "macos", "linux", "windows", "tui"] {
 			let with = host_manifest("demo", platform, None, false, true).unwrap();
 			assert!(
 				with.contains("leptoskit_plugin_http = { version = "),
@@ -2049,9 +2050,6 @@ fn startup() {
 			);
 			assert!(!with.contains("leptoskit_plugin_secure_store"), "{with}");
 		}
-
-		let windows = host_manifest("demo", "windows", None, false, true).unwrap();
-		assert!(!windows.contains("leptoskit_plugin_"), "{windows}");
 	}
 
 	#[test]

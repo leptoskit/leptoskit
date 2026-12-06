@@ -242,10 +242,12 @@ fn gradle_gets_the_keystore_path_in_its_environment_and_no_secret_on_its_command
 		]
 	);
 	let names: Vec<_> = tool.env.iter().map(|(name, _)| *name).collect();
-	assert_eq!(
-		names,
-		[ANDROID_KEYSTORE],
-		"the passwords stay in the environment Gradle inherits"
+	assert_eq!(names.first().copied(), Some(ANDROID_KEYSTORE));
+	assert!(
+		names
+			.iter()
+			.all(|name| matches!(*name, ANDROID_KEYSTORE | "JAVA_HOME")),
+		"the passwords stay in the environment Gradle inherits: {names:?}"
 	);
 	assert_eq!(
 		tool.env[0].1.expose(),

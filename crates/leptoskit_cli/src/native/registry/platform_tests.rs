@@ -68,8 +68,7 @@ fn a_platform_table_wins_over_shared_rust_and_shared_rust_wins_over_native_types
 			Flavour::Worker
 		)
 	);
-	// The Linux runner runs worker plugins; the Windows runner doesn't run
-	// plugins yet.
+	// Both the Linux and Windows runners pump `PluginHost` for Rust plugins.
 	assert_eq!(
 		plugin.implementation(Target::Linux, HostCapabilities::of(Target::Linux)),
 		rust(
@@ -79,7 +78,7 @@ fn a_platform_table_wins_over_shared_rust_and_shared_rust_wins_over_native_types
 	);
 	assert_eq!(
 		plugin.implementation(Target::Windows, HostCapabilities::of(Target::Windows)),
-		Err(Missing::HostCannotRun(Capability::Sync))
+		rust(Constructor::Type("Shared"), Flavour::Sync)
 	);
 
 	// Without shared Rust fields, a platform's native type is next.

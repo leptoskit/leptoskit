@@ -21,6 +21,14 @@ Options:
           Supplied Linux Caddy executable; required only for selected public hosts
       --caddy-sha256 <CADDY_SHA256>
           Independently obtained SHA-256 of the Linux Caddy executable
+      --approval <APPROVAL>
+          Signed graph release approval bundle; required when `--policy strict`
+      --approval-sha256 <APPROVAL_SHA256>
+          Independently obtained SHA-256 of the signed graph release approval bundle
+      --approval-trust <APPROVAL_TRUST>
+          Independently maintained graph approval trust policy; required when `--policy strict`
+      --approval-trust-sha256 <APPROVAL_TRUST_SHA256>
+          Independently obtained SHA-256 of the graph approval trust policy
       --version <VERSION>
           Release identifier; rollback selects a previously installed version
       --unit <UNIT>
@@ -30,6 +38,6 @@ Options:
       --recover-plan-sha256 <RECOVER_PLAN_SHA256>
           Recover an existing operation using the independently obtained digest of its original saved plan. Retains historical operation/host identities
       --policy <POLICY>
-          Graph approvals are not implemented; strict fails before mutation [default: operator] [possible values: operator, strict]
+          Release authorization policy: `operator` checks independent pins; `strict` requires signed quorum approvals via `--approval` and `--approval-trust` [default: operator] [possible values: operator, strict]
   -h, --help
           Print help

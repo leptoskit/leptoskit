@@ -16,6 +16,8 @@ mod application {
 	use std::cell::Cell;
 	use std::cell::RefCell;
 	use std::rc::Rc;
+	use std::sync::atomic::AtomicBool;
+	use std::sync::atomic::Ordering;
 	use std::time::Duration;
 	use std::time::Instant;
 
@@ -24,16 +26,28 @@ mod application {
 	use leptoskit::windows::WindowsBackend;
 	use leptoskit::windows::WindowsWindow;
 	use leptoskit::yoga::NodeId;
+	use leptoskit_bridge_ffi::app::Frame;
+	use leptoskit_bridge_ffi::app::PluginHost;
 
 	use super::runtime;
 
 	type Host = Rc<RefCell<WasmHost<WindowsBackend>>>;
+	type Plugins = Rc<RefCell<PluginHost>>;
 	type Mounted = Rc<Cell<Option<NodeId>>>;
 	type Failure = Rc<RefCell<Option<Box<dyn std::error::Error>>>>;
 	const INITIAL_WIDTH: i32 = 800;
 	const INITIAL_HEIGHT: i32 = 600;
+	const FRAME_PERIOD_NS: u64 = 1_000_000_000 / 60;
 	/// How often a development session checks for a rebuilt guest.
-	const DEVELOPMENT_POLL: std::time::Duration = std::time::Duration::from_millis(100);
+	const DEVELOPMENT_POLL: Duration = Duration::from_millis(100);
+	/// Maximum wait while an off-thread worker or async plugin call is in flight.
+	const PLUGIN_POLL: Duration = Duration::from_millis(8);
+
+	static PLUGIN_READY: AtomicBool = AtomicBool::new(false);
+
+	fn wake_from_plugin() {
+		PLUGIN_READY.store(true, Ordering::Release);
+	}
 
 	pub(super) fn run() -> runtime::AppResult<()> {
 		let window = Rc::new(WindowsWindow::new(
@@ -51,9 +65,13 @@ mod application {
 		}
 
 		super::generated::configure(&mut app);
+		let mut plugins = PluginHost::new(wake_from_plugin);
+		super::generated::plugins(&mut plugins, &mut app)?;
+		plugins.enable_frames(&mut app)?;
 		app.set_dark_mode(WindowsWindow::is_dark_mode());
 		let (width, height) = window.client_size()?;
 		app.start(width, height)?;
+		plugins.pump(&mut app)?;
 
 		let root = app
 			.surface()
@@ -63,12 +81,13 @@ mod application {
 
 		let mounted = Rc::new(Cell::new(Some(root)));
 		let host = Rc::new(RefCell::new(app));
+		let plugins = Rc::new(RefCell::new(plugins));
 		let failure = Rc::new(RefCell::new(None));
-		install_events(&host, &window, &mounted, &failure);
-		install_viewport(&host, &window, &mounted, &failure);
+		install_events(&host, &plugins, &window, &mounted, &failure);
+		install_viewport(&host, &plugins, &window, &mounted, &failure);
 		let guests = leptoskit::codepush::dev::follow_environment(&wasm);
 		window.show();
-		run_frames(&host, &window, &mounted, guests.as_ref())?;
+		run_frames(&host, &plugins, &window, &mounted, guests.as_ref())?;
 
 		if let Some(error) = failure.take() {
 			return Err(error);
@@ -79,14 +98,19 @@ mod application {
 
 	fn reload(
 		host: &mut WasmHost<WindowsBackend>,
+		plugins: &mut PluginHost,
 		window: &WindowsWindow,
 		wasm: &[u8],
 	) -> runtime::AppResult<()> {
 		host.replace_guest(wasm)?;
+		plugins.reset();
 		super::generated::configure(host);
+		super::generated::plugins(plugins, host)?;
+		plugins.enable_frames(host)?;
 		let (width, height) = window.client_size()?;
 		host.start(width, height)?;
 		host.pump_timers()?;
+		plugins.pump(host)?;
 		eprintln!("leptoskit dev: reloaded");
 		Ok(())
 	}
@@ -96,12 +120,14 @@ mod application {
 	/// Development guests share this loop, without keeping a frame timer alive.
 	fn run_frames(
 		host: &Host,
+		plugins: &Plugins,
 		window: &WindowsWindow,
 		mounted: &Mounted,
 		guests: Option<&std::sync::mpsc::Receiver<Vec<u8>>>,
 	) -> runtime::AppResult<()> {
-		let interval = Duration::from_nanos(1_000_000_000 / 60);
-		let mut deadline = Instant::now();
+		let interval = Duration::from_nanos(FRAME_PERIOD_NS);
+		let started = Instant::now();
+		let mut deadline = started;
 		let mut previous = None;
 		let mut pending = false;
 
@@ -119,6 +145,14 @@ mod application {
 				return Err(error.into());
 			}
 
+			PLUGIN_READY.store(false, Ordering::Release);
+			if let Err(error) = plugins.borrow_mut().pump(&mut host.borrow_mut()) {
+				eprintln!("application plugin: {error}");
+				close_failed(window);
+
+				return Err(error.into());
+			}
+
 			if let Err(error) = remount(window, &host.borrow(), mounted) {
 				eprintln!("application timer: {error}");
 				close_failed(window);
@@ -127,7 +161,12 @@ mod application {
 			}
 
 			if let Some(wasm) = guests.and_then(|guests| guests.try_iter().last()) {
-				let result = reload(&mut host.borrow_mut(), window, &wasm);
+				let result = reload(
+					&mut host.borrow_mut(),
+					&mut plugins.borrow_mut(),
+					window,
+					&wasm,
+				);
 				let result = result.and_then(|()| remount(window, &host.borrow(), mounted));
 
 				if let Err(error) = result {
@@ -139,8 +178,21 @@ mod application {
 			}
 
 			let now = Instant::now();
+			let wants_frame = plugins.borrow().wants_frame();
 
-			if !pending || now >= deadline {
+			if !(pending || wants_frame) || now >= deadline {
+				if wants_frame {
+					let frame = Frame {
+						timestamp_ns: u64::try_from(
+							now.saturating_duration_since(started).as_nanos(),
+						)
+						.unwrap_or(u64::MAX),
+						period_ns: FRAME_PERIOD_NS,
+					};
+					plugins.borrow_mut().frame(&mut host.borrow_mut(), frame)?;
+					remount(window, &host.borrow(), mounted)?;
+				}
+
 				let elapsed =
 					previous.map_or(Duration::ZERO, |last| now.saturating_duration_since(last));
 				pending = host.borrow_mut().tick_rive(
@@ -155,13 +207,21 @@ mod application {
 				deadline = now + interval;
 			}
 
-			let wait = pending.then(|| deadline.saturating_duration_since(Instant::now()));
+			let wait = (pending || plugins.borrow().wants_frame())
+				.then(|| deadline.saturating_duration_since(Instant::now()));
 
 			let wait = match (wait, host.borrow().next_timer_deadline()) {
 				(Some(frame), Some(timer)) => Some(frame.min(timer)),
 				(Some(frame), None) => Some(frame),
 				(None, Some(timer)) => Some(timer),
 				(None, None) => None,
+			};
+			let wait = if PLUGIN_READY.load(Ordering::Acquire) {
+				Some(Duration::ZERO)
+			} else if plugins.borrow().has_running() {
+				Some(wait.map_or(PLUGIN_POLL, |wait| wait.min(PLUGIN_POLL)))
+			} else {
+				wait
 			};
 			let wait = if guests.is_some() {
 				Some(wait.map_or(DEVELOPMENT_POLL, |wait| wait.min(DEVELOPMENT_POLL)))
@@ -177,15 +237,24 @@ mod application {
 
 	fn install_events(
 		host: &Host,
+		plugins: &Plugins,
 		window: &Rc<WindowsWindow>,
 		mounted: &Mounted,
 		failure: &Failure,
 	) {
-		let (weak, weak_window) = (Rc::downgrade(host), Rc::downgrade(window));
+		let (weak, weak_plugins, weak_window) = (
+			Rc::downgrade(host),
+			Rc::downgrade(plugins),
+			Rc::downgrade(window),
+		);
 		let event_mounted = Rc::clone(mounted);
 		let event_failure = Rc::clone(failure);
 		let listener = Rc::new(move |node, event| {
-			let (Some(host), Some(window)) = (weak.upgrade(), weak_window.upgrade()) else {
+			let (Some(host), Some(plugins), Some(window)) = (
+				weak.upgrade(),
+				weak_plugins.upgrade(),
+				weak_window.upgrade(),
+			) else {
 				return;
 			};
 
@@ -195,7 +264,7 @@ mod application {
 
 			let dispatch = host.borrow_mut().dispatch(node, &event);
 			let result = dispatch
-				.map(|_| ())
+				.and_then(|_| plugins.borrow_mut().pump(&mut host.borrow_mut()))
 				.map_err(|error| -> Box<dyn std::error::Error> { error.into() })
 				.and_then(|()| remount(&window, &host.borrow(), &event_mounted));
 
@@ -210,16 +279,25 @@ mod application {
 
 	fn install_viewport(
 		host: &Host,
+		plugins: &Plugins,
 		window: &Rc<WindowsWindow>,
 		mounted: &Mounted,
 		failure: &Failure,
 	) {
 		let mounted = Rc::clone(mounted);
-		let (weak, weak_window) = (Rc::downgrade(host), Rc::downgrade(window));
+		let (weak, weak_plugins, weak_window) = (
+			Rc::downgrade(host),
+			Rc::downgrade(plugins),
+			Rc::downgrade(window),
+		);
 		let resize_failure = Rc::clone(failure);
 		let previous_dpi = Cell::new(window.dpi());
 		window.set_resize_listener(Rc::new(move |width, height, dpi| {
-			let (Some(host), Some(window)) = (weak.upgrade(), weak_window.upgrade()) else {
+			let (Some(host), Some(plugins), Some(window)) = (
+				weak.upgrade(),
+				weak_plugins.upgrade(),
+				weak_window.upgrade(),
+			) else {
 				return;
 			};
 
@@ -229,7 +307,13 @@ mod application {
 
 			update_viewport(&host, &previous_dpi, (width, height, dpi));
 
-			if let Err(error) = remount(&window, &host.borrow(), &mounted) {
+			let result = plugins
+				.borrow_mut()
+				.pump(&mut host.borrow_mut())
+				.map_err(|error| -> Box<dyn std::error::Error> { error.into() })
+				.and_then(|()| remount(&window, &host.borrow(), &mounted));
+
+			if let Err(error) = result {
 				resize_failure.replace(Some(error));
 				close_failed(&window);
 			}
