@@ -961,6 +961,7 @@ impl AuthError {
 			Self::UnavailableFactor(_) => (StatusCode::CONFLICT, "unavailable_factor"),
 			Self::OperatorRefused(_) => (StatusCode::FORBIDDEN, "operator_refused"),
 			Self::OrganizationRefused(_) => (StatusCode::FORBIDDEN, "organization_refused"),
+			Self::OrganizationPolicy(_) => (StatusCode::FORBIDDEN, "organization_policy"),
 			Self::SlugTaken => (StatusCode::CONFLICT, "slug_taken"),
 			Self::InvalidInvitation => (StatusCode::NOT_FOUND, "invalid_invitation"),
 			Self::DomainUnproven => (StatusCode::CONFLICT, "domain_unproven"),
@@ -2939,7 +2940,7 @@ async fn organizations(
 	State(auth): State<Auth>,
 	me: SignedIn,
 ) -> Result<Json<Vec<crate::OrganizationInfo>>, AuthError> {
-	Ok(Json(auth.organizations_of(me.account).await?))
+	Ok(Json(auth.my_organizations(&me).await?))
 }
 
 #[cfg(feature = "organizations")]
@@ -3151,6 +3152,33 @@ fn setup_routes(router: Router<Auth>) -> Router<Auth> {
 		.route("/auth/organizations/{id}/setup/finish", post(finish_setup))
 		.route("/auth/setup/lookup", post(setup_invitation))
 		.route("/auth/setup/claim", post(claim_setup_link))
+		.route(
+			"/auth/organizations/{id}/policy",
+			get(organization_policy).post(set_organization_policy),
+		)
+}
+
+#[cfg(feature = "organizations")]
+async fn organization_policy(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	Path(id): Path<Id<crate::Organization>>,
+) -> Result<Json<crate::OrganizationPolicy>, AuthError> {
+	Ok(Json(auth.organization_policy(&me, id).await?))
+}
+
+#[cfg(feature = "organizations")]
+async fn set_organization_policy(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Path(id): Path<Id<crate::Organization>>,
+	Json(body): Json<crate::OrganizationPolicy>,
+) -> Result<Json<crate::OrganizationPolicy>, AuthError> {
+	Ok(Json(
+		auth.set_organization_policy(&me, id, &body, &request)
+			.await?,
+	))
 }
 
 #[cfg(feature = "organizations")]

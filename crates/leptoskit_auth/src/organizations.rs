@@ -48,6 +48,8 @@ pub use scim::ScimRequest;
 #[cfg(feature = "scim")]
 pub use scim::ScimResponse;
 #[cfg(feature = "organizations")]
+mod policy;
+#[cfg(feature = "organizations")]
 mod setup;
 #[cfg(all(feature = "organizations", feature = "oauth"))]
 #[cfg_attr(
@@ -679,6 +681,9 @@ mod server {
 					name,
 					image_url: None,
 					created_by: Some(owner),
+					require_sso: false,
+					require_second_step: false,
+					session_hours: None,
 				}
 				.insert(&tx)
 				.await
@@ -793,7 +798,36 @@ mod server {
 				.collect())
 		}
 
-		/// `organization`, as `me` sees it.
+		/// The organizations `me` is in, as [`Auth::organizations_of`] lists
+		/// them, with what their session lacks to work in each.
+		///
+		/// # Errors
+		///
+		/// As [`Auth::organizations_of`].
+		pub async fn my_organizations(&self, me: &SignedIn) -> Result<Vec<OrganizationInfo>> {
+			let mut list = self.organizations_of(me.account).await?;
+			let ids: Vec<Id<Organization>> = list.iter().map(|info| info.id).collect();
+			let asking = Organization::query()
+				.filter(|row| {
+					row.id.in_list(ids)
+						& (row.require_sso.eq(true)
+							| row.require_second_step.eq(true)
+							| row.session_hours.is_not_null())
+				})
+				.all(&self.inner.db)
+				.await?;
+
+			for row in &asking {
+				if let Some(info) = list.iter_mut().find(|info| info.id == row.id) {
+					info.needs = self.need(me, row, &info.role).await?;
+				}
+			}
+
+			Ok(list)
+		}
+
+		/// `organization`, as `me` sees it, with what their session lacks to
+		/// work in it, if anything.
 		///
 		/// # Errors
 		///
@@ -807,7 +841,30 @@ mod server {
 			let options = self.organization_options()?;
 			let (row, membership) = self.membership_of(me.account, organization).await?;
 			let count = self.member_count(organization).await?;
-			Ok(info(options, &row, &membership, count))
+			let mut info = info(options, &row, &membership, count);
+			info.needs = self.need(me, &row, &membership.role).await?;
+			Ok(info)
+		}
+
+		/// `me`'s membership of `organization`, when their session meets its
+		/// policy.
+		///
+		/// # Errors
+		///
+		/// [`AuthError::NotFound`] when they aren't in it;
+		/// [`AuthError::OrganizationPolicy`] when the session doesn't meet
+		/// its policy; when the database fails.
+		pub(super) async fn membership_for(
+			&self,
+			me: &SignedIn,
+			organization: Id<Organization>,
+		) -> Result<(Organization, Membership)> {
+			let (row, membership) = self.membership_of(me.account, organization).await?;
+
+			match self.need(me, &row, &membership.role).await? {
+				Some(need) => Err(AuthError::OrganizationPolicy(need)),
+				None => Ok((row, membership)),
+			}
 		}
 
 		/// `account`'s role in `organization`, or `None` when they aren't in
@@ -871,7 +928,7 @@ mod server {
 			changes: &UpdateOrganization,
 		) -> Result<OrganizationInfo> {
 			let options = self.organization_options()?;
-			let (row, membership) = self.membership_of(me.account, organization).await?;
+			let (row, membership) = self.membership_for(me, organization).await?;
 			permit(options, &membership, UPDATE_ORGANIZATION)?;
 			let name = changes.name.as_deref().map(checked_name).transpose()?;
 			let slug = changes.slug.as_deref().map(checked_slug).transpose()?;
@@ -936,7 +993,7 @@ mod server {
 			request: &RequestInfo,
 		) -> Result<()> {
 			self.organization_options()?;
-			let (row, membership) = self.membership_of(me.account, organization).await?;
+			let (row, membership) = self.membership_for(me, organization).await?;
 
 			if membership.role != OWNER_ROLE {
 				return Err(AuthError::organization_refused(
@@ -984,7 +1041,7 @@ mod server {
 			organization: Id<Organization>,
 		) -> Result<Vec<MemberInfo>> {
 			let options = self.organization_options()?;
-			let (_, membership) = self.membership_of(me.account, organization).await?;
+			let (_, membership) = self.membership_for(me, organization).await?;
 			permit(options, &membership, READ_MEMBERS)?;
 			let db = &self.inner.db;
 			let mut members = Membership::query()
@@ -1042,7 +1099,7 @@ mod server {
 				));
 			}
 
-			let (row, mine) = self.membership_of(me.account, organization).await?;
+			let (row, mine) = self.membership_for(me, organization).await?;
 			permit(options, &mine, MANAGE_MEMBERS)?;
 			let (_, theirs) = self.membership_of(account, organization).await?;
 			let touches_owner = theirs.role == OWNER_ROLE || role == OWNER_ROLE;
@@ -1127,7 +1184,7 @@ mod server {
 			}
 
 			let options = self.organization_options()?;
-			let (row, mine) = self.membership_of(me.account, organization).await?;
+			let (row, mine) = self.membership_for(me, organization).await?;
 			permit(options, &mine, MANAGE_MEMBERS)?;
 			let (_, theirs) = self.membership_of(account, organization).await?;
 
@@ -1236,7 +1293,7 @@ mod server {
 			}
 
 			let db = &self.inner.db;
-			let (row, mine) = self.membership_of(me.account, organization).await?;
+			let (row, mine) = self.membership_for(me, organization).await?;
 			permit(options, &mine, MANAGE_MEMBERS)?;
 
 			if role == OWNER_ROLE && mine.role != OWNER_ROLE {
@@ -1366,7 +1423,7 @@ mod server {
 			organization: Id<Organization>,
 		) -> Result<Vec<InvitationInfo>> {
 			let options = self.organization_options()?;
-			let (_, mine) = self.membership_of(me.account, organization).await?;
+			let (_, mine) = self.membership_for(me, organization).await?;
 			permit(options, &mine, MANAGE_MEMBERS)?;
 			let db = &self.inner.db;
 			let now = leptoskit_db::now();
@@ -1415,7 +1472,7 @@ mod server {
 			invitation: Id<Invitation>,
 		) -> Result<()> {
 			let options = self.organization_options()?;
-			let (_, mine) = self.membership_of(me.account, organization).await?;
+			let (_, mine) = self.membership_for(me, organization).await?;
 			permit(options, &mine, MANAGE_MEMBERS)?;
 			let closed = Invitation::update()
 				.filter(|row| {
@@ -1632,8 +1689,22 @@ mod server {
 			}
 			.await;
 			finish(tx, result).await?;
-			self.choose_organization(me, Some(organization)).await?;
+			self.enter(me, organization).await?;
 			self.organization(me, organization).await
+		}
+
+		/// Has `me`'s session work in `organization`, which they just
+		/// joined, when it meets its policy; otherwise the organization they
+		/// see says what it asks.
+		pub(super) async fn enter(
+			&self,
+			me: &SignedIn,
+			organization: Id<Organization>,
+		) -> Result<()> {
+			match self.choose_organization(me, Some(organization)).await {
+				Ok(_) | Err(AuthError::OrganizationPolicy(_)) => Ok(()),
+				Err(error) => Err(error),
+			}
 		}
 
 		/// `invitations`, as their invitee sees them.
@@ -1680,15 +1751,22 @@ mod server {
 		///
 		/// # Errors
 		///
-		/// [`AuthError::NotFound`] when they aren't in it; when the database
-		/// fails.
+		/// [`AuthError::NotFound`] when they aren't in it;
+		/// [`AuthError::OrganizationPolicy`] when the session doesn't meet
+		/// its policy; when the database fails.
 		pub async fn choose_organization(
 			&self,
 			me: &SignedIn,
 			organization: Option<Id<Organization>>,
 		) -> Result<Option<ActiveOrganization>> {
 			let active = if let Some(organization) = organization {
-				Some(self.organization(me, organization).await?)
+				let info = self.organization(me, organization).await?;
+
+				if let Some(need) = info.needs {
+					return Err(AuthError::OrganizationPolicy(need));
+				}
+
+				Some(info)
 			} else {
 				self.organization_options()?;
 				None
@@ -1702,7 +1780,7 @@ mod server {
 		}
 
 		/// The organization `me`'s session works in, while they're still in
-		/// it.
+		/// it and the session meets its policy.
 		///
 		/// # Errors
 		///
@@ -1723,8 +1801,8 @@ mod server {
 			};
 
 			match self.organization(me, organization).await {
-				Ok(info) => Ok(Some(info.into())),
-				Err(AuthError::NotFound) => Ok(None),
+				Ok(info) if info.needs.is_none() => Ok(Some(info.into())),
+				Ok(_) | Err(AuthError::NotFound) => Ok(None),
 				Err(error) => Err(error),
 			}
 		}
@@ -1756,8 +1834,9 @@ mod server {
 			Ok(member.then_some(organization))
 		}
 
-		/// Has a new session work in `organization`, while its account is in
-		/// it.
+		/// Has a new session that signed in through `organization`'s single
+		/// sign-on work in it, while its account is in it, which its policy
+		/// may ask for.
 		pub(crate) async fn work_in(
 			&self,
 			tx: &Tx,
@@ -1779,9 +1858,11 @@ mod server {
 			Session::update()
 				.filter(|row| row.id.eq(sign_in.session.id))
 				.set(|row| row.organization_id, Some(organization))
+				.set(|row| row.sso_organization_id, Some(organization))
 				.run(tx)
 				.await?;
 			sign_in.session.organization_id = Some(organization);
+			sign_in.session.sso_organization_id = Some(organization);
 			Ok(())
 		}
 
@@ -1922,6 +2003,7 @@ mod server {
 			role: membership.role.clone(),
 			members,
 			created_at: organization.created_at,
+			needs: None,
 		}
 	}
 

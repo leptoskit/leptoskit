@@ -1428,15 +1428,39 @@ Holding a link isn't a membership: `auth.memberships` never lists the IT admin, 
 
 The drop-in [`OrganizationProfile`](#in-the-app) makes and ends links on its General page, and [`OrganizationSetup`](#in-the-app) is the page they open. In the client, `setup_link()` reads an organization's link, `create_setup_link()` makes one, and `revoke_setup_link()` ends it; `setup_invitation()` reads what a link asks, with `access`, the organization as the IT admin sets it up, once it's theirs, `claim_setup_link()` opens it, and `finish_setup()` ends it when they're done.
 
+### Sign-in policies
+
+Some companies want everyone who works in their organization to come in through their identity provider, with a second step, or not on a sign-in from last week. An organization's policy says so, as [WorkOS's organization policies](https://workos.com/docs/authkit/organization-policies) and [Stytch's organization settings](https://stytch.com/docs/multi-tenant-auth/enterprise-ready/org-management/configure-auth-methods) do. Someone with `sso:manage` sets it after a [fresh sign-in](#a-fresh-sign-in-for-a-dangerous-action):
+
+```rust
+auth.set_organization_policy(
+	&me,
+	organization,
+	&OrganizationPolicy {
+		require_sso: true,          // through its single sign-on, while that's on
+		require_second_step: true,  // their own, or the provider's where it's trusted
+		session_hours: Some(12),    // signed in within the last 12 hours
+	},
+	&request,
+)
+.await?;
+```
+
+`POST /auth/organizations/{id}/policy` does the same, and `GET` reads it. Asking for single sign-on needs it turned on, and a policy the person setting it wouldn't meet themselves is refused, saying what to do first, so nobody shuts themselves out by accident.
+
+The policy holds for each session, not each person. Someone who signed in another way stays a member, and their list of organizations says what their session lacks in each, as `OrganizationInfo::needs`: `OrganizationNeed::SingleSignOn` with the provider to start, `SecondStep` (with whether they have one to use, or must set one up), or `SignInAgain`. Until they do it, choosing the organization answers `organization_policy`, `auth.active_organization` says the session works in none, and the organization's routes refuse it. Leaving is always allowed. An owner may still come in another way with a second step, so an identity provider that breaks can't lock everyone out. When single sign-on is asked for, `POST /auth/sso/lookup` says so (`SsoRoute::required`), and the drop-in sign-in screen offers only the provider for addresses at the organization's domains.
+
+`auth.active_organization` checks the policy for the organization a session works in. For any other, such as the organization a row belongs to, ask `auth.organization_needs(&me, organization)` before acting on `auth.organization_allows`, which knows the person but not the session.
+
 ### The organization a session works in
 
 Each session works in one organization, or in none. Making or joining one switches to it; `POST /auth/session/organization` (`auth.choose_organization`) switches between them, and a new sign-in starts where the person's last session was. `GET /auth/session` says which, with the role and permissions there, so the pages scope what they show by it. A session whose person leaves or is removed works in none again.
 
 ### What stays, and what goes
 
-Deleting an organization (an owner, after a [fresh sign-in](#a-fresh-sign-in-for-a-dangerous-action)) deletes its memberships and invitations, and sessions working in it work in none. Point the app's own rows at `auth::Organization` with a foreign key, and they go as it says. Deleting an account deletes the organizations it was alone in. Merging accounts moves the other account's memberships; where both were in one, the merged account keeps its role, or becomes an owner if the other account was one. The audit trail records making, deleting, joining, leaving, being removed, role changes, invitations, asking to join, setting up or removing single sign-on, making a directory token or removing the directory, the directory turning someone off or back on, and making, ending, opening, or finishing with a setup link, each naming the organization, and verifying or removing a domain, naming it.
+Deleting an organization (an owner, after a [fresh sign-in](#a-fresh-sign-in-for-a-dangerous-action)) deletes its memberships and invitations, and sessions working in it work in none. Point the app's own rows at `auth::Organization` with a foreign key, and they go as it says. Deleting an account deletes the organizations it was alone in. Merging accounts moves the other account's memberships; where both were in one, the merged account keeps its role, or becomes an owner if the other account was one. The audit trail records making, deleting, joining, leaving, being removed, role changes, invitations, asking to join, setting up or removing single sign-on, making a directory token or removing the directory, the directory turning someone off or back on, making, ending, opening, or finishing with a setup link, and changing the sign-in policy, each naming the organization, and verifying or removing a domain, naming it.
 
-The routes, all for the signed-in person: `GET`/`POST /auth/organizations`; `GET`/`PATCH`/`DELETE /auth/organizations/{id}`; `GET …/{id}/members`; `PATCH`/`DELETE …/{id}/members/{account}`; `POST …/{id}/leave`; `GET`/`POST …/{id}/invitations` and `DELETE …/{id}/invitations/{invitation}`; `GET`/`POST …/{id}/domains`, `PATCH`/`DELETE …/{id}/domains/{domain}`, and `POST …/{id}/domains/{domain}/code`, `/confirm` or `/check`; `POST …/{id}/join`; `GET …/{id}/requests` and `POST …/{id}/requests/{request}/accept` or `/decline`; `GET`/`POST`/`DELETE …/{id}/sso`, with `oauth`; `GET /auth/organizations/roles` and `GET /auth/organizations/suggestions`; `GET /auth/invitations`, `POST /auth/invitations/link`, `POST /auth/invitations/accept`, and `POST /auth/invitations/{invitation}/accept` or `/decline`; and `GET`/`POST /auth/session/organization`. Only `POST /auth/sso/lookup` works signed out, besides `POST /auth/invitations/link`. They exist only when the app has organizations.
+The routes, all for the signed-in person: `GET`/`POST /auth/organizations`; `GET`/`PATCH`/`DELETE /auth/organizations/{id}`; `GET …/{id}/members`; `PATCH`/`DELETE …/{id}/members/{account}`; `POST …/{id}/leave`; `GET`/`POST …/{id}/invitations` and `DELETE …/{id}/invitations/{invitation}`; `GET`/`POST …/{id}/domains`, `PATCH`/`DELETE …/{id}/domains/{domain}`, and `POST …/{id}/domains/{domain}/code`, `/confirm` or `/check`; `POST …/{id}/join`; `GET …/{id}/requests` and `POST …/{id}/requests/{request}/accept` or `/decline`; `GET`/`POST`/`DELETE …/{id}/sso`, with `oauth`; `GET`/`POST …/{id}/policy`; `GET /auth/organizations/roles` and `GET /auth/organizations/suggestions`; `GET /auth/invitations`, `POST /auth/invitations/link`, `POST /auth/invitations/accept`, and `POST /auth/invitations/{invitation}/accept` or `/decline`; and `GET`/`POST /auth/session/organization`. Only `POST /auth/sso/lookup` works signed out, besides `POST /auth/invitations/link`. They exist only when the app has organizations.
 
 ### In the app
 

@@ -160,12 +160,12 @@ impl Auth {
 		part: Option<Part>,
 	) -> Result<Organization> {
 		let options = self.organization_options()?;
-		let refused = match self.membership_of(me.account, organization).await {
+		let refused = match self.membership_for(me, organization).await {
 			Ok((row, mine)) => match permit(options, &mine, permission) {
 				Ok(()) => return Ok(row),
 				Err(refused) => refused,
 			},
-			Err(AuthError::NotFound) => AuthError::NotFound,
+			Err(refused @ (AuthError::NotFound | AuthError::OrganizationPolicy(_))) => refused,
 			Err(other) => return Err(other),
 		};
 		let Some(part) = part else {

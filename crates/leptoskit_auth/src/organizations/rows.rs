@@ -62,6 +62,9 @@ impl<C: Connection> OrganizationRows<'_, C> {
 			name: checked_name(name)?,
 			image_url: None,
 			created_by: Some(owner),
+			require_sso: false,
+			require_second_step: false,
+			session_hours: None,
 		}
 		.insert(self.connection)
 		.await

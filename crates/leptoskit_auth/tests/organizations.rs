@@ -12,6 +12,8 @@
 
 #[path = "../../leptoskit_db/tests/support/postgres.rs"]
 mod postgres;
+#[path = "support/totp.rs"]
+mod totp;
 
 use std::collections::BTreeMap;
 use std::sync::atomic::AtomicUsize;
@@ -38,7 +40,9 @@ use leptoskit_auth::Membership;
 use leptoskit_auth::OnOrganization;
 use leptoskit_auth::Organization;
 use leptoskit_auth::OrganizationChange;
+use leptoskit_auth::OrganizationNeed;
 use leptoskit_auth::OrganizationOptions;
+use leptoskit_auth::OrganizationPolicy;
 use leptoskit_auth::RequestInfo;
 use leptoskit_auth::SignIn;
 use leptoskit_auth::SignedIn;
@@ -991,6 +995,167 @@ impl OnOrganization for Workspaces {
 }
 
 #[tokio::test]
+async fn an_organizations_policy_asks_for_a_second_step_or_a_recent_sign_in() {
+	let cluster = PostgresCluster::start();
+
+	for db in databases(cluster.as_ref()).await {
+		let mailbox = Mailbox::new();
+		let auth = auth(&db, &mailbox);
+		let ada = sign_in(&auth, &mailbox, "ada@example.com").await;
+		let acme = auth
+			.create_organization(&ada, &named("Acme"), &request())
+			.await
+			.unwrap();
+		auth.invite(
+			&ada,
+			acme.id,
+			&invite("grace@example.org", Some("admin")),
+			&request(),
+		)
+		.await
+		.unwrap();
+		let token = invitation_token(&mailbox, "grace@example.org");
+		let grace = sign_in(&auth, &mailbox, "grace@example.org").await;
+		auth.accept_invitation(&grace, &token, &request())
+			.await
+			.unwrap();
+		let second_step = OrganizationPolicy {
+			require_second_step: true,
+			..OrganizationPolicy::default()
+		};
+
+		// Nothing is asked until an owner asks, and only owners may: the
+		// policy is single sign-on's to set.
+		assert_eq!(
+			auth.organization_policy(&ada, acme.id).await.unwrap(),
+			OrganizationPolicy::default()
+		);
+		refused(auth.organization_policy(&grace, acme.id).await);
+		refused(
+			auth.set_organization_policy(&grace, acme.id, &second_step, &request())
+				.await,
+		);
+
+		// A policy that would shut out the owner setting it is refused,
+		// saying what to do first; so are hours out of range.
+		let why = refused(
+			auth.set_organization_policy(&ada, acme.id, &second_step, &request())
+				.await,
+		);
+		assert!(why.contains("two-step verification first"), "{why}");
+
+		for hours in [0, 721] {
+			let wrong = OrganizationPolicy {
+				session_hours: Some(hours),
+				..OrganizationPolicy::default()
+			};
+			let why = refused(
+				auth.set_organization_policy(&ada, acme.id, &wrong, &request())
+					.await,
+			);
+			assert!(why.contains("1 hour to 720 hours"), "{why}");
+		}
+
+		let setup = auth.begin_totp(&ada).await.unwrap();
+		let ada_stepped = auth
+			.confirm_totp(&ada, &totp::totp(&setup.secret, 0), &request())
+			.await
+			.unwrap()
+			.sign_in
+			.signed_in();
+		auth.set_organization_policy(&ada_stepped, acme.id, &second_step, &request())
+			.await
+			.unwrap();
+
+		// Grace stays a member, but her session can't work in Acme or
+		// manage it until she uses a second step, which she has yet to set
+		// up.
+		let needed = OrganizationNeed::SecondStep { enrolled: false };
+		assert_eq!(
+			auth.organization_needs(&grace, acme.id).await.unwrap(),
+			Some(needed.clone())
+		);
+		assert_eq!(
+			auth.organization(&grace, acme.id).await.unwrap().needs,
+			Some(needed.clone())
+		);
+		assert_eq!(auth.active_organization(&grace).await.unwrap(), None);
+		assert!(matches!(
+			auth.choose_organization(&grace, Some(acme.id)).await,
+			Err(AuthError::OrganizationPolicy(need)) if need == needed
+		));
+		assert!(matches!(
+			auth.invite(
+				&grace,
+				acme.id,
+				&invite("bob@example.net", None),
+				&request()
+			)
+			.await,
+			Err(AuthError::OrganizationPolicy(_))
+		));
+		let setup = auth.begin_totp(&grace).await.unwrap();
+		let grace_stepped = auth
+			.confirm_totp(&grace, &totp::totp(&setup.secret, 0), &request())
+			.await
+			.unwrap()
+			.sign_in
+			.signed_in();
+		assert_eq!(
+			auth.organization_needs(&grace, acme.id).await.unwrap(),
+			Some(OrganizationNeed::SecondStep { enrolled: true })
+		);
+		assert_eq!(
+			auth.choose_organization(&grace_stepped, Some(acme.id))
+				.await
+				.unwrap()
+				.map(|active| active.id),
+			Some(acme.id)
+		);
+		assert!(auth.members(&grace_stepped, acme.id).await.is_ok());
+
+		// Asking for a sign-in within eight hours stops older sessions, and
+		// her own organization list says why.
+		let recent = OrganizationPolicy {
+			session_hours: Some(8),
+			..second_step.clone()
+		};
+		assert_eq!(
+			auth.set_organization_policy(&ada_stepped, acme.id, &recent, &request())
+				.await
+				.unwrap(),
+			recent
+		);
+		let yesterday = SignedIn {
+			authenticated_at: leptoskit_db::now() - TimeDelta::hours(9),
+			..grace_stepped.clone()
+		};
+		assert_eq!(
+			auth.my_organizations(&yesterday).await.unwrap()[0].needs,
+			Some(OrganizationNeed::SignInAgain { hours: 8 })
+		);
+		assert_eq!(auth.active_organization(&yesterday).await.unwrap(), None);
+		assert!(
+			auth.active_organization(&grace_stepped)
+				.await
+				.unwrap()
+				.is_some()
+		);
+
+		// Anyone may still leave.
+		auth.leave_organization(&yesterday, acme.id, &request())
+			.await
+			.unwrap();
+		assert!(
+			auth.organizations_of(grace.account)
+				.await
+				.unwrap()
+				.is_empty()
+		);
+	}
+}
+
+#[tokio::test]
 async fn the_apps_hook_hears_each_change_and_may_refuse() {
 	let cluster = PostgresCluster::start();
 
@@ -1301,6 +1466,30 @@ async fn the_routes_serve_organizations() {
 	)
 	.await;
 	assert_eq!((status, clash["error"].as_str()), (409, Some("slug_taken")));
+
+	// Its owner reads and sets its policy; a sign-in an hour long is
+	// asked of everyone from then on.
+	let policy = format!("/auth/organizations/{id}/policy");
+	let (status, read) = call(&router, "GET", &policy, Some(&access), None).await;
+	assert_eq!(status, 200, "{read}");
+	assert_eq!(
+		read,
+		json!({ "require_sso": false, "require_second_step": false, "session_hours": null })
+	);
+	let (status, set) = call(
+		&router,
+		"POST",
+		&policy,
+		Some(&access),
+		Some(json!({ "session_hours": 1 })),
+	)
+	.await;
+	assert_eq!((status, &set["session_hours"]), (200, &json!(1)), "{set}");
+	let (status, outside) = call(&router, "GET", &policy, Some(&grace_access), None).await;
+	assert_eq!(
+		(status, outside["error"].as_str()),
+		(404, Some("not_found"))
+	);
 
 	// The roles to choose from: the built-in ones, then the app's.
 	let (status, roles) = call(

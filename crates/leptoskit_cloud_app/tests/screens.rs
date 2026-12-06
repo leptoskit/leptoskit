@@ -659,6 +659,7 @@ fn an_address_with_single_sign_on_continues_with_its_organisation() {
 		provider: "sso-0195f1c2-4b4e-7000-8000-0000000000aa".to_owned(),
 		name: "Okta".to_owned(),
 		organization: "Acme".to_owned(),
+		required: false,
 	}));
 	screen.tester.pump();
 	assert_snapshot!("sign_in_sso_semantics", screen.semantics());

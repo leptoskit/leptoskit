@@ -376,6 +376,10 @@ fn what(kind: EventKind, detail: Option<&str>) -> String {
 			"Tested an organization's single sign-on",
 			"Tested single sign-on for",
 		),
+		EventKind::OrganizationPolicyChanged => named(
+			"Changed how an organization's members sign in",
+			"Changed how members sign in to",
+		),
 	}
 }
 
