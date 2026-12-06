@@ -53,7 +53,7 @@ Most of the code is not Rust. The directory is the native half of the app host:
 | `Package.swift`                                   | The SwiftPM package that builds `apple/` against the Rust library (`swift test --package-path crates/leptoskit_bridge_ffi -Xlinker -L -Xlinker target/debug`).                                                    |
 | `*-tests/`, `ios-controls/`, `tests/`, `benches/` | The suites described under "Run the tests".                                                                                                                                                                       |
 
-The Swift and Kotlin renderers in `desktop/` and `mobile/` are what generated apps use instead of the `leptoskit_appkit`, `leptoskit_uikit`, and `leptoskit_android` backend crates. They draw fewer widget kinds than those crates do; the platform pages in the book list the gaps, and they should be kept in step when the renderers change.
+The Swift and Kotlin renderers in `desktop/` and `mobile/` are what generated apps use instead of the `leptoskit_appkit`, `leptoskit_uikit`, and `leptoskit_android` backend crates. They support the built-in widget kinds; the platform pages in the book list any remaining per-platform differences and should be kept in step when the renderers change.
 
 ## How a call crosses
 
@@ -103,7 +103,7 @@ The `native_roundtrip` benchmark measures the transport only. It excludes initia
 
 <!-- {=generatedHostLimits} -->
 
-Generated macOS, iOS, and Android apps use the Swift or Kotlin renderers in `leptoskit_bridge_ffi`. They support `View`, `Text`, `Button`, `Pressable`, `TextInput`, `PasswordInput`, `ScrollView`, `Image`, `Vector`, and `Rive`. Other control kinds fail with an unsupported-widget error. Accessible names are forwarded; a labelled `Vector` is an accessible image and `Rive` can be decorative. Most other roles and states are not forwarded. The Rust backend crates support a wider control set. Generated Windows and Linux apps use the full Rust backends, but currently omit runtime plugin registration. Automatic code push update checks currently run only in generated iOS and Android hosts.
+Generated macOS, iOS, and Android apps use the Swift or Kotlin renderers in `leptoskit_bridge_ffi`. They support all built-in widget kinds, including layout, text, rich text, forms, inputs, pickers, controls, modals, popovers, scroll views, images, vectors, Rive, and media surfaces. Accessible names are forwarded; a labelled `Vector` is an accessible image and `Rive` can be decorative. Some platform-specific roles and states remain narrower than on macOS. Generated Windows and Linux apps use the full Rust backends, but currently omit runtime plugin registration. Automatic code push update checks currently run only in generated iOS and Android hosts.
 
 <!-- {/generatedHostLimits} -->
 
