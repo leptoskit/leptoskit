@@ -1833,6 +1833,10 @@ pub struct OrganizationOverview {
 	/// Its setup link for its IT admin, while one works.
 	#[serde(default)]
 	pub setup_link: Option<SetupLinkInfo>,
+	/// What a setup link for it can cover in this app: its domains always,
+	/// single sign-on and directory sync when the app has them.
+	#[serde(default)]
+	pub offers: SetupParts,
 }
 
 /// The header the platform hosting the app, such as LeptosKit Cloud, sends

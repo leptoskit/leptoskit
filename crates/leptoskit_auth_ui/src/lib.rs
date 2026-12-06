@@ -38,6 +38,9 @@
 //!   Supabase's dashboards. Find an account by its address or ID, then see
 //!   it whole, and disable, enable, unlock, sign out everywhere, reset its
 //!   two-step verification, sign in as its owner, or delete it.
+//!   **[`operator::Organizations`]** and **[`operator::Organization`]** do
+//!   the same for organizations: make a member an owner, take one out,
+//!   make or end the setup link for its IT admin, or delete it.
 //! - **[`Messages`]**: every word the screens show, in English unless the
 //!   app provides its own, such as from `leptoskit_l10n`.
 //!

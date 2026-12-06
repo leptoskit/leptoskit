@@ -13,11 +13,8 @@ use leptoskit_db::Id;
 use leptoskit_native::Element;
 use leptoskit_native::IntoView;
 use leptoskit_native::Keyboard;
-use leptoskit_native::Role;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::Status;
-use leptoskit_native::components::TextInput;
-use leptoskit_native::components::View;
 use leptoskit_query::QueryHandle;
 use leptoskit_query::QueryObserverOptions;
 use leptoskit_query::use_query_with;
@@ -29,8 +26,9 @@ use leptoskit_reactive::Set;
 use super::Open;
 use super::PAGE;
 use super::pages;
+use super::paging;
+use super::search_field;
 use crate::Element as Part;
-use crate::parts::on_enter;
 use crate::parts::row;
 use crate::parts::section;
 use crate::parts::unloaded;
@@ -187,7 +185,14 @@ impl UsersState {
 	fn view(&self, open: Option<&Open<Account>>) -> Element {
 		let messages = use_messages();
 		let searched = self.searched.get();
-		let mut body = vec![self.search_field()];
+		let this = *self;
+		let mut body = vec![search_field(
+			messages.operator_search_accounts(),
+			Keyboard::Email,
+			"ada@example.com",
+			self.typed,
+			move || this.search(),
+		)];
 
 		match self.list.data() {
 			Some(accounts) if accounts.is_empty() => {
@@ -200,7 +205,10 @@ impl UsersState {
 			}
 			Some(accounts) => {
 				body.extend(accounts.iter().map(|account| summary(account, open)));
-				body.extend(self.paging(&accounts));
+				let last = (accounts.len() >= PAGE)
+					.then(|| accounts.last().map(|last| last.id))
+					.flatten();
+				body.extend(paging(self.before, last));
 			}
 			None => {
 				let list = self.list;
@@ -215,62 +223,6 @@ impl UsersState {
 			),
 			body,
 		)
-	}
-
-	/// The search field and its button.
-	fn search_field(&self) -> Element {
-		let appearance = use_appearance();
-		let messages = use_messages();
-		let this = *self;
-		let typed = self.typed;
-		let label = messages.operator_search_accounts();
-
-		View()
-			.class(appearance.class(Part::RowActions))
-			.role(Role::Search)
-			.child(
-				TextInput()
-					.aria_label(label)
-					.keyboard(Keyboard::Email)
-					.autocomplete("off")
-					.placeholder("ada@example.com")
-					.value(typed.get_untracked())
-					.on_change(move |text| typed.set(text.to_owned()))
-					.on_key(on_enter(move || this.search()))
-					.class(appearance.class(Part::Input)),
-			)
-			.child(
-				Button(messages.operator_search())
-					.on_press(move || this.search())
-					.class(appearance.class(Part::SecondaryButton)),
-			)
-	}
-
-	/// The next page, and the way back to the first.
-	fn paging(&self, accounts: &[AccountSummary]) -> Option<Element> {
-		let appearance = use_appearance();
-		let messages = use_messages();
-		let before = self.before;
-		let more = (accounts.len() >= PAGE)
-			.then(|| accounts.last().map(|last| last.id))
-			.flatten()
-			.map(|last| {
-				Button(messages.operator_next_page())
-					.on_press(move || before.set(Some(last)))
-					.class(appearance.class(Part::SecondaryButton))
-			});
-		let first = before.get().is_some().then(|| {
-			Button(messages.operator_first_page())
-				.on_press(move || before.set(None))
-				.class(appearance.class(Part::LinkButton))
-		});
-
-		(more.is_some() || first.is_some()).then(|| {
-			View()
-				.class(appearance.class(Part::RowActions))
-				.children(more)
-				.children(first)
-		})
 	}
 }
 

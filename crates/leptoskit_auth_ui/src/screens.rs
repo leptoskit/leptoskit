@@ -19,6 +19,8 @@ use crate::account::AccountState;
 use crate::idp::ConsentState;
 #[cfg(feature = "idp")]
 use crate::idp::DeviceState;
+use crate::operator::OrganizationState;
+use crate::operator::OrganizationsState;
 use crate::operator::UserState;
 use crate::operator::UsersState;
 use crate::organizations::JoinState;
@@ -42,6 +44,8 @@ struct Screens {
 	organization_setup: RwSignal<Option<SetupState>>,
 	operator_users: RwSignal<Option<UsersState>>,
 	operator_user: RwSignal<Option<UserState>>,
+	operator_organizations: RwSignal<Option<OrganizationsState>>,
+	operator_organization: RwSignal<Option<OrganizationState>>,
 	#[cfg(feature = "idp")]
 	consent: RwSignal<Option<ConsentState>>,
 	#[cfg(feature = "idp")]
@@ -74,6 +78,8 @@ pub fn provide(appearance: Appearance) {
 		organization_setup: RwSignal::new(None),
 		operator_users: RwSignal::new(None),
 		operator_user: RwSignal::new(None),
+		operator_organizations: RwSignal::new(None),
+		operator_organization: RwSignal::new(None),
 		#[cfg(feature = "idp")]
 		consent: RwSignal::new(None),
 		#[cfg(feature = "idp")]
@@ -197,6 +203,34 @@ pub(crate) fn operator_user() -> UserState {
 	let state = screens.owner.with(UserState::new);
 	screens
 		.operator_user
+		.update_untracked(|slot| *slot = Some(state));
+	state
+}
+
+/// The operators' list of organizations' state, made the first time it's
+/// shown.
+pub(crate) fn operator_organizations() -> OrganizationsState {
+	let screens = screens();
+	if let Some(state) = screens.operator_organizations.get_untracked() {
+		return state;
+	}
+	let state = screens.owner.with(OrganizationsState::new);
+	screens
+		.operator_organizations
+		.update_untracked(|slot| *slot = Some(state));
+	state
+}
+
+/// The operators' organization page's state, made the first time it's
+/// shown.
+pub(crate) fn operator_organization() -> OrganizationState {
+	let screens = screens();
+	if let Some(state) = screens.operator_organization.get_untracked() {
+		return state;
+	}
+	let state = screens.owner.with(OrganizationState::new);
+	screens
+		.operator_organization
 		.update_untracked(|slot| *slot = Some(state));
 	state
 }
