@@ -198,7 +198,6 @@ packages = [
 	"leptoskit_rpc_codegen",
 	"leptoskit_rpc_macros",
 	"leptoskit_rpc",
-	"leptoskit_wire",
 	"leptoskit_query",
 	"leptoskit_reactive",
 	"leptoskit_web",
@@ -738,10 +737,6 @@ type = "cargo"
 
 [package.leptoskit_rpc]
 path = "crates/leptoskit_rpc"
-type = "cargo"
-
-[package.leptoskit_wire]
-path = "crates/leptoskit_wire"
 type = "cargo"
 
 [package.leptoskit_query]
