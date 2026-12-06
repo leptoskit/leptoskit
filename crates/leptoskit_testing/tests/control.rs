@@ -122,6 +122,7 @@ fn device_target(kind: TargetKind, device: &str) -> Target {
 	Target {
 		kind,
 		device: Some(device.to_owned()),
+		remote: None,
 		application: None,
 		url: None,
 		browser: None,
@@ -139,6 +140,7 @@ fn web_target(endpoint: &str) -> Target {
 	Target {
 		kind: TargetKind::Web,
 		device: None,
+		remote: None,
 		application: None,
 		url: Some("https://example.com/journey".to_owned()),
 		browser: Some(Browser::Chrome),
@@ -293,6 +295,7 @@ fn invalid_targets_report_before_any_connection() {
 		target: Target {
 			kind: TargetKind::Web,
 			device: None,
+			remote: None,
 			application: None,
 			url: None,
 			browser: None,
@@ -563,6 +566,7 @@ fn a_native_journey_runs_through_the_shared_session() {
 		target: Target {
 			kind: TargetKind::Macos,
 			device: None,
+			remote: None,
 			application: Some(leptoskit_testing::native::Application::Identifier(
 				"dev.example.app".to_owned(),
 			)),

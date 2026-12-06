@@ -11,5 +11,6 @@ Arguments:
 
 Options:
       --app-target <NAME>  Select a named target from the root leptoskit.toml
+      --remote <REMOTE>    Configured remote machine name; inferred from the device id when omitted
   -h, --help               Print help
   -V, --version            Print version

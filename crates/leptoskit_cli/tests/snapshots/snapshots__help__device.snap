@@ -7,7 +7,8 @@ Controls attached devices, apps, and websites: list, boot, drive, and inspect th
 Usage: leptoskit device [OPTIONS] <COMMAND>
 
 Commands:
-  list            Lists everything attached right now: simulators, phones, emulators, AVDs, the desktop, and browsers with installed drivers
+  list            Lists everything attached right now, locally and on configured remotes: simulators, phones, emulators, AVDs, desktops, and local browsers with installed drivers
+  remote          Manages configured remote machines (`ssh://` or `adb://`)
   boot            Boots a simulator or AVD and waits for it to finish
   shutdown        Shuts a simulator down, or stops the emulator behind a serial
   run             Runs one control document from a file or standard input

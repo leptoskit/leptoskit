@@ -1143,6 +1143,13 @@
 					"description": "What to drive.",
 					"$ref": "#/$defs/TargetKind"
 				},
+				"remote": {
+					"description": "Configured remote machine name; omit to run against local devices.\nMust match a remote registered in `$XDG_CONFIG_HOME/leptoskit/devices.toml`\n(never a URL).",
+					"type": [
+						"string",
+						"null"
+					]
+				},
 				"startup_seconds": {
 					"description": "Deadline for session creation, including driver and app start.",
 					"type": "integer",

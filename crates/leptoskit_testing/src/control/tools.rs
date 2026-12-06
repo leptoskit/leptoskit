@@ -13,6 +13,9 @@ use std::time::Duration;
 use std::time::Instant;
 
 use super::Error;
+use super::remote;
+use super::remote::Remote;
+use super::remote::Transport;
 
 /// A finished tool invocation.
 #[derive(Debug)]
@@ -304,6 +307,14 @@ pub fn spawn_detached_child(command: &mut Command) -> Result<Child, Error> {
 	spawn(command, &name)
 }
 
+pub(super) fn isolate_command(command: &mut Command) {
+	isolate(command);
+}
+
+pub(super) fn terminate_child(child: &mut Child) -> Result<(), std::io::Error> {
+	terminate(child)
+}
+
 fn isolate(command: &mut Command) {
 	#[cfg(unix)]
 	{
@@ -335,6 +346,27 @@ fn terminate(child: &mut Child) -> Result<(), std::io::Error> {
 	}
 }
 
+/// Resolves `adb` or `emulator` against the Android SDK variables, returning
+/// the candidate path when one of those variables is set.
+pub(super) fn local_android_tool_path(name: &str) -> Option<PathBuf> {
+	let executable = if cfg!(windows) {
+		format!("{name}.exe")
+	} else {
+		name.to_owned()
+	};
+	std::env::var_os("ANDROID_HOME")
+		.or_else(|| std::env::var_os("ANDROID_SDK_ROOT"))
+		.map(|sdk| {
+			PathBuf::from(sdk)
+				.join(if name == "adb" {
+					"platform-tools"
+				} else {
+					"emulator"
+				})
+				.join(executable)
+		})
+}
+
 /// Resolves `adb` or `emulator` against the Android SDK variables.
 pub fn android_tool(name: &str) -> Command {
 	let executable = if cfg!(windows) {
@@ -343,20 +375,7 @@ pub fn android_tool(name: &str) -> Command {
 		name.to_owned()
 	};
 
-	let path = std::env::var_os("ANDROID_HOME")
-		.or_else(|| std::env::var_os("ANDROID_SDK_ROOT"))
-		.map_or_else(
-			|| PathBuf::from(&executable),
-			|sdk| {
-				PathBuf::from(sdk)
-					.join(if name == "adb" {
-						"platform-tools"
-					} else {
-						"emulator"
-					})
-					.join(&executable)
-			},
-		);
+	let path = local_android_tool_path(name).unwrap_or_else(|| PathBuf::from(&executable));
 	Command::new(path)
 }
 
@@ -365,6 +384,117 @@ pub fn adb(serial: &str) -> Command {
 	let mut command = android_tool("adb");
 	command.args(["-s", serial]);
 	command
+}
+
+/// Local `adb -H host -P port` targeting an `adb://` remote server.
+pub fn adb_server_command(remote: &Remote) -> Result<Command, Error> {
+	let Transport::AdbServer { host, port } = &remote.transport else {
+		return Err(Error::Configuration(format!(
+			"remote {:?} is not an adb:// remote",
+			remote.name
+		)));
+	};
+	let mut command = android_tool("adb");
+	command.args(["-H", host, "-P", &port.to_string()]);
+	Ok(command)
+}
+
+/// Builds an `adb -s <serial> <args...>` command routed through `remote` when
+/// set (SSH or `adb -H/-P`), or locally when `None`.
+pub fn adb_command(remote: Option<&Remote>, serial: &str, args: &[&str]) -> Result<Command, Error> {
+	match remote {
+		None => {
+			let mut command = adb(serial);
+			command.args(args);
+			Ok(command)
+		}
+		Some(remote) => match &remote.transport {
+			Transport::AdbServer { .. } => {
+				let mut command = adb_server_command(remote)?;
+				command.args(["-s", serial]).args(args);
+				Ok(command)
+			}
+			Transport::Ssh { .. } => {
+				let mut full_args = Vec::with_capacity(args.len() + 2);
+				full_args.push("-s".to_owned());
+				full_args.push(serial.to_owned());
+				full_args.extend(args.iter().map(|arg| (*arg).to_owned()));
+				remote::ssh_exec_command(remote, &[], "adb", &full_args)
+			}
+		},
+	}
+}
+
+/// Builds an `xcrun simctl <args...>` command routed through `remote` when set.
+pub fn simctl_command(
+	remote: Option<&Remote>,
+	args: &[&str],
+	env: &[(String, String)],
+) -> Result<Command, Error> {
+	match remote {
+		None => {
+			let mut command = simctl();
+			command.args(args);
+			for (key, value) in env {
+				command.env(key, value);
+			}
+			Ok(command)
+		}
+		Some(remote) => match &remote.transport {
+			Transport::Ssh { .. } => {
+				let mut full_args = Vec::with_capacity(args.len() + 1);
+				full_args.push("simctl".to_owned());
+				full_args.extend(args.iter().map(|arg| (*arg).to_owned()));
+				remote::ssh_exec_command(remote, env, "xcrun", &full_args)
+			}
+			Transport::AdbServer { .. } => Err(Error::Configuration(format!(
+				"simctl is not available on adb:// remote {:?}; use an ssh:// remote for Apple \
+				 simulators",
+				remote.name
+			))),
+		},
+	}
+}
+
+/// Builds an `xcrun devicectl <args...>` command routed through `remote` when
+/// set.
+pub fn devicectl_command(remote: Option<&Remote>, args: &[&str]) -> Result<Command, Error> {
+	match remote {
+		None => {
+			let mut command = devicectl();
+			command.args(args);
+			Ok(command)
+		}
+		Some(remote) => match &remote.transport {
+			Transport::Ssh { .. } => {
+				let mut full_args = Vec::with_capacity(args.len() + 1);
+				full_args.push("devicectl".to_owned());
+				full_args.extend(args.iter().map(|arg| (*arg).to_owned()));
+				remote::ssh_exec_command(remote, &[], "xcrun", &full_args)
+			}
+			Transport::AdbServer { .. } => Err(Error::Configuration(format!(
+				"devicectl is not available on adb:// remote {:?}; use an ssh:// remote for \
+				 Apple devices",
+				remote.name
+			))),
+		},
+	}
+}
+
+/// Runs `command` under `timeout`, mapping non-zero exits through
+/// [`remote::classify_tool_failure`] so remote SSH auth failures, unreachable
+/// hosts, and missing remote tools produce distinct errors.
+pub fn run_checked(
+	remote: Option<&Remote>,
+	tool_name: &str,
+	command: &mut Command,
+	timeout: Duration,
+) -> Result<ToolOutput, Error> {
+	let output = run(command, timeout)?;
+	if !output.success() {
+		return Err(remote::classify_tool_failure(remote, tool_name, &output));
+	}
+	Ok(output)
 }
 
 /// An `xcrun simctl` invocation.
@@ -450,19 +580,88 @@ fn listing_body(command_ok: bool, path: &std::path::Path) -> Option<String> {
 	if command_ok { body } else { None }
 }
 
+/// Reads `xcrun simctl list devices --json` on `remote` (or locally when
+/// `None`).
+pub fn simulator_list_on(remote: Option<&Remote>, timeout: Duration) -> Option<String> {
+	let command = simctl_command(remote, &["list", "devices", "--json"], &[]).ok()?;
+	list(command, timeout)
+}
+
+/// Reads `xcrun devicectl list devices --json-output <file>` on `remote` (or
+/// locally when `None`), streaming the remote temporary file back over stdout
+/// and removing it afterwards.
+pub fn iphone_list_on(remote: Option<&Remote>, timeout: Duration) -> Option<String> {
+	let Some(remote) = remote else {
+		return iphone_list(timeout);
+	};
+	if !remote.is_ssh() {
+		return None;
+	}
+	let script = format!(
+		"{}\
+		tmp=$(mktemp \"${{TMPDIR:-/tmp}}/leptoskit-devicectl.XXXXXX\") || exit 1\n\
+		trap 'rm -f \"$tmp\"' EXIT\n\
+		xcrun devicectl list devices --json-output \"$tmp\" >/dev/null && cat \"$tmp\"\n",
+		remote::path_preamble(&remote.path)
+	);
+	let command = remote::ssh_command(remote, &script).ok()?;
+	list(command, timeout).filter(|body| !body.trim().is_empty())
+}
+
+/// Reads `adb devices -l` on `remote` (or locally when `None`).
+pub fn android_list_on(remote: Option<&Remote>, timeout: Duration) -> Option<String> {
+	let command = match remote {
+		None => {
+			let mut command = android_tool("adb");
+			command.args(["devices", "-l"]);
+			command
+		}
+		Some(remote) => match &remote.transport {
+			Transport::AdbServer { .. } => {
+				let mut command = adb_server_command(remote).ok()?;
+				command.args(["devices", "-l"]);
+				command
+			}
+			Transport::Ssh { .. } => remote::ssh_exec_command(
+				remote,
+				&[],
+				"adb",
+				&["devices".to_owned(), "-l".to_owned()],
+			)
+			.ok()?,
+		},
+	};
+	list(command, timeout)
+}
+
+/// Reads `emulator -list-avds` on `remote` (or locally when `None`).
+pub fn avd_list_on(remote: Option<&Remote>, timeout: Duration) -> Option<String> {
+	let command = match remote {
+		None => {
+			let mut command = android_tool("emulator");
+			command.arg("-list-avds");
+			command
+		}
+		Some(remote) => match &remote.transport {
+			Transport::Ssh { .. } => {
+				remote::ssh_exec_command(remote, &[], "emulator", &["-list-avds".to_owned()])
+					.ok()?
+			}
+			Transport::AdbServer { .. } => return None,
+		},
+	};
+	list(command, timeout)
+}
+
 /// Reads `adb devices -l`, or [`None`] without an Android SDK.
 pub fn android_list(timeout: Duration) -> Option<String> {
-	let mut command = android_tool("adb");
-	command.args(["devices", "-l"]);
-	list(command, timeout)
+	android_list_on(None, timeout)
 }
 
 /// Reads the installed Android virtual devices, or [`None`] without an
 /// Android SDK.
 pub fn avd_list(timeout: Duration) -> Option<String> {
-	let mut command = android_tool("emulator");
-	command.arg("-list-avds");
-	list(command, timeout)
+	avd_list_on(None, timeout)
 }
 
 /// Finds an executable on `PATH`, like `which`.
@@ -585,6 +784,46 @@ mod tests {
 		assert_eq!(devicectl.get_program(), "xcrun");
 		let adb = android_tool("adb");
 		assert!(adb.get_program().to_string_lossy().ends_with("adb"));
+	}
+
+	#[test]
+	fn adb_server_remote_builds_host_and_port_argv_and_rejects_apple_tools() {
+		let remote = Remote::new("farm", "adb://192.168.1.5:5038", None, vec![]).unwrap();
+		let list_cmd = adb_server_command(&remote).unwrap();
+		assert!(list_cmd.get_program().to_string_lossy().ends_with("adb"));
+		let list_args: Vec<_> = list_cmd
+			.get_args()
+			.map(|arg| arg.to_string_lossy().into_owned())
+			.collect();
+		assert_eq!(list_args, ["-H", "192.168.1.5", "-P", "5038"]);
+
+		let cmd = adb_command(
+			Some(&remote),
+			"SM02E4060324957",
+			&["exec-out", "screencap", "-p"],
+		)
+		.unwrap();
+		let args: Vec<_> = cmd
+			.get_args()
+			.map(|arg| arg.to_string_lossy().into_owned())
+			.collect();
+		assert_eq!(
+			args,
+			[
+				"-H",
+				"192.168.1.5",
+				"-P",
+				"5038",
+				"-s",
+				"SM02E4060324957",
+				"exec-out",
+				"screencap",
+				"-p",
+			]
+		);
+
+		assert!(simctl_command(Some(&remote), &["list"], &[]).is_err());
+		assert!(devicectl_command(Some(&remote), &["list"]).is_err());
 	}
 
 	#[test]
