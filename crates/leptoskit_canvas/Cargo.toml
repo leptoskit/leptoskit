@@ -21,6 +21,7 @@ thiserror = { workspace = true, optional = true }
 wgpu = { workspace = true, optional = true }
 
 [dev-dependencies]
+naga = { version = "30.0.1", default-features = false, features = ["glsl-out", "hlsl-out", "msl-out", "spv-out", "wgsl-in"] }
 serde_json = { workspace = true }
 
 [features]

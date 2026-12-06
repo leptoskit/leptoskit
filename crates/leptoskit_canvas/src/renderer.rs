@@ -1,21 +1,29 @@
 //! The wgpu renderer.
 
-use wgpu::util::DeviceExt as _;
-
+use crate::encode::CompositeInstance;
 use crate::encode::Draw;
 use crate::encode::Frame;
 use crate::encode::Instance;
 use crate::encode::MeshVertex;
+use crate::encode::PAINT_TEX_WIDTH;
+use crate::encode::PAINTS_PER_ROW;
+use crate::encode::PaintRecord;
 use crate::encode::RAMP_WIDTH;
-use crate::encode::encode;
+use crate::encode::TessellatorPool;
+use crate::encode::encode_with;
 use crate::model::Scene;
 
-/// Samples per pixel. Paths and clip edges are smoothed by multisampling;
-/// rectangles and shadows are smoothed in the shader.
-const SAMPLES: u32 = 4;
-const STENCIL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Stencil8;
+/// Default samples per pixel when the caller does not probe hardware limits.
+/// Paths and clip edges are smoothed by multisampling; rectangles and shadows
+/// are smoothed analytically in the shader.
+const DEFAULT_SAMPLES: u32 = 4;
+/// Combined depth/stencil format guaranteed across WebGPU, WebGL2, Metal,
+/// Vulkan, Direct3D 12, and OpenGL ES 3.0.
+pub(crate) const STENCIL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusStencil8;
 /// The largest pixels-per-point scale the renderer accepts.
 const MAX_SCALE: f32 = 16.0;
+/// Size in bytes of the WGSL `Globals` uniform struct (`8 × f32`).
+const GLOBALS_SIZE: u64 = 32;
 
 /// Why a canvas could not be drawn.
 #[derive(Debug, thiserror::Error)]
@@ -95,23 +103,46 @@ impl Growable {
 }
 
 /// The textures one level of drawing needs: the target (level 0) or a
-/// layer.
+/// clip-bounded nested layer.
 struct Level {
-	msaa: wgpu::TextureView,
+	size: (u32, u32),
+	/// Multisampled color attachment when `sample_count > 1`.
+	msaa: Option<wgpu::TextureView>,
 	stencil: wgpu::TextureView,
 	/// A layer's finished pixels and the bind group that samples them.
-	/// Level 0 resolves into the caller's target instead.
+	/// Level 0 resolves directly into the caller's target instead.
 	resolve: Option<(wgpu::TextureView, wgpu::BindGroup)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ActivePipeline {
+	Quad,
+	Mesh,
+	ClipPush,
+	ClipPop,
+	Composite,
+}
+
+/// Tracks bound render-pass state to skip redundant wgpu state calls.
+#[derive(Default)]
+struct PassState {
+	pipeline: Option<ActivePipeline>,
+	stencil: Option<u32>,
+	scissor: Option<[u32; 4]>,
+	layer_bg: Option<usize>,
 }
 
 /// Draws [`Scene`]s with wgpu into textures of one format.
 ///
-/// It keeps its pipelines, buffers, and layer textures between frames, so
-/// keep one renderer per surface and call [`Renderer::render`] each frame.
+/// It keeps its pipelines, buffers, tessellation cache, and layer textures
+/// between frames, so keep one renderer per surface and call
+/// [`Renderer::render`] each frame.
 pub struct Renderer {
 	device: wgpu::Device,
 	queue: wgpu::Queue,
 	format: wgpu::TextureFormat,
+	sample_count: u32,
+	globals_stride: u32,
 	quad: wgpu::RenderPipeline,
 	mesh: wgpu::RenderPipeline,
 	clip_push: wgpu::RenderPipeline,
@@ -120,16 +151,19 @@ pub struct Renderer {
 	globals_layout: wgpu::BindGroupLayout,
 	layer_layout: wgpu::BindGroupLayout,
 	sampler: wgpu::Sampler,
-	globals: wgpu::Buffer,
+	globals: Growable,
+	globals_staging: Vec<u8>,
 	instances: Growable,
 	vertices: Growable,
 	indices: Growable,
-	paints: Growable,
-	opacities: Growable,
+	composites: Growable,
+	paint_tex: Option<(wgpu::Texture, u32)>,
+	paint_staging: Vec<PaintRecord>,
 	ramps: Option<(wgpu::Texture, u32)>,
 	bind_group: Option<wgpu::BindGroup>,
 	levels: Vec<Level>,
 	size: (u32, u32),
+	pool: TessellatorPool,
 }
 
 fn stencil(
@@ -144,8 +178,8 @@ fn stencil(
 	};
 	wgpu::DepthStencilState {
 		format: STENCIL_FORMAT,
-		depth_write_enabled: None,
-		depth_compare: None,
+		depth_write_enabled: Some(false),
+		depth_compare: Some(wgpu::CompareFunction::Always),
 		stencil: wgpu::StencilState {
 			front: face,
 			back: face,
@@ -168,18 +202,18 @@ fn bind_group_layouts(device: &wgpu::Device) -> (wgpu::BindGroupLayout, wgpu::Bi
 				visibility: wgpu::ShaderStages::VERTEX | fragment,
 				ty: wgpu::BindingType::Buffer {
 					ty: wgpu::BufferBindingType::Uniform,
-					has_dynamic_offset: false,
-					min_binding_size: None,
+					has_dynamic_offset: true,
+					min_binding_size: wgpu::BufferSize::new(GLOBALS_SIZE),
 				},
 				count: None,
 			},
 			wgpu::BindGroupLayoutEntry {
 				binding: 1,
 				visibility: fragment,
-				ty: wgpu::BindingType::Buffer {
-					ty: wgpu::BufferBindingType::Storage { read_only: true },
-					has_dynamic_offset: false,
-					min_binding_size: None,
+				ty: wgpu::BindingType::Texture {
+					sample_type: wgpu::TextureSampleType::Float { filterable: false },
+					view_dimension: wgpu::TextureViewDimension::D2,
+					multisampled: false,
 				},
 				count: None,
 			},
@@ -227,6 +261,7 @@ struct PipelineSpec<'a> {
 	topology: wgpu::PrimitiveTopology,
 	stencil: wgpu::DepthStencilState,
 	color: bool,
+	sample_count: u32,
 }
 
 /// Creates one of the renderer's pipelines; they differ only in what
@@ -263,7 +298,7 @@ fn create_pipeline(
 		},
 		depth_stencil: Some(spec.stencil),
 		multisample: wgpu::MultisampleState {
-			count: SAMPLES,
+			count: spec.sample_count,
 			..wgpu::MultisampleState::default()
 		},
 		fragment: Some(wgpu::FragmentState {
@@ -278,20 +313,36 @@ fn create_pipeline(
 }
 
 impl Renderer {
-	/// A renderer backed by a shared [`leptoskit_gpu::GpuDevice`], sharing the
-	/// process-wide `wgpu::Device` and `wgpu::Queue` with 3D scenes and other
-	/// canvases.
+	/// A renderer backed by a shared [`leptoskit_gpu::GpuDevice`], probing
+	/// the device's MSAA support for `format` + `Depth24PlusStencil8`
+	/// automatically and sharing the process-wide `wgpu::Device` and
+	/// `wgpu::Queue` with 3D scenes and other canvases.
 	#[must_use]
 	pub fn from_gpu(gpu: &leptoskit_gpu::GpuDevice, format: wgpu::TextureFormat) -> Self {
-		Self::new(gpu.device(), gpu.queue(), format)
+		let samples = gpu.samples(format, Some(STENCIL_FORMAT));
+		Self::with_samples(gpu.device(), gpu.queue(), format, samples)
 	}
 
-	/// A renderer that draws into textures of `format` on `device`.
+	/// A renderer that draws into textures of `format` on `device` with 4×
+	/// MSAA.
 	///
-	/// Use a format without sRGB encoding (such as `Rgba8Unorm` or
-	/// `Bgra8Unorm`) to blend colours the way browsers do. An sRGB format
-	/// shows the same colours but blends them in linear light.
+	/// Use [`Renderer::from_gpu`] or [`Renderer::with_samples`] when running
+	/// on adapters that only support single-sampled targets.
 	pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
+		Self::with_samples(device, queue, format, DEFAULT_SAMPLES)
+	}
+
+	/// A renderer that draws into textures of `format` on `device` with
+	/// `sample_count` (clamped to `1` or `4`).
+	pub fn with_samples(
+		device: &wgpu::Device,
+		queue: &wgpu::Queue,
+		format: wgpu::TextureFormat,
+		sample_count: u32,
+	) -> Self {
+		let sample_count = if sample_count >= 4 { 4 } else { 1 };
+		let alignment = device.limits().min_uniform_buffer_offset_alignment.max(32);
+		let globals_stride = (GLOBALS_SIZE as u32).next_multiple_of(alignment);
 		let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
 			label: Some("leptoskit_canvas shader"),
 			source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
@@ -312,7 +363,7 @@ impl Renderer {
 			4 => Float32x4, 5 => Float32x4, 6 => Uint32,
 		];
 		let mesh_attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Uint32];
-		let composite_attributes = wgpu::vertex_attr_array![0 => Float32];
+		let composite_attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32];
 		let mesh_buffer = wgpu::VertexBufferLayout {
 			array_stride: size_of::<MeshVertex>() as u64,
 			step_mode: wgpu::VertexStepMode::Vertex,
@@ -335,17 +386,18 @@ impl Renderer {
 			topology: wgpu::PrimitiveTopology::TriangleStrip,
 			stencil: stencil(equal, keep),
 			color: true,
+			sample_count,
 		});
 		let mesh_spec = |label, stencil, color| PipelineSpec {
 			label,
 			layout: &layout,
 			vertex: "vs_mesh",
-
 			fragment: if color { "fs_mesh" } else { "fs_clip" },
 			buffer: mesh_buffer.clone(),
 			topology: wgpu::PrimitiveTopology::TriangleList,
 			stencil,
 			color,
+			sample_count,
 		};
 		let mesh = pipeline(mesh_spec(
 			"leptoskit_canvas paths",
@@ -368,13 +420,14 @@ impl Renderer {
 			vertex: "vs_composite",
 			fragment: "fs_composite",
 			buffer: wgpu::VertexBufferLayout {
-				array_stride: size_of::<f32>() as u64,
+				array_stride: size_of::<CompositeInstance>() as u64,
 				step_mode: wgpu::VertexStepMode::Instance,
 				attributes: &composite_attributes,
 			},
-			topology: wgpu::PrimitiveTopology::TriangleList,
+			topology: wgpu::PrimitiveTopology::TriangleStrip,
 			stencil: stencil(equal, keep),
 			color: true,
+			sample_count,
 		});
 		let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
 			label: Some("leptoskit_canvas ramps"),
@@ -382,15 +435,12 @@ impl Renderer {
 			min_filter: wgpu::FilterMode::Linear,
 			..wgpu::SamplerDescriptor::default()
 		});
-		let globals = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-			label: Some("leptoskit_canvas globals"),
-			contents: &[0; 16],
-			usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-		});
 		Self {
 			device: device.clone(),
 			queue: queue.clone(),
 			format,
+			sample_count,
+			globals_stride,
 			quad,
 			mesh,
 			clip_push,
@@ -399,22 +449,30 @@ impl Renderer {
 			globals_layout,
 			layer_layout,
 			sampler,
-			globals,
+			globals: Growable::new("leptoskit_canvas globals", wgpu::BufferUsages::UNIFORM),
+			globals_staging: Vec::new(),
 			instances: Growable::new("leptoskit_canvas instances", wgpu::BufferUsages::VERTEX),
 			vertices: Growable::new("leptoskit_canvas vertices", wgpu::BufferUsages::VERTEX),
 			indices: Growable::new("leptoskit_canvas indices", wgpu::BufferUsages::INDEX),
-			paints: Growable::new("leptoskit_canvas paints", wgpu::BufferUsages::STORAGE),
-			opacities: Growable::new("leptoskit_canvas opacities", wgpu::BufferUsages::VERTEX),
+			composites: Growable::new("leptoskit_canvas composites", wgpu::BufferUsages::VERTEX),
+			paint_tex: None,
+			paint_staging: Vec::new(),
 			ramps: None,
 			bind_group: None,
 			levels: Vec::new(),
 			size: (0, 0),
+			pool: TessellatorPool::new(),
 		}
 	}
 
 	/// The texture format the renderer draws into.
 	pub fn format(&self) -> wgpu::TextureFormat {
 		self.format
+	}
+
+	/// The MSAA sample count configured for this renderer (`1` or `4`).
+	pub fn sample_count(&self) -> u32 {
+		self.sample_count
 	}
 
 	/// Draws `scene` into `target`, a single-sampled view `width` by
@@ -450,7 +508,7 @@ impl Renderer {
 			1.0
 		};
 
-		let frame = encode(&scene.sanitized(), width, height, scale);
+		let frame = encode_with(&scene.sanitized(), width, height, scale, &mut self.pool);
 		self.prepare(&frame, width, height);
 		let mut encoder = self
 			.device
@@ -463,25 +521,40 @@ impl Renderer {
 	}
 
 	/// Uploads the frame's buffers and makes sure every level's textures
-	/// exist at the target's size.
+	/// exist at least at that level's clip-bounded size.
 	fn prepare(&mut self, frame: &Frame, width: u32, height: u32) {
 		let srgb = if self.format.is_srgb() { 1.0 } else { 0.0 };
-		let globals: [f32; 4] = [width as f32, height as f32, srgb, 0.0];
-		self.queue
-			.write_buffer(&self.globals, 0, bytemuck::cast_slice(&globals));
+		let stride = self.globals_stride as usize;
+		let total_globals = frame.segments.len().max(1) * stride;
+		self.globals_staging.clear();
+		self.globals_staging.resize(total_globals, 0);
+		for (index, segment) in frame.segments.iter().enumerate() {
+			let data: [f32; 8] = [
+				segment.bounds.w.max(1) as f32,
+				segment.bounds.h.max(1) as f32,
+				segment.bounds.x as f32,
+				segment.bounds.y as f32,
+				srgb,
+				0.0,
+				0.0,
+				0.0,
+			];
+			let offset = index * stride;
+			self.globals_staging[offset..offset + 32].copy_from_slice(bytemuck::cast_slice(&data));
+		}
+
 		let (device, queue) = (&self.device, &self.queue);
+		let mut stale = self.globals.upload(device, queue, &self.globals_staging);
 		self.instances
 			.upload(device, queue, bytemuck::cast_slice(&frame.instances));
 		self.vertices
 			.upload(device, queue, bytemuck::cast_slice(&frame.mesh.vertices));
 		self.indices
 			.upload(device, queue, bytemuck::cast_slice(&frame.mesh.indices));
-		self.opacities
-			.upload(device, queue, bytemuck::cast_slice(&frame.opacities));
+		self.composites
+			.upload(device, queue, bytemuck::cast_slice(&frame.composites));
 
-		let mut stale = self
-			.paints
-			.upload(device, queue, bytemuck::cast_slice(&frame.paints));
+		stale |= self.upload_paints(frame);
 		stale |= self.upload_ramps(frame);
 
 		if stale || self.bind_group.is_none() {
@@ -493,10 +566,69 @@ impl Renderer {
 			self.size = (width, height);
 		}
 
-		while self.levels.len() < frame.levels {
-			let level = self.level(self.levels.len());
-			self.levels.push(level);
+		for (index, &(req_w, req_h)) in frame.level_extents.iter().enumerate() {
+			let req_w = req_w.max(1);
+			let req_h = req_h.max(1);
+			if index >= self.levels.len() {
+				self.levels.push(self.level(index, req_w, req_h));
+			} else if self.levels[index].size.0 < req_w || self.levels[index].size.1 < req_h {
+				let new_w = self.levels[index].size.0.max(req_w).min(width);
+				let new_h = self.levels[index].size.1.max(req_h).min(height);
+				self.levels[index] = self.level(index, new_w, new_h);
+			}
 		}
+	}
+
+	/// Writes the frame's paint records into the universal `Rgba32Float` 2D
+	/// paint texture, returning whether the texture was replaced.
+	fn upload_paints(&mut self, frame: &Frame) -> bool {
+		let rows = frame.paints.len().div_ceil(PAINTS_PER_ROW).max(1) as u32;
+		let replaced = self
+			.paint_tex
+			.as_ref()
+			.is_none_or(|(_, capacity)| *capacity < rows);
+
+		if replaced {
+			let capacity = rows.next_power_of_two();
+			let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+				label: Some("leptoskit_canvas paints"),
+				size: wgpu::Extent3d {
+					width: PAINT_TEX_WIDTH,
+					height: capacity,
+					depth_or_array_layers: 1,
+				},
+				mip_level_count: 1,
+				sample_count: 1,
+				dimension: wgpu::TextureDimension::D2,
+				format: wgpu::TextureFormat::Rgba32Float,
+				usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+				view_formats: &[],
+			});
+			self.paint_tex = Some((texture, capacity));
+		}
+
+		if let Some((texture, _)) = &self.paint_tex {
+			let padded_len = rows as usize * PAINTS_PER_ROW;
+			self.paint_staging.clear();
+			self.paint_staging.extend_from_slice(&frame.paints);
+			self.paint_staging
+				.resize(padded_len, PaintRecord::default());
+			self.queue.write_texture(
+				texture.as_image_copy(),
+				bytemuck::cast_slice(&self.paint_staging),
+				wgpu::TexelCopyBufferLayout {
+					offset: 0,
+					bytes_per_row: Some(PAINT_TEX_WIDTH * 16),
+					rows_per_image: None,
+				},
+				wgpu::Extent3d {
+					width: PAINT_TEX_WIDTH,
+					height: rows,
+					depth_or_array_layers: 1,
+				},
+			);
+		}
+		replaced
 	}
 
 	/// Writes the gradient ramps, returning whether the texture was
@@ -549,8 +681,10 @@ impl Renderer {
 	}
 
 	fn globals_bind_group(&self) -> Option<wgpu::BindGroup> {
-		let paints = self.paints.buffer.as_ref()?;
+		let globals = self.globals.buffer.as_ref()?;
+		let (paints, _) = self.paint_tex.as_ref()?;
 		let (ramps, _) = self.ramps.as_ref()?;
+		let paints = paints.create_view(&wgpu::TextureViewDescriptor::default());
 		let ramps = ramps.create_view(&wgpu::TextureViewDescriptor::default());
 		Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
 			label: Some("leptoskit_canvas globals"),
@@ -558,11 +692,15 @@ impl Renderer {
 			entries: &[
 				wgpu::BindGroupEntry {
 					binding: 0,
-					resource: self.globals.as_entire_binding(),
+					resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+						buffer: globals,
+						offset: 0,
+						size: wgpu::BufferSize::new(GLOBALS_SIZE),
+					}),
 				},
 				wgpu::BindGroupEntry {
 					binding: 1,
-					resource: paints.as_entire_binding(),
+					resource: wgpu::BindingResource::TextureView(&paints),
 				},
 				wgpu::BindGroupEntry {
 					binding: 2,
@@ -576,9 +714,8 @@ impl Renderer {
 		}))
 	}
 
-	/// Creates the textures for drawing level `index`.
-	fn level(&self, index: usize) -> Level {
-		let (width, height) = self.size;
+	/// Creates the textures for drawing level `index` at `(width, height)`.
+	fn level(&self, index: usize, width: u32, height: u32) -> Level {
 		let texture = |label, format, samples, usage| {
 			self.device
 				.create_texture(&wgpu::TextureDescriptor {
@@ -615,19 +752,30 @@ impl Renderer {
 			});
 			(view, bind_group)
 		});
+		let msaa = (self.sample_count > 1).then(|| {
+			texture(
+				"leptoskit_canvas samples",
+				self.format,
+				self.sample_count,
+				attachment,
+			)
+		});
 		Level {
-			msaa: texture("leptoskit_canvas samples", self.format, SAMPLES, attachment),
+			size: (width, height),
+			msaa,
 			stencil: texture(
 				"leptoskit_canvas stencil",
 				STENCIL_FORMAT,
-				SAMPLES,
+				self.sample_count,
 				attachment,
 			),
 			resolve,
 		}
 	}
 
-	/// Records every render pass of the frame.
+	/// Records every render pass of the frame, discarding transient MSAA and
+	/// stencil attachments on the final pass of each level to avoid DRAM tile
+	/// writeback on tile-based GPUs.
 	fn record(
 		&self,
 		encoder: &mut wgpu::CommandEncoder,
@@ -638,57 +786,122 @@ impl Renderer {
 			return;
 		};
 
-		for segment in &frame.segments {
+		for (seg_idx, segment) in frame.segments.iter().enumerate() {
 			let level = &self.levels[segment.level];
 			let resolve = level.resolve.as_ref().map_or(target, |(view, _)| view);
+			let continued_later = frame.segments[seg_idx + 1..]
+				.iter()
+				.any(|later| later.level == segment.level && !later.clear);
+
+			let (color_view, resolve_target, color_store) = match &level.msaa {
+				Some(msaa) => (
+					msaa,
+					Some(resolve),
+					if continued_later {
+						wgpu::StoreOp::Store
+					} else {
+						wgpu::StoreOp::Discard
+					},
+				),
+				None => (resolve, None, wgpu::StoreOp::Store),
+			};
+			let stencil_store = if continued_later {
+				wgpu::StoreOp::Store
+			} else {
+				wgpu::StoreOp::Discard
+			};
+
 			let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
 				label: Some("leptoskit_canvas"),
 				color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-					view: &level.msaa,
+					view: color_view,
 					depth_slice: None,
-					resolve_target: Some(resolve),
+					resolve_target,
 					ops: wgpu::Operations {
 						load: if segment.clear {
 							wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
 						} else {
 							wgpu::LoadOp::Load
 						},
-
-						store: wgpu::StoreOp::Store,
+						store: color_store,
 					},
 				})],
 				depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
 					view: &level.stencil,
-					depth_ops: None,
+					depth_ops: Some(wgpu::Operations {
+						load: if segment.clear {
+							wgpu::LoadOp::Clear(1.0)
+						} else {
+							wgpu::LoadOp::Load
+						},
+						store: wgpu::StoreOp::Discard,
+					}),
 					stencil_ops: Some(wgpu::Operations {
 						load: if segment.clear {
 							wgpu::LoadOp::Clear(0)
 						} else {
 							wgpu::LoadOp::Load
 						},
-
-						store: wgpu::StoreOp::Store,
+						store: stencil_store,
 					}),
 				}),
 				..wgpu::RenderPassDescriptor::default()
 			});
-			pass.set_bind_group(0, bind_group, &[]);
 
+			let dyn_offset = seg_idx as u32 * self.globals_stride;
+			pass.set_bind_group(0, bind_group, &[dyn_offset]);
+			pass.set_viewport(
+				0.0,
+				0.0,
+				segment.bounds.w.max(1) as f32,
+				segment.bounds.h.max(1) as f32,
+				0.0,
+				1.0,
+			);
+
+			let mut state = PassState::default();
 			for step in &frame.steps[segment.steps.clone()] {
-				pass.set_stencil_reference(step.stencil);
-				self.draw(&mut pass, &step.draw);
+				let sx = step
+					.scissor
+					.x
+					.saturating_sub(segment.bounds.x)
+					.min(segment.bounds.w);
+				let sy = step
+					.scissor
+					.y
+					.saturating_sub(segment.bounds.y)
+					.min(segment.bounds.h);
+				let sw = step.scissor.w.min(segment.bounds.w.saturating_sub(sx));
+				let sh = step.scissor.h.min(segment.bounds.h.saturating_sub(sy));
+				if sw == 0 || sh == 0 {
+					continue;
+				}
+				let scissor = [sx, sy, sw, sh];
+				if state.scissor != Some(scissor) {
+					pass.set_scissor_rect(sx, sy, sw, sh);
+					state.scissor = Some(scissor);
+				}
+				if state.stencil != Some(step.stencil) {
+					pass.set_stencil_reference(step.stencil);
+					state.stencil = Some(step.stencil);
+				}
+				self.draw(&mut pass, &step.draw, &mut state);
 			}
 		}
 	}
 
-	fn draw(&self, pass: &mut wgpu::RenderPass<'_>, draw: &Draw) {
+	fn draw(&self, pass: &mut wgpu::RenderPass<'_>, draw: &Draw, state: &mut PassState) {
 		match draw {
 			Draw::Quads(range) => {
-				if let Some(instances) = self.instances.slice() {
+				let Some(instances) = self.instances.slice() else {
+					return;
+				};
+				if state.pipeline != Some(ActivePipeline::Quad) {
 					pass.set_pipeline(&self.quad);
 					pass.set_vertex_buffer(0, instances);
-					pass.draw(0..4, range.clone());
+					state.pipeline = Some(ActivePipeline::Quad);
 				}
+				pass.draw(0..4, range.clone());
 			}
 			Draw::Mesh(range) | Draw::ClipPush(range) | Draw::ClipPop(range) => {
 				let (Some(vertices), Some(indices)) = (self.vertices.slice(), self.indices.slice())
@@ -698,26 +911,42 @@ impl Renderer {
 				if range.is_empty() {
 					return;
 				}
-				pass.set_pipeline(match draw {
-					Draw::ClipPush(_) => &self.clip_push,
-					Draw::ClipPop(_) => &self.clip_pop,
-					_ => &self.mesh,
-				});
-
-				pass.set_vertex_buffer(0, vertices);
-				pass.set_index_buffer(indices, wgpu::IndexFormat::Uint32);
+				let (target_kind, pipeline) = match draw {
+					Draw::ClipPush(_) => (ActivePipeline::ClipPush, &self.clip_push),
+					Draw::ClipPop(_) => (ActivePipeline::ClipPop, &self.clip_pop),
+					_ => (ActivePipeline::Mesh, &self.mesh),
+				};
+				let need_mesh_buffers = !matches!(
+					state.pipeline,
+					Some(ActivePipeline::Mesh | ActivePipeline::ClipPush | ActivePipeline::ClipPop)
+				);
+				if state.pipeline != Some(target_kind) {
+					pass.set_pipeline(pipeline);
+					state.pipeline = Some(target_kind);
+				}
+				if need_mesh_buffers {
+					pass.set_vertex_buffer(0, vertices);
+					pass.set_index_buffer(indices, wgpu::IndexFormat::Uint32);
+				}
 				pass.draw_indexed(range.clone(), 0, 0..1);
 			}
 			Draw::Composite { level, instance } => {
-				let (Some(opacities), Some((_, layer))) =
-					(self.opacities.slice(), self.levels[*level].resolve.as_ref())
-				else {
+				let (Some(composites), Some((_, layer))) = (
+					self.composites.slice(),
+					self.levels[*level].resolve.as_ref(),
+				) else {
 					return;
 				};
-				pass.set_pipeline(&self.composite);
-				pass.set_bind_group(1, layer, &[]);
-				pass.set_vertex_buffer(0, opacities);
-				pass.draw(0..3, *instance..*instance + 1);
+				if state.pipeline != Some(ActivePipeline::Composite) {
+					pass.set_pipeline(&self.composite);
+					pass.set_vertex_buffer(0, composites);
+					state.pipeline = Some(ActivePipeline::Composite);
+				}
+				if state.layer_bg != Some(*level) {
+					pass.set_bind_group(1, layer, &[]);
+					state.layer_bg = Some(*level);
+				}
+				pass.draw(0..4, *instance..*instance + 1);
 			}
 		}
 	}
@@ -854,8 +1083,11 @@ pub fn render_to_rgba(
 	height: u32,
 	scale: f32,
 ) -> Result<Vec<u8>, Error> {
-	let (device, queue) = headless_device()?;
-	Renderer::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm)
+	let gpu = leptoskit_gpu::GpuDevice::headless().map_err(|error| match error {
+		leptoskit_gpu::GpuError::NoAdapter(msg) => Error::NoAdapter(msg),
+		other => Error::Device(other.to_string()),
+	})?;
+	Renderer::from_gpu(&gpu, wgpu::TextureFormat::Rgba8Unorm)
 		.render_to_rgba(scene, width, height, scale)
 }
 

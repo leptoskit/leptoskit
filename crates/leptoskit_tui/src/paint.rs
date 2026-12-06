@@ -170,6 +170,7 @@ impl Painter<'_> {
 			| NativeKind::Vector
 			| NativeKind::Rive
 			| NativeKind::Scene3d
+			| NativeKind::Canvas
 			| NativeKind::Video
 			| NativeKind::Camera
 			| NativeKind::Map

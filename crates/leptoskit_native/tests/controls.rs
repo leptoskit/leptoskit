@@ -480,7 +480,8 @@ fn native_kinds_round_trip_as_wire_names_and_accept_legacy_serialization() {
 		NativeKind::TextArea,
 		NativeKind::Modal,
 		NativeKind::Popover,
-		NativeKind::Custom("canvas"),
+		NativeKind::Canvas,
+		NativeKind::Custom("sparkline"),
 	] {
 		let encoded = serde_json::to_string(&kind).unwrap();
 		assert_eq!(encoded, format!("\"{}\"", kind.wire_name()));
@@ -492,8 +493,8 @@ fn native_kinds_round_trip_as_wire_names_and_accept_legacy_serialization() {
 		NativeKind::TextInput
 	);
 	assert_eq!(
-		serde_json::from_str::<NativeKind>(r#"{"Custom":"canvas"}"#).unwrap(),
-		NativeKind::Custom("canvas")
+		serde_json::from_str::<NativeKind>(r#"{"Custom":"sparkline"}"#).unwrap(),
+		NativeKind::Custom("sparkline")
 	);
 }
 

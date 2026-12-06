@@ -542,8 +542,8 @@ internal class NativeWidgetRenderer(
                     overlay(id, hangs = true)
                 }
 
-                "canvist_editor", "CanvistEditor" -> {
-                    // A canvist editor has no Android host yet: an empty view holds its place.
+                "canvist_editor", "CanvistEditor", "canvas", "Canvas" -> {
+                    // Holds the surface's layout frame on Android.
                     FrameLayout(context)
                 }
 

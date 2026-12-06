@@ -313,6 +313,7 @@ fn has_own_rules(kind: NativeKind) -> bool {
 		NativeKind::Pressable
 			| NativeKind::Rive
 			| NativeKind::Scene3d
+			| NativeKind::Canvas
 			| NativeKind::Video
 			| NativeKind::Camera
 			| NativeKind::Map
@@ -608,6 +609,18 @@ impl Element {
 			return Err(ControlTreeError::InvalidScene3d);
 		}
 
+		if (self.kind == NativeKind::Canvas) != self.props.canvas.is_some()
+			|| (self.kind == NativeKind::Canvas
+				&& self
+					.props
+					.accessibility_label
+					.as_deref()
+					.is_none_or(|label| label.trim().is_empty())
+				&& self.props.aria().hidden != Some(true))
+		{
+			return Err(ControlTreeError::InvalidCanvas);
+		}
+
 		if (self.kind == NativeKind::Video) != self.props.video.is_some()
 			|| (self.kind == NativeKind::Video
 				&& self
@@ -678,6 +691,7 @@ impl Element {
 			NativeKind::Image
 				| NativeKind::Rive
 				| NativeKind::Scene3d
+				| NativeKind::Canvas
 				| NativeKind::Video
 				| NativeKind::Camera
 				| NativeKind::Map
@@ -1010,6 +1024,24 @@ impl Element {
 	#[must_use]
 	pub fn scene(mut self, scene: leptoskit_3d::SceneId) -> Self {
 		self.props.scene3d = Some(scene.0);
+		self
+	}
+
+	/// A 2D GPU canvas the host owns and draws with `leptoskit_canvas`, by its
+	/// id. Give it an explicit size and an accessible label, or mark it
+	/// decorative with `aria_hidden`. The guest updates the canvas with `LK2D`
+	/// ops, never by re-rendering this element.
+	#[cfg_attr(feature = "devtools", track_caller)]
+	pub fn canvas(canvas: leptoskit_canvas::CanvasId) -> Self {
+		let mut element = Self::new(NativeKind::Canvas);
+		element.props.canvas = Some(canvas.0);
+		element
+	}
+
+	/// Sets the canvas id a `Canvas` view tag shows.
+	#[must_use]
+	pub fn canvas_id(mut self, canvas: leptoskit_canvas::CanvasId) -> Self {
+		self.props.canvas = Some(canvas.0);
 		self
 	}
 
@@ -3847,6 +3879,7 @@ fn has_no_props_other_than_text(props: &NativeProps) -> bool {
 	let crate::props::RareProps {
 		rive,
 		scene3d,
+		canvas,
 		video,
 		camera,
 		map,
@@ -3889,6 +3922,7 @@ fn has_no_props_other_than_text(props: &NativeProps) -> bool {
 	rive.is_none()
 		&& select_options.is_none()
 		&& scene3d.is_none()
+		&& canvas.is_none()
 		&& video.is_none()
 		&& camera.is_none()
 		&& map.is_none()

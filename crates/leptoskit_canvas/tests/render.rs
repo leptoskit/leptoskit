@@ -457,3 +457,54 @@ fn renderer_draws_repeatedly_into_a_bgra_target() {
 	assert_eq!(&second[..4], &[0, 0, 255, 255]);
 	assert_eq!(&second[(9 * 4)..(9 * 4 + 4)], &[0; 4]);
 }
+
+#[test]
+fn single_sample_renderer_draws_shapes_and_layers_without_msaa() {
+	let Ok((device, queue)) = headless_device() else {
+		eprintln!("skipping: no GPU");
+		return;
+	};
+	let mut renderer = Renderer::with_samples(&device, &queue, wgpu::TextureFormat::Rgba8Unorm, 1);
+	assert_eq!(renderer.sample_count(), 1);
+	let scene = Scene::new()
+		.push_clip(Rect::new(10.0, 10.0, 20.0, 20.0), 0.0)
+		.push_layer(0.5)
+		.fill_rect(Rect::new(0.0, 0.0, 40.0, 40.0), RED)
+		.pop_layer()
+		.pop_clip();
+	let pixels = renderer
+		.render_to_rgba(&scene, 40, 40, 1.0)
+		.expect("render");
+	let image = Image { pixels, width: 40 };
+	assert_eq!(image.at(5, 5), [0; 4]);
+	let [r, g, b, a] = image.at(20, 20);
+	assert!((126..=129).contains(&a) && r == a && g == 0 && b == 0);
+	assert_eq!(image.at(35, 35), [0; 4]);
+}
+
+#[test]
+fn offset_clip_bounded_nested_layers_composite_pixel_accurately() {
+	let scene = Scene::new()
+		.fill_rect(Rect::new(0.0, 0.0, 80.0, 80.0), Color::rgb8(0, 0, 200))
+		.push_clip(Rect::new(20.0, 30.0, 30.0, 20.0), 0.0)
+		.push_layer(1.0)
+		.fill_rect(Rect::new(25.0, 35.0, 20.0, 10.0), RED)
+		.push_clip(Rect::new(30.0, 35.0, 10.0, 10.0), 0.0)
+		.push_layer(1.0)
+		.fill_rect(Rect::new(0.0, 0.0, 80.0, 80.0), Color::rgb8(0, 255, 0))
+		.pop_layer()
+		.pop_clip()
+		.pop_layer()
+		.pop_clip();
+	let Some(image) = render(&scene, 80, 80) else {
+		return;
+	};
+	// Outside outer clipped layer: background blue.
+	assert_eq!(image.at(10, 10), [0, 0, 200, 255]);
+	// Inside outer layer (20..50, 30..50) and red rect (25..45, 35..45), outside inner clip: red.
+	assert_eq!(image.at(27, 40), [255, 0, 0, 255]);
+	// Inside inner nested layer (30..40, 35..45): green.
+	assert_eq!(image.at(35, 40), [0, 255, 0, 255]);
+	// Inside outer clip but outside red rect: background blue shows through transparent layer pixels.
+	assert_eq!(image.at(22, 32), [0, 0, 200, 255]);
+}

@@ -1079,6 +1079,11 @@ fn build_typed_velement(
 			el.set_attr_opt("data-lk-scene3d", props.scene3d.map(|s| s.to_string()));
 			el
 		}
+		NativeKind::Canvas => {
+			let mut el = VElement::new("canvas");
+			el.set_attr_opt("data-lk-canvas", props.canvas.map(|c| c.to_string()));
+			el
+		}
 		NativeKind::Video => {
 			let mut el = VElement::new("video");
 			el.set_attr_opt("data-lk-video", props.video.map(|v| v.to_string()));

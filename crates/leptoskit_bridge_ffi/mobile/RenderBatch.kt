@@ -46,6 +46,9 @@ internal class WidgetProps(
     /** The scene a `Scene3d` shows; it travels in [rest]. */
     val scene3d: Long? = rest?.takeUnless { it.isNull("scene3d") }?.getLong("scene3d")
 
+    /** The 2D GPU canvas a `Canvas` shows; it travels in [rest]. */
+    val canvas: Long? = rest?.takeUnless { it.isNull("canvas") }?.getLong("canvas")
+
     /** The player a `Video` shows; it travels in [rest]. */
     val video: Long? = rest?.takeUnless { it.isNull("video") }?.getLong("video")
 

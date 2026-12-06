@@ -911,6 +911,7 @@ fn every_kind_the_guest_creates_is_the_kind_the_host_shows() {
 			NativeKind::Image => serde_json::json!({ "source": "a.png" }),
 			NativeKind::Radio => serde_json::json!({ "radio_group": "g" }),
 			NativeKind::Scene3d => serde_json::json!({ "scene3d": 1 }),
+			NativeKind::Canvas => serde_json::json!({ "canvas": 1 }),
 			NativeKind::Video => serde_json::json!({ "video": 1 }),
 			NativeKind::Camera => serde_json::json!({ "camera": 1 }),
 			NativeKind::Map => serde_json::json!({ "map": 1 }),

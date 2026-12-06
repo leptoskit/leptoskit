@@ -16,6 +16,7 @@ description = "The leptoskit native renderer: shadow tree, diffing, and platform
 futures = { workspace = true, optional = true, features = ["executor"] }
 leptoskit_3d = { workspace = true }
 leptoskit_animation = { workspace = true }
+leptoskit_canvas = { workspace = true }
 leptoskit_devtools_protocol = { workspace = true, optional = true }
 leptoskit_log = { workspace = true }
 leptoskit_macros = { workspace = true }
@@ -46,7 +47,7 @@ links = ["dep:leptoskit_plugin_linking"]
 rive-web = ["leptoskit_rive/web"]
 rive = ["rive-web", "leptoskit_rive/native"]
 guest = ["serde", "dep:serde_json", "dep:futures", "leptoskit_plugin_linking?/guest"]
-serde = ["dep:serde", "dep:serde_json", "leptoskit_yoga/serde", "leptoskit_rive/serde", "leptoskit_animation/serde"]
+serde = ["dep:serde", "dep:serde_json", "leptoskit_yoga/serde", "leptoskit_rive/serde", "leptoskit_animation/serde", "leptoskit_canvas/serde"]
 svg = ["dep:roxmltree"]
 
 [lints]

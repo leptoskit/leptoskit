@@ -267,7 +267,7 @@ leptoskit_axum = { path = "crates/leptoskit_axum", version = "0.4.0" }
 leptoskit_bridge = { path = "crates/leptoskit_bridge", version = "0.4.0" }
 leptoskit_bridge_ffi = { path = "crates/leptoskit_bridge_ffi", version = "0.4.0" }
 leptoskit_build = { path = "crates/leptoskit_build", version = "0.4.0" }
-leptoskit_canvas = { path = "crates/leptoskit_canvas", version = "0.4.0" }
+leptoskit_canvas = { path = "crates/leptoskit_canvas", version = "0.4.0", default-features = false }
 leptoskit_canvist = { path = "crates/leptoskit_canvist", version = "0.3.1" }
 leptoskit_cli = { path = "crates/leptoskit_cli", version = "0.4.0" }
 leptoskit_cloud = { path = "crates/leptoskit_cloud", version = "0.4.0", default-features = false }

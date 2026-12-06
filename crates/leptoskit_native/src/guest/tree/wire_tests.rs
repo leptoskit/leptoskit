@@ -173,6 +173,7 @@ fn every_prop() -> NativeProps {
 		rare: crate::props::Rare::from(crate::props::RareProps {
 			rive: Some(Box::new(rive)),
 			scene3d: Some(3),
+			canvas: Some(9),
 			video: Some(4),
 			camera: Some(5),
 			map: Some(6),
@@ -657,6 +658,7 @@ fn common_props(kind: NativeKind) -> Element {
 		NativeKind::Rive => props.rive = all.rive.clone(),
 		NativeKind::Radio => props.radio_group = all.radio_group.clone(),
 		NativeKind::Scene3d => props.scene3d = all.scene3d,
+		NativeKind::Canvas => props.canvas = all.canvas,
 		NativeKind::Video => props.video = all.video,
 		NativeKind::Camera => props.camera = all.camera,
 		NativeKind::Map => props.map = all.map,
@@ -765,6 +767,7 @@ fn every_kind_has_the_code_both_sides_read() {
 			| NativeKind::Vector
 			| NativeKind::Rive
 			| NativeKind::Scene3d
+			| NativeKind::Canvas
 			| NativeKind::Video
 			| NativeKind::Camera
 			| NativeKind::Map

@@ -393,6 +393,7 @@ impl Role {
 			| NativeKind::Vector
 			| NativeKind::Rive
 			| NativeKind::Scene3d
+			| NativeKind::Canvas
 			| NativeKind::Video
 			| NativeKind::Camera
 			| NativeKind::Map
@@ -430,7 +431,8 @@ impl Role {
 				| Self::Checkbox
 				| Self::ComboBox
 				| Self::GridCell
-				| Self::Link | Self::MenuItem
+				| Self::Link
+				| Self::MenuItem
 				| Self::MenuItemCheckbox
 				| Self::MenuItemRadio
 				| Self::Option
@@ -440,7 +442,8 @@ impl Role {
 				| Self::Slider
 				| Self::SpinButton
 				| Self::Switch
-				| Self::Tab | Self::TextBox
+				| Self::Tab
+				| Self::TextBox
 				| Self::TreeItem
 		)
 	}
@@ -468,7 +471,8 @@ impl Role {
 			Self::Banner
 				| Self::Complementary
 				| Self::ContentInfo
-				| Self::Form | Self::Main
+				| Self::Form
+				| Self::Main
 				| Self::Navigation
 				| Self::Region
 				| Self::Search

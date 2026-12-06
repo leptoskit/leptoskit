@@ -148,6 +148,7 @@ fn implied_role(kind: NativeKind, tag: Tag) -> Option<Role> {
 	match kind {
 		NativeKind::Rive
 		| NativeKind::Scene3d
+		| NativeKind::Canvas
 		| NativeKind::Video
 		| NativeKind::Camera
 		| NativeKind::Map
@@ -189,9 +190,11 @@ pub fn attributes(
 					kind,
 					NativeKind::Rive
 						| NativeKind::Scene3d
+						| NativeKind::Canvas
 						| NativeKind::Video
 						| NativeKind::Camera
-						| NativeKind::Map | NativeKind::LivePhoto
+						| NativeKind::Map
+						| NativeKind::LivePhoto
 				)
 				.then_some(Role::Img)
 			})
