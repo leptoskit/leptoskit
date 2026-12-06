@@ -66,12 +66,21 @@ impl Runtime {
 	/// it for Wasmtime instead, so a test suite can run every guest on both
 	/// engines.
 	pub(crate) fn load(wasm: &[u8], validation: Validation) -> Result<Self, WasmError> {
+		Self::load_with_features(wasm, validation, leptoskit_native::wire::READ_FEATURES)
+	}
+
+	pub(crate) fn load_with_features(
+		wasm: &[u8],
+		validation: Validation,
+		wire_features: u64,
+	) -> Result<Self, WasmError> {
 		#[cfg(feature = "precompile")]
 		if std::env::var_os("LEPTOSKIT_WASM_ENGINE").is_some_and(|engine| engine == "compiled") {
-			return compiled::Guest::compile(wasm).map(Self::Compiled);
+			return compiled::Guest::compile_with_features(wasm, wire_features).map(Self::Compiled);
 		}
 
-		interpreted::Guest::load(wasm, validation).map(Self::Interpreted)
+		interpreted::Guest::load_with_features(wasm, validation, wire_features)
+			.map(Self::Interpreted)
 	}
 
 	/// Loads a guest that [`precompile`] compiled for this build.
@@ -162,8 +171,16 @@ impl Runtime {
 		dispatch!(self, guest => guest.event(wire_id, code, ptr, len))
 	}
 
+	pub(crate) fn has_clock(&self) -> bool {
+		dispatch!(self, guest => guest.has_clock())
+	}
+
 	pub(crate) fn clock(&mut self, ms: i64) -> Result<(), WasmError> {
 		dispatch!(self, guest => guest.clock(ms))
+	}
+
+	pub(crate) fn read_panic_info(&mut self) -> Option<Vec<u8>> {
+		dispatch!(self, guest => guest.read_panic_info())
 	}
 
 	pub(crate) fn has_alloc(&self) -> bool {

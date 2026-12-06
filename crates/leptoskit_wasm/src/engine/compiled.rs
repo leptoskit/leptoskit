@@ -68,17 +68,19 @@ impl Guest {
 		// settings, or for features this CPU lacks.
 		let module = unsafe { rt::Module::deserialize(&engine, bytes) }
 			.map_err(|error| WasmError::Compile(format!("{error:#}")))?;
-		Self::instantiate(&engine, &module)
+		Self::instantiate_with_features(&engine, &module, leptoskit_native::wire::READ_FEATURES)
 	}
 
-	/// Compiles a wasm module for this machine and instantiates it, as a
-	/// precompiled guest would run.
+	/// Compiles a wasm module for this machine, offering `wire_features`.
 	#[cfg(feature = "precompile")]
-	pub(crate) fn compile(wasm: &[u8]) -> Result<Self, WasmError> {
+	pub(crate) fn compile_with_features(
+		wasm: &[u8],
+		wire_features: u64,
+	) -> Result<Self, WasmError> {
 		let engine = local_engine()?;
 		let module = rt::Module::new(&engine, wasm)
 			.map_err(|error| WasmError::Compile(format!("{error:#}")))?;
-		Self::instantiate(&engine, &module)
+		Self::instantiate_with_features(&engine, &module, wire_features)
 	}
 }
 

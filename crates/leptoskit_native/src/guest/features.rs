@@ -10,5 +10,6 @@
 /// [`READ_FEATURES`](crate::wire::READ_FEATURES).
 #[unsafe(no_mangle)]
 pub extern "C" fn leptoskit_wire_features(features: i64) {
+	super::panic::install();
 	crate::wire::offer_features(features.cast_unsigned());
 }
