@@ -15,6 +15,7 @@
 mod device;
 mod gestures;
 pub mod inventory;
+pub mod remote;
 mod tools;
 mod web;
 
@@ -156,6 +157,11 @@ pub struct Target {
 	/// mobile kinds; the desktop and web kinds have none.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub device: Option<String>,
+	/// Configured remote machine name; omit to run against local devices.
+	/// Must match a remote registered in `$XDG_CONFIG_HOME/leptoskit/devices.toml`
+	/// (never a URL).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub remote: Option<String>,
 	/// The native app to launch or attach to: a path, an installed identity,
 	/// or the whole desktop on Windows and Linux. Required once any driver
 	/// step runs; device-only documents can omit it.
@@ -592,6 +598,22 @@ impl Document {
 			}
 		}
 
+		if let Some(remote_name) = target.remote.as_deref() {
+			remote::validate_name(remote_name)?;
+			if target.kind == TargetKind::Web {
+				return Err(Error::Configuration(
+					"web targets do not use a device remote; pass target.endpoint for a remote \
+					 browser driver"
+						.to_owned(),
+				));
+			}
+			if target.kind == TargetKind::Windows {
+				return Err(Error::Configuration(
+					"remote Windows machines are not supported".to_owned(),
+				));
+			}
+		}
+
 		if target.kind == TargetKind::Web {
 			if target.url.is_none() {
 				return Err(Error::Configuration("web targets require a url".to_owned()));
@@ -775,11 +797,18 @@ pub fn document_schema(id: &str) -> schemars::Schema {
 	schema
 }
 
-/// Runs the document, stopping on the first failure, and returns the report.
+/// Runs the document locally, stopping on the first failure, and returns the
+/// report.
 ///
 /// Like [`NativeTester`], this blocking executor must run outside an async
 /// runtime or in its blocking pool.
 pub fn run(document: &Document) -> Outcome {
+	run_with_remotes(document, &[])
+}
+
+/// Runs the document with the configured `remotes` available for targets that
+/// name `target.remote`, stopping on the first failure.
+pub fn run_with_remotes(document: &Document, remotes: &[remote::Remote]) -> Outcome {
 	let mut outcome = Outcome {
 		schema_version: SCHEMA_VERSION,
 		passed: false,
@@ -791,7 +820,7 @@ pub fn run(document: &Document) -> Outcome {
 
 	let mut context = match document
 		.validate()
-		.and_then(|()| ExecutionContext::new(&document.target))
+		.and_then(|()| ExecutionContext::new(&document.target, remotes))
 	{
 		Ok(context) => context,
 		Err(error) => {
@@ -845,15 +874,32 @@ pub fn run(document: &Document) -> Outcome {
 }
 
 /// Runs one document against a resolved endpoint, holding the lazily created
-/// driver session and this run's artifacts.
+/// driver session, any SSH Appium port forward, and this run's artifacts.
 struct ExecutionContext {
 	target: Target,
+	remote: Option<remote::Remote>,
 	artifacts: PathBuf,
 	driver: Option<Box<dyn ControlDriver>>,
+	tunnel: Option<remote::SshTunnel>,
 }
 
 impl ExecutionContext {
-	fn new(target: &Target) -> Result<Self, Error> {
+	fn new(target: &Target, remotes: &[remote::Remote]) -> Result<Self, Error> {
+		let resolved_remote = match target.remote.as_deref() {
+			None => None,
+			Some(name) => {
+				let found = remotes
+					.iter()
+					.find(|candidate| candidate.name == name)
+					.cloned()
+					.ok_or_else(|| {
+						Error::Configuration(format!(
+							"unknown remote {name:?}; add it with `leptoskit device remote add`"
+						))
+					})?;
+				Some(found)
+			}
+		};
 		let parent = &target.artifacts;
 		std::fs::create_dir_all(parent)?;
 		let stamp = SystemTime::now()
@@ -868,8 +914,10 @@ impl ExecutionContext {
 		std::fs::create_dir(&artifacts)?;
 		Ok(Self {
 			target: target.clone(),
+			remote: resolved_remote,
 			artifacts,
 			driver: None,
+			tunnel: None,
 		})
 	}
 
@@ -943,14 +991,15 @@ impl ExecutionContext {
 				.driver()?
 				.perform_actions(sources)
 				.map(|()| StepValue::default()),
-			Step::Boot => {
-				device::boot(&self.target, self.tool_timeout()).map(|()| StepValue::default())
-			}
+			Step::Boot => device::boot(&self.target, self.remote.as_ref(), self.tool_timeout())
+				.map(|()| StepValue::default()),
 			Step::Shutdown => {
-				device::shutdown(&self.target, self.tool_timeout()).map(|()| StepValue::default())
+				device::shutdown(&self.target, self.remote.as_ref(), self.tool_timeout())
+					.map(|()| StepValue::default())
 			}
 			Step::StartEmulator { avd, port } => device::start_emulator(
 				&self.target,
+				self.remote.as_ref(),
 				avd,
 				*port,
 				Duration::from_secs(self.target.startup_seconds),
@@ -962,6 +1011,7 @@ impl ExecutionContext {
 				environment,
 			} => device::start_app(
 				&self.target,
+				self.remote.as_ref(),
 				identifier,
 				arguments,
 				environment,
@@ -971,28 +1021,37 @@ impl ExecutionContext {
 				value: Some(Value::String(value)),
 				artifact: None,
 			}),
-			Step::StopApp { identifier } => {
-				device::stop_app(&self.target, identifier, self.tool_timeout())
-					.map(|()| StepValue::default())
-			}
+			Step::StopApp { identifier } => device::stop_app(
+				&self.target,
+				self.remote.as_ref(),
+				identifier,
+				self.tool_timeout(),
+			)
+			.map(|()| StepValue::default()),
 			Step::DeviceScreenshot { label } => {
-				let bytes = device::screenshot(&self.target, self.tool_timeout())?;
+				let bytes =
+					device::screenshot(&self.target, self.remote.as_ref(), self.tool_timeout())?;
 				let path = self.save_png(index, label, &bytes)?;
 				Ok(StepValue {
 					value: None,
 					artifact: Some(path),
 				})
 			}
-			Step::DeviceTap { x, y } => {
-				device::tap_point(&self.target, *x, *y, self.tool_timeout())
-					.map(|()| StepValue::default())
-			}
+			Step::DeviceTap { x, y } => device::tap_point(
+				&self.target,
+				self.remote.as_ref(),
+				*x,
+				*y,
+				self.tool_timeout(),
+			)
+			.map(|()| StepValue::default()),
 			Step::DeviceSwipe {
 				start,
 				end,
 				duration_ms,
 			} => device::swipe(
 				&self.target,
+				self.remote.as_ref(),
 				*start,
 				*end,
 				*duration_ms,
@@ -1000,10 +1059,17 @@ impl ExecutionContext {
 			)
 			.map(|()| StepValue::default()),
 			Step::DeviceKey { key } => {
-				device::key(&self.target, key, self.tool_timeout()).map(|()| StepValue::default())
+				device::key(&self.target, self.remote.as_ref(), key, self.tool_timeout())
+					.map(|()| StepValue::default())
 			}
 			Step::Logs { tail, minutes } => {
-				let text = device::logs(&self.target, *tail, *minutes, self.tool_timeout())?;
+				let text = device::logs(
+					&self.target,
+					self.remote.as_ref(),
+					*tail,
+					*minutes,
+					self.tool_timeout(),
+				)?;
 				let path = self.artifacts.join(format!("{index:02}-logs.txt"));
 				std::fs::write(&path, &text)?;
 				Ok(StepValue {
@@ -1040,28 +1106,37 @@ impl ExecutionContext {
 					duration_ms.unwrap_or(gestures::MOVE_MS),
 				)
 				.map(|()| StepValue::default()),
-			Step::InstallApp { path } => {
-				device::install_app(&self.target, path, self.tool_timeout()).map(|value| {
-					StepValue {
-						value: Some(Value::String(value)),
-						artifact: None,
-					}
-				})
-			}
-			Step::OpenApp { identifier } => {
-				device::open_app(&self.target, identifier, self.tool_timeout()).map(|value| {
-					StepValue {
-						value: Some(Value::String(value)),
-						artifact: None,
-					}
-				})
-			}
-			Step::InjectTap { x, y } => {
-				device::inject_tap(&self.target, *x, *y, self.tool_timeout())
-					.map(|()| StepValue::default())
-			}
+			Step::InstallApp { path } => device::install_app(
+				&self.target,
+				self.remote.as_ref(),
+				path,
+				self.tool_timeout(),
+			)
+			.map(|value| StepValue {
+				value: Some(Value::String(value)),
+				artifact: None,
+			}),
+			Step::OpenApp { identifier } => device::open_app(
+				&self.target,
+				self.remote.as_ref(),
+				identifier,
+				self.tool_timeout(),
+			)
+			.map(|value| StepValue {
+				value: Some(Value::String(value)),
+				artifact: None,
+			}),
+			Step::InjectTap { x, y } => device::inject_tap(
+				&self.target,
+				self.remote.as_ref(),
+				*x,
+				*y,
+				self.tool_timeout(),
+			)
+			.map(|()| StepValue::default()),
 			Step::InjectLongPress { x, y, duration_ms } => device::inject_long_press(
 				&self.target,
+				self.remote.as_ref(),
 				*x,
 				*y,
 				duration_ms.unwrap_or(gestures::HOLD_MS),
@@ -1074,6 +1149,7 @@ impl ExecutionContext {
 				duration_ms,
 			} => device::inject_pan(
 				&self.target,
+				self.remote.as_ref(),
 				*start,
 				*end,
 				duration_ms.unwrap_or(gestures::MOVE_MS),
@@ -1088,6 +1164,7 @@ impl ExecutionContext {
 				duration_ms,
 			} => device::inject_pinch(
 				&self.target,
+				self.remote.as_ref(),
 				*x,
 				*y,
 				*start_span,
@@ -1134,25 +1211,35 @@ impl ExecutionContext {
 
 	fn driver(&mut self) -> Result<&mut dyn ControlDriver, Error> {
 		if self.driver.is_none() {
-			self.driver = Some(connect_driver(&self.target)?);
+			let (driver, tunnel) = connect_driver(&self.target, self.remote.as_ref())?;
+			self.tunnel = tunnel;
+			self.driver = Some(driver);
 		}
 
 		Ok(self.driver.as_deref_mut().expect("just connected"))
 	}
 
 	fn close(self, failure: Option<&Error>) -> Result<(), Error> {
-		match self.driver {
+		// Close the driver session while the SSH tunnel (if any) is still open,
+		// then drop the tunnel guard so the port forward shuts down cleanly.
+		let tunnel = self.tunnel;
+		let result = match self.driver {
 			None => Ok(()),
 			Some(driver) => driver.close(failure),
-		}
+		};
+		drop(tunnel);
+		result
 	}
 }
 
-/// Connects the driver a target needs, validating the application once any
-/// driver step runs.
-fn connect_driver(target: &Target) -> Result<Box<dyn ControlDriver>, Error> {
+/// Connects the driver a target needs, opening an SSH port forward for Appium
+/// on SSH remotes when `target.endpoint` is unset.
+fn connect_driver(
+	target: &Target,
+	remote: Option<&remote::Remote>,
+) -> Result<(Box<dyn ControlDriver>, Option<remote::SshTunnel>), Error> {
 	if target.kind == TargetKind::Web {
-		return Ok(Box::new(web::WebSession::connect(target)?));
+		return Ok((Box::new(web::WebSession::connect(target)?), None));
 	}
 
 	let application = target.application.clone().ok_or_else(|| {
@@ -1171,11 +1258,18 @@ fn connect_driver(target: &Target) -> Result<Box<dyn ControlDriver>, Error> {
 		TargetKind::Web => unreachable!("web handled above"),
 	};
 
-	let endpoint = target
-		.endpoint
-		.clone()
-		.or_else(|| std::env::var(APPIUM_ENDPOINT_VARIABLE).ok())
-		.unwrap_or_else(|| DEFAULT_APPIUM_ENDPOINT.to_owned());
+	let (endpoint, tunnel) = if let Some(endpoint) = target.endpoint.clone() {
+		(endpoint, None)
+	} else if let Some(remote) = remote {
+		let tunnel = remote::open_appium_tunnel(remote)?;
+		let endpoint = tunnel.endpoint().to_owned();
+		(endpoint, Some(tunnel))
+	} else {
+		let endpoint = std::env::var(APPIUM_ENDPOINT_VARIABLE)
+			.ok()
+			.unwrap_or_else(|| DEFAULT_APPIUM_ENDPOINT.to_owned());
+		(endpoint, None)
+	};
 	let mut options = NativeOptions::new(endpoint, platform, application);
 	options.device.clone_from(&target.device);
 	options.capabilities.clone_from(&target.capabilities);
@@ -1184,7 +1278,8 @@ fn connect_driver(target: &Target) -> Result<Box<dyn ControlDriver>, Error> {
 	options.command_seconds = target.command_seconds;
 	options.wait_seconds = target.wait_seconds;
 	options.artifacts.clone_from(&target.artifacts);
-	Ok(Box::new(NativeTester::connect(options)?))
+	let tester = NativeTester::connect(options)?;
+	Ok((Box::new(tester), tunnel))
 }
 
 impl ControlDriver for NativeTester {
@@ -1429,6 +1524,7 @@ mod tests {
 			target: Target {
 				kind: TargetKind::Web,
 				device: None,
+				remote: None,
 				application: None,
 				url: None,
 				browser: None,
@@ -1486,6 +1582,7 @@ mod tests {
 			target: Target {
 				kind: TargetKind::Web,
 				device: None,
+				remote: None,
 				application: None,
 				url: Some("https://example.com".to_owned()),
 				browser: None,
@@ -1656,5 +1753,62 @@ mod tests {
 		assert!(cut.chars().count() <= 5);
 		assert!(cut.ends_with('…'));
 		assert_eq!(truncate_chars("short", 100), "short");
+	}
+
+	#[test]
+	fn remote_targets_reject_urls_unknown_names_and_adb_driver_without_endpoint() {
+		let mut doc = Document {
+			schema_version: SCHEMA_VERSION,
+			target: Target {
+				kind: TargetKind::Android,
+				device: Some("SM02E4060324957".to_owned()),
+				remote: Some("ssh://macbookpro".to_owned()),
+				application: Some(Application::Identifier("dev.example.app".to_owned())),
+				url: None,
+				browser: None,
+				endpoint: None,
+				capabilities: BTreeMap::new(),
+				headless: true,
+				startup_seconds: 5,
+				command_seconds: 5,
+				wait_seconds: 5,
+				artifacts: std::env::temp_dir().join("leptoskit-control-remote-tests"),
+			},
+			steps: vec![Step::Source],
+		};
+		// URLs are rejected in target.remote.
+		assert!(doc.validate().is_err());
+
+		// Valid remote name passes validation, but fails run when not registered.
+		doc.target.remote = Some("studio".to_owned());
+		doc.validate().unwrap();
+		let unknown = run_with_remotes(&doc, &[]);
+		assert!(!unknown.passed);
+		assert!(
+			unknown
+				.error
+				.as_deref()
+				.unwrap_or("")
+				.contains("unknown remote"),
+			"{:?}",
+			unknown.error
+		);
+
+		// Driver step against an adb:// remote without explicit endpoint fails clearly.
+		let adb_remote = remote::Remote::new("studio", "adb://192.168.1.5", None, vec![]).unwrap();
+		let outcome = run_with_remotes(&doc, &[adb_remote]);
+		assert!(!outcome.passed);
+		assert!(
+			outcome
+				.error
+				.as_deref()
+				.unwrap_or("")
+				.contains("explicit target.endpoint"),
+			"{:?}",
+			outcome.error
+		);
+		if let Some(dir) = outcome.artifacts {
+			let _ = std::fs::remove_dir_all(dir);
+		}
 	}
 }

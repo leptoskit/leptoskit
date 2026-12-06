@@ -2,11 +2,16 @@
 //! desktop, and the browsers whose drivers are installed.
 
 use std::time::Duration;
+use std::time::Instant;
 
 use serde::Deserialize;
 use serde::Serialize;
 
 use super::TargetKind;
+use super::remote;
+use super::remote::Remote;
+use super::remote::RemoteProbe;
+use super::remote::Transport;
 use super::tools;
 
 /// The inventory schema's major version.
@@ -29,6 +34,9 @@ pub struct Device {
 	/// The platform's own state word: `Booted`, `Shutdown`, `device`,
 	/// `available`, …
 	pub state: String,
+	/// Configured remote machine name; absent for local devices.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub remote: Option<String>,
 }
 
 /// The kinds of attachable targets. Every kind but AVDs and browsers maps
@@ -65,7 +73,7 @@ impl std::fmt::Display for DeviceKind {
 			Self::WebBrowser => "web_browser",
 		};
 
-		formatter.write_str(name)
+		formatter.pad(name)
 	}
 }
 
@@ -88,15 +96,36 @@ impl DeviceKind {
 	}
 }
 
+/// Reachability report for one remote queried during device discovery.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RemoteStatus {
+	/// Configured remote name.
+	pub name: String,
+	/// Configured remote URL (`ssh://...` or `adb://...`).
+	pub url: String,
+	/// Whether the remote answered discovery.
+	pub reachable: bool,
+	/// Operating system reported by the remote (`macos`, `linux`, ...), when known.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub os: Option<String>,
+	/// Why discovery failed when `reachable` is false.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub error: Option<String>,
+}
+
 /// A device listing.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Inventory {
 	/// The inventory schema's major version.
 	pub schema_version: u8,
-	/// Every attachable target, ordered: Apple, Android, the desktop, then
-	/// browsers.
+	/// Every attachable target, ordered: local (Apple, Android, the desktop,
+	/// then browsers), followed by each configured remote's targets.
 	pub devices: Vec<Device>,
+	/// Reachability of every remote queried for this listing.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub remotes: Vec<RemoteStatus>,
 }
 
 impl Inventory {
@@ -107,16 +136,304 @@ impl Inventory {
 		Self {
 			schema_version: SCHEMA_VERSION,
 			devices: Vec::new(),
+			remotes: Vec::new(),
 		}
+	}
+
+	/// The [`TargetKind`] for one listed device, respecting the remote's OS
+	/// for remote [`DeviceKind::Host`] entries.
+	#[must_use]
+	pub fn target_kind(&self, device: &Device) -> Option<TargetKind> {
+		if device.kind == DeviceKind::Host
+			&& let Some(remote_name) = device.remote.as_deref()
+		{
+			let os = self
+				.remotes
+				.iter()
+				.find(|status| status.name == remote_name)
+				.and_then(|status| status.os.as_deref());
+			return match os {
+				Some("macos") => Some(TargetKind::Macos),
+				Some("linux") => Some(TargetKind::Linux),
+				Some("windows") => Some(TargetKind::Windows),
+				_ => None,
+			};
+		}
+		device.kind.target()
 	}
 }
 
-/// Lists everything attached right now. Missing tooling contributes nothing
-/// rather than failing; the run that needs it reports the gap.
+/// Lists everything attached locally right now. Missing tooling contributes
+/// nothing rather than failing; the run that needs it reports the gap.
 ///
 /// The four listings run at once, so a tool that stalls until
 /// [`LIST_TIMEOUT`] costs that long once rather than once per tool.
 pub fn list() -> Inventory {
+	list_local()
+}
+
+/// Lists local devices (when `include_local` is true) and every remote in
+/// `remotes` concurrently. Unreachable remotes are recorded in
+/// [`Inventory::remotes`] and never fail the listing.
+pub fn list_with_remotes(include_local: bool, remotes: &[Remote]) -> Inventory {
+	list_with_remotes_timeout(include_local, remotes, remote::REMOTE_DISCOVERY_TIMEOUT)
+}
+
+/// [`list_with_remotes`] with an explicit per-remote discovery deadline.
+pub fn list_with_remotes_timeout(
+	include_local: bool,
+	remotes: &[Remote],
+	remote_timeout: Duration,
+) -> Inventory {
+	if remotes.is_empty() {
+		return if include_local {
+			list_local()
+		} else {
+			Inventory::empty()
+		};
+	}
+
+	let (local, remote_results) = std::thread::scope(|scope| {
+		let local_handle = include_local.then(|| scope.spawn(list_local));
+		let remote_handles: Vec<_> = remotes
+			.iter()
+			.map(|remote| scope.spawn(move || discover_remote(remote, remote_timeout)))
+			.collect();
+
+		let local = local_handle.and_then(|handle| handle.join().ok());
+		let results: Vec<_> = remote_handles
+			.into_iter()
+			.zip(remotes)
+			.map(|(handle, remote)| {
+				handle.join().unwrap_or_else(|_| {
+					(
+						Vec::new(),
+						RemoteStatus {
+							name: remote.name.clone(),
+							url: remote.url(),
+							reachable: false,
+							os: None,
+							error: Some("remote discovery panicked".to_owned()),
+						},
+					)
+				})
+			})
+			.collect();
+		(local, results)
+	});
+
+	merge_inventories(local, remote_results)
+}
+
+/// Combines an optional local inventory with per-remote discovery results in a
+/// deterministic order.
+pub fn merge_inventories(
+	local: Option<Inventory>,
+	remote_results: Vec<(Vec<Device>, RemoteStatus)>,
+) -> Inventory {
+	let mut devices = local.map_or_else(Vec::new, |inv| inv.devices);
+	let mut remotes = Vec::with_capacity(remote_results.len());
+	for (remote_devices, status) in remote_results {
+		devices.extend(remote_devices);
+		remotes.push(status);
+	}
+	Inventory {
+		schema_version: SCHEMA_VERSION,
+		devices,
+		remotes,
+	}
+}
+
+fn discover_remote(remote: &Remote, timeout: Duration) -> (Vec<Device>, RemoteStatus) {
+	match &remote.transport {
+		Transport::Ssh { .. } => discover_ssh_remote(remote, timeout),
+		Transport::AdbServer { .. } => discover_adb_remote(remote, timeout),
+	}
+}
+
+fn discover_ssh_remote(remote: &Remote, timeout: Duration) -> (Vec<Device>, RemoteStatus) {
+	let started = Instant::now();
+	let connect_timeout = remote::DEFAULT_SSH_CONNECT_TIMEOUT_SECS.min(timeout.as_secs().max(1));
+	match remote::probe_ssh(remote, connect_timeout, timeout, true) {
+		Ok(probe) => {
+			let remaining = timeout.saturating_sub(started.elapsed());
+			let devices = list_ssh_devices(remote, &probe, remaining);
+			let status = RemoteStatus {
+				name: remote.name.clone(),
+				url: remote.url(),
+				reachable: true,
+				os: probe.os,
+				error: None,
+			};
+			(devices, status)
+		}
+		Err(error) => (
+			Vec::new(),
+			RemoteStatus {
+				name: remote.name.clone(),
+				url: remote.url(),
+				reachable: false,
+				os: None,
+				error: Some(error.to_string()),
+			},
+		),
+	}
+}
+
+/// Lists simulators, iPhones, Android devices, AVDs, and the desktop host on
+/// an already-probed SSH remote within `timeout`.
+pub(super) fn list_ssh_devices(
+	remote: &Remote,
+	probe: &RemoteProbe,
+	timeout: Duration,
+) -> Vec<Device> {
+	let started = Instant::now();
+	let has_xcrun = probe.os.as_deref() == Some("macos") && probe_has_tool(probe, "xcrun");
+	let has_adb = probe_has_tool(probe, "adb");
+	let has_emulator = probe_has_tool(probe, "emulator");
+	let mut devices = collect_ssh_tool_devices(remote, has_xcrun, has_adb, has_emulator, timeout);
+
+	// Remote Windows machines are out of scope; contribute `host` for macOS
+	// and Linux remotes only.
+	if matches!(probe.os.as_deref(), Some("macos" | "linux")) {
+		devices.push(Device {
+			id: "host".to_owned(),
+			name: probe
+				.hostname
+				.clone()
+				.unwrap_or_else(|| remote.name.clone()),
+			kind: DeviceKind::Host,
+			state: "available".to_owned(),
+			remote: Some(remote.name.clone()),
+		});
+	}
+
+	if has_adb && !timeout.saturating_sub(started.elapsed()).is_zero() {
+		note_running_avds(&mut devices, |serial| {
+			let budget = timeout.saturating_sub(started.elapsed());
+			if budget.is_zero() {
+				return None;
+			}
+			running_avd_name_on(Some(remote), serial, budget.min(Duration::from_secs(3)))
+		});
+	}
+
+	for device in &mut devices {
+		device.remote = Some(remote.name.clone());
+	}
+
+	devices
+}
+
+fn probe_has_tool(probe: &RemoteProbe, name: &str) -> bool {
+	probe.tools.get(name).is_some_and(Option::is_some)
+}
+
+fn collect_ssh_tool_devices(
+	remote: &Remote,
+	has_xcrun: bool,
+	has_adb: bool,
+	has_emulator: bool,
+	timeout: Duration,
+) -> Vec<Device> {
+	let (simulators, iphones, android, avds) = std::thread::scope(|scope| {
+		let simulators = scope.spawn(|| {
+			has_xcrun
+				.then(|| tools::simulator_list_on(Some(remote), timeout))
+				.flatten()
+				.map(|output| parse_simulators(&output))
+		});
+		let iphones = scope.spawn(|| {
+			has_xcrun
+				.then(|| tools::iphone_list_on(Some(remote), timeout))
+				.flatten()
+				.map(|output| parse_iphones(&output))
+		});
+		let android = scope.spawn(|| {
+			has_adb
+				.then(|| tools::android_list_on(Some(remote), timeout))
+				.flatten()
+				.map(|output| parse_android(&output))
+		});
+		let avds = scope.spawn(|| {
+			has_emulator
+				.then(|| tools::avd_list_on(Some(remote), timeout))
+				.flatten()
+				.map(|output| parse_avds(&output))
+		});
+		(
+			simulators.join().ok().flatten(),
+			iphones.join().ok().flatten(),
+			android.join().ok().flatten(),
+			avds.join().ok().flatten(),
+		)
+	});
+
+	[simulators, iphones, android, avds]
+		.into_iter()
+		.flatten()
+		.flatten()
+		.collect()
+}
+
+fn discover_adb_remote(remote: &Remote, timeout: Duration) -> (Vec<Device>, RemoteStatus) {
+	let mut command = match tools::adb_server_command(remote) {
+		Ok(command) => command,
+		Err(error) => {
+			return (
+				Vec::new(),
+				RemoteStatus {
+					name: remote.name.clone(),
+					url: remote.url(),
+					reachable: false,
+					os: None,
+					error: Some(error.to_string()),
+				},
+			);
+		}
+	};
+	command.args(["devices", "-l"]);
+	match tools::run(&mut command, timeout) {
+		Ok(output) if output.success() => {
+			let mut devices = parse_android(&output.stdout);
+			for device in &mut devices {
+				device.remote = Some(remote.name.clone());
+			}
+			(
+				devices,
+				RemoteStatus {
+					name: remote.name.clone(),
+					url: remote.url(),
+					reachable: true,
+					os: None,
+					error: None,
+				},
+			)
+		}
+		Ok(output) => (
+			Vec::new(),
+			RemoteStatus {
+				name: remote.name.clone(),
+				url: remote.url(),
+				reachable: false,
+				os: None,
+				error: Some(format!("adb server failed: {}", output.failure())),
+			},
+		),
+		Err(error) => (
+			Vec::new(),
+			RemoteStatus {
+				name: remote.name.clone(),
+				url: remote.url(),
+				reachable: false,
+				os: None,
+				error: Some(error.to_string()),
+			},
+		),
+	}
+}
+
+fn list_local() -> Inventory {
 	let macos = cfg!(target_os = "macos");
 	let (simulators, iphones, android, avds) = std::thread::scope(|scope| {
 		let simulators = scope.spawn(|| {
@@ -154,6 +471,7 @@ pub fn list() -> Inventory {
 			name: host_name(),
 			kind: DeviceKind::Host,
 			state: "available".to_owned(),
+			remote: None,
 		});
 	}
 
@@ -164,6 +482,7 @@ pub fn list() -> Inventory {
 				name: driver.to_owned(),
 				kind: DeviceKind::WebBrowser,
 				state: "available".to_owned(),
+				remote: None,
 			});
 		}
 	}
@@ -174,6 +493,7 @@ pub fn list() -> Inventory {
 			name: "safaridriver".to_owned(),
 			kind: DeviceKind::WebBrowser,
 			state: "available".to_owned(),
+			remote: None,
 		});
 	}
 
@@ -185,6 +505,7 @@ pub fn list() -> Inventory {
 	Inventory {
 		schema_version: SCHEMA_VERSION,
 		devices,
+		remotes: Vec::new(),
 	}
 }
 
@@ -228,6 +549,7 @@ pub fn parse_simulators(output: &str) -> Vec<Device> {
 					name: format!("{} (iOS {version})", device.name),
 					kind: DeviceKind::IosSimulator,
 					state: device.state,
+					remote: None,
 				})
 		})
 		.collect()
@@ -307,6 +629,7 @@ fn iphone_from_devicectl(device: &serde_json::Value) -> Option<Device> {
 		name,
 		kind: DeviceKind::IosDevice,
 		state,
+		remote: None,
 	})
 }
 
@@ -379,6 +702,7 @@ pub fn parse_android(output: &str) -> Vec<Device> {
 				},
 
 				state,
+				remote: None,
 			})
 		})
 		.collect()
@@ -404,9 +728,12 @@ pub fn note_running_avds(devices: &mut [Device], avd_of: impl Fn(&str) -> Option
 
 /// The AVD name behind a running emulator, when the console answers.
 fn running_avd_name(serial: &str) -> Option<String> {
-	let mut command = tools::adb(serial);
-	command.args(["emu", "avd", "name"]);
-	let output = tools::run(&mut command, Duration::from_secs(3)).ok()?;
+	running_avd_name_on(None, serial, Duration::from_secs(3))
+}
+
+fn running_avd_name_on(remote: Option<&Remote>, serial: &str, timeout: Duration) -> Option<String> {
+	let mut command = tools::adb_command(remote, serial, &["emu", "avd", "name"]).ok()?;
+	let output = tools::run(&mut command, timeout).ok()?;
 	if !output.success() {
 		return None;
 	}
@@ -424,6 +751,7 @@ pub fn parse_avds(output: &str) -> Vec<Device> {
 			name: name.to_owned(),
 			kind: DeviceKind::AndroidAvd,
 			state: "shutdown".to_owned(),
+			remote: None,
 		})
 		.collect()
 }
@@ -586,18 +914,21 @@ mod tests {
 				name: "sdk".to_owned(),
 				kind: DeviceKind::AndroidEmulator,
 				state: "device".to_owned(),
+				remote: None,
 			},
 			Device {
 				id: "api35".to_owned(),
 				name: "api35".to_owned(),
 				kind: DeviceKind::AndroidAvd,
 				state: "shutdown".to_owned(),
+				remote: None,
 			},
 			Device {
 				id: "other".to_owned(),
 				name: "other".to_owned(),
 				kind: DeviceKind::AndroidAvd,
 				state: "shutdown".to_owned(),
+				remote: None,
 			},
 		];
 		// The console is not answering, which is how an emulator looks while
@@ -622,5 +953,81 @@ mod tests {
 			Some(TargetKind::Android)
 		);
 		assert_eq!(DeviceKind::WebBrowser.target(), Some(TargetKind::Web));
+	}
+
+	#[test]
+	fn merged_inventory_reports_reachable_and_unreachable_remotes_and_remote_host_os() {
+		let local = Inventory {
+			schema_version: SCHEMA_VERSION,
+			devices: vec![Device {
+				id: "host".to_owned(),
+				name: "workstation".to_owned(),
+				kind: DeviceKind::Host,
+				state: "available".to_owned(),
+				remote: None,
+			}],
+			remotes: Vec::new(),
+		};
+		let studio_devices = vec![
+			Device {
+				id: "SM02E4060324957".to_owned(),
+				name: "Seeker".to_owned(),
+				kind: DeviceKind::AndroidDevice,
+				state: "device".to_owned(),
+				remote: Some("studio".to_owned()),
+			},
+			Device {
+				id: "host".to_owned(),
+				name: "macbookpro".to_owned(),
+				kind: DeviceKind::Host,
+				state: "available".to_owned(),
+				remote: Some("studio".to_owned()),
+			},
+		];
+		let merged = merge_inventories(
+			Some(local),
+			vec![
+				(
+					studio_devices,
+					RemoteStatus {
+						name: "studio".to_owned(),
+						url: "ssh://macbookpro".to_owned(),
+						reachable: true,
+						os: Some("macos".to_owned()),
+						error: None,
+					},
+				),
+				(
+					Vec::new(),
+					RemoteStatus {
+						name: "offline-mini".to_owned(),
+						url: "ssh://mini01".to_owned(),
+						reachable: false,
+						os: None,
+						error: Some("authentication failed".to_owned()),
+					},
+				),
+			],
+		);
+
+		assert_eq!(merged.devices.len(), 3);
+		assert_eq!(merged.devices[0].remote, None);
+		assert_eq!(merged.devices[1].remote.as_deref(), Some("studio"));
+		assert_eq!(
+			merged.target_kind(&merged.devices[2]),
+			Some(TargetKind::Macos)
+		);
+		assert_eq!(merged.remotes.len(), 2);
+		assert!(merged.remotes[0].reachable);
+		assert!(!merged.remotes[1].reachable);
+		assert_eq!(
+			merged.remotes[1].error.as_deref(),
+			Some("authentication failed")
+		);
+
+		let json = serde_json::to_value(&merged).unwrap();
+		assert!(json["devices"][0].get("remote").is_none());
+		assert_eq!(json["devices"][1]["remote"], "studio");
+		assert_eq!(json["remotes"][1]["reachable"], false);
 	}
 }

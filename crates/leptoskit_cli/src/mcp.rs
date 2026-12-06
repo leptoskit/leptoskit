@@ -443,40 +443,65 @@ fn control_tools() -> Value {
 	json!([
 		{
 			"name": "list_devices",
-			"description": "Lists everything attached right now: iOS simulators and devices, \
-				Android devices and emulators, installed AVDs, the desktop, and browsers with \
-				drivers installed. Every entry's id is what a control document's \
-				target.device uses.",
-			"inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+			"description": "Lists everything attached right now, locally and on configured \
+				remote machines: iOS simulators and devices, Android devices and emulators, \
+				installed AVDs, desktops, and local browsers with drivers installed. Pass \
+				`local: true` to skip remotes, or `remotes: [\"name\", ...]` to query only those \
+				configured remotes alongside local devices. Every entry's id and optional \
+				remote are what a control document's target.device and target.remote use.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"local": {
+						"type": "boolean",
+						"description": "When true, list local devices only and skip configured remotes.",
+					},
+					"remotes": {
+						"type": "array",
+						"items": {"type": "string"},
+						"description": "Limit remote discovery to these configured remote names (in addition to local devices).",
+					},
+				},
+				"additionalProperties": false,
+			},
 		},
 		{
 			"name": "control",
-			"description": "Runs a leptoskit control document: a target — a device, a native \
-				app, or a website — and ordered steps that tap, type, swipe, read state, \
-				screenshot, launch and stop apps, boot simulators and emulators, and read \
-				logs. Steps stop at the first failure; the reply reports each step and every \
-				artifact path. Driver steps need an Appium endpoint for native targets \
-				(environment LEPTOSKIT_APPIUM_ENDPOINT, default http://127.0.0.1:4723) and \
-				spawn the browser's own driver for websites.",
+			"description": "Runs a leptoskit control document: a target — a local or remote \
+				device, a native app, or a website — and ordered steps that tap, type, swipe, \
+				read state, screenshot, launch and stop apps, boot simulators and emulators, \
+				and read logs. Set target.remote to a configured remote name (never a URL) to \
+				drive devices on another machine. Steps stop at the first failure; the reply \
+				reports each step and every artifact path. Driver steps need an Appium endpoint \
+				for native targets (environment LEPTOSKIT_APPIUM_ENDPOINT, default \
+				http://127.0.0.1:4723, or forwarded over SSH for ssh:// remotes) and spawn the \
+				browser's own driver for websites.",
 			"inputSchema": document_schema_value(),
 		},
 		{
 			"name": "screenshot",
 			"description": "Captures one screenshot and returns it as image content, with the \
-				saved path. The target fields are the control document's; without an \
-				application this captures the whole device screen.",
+				saved path. The target fields are the control document's (including optional \
+				`remote` for a configured remote machine); without an application this captures \
+				the whole device screen.",
 			"inputSchema": screenshot_input_schema(),
 		},
 		{
 			"name": "read_logs",
-			"description": "Reads recent system logs from an Android device or an iOS simulator. \
-				`kind` is android or ios_simulator, `device` is the adb serial or simulator UDID, \
-				and `tail` is how many lines to keep (500 when omitted).",
+			"description": "Reads recent system logs from an Android device or an iOS simulator \
+				(locally or on a configured remote machine). `kind` is android or \
+				ios_simulator, `device` is the adb serial or simulator UDID, `remote` is an \
+				optional configured remote name (never a URL), and `tail` is how many lines to \
+				keep (500 when omitted).",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
 					"kind": {"type": "string", "enum": ["android", "ios_simulator"]},
 					"device": {"type": "string"},
+					"remote": {
+						"type": "string",
+						"description": "Configured remote machine name; omit for local devices.",
+					},
 					"tail": {"type": "integer", "minimum": 1},
 				},
 				"required": ["kind", "device"],
@@ -538,16 +563,13 @@ fn call_tool(params: Option<&Value>) -> Result<Value, String> {
 	}
 
 	match name {
-		"list_devices" => {
-			let inventory = leptoskit_testing::control::inventory::list();
-			Ok(text_result(
-				&serde_json::to_string_pretty(&inventory).unwrap(),
-			))
-		}
+		"list_devices" => list_devices_tool(&arguments),
 		"control" => {
 			let document: leptoskit_testing::control::Document =
 				serde_json::from_value(arguments).map_err(|error| error.to_string())?;
-			let outcome = leptoskit_testing::control::run(&document);
+			let remotes =
+				crate::device::config::load_remotes().map_err(|error| error.to_string())?;
+			let outcome = leptoskit_testing::control::run_with_remotes(&document, &remotes);
 			let passed = outcome.passed;
 			let text = serde_json::to_string_pretty(&outcome).unwrap();
 			Ok(json!({
@@ -583,7 +605,9 @@ fn call_tool(params: Option<&Value>) -> Result<Value, String> {
 				target,
 				steps: vec![step],
 			};
-			let outcome = leptoskit_testing::control::run(&document);
+			let remotes =
+				crate::device::config::load_remotes().map_err(|error| error.to_string())?;
+			let outcome = leptoskit_testing::control::run_with_remotes(&document, &remotes);
 			let Some(artifact) = outcome.steps.first().and_then(|step| step.artifact.clone())
 			else {
 				return Ok(json!({
@@ -610,6 +634,35 @@ fn call_tool(params: Option<&Value>) -> Result<Value, String> {
 	}
 }
 
+/// Lists local and/or configured remote devices.
+fn list_devices_tool(arguments: &Value) -> Result<Value, String> {
+	let local = match arguments.get("local") {
+		None | Some(Value::Null) => false,
+		Some(Value::Bool(flag)) => *flag,
+		Some(_) => return Err("list_devices `local` must be a boolean".to_owned()),
+	};
+	let remotes: Vec<String> = match arguments.get("remotes") {
+		None | Some(Value::Null) => Vec::new(),
+		Some(Value::Array(items)) => items
+			.iter()
+			.map(|item| {
+				item.as_str()
+					.map(str::to_owned)
+					.ok_or_else(|| "list_devices `remotes` entries must be strings".to_owned())
+			})
+			.collect::<Result<Vec<_>, _>>()?,
+		Some(_) => return Err("list_devices `remotes` must be an array of strings".to_owned()),
+	};
+	if local && !remotes.is_empty() {
+		return Err("list_devices cannot combine `local: true` with `remotes`".to_owned());
+	}
+	let inventory =
+		crate::device::list_inventory(local, &remotes).map_err(|error| error.to_string())?;
+	Ok(text_result(
+		&serde_json::to_string_pretty(&inventory).unwrap(),
+	))
+}
+
 /// Recent device logs, as one control step.
 fn read_logs(arguments: &Value) -> Result<Value, String> {
 	let kind = arguments
@@ -622,6 +675,15 @@ fn read_logs(arguments: &Value) -> Result<Value, String> {
 		.filter(|device| !device.trim().is_empty())
 		.ok_or("read_logs needs device")?
 		.to_owned();
+	let remote = match arguments.get("remote") {
+		None | Some(Value::Null) => None,
+		Some(Value::String(name)) => {
+			leptoskit_testing::control::remote::validate_name(name)
+				.map_err(|error| error.to_string())?;
+			Some(name.clone())
+		}
+		Some(_) => return Err("read_logs `remote` must be a string".to_owned()),
+	};
 	let kind = match kind {
 		"android" => leptoskit_testing::control::TargetKind::Android,
 		"ios_simulator" => leptoskit_testing::control::TargetKind::IosSimulator,
@@ -633,6 +695,7 @@ fn read_logs(arguments: &Value) -> Result<Value, String> {
 		target: leptoskit_testing::control::Target {
 			kind,
 			device: Some(device),
+			remote,
 			application: None,
 			url: None,
 			browser: None,
@@ -649,7 +712,8 @@ fn read_logs(arguments: &Value) -> Result<Value, String> {
 			minutes: None,
 		}],
 	};
-	let outcome = leptoskit_testing::control::run(&document);
+	let remotes = crate::device::config::load_remotes().map_err(|error| error.to_string())?;
+	let outcome = leptoskit_testing::control::run_with_remotes(&document, &remotes);
 	let passed = outcome.passed;
 	Ok(json!({
 		"content": [{"type": "text", "text": serde_json::to_string_pretty(&outcome).unwrap()}],
@@ -1101,12 +1165,42 @@ mod tests {
 			"jsonrpc": "2.0",
 			"id": 34,
 			"method": "tools/call",
-			"params": {"name": "list_devices", "arguments": {}},
+			"params": {"name": "list_devices", "arguments": {"local": true}},
 		}))
 		.unwrap();
 		let text = response["result"]["content"][0]["text"].as_str().unwrap();
 		let inventory: Value = serde_json::from_str(text).unwrap();
 		assert_ne!(inventory["devices"], json!([]));
+
+		// Combining local: true with remotes is rejected.
+		let bad = dispatch(&json!({
+			"jsonrpc": "2.0",
+			"id": 35,
+			"method": "tools/call",
+			"params": {
+				"name": "list_devices",
+				"arguments": {"local": true, "remotes": ["studio"]},
+			},
+		}))
+		.unwrap();
+		assert_eq!(bad["error"]["code"], -32602);
+
+		// Passing a URL as a remote name is rejected.
+		let url_rejected = dispatch(&json!({
+			"jsonrpc": "2.0",
+			"id": 36,
+			"method": "tools/call",
+			"params": {
+				"name": "read_logs",
+				"arguments": {
+					"kind": "android",
+					"device": "emulator-5554",
+					"remote": "ssh://evil",
+				},
+			},
+		}))
+		.unwrap();
+		assert_eq!(url_rejected["error"]["code"], -32602);
 	}
 
 	#[test]

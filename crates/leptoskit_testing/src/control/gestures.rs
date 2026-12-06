@@ -1106,6 +1106,7 @@ fn bare(kind: TargetKind, device: Option<&str>) -> Target {
 	Target {
 		kind,
 		device: device.map(str::to_owned),
+		remote: None,
 		application: None,
 		url: None,
 		browser: None,

@@ -411,6 +411,7 @@ mod tests {
 		let target = Target {
 			kind: TargetKind::Web,
 			device: None,
+			remote: None,
 			application: None,
 			url: Some("https://example.com".to_owned()),
 			browser: Some(Browser::Chrome),
