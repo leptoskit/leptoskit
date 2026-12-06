@@ -1502,7 +1502,10 @@ fn the_exit_key_inside_a_terminal_reply_does_not_end_the_session() {
 
 	// Control: typed as input, the same chord ends the session.
 	let mut surface = leptoskit_native::NativeSurface::new(leptoskit_tui::TuiBackend::new());
-	assert_eq!(run(vec![typed[0], reply[1]], &mut surface), Exit::ExitKey);
+	assert_eq!(
+		run(vec![typed[0].clone(), reply[1].clone()], &mut surface),
+		Exit::ExitKey
+	);
 
 	// Inside a reply, it is payload: the session carries on and later
 	// typing still arrives.
