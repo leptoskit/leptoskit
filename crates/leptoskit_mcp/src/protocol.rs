@@ -641,6 +641,15 @@ impl CallToolResult {
 		}
 	}
 
+	/// Successful structured JSON result with an explicit human-readable text
+	/// fallback block (ideal for MCP Apps tools and cancellation summaries).
+	#[must_use]
+	pub fn structured_with_text(text: impl Into<String>, value: Value) -> Self {
+		let mut res = Self::structured(value);
+		res.content = vec![Content::text(text)];
+		res
+	}
+
 	/// In-band tool error result (`isError: true`).
 	#[must_use]
 	pub fn error(message: impl Into<String>) -> Self {

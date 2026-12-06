@@ -15,6 +15,13 @@ use crate::auth::insufficient_scope_tool_result;
 use crate::context::PromptCx;
 use crate::context::ResourceCx;
 use crate::context::ToolCx;
+use crate::elicitation::ElicitationAction;
+use crate::elicitation::ElicitationRequest;
+use crate::elicitation::ElicitationResponse;
+use crate::elicitation::VerifiedElicitation;
+use crate::elicitation::build_input_required_result;
+use crate::elicitation::cancelled_tool_result;
+use crate::elicitation::render_confirm_template;
 use crate::error::McpError;
 use crate::error::Result;
 use crate::protocol::CacheScope;
@@ -40,6 +47,10 @@ use crate::registry::ResolvedTool;
 use crate::registry::ToolExecutor;
 use crate::registry::match_uri_template;
 use crate::server::Server;
+use crate::tasks::TaskOutcome;
+use crate::tasks::extract_task_id;
+use crate::tasks::requested_task_ttl;
+use crate::tasks::task_created_result;
 
 /// HTTP/transport metadata passed alongside a JSON-RPC request for MCP
 /// `2026-07-28` protocol-version negotiation and header validation.
@@ -206,6 +217,21 @@ impl Server {
 		trace: &TraceContext,
 		meta: &RequestMeta,
 	) -> Result<(Value, AuditOutcome)> {
+		if request.method.starts_with("tasks/") {
+			return self.dispatch_task_method(
+				&request.method,
+				request.params.as_ref(),
+				caller,
+				version,
+			);
+		}
+		if request.method.starts_with("subscriptions/") {
+			return self.dispatch_subscription_method(
+				&request.method,
+				request.params.as_ref(),
+				caller,
+			);
+		}
 		match request.method.as_str() {
 			"ping" => Ok((json!({}), AuditOutcome::Ok)),
 			"initialize" => Ok((self.handle_initialize(caller, version), AuditOutcome::Ok)),
@@ -352,21 +378,173 @@ impl Server {
 			return Ok((val, AuditOutcome::Denied));
 		}
 
-		let mut result = self
-			.execute_tool(tool, arguments, caller, version, trace)
-			.await?;
-		if is_stateless_v2026(version) && result.result_type.is_none() {
-			result.result_type = Some(ResultType::Complete);
-		}
-		let outcome = if result.is_error {
-			AuditOutcome::Error
-		} else {
-			AuditOutcome::Ok
+		let verified = match ElicitationResponse::from_params(params)? {
+			Some(resp) => Some(self.elicitation_sealer().verify(
+				&resp,
+				&tool.name,
+				&caller.identity_key,
+				&arguments,
+			)?),
+			None => None,
 		};
-		Ok((
-			serde_json::to_value(result).unwrap_or_else(|_| json!({})),
-			outcome,
-		))
+
+		if let Some(early) =
+			self.check_declarative_confirm(tool, &arguments, caller, version, verified.as_ref())?
+		{
+			return Ok(early);
+		}
+
+		let explicit_task = requested_task_ttl(params);
+		if self.tasks_enabled() && (tool.task || explicit_task.is_some()) {
+			let record = self.spawn_tool_task(
+				tool,
+				arguments,
+				caller,
+				version,
+				trace,
+				verified,
+				explicit_task.flatten(),
+			);
+			return Ok((
+				task_created_result(&record, is_stateless_v2026(version)),
+				AuditOutcome::Ok,
+			));
+		}
+
+		self.execute_sync_tool(tool, arguments, caller, version, trace, verified)
+			.await
+	}
+
+	async fn execute_sync_tool(
+		&self,
+		tool: &ResolvedTool,
+		arguments: Value,
+		caller: &Caller,
+		version: &str,
+		trace: &TraceContext,
+		verified: Option<VerifiedElicitation>,
+	) -> Result<(Value, AuditOutcome)> {
+		match self
+			.execute_tool(tool, arguments.clone(), caller, version, trace, verified)
+			.await
+		{
+			Ok(mut result) => {
+				if is_stateless_v2026(version) && result.result_type.is_none() {
+					result.result_type = Some(ResultType::Complete);
+				}
+				let outcome = if result.is_error {
+					AuditOutcome::Error
+				} else {
+					AuditOutcome::Ok
+				};
+				Ok((
+					serde_json::to_value(result).unwrap_or_else(|_| json!({})),
+					outcome,
+				))
+			}
+			Err(McpError::InputRequired(request)) => {
+				let token = self.elicitation_sealer().seal(
+					&tool.name,
+					&caller.identity_key,
+					&request.prompt_id,
+					&arguments,
+				)?;
+				Ok((
+					build_input_required_result(&request, &token),
+					AuditOutcome::Ok,
+				))
+			}
+			Err(McpError::ElicitationCancelled(message)) => Ok((
+				cancelled_wire_value(message, is_stateless_v2026(version)),
+				AuditOutcome::Ok,
+			)),
+			Err(error) => Err(error),
+		}
+	}
+
+	fn check_declarative_confirm(
+		&self,
+		tool: &ResolvedTool,
+		arguments: &Value,
+		caller: &Caller,
+		version: &str,
+		verified: Option<&VerifiedElicitation>,
+	) -> Result<Option<(Value, AuditOutcome)>> {
+		let Some(template) = &tool.confirm else {
+			return Ok(None);
+		};
+		if !is_stateless_v2026(version) {
+			return Ok(None);
+		}
+		if let Some(elicit) = verified
+			&& elicit.prompt_id == "confirm"
+		{
+			let approved = elicit.action == ElicitationAction::Accept
+				&& elicit
+					.content
+					.as_ref()
+					.and_then(|val| val.get("confirmed"))
+					.and_then(Value::as_bool)
+					== Some(true);
+			if approved {
+				return Ok(None);
+			}
+			return Ok(Some((
+				cancelled_wire_value("Action was cancelled by the user.", true),
+				AuditOutcome::Ok,
+			)));
+		}
+		let message = render_confirm_template(template, arguments);
+		let request = ElicitationRequest::confirm("confirm", message);
+		let token = self.elicitation_sealer().seal(
+			&tool.name,
+			&caller.identity_key,
+			"confirm",
+			arguments,
+		)?;
+		Ok(Some((
+			build_input_required_result(&request, &token),
+			AuditOutcome::Ok,
+		)))
+	}
+
+	#[allow(
+		clippy::too_many_arguments,
+		reason = "captures owned tool execution context for background task"
+	)]
+	fn spawn_tool_task(
+		&self,
+		tool: &ResolvedTool,
+		arguments: Value,
+		caller: &Caller,
+		version: &str,
+		trace: &TraceContext,
+		verified: Option<VerifiedElicitation>,
+		ttl_ms: Option<u64>,
+	) -> crate::tasks::TaskRecord {
+		let server = self.clone();
+		let owned_tool = tool.clone();
+		let owned_caller = caller.clone();
+		let owned_version = version.to_owned();
+		let owned_trace = trace.clone();
+		let work = Box::pin(async move {
+			server
+				.execute_tool(
+					&owned_tool,
+					arguments,
+					&owned_caller,
+					&owned_version,
+					&owned_trace,
+					verified,
+				)
+				.await
+		});
+		self.shared_task_backend().spawn(
+			caller.identity_key.clone(),
+			tool.name.clone(),
+			ttl_ms,
+			work,
+		)
 	}
 
 	async fn execute_tool(
@@ -376,13 +554,16 @@ impl Server {
 		caller: &Caller,
 		version: &str,
 		trace: &TraceContext,
+		verified: Option<VerifiedElicitation>,
 	) -> Result<CallToolResult> {
 		match &tool.executor {
 			ToolExecutor::Rpc { rpc_name } => {
 				self.execute_rpc_tool(rpc_name, arguments, caller).await
 			}
 			ToolExecutor::Handler(handler) => {
-				let cx = self.make_tool_cx(caller, version, trace);
+				let cx = self
+					.make_tool_cx(caller, version, trace)
+					.with_elicitation(verified);
 				(handler)(cx, arguments).await
 			}
 		}
@@ -457,6 +638,14 @@ impl Server {
 			});
 		}
 
+		if self.apps_enabled() {
+			for app in self.resolved_apps() {
+				if !caller.is_authenticated() || caller.has_all_scopes(&app.scopes, levels) {
+					items.push(app.to_wire_resource());
+				}
+			}
+		}
+
 		json!({
 			"resources": items,
 			"cacheScope": cache_scope_for(caller),
@@ -498,6 +687,21 @@ impl Server {
 				.into_contents(uri, Some("text/markdown; charset=utf-8"));
 			return Ok(json!({
 				"contents": [content],
+				"cacheScope": cache_scope_for(caller),
+			}));
+		}
+
+		if self.apps_enabled()
+			&& let Some(app) = self.find_app(uri)
+		{
+			if !app.scopes.is_empty() && !caller.has_all_scopes(&app.scopes, self.level_set()) {
+				return Err(McpError::InsufficientScope {
+					required: app.scopes.clone(),
+					message: format!("insufficient scope to read app `{uri}`"),
+				});
+			}
+			return Ok(json!({
+				"contents": [app.to_read_response()],
 				"cacheScope": cache_scope_for(caller),
 			}));
 		}
@@ -656,6 +860,169 @@ impl Server {
 		}]
 	}
 
+	fn dispatch_task_method(
+		&self,
+		method: &str,
+		params: Option<&Value>,
+		caller: &Caller,
+		version: &str,
+	) -> Result<(Value, AuditOutcome)> {
+		if !self.tasks_enabled() {
+			return Err(McpError::MethodNotFound(format!(
+				"unknown method `{method}`"
+			)));
+		}
+		match method {
+			"tasks/get" => {
+				let task_id = extract_task_id(params)?;
+				let record = self
+					.task_backend()
+					.get(&caller.identity_key, task_id)
+					.ok_or_else(|| McpError::invalid_params(format!("unknown task `{task_id}`")))?;
+				Ok((
+					serde_json::to_value(record).unwrap_or_else(|_| json!({})),
+					AuditOutcome::Ok,
+				))
+			}
+			"tasks/result" => self.handle_tasks_result(params, caller, version),
+			"tasks/list" => {
+				let tasks = self.task_backend().list(&caller.identity_key);
+				Ok((json!({ "tasks": tasks }), AuditOutcome::Ok))
+			}
+			"tasks/cancel" => {
+				let task_id = extract_task_id(params)?;
+				let record = self
+					.task_backend()
+					.cancel(&caller.identity_key, task_id)
+					.ok_or_else(|| McpError::invalid_params(format!("unknown task `{task_id}`")))?;
+				Ok((
+					serde_json::to_value(record).unwrap_or_else(|_| json!({})),
+					AuditOutcome::Ok,
+				))
+			}
+			other => Err(McpError::MethodNotFound(format!(
+				"unknown method `{other}`"
+			))),
+		}
+	}
+
+	fn handle_tasks_result(
+		&self,
+		params: Option<&Value>,
+		caller: &Caller,
+		version: &str,
+	) -> Result<(Value, AuditOutcome)> {
+		let task_id = extract_task_id(params)?;
+		let (record, outcome) = self
+			.task_backend()
+			.result(&caller.identity_key, task_id)
+			.ok_or_else(|| McpError::invalid_params(format!("unknown task `{task_id}`")))?;
+		match outcome {
+			TaskOutcome::Completed(mut result) => {
+				if is_stateless_v2026(version) && result.result_type.is_none() {
+					result.result_type = Some(ResultType::Complete);
+				}
+				attach_related_task_meta(&mut result, &record.task_id);
+				let audit = if result.is_error {
+					AuditOutcome::Error
+				} else {
+					AuditOutcome::Ok
+				};
+				Ok((
+					serde_json::to_value(result).unwrap_or_else(|_| json!({})),
+					audit,
+				))
+			}
+			TaskOutcome::Failed(message) => {
+				let mut result = CallToolResult::error(message);
+				if is_stateless_v2026(version) {
+					result.result_type = Some(ResultType::Complete);
+				}
+				attach_related_task_meta(&mut result, &record.task_id);
+				Ok((
+					serde_json::to_value(result).unwrap_or_else(|_| json!({})),
+					AuditOutcome::Error,
+				))
+			}
+			TaskOutcome::Cancelled => Err(McpError::invalid_params(format!(
+				"task `{task_id}` was cancelled"
+			))),
+			TaskOutcome::Pending => Err(McpError::invalid_params(format!(
+				"task `{task_id}` is still running"
+			))),
+		}
+	}
+
+	fn dispatch_subscription_method(
+		&self,
+		method: &str,
+		params: Option<&Value>,
+		caller: &Caller,
+	) -> Result<(Value, AuditOutcome)> {
+		if !self.events_enabled() {
+			return Err(McpError::MethodNotFound(format!(
+				"unknown method `{method}`"
+			)));
+		}
+		match method {
+			"subscriptions/list" => {
+				let subs = self.event_hub().list_subscriptions(&caller.identity_key);
+				Ok((json!({ "subscriptions": subs }), AuditOutcome::Ok))
+			}
+			"subscriptions/create" => {
+				let obj = params.and_then(Value::as_object).ok_or_else(|| {
+					McpError::invalid_params("subscriptions/create requires a params object")
+				})?;
+				let url = obj
+					.get("url")
+					.and_then(Value::as_str)
+					.ok_or_else(|| {
+						McpError::invalid_params("subscriptions/create requires string `url`")
+					})?
+					.to_owned();
+				let topics: Vec<String> = obj
+					.get("topics")
+					.and_then(Value::as_array)
+					.map(|arr| {
+						arr.iter()
+							.filter_map(|v| v.as_str().map(str::to_owned))
+							.collect()
+					})
+					.unwrap_or_default();
+				let (subscription, signing_secret) =
+					self.event_hub()
+						.create_subscription(&caller.identity_key, url, topics)?;
+				Ok((
+					json!({
+						"subscription": subscription,
+						"signingSecret": signing_secret,
+					}),
+					AuditOutcome::Ok,
+				))
+			}
+			"subscriptions/delete" => {
+				let id = params
+					.and_then(|v| v.get("id"))
+					.and_then(Value::as_str)
+					.ok_or_else(|| {
+						McpError::invalid_params("subscriptions/delete requires string `id`")
+					})?;
+				if !self
+					.event_hub()
+					.delete_subscription(&caller.identity_key, id)
+				{
+					return Err(McpError::invalid_params(format!(
+						"unknown subscription `{id}`"
+					)));
+				}
+				Ok((json!({ "deleted": true, "id": id }), AuditOutcome::Ok))
+			}
+			other => Err(McpError::MethodNotFound(format!(
+				"unknown method `{other}`"
+			))),
+		}
+	}
+
 	fn make_tool_cx(&self, caller: &Caller, version: &str, trace: &TraceContext) -> ToolCx {
 		ToolCx::new(
 			caller.clone(),
@@ -695,6 +1062,21 @@ impl Server {
 	}
 }
 
+fn attach_related_task_meta(result: &mut CallToolResult, task_id: &str) {
+	result.meta.get_or_insert_with(Map::new).insert(
+		"io.modelcontextprotocol/related-task".to_owned(),
+		json!({ "taskId": task_id }),
+	);
+}
+
+fn cancelled_wire_value(message: impl Into<String>, is_v2026: bool) -> Value {
+	let mut result = cancelled_tool_result(message);
+	if is_v2026 {
+		result.result_type = Some(ResultType::Complete);
+	}
+	serde_json::to_value(result).unwrap_or_else(|_| json!({}))
+}
+
 fn cache_scope_for(caller: &Caller) -> CacheScope {
 	if caller.is_authenticated() {
 		CacheScope::Private
@@ -707,6 +1089,8 @@ fn extract_target_name(request: &JsonRpcRequest) -> Option<String> {
 	let obj = request.params.as_ref()?.as_object()?;
 	obj.get("name")
 		.or_else(|| obj.get("uri"))
+		.or_else(|| obj.get("taskId"))
+		.or_else(|| obj.get("id"))
 		.and_then(Value::as_str)
 		.map(str::to_owned)
 }

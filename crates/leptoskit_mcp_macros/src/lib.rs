@@ -8,7 +8,12 @@
 //!   exposure.
 //! - `#[mcp::resource]` — publishes a static URI resource or URI template.
 //! - `#[mcp::prompt]` — publishes a prompt template with typed arguments.
+//! - `#[mcp::app]` — publishes a sandboxed `ui://` MCP App (SEP-1865).
+//! - `#[mcp::event]` — marks a typed event struct for opt-in MCP events &
+//!   Standard Webhooks.
 
+mod app;
+mod event;
 mod parse;
 mod prompt;
 mod resource;
@@ -56,9 +61,64 @@ pub fn prompt(args: TokenStream, item: TokenStream) -> TokenStream {
 		.into()
 }
 
+/// Publishes an interactive MCP App (`io.modelcontextprotocol/ui`, SEP-1865)
+/// backed by a `ui://` resource.
+#[proc_macro_attribute]
+pub fn app(args: TokenStream, item: TokenStream) -> TokenStream {
+	app::expand_app(args.into(), item.into())
+		.unwrap_or_else(syn::Error::into_compile_error)
+		.into()
+}
+
+/// Marks a serializable struct as an opt-in MCP event (`McpEvent`) for SSE
+/// streams and Standard Webhooks.
+#[proc_macro_attribute]
+pub fn event(args: TokenStream, item: TokenStream) -> TokenStream {
+	event::expand_event(args.into(), item.into())
+		.unwrap_or_else(syn::Error::into_compile_error)
+		.into()
+}
+
 #[cfg(test)]
 mod tests {
 	use quote::quote;
+
+	#[test]
+	fn app_and_event_macros_expand_cleanly() {
+		let app_out = crate::app::expand_app(
+			quote!(uri = "ui://demo/summary", title = "Budget Summary"),
+			quote! {
+				/// Interactive budget widget.
+				pub fn budget_summary_app() -> McpApp {
+					unreachable!()
+				}
+			},
+		)
+		.expect("app expansion")
+		.to_string();
+		assert!(app_out.contains("pub fn budget_summary_app"));
+		if cfg!(feature = "server") {
+			assert!(app_out.contains("AppDescriptor"));
+			assert!(app_out.contains("ui://demo/summary"));
+		}
+
+		let event_out = crate::event::expand_event(
+			quote!(topic = "budget.transaction.created"),
+			quote! {
+				/// Fired when a new transaction is recorded.
+				pub struct TransactionCreated {
+					pub id: String,
+				}
+			},
+		)
+		.expect("event expansion")
+		.to_string();
+		assert!(event_out.contains("pub struct TransactionCreated"));
+		if cfg!(feature = "server") {
+			assert!(event_out.contains("McpEvent"));
+			assert!(event_out.contains("budget.transaction.created"));
+		}
+	}
 
 	#[test]
 	fn rpc_decorated_tool_keeps_function_and_emits_overlay_on_server() {

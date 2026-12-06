@@ -60,6 +60,14 @@ pub enum McpError {
 		/// Seconds until the next request is allowed.
 		retry_after_secs: u64,
 	},
+	/// Handler paused to request user confirmation or form input (MCP `2026-07-28` MRTR).
+	#[cfg(feature = "server")]
+	#[error("input required: {}", .0.message)]
+	InputRequired(Box<crate::elicitation::ElicitationRequest>),
+	/// User declined or cancelled an MRTR elicitation prompt.
+	#[cfg(feature = "server")]
+	#[error("cancelled by user: {0}")]
+	ElicitationCancelled(String),
 	/// Invalid server or config setup.
 	#[error("configuration error: {0}")]
 	Config(String),
@@ -142,6 +150,10 @@ impl McpError {
 				format!("rate limited; retry after {retry_after_secs}s"),
 				json!({ "retryAfterSecs": retry_after_secs }),
 			),
+			#[cfg(feature = "server")]
+			Self::InputRequired(req) => protocol::JsonRpcError::new(protocol::INVALID_PARAMS, &req.message),
+			#[cfg(feature = "server")]
+			Self::ElicitationCancelled(msg) => protocol::JsonRpcError::new(protocol::INVALID_PARAMS, msg),
 			Self::Rpc(err) => rpc_error_to_json_rpc(err),
 			Self::Config(msg) => protocol::JsonRpcError::new(protocol::INTERNAL_ERROR, msg),
 			Self::Internal(_) => {

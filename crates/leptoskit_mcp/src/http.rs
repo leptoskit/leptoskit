@@ -3,6 +3,8 @@
 //! dual OAuth 2.1 + PAT auth, `/.well-known/openai-apps-challenge`,
 //! `/.well-known/mcp-connect.json`, and `/mcp/tokens` PAT management).
 
+use std::convert::Infallible;
+
 use axum::Json;
 use axum::Router;
 use axum::body::Body;
@@ -16,10 +18,14 @@ use axum::http::StatusCode;
 use axum::http::header;
 use axum::response::IntoResponse;
 use axum::response::Response;
+use axum::response::sse::Event as SseEvent;
+use axum::response::sse::Sse;
 use axum::routing::get;
 use axum::routing::post;
 use leptoskit_config::McpAuthMode;
 use serde_json::json;
+use tokio_stream::StreamExt as _;
+use tokio_stream::wrappers::BroadcastStream;
 
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 use crate::auth::AuthKind;
@@ -41,15 +47,12 @@ impl Server {
 	/// - `POST <path>` (Streamable HTTP MCP `2026-07-28` + legacy stateless)
 	/// - `OPTIONS <path>` (MCP CORS preflight)
 	/// - `GET` / `DELETE <path>` (`405 Method Not Allowed` with `Allow: POST, OPTIONS`)
+	/// - `GET <path>/events` (caller-scoped SSE event stream when `events_enabled`)
 	/// - `GET /.well-known/openai-apps-challenge` (when configured)
 	/// - `GET /.well-known/mcp-connect.json` (when `serve_connect_metadata` is enabled)
 	/// - `GET`/`POST /mcp-tokens` and `DELETE /mcp-tokens/{id}` (when DB-backed PATs are enabled)
 	pub fn router(&self) -> Router {
 		let path = self.inner.path.clone();
-		#[allow(
-			unused_mut,
-			reason = "mutated when postgres or sqlite feature is enabled"
-		)]
 		let mut router = Router::new()
 			.route(
 				&path,
@@ -66,6 +69,14 @@ impl Server {
 				"/.well-known/mcp-connect.json",
 				get(handle_connect_metadata),
 			);
+
+		if self.inner.events_enabled {
+			let events_path = format!("{path}/events");
+			router = router.route(
+				&events_path,
+				get(handle_mcp_events).options(handle_mcp_options),
+			);
+		}
 
 		#[cfg(any(feature = "postgres", feature = "sqlite"))]
 		if self.inner.pat.is_some() {
@@ -138,7 +149,11 @@ where
 		let mut inner = self.inner.clone();
 		let server = self.server.clone();
 		Box::pin(async move {
-			if request.uri().path() == server.inner.path
+			let req_path = request.uri().path();
+			let matches_mcp = req_path == server.inner.path
+				|| (server.inner.events_enabled
+					&& req_path.strip_prefix(&server.inner.path) == Some("/events"));
+			if matches_mcp
 				&& server.inner.auth_mode.uses_pat()
 				&& let Some(pat) = server.pat_service()
 				&& let Some(token) = extract_bearer(request.headers())
@@ -277,6 +292,49 @@ async fn handle_mcp_post(State(server): State<Server>, request: Request<Body>) -
 		HeaderName::from_static("mcp-protocol-version"),
 		HeaderValue::from_static(PROTOCOL_VERSION_LATEST),
 	);
+	response
+		.headers_mut()
+		.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+	apply_cors_headers(&headers, response.headers_mut());
+	response
+}
+
+async fn handle_mcp_events(State(server): State<Server>, request: Request<Body>) -> Response {
+	let headers = request.headers().clone();
+	if let Some(rejected) = check_origin(&server, &headers) {
+		return rejected;
+	}
+	let (parts, _body) = request.into_parts();
+	let metadata_url = resource_metadata_url(&server, &parts.headers);
+	let caller = match resolve_caller(&server, &parts, metadata_url.as_deref()).await {
+		Ok(caller) => caller,
+		Err(mut response) => {
+			apply_cors_headers(&headers, response.headers_mut());
+			return *response;
+		}
+	};
+
+	let caller_key = caller.identity_key;
+	let rx = server.event_hub().subscribe_stream();
+	let stream = BroadcastStream::new(rx).filter_map(move |item| {
+		let envelope = item.ok()?;
+		if envelope
+			.owner_key
+			.as_deref()
+			.is_some_and(|owner| owner != caller_key)
+		{
+			return None;
+		}
+		let payload = serde_json::to_string(&envelope).ok()?;
+		Some(Ok::<SseEvent, Infallible>(
+			SseEvent::default()
+				.id(envelope.id)
+				.event(envelope.topic)
+				.data(payload),
+		))
+	});
+
+	let mut response = Sse::new(stream).into_response();
 	response
 		.headers_mut()
 		.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));

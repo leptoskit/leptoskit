@@ -216,6 +216,8 @@ pub struct DynamicTool {
 	pub confirm: Option<String>,
 	/// Optional MCP Apps `ui://` resource URI.
 	pub ui: Option<String>,
+	/// Whether this tool runs as an asynchronous MCP Task (SEP-2663).
+	pub task: bool,
 	/// Async handler closure.
 	pub handler: Arc<dyn Fn(ToolCx, Value) -> BoxToolFuture + Send + Sync>,
 }
@@ -243,6 +245,7 @@ impl DynamicTool {
 			review_class: ReviewClass::Write,
 			confirm: None,
 			ui: None,
+			task: false,
 			handler: Arc::new(move |cx, args| Box::pin(handler(cx, args))),
 		}
 	}
@@ -270,6 +273,29 @@ impl DynamicTool {
 		self.annotations.read_only_hint = Some(false);
 		self.annotations.destructive_hint = Some(true);
 		self.review_class = ReviewClass::SensitiveWrite;
+		self
+	}
+
+	/// Requires explicit MRTR confirmation with `message` on `2026-07-28`
+	/// clients (and sets `destructiveHint: true` for legacy clients).
+	#[must_use]
+	pub fn confirm(mut self, message: impl Into<String>) -> Self {
+		self.confirm = Some(message.into());
+		self.annotations.destructive_hint.get_or_insert(true);
+		self
+	}
+
+	/// Links this tool to an interactive MCP App (`ui://...`) resource.
+	#[must_use]
+	pub fn ui(mut self, uri: impl Into<String>) -> Self {
+		self.ui = Some(uri.into());
+		self
+	}
+
+	/// Runs this tool asynchronously via MCP Tasks (`io.modelcontextprotocol/tasks`).
+	#[must_use]
+	pub const fn as_task(mut self, enabled: bool) -> Self {
+		self.task = enabled;
 		self
 	}
 
@@ -430,7 +456,14 @@ impl ResolvedTool {
 	pub(crate) fn to_wire_tool(&self) -> Tool {
 		let mut meta = Map::new();
 		if let Some(ui) = &self.ui {
+			meta.insert("ui".to_owned(), serde_json::json!({ "resourceUri": ui }));
 			meta.insert("ui/resourceUri".to_owned(), Value::String(ui.clone()));
+		}
+		if self.task {
+			meta.insert(
+				crate::protocol::TASKS_EXTENSION_ID.to_owned(),
+				serde_json::json!({ "supported": true }),
+			);
 		}
 		Tool {
 			name: self.name.clone(),
@@ -842,7 +875,7 @@ pub(crate) fn resolve_dynamic_tool(
 		review_class: tool.review_class,
 		confirm: tool.confirm,
 		ui: tool.ui,
-		task: false,
+		task: tool.task,
 		deprecated: false,
 		source: ToolSource::Standalone,
 		executor: ToolExecutor::Handler(tool.handler),

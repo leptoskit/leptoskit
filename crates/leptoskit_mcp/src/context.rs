@@ -2,15 +2,19 @@
 //! and `#[mcp::prompt]` handlers.
 
 use leptoskit_auth::SignedIn;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
 
 use crate::auth::Caller;
-#[cfg(any(feature = "postgres", feature = "sqlite"))]
+use crate::elicitation::ElicitationAction;
+use crate::elicitation::ElicitationRequest;
+use crate::elicitation::VerifiedElicitation;
 use crate::error::McpError;
-#[cfg(any(feature = "postgres", feature = "sqlite"))]
 use crate::error::Result;
 use crate::levels::AccessLevels;
 use crate::levels::LevelSet;
 use crate::protocol::TraceContext;
+use crate::protocol::is_stateless_v2026;
 
 /// Context handed to standalone `#[mcp::tool]` handlers.
 #[derive(Clone)]
@@ -19,6 +23,7 @@ pub struct ToolCx {
 	trace: TraceContext,
 	protocol_version: String,
 	levels: Option<LevelSet>,
+	elicitation: Option<VerifiedElicitation>,
 	#[cfg(any(feature = "postgres", feature = "sqlite"))]
 	db: Option<leptoskit_db::Db>,
 }
@@ -36,9 +41,15 @@ impl ToolCx {
 			trace,
 			protocol_version,
 			levels,
+			elicitation: None,
 			#[cfg(any(feature = "postgres", feature = "sqlite"))]
 			db,
 		}
+	}
+
+	pub(crate) fn with_elicitation(mut self, elicitation: Option<VerifiedElicitation>) -> Self {
+		self.elicitation = elicitation;
+		self
 	}
 
 	/// The resolved caller identity, scopes, and auth mechanism.
@@ -76,6 +87,83 @@ impl ToolCx {
 	#[must_use]
 	pub fn protocol_version(&self) -> &str {
 		&self.protocol_version
+	}
+
+	/// Requests explicit user confirmation via MCP `2026-07-28` stateless MRTR
+	/// (`resultType: "input_required"`).
+	///
+	/// On round-trip 1, returns `Err(McpError::InputRequired(_))` which the
+	/// dispatcher seals with HMAC-SHA256 and returns to the client. On
+	/// round-trip 2, returns `Ok(())` if the user accepted with
+	/// `{ "confirmed": true }`, or `Err(McpError::ElicitationCancelled(_))` if
+	/// declined/cancelled. On legacy clients (`< 2026-07-28`), falls back
+	/// gracefully to `Ok(())` so existing clients relying on `destructiveHint`
+	/// continue working.
+	///
+	/// # Errors
+	///
+	/// Returns [`McpError::InputRequired`] on round-trip 1 or
+	/// [`McpError::ElicitationCancelled`] when declined.
+	pub fn confirm(&self, prompt_id: &str, message: impl Into<String>) -> Result<()> {
+		if !is_stateless_v2026(&self.protocol_version) {
+			return Ok(());
+		}
+		if let Some(verified) = &self.elicitation
+			&& verified.prompt_id == prompt_id
+		{
+			let approved = verified.action == ElicitationAction::Accept
+				&& verified
+					.content
+					.as_ref()
+					.and_then(|val| val.get("confirmed"))
+					.and_then(Value::as_bool)
+					== Some(true);
+			if approved {
+				return Ok(());
+			}
+			return Err(McpError::ElicitationCancelled(
+				"Action was cancelled by the user.".to_owned(),
+			));
+		}
+		Err(McpError::InputRequired(Box::new(
+			ElicitationRequest::confirm(prompt_id, message),
+		)))
+	}
+
+	/// Requests structured form input from the user via MCP `2026-07-28` MRTR
+	/// and deserializes the verified round-trip 2 response into `T`.
+	///
+	/// # Errors
+	///
+	/// Returns [`McpError::InputRequired`] on round-trip 1,
+	/// [`McpError::ElicitationCancelled`] if the user declines/cancels, or
+	/// [`McpError::InvalidParams`] if the submitted form fails deserialization.
+	pub fn elicit<T: DeserializeOwned>(
+		&self,
+		prompt_id: &str,
+		message: impl Into<String>,
+		requested_schema: Value,
+	) -> Result<T> {
+		if let Some(verified) = &self.elicitation
+			&& verified.prompt_id == prompt_id
+		{
+			if verified.action != ElicitationAction::Accept {
+				return Err(McpError::ElicitationCancelled(
+					"Input request was cancelled by the user.".to_owned(),
+				));
+			}
+			let content = verified
+				.content
+				.clone()
+				.unwrap_or_else(|| Value::Object(serde_json::Map::new()));
+			return serde_json::from_value(content)
+				.map_err(|err| McpError::invalid_params(format!("invalid elicited input: {err}")));
+		}
+		Err(McpError::InputRequired(Box::new(ElicitationRequest::form(
+			prompt_id,
+			message,
+			requested_schema,
+		))))
 	}
 
 	/// Returns the server's database handle when attached via `Server::from_rpc`
