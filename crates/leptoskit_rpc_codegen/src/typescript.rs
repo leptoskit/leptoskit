@@ -38,21 +38,38 @@ pub(crate) fn generate(context: &Context<'_>) -> Generated {
 	let (methods, channels) = member_names(context);
 	let mut index = context.banner("//");
 	index.push_str(LIVE_IMPORTS);
+	if context.options.wire {
+		index.push_str(WIRE_IMPORTS);
+	}
 	index.push_str(&types_section(context, &names));
-	index.push_str(RUNTIME);
+	index.push_str(&runtime(context.options.wire, context.options.default_wire));
 	index.push_str(&client_section(context, &names, &methods, &channels));
 	let mut live = context.banner("//");
 
 	live.push_str(include_str!("templates/live.ts"));
-	Generated {
-		files: vec![
-			GeneratedFile::code("index.ts", index),
-			GeneratedFile::code("live.ts", live),
-			GeneratedFile::scaffold("package.json", package_json(context)),
-			GeneratedFile::scaffold("tsconfig.json", TSCONFIG.to_owned()),
-			GeneratedFile::scaffold("README.md", readme(context, &methods, &channels)),
-		],
+	let mut files = vec![
+		GeneratedFile::code("index.ts", index),
+		GeneratedFile::code("live.ts", live),
+	];
+	if context.options.wire {
+		let mut wire = context.banner("//");
+		wire.push_str(include_str!("templates/wire.ts"));
+		files.push(GeneratedFile::code("wire.ts", wire));
 	}
+	files.extend([
+		GeneratedFile::scaffold("package.json", package_json(context)),
+		GeneratedFile::scaffold(
+			"tsconfig.json",
+			if context.options.wire {
+				TSCONFIG_WIRE
+			} else {
+				TSCONFIG
+			}
+			.to_owned(),
+		),
+		GeneratedFile::scaffold("README.md", readme(context, &methods, &channels)),
+	]);
+	Generated { files }
 }
 
 /// The member name of every callable function and then every channel, in
@@ -77,6 +94,11 @@ const LIVE_IMPORTS: &str = "import { channelKey, LiveConnection, liveUrl } from 
                             \"./live.ts\";\nimport type { ChannelHandle, JoinOptions, LiveError, \
                             LiveOptions, Unsubscribe } from \"./live.ts\";\n\nexport * from \
                             \"./live.ts\";\n\n";
+
+/// What `index.ts` takes from `wire.ts` when LKW wire support is enabled.
+const WIRE_IMPORTS: &str = "import { WIRE_CONTENT_TYPE, decodeWire, encodeWire, wireAcceptHeader } \
+                            from \"./wire.ts\";\nimport type { WireTransport } from \
+                            \"./wire.ts\";\n\nexport * from \"./wire.ts\";\n\n";
 
 /// `export interface`/`export type` for every component schema, under the
 /// names in `names`.
@@ -503,6 +525,11 @@ pub(crate) fn push_jsdoc(out: &mut String, docs: Option<&str>, indent: &str) {
 }
 
 fn package_json(context: &Context<'_>) -> String {
+	let files = if context.options.wire {
+		serde_json::json!(["index.ts", "live.ts", "wire.ts", "README.md"])
+	} else {
+		serde_json::json!(["index.ts", "live.ts", "README.md"])
+	};
 	let value = serde_json::json!({
 		"name": context.options.package_name,
 		"version": context.version,
@@ -510,7 +537,7 @@ fn package_json(context: &Context<'_>) -> String {
 		"type": "module",
 		"exports": "./index.ts",
 		"types": "./index.ts",
-		"files": ["index.ts", "live.ts", "README.md"],
+		"files": files,
 		"sideEffects": false,
 	});
 	serde_json::to_string_pretty(&value).unwrap_or_default() + "\n"
@@ -534,7 +561,6 @@ fn readme(context: &Context<'_>, methods: &[String], channels: &[String]) -> Str
 						.collect();
 					format!("{{ {} }}", fields.join(", "))
 				};
-
 				format!("const result = await api.{method}({args});\n")
 			});
 	let live = live_readme(context, methods, channels);
@@ -668,8 +694,40 @@ const TSCONFIG: &str = r#"{
 }
 "#;
 
+const TSCONFIG_WIRE: &str = r#"{
+	"compilerOptions": {
+		"target": "ES2022",
+		"module": "ESNext",
+		"moduleResolution": "Bundler",
+		"lib": ["ES2022", "DOM"],
+		"strict": true,
+		"declaration": true,
+		"outDir": "dist",
+		"rewriteRelativeImportExtensions": true,
+		"skipLibCheck": true
+	},
+	"include": ["index.ts", "live.ts", "wire.ts"]
+}
+"#;
+
+fn runtime(wire: bool, default_wire: bool) -> String {
+	if wire {
+		let client = if default_wire {
+			RUNTIME_WIRE_CLIENT.replace(
+				"this.transport = options.transport ?? \"json\";",
+				"this.transport = options.transport ?? \"wire\";",
+			)
+		} else {
+			RUNTIME_WIRE_CLIENT.to_owned()
+		};
+		format!("{RUNTIME_COMMON}{client}")
+	} else {
+		format!("{RUNTIME_COMMON}{RUNTIME_JSON_CLIENT}")
+	}
+}
+
 /// The runtime every generated TypeScript client shares.
-const RUNTIME: &str = r#"/** How a failed call is classified, mirroring `leptoskit_rpc::FnError`. */
+const RUNTIME_COMMON: &str = r#"/** How a failed call is classified, mirroring `leptoskit_rpc::FnError`. */
 export type FnErrorKind = "network" | "invalid" | "server" | "decode" | "refused" | "other";
 
 /** A failed RPC call. */
@@ -785,7 +843,9 @@ export class FnError extends Error {
 	}
 }
 
-/** Options for a `Client`. */
+"#;
+
+const RUNTIME_JSON_CLIENT: &str = r#"/** Options for a `Client`. */
 export interface ClientOptions {
 	/** The origin the RPC is served from, without a trailing slash. Defaults to the page's own origin. */
 	serverUrl?: string;
@@ -919,6 +979,178 @@ export class BaseClient {
 		if (response.status >= 400) {
 			throw FnError.fromResponse(response.status, text);
 		}
+		if (text === "") {
+			return null as T;
+		}
+		try {
+			return JSON.parse(text) as T;
+		} catch (cause) {
+			throw new FnError("decode", `the response was not JSON: ${String(cause)}`, {
+				status: response.status,
+				raw: text,
+				cause,
+			});
+		}
+	}
+}
+
+"#;
+
+const RUNTIME_WIRE_CLIENT: &str = r#"/** Options for a `Client`. */
+export interface ClientOptions {
+	/** The origin the RPC is served from, without a trailing slash. Defaults to the page's own origin. */
+	serverUrl?: string;
+	/** Headers sent with every request, such as `Authorization`. */
+	headers?: Record<string, string>;
+	/** The `fetch` implementation to use; defaults to the global one. */
+	fetch?: typeof fetch;
+	/** How the live connection signs in and reconnects. */
+	live?: LiveOptions;
+	/** Wire transport (`"json"` default, or `"wire"` for smart Auto-LZ4 binary; optional `"wire+raw"`, `"wire+deflate"`). */
+	transport?: WireTransport;
+}
+
+/** Options for one call. */
+export interface CallOptions {
+	/**
+	 * Any unique string, such as `crypto.randomUUID()`. Sending a mutation again
+	 * with the same key and arguments returns the first call's result instead of
+	 * running it twice, so a call whose answer was lost is safe to retry.
+	 */
+	idempotencyKey?: string;
+}
+
+/** How a request body is encoded; chosen per function by the server's codec. */
+type Encoding = "query" | "form" | "json";
+
+/**
+ * Encodes a value the way `serde_qs` does: nested keys in brackets, arrays by
+ * index, `null` as a bare key and empty collections as `key=`. As in JSON, an
+ * `undefined` field is omitted and an `undefined` array element is `null`.
+ */
+export function toQueryString(value: Record<string, unknown>): string {
+	const params: string[] = [];
+	const scalar = (key: string, value: string): void => {
+		params.push(new URLSearchParams([[key, value]]).toString());
+	};
+	const append = (key: string, item: unknown): void => {
+		if (item === undefined) {
+			return;
+		}
+		if (item === null) {
+			params.push(new URLSearchParams([[key, ""]]).toString().slice(0, -1));
+		} else if (Array.isArray(item)) {
+			if (item.length === 0) scalar(key, "");
+			for (let index = 0; index < item.length; index++) {
+				append(`${key}[${index}]`, item[index] === undefined ? null : item[index]);
+			}
+		} else if (typeof item === "object") {
+			const fields = Object.entries(item as Record<string, unknown>).filter(
+				([, entry]) => entry !== undefined,
+			);
+			if (fields.length === 0) scalar(key, "");
+			for (const [field, entry] of fields) {
+				append(`${key}[${field}]`, entry);
+			}
+		} else {
+			scalar(key, String(item));
+		}
+	};
+	for (const [key, item] of Object.entries(value)) {
+		append(key, item);
+	}
+	return params.join("&");
+}
+
+/** The transport shared by every generated method. */
+export class BaseClient {
+	readonly serverUrl: string;
+	readonly headers: Record<string, string>;
+	readonly fetchImpl: typeof fetch;
+	readonly liveOptions: LiveOptions;
+	readonly transport: WireTransport;
+	#live: LiveConnection | null = null;
+
+	constructor(options: ClientOptions = {}) {
+		this.serverUrl = (options.serverUrl ?? DEFAULT_SERVER_URL ?? "").replace(/\/+$/, "");
+		this.headers = { ...(options.headers ?? {}) };
+		this.fetchImpl = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+		this.liveOptions = options.live ?? {};
+		this.transport = options.transport ?? "json";
+	}
+
+	/**
+	 * The live connection: one WebSocket for every subscription, live mutation
+	 * and channel, opened on first use. Read `live.status` or call
+	 * `live.onStatus(...)` for a connection banner, and `live.close()` when done.
+	 */
+	get live(): LiveConnection {
+		if (this.#live === null) {
+			this.#live = new LiveConnection(liveUrl(this.serverUrl, LIVE_PATH), this.liveOptions);
+		}
+		return this.#live;
+	}
+
+	protected async call<T>(
+		method: string,
+		path: string,
+		encoding: Encoding,
+		input: Record<string, unknown>,
+		idempotencyKey?: string,
+	): Promise<T> {
+		let url = `${this.serverUrl}${path}`;
+		const useWire = encoding === "json" && this.transport !== "json";
+		const headers: Record<string, string> = {
+			Accept: useWire ? wireAcceptHeader(this.transport) : "application/json",
+			...this.headers,
+		};
+		if (idempotencyKey !== undefined) {
+			headers["Idempotency-Key"] = idempotencyKey;
+		}
+		let body: BodyInit | undefined;
+		if (encoding === "query") {
+			const query = toQueryString(input);
+			if (query !== "") {
+				url += (url.includes("?") ? "&" : "?") + query;
+			}
+		} else if (encoding === "form") {
+			headers["Content-Type"] = "application/x-www-form-urlencoded";
+			body = toQueryString(input);
+		} else {
+			const present = Object.fromEntries(
+				Object.entries(input).filter(([, item]) => item !== undefined),
+			);
+			if (useWire) {
+				headers["Content-Type"] = WIRE_CONTENT_TYPE;
+				const encoded = await encodeWire(present, this.transport);
+				body = new Uint8Array(encoded);
+			} else {
+				headers["Content-Type"] = "application/json";
+				body = JSON.stringify(present);
+			}
+		}
+		let response: Response;
+		try {
+			response = await this.fetchImpl(url, { method, headers, body });
+		} catch (cause) {
+			throw new FnError("network", `could not reach ${url}: ${String(cause)}`, { cause });
+		}
+		if (response.status >= 400) {
+			throw FnError.fromResponse(response.status, await response.text());
+		}
+		const contentType = response.headers.get("content-type") ?? "";
+		if (contentType.includes(WIRE_CONTENT_TYPE)) {
+			const raw = new Uint8Array(await response.arrayBuffer());
+			try {
+				return (await decodeWire(raw)) as T;
+			} catch (cause) {
+				throw new FnError("decode", `the response was not valid LKW wire: ${String(cause)}`, {
+					status: response.status,
+					cause,
+				});
+			}
+		}
+		const text = await response.text();
 		if (text === "") {
 			return null as T;
 		}

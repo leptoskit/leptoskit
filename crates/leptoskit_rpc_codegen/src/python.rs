@@ -50,19 +50,26 @@ pub(crate) fn generate(context: &Context<'_>) -> Generated {
 	let client = client_module(context, &mut types, &methods, &channels);
 	let mut live = context.banner("#");
 	live.push_str(include_str!("templates/live.py"));
-	Generated {
-		files: vec![
-			GeneratedFile::scaffold("pyproject.toml", pyproject(context, &module)),
-			GeneratedFile::code(
-				format!("{module}/__init__.py"),
-				init_module(context, &types),
-			),
-			GeneratedFile::code(format!("{module}/models.py"), models),
-			GeneratedFile::code(format!("{module}/client.py"), client),
-			GeneratedFile::code(format!("{module}/live.py"), live),
-			GeneratedFile::scaffold("README.md", readme(context, &module, &methods, &channels)),
-		],
+	let mut files = vec![
+		GeneratedFile::scaffold("pyproject.toml", pyproject(context, &module)),
+		GeneratedFile::code(
+			format!("{module}/__init__.py"),
+			init_module(context, &types),
+		),
+		GeneratedFile::code(format!("{module}/models.py"), models),
+		GeneratedFile::code(format!("{module}/client.py"), client),
+		GeneratedFile::code(format!("{module}/live.py"), live),
+	];
+	if context.options.wire {
+		let mut wire = context.banner("#");
+		wire.push_str(include_str!("templates/wire.py"));
+		files.push(GeneratedFile::code(format!("{module}/wire.py"), wire));
 	}
+	files.push(GeneratedFile::scaffold(
+		"README.md",
+		readme(context, &module, &methods, &channels),
+	));
+	Generated { files }
 }
 
 /// Tracks the model names in declaration order, plus synthesized `TypedDict`s
@@ -822,23 +829,38 @@ fn client_module(
 	let base_url = py_string(&context.server_url.clone().unwrap_or_default());
 	let live_path = py_string(&context.spec.live_path);
 
+	let wire_import = if context.options.wire {
+		"from .wire import WIRE_CONTENT_TYPE, WireTransport, decode_wire, encode_wire, wire_accept_header\n"
+	} else {
+		""
+	};
+
 	// Pieces rather than one template: rustfmt reflows long escaped literals.
 	[
 		banner.as_str(),
 		&docs,
 		CLIENT_IMPORTS,
+		wire_import,
 		&imports,
 		"\nDEFAULT_SERVER_URL = ",
 		&base_url,
 		SERVER_URL_DOCS,
 		&live_path,
 		LIVE_PATH_DOCS,
-		RUNTIME,
+		&python_runtime(context.options.wire, context.options.default_wire),
 		"\n",
-		SYNC_CLIENT,
+		if context.options.wire {
+			SYNC_CLIENT_WIRE
+		} else {
+			SYNC_CLIENT
+		},
 		&methods,
 		"\n\n",
-		ASYNC_CLIENT,
+		if context.options.wire {
+			ASYNC_CLIENT_WIRE
+		} else {
+			ASYNC_CLIENT
+		},
 		&async_methods,
 		&live.helpers,
 	]
@@ -910,6 +932,47 @@ const SYNC_CLIENT: &str = r#"class Client(_BaseClient):
 		return _decode(status, body)
 "#;
 
+/// The synchronous client with LKW v1 binary wire support.
+const SYNC_CLIENT_WIRE: &str = r#"class Client(_BaseClient):
+	"""A synchronous client over the standard library.
+
+	Pass ``server_url`` to point it at a server, ``headers`` for authorization,
+	``timeout`` in seconds, and ``transport`` (``"json"`` default, ``"wire"`` for
+	smart Auto-LZ4 binary, or optional ``"wire+raw"`` / ``"wire+deflate"``). ``live``
+	sets how the live connection signs in and reconnects (install the ``live`` extra).
+	"""
+
+	@property
+	def live(self) -> LiveConnection:
+		"""The live connection: one WebSocket for every watch, live mutation and
+		channel, opened on first use on a background thread. Read ``live.status``
+		or pass a listener to ``live.on_status`` for a connection banner, and call
+		``live.close()`` when done.
+		"""
+		if self._live is None:
+			self._live = LiveConnection(
+				live_url(self.base_url, LIVE_PATH),
+				headers=self.headers,
+				options=self.live_options,
+			)
+		return self._live
+
+	def _call(self, method: str, path: str, encoding: str, payload: Mapping[str, Any], idempotency_key: Optional[str] = None) -> Any:
+		url, headers, data = self._prepare(method, path, encoding, payload, idempotency_key)
+		request = urllib.request.Request(url, data=data, method=method, headers=headers)
+		try:
+			with urllib.request.urlopen(request, timeout=self.timeout) as response:
+				status = response.status
+				content_type = response.headers.get("Content-Type", "")
+				raw = response.read()
+		except urllib.error.HTTPError as error:
+			body = error.read().decode("utf-8", "replace")
+			raise FnError.from_response(error.code, body) from error
+		except urllib.error.URLError as error:
+			raise FnError("network", f"could not reach {url}: {error.reason}") from error
+		return _decode_response(status, content_type, raw)
+"#;
+
 /// The asynchronous client, up to its generated methods.
 const ASYNC_CLIENT: &str = r#"class AsyncClient(_BaseClient):
 	"""An asynchronous client over ``httpx`` (install the ``async`` extra).
@@ -975,6 +1038,72 @@ const ASYNC_CLIENT: &str = r#"class AsyncClient(_BaseClient):
 		return _decode(response.status_code, response.text)
 "#;
 
+/// The asynchronous client with LKW v1 binary wire support.
+const ASYNC_CLIENT_WIRE: &str = r#"class AsyncClient(_BaseClient):
+	"""An asynchronous client over ``httpx`` (install the ``async`` extra).
+
+	Pass an existing ``httpx.AsyncClient`` as ``http`` to share connections.
+	"""
+
+	def __init__(
+		self,
+		base_url: str = DEFAULT_SERVER_URL,
+		*,
+		headers: Optional[Mapping[str, str]] = None,
+		timeout: float = 30.0,
+		http: Any = None,
+		live: Optional[LiveOptions] = None,
+		transport: WireTransport = DEFAULT_TRANSPORT,
+	) -> None:
+		super().__init__(base_url, headers=headers, timeout=timeout, live=live, transport=transport)
+		if http is None:
+			try:
+				import httpx
+			except ImportError as error:  # pragma: no cover
+				raise ImportError(
+					"AsyncClient needs httpx; install the async extra or pass http="
+				) from error
+			http = httpx.AsyncClient(timeout=timeout)
+		self.http = http
+
+	@property
+	def live(self) -> AsyncLiveConnection:
+		"""The live connection: one WebSocket for every watch, live mutation and
+		channel, opened on first use on the running event loop. Read
+		``live.status`` or pass a listener to ``live.on_status`` for a connection
+		banner; ``aclose()`` closes it.
+		"""
+		if self._live is None:
+			self._live = AsyncLiveConnection(
+				live_url(self.base_url, LIVE_PATH),
+				headers=self.headers,
+				options=self.live_options,
+			)
+		return self._live
+
+	async def aclose(self) -> None:
+		"""Closes the live connection, if it opened, and the underlying ``httpx`` client."""
+		if self._live is not None:
+			await self._live.aclose()
+		await self.http.aclose()
+
+	async def __aenter__(self) -> "AsyncClient":
+		return self
+
+	async def __aexit__(self, *exc_info: object) -> None:
+		await self.aclose()
+
+	async def _call(self, method: str, path: str, encoding: str, payload: Mapping[str, Any], idempotency_key: Optional[str] = None) -> Any:
+		url, headers, data = self._prepare(method, path, encoding, payload, idempotency_key)
+		try:
+			response = await self.http.request(method, url, headers=headers, content=data)
+		except Exception as error:  # httpx.TransportError and friends
+			raise FnError("network", f"could not reach {url}: {error}") from error
+		if response.status_code >= 400:
+			raise FnError.from_response(response.status_code, response.text)
+		return _decode_response(response.status_code, response.headers.get("content-type", ""), response.content)
+"#;
+
 fn init_module(context: &Context<'_>, types: &PyTypes) -> String {
 	let mut exports: Vec<String> = vec![
 		"AsyncClient".to_owned(),
@@ -1001,6 +1130,20 @@ fn init_module(context: &Context<'_>, types: &PyTypes) -> String {
 		]
 		.map(ToOwned::to_owned),
 	);
+	let wire_imports = if context.options.wire {
+		exports.extend(
+			[
+				"WIRE_CONTENT_TYPE",
+				"WireTransport",
+				"decode_wire",
+				"encode_wire",
+			]
+			.map(ToOwned::to_owned),
+		);
+		"from .wire import WIRE_CONTENT_TYPE, WireTransport, decode_wire, encode_wire\n"
+	} else {
+		""
+	};
 	exports.extend(types.names.iter().cloned());
 	let quoted: Vec<String> = exports.iter().map(|name| py_string(name)).collect();
 	let model_imports = if types.names.is_empty() {
@@ -1013,13 +1156,13 @@ fn init_module(context: &Context<'_>, types: &PyTypes) -> String {
 		"{}{docs}\n\nfrom .client import AsyncClient, Client, DEFAULT_SERVER_URL, FnError, \
 		 LIVE_PATH, to_query_string\nfrom .live import AsyncLiveConnection, AsyncWatch, Channel, \
 		 LiveConnection, LiveError, LiveOptions, LiveStatus, PresenceMember, UNSET, UnsetType, \
-		 Watch, channel_key\n{model_imports}\n__all__ = [{}]\n",
+		 Watch, channel_key\n{wire_imports}{model_imports}\n__all__ = [{}]\n",
 		context.banner("#"),
 		quoted.join(", "),
 		docs = py_string(&format!(
 			"A typed client for the {} {} RPC.",
 			context.spec.title, context.spec.version
-		))
+		)),
 	)
 }
 
@@ -1187,8 +1330,20 @@ fn live_readme(
 	)
 }
 
+fn python_runtime(wire: bool, default_wire: bool) -> String {
+	if wire {
+		let default_transport = if default_wire { "\"wire\"" } else { "\"json\"" };
+		format!(
+			"{RUNTIME_COMMON}\nDEFAULT_TRANSPORT: WireTransport = \
+			 {default_transport}\n{RUNTIME_WIRE_BASE}"
+		)
+	} else {
+		format!("{RUNTIME_COMMON}{RUNTIME_JSON_BASE}")
+	}
+}
+
 /// The transport, error type, and `serde_qs` encoder every client shares.
-const RUNTIME: &str = r#"
+const RUNTIME_COMMON: &str = r#"
 class FnError(Exception):
     """A failed RPC call, classified like ``leptoskit_rpc::FnError``.
 
@@ -1306,7 +1461,9 @@ def _decode(status: int, body: str) -> Any:
         return json.loads(body)
     except ValueError as error:
         raise FnError("decode", f"the response was not JSON: {error}", status=status, raw=body) from error
+"#;
 
+const RUNTIME_JSON_BASE: &str = r#"
 
 class _BaseClient:
     def __init__(
@@ -1350,6 +1507,73 @@ class _BaseClient:
             # Absent optional arguments are omitted, as `serde_qs` omits them.
             present = {key: item for key, item in payload.items() if item is not UNSET}
             data = json.dumps(present).encode("utf-8")
+        return url, headers, data
+
+"#;
+
+const RUNTIME_WIRE_BASE: &str = r#"
+
+
+def _decode_response(status: int, content_type: str, raw: bytes) -> Any:
+    if WIRE_CONTENT_TYPE in content_type:
+        if not raw:
+            return None
+        try:
+            return decode_wire(raw)
+        except Exception as error:
+            raise FnError("decode", f"the response was not valid LKW wire: {error}", status=status) from error
+    return _decode(status, raw.decode("utf-8"))
+
+
+class _BaseClient:
+    def __init__(
+        self,
+        base_url: str = DEFAULT_SERVER_URL,
+        *,
+        headers: Optional[Mapping[str, str]] = None,
+        timeout: float = 30.0,
+        live: Optional[LiveOptions] = None,
+        transport: WireTransport = DEFAULT_TRANSPORT,
+    ) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.headers = dict(headers or {})
+        self.timeout = timeout
+        self.live_options = live or LiveOptions()
+        self.transport: WireTransport = transport
+        self._live: Any = None
+
+    def _prepare(
+        self,
+        method: str,
+        path: str,
+        encoding: str,
+        payload: Mapping[str, Any],
+        idempotency_key: Optional[str] = None,
+    ) -> tuple[str, dict[str, str], Optional[bytes]]:
+        url = f"{self.base_url}{path}"
+        use_wire = encoding == "json" and self.transport != "json"
+        headers = {
+            "Accept": wire_accept_header(self.transport) if use_wire else "application/json",
+            **self.headers,
+        }
+        if idempotency_key is not None:
+            headers["Idempotency-Key"] = idempotency_key
+        data: Optional[bytes] = None
+        if encoding == "query":
+            query = to_query_string(payload)
+            if query:
+                url += ("&" if "?" in url else "?") + query
+        elif encoding == "form":
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+            data = to_query_string(payload).encode("utf-8")
+        else:
+            present = {key: item for key, item in payload.items() if item is not UNSET}
+            if use_wire:
+                headers["Content-Type"] = WIRE_CONTENT_TYPE
+                data = encode_wire(present, self.transport)
+            else:
+                headers["Content-Type"] = "application/json"
+                data = json.dumps(present).encode("utf-8")
         return url, headers, data
 
 "#;

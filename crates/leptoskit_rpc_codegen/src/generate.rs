@@ -268,6 +268,12 @@ pub struct GenerateOptions {
 	pub include_internal: bool,
 	/// Function-name globs to leave out.
 	pub exclude: Vec<String>,
+	/// Whether to include the zero-dependency LKW v1 binary columnar wire codec
+	/// (`application/vnd.leptoskit.wire.v1`) alongside JSON in generated SDKs.
+	pub wire: bool,
+	/// Whether generated SDK clients default to LKW v1 binary wire (`"wire"`)
+	/// instead of JSON when [`Self::wire`] is enabled.
+	pub default_wire: bool,
 }
 
 impl GenerateOptions {
@@ -282,7 +288,24 @@ impl GenerateOptions {
 			server_url: None,
 			include_internal: false,
 			exclude: Vec::new(),
+			wire: false,
+			default_wire: false,
 		}
+	}
+
+	/// Enables or disables LKW v1 binary wire codec generation in the SDK.
+	#[must_use]
+	pub fn with_wire(mut self, wire: bool) -> Self {
+		self.wire = wire;
+		self
+	}
+
+	/// Sets whether generated SDK clients default to LKW v1 binary wire
+	/// (only effective when [`Self::wire`] is `true`).
+	#[must_use]
+	pub fn with_default_wire(mut self, default_wire: bool) -> Self {
+		self.default_wire = default_wire;
+		self
 	}
 }
 
@@ -550,6 +573,90 @@ mod tests {
 					file.path.display()
 				);
 			}
+		}
+	}
+
+	#[test]
+	fn wire_and_default_wire_codegen_across_all_languages() {
+		let spec = ApiSpec::empty("WireApp", "0.1.0");
+		let cases = [
+			(
+				TargetLanguage::TypeScript,
+				"wire.ts",
+				"index.ts",
+				"options.transport ?? \"json\"",
+				"options.transport ?? \"wire\"",
+			),
+			(
+				TargetLanguage::Python,
+				"wire_app/wire.py",
+				"wire_app/client.py",
+				"DEFAULT_TRANSPORT: WireTransport = \"json\"",
+				"DEFAULT_TRANSPORT: WireTransport = \"wire\"",
+			),
+			(
+				TargetLanguage::Go,
+				"wire.go",
+				"client.go",
+				"Transport: TransportJSON",
+				"Transport: TransportWire",
+			),
+			(
+				TargetLanguage::Dart,
+				"lib/src/wire.dart",
+				"lib/wire_app.dart",
+				"WireTransport transport = WireTransport.json",
+				"WireTransport transport = WireTransport.wire",
+			),
+			(
+				TargetLanguage::Rust,
+				"Cargo.toml",
+				"src/client.rs",
+				"transport: Transport::Json,",
+				"transport: Transport::Wire,",
+			),
+		];
+
+		for (language, wire_file, client_file, json_default, wire_default) in cases {
+			let plain = spec.generate(&GenerateOptions::new(language, "wire_app"));
+			// `default_wire: true` without `wire: true` must not alter JSON-only output.
+			let default_without_wire =
+				spec.generate(&GenerateOptions::new(language, "wire_app").with_default_wire(true));
+			assert_eq!(plain, default_without_wire, "{language}");
+
+			let wire_json =
+				spec.generate(&GenerateOptions::new(language, "wire_app").with_wire(true));
+			assert!(
+				wire_json
+					.files
+					.iter()
+					.any(|file| file.path == Path::new(wire_file)),
+				"{language} missing {wire_file}"
+			);
+			let client_json = wire_json
+				.files
+				.iter()
+				.find(|file| file.path == Path::new(client_file))
+				.expect("client file");
+			assert!(
+				client_json.contents.contains(json_default),
+				"{language} expected `{json_default}`"
+			);
+
+			let wire_default_gen = spec.generate(
+				&GenerateOptions::new(language, "wire_app")
+					.with_wire(true)
+					.with_default_wire(true),
+			);
+			let client_wire = wire_default_gen
+				.files
+				.iter()
+				.find(|file| file.path == Path::new(client_file))
+				.expect("client file");
+			assert!(
+				client_wire.contents.contains(wire_default),
+				"{language} expected `{wire_default}`"
+			);
 		}
 	}
 }

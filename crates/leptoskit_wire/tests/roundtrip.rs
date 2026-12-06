@@ -707,3 +707,67 @@ fn columnar_from_json_value_roundtrip_and_typed_interop() {
 	assert!(!typed.readings[0].valid);
 	assert!(typed.readings[1].valid);
 }
+
+#[test]
+fn enum_variant_newtype_tuple_and_struct_interop() {
+	#[derive(Debug, PartialEq, Serialize, Deserialize)]
+	enum NativeEnum {
+		Ping,
+		Click { x: i32, y: i32 },
+		Range(u32, u32),
+	}
+
+	#[derive(Debug, PartialEq, Serialize, Deserialize)]
+	struct ClickBody {
+		x: i32,
+		y: i32,
+	}
+
+	#[derive(Debug, PartialEq, Serialize, Deserialize)]
+	enum SchemaSdkEnum {
+		Ping,
+		Click(ClickBody),
+		Range((u32, u32)),
+	}
+
+	let native_rows = vec![
+		NativeEnum::Ping,
+		NativeEnum::Click { x: -10, y: 20 },
+		NativeEnum::Range(1, 11),
+		NativeEnum::Ping,
+		NativeEnum::Click { x: 30, y: 40 },
+		NativeEnum::Range(2, 12),
+		NativeEnum::Range(3, 13),
+		NativeEnum::Click { x: 50, y: 60 },
+	];
+	let sdk_rows = vec![
+		SchemaSdkEnum::Ping,
+		SchemaSdkEnum::Click(ClickBody { x: -10, y: 20 }),
+		SchemaSdkEnum::Range((1, 11)),
+		SchemaSdkEnum::Ping,
+		SchemaSdkEnum::Click(ClickBody { x: 30, y: 40 }),
+		SchemaSdkEnum::Range((2, 12)),
+		SchemaSdkEnum::Range((3, 13)),
+		SchemaSdkEnum::Click(ClickBody { x: 50, y: 60 }),
+	];
+
+	// 1. Direct row mode (both directions: Native -> SDK and SDK -> Native).
+	for (native, sdk) in native_rows.iter().zip(sdk_rows.iter()) {
+		let nb = to_bytes(native).unwrap();
+		assert_eq!(&from_bytes::<SchemaSdkEnum>(&nb).unwrap(), sdk);
+		let sb = to_bytes(sdk).unwrap();
+		assert_eq!(&from_bytes::<NativeEnum>(&sb).unwrap(), native);
+	}
+
+	// 2. Columnar Vec mode (>= COLUMNAR_THRESHOLD, both directions).
+	let native_col = to_bytes(&native_rows).unwrap();
+	assert_eq!(
+		from_bytes::<Vec<SchemaSdkEnum>>(&native_col).unwrap(),
+		sdk_rows
+	);
+	let sdk_col = to_bytes(&sdk_rows).unwrap();
+	assert_eq!(
+		from_bytes::<Vec<NativeEnum>>(&sdk_col).unwrap(),
+		native_rows
+	);
+}

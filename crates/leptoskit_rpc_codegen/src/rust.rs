@@ -61,10 +61,15 @@ pub(crate) fn generate(context: &Context<'_>) -> Generated {
 					 rpc generate --target rust`; see `client` for the calls, `models` for the \
 					 types, and `live` for the live connection.\n\npub mod client;\n#[cfg(feature \
 					 = \"live\")]\npub mod live;\npub mod models;\n\npub use client::Client;\npub \
-					 use client::Error;\npub use client::FnErrorKind;\npub use models::*;\n",
+					 use client::Error;\npub use client::FnErrorKind;\n{}pub use models::*;\n",
 					context.banner("//"),
 					comment_text(&context.spec.title),
-					comment_text(&context.spec.version)
+					comment_text(&context.spec.version),
+					if context.options.wire {
+						"pub use client::Transport;\n"
+					} else {
+						""
+					},
 				),
 			),
 			GeneratedFile::scaffold("README.md", readme(context)),
@@ -974,7 +979,10 @@ fn client_module(
 		} else {
 			""
 		},
-		runtime = RUNTIME,
+		runtime = rust_runtime(
+			context.options.wire && models_import,
+			context.options.default_wire,
+		),
 		server_url = rust_string(
 			context
 				.server_url
@@ -1076,6 +1084,11 @@ fn live_channel(
 }
 
 fn cargo_toml(context: &Context<'_>) -> String {
+	let wire_dep = if context.options.wire {
+		"leptoskit_wire = \"0.4\"\n"
+	} else {
+		""
+	};
 	format!(
 		"{banner}# The client is its own workspace so it builds from any directory. To share the
 # app's target directory and lockfile instead, delete this table and add the
@@ -1092,7 +1105,7 @@ description = {description}
 [dependencies]
 futures-util = {{ version = \"0.3\", default-features = false, features = [\"sink\"], optional = \
 		 true }}
-reqwest = {{ version = \"0.12\", default-features = false, features = [\"json\", \"rustls-tls\"] }}
+{wire_dep}reqwest = {{ version = \"0.12\", default-features = false, features = [\"json\", \"rustls-tls\"] }}
 serde = {{ version = \"1\", features = [\"derive\"] }}
 serde_json = \"1\"
 serde_qs = \"1.1.3\"
@@ -1230,8 +1243,22 @@ fn live_readme(context: &Context<'_>) -> String {
 	)
 }
 
+fn rust_runtime(wire: bool, default_wire: bool) -> String {
+	if wire {
+		let client = if default_wire {
+			RUNTIME_WIRE_CLIENT
+				.replace("transport: Transport::Json,", "transport: Transport::Wire,")
+		} else {
+			RUNTIME_WIRE_CLIENT.to_owned()
+		};
+		format!("{RUNTIME_ERRORS}{client}{RUNTIME_CLASSIFY}")
+	} else {
+		format!("{RUNTIME_ERRORS}{RUNTIME_JSON_CLIENT}{RUNTIME_CLASSIFY}")
+	}
+}
+
 /// The transport and error type the crate shares.
-const RUNTIME: &str = r#"/// How a failed call is classified, mirroring `leptoskit_rpc::FnError`.
+const RUNTIME_ERRORS: &str = r#"/// How a failed call is classified, mirroring `leptoskit_rpc::FnError`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FnErrorKind {
 	/// The request never arrived or was dropped.
@@ -1296,7 +1323,9 @@ enum Encoding {
 	Form,
 	Json,
 }
+"#;
 
+const RUNTIME_JSON_CLIENT: &str = r#"
 /// A typed client for the RPC.
 #[derive(Debug, Clone)]
 pub struct Client {
@@ -1483,7 +1512,290 @@ impl Client {
 		Ok(())
 	}
 }
+"#;
 
+const RUNTIME_WIRE_CLIENT: &str = r#"
+/// Selected HTTP wire transport for [`Client`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Transport {
+	/// Standard JSON (`application/json`).
+	#[default]
+	Json,
+	/// LKW v1 binary columnar wire (`application/vnd.leptoskit.wire.v1`) with smart
+	/// Auto-LZ4 (automatically skips payloads < 384 B and incompressible data).
+	Wire,
+	/// Uncompressed LKW v1 binary wire (`compress=none`).
+	WireRaw,
+	/// Explicit alias for [`Self::Wire`] (smart Auto-LZ4).
+	WireLz4,
+	/// Raw-Deflate-compressed LKW v1 binary wire.
+	WireDeflate,
+}
+
+impl Transport {
+	const fn accept_header(self) -> &'static str {
+		match self {
+			Self::Json => "application/json",
+			Self::Wire => leptoskit_wire::CONTENT_TYPE,
+			Self::WireRaw => "application/vnd.leptoskit.wire.v1; compress=none",
+			Self::WireLz4 => "application/vnd.leptoskit.wire.v1; compress=lz4",
+			Self::WireDeflate => "application/vnd.leptoskit.wire.v1; compress=deflate",
+		}
+	}
+
+	const fn wire_compression(self) -> Option<leptoskit_wire::Compression> {
+		match self {
+			Self::Json => None,
+			Self::Wire | Self::WireLz4 => Some(leptoskit_wire::Compression::Lz4),
+			Self::WireRaw => Some(leptoskit_wire::Compression::None),
+			Self::WireDeflate => Some(leptoskit_wire::Compression::Deflate),
+		}
+	}
+}
+
+/// A typed client for the RPC.
+#[derive(Debug, Clone)]
+pub struct Client {
+	server_url: String,
+	http: reqwest::Client,
+	headers: reqwest::header::HeaderMap,
+	transport: Transport,
+	#[cfg(feature = "live")]
+	live_options: live::LiveOptions,
+	/// Opened on first use, and shared by the clones.
+	#[cfg(feature = "live")]
+	live: std::sync::Arc<std::sync::OnceLock<live::LiveConnection>>,
+}
+
+impl Default for Client {
+	fn default() -> Self {
+		Self::new()
+	}
+}
+
+struct QueryValue<'a>(&'a serde_json::Value);
+
+impl Serialize for QueryValue<'_> {
+	fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+		use serde::ser::{SerializeMap, SerializeSeq};
+		match self.0 {
+			serde_json::Value::Null => serializer.serialize_none(),
+			serde_json::Value::Array(items) => {
+				let mut sequence = serializer.serialize_seq(Some(items.len()))?;
+				for item in items {
+					sequence.serialize_element(&QueryValue(item))?;
+				}
+				sequence.end()
+			}
+			serde_json::Value::Object(fields) => {
+				let mut map = serializer.serialize_map(Some(fields.len()))?;
+				for (key, value) in fields {
+					map.serialize_entry(key, &QueryValue(value))?;
+				}
+				map.end()
+			}
+			value => value.serialize(serializer),
+		}
+	}
+}
+
+fn query_string(payload: &impl Serialize) -> Result<String, String> {
+	let value = serde_json::to_value(payload).map_err(|error| error.to_string())?;
+	serde_qs::to_string(&QueryValue(&value)).map_err(|error| error.to_string())
+}
+
+impl Client {
+	/// A client for [`DEFAULT_SERVER_URL`].
+	pub fn new() -> Self {
+		Self {
+			server_url: DEFAULT_SERVER_URL.trim_end_matches('/').to_owned(),
+			http: reqwest::Client::new(),
+			headers: reqwest::header::HeaderMap::new(),
+			transport: Transport::Json,
+			#[cfg(feature = "live")]
+			live_options: live::LiveOptions::default(),
+			#[cfg(feature = "live")]
+			live: std::sync::Arc::default(),
+		}
+	}
+
+	/// A client for `server_url`, an origin such as `https://api.example.com`.
+	pub fn with_server_url(server_url: impl Into<String>) -> Self {
+		Self {
+			server_url: server_url.into().trim_end_matches('/').to_owned(),
+			..Self::new()
+		}
+	}
+
+	/// Selects the HTTP wire transport (JSON or LKW v1 binary).
+	pub fn with_transport(mut self, transport: Transport) -> Self {
+		self.transport = transport;
+		self
+	}
+
+	/// Uses LKW v1 binary columnar wire with smart Auto-LZ4 (automatically skips
+	/// payloads < 384 B and incompressible data). Recommended binary default.
+	pub fn with_wire(self) -> Self {
+		self.with_transport(Transport::Wire)
+	}
+
+	/// Uses uncompressed LKW v1 binary wire (`compress=none`).
+	pub fn with_wire_raw(self) -> Self {
+		self.with_transport(Transport::WireRaw)
+	}
+
+	/// Explicit alias for [`Self::with_wire`] (smart Auto-LZ4).
+	pub fn with_wire_lz4(self) -> Self {
+		self.with_transport(Transport::WireLz4)
+	}
+
+	/// Uses Raw-Deflate-compressed LKW v1 binary wire.
+	pub fn with_wire_deflate(self) -> Self {
+		self.with_transport(Transport::WireDeflate)
+	}
+
+	/// Sets a header sent with every request, such as `Authorization`.
+	pub fn with_header(
+		mut self,
+		name: reqwest::header::HeaderName,
+		value: reqwest::header::HeaderValue,
+	) -> Self {
+		self.headers.insert(name, value);
+		#[cfg(feature = "live")]
+		{
+			self.live = std::sync::Arc::default();
+		}
+		self
+	}
+
+	/// The origin this client sends requests to.
+	pub fn server_url(&self) -> &str {
+		&self.server_url
+	}
+
+	/// A copy of this client that sends `key` as the `Idempotency-Key` of every call.
+	pub fn with_idempotency_key(&self, key: reqwest::header::HeaderValue) -> Self {
+		let mut client = self.clone();
+		client.headers.insert("idempotency-key", key);
+		client
+	}
+
+	async fn exchange(
+		&self,
+		method: &str,
+		path: &str,
+		encoding: Encoding,
+		payload: &impl Serialize,
+	) -> Result<reqwest::Response, Error> {
+		let mut url = format!("{}{}", self.server_url, path);
+		let use_wire = matches!(encoding, Encoding::Json) && self.transport.wire_compression().is_some();
+		let request = match encoding {
+			Encoding::Query => {
+				let query = query_string(payload)
+					.map_err(|error| Error::Fn { kind: FnErrorKind::Invalid, message: error.to_string() })?;
+				if !query.is_empty() {
+					url.push(if url.contains('?') { '&' } else { '?' });
+					url.push_str(&query);
+				}
+				self.http.request(reqwest::Method::from_bytes(method.as_bytes()).expect("a known method"), &url)
+			}
+			Encoding::Form => {
+				let body = query_string(payload)
+					.map_err(|error| Error::Fn { kind: FnErrorKind::Invalid, message: error.to_string() })?;
+				self.http
+					.request(reqwest::Method::from_bytes(method.as_bytes()).expect("a known method"), &url)
+					.header(reqwest::header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+					.body(body)
+			}
+			Encoding::Json => {
+				if let Some(compression) = self.transport.wire_compression() {
+					let opts = leptoskit_wire::Options {
+						compression,
+						human_readable: true,
+						..leptoskit_wire::Options::default()
+					};
+					let body = leptoskit_wire::to_bytes_with(payload, opts)
+						.map_err(|error| Error::Fn { kind: FnErrorKind::Invalid, message: error.to_string() })?;
+					self.http
+						.request(reqwest::Method::from_bytes(method.as_bytes()).expect("a known method"), &url)
+						.header(reqwest::header::CONTENT_TYPE, leptoskit_wire::CONTENT_TYPE)
+						.body(body)
+				} else {
+					let present = serde_json::to_value(payload)
+						.map_err(|error| Error::Fn { kind: FnErrorKind::Invalid, message: error.to_string() })?;
+					self.http
+						.request(reqwest::Method::from_bytes(method.as_bytes()).expect("a known method"), &url)
+						.header(reqwest::header::CONTENT_TYPE, "application/json")
+						.body(present.to_string())
+				}
+			}
+		};
+		let accept = if use_wire {
+			self.transport.accept_header()
+		} else {
+			"application/json"
+		};
+		self.finish(request, accept).await
+	}
+
+	async fn finish(
+		&self,
+		mut request: reqwest::RequestBuilder,
+		accept: &'static str,
+	) -> Result<reqwest::Response, Error> {
+		request = request
+			.headers(self.headers.clone())
+			.header(reqwest::header::ACCEPT, accept);
+		let response = request.send().await.map_err(Error::Transport)?;
+		let status = response.status();
+		if status.is_client_error() || status.is_server_error() {
+			let body = response.text().await.map_err(Error::Transport)?;
+			return Err(classify(status.as_u16(), &body));
+		}
+		Ok(response)
+	}
+
+	async fn call<T: DeserializeOwned>(
+		&self,
+		method: &str,
+		path: &str,
+		encoding: Encoding,
+		payload: &impl Serialize,
+	) -> Result<T, Error> {
+		let response = self.exchange(method, path, encoding, payload).await?;
+		let is_wire = response
+			.headers()
+			.get(reqwest::header::CONTENT_TYPE)
+			.and_then(|v| v.to_str().ok())
+			.is_some_and(|ct| ct.contains(leptoskit_wire::CONTENT_TYPE));
+		if is_wire {
+			let bytes = response.bytes().await.map_err(Error::Transport)?;
+			leptoskit_wire::from_bytes_with(&bytes, None, &leptoskit_wire::Limits::rpc(), true)
+				.map_err(|error| Error::Fn {
+					kind: FnErrorKind::Decode,
+					message: error.to_string(),
+				})
+		} else {
+			let text = response.text().await.map_err(Error::Transport)?;
+			serde_json::from_str(&text).map_err(Error::Decode)
+		}
+	}
+
+	#[allow(dead_code)]
+	async fn call_void(
+		&self,
+		method: &str,
+		path: &str,
+		encoding: Encoding,
+		payload: &impl Serialize,
+	) -> Result<(), Error> {
+		self.exchange(method, path, encoding, payload).await?;
+		Ok(())
+	}
+}
+"#;
+
+const RUNTIME_CLASSIFY: &str = r#"
 /// Parses the server's `Kind|message` error text.
 fn classify(status: u16, body: &str) -> Error {
 	if let Some(("Refused", refusal)) = body.split_once('|') {

@@ -7,6 +7,7 @@ use alloc::borrow::Cow;
 use alloc::borrow::ToOwned;
 use alloc::vec::Vec;
 
+use serde::Deserializer as _;
 use serde::de;
 use serde::de::Visitor;
 
@@ -1620,14 +1621,30 @@ impl<'de> de::VariantAccess<'de> for DirectVariantAccess<'_, '_, '_> {
 				depth: self.depth,
 				human_readable: self.human_readable,
 			}),
-			_ => Err(Error::TypeMismatch {
+			VariantKindView::Tuple(elems) => seed.deserialize(DirectTupleDeserializer {
+				schema: self.schema,
+				elems,
+				cur: self.cur,
+				limits: self.limits,
+				depth: self.depth,
+				human_readable: self.human_readable,
+			}),
+			VariantKindView::Struct(fields) => seed.deserialize(DirectStructDeserializer {
+				schema: self.schema,
+				fields,
+				cur: self.cur,
+				limits: self.limits,
+				depth: self.depth,
+				human_readable: self.human_readable,
+			}),
+			VariantKindView::Unit => Err(Error::TypeMismatch {
 				expected: "newtype variant",
-				actual: "other variant kind",
+				actual: "unit variant",
 			}),
 		}
 	}
 
-	fn tuple_variant<V: Visitor<'de>>(self, _len: usize, visitor: V) -> Result<V::Value> {
+	fn tuple_variant<V: Visitor<'de>>(self, len: usize, visitor: V) -> Result<V::Value> {
 		match self.vkind {
 			VariantKindView::Tuple(elems) => visitor.visit_seq(DirectTupleAccess {
 				schema: self.schema,
@@ -1638,6 +1655,15 @@ impl<'de> de::VariantAccess<'de> for DirectVariantAccess<'_, '_, '_> {
 				depth: self.depth,
 				human_readable: self.human_readable,
 			}),
+			VariantKindView::Newtype(ty) => DirectDeserializer {
+				schema: self.schema,
+				ty,
+				cur: self.cur,
+				limits: self.limits,
+				depth: self.depth,
+				human_readable: self.human_readable,
+			}
+			.deserialize_tuple(len, visitor),
 			_ => Err(Error::TypeMismatch {
 				expected: "tuple variant",
 				actual: "other variant kind",
@@ -1651,49 +1677,184 @@ impl<'de> de::VariantAccess<'de> for DirectVariantAccess<'_, '_, '_> {
 		visitor: V,
 	) -> Result<V::Value> {
 		match self.vkind {
-			VariantKindView::Struct(fields) => {
-				let mut bit_count = 0usize;
-				for i in 0..fields.len() {
-					let (_, fty, has_skips) = fields.get(i);
-					if has_skips {
-						bit_count += 1;
-					}
-					if SchemaView::is_bool(fty) || self.schema.option_inner(fty).is_some() {
-						bit_count += 1;
-					}
-				}
-				let mask_bytes = self.cur.read_slice(bit_count.div_ceil(8))?;
-				if fields.matches_exact_order(expected_fields) {
-					return visitor.visit_seq(DirectStructSeqAccess {
-						schema: self.schema,
-						fields,
-						mask_bytes,
-						bit_idx: 0,
-						next_field: 0,
-						cur: self.cur,
-						limits: self.limits,
-						depth: self.depth,
-						human_readable: self.human_readable,
-					});
-				}
-				visitor.visit_map(DirectStructMapAccess {
-					schema: self.schema,
-					fields,
-					mask_bytes,
-					bit_idx: 0,
-					next_field: 0,
-					current: CurrentField::Normal(builtin::UNIT),
-					cur: self.cur,
-					limits: self.limits,
-					depth: self.depth,
-					human_readable: self.human_readable,
-				})
+			VariantKindView::Struct(fields) => decode_direct_struct_fields(
+				self.schema,
+				fields,
+				self.cur,
+				self.limits,
+				self.depth,
+				self.human_readable,
+				Some(expected_fields),
+				visitor,
+			),
+			VariantKindView::Newtype(ty) => DirectDeserializer {
+				schema: self.schema,
+				ty,
+				cur: self.cur,
+				limits: self.limits,
+				depth: self.depth,
+				human_readable: self.human_readable,
 			}
+			.deserialize_struct("", expected_fields, visitor),
 			_ => Err(Error::TypeMismatch {
 				expected: "struct variant",
 				actual: "other variant kind",
 			}),
 		}
+	}
+}
+
+#[allow(clippy::too_many_arguments)]
+fn decode_direct_struct_fields<'de, V: Visitor<'de>>(
+	schema: SchemaView<'_>,
+	fields: FieldSlice<'_>,
+	cur: &mut Cursor<'_>,
+	limits: &Limits,
+	depth: usize,
+	human_readable: bool,
+	expected_fields: Option<&'static [&'static str]>,
+	visitor: V,
+) -> Result<V::Value> {
+	let mut bit_count = 0usize;
+	for i in 0..fields.len() {
+		let (_, fty, has_skips) = fields.get(i);
+		if has_skips {
+			bit_count += 1;
+		}
+		if SchemaView::is_bool(fty) || schema.option_inner(fty).is_some() {
+			bit_count += 1;
+		}
+	}
+	let mask_bytes = cur.read_slice(bit_count.div_ceil(8))?;
+	if expected_fields.is_some_and(|exp| fields.matches_exact_order(exp)) {
+		return visitor.visit_seq(DirectStructSeqAccess {
+			schema,
+			fields,
+			mask_bytes,
+			bit_idx: 0,
+			next_field: 0,
+			cur,
+			limits,
+			depth,
+			human_readable,
+		});
+	}
+	visitor.visit_map(DirectStructMapAccess {
+		schema,
+		fields,
+		mask_bytes,
+		bit_idx: 0,
+		next_field: 0,
+		current: CurrentField::Normal(builtin::UNIT),
+		cur,
+		limits,
+		depth,
+		human_readable,
+	})
+}
+
+struct DirectTupleDeserializer<'a, 'b, 'c> {
+	schema: SchemaView<'a>,
+	elems: &'a [TypeId],
+	cur: &'b mut Cursor<'c>,
+	limits: &'a Limits,
+	depth: usize,
+	human_readable: bool,
+}
+
+impl<'de> de::Deserializer<'de> for DirectTupleDeserializer<'_, '_, '_> {
+	type Error = Error;
+
+	fn is_human_readable(&self) -> bool {
+		self.human_readable
+	}
+
+	fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
+		visitor.visit_seq(DirectTupleAccess {
+			schema: self.schema,
+			elems: self.elems,
+			idx: 0,
+			cur: self.cur,
+			limits: self.limits,
+			depth: self.depth,
+			human_readable: self.human_readable,
+		})
+	}
+
+	fn deserialize_newtype_struct<V: Visitor<'de>>(
+		self,
+		_name: &'static str,
+		visitor: V,
+	) -> Result<V::Value> {
+		visitor.visit_newtype_struct(self)
+	}
+
+	serde::forward_to_deserialize_any! {
+		bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+		bytes byte_buf option unit unit_struct seq tuple tuple_struct map
+		struct enum identifier ignored_any
+	}
+}
+
+struct DirectStructDeserializer<'a, 'b, 'c> {
+	schema: SchemaView<'a>,
+	fields: FieldSlice<'a>,
+	cur: &'b mut Cursor<'c>,
+	limits: &'a Limits,
+	depth: usize,
+	human_readable: bool,
+}
+
+impl<'de> de::Deserializer<'de> for DirectStructDeserializer<'_, '_, '_> {
+	type Error = Error;
+
+	fn is_human_readable(&self) -> bool {
+		self.human_readable
+	}
+
+	fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
+		decode_direct_struct_fields(
+			self.schema,
+			self.fields,
+			self.cur,
+			self.limits,
+			self.depth,
+			self.human_readable,
+			None,
+			visitor,
+		)
+	}
+
+	fn deserialize_struct<V: Visitor<'de>>(
+		self,
+		_name: &'static str,
+		expected_fields: &'static [&'static str],
+		visitor: V,
+	) -> Result<V::Value> {
+		decode_direct_struct_fields(
+			self.schema,
+			self.fields,
+			self.cur,
+			self.limits,
+			self.depth,
+			self.human_readable,
+			Some(expected_fields),
+			visitor,
+		)
+	}
+
+	fn deserialize_newtype_struct<V: Visitor<'de>>(
+		self,
+		_name: &'static str,
+		visitor: V,
+	) -> Result<V::Value> {
+		visitor.visit_newtype_struct(self)
+	}
+
+	serde::forward_to_deserialize_any! {
+		bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+		bytes byte_buf option unit unit_struct seq tuple tuple_struct map
+		enum identifier ignored_any
 	}
 }
 
