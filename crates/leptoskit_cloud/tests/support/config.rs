@@ -5,6 +5,7 @@
 use leptoskit_cloud::tables::AuditEvent;
 use leptoskit_cloud::tables::DataKey;
 use leptoskit_cloud::tables::Job;
+use leptoskit_cloud::tables::Placement;
 use leptoskit_cloud::tables::Secret;
 use leptoskit_cloud::tables::SecretLease;
 use leptoskit_db::Id;
@@ -837,4 +838,83 @@ pub async fn a_removed_secret_never_comes_back(app: &App) {
 	// the release that got nothing.
 	let leases = SecretLease::query().all(&system).await.expect("leases");
 	assert_eq!(leases.len(), 1, "{leases:?}");
+}
+
+/// A secret the live release names, unset while the environment is
+/// suspended, stops the wake: nothing is queued and the suspension stays
+/// recorded, rather than a woken environment serving without it.
+pub async fn a_wake_refuses_a_secret_unset_while_suspended(app: &App) {
+	let shop = Shop::open(app).await;
+	set(&shop, "set_secret", "API_KEY", SECRET)
+		.await
+		.expect(200);
+	build(&shop, b"with a secret").await;
+	let release = shop.cluster.take().await;
+	assert_eq!(
+		release["secrets"],
+		json!({ "API_KEY": SECRET }),
+		"{release}"
+	);
+	shop.cluster.finish(&release, applied()).await.expect(200);
+
+	// Asleep, the secret goes. A wake replays the live spec, whose secrets
+	// are read as they are now, so it refuses and queues nothing.
+	app.call(
+		"unset_secret",
+		named(&shop, "production", "API_KEY"),
+		shop.as_ana(),
+	)
+	.await
+	.expect(200);
+	let mut placement = Placement::query()
+		.filter(|row| row.removing.eq(false))
+		.one(&app.system())
+		.await
+		.expect("the placement");
+	placement.suspended_reason = Some("idle_hibernation".to_owned());
+	placement.save(&app.system()).await.expect("asleep");
+
+	app.call(
+		"wake_environment",
+		place(&shop, "production"),
+		shop.as_ana(),
+	)
+	.await
+	.refused(409, "secret_missing");
+	assert!(shop.cluster.claim().await.is_none(), "nothing was queued");
+	let placement = Placement::query()
+		.filter(|row| row.removing.eq(false))
+		.one(&app.system())
+		.await
+		.expect("the placement");
+	assert_eq!(
+		placement.suspended_reason.as_deref(),
+		Some("idle_hibernation")
+	);
+
+	// With the secret set again, the wake queues its resume release, and
+	// the claim reads the value that is there now.
+	set(&shop, "set_secret", "API_KEY", ROTATED)
+		.await
+		.expect(200);
+	let woken = app
+		.call(
+			"wake_environment",
+			place(&shop, "production"),
+			shop.as_ana(),
+		)
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(
+		woken,
+		json!({ "queued": true, "environment": "production" })
+	);
+	let resumed = shop.cluster.take().await;
+	assert_eq!(
+		resumed["secrets"],
+		json!({ "API_KEY": ROTATED }),
+		"{resumed}"
+	);
+	shop.cluster.finish(&resumed, applied()).await.expect(200);
 }
