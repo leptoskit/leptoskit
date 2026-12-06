@@ -345,6 +345,88 @@ async fn cancelling_a_deployment_stops_its_build() {
 	assert_eq!(bench.job_files(), Vec::<String>::new());
 }
 
+/// A project whose unpack is still going when a stop lands: 15,000
+/// modules, each in its own nested directory, under the 20,000 entries an
+/// archive may hold.
+fn big_source() -> archive::Packed {
+	let directory = tempfile::tempdir().expect("a directory");
+	for module in 0..15_000 {
+		let module = directory
+			.path()
+			.join(format!("src/modules/{module}/nested/deeper"));
+		std::fs::create_dir_all(&module).expect("a directory");
+		std::fs::write(module.join("module.rs"), "pub fn main() {}\n").expect("a file");
+	}
+	archive::pack(
+		directory.path(),
+		&archive::PackOptions {
+			use_git: false,
+			..archive::PackOptions::default()
+		},
+	)
+	.expect("packs")
+}
+
+/// A stop that lands while the source is still unpacking reaches the build
+/// at the next renewal, and the fetch waits for the unpack it started: the
+/// build command never runs, the cancelled build's directory goes, and
+/// nothing writes it back.
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelling_while_the_source_unpacks_leaves_nothing_behind() {
+	let app = support::app().await;
+	let shop = Shop::open(&app).await;
+	let bench = Bench::pair(&app, &shop.ops, "builder-real").await;
+	let worker = bench.worker(BUILDS);
+	let number = deploy(&shop, &big_source()).await;
+
+	// The deployment is cancelled the moment the unpack is under way:
+	// entries of the source are on disk, and not all of them yet.
+	let cancel = async {
+		for _ in 0..2_000 {
+			if let Some(build) = entries(&bench.workspace())
+				.into_iter()
+				.find(|name| name.starts_with("build-"))
+			{
+				let modules = bench
+					.workspace()
+					.join(&build)
+					.join("source")
+					.join("src")
+					.join("modules");
+				let unpacked = entries(&modules).len();
+				if unpacked > 0 && unpacked < 15_000 {
+					break;
+				}
+			}
+
+			tokio::time::sleep(Duration::from_millis(10)).await;
+		}
+
+		shop.on("cancel_deployment", "production", number)
+			.await
+			.expect(200);
+	};
+	let (step, ()) = tokio::join!(worker.step(), cancel);
+	assert_eq!(reported(&step.expect("a step")), &BuildOutcome::Stopped);
+
+	// The stop reached the unpack: the build command never ran.
+	let log = log_of(&shop, number).await;
+	assert!(
+		!log.iter().any(|line| line.contains("Compiling")),
+		"{log:?}"
+	);
+	assert_eq!(
+		shop.state("production", number).await,
+		json!({ "state": "cancelled" })
+	);
+
+	// Nothing of the build is left, and nothing has written it back.
+	assert_eq!(bench.left_in_workspace(), Vec::<String>::new());
+	assert_eq!(bench.job_files(), Vec::<String>::new());
+	assert_eq!(worker.step().await.expect("a step"), Step::Idle);
+	assert_eq!(bench.left_in_workspace(), Vec::<String>::new());
+}
+
 /// The successful outcome of the build `assignment`, as a worker saves it.
 fn built(assignment: &leptoskit_cloud::workers::Assignment) -> JobOutcome {
 	let assignment = serde_json::to_value(assignment).expect("an assignment");
