@@ -15,6 +15,10 @@ use crate::props::NativeKind;
 impl<B: NativeBackend> NativeSurface<B> {
 	/// Dispatches an event at a target, bubbling to ancestors until handled.
 	pub fn dispatch_event(&self, target: NodeId, event: &NativeEvent) -> EventOutcome {
+		if !self.is_alive(target) {
+			return EventOutcome::Unhandled;
+		}
+
 		let Some(event) = self.normalized_event(target, event) else {
 			return EventOutcome::Unhandled;
 		};

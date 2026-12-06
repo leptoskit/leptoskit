@@ -279,13 +279,18 @@ fn changing_the_family_remeasures_the_text() {
 #[cfg(feature = "serde")]
 #[test]
 fn every_text_bearing_kind_measures_in_the_declared_face() {
-	const TEXT_KINDS: [NativeKind; 6] = [
+	const TEXT_KINDS: [NativeKind; 11] = [
 		NativeKind::Text,
 		NativeKind::TextRun,
+		NativeKind::RichText,
 		NativeKind::TextInput,
 		NativeKind::Button,
 		NativeKind::PasswordInput,
 		NativeKind::TextArea,
+		NativeKind::Select,
+		NativeKind::NumberInput,
+		NativeKind::FileInput,
+		NativeKind::ColorPicker,
 	];
 
 	install();

@@ -137,7 +137,7 @@ fn repeated_commits_pay_for_host_work_even_with_fuel_remaining() {
 }
 
 #[test]
-fn repeated_widget_replacements_release_properties_and_bound_inert_slots() {
+fn repeated_widget_replacements_recycle_slots_and_reject_stale_handles() {
 	let source = guest(
 		"(call $create (i64.const 1) (i32.const 0))
  (call $props (i64.const 1) (i32.const 0) (i32.const 18)) (call $commit)",
@@ -150,23 +150,32 @@ fn repeated_widget_replacements_release_properties_and_bound_inert_slots() {
 	let retired = host.surface().root().unwrap();
 	host.take_mutations();
 
-	for _ in 1..MAX_RENDER_ALLOCATED_NODES - 1 {
+	// Exceeding MAX_RENDER_ALLOCATED_NODES replacements must stay bounded in
+	// memory and never trap now that deleted slots are generationally recycled.
+	let replacements = MAX_RENDER_ALLOCATED_NODES + 4_500;
+	for _ in 0..replacements {
 		host.dispatch_wire(1, EventKind::Press, None).unwrap();
 		host.take_mutations();
 	}
 
-	assert!(host.surface().props(retired).text.is_none());
-	assert_eq!(
-		host.surface().allocated_nodes(),
-		MAX_RENDER_ALLOCATED_NODES - 1
+	assert!(
+		!host.surface().is_alive(retired),
+		"retired NodeId must remain dead even after its slot index is recycled"
 	);
-	let previous = host.surface().root();
-	let error = host
-		.dispatch_wire(1, EventKind::Press, None)
-		.unwrap_err()
-		.to_string();
-	assert!(error.contains("render allocation limit"), "{error}");
-	assert_eq!(host.surface().root(), previous);
+	assert!(host.surface().props(retired).text.is_none());
+	assert!(host.wire_node(retired).is_none());
+	assert_eq!(
+		host.dispatch(retired, &leptoskit_native::NativeEvent::Press)
+			.unwrap(),
+		leptoskit_native::EventOutcome::Unhandled,
+		"events targeting a stale NodeId must be dropped without aliasing the live node"
+	);
+	assert!(
+		host.surface().allocated_nodes() <= 4,
+		"expected recycled arena slots <= 4, got {}",
+		host.surface().allocated_nodes()
+	);
+	assert_eq!(host.surface().live_nodes(), 1);
 }
 
 #[test]

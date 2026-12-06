@@ -810,3 +810,81 @@ fn shrinking_children_list_reconciles_and_tears_down_removed_nodes() {
 	);
 	assert_eq!(surface.children(root).len(), 2);
 }
+
+#[test]
+fn generational_slot_recycling_bounds_memory_and_blocks_stale_handles() {
+	let presses = Arc::new(AtomicUsize::new(0));
+	let counter = |presses: &Arc<AtomicUsize>| {
+		let presses = Arc::clone(presses);
+		move |_: &NativeEvent| {
+			presses.fetch_add(1, Ordering::SeqCst);
+			EventOutcome::Handled
+		}
+	};
+
+	let mut surface = NativeSurface::new(HeadlessBackend::new());
+	surface.set_viewport(320.0, 240.0);
+	surface.set_root(
+		&Element::view()
+			.child(Element::button("First").on(NativeEventSlot::Press, counter(&presses))),
+	);
+	let root = surface.root().unwrap();
+	let first_button = surface.children(root)[0];
+	assert!(surface.is_alive(first_button));
+
+	// Remove the button so its slot is recycled on the next commit.
+	surface.set_root(&Element::view());
+	assert!(!surface.is_alive(first_button));
+
+	// Mount a new button in the same recycled slot with a fresh press handler.
+	surface.set_root(
+		&Element::view()
+			.child(Element::button("Second").on(NativeEventSlot::Press, counter(&presses))),
+	);
+	let second_button = surface.children(root)[0];
+	assert_eq!(second_button.index(), first_button.index());
+	assert_eq!(second_button.generation(), first_button.generation() + 1);
+	assert_ne!(second_button, first_button);
+	assert!(surface.is_alive(second_button));
+	assert!(!surface.is_alive(first_button));
+	assert!(surface.props(first_button).text.is_none());
+	assert_eq!(surface.props(second_button).text.as_deref(), Some("Second"));
+
+	// Dispatching to the stale handle must NOT invoke the recycled slot's handler.
+	assert_eq!(
+		surface.dispatch_event(first_button, &NativeEvent::Press),
+		EventOutcome::Unhandled
+	);
+	assert_eq!(presses.load(Ordering::SeqCst), 0);
+
+	// Dispatching to the live handle invokes the handler as expected.
+	assert_eq!(
+		surface.dispatch_event(second_button, &NativeEvent::Press),
+		EventOutcome::Handled
+	);
+	assert_eq!(presses.load(Ordering::SeqCst), 1);
+
+	// Repeated kind replacements stay bounded in arena slot capacity.
+	for i in 0..10_000usize {
+		let child = if i % 2 == 0 {
+			Element::text("text")
+		} else {
+			Element::button("btn")
+		};
+		surface.set_root(&Element::view().child(child));
+	}
+	assert!(
+		surface.allocated_nodes() <= 4,
+		"arena leaked slots across 10k replacements: {}",
+		surface.allocated_nodes()
+	);
+	assert_eq!(surface.live_nodes(), 2);
+
+	#[cfg(feature = "serde")]
+	{
+		let json = serde_json::to_string(&second_button).unwrap();
+		assert_eq!(json, second_button.index().to_string());
+		let roundtrip: leptoskit_yoga::NodeId = serde_json::from_str(&json).unwrap();
+		assert_eq!(roundtrip.index(), second_button.index());
+	}
+}

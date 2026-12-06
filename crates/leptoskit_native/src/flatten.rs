@@ -200,6 +200,7 @@ struct Frame {
 
 #[derive(Debug)]
 struct Node {
+	id: NodeId,
 	kind: NativeKind,
 	props: NativeProps,
 	parent: Option<NodeId>,
@@ -266,7 +267,7 @@ impl Flattener {
 				.nodes
 				.get(id.index())
 				.and_then(Option::as_ref)
-				.is_some_and(|node| node.undecided)
+				.is_some_and(|node| node.id == id && node.undecided)
 			{
 				self.decide(id, true, &mut out);
 			}
@@ -282,7 +283,7 @@ impl Flattener {
 		self.nodes
 			.get(id.index())
 			.and_then(Option::as_ref)
-			.is_some_and(|node| node.native)
+			.is_some_and(|node| node.id == id && node.native)
 	}
 
 	#[inline]
@@ -311,6 +312,7 @@ impl Flattener {
 				}
 
 				self.nodes[idx] = Some(Node {
+					id,
 					kind,
 					props: *props,
 					parent: None,

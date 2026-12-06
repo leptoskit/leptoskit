@@ -694,7 +694,7 @@ fn remap_patched<B: NativeBackend>(
 
 fn unmap(state: &mut HostState, wire: i64) {
 	if let Some(node) = state.committed.node_by_wire.remove(&wire) {
-		state.clear_wire_by_node(node.index());
+		state.clear_wire_by_node(node.index(), wire);
 	}
 }
 
