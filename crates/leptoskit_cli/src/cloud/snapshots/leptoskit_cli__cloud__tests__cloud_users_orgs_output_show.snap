@@ -1,0 +1,16 @@
+---
+source: crates/leptoskit_cli/src/cloud/tests.rs
+expression: "format_human(&args.command, &result)"
+---
+Acme (acme)
+ID 00000000-0000-4000-8000-0000000000a1, made 2026-11-18
+Members: 2
+  ana@acme.com  owner, joined 2026-11-18
+  bo@acme.com  member, joined 2026-11-20
+Invited: 1
+  cy@acme.com  member, until 2026-12-13
+Domains: acme.com (proven by DNS, people there are invited), acme.co.uk (not proven yet)
+Single sign-on: Okta (SAML), on; last test 2026-12-01 worked
+Directory sync: 12 people, 11 active; last synced 2026-12-06 08:00
+Members must: sign in through single sign-on, sign in again every 24 hours
+Setup link: sets up domains and single sign-on, until 2027-01-01, sent to it@acme.com, opened by it@acme.com

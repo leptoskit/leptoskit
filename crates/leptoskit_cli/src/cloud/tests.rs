@@ -3242,3 +3242,279 @@ fn cloud_users_say_what_to_do_when_the_cloud_refuses() {
 		"This needs `lk cloud login`. Unset LEPTOSKIT_CLOUD_TOKEN first."
 	);
 }
+
+const APP_ORGANISATION: &str = "00000000-0000-4000-8000-0000000000a1";
+
+/// Acme, as the app's search lists it.
+fn app_organisation() -> Value {
+	json!({ "id": APP_ORGANISATION, "slug": "acme", "name": "Acme", "image_url": null, "members": 2, "created_at": "2026-11-18T09:00:00Z" })
+}
+
+/// Acme, as an operator sees it.
+fn app_organisation_overview() -> Value {
+	json!({
+		"id": APP_ORGANISATION,
+		"slug": "acme",
+		"name": "Acme",
+		"created_at": "2026-11-18T09:00:00Z",
+		"members": [
+			{ "account_id": APP_USER, "email": "ana@acme.com", "role": "owner", "joined_at": "2026-11-18T09:00:00Z", "you": false },
+			{ "account_id": "00000000-0000-4000-8000-000000000002", "email": "bo@acme.com", "role": "member", "joined_at": "2026-11-20T09:00:00Z", "you": false }
+		],
+		"invitations": [
+			{ "id": APP_USER, "email": "cy@acme.com", "role": "member", "expires_at": "2026-12-13T09:00:00Z", "invited_by": "ana@acme.com", "created_at": "2026-12-06T09:00:00Z" }
+		],
+		"domains": [
+			{ "id": APP_USER, "domain": "acme.com", "enrollment": "automatic_invitation", "affiliated_at": null, "owned_at": "2026-11-19T09:00:00Z", "owned_elsewhere": false, "record": { "name": "_leptoskit.acme.com", "value": "x" }, "created_at": "2026-11-19T09:00:00Z" },
+			{ "id": APP_USER, "domain": "acme.co.uk", "enrollment": "manual", "affiliated_at": null, "owned_at": null, "owned_elsewhere": false, "record": { "name": "_leptoskit.acme.co.uk", "value": "x" }, "created_at": "2026-11-19T09:00:00Z" }
+		],
+		"policy": { "require_sso": true, "require_second_step": false, "session_hours": 24 },
+		"sso": { "id": APP_USER, "name": "Okta", "protocol": "saml", "issuer": "http://www.okta.com/x", "client_id": null, "has_secret": false, "enabled": true, "trust_idp_mfa": true, "last_test": { "tested_at": "2026-12-01T10:00:00Z", "email": "ana@acme.com", "domain_verified": true }, "created_at": "2026-11-19T09:00:00Z", "updated_at": "2026-12-01T10:00:00Z" },
+		"directory": { "id": APP_USER, "token_hint": "a1b2", "token_created_at": "2026-11-20T09:00:00Z", "last_used_at": "2026-12-06T08:00:00Z", "users": 12, "active_users": 11, "created_at": "2026-11-20T09:00:00Z" },
+		"setup_link": { "id": APP_USER, "token_hint": "c3d4", "email": "it@acme.com", "parts": { "domains": true, "sso": true, "directory": false }, "claimed_by": "it@acme.com", "claimed_at": "2026-12-02T09:00:00Z", "expires_at": "2027-01-01T09:00:00Z", "created_by": "ana@acme.com", "created_at": "2026-12-02T08:00:00Z" },
+		"offers": { "domains": true, "sso": true, "directory": true }
+	})
+}
+
+#[test]
+fn cloud_users_orgs_reach_the_environments_app() {
+	let routes = "/api/team/notes/production/operator";
+	let org = format!("{routes}/organizations/{APP_ORGANISATION}");
+	let find = || {
+		(
+			"GET",
+			format!("{routes}/organizations?q=acme"),
+			None,
+			json!([app_organisation()]),
+		)
+	};
+	let made = json!({
+		"link": "https://notes.example/setup?setup=once",
+		"emailed": true,
+		"setup": { "id": APP_USER, "token_hint": "e5f6", "email": "it@acme.com", "parts": { "domains": true, "sso": true, "directory": true }, "claimed_by": null, "claimed_at": null, "expires_at": "2027-01-05T09:00:00Z", "created_by": null, "created_at": "2026-12-06T09:00:00Z" }
+	});
+	let cases: Vec<UsersCase> = vec![
+		(
+			"list",
+			vec!["users", "orgs", "list"],
+			vec![(
+				"GET",
+				format!("{routes}/organizations?q="),
+				None,
+				json!([app_organisation()]),
+			)],
+		),
+		(
+			"show",
+			vec!["users", "orgs", "show", "acme"],
+			vec![
+				find(),
+				("GET", org.clone(), None, app_organisation_overview()),
+			],
+		),
+		(
+			"set_role",
+			vec![
+				"users",
+				"orgs",
+				"set-role",
+				"acme",
+				"bo@acme.com",
+				"--role",
+				"admin",
+			],
+			vec![
+				find(),
+				("GET", org.clone(), None, app_organisation_overview()),
+				(
+					"POST",
+					format!("{org}/members/00000000-0000-4000-8000-000000000002/role"),
+					Some(json!({ "role": "admin" })),
+					json!({ "account_id": "00000000-0000-4000-8000-000000000002", "email": "bo@acme.com", "role": "admin", "joined_at": "2026-11-20T09:00:00Z", "you": false }),
+				),
+			],
+		),
+		(
+			"remove_member",
+			vec![
+				"users",
+				"orgs",
+				"remove-member",
+				APP_ORGANISATION,
+				APP_USER,
+				"--confirm",
+				APP_USER,
+			],
+			vec![(
+				"POST",
+				format!("{org}/members/{APP_USER}/remove"),
+				None,
+				Value::Null,
+			)],
+		),
+		(
+			"setup_link",
+			vec![
+				"users",
+				"orgs",
+				"setup-link",
+				"acme",
+				"--email",
+				"it@acme.com",
+			],
+			vec![
+				find(),
+				("GET", org.clone(), None, app_organisation_overview()),
+				(
+					"POST",
+					format!("{org}/setup-link"),
+					Some(json!({
+						"email": "it@acme.com",
+						"parts": { "domains": true, "sso": true, "directory": true }
+					})),
+					made.clone(),
+				),
+			],
+		),
+		(
+			"setup_link_shown",
+			vec!["users", "orgs", "setup-link", APP_ORGANISATION, "--sso"],
+			vec![(
+				"POST",
+				format!("{org}/setup-link"),
+				Some(json!({ "parts": { "domains": false, "sso": true, "directory": false } })),
+				json!({
+					"link": "https://notes.example/setup?setup=once",
+					"emailed": false,
+					"setup": { "id": APP_USER, "token_hint": "e5f6", "email": null, "parts": { "domains": false, "sso": true, "directory": false }, "claimed_by": null, "claimed_at": null, "expires_at": "2027-01-05T09:00:00Z", "created_by": null, "created_at": "2026-12-06T09:00:00Z" }
+				}),
+			)],
+		),
+		(
+			"revoke_setup_link",
+			vec!["users", "orgs", "revoke-setup-link", "acme"],
+			vec![
+				find(),
+				(
+					"POST",
+					format!("{org}/setup-link/revoke"),
+					None,
+					Value::Null,
+				),
+			],
+		),
+		(
+			"delete",
+			vec!["users", "orgs", "delete", "acme", "--confirm", "acme"],
+			vec![find(), ("POST", format!("{org}/delete"), None, Value::Null)],
+		),
+	];
+
+	for (name, arguments, calls) in cases {
+		let expected = calls.len();
+		let answer = calls.last().map(|call| call.3.clone()).unwrap();
+		let (server, seen) = users_cloud(calls);
+		let (args, result) = run_users(&server, &arguments, false).unwrap();
+		assert_eq!(*seen.lock().unwrap(), expected, "{name}");
+		assert_eq!(result, answer, "{name}");
+		insta::assert_snapshot!(
+			format!("cloud_users_orgs_output_{name}"),
+			format_human(&args.command, &result)
+		);
+	}
+}
+
+#[test]
+fn cloud_users_orgs_say_what_is_wrong() {
+	let routes = "/api/team/notes/production/operator";
+
+	// Nothing has the slug.
+	let (server, _) = users_cloud(vec![(
+		"GET",
+		format!("{routes}/organizations?q=globex"),
+		None,
+		json!([app_organisation()]),
+	)]);
+	let error = run_users(&server, &["users", "orgs", "show", "globex"], false).unwrap_err();
+	assert_eq!(
+		error.to_string(),
+		"No organisation here has the slug globex. Check `lk cloud users orgs list`."
+	);
+
+	// Nobody in it has the address.
+	let (server, _) = users_cloud(vec![(
+		"GET",
+		format!("{routes}/organizations/{APP_ORGANISATION}"),
+		None,
+		app_organisation_overview(),
+	)]);
+	let error = run_users(
+		&server,
+		&[
+			"users",
+			"orgs",
+			"set-role",
+			APP_ORGANISATION,
+			"cy@acme.com",
+			"--role",
+			"admin",
+		],
+		false,
+	)
+	.unwrap_err();
+	assert_eq!(
+		error.to_string(),
+		"No member of acme has the address cy@acme.com. Check `lk cloud users orgs show`."
+	);
+
+	// Removing a member and deleting want them again.
+	let (server, _) = users_cloud(Vec::new());
+	let error = run_users(
+		&server,
+		&[
+			"users",
+			"orgs",
+			"remove-member",
+			"acme",
+			"bo@acme.com",
+			"--confirm",
+			"ana@acme.com",
+		],
+		false,
+	)
+	.unwrap_err();
+	assert_eq!(
+		error.to_string(),
+		"Pass the member's exact address or ID with --confirm."
+	);
+	let error = run_users(
+		&server,
+		&["users", "orgs", "delete", "acme", "--confirm", "acm"],
+		false,
+	)
+	.unwrap_err();
+	assert_eq!(
+		error.to_string(),
+		"Pass the exact slug or ID with --confirm."
+	);
+
+	// An app with nothing to set up.
+	let mut bare = app_organisation_overview();
+	bare["offers"] = json!({ "domains": false, "sso": false, "directory": false });
+	let (server, _) = users_cloud(vec![(
+		"GET",
+		format!("{routes}/organizations/{APP_ORGANISATION}"),
+		None,
+		bare,
+	)]);
+	let error = run_users(
+		&server,
+		&["users", "orgs", "setup-link", APP_ORGANISATION],
+		false,
+	)
+	.unwrap_err();
+	assert_eq!(
+		error.to_string(),
+		"This app has nothing a setup link sets up: no domains, single sign-on or directory sync."
+	);
+}

@@ -1,0 +1,6 @@
+---
+source: crates/leptoskit_cli/src/cloud/tests.rs
+expression: "format_human(&args.command, &result)"
+---
+Emailed it@acme.com a link to set up domains, single sign-on and directory sync for acme, until 2027-01-05. Only they can open it. The link, shown this once:
+https://notes.example/setup?setup=once

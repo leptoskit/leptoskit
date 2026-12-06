@@ -1,0 +1,33 @@
+---
+source: crates/leptoskit_cli/src/cloud/tests.rs
+expression: help
+---
+Deletes an organisation for good, as the app's own rules say; requires the organisation again as confirmation. Its members keep their accounts
+
+Usage: delete [OPTIONS] --confirm <CONFIRM> <ORGANISATION>
+
+Arguments:
+  <ORGANISATION>
+          The organisation's ID or slug
+
+Options:
+      --confirm <CONFIRM>
+          
+
+      --url <URL>
+          Cloud origin; overrides `LEPTOSKIT_CLOUD_URL` and [cloud].url
+
+      --json
+          Prints the documented JSON result
+
+      --org <ORG>
+          Organization slug; defaults to [cloud].organization or your personal one
+
+      --project <PROJECT>
+          Project slug; defaults to [cloud].project
+
+  -e, --environment <ENVIRONMENT>
+          Environment name, for the commands about one; defaults to production
+
+  -h, --help
+          Print help
