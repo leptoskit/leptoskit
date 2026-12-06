@@ -302,6 +302,7 @@ pub fn config(storage: &std::path::Path) -> ControlConfig {
 		vault: Keys::single("vault-test", [42; 32]),
 		mailer: SharedMailer::new(Mailbox::new()),
 		resolver: Arc::new(Dns::default()),
+		apps: None,
 		github: None,
 		google: None,
 		default_region: DEFAULT_REGION.to_owned(),

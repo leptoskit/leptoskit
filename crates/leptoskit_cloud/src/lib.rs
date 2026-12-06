@@ -29,6 +29,8 @@
 //!   and the jobs' payloads.
 //! - [`release`]: how a deployment becomes the `ReleaseSpec` a cluster applies,
 //!   and the hostname it is served at.
+//! - [`users`]: where the console reaches an environment's users, through
+//!   the app's own sign-in.
 //!
 //! Without features it has no server dependencies and compiles for
 //! `wasm32-unknown-unknown`. The `[cloud]` table itself lives in
@@ -75,6 +77,7 @@ pub mod solana;
 #[cfg(feature = "server")]
 pub mod tables;
 pub mod tokens;
+pub mod users;
 pub mod workers;
 
 leptoskit_rpc::scopes! {

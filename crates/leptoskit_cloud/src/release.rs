@@ -773,7 +773,28 @@ pub struct SpecTarget<'a> {
 	pub notifications: Option<Uuid>,
 	/// Optional shared Postgres shard assigned to this environment's database.
 	pub database_shard: Option<&'a str>,
+	/// The cloud's issuer, such as `https://cloud.leptoskit.dev`: the app's
+	/// auth trusts the tokens it signs for this environment on its
+	/// `/auth/operator` routes, so the project's team can help its users
+	/// from the console.
+	pub platform: Option<&'a str>,
 }
+
+/// The environment variable naming the issuer whose tokens the app's auth
+/// takes on its `/auth/operator` routes, as `leptoskit_auth` reads it.
+pub const PLATFORM_ISSUER: &str = "LEPTOSKIT_PLATFORM_ISSUER";
+
+/// The environment variable naming this deployment, as the cloud's tokens
+/// must: the environment's ID.
+pub const PLATFORM_AUDIENCE: &str = "LEPTOSKIT_PLATFORM_AUDIENCE";
+
+/// The environment variable holding the name the app's activity gives the
+/// cloud, before the person's own.
+pub const PLATFORM_NAME: &str = "LEPTOSKIT_PLATFORM_NAME";
+
+/// What the app's activity calls the cloud, as in "LeptosKit Cloud: Ana
+/// Lima".
+pub const PLATFORM_NAME_VALUE: &str = "LeptosKit Cloud";
 
 fn web_asset_route(
 	output: &BuildServerOutput,
@@ -851,6 +872,15 @@ pub fn spec(
 			"LEPTOSKIT_DEPLOYMENT".to_owned(),
 			target.deployment.to_string(),
 		);
+
+		if let Some(issuer) = target.platform {
+			env.insert(PLATFORM_ISSUER.to_owned(), issuer.to_owned());
+			env.insert(
+				PLATFORM_AUDIENCE.to_owned(),
+				target.environment.environment.id.to_string(),
+			);
+			env.insert(PLATFORM_NAME.to_owned(), PLATFORM_NAME_VALUE.to_owned());
+		}
 		let mut volumes = Vec::new();
 
 		if planned.sqlite {
@@ -1268,6 +1298,7 @@ mod tests {
 				domains: &[],
 				notifications: Some(TENANT),
 				database_shard: None,
+				platform: Some(ISSUER),
 			},
 		)
 		.expect("a spec");
@@ -1295,6 +1326,8 @@ mod tests {
 	};
 
 	const TENANT: Uuid = Uuid::from_u128(0x0123_4567_89ab_cdef_0123_4567_89ab_cdef);
+
+	const ISSUER: &str = "https://cloud.leptoskit.dev";
 
 	fn hub() -> crate::operator::ClusterNotifications {
 		crate::operator::ClusterNotifications {
@@ -1340,6 +1373,25 @@ mod tests {
 		assert_eq!(spec.policy.runtime_class.as_deref(), Some("gvisor"));
 		// Three replicas and one surge.
 		assert_eq!(spec.policy.quota.pods, 4);
+	}
+
+	#[test]
+	fn every_process_trusts_the_cloud_for_its_environment() {
+		let cloud = resolve(
+			"[app]\nname = \"notes\"\n[cloud]\nproject = \"notes\"\n[cloud.environments.production]\n",
+		);
+		let plan = plan(production(&cloud), None, &AppFacts::default(), &WAKES).unwrap();
+		let spec = built(&plan, &["app"]);
+		let env = &spec.processes[0].env;
+		assert_eq!(env.get(PLATFORM_ISSUER).map(String::as_str), Some(ISSUER));
+		assert_eq!(
+			env.get(PLATFORM_AUDIENCE),
+			Some(&spec.environment.environment.id.to_string())
+		);
+		assert_eq!(
+			env.get(PLATFORM_NAME).map(String::as_str),
+			Some("LeptosKit Cloud")
+		);
 	}
 
 	#[test]
@@ -1723,6 +1775,7 @@ mod tests {
 				domains: &domains,
 				notifications: Some(TENANT),
 				database_shard: None,
+				platform: None,
 			},
 		)
 		.expect("a spec");
@@ -1868,6 +1921,7 @@ mod tests {
 					domains: &[],
 					notifications: None,
 					database_shard: None,
+					platform: None,
 				},
 			),
 			Err(SpecBuildError::NoNotifications)
@@ -1965,6 +2019,7 @@ mod tests {
 				domains: &[],
 				notifications: None,
 				database_shard: None,
+				platform: None,
 			},
 		)
 		.unwrap_err();

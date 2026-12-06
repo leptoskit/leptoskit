@@ -70,6 +70,9 @@ uuid = { workspace = true, features = ["serde", "v7"] }
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 ed25519-dalek = { workspace = true }
 futures = { workspace = true }
+# The app an environment runs, trusting the cloud, for the Users routes'
+# tests.
+leptoskit_auth = { workspace = true, features = ["platform"] }
 leptoskit_axum = { workspace = true }
 reqwest = { workspace = true, features = ["json", "rustls-tls"] }
 serde_json = { workspace = true }
@@ -149,6 +152,10 @@ required-features = ["server"]
 
 [[test]]
 name = "deployments"
+required-features = ["server"]
+
+[[test]]
+name = "users"
 required-features = ["server"]
 
 [[test]]

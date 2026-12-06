@@ -106,6 +106,22 @@ impl Idp {
 		&self.inner.issuer
 	}
 
+	/// Signs `claims` as a JWT whose header names the type `typ`, with
+	/// the provider's current ES256 key, the one its JWKS publishes. Anyone
+	/// who trusts the issuer can check it with that key, as an app hosted
+	/// on LeptosKit Cloud checks the tokens the cloud sends to its
+	/// `/auth/operator` routes. Give each kind of token a type of its own,
+	/// such as `lk-platform+jwt`, so that none passes for an ID token.
+	///
+	/// # Errors
+	///
+	/// When the database fails, or the key can't sign.
+	pub async fn sign_jwt(&self, typ: &str, claims: &Value) -> Result<String> {
+		let signer = self.signer(SigningAlgorithm::Es256).await?;
+		crate::jwt::sign(&signer, typ, claims)
+			.map_err(|_| IdpError::Config("the signing key couldn't sign a token".into()))
+	}
+
 	/// The scopes clients may ask for, with what each allows.
 	pub fn scopes(&self) -> &[ScopeDescription] {
 		&self.inner.scopes

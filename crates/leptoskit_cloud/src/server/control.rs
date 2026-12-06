@@ -126,6 +126,9 @@ pub struct ControlConfig {
 	pub mailer: SharedMailer,
 	/// What reads a custom domain's challenge record from DNS.
 	pub resolver: super::dns::SharedResolver,
+	/// What reaches apps' own `/auth/operator` routes, for the console's
+	/// Users sections. `None` reaches them over HTTPS.
+	pub apps: Option<super::users::SharedAppRoutes>,
 	/// GitHub sign-in, when configured.
 	pub github: Option<OAuthApp>,
 	/// Google sign-in, when configured.
@@ -325,6 +328,7 @@ impl Control {
 				_jobs_listener: jobs_listener,
 			},
 		);
+		let users = users(&config, &auth, &idp, &services, &cli_client_id)?;
 		let identify = CloudIdentify::new(auth.clone(), services.clone(), cli_client_id.clone());
 		let server = Server::new(db.clone()).identify(identify).guard(
 			super::identity::DistributedThrottleGuard::new(services.clone()),
@@ -347,6 +351,7 @@ impl Control {
 			.merge(live.router())
 			.merge(auth.router())
 			.merge(idp.router())
+			.merge(super::users::router(users))
 			.merge(leptoskit_rpc::spec::openapi_router(&spec)?)
 			.route(
 				DISCOVERY_PATH,
@@ -493,6 +498,28 @@ impl Control {
 /// `Config` when `catalogue` lacks the plan every organisation starts on:
 /// without it none of them would be capped or limited, and nothing would
 /// say so.
+/// What the console's Users sections reach apps' users with: who calls,
+/// and the apps' own routes, over HTTPS unless `config` says otherwise.
+fn users(
+	config: &ControlConfig,
+	auth: &Auth,
+	idp: &Idp,
+	services: &Services,
+	cli_client_id: &str,
+) -> Result<super::users::Users, ControlError> {
+	let apps = match &config.apps {
+		Some(apps) => Arc::clone(apps),
+		None => Arc::new(super::users::AppRoutesOverHttps::new().map_err(ControlError::Config)?),
+	};
+	Ok(super::users::Users::new(
+		CloudIdentify::new(auth.clone(), services.clone(), cli_client_id),
+		services.clone(),
+		auth.clone(),
+		idp.clone(),
+		apps,
+	))
+}
+
 fn check_catalogue(catalogue: Option<&Catalogue>) -> Result<(), ControlError> {
 	let starting = super::personal::STARTING_PLAN;
 
