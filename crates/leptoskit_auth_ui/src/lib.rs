@@ -33,6 +33,11 @@
 //!   screens "Sign in with your app" needs. Another app asks to use the
 //!   person's account, or a CLI or a TV shows a code to type here, and
 //!   they allow it or not.
+//! - **[`operator::Users`]** and **[`operator::User`]**: the screens an
+//!   app's support staff use, like the Users pages of Clerk's and
+//!   Supabase's dashboards. Find an account by its address or ID, then see
+//!   it whole, and disable, enable, unlock, sign out everywhere, reset its
+//!   two-step verification, sign in as its owner, or delete it.
 //! - **[`Messages`]**: every word the screens show, in English unless the
 //!   app provides its own, such as from `leptoskit_l10n`.
 //!
@@ -87,6 +92,7 @@ mod layout;
 mod marks;
 mod merge;
 mod messages;
+pub mod operator;
 mod organizations;
 mod parts;
 mod proof;

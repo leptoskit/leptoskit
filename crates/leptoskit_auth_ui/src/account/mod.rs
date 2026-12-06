@@ -2,16 +2,16 @@
 //! account, on a Profile page and a Security page, beside any pages the app
 //! adds.
 
-mod activity;
+pub(crate) mod activity;
 #[cfg(feature = "idp")]
 mod apps;
 mod connected;
 mod delete;
 #[cfg(feature = "idp")]
 mod developers;
-mod devices;
+pub(crate) mod devices;
 mod emails;
-mod merge;
+pub(crate) mod merge;
 mod passkeys;
 mod password;
 #[cfg(test)]
