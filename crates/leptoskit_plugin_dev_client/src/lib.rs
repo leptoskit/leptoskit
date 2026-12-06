@@ -1,9 +1,10 @@
 //! Connect a development phone to the guest `leptoskit dev` serves.
 //!
 //! The address in the terminal's QR code is
-//! `http://<host>:<port>/_leptoskit/dev`. [`guest_url`] turns that, or the
-//! same address pasted by hand, into the platform's guest URL. Only a local
-//! network host is accepted.
+//! `http://<host>:<port>/_leptoskit/dev/<token>`, where the token is the
+//! run's capability, which the server requires of every request.
+//! [`guest_url`] turns that, or the same address pasted by hand, into the
+//! platform's guest URL. Only a local network host is accepted.
 
 use std::net::IpAddr;
 use std::net::Ipv4Addr;
@@ -67,12 +68,14 @@ impl std::fmt::Display for SessionError {
 
 impl std::error::Error for SessionError {}
 
-/// The URL a QR code should carry: the development server, before the platform.
+/// The URL a QR code should carry: the development server and its run's
+/// session token, before the platform.
 ///
-/// Returns `None` when `host` is not a local-network address or `port` is 0.
+/// Returns `None` when `host` is not a local-network address, `port` is 0,
+/// or `token` is empty.
 #[must_use]
-pub fn session_link(host: IpAddr, port: u16) -> Option<String> {
-	if port == 0 || !dev_ip(host) {
+pub fn session_link(host: IpAddr, port: u16, token: &str) -> Option<String> {
+	if port == 0 || token.is_empty() || !dev_ip(host) {
 		return None;
 	}
 
@@ -80,7 +83,7 @@ pub fn session_link(host: IpAddr, port: u16) -> Option<String> {
 		IpAddr::V4(address) => address.to_string(),
 		IpAddr::V6(address) => format!("[{address}]"),
 	};
-	Some(format!("http://{host}:{port}/_leptoskit/dev"))
+	Some(format!("http://{host}:{port}/_leptoskit/dev/{token}"))
 }
 
 /// The guest URL for `platform` (`android` or `ios`).
@@ -90,7 +93,8 @@ pub fn session_link(host: IpAddr, port: u16) -> Option<String> {
 /// # Errors
 ///
 /// Returns [`SessionError`] when the address is empty, not a local `http` or
-/// `https` URL, or not this platform's development guest.
+/// `https` URL, or not this platform's development guest under its session
+/// token.
 pub fn guest_url(scanned: &str, platform: &str) -> Result<String, SessionError> {
 	if platform != "android" && platform != "ios" {
 		return Err(SessionError::Platform);
@@ -128,12 +132,26 @@ pub fn guest_url(scanned: &str, platform: &str) -> Result<String, SessionError> 
 	};
 	let (host, port) = split_host(authority, scheme)?;
 	let path = path.trim_end_matches('/');
-	let guest = format!("/_leptoskit/dev/{platform}/guest");
+	let session = path
+		.strip_prefix("/_leptoskit/dev")
+		.ok_or(SessionError::Path)?;
+	let rest = session.strip_prefix('/').ok_or(SessionError::Path)?;
+	let (token, tail) = match rest.split_once('/') {
+		Some((token, tail)) => (token, Some(tail)),
+		None => (rest, None),
+	};
 
-	if !(path.is_empty() || path == "/_leptoskit/dev" || path == guest) {
+	if token.is_empty() {
 		return Err(SessionError::Path);
 	}
 
+	match tail {
+		None => {}
+		Some(tail) if tail == format!("{platform}/guest") => {}
+		_ => return Err(SessionError::Path),
+	}
+
+	let guest = format!("/_leptoskit/dev/{token}/{platform}/guest");
 	Ok(format!("{scheme}://{host}:{port}{guest}"))
 }
 
@@ -460,51 +478,54 @@ mod tests {
 	#[test]
 	fn a_local_address_becomes_the_phone_guest() {
 		assert_eq!(
-			address("  http://127.0.0.1:9/_leptoskit/dev  ", "android"),
-			"http://127.0.0.1:9/_leptoskit/dev/android/guest"
+			address("  http://127.0.0.1:9/_leptoskit/dev/run-token  ", "android"),
+			"http://127.0.0.1:9/_leptoskit/dev/run-token/android/guest"
 		);
 		assert_eq!(
 			address(
-				"http://10.0.2.2:43123/_leptoskit/dev/android/guest",
+				"http://10.0.2.2:43123/_leptoskit/dev/run-token/android/guest",
 				"android"
 			),
-			"http://10.0.2.2:43123/_leptoskit/dev/android/guest"
+			"http://10.0.2.2:43123/_leptoskit/dev/run-token/android/guest"
 		);
 		assert_eq!(
-			address("http://192.168.0.10", "ios"),
-			"http://192.168.0.10:80/_leptoskit/dev/ios/guest"
+			address("http://192.168.0.10/_leptoskit/dev/run-token", "ios"),
+			"http://192.168.0.10:80/_leptoskit/dev/run-token/ios/guest"
 		);
 		assert_eq!(
-			address("https://dev.local/_leptoskit/dev/", "ios"),
-			"https://dev.local:443/_leptoskit/dev/ios/guest"
+			address("https://dev.local/_leptoskit/dev/run-token/", "ios"),
+			"https://dev.local:443/_leptoskit/dev/run-token/ios/guest"
 		);
 		assert_eq!(
-			address("http://[::1]:3000/_leptoskit/dev/android/guest/", "android"),
-			"http://[::1]:3000/_leptoskit/dev/android/guest"
+			address(
+				"http://[::1]:3000/_leptoskit/dev/run-token/android/guest/",
+				"android"
+			),
+			"http://[::1]:3000/_leptoskit/dev/run-token/android/guest"
 		);
 		assert_eq!(
-			address("http://localhost:3000/_leptoskit/dev", "ios"),
-			"http://localhost:3000/_leptoskit/dev/ios/guest"
+			address("http://localhost:3000/_leptoskit/dev/run-token", "ios"),
+			"http://localhost:3000/_leptoskit/dev/run-token/ios/guest"
 		);
 		assert_eq!(
-			address("http://169.254.1.1:1", "android"),
-			"http://169.254.1.1:1/_leptoskit/dev/android/guest"
+			address("http://169.254.1.1:1/_leptoskit/dev/run-token", "android"),
+			"http://169.254.1.1:1/_leptoskit/dev/run-token/android/guest"
 		);
 		assert_eq!(
-			address("http://[fc00::1]:4/_leptoskit/dev", "android"),
-			"http://[fc00::1]:4/_leptoskit/dev/android/guest"
+			address("http://[fc00::1]:4/_leptoskit/dev/run-token", "android"),
+			"http://[fc00::1]:4/_leptoskit/dev/run-token/android/guest"
 		);
 		assert_eq!(
-			address("http://[fe80::1]:4/_leptoskit/dev", "ios"),
-			"http://[fe80::1]:4/_leptoskit/dev/ios/guest"
+			address("http://[fe80::1]:4/_leptoskit/dev/run-token", "ios"),
+			"http://[fe80::1]:4/_leptoskit/dev/run-token/ios/guest"
 		);
 		assert_eq!(
-			accept_guest_url("http://172.16.0.1:5/_leptoskit/dev/ios/guest").unwrap(),
-			"http://172.16.0.1:5/_leptoskit/dev/ios/guest"
+			accept_guest_url("http://172.16.0.1:5/_leptoskit/dev/run-token/ios/guest").unwrap(),
+			"http://172.16.0.1:5/_leptoskit/dev/run-token/ios/guest"
 		);
 		assert_eq!(
-			accept_guest_url("http://10.1.1.1:5/_leptoskit/dev").unwrap(),
-			"http://10.1.1.1:5/_leptoskit/dev/android/guest"
+			accept_guest_url("http://10.1.1.1:5/_leptoskit/dev/run-token").unwrap(),
+			"http://10.1.1.1:5/_leptoskit/dev/run-token/android/guest"
 		);
 	}
 
@@ -551,7 +572,19 @@ mod tests {
 			("http://:80", "android", SessionError::Host),
 			("http://127.0.0.1:1/other", "android", SessionError::Path),
 			(
-				"http://127.0.0.1:1/_leptoskit/dev/ios/guest",
+				"http://127.0.0.1:1/_leptoskit/dev/run-token/ios/guest",
+				"android",
+				SessionError::Path,
+			),
+			// The token gates everything, so an address without one, or with
+			// an empty one, names no development guest.
+			(
+				"http://127.0.0.1:1/_leptoskit/dev",
+				"android",
+				SessionError::Path,
+			),
+			(
+				"http://127.0.0.1:1/_leptoskit/dev//android/guest",
 				"android",
 				SessionError::Path,
 			),
@@ -592,17 +625,23 @@ mod tests {
 	}
 
 	#[test]
-	fn the_qr_text_is_the_server_before_the_platform() {
+	fn the_qr_text_is_the_server_and_its_run_token_before_the_platform() {
 		assert_eq!(
-			session_link(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20)), 43123).unwrap(),
-			"http://192.168.1.20:43123/_leptoskit/dev"
+			session_link(
+				IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20)),
+				43123,
+				"run-token"
+			)
+			.unwrap(),
+			"http://192.168.1.20:43123/_leptoskit/dev/run-token"
 		);
 		assert_eq!(
-			session_link(IpAddr::V6(Ipv6Addr::LOCALHOST), 9).unwrap(),
-			"http://[::1]:9/_leptoskit/dev"
+			session_link(IpAddr::V6(Ipv6Addr::LOCALHOST), 9, "run-token").unwrap(),
+			"http://[::1]:9/_leptoskit/dev/run-token"
 		);
-		assert!(session_link(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 9).is_none());
-		assert!(session_link(IpAddr::V4(Ipv4Addr::LOCALHOST), 0).is_none());
+		assert!(session_link(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 9, "run-token").is_none());
+		assert!(session_link(IpAddr::V4(Ipv4Addr::LOCALHOST), 0, "run-token").is_none());
+		assert!(session_link(IpAddr::V4(Ipv4Addr::LOCALHOST), 9, "").is_none());
 		assert!(dev_ip(IpAddr::V6(Ipv6Addr::LOCALHOST)));
 		assert!(!dev_ip("2001:db8::1".parse().unwrap()));
 	}
@@ -618,13 +657,13 @@ mod tests {
 		assert_eq!(plugin.methods(), METHODS);
 		let status = plugin.invoke(STATUS, Bytes::new()).unwrap();
 		assert_eq!(&status[..], &1_u32.to_le_bytes());
-		let url = "http://192.168.1.9:4/_leptoskit/dev/android/guest";
+		let url = "http://192.168.1.9:4/_leptoskit/dev/run-token/android/guest";
 		plugin.invoke(CONNECT, encode_text(url).unwrap()).unwrap();
 		assert_eq!(seen.lock().unwrap().as_str(), url);
 		assert_eq!(
 			plugin.invoke(
 				CONNECT,
-				encode_text("http://10.0.0.1:4/_leptoskit/dev/ios/guest").unwrap()
+				encode_text("http://10.0.0.1:4/_leptoskit/dev/run-token/ios/guest").unwrap()
 			),
 			Err(Error::Unavailable)
 		);

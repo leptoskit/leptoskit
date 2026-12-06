@@ -8,33 +8,38 @@ import java.nio.ByteBuffer
 /** The same addresses the Rust parser accepts and refuses, without a camera. */
 fun main() {
     assertEquals(
-        "http://127.0.0.1:9/_leptoskit/dev/android/guest",
-        DevClientWire.canonical("  http://127.0.0.1:9/_leptoskit/dev  "),
+        "http://127.0.0.1:9/_leptoskit/dev/run-token/android/guest",
+        DevClientWire.canonical("  http://127.0.0.1:9/_leptoskit/dev/run-token  "),
     )
     assertEquals(
-        "http://10.0.2.2:43123/_leptoskit/dev/android/guest",
-        DevClientWire.canonical("http://10.0.2.2:43123/_leptoskit/dev/android/guest"),
+        "http://10.0.2.2:43123/_leptoskit/dev/run-token/android/guest",
+        DevClientWire.canonical("http://10.0.2.2:43123/_leptoskit/dev/run-token/android/guest"),
     )
     assertEquals(
-        "http://192.168.0.10:80/_leptoskit/dev/android/guest",
-        DevClientWire.canonical("http://192.168.0.10"),
+        "http://192.168.0.10:80/_leptoskit/dev/run-token/android/guest",
+        DevClientWire.canonical("http://192.168.0.10/_leptoskit/dev/run-token"),
     )
     assertEquals(
-        "https://dev.local:443/_leptoskit/dev/ios/guest",
-        DevClientWire.canonical("https://dev.local/_leptoskit/dev/ios/guest"),
+        "https://dev.local:443/_leptoskit/dev/run-token/ios/guest",
+        DevClientWire.canonical("https://dev.local/_leptoskit/dev/run-token/ios/guest"),
     )
     assertEquals(
-        "http://[::1]:3000/_leptoskit/dev/android/guest",
-        DevClientWire.canonical("http://[::1]:3000/_leptoskit/dev/android/guest/"),
+        "http://[::1]:3000/_leptoskit/dev/run-token/android/guest",
+        DevClientWire.canonical("http://[::1]:3000/_leptoskit/dev/run-token/android/guest/"),
     )
     for (refused in listOf(
         "",
         "ftp://127.0.0.1:1",
-        "http://user:pw@127.0.0.1:1/_leptoskit/dev",
-        "http://127.0.0.1:1/_leptoskit/dev?x=1",
-        "http://8.8.8.8:1/_leptoskit/dev",
-        "http://evil.com:1/_leptoskit/dev",
+        "http://user:pw@127.0.0.1:1/_leptoskit/dev/run-token",
+        "http://127.0.0.1:1/_leptoskit/dev/run-token?x=1",
+        "http://8.8.8.8:1/_leptoskit/dev/run-token",
+        "http://evil.com:1/_leptoskit/dev/run-token",
         "http://127.0.0.1:1/other",
+        "http://127.0.0.1:1/_leptoskit/dev/run-token/ios/guest",
+        // The token gates everything, so an address without one names no
+        // development guest.
+        "http://127.0.0.1:1/_leptoskit/dev",
+        "http://127.0.0.1:1/_leptoskit/dev//android/guest",
         "http://127.0.0.1:0",
     )) {
         try {
