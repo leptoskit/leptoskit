@@ -518,6 +518,12 @@ pub(crate) trait Api: Send + Sync + 'static {
 	) -> Pending<'_, crate::OrganizationSso> {
 		Box::pin(remote::organization_sso(self, organization))
 	}
+	fn organization_policy(
+		&self,
+		organization: Id<crate::Organization>,
+	) -> Pending<'_, crate::OrganizationPolicy> {
+		Box::pin(remote::organization_policy(self, organization))
+	}
 	fn organization_directory(
 		&self,
 		organization: Id<crate::Organization>,

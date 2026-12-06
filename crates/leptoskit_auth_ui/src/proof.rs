@@ -61,6 +61,9 @@ pub(crate) struct Proof {
 	/// Whether the person asked for the codes, when the dialog starts with
 	/// a passkey.
 	other_method: RwSignal<bool>,
+	/// Why the dialog asks, in place of its usual words: what an
+	/// organization asks of the session.
+	why: RwSignal<Option<String>>,
 	problem: RwSignal<Option<ErrorResponse>>,
 }
 
@@ -77,6 +80,7 @@ impl Proof {
 			reauthenticate: RwSignal::new(false),
 			code: RwSignal::new(String::new()),
 			other_method: RwSignal::new(false),
+			why: RwSignal::new(None),
 			problem: RwSignal::new(None),
 		}
 	}
@@ -90,18 +94,37 @@ impl Proof {
 	) -> bool {
 		match error.error.as_str() {
 			"step_up_required" => {
-				self.code.set(String::new());
-				self.other_method.set(false);
-				self.problem.set(None);
-				self.waiting.set(Some(Retry(Arc::new(retry))));
+				self.why.set(None);
+				self.step_up(retry);
 				true
 			}
 			"reauthenticate" => {
+				self.why.set(None);
 				self.reauthenticate.set(true);
 				true
 			}
 			_ => false,
 		}
+	}
+
+	/// Asks for a step-up, saying `why`, such as an organization's policy,
+	/// and runs `retry` once the person gives it.
+	pub(crate) fn step_up_for(&self, why: String, retry: impl Fn() + Send + Sync + 'static) {
+		self.why.set(Some(why));
+		self.step_up(retry);
+	}
+
+	/// Asks the person to sign in again, saying `why`.
+	pub(crate) fn sign_in_again_for(&self, why: String) {
+		self.why.set(Some(why));
+		self.reauthenticate.set(true);
+	}
+
+	fn step_up(&self, retry: impl Fn() + Send + Sync + 'static) {
+		self.code.set(String::new());
+		self.other_method.set(false);
+		self.problem.set(None);
+		self.waiting.set(Some(Retry(Arc::new(retry))));
 	}
 
 	/// Whether a change is waiting for proof.
@@ -149,7 +172,11 @@ impl Proof {
 		let messages = use_messages();
 		let this = *self;
 		let checking = self.step_up.is_pending() || self.passkey.is_pending();
-		let panel = Self::panel(messages.confirm_description());
+		let panel = Self::panel(
+			self.why
+				.get()
+				.unwrap_or_else(|| messages.confirm_description()),
+		);
 
 		let Some(status) = self.mfa.data() else {
 			return panel.child(match self.mfa.error() {
@@ -236,7 +263,7 @@ impl Proof {
 		let this = *self;
 		let signing_out = self.sign_out.is_pending();
 
-		Self::panel(messages.sign_in_again()).child(
+		Self::panel(self.why.get().unwrap_or_else(|| messages.sign_in_again())).child(
 			View()
 				.class(appearance.class(Part::Form))
 				.child(
@@ -306,6 +333,7 @@ impl Proof {
 	pub(crate) fn cancel(&self) {
 		self.waiting.set(None);
 		self.reauthenticate.set(false);
+		self.why.set(None);
 		self.problem.set(None);
 		self.code.set(String::new());
 		self.other_method.set(false);

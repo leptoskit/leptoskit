@@ -34,6 +34,7 @@ use leptoskit_auth::EventKind;
 use leptoskit_auth::Factor;
 use leptoskit_auth::MergeData;
 use leptoskit_auth::MergeFate;
+use leptoskit_auth::OrganizationNeed;
 use leptoskit_auth::SamlBinding;
 use leptoskit_auth::SetupParts;
 use leptoskit_auth::SsoProtocol;
@@ -986,6 +987,52 @@ pub trait Messages: Send + Sync + 'static {
 	fn join_requested(&self, organization: &str) -> String {
 		format!("You asked to join {organization}. Someone there will answer.")
 	}
+	/// Under an organization in the menu, when the session's sign-in isn't
+	/// the one its policy asks for.
+	fn organization_need(&self, need: &OrganizationNeed) -> String {
+		match need {
+			OrganizationNeed::SingleSignOn { name, .. } => format!("Sign in with {name} to switch"),
+			OrganizationNeed::SecondStep { enrolled: true } => {
+				"Confirm it's you to switch".to_owned()
+			}
+			OrganizationNeed::SecondStep { enrolled: false } => {
+				"Asks for two-step verification".to_owned()
+			}
+			OrganizationNeed::SignInAgain { .. } => "Sign in again to switch".to_owned(),
+			_ => "Asks for another sign-in".to_owned(),
+		}
+	}
+	/// What `organization` asks of the session before it works there, in
+	/// the dialog that asks for it, or said when it can't be given here.
+	fn organization_asks(&self, organization: &str, need: &OrganizationNeed) -> String {
+		match need {
+			OrganizationNeed::SingleSignOn { name, .. } => {
+				format!("{organization} asks you to sign in with {name}.")
+			}
+			OrganizationNeed::SecondStep { enrolled: true } => format!(
+				"{organization} asks for two-step verification. Confirm it's you to work in it."
+			),
+			OrganizationNeed::SecondStep { enrolled: false } => format!(
+				"{organization} asks for two-step verification. Set it up in your account, then \
+				 switch to it."
+			),
+			OrganizationNeed::SignInAgain { hours: 1 } => {
+				format!("{organization} asks you to sign in again every hour.")
+			}
+			OrganizationNeed::SignInAgain { hours } => {
+				format!("{organization} asks you to sign in again every {hours} hours.")
+			}
+			_ => format!("{organization} asks you to sign in another way."),
+		}
+	}
+	/// Joining went through, but the session doesn't work in the
+	/// organization until it does what the organization asks.
+	fn joined_but(&self, organization: &str, need: &OrganizationNeed) -> String {
+		format!(
+			"You joined {organization}. {}",
+			self.organization_asks(organization, need)
+		)
+	}
 
 	// The organization page.
 	fn organization_title(&self) -> String {
@@ -1484,6 +1531,71 @@ pub trait Messages: Send + Sync + 'static {
 	/// commas.
 	fn sso_test_claims(&self, claims: &str) -> String {
 		format!("It sent {claims}.")
+	}
+
+	// How an organization's members sign in, on its General page.
+	fn policy_title(&self) -> String {
+		"Sign-in policy".to_owned()
+	}
+	fn policy_description(&self) -> String {
+		"How members must have signed in to work in the organization. Someone who signed in \
+		 another way stays a member, and is asked for what's missing when they switch to it."
+			.to_owned()
+	}
+	fn policy_sso_label(&self) -> String {
+		"Sign in through".to_owned()
+	}
+	/// Whether members must sign in through `provider`.
+	fn policy_sso(&self, required: bool, provider: &str) -> String {
+		if required {
+			format!("{provider} only")
+		} else {
+			"Any way the app offers".to_owned()
+		}
+	}
+	fn policy_sso_hint(&self) -> String {
+		"Owners can still come in another way with two-step verification, so an identity provider \
+		 that breaks can't lock everyone out."
+			.to_owned()
+	}
+	/// Under the choice while single sign-on is off.
+	fn policy_sso_off(&self) -> String {
+		"Single sign-on is off, so this asks nothing until it's on again.".to_owned()
+	}
+	fn policy_second_step_label(&self) -> String {
+		"Members' two-step verification".to_owned()
+	}
+	/// Whether members must have used a second step.
+	fn policy_second_step(&self, required: bool) -> String {
+		if required {
+			"Required".to_owned()
+		} else {
+			"Optional".to_owned()
+		}
+	}
+	fn policy_second_step_hint(&self) -> String {
+		"The identity provider's counts when single sign-on trusts it.".to_owned()
+	}
+	fn policy_hours_label(&self) -> String {
+		"Sign in again".to_owned()
+	}
+	/// How often members sign in again, in hours, or `None` for as long as
+	/// a session lasts.
+	fn policy_hours(&self, hours: Option<u32>) -> String {
+		match hours {
+			None => "Not asked".to_owned(),
+			Some(1) => "Every hour".to_owned(),
+			Some(24) => "Every day".to_owned(),
+			Some(168) => "Every week".to_owned(),
+			Some(hours) if hours % 24 == 0 => format!("Every {} days", hours / 24),
+			Some(hours) => format!("Every {hours} hours"),
+		}
+	}
+	fn policy_hours_hint(&self) -> String {
+		"Counted from when they last signed in.".to_owned()
+	}
+	fn policy_saved(&self) -> String {
+		"Sign-in policy saved.".to_owned()
 	}
 
 	// An organization's directory sync.
