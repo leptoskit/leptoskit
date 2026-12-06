@@ -1117,6 +1117,65 @@ pub struct MeterExport {
 	pub updated_at: Timestamp,
 }
 
+/// A single Stripe Billing Meter Event persisted before sending, so a lost
+/// acknowledgement or crash retries the exact same identifier, delta, and
+/// event timestamp until confirmed before exporting any later delta for that
+/// organisation, period, and meter.
+#[table(name = "pending_meter_exports", unique(organization_id, period, meter))]
+pub struct PendingMeterExport {
+	pub id: Id<Self>,
+	#[db(on_delete = cascade)]
+	pub organization_id: Id<Organization>,
+	/// The billing month, as `2026-11`.
+	#[db(min_len = 7, max_len = 7)]
+	pub period: String,
+	/// The meter's code, such as `compute_seconds_xs`.
+	#[db(min_len = 1, max_len = 40)]
+	pub meter: String,
+	/// Deterministic Stripe idempotency identifier sent in `report_meter_event`.
+	#[db(min_len = 1, max_len = 255)]
+	pub identifier: String,
+	/// Positive delta sent to Stripe for this event.
+	pub delta: i64,
+	/// Cumulative exported quantity once this event is confirmed (`exported + delta`).
+	pub target_quantity: i64,
+	/// Event timestamp sent to Stripe, always inside `period`.
+	pub event_timestamp: Timestamp,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+}
+
+/// Durable marker that `organization_id` still has unexported or held metered
+/// usage for `period` (`YYYY-MM`), preventing a failed export or reconcile hold
+/// from losing a closed month across UTC midnight.
+#[table(name = "pending_export_periods", unique(organization_id, period))]
+pub struct PendingExportPeriod {
+	pub id: Id<Self>,
+	#[db(on_delete = cascade)]
+	pub organization_id: Id<Organization>,
+	/// The billing month, as `2026-11`.
+	#[db(min_len = 7, max_len = 7)]
+	pub period: String,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+}
+
+/// Shared database-backed hold placed on a running Stripe subscription when
+/// start-up reconciliation could not reach the payment provider. Survives
+/// leader handoff so a standby does not export metered usage on a potentially
+/// stale `subscribed_plan` until a provider refresh succeeds in `apply`.
+#[table(name = "subscription_reconcile_holds", index(organization_id))]
+pub struct SubscriptionReconcileHold {
+	pub id: Id<Self>,
+	/// The Stripe subscription ID whose lookup failed.
+	#[db(unique, min_len = 1, max_len = 255)]
+	pub subscription: String,
+	#[db(on_delete = cascade)]
+	pub organization_id: Id<Organization>,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+}
+
 /// A shared fixed-window rate-limit counter used when distributed throttling
 /// is enabled across multiple control-plane replicas. Pruned by the sweeper
 /// once `expires_at_secs` passes.

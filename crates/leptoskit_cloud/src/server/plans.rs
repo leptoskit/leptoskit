@@ -1360,13 +1360,34 @@ mod tests {
 		assert_eq!(months(january, at(12, 31, 23)), ["2026-12"]);
 	}
 
-	/// A payment provider that takes metered usage and nothing else.
+	/// A payment provider that takes metered usage and answers subscription
+	/// lookups for subscriptions registered in [`Bench::paying`].
 	#[derive(Debug, Default)]
-	struct Meters(std::sync::Mutex<Vec<String>>);
+	struct Meters {
+		reported: std::sync::Mutex<Vec<String>>,
+		subscriptions: std::sync::Mutex<HashMap<String, super::super::payments::Subscription>>,
+	}
 
 	impl Meters {
 		fn reported(&self) -> Vec<String> {
-			self.0.lock().expect("the meters").clone()
+			self.reported.lock().expect("the meters").clone()
+		}
+
+		fn register(&self, id: String, customer: String, price: &str) {
+			self.subscriptions
+				.lock()
+				.expect("the subscriptions")
+				.insert(
+					id.clone(),
+					super::super::payments::Subscription {
+						id,
+						customer,
+						status: SubscriptionStatus::Active,
+						price: Some(price.to_owned()),
+						period_end: None,
+						cancel_at_period_end: false,
+					},
+				);
 		}
 	}
 
@@ -1399,9 +1420,15 @@ mod tests {
 
 		fn subscription<'a>(
 			&'a self,
-			_: &'a str,
+			id: &'a str,
 		) -> super::super::payments::Call<'a, super::super::payments::Subscription> {
-			away()
+			let found = self
+				.subscriptions
+				.lock()
+				.expect("the subscriptions")
+				.get(id)
+				.cloned();
+			Box::pin(async move { found.ok_or(super::super::payments::PaymentError::Unavailable) })
 		}
 
 		fn charge_customer<'a>(
@@ -1415,7 +1442,7 @@ mod tests {
 			&'a self,
 			event: super::super::payments::MeterEvent<'a>,
 		) -> super::super::payments::Call<'a, ()> {
-			self.0
+			self.reported
 				.lock()
 				.expect("the meters")
 				.push(event.identifier.to_owned());
@@ -1540,6 +1567,10 @@ mod tests {
 		) -> (Org, BillingAccount) {
 			let organization = super::super::organizations::made(self.db(), slug, "pro").await;
 			let stripe = provider == "stripe";
+			if stripe {
+				self.meters
+					.register(format!("sub_{slug}"), format!("cus_{slug}"), "price_pro");
+			}
 			let account = crate::tables::NewBillingAccount {
 				organization_id: organization.id,
 				spend_cap: None,
@@ -1877,5 +1908,53 @@ mod tests {
 			1
 		);
 		assert_eq!(bench.months(granted.id).await, ["2026-12"]);
+	}
+
+	/// Issue #1158 item 5: the forward repair SQL fills any missing first-month
+	/// `grant_months` row from each grant's `created_at` without conflicting on
+	/// rows that already exist.
+	#[tokio::test]
+	async fn grant_months_forward_repair_backfills_from_created_at() {
+		let bench = Bench::new().await;
+		let (mut granted, _) = bench.paying("repair", "stripe", "2026-11", 5).await;
+		bench
+			.grant(&mut granted, at_minute(11, 30, 23, 59), None)
+			.await;
+		// Simulate the midnight-turn double-clock bug where `grant_months` got
+		// December instead of the grant's own `created_at` month (November).
+		GrantMonth::query()
+			.filter(|row| row.organization_id.eq(granted.id))
+			.delete(bench.db())
+			.await
+			.expect("clear months");
+		NewGrantMonth {
+			organization_id: granted.id,
+			month: "2026-12".to_owned(),
+		}
+		.insert(bench.db())
+		.await
+		.expect("december only");
+
+		let repair_sql = r#"
+			INSERT OR IGNORE INTO "grant_months" ("id", "organization_id", "month", "created_at")
+			SELECT randomblob(16), "plan_grants"."organization_id", substr("plan_grants"."created_at", 1, 7), "plan_grants"."created_at"
+			FROM "plan_grants"
+			WHERE length("plan_grants"."created_at") >= 7;
+		"#;
+		leptoskit_db::Connection::execute(
+			bench.db(),
+			leptoskit_db::Statement::new(repair_sql, Vec::new()),
+		)
+		.await
+		.expect("repair first pass");
+		// Running twice is idempotent.
+		leptoskit_db::Connection::execute(
+			bench.db(),
+			leptoskit_db::Statement::new(repair_sql, Vec::new()),
+		)
+		.await
+		.expect("repair second pass");
+
+		assert_eq!(bench.months(granted.id).await, ["2026-11", "2026-12"]);
 	}
 }

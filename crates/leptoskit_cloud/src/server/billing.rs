@@ -54,7 +54,11 @@ use crate::tables::Deployment;
 use crate::tables::Domain;
 use crate::tables::Environment;
 use crate::tables::Job;
+use crate::tables::MeterExport;
 use crate::tables::NewBillingAccount;
+use crate::tables::PaymentEvent;
+use crate::tables::PendingExportPeriod;
+use crate::tables::PendingMeterExport;
 use crate::tables::Placement;
 use crate::tables::Project;
 use crate::workers::RuntimeValue;
@@ -288,6 +292,8 @@ fn bill(catalogue: &Catalogue, plan: &Plan, mut usage: Usage, basis: CapBasis) -
 		included: estimate.included,
 		total: estimate.total,
 		over,
+		recorded_overage: 0,
+		estimated: false,
 		spend_cap,
 		own_spend_cap,
 		// Past what the plan includes, and at the cap: a cap of zero is
@@ -297,36 +303,129 @@ fn bill(catalogue: &Catalogue, plan: &Plan, mut usage: Usage, basis: CapBasis) -
 	}
 }
 
-/// Puts into `bill`, priced on the plan `organization` is on now, the
-/// plan's charge in force: the monthly price of the plan a running
-/// subscription pays for, whatever a grant puts the organisation on (R1);
-/// nothing while a grant lasts and nothing pays; else the plan's own.
-/// `total` is that plus usage beyond what the plan includes (`over`),
-/// which is priced as it always was. As the report's plan is, the plan's
-/// charge is what is in force now, also for an earlier month.
+/// Puts into `bill` what was actually recorded or is billable for `period`
+/// (`YYYY-MM`):
+///
+/// - `recorded_overage` sums Stripe metered exports (`meter_exports`, priced
+///   through `catalogue`, net of the subscribed plan's included usage) and
+///   recorded Solana collection receipts (`payment_events.collection_overage_minor`).
+/// - For a past period with recorded Solana collection receipts, `plan_price`
+///   comes from the recorded base amount; otherwise it is the plan charge
+///   currently in force (marked `estimated = true` for past periods).
+/// - Unbillable usage (`hobby` over its zero cap, grant-waived months under R2,
+///   Solana with overages off, or Stripe without metered events) never adds new
+///   overage to `total`, while preserving any `recorded_overage` charged
+///   earlier in the month before a grant arrived.
+/// - Cap usage stays in `over` unchanged; any recomputed amount sets
+///   `estimated = true`.
 async fn charge(
 	db: &impl leptoskit_db::Read,
+	shipping: &Shipping,
 	catalogue: &Catalogue,
 	organization: Id<Organization>,
+	(period, current_period): (&str, &str),
 	bill: &mut UsageBill,
 ) -> leptoskit_db::Result<()> {
-	let paying = BillingAccount::query()
+	let account = BillingAccount::query()
 		.filter(|row| row.organization_id.eq(organization))
 		.first(db)
+		.await?;
+	let paying = account.as_ref().filter(|row| super::plans::pays(row));
+	let granted_now = super::plans::live_grant(db, organization).await?.is_some();
+	let held_grant_in_period = !super::plans::held_grant(db, &[organization], period)
 		.await?
-		.filter(super::plans::pays);
-	let granted = super::plans::live_grant(db, organization).await?.is_some();
-	let plan_price = match &paying {
-		Some(account) => account
-			.subscribed_plan
-			.as_deref()
-			.and_then(|plan| catalogue.plan(plan))
-			.map_or(bill.plan_price, |plan| plan.monthly),
-		None if granted => bill.plan_price.map(|_| 0),
-		None => bill.plan_price,
+		.is_empty();
+	let subscribed_plan = paying
+		.and_then(|row| row.subscribed_plan.as_deref())
+		.and_then(|plan| catalogue.plan(plan));
+
+	let meter_exports = MeterExport::query()
+		.filter(|row| row.organization_id.eq(organization) & row.period.eq(period))
+		.all(db)
+		.await?;
+	let recorded_stripe_gross: u64 = meter_exports
+		.iter()
+		.filter_map(|row| {
+			let meter = row.meter.parse::<Meter>().ok()?;
+			let qty = u64::try_from(row.exported_quantity).ok()?;
+			let price = catalogue.price(meter)?;
+			Some(price.amount(qty))
+		})
+		.fold(0_u64, u64::saturating_add);
+	let stripe_included = subscribed_plan.map_or(0, |plan| plan.included_usage);
+	let recorded_stripe_overage = recorded_stripe_gross.saturating_sub(stripe_included);
+
+	let collections = PaymentEvent::query()
+		.filter(|row| row.organization_id.eq(organization) & row.collection_period.eq(period))
+		.all(db)
+		.await?;
+	let mut recorded_solana_overage = 0_u64;
+	let mut recorded_solana_base = 0_u64;
+	let mut has_solana_base = false;
+	for row in &collections {
+		let overage = row
+			.collection_overage_minor
+			.and_then(|value| u64::try_from(value).ok())
+			.unwrap_or(0);
+		recorded_solana_overage = recorded_solana_overage.saturating_add(overage);
+		if let Some(terms) = &row.collection_terms {
+			let total_minor = terms.0.intent.amount_atomic / terms.0.quote.atomic_per_minor.get();
+			let base_minor = total_minor.saturating_sub(overage);
+			recorded_solana_base = recorded_solana_base.saturating_add(base_minor);
+			has_solana_base = true;
+		}
+	}
+
+	let recorded_overage = recorded_stripe_overage.saturating_add(recorded_solana_overage);
+	bill.recorded_overage = recorded_overage;
+
+	let is_current = period == current_period;
+	let payments_configured = shipping.payments.is_some() || shipping.solana_payments.is_some();
+
+	let (plan_price, plan_price_estimated) = if !is_current && has_solana_base {
+		(Some(recorded_solana_base), false)
+	} else {
+		let current_plan_price = match subscribed_plan {
+			Some(plan) => plan.monthly,
+			None if paying.is_some() => bill.plan_price,
+			None if granted_now => bill.plan_price.map(|_| 0),
+			None => bill.plan_price,
+		};
+		(current_plan_price, !is_current)
 	};
 	bill.plan_price = plan_price;
-	bill.total = plan_price.unwrap_or_default().saturating_add(bill.over);
+
+	let has_pending_exports = if is_current {
+		false
+	} else {
+		PendingMeterExport::query()
+			.filter(|row| row.organization_id.eq(organization) & row.period.eq(period))
+			.first(db)
+			.await?
+			.is_some()
+			|| PendingExportPeriod::query()
+				.filter(|row| row.organization_id.eq(organization) & row.period.eq(period))
+				.first(db)
+				.await?
+				.is_some()
+	};
+	let can_bill_new_overage = paying.is_some()
+		&& !held_grant_in_period
+		&& plan_price.is_some_and(|price| price > 0)
+		&& (!payments_configured || metered_billing(shipping, paying));
+	let (billed_overage, overage_estimated) =
+		if can_bill_new_overage && (is_current || has_pending_exports) {
+			let projected = bill.over.max(recorded_overage);
+			let estimated = projected > recorded_overage || !payments_configured;
+			(projected, estimated)
+		} else {
+			(recorded_overage, false)
+		};
+
+	bill.total = plan_price
+		.unwrap_or_default()
+		.saturating_add(billed_overage);
+	bill.estimated = plan_price_estimated || overage_estimated;
 	Ok(())
 }
 
@@ -338,6 +437,7 @@ pub(crate) async fn usage(
 	let access =
 		authorize::organization(cx.db(), cx.context(), organization, Permission::ViewBilling)
 			.await?;
+	let current_period = metering::period(leptoskit_db::now());
 	let month = match period {
 		Some(period) if metering::is_period(period) => period.to_owned(),
 		Some(period) => {
@@ -345,7 +445,7 @@ pub(crate) async fn usage(
 				"invalid_period: `{period}` isn't a month; write one as `2026-11`"
 			)));
 		}
-		None => metering::period(leptoskit_db::now()),
+		None => current_period.clone(),
 	};
 	let services = services(cx.context())?;
 	let organization_id = access.organization.id;
@@ -389,7 +489,15 @@ pub(crate) async fn usage(
 				total.clone(),
 				cap_basis(cx.db(), organization_id).await?,
 			);
-			charge(cx.db(), catalogue, organization_id, &mut bill).await?;
+			charge(
+				cx.db(),
+				services.shipping(),
+				catalogue,
+				organization_id,
+				(&month, &current_period),
+				&mut bill,
+			)
+			.await?;
 			UsageCost::Bill(bill)
 		}
 		Err(reason) => UsageCost::Unpriced { reason },
@@ -1020,7 +1128,7 @@ pub(crate) async fn pending_solana_overage(
 		None => summary.over,
 	};
 	let org_id = organization.id;
-	let already_collected = crate::tables::MeterExport::query()
+	let already_collected = MeterExport::query()
 		.filter(|row| {
 			row.organization_id.eq(org_id)
 				& row.period.eq(period)
@@ -2312,5 +2420,183 @@ mod tests {
 			.await
 			.expect("pending overage");
 		assert_eq!((overage, cap), (20, Some(50)));
+	}
+
+	fn test_solana_shipping(
+		dir: &std::path::Path,
+		cat: Catalogue,
+		allow_overages: bool,
+	) -> Shipping {
+		let solana = super::super::solana_payments::SolanaPaymentsConfig {
+			rpc: std::sync::Arc::new(super::super::solana_payments::FakeSolanaRpc::new()),
+			rpc_url_public: "https://api.devnet.solana.com".to_owned(),
+			cluster: "devnet".to_owned(),
+			program_id: crate::solana::subscriptions_program_id(),
+			merchant: crate::solana::SolanaAddress::from_bytes([1; 32]),
+			mint: crate::solana::usdc_devnet_mint(),
+			token_program: crate::solana::spl_token_program_id(),
+			plans: BTreeMap::new(),
+			allow_overages,
+			collection_rate: None,
+		};
+		Shipping {
+			store: super::super::storage::ObjectStore::new(
+				&super::super::storage::StorageConfig::Local {
+					directory: dir.to_path_buf(),
+				},
+				"http://127.0.0.1:0",
+			)
+			.expect("local store"),
+			apps_domain: "apps.example.test".to_owned(),
+			registry: "registry.example.test".to_owned(),
+			catalogue: Some(cat),
+			trial: None,
+			settings: super::super::ShippingSettings::default(),
+			jobs: std::sync::Arc::new(tokio::sync::Notify::new()),
+			_jobs_listener: None,
+			redactions: std::sync::Arc::from([]),
+			vault: super::super::vault::Vault::new(
+				leptoskit_auth::Keys::parse(&format!("test:{}", "A".repeat(43)))
+					.expect("vault key"),
+			),
+			resolver: std::sync::Arc::new(
+				super::super::dns::DnsOverHttps::new("https://cloudflare-dns.com/dns-query")
+					.expect("dns"),
+			),
+			payments: None,
+			solana_payments: Some(solana),
+			rates: super::super::RateLimits::default(),
+			throttle: std::sync::Arc::default(),
+			distributed_throttle: false,
+			client_ip_header: None,
+		}
+	}
+
+	/// Issue #1158 item 4: `charge` reports recorded Stripe exports (including
+	/// pre-grant overage under R2) and Solana collection receipts, keeps cap
+	/// usage in `over`, does not add unbillable overage (`hobby`, R2 waived
+	/// months, Solana with `allow_overages = false`) into `total`, and marks
+	/// recomputed values with `estimated = true`.
+	#[tokio::test]
+	async fn charge_reports_recorded_overage_and_labels_estimates() {
+		let dir = tempfile::tempdir().expect("tempdir");
+		let db = leptoskit_db::testing::sqlite_migrated(crate::MIGRATIONS).await;
+		let hobby = plan("hobby", Some(0), 0, Some(0));
+		let pro = plan("pro", Some(2000), 20, Some(50));
+		let cat = catalogue(vec![hobby.clone(), pro.clone()]);
+
+		let shipping_no_overage = test_solana_shipping(dir.path(), cat.clone(), false);
+		let shipping_overage = test_solana_shipping(dir.path(), cat.clone(), true);
+
+		let summary = |b: &UsageBill| {
+			(
+				b.plan_price,
+				b.over,
+				b.recorded_overage,
+				b.total,
+				b.estimated,
+			)
+		};
+
+		// 1. Hobby over its cap: `over` stays 20 (cap usage), `total` is 0.
+		let free_org = super::super::organizations::made(&db, "free-org", "hobby").await;
+		let mut usage = Usage::default();
+		usage.add(Meter::LinuxBuildMinutes, 30);
+		let mut b = bill(&cat, &hobby, usage, CapBasis::default());
+		charge(
+			&db,
+			&shipping_no_overage,
+			&cat,
+			free_org.id,
+			("2026-11", "2026-11"),
+			&mut b,
+		)
+		.await
+		.expect("charge");
+		assert_eq!(summary(&b), (Some(0), 20, 0, 0, false));
+
+		// 2. Solana with `allow_overages = false`: `over = 30`, `total = 2000`.
+		let sol_org = super::super::organizations::made(&db, "sol-fixed", "pro").await;
+		NewBillingAccount {
+			organization_id: sol_org.id,
+			spend_cap: None,
+			customer: None,
+			subscription: None,
+			status: Some(crate::billing::SubscriptionStatus::Active.code().to_owned()),
+			period_end: None,
+			cancel_at_period_end: None,
+			provider: Some("solana".to_owned()),
+			solana_subscriber: None,
+			solana_plan_pda: None,
+			solana_delegation_pda: None,
+			solana_authority_pda: None,
+			solana_mint: None,
+			solana_tx_signature: None,
+			subscribed_plan: Some("pro".to_owned()),
+		}
+		.insert(&db)
+		.await
+		.expect("sol account");
+		let mut heavy_usage = Usage::default();
+		heavy_usage.add(Meter::LinuxBuildMinutes, 60);
+		let mut b = bill(&cat, &pro, heavy_usage.clone(), CapBasis::default());
+		charge(
+			&db,
+			&shipping_no_overage,
+			&cat,
+			sol_org.id,
+			("2026-11", "2026-11"),
+			&mut b,
+		)
+		.await
+		.expect("charge solana fixed");
+		assert_eq!(summary(&b), (Some(2000), 30, 0, 2000, false));
+
+		// 3. Pre-grant exported overage (Rule R2): 35 units exported before a
+		// grant arrives (`35 - 20 included = 15` recorded_overage) stays shown
+		// in `total` even after a grant waives new overage for the month.
+		crate::tables::NewMeterExport {
+			organization_id: sol_org.id,
+			period: "2026-11".to_owned(),
+			meter: Meter::LinuxBuildMinutes.code().to_owned(),
+			exported_quantity: 35,
+		}
+		.insert(&db)
+		.await
+		.expect("meter export");
+		crate::tables::NewGrantMonth {
+			organization_id: sol_org.id,
+			month: "2026-11".to_owned(),
+		}
+		.insert(&db)
+		.await
+		.expect("grant month");
+		let mut b = bill(&cat, &pro, heavy_usage.clone(), CapBasis::default());
+		charge(
+			&db,
+			&shipping_overage,
+			&cat,
+			sol_org.id,
+			("2026-11", "2026-11"),
+			&mut b,
+		)
+		.await
+		.expect("charge pre-grant R2");
+		assert_eq!(summary(&b), (Some(2000), 30, 15, 2015, false));
+
+		// 4. Past period priced from today's plan with no recorded receipt is
+		// labeled `estimated = true` and does not bill unrecorded overage.
+		let mut b = bill(&cat, &pro, heavy_usage, CapBasis::default());
+		charge(
+			&db,
+			&shipping_overage,
+			&cat,
+			sol_org.id,
+			("2026-10", "2026-11"),
+			&mut b,
+		)
+		.await
+		.expect("charge past period");
+		assert_eq!(summary(&b), (Some(2000), 30, 0, 2000, true));
 	}
 }
