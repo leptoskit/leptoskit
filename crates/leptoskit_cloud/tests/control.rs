@@ -221,6 +221,13 @@ async fn an_invite_gives_its_plan_once_and_never_over_another() {
 }
 
 #[tokio::test]
+async fn a_removed_or_demoted_personal_owner_cannot_redeem_an_invite() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::trialling_by_invite(&till)).await;
+	grants::a_removed_or_demoted_personal_owner_cannot_redeem_an_invite(&app).await;
+}
+
+#[tokio::test]
 async fn metered_overage_skips_unpaid_grants_agreement_plans_and_expired_grants() {
 	let till = support::subscriptions::Till::default();
 	let solana = support::subscriptions::SolanaTestCluster::new();
@@ -430,6 +437,38 @@ async fn a_trial_needs_a_plan_in_the_catalogue() {
 		days: 30,
 	});
 	assert!(Control::start(&db, config).await.is_err());
+}
+
+/// A control plane with no price catalogue refuses to start unless its
+/// operator opted in to running that way, and a catalogue needs no opt-in.
+#[tokio::test]
+async fn a_control_plane_needs_a_catalogue_or_the_operators_opt_in() {
+	let storage = tempfile::tempdir().expect("a storage directory");
+
+	// Without a catalogue and without the opt-in, it refuses, and says why.
+	let db = sqlite().await;
+	let mut config = support::config(storage.path());
+	config.allow_unpriced = false;
+	let Err(error) = Control::start(&db, config).await else {
+		panic!("a control plane with no catalogue and no opt-in started");
+	};
+	assert!(error.to_string().contains("no price catalogue"), "{error}");
+
+	// The opt-in runs it, for local development.
+	let db = sqlite().await;
+	let config = support::config(storage.path());
+	Control::start(&db, config)
+		.await
+		.expect("the opted-in control plane starts");
+
+	// A catalogue runs it, with no opt-in anywhere.
+	let db = sqlite().await;
+	let mut config = support::config(storage.path());
+	config.allow_unpriced = false;
+	config.catalogue = Some(grants::catalogue());
+	Control::start(&db, config)
+		.await
+		.expect("a priced control plane starts");
 }
 
 #[tokio::test]

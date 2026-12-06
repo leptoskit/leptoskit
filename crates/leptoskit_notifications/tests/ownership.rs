@@ -58,6 +58,30 @@ async fn forgetting_a_long_history_is_batched() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_wake_job_writes_nothing_for_a_forgotten_person() {
+	let (address, db) = service().await;
+	ownership::a_wake_job_writes_nothing_for_a_forgotten_person(address, &db).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fanout_batch_writes_nothing_for_a_forgotten_person() {
+	let (address, db) = service().await;
+	ownership::a_fanout_batch_writes_nothing_for_a_forgotten_person(address, &db).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_erasure_leaves_a_marker_holding_nothing_but_the_identifier() {
+	let (address, db) = service().await;
+	ownership::an_erasure_leaves_a_marker_holding_nothing_but_the_identifier(address, &db).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn forgetting_a_person_takes_them_out_of_a_campaign() {
+	let (address, db) = service().await;
+	ownership::forgetting_a_person_takes_them_out_of_a_campaign(address, &db).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_pinned_page_is_bounded() {
 	let (address, db) = service().await;
 	ownership::a_pinned_page_is_bounded(address, &db).await;

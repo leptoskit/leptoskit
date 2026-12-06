@@ -32,6 +32,8 @@ use leptoskit_rpc::live::Update;
 use leptoskit_rpc::server::Identity;
 use leptoskit_rpc::server::IdentityLease;
 use leptoskit_rpc::server::Live;
+use leptoskit_rpc::server::Rate;
+use leptoskit_rpc::server::RateLimit;
 use serde_json::Value;
 use serde_json::json;
 use tokio::net::TcpListener;
@@ -179,6 +181,25 @@ impl Drop for Server {
 
 async fn serve(db: Db, identify: impl rpc::server::Identify) -> Server {
 	let live = Live::new(db).identify(identify);
+	let app = live.clone().router::<()>();
+	let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let address = listener.local_addr().unwrap();
+	let task = tokio::spawn(async move {
+		axum::serve(listener, app).await.unwrap();
+	});
+	Server {
+		live,
+		url: format!("ws://{address}/live"),
+		task,
+	}
+}
+
+/// Serves a live connection whose server rate allows an anonymous caller
+/// `per_minute` admissions a minute.
+async fn serve_limited(db: Db, per_minute: u32) -> Server {
+	let live = Live::new(db)
+		.identify(Caller)
+		.rate_limit(RateLimit::new().anonymous(Rate::per_minute(per_minute)));
 	let app = live.clone().router::<()>();
 	let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
 	let address = listener.local_addr().unwrap();
@@ -543,6 +564,153 @@ async fn resuming_an_unknown_query_answers_it_as_an_error() {
 		}
 		other => panic!("expected an error, got {other:?}"),
 	}
+}
+
+/// A resume pays an admission for every query it names, as the `sub`
+/// frames a fresh subscription pays: past the server's rate, the next
+/// resumed query and a new `sub` alike are refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_resume_pays_an_admission_for_every_query_it_names() {
+	let db = leptoskit_db::testing::sqlite().await;
+	NewNote {
+		body: "before".into(),
+	}
+	.insert(&db)
+	.await
+	.unwrap();
+	let server = serve_limited(db, 3).await;
+	let mut socket = connect(&server, None).await;
+
+	// The server allows three admissions a minute, and this connection has
+	// spent none: one subscription, then a resume of two queries, spend all
+	// three.
+	send(&mut socket, subscribe(100, "session_bodies")).await;
+	assert_eq!(answer(&mut socket, 100).await.unwrap(), json!(["before"]));
+
+	send(
+		&mut socket,
+		ClientFrame::Hello {
+			resume: Some(Resume {
+				version: 0,
+				queries: vec![
+					ResumeQuery {
+						id: 1,
+						query: "session_bodies".into(),
+						args: json!({}),
+					},
+					ResumeQuery {
+						id: 2,
+						query: "session_bodies".into(),
+						args: json!({}),
+					},
+				],
+			}),
+		},
+	)
+	.await;
+
+	let ServerFrame::Transition(transition) = next(&mut socket).await else {
+		panic!("the resume answers in one transition");
+	};
+	assert_eq!(transition.updates.len(), 2);
+	assert!(
+		transition
+			.updates
+			.iter()
+			.all(|update| matches!(update.update, Update::Ok(_))),
+		"{:?}",
+		transition.updates
+	);
+
+	// The fourth admission of the minute, resumed or fresh, is refused.
+	send(
+		&mut socket,
+		ClientFrame::Hello {
+			resume: Some(Resume {
+				version: 0,
+				queries: vec![ResumeQuery {
+					id: 3,
+					query: "session_bodies".into(),
+					args: json!({}),
+				}],
+			}),
+		},
+	)
+	.await;
+	let ServerFrame::Transition(transition) = next(&mut socket).await else {
+		panic!("the refused query answers in one transition");
+	};
+	assert_eq!(transition.updates.len(), 1);
+	match &transition.updates[0].update {
+		Update::Err(error) => {
+			assert_eq!(error.status, 429);
+			assert_eq!(error.code.as_deref(), Some("rate_limited"));
+		}
+		other => panic!("expected the rate limit, got {other:?}"),
+	}
+
+	send(&mut socket, subscribe(101, "session_bodies")).await;
+	assert_eq!(answer(&mut socket, 101).await.unwrap_err().status, 429);
+	still_open(&mut socket).await;
+}
+
+/// A query the rate refuses answers as that query's error alone, and the
+/// other queries in the same resume still resume.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_resume_query_answers_alone_and_the_rest_resume() {
+	let db = leptoskit_db::testing::sqlite().await;
+	NewNote {
+		body: "before".into(),
+	}
+	.insert(&db)
+	.await
+	.unwrap();
+	let server = serve_limited(db, 3).await;
+	let mut socket = connect(&server, None).await;
+
+	send(
+		&mut socket,
+		ClientFrame::Hello {
+			resume: Some(Resume {
+				version: 0,
+				queries: (1..=4)
+					.map(|id| ResumeQuery {
+						id,
+						query: "session_bodies".into(),
+						args: json!({}),
+					})
+					.collect(),
+			}),
+		},
+	)
+	.await;
+
+	let ServerFrame::Transition(transition) = next(&mut socket).await else {
+		panic!("the resume answers in one transition");
+	};
+	assert_eq!(
+		transition
+			.updates
+			.iter()
+			.map(|update| update.id)
+			.collect::<Vec<_>>(),
+		[1, 2, 3, 4]
+	);
+	assert!(
+		transition.updates[..3]
+			.iter()
+			.all(|update| matches!(update.update, Update::Ok(_))),
+		"{:?}",
+		transition.updates
+	);
+	match &transition.updates[3].update {
+		Update::Err(error) => {
+			assert_eq!(error.status, 429);
+			assert_eq!(error.code.as_deref(), Some("rate_limited"));
+		}
+		other => panic!("expected the rate limit for query 4, got {other:?}"),
+	}
+	still_open(&mut socket).await;
 }
 
 /// A channel's key and its presence each have a byte limit.

@@ -32,9 +32,11 @@ use uuid::Uuid;
 
 use crate::AppSend;
 use crate::AudienceMember;
+use crate::ForgottenPerson;
 use crate::InboxItem;
 use crate::NewAppSend;
 use crate::NewAudienceMember;
+use crate::NewForgottenPerson;
 use crate::NewNotification;
 use crate::NewPersonAttribute;
 use crate::NewTopicSubscription;
@@ -987,15 +989,31 @@ pub(crate) async fn wake_range(
 }
 
 /// Writes `people`'s wake rows in `tx`: the clock event that re-runs their
-/// open inbox and badge subscriptions once `tx` commits.
+/// open inbox and badge subscriptions once `tx` commits. A person an
+/// erasure has begun on is skipped inside this write: a wake job whose
+/// page was read before [`forget_person`] committed, from a row of the
+/// send that outlived the forget, would otherwise write the row the
+/// erasure removed right back.
 ///
 /// # Errors
 ///
-/// Whatever a write fails with.
+/// Whatever a read or a write fails with.
 async fn wake_people(tx: &leptoskit_db::Tx, people: impl Iterator<Item = Uuid>) -> rpc::Result<()> {
 	let now = leptoskit_db::now();
+	let people: std::collections::BTreeSet<Uuid> = people.collect();
+	let forgotten: std::collections::BTreeSet<Uuid> = ForgottenPerson::query()
+		.filter(|marker| marker.person.in_list(people.iter().copied()))
+		.all(tx)
+		.await?
+		.into_iter()
+		.map(|marker| marker.person)
+		.collect();
 
 	for person in people {
+		if forgotten.contains(&person) {
+			continue;
+		}
+
 		NewWake {
 			person,
 			woken_at: now,
@@ -1643,7 +1661,10 @@ struct Batch {
 /// Writes a claimed batch in `tx`: the rows of the people in `matching`
 /// who hold none of the send's yet, their push deliveries, and the send's
 /// counts. A person who already holds a row — written by a run whose
-/// claim this one replays — is skipped and counted nowhere.
+/// claim this one replays — is skipped and counted nowhere, and so is a
+/// person an erasure has begun on: the batch may have read its audience
+/// before [`forget_person`] committed, and its write must not bring the
+/// rows the forget erased back.
 ///
 /// # Errors
 ///
@@ -1657,6 +1678,13 @@ async fn deliver_batch(
 	resolved: &local::Resolved,
 	filter: Option<&push::DeviceFilter<'_>>,
 ) -> rpc::Result<Batch> {
+	let forgotten: std::collections::BTreeSet<Uuid> = ForgottenPerson::query()
+		.filter(|marker| marker.person.in_list(matching.iter().copied()))
+		.all(tx)
+		.await?
+		.into_iter()
+		.map(|marker| marker.person)
+		.collect();
 	let already: std::collections::BTreeSet<Uuid> = Notification::query()
 		.filter(|notification| {
 			notification.send_key.eq(send_key.to_owned())
@@ -1670,7 +1698,7 @@ async fn deliver_batch(
 	let fresh: std::collections::BTreeSet<Uuid> = matching
 		.iter()
 		.copied()
-		.filter(|person| !already.contains(person))
+		.filter(|person| !already.contains(person) && !forgotten.contains(person))
 		.collect();
 
 	let fanout = if fresh.is_empty() {
@@ -1778,18 +1806,23 @@ async fn finish_fanout(db: &Db, send_key: &str, spec: &crate::SendSpec) -> rpc::
 	Ok(())
 }
 
-/// Marks a fanning send cancelled, in the cancel mutation's transaction:
-/// the fanout's next step checks the state before it writes, so nothing
-/// more is delivered from the moment this commits.
+/// Marks a send cancelled while nothing of it is visible yet, in the
+/// cancel mutation's transaction: a fanning send's next step checks the
+/// state before it writes, and the push rounds check it too, so nothing
+/// more is delivered from the moment this commits — however much of the
+/// rows' own cancellation a background job still owes.
 ///
 /// # Errors
 ///
 /// Whatever the write fails with.
-pub(crate) async fn cancel_fanout(tx: &leptoskit_db::Tx, send_key: &str) -> rpc::Result<()> {
+pub(crate) async fn cancel_send(tx: &leptoskit_db::Tx, send_key: &str) -> rpc::Result<()> {
 	AppSend::update()
 		.filter(|send| {
 			send.idempotency_key.eq(send_key.to_owned())
-				& send.state.eq(crate::SendState::FanningOut.as_str())
+				& send.state.in_list([
+					crate::SendState::FanningOut.as_str(),
+					crate::SendState::Complete.as_str(),
+				])
 		})
 		.set(|send| send.state, crate::SendState::Cancelled.as_str())
 		.run(tx)
@@ -1882,11 +1915,12 @@ pub(crate) async fn cancel(cx: &rpc::MutationCx, send_key: &str) -> rpc::Result<
 		));
 	}
 
-	if fanning {
+	if !partial {
 		// The state the fanout's next step checks, and the push rounds
 		// too: once this commits, no later batch of this send writes
-		// anything, and nothing more of it is pushed.
-		cancel_fanout(tx, send_key).await?;
+		// anything, and nothing more of it is pushed — whatever stage the
+		// batch cancellation that follows has reached.
+		cancel_send(tx, send_key).await?;
 	}
 
 	let stoppable = |notification: &<Notification as leptoskit_db::Table>::Columns| {
@@ -2231,7 +2265,9 @@ pub(crate) async fn unsubscribe_self(
 
 /// Registers persons in the service's registry — the audience everyone
 /// sends and attribute-anchored conditions walk — without answering
-/// anything about them. Idempotent; answers how many were new.
+/// anything about them. Idempotent; answers how many were new. A person
+/// an erasure has begun on becomes known again here, and their erasure's
+/// hold on the jobs goes with it.
 ///
 /// # Errors
 ///
@@ -2264,7 +2300,15 @@ pub(crate) async fn register_persons(
 			.map(|_| ());
 
 		match inserted {
-			Ok(()) => registered += 1,
+			Ok(()) => {
+				registered += 1;
+				// The act that made them known lifts an erasure's hold:
+				// the jobs write for them again.
+				ForgottenPerson::query()
+					.filter(|marker| marker.person.eq(*person))
+					.delete(tx)
+					.await?;
+			}
 			// Another call registered them between the read and the
 			// write: the registry holds them, which is what this wanted.
 			Err(leptoskit_db::DbError::Conflict { .. }) => {}
@@ -2475,6 +2519,14 @@ pub(crate) async fn read_attributes(
 /// own later act — which is what `through`, a row id made at this moment,
 /// bounds.
 ///
+/// This transaction also leaves the person's
+/// [`forgotten_people`](ForgottenPerson) marker, the hold the service's
+/// own jobs read before they write: a wake job or a fanout batch whose
+/// people were read before this commits must not bring the rows it
+/// erased back, so the jobs skip anyone the marker names. It goes when a
+/// genuine act names the person again — a subscription, attributes, a
+/// push enrollment, a category preference, or a send.
+///
 /// # Errors
 ///
 /// Whatever a read, a write, or the enqueue fails with.
@@ -2505,6 +2557,16 @@ pub(crate) async fn forget_person(cx: &rpc::MutationCx, person: Uuid) -> rpc::Re
 	// A stored recurrence that names the person as a recipient stops
 	// naming them, so no later occurrence is sent to them.
 	recurrence::forget(tx, person).await?;
+	// The same for a stored campaign: a draft that named them as
+	// recipients stops naming them, so no later launch is sent to them.
+	campaign::forget(tx, person).await?;
+
+	// The hold the service's own jobs read: a wake job or a fanout batch
+	// still in flight when this commits writes nothing for them again.
+	// Upsert, so forgetting twice leaves one marker.
+	NewForgottenPerson { person }
+		.upsert(tx, |marker| marker.person)
+		.await?;
 
 	// Row ids are UUID v7, so one made now sorts after every row that
 	// exists and before the rows of any later send.
@@ -2563,7 +2625,9 @@ async fn forget_batch(
 
 /// The body of [`forget_rows`](crate::forget_rows): the rest of an erased
 /// person's inbox, one batch at a time, each batch its own short write,
-/// until none is left.
+/// until none is left, and then their wake row. A wake job that ran while
+/// this drain was pending may have written the row again, from a row of
+/// its send that outlived the forget; the erasure ends by taking it back.
 ///
 /// # Errors
 ///
@@ -2571,6 +2635,11 @@ async fn forget_batch(
 /// what is left.
 pub(crate) async fn forget_rows(db: &Db, person: Uuid, through: Uuid) -> rpc::Result<()> {
 	while forget_batch(db, person, through).await? {}
+
+	Wake::query()
+		.filter(|wake| wake.person.eq(person))
+		.delete(db)
+		.await?;
 
 	Ok(())
 }

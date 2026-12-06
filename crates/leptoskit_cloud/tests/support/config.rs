@@ -5,6 +5,7 @@
 use leptoskit_cloud::tables::AuditEvent;
 use leptoskit_cloud::tables::DataKey;
 use leptoskit_cloud::tables::Job;
+use leptoskit_cloud::tables::Placement;
 use leptoskit_cloud::tables::Secret;
 use leptoskit_cloud::tables::SecretLease;
 use leptoskit_db::Id;
@@ -529,6 +530,54 @@ pub async fn a_release_always_finds_its_secrets(app: &App) {
 	shop.cluster.finish(&release, applied()).await.expect(200);
 }
 
+/// A release whose failure reason quotes a value its claim leased keeps
+/// none of it: not in the job's outcome, the deployment's lines, an event,
+/// or the audit log, while the rest of the reason is kept.
+pub async fn a_failed_release_keeps_no_secret_value(app: &App) {
+	let shop = Shop::open(app).await;
+	set(&shop, "set_secret", "API_KEY", SECRET)
+		.await
+		.expect(200);
+
+	let number = build(&shop, b"with a secret").await;
+	let release = shop.cluster.take().await;
+	assert_eq!(release["secrets"], json!({ "API_KEY": SECRET }));
+
+	// A worker's reason quotes what the process printed, password and all.
+	let reason = format!("migration 0001_names failed: the database refused the password {SECRET}");
+	shop.cluster
+		.finish(
+			&release,
+			json!({
+				"kind": "release",
+				"result": "migrations_failed",
+				"reason": reason,
+			}),
+		)
+		.await
+		.expect(200);
+	assert_eq!(
+		shop.state("production", number).await["state"],
+		"failed",
+		"the release failed"
+	);
+
+	// The sheet tells the tenant what happened, with the value hidden.
+	let sheet = shop.on("deployment", "production", number).await;
+	let sheet = sheet.expect(200);
+	assert!(
+		sheet.text.contains("the database refused the password"),
+		"{}",
+		sheet.text
+	);
+	assert!(!sheet.text.contains(SECRET), "{}", sheet.text);
+
+	// Nothing stored holds the value: the job's outcome, the deployment's
+	// lines, an event, or the audit log.
+	let found = app.find_in_every_table(SECRET).await;
+	assert!(found.is_empty(), "the secret's value is stored: {found:?}");
+}
+
 /// A sealed value opens only where it was sealed: a row copied onto another
 /// environment's secret, or changed, isn't handed to anyone. Its release
 /// fails as `secret_unavailable` before a worker is given it, and the
@@ -789,4 +838,83 @@ pub async fn a_removed_secret_never_comes_back(app: &App) {
 	// the release that got nothing.
 	let leases = SecretLease::query().all(&system).await.expect("leases");
 	assert_eq!(leases.len(), 1, "{leases:?}");
+}
+
+/// A secret the live release names, unset while the environment is
+/// suspended, stops the wake: nothing is queued and the suspension stays
+/// recorded, rather than a woken environment serving without it.
+pub async fn a_wake_refuses_a_secret_unset_while_suspended(app: &App) {
+	let shop = Shop::open(app).await;
+	set(&shop, "set_secret", "API_KEY", SECRET)
+		.await
+		.expect(200);
+	build(&shop, b"with a secret").await;
+	let release = shop.cluster.take().await;
+	assert_eq!(release["secrets"], json!({ "API_KEY": SECRET }), "{release}");
+	shop.cluster.finish(&release, applied()).await.expect(200);
+
+	// Asleep, the secret goes. A wake replays the live spec, whose secrets
+	// are read as they are now, so it refuses and queues nothing.
+	app.call(
+		"unset_secret",
+		named(&shop, "production", "API_KEY"),
+		shop.as_ana(),
+	)
+	.await
+	.expect(200);
+	let mut placement = Placement::query()
+		.filter(|row| row.removing.eq(false))
+		.one(&app.system())
+		.await
+		.expect("the placement");
+	placement.suspended_reason = Some("idle_hibernation".to_owned());
+	placement.suspended_at = Some(leptoskit_db::now());
+	placement
+		.save(&app.system())
+		.await
+		.expect("asleep");
+
+	app.call(
+		"wake_environment",
+		place(&shop, "production"),
+		shop.as_ana(),
+	)
+	.await
+	.refused(409, "secret_missing");
+	assert!(shop.cluster.claim().await.is_none(), "nothing was queued");
+	let placement = Placement::query()
+		.filter(|row| row.removing.eq(false))
+		.one(&app.system())
+		.await
+		.expect("the placement");
+	assert_eq!(
+		placement.suspended_reason.as_deref(),
+		Some("idle_hibernation")
+	);
+
+	// With the secret set again, the wake queues its resume release, and
+	// the claim reads the value that is there now.
+	set(&shop, "set_secret", "API_KEY", ROTATED)
+		.await
+		.expect(200);
+	let woken = app
+		.call(
+			"wake_environment",
+			place(&shop, "production"),
+			shop.as_ana(),
+		)
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(
+		woken,
+		json!({ "queued": true, "environment": "production" })
+	);
+	let resumed = shop.cluster.take().await;
+	assert_eq!(
+		resumed["secrets"],
+		json!({ "API_KEY": ROTATED }),
+		"{resumed}"
+	);
+	shop.cluster.finish(&resumed, applied()).await.expect(200);
 }

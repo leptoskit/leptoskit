@@ -51,22 +51,43 @@ fn connecting_an_empty_field_explains_what_to_enter() {
 #[test]
 fn connecting_a_local_address_waits_for_the_guest() {
 	let connected = Arc::new(Mutex::new(Vec::new()));
-	let mut tester = open("http://192.168.1.20:43123/_leptoskit/dev", &connected, None);
+	let mut tester = open(
+		"http://192.168.1.20:43123/_leptoskit/dev/run-token",
+		&connected,
+		None,
+	);
 	tester.tap(&Finder::text("Connect")).unwrap();
 	tester.get_by_text("Waiting for the app…").unwrap();
 	assert_eq!(
 		connected.lock().unwrap().as_slice(),
-		["http://192.168.1.20:43123/_leptoskit/dev/android/guest"]
+		["http://192.168.1.20:43123/_leptoskit/dev/run-token/android/guest"]
 	);
 }
 
 #[test]
 fn a_public_address_is_refused() {
 	let connected = Arc::new(Mutex::new(Vec::new()));
-	let mut tester = open("http://8.8.8.8:43123/_leptoskit/dev", &connected, None);
+	let mut tester = open(
+		"http://8.8.8.8:43123/_leptoskit/dev/run-token",
+		&connected,
+		None,
+	);
 	tester.tap(&Finder::text("Connect")).unwrap();
 	tester
 		.get_by_text("The address must be on this network")
+		.unwrap();
+	assert!(connected.lock().unwrap().is_empty());
+}
+
+/// The server refuses a request without the run's token, so an address
+/// without one names nothing this app can open.
+#[test]
+fn connecting_an_address_without_the_run_token_is_refused() {
+	let connected = Arc::new(Mutex::new(Vec::new()));
+	let mut tester = open("http://192.168.1.20:43123/_leptoskit/dev", &connected, None);
+	tester.tap(&Finder::text("Connect")).unwrap();
+	tester
+		.get_by_text("The address is not a leptoskit dev server")
 		.unwrap();
 	assert!(connected.lock().unwrap().is_empty());
 }
@@ -77,12 +98,12 @@ fn scanning_a_code_connects_with_its_address() {
 	let mut tester = open(
 		"",
 		&connected,
-		Some("http://10.0.2.2:9/_leptoskit/dev".into()),
+		Some("http://10.0.2.2:9/_leptoskit/dev/run-token".into()),
 	);
 	tester.tap(&Finder::text("Scan")).unwrap();
 	assert_eq!(
 		connected.lock().unwrap().as_slice(),
-		["http://10.0.2.2:9/_leptoskit/dev/android/guest"]
+		["http://10.0.2.2:9/_leptoskit/dev/run-token/android/guest"]
 	);
 }
 
@@ -103,13 +124,13 @@ fn typing_an_address_and_connecting_uses_the_current_field() {
 	tester
 		.enter_text(
 			&Finder::label("Development address"),
-			"http://192.168.1.20:43123/_leptoskit/dev",
+			"http://192.168.1.20:43123/_leptoskit/dev/run-token",
 		)
 		.unwrap();
 	tester.tap(&Finder::text("Connect")).unwrap();
 	assert_eq!(
 		connected.lock().unwrap().as_slice(),
-		["http://192.168.1.20:43123/_leptoskit/dev/android/guest"]
+		["http://192.168.1.20:43123/_leptoskit/dev/run-token/android/guest"]
 	);
 }
 

@@ -7,6 +7,7 @@
 //! `reconcile` and `revoke_worker`; and the sweeper.
 
 use std::collections::BTreeMap;
+use std::collections::HashSet;
 
 use leptoskit_auth::Organization;
 use leptoskit_cloud_runtime::DatabaseAccess;
@@ -731,10 +732,14 @@ pub(crate) async fn release_secrets(
 	let Some(deployment_id) = job.deployment_id else {
 		return Err(rpc::Error::server("a release job has no deployment"));
 	};
-	let deployment = Deployment::query()
+	// Removed since it was queued: the release fails, and nothing is leased.
+	let Some(deployment) = Deployment::query()
 		.filter(|row| row.id.eq(deployment_id))
-		.one(tx)
-		.await?;
+		.first(tx)
+		.await?
+	else {
+		return Ok(Err("its environment was removed".to_owned()));
+	};
 	let (organization, project, environment) = owners(tx, &deployment).await?;
 	let lessee = super::config::Lessee {
 		job,
@@ -992,6 +997,18 @@ async fn ensure_databases(
 			planned,
 		)
 		.await?;
+	} else if let Some(row) = super::databases::for_environment(tx, environment.id).await?
+		&& row.settings.0.size != crate::size::DatabaseSize::Shared
+	{
+		// A plan without Postgres says nothing about the dedicated
+		// CloudNativePG cluster the environment already runs: it would stay
+		// in its namespace, unmetered, until the environment is deleted.
+		return Err(rpc::Error::conflict(format!(
+			"database_tier_change: `{}` runs a dedicated Postgres instance, and leaving \
+			 `[cloud.database]` out would leave it running unmetered; keep it configured, \
+			 or ask the operator to migrate the database",
+			environment.name
+		)));
 	}
 
 	if notifications {
@@ -1336,9 +1353,10 @@ fn rollback_target(target: &Deployment, placement: Option<&Placement>) -> rpc::R
 	let known = &placement.migrations.0;
 
 	if *known != build.migrations {
+		let carried: HashSet<_> = build.migrations.iter().collect();
 		let newer: Vec<&str> = known
 			.iter()
-			.filter(|migration| !build.migrations.contains(migration))
+			.filter(|migration| !carried.contains(migration))
 			.map(|migration| migration.name.as_str())
 			.collect();
 		return unavailable(if newer.is_empty() {
@@ -1352,6 +1370,54 @@ fn rollback_target(target: &Deployment, placement: Option<&Placement>) -> rpc::R
 		});
 	}
 
+	Ok(())
+}
+
+/// `Conflict` (`rollback_unavailable`) unless `target` can be returned to:
+/// it passes [`rollback_target`], and it ran the database the environment
+/// runs now. A rollback queues the target's recorded spec, so its database
+/// must still be the shape the environment runs: a release that changed the
+/// engine, or moved managed Postgres between `shared` and a dedicated size,
+/// can only be undone by a fix forward.
+async fn refuse_rollback(
+	tx: &Tx,
+	environment: Id<Environment>,
+	target: &Deployment,
+	placement: Option<&Placement>,
+) -> rpc::Result<()> {
+	rollback_target(target, placement)?;
+	let unavailable = |why: &str| {
+		Err(rpc::Error::conflict(format!(
+			"rollback_unavailable: #{} {why}",
+			target.number
+		)))
+	};
+	let Some(live) = Deployment::query()
+		.filter(|row| row.live_environment.eq(Some(environment)))
+		.first(tx)
+		.await?
+	else {
+		return unavailable(
+			"has no live deployment to compare its database against; deploy a fix forward \
+			 instead",
+		);
+	};
+	if target.plan.0.sqlite != live.plan.0.sqlite
+		|| target.plan.0.postgres.is_some() != live.plan.0.postgres.is_some()
+		|| target
+			.plan
+			.0
+			.postgres
+			.as_ref()
+			.zip(live.plan.0.postgres.as_ref())
+			.is_some_and(|(target_database, live_database)| {
+				(target_database.size == crate::size::DatabaseSize::Shared)
+					!= (live_database.size == crate::size::DatabaseSize::Shared)
+			}) {
+		return unavailable(
+			"used a different database than what is live now; deploy a fix forward instead",
+		);
+	}
 	Ok(())
 }
 
@@ -1525,7 +1591,7 @@ pub(crate) async fn rollback(
 		.filter(|placement| placement.environment_id.eq(environment_id))
 		.first(cx.tx())
 		.await?;
-	rollback_target(&target, placement.as_ref())?;
+	refuse_rollback(cx.tx(), environment_id, &target, placement.as_ref()).await?;
 	refuse_in_flight(cx.tx(), &environment).await?;
 	super::backups::refuse_restoring(cx.tx(), &environment).await?;
 	super::billing::refuse_over_cap(cx.tx(), services.shipping(), &access.organization).await?;
@@ -1836,6 +1902,49 @@ fn rescale_processes(
 /// resources/replicas. When the environment has no live deployment yet (or
 /// already has a deployment or restore in flight, or an uncertain schema),
 /// this is a no-op and the saved scale will apply on the next deploy.
+/// A spend-cap or plan-limit suspension holds against a scale edit: it would
+/// queue a release that wakes the environment, and only the sweep's resume
+/// and `wake_environment`, which re-check the limits first, may end those.
+/// An idle hibernation is the one a release may end. The refusal is the one
+/// `wake_environment` gives, and a scale edit takes no other operation's
+/// turn.
+///
+/// # Errors
+///
+/// That refusal, or when the database fails.
+async fn refuse_suspended_scale(
+	tx: &Tx,
+	placement: &Placement,
+	environment: &Environment,
+) -> rpc::Result<()> {
+	match placement.suspended_reason.as_deref() {
+		None | Some("idle_hibernation") => {}
+		Some("spend_cap_reached") => {
+			return Err(rpc::Error::conflict(
+				"spend_cap_reached: raise the organisation's spend cap or wait for the next \
+				 billing month to resume this environment",
+			));
+		}
+		Some("plan_limit_exceeded") => {
+			return Err(rpc::Error::conflict(
+				"plan_limit_exceeded: upgrade the organisation's plan or deploy with a smaller \
+				 scale to resume this environment",
+			));
+		}
+		Some(other) => {
+			return Err(rpc::Error::conflict(format!(
+				"environment_suspended: cannot scale environment suspended for `{other}`"
+			)));
+		}
+	}
+	if super::billing::environment_has_active_job(tx, environment.id).await? {
+		return Err(rpc::Error::conflict(
+			"deployment_in_flight: another operation is already running for this environment",
+		));
+	}
+	Ok(())
+}
+
 pub(crate) async fn apply_live_scale(
 	cx: &rpc::MutationCx,
 	access: &authorize::Access,
@@ -1869,6 +1978,7 @@ pub(crate) async fn apply_live_scale(
 	else {
 		return Ok(());
 	};
+	refuse_suspended_scale(cx.tx(), &placement, environment).await?;
 	let (Some(build), Some(mut spec)) = (live.build.0.clone(), live.spec.0.clone()) else {
 		return Ok(());
 	};
@@ -2249,6 +2359,32 @@ pub(crate) async fn in_flight(
 	Ok(out)
 }
 
+/// Gives up on `environment`'s resume releases and suspends that no worker
+/// has taken, before the environment is removed: a resume nobody has taken
+/// points at rows that go away with it, and one left queued would fail its
+/// cluster's every claim for good.
+///
+/// # Errors
+///
+/// When the database fails.
+async fn abandon_queued(tx: &Tx, environment: Id<Environment>) -> rpc::Result<()> {
+	let queued = Job::query()
+		.filter(|job| {
+			job.environment_id.eq(Some(environment))
+				& (job.kind.eq(JobKind::Release) | job.kind.eq(JobKind::SuspendEnvironment))
+				& job.state.eq(JobState::Queued)
+		})
+		.all(tx)
+		.await?;
+
+	for mut job in queued {
+		job.state = JobState::Abandoned;
+		job.save(tx).await?;
+	}
+
+	Ok(())
+}
+
 /// Readies an environment for deletion, in the deleting transaction: a
 /// queued or building deployment stops (its build's worker learns it on
 /// `renew`); one migrating or rolling out, or whose release is unknown,
@@ -2307,9 +2443,11 @@ pub(crate) async fn before_removal(
 	}
 
 	// A backup, a restore, or a publish nobody has taken isn't worth taking
-	// now.
+	// now. Neither is a resume release or a suspend: both would act on rows
+	// the removal is about to take away.
 	super::backups::abandon_queued(tx, environment_id).await?;
 	super::publishing::abandon_queued(tx, environment_id).await?;
+	abandon_queued(tx, environment_id).await?;
 
 	let Some(mut placement) = Placement::query()
 		.filter(|placement| placement.environment_id.eq(environment_id))
@@ -2458,6 +2596,29 @@ pub(crate) async fn release_claimed(tx: &Tx, job: &Job, attempt: u32) -> rpc::Re
 	.await
 }
 
+/// Why a finished build may not release: the sweep suspended its placement
+/// for a spend cap or a plan limit while it ran. Queueing its release would
+/// wake the environment, and only the sweep's resume and
+/// `wake_environment`, which re-check the limits first, may end those
+/// suspensions. An idle hibernation is the one a release may end.
+async fn suspended_build_blocker(
+	tx: &Tx,
+	environment: Id<Environment>,
+) -> leptoskit_db::Result<Option<(String, Blocker)>> {
+	let placement = Placement::query()
+		.filter(|placement| placement.environment_id.eq(environment))
+		.one(tx)
+		.await?;
+	Ok(placement
+		.suspended_reason
+		.as_deref()
+		.and_then(|reason| match reason {
+			"spend_cap_reached" => Some((reason.to_owned(), Blocker::SpendCapReached)),
+			"plan_limit_exceeded" => Some((reason.to_owned(), Blocker::QuotaExceeded)),
+			_ => None,
+		}))
+}
+
 /// What a build's outcome does to its deployment. A deployment that was
 /// cancelled, or isn't building any more, keeps its state.
 ///
@@ -2489,6 +2650,25 @@ pub(crate) async fn build_finished(
 					))),
 				);
 				fail(&mut changing, Stage::Building, Blocker::BuildFailed)?;
+				changing.save(tx).await?;
+				return Ok(());
+			}
+
+			// The deployment fails where it stands, with the blocker `deploy`
+			// refuses with, instead of queueing a release past the
+			// suspension.
+			if let Some((reason, blocker)) =
+				suspended_build_blocker(tx, changing.row.environment_id).await?
+			{
+				changing.stamp(
+					&LineKind::Server,
+					Stamp::Failed,
+					Some(detail(&format!(
+						"the environment is suspended for `{reason}`; nothing deploys until it \
+						 resumes"
+					))),
+				);
+				fail(&mut changing, Stage::Building, blocker)?;
 				changing.save(tx).await?;
 				return Ok(());
 			}
@@ -2671,19 +2851,20 @@ async fn built(
 	let carried = &output.migrations;
 
 	if carried.len() < known.len() || carried[..known.len()] != known[..] {
+		let applied: HashSet<_> = carried.iter().collect();
 		let missing: Vec<&str> = known
 			.iter()
-			.filter(|migration| !carried.contains(migration))
+			.filter(|migration| !applied.contains(migration))
 			.map(|migration| migration.name.as_str())
 			.collect();
 		let why = if missing.is_empty() {
 			"this build's migrations don't start with the ones the database has applied".to_owned()
 		} else {
-			format!(
+			detail(&format!(
 				"the database has migrations this build doesn't know ({}); its server would \
 				 refuse to start",
 				missing.join(", ")
-			)
+			))
 		};
 		changing.stamp(&LineKind::Migrations, Stamp::Failed, Some(why));
 		fail(&mut changing, Stage::Migrating, Blocker::SchemaIncompatible)?;
@@ -2712,11 +2893,11 @@ async fn built(
 		changing.stamp(
 			&LineKind::Migrations,
 			Stamp::Working,
-			Some(format!(
+			Some(detail(&format!(
 				"the new server applies {} as it starts, before it answers `/readyz`: {}",
 				plural(pending.len(), "migration"),
 				pending.join(", ")
-			)),
+			))),
 		);
 		MigrationStep::AtStartup {
 			history: history(carried),
@@ -2800,7 +2981,8 @@ async fn database_steps(
 /// Queues a `Release` job that re-applies `live`'s saved [`ReleaseSpec`] so a
 /// suspended environment wakes back up with its database, notifications,
 /// routes, and leased secrets intact. Returns `false` if `live` has no saved
-/// spec to replay.
+/// spec to replay, or a secret the spec names is no longer kept, so the
+/// caller leaves the suspension recorded rather than waking nothing.
 ///
 /// # Errors
 ///
@@ -2813,7 +2995,7 @@ pub(crate) async fn queue_resume_release(
 	placement: &Placement,
 	live: &Deployment,
 ) -> rpc::Result<bool> {
-	let Some(spec) = live.spec.0.clone() else {
+	let Some(mut spec) = live.spec.0.clone() else {
 		return Ok(false);
 	};
 	let cluster_id = placement.cluster_id;
@@ -2828,6 +3010,25 @@ pub(crate) async fn queue_resume_release(
 		cluster.facts.0.postgres.as_ref(),
 	)
 	.await?;
+	// The spec's secrets are read as they are now, when the release is
+	// claimed: a name the environment no longer keeps would wake nothing.
+	let missing = missing_secrets(
+		tx,
+		environment.id,
+		&spec,
+		database.is_some(),
+		notifications.is_some(),
+	)
+	.await?;
+	if !missing.is_empty() {
+		return Ok(false);
+	}
+	// The routes as recorded, less any custom domain the environment no
+	// longer holds: it may be someone else's by now.
+	let held = super::domains::for_release(tx, environment.id).await?;
+	spec.routes
+		.retain(|route| route.hostname == placement.hostname || held.contains(&route.hostname));
+	super::domains::routing(tx, environment.id, &held).await?;
 	let deployment_number = number(live.number);
 	jobs::queue(
 		tx,
@@ -2943,6 +3144,32 @@ pub(crate) async fn wake_environment(
 		&live,
 	)
 	.await?;
+	// A resume release replays the live spec, and its secrets are read as
+	// they are now: one the environment no longer keeps would wake nothing.
+	if let Some(spec) = live.spec.0.as_ref() {
+		let missing = missing_secrets(
+			cx.tx(),
+			environment_id,
+			spec,
+			live.plan.0.postgres.is_some(),
+			live.plan.0.notifications.is_some(),
+		)
+		.await?;
+		if !missing.is_empty() {
+			return Err(rpc::Error::conflict(format!(
+				"secret_missing: waking `{}` requires {} that it no longer has: {}. Set {} again, \
+				 or deploy instead",
+				environment.name,
+				if missing.len() == 1 {
+					"a secret"
+				} else {
+					"secrets"
+				},
+				missing.join(", "),
+				if missing.len() == 1 { "it" } else { "them" },
+			)));
+		}
+	}
 	refuse_in_flight(cx.tx(), &environment).await?;
 	if super::billing::environment_has_active_job(cx.tx(), environment_id).await? {
 		return Err(rpc::Error::conflict(
@@ -3074,11 +3301,36 @@ pub(crate) async fn release_finished(
 		return Ok(());
 	};
 
+	let environment_id = changing.row.environment_id;
+
+	// A resume release re-applies the spec its deployment already went live
+	// with, so there is no state left to move: applying it still settles
+	// the domains it routed, and its notifications.
+	if changing.state() == DeploymentState::Live {
+		if let (ReleaseOutcome::Applied, StoredInput::Release(input)) = (outcome, &job.input.0) {
+			let routed: std::collections::BTreeSet<&str> = input
+				.spec
+				.0
+				.routes
+				.iter()
+				.map(|route| route.hostname.as_str())
+				.collect();
+			super::domains::released(tx, environment_id, &routed).await?;
+			super::notifications::released(
+				tx,
+				environment_id,
+				changing.row.plan.0.notifications.is_some(),
+				job,
+			)
+			.await?;
+		}
+		return Ok(());
+	}
+
 	if changing.state() != DeploymentState::RollingOut {
 		return Ok(());
 	}
 
-	let environment_id = changing.row.environment_id;
 	let mut placement = Placement::query()
 		.filter(|placement| placement.environment_id.eq(environment_id))
 		.one(tx)
@@ -3152,9 +3404,19 @@ pub(crate) async fn release_finished(
 			)
 			.await?;
 
-			// A newly applied release wakes any previously suspended placement.
-			placement.suspended_reason = None;
-			placement.suspended_at = None;
+			// A newly applied release wakes any previously suspended
+			// placement, but only one a release was allowed to end: an idle
+			// hibernation. A spend-cap or plan-limit suspension belongs to the
+			// sweep's resume and `wake_environment`, which re-check the limits
+			// before queueing a resume.
+			if placement
+				.suspended_reason
+				.as_deref()
+				.is_none_or(|reason| reason == "idle_hibernation")
+			{
+				placement.suspended_reason = None;
+				placement.suspended_at = None;
+			}
 
 			if changing.row.rollback_of.is_none() {
 				if let Some(build) = changing.row.build.0.as_ref() {

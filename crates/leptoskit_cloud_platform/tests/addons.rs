@@ -494,6 +494,157 @@ fn full_stack_emits_control_plane_workers_and_ordered_up_plan() {
 	assert!(pos("60-workers-") < pos("deployment/cluster-worker"));
 }
 
+/// The generated control plane carries a price catalogue: it refuses to
+/// start without one, so a generated deployment may not boot uncapped.
+#[test]
+fn the_generated_control_plane_carries_a_price_catalogue() {
+	let config = PlatformConfig::parse(include_str!("../examples/full-stack.toml")).unwrap();
+	let docs: Vec<Value> = addons::generate(&config)
+		.unwrap()
+		.values()
+		.map(|content| serde_json::from_str(content).unwrap())
+		.collect();
+	let find = |kind: &str, name: &str| {
+		docs.iter()
+			.find(|d| {
+				d["kind"] == kind
+					&& d["metadata"]["name"] == name
+					&& d["metadata"]["namespace"] == "leptoskit-cloud-control"
+			})
+			.unwrap_or_else(|| panic!("{kind}/{name} in leptoskit-cloud-control"))
+	};
+
+	let catalogue = find("ConfigMap", "control-price-catalogue");
+	let shipped: Value =
+		serde_json::from_str(catalogue["data"]["catalogue.json"].as_str().unwrap())
+			.expect("a catalogue");
+	assert!(
+		shipped["plans"]
+			.as_array()
+			.is_some_and(|plans| plans.iter().any(|plan| plan["id"] == "hobby")),
+		"{shipped}"
+	);
+
+	let deployment = find("Deployment", "control");
+	let pod = &deployment["spec"]["template"]["spec"];
+	assert_eq!(
+		pod["volumes"],
+		serde_json::json!([
+			{"name": "price-catalogue", "configMap": {"name": "control-price-catalogue"}}
+		])
+	);
+	let container = &pod["containers"][0];
+	assert_eq!(
+		container["volumeMounts"],
+		serde_json::json!([
+			{"name": "price-catalogue", "mountPath": "/etc/leptoskit", "readOnly": true}
+		])
+	);
+	let env = container["env"].as_array().unwrap();
+	let named = |name: &str| {
+		env.iter()
+			.find(|entry| entry["name"] == name)
+			.unwrap_or_else(|| panic!("{name} in the control plane's env"))
+			.clone()
+	};
+	assert_eq!(
+		named("LEPTOSKIT_CLOUD_PRICE_CATALOGUE"),
+		serde_json::json!({
+			"name": "LEPTOSKIT_CLOUD_PRICE_CATALOGUE",
+			"value": "/etc/leptoskit/catalogue.json"
+		})
+	);
+}
+
+/// The operator's own catalogue is mounted instead of the shipped one.
+#[test]
+fn the_control_plane_mounts_the_operators_own_catalogue() {
+	let mut config = PlatformConfig::parse(include_str!("../examples/full-stack.toml")).unwrap();
+	config.control_plane.as_mut().unwrap().price_catalogue = Some(
+		r#"{"currency":"eur","plans":[{"id":"hobby","name":"Hobby","monthly":100}]}"#.to_owned(),
+	);
+	let docs: Vec<Value> = addons::generate(&config)
+		.unwrap()
+		.values()
+		.map(|content| serde_json::from_str(content).unwrap())
+		.collect();
+	let catalogue = docs
+		.iter()
+		.find(|d| d["kind"] == "ConfigMap" && d["metadata"]["name"] == "control-price-catalogue")
+		.expect("the catalogue ConfigMap");
+	let mounted: Value =
+		serde_json::from_str(catalogue["data"]["catalogue.json"].as_str().unwrap())
+			.expect("a catalogue");
+	assert_eq!(mounted["currency"], "eur");
+}
+
+/// A price catalogue that isn't one is refused before anything is written.
+#[test]
+fn a_control_plane_catalogue_must_be_valid_json_with_plans() {
+	let base = include_str!("../examples/full-stack.toml");
+	for (bad, problem) in [
+		("not json", "must be price catalogue JSON"),
+		(r#"{"currency":"usd"}"#, "must offer plans"),
+	] {
+		let mut config = PlatformConfig::parse(base).unwrap();
+		config.control_plane.as_mut().unwrap().price_catalogue = Some(bad.to_owned());
+		let error = config.validate().expect_err(problem);
+		assert!(error.to_string().contains(problem), "{error}");
+	}
+}
+
+/// A catalogue is a whole JSON document, not one bounded literal: the
+/// configuration takes one longer than the other strings allow, written in
+/// the operator's TOML.
+#[test]
+fn a_control_plane_takes_a_whole_catalogue_in_its_toml() {
+	// A realistic catalogue is far past the 256 characters every other
+	// configuration string is bounded at, and is JSON, as the control plane
+	// reads it.
+	let catalogue = r#"{
+  "currency": "usd",
+  "plans": [
+    {
+      "id": "hobby", "name": "Hobby", "monthly": 0,
+      "limits": { "organizations": 1, "projects": 2, "custom_domains": 0,
+                  "max_size": "xs", "max_replicas": 1, "require_sleep": true }
+    },
+    {
+      "id": "pro", "name": "Pro", "monthly": 2900, "included_usage": 1000,
+      "spend_cap": 5000,
+      "limits": { "custom_domains": 20, "max_size": "l", "max_replicas": 10 }
+    }
+  ],
+  "meters": {
+    "build_minutes_linux": { "minor": 10 },
+    "compute_seconds_xs": { "minor": 1, "per": 100 }
+  }
+}"#;
+	let config_text = include_str!("../examples/full-stack.toml").replace(
+		"[control_plane]\n",
+		&format!("[control_plane]\nprice_catalogue = '''{catalogue}'''\n"),
+	);
+	assert!(config_text != include_str!("../examples/full-stack.toml"));
+	let config = PlatformConfig::parse(&config_text).expect("a configuration with a catalogue");
+	let docs: Vec<Value> = addons::generate(&config)
+		.unwrap()
+		.values()
+		.map(|content| serde_json::from_str(content).unwrap())
+		.collect();
+	let mounted = docs
+		.iter()
+		.find(|d| d["kind"] == "ConfigMap" && d["metadata"]["name"] == "control-price-catalogue")
+		.expect("the catalogue ConfigMap");
+	let mounted: Value = serde_json::from_str(mounted["data"]["catalogue.json"].as_str().unwrap())
+		.expect("a catalogue");
+	assert_eq!(mounted["currency"], "usd");
+	assert!(
+		mounted["plans"]
+			.as_array()
+			.is_some_and(|plans| plans.iter().any(|plan| plan["id"] == "hobby"))
+	);
+}
+
 #[test]
 fn a_notifications_image_runs_the_clusters_hub_and_tells_its_worker() {
 	let config = PlatformConfig::parse(include_str!("../examples/full-stack.toml")).unwrap();
@@ -950,7 +1101,7 @@ fn assert_scale_1m_cluster_workloads(cluster_key: &str, docs: &[Value]) {
 		}));
 
 		// Build worker StatefulSet on clusters with build nodes uses
-		// external-microvm.
+		// hardened-container.
 		let build_worker = docs
 			.iter()
 			.find(|d| d["kind"] == "StatefulSet" && d["metadata"]["name"] == "build-worker")
@@ -962,7 +1113,7 @@ fn assert_scale_1m_cluster_workloads(cluster_key: &str, docs: &[Value]) {
 		);
 		assert_eq!(
 			build_worker["spec"]["template"]["spec"]["containers"][0]["env"][0]["value"],
-			"external-microvm"
+			"hardened-container"
 		);
 	}
 }
@@ -1029,6 +1180,27 @@ fn traefik_replicas_and_hardened_build_sandbox_profile() {
 		bw["spec"]["template"]["spec"]["containers"][0]["env"][0]["value"],
 		"hardened-container"
 	);
+}
+
+#[test]
+fn external_microvm_build_sandbox_profile_is_refused_as_undelivered() {
+	use leptoskit_cloud_platform::config::BuildSandboxProfile;
+
+	let mut config = PlatformConfig::parse(include_str!("../examples/full-stack.toml")).unwrap();
+	config.scaling.build_sandbox_profile = BuildSandboxProfile::ExternalMicroVm;
+
+	// Nothing ships a microVM runner in the build-worker image, so the
+	// profile would generate build workers that run tenant builds
+	// unsandboxed: validation must refuse it by name instead.
+	let refused = config
+		.validate()
+		.expect_err("external-microvm must be refused");
+	assert!(
+		refused.to_string().contains("external-microvm")
+			&& refused.to_string().contains("unsandboxed"),
+		"{refused}"
+	);
+	assert!(addons::generate(&config).is_err());
 }
 
 #[test]

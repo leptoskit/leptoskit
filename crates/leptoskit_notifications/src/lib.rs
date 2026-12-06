@@ -478,6 +478,27 @@ pub struct Wake {
 	pub created_at: leptoskit_db::Timestamp,
 }
 
+/// One row per person an erasure has begun on. It is the hold the
+/// service's own background jobs read before they write: a wake job or a
+/// fanout batch whose people were read before [`forget_person`] committed
+/// would otherwise bring the person's rows back after it, so the jobs
+/// check this marker inside their write and skip anyone it names.
+///
+/// The row holds the identifier and nothing else — an erasure that
+/// promises to forget everything must not keep a dossier behind. It goes
+/// when one of the acts that makes a person known names them again: a
+/// subscription, attributes, a push enrollment, a category preference,
+/// or a send that names them.
+#[table(name = "forgotten_people", unique(person))]
+pub struct ForgottenPerson {
+	pub id: leptoskit_db::Id<Self>,
+	/// Whose erasure holds the jobs back. This identifier is the only
+	/// thing the row keeps.
+	pub person: uuid::Uuid,
+	#[db(created_at)]
+	pub forgotten_at: leptoskit_db::Timestamp,
+}
+
 leptoskit_db::export_schema!();
 
 /// Every migration, embedded for the service to apply when it starts.
@@ -1394,6 +1415,14 @@ pub(crate) async fn send_write(
 	if let SendTarget::Recipients(named) = &target {
 		let recipients: std::collections::BTreeSet<uuid::Uuid> = named.iter().copied().collect();
 		let targeted = recipients.len().try_into().unwrap_or(u32::MAX);
+
+		// Naming a person in a send is the app's own later act, the one
+		// an erasure's hold ends at: it lifts the marker, so this send's
+		// rows and wakes reach them.
+		ForgottenPerson::query()
+			.filter(|marker| marker.person.in_list(recipients.iter().copied()))
+			.delete(cx.tx())
+			.await?;
 
 		match service::write_send(cx.tx(), &idempotency_key, &intent, targeted, &spec).await {
 			Ok(()) => {}

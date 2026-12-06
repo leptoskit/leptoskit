@@ -6,6 +6,7 @@
 use leptoskit_cloud::domains::MAX_DOMAINS;
 use leptoskit_cloud::tables::AuditEvent;
 use leptoskit_cloud::tables::Domain;
+use leptoskit_cloud::tables::Placement;
 use serde_json::Value;
 use serde_json::json;
 
@@ -663,4 +664,72 @@ pub async fn a_hostname_is_held_while_the_cluster_may_route_it(app: &App) {
 		.expect(200);
 	let rows = Domain::query().all(&app.system()).await.expect("domains");
 	assert_eq!(rows.len(), 2, "{rows:?}");
+}
+
+/// Suspends the shop's production the way the sweeper records an idle
+/// hibernation, so a wake has a resume release to queue.
+async fn asleep(shop: &Shop<'_>) {
+	let mut placement = Placement::query()
+		.filter(|row| row.removing.eq(false))
+		.one(&shop.app.system())
+		.await
+		.expect("the placement");
+	placement.suspended_reason = Some("idle_hibernation".to_owned());
+	placement.suspended_at = Some(leptoskit_db::now());
+	placement
+		.save(&shop.app.system())
+		.await
+		.expect("asleep");
+}
+
+/// A domain detached while the environment is suspended stays out of the
+/// resume release a wake queues: it routes only the hostnames the
+/// environment still holds, and applying it completes the detach, so the
+/// hostname is free for whoever it moved to.
+pub async fn a_resume_release_leaves_out_a_domain_detached_while_suspended(app: &App) {
+	let shop = Shop::open(app).await;
+	let (mallory, rival_org) = rival(app).await;
+	let mallory = As::Session(&mallory);
+
+	verified(&shop, HOSTNAME).await;
+	let (_, serving) = release(&shop, b"asleep").await;
+	shop.cluster.finish(&serving, applied()).await.expect(200);
+
+	// Detached while it serves, then the environment falls asleep: the row
+	// is removing, and nothing runs to take it off the cluster.
+	on(&shop, "detach_domain", HOSTNAME).await.expect(200);
+	assert_eq!(listed(&shop).await[0]["status"], "removing");
+	asleep(&shop).await;
+
+	// Waking queues a resume release, and it routes the hostname the cloud
+	// gave and nothing else.
+	let woken = app
+		.call("wake_environment", place(&shop.org, "notes"), shop.as_ana())
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(
+		woken,
+		json!({ "queued": true, "environment": "production" })
+	);
+	let resumed = shop.cluster.take().await;
+	assert_eq!(resumed["input"]["kind"], "release", "{resumed}");
+	assert_eq!(routes(&resumed).len(), 1, "{resumed}");
+	assert!(
+		routes(&resumed).iter().all(|(host, _)| host != HOSTNAME),
+		"{resumed}"
+	);
+
+	// Applied, the resume release completes the detach: the hostname's row
+	// is gone, and it is Mallory's to take and verify again.
+	shop.cluster.finish(&resumed, applied()).await.expect(200);
+	assert_eq!(listed(&shop).await, json!([]));
+	let theirs = app
+		.call("attach_domain", named(&rival_org, "blog", HOSTNAME), mallory)
+		.await;
+	publish(app, &theirs.expect(200).json());
+	let verified = app
+		.call("verify_domain", named(&rival_org, "blog", HOSTNAME), mallory)
+		.await;
+	assert_eq!(verified.expect(200).json()["status"], "verified");
 }

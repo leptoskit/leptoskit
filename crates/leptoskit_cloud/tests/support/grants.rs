@@ -941,6 +941,141 @@ pub async fn an_invite_gives_its_plan_once_and_never_over_another(app: &App, til
 	assert_eq!(app.find_in_every_table(&code).await, Vec::<String>::new());
 }
 
+/// A personal owner a co-owner has removed, or demoted below owner, must not
+/// reach their former organisation through `redeem_cloud_invite`: the
+/// organisation's `personal_owner` marker outlives their membership, but the
+/// redemption is refused, discloses nothing about the organisation, and
+/// changes nothing on it. Its current owner still redeems.
+#[expect(
+	clippy::cognitive_complexity,
+	reason = "a scenario is one story, read top to bottom; its asserts are what count"
+)]
+pub async fn a_removed_or_demoted_personal_owner_cannot_redeem_an_invite(app: &App) {
+	let ops = shipping::operator(app).await;
+	let (plain, _) = issue(app, &ops, json!({ "max_uses": 5 })).await;
+	let (plan_code, plan_invite) = issue(
+		app,
+		&ops,
+		json!({ "plan": "hobby", "plan_days": 7, "max_uses": 5, "note": "plan invite" }),
+	)
+	.await;
+	let plan_id = plan_invite["id"].as_str().expect("an id").to_owned();
+
+	// Once removed, then once demoted: each way of losing the organisation
+	// refuses redemption the same way.
+	for (email, take_away, refused_with) in [
+		(
+			"removed-owner@example.com",
+			None,
+			"personal_organization_unavailable",
+		),
+		(
+			"demoted-owner@example.com",
+			Some("viewer"),
+			"insufficient_role",
+		),
+	] {
+		let alice = app.sign_in(email).await;
+		let made = app
+			.call(
+				"redeem_cloud_invite",
+				json!({ "code": plain }),
+				As::Session(&alice),
+			)
+			.await
+			.expect(200)
+			.json();
+		let org = made["slug"].as_str().expect("a slug").to_owned();
+		assert_eq!(
+			subscription(app, &org, As::Session(&alice)).await["grant"]["trial"],
+			true,
+			"{org} started its trial"
+		);
+
+		// A co-owner takes the organisation away: removed, or made a viewer.
+		let bob = app
+			.join(As::Session(&alice), &org, &format!("co-{email}"), "owner")
+			.await;
+		let alice_account = app.account(As::Session(&alice)).await;
+		match take_away {
+			None => {
+				app.call(
+					"remove_member",
+					json!({ "organization": org, "account": alice_account }),
+					As::Session(&bob),
+				)
+				.await
+				.expect(200);
+			}
+			Some(role) => {
+				app.call(
+					"set_member_role",
+					json!({ "organization": org, "account": alice_account, "role": role }),
+					As::Session(&bob),
+				)
+				.await
+				.expect(200);
+			}
+		}
+
+		// Replaying her own invite is refused and names nothing of the
+		// organisation it once made.
+		let replay = app
+			.call(
+				"redeem_cloud_invite",
+				json!({ "code": plain }),
+				As::Session(&alice),
+			)
+			.await;
+		replay.refused(403, refused_with);
+		assert!(
+			!replay.message().contains(org.as_str()) && !replay.message().contains("hobby"),
+			"the refusal disclosed the organisation: {}",
+			replay.text
+		);
+
+		// A plan invite reaches nothing: the organisation's plan stands, and
+		// no use of the code is burned.
+		let before = subscription(app, &org, As::Session(&bob)).await;
+		let refused_plan = app
+			.call(
+				"redeem_cloud_invite",
+				json!({ "code": plan_code }),
+				As::Session(&alice),
+			)
+			.await;
+		refused_plan.refused(403, refused_with);
+		assert!(
+			!refused_plan.message().contains(org.as_str()),
+			"the refusal disclosed the organisation: {}",
+			refused_plan.text
+		);
+		let after = subscription(app, &org, As::Session(&bob)).await;
+		assert_eq!(after["plan"], before["plan"], "{after}");
+		assert_eq!(after["grant"], before["grant"], "{after}");
+		assert_eq!(uses(app, &plan_id).await, 0, "no use was burned");
+	}
+
+	// The organisation's current owner redeems the plan invite as usual, and
+	// it is applied to their organisation.
+	let owner = app.sign_in("co-removed-owner@example.com").await;
+	let given = app
+		.call(
+			"redeem_cloud_invite",
+			json!({ "code": plan_code }),
+			As::Session(&owner),
+		)
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(given["role"], "owner", "{given}");
+	let org = given["slug"].as_str().expect("a slug").to_owned();
+	let summary = subscription(app, &org, As::Session(&owner)).await;
+	assert_eq!(summary["plan"], "hobby", "{summary}");
+	assert_eq!(summary["grant"]["trial"], false, "{summary}");
+	assert_eq!(uses(app, &plan_id).await, 1);
+}
+
 /// `id` as a literal of `db`'s dialect.
 fn id_literal(db: &leptoskit_db::Db, id: uuid::Uuid) -> String {
 	match db.dialect() {

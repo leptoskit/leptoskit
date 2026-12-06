@@ -962,6 +962,27 @@ pub fn catalogue_with_no_pushes_in_pro() -> leptoskit_cloud::pricing::Catalogue 
 	.expect("a catalogue")
 }
 
+/// [`catalogue`] that prices `hobby` alone: nothing else has a price.
+pub fn catalogue_with_hobby_alone() -> leptoskit_cloud::pricing::Catalogue {
+	leptoskit_cloud::server::catalogue_from_json(
+		r#"{
+			"currency": "usd",
+			"plans": [
+				{
+					"id": "hobby", "name": "Hobby", "monthly": 0,
+					"allowances": { "build_minutes_linux": 1000, "notification_pushes": 10 }
+				}
+			],
+			"meters": {
+				"build_minutes_linux": { "minor": 10 },
+				"compute_seconds_xs": { "minor": 0 },
+				"notification_pushes": { "minor": 10, "per": 1000 }
+			}
+		}"#,
+	)
+	.expect("a catalogue")
+}
+
 /// On a plan that includes no pushes, held by grant with nothing paying
 /// for it, pushes are stopped from the first moment of every month, before
 /// anything is pushed that month. Back on a plan that includes some, they
@@ -1031,6 +1052,46 @@ pub async fn a_plan_that_includes_no_pushes_stops_them_from_the_start_of_the_mon
 		.expect(200);
 	assert_eq!(ask(&hub, known.clone()).await["paused"], json!([]));
 	assert_eq!(summary(&shop, "production").await["pushes_paused"], false);
+}
+
+/// An organisation whose pushes reached its plan's allowance, and that then
+/// moves to a plan the catalogue doesn't have, stays stopped: nothing prices
+/// what its pushes would cost, and every other gate refuses it. Run with
+/// [`catalogue_with_hobby_alone`].
+pub async fn a_plan_the_catalogue_dropped_stops_pushes(app: &App) {
+	let shop = Shop::open(app).await;
+	with_hub(&shop, "eu-one").await;
+	ship(&shop, "production", b"first", with_notifications()).await;
+	let tenant = summary(&shop, "production").await["tenant"]
+		.as_str()
+		.expect("a tenant")
+		.to_owned();
+	let hub = hub(&shop, "eu-one").await;
+	let answer = ask(&hub, json!([])).await;
+	let version = answer["changed"][0]["version"].clone();
+	let known = json!([{ "tenant": tenant, "version": version }]);
+
+	// At the free plan's allowance, its pushes stop.
+	hub.call(
+		"report_notifications",
+		json!({
+			"usage": [{ "tenant": tenant, "after": Value::Null, "until": "c1", "pushes": 10 }],
+		}),
+	)
+	.await
+	.expect(200);
+	assert_eq!(ask(&hub, known.clone()).await["paused"], json!([tenant]));
+	assert_eq!(summary(&shop, "production").await["pushes_paused"], true);
+
+	// On a plan the catalogue doesn't list, they stay stopped: the missing
+	// price doesn't free them.
+	super::billing::put_on(&shop, "pro").await;
+	assert_eq!(ask(&hub, known.clone()).await["paused"], json!([tenant]));
+	assert_eq!(summary(&shop, "production").await["pushes_paused"], true);
+
+	// Back on a plan the catalogue has, the allowance decides as before.
+	super::billing::put_on(&shop, "hobby").await;
+	assert_eq!(ask(&hub, known.clone()).await["paused"], json!([tenant]));
 }
 
 /// The bill's line for hosted pushes.

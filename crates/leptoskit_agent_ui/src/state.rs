@@ -159,13 +159,18 @@ impl Store {
 	}
 
 	/// The current value of every variable, formulas evaluated.
-	pub(crate) fn snapshot(&self, fuel: usize, max_list: usize) -> BTreeMap<String, Value> {
+	pub(crate) fn snapshot(
+		&self,
+		fuel: usize,
+		max_list: usize,
+		max_bytes: usize,
+	) -> BTreeMap<String, Value> {
 		let names: Vec<String> = self.lock().keys().cloned().collect();
 
 		names
 			.into_iter()
 			.filter_map(|name| {
-				let mut budget = Budget::new(fuel, max_list);
+				let mut budget = Budget::new(fuel, max_list, max_bytes);
 				let value = self.variable(&name, &mut budget).ok().flatten()?;
 				Some((name, value))
 			})
@@ -229,7 +234,7 @@ mod tests {
 	use super::*;
 
 	fn eval(store: &Store, source: &str) -> Result<Value, FormulaError> {
-		Expr::parse(source)?.eval(store, &mut Budget::new(10_000, 1000))
+		Expr::parse(source)?.eval(store, &mut Budget::new(10_000, 1000, 100_000))
 	}
 
 	#[test]
@@ -354,7 +359,7 @@ mod tests {
 			store.inputs(),
 			BTreeMap::from([("rent".to_owned(), Value::Number(1800.0))])
 		);
-		let snapshot = store.snapshot(10_000, 1000);
+		let snapshot = store.snapshot(10_000, 1000, 100_000);
 		assert_eq!(snapshot.get("income"), Some(&Value::Number(5000.0)));
 		assert_eq!(snapshot.get("left"), Some(&Value::Number(3200.0)));
 

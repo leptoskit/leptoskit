@@ -2,9 +2,12 @@
 //! plans' limits.
 //!
 //! Everything here reads the operator's price catalogue. A control plane
-//! without one, or an organisation whose plan the catalogue doesn't have,
-//! is *unpriced*: usage is still counted and shown, and nothing is capped
-//! or limited, because nothing says what the cap or the limit would be.
+//! without one runs only because its operator opted in, and there usage is
+//! counted and shown, and nothing is capped or limited, because nothing
+//! says what the cap or the limit would be. An organisation whose plan the
+//! catalogue doesn't have is unpriced too, and the gates refuse it instead,
+//! so a plan dropped from the catalogue can't quietly uncap the
+//! organisations that were on it.
 
 use std::collections::HashMap;
 
@@ -86,7 +89,34 @@ fn priced<'s>(
 	Ok((catalogue, plan))
 }
 
-/// The limits of `organization`'s plan, when it is priced.
+/// Whether the gates refuse `organization` because nothing prices it: a
+/// catalogue without the organisation's plan refuses, so a dropped plan
+/// can't quietly uncap the organisations that were on it, while a control
+/// plane without a catalogue at all only runs because its operator opted
+/// in, and the gates stay open there. One without either never starts.
+fn refuse_unpriced(shipping: &Shipping, organization: &Org) -> Result<(), String> {
+	if shipping.catalogue.is_none() {
+		// The control plane runs without a catalogue because its operator
+		// opted in, whatever went looking for a price.
+		return Ok(());
+	}
+	priced(shipping, organization).map(|_| ())
+}
+
+/// [`refuse_unpriced`]'s refusal, as a `Forbidden` answer naming the way
+/// out: a plan the catalogue has, or its price restored.
+fn unpriced_error(shipping: &Shipping, organization: &Org) -> Option<rpc::Error> {
+	let reason = refuse_unpriced(shipping, organization).err()?;
+	Some(rpc::Error::forbidden(format!(
+		"unpriced: {reason}; nothing new until the organisation is on a plan the price \
+		 catalogue has"
+	)))
+}
+
+/// The limits of `organization`'s plan, when it is priced. The gates refuse
+/// an unpriced organisation through [`refuse_unpriced`] first, so `None`
+/// here only means the whole control plane runs without a catalogue, which
+/// its operator opted into.
 fn limits(shipping: &Shipping, organization: &Org) -> Option<Limits> {
 	priced(shipping, organization)
 		.ok()
@@ -165,6 +195,9 @@ struct CapBasis {
 	/// Whether it holds a plan grant while no subscription runs: then
 	/// nobody pays for usage beyond what a priced plan includes.
 	unbilled: bool,
+	/// Whether usage beyond what the plan includes is invoiced under the
+	/// current configuration for this account's billing provider.
+	metered: bool,
 }
 
 /// Whether nothing pays for usage beyond what `plan` includes: it costs
@@ -177,20 +210,32 @@ fn nothing_pays(plan: &Plan, basis: CapBasis) -> bool {
 
 /// The cap in force on `plan` for an organisation with `basis`, and
 /// whether it is the organisation's own. When nothing pays for more
-/// ([`nothing_pays`]), the cap is zero whatever anyone set.
+/// ([`nothing_pays`]), the cap is zero whatever anyone set. When metered
+/// billing is off for the account's provider, an own cap never exceeds
+/// the plan's own: nothing invoices what comes after it.
 fn effective_cap(plan: &Plan, basis: CapBasis) -> (Option<u64>, bool) {
 	if nothing_pays(plan, basis) {
 		return (Some(0), false);
 	}
 
 	match basis.own.and_then(|cap| u64::try_from(cap).ok()) {
-		Some(cap) => (Some(cap), true),
+		Some(cap) => {
+			if !basis.metered
+				&& let Some(most) = plan.spend_cap
+				&& cap > most
+			{
+				(Some(most), false)
+			} else {
+				(Some(cap), true)
+			}
+		}
 		None => (plan.spend_cap, false),
 	}
 }
 
 async fn cap_basis(
 	db: &impl leptoskit_db::Read,
+	shipping: &Shipping,
 	organization: Id<Organization>,
 ) -> leptoskit_db::Result<CapBasis> {
 	let account = BillingAccount::query()
@@ -202,6 +247,7 @@ async fn cap_basis(
 	Ok(CapBasis {
 		own: account.as_ref().and_then(|row| row.spend_cap),
 		unbilled: granted && !account.as_ref().is_some_and(super::plans::pays),
+		metered: metered_billing(shipping, account.as_ref()),
 	})
 }
 
@@ -487,7 +533,7 @@ pub(crate) async fn usage(
 				catalogue,
 				plan,
 				total.clone(),
-				cap_basis(cx.db(), organization_id).await?,
+				cap_basis(cx.db(), services.shipping(), organization_id).await?,
 			);
 			charge(
 				cx.db(),
@@ -563,7 +609,7 @@ pub(crate) async fn set_spend_cap(
 	let (_, plan) = priced(services.shipping(), &organization)
 		.map_err(|reason| rpc::Error::conflict(format!("unpriced: {reason}")))?;
 	let organization_id = organization.id;
-	let basis = cap_basis(cx.tx(), organization_id).await?;
+	let basis = cap_basis(cx.tx(), services.shipping(), organization_id).await?;
 
 	if nothing_pays(plan, basis) && cap.is_some_and(|cap| cap > 0) {
 		return Err(rpc::Error::forbidden(if plan.is_free() {
@@ -663,7 +709,9 @@ pub(crate) async fn set_spend_cap(
 /// `notification_pushes` allowance, with that allowance used: an allowance
 /// of zero is used from the month's first moment, before any push is
 /// counted. A subscription pays for pushes past its plan's allowance, and a
-/// plan that lists none isn't stopped; an unpriced organisation never is.
+/// plan that lists none isn't stopped. An organisation near the allowance
+/// whose plan the catalogue doesn't have is stopped, as the gates refuse it;
+/// one on a control plane without a catalogue never is.
 ///
 /// # Errors
 ///
@@ -733,6 +781,13 @@ pub(crate) async fn pushes_stopped(
 
 	for organization in near {
 		let pushed = pushed.get(&organization.id).copied().unwrap_or_default();
+		// Nothing prices what a plan the catalogue dropped would cost, so
+		// its pushes stop here too, as every gate refuses it.
+		if refuse_unpriced(shipping, &organization).is_err() {
+			stopped.insert(organization.id);
+			continue;
+		}
+
 		let Ok((_, plan)) = priced(shipping, &organization) else {
 			continue;
 		};
@@ -741,7 +796,7 @@ pub(crate) async fn pushes_stopped(
 			.allowances
 			.get(&Meter::NotificationPushes)
 			.is_some_and(|allowance| pushed >= *allowance)
-			&& nothing_pays(plan, cap_basis(db, organization.id).await?)
+			&& nothing_pays(plan, cap_basis(db, shipping, organization.id).await?)
 		{
 			stopped.insert(organization.id);
 		}
@@ -752,7 +807,9 @@ pub(crate) async fn pushes_stopped(
 
 /// `Forbidden` (`spend_cap_reached`) once what `organization` used this
 /// month costs its spend cap or more beyond what its plan includes. An
-/// unpriced organisation is never refused.
+/// organisation whose plan has no price is refused, whatever it has used,
+/// and one on a control plane its operator opted into unpriced is never
+/// refused.
 ///
 /// # Errors
 ///
@@ -762,12 +819,15 @@ pub(crate) async fn refuse_over_cap(
 	shipping: &Shipping,
 	organization: &Org,
 ) -> rpc::Result<()> {
+	if let Some(error) = unpriced_error(shipping, organization) {
+		return Err(error);
+	}
 	let Ok((catalogue, plan)) = priced(shipping, organization) else {
 		return Ok(());
 	};
 	let month = metering::period(leptoskit_db::now());
 	let rows = metering::rows(db, organization.id, &month).await?;
-	let basis = cap_basis(db, organization.id).await?;
+	let basis = cap_basis(db, shipping, organization.id).await?;
 	let bill = bill(catalogue, plan, metering::total(&rows), basis);
 
 	if !bill.cap_reached {
@@ -896,6 +956,9 @@ pub(crate) async fn refuse_another_project(
 	shipping: &Shipping,
 	organization: &Org,
 ) -> rpc::Result<()> {
+	if let Some(error) = unpriced_error(shipping, organization) {
+		return Err(error);
+	}
 	let Some(Limits {
 		projects: Some(limit),
 		..
@@ -933,6 +996,9 @@ pub(crate) fn refuse_scale_above_plan(
 	organization: &Org,
 	scale: &crate::projects::EnvironmentScale,
 ) -> rpc::Result<()> {
+	if let Some(error) = unpriced_error(shipping, organization) {
+		return Err(error);
+	}
 	let Some(plan_limits) = limits(shipping, organization) else {
 		return Ok(());
 	};
@@ -992,6 +1058,9 @@ pub(crate) async fn refuse_another_domain(
 	shipping: &Shipping,
 	organization: &Org,
 ) -> rpc::Result<()> {
+	if let Some(error) = unpriced_error(shipping, organization) {
+		return Err(error);
+	}
 	let Some(Limits {
 		custom_domains: Some(limit),
 		..
@@ -1051,7 +1120,8 @@ pub(crate) async fn refuse_another_domain(
 const ENFORCE_CHUNK: usize = 500;
 
 /// Whether `organization` has reached its monthly spend cap (or exhausted a
-/// free plan's included usage). Unpriced organisations never reach a cap.
+/// free plan's included usage). Unpriced organisations never reach a cap:
+/// there is no bill, and [`plan_limits_exceeded`] refuses them instead.
 async fn is_cap_reached(
 	db: &impl leptoskit_db::Read,
 	shipping: &Shipping,
@@ -1066,7 +1136,7 @@ async fn is_cap_reached(
 		catalogue,
 		plan,
 		metering::total(&rows),
-		cap_basis(db, organization.id).await?,
+		cap_basis(db, shipping, organization.id).await?,
 	);
 	Ok(summary.cap_reached)
 }
@@ -1106,6 +1176,7 @@ pub(crate) async fn pending_solana_overage(
 	let basis = CapBasis {
 		own: account.spend_cap,
 		unbilled: false,
+		metered: metered_billing(shipping, Some(account)),
 	};
 	let (spend_cap, _) = effective_cap(plan, basis);
 	if plan.monthly.is_none()
@@ -1146,7 +1217,10 @@ pub(crate) async fn pending_solana_overage(
 }
 
 /// Whether `live`'s planned processes exceed `organization`'s current plan
-/// limits (`max_size`, `max_replicas`, or `require_sleep`).
+/// limits (`max_size`, `max_replicas`, or `require_sleep`). An organisation
+/// whose plan has no price exceeds whatever limits would be: it is refused
+/// and put to sleep, whatever its scale, so a plan dropped from the
+/// catalogue can't keep anything running unlimited.
 fn plan_limits_exceeded(
 	shipping: &Shipping,
 	organization: &Org,
@@ -1154,6 +1228,9 @@ fn plan_limits_exceeded(
 	live: &Deployment,
 	cluster_wakes_sleeping: bool,
 ) -> bool {
+	if refuse_unpriced(shipping, organization).is_err() {
+		return true;
+	}
 	let Some(plan_limits) = limits(shipping, organization) else {
 		return false;
 	};
@@ -1319,7 +1396,9 @@ pub(crate) async fn suspend_for_plan_downgrade(
 	organization: &Org,
 ) -> rpc::Result<u32> {
 	let shipping = services.shipping();
-	if limits(shipping, organization).is_none() {
+	// An organisation whose plan has no price is suspended by
+	// `plan_limits_exceeded` below, whatever its scale.
+	if refuse_unpriced(shipping, organization).is_ok() && limits(shipping, organization).is_none() {
 		return Ok(0);
 	}
 
@@ -2199,6 +2278,7 @@ mod tests {
 		CapBasis {
 			own: Some(cap),
 			unbilled: false,
+			metered: true,
 		}
 	}
 
@@ -2252,6 +2332,29 @@ mod tests {
 	}
 
 	#[test]
+	fn an_own_cap_over_the_plan_holds_only_while_metered_billing_is_on() {
+		let pro = plan("pro", Some(2000), 100, Some(50));
+		let raised = CapBasis {
+			own: Some(5000),
+			unbilled: false,
+			metered: true,
+		};
+		assert_eq!(effective_cap(&pro, raised), (Some(5000), true));
+		// Metered billing off, the plan's own ceiling is in force again,
+		// whatever a stored cap says.
+		assert_eq!(
+			effective_cap(
+				&pro,
+				CapBasis {
+					metered: false,
+					..raised
+				}
+			),
+			(Some(50), false)
+		);
+	}
+
+	#[test]
 	fn a_granted_plan_nothing_pays_for_stops_at_what_it_includes() {
 		let pro = plan("pro", Some(2000), 100, Some(50));
 		let staff = plan("staff", None, 0, None);
@@ -2259,6 +2362,7 @@ mod tests {
 		let unbilled = CapBasis {
 			own: Some(500),
 			unbilled: true,
+			metered: false,
 		};
 		// What a priced plan includes is still free; past it, the cap is zero
 		// whatever was set.
@@ -2273,6 +2377,7 @@ mod tests {
 		let agreed = CapBasis {
 			own: None,
 			unbilled: true,
+			metered: false,
 		};
 		assert_eq!(effective_cap(&staff, agreed), (None, false));
 		assert!(!bill(&catalogue, &staff, minutes(1_000_000), agreed).cap_reached);

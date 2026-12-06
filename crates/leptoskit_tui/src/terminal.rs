@@ -9,6 +9,8 @@ use std::io;
 use std::io::Write;
 use std::time::Duration;
 
+use crossterm::event::DisableBracketedPaste;
+use crossterm::event::EnableBracketedPaste;
 use crossterm::event::Event;
 use crossterm::event::KeyEventKind;
 use crossterm::event::MouseButton;
@@ -120,10 +122,19 @@ pub fn setup_sequence(options: &TuiOptions) -> Vec<u8> {
 		let _ = execute!(setup, crossterm::event::EnableMouseCapture);
 	}
 
+	// A paste arrives bracketed as one text event instead of a burst of raw
+	// bytes that decode as Tab, Enter, and escape: pasted text cannot act as
+	// focus changes, presses, or submits.
+	let _ = execute!(setup, EnableBracketedPaste);
+
 	let _ = execute!(setup, crossterm::cursor::Hide);
 
-	if !options.title.is_empty() {
-		let _ = execute!(setup, crossterm::terminal::SetTitle(&options.title));
+	// The title rides inside an OSC sequence, so a control character in it
+	// would break out and run its own: a title is data, never commands.
+	let title: String = options.title.chars().filter(|c| !c.is_control()).collect();
+
+	if !title.is_empty() {
+		let _ = execute!(setup, crossterm::terminal::SetTitle(&title));
 	}
 
 	setup
@@ -147,6 +158,8 @@ pub fn restore_sequence(mouse: bool, alternate: bool) -> Vec<u8> {
 	if mouse {
 		let _ = execute!(restore, crossterm::event::DisableMouseCapture);
 	}
+
+	let _ = execute!(restore, DisableBracketedPaste);
 
 	let _ = execute!(restore, crossterm::cursor::Show);
 
@@ -192,17 +205,33 @@ impl crate::host::EventSource for CrosstermSource {
 	}
 
 	fn read(&mut self) -> Result<Option<SourceEvent>, TuiError> {
-		loop {
-			match crossterm::event::read()? {
-				Event::Key(key) => {
-					if matches!(key.kind, KeyEventKind::Release) {
-						continue;
-					}
+		read_routed(&mut crossterm::event::read)
+	}
+}
 
-					return Ok(translate_event(Event::Key(key)));
-				}
-				event => return Ok(translate_event(event)),
-			}
+/// Reads the stream until it yields an event the backend routes.
+///
+/// The release half of a key press, a mouse release or drag, and the
+/// terminal's focus reports are not input — and none of them is the source
+/// ending. They are dropped and the stream keeps being read, so a session
+/// does not stop the first time the terminal reports something the backend
+/// does not route. `next` reads one raw event; it is a parameter so tests
+/// can replay a stream.
+///
+/// # Errors
+///
+/// Returns the reader's errors unchanged.
+pub fn read_routed(
+	next: &mut dyn FnMut() -> io::Result<Event>,
+) -> Result<Option<SourceEvent>, TuiError> {
+	loop {
+		let routed = match next()? {
+			Event::Key(key) if matches!(key.kind, KeyEventKind::Release) => None,
+			event => translate_event(event),
+		};
+
+		if routed.is_some() {
+			return Ok(routed);
 		}
 	}
 }
@@ -214,6 +243,7 @@ impl crate::host::EventSource for CrosstermSource {
 pub fn translate_event(event: Event) -> Option<SourceEvent> {
 	match event {
 		Event::Key(key) => Some(SourceEvent::Key(key.into())),
+		Event::Paste(text) => Some(SourceEvent::Paste(text)),
 		Event::Mouse(mouse) => {
 			translate_mouse(mouse.kind, mouse.column, mouse.row).map(SourceEvent::Mouse)
 		}

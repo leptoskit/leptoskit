@@ -20,6 +20,7 @@ async fn cloud_cli_login_project_and_api_token() {
 			format!("sqlite://{}", directory.path().join("cloud.db").display()),
 		)
 		.env("LEPTOSKIT_CLOUD_BIND", "127.0.0.1:0")
+		.env("LEPTOSKIT_CLOUD_ALLOW_UNPRICED", "true")
 		.args(["serve", "--dev"])
 		.stdout(std::process::Stdio::piped())
 		.stderr(std::process::Stdio::inherit())

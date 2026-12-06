@@ -3,8 +3,12 @@
 //!
 //! The hub writes `.leptoskit/devtools.json` (`{url, pid}`) in the project
 //! root. Each tool finds that file from the working directory up, checks the
-//! process that wrote it is still alive, and calls the hub's front-end API.
-//! The requests carry no `Origin`, like every non-browser client.
+//! process that wrote it is still alive, and calls the hub's front-end API —
+//! but only when the file names a plain loopback http origin, the shape
+//! `leptoskit dev` itself writes; anything else is refused, because a file
+//! committed to a cloned repository would otherwise choose where the
+//! requests go. The requests carry no `Origin`, like every non-browser
+//! client.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -415,15 +419,23 @@ impl Hub {
 			));
 		}
 
+		// Before any request: the file may have come from a cloned
+		// repository, so only the loopback origin a real hub writes is
+		// allowed to choose where these calls go.
+		let url = hub_origin(&config.url).map_err(|reason| {
+			format!(
+				"{NO_HUB} ({} does not name a hub this CLI will call: {reason}; delete the file \
+				 and restart `leptoskit dev`)",
+				file.display()
+			)
+		})?;
 		let agent = ureq::Agent::config_builder()
+			.max_redirects(0)
 			.http_status_as_error(false)
 			.timeout_global(Some(Duration::from_secs(5)))
 			.build()
 			.into();
-		Ok(Self {
-			url: config.url.trim_end_matches('/').to_owned(),
-			agent,
-		})
+		Ok(Self { url, agent })
 	}
 
 	fn get(&self, path: &str) -> Result<Value, String> {
@@ -545,6 +557,40 @@ impl Hub {
 		let tree: Tree = serde_json::from_value(tree.clone())
 			.map_err(|error| format!("the hub sent a tree this CLI cannot read: {error}"))?;
 		Ok((view, tree))
+	}
+}
+
+/// The only origin a hub writes: plain http on the developer's loopback,
+/// without a path, query, fragment or credentials, as the cloud client's
+/// origin check is. The serialization keeps no trailing slash, so callers
+/// append API paths directly.
+fn hub_origin(raw: &str) -> Result<String, String> {
+	let url = url::Url::parse(raw).map_err(|_| "the url does not parse".to_owned())?;
+
+	let ok = url.scheme() == "http"
+		&& loopback(&url)
+		&& url.path() == "/"
+		&& url.query().is_none()
+		&& url.fragment().is_none()
+		&& url.username().is_empty()
+		&& url.password().is_none();
+
+	if !ok {
+		return Err(format!(
+			"{} is not http on loopback, or carries a path, query, fragment or credentials",
+			url.as_str()
+		));
+	}
+
+	Ok(url.origin().ascii_serialization())
+}
+
+fn loopback(url: &url::Url) -> bool {
+	match url.host() {
+		Some(url::Host::Domain("localhost")) => true,
+		Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+		Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+		_ => false,
 	}
 }
 

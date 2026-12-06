@@ -5,9 +5,12 @@
 
 use leptoskit_cloud::server::DEFAULT_REGION;
 use leptoskit_cloud::tables::DataKey;
+use leptoskit_cloud::tables::Environment;
 use leptoskit_cloud::tables::Job;
 use leptoskit_cloud::tables::LogChunk;
 use leptoskit_cloud::tables::SourceArchive;
+use leptoskit_cloud::workers::JobKind;
+use leptoskit_db::Id;
 use serde_json::Value;
 use serde_json::json;
 use sha2::Digest as _;
@@ -695,6 +698,88 @@ pub async fn a_deployment_goes_live(app: &App) {
 		)
 		.await;
 	assert_eq!(older.expect(200).json().as_array().map(Vec::len), Some(2));
+}
+
+/// Deploys a managed Postgres app and takes it live through both workers.
+/// Returns its number.
+async fn ship_postgres(shop: &Shop<'_>, bytes: &[u8]) -> u64 {
+	let digest = shop.upload(bytes).await;
+	let deployed = shop
+		.deploy("production", &digest, json!({ "database": "postgres" }))
+		.await;
+	let number = deployed.expect(200).json()["number"]
+		.as_u64()
+		.expect("a number");
+	let build = shop.build.take().await;
+	shop.build
+		.finish(&build, built(&build, bytes, &[]))
+		.await
+		.expect(200);
+	let release = shop.cluster.take().await;
+	assert!(
+		release["input"]["database"].is_object(),
+		"the release carries its database: {release}"
+	);
+	shop.cluster.finish(&release, applied()).await.expect(200);
+	assert_eq!(
+		shop.state("production", number).await,
+		json!({ "state": "live" })
+	);
+	number
+}
+
+/// A rollback across a database the live release changed — its engine, or
+/// managed Postgres between `shared` and a dedicated size — is refused and
+/// queues nothing, while a rollback within the same shape still goes out.
+pub async fn a_rollback_refuses_a_database_the_live_release_changed(app: &App) {
+	let shop = Shop::open(app).await;
+	super::databases::with_postgres(&shop, 5432).await;
+	let rollback = |to: u64| {
+		app.call(
+			"rollback",
+			json!({
+				"organization": shop.org,
+				"project": "notes",
+				"environment": "production",
+				"to": to,
+			}),
+			shop.as_ana(),
+		)
+	};
+
+	// #1 runs SQLite, and #2 moves the app to managed Postgres with the
+	// same (empty) migration list.
+	let first = shop.ship("production", b"first", &[]).await;
+	let second = ship_postgres(&shop, b"second").await;
+
+	let refused = rollback(first).await;
+	refused.refused(409, "rollback_unavailable");
+	assert!(
+		refused.message().contains("a different database"),
+		"{}",
+		refused.text
+	);
+	assert!(shop.cluster.claim().await.is_none(), "nothing was queued");
+	assert_eq!(
+		shop.state("production", second).await,
+		json!({ "state": "live" })
+	);
+
+	// Back to a deployment of the shape the environment already runs, and
+	// the rollback goes out with its database.
+	let third = ship_postgres(&shop, b"third").await;
+	let rolled = rollback(second).await;
+	let rolled = rolled.expect(200).json();
+	assert_eq!(rolled["number"], third + 1);
+	assert_eq!(rolled["rollback_of"], second);
+	let release = shop.cluster.take().await;
+	assert!(release["input"]["database"].is_object(), "{release}");
+	assert_eq!(release["input"]["migration"]["kind"], "none");
+	shop.cluster.finish(&release, applied()).await.expect(200);
+	assert_eq!(
+		shop.state("production", third + 1).await,
+		json!({ "state": "live" })
+	);
 }
 
 /// What a cluster says it runs reaches `environment_status` and the
@@ -1579,6 +1664,208 @@ pub async fn deleting_an_environment_tears_it_down(app: &App) {
 	assert_eq!(clusters.expect(200).json()[0]["environments"], 0);
 }
 
+/// Waking a hibernated environment queues a resume release pointing at rows
+/// only the environment has: deleting it while that release still waits
+/// abandons the release, and the cluster's worker goes on to the removal and
+/// everything queued behind it, instead of failing every claim for good.
+#[expect(
+	clippy::cognitive_complexity,
+	clippy::too_many_lines,
+	reason = "hibernation, wake, delete, and the queue that outlives them"
+)]
+pub async fn deleting_while_a_resume_release_is_queued_keeps_the_queue_moving(app: &App) {
+	use leptoskit_cloud::operator::JobState;
+
+	let shop = Shop::open(app).await;
+	// Sleeping environments keep sleeping in their plan, so the idle
+	// hibernation sweeper can take them.
+	app.call(
+		"set_cluster_facts",
+		json!({
+			"name": "eu-one",
+			"facts": { "runtime_class": "gvisor", "wakes_sleeping": true },
+		}),
+		shop.as_ops(),
+	)
+	.await
+	.expect(200);
+	super::billing::put_on(&shop, "pro").await;
+	app.call(
+		"create_environment",
+		json!({ "organization": shop.org, "project": "notes", "name": "staging", "kind": "staging" }),
+		shop.as_ana(),
+	)
+	.await
+	.expect(200);
+
+	// A secret set before the deploy is named by the saved release spec, so
+	// claiming the resume release reads its secrets, and its deployment.
+	app.call(
+		"set_secret",
+		json!({
+			"organization": shop.org,
+			"project": "notes",
+			"environment": "staging",
+			"name": "API_KEY",
+			"value": "wake-up-value",
+		}),
+		shop.as_ana(),
+	)
+	.await
+	.expect(200);
+
+	// Ship `staging` asleep at zero replicas.
+	let digest = shop.upload(b"a sleeper").await;
+	app.call(
+		"deploy",
+		json!({
+			"organization": shop.org,
+			"project": "notes",
+			"environment": "staging",
+			"source": { "kind": "upload", "archive": digest },
+			"config": {
+				"cloud": { "environments": { "staging": {
+					"size": "xs", "min": 0, "max": 1, "sleep": "when-idle",
+				} } },
+				"app": {},
+			},
+			"host": "ana-laptop",
+		}),
+		shop.as_ana(),
+	)
+	.await
+	.expect(200);
+	let build = shop.build.take().await;
+	shop.build
+		.finish(&build, built(&build, b"img", &[]))
+		.await
+		.expect(200);
+	let release = shop.cluster.take().await;
+	shop.cluster.finish(&release, applied()).await.expect(200);
+
+	// Idle for twenty days and asleep at zero replicas, the sweep hibernates
+	// it.
+	let old = (leptoskit_db::now() - chrono::TimeDelta::days(20)).to_rfc3339();
+	app.system()
+		.run_script(&format!(
+			"UPDATE \"environment_placements\" SET \"updated_at\" = '{old}';UPDATE \
+			 \"deployments\" SET \"updated_at\" = '{old}';"
+		))
+		.await
+		.expect("backdate placements and deployments");
+	let listed = shop
+		.cluster
+		.call("cluster_environments", json!({}))
+		.await
+		.expect(200)
+		.json();
+	let staging = listed.as_array().expect("array")[0]["environment"].clone();
+	shop.cluster
+		.call(
+			"report_status_batch",
+			json!({ "items": [{
+				"environment": staging["environment"]["id"],
+				"observed": {
+					"environment": staging,
+					"processes": [{
+						"name": "app",
+						"ready_replicas": 0,
+						"desired_replicas": 0,
+						"image": "registry.example.test/app@sha256:aa",
+						"state": "Sleeping",
+					}],
+				},
+			}] }),
+		)
+		.await
+		.expect(200);
+	let swept = shop.sweep().await;
+	assert_eq!(swept.hibernated, 1, "{swept:?}");
+	let suspend = shop.cluster.take().await;
+	shop.cluster
+		.finish(
+			&suspend,
+			json!({ "kind": "suspend_environment", "result": "suspended" }),
+		)
+		.await
+		.expect(200);
+	assert!(shop.cluster.claim().await.is_none());
+
+	// Waking queues a resume release, and nobody takes it.
+	let woken = app
+		.call(
+			"wake_environment",
+			json!({
+				"organization": shop.org,
+				"project": "notes",
+				"environment": "staging",
+			}),
+			shop.as_ana(),
+		)
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(woken, json!({ "queued": true, "environment": "staging" }));
+	let environment = Environment::query()
+		.filter(|row| row.name.eq("staging"))
+		.one(&app.system())
+		.await
+		.expect("the environment");
+	assert_eq!(
+		resume_release_state(app, environment.id).await,
+		Some(JobState::Queued),
+	);
+
+	// Deleting while the resume release waits abandons it, and the removal
+	// is what the cluster's worker is given next.
+	app.call(
+		"delete_environment",
+		json!({
+			"organization": shop.org,
+			"project": "notes",
+			"environment": "staging",
+			"confirm": "staging",
+		}),
+		shop.as_ana(),
+	)
+	.await
+	.expect(200);
+	assert_eq!(
+		resume_release_state(app, environment.id).await,
+		Some(JobState::Abandoned),
+		"the resume release of a removed environment is abandoned, not left \
+		 queued",
+	);
+	let destroy = shop.cluster.take().await;
+	assert_eq!(destroy["input"]["kind"], "destroy_environment", "{destroy}");
+	shop.cluster
+		.finish(
+			&destroy,
+			json!({ "kind": "destroy_environment", "result": "destroyed" }),
+		)
+		.await
+		.expect(200);
+
+	// Nothing waits behind it, and the removal took the environment with it.
+	assert!(shop.cluster.claim().await.is_none());
+	let clusters = app.call("clusters", json!({}), shop.as_ops()).await;
+	assert_eq!(clusters.expect(200).json()[0]["environments"], 0);
+}
+
+/// The state of the one resume `Release` job of `environment`, if it has one.
+async fn resume_release_state(
+	app: &App,
+	environment: Id<Environment>,
+) -> Option<leptoskit_cloud::operator::JobState> {
+	Job::query()
+		.filter(|job| job.environment_id.eq(Some(environment)) & job.kind.eq(JobKind::Release))
+		.order_by(|job| job.created_at.desc())
+		.first(&app.system())
+		.await
+		.expect("the resume release")
+		.map(|job| job.state)
+}
+
 /// Build logs come in order, a page at a time, from attempt to attempt;
 /// a chunk can't be skipped or rewritten; and they expire.
 pub async fn build_logs_are_ordered_paged_and_expire(app: &App) {
@@ -1692,6 +1979,144 @@ pub async fn a_build_that_forgets_migrations_fails(app: &App) {
 		shop.state("production", 1).await,
 		json!({ "state": "live" })
 	);
+}
+
+/// A deployment line keeps at most this many bytes of detail, an ellipsis
+/// and all: `server/deployments.rs`'s `MAX_DETAIL_LEN`, written out so a
+/// change to either has to meet the other.
+const MAX_LINE_DETAIL: usize = 503;
+
+/// The most migrations a build report keeps, and the most bytes any one
+/// text of it keeps: `workers::MAX_BUILD_MIGRATIONS` and
+/// `workers::MAX_BUILD_TEXT`, written out so a change to either has to
+/// change what [`an_oversized_build_report_is_held_to_its_bounds`] expects.
+const BUILD_MIGRATIONS: usize = 1_000;
+const BUILD_TEXT: usize = 500;
+
+/// A build report past its bounds is held to them when its worker finishes:
+/// the release carries the migrations and processes the bounds allow, the
+/// migrations line says the rest within a line's length, and a build that
+/// doesn't know where the database is fails with a missing list that fits a
+/// line too.
+#[expect(
+	clippy::cognitive_complexity,
+	reason = "a scenario is one story, read top to bottom; its asserts are what count"
+)]
+pub async fn an_oversized_build_report_is_held_to_its_bounds(app: &App) {
+	let shop = Shop::open(app).await;
+	shop.ship("production", b"v1", &["0001_notes", "0002_tags"])
+		.await;
+
+	// Deployment 2 reports 12,000 migrations, the first two where the
+	// database is, and a process whose name no line keeps whole.
+	let digest = shop.upload(b"v2, reported in bulk").await;
+	shop.deploy("production", &digest, json!({ "database": "sqlite" }))
+		.await
+		.expect(200);
+	let build = shop.build.take().await;
+	let mut migrations: Vec<Value> = (0..12_000)
+		.map(|n| {
+			json!({
+				"name": format!("{n:06}_bulk"),
+				"checksum": digest_of(format!("{n:06}_bulk").as_bytes()),
+			})
+		})
+		.collect();
+	migrations[0] = json!({ "name": "0001_notes", "checksum": digest_of(b"0001_notes") });
+	migrations[1] = json!({ "name": "0002_tags", "checksum": digest_of(b"0002_tags") });
+	shop.build
+		.finish(
+			&build,
+			json!({
+				"kind": "build_server",
+				"result": "succeeded",
+				"image": {
+					"repository": build["input"]["image_repository"],
+					"digest": digest_of(b"v2"),
+				},
+				"processes": [
+					{
+						"name": "app",
+						"command": ["/app/server"],
+						"port": 8080,
+						"ready_path": "/readyz",
+						"live_path": "/healthz",
+					},
+					{
+						"name": format!("service_{}", "x".repeat(BUILD_TEXT * 2)),
+						"command": ["/app/worker"],
+						"port": 8081,
+						"ready_path": "/readyz",
+						"live_path": "/healthz",
+					},
+				],
+				"migrations": migrations,
+				"steps": [{ "name": "cargo build", "millis": 1200, "cached_percent": 80 }],
+			}),
+		)
+		.await
+		.expect(200);
+
+	// The release carries the bounded history: the first migrations the
+	// bounds allow, minus the two the database already has.
+	let release = shop.cluster.take().await;
+	let pending = release["input"]["migration"]["pending"]
+		.as_array()
+		.expect("pending migrations");
+	assert_eq!(pending.len(), BUILD_MIGRATIONS - 2, "{}", pending.len());
+	// The first two the database already has are gone; the first kept is
+	// the third the worker reported.
+	assert_eq!(pending[0], json!("000002_bulk"));
+	assert!(
+		pending
+			.iter()
+			.all(|name| name.as_str().is_some_and(|name| name.len() <= BUILD_TEXT)),
+		"{}",
+		pending.len()
+	);
+
+	// The migrations line names the count and keeps a line's worth of the
+	// names, whatever the join asked to keep — while the release waits.
+	let sheet = shop.sheet("production", 2).await;
+	let migrations = line(&sheet, "migrations");
+	assert_eq!(migrations["stamp"], "working");
+	let detail = migrations["detail"].as_str().expect("a detail");
+	assert!(detail.contains("as it starts"), "{detail}");
+	assert!(detail.ends_with('…'), "{detail}");
+	assert!(detail.len() <= MAX_LINE_DETAIL, "{}", detail.len());
+
+	shop.cluster.finish(&release, applied()).await.expect(200);
+	assert_eq!(
+		shop.state("production", 2).await,
+		json!({ "state": "live" })
+	);
+
+	// Deployment 3 doesn't know where the database is: it fails, and its
+	// missing list keeps a line's worth too.
+	let digest = shop.upload(b"v3, from an old branch").await;
+	shop.deploy("production", &digest, json!({ "database": "sqlite" }))
+		.await
+		.expect(200);
+	let build = shop.build.take().await;
+	shop.build
+		.finish(&build, built(&build, b"v3", &["0001_notes"]))
+		.await
+		.expect(200);
+	assert_eq!(
+		shop.state("production", 3).await,
+		json!({
+			"state": "failed",
+			"stage": "migrating",
+			"blocker": "schema_incompatible"
+		})
+	);
+	let sheet = shop.sheet("production", 3).await;
+	let migrations = line(&sheet, "migrations");
+	assert_eq!(migrations["stamp"], "failed");
+	let detail = migrations["detail"].as_str().expect("a detail");
+	assert!(detail.contains("0002_tags"), "{detail}");
+	assert!(detail.ends_with('…'), "{detail}");
+	assert!(detail.len() <= MAX_LINE_DETAIL, "{}", detail.len());
 }
 
 /// Workers racing for one job: exactly one gets it. Deploys racing for one

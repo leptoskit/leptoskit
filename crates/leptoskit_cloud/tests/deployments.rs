@@ -132,6 +132,11 @@ async fn a_build_that_forgets_migrations_fails() {
 }
 
 #[tokio::test]
+async fn an_oversized_build_report_is_held_to_its_bounds() {
+	shipping::an_oversized_build_report_is_held_to_its_bounds(&support::app().await).await;
+}
+
+#[tokio::test]
 async fn races_have_one_winner() {
 	shipping::races_have_one_winner(&support::app().await).await;
 }
@@ -267,6 +272,49 @@ async fn a_preview_estimates_with_the_catalogue() {
 			("web_assets", "pending"),
 		]
 	);
+}
+
+/// An organisation whose plan the catalogue doesn't have is refused, not
+/// unlimited: it makes nothing new and deploys nothing, and its usage is
+/// still counted and shown.
+#[tokio::test]
+async fn an_organisation_without_a_price_is_refused() {
+	// The catalogue prices `hobby` alone: nothing else has a price.
+	let catalogue = leptoskit_cloud::server::catalogue_from_json(
+		r#"{
+			"currency": "usd",
+			"plans": [{ "id": "hobby", "name": "Hobby", "monthly": 0 }],
+			"meters": {}
+		}"#,
+	)
+	.expect("a catalogue");
+	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
+	let app = support::app_with(db, |config| config.catalogue = Some(catalogue)).await;
+	let shop = Shop::open(&app).await;
+
+	// `pro` isn't in the catalogue, so nothing prices the organisation on it.
+	billing::put_on(&shop, "pro").await;
+
+	// It makes nothing new...
+	app.call(
+		"create_project",
+		json!({ "organization": shop.org, "slug": "second", "name": "second" }),
+		shop.as_ana(),
+	)
+	.await
+	.refused(403, "unpriced");
+
+	// ...and deploys nothing, whatever it has used.
+	let digest = shop.upload(b"unpriced").await;
+	shop.deploy("production", &digest, json!({}))
+		.await
+		.refused(403, "unpriced");
+
+	// Its usage is still counted and shown, as unpriced.
+	let usage = app
+		.call("usage", json!({ "organization": shop.org }), shop.as_ana())
+		.await;
+	assert_eq!(usage.expect(200).json()["cost"]["kind"], "unpriced");
 }
 
 /// An organisation's archives are capped: past it, `begin_upload` says so
@@ -497,6 +545,11 @@ async fn a_release_always_finds_its_secrets() {
 }
 
 #[tokio::test]
+async fn a_failed_release_keeps_no_secret_value() {
+	config::a_failed_release_keeps_no_secret_value(&support::app().await).await;
+}
+
+#[tokio::test]
 async fn a_copied_secret_opens_nowhere_else() {
 	config::a_copied_secret_opens_nowhere_else(&support::app().await).await;
 }
@@ -514,6 +567,11 @@ async fn configuration_has_a_size() {
 #[tokio::test]
 async fn a_removed_secret_never_comes_back() {
 	config::a_removed_secret_never_comes_back(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn a_wake_refuses_a_secret_unset_while_suspended() {
+	config::a_wake_refuses_a_secret_unset_while_suspended(&support::app().await).await;
 }
 
 #[tokio::test]
@@ -547,6 +605,12 @@ async fn a_hostname_is_held_while_the_cluster_may_route_it() {
 }
 
 #[tokio::test]
+async fn a_resume_release_leaves_out_a_domain_detached_while_suspended() {
+	domains::a_resume_release_leaves_out_a_domain_detached_while_suspended(&support::app().await)
+		.await;
+}
+
+#[tokio::test]
 async fn a_postgres_app_gets_a_database() {
 	databases::a_postgres_app_gets_a_database(&support::app().await).await;
 }
@@ -559,6 +623,11 @@ async fn a_database_password_opens_nowhere_else() {
 #[tokio::test]
 async fn a_rollback_finds_its_database_where_it_is_now() {
 	databases::a_rollback_finds_its_database_where_it_is_now(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn a_rollback_refuses_a_database_the_live_release_changed() {
+	shipping::a_rollback_refuses_a_database_the_live_release_changed(&support::app().await).await;
 }
 
 #[tokio::test]
@@ -590,6 +659,12 @@ async fn a_dedicated_database_is_planned_leased_and_removed_with_its_namespace()
 		&support::app().await,
 	)
 	.await;
+}
+
+#[tokio::test]
+async fn a_database_tier_change_is_refused_and_leaves_nothing_behind() {
+	databases::a_database_tier_change_is_refused_and_leaves_nothing_behind(&support::app().await)
+		.await;
 }
 
 #[tokio::test]
@@ -663,6 +738,16 @@ async fn a_plan_that_includes_no_pushes_stops_them_from_the_start_of_the_month()
 	.await;
 	notifications::a_plan_that_includes_no_pushes_stops_them_from_the_start_of_the_month(&app)
 		.await;
+}
+
+#[tokio::test]
+async fn a_plan_the_catalogue_dropped_stops_pushes() {
+	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
+	let app = support::app_with(db, |config| {
+		config.catalogue = Some(notifications::catalogue_with_hobby_alone());
+	})
+	.await;
+	notifications::a_plan_the_catalogue_dropped_stops_pushes(&app).await;
 }
 
 #[tokio::test]
@@ -782,6 +867,15 @@ async fn spend_cap_automatically_sleeps_and_resumes_environments() {
 	billing::spend_cap_automatically_sleeps_and_resumes_environments(&app).await;
 }
 
+/// A scale edit can't wake an environment the spend cap put to sleep; the
+/// sweep's resume does, once the cap no longer holds.
+#[tokio::test]
+async fn a_scale_edit_cannot_wake_a_spend_cap_suspended_environment() {
+	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
+	let app = support::app_with(db, |config| config.catalogue = Some(billing::catalogue())).await;
+	billing::a_scale_edit_cannot_wake_a_spend_cap_suspended_environment(&app).await;
+}
+
 #[tokio::test]
 async fn a_plan_follows_the_providers_subscription() {
 	let till = subscriptions::Till::default();
@@ -812,6 +906,15 @@ async fn metered_usage_exports_to_provider_and_allows_raising_spend_cap() {
 	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
 	let app = support::app_with(db, subscriptions::taking_metered_payment(&till)).await;
 	subscriptions::metered_usage_exports_to_provider_and_allows_raising_spend_cap(&app, &till)
+		.await;
+}
+
+#[tokio::test]
+async fn a_cap_raised_while_metered_billing_was_on_stops_when_metering_is_off() {
+	let till = subscriptions::Till::default();
+	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
+	let app = support::app_with(db, subscriptions::taking_metered_payment(&till)).await;
+	billing::a_cap_raised_while_metered_billing_was_on_stops_when_metering_is_off(&app, &till)
 		.await;
 }
 
@@ -1665,6 +1768,17 @@ async fn idle_hibernation_hibernates_old_sleeping_environments_and_wakes_cleanly
 }
 
 #[tokio::test]
+async fn deleting_while_a_resume_release_is_queued_keeps_the_queue_moving() {
+	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
+	let app = support::app_with(db, |config| {
+		config.catalogue = Some(billing::catalogue());
+		config.shipping.hibernation_after_days = Some(14);
+	})
+	.await;
+	shipping::deleting_while_a_resume_release_is_queued_keeps_the_queue_moving(&app).await;
+}
+
+#[tokio::test]
 async fn sharded_notification_tenants_partitions_cluster_without_overlap() {
 	let app = support::app().await;
 	notifications::sharded_notification_tenants_partitions_cluster_without_overlap(&app).await;
@@ -1680,4 +1794,11 @@ async fn multi_cluster_ingress_domain_routes_hostnames_and_custom_domain_targets
 async fn sharded_postgres_assigns_persists_propagates_and_guards_shard_removal() {
 	let app = support::app().await;
 	shipping::sharded_postgres_assigns_persists_propagates_and_guards_shard_removal(&app).await;
+}
+
+#[tokio::test]
+async fn a_zero_byte_sweep_keeps_the_meter_moving() {
+	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
+	let app = support::app_with(db, |config| config.catalogue = Some(billing::catalogue())).await;
+	billing::a_zero_byte_sweep_keeps_the_meter_moving(&app).await;
 }

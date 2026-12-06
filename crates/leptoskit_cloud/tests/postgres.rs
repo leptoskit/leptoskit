@@ -187,6 +187,13 @@ mod shipping {
 	}
 
 	#[tokio::test]
+	async fn a_rollback_refuses_a_database_the_live_release_changed() {
+		if let Some((_postgres, app)) = app().await {
+			shipping::a_rollback_refuses_a_database_the_live_release_changed(&app).await;
+		}
+	}
+
+	#[tokio::test]
 	async fn the_cluster_reports_what_it_runs() {
 		if let Some((_postgres, app)) = app().await {
 			shipping::the_cluster_reports_what_it_runs(&app).await;
@@ -295,6 +302,13 @@ mod shipping {
 	async fn a_build_that_forgets_migrations_fails() {
 		if let Some((_postgres, app)) = app().await {
 			shipping::a_build_that_forgets_migrations_fails(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn an_oversized_build_report_is_held_to_its_bounds() {
+		if let Some((_postgres, app)) = app().await {
+			shipping::an_oversized_build_report_is_held_to_its_bounds(&app).await;
 		}
 	}
 
@@ -455,6 +469,13 @@ mod config {
 	}
 
 	#[tokio::test]
+	async fn a_failed_release_keeps_no_secret_value() {
+		if let Some((_postgres, app)) = app().await {
+			config::a_failed_release_keeps_no_secret_value(&app).await;
+		}
+	}
+
+	#[tokio::test]
 	async fn a_copied_secret_opens_nowhere_else() {
 		if let Some((_postgres, app)) = app().await {
 			config::a_copied_secret_opens_nowhere_else(&app).await;
@@ -479,6 +500,13 @@ mod config {
 	async fn a_removed_secret_never_comes_back() {
 		if let Some((_postgres, app)) = app().await {
 			config::a_removed_secret_never_comes_back(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn a_wake_refuses_a_secret_unset_while_suspended() {
+		if let Some((_postgres, app)) = app().await {
+			config::a_wake_refuses_a_secret_unset_while_suspended(&app).await;
 		}
 	}
 }
@@ -527,6 +555,13 @@ mod domains {
 	async fn a_hostname_is_held_while_the_cluster_may_route_it() {
 		if let Some((_postgres, app)) = app().await {
 			domains::a_hostname_is_held_while_the_cluster_may_route_it(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn a_resume_release_leaves_out_a_domain_detached_while_suspended() {
+		if let Some((_postgres, app)) = app().await {
+			domains::a_resume_release_leaves_out_a_domain_detached_while_suspended(&app).await;
 		}
 	}
 }
@@ -618,6 +653,24 @@ mod notifications {
 		notifications::a_plan_that_includes_no_pushes_stops_them_from_the_start_of_the_month(&app)
 			.await;
 	}
+
+	#[tokio::test]
+	async fn a_plan_the_catalogue_dropped_stops_pushes() {
+		let Some(server) = super::postgres::Postgres::start() else {
+			return;
+		};
+		let db = leptoskit_db::Db::connect(&server.database())
+			.await
+			.expect("connect");
+		db.migrate(leptoskit_cloud::POSTGRES_MIGRATIONS)
+			.await
+			.expect("the Postgres migrations apply");
+		let app = super::support::app_with(db, |config| {
+			config.catalogue = Some(notifications::catalogue_with_hobby_alone());
+		})
+		.await;
+		notifications::a_plan_the_catalogue_dropped_stops_pushes(&app).await;
+	}
 }
 
 /// Managed Postgres databases (`support/databases.rs`), on Postgres.
@@ -680,6 +733,13 @@ mod databases {
 		if let Some((_postgres, app)) = app().await {
 			databases::a_dedicated_database_is_planned_leased_and_removed_with_its_namespace(&app)
 				.await;
+		}
+	}
+
+	#[tokio::test]
+	async fn a_database_tier_change_is_refused_and_leaves_nothing_behind() {
+		if let Some((_postgres, app)) = app().await {
+			databases::a_database_tier_change_is_refused_and_leaves_nothing_behind(&app).await;
 		}
 	}
 }
@@ -754,6 +814,13 @@ mod billing {
 	}
 
 	#[tokio::test]
+	async fn a_zero_byte_sweep_keeps_the_meter_moving() {
+		if let Some((_postgres, app)) = app().await {
+			billing::a_zero_byte_sweep_keeps_the_meter_moving(&app).await;
+		}
+	}
+
+	#[tokio::test]
 	async fn a_plans_limits_are_counted() {
 		if let Some((_postgres, app)) = app().await {
 			billing::a_plans_limits_are_counted(&app).await;
@@ -790,6 +857,33 @@ mod billing {
 		if let Some((_postgres, app)) = app().await {
 			billing::spend_cap_automatically_sleeps_and_resumes_environments(&app).await;
 		}
+	}
+
+	/// A scale edit can't wake an environment the spend cap put to sleep; the
+	/// sweep's resume does, once the cap no longer holds.
+	#[tokio::test]
+	async fn a_scale_edit_cannot_wake_a_spend_cap_suspended_environment() {
+		if let Some((_postgres, app)) = app().await {
+			billing::a_scale_edit_cannot_wake_a_spend_cap_suspended_environment(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn a_cap_raised_while_metered_billing_was_on_stops_when_metering_is_off() {
+		let Some(server) = postgres::Postgres::start() else {
+			return;
+		};
+		let till = support::subscriptions::Till::default();
+		let db = leptoskit_db::Db::connect(&server.database())
+			.await
+			.expect("connect");
+		db.migrate(leptoskit_cloud::POSTGRES_MIGRATIONS)
+			.await
+			.expect("the Postgres migrations apply");
+		let app =
+			support::app_with(db, support::subscriptions::taking_metered_payment(&till)).await;
+		billing::a_cap_raised_while_metered_billing_was_on_stops_when_metering_is_off(&app, &till)
+			.await;
 	}
 }
 
@@ -1107,6 +1201,26 @@ mod scaling {
 			&app,
 		)
 		.await;
+	}
+
+	#[tokio::test]
+	async fn deleting_while_a_resume_release_is_queued_keeps_the_queue_moving() {
+		let Some(server) = postgres::Postgres::start() else {
+			return;
+		};
+		let db = leptoskit_db::Db::connect(&server.database())
+			.await
+			.expect("connect");
+		db.migrate(leptoskit_cloud::POSTGRES_MIGRATIONS)
+			.await
+			.expect("the Postgres migrations apply");
+		let app = support::app_with(db, |config| {
+			config.catalogue = Some(support::billing::catalogue());
+			config.shipping.hibernation_after_days = Some(14);
+		})
+		.await;
+		support::shipping::deleting_while_a_resume_release_is_queued_keeps_the_queue_moving(&app)
+			.await;
 	}
 
 	#[tokio::test]
@@ -1442,6 +1556,15 @@ mod grants {
 			let till = Till::default();
 			let app = support::app_with(db, grants::trialling_by_invite(&till)).await;
 			grants::an_invite_gives_its_plan_once_and_never_over_another(&app, &till).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn a_removed_or_demoted_personal_owner_cannot_redeem_an_invite() {
+		if let Some((_postgres, db)) = db().await {
+			let till = Till::default();
+			let app = support::app_with(db, grants::trialling_by_invite(&till)).await;
+			grants::a_removed_or_demoted_personal_owner_cannot_redeem_an_invite(&app).await;
 		}
 	}
 
