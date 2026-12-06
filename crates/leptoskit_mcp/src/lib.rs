@@ -13,6 +13,8 @@
 //! OAuth 2.1, and scoped Personal Access Tokens) to serve `/mcp` and `stdio`.
 
 #[cfg(feature = "server")]
+pub mod apps;
+#[cfg(feature = "server")]
 pub mod audit;
 #[cfg(feature = "server")]
 pub mod auth;
@@ -20,7 +22,11 @@ pub mod auth;
 pub mod context;
 #[cfg(feature = "server")]
 pub mod dispatch;
+#[cfg(feature = "server")]
+pub mod elicitation;
 pub mod error;
+#[cfg(feature = "server")]
+pub mod events;
 pub mod guide;
 #[cfg(feature = "server")]
 mod http;
@@ -37,8 +43,18 @@ pub mod server;
 mod stdio;
 pub mod tables;
 #[cfg(feature = "server")]
+pub mod tasks;
+#[cfg(feature = "server")]
 pub mod testing;
 
+#[cfg(feature = "server")]
+pub use apps::AppDescriptor;
+#[cfg(feature = "server")]
+pub use apps::MCP_APP_MIME_TYPE;
+#[cfg(feature = "server")]
+pub use apps::McpApp;
+#[cfg(feature = "server")]
+pub use apps::McpAppCsp;
 #[cfg(feature = "server")]
 pub use audit::AuditEvent;
 #[cfg(feature = "server")]
@@ -63,8 +79,32 @@ pub use context::ToolCx;
 pub use dispatch::DispatchOutcome;
 #[cfg(feature = "server")]
 pub use dispatch::RequestMeta;
+#[cfg(feature = "server")]
+pub use elicitation::ElicitationAction;
+#[cfg(feature = "server")]
+pub use elicitation::ElicitationRequest;
+#[cfg(feature = "server")]
+pub use elicitation::ElicitationResponse;
+#[cfg(feature = "server")]
+pub use elicitation::ElicitationSealer;
+#[cfg(feature = "server")]
+pub use elicitation::META_ELICITATION_RESPONSE;
 pub use error::McpError;
 pub use error::Result;
+#[cfg(feature = "server")]
+pub use events::EventEnvelope;
+#[cfg(feature = "server")]
+pub use events::EventHub;
+#[cfg(feature = "server")]
+pub use events::McpEvent;
+#[cfg(feature = "server")]
+pub use events::SignedWebhookHeaders;
+#[cfg(feature = "server")]
+pub use events::WebhookSubscription;
+#[cfg(feature = "server")]
+pub use events::sign_standard_webhook;
+#[cfg(feature = "server")]
+pub use events::verify_standard_webhook;
 pub use guide::DEFAULT_PROMPT_INJECTION_GUARD;
 pub use guide::Guide;
 pub use guide::GuidePromptSpec;
@@ -74,6 +114,10 @@ pub use guide::GuideSection;
 pub use http::McpLayer;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use http::McpService;
+#[cfg(feature = "macros")]
+pub use leptoskit_mcp_macros::app;
+#[cfg(feature = "macros")]
+pub use leptoskit_mcp_macros::event;
 #[cfg(feature = "macros")]
 pub use leptoskit_mcp_macros::hidden;
 #[cfg(feature = "macros")]
@@ -153,6 +197,16 @@ pub use server::spec;
 #[doc(hidden)]
 pub use tables::__LEPTOSKIT_PACK;
 pub use tables::*;
+#[cfg(feature = "server")]
+pub use tasks::InMemoryTaskBackend;
+#[cfg(feature = "server")]
+pub use tasks::TaskBackend;
+#[cfg(feature = "server")]
+pub use tasks::TaskOutcome;
+#[cfg(feature = "server")]
+pub use tasks::TaskRecord;
+#[cfg(feature = "server")]
+pub use tasks::TaskStatus;
 
 /// Support items referenced by `leptoskit_mcp_macros` and [`levels!`]. Not public API.
 #[doc(hidden)]

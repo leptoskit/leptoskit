@@ -270,14 +270,44 @@ async fn macros_guide_skills_and_step_up_work_end_to_end() {
 		"resource_metadata=\"https://demo.example/.well-known/oauth-protected-resource/mcp\""
 	));
 
-	// 4. Write-level caller inherits Read cumulatively and can invoke both read & write tools.
+	// 4. Write-level caller inherits Read cumulatively; confirm-gated demo_wipe performs 2026-07-28 MRTR.
 	let write_client = TestClient::new(server.clone())
 		.as_caller(Caller::with_scopes("client:write", ["demo:write"]));
-	let wiped = write_client
+	let confirm_req = write_client
 		.call_tool("demo_wipe", json!({ "target": "sandbox-1" }))
 		.await
 		.result
 		.unwrap();
+	assert_eq!(confirm_req["resultType"], "input_required");
+	assert_eq!(
+		confirm_req["inputRequired"]["message"],
+		"Wipe sandbox sandbox-1?"
+	);
+	let continuation_token = confirm_req["inputRequired"]["continuationToken"]
+		.as_str()
+		.unwrap()
+		.to_owned();
+	let leptoskit_mcp::DispatchOutcome::Response(wiped_resp) = write_client
+		.send(
+			"tools/call",
+			Some(json!({
+				"name": "demo_wipe",
+				"arguments": { "target": "sandbox-1" },
+				"_meta": {
+					leptoskit_mcp::META_ELICITATION_RESPONSE: {
+						"continuationToken": continuation_token,
+						"action": "accept",
+						"content": { "confirmed": true }
+					}
+				}
+			})),
+		)
+		.await
+	else {
+		panic!("expected response");
+	};
+	let wiped = wiped_resp.result.unwrap();
+	assert_eq!(wiped["resultType"], "complete");
 	assert_eq!(wiped["content"][0]["text"], "wiped:sandbox-1");
 	let runtime_pong = write_client
 		.call_tool("runtime_ping", json!({}))

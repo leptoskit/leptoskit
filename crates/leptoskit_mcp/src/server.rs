@@ -15,14 +15,20 @@ use leptoskit_config::McpScopeVisibility;
 use parking_lot::Mutex;
 use serde_json::Value;
 
+use crate::apps::AppDescriptor;
+use crate::apps::MCP_APP_MIME_TYPE;
+use crate::apps::McpApp;
+use crate::apps::ui_capability_json;
 use crate::audit::AuditSink;
 use crate::audit::LogAuditSink;
 use crate::audit::SharedAuditSink;
 use crate::auth::BearerVerifier;
 use crate::auth::Caller;
 use crate::auth::SharedBearerVerifier;
+use crate::elicitation::ElicitationSealer;
 use crate::error::McpError;
 use crate::error::Result;
+use crate::events::EventHub;
 use crate::guide::Guide;
 use crate::levels::AccessLevels;
 use crate::levels::LevelSet;
@@ -37,7 +43,9 @@ use crate::protocol::SUPPORTED_PROTOCOL_VERSIONS;
 use crate::protocol::ServerCapabilities;
 use crate::protocol::ServerInfo;
 use crate::protocol::SkillsCapability;
+use crate::protocol::TASKS_EXTENSION_ID;
 use crate::protocol::ToolsCapability;
+use crate::protocol::UI_EXTENSION_ID;
 use crate::registry::DynamicPrompt;
 use crate::registry::DynamicResource;
 use crate::registry::DynamicTool;
@@ -51,6 +59,10 @@ use crate::registry::StandaloneToolDescriptor;
 use crate::registry::collect_rpc_tools;
 use crate::registry::resolve_dynamic_tool;
 use crate::registry::resolve_standalone_tool;
+use crate::tasks::InMemoryTaskBackend;
+use crate::tasks::SharedTaskBackend;
+use crate::tasks::TaskBackend;
+use crate::tasks::tasks_capability_json;
 
 /// Sliding-window per-caller rate limiter for `/mcp`.
 #[derive(Default)]
@@ -93,6 +105,10 @@ impl CallerRateLimiter {
 	}
 }
 
+#[allow(
+	clippy::struct_excessive_bools,
+	reason = "independent MCP feature flags mirroring McpConfig"
+)]
 pub(crate) struct ServerInner {
 	pub name: String,
 	pub title: Option<String>,
@@ -115,6 +131,13 @@ pub(crate) struct ServerInner {
 	pub tools: Vec<ResolvedTool>,
 	pub resources: Vec<ResolvedResource>,
 	pub prompts: Vec<ResolvedPrompt>,
+	pub apps_enabled: bool,
+	pub apps: Vec<McpApp>,
+	pub tasks_enabled: bool,
+	pub task_backend: SharedTaskBackend,
+	pub elicitation_sealer: ElicitationSealer,
+	pub events_enabled: bool,
+	pub event_hub: EventHub,
 	pub audit_sink: SharedAuditSink,
 	pub bearer_verifier: Option<SharedBearerVerifier>,
 	pub rate_limiter: CallerRateLimiter,
@@ -187,6 +210,19 @@ impl Server {
 		self.inner.audit_sink.as_ref()
 	}
 
+	/// Opt-in [`EventHub`] for publishing `#[mcp::event]` notifications to
+	/// subscribed SSE streams and Standard Webhooks.
+	#[must_use]
+	pub fn event_hub(&self) -> &EventHub {
+		&self.inner.event_hub
+	}
+
+	/// Configured [`TaskBackend`] driving async MCP Tasks.
+	#[must_use]
+	pub fn task_backend(&self) -> &dyn TaskBackend {
+		self.inner.task_backend.as_ref()
+	}
+
 	/// Returns the [`PatService`] when database-backed PATs are enabled.
 	#[cfg(any(feature = "postgres", feature = "sqlite"))]
 	#[must_use]
@@ -207,6 +243,34 @@ impl Server {
 	#[cfg(any(feature = "postgres", feature = "sqlite"))]
 	pub(crate) fn idp_server(&self) -> Option<&leptoskit_idp::Idp> {
 		self.inner.idp.as_ref()
+	}
+
+	pub(crate) fn elicitation_sealer(&self) -> &ElicitationSealer {
+		&self.inner.elicitation_sealer
+	}
+
+	pub(crate) fn shared_task_backend(&self) -> SharedTaskBackend {
+		Arc::clone(&self.inner.task_backend)
+	}
+
+	pub(crate) fn tasks_enabled(&self) -> bool {
+		self.inner.tasks_enabled
+	}
+
+	pub(crate) fn apps_enabled(&self) -> bool {
+		self.inner.apps_enabled
+	}
+
+	pub(crate) fn resolved_apps(&self) -> &[McpApp] {
+		&self.inner.apps
+	}
+
+	pub(crate) fn find_app(&self, uri: &str) -> Option<&McpApp> {
+		self.inner.apps.iter().find(|app| app.uri == uri)
+	}
+
+	pub(crate) fn events_enabled(&self) -> bool {
+		self.inner.events_enabled
 	}
 
 	pub(crate) fn resolved_tools(&self) -> &[ResolvedTool] {
@@ -242,7 +306,9 @@ impl Server {
 		if !self.inner.tools.is_empty() {
 			caps.tools = Some(ToolsCapability::default());
 		}
+		let has_apps = self.inner.apps_enabled && !self.inner.apps.is_empty();
 		if !self.inner.resources.is_empty()
+			|| has_apps
 			|| self
 				.inner
 				.guide
@@ -265,6 +331,14 @@ impl Server {
 				SKILLS_EXTENSION_ID.to_owned(),
 				serde_json::to_value(SkillsCapability::default()).unwrap_or(Value::Null),
 			);
+		}
+		if has_apps {
+			caps.extensions
+				.insert(UI_EXTENSION_ID.to_owned(), ui_capability_json());
+		}
+		if self.inner.tasks_enabled && self.inner.tools.iter().any(|tool| tool.task) {
+			caps.extensions
+				.insert(TASKS_EXTENSION_ID.to_owned(), tasks_capability_json());
 		}
 		caps
 	}
@@ -301,29 +375,7 @@ impl Server {
 			.collect();
 		tools.sort_by(|a, b| a.name.cmp(&b.name));
 
-		let mut resources: Vec<_> = self
-			.inner
-			.resources
-			.iter()
-			.filter(|res| !res.is_template)
-			.map(ResolvedResource::to_manifest_resource)
-			.collect();
-		if let Some(guide) = &self.inner.guide
-			&& let Some(spec) = &guide.resource
-		{
-			resources.push(crate::manifest::ManifestResource {
-				uri: spec.uri.clone(),
-				name: guide.name.clone(),
-				title: Some(spec.title.clone()),
-				description: guide
-					.description
-					.clone()
-					.unwrap_or_else(|| spec.title.clone()),
-				mime_type: Some("text/markdown; charset=utf-8".to_owned()),
-				scopes: Vec::new(),
-			});
-		}
-		resources.sort_by(|a, b| a.uri.cmp(&b.uri));
+		let resources = self.manifest_resources();
 
 		let mut templates: Vec<_> = self
 			.inner
@@ -356,6 +408,12 @@ impl Server {
 		let mut extensions = Vec::new();
 		if !self.skill_manifests().is_empty() {
 			extensions.push(SKILLS_EXTENSION_ID.to_owned());
+		}
+		if self.inner.apps_enabled && !self.inner.apps.is_empty() {
+			extensions.push(UI_EXTENSION_ID.to_owned());
+		}
+		if self.inner.tasks_enabled && self.inner.tools.iter().any(|tool| tool.task) {
+			extensions.push(TASKS_EXTENSION_ID.to_owned());
 		}
 
 		McpManifest {
@@ -391,6 +449,45 @@ impl Server {
 		}
 	}
 
+	fn manifest_resources(&self) -> Vec<crate::manifest::ManifestResource> {
+		let mut resources: Vec<_> = self
+			.inner
+			.resources
+			.iter()
+			.filter(|res| !res.is_template)
+			.map(ResolvedResource::to_manifest_resource)
+			.collect();
+		if let Some(guide) = &self.inner.guide
+			&& let Some(spec) = &guide.resource
+		{
+			resources.push(crate::manifest::ManifestResource {
+				uri: spec.uri.clone(),
+				name: guide.name.clone(),
+				title: Some(spec.title.clone()),
+				description: guide
+					.description
+					.clone()
+					.unwrap_or_else(|| spec.title.clone()),
+				mime_type: Some("text/markdown; charset=utf-8".to_owned()),
+				scopes: Vec::new(),
+			});
+		}
+		if self.inner.apps_enabled {
+			for app in &self.inner.apps {
+				resources.push(crate::manifest::ManifestResource {
+					uri: app.uri.clone(),
+					name: app.name.clone(),
+					title: Some(app.title.clone()),
+					description: app.description.clone(),
+					mime_type: Some(MCP_APP_MIME_TYPE.to_owned()),
+					scopes: app.scopes.clone(),
+				});
+			}
+		}
+		resources.sort_by(|a, b| a.uri.cmp(&b.uri));
+		resources
+	}
+
 	/// Writes [`Self::manifest`] to `LEPTOSKIT_MCP_SPEC_OUT` and exits the
 	/// process cleanly when that environment variable is set.
 	pub fn export_manifest_if_requested(&self) {
@@ -414,6 +511,10 @@ impl Server {
 }
 
 /// Builder for [`Server`].
+#[allow(
+	clippy::struct_excessive_bools,
+	reason = "independent MCP feature flags mirroring McpConfig"
+)]
 pub struct ServerBuilder {
 	name: String,
 	title: Option<String>,
@@ -439,6 +540,13 @@ pub struct ServerBuilder {
 	dynamic_tools: Vec<DynamicTool>,
 	dynamic_resources: Vec<DynamicResource>,
 	dynamic_prompts: Vec<DynamicPrompt>,
+	apps_enabled: bool,
+	dynamic_apps: Vec<McpApp>,
+	tasks_enabled: bool,
+	task_backend: Option<SharedTaskBackend>,
+	elicitation_sealer: Option<ElicitationSealer>,
+	events_enabled: bool,
+	event_hub: Option<EventHub>,
 	collect_inventory: bool,
 	audit_sink: SharedAuditSink,
 	bearer_verifier: Option<SharedBearerVerifier>,
@@ -486,6 +594,13 @@ impl ServerBuilder {
 			dynamic_tools: Vec::new(),
 			dynamic_resources: Vec::new(),
 			dynamic_prompts: Vec::new(),
+			apps_enabled: true,
+			dynamic_apps: Vec::new(),
+			tasks_enabled: true,
+			task_backend: None,
+			elicitation_sealer: None,
+			events_enabled: false,
+			event_hub: None,
 			collect_inventory: true,
 			audit_sink: Arc::new(LogAuditSink),
 			bearer_verifier: None,
@@ -542,6 +657,9 @@ impl ServerBuilder {
 		self.allowed_origins.clone_from(&mcp.allowed_origins);
 		self.max_body_bytes = mcp.max_body_bytes;
 		self.rate_limit_per_minute = mcp.rate_limit_per_minute;
+		self.apps_enabled = mcp.apps;
+		self.tasks_enabled = mcp.tasks;
+		self.events_enabled = mcp.events;
 		self.serve_connect_metadata = mcp.serve_connect_metadata;
 		if let Some(env_var) = &mcp.providers.openai.domain_challenge_env
 			&& let Ok(val) = std::env::var(env_var)
@@ -714,9 +832,69 @@ impl ServerBuilder {
 		self
 	}
 
+	/// Enables or disables MCP Apps (`io.modelcontextprotocol/ui`).
+	#[must_use]
+	pub const fn apps_enabled(mut self, enabled: bool) -> Self {
+		self.apps_enabled = enabled;
+		self
+	}
+
+	/// Registers an interactive [`McpApp`] (`ui://...`) resource.
+	#[must_use]
+	pub fn app(mut self, app: McpApp) -> Self {
+		self.dynamic_apps.push(app);
+		self
+	}
+
+	/// Enables or disables MCP Tasks (`io.modelcontextprotocol/tasks`).
+	#[must_use]
+	pub const fn tasks_enabled(mut self, enabled: bool) -> Self {
+		self.tasks_enabled = enabled;
+		self
+	}
+
+	/// Plugs in a custom [`TaskBackend`] (e.g. database or `#[rpc::job]`-backed).
+	#[must_use]
+	pub fn task_backend<B: TaskBackend>(mut self, backend: B) -> Self {
+		self.task_backend = Some(Arc::new(backend));
+		self
+	}
+
+	/// Configures the shared HMAC-SHA256 secret used to seal and verify
+	/// stateless `2026-07-28` MRTR elicitation continuation tokens across
+	/// multiple server replicas.
+	#[must_use]
+	pub fn elicitation_secret(mut self, secret: impl Into<Vec<u8>>) -> Self {
+		self.elicitation_sealer = Some(ElicitationSealer::new(secret));
+		self
+	}
+
+	/// Installs a custom [`ElicitationSealer`] (with custom secret and TTL).
+	#[must_use]
+	pub fn elicitation_sealer(mut self, sealer: ElicitationSealer) -> Self {
+		self.elicitation_sealer = Some(sealer);
+		self
+	}
+
+	/// Enables or disables opt-in MCP Events (`GET <path>/events` SSE +
+	/// `subscriptions/*` Standard Webhooks).
+	#[must_use]
+	pub const fn events_enabled(mut self, enabled: bool) -> Self {
+		self.events_enabled = enabled;
+		self
+	}
+
+	/// Supplies an existing [`EventHub`] so application code can publish events
+	/// from outside the MCP router.
+	#[must_use]
+	pub fn event_hub(mut self, hub: EventHub) -> Self {
+		self.event_hub = Some(hub);
+		self
+	}
+
 	/// Controls whether compile-time `inventory` macros (`#[mcp::tool]`,
-	/// `#[mcp::resource]`, `#[mcp::prompt]`, `#[api]`) are automatically
-	/// collected (defaults to `true`).
+	/// `#[mcp::resource]`, `#[mcp::prompt]`, `#[mcp::app]`, `#[api]`) are
+	/// automatically collected (defaults to `true`).
 	#[must_use]
 	pub const fn collect_inventory(mut self, collect: bool) -> Self {
 		self.collect_inventory = collect;
@@ -749,8 +927,8 @@ impl ServerBuilder {
 		self
 	}
 
-	/// Finalizes the [`Server`], collecting all tools, resources, and prompts
-	/// and checking for duplicate wire names.
+	/// Finalizes the [`Server`], collecting all tools, resources, prompts, and
+	/// apps and checking for duplicate wire names.
 	///
 	/// # Errors
 	///
@@ -791,6 +969,14 @@ impl ServerBuilder {
 		let tools = self.collect_all_tools(has_idp)?;
 		let resources = self.collect_all_resources();
 		let prompts = self.collect_all_prompts();
+		let apps = self.collect_all_apps()?;
+		let task_backend = self
+			.task_backend
+			.unwrap_or_else(|| Arc::new(InMemoryTaskBackend::new()));
+		let elicitation_sealer = self
+			.elicitation_sealer
+			.unwrap_or_else(ElicitationSealer::ephemeral);
+		let event_hub = self.event_hub.unwrap_or_default();
 
 		Ok(Server {
 			inner: Arc::new(ServerInner {
@@ -819,6 +1005,13 @@ impl ServerBuilder {
 				tools,
 				resources,
 				prompts,
+				apps_enabled: self.apps_enabled,
+				apps,
+				tasks_enabled: self.tasks_enabled,
+				task_backend,
+				elicitation_sealer,
+				events_enabled: self.events_enabled,
+				event_hub,
 				audit_sink: self.audit_sink,
 				bearer_verifier: self.bearer_verifier,
 				rate_limiter: CallerRateLimiter::default(),
@@ -937,6 +1130,42 @@ impl ServerBuilder {
 		}
 		out
 	}
+
+	fn collect_all_apps(&self) -> Result<Vec<McpApp>> {
+		let mut by_uri: BTreeMap<String, McpApp> = BTreeMap::new();
+		if self.collect_inventory {
+			for desc in inventory::iter::<AppDescriptor>() {
+				let mut app = (desc.build)();
+				if app.uri.is_empty() {
+					desc.uri.clone_into(&mut app.uri);
+				}
+				if app.description.is_empty() && !desc.description.is_empty() {
+					desc.description.clone_into(&mut app.description);
+				}
+				if let Some(scope) = desc.scope
+					&& !app.scopes.iter().any(|existing| existing == scope)
+				{
+					app.scopes.push(scope.to_owned());
+				}
+				insert_unique_app(&mut by_uri, app)?;
+			}
+		}
+		for app in &self.dynamic_apps {
+			insert_unique_app(&mut by_uri, app.clone())?;
+		}
+		Ok(by_uri.into_values().collect())
+	}
+}
+
+fn insert_unique_app(map: &mut BTreeMap<String, McpApp>, app: McpApp) -> Result<()> {
+	if map.contains_key(&app.uri) {
+		return Err(McpError::Config(format!(
+			"duplicate MCP app URI `{}`",
+			app.uri
+		)));
+	}
+	map.insert(app.uri.clone(), app);
+	Ok(())
 }
 
 fn insert_unique_tool(map: &mut BTreeMap<String, ResolvedTool>, tool: ResolvedTool) -> Result<()> {

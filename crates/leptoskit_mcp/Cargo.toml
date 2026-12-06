@@ -18,6 +18,7 @@ base64 = { workspace = true, optional = true }
 chrono = { workspace = true }
 getrandom = { workspace = true, optional = true }
 hex = { workspace = true, optional = true }
+hmac = { workspace = true, optional = true }
 http = { workspace = true, optional = true }
 inventory = { workspace = true, optional = true }
 leptoskit_auth = { workspace = true }
@@ -32,8 +33,10 @@ schemars = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
+subtle = { workspace = true, optional = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, optional = true, features = ["io-std", "io-util", "sync", "time"] }
+tokio = { workspace = true, optional = true, features = ["io-std", "io-util", "sync", "time", "rt"] }
+tokio-stream = { workspace = true, optional = true, features = ["sync"] }
 tower = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
@@ -52,11 +55,12 @@ tower = { workspace = true, features = ["util"] }
 [features]
 default = []
 ## Procedural macros: `#[mcp::tool]`, `#[mcp::hidden]`, `#[mcp::resource]`,
-## and `#[mcp::prompt]`.
+## `#[mcp::prompt]`, `#[mcp::app]`, and `#[mcp::event]`.
 macros = ["dep:leptoskit_mcp_macros"]
 ## The MCP server runtime: owned `2026-07-28` + legacy stateless JSON-RPC
 ## dispatcher, Axum Streamable HTTP router, `stdio` transport, audit sink,
-## spec export, and `testing::TestClient`.
+## spec export, MRTR elicitations, MCP Tasks, MCP Apps, opt-in Events, and
+## `testing::TestClient`.
 server = [
 	"macros",
 	"leptoskit_mcp_macros/server",
@@ -64,13 +68,16 @@ server = [
 	"dep:base64",
 	"dep:getrandom",
 	"dep:hex",
+	"dep:hmac",
 	"dep:http",
 	"dep:inventory",
 	"dep:leptoskit_config",
 	"dep:leptoskit_idp",
 	"dep:leptoskit_log",
 	"dep:parking_lot",
+	"dep:subtle",
 	"dep:tokio",
+	"dep:tokio-stream",
 	"dep:tower",
 	"dep:url",
 	"dep:uuid",
