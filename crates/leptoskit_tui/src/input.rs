@@ -218,6 +218,80 @@ pub(crate) fn handle_key(backend: &mut TuiBackend, key: Key) -> Vec<Dispatch> {
 	}
 }
 
+/// Pastes text into the focused field's draft at its caret, like typed
+/// characters, raising one change.
+///
+/// A paste is text like any other, so it obeys the rules typing obeys:
+/// control characters never become text (the buffer refuses their glyphs),
+/// a read-only field refuses the paste, a `max_length` field keeps only
+/// what fits, and a date or time field keeps only the characters its
+/// format takes. With nothing focused — or a focused control that is not a
+/// field — the paste is dropped, never routed as keys.
+pub(crate) fn paste_text(backend: &mut TuiBackend, text: &str) -> Vec<Dispatch> {
+	let Some(focused) = backend.focused() else {
+		return Vec::new();
+	};
+
+	if !matches!(
+		backend.node(focused).map(|node| node.kind),
+		Some(NativeKind::TextInput | NativeKind::TextArea | NativeKind::PasswordInput)
+	) {
+		return Vec::new();
+	}
+
+	let Some(draft) = backend.drafts.get(focused.index()).and_then(Option::as_ref) else {
+		return Vec::new();
+	};
+
+	let props = backend
+		.node(focused)
+		.map(|node| node.props.clone())
+		.unwrap_or_default();
+
+	// A read-only field refuses edits but stays selectable and copyable.
+	if props.read_only == Some(true) {
+		return Vec::new();
+	}
+
+	let max_length = props.max_length;
+	let format = backend
+		.node(focused)
+		.filter(|node| node.kind == NativeKind::TextInput)
+		.and(props.keyboard)
+		.and_then(Keyboard::date_time_format);
+
+	let mut chars: Vec<char> = draft.value.chars().collect();
+	let mut caret = draft.caret.min(chars.len());
+	let mut inserted = 0;
+
+	for ch in text.chars().filter(|ch| !ch.is_control()) {
+		if max_length.is_some_and(|max| chars.len() >= max) {
+			break;
+		}
+
+		if format.is_some_and(|format| !takes(format, ch) || chars.len() >= format.len()) {
+			continue;
+		}
+
+		chars.insert(caret, ch);
+		caret += 1;
+		inserted += 1;
+	}
+
+	if inserted == 0 {
+		return Vec::new();
+	}
+
+	let value: String = chars.iter().collect();
+	backend.commit_draft(focused, &value);
+	backend.note_emitted(focused, &value);
+	set_caret(backend, focused, caret);
+	vec![Dispatch {
+		node: focused,
+		event: NativeEvent::Change { value },
+	}]
+}
+
 /// Tab or shift-tab: moves focus, unless that would carry it out of the
 /// popover on top, which closes instead. Closing puts focus back where it
 /// was before the popover opened.
