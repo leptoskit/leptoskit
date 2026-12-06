@@ -1015,3 +1015,173 @@ fn fine_grained_bindings_outperform_full_tree_rebuilds() {
 		"expected fine-grained bindings ({fine_elapsed:?}) to be faster than full-tree rebuilds ({coarse_elapsed:?})"
 	);
 }
+
+#[test]
+fn memory_dom_dispatches_pointer_hover_wheel_context_and_layout_events() {
+	use std::sync::Mutex;
+
+	use leptoskit_native::LayoutRect;
+	use leptoskit_native::NativeEvent;
+	use leptoskit_native::PointerEvent;
+	use leptoskit_native::PointerKind;
+	use leptoskit_native::PointerPhase;
+	use leptoskit_native::WheelEvent;
+
+	let log: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(Vec::new()));
+	let log_parent_ptr = Arc::clone(&log);
+	let log_parent_hover = Arc::clone(&log);
+	let log_parent_wheel = Arc::clone(&log);
+	let log_parent_ctx = Arc::clone(&log);
+	let log_child_hover = Arc::clone(&log);
+	let log_child_layout = Arc::clone(&log);
+
+	let dom = MemoryDom::new();
+	let _handle = dom.mount_element(move || {
+		let log_parent_ptr = Arc::clone(&log_parent_ptr);
+		let log_parent_hover = Arc::clone(&log_parent_hover);
+		let log_parent_wheel = Arc::clone(&log_parent_wheel);
+		let log_parent_ctx = Arc::clone(&log_parent_ctx);
+		let log_child_hover = Arc::clone(&log_child_hover);
+		let log_child_layout = Arc::clone(&log_child_layout);
+		View()
+			.test_id("parent")
+			.on_pointer(move |_| {
+				log_parent_ptr.lock().unwrap().push("parent-ptr");
+				EventOutcome::Handled
+			})
+			.on_hover(move |_| {
+				log_parent_hover.lock().unwrap().push("parent-hover");
+			})
+			.on_wheel(move |_| {
+				log_parent_wheel.lock().unwrap().push("parent-wheel");
+				EventOutcome::Handled
+			})
+			.on_context_menu(move |_, _| {
+				log_parent_ctx.lock().unwrap().push("parent-ctx");
+				EventOutcome::Handled
+			})
+			.child(
+				View()
+					.test_id("child")
+					.on_hover(move |entered| {
+						log_child_hover.lock().unwrap().push(if entered {
+							"child-enter"
+						} else {
+							"child-leave"
+						});
+					})
+					.on_layout(move |_| {
+						log_child_layout.lock().unwrap().push("child-layout");
+					}),
+			)
+	});
+
+	let child = dom.find_by_testid("child").unwrap();
+
+	// Hover and Layout stay on target and never bubble to parent.
+	assert_eq!(
+		dom.dispatch_event(child, &NativeEvent::Hover { entered: true }),
+		EventOutcome::Handled
+	);
+	assert_eq!(
+		dom.dispatch_event(
+			child,
+			&NativeEvent::Layout(LayoutRect {
+				x: 0.0,
+				y: 0.0,
+				width: 100.0,
+				height: 40.0,
+			})
+		),
+		EventOutcome::Handled
+	);
+
+	// Pointer, Wheel, and ContextMenu bubble from child to parent.
+	assert_eq!(
+		dom.dispatch_event(
+			child,
+			&NativeEvent::Pointer(PointerEvent {
+				phase: PointerPhase::Down,
+				x: 10.0,
+				y: 12.0,
+				local_x: 5.0,
+				local_y: 6.0,
+				pointer_id: 1,
+				kind: PointerKind::Mouse,
+				button: 0,
+				pressure: 0.5,
+			})
+		),
+		EventOutcome::Handled
+	);
+	assert_eq!(
+		dom.dispatch_event(
+			child,
+			&NativeEvent::Wheel(WheelEvent {
+				delta_x: 0.0,
+				delta_y: 24.0,
+				ctrl: false,
+				shift: false,
+				alt: false,
+				meta: false,
+			})
+		),
+		EventOutcome::Handled
+	);
+	assert_eq!(
+		dom.dispatch_event(child, &NativeEvent::ContextMenu { x: 8.0, y: 9.0 }),
+		EventOutcome::Handled
+	);
+
+	assert_eq!(
+		*log.lock().unwrap(),
+		vec![
+			"child-enter",
+			"child-layout",
+			"parent-ptr",
+			"parent-wheel",
+			"parent-ctx"
+		]
+	);
+}
+
+#[test]
+fn memory_dom_error_boundary_and_suspense_recover_reactively() {
+	use leptoskit_native::ErrorBoundary;
+	use leptoskit_native::Suspense;
+
+	let owner = Owner::new();
+	let state = owner.with(|| RwSignal::new(Ok::<&'static str, &'static str>("ok")));
+	let pending = owner.with(|| RwSignal::new(None::<&'static str>));
+
+	let dom = MemoryDom::new();
+	let _handle = dom.mount_element(move || {
+		View()
+			.child(ErrorBoundary(
+				move || state.get().map(Text),
+				|err| Text(format!("err:{err}")),
+			))
+			.child(Suspense(
+				|| Text("waiting"),
+				move || pending.get().map(Text),
+			))
+	});
+
+	let html = dom.to_html();
+	assert!(html.contains("ok") && html.contains("waiting"), "{html}");
+
+	state.set(Err("timeout"));
+	pending.set(Some("done"));
+	let html = dom.to_html();
+	assert!(
+		html.contains("err:timeout") && html.contains("done"),
+		"{html}"
+	);
+
+	state.set(Ok("back"));
+	let html = dom.to_html();
+	assert!(
+		html.contains("back") && !html.contains("err:timeout"),
+		"{html}"
+	);
+}

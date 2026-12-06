@@ -176,6 +176,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 			props: NativeProps::default(),
 			handlers: Vec::new(),
 			gesture: None,
+			observes_layout: false,
 			children: Vec::new(),
 			parent: None,
 			key: None,
@@ -397,6 +398,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 		}
 
 		shadow.gesture = meta.attached_gesture().cloned();
+		shadow.observes_layout = meta.observes_layout();
 		#[cfg(feature = "devtools")]
 		{
 			shadow.source = meta.source_location();
@@ -640,6 +642,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 		let gesture_removed =
 			self.shadows[idx].gesture.is_some() && meta.attached_gesture().is_none();
 		self.shadows[idx].gesture = meta.attached_gesture().cloned();
+		self.shadows[idx].observes_layout = meta.observes_layout();
 
 		if gesture_removed {
 			let effects = {
@@ -817,6 +820,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 		let shadow = &mut self.shadows[id.index()];
 		shadow.handlers.clear();
 		shadow.gesture = None;
+		shadow.observes_layout = false;
 		// Retired arena slots must not retain removed assets or other owned
 		// props.
 		shadow.props = NativeProps::default();

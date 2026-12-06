@@ -307,14 +307,16 @@ impl App {
 		// Layout measures text with the platform's own fonts so the boxes it
 		// gives labels and buttons match what the native views draw.
 		#[cfg(target_os = "macos")]
-		let backend = backend.with_text_measurer(Arc::new(leptoskit_appkit::AppKitTextMeasurer::new()));
+		let backend =
+			backend.with_text_measurer(Arc::new(leptoskit_appkit::AppKitTextMeasurer::new()));
 		// The macOS, iOS and Android renderers present a `Modal` and a
 		// `Popover` in windows of their own, so they are told the real
 		// kinds. Every other host still draws them in place, as a `View`.
 		#[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
 		let backend = backend.presenting_overlays();
 		#[cfg(target_os = "ios")]
-		let backend = backend.with_text_measurer(Arc::new(leptoskit_uikit::UIKitTextMeasurer::new()));
+		let backend =
+			backend.with_text_measurer(Arc::new(leptoskit_uikit::UIKitTextMeasurer::new()));
 		#[cfg_attr(
 			not(all(feature = "devtools", not(target_arch = "wasm32"))),
 			expect(unused_mut, reason = "only DevTools observes the host's commits")
@@ -856,7 +858,8 @@ impl App {
 			|| matches!(
 				self.service,
 				Some(ServiceState::Deferred(_) | ServiceState::Failed)
-			) || !valid_viewport(width, height)
+			)
+			|| !valid_viewport(width, height)
 		{
 			self.fail("invalid viewport or application already started");
 
@@ -1487,6 +1490,67 @@ unsafe fn decode_event(
 		8 => NativeEvent::PressIn,
 		9 => NativeEvent::PressOut,
 		10 => NativeEvent::Dismiss,
+		11..=16 => return decode_extended_event(kind, value),
+		_ => return Err("unknown event kind"),
+	})
+}
+
+/// Decodes extended platform event kinds (`11..=16`).
+fn decode_extended_event(kind: u32, value: &str) -> Result<NativeEvent, &'static str> {
+	Ok(match kind {
+		11 => {
+			let key: leptoskit_native::KeyPress = serde_json::from_str(value)
+				.map_err(|_| "a key event requires a valid KeyPress JSON object")?;
+			NativeEvent::Key(key)
+		}
+		12 => {
+			let ev: leptoskit_native::PointerEvent = serde_json::from_str(value)
+				.map_err(|_| "a pointer event requires a valid PointerEvent JSON object")?;
+			if !(ev.x.is_finite()
+				&& ev.y.is_finite()
+				&& ev.local_x.is_finite()
+				&& ev.local_y.is_finite()
+				&& ev.pressure.is_finite())
+			{
+				return Err("a pointer event requires finite coordinates and pressure");
+			}
+			NativeEvent::Pointer(ev)
+		}
+		13 => {
+			let payload: serde_json::Value = serde_json::from_str(value)
+				.map_err(|_| "a hover event requires a boolean entered field")?;
+			NativeEvent::Hover {
+				entered: payload
+					.get("entered")
+					.and_then(serde_json::Value::as_bool)
+					.ok_or("a hover event requires a boolean entered field")?,
+			}
+		}
+		14 => {
+			let ev: leptoskit_native::WheelEvent = serde_json::from_str(value)
+				.map_err(|_| "a wheel event requires a valid WheelEvent JSON object")?;
+			if !(ev.delta_x.is_finite() && ev.delta_y.is_finite()) {
+				return Err("a wheel event requires finite deltas");
+			}
+			NativeEvent::Wheel(ev)
+		}
+		15 => {
+			let (x, y) = scroll_offset(value)
+				.ok_or("a context-menu event requires a finite {\"x\", \"y\"} point")?;
+			NativeEvent::ContextMenu { x, y }
+		}
+		16 => {
+			let rect: leptoskit_native::LayoutRect = serde_json::from_str(value)
+				.map_err(|_| "a layout event requires a valid LayoutRect JSON object")?;
+			if !(rect.x.is_finite()
+				&& rect.y.is_finite()
+				&& rect.width.is_finite()
+				&& rect.height.is_finite())
+			{
+				return Err("a layout event requires finite bounds");
+			}
+			NativeEvent::Layout(rect)
+		}
 		_ => return Err("unknown event kind"),
 	})
 }

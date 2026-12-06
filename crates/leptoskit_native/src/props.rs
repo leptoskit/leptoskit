@@ -2153,6 +2153,110 @@ pub enum NativeEvent {
 	/// [`EventOutcome::Handled`] keeps the key from the widget, the way a
 	/// command palette takes ctrl+p from a text field.
 	Key(KeyPress),
+	/// A raw pointer contact went down, moved, lifted, or was cancelled.
+	Pointer(PointerEvent),
+	/// A pointer entered (`entered == true`) or left (`entered == false`) the
+	/// widget's bounds. Does not bubble.
+	Hover {
+		/// Whether the pointer is now inside the widget.
+		entered: bool,
+	},
+	/// A mouse wheel or trackpad scroll gesture occurred over the widget.
+	Wheel(WheelEvent),
+	/// A secondary click or long-press context menu was requested.
+	ContextMenu {
+		/// Viewport x coordinate in layout units.
+		x: f32,
+		/// Viewport y coordinate in layout units.
+		y: f32,
+	},
+	/// The widget's laid-out rectangle changed. Does not bubble.
+	Layout(LayoutRect),
+	/// A host gesture recognizer fired for a serialized [`GestureSpec`](crate::GestureSpec).
+	Gesture(GestureCallbackEvent),
+}
+
+/// One raw pointer contact event delivered to [`Element::on_pointer`](crate::Element::on_pointer).
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct PointerEvent {
+	/// Down, move, up, or cancel.
+	pub phase: crate::gesture::PointerPhase,
+	/// Viewport x coordinate in layout units.
+	pub x: f32,
+	/// Viewport y coordinate in layout units.
+	pub y: f32,
+	/// Target-local x coordinate in layout units.
+	#[cfg_attr(feature = "serde", serde(default))]
+	pub local_x: f32,
+	/// Target-local y coordinate in layout units.
+	#[cfg_attr(feature = "serde", serde(default))]
+	pub local_y: f32,
+	/// Stable contact identifier (`0` for primary mouse).
+	#[cfg_attr(feature = "serde", serde(default))]
+	pub pointer_id: u64,
+	/// Input device kind (touch, mouse, pen).
+	#[cfg_attr(feature = "serde", serde(default = "default_pointer_kind"))]
+	pub kind: crate::gesture::PointerKind,
+	/// Mouse button index (`0` primary, `1` middle, `2` secondary).
+	#[cfg_attr(feature = "serde", serde(default))]
+	pub button: u8,
+	/// Normalized stylus/touch pressure (`0.0..=1.0`).
+	#[cfg_attr(feature = "serde", serde(default))]
+	pub pressure: f32,
+}
+
+#[cfg(feature = "serde")]
+fn default_pointer_kind() -> crate::gesture::PointerKind {
+	crate::gesture::PointerKind::Mouse
+}
+
+/// One wheel / trackpad scroll delta event delivered to
+/// [`Element::on_wheel`](crate::Element::on_wheel).
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::struct_excessive_bools)]
+pub struct WheelEvent {
+	/// Horizontal scroll delta in logical pixels.
+	pub delta_x: f32,
+	/// Vertical scroll delta in logical pixels.
+	pub delta_y: f32,
+	/// Whether control was held (also set for pinch-to-zoom trackpad wheel events on web).
+	#[cfg_attr(feature = "serde", serde(default))]
+	pub ctrl: bool,
+	/// Whether shift was held.
+	#[cfg_attr(feature = "serde", serde(default))]
+	pub shift: bool,
+	/// Whether alt/option was held.
+	#[cfg_attr(feature = "serde", serde(default))]
+	pub alt: bool,
+	/// Whether command/meta was held.
+	#[cfg_attr(feature = "serde", serde(default))]
+	pub meta: bool,
+}
+
+/// A widget's laid-out bounds reported by [`NativeEvent::Layout`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct LayoutRect {
+	/// Left offset relative to parent (or viewport for root) in layout units.
+	pub x: f32,
+	/// Top offset relative to parent (or viewport for root) in layout units.
+	pub y: f32,
+	/// Width in layout units.
+	pub width: f32,
+	/// Height in layout units.
+	pub height: f32,
+}
+
+/// A gesture recognizer callback delivered across the Wasm ABI.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct GestureCallbackEvent {
+	/// Deterministic pre-order leaf recognizer id within the node's [`Gesture`](crate::Gesture).
+	pub recognizer_id: u32,
+	/// The gesture state and kinematics.
+	pub event: crate::gesture::GestureEvent,
 }
 
 /// One key press: the key's name and the modifiers held with it.

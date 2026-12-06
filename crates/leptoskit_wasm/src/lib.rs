@@ -219,6 +219,18 @@ pub enum EventKind {
 	Key,
 	/// The person asked a modal or popover to close.
 	Dismiss,
+	/// A raw pointer down, move, up, or cancel event.
+	Pointer,
+	/// A pointer entered or left the widget's bounds.
+	Hover,
+	/// A mouse wheel or trackpad scroll delta event.
+	Wheel,
+	/// A context menu was requested at a viewport point.
+	ContextMenu,
+	/// The widget's laid-out rectangle changed.
+	Layout,
+	/// A host gesture recognizer fired for a serialized gesture spec.
+	Gesture,
 }
 
 impl EventKind {
@@ -235,6 +247,12 @@ impl EventKind {
 			Self::ValueChange => 7,
 			Self::Key => 8,
 			Self::Dismiss => 9,
+			Self::Pointer => 10,
+			Self::Hover => 11,
+			Self::Wheel => 12,
+			Self::ContextMenu => 13,
+			Self::Layout => 14,
+			Self::Gesture => 15,
 		}
 	}
 }
@@ -357,6 +375,10 @@ struct HostState {
 	/// The last applied patches' lists, empty and kept for their capacity:
 	/// a list of elements as long as a screen's rows is a large allocation.
 	patch_lists: incremental::WirePatches,
+	/// Gesture recognizer callbacks fired by the host surface's gesture arena,
+	/// drained and delivered to the Wasm guest after each pointer/advance step.
+	gesture_events:
+		std::sync::Arc<std::sync::Mutex<Vec<(i64, leptoskit_native::GestureCallbackEvent)>>>,
 }
 
 impl HostState {
@@ -674,6 +696,9 @@ pub struct WasmHost<B: NativeBackend> {
 	deferred: Option<WasmError>,
 	/// Fuel granted per wasm entry point.
 	fuel_budget: u64,
+	/// Nesting depth of `NativeEvent::Layout` feedback passes, capped to
+	/// prevent infinite layout-event loops from buggy guests.
+	layout_depth: u8,
 }
 
 /// Opaque interpreter identity, stable across moves and retained completions.
@@ -812,6 +837,7 @@ impl<B: NativeBackend> WasmHost<B> {
 			routed_cancelled: VecDeque::new(),
 			deferred: None,
 			fuel_budget: DEFAULT_FUEL_BUDGET,
+			layout_depth: 0,
 		}
 	}
 
@@ -843,6 +869,7 @@ impl<B: NativeBackend> WasmHost<B> {
 		self.identity = HostIdentity(std::sync::Arc::new(()));
 		self.runtime = runtime;
 		self.deferred = None;
+		self.layout_depth = 0;
 
 		if timers {
 			self.enable_timers()?;
@@ -1465,6 +1492,62 @@ impl<B: NativeBackend> WasmHost<B> {
 		self.dispatch_wire(wire_id, kind, payload.as_deref())
 	}
 
+	/// Feeds one pointer sample into the host surface's gesture arena and
+	/// delivers any fired gesture callbacks to the Wasm guest.
+	pub fn pointer(
+		&mut self,
+		sample: leptoskit_native::PointerSample,
+	) -> Result<leptoskit_native::PointerDecision, WasmError> {
+		if let Some(error) = self.deferred.take() {
+			return Err(error);
+		}
+
+		if !self.allow_render(self.committed_nodes()) {
+			return Err(host_trap(self.render_error().expect("rendering was rejected")).into());
+		}
+
+		let decision = self.surface.pointer(sample);
+		self.drain_gesture_events()?;
+		Ok(decision)
+	}
+
+	/// Advances clock-driven gesture recognizers (such as long-press) on the
+	/// host surface and delivers any fired gesture callbacks to the Wasm guest.
+	pub fn advance_gestures(
+		&mut self,
+		now_ms: u64,
+	) -> Result<leptoskit_native::PointerDecision, WasmError> {
+		if let Some(error) = self.deferred.take() {
+			return Err(error);
+		}
+
+		if !self.allow_render(self.committed_nodes()) {
+			return Err(host_trap(self.render_error().expect("rendering was rejected")).into());
+		}
+
+		let decision = self.surface.advance_gestures(now_ms);
+		self.drain_gesture_events()?;
+		Ok(decision)
+	}
+
+	fn drain_gesture_events(&mut self) -> Result<(), WasmError> {
+		let events = {
+			let sink = &self.runtime.state().gesture_events;
+			let mut guard = sink
+				.lock()
+				.unwrap_or_else(std::sync::PoisonError::into_inner);
+			std::mem::take(&mut *guard)
+		};
+
+		for (wire_id, callback) in events {
+			if let Ok(payload) = serde_json::to_string(&callback) {
+				let _ = self.dispatch_wire(wire_id, EventKind::Gesture, Some(&payload))?;
+			}
+		}
+
+		Ok(())
+	}
+
 	/// Delivers an event by wire id, with an optional JSON payload.
 	///
 	/// A payload is copied into a buffer from the module's `leptoskit_alloc`
@@ -1522,6 +1605,28 @@ impl<B: NativeBackend> WasmHost<B> {
 				Some(self.value_payload(target, *value)?),
 			),
 			NativeEvent::Key(key) => (EventKind::Key, Some(serde_json::to_string(key).ok()?)),
+			NativeEvent::Pointer(pointer) => (
+				EventKind::Pointer,
+				Some(serde_json::to_string(pointer).ok()?),
+			),
+			NativeEvent::Hover { entered } => (
+				EventKind::Hover,
+				Some(format!(r#"{{"entered":{entered}}}"#)),
+			),
+			NativeEvent::Wheel(wheel) => {
+				(EventKind::Wheel, Some(serde_json::to_string(wheel).ok()?))
+			}
+			NativeEvent::ContextMenu { x, y } => (
+				EventKind::ContextMenu,
+				Some(format!(r#"{{"x":{x},"y":{y}}}"#)),
+			),
+			NativeEvent::Layout(rect) => {
+				(EventKind::Layout, Some(serde_json::to_string(rect).ok()?))
+			}
+			NativeEvent::Gesture(gesture) => (
+				EventKind::Gesture,
+				Some(serde_json::to_string(gesture).ok()?),
+			),
 		})
 	}
 
@@ -1615,7 +1720,8 @@ impl<B: NativeBackend> WasmHost<B> {
 				match incremental::apply(&mut self.surface, state, patches) {
 					Ok(true) => {
 						state.relationships = self.surface.resolves_relationships();
-						return self.check_backend();
+						self.check_backend()?;
+						return self.deliver_layout_changes();
 					}
 					// The surface found something that resolves across the
 					// whole tree; commit all of it.
@@ -1651,7 +1757,31 @@ impl<B: NativeBackend> WasmHost<B> {
 		state.committed.reset(root, structure);
 		state.relationships = self.surface.resolves_relationships();
 		self.resync_map();
-		self.check_backend()
+		self.check_backend()?;
+		self.deliver_layout_changes()
+	}
+
+	fn deliver_layout_changes(&mut self) -> Result<(), WasmError> {
+		const MAX_LAYOUT_FEEDBACK_DEPTH: u8 = 2;
+		let changes = self.surface.take_layout_changes();
+		if changes.is_empty() || self.layout_depth >= MAX_LAYOUT_FEEDBACK_DEPTH {
+			return Ok(());
+		}
+
+		self.layout_depth += 1;
+		let result = (|| {
+			for (node, rect) in changes {
+				let Some(wire_id) = self.runtime.state().wire_for_node(node.index()) else {
+					continue;
+				};
+				if let Ok(payload) = serde_json::to_string(&rect) {
+					let _ = self.dispatch_wire(wire_id, EventKind::Layout, Some(&payload))?;
+				}
+			}
+			Ok(())
+		})();
+		self.layout_depth -= 1;
+		result
 	}
 
 	/// Forgets the committed tree after a rejected patch, so the next commit

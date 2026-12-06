@@ -177,6 +177,18 @@ fn same_style(node: &Node, style: &leptoskit_yoga::Style, default: bool) -> bool
 	}
 }
 
+fn interactions_changed(previous: &Element, next: &Element) -> bool {
+	if previous.observes_layout() != next.observes_layout() {
+		return true;
+	}
+
+	match (previous.attached_gesture(), next.attached_gesture()) {
+		(None, None) => false,
+		(Some(a), Some(b)) => a.to_spec() != b.to_spec(),
+		_ => true,
+	}
+}
+
 /// Encodes one node's wire payload into `wire_arena` and returns its byte
 /// range.
 /// Puts a bound node's values on it and sends them to the host, when they
@@ -248,7 +260,8 @@ fn send_bound(
 
 	if changed {
 		wire_arena.clear();
-		crate::wire::encode_binary_into(
+		let gesture = node.element.attached_gesture().map(crate::Gesture::to_spec);
+		crate::wire::encode_binary_with_interactions(
 			wire_arena,
 			&node.element.props,
 			sent_style(&node.element.style, node.default_style),
@@ -258,6 +271,8 @@ fn send_bound(
 			// The host kept the source from the node's first render.
 			None,
 			None,
+			gesture.as_ref(),
+			node.element.observes_layout(),
 		);
 		host.props(id, wire_arena);
 	}
@@ -297,7 +312,8 @@ fn encode_node_wire(
 
 	let start = wire_arena.len() as u32;
 	let rive_inputs = retained.map(|content| content.inputs());
-	crate::wire::encode_binary_into(
+	let gesture = element.attached_gesture().map(crate::Gesture::to_spec);
+	crate::wire::encode_binary_with_interactions(
 		wire_arena,
 		&element.props,
 		sent_style(&element.style, default_style),
@@ -306,6 +322,8 @@ fn encode_node_wire(
 		rive_inputs,
 		source.as_deref(),
 		component,
+		gesture.as_ref(),
+		element.observes_layout(),
 	);
 	let end = wire_arena.len() as u32;
 	(start, end)
@@ -894,7 +912,8 @@ impl Tree {
 			let changed = !node.element.classes().same_classes(element.classes())
 				|| node.element.props != element.props
 				|| !same_style(node, &element.style, default_style)
-				|| moved(&node.element, &element);
+				|| moved(&node.element, &element)
+				|| interactions_changed(&node.element, &element);
 
 			if changed {
 				let prev_rive = node.element.props.rive.as_deref();
@@ -1030,7 +1049,8 @@ impl Tree {
 			let changed = !node.element.classes().same_classes(element.classes())
 				|| node.element.props != element.props
 				|| !same_style(node, &element.style, default_style)
-				|| moved(&node.element, &element);
+				|| moved(&node.element, &element)
+				|| interactions_changed(&node.element, &element);
 			let wire = changed.then(|| {
 				let prev_rive = node.element.props.rive.as_deref();
 				encode_node_wire(&mut self.wire_arena, &element, default_style, prev_rive)
@@ -1179,6 +1199,7 @@ impl Tree {
 				|| node.element.props != element.props
 				|| !same_style(node, &element.style, default_style)
 				|| moved(&node.element, &element)
+				|| interactions_changed(&node.element, &element)
 		});
 		let wire = changed.then(|| {
 			let prev_rive = previous.and_then(|(_, node)| node.element.props.rive.as_deref());
@@ -1227,11 +1248,18 @@ impl Tree {
 	) -> Option<(NativeEvent, Vec<Vec<HandlerEntry>>)> {
 		let target = self.nodes.get(&id)?;
 		let event = normalize_event(&target.element, event)?;
+		let target_only = matches!(
+			event,
+			NativeEvent::Dismiss
+				| NativeEvent::Hover { .. }
+				| NativeEvent::Layout(_)
+				| NativeEvent::Gesture(_)
+		);
 		let mut current = Some(id);
 		let mut handlers = Vec::new();
 
-		while let Some(id) = current {
-			let node = &self.nodes[&id];
+		while let Some(node_id) = current {
+			let node = &self.nodes[&node_id];
 
 			if node.element.props.hidden == Some(true)
 				|| node.element.props.enabled == Some(false)
@@ -1241,7 +1269,27 @@ impl Tree {
 				return None;
 			}
 
-			handlers.push(node.element.handlers().to_vec());
+			if !target_only || node_id == id {
+				let mut entries = node.element.handlers().to_vec();
+				if node_id == id
+					&& matches!(event, NativeEvent::Gesture(_))
+					&& let Some(gesture) = node.element.attached_gesture().cloned()
+				{
+					entries.push(HandlerEntry {
+						event: crate::NativeEventSlot::Gesture,
+						handler: std::sync::Arc::new(move |ev| {
+							if let NativeEvent::Gesture(cb) = ev
+								&& gesture.invoke_by_id(cb.recognizer_id, cb.event)
+							{
+								EventOutcome::Handled
+							} else {
+								EventOutcome::Unhandled
+							}
+						}),
+					});
+				}
+				handlers.push(entries);
+			}
 			current = node.parent;
 		}
 
@@ -1346,7 +1394,8 @@ pub(super) fn decode_event(kind: i32, payload: &[u8]) -> Option<NativeEvent> {
 	}
 }
 
-/// The events whose payload is JSON: text, toggles, values, and keys.
+/// The events whose payload is JSON: text, toggles, values, keys, pointer,
+/// hover, wheel, context menu, layout, and gestures.
 ///
 /// They stay out of [`decode_event`] because the interpreter translates a
 /// function whole the first time it runs: a press, the first event most
@@ -1366,6 +1415,17 @@ fn decode_json_event(kind: i32, payload: &[u8]) -> Option<NativeEvent> {
 	#[derive(Deserialize)]
 	struct Value {
 		value: f64,
+	}
+
+	#[derive(Deserialize)]
+	struct Hover {
+		entered: bool,
+	}
+
+	#[derive(Deserialize)]
+	struct Point {
+		x: f32,
+		y: f32,
 	}
 
 	match kind {
@@ -1389,6 +1449,38 @@ fn decode_json_event(kind: i32, payload: &[u8]) -> Option<NativeEvent> {
 				.then_some(NativeEvent::ValueChange { value })
 		}
 		8 => serde_json::from_slice(payload).ok().map(NativeEvent::Key),
+		10 => {
+			let ev: crate::PointerEvent = serde_json::from_slice(payload).ok()?;
+			(ev.x.is_finite()
+				&& ev.y.is_finite()
+				&& ev.local_x.is_finite()
+				&& ev.local_y.is_finite()
+				&& ev.pressure.is_finite())
+			.then_some(NativeEvent::Pointer(ev))
+		}
+		11 => {
+			let Hover { entered } = serde_json::from_slice(payload).ok()?;
+			Some(NativeEvent::Hover { entered })
+		}
+		12 => {
+			let ev: crate::WheelEvent = serde_json::from_slice(payload).ok()?;
+			(ev.delta_x.is_finite() && ev.delta_y.is_finite()).then_some(NativeEvent::Wheel(ev))
+		}
+		13 => {
+			let Point { x, y } = serde_json::from_slice(payload).ok()?;
+			(x.is_finite() && y.is_finite()).then_some(NativeEvent::ContextMenu { x, y })
+		}
+		14 => {
+			let rect: crate::LayoutRect = serde_json::from_slice(payload).ok()?;
+			(rect.x.is_finite()
+				&& rect.y.is_finite()
+				&& rect.width.is_finite()
+				&& rect.height.is_finite())
+			.then_some(NativeEvent::Layout(rect))
+		}
+		15 => serde_json::from_slice(payload)
+			.ok()
+			.map(NativeEvent::Gesture),
 		_ => None,
 	}
 }
