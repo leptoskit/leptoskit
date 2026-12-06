@@ -913,7 +913,7 @@ async fn every_token_is_allowed_what_its_maker_and_scope_both_are() {
 	let tokens = Caller::tokens();
 	assert_eq!(
 		tokens.len(),
-		60,
+		70,
 		"every role, with every scope, bound or not"
 	);
 	run_all(tokens).await;

@@ -7,6 +7,7 @@
 //! app's own `/auth/operator` routes. A user is named by their ID or their
 //! address. A change needs a sign-in from the last five minutes: in a
 //! terminal, the command asks the browser to confirm it's you and goes on.
+//! An API token with the `users` scope reads, and changes nothing.
 
 use std::fmt::Write as _;
 use std::io::IsTerminal as _;
@@ -14,6 +15,7 @@ use std::io::IsTerminal as _;
 use anyhow::Result;
 use anyhow::bail;
 use clap::Subcommand;
+use leptoskit_cloud::access::Permission;
 use serde_json::Value;
 use serde_json::json;
 
@@ -122,6 +124,21 @@ pub enum UsersCommand {
 		#[command(subcommand)]
 		command: organisations::OrgsCommand,
 	},
+}
+
+/// What `command` needs of the caller: reading needs `view_users`, which
+/// an API token with the `users` scope has; a change needs a person, since
+/// it needs a recent sign-in.
+pub(super) const fn permission(command: &UsersCommand) -> Permission {
+	match command {
+		UsersCommand::Summary
+		| UsersCommand::List { .. }
+		| UsersCommand::Show { .. }
+		| UsersCommand::Activity { .. } => Permission::ViewUsers,
+		UsersCommand::Delete { .. } => Permission::DeleteUsers,
+		UsersCommand::Orgs { command } => organisations::permission(command),
+		_ => Permission::ManageUsers,
+	}
 }
 
 /// `--until`: a day, as midnight UTC, or a moment in RFC 3339.

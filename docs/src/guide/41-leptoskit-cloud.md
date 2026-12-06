@@ -175,7 +175,9 @@ lk cloud users orgs setup-link acme --email it@acme.com
 
 A user is named by their ID or their address, an organisation by its ID or its slug, and `-e` picks the environment, production by default. Owners, admins and developers see users and organisations; developers change them only outside production; deleting a user or an organisation, or signing in as a user in production, is for owners and admins. Signing in as someone in production needs `--reason`, which the app's activity and the cloud's audit log keep.
 
-A change needs a sign-in from the last five minutes. In a terminal, the command asks your browser to confirm it's you, as `lk cloud login --fresh` does, and goes on. In a script it stops with `reauthenticate`: run `lk cloud login --fresh` first. API tokens can't reach an app's users yet.
+A change needs a sign-in from the last five minutes. In a terminal, the command asks your browser to confirm it's you, as `lk cloud login --fresh` does, and goes on. In a script it stops with `reauthenticate`: run `lk cloud login --fresh` first.
+
+An API token with the `users` scope reads them, so a script or an agent can look someone up: `summary`, `list`, `show` and `activity`, and `orgs list` and `orgs show`. Changing them stays a person's, because a token never signs in. Make one with `lk cloud token create support --scope users`.
 
 The live release needs `leptoskit`'s `auth-platform` feature for the cloud to reach its users. Without it, the commands say so.
 
