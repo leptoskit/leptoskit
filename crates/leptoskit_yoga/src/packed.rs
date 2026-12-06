@@ -99,7 +99,10 @@ mod bit {
 	pub const MARGIN: u32 = 1 << 23;
 	pub const PADDING: u32 = 1 << 24;
 	pub const BORDER: u32 = 1 << 25;
-	pub const KNOWN: u32 = (1 << 26) - 1;
+	pub const OVERFLOW_X: u32 = 1 << 26;
+	pub const OVERFLOW_Y: u32 = 1 << 27;
+	pub const Z_INDEX: u32 = 1 << 28;
+	pub const KNOWN: u32 = (1 << 29) - 1;
 }
 
 impl Style {
@@ -126,6 +129,9 @@ impl Style {
 			align_content,
 			flex_wrap,
 			overflow,
+			overflow_x,
+			overflow_y,
+			z_index,
 			box_sizing,
 			flex_grow,
 			flex_shrink,
@@ -238,6 +244,19 @@ impl Style {
 		rect!(padding, PADDING, put_dimension);
 		rect!(border, BORDER, put_f32);
 
+		if let Some(value) = *overflow_x {
+			mask |= bit::OVERFLOW_X;
+			out.push(overflow_code(value));
+		}
+		if let Some(value) = *overflow_y {
+			mask |= bit::OVERFLOW_Y;
+			out.push(overflow_code(value));
+		}
+		if let Some(value) = *z_index {
+			mask |= bit::Z_INDEX;
+			put_i32(out, value);
+		}
+
 		out[mask_at..mask_at + 4].copy_from_slice(&u32::to_le_bytes(mask));
 		true
 	}
@@ -335,12 +354,33 @@ impl Style {
 		if mask & bit::BORDER != 0 {
 			reader.rect(&mut style.border, Reader::f32)?;
 		}
+		if mask & bit::OVERFLOW_X != 0 {
+			let code = reader.u8()?;
+			style.overflow_x = Some(overflow_from(code).ok_or(PackedStyleError::InvalidCode {
+				field: bit::OVERFLOW_X.trailing_zeros() as u8,
+				code,
+			})?);
+		}
+		if mask & bit::OVERFLOW_Y != 0 {
+			let code = reader.u8()?;
+			style.overflow_y = Some(overflow_from(code).ok_or(PackedStyleError::InvalidCode {
+				field: bit::OVERFLOW_Y.trailing_zeros() as u8,
+				code,
+			})?);
+		}
+		if mask & bit::Z_INDEX != 0 {
+			style.z_index = Some(reader.i32()?);
+		}
 
 		Ok((style, reader.at))
 	}
 }
 
 fn put_f32(out: &mut Vec<u8>, value: f32) {
+	out.extend_from_slice(&value.to_le_bytes());
+}
+
+fn put_i32(out: &mut Vec<u8>, value: i32) {
 	out.extend_from_slice(&value.to_le_bytes());
 }
 
@@ -417,6 +457,10 @@ impl Reader<'_> {
 		Ok(f32::from_le_bytes(self.take::<4>()?))
 	}
 
+	fn i32(&mut self) -> Result<i32, PackedStyleError> {
+		Ok(i32::from_le_bytes(self.take::<4>()?))
+	}
+
 	fn dimension(&mut self, field: u32) -> Result<Dimension, PackedStyleError> {
 		match self.u8()? {
 			0 => Ok(Dimension::Auto),
@@ -484,6 +528,7 @@ codes!(position_code, position_from, PositionType {
 	Relative = 0,
 	Absolute = 1,
 	Fixed = 2,
+	Sticky = 3,
 });
 codes!(direction_code, direction_from, Direction { Ltr = 0, Rtl = 1 });
 codes!(flex_direction_code, flex_direction_from, FlexDirection {
@@ -547,7 +592,7 @@ mod tests {
 	fn every_field_round_trips() {
 		let style = Style {
 			display: Display::Contents,
-			position: PositionType::Fixed,
+			position: PositionType::Sticky,
 			direction: Direction::Rtl,
 			flex_direction: FlexDirection::RowReverse,
 			justify_content: JustifyContent::SpaceEvenly,
@@ -556,6 +601,9 @@ mod tests {
 			align_content: Align::FlexEnd,
 			flex_wrap: FlexWrap::WrapReverse,
 			overflow: Overflow::Scroll,
+			overflow_x: Some(Overflow::Hidden),
+			overflow_y: Some(Overflow::Scroll),
+			z_index: Some(-20),
 			box_sizing: BoxSizing::ContentBox,
 			flex_grow: 2.0,
 			flex_shrink: 1.5,

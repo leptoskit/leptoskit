@@ -482,3 +482,37 @@ where
 		None => vec![(2, fallback())],
 	})
 }
+
+/// Wraps a subtree in scoped CSS custom property overrides (`ThemeOverrides`).
+///
+/// On the web, the container emits inline CSS custom properties (`--name: …;`)
+/// that cascade naturally to descendants. On native surfaces, the overrides
+/// push onto [`Theme`](crate::Theme)'s panic-safe scope stack while resolving
+/// the subtree, so `bg-[var(--brand)]` and semantic light/dark tokens resolve
+/// locally without mutating the global theme.
+///
+/// ```
+/// use leptoskit_native::Color;
+/// use leptoskit_native::ThemeOverrides;
+/// use leptoskit_native::ThemeScope;
+/// use leptoskit_native::components::View;
+///
+/// let scoped = ThemeScope(
+/// 	ThemeOverrides::new().color("brand", Color::rgba(0x25, 0x63, 0xeb, 0xff)),
+/// 	View().class("bg-[var(--brand)]"),
+/// );
+/// assert!(scoped.props.theme_vars.is_some());
+/// ```
+#[allow(non_snake_case)]
+#[must_use]
+pub fn ThemeScope(
+	overrides: impl std::borrow::Borrow<crate::ThemeOverrides>,
+	child: Element,
+) -> Element {
+	let vars = overrides.borrow().to_css_vars();
+	let mut wrapper = Element::view().child(child);
+	if !vars.is_empty() {
+		wrapper.props.theme_vars = Some(vars);
+	}
+	wrapper
+}

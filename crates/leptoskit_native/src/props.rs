@@ -572,6 +572,19 @@ pub struct RareProps {
 	/// rather than boxing the whole widget.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
 	pub border_widths: Option<BorderWidths>,
+	/// Per-corner border radii (`rounded-t-*`, `rounded-tl-*`, …). Unset means
+	/// every corner uses [`corner_radius`](NativeProps::corner_radius).
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub corner_radii: Option<CornerRadii>,
+	/// Drop shadow rendered behind the widget (`shadow-*`).
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub box_shadow: Option<BoxShadow>,
+	/// Stacking order (`z-*`).
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub z_index: Option<i32>,
+	/// Scoped CSS custom property overrides attached by [`ThemeScope`](crate::ThemeScope).
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub theme_vars: Option<BTreeMap<String, String>>,
 	/// Moves, scales, and rotates the widget's drawing around its center,
 	/// without changing its layout. Platforms apply it on their compositor.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
@@ -731,6 +744,10 @@ impl RareProps {
 		running: None,
 		drawing: None,
 		border_widths: None,
+		corner_radii: None,
+		box_shadow: None,
+		z_index: None,
+		theme_vars: None,
 		transform: None,
 		animation: None,
 		spans: None,
@@ -857,7 +874,8 @@ impl std::ops::DerefMut for NativeProps {
 static EMPTY_ARIA: Aria = Aria::EMPTY;
 
 /// Restricts navigation before a raw prop can reach an anchor attribute.
-pub(crate) fn is_safe_href(href: &str) -> bool {
+#[must_use]
+pub fn is_safe_href(href: &str) -> bool {
 	// Browsers remove leading controls and embedded tabs/newlines before
 	// interpreting schemes. Reject them rather than validating a different URL.
 	if href.is_empty()
@@ -1585,6 +1603,8 @@ impl NativeProps {
 			|| self.border_width.is_some()
 			|| self.border_widths.is_some()
 			|| self.corner_radius.is_some()
+			|| self.corner_radii.is_some()
+			|| self.box_shadow.is_some()
 	}
 
 	/// The border width of each edge: the per-edge widths when set, else
@@ -1593,6 +1613,14 @@ impl NativeProps {
 	pub fn border_edges(&self) -> BorderWidths {
 		self.border_widths
 			.unwrap_or_else(|| BorderWidths::uniform(self.border_width.unwrap_or(0.0)))
+	}
+
+	/// The corner radius of each corner: per-corner radii when set, else
+	/// [`corner_radius`](Self::corner_radius) on all four corners.
+	#[must_use]
+	pub fn resolved_corner_radii(&self) -> CornerRadii {
+		self.corner_radii
+			.unwrap_or_else(|| CornerRadii::uniform(self.corner_radius.unwrap_or(0.0)))
 	}
 }
 
@@ -1626,6 +1654,94 @@ impl BorderWidths {
 	#[must_use]
 	pub fn any(self) -> bool {
 		self.top > 0.0 || self.right > 0.0 || self.bottom > 0.0 || self.left > 0.0
+	}
+}
+
+/// Per-corner border radii of a widget, in layout units.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct CornerRadii {
+	/// Top-left corner radius.
+	pub top_left: f32,
+	/// Top-right corner radius.
+	pub top_right: f32,
+	/// Bottom-right corner radius.
+	pub bottom_right: f32,
+	/// Bottom-left corner radius.
+	pub bottom_left: f32,
+}
+
+impl CornerRadii {
+	/// The same radius on all four corners.
+	#[must_use]
+	pub const fn uniform(radius: f32) -> Self {
+		Self {
+			top_left: radius,
+			top_right: radius,
+			bottom_right: radius,
+			bottom_left: radius,
+		}
+	}
+
+	/// Whether any corner has a positive radius.
+	#[must_use]
+	pub fn any(self) -> bool {
+		self.top_left > 0.0
+			|| self.top_right > 0.0
+			|| self.bottom_right > 0.0
+			|| self.bottom_left > 0.0
+	}
+}
+
+/// A drop shadow rendered behind a widget (`shadow-*` utilities).
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct BoxShadow {
+	/// Horizontal offset in layout units.
+	pub offset_x: f32,
+	/// Vertical offset in layout units.
+	pub offset_y: f32,
+	/// Blur radius in layout units (non-negative).
+	pub blur: f32,
+	/// Spread radius in layout units.
+	pub spread: f32,
+	/// Shadow color and alpha.
+	pub color: Color,
+}
+
+impl Default for BoxShadow {
+	fn default() -> Self {
+		Self::new(0.0, 0.0, 0.0, 0.0, Color(0))
+	}
+}
+
+impl BoxShadow {
+	/// Constructs a drop shadow with finite, non-negative blur.
+	#[must_use]
+	pub const fn new(offset_x: f32, offset_y: f32, blur: f32, spread: f32, color: Color) -> Self {
+		Self {
+			offset_x,
+			offset_y,
+			blur,
+			spread,
+			color,
+		}
+	}
+
+	/// Formats this shadow as a CSS `box-shadow` value.
+	#[must_use]
+	pub fn to_css(self) -> String {
+		let r = (self.color.0 >> 24) & 0xff;
+		let g = (self.color.0 >> 16) & 0xff;
+		let b = (self.color.0 >> 8) & 0xff;
+		let a = f32::from((self.color.0 & 0xff) as u8) / 255.0;
+		format!(
+			"{}px {}px {}px {}px rgba({r},{g},{b},{a:.3})",
+			self.offset_x,
+			self.offset_y,
+			self.blur.max(0.0),
+			self.spread
+		)
 	}
 }
 
@@ -1677,7 +1793,7 @@ impl ScrollOffset {
 }
 
 /// One styled run of a `Text`: syntax-highlighted code, a bold word inside a
-/// sentence, a colored key hint.
+/// sentence, an inline link, or a colored key hint.
 ///
 /// Unset fields inherit the `Text`'s own style. Runs flow and wrap together
 /// as one paragraph.
@@ -1702,6 +1818,16 @@ pub struct TextSpan {
 	/// Whether the run draws italic.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
 	pub italic: Option<bool>,
+	/// Optional font size override in layout units.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub font_size: Option<f32>,
+	/// Whether the run draws underlined.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub underline: Option<bool>,
+	/// Optional safe navigation target URL (`http`, `https`, `mailto`, `tel`,
+	/// `sms`, or relative path). Unsafe schemes are rejected.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub href: Option<String>,
 }
 
 impl TextSpan {
@@ -1745,6 +1871,33 @@ impl TextSpan {
 	#[must_use]
 	pub const fn italic(mut self) -> Self {
 		self.italic = Some(true);
+		self
+	}
+
+	/// Overrides the run's font size in layout units when finite and positive.
+	#[must_use]
+	pub fn font_size(mut self, size: f32) -> Self {
+		if size.is_finite() && size > 0.0 {
+			self.font_size = Some(size);
+		}
+		self
+	}
+
+	/// Draws the run underlined.
+	#[must_use]
+	pub const fn underline(mut self) -> Self {
+		self.underline = Some(true);
+		self
+	}
+
+	/// Attaches a link destination to this inline run if the URL passes
+	/// [`is_safe_href`]; unsafe schemes (such as `javascript:`) are ignored.
+	#[must_use]
+	pub fn href(mut self, href: impl Into<String>) -> Self {
+		let href = href.into();
+		if is_safe_href(&href) {
+			self.href = Some(href);
+		}
 		self
 	}
 }

@@ -218,6 +218,29 @@ impl<B: NativeBackend> NativeSurface<B> {
 		held: Option<&[usize]>,
 		out: &mut MutationList,
 	) -> NodeId {
+		if let Some(vars) = source
+			.props
+			.rare
+			.get_if_set()
+			.and_then(|rare| rare.theme_vars.as_ref())
+		{
+			crate::Theme::with_css_vars(vars, || {
+				self.build_source_subtree_inner(slot, source, context, parent_inherited, held, out)
+			})
+		} else {
+			self.build_source_subtree_inner(slot, source, context, parent_inherited, held, out)
+		}
+	}
+
+	fn build_source_subtree_inner(
+		&mut self,
+		slot: Option<(NodeId, usize)>,
+		source: &Element,
+		context: &StyleContext,
+		parent_inherited: InheritedProps,
+		held: Option<&[usize]>,
+		out: &mut MutationList,
+	) -> NodeId {
 		self.record_element_context_flags(source);
 		let resolved = source.resolve_own_into(context, parent_inherited, held);
 		let child_inherited = InheritedProps::from_props(&resolved.props);
@@ -244,6 +267,29 @@ impl<B: NativeBackend> NativeSurface<B> {
 	/// Streaming update from an unresolved source element, avoiding the
 	/// intermediate resolved `Element` tree allocation.
 	pub(super) fn update_source_node(
+		&mut self,
+		id: NodeId,
+		source: &Element,
+		context: &StyleContext,
+		parent_inherited: InheritedProps,
+		held: Option<&[usize]>,
+		out: &mut MutationList,
+	) -> NodeId {
+		if let Some(vars) = source
+			.props
+			.rare
+			.get_if_set()
+			.and_then(|rare| rare.theme_vars.as_ref())
+		{
+			crate::Theme::with_css_vars(vars, || {
+				self.update_source_node_inner(id, source, context, parent_inherited, held, out)
+			})
+		} else {
+			self.update_source_node_inner(id, source, context, parent_inherited, held, out)
+		}
+	}
+
+	fn update_source_node_inner(
 		&mut self,
 		id: NodeId,
 		source: &Element,

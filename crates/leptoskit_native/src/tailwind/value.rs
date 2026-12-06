@@ -294,8 +294,15 @@ pub(super) enum PaintColor {
 }
 
 impl PaintColor {
-	/// The color native paint uses: the theme entry, else the fallback.
-	pub(super) fn resolve(&self) -> Option<Color> {
+	/// Whether this color references a CSS custom property (`var(--...)`), which
+	/// may resolve differently between light and dark semantic themes.
+	pub(super) const fn uses_var(&self) -> bool {
+		matches!(self, Self::Var { .. })
+	}
+
+	/// The color native paint uses for the given color scheme (`dark`):
+	/// checks scoped and semantic theme entries before falling back.
+	pub(super) fn resolve_for(&self, dark: bool) -> Option<Color> {
 		match self {
 			Self::Solid(color) => Some(*color),
 			Self::Var {
@@ -303,8 +310,8 @@ impl PaintColor {
 				fallback,
 				alpha,
 			} => {
-				let color = super::Theme::color(name)
-					.or_else(|| fallback.as_ref().and_then(|color| color.resolve()))?;
+				let color = super::Theme::color_for_mode(name, dark)
+					.or_else(|| fallback.as_ref().and_then(|color| color.resolve_for(dark)))?;
 				Some(apply_alpha(color, *alpha))
 			}
 		}

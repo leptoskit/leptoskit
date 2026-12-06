@@ -1,7 +1,10 @@
 //! The scroll container and content window around a virtualizer's items.
 
+use std::sync::Arc;
+
 use leptoskit_native::Element;
 use leptoskit_native::EventOutcome;
+use leptoskit_native::LayoutRect;
 use leptoskit_native::NativeEvent;
 use leptoskit_native::NativeEventSlot;
 use leptoskit_native::Role;
@@ -109,6 +112,103 @@ pub fn VirtualList(
 		.memo_children((axis == Axis::Vertical, total_size.to_bits()));
 
 	Ok(scroll_container(axis, on_scroll, content))
+}
+
+/// Minimum extent change (in layout points) before [`DynamicVirtualList`]
+/// reports a newly measured item size, preventing subpixel oscillation loops.
+const MEASURE_EPSILON: f64 = 0.5;
+
+/// A virtual list for variable-size items that automatically measures each
+/// rendered row's actual layout extent via [`Element::on_layout`].
+///
+/// Unlike [`VirtualList`], which locks each item's main-axis extent to the
+/// virtualizer's current estimate, `DynamicVirtualList` lets each item size to
+/// its content (`height: auto` vertically, `width: auto` horizontally) and
+/// invokes `on_measure(index, size)` whenever layout produces a finite,
+/// positive extent that differs from the item's recorded size by more than
+/// half a point. The caller feeds that measurement back into
+/// [`Virtualizer::measure`], shifting subsequent offsets accurately.
+///
+/// ```
+/// use leptoskit_native::components::Text;
+/// use leptoskit_native::components::View;
+/// use leptoskit_virtual::Axis;
+/// use leptoskit_virtual::DynamicVirtualList;
+/// use leptoskit_virtual::VirtualOptions;
+/// use leptoskit_virtual::Virtualizer;
+///
+/// let mut virtualizer = Virtualizer::new(VirtualOptions::fixed(100, 48.0));
+/// virtualizer.set_viewport(240.0);
+///
+/// let list = DynamicVirtualList(
+/// 	&virtualizer,
+/// 	Axis::Vertical,
+/// 	|_| (),
+/// 	|_index, _size| (),
+/// 	|item| View().child(Text(format!("Dynamic row {}", item.index))),
+/// )
+/// .expect("a fixed estimate is valid");
+/// assert_eq!(list.children[0].children.len(), 5);
+/// ```
+#[track_caller]
+pub fn DynamicVirtualList(
+	virtualizer: &Virtualizer,
+	axis: Axis,
+	on_scroll: impl Fn(f64) + Send + Sync + 'static,
+	on_measure: impl Fn(usize, f64) + Send + Sync + 'static,
+	item: impl Fn(&VirtualItem) -> Element,
+) -> Result<Element, InvalidEstimate> {
+	let items = virtualizer.items()?;
+	let total_size = virtualizer.total_size()?;
+	let set_size = aria_count(virtualizer.count());
+	let on_measure: Arc<dyn Fn(usize, f64) + Send + Sync> = Arc::new(on_measure);
+
+	let content = content_sized(total_size, axis)
+		.recycle_children()
+		.children(items.iter().map(|virtual_item| {
+			let index = virtual_item.index;
+			let expected = virtual_item.size;
+			let on_measure = Arc::clone(&on_measure);
+			placed_dynamic(virtual_item, axis)
+				.key(index)
+				.aria_pos_in_set(aria_count(index + 1))
+				.aria_set_size(set_size)
+				.on_layout(move |rect: LayoutRect| {
+					let measured = f64::from(match axis {
+						Axis::Vertical => rect.height,
+						Axis::Horizontal => rect.width,
+					});
+					if measured.is_finite()
+						&& measured > 0.0
+						&& (measured - expected).abs() > MEASURE_EPSILON
+					{
+						on_measure(index, measured);
+					}
+				})
+				.child(item(virtual_item))
+		}));
+
+	Ok(scroll_container(axis, on_scroll, content))
+}
+
+/// Like [`placed`], but leaves the scroll axis `Dimension::Auto` so variable
+/// content lays out to its intrinsic extent before [`Element::on_layout`]
+/// reports the measured size.
+fn placed_dynamic(virtual_item: &VirtualItem, axis: Axis) -> Element {
+	let start = Dimension::Points(virtual_item.start as f32);
+	let edge = Dimension::Points(0.0);
+
+	View().role(Role::ListItem).with_style(|style| {
+		style.position = PositionType::Absolute;
+		match axis {
+			Axis::Vertical => {
+				style.inset = Rect::all_edges(start, edge, Dimension::Auto, edge);
+			}
+			Axis::Horizontal => {
+				style.inset = Rect::all_edges(edge, Dimension::Auto, edge, start);
+			}
+		}
+	})
 }
 
 /// A virtual list whose items show nothing but what `deps` returns for

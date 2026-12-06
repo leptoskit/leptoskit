@@ -877,6 +877,60 @@ impl Tree {
 		}
 	}
 
+	/// Fast path for reused leaf nodes (e.g. Text): one map lookup, zero `Vec`
+	/// allocations, and no staged `BuildOp` unless props/style/classes changed.
+	fn try_reuse_leaf(
+		&mut self,
+		element: &mut Element,
+		parent: Option<i64>,
+		previous: Option<i64>,
+		kind: i32,
+	) -> Option<i64> {
+		if !element.children.is_empty() || element.region.is_some() {
+			return None;
+		}
+		let prev_id = previous?;
+		let node = self.nodes.get_mut(&prev_id)?;
+		if node.element.kind != element.kind || !node.children.is_empty() {
+			return None;
+		}
+
+		node.parent = parent;
+		node.key = element.keying.key();
+		self.order.push(prev_id);
+
+		if !element.bindings().is_empty() {
+			self.bound.push(prev_id);
+		}
+
+		let default_style = element.style.is_default();
+		let changed = !node.element.classes().same_classes(element.classes())
+			|| node.element.props != element.props
+			|| !same_style(node, &element.style, default_style)
+			|| moved(&node.element, element)
+			|| interactions_changed(&node.element, element);
+
+		if changed {
+			let prev_rive = node.element.props.rive.as_deref();
+			let wire = encode_node_wire(&mut self.wire_arena, element, default_style, prev_rive);
+			self.build_ops.push(BuildOp {
+				id: prev_id,
+				kind,
+				is_new: false,
+				children_changed: false,
+				wire: Some(wire),
+			});
+		}
+
+		if node.element.memo != element.memo {
+			release_leaf_memo(&mut self.memos, &mut self.rescued, prev_id, &node.element);
+		}
+
+		let taken = std::mem::replace(element, Element::view());
+		node.show(taken, default_style);
+		Some(prev_id)
+	}
+
 	/// Reconciles `element` into `self.nodes` in place, reusing existing
 	/// same-kind node slots and child `Vec`s without allocating a replacement
 	/// map.
@@ -890,49 +944,7 @@ impl Tree {
 		assert!(depth <= 256, "the native guest tree exceeds 256 levels");
 		let kind = kind_code(element.kind);
 
-		// Fast path for reused leaf nodes (e.g. Text): one map lookup, zero Vec
-		// allocations, and no staged BuildOp unless props/style/classes
-		// changed.
-		if element.children.is_empty()
-			&& element.region.is_none()
-			&& let Some(prev_id) = previous
-			&& let Some(node) = self.nodes.get_mut(&prev_id)
-			&& node.element.kind == element.kind
-			&& node.children.is_empty()
-		{
-			node.parent = parent;
-			node.key = element.keying.key();
-			self.order.push(prev_id);
-
-			if !element.bindings().is_empty() {
-				self.bound.push(prev_id);
-			}
-
-			let default_style = element.style.is_default();
-			let changed = !node.element.classes().same_classes(element.classes())
-				|| node.element.props != element.props
-				|| !same_style(node, &element.style, default_style)
-				|| moved(&node.element, &element)
-				|| interactions_changed(&node.element, &element);
-
-			if changed {
-				let prev_rive = node.element.props.rive.as_deref();
-				let wire =
-					encode_node_wire(&mut self.wire_arena, &element, default_style, prev_rive);
-				self.build_ops.push(BuildOp {
-					id: prev_id,
-					kind,
-					is_new: false,
-					children_changed: false,
-					wire: Some(wire),
-				});
-			}
-
-			if node.element.memo != element.memo {
-				release_leaf_memo(&mut self.memos, &mut self.rescued, prev_id, &node.element);
-			}
-
-			node.show(element, default_style);
+		if let Some(prev_id) = self.try_reuse_leaf(&mut element, parent, previous, kind) {
 			return prev_id;
 		}
 
@@ -1275,18 +1287,7 @@ impl Tree {
 					&& matches!(event, NativeEvent::Gesture(_))
 					&& let Some(gesture) = node.element.attached_gesture().cloned()
 				{
-					entries.push(HandlerEntry {
-						event: crate::NativeEventSlot::Gesture,
-						handler: std::sync::Arc::new(move |ev| {
-							if let NativeEvent::Gesture(cb) = ev
-								&& gesture.invoke_by_id(cb.recognizer_id, cb.event)
-							{
-								EventOutcome::Handled
-							} else {
-								EventOutcome::Unhandled
-							}
-						}),
-					});
+					entries.push(gesture_handler_entry(gesture));
 				}
 				handlers.push(entries);
 			}
@@ -1294,6 +1295,18 @@ impl Tree {
 		}
 
 		Some((event, handlers))
+	}
+}
+
+fn gesture_handler_entry(gesture: crate::Gesture) -> HandlerEntry {
+	HandlerEntry {
+		event: crate::NativeEventSlot::Gesture,
+		handler: std::sync::Arc::new(move |ev| match ev {
+			NativeEvent::Gesture(cb) if gesture.invoke_by_id(cb.recognizer_id, cb.event) => {
+				EventOutcome::Handled
+			}
+			_ => EventOutcome::Unhandled,
+		}),
 	}
 }
 

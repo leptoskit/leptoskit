@@ -287,7 +287,7 @@ impl Writer {
 			(CHECKED, props.checked.is_some()),
 			(RUNNING, props.running.is_some()),
 			(BORDER_WIDTHS, props.border_widths.is_some()),
-			(SPANS, props.spans.is_some()),
+			(SPANS, spans_use_binary(props.spans.as_deref())),
 			(REST, rest.is_some()),
 		] {
 			if set {
@@ -390,7 +390,9 @@ impl Writer {
 			self.border_widths(widths)?;
 		}
 
-		if let Some(spans) = props.spans.as_deref() {
+		if let Some(spans) = props.spans.as_deref()
+			&& spans_use_binary(Some(spans))
+		{
 			self.spans(spans)?;
 		}
 
@@ -625,7 +627,7 @@ fn encode_rest(props: &NativeProps) -> io::Result<Option<String>> {
 		checked: _,
 		running: _,
 		border_widths: _,
-		spans: _,
+		spans,
 		// `motion` is `#[serde(skip)]`, so it never serializes.
 		motion: _,
 		// Non-typed fields that ride in the JSON `rest` payload.
@@ -654,9 +656,14 @@ fn encode_rest(props: &NativeProps) -> io::Result<Option<String>> {
 		scroll_offset,
 		overlay,
 		appearance,
+		corner_radii,
+		box_shadow,
+		z_index,
+		theme_vars,
 		extra,
 	} = rare.get();
 
+	let spans_in_binary = spans_use_binary(spans.as_deref());
 	let has_rest = rive.is_some()
 		|| scene3d.is_some()
 		|| video.is_some()
@@ -684,6 +691,11 @@ fn encode_rest(props: &NativeProps) -> io::Result<Option<String>> {
 		|| scroll_offset.is_some()
 		|| overlay.is_some()
 		|| appearance.is_some()
+		|| corner_radii.is_some()
+		|| box_shadow.is_some()
+		|| z_index.is_some()
+		|| theme_vars.is_some()
+		|| (spans.is_some() && !spans_in_binary)
 		|| !extra.is_empty();
 
 	if !has_rest {
@@ -717,10 +729,23 @@ fn encode_rest(props: &NativeProps) -> io::Result<Option<String>> {
 	rest.checked = None;
 	rest.running = None;
 	rest.border_widths = None;
-	rest.spans = None;
+	if spans_in_binary {
+		rest.spans = None;
+	}
 	serde_json::to_string(&rest)
 		.map(Some)
 		.map_err(io::Error::other)
+}
+
+/// Returns true when `spans` is present and every span uses only the four
+/// attributes encoded directly in the `LKB1` binary `SPANS` record. Spans
+/// carrying `font_size`, `underline`, or `href` ride in the JSON `rest`
+/// payload so older native binary decoders stay backward-compatible.
+fn spans_use_binary(spans: Option<&[TextSpan]>) -> bool {
+	spans.is_some_and(|list| {
+		list.iter()
+			.all(|span| span.font_size.is_none() && span.underline.is_none() && span.href.is_none())
+	})
 }
 
 #[cfg(test)]

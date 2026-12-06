@@ -13,6 +13,7 @@ use leptoskit_yoga::PositionType;
 use super::declaration::AlignField;
 use super::declaration::Axis;
 use super::declaration::ColorField;
+use super::declaration::Corner;
 use super::declaration::Declaration;
 use super::declaration::Edge;
 use super::declaration::EdgeField;
@@ -25,8 +26,10 @@ use super::value::arbitrary;
 use super::value::bounded;
 use super::value::color;
 use super::value::finite;
+use crate::Color;
 use crate::FontWeight;
 use crate::TextAlign;
+use crate::props::BoxShadow;
 
 type Parsed = Result<(u16, Vec<Declaration>), String>;
 
@@ -41,6 +44,7 @@ pub(super) fn parse(utility: &str) -> Parsed {
 		let rank = match declaration {
 			Declaration::Flex(..) => 110,
 			Declaration::Grow(_) | Declaration::Shrink(_) => 121,
+			Declaration::OverflowAxis(..) => 101,
 			_ => 100,
 		};
 
@@ -48,6 +52,10 @@ pub(super) fn parse(utility: &str) -> Parsed {
 	}
 
 	if let Some(result) = super::motion::parse(utility) {
+		return result;
+	}
+
+	if let Some(result) = z_index(utility) {
 		return result;
 	}
 
@@ -112,6 +120,36 @@ pub(super) fn parse(utility: &str) -> Parsed {
 	Err(format!("unsupported utility `{utility}`"))
 }
 
+fn z_index(utility: &str) -> Option<Parsed> {
+	let negative = utility.starts_with("-z-");
+	let rest = if negative {
+		utility.strip_prefix("-z-")?
+	} else {
+		utility.strip_prefix("z-")?
+	};
+	let raw = arbitrary(rest).unwrap_or(rest);
+	let parsed: Result<i32, String> = raw
+		.trim()
+		.parse::<i32>()
+		.map_err(|_| format!("invalid z-index `{utility}`"))
+		.and_then(|value| {
+			let value = if negative {
+				value
+					.checked_neg()
+					.ok_or_else(|| format!("z-index out of range `{utility}`"))?
+			} else {
+				value
+			};
+			if !(-100_000..=100_000).contains(&value) {
+				return Err(format!(
+					"z-index `{utility}` must be within -100000..=100000"
+				));
+			}
+			Ok(value)
+		});
+	Some(parsed.map(|value| (100, vec![Declaration::ZIndex(value)])))
+}
+
 fn keyword(utility: &str) -> Option<Declaration> {
 	Some(match utility {
 		"flex" => Declaration::Display(Display::Flex),
@@ -119,11 +157,19 @@ fn keyword(utility: &str) -> Option<Declaration> {
 		"hidden" => Declaration::Display(Display::None),
 		"relative" => Declaration::Position(PositionType::Relative),
 		"absolute" => Declaration::Position(PositionType::Absolute),
+		"fixed" => Declaration::Position(PositionType::Fixed),
+		"sticky" => Declaration::Position(PositionType::Sticky),
 		"box-border" => Declaration::BoxSizing(BoxSizing::BorderBox),
 		"box-content" => Declaration::BoxSizing(BoxSizing::ContentBox),
 		"overflow-visible" => Declaration::Overflow(Overflow::Visible),
 		"overflow-hidden" => Declaration::Overflow(Overflow::Hidden),
 		"overflow-scroll" => Declaration::Overflow(Overflow::Scroll),
+		"overflow-x-visible" => Declaration::OverflowAxis(Axis::X, Overflow::Visible),
+		"overflow-x-hidden" => Declaration::OverflowAxis(Axis::X, Overflow::Hidden),
+		"overflow-x-scroll" => Declaration::OverflowAxis(Axis::X, Overflow::Scroll),
+		"overflow-y-visible" => Declaration::OverflowAxis(Axis::Y, Overflow::Visible),
+		"overflow-y-hidden" => Declaration::OverflowAxis(Axis::Y, Overflow::Hidden),
+		"overflow-y-scroll" => Declaration::OverflowAxis(Axis::Y, Overflow::Scroll),
 		"flex-row" => Declaration::FlexDirection(FlexDirection::Row),
 		"flex-row-reverse" => Declaration::FlexDirection(FlexDirection::RowReverse),
 		"flex-col" => Declaration::FlexDirection(FlexDirection::Column),
@@ -519,7 +565,14 @@ fn paint(utility: &str) -> Option<Parsed> {
 	}
 
 	if utility == "rounded" || utility.starts_with("rounded-") {
+		if let Some(parsed) = corner_rounded(utility) {
+			return Some(parsed);
+		}
 		return rounded_paint(utility.strip_prefix("rounded-").unwrap_or("sm"));
+	}
+
+	if utility == "shadow" || utility.starts_with("shadow-") {
+		return shadow_paint(utility);
 	}
 
 	if let Some(value) = utility.strip_prefix("opacity-") {
@@ -676,13 +729,9 @@ fn border_paint(value: &str) -> Option<Parsed> {
 	Some(color(value).map(|color| (301, vec![Declaration::Color(ColorField::Border, color)])))
 }
 
-/// A corner radius, from `rounded-lg`.
-#[expect(
-	clippy::unnecessary_wraps,
-	reason = "the caller reads it as an optional match"
-)]
-fn rounded_paint(value: &str) -> Option<Parsed> {
-	let length = match value {
+/// Parses a named or arbitrary radius length (`none`, `sm`, `lg`, `full`, `[10px]`).
+fn radius_length(value: &str) -> Result<Length, String> {
+	match value {
 		"none" => Ok(Length::Px(0.0)),
 		"xs" => Ok(Length::Rem(0.125)),
 		"sm" => Ok(Length::Rem(0.25)),
@@ -694,9 +743,77 @@ fn rounded_paint(value: &str) -> Option<Parsed> {
 		"4xl" => Ok(Length::Rem(2.0)),
 		"full" => Ok(Length::Px(9999.0)),
 		_ => Length::parse(value, false, false).and_then(Length::absolute),
-	};
+	}
+}
 
-	Some(length.map(|length| (300, vec![Declaration::Radius(length)])))
+/// A corner radius, from `rounded-lg`.
+#[expect(
+	clippy::unnecessary_wraps,
+	reason = "the caller reads it as an optional match"
+)]
+fn rounded_paint(value: &str) -> Option<Parsed> {
+	Some(radius_length(value).map(|length| (300, vec![Declaration::Radius(length)])))
+}
+
+/// Per-corner or per-side border radius (`rounded-t-lg`, `rounded-tl-md`, `rounded-b`).
+fn corner_rounded(utility: &str) -> Option<Parsed> {
+	let rest = utility.strip_prefix("rounded-")?;
+	let (edge, radius) = rest.split_once('-').unwrap_or((rest, "sm"));
+	let corners: &'static [Corner] = match edge {
+		"t" => &[Corner::TopLeft, Corner::TopRight],
+		"r" => &[Corner::TopRight, Corner::BottomRight],
+		"b" => &[Corner::BottomRight, Corner::BottomLeft],
+		"l" => &[Corner::TopLeft, Corner::BottomLeft],
+		"tl" => &[Corner::TopLeft],
+		"tr" => &[Corner::TopRight],
+		"br" => &[Corner::BottomRight],
+		"bl" => &[Corner::BottomLeft],
+		_ => return None,
+	};
+	let rank = if corners.len() == 1 { 302 } else { 301 };
+	Some(
+		radius_length(radius).map(|length| (rank, vec![Declaration::CornerRadii(corners, length)])),
+	)
+}
+
+/// Drop shadow utilities (`shadow-none`, `shadow-xs`, `shadow-sm`, `shadow`, `shadow-md`, `shadow-lg`, `shadow-xl`, `shadow-2xl`).
+fn shadow_paint(utility: &str) -> Option<Parsed> {
+	let shadow = match utility {
+		"shadow-none" => None,
+		"shadow-xs" => Some(BoxShadow::new(0.0, 1.0, 2.0, 0.0, Color::rgba(0, 0, 0, 13))),
+		"shadow-sm" => Some(BoxShadow::new(0.0, 1.0, 3.0, 0.0, Color::rgba(0, 0, 0, 26))),
+		"shadow" => Some(BoxShadow::new(0.0, 1.0, 3.0, 0.0, Color::rgba(0, 0, 0, 31))),
+		"shadow-md" => Some(BoxShadow::new(
+			0.0,
+			4.0,
+			6.0,
+			-1.0,
+			Color::rgba(0, 0, 0, 31),
+		)),
+		"shadow-lg" => Some(BoxShadow::new(
+			0.0,
+			10.0,
+			15.0,
+			-3.0,
+			Color::rgba(0, 0, 0, 36),
+		)),
+		"shadow-xl" => Some(BoxShadow::new(
+			0.0,
+			20.0,
+			25.0,
+			-5.0,
+			Color::rgba(0, 0, 0, 41),
+		)),
+		"shadow-2xl" => Some(BoxShadow::new(
+			0.0,
+			25.0,
+			50.0,
+			-12.0,
+			Color::rgba(0, 0, 0, 64),
+		)),
+		_ => return None,
+	};
+	Some(Ok((305, vec![Declaration::BoxShadow(shadow)])))
 }
 
 /// `border-t`, `border-l-2`, `border-x-[3px]`: a border on some edges only,
