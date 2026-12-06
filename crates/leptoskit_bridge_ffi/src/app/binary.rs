@@ -633,6 +633,7 @@ fn encode_rest(props: &NativeProps) -> io::Result<Option<String>> {
 		// Non-typed fields that ride in the JSON `rest` payload.
 		rive,
 		scene3d,
+		canvas,
 		video,
 		camera,
 		map,
@@ -666,6 +667,7 @@ fn encode_rest(props: &NativeProps) -> io::Result<Option<String>> {
 	let spans_in_binary = spans_use_binary(spans.as_deref());
 	let has_rest = rive.is_some()
 		|| scene3d.is_some()
+		|| canvas.is_some()
 		|| video.is_some()
 		|| camera.is_some()
 		|| map.is_some()

@@ -14,6 +14,7 @@ mod stores;
 #[cfg(test)]
 mod tests;
 mod transport;
+mod users;
 
 use std::ffi::OsString;
 use std::io::IsTerminal as _;
@@ -133,6 +134,12 @@ pub enum CloudCommand {
 		/// Prints the URL and code without opening a browser.
 		#[arg(long)]
 		no_browser: bool,
+		/// Confirms it's you in the browser first, with a passkey, your
+		/// authenticator app, or a new sign-in. Changes that need a recent
+		/// sign-in, such as changing an app's users, then work for five
+		/// minutes.
+		#[arg(long)]
+		fresh: bool,
 	},
 	/// Revokes your login and removes the local credentials.
 	Logout,
@@ -237,6 +244,12 @@ pub enum CloudCommand {
 	Link {
 		#[arg(long)]
 		force: bool,
+	},
+	/// Finds and helps an environment's app's users: lists them, shows
+	/// one, disables, unlocks or signs them out, and signs in as them.
+	Users {
+		#[command(subcommand)]
+		command: users::UsersCommand,
 	},
 	/// Operator-only cloud administration (invites and Solana collection).
 	Operator {
@@ -410,7 +423,7 @@ fn scope(value: &str) -> Result<TokenScope, String> {
 	TokenScope::ALL
 		.into_iter()
 		.find(|scope| scope.name() == value)
-		.ok_or_else(|| "Use read, deploy, manage, publish, billing or admin.".into())
+		.ok_or_else(|| "Use read, deploy, manage, publish, billing, admin or users.".into())
 }
 fn kind(value: &str) -> Result<projects::EnvironmentKind, String> {
 	match value {
@@ -610,6 +623,7 @@ fn format_human(command: &CloudCommand, result: &Value) -> String {
 			command: billing::BillingCommand::Status,
 		} => billing::status_text(result),
 		CloudCommand::Operator { command } => operator::format_output(command, result),
+		CloudCommand::Users { command } => users::text(command, result),
 		CloudCommand::Org {
 			command: OrgCommand::Rename { organization, .. },
 		} => rename_text(organization, result),
@@ -627,6 +641,7 @@ fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 		CloudCommand::Operator { .. } => Requirement::Operator,
 		CloudCommand::Token { .. } => Requirement::Organization(Permission::ManageTokens),
 		CloudCommand::Usage { .. } => Requirement::Organization(Permission::ViewBilling),
+		CloudCommand::Users { command } => Requirement::Project(users::permission(command)),
 		CloudCommand::Billing { command } => match command {
 			billing::BillingCommand::Status => Requirement::Organization(Permission::ViewBilling),
 			billing::BillingCommand::Solana { .. } => {
@@ -686,23 +701,8 @@ fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 		),
 		CloudCommand::Estimate => deploy::estimate(args, context),
 		CloudCommand::Open { print } => deploy::open(args, context, *print),
-		CloudCommand::Login { no_browser } => {
-			client.login(|verification| {
-				if args.json {
-					anstream::eprintln!(
-						"Open {} and enter {}",
-						verification.url,
-						verification.code
-					);
-				} else {
-					anstream::println!("Open {} and enter {}", verification.url, verification.code);
-				}
-				if !no_browser && std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
-				{
-					open_browser(&verification.url);
-				}
-				Ok(())
-			})?;
+		CloudCommand::Login { no_browser, fresh } => {
+			sign_in(args, client, *fresh, *no_browser)?;
 			Ok(json!({ "signed_in": true }))
 		}
 		CloudCommand::Logout => {
@@ -736,10 +736,27 @@ fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 		CloudCommand::Usage { period } => stores::usage(args, context, period.clone()),
 		CloudCommand::Billing { command } => billing::run(command, args, context),
 		CloudCommand::Operator { command } => operator::run(command, args, context),
+		CloudCommand::Users { command } => users::run(command, args, context),
 		CloudCommand::External(_) => {
 			anyhow::bail!("External cloud subcommands cannot run through JSON RPC execution.")
 		}
 	}
+}
+
+/// Signs in through the browser with a short code, `fresh` asking it to
+/// confirm it's the person first.
+fn sign_in(args: &CloudArgs, client: &Client, fresh: bool, no_browser: bool) -> Result<()> {
+	client.login(fresh, |verification| {
+		if args.json {
+			anstream::eprintln!("Open {} and enter {}", verification.url, verification.code);
+		} else {
+			anstream::println!("Open {} and enter {}", verification.url, verification.code);
+		}
+		if !no_browser && std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
+			open_browser(&verification.url);
+		}
+		Ok(())
+	})
 }
 
 fn open_browser(url: &str) {

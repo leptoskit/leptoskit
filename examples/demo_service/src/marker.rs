@@ -65,8 +65,9 @@ use sha2::Sha256;
 /// and the organization whose single sign-on signed each session in, and
 /// format 26 the name of whoever acted for the platform hosting the app
 /// on events and sessions, and the linked Cloud tables that export Stripe
-/// usage exactly once.
-pub const GENERATION_FORMAT: u32 = 26;
+/// usage exactly once. Format 27 keeps how recent a sign-in a device asked
+/// for.
+pub const GENERATION_FORMAT: u32 = 27;
 
 /// `published` inside the generation directory.
 const FILE: &str = "published";

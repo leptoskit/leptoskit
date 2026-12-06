@@ -276,7 +276,11 @@ impl ConsentState {
 		let leaving = self.leaving;
 
 		self.decide.mutate_with(
-			ConsentDecision { request, approve },
+			ConsentDecision {
+				request,
+				approve,
+				scopes: None,
+			},
 			MutateCallbacks::new().on_success(
 				move |answered: SuccessArgs<ConsentRedirect, ConsentDecision, ()>| {
 					let address = answered.data.redirect_to;

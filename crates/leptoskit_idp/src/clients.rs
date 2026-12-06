@@ -145,7 +145,7 @@ impl Idp {
 		}
 
 		for uri in redirect_uris.iter().chain(post_logout_redirect_uris) {
-			check_redirect_uri(uri)?;
+			self.check_redirect_uri(uri)?;
 		}
 
 		if scopes.is_empty() {
@@ -159,6 +159,13 @@ impl Idp {
 		}
 
 		Ok(name)
+	}
+
+	/// Checks `uri` against this provider's redirect URI policy (HTTPS,
+	/// loopback HTTP, reverse-domain app schemes, built-in desktop editor
+	/// schemes, and configured [`IdpBuilder::redirect_schemes`](crate::IdpBuilder::redirect_schemes)).
+	pub(crate) fn check_redirect_uri(&self, uri: &str) -> Result<()> {
+		check_redirect_uri_with_schemes(uri, &self.inner.redirect_schemes)
 	}
 
 	/// Replaces an app's secret, and returns the new one, shown this once.
@@ -401,18 +408,68 @@ fn parse_basic(header: &str) -> Result<(String, String)> {
 	Ok((unescape(id)?, unescape(secret)?))
 }
 
+/// Desktop editor URL schemes allowed for OAuth redirect URIs out of the box
+/// alongside `https`, loopback `http`, and RFC 8252 reverse-domain schemes.
+pub const DEFAULT_DESKTOP_REDIRECT_SCHEMES: [&str; 4] =
+	["cursor", "vscode", "vscode-insiders", "windsurf"];
+
+/// URL schemes that may never be allowed as OAuth redirect targets.
+const BLOCKED_REDIRECT_SCHEMES: [&str; 13] = [
+	"http",
+	"https",
+	"javascript",
+	"data",
+	"file",
+	"about",
+	"blob",
+	"vbscript",
+	"intent",
+	"ms-settings",
+	"tel",
+	"mailto",
+	"ftp",
+];
+
+/// Validates and normalizes a custom desktop redirect scheme configured on
+/// [`IdpBuilder::redirect_schemes`](crate::IdpBuilder::redirect_schemes).
+pub(crate) fn normalize_redirect_scheme(raw: &str) -> Result<String> {
+	let scheme = raw.trim().to_ascii_lowercase();
+	let mut chars = scheme.chars();
+	let valid_syntax = chars.next().is_some_and(|first| first.is_ascii_lowercase())
+		&& chars.all(|ch| {
+			ch.is_ascii_lowercase() || ch.is_ascii_digit() || matches!(ch, '+' | '-' | '.')
+		});
+
+	if !valid_syntax || BLOCKED_REDIRECT_SCHEMES.contains(&scheme.as_str()) {
+		return Err(IdpError::Config(format!(
+			"`{raw}` is not an allowed custom redirect scheme"
+		)));
+	}
+
+	Ok(scheme)
+}
+
 /// An address an app may have people sent back to: an absolute URL with
 /// no fragment, over `https`, over `http` only to this device (RFC 8252
-/// §7.3), or with an app's own reverse-domain scheme (RFC 8252 §7.1).
-pub(crate) fn check_redirect_uri(uri: &str) -> Result<()> {
+/// §7.3), a reverse-domain app scheme (RFC 8252 §7.1), or an allowlisted
+/// desktop scheme (`cursor`, `vscode`, `vscode-insiders`, `windsurf`, plus
+/// any configured via [`IdpBuilder::redirect_schemes`](crate::IdpBuilder::redirect_schemes)).
+pub(crate) fn check_redirect_uri_with_schemes(uri: &str, extra_schemes: &[String]) -> Result<()> {
 	let url = Url::parse(uri).map_err(|_| metadata(format!("`{uri}` isn't an absolute URL")))?;
 	let loopback = matches!(url.host_str(), Some("127.0.0.1" | "[::1]" | "localhost"));
+	let scheme = url.scheme();
 
-	let allowed = match url.scheme() {
+	let allowed = match scheme {
 		"https" => url.host_str().is_some(),
 		"http" => loopback,
-		"javascript" | "data" | "file" | "about" | "blob" | "vbscript" => false,
-		scheme => scheme.contains('.'),
+		other if BLOCKED_REDIRECT_SCHEMES.contains(&other) => false,
+		other
+			if DEFAULT_DESKTOP_REDIRECT_SCHEMES.contains(&other)
+				|| extra_schemes.iter().any(|allowed| allowed == other) =>
+		{
+			true
+		}
+		other => other.contains('.'),
 	};
 
 	if url.fragment().is_some() {
@@ -421,12 +478,18 @@ pub(crate) fn check_redirect_uri(uri: &str) -> Result<()> {
 
 	if !allowed {
 		return Err(metadata(format!(
-			"`{uri}` must be https, http to this device, or a reverse-domain app scheme such as \
-			 `com.example.app:/callback`"
+			"`{uri}` must be https, http to this device, an allowlisted desktop scheme, or a \
+			 reverse-domain app scheme such as `com.example.app:/callback`"
 		)));
 	}
 
 	Ok(())
+}
+
+/// Checks a redirect URI using only the default scheme policy.
+#[cfg(test)]
+pub(crate) fn check_redirect_uri(uri: &str) -> Result<()> {
+	check_redirect_uri_with_schemes(uri, &[])
 }
 
 /// Whether `presented` is one of the app's registered redirect URIs:

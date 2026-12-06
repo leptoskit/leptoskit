@@ -247,8 +247,8 @@ pub enum Command {
 		#[command(subcommand)]
 		command: Option<crate::debug::DebugCommand>,
 	},
-	/// Serves the device control API over the Model Context Protocol, on
-	/// standard input and output or over HTTP.
+	/// Serves LeptosKit's device/devtools MCP server (`serve`, `http`) and
+	/// manages your app's MCP server, plugins, diagnostics, and client installs.
 	Mcp {
 		#[command(subcommand)]
 		command: crate::mcp::McpCommand,

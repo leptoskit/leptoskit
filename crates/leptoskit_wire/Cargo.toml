@@ -1,0 +1,32 @@
+[package]
+name = "leptoskit_wire"
+version = "0.4.0"
+authors.workspace = true
+categories = ["encoding", "network-programming", "web-programming"]
+edition.workspace = true
+homepage.workspace = true
+keywords = ["rpc", "serialization", "binary", "columnar", "leptoskit"]
+license.workspace = true
+readme = "readme.md"
+repository.workspace = true
+rust-version.workspace = true
+description = "Schema-aware, adaptive columnar binary wire format for Rust and multi-language RPCs."
+
+[dependencies]
+flate2 = { workspace = true, optional = true }
+serde = { version = "1", default-features = false, features = ["alloc", "derive"] }
+serde_json = { workspace = true, optional = true }
+xxhash-rust = { workspace = true }
+
+[features]
+default = ["std", "deflate", "json"]
+std = ["serde/std"]
+deflate = ["std", "dep:flate2"]
+json = ["std", "dep:serde_json"]
+
+[[bench]]
+name = "wire_bench"
+harness = false
+
+[lints]
+workspace = true

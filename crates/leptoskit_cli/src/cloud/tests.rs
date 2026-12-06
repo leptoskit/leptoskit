@@ -22,7 +22,9 @@ fn private_directory() -> tempfile::TempDir {
 	directory
 }
 
-type Answer = dyn Fn(&str, &str, &str) -> Response + Send + Sync;
+/// What the test cloud answers a request with, from its method, path and
+/// query, `Authorization` header, and body.
+type Answer = dyn Fn(&axum::http::Method, &axum::http::Uri, &str, &str) -> Response + Send + Sync;
 
 struct Server {
 	url: String,
@@ -42,6 +44,16 @@ impl Drop for Server {
 }
 
 fn server(answer: impl Fn(&str, &str, &str) -> Response + Send + Sync + 'static) -> Server {
+	cloud(move |_, uri, authorization, body| answer(uri.path(), authorization, body))
+}
+
+/// A test cloud that sees each request whole.
+fn cloud(
+	answer: impl Fn(&axum::http::Method, &axum::http::Uri, &str, &str) -> Response
+	+ Send
+	+ Sync
+	+ 'static,
+) -> Server {
 	let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
 	listener.set_nonblocking(true).unwrap();
 	let url = format!("http://{}", listener.local_addr().unwrap());
@@ -52,14 +64,14 @@ fn server(answer: impl Fn(&str, &str, &str) -> Response + Send + Sync + 'static)
 	let answer: Arc<Answer> = Arc::new(answer);
 	let thread = std::thread::spawn(move || {
 		tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
-			let router = axum::Router::new().fallback(move |uri: axum::http::Uri, headers: axum::http::HeaderMap, body: axum::body::Bytes| {
+			let router = axum::Router::new().fallback(move |method: axum::http::Method, uri: axum::http::Uri, headers: axum::http::HeaderMap, body: axum::body::Bytes| {
 				let answer = Arc::clone(&answer);
 				let discovery = discovery.clone();
 				let oauth = oauth.clone();
 				async move {
 					if uri.path() == "/.well-known/leptoskit-cloud" { return axum::Json(discovery).into_response(); }
 					if uri.path() == "/.well-known/openid-configuration" { return axum::Json(oauth).into_response(); }
-					answer(uri.path(), headers.get("authorization").and_then(|value| value.to_str().ok()).unwrap_or_default(), &String::from_utf8_lossy(&body))
+					answer(&method, &uri, headers.get("authorization").and_then(|value| value.to_str().ok()).unwrap_or_default(), &String::from_utf8_lossy(&body))
 				}
 			});
 			tokio::select! {
@@ -343,7 +355,7 @@ fn cloud_device_login_pending_slow_down_approved_denied_and_expired() {
 		let directory = private_directory();
 		let client = Client::new(&server.url, directory.path(), None).unwrap();
 		let mut printed = String::new();
-		let result = client.login(|verification| {
+		let result = client.login(false, |verification| {
 			printed = format!("{verification:?}");
 			Ok(())
 		});
@@ -355,6 +367,32 @@ fn cloud_device_login_pending_slow_down_approved_denied_and_expired() {
 		for secret in ["known-device", "known-access", "known-refresh"] {
 			assert!(!printed.contains(secret));
 		}
+	}
+}
+
+#[test]
+fn a_fresh_login_asks_the_browser_for_a_recent_sign_in() {
+	for fresh in [false, true] {
+		let origin = Arc::new(Mutex::new(String::new()));
+		let host = Arc::clone(&origin);
+		let asked = Arc::new(Mutex::new(String::new()));
+		let seen = Arc::clone(&asked);
+		let server = server(move |path, _, body| {
+			if path == "/identity/device" {
+				body.clone_into(&mut seen.lock().unwrap());
+				return json_response(
+					json!({ "device_code": "known-device", "user_code": "ABCD-EFGH", "verification_uri": format!("{}/device", host.lock().unwrap()), "interval": 1, "expires_in": 60 }),
+				);
+			}
+			json_response(
+				json!({ "access_token": "known-access", "refresh_token": "known-refresh", "expires_in": 3600 }),
+			)
+		});
+		*origin.lock().unwrap() = server.url.clone();
+		let directory = private_directory();
+		let client = Client::new(&server.url, directory.path(), None).unwrap();
+		client.login(fresh, |_| Ok(())).unwrap();
+		assert_eq!(asked.lock().unwrap().contains("max_age=0"), fresh);
 	}
 }
 
@@ -2898,5 +2936,608 @@ fn a_rename_needs_a_slug_or_a_name() {
 	assert_eq!(
 		error.kind(),
 		clap::error::ErrorKind::MissingRequiredArgument
+	);
+}
+
+const APP_USER: &str = "00000000-0000-4000-8000-000000000001";
+
+/// Ana, as the app's search lists her.
+fn app_user() -> Value {
+	json!({ "id": APP_USER, "email": "ana@acme.com", "created_at": "2026-11-18T09:00:00Z", "disabled": false, "locked": false })
+}
+
+/// The cloud's answers for `lk cloud users`, by method and path: Ana's
+/// address finds her, and every other call answers `answer`.
+fn users_cloud(
+	expected: Vec<(&'static str, String, Option<Value>, Value)>,
+) -> (Server, Arc<Mutex<usize>>) {
+	let seen = Arc::new(Mutex::new(0));
+	let count = Arc::clone(&seen);
+	let server = cloud(move |method, uri, authorization, body| {
+		// The person signed in, or an API token.
+		assert!(
+			["Bearer known-access", "Bearer known-api"].contains(&authorization),
+			"{authorization}"
+		);
+		let place = uri.path_and_query().unwrap().as_str();
+
+		if method == axum::http::Method::GET
+			&& place.ends_with("/operator/accounts?q=ana%40acme.com")
+		{
+			return json_response(json!([app_user()]));
+		}
+
+		let mut count = count.lock().unwrap();
+		let (want_method, want_place, want_body, answer) = &expected[*count];
+		*count += 1;
+		assert_eq!(method.as_str(), *want_method);
+		assert_eq!(place, want_place);
+		assert_eq!(
+			(!body.is_empty()).then(|| serde_json::from_str::<Value>(body).unwrap()),
+			*want_body
+		);
+
+		if answer.is_null() {
+			return axum::http::StatusCode::NO_CONTENT.into_response();
+		}
+
+		if let Some(error) = answer["error"].as_str() {
+			let status = answer["status"].as_u64().unwrap_or(403) as u16;
+			return (
+				axum::http::StatusCode::from_u16(status).unwrap(),
+				axum::Json(json!({ "error": error, "message": "the app's own words" })),
+			)
+				.into_response();
+		}
+
+		json_response(answer.clone())
+	});
+	(server, seen)
+}
+
+/// Runs `lk cloud --org team --project notes <arguments>` against `server`.
+fn run_users(server: &Server, arguments: &[&str], api_token: bool) -> Result<(CloudArgs, Value)> {
+	use clap::Parser as _;
+	let directory = private_directory();
+	Store::new(directory.path(), &server.url)
+		.save(&session(u64::MAX))
+		.unwrap();
+	let mut all = vec!["lk", "cloud", "--org", "team", "--project", "notes"];
+	all.extend(arguments);
+	let crate::cli::Command::Cloud(args) = crate::cli::Cli::try_parse_from(all).unwrap().command
+	else {
+		panic!("cloud command")
+	};
+	let context = Context {
+		client: Client::new(
+			&server.url,
+			directory.path(),
+			api_token.then(|| Secret::new("known-api".into())),
+		)
+		.unwrap(),
+		url: server.url.clone(),
+		config: leptoskit_config::cloud::CloudConfig::default(),
+		file: None,
+	};
+	let result = execute(&args, &context)?;
+	Ok((args, result))
+}
+
+/// One users command: its name, its arguments, and the calls it makes to
+/// the cloud (method, path, body, answer).
+type UsersCase = (
+	&'static str,
+	Vec<&'static str>,
+	Vec<(&'static str, String, Option<Value>, Value)>,
+);
+
+#[test]
+fn cloud_users_commands_reach_the_environments_app() {
+	let routes = "/api/team/notes/production/operator";
+	let staging = "/api/team/notes/staging/operator";
+	let overview = json!({
+		"id": APP_USER,
+		"created_at": "2026-11-18T09:00:00Z",
+		"disabled": { "at": "2026-12-01T10:00:00Z", "reason": "spam", "until": "2027-01-31T00:00:00Z" },
+		"locked_until": null,
+		"operator": false,
+		"emails": [
+			{ "id": APP_USER, "email": "ana@acme.com", "primary": true, "verified_at": "2026-11-18T09:00:00Z", "created_at": "2026-11-18T09:00:00Z" },
+			{ "id": APP_USER, "email": "ana@old.example", "primary": false, "verified_at": null, "created_at": "2026-11-19T09:00:00Z" }
+		],
+		"mfa": { "totp": true, "recovery_codes": 8, "passkeys": 2, "required": false, "password": false },
+		"passkeys": [],
+		"identities": [{ "provider": "google", "provider_name": "Google", "email": "ana@gmail.com" }],
+		"wallets": [],
+		"devices": [{}, {}],
+		"activity": [
+			{ "id": APP_USER, "kind": "account_disabled", "by_operator": true, "detail": "spam", "at": "2026-12-01T10:00:00Z", "actor_name": "LeptosKit Cloud: grace@acme.com" },
+			{ "id": APP_USER, "kind": "signed_in", "at": "2026-11-30T08:15:00Z" }
+		],
+		"organizations": [{ "id": APP_USER, "slug": "acme", "name": "Acme", "role": "owner", "joined_at": "2026-11-18T09:00:00Z" }]
+	});
+	let link = json!({ "url": "https://notes.example/auth/impersonate?token=one-minute", "expires_at": "2026-12-06T10:01:00Z" });
+	let cases: Vec<UsersCase> = vec![
+		(
+			"summary",
+			vec!["users", "summary"],
+			vec![(
+				"GET",
+				format!("{routes}/summary"),
+				None,
+				json!({ "accounts": 1204, "signed_up": 37, "active": 410, "days": 30, "methods": ["email", "passkey"], "providers": [{ "id": "google", "name": "Google" }], "second_step_required": false, "second_step_roles": ["owner", "admin"], "organizations": true }),
+			)],
+		),
+		(
+			"list",
+			vec!["users", "list", "ana"],
+			vec![(
+				"GET",
+				format!("{routes}/accounts?q=ana"),
+				None,
+				json!([app_user(), { "id": APP_USER, "email": null, "created_at": "2026-11-17T09:00:00Z", "disabled": true, "locked": false }]),
+			)],
+		),
+		(
+			"show",
+			vec!["users", "show", "ana@acme.com", "-e", "staging"],
+			vec![(
+				"GET",
+				format!("{staging}/accounts/{APP_USER}"),
+				None,
+				overview,
+			)],
+		),
+		(
+			"activity",
+			vec!["users", "activity", APP_USER],
+			vec![(
+				"GET",
+				format!("{routes}/accounts/{APP_USER}/activity"),
+				None,
+				json!([{ "id": APP_USER, "kind": "signed_in", "at": "2026-11-30T08:15:00Z", "detail": "Chrome on macOS" }]),
+			)],
+		),
+		(
+			"disable",
+			vec![
+				"users",
+				"disable",
+				APP_USER,
+				"--reason",
+				"spam",
+				"--until",
+				"2027-01-31",
+			],
+			vec![(
+				"POST",
+				format!("{routes}/accounts/{APP_USER}/disable"),
+				Some(json!({ "reason": "spam", "until": "2027-01-31T00:00:00+00:00" })),
+				Value::Null,
+			)],
+		),
+		(
+			"sign_out",
+			vec!["users", "sign-out", "ana@acme.com"],
+			vec![(
+				"POST",
+				format!("{routes}/accounts/{APP_USER}/sign-out"),
+				None,
+				Value::Null,
+			)],
+		),
+		(
+			"delete",
+			vec![
+				"users",
+				"delete",
+				"ana@acme.com",
+				"--confirm",
+				"ana@acme.com",
+			],
+			vec![(
+				"POST",
+				format!("{routes}/accounts/{APP_USER}/delete"),
+				None,
+				Value::Null,
+			)],
+		),
+		(
+			"impersonate",
+			vec![
+				"users",
+				"impersonate",
+				APP_USER,
+				"--reason",
+				"checking a bug",
+				"--print",
+			],
+			vec![(
+				"POST",
+				format!("{routes}/accounts/{APP_USER}/impersonate"),
+				Some(json!({ "reason": "checking a bug" })),
+				link,
+			)],
+		),
+	];
+
+	for (name, arguments, calls) in cases {
+		let expected = calls.len();
+		let answer = calls.last().map(|call| call.3.clone()).unwrap();
+		let (server, seen) = users_cloud(calls);
+		let (args, result) = run_users(&server, &arguments, false).unwrap();
+		assert_eq!(*seen.lock().unwrap(), expected, "{name}");
+		assert_eq!(result, answer, "{name}");
+		insta::assert_snapshot!(
+			format!("cloud_users_output_{name}"),
+			format_human(&args.command, &result)
+		);
+	}
+}
+
+#[test]
+fn cloud_users_say_what_to_do_when_the_cloud_refuses() {
+	let routes = "/api/team/notes/production/operator";
+	let cases = [
+		(
+			"reauthenticate",
+			"Changing an app's users needs a sign-in from the last five minutes. Run `lk cloud \
+			 login --fresh`, then try again.",
+		),
+		(
+			"not_shipped",
+			"Nothing has shipped to this environment yet, so its app has no users. Run `lk \
+			 deploy` first.",
+		),
+		(
+			"reason_required",
+			"In production, say why with --reason. The app's activity and the cloud's audit log \
+			 keep it.",
+		),
+		("operator_refused", "the app's own words"),
+	];
+
+	for (code, said) in cases {
+		let (server, _) = users_cloud(vec![(
+			"POST",
+			format!("{routes}/accounts/{APP_USER}/impersonate"),
+			None,
+			json!({ "error": code }),
+		)]);
+		let error = run_users(
+			&server,
+			&["users", "impersonate", APP_USER, "--print"],
+			false,
+		)
+		.unwrap_err();
+		assert_eq!(error.to_string(), said, "{code}");
+	}
+
+	// Nobody has the address.
+	let (server, _) = users_cloud(vec![(
+		"GET",
+		format!("{routes}/accounts?q=bob%40acme.com"),
+		None,
+		json!([app_user()]),
+	)]);
+	let error = run_users(&server, &["users", "show", "bob@acme.com"], false).unwrap_err();
+	assert_eq!(
+		error.to_string(),
+		"No user here has the address bob@acme.com. Check `lk cloud users list`."
+	);
+
+	// A delete wants the user again.
+	let (server, _) = users_cloud(Vec::new());
+	let error = run_users(
+		&server,
+		&["users", "delete", APP_USER, "--confirm", "someone-else"],
+		false,
+	)
+	.unwrap_err();
+	assert_eq!(
+		error.to_string(),
+		"Pass the exact slug or ID with --confirm."
+	);
+
+	// An API token reads, with the `users` scope, and a change is a
+	// person's: it needs a recent sign-in.
+	let (server, seen) = users_cloud(vec![(
+		"GET",
+		format!("{routes}/accounts?q="),
+		None,
+		json!([app_user()]),
+	)]);
+	run_users(&server, &["users", "list"], true).unwrap();
+	assert_eq!(*seen.lock().unwrap(), 1);
+
+	for change in [
+		&["users", "disable", APP_USER, "--reason", "spam"][..],
+		&["users", "delete", APP_USER, "--confirm", APP_USER],
+		&[
+			"users", "orgs", "set-role", "acme", APP_USER, "--role", "admin",
+		],
+	] {
+		let error = run_users(&server, change, true).unwrap_err();
+		assert_eq!(
+			error.to_string(),
+			"This needs `lk cloud login`. Unset LEPTOSKIT_CLOUD_TOKEN first.",
+			"{change:?}"
+		);
+	}
+}
+
+const APP_ORGANISATION: &str = "00000000-0000-4000-8000-0000000000a1";
+
+/// Acme, as the app's search lists it.
+fn app_organisation() -> Value {
+	json!({ "id": APP_ORGANISATION, "slug": "acme", "name": "Acme", "image_url": null, "members": 2, "created_at": "2026-11-18T09:00:00Z" })
+}
+
+/// Acme, as an operator sees it.
+fn app_organisation_overview() -> Value {
+	json!({
+		"id": APP_ORGANISATION,
+		"slug": "acme",
+		"name": "Acme",
+		"created_at": "2026-11-18T09:00:00Z",
+		"members": [
+			{ "account_id": APP_USER, "email": "ana@acme.com", "role": "owner", "joined_at": "2026-11-18T09:00:00Z", "you": false },
+			{ "account_id": "00000000-0000-4000-8000-000000000002", "email": "bo@acme.com", "role": "member", "joined_at": "2026-11-20T09:00:00Z", "you": false }
+		],
+		"invitations": [
+			{ "id": APP_USER, "email": "cy@acme.com", "role": "member", "expires_at": "2026-12-13T09:00:00Z", "invited_by": "ana@acme.com", "created_at": "2026-12-06T09:00:00Z" }
+		],
+		"domains": [
+			{ "id": APP_USER, "domain": "acme.com", "enrollment": "automatic_invitation", "affiliated_at": null, "owned_at": "2026-11-19T09:00:00Z", "owned_elsewhere": false, "record": { "name": "_leptoskit.acme.com", "value": "x" }, "created_at": "2026-11-19T09:00:00Z" },
+			{ "id": APP_USER, "domain": "acme.co.uk", "enrollment": "manual", "affiliated_at": null, "owned_at": null, "owned_elsewhere": false, "record": { "name": "_leptoskit.acme.co.uk", "value": "x" }, "created_at": "2026-11-19T09:00:00Z" }
+		],
+		"policy": { "require_sso": true, "require_second_step": false, "session_hours": 24 },
+		"sso": { "id": APP_USER, "name": "Okta", "protocol": "saml", "issuer": "http://www.okta.com/x", "client_id": null, "has_secret": false, "enabled": true, "trust_idp_mfa": true, "last_test": { "tested_at": "2026-12-01T10:00:00Z", "email": "ana@acme.com", "domain_verified": true }, "created_at": "2026-11-19T09:00:00Z", "updated_at": "2026-12-01T10:00:00Z" },
+		"directory": { "id": APP_USER, "token_hint": "a1b2", "token_created_at": "2026-11-20T09:00:00Z", "last_used_at": "2026-12-06T08:00:00Z", "users": 12, "active_users": 11, "created_at": "2026-11-20T09:00:00Z" },
+		"setup_link": { "id": APP_USER, "token_hint": "c3d4", "email": "it@acme.com", "parts": { "domains": true, "sso": true, "directory": false }, "claimed_by": "it@acme.com", "claimed_at": "2026-12-02T09:00:00Z", "expires_at": "2027-01-01T09:00:00Z", "created_by": "ana@acme.com", "created_at": "2026-12-02T08:00:00Z" },
+		"offers": { "domains": true, "sso": true, "directory": true }
+	})
+}
+
+#[test]
+fn cloud_users_orgs_reach_the_environments_app() {
+	let routes = "/api/team/notes/production/operator";
+	let org = format!("{routes}/organizations/{APP_ORGANISATION}");
+	let find = || {
+		(
+			"GET",
+			format!("{routes}/organizations?q=acme"),
+			None,
+			json!([app_organisation()]),
+		)
+	};
+	let made = json!({
+		"link": "https://notes.example/setup?setup=once",
+		"emailed": true,
+		"setup": { "id": APP_USER, "token_hint": "e5f6", "email": "it@acme.com", "parts": { "domains": true, "sso": true, "directory": true }, "claimed_by": null, "claimed_at": null, "expires_at": "2027-01-05T09:00:00Z", "created_by": null, "created_at": "2026-12-06T09:00:00Z" }
+	});
+	let cases: Vec<UsersCase> = vec![
+		(
+			"list",
+			vec!["users", "orgs", "list"],
+			vec![(
+				"GET",
+				format!("{routes}/organizations?q="),
+				None,
+				json!([app_organisation()]),
+			)],
+		),
+		(
+			"show",
+			vec!["users", "orgs", "show", "acme"],
+			vec![
+				find(),
+				("GET", org.clone(), None, app_organisation_overview()),
+			],
+		),
+		(
+			"set_role",
+			vec![
+				"users",
+				"orgs",
+				"set-role",
+				"acme",
+				"bo@acme.com",
+				"--role",
+				"admin",
+			],
+			vec![
+				find(),
+				("GET", org.clone(), None, app_organisation_overview()),
+				(
+					"POST",
+					format!("{org}/members/00000000-0000-4000-8000-000000000002/role"),
+					Some(json!({ "role": "admin" })),
+					json!({ "account_id": "00000000-0000-4000-8000-000000000002", "email": "bo@acme.com", "role": "admin", "joined_at": "2026-11-20T09:00:00Z", "you": false }),
+				),
+			],
+		),
+		(
+			"remove_member",
+			vec![
+				"users",
+				"orgs",
+				"remove-member",
+				APP_ORGANISATION,
+				APP_USER,
+				"--confirm",
+				APP_USER,
+			],
+			vec![(
+				"POST",
+				format!("{org}/members/{APP_USER}/remove"),
+				None,
+				Value::Null,
+			)],
+		),
+		(
+			"setup_link",
+			vec![
+				"users",
+				"orgs",
+				"setup-link",
+				"acme",
+				"--email",
+				"it@acme.com",
+			],
+			vec![
+				find(),
+				("GET", org.clone(), None, app_organisation_overview()),
+				(
+					"POST",
+					format!("{org}/setup-link"),
+					Some(json!({
+						"email": "it@acme.com",
+						"parts": { "domains": true, "sso": true, "directory": true }
+					})),
+					made.clone(),
+				),
+			],
+		),
+		(
+			"setup_link_shown",
+			vec!["users", "orgs", "setup-link", APP_ORGANISATION, "--sso"],
+			vec![(
+				"POST",
+				format!("{org}/setup-link"),
+				Some(json!({ "parts": { "domains": false, "sso": true, "directory": false } })),
+				json!({
+					"link": "https://notes.example/setup?setup=once",
+					"emailed": false,
+					"setup": { "id": APP_USER, "token_hint": "e5f6", "email": null, "parts": { "domains": false, "sso": true, "directory": false }, "claimed_by": null, "claimed_at": null, "expires_at": "2027-01-05T09:00:00Z", "created_by": null, "created_at": "2026-12-06T09:00:00Z" }
+				}),
+			)],
+		),
+		(
+			"revoke_setup_link",
+			vec!["users", "orgs", "revoke-setup-link", "acme"],
+			vec![
+				find(),
+				(
+					"POST",
+					format!("{org}/setup-link/revoke"),
+					None,
+					Value::Null,
+				),
+			],
+		),
+		(
+			"delete",
+			vec!["users", "orgs", "delete", "acme", "--confirm", "acme"],
+			vec![find(), ("POST", format!("{org}/delete"), None, Value::Null)],
+		),
+	];
+
+	for (name, arguments, calls) in cases {
+		let expected = calls.len();
+		let answer = calls.last().map(|call| call.3.clone()).unwrap();
+		let (server, seen) = users_cloud(calls);
+		let (args, result) = run_users(&server, &arguments, false).unwrap();
+		assert_eq!(*seen.lock().unwrap(), expected, "{name}");
+		assert_eq!(result, answer, "{name}");
+		insta::assert_snapshot!(
+			format!("cloud_users_orgs_output_{name}"),
+			format_human(&args.command, &result)
+		);
+	}
+}
+
+#[test]
+fn cloud_users_orgs_say_what_is_wrong() {
+	let routes = "/api/team/notes/production/operator";
+
+	// Nothing has the slug.
+	let (server, _) = users_cloud(vec![(
+		"GET",
+		format!("{routes}/organizations?q=globex"),
+		None,
+		json!([app_organisation()]),
+	)]);
+	let error = run_users(&server, &["users", "orgs", "show", "globex"], false).unwrap_err();
+	assert_eq!(
+		error.to_string(),
+		"No organisation here has the slug globex. Check `lk cloud users orgs list`."
+	);
+
+	// Nobody in it has the address.
+	let (server, _) = users_cloud(vec![(
+		"GET",
+		format!("{routes}/organizations/{APP_ORGANISATION}"),
+		None,
+		app_organisation_overview(),
+	)]);
+	let error = run_users(
+		&server,
+		&[
+			"users",
+			"orgs",
+			"set-role",
+			APP_ORGANISATION,
+			"cy@acme.com",
+			"--role",
+			"admin",
+		],
+		false,
+	)
+	.unwrap_err();
+	assert_eq!(
+		error.to_string(),
+		"No member of acme has the address cy@acme.com. Check `lk cloud users orgs show`."
+	);
+
+	// Removing a member and deleting want them again.
+	let (server, _) = users_cloud(Vec::new());
+	let error = run_users(
+		&server,
+		&[
+			"users",
+			"orgs",
+			"remove-member",
+			"acme",
+			"bo@acme.com",
+			"--confirm",
+			"ana@acme.com",
+		],
+		false,
+	)
+	.unwrap_err();
+	assert_eq!(
+		error.to_string(),
+		"Pass the member's exact address or ID with --confirm."
+	);
+	let error = run_users(
+		&server,
+		&["users", "orgs", "delete", "acme", "--confirm", "acm"],
+		false,
+	)
+	.unwrap_err();
+	assert_eq!(
+		error.to_string(),
+		"Pass the exact slug or ID with --confirm."
+	);
+
+	// An app with nothing to set up.
+	let mut bare = app_organisation_overview();
+	bare["offers"] = json!({ "domains": false, "sso": false, "directory": false });
+	let (server, _) = users_cloud(vec![(
+		"GET",
+		format!("{routes}/organizations/{APP_ORGANISATION}"),
+		None,
+		bare,
+	)]);
+	let error = run_users(
+		&server,
+		&["users", "orgs", "setup-link", APP_ORGANISATION],
+		false,
+	)
+	.unwrap_err();
+	assert_eq!(
+		error.to_string(),
+		"This app has nothing a setup link sets up: no domains, single sign-on or directory sync."
 	);
 }

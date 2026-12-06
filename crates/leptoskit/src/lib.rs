@@ -536,6 +536,14 @@ pub mod scene3d {
 	pub use leptoskit_3d::*;
 }
 
+#[cfg(feature = "canvas")]
+pub mod canvas {
+	//! GPU 2D vector canvas: shapes, Bezier paths, gradients, shadows, clips,
+	//! layers, and the compact `LK2D` retained display-list protocol. Show a
+	//! host-owned canvas with a `Canvas(CanvasId)` element.
+	pub use leptoskit_canvas::*;
+}
+
 #[cfg(feature = "game")]
 pub mod game {
 	//! A game host: Rust gameplay, leptoskit menus, and a wgpu picture of the
@@ -590,6 +598,13 @@ pub mod idp {
 	//! Sign in with your app: an OAuth 2.1 and OpenID Connect provider, with
 	//! the `idp` schema pack, consent, tokens, and typed scopes on `#[api]`.
 	pub use leptoskit_idp::*;
+}
+
+#[cfg(feature = "mcp")]
+pub mod mcp {
+	//! Model Context Protocol server, macros, access levels, guides, and
+	//! scoped Personal Access Tokens for connecting external AI agents.
+	pub use leptoskit_mcp::*;
 }
 
 #[cfg(feature = "l10n")]

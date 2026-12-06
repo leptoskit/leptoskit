@@ -1,0 +1,36 @@
+---
+source: crates/leptoskit_cli/src/cloud/tests.rs
+expression: help
+---
+The app's organisations: their members, single sign-on, directory sync and setup links
+
+Usage: orgs [OPTIONS] <COMMAND>
+
+Commands:
+  list               Lists organisations, the newest first, 50 at a time
+  show               Shows an organisation: its members and invitations, its domains, its single sign-on and directory sync, how its members must sign in, and its setup link
+  set-role           Gives a member a role, such as `admin`. An organisation keeps at least one owner
+  remove-member      Takes a member out of an organisation; requires the member again as confirmation. An invitation brings them back
+  setup-link         Makes a link for an organisation's IT admin to set up its domains, single sign-on and directory sync themselves, replacing any older one. Without a part named, it covers every part the app has
+  revoke-setup-link  Stops an organisation's setup link working
+  delete             Deletes an organisation for good, as the app's own rules say; requires the organisation again as confirmation. Its members keep their accounts
+  help               Print this message or the help of the given subcommand(s)
+
+Options:
+      --url <URL>
+          Cloud origin; overrides `LEPTOSKIT_CLOUD_URL` and [cloud].url
+
+      --json
+          Prints the documented JSON result
+
+      --org <ORG>
+          Organization slug; defaults to [cloud].organization or your personal one
+
+      --project <PROJECT>
+          Project slug; defaults to [cloud].project
+
+  -e, --environment <ENVIRONMENT>
+          Environment name, for the commands about one; defaults to production
+
+  -h, --help
+          Print help

@@ -46,6 +46,7 @@ fn every_kind_retains_canonical_and_legacy_wire_names() {
 		(NativeKind::Popover, "Popover"),
 		(NativeKind::Pressable, "Pressable"),
 		(NativeKind::Scene3d, "Scene3d"),
+		(NativeKind::Canvas, "Canvas"),
 		(NativeKind::Video, "Video"),
 		(NativeKind::Camera, "Camera"),
 		(NativeKind::Map, "Map"),
@@ -75,12 +76,12 @@ fn custom_kind_strings_and_legacy_map_validation_are_unchanged() {
 	use leptoskit_native::NativeKind;
 
 	for value in [
-		serde_json::json!("canvas"),
-		serde_json::json!({"Custom":"canvas"}),
+		serde_json::json!("sparkline"),
+		serde_json::json!({"Custom":"sparkline"}),
 	] {
 		assert_eq!(
 			serde_json::from_value::<NativeKind>(value).expect("custom kind"),
-			NativeKind::Custom("canvas")
+			NativeKind::Custom("sparkline")
 		);
 	}
 

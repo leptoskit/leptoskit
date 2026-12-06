@@ -85,6 +85,7 @@ pub fn is_layout_only(kind: NativeKind, props: &NativeProps) -> bool {
 	let crate::props::RareProps {
 		rive,
 		scene3d,
+		canvas,
 		video,
 		camera,
 		map,
@@ -132,6 +133,7 @@ pub fn is_layout_only(kind: NativeKind, props: &NativeProps) -> bool {
 	rive.is_none()
 		&& select_options.is_none()
 		&& scene3d.is_none()
+		&& canvas.is_none()
 		&& video.is_none()
 		&& camera.is_none()
 		&& map.is_none()

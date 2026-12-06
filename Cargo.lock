@@ -5360,6 +5360,7 @@ dependencies = [
  "leptoskit_auth_ui",
  "leptoskit_axum",
  "leptoskit_bridge",
+ "leptoskit_canvas",
  "leptoskit_codepush",
  "leptoskit_config",
  "leptoskit_db",
@@ -5372,6 +5373,7 @@ dependencies = [
  "leptoskit_idp",
  "leptoskit_l10n",
  "leptoskit_macros",
+ "leptoskit_mcp",
  "leptoskit_native",
  "leptoskit_notifications",
  "leptoskit_plugin",
@@ -5840,6 +5842,7 @@ dependencies = [
  "bytemuck",
  "leptoskit_gpu",
  "lyon_tessellation",
+ "naga",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -5909,6 +5912,8 @@ dependencies = [
  "leptoskit_idp",
  "leptoskit_l10n_codegen",
  "leptoskit_lint",
+ "leptoskit_mcp",
+ "leptoskit_mcp_codegen",
  "leptoskit_native",
  "leptoskit_platform",
  "leptoskit_platform_harmonyos",
@@ -6569,6 +6574,65 @@ dependencies = [
 ]
 
 [[package]]
+name = "leptoskit_mcp"
+version = "0.4.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "getrandom 0.4.3",
+ "hex",
+ "http",
+ "http-body-util",
+ "inventory",
+ "leptoskit_auth",
+ "leptoskit_config",
+ "leptoskit_db",
+ "leptoskit_idp",
+ "leptoskit_log",
+ "leptoskit_mcp_macros",
+ "leptoskit_rpc",
+ "parking_lot 0.12.5",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "leptoskit_mcp_codegen"
+version = "0.4.0"
+dependencies = [
+ "base64 0.22.1",
+ "crc32fast",
+ "flate2",
+ "insta",
+ "leptoskit_config",
+ "leptoskit_mcp",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml 0.9.12+spec-1.1.0",
+ "url",
+]
+
+[[package]]
+name = "leptoskit_mcp_macros"
+version = "0.4.0"
+dependencies = [
+ "prettyplease 0.3.0",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "leptoskit_native"
 version = "0.4.0"
 dependencies = [
@@ -6577,6 +6641,7 @@ dependencies = [
  "insta",
  "leptoskit_3d",
  "leptoskit_animation",
+ "leptoskit_canvas",
  "leptoskit_devtools_protocol",
  "leptoskit_log",
  "leptoskit_macros",
@@ -7754,6 +7819,7 @@ dependencies = [
  "cc",
  "flate2",
  "js-sys",
+ "leptoskit_canvas",
  "leptoskit_rive_runtime",
  "serde",
  "serde_json",
@@ -7822,6 +7888,7 @@ dependencies = [
  "async-nats",
  "axum",
  "base64 0.22.1",
+ "bytes",
  "chrono",
  "futures",
  "getrandom 0.4.3",
@@ -7830,6 +7897,7 @@ dependencies = [
  "http-body-util",
  "insta",
  "inventory",
+ "js-sys",
  "leptoskit_bridge",
  "leptoskit_config",
  "leptoskit_db",
@@ -7843,6 +7911,7 @@ dependencies = [
  "leptoskit_reactive",
  "leptoskit_rpc_codegen",
  "leptoskit_rpc_macros",
+ "leptoskit_wire",
  "parking_lot 0.12.5",
  "percent-encoding",
  "reqwest 0.12.28",
@@ -8126,6 +8195,16 @@ dependencies = [
  "leptoskit_yoga",
  "windows 0.61.3",
  "windows-core 0.61.2",
+]
+
+[[package]]
+name = "leptoskit_wire"
+version = "0.4.0"
+dependencies = [
+ "flate2",
+ "serde",
+ "serde_json",
+ "xxhash-rust",
 ]
 
 [[package]]

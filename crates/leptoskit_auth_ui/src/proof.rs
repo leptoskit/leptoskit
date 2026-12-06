@@ -17,6 +17,7 @@ use leptoskit_auth::ErrorResponse;
 use leptoskit_auth::Factor;
 use leptoskit_auth::MfaStatus;
 use leptoskit_auth::PublicSession;
+use leptoskit_auth::client::mfa;
 use leptoskit_auth::client::sign_out_mutation;
 use leptoskit_auth::client::step_up;
 use leptoskit_auth::client::step_up_with_passkey;
@@ -34,7 +35,9 @@ use leptoskit_query::ErrorArgs;
 use leptoskit_query::MutateCallbacks;
 use leptoskit_query::MutationHandle;
 use leptoskit_query::QueryHandle;
+use leptoskit_query::QueryObserverOptions;
 use leptoskit_query::use_mutation;
+use leptoskit_query::use_query_with;
 use leptoskit_reactive::Get;
 use leptoskit_reactive::GetUntracked;
 use leptoskit_reactive::RwSignal;
@@ -65,6 +68,102 @@ struct SignInAgain(Arc<dyn Fn() + Send + Sync>);
 /// ```
 pub fn provide_sign_in_again(sign_in_again: impl Fn() + Send + Sync + 'static) {
 	provide_context(SignInAgain(Arc::new(sign_in_again)));
+}
+
+/// "Confirm it's you" for an app's own screens: the dialog the drop-ins
+/// show when the server wants fresh proof before a change, for a change the
+/// app makes itself.
+///
+/// Make it where the screen's state is made, under the owner that holds the
+/// `QueryClient`, keep [`view`](Self::view) in the screen's tree, and give
+/// each refusal to [`refused`](Self::refused): for `step_up_required` it
+/// asks for a passkey or a code from the authenticator app, for
+/// `reauthenticate` it offers to sign in again
+/// ([`provide_sign_in_again`] says how), and once the person has proved
+/// it's them the change runs again. It reads which factors the account has
+/// only once it asks.
+///
+/// ```ignore
+/// let confirm = ConfirmItsYou::new();
+/// let decide = use_mutation(decide_device());
+/// let approve = move || {
+/// 	decide.mutate_with(
+/// 		decision.clone(),
+/// 		MutateCallbacks::new().on_error(move |args| {
+/// 			confirm.refused(&args.error, None, approve);
+/// 		}),
+/// 	);
+/// };
+/// View().child(sheet).child(confirm.view())
+/// ```
+#[derive(Clone, Copy)]
+pub struct ConfirmItsYou {
+	proof: Proof,
+	/// Whether it has asked, so the account's factors load.
+	asked: RwSignal<bool>,
+}
+
+impl ConfirmItsYou {
+	/// Made in the owner that holds the `QueryClient`.
+	#[must_use]
+	pub fn new() -> Self {
+		let asked = RwSignal::new(false);
+		let mfa = use_query_with(
+			mfa(),
+			|| (),
+			QueryObserverOptions::default().with_enabled(move || asked.get()),
+		);
+
+		Self {
+			proof: Proof::new(mfa),
+			asked,
+		}
+	}
+
+	/// Whether `error` asks for proof: `step_up_required` or
+	/// `reauthenticate`. If it does, the dialog shows, saying `why` when
+	/// there is one in place of its usual words, and `retry` runs once the
+	/// person gives it.
+	pub fn refused(
+		&self,
+		error: &ErrorResponse,
+		why: Option<String>,
+		retry: impl Fn() + Send + Sync + 'static,
+	) -> bool {
+		let refused = self.proof.refused_saying(error, why, retry);
+
+		if refused {
+			self.asked.set(true);
+		}
+
+		refused
+	}
+
+	/// Whether `error` is one [`refused`](Self::refused) answers, so the
+	/// screen needn't show it too.
+	#[must_use]
+	pub fn answers(error: &ErrorResponse) -> bool {
+		matches!(error.error.as_str(), "step_up_required" | "reauthenticate")
+	}
+
+	/// Whether a change is waiting for proof.
+	#[must_use]
+	pub fn is_asking(&self) -> bool {
+		self.proof.is_asking()
+	}
+
+	/// The dialog. Keep it in the screen's tree: it shows only while a
+	/// change waits.
+	#[must_use]
+	pub fn view(&self) -> Element {
+		self.proof.view()
+	}
+}
+
+impl Default for ConfirmItsYou {
+	fn default() -> Self {
+		Self::new()
+	}
 }
 
 /// A change to run again once the person has proved it's them.
@@ -115,14 +214,25 @@ impl Proof {
 		error: &ErrorResponse,
 		retry: impl Fn() + Send + Sync + 'static,
 	) -> bool {
+		self.refused_saying(error, None, retry)
+	}
+
+	/// As [`refused`](Self::refused), saying `why` in place of the dialog's
+	/// usual words when there is one.
+	pub(crate) fn refused_saying(
+		&self,
+		error: &ErrorResponse,
+		why: Option<String>,
+		retry: impl Fn() + Send + Sync + 'static,
+	) -> bool {
 		match error.error.as_str() {
 			"step_up_required" => {
-				self.why.set(None);
+				self.why.set(why);
 				self.step_up(retry);
 				true
 			}
 			"reauthenticate" => {
-				self.why.set(None);
+				self.why.set(why);
 				self.reauthenticate.set(true);
 				true
 			}

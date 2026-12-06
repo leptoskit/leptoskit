@@ -1,0 +1,19 @@
+---
+source: crates/leptoskit_mcp_codegen/tests/codegen.rs
+expression: "by_path[\"root:.claude-plugin/marketplace.json\"].as_str().unwrap()"
+---
+{
+  "metadata": {
+    "description": "Zero-based envelope budgeting over MCP.",
+    "version": "1.2.0"
+  },
+  "name": "openbudget-marketplace",
+  "plugins": [
+    {
+      "description": "Zero-based envelope budgeting over MCP.",
+      "name": "openbudget",
+      "source": "./integrations/openbudget",
+      "version": "1.2.0"
+    }
+  ]
+}

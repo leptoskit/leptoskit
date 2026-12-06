@@ -2073,6 +2073,7 @@ async fn a_delegated_request_is_the_granting_persons_from_any_site() {
 		signed_in: Some(me.clone()),
 		client_id: "partner".into(),
 		scopes: vec!["posts:read".into()],
+		grant_id: Some("family-1".into()),
 	};
 	let router = Router::new()
 		.route(
@@ -2120,6 +2121,7 @@ async fn a_delegated_request_is_the_granting_persons_from_any_site() {
 		signed_in: None,
 		client_id: "worker".into(),
 		scopes: vec!["posts:read".into()],
+		grant_id: None,
 	};
 	let router = Router::new()
 		.route(
@@ -2467,4 +2469,90 @@ async fn recent_activity_says_what_happened_and_from_where() {
 			.filter(|other| other.id == entry.id)
 			.count() == 1
 	}));
+}
+
+#[cfg(feature = "rpc")]
+#[tokio::test]
+async fn delegated_rpc_callers_do_not_collide_on_nil_session() {
+	use leptoskit_rpc::Identify;
+
+	let db = leptoskit_db::testing::sqlite().await;
+	let auth = Auth::builder(&db, Keys::single("test", [9; 32]))
+		.origin(ORIGIN)
+		.mailer(Mailbox::new())
+		.build()
+		.unwrap();
+
+	let nil_session = leptoskit_db::Id::parse("00000000-0000-0000-0000-000000000000").unwrap();
+	let ada = SignedIn {
+		account: leptoskit_db::Id::new(),
+		session: nil_session,
+		aal: leptoskit_auth::Aal::One,
+		authenticated_at: leptoskit_db::now(),
+		mfa_at: None,
+	};
+	let bob = SignedIn {
+		account: leptoskit_db::Id::new(),
+		session: nil_session,
+		aal: leptoskit_auth::Aal::One,
+		authenticated_at: leptoskit_db::now(),
+		mfa_at: None,
+	};
+
+	let caller_for = |signed_in: Option<SignedIn>, client_id: &str, grant_id: Option<&str>| {
+		let auth = auth.clone();
+		let delegation = leptoskit_auth::Delegation {
+			signed_in,
+			client_id: client_id.to_owned(),
+			scopes: vec!["notes:read".to_owned()],
+			grant_id: grant_id.map(str::to_owned),
+		};
+		async move {
+			let identify_auth = auth.clone();
+			let router = Router::new()
+				.route(
+					"/mcp",
+					post(move |request: Request<Body>| {
+						let identify_auth = identify_auth.clone();
+						async move {
+							let (parts, _) = request.into_parts();
+							let identity = identify_auth.identify(&parts).await.unwrap();
+							identity.caller.unwrap_or_default()
+						}
+					}),
+				)
+				.layer(auth.layer())
+				.layer(axum::middleware::map_request(
+					move |mut request: Request<Body>| {
+						let delegation = delegation.clone();
+						async move {
+							request.extensions_mut().insert(delegation);
+							request
+						}
+					},
+				));
+			let response = router
+				.oneshot(Request::post("/mcp").body(Body::empty()).unwrap())
+				.await
+				.unwrap();
+			assert_eq!(response.status(), StatusCode::OK);
+			text(response).await
+		}
+	};
+
+	let ada_caller = caller_for(Some(ada.clone()), "claude", Some("fam-ada")).await;
+	let bob_caller = caller_for(Some(bob.clone()), "claude", Some("fam-bob")).await;
+	assert_eq!(ada_caller, "delegation:fam-ada");
+	assert_eq!(bob_caller, "delegation:fam-bob");
+	assert_ne!(ada_caller, bob_caller);
+
+	// Without grant_id, separate users still never collide on Uuid::nil().
+	let ada_fallback = caller_for(Some(ada), "claude", None).await;
+	let bob_fallback = caller_for(Some(bob), "claude", None).await;
+	assert_ne!(ada_fallback, bob_fallback);
+	assert_ne!(ada_fallback, nil_session.to_string());
+
+	// Machine-to-machine tokens get an isolated client caller.
+	let machine_caller = caller_for(None, "worker-1", None).await;
+	assert_eq!(machine_caller, "client:worker-1");
 }

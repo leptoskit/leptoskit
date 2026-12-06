@@ -415,7 +415,7 @@ impl Idp {
 				.collect(),
 		};
 
-		let redirect_uris = registration::checked_redirect_uris(&metadata.redirect_uris)?;
+		let redirect_uris = self.checked_redirect_uris(&metadata.redirect_uris)?;
 		let host = url.host_str().unwrap_or_default();
 		let name = metadata
 			.client_name

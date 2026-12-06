@@ -267,7 +267,7 @@ leptoskit_axum = { path = "crates/leptoskit_axum", version = "0.4.0" }
 leptoskit_bridge = { path = "crates/leptoskit_bridge", version = "0.4.0" }
 leptoskit_bridge_ffi = { path = "crates/leptoskit_bridge_ffi", version = "0.4.0" }
 leptoskit_build = { path = "crates/leptoskit_build", version = "0.4.0" }
-leptoskit_canvas = { path = "crates/leptoskit_canvas", version = "0.4.0" }
+leptoskit_canvas = { path = "crates/leptoskit_canvas", version = "0.4.0", default-features = false }
 leptoskit_canvist = { path = "crates/leptoskit_canvist", version = "0.3.1" }
 leptoskit_cli = { path = "crates/leptoskit_cli", version = "0.4.0" }
 leptoskit_cloud = { path = "crates/leptoskit_cloud", version = "0.4.0", default-features = false }
@@ -297,6 +297,9 @@ leptoskit_l10n_codegen = { path = "crates/leptoskit_l10n_codegen", version = "0.
 leptoskit_lint = { path = "crates/leptoskit_lint", version = "0.4.0" }
 leptoskit_log = { path = "crates/leptoskit_log", version = "0.4.0" }
 leptoskit_macros = { path = "crates/leptoskit_macros", version = "0.4.0" }
+leptoskit_mcp = { path = "crates/leptoskit_mcp", version = "0.4.0" }
+leptoskit_mcp_codegen = { path = "crates/leptoskit_mcp_codegen", version = "0.4.0" }
+leptoskit_mcp_macros = { path = "crates/leptoskit_mcp_macros", version = "0.4.0" }
 leptoskit_native = { path = "crates/leptoskit_native", version = "0.4.0" }
 leptoskit_notifications = { path = "crates/leptoskit_notifications", version = "0.4.0" }
 leptoskit_platform = { path = "crates/leptoskit_platform", version = "0.4.0" }
@@ -429,6 +432,7 @@ leptoskit_watchos = { path = "crates/leptoskit_watchos", version = "0.4.0" }
 leptoskit_wearos = { path = "crates/leptoskit_wearos", version = "0.4.0" }
 leptoskit_web = { path = "crates/leptoskit_web", version = "0.4.0" }
 leptoskit_windows = { path = "crates/leptoskit_windows", version = "0.4.0" }
+leptoskit_wire = { path = "crates/leptoskit_wire", version = "0.4.0" }
 leptoskit_xr = { path = "crates/leptoskit_xr", version = "0.4.0" }
 leptoskit_yoga = { path = "crates/leptoskit_yoga", version = "0.4.0" }
 solana_kit_leptoskit = { path = "crates/solana_kit_leptoskit", version = "0.4.0" }

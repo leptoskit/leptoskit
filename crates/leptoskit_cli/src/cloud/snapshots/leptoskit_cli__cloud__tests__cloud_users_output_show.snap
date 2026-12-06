@@ -1,0 +1,16 @@
+---
+source: crates/leptoskit_cli/src/cloud/tests.rs
+expression: "format_human(&args.command, &result)"
+---
+ana@acme.com
+ID 00000000-0000-4000-8000-000000000001, joined 2026-11-18
+Disabled since 2026-12-01: spam, until 2027-01-31
+Addresses: ana@acme.com (primary), ana@old.example (unconfirmed)
+Second step: authenticator app, 2 passkeys, 8 backup codes
+Password: no
+Connected: Google (ana@gmail.com)
+Signed in on: 2 devices
+Organisations: Acme (owner)
+Lately:
+  2026-12-01 10:00  account disabled: spam (by LeptosKit Cloud: grace@acme.com)
+  2026-11-30 08:15  signed in

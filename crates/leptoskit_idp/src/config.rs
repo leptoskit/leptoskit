@@ -96,7 +96,23 @@ impl Idp {
 			});
 		}
 
-		Ok(builder.dpop(idp.dpop))
+		let mut gemini_non_rotating = idp.gemini_non_rotating_refresh;
+		if let Some(mcp) = config.mcp.as_ref().filter(|mcp| mcp.enabled) {
+			if mcp.auth.uses_idp() {
+				builder = builder.resource(&mcp.path);
+			}
+			gemini_non_rotating = gemini_non_rotating && mcp.providers.google.non_rotating_refresh;
+		}
+
+		if !idp.redirect_schemes.is_empty() {
+			builder = builder.redirect_schemes(idp.redirect_schemes.iter().cloned());
+		}
+
+		Ok(builder
+			.dpop(idp.dpop)
+			.trusted_proxy_hops(idp.trusted_proxy_hops)
+			.oauth_rate_limits(idp.oauth_rate_limits)
+			.gemini_non_rotating_refresh(gemini_non_rotating))
 	}
 }
 

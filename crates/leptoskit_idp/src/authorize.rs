@@ -226,6 +226,12 @@ impl Idp {
 			)));
 		};
 
+		if self.check_redirect_uri(&redirect_uri).is_err() {
+			return Ok(AuthorizeOutcome::Invalid(IdpError::invalid_request(
+				"redirect_uri uses a scheme this server does not allow",
+			)));
+		}
+
 		// From here on, errors go back to the app.
 		let pushed_id = pushed.as_ref().map(|(id, _)| *id);
 
@@ -436,7 +442,33 @@ impl Idp {
 		approve: bool,
 		info: &RequestInfo,
 	) -> Result<String> {
+		self.decide_with_scopes(me, request, approve, None, info)
+			.await
+	}
+
+	/// Answers a consent request, optionally narrowing the approved scopes to a
+	/// non-empty subset of what the app requested (for example, downgrading
+	/// from write access to read-only on the consent screen).
+	///
+	/// # Errors
+	///
+	/// As [`Idp::consent_request`], and `invalid_scope` when `scopes` is empty
+	/// or names a scope outside what the app requested.
+	pub async fn decide_with_scopes(
+		&self,
+		me: &SignedIn,
+		request: &str,
+		approve: bool,
+		scopes: Option<&[String]>,
+		info: &RequestInfo,
+	) -> Result<String> {
 		let (authorization, client) = self.pending(me, request).await?;
+		let granted_scopes = if approve {
+			resolve_approved_scopes(&authorization.scopes.0, scopes)?
+		} else {
+			authorization.scopes.0.clone()
+		};
+
 		let tx = self.inner.db.begin().await?;
 		let result = async {
 			let now = leptoskit_db::now();
@@ -448,6 +480,7 @@ impl Idp {
 
 			update = if approve {
 				update
+					.set(|row| row.scopes, Json(granted_scopes.clone()))
 					.set(|row| row.code_hash, Some(secrets::hash(&code)))
 					.set(
 						|row| row.expires_at,
@@ -469,8 +502,7 @@ impl Idp {
 				));
 			}
 
-			self.grant(&tx, me, &client, &authorization.scopes, info)
-				.await?;
+			self.grant(&tx, me, &client, &granted_scopes, info).await?;
 			Ok(self.code_redirect(
 				&authorization.redirect_uri,
 				&code,
@@ -778,6 +810,30 @@ impl Idp {
 	}
 }
 
+/// Resolves the scopes granted on consent: every requested scope when `chosen`
+/// is `None`, or a validated non-empty subset of `requested` when the user
+/// narrowed their consent (for example, downgrading from write to read-only).
+fn resolve_approved_scopes(requested: &[String], chosen: Option<&[String]>) -> Result<Vec<String>> {
+	let Some(chosen) = chosen else {
+		return Ok(requested.to_vec());
+	};
+
+	let unique = crate::clients::dedupe(chosen.to_vec());
+	if unique.is_empty() {
+		return Err(IdpError::invalid_scope(
+			"approve at least one scope, or deny the request",
+		));
+	}
+
+	if let Some(extra) = unique.iter().find(|scope| !requested.contains(*scope)) {
+		return Err(IdpError::invalid_scope(format!(
+			"cannot grant `{extra}`: the app did not request it"
+		)));
+	}
+
+	Ok(unique)
+}
+
 /// Reads the `claims` parameter: a JSON object whose `id_token` and
 /// `userinfo` members name claims, each `null` or an object with
 /// `essential`, `value` or `values` (OpenID Connect Core §5.5).
@@ -981,7 +1037,13 @@ pub(crate) fn settled_max_age(asked: Option<i64>) -> String {
 
 /// `max_age`, in seconds, when the request asks for one.
 fn checked_max_age(request: &AuthorizeRequest) -> Result<Option<i64>> {
-	let Some(value) = request.max_age.as_deref() else {
+	max_age(request.max_age.as_deref())
+}
+
+/// A `max_age` as a request spells it: a whole number of seconds, zero or
+/// more.
+pub(crate) fn max_age(value: Option<&str>) -> Result<Option<i64>> {
+	let Some(value) = value else {
 		return Ok(None);
 	};
 

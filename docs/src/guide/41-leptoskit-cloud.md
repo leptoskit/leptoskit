@@ -80,29 +80,30 @@ url = "http://127.0.0.1:8080"
 
 Every `lk cloud` subcommand accepts `--json`, `--org <slug>`, `--project <slug>`, and `-e / --environment <name>` (defaulting to `production`).
 
-| Command                                                                                                | What it does                                                                                                   |
-| ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
-| `lk cloud login [--no-browser]`                                                                        | Signs in via OAuth device flow; stores credentials in your user config directory (`0600`)                      |
-| `lk cloud invite redeem <code>`                                                                        | Redeems an invite code on an invite-only cloud and creates your personal organization                          |
-| `lk cloud waitlist join`                                                                               | Joins an invite-only cloud's waitlist when you have no invite code; you get a mail when you're let in          |
-| `lk cloud launch [--name ...] [--region ...] [-y] [--detach]`                                          | Creates and links a cloud project if needed, previews cost, and ships the first deployment                     |
-| `lk cloud deploy [--detach]` (or `lk deploy`)                                                          | Packs the project (honouring `.gitignore` and `.leptoskitignore`), uploads once, builds, and rolls out         |
-| `lk cloud estimate`                                                                                    | Shows the resolved release plan and estimated monthly cost without deploying                                   |
-| `lk cloud status`                                                                                      | Prints the environment's live HTTPS hostname and per-process readiness                                         |
-| `lk cloud logs [--follow] [--process <name>] [--since-minutes <n>]`                                    | Reads or streams recent runtime logs                                                                           |
-| `lk cloud open [--print]`                                                                              | Opens the environment's live HTTPS URL in your browser                                                         |
-| `lk cloud var list \| set <NAME> <VALUE> \| unset <NAME>`                                              | Manages non-secret environment variables                                                                       |
-| `lk cloud secret list \| set <NAME> [--from-env <VAR>] \| unset <NAME>`                                | Stores envelope-encrypted secrets (reads from stdin or `--from-env`, never command-line arguments)             |
-| `lk cloud domain list \| add <host> \| verify <host> \| remove <host> --confirm <host>`                | Attaches and verifies custom HTTPS domains                                                                     |
-| `lk cloud env list \| create <name> \| update <name> \| wake [name] \| delete <name> --confirm <name>` | Creates staging/preview environments, wakes hibernated environments, and adjusts live size, replicas, or sleep |
-| `lk cloud deployments` / `lk cloud rollback <number>`                                                  | Lists release history and rolls back to an earlier live image                                                  |
-| `lk cloud db show \| backups \| backup \| restore <id> --confirm <project>/<env>`                      | Inspects the managed Postgres instance, takes backups, and restores saved snapshots                            |
-| `lk cloud notifications`                                                                               | Shows whether the shared notifications service serves the environment, and its push providers                  |
-| `lk cloud billing status`                                                                              | Shows the organization's plan, billing provider (Stripe or Solana), renewal status, and available Solana plans |
-| `lk cloud billing solana prepare \| verify \| cancel \| resume`                                        | Prepares, signs/submits (`--keypair --submit`), verifies, cancels, or resumes on-chain Solana Subscriptions    |
-| `lk cloud token list \| create <name> --scope ... \| revoke <id> --confirm <id>`                       | Creates scoped CI and agent API tokens (`LEPTOSKIT_CLOUD_TOKEN`)                                               |
-| `lk cloud usage [--period YYYY-MM]`                                                                    | Shows monthly compute, build, database, and transfer usage                                                     |
-| `lk cloud publish <store>... [--submit] [--detach]`                                                    | Queues store publication on a configured build worker                                                          |
+| Command                                                                                                       | What it does                                                                                                                                                                        |
+| ------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lk cloud login [--no-browser] [--fresh]`                                                                     | Signs in via OAuth device flow; stores credentials in your user config directory (`0600`). `--fresh` confirms it's you in the browser first, for changes that need a recent sign-in |
+| `lk cloud invite redeem <code>`                                                                               | Redeems an invite code on an invite-only cloud and creates your personal organization                                                                                               |
+| `lk cloud waitlist join`                                                                                      | Joins an invite-only cloud's waitlist when you have no invite code; you get a mail when you're let in                                                                               |
+| `lk cloud launch [--name ...] [--region ...] [-y] [--detach]`                                                 | Creates and links a cloud project if needed, previews cost, and ships the first deployment                                                                                          |
+| `lk cloud deploy [--detach]` (or `lk deploy`)                                                                 | Packs the project (honouring `.gitignore` and `.leptoskitignore`), uploads once, builds, and rolls out                                                                              |
+| `lk cloud estimate`                                                                                           | Shows the resolved release plan and estimated monthly cost without deploying                                                                                                        |
+| `lk cloud status`                                                                                             | Prints the environment's live HTTPS hostname and per-process readiness                                                                                                              |
+| `lk cloud logs [--follow] [--process <name>] [--since-minutes <n>]`                                           | Reads or streams recent runtime logs                                                                                                                                                |
+| `lk cloud open [--print]`                                                                                     | Opens the environment's live HTTPS URL in your browser                                                                                                                              |
+| `lk cloud var list \| set <NAME> <VALUE> \| unset <NAME>`                                                     | Manages non-secret environment variables                                                                                                                                            |
+| `lk cloud secret list \| set <NAME> [--from-env <VAR>] \| unset <NAME>`                                       | Stores envelope-encrypted secrets (reads from stdin or `--from-env`, never command-line arguments)                                                                                  |
+| `lk cloud domain list \| add <host> \| verify <host> \| remove <host> --confirm <host>`                       | Attaches and verifies custom HTTPS domains                                                                                                                                          |
+| `lk cloud env list \| create <name> \| update <name> \| wake [name] \| delete <name> --confirm <name>`        | Creates staging/preview environments, wakes hibernated environments, and adjusts live size, replicas, or sleep                                                                      |
+| `lk cloud deployments` / `lk cloud rollback <number>`                                                         | Lists release history and rolls back to an earlier live image                                                                                                                       |
+| `lk cloud db show \| backups \| backup \| restore <id> --confirm <project>/<env>`                             | Inspects the managed Postgres instance, takes backups, and restores saved snapshots                                                                                                 |
+| `lk cloud notifications`                                                                                      | Shows whether the shared notifications service serves the environment, and its push providers                                                                                       |
+| `lk cloud billing status`                                                                                     | Shows the organization's plan, billing provider (Stripe or Solana), renewal status, and available Solana plans                                                                      |
+| `lk cloud billing solana prepare \| verify \| cancel \| resume`                                               | Prepares, signs/submits (`--keypair --submit`), verifies, cancels, or resumes on-chain Solana Subscriptions                                                                         |
+| `lk cloud token list \| create <name> --scope ... \| revoke <id> --confirm <id>`                              | Creates scoped CI and agent API tokens (`LEPTOSKIT_CLOUD_TOKEN`)                                                                                                                    |
+| `lk cloud users summary \| list [search] \| show <user> \| disable <user> --reason ... \| impersonate <user>` | Finds and helps an environment's app's users, and its organisations with `lk cloud users orgs` ([below](#your-apps-users))                                                          |
+| `lk cloud usage [--period YYYY-MM]`                                                                           | Shows monthly compute, build, database, and transfer usage                                                                                                                          |
+| `lk cloud publish <store>... [--submit] [--detach]`                                                           | Queues store publication on a configured build worker                                                                                                                               |
 
 An API token needs the `publish` scope to call `lk cloud publish`; the `deploy` scope alone doesn't publish to a store. The command uploads the source archive first, so the token needs `deploy` as well, as in `lk cloud token create ci --scope deploy --scope publish`.
 
@@ -151,6 +152,34 @@ Database: ntf_0a1b2c3d4e5f60718293a4b5c6d7e8f9
 A provider that is only half set up, such as an APNs key without its team ID, shows as `failed` with the service's own message, and the service serves nothing for the environment until it is fixed, inbox included. Its database isn't backed up on a schedule yet.
 
 Each push a provider accepts counts toward the `notification_pushes` line of `lk cloud usage`, over all of an organisation's projects. Every plan includes a monthly allowance of them, and a paid plan pays per 1,000 beyond it. On Hobby, pushes stop for the rest of the month once the allowance is used: `lk cloud notifications` says `Pushes are paused`, each push that would have gone out is kept as skipped with the reason `paused`, and everything else, the inbox and its live updates included, keeps working. Pushes start again on the first of the next month (UTC), or within a couple of minutes of the organisation moving to a paid plan. The few a service sends in the couple of minutes before it stops are free, up to the allowance again.
+
+## Your app's users
+
+An app with `[auth]` keeps its users in its own database, and the cloud reaches them through the app's own sign-in, so its rules and hooks still apply. Each environment's **Users** and **Organisations** pages in the console list them, and so does the CLI:
+
+```sh
+lk cloud users summary                     # how many, and how they sign in
+lk cloud users list ana                    # search by address or ID, newest first
+lk cloud users show ana@acme.com           # addresses, sign-in methods, devices, activity
+lk cloud users disable ana@acme.com --reason "spam" --until 2027-01-31
+lk cloud users impersonate ana@acme.com -e staging
+```
+
+`lk cloud users orgs` does the same for the app's organisations: `list` and `show` them (members, invitations, domains, single sign-on and its last test, directory sync, how members must sign in), `set-role` and `remove-member`, `setup-link` to send an organisation's IT admin a link that sets up its domains, single sign-on and directory sync, `revoke-setup-link`, and `delete`:
+
+```sh
+lk cloud users orgs show acme
+lk cloud users orgs set-role acme bo@acme.com --role admin
+lk cloud users orgs setup-link acme --email it@acme.com
+```
+
+A user is named by their ID or their address, an organisation by its ID or its slug, and `-e` picks the environment, production by default. Owners, admins and developers see users and organisations; developers change them only outside production; deleting a user or an organisation, or signing in as a user in production, is for owners and admins. Signing in as someone in production needs `--reason`, which the app's activity and the cloud's audit log keep.
+
+A change needs a sign-in from the last five minutes. In a terminal, the command asks your browser to confirm it's you, as `lk cloud login --fresh` does, and goes on. In a script it stops with `reauthenticate`: run `lk cloud login --fresh` first.
+
+An API token with the `users` scope reads them, so a script or an agent can look someone up: `summary`, `list`, `show` and `activity`, and `orgs list` and `orgs show`. Changing them stays a person's, because a token never signs in. Make one with `lk cloud token create support --scope users`.
+
+The live release needs `leptoskit`'s `auth-platform` feature for the cloud to reach its users. Without it, the commands say so.
 
 ## Configuring `[cloud]` in `leptoskit.toml`
 

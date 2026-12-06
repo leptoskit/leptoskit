@@ -238,7 +238,7 @@ let decide = use_mutation(
 	decide_consent().with_on_success(move |args| navigate(&args.data.redirect_to)),
 );
 
-decide.mutate(ConsentDecision { request, approve: true });
+decide.mutate(ConsentDecision::approve(request));
 ```
 
 The hooks behave the same on every platform. In the browser they send the session cookie, which scripts can't read; in a native app they send the access token the [sign-in client](23-sign-in.md) keeps, renewing it when it runs out; while the server renders a page, they read the request's own session. A request expires after 10 minutes, belongs to the person it was made for, and can be answered once. Saying no sends the app `access_denied`.
@@ -323,6 +323,8 @@ decide.mutate(DeviceDecision { user_code: code, approve: true });
 ```
 
 The code reads in any case, with or without its dash. Guessing someone else's is limited to 20 tries per person every 15 minutes, out of 20⁸ codes. Approving records the connection like consent does, so the CLI appears among the person's connected apps.
+
+**A recent sign-in from a CLI.** A CLI about to do something dangerous can send `max_age` to `/oauth/device_authorization`, in seconds, as an app does to `/oauth/authorize`. If the person last proved who they are longer ago than that, approving answers `step_up_required` when they have a passkey or an authenticator app, and `reauthenticate` when they don't; the drop-in `DeviceCode` asks them to confirm it's them, or to sign in again, and then approves. A step-up counts as much as a sign-in, and any proof given after the CLI asked counts, however long it took, so `max_age=0` asks for a new one every time. The tokens' `auth_time` is that proof, for the server to check. Your own page can do the same with `ConfirmItsYou`, the dialog the drop-ins use: give it the refusal and the answer to send again.
 
 **Your own app's CLI.** If you [publish your RPC](13-sharing-the-rpc.md) and generate a command line with `leptoskit rpc generate --target cli`, and any of your functions needs a scope, the generated CLI gets `login` and `logout` commands built on this flow:
 

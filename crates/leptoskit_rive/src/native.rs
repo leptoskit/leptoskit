@@ -18,6 +18,8 @@ use crate::Scene;
 // The only unsafe code in this integration is the private C ABI boundary.
 #[allow(unsafe_code)]
 mod ffi;
+#[cfg(feature = "gpu")]
+mod gpu;
 mod raster;
 
 pub use crate::Frame;
@@ -219,5 +221,79 @@ impl Player {
 			height,
 			bytes: pixels.data(),
 		}))
+	}
+
+	/// Advances and records one frame directly into a hardware-accelerated
+	/// [`leptoskit_canvas::Scene`] without CPU rasterization or pixel upload.
+	/// Returns `None` when settled/hidden and no GPU redraw is required.
+	#[cfg(feature = "gpu")]
+	pub fn render_scene(
+		&mut self,
+		elapsed: Duration,
+		width: u32,
+		height: u32,
+	) -> Result<Option<leptoskit_canvas::Scene>, Error> {
+		if let Some(error) = &self.error {
+			return Err(error.clone());
+		}
+
+		if width == 0
+			|| height == 0
+			|| width > 4096
+			|| height > 4096
+			|| u64::from(width) * u64::from(height) > MAX_FRAME_PIXELS
+		{
+			return Err(Error::InvalidFrame);
+		}
+
+		if self.size != (width, height) {
+			self.frame_state = FrameState::Dirty;
+		}
+
+		if !self.needs_frame() {
+			return Ok(None);
+		}
+
+		let elapsed = if self.requested && !self.reduced_motion && self.size != (0, 0) {
+			elapsed.min(Duration::from_millis(100)).as_secs_f32()
+		} else {
+			0.0
+		};
+
+		let (more, scene) = match self.runtime.render_scene(elapsed, width, height) {
+			Ok(pair) => pair,
+			Err(error) => {
+				self.error = Some(error.clone());
+				return Err(error);
+			}
+		};
+		self.frame_state = if more {
+			FrameState::Animating
+		} else {
+			FrameState::Settled
+		};
+		self.size = (width, height);
+		Ok(Some(scene))
+	}
+
+	/// Zero-copy 120 Hz GPU rendering directly into a [`leptoskit_canvas::Renderer`]
+	/// target texture (sharing the process-wide `wgpu::Device`). Returns `true`
+	/// when a new frame was submitted to the GPU.
+	#[cfg(feature = "gpu-renderer")]
+	pub fn render_to_gpu(
+		&mut self,
+		elapsed: Duration,
+		renderer: &mut leptoskit_canvas::Renderer,
+		target: &leptoskit_canvas::wgpu::TextureView,
+		width: u32,
+		height: u32,
+	) -> Result<bool, Error> {
+		let Some(scene) = self.render_scene(elapsed, width, height)? else {
+			return Ok(false);
+		};
+		renderer
+			.render(&scene, target, width, height, 1.0)
+			.map_err(|err| Error::Runtime(err.to_string()))?;
+		Ok(true)
 	}
 }

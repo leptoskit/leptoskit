@@ -117,6 +117,7 @@ fn refused_widget_kinds() {
 		("Modal", Element::modal(false)),
 		("Popover", Element::popover("anchor", false)),
 		("Rive", Element::new(NativeKind::Rive)),
+		("Canvas", Element::new(NativeKind::Canvas)),
 		("custom", Element::new(NativeKind::Custom("custom"))),
 	];
 

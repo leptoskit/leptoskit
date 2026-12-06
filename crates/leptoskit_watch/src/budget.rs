@@ -163,6 +163,7 @@ fn refuse_kind(kind: NativeKind) -> Result<(), WatchError> {
 		NativeKind::Popover => Err(WatchError::UnsupportedKind("Popover")),
 		NativeKind::Rive => Err(WatchError::UnsupportedKind("Rive")),
 		NativeKind::Scene3d => Err(WatchError::UnsupportedKind("Scene3d")),
+		NativeKind::Canvas => Err(WatchError::UnsupportedKind("Canvas")),
 		NativeKind::Video => Err(WatchError::UnsupportedKind("Video")),
 		NativeKind::Camera => Err(WatchError::UnsupportedKind("Camera")),
 		NativeKind::Map => Err(WatchError::UnsupportedKind("Map")),

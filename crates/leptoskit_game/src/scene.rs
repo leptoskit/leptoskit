@@ -3,8 +3,10 @@
 use leptoskit_canvas::Color;
 use leptoskit_canvas::FillRule;
 use leptoskit_canvas::Path;
+use leptoskit_canvas::Point;
 use leptoskit_canvas::Rect;
 use leptoskit_canvas::Scene;
+use leptoskit_canvas::TextStyle;
 
 use crate::raster::DrawList;
 use crate::raster::ScreenRect;
@@ -24,14 +26,21 @@ pub(crate) fn to_scene(list: &DrawList, width: u32, height: u32) -> Scene {
 	for rect in &list.rects {
 		scene = scene.fill_rect(rect_of(rect), color(rect.color));
 	}
+	for run in &list.glyphs {
+		let size = (run.scale * 8.0).max(8.0);
+		scene = scene.draw_text(
+			&run.text,
+			Point::new(run.x, run.y),
+			TextStyle::new(size, color(run.color)),
+		);
+	}
 	scene
 }
 
 /// One wgpu device and renderer for every frame of a run.
 ///
-/// [`leptoskit_canvas::render_to_rgba`] builds a device per call. A game keeps
-/// this instead, and remembers a missing adapter so later frames do not ask
-/// again.
+/// Shares the process-wide [`leptoskit_canvas::leptoskit_gpu::GpuHub`] device
+/// and remembers a missing adapter so later frames do not ask again.
 pub(crate) struct GpuPainter {
 	renderer: Option<leptoskit_canvas::Renderer>,
 	missed: bool,
@@ -45,7 +54,7 @@ impl GpuPainter {
 		}
 	}
 
-	/// Draws `scene`. HUD text is not in the scene; the caller stamps it after.
+	/// Draws `scene` (including GPU-atlas HUD text) in one GPU submission.
 	pub(crate) fn paint(
 		&mut self,
 		scene: &Scene,
@@ -56,13 +65,14 @@ impl GpuPainter {
 			return Err("no GPU adapter is available".to_owned());
 		}
 		if self.renderer.is_none() {
-			let (device, queue) = leptoskit_canvas::headless_device().map_err(|error| {
-				self.missed = true;
-				error.to_string()
-			})?;
-			self.renderer = Some(leptoskit_canvas::Renderer::new(
-				&device,
-				&queue,
+			let gpu = leptoskit_canvas::leptoskit_gpu::GpuHub::global()
+				.device(None)
+				.map_err(|error| {
+					self.missed = true;
+					error.to_string()
+				})?;
+			self.renderer = Some(leptoskit_canvas::Renderer::from_gpu(
+				&gpu,
 				leptoskit_canvas::wgpu::TextureFormat::Rgba8Unorm,
 			));
 		}
@@ -124,7 +134,11 @@ mod tests {
 			64,
 			32,
 		);
-		assert_eq!(scene.commands.len(), 1);
+		assert_eq!(scene.commands.len(), 2);
+		assert!(matches!(
+			scene.commands[1],
+			leptoskit_canvas::Command::DrawText { .. }
+		));
 	}
 
 	#[test]

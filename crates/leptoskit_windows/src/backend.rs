@@ -2127,6 +2127,7 @@ fn msaa_role(role: Option<Role>, kind: NativeKind) -> u32 {
 			| NativeKind::Vector
 			| NativeKind::Rive
 			| NativeKind::Scene3d
+			| NativeKind::Canvas
 			| NativeKind::Video
 			| NativeKind::Camera
 			| NativeKind::Map

@@ -6,10 +6,13 @@
 //! to do, as whom, and to approve only a code you started yourself.
 
 use leptoskit::auth::ErrorResponse;
+use leptoskit::auth_ui::ConfirmItsYou;
 use leptoskit::idp::DeviceDecision;
 use leptoskit::idp::DeviceRequest;
 use leptoskit::native::Role;
 use leptoskit::prelude::*;
+use leptoskit::query::ErrorArgs;
+use leptoskit::query::MutateCallbacks;
 use leptoskit_router::Routable as _;
 
 use super::masthead;
@@ -30,6 +33,7 @@ use crate::components::raised;
 use crate::components::sheet;
 use crate::components::sheet_rule;
 use crate::console::Console;
+use crate::console::DeviceFlow;
 use crate::console::Load;
 use crate::console::Who;
 use crate::console::first_organization;
@@ -173,7 +177,10 @@ impl DeviceSheet {
 						.decide
 						.is_pending()
 						.then(|| flow.decide.variables().is_some_and(|d| d.approve)),
-					problem: decision_error.map(|error| device_problem(&error)),
+					// Asking for a recent sign-in is the dialog's to say.
+					problem: decision_error
+						.filter(|error| !ConfirmItsYou::answers(error))
+						.map(|error| device_problem(&error)),
 				}))
 			}
 			(None, Some(error)) if error.error == "not_found" => Self::Expired { code },
@@ -235,7 +242,11 @@ pub fn view(console: &Console, navigation: &Navigation, state: &DeviceSheet) -> 
 				}),
 			]
 		}
-		DeviceSheet::Ask(ask) => self::ask(console, ask),
+		DeviceSheet::Ask(ask) => {
+			let mut lines = self::ask(console, ask);
+			lines.push(console.device.confirm.view());
+			lines
+		}
 		DeviceSheet::Approved {
 			organization,
 			has_projects,
@@ -328,13 +339,11 @@ fn ask(console: &Console, ask: &Ask) -> Vec<Element> {
 	let flow = console.device;
 	let code = ask.request.user_code.clone();
 	let decide = move |approve: bool| {
-		let user_code = code.clone();
-		move || {
-			flow.decide.mutate(DeviceDecision {
-				user_code: user_code.clone(),
-				approve,
-			});
-		}
+		let decision = DeviceDecision {
+			user_code: code.clone(),
+			approve,
+		};
+		move || answer(flow, decision.clone())
 	};
 	let mut lines = Vec::new();
 
@@ -410,6 +419,34 @@ fn ask(console: &Console, ask: &Ask) -> Vec<Element> {
 	);
 
 	lines
+}
+
+/// Sends `decision`. A terminal that asked for a recent sign-in, as
+/// `lk cloud login --fresh` does, waits for the person to confirm it's
+/// them, or sign in again, and is approved once they have.
+fn answer(flow: DeviceFlow, decision: DeviceDecision) {
+	let again = decision.clone();
+	flow.decide.mutate_with(
+		decision,
+		MutateCallbacks::new().on_error(
+			move |args: ErrorArgs<ErrorResponse, DeviceDecision, ()>| {
+				let why = match args.error.error.as_str() {
+					"step_up_required" => {
+						"This terminal asks for a recent sign-in. Confirm it's you to approve it."
+					}
+					"reauthenticate" => {
+						"This terminal asks for a recent sign-in. Sign in again, then approve it."
+					}
+					_ => return,
+				};
+				let retry = again.clone();
+				flow.confirm
+					.refused(&args.error, Some(why.to_owned()), move || {
+						answer(flow, retry.clone());
+					});
+			},
+		),
+	);
 }
 
 fn approved(console: &Console, organization: Option<&str>, has_projects: bool) -> Vec<Element> {

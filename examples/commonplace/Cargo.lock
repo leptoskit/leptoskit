@@ -2417,6 +2417,7 @@ dependencies = [
  "leptoskit_idp",
  "leptoskit_l10n",
  "leptoskit_macros",
+ "leptoskit_mcp",
  "leptoskit_native",
  "leptoskit_plugin",
  "leptoskit_plugin_android_intent",
@@ -2446,6 +2447,7 @@ dependencies = [
  "half",
  "js-sys",
  "leptoskit_bridge",
+ "leptoskit_gpu",
  "leptoskit_log",
  "log",
  "png",
@@ -2612,6 +2614,13 @@ name = "leptoskit_build"
 version = "0.4.0"
 
 [[package]]
+name = "leptoskit_canvas"
+version = "0.4.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "leptoskit_codepush"
 version = "0.4.0"
 dependencies = [
@@ -2752,6 +2761,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "leptoskit_gpu"
+version = "0.4.0"
+dependencies = [
+ "leptoskit_log",
+ "log",
+ "pollster",
+ "thiserror 2.0.21",
+ "wgpu",
+]
+
+[[package]]
 name = "leptoskit_gtk"
 version = "0.4.0"
 dependencies = [
@@ -2823,12 +2843,52 @@ dependencies = [
 ]
 
 [[package]]
+name = "leptoskit_mcp"
+version = "0.4.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "getrandom 0.4.3",
+ "hex",
+ "http",
+ "inventory",
+ "leptoskit_auth",
+ "leptoskit_config",
+ "leptoskit_db",
+ "leptoskit_idp",
+ "leptoskit_log",
+ "leptoskit_mcp_macros",
+ "leptoskit_rpc",
+ "parking_lot",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "leptoskit_mcp_macros"
+version = "0.4.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.9",
+]
+
+[[package]]
 name = "leptoskit_native"
 version = "0.4.0"
 dependencies = [
  "futures",
  "leptoskit_3d",
  "leptoskit_animation",
+ "leptoskit_canvas",
  "leptoskit_devtools_protocol",
  "leptoskit_log",
  "leptoskit_macros",
@@ -3096,11 +3156,13 @@ version = "0.4.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
+ "bytes",
  "chrono",
  "futures",
  "hmac 0.12.1",
  "http",
  "inventory",
+ "js-sys",
  "leptoskit_bridge",
  "leptoskit_config",
  "leptoskit_db",
@@ -3114,6 +3176,7 @@ dependencies = [
  "leptoskit_reactive",
  "leptoskit_rpc_codegen",
  "leptoskit_rpc_macros",
+ "leptoskit_wire",
  "reqwest",
  "schemars",
  "send_wrapper",
@@ -3227,6 +3290,16 @@ dependencies = [
  "wasm-bindgen-futures",
  "wasm_split_helpers",
  "web-sys",
+]
+
+[[package]]
+name = "leptoskit_wire"
+version = "0.4.0"
+dependencies = [
+ "flate2",
+ "serde",
+ "serde_json",
+ "xxhash-rust",
 ]
 
 [[package]]
@@ -6437,6 +6510,12 @@ name = "xml-rs"
 version = "0.8.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
+
+[[package]]
+name = "xxhash-rust"
+version = "0.8.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "40de123dbb523ebcc00d61ec01840ad192578afc378d859f3429caa38308fad5"
 
 [[package]]
 name = "yoke"

@@ -195,7 +195,11 @@ impl Consent {
 		let this = *self;
 
 		self.decide.mutate_with(
-			ConsentDecision { request, approve },
+			ConsentDecision {
+				request,
+				approve,
+				scopes: None,
+			},
 			MutateCallbacks::new().on_success(
 				move |answered: SuccessArgs<ConsentRedirect, ConsentDecision, ()>| {
 					if !this.leave.to(&answered.data.redirect_to) {

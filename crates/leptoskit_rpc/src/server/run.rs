@@ -45,7 +45,8 @@ pub struct Invocation {
 /// What a registration runs.
 pub(crate) type Handler = fn(Invocation) -> BoxFuture<'static, crate::Result<WireBody>>;
 
-/// Decodes JSON arguments of `O`, runs it, and encodes a JSON result.
+/// Decodes JSON or LKW wire arguments of `O`, runs it, and encodes the response
+/// in the negotiated transport without intermediate `Value` allocation for LKW wire.
 #[doc(hidden)]
 pub fn handle<O>(invocation: Invocation) -> BoxFuture<'static, crate::Result<WireBody>>
 where
@@ -53,10 +54,25 @@ where
 	<O as Operation>::Output: Serialize + DeserializeOwned,
 {
 	Box::pin(async move {
-		let WireArgs::Json(value) = &invocation.arguments;
-		let op: O = serde_json::from_value(value.clone()).map_err(|error| {
-			Error::invalid(format!("the arguments of `{}` don't fit: {error}", O::NAME))
-		})?;
+		let op: O = match &invocation.arguments {
+			WireArgs::Json(value) => serde_json::from_value(value.clone()).map_err(|error| {
+				Error::invalid(format!("the arguments of `{}` don't fit: {error}", O::NAME))
+			})?,
+			WireArgs::Wire(bytes) if bytes.is_empty() => {
+				serde_json::from_value(Value::Object(serde_json::Map::new())).map_err(|error| {
+					Error::invalid(format!("the arguments of `{}` don't fit: {error}", O::NAME))
+				})?
+			}
+			WireArgs::Wire(bytes) => {
+				leptoskit_wire::from_bytes_with(bytes, None, &leptoskit_wire::Limits::rpc(), true)
+					.map_err(|error| {
+					Error::invalid(format!(
+						"the wire arguments of `{}` don't fit: {error}",
+						O::NAME
+					))
+				})?
+			}
+		};
 		let output = O::Context::dispatch_recording(
 			&invocation.db,
 			invocation.identity,
@@ -65,10 +81,22 @@ where
 			op,
 		)
 		.await?;
-		let Transport::Json = invocation.response;
-		Ok(WireBody::Json(serde_json::to_value(&output).map_err(
-			|_| Error::server(format!("the result of `{}` isn't JSON", O::NAME)),
-		)?))
+		match invocation.response {
+			Transport::Json => Ok(WireBody::Json(serde_json::to_value(&output).map_err(
+				|_| Error::server(format!("the result of `{}` isn't JSON", O::NAME)),
+			)?)),
+			Transport::Wire(compression) => {
+				let mut opts = leptoskit_wire::Options::fast().human_readable(true);
+				opts.compression = compression;
+				let bytes = leptoskit_wire::to_bytes_with(&output, opts).map_err(|error| {
+					Error::server(format!(
+						"the result of `{}` couldn't encode as LKW wire: {error}",
+						O::NAME
+					))
+				})?;
+				Ok(WireBody::Wire(bytes))
+			}
+		}
 	})
 }
 

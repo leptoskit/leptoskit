@@ -1,0 +1,5 @@
+---
+source: crates/leptoskit_cli/src/cloud/tests.rs
+expression: "format_human(&args.command, &result)"
+---
+Took 00000000-0000-4000-8000-000000000001 out of 00000000-0000-4000-8000-0000000000a1.

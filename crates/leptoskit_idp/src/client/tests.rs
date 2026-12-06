@@ -270,6 +270,7 @@ async fn the_scopes_drive_every_screen_over_the_routes() {
 		.mutate_async(ConsentDecision {
 			request: handle,
 			approve: true,
+			scopes: None,
 		})
 		.await
 		.unwrap();
@@ -457,6 +458,7 @@ async fn server_rendering_reads_the_requests_session() {
 			.decide_consent(ConsentDecision {
 				request: String::new(),
 				approve: true,
+				scopes: None,
 			})
 			.await
 			.map(|_| ()),

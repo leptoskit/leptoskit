@@ -42,3 +42,4 @@ scroll_view text=None label=None value=None frame=(0.0,0.0,1280.0,1600.0) visibl
           view text=None label=None value=None frame=(679.0,628.6,130.9,48.0) visible=true enabled=true
             pressable text=None label=Some("Not me, deny") value=None frame=(681.0,630.6,126.9,44.0) visible=true enabled=true
               text text=Some("Not me, deny") label=None value=None frame=(693.0,644.0,102.9,17.1) visible=true enabled=true
+        modal text=None label=Some("Confirm it's you") value=None frame=(416.0,64.0,0.0,0.0) visible=false enabled=true

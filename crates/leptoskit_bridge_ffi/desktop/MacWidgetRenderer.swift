@@ -366,8 +366,8 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
         case "camera", "Camera": widget = NativeCameraView()
         case "map", "Map": widget = NativeMapView()
         case "live_photo", "LivePhoto": widget = NativeLivePhotoView()
-        // A canvist editor has no macOS host yet: an empty view holds its place.
-        case "canvist_editor", "CanvistEditor": widget = FlippedView()
+        // A canvist editor or 2D canvas has no dedicated AppKit surface host yet: an empty view holds its place.
+        case "canvist_editor", "CanvistEditor", "canvas", "Canvas": widget = FlippedView()
         default: widget = try makeControl(item)
         }
         (widget as? NativeScene3dView)?.show(scene: item.props.scene3d)

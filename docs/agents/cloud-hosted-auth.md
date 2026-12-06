@@ -34,7 +34,7 @@ Each environment of a project in the Cloud console gets a **Users** section. The
 | Disable, unlock, reset, sign out, change roles, make setup links | yes   | yes   | outside production | no              |
 | Delete a user, or impersonate in production                      | yes   | yes   | no                 | no              |
 
-Any change needs a sign-in within the last 5 minutes, as the admin asks today. API tokens get a `users` scope later, with the CLI.
+Any change needs a sign-in within the last 5 minutes, as the admin asks today. API tokens get a `users` scope with the CLI, which reads and changes nothing.
 
 ## Work in `leptoskit_auth`
 
@@ -52,7 +52,11 @@ Each step is its own PR:
 4. ~~Cloud: each release gets the issuer and environment ID; the control plane gains `users` operations that pass calls through, with permissions, audit and the fresh sign-in~~ (`LEPTOSKIT_PLATFORM_*` in every release; `/api/<org>/<project>/<env>/operator/…` passes the auth_ui operator screens' calls on with a two-minute token from `Idp::sign_jwt`; permissions `view_users`, `manage_users`, `manage_production_users`, `delete_users`; a reason for production impersonation in `ImpersonationReason`; audit actions `user.*` and `user_organization.*`, written before the call).
 5. ~~Cloud console: the environment frame (project overview and an environment switch)~~ (`/<org>/<project>` lists the environments with their scale; `/<org>/<project>/<env>` sits in `routes/(console)/[org]/[project]/[env]/_layout.rs`, which `screens::environment::frame` draws: the project, the environment switch that keeps the page (`switch_href`), and a row of sections once there's more than the overview; the overview shows what the cluster last reported and the scale).
 6. ~~Cloud console: the Users and Organizations sections~~ (`/<org>/<project>/<env>/users`, `/users/<user>`, `/organizations` and `/organizations/<organization>` under the environment frame, drawn by `screens::users` with the `leptoskit_auth_ui` operator drop-ins at `operator_routes(..)`; sections show for roles with `view_users`; production impersonation asks why with `AskWhy::Required`), and the overview's App users card (item 4 above) from `/auth/operator/summary`.
-7. Later: `lk cloud users`.
+7. `lk cloud users`, in four PRs:
+   1. ~~idp, auth_ui, Cloud, CLI: a device can ask for a recent sign-in~~ (#1384: `max_age` on `/oauth/device_authorization`, so approving with an older proof answers `step_up_required` or `reauthenticate`; the tokens' `auth_time` is the latest proof, a step-up included; `ConfirmItsYou` and the device page; `lk cloud login --fresh`; demo format 27).
+   2. ~~CLI: users commands~~ (`lk cloud users summary | list | show | activity | disable | enable | unlock | reset-two-step | sign-out | delete | impersonate`, through `/api/<org>/<project>/<env>/operator/…` with the person's own token; a change that answers `step_up_required` or `reauthenticate` asks the browser to confirm it's you and tries again once, in a terminal only).
+   3. ~~CLI: organisations commands~~ (`lk cloud users orgs list | show | set-role | remove-member | setup-link | revoke-setup-link | delete`; an organisation by ID or slug, a member by ID or address from the organisation's own members; a setup link without parts named covers what the organisation's `offers` say).
+   4. ~~API tokens: a `users` scope~~ (`TokenScope::Users` grants `view_users` alone: a token reads users and organisations and changes nothing, because every change needs a recent sign-in; its platform token names "API token <name> of <maker>" with `auth_time` 0, so the app refuses a change too).
 
 ## Decisions
 

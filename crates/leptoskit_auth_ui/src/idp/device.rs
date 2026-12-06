@@ -17,6 +17,8 @@ use leptoskit_native::components::Status;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::TextInput;
 use leptoskit_native::components::View;
+use leptoskit_query::ErrorArgs;
+use leptoskit_query::MutateCallbacks;
 use leptoskit_query::MutationHandle;
 use leptoskit_query::QueryHandle;
 use leptoskit_query::QueryObserverOptions;
@@ -28,6 +30,7 @@ use leptoskit_reactive::RwSignal;
 use leptoskit_reactive::Set;
 
 use super::permissions;
+use crate::ConfirmItsYou;
 use crate::Element as Part;
 use crate::SignIn;
 use crate::parts::field;
@@ -78,7 +81,10 @@ impl DeviceCode {
 		let root = View().class(appearance.class(Part::Root));
 
 		match state.session.data() {
-			Some(Some(_)) => root.child(state.card()).children(footer()),
+			Some(Some(_)) => root
+				.child(state.card())
+				.children(footer())
+				.child(state.confirm.view()),
 			Some(None) => root.child(SignIn::new().into_view()),
 			None => {
 				let session = state.session;
@@ -126,6 +132,8 @@ pub(crate) struct DeviceState {
 	problem: RwSignal<Option<Problem>>,
 	request: QueryHandle<DeviceRequest, ErrorResponse>,
 	decide: MutationHandle<DeviceDecision, (), ErrorResponse>,
+	/// Asks for a recent sign-in when the device wants one.
+	pub(crate) confirm: ConfirmItsYou,
 }
 
 impl DeviceState {
@@ -149,6 +157,7 @@ impl DeviceState {
 				}),
 			),
 			decide: use_mutation(decide_device()),
+			confirm: ConfirmItsYou::new(),
 		}
 	}
 
@@ -301,7 +310,11 @@ impl DeviceState {
 							.class(appearance.class(Part::Notice))
 					}))
 					.children(permissions(&request.scopes))
-					.children(problem(self.decide.error()))
+					.children(problem(
+						self.decide
+							.error()
+							.filter(|error| !ConfirmItsYou::answers(error)),
+					))
 					.child(
 						Button(if deciding {
 							messages.allowing()
@@ -310,29 +323,66 @@ impl DeviceState {
 						})
 						.enabled(!deciding)
 						.aria_busy(deciding)
-						.on_press(self.answer(&request.user_code, true))
+						.on_press(self.answer(request, true))
 						.class(appearance.class(Part::PrimaryButton)),
 					)
 					.child(
 						Button(messages.cancel())
 							.enabled(!deciding)
-							.on_press(self.answer(&request.user_code, false))
+							.on_press(self.answer(request, false))
 							.class(appearance.class(Part::SecondaryButton)),
 					),
 			)
 	}
 
-	fn answer(&self, code: &str, approve: bool) -> impl Fn() + Send + Sync + 'static {
-		let decide = self.decide;
-		let user_code = code.to_owned();
-
-		move || {
-			decide.mutate(DeviceDecision {
-				user_code: user_code.clone(),
+	/// Sends the answer. A device that asked for a recent sign-in waits
+	/// for the person to confirm it's them, or sign in again, before it's
+	/// allowed.
+	fn answer(&self, request: &DeviceRequest, approve: bool) -> impl Fn() + Send + Sync + 'static {
+		let this = *self;
+		let messages = use_messages();
+		let answer = Answer {
+			decision: DeviceDecision {
+				user_code: request.user_code.clone(),
 				approve,
-			});
-		}
+			},
+			confirm: messages.device_confirm(&request.app.name),
+			sign_in_again: messages.device_sign_in_again(&request.app.name),
+		};
+
+		move || this.send_answer(answer.clone())
 	}
+
+	fn send_answer(&self, answer: Answer) {
+		let this = *self;
+		let again = answer.clone();
+
+		self.decide.mutate_with(
+			answer.decision,
+			MutateCallbacks::new().on_error(
+				move |args: ErrorArgs<ErrorResponse, DeviceDecision, ()>| {
+					let why = match args.error.error.as_str() {
+						"step_up_required" => Some(again.confirm.clone()),
+						"reauthenticate" => Some(again.sign_in_again.clone()),
+						_ => None,
+					};
+					let retry = again.clone();
+					this.confirm
+						.refused(&args.error, why, move || this.send_answer(retry.clone()));
+				},
+			),
+		);
+	}
+}
+
+/// An answer to a device, and what to say if it waits for proof.
+#[derive(Clone)]
+struct Answer {
+	decision: DeviceDecision,
+	/// Why it waits for a step-up.
+	confirm: String,
+	/// Why it waits for a new sign-in.
+	sign_in_again: String,
 }
 
 /// A typed code as the server reads it: letters, digits, and the dash, in

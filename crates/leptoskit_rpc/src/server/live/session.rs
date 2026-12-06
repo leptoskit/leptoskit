@@ -910,9 +910,11 @@ impl Session {
 		});
 		let (result, version) =
 			recording_commits(self.live.inner.guards.within(&registration.limits, run)).await;
-		let result = result.map(|body| {
-			let crate::wire::WireBody::Json(value) = body;
-			value
+		let result = result.map(|body| match body {
+			crate::wire::WireBody::Json(value) => value,
+			crate::wire::WireBody::Wire(bytes) => {
+				leptoskit_wire::to_json_value(&bytes).unwrap_or(Value::Null)
+			}
 		});
 
 		self.answer(Finished {
@@ -985,9 +987,11 @@ impl Session {
 			let (result, version) =
 				recording_commits(guards.within(&limits, handler(invocation))).await;
 			let result = result
-				.map(|body| {
-					let crate::wire::WireBody::Json(value) = body;
-					value
+				.map(|body| match body {
+					crate::wire::WireBody::Json(value) => value,
+					crate::wire::WireBody::Wire(bytes) => {
+						leptoskit_wire::to_json_value(&bytes).unwrap_or(Value::Null)
+					}
 				})
 				.map_err(|error| WireError::new(&error));
 			let _ = finished

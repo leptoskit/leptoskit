@@ -13,6 +13,8 @@ pub enum ControlTreeError {
 	RiveNotEnabled,
 	/// A scene and an accessible label or decorative state are required.
 	InvalidScene3d,
+	/// A canvas id and an accessible label or decorative state are required.
+	InvalidCanvas,
 	/// A video player and an accessible label or decorative state are required.
 	InvalidVideo,
 	/// A camera session and an accessible label or decorative state are
@@ -68,6 +70,10 @@ impl fmt::Display for ControlTreeError {
 			),
 			Self::InvalidScene3d => formatter.write_str(
 				"use a Scene3d element with a scene and an accessible label or \
+					 aria_hidden(true)",
+			),
+			Self::InvalidCanvas => formatter.write_str(
+				"use a Canvas element with a canvas id and an accessible label or \
 					 aria_hidden(true)",
 			),
 			Self::InvalidVideo => formatter.write_str(

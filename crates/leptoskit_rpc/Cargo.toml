@@ -18,6 +18,7 @@ async-nats = { workspace = true, optional = true }
 axum = { workspace = true, optional = true, features = ["ws"] }
 # The short-lived tokens that tell a service who is signed in.
 base64 = { workspace = true, optional = true }
+bytes = { workspace = true }
 chrono = { workspace = true, optional = true }
 futures = { workspace = true, optional = true }
 # The secret in a server-sent events connection's name.
@@ -35,6 +36,7 @@ leptoskit_query = { workspace = true }
 leptoskit_reactive = { workspace = true }
 leptoskit_rpc_codegen = { workspace = true, optional = true, features = [] }
 leptoskit_rpc_macros = { workspace = true }
+leptoskit_wire = { workspace = true }
 percent-encoding = { version = "2", optional = true }
 # Operations' argument structs serialize and describe themselves on every
 # target, so these are always on.
@@ -53,6 +55,7 @@ reqwest = { workspace = true, optional = true, features = ["rustls-tls"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # Only the browser and guest clients open sockets, and both are wasm-only.
+js-sys = { workspace = true, optional = true }
 leptoskit_plugin_websocket = { workspace = true, optional = true, default-features = false }
 leptoskit_bridge = { workspace = true, optional = true }
 leptoskit_plugin_crypto = { workspace = true, optional = true, features = ["guest"] }
@@ -101,6 +104,7 @@ client = ["dep:futures"]
 # The client in the browser: same-origin `fetch`.
 web = [
 	"client",
+	"dep:js-sys",
 	"dep:leptoskit_plugin_websocket",
 	"leptoskit_plugin_websocket/browser",
 	"leptoskit_reactive/wasm-bindgen",
@@ -164,6 +168,11 @@ live-streams = ["server", "db", "dep:futures", "dep:getrandom", "tokio/macros"]
 # reading the database, with channel signals and presence crossing between
 # servers too.
 relay = ["live", "dep:async-nats", "dep:percent-encoding", "tokio/macros"]
+
+[[bench]]
+name = "rpc_http_bench"
+harness = false
+required-features = ["sqlite", "server", "client", "services"]
 
 [lints]
 workspace = true

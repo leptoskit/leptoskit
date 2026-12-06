@@ -37,6 +37,10 @@ use crate::tokens::split_scopes;
 /// access token.
 const OPEN_REGISTRATIONS: Limit = Limit::new(10, std::time::Duration::from_hours(1));
 
+/// How long an unused dynamically registered client is kept before
+/// [`Idp::prune_unused_dynamic_clients`] removes it: 24 hours.
+pub const DEFAULT_UNUSED_DCR_TTL: std::time::Duration = std::time::Duration::from_hours(24);
+
 /// The scopes an app gets when it doesn't ask for any.
 const DEFAULT_SCOPES: [&str; 3] = ["openid", "profile", "email"];
 
@@ -51,6 +55,9 @@ pub struct ClientMetadata {
 	/// Where people may be sent after signing out.
 	#[serde(default)]
 	pub post_logout_redirect_uris: Vec<String>,
+	/// `web` (the default) or `native` (OpenID Connect DCR §2 / SEP-837).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub application_type: Option<String>,
 	/// `client_secret_basic` (the default), `client_secret_post`,
 	/// `private_key_jwt`, or `none` for a public app.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -353,6 +360,83 @@ impl Idp {
 		if manages { Ok(client) } else { Err(refused()) }
 	}
 
+	/// Removes dynamically registered apps older than `older_than` that were
+	/// never used (no grants, token families, or pending authorizations).
+	/// Returns the number of clients pruned.
+	///
+	/// # Errors
+	///
+	/// When the database fails or `older_than` overflows a timestamp delta.
+	pub async fn prune_unused_dynamic_clients(
+		&self,
+		older_than: std::time::Duration,
+	) -> Result<u64> {
+		let cutoff = leptoskit_db::now() - Self::lifetime(older_than)?;
+		let candidates = Client::query()
+			.filter(|client| {
+				client.registration_hash.is_not_null()
+					& client.owner_id.is_null()
+					& client.document_refresh_at.is_null()
+					& client.created_at.lt(cutoff)
+			})
+			.all(&self.inner.db)
+			.await?;
+		let mut pruned = 0_u64;
+
+		for client in candidates {
+			let has_grant = crate::Grant::query()
+				.filter(|row| row.client_id.eq(client.id))
+				.first(&self.inner.db)
+				.await?
+				.is_some();
+			if has_grant {
+				continue;
+			}
+			let has_family = crate::Family::query()
+				.filter(|row| row.client_id.eq(client.id))
+				.first(&self.inner.db)
+				.await?
+				.is_some();
+			if has_family {
+				continue;
+			}
+			let has_auth = crate::Authorization::query()
+				.filter(|row| row.client_id.eq(client.id))
+				.first(&self.inner.db)
+				.await?
+				.is_some();
+			if has_auth {
+				continue;
+			}
+
+			pruned += Client::query()
+				.filter(|row| row.id.eq(client.id))
+				.delete(&self.inner.db)
+				.await?;
+		}
+
+		Ok(pruned)
+	}
+
+	/// The app's redirect URIs, each one checked against this provider's
+	/// redirect policy.
+	pub(crate) fn checked_redirect_uris(&self, uris: &[String]) -> Result<Vec<String>> {
+		if let Some(uri) = uris
+			.iter()
+			.find(|uri| self.check_redirect_uri(uri).is_err())
+		{
+			return Err(IdpError::oauth(
+				"invalid_redirect_uri",
+				format!(
+					"`{uri}` must be https, http to this device, an allowlisted desktop scheme, \
+					 or a reverse-domain app scheme, with no fragment"
+				),
+			));
+		}
+
+		Ok(uris.to_vec())
+	}
+
 	/// What an app asks for, as the registration this provider makes.
 	fn spec_from(&self, metadata: ClientMetadata) -> Result<NewClientSpec> {
 		if metadata.jwks_uri.is_some() {
@@ -361,11 +445,12 @@ impl Idp {
 			));
 		}
 
+		check_application_type(metadata.application_type.as_deref())?;
 		let auth_method = token_auth(&metadata)?;
 		let grant_types = grant_types(&metadata)?;
 		let id_token_alg = self.id_token_alg(&metadata)?;
 		let scopes = spec_scopes(&metadata);
-		let redirect_uris = checked_redirect_uris(&metadata.redirect_uris)?;
+		let redirect_uris = self.checked_redirect_uris(&metadata.redirect_uris)?;
 		let name = client_name(&metadata);
 
 		Ok(NewClientSpec {
@@ -588,22 +673,14 @@ fn spec_scopes(metadata: &ClientMetadata) -> Vec<String> {
 	}
 }
 
-/// The app's redirect URIs, each one checked.
-pub(crate) fn checked_redirect_uris(uris: &[String]) -> Result<Vec<String>> {
-	if let Some(uri) = uris
-		.iter()
-		.find(|uri| crate::clients::check_redirect_uri(uri).is_err())
-	{
-		return Err(IdpError::oauth(
-			"invalid_redirect_uri",
-			format!(
-				"`{uri}` must be https, http to this device, or a reverse-domain app scheme, with \
-				 no fragment"
-			),
-		));
+/// Checks OIDC / SEP-837 `application_type` (`web` or `native`).
+fn check_application_type(value: Option<&str>) -> Result<()> {
+	match value {
+		None | Some("web" | "native") => Ok(()),
+		Some(other) => Err(metadata_error(&format!(
+			"application_type `{other}` isn't supported: use `web` or `native`"
+		))),
 	}
-
-	Ok(uris.to_vec())
 }
 
 /// The app's name, from its metadata or its first host.

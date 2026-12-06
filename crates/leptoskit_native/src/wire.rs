@@ -92,7 +92,7 @@ fn offered(feature: u64) -> bool {
 ///
 /// Codes are append-only: a kind keeps its index for as long as the ABI
 /// version stays the same.
-pub const KINDS: [NativeKind; 33] = [
+pub const KINDS: [NativeKind; 34] = [
 	NativeKind::View,
 	NativeKind::Text,
 	NativeKind::TextRun,
@@ -126,6 +126,7 @@ pub const KINDS: [NativeKind; 33] = [
 	NativeKind::FileInput,
 	NativeKind::ColorPicker,
 	NativeKind::RichText,
+	NativeKind::Canvas,
 ];
 
 /// The ABI code of `kind`, or `None` for a custom widget, which has none.
@@ -170,6 +171,7 @@ pub fn kind_code(kind: NativeKind) -> Option<i32> {
 		NativeKind::FileInput => 30,
 		NativeKind::ColorPicker => 31,
 		NativeKind::RichText => 32,
+		NativeKind::Canvas => 33,
 		NativeKind::Custom(_) => return None,
 	})
 }
@@ -258,6 +260,7 @@ pub const ENVELOPE_KEYS: [&str; 7] = [
 struct FlatWireNode {
 	rive: Option<Box<leptoskit_rive::Playback>>,
 	scene3d: Option<u32>,
+	canvas: Option<u32>,
 	video: Option<u32>,
 	camera: Option<u32>,
 	map: Option<u32>,
@@ -353,6 +356,7 @@ impl From<FlatWireNode> for WireNode {
 				rare: crate::props::RareProps {
 					rive: flat.rive,
 					scene3d: flat.scene3d,
+					canvas: flat.canvas,
 					video: flat.video,
 					camera: flat.camera,
 					map: flat.map,
@@ -412,6 +416,8 @@ struct RestWireNode<'a> {
 	rive: Option<&'a leptoskit_rive::Playback>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	scene3d: Option<u32>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	canvas: Option<u32>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	video: Option<u32>,
 	#[serde(skip_serializing_if = "Option::is_none")]
@@ -487,6 +493,7 @@ struct RestWireNode<'a> {
 struct RestWireNodeOwned {
 	rive: Option<Box<leptoskit_rive::Playback>>,
 	scene3d: Option<u32>,
+	canvas: Option<u32>,
 	video: Option<u32>,
 	camera: Option<u32>,
 	map: Option<u32>,
@@ -623,6 +630,7 @@ fn has_rest_fields(
 	let crate::props::RareProps {
 		rive,
 		scene3d,
+		canvas,
 		video,
 		camera,
 		map,
@@ -664,6 +672,7 @@ fn has_rest_fields(
 
 	(!omit_rive && rive.is_some())
 		|| scene3d.is_some()
+		|| canvas.is_some()
 		|| video.is_some()
 		|| camera.is_some()
 		|| map.is_some()
@@ -977,6 +986,7 @@ fn write_rest(
 	let tail = RestWireNode {
 		rive: (!omit_rive).then_some(props.rive.as_deref()).flatten(),
 		scene3d: props.scene3d,
+		canvas: props.canvas,
 		video: props.video,
 		camera: props.camera,
 		map: props.map,
@@ -1320,6 +1330,7 @@ impl WireNode {
 			set_carried!(
 				rive,
 				scene3d,
+				canvas,
 				video,
 				camera,
 				map,

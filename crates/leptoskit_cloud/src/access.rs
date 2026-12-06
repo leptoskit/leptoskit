@@ -22,7 +22,7 @@
 //! | `view_billing`          | organisation |   ✓   |   ✓   |           |    ✓    |        | `billing`        |
 //! | `manage_billing`        | organisation |   ✓   |       |           |    ✓    |        | never: a person  |
 //! | `manage_crypto_billing` | organisation |   ✓   |       |           |    ✓    |        | `billing`        |
-//! | `view_users`              | project      |   ✓   |   ✓   |     ✓     |         |        | never: a person  |
+//! | `view_users`              | project      |   ✓   |   ✓   |     ✓     |         |        | `users`          |
 //! | `manage_users`            | project      |   ✓   |   ✓   |     ✓     |         |        | never: a person  |
 //! | `manage_production_users` | project      |   ✓   |   ✓   |           |         |        | never: a person  |
 //! | `delete_users`            | project      |   ✓   |   ✓   |           |         |        | never: a person  |
@@ -70,8 +70,10 @@
 //! changes an organization's members and makes its setup links, outside
 //! production; `manage_production_users` does the same in production,
 //! where signing in as someone also needs a reason. `delete_users` deletes
-//! a user or an organization, in any environment. They are a person's
-//! only: no token's scope grants them yet.
+//! a user or an organization, in any environment. The `users` scope grants
+//! `view_users` alone, so a token reads an app's users and organizations
+//! and changes nothing: every change needs a sign-in from the last five
+//! minutes, which only a person has.
 //!
 //! Configuration (`manage_config`) is setting and removing an environment's
 //! variables and secrets. Reading variables, and the names of secrets, is
@@ -158,8 +160,9 @@ impl Role {
 	}
 
 	/// Whether someone with this role may give a token `scope`: owners any,
-	/// admins all but `billing`, developers what they do day to day, and
-	/// billing and viewers what they can already see or pay for.
+	/// admins all but `billing`, developers what they do day to day, an
+	/// app's users included, and billing and viewers what they can already
+	/// see or pay for.
 	#[must_use]
 	pub const fn grants(self, scope: TokenScope) -> bool {
 		match self {
@@ -172,6 +175,7 @@ impl Role {
 						| TokenScope::Deploy
 						| TokenScope::Manage
 						| TokenScope::Publish
+						| TokenScope::Users
 				)
 			}
 			Self::Billing => matches!(scope, TokenScope::Read | TokenScope::Billing),
@@ -200,17 +204,21 @@ pub enum TokenScope {
 	/// Deleting projects and environments. Members and tokens are a
 	/// person's to manage, whatever a token's scopes.
 	Admin,
+	/// Reading an environment's app's users and organizations. Changing
+	/// them needs a recent sign-in, so it stays a person's.
+	Users,
 }
 
 impl TokenScope {
 	/// Every scope.
-	pub const ALL: [Self; 6] = [
+	pub const ALL: [Self; 7] = [
 		Self::Read,
 		Self::Deploy,
 		Self::Manage,
 		Self::Publish,
 		Self::Billing,
 		Self::Admin,
+		Self::Users,
 	];
 
 	/// The scope as the wire spells it.
@@ -223,14 +231,15 @@ impl TokenScope {
 			Self::Publish => "publish",
 			Self::Billing => "billing",
 			Self::Admin => "admin",
+			Self::Users => "users",
 		}
 	}
 
 	/// Whether this scope grants `permission`: every scope reads, `manage`
 	/// creates and changes projects and environments, `admin` deletes them,
-	/// `billing` reads billing and manages Solana crypto subscriptions, and
-	/// none grants what only a person may do
-	/// ([`Permission::requires_person`]).
+	/// `billing` reads billing and manages Solana crypto subscriptions,
+	/// `users` reads an app's users, and none grants what only a person may
+	/// do ([`Permission::requires_person`]).
 	#[must_use]
 	pub const fn allows(self, permission: Permission) -> bool {
 		match permission {
@@ -248,11 +257,11 @@ impl TokenScope {
 			Permission::ViewBilling | Permission::ManageCryptoBilling => {
 				matches!(self, Self::Billing)
 			}
+			Permission::ViewUsers => matches!(self, Self::Users),
 			Permission::ManageMembers
 			| Permission::ManageOwners
 			| Permission::ManageTokens
 			| Permission::ManageBilling
-			| Permission::ViewUsers
 			| Permission::ManageUsers
 			| Permission::ManageProductionUsers
 			| Permission::DeleteUsers => false,
@@ -371,8 +380,8 @@ impl Permission {
 	/// the authority to act there. A token that could invite someone,
 	/// change a role, or make a token could turn itself into a membership
 	/// or a credential that outlives its own scopes, expiry, and
-	/// revocation, so only people hand those out. An app's users are a
-	/// person's to reach too, until a scope names them.
+	/// revocation, so only people hand those out. Changing an app's users
+	/// is a person's too, since it needs a recent sign-in.
 	#[must_use]
 	pub const fn requires_person(self) -> bool {
 		matches!(
@@ -381,7 +390,6 @@ impl Permission {
 				| Self::ManageOwners
 				| Self::ManageTokens
 				| Self::ManageBilling
-				| Self::ViewUsers
 				| Self::ManageUsers
 				| Self::ManageProductionUsers
 				| Self::DeleteUsers
@@ -804,6 +812,20 @@ mod tests {
 	}
 
 	#[test]
+	fn reading_an_apps_users_needs_the_users_scope_by_name() {
+		let granting: Vec<TokenScope> = TokenScope::ALL
+			.into_iter()
+			.filter(|scope| scope.allows(Permission::ViewUsers))
+			.collect();
+		assert_eq!(granting, [TokenScope::Users]);
+		assert!(!Permission::ViewUsers.requires_person());
+		assert!(Permission::ManageUsers.requires_person());
+		assert!(Role::Developer.grants(TokenScope::Users));
+		assert!(!Role::Billing.grants(TokenScope::Users));
+		assert!(!Role::Viewer.grants(TokenScope::Users));
+	}
+
+	#[test]
 	fn configuration_needs_the_manage_scope_by_name() {
 		let granting: Vec<TokenScope> = TokenScope::ALL
 			.into_iter()
@@ -849,7 +871,6 @@ mod tests {
 				Permission::ManageOwners,
 				Permission::ManageTokens,
 				Permission::ManageBilling,
-				Permission::ViewUsers,
 				Permission::ManageUsers,
 				Permission::ManageProductionUsers,
 				Permission::DeleteUsers,

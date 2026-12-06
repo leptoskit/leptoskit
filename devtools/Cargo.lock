@@ -968,6 +968,7 @@ dependencies = [
  "glam",
  "half",
  "js-sys",
+ "leptoskit_gpu",
  "leptoskit_log",
  "log",
  "png",
@@ -1021,6 +1022,10 @@ dependencies = [
  "thiserror",
  "web-sys",
 ]
+
+[[package]]
+name = "leptoskit_canvas"
+version = "0.4.0"
 
 [[package]]
 name = "leptoskit_config"
@@ -1121,6 +1126,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "leptoskit_gpu"
+version = "0.4.0"
+dependencies = [
+ "leptoskit_log",
+ "log",
+ "pollster",
+ "thiserror",
+ "wgpu",
+]
+
+[[package]]
 name = "leptoskit_idp"
 version = "0.4.0"
 dependencies = [
@@ -1171,6 +1187,7 @@ version = "0.4.0"
 dependencies = [
  "leptoskit_3d",
  "leptoskit_animation",
+ "leptoskit_canvas",
  "leptoskit_log",
  "leptoskit_macros",
  "leptoskit_reactive",
@@ -1278,13 +1295,16 @@ dependencies = [
 name = "leptoskit_rpc"
 version = "0.4.0"
 dependencies = [
+ "bytes",
  "futures",
  "http",
+ "js-sys",
  "leptoskit_log",
  "leptoskit_plugin_websocket",
  "leptoskit_query",
  "leptoskit_reactive",
  "leptoskit_rpc_macros",
+ "leptoskit_wire",
  "schemars",
  "send_wrapper",
  "serde",
@@ -1347,6 +1367,16 @@ dependencies = [
  "wasm-bindgen-futures",
  "wasm_split_helpers",
  "web-sys",
+]
+
+[[package]]
+name = "leptoskit_wire"
+version = "0.4.0"
+dependencies = [
+ "flate2",
+ "serde",
+ "serde_json",
+ "xxhash-rust",
 ]
 
 [[package]]
@@ -3015,6 +3045,12 @@ name = "xml-rs"
 version = "0.8.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
+
+[[package]]
+name = "xxhash-rust"
+version = "0.8.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "40de123dbb523ebcc00d61ec01840ad192578afc378d859f3429caa38308fad5"
 
 [[package]]
 name = "yoke"

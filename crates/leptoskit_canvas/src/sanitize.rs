@@ -30,6 +30,36 @@ pub const MAX_DEPTH: usize = 32;
 /// The most layers open at once; each one holds a texture the size of the
 /// canvas.
 pub const MAX_LAYER_DEPTH: usize = 8;
+/// The most UTF-8 bytes kept in a single [`Command::DrawText`] call.
+pub const MAX_TEXT_BYTES: usize = 16_384;
+/// The largest font size in logical points accepted by [`Command::DrawText`].
+pub const MAX_FONT_SIZE: f32 = 512.0;
+
+fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
+	if s.len() <= max_bytes {
+		return s;
+	}
+	let mut end = max_bytes;
+	while end > 0 && !s.is_char_boundary(end) {
+		end -= 1;
+	}
+	&s[..end]
+}
+
+impl TextStyle {
+	#[must_use]
+	pub fn sanitized(self) -> Self {
+		Self {
+			font: self.font,
+			size: bounded(self.size, 1.0, MAX_FONT_SIZE),
+			line_height: bounded(self.line_height, 0.5, 10.0),
+			letter_spacing: bounded(self.letter_spacing, -MAX_FONT_SIZE, MAX_FONT_SIZE),
+			align: self.align,
+			max_width: self.max_width.map(|w| length(w, MAX_COORDINATE)),
+			color: self.color.sanitized(),
+		}
+	}
+}
 
 /// A finite value clamped to `[min, max]`; an infinity or NaN becomes the
 /// bound closest to zero.
@@ -53,11 +83,31 @@ fn unit(value: f32) -> f32 {
 	bounded(value, 0.0, 1.0)
 }
 
+/// Minimum extended-linear RGB channel accepted by [`HdrColor`] (allows
+/// wide-gamut negative primaries such as Display P3 / Rec.2020 in `scRGB`).
+pub const MIN_HDR_CHANNEL: f32 = -2.0;
+/// Maximum extended-linear RGB channel accepted by [`HdrColor`] (16× SDR white).
+pub const MAX_HDR_CHANNEL: f32 = 16.0;
+
 impl Color {
 	/// Channels finite and between 0 and 1.
 	#[must_use]
 	pub fn sanitized(self) -> Self {
 		Self::rgba(unit(self.r), unit(self.g), unit(self.b), unit(self.a))
+	}
+}
+
+impl HdrColor {
+	/// Extended linear RGB finite and within `[MIN_HDR_CHANNEL, MAX_HDR_CHANNEL]`,
+	/// alpha in `[0, 1]`.
+	#[must_use]
+	pub fn sanitized(self) -> Self {
+		Self::linear(
+			bounded(self.r, MIN_HDR_CHANNEL, MAX_HDR_CHANNEL),
+			bounded(self.g, MIN_HDR_CHANNEL, MAX_HDR_CHANNEL),
+			bounded(self.b, MIN_HDR_CHANNEL, MAX_HDR_CHANNEL),
+			unit(self.a),
+		)
 	}
 }
 
@@ -153,14 +203,90 @@ impl Paint {
 				radius: length(*radius, MAX_COORDINATE),
 				stops: stops(list),
 			},
-			Self::LinearGradient { .. } | Self::RadialGradient { .. } => {
-				Self::Solid(Color::TRANSPARENT)
-			}
+			Self::LinearGradientEx {
+				start,
+				end,
+				stops: list,
+				tile_mode,
+				color_space,
+				transform,
+			} if !list.is_empty() => Self::LinearGradientEx {
+				start: start.sanitized(),
+				end: end.sanitized(),
+				stops: stops(list),
+				tile_mode: *tile_mode,
+				color_space: *color_space,
+				transform: transform.sanitized(),
+			},
+			Self::TwoPointRadialGradient {
+				start_center,
+				start_radius,
+				end_center,
+				end_radius,
+				stops: list,
+				tile_mode,
+				color_space,
+				transform,
+			} if !list.is_empty() => Self::TwoPointRadialGradient {
+				start_center: start_center.sanitized(),
+				start_radius: length(*start_radius, MAX_COORDINATE),
+				end_center: end_center.sanitized(),
+				end_radius: length(*end_radius, MAX_COORDINATE),
+				stops: stops(list),
+				tile_mode: *tile_mode,
+				color_space: *color_space,
+				transform: transform.sanitized(),
+			},
+			Self::SweepGradient {
+				center,
+				start_angle,
+				end_angle,
+				stops: list,
+				tile_mode,
+				color_space,
+				transform,
+			} if !list.is_empty() => Self::SweepGradient {
+				center: center.sanitized(),
+				start_angle: bounded(*start_angle, -1000.0, 1000.0),
+				end_angle: bounded(*end_angle, -1000.0, 1000.0),
+				stops: stops(list),
+				tile_mode: *tile_mode,
+				color_space: *color_space,
+				transform: transform.sanitized(),
+			},
+			Self::ImagePattern {
+				image,
+				tile_x,
+				tile_y,
+				transform,
+				filter,
+				opacity,
+			} => Self::ImagePattern {
+				image: *image,
+				tile_x: *tile_x,
+				tile_y: *tile_y,
+				transform: transform.sanitized(),
+				filter: *filter,
+				opacity: unit(*opacity),
+			},
+			Self::HdrSolid(color) => Self::HdrSolid(color.sanitized()),
+			Self::LinearGradient { .. }
+			| Self::RadialGradient { .. }
+			| Self::LinearGradientEx { .. }
+			| Self::TwoPointRadialGradient { .. }
+			| Self::SweepGradient { .. } => Self::Solid(Color::TRANSPARENT),
 		}
 	}
 
 	fn is_gradient(&self) -> bool {
-		!matches!(self, Self::Solid(_))
+		matches!(
+			self,
+			Self::LinearGradient { .. }
+				| Self::RadialGradient { .. }
+				| Self::LinearGradientEx { .. }
+				| Self::TwoPointRadialGradient { .. }
+				| Self::SweepGradient { .. }
+		)
 	}
 
 	/// The paint's first colour, which stands in for a gradient past
@@ -168,9 +294,31 @@ impl Paint {
 	fn first_color(&self) -> Color {
 		match self {
 			Self::Solid(color) => *color,
-			Self::LinearGradient { stops, .. } | Self::RadialGradient { stops, .. } => {
+			Self::LinearGradient { stops, .. }
+			| Self::RadialGradient { stops, .. }
+			| Self::LinearGradientEx { stops, .. }
+			| Self::TwoPointRadialGradient { stops, .. }
+			| Self::SweepGradient { stops, .. } => {
 				stops.first().map_or(Color::TRANSPARENT, |stop| stop.color)
 			}
+			Self::ImagePattern { .. } => Color::TRANSPARENT,
+			Self::HdrSolid(color) => color.to_srgb_clamped(),
+		}
+	}
+}
+
+impl DashPattern {
+	#[must_use]
+	pub fn sanitized(self) -> Self {
+		let len = self.len.min(8);
+		let mut intervals = [0.0; 8];
+		for (dst, src) in intervals.iter_mut().zip(self.intervals).take(len as usize) {
+			*dst = length(src, MAX_COORDINATE);
+		}
+		Self {
+			intervals,
+			len,
+			offset: coordinate(self.offset),
 		}
 	}
 }
@@ -181,7 +329,78 @@ impl Stroke {
 		Self {
 			width: length(self.width, MAX_STROKE_WIDTH),
 			miter_limit: bounded(self.miter_limit, 1.0, MAX_MITER_LIMIT),
+			dash: self.dash.sanitized(),
 			..self
+		}
+	}
+}
+
+impl CoonsPatch {
+	#[must_use]
+	pub fn sanitized(&self) -> Self {
+		Self {
+			corners: self.corners.map(Point::sanitized),
+			colors: self.colors.map(Color::sanitized),
+			top: self.top.map(Point::sanitized),
+			right: self.right.map(Point::sanitized),
+			bottom: self.bottom.map(Point::sanitized),
+			left: self.left.map(Point::sanitized),
+			color_space: self.color_space,
+		}
+	}
+}
+
+impl NineSlice {
+	#[must_use]
+	pub fn sanitized(self) -> Self {
+		Self {
+			left: length(self.left, MAX_COORDINATE),
+			top: length(self.top, MAX_COORDINATE),
+			right: length(self.right, MAX_COORDINATE),
+			bottom: length(self.bottom, MAX_COORDINATE),
+		}
+	}
+}
+
+impl LayerEffect {
+	#[must_use]
+	pub fn sanitized(self) -> Self {
+		match self {
+			Self::Blur { radius } => Self::Blur {
+				radius: length(radius, 128.0),
+			},
+		}
+	}
+}
+
+impl BackdropEffect {
+	#[must_use]
+	pub fn sanitized(self) -> Self {
+		match self {
+			Self::Blur {
+				radius,
+				saturation,
+				tint,
+			} => Self::Blur {
+				radius: length(radius, 128.0),
+				saturation: bounded(saturation, 0.0, 4.0),
+				tint: tint.sanitized(),
+			},
+			Self::LiquidGlass {
+				blur_radius,
+				refraction,
+				dispersion,
+				fresnel_strength,
+				tint,
+				edge_thickness,
+			} => Self::LiquidGlass {
+				blur_radius: length(blur_radius, 128.0),
+				refraction: bounded(refraction, 0.0, 64.0),
+				dispersion: bounded(dispersion, 0.0, 16.0),
+				fresnel_strength: bounded(fresnel_strength, 0.0, 4.0),
+				tint: tint.sanitized(),
+				edge_thickness: bounded(edge_thickness, 1.0, 128.0),
+			},
 		}
 	}
 }
@@ -366,6 +585,71 @@ impl Command {
 				stroke: stroke.sanitized(),
 				paint: budget.paint(paint),
 			},
+			Self::FillMeshGradient { patch } => Self::FillMeshGradient {
+				patch: Box::new(patch.sanitized()),
+			},
+			Self::DrawImage {
+				image,
+				dst,
+				src,
+				radii,
+				filter,
+				tint,
+				opacity,
+				nine_slice,
+			} => {
+				let dst = dst.sanitized();
+				Self::DrawImage {
+					image: *image,
+					dst,
+					src: src.map(Rect::sanitized),
+					radii: radii.sanitized(dst),
+					filter: *filter,
+					tint: tint.sanitized(),
+					opacity: unit(*opacity),
+					nine_slice: nine_slice.map(NineSlice::sanitized),
+				}
+			}
+			Self::BackdropFilter {
+				rect,
+				radii,
+				filter,
+			} => {
+				let rect = rect.sanitized();
+				Self::BackdropFilter {
+					rect,
+					radii: radii.sanitized(rect),
+					filter: filter.sanitized(),
+				}
+			}
+			Self::DrawEffect {
+				effect,
+				rect,
+				radii,
+				uniforms,
+				extra,
+			} => {
+				let rect = rect.sanitized();
+				Self::DrawEffect {
+					effect: *effect,
+					rect,
+					radii: radii.sanitized(rect),
+					uniforms: uniforms.map(coordinate),
+					extra: extra.map(coordinate),
+				}
+			}
+			Self::DrawText {
+				text,
+				origin,
+				style,
+			} => {
+				let truncated = truncate_utf8(text, MAX_TEXT_BYTES);
+				Self::DrawText {
+					text: truncated.to_owned(),
+					origin: origin.sanitized(),
+					style: style.sanitized(),
+				}
+			}
 			Self::PushClip { rect, radii } => {
 				let rect = rect.sanitized();
 				budget.open(Open::Clip).then(|| Self::PushClip {
@@ -385,6 +669,15 @@ impl Command {
 			}
 			Self::PushLayer { opacity } => budget.open(Open::Layer).then(|| Self::PushLayer {
 				opacity: unit(*opacity),
+			})?,
+			Self::PushLayerWith {
+				opacity,
+				blend,
+				effect,
+			} => budget.open(Open::Layer).then(|| Self::PushLayerWith {
+				opacity: unit(*opacity),
+				blend: *blend,
+				effect: effect.map(LayerEffect::sanitized),
 			})?,
 			Self::PushTransform(transform) => budget
 				.open(Open::Transform)

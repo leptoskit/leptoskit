@@ -7,3 +7,4 @@ text "Enter the code your device shows."
 text "Code"
 textbox "Code" [required=true]
 button "Continue"
+dialog "Confirm it's you"

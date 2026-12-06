@@ -332,6 +332,10 @@ pub struct DeviceCode {
 	/// besides the provider's audience.
 	#[db(max_len = 2048)]
 	pub resource: Option<String>,
+	/// The most seconds since the person last proved who they are that
+	/// approving it allows, when the device asked for a recent sign-in.
+	#[db(min = 0)]
+	pub max_age: Option<i32>,
 	/// Who approved or refused it.
 	#[db(on_delete = cascade)]
 	pub account_id: Option<Id<Account>>,

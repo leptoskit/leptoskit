@@ -23,6 +23,7 @@ leptoskit_auth = { workspace = true, optional = true }
 leptoskit_auth_ui = { workspace = true, optional = true }
 leptoskit_axum = { workspace = true, optional = true }
 leptoskit_bridge = { workspace = true, optional = true }
+leptoskit_canvas = { workspace = true, optional = true }
 leptoskit_codepush = { workspace = true, optional = true }
 leptoskit_config = { workspace = true }
 leptoskit_db = { workspace = true, optional = true }
@@ -34,6 +35,7 @@ leptoskit_game = { workspace = true, optional = true }
 leptoskit_idp = { workspace = true, optional = true }
 leptoskit_l10n = { workspace = true, optional = true }
 leptoskit_macros = { workspace = true }
+leptoskit_mcp = { workspace = true, optional = true }
 leptoskit_native = { workspace = true }
 leptoskit_notifications = { workspace = true, optional = true }
 leptoskit_plugin = { workspace = true }
@@ -122,6 +124,7 @@ server = [
 	"leptoskit_auth?/ssr",
 	"leptoskit_idp?/axum",
 	"leptoskit_idp?/ssr",
+	"leptoskit_mcp?/server",
 	"leptoskit_rpc?/server",
 ]
 ## Operations: `leptoskit::rpc`, with `#[rpc::query]`, `#[rpc::mutation]`, and
@@ -181,6 +184,10 @@ links = ["leptoskit_native/links"]
 # page. A native app built with it gets the bridge's `scene3d` feature and
 # its `assets/` folder from `leptoskit build`.
 3d = ["dep:leptoskit_3d"]
+# GPU 2D vector canvas: `leptoskit::canvas` (display list and `LK2D` retained
+# protocol). Enable `canvas-renderer` to also compile the wgpu renderer.
+canvas = ["dep:leptoskit_canvas"]
+canvas-renderer = ["canvas", "leptoskit_canvas/renderer"]
 # Rust gameplay with leptoskit menus, drawn by a wgpu host. `leptoskit game`
 # builds and runs a crate that enables this.
 game = ["dep:leptoskit_game"]
@@ -207,6 +214,7 @@ db-postgres = [
 	"leptoskit_db/postgres",
 	"leptoskit_auth?/postgres",
 	"leptoskit_idp?/postgres",
+	"leptoskit_mcp?/postgres",
 	"leptoskit_rpc?/postgres",
 ]
 ## `leptoskit::db` connecting to SQLite.
@@ -215,6 +223,7 @@ db-sqlite = [
 	"leptoskit_db/sqlite",
 	"leptoskit_auth?/sqlite",
 	"leptoskit_idp?/sqlite",
+	"leptoskit_mcp?/sqlite",
 	"leptoskit_rpc?/sqlite",
 ]
 ## The database studio that `leptoskit db studio` serves, in builds with debug
@@ -245,6 +254,11 @@ auth-ui = ["auth", "dep:leptoskit_auth_ui"]
 ## functions. Its headless client (`idp::client`) reaches the server the way
 ## `auth`'s does.
 idp = ["auth", "dep:leptoskit_idp", "leptoskit_idp/client", "leptoskit_auth_ui?/idp"]
+## Model Context Protocol support: `leptoskit::mcp`, with owned MCP
+## `2026-07-28` + legacy stateless wire types, `#[mcp::tool]` / `#[mcp::resource]` /
+## `#[mcp::prompt]`, `mcp::levels!`, `mcp::Guide`, and scoped Personal Access
+## Tokens. Enable `server` (and `db-postgres` or `db-sqlite`) to serve `/mcp`.
+mcp = ["dep:leptoskit_mcp", "leptoskit_mcp/macros"]
 ## Sign-in email over SMTP: `auth::SmtpMailer`, and `smtp_url_env` in `[auth.mail]`.
 auth-smtp = ["auth", "leptoskit_auth/smtp"]
 ## Sign-in email as a signed webhook: `auth::WebhookMailer`, and

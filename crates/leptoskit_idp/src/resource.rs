@@ -230,6 +230,47 @@ impl Idp {
 
 		Some(document)
 	}
+
+	/// Formats a `WWW-Authenticate: Bearer …` challenge pointing at
+	/// `resource`'s protected resource metadata (RFC 9728 §5.1), for HTTP
+	/// `401`/`403` headers and MCP in-band `_meta["mcp/www_authenticate"]`
+	/// step-up challenges.
+	///
+	/// `resource` may be a path on the issuer's origin (such as `"/mcp"`) or a
+	/// canonical resource URL.
+	#[must_use]
+	pub fn www_authenticate_challenge(
+		&self,
+		resource: &str,
+		error: Option<&str>,
+		scope: Option<&str>,
+	) -> String {
+		let absolute = if resource.starts_with('/') {
+			format!("{}{resource}", self.inner.issuer)
+		} else {
+			resource.to_owned()
+		};
+		let metadata = self.metadata_url(&absolute);
+		let mut params = Vec::new();
+
+		if let Some(code) = error.filter(|code| !code.is_empty()) {
+			params.push(format!("error=\"{code}\""));
+		}
+
+		if let Some(scope) = scope.filter(|scope| !scope.is_empty()) {
+			params.push(format!("scope=\"{scope}\""));
+		}
+
+		if let Some(metadata) = metadata {
+			params.push(format!("resource_metadata=\"{metadata}\""));
+		}
+
+		if params.is_empty() {
+			"Bearer".to_owned()
+		} else {
+			format!("Bearer {}", params.join(", "))
+		}
+	}
 }
 
 #[cfg(test)]

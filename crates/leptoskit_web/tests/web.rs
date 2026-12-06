@@ -223,6 +223,35 @@ fn a_text_naming_one_field_renders_as_its_label() {
 }
 
 #[test]
+fn a_canvas_renders_a_canvas_element_with_data_lk_canvas_and_img_role() {
+	let element = Element::view().children([
+		Element::canvas(leptoskit_native::CanvasId(42))
+			.aria_label("Sales trend")
+			.class("w-full h-64"),
+		Element::canvas(leptoskit_native::CanvasId(43)).aria_hidden(true),
+	]);
+	let html = render(element).to_html();
+
+	let first = html
+		.split("<canvas data-lk-canvas")
+		.nth(1)
+		.expect("first canvas");
+	let (tag, rest) = first.split_once('>').expect("opening tag");
+	assert!(tag.starts_with("=\"42\""), "{tag}");
+	assert!(tag.contains("role=\"img\""), "{tag}");
+	assert!(tag.contains("aria-label=\"Sales trend\""), "{tag}");
+	assert!(rest.starts_with("</canvas>"), "{rest}");
+
+	let second = html
+		.split("<canvas data-lk-canvas")
+		.nth(2)
+		.expect("second canvas");
+	let (tag2, _) = second.split_once('>').expect("opening tag");
+	assert!(tag2.starts_with("=\"43\""), "{tag2}");
+	assert!(tag2.contains("aria-hidden=\"true\""), "{tag2}");
+}
+
+#[test]
 fn a_canvist_editor_renders_the_container_its_host_looks_for() {
 	let element = Element::view().children([
 		Element::canvist_editor(7)

@@ -699,6 +699,7 @@ async fn the_admin_reaches_the_routes_with_the_operators_token() {
 			}),
 			client_id: "admin".to_owned(),
 			scopes: scopes.iter().map(|scope| (*scope).to_owned()).collect(),
+			grant_id: None,
 		};
 		Router::new()
 			.merge(auth.router())

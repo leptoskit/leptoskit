@@ -650,7 +650,12 @@ async fn run_query(
 	})
 	.await
 	.map_err(|error| WireError::new(&error))?;
-	let crate::wire::WireBody::Json(value) = value;
+	let value = match value {
+		crate::wire::WireBody::Json(value) => value,
+		crate::wire::WireBody::Wire(bytes) => {
+			leptoskit_wire::to_json_value(&bytes).unwrap_or(Value::Null)
+		}
+	};
 	let size = serde_json::to_vec(&value).map_or(0, |bytes| bytes.len());
 
 	if size > MAX_RESULT_BYTES {

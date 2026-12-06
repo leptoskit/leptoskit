@@ -1,0 +1,41 @@
+---
+source: crates/leptoskit_cli/src/cloud/tests.rs
+expression: help
+---
+Finds and helps an environment's app's users: lists them, shows one, disables, unlocks or signs them out, and signs in as them
+
+Usage: users [OPTIONS] <COMMAND>
+
+Commands:
+  summary         How many users the app has, and the ways they sign in
+  list            Lists users, the newest first, 50 at a time
+  show            Shows a user: their addresses, how they sign in, their devices and organisations, and what happened lately
+  activity        Lists what happened to a user, the newest first, 50 at a time
+  disable         Stops a user signing in, and signs them out everywhere. They're told their account is disabled, but not why
+  enable          Lets a disabled user sign in again
+  unlock          Lets a user locked out by too many failed attempts sign in again
+  reset-two-step  Turns off a user's two-step verification, for someone locked out of it. Check it's them another way first
+  sign-out        Signs a user out on every device. They can sign in again
+  delete          Deletes a user for good, as the app's own rules for deleting an account say; requires the user again as confirmation
+  impersonate     Opens your browser signed in as a user, to see what they see. The link works once, within a minute; signing out there ends it
+  orgs            The app's organisations: their members, single sign-on, directory sync and setup links
+  help            Print this message or the help of the given subcommand(s)
+
+Options:
+      --url <URL>
+          Cloud origin; overrides `LEPTOSKIT_CLOUD_URL` and [cloud].url
+
+      --json
+          Prints the documented JSON result
+
+      --org <ORG>
+          Organization slug; defaults to [cloud].organization or your personal one
+
+      --project <PROJECT>
+          Project slug; defaults to [cloud].project
+
+  -e, --environment <ENVIRONMENT>
+          Environment name, for the commands about one; defaults to production
+
+  -h, --help
+          Print help
