@@ -4752,3 +4752,324 @@ fn gltf_pbr_extensions_ktx2_texcoord1_and_eight_bone_compute_skinning() {
 	drop(mapped);
 	readback.unmap();
 }
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn gpu_meshlet_frustum_hiz_culling_mega_buffer_and_devtools_inspector() {
+	let Some(gpu) = gpu() else { return };
+	if !gpu.capabilities().supports_compute {
+		return;
+	}
+
+	// 1. Upload sphere into global MegaBufferPool + check BindlessMaterialTable probe.
+	let sphere = Arc::new(Asset::sphere(1.0, 24, 16, ProceduralMaterial::new()));
+	let mut pool = MegaBufferPool::new(gpu.device(), gpu.capabilities(), 8192, 32768);
+	let (va, ia) = pool
+		.upload_asset(gpu.queue(), &sphere)
+		.expect("mega buffer upload succeeds");
+	assert_eq!(pool.usage(), (va.count, ia.count));
+	let mut bindless = BindlessMaterialTable::new(gpu.capabilities(), 256);
+	let _mat_id = bindless.push_material(BindlessMaterialRecord::default());
+	let _mat_buf = bindless.upload_materials(gpu.device());
+
+	// 2. Build 3 synthetic meshlets:
+	//    [0] visible in front of camera at z = -3.0
+	//    [1] outside frustum at x = +40.0
+	//    [2] occluded behind a Hi-Z depth wall (z = -8.0 while Hi-Z depth is 0.975)
+	let meshlets = [
+		GpuMeshlet {
+			draw_info: [0, 36, 0, 0],
+			bounds: [0.0, 0.0, -3.0, 0.5],
+			cone_apex_cutoff: [0.0, 0.0, -3.0, 1.0],
+			cone_axis_error: [0.0, 0.0, 1.0, 0.0],
+			lod_meta: [1.0e12, 0.0, 0.0, 0.0],
+		},
+		GpuMeshlet {
+			draw_info: [36, 36, 0, 0],
+			bounds: [40.0, 0.0, -3.0, 0.5],
+			cone_apex_cutoff: [40.0, 0.0, -3.0, 1.0],
+			cone_axis_error: [0.0, 0.0, 1.0, 0.0],
+			lod_meta: [1.0e12, 0.0, 0.0, 0.0],
+		},
+		GpuMeshlet {
+			draw_info: [72, 36, 0, 0],
+			bounds: [0.0, 0.0, -8.0, 0.4],
+			cone_apex_cutoff: [0.0, 0.0, -8.0, 1.0],
+			cone_axis_error: [0.0, 0.0, 1.0, 0.0],
+			lod_meta: [1.0e12, 0.0, 0.0, 0.0],
+		},
+	];
+
+	use wgpu::util::DeviceExt;
+	let meshlet_buf = gpu
+		.device()
+		.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+			label: Some("test meshlets"),
+			contents: bytemuck::cast_slice(&meshlets),
+			usage: wgpu::BufferUsages::STORAGE,
+		});
+	let indirect_buf = gpu.device().create_buffer(&wgpu::BufferDescriptor {
+		label: Some("test indirect"),
+		size: (size_of::<DrawIndexedIndirectArgs>() * 3) as u64,
+		usage: wgpu::BufferUsages::STORAGE
+			| wgpu::BufferUsages::INDIRECT
+			| wgpu::BufferUsages::COPY_SRC,
+		mapped_at_creation: false,
+	});
+	let stats_buf = gpu.device().create_buffer(&wgpu::BufferDescriptor {
+		label: Some("test cull stats"),
+		size: size_of::<MeshletCullStats>() as u64,
+		usage: wgpu::BufferUsages::STORAGE
+			| wgpu::BufferUsages::COPY_DST
+			| wgpu::BufferUsages::COPY_SRC,
+		mapped_at_creation: false,
+	});
+	let hiz_tex = gpu.device().create_texture(&wgpu::TextureDescriptor {
+		label: Some("test hiz"),
+		size: wgpu::Extent3d {
+			width: 16,
+			height: 16,
+			depth_or_array_layers: 1,
+		},
+		mip_level_count: 1,
+		sample_count: 1,
+		dimension: wgpu::TextureDimension::D2,
+		format: wgpu::TextureFormat::R32Float,
+		usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+		view_formats: &[],
+	});
+	let hiz_data = vec![0.975_f32; 16 * 16];
+	gpu.queue().write_texture(
+		wgpu::TexelCopyTextureInfo {
+			texture: &hiz_tex,
+			mip_level: 0,
+			origin: wgpu::Origin3d::ZERO,
+			aspect: wgpu::TextureAspect::All,
+		},
+		bytemuck::cast_slice(&hiz_data),
+		wgpu::TexelCopyBufferLayout {
+			offset: 0,
+			bytes_per_row: Some(16 * 4),
+			rows_per_image: Some(16),
+		},
+		wgpu::Extent3d {
+			width: 16,
+			height: 16,
+			depth_or_array_layers: 1,
+		},
+	);
+	let hiz_view = hiz_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+	let culler = GpuMeshletCuller::new(gpu.device());
+	let view = glam::camera::rh::view::look_to_mat4(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y);
+	let proj = glam::camera::rh::proj::directx::perspective(0.8, 1.0, 0.1, 100.0);
+	let mut encoder = gpu
+		.device()
+		.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+			label: Some("test meshlet cull"),
+		});
+	culler.dispatch_cull(
+		gpu.device(),
+		gpu.queue(),
+		&mut encoder,
+		proj * view,
+		Vec3::ZERO,
+		512.0,
+		0.8,
+		0.0,
+		3,
+		&meshlet_buf,
+		&hiz_view,
+		(16, 16, 1),
+		true,
+		&indirect_buf,
+		&stats_buf,
+	);
+	let readback = gpu.device().create_buffer(&wgpu::BufferDescriptor {
+		label: Some("test cull stats readback"),
+		size: size_of::<MeshletCullStats>() as u64,
+		usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+		mapped_at_creation: false,
+	});
+	encoder.copy_buffer_to_buffer(&stats_buf, 0, &readback, 0, readback.size());
+	gpu.queue().submit([encoder.finish()]);
+
+	let slice = readback.slice(..);
+	let (tx, rx) = std::sync::mpsc::channel();
+	slice.map_async(wgpu::MapMode::Read, move |res| {
+		let _ = tx.send(res);
+	});
+	let _ = gpu.device().poll(wgpu::PollType::wait_indefinitely());
+	rx.recv().expect("callback").expect("mapped");
+	let mapped = slice.get_mapped_range().expect("mapped view");
+	let stats: &MeshletCullStats = bytemuck::from_bytes(&mapped);
+	assert_eq!(
+		stats.visible_count, 1,
+		"only meshlet 0 should survive culling: {stats:?}"
+	);
+	assert_eq!(
+		stats.frustum_culled, 1,
+		"meshlet 1 must be frustum-culled: {stats:?}"
+	);
+	assert_eq!(
+		stats.hiz_culled, 1,
+		"meshlet 2 must be Hi-Z occluded: {stats:?}"
+	);
+	drop(mapped);
+	readback.unmap();
+
+	// 3. Verify Renderer::inspect_snapshot JSON output.
+	let mut ren = renderer(gpu);
+	spawn_asset(&mut ren, 1, 1, &sphere);
+	let _ = draw(&mut ren);
+	let snap = ren.inspect_snapshot();
+	assert_eq!(snap.node_count, 1);
+	assert!(snap.triangles > 0);
+	let json = snap.to_json();
+	assert!(json.contains("\"render_tier\"") && json.contains("\"triangles\""));
+}
+
+#[test]
+fn gpu_particles_and_screen_space_taa_gtao_ssr_compute_execute_on_gpu() {
+	let Some(gpu) = gpu() else { return };
+	if !gpu.capabilities().supports_compute {
+		return;
+	}
+
+	// 1. Simulate 128 GPU particles under gravity + curl noise + floor bounce.
+	let initial: Vec<GpuParticle> = (0..128)
+		.map(|i| GpuParticle {
+			pos_age: [i as f32 * 0.05, 0.1, 0.0, 0.0],
+			vel_life: [0.0, -4.0, 0.0, 2.0],
+			color: [1.0, 0.6, 0.2, 1.0],
+			meta: [0.1, 1.0, i as f32 * 1.37, 0.0],
+		})
+		.collect();
+	let particles = GpuParticleSystem::new(gpu.device(), &initial);
+	let sim = ParticleSimParams {
+		floor: Some((0.0, 0.8)),
+		curl_strength: 0.5,
+		..ParticleSimParams::default()
+	};
+	let mut encoder = gpu
+		.device()
+		.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+			label: Some("test gpu particles"),
+		});
+	particles.step(gpu.device(), &mut encoder, 0.05, &sim);
+	let byte_len = (size_of::<GpuParticle>() * 128) as u64;
+	let readback = gpu.device().create_buffer(&wgpu::BufferDescriptor {
+		label: Some("test particle readback"),
+		size: byte_len,
+		usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+		mapped_at_creation: false,
+	});
+	encoder.copy_buffer_to_buffer(particles.buffer(), 0, &readback, 0, byte_len);
+
+	// 2. Dispatch TAA, GTAO, and Hi-Z SSR compute shaders on 16x16 Rgba16Float targets!
+	let ss = ScreenSpacePipelines::new(gpu.device());
+	let make_tex = |label, format, usage| {
+		gpu.device()
+			.create_texture(&wgpu::TextureDescriptor {
+				label: Some(label),
+				size: wgpu::Extent3d {
+					width: 16,
+					height: 16,
+					depth_or_array_layers: 1,
+				},
+				mip_level_count: 1,
+				sample_count: 1,
+				dimension: wgpu::TextureDimension::D2,
+				format,
+				usage,
+				view_formats: &[],
+			})
+			.create_view(&wgpu::TextureViewDescriptor::default())
+	};
+	let color_curr = make_tex(
+		"ss curr",
+		wgpu::TextureFormat::Rgba16Float,
+		wgpu::TextureUsages::TEXTURE_BINDING,
+	);
+	let color_hist = make_tex(
+		"ss hist",
+		wgpu::TextureFormat::Rgba16Float,
+		wgpu::TextureUsages::TEXTURE_BINDING,
+	);
+	let vel = make_tex(
+		"ss vel",
+		wgpu::TextureFormat::Rg16Float,
+		wgpu::TextureUsages::TEXTURE_BINDING,
+	);
+	let depth = make_tex(
+		"ss depth",
+		wgpu::TextureFormat::R32Float,
+		wgpu::TextureUsages::TEXTURE_BINDING,
+	);
+	let out = make_tex(
+		"ss out",
+		wgpu::TextureFormat::Rgba16Float,
+		wgpu::TextureUsages::STORAGE_BINDING,
+	);
+	let proj = glam::camera::rh::proj::directx::perspective(0.8, 1.0, 0.1, 100.0);
+	let cfg = ScreenSpaceConfig::default();
+	ss.dispatch_taa(
+		gpu.device(),
+		&mut encoder,
+		proj,
+		16,
+		16,
+		&cfg,
+		&color_curr,
+		&color_hist,
+		&vel,
+		&depth,
+		&out,
+	);
+	ss.dispatch_gtao(
+		gpu.device(),
+		&mut encoder,
+		proj,
+		16,
+		16,
+		&cfg,
+		&color_curr,
+		&color_hist,
+		&vel,
+		&depth,
+		&out,
+	);
+	ss.dispatch_ssr(
+		gpu.device(),
+		&mut encoder,
+		proj,
+		16,
+		16,
+		&cfg,
+		&color_curr,
+		&color_hist,
+		&vel,
+		&depth,
+		&out,
+	);
+	gpu.queue().submit([encoder.finish()]);
+
+	let slice = readback.slice(..);
+	let (tx, rx) = std::sync::mpsc::channel();
+	slice.map_async(wgpu::MapMode::Read, move |res| {
+		let _ = tx.send(res);
+	});
+	let _ = gpu.device().poll(wgpu::PollType::wait_indefinitely());
+	rx.recv().expect("callback").expect("mapped");
+	let mapped = slice.get_mapped_range().expect("mapped view");
+	let out_p: &[GpuParticle] = bytemuck::cast_slice(&mapped);
+	// Every particle started at y = 0.1 with vy = -4.0 for dt = 0.05 -> hits y = 0.0 and bounces UP (vy > 0)!
+	assert!(
+		out_p[0].pos_age[1] >= 0.0 && out_p[0].vel_life[1] > 2.0,
+		"particle must bounce off floor y=0 with positive vy, got {:?}",
+		out_p[0]
+	);
+	assert!((out_p[0].pos_age[3] - 0.05).abs() < 1.0e-4);
+	drop(mapped);
+	readback.unmap();
+}

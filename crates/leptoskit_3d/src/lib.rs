@@ -38,6 +38,8 @@ pub mod compute_skin;
 #[cfg(feature = "renderer")]
 mod environment;
 #[cfg(feature = "renderer")]
+pub mod gi_sky;
+#[cfg(feature = "renderer")]
 pub mod gltf;
 
 #[cfg(feature = "renderer")]
@@ -56,6 +58,10 @@ pub mod ktx2;
 pub mod lighting;
 pub mod material_shader;
 #[cfg(feature = "renderer")]
+pub mod megabuffer;
+#[cfg(feature = "renderer")]
+pub mod meshlet;
+#[cfg(feature = "renderer")]
 mod post;
 #[cfg(feature = "renderer")]
 pub mod procedural;
@@ -65,6 +71,8 @@ mod raycast;
 #[cfg(feature = "renderer")]
 mod renderer;
 #[cfg(feature = "renderer")]
+pub mod screen_space;
+#[cfg(feature = "renderer")]
 mod tangent;
 #[cfg(feature = "renderer")]
 mod upload;
@@ -72,6 +80,8 @@ mod upload;
 pub mod web;
 #[cfg(feature = "renderer")]
 mod world;
+#[cfg(feature = "renderer")]
+pub mod world_systems;
 
 #[cfg(feature = "renderer")]
 pub use asset::Asset;
@@ -81,6 +91,28 @@ pub use compute_skin::ComputeSkinner;
 pub use compute_skin::SkinDispatch;
 #[cfg(feature = "renderer")]
 pub use compute_skin::compute_skin_shader_source;
+#[cfg(feature = "renderer")]
+pub use gi_sky::FroxelFogConfig;
+#[cfg(feature = "renderer")]
+pub use gi_sky::GpuParticle;
+#[cfg(feature = "renderer")]
+pub use gi_sky::GpuParticleSystem;
+#[cfg(feature = "renderer")]
+pub use gi_sky::IrradianceProbe;
+#[cfg(feature = "renderer")]
+pub use gi_sky::IrradianceVolume;
+#[cfg(feature = "renderer")]
+pub use gi_sky::ParticleSimParams;
+#[cfg(feature = "renderer")]
+pub use gi_sky::PhysicalSky;
+#[cfg(feature = "renderer")]
+pub use gi_sky::SdfHit;
+#[cfg(feature = "renderer")]
+pub use gi_sky::SdfPrimitive;
+#[cfg(feature = "renderer")]
+pub use gi_sky::SdfScene;
+#[cfg(feature = "renderer")]
+pub use gi_sky::particles_shader_source;
 /// The math types the renderer's API takes, so hosts use the same version.
 #[cfg(feature = "renderer")]
 pub use glam;
@@ -153,6 +185,34 @@ pub use lighting::forward_plus_shader_source;
 pub use material_shader::PreprocessedShader;
 pub use material_shader::ShaderPreprocessError;
 pub use material_shader::ShaderRegistry;
+#[cfg(feature = "renderer")]
+pub use megabuffer::BindlessMaterialRecord;
+#[cfg(feature = "renderer")]
+pub use megabuffer::BindlessMaterialTable;
+#[cfg(feature = "renderer")]
+pub use megabuffer::MegaAllocation;
+#[cfg(feature = "renderer")]
+pub use megabuffer::MegaBufferAllocator;
+#[cfg(feature = "renderer")]
+pub use megabuffer::MegaBufferPool;
+#[cfg(feature = "renderer")]
+pub use meshlet::DrawIndexedIndirectArgs;
+#[cfg(feature = "renderer")]
+pub use meshlet::GpuMeshlet;
+#[cfg(feature = "renderer")]
+pub use meshlet::GpuMeshletCuller;
+#[cfg(feature = "renderer")]
+pub use meshlet::MESHLET_MAX_TRIANGLES;
+#[cfg(feature = "renderer")]
+pub use meshlet::MESHLET_MAX_VERTICES;
+#[cfg(feature = "renderer")]
+pub use meshlet::MeshletCullStats;
+#[cfg(feature = "renderer")]
+pub use meshlet::MeshletMesh;
+#[cfg(feature = "renderer")]
+pub use meshlet::cull_hiz_shader_source;
+#[cfg(feature = "renderer")]
+pub use meshlet::extract_frustum_planes;
 pub use pointer::PointerInput;
 pub use pointer::PointerPhase;
 #[cfg(feature = "renderer")]
@@ -165,12 +225,40 @@ pub use protocol::*;
 #[cfg(feature = "renderer")]
 pub use renderer::*;
 pub use sanitize::*;
+#[cfg(feature = "renderer")]
+pub use screen_space::ScreenSpaceConfig;
+#[cfg(feature = "renderer")]
+pub use screen_space::ScreenSpacePipelines;
+#[cfg(feature = "renderer")]
+pub use screen_space::halton_jitter_ndc;
+#[cfg(feature = "renderer")]
+pub use screen_space::taa_ss_shader_source;
+#[cfg(feature = "renderer")]
+pub use screen_space::visbuffer_shader_source;
 /// The wgpu the renderer is built on, so hosts create devices, surfaces, and
 /// textures with the same version.
 #[cfg(feature = "renderer")]
 pub use wgpu;
 #[cfg(feature = "renderer")]
 pub use world::World;
+#[cfg(feature = "renderer")]
+pub use world_systems::CrowdAgent;
+#[cfg(feature = "renderer")]
+pub use world_systems::CrowdSimulator;
+#[cfg(feature = "renderer")]
+pub use world_systems::FoliageInstance;
+#[cfg(feature = "renderer")]
+pub use world_systems::FoliageScatter;
+#[cfg(feature = "renderer")]
+pub use world_systems::HeightfieldTerrain;
+#[cfg(feature = "renderer")]
+pub use world_systems::NavMesh;
+#[cfg(feature = "renderer")]
+pub use world_systems::NavPoly;
+#[cfg(feature = "renderer")]
+pub use world_systems::SceneInspectorSnapshot;
+#[cfg(feature = "renderer")]
+pub use world_systems::TerrainPatch;
 
 #[cfg(feature = "renderer")]
 impl Asset {
