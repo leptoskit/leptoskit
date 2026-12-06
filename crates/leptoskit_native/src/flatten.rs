@@ -96,6 +96,7 @@ pub fn is_layout_only(kind: NativeKind, props: &NativeProps) -> bool {
 		read_only,
 		max_length,
 		capitalize,
+		backdrop,
 		autocorrect,
 		submit_label,
 		value,
@@ -138,6 +139,7 @@ pub fn is_layout_only(kind: NativeKind, props: &NativeProps) -> bool {
 		&& read_only.is_none()
 		&& max_length.is_none()
 		&& capitalize.is_none()
+		&& backdrop.is_none()
 		&& autocorrect.is_none()
 		&& submit_label.is_none()
 		&& value.is_none()

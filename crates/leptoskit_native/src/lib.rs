@@ -131,6 +131,8 @@ pub use motion::ViewRange;
 pub use overlay::Overlay;
 pub use overlay::Placement;
 pub use props::ApproxTextMeasurer;
+pub use props::Backdrop;
+pub use props::BackdropStyle;
 pub use props::BorderWidths;
 pub use props::ButtonType;
 pub use props::Capitalize;

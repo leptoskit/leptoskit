@@ -17,6 +17,7 @@ use super::Tree;
 use super::kind_code;
 use crate::Appearance;
 use crate::Aria;
+use crate::Backdrop;
 use crate::BorderWidths;
 use crate::ButtonType;
 use crate::Capitalize;
@@ -90,6 +91,10 @@ impl Host for Bytes {
 ///
 /// A struct literal without `..`, so a new prop does not compile until it
 /// is set here, and so crosses the wire in these tests.
+#[expect(
+	clippy::too_many_lines,
+	reason = "one line per prop, so every prop is set and none is missed"
+)]
 fn every_prop() -> NativeProps {
 	let mut rive = leptoskit_rive::Playback::new(
 		leptoskit_rive::Asset::new(b"RIVE\x07\x00\x00\x00scene").expect("a Rive header"),
@@ -180,6 +185,7 @@ fn every_prop() -> NativeProps {
 			read_only: Some(true),
 			max_length: Some(9),
 			capitalize: Some(Capitalize::Characters),
+			backdrop: Some(Backdrop::clear().tint(Color::rgba(255, 107, 74, 200))),
 			autocorrect: Some(false),
 			submit_label: Some(SubmitLabel::Go),
 			value: Some("Ifiok".into()),

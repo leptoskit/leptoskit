@@ -717,6 +717,22 @@ fn paints(css: &mut String, props: &NativeProps) {
 			"box-shadow:inset 0 0 0 {width}px var(--lk-border-color);"
 		);
 	}
+	if let Some(backdrop) = props.backdrop {
+		backdrop_filter(css, backdrop);
+	}
+}
+
+/// Blurs and saturates what is behind the element. Safari before 18 reads
+/// only the prefixed property.
+fn backdrop_filter(css: &mut String, backdrop: leptoskit_native::Backdrop) {
+	let (blur, saturation) = backdrop.clamped();
+	let filter = format!(
+		"blur({}px) saturate({})",
+		css_number(blur),
+		css_number(saturation)
+	);
+	property(css, "-webkit-backdrop-filter", &filter);
+	property(css, "backdrop-filter", &filter);
 }
 
 fn corners(css: &mut String, props: &NativeProps) {
