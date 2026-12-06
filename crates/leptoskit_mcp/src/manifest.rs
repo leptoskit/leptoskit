@@ -207,3 +207,44 @@ pub struct ManifestPrompt {
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub scopes: Vec<String>,
 }
+
+/// Public connection discovery payload served at
+/// `GET /.well-known/mcp-connect.json` and consumed by `leptoskit_mcp_ui`'s
+/// `ConnectAi` component and CLI tools.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct ConnectMetadata {
+	/// Machine server name (e.g. `"openbudget"`).
+	pub name: String,
+	/// Human-readable server title.
+	pub title: String,
+	/// Server version string.
+	pub version: String,
+	/// Optional short summary.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub description: Option<String>,
+	/// Full Streamable HTTP MCP endpoint URL (e.g. `"https://myapp.com/mcp"`).
+	pub endpoint: String,
+	/// Configured mount path (e.g. `"/mcp"`).
+	pub path: String,
+	/// Latest MCP protocol version supported.
+	pub protocol_version: String,
+	/// All supported MCP protocol versions.
+	#[serde(default)]
+	pub supported_versions: Vec<String>,
+	/// Configured authentication mode.
+	pub auth_mode: String,
+	/// Whether scoped Personal Access Tokens (`pat_...`) are accepted.
+	#[serde(default)]
+	pub pat_enabled: bool,
+	/// Whether `leptoskit_idp` OAuth 2.1 tokens are accepted.
+	#[serde(default)]
+	pub oauth_enabled: bool,
+	/// Declared hierarchical access levels (`mcp::levels!`), if any.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub levels: Vec<LevelDescriptor>,
+	/// Number of published tools.
+	#[serde(default)]
+	pub tool_count: usize,
+}

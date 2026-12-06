@@ -36,6 +36,7 @@ leptoskit_idp = { workspace = true, optional = true }
 leptoskit_l10n = { workspace = true, optional = true }
 leptoskit_macros = { workspace = true }
 leptoskit_mcp = { workspace = true, optional = true }
+leptoskit_mcp_ui = { workspace = true, optional = true }
 leptoskit_native = { workspace = true }
 leptoskit_notifications = { workspace = true, optional = true }
 leptoskit_plugin = { workspace = true }
@@ -259,6 +260,10 @@ idp = ["auth", "dep:leptoskit_idp", "leptoskit_idp/client", "leptoskit_auth_ui?/
 ## `#[mcp::prompt]`, `mcp::levels!`, `mcp::Guide`, and scoped Personal Access
 ## Tokens. Enable `server` (and `db-postgres` or `db-sqlite`) to serve `/mcp`.
 mcp = ["dep:leptoskit_mcp", "leptoskit_mcp/macros"]
+## Drop-in UI screens for connecting external AI assistants (`ConnectAi`),
+## managing connected OAuth apps and PATs (`ConnectedAiApps`), and creating
+## scoped Personal Access Tokens (`PersonalAccessTokens`): `leptoskit::mcp_ui`.
+mcp-ui = ["mcp", "auth", "idp", "dep:leptoskit_mcp_ui"]
 ## Sign-in email over SMTP: `auth::SmtpMailer`, and `smtp_url_env` in `[auth.mail]`.
 auth-smtp = ["auth", "leptoskit_auth/smtp"]
 ## Sign-in email as a signed webhook: `auth::WebhookMailer`, and

@@ -112,6 +112,8 @@ pub use element::Element;
 #[cfg(feature = "idp")]
 pub use idp::Consent;
 #[cfg(feature = "idp")]
+pub use idp::ConsentAccessLevel;
+#[cfg(feature = "idp")]
 pub use idp::DeviceCode;
 pub use layout::FooterLink;
 pub use layout::Layout;

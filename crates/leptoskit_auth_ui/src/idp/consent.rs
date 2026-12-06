@@ -16,6 +16,8 @@ use leptoskit_native::IntoView;
 use leptoskit_native::components::Alert;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::Pressable;
+use leptoskit_native::components::Radio;
+use leptoskit_native::components::RadioGroup;
 use leptoskit_native::components::Status;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::View;
@@ -43,6 +45,24 @@ use crate::sign_in::header;
 use crate::use_appearance;
 use crate::use_messages;
 
+/// One cumulative access tier offered on [`Consent`] so people can approve an
+/// AI client or third-party app at a safer level (or downgrade before
+/// approving).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConsentAccessLevel {
+	/// OAuth scope string representing this tier (e.g. `"budget:propose"`).
+	pub scope: String,
+	/// Human-readable title shown next to the radio option (e.g. `"Suggest changes"`).
+	pub title: String,
+	/// Short plain-English explanation of what this tier allows.
+	pub description: String,
+	/// Every scope granted when this tier is chosen (including lower tiers).
+	pub cumulative_scopes: Vec<String>,
+	/// When `true`, this tier is preselected by default even if the client
+	/// asked for a higher tier.
+	pub default_cap: bool,
+}
+
 /// The consent screen, for "Sign in with your app": another app asks to
 /// use the signed-in person's account, and to do what its scopes say. It
 /// names the app, the host it's served from when it names itself by a URL,
@@ -54,6 +74,10 @@ use crate::use_messages;
 /// `/oauth/authorize` sends the browser there with. Someone who isn't
 /// signed in sees [`SignIn`] first.
 ///
+/// Call [`Consent::access_levels`] to present a downgradeable access-level
+/// radio picker (preselected at `default_cap` when configured) instead of a
+/// flat scope list.
+///
 /// ```ignore
 /// use leptoskit::auth_ui::Consent;
 ///
@@ -64,6 +88,7 @@ use crate::use_messages;
 #[derive(Clone, Debug, Default)]
 pub struct Consent {
 	request: Option<String>,
+	access_levels: Vec<ConsentAccessLevel>,
 }
 
 impl Consent {
@@ -72,13 +97,23 @@ impl Consent {
 	pub fn new(request: Option<&str>) -> Self {
 		Self {
 			request: request.map(str::to_owned),
+			access_levels: Vec::new(),
 		}
+	}
+
+	/// Presents cumulative access tiers as a downgradeable radio picker on the
+	/// consent card, preselecting `default_cap` when the client requests a
+	/// higher tier.
+	#[must_use]
+	pub fn access_levels(mut self, levels: Vec<ConsentAccessLevel>) -> Self {
+		self.access_levels = levels;
+		self
 	}
 
 	fn render(&self) -> Element {
 		let appearance = use_appearance();
 		let state = screens::consent();
-		state.open(self.request.as_deref());
+		state.open(self.request.as_deref(), &self.access_levels);
 		let root = View().class(appearance.class(Part::Root));
 
 		match state.session.data() {
@@ -112,6 +147,10 @@ pub(crate) struct ConsentState {
 	/// Where the answer sends the browser, and that address's host, once
 	/// there is one.
 	leaving: RwSignal<Option<(String, String)>>,
+	/// Declared hierarchical access levels for scope narrowing, if any.
+	levels: RwSignal<Vec<ConsentAccessLevel>>,
+	/// Scope string of the user's currently chosen access tier, if narrowed.
+	selected_level: RwSignal<Option<String>>,
 }
 
 impl ConsentState {
@@ -133,14 +172,21 @@ impl ConsentState {
 			),
 			decide: use_mutation(decide_consent()),
 			leaving: RwSignal::new(None),
+			levels: RwSignal::new(Vec::new()),
+			selected_level: RwSignal::new(None),
 		}
 	}
 
 	/// Shows the request `request` names, starting over when it's another.
-	fn open(&self, request: Option<&str>) {
+	fn open(&self, request: Option<&str>, levels: &[ConsentAccessLevel]) {
+		if self.levels.get_untracked() != levels {
+			self.levels.set(levels.to_vec());
+			self.selected_level.set(None);
+		}
 		if self.request.get_untracked().as_deref() != request {
 			self.decide.reset();
 			self.leaving.set(None);
+			self.selected_level.set(None);
 			self.request.set(request.map(str::to_owned));
 		}
 	}
@@ -204,6 +250,7 @@ impl ConsentState {
 			|| messages.consent_returns_to(&request.redirect_host),
 			|site| messages.app_from(site),
 		);
+		let level_picker = self.level_picker(request);
 
 		View()
 			.class(appearance.class(Part::Card))
@@ -218,7 +265,11 @@ impl ConsentState {
 						Alert(messages.consent_on_device(&request.app.name))
 							.class(appearance.class(Part::Alert))
 					}))
-					.children(permissions(&request.scopes))
+					.children(if let Some(picker) = level_picker {
+						Some(picker)
+					} else {
+						permissions(&request.scopes)
+					})
 					.children(request.app.site.is_some().then(|| {
 						Text(messages.consent_returns_to(&request.redirect_host))
 							.class(appearance.class(Part::Hint))
@@ -242,6 +293,74 @@ impl ConsentState {
 							.class(appearance.class(Part::SecondaryButton)),
 					),
 			)
+	}
+
+	/// Renders the downgradeable access-level picker when `levels` match one
+	/// or more scopes requested by the OAuth client.
+	fn level_picker(&self, request: &ConsentRequest) -> Option<Element> {
+		let levels = self.levels.get();
+		let eligible = eligible_levels(&levels, request);
+		if eligible.is_empty() {
+			return None;
+		}
+
+		let appearance = use_appearance();
+		let current = self.active_level_scope(&eligible)?;
+		let selected_signal = self.selected_level;
+		let group = RadioGroup::new("consent-access-level").ok()?;
+
+		let rows = eligible.into_iter().map(|level| {
+			let checked = level.scope == current;
+			let scope_value = level.scope.clone();
+			let label = if level.default_cap {
+				format!("{} (Recommended)", level.title)
+			} else {
+				level.title.clone()
+			};
+			View()
+				.class(
+					"flex-row items-start gap-3 rounded-lg border border-slate-200 p-3 dark:border-slate-700",
+				)
+				.child(
+					Radio(group.clone(), checked)
+						.aria_label(level.title.clone())
+						.on_toggle(move |is_checked| {
+							if is_checked {
+								selected_signal.set(Some(scope_value.clone()));
+							}
+						}),
+				)
+				.child(
+					View()
+						.class("flex-1 gap-0.5")
+						.child(Text(label).class("text-sm font-medium"))
+						.children((!level.description.is_empty()).then(|| {
+							Text(level.description.clone()).class(appearance.class(Part::Hint))
+						})),
+				)
+		});
+
+		Some(
+			View()
+				.class(appearance.class(Part::Permissions))
+				.child(Text("Choose access level").class(appearance.class(Part::Label)))
+				.children(rows),
+		)
+	}
+
+	/// Returns the currently active tier scope, defaulting to `default_cap`
+	/// (when present among eligible tiers) or the highest eligible tier.
+	fn active_level_scope(&self, eligible: &[&ConsentAccessLevel]) -> Option<String> {
+		if let Some(chosen) = self.selected_level.get()
+			&& eligible.iter().any(|level| level.scope == chosen)
+		{
+			return Some(chosen);
+		}
+		eligible
+			.iter()
+			.find(|level| level.default_cap)
+			.or_else(|| eligible.last())
+			.map(|level| level.scope.clone())
 	}
 
 	/// On the way back to the app, with a link in case the browser didn't
@@ -270,17 +389,24 @@ impl ConsentState {
 			return;
 		};
 		let details = self.details;
-		let host = untrack(move || details.data())
-			.map(|details| details.redirect_host)
+		let snapshot = untrack(move || details.data());
+		let host = snapshot
+			.as_ref()
+			.map(|details| details.redirect_host.clone())
 			.unwrap_or_default();
 		let leaving = self.leaving;
 
+		let decision = if approve {
+			match self.narrowed_scopes(snapshot.as_ref()) {
+				Some(scopes) => ConsentDecision::approve_scopes(request, scopes),
+				None => ConsentDecision::approve(request),
+			}
+		} else {
+			ConsentDecision::deny(request)
+		};
+
 		self.decide.mutate_with(
-			ConsentDecision {
-				request,
-				approve,
-				scopes: None,
-			},
+			decision,
 			MutateCallbacks::new().on_success(
 				move |answered: SuccessArgs<ConsentRedirect, ConsentDecision, ()>| {
 					let address = answered.data.redirect_to;
@@ -291,4 +417,64 @@ impl ConsentState {
 			),
 		);
 	}
+
+	fn narrowed_scopes(&self, request: Option<&ConsentRequest>) -> Option<Vec<String>> {
+		let request = request?;
+		let levels = self.levels.get_untracked();
+		let eligible = eligible_levels(&levels, request);
+		if eligible.is_empty() {
+			return None;
+		}
+		let active_scope = self.active_level_scope(&eligible)?;
+		let active = eligible.iter().find(|level| level.scope == active_scope)?;
+		Some(compute_narrowed_scopes(request, &levels, active))
+	}
+}
+
+/// Returns all configured tiers up to and including the highest tier matching
+/// the OAuth client's requested scopes.
+fn eligible_levels<'a>(
+	levels: &'a [ConsentAccessLevel],
+	request: &ConsentRequest,
+) -> Vec<&'a ConsentAccessLevel> {
+	let highest_idx = levels
+		.iter()
+		.enumerate()
+		.filter(|(_, level)| request.scopes.iter().any(|scope| scope.name == level.scope))
+		.map(|(idx, _)| idx)
+		.max();
+	let Some(highest_idx) = highest_idx else {
+		return Vec::new();
+	};
+	levels[..=highest_idx].iter().collect()
+}
+
+/// Computes the exact subset of requested scopes to send in `ConsentDecision`:
+/// retains every non-level scope (such as `openid` / `offline_access`) plus the
+/// chosen tier's cumulative scopes that were part of the OAuth request.
+fn compute_narrowed_scopes(
+	request: &ConsentRequest,
+	all_levels: &[ConsentAccessLevel],
+	chosen: &ConsentAccessLevel,
+) -> Vec<String> {
+	let is_level_scope = |name: &str| all_levels.iter().any(|level| level.scope == name);
+	let mut out: Vec<String> = request
+		.scopes
+		.iter()
+		.filter(|scope| !is_level_scope(&scope.name))
+		.map(|scope| scope.name.clone())
+		.collect();
+
+	for scope in &chosen.cumulative_scopes {
+		if request.scopes.iter().any(|req| req.name == *scope) && !out.contains(scope) {
+			out.push(scope.clone());
+		}
+	}
+	if !out.contains(&chosen.scope) && request.scopes.iter().any(|req| req.name == chosen.scope) {
+		out.push(chosen.scope.clone());
+	}
+	if out.is_empty() {
+		out.push(chosen.scope.clone());
+	}
+	out
 }

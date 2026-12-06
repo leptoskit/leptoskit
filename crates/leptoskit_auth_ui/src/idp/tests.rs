@@ -293,5 +293,78 @@ fn a_device_that_wants_a_recent_sign_in_waits_for_one() {
 		NativeKind::Button,
 		"Sign out to sign in again"
 	)));
+}
 
+#[test]
+fn consent_access_levels_preselect_default_cap_and_allow_downgrade() {
+	let levels = vec![
+		super::ConsentAccessLevel {
+			scope: "budget:read".to_owned(),
+			title: "Read only".to_owned(),
+			description: "Inspect accounts and balances.".to_owned(),
+			cumulative_scopes: vec!["budget:read".to_owned()],
+			default_cap: false,
+		},
+		super::ConsentAccessLevel {
+			scope: "budget:propose".to_owned(),
+			title: "Suggest changes".to_owned(),
+			description: "Draft moves for your approval.".to_owned(),
+			cumulative_scopes: vec!["budget:read".to_owned(), "budget:propose".to_owned()],
+			default_cap: true,
+		},
+		super::ConsentAccessLevel {
+			scope: "budget:write".to_owned(),
+			title: "Full control".to_owned(),
+			description: "Apply edits and deletes directly.".to_owned(),
+			cumulative_scopes: vec![
+				"budget:read".to_owned(),
+				"budget:propose".to_owned(),
+				"budget:write".to_owned(),
+			],
+			default_cap: false,
+		},
+	];
+	let mut screen = Screen::open(
+		true,
+		consent_for(json!({
+			"app": { "client_id": "claude", "name": "Claude" },
+			"scopes": [
+				{ "name": "openid", "description": "Sign in" },
+				{ "name": "budget:read", "description": "Read" },
+				{ "name": "budget:propose", "description": "Propose" },
+				{ "name": "budget:write", "description": "Write" }
+			],
+			"redirect_host": "claude.ai",
+		})),
+		move || {
+			Consent::new(Some(REQUEST))
+				.access_levels(levels.clone())
+				.into_view()
+		},
+	);
+
+	assert!(screen.has(&Finder::text("Choose access level")));
+	assert!(screen.has(&Finder::text("Suggest changes (Recommended)")));
+	assert!(screen.has(&Finder::text("Read only")));
+	assert!(screen.has(&Finder::text("Full control")));
+
+	let before = screen.tester.semantics();
+	assert!(
+		before.contains(r#"radio "Suggest changes" [checked=true]"#),
+		"expected default_cap radio checked:\n{before}"
+	);
+	assert!(
+		before.contains(r#"radio "Full control" [checked=false]"#),
+		"expected Full control radio unchecked:\n{before}"
+	);
+
+	screen
+		.tester
+		.toggle(&Finder::role(NativeKind::Radio, "Read only"), true)
+		.expect("downgrade to Read only");
+	let after = screen.tester.semantics();
+	assert!(
+		after.contains(r#"radio "Read only" [checked=true]"#),
+		"expected Read only checked after downgrade:\n{after}"
+	);
 }

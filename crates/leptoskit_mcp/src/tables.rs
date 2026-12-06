@@ -70,7 +70,7 @@ leptoskit_db::schema_pack!(
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PersonalAccessTokenSummary {
-	/// Token ID (passed to `DELETE /mcp/tokens/{id}` to revoke).
+	/// Token ID (passed to `DELETE /mcp-tokens/{id}` to revoke).
 	pub id: Id<PersonalAccessToken>,
 	/// User-chosen display label.
 	pub name: String,
@@ -90,7 +90,7 @@ pub struct PersonalAccessTokenSummary {
 	pub revoked: bool,
 }
 
-/// Request payload for `POST /mcp/tokens`.
+/// Request payload for `POST /mcp-tokens`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreatePersonalAccessTokenRequest {
@@ -103,7 +103,7 @@ pub struct CreatePersonalAccessTokenRequest {
 	pub expires_in_days: Option<u32>,
 }
 
-/// Response payload from `POST /mcp/tokens`, including the one-time plaintext
+/// Response payload from `POST /mcp-tokens`, including the one-time plaintext
 /// `token` secret.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

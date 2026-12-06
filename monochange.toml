@@ -221,6 +221,7 @@ packages = [
 	"leptoskit_mcp_macros",
 	"leptoskit_mcp",
 	"leptoskit_mcp_codegen",
+	"leptoskit_mcp_ui",
 	"leptoskit_notifications",
 	"leptoskit_cloud",
 	"leptoskit_cloud_runtime",
@@ -844,6 +845,10 @@ type = "cargo"
 
 [package.leptoskit_mcp_codegen]
 path = "crates/leptoskit_mcp_codegen"
+type = "cargo"
+
+[package.leptoskit_mcp_ui]
+path = "crates/leptoskit_mcp_ui"
 type = "cargo"
 
 [package.leptoskit_notifications]

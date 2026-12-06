@@ -607,6 +607,14 @@ pub mod mcp {
 	pub use leptoskit_mcp::*;
 }
 
+#[cfg(feature = "mcp-ui")]
+pub mod mcp_ui {
+	//! Drop-in UI screens for connecting external AI assistants (`ConnectAi`),
+	//! managing OAuth + PAT access (`ConnectedAiApps`), and minting scoped
+	//! Personal Access Tokens (`PersonalAccessTokens`).
+	pub use leptoskit_mcp_ui::*;
+}
+
 #[cfg(feature = "l10n")]
 pub mod l10n {
 	//! Typed translations: locales, negotiation, plural rules, and the
