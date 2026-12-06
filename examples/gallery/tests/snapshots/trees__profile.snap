@@ -2,64 +2,64 @@
 source: examples/gallery/tests/trees.rs
 expression: "lines.join(\"\\n\")"
 ---
-View [flex-col h-full w-full] #4f2dd4af08ba
-  ScrollView [flex-1] #832e55dbc72a
-    View [flex-col pb-5] #efbcf3fc557e
-      Image [h-[140px] w-full] #48f9e7bdd38a
-      View [flex-col gap-4 px-5] #9a59cc6d6456
-        View [flex-row gap-2 h-12 items-center justify-end pt-3] #2645622df0ef
-          Button "Message" [h-9 px-[18px] py-0 rounded-[18px]] #628812ac64e9
-          Button "Follow" [h-9 px-[18px] py-0 rounded-[18px]] #0c2b96d9da79
-        View [flex-col gap-1] #e0e56c880195
-          View [flex-row gap-2 items-center] #941baf0de7e5
-            Text "Amara Okafor" #ccc57ee41297
-            View [px-2 py-0.5 rounded-[6px]] #e496335a0d56
-              Text "PRO" #af9f497e883c
-          Text "@amara · Product designer" #57df772f5d78
-        Text "Designing calm software for loud cities. Currently building a field guide to West African type foundries, one specimen at a time." #b97e9bc1686e
-        Text "Lagos, Nigeria  ·  Joined March 2021  ·  amara.design" #9b79e8ae03aa
-        View [flex-row items-center px-0 py-3 rounded-[14px]] #96dd765aa8e9
-          View [flex-1 flex-col gap-0.5 items-center] #ab05f7e83954
-            Text "1,284" #23a0ec2aa27d
-            Text "Followers" #d308f30c77b1
-          View [h-7 w-[1px]] #0fdbfbf1b911
-          View [flex-1 flex-col gap-0.5 items-center] #ab05f7e83954
-            Text "312" #19b28f926204
-            Text "Following" #08d29103058c
-          View [h-7 w-[1px]] #0fdbfbf1b911
-          View [flex-1 flex-col gap-0.5 items-center] #ab05f7e83954
-            Text "86" #033a5c58a2ac
-            Text "Projects" #911b41d5dc64
-        View [flex-row items-center justify-between mt-1] #ddfbbe5f7c03
-          Text "Recent work" #4a84955676d8
-          Text "See all" #8f6c1e2762e5
-        View [flex-row gap-2 items-center] #941baf0de7e5
-          Image [aspect-square flex-1 rounded-[14px]] #e165ccd7b6ac
-          Image [aspect-square flex-1 rounded-[14px]] #525431e90027
-          Image [aspect-square flex-1 rounded-[14px]] #737bd7229462
-        View [flex-row gap-2 items-center] #941baf0de7e5
-          View [h-7 w-16] #4ccc68fe04f7
-            View [absolute h-7 p-0.5 rounded-[14px] top-0 w-7] #1808290b0641
-              Image [h-full rounded-[12px] w-full] #716649d97e63
-            View [absolute h-7 p-0.5 rounded-[14px] top-0 w-7] #66525a37961f
-              Image [h-full rounded-[12px] w-full] #b865727f90df
-            View [absolute h-7 p-0.5 rounded-[14px] top-0 w-7] #69689629d87c
-              Image [h-full rounded-[12px] w-full] #944852fcbbf2
-          Text "Followed by Kemi, Tolu, and 12 others" [flex-1] #09668c20aa67
-      View [absolute h-24 left-5 p-1 rounded-[48px] top-[92px] w-24] #75244e6de6cd
-        Image [h-full rounded-[44px] w-full] #6b951f981b13
-  View [flex-col] #313c69f4f92f
-    View [h-[1px]] #103bbbaa1153
-    View [flex-row items-center pb-safe-offset-2 pt-2 px-2] #60c121a13f0a
-      View [flex-1 flex-col gap-1 items-center] #656bd4331f8b
-        View [h-[22px] w-[22px]] #596a78fc9d65
-        Text "Home" [text-center] #80eecc8a5310
-      View [flex-1 flex-col gap-1 items-center] #656bd4331f8b
-        View [h-[22px] w-[22px]] #be9c461b32ff
-        Text "Search" [text-center] #51878491858a
-      View [flex-1 flex-col gap-1 items-center] #656bd4331f8b
-        View [h-[22px] w-[22px]] #ee86b9c07b76
-        Text "Inbox" [text-center] #5d933c2e6885
-      View [flex-1 flex-col gap-1 items-center] #656bd4331f8b
-        View [h-[22px] rounded-[11px] w-[22px]] #8bd66adcd47c
-        Text "Profile" [text-center] #fdddc43ca2d3
+View [flex-col h-full w-full] #ba435f37092d
+  ScrollView [flex-1] #a4625d62112b
+    View [flex-col pb-5] #dbb0e87a8ccb
+      Image [h-[140px] w-full] #0311563d25c6
+      View [flex-col gap-4 px-5] #cc39b6606290
+        View [flex-row gap-2 h-12 items-center justify-end pt-3] #9cfeb93239d5
+          Button "Message" [h-9 px-[18px] py-0 rounded-[18px]] #6482083e98a0
+          Button "Follow" [h-9 px-[18px] py-0 rounded-[18px]] #9a06e14dbc09
+        View [flex-col gap-1] #28e059df4ca1
+          View [flex-row gap-2 items-center] #20acd098b769
+            Text "Amara Okafor" #8ceb3313ebf9
+            View [px-2 py-0.5 rounded-[6px]] #bc6a2f3cca9f
+              Text "PRO" #1c70e847eed4
+          Text "@amara · Product designer" #dcbcfaec9697
+        Text "Designing calm software for loud cities. Currently building a field guide to West African type foundries, one specimen at a time." #ffa1a494f7a7
+        Text "Lagos, Nigeria  ·  Joined March 2021  ·  amara.design" #4f82dd939f20
+        View [flex-row items-center px-0 py-3 rounded-[14px]] #7e9c6d49f960
+          View [flex-1 flex-col gap-0.5 items-center] #ad9bdd01a7a0
+            Text "1,284" #26043ad43478
+            Text "Followers" #4ea81cf45e29
+          View [h-7 w-[1px]] #0dd0c3bc34b6
+          View [flex-1 flex-col gap-0.5 items-center] #ad9bdd01a7a0
+            Text "312" #49da53e66579
+            Text "Following" #c2ae99cc56c7
+          View [h-7 w-[1px]] #0dd0c3bc34b6
+          View [flex-1 flex-col gap-0.5 items-center] #ad9bdd01a7a0
+            Text "86" #0aed1049e480
+            Text "Projects" #848ee9665a1b
+        View [flex-row items-center justify-between mt-1] #c3370ba1a147
+          Text "Recent work" #7a61a12aac00
+          Text "See all" #271dcdd1cb4e
+        View [flex-row gap-2 items-center] #20acd098b769
+          Image [aspect-square flex-1 rounded-[14px]] #9b0aefce3e40
+          Image [aspect-square flex-1 rounded-[14px]] #463e32bb4f9e
+          Image [aspect-square flex-1 rounded-[14px]] #9c041cfdf4d3
+        View [flex-row gap-2 items-center] #20acd098b769
+          View [h-7 w-16] #b06e45823768
+            View [absolute h-7 p-0.5 rounded-[14px] top-0 w-7] #8e7437a1e763
+              Image [h-full rounded-[12px] w-full] #c347c0d71ed2
+            View [absolute h-7 p-0.5 rounded-[14px] top-0 w-7] #49a41c69e974
+              Image [h-full rounded-[12px] w-full] #d94549fd144a
+            View [absolute h-7 p-0.5 rounded-[14px] top-0 w-7] #48694f08c7e0
+              Image [h-full rounded-[12px] w-full] #d8eedb99946c
+          Text "Followed by Kemi, Tolu, and 12 others" [flex-1] #3c1c8486c4df
+      View [absolute h-24 left-5 p-1 rounded-[48px] top-[92px] w-24] #4f91cd03feec
+        Image [h-full rounded-[44px] w-full] #fb1cbcd68be0
+  View [flex-col] #93b3d2d7e2ae
+    View [h-[1px]] #bd8700a3a63e
+    View [flex-row items-center pb-safe-offset-2 pt-2 px-2] #0c74e2bd1ba4
+      View [flex-1 flex-col gap-1 items-center] #07736edaa833
+        View [h-[22px] w-[22px]] #d5f673ef0304
+        Text "Home" [text-center] #89c34b2fea26
+      View [flex-1 flex-col gap-1 items-center] #07736edaa833
+        View [h-[22px] w-[22px]] #48f419205a80
+        Text "Search" [text-center] #3b43c6102203
+      View [flex-1 flex-col gap-1 items-center] #07736edaa833
+        View [h-[22px] w-[22px]] #4fcb4bde9d5d
+        Text "Inbox" [text-center] #02feae215e8a
+      View [flex-1 flex-col gap-1 items-center] #07736edaa833
+        View [h-[22px] rounded-[11px] w-[22px]] #3e5b9d351656
+        Text "Profile" [text-center] #69db5b8ffd9b

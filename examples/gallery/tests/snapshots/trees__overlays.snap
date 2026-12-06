@@ -1,0 +1,46 @@
+---
+source: examples/gallery/tests/trees.rs
+expression: "lines.join(\"\\n\")"
+---
+ScrollView [bg-slate-100 h-full text-slate-900 w-full] #b56f592f1a46
+  View [bg-white border-b border-slate-200 gap-1 pb-3 pt-safe-offset-4 px-6] #b3f389d6a440
+    Text "02 / OVERLAYS & FEEDBACK" [font-semibold text-indigo-600 text-xs] #4d0042acee95
+    Text "Dialogs, Sheets & Status" [font-bold text-2xl text-slate-900] #e24bdcc61b23
+    Text "Native top-layer dialogs and popovers on web; sheets and live regions everywhere." [text-slate-500 text-sm] #288cf8e8a5af
+  View [gap-5 grid grid-cols-1 lg:grid-cols-2 p-6 pb-safe-offset-4] #a19ba8d20f25
+    View [bg-white border border-slate-200 gap-4 p-5 rounded-xl] #d3f3be719409
+      Text "Interactive Overlays" [font-semibold text-lg] #f76b595d0e7e
+      Text "Open any overlay to inspect top-layer presentation, focus trapping, and dismiss handling." [text-slate-500 text-sm] #62853502bcad
+      View [flex-row flex-wrap gap-3] #7d99526648ba
+        Button "Open AlertDialog" [bg-rose-600 font-semibold px-4 py-2 rounded-lg text-sm text-white] #35b1ffa5466b
+        Button "Open Sheet" [bg-indigo-600 font-semibold px-4 py-2 rounded-lg text-sm text-white] #70abf4a24c5f
+        Button "Show Tooltip" [bg-white border border-slate-300 font-medium px-4 py-2 rounded-lg text-sm] #8a4d9302c321
+      Text "Progress & Skeletons" [font-semibold pt-2 text-slate-700 text-sm] #2e182aa5a550
+      View [gap-2] #ce68df21cbf9
+        View [flex-row gap-3 items-center] #a88960491065
+          ActivityIndicator #6b5810802bc6
+          Text "Syncing live components..." [text-slate-600 text-xs] #244c33b36db5
+        LinearProgressIndicator [w-full] #e4f569e518db
+        LinearProgressIndicator [w-full] #1799a5a51536
+      View [bg-slate-50 flex-row gap-3 items-center p-3 rounded-lg] #30f371d1d62a
+        View #92ce5b7a9b1b
+        View [flex-1 min-w-0] #f06285ad50dd
+          View [gap-2 w-full] #6ca14e5d9745
+            View #411ee261d584
+            View #57924d4ea09c
+    View [bg-white border border-slate-200 gap-3 p-5 rounded-xl] #6bbfeb9676fe
+      Text "Callouts & Live Regions" [font-semibold text-lg] #c15c2bafcae4
+      View [gap-1 p-4] #4a808ae297be
+        Text "Progressive enhancement" #6cd203032042
+        Text "Forms submit natively even before Wasm hydrates." #ba2d02d23ec9
+      View [gap-1 p-4] #9f483dfeb748
+        Text "Deployment healthy" #9dd0b304aefa
+        Text "All 5 platform targets passed verification." #0d18e7f2385c
+      View [gap-1 p-4] #7d24a997ef2e
+        Text "Approaching quota" #5df975f6cbe6
+        Text "85% of monthly build minutes used." #03cd9aad19cd
+      View [gap-1 p-4] #ff0e70f67b97
+        Text "Action required" #a2a75fecb6c1
+        Text "Rotate your signing key before the next OTA release." #675183c68174
+      View [pt-1 text-slate-600 text-xs] #576d83161f36
+        Text "Live status region: ready" #78455485c593
