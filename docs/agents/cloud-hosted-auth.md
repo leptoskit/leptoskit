@@ -55,7 +55,7 @@ Each step is its own PR:
 7. `lk cloud users`, in four PRs:
    1. ~~idp, auth_ui, Cloud, CLI: a device can ask for a recent sign-in~~ (#1384: `max_age` on `/oauth/device_authorization`, so approving with an older proof answers `step_up_required` or `reauthenticate`; the tokens' `auth_time` is the latest proof, a step-up included; `ConfirmItsYou` and the device page; `lk cloud login --fresh`; demo format 27).
    2. ~~CLI: users commands~~ (`lk cloud users summary | list | show | activity | disable | enable | unlock | reset-two-step | sign-out | delete | impersonate`, through `/api/<org>/<project>/<env>/operator/…` with the person's own token; a change that answers `step_up_required` or `reauthenticate` asks the browser to confirm it's you and tries again once, in a terminal only).
-   3. CLI: organisations commands (`lk cloud users orgs …`: list, show, set a member's role, remove a member, make or revoke a setup link, delete).
+   3. ~~CLI: organisations commands~~ (`lk cloud users orgs list | show | set-role | remove-member | setup-link | revoke-setup-link | delete`; an organisation by ID or slug, a member by ID or address from the organisation's own members; a setup link without parts named covers what the organisation's `offers` say).
    4. API tokens: a `users` scope.
 
 ## Decisions

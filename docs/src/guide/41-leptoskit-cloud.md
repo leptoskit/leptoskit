@@ -101,7 +101,7 @@ Every `lk cloud` subcommand accepts `--json`, `--org <slug>`, `--project <slug>`
 | `lk cloud billing status`                                                                                     | Shows the organization's plan, billing provider (Stripe or Solana), renewal status, and available Solana plans                                                                      |
 | `lk cloud billing solana prepare \| verify \| cancel \| resume`                                               | Prepares, signs/submits (`--keypair --submit`), verifies, cancels, or resumes on-chain Solana Subscriptions                                                                         |
 | `lk cloud token list \| create <name> --scope ... \| revoke <id> --confirm <id>`                              | Creates scoped CI and agent API tokens (`LEPTOSKIT_CLOUD_TOKEN`)                                                                                                                    |
-| `lk cloud users summary \| list [search] \| show <user> \| disable <user> --reason ... \| impersonate <user>` | Finds and helps an environment's app's users ([below](#your-apps-users))                                                                                                            |
+| `lk cloud users summary \| list [search] \| show <user> \| disable <user> --reason ... \| impersonate <user>` | Finds and helps an environment's app's users, and its organisations with `lk cloud users orgs` ([below](#your-apps-users))                                                          |
 | `lk cloud usage [--period YYYY-MM]`                                                                           | Shows monthly compute, build, database, and transfer usage                                                                                                                          |
 | `lk cloud publish <store>... [--submit] [--detach]`                                                           | Queues store publication on a configured build worker                                                                                                                               |
 
@@ -165,7 +165,15 @@ lk cloud users disable ana@acme.com --reason "spam" --until 2027-01-31
 lk cloud users impersonate ana@acme.com -e staging
 ```
 
-A user is named by their ID or their address, and `-e` picks the environment, production by default. Owners, admins and developers see users; developers change them only outside production; deleting a user, or signing in as one in production, is for owners and admins. Signing in as someone in production needs `--reason`, which the app's activity and the cloud's audit log keep.
+`lk cloud users orgs` does the same for the app's organisations: `list` and `show` them (members, invitations, domains, single sign-on and its last test, directory sync, how members must sign in), `set-role` and `remove-member`, `setup-link` to send an organisation's IT admin a link that sets up its domains, single sign-on and directory sync, `revoke-setup-link`, and `delete`:
+
+```sh
+lk cloud users orgs show acme
+lk cloud users orgs set-role acme bo@acme.com --role admin
+lk cloud users orgs setup-link acme --email it@acme.com
+```
+
+A user is named by their ID or their address, an organisation by its ID or its slug, and `-e` picks the environment, production by default. Owners, admins and developers see users and organisations; developers change them only outside production; deleting a user or an organisation, or signing in as a user in production, is for owners and admins. Signing in as someone in production needs `--reason`, which the app's activity and the cloud's audit log keep.
 
 A change needs a sign-in from the last five minutes. In a terminal, the command asks your browser to confirm it's you, as `lk cloud login --fresh` does, and goes on. In a script it stops with `reauthenticate`: run `lk cloud login --fresh` first. API tokens can't reach an app's users yet.
 

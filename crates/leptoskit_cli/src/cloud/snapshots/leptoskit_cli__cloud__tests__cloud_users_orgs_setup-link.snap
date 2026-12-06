@@ -1,0 +1,42 @@
+---
+source: crates/leptoskit_cli/src/cloud/tests.rs
+expression: help
+---
+Makes a link for an organisation's IT admin to set up its domains, single sign-on and directory sync themselves, replacing any older one. Without a part named, it covers every part the app has
+
+Usage: setup-link [OPTIONS] <ORGANISATION>
+
+Arguments:
+  <ORGANISATION>
+          The organisation's ID or slug
+
+Options:
+      --email <EMAIL>
+          Emails the link to this address, and only someone with it confirmed may open it. Without it, the link is shown to send another way
+
+      --url <URL>
+          Cloud origin; overrides `LEPTOSKIT_CLOUD_URL` and [cloud].url
+
+      --domains
+          Lets it add and prove the organisation's domains
+
+      --json
+          Prints the documented JSON result
+
+      --org <ORG>
+          Organization slug; defaults to [cloud].organization or your personal one
+
+      --sso
+          Lets it set up single sign-on, over OpenID Connect or SAML
+
+      --directory
+          Lets it set up directory sync, over SCIM
+
+      --project <PROJECT>
+          Project slug; defaults to [cloud].project
+
+  -e, --environment <ENVIRONMENT>
+          Environment name, for the commands about one; defaults to production
+
+  -h, --help
+          Print help

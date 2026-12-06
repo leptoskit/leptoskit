@@ -24,6 +24,8 @@ use super::client::UsersCall;
 use super::printable;
 use super::value;
 
+mod organisations;
+
 /// How many users or events a page holds: the app's own page size.
 const PAGE: usize = 50;
 
@@ -113,6 +115,12 @@ pub enum UsersCommand {
 		/// Prints the link instead of opening it.
 		#[arg(long)]
 		print: bool,
+	},
+	/// The app's organisations: their members, single sign-on, directory
+	/// sync and setup links.
+	Orgs {
+		#[command(subcommand)]
+		command: organisations::OrgsCommand,
 	},
 }
 
@@ -227,13 +235,12 @@ pub(super) fn run(command: &UsersCommand, args: &CloudArgs, context: &Context) -
 
 			value(link)
 		}
+		UsersCommand::Orgs { command } => organisations::run(command, args, context, &place),
 	}
 }
 
 /// Runs a change to `user`, the action under their account's route, such
-/// as `disable`. When the cloud asks for a recent sign-in and there's a
-/// person at the terminal, it asks the browser to confirm it's them, then
-/// sends the change again.
+/// as `disable`.
 fn change(
 	args: &CloudArgs,
 	context: &Context,
@@ -243,18 +250,39 @@ fn change(
 	body: Option<&Value>,
 ) -> Result<Value> {
 	let account = account(place, context, user)?;
-	let segments = ["accounts", account.as_str(), action];
+	send(
+		args,
+		context,
+		place,
+		&["accounts", account.as_str(), action],
+		body,
+		user,
+	)
+}
+
+/// Sends a change to the operator route at `segments`, done to `what`.
+/// When the cloud asks for a recent sign-in and there's a person at the
+/// terminal, it asks the browser to confirm it's them, then sends the
+/// change again.
+fn send(
+	args: &CloudArgs,
+	context: &Context,
+	place: &Place,
+	segments: &[&str],
+	body: Option<&Value>,
+	what: &str,
+) -> Result<Value> {
 	let call = UsersCall {
 		change: true,
 		body,
-		..place.call(&segments, &[])
+		..place.call(segments, &[])
 	};
 	super::ship::announce(
 		args,
 		&place.organization,
 		&place.project,
 		&place.environment,
-		&format!("Changing {}", printable(user)),
+		&format!("Changing {}", printable(what)),
 	);
 
 	match context.client.users(&call) {
@@ -382,6 +410,7 @@ pub(super) fn text(command: &UsersCommand, result: &Value) -> String {
 				printable(result["url"].as_str().unwrap_or_default())
 			)
 		}
+		UsersCommand::Orgs { command } => organisations::text(command, result),
 	}
 }
 
