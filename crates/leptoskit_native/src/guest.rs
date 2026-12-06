@@ -13,6 +13,8 @@ mod binding;
 #[cfg(any(target_arch = "wasm32", test))]
 mod compare;
 #[cfg(any(target_arch = "wasm32", test))]
+mod panic;
+#[cfg(any(target_arch = "wasm32", test))]
 mod region;
 #[cfg(any(target_arch = "wasm32", test))]
 mod track;
@@ -23,6 +25,9 @@ mod tree;
 mod features;
 #[cfg(target_arch = "wasm32")]
 mod runtime;
+
+#[cfg(target_arch = "wasm32")]
+pub use panic::install as install_panic_hook;
 
 #[cfg(target_arch = "wasm32")]
 pub use runtime::alloc;

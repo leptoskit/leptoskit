@@ -1,9 +1,8 @@
 //! <!-- {=wasmSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! This is what makes the shipped app a shell: the interface arrives as Wasm,
-//! renders through the same renderer, and can be replaced without a store
-//! update. The generated iOS, Android, macOS, Windows, and Linux hosts embed
-//! it.
+//! This is what makes the shipped app a shell: the interface arrives as Wasm, renders through
+//! the same renderer, and can be replaced without a store update. The generated iOS, Android,
+//! macOS, Windows, and Linux hosts embed it.
 //!
 //! <!-- {/wasmSummary} -->
 //!
@@ -72,7 +71,15 @@
 //!   [`WasmHost::system_back`]. It returns `1` when the module went back, so
 //!   the platform stays where it is, and `0` when there was nothing to go back
 //!   to, so the platform leaves. The host then calls `leptoskit_flush`, when
-//!   present, and commits what changed. A module without it never handles Back.
+//!   present, and commits what changed. A module without it never handles Back;
+//! - `leptoskit_panic_info() -> i64` — *optional*. Returns a packed `(ptr, len)`
+//!   describing the last guest panic (pointer in the high 32 bits, byte length
+//!   in the low 32 bits; `0` when no panic has been recorded). After a trap,
+//!   the host invokes it with a small fuel allowance and reads the UTF-8
+//!   payload from linear memory (JSON `{"message", "file", "line", "column"}`
+//!   or plain text) to attach it to the trace outcome. No new import is
+//!   required, so older hosts continue to load newer guests. `leptoskit_native`'s
+//!   `guest` feature exports it automatically.
 //!
 //! Timers are a reserved bridge plugin, `leptoskit.timer`, rather than a new
 //! import. [`WasmHost::enable_timers`] registers it; [`WasmHost::pump_timers`]
@@ -146,8 +153,10 @@ mod engine;
 mod imports;
 mod incremental;
 mod plugins;
+pub mod replay;
 mod resource_limits;
 mod shims;
+mod trace;
 
 pub use budget::MAX_NODE_PROPERTY_BYTES;
 pub use budget::MAX_RENDER_ALLOCATED_NODES;
@@ -156,6 +165,7 @@ pub use budget::MAX_RENDER_MUTATION_BYTES;
 pub use budget::MAX_RENDER_NODES;
 pub use budget::MAX_RENDER_PROPERTY_BYTES;
 pub use budget::MAX_RENDER_WORK;
+pub use trace::RecordOptions;
 
 /// Fast non-cryptographic hasher for internal wire-id maps.
 #[derive(Default)]
@@ -379,6 +389,11 @@ struct HostState {
 	/// drained and delivered to the Wasm guest after each pointer/advance step.
 	gesture_events:
 		std::sync::Arc<std::sync::Mutex<Vec<(i64, leptoskit_native::GestureCallbackEvent)>>>,
+	/// Wire feature bitmask offered to the guest on load.
+	wire_features: u64,
+	/// Active trace recorder or replayer. `None` by default so normal execution
+	/// pays a single branch and zero allocations.
+	trace: Option<trace::Session>,
 }
 
 impl HostState {
@@ -732,6 +747,24 @@ impl WasmHost<HeadlessBackend> {
 	pub fn take_mutations(&mut self) -> Vec<leptoskit_native::Mutation> {
 		self.surface.backend_mut().take_log()
 	}
+
+	/// Creates a headless host configured to replay a trace deterministically.
+	pub(crate) fn headless_for_replay(
+		wasm: &[u8],
+		wire_features: u64,
+		fuel_budget: u64,
+		replayer: trace::Replayer,
+	) -> Result<Self, WasmError> {
+		let runtime = engine::Runtime::load_with_features(
+			wasm,
+			engine::Validation::OnFirstCall,
+			wire_features,
+		)?;
+		let mut host = Self::with_runtime(HeadlessBackend::new(), runtime);
+		host.fuel_budget = fuel_budget;
+		host.runtime.state_mut().trace = Some(trace::Session::Replaying(Box::new(replayer)));
+		Ok(host)
+	}
 }
 
 impl<B: NativeBackend> WasmHost<B> {
@@ -854,11 +887,22 @@ impl<B: NativeBackend> WasmHost<B> {
 	/// untouched. The new guest runs under the same resource limits as one
 	/// from [`Self::new`].
 	pub fn replace_guest(&mut self, wasm: &[u8]) -> Result<(), WasmError> {
-		let runtime = engine::Runtime::load(wasm, engine::Validation::UpFront)?;
+		let mut runtime = engine::Runtime::load(wasm, engine::Validation::UpFront)?;
 		let timers = self.timer_plugin.is_some();
 
 		if let Some(timer) = self.timer.take() {
 			timer.close();
+		}
+
+		let active_trace = self.runtime.state_mut().trace.take();
+		if let Some(mut session) = active_trace {
+			if let trace::Session::Recording(recorder) = &mut session {
+				recorder.record(leptoskit_trace::Input::ReplaceGuest {
+					guest_sha256: leptoskit_trace::sha256_hex(wasm),
+					wire_features: runtime.state().wire_features,
+				});
+			}
+			runtime.state_mut().trace = Some(session);
 		}
 
 		self.timer_plugin = None;
@@ -876,6 +920,111 @@ impl<B: NativeBackend> WasmHost<B> {
 		}
 
 		Ok(())
+	}
+
+	/// Starts recording every host-to-guest input and observation into an
+	/// in-memory bounded buffer. Recording is off by default; until this is
+	/// called, boundary crossings pay only a single branch with no allocation.
+	pub fn start_recording(&mut self, options: RecordOptions) {
+		let wire_features = self.runtime.state().wire_features;
+		let recorder = trace::Recorder::new(options, ABI_VERSION, wire_features, self.fuel_budget);
+		self.runtime.state_mut().trace = Some(trace::Session::Recording(Box::new(recorder)));
+	}
+
+	/// Whether trace recording is currently active on this host.
+	pub fn is_recording(&self) -> bool {
+		matches!(
+			self.runtime.state().trace,
+			Some(trace::Session::Recording(_))
+		)
+	}
+
+	/// Stops recording and returns the completed [`Trace`](leptoskit_trace::Trace),
+	/// or `None` if recording was not active.
+	pub fn take_trace(&mut self) -> Option<leptoskit_trace::Trace> {
+		self.take_trace_inner(None)
+	}
+
+	/// Stops recording and returns the completed [`Trace`](leptoskit_trace::Trace)
+	/// with an optional caller note when no failure occurred.
+	pub fn take_trace_with_note(
+		&mut self,
+		note: impl Into<String>,
+	) -> Option<leptoskit_trace::Trace> {
+		self.take_trace_inner(Some(note.into()))
+	}
+
+	fn take_trace_inner(&mut self, note: Option<String>) -> Option<leptoskit_trace::Trace> {
+		let session = self.runtime.state_mut().trace.take()?;
+		match session {
+			trace::Session::Recording(recorder) => Some(recorder.finish(note)),
+			other @ trace::Session::Replaying(_) => {
+				self.runtime.state_mut().trace = Some(other);
+				None
+			}
+		}
+	}
+
+	/// Reads the optional `leptoskit_panic_info` export after a trap.
+	pub fn read_panic_info(&mut self) -> Option<leptoskit_trace::GuestPanic> {
+		let bytes = self.runtime.read_panic_info()?;
+		trace::decode_panic_info(&bytes)
+	}
+
+	fn record_input(&mut self, input: leptoskit_trace::Input) {
+		if let Some(trace::Session::Recording(recorder)) = &mut self.runtime.state_mut().trace {
+			recorder.record(input);
+		}
+	}
+
+	fn finish_call<T>(&mut self, result: Result<T, WasmError>) -> Result<T, WasmError> {
+		let Err(error) = result else {
+			return result;
+		};
+
+		if matches!(
+			self.runtime.state().trace,
+			Some(trace::Session::Recording(_))
+		) {
+			let panic = if matches!(error, WasmError::Trap(_)) {
+				self.read_panic_info()
+			} else {
+				None
+			};
+
+			if let Some(trace::Session::Recording(recorder)) = &mut self.runtime.state_mut().trace {
+				let step = recorder.last_step();
+				let (outcome, reason) = match &error {
+					WasmError::Trap(message) => (
+						leptoskit_trace::Outcome::Trap {
+							step,
+							message: message.clone(),
+							panic,
+						},
+						leptoskit_trace::CaptureReason::Trap,
+					),
+					WasmError::OutOfFuel => (
+						leptoskit_trace::Outcome::OutOfFuel { step },
+						leptoskit_trace::CaptureReason::OutOfFuel,
+					),
+					WasmError::ResourceLimitExceeded => (
+						leptoskit_trace::Outcome::ResourceLimit { step },
+						leptoskit_trace::CaptureReason::ResourceLimit,
+					),
+					other => (
+						leptoskit_trace::Outcome::Trap {
+							step,
+							message: other.to_string(),
+							panic: None,
+						},
+						leptoskit_trace::CaptureReason::Trap,
+					),
+				};
+				recorder.set_outcome(outcome, reason);
+			}
+		}
+
+		Err(error)
 	}
 
 	/// Which engine runs the guest.
@@ -973,6 +1122,7 @@ impl<B: NativeBackend> WasmHost<B> {
 			return;
 		}
 
+		self.record_input(leptoskit_trace::Input::Viewport { width, height });
 		self.surface.set_viewport(width, height);
 		self.resync_map();
 
@@ -986,11 +1136,14 @@ impl<B: NativeBackend> WasmHost<B> {
 			return Ok(());
 		}
 
-		self.refuel()?;
-		self.runtime
-			.viewport(width, height)
-			.map_err(|error| in_export("leptoskit_viewport", error))?;
-		self.drain_commit()
+		let result = (|| {
+			self.refuel()?;
+			self.runtime
+				.viewport(width, height)
+				.map_err(|error| in_export("leptoskit_viewport", error))?;
+			self.drain_commit()
+		})();
+		self.finish_call(result)
 	}
 
 	/// Updates the host appearance and re-evaluates retained `dark:` utilities.
@@ -1000,6 +1153,7 @@ impl<B: NativeBackend> WasmHost<B> {
 			return;
 		}
 
+		self.record_input(leptoskit_trace::Input::DarkMode { dark });
 		self.surface.set_dark_mode(dark);
 		self.resync_map();
 	}
@@ -1328,10 +1482,14 @@ impl<B: NativeBackend> WasmHost<B> {
 	/// is fuel-metered and can update the UI through the usual rendering ABI.
 	pub fn wake_plugins(&mut self) -> Result<(), WasmError> {
 		self.runtime.check_plugins_ready()?;
-		self.refuel()?;
-		self.runtime.plugins_ready()?;
-		self.runtime.poll()?;
-		self.settle()
+		self.record_input(leptoskit_trace::Input::WakePlugins);
+		let result = (|| {
+			self.refuel()?;
+			self.runtime.plugins_ready()?;
+			self.runtime.poll()?;
+			self.settle()
+		})();
+		self.finish_call(result)
 	}
 
 	/// Offers the platform's Back, such as Android's Back gesture or button,
@@ -1347,6 +1505,8 @@ impl<B: NativeBackend> WasmHost<B> {
 			return Err(error);
 		}
 
+		self.record_input(leptoskit_trace::Input::SystemBack);
+
 		if !self.runtime.has_system_back() {
 			return Ok(EventOutcome::Unhandled);
 		}
@@ -1355,14 +1515,17 @@ impl<B: NativeBackend> WasmHost<B> {
 			return Err(host_trap(self.render_error().expect("rendering was rejected")).into());
 		}
 
-		self.refuel()?;
-		let went_back = self.runtime.system_back()?;
-		self.settle()?;
-		Ok(if went_back == 1 {
-			EventOutcome::Handled
-		} else {
-			EventOutcome::Unhandled
-		})
+		let result = (|| {
+			self.refuel()?;
+			let went_back = self.runtime.system_back()?;
+			self.settle()?;
+			Ok(if went_back == 1 {
+				EventOutcome::Handled
+			} else {
+				EventOutcome::Unhandled
+			})
+		})();
+		self.finish_call(result)
 	}
 
 	/// Settles the values the guest bound, then commits. A turn such as a
@@ -1416,12 +1579,21 @@ impl<B: NativeBackend> WasmHost<B> {
 			return Err(error);
 		}
 
+		self.record_input(leptoskit_trace::Input::Start);
+		let result = self.run_main_inner();
+		self.finish_call(result)
+	}
+
+	fn run_main_inner(&mut self) -> Result<(), WasmError> {
 		self.refuel()?;
 		self.runtime
 			.main()
 			.map_err(|error| in_export("leptoskit_main", error))?;
-		self.drain_commit()?;
-		Ok(())
+		self.drain_commit()
+	}
+
+	pub(crate) fn run_main_for_replay(&mut self) -> Result<(), WasmError> {
+		self.run_main_inner()
 	}
 
 	/// Delivers an event to the module at the node the surface committed.
@@ -1489,7 +1661,8 @@ impl<B: NativeBackend> WasmHost<B> {
 		let Some((kind, payload)) = self.event_payload(target, event) else {
 			return Ok(EventOutcome::Unhandled);
 		};
-		self.dispatch_wire(wire_id, kind, payload.as_deref())
+		let secure = self.surface.kind(target) == NativeKind::PasswordInput;
+		self.dispatch_wire_inner(wire_id, kind, payload.as_deref(), secure)
 	}
 
 	/// Feeds one pointer sample into the host surface's gesture arena and
@@ -1560,15 +1733,45 @@ impl<B: NativeBackend> WasmHost<B> {
 		kind: EventKind,
 		payload: Option<&str>,
 	) -> Result<EventOutcome, WasmError> {
+		self.dispatch_wire_inner(wire_id, kind, payload, false)
+	}
+
+	fn dispatch_wire_inner(
+		&mut self,
+		wire_id: i64,
+		kind: EventKind,
+		payload: Option<&str>,
+		secure: bool,
+	) -> Result<EventOutcome, WasmError> {
+		if let Some(trace::Session::Recording(recorder)) = &mut self.runtime.state_mut().trace {
+			let recorded_payload =
+				trace::prepare_event_payload(recorder.redaction(), kind, payload, secure);
+			recorder.record(leptoskit_trace::Input::Event {
+				wire_id,
+				event_kind: kind.code(),
+				payload: recorded_payload,
+			});
+		}
+
+		let result = self.dispatch_wire_raw(wire_id, kind.code(), payload.map(str::as_bytes));
+		self.finish_call(result)
+	}
+
+	pub(crate) fn dispatch_wire_raw(
+		&mut self,
+		wire_id: i64,
+		event_kind: i32,
+		payload: Option<&[u8]>,
+	) -> Result<EventOutcome, WasmError> {
 		let (ptr, len) = match payload {
-			Some(payload) => self.write_into_wasm(payload.as_bytes())?,
+			Some(payload) => self.write_into_wasm(payload)?,
 			None => (0, 0),
 		};
 
 		self.refuel()?;
 		let result = self
 			.runtime
-			.event(wire_id, kind.code(), ptr as i32, len as i32)
+			.event(wire_id, event_kind, ptr as i32, len as i32)
 			.map_err(|error| in_export("leptoskit_event", error))?;
 		self.drain_commit()?;
 		Ok(if result == 1 {
@@ -1665,9 +1868,76 @@ impl<B: NativeBackend> WasmHost<B> {
 		self.check_backend()?;
 		self.runtime.state_mut().budget.refuel()?;
 		self.runtime.set_fuel(self.fuel_budget)?;
+
+		if !self.runtime.has_clock() {
+			return Ok(());
+		}
+
+		let ms = match &mut self.runtime.state_mut().trace {
+			None => unix_ms(),
+			Some(trace::Session::Recording(recorder)) => {
+				let ms = unix_ms();
+				recorder.record(leptoskit_trace::Input::Clock { unix_ms: ms });
+				ms
+			}
+			Some(trace::Session::Replaying(replayer)) => replayer.expect_clock()?,
+		};
+
 		self.runtime
-			.clock(unix_ms())
+			.clock(ms)
 			.map_err(|error| in_export("leptoskit_clock", error))
+	}
+
+	pub(crate) fn wire_id_for_node(&self, node: NodeId) -> Option<i64> {
+		if !self.surface.is_alive(node) {
+			return None;
+		}
+
+		self.runtime.state().wire_for_node(node.index())
+	}
+
+	pub(crate) fn take_deferred_error(&mut self) -> Option<WasmError> {
+		self.deferred.take()
+	}
+
+	pub(crate) fn peek_replay_entry(&self) -> Option<&leptoskit_trace::TapeEntry> {
+		match &self.runtime.state().trace {
+			Some(trace::Session::Replaying(replayer)) => replayer.peek_next(),
+			_ => None,
+		}
+	}
+
+	pub(crate) fn pop_replay_entry(&mut self) -> Option<leptoskit_trace::TapeEntry> {
+		match &mut self.runtime.state_mut().trace {
+			Some(trace::Session::Replaying(replayer)) => replayer.pop_next(),
+			_ => None,
+		}
+	}
+
+	pub(crate) fn replay_last_step(&self) -> u64 {
+		match &self.runtime.state().trace {
+			Some(trace::Session::Replaying(replayer)) => replayer.last_step(),
+			_ => 0,
+		}
+	}
+
+	pub(crate) fn take_replay_divergence(&mut self) -> Option<trace::Divergence> {
+		match &mut self.runtime.state_mut().trace {
+			Some(trace::Session::Replaying(replayer)) => replayer.take_divergence(),
+			_ => None,
+		}
+	}
+
+	pub(crate) fn check_missed_replay_observations(
+		&mut self,
+		upto_step: u64,
+	) -> Option<trace::Divergence> {
+		match &mut self.runtime.state_mut().trace {
+			Some(trace::Session::Replaying(replayer)) => {
+				replayer.check_missed_observations(upto_step)
+			}
+			_ => None,
+		}
 	}
 
 	/// Writes bytes into the module's memory through its allocator, returning
@@ -1764,7 +2034,14 @@ impl<B: NativeBackend> WasmHost<B> {
 	fn deliver_layout_changes(&mut self) -> Result<(), WasmError> {
 		const MAX_LAYOUT_FEEDBACK_DEPTH: u8 = 2;
 		let changes = self.surface.take_layout_changes();
-		if changes.is_empty() || self.layout_depth >= MAX_LAYOUT_FEEDBACK_DEPTH {
+		// During exact replay, recorded Layout events are fed from the tape so
+		// platform layout differences never perturb guest execution.
+		if matches!(
+			self.runtime.state().trace,
+			Some(trace::Session::Replaying(_))
+		) || changes.is_empty()
+			|| self.layout_depth >= MAX_LAYOUT_FEEDBACK_DEPTH
+		{
 			return Ok(());
 		}
 

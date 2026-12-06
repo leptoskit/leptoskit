@@ -178,6 +178,7 @@ impl leptoskit_reactive::LocalCustomExecutor for GuestExecutor {
 }
 
 fn ensure_owner() {
+	super::panic::install();
 	OWNER.with_borrow_mut(|owner| {
 		if owner.is_none() {
 			let created = leptoskit_reactive::Owner::new();
