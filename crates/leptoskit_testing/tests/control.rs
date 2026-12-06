@@ -741,9 +741,7 @@ fn macos_pointer_actions_use_a_mouse_not_touch() {
 	std::fs::remove_dir_all(outcome.artifacts.unwrap()).unwrap();
 }
 
-#[test]
-fn driver_snapshot_saves_refs_and_subsequent_ref_actions_tap_and_type() {
-	let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+const DRIVER_SNAPSHOT_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <AppiumAUT>
   <XCUIElementTypeApplication type="XCUIElementTypeApplication" name="Demo" label="Demo" enabled="true" visible="true" x="0" y="0" width="800" height="600">
     <XCUIElementTypeWindow type="XCUIElementTypeWindow" enabled="true" visible="true" x="0" y="0" width="800" height="600">
@@ -752,6 +750,20 @@ fn driver_snapshot_saves_refs_and_subsequent_ref_actions_tap_and_type() {
     </XCUIElementTypeWindow>
   </XCUIElementTypeApplication>
 </AppiumAUT>"#;
+
+fn macos_driver_target(endpoint: String, artifacts_root: &std::path::Path) -> Target {
+	let mut target = device_target(TargetKind::Macos, "ignored");
+	target.device = None;
+	target.application = Some(leptoskit_testing::native::Application::Identifier(
+		"dev.example.app".to_owned(),
+	));
+	target.endpoint = Some(endpoint);
+	target.artifacts = artifacts_root.to_path_buf();
+	target
+}
+
+#[test]
+fn driver_snapshot_saves_refs_and_subsequent_ref_actions_tap_and_type() {
 	let artifacts_root =
 		std::env::temp_dir().join(format!("leptoskit-driver-snapshot-{}", std::process::id()));
 	let _ = std::fs::remove_dir_all(&artifacts_root);
@@ -761,7 +773,7 @@ fn driver_snapshot_saves_refs_and_subsequent_ref_actions_tap_and_type() {
 		reply("POST /session ", json!({"sessionId": "s"})),
 		reply("POST /session/s/timeouts ", Value::Null),
 		// First snapshot reads source.
-		reply("GET /session/s/source ", json!(xml)),
+		reply("GET /session/s/source ", json!(DRIVER_SNAPSHOT_XML)),
 		// tap @e1 -> pointer tap at center of (100..300, 200..260) = (200, 230).
 		reply("POST /session/s/actions ", Value::Null),
 		// enter_text e2 -> pointer tap at center of (100..500, 300..340) = (300, 320), then type_text.
@@ -770,14 +782,7 @@ fn driver_snapshot_saves_refs_and_subsequent_ref_actions_tap_and_type() {
 		reply("DELETE /session/s ", Value::Null),
 	]);
 
-	let mut target = device_target(TargetKind::Macos, "ignored");
-	target.device = None;
-	target.application = Some(leptoskit_testing::native::Application::Identifier(
-		"dev.example.app".to_owned(),
-	));
-	target.endpoint = Some(endpoint);
-	target.artifacts = artifacts_root.clone();
-
+	let target = macos_driver_target(endpoint, &artifacts_root);
 	let document = Document {
 		schema_version: 1,
 		target: target.clone(),
@@ -810,6 +815,14 @@ fn driver_snapshot_saves_refs_and_subsequent_ref_actions_tap_and_type() {
 		snap_text.contains(r#"@e2 textfield "Search" id=query_input"#),
 		"{snap_text}"
 	);
+	assert_eq!(
+		outcome.steps[1].value.as_ref().and_then(Value::as_str),
+		Some(r#"tapped e1 button "Go" at 200,230"#)
+	);
+	assert_eq!(
+		outcome.steps[2].value.as_ref().and_then(Value::as_str),
+		Some(r#"typed into e2 textfield "Search" at 300,320"#)
+	);
 	let snap_artifact = outcome.steps[0].artifact.as_ref().unwrap();
 	assert!(
 		snap_artifact
@@ -818,6 +831,12 @@ fn driver_snapshot_saves_refs_and_subsequent_ref_actions_tap_and_type() {
 			.to_string_lossy()
 			.ends_with("00-snapshot.txt")
 	);
+
+	// Driver snapshot refs are kept only in memory and not persisted to disk.
+	let ref_file = leptoskit_testing::control::snapshot::ref_table_path(&target);
+	let persisted_text = std::fs::read_to_string(&ref_file).unwrap();
+	assert!(persisted_text.contains("driver_only"), "{persisted_text}");
+	assert!(!persisted_text.contains("\"refs\""), "{persisted_text}");
 
 	let requests = server1.join().unwrap();
 	// Check tap @e1 coordinates (200, 230).
@@ -829,24 +848,55 @@ fn driver_snapshot_saves_refs_and_subsequent_ref_actions_tap_and_type() {
 	assert_eq!(focus_move["x"], 300);
 	assert_eq!(focus_move["y"], 320);
 
-	// Second run using unchanged_since matches the hash and writes no artifact.
-	let hash = snap_text
-		.lines()
-		.next()
-		.unwrap()
-		.split("hash=")
-		.nth(1)
-		.unwrap()
-		.to_owned();
+	// A separate run cannot reuse a driver snapshot's refs; it fails telling
+	// the caller to put `snapshot` and the action in one `device run` document.
+	let doc3 = Document {
+		schema_version: 1,
+		target,
+		steps: vec![Step::Tap {
+			locator: Locator::Ref("e1".to_owned()),
+		}],
+	};
+	let outcome3 = leptoskit_testing::control::run(&doc3);
+	assert!(!outcome3.passed);
+	assert!(
+		outcome3
+			.error
+			.as_deref()
+			.unwrap_or_default()
+			.contains("device run"),
+		"{:?}",
+		outcome3.error
+	);
+	let _ = std::fs::remove_dir_all(&artifacts_root);
+}
+
+#[test]
+fn driver_snapshot_unchanged_and_pinned_ref_enforcement() {
+	let artifacts_root = std::env::temp_dir().join(format!(
+		"leptoskit-driver-snapshot-pin-{}",
+		std::process::id()
+	));
+	let _ = std::fs::remove_dir_all(&artifacts_root);
+
+	let rendered = leptoskit_testing::control::snapshot::render_snapshot(
+		DRIVER_SNAPSHOT_XML,
+		&leptoskit_testing::control::snapshot::SnapshotOptions::default(),
+	)
+	.unwrap();
+	let hash = rendered.hash;
+
+	// Run using unchanged_since matches the hash, writes no artifact,
+	// and does not rewrite the on-disk ref file.
 	let (endpoint2, server2) = server(vec![
 		reply("GET /status ", json!({"ready": true})),
 		reply("POST /session ", json!({"sessionId": "s2"})),
 		reply("POST /session/s2/timeouts ", Value::Null),
-		reply("GET /session/s2/source ", json!(xml)),
+		reply("GET /session/s2/source ", json!(DRIVER_SNAPSHOT_XML)),
 		reply("DELETE /session/s2 ", Value::Null),
 	]);
-	let mut target2 = target;
-	target2.endpoint = Some(endpoint2);
+	let target2 = macos_driver_target(endpoint2, &artifacts_root);
+	let ref_file = leptoskit_testing::control::snapshot::ref_table_path(&target2);
 	let doc2 = Document {
 		schema_version: 1,
 		target: target2,
@@ -864,6 +914,59 @@ fn driver_snapshot_saves_refs_and_subsequent_ref_actions_tap_and_type() {
 		Some(format!("unchanged hash={hash}").as_str())
 	);
 	assert!(outcome2.steps[0].artifact.is_none());
+	assert!(
+		!ref_file.exists(),
+		"unchanged snapshot must not rewrite the ref file"
+	);
 	server2.join().unwrap();
+
+	// Inside one run, a pinned ref with matching hash succeeds and a stale pin fails.
+	let (endpoint4, server4) = server(vec![
+		reply("GET /status ", json!({"ready": true})),
+		reply("POST /session ", json!({"sessionId": "s4"})),
+		reply("POST /session/s4/timeouts ", Value::Null),
+		reply("GET /session/s4/source ", json!(DRIVER_SNAPSHOT_XML)),
+		reply("POST /session/s4/actions ", Value::Null),
+		// Failure evidence captured by NativeTester::close on step 2's error.
+		reply(
+			"GET /session/s4/screenshot ",
+			json!(base64::engine::general_purpose::STANDARD.encode(png())),
+		),
+		reply("GET /session/s4/source ", json!(DRIVER_SNAPSHOT_XML)),
+		reply("DELETE /session/s4 ", Value::Null),
+	]);
+	let target4 = macos_driver_target(endpoint4, &artifacts_root);
+	let doc4 = Document {
+		schema_version: 1,
+		target: target4,
+		steps: vec![
+			Step::Snapshot {
+				interactive: false,
+				depth: None,
+				unchanged_since: None,
+				driver: false,
+			},
+			Step::Tap {
+				locator: Locator::Ref(format!("e1@{hash}")),
+			},
+			Step::Tap {
+				locator: Locator::Ref("e1@000000000000".to_owned()),
+			},
+		],
+	};
+	let outcome4 = leptoskit_testing::control::run(&doc4);
+	assert!(!outcome4.passed);
+	assert_eq!(outcome4.steps[1].status, "ok");
+	assert_eq!(outcome4.steps[2].status, "error");
+	assert!(
+		outcome4
+			.error
+			.as_deref()
+			.unwrap_or_default()
+			.contains("the screen was snapshotted again since; take a new snapshot"),
+		"{:?}",
+		outcome4.error
+	);
+	server4.join().unwrap();
 	let _ = std::fs::remove_dir_all(&artifacts_root);
 }

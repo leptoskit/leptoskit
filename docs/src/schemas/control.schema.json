@@ -215,7 +215,7 @@
 					]
 				},
 				{
-					"description": "A short ref from the last `snapshot` step (e.g. `\"e3\"` or `\"@e3\"`).\nSupported by `tap` and `enter_text` only.",
+					"description": "A short ref from the last `snapshot` step (e.g. `\"e3\"`, `\"@e3\"`, or\npinned `\"e3@<hash>\"` / `\"@e3@<hash>\"`). Supported by `tap` and\n`enter_text` only.",
 					"type": "object",
 					"properties": {
 						"by": {
@@ -278,7 +278,7 @@
 					]
 				},
 				{
-					"description": "Replace the text of a visible enabled input.",
+					"description": "Replace the text of a visible enabled input. When targeting a snapshot\nref (`{\"by\": \"ref\", ...}`), taps the element and types at the cursor\nwithout clearing existing text; a newline (`\\n`) sends Enter.",
 					"type": "object",
 					"properties": {
 						"action": {
@@ -732,7 +732,7 @@
 							"const": "start_app"
 						},
 						"arguments": {
-							"description": "Arguments passed to the simulator launch.",
+							"description": "Arguments passed to the launch (one element per literal argument,\ne.g. `[\"--es\", \"greeting\", \"hello\"]` on Android).",
 							"type": "array",
 							"items": {
 								"type": "string"

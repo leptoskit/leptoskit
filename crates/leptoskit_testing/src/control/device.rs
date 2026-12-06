@@ -724,9 +724,31 @@ pub fn android_uiautomator_dump(
 	unreachable!("retry loop always returns on attempt 1")
 }
 
-/// Builds the `adb shell input text <quoted>` command for one line of text.
-/// Spaces become `%s` (which Android's `input text` decodes as space), and the
-/// shared device-shell quoter quotes any shell metacharacters (including `%`).
+/// Splits one line of text into chunks so a literal `%` never directly precedes
+/// an `s` within a single `adb shell input text` call (which Android decodes as
+/// a space character).
+fn split_adb_input_line(line: &str) -> Vec<&str> {
+	let mut chunks = Vec::new();
+	let mut start = 0usize;
+	let bytes = line.as_bytes();
+	let mut idx = 0usize;
+	while idx + 1 < bytes.len() {
+		if bytes[idx] == b'%' && bytes[idx + 1] == b's' {
+			chunks.push(&line[start..=idx]);
+			start = idx + 1;
+		}
+		idx += 1;
+	}
+	if start < line.len() {
+		chunks.push(&line[start..]);
+	}
+	chunks
+}
+
+/// Builds the `adb shell input text <quoted>` command for one already-split
+/// single-line chunk. Spaces become `%s` (which Android's `input text` decodes
+/// as space), and the shared device-shell quoter quotes any shell
+/// metacharacters (including `%`).
 pub(crate) fn input_text_command(
 	remote: Option<&Remote>,
 	serial: &str,
@@ -742,7 +764,45 @@ pub(crate) fn input_text_command(
 	tools::adb_shell_command(remote, serial, &["input", "text", &escaped])
 }
 
+/// Builds the full sequence of `adb shell input text` and `input keyevent 66`
+/// commands needed to type `text` literally on Android, splitting literal `%s`
+/// across separate `input text` calls so Android does not turn them into
+/// spaces, and turning each `\n` into Enter (`keyevent 66`).
+pub(crate) fn input_text_commands(
+	remote: Option<&Remote>,
+	serial: &str,
+	text: &str,
+) -> Result<Vec<Command>, Error> {
+	remote::validate_no_nul(text, "device text input")?;
+	if text.contains('\r') {
+		return Err(Error::Configuration(
+			"device text input cannot contain carriage return characters".to_owned(),
+		));
+	}
+	if text.is_empty() {
+		return Ok(Vec::new());
+	}
+
+	let mut commands = Vec::new();
+	let lines: Vec<&str> = text.split('\n').collect();
+	for (idx, line) in lines.iter().enumerate() {
+		for chunk in split_adb_input_line(line) {
+			commands.push(input_text_command(remote, serial, chunk)?);
+		}
+		if idx + 1 < lines.len() {
+			commands.push(tools::adb_shell_command(
+				remote,
+				serial,
+				&["input", "keyevent", "66"],
+			)?);
+		}
+	}
+	Ok(commands)
+}
+
 /// Types text into the focused Android input via `adb shell input text`.
+/// Types at the current cursor position without clearing existing text;
+/// newlines send Enter (`keyevent 66`).
 pub fn input_text(
 	target: &Target,
 	remote: Option<&Remote>,
@@ -750,27 +810,9 @@ pub fn input_text(
 	timeout: Duration,
 ) -> Result<(), Error> {
 	only(target, TargetKind::Android, "device text input")?;
-	remote::validate_no_nul(text, "device text input")?;
-	if text.contains('\r') {
-		return Err(Error::Configuration(
-			"device text input cannot contain carriage return characters".to_owned(),
-		));
-	}
 	let serial = device_id(target)?;
-	if text.is_empty() {
-		return Ok(());
-	}
-
-	let lines: Vec<&str> = text.split('\n').collect();
-	for (idx, line) in lines.iter().enumerate() {
-		if !line.is_empty() {
-			let mut command = input_text_command(remote, serial, line)?;
-			tools::run_checked(remote, "adb", &mut command, timeout)?;
-		}
-		if idx + 1 < lines.len() {
-			let mut enter = tools::adb_shell_command(remote, serial, &["input", "keyevent", "66"])?;
-			tools::run_checked(remote, "adb", &mut enter, timeout)?;
-		}
+	for mut command in input_text_commands(remote, serial, text)? {
+		tools::run_checked(remote, "adb", &mut command, timeout)?;
 	}
 	Ok(())
 }
@@ -2653,5 +2695,61 @@ mod plan_tests {
 			.unwrap_err()
 			.to_string();
 		assert!(ref_err.contains("NUL"), "{ref_err}");
+	}
+
+	#[test]
+	fn input_text_splits_literal_percent_s_across_commands() {
+		let serial = "SM02E4060324957";
+		let argvs = |text: &str| -> Vec<Vec<String>> {
+			super::input_text_commands(None, serial, text)
+				.unwrap()
+				.iter()
+				.map(command_args)
+				.collect()
+		};
+
+		// A%s B -> "A%" then "s%sB" so literal `%s` is never turned into a space.
+		assert_eq!(
+			argvs("A%s B"),
+			vec![
+				vec!["-s", serial, "shell", "input", "text", "'A%'"],
+				vec!["-s", serial, "shell", "input", "text", "'s%sB'"],
+			]
+		);
+
+		// 100% -> single command, no trailing `s`.
+		assert_eq!(
+			argvs("100%"),
+			vec![vec!["-s", serial, "shell", "input", "text", "'100%'"]]
+		);
+
+		// %%s -> "%%" then "s".
+		assert_eq!(
+			argvs("%%s"),
+			vec![
+				vec!["-s", serial, "shell", "input", "text", "'%%'"],
+				vec!["-s", serial, "shell", "input", "text", "s"],
+			]
+		);
+
+		// 50%sure -> "50%" then "sure".
+		assert_eq!(
+			argvs("50%sure"),
+			vec![
+				vec!["-s", serial, "shell", "input", "text", "'50%'"],
+				vec!["-s", serial, "shell", "input", "text", "sure"],
+			]
+		);
+
+		// Newline still sends Enter (keyevent 66) between lines.
+		assert_eq!(
+			argvs("A%s\nB"),
+			vec![
+				vec!["-s", serial, "shell", "input", "text", "'A%'"],
+				vec!["-s", serial, "shell", "input", "text", "s"],
+				vec!["-s", serial, "shell", "input", "keyevent", "66"],
+				vec!["-s", serial, "shell", "input", "text", "B"],
+			]
+		);
 	}
 }
