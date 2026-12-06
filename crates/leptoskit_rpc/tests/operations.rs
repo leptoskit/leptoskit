@@ -732,7 +732,10 @@ async fn server_code_calls_operations(db: &Db) {
 	})
 	.await
 	.unwrap();
-	let rpc::wire::WireBody::Json(count) = count;
+	// Asked for JSON, it answers in JSON, never as a binary frame.
+	let rpc::wire::WireBody::Json(count) = count else {
+		panic!("the query answered as a binary frame");
+	};
 	assert!(count.as_u64().is_some_and(|count| count > 0));
 	let reads = sink.take();
 	assert_eq!(reads.len(), 1);
@@ -750,7 +753,9 @@ async fn server_code_calls_operations(db: &Db) {
 	})
 	.await
 	.unwrap();
-	let rpc::wire::WireBody::Json(_) = body;
+	let rpc::wire::WireBody::Json(_) = body else {
+		panic!("the mutation answered as a binary frame");
+	};
 	assert_eq!(sink.take(), Vec::<leptoskit_db::ReadEntry>::new());
 }
 
