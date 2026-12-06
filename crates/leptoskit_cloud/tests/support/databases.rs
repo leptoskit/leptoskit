@@ -740,3 +740,193 @@ pub async fn a_dedicated_database_is_planned_leased_and_removed_with_its_namespa
 	assert_eq!(destroy["input"]["kind"], "destroy_environment");
 	assert!(destroy["input"].get("database").is_none(), "{destroy}");
 }
+
+/// Deploys `bytes` to `environment` with `[cloud.database]` set to
+/// `database` and builds it. Returns the deployment's number.
+async fn build_with_database(
+	shop: &Shop<'_>,
+	environment: &str,
+	digest: &str,
+	database: Value,
+	bytes: &[u8],
+) -> u64 {
+	let mut deploy = place(shop, environment);
+	deploy["source"] = json!({ "kind": "upload", "archive": digest });
+	deploy["config"] = json!({
+		"app": { "database": "postgres" },
+		"cloud": { "database": database },
+	});
+	let deployed = shop.app.call("deploy", deploy, shop.as_ana()).await;
+	let number = deployed.expect(200).json()["number"]
+		.as_u64()
+		.expect("a number");
+	let job = shop.build.take().await;
+	shop.build
+		.finish(&job, built(&job, bytes, &[]))
+		.await
+		.expect(200);
+	number
+}
+
+/// A deploy can't move an environment's database between the shared and
+/// dedicated tiers: whichever side the environment leaves would be left
+/// behind — a dedicated `CloudNativePG` cluster running unbilled for the rest
+/// of the environment's life, or a shared database with no drop when the
+/// environment is deleted. Removing the database from a dedicated
+/// environment leaves the same cluster behind, so it is refused the same
+/// way. Sizes inside a tier still change in place, backups stay a
+/// shared-Postgres feature, and nothing the refusals turned away queued a
+/// job or changed a row.
+#[expect(
+	clippy::cognitive_complexity,
+	reason = "a scenario is one story, read top to bottom; its asserts are what count"
+)]
+pub async fn a_database_tier_change_is_refused_and_leaves_nothing_behind(app: &App) {
+	let shop = Shop::open(app).await;
+	app.call(
+		"set_cluster_facts",
+		json!({
+			"name": "eu-one",
+			"facts": {
+				"runtime_class": "gvisor",
+				"wakes_sleeping": true,
+				"postgres": {
+					"namespace": "leptoskit-postgres",
+					"host": HOST,
+					"port": 5432,
+					"tls": true,
+					"dedicated_supported": true,
+					"dedicated_storage_class": "hcloud-volumes",
+				},
+			},
+		}),
+		shop.as_ops(),
+	)
+	.await
+	.expect(200);
+
+	staging(&shop).await;
+	app.call(
+		"create_environment",
+		json!({
+			"organization": shop.org,
+			"project": "notes",
+			"name": "canary",
+			"kind": "staging",
+		}),
+		shop.as_ana(),
+	)
+	.await
+	.expect(200);
+
+	// `staging` goes live shared, `canary` goes live dedicated.
+	let (_, release) = ship(&shop, "staging", b"shared").await;
+	let shared = release["input"]["database"]["name"]
+		.as_str()
+		.expect("a name")
+		.to_owned();
+	let digest = shop.upload(b"dedicated").await;
+	build_with_database(
+		&shop,
+		"canary",
+		&digest,
+		json!({ "size": "m" }),
+		b"dedicated",
+	)
+	.await;
+	let release = shop.cluster.take().await;
+	assert_eq!(release["input"]["database"]["size"], "m");
+	assert_eq!(release["input"]["database"]["dedicated"], true);
+	shop.cluster.finish(&release, applied()).await.expect(200);
+	assert_eq!(summary(&shop, "canary").await["size"], "m");
+
+	// Backups are a shared-Postgres feature: the job would carry no shard,
+	// and the worker would dump the shared server rather than the Cluster
+	// the environment actually uses.
+	app.call("create_backup", place(&shop, "canary"), shop.as_ana())
+		.await
+		.refused(409, "backups_shared_only");
+	assert!(shop.cluster.claim().await.is_none());
+
+	// Leaving the dedicated tier is refused, and nothing the refused deploy
+	// planned reached the cluster: the CloudNativePG cluster that stands
+	// there stays the one the live plan meters.
+	let mut downgrade = place(&shop, "canary");
+	downgrade["source"] = json!({ "kind": "upload", "archive": digest });
+	downgrade["config"] = json!({
+		"app": { "database": "postgres" },
+		"cloud": { "database": { "size": "shared" } },
+	});
+	app.call("deploy", downgrade, shop.as_ana())
+		.await
+		.refused(409, "database_tier_change");
+	assert_eq!(summary(&shop, "canary").await["size"], "m");
+	assert_eq!(summary(&shop, "canary").await["ready"], true);
+	assert!(shop.build.claim().await.is_none());
+	assert!(shop.cluster.claim().await.is_none());
+
+	// Removing the database from the configuration leaves the same cluster
+	// behind unmetered, so it is refused the same way.
+	let mut removal = place(&shop, "canary");
+	removal["source"] = json!({ "kind": "upload", "archive": digest });
+	removal["config"] = json!({ "app": { "database": "sqlite" } });
+	app.call("deploy", removal, shop.as_ana())
+		.await
+		.refused(409, "database_tier_change");
+	assert!(shop.build.claim().await.is_none());
+
+	// A size inside the tier is applied in place.
+	build_with_database(&shop, "canary", &digest, json!({ "size": "l" }), b"larger").await;
+	let release = shop.cluster.take().await;
+	assert_eq!(release["input"]["spec"]["database"]["size"], "l");
+	shop.cluster.finish(&release, applied()).await.expect(200);
+	assert_eq!(summary(&shop, "canary").await["size"], "l");
+
+	// Entering the dedicated tier over a shared database is refused the same
+	// way: the row would keep its shared name while the release stood a
+	// Cluster up, and the shared database would have no drop at removal.
+	let digest = shop.upload(b"upgrade").await;
+	let mut upgrade = place(&shop, "staging");
+	upgrade["source"] = json!({ "kind": "upload", "archive": digest });
+	upgrade["config"] = json!({
+		"app": { "database": "postgres" },
+		"cloud": { "database": { "size": "s" } },
+	});
+	app.call("deploy", upgrade, shop.as_ana())
+		.await
+		.refused(409, "database_tier_change");
+	assert_eq!(summary(&shop, "staging").await["size"], "shared");
+	assert!(shop.build.claim().await.is_none());
+	assert!(shop.cluster.claim().await.is_none());
+
+	// A setting inside the tier still changes in place, on the same
+	// database.
+	let mut backups = place(&shop, "staging");
+	backups["source"] = json!({ "kind": "upload", "archive": digest });
+	backups["config"] = json!({
+		"app": { "database": "postgres" },
+		"cloud": { "database": { "size": "shared", "backups": "continuous" } },
+	});
+	app.call("deploy", backups, shop.as_ana()).await.expect(200);
+	let job = shop.build.take().await;
+	shop.build
+		.finish(&job, built(&job, b"backups", &[]))
+		.await
+		.expect(200);
+	let release = shop.cluster.take().await;
+	assert_eq!(release["input"]["database"]["name"], shared.as_str());
+	assert_eq!(release["input"]["database"]["size"], "shared");
+	assert_eq!(release["input"]["database"]["backups"], "continuous");
+	shop.cluster.finish(&release, applied()).await.expect(200);
+
+	// And the shared environment's deletion still queues the shared
+	// database's drop: nothing is left on the shared server.
+	let mut delete = place(&shop, "staging");
+	delete["confirm"] = json!("staging");
+	app.call("delete_environment", delete, shop.as_ana())
+		.await
+		.expect(200);
+	let destroy = shop.cluster.take().await;
+	assert_eq!(destroy["input"]["kind"], "destroy_environment");
+	assert_eq!(destroy["input"]["database"], json!(shared));
+}
