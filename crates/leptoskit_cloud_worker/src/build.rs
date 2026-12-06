@@ -92,6 +92,9 @@ pub(crate) enum SourceError {
 	Wrong(String),
 	#[error("the workspace couldn't be written: {0}")]
 	Workspace(#[from] std::io::Error),
+	/// The build was told to stop: its result isn't wanted.
+	#[error("the build was told to stop")]
+	Stopped,
 }
 
 /// A job's source archive: where to fetch it, and what it must be.
@@ -192,27 +195,41 @@ async fn download(
 }
 
 /// Fetches `input`'s archive and unpacks it into `source`, which must not
-/// exist yet, using `scratch` for the download.
+/// exist yet, using `scratch` for the download. A stop ends the fetch, but
+/// never leaves the unpack writing after it has returned.
 pub(crate) async fn fetch(
 	http: &reqwest::Client,
 	input: Archive<'_>,
 	source: &Path,
 	scratch: &Path,
+	stop: &mut Stop,
 ) -> Result<archive::Unpacked, SourceError> {
 	// The digest is checked for its shape before anything is compared to it.
 	Digest::parse(input.digest.as_str())
 		.map_err(|_| SourceError::Wrong("the job's digest isn't a SHA-256".to_owned()))?;
 	let file = scratch.join("source.tar.gz");
-	download(http, input, &file).await?;
+	tokio::select! {
+		downloaded = download(http, input, &file) => downloaded?,
+		// The download is dropped with the fetch: nothing is left writing.
+		() = stop.stopped() => return Err(SourceError::Stopped),
+	}
 	let source = source.to_owned();
 	let unpack = file.clone();
-	let unpacked = tokio::task::spawn_blocking(move || {
+	let mut unpacked = tokio::task::spawn_blocking(move || {
 		let reader = std::io::BufReader::new(std::fs::File::open(&unpack)?);
 		archive::unpack(reader, &source, &archive::Limits::DEFAULT)
 			.map_err(|error| SourceError::Wrong(format!("the source archive: {error}")))
-	})
-	.await
-	.map_err(|error| SourceError::Workspace(std::io::Error::other(error)))??;
+	});
+	let unpacked = tokio::select! {
+		unpacked = &mut unpacked => unpacked
+			.map_err(|error| SourceError::Workspace(std::io::Error::other(error)))??,
+		// An unpack can't be cancelled, so the fetch waits for the one it
+		// started: a workspace tidied before it ends is written into again.
+		() = stop.stopped() => {
+			let _ = unpacked.await;
+			return Err(SourceError::Stopped);
+		}
+	};
 	tokio::fs::remove_file(&file).await?;
 	Ok(unpacked)
 }
@@ -299,11 +316,13 @@ mod tests {
 		let scratch = directory.path().join("scratch");
 		std::fs::create_dir(&scratch).expect("a scratch");
 		let input = input(store(status, served).await, promised);
+		let mut stop = Stop::never();
 		let result = fetch(
 			&reqwest::Client::new(),
 			(&input).into(),
 			&directory.path().join("source"),
 			&scratch,
+			&mut stop,
 		)
 		.await;
 		(result, directory)
@@ -365,11 +384,13 @@ mod tests {
 		let scratch = directory.path().join("scratch");
 		std::fs::create_dir(&scratch).expect("a scratch");
 		let input = input("http://store.example.test/presigned".to_owned(), &bytes);
+		let mut stop = Stop::never();
 		let refused = fetch(
 			&reqwest::Client::new(),
 			(&input).into(),
 			&directory.path().join("source"),
 			&scratch,
+			&mut stop,
 		)
 		.await;
 		assert!(
