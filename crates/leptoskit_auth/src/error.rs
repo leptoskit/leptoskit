@@ -179,6 +179,12 @@ pub enum AuthError {
 	/// which.
 	#[error("{0}")]
 	OrganizationRefused(Cow<'static, str>),
+	/// The organization's policy asks more of this session than it did to
+	/// sign in, such as signing in through the organization's single
+	/// sign-on: the person is still a member, and may work in it once they
+	/// do what the [`OrganizationNeed`](crate::OrganizationNeed) says.
+	#[error("{0}")]
+	OrganizationPolicy(crate::OrganizationNeed),
 	/// Another organization already has that slug.
 	#[error("another organization already has that address; try another")]
 	SlugTaken,

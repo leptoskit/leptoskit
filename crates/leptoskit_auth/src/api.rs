@@ -667,7 +667,8 @@ pub struct ErrorResponse {
 	/// `wallet_failed`, `wallet_in_use`, `unknown_wallet`, `proof_required`,
 	/// `merge_conflict`, `invalid_password`, `weak_password`, `new_device`,
 	/// `human_check`, `address_not_allowed`, `operator_refused`,
-	/// `unsupported`, `forbidden`, `mail`, `sign_up`, or `server`; and from
+	/// `organization_refused`, `organization_policy`, `unsupported`,
+	/// `forbidden`, `mail`, `sign_up`, or `server`; and from
 	/// the client, `network` when the server can't be reached, `config` when
 	/// the app isn't set up to reach it, `storage` when a native app's secure
 	/// store fails, `cancelled` when the person dismissed a passkey or wallet
@@ -1778,6 +1779,11 @@ pub struct OrganizationInfo {
 	pub members: u64,
 	/// When it was made.
 	pub created_at: Timestamp,
+	/// What this session lacks to work in it, by its policy: `None` when
+	/// it may. A session that lacks something can't choose it, and the
+	/// organization's routes refuse it, until it does what this says.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub needs: Option<OrganizationNeed>,
 }
 
 impl OrganizationInfo {
@@ -1887,6 +1893,92 @@ impl From<OrganizationInfo> for ActiveOrganization {
 			image_url: info.image_url,
 			role: info.role,
 			permissions: info.permissions,
+		}
+	}
+}
+
+/// How an organization's members must sign in for a session to work in it,
+/// as `GET /auth/organizations/{id}/policy` shows it and
+/// `PUT /auth/organizations/{id}/policy` sets it, for those who may set up
+/// its single sign-on. As [WorkOS's organization policies](https://workos.com/docs/authkit/organization-policies)
+/// and [Stytch's organization settings](https://stytch.com/docs/multi-tenant-auth/enterprise-ready/org-management/configure-auth-methods)
+/// do, it holds for each session: someone who signed in another way is
+/// still a member, and works in the organization once they sign in as it
+/// asks.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrganizationPolicy {
+	/// Members sign in through the organization's single sign-on, while
+	/// it's on. Owners may come in another way with a second step, so an
+	/// identity provider that breaks can't lock everyone out.
+	#[serde(default)]
+	pub require_sso: bool,
+	/// Members have used a second step: their own, or the identity
+	/// provider's where the connection trusts it.
+	#[serde(default)]
+	pub require_second_step: bool,
+	/// Members sign in again this many hours after they last did, from 1
+	/// to 720 (30 days). `None` for as long as a session lasts.
+	#[serde(default)]
+	pub session_hours: Option<u32>,
+}
+
+impl OrganizationPolicy {
+	/// Whether it asks anything of a session.
+	#[must_use]
+	pub const fn asks(&self) -> bool {
+		self.require_sso || self.require_second_step || self.session_hours.is_some()
+	}
+}
+
+/// What a session lacks to work in an organization, by the organization's
+/// [`OrganizationPolicy`], in [`OrganizationInfo::needs`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum OrganizationNeed {
+	/// Signing in through the organization's single sign-on: start the
+	/// provider flow with `provider`, as [`SsoRoute`] says to.
+	SingleSignOn {
+		/// The provider ID: `sso-` and the organization's ID.
+		provider: String,
+		/// What people call the provider, such as "Okta".
+		name: String,
+	},
+	/// A second step this session hasn't used: step up, or, when the
+	/// account has no second factor, set one up first.
+	SecondStep {
+		/// Whether the account has a second factor to use.
+		enrolled: bool,
+	},
+	/// Signing in again: this session signed in longer ago than the
+	/// organization allows.
+	SignInAgain {
+		/// How many hours a sign-in lasts there.
+		hours: u32,
+	},
+}
+
+impl std::fmt::Display for OrganizationNeed {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		match self {
+			Self::SingleSignOn { name, .. } => {
+				write!(f, "this organization asks you to sign in with {name}")
+			}
+			Self::SecondStep { enrolled: true } => f.write_str(
+				"this organization asks for two-step verification: confirm it's you to continue",
+			),
+			Self::SecondStep { enrolled: false } => f.write_str(
+				"this organization asks for two-step verification: set it up to continue",
+			),
+			Self::SignInAgain { hours: 1 } => {
+				f.write_str("this organization asks you to sign in again every hour")
+			}
+			Self::SignInAgain { hours } => {
+				write!(
+					f,
+					"this organization asks you to sign in again every {hours} hours"
+				)
+			}
 		}
 	}
 }
@@ -2274,6 +2366,11 @@ pub struct SsoRoute {
 	pub name: String,
 	/// The organization whose sign-in it is.
 	pub organization: String,
+	/// Whether the organization asks its members to sign in through it:
+	/// the sign-in screen offers no other way for the address, though
+	/// another way still signs the person in to anything else.
+	#[serde(default)]
+	pub required: bool,
 }
 
 /// An organization's directory sync, as `GET /auth/organizations/{id}/directory`
@@ -2504,6 +2601,10 @@ pub struct OrganizationSuggestion {
 /// What `POST /auth/organizations/{id}/join` did.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
+#[allow(
+	clippy::large_enum_variant,
+	reason = "an answer, made once and read once"
+)]
 pub enum JoinOutcome {
 	/// They're in, and their session works in it.
 	Joined {

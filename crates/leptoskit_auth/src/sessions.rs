@@ -669,6 +669,7 @@ impl Auth {
 			revoked_at: None,
 			impersonator_id: request.actor,
 			organization_id,
+			sso_organization_id: None,
 		}
 		.insert(connection)
 		.await?;

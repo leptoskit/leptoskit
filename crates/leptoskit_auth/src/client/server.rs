@@ -471,7 +471,7 @@ mod organization_reads {
 	pub(super) async fn organizations() -> Result<Vec<OrganizationInfo>, ErrorResponse> {
 		let me = crate::require_signed_in()?;
 		let auth: Auth = crate::guards::extension()?;
-		Ok(auth.organizations_of(me.account).await?)
+		Ok(auth.my_organizations(&me).await?)
 	}
 
 	pub(super) async fn active_organization() -> Result<Option<ActiveOrganization>, ErrorResponse> {

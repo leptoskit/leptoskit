@@ -149,6 +149,10 @@ pub struct Session {
 	/// their own things, or when the app has no organizations.
 	#[db(on_delete = set_null)]
 	pub organization_id: Option<Id<Organization>>,
+	/// The organization whose single sign-on signed the session in, which
+	/// that organization's policy may ask for.
+	#[db(on_delete = set_null, private)]
+	pub sso_organization_id: Option<Id<Organization>>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
 }
@@ -396,6 +400,9 @@ pub enum EventKind {
 	/// They ran a test sign-in through an organization's single sign-on.
 	/// `detail` names the organization.
 	SsoTested,
+	/// They changed how an organization's members must sign in to work in
+	/// it. `detail` names the organization.
+	OrganizationPolicyChanged,
 }
 
 /// The audit trail: what happened to an account, and from where. Never
@@ -692,6 +699,22 @@ pub struct Organization {
 	/// Who made it, while their account exists.
 	#[db(on_delete = set_null, private)]
 	pub created_by: Option<Id<Account>>,
+	/// Whether its members' sessions work in it only after signing in
+	/// through its single sign-on, while that's on. Owners may come in
+	/// another way with a second step, so an identity provider that breaks
+	/// can't lock everyone out.
+	#[db(default = false)]
+	pub require_sso: bool,
+	/// Whether its members' sessions work in it only after a second step:
+	/// their own, or the identity provider's where its connection trusts
+	/// it.
+	#[db(default = false)]
+	pub require_second_step: bool,
+	/// How many hours after signing in its members' sessions stop working
+	/// in it, until they sign in again. `None` for as long as a session
+	/// lasts.
+	#[db(min = 1, max = 720)]
+	pub session_hours: Option<i32>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
 	#[db(updated_at)]

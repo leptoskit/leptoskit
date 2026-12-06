@@ -52,7 +52,9 @@ use leptoskit_auth::Factor;
 use leptoskit_auth::Identity;
 use leptoskit_auth::Keys;
 use leptoskit_auth::Mailbox;
+use leptoskit_auth::OrganizationNeed;
 use leptoskit_auth::OrganizationOptions;
+use leptoskit_auth::OrganizationPolicy;
 use leptoskit_auth::ProviderOutcome;
 use leptoskit_auth::RequestInfo;
 use leptoskit_auth::SaveSsoConnection;
@@ -988,6 +990,177 @@ async fn a_test_sign_in_says_how_it_went_and_signs_no_one_in() {
 			)
 			.await;
 		assert!(matches!(finished, Err(AuthError::SignInExpired)));
+	}
+}
+
+#[tokio::test]
+async fn an_organization_may_ask_its_members_to_sign_in_through_it() {
+	let cluster = PostgresCluster::start();
+
+	for db in databases(cluster.as_ref()).await {
+		let app = app(&db);
+		let ada = sign_in(&app, "ada@acme.com").await;
+		let acme = acme(&app, &ada).await;
+		app.auth
+			.save_organization_sso(&ada, acme, &okta(), &request())
+			.await
+			.unwrap();
+		let provider = format!("sso-{acme}");
+		let asking = OrganizationPolicy {
+			require_sso: true,
+			..OrganizationPolicy::default()
+		};
+
+		// Carol signs in through it before it's asked for, and once with a
+		// code.
+		let mut okta_browser = Browser::default();
+		okta_browser
+			.through(&app, &provider, person("okta-carol", "carol@acme.com"))
+			.await;
+		let through_okta = okta_browser.me(&app).await;
+		let mut code_browser = Browser::default();
+		code_browser.sign_in(&app, "carol@acme.com").await;
+		let by_code = code_browser.me(&app).await;
+		assert_eq!(
+			app.auth.organization_needs(&by_code, acme).await.unwrap(),
+			None
+		);
+
+		// Ada, an owner, may come in another way, but only with a second
+		// step, so she sets one up before asking.
+		let why = refused(
+			app.auth
+				.set_organization_policy(&ada, acme, &asking, &request())
+				.await,
+		);
+		assert!(why.contains("two-step verification first"), "{why}");
+		let setup = app.auth.begin_totp(&ada).await.unwrap();
+		let stepped = app
+			.auth
+			.confirm_totp(&ada, &totp::totp(&setup.secret, 0), &request())
+			.await
+			.unwrap()
+			.sign_in
+			.signed_in();
+		let set = app
+			.auth
+			.set_organization_policy(&stepped, acme, &asking, &request())
+			.await
+			.unwrap();
+		assert_eq!(set, asking);
+		assert_eq!(
+			app.auth.organization_policy(&stepped, acme).await.unwrap(),
+			asking
+		);
+
+		// Signed in through it, Carol works in Acme; with a code she's still
+		// a member, told how to come in, and refused until she does.
+		assert_eq!(
+			app.auth
+				.active_organization(&through_okta)
+				.await
+				.unwrap()
+				.map(|active| active.id),
+			Some(acme)
+		);
+		let needed = OrganizationNeed::SingleSignOn {
+			provider: provider.clone(),
+			name: "Okta".into(),
+		};
+		let listed = app.auth.my_organizations(&by_code).await.unwrap();
+		assert_eq!(listed[0].needs, Some(needed.clone()));
+		assert_eq!(app.auth.active_organization(&by_code).await.unwrap(), None);
+		assert!(matches!(
+			app.auth.choose_organization(&by_code, Some(acme)).await,
+			Err(AuthError::OrganizationPolicy(need)) if need == needed
+		));
+		assert!(matches!(
+			app.auth.members(&by_code, acme).await,
+			Err(AuthError::OrganizationPolicy(_))
+		));
+		let chose = code_browser
+			.post(
+				&app,
+				"/auth/session/organization",
+				json!({ "organization_id": acme }),
+			)
+			.await;
+		assert_eq!(chose.status(), StatusCode::FORBIDDEN);
+		let body = json_body(chose).await;
+		assert_eq!(body["error"], "organization_policy");
+		assert_eq!(
+			body["message"],
+			"this organization asks you to sign in with Okta"
+		);
+		let list = json_body(
+			code_browser
+				.call(&app, "GET", "/auth/organizations", json!(null))
+				.await,
+		)
+		.await;
+		assert_eq!(
+			list[0]["needs"],
+			json!({ "kind": "single_sign_on", "provider": provider, "name": "Okta" })
+		);
+
+		// The sign-in screen offers only it for an address there.
+		let route = app
+			.auth
+			.sso_for_email("carol@acme.com")
+			.await
+			.unwrap()
+			.unwrap();
+		assert!(route.required);
+
+		// Ada's session from before her second step can't come in; the one
+		// after it can, without the identity provider.
+		assert_eq!(
+			app.auth.organization_needs(&ada, acme).await.unwrap(),
+			Some(OrganizationNeed::SecondStep { enrolled: true })
+		);
+		assert_eq!(
+			app.auth.organization_needs(&stepped, acme).await.unwrap(),
+			None
+		);
+
+		// While it's off, nothing is asked of anyone.
+		let off = SaveSsoConnection {
+			enabled: false,
+			client_secret: None,
+			..okta()
+		};
+		app.auth
+			.save_organization_sso(&stepped, acme, &off, &request())
+			.await
+			.unwrap();
+		assert_eq!(
+			app.auth.organization_needs(&by_code, acme).await.unwrap(),
+			None
+		);
+		assert!(
+			app.auth
+				.sso_for_email("ada@acme.com")
+				.await
+				.unwrap()
+				.is_none()
+		);
+
+		// Asking for it needs it on, and the change is in the trail.
+		let why = refused(
+			app.auth
+				.set_organization_policy(&stepped, acme, &asking, &request())
+				.await,
+		);
+		assert!(why.contains("turn on single sign-on"), "{why}");
+		let changed = Event::query()
+			.filter(|event| {
+				event.account_id.eq(Some(ada.account))
+					& event.kind.eq(EventKind::OrganizationPolicyChanged)
+			})
+			.count(&db.system("test: events"))
+			.await
+			.unwrap();
+		assert_eq!(changed, 1);
 	}
 }
 

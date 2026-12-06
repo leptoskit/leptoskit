@@ -2037,6 +2037,10 @@ fn article_with(role: &str) -> String {
 	format!("{} {lower}", if vowel { "an" } else { "a" })
 }
 
+#[allow(
+	clippy::too_many_lines,
+	reason = "a line of words for each kind of event"
+)]
 fn activity(kind: EventKind, detail: Option<&str>) -> String {
 	let detail = detail.filter(|detail| !detail.trim().is_empty());
 	// Words without the detail, or with it.
@@ -2188,5 +2192,10 @@ fn activity(kind: EventKind, detail: Option<&str>) -> String {
 		EventKind::SsoTested => either("Tested an organization's single sign-on", &|name| {
 			format!("Tested single sign-on for {name}")
 		}),
+		EventKind::OrganizationPolicyChanged => {
+			either("Changed how an organization's members sign in", &|name| {
+				format!("Changed how members of {name} sign in")
+			})
+		}
 	}
 }

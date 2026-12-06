@@ -670,6 +670,7 @@ impl Auth {
 			provider: provider_id(owned.organization_id),
 			name: connection.name,
 			organization: organization.name,
+			required: organization.require_sso,
 		}))
 	}
 
