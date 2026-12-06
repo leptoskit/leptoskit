@@ -1726,6 +1726,25 @@ pub struct AccountOverview {
 	/// What happened to it lately, newest first: the first page of
 	/// `GET /auth/operator/accounts/{id}/activity`.
 	pub activity: Vec<Activity>,
+	/// The organizations it's in, the oldest membership first: none when
+	/// the app has none.
+	#[serde(default)]
+	pub organizations: Vec<AccountOrganization>,
+}
+
+/// One of an account's organizations, as an operator sees it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountOrganization {
+	/// The organization.
+	pub id: Id<crate::Organization>,
+	/// What addresses call it, such as `acme`.
+	pub slug: String,
+	/// What people call it.
+	pub name: String,
+	/// The account's role in it, such as `owner`.
+	pub role: String,
+	/// When the account joined it.
+	pub joined_at: Timestamp,
 }
 
 /// The body of `POST /auth/operator/accounts/{id}/disable`.
@@ -1748,6 +1767,72 @@ pub struct ImpersonationLink {
 	pub url: String,
 	/// When the link stops working, a minute after it was made.
 	pub expires_at: Timestamp,
+}
+
+/// The query of `GET /auth/operator/organizations`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct OrganizationSearch {
+	/// What to look for: part of an organization's name or slug, or its
+	/// ID. Empty lists the newest organizations.
+	#[serde(default)]
+	pub q: String,
+	/// The last organization the previous page listed, for the next page.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub before: Option<Id<crate::Organization>>,
+}
+
+/// An organization, as an operator's search lists it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrganizationSummary {
+	/// The organization.
+	pub id: Id<crate::Organization>,
+	/// What addresses call it, such as `acme`.
+	pub slug: String,
+	/// What people call it.
+	pub name: String,
+	/// Its logo, as an `https` address.
+	#[serde(default)]
+	pub image_url: Option<String>,
+	/// How many people are in it.
+	pub members: u64,
+	/// When it was made.
+	pub created_at: Timestamp,
+}
+
+/// Everything an operator sees about an organization, from
+/// `GET /auth/operator/organizations/{id}`: who's in it, who's invited, and
+/// how its people sign in.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OrganizationOverview {
+	/// The organization.
+	pub id: Id<crate::Organization>,
+	/// What addresses call it, such as `acme`.
+	pub slug: String,
+	/// What people call it.
+	pub name: String,
+	/// Its logo, as an `https` address.
+	#[serde(default)]
+	pub image_url: Option<String>,
+	/// When it was made.
+	pub created_at: Timestamp,
+	/// Who's in it, owners first, then by when they joined. `you` marks the
+	/// operator's own account.
+	pub members: Vec<MemberInfo>,
+	/// The invitations still waiting for an answer, newest first.
+	pub invitations: Vec<InvitationInfo>,
+	/// Its email domains, oldest first.
+	pub domains: Vec<DomainInfo>,
+	/// How its members must sign in to work in it.
+	pub policy: OrganizationPolicy,
+	/// Its single sign-on connection, once it has one.
+	#[serde(default)]
+	pub sso: Option<SsoConnectionInfo>,
+	/// Its directory sync, once it has one.
+	#[serde(default)]
+	pub directory: Option<DirectoryInfo>,
+	/// Its setup link for its IT admin, while one works.
+	#[serde(default)]
+	pub setup_link: Option<SetupLinkInfo>,
 }
 
 /// The header the platform hosting the app, such as LeptosKit Cloud, sends
@@ -1785,6 +1870,12 @@ pub enum PlatformOperation {
 	Impersonate,
 	/// End every session an account has.
 	SignOut,
+	/// Change a member's role in an organization, or take them out of it.
+	ManageMembers,
+	/// Make an organization's setup link for its IT admin, or end it.
+	ManageSetupLinks,
+	/// Delete an organization.
+	DeleteOrganization,
 }
 
 /// The claims of a platform's token, in [`PLATFORM_HEADER`]: signed by the

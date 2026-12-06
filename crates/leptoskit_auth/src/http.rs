@@ -223,12 +223,15 @@ impl Auth {
 	/// | `POST /auth/wallets/update`          | label, public, signs in ([`UpdateWallet`])          |
 	/// | `POST /auth/wallets/unlink`          | unlinks one ([`UnlinkWallet`])                      |
 	/// | `POST /auth/wallets/sign-in/…`       | signs in: `options`, then it ([`WalletSignIn`])     |
-	/// | `GET /auth/operator/summary`         | the app's sign-in at a glance ([`AuthSummary`])    |
-	/// | `GET /auth/operator/accounts`        | an operator's search ([`AccountSummary`])          |
-	/// | `GET /auth/operator/accounts/{id}`   | an account, to an operator ([`AccountOverview`])   |
+	/// | `GET /auth/operator/summary`         | the app's sign-in at a glance ([`AuthSummary`](crate::AuthSummary)) |
+	/// | `GET /auth/operator/accounts`        | an operator's search ([`AccountSummary`](crate::AccountSummary)) |
+	/// | `GET /auth/operator/accounts/{id}`   | an account, to an operator ([`AccountOverview`](crate::AccountOverview)) |
 	/// | `GET /auth/operator/accounts/{id}/…` | `activity`, a page at a time ([`Activity`])        |
-	/// | `POST /auth/operator/…/{id}/disable` | disables one ([`DisableAccount`])                  |
+	/// | `POST /auth/operator/…/{id}/disable` | disables one ([`DisableAccount`](crate::DisableAccount)) |
 	/// | `POST /auth/operator/…/{id}/…`       | `enable`, `unlock`, `reset-two-step`, `sign-out`, `delete` |
+	/// | `GET /auth/operator/organizations`   | finds organizations ([`OrganizationSummary`](crate::OrganizationSummary)) |
+	/// | `GET /auth/operator/organizations/{id}` | one, to an operator ([`OrganizationOverview`](crate::OrganizationOverview)) |
+	/// | `POST /auth/operator/organizations/{id}/…` | `members/{account}/role`, `members/{account}/remove`, `setup-link`, `setup-link/revoke`, `delete` |
 	///
 	/// The routes a way to sign in needs exist only while
 	/// [`AuthBuilder::sign_in_methods`](crate::AuthBuilder::sign_in_methods)
@@ -1345,6 +1348,80 @@ async fn operator_impersonate(
 	request: RequestInfo,
 ) -> Result<Json<crate::ImpersonationLink>, AuthError> {
 	Ok(Json(operator.impersonate(account, &request).await?))
+}
+
+#[cfg(feature = "organizations")]
+async fn operator_organizations(
+	AsOperator(operator): AsOperator,
+	Query(query): Query<crate::OrganizationSearch>,
+) -> Result<Json<Vec<crate::OrganizationSummary>>, AuthError> {
+	Ok(Json(
+		operator
+			.search_organizations(&query.q, query.before)
+			.await?,
+	))
+}
+
+#[cfg(feature = "organizations")]
+async fn operator_organization(
+	AsOperator(operator): AsOperator,
+	Path(id): Path<Id<crate::Organization>>,
+) -> Result<Json<crate::OrganizationOverview>, AuthError> {
+	Ok(Json(operator.organization_overview(id).await?))
+}
+
+#[cfg(feature = "organizations")]
+async fn operator_set_member_role(
+	AsOperator(operator): AsOperator,
+	Path((id, account)): Path<(Id<crate::Organization>, Id<Account>)>,
+	request: RequestInfo,
+	Json(body): Json<crate::ChangeRole>,
+) -> Result<Json<crate::MemberInfo>, AuthError> {
+	Ok(Json(
+		operator
+			.set_member_role(id, account, &body.role, &request)
+			.await?,
+	))
+}
+
+#[cfg(feature = "organizations")]
+async fn operator_remove_member(
+	AsOperator(operator): AsOperator,
+	Path((id, account)): Path<(Id<crate::Organization>, Id<Account>)>,
+	request: RequestInfo,
+) -> Result<StatusCode, AuthError> {
+	operator.remove_member(id, account, &request).await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(feature = "organizations")]
+async fn operator_create_setup_link(
+	AsOperator(operator): AsOperator,
+	Path(id): Path<Id<crate::Organization>>,
+	request: RequestInfo,
+	Json(body): Json<crate::CreateSetupLink>,
+) -> Result<Json<crate::SetupLinkMade>, AuthError> {
+	Ok(Json(operator.create_setup_link(id, &body, &request).await?))
+}
+
+#[cfg(feature = "organizations")]
+async fn operator_revoke_setup_link(
+	AsOperator(operator): AsOperator,
+	Path(id): Path<Id<crate::Organization>>,
+	request: RequestInfo,
+) -> Result<StatusCode, AuthError> {
+	operator.revoke_setup_link(id, &request).await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(feature = "organizations")]
+async fn operator_delete_organization(
+	AsOperator(operator): AsOperator,
+	Path(id): Path<Id<crate::Organization>>,
+	request: RequestInfo,
+) -> Result<StatusCode, AuthError> {
+	operator.delete_organization(id, &request).await?;
+	Ok(StatusCode::NO_CONTENT)
 }
 
 /// Follows an operator's link: the browser, signed in as the operator,
@@ -2872,6 +2949,9 @@ fn rpc_error(error: &AuthError) -> leptoskit_rpc::Error {
 /// The `/auth/organizations` and `/auth/invitations` routes.
 /// The `/auth/operator` routes, and following an operator's link.
 fn operator_routes(router: Router<Auth>) -> Router<Auth> {
+	#[cfg(feature = "organizations")]
+	let router = operator_organization_routes(router);
+
 	router
 		.route("/auth/operator/accounts", get(operator_search))
 		.route("/auth/operator/accounts/{id}", get(operator_overview))
@@ -2900,6 +2980,38 @@ fn operator_routes(router: Router<Auth>) -> Router<Auth> {
 			post(operator_impersonate),
 		)
 		.route("/auth/impersonate", get(impersonate))
+}
+
+/// What operators do to organizations, which answer as unsupported when
+/// the app has none.
+#[cfg(feature = "organizations")]
+fn operator_organization_routes(router: Router<Auth>) -> Router<Auth> {
+	router
+		.route("/auth/operator/organizations", get(operator_organizations))
+		.route(
+			"/auth/operator/organizations/{id}",
+			get(operator_organization),
+		)
+		.route(
+			"/auth/operator/organizations/{id}/members/{account}/role",
+			post(operator_set_member_role),
+		)
+		.route(
+			"/auth/operator/organizations/{id}/members/{account}/remove",
+			post(operator_remove_member),
+		)
+		.route(
+			"/auth/operator/organizations/{id}/setup-link",
+			post(operator_create_setup_link),
+		)
+		.route(
+			"/auth/operator/organizations/{id}/setup-link/revoke",
+			post(operator_revoke_setup_link),
+		)
+		.route(
+			"/auth/operator/organizations/{id}/delete",
+			post(operator_delete_organization),
+		)
 }
 
 #[cfg(feature = "organizations")]

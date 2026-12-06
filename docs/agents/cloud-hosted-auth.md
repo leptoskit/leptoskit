@@ -47,7 +47,7 @@ Any change needs a sign-in within the last 5 minutes, as the admin asks today. A
 Each step is its own PR:
 
 1. ~~auth: platform operator tokens and the actor's name~~ (feature `platform`: `AuthBuilder::platform`, `LEPTOSKIT_PLATFORM_ISSUER`, `LEPTOSKIT_PLATFORM_AUDIENCE` and `LEPTOSKIT_PLATFORM_NAME`; tokens in the `leptoskit-platform` header, of type `lk-platform+jwt`, signed with a key from the issuer's discovery document, for one deployment and one operation, used once through the rate limiter, five minutes at most; `actor_name` on events and `impersonator_name` on sessions; one migration, demo format 26).
-2. auth: operators get organizations, paging, sign out everywhere, and the settings summary.
+2. ~~auth: operators get organizations, paging, sign out everywhere, and the settings summary~~ (#1358: `Operator::search_before`, `sign_out_everywhere`, `summary` and `PlatformOperation::SignOut`; then `search_organizations`, `organization_overview`, `set_member_role`, `remove_member`, `create_setup_link`, `revoke_setup_link` and `delete_organization` under `/auth/operator/organizations`, with `PlatformOperation::ManageMembers`, `ManageSetupLinks` and `DeleteOrganization`, and `AccountOverview::organizations`; no schema change).
 3. auth_ui: operator drop-ins (Users, User, Organizations, Organization), moved from the admin, and the admin switches to them.
 4. Cloud: each release gets the issuer and environment ID; the control plane gains `users` operations that pass calls through, with permissions, audit and the fresh sign-in.
 5. Cloud console: the environment frame (project overview and an environment switch).

@@ -210,7 +210,7 @@ impl Operator {
 			reason = "only someone acting for a platform is refused"
 		)
 	)]
-	fn permits(&self, operation: crate::PlatformOperation) -> Result<()> {
+	pub(crate) fn permits(&self, operation: crate::PlatformOperation) -> Result<()> {
 		match &self.acting {
 			Acting::Account { .. } => {
 				let _ = operation;
@@ -345,6 +345,10 @@ impl Operator {
 			until: row.disabled_until,
 		});
 		let now = leptoskit_db::now();
+		#[cfg(feature = "organizations")]
+		let organizations = auth.account_organizations(account).await?;
+		#[cfg(not(feature = "organizations"))]
+		let organizations = Vec::new();
 
 		Ok(AccountOverview {
 			id: row.id,
@@ -359,6 +363,7 @@ impl Operator {
 			wallets: auth.wallets(account).await?,
 			devices: auth.devices_of(account, None).await?,
 			activity: auth.operator_activity(account, None).await?,
+			organizations,
 		})
 	}
 
@@ -611,6 +616,40 @@ impl Operator {
 		Ok(ImpersonationLink { url, expires_at })
 	}
 
+	/// Checks the operator may do `operation` now, to something other than
+	/// an account, and returns `request` with them as its actor.
+	#[cfg_attr(
+		not(feature = "organizations"),
+		allow(dead_code, reason = "organizations are what else they change")
+	)]
+	pub(crate) async fn may_do(
+		&self,
+		operation: crate::PlatformOperation,
+		request: &RequestInfo,
+	) -> Result<RequestInfo> {
+		self.permits(operation)?;
+		self.fresh().await?;
+		Ok(self.acting_on(request))
+	}
+
+	/// `request`, with the operator as its actor.
+	fn acting_on(&self, request: &RequestInfo) -> RequestInfo {
+		RequestInfo {
+			actor: self.account(),
+			actor_name: self.platform_name().map(str::to_owned),
+			..request.clone()
+		}
+	}
+
+	/// The app's auth.
+	#[cfg_attr(
+		not(feature = "organizations"),
+		allow(dead_code, reason = "organizations read through it")
+	)]
+	pub(crate) const fn auth(&self) -> &Auth {
+		&self.auth
+	}
+
 	/// Checks the operator may do `operation` to `account` now, and returns
 	/// `request` with them as its actor.
 	async fn may_change(
@@ -632,11 +671,7 @@ impl Operator {
 			));
 		}
 
-		Ok(RequestInfo {
-			actor: self.account(),
-			actor_name: self.platform_name().map(str::to_owned),
-			..request.clone()
-		})
+		Ok(self.acting_on(request))
 	}
 
 	/// Whether the operator proved who they are recently enough to change
@@ -680,6 +715,10 @@ impl Operator {
 impl Auth {
 	/// Whether passkeys work here: the `passkey` feature and an origin with
 	/// a host name, which is the relying party.
+	#[cfg_attr(
+		not(feature = "passkey"),
+		allow(clippy::unused_self, reason = "without passkeys, none work")
+	)]
 	fn passkeys_ready(&self) -> bool {
 		#[cfg(feature = "passkey")]
 		{

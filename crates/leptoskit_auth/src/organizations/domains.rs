@@ -89,6 +89,14 @@ impl Auth {
 	) -> Result<Vec<DomainInfo>> {
 		self.authority(me, organization, MANAGE_DOMAINS, Some(Part::Domains))
 			.await?;
+		self.domains_of(organization).await
+	}
+
+	/// `organization`'s email domains, oldest first.
+	pub(super) async fn domains_of(
+		&self,
+		organization: Id<Organization>,
+	) -> Result<Vec<DomainInfo>> {
 		let rows = OrganizationDomain::query()
 			.filter(|row| row.organization_id.eq(organization))
 			.order_by(|row| row.created_at.asc())

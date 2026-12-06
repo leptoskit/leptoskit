@@ -337,14 +337,27 @@ impl Auth {
 
 	/// `organization`'s directory sync as those who set it up see it.
 	async fn directory_of(&self, organization: Id<Organization>) -> Result<OrganizationDirectory> {
-		let db = &self.inner.db;
 		let base_url = self.scim_base_url(organization)?;
-		let domains = owned_domains(db, organization).await?;
+		let domains = owned_domains(&self.inner.db, organization).await?;
+
+		Ok(OrganizationDirectory {
+			base_url,
+			domains,
+			directory: self.directory_info(organization).await?,
+		})
+	}
+
+	/// `organization`'s directory, once it has one.
+	pub(super) async fn directory_info(
+		&self,
+		organization: Id<Organization>,
+	) -> Result<Option<DirectoryInfo>> {
+		let db = &self.inner.db;
 		let row = ScimDirectory::query()
 			.filter(|directory| directory.organization_id.eq(organization))
 			.first(db)
 			.await?;
-		let directory = match row {
+		Ok(match row {
 			Some(row) => {
 				let users = ScimUser::query()
 					.filter(|user| user.directory_id.eq(row.id))
@@ -365,12 +378,6 @@ impl Auth {
 				})
 			}
 			None => None,
-		};
-
-		Ok(OrganizationDirectory {
-			base_url,
-			domains,
-			directory,
 		})
 	}
 
