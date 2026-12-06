@@ -300,6 +300,7 @@ leptoskit_macros = { path = "crates/leptoskit_macros", version = "0.4.0" }
 leptoskit_mcp = { path = "crates/leptoskit_mcp", version = "0.4.0" }
 leptoskit_mcp_codegen = { path = "crates/leptoskit_mcp_codegen", version = "0.4.0" }
 leptoskit_mcp_macros = { path = "crates/leptoskit_mcp_macros", version = "0.4.0" }
+leptoskit_mcp_ui = { path = "crates/leptoskit_mcp_ui", version = "0.4.0" }
 leptoskit_native = { path = "crates/leptoskit_native", version = "0.4.0" }
 leptoskit_notifications = { path = "crates/leptoskit_notifications", version = "0.4.0" }
 leptoskit_platform = { path = "crates/leptoskit_platform", version = "0.4.0" }

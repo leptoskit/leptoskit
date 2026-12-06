@@ -1,0 +1,32 @@
+[package]
+name = "leptoskit_mcp_ui"
+version = "0.4.0"
+authors.workspace = true
+categories = ["gui", "authentication", "web-programming"]
+edition.workspace = true
+homepage.workspace = true
+keywords = ["leptoskit", "mcp", "ai", "oauth", "ui"]
+license.workspace = true
+readme = "readme.md"
+repository.workspace = true
+rust-version.workspace = true
+description = "Drop-in builder UI components for connecting external AI assistants (ConnectAi), managing OAuth + PAT grants (ConnectedAiApps), and creating scoped Personal Access Tokens (PersonalAccessTokens)."
+
+[dependencies]
+base64 = { workspace = true }
+leptoskit_auth = { workspace = true, features = ["client"] }
+leptoskit_auth_ui = { workspace = true, features = ["idp"] }
+leptoskit_idp = { workspace = true, features = ["client"] }
+leptoskit_mcp = { workspace = true }
+leptoskit_native = { workspace = true }
+leptoskit_query = { workspace = true }
+leptoskit_reactive = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+url = { workspace = true }
+
+[dev-dependencies]
+leptoskit_testing = { workspace = true }
+
+[lints]
+workspace = true

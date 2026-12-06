@@ -5374,6 +5374,7 @@ dependencies = [
  "leptoskit_l10n",
  "leptoskit_macros",
  "leptoskit_mcp",
+ "leptoskit_mcp_ui",
  "leptoskit_native",
  "leptoskit_notifications",
  "leptoskit_plugin",
@@ -6630,6 +6631,24 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "leptoskit_mcp_ui"
+version = "0.4.0"
+dependencies = [
+ "base64 0.22.1",
+ "leptoskit_auth",
+ "leptoskit_auth_ui",
+ "leptoskit_idp",
+ "leptoskit_mcp",
+ "leptoskit_native",
+ "leptoskit_query",
+ "leptoskit_reactive",
+ "leptoskit_testing",
+ "serde",
+ "serde_json",
+ "url",
 ]
 
 [[package]]

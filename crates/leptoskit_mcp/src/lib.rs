@@ -86,6 +86,7 @@ pub use levels::AccessLevels;
 pub use levels::LevelDescriptor;
 pub use levels::LevelInfo;
 pub use levels::LevelSet;
+pub use manifest::ConnectMetadata;
 pub use manifest::MANIFEST_VERSION;
 pub use manifest::ManifestPrompt;
 pub use manifest::ManifestResource;
@@ -153,22 +154,33 @@ pub use server::spec;
 pub use tables::__LEPTOSKIT_PACK;
 pub use tables::*;
 
-/// Support items referenced by `leptoskit_mcp_macros`. Not public API.
-#[cfg(feature = "server")]
+/// Support items referenced by `leptoskit_mcp_macros` and [`levels!`]. Not public API.
 #[doc(hidden)]
 pub mod __private {
-	pub use inventory;
+	pub use leptoskit_rpc;
 	pub use schemars;
 	pub use serde;
 
+	#[cfg(feature = "server")]
 	pub use crate::registry::PromptArgDescriptor;
+	#[cfg(feature = "server")]
 	pub use crate::registry::PromptDescriptor;
+	#[cfg(feature = "server")]
 	pub use crate::registry::ResourceDescriptor;
+	#[cfg(feature = "server")]
 	pub use crate::registry::RpcToolOverlay;
+	#[cfg(feature = "server")]
 	pub use crate::registry::StandaloneToolDescriptor;
+	#[cfg(feature = "server")]
 	pub use crate::registry::decode_args;
+	#[cfg(feature = "server")]
 	pub use crate::registry::parse_optional_prompt_arg;
+	#[cfg(feature = "server")]
 	pub use crate::registry::parse_required_prompt_arg;
+	#[cfg(feature = "server")]
 	pub use crate::registry::parse_uri_param;
+	#[cfg(feature = "server")]
 	pub use crate::registry::schema_for;
+	#[cfg(feature = "server")]
+	pub use inventory;
 }

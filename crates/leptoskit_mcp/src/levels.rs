@@ -298,9 +298,9 @@ macro_rules! __levels_impl {
 			}
 		}
 
-		impl ::leptoskit_rpc::Scopes for $name {
-			const ALL: &'static [::leptoskit_rpc::ScopeInfo] = &[
-				$(::leptoskit_rpc::ScopeInfo {
+		impl $crate::__private::leptoskit_rpc::Scopes for $name {
+			const ALL: &'static [$crate::__private::leptoskit_rpc::ScopeInfo] = &[
+				$($crate::__private::leptoskit_rpc::ScopeInfo {
 					name: $scope,
 					docs: ::core::concat!($($doc_lit, "\n",)*),
 				},)+

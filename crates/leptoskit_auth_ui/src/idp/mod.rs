@@ -13,6 +13,7 @@ use leptoskit_native::components::Text;
 use leptoskit_native::components::View;
 
 pub use self::consent::Consent;
+pub use self::consent::ConsentAccessLevel;
 pub(crate) use self::consent::ConsentState;
 pub use self::device::DeviceCode;
 pub(crate) use self::device::DeviceState;

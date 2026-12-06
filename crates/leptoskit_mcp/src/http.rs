@@ -307,21 +307,21 @@ async fn handle_connect_metadata(State(server): State<Server>, headers: HeaderMa
 		|origin| format!("{origin}{}", manifest.path),
 	);
 
-	Json(json!({
-		"name": manifest.name,
-		"title": manifest.title,
-		"version": manifest.version,
-		"description": manifest.description,
-		"endpoint": endpoint,
-		"path": manifest.path,
-		"protocolVersion": manifest.protocol_version,
-		"supportedVersions": manifest.supported_versions,
-		"authMode": manifest.auth_mode,
-		"patEnabled": server.inner.auth_mode.uses_pat(),
-		"oauthEnabled": server.inner.auth_mode.uses_idp(),
-		"levels": manifest.levels,
-		"toolCount": manifest.tools.len(),
-	}))
+	Json(crate::manifest::ConnectMetadata {
+		name: manifest.name,
+		title: manifest.title,
+		version: manifest.version,
+		description: manifest.description,
+		endpoint,
+		path: manifest.path,
+		protocol_version: manifest.protocol_version,
+		supported_versions: manifest.supported_versions,
+		auth_mode: manifest.auth_mode,
+		pat_enabled: server.inner.auth_mode.uses_pat(),
+		oauth_enabled: server.inner.auth_mode.uses_idp(),
+		levels: manifest.levels,
+		tool_count: manifest.tools.len(),
+	})
 	.into_response()
 }
 
