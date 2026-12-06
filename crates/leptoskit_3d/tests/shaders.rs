@@ -183,7 +183,7 @@ fn fs_custom(@location(0) n: vec3<f32>, @location(1) v: vec3<f32>) -> @location(
 			&[],
 		)
 		.expect("custom composable shader compiles");
-	let shaders: [(&str, &str); 7] = [
+	let shaders: [(&str, &str); 11] = [
 		("post.wgsl", leptoskit_3d::post_shader_source()),
 		("clustered.wgsl", leptoskit_3d::clustered_shader_source()),
 		("shadow_csm.wgsl", leptoskit_3d::csm_shader_source()),
@@ -192,6 +192,10 @@ fn fs_custom(@location(0) n: vec3<f32>, @location(1) v: vec3<f32>) -> @location(
 			"compute_skin.wgsl",
 			leptoskit_3d::compute_skin_shader_source(),
 		),
+		("cull_hiz.wgsl", leptoskit_3d::cull_hiz_shader_source()),
+		("visbuffer.wgsl", leptoskit_3d::visbuffer_shader_source()),
+		("taa_ss.wgsl", leptoskit_3d::taa_ss_shader_source()),
+		("particles.wgsl", leptoskit_3d::particles_shader_source()),
 		("shader_forward_plus.wgsl", &forward_plus),
 		("custom_registry.wgsl", &custom_pbr.wgsl),
 	];

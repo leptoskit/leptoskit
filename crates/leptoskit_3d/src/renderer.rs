@@ -2498,6 +2498,37 @@ impl Renderer {
 			None
 		}
 	}
+
+	/// Captures a live structured diagnostic snapshot of this 3D renderer
+	/// (render tier, frame draw/triangle stats, compiled render-graph passes,
+	/// active lights/shadows/HDR state, camera position, and GPU capabilities)
+	/// for `devtools` and MCP tooling.
+	#[must_use]
+	pub fn inspect_snapshot(&self) -> crate::world_systems::SceneInspectorSnapshot {
+		let caps = self.gpu.capabilities();
+		let tier = match caps.tier {
+			leptoskit_gpu::RenderTier::Modern => "modern",
+			leptoskit_gpu::RenderTier::Compat => "compat",
+		};
+		let (view_mat, _) = self.world.camera.matrices(1.0);
+		let camera_position = view_mat.inverse().w_axis.truncate().to_array();
+		crate::world_systems::SceneInspectorSnapshot {
+			render_tier: tier,
+			draws: self.stats.draws,
+			instances: self.stats.instances,
+			triangles: self.stats.triangles,
+			node_count: self.world.nodes.len(),
+			punctual_light_count: self.world.settings.punctual_lights.len(),
+			shadows_enabled: self.world.settings.shadows.enabled,
+			hdr_post_active: self.world.settings.post_process.is_active(),
+			camera_position,
+			render_graph_passes: self.last_profile.pass_names.clone(),
+			supports_compute: caps.supports_compute,
+			supports_multi_draw_indirect: caps.supports_multi_draw_indirect,
+			supports_texture_binding_array: caps.supports_texture_binding_array,
+			supports_timestamps: caps.supports_timestamps,
+		}
+	}
 }
 
 fn active_globals_bg<'a>(
