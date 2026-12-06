@@ -109,6 +109,7 @@
 - [Signing a release](guide/24-signing.md)
 - [Publishing to the stores](guide/24-publishing.md)
 - [Sign in with your app](guide/25-sign-in-with-your-app.md)
+- [Connect AI agents with MCP](guide/43-mcp.md)
 
 # Reference
 

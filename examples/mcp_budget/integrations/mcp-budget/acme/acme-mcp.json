@@ -1,0 +1,8 @@
+{
+  "name": "mcp-budget",
+  "title": "MCP Budget",
+  "version": "0.1.0",
+  "vendor": "Acme Assistant",
+  "endpoint": "https://budget.example.com/mcp",
+  "homepage": "https://budget.example.com"
+}

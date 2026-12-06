@@ -35,6 +35,7 @@ members = [
 	"examples/huddle/load",
 	"examples/huddle/macos",
 	"examples/islands",
+	"examples/mcp_budget",
 	"examples/notifications_guest",
 	"examples/observatory",
 	"examples/opencode",

@@ -1,0 +1,60 @@
+#:schema https://leptoskit.dev/schemas/leptoskit.v0.schema.json
+
+schema_version = 0
+
+[app]
+name = "mcp-budget"
+version = "0.1.0"
+platforms = ["web", "ios", "android", "macos", "windows", "linux"]
+render = "csr"
+
+[lint]
+markup = "builder"
+
+[auth]
+app_name = "MCP Budget"
+origin = "https://budget.example.com"
+keys_env = "AUTH_ENCRYPTION_KEYS"
+
+[auth.idp]
+consent_page = "/consent"
+client_documents = true
+dynamic_registration = true
+
+[mcp]
+path = "/mcp"
+title = "MCP Budget"
+description = "Envelope budgeting app with hierarchical AI access levels, confirmations, tasks, interactive cards, and portable multi-provider plugins."
+expose = "annotated"
+auth = "none"
+scope_visibility = "filtered"
+apps = true
+tasks = true
+events = true
+
+[mcp.plugins]
+out = "integrations"
+homepage = "https://budget.example.com"
+repository = "https://github.com/leptoskit/leptoskit"
+license = "MIT"
+providers = [
+	"claude",
+	"claude-desktop",
+	"chatgpt",
+	"gemini",
+	"grok",
+	"muse",
+	"cursor",
+	"vscode",
+	"registry",
+	"generic",
+	"acme",
+]
+
+[mcp.plugins.custom.acme]
+name = "Acme Assistant"
+template = "plugin-templates/acme/acme-mcp.json"
+manifest_path = "acme/acme-mcp.json"
+
+[mcp.plugins.custom.acme.options]
+vendor = "Acme Assistant"

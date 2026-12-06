@@ -1,0 +1,8 @@
+{
+  "name": "{{name}}",
+  "title": "{{title}}",
+  "version": "{{version}}",
+  "vendor": "{{option.vendor}}",
+  "endpoint": "{{endpoint}}",
+  "homepage": "{{homepage}}"
+}

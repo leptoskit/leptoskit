@@ -8511,6 +8511,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4facc753ae494aeb6e3c22f839b158aebd4f9270f55cd3c79906c45476c47ab4"
 
 [[package]]
+name = "mcp_budget_example"
+version = "0.4.0"
+dependencies = [
+ "leptoskit",
+ "leptoskit_auth_ui",
+ "leptoskit_config",
+ "leptoskit_idp",
+ "leptoskit_mcp",
+ "leptoskit_mcp_codegen",
+ "leptoskit_mcp_ui",
+ "leptoskit_native",
+ "leptoskit_query",
+ "leptoskit_reactive",
+ "leptoskit_testing",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "md-5"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
