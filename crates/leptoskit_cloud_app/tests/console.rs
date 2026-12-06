@@ -548,6 +548,16 @@ async fn signed_in_pages_render_with_their_status() {
 			format!("/{personal}/notes/production"),
 			"Nothing has shipped to production yet.",
 		),
+		(
+			format!("/{personal}/notes/production/users"),
+			"Nothing has shipped to production yet, so its app has no users or organisations to \
+			 show.",
+		),
+		(
+			format!("/{personal}/notes/production/organizations"),
+			"Nothing has shipped to production yet, so its app has no users or organisations to \
+			 show.",
+		),
 	] {
 		let page = app.get(&path, cookie).await;
 		page.expect(200).shows(shows);
@@ -557,6 +567,7 @@ async fn signed_in_pages_render_with_their_status() {
 	for path in [
 		format!("/{personal}/missing"),
 		format!("/{personal}/notes/nope"),
+		format!("/{personal}/notes/nope/users"),
 	] {
 		app.get(&path, cookie).await.expect(404).shows("Not here.");
 	}

@@ -26,6 +26,9 @@ expression: "readable(desktop.palette(Appearance::Dark))"
 "staging"                                    #ff5a73 on #16111f  6.14
 "pr-81"                                      #c9c0d0 on #251e30  9.13
 "pr-80"                                      #c9c0d0 on #251e30  9.13
+"Overview"                                   #f4efe8 on #251e30 14.05
+"Users"                                      #c9c0d0 on #16111f 10.52
+"Organisations"                              #c9c0d0 on #16111f 10.52
 "Now running"                                #f4efe8 on #1d1726 15.26
 "Workings"                                   #5ef2c2 on #11302a 10.10
 "Nothing has shipped to staging yet."        #f4efe8 on #1d1726 15.26

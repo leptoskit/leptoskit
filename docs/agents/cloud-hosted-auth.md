@@ -51,7 +51,7 @@ Each step is its own PR:
 3. auth_ui: operator drop-ins (Users, User, Organizations, Organization), moved from the admin, and the admin switches to them.
 4. ~~Cloud: each release gets the issuer and environment ID; the control plane gains `users` operations that pass calls through, with permissions, audit and the fresh sign-in~~ (`LEPTOSKIT_PLATFORM_*` in every release; `/api/<org>/<project>/<env>/operator/…` passes the auth_ui operator screens' calls on with a two-minute token from `Idp::sign_jwt`; permissions `view_users`, `manage_users`, `manage_production_users`, `delete_users`; a reason for production impersonation in `ImpersonationReason`; audit actions `user.*` and `user_organization.*`, written before the call).
 5. ~~Cloud console: the environment frame (project overview and an environment switch)~~ (`/<org>/<project>` lists the environments with their scale; `/<org>/<project>/<env>` sits in `routes/(console)/[org]/[project]/[env]/_layout.rs`, which `screens::environment::frame` draws: the project, the environment switch that keeps the page (`switch_href`), and a row of sections once there's more than the overview; the overview shows what the cluster last reported and the scale).
-6. Cloud console: the Users and Organizations sections.
+6. ~~Cloud console: the Users and Organizations sections~~ (`/<org>/<project>/<env>/users`, `/users/<user>`, `/organizations` and `/organizations/<organization>` under the environment frame, drawn by `screens::users` with the `leptoskit_auth_ui` operator drop-ins at `operator_routes(..)`; sections show for roles with `view_users`; production impersonation asks why with `AskWhy::Required`). The overview card (item 4 above) follows.
 7. Later: `lk cloud users`.
 
 ## Decisions

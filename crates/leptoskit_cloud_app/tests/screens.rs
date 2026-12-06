@@ -51,6 +51,9 @@ use leptoskit_cloud_app::data::InFlight;
 use leptoskit_cloud_app::data::ShippingRelease;
 use leptoskit_cloud_app::data::Spend;
 use leptoskit_cloud_app::routes::Device;
+use leptoskit_cloud_app::routes::EnvOrganizations;
+use leptoskit_cloud_app::routes::EnvUser;
+use leptoskit_cloud_app::routes::EnvUsers;
 use leptoskit_cloud_app::routes::Invitations;
 use leptoskit_cloud_app::routes::Join;
 use leptoskit_cloud_app::routes::Navigation;
@@ -190,6 +193,9 @@ struct World {
 	/// What an environment's cluster said, by its organisation's slug and
 	/// its project's.
 	status: Option<(String, String, EnvironmentStatus)>,
+	/// An environment's app's users and organizations, as the cloud's
+	/// operator routes for it answer.
+	app: Option<AppLists>,
 	organizations: Option<Vec<OrganizationSummary>>,
 	device: Option<DeviceRequest>,
 	/// Whether the account panel's lists are in the cache.
@@ -216,6 +222,46 @@ enum Working {
 	InNone,
 	/// Ana's, under this slug and name.
 	In(&'static str, &'static str),
+}
+
+/// What an app's operator routes answer, through the cloud's.
+#[derive(Clone)]
+struct AppLists {
+	routes: String,
+	accounts: serde_json::Value,
+	account: serde_json::Value,
+	organizations: serde_json::Value,
+}
+
+impl AppLists {
+	fn fill(&self, client: &QueryClient) {
+		use leptoskit::auth::client;
+
+		client.set_query_data(
+			&client::operator_accounts(),
+			(
+				self.routes.clone(),
+				leptoskit::auth::AccountSearch::default(),
+			),
+			serde_json::from_value(self.accounts.clone()).expect("accounts"),
+		);
+		client.set_query_data(
+			&client::operator_account(),
+			(
+				self.routes.clone(),
+				serde_json::from_value(self.account["id"].clone()).expect("an ID"),
+			),
+			serde_json::from_value(self.account.clone()).expect("an account"),
+		);
+		client.set_query_data(
+			&client::operator_organizations(),
+			(
+				self.routes.clone(),
+				leptoskit::auth::OrganizationSearch::default(),
+			),
+			serde_json::from_value(self.organizations.clone()).expect("organizations"),
+		);
+	}
 }
 
 /// What the operator screen lists, as the server answers.
@@ -299,6 +345,10 @@ impl World {
 				}),
 				status.clone(),
 			);
+		}
+
+		if let Some(app) = &self.app {
+			app.fill(client);
 		}
 
 		if let Some(organizations) = &self.organizations {
@@ -3985,4 +4035,293 @@ fn a_project_or_environment_that_is_not_there_says_so() {
 		.tester
 		.get_by_text("There's no organisation at acme, or you can't see it.")
 		.expect("no such organisation");
+}
+
+/// Bo, one of the notes app's users.
+const BO: &str = "00000000-0000-4000-8000-0000000000b0";
+
+/// The notes app's users and organizations in `env`, as the cloud passes
+/// them on.
+fn notes_app(env: &str) -> AppLists {
+	AppLists {
+		routes: format!("/api/ana/notes/{env}/operator"),
+		accounts: json!([
+			{
+				"id": BO,
+				"email": "bo@example.com",
+				"created_at": "2026-11-21T09:00:00Z",
+				"disabled": false,
+				"locked": false,
+			},
+			{
+				"id": "00000000-0000-4000-8000-0000000000b1",
+				"email": "cy@example.com",
+				"created_at": "2026-11-20T09:00:00Z",
+				"disabled": true,
+				"locked": false,
+			},
+		]),
+		account: json!({
+			"id": BO,
+			"created_at": "2026-11-21T09:00:00Z",
+			"disabled": null,
+			"locked_until": null,
+			"operator": false,
+			"emails": [{
+				"id": "00000000-0000-4000-8000-0000000000a1",
+				"email": "bo@example.com",
+				"primary": true,
+				"verified_at": "2026-11-21T09:00:00Z",
+				"created_at": "2026-11-21T09:00:00Z",
+			}],
+			"mfa": { "totp": false, "recovery_codes": 0, "passkeys": 0, "password": false },
+			"passkeys": [],
+			"identities": [],
+			"wallets": [],
+			"devices": [],
+			"activity": [],
+			"organizations": [{
+				"id": "00000000-0000-4000-8000-0000000000c1",
+				"slug": "bakery",
+				"name": "Bo's Bakery",
+				"role": "member",
+				"joined_at": "2026-11-22T09:00:00Z",
+			}],
+		}),
+		organizations: json!([{
+			"id": "00000000-0000-4000-8000-0000000000c1",
+			"slug": "bakery",
+			"name": "Bo's Bakery",
+			"image_url": null,
+			"members": 3,
+			"created_at": "2026-11-22T09:00:00Z",
+		}]),
+	}
+}
+
+/// Ana's notes in `role`, with production running and its app's users.
+fn notes_users(role: &str) -> World {
+	World {
+		me: Some(me(&[organization("ana", "ana", true, role)])),
+		app: Some(notes_app("production")),
+		..ana_s_notes(Some(production_running()))
+	}
+}
+
+fn notes_users_in(env: &str) -> EnvUsers {
+	EnvUsers {
+		org: "ana".to_owned(),
+		project: "notes".to_owned(),
+		env: env.to_owned(),
+	}
+}
+
+#[test]
+fn an_environment_s_users_are_the_app_s_own() {
+	let world = notes_users("owner");
+	snapshot_screen("environment_users", |width| {
+		Screen::open(notes_users_in("production"), &world, width)
+	});
+
+	let mut screen = Screen::open(notes_users_in("production"), &world, DESKTOP);
+	let semantics = screen.semantics();
+	assert!(
+		semantics.contains("button \"Users\" [current=page]"),
+		"{semantics}"
+	);
+	assert_eq!(
+		href(&screen, "Organisations"),
+		"/ana/notes/production/organizations"
+	);
+	assert_eq!(
+		href(&screen, "Environment staging"),
+		"/ana/notes/staging/users",
+		"the switch keeps the section"
+	);
+
+	screen
+		.tester
+		.tap(&Finder::label("Open bo@example.com"))
+		.expect("each user opens");
+	assert_eq!(
+		screen.console.navigation().current(),
+		Route::EnvUser(EnvUser {
+			org: "ana".to_owned(),
+			project: "notes".to_owned(),
+			env: "production".to_owned(),
+			user: BO.to_owned(),
+		})
+	);
+}
+
+#[test]
+fn signing_in_as_a_production_user_waits_for_a_reason() {
+	let world = notes_users("admin");
+	let route = EnvUser {
+		org: "ana".to_owned(),
+		project: "notes".to_owned(),
+		env: "production".to_owned(),
+		user: BO.to_owned(),
+	};
+	let mut screen = Screen::open(route.clone(), &world, DESKTOP);
+	let semantics = screen.semantics();
+	assert!(
+		semantics.contains("button \"Users\" [current=page]"),
+		"{semantics}"
+	);
+	screen
+		.tester
+		.get_by_text("Member")
+		.expect("the app's own role, not the cloud's name for it");
+	assert_eq!(
+		href(&screen, "Environment staging"),
+		"/ana/notes/staging/users",
+		"another environment's app has its own users"
+	);
+
+	screen
+		.tester
+		.tap(&Finder::role(NativeKind::Button, "Sign in as them"))
+		.expect("ask to sign in as them");
+	screen.tester.pump();
+	screen
+		.tester
+		.get_by_text("Their activity and the audit log keep what you write.")
+		.expect("production asks why");
+	let go = screen
+		.tester
+		.find(&Finder::role(NativeKind::Button, "Sign in as them"))
+		.expect("the button");
+	assert_eq!(go.props.enabled, Some(false), "not without a reason");
+}
+
+#[test]
+fn signing_in_as_a_staging_user_asks_why_and_goes_on_without() {
+	let world = World {
+		app: Some(notes_app("staging")),
+		status: Some((
+			"ana".to_owned(),
+			"notes".to_owned(),
+			serde_json::from_value(json!({
+				"environment": "staging",
+				"cluster": "eu-central-1",
+				"hostname": "notes-ana-staging.apps.example.test",
+				"reported_at": null,
+				"processes": [],
+			}))
+			.expect("a status"),
+		)),
+		..notes_users("developer")
+	};
+	let mut screen = Screen::open(
+		EnvUser {
+			org: "ana".to_owned(),
+			project: "notes".to_owned(),
+			env: "staging".to_owned(),
+			user: BO.to_owned(),
+		},
+		&world,
+		DESKTOP,
+	);
+	assert!(
+		!screen.semantics().contains("As a developer"),
+		"a developer changes users outside production"
+	);
+	screen
+		.tester
+		.tap(&Finder::role(NativeKind::Button, "Sign in as them"))
+		.expect("ask to sign in as them");
+	screen.tester.pump();
+	screen
+		.tester
+		.get_by_text("Optional. Their activity and the audit log keep what you write.")
+		.expect("staging asks");
+	let go = screen
+		.tester
+		.find(&Finder::role(NativeKind::Button, "Sign in as them"))
+		.expect("the button");
+	assert_eq!(go.props.enabled, Some(true));
+}
+
+#[test]
+fn a_developer_sees_production_s_users_and_who_changes_them() {
+	let screen = Screen::open(
+		notes_users_in("production"),
+		&notes_users("developer"),
+		DESKTOP,
+	);
+	screen
+		.tester
+		.get_by_text(
+			"As a developer, you can see production's users. An owner or an admin can change them.",
+		)
+		.expect("who changes them");
+}
+
+#[test]
+fn a_viewer_does_not_see_the_app_s_users() {
+	let screen = Screen::open(
+		notes_users_in("production"),
+		&notes_users("viewer"),
+		DESKTOP,
+	);
+	let semantics = screen.semantics();
+	screen
+		.tester
+		.get_by_text(
+			"As a viewer of ana, you don't see the app's users. Owners, admins and developers do.",
+		)
+		.expect("says who does");
+	assert!(!semantics.contains("button \"Users\""), "{semantics}");
+	assert!(!semantics.contains("bo@example.com"), "{semantics}");
+}
+
+#[test]
+fn an_environment_with_nothing_shipped_has_no_users_to_show() {
+	let world = World {
+		status: Some((
+			"ana".to_owned(),
+			"notes".to_owned(),
+			serde_json::from_value(json!({
+				"environment": "staging",
+				"cluster": null,
+				"hostname": null,
+				"reported_at": null,
+				"processes": [],
+			}))
+			.expect("a status"),
+		)),
+		..notes_users("owner")
+	};
+	let screen = Screen::open(notes_users_in("staging"), &world, DESKTOP);
+	screen
+		.tester
+		.get_by_text(
+			"Nothing has shipped to staging yet, so its app has no users or organisations to show.",
+		)
+		.expect("nothing to show");
+	screen
+		.tester
+		.get_by_text("lk cloud deploy --environment staging")
+		.expect("how to ship");
+}
+
+#[test]
+fn an_environment_s_organisations_are_the_app_s_own() {
+	let world = notes_users("owner");
+	let route = EnvOrganizations {
+		org: "ana".to_owned(),
+		project: "notes".to_owned(),
+		env: "production".to_owned(),
+	};
+	snapshot_screen("environment_organizations", |width| {
+		Screen::open(route.clone(), &world, width)
+	});
+	let screen = Screen::open(route, &world, DESKTOP);
+	let semantics = screen.semantics();
+	assert!(
+		semantics.contains("button \"Organisations\" [current=page]"),
+		"{semantics}"
+	);
+	assert!(semantics.contains("Bo's Bakery"), "{semantics}");
 }

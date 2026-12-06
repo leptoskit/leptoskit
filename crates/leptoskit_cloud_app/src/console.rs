@@ -962,6 +962,7 @@ pub struct Console {
 	pub copied: RwSignal<Option<String>>,
 	services: StoredValue<Services>,
 	host: StoredValue<String>,
+	navigation: StoredValue<Navigation>,
 }
 
 impl Console {
@@ -1059,6 +1060,10 @@ impl Console {
 						Route::OrgSettings(route) => route.org,
 						Route::OrgProject(route) => route.org,
 						Route::OrgProjectEnv(route) => route.org,
+						Route::EnvUsers(route) => route.org,
+						Route::EnvUser(route) => route.org,
+						Route::EnvOrganizations(route) => route.org,
+						Route::EnvOrganization(route) => route.org,
 						Route::Home
 						| Route::SignIn(_)
 						| Route::SignInEmail(_)
@@ -1122,6 +1127,7 @@ impl Console {
 			copied: RwSignal::new(None),
 			services: StoredValue::new(services),
 			host: StoredValue::new(host),
+			navigation: StoredValue::new(navigation.clone()),
 		}
 	}
 
@@ -1174,6 +1180,22 @@ impl Console {
 	pub fn host(&self) -> String {
 		self.host.get_value()
 	}
+
+	/// The router, to go to another page.
+	#[must_use]
+	pub fn navigation(&self) -> Navigation {
+		self.navigation.get_value()
+	}
+
+	/// Whether the page on screen is about one of an environment's apps,
+	/// whose users and organizations are the app's own rather than the
+	/// cloud's.
+	#[must_use]
+	pub fn on_an_app(&self) -> bool {
+		let navigation = self.navigation.get_value();
+		let route = leptoskit::reactive::untrack(|| navigation.current());
+		environment_in(&route).is_some()
+	}
 }
 
 /// The project `route` is about, as its organisation's slug and its own.
@@ -1181,8 +1203,7 @@ impl Console {
 pub fn project_in(route: &Route) -> Option<(&str, &str)> {
 	match route {
 		Route::OrgProject(route) => Some((&route.org, &route.project)),
-		Route::OrgProjectEnv(route) => Some((&route.org, &route.project)),
-		_ => None,
+		_ => environment_in(route).map(|(org, project, _)| (org, project)),
 	}
 }
 
@@ -1192,6 +1213,10 @@ pub fn project_in(route: &Route) -> Option<(&str, &str)> {
 pub fn environment_in(route: &Route) -> Option<(&str, &str, &str)> {
 	match route {
 		Route::OrgProjectEnv(route) => Some((&route.org, &route.project, &route.env)),
+		Route::EnvUsers(route) => Some((&route.org, &route.project, &route.env)),
+		Route::EnvUser(route) => Some((&route.org, &route.project, &route.env)),
+		Route::EnvOrganizations(route) => Some((&route.org, &route.project, &route.env)),
+		Route::EnvOrganization(route) => Some((&route.org, &route.project, &route.env)),
 		_ => None,
 	}
 }

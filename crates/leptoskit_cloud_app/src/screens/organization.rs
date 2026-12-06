@@ -22,6 +22,7 @@ use leptoskit::db::Id;
 use leptoskit::prelude::*;
 use leptoskit::query::QueryClient;
 use leptoskit::query::use_query_client;
+use leptoskit::reactive::use_context;
 use leptoskit::rpc::client::query_scope;
 use leptoskit_cloud::account::OrganizationSummary;
 use leptoskit_cloud::account::Organizations;
@@ -300,10 +301,59 @@ fn spelled(text: &str) -> String {
 
 impl Messages for Words {
 	fn organization_role(&self, role: &str) -> String {
+		// The cloud keeps its viewers as auth's `member`; an app's own
+		// organizations, on an environment's pages, keep their roles as
+		// the app names them.
+		let cloud = !use_context::<Console>().is_some_and(|console| console.on_an_app());
+
 		match role {
-			"member" => "Viewer".to_owned(),
+			"member" if cloud => "Viewer".to_owned(),
 			other => English.organization_role(other),
 		}
+	}
+	fn operator_account_organizations_description(&self) -> String {
+		spelled(&English.operator_account_organizations_description())
+	}
+	fn operator_all_organizations(&self) -> String {
+		spelled(&English.operator_all_organizations())
+	}
+	fn operator_delete_organization(&self) -> String {
+		spelled(&English.operator_delete_organization())
+	}
+	fn operator_delete_organization_prompt(&self, slug: &str) -> String {
+		spelled(&English.operator_delete_organization_prompt("\u{1}")).replace('\u{1}', slug)
+	}
+	fn operator_make_owner_explained(&self, who: &str, organization: &str) -> String {
+		spelled(&English.operator_make_owner_explained("\u{1}", "\u{2}"))
+			.replace('\u{1}', who)
+			.replace('\u{2}', organization)
+	}
+	fn operator_no_organizations(&self) -> String {
+		spelled(&English.operator_no_organizations())
+	}
+	fn operator_organization_title(&self) -> String {
+		spelled(&English.operator_organization_title())
+	}
+	fn operator_organizations_description(&self, searched: Option<&str>) -> String {
+		match searched {
+			Some(searched) => spelled(&English.operator_organizations_description(Some("\u{1}")))
+				.replace('\u{1}', searched),
+			None => spelled(&English.operator_organizations_description(None)),
+		}
+	}
+	fn operator_organizations_title(&self) -> String {
+		spelled(&English.operator_organizations_title())
+	}
+	fn operator_remove_explained(&self, who: &str, organization: &str) -> String {
+		spelled(&English.operator_remove_explained("\u{1}", "\u{2}"))
+			.replace('\u{1}', who)
+			.replace('\u{2}', organization)
+	}
+	fn operator_search_organizations(&self) -> String {
+		spelled(&English.operator_search_organizations())
+	}
+	fn operator_setup_link_description(&self) -> String {
+		spelled(&English.operator_setup_link_description())
 	}
 	fn organization_menu(&self) -> String {
 		spelled(&English.organization_menu())

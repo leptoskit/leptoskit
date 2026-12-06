@@ -1,0 +1,55 @@
+---
+source: crates/leptoskit_cloud_app/tests/screens.rs
+expression: desktop.semantics()
+---
+banner
+  button "LeptosKit Cloud: your projects"
+  button "ana: projects"
+  button "notes: overview"
+  button "production: overview"
+  status "Plan: Hobby. Spend isn't available yet." live=polite atomic
+  button "Switch to dark appearance"
+  button "Your account"
+navigation "Console"
+  text "ana"
+  textbox "Filter projects"
+  button "Projects"
+  list "Projects"
+    listitem
+      button "notes" [current=location]
+    listitem
+      button "Blog"
+  button "New project"
+  button "Billing"
+  button "Organisation settings"
+main
+  heading(1) "notes"
+  button "ana/notes overview"
+  list "Environments"
+    listitem
+      button "Environment production" [current=page]
+    listitem
+      button "Environment staging"
+    listitem
+      button "Environment pr-81"
+    listitem
+      button "Environment pr-80"
+  navigation "In production"
+    button "Overview"
+    button "Users"
+    button "Organisations" [current=page]
+  region "Organisations"
+    heading(2) "Organisations"
+    heading(3) "All organisations"
+    text "The newest organisations first, 50 at a time."
+    search
+      textbox "Search organisations"
+      button "Search"
+    text "Bo's Bakery"
+    text "bakery"
+    text "3 members"
+    text "Made 22 November 2026"
+    button "Open Bo's Bakery"
+navigation "Sections"
+  button "Apps" [current=page]
+  button "You"

@@ -18,6 +18,7 @@ pub mod project;
 pub mod projects;
 pub mod sign_in;
 pub mod username;
+pub mod users;
 pub mod welcome;
 
 use leptoskit::native::Role;
