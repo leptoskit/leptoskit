@@ -87,6 +87,8 @@ pub use crate::islands::register_element_island;
 pub use crate::islands::register_island;
 pub use crate::islands::registered_islands;
 pub use crate::islands::render_island;
+#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
+pub use crate::islands::unmount_disconnected_islands;
 pub use crate::split::SplitLoaderError;
 pub use crate::split::SplitState;
 pub use crate::split::load_split;

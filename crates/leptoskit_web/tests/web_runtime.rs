@@ -868,3 +868,150 @@ fn controlled_number_color_and_file_inputs_dispatch_change() {
 		Some("report.png")
 	);
 }
+
+#[test]
+fn fine_grained_bindings_update_dom_in_place_without_screen_rebuild() {
+	let owner = Owner::new();
+	let count = owner.with(|| RwSignal::new(0_u32));
+	let bg = owner.with(|| RwSignal::new(Color::rgba(0x11, 0x22, 0x33, 0xff)));
+	let fg = owner.with(|| RwSignal::new(Color::rgba(0xaa, 0xbb, 0xcc, 0xff)));
+	let opacity = owner.with(|| RwSignal::new(1.0_f32));
+	let input_val = owner.with(|| RwSignal::new("hello".to_owned()));
+	let checked = owner.with(|| RwSignal::new(false));
+	let enabled = owner.with(|| RwSignal::new(true));
+	let hidden = owner.with(|| RwSignal::new(false));
+	let screen_builds = Arc::new(AtomicUsize::new(0));
+	let builds_ref = Arc::clone(&screen_builds);
+
+	let dom = MemoryDom::new();
+	let handle = dom.mount_element(move || {
+		builds_ref.fetch_add(1, Ordering::Relaxed);
+		View()
+			.test_id("card")
+			.bind_background(move || bg.get())
+			.bind_opacity(move || opacity.get())
+			.bind_hidden(move || hidden.get())
+			.child(
+				Text(move || format!("Count: {}", count.get()))
+					.test_id("counter-label")
+					.bind_color(move || fg.get()),
+			)
+			.child(
+				TextInput()
+					.test_id("bound-input")
+					.aria_label("Name")
+					.bind_value(move || input_val.get())
+					.bind_enabled(move || enabled.get()),
+			)
+			.child(
+				Checkbox(false)
+					.test_id("bound-check")
+					.aria_label("Agree")
+					.bind_checked(move || checked.get()),
+			)
+	});
+
+	assert_eq!(screen_builds.load(Ordering::Relaxed), 1);
+	assert_eq!(dom.stats().commits, 1);
+	assert!(dom.to_html().contains("Count: 0"));
+
+	let card_id = dom.find_by_testid("card").unwrap();
+	let label_id = dom.find_by_testid("counter-label").unwrap();
+	let input_id = dom.find_by_testid("bound-input").unwrap();
+	let check_id = dom.find_by_testid("bound-check").unwrap();
+
+	// Mutating every bound signal must patch only the targeted leaf nodes
+	// with ZERO screen rebuilds (`screen_builds == 1`, `commits == 1`).
+	count.set(42);
+	bg.set(Color::rgba(0xfe, 0xdc, 0xba, 0xff));
+	fg.set(Color::rgba(0x01, 0x02, 0x03, 0xff));
+	opacity.set(0.5);
+	input_val.set("world".to_owned());
+	checked.set(true);
+	enabled.set(false);
+	hidden.set(true);
+
+	assert_eq!(screen_builds.load(Ordering::Relaxed), 1);
+	assert_eq!(dom.stats().commits, 1);
+	assert!(dom.to_html().contains("Count: 42"));
+	assert!(dom.node_attr(card_id, "style").is_some_and(
+		|s| s.contains("background-color:#fedcbaff")
+			&& s.contains("opacity:0.5")
+			&& s.contains("display:none")
+	));
+	assert_eq!(
+		dom.node_attr(card_id, "aria-hidden").as_deref(),
+		Some("true")
+	);
+	assert!(
+		dom.node_attr(label_id, "style")
+			.is_some_and(|s| s.contains("color:#010203ff"))
+	);
+	assert_eq!(dom.node_prop(input_id, "value").as_deref(), Some("world"));
+	assert_eq!(
+		dom.node_attr(input_id, "aria-disabled").as_deref(),
+		Some("true")
+	);
+	assert!(dom.node_attr(input_id, "disabled").is_some());
+	assert_eq!(dom.node_prop(check_id, "checked").as_deref(), Some("true"));
+
+	// Bound text must remain XSS-escaped when serialized to HTML.
+	count.set(7);
+	let xss_val = "<script>alert(1)</script>";
+	input_val.set(xss_val.to_owned());
+	let html = dom.to_html();
+	assert!(!html.contains("<script>alert(1)</script>"), "{html}");
+
+	// Dropping the mount handle disposes all binding effects cleanly.
+	drop(handle);
+	let updates_before = dom.stats().text_updates;
+	count.set(999);
+	assert_eq!(dom.stats().text_updates, updates_before);
+}
+
+#[test]
+fn fine_grained_bindings_outperform_full_tree_rebuilds() {
+	let owner = Owner::new();
+	let coarse_sig = owner.with(|| RwSignal::new(0_u32));
+	let fine_sig = owner.with(|| RwSignal::new(0_u32));
+	let coarse_dom = MemoryDom::new();
+	let fine_dom = MemoryDom::new();
+
+	// 128-node screen with one changing label.
+	let _coarse_handle = coarse_dom.mount_element(move || {
+		let mut root = View().class("p-4 gap-2");
+		for i in 0..120 {
+			root = root.child(Text(format!("Static row #{i}")).class("text-sm"));
+		}
+		root.child(Text(format!("Live: {}", coarse_sig.get())).test_id("live"))
+	});
+	let _fine_handle = fine_dom.mount_element(move || {
+		let mut root = View().class("p-4 gap-2");
+		for i in 0..120 {
+			root = root.child(Text(format!("Static row #{i}")).class("text-sm"));
+		}
+		root.child(Text(move || format!("Live: {}", fine_sig.get())).test_id("live"))
+	});
+
+	let iterations = 200_u32;
+	let t0 = std::time::Instant::now();
+	for i in 1..=iterations {
+		coarse_sig.set(i);
+	}
+	let coarse_elapsed = t0.elapsed();
+
+	let t1 = std::time::Instant::now();
+	for i in 1..=iterations {
+		fine_sig.set(i);
+	}
+	let fine_elapsed = t1.elapsed();
+
+	assert_eq!(coarse_dom.stats().commits, (iterations as usize) + 1);
+	assert_eq!(fine_dom.stats().commits, 1);
+	assert_eq!(fine_dom.stats().text_updates, iterations as usize);
+	assert!(fine_dom.to_html().contains("Live: 200"));
+	assert!(
+		fine_elapsed < coarse_elapsed,
+		"expected fine-grained bindings ({fine_elapsed:?}) to be faster than full-tree rebuilds ({coarse_elapsed:?})"
+	);
+}

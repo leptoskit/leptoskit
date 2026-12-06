@@ -863,13 +863,82 @@ impl Element {
 		element
 	}
 
+	/// Binds this element's text content to a reactive closure so only this
+	/// node updates when its signals change.
+	#[must_use]
+	pub fn bind_text(mut self, read: impl Fn() -> String + Send + Sync + 'static) -> Self {
+		let reactive = Binding::new(read);
+		self.props.text = Some(crate::reactive::read_binding(&reactive));
+		self.bindings.get_or_insert_default().text = Some(reactive);
+		self
+	}
+
+	/// Binds this element's background colour to a reactive closure.
+	#[must_use]
+	pub fn bind_background(mut self, read: impl Fn() -> Color + Send + Sync + 'static) -> Self {
+		let reactive = Binding::new(read);
+		self.props.background = Some(crate::reactive::read_binding(&reactive));
+		self.bindings.get_or_insert_default().background = Some(reactive);
+		self
+	}
+
+	/// Binds this element's foreground/text colour to a reactive closure.
+	#[must_use]
+	pub fn bind_color(mut self, read: impl Fn() -> Color + Send + Sync + 'static) -> Self {
+		let reactive = Binding::new(read);
+		self.props.color = Some(crate::reactive::read_binding(&reactive));
+		self.bindings.get_or_insert_default().color = Some(reactive);
+		self
+	}
+
+	/// Binds this element's opacity (`0.0..=1.0`) to a reactive closure.
+	#[must_use]
+	pub fn bind_opacity(mut self, read: impl Fn() -> f32 + Send + Sync + 'static) -> Self {
+		let reactive = Binding::new(read);
+		self.props.opacity = Some(crate::reactive::read_binding(&reactive));
+		self.bindings.get_or_insert_default().opacity = Some(reactive);
+		self
+	}
+
+	/// Binds this control's string value to a reactive closure.
+	#[must_use]
+	pub fn bind_value(mut self, read: impl Fn() -> String + Send + Sync + 'static) -> Self {
+		let reactive = Binding::new(read);
+		self.props.rare.get_mut().value = Some(crate::reactive::read_binding(&reactive));
+		self.bindings.get_or_insert_default().value = Some(reactive);
+		self
+	}
+
+	/// Binds this control's checked state to a reactive closure.
+	#[must_use]
+	pub fn bind_checked(mut self, read: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+		let reactive = Binding::new(read);
+		self.props.rare.get_mut().checked = Some(crate::reactive::read_binding(&reactive));
+		self.bindings.get_or_insert_default().checked = Some(reactive);
+		self
+	}
+
+	/// Binds this element's enabled state to a reactive closure.
+	#[must_use]
+	pub fn bind_enabled(mut self, read: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+		let reactive = Binding::new(read);
+		self.props.enabled = Some(crate::reactive::read_binding(&reactive));
+		self.bindings.get_or_insert_default().enabled = Some(reactive);
+		self
+	}
+
+	/// Binds this element's hidden state to a reactive closure.
+	#[must_use]
+	pub fn bind_hidden(mut self, read: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+		let reactive = Binding::new(read);
+		self.props.aria_mut().hidden = Some(crate::reactive::read_binding(&reactive));
+		self.bindings.get_or_insert_default().hidden = Some(reactive);
+		self
+	}
+
 	/// The values this node reads from application state.
 	pub fn bindings(&self) -> &Bindings {
-		static EMPTY: Bindings = Bindings {
-			text: None,
-			background: None,
-		};
-		self.bindings.as_deref().unwrap_or(&EMPTY)
+		self.bindings.as_deref().unwrap_or(&Bindings::EMPTY)
 	}
 
 	/// A `Text` element with the given content.

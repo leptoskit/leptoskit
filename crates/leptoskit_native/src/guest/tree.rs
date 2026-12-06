@@ -12,7 +12,6 @@ use crate::NativeEvent;
 use crate::NativeKind;
 use crate::element::HandlerEntry;
 use crate::hash::FastHash;
-use crate::reactive::Binding;
 
 /// The UI imports, separated from tree reconciliation so it can run in tests.
 pub(super) trait Host {
@@ -185,24 +184,65 @@ fn same_style(node: &Node, style: &leptoskit_yoga::Style, default: bool) -> bool
 fn send_bound(
 	node: &mut Node,
 	id: i64,
-	text: Option<String>,
-	background: Option<crate::props::Color>,
+	values: crate::reactive::BoundValues,
 	wire_arena: &mut Vec<u8>,
 	host: &mut impl Host,
 ) -> bool {
 	let mut changed = false;
 
-	if let Some(text) = text
+	if let Some(text) = values.text
 		&& node.element.props.text.as_deref() != Some(text.as_str())
 	{
 		node.element.props.text = Some(text);
 		changed = true;
 	}
 
-	if let Some(background) = background
+	if let Some(background) = values.background
 		&& node.element.props.background != Some(background)
 	{
 		node.element.props.background = Some(background);
+		changed = true;
+	}
+
+	if let Some(color) = values.color
+		&& node.element.props.color != Some(color)
+	{
+		node.element.props.color = Some(color);
+		changed = true;
+	}
+
+	if let Some(opacity) = values.opacity
+		&& node.element.props.opacity.map(f32::to_bits) != Some(opacity.to_bits())
+	{
+		node.element.props.opacity = Some(opacity);
+		changed = true;
+	}
+
+	if let Some(value) = values.value
+		&& node.element.props.value.as_deref() != Some(value.as_str())
+	{
+		node.element.props.rare.get_mut().value = Some(value);
+		changed = true;
+	}
+
+	if let Some(checked) = values.checked
+		&& node.element.props.checked != Some(checked)
+	{
+		node.element.props.rare.get_mut().checked = Some(checked);
+		changed = true;
+	}
+
+	if let Some(enabled) = values.enabled
+		&& node.element.props.enabled != Some(enabled)
+	{
+		node.element.props.enabled = Some(enabled);
+		changed = true;
+	}
+
+	if let Some(hidden) = values.hidden
+		&& node.element.props.aria().hidden != Some(hidden)
+	{
+		node.element.props.aria_mut().hidden = Some(hidden);
 		changed = true;
 	}
 
@@ -739,10 +779,8 @@ impl Tree {
 			let Some(node) = self.nodes.get_mut(&id) else {
 				continue;
 			};
-			let bindings = node.element.bindings();
-			let text = bindings.text.as_ref().map(Binding::read);
-			let background = bindings.background.as_ref().map(Binding::read);
-			changed |= send_bound(node, id, text, background, &mut self.wire_arena, host);
+			let values = node.element.bindings().read_all();
+			changed |= send_bound(node, id, values, &mut self.wire_arena, host);
 		}
 
 		changed
@@ -768,7 +806,7 @@ impl Tree {
 				continue;
 			}
 
-			let (text, background) = match &node.binding {
+			let values = match &node.binding {
 				Some(slot) if slot.reads(bindings) => {
 					// Read since its signals last changed, perhaps earlier
 					// in this refresh.
@@ -790,7 +828,7 @@ impl Tree {
 					values
 				}
 			};
-			changed |= send_bound(node, id, text, background, &mut self.wire_arena, host);
+			changed |= send_bound(node, id, values, &mut self.wire_arena, host);
 		}
 
 		// Keep the list's buffer for the next frame's nodes.

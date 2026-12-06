@@ -132,11 +132,8 @@ impl<T> Binding<T> {
 
 	/// Whether `other` is this binding, rather than one made by another
 	/// build of the same element.
-	#[cfg_attr(
-		not(all(feature = "guest", any(target_arch = "wasm32", test))),
-		allow(dead_code, reason = "only the wasm guest runtime calls this")
-	)]
-	pub(crate) fn same(&self, other: &Self) -> bool {
+	#[must_use]
+	pub fn same(&self, other: &Self) -> bool {
 		Arc::ptr_eq(&self.0, &other.0)
 	}
 }
@@ -156,6 +153,35 @@ where
 	}
 }
 
+fn same_opt<T>(left: Option<&Binding<T>>, right: Option<&Binding<T>>) -> bool {
+	match (left, right) {
+		(Some(left), Some(right)) => left.same(right),
+		(None, None) => true,
+		_ => false,
+	}
+}
+
+/// One snapshot of the values read from a node's [`Bindings`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BoundValues {
+	/// Bound text content.
+	pub text: Option<String>,
+	/// Bound background colour.
+	pub background: Option<Color>,
+	/// Bound foreground/text colour.
+	pub color: Option<Color>,
+	/// Bound opacity (`0.0..=1.0`).
+	pub opacity: Option<f32>,
+	/// Bound control value.
+	pub value: Option<String>,
+	/// Bound control checked state.
+	pub checked: Option<bool>,
+	/// Bound enabled state.
+	pub enabled: Option<bool>,
+	/// Bound hidden (`aria-hidden` / display visibility) state.
+	pub hidden: Option<bool>,
+}
+
 /// What an element reads from application state instead of from the tree it
 /// was built in.
 #[derive(Clone, Debug, Default)]
@@ -164,13 +190,72 @@ pub struct Bindings {
 	pub text: Option<Binding<String>>,
 	/// The element's background colour.
 	pub background: Option<Binding<Color>>,
+	/// The element's foreground colour.
+	pub color: Option<Binding<Color>>,
+	/// The element's opacity (`0.0..=1.0`).
+	pub opacity: Option<Binding<f32>>,
+	/// The element's control value.
+	pub value: Option<Binding<String>>,
+	/// The element's control checked state.
+	pub checked: Option<Binding<bool>>,
+	/// Whether the element is enabled.
+	pub enabled: Option<Binding<bool>>,
+	/// Whether the element is hidden.
+	pub hidden: Option<Binding<bool>>,
 }
 
 impl Bindings {
+	/// An empty binding set shared by unbound elements.
+	pub const EMPTY: Self = Self {
+		text: None,
+		background: None,
+		color: None,
+		opacity: None,
+		value: None,
+		checked: None,
+		enabled: None,
+		hidden: None,
+	};
+
 	/// Whether nothing is bound.
 	#[must_use]
 	pub fn is_empty(&self) -> bool {
-		self.text.is_none() && self.background.is_none()
+		self.text.is_none()
+			&& self.background.is_none()
+			&& self.color.is_none()
+			&& self.opacity.is_none()
+			&& self.value.is_none()
+			&& self.checked.is_none()
+			&& self.enabled.is_none()
+			&& self.hidden.is_none()
+	}
+
+	/// Whether `other` holds the exact same binding closures as `self`.
+	#[must_use]
+	pub fn same(&self, other: &Self) -> bool {
+		same_opt(self.text.as_ref(), other.text.as_ref())
+			&& same_opt(self.background.as_ref(), other.background.as_ref())
+			&& same_opt(self.color.as_ref(), other.color.as_ref())
+			&& same_opt(self.opacity.as_ref(), other.opacity.as_ref())
+			&& same_opt(self.value.as_ref(), other.value.as_ref())
+			&& same_opt(self.checked.as_ref(), other.checked.as_ref())
+			&& same_opt(self.enabled.as_ref(), other.enabled.as_ref())
+			&& same_opt(self.hidden.as_ref(), other.hidden.as_ref())
+	}
+
+	/// Reads every active binding once, tracking any reactive signals they read.
+	#[must_use]
+	pub fn read_all(&self) -> BoundValues {
+		BoundValues {
+			text: self.text.as_ref().map(Binding::read),
+			background: self.background.as_ref().map(Binding::read),
+			color: self.color.as_ref().map(Binding::read),
+			opacity: self.opacity.as_ref().map(Binding::read),
+			value: self.value.as_ref().map(Binding::read),
+			checked: self.checked.as_ref().map(Binding::read),
+			enabled: self.enabled.as_ref().map(Binding::read),
+			hidden: self.hidden.as_ref().map(Binding::read),
+		}
 	}
 }
 
