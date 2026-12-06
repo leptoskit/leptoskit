@@ -373,6 +373,27 @@ impl Scene {
 		request
 	}
 
+	/// Configures HDR post-processing (AgX/ACES/PBR Neutral tonemapping,
+	/// Dual-Kawase bloom, and histogram auto-exposure).
+	pub fn set_post_process(&self, config: PostProcessConfig) {
+		self.push(Op::SetPostProcess(config));
+	}
+
+	/// Sets the scene's dynamic punctual lights (`Point`, `Spot`, `AreaRect`).
+	pub fn set_punctual_lights(&self, lights: Vec<PunctualLight>) {
+		self.push(Op::SetPunctualLights(lights));
+	}
+
+	/// Configures real-time Cascaded Shadow Maps (CSM) and local shadow atlas rendering.
+	pub fn set_shadows(&self, config: ShadowConfig) {
+		self.push(Op::SetShadows(config));
+	}
+
+	/// Updates the scene's live spherical-harmonic environment probe (or clears it with `None`).
+	pub fn set_environment_probe(&self, probe: Option<EnvironmentProbe>) {
+		self.push(Op::SetEnvironmentProbe(probe));
+	}
+
 	/// Sends the queued ops to the host and waits until it has applied
 	/// them. The batch is sent before the first poll, so batches arrive in
 	/// the order `flush` was called.

@@ -661,6 +661,272 @@ pub enum Backdrop {
 	Camera,
 }
 
+/// Filmic tonemapping operator used by the HDR post-processing pipeline.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ToneMapper {
+	/// Khronos PBR Neutral: preserves base colors up to bright highlights.
+	#[default]
+	PbrNeutral = 0,
+	/// `AgX` (Troy Sobotka / Blender 4): smooth hue-preserving highlight rolloff.
+	AgX = 1,
+	/// ACES Fitted (Narkowicz / Hill RRT+ODT curve): high-contrast cinematic curve.
+	AcesFitted = 2,
+	/// Extended Reinhard luma-preserving curve.
+	Reinhard = 3,
+}
+
+/// Dual-Kawase HDR bloom settings.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BloomConfig {
+	/// Whether bloom is enabled.
+	pub enabled: bool,
+	/// Linear radiance threshold where bloom starts (default `1.0`).
+	pub threshold: f32,
+	/// Soft knee around `threshold` in `[0, 1]` (default `0.5`).
+	pub soft_knee: f32,
+	/// Final additive bloom strength (default `0.25`).
+	pub intensity: f32,
+	/// Number of downsample/upsample pyramid mip levels (`1..=6`, default `5`).
+	pub mip_count: u8,
+}
+
+impl Default for BloomConfig {
+	fn default() -> Self {
+		Self {
+			enabled: false,
+			threshold: 1.0,
+			soft_knee: 0.5,
+			intensity: 0.25,
+			mip_count: 5,
+		}
+	}
+}
+
+/// Log-luminance histogram automatic exposure settings.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AutoExposureConfig {
+	/// Whether GPU histogram auto-exposure is active.
+	pub enabled: bool,
+	/// Minimum log2 exposure value (default `-4.0`).
+	pub min_ev: f32,
+	/// Maximum log2 exposure value (default `8.0`).
+	pub max_ev: f32,
+	/// Adaptation speed towards brighter scenes in EV/s (default `3.0`).
+	pub adaptation_speed_up: f32,
+	/// Adaptation speed towards darker scenes in EV/s (default `1.5`).
+	pub adaptation_speed_down: f32,
+	/// Middle-gray calibration key value (default `0.18`).
+	pub key_value: f32,
+}
+
+impl Default for AutoExposureConfig {
+	fn default() -> Self {
+		Self {
+			enabled: false,
+			min_ev: -4.0,
+			max_ev: 8.0,
+			adaptation_speed_up: 3.0,
+			adaptation_speed_down: 1.5,
+			key_value: 0.18,
+		}
+	}
+}
+
+/// HDR post-processing pipeline settings (Render Graph on `RenderTier::Modern`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PostProcessConfig {
+	/// Render scene lighting into an `Rgba16Float` HDR target and run the
+	/// post-processing graph before presenting.
+	pub hdr: bool,
+	/// Filmic tonemapping curve applied in the composite pass.
+	pub tonemap: ToneMapper,
+	/// Dual-Kawase bloom pyramid.
+	pub bloom: BloomConfig,
+	/// GPU log-luminance histogram auto-exposure.
+	pub auto_exposure: AutoExposureConfig,
+}
+
+impl PostProcessConfig {
+	/// Returns `true` when any HDR post-processing stage is requested.
+	#[must_use]
+	pub const fn is_active(&self) -> bool {
+		self.hdr
+			|| self.bloom.enabled
+			|| self.auto_exposure.enabled
+			|| !matches!(self.tonemap, ToneMapper::PbrNeutral)
+	}
+}
+
+/// Kind of punctual light evaluated in the 3D Clustered Forward+ grid.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PunctualLightKind {
+	/// Omnidirectional point light with inverse-square Frostbite windowing.
+	Point,
+	/// Conical spotlight pointing along [`PunctualLight::direction`].
+	Spot {
+		/// Inner full-intensity half-angle in radians.
+		inner_cone: f32,
+		/// Outer cutoff half-angle in radians.
+		outer_cone: f32,
+	},
+	/// Rectangular area light oriented along [`PunctualLight::direction`]
+	/// (evaluated via representative-point / horizon-clipped specular + diffuse).
+	AreaRect {
+		/// Rectangle width in metres.
+		width: f32,
+		/// Rectangle height in metres.
+		height: f32,
+	},
+}
+
+/// A dynamic punctual light source culled per 3D frustum cluster on the GPU.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PunctualLight {
+	/// Light emitter geometry (`Point`, `Spot`, or `AreaRect`).
+	pub kind: PunctualLightKind,
+	/// World-space position in metres.
+	pub position: [f32; 3],
+	/// World-space forward direction (used by `Spot` and `AreaRect`).
+	pub direction: [f32; 3],
+	/// Linear RGB emission color.
+	pub color: [f32; 3],
+	/// Luminous intensity (candelas / physical units).
+	pub intensity: f32,
+	/// Smooth attenuation cutoff radius in metres.
+	pub range: f32,
+	/// Whether this light renders into the local shadow atlas (up to 16 casters).
+	pub casts_shadow: bool,
+}
+
+impl PunctualLight {
+	/// Creates a point light at `position` with linear `color`, `intensity`, and `range`.
+	#[must_use]
+	pub const fn point(position: [f32; 3], color: [f32; 3], intensity: f32, range: f32) -> Self {
+		Self {
+			kind: PunctualLightKind::Point,
+			position,
+			direction: [0.0, -1.0, 0.0],
+			color,
+			intensity,
+			range,
+			casts_shadow: false,
+		}
+	}
+
+	/// Creates a spotlight at `position` pointing along `direction`.
+	#[must_use]
+	pub const fn spot(
+		position: [f32; 3],
+		direction: [f32; 3],
+		color: [f32; 3],
+		intensity: f32,
+		range: f32,
+		inner_cone: f32,
+		outer_cone: f32,
+	) -> Self {
+		Self {
+			kind: PunctualLightKind::Spot {
+				inner_cone,
+				outer_cone,
+			},
+			position,
+			direction,
+			color,
+			intensity,
+			range,
+			casts_shadow: false,
+		}
+	}
+
+	/// Creates a rectangular area light at `position` facing `direction`.
+	#[must_use]
+	pub const fn area_rect(
+		position: [f32; 3],
+		direction: [f32; 3],
+		color: [f32; 3],
+		intensity: f32,
+		range: f32,
+		width: f32,
+		height: f32,
+	) -> Self {
+		Self {
+			kind: PunctualLightKind::AreaRect { width, height },
+			position,
+			direction,
+			color,
+			intensity,
+			range,
+			casts_shadow: false,
+		}
+	}
+
+	/// Enables or disables local shadow-atlas casting for this light.
+	#[must_use]
+	pub const fn with_shadow(mut self, casts_shadow: bool) -> Self {
+		self.casts_shadow = casts_shadow;
+		self
+	}
+}
+
+/// Real-time Cascaded Shadow Maps (CSM) + local shadow atlas configuration.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShadowConfig {
+	/// Enables real directional Cascaded Shadow Maps and local spot shadows.
+	pub enabled: bool,
+	/// Number of directional cascades (`1..=4`, default `4`).
+	pub cascades: u8,
+	/// Shadow map resolution per cascade in texels (`256..=4096`, default `1024`).
+	pub resolution: u32,
+	/// Maximum view distance covered by directional cascades in metres (default `60.0`).
+	pub max_distance: f32,
+	/// Practical split scheme blend between uniform (0) and logarithmic (1) splits (default `0.75`).
+	pub split_lambda: f32,
+	/// Constant depth bias in shadow-map depth units (default `0.0005`).
+	pub depth_bias: f32,
+	/// Normal-offset bias in world metres (default `0.02`).
+	pub normal_bias: f32,
+	/// PCF filter radius in shadow texels (default `1.5`).
+	pub pcf_radius: f32,
+	/// Angular light size for PCSS contact-hardening penumbra (`0.0` = pure PCF).
+	pub pcss_light_size: f32,
+}
+
+impl Default for ShadowConfig {
+	fn default() -> Self {
+		Self {
+			enabled: false,
+			cascades: 4,
+			resolution: 1024,
+			max_distance: 60.0,
+			split_lambda: 0.75,
+			depth_bias: 0.0005,
+			normal_bias: 0.02,
+			pcf_radius: 1.5,
+			pcss_light_size: 0.0,
+		}
+	}
+}
+
+/// Live L2 spherical-harmonic irradiance probe (e.g. from ARKit
+/// `AREnvironmentProbeAnchor` or ARCore `EnvironmentalHdr`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EnvironmentProbe {
+	/// Nine pre-scaled RGB spherical-harmonic irradiance coefficients (bands 0..=2).
+	pub sh: [[f32; 3]; 9],
+	/// Overall intensity multiplier (default `1.0`).
+	pub intensity: f32,
+}
+
+impl Default for EnvironmentProbe {
+	fn default() -> Self {
+		Self {
+			sh: [[0.0; 3]; 9],
+			intensity: 1.0,
+		}
+	}
+}
+
 /// A change to a scene.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
@@ -904,6 +1170,18 @@ pub enum Op {
 		/// From 0 (top) to 1 (bottom).
 		y: f32,
 	},
+	/// Configures HDR rendering, filmic tonemapping, Dual-Kawase bloom, and
+	/// histogram auto-exposure (`RenderTier::Modern`).
+	SetPostProcess(PostProcessConfig),
+	/// Replaces the scene's dynamic punctual lights (`Point`, `Spot`, `AreaRect`),
+	/// culled on the GPU via 3D Clustered Forward+ (up to [`MAX_PUNCTUAL_LIGHTS`](crate::MAX_PUNCTUAL_LIGHTS)).
+	SetPunctualLights(Vec<PunctualLight>),
+	/// Configures real-time directional Cascaded Shadow Maps (CSM) and local
+	/// spot-light shadow atlas rendering.
+	SetShadows(ShadowConfig),
+	/// Updates the scene's live spherical-harmonic environment probe (e.g. from
+	/// ARKit/ARCore light estimation); `None` returns to the active sky/IBL map.
+	SetEnvironmentProbe(Option<EnvironmentProbe>),
 }
 
 /// One place a ray met a model.
@@ -1004,6 +1282,10 @@ const SET_PRINT: u8 = 28;
 /// A [`Light`] whose direction is in camera space; world-space lights stay
 /// on [`SET_LIGHT`].
 const SET_LIGHT_CAMERA: u8 = 29;
+const SET_POST_PROCESS: u8 = 30;
+const SET_PUNCTUAL_LIGHTS: u8 = 31;
+const SET_SHADOWS: u8 = 32;
+const SET_ENVIRONMENT_PROBE: u8 = 33;
 
 // Event tags.
 const ASSET_LOADED: u8 = 1;
@@ -1633,6 +1915,74 @@ impl Op {
 				writer.u32(request.0);
 				writer.floats(&[*x, *y]);
 			}
+			Self::SetPostProcess(cfg) => {
+				writer.u8(SET_POST_PROCESS);
+				writer.bool(cfg.hdr);
+				writer.u8(cfg.tonemap as u8);
+				writer.bool(cfg.bloom.enabled);
+				writer.floats(&[
+					cfg.bloom.threshold,
+					cfg.bloom.soft_knee,
+					cfg.bloom.intensity,
+				]);
+				writer.u8(cfg.bloom.mip_count);
+				writer.bool(cfg.auto_exposure.enabled);
+				writer.floats(&[
+					cfg.auto_exposure.min_ev,
+					cfg.auto_exposure.max_ev,
+					cfg.auto_exposure.adaptation_speed_up,
+					cfg.auto_exposure.adaptation_speed_down,
+					cfg.auto_exposure.key_value,
+				]);
+			}
+			Self::SetPunctualLights(lights) => {
+				writer.u8(SET_PUNCTUAL_LIGHTS);
+				writer.u32(lights.len() as u32);
+				for light in lights {
+					match light.kind {
+						PunctualLightKind::Point => writer.u8(0),
+						PunctualLightKind::Spot {
+							inner_cone,
+							outer_cone,
+						} => {
+							writer.u8(1);
+							writer.floats(&[inner_cone, outer_cone]);
+						}
+						PunctualLightKind::AreaRect { width, height } => {
+							writer.u8(2);
+							writer.floats(&[width, height]);
+						}
+					}
+					writer.floats(&light.position);
+					writer.floats(&light.direction);
+					writer.floats(&light.color);
+					writer.floats(&[light.intensity, light.range]);
+					writer.bool(light.casts_shadow);
+				}
+			}
+			Self::SetShadows(cfg) => {
+				writer.u8(SET_SHADOWS);
+				writer.bool(cfg.enabled);
+				writer.u8(cfg.cascades);
+				writer.u32(cfg.resolution);
+				writer.floats(&[
+					cfg.max_distance,
+					cfg.split_lambda,
+					cfg.depth_bias,
+					cfg.normal_bias,
+					cfg.pcf_radius,
+					cfg.pcss_light_size,
+				]);
+			}
+			Self::SetEnvironmentProbe(probe) => {
+				writer.u8(SET_ENVIRONMENT_PROBE);
+				writer.option(*probe, |writer, probe| {
+					for coeff in &probe.sh {
+						writer.floats(coeff);
+					}
+					writer.f32(probe.intensity);
+				});
+			}
 		}
 	}
 
@@ -1786,6 +2136,124 @@ impl Op {
 				let request = RequestId(reader.u32()?);
 				let [x, y] = reader.floats()?;
 				Self::RaycastScreen { request, x, y }
+			}
+			SET_POST_PROCESS => {
+				let hdr = reader.bool()?;
+				let tonemap = match reader.u8()? {
+					0 => ToneMapper::PbrNeutral,
+					1 => ToneMapper::AgX,
+					2 => ToneMapper::AcesFitted,
+					3 => ToneMapper::Reinhard,
+					_ => return Err(DecodeError("an unknown tonemapper")),
+				};
+				let bloom_enabled = reader.bool()?;
+				let [threshold, soft_knee, intensity] = reader.floats()?;
+				let mip_count = reader.u8()?;
+				let ae_enabled = reader.bool()?;
+				let [
+					min_ev,
+					max_ev,
+					adaptation_speed_up,
+					adaptation_speed_down,
+					key_value,
+				] = reader.floats()?;
+				Self::SetPostProcess(PostProcessConfig {
+					hdr,
+					tonemap,
+					bloom: BloomConfig {
+						enabled: bloom_enabled,
+						threshold,
+						soft_knee,
+						intensity,
+						mip_count,
+					},
+					auto_exposure: AutoExposureConfig {
+						enabled: ae_enabled,
+						min_ev,
+						max_ev,
+						adaptation_speed_up,
+						adaptation_speed_down,
+						key_value,
+					},
+				})
+			}
+			SET_PUNCTUAL_LIGHTS => {
+				let count = reader.u32()? as usize;
+				if count > crate::MAX_PUNCTUAL_LIGHTS {
+					return Err(DecodeError("too many punctual lights"));
+				}
+				// Each light takes at least 46 bytes; reject oversized counts before allocation.
+				if count > reader.bytes.len() / 46 + 1 {
+					return Err(DecodeError("it ends early"));
+				}
+				let mut lights = Vec::with_capacity(count);
+				for _ in 0..count {
+					let kind = match reader.u8()? {
+						0 => PunctualLightKind::Point,
+						1 => {
+							let [inner_cone, outer_cone] = reader.floats()?;
+							PunctualLightKind::Spot {
+								inner_cone,
+								outer_cone,
+							}
+						}
+						2 => {
+							let [width, height] = reader.floats()?;
+							PunctualLightKind::AreaRect { width, height }
+						}
+						_ => return Err(DecodeError("an unknown punctual light kind")),
+					};
+					let position = reader.floats()?;
+					let direction = reader.floats()?;
+					let color = reader.floats()?;
+					let [intensity, range] = reader.floats()?;
+					let casts_shadow = reader.bool()?;
+					lights.push(PunctualLight {
+						kind,
+						position,
+						direction,
+						color,
+						intensity,
+						range,
+						casts_shadow,
+					});
+				}
+				Self::SetPunctualLights(lights)
+			}
+			SET_SHADOWS => {
+				let enabled = reader.bool()?;
+				let cascades = reader.u8()?;
+				let resolution = reader.u32()?;
+				let [
+					max_distance,
+					split_lambda,
+					depth_bias,
+					normal_bias,
+					pcf_radius,
+					pcss_light_size,
+				] = reader.floats()?;
+				Self::SetShadows(ShadowConfig {
+					enabled,
+					cascades,
+					resolution,
+					max_distance,
+					split_lambda,
+					depth_bias,
+					normal_bias,
+					pcf_radius,
+					pcss_light_size,
+				})
+			}
+			SET_ENVIRONMENT_PROBE => {
+				let probe = reader.option(|reader| {
+					let mut sh = [[0.0_f32; 3]; 9];
+					for coeff in &mut sh {
+						*coeff = reader.floats()?;
+					}
+					let intensity = reader.f32()?;
+					Ok(EnvironmentProbe { sh, intensity })
+				})?;
+				Self::SetEnvironmentProbe(probe)
 			}
 			_ => return Err(DecodeError("an unknown op")),
 		})
