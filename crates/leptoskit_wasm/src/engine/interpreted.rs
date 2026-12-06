@@ -26,8 +26,12 @@ mod guest;
 pub(crate) use guest::Guest;
 
 impl Guest {
-	/// Compiles a wasm module for the interpreter and instantiates it.
-	pub(crate) fn load(wasm: &[u8], validation: Validation) -> Result<Self, WasmError> {
+	/// Compiles a wasm module for the interpreter, offering `wire_features`.
+	pub(crate) fn load_with_features(
+		wasm: &[u8],
+		validation: Validation,
+		wire_features: u64,
+	) -> Result<Self, WasmError> {
 		let mut config = rt::Config::default();
 		config.consume_fuel(true);
 		config.compilation_mode(match validation {
@@ -37,7 +41,7 @@ impl Guest {
 		let engine = rt::Engine::new(&config);
 		let module = rt::Module::new(&engine, wasm)
 			.map_err(|error| WasmError::Compile(error.to_string()))?;
-		Self::instantiate(&engine, &module)
+		Self::instantiate_with_features(&engine, &module, wire_features)
 	}
 }
 

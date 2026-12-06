@@ -7971,6 +7971,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "leptoskit_trace"
+version = "0.4.0"
+dependencies = [
+ "base64 0.22.1",
+ "flate2",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "leptoskit_tui"
 version = "0.4.0"
 dependencies = [
@@ -8036,12 +8049,14 @@ version = "0.4.0"
 dependencies = [
  "leptoskit_analytics",
  "leptoskit_bridge",
+ "leptoskit_devtools_protocol",
  "leptoskit_log",
  "leptoskit_native",
  "leptoskit_plugin_filesystem",
  "leptoskit_plugin_http",
  "leptoskit_plugin_notifications",
  "leptoskit_rive",
+ "leptoskit_trace",
  "leptoskit_yoga",
  "log",
  "serde",
@@ -12840,6 +12855,15 @@ name = "tower-service"
 version = "0.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8df9b6e13f2d32c91b9bd719c00d1958837bc7dec474d94952798cc8e69eeec3"
+
+[[package]]
+name = "trace_guest_fixture"
+version = "0.4.0"
+dependencies = [
+ "leptoskit_bridge",
+ "leptoskit_native",
+ "leptoskit_reactive",
+]
 
 [[package]]
 name = "tracing"

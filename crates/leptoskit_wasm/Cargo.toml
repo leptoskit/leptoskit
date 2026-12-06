@@ -14,9 +14,11 @@ description = "The on-device wasm runtime host that runs the leptoskit app bundl
 
 [dependencies]
 leptoskit_bridge = { workspace = true }
+leptoskit_devtools_protocol = { workspace = true, optional = true }
 leptoskit_log = { workspace = true }
 leptoskit_native = { workspace = true, features = ["serde"] }
 leptoskit_rive = { workspace = true, features = ["serde"] }
+leptoskit_trace = { workspace = true }
 leptoskit_yoga = { workspace = true }
 log = { workspace = true }
 serde = { workspace = true }
@@ -43,6 +45,7 @@ uuid = { workspace = true }
 wasmi = { workspace = true, features = ["wat"] }
 
 [features]
+devtools = ["leptoskit_native/devtools", "dep:leptoskit_devtools_protocol"]
 rive = ["leptoskit_native/rive"]
 # Runs a guest compiled to machine code when the app was built
 # (`WasmHost::from_precompiled`) on Wasmtime's runtime. Interpreting stays

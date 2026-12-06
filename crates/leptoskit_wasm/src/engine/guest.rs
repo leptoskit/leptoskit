@@ -60,12 +60,18 @@ pub(crate) struct Guest {
 	viewport: Option<TypedFunc<(f32, f32), ()>>,
 	clock: Option<TypedFunc<i64, ()>>,
 	system_back: Option<TypedFunc<(), i32>>,
+	panic_info: Option<TypedFunc<(), i64>>,
 }
 
 impl Guest {
-	/// Links the host functions, instantiates `module`, and checks the
-	/// module's declared ABI version when it exports one.
-	pub(crate) fn instantiate(engine: &rt::Engine, module: &rt::Module) -> Result<Self, WasmError> {
+	/// Links the host functions, instantiates `module`, offers `wire_features`
+	/// to `leptoskit_wire_features`, and checks the module's declared ABI
+	/// version when it exports one.
+	pub(crate) fn instantiate_with_features(
+		engine: &rt::Engine,
+		module: &rt::Module,
+		wire_features: u64,
+	) -> Result<Self, WasmError> {
 		// Bundle byte limits and fuel do not bound runtime allocations. Install
 		// both size and count limits before any guest allocation or start call.
 		let mut store = Store::new(
@@ -128,6 +134,14 @@ impl Guest {
 					"leptoskit_system_back must take nothing and return an i32".to_owned(),
 				)
 			})?;
+		let panic_info = optional_func(instance, &mut store, "leptoskit_panic_info")
+			.map(|func| func.typed(&store))
+			.transpose()
+			.map_err(|_| {
+				WasmError::Compile(
+					"leptoskit_panic_info must take nothing and return an i64".to_owned(),
+				)
+			})?;
 
 		let memory = instance
 			.get_export(&mut store, "memory")
@@ -135,7 +149,7 @@ impl Guest {
 		store.data_mut().memory = memory;
 
 		validate_abi(instance, &mut store)?;
-		offer_wire_features(instance, &mut store)?;
+		offer_wire_features(instance, &mut store, wire_features)?;
 
 		Ok(Self {
 			store,
@@ -148,6 +162,7 @@ impl Guest {
 			viewport,
 			clock,
 			system_back,
+			panic_info,
 		})
 	}
 
@@ -284,12 +299,47 @@ impl Guest {
 		}
 	}
 
+	/// Whether the guest exports `leptoskit_clock`.
+	pub(crate) fn has_clock(&self) -> bool {
+		self.clock.is_some()
+	}
+
 	/// `leptoskit_clock(ms)`, when the guest exports it.
 	pub(crate) fn clock(&mut self, ms: i64) -> Result<(), WasmError> {
 		let Some(clock) = &self.clock else {
 			return Ok(());
 		};
 		clock.call(&mut self.store, ms).map_err(super::wasm_error)
+	}
+
+	/// Calls the optional `leptoskit_panic_info() -> i64` export after a trap
+	/// and reads the UTF-8 buffer from linear memory.
+	pub(crate) fn read_panic_info(&mut self) -> Option<Vec<u8>> {
+		const PANIC_READ_FUEL: u64 = 10_000;
+		const MAX_PANIC_BYTES: usize = 16 * 1024;
+
+		let Some(panic_info) = &self.panic_info else {
+			return None;
+		};
+		let previous_fuel = self.store.get_fuel().ok();
+		let _ = self.store.set_fuel(PANIC_READ_FUEL);
+		let packed = panic_info.call(&mut self.store, ()).ok();
+
+		if let Some(fuel) = previous_fuel {
+			let _ = self.store.set_fuel(fuel);
+		}
+
+		let raw = packed?.cast_unsigned();
+		let ptr = (raw >> 32) as usize;
+		let len = (raw & 0xffff_ffff) as usize;
+
+		if len == 0 || len > MAX_PANIC_BYTES {
+			return None;
+		}
+
+		let memory = self.store.data().memory?;
+		let end = ptr.checked_add(len)?;
+		memory.data(&self.store).get(ptr..end).map(<[u8]>::to_vec)
 	}
 
 	pub(crate) fn has_alloc(&self) -> bool {
@@ -429,7 +479,9 @@ fn link_imports(linker: &mut Linker<StoreData>) -> Result<(), LinkError> {
 /// Links the plugin imports, versioned separately from the renderer.
 fn link_plugins(linker: &mut Linker<StoreData>) -> Result<(), LinkError> {
 	let module = plugins::MODULE;
-	linker.func_wrap(module, "version", || leptoskit_bridge::VERSION as i32)?;
+	linker.func_wrap(module, "version", |mut caller: Caller<'_, StoreData>| {
+		plugins::version(&mut caller).map_err(super::fault)
+	})?;
 	linker.func_wrap(
 		module,
 		"resolve",
@@ -447,7 +499,9 @@ fn link_plugins(linker: &mut Linker<StoreData>) -> Result<(), LinkError> {
 	linker.func_wrap(
 		module,
 		"result_len",
-		|caller: Caller<'_, StoreData>, id: i64| plugins::result_len(&caller, id),
+		|mut caller: Caller<'_, StoreData>, id: i64| {
+			plugins::result_len(&mut caller, id).map_err(super::fault)
+		},
 	)?;
 	linker.func_wrap(
 		module,
@@ -459,7 +513,9 @@ fn link_plugins(linker: &mut Linker<StoreData>) -> Result<(), LinkError> {
 	linker.func_wrap(
 		module,
 		"cancel",
-		|mut caller: Caller<'_, StoreData>, id: i64| plugins::cancel(&mut caller, id),
+		|mut caller: Caller<'_, StoreData>, id: i64| {
+			plugins::cancel(&mut caller, id).map_err(super::fault)
+		},
 	)?;
 	linker.func_wrap(
 		module,
@@ -535,7 +591,11 @@ fn optional_func(instance: Instance, store: &mut Store<StoreData>, name: &str) -
 /// Offers a module that exports `leptoskit_wire_features` the wire formats
 /// this host reads beyond those every host reads, before any other entry
 /// point. A module without the export sends only what every host reads.
-fn offer_wire_features(instance: Instance, store: &mut Store<StoreData>) -> Result<(), WasmError> {
+fn offer_wire_features(
+	instance: Instance,
+	store: &mut Store<StoreData>,
+	wire_features: u64,
+) -> Result<(), WasmError> {
 	let Some(function) = optional_func(instance, store, "leptoskit_wire_features") else {
 		return Ok(());
 	};
@@ -543,11 +603,10 @@ fn offer_wire_features(instance: Instance, store: &mut Store<StoreData>) -> Resu
 		WasmError::Compile("leptoskit_wire_features must take an i64 and return nothing".to_owned())
 	})?;
 	function
-		.call(
-			&mut *store,
-			leptoskit_native::wire::READ_FEATURES.cast_signed(),
-		)
-		.map_err(super::wasm_error)
+		.call(&mut *store, wire_features.cast_signed())
+		.map_err(super::wasm_error)?;
+	store.data_mut().state.wire_features = wire_features;
+	Ok(())
 }
 
 fn validate_abi(instance: Instance, store: &mut Store<StoreData>) -> Result<(), WasmError> {

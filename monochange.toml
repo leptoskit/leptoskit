@@ -230,6 +230,7 @@ packages = [
 	"leptoskit_devtools_protocol",
 	"leptoskit_plugin_devtools",
 	"leptoskit_devtools",
+	"leptoskit_trace",
 	"leptoskit_l10n",
 	"leptoskit_l10n_codegen",
 	"leptoskit_cli",
@@ -801,6 +802,10 @@ type = "cargo"
 
 [package.leptoskit_devtools]
 path = "crates/leptoskit_devtools"
+type = "cargo"
+
+[package.leptoskit_trace]
+path = "crates/leptoskit_trace"
 type = "cargo"
 
 [package.leptoskit_plugin_router]

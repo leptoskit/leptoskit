@@ -1,0 +1,25 @@
+[package]
+name = "leptoskit_trace"
+version = "0.4.0"
+authors.workspace = true
+categories = ["development-tools::debugging", "wasm"]
+edition.workspace = true
+homepage.workspace = true
+keywords = ["leptos", "trace", "replay", "debugging", "leptoskit"]
+license.workspace = true
+readme = "readme.md"
+repository.workspace = true
+rust-version.workspace = true
+description = "Portable trace format, compressed codec, redaction, and replay outcome types for deterministic Wasm guest replay."
+
+[dependencies]
+base64 = { workspace = true }
+flate2 = { workspace = true }
+hex = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true
