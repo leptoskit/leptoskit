@@ -173,6 +173,28 @@ Return `Element` when the caller will pass the component into `.child(…)`. `im
 - State with many fields: `#[derive(Store)]` on the struct plus `ArcStore` from `leptoskit::store` (built right into `leptoskit` — no extra crate needed). Each field is its own signal — `store.title().get()` subscribes to that field only — and with `#[derive(Patch)]`, `store.patch(next)` notifies only the fields that changed. Handles that must never notify stay in a `StoredValue`.
 - Accessibility: `.accessibility_label("…")`, `.role(Role::…)`. Give anything a test needs to find a stable `.test_id("…")`.
 
+## RPC wire transport (JSON vs LKW binary wire)
+
+RPC handlers (`#[query]`, `#[mutation]`, `#[action]`) and Rust types do not change when you enable binary wire — `leptoskit_rpc` negotiates JSON (`application/json`) and LKW v1 columnar binary (`application/vnd.leptoskit.wire.v1`) **simultaneously on the exact same `/rpc/<name>` routes** via HTTP `Content-Type` / `Accept` headers.
+
+**Decision rule for agents (pick the simplest winning option — do not over-configure):**
+
+1. **Keep JSON-only (default)** for small CRUD APIs, external webhook/curl integrations, or apps where payloads are tiny and bandwidth is not a bottleneck.
+2. **Enable JSON + LKW Wire together** whenever an app returns tables/lists/feeds/telemetry, transfers binary blobs (`Vec<u8>`), or targets mobile/edge latency:
+   ```toml
+   [rpc]
+   transports = ["json", "wire"]
+   default_transport = "wire" # optional: makes first-party apps & newly generated SDKs default to binary wire
+   ```
+   Public/curl/third-party callers keep working on JSON, while first-party apps and generated SDKs speak binary wire (either via `default_transport = "wire"` or per-client opt-in):
+   - Rust (`leptoskit_rpc::ClientConfig` or generated Rust SDK): `.wire()` / `.with_wire()`
+   - TypeScript / Python SDK: `transport: "wire"` / `transport="wire"`
+   - Go / Dart SDK: `TransportWire` / `WireTransport.wire`
+3. **Always pick plain `"wire"` (Smart Auto-LZ4)** — never agonize over compression modes. Plain `"wire"` automatically skips LZ4 on small payloads (`< 384 B`, zero penalty on single-row RPCs) and skips incompressible data (encrypted bytes, JPEG/PNG), while compressing tables/feeds/logs **50x–640x smaller than JSON** and **4x–30x smaller than JSON+Gzip**.
+   - Only override to `"wire+raw"` (`compress=none`) if the service sits exclusively behind an edge Brotli/zstd proxy on a fast LAN, or `"wire+deflate"` on severely bandwidth-constrained links (2G/satellite).
+4. **Stay self-describing over stateless HTTP.** Only use `leptoskit_wire::SchemaCache` (compiled schema-ID mode, saving ~25–60 B per tiny message) inside persistent stateful streams (WebSockets, internal IPC/actor pipes) where both endpoints keep a live schema table.
+5. **Prefer generated zero-dep SDK codecs (`TypeScript`, `Python`, `Go`, `Dart`, `Rust`)** over WASM — `wire.ts` is ~11.3 KB brotli (12.9 KB gzip) and decodes up to 8x faster than V8's `JSON.parse`. Reach for the universal `#![no_std]` Rust WASM bundle (~28.3 KB brotli / ~32.8 KB gzip / ~88 KiB raw) only as a fallback for languages without a native generated codec.
+
 ## Check your work
 
 ```bash

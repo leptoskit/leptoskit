@@ -67,6 +67,8 @@ resolver = "2"
 # included: they build empty until `leptoskit build` generates their
 # registrants.
 exclude = [
+	"benchmarks/wire",
+	"benchmarks/wire_wasm",
 	"devtools",
 	"examples/commonplace",
 	"examples/dev_client",
