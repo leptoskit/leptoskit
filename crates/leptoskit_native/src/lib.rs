@@ -152,6 +152,7 @@ pub use props::PropValue;
 pub use props::Rare;
 pub use props::RareProps;
 pub use props::ScrollOffset;
+pub use props::SelectOption;
 pub use props::SharedTextMeasurer;
 pub use props::SubmitLabel;
 pub use props::TextAlign;

@@ -147,6 +147,10 @@ impl Painter<'_> {
 			NativeKind::Checkbox => self.mark(id, rect, fg, bg, attrs, focused, "checkbox"),
 			NativeKind::Radio => self.mark(id, rect, fg, bg, attrs, focused, "radio"),
 			NativeKind::Slider => self.slider(id, rect, fg, bg, attrs, focused),
+			NativeKind::Select => {
+				self.container(rect, node, dim, id, x, y, underline, false);
+				self.select(id, rect, fg, bg, attrs, focused);
+			}
 			NativeKind::LinearProgressIndicator => {
 				self.progress(id, rect, fg, bg, attrs);
 			}
@@ -599,6 +603,37 @@ impl Painter<'_> {
 		};
 
 		self.write(&line, start, rect.top, fg, bg, attrs);
+	}
+
+	/// A select control: `[ selected label ▾ ]`, reverse video when focused.
+	fn select(
+		&mut self,
+		id: NodeId,
+		rect: Rect,
+		fg: TuiColor,
+		bg: TuiColor,
+		attrs: Attributes,
+		focused: bool,
+	) {
+		let Some(node) = self.backend.node(id) else {
+			return;
+		};
+		let selected = node.props.value.as_deref().unwrap_or_default();
+		let label = node
+			.props
+			.select_options
+			.as_deref()
+			.and_then(|opts| opts.iter().find(|opt| opt.value == selected))
+			.map(|opt| opt.label.as_str())
+			.or(node.props.placeholder.as_deref())
+			.unwrap_or("Select");
+		let line = format!("[ {label} v ]");
+		let attrs = if focused {
+			attrs.union(Attributes::REVERSE)
+		} else {
+			attrs
+		};
+		self.write(&line, rect.left, rect.top, fg, bg, attrs);
 	}
 
 	/// A field's value or placeholder with its block caret.

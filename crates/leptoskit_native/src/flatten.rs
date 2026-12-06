@@ -120,10 +120,12 @@ pub fn is_layout_only(kind: NativeKind, props: &NativeProps) -> bool {
 		motion: _,
 		// Read from the root by the surface; it draws nothing.
 		appearance: _,
+		select_options,
 		extra,
 	} = rare.get();
 
 	rive.is_none()
+		&& select_options.is_none()
 		&& scene3d.is_none()
 		&& video.is_none()
 		&& camera.is_none()
