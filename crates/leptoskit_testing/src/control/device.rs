@@ -9,12 +9,14 @@ use std::thread;
 use std::time::Duration;
 use std::time::Instant;
 
+use super::Appearance;
 use super::Error;
 use super::Point;
 use super::Target;
 use super::TargetKind;
 use super::remote;
 use super::remote::Remote;
+use super::snapshot;
 use super::tools;
 
 fn device_id(target: &Target) -> Result<&str, Error> {
@@ -319,8 +321,7 @@ fn wait_until_focused(
 }
 
 fn android_window_focused(remote: Option<&Remote>, serial: &str, package: &str) -> bool {
-	let Ok(mut command) = tools::adb_command(remote, serial, &["shell", "dumpsys", "window"])
-	else {
+	let Ok(mut command) = tools::adb_shell_command(remote, serial, &["dumpsys", "window"]) else {
 		return false;
 	};
 	let Ok(output) = tools::run(&mut command, Duration::from_secs(3)) else {
@@ -391,9 +392,7 @@ pub fn start_app(
 			}
 
 			let component = launcher_activity(remote, id, identifier, timeout)?;
-			let mut args = vec!["shell", "am", "start", "-n", &component];
-			args.extend(arguments.iter().map(String::as_str));
-			let mut command = tools::adb_command(remote, id, &args)?;
+			let mut command = start_app_android_command(remote, id, &component, arguments)?;
 			let launched = tools::run_checked(remote, "adb", &mut command, timeout)?.stdout;
 			// `am start -W` can return while the launcher is still focused.
 			// A gesture injected in that gap never reaches the app.
@@ -411,6 +410,33 @@ pub fn start_app(
 	}
 }
 
+/// Builds the Android `adb shell am start -n <component> <arguments...>`
+/// command with every word quoted for the Android device shell.
+pub(crate) fn start_app_android_command(
+	remote: Option<&Remote>,
+	serial: &str,
+	component: &str,
+	arguments: &[String],
+) -> Result<Command, Error> {
+	let mut words = vec!["am", "start", "-n", component];
+	words.extend(arguments.iter().map(String::as_str));
+	tools::adb_shell_command(remote, serial, &words)
+}
+
+/// Builds the Android `adb shell cmd package resolve-activity --brief <package>`
+/// command with device-shell quoting.
+pub(crate) fn launcher_activity_command(
+	remote: Option<&Remote>,
+	serial: &str,
+	package: &str,
+) -> Result<Command, Error> {
+	tools::adb_shell_command(
+		remote,
+		serial,
+		&["cmd", "package", "resolve-activity", "--brief", package],
+	)
+}
+
 /// Resolves a package's launcher activity, like `dev.app/.MainActivity`.
 fn launcher_activity(
 	remote: Option<&Remote>,
@@ -418,18 +444,7 @@ fn launcher_activity(
 	package: &str,
 	timeout: Duration,
 ) -> Result<String, Error> {
-	let mut command = tools::adb_command(
-		remote,
-		serial,
-		&[
-			"shell",
-			"cmd",
-			"package",
-			"resolve-activity",
-			"--brief",
-			package,
-		],
-	)?;
+	let mut command = launcher_activity_command(remote, serial, package)?;
 	let output = tools::run_checked(remote, "adb", &mut command, timeout)?;
 	let component = output
 		.stdout
@@ -443,6 +458,16 @@ fn launcher_activity(
 			))
 		})?;
 	Ok(component.to_owned())
+}
+
+/// Builds the Android `adb shell am force-stop <identifier>` command with
+/// device-shell quoting.
+pub(crate) fn stop_app_android_command(
+	remote: Option<&Remote>,
+	serial: &str,
+	identifier: &str,
+) -> Result<Command, Error> {
+	tools::adb_shell_command(remote, serial, &["am", "force-stop", identifier])
 }
 
 /// Terminates an installed app.
@@ -469,8 +494,7 @@ pub fn stop_app(
 			Ok(())
 		}
 		TargetKind::Android => {
-			let mut command =
-				tools::adb_command(remote, id, &["shell", "am", "force-stop", identifier])?;
+			let mut command = stop_app_android_command(remote, id, identifier)?;
 			tools::run_checked(remote, "adb", &mut command, timeout)?;
 			Ok(())
 		}
@@ -571,7 +595,7 @@ pub fn tap_point(
 	require_on_display(remote, serial, &[(x, y)], timeout)?;
 	let xs = x.to_string();
 	let ys = y.to_string();
-	let mut command = tools::adb_command(remote, serial, &["shell", "input", "tap", &xs, &ys])?;
+	let mut command = tools::adb_shell_command(remote, serial, &["input", "tap", &xs, &ys])?;
 	tools::run_checked(remote, "adb", &mut command, timeout)?;
 	Ok(())
 }
@@ -598,13 +622,29 @@ pub fn swipe(
 	let sy = start.y.to_string();
 	let ex = end.x.to_string();
 	let ey = end.y.to_string();
-	let mut command = tools::adb_command(
+	let mut command = tools::adb_shell_command(
 		remote,
 		serial,
-		&["shell", "input", "swipe", &sx, &sy, &ex, &ey, &duration],
+		&["input", "swipe", &sx, &sy, &ex, &ey, &duration],
 	)?;
 	tools::run_checked(remote, "adb", &mut command, timeout)?;
 	Ok(())
+}
+
+/// Builds the Android `adb shell input keyevent <key>` command with
+/// device-shell quoting.
+pub(crate) fn key_command(
+	remote: Option<&Remote>,
+	serial: &str,
+	key: &str,
+) -> Result<Command, Error> {
+	remote::validate_no_nul(key, "keyevent code")?;
+	if key.is_empty() || key.contains(char::is_whitespace) {
+		return Err(Error::Configuration(
+			"key must be one keyevent code".to_owned(),
+		));
+	}
+	tools::adb_shell_command(remote, serial, &["input", "keyevent", key])
 }
 
 /// Presses one Android key event code.
@@ -615,20 +655,297 @@ pub fn key(
 	timeout: Duration,
 ) -> Result<(), Error> {
 	only(target, TargetKind::Android, "key events")?;
+	let mut command = key_command(remote, device_id(target)?, key)?;
+	tools::run_checked(remote, "adb", &mut command, timeout)?;
+	Ok(())
+}
 
-	if key.is_empty() || key.contains(char::is_whitespace) {
+/// Builds the `adb exec-out uiautomator dump /dev/tty` command for Android
+/// screen snapshots.
+pub(crate) fn snapshot_dump_command(
+	remote: Option<&Remote>,
+	serial: &str,
+) -> Result<Command, Error> {
+	tools::adb_command(
+		remote,
+		serial,
+		&["exec-out", "uiautomator", "dump", "/dev/tty"],
+	)
+}
+
+/// Captures the Android accessibility XML via `adb exec-out uiautomator dump
+/// /dev/tty`, retrying once after a short pause if the screen is animating.
+pub fn android_uiautomator_dump(
+	target: &Target,
+	remote: Option<&Remote>,
+	timeout: Duration,
+) -> Result<String, Error> {
+	only(target, TargetKind::Android, "android uiautomator dump")?;
+	let serial = device_id(target)?;
+
+	for attempt in 0..2 {
+		let mut command = snapshot_dump_command(remote, serial)?;
+		let output = tools::run(&mut command, timeout)?;
+		if !output.success() {
+			// Do not retry missing-tool or SSH connection failures.
+			if remote.is_some_and(Remote::is_ssh) && matches!(output.code, Some(127 | 255)) {
+				return Err(remote::classify_tool_failure(remote, "adb", &output));
+			}
+			if attempt == 0 {
+				thread::sleep(Duration::from_millis(500));
+				continue;
+			}
+			return Err(remote::classify_tool_failure(remote, "adb", &output));
+		}
+
+		let cleaned = snapshot::clean_xml(&output.stdout);
+		if !cleaned.is_empty() && roxmltree::Document::parse(cleaned).is_ok() {
+			return Ok(output.stdout);
+		}
+
+		if attempt == 0 {
+			thread::sleep(Duration::from_millis(500));
+			continue;
+		}
+
+		let detail = if !output.stderr.trim().is_empty() {
+			output.stderr.trim().to_owned()
+		} else if !output.stdout.trim().is_empty() {
+			output.stdout.trim().chars().take(400).collect()
+		} else {
+			"uiautomator dump returned empty output".to_owned()
+		};
+		return Err(Error::Tool {
+			name: "adb".to_owned(),
+			detail: format!("uiautomator dump failed: {detail}"),
+		});
+	}
+
+	unreachable!("retry loop always returns on attempt 1")
+}
+
+/// Splits one line of text into chunks so a literal `%` never directly precedes
+/// an `s` within a single `adb shell input text` call (which Android decodes as
+/// a space character).
+fn split_adb_input_line(line: &str) -> Vec<&str> {
+	let mut chunks = Vec::new();
+	let mut start = 0usize;
+	let bytes = line.as_bytes();
+	let mut idx = 0usize;
+	while idx + 1 < bytes.len() {
+		if bytes[idx] == b'%' && bytes[idx + 1] == b's' {
+			chunks.push(&line[start..=idx]);
+			start = idx + 1;
+		}
+		idx += 1;
+	}
+	if start < line.len() {
+		chunks.push(&line[start..]);
+	}
+	chunks
+}
+
+/// Builds the `adb shell input text <quoted>` command for one already-split
+/// single-line chunk. Spaces become `%s` (which Android's `input text` decodes
+/// as space), and the shared device-shell quoter quotes any shell
+/// metacharacters (including `%`).
+pub(crate) fn input_text_command(
+	remote: Option<&Remote>,
+	serial: &str,
+	text: &str,
+) -> Result<Command, Error> {
+	remote::validate_no_nul(text, "device text input")?;
+	if text.contains('\r') || text.contains('\n') {
 		return Err(Error::Configuration(
-			"key must be one keyevent code".to_owned(),
+			"single-line device text input must not contain CR or LF".to_owned(),
+		));
+	}
+	let escaped = text.replace(' ', "%s");
+	tools::adb_shell_command(remote, serial, &["input", "text", &escaped])
+}
+
+/// Builds the full sequence of `adb shell input text` and `input keyevent 66`
+/// commands needed to type `text` literally on Android, splitting literal `%s`
+/// across separate `input text` calls so Android does not turn them into
+/// spaces, and turning each `\n` into Enter (`keyevent 66`).
+pub(crate) fn input_text_commands(
+	remote: Option<&Remote>,
+	serial: &str,
+	text: &str,
+) -> Result<Vec<Command>, Error> {
+	remote::validate_no_nul(text, "device text input")?;
+	if text.contains('\r') {
+		return Err(Error::Configuration(
+			"device text input cannot contain carriage return characters".to_owned(),
+		));
+	}
+	if text.is_empty() {
+		return Ok(Vec::new());
+	}
+
+	let mut commands = Vec::new();
+	let lines: Vec<&str> = text.split('\n').collect();
+	for (idx, line) in lines.iter().enumerate() {
+		for chunk in split_adb_input_line(line) {
+			commands.push(input_text_command(remote, serial, chunk)?);
+		}
+		if idx + 1 < lines.len() {
+			commands.push(tools::adb_shell_command(
+				remote,
+				serial,
+				&["input", "keyevent", "66"],
+			)?);
+		}
+	}
+	Ok(commands)
+}
+
+/// Types text into the focused Android input via `adb shell input text`.
+/// Types at the current cursor position without clearing existing text;
+/// newlines send Enter (`keyevent 66`).
+pub fn input_text(
+	target: &Target,
+	remote: Option<&Remote>,
+	text: &str,
+	timeout: Duration,
+) -> Result<(), Error> {
+	only(target, TargetKind::Android, "device text input")?;
+	let serial = device_id(target)?;
+	for mut command in input_text_commands(remote, serial, text)? {
+		tools::run_checked(remote, "adb", &mut command, timeout)?;
+	}
+	Ok(())
+}
+
+/// Builds the platform command for [`open_url`].
+pub(crate) fn open_url_command(
+	target: &Target,
+	remote: Option<&Remote>,
+	url: &str,
+) -> Result<(&'static str, Command), Error> {
+	remote::validate_no_nul(url, "open_url url")?;
+	if url.trim().is_empty() {
+		return Err(Error::Configuration("open_url requires a url".to_owned()));
+	}
+	if url.contains('\n') || url.contains('\r') {
+		return Err(Error::Configuration(
+			"open_url url must not contain control characters".to_owned(),
 		));
 	}
 
-	let mut command = tools::adb_command(
-		remote,
-		device_id(target)?,
-		&["shell", "input", "keyevent", key],
-	)?;
-	tools::run_checked(remote, "adb", &mut command, timeout)?;
+	match target.kind {
+		TargetKind::Android => {
+			let id = device_id(target)?;
+			let command = tools::adb_shell_command(
+				remote,
+				id,
+				&["am", "start", "-a", "android.intent.action.VIEW", "-d", url],
+			)?;
+			Ok(("adb", command))
+		}
+		TargetKind::IosSimulator => {
+			let id = device_id(target)?;
+			let command = tools::simctl_command(remote, &["openurl", id, url], &[])?;
+			Ok(("simctl", command))
+		}
+		kind => Err(Error::Configuration(format!(
+			"open_url is not supported on {} (supported on android and ios_simulator)",
+			kind.as_str()
+		))),
+	}
+}
+
+/// Opens a URL or deep link on an Android device or iOS simulator.
+pub fn open_url(
+	target: &Target,
+	remote: Option<&Remote>,
+	url: &str,
+	timeout: Duration,
+) -> Result<String, Error> {
+	let (tool_name, mut command) = open_url_command(target, remote, url)?;
+	Ok(tools::run_checked(remote, tool_name, &mut command, timeout)?.stdout)
+}
+
+/// Builds the platform command for [`set_appearance`].
+pub(crate) fn set_appearance_command(
+	target: &Target,
+	remote: Option<&Remote>,
+	mode: Appearance,
+) -> Result<(&'static str, Command), Error> {
+	match target.kind {
+		TargetKind::Android => {
+			let id = device_id(target)?;
+			let night = match mode {
+				Appearance::Dark => "yes",
+				Appearance::Light => "no",
+			};
+			let command = tools::adb_shell_command(remote, id, &["cmd", "uimode", "night", night])?;
+			Ok(("adb", command))
+		}
+		TargetKind::IosSimulator => {
+			let id = device_id(target)?;
+			let appearance = match mode {
+				Appearance::Dark => "dark",
+				Appearance::Light => "light",
+			};
+			let command =
+				tools::simctl_command(remote, &["ui", id, "appearance", appearance], &[])?;
+			Ok(("simctl", command))
+		}
+		kind => Err(Error::Configuration(format!(
+			"set_appearance is not supported on {} (supported on android and ios_simulator)",
+			kind.as_str()
+		))),
+	}
+}
+
+/// Sets light or dark mode on an Android device or iOS simulator.
+pub fn set_appearance(
+	target: &Target,
+	remote: Option<&Remote>,
+	mode: Appearance,
+	timeout: Duration,
+) -> Result<(), Error> {
+	let (tool_name, mut command) = set_appearance_command(target, remote, mode)?;
+	tools::run_checked(remote, tool_name, &mut command, timeout)?;
 	Ok(())
+}
+
+/// Builds the platform command for [`clear_app_data`].
+pub(crate) fn clear_app_data_command(
+	target: &Target,
+	remote: Option<&Remote>,
+	identifier: &str,
+) -> Result<(&'static str, Command), Error> {
+	remote::validate_no_nul(identifier, "clear_app_data identifier")?;
+	if identifier.trim().is_empty() || identifier.chars().any(char::is_whitespace) {
+		return Err(Error::Configuration(
+			"clear_app_data requires a valid package identifier".to_owned(),
+		));
+	}
+
+	match target.kind {
+		TargetKind::Android => {
+			let id = device_id(target)?;
+			let command = tools::adb_shell_command(remote, id, &["pm", "clear", identifier])?;
+			Ok(("adb", command))
+		}
+		kind => Err(Error::Configuration(format!(
+			"clear_app_data is not supported on {} (Android only)",
+			kind.as_str()
+		))),
+	}
+}
+
+/// Clears an installed Android package's stored data (`pm clear`).
+pub fn clear_app_data(
+	target: &Target,
+	remote: Option<&Remote>,
+	identifier: &str,
+	timeout: Duration,
+) -> Result<String, Error> {
+	let (tool_name, mut command) = clear_app_data_command(target, remote, identifier)?;
+	Ok(tools::run_checked(remote, tool_name, &mut command, timeout)?.stdout)
 }
 
 /// Reads recent system logs.
@@ -644,10 +961,10 @@ pub fn logs(
 	let text = match target.kind {
 		TargetKind::Android => {
 			let lines = tail.unwrap_or(500).to_string();
-			let mut command = tools::adb_command(
+			let mut command = tools::adb_shell_command(
 				remote,
 				id,
-				&["shell", "logcat", "-d", "-v", "time", "-t", &lines],
+				&["logcat", "-d", "-v", "time", "-t", &lines],
 			)?;
 			tools::run_checked(remote, "adb", &mut command, timeout)?.stdout
 		}
@@ -1215,7 +1532,7 @@ fn display_size(
 	serial: &str,
 	timeout: Duration,
 ) -> Result<(i64, i64), Error> {
-	let mut command = tools::adb_command(remote, serial, &["shell", "wm", "size"])?;
+	let mut command = tools::adb_shell_command(remote, serial, &["wm", "size"])?;
 	let output = tools::run_checked(remote, "adb", &mut command, timeout)?;
 	parse_display_size(&output.stdout).ok_or_else(|| {
 		Error::Configuration(format!(
@@ -1959,6 +2276,480 @@ mod plan_tests {
 		assert!(
 			!std::path::Path::new(&staged).exists(),
 			"staged temp file {staged:?} survived SIGHUP"
+		);
+	}
+
+	fn command_args(command: &std::process::Command) -> Vec<String> {
+		command
+			.get_args()
+			.map(|arg| arg.to_string_lossy().into_owned())
+			.collect()
+	}
+
+	fn decode_ssh_script(command: &std::process::Command) -> String {
+		use base64::Engine as _;
+		let args = command_args(command);
+		let remote_cmd = args.last().expect("ssh remote command");
+		let encoded = remote_cmd
+			.rsplit_once(' ')
+			.expect("base64 payload after bootstrap")
+			.1;
+		let bytes = base64::engine::general_purpose::STANDARD
+			.decode(encoded)
+			.expect("valid base64");
+		String::from_utf8(bytes).expect("utf-8 script")
+	}
+
+	#[test]
+	fn new_tool_commands_build_exact_local_and_ssh_argv_with_metacharacter_quoting() {
+		let ssh =
+			super::super::remote::Remote::new("studio", "ssh://macbookpro", None, vec![]).unwrap();
+		let android = target(TargetKind::Android, Some("SM02E4060324957"));
+		let sim = target(TargetKind::IosSimulator, Some("SIM-UDID-1"));
+		let tricky_url = "https://example.com/?a=1&b=two words;x='y'";
+		let tricky_text = "a & b ? c; 'd'";
+
+		// 1. snapshot dump
+		let local_dump = super::snapshot_dump_command(None, "SM02E4060324957").unwrap();
+		assert_eq!(
+			command_args(&local_dump),
+			[
+				"-s",
+				"SM02E4060324957",
+				"exec-out",
+				"uiautomator",
+				"dump",
+				"/dev/tty"
+			]
+		);
+		let remote_dump = super::snapshot_dump_command(Some(&ssh), "SM02E4060324957").unwrap();
+		let dump_script = decode_ssh_script(&remote_dump);
+		assert!(
+			dump_script.ends_with(
+				"exec 'adb' '-s' 'SM02E4060324957' 'exec-out' 'uiautomator' 'dump' '/dev/tty'"
+			),
+			"{dump_script}"
+		);
+
+		// 2. open_url on Android (local + SSH)
+		let (tool, local_url) = super::open_url_command(&android, None, tricky_url).unwrap();
+		assert_eq!(tool, "adb");
+		let expected_quoted_url = "'https://example.com/?a=1&b=two words;x='\\''y'\\'''";
+		assert_eq!(
+			command_args(&local_url),
+			[
+				"-s",
+				"SM02E4060324957",
+				"shell",
+				"am",
+				"start",
+				"-a",
+				"android.intent.action.VIEW",
+				"-d",
+				expected_quoted_url
+			]
+		);
+		let (_, remote_url) = super::open_url_command(&android, Some(&ssh), tricky_url).unwrap();
+		let url_script = decode_ssh_script(&remote_url);
+		let double_quoted = super::super::remote::posix_quote(expected_quoted_url);
+		assert!(
+			url_script.ends_with(&format!(
+				"exec 'adb' '-s' 'SM02E4060324957' 'shell' 'am' 'start' '-a' \
+				 'android.intent.action.VIEW' '-d' {double_quoted}"
+			)),
+			"{url_script}"
+		);
+
+		// 3. open_url on iOS simulator (local + SSH; no extra device-shell quoting)
+		let (tool, local_sim_url) = super::open_url_command(&sim, None, tricky_url).unwrap();
+		assert_eq!(tool, "simctl");
+		assert_eq!(
+			command_args(&local_sim_url),
+			["simctl", "openurl", "SIM-UDID-1", tricky_url]
+		);
+		let (_, remote_sim_url) = super::open_url_command(&sim, Some(&ssh), tricky_url).unwrap();
+		let sim_url_script = decode_ssh_script(&remote_sim_url);
+		assert!(
+			sim_url_script.ends_with(&format!(
+				"exec 'xcrun' 'simctl' 'openurl' 'SIM-UDID-1' {}",
+				super::super::remote::posix_quote(tricky_url)
+			)),
+			"{sim_url_script}"
+		);
+
+		// 4. set_appearance on Android and iOS simulator (local + SSH)
+		let (_, local_dark) =
+			super::set_appearance_command(&android, None, super::Appearance::Dark).unwrap();
+		assert_eq!(
+			command_args(&local_dark),
+			[
+				"-s",
+				"SM02E4060324957",
+				"shell",
+				"cmd",
+				"uimode",
+				"night",
+				"yes"
+			]
+		);
+		let (_, remote_light) =
+			super::set_appearance_command(&android, Some(&ssh), super::Appearance::Light).unwrap();
+		assert!(
+			decode_ssh_script(&remote_light)
+				.ends_with("exec 'adb' '-s' 'SM02E4060324957' 'shell' 'cmd' 'uimode' 'night' 'no'")
+		);
+		let (_, local_sim_dark) =
+			super::set_appearance_command(&sim, None, super::Appearance::Dark).unwrap();
+		assert_eq!(
+			command_args(&local_sim_dark),
+			["simctl", "ui", "SIM-UDID-1", "appearance", "dark"]
+		);
+		let (_, remote_sim_light) =
+			super::set_appearance_command(&sim, Some(&ssh), super::Appearance::Light).unwrap();
+		assert!(
+			decode_ssh_script(&remote_sim_light)
+				.ends_with("exec 'xcrun' 'simctl' 'ui' 'SIM-UDID-1' 'appearance' 'light'")
+		);
+
+		// 5. clear_app_data on Android (local + SSH; safe package stays bare, metacharacters get quoted)
+		let (_, local_clear) =
+			super::clear_app_data_command(&android, None, "dev.example.app").unwrap();
+		assert_eq!(
+			command_args(&local_clear),
+			[
+				"-s",
+				"SM02E4060324957",
+				"shell",
+				"pm",
+				"clear",
+				"dev.example.app"
+			]
+		);
+		let (_, remote_clear) =
+			super::clear_app_data_command(&android, Some(&ssh), "dev.example.app").unwrap();
+		assert!(
+			decode_ssh_script(&remote_clear).ends_with(
+				"exec 'adb' '-s' 'SM02E4060324957' 'shell' 'pm' 'clear' 'dev.example.app'"
+			)
+		);
+
+		// 6. input_text on Android (local + SSH)
+		let local_text = super::input_text_command(None, "SM02E4060324957", tricky_text).unwrap();
+		let expected_quoted_text = "'a%s&%sb%s?%sc;%s'\\''d'\\'''";
+		assert_eq!(
+			command_args(&local_text),
+			[
+				"-s",
+				"SM02E4060324957",
+				"shell",
+				"input",
+				"text",
+				expected_quoted_text
+			]
+		);
+		let remote_text =
+			super::input_text_command(Some(&ssh), "SM02E4060324957", tricky_text).unwrap();
+		let text_script = decode_ssh_script(&remote_text);
+		let double_quoted_text = super::super::remote::posix_quote(expected_quoted_text);
+		assert!(
+			text_script.ends_with(&format!(
+				"exec 'adb' '-s' 'SM02E4060324957' 'shell' 'input' 'text' {double_quoted_text}"
+			)),
+			"{text_script}"
+		);
+	}
+
+	#[test]
+	fn new_tool_commands_reject_unsupported_targets_and_preserve_shell_quoting() {
+		// Unsupported targets fail with a clear "not supported on <kind>" message.
+		for unsupported in [
+			TargetKind::IosDevice,
+			TargetKind::Macos,
+			TargetKind::Windows,
+			TargetKind::Linux,
+			TargetKind::Web,
+		] {
+			let t = target(unsupported, Some("id"));
+			let err = super::open_url_command(&t, None, "https://example.com")
+				.unwrap_err()
+				.to_string();
+			assert!(err.contains("not supported on"), "{unsupported:?}: {err}");
+			let err = super::set_appearance_command(&t, None, super::Appearance::Dark)
+				.unwrap_err()
+				.to_string();
+			assert!(err.contains("not supported on"), "{unsupported:?}: {err}");
+		}
+		for unsupported in [
+			TargetKind::IosSimulator,
+			TargetKind::IosDevice,
+			TargetKind::Macos,
+			TargetKind::Windows,
+			TargetKind::Linux,
+			TargetKind::Web,
+		] {
+			let t = target(unsupported, Some("id"));
+			let err = super::clear_app_data_command(&t, None, "dev.example.app")
+				.unwrap_err()
+				.to_string();
+			assert!(err.contains("not supported on"), "{unsupported:?}: {err}");
+		}
+
+		// Verify with real POSIX sh that Android device-shell quoting delivers
+		// the exact literal URL and input text without interpreting &, ?, ;, or '.
+		#[cfg(unix)]
+		{
+			let tricky_url = "https://example.com/?a=1&b=two words;x='y'";
+			let tricky_text = "a & b ? c; 'd'";
+			let expected_quoted_url = "'https://example.com/?a=1&b=two words;x='\\''y'\\'''";
+			let expected_quoted_text = "'a%s&%sb%s?%sc;%s'\\''d'\\'''";
+
+			let out = std::process::Command::new("/bin/sh")
+				.args(["-c", &format!("printf '%s' {expected_quoted_url}")])
+				.output()
+				.unwrap();
+			assert_eq!(String::from_utf8(out.stdout).unwrap(), tricky_url);
+
+			let out = std::process::Command::new("/bin/sh")
+				.args(["-c", &format!("printf '%s' {expected_quoted_text}")])
+				.output()
+				.unwrap();
+			let delivered = String::from_utf8(out.stdout).unwrap();
+			assert_eq!(delivered.replace("%s", " "), tricky_text);
+		}
+	}
+
+	#[test]
+	fn existing_adb_shell_commands_quote_caller_values() {
+		let ssh =
+			super::super::remote::Remote::new("studio", "ssh://macbookpro", None, vec![]).unwrap();
+		let android = target(TargetKind::Android, Some("SM02E4060324957"));
+
+		// start_app string extra with space and `; id` stays one quoted word locally and over SSH.
+		let extras = vec![
+			"--es".to_owned(),
+			"greeting".to_owned(),
+			"hello world; id".to_owned(),
+			"--es".to_owned(),
+			"empty".to_owned(),
+			String::new(),
+		];
+		let local_start = super::start_app_android_command(
+			None,
+			"SM02E4060324957",
+			"dev.app/.MainActivity",
+			&extras,
+		)
+		.unwrap();
+		assert_eq!(
+			command_args(&local_start),
+			[
+				"-s",
+				"SM02E4060324957",
+				"shell",
+				"am",
+				"start",
+				"-n",
+				"dev.app/.MainActivity",
+				"--es",
+				"greeting",
+				"'hello world; id'",
+				"--es",
+				"empty",
+				"''"
+			]
+		);
+		let remote_start = super::start_app_android_command(
+			Some(&ssh),
+			"SM02E4060324957",
+			"dev.app/.MainActivity",
+			&extras,
+		)
+		.unwrap();
+		let start_script = decode_ssh_script(&remote_start);
+		assert!(
+			start_script.contains("exec 'adb' '-s' 'SM02E4060324957' 'shell' 'am' 'start' '-n' 'dev.app/.MainActivity' '--es' 'greeting' ''\\''hello world; id'\\''' '--es' 'empty' ''\\'''\\'''"),
+			"{start_script}"
+		);
+
+		// Confirm with real POSIX sh that `hello world; id` arrives as exactly one argument.
+		#[cfg(unix)]
+		{
+			let joined = command_args(&local_start)[3..].join(" ");
+			let check = std::process::Command::new("/bin/sh")
+				.args([
+					"-c",
+					&format!("set -- {joined}; printf '%d\\n%s\\n%s\\n' \"$#\" \"$7\" \"${{10}}\""),
+				])
+				.output()
+				.unwrap();
+			assert!(check.status.success());
+			assert_eq!(
+				String::from_utf8(check.stdout).unwrap(),
+				"10\nhello world; id\n\n"
+			);
+		}
+
+		// launcher_activity, stop_app, and key quote metacharacters instead of letting sh run them.
+		let resolve =
+			super::launcher_activity_command(None, "SM02E4060324957", "dev.app;id").unwrap();
+		assert_eq!(
+			command_args(&resolve),
+			[
+				"-s",
+				"SM02E4060324957",
+				"shell",
+				"cmd",
+				"package",
+				"resolve-activity",
+				"--brief",
+				"'dev.app;id'"
+			]
+		);
+		let stop =
+			super::stop_app_android_command(None, "SM02E4060324957", "dev.app$(id)").unwrap();
+		assert_eq!(
+			command_args(&stop),
+			[
+				"-s",
+				"SM02E4060324957",
+				"shell",
+				"am",
+				"force-stop",
+				"'dev.app$(id)'"
+			]
+		);
+		let key = super::key_command(None, "SM02E4060324957", "BACK;id").unwrap();
+		assert_eq!(
+			command_args(&key),
+			[
+				"-s",
+				"SM02E4060324957",
+				"shell",
+				"input",
+				"keyevent",
+				"'BACK;id'"
+			]
+		);
+		let (_, quoted_clear) =
+			super::clear_app_data_command(&android, None, "dev.app;id").unwrap();
+		assert_eq!(
+			command_args(&quoted_clear),
+			[
+				"-s",
+				"SM02E4060324957",
+				"shell",
+				"pm",
+				"clear",
+				"'dev.app;id'"
+			]
+		);
+	}
+
+	#[test]
+	fn new_commands_work_over_adb_server_remote_and_reject_nul() {
+		let ssh =
+			super::super::remote::Remote::new("studio", "ssh://macbookpro", None, vec![]).unwrap();
+		let adb_remote =
+			super::super::remote::Remote::new("farm", "adb://192.168.1.5:5037", None, vec![])
+				.unwrap();
+		let android = target(TargetKind::Android, Some("SM02E4060324957"));
+		let sim = target(TargetKind::IosSimulator, Some("SIM-UDID-1"));
+
+		// All new adb subcommands are server-routed and succeed over adb:// remotes (-H/-P).
+		assert!(super::snapshot_dump_command(Some(&adb_remote), "SM02E4060324957").is_ok());
+		assert!(
+			super::open_url_command(&android, Some(&adb_remote), "https://example.com/?a=1&b=2")
+				.is_ok()
+		);
+		assert!(
+			super::set_appearance_command(&android, Some(&adb_remote), super::Appearance::Dark)
+				.is_ok()
+		);
+		assert!(
+			super::clear_app_data_command(&android, Some(&adb_remote), "dev.example.app").is_ok()
+		);
+		assert!(
+			super::input_text_command(Some(&adb_remote), "SM02E4060324957", "hi there").is_ok()
+		);
+
+		// NUL bytes are rejected cleanly locally and remotely across every new step.
+		for remote_opt in [None, Some(&ssh)] {
+			let err = super::open_url_command(&android, remote_opt, "https://example.com/\0x")
+				.unwrap_err()
+				.to_string();
+			assert!(err.contains("NUL"), "{err}");
+			let err = super::open_url_command(&sim, remote_opt, "https://example.com/\0x")
+				.unwrap_err()
+				.to_string();
+			assert!(err.contains("NUL"), "{err}");
+			let err = super::input_text_command(remote_opt, "SM02E4060324957", "hi\0there")
+				.unwrap_err()
+				.to_string();
+			assert!(err.contains("NUL"), "{err}");
+			let err = super::clear_app_data_command(&android, remote_opt, "dev.app\0x")
+				.unwrap_err()
+				.to_string();
+			assert!(err.contains("NUL"), "{err}");
+		}
+		let ref_err = super::super::snapshot::normalize_ref("e1\0x")
+			.unwrap_err()
+			.to_string();
+		assert!(ref_err.contains("NUL"), "{ref_err}");
+	}
+
+	#[test]
+	fn input_text_splits_literal_percent_s_across_commands() {
+		let serial = "SM02E4060324957";
+		let argvs = |text: &str| -> Vec<Vec<String>> {
+			super::input_text_commands(None, serial, text)
+				.unwrap()
+				.iter()
+				.map(command_args)
+				.collect()
+		};
+
+		// A%s B -> "A%" then "s%sB" so literal `%s` is never turned into a space.
+		assert_eq!(
+			argvs("A%s B"),
+			vec![
+				vec!["-s", serial, "shell", "input", "text", "'A%'"],
+				vec!["-s", serial, "shell", "input", "text", "'s%sB'"],
+			]
+		);
+
+		// 100% -> single command, no trailing `s`.
+		assert_eq!(
+			argvs("100%"),
+			vec![vec!["-s", serial, "shell", "input", "text", "'100%'"]]
+		);
+
+		// %%s -> "%%" then "s".
+		assert_eq!(
+			argvs("%%s"),
+			vec![
+				vec!["-s", serial, "shell", "input", "text", "'%%'"],
+				vec!["-s", serial, "shell", "input", "text", "s"],
+			]
+		);
+
+		// 50%sure -> "50%" then "sure".
+		assert_eq!(
+			argvs("50%sure"),
+			vec![
+				vec!["-s", serial, "shell", "input", "text", "'50%'"],
+				vec!["-s", serial, "shell", "input", "text", "sure"],
+			]
+		);
+
+		// Newline still sends Enter (keyevent 66) between lines.
+		assert_eq!(
+			argvs("A%s\nB"),
+			vec![
+				vec!["-s", serial, "shell", "input", "text", "'A%'"],
+				vec!["-s", serial, "shell", "input", "text", "s"],
+				vec!["-s", serial, "shell", "input", "keyevent", "66"],
+				vec!["-s", serial, "shell", "input", "text", "B"],
+			]
 		);
 	}
 }
