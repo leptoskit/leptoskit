@@ -437,6 +437,10 @@ pub fn adb_server_command(remote: &Remote) -> Result<Command, Error> {
 /// Builds an `adb -s <serial> <args...>` command routed through `remote` when
 /// set (SSH or `adb -H/-P`), or locally when `None`.
 pub fn adb_command(remote: Option<&Remote>, serial: &str, args: &[&str]) -> Result<Command, Error> {
+	remote::validate_no_nul(serial, "adb serial")?;
+	for arg in args {
+		remote::validate_no_nul(arg, "adb argument")?;
+	}
 	match remote {
 		None => {
 			let mut command = adb(serial);
@@ -467,12 +471,63 @@ pub fn adb_command(remote: Option<&Remote>, serial: &str, args: &[&str]) -> Resu
 	}
 }
 
+/// Quotes one argument word for Android's device POSIX shell (`/system/bin/sh`).
+///
+/// `adb shell <args...>` joins its arguments with spaces and hands the string
+/// to the device's shell, so any word containing whitespace, quotes, or shell
+/// metacharacters must be POSIX-single-quoted. Plain command tokens consisting
+/// only of ASCII letters, digits, and `._/:-` stay bare so fixed words like
+/// `am`, `start`, `-a`, and numeric coordinates remain unchanged.
+pub fn adb_shell_quote_word(word: &str) -> Result<String, Error> {
+	remote::validate_no_nul(word, "adb shell argument")?;
+	if !word.is_empty()
+		&& word
+			.bytes()
+			.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'/' | b':' | b'-'))
+	{
+		return Ok(word.to_owned());
+	}
+	Ok(remote::posix_quote(word))
+}
+
+/// Builds `["shell", <quoted words...>]` for [`adb_command`] from
+/// already-separated device command words, quoting every word for the Android
+/// device shell.
+pub fn adb_shell_args(words: &[&str]) -> Result<Vec<String>, Error> {
+	let mut out = Vec::with_capacity(words.len() + 1);
+	out.push("shell".to_owned());
+	for word in words {
+		out.push(adb_shell_quote_word(word)?);
+	}
+	Ok(out)
+}
+
+/// Builds an `adb -s <serial> shell <quoted words...>` command routed through
+/// `remote` when set, quoting each word in `words` for the Android device
+/// shell so spaces and shell metacharacters arrive as single literal arguments.
+pub fn adb_shell_command(
+	remote: Option<&Remote>,
+	serial: &str,
+	words: &[&str],
+) -> Result<Command, Error> {
+	let args = adb_shell_args(words)?;
+	let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+	adb_command(remote, serial, &arg_refs)
+}
+
 /// Builds an `xcrun simctl <args...>` command routed through `remote` when set.
 pub fn simctl_command(
 	remote: Option<&Remote>,
 	args: &[&str],
 	env: &[(String, String)],
 ) -> Result<Command, Error> {
+	for arg in args {
+		remote::validate_no_nul(arg, "simctl argument")?;
+	}
+	for (key, value) in env {
+		remote::validate_no_nul(key, "simctl environment variable")?;
+		remote::validate_no_nul(value, "simctl environment value")?;
+	}
 	match remote {
 		None => {
 			let mut command = simctl();
@@ -972,6 +1027,37 @@ mod tests {
 		let emu_err = adb_command(Some(&remote), "emulator-5554", &["emu", "kill"]).unwrap_err();
 		assert!(emu_err.to_string().contains("ssh://"), "{emu_err}");
 		assert!(adb_command(Some(&remote), "emulator-5554", &["emu", "avd", "name"]).is_err());
+	}
+
+	#[test]
+	fn adb_shell_args_quotes_metacharacters_keeps_fixed_tokens_and_rejects_nul() {
+		let args = adb_shell_args(&[
+			"am",
+			"start",
+			"-n",
+			"dev.app/.Main",
+			"--es",
+			"msg",
+			"hello world; id",
+			"",
+		])
+		.unwrap();
+		assert_eq!(
+			args,
+			[
+				"shell",
+				"am",
+				"start",
+				"-n",
+				"dev.app/.Main",
+				"--es",
+				"msg",
+				"'hello world; id'",
+				"''"
+			]
+		);
+		assert!(adb_shell_args(&["am", "start", "bad\0arg"]).is_err());
+		assert!(adb_command(None, "bad\0serial", &["get-state"]).is_err());
 	}
 
 	#[cfg(unix)]

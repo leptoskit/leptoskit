@@ -31,6 +31,21 @@
 		"steps"
 	],
 	"$defs": {
+		"Appearance": {
+			"description": "System color appearance mode for [`Step::SetAppearance`].",
+			"oneOf": [
+				{
+					"description": "Light mode.",
+					"type": "string",
+					"const": "light"
+				},
+				{
+					"description": "Dark mode.",
+					"type": "string",
+					"const": "dark"
+				}
+			]
+		},
 		"Application": {
 			"description": "An application artifact, installed identity, or the whole desktop.",
 			"oneOf": [
@@ -198,6 +213,24 @@
 						"by",
 						"value"
 					]
+				},
+				{
+					"description": "A short ref from the last `snapshot` step (e.g. `\"e3\"`, `\"@e3\"`, or\npinned `\"e3@<hash>\"` / `\"@e3@<hash>\"`). Supported by `tap` and\n`enter_text` only.",
+					"type": "object",
+					"properties": {
+						"by": {
+							"type": "string",
+							"const": "ref"
+						},
+						"value": {
+							"type": "string"
+						}
+					},
+					"additionalProperties": false,
+					"required": [
+						"by",
+						"value"
+					]
 				}
 			]
 		},
@@ -245,7 +278,7 @@
 					]
 				},
 				{
-					"description": "Replace the text of a visible enabled input.",
+					"description": "Replace the text of a visible enabled input. When targeting a snapshot\nref (`{\"by\": \"ref\", ...}`), taps the element and types at the cursor\nwithout clearing existing text; a newline (`\\n`) sends Enter.",
 					"type": "object",
 					"properties": {
 						"action": {
@@ -477,6 +510,122 @@
 					]
 				},
 				{
+					"description": "Read a compact screen tree with short refs (`@e1`, `@e2`, …) that later\n`tap` and `enter_text` steps can target. Uses `adb` directly on Android\nunless a driver session is already open or `driver` is true.",
+					"type": "object",
+					"properties": {
+						"action": {
+							"type": "string",
+							"const": "snapshot"
+						},
+						"depth": {
+							"description": "Optional maximum kept tree depth.",
+							"type": [
+								"integer",
+								"null"
+							],
+							"format": "uint32",
+							"minimum": 0
+						},
+						"driver": {
+							"description": "On Android, force reading through an Appium driver session instead\nof `adb uiautomator dump`.",
+							"type": "boolean"
+						},
+						"interactive": {
+							"description": "When true, print only actionable nodes.",
+							"type": "boolean"
+						},
+						"unchanged_since": {
+							"description": "Hash from a previous snapshot; returns `unchanged hash=<hex>` with\nno artifact when the screen has not changed.",
+							"type": [
+								"string",
+								"null"
+							]
+						}
+					},
+					"additionalProperties": false,
+					"required": [
+						"action"
+					]
+				},
+				{
+					"description": "Sleep for `milliseconds` (at most 60,000).",
+					"type": "object",
+					"properties": {
+						"action": {
+							"type": "string",
+							"const": "wait"
+						},
+						"milliseconds": {
+							"description": "How long to sleep, in milliseconds (0..=60000).",
+							"type": "integer",
+							"format": "uint64",
+							"minimum": 0
+						}
+					},
+					"additionalProperties": false,
+					"required": [
+						"action",
+						"milliseconds"
+					]
+				},
+				{
+					"description": "Open a URL or deep link on an Android device or iOS simulator.",
+					"type": "object",
+					"properties": {
+						"action": {
+							"type": "string",
+							"const": "open_url"
+						},
+						"url": {
+							"description": "The URL to open.",
+							"type": "string"
+						}
+					},
+					"additionalProperties": false,
+					"required": [
+						"action",
+						"url"
+					]
+				},
+				{
+					"description": "Set light or dark appearance on an Android device or iOS simulator.",
+					"type": "object",
+					"properties": {
+						"action": {
+							"type": "string",
+							"const": "set_appearance"
+						},
+						"mode": {
+							"description": "Target color mode (`light` or `dark`).",
+							"$ref": "#/$defs/Appearance"
+						}
+					},
+					"additionalProperties": false,
+					"required": [
+						"action",
+						"mode"
+					]
+				},
+				{
+					"description": "Clear an installed Android app's stored data (`pm clear`).",
+					"type": "object",
+					"properties": {
+						"action": {
+							"type": "string",
+							"const": "clear_app_data"
+						},
+						"identifier": {
+							"description": "The Android package name.",
+							"type": "string"
+						}
+					},
+					"additionalProperties": false,
+					"required": [
+						"action",
+						"identifier"
+					]
+				},
+				{
 					"description": "Execute a driver extension: `mobile:` commands on Appium, JavaScript\non the web.",
 					"type": "object",
 					"properties": {
@@ -583,7 +732,7 @@
 							"const": "start_app"
 						},
 						"arguments": {
-							"description": "Arguments passed to the simulator launch.",
+							"description": "Arguments passed to the launch (one element per literal argument,\ne.g. `[\"--es\", \"greeting\", \"hello\"]` on Android).",
 							"type": "array",
 							"items": {
 								"type": "string"

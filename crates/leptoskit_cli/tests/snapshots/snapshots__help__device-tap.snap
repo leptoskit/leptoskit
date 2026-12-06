@@ -4,7 +4,7 @@ expression: "normalize(&stdout(&output), &scratch.path)"
 ---
 Clicks a visible control
 
-Usage: leptoskit device tap [OPTIONS] <--locator-accessibility-id <LOCATOR_ACCESSIBILITY_ID>|--locator-text <LOCATOR_TEXT>|--locator-id <LOCATOR_ID>|--locator-css <LOCATOR_CSS>|--locator-xpath <LOCATOR_XPATH>>
+Usage: leptoskit device tap [OPTIONS] <--locator-accessibility-id <LOCATOR_ACCESSIBILITY_ID>|--locator-text <LOCATOR_TEXT>|--locator-id <LOCATOR_ID>|--locator-css <LOCATOR_CSS>|--locator-xpath <LOCATOR_XPATH>|--locator-ref <LOCATOR_REF>>
 
 Options:
       --app-target <NAME>
@@ -65,6 +65,9 @@ Options:
 
       --locator-xpath <LOCATOR_XPATH>
           An explicit `XPath` into the native tree or the DOM
+
+      --locator-ref <LOCATOR_REF>
+          A ref from the last `snapshot` (`e3` or `@e3`); supported by `tap` and `enter-text`
 
   -h, --help
           Print help (see a summary with '-h')

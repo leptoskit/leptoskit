@@ -1,0 +1,2250 @@
+//! Compact screen snapshots with stable refs for acting on elements.
+//!
+//! Parses Android (`uiautomator dump` / `UiAutomator2`) and Apple (`XCUITest` /
+//! Mac2) XML accessibility trees into an indented text summary where every
+//! actionable node gets a short ref (`@e1`, `@e2`, …). For `adb` snapshots a
+//! ref table is saved alongside the run's artifacts so a later command can
+//! `tap` or `enter_text` by ref without holding a daemon open; `driver`
+//! snapshot refs live only in memory for the current run.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::path::Path;
+use std::path::PathBuf;
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering;
+
+use serde::Deserialize;
+use serde::Serialize;
+
+use super::Error;
+use super::Target;
+use super::TargetKind;
+use super::remote::Remote;
+
+/// Maximum raw accessibility XML size accepted for parsing (16 MiB).
+///
+/// Busy phone screens produce under 100 KiB of XML; 16 MiB leaves ample room
+/// for very large trees (including 100,000-node stress tests) while clearly
+/// rejecting abusive dumps.
+pub const MAX_XML_BYTES: usize = 16 * 1024 * 1024;
+
+/// Maximum XML element nesting depth walked below the root.
+///
+/// Real mobile and desktop trees are typically 10–25 levels deep; deeper
+/// subtrees are skipped during the walk with a single `… deeper nodes omitted`
+/// marker.
+pub const MAX_WALK_DEPTH: usize = 64;
+
+/// Maximum number of kept nodes printed in a single snapshot.
+///
+/// Busy phone screens contain roughly 50–200 kept nodes.
+pub const MAX_PRINTED_NODES: usize = 500;
+
+/// Maximum indentation depth rendered (each level is two spaces, so 32 spaces
+/// at most).
+pub const MAX_INDENT_DEPTH: usize = 16;
+
+/// Maximum rendered snapshot body size in bytes (64 KiB).
+///
+/// Real screens render to 2–8 KiB; once this budget is reached, printing stops
+/// and a trailing omission summary line is appended.
+pub const MAX_OUTPUT_BYTES: usize = 64 * 1024;
+
+/// Maximum visible characters kept for a node's quoted label.
+const MAX_LABEL_CHARS: usize = 120;
+
+/// Maximum visible characters kept for a node's quoted value.
+const MAX_VALUE_CHARS: usize = 120;
+
+/// Maximum characters kept for a sanitized role token (`[a-z0-9_]`).
+const MAX_ROLE_CHARS: usize = 32;
+
+/// Maximum characters kept for a sanitized unquoted element id.
+const MAX_ID_CHARS: usize = 80;
+
+/// Maximum characters in the human-readable filename prefix of a ref table.
+const MAX_STORAGE_PREFIX_CHARS: usize = 40;
+
+/// Maximum non-actionable descendants scanned when folding labels onto a
+/// clickable container.
+const MAX_FOLD_DESCENDANTS: usize = 64;
+
+/// Bytes reserved at the end of [`MAX_OUTPUT_BYTES`] for the trailing omission
+/// summary line.
+const OMITTED_TRAILER_RESERVE: usize = 48;
+
+/// Options controlling how a snapshot is rendered.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SnapshotOptions {
+	/// Print only actionable nodes when true.
+	pub interactive: bool,
+	/// Optional maximum kept tree depth (0 keeps only top-level kept nodes).
+	pub depth: Option<u32>,
+	/// Optional hash from a previous snapshot; when equal, return `unchanged`.
+	pub unchanged_since: Option<String>,
+}
+
+/// How a snapshot was captured, which decides how ref actions execute.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SnapshotSource {
+	/// Captured directly via `adb exec-out uiautomator dump /dev/tty`.
+	Adb,
+	/// Captured via an Appium / W3C driver `source()` call.
+	Driver,
+}
+
+/// Axis-aligned rectangle in the snapshot's coordinate space (device pixels for
+/// Android, logical points for `XCUITest` / Mac2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Bounds {
+	/// Left edge.
+	pub x1: i64,
+	/// Top edge.
+	pub y1: i64,
+	/// Right edge.
+	pub x2: i64,
+	/// Bottom edge.
+	pub y2: i64,
+}
+
+impl Bounds {
+	/// Center point of the rectangle, computed with widened `i128` arithmetic
+	/// so extreme `i64` endpoints cannot overflow.
+	#[must_use]
+	pub fn center(self) -> (i64, i64) {
+		let x1 = i128::from(self.x1);
+		let x2 = i128::from(self.x2);
+		let y1 = i128::from(self.y1);
+		let y2 = i128::from(self.y2);
+		let cx = x1 + (x2 - x1) / 2;
+		let cy = y1 + (y2 - y1) / 2;
+		(
+			i64::try_from(cx).unwrap_or(self.x1),
+			i64::try_from(cy).unwrap_or(self.y1),
+		)
+	}
+
+	/// Clips this rectangle to `0..screen_w x 0..screen_h` when screen
+	/// dimensions are positive, returning [`None`] if the resulting rectangle
+	/// has zero or negative area.
+	#[must_use]
+	pub fn clip_to_screen(self, screen_w: i64, screen_h: i64) -> Option<Self> {
+		if self.is_empty() {
+			return None;
+		}
+		if screen_w > 0 && screen_h > 0 {
+			let clipped = Self {
+				x1: self.x1.max(0),
+				y1: self.y1.max(0),
+				x2: self.x2.min(screen_w),
+				y2: self.y2.min(screen_h),
+			};
+			if clipped.is_empty() {
+				None
+			} else {
+				Some(clipped)
+			}
+		} else {
+			Some(self)
+		}
+	}
+
+	/// Whether the rectangle has zero or negative area.
+	#[must_use]
+	pub fn is_empty(self) -> bool {
+		self.x2 <= self.x1 || self.y2 <= self.y1
+	}
+
+	/// Whether the rectangle lies completely outside `0..width x 0..height`.
+	#[must_use]
+	pub fn is_offscreen(self, width: i64, height: i64) -> bool {
+		if width <= 0 || height <= 0 {
+			return false;
+		}
+		self.x2 <= 0 || self.y2 <= 0 || self.x1 >= width || self.y1 >= height
+	}
+}
+
+/// One actionable element recorded in a snapshot's ref table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefEntry {
+	/// Element bounds in snapshot coordinates (already clipped to the screen).
+	pub bounds: Bounds,
+	/// Normalized element role at snapshot time (e.g. `"button"`, `"textfield"`).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub role: Option<String>,
+	/// Visible label at snapshot time, if any.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub label: Option<String>,
+}
+
+/// Target identity persisted inside a ref table so mismatched targets fail
+/// loudly.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefTarget {
+	/// Target kind.
+	pub kind: TargetKind,
+	/// Device UDID or adb serial.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub device: Option<String>,
+	/// Configured remote name, if any.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub remote: Option<String>,
+	/// Resolved canonical URL of the remote at snapshot time, if any.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub remote_url: Option<String>,
+	/// Explicit W3C / Appium endpoint, if set on the target.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub endpoint: Option<String>,
+}
+
+impl RefTarget {
+	/// Extracts the identifying fields from a control [`Target`] with no
+	/// resolved remote URL.
+	#[must_use]
+	pub fn from_target(target: &Target) -> Self {
+		Self::from_target_and_remote(target, None)
+	}
+
+	/// Extracts the full identifying fields from a control [`Target`] and its
+	/// resolved [`Remote`] (if any): kind, device id, remote name and URL, and
+	/// explicit endpoint.
+	#[must_use]
+	pub fn from_target_and_remote(target: &Target, remote: Option<&Remote>) -> Self {
+		Self {
+			kind: target.kind,
+			device: target.device.clone(),
+			remote: target.remote.clone(),
+			remote_url: remote.map(Remote::url),
+			endpoint: target.endpoint.clone(),
+		}
+	}
+
+	/// Human-readable description for error messages.
+	#[must_use]
+	pub fn describe(&self) -> String {
+		let mut out = self.kind.as_str().to_owned();
+		if let Some(remote) = &self.remote {
+			let _ = write!(out, " remote={remote}");
+		}
+		if let Some(remote_url) = &self.remote_url {
+			let _ = write!(out, " remote_url={remote_url}");
+		}
+		if let Some(device) = &self.device {
+			let _ = write!(out, " device={device}");
+		}
+		if let Some(endpoint) = &self.endpoint {
+			let _ = write!(out, " endpoint={endpoint}");
+		}
+		out
+	}
+}
+
+/// Parsed snapshot ref, with an optional snapshot hash pin (`e3@<hash>`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ParsedRef<'a> {
+	/// Normalized ref id, e.g. `"e3"`.
+	pub id: &'a str,
+	/// Optional snapshot hash pin, e.g. `"7c3a91e04b12"`.
+	pub hash: Option<&'a str>,
+}
+
+/// Persisted mapping from snapshot refs (`e1`, `e2`, …) to element bounds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefTable {
+	/// Target this snapshot came from.
+	pub target: RefTarget,
+	/// Mechanism that captured the snapshot.
+	pub source: SnapshotSource,
+	/// Stable 12-hex-char hash of the rendered snapshot body, screen size, and
+	/// ref bounds.
+	pub hash: String,
+	/// Screen width in snapshot units.
+	pub width: i64,
+	/// Screen height in snapshot units.
+	pub height: i64,
+	/// Actionable elements keyed by normalized ref (`"e1"`, `"e2"`, …).
+	pub refs: BTreeMap<String, RefEntry>,
+}
+
+impl RefTable {
+	/// Looks up a ref (accepting `"e3"`, `"@e3"`, `"e3@<hash>"`, or
+	/// `"@e3@<hash>"`), validating that the table belongs to `expected_target`
+	/// and that any hash pin matches this snapshot.
+	pub fn resolve(&self, expected_target: &RefTarget, raw_ref: &str) -> Result<&RefEntry, Error> {
+		let (_, entry) = self.resolve_with_id(expected_target, raw_ref)?;
+		Ok(entry)
+	}
+
+	/// Like [`Self::resolve`], also returning the normalized ref id (`"e3"`).
+	pub fn resolve_with_id<'a>(
+		&self,
+		expected_target: &RefTarget,
+		raw_ref: &'a str,
+	) -> Result<(&'a str, &RefEntry), Error> {
+		if &self.target != expected_target {
+			return Err(Error::Configuration(format!(
+				"snapshot ref table belongs to a different target (expected {}, found {}); take a \
+				 `snapshot` first",
+				expected_target.describe(),
+				self.target.describe()
+			)));
+		}
+
+		let parsed = parse_ref(raw_ref)?;
+		if let Some(expected_hash) = parsed.hash
+			&& expected_hash != self.hash
+		{
+			return Err(Error::Configuration(format!(
+				"snapshot ref {raw_ref:?} does not match the current snapshot ({}): the screen \
+				 was snapshotted again since; take a new snapshot",
+				self.hash
+			)));
+		}
+
+		if let Some(entry) = self.refs.get(parsed.id) {
+			return Ok((parsed.id, entry));
+		}
+
+		match self.highest_ref() {
+			Some(highest) => Err(Error::Configuration(format!(
+				"unknown ref {raw_ref:?}; highest ref in the last snapshot is {highest}"
+			))),
+			None => Err(Error::Configuration(format!(
+				"unknown ref {raw_ref:?}; the last snapshot had no actionable elements"
+			))),
+		}
+	}
+
+	/// Highest numbered ref (`eN`) in this table, if any.
+	#[must_use]
+	pub fn highest_ref(&self) -> Option<String> {
+		self.refs
+			.keys()
+			.filter_map(|key| key.strip_prefix('e')?.parse::<usize>().ok())
+			.max()
+			.map(|n| format!("e{n}"))
+	}
+}
+
+/// Formats the human-readable step `value` reported when a ref is tapped or
+/// typed into (e.g. `tapped e3 button "Save" at 600,1210`).
+#[must_use]
+pub fn format_ref_action(verb: &str, ref_id: &str, entry: &RefEntry, x: i64, y: i64) -> String {
+	let mut out = format!("{verb} {ref_id}");
+	if let Some(role) = &entry.role {
+		let _ = write!(out, " {}", sanitize_role(role));
+	}
+	if let Some(label) = entry.label.as_deref().and_then(clean_text) {
+		let shown = escape_quoted(&truncate_chars(&label, MAX_LABEL_CHARS));
+		let _ = write!(out, " \"{shown}\"");
+	}
+	let _ = write!(out, " at {x},{y}");
+	out
+}
+
+/// Parsed and formatted snapshot result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnapshotResult {
+	/// Full output text: either `screen WxH hash=<hex>\n<body>` or
+	/// `unchanged hash=<hex>`.
+	pub output: String,
+	/// Stable 12-hex-char hash of the rendered body, screen size, and ref
+	/// bounds.
+	pub hash: String,
+	/// Screen width in snapshot units.
+	pub width: i64,
+	/// Screen height in snapshot units.
+	pub height: i64,
+	/// Actionable refs extracted in document order.
+	pub refs: BTreeMap<String, RefEntry>,
+	/// Whether `unchanged_since` matched `hash`.
+	pub unchanged: bool,
+}
+
+/// Parses a ref string (`"e3"`, `"@e3"`, `"e3@<hash>"`, or `"@e3@<hash>"`).
+pub fn parse_ref(raw: &str) -> Result<ParsedRef<'_>, Error> {
+	super::remote::validate_no_nul(raw, "snapshot ref")?;
+	let trimmed = raw.trim();
+	let stripped = trimmed.strip_prefix('@').unwrap_or(trimmed);
+	if stripped.is_empty() {
+		return Err(Error::Configuration(
+			"snapshot ref must not be empty (expected e.g. `e1`, `@e1`, or `e1@<hash>`)".to_owned(),
+		));
+	}
+	if let Some((id, pin)) = stripped.split_once('@') {
+		if id.is_empty() {
+			return Err(Error::Configuration(
+				"snapshot ref id before `@` must not be empty (expected e.g. `e1@<hash>`)"
+					.to_owned(),
+			));
+		}
+		if pin.is_empty() || pin.contains('@') || pin.chars().any(char::is_whitespace) {
+			return Err(Error::Configuration(format!(
+				"invalid snapshot hash pin in {raw:?} (expected e.g. `e1@<hash>`)"
+			)));
+		}
+		return Ok(ParsedRef {
+			id,
+			hash: Some(pin),
+		});
+	}
+	Ok(ParsedRef {
+		id: stripped,
+		hash: None,
+	})
+}
+
+/// Normalizes a ref string (`"@e3"`, `"e3"`, or `"@e3@<hash>"` -> `"e3"`).
+pub fn normalize_ref(raw: &str) -> Result<&str, Error> {
+	Ok(parse_ref(raw)?.id)
+}
+
+/// Computes the stable on-disk path for a target's ref table:
+/// `<target.artifacts>/refs/<key>.json`.
+#[must_use]
+pub fn ref_table_path(target: &Target) -> PathBuf {
+	let key = target_storage_key(&RefTarget::from_target(target));
+	target.artifacts.join("refs").join(format!("{key}.json"))
+}
+
+/// Filename-safe, length-bounded, case-sensitive encoding of `(kind, remote,
+/// device)`: a sanitized prefix of at most 40 characters plus a 16-hex-digit
+/// hash of the full, case-sensitive identity.
+#[must_use]
+pub fn target_storage_key(target: &RefTarget) -> String {
+	let mut canonical = String::new();
+	canonical.push_str(target.kind.as_str());
+	canonical.push('\0');
+	match target.remote.as_deref() {
+		Some(name) => {
+			canonical.push_str("R:");
+			canonical.push_str(name);
+		}
+		None => canonical.push('L'),
+	}
+	canonical.push('\0');
+	match target.device.as_deref() {
+		Some(id) => {
+			canonical.push_str("D:");
+			canonical.push_str(id);
+		}
+		None => canonical.push('N'),
+	}
+	let hash16 = stable_hash_hex64(&canonical);
+
+	let mut raw_prefix = target.kind.as_str().to_owned();
+	if let Some(remote) = target.remote.as_deref() {
+		raw_prefix.push('-');
+		raw_prefix.push_str(remote);
+	}
+	if let Some(device) = target.device.as_deref() {
+		raw_prefix.push('-');
+		raw_prefix.push_str(device);
+	}
+
+	let mut prefix = String::with_capacity(MAX_STORAGE_PREFIX_CHARS);
+	let mut prev_dash = true;
+	for ch in raw_prefix.chars() {
+		let lower = ch.to_ascii_lowercase();
+		if lower.is_ascii_lowercase() || lower.is_ascii_digit() || lower == '_' {
+			prefix.push(lower);
+			prev_dash = false;
+		} else if !prev_dash {
+			prefix.push('-');
+			prev_dash = true;
+		}
+		if prefix.len() >= MAX_STORAGE_PREFIX_CHARS {
+			break;
+		}
+	}
+	while prefix.ends_with(['-', '_']) {
+		prefix.pop();
+	}
+	if prefix.is_empty() {
+		prefix.push_str("target");
+	}
+	format!("{prefix}-{hash16}")
+}
+
+/// On-disk marker written when the most recent snapshot for a target was a
+/// driver snapshot. Carries no refs or coordinates so driver refs are never
+/// persisted across runs, while allowing a later standalone ref command to
+/// report why no persisted refs exist.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct DriverOnlyMarker {
+	driver_only: bool,
+	target: RefTarget,
+}
+
+/// Persisted on-disk representation of a target's ref-table file.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum PersistedRefFile {
+	DriverOnly(DriverOnlyMarker),
+	Table(RefTable),
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), Error> {
+	static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+	if let Some(parent) = path.parent() {
+		std::fs::create_dir_all(parent)?;
+	}
+	let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+	let stem = path
+		.file_name()
+		.and_then(|name| name.to_str())
+		.unwrap_or("refs");
+	let tmp_name = format!(".{stem}.{}.{seq}.tmp", std::process::id());
+	let tmp_path = path.with_file_name(tmp_name);
+	if let Err(error) = std::fs::write(&tmp_path, bytes) {
+		let _ = std::fs::remove_file(&tmp_path);
+		return Err(Error::Io(error));
+	}
+	if let Err(error) = std::fs::rename(&tmp_path, path) {
+		let _ = std::fs::remove_file(&tmp_path);
+		return Err(Error::Io(error));
+	}
+	Ok(())
+}
+
+/// Saves an `adb` [`RefTable`] atomically to `path`, creating parent
+/// directories as needed.
+pub fn save_ref_table(path: &Path, table: &RefTable) -> Result<(), Error> {
+	let json = serde_json::to_vec_pretty(table)?;
+	write_atomic(path, &json)
+}
+
+/// Records that the last snapshot for `target` was a driver snapshot without
+/// persisting any refs or bounds (replacing any older `adb` ref table on disk).
+pub fn save_driver_snapshot_marker(path: &Path, target: &RefTarget) -> Result<(), Error> {
+	let marker = DriverOnlyMarker {
+		driver_only: true,
+		target: target.clone(),
+	};
+	let json = serde_json::to_vec_pretty(&marker)?;
+	write_atomic(path, &json)
+}
+
+/// Error returned when a caller tries to reuse driver snapshot refs in a later
+/// standalone run.
+pub(crate) fn driver_refs_not_persisted_error() -> Error {
+	driver_refs_not_persisted_error_for(None)
+}
+
+fn driver_refs_not_persisted_error_for(target: Option<&RefTarget>) -> Error {
+	match target {
+		Some(target) => Error::Configuration(format!(
+			"the last snapshot for {} was a driver snapshot, whose refs are only valid inside the \
+			 same run; put `snapshot` and the action in one `device run` document",
+			target.describe()
+		)),
+		None => Error::Configuration(
+			"the last snapshot for this target was a driver snapshot, whose refs are only valid \
+			 inside the same run; put `snapshot` and the action in one `device run` document"
+				.to_owned(),
+		),
+	}
+}
+
+/// Loads a [`RefTable`] from `path`, returning a clear error when missing or
+/// when the last snapshot for this target was a driver snapshot.
+pub fn load_ref_table(path: &Path) -> Result<RefTable, Error> {
+	let bytes = match std::fs::read(path) {
+		Ok(bytes) => bytes,
+		Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+			return Err(Error::Configuration(
+				"no snapshot ref table for this target; take a `snapshot` first".to_owned(),
+			));
+		}
+		Err(error) => return Err(Error::Io(error)),
+	};
+	match serde_json::from_slice::<PersistedRefFile>(&bytes)? {
+		PersistedRefFile::DriverOnly(marker) if marker.driver_only => {
+			Err(driver_refs_not_persisted_error_for(Some(&marker.target)))
+		}
+		PersistedRefFile::DriverOnly(_) => Err(driver_refs_not_persisted_error()),
+		PersistedRefFile::Table(table) if table.source == SnapshotSource::Driver => {
+			Err(driver_refs_not_persisted_error_for(Some(&table.target)))
+		}
+		PersistedRefFile::Table(table) => Ok(table),
+	}
+}
+
+/// Strips the trailing `UI hierchary dumped to: /dev/tty` line (sic) that
+/// Android's `uiautomator dump` appends after `</hierarchy>`.
+#[must_use]
+pub fn clean_xml(raw: &str) -> &str {
+	let trimmed = raw.trim_start_matches('\u{feff}').trim();
+	if let Some(close) = trimmed.rfind('>') {
+		let tail = trimmed[close + 1..].trim();
+		if tail.is_empty()
+			|| tail.starts_with("UI hierchary dumped to:")
+			|| tail.starts_with("UI hierarchy dumped to:")
+		{
+			return &trimmed[..=close];
+		}
+	}
+	trimmed
+}
+
+/// Parses an Android or Apple accessibility XML dump and renders the compact
+/// snapshot text, hash, screen size, and ref map.
+///
+/// Enforces [`MAX_XML_BYTES`], [`MAX_WALK_DEPTH`], [`MAX_PRINTED_NODES`],
+/// [`MAX_INDENT_DEPTH`], and [`MAX_OUTPUT_BYTES`] iteratively during the walk.
+pub fn render_snapshot(raw_xml: &str, options: &SnapshotOptions) -> Result<SnapshotResult, Error> {
+	let cleaned = clean_xml(raw_xml);
+	if cleaned.is_empty() {
+		return Err(Error::Response(
+			"accessibility tree XML was empty".to_owned(),
+		));
+	}
+	if cleaned.len() > MAX_XML_BYTES {
+		return Err(Error::Response(format!(
+			"accessibility tree XML exceeds maximum size of {MAX_XML_BYTES} bytes (got {} bytes)",
+			cleaned.len()
+		)));
+	}
+
+	let doc = roxmltree::Document::parse(cleaned)
+		.map_err(|error| Error::Response(format!("parsing accessibility tree XML: {error}")))?;
+	let root = doc.root_element();
+	let flavor = detect_flavor(root);
+	let (width, height) = detect_screen_size(root, flavor);
+
+	let mut lines = Vec::new();
+	let mut refs = BTreeMap::new();
+	walk_and_format(root, flavor, width, height, options, &mut refs, &mut lines);
+
+	let body = lines.join("\n");
+	let hash = snapshot_hash(&body, width, height, &refs);
+	let unchanged = options.unchanged_since.as_deref().is_some_and(|since| {
+		let candidate = since.trim();
+		let candidate = candidate.strip_prefix("hash=").unwrap_or(candidate);
+		candidate == hash
+	});
+
+	let output = if unchanged {
+		format!("unchanged hash={hash}")
+	} else if body.is_empty() {
+		format!("screen {width}x{height} hash={hash}")
+	} else {
+		format!("screen {width}x{height} hash={hash}\n{body}")
+	};
+
+	Ok(SnapshotResult {
+		output,
+		hash,
+		width,
+		height,
+		refs,
+		unchanged,
+	})
+}
+
+fn snapshot_hash(body: &str, width: i64, height: i64, refs: &BTreeMap<String, RefEntry>) -> String {
+	let mut input = String::with_capacity(body.len() + 64 + refs.len() * 32);
+	input.push_str(body);
+	let _ = write!(input, "\0screen={width}x{height}");
+	for (ref_id, entry) in refs {
+		let b = entry.bounds;
+		let _ = write!(input, "\0{ref_id}={},{},{},{}", b.x1, b.y1, b.x2, b.y2);
+	}
+	stable_hash_hex(&input)
+}
+
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+	const OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+	const PRIME: u64 = 0x0000_0100_0000_01b3;
+
+	let mut hash = OFFSET_BASIS;
+	for byte in bytes {
+		hash ^= u64::from(*byte);
+		hash = hash.wrapping_mul(PRIME);
+	}
+	hash
+}
+
+fn stable_hash_hex64(text: &str) -> String {
+	let mut hash = fnv1a_64(text.as_bytes());
+	// Murmur3 64-bit finalizer for full avalanche across all 64 bits.
+	hash ^= hash >> 33;
+	hash = hash.wrapping_mul(0xff51_afd7_ed55_8ccd);
+	hash ^= hash >> 33;
+	hash = hash.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
+	hash ^= hash >> 33;
+	format!("{hash:016x}")
+}
+
+/// Stable 48-bit FNV-1a hash formatted as 12 lowercase hex characters.
+#[must_use]
+pub fn stable_hash_hex(text: &str) -> String {
+	let hash = fnv1a_64(text.as_bytes());
+	// Fold the upper 16 bits into the lower 48 so every byte contributes.
+	let folded = (hash ^ (hash >> 48)) & 0x0000_ffff_ffff_ffff;
+	format!("{folded:012x}")
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum XmlFlavor {
+	Android,
+	Apple,
+}
+
+fn detect_flavor(root: roxmltree::Node<'_, '_>) -> XmlFlavor {
+	let tag = root.tag_name().name();
+	if tag == "hierarchy" {
+		return XmlFlavor::Android;
+	}
+	if tag == "AppiumAUT" || tag.starts_with("XCUIElementType") {
+		return XmlFlavor::Apple;
+	}
+	if root.attribute("bounds").is_some() || root.attribute("class").is_some() {
+		return XmlFlavor::Android;
+	}
+	if root.attribute("width").is_some() && root.attribute("height").is_some() {
+		return XmlFlavor::Apple;
+	}
+	XmlFlavor::Android
+}
+
+fn detect_screen_size(root: roxmltree::Node<'_, '_>, flavor: XmlFlavor) -> (i64, i64) {
+	match flavor {
+		XmlFlavor::Android => {
+			let mut max_x = 0i64;
+			let mut max_y = 0i64;
+			if let Some(bounds) = parse_node_bounds(root, flavor) {
+				max_x = max_x.max(bounds.x2);
+				max_y = max_y.max(bounds.y2);
+			}
+			for child in root.children().filter(roxmltree::Node::is_element) {
+				if let Some(bounds) = parse_node_bounds(child, flavor) {
+					max_x = max_x.max(bounds.x2);
+					max_y = max_y.max(bounds.y2);
+				}
+			}
+			(max_x.max(0), max_y.max(0))
+		}
+		XmlFlavor::Apple => {
+			if let Some(bounds) = parse_node_bounds(root, flavor)
+				&& !bounds.is_empty()
+			{
+				return (bounds.x2.max(0), bounds.y2.max(0));
+			}
+			let mut max_x = 0i64;
+			let mut max_y = 0i64;
+			for child in root.children().filter(roxmltree::Node::is_element) {
+				if let Some(bounds) = parse_node_bounds(child, flavor)
+					&& !bounds.is_empty()
+				{
+					max_x = max_x.max(bounds.x2);
+					max_y = max_y.max(bounds.y2);
+				}
+			}
+			(max_x.max(0), max_y.max(0))
+		}
+	}
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct NodeFlags(u8);
+
+impl NodeFlags {
+	const CHECKED: u8 = 1 << 0;
+	const SELECTED: u8 = 1 << 1;
+	const FOCUSED: u8 = 1 << 2;
+	const DISABLED: u8 = 1 << 3;
+	const SCROLLABLE: u8 = 1 << 4;
+	const ACTIONABLE: u8 = 1 << 5;
+
+	fn has(self, mask: u8) -> bool {
+		(self.0 & mask) != 0
+	}
+
+	fn set(&mut self, mask: u8, value: bool) {
+		if value {
+			self.0 |= mask;
+		}
+	}
+}
+
+#[derive(Debug, Clone)]
+struct ElementFields {
+	role: String,
+	label: Option<String>,
+	id: Option<String>,
+	value: Option<String>,
+	flags: NodeFlags,
+	bounds: Option<Bounds>,
+}
+
+fn is_structural_root(tag: &str) -> bool {
+	matches!(
+		tag,
+		"hierarchy" | "AppiumAUT" | "XCUIElementTypeApplication" | "XCUIElementTypeWindow"
+	)
+}
+
+fn first_element_child<'a, 'input>(
+	node: roxmltree::Node<'a, 'input>,
+) -> Option<roxmltree::Node<'a, 'input>> {
+	let mut cursor = node.first_child();
+	while let Some(child) = cursor {
+		if child.is_element() {
+			return Some(child);
+		}
+		cursor = child.next_sibling();
+	}
+	None
+}
+
+fn next_element_sibling<'a, 'input>(
+	node: roxmltree::Node<'a, 'input>,
+) -> Option<roxmltree::Node<'a, 'input>> {
+	let mut cursor = node.next_sibling();
+	while let Some(sibling) = cursor {
+		if sibling.is_element() {
+			return Some(sibling);
+		}
+		cursor = sibling.next_sibling();
+	}
+	None
+}
+
+struct WalkFrame<'a, 'input> {
+	next: Option<roxmltree::Node<'a, 'input>>,
+	walk_depth: usize,
+	kept_depth: usize,
+	actionable_only: bool,
+	suppress_duplicate_label: Option<String>,
+}
+
+struct FormatBudget<'a> {
+	options: &'a SnapshotOptions,
+	next_ref: usize,
+	printed_nodes: usize,
+	output_bytes: usize,
+	omitted_nodes: usize,
+	budget_exhausted: bool,
+	refs: &'a mut BTreeMap<String, RefEntry>,
+	lines: &'a mut Vec<String>,
+}
+
+impl FormatBudget<'_> {
+	fn push_deeper_omitted(&mut self, kept_depth: usize) {
+		if self.budget_exhausted {
+			return;
+		}
+		if self
+			.options
+			.depth
+			.is_some_and(|max| kept_depth > max as usize)
+		{
+			return;
+		}
+		let indent = kept_depth.min(MAX_INDENT_DEPTH);
+		let mut line = String::with_capacity(indent * 2 + 24);
+		for _ in 0..indent {
+			line.push_str("  ");
+		}
+		line.push_str("… deeper nodes omitted");
+		let added = line.len() + usize::from(!self.lines.is_empty());
+		if self.output_bytes + added + OMITTED_TRAILER_RESERVE <= MAX_OUTPUT_BYTES {
+			self.lines.push(line);
+			self.output_bytes += added;
+		}
+	}
+
+	fn try_print_node(&mut self, fields: &ElementFields, kept_depth: usize) -> bool {
+		if self.printed_nodes >= MAX_PRINTED_NODES {
+			self.budget_exhausted = true;
+			self.omitted_nodes += 1;
+			return false;
+		}
+
+		let actionable = fields.flags.has(NodeFlags::ACTIONABLE);
+		let ref_id = actionable.then(|| format!("e{}", self.next_ref));
+		let line = format_element_line(fields, kept_depth.min(MAX_INDENT_DEPTH), ref_id.as_deref());
+		let added = line.len() + usize::from(!self.lines.is_empty());
+		if self.output_bytes + added + OMITTED_TRAILER_RESERVE > MAX_OUTPUT_BYTES {
+			self.budget_exhausted = true;
+			self.omitted_nodes += 1;
+			return false;
+		}
+
+		if let Some(id) = ref_id {
+			self.next_ref += 1;
+			if let Some(bounds) = fields.bounds {
+				self.refs.insert(
+					id,
+					RefEntry {
+						bounds,
+						role: Some(fields.role.clone()),
+						label: fields.label.clone(),
+					},
+				);
+			}
+		}
+
+		self.lines.push(line);
+		self.output_bytes += added;
+		self.printed_nodes += 1;
+		true
+	}
+}
+
+struct WalkContext {
+	flavor: XmlFlavor,
+	screen_w: i64,
+	screen_h: i64,
+}
+
+struct NodeState {
+	walk_depth: usize,
+	kept_depth: usize,
+	actionable_only: bool,
+	suppress_duplicate_label: Option<String>,
+}
+
+fn push_children_frame<'a, 'input>(
+	stack: &mut Vec<WalkFrame<'a, 'input>>,
+	budget: &mut FormatBudget<'_>,
+	xml: roxmltree::Node<'a, 'input>,
+	state: NodeState,
+) {
+	let Some(first_child) = first_element_child(xml) else {
+		return;
+	};
+	if budget
+		.options
+		.depth
+		.is_some_and(|max| state.kept_depth > max as usize)
+	{
+		return;
+	}
+	if state.walk_depth + 1 >= MAX_WALK_DEPTH {
+		budget.push_deeper_omitted(state.kept_depth);
+		return;
+	}
+	stack.push(WalkFrame {
+		next: Some(first_child),
+		walk_depth: state.walk_depth + 1,
+		kept_depth: state.kept_depth,
+		actionable_only: state.actionable_only,
+		suppress_duplicate_label: state.suppress_duplicate_label,
+	});
+}
+
+fn is_suppressed_duplicate_label(
+	xml: roxmltree::Node<'_, '_>,
+	ctx: &WalkContext,
+	fields: &ElementFields,
+	suppress_duplicate_label: Option<&str>,
+	remaining_depth: usize,
+) -> bool {
+	!fields.flags.has(NodeFlags::ACTIONABLE)
+		&& fields.label.is_some()
+		&& fields.label.as_deref() == suppress_duplicate_label
+		&& fields.value.is_none()
+		&& !fields.flags.has(NodeFlags::CHECKED)
+		&& !fields.flags.has(NodeFlags::SELECTED)
+		&& !fields.flags.has(NodeFlags::FOCUSED)
+		&& !has_actionable_descendant_iter(
+			xml,
+			ctx.flavor,
+			ctx.screen_w,
+			ctx.screen_h,
+			remaining_depth,
+		)
+}
+
+fn visit_walk_node<'a, 'input>(
+	xml: roxmltree::Node<'a, 'input>,
+	ctx: &WalkContext,
+	state: NodeState,
+	stack: &mut Vec<WalkFrame<'a, 'input>>,
+	budget: &mut FormatBudget<'_>,
+) {
+	if is_structural_root(xml.tag_name().name()) {
+		push_children_frame(
+			stack,
+			budget,
+			xml,
+			NodeState {
+				suppress_duplicate_label: None,
+				..state
+			},
+		);
+		return;
+	}
+
+	let bounds = match parse_node_bounds(xml, ctx.flavor) {
+		Some(rect) => match rect.clip_to_screen(ctx.screen_w, ctx.screen_h) {
+			Some(clipped) => Some(clipped),
+			None => return,
+		},
+		None => None,
+	};
+
+	let mut fields = parse_element_fields(xml, ctx.flavor, bounds);
+	let actionable = fields.flags.has(NodeFlags::ACTIONABLE);
+
+	if state.actionable_only && !actionable {
+		push_children_frame(
+			stack,
+			budget,
+			xml,
+			NodeState {
+				actionable_only: true,
+				suppress_duplicate_label: None,
+				..state
+			},
+		);
+		return;
+	}
+
+	let remaining_depth = MAX_WALK_DEPTH.saturating_sub(state.walk_depth + 1);
+	if is_suppressed_duplicate_label(
+		xml,
+		ctx,
+		&fields,
+		state.suppress_duplicate_label.as_deref(),
+		remaining_depth,
+	) {
+		return;
+	}
+
+	let mut child_actionable_only = false;
+	if actionable && !fields.flags.has(NodeFlags::SCROLLABLE) && fields.label.is_none() {
+		let collected = collect_non_actionable_labels_iter(
+			xml,
+			ctx.flavor,
+			ctx.screen_w,
+			ctx.screen_h,
+			remaining_depth,
+		);
+		if !collected.is_empty() {
+			fields.label = Some(collected.join(", "));
+			child_actionable_only = true;
+		}
+	}
+
+	let kept = if budget.options.interactive {
+		actionable
+	} else {
+		actionable || fields.label.is_some()
+	};
+	if !kept {
+		push_children_frame(stack, budget, xml, state);
+		return;
+	}
+
+	if budget
+		.options
+		.depth
+		.is_some_and(|max| state.kept_depth > max as usize)
+	{
+		return;
+	}
+
+	if !budget.try_print_node(&fields, state.kept_depth) {
+		return;
+	}
+
+	let child_suppress = if actionable && !fields.flags.has(NodeFlags::SCROLLABLE) {
+		fields.label
+	} else {
+		None
+	};
+	push_children_frame(
+		stack,
+		budget,
+		xml,
+		NodeState {
+			walk_depth: state.walk_depth,
+			kept_depth: state.kept_depth + 1,
+			actionable_only: child_actionable_only,
+			suppress_duplicate_label: child_suppress,
+		},
+	);
+}
+
+fn walk_and_format(
+	root: roxmltree::Node<'_, '_>,
+	flavor: XmlFlavor,
+	screen_w: i64,
+	screen_h: i64,
+	options: &SnapshotOptions,
+	refs: &mut BTreeMap<String, RefEntry>,
+	lines: &mut Vec<String>,
+) {
+	let ctx = WalkContext {
+		flavor,
+		screen_w,
+		screen_h,
+	};
+	let mut budget = FormatBudget {
+		options,
+		next_ref: 1,
+		printed_nodes: 0,
+		output_bytes: 0,
+		omitted_nodes: 0,
+		budget_exhausted: false,
+		refs,
+		lines,
+	};
+
+	let mut stack = vec![WalkFrame {
+		next: Some(root),
+		walk_depth: 0,
+		kept_depth: 0,
+		actionable_only: false,
+		suppress_duplicate_label: None,
+	}];
+
+	while let Some(frame) = stack.last_mut() {
+		let Some(xml) = frame.next else {
+			stack.pop();
+			continue;
+		};
+		frame.next = next_element_sibling(xml);
+
+		if !xml.is_element() || xml.attribute("visible") == Some("false") {
+			continue;
+		}
+		if budget.budget_exhausted {
+			budget.omitted_nodes += 1;
+			continue;
+		}
+
+		let state = NodeState {
+			walk_depth: frame.walk_depth,
+			kept_depth: frame.kept_depth,
+			actionable_only: frame.actionable_only,
+			suppress_duplicate_label: frame.suppress_duplicate_label.clone(),
+		};
+		visit_walk_node(xml, &ctx, state, &mut stack, &mut budget);
+	}
+
+	if budget.omitted_nodes > 0 {
+		let noun = if budget.omitted_nodes == 1 {
+			"node"
+		} else {
+			"nodes"
+		};
+		budget
+			.lines
+			.push(format!("… {} {noun} omitted", budget.omitted_nodes));
+	}
+}
+
+fn collect_non_actionable_labels_iter(
+	parent: roxmltree::Node<'_, '_>,
+	flavor: XmlFlavor,
+	screen_w: i64,
+	screen_h: i64,
+	max_rel_depth: usize,
+) -> Vec<String> {
+	let mut out = Vec::new();
+	if max_rel_depth == 0 {
+		return out;
+	}
+	let mut stack = Vec::new();
+	if let Some(first) = first_element_child(parent) {
+		stack.push((Some(first), 1usize));
+	}
+	let mut visited = 0usize;
+
+	while let Some((cursor, depth_ref)) = stack.last_mut() {
+		let Some(xml) = *cursor else {
+			stack.pop();
+			continue;
+		};
+		*cursor = next_element_sibling(xml);
+		let depth = *depth_ref;
+
+		if visited >= MAX_FOLD_DESCENDANTS {
+			break;
+		}
+		visited += 1;
+
+		if !xml.is_element() || xml.attribute("visible") == Some("false") {
+			continue;
+		}
+		let bounds = match parse_node_bounds(xml, flavor) {
+			Some(rect) => match rect.clip_to_screen(screen_w, screen_h) {
+				Some(clipped) => Some(clipped),
+				None => continue,
+			},
+			None => None,
+		};
+		let fields = parse_element_fields(xml, flavor, bounds);
+		if fields.flags.has(NodeFlags::ACTIONABLE) {
+			continue;
+		}
+		if let Some(label) = fields.label
+			&& out.last() != Some(&label)
+		{
+			out.push(label);
+		}
+		if depth < max_rel_depth
+			&& let Some(first_child) = first_element_child(xml)
+		{
+			stack.push((Some(first_child), depth + 1));
+		}
+	}
+
+	out
+}
+
+fn has_actionable_descendant_iter(
+	parent: roxmltree::Node<'_, '_>,
+	flavor: XmlFlavor,
+	screen_w: i64,
+	screen_h: i64,
+	max_rel_depth: usize,
+) -> bool {
+	if max_rel_depth == 0 {
+		return false;
+	}
+	let mut stack = Vec::new();
+	if let Some(first) = first_element_child(parent) {
+		stack.push((Some(first), 1usize));
+	}
+	let mut visited = 0usize;
+
+	while let Some((cursor, depth_ref)) = stack.last_mut() {
+		let Some(xml) = *cursor else {
+			stack.pop();
+			continue;
+		};
+		*cursor = next_element_sibling(xml);
+		let depth = *depth_ref;
+
+		if visited >= MAX_FOLD_DESCENDANTS {
+			return true;
+		}
+		visited += 1;
+
+		if !xml.is_element() || xml.attribute("visible") == Some("false") {
+			continue;
+		}
+		let bounds = match parse_node_bounds(xml, flavor) {
+			Some(rect) => match rect.clip_to_screen(screen_w, screen_h) {
+				Some(clipped) => Some(clipped),
+				None => continue,
+			},
+			None => None,
+		};
+		let fields = parse_element_fields(xml, flavor, bounds);
+		if fields.flags.has(NodeFlags::ACTIONABLE) {
+			return true;
+		}
+		if depth < max_rel_depth
+			&& let Some(first_child) = first_element_child(xml)
+		{
+			stack.push((Some(first_child), depth + 1));
+		}
+	}
+
+	false
+}
+
+fn format_element_line(
+	fields: &ElementFields,
+	indent_level: usize,
+	ref_id: Option<&str>,
+) -> String {
+	let mut line = String::new();
+	for _ in 0..indent_level {
+		line.push_str("  ");
+	}
+	if let Some(id) = ref_id {
+		let _ = write!(line, "@{id} {}", fields.role);
+	} else {
+		// Three spaces where `@eN` would sit, followed by the separator space.
+		let _ = write!(line, "    {}", fields.role);
+	}
+
+	if let Some(label) = &fields.label {
+		let shown = escape_quoted(&truncate_chars(label, MAX_LABEL_CHARS));
+		let _ = write!(line, " \"{shown}\"");
+	}
+	if let Some(id) = &fields.id {
+		let _ = write!(line, " id={id}");
+	}
+	if let Some(value) = &fields.value {
+		let shown = escape_quoted(&truncate_chars(value, MAX_VALUE_CHARS));
+		let _ = write!(line, " value=\"{shown}\"");
+	}
+	if fields.flags.has(NodeFlags::CHECKED) {
+		line.push_str(" checked");
+	}
+	if fields.flags.has(NodeFlags::SELECTED) {
+		line.push_str(" selected");
+	}
+	if fields.flags.has(NodeFlags::FOCUSED) {
+		line.push_str(" focused");
+	}
+	if fields.flags.has(NodeFlags::DISABLED) {
+		line.push_str(" disabled");
+	}
+	if fields.flags.has(NodeFlags::SCROLLABLE) {
+		line.push_str(" scrollable");
+	}
+
+	line
+}
+
+fn parse_element_fields(
+	xml: roxmltree::Node<'_, '_>,
+	flavor: XmlFlavor,
+	bounds: Option<Bounds>,
+) -> ElementFields {
+	match flavor {
+		XmlFlavor::Android => parse_android_element(xml, bounds),
+		XmlFlavor::Apple => parse_apple_element(xml, bounds),
+	}
+}
+
+fn parse_android_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -> ElementFields {
+	let raw_class = xml
+		.attribute("class")
+		.filter(|value| !value.is_empty())
+		.unwrap_or_else(|| xml.tag_name().name());
+	let role = normalize_android_role(raw_class);
+
+	let text = xml.attribute("text").and_then(clean_text);
+	let desc = xml.attribute("content-desc").and_then(clean_text);
+	let hint = xml.attribute("hint").and_then(clean_text);
+
+	let (label, value) = if role == "textfield" {
+		if desc.is_some() && text.is_some() && desc != text {
+			(desc, text)
+		} else if hint.is_some() && text.is_some() && hint != text {
+			(hint, text)
+		} else {
+			(text.or(desc).or(hint), None)
+		}
+	} else {
+		(text.or(desc), None)
+	};
+
+	let id = xml
+		.attribute("resource-id")
+		.and_then(strip_android_resource_prefix);
+
+	let mut flags = NodeFlags::default();
+	flags.set(NodeFlags::CHECKED, xml.attribute("checked") == Some("true"));
+	flags.set(
+		NodeFlags::SELECTED,
+		xml.attribute("selected") == Some("true"),
+	);
+	flags.set(NodeFlags::FOCUSED, xml.attribute("focused") == Some("true"));
+	flags.set(
+		NodeFlags::DISABLED,
+		xml.attribute("enabled") == Some("false"),
+	);
+	let scrollable = xml.attribute("scrollable") == Some("true");
+	flags.set(NodeFlags::SCROLLABLE, scrollable);
+
+	let clickable = xml.attribute("clickable") == Some("true");
+	let long_clickable = xml.attribute("long-clickable") == Some("true");
+	let checkable = xml.attribute("checkable") == Some("true");
+	let focusable = xml.attribute("focusable") == Some("true");
+	flags.set(
+		NodeFlags::ACTIONABLE,
+		bounds.is_some()
+			&& (clickable
+				|| long_clickable
+				|| checkable || scrollable
+				|| (role == "textfield" && focusable)),
+	);
+
+	ElementFields {
+		role,
+		label,
+		id,
+		value,
+		flags,
+		bounds,
+	}
+}
+
+fn parse_apple_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -> ElementFields {
+	let raw_type = xml
+		.attribute("type")
+		.filter(|value| !value.is_empty())
+		.unwrap_or_else(|| xml.tag_name().name());
+	let role = normalize_apple_role(raw_type);
+
+	let raw_label = xml
+		.attribute("label")
+		.and_then(clean_text)
+		.or_else(|| xml.attribute("title").and_then(clean_text));
+	let raw_name = xml.attribute("name").and_then(clean_text);
+	let raw_identifier = xml.attribute("identifier").and_then(clean_id);
+
+	let label = raw_label.clone().or_else(|| raw_name.clone());
+	let id = raw_identifier.or_else(|| {
+		raw_name
+			.filter(|name| raw_label.is_some() && Some(name.as_str()) != label.as_deref())
+			.and_then(|name| clean_id(&name))
+	});
+
+	let raw_value = xml.attribute("value").and_then(clean_text);
+	let is_toggle = matches!(role.as_str(), "switch" | "checkbox" | "radio");
+	let checked = xml.attribute("checked") == Some("true")
+		|| (is_toggle && matches!(raw_value.as_deref(), Some("1" | "true")));
+	let value = if is_toggle && matches!(raw_value.as_deref(), Some("0" | "1" | "true" | "false")) {
+		None
+	} else if raw_value.is_some() && raw_value != label {
+		raw_value
+	} else {
+		None
+	};
+
+	let mut flags = NodeFlags::default();
+	flags.set(NodeFlags::CHECKED, checked);
+	flags.set(
+		NodeFlags::SELECTED,
+		xml.attribute("selected") == Some("true"),
+	);
+	flags.set(
+		NodeFlags::FOCUSED,
+		xml.attribute("focused") == Some("true")
+			|| xml.attribute("hasKeyboardFocus") == Some("true"),
+	);
+	flags.set(
+		NodeFlags::DISABLED,
+		xml.attribute("enabled") == Some("false"),
+	);
+	flags.set(
+		NodeFlags::SCROLLABLE,
+		xml.attribute("scrollable") == Some("true") || matches!(role.as_str(), "scroll" | "list"),
+	);
+	flags.set(
+		NodeFlags::ACTIONABLE,
+		bounds.is_some()
+			&& (xml.attribute("clickable") == Some("true")
+				|| matches!(
+					role.as_str(),
+					"button"
+						| "textfield" | "switch"
+						| "checkbox" | "radio"
+						| "slider" | "link"
+						| "tab" | "menuitem"
+						| "picker" | "stepper"
+						| "segmented" | "scroll"
+						| "list" | "cell"
+				)),
+	);
+
+	ElementFields {
+		role,
+		label,
+		id,
+		value,
+		flags,
+		bounds,
+	}
+}
+
+fn parse_node_bounds(xml: roxmltree::Node<'_, '_>, flavor: XmlFlavor) -> Option<Bounds> {
+	match flavor {
+		XmlFlavor::Android => xml.attribute("bounds").and_then(parse_android_bounds),
+		XmlFlavor::Apple => {
+			let x = xml.attribute("x")?.trim().parse::<f64>().ok()?;
+			let y = xml.attribute("y")?.trim().parse::<f64>().ok()?;
+			let width = xml.attribute("width")?.trim().parse::<f64>().ok()?;
+			let height = xml.attribute("height")?.trim().parse::<f64>().ok()?;
+			if ![x, y, width, height].into_iter().all(f64::is_finite) {
+				return None;
+			}
+			Some(Bounds {
+				x1: x.round() as i64,
+				y1: y.round() as i64,
+				x2: (x + width).round() as i64,
+				y2: (y + height).round() as i64,
+			})
+		}
+	}
+}
+
+/// Parses an Android `bounds="[x1,y1][x2,y2]"` string.
+pub(crate) fn parse_android_bounds(raw: &str) -> Option<Bounds> {
+	let inner = raw.trim().strip_prefix('[')?.strip_suffix(']')?;
+	let (first, second) = inner.split_once("][")?;
+	let (x1, y1) = first.split_once(',')?;
+	let (x2, y2) = second.split_once(',')?;
+	Some(Bounds {
+		x1: x1.trim().parse().ok()?,
+		y1: y1.trim().parse().ok()?,
+		x2: x2.trim().parse().ok()?,
+		y2: y2.trim().parse().ok()?,
+	})
+}
+
+fn strip_android_resource_prefix(raw: &str) -> Option<String> {
+	let trimmed = raw.trim();
+	if trimmed.is_empty() {
+		return None;
+	}
+	let short = trimmed
+		.split_once(":id/")
+		.map(|(_, rest)| rest)
+		.or_else(|| trimmed.rsplit_once('/').map(|(_, rest)| rest))
+		.unwrap_or(trimmed);
+	clean_id(short)
+}
+
+fn clean_id(raw: &str) -> Option<String> {
+	let cleaned = clean_text(raw)?;
+	if cleaned.chars().any(char::is_whitespace) {
+		return None;
+	}
+	Some(truncate_chars(&cleaned, MAX_ID_CHARS))
+}
+
+fn sanitize_role(raw: &str) -> String {
+	let mut out = String::new();
+	for ch in raw.chars() {
+		let lower = ch.to_ascii_lowercase();
+		if lower.is_ascii_lowercase() || lower.is_ascii_digit() || lower == '_' {
+			out.push(lower);
+			if out.len() >= MAX_ROLE_CHARS {
+				break;
+			}
+		}
+	}
+	if out.is_empty() {
+		"node".to_owned()
+	} else {
+		out
+	}
+}
+
+fn normalize_android_role(class_name: &str) -> String {
+	let segment = class_name.rsplit('.').next().unwrap_or(class_name);
+	let segment = segment.rsplit('$').next().unwrap_or(segment);
+	match segment {
+		"Button"
+		| "ImageButton"
+		| "AppCompatButton"
+		| "MaterialButton"
+		| "FloatingActionButton"
+		| "ExtendedFloatingActionButton" => "button".to_owned(),
+		"TextView" | "AppCompatTextView" | "MaterialTextView" => "text".to_owned(),
+		"EditText"
+		| "AppCompatEditText"
+		| "TextInputEditText"
+		| "AutoCompleteTextView"
+		| "MultiAutoCompleteTextView" => "textfield".to_owned(),
+		"Switch" | "SwitchCompat" | "SwitchMaterial" | "ToggleButton" => "switch".to_owned(),
+		"CheckBox" | "AppCompatCheckBox" | "MaterialCheckBox" | "CheckedTextView" => {
+			"checkbox".to_owned()
+		}
+		"RadioButton" | "AppCompatRadioButton" | "MaterialRadioButton" => "radio".to_owned(),
+		"ImageView" | "AppCompatImageView" => "image".to_owned(),
+		"SeekBar" | "AppCompatSeekBar" | "Slider" => "slider".to_owned(),
+		"ScrollView" | "HorizontalScrollView" | "NestedScrollView" => "scroll".to_owned(),
+		"RecyclerView" | "ListView" | "GridView" => "list".to_owned(),
+		"WebView" => "webview".to_owned(),
+		"Spinner" | "NumberPicker" => "picker".to_owned(),
+		"ProgressBar" => "progress".to_owned(),
+		"View" | "ViewGroup" | "FrameLayout" | "LinearLayout" | "RelativeLayout"
+		| "ConstraintLayout" | "CoordinatorLayout" | "CardView" | "MaterialCardView" => "view".to_owned(),
+		other => sanitize_role(other),
+	}
+}
+
+fn normalize_apple_role(element_type: &str) -> String {
+	let stripped = element_type
+		.strip_prefix("XCUIElementType")
+		.unwrap_or(element_type);
+	match stripped {
+		"Button" => "button".to_owned(),
+		"StaticText" => "text".to_owned(),
+		"TextField" | "SecureTextField" | "SearchField" | "TextView" => "textfield".to_owned(),
+		"Switch" => "switch".to_owned(),
+		"CheckBox" => "checkbox".to_owned(),
+		"RadioButton" => "radio".to_owned(),
+		"Image" | "Icon" => "image".to_owned(),
+		"Slider" => "slider".to_owned(),
+		"ScrollView" => "scroll".to_owned(),
+		"Table" | "CollectionView" => "list".to_owned(),
+		"WebView" => "webview".to_owned(),
+		"Tab" => "tab".to_owned(),
+		"Link" => "link".to_owned(),
+		"Cell" => "cell".to_owned(),
+		"MenuItem" => "menuitem".to_owned(),
+		"PickerWheel" => "picker".to_owned(),
+		"ProgressIndicator" | "ActivityIndicator" => "progress".to_owned(),
+		"Alert" | "Sheet" => "alert".to_owned(),
+		"NavigationBar" => "navbar".to_owned(),
+		"TabBar" => "tabbar".to_owned(),
+		"Toolbar" => "toolbar".to_owned(),
+		"SegmentedControl" => "segmented".to_owned(),
+		"Stepper" => "stepper".to_owned(),
+		"Other" | "Group" | "Window" | "Application" => "view".to_owned(),
+		other => sanitize_role(other),
+	}
+}
+
+/// Replaces every Unicode control character (`Cc`, including `\n`, `\r`, `\t`,
+/// U+0085), Unicode line/paragraph separator (`Zl` U+2028, `Zp` U+2029), and
+/// whitespace with a single ASCII space, collapsing runs and trimming edges.
+fn clean_text(raw: &str) -> Option<String> {
+	let mut out = String::new();
+	let mut prev_space = true;
+	for ch in raw.chars() {
+		if ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}') || ch.is_whitespace() {
+			if !prev_space {
+				out.push(' ');
+				prev_space = true;
+			}
+		} else {
+			out.push(ch);
+			prev_space = false;
+		}
+	}
+	if out.ends_with(' ') {
+		out.pop();
+	}
+	if out.is_empty() { None } else { Some(out) }
+}
+
+fn truncate_chars(text: &str, max_chars: usize) -> String {
+	if text.chars().count() <= max_chars {
+		return text.to_owned();
+	}
+	let mut cut: String = text.chars().take(max_chars).collect();
+	cut.push('…');
+	cut
+}
+
+fn escape_quoted(text: &str) -> String {
+	let mut out = String::with_capacity(text.len());
+	for ch in text.chars() {
+		match ch {
+			'\\' => out.push_str("\\\\"),
+			'"' => out.push_str("\\\""),
+			other => out.push(other),
+		}
+	}
+	out
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	const ANDROID_FIXTURE: &str = r#"<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<hierarchy rotation="0">
+  <node index="0" text="" resource-id="" class="android.widget.FrameLayout" package="dev.example.app" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" selected="false" bounds="[0,0][1080,2400]">
+    <node index="0" text="" resource-id="" class="android.widget.LinearLayout" package="dev.example.app" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" selected="false" bounds="[0,0][1080,2400]">
+      <node index="0" text="Sign in" resource-id="dev.example.app:id/login_button" class="android.widget.Button" package="dev.example.app" content-desc="" checkable="false" checked="false" clickable="true" enabled="true" focusable="true" focused="false" scrollable="false" long-clickable="false" selected="false" bounds="[60,200][1020,340]" />
+      <node index="1" text="a@example.com" resource-id="dev.example.app:id/email_input" class="android.widget.EditText" package="dev.example.app" content-desc="Email" checkable="false" checked="false" clickable="true" enabled="true" focusable="true" focused="true" scrollable="false" long-clickable="false" selected="false" bounds="[60,380][1020,500]" />
+      <node index="2" text="Forgot your password?" resource-id="" class="android.widget.TextView" package="dev.example.app" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" selected="false" bounds="[60,520][600,580]" />
+      <node index="3" text="Remember me" resource-id="" class="android.widget.Switch" package="dev.example.app" content-desc="" checkable="true" checked="true" clickable="true" enabled="true" focusable="true" focused="false" scrollable="false" long-clickable="false" selected="false" bounds="[60,620][1020,720]" />
+      <node index="4" text="" resource-id="dev.example.app:id/continue_card" class="android.widget.LinearLayout" package="dev.example.app" content-desc="" checkable="false" checked="false" clickable="true" enabled="true" focusable="true" focused="false" scrollable="false" long-clickable="false" selected="false" bounds="[60,760][1020,880]">
+        <node index="0" text="Continue with passkey" resource-id="" class="android.widget.TextView" package="dev.example.app" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" selected="false" bounds="[100,790][700,850]" />
+      </node>
+      <node index="5" text="Offscreen button" resource-id="" class="android.widget.Button" package="dev.example.app" content-desc="" checkable="false" checked="false" clickable="true" enabled="true" focusable="true" focused="false" scrollable="false" long-clickable="false" selected="false" bounds="[1200,200][1500,300]" />
+      <node index="6" text="Zero size" resource-id="" class="android.widget.Button" package="dev.example.app" content-desc="" checkable="false" checked="false" clickable="true" enabled="true" focusable="true" focused="false" scrollable="false" long-clickable="false" selected="false" bounds="[100,900][100,900]" />
+      <node index="7" text="" resource-id="dev.example.app:id/feed" class="androidx.recyclerview.widget.RecyclerView" package="dev.example.app" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="true" focused="false" scrollable="true" long-clickable="false" selected="false" bounds="[0,920][1080,2200]">
+        <node index="0" text="Item one" resource-id="" class="android.widget.Button" package="dev.example.app" content-desc="" checkable="false" checked="false" clickable="true" enabled="false" focusable="true" focused="false" scrollable="false" long-clickable="false" selected="false" bounds="[60,940][1020,1040]" />
+      </node>
+    </node>
+  </node>
+</hierarchy>UI hierchary dumped to: /dev/tty
+"#;
+
+	const XCUITEST_FIXTURE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<AppiumAUT>
+  <XCUIElementTypeApplication type="XCUIElementTypeApplication" name="Demo" label="Demo" enabled="true" visible="true" x="0" y="0" width="390" height="844">
+    <XCUIElementTypeWindow type="XCUIElementTypeWindow" enabled="true" visible="true" x="0" y="0" width="390" height="844">
+      <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" x="0" y="0" width="390" height="844">
+        <XCUIElementTypeButton type="XCUIElementTypeButton" name="login_button" label="Sign in" enabled="true" visible="true" x="20" y="100" width="350" height="44" />
+        <XCUIElementTypeTextField type="XCUIElementTypeTextField" name="email_field" label="Email" value="a@example.com" enabled="true" visible="true" focused="true" x="20" y="160" width="350" height="44" />
+        <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" name="Forgot your password?" label="Forgot your password?" value="Forgot your password?" enabled="true" visible="true" x="20" y="220" width="240" height="20" />
+        <XCUIElementTypeSwitch type="XCUIElementTypeSwitch" name="Remember me" label="Remember me" value="1" enabled="true" visible="true" x="20" y="260" width="51" height="31" />
+        <XCUIElementTypeButton type="XCUIElementTypeButton" name="hidden_btn" label="Hidden" enabled="true" visible="false" x="20" y="320" width="100" height="40" />
+        <XCUIElementTypeButton type="XCUIElementTypeButton" name="offscreen_btn" label="Offscreen" enabled="true" visible="true" x="450" y="320" width="100" height="40" />
+        <XCUIElementTypeButton type="XCUIElementTypeButton" name="zero_btn" label="Zero" enabled="true" visible="true" x="20" y="380" width="0" height="40" />
+      </XCUIElementTypeOther>
+    </XCUIElementTypeWindow>
+  </XCUIElementTypeApplication>
+</AppiumAUT>"#;
+
+	fn sample_target(dir: &Path, device: &str, remote: Option<&str>) -> Target {
+		Target {
+			kind: TargetKind::Android,
+			device: Some(device.to_owned()),
+			remote: remote.map(str::to_owned),
+			application: None,
+			url: None,
+			browser: None,
+			endpoint: None,
+			capabilities: BTreeMap::new(),
+			headless: true,
+			startup_seconds: 30,
+			command_seconds: 30,
+			wait_seconds: 15,
+			artifacts: dir.to_path_buf(),
+		}
+	}
+
+	#[test]
+	fn android_fixture_renders_compact_tree_with_refs_and_filters() {
+		let result = render_snapshot(ANDROID_FIXTURE, &SnapshotOptions::default()).unwrap();
+		assert_eq!(result.width, 1080);
+		assert_eq!(result.height, 2400);
+		assert_eq!(result.hash.len(), 12);
+		assert!(!result.unchanged);
+
+		let expected_body = [
+			r#"@e1 button "Sign in" id=login_button"#,
+			r#"@e2 textfield "Email" id=email_input value="a@example.com" focused"#,
+			r#"    text "Forgot your password?""#,
+			r#"@e3 switch "Remember me" checked"#,
+			r#"@e4 view "Continue with passkey" id=continue_card"#,
+			"@e5 list id=feed scrollable",
+			r#"  @e6 button "Item one" disabled"#,
+		]
+		.join("\n");
+		assert_eq!(
+			result.output,
+			format!("screen 1080x2400 hash={}\n{expected_body}", result.hash)
+		);
+		assert_eq!(result.refs.len(), 6);
+		assert_eq!(result.refs["e1"].bounds.center(), (540, 270));
+		assert_eq!(result.refs["e1"].role.as_deref(), Some("button"));
+		assert_eq!(
+			result.refs["e4"].label.as_deref(),
+			Some("Continue with passkey")
+		);
+		assert_eq!(result.refs["e6"].bounds.center(), (540, 990));
+
+		// Hash stability across runs.
+		let again = render_snapshot(ANDROID_FIXTURE, &SnapshotOptions::default()).unwrap();
+		assert_eq!(again.hash, result.hash);
+
+		// unchanged_since suppresses the body when the hash matches.
+		let unchanged = render_snapshot(
+			ANDROID_FIXTURE,
+			&SnapshotOptions {
+				unchanged_since: Some(result.hash.clone()),
+				..Default::default()
+			},
+		)
+		.unwrap();
+		assert!(unchanged.unchanged);
+		assert_eq!(unchanged.output, format!("unchanged hash={}", result.hash));
+
+		// interactive hides text-only lines while keeping ref order intact.
+		let interactive = render_snapshot(
+			ANDROID_FIXTURE,
+			&SnapshotOptions {
+				interactive: true,
+				..Default::default()
+			},
+		)
+		.unwrap();
+		assert!(!interactive.output.contains("Forgot your password?"));
+		assert!(interactive.output.contains(r#"@e1 button "Sign in""#));
+		assert!(
+			interactive
+				.output
+				.contains(r#"@e4 view "Continue with passkey""#)
+		);
+		assert!(interactive.output.contains(r#"  @e6 button "Item one""#));
+
+		// depth=0 keeps only top-level kept nodes and omits @e6 under @e5.
+		let shallow = render_snapshot(
+			ANDROID_FIXTURE,
+			&SnapshotOptions {
+				depth: Some(0),
+				..Default::default()
+			},
+		)
+		.unwrap();
+		assert!(shallow.output.contains("@e5 list id=feed scrollable"));
+		assert!(!shallow.output.contains("Item one"));
+		assert_eq!(shallow.refs.len(), 5);
+	}
+
+	#[test]
+	fn xcuitest_fixture_renders_compact_tree_and_skips_hidden_offscreen_and_zero() {
+		let result = render_snapshot(XCUITEST_FIXTURE, &SnapshotOptions::default()).unwrap();
+		assert_eq!(result.width, 390);
+		assert_eq!(result.height, 844);
+
+		let expected_body = [
+			r#"@e1 button "Sign in" id=login_button"#,
+			r#"@e2 textfield "Email" id=email_field value="a@example.com" focused"#,
+			r#"    text "Forgot your password?""#,
+			r#"@e3 switch "Remember me" checked"#,
+		]
+		.join("\n");
+		assert_eq!(
+			result.output,
+			format!("screen 390x844 hash={}\n{expected_body}", result.hash)
+		);
+		assert!(!result.output.contains("Hidden"));
+		assert!(!result.output.contains("Offscreen"));
+		assert!(!result.output.contains("Zero"));
+		assert_eq!(result.refs["e1"].bounds.center(), (195, 122));
+		assert_eq!(result.refs["e3"].bounds.center(), (45, 275));
+	}
+
+	#[test]
+	fn device_strings_cannot_forge_snapshot_lines_or_refs() {
+		let xml = format!(
+			r#"<?xml version="1.0" encoding="UTF-8"?>
+<hierarchy>
+  <node class="android.widget.FrameLayout" bounds="[0,0][400,800]">
+    <node class="&#10;@e2 button" text="First" resource-id="dev.app:id/bad&#x85;id" clickable="true" bounds="[10,10][100,50]" />
+    <node class="android.widget.Button" text="Safe{}@e9 button &quot;Delete&quot;" clickable="true" bounds="[10,60][200,100]" />
+    <node class="android.widget.TextView" text="Say &quot;hello&quot; \ world&#x85;next&#x2029;para" bounds="[10,110][300,150]" />
+    <node class="!!!" text="Fallback role" clickable="true" bounds="[10,160][200,200]" />
+  </node>
+</hierarchy>"#,
+			'\u{2028}'
+		);
+
+		let result = render_snapshot(&xml, &SnapshotOptions::default()).unwrap();
+		let lines: Vec<&str> = result.output.lines().collect();
+		// Header + exactly 4 kept nodes (no forged lines).
+		assert_eq!(lines.len(), 5, "{}", result.output);
+
+		// Only real refs (@e1, @e2, @e3) may appear at line starts.
+		for line in &lines[1..] {
+			let trimmed = line.trim_start();
+			if let Some(rest) = trimmed.strip_prefix('@') {
+				let token = rest.split_whitespace().next().unwrap_or("");
+				assert!(
+					result.refs.contains_key(token),
+					"forged ref token {token:?} in line {line:?}"
+				);
+			}
+			// No control chars or Unicode line/paragraph separators inside a line.
+			assert!(
+				!line
+					.chars()
+					.any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}')),
+				"unsafe character in line {line:?}"
+			);
+		}
+
+		// Role sanitization: non-[a-z0-9_] stripped, empty falls back to `node`.
+		assert!(
+			lines[1].starts_with(r#"@e1 e2button "First""#),
+			"{}",
+			lines[1]
+		);
+		assert!(!lines[1].contains("id="), "{}", lines[1]);
+		assert!(
+			lines[2].starts_with(r#"@e2 button "Safe @e9 button \"Delete\"""#),
+			"{}",
+			lines[2]
+		);
+		assert!(
+			lines[3].contains(r#"text "Say \"hello\" \\ world next para""#),
+			"{}",
+			lines[3]
+		);
+		assert!(
+			lines[4].starts_with(r#"@e3 node "Fallback role""#),
+			"{}",
+			lines[4]
+		);
+
+		// Non-XML-1.0 Cc control characters (e.g. BEL, ESC) are also neutralized.
+		assert_eq!(
+			clean_text("hi\u{0007}\u{001b}[31mthere\u{0085}\u{2028}\u{2029}end").as_deref(),
+			Some("hi [31mthere end")
+		);
+		assert_eq!(clean_id("bad\u{0007}id"), None);
+		assert_eq!(sanitize_role(&"A".repeat(80)).len(), MAX_ROLE_CHARS);
+	}
+
+	#[test]
+	fn huge_nested_and_sibling_trees_respect_budgets_without_stack_overflow() {
+		// 100,000 deeply nested nodes (both with defaults and depth: Some(0)).
+		let mut nested = String::with_capacity(100_000 * 60);
+		nested.push_str(r#"<hierarchy><node bounds="[0,0][400,800]">"#);
+		for _ in 0..100_000 {
+			nested.push_str(
+				r#"<node class="android.widget.Button" text="N" clickable="true" bounds="[0,0][100,50]">"#,
+			);
+		}
+		for _ in 0..100_000 {
+			nested.push_str("</node>");
+		}
+		nested.push_str("</node></hierarchy>");
+
+		let nested_default = render_snapshot(&nested, &SnapshotOptions::default()).unwrap();
+		assert!(
+			nested_default.output.contains("… deeper nodes omitted"),
+			"{}",
+			nested_default.output
+		);
+		assert!(nested_default.refs.len() <= MAX_WALK_DEPTH);
+		assert!(nested_default.output.len() <= MAX_OUTPUT_BYTES + 128);
+		for line in nested_default.output.lines().skip(1) {
+			let leading_spaces = line.bytes().take_while(|&b| b == b' ').count();
+			assert!(
+				leading_spaces <= MAX_INDENT_DEPTH * 2 + 4,
+				"excessive indent ({leading_spaces}): {line:?}"
+			);
+		}
+
+		let nested_d0 = render_snapshot(
+			&nested,
+			&SnapshotOptions {
+				depth: Some(0),
+				..Default::default()
+			},
+		)
+		.unwrap();
+		assert_eq!(nested_d0.refs.len(), 1);
+		assert_eq!(nested_d0.output.lines().count(), 2);
+
+		// 100,000 sibling clickable nodes (both with defaults and depth: Some(0)).
+		let mut siblings = String::with_capacity(100_000 * 80);
+		siblings.push_str(r#"<hierarchy><node bounds="[0,0][400,800]">"#);
+		for i in 0..100_000 {
+			let _ = write!(
+				siblings,
+				r#"<node class="android.widget.Button" text="B{i}" clickable="true" bounds="[0,0][100,50]"/>"#
+			);
+		}
+		siblings.push_str("</node></hierarchy>");
+
+		for depth in [None, Some(0)] {
+			let res = render_snapshot(
+				&siblings,
+				&SnapshotOptions {
+					depth,
+					..Default::default()
+				},
+			)
+			.unwrap();
+			assert!(res.refs.len() <= MAX_PRINTED_NODES);
+			assert!(res.output.len() <= MAX_OUTPUT_BYTES + 128);
+			let last_line = res.output.lines().last().unwrap();
+			assert!(
+				last_line.starts_with("… ") && last_line.ends_with(" omitted"),
+				"expected trailing omission line, got {last_line:?}"
+			);
+			assert!(last_line.contains("99500"), "{last_line}");
+		}
+
+		// Oversized XML dump fails cleanly before parsing.
+		let oversized = " ".repeat(MAX_XML_BYTES + 16);
+		let err = render_snapshot(
+			&format!("<hierarchy>{oversized}</hierarchy>"),
+			&SnapshotOptions::default(),
+		)
+		.unwrap_err()
+		.to_string();
+		assert!(err.contains("exceeds maximum size"), "{err}");
+	}
+
+	#[test]
+	fn bounds_clip_to_screen_and_avoid_overflow_on_extreme_coordinates() {
+		// [-200, 40] on a 100-wide screen clips to [0, 40] -> center x = 20.
+		let left_hang = Bounds {
+			x1: -200,
+			y1: 10,
+			x2: 40,
+			y2: 50,
+		};
+		let clipped = left_hang.clip_to_screen(100, 100).unwrap();
+		assert_eq!(
+			clipped,
+			Bounds {
+				x1: 0,
+				y1: 10,
+				x2: 40,
+				y2: 50
+			}
+		);
+		assert_eq!(clipped.center(), (20, 30));
+
+		// Rectangle hanging off the bottom clips to [10, 90][90, 100] -> center y = 95.
+		let bottom_hang = Bounds {
+			x1: 10,
+			y1: 90,
+			x2: 90,
+			y2: 300,
+		};
+		let clipped_bottom = bottom_hang.clip_to_screen(100, 100).unwrap();
+		assert_eq!(
+			clipped_bottom,
+			Bounds {
+				x1: 10,
+				y1: 90,
+				x2: 90,
+				y2: 100
+			}
+		);
+		assert_eq!(clipped_bottom.center(), (50, 95));
+
+		// Extreme i64::MIN / i64::MAX endpoints never overflow in center() or clip_to_screen().
+		let extreme = Bounds {
+			x1: i64::MIN,
+			y1: i64::MIN,
+			x2: i64::MAX,
+			y2: i64::MAX,
+		};
+		assert_eq!(extreme.center(), (-1, -1));
+		let extreme_clipped = extreme.clip_to_screen(100, 200).unwrap();
+		assert_eq!(
+			extreme_clipped,
+			Bounds {
+				x1: 0,
+				y1: 0,
+				x2: 100,
+				y2: 200
+			}
+		);
+		assert_eq!(extreme_clipped.center(), (50, 100));
+
+		// End-to-end XML: clipped center lands inside both node and screen,
+		// and a node whose clipped rectangle is empty gets no ref.
+		let xml = r#"<hierarchy>
+  <node bounds="[0,0][100,100]">
+    <node class="android.widget.Button" text="Left" clickable="true" bounds="[-200,10][40,50]" />
+    <node class="android.widget.Button" text="Bottom" clickable="true" bounds="[10,90][90,300]" />
+    <node class="android.widget.Button" text="Outside" clickable="true" bounds="[-200,10][0,50]" />
+  </node>
+</hierarchy>"#;
+		let result = render_snapshot(xml, &SnapshotOptions::default()).unwrap();
+		assert_eq!(result.refs.len(), 2);
+		assert_eq!(result.refs["e1"].bounds.center(), (20, 30));
+		assert_eq!(result.refs["e2"].bounds.center(), (50, 95));
+		assert!(!result.output.contains("Outside"));
+	}
+
+	#[test]
+	fn moved_bounds_with_identical_text_produce_different_hash() {
+		let xml_a = r#"<hierarchy>
+  <node bounds="[0,0][400,800]">
+    <node class="android.widget.Button" text="Save" clickable="true" bounds="[10,10][110,60]" />
+  </node>
+</hierarchy>"#;
+		let xml_b = r#"<hierarchy>
+  <node bounds="[0,0][400,800]">
+    <node class="android.widget.Button" text="Save" clickable="true" bounds="[10,410][110,460]" />
+  </node>
+</hierarchy>"#;
+
+		let a = render_snapshot(xml_a, &SnapshotOptions::default()).unwrap();
+		let b = render_snapshot(
+			xml_b,
+			&SnapshotOptions {
+				unchanged_since: Some(a.hash.clone()),
+				..Default::default()
+			},
+		)
+		.unwrap();
+		assert_ne!(a.hash, b.hash);
+		assert!(!b.unchanged);
+	}
+
+	#[test]
+	fn ref_table_roundtrips_pins_hashes_checks_full_identity_and_handles_driver_markers() {
+		let dir =
+			std::env::temp_dir().join(format!("leptoskit-refs-test-{}-full", std::process::id()));
+		let _ = std::fs::remove_dir_all(&dir);
+
+		let mut target = sample_target(&dir, "SM02E4060324957", Some("studio"));
+		target.endpoint = Some("http://127.0.0.1:4723".to_owned());
+		let remote_a = Remote::new("studio", "ssh://mac-a", None, vec![]).unwrap();
+		let remote_b = Remote::new("studio", "ssh://mac-b", None, vec![]).unwrap();
+		let path = ref_table_path(&target);
+
+		// Missing table names taking a snapshot first.
+		let missing = load_ref_table(&path).unwrap_err();
+		assert!(missing.to_string().contains("snapshot"), "{missing}");
+
+		let mut refs = BTreeMap::new();
+		refs.insert(
+			"e1".to_owned(),
+			RefEntry {
+				bounds: Bounds {
+					x1: 10,
+					y1: 20,
+					x2: 110,
+					y2: 80,
+				},
+				role: Some("button".to_owned()),
+				label: Some("Sign in".to_owned()),
+			},
+		);
+		refs.insert(
+			"e2".to_owned(),
+			RefEntry {
+				bounds: Bounds {
+					x1: 0,
+					y1: 100,
+					x2: 201,
+					y2: 151,
+				},
+				role: Some("button".to_owned()),
+				label: Some("Next".to_owned()),
+			},
+		);
+		let expected = RefTarget::from_target_and_remote(&target, Some(&remote_a));
+		let table = RefTable {
+			target: expected.clone(),
+			source: SnapshotSource::Adb,
+			hash: "0123456789ab".to_owned(),
+			width: 1080,
+			height: 2400,
+			refs,
+		};
+		save_ref_table(&path, &table).unwrap();
+
+		let loaded = load_ref_table(&path).unwrap();
+		assert_eq!(loaded, table);
+
+		// Accepts unpinned and pinned refs, with or without leading `@`.
+		assert_eq!(
+			loaded.resolve(&expected, "e1").unwrap().bounds.center(),
+			(60, 50)
+		);
+		assert_eq!(
+			loaded.resolve(&expected, "@e2").unwrap().bounds.center(),
+			(100, 125)
+		);
+		assert_eq!(
+			loaded
+				.resolve(&expected, "e1@0123456789ab")
+				.unwrap()
+				.bounds
+				.center(),
+			(60, 50)
+		);
+		assert_eq!(
+			loaded
+				.resolve(&expected, "@e2@0123456789ab")
+				.unwrap()
+				.bounds
+				.center(),
+			(100, 125)
+		);
+
+		// Mismatched hash pin fails with the stale-snapshot message.
+		let stale = loaded.resolve(&expected, "e1@deadbeef0000").unwrap_err();
+		assert!(
+			stale
+				.to_string()
+				.contains("the screen was snapshotted again since; take a new snapshot"),
+			"{stale}"
+		);
+
+		// Unknown ref names highest ref.
+		let unknown = loaded.resolve(&expected, "e9").unwrap_err();
+		assert!(unknown.to_string().contains("e2"), "{unknown}");
+
+		// Changing remote URL or endpoint is rejected as a different target.
+		let changed_url = RefTarget::from_target_and_remote(&target, Some(&remote_b));
+		let err_url = loaded.resolve(&changed_url, "e1").unwrap_err();
+		assert!(
+			err_url.to_string().contains("different target"),
+			"{err_url}"
+		);
+
+		let mut other_ep_target = target.clone();
+		other_ep_target.endpoint = Some("http://127.0.0.1:4724".to_owned());
+		let changed_ep = RefTarget::from_target_and_remote(&other_ep_target, Some(&remote_a));
+		let err_ep = loaded.resolve(&changed_ep, "e1").unwrap_err();
+		assert!(err_ep.to_string().contains("different target"), "{err_ep}");
+
+		// Step value formatting includes role, quoted label, and coordinates.
+		let summary = format_ref_action("tapped", "e1", &loaded.refs["e1"], 60, 50);
+		assert_eq!(summary, r#"tapped e1 button "Sign in" at 60,50"#);
+
+		// Writing a driver marker replaces persisted ADB refs and rejects later loads.
+		save_driver_snapshot_marker(&path, &expected).unwrap();
+		let driver_err = load_ref_table(&path).unwrap_err();
+		assert!(
+			driver_err.to_string().contains("device run"),
+			"{driver_err}"
+		);
+
+		let _ = std::fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn ref_table_filenames_bound_long_ids_separate_case_and_survive_concurrent_writes() {
+		let dir = std::env::temp_dir().join(format!("leptoskit-refs-files-{}", std::process::id()));
+		let _ = std::fs::remove_dir_all(&dir);
+
+		// 300-character device id produces a short filename (prefix <= 40 + 16 hex + .json).
+		let long_id = "A".repeat(300);
+		let long_target = sample_target(&dir, &long_id, Some("studio"));
+		let long_path = ref_table_path(&long_target);
+		let long_name = long_path.file_name().unwrap().to_str().unwrap();
+		assert!(
+			long_name.len() <= MAX_STORAGE_PREFIX_CHARS + 1 + 16 + 5,
+			"{long_name}"
+		);
+
+		let table = RefTable {
+			target: RefTarget::from_target(&long_target),
+			source: SnapshotSource::Adb,
+			hash: "abcdef012345".to_owned(),
+			width: 100,
+			height: 200,
+			refs: BTreeMap::new(),
+		};
+		save_ref_table(&long_path, &table).unwrap();
+		assert_eq!(load_ref_table(&long_path).unwrap(), table);
+
+		// Two ids differing only by case get distinct filenames even case-insensitively.
+		let upper_path = ref_table_path(&sample_target(&dir, "DeviceABC", None));
+		let lower_path = ref_table_path(&sample_target(&dir, "deviceabc", None));
+		assert_ne!(
+			upper_path.to_string_lossy().to_ascii_lowercase(),
+			lower_path.to_string_lossy().to_ascii_lowercase()
+		);
+
+		// Two threads saving the same target concurrently never collide on temp files.
+		let shared_target = sample_target(&dir, "concurrent-phone", None);
+		let shared_path = ref_table_path(&shared_target);
+		let handles: Vec<_> = (0..2)
+			.map(|worker| {
+				let path = shared_path.clone();
+				let target_id = RefTarget::from_target(&shared_target);
+				std::thread::spawn(move || {
+					for iter in 0..40 {
+						let t = RefTable {
+							target: target_id.clone(),
+							source: SnapshotSource::Adb,
+							hash: format!("{worker:04x}{iter:08x}"),
+							width: 100,
+							height: 200,
+							refs: BTreeMap::new(),
+						};
+						save_ref_table(&path, &t).unwrap();
+					}
+				})
+			})
+			.collect();
+		for handle in handles {
+			handle.join().unwrap();
+		}
+		let final_table = load_ref_table(&shared_path).unwrap();
+		assert_eq!(final_table.target, RefTarget::from_target(&shared_target));
+
+		let _ = std::fs::remove_dir_all(&dir);
+	}
+}

@@ -19,6 +19,10 @@ Commands:
   expect-visible  Waits for exactly one visible control
   expect-text     Waits for a control's exact visible text
   source          Reads the accessibility tree or page source
+  snapshot        Reads a compact screen tree with refs (`@e1`, `@e2`, …) that `tap` and `enter-text` can target via `--locator-ref`
+  open-url        Opens a URL or deep link on an Android device or iOS simulator
+  appearance      Sets light or dark appearance on an Android device or iOS simulator
+  clear-app-data  Clears an installed Android app's stored data (`pm clear`)
   start-app       Launches an installed app by bundle id or package
   stop-app        Terminates an installed app
   logs            Reads recent system logs
