@@ -1168,6 +1168,24 @@ The same actions are routes, for an admin on another site: `GET /auth/operator/a
 
 To see exactly what a person sees, `operator.impersonate(account, &request)` (or `POST …/impersonate`) gives a link to this site's `/auth/impersonate` that works once, for a minute, in a browser already signed in here as that operator. Following it ends the operator's own session and starts one as the account that lasts an hour (`auth::IMPERSONATION_LIFETIME`) however it's used. `GET /auth/session` says `impersonated: true`, so the pages can show a banner, and every event the session causes names the operator. It never counts as a fresh sign-in or a second factor, so it can't change how the account signs in, its addresses, or delete it (`AuthError::OperatorRefused`). Signing out ends it.
 
+### Let the platform hosting it help
+
+When the app runs on a platform such as LeptosKit Cloud, the platform's team can find and help the app's people from its own console, as the Users pages of [Clerk's](https://clerk.com/docs/guides/users/impersonation) and [Supabase's](https://supabase.com/docs/guides/auth/managing-user-data) dashboards do, while the people stay in the app's own database. Turn on `leptoskit`'s `auth-platform` feature in the server's crate (or `leptoskit_auth`'s `platform`). `Auth::from_config` then trusts the platform that `LEPTOSKIT_PLATFORM_ISSUER` and `LEPTOSKIT_PLATFORM_AUDIENCE` name (and `LEPTOSKIT_PLATFORM_NAME`, or the issuer's host), which LeptosKit Cloud sets for each release. Elsewhere, name it yourself:
+
+```rust
+let auth = Auth::builder(&db, keys)
+	.platform(auth::Platform {
+		issuer: "https://cloud.leptoskit.dev".into(),
+		audience: "env_01JH…".into(), // this deployment, as the platform names it
+		name: "LeptosKit Cloud".into(),
+	})
+	.build()?;
+```
+
+The platform calls the same `/auth/operator` routes, with a token in the `leptoskit-platform` header (`auth::PLATFORM_HEADER`). The token is a JWS of type `lk-platform+jwt`, signed with a key the issuer's OpenID discovery document publishes. Its claims (`auth::PlatformClaims`) name this deployment as `aud`, one `operation` (`read`, `disable`, `enable`, `unlock`, `reset_two_step`, `delete`, or `impersonate`), the person (`sub` and `name`), when they last signed in at the platform (`auth_time`), and, if they gave one, a `reason`. Each token works once and lives five minutes at most. One from another issuer, for another deployment or operation, used before, or out of time answers `401` with `platform_token`. The routes exist while the app trusts a platform, even with no operators of its own.
+
+The person acting for the platform follows an operator's rules. A change needs them to have signed in at the platform in the last five minutes, never touches an operator's account, and goes through the app's own hooks, such as `OnDeleteAccount`. The audit trail names them as the platform does, such as "LeptosKit Cloud: Ana Lima", in `actor_name`, which operators see in an account's activity. The account's owner sees only `by_operator`. The platform's impersonation link needs no session here: it ends the browser's own session, if it has one, and keeps the reason as the event's detail.
+
 ## Organizations
 
 Many apps are used by teams: a company's workspace, a club's shared notes. An organization is that group. People make one, invite others by email, and give each member a role; the app scopes what it shows by the organization a session works in. Turn on `leptoskit`'s `auth-organizations` feature in the server's crate (or `leptoskit_auth`'s `organizations`), and add:

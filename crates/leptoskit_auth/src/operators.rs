@@ -88,8 +88,18 @@ enum Proof {
 #[derive(Clone, Debug)]
 pub struct Operator {
 	auth: Auth,
-	me: SignedIn,
-	proof: Proof,
+	acting: Acting,
+}
+
+/// Who an operator is.
+#[derive(Clone, Debug)]
+enum Acting {
+	/// One of the app's own accounts, holding an operator role.
+	Account { me: SignedIn, proof: Proof },
+	/// Someone acting for the platform hosting the app, with a token it
+	/// signed.
+	#[cfg(feature = "platform")]
+	Platform(crate::platform::PlatformActor),
 }
 
 impl Auth {
@@ -142,16 +152,72 @@ impl Auth {
 
 		Ok(Operator {
 			auth: self.clone(),
-			me: me.clone(),
-			proof,
+			acting: Acting::Account {
+				me: me.clone(),
+				proof,
+			},
+		})
+	}
+
+	/// Whoever the platform hosting the app sent `token` for, as an
+	/// operator who may do the one thing it allows.
+	///
+	/// # Errors
+	///
+	/// As [`Auth::platform_actor`](crate::Auth).
+	#[cfg(feature = "platform")]
+	pub(crate) async fn platform_operator(&self, token: &str) -> Result<Operator> {
+		Ok(Operator {
+			auth: self.clone(),
+			acting: Acting::Platform(self.platform_actor(token).await?),
 		})
 	}
 }
 
 impl Operator {
-	/// The operator's own account.
-	pub const fn account(&self) -> Id<Account> {
-		self.me.account
+	/// The operator's own account: `None` for someone acting for the
+	/// platform hosting the app, who has none here.
+	pub const fn account(&self) -> Option<Id<Account>> {
+		match &self.acting {
+			Acting::Account { me, .. } => Some(me.account),
+			#[cfg(feature = "platform")]
+			Acting::Platform(_) => None,
+		}
+	}
+
+	/// Who the audit trail names for the platform hosting the app, such as
+	/// "LeptosKit Cloud: Ana Lima": `None` for the app's own operators.
+	pub fn platform_name(&self) -> Option<&str> {
+		match &self.acting {
+			Acting::Account { .. } => None,
+			#[cfg(feature = "platform")]
+			Acting::Platform(actor) => Some(&actor.name),
+		}
+	}
+
+	/// Whether the operator may do `operation`: the app's own operators may
+	/// do anything an operator may, and the platform only what its token
+	/// says.
+	#[cfg_attr(
+		not(feature = "platform"),
+		allow(
+			clippy::unnecessary_wraps,
+			reason = "only someone acting for a platform is refused"
+		)
+	)]
+	fn permits(&self, operation: crate::PlatformOperation) -> Result<()> {
+		match &self.acting {
+			Acting::Account { .. } => {
+				let _ = operation;
+				Ok(())
+			}
+			#[cfg(feature = "platform")]
+			Acting::Platform(actor) if actor.operation == operation => Ok(()),
+			#[cfg(feature = "platform")]
+			Acting::Platform(_) => Err(AuthError::PlatformToken(
+				"the platform's token is for another operation",
+			)),
+		}
 	}
 
 	/// Accounts whose address contains `query`, ignoring case, or the
@@ -162,6 +228,7 @@ impl Operator {
 	///
 	/// When the database fails.
 	pub async fn search(&self, query: &str) -> Result<Vec<AccountSummary>> {
+		self.permits(crate::PlatformOperation::Read)?;
 		let db = &self.auth.inner.db;
 		let query = query.trim();
 
@@ -227,6 +294,7 @@ impl Operator {
 	/// [`AuthError::NotFound`] when there's no such account; as the
 	/// [`Roles`](crate::Roles) hook and the database fail.
 	pub async fn overview(&self, account: Id<Account>) -> Result<AccountOverview> {
+		self.permits(crate::PlatformOperation::Read)?;
 		let auth = &self.auth;
 		let row = Account::find(&auth.inner.db, account)
 			.await?
@@ -250,7 +318,7 @@ impl Operator {
 			identities: auth.identities(account).await?,
 			wallets: auth.wallets(account).await?,
 			devices: auth.devices_of(account, None).await?,
-			activity: auth.activity(account, None).await?,
+			activity: auth.operator_activity(account, None).await?,
 		})
 	}
 
@@ -265,7 +333,8 @@ impl Operator {
 		account: Id<Account>,
 		before: Option<Id<Event>>,
 	) -> Result<Vec<Activity>> {
-		self.auth.activity(account, before).await
+		self.permits(crate::PlatformOperation::Read)?;
+		self.auth.operator_activity(account, before).await
 	}
 
 	/// Disables `account`, saying why: it can't sign in, and its sessions
@@ -300,7 +369,9 @@ impl Operator {
 			));
 		}
 
-		let request = self.may_change(account, request).await?;
+		let request = self
+			.may_change(crate::PlatformOperation::Disable, account, request)
+			.await?;
 		self.auth
 			.disable_for(account, &reason, until, &request)
 			.await
@@ -312,7 +383,9 @@ impl Operator {
 	///
 	/// As [`Operator::disable`].
 	pub async fn enable(&self, account: Id<Account>, request: &RequestInfo) -> Result<()> {
-		let request = self.may_change(account, request).await?;
+		let request = self
+			.may_change(crate::PlatformOperation::Enable, account, request)
+			.await?;
 		let db = &self.auth.inner.db;
 		let tx = db.begin().await?;
 		let result = async {
@@ -341,7 +414,9 @@ impl Operator {
 	///
 	/// As [`Operator::disable`].
 	pub async fn unlock(&self, account: Id<Account>, request: &RequestInfo) -> Result<()> {
-		let request = self.may_change(account, request).await?;
+		let request = self
+			.may_change(crate::PlatformOperation::Unlock, account, request)
+			.await?;
 		self.auth.unlock(account, &request).await
 	}
 
@@ -353,7 +428,9 @@ impl Operator {
 	///
 	/// As [`Operator::disable`].
 	pub async fn reset_two_step(&self, account: Id<Account>, request: &RequestInfo) -> Result<()> {
-		let request = self.may_change(account, request).await?;
+		let request = self
+			.may_change(crate::PlatformOperation::ResetTwoStep, account, request)
+			.await?;
 		self.auth.reset_mfa(account, &request).await
 	}
 
@@ -365,7 +442,9 @@ impl Operator {
 	///
 	/// As [`Operator::disable`], and [`Auth::delete_account`].
 	pub async fn delete(&self, account: Id<Account>, request: &RequestInfo) -> Result<()> {
-		let request = self.may_change(account, request).await?;
+		let request = self
+			.may_change(crate::PlatformOperation::Delete, account, request)
+			.await?;
 		self.auth.delete_account(account, &request).await
 	}
 
@@ -376,6 +455,11 @@ impl Operator {
 	/// event it causes, and can't change how the account signs in, its
 	/// addresses, or delete it. Signing out ends it.
 	///
+	/// For someone acting for the platform hosting the app, who has no
+	/// session here, the link signs in whichever browser follows it first,
+	/// within the minute: hand it straight to theirs. The audit trail keeps
+	/// the reason their token gave.
+	///
 	/// # Errors
 	///
 	/// As [`Operator::disable`].
@@ -384,14 +468,34 @@ impl Operator {
 		account: Id<Account>,
 		request: &RequestInfo,
 	) -> Result<ImpersonationLink> {
-		self.may_change(account, request).await?;
+		self.may_change(crate::PlatformOperation::Impersonate, account, request)
+			.await?;
 		let token = SessionToken::generate()?;
 		let expires_at = leptoskit_db::now() + LINK_LIFETIME;
+		let (subject, state) = match &self.acting {
+			Acting::Account { me, .. } => (format!("{account}:{}", me.account), None),
+			#[cfg(feature = "platform")]
+			Acting::Platform(actor) => {
+				let subject = account.to_string();
+				let link = PlatformLink {
+					name: actor.name.clone(),
+					reason: actor.reason.clone(),
+				};
+				let plaintext = serde_json::to_vec(&link)
+					.map_err(|error| AuthError::Config(error.to_string()))?;
+				let sealed = self
+					.auth
+					.inner
+					.keys
+					.seal(&[PLATFORM_LINK, subject.as_bytes()], &plaintext)?;
+				(subject, Some(sealed))
+			}
+		};
 		NewChallenge {
 			purpose: Purpose::Impersonation,
-			subject: format!("{account}:{}", self.me.account),
+			subject,
 			secret_hash: token.hash(),
-			state: None,
+			state,
 			attempts: 0,
 			expires_at,
 			used_at: None,
@@ -407,53 +511,84 @@ impl Operator {
 		Ok(ImpersonationLink { url, expires_at })
 	}
 
-	/// Checks the operator may change `account` now, and returns `request`
-	/// with them as its actor.
-	async fn may_change(&self, account: Id<Account>, request: &RequestInfo) -> Result<RequestInfo> {
+	/// Checks the operator may do `operation` to `account` now, and returns
+	/// `request` with them as its actor.
+	async fn may_change(
+		&self,
+		operation: crate::PlatformOperation,
+		account: Id<Account>,
+		request: &RequestInfo,
+	) -> Result<RequestInfo> {
+		self.permits(operation)?;
 		self.fresh().await?;
 
 		if Account::find(&self.auth.inner.db, account).await?.is_none() {
 			return Err(AuthError::NotFound);
 		}
 
-		if account == self.me.account || self.auth.is_operator(account).await? {
+		if Some(account) == self.account() || self.auth.is_operator(account).await? {
 			return Err(AuthError::OperatorRefused(
 				"operators can't change an operator's account, their own included",
 			));
 		}
 
 		Ok(RequestInfo {
-			actor: Some(self.me.account),
+			actor: self.account(),
+			actor_name: self.platform_name().map(str::to_owned),
 			..request.clone()
 		})
 	}
 
 	/// Whether the operator proved who they are recently enough to change
 	/// someone's account: stepped up within [`OPERATOR_WINDOW`], or, with
-	/// no second factor to step up with, signed in that recently.
+	/// no second factor to step up with, signed in that recently. Someone
+	/// acting for the platform proved it there, as their token says.
 	async fn fresh(&self) -> Result<()> {
-		if self.me.authenticated_within(OPERATOR_WINDOW) {
+		let (me, proof) = match &self.acting {
+			Acting::Account { me, proof } => (me, *proof),
+			#[cfg(feature = "platform")]
+			Acting::Platform(actor) => {
+				let window = TimeDelta::from_std(OPERATOR_WINDOW).unwrap_or_default();
+				return if leptoskit_db::now() - actor.authenticated_at <= window {
+					Ok(())
+				} else {
+					Err(AuthError::Reauthenticate)
+				};
+			}
+		};
+
+		if me.authenticated_within(OPERATOR_WINDOW) {
 			return Ok(());
 		}
 
-		match self.proof {
+		match proof {
 			#[cfg(feature = "axum")]
 			Proof::Delegated => Err(AuthError::Reauthenticate),
 			Proof::Session => {
-				let factors = self
-					.auth
-					.factors(&self.auth.inner.db, self.me.account)
-					.await?;
+				let factors = self.auth.factors(&self.auth.inner.db, me.account).await?;
 
 				if factors.is_empty() {
 					Err(AuthError::Reauthenticate)
 				} else {
-					self.me.require_step_up(OPERATOR_WINDOW)
+					me.require_step_up(OPERATOR_WINDOW)
 				}
 			}
 		}
 	}
 }
+
+/// What a link the platform's operator made says about them, sealed in its
+/// challenge.
+#[cfg(feature = "platform")]
+#[derive(serde::Serialize, serde::Deserialize)]
+struct PlatformLink {
+	name: String,
+	reason: Option<String>,
+}
+
+/// What a platform's link is sealed for.
+#[cfg(feature = "platform")]
+const PLATFORM_LINK: &[u8] = b"auth: a platform's impersonation link";
 
 impl Auth {
 	/// Disables `account` for `reason`, until `until`, and ends its
@@ -483,23 +618,36 @@ impl Auth {
 	}
 }
 
+/// Who made an impersonation link.
+enum LinkBy {
+	/// One of the app's operators, whose browser must follow it.
+	Operator(Id<Account>),
+	/// Someone acting for the platform hosting the app.
+	#[cfg(feature = "platform")]
+	Platform(PlatformLink),
+}
+
 impl Auth {
 	/// Follows an operator's link from [`Operator::impersonate`]: in the
 	/// browser `me` signed in as the operator, ends that session and starts
-	/// one as the account, for [`IMPERSONATION_LIFETIME`].
+	/// one as the account, for [`IMPERSONATION_LIFETIME`]. A link someone
+	/// acting for the platform hosting the app made needs no session here:
+	/// it ends `me`'s, if the browser has one.
 	///
 	/// # Errors
 	///
 	/// [`AuthError::SignInExpired`] when the link is unknown, used, or more
-	/// than a minute old; [`AuthError::NotAllowed`] when `me` isn't the
-	/// operator who made it, or is no longer an operator;
+	/// than a minute old; [`AuthError::SignedOut`] when an operator's link
+	/// is followed with no session; [`AuthError::NotAllowed`] when `me`
+	/// isn't the operator who made it, or is no longer an operator, or the
+	/// app no longer trusts the platform that made it;
 	/// [`AuthError::OperatorRefused`] when the account has become an
 	/// operator's; [`AuthError::NotFound`] when it's gone; when the database
 	/// fails.
 	pub async fn impersonate_with(
 		&self,
 		token: &SessionToken,
-		me: &SignedIn,
+		me: Option<&SignedIn>,
 		request: &RequestInfo,
 	) -> Result<SignIn> {
 		let db = &self.inner.db;
@@ -514,20 +662,36 @@ impl Auth {
 			.first(db)
 			.await?
 			.ok_or(AuthError::SignInExpired)?;
-		let (account, operator) = challenge
-			.subject
-			.split_once(':')
-			.and_then(|(account, operator)| {
-				Some((
-					Id::<Account>::parse(account).ok()?,
-					Id::<Account>::parse(operator).ok()?,
-				))
-			})
-			.ok_or(AuthError::SignInExpired)?;
+		let (account, by) = self.link_of(&challenge)?;
 
-		if operator != me.account || !self.is_operator(operator).await? {
-			return Err(AuthError::NotAllowed);
-		}
+		let (request, reason) = match by {
+			LinkBy::Operator(operator) => {
+				let me = me.ok_or(AuthError::SignedOut)?;
+
+				if operator != me.account || !self.is_operator(operator).await? {
+					return Err(AuthError::NotAllowed);
+				}
+
+				let request = RequestInfo {
+					actor: Some(operator),
+					..request.clone()
+				};
+				(request, None::<String>)
+			}
+			#[cfg(feature = "platform")]
+			LinkBy::Platform(link) => {
+				if !self.has_platform() {
+					return Err(AuthError::NotAllowed);
+				}
+
+				let request = RequestInfo {
+					actor: None,
+					actor_name: Some(link.name),
+					..request.clone()
+				};
+				(request, link.reason)
+			}
+		};
 
 		if self.is_operator(account).await? {
 			return Err(AuthError::OperatorRefused(
@@ -539,10 +703,6 @@ impl Auth {
 			return Err(AuthError::NotFound);
 		}
 
-		let request = RequestInfo {
-			actor: Some(operator),
-			..request.clone()
-		};
 		let tx = db.begin().await?;
 		let result = async {
 			let claimed = Challenge::update()
@@ -555,11 +715,13 @@ impl Auth {
 				return Err(AuthError::SignInExpired);
 			}
 
-			Session::update()
-				.filter(|row| row.id.eq(me.session) & row.revoked_at.is_null())
-				.set(|row| row.revoked_at, Some(now))
-				.run(&tx)
-				.await?;
+			if let Some(me) = me {
+				Session::update()
+					.filter(|row| row.id.eq(me.session) & row.revoked_at.is_null())
+					.set(|row| row.revoked_at, Some(now))
+					.run(&tx)
+					.await?;
+			}
 
 			// Never a fresh sign-in, and never a second factor just used,
 			// so nothing that asks for one lets it through.
@@ -582,10 +744,47 @@ impl Auth {
 				.await?;
 			sign_in.session = Session::get(&tx, sign_in.session.id).await?;
 			sign_in.device_key = None;
-			record(&tx, Some(account), EventKind::Impersonated, &request).await?;
+			self.record(
+				&tx,
+				Some(account),
+				EventKind::Impersonated,
+				reason.as_deref(),
+				&request,
+			)
+			.await?;
 			Ok(sign_in)
 		}
 		.await;
 		finish(tx, result).await
+	}
+
+	/// The account a link signs in as, and who made it.
+	#[cfg_attr(
+		not(feature = "platform"),
+		allow(clippy::unused_self, reason = "a platform's link opens with the keys")
+	)]
+	fn link_of(&self, challenge: &Challenge) -> Result<(Id<Account>, LinkBy)> {
+		if let Some((account, operator)) = challenge.subject.split_once(':') {
+			let account = Id::<Account>::parse(account).map_err(|_| AuthError::SignInExpired)?;
+			let operator = Id::<Account>::parse(operator).map_err(|_| AuthError::SignInExpired)?;
+			return Ok((account, LinkBy::Operator(operator)));
+		}
+
+		#[cfg(feature = "platform")]
+		{
+			let account =
+				Id::<Account>::parse(&challenge.subject).map_err(|_| AuthError::SignInExpired)?;
+			let sealed = challenge.state.as_deref().ok_or(AuthError::SignInExpired)?;
+			let plaintext = self
+				.inner
+				.keys
+				.open(&[PLATFORM_LINK, challenge.subject.as_bytes()], sealed)?;
+			let link: PlatformLink =
+				serde_json::from_slice(&plaintext).map_err(|_| AuthError::SignInExpired)?;
+			Ok((account, LinkBy::Platform(link)))
+		}
+
+		#[cfg(not(feature = "platform"))]
+		Err(AuthError::SignInExpired)
 	}
 }

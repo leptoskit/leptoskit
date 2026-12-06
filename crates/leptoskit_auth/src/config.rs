@@ -31,6 +31,9 @@ impl Auth {
 	/// neither, a debug build keeps it in the development mailbox, and a
 	/// release build refuses to start.
 	///
+	/// With the `platform` feature, it trusts the platform the environment
+	/// names: see [`Platform::from_env`](crate::Platform::from_env).
+	///
 	/// # Errors
 	///
 	/// [`AuthError::Config`] without `[auth]`, when a named variable is
@@ -101,6 +104,13 @@ impl Auth {
 		});
 		builder = human_check(builder, auth)?;
 		builder = organizations(builder, auth)?;
+
+		// The platform hosting the app, as each of its releases says.
+		#[cfg(feature = "platform")]
+		if let Some(platform) = crate::Platform::from_env() {
+			builder = builder.platform(platform);
+		}
+
 		builder = providers(builder, auth)?;
 		mailer(builder, auth)
 	}

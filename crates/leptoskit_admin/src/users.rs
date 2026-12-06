@@ -430,7 +430,10 @@ fn activity_row(entry: &Activity) -> ActivityRow {
 			DeviceKind::Unknown,
 		)
 	});
+	// Someone acting for the platform hosting the app is named as it names
+	// them.
 	let detail = [
+		entry.actor_name.clone(),
 		device,
 		place(entry.place.as_ref()),
 		entry.ip_address.clone(),

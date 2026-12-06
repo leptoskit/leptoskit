@@ -128,6 +128,8 @@ mod organizations;
 mod passkeys;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod passwords;
+#[cfg(all(feature = "platform", any(feature = "postgres", feature = "sqlite")))]
+mod platform;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 #[cfg_attr(
 	not(all(feature = "axum", feature = "oauth")),
@@ -352,6 +354,14 @@ pub use passwords::BreachFuture;
 pub use passwords::BreachedPasswords;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use passwords::PasswordOptions;
+#[cfg(all(feature = "platform", any(feature = "postgres", feature = "sqlite")))]
+pub use platform::PLATFORM_AUDIENCE_ENV;
+#[cfg(all(feature = "platform", any(feature = "postgres", feature = "sqlite")))]
+pub use platform::PLATFORM_ISSUER_ENV;
+#[cfg(all(feature = "platform", any(feature = "postgres", feature = "sqlite")))]
+pub use platform::PLATFORM_NAME_ENV;
+#[cfg(all(feature = "platform", any(feature = "postgres", feature = "sqlite")))]
+pub use platform::Platform;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use provider_tokens::ProviderAccess;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]

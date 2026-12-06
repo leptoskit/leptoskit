@@ -989,7 +989,9 @@ impl Auth {
 	) -> Result<()> {
 		let impersonated = Session::find(connection, me.session)
 			.await?
-			.is_some_and(|session| session.impersonator_id.is_some());
+			.is_some_and(|session| {
+				session.impersonator_id.is_some() || session.impersonator_name.is_some()
+			});
 
 		if impersonated {
 			return Err(AuthError::OperatorRefused(crate::operators::IMPERSONATING));

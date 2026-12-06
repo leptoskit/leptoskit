@@ -284,6 +284,11 @@ auth-saml = ["auth-organizations", "auth-providers", "leptoskit_auth/saml"]
 ## provider, such as Okta or Entra ID, provisions its people and turns them
 ## off. Turn it on for the server's crate only.
 auth-scim = ["auth-organizations", "leptoskit_auth/scim"]
+## The platform hosting the app, such as LeptosKit Cloud, acts on its
+## accounts through the `/auth/operator` routes with short-lived tokens it
+## signs, once `LEPTOSKIT_PLATFORM_ISSUER` and `LEPTOSKIT_PLATFORM_AUDIENCE`
+## name it. Turn it on for the server's crate only.
+auth-platform = ["auth-providers", "leptoskit_auth/platform"]
 linux = ["gtk"]
 macos = ["appkit"]
 ## Durable notifications: `leptoskit::notifications`, the send format the

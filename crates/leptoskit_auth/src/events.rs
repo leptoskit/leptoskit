@@ -40,6 +40,7 @@ async fn record_with(
 	NewEvent {
 		account_id: account,
 		actor_id: request.actor,
+		actor_name: request.actor_name.clone(),
 		kind,
 		detail: detail.map(|detail| detail.chars().take(DETAIL_LENGTH).collect()),
 		ip: request.ip_text(),
@@ -92,6 +93,25 @@ impl Auth {
 		account: Id<Account>,
 		before: Option<Id<Event>>,
 	) -> Result<Vec<Activity>> {
+		self.activity_page(account, before, activity).await
+	}
+
+	/// [`Auth::activity`], as an operator sees it: with who acted for the
+	/// platform hosting the app.
+	pub(crate) async fn operator_activity(
+		&self,
+		account: Id<Account>,
+		before: Option<Id<Event>>,
+	) -> Result<Vec<Activity>> {
+		self.activity_page(account, before, operator_activity).await
+	}
+
+	async fn activity_page(
+		&self,
+		account: Id<Account>,
+		before: Option<Id<Event>>,
+		view: fn(Event) -> Activity,
+	) -> Result<Vec<Activity>> {
 		let db = &self.inner.db;
 		let mut query = Event::query().filter(|event| event.account_id.eq(account));
 
@@ -114,7 +134,7 @@ impl Auth {
 			.all(db)
 			.await?;
 
-		Ok(events.into_iter().map(activity).collect())
+		Ok(events.into_iter().map(view).collect())
 	}
 
 	/// Counts an attempt at `action` from `source` against `limit`, through
@@ -139,11 +159,30 @@ impl Auth {
 }
 
 /// `event` as its account's owner sees it. What an operator did says
-/// nothing of the operator's device or whereabouts.
-pub(crate) fn activity(mut event: Event) -> Activity {
-	let by_operator = event
-		.actor_id
-		.is_some_and(|actor| Some(actor) != event.account_id);
+/// nothing of the operator's device or whereabouts, or, for the platform
+/// hosting the app, who they are.
+pub(crate) fn activity(event: Event) -> Activity {
+	Activity {
+		actor_name: None,
+		..seen(event)
+	}
+}
+
+/// `event` as an operator sees it: as its owner does, and who acted for the
+/// platform hosting the app.
+pub(crate) fn operator_activity(event: Event) -> Activity {
+	let actor_name = event.actor_name.clone();
+	Activity {
+		actor_name,
+		..seen(event)
+	}
+}
+
+fn seen(mut event: Event) -> Activity {
+	let by_operator = event.actor_name.is_some()
+		|| event
+			.actor_id
+			.is_some_and(|actor| Some(actor) != event.account_id);
 
 	if by_operator {
 		event.user_agent = None;
@@ -169,5 +208,6 @@ pub(crate) fn activity(mut event: Event) -> Activity {
 		os: agent.os.map(str::to_owned),
 		ip_address: event.ip,
 		place,
+		actor_name: event.actor_name,
 	}
 }

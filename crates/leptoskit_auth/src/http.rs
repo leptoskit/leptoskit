@@ -238,7 +238,10 @@ impl Auth {
 	///
 	/// The `/auth/operator` routes, for [`Operator`]s, exist only while
 	/// someone can be one: see
-	/// [`AuthBuilder::operator_roles`](crate::AuthBuilder::operator_roles).
+	/// [`AuthBuilder::operator_roles`](crate::AuthBuilder::operator_roles),
+	/// or while the app trusts a platform, such as LeptosKit Cloud, whose
+	/// team sends a token it signed in [`PLATFORM_HEADER`](crate::PLATFORM_HEADER)
+	/// (feature `platform`).
 	///
 	/// In development,
 	/// [`AuthBuilder::dev_mailbox`](crate::AuthBuilder::dev_mailbox)
@@ -291,7 +294,12 @@ impl Auth {
 			router = organization_routes(router);
 		}
 
-		if self.has_operators() {
+		#[cfg(feature = "platform")]
+		let operated = self.has_operators() || self.has_platform();
+		#[cfg(not(feature = "platform"))]
+		let operated = self.has_operators();
+
+		if operated {
 			router = router
 				.route("/auth/operator/accounts", get(operator_search))
 				.route("/auth/operator/accounts/{id}", get(operator_overview))
@@ -452,6 +460,7 @@ impl Auth {
 				.get(crate::CLIENT_HEADER)
 				.is_some_and(|client| client.as_bytes().eq_ignore_ascii_case(b"native")),
 			actor: None,
+			actor_name: None,
 		}
 	}
 
@@ -475,6 +484,9 @@ impl Auth {
 		// operator's doing.
 		let request = RequestInfo {
 			actor: resolved.as_ref().and_then(|resolved| resolved.impersonator),
+			actor_name: resolved
+				.as_ref()
+				.and_then(|resolved| resolved.impersonator_name.clone()),
 			..request
 		};
 		let (signed_in, enrolling) = match resolved {
@@ -960,6 +972,7 @@ impl AuthError {
 			Self::WeakPassword(_) => (StatusCode::BAD_REQUEST, "weak_password"),
 			Self::UnavailableFactor(_) => (StatusCode::CONFLICT, "unavailable_factor"),
 			Self::OperatorRefused(_) => (StatusCode::FORBIDDEN, "operator_refused"),
+			Self::PlatformToken(_) => (StatusCode::UNAUTHORIZED, "platform_token"),
 			Self::OrganizationRefused(_) => (StatusCode::FORBIDDEN, "organization_refused"),
 			Self::OrganizationPolicy(_) => (StatusCode::FORBIDDEN, "organization_policy"),
 			Self::SlugTaken => (StatusCode::CONFLICT, "slug_taken"),
@@ -1207,9 +1220,11 @@ impl<S: Send + Sync> FromRequestParts<S> for RequestInfo {
 	}
 }
 
-/// The operator a request is from: its session's owner, or, through an
-/// access token another app of the site's sent, such as the admin's, the
-/// token's person, when it carries [`OPERATE_SCOPE`](crate::OPERATE_SCOPE).
+/// The operator a request is from: the person a platform's token in
+/// [`PLATFORM_HEADER`](crate::PLATFORM_HEADER) names, its session's owner,
+/// or, through an access token another app of the site's sent, such as the
+/// admin's, the token's person, when it carries
+/// [`OPERATE_SCOPE`](crate::OPERATE_SCOPE).
 struct AsOperator(Operator);
 
 impl<S: Send + Sync> FromRequestParts<S> for AsOperator {
@@ -1220,6 +1235,20 @@ impl<S: Send + Sync> FromRequestParts<S> for AsOperator {
 			parts.extensions.get::<Auth>().cloned().ok_or_else(|| {
 				AuthError::Config("add `auth.layer()` to the server's router".into())
 			})?;
+
+		if let Some(token) = parts.headers.get(crate::PLATFORM_HEADER) {
+			let token = token.to_str().map_err(|_| {
+				AuthError::PlatformToken("the platform's token isn't one it signed")
+			})?;
+			#[cfg(feature = "platform")]
+			return Ok(Self(auth.platform_operator(token.trim()).await?));
+			#[cfg(not(feature = "platform"))]
+			{
+				let _ = token;
+				return Err(AuthError::PlatformToken("this app trusts no platform"));
+			}
+		}
+
 		let current = parts
 			.extensions
 			.get::<CurrentSession>()
@@ -1325,15 +1354,16 @@ async fn operator_impersonate(
 }
 
 /// Follows an operator's link: the browser, signed in as the operator,
-/// signs in as the account instead, and goes to the site's home page.
+/// signs in as the account instead, and goes to the site's home page. A
+/// platform's link needs no session, and ends any the browser had.
 async fn impersonate(
 	State(auth): State<Auth>,
-	me: SignedIn,
+	me: Option<SignedIn>,
 	request: RequestInfo,
 	Query(query): Query<crate::ImpersonationQuery>,
 ) -> Result<Response, AuthError> {
 	let token = SessionToken::new(query.token);
-	let sign_in = auth.impersonate_with(&token, &me, &request).await?;
+	let sign_in = auth.impersonate_with(&token, me.as_ref(), &request).await?;
 	let mut response = (StatusCode::SEE_OTHER, [(header::LOCATION, "/")]).into_response();
 	response
 		.headers_mut()
@@ -1656,7 +1686,8 @@ async fn session(
 	let organization = None;
 
 	Ok(Json(SessionResponse {
-		impersonated: session.is_some() && current.request.actor.is_some(),
+		impersonated: session.is_some()
+			&& (current.request.actor.is_some() || current.request.actor_name.is_some()),
 		session,
 		organization,
 	}))

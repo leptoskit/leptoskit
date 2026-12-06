@@ -55,6 +55,10 @@ pub(crate) struct Resolved {
 	/// The operator signed in as the account, when one is.
 	#[cfg(feature = "axum")]
 	pub impersonator: Option<Id<Account>>,
+	/// Who for the platform hosting the app is signed in as the account,
+	/// when its token made the session.
+	#[cfg(feature = "axum")]
+	pub impersonator_name: Option<String>,
 }
 
 /// A session that just started: the token for the device, and its row.
@@ -167,6 +171,8 @@ impl Auth {
 			enrolling,
 			#[cfg(feature = "axum")]
 			impersonator: session.impersonator_id,
+			#[cfg(feature = "axum")]
+			impersonator_name: session.impersonator_name,
 		}))
 	}
 
@@ -419,7 +425,7 @@ impl Auth {
 	///
 	/// [`AuthError::SignedOut`] when the session already ended.
 	pub async fn rotate(&self, me: &SignedIn, request: &RequestInfo) -> Result<SignIn> {
-		if request.actor.is_some() {
+		if request.actor.is_some() || request.actor_name.is_some() {
 			return Err(AuthError::OperatorRefused(crate::operators::IMPERSONATING));
 		}
 
@@ -668,6 +674,7 @@ impl Auth {
 			device_hash: request.device_key.as_ref().map(SessionToken::hash),
 			revoked_at: None,
 			impersonator_id: request.actor,
+			impersonator_name: request.actor_name.clone(),
 			organization_id,
 			sso_organization_id: None,
 		}
