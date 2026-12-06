@@ -265,6 +265,53 @@ impl EventKind {
 			Self::Gesture => 15,
 		}
 	}
+
+	/// Decodes an ABI event kind code into an [`EventKind`], if recognized.
+	#[must_use]
+	pub const fn from_code(code: i32) -> Option<Self> {
+		match code {
+			0 => Some(Self::Press),
+			1 => Some(Self::Change),
+			2 => Some(Self::Submit),
+			3 => Some(Self::Focus),
+			4 => Some(Self::Blur),
+			5 => Some(Self::Scroll),
+			6 => Some(Self::Toggle),
+			7 => Some(Self::ValueChange),
+			8 => Some(Self::Key),
+			9 => Some(Self::Dismiss),
+			10 => Some(Self::Pointer),
+			11 => Some(Self::Hover),
+			12 => Some(Self::Wheel),
+			13 => Some(Self::ContextMenu),
+			14 => Some(Self::Layout),
+			15 => Some(Self::Gesture),
+			_ => None,
+		}
+	}
+
+	/// Human-readable event kind name.
+	#[must_use]
+	pub const fn name(self) -> &'static str {
+		match self {
+			Self::Press => "press",
+			Self::Change => "change",
+			Self::Submit => "submit",
+			Self::Focus => "focus",
+			Self::Blur => "blur",
+			Self::Scroll => "scroll",
+			Self::Toggle => "toggle",
+			Self::ValueChange => "value_change",
+			Self::Key => "key",
+			Self::Dismiss => "dismiss",
+			Self::Pointer => "pointer",
+			Self::Hover => "hover",
+			Self::Wheel => "wheel",
+			Self::ContextMenu => "context_menu",
+			Self::Layout => "layout",
+			Self::Gesture => "gesture",
+		}
+	}
 }
 
 /// The deepest wire tree the host accepts, counting the root as level one.

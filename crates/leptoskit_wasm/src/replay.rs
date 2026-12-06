@@ -1,5 +1,8 @@
 //! Headless exact replay of recorded [`Trace`] files against a Wasm guest.
 
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
+
 use leptoskit_native::HeadlessBackend;
 use leptoskit_native::NativeSurface;
 use leptoskit_trace::Input;
@@ -83,6 +86,27 @@ pub fn replay_with_options(
 	guest_wasm: &[u8],
 	options: ReplayOptions,
 ) -> Result<ReplayReport, ReplayError> {
+	let (report, _) = replay_with_snapshots_inner(trace, guest_wasm, options, &BTreeSet::new())?;
+	Ok(report)
+}
+
+/// Replays `trace` in a single pass and captures a [`TreeSnapshot`] right before
+/// each tape sequence number in `snapshot_steps`.
+pub fn replay_with_snapshots(
+	trace: &Trace,
+	guest_wasm: &[u8],
+	snapshot_steps: &[u64],
+) -> Result<(ReplayReport, BTreeMap<u64, TreeSnapshot>), ReplayError> {
+	let wanted: BTreeSet<u64> = snapshot_steps.iter().copied().collect();
+	replay_with_snapshots_inner(trace, guest_wasm, ReplayOptions::default(), &wanted)
+}
+
+fn replay_with_snapshots_inner(
+	trace: &Trace,
+	guest_wasm: &[u8],
+	options: ReplayOptions,
+	snapshot_steps: &BTreeSet<u64>,
+) -> Result<(ReplayReport, BTreeMap<u64, TreeSnapshot>), ReplayError> {
 	let found_digest = sha256_hex(guest_wasm);
 	if found_digest != trace.header.guest_sha256 {
 		return Err(ReplayError::GuestDigestMismatch {
@@ -111,6 +135,7 @@ pub fn replay_with_options(
 	)?;
 
 	let mut last_step = None;
+	let mut snapshots = BTreeMap::new();
 
 	while let Some((seq, is_host, kind_name)) = host.peek_replay_entry().map(|entry| {
 		(
@@ -119,10 +144,17 @@ pub fn replay_with_options(
 			entry.input.kind_name(),
 		)
 	}) {
+		if snapshot_steps.contains(&seq) {
+			snapshots.insert(seq, snapshot_tree(&host));
+		}
+
 		if let Some(until) = options.until_step
 			&& seq >= until
 		{
-			return Ok(build_report(&host, ReplayOutcome::NotReproduced, last_step));
+			return Ok((
+				build_report(&host, ReplayOutcome::NotReproduced, last_step),
+				snapshots,
+			));
 		}
 
 		if !is_host {
@@ -131,33 +163,39 @@ pub fn replay_with_options(
 				expected: format!("guest to consume {kind_name}"),
 				found: "guest turn returned without consuming recorded input".to_owned(),
 			};
-			return Ok(build_report(&host, outcome, last_step));
+			return Ok((build_report(&host, outcome, last_step), snapshots));
 		}
 
 		let entry = host.pop_replay_entry().expect("peeked entry exists");
-		last_step = Some(entry.seq);
 
 		if let Some(outcome) = execute_step(&mut host, trace, entry.seq, entry.input) {
-			return Ok(build_report(&host, outcome, last_step));
+			let reached = Some(host.replay_last_step());
+			return Ok((build_report(&host, outcome, reached), snapshots));
 		}
 
 		let turn_end = host.replay_last_step();
 		last_step = Some(turn_end);
 
 		if let Some(div) = host.check_missed_replay_observations(turn_end) {
-			return Ok(build_report(
-				&host,
-				ReplayOutcome::Diverged {
-					step: div.step,
-					expected: div.expected,
-					found: div.found,
-				},
-				last_step,
+			return Ok((
+				build_report(
+					&host,
+					ReplayOutcome::Diverged {
+						step: div.step,
+						expected: div.expected,
+						found: div.found,
+					},
+					last_step,
+				),
+				snapshots,
 			));
 		}
 	}
 
-	Ok(build_report(&host, ReplayOutcome::NotReproduced, last_step))
+	Ok((
+		build_report(&host, ReplayOutcome::NotReproduced, last_step),
+		snapshots,
+	))
 }
 
 fn execute_step(
@@ -322,8 +360,8 @@ fn build_tree_node(
 		width: rect.width,
 		height: rect.height,
 	});
-	let classes = host
-		.wire_node(id)
+	let wire_node = host.wire_node(id);
+	let classes = wire_node
 		.map(|wire| {
 			wire.class
 				.split_whitespace()
@@ -331,6 +369,12 @@ fn build_tree_node(
 				.collect::<Vec<_>>()
 		})
 		.unwrap_or_default();
+	let label = props
+		.accessibility_label
+		.clone()
+		.or_else(|| props.placeholder.clone());
+	let source = wire_node.and_then(|wire| wire.source.clone());
+	let component = wire_node.and_then(|wire| wire.component.clone());
 	let wire_id = host.wire_id_for_node(id);
 	let children = surface
 		.children(id)
@@ -344,6 +388,9 @@ fn build_tree_node(
 		kind: format!("{:?}", surface.kind(id)),
 		classes,
 		text: props.text.clone(),
+		label,
+		source,
+		component,
 		frame,
 		children,
 	}

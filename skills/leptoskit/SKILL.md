@@ -228,6 +228,21 @@ When something looks wrong in an app running under `leptoskit dev`, read the app
 4. `query_cache` shows what data the screen has; `navigate` opens a route; `set_state` changes named state the app exposes to the devtools (with `leptoskit::devtools::expose`, which reports from web and native apps alike); `highlight` with `all_sessions` marks the same node on every platform.
 5. `runtime_errors` lists failed plugin calls and server attempts. `performance` lists render commits. `snapshot` returns a compact accessibility tree with `@eN` refs (no Appium needed on Android) so follow-up `tap` and `enter_text` calls can target `{"by":"ref","value":"e1"}` (or pinned `"e1@<hash>"`); pass `unchanged_since` with the header's `hash` to poll cheaply. `read_logs` reads Android or iOS simulator logs, and `screenshot` returns an inline capture scaled to `max_edge` (default 1568 px, `0` for original) with its full-resolution path, dimensions, and per-axis coordinate scale factors (`scale_x` and `scale_y`).
 
+### Offline trace debugging (native Wasm guests)
+
+6. `trace_list` lists recorded `.lktrace` files in `.leptoskit/traces/`, newest first, with app, platform, outcome summary, and whether the matching guest binary is cached.
+7. `trace_show` prints a trace's outcome (including panic message and `file:line:column`), header metadata, observation counts, and the last N inputs described in plain words (resolving event targets to widget kind, text/label, component, and source location when the cached guest allows).
+8. `trace_replay` replays a trace deterministically against its matching guest `.wasm` and reports `Reproduced`, `Diverged`, or `NotReproduced`.
+9. `trace_inspect` replays up to before a tape step and prints the committed element tree at that moment (bounded by `depth`).
+
+### Debug a crash from a trace
+
+1. **Show** the trace to read the failure and the steps leading up to it: `trace_show` (or `lk debug trace show <trace>`).
+2. **Replay** to confirm the failure is deterministic: `trace_replay` (or `lk debug replay <trace>`). Confirm the output says `Reproduced` at the recorded step and panic location.
+3. **Inspect** the element tree right before the failing or triggering steps: `trace_inspect` with `step` (or `lk debug replay <trace> --until <step> --depth 4`).
+4. **Fix** the bug in your Rust component or handler and rebuild the native guest.
+5. **Replay again** against the newly built guest (`lk debug replay <trace> --guest <path/to/app.wasm>` or after recording a new trace) to verify the original failure no longer reproduces (or where behavior changed).
+
 ### LeptosKit Cloud and database tools
 
 6. `db_check` validates migrations and database configuration before shipping.
@@ -266,6 +281,7 @@ Read the one the task needs:
 - Linting rules and configuration: https://leptoskit.dev/docs/guide/23-linting.html
 - How markup maps to builder calls: https://leptoskit.dev/docs/reference/view.html
 - The components: https://leptoskit.dev/docs/reference/components.html
+- Replaying crashes with traces: https://leptoskit.dev/docs/guide/43-trace-replay.html
 
 ## Legacy operator-enrolled console (`lk console`)
 
