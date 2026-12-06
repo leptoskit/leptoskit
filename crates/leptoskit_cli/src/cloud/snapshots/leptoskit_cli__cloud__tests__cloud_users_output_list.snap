@@ -1,0 +1,7 @@
+---
+source: crates/leptoskit_cli/src/cloud/tests.rs
+expression: "format_human(&args.command, &result)"
+---
+ID                                    EMAIL         JOINED      STATE
+00000000-0000-4000-8000-000000000001  ana@acme.com  2026-11-18  active
+00000000-0000-4000-8000-000000000001  (no address)  2026-11-17  disabled

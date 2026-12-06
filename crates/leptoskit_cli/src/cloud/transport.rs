@@ -215,7 +215,33 @@ fn message(code: &str) -> Option<&'static str> {
 		}
 		"publication_not_found" => "Publish not found. Check `lk cloud publications list`.",
 		"invalid_period" => "Use a month such as 2026-11.",
-		_ => return billing_message(code),
+		_ => return users_message(code).or_else(|| billing_message(code)),
+	})
+}
+
+/// What the cloud's routes for an app's users refuse with
+/// ([`leptoskit_cloud::users`]), and what their app's own auth does.
+fn users_message(code: &str) -> Option<&'static str> {
+	Some(match code {
+		"not_shipped" => {
+			"Nothing has shipped to this environment yet, so its app has no users. Run `lk \
+			 deploy` first."
+		}
+		"platform_unavailable" => {
+			"The live release doesn't take the cloud's calls: it needs [auth] and leptoskit's \
+			 `auth-platform` feature. Ship it again with them."
+		}
+		"app_unavailable" => "The app didn't answer. Try again in a moment.",
+		"reason_required" => {
+			"In production, say why with --reason. The app's activity and the cloud's audit log \
+			 keep it."
+		}
+		"invalid_reason" => "A reason is 200 characters at most.",
+		"step_up_required" | "reauthenticate" => {
+			"Changing an app's users needs a sign-in from the last five minutes. Run `lk cloud \
+			 login --fresh`, then try again."
+		}
+		_ => return None,
 	})
 }
 
@@ -281,6 +307,45 @@ impl Reply {
 		Err(Rejected {
 			status: self.status,
 			code: code.to_owned(),
+			message,
+		}
+		.into())
+	}
+}
+
+impl Reply {
+	/// What an app's `/auth/operator` routes answered through the cloud:
+	/// their JSON, `null` for no content, or their refusal, a JSON
+	/// `{ "error", "message" }`, as a [`Rejected`] without `secrets`.
+	pub fn answer(&self, secrets: &[&Secret]) -> Result<serde_json::Value> {
+		if (200..300).contains(&self.status) {
+			if self.body.trim().is_empty() {
+				return Ok(serde_json::Value::Null);
+			}
+
+			return self.json();
+		}
+
+		#[derive(serde::Deserialize)]
+		struct Refusal {
+			error: String,
+			#[serde(default)]
+			message: String,
+		}
+
+		let (code, message) = serde_json::from_str::<Refusal>(&self.body).map_or_else(
+			|_| ("request_rejected".to_owned(), String::new()),
+			|refusal| (refusal.error, refusal.message),
+		);
+		let mut message = message;
+
+		for secret in secrets {
+			message = redact(&message, secret);
+		}
+
+		Err(Rejected {
+			status: self.status,
+			code,
 			message,
 		}
 		.into())

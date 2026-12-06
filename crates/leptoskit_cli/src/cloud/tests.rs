@@ -22,7 +22,9 @@ fn private_directory() -> tempfile::TempDir {
 	directory
 }
 
-type Answer = dyn Fn(&str, &str, &str) -> Response + Send + Sync;
+/// What the test cloud answers a request with, from its method, path and
+/// query, `Authorization` header, and body.
+type Answer = dyn Fn(&axum::http::Method, &axum::http::Uri, &str, &str) -> Response + Send + Sync;
 
 struct Server {
 	url: String,
@@ -42,6 +44,16 @@ impl Drop for Server {
 }
 
 fn server(answer: impl Fn(&str, &str, &str) -> Response + Send + Sync + 'static) -> Server {
+	cloud(move |_, uri, authorization, body| answer(uri.path(), authorization, body))
+}
+
+/// A test cloud that sees each request whole.
+fn cloud(
+	answer: impl Fn(&axum::http::Method, &axum::http::Uri, &str, &str) -> Response
+	+ Send
+	+ Sync
+	+ 'static,
+) -> Server {
 	let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
 	listener.set_nonblocking(true).unwrap();
 	let url = format!("http://{}", listener.local_addr().unwrap());
@@ -52,14 +64,14 @@ fn server(answer: impl Fn(&str, &str, &str) -> Response + Send + Sync + 'static)
 	let answer: Arc<Answer> = Arc::new(answer);
 	let thread = std::thread::spawn(move || {
 		tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
-			let router = axum::Router::new().fallback(move |uri: axum::http::Uri, headers: axum::http::HeaderMap, body: axum::body::Bytes| {
+			let router = axum::Router::new().fallback(move |method: axum::http::Method, uri: axum::http::Uri, headers: axum::http::HeaderMap, body: axum::body::Bytes| {
 				let answer = Arc::clone(&answer);
 				let discovery = discovery.clone();
 				let oauth = oauth.clone();
 				async move {
 					if uri.path() == "/.well-known/leptoskit-cloud" { return axum::Json(discovery).into_response(); }
 					if uri.path() == "/.well-known/openid-configuration" { return axum::Json(oauth).into_response(); }
-					answer(uri.path(), headers.get("authorization").and_then(|value| value.to_str().ok()).unwrap_or_default(), &String::from_utf8_lossy(&body))
+					answer(&method, &uri, headers.get("authorization").and_then(|value| value.to_str().ok()).unwrap_or_default(), &String::from_utf8_lossy(&body))
 				}
 			});
 			tokio::select! {
@@ -2924,5 +2936,309 @@ fn a_rename_needs_a_slug_or_a_name() {
 	assert_eq!(
 		error.kind(),
 		clap::error::ErrorKind::MissingRequiredArgument
+	);
+}
+
+const APP_USER: &str = "00000000-0000-4000-8000-000000000001";
+
+/// Ana, as the app's search lists her.
+fn app_user() -> Value {
+	json!({ "id": APP_USER, "email": "ana@acme.com", "created_at": "2026-11-18T09:00:00Z", "disabled": false, "locked": false })
+}
+
+/// The cloud's answers for `lk cloud users`, by method and path: Ana's
+/// address finds her, and every other call answers `answer`.
+fn users_cloud(
+	expected: Vec<(&'static str, String, Option<Value>, Value)>,
+) -> (Server, Arc<Mutex<usize>>) {
+	let seen = Arc::new(Mutex::new(0));
+	let count = Arc::clone(&seen);
+	let server = cloud(move |method, uri, authorization, body| {
+		assert_eq!(authorization, "Bearer known-access");
+		let place = uri.path_and_query().unwrap().as_str();
+
+		if method == axum::http::Method::GET
+			&& place.ends_with("/operator/accounts?q=ana%40acme.com")
+		{
+			return json_response(json!([app_user()]));
+		}
+
+		let mut count = count.lock().unwrap();
+		let (want_method, want_place, want_body, answer) = &expected[*count];
+		*count += 1;
+		assert_eq!(method.as_str(), *want_method);
+		assert_eq!(place, want_place);
+		assert_eq!(
+			(!body.is_empty()).then(|| serde_json::from_str::<Value>(body).unwrap()),
+			*want_body
+		);
+
+		if answer.is_null() {
+			return axum::http::StatusCode::NO_CONTENT.into_response();
+		}
+
+		if let Some(error) = answer["error"].as_str() {
+			let status = answer["status"].as_u64().unwrap_or(403) as u16;
+			return (
+				axum::http::StatusCode::from_u16(status).unwrap(),
+				axum::Json(json!({ "error": error, "message": "the app's own words" })),
+			)
+				.into_response();
+		}
+
+		json_response(answer.clone())
+	});
+	(server, seen)
+}
+
+/// Runs `lk cloud --org team --project notes <arguments>` against `server`.
+fn run_users(server: &Server, arguments: &[&str], api_token: bool) -> Result<(CloudArgs, Value)> {
+	use clap::Parser as _;
+	let directory = private_directory();
+	Store::new(directory.path(), &server.url)
+		.save(&session(u64::MAX))
+		.unwrap();
+	let mut all = vec!["lk", "cloud", "--org", "team", "--project", "notes"];
+	all.extend(arguments);
+	let crate::cli::Command::Cloud(args) = crate::cli::Cli::try_parse_from(all).unwrap().command
+	else {
+		panic!("cloud command")
+	};
+	let context = Context {
+		client: Client::new(
+			&server.url,
+			directory.path(),
+			api_token.then(|| Secret::new("known-api".into())),
+		)
+		.unwrap(),
+		url: server.url.clone(),
+		config: leptoskit_config::cloud::CloudConfig::default(),
+		file: None,
+	};
+	let result = execute(&args, &context)?;
+	Ok((args, result))
+}
+
+/// One users command: its name, its arguments, and the calls it makes to
+/// the cloud (method, path, body, answer).
+type UsersCase = (
+	&'static str,
+	Vec<&'static str>,
+	Vec<(&'static str, String, Option<Value>, Value)>,
+);
+
+#[test]
+fn cloud_users_commands_reach_the_environments_app() {
+	let routes = "/api/team/notes/production/operator";
+	let staging = "/api/team/notes/staging/operator";
+	let overview = json!({
+		"id": APP_USER,
+		"created_at": "2026-11-18T09:00:00Z",
+		"disabled": { "at": "2026-12-01T10:00:00Z", "reason": "spam", "until": "2027-01-31T00:00:00Z" },
+		"locked_until": null,
+		"operator": false,
+		"emails": [
+			{ "id": APP_USER, "email": "ana@acme.com", "primary": true, "verified_at": "2026-11-18T09:00:00Z", "created_at": "2026-11-18T09:00:00Z" },
+			{ "id": APP_USER, "email": "ana@old.example", "primary": false, "verified_at": null, "created_at": "2026-11-19T09:00:00Z" }
+		],
+		"mfa": { "totp": true, "recovery_codes": 8, "passkeys": 2, "required": false, "password": false },
+		"passkeys": [],
+		"identities": [{ "provider": "google", "provider_name": "Google", "email": "ana@gmail.com" }],
+		"wallets": [],
+		"devices": [{}, {}],
+		"activity": [
+			{ "id": APP_USER, "kind": "account_disabled", "by_operator": true, "detail": "spam", "at": "2026-12-01T10:00:00Z", "actor_name": "LeptosKit Cloud: grace@acme.com" },
+			{ "id": APP_USER, "kind": "signed_in", "at": "2026-11-30T08:15:00Z" }
+		],
+		"organizations": [{ "id": APP_USER, "slug": "acme", "name": "Acme", "role": "owner", "joined_at": "2026-11-18T09:00:00Z" }]
+	});
+	let link = json!({ "url": "https://notes.example/auth/impersonate?token=one-minute", "expires_at": "2026-12-06T10:01:00Z" });
+	let cases: Vec<UsersCase> = vec![
+		(
+			"summary",
+			vec!["users", "summary"],
+			vec![(
+				"GET",
+				format!("{routes}/summary"),
+				None,
+				json!({ "accounts": 1204, "signed_up": 37, "active": 410, "days": 30, "methods": ["email", "passkey"], "providers": [{ "id": "google", "name": "Google" }], "second_step_required": false, "second_step_roles": ["owner", "admin"], "organizations": true }),
+			)],
+		),
+		(
+			"list",
+			vec!["users", "list", "ana"],
+			vec![(
+				"GET",
+				format!("{routes}/accounts?q=ana"),
+				None,
+				json!([app_user(), { "id": APP_USER, "email": null, "created_at": "2026-11-17T09:00:00Z", "disabled": true, "locked": false }]),
+			)],
+		),
+		(
+			"show",
+			vec!["users", "show", "ana@acme.com", "-e", "staging"],
+			vec![(
+				"GET",
+				format!("{staging}/accounts/{APP_USER}"),
+				None,
+				overview,
+			)],
+		),
+		(
+			"activity",
+			vec!["users", "activity", APP_USER],
+			vec![(
+				"GET",
+				format!("{routes}/accounts/{APP_USER}/activity"),
+				None,
+				json!([{ "id": APP_USER, "kind": "signed_in", "at": "2026-11-30T08:15:00Z", "detail": "Chrome on macOS" }]),
+			)],
+		),
+		(
+			"disable",
+			vec![
+				"users",
+				"disable",
+				APP_USER,
+				"--reason",
+				"spam",
+				"--until",
+				"2027-01-31",
+			],
+			vec![(
+				"POST",
+				format!("{routes}/accounts/{APP_USER}/disable"),
+				Some(json!({ "reason": "spam", "until": "2027-01-31T00:00:00+00:00" })),
+				Value::Null,
+			)],
+		),
+		(
+			"sign_out",
+			vec!["users", "sign-out", "ana@acme.com"],
+			vec![(
+				"POST",
+				format!("{routes}/accounts/{APP_USER}/sign-out"),
+				None,
+				Value::Null,
+			)],
+		),
+		(
+			"delete",
+			vec![
+				"users",
+				"delete",
+				"ana@acme.com",
+				"--confirm",
+				"ana@acme.com",
+			],
+			vec![(
+				"POST",
+				format!("{routes}/accounts/{APP_USER}/delete"),
+				None,
+				Value::Null,
+			)],
+		),
+		(
+			"impersonate",
+			vec![
+				"users",
+				"impersonate",
+				APP_USER,
+				"--reason",
+				"checking a bug",
+				"--print",
+			],
+			vec![(
+				"POST",
+				format!("{routes}/accounts/{APP_USER}/impersonate"),
+				Some(json!({ "reason": "checking a bug" })),
+				link,
+			)],
+		),
+	];
+
+	for (name, arguments, calls) in cases {
+		let expected = calls.len();
+		let answer = calls.last().map(|call| call.3.clone()).unwrap();
+		let (server, seen) = users_cloud(calls);
+		let (args, result) = run_users(&server, &arguments, false).unwrap();
+		assert_eq!(*seen.lock().unwrap(), expected, "{name}");
+		assert_eq!(result, answer, "{name}");
+		insta::assert_snapshot!(
+			format!("cloud_users_output_{name}"),
+			format_human(&args.command, &result)
+		);
+	}
+}
+
+#[test]
+fn cloud_users_say_what_to_do_when_the_cloud_refuses() {
+	let routes = "/api/team/notes/production/operator";
+	let cases = [
+		(
+			"reauthenticate",
+			"Changing an app's users needs a sign-in from the last five minutes. Run `lk cloud \
+			 login --fresh`, then try again.",
+		),
+		(
+			"not_shipped",
+			"Nothing has shipped to this environment yet, so its app has no users. Run `lk \
+			 deploy` first.",
+		),
+		(
+			"reason_required",
+			"In production, say why with --reason. The app's activity and the cloud's audit log \
+			 keep it.",
+		),
+		("operator_refused", "the app's own words"),
+	];
+
+	for (code, said) in cases {
+		let (server, _) = users_cloud(vec![(
+			"POST",
+			format!("{routes}/accounts/{APP_USER}/impersonate"),
+			None,
+			json!({ "error": code }),
+		)]);
+		let error = run_users(
+			&server,
+			&["users", "impersonate", APP_USER, "--print"],
+			false,
+		)
+		.unwrap_err();
+		assert_eq!(error.to_string(), said, "{code}");
+	}
+
+	// Nobody has the address.
+	let (server, _) = users_cloud(vec![(
+		"GET",
+		format!("{routes}/accounts?q=bob%40acme.com"),
+		None,
+		json!([app_user()]),
+	)]);
+	let error = run_users(&server, &["users", "show", "bob@acme.com"], false).unwrap_err();
+	assert_eq!(
+		error.to_string(),
+		"No user here has the address bob@acme.com. Check `lk cloud users list`."
+	);
+
+	// A delete wants the user again.
+	let (server, _) = users_cloud(Vec::new());
+	let error = run_users(
+		&server,
+		&["users", "delete", APP_USER, "--confirm", "someone-else"],
+		false,
+	)
+	.unwrap_err();
+	assert_eq!(
+		error.to_string(),
+		"Pass the exact slug or ID with --confirm."
+	);
+
+	// An app's users are a person's to reach.
+	let error = run_users(&server, &["users", "list"], true).unwrap_err();
+	assert_eq!(
+		error.to_string(),
+		"This needs `lk cloud login`. Unset LEPTOSKIT_CLOUD_TOKEN first."
 	);
 }

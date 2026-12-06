@@ -1,0 +1,5 @@
+---
+source: crates/leptoskit_cli/src/cloud/tests.rs
+expression: "format_human(&args.command, &result)"
+---
+Signed ana@acme.com out on every device.
