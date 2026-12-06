@@ -740,3 +740,130 @@ fn macos_pointer_actions_use_a_mouse_not_touch() {
 	}
 	std::fs::remove_dir_all(outcome.artifacts.unwrap()).unwrap();
 }
+
+#[test]
+fn driver_snapshot_saves_refs_and_subsequent_ref_actions_tap_and_type() {
+	let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<AppiumAUT>
+  <XCUIElementTypeApplication type="XCUIElementTypeApplication" name="Demo" label="Demo" enabled="true" visible="true" x="0" y="0" width="800" height="600">
+    <XCUIElementTypeWindow type="XCUIElementTypeWindow" enabled="true" visible="true" x="0" y="0" width="800" height="600">
+      <XCUIElementTypeButton type="XCUIElementTypeButton" name="go_btn" label="Go" enabled="true" visible="true" x="100" y="200" width="200" height="60" />
+      <XCUIElementTypeTextField type="XCUIElementTypeTextField" name="query_input" label="Search" enabled="true" visible="true" x="100" y="300" width="400" height="40" />
+    </XCUIElementTypeWindow>
+  </XCUIElementTypeApplication>
+</AppiumAUT>"#;
+	let artifacts_root =
+		std::env::temp_dir().join(format!("leptoskit-driver-snapshot-{}", std::process::id()));
+	let _ = std::fs::remove_dir_all(&artifacts_root);
+
+	let (endpoint, server1) = server(vec![
+		reply("GET /status ", json!({"ready": true})),
+		reply("POST /session ", json!({"sessionId": "s"})),
+		reply("POST /session/s/timeouts ", Value::Null),
+		// First snapshot reads source.
+		reply("GET /session/s/source ", json!(xml)),
+		// tap @e1 -> pointer tap at center of (100..300, 200..260) = (200, 230).
+		reply("POST /session/s/actions ", Value::Null),
+		// enter_text e2 -> pointer tap at center of (100..500, 300..340) = (300, 320), then type_text.
+		reply("POST /session/s/actions ", Value::Null),
+		reply("POST /session/s/actions ", Value::Null),
+		reply("DELETE /session/s ", Value::Null),
+	]);
+
+	let mut target = device_target(TargetKind::Macos, "ignored");
+	target.device = None;
+	target.application = Some(leptoskit_testing::native::Application::Identifier(
+		"dev.example.app".to_owned(),
+	));
+	target.endpoint = Some(endpoint);
+	target.artifacts = artifacts_root.clone();
+
+	let document = Document {
+		schema_version: 1,
+		target: target.clone(),
+		steps: vec![
+			Step::Snapshot {
+				interactive: false,
+				depth: None,
+				unchanged_since: None,
+				driver: false,
+			},
+			Step::Tap {
+				locator: Locator::Ref("@e1".to_owned()),
+			},
+			Step::EnterText {
+				locator: Locator::Ref("e2".to_owned()),
+				text: "rust".to_owned(),
+			},
+		],
+	};
+
+	let outcome = leptoskit_testing::control::run(&document);
+	assert!(outcome.passed, "{:?}", outcome.error);
+	let snap_text = outcome.steps[0].value.as_ref().unwrap().as_str().unwrap();
+	assert!(snap_text.starts_with("screen 800x600 hash="), "{snap_text}");
+	assert!(
+		snap_text.contains(r#"@e1 button "Go" id=go_btn"#),
+		"{snap_text}"
+	);
+	assert!(
+		snap_text.contains(r#"@e2 textfield "Search" id=query_input"#),
+		"{snap_text}"
+	);
+	let snap_artifact = outcome.steps[0].artifact.as_ref().unwrap();
+	assert!(
+		snap_artifact
+			.file_name()
+			.unwrap()
+			.to_string_lossy()
+			.ends_with("00-snapshot.txt")
+	);
+
+	let requests = server1.join().unwrap();
+	// Check tap @e1 coordinates (200, 230).
+	let tap_move = &requests[4]["actions"][0]["actions"][0];
+	assert_eq!(tap_move["x"], 200);
+	assert_eq!(tap_move["y"], 230);
+	// Check enter_text e2 focus tap coordinates (300, 320).
+	let focus_move = &requests[5]["actions"][0]["actions"][0];
+	assert_eq!(focus_move["x"], 300);
+	assert_eq!(focus_move["y"], 320);
+
+	// Second run using unchanged_since matches the hash and writes no artifact.
+	let hash = snap_text
+		.lines()
+		.next()
+		.unwrap()
+		.split("hash=")
+		.nth(1)
+		.unwrap()
+		.to_owned();
+	let (endpoint2, server2) = server(vec![
+		reply("GET /status ", json!({"ready": true})),
+		reply("POST /session ", json!({"sessionId": "s2"})),
+		reply("POST /session/s2/timeouts ", Value::Null),
+		reply("GET /session/s2/source ", json!(xml)),
+		reply("DELETE /session/s2 ", Value::Null),
+	]);
+	let mut target2 = target;
+	target2.endpoint = Some(endpoint2);
+	let doc2 = Document {
+		schema_version: 1,
+		target: target2,
+		steps: vec![Step::Snapshot {
+			interactive: false,
+			depth: None,
+			unchanged_since: Some(hash.clone()),
+			driver: false,
+		}],
+	};
+	let outcome2 = leptoskit_testing::control::run(&doc2);
+	assert!(outcome2.passed, "{:?}", outcome2.error);
+	assert_eq!(
+		outcome2.steps[0].value.as_ref().and_then(Value::as_str),
+		Some(format!("unchanged hash={hash}").as_str())
+	);
+	assert!(outcome2.steps[0].artifact.is_none());
+	server2.join().unwrap();
+	let _ = std::fs::remove_dir_all(&artifacts_root);
+}

@@ -29,6 +29,10 @@ use serde_json::json;
 pub(crate) mod cloud;
 pub(crate) mod devtools;
 
+/// Default maximum pixel length of the longest edge for inline MCP
+/// screenshots (0 returns original resolution).
+const DEFAULT_SCREENSHOT_MAX_EDGE: u32 = 1568;
+
 /// The protocol revisions this server speaks.
 const PROTOCOL_VERSION: &str = "2025-06-18";
 /// Older clients still in the wild.
@@ -350,20 +354,35 @@ fn control_tools() -> Value {
 		{
 			"name": "control",
 			"description": "Runs a leptoskit control document: a target — a local or remote \
-				device, a native app, or a website — and ordered steps that tap, type, swipe, \
-				read state, screenshot, launch and stop apps, boot simulators and emulators, \
-				and read logs. Set target.remote to a configured remote name (never a URL) to \
-				drive devices on another machine. Steps stop at the first failure; the reply \
-				reports each step and every artifact path. Driver steps need an Appium endpoint \
-				for native targets (environment LEPTOSKIT_APPIUM_ENDPOINT, default \
+				device, a native app, or a website — and ordered steps that snapshot the screen \
+				with refs (`@e1`, `@e2`, ...), tap and enter text (including by snapshot ref), \
+				type, swipe, wait, open URLs, switch light/dark appearance, clear Android app \
+				data, read state, screenshot, launch and stop apps, boot simulators and \
+				emulators, and read logs. Set target.remote to a configured remote name (never a \
+				URL) to drive devices on another machine. Steps stop at the first failure; the \
+				reply reports each step and every artifact path. Driver steps need an Appium \
+				endpoint for native targets (environment LEPTOSKIT_APPIUM_ENDPOINT, default \
 				http://127.0.0.1:4723, or forwarded over SSH for ssh:// remotes) and spawn the \
 				browser's own driver for websites.",
 			"inputSchema": document_schema_value(),
 		},
 		{
+			"name": "snapshot",
+			"description": "Reads a compact accessibility tree of what is on screen with short \
+				refs (`@e1`, `@e2`, ...) for actionable elements so later `tap` and `enter_text` \
+				steps can target them via `{ \"by\": \"ref\", \"value\": \"e1\" }`. On Android \
+				this reads directly via `adb` with no Appium session unless `driver: true` is \
+				set; on iOS and macOS it reads through the driver session. Pass `interactive`, \
+				`depth`, or `unchanged_since` to narrow or poll the snapshot.",
+			"inputSchema": snapshot_input_schema(),
+		},
+		{
 			"name": "screenshot",
 			"description": "Captures one screenshot and returns it as image content, with the \
-				saved path. The target fields are the control document's (including optional \
+				saved full-resolution path, original size, returned size, and coordinate scale \
+				factor. The inline image is scaled so its longest edge is at most `max_edge` \
+				pixels (default 1568; 0 keeps original resolution; small images are never \
+				upscaled). The target fields are the control document's (including optional \
 				`remote` for a configured remote machine); without an application this captures \
 				the whole device screen.",
 			"inputSchema": screenshot_input_schema(),
@@ -393,7 +412,8 @@ fn control_tools() -> Value {
 	])
 }
 
-/// The screenshot tool's arguments: the control target, plus `label`.
+/// The screenshot tool's arguments: the control target, plus `label` and
+/// `max_edge`.
 ///
 /// The target in the document schema is a `$ref`. Copying that ref alone
 /// leaves `#/$defs/Target` with nothing to point at, and a client that
@@ -411,6 +431,61 @@ fn screenshot_input_schema() -> Value {
 			json!({
 				"type": "string",
 				"description": "Names the saved screenshot.",
+			}),
+		);
+		properties.insert(
+			"max_edge".to_owned(),
+			json!({
+				"type": "integer",
+				"minimum": 0,
+				"default": DEFAULT_SCREENSHOT_MAX_EDGE,
+				"description": "Maximum longest-edge pixels for the inline image (default 1568; 0 keeps original size; never upscales). The saved artifact on disk stays full resolution.",
+			}),
+		);
+	}
+	schema["$defs"] = defs;
+	schema
+}
+
+/// The snapshot tool's arguments: the control target, plus the `snapshot`
+/// step's options.
+fn snapshot_input_schema() -> Value {
+	let document = document_schema_value();
+	let defs = document.get("$defs").cloned().unwrap_or_else(|| json!({}));
+	let mut schema = defs
+		.get("Target")
+		.cloned()
+		.unwrap_or_else(|| json!({"type": "object"}));
+	if let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) {
+		properties.insert(
+			"interactive".to_owned(),
+			json!({
+				"type": "boolean",
+				"default": false,
+				"description": "When true, print only actionable elements.",
+			}),
+		);
+		properties.insert(
+			"depth".to_owned(),
+			json!({
+				"type": "integer",
+				"minimum": 0,
+				"description": "Optional maximum kept tree depth.",
+			}),
+		);
+		properties.insert(
+			"unchanged_since".to_owned(),
+			json!({
+				"type": "string",
+				"description": "Hash from a previous snapshot; returns `unchanged hash=<hex>` with no artifact when equal.",
+			}),
+		);
+		properties.insert(
+			"driver".to_owned(),
+			json!({
+				"type": "boolean",
+				"default": false,
+				"description": "On Android, read through an Appium driver session instead of `adb`.",
 			}),
 		);
 	}
@@ -459,16 +534,31 @@ fn call_tool(params: Option<&Value>) -> Result<Value, String> {
 				"isError": !passed,
 			}))
 		}
+		"snapshot" => snapshot_tool(arguments),
 		"screenshot" => {
-			// The label names the capture but is not a target field, so it
-			// rides along with the arguments and is lifted out before the
-			// target parses.
+			// `label` and `max_edge` are tool options rather than target fields,
+			// so lift them out before parsing `Target`.
 			let mut arguments = arguments;
-			let label = arguments
+			let label = match arguments
 				.as_object_mut()
 				.and_then(|fields| fields.remove("label"))
-				.and_then(|value| value.as_str().map(str::to_owned))
-				.unwrap_or_else(|| "screenshot".to_owned());
+			{
+				None | Some(Value::Null) => "screenshot".to_owned(),
+				Some(Value::String(label)) => label,
+				Some(_) => return Err("screenshot `label` must be a string".to_owned()),
+			};
+			let max_edge = match arguments
+				.as_object_mut()
+				.and_then(|fields| fields.remove("max_edge"))
+			{
+				None | Some(Value::Null) => DEFAULT_SCREENSHOT_MAX_EDGE,
+				Some(value) => value
+					.as_u64()
+					.and_then(|n| u32::try_from(n).ok())
+					.ok_or_else(|| {
+						"screenshot `max_edge` must be a non-negative integer".to_owned()
+					})?,
+			};
 			let target: leptoskit_testing::control::Target =
 				serde_json::from_value(arguments).map_err(|error| error.to_string())?;
 			let step = if target.application.is_none()
@@ -501,12 +591,24 @@ fn call_tool(params: Option<&Value>) -> Result<Value, String> {
 				}));
 			};
 			let bytes = std::fs::read(&artifact).map_err(|error| error.to_string())?;
+			let scaled = scale_screenshot_png(&bytes, max_edge)?;
 			use base64::Engine;
-			let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+			let encoded = base64::engine::general_purpose::STANDARD.encode(&scaled.png_bytes);
+			let summary = format!(
+				"{}\noriginal: {}x{} returned: {}x{} coordinate_factor: {:.4} (multiply image \
+				 coordinates by {:.4} to get device pixels)",
+				artifact.display(),
+				scaled.original_width,
+				scaled.original_height,
+				scaled.returned_width,
+				scaled.returned_height,
+				scaled.coordinate_factor,
+				scaled.coordinate_factor,
+			);
 			Ok(json!({
 				"content": [
 					{"type": "image", "data": encoded, "mimeType": "image/png"},
-					{"type": "text", "text": artifact.display().to_string()},
+					{"type": "text", "text": summary},
 				],
 				"isError": !outcome.passed,
 			}))
@@ -514,6 +616,134 @@ fn call_tool(params: Option<&Value>) -> Result<Value, String> {
 		"read_logs" => read_logs(&arguments),
 		other => Err(format!("unknown tool {other:?}")),
 	}
+}
+
+/// Inline screenshot bytes paired with original/returned dimensions and
+/// device-pixel scale factor.
+#[derive(Debug, Clone)]
+struct ScaledScreenshot {
+	png_bytes: Vec<u8>,
+	original_width: u32,
+	original_height: u32,
+	returned_width: u32,
+	returned_height: u32,
+	coordinate_factor: f64,
+}
+
+/// Scales `bytes` so the longest edge is at most `max_edge` pixels (`0` keeps
+/// the original image; smaller images are never upscaled).
+fn scale_screenshot_png(bytes: &[u8], max_edge: u32) -> Result<ScaledScreenshot, String> {
+	use image::GenericImageView as _;
+
+	let decoded = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
+		.map_err(|error| format!("decoding screenshot png: {error}"))?;
+	let (original_width, original_height) = decoded.dimensions();
+	let longest = original_width.max(original_height);
+
+	if max_edge == 0 || longest <= max_edge {
+		return Ok(ScaledScreenshot {
+			png_bytes: bytes.to_vec(),
+			original_width,
+			original_height,
+			returned_width: original_width,
+			returned_height: original_height,
+			coordinate_factor: 1.0,
+		});
+	}
+
+	let resized = decoded.resize(max_edge, max_edge, image::imageops::FilterType::Triangle);
+	let (returned_width, returned_height) = resized.dimensions();
+	let returned_longest = returned_width.max(returned_height).max(1);
+	let coordinate_factor = f64::from(longest) / f64::from(returned_longest);
+
+	let mut png_bytes = Vec::new();
+	resized
+		.write_to(
+			&mut std::io::Cursor::new(&mut png_bytes),
+			image::ImageFormat::Png,
+		)
+		.map_err(|error| format!("encoding scaled screenshot png: {error}"))?;
+
+	Ok(ScaledScreenshot {
+		png_bytes,
+		original_width,
+		original_height,
+		returned_width,
+		returned_height,
+		coordinate_factor,
+	})
+}
+
+/// Captures a compact accessibility snapshot and returns its text.
+fn snapshot_tool(mut arguments: Value) -> Result<Value, String> {
+	let interactive = match arguments
+		.as_object_mut()
+		.and_then(|fields| fields.remove("interactive"))
+	{
+		None | Some(Value::Null) => false,
+		Some(Value::Bool(flag)) => flag,
+		Some(_) => return Err("snapshot `interactive` must be a boolean".to_owned()),
+	};
+	let depth = match arguments
+		.as_object_mut()
+		.and_then(|fields| fields.remove("depth"))
+	{
+		None | Some(Value::Null) => None,
+		Some(value) => Some(
+			value
+				.as_u64()
+				.and_then(|n| u32::try_from(n).ok())
+				.ok_or_else(|| "snapshot `depth` must be a non-negative integer".to_owned())?,
+		),
+	};
+	let unchanged_since = match arguments
+		.as_object_mut()
+		.and_then(|fields| fields.remove("unchanged_since"))
+	{
+		None | Some(Value::Null) => None,
+		Some(Value::String(hash)) => Some(hash),
+		Some(_) => return Err("snapshot `unchanged_since` must be a string".to_owned()),
+	};
+	let driver = match arguments
+		.as_object_mut()
+		.and_then(|fields| fields.remove("driver"))
+	{
+		None | Some(Value::Null) => false,
+		Some(Value::Bool(flag)) => flag,
+		Some(_) => return Err("snapshot `driver` must be a boolean".to_owned()),
+	};
+
+	let target: leptoskit_testing::control::Target =
+		serde_json::from_value(arguments).map_err(|error| error.to_string())?;
+	let document = leptoskit_testing::control::Document {
+		schema_version: leptoskit_testing::control::SCHEMA_VERSION,
+		target,
+		steps: vec![leptoskit_testing::control::Step::Snapshot {
+			interactive,
+			depth,
+			unchanged_since,
+			driver,
+		}],
+	};
+	let remotes = crate::device::config::load_remotes().map_err(|error| error.to_string())?;
+	let outcome = leptoskit_testing::control::run_with_remotes(&document, &remotes);
+	if outcome.passed
+		&& let Some(text) = outcome
+			.steps
+			.first()
+			.and_then(|step| step.value.as_ref())
+			.and_then(Value::as_str)
+	{
+		return Ok(json!({
+			"content": [{"type": "text", "text": text}],
+			"isError": false,
+		}));
+	}
+
+	Ok(json!({
+		"content": [{"type": "text", "text": serde_json::to_string_pretty(&outcome).unwrap()}],
+		"isError": true,
+	}))
 }
 
 /// Lists local and/or configured remote devices.
@@ -669,6 +899,7 @@ mod tests {
 			[
 				"list_devices",
 				"control",
+				"snapshot",
 				"screenshot",
 				"read_logs",
 				"devtools_sessions",
@@ -848,7 +1079,11 @@ mod tests {
 				.unwrap(),
 			bytes
 		);
-		let path = shot["result"]["content"][1]["text"].as_str().unwrap();
+		let summary = shot["result"]["content"][1]["text"].as_str().unwrap();
+		assert!(summary.contains("original: 2x1"), "{summary}");
+		assert!(summary.contains("returned: 2x1"), "{summary}");
+		assert!(summary.contains("coordinate_factor: 1.0000"), "{summary}");
+		let path = summary.lines().next().unwrap();
 		std::fs::remove_file(path).unwrap();
 
 		server.join().unwrap();
@@ -1039,6 +1274,75 @@ mod tests {
 			schema.to_string().contains("label"),
 			"the capture's label has to be part of the tool schema"
 		);
+		assert!(
+			schema.to_string().contains("max_edge"),
+			"max_edge has to be part of the screenshot schema"
+		);
+
+		let snapshot = tools
+			.iter()
+			.find(|tool| tool["name"] == "snapshot")
+			.expect("snapshot");
+		let snap_schema = &snapshot["inputSchema"];
+		resolve(snap_schema, snap_schema);
+		for field in ["interactive", "depth", "unchanged_since", "driver"] {
+			assert!(
+				snap_schema.to_string().contains(field),
+				"{field} missing from snapshot schema"
+			);
+		}
+	}
+
+	#[test]
+	fn screenshot_scaling_resizes_tall_phone_keeps_small_and_respects_zero() {
+		fn solid_png(width: u32, height: u32) -> Vec<u8> {
+			let img = image::RgbImage::from_pixel(width, height, image::Rgb([12, 34, 56]));
+			let mut out = Vec::new();
+			image::DynamicImage::ImageRgb8(img)
+				.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+				.unwrap();
+			out
+		}
+
+		// Tall phone screenshot (1200x2670) scales longest edge to 1568.
+		let tall_bytes = solid_png(1200, 2670);
+		let tall = scale_screenshot_png(&tall_bytes, DEFAULT_SCREENSHOT_MAX_EDGE).unwrap();
+		assert_eq!((tall.original_width, tall.original_height), (1200, 2670));
+		assert_eq!(tall.returned_height, 1568);
+		assert!(
+			(704..=706).contains(&tall.returned_width),
+			"width={}",
+			tall.returned_width
+		);
+		let expected_factor = 2670.0 / 1568.0;
+		assert!(
+			(tall.coordinate_factor - expected_factor).abs() < 1e-6,
+			"factor={} expected={}",
+			tall.coordinate_factor,
+			expected_factor
+		);
+		let decoded = image::load_from_memory(&tall.png_bytes).unwrap();
+		assert_eq!(
+			image::GenericImageView::dimensions(&decoded),
+			(tall.returned_width, tall.returned_height)
+		);
+
+		// Small image (400x600) is never upscaled.
+		let small_bytes = solid_png(400, 600);
+		let small = scale_screenshot_png(&small_bytes, DEFAULT_SCREENSHOT_MAX_EDGE).unwrap();
+		assert_eq!((small.original_width, small.original_height), (400, 600));
+		assert_eq!((small.returned_width, small.returned_height), (400, 600));
+		assert!((small.coordinate_factor - 1.0).abs() < 1e-9);
+		assert_eq!(small.png_bytes, small_bytes);
+
+		// max_edge: 0 returns original resolution untouched.
+		let original = scale_screenshot_png(&tall_bytes, 0).unwrap();
+		assert_eq!(
+			(original.returned_width, original.returned_height),
+			(1200, 2670)
+		);
+		assert!((original.coordinate_factor - 1.0).abs() < 1e-9);
+		assert_eq!(original.png_bytes, tall_bytes);
 	}
 
 	#[test]

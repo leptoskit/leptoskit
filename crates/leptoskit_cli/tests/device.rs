@@ -1,6 +1,7 @@
 //! The device command surface: every action command builds the document it
 //! stands for, without needing a device attached.
 
+use leptoskit_cli::device::AppearanceArg;
 use leptoskit_cli::device::BrowserArg;
 use leptoskit_cli::device::DeviceCommand;
 use leptoskit_cli::device::DeviceKindArg;
@@ -138,6 +139,80 @@ fn every_action_command_builds_its_document() {
 				tail: Some(10),
 			},
 			"logs",
+			TargetKind::Android,
+		),
+	];
+
+	for (command, action, kind) in cases {
+		let built = document(command).unwrap_or_else(|error| panic!("{action}: {error}"));
+		assert_eq!(built.target.kind, kind, "{action}");
+		assert_eq!(built.steps.len(), 1, "{action}");
+		assert_eq!(built.steps[0].action_name(), action);
+	}
+}
+
+#[test]
+fn snapshot_ref_and_four_device_commands_build_documents() {
+	let cases: Vec<(DeviceCommand, &str, TargetKind)> = vec![
+		(
+			DeviceCommand::Snapshot {
+				target: target(DeviceKindArg::Android, Some("serial")),
+				interactive: true,
+				depth: Some(2),
+				unchanged_since: Some("0123456789ab".to_owned()),
+				driver: false,
+				json: false,
+			},
+			"snapshot",
+			TargetKind::Android,
+		),
+		(
+			DeviceCommand::OpenUrl {
+				kind: Some(DeviceKindArg::Android),
+				device: Some("serial".to_owned()),
+				remote: None,
+				url: "https://example.com/?a=1&b=two".to_owned(),
+			},
+			"open_url",
+			TargetKind::Android,
+		),
+		(
+			DeviceCommand::Appearance {
+				target: target(DeviceKindArg::IosSimulator, Some("udid")),
+				mode: AppearanceArg::Dark,
+			},
+			"set_appearance",
+			TargetKind::IosSimulator,
+		),
+		(
+			DeviceCommand::ClearAppData {
+				target: target(DeviceKindArg::Android, Some("serial")),
+				identifier: "dev.example.app".to_owned(),
+			},
+			"clear_app_data",
+			TargetKind::Android,
+		),
+		(
+			DeviceCommand::Tap {
+				target: target(DeviceKindArg::Android, Some("serial")),
+				locator: LocatorArgs {
+					locator_ref: Some("e3".to_owned()),
+					..Default::default()
+				},
+			},
+			"tap",
+			TargetKind::Android,
+		),
+		(
+			DeviceCommand::EnterText {
+				target: target(DeviceKindArg::Android, Some("serial")),
+				locator: LocatorArgs {
+					locator_ref: Some("@e2".to_owned()),
+					..Default::default()
+				},
+				text: "hello".to_owned(),
+			},
+			"enter_text",
 			TargetKind::Android,
 		),
 	];

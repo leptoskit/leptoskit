@@ -7963,6 +7963,7 @@ dependencies = [
  "leptoskit_yoga",
  "png 0.17.16",
  "reqwest 0.12.28",
+ "roxmltree",
  "rustix",
  "schemars",
  "serde",

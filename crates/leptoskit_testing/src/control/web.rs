@@ -223,7 +223,7 @@ impl WebSession {
 
 	/// Waits until no element matches.
 	pub fn expect_absent(&self, locator: &Locator) -> Result<(), Error> {
-		let selector = locator.web();
+		let selector = locator.web()?;
 		self.session
 			.wait(&format!("{selector:?} to disappear"), |remaining| {
 				Ok(self
@@ -338,8 +338,9 @@ impl WebSession {
 		purpose: &str,
 		condition: impl Fn(&Session, &str, Duration) -> Result<bool, crate::webdriver::Error>,
 	) -> Result<String, Error> {
+		let selector = locator.web()?;
 		self.session
-			.wait_for(&locator.web(), purpose, condition)
+			.wait_for(&selector, purpose, condition)
 			.map_err(Error::from)
 	}
 }
@@ -369,26 +370,31 @@ fn merge_capability(capabilities: &mut Value, key: &str, value: &Value) {
 
 impl Locator {
 	/// Resolves the locator for a web session.
-	pub(crate) fn web(&self) -> Selector {
+	pub(crate) fn web(&self) -> Result<Selector, Error> {
 		match self {
-			Self::AccessibilityId(value) => Selector::new(
+			Self::AccessibilityId(value) => Ok(Selector::new(
 				"xpath",
 				format!(
 					"//*[@aria-label={} or @data-testid={}]",
 					crate::webdriver::xpath_literal(value),
 					crate::webdriver::xpath_literal(value)
 				),
-			),
-			Self::Text(value) => Selector::new(
+			)),
+			Self::Text(value) => Ok(Selector::new(
 				"xpath",
 				format!("//*[text()={}]", crate::webdriver::xpath_literal(value)),
-			),
-			Self::Id(value) => Selector::new(
+			)),
+			Self::Id(value) => Ok(Selector::new(
 				"xpath",
 				format!("//*[@id={}]", crate::webdriver::xpath_literal(value)),
-			),
-			Self::Css(value) => Selector::new("css selector", value.clone()),
-			Self::Xpath(value) => Selector::new("xpath", value.clone()),
+			)),
+			Self::Css(value) => Ok(Selector::new("css selector", value.clone())),
+			Self::Xpath(value) => Ok(Selector::new("xpath", value.clone())),
+			Self::Ref(_) => Err(Error::Configuration(
+				"ref locators only support `tap` and `enter_text`; use a `text` or `id` locator \
+				 for expectations"
+					.to_owned(),
+			)),
 		}
 	}
 }
