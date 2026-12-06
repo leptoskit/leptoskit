@@ -683,6 +683,25 @@ fn an_address_with_single_sign_on_continues_with_its_organisation() {
 }
 
 #[test]
+fn an_organisation_that_asks_for_its_sign_on_offers_no_code() {
+	let mut screen = Screen::open(sign_in(None), &World::signed_out(), DESKTOP);
+	let flow = screen.console.sign_in;
+	flow.email.set("ana@acme.example".to_owned());
+	flow.sso_route.set(Some(SsoRoute {
+		provider: "sso-0195f1c2-4b4e-7000-8000-0000000000aa".to_owned(),
+		name: "Okta".to_owned(),
+		organization: "Acme".to_owned(),
+		required: true,
+	}));
+	screen.tester.pump();
+	let semantics = screen.semantics();
+
+	assert!(semantics.contains("Continue with Okta"), "{semantics}");
+	assert!(semantics.contains("Use another address"), "{semantics}");
+	assert!(!semantics.contains("Email me a code"), "{semantics}");
+}
+
+#[test]
 fn a_failed_single_sign_on_is_named_as_such() {
 	let route = SignIn {
 		next: None,
@@ -3489,11 +3508,18 @@ fn organisation_settings_are_the_drop_in_page_in_the_console_s_look() {
 	for shown in [
 		"button \"Organisation settings\" [current=page]",
 		"heading(3) \"Single sign-on\"",
+		"heading(3) \"Sign-in policy\"",
 		"heading(3) \"Directory sync\"",
 		"heading(3) \"IT admin setup\"",
+		"heading(1) \"Organisation\"",
+		"heading(3) \"Delete organisation\"",
 	] {
 		assert!(semantics.contains(shown), "{shown} in {semantics}");
 	}
+	assert!(
+		!semantics.contains("rganization"),
+		"the drop-in speaks as the console does: {semantics}"
+	);
 	assert_eq!(screen.console.settings.asked.get_untracked(), None);
 
 	screen
@@ -3505,6 +3531,7 @@ fn organisation_settings_are_the_drop_in_page_in_the_console_s_look() {
 	for shown in ["ben@example.com", "cara@example.com"] {
 		assert!(members.contains(shown), "{shown} in {members}");
 	}
+	assert!(!members.contains("rganization"), "{members}");
 }
 
 #[test]

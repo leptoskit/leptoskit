@@ -764,3 +764,8 @@ async fn auths_routes_keep_the_clouds_rules_for_organisations() {
 async fn auths_member_changes_follow_the_clouds_rules() {
 	organizations::auths_member_changes_follow_the_clouds_rules(&support::app().await).await;
 }
+
+#[tokio::test]
+async fn a_sign_in_policy_holds_for_the_clouds_operations() {
+	organizations::a_sign_in_policy_holds_for_the_clouds_operations(&support::app().await).await;
+}

@@ -16,15 +16,15 @@ navigation "Console"
   button "Billing"
   button "Organisation settings" [current=page]
 main
-  heading(1) "Organization"
+  heading(1) "Organisation"
   text "ana"
-  navigation "Organization"
+  navigation "Organisation"
     button "General"
     button "Members" [current=page]
   region "Members"
     heading(2) "Members"
     heading(3) "Members"
-    text "Who's in the organization, and what their role lets them do."
+    text "Who's in the organisation, and what their role lets them do."
     text "ana@example.com"
     text "You"
     text "Owner"

@@ -10,6 +10,7 @@ use leptoskit_auth::InvitationEmail;
 use leptoskit_auth::Mail;
 use leptoskit_auth::RenderedMail;
 use leptoskit_auth::SecurityNoticeEmail;
+use leptoskit_auth::SetupLinkEmail;
 use leptoskit_auth::SignInCodeEmail;
 use leptoskit_email::prelude::*;
 
@@ -17,8 +18,8 @@ use crate::access::Role;
 
 /// Branded email renderer for `LeptosKit` Cloud's `leptoskit_auth` instance:
 /// sign-in verification codes, account security notifications, and the
-/// invitations sent from an organisation's settings page, which read as the
-/// cloud's own.
+/// invitations and IT admin setup links sent from an organisation's settings
+/// page, which read as the cloud's own.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CloudEmailRenderer;
 
@@ -55,6 +56,10 @@ impl EmailRenderer for CloudEmailRenderer {
 			text: mail.text,
 			html: mail.html,
 		}
+	}
+
+	fn setup_link(&self, info: &SetupLinkEmail<'_>) -> RenderedMail {
+		setup_link_mail(info)
 	}
 }
 
@@ -343,6 +348,117 @@ pub fn organization_invitation_mail(
 
 	Mail {
 		to,
+		subject,
+		text,
+		html: Some(render_html(&document)),
+	}
+}
+
+/// Renders the setup link an organisation's owner sends its IT admin from
+/// the settings page, for `LeptosKit` Cloud (HTML + plain text fallback).
+#[must_use]
+pub fn setup_link_mail(info: &SetupLinkEmail<'_>) -> RenderedMail {
+	let (organization, parts, days) = (info.organization, info.parts, info.expires_days);
+	let who = info.inviter.unwrap_or("Someone");
+	let with_address = if info.recipient.is_some() {
+		", once you sign in with this address"
+	} else {
+		""
+	};
+	let subject = format!("Set up {organization} on LeptosKit Cloud");
+	let text = format!(
+		"{who} asked you to set up {parts} for {organization} on LeptosKit Cloud.\n\nOpen this \
+		 link to start{with_address}:\n\n{}\n\nIt works for {days} days, until you say you're \
+		 done, or until they end it. You don't join {organization} by using it. If you weren't \
+		 expecting this, you can ignore it: nothing changes without you.\n",
+		info.link
+	);
+	let preheader =
+		format!("{who} asked you to set up {parts} for {organization} on LeptosKit Cloud.");
+
+	let details_sheet = Section()
+		.class(
+			"bg-[#fffaf0] dark:bg-[#221b2c] border border-[#e8e0d4] dark:border-[#30283c] \
+			 rounded-xl my-6 px-5 py-4",
+		)
+		.style("border-left", "3px solid #14bf9b")
+		.child(detail_row(
+			"Organisation",
+			Strong(organization).class("text-[#16111f] dark:text-[#f4efe8]"),
+		))
+		.child(detail_divider())
+		.child(detail_row(
+			"Sets up",
+			Span(parts).class("text-[#16111f] dark:text-[#f4efe8]"),
+		))
+		.child(detail_divider())
+		.child(detail_row(
+			"Asked by",
+			Span(who).class("text-[#16111f] dark:text-[#f4efe8]"),
+		))
+		.child(detail_divider())
+		.child(detail_row(
+			"Works for",
+			Span(format!("{days} days"))
+				.class("font-mono text-xs text-[#4d4558] dark:text-[#c9c0d0]"),
+		));
+
+	let cta = Section()
+		.class("mb-6")
+		.child(Button("Start setting up", info.link).class(
+			"bg-[#16111f] dark:bg-[#f4efe8] text-[#faf6f0] dark:text-[#16111f] px-6 py-3 \
+			 rounded-lg text-sm font-semibold",
+		));
+
+	let fallback_link = Section()
+		.class(
+			"bg-[#f3ede4] dark:bg-[#251e30] rounded-lg px-4 py-3 mb-5 border border-[#e8e0d4] \
+			 dark:border-[#30283c]",
+		)
+		.child(
+			Text("Or open this link in your browser:")
+				.class("m-0 mb-1 text-xs font-medium text-[#6e6578] dark:text-[#9d93a8]"),
+		)
+		.child(Link(info.link, info.link).class(
+			"font-mono text-xs leading-relaxed text-[#27348b] dark:text-[#a9b4ff] break-all \
+			 underline",
+		));
+
+	let note = Text(format!(
+		"You set up only what the link covers, and you don't join {organization}. If you weren't \
+		 expecting this, you can safely ignore it: nothing changes without you."
+	))
+	.class("m-0 text-xs leading-relaxed text-[#6e6578] dark:text-[#9d93a8]");
+
+	let document = cloud_shell(
+		&subject,
+		&preheader,
+		"SETUP",
+		StampTone::Mint,
+		Some(origin_of(info.link)),
+		info.recipient.unwrap_or_default(),
+		Fragment([
+			Heading(format!("Set up {organization}"))
+				.class(
+					"m-0 mb-3 text-2xl font-semibold leading-tight tracking-tight text-[#16111f] \
+					 dark:text-[#f4efe8]",
+				)
+				.into_node(),
+			Text("")
+				.class("m-0 text-sm leading-relaxed text-[#4d4558] dark:text-[#c9c0d0]")
+				.child(Strong(who).class("text-[#16111f] dark:text-[#f4efe8]"))
+				.child(format!(" asked you to set up {parts} for "))
+				.child(Strong(organization).class("text-[#16111f] dark:text-[#f4efe8]"))
+				.child(" on LeptosKit Cloud.")
+				.into_node(),
+			details_sheet.into_node(),
+			cta.into_node(),
+			fallback_link.into_node(),
+			note.into_node(),
+		]),
+	);
+
+	RenderedMail {
 		subject,
 		text,
 		html: Some(render_html(&document)),
@@ -1211,6 +1327,34 @@ mod tests {
 			"https://cloud.leptoskit.dev"
 		);
 		assert_eq!(origin_of("http://localhost:8080"), "http://localhost:8080");
+	}
+
+	#[test]
+	fn setup_links_from_auths_routes_read_as_the_clouds_own() {
+		let mail = CloudEmailRenderer.setup_link(&SetupLinkEmail {
+			app_name: "LeptosKit Cloud",
+			recipient: Some("it@acme.example"),
+			organization: "Acme Corp",
+			inviter: Some("ana@example.com"),
+			parts: "single sign-on and directory sync",
+			link: "https://cloud.leptoskit.dev/organizations/setup?setup=lksetup_abc123",
+			expires_days: 7,
+		});
+		assert_eq!(mail.subject, "Set up Acme Corp on LeptosKit Cloud");
+		assert!(mail.text.contains(
+			"ana@example.com asked you to set up single sign-on and directory sync for Acme Corp \
+			 on LeptosKit Cloud."
+		));
+		assert!(mail.text.contains("once you sign in with this address"));
+		assert!(mail.text.contains("You don't join Acme Corp by using it."));
+		let html = mail.html.expect("HTML version");
+		assert!(html.contains("Start setting up"));
+		assert!(
+			html.contains("https://cloud.leptoskit.dev/organizations/setup?setup=lksetup_abc123")
+		);
+		assert!(html.contains("SETUP"));
+		assert!(html.contains("7 days"));
+		assert!(html.contains("it@acme.example"));
 	}
 
 	#[test]

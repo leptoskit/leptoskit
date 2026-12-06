@@ -196,7 +196,9 @@ impl CloudIdentify {
 		Ok(context
 			.with(Caller::Person { account, via })
 			.with(client)
-			.with(self.services.clone()))
+			.with(self.services.clone())
+			// What an organisation's sign-in policy asks of the session.
+			.with(self.auth.clone()))
 	}
 
 	/// The API token `value` names, when it is live: known, matching,
