@@ -687,3 +687,143 @@ async fn only_an_app_that_trusts_a_platform_takes_its_tokens() {
 		));
 	}
 }
+
+#[cfg(feature = "organizations")]
+#[tokio::test]
+async fn the_platform_fixes_organizations_and_the_trail_names_who() {
+	let cluster = PostgresCluster::start();
+
+	for db in databases(cluster.as_ref()).await {
+		let mailbox = Mailbox::new();
+		let cloud = Cloud::new();
+		let auth = Auth::builder(&db, Keys::single("test", [9; 32]))
+			.mailer(mailbox.clone())
+			.origin("https://notes.example")
+			.provider_http(cloud.clone())
+			.platform(platform())
+			.organizations(leptoskit_auth::OrganizationOptions::default())
+			.build()
+			.unwrap();
+		let ada = sign_in(&auth, &mailbox, "ada@example.com").await;
+		let grace = sign_in(&auth, &mailbox, "grace@example.org").await;
+		let grace_id = grace.session.account_id;
+		let acme = auth
+			.create_organization(
+				&ada.signed_in(),
+				&leptoskit_auth::CreateOrganization {
+					name: "Acme".into(),
+					slug: None,
+				},
+				&request(),
+			)
+			.await
+			.unwrap()
+			.id;
+		let invitation = auth
+			.invite(
+				&ada.signed_in(),
+				acme,
+				&leptoskit_auth::InviteMember {
+					email: "grace@example.org".into(),
+					role: None,
+				},
+				&request(),
+			)
+			.await
+			.unwrap();
+		auth.accept_invitation_by_id(&grace.signed_in(), invitation.id, &request())
+			.await
+			.unwrap();
+		let router = Router::new().merge(auth.router()).layer(auth.layer());
+		let base = format!("/auth/operator/organizations/{acme}");
+		let named = async |kind: EventKind| {
+			let event = Event::query()
+				.filter(|event| event.kind.eq(kind))
+				.first(&db.system("test: read events"))
+				.await
+				.unwrap()
+				.unwrap();
+			assert_eq!(event.actor_id, None, "{kind:?}");
+			assert_eq!(event.actor_name.as_deref(), Some(NAME), "{kind:?}");
+			event
+		};
+
+		let (status, found) = call(
+			&router,
+			"GET",
+			"/auth/operator/organizations?q=acme",
+			Some(&cloud.token("read", |_| {})),
+			None,
+		)
+		.await;
+		assert_eq!(status, 200);
+		assert_eq!(found[0]["id"], json!(acme));
+
+		// Reading lets it change nothing.
+		let role = format!("{base}/members/{grace_id}/role");
+		let owner = Some(json!({ "role": "owner" }));
+		assert_eq!(
+			refused(
+				&call(
+					&router,
+					"POST",
+					&role,
+					Some(&cloud.token("read", |_| {})),
+					owner.clone(),
+				)
+				.await
+			),
+			(401, Some("platform_token"))
+		);
+
+		let (status, member) = call(
+			&router,
+			"POST",
+			&role,
+			Some(&cloud.token("manage_members", |_| {})),
+			owner,
+		)
+		.await;
+		assert_eq!((status, member["role"].as_str()), (200, Some("owner")));
+		let changed = named(EventKind::OrganizationRoleChanged).await;
+		assert_eq!(changed.account_id, Some(grace_id));
+
+		// A setup link names neither the platform's person nor an account.
+		let (status, made) = call(
+			&router,
+			"POST",
+			&format!("{base}/setup-link"),
+			Some(&cloud.token("manage_setup_links", |_| {})),
+			Some(json!({ "parts": { "domains": true }, "email": "it@acme.example" })),
+		)
+		.await;
+		assert_eq!(status, 200, "{made}");
+		assert_eq!(made["setup"]["created_by"], Json::Null);
+		assert!(mailbox.latest_to("it@acme.example").is_some());
+		assert_eq!(named(EventKind::SetupLinkCreated).await.account_id, None);
+
+		for (operation, action) in [
+			("manage_setup_links", "setup-link/revoke"),
+			("delete_organization", "delete"),
+		] {
+			assert_eq!(
+				call(
+					&router,
+					"POST",
+					&format!("{base}/{action}"),
+					Some(&cloud.token(operation, |_| {})),
+					None,
+				)
+				.await
+				.0,
+				204,
+				"{action}"
+			);
+		}
+
+		named(EventKind::SetupLinkRevoked).await;
+		let deleted = named(EventKind::OrganizationDeleted).await;
+		assert_eq!(deleted.detail.as_deref(), Some("Acme"));
+		assert_eq!(auth.organization_role(grace_id, acme).await.unwrap(), None);
+	}
+}

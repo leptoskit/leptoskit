@@ -48,6 +48,8 @@ pub use scim::ScimRequest;
 #[cfg(feature = "scim")]
 pub use scim::ScimResponse;
 #[cfg(feature = "organizations")]
+mod operate;
+#[cfg(feature = "organizations")]
 mod policy;
 #[cfg(feature = "organizations")]
 mod setup;
@@ -449,8 +451,9 @@ pub enum Leaving {
 /// person why. Register one with
 /// [`AuthBuilder::on_organization`](crate::AuthBuilder::on_organization).
 ///
-/// `actor` is the account making the change, or `None` when an identity
-/// provider or directory makes it. Changes the app makes in its own
+/// `actor` is the account making the change, an operator's included, or
+/// `None` when an identity provider, a directory, or the platform hosting
+/// the app makes it. Changes the app makes in its own
 /// tables don't come through here, and merging accounts, which moves
 /// memberships, is [`OnMerge`](crate::OnMerge)'s.
 ///
@@ -518,6 +521,7 @@ mod server {
 	use super::slug_from;
 	use crate::ADMIN_ROLE;
 	use crate::Account;
+	use crate::AccountOrganization;
 	use crate::ActiveOrganization;
 	use crate::Auth;
 	use crate::AuthError;
@@ -1002,24 +1006,31 @@ mod server {
 			}
 
 			self.require_fresh(&self.inner.db, me).await?;
+			self.delete_organization_by(&row, Some(me.account), request)
+				.await
+		}
+
+		/// Deletes `organization` for `actor`, once the app's hook agrees.
+		pub(super) async fn delete_organization_by(
+			&self,
+			organization: &Organization,
+			actor: Option<Id<Account>>,
+			request: &RequestInfo,
+		) -> Result<()> {
+			let id = organization.id;
 			let tx = self.inner.db.begin().await?;
 			let result = async {
-				self.changing(
-					&tx,
-					organization,
-					Some(me.account),
-					OrganizationChange::Delete,
-				)
-				.await?;
+				self.changing(&tx, id, actor, OrganizationChange::Delete)
+					.await?;
 				Organization::query()
-					.filter(|update| update.id.eq(organization))
+					.filter(|update| update.id.eq(id))
 					.delete(&tx)
 					.await?;
 				self.record(
 					&tx,
-					Some(me.account),
+					actor,
 					EventKind::OrganizationDeleted,
-					Some(&row.name),
+					Some(&organization.name),
 					request,
 				)
 				.await
@@ -1043,6 +1054,16 @@ mod server {
 			let options = self.organization_options()?;
 			let (_, membership) = self.membership_for(me, organization).await?;
 			permit(options, &membership, READ_MEMBERS)?;
+			self.members_of(organization, Some(me.account)).await
+		}
+
+		/// Who's in `organization`, as [`Auth::members`] lists them, `you`
+		/// marking `you`.
+		pub(super) async fn members_of(
+			&self,
+			organization: Id<Organization>,
+			you: Option<Id<Account>>,
+		) -> Result<Vec<MemberInfo>> {
 			let db = &self.inner.db;
 			let mut members = Membership::query()
 				.filter(|row| row.organization_id.eq(organization))
@@ -1065,7 +1086,7 @@ mod server {
 						.iter()
 						.find(|email| email.account_id == member.account_id)
 						.map(|email| email.address.clone()),
-					you: member.account_id == me.account,
+					you: Some(member.account_id) == you,
 					role: member.role,
 					joined_at: member.created_at,
 				})
@@ -1110,20 +1131,36 @@ mod server {
 				));
 			}
 
+			self.change_role(&row, &theirs, role, Some(me.account), request)
+				.await?;
+			self.member(me, organization, account).await
+		}
+
+		/// Gives `theirs`'s holder `role` in `organization`, for `actor`,
+		/// unless they have it: the last owner keeps theirs.
+		pub(super) async fn change_role(
+			&self,
+			organization: &Organization,
+			theirs: &Membership,
+			role: &str,
+			actor: Option<Id<Account>>,
+			request: &RequestInfo,
+		) -> Result<()> {
 			if theirs.role == role {
-				return self.member(me, organization, account).await;
+				return Ok(());
 			}
 
+			let account = theirs.account_id;
 			let tx = self.inner.db.begin().await?;
 			let result = async {
 				if theirs.role == OWNER_ROLE {
-					require_another_owner(&tx, organization, account).await?;
+					require_another_owner(&tx, organization.id, account).await?;
 				}
 
 				self.changing(
 					&tx,
-					organization,
-					Some(me.account),
+					organization.id,
+					actor,
 					OrganizationChange::Role {
 						account,
 						from: &theirs.role,
@@ -1136,7 +1173,7 @@ mod server {
 					.set(|update| update.role, role.to_owned())
 					.run(&tx)
 					.await?;
-				let detail = format!("{}: {role}", row.name);
+				let detail = format!("{}: {role}", organization.name);
 				self.record(
 					&tx,
 					Some(account),
@@ -1147,8 +1184,7 @@ mod server {
 				.await
 			}
 			.await;
-			finish(tx, result).await?;
-			self.member(me, organization, account).await
+			finish(tx, result).await
 		}
 
 		/// One member, as [`Auth::members`] lists them.
@@ -1194,18 +1230,36 @@ mod server {
 				));
 			}
 
+			self.remove_from(&row, &theirs, Some(me.account), request)
+				.await
+		}
+
+		/// Takes `theirs`'s holder out of `organization`, for `actor`: the
+		/// last owner stays.
+		pub(super) async fn remove_from(
+			&self,
+			organization: &Organization,
+			theirs: &Membership,
+			actor: Option<Id<Account>>,
+			request: &RequestInfo,
+		) -> Result<()> {
+			let account = theirs.account_id;
 			let tx = self.inner.db.begin().await?;
 			let result = async {
-				self.end_membership(&tx, &theirs, Leaving::Removed, Some(me.account))
+				if theirs.role == OWNER_ROLE {
+					require_another_owner(&tx, organization.id, account).await?;
+				}
+
+				self.end_membership(&tx, theirs, Leaving::Removed, actor)
 					.await?;
 				// Their address may be at one of its domains: it stops
 				// offering the organization to them, until an invitation.
-				super::rows::turn_away(&tx, organization, account).await?;
+				super::rows::turn_away(&tx, organization.id, account).await?;
 				self.record(
 					&tx,
 					Some(account),
 					EventKind::OrganizationRemoved,
-					Some(&row.name),
+					Some(&organization.name),
 					request,
 				)
 				.await
@@ -1425,6 +1479,15 @@ mod server {
 			let options = self.organization_options()?;
 			let (_, mine) = self.membership_for(me, organization).await?;
 			permit(options, &mine, MANAGE_MEMBERS)?;
+			self.invitations_to(organization).await
+		}
+
+		/// The invitations to `organization` still waiting, as
+		/// [`Auth::invitations`] lists them.
+		pub(super) async fn invitations_to(
+			&self,
+			organization: Id<Organization>,
+		) -> Result<Vec<InvitationInfo>> {
 			let db = &self.inner.db;
 			let now = leptoskit_db::now();
 			let invitations = Invitation::query()
@@ -1882,6 +1945,48 @@ mod server {
 				.await?
 				.ok_or(AuthError::NotFound)?;
 			Ok((row, membership))
+		}
+
+		/// The organizations `account` is in, the oldest membership first,
+		/// as an operator sees them: none when the app has none.
+		pub(crate) async fn account_organizations(
+			&self,
+			account: Id<Account>,
+		) -> Result<Vec<AccountOrganization>> {
+			if !self.has_organizations() {
+				return Ok(Vec::new());
+			}
+
+			let db = &self.inner.db;
+			let memberships = Membership::query()
+				.filter(|row| row.account_id.eq(account))
+				.order_by(|row| row.created_at.asc())
+				.all(db)
+				.await?;
+			let ids: Vec<Id<Organization>> = memberships
+				.iter()
+				.map(|membership| membership.organization_id)
+				.collect();
+			let organizations = Organization::query()
+				.filter(|row| row.id.in_list(ids))
+				.all(db)
+				.await?;
+
+			Ok(memberships
+				.into_iter()
+				.filter_map(|membership| {
+					let organization = organizations
+						.iter()
+						.find(|row| row.id == membership.organization_id)?;
+					Some(AccountOrganization {
+						id: organization.id,
+						slug: organization.slug.clone(),
+						name: organization.name.clone(),
+						role: membership.role,
+						joined_at: membership.created_at,
+					})
+				})
+				.collect())
 		}
 
 		/// How many people are in `organization`.
