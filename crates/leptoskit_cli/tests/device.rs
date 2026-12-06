@@ -14,6 +14,8 @@ fn target(kind: DeviceKindArg, device: Option<&str>) -> TargetArgs {
 	TargetArgs {
 		kind: Some(kind),
 		device: device.map(str::to_owned),
+		remote: None,
+		local: false,
 		app: None,
 		url: None,
 		browser: None,
@@ -26,6 +28,8 @@ fn web() -> TargetArgs {
 	TargetArgs {
 		kind: None,
 		device: None,
+		remote: None,
+		local: false,
 		app: None,
 		url: Some("https://example.com".to_owned()),
 		browser: Some(BrowserArg::Firefox),
@@ -237,6 +241,8 @@ fn install_open_and_sanity_build_documents() {
 fn boot_reports_unknown_devices() {
 	let error = document(DeviceCommand::Boot {
 		id: "leptoskit-no-such-device".to_owned(),
+		remote: None,
+		local: true,
 	})
 	.unwrap_err();
 	assert!(error.to_string().contains("device list"));
@@ -345,8 +351,18 @@ fn run_executes_documents_and_prints_their_outcome() {
 
 #[test]
 fn list_prints_both_formats() {
-	leptoskit_cli::device::run(DeviceCommand::List { json: true }).unwrap();
-	leptoskit_cli::device::run(DeviceCommand::List { json: false }).unwrap();
+	leptoskit_cli::device::run(DeviceCommand::List {
+		json: true,
+		local: true,
+		remotes: Vec::new(),
+	})
+	.unwrap();
+	leptoskit_cli::device::run(DeviceCommand::List {
+		json: false,
+		local: true,
+		remotes: Vec::new(),
+	})
+	.unwrap();
 }
 
 #[test]
@@ -370,12 +386,14 @@ fn boot_infers_kinds_from_the_inventory() {
 		name: "iPhone 17".to_owned(),
 		kind: inventory::DeviceKind::IosSimulator,
 		state: "Shutdown".to_owned(),
+		remote: None,
 	};
 	let kind = infer_kind(
 		"278DD3BE",
 		&inventory::Inventory {
 			schema_version: 1,
 			devices: vec![simulator],
+			remotes: Vec::new(),
 		},
 	)
 	.unwrap();
@@ -386,12 +404,14 @@ fn boot_infers_kinds_from_the_inventory() {
 		name: "Pixel 7".to_owned(),
 		kind: inventory::DeviceKind::AndroidAvd,
 		state: "shutdown".to_owned(),
+		remote: None,
 	};
 	let kind = infer_kind(
 		"Pixel_7",
 		&inventory::Inventory {
 			schema_version: 1,
 			devices: vec![avd],
+			remotes: Vec::new(),
 		},
 	)
 	.unwrap();
@@ -409,7 +429,9 @@ fn commands_resolve_against_a_given_inventory() {
 			name: "known".to_owned(),
 			kind,
 			state: "available".to_owned(),
+			remote: None,
 		}],
+		remotes: Vec::new(),
 	};
 	// --device alone resolves through the inventory.
 	let resolved = TargetArgs {
@@ -424,6 +446,8 @@ fn commands_resolve_against_a_given_inventory() {
 	let boot = document_with(
 		DeviceCommand::Boot {
 			id: "KNOWN".to_owned(),
+			remote: None,
+			local: false,
 		},
 		&devices(inventory::DeviceKind::IosSimulator),
 	)
@@ -432,6 +456,8 @@ fn commands_resolve_against_a_given_inventory() {
 	let avd_boot = document_with(
 		DeviceCommand::Boot {
 			id: "KNOWN".to_owned(),
+			remote: None,
+			local: false,
 		},
 		&devices(inventory::DeviceKind::AndroidAvd),
 	)
@@ -443,6 +469,8 @@ fn commands_resolve_against_a_given_inventory() {
 	let shutdown = document_with(
 		DeviceCommand::Shutdown {
 			id: "KNOWN".to_owned(),
+			remote: None,
+			local: false,
 		},
 		&devices(inventory::DeviceKind::AndroidEmulator),
 	)
@@ -453,6 +481,8 @@ fn commands_resolve_against_a_given_inventory() {
 	let error = document_with(
 		DeviceCommand::Boot {
 			id: "KNOWN".to_owned(),
+			remote: None,
+			local: false,
 		},
 		&devices(inventory::DeviceKind::AndroidEmulator),
 	)
@@ -521,6 +551,8 @@ fn resolving_without_any_target_names_the_mistake() {
 	let error = TargetArgs {
 		kind: None,
 		device: None,
+		remote: None,
+		local: false,
 		app: None,
 		url: None,
 		browser: None,
@@ -555,8 +587,130 @@ fn the_cli_dispatch_reaches_the_device_section() {
 	leptoskit_cli::cli::run(Cli {
 		app_target: None,
 		command: Command::Device {
-			command: DeviceCommand::List { json: true },
+			command: DeviceCommand::List {
+				json: true,
+				local: true,
+				remotes: Vec::new(),
+			},
 		},
 	})
 	.unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn cli_remote_roundtrip_with_stub_ssh_and_temp_xdg_config() {
+	use std::os::unix::fs::PermissionsExt as _;
+	use std::process::Command;
+
+	let temp = tempfile::tempdir().unwrap();
+	let xdg = temp.path().join("xdg");
+	let bin = temp.path().join("bin");
+	std::fs::create_dir_all(&bin).unwrap();
+
+	// Fake `adb` placed in remote's configured `path` so the stub SSH sees it.
+	let fake_adb = bin.join("adb");
+	std::fs::write(
+		&fake_adb,
+		"#!/bin/sh\n\
+		 if [ \"$1\" = \"devices\" ]; then\n\
+		   printf 'List of devices attached\\nSTUB123 device model:TestPhone\\n'\n\
+		   exit 0\n\
+		 fi\n\
+		 exit 0\n",
+	)
+	.unwrap();
+	std::fs::set_permissions(&fake_adb, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+	// Stub `ssh` that drops options up to `-- <dest>` and runs the remote command with /bin/sh -c.
+	let stub_ssh = temp.path().join("stub-ssh");
+	std::fs::write(
+		&stub_ssh,
+		"#!/bin/sh\n\
+		 while [ $# -gt 0 ]; do\n\
+		   if [ \"$1\" = \"--\" ]; then shift; shift; break; fi\n\
+		   shift\n\
+		 done\n\
+		 exec /bin/sh -c \"$1\"\n",
+	)
+	.unwrap();
+	std::fs::set_permissions(&stub_ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+	let cli = env!("CARGO_BIN_EXE_leptoskit");
+
+	let add = Command::new(cli)
+		.env("XDG_CONFIG_HOME", &xdg)
+		.env("LEPTOSKIT_SSH", &stub_ssh)
+		.args([
+			"device",
+			"remote",
+			"add",
+			"lab",
+			"ssh://stubhost",
+			"--path",
+			bin.to_str().unwrap(),
+		])
+		.output()
+		.unwrap();
+	assert!(add.status.success(), "{add:?}");
+
+	let list_remotes = Command::new(cli)
+		.env("XDG_CONFIG_HOME", &xdg)
+		.args(["device", "remote", "list", "--json"])
+		.output()
+		.unwrap();
+	assert!(list_remotes.status.success(), "{list_remotes:?}");
+	let rows: serde_json::Value = serde_json::from_slice(&list_remotes.stdout).unwrap();
+	assert_eq!(rows[0]["name"], "lab");
+	assert_eq!(rows[0]["url"], "ssh://stubhost");
+
+	let listed = Command::new(cli)
+		.env("XDG_CONFIG_HOME", &xdg)
+		.env("LEPTOSKIT_SSH", &stub_ssh)
+		.args(["device", "list", "--json", "--remote", "lab"])
+		.output()
+		.unwrap();
+	assert!(listed.status.success(), "{listed:?}");
+	let inv: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+	assert_eq!(inv["remotes"][0]["name"], "lab");
+	assert_eq!(inv["remotes"][0]["reachable"], true);
+	let devices = inv["devices"].as_array().unwrap();
+	assert!(
+		devices
+			.iter()
+			.any(|d| d["id"] == "STUB123" && d["remote"] == "lab"),
+		"{inv}"
+	);
+
+	let remove = Command::new(cli)
+		.env("XDG_CONFIG_HOME", &xdg)
+		.args(["device", "remote", "remove", "lab"])
+		.output()
+		.unwrap();
+	assert!(remove.status.success(), "{remove:?}");
+}
+
+#[test]
+fn local_commands_work_without_home_or_xdg_while_remote_add_fails() {
+	use std::process::Command;
+
+	let cli = env!("CARGO_BIN_EXE_leptoskit");
+
+	let listed = Command::new(cli)
+		.env_remove("HOME")
+		.env_remove("XDG_CONFIG_HOME")
+		.args(["device", "list", "--json"])
+		.output()
+		.unwrap();
+	assert!(listed.status.success(), "{listed:?}");
+
+	let add = Command::new(cli)
+		.env_remove("HOME")
+		.env_remove("XDG_CONFIG_HOME")
+		.args(["device", "remote", "add", "studio", "ssh://macbookpro"])
+		.output()
+		.unwrap();
+	assert!(!add.status.success(), "{add:?}");
+	let stderr = String::from_utf8_lossy(&add.stderr);
+	assert!(stderr.contains("HOME"), "{stderr}");
 }

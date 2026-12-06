@@ -252,6 +252,7 @@ fn target(kind: TargetKind, device: Option<String>, app: Option<&str>, artifacts
 	Target {
 		kind,
 		device,
+		remote: None,
 		application: app.map(|app| Application::Identifier(app.to_owned())),
 		url: None,
 		browser: None,
@@ -316,8 +317,10 @@ pub fn run(root: &Path, package_id: &str, dry_run: bool) -> Result<()> {
 					name: simulator,
 					kind: inventory::DeviceKind::IosSimulator,
 					state: String::new(),
+					remote: None,
 				})
 				.collect(),
+			remotes: Vec::new(),
 		}
 	} else if plan
 		.devices
@@ -329,6 +332,7 @@ pub fn run(root: &Path, package_id: &str, dry_run: bool) -> Result<()> {
 		inventory::Inventory {
 			schema_version: inventory::SCHEMA_VERSION,
 			devices: Vec::new(),
+			remotes: Vec::new(),
 		}
 	};
 
@@ -432,7 +436,9 @@ mod tests {
 				name: "iPhone 17 Pro Max".to_owned(),
 				kind: inventory::DeviceKind::IosSimulator,
 				state: "Booted".to_owned(),
+				remote: None,
 			}],
+			remotes: Vec::new(),
 		};
 		let captures = plan
 			.captures(
@@ -459,6 +465,7 @@ mod tests {
 				&inventory::Inventory {
 					schema_version: inventory::SCHEMA_VERSION,
 					devices: Vec::new(),
+					remotes: Vec::new(),
 				},
 				Path::new("out"),
 			)

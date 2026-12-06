@@ -246,7 +246,7 @@ When something looks wrong in an app running under `leptoskit dev`, read the app
 
 Cloud MCP tools never accept `url` or `rpc_url` (cloud origin comes only from `LEPTOSKIT_CLOUD_URL` or `[cloud].url`), never return secret values, and never accept private keys or keypair files.
 
-`leptoskit device sanity` installs and opens a native app, then injects tap, long press, pan, and pinch where that target can. `leptoskit device install` and `leptoskit device open` do the two steps on their own.
+`leptoskit device sanity` installs and opens a native app, then injects tap, long press, pan, and pinch where that target can. `leptoskit device install` and `leptoskit device open` do the two steps on their own. To reach phones or simulators attached to another machine, register it with `leptoskit device remote add <name> ssh://[user@]host[:port]` (or `adb://host[:port]`, or `leptoskit device remote scan --add`), check it with `leptoskit device remote check`, and target it by unique `--device <id>` or explicit `--remote <name>` (and `target.remote` / `remote` over MCP).
 
 Pass `session` (an id, `web`, `ios`, … or the app name) when more than one app is running. "No hub is running" means start `leptoskit dev` first.
 
