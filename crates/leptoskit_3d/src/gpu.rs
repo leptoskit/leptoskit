@@ -14,105 +14,25 @@ use crate::asset::Asset;
 use crate::environment;
 use crate::upload::GpuAsset;
 
-/// The graphics API to draw with.
+pub use leptoskit_gpu::Backend;
+pub use leptoskit_gpu::Capabilities;
+pub use leptoskit_gpu::GpuDevice;
+pub use leptoskit_gpu::GpuError as Error;
+pub use leptoskit_gpu::RenderTier;
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+pub(crate) use leptoskit_gpu::surface_alpha_mode;
+
+/// A GPU device and everything its 3D renderers share.
 ///
-/// [`Backend::Auto`] picks Metal on Apple platforms, Direct3D 12 on
-/// Windows, Vulkan on Linux, OpenGL ES on Android, and WebGPU in the browser,
-/// falling back to WebGL2 where the browser has no WebGPU. Android defaults
-/// to OpenGL ES because some Vulkan drivers (the Solana Seeker's among them)
-/// reset the GPU when the camera closes; apps that have tested their devices
-/// can choose [`Backend::Vulkan`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum Backend {
-	/// The platform's default, as above.
-	#[default]
-	Auto,
-	/// Metal (Apple platforms).
-	Metal,
-	/// Vulkan (Android, Linux, Windows).
-	Vulkan,
-	/// OpenGL ES (Android) or WebGL2 (the browser).
-	Gl,
-	/// Direct3D 12 (Windows).
-	Dx12,
-	/// WebGPU (the browser).
-	WebGpu,
-}
-
-impl Backend {
-	/// Parses a backend's name as an app's configuration writes it:
-	/// `auto`, `metal`, `vulkan`, `gl` (or `gles`, `webgl`), `dx12`, or
-	/// `webgpu`.
-	pub fn from_name(name: &str) -> Option<Self> {
-		Some(match name.to_ascii_lowercase().as_str() {
-			"auto" | "" => Self::Auto,
-			"metal" => Self::Metal,
-			"vulkan" => Self::Vulkan,
-			"gl" | "gles" | "opengl" | "webgl" | "webgl2" => Self::Gl,
-			"dx12" | "d3d12" => Self::Dx12,
-			"webgpu" => Self::WebGpu,
-			_ => return None,
-		})
-	}
-
-	/// The wgpu backends this choice allows on the current platform.
-	pub fn backends(self) -> wgpu::Backends {
-		match self {
-			Self::Auto => AUTO_BACKENDS,
-			Self::Metal => wgpu::Backends::METAL,
-			Self::Vulkan => wgpu::Backends::VULKAN,
-			Self::Gl => wgpu::Backends::GL,
-			Self::Dx12 => wgpu::Backends::DX12,
-			Self::WebGpu => wgpu::Backends::BROWSER_WEBGPU,
-		}
-	}
-}
-
-/// Why the GPU could not draw.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-	/// The system has no GPU adapter wgpu can use with the chosen backend.
-	#[error("no GPU adapter is available: {0}")]
-	NoAdapter(String),
-	/// The adapter refused to create a device.
-	#[error("the GPU device could not be created: {0}")]
-	Device(String),
-	/// The target is bigger than the GPU's largest texture.
-	#[error("the target is {width}×{height} pixels, larger than the GPU limit of {limit}")]
-	TooLarge { width: u32, height: u32, limit: u32 },
-	/// Pixels can only be read back from 8-bit RGBA or BGRA formats.
-	#[error("pixels cannot be read back from the {0:?} format")]
-	UnsupportedFormat(wgpu::TextureFormat),
-	/// Reading pixels back from the GPU failed.
-	#[error("reading the pixels back failed: {0}")]
-	Readback(String),
-	/// A target's views do not match its layers.
-	#[error("the target is malformed: {0}")]
-	Target(&'static str),
-}
-
-impl Error {
-	/// Whether the error means there is no usable GPU, rather than a
-	/// problem with the scene or target.
-	pub fn is_unavailable(&self) -> bool {
-		matches!(self, Self::NoAdapter(_) | Self::Device(_))
-	}
-}
-
-/// A GPU device and everything its renderers share.
-///
-/// Create one per process and pass it to every [`Renderer`](crate::Renderer):
-/// it bakes the environment once, compiles each pipeline once per target
-/// format, and uploads each asset once however many scenes show it. Cloning
-/// it is cheap.
+/// Wraps a shared [`GpuDevice`] from `leptoskit_gpu` (so 2D canvases, 3D
+/// scenes, vector animations, and game overlays share one process-wide
+/// `wgpu::Device` and `wgpu::Queue`) together with lazily baked 3D environment
+/// maps, pipelines, and uploaded glTF assets. Cloning is cheap.
 #[derive(Clone)]
 pub struct Gpu(Arc<GpuInner>);
 
 struct GpuInner {
-	instance: wgpu::Instance,
-	adapter: wgpu::Adapter,
-	device: wgpu::Device,
-	queue: wgpu::Queue,
+	device: GpuDevice,
 	shared: OnceLock<Arc<Shared>>,
 }
 
@@ -120,51 +40,36 @@ impl std::fmt::Debug for Gpu {
 	fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		formatter
 			.debug_struct("Gpu")
-			.field("adapter", &self.0.adapter.get_info())
+			.field("device", &self.0.device)
 			.finish_non_exhaustive()
 	}
 }
 
-/// The limits the renderer asks for: WebGL2's where the backend is OpenGL
-/// ES or WebGL2, the downlevel defaults elsewhere, each raised to what the
-/// adapter's resolution allows.
-fn limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
-	let base = if adapter.get_info().backend == wgpu::Backend::Gl {
-		wgpu::Limits::downlevel_webgl2_defaults()
-	} else {
-		wgpu::Limits::downlevel_defaults()
-	};
-
-	base.using_resolution(adapter.limits())
-}
-
 impl Gpu {
+	/// Wraps an existing shared [`GpuDevice`] from `leptoskit_gpu`.
+	#[must_use]
+	pub fn from_device(device: GpuDevice) -> Self {
+		Self(Arc::new(GpuInner {
+			device,
+			shared: OnceLock::new(),
+		}))
+	}
+
 	/// Finds an adapter for `backend` (compatible with `surface`, when one is
 	/// given) and creates a device on it.
 	pub async fn request(
 		backend: Backend,
 		surface: Option<&wgpu::Surface<'_>>,
 	) -> Result<Self, Error> {
-		let instance = Self::instance(backend).await;
-		Self::request_on(instance, surface).await
+		GpuDevice::request(backend, surface)
+			.await
+			.map(Self::from_device)
 	}
 
 	/// An instance for `backend`. In the browser it detects WebGPU and
 	/// falls back to WebGL2, which is why it is `async`.
-	#[allow(clippy::unused_async, clippy::unused_async_trait_impl)]
 	pub async fn instance(backend: Backend) -> wgpu::Instance {
-		let descriptor = wgpu::InstanceDescriptor {
-			backends: backend.backends(),
-			..wgpu::InstanceDescriptor::new_without_display_handle_from_env()
-		};
-		#[cfg(target_arch = "wasm32")]
-		{
-			wgpu::util::new_instance_with_webgpu_detection(descriptor).await
-		}
-		#[cfg(not(target_arch = "wasm32"))]
-		{
-			wgpu::Instance::new(descriptor)
-		}
+		GpuDevice::instance(backend).await
 	}
 
 	/// Creates a device on an instance the caller made, such as the one a
@@ -173,35 +78,9 @@ impl Gpu {
 		instance: wgpu::Instance,
 		surface: Option<&wgpu::Surface<'_>>,
 	) -> Result<Self, Error> {
-		let adapter = instance
-			.request_adapter(&wgpu::RequestAdapterOptions {
-				compatible_surface: surface,
-				..wgpu::RequestAdapterOptions::default()
-			})
+		GpuDevice::request_on(instance, surface)
 			.await
-			.map_err(|error| Error::NoAdapter(error.to_string()))?;
-		let (device, queue) = adapter
-			.request_device(&wgpu::DeviceDescriptor {
-				label: Some("leptoskit_3d"),
-				required_limits: limits(&adapter),
-				..wgpu::DeviceDescriptor::default()
-			})
-			.await
-			.map_err(|error| Error::Device(error.to_string()))?;
-		let info = adapter.get_info();
-		log::info!(
-			target: leptoskit_log::target::GPU,
-			"created a GPU device on {} ({:?})",
-			info.name,
-			info.backend
-		);
-		device.set_device_lost_callback(|reason, message| {
-			log::error!(
-				target: leptoskit_log::target::GPU,
-				"the GPU device was lost ({reason:?}): {message}"
-			);
-		});
-		Ok(Self::from_parts(instance, adapter, device, queue))
+			.map(Self::from_device)
 	}
 
 	/// Wraps a device the host already has, such as one an XR runtime chose.
@@ -213,61 +92,80 @@ impl Gpu {
 		device: wgpu::Device,
 		queue: wgpu::Queue,
 	) -> Self {
-		Self(Arc::new(GpuInner {
-			instance,
-			adapter,
-			device,
-			queue,
-			shared: OnceLock::new(),
-		}))
+		Self::from_device(GpuDevice::from_parts(instance, adapter, device, queue))
 	}
 
 	/// A device with no window, for drawing offscreen.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn headless() -> Result<Self, Error> {
-		pollster::block_on(async {
-			let instance = wgpu::Instance::new(
-				wgpu::InstanceDescriptor::new_without_display_handle_from_env(),
-			);
-			Self::request_on(instance, None).await
-		})
+		GpuDevice::headless().map(Self::from_device)
+	}
+
+	/// The underlying shared [`GpuDevice`] from `leptoskit_gpu`.
+	#[must_use]
+	pub fn gpu_device(&self) -> &GpuDevice {
+		&self.0.device
 	}
 
 	/// The wgpu instance, for creating surfaces.
 	pub fn wgpu_instance(&self) -> &wgpu::Instance {
-		&self.0.instance
+		self.0.device.wgpu_instance()
 	}
 
 	/// The adapter the device runs on.
 	pub fn adapter(&self) -> &wgpu::Adapter {
-		&self.0.adapter
+		self.0.device.adapter()
 	}
 
 	/// The device.
 	pub fn device(&self) -> &wgpu::Device {
-		&self.0.device
+		self.0.device.device()
 	}
 
 	/// The device's queue.
 	pub fn queue(&self) -> &wgpu::Queue {
-		&self.0.queue
+		self.0.device.queue()
+	}
+
+	/// Probed [`Capabilities`] of this device.
+	#[must_use]
+	pub fn capabilities(&self) -> &Capabilities {
+		self.0.device.capabilities()
+	}
+
+	/// Render tier (`Modern` vs `Compat`).
+	#[must_use]
+	pub fn tier(&self) -> RenderTier {
+		self.0.device.tier()
+	}
+
+	/// Monotonic generation of the underlying [`GpuDevice`].
+	#[must_use]
+	pub fn generation(&self) -> u64 {
+		self.0.device.generation()
+	}
+
+	/// Whether the driver reported this device lost.
+	#[must_use]
+	pub fn is_lost(&self) -> bool {
+		self.0.device.is_lost()
 	}
 
 	/// Whether `other` is this same device.
 	pub fn same_device(&self, other: &Self) -> bool {
-		Arc::ptr_eq(&self.0, &other.0)
+		self.0.device.same_device(&other.0.device)
 	}
 
 	/// The graphics API the device runs on.
 	pub fn backend(&self) -> wgpu::Backend {
-		self.0.adapter.get_info().backend
+		self.0.device.backend()
 	}
 
 	/// Everything the device's renderers share, created on first use.
 	pub(crate) fn shared(&self) -> &Arc<Shared> {
 		self.0
 			.shared
-			.get_or_init(|| Arc::new(Shared::new(&self.0.device, &self.0.queue)))
+			.get_or_init(|| Arc::new(Shared::new(self.device(), self.queue())))
 	}
 
 	/// How many assets the device holds uploaded for its renderers.
@@ -284,35 +182,9 @@ impl Gpu {
 		} else {
 			crate::upload::DEPTH_FORMAT
 		};
-		let flags = self.0.adapter.get_texture_format_features(format).flags;
-		let depth = self
-			.0
-			.adapter
-			.get_texture_format_features(depth_format)
-			.flags;
-
-		if flags.sample_count_supported(4) && depth.sample_count_supported(4) {
-			4
-		} else {
-			1
-		}
+		self.0.device.samples(format, Some(depth_format))
 	}
 }
-
-/// What `Backend::Auto` allows: WebGPU with a WebGL2 fallback in the
-/// browser, OpenGL ES on Android (some Vulkan drivers reset the GPU when the
-/// camera closes), and each other platform's native API.
-const AUTO_BACKENDS: wgpu::Backends = if cfg!(target_arch = "wasm32") {
-	wgpu::Backends::BROWSER_WEBGPU.union(wgpu::Backends::GL)
-} else if cfg!(target_vendor = "apple") {
-	wgpu::Backends::METAL
-} else if cfg!(windows) {
-	wgpu::Backends::DX12
-} else if cfg!(target_os = "android") {
-	wgpu::Backends::GL
-} else {
-	wgpu::Backends::VULKAN
-};
 
 /// A render pipeline's variant: how the mesh is skinned and blended,
 /// whether back faces are culled, and whether its transform mirrors
@@ -1330,115 +1202,11 @@ impl Shared {
 	}
 }
 
-/// How a surface on `backend` composites over what is behind its view,
-/// chosen from the modes it lists: premultiplied wherever it can, so a scene
-/// over [`Backdrop::Transparent`](crate::protocol::Backdrop::Transparent)
-/// shows the page or window behind it.
-///
-/// A browser's WebGPU canvas always takes `premultiplied`: the WebGPU
-/// specification gives a canvas two alpha modes, and every browser has both.
-/// wgpu lists only `Opaque` for it, which would draw every transparent scene
-/// over black.
-///
-/// A `CAMetalLayer` lists only `Opaque` and `PostMultiplied`. wgpu turns the
-/// latter into `isOpaque = false`, keeping the alpha the scene writes;
-/// `Opaque`, or letting wgpu fall back to it, would paint every transparent
-/// scene over black. Metal has no premultiplied mode, but it also has no way
-/// to multiply the layer's colours again, so the scene's premultiplied output
-/// is what the compositor takes.
-#[cfg(any(
-	test,
-	all(feature = "host", not(target_arch = "wasm32")),
-	all(feature = "web", target_arch = "wasm32")
-))]
-pub(crate) fn surface_alpha_mode(
-	backend: wgpu::Backend,
-	listed: &[wgpu::CompositeAlphaMode],
-) -> wgpu::CompositeAlphaMode {
-	if backend == wgpu::Backend::BrowserWebGpu {
-		return wgpu::CompositeAlphaMode::PreMultiplied;
-	}
-	// Only where no premultiplied mode is offered, so a future Metal driver
-	// that lists one keeps it.
-	if backend == wgpu::Backend::Metal
-		&& !listed.contains(&wgpu::CompositeAlphaMode::PreMultiplied)
-		&& listed.contains(&wgpu::CompositeAlphaMode::PostMultiplied)
-	{
-		return wgpu::CompositeAlphaMode::PostMultiplied;
-	}
-
-	[
-		wgpu::CompositeAlphaMode::PreMultiplied,
-		wgpu::CompositeAlphaMode::Inherit,
-	]
-	.into_iter()
-	.find(|mode| listed.contains(mode))
-	.unwrap_or(wgpu::CompositeAlphaMode::Auto)
-}
-
 #[cfg(test)]
 mod tests {
-	use wgpu::Backend;
-	use wgpu::CompositeAlphaMode;
-
-	use super::surface_alpha_mode;
-
-	#[test]
-	fn browser_canvases_composite_premultiplied_though_wgpu_lists_opaque() {
-		assert_eq!(
-			surface_alpha_mode(Backend::BrowserWebGpu, &[CompositeAlphaMode::Opaque]),
-			CompositeAlphaMode::PreMultiplied
-		);
-	}
-
-	#[test]
-	fn other_surfaces_take_the_best_mode_they_list() {
-		// wgpu lists no premultiplied mode for a `CAMetalLayer`, only this
-		// one, which keeps the layer's alpha.
-		assert_eq!(
-			surface_alpha_mode(
-				Backend::Metal,
-				&[
-					CompositeAlphaMode::Opaque,
-					CompositeAlphaMode::PostMultiplied
-				]
-			),
-			CompositeAlphaMode::PostMultiplied
-		);
-		assert_eq!(
-			surface_alpha_mode(
-				Backend::Vulkan,
-				&[CompositeAlphaMode::Opaque, CompositeAlphaMode::Inherit]
-			),
-			CompositeAlphaMode::Inherit
-		);
-		// A surface that lists only post-multiplied elsewhere would multiply
-		// the scene's premultiplied colours a second time, so it is left as
-		// wgpu's automatic choice.
-		assert_eq!(
-			surface_alpha_mode(
-				Backend::Vulkan,
-				&[
-					CompositeAlphaMode::Opaque,
-					CompositeAlphaMode::PostMultiplied
-				]
-			),
-			CompositeAlphaMode::Auto
-		);
-		// WebGL2 lists only opaque, and wgpu refuses anything it does not list.
-		assert_eq!(
-			surface_alpha_mode(Backend::Gl, &[CompositeAlphaMode::Opaque]),
-			CompositeAlphaMode::Auto
-		);
-	}
-
 	/// Proves `DEPTH_STENCIL_FORMAT` (`Depth24PlusStencil8`) needs no optional
 	/// wgpu features and guarantees 4× MSAA render-attachment support across
-	/// WebGPU, GLES 3.0, WebGL2, Metal, Vulkan, and DX12 (verified against
-	/// `wgpu 30.0.1`'s GLES/WebGL2 backend, which allocates a
-	/// `GL_DEPTH24_STENCIL8` multisampled `Renderbuffer`;
-	/// `Depth32FloatStencil8` would require the
-	/// optional `DEPTH32FLOAT_STENCIL8` feature and is avoided).
+	/// WebGPU, GLES 3.0, WebGL2, Metal, Vulkan, and DX12.
 	#[test]
 	fn depth_stencil_format_supports_4x_msaa_without_optional_features() {
 		let format = crate::upload::DEPTH_STENCIL_FORMAT;
@@ -1455,8 +1223,6 @@ mod tests {
 				.flags
 				.contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4)
 		);
-		// Contrast: Depth32FloatStencil8 requires an optional feature we do not
-		// request in `Gpu::request_on`.
 		assert_ne!(
 			wgpu::TextureFormat::Depth32FloatStencil8.required_features(),
 			wgpu::Features::empty()
