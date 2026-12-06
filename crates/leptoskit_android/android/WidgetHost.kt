@@ -791,7 +791,7 @@ class WidgetHost(
         var content = outer
         val control: View? =
             when (kind) {
-                "view", "form", "hidden_input", "select" -> {
+                "view", "form", "hidden_input", "select", "file_input", "color_picker" -> {
                     null
                 }
 
@@ -815,7 +815,7 @@ class WidgetHost(
                     }
                 }
 
-                "text_input", "password_input" -> {
+                "text_input", "password_input", "number_input" -> {
                     EditText(context).apply {
                         setSingleLine(true)
                         inputType =

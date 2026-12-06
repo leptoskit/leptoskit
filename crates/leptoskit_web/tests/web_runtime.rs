@@ -799,3 +799,72 @@ fn controlled_select_updates_value_and_dispatches_change() {
 	assert_eq!(selected.get_untracked(), "pro");
 	assert_eq!(dom.node_prop(select_id, "value").as_deref(), Some("pro"));
 }
+
+#[test]
+fn controlled_number_color_and_file_inputs_dispatch_change() {
+	use leptoskit_native::components::ColorPicker;
+	use leptoskit_native::components::FileInput;
+	use leptoskit_native::components::NumberInput;
+
+	let owner = Owner::new();
+	let amount = owner.with(|| RwSignal::new("10".to_owned()));
+	let color = owner.with(|| RwSignal::new("#22c55e".to_owned()));
+	let file_name = owner.with(|| RwSignal::new(String::new()));
+	let dom = MemoryDom::new();
+
+	let _handle = dom.mount_element(move || {
+		View()
+			.child(
+				NumberInput()
+					.test_id("amount-input")
+					.aria_label("Amount")
+					.min("0")
+					.max("100")
+					.step("5")
+					.value(amount.get())
+					.on_change(move |v| amount.set(v.to_owned())),
+			)
+			.child(
+				ColorPicker()
+					.test_id("color-input")
+					.aria_label("Accent")
+					.value(color.get())
+					.on_change(move |v| color.set(v.to_owned())),
+			)
+			.child(
+				FileInput()
+					.test_id("file-input")
+					.aria_label("Upload")
+					.accept(".png")
+					.value(file_name.get())
+					.on_change(move |v| file_name.set(v.to_owned())),
+			)
+	});
+
+	let num_id = dom.find_by_testid("amount-input").unwrap();
+	let color_id = dom.find_by_testid("color-input").unwrap();
+	let file_id = dom.find_by_testid("file-input").unwrap();
+
+	assert_eq!(dom.dispatch_input(num_id, "25"), EventOutcome::Handled);
+	assert_eq!(amount.get_untracked(), "25");
+	assert_eq!(dom.node_prop(num_id, "value").as_deref(), Some("25"));
+
+	assert_eq!(
+		dom.dispatch_input(color_id, "#ef4444"),
+		EventOutcome::Handled
+	);
+	assert_eq!(color.get_untracked(), "#ef4444");
+	assert_eq!(dom.node_prop(color_id, "value").as_deref(), Some("#ef4444"));
+
+	// File inputs never set DOM `.value` property directly, only `data-lk-value`.
+	assert_eq!(dom.node_prop(file_id, "value"), None);
+	assert_eq!(
+		dom.dispatch_input(file_id, "report.png"),
+		EventOutcome::Handled
+	);
+	assert_eq!(file_name.get_untracked(), "report.png");
+	assert_eq!(
+		dom.node_attr(file_id, "data-lk-value").as_deref(),
+		Some("report.png")
+	);
+}

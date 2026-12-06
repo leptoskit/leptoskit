@@ -751,7 +751,10 @@ fn every_kind_has_the_code_both_sides_read() {
 			| NativeKind::CanvistEditor
 			| NativeKind::Form
 			| NativeKind::HiddenInput
-			| NativeKind::Select => {}
+			| NativeKind::Select
+			| NativeKind::NumberInput
+			| NativeKind::FileInput
+			| NativeKind::ColorPicker => {}
 			NativeKind::Custom(name) => panic!("custom widget `{name}` has a code"),
 		}
 	}
