@@ -3,7 +3,7 @@ source: examples/demo_service/tests/schema_snapshot.rs
 expression: snapshot
 ---
 {
-  "admin_schema_json": "6b3a4b7f02306974a7cc21c2da4b8208b1daf5e0003d1e3b2407f64551451064",
+  "admin_schema_json": "e053a4c73dea040f44f2aaee5175243d283391fd46a4c6ea03f1022e1d8a1e54",
   "admin_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -357,7 +357,7 @@ expression: snapshot
       "live_topic_subscriptions_update"
     ],
     "objects": 349,
-    "sql_sha256": "f40c630d1e43bb7c91dc35d3b3b33f5d5f2471a926a7a93ba1c2287f5550fd24"
+    "sql_sha256": "b1ca94e9342846915926673f0c70ac6766036c0ea50cfae2a86f5283b073851f"
   },
   "analytics_sqlite_master": {
     "names": [
@@ -438,7 +438,7 @@ expression: snapshot
     "objects": 11,
     "sql_sha256": "bbf053fc26946fc27ad5b928e6112e5c3ba51165d2d6fbd77854eb87823ff70f"
   },
-  "fingerprint": "92cdf2d9a92368047435c7d2e88a20a9f12c000366545d1a95ff307616116677",
+  "fingerprint": "f92112d223bf17cbbaed3610f1d6339336df76f71c7a8b39530db89d51da359c",
   "format": 27,
   "site_sqlite_master": {
     "names": [
@@ -793,6 +793,6 @@ expression: snapshot
       "live_topic_subscriptions_update"
     ],
     "objects": 349,
-    "sql_sha256": "f40c630d1e43bb7c91dc35d3b3b33f5d5f2471a926a7a93ba1c2287f5550fd24"
+    "sql_sha256": "b1ca94e9342846915926673f0c70ac6766036c0ea50cfae2a86f5283b073851f"
   }
 }
