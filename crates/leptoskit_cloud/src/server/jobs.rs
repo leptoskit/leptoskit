@@ -57,8 +57,9 @@ use crate::tables::Environment;
 use crate::tables::Job;
 use crate::tables::LogChunk;
 use crate::tables::LogKind;
-use crate::tables::LogUsage;
 use crate::tables::NewJob;
+use crate::tables::OrgMeteringState;
+use crate::tables::Pairing;
 use crate::tables::Project;
 use crate::tables::SourceArchive;
 use crate::workers::BackupDatabaseInput;
@@ -684,12 +685,64 @@ pub(crate) async fn sweep(services: &Services) -> rpc::Result<Swept> {
 	let hibernated = super::billing::hibernate_idle_environments(services).await?;
 	swept.hibernated = hibernated;
 	swept.rate_limit_windows = super::throttle::prune_expired(db, batch).await?;
+	sweep_expired_pairings(db, batch).await?;
+	sweep_terminal_jobs(db, batch).await?;
 
 	if woke || grants_woke || suspended > 0 || resumed > 0 || hibernated > 0 {
 		wake(services);
 	}
 
 	Ok(swept)
+}
+
+/// Retention window for expired worker pairing codes before pruning.
+const PAIRING_RETENTION: chrono::TimeDelta = chrono::TimeDelta::hours(24);
+
+/// Retention window for terminal job rows before pruning.
+const TERMINAL_JOB_RETENTION: chrono::TimeDelta = chrono::TimeDelta::days(30);
+
+/// Deletes expired worker pairing codes older than [`PAIRING_RETENTION`] so
+/// `worker_pairings` stays bounded in long-lived deployments.
+async fn sweep_expired_pairings(db: &Db, batch: u64) -> rpc::Result<u32> {
+	let cutoff = leptoskit_db::now() - PAIRING_RETENTION;
+	let expired = Pairing::query()
+		.filter(|row| row.expires_at.lt(cutoff))
+		.limit(batch)
+		.all(db)
+		.await?;
+	if expired.is_empty() {
+		return Ok(0);
+	}
+	let ids: Vec<Id<Pairing>> = expired.into_iter().map(|row| row.id).collect();
+	let count = u32::try_from(ids.len()).unwrap_or(u32::MAX);
+	Pairing::query()
+		.filter(|row| row.id.in_list(ids))
+		.delete(db)
+		.await?;
+	Ok(count)
+}
+
+/// Deletes terminal job rows (`Done`, `Abandoned`) older than
+/// [`TERMINAL_JOB_RETENTION`] so `jobs` never grows unboundedly.
+async fn sweep_terminal_jobs(db: &Db, batch: u64) -> rpc::Result<u32> {
+	let cutoff = leptoskit_db::now() - TERMINAL_JOB_RETENTION;
+	let old = Job::query()
+		.filter(|row| {
+			row.state.in_list(vec![JobState::Done, JobState::Abandoned]) & row.created_at.lt(cutoff)
+		})
+		.limit(batch)
+		.all(db)
+		.await?;
+	if old.is_empty() {
+		return Ok(0);
+	}
+	let ids: Vec<Id<Job>> = old.into_iter().map(|row| row.id).collect();
+	let count = u32::try_from(ids.len()).unwrap_or(u32::MAX);
+	Job::query()
+		.filter(|row| row.id.in_list(ids))
+		.delete(db)
+		.await?;
+	Ok(count)
 }
 
 /// Deletes archives past their expiry that no deployment in flight uses,
@@ -786,18 +839,18 @@ async fn sweep_logs(services: &Services, batch: u64) -> rpc::Result<u32> {
 				// it goes.
 				let organization = chunk.organization_id;
 
-				if let Some(mut usage) = LogUsage::query()
+				if let Some(mut usage) = OrgMeteringState::query()
 					.filter(|usage| usage.organization_id.eq(organization))
 					.first(tx)
 					.await?
 				{
 					match chunk.kind {
 						LogKind::Build => {
-							usage.bytes = (usage.bytes - chunk.bytes).max(0);
+							usage.log_bytes = (usage.log_bytes - chunk.bytes).max(0);
 						}
 						LogKind::Runtime => {
-							let current = usage.runtime_bytes.unwrap_or(0);
-							usage.runtime_bytes = Some((current - chunk.bytes).max(0));
+							usage.runtime_log_bytes =
+								(usage.runtime_log_bytes - chunk.bytes).max(0);
 						}
 					}
 					usage.save(tx).await?;
@@ -913,5 +966,465 @@ mod tests {
 			&cluster_worker,
 			&job(JobKind::BuildServer, acme, &[])
 		));
+	}
+
+	#[tokio::test]
+	async fn sweep_prunes_expired_pairings_and_old_terminal_jobs_and_cascades_metering() {
+		let db = leptoskit_db::testing::sqlite_migrated(crate::MIGRATIONS).await;
+		let now = leptoskit_db::now();
+
+		// 1. Expired pairings past PAIRING_RETENTION (24h) are pruned; recent &
+		// active pairings stay.
+		let old_pairing = crate::tables::NewPairing {
+			code_hash: vec![1; 32],
+			role: WorkerRole::Build,
+			organization_id: None,
+			cluster_id: None,
+			expires_at: now - PAIRING_RETENTION - chrono::TimeDelta::hours(1),
+			used_at: None,
+		}
+		.insert(&db)
+		.await
+		.expect("old pairing");
+		let recent_expired = crate::tables::NewPairing {
+			code_hash: vec![2; 32],
+			role: WorkerRole::Build,
+			organization_id: None,
+			cluster_id: None,
+			expires_at: now - chrono::TimeDelta::hours(1),
+			used_at: None,
+		}
+		.insert(&db)
+		.await
+		.expect("recent expired pairing");
+		let active_pairing = crate::tables::NewPairing {
+			code_hash: vec![3; 32],
+			role: WorkerRole::Build,
+			organization_id: None,
+			cluster_id: None,
+			expires_at: now + chrono::TimeDelta::minutes(10),
+			used_at: None,
+		}
+		.insert(&db)
+		.await
+		.expect("active pairing");
+
+		assert_eq!(sweep_expired_pairings(&db, 100).await.expect("prune"), 1);
+		let remaining_pairings: Vec<Id<Pairing>> = Pairing::query()
+			.all(&db)
+			.await
+			.expect("pairings")
+			.into_iter()
+			.map(|p| p.id)
+			.collect();
+		assert!(!remaining_pairings.contains(&old_pairing.id));
+		assert!(remaining_pairings.contains(&recent_expired.id));
+		assert!(remaining_pairings.contains(&active_pairing.id));
+
+		// 2. Old Done & Abandoned jobs past TERMINAL_JOB_RETENTION (30d) are
+		// pruned; recent terminal jobs and old active/Unknown jobs stay.
+		let org = super::super::organizations::made(&db, "prune-org", "hobby").await;
+		let insert_job = |state: JobState, age_days: i64| {
+			let db = db.clone();
+			let org_id = org.id;
+			async move {
+				let created = now - chrono::TimeDelta::days(age_days);
+				let row = NewJob {
+					kind: JobKind::DestroyEnvironment,
+					state,
+					organization_id: org_id,
+					deployment_id: None,
+					environment_id: None,
+					cluster_id: None,
+					requirements: Json(Vec::new()),
+					input: job(JobKind::DestroyEnvironment, org_id, &[]).input,
+					attempt: 1,
+					max_attempts: 1,
+					cancel_requested: false,
+					worker_id: None,
+					lease_expires_at: None,
+					claimed_at: None,
+					log_bytes: 0,
+					outcome: Json(None),
+					queued_at: created,
+				}
+				.insert(&db)
+				.await
+				.expect("insert job");
+				Job::update()
+					.filter(|r| r.id.eq(row.id))
+					.set(|r| r.created_at, created)
+					.run(&db)
+					.await
+					.expect("age job");
+				row.id
+			}
+		};
+		let old_done = insert_job(JobState::Done, 31).await;
+		let old_abandoned = insert_job(JobState::Abandoned, 31).await;
+		let recent_done = insert_job(JobState::Done, 5).await;
+		let old_unknown = insert_job(JobState::Unknown, 45).await;
+		let old_queued = insert_job(JobState::Queued, 45).await;
+
+		assert_eq!(sweep_terminal_jobs(&db, 100).await.expect("prune jobs"), 2);
+		let remaining_jobs: Vec<Id<Job>> = Job::query()
+			.all(&db)
+			.await
+			.expect("jobs")
+			.into_iter()
+			.map(|j| j.id)
+			.collect();
+		assert!(!remaining_jobs.contains(&old_done));
+		assert!(!remaining_jobs.contains(&old_abandoned));
+		assert!(remaining_jobs.contains(&recent_done));
+		assert!(remaining_jobs.contains(&old_unknown));
+		assert!(remaining_jobs.contains(&old_queued));
+
+		// 3. Deleting an organization cascades to OrgMeteringState (no orphan leak).
+		crate::tables::NewOrgMeteringState {
+			organization_id: org.id,
+			log_bytes: 4096,
+			runtime_log_bytes: 1024,
+			object_storage_metered_at: Some(now),
+			object_storage_carry: 500,
+		}
+		.insert(&db)
+		.await
+		.expect("metering state");
+		let system = db.system("test: delete org");
+		let tx = system.begin().await.expect("tx");
+		leptoskit_auth::organization_rows(&tx)
+			.delete(org.id)
+			.await
+			.expect("delete org");
+		tx.commit().await.expect("commit");
+		assert!(
+			OrgMeteringState::query()
+				.filter(|row| row.organization_id.eq(org.id))
+				.first(&db)
+				.await
+				.expect("query metering")
+				.is_none(),
+			"OrgMeteringState must cascade when its organization is deleted"
+		);
+	}
+
+	#[expect(
+		clippy::too_many_lines,
+		reason = "end-to-end migration backfill test seeds every superseded table before upgrading"
+	)]
+	#[tokio::test]
+	async fn schema_simplification_migration_backfills_existing_rows_losslessly() {
+		use leptoskit_db::Connection as _;
+		use leptoskit_db::Statement;
+		use leptoskit_db::Value;
+
+		let split = crate::MIGRATIONS
+			.iter()
+			.position(|m| m.name.ends_with("_schema_simplification"))
+			.expect("schema_simplification migration present");
+		let db = leptoskit_db::testing::sqlite_migrated(&crate::MIGRATIONS[..split]).await;
+		let ts = "2026-11-15T12:00:00Z";
+
+		let org_a = uuid::Uuid::now_v7();
+		let org_b = uuid::Uuid::now_v7();
+		let orphan_org = uuid::Uuid::now_v7();
+		for (id, slug) in [(org_a, "org-a"), (org_b, "org-b")] {
+			db.execute(Statement {
+				sql: "INSERT INTO auth_organizations \
+				      (id, slug, name, require_sso, require_second_step, created_at, \
+				      updated_at) VALUES (?1, ?2, ?2, 0, 0, ?3, ?3)"
+					.into(),
+				args: vec![
+					Value::Uuid(id),
+					Value::Text(slug.into()),
+					Value::Text(ts.into()),
+				],
+			})
+			.await
+			.expect("insert org");
+		}
+
+		// Waitlist + CloudGrant rows: 1 waiting, 1 waitlisted+granted, 1 standalone grant.
+		let acct_waiting = uuid::Uuid::now_v7();
+		let acct_both = uuid::Uuid::now_v7();
+		let acct_grant_only = uuid::Uuid::now_v7();
+		let wait_id = uuid::Uuid::now_v7();
+		let both_id = uuid::Uuid::now_v7();
+		let grant_only_id = uuid::Uuid::now_v7();
+		db.execute(Statement {
+			sql: "INSERT INTO waitlist_entries (id, account_id, email, joined_at) VALUES (?1, ?2, \
+			      ?3, ?4)"
+				.into(),
+			args: vec![
+				Value::Uuid(wait_id),
+				Value::Uuid(acct_waiting),
+				Value::Text("wait@example.com".into()),
+				Value::Text(ts.into()),
+			],
+		})
+		.await
+		.expect("waitlist 1");
+		db.execute(Statement {
+			sql: "INSERT INTO waitlist_entries (id, account_id, email, joined_at) VALUES (?1, ?2, \
+			      ?3, ?4)"
+				.into(),
+			args: vec![
+				Value::Uuid(both_id),
+				Value::Uuid(acct_both),
+				Value::Text("both@example.com".into()),
+				Value::Text(ts.into()),
+			],
+		})
+		.await
+		.expect("waitlist 2");
+		for (id, acct) in [
+			(uuid::Uuid::now_v7(), acct_both),
+			(grant_only_id, acct_grant_only),
+		] {
+			db.execute(Statement {
+				sql: "INSERT INTO cloud_grants (id, account_id, created_at) VALUES (?1, ?2, ?3)"
+					.into(),
+				args: vec![Value::Uuid(id), Value::Uuid(acct), Value::Text(ts.into())],
+			})
+			.await
+			.expect("cloud grant");
+		}
+
+		// MeterState + LogUsage (including an orphaned log_usage row for a deleted org).
+		db.execute(Statement {
+			sql: "INSERT INTO meter_states (id, organization_id, object_storage_metered_at, \
+			      object_storage_carry, created_at, updated_at) VALUES (?1, ?2, ?3, 777, ?3, ?3)"
+				.into(),
+			args: vec![
+				Value::Uuid(uuid::Uuid::now_v7()),
+				Value::Uuid(org_a),
+				Value::Text(ts.into()),
+			],
+		})
+		.await
+		.expect("meter state");
+		for (org, bytes, runtime) in [
+			(org_a, 1000_i64, Some(250_i64)),
+			(org_b, 500_i64, None),
+			(orphan_org, 9999_i64, Some(100_i64)),
+		] {
+			db.execute(Statement {
+				sql: "INSERT INTO log_usage (id, organization_id, bytes, runtime_bytes) VALUES \
+				      (?1, ?2, ?3, ?4)"
+					.into(),
+				args: vec![
+					Value::Uuid(uuid::Uuid::now_v7()),
+					Value::Uuid(org),
+					Value::Int(bytes),
+					runtime.map_or(Value::Null, Value::Int),
+				],
+			})
+			.await
+			.expect("log usage");
+		}
+
+		// BillingAccounts: org_a is Solana (6 legacy cols); org_b is Stripe with hold + 2 periods.
+		db.execute(Statement {
+			sql: "INSERT INTO billing_accounts (id, organization_id, provider, subscription, \
+			      status, solana_subscriber, solana_plan_pda, solana_delegation_pda, \
+			      solana_authority_pda, solana_mint, solana_tx_signature, subscribed_plan, \
+			      created_at, updated_at) VALUES (?1, ?2, 'solana', NULL, 'active', 'subW', \
+			      'planP', 'delP', 'authP', 'mintM', 'sigS', 'pro', ?3, ?3)"
+				.into(),
+			args: vec![
+				Value::Uuid(uuid::Uuid::now_v7()),
+				Value::Uuid(org_a),
+				Value::Text(ts.into()),
+			],
+		})
+		.await
+		.expect("solana billing account");
+		db.execute(Statement {
+			sql: "INSERT INTO billing_accounts (id, organization_id, provider, customer, \
+			      subscription, status, subscribed_plan, created_at, updated_at) VALUES (?1, ?2, \
+			      'stripe', 'cus_b', 'sub_b', 'active', 'pro', ?3, ?3)"
+				.into(),
+			args: vec![
+				Value::Uuid(uuid::Uuid::now_v7()),
+				Value::Uuid(org_b),
+				Value::Text(ts.into()),
+			],
+		})
+		.await
+		.expect("stripe billing account");
+		db.execute(Statement {
+			sql: "INSERT INTO subscription_reconcile_holds (id, subscription, organization_id, \
+			      created_at) VALUES (?1, 'sub_b', ?2, ?3)"
+				.into(),
+			args: vec![
+				Value::Uuid(uuid::Uuid::now_v7()),
+				Value::Uuid(org_b),
+				Value::Text(ts.into()),
+			],
+		})
+		.await
+		.expect("reconcile hold");
+		for period in ["2026-11", "2026-10"] {
+			db.execute(Statement {
+				sql: "INSERT INTO pending_export_periods (id, organization_id, period, \
+				      created_at) VALUES (?1, ?2, ?3, ?4)"
+					.into(),
+				args: vec![
+					Value::Uuid(uuid::Uuid::now_v7()),
+					Value::Uuid(org_b),
+					Value::Text(period.into()),
+					Value::Text(ts.into()),
+				],
+			})
+			.await
+			.expect("pending period");
+		}
+
+		// MeterExports + PendingMeterExports: 1 existing row + 1 brand-new meter row.
+		db.execute(Statement {
+			sql: "INSERT INTO meter_exports (id, organization_id, period, meter, \
+			      exported_quantity, created_at, updated_at) VALUES (?1, ?2, '2026-11', \
+			      'build_minutes_linux', 40, ?3, ?3)"
+				.into(),
+			args: vec![
+				Value::Uuid(uuid::Uuid::now_v7()),
+				Value::Uuid(org_b),
+				Value::Text(ts.into()),
+			],
+		})
+		.await
+		.expect("meter export");
+		for (meter, id_key, delta, target) in [
+			("build_minutes_linux", "lk:existing", 10_i64, 50_i64),
+			("egress_mb", "lk:new", 25_i64, 25_i64),
+		] {
+			db.execute(Statement {
+				sql: "INSERT INTO pending_meter_exports (id, organization_id, period, meter, \
+				      identifier, delta, target_quantity, event_timestamp, created_at) VALUES \
+				      (?1, ?2, '2026-11', ?3, ?4, ?5, ?6, ?7, ?7)"
+					.into(),
+				args: vec![
+					Value::Uuid(uuid::Uuid::now_v7()),
+					Value::Uuid(org_b),
+					Value::Text(meter.into()),
+					Value::Text(id_key.into()),
+					Value::Int(delta),
+					Value::Int(target),
+					Value::Text(ts.into()),
+				],
+			})
+			.await
+			.expect("pending meter export");
+		}
+
+		// Apply schema_simplification and verify lossless typed deserialization!
+		db.migrate(crate::MIGRATIONS)
+			.await
+			.expect("apply schema_simplification");
+
+		// Verify CloudAdmission
+		let admissions = crate::tables::CloudAdmission::query()
+			.all(&db)
+			.await
+			.expect("admissions");
+		assert_eq!(admissions.len(), 3);
+		let w = admissions
+			.iter()
+			.find(|a| a.account_id.uuid() == acct_waiting)
+			.expect("waiting");
+		assert_eq!(w.id.uuid(), wait_id);
+		assert!(w.waitlist_joined_at.is_some() && w.admitted_at.is_none());
+		let b = admissions
+			.iter()
+			.find(|a| a.account_id.uuid() == acct_both)
+			.expect("both");
+		assert_eq!(b.id.uuid(), both_id);
+		assert!(b.waitlist_joined_at.is_some() && b.admitted_at.is_some());
+		let g = admissions
+			.iter()
+			.find(|a| a.account_id.uuid() == acct_grant_only)
+			.expect("grant only");
+		assert_eq!(g.id.uuid(), grant_only_id);
+		assert!(g.waitlist_joined_at.is_none() && g.admitted_at.is_some());
+
+		// Verify OrgMeteringState (and orphan filtered out)
+		let metering = OrgMeteringState::query().all(&db).await.expect("metering");
+		assert_eq!(metering.len(), 2, "orphaned log_usage row must be dropped");
+		let ma = metering
+			.iter()
+			.find(|m| m.organization_id.uuid() == org_a)
+			.expect("org_a metering");
+		assert_eq!(
+			(ma.log_bytes, ma.runtime_log_bytes, ma.object_storage_carry),
+			(1000, 250, 777)
+		);
+		assert!(ma.object_storage_metered_at.is_some());
+		let mb = metering
+			.iter()
+			.find(|m| m.organization_id.uuid() == org_b)
+			.expect("org_b metering");
+		assert_eq!(
+			(mb.log_bytes, mb.runtime_log_bytes, mb.object_storage_carry),
+			(500, 0, 0)
+		);
+		assert!(mb.object_storage_metered_at.is_none());
+
+		// Verify BillingAccount Solana JSON + Stripe reconcile_held & pending_export_periods
+		let ba_a = crate::tables::BillingAccount::query()
+			.filter(|r| r.organization_id.eq(Id::from_uuid(org_a)))
+			.one(&db)
+			.await
+			.expect("ba_a");
+		assert_eq!(ba_a.subscription.as_deref(), Some("solana:delP"));
+		assert!(!ba_a.reconcile_held);
+		assert_eq!(
+			ba_a.solana.expect("solana json").0,
+			crate::tables::SolanaSubscriptionRecord {
+				subscriber: "subW".into(),
+				plan_pda: "planP".into(),
+				authority_pda: "authP".into(),
+				mint: "mintM".into(),
+				tx_signature: Some("sigS".into()),
+			}
+		);
+		let ba_b = crate::tables::BillingAccount::query()
+			.filter(|r| r.organization_id.eq(Id::from_uuid(org_b)))
+			.one(&db)
+			.await
+			.expect("ba_b");
+		assert!(ba_b.reconcile_held);
+		assert_eq!(
+			ba_b.pending_export_periods.expect("periods").0,
+			vec!["2026-10".to_owned(), "2026-11".to_owned()]
+		);
+
+		// Verify MeterExport.pending backfill (both merged existing + inserted new)
+		let exports = crate::tables::MeterExport::query()
+			.filter(|r| r.organization_id.eq(Id::from_uuid(org_b)))
+			.all(&db)
+			.await
+			.expect("exports");
+		assert_eq!(exports.len(), 2);
+		let ex_existing = exports
+			.iter()
+			.find(|e| e.meter == "build_minutes_linux")
+			.expect("existing meter");
+		assert_eq!(ex_existing.exported_quantity, 40);
+		let p1 = ex_existing.pending.as_ref().expect("pending 1").0.clone();
+		assert_eq!(
+			(p1.identifier.as_str(), p1.delta, p1.target_quantity),
+			("lk:existing", 10, 50)
+		);
+		let ex_new = exports
+			.iter()
+			.find(|e| e.meter == "egress_mb")
+			.expect("new meter");
+		assert_eq!(ex_new.exported_quantity, 0);
+		let p2 = ex_new.pending.as_ref().expect("pending 2").0.clone();
+		assert_eq!(
+			(p2.identifier.as_str(), p2.delta, p2.target_quantity),
+			("lk:new", 25, 25)
+		);
 	}
 }

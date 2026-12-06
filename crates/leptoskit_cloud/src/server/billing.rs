@@ -57,8 +57,6 @@ use crate::tables::Job;
 use crate::tables::MeterExport;
 use crate::tables::NewBillingAccount;
 use crate::tables::PaymentEvent;
-use crate::tables::PendingExportPeriod;
-use crate::tables::PendingMeterExport;
 use crate::tables::Placement;
 use crate::tables::Project;
 use crate::workers::RuntimeValue;
@@ -308,7 +306,7 @@ fn bill(catalogue: &Catalogue, plan: &Plan, mut usage: Usage, basis: CapBasis) -
 ///
 /// - `recorded_overage` sums Stripe metered exports (`meter_exports`, priced
 ///   through `catalogue`, net of the subscribed plan's included usage) and
-///   recorded Solana collection receipts (`payment_events.collection_overage_minor`).
+///   recorded Solana collection receipts (`payment_events.collection_terms`).
 /// - For a past period with recorded Solana collection receipts, `plan_price`
 ///   comes from the recorded base amount; otherwise it is the plan charge
 ///   currently in force (marked `estimated = true` for past periods).
@@ -356,24 +354,25 @@ async fn charge(
 	let recorded_stripe_overage = recorded_stripe_gross.saturating_sub(stripe_included);
 
 	let collections = PaymentEvent::query()
-		.filter(|row| row.organization_id.eq(organization) & row.collection_period.eq(period))
+		.filter(|row| row.organization_id.eq(organization) & row.collection_terms.is_not_null())
 		.all(db)
 		.await?;
 	let mut recorded_solana_overage = 0_u64;
 	let mut recorded_solana_base = 0_u64;
 	let mut has_solana_base = false;
 	for row in &collections {
-		let overage = row
-			.collection_overage_minor
-			.and_then(|value| u64::try_from(value).ok())
-			.unwrap_or(0);
-		recorded_solana_overage = recorded_solana_overage.saturating_add(overage);
-		if let Some(terms) = &row.collection_terms {
-			let total_minor = terms.0.intent.amount_atomic / terms.0.quote.atomic_per_minor.get();
-			let base_minor = total_minor.saturating_sub(overage);
-			recorded_solana_base = recorded_solana_base.saturating_add(base_minor);
-			has_solana_base = true;
+		let Some(terms) = &row.collection_terms else {
+			continue;
+		};
+		if terms.0.intent.billing_period != period {
+			continue;
 		}
+		let overage = terms.0.intent.overage_minor;
+		recorded_solana_overage = recorded_solana_overage.saturating_add(overage);
+		let total_minor = terms.0.intent.amount_atomic / terms.0.quote.atomic_per_minor.get();
+		let base_minor = total_minor.saturating_sub(overage);
+		recorded_solana_base = recorded_solana_base.saturating_add(base_minor);
+		has_solana_base = true;
 	}
 
 	let recorded_overage = recorded_stripe_overage.saturating_add(recorded_solana_overage);
@@ -398,16 +397,11 @@ async fn charge(
 	let has_pending_exports = if is_current {
 		false
 	} else {
-		PendingMeterExport::query()
-			.filter(|row| row.organization_id.eq(organization) & row.period.eq(period))
-			.first(db)
-			.await?
-			.is_some()
-			|| PendingExportPeriod::query()
-				.filter(|row| row.organization_id.eq(organization) & row.period.eq(period))
-				.first(db)
-				.await?
-				.is_some()
+		meter_exports.iter().any(|row| row.pending.is_some())
+			|| account
+				.as_ref()
+				.and_then(|row| row.pending_export_periods.as_ref())
+				.is_some_and(|periods| periods.0.iter().any(|p| p == period))
 	};
 	let can_bill_new_overage = paying.is_some()
 		&& !held_grant_in_period
@@ -621,13 +615,10 @@ pub(crate) async fn set_spend_cap(
 			period_end: None,
 			cancel_at_period_end: None,
 			provider: None,
-			solana_subscriber: None,
-			solana_plan_pda: None,
-			solana_delegation_pda: None,
-			solana_authority_pda: None,
-			solana_mint: None,
-			solana_tx_signature: None,
+			solana: None,
 			subscribed_plan: None,
+			reconcile_held: false,
+			pending_export_periods: None,
 		}
 		.insert(cx.tx())
 		.await?;
@@ -1269,7 +1260,6 @@ async fn queue_suspend_in_tx(
 	}
 
 	placement.suspended_reason = Some(reason.as_str().to_owned());
-	placement.suspended_at = Some(leptoskit_db::now());
 	placement.save(tx).await?;
 
 	let env_ref = deployments::environment_ref(organization, project, environment);
@@ -1516,7 +1506,6 @@ pub(crate) async fn resume_eligible_for_organization(
 			continue;
 		}
 		placement.suspended_reason = None;
-		placement.suspended_at = None;
 		placement.save(tx).await?;
 		audit::record_organization_system(
 			tx,
@@ -1532,8 +1521,8 @@ pub(crate) async fn resume_eligible_for_organization(
 	Ok(resumed)
 }
 
-/// Clears `suspended_reason` / `suspended_at` if a `SuspendEnvironment` job
-/// failed, so the next sweeper pass can retry enforcing the limit.
+/// Clears `suspended_reason` if a `SuspendEnvironment` job failed, so the next
+/// sweeper pass can retry enforcing the limit.
 ///
 /// # Errors
 ///
@@ -1548,7 +1537,6 @@ pub(crate) async fn suspend_failed(tx: &Tx, job: &Job) -> rpc::Result<()> {
 		.await?
 	{
 		placement.suspended_reason = None;
-		placement.suspended_at = None;
 		placement.save(tx).await?;
 	}
 	Ok(())
@@ -1778,7 +1766,8 @@ async fn update_suspended_reason(
 			if let Some(mut row) = Placement::query()
 				.filter(|p| p.id.eq(placement_id) & p.removing.eq(false))
 				.first(tx)
-				.await? && row.suspended_reason.is_some()
+				.await?
+				&& row.suspended_reason.is_some()
 			{
 				row.suspended_reason = Some(target.to_owned());
 				row.save(tx).await?;
@@ -1963,7 +1952,6 @@ pub(crate) async fn try_resume_placement(
 			}
 
 			placement.suspended_reason = None;
-			placement.suspended_at = None;
 			placement.save(tx).await?;
 
 			audit::record_organization_system(
@@ -2110,7 +2098,8 @@ async fn try_hibernate_placement(
 			if let Some(status) = crate::tables::StatusReport::query()
 				.filter(|row| row.environment_id.eq(env_id))
 				.first(tx)
-				.await? && status_has_running_replicas(&status)
+				.await?
+				&& status_has_running_replicas(&status)
 			{
 				return Ok(false);
 			}
@@ -2350,13 +2339,10 @@ mod tests {
 			period_end: None,
 			cancel_at_period_end: None,
 			provider: Some("solana".to_owned()),
-			solana_subscriber: None,
-			solana_plan_pda: None,
-			solana_delegation_pda: None,
-			solana_authority_pda: None,
-			solana_mint: None,
-			solana_tx_signature: None,
+			solana: None,
 			subscribed_plan: Some("pro".to_owned()),
+			reconcile_held: false,
+			pending_export_periods: None,
 		}
 		.insert(&system)
 		.await
@@ -2526,13 +2512,10 @@ mod tests {
 			period_end: None,
 			cancel_at_period_end: None,
 			provider: Some("solana".to_owned()),
-			solana_subscriber: None,
-			solana_plan_pda: None,
-			solana_delegation_pda: None,
-			solana_authority_pda: None,
-			solana_mint: None,
-			solana_tx_signature: None,
+			solana: None,
 			subscribed_plan: Some("pro".to_owned()),
+			reconcile_held: false,
+			pending_export_periods: None,
 		}
 		.insert(&db)
 		.await
@@ -2560,6 +2543,7 @@ mod tests {
 			period: "2026-11".to_owned(),
 			meter: Meter::LinuxBuildMinutes.code().to_owned(),
 			exported_quantity: 35,
+			pending: None,
 		}
 		.insert(&db)
 		.await

@@ -477,7 +477,6 @@ async fn place(
 		migrations: Json(Vec::new()),
 		schema_uncertain: false,
 		suspended_reason: None,
-		suspended_at: None,
 	}
 	.insert(tx)
 	.await?;
@@ -2966,7 +2965,6 @@ pub(crate) async fn wake_environment(
 	}
 
 	placement.suspended_reason = None;
-	placement.suspended_at = None;
 	placement.save(cx.tx()).await?;
 
 	audit::record(
@@ -3154,7 +3152,6 @@ pub(crate) async fn release_finished(
 
 			// A newly applied release wakes any previously suspended placement.
 			placement.suspended_reason = None;
-			placement.suspended_at = None;
 
 			if changing.row.rollback_of.is_none() {
 				if let Some(build) = changing.row.build.0.as_ref() {
@@ -3171,7 +3168,8 @@ pub(crate) async fn release_finished(
 				if let Some(mut env_row) = Environment::query()
 					.filter(|row| row.id.eq(environment_id))
 					.first(tx)
-					.await? && (env_row.scale_differs || env_row.scale.0 != deployed_scale)
+					.await?
+					&& (env_row.scale_differs || env_row.scale.0 != deployed_scale)
 				{
 					env_row.scale = Json(deployed_scale);
 					env_row.scale_differs = false;

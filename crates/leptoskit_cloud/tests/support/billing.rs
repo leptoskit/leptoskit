@@ -194,13 +194,10 @@ pub async fn put_on(shop: &Shop<'_>, plan: &str) {
 				period_end: None,
 				cancel_at_period_end: None,
 				provider: None,
-				solana_subscriber: None,
-				solana_plan_pda: None,
-				solana_delegation_pda: None,
-				solana_authority_pda: None,
-				solana_mint: None,
-				solana_tx_signature: None,
+				solana: None,
 				subscribed_plan: Some(plan.to_owned()),
+				reconcile_held: false,
+				pending_export_periods: None,
 			}
 			.insert(&system)
 			.await
@@ -629,7 +626,7 @@ pub fn full_catalogue() -> Catalogue {
 pub async fn all_resources_are_metered_across_reports_and_sweeps(app: &App) {
 	use leptoskit_cloud::pricing::SECONDS_PER_MONTH;
 	use leptoskit_cloud::tables::Domain;
-	use leptoskit_cloud::tables::MeterState;
+	use leptoskit_cloud::tables::OrgMeteringState;
 	use leptoskit_cloud::tables::SourceArchive;
 
 	let shop = Shop::open(app).await;
@@ -740,19 +737,19 @@ pub async fn all_resources_are_metered_across_reports_and_sweeps(app: &App) {
 	shop.sweep().await;
 	assert_eq!(quantity(&usage(&shop).await, "custom_hostname_months"), 2);
 
-	// Grow the stored archive size to 10 MB and age MeterState by 1 month to
-	// verify object storage proration + minimum tick throttle.
+	// Grow the stored archive size to 10 MB and age OrgMeteringState by 1 month
+	// to verify object storage proration + minimum tick throttle.
 	SourceArchive::update()
 		.filter(|row| row.id.is_not_null())
 		.set(|row| row.size, 10_000_000_i64)
 		.run(&app.system())
 		.await
 		.expect("grow archive size");
-	MeterState::update()
+	OrgMeteringState::update()
 		.filter(|row| row.id.is_not_null())
 		.set(
 			|row| row.object_storage_metered_at,
-			leptoskit_db::now() - chrono::TimeDelta::seconds(SECONDS_PER_MONTH.cast_signed()),
+			Some(leptoskit_db::now() - chrono::TimeDelta::seconds(SECONDS_PER_MONTH.cast_signed())),
 		)
 		.run(&app.system())
 		.await
@@ -890,7 +887,6 @@ pub async fn spend_cap_automatically_sleeps_and_resumes_environments(app: &App) 
 		placement.suspended_reason.as_deref(),
 		Some("spend_cap_reached")
 	);
-	assert!(placement.suspended_at.is_some());
 
 	let suspend_job = shop.cluster.take().await;
 	assert_eq!(suspend_job["input"]["kind"], "suspend_environment");
@@ -926,7 +922,6 @@ pub async fn spend_cap_automatically_sleeps_and_resumes_environments(app: &App) 
 		.expect("placement")
 		.expect("placement exists");
 	assert_eq!(placement.suspended_reason, None);
-	assert_eq!(placement.suspended_at, None);
 
 	let resume_job = shop.cluster.take().await;
 	assert_eq!(resume_job["input"]["kind"], "release");
@@ -1184,7 +1179,6 @@ pub async fn idle_hibernation_hibernates_old_sleeping_environments_and_wakes_cle
 		prod_placement.suspended_reason.as_deref(),
 		Some("idle_hibernation")
 	);
-	assert!(prod_placement.suspended_at.is_some());
 	assert!(
 		Deployment::query()
 			.filter(|row| row.live_environment.eq(Some(prod_env_id)))

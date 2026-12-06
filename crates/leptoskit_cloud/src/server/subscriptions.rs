@@ -24,6 +24,7 @@ use leptoskit_axum::axum::extract::State;
 use leptoskit_axum::axum::http::HeaderMap;
 use leptoskit_axum::axum::http::StatusCode;
 use leptoskit_db::Id;
+use leptoskit_db::Json;
 use leptoskit_rpc as rpc;
 use serde::Deserialize;
 use serde::Serialize;
@@ -73,13 +74,9 @@ use crate::tables::MeterExport;
 use crate::tables::NewBillingAccount;
 use crate::tables::NewMeterExport;
 use crate::tables::NewPaymentEvent;
-use crate::tables::NewPendingExportPeriod;
-use crate::tables::NewPendingMeterExport;
-use crate::tables::NewSubscriptionReconcileHold;
 use crate::tables::PaymentEvent;
-use crate::tables::PendingExportPeriod;
-use crate::tables::PendingMeterExport;
-use crate::tables::SubscriptionReconcileHold;
+use crate::tables::PendingMeterEvent;
+use crate::tables::SolanaSubscriptionRecord;
 
 /// Where the payment provider sends its events.
 pub const STRIPE_WEBHOOK_PATH: &str = "/webhooks/stripe";
@@ -173,15 +170,23 @@ fn solana_sold(services: &Services, config: &SolanaPaymentsConfig) -> Vec<Solana
 		.collect()
 }
 
+pub(crate) fn solana_subscription_ref(delegation_pda: &str) -> String {
+	format!("solana:{delegation_pda}")
+}
+
+pub(crate) fn solana_delegation_pda(account: &BillingAccount) -> Option<&str> {
+	account
+		.subscription
+		.as_deref()
+		.and_then(|sub| sub.strip_prefix("solana:"))
+}
+
 fn solana_info(services: &Services, account: &BillingAccount) -> Option<SolanaSubscriptionInfo> {
 	if provider_of(account) != Some(BillingProvider::Solana) {
 		return None;
 	}
-	let subscriber = account.solana_subscriber.clone()?;
-	let plan_pda = account.solana_plan_pda.clone()?;
-	let delegation_pda = account.solana_delegation_pda.clone()?;
-	let authority_pda = account.solana_authority_pda.clone()?;
-	let mint = account.solana_mint.clone()?;
+	let solana = &account.solana.as_ref()?.0;
+	let delegation_pda = solana_delegation_pda(account)?.to_owned();
 	let (cluster, program_id) = match &services.shipping().solana_payments {
 		Some(config) => (config.cluster.clone(), config.program_id.to_string()),
 		None => (String::new(), SUBSCRIPTIONS_PROGRAM_ID.to_owned()),
@@ -189,12 +194,12 @@ fn solana_info(services: &Services, account: &BillingAccount) -> Option<SolanaSu
 	Some(SolanaSubscriptionInfo {
 		cluster,
 		program_id,
-		subscriber,
-		plan_pda,
+		subscriber: solana.subscriber.clone(),
+		plan_pda: solana.plan_pda.clone(),
 		delegation_pda,
-		authority_pda,
-		mint,
-		tx_signature: account.solana_tx_signature.clone(),
+		authority_pda: solana.authority_pda.clone(),
+		mint: solana.mint.clone(),
+		tx_signature: solana.tx_signature.clone(),
 	})
 }
 
@@ -362,13 +367,10 @@ async fn start_checkout(cx: &rpc::MutationCx, args: StartCheckout) -> rpc::Resul
 					period_end: None,
 					cancel_at_period_end: None,
 					provider: None,
-					solana_subscriber: None,
-					solana_plan_pda: None,
-					solana_delegation_pda: None,
-					solana_authority_pda: None,
-					solana_mint: None,
-					solana_tx_signature: None,
+					solana: None,
 					subscribed_plan: None,
+					reconcile_held: false,
+					pending_export_periods: None,
 				})
 				.insert(cx.tx())
 				.await
@@ -702,17 +704,6 @@ pub(crate) async fn clamp_cap_to_plan(
 	Ok(())
 }
 
-async fn clear_reconcile_hold(
-	tx: &leptoskit_db::Tx,
-	subscription: &str,
-) -> leptoskit_db::Result<()> {
-	SubscriptionReconcileHold::query()
-		.filter(|row| row.subscription.eq(subscription))
-		.delete(tx)
-		.await?;
-	Ok(())
-}
-
 /// Makes the organisation whose customer `subscription` belongs to follow
 /// it, and answers `(organization, woke_cluster_workers)`.
 ///
@@ -728,7 +719,6 @@ async fn apply(
 	config: &PaymentsConfig,
 	subscription: &Subscription,
 ) -> rpc::Result<(Option<Id<Organization>>, bool)> {
-	clear_reconcile_hold(tx, &subscription.id).await?;
 	let customer = subscription.customer.as_str();
 	let Some(mut account) = BillingAccount::query()
 		.filter(|row| row.customer.eq(customer))
@@ -780,12 +770,8 @@ async fn apply(
 	account.status = Some(subscription.status.code().to_owned());
 	account.period_end = subscription.period_end;
 	account.cancel_at_period_end = Some(subscription.cancel_at_period_end);
-	account.solana_subscriber = None;
-	account.solana_plan_pda = None;
-	account.solana_delegation_pda = None;
-	account.solana_authority_pda = None;
-	account.solana_mint = None;
-	account.solana_tx_signature = None;
+	account.solana = None;
+	account.reconcile_held = false;
 
 	// A status that neither keeps a plan nor is over, such as a first
 	// payment still being made, and a price nobody knows, change nothing.
@@ -940,7 +926,7 @@ const RECONCILE_AT_ONCE: usize = 8;
 /// starts it as it starts. Accounts are read a page at a time and asked
 /// about [`RECONCILE_AT_ONCE`] at a time, each at most [`FOLLOW_ROUNDS`]
 /// times. If the provider fails for a subscription, a database-backed hold
-/// (`subscription_reconcile_holds`) keeps it out of metered export across
+/// (`billing_accounts.reconcile_held`) keeps it out of metered export across
 /// sweeps and leader handoffs until a provider refresh succeeds in [`apply`].
 pub(crate) async fn reconcile_at_start(services: &Services) {
 	services
@@ -965,18 +951,12 @@ async fn hold_reconcile(
 	jobs::serializable(db, move |tx| {
 		let subscription = subscription.clone();
 		Box::pin(async move {
-			let exists = SubscriptionReconcileHold::query()
-				.filter(|row| row.subscription.eq(subscription.as_str()))
-				.first(tx)
-				.await?
-				.is_some();
-			if !exists {
-				NewSubscriptionReconcileHold {
-					subscription,
-					organization_id,
-				}
-				.insert(tx)
-				.await?;
+			if let Some(mut acct) = account(tx, organization_id).await?
+				&& acct.subscription.as_deref() == Some(subscription.as_str())
+				&& !acct.reconcile_held
+			{
+				acct.reconcile_held = true;
+				acct.save(tx).await?;
 			}
 			Ok(())
 		})
@@ -984,52 +964,61 @@ async fn hold_reconcile(
 	.await
 }
 
-/// Retries every database-backed [`SubscriptionReconcileHold`]. Holds whose
-/// subscription is no longer an active Stripe subscription are pruned; active
-/// ones are queried from the provider and cleared atomically inside [`apply`].
+async fn clear_reconcile_hold(
+	db: &leptoskit_db::Db,
+	organization_id: Id<Organization>,
+) -> rpc::Result<()> {
+	jobs::serializable(db, move |tx| {
+		Box::pin(async move {
+			if let Some(mut row) = account(tx, organization_id).await?
+				&& row.reconcile_held
+			{
+				row.reconcile_held = false;
+				row.save(tx).await?;
+			}
+			Ok(())
+		})
+	})
+	.await
+}
+
+/// Retries every [`BillingAccount`] with `reconcile_held = true`. Accounts
+/// whose subscription is no longer an active Stripe subscription have their
+/// hold cleared; active ones are queried from the provider and cleared
+/// atomically inside [`apply`].
 async fn retry_reconcile_holds(services: &Services, config: &PaymentsConfig) -> rpc::Result<u32> {
 	let db = services.db();
-	let mut cursor: Option<Id<SubscriptionReconcileHold>> = None;
+	let mut cursor: Option<Id<BillingAccount>> = None;
 	let mut asked = 0_u32;
 
 	loop {
-		let holds = SubscriptionReconcileHold::query()
-			.filter(|row| match cursor {
-				Some(after) => row.id.gt(after),
-				None => row.subscription.is_not_null(),
+		let held = BillingAccount::query()
+			.filter(|row| {
+				let is_held = row.reconcile_held.eq(true);
+				match cursor {
+					Some(after) => is_held & row.id.gt(after),
+					None => is_held,
+				}
 			})
 			.order_by(|row| row.id.asc())
 			.limit(EXPORT_CHUNK as u64)
 			.all(db)
 			.await?;
-		let page_len = holds.len();
-		if holds.is_empty() {
+		let page_len = held.len();
+		if held.is_empty() {
 			break;
 		}
-		cursor = holds.last().map(|row| row.id);
+		cursor = held.last().map(|row| row.id);
 
-		for hold in holds {
-			let still_active_stripe =
-				account(db, hold.organization_id)
-					.await?
-					.is_some_and(|acct| {
-						provider_of(&acct) != Some(BillingProvider::Solana)
-							&& plans::pays(&acct)
-							&& acct.subscription.as_deref() == Some(hold.subscription.as_str())
-					});
-			if !still_active_stripe {
-				let sub = hold.subscription.clone();
-				jobs::serializable(db, move |tx| {
-					let sub = sub.clone();
-					Box::pin(async move {
-						clear_reconcile_hold(tx, &sub).await?;
-						Ok(())
-					})
-				})
-				.await?;
+		for acct in held {
+			let active_stripe_sub = acct.subscription.as_deref().filter(|_| {
+				provider_of(&acct) != Some(BillingProvider::Solana) && plans::pays(&acct)
+			});
+			let Some(subscription) = active_stripe_sub else {
+				clear_reconcile_hold(db, acct.organization_id).await?;
 				continue;
-			}
-			follow(services, config, &hold.subscription, None).await;
+			};
+			follow(services, config, subscription, None).await;
 			asked = asked.saturating_add(1);
 		}
 
@@ -1039,34 +1028,6 @@ async fn retry_reconcile_holds(services: &Services, config: &PaymentsConfig) -> 
 	}
 
 	Ok(asked)
-}
-
-async fn load_held_orgs(db: &leptoskit_db::Db) -> leptoskit_db::Result<HashSet<Id<Organization>>> {
-	let mut held = HashSet::new();
-	let mut cursor: Option<Id<SubscriptionReconcileHold>> = None;
-	loop {
-		let rows = SubscriptionReconcileHold::query()
-			.filter(|row| match cursor {
-				Some(after) => row.id.gt(after),
-				None => row.subscription.is_not_null(),
-			})
-			.order_by(|row| row.id.asc())
-			.limit(EXPORT_CHUNK as u64)
-			.all(db)
-			.await?;
-		let page_len = rows.len();
-		if rows.is_empty() {
-			break;
-		}
-		cursor = rows.last().map(|row| row.id);
-		for row in rows {
-			held.insert(row.organization_id);
-		}
-		if page_len < EXPORT_CHUNK {
-			break;
-		}
-	}
-	Ok(held)
 }
 
 /// [`reconcile_at_start`]'s pass. Answers how many subscriptions it asked
@@ -1162,13 +1123,13 @@ fn period_event_timestamp(period: &str, now: leptoskit_db::Timestamp) -> leptosk
 /// Exports billable monthly usage beyond each paid plan's allowances to the
 /// payment provider's Billing Meter Events API.
 ///
-/// Every event is persisted to `pending_meter_exports` before calling the
+/// Every event is persisted to `meter_exports.pending` before calling the
 /// provider and retried with the exact same idempotency identifier, delta, and
 /// timestamp until confirmed, so a lost acknowledgement or crash never
 /// double-bills. Failed or held accounts carry their original period in
-/// `pending_export_periods` so UTC midnight rollovers never lose a charge, and
-/// `subscription_reconcile_holds` keeps unreconciled subscriptions held across
-/// leader handoffs.
+/// `billing_accounts.pending_export_periods` so UTC midnight rollovers never
+/// lose a charge, and `billing_accounts.reconcile_held` keeps unreconciled
+/// subscriptions held across leader handoffs.
 ///
 /// # Errors
 ///
@@ -1181,7 +1142,7 @@ pub(crate) async fn export_metered_usage(services: &Services) -> rpc::Result<u32
 
 /// [`export_metered_usage`] for `month` (`YYYY-MM`), the month an export
 /// that began at `now` bills, plus any earlier carry-over periods persisted in
-/// `pending_meter_exports` or `pending_export_periods`.
+/// `meter_exports.pending` or `billing_accounts.pending_export_periods`.
 ///
 /// # Errors
 ///
@@ -1207,7 +1168,6 @@ pub(crate) async fn export_month(
 	retry_reconcile_holds(services, config).await?;
 
 	let db = services.db();
-	let held_orgs = load_held_orgs(db).await?;
 	let mut exported = 0_u32;
 
 	// First drain any prior periods that carried over due to a reconcile hold,
@@ -1221,8 +1181,6 @@ pub(crate) async fn export_month(
 				.all(db)
 				.await?;
 			let granted = plans::held_grant(db, chunk, &carry_period).await?;
-			let seen: HashSet<Id<Organization>> =
-				accounts.iter().map(|acct| acct.organization_id).collect();
 			for account in accounts {
 				let ctx = ExportContext {
 					db,
@@ -1231,14 +1189,8 @@ pub(crate) async fn export_month(
 					period: &carry_period,
 					now,
 					granted: &granted,
-					held_orgs: &held_orgs,
 				};
 				exported += export_account_for_period(&ctx, &account).await?;
-			}
-			for org_id in chunk {
-				if !seen.contains(org_id) {
-					clear_pending_export_period(db, *org_id, &carry_period).await?;
-				}
 			}
 		}
 	}
@@ -1279,7 +1231,6 @@ pub(crate) async fn export_month(
 				period: month,
 				now,
 				granted: &granted,
-				held_orgs: &held_orgs,
 			};
 			exported += export_account_for_period(&ctx, &account).await?;
 		}
@@ -1299,7 +1250,6 @@ struct ExportContext<'a> {
 	period: &'a str,
 	now: leptoskit_db::Timestamp,
 	granted: &'a HashSet<Id<Organization>>,
-	held_orgs: &'a HashSet<Id<Organization>>,
 }
 
 async fn load_carryover_orgs_by_period(
@@ -1308,12 +1258,15 @@ async fn load_carryover_orgs_by_period(
 ) -> leptoskit_db::Result<BTreeMap<String, BTreeSet<Id<Organization>>>> {
 	let mut periods: BTreeMap<String, BTreeSet<Id<Organization>>> = BTreeMap::new();
 
-	let mut pending_cursor: Option<Id<PendingMeterExport>> = None;
+	let mut pending_cursor: Option<Id<MeterExport>> = None;
 	loop {
-		let rows = PendingMeterExport::query()
-			.filter(|row| match pending_cursor {
-				Some(after) => row.period.ne(current_month) & row.id.gt(after),
-				None => row.period.ne(current_month),
+		let rows = MeterExport::query()
+			.filter(|row| {
+				let carryover = row.pending.is_not_null() & row.period.ne(current_month);
+				match pending_cursor {
+					Some(after) => carryover & row.id.gt(after),
+					None => carryover,
+				}
 			})
 			.order_by(|row| row.id.asc())
 			.limit(EXPORT_CHUNK as u64)
@@ -1335,12 +1288,15 @@ async fn load_carryover_orgs_by_period(
 		}
 	}
 
-	let mut period_cursor: Option<Id<PendingExportPeriod>> = None;
+	let mut period_cursor: Option<Id<BillingAccount>> = None;
 	loop {
-		let rows = PendingExportPeriod::query()
-			.filter(|row| match period_cursor {
-				Some(after) => row.period.ne(current_month) & row.id.gt(after),
-				None => row.period.ne(current_month),
+		let rows = BillingAccount::query()
+			.filter(|row| {
+				let with_periods = row.pending_export_periods.is_not_null();
+				match period_cursor {
+					Some(after) => with_periods & row.id.gt(after),
+					None => with_periods,
+				}
 			})
 			.order_by(|row| row.id.asc())
 			.limit(EXPORT_CHUNK as u64)
@@ -1352,10 +1308,16 @@ async fn load_carryover_orgs_by_period(
 		}
 		period_cursor = rows.last().map(|row| row.id);
 		for row in rows {
-			periods
-				.entry(row.period)
-				.or_default()
-				.insert(row.organization_id);
+			if let Some(Json(pending_periods)) = row.pending_export_periods {
+				for period in pending_periods {
+					if period != current_month {
+						periods
+							.entry(period)
+							.or_default()
+							.insert(row.organization_id);
+					}
+				}
+			}
 		}
 		if page_len < EXPORT_CHUNK {
 			break;
@@ -1369,20 +1331,28 @@ async fn drain_pending_meter_exports(
 	ctx: &ExportContext<'_>,
 	org_id: Id<Organization>,
 	customer: &str,
-	pending_rows: Vec<PendingMeterExport>,
+	pending_rows: Vec<(String, PendingMeterEvent)>,
+	previous_exports: &mut HashMap<String, u64>,
 ) -> rpc::Result<(u32, bool, HashSet<String>)> {
 	let mut exported = 0_u32;
 	let mut any_failed = false;
 	let mut still_pending: HashSet<String> = HashSet::new();
 
-	for pending in pending_rows {
-		let Some(event_name) = ctx.config.meter_events.get(&pending.meter) else {
-			still_pending.insert(pending.meter);
+	for (meter, pending) in pending_rows {
+		let Some(event_name) = ctx.config.meter_events.get(&meter) else {
+			still_pending.insert(meter);
 			continue;
 		};
 		let delta = u64::try_from(pending.delta.max(0)).unwrap_or(0);
 		if delta == 0 {
-			confirm_pending_meter_export(ctx.db, &pending).await?;
+			confirm_pending_meter_export(
+				ctx.db,
+				org_id,
+				ctx.period,
+				&meter,
+				pending.target_quantity,
+			)
+			.await?;
 			continue;
 		}
 		match ctx
@@ -1398,19 +1368,31 @@ async fn drain_pending_meter_exports(
 			.await
 		{
 			Ok(()) => {
-				confirm_pending_meter_export(ctx.db, &pending).await?;
+				confirm_pending_meter_export(
+					ctx.db,
+					org_id,
+					ctx.period,
+					&meter,
+					pending.target_quantity,
+				)
+				.await?;
+				let confirmed = u64::try_from(pending.target_quantity.max(0)).unwrap_or(0);
+				previous_exports
+					.entry(meter)
+					.and_modify(|existing| *existing = (*existing).max(confirmed))
+					.or_insert(confirmed);
 				exported += 1;
 			}
 			Err(error) => {
 				any_failed = true;
-				still_pending.insert(pending.meter.clone());
+				still_pending.insert(meter.clone());
 				record_pending_export_period(ctx.db, org_id, ctx.period).await?;
 				eprintln!(
 					"leptoskit-cloud: metered usage export retry failed for org {} period {} \
 					 meter {}: {error}",
 					org_id.uuid(),
 					ctx.period,
-					pending.meter
+					meter
 				);
 			}
 		}
@@ -1424,6 +1406,7 @@ async fn export_new_meter_deltas(
 	org_id: Id<Organization>,
 	customer: &str,
 	plan: &crate::pricing::Plan,
+	previous_exports: &HashMap<String, u64>,
 	still_pending: &HashSet<String>,
 ) -> rpc::Result<(u32, bool)> {
 	let usage_rows = metering::rows(ctx.db, org_id, ctx.period).await?;
@@ -1432,18 +1415,6 @@ async fn export_new_meter_deltas(
 	}
 
 	let usage = metering::total(&usage_rows);
-	let previous_exports: HashMap<String, u64> = MeterExport::query()
-		.filter(|row| row.organization_id.eq(org_id) & row.period.eq(ctx.period))
-		.all(ctx.db)
-		.await?
-		.into_iter()
-		.map(|row| {
-			(
-				row.meter,
-				u64::try_from(row.exported_quantity.max(0)).unwrap_or(0),
-			)
-		})
-		.collect();
 	let event_timestamp = period_event_timestamp(ctx.period, ctx.now);
 	let mut exported = 0_u32;
 	let mut any_failed = false;
@@ -1492,7 +1463,14 @@ async fn export_new_meter_deltas(
 			.await
 		{
 			Ok(()) => {
-				confirm_pending_meter_export(ctx.db, &pending).await?;
+				confirm_pending_meter_export(
+					ctx.db,
+					org_id,
+					ctx.period,
+					meter_code,
+					pending.target_quantity,
+				)
+				.await?;
 				exported += 1;
 			}
 			Err(error) => {
@@ -1511,29 +1489,51 @@ async fn export_new_meter_deltas(
 	Ok((exported, any_failed))
 }
 
+fn has_pending_export_period(account: &BillingAccount, period: &str) -> bool {
+	account
+		.pending_export_periods
+		.as_ref()
+		.is_some_and(|periods| periods.0.iter().any(|p| p == period))
+}
+
 async fn export_account_for_period(
 	ctx: &ExportContext<'_>,
 	account: &BillingAccount,
 ) -> rpc::Result<u32> {
 	let org_id = account.organization_id;
 	if provider_of(account) == Some(BillingProvider::Solana) {
-		clear_pending_export_period(ctx.db, org_id, ctx.period).await?;
+		if has_pending_export_period(account, ctx.period) {
+			clear_pending_export_period(ctx.db, org_id, ctx.period).await?;
+		}
 		return Ok(0);
 	}
 	let Some(customer) = account.customer.as_deref() else {
-		clear_pending_export_period(ctx.db, org_id, ctx.period).await?;
+		if has_pending_export_period(account, ctx.period) {
+			clear_pending_export_period(ctx.db, org_id, ctx.period).await?;
+		}
 		return Ok(0);
 	};
 
-	let pending_rows = PendingMeterExport::query()
+	let meter_exports = MeterExport::query()
 		.filter(|row| row.organization_id.eq(org_id) & row.period.eq(ctx.period))
 		.all(ctx.db)
 		.await?;
+	let mut previous_exports: HashMap<String, u64> = HashMap::with_capacity(meter_exports.len());
+	let mut pending_rows: Vec<(String, PendingMeterEvent)> = Vec::new();
+	for row in meter_exports {
+		previous_exports.insert(
+			row.meter.clone(),
+			u64::try_from(row.exported_quantity.max(0)).unwrap_or(0),
+		);
+		if let Some(Json(pending)) = row.pending {
+			pending_rows.push((row.meter, pending));
+		}
+	}
 
 	// A subscription held by start-up reconciliation stays out of export until
 	// the provider answers; persist its period so midnight rollover never drops
 	// the month's usage.
-	if ctx.held_orgs.contains(&org_id) {
+	if account.reconcile_held {
 		if (plans::pays(account) && !ctx.granted.contains(&org_id)) || !pending_rows.is_empty() {
 			record_pending_export_period(ctx.db, org_id, ctx.period).await?;
 		}
@@ -1543,7 +1543,8 @@ async fn export_account_for_period(
 	// Phase 1: retry any previously persisted in-flight events with their exact
 	// identifier, delta, and timestamp before computing any later delta.
 	let (mut exported, mut any_failed, still_pending) =
-		drain_pending_meter_exports(ctx, org_id, customer, pending_rows).await?;
+		drain_pending_meter_exports(ctx, org_id, customer, pending_rows, &mut previous_exports)
+			.await?;
 
 	// Phase 2: stage and send newly accumulated billable deltas for meters with
 	// no unconfirmed in-flight event.
@@ -1555,13 +1556,20 @@ async fn export_account_for_period(
 			.and_then(|plan| ctx.catalogue.plan(plan))
 			.filter(|plan| plan.monthly.is_some_and(|monthly| monthly > 0))
 	{
-		let (new_exported, failed) =
-			export_new_meter_deltas(ctx, org_id, customer, plan, &still_pending).await?;
+		let (new_exported, failed) = export_new_meter_deltas(
+			ctx,
+			org_id,
+			customer,
+			plan,
+			&previous_exports,
+			&still_pending,
+		)
+		.await?;
 		exported += new_exported;
 		any_failed |= failed;
 	}
 
-	if !any_failed && still_pending.is_empty() {
+	if !any_failed && still_pending.is_empty() && has_pending_export_period(account, ctx.period) {
 		clear_pending_export_period(ctx.db, org_id, ctx.period).await?;
 	}
 
@@ -1577,20 +1585,18 @@ async fn record_pending_export_period(
 	jobs::serializable(db, move |tx| {
 		let period = period.clone();
 		Box::pin(async move {
-			let exists = PendingExportPeriod::query()
-				.filter(|row| {
-					row.organization_id.eq(organization_id) & row.period.eq(period.as_str())
-				})
-				.first(tx)
-				.await?
-				.is_some();
-			if !exists {
-				NewPendingExportPeriod {
-					organization_id,
-					period,
+			if let Some(mut acct) = account(tx, organization_id).await? {
+				let mut periods = acct
+					.pending_export_periods
+					.take()
+					.map(|j| j.0)
+					.unwrap_or_default();
+				if !periods.iter().any(|p| p == &period) {
+					periods.push(period);
+					periods.sort();
+					acct.pending_export_periods = Some(Json(periods));
+					acct.save(tx).await?;
 				}
-				.insert(tx)
-				.await?;
 			}
 			Ok(())
 		})
@@ -1607,12 +1613,16 @@ async fn clear_pending_export_period(
 	jobs::serializable(db, move |tx| {
 		let period = period.clone();
 		Box::pin(async move {
-			PendingExportPeriod::query()
-				.filter(|row| {
-					row.organization_id.eq(organization_id) & row.period.eq(period.as_str())
-				})
-				.delete(tx)
-				.await?;
+			if let Some(mut acct) = account(tx, organization_id).await?
+				&& let Some(Json(mut periods)) = acct.pending_export_periods.take()
+			{
+				let before = periods.len();
+				periods.retain(|p| p != &period);
+				if periods.len() != before {
+					acct.pending_export_periods = (!periods.is_empty()).then_some(Json(periods));
+					acct.save(tx).await?;
+				}
+			}
 			Ok(())
 		})
 	})
@@ -1627,18 +1637,21 @@ async fn stage_pending_meter_export(
 	identifier: &str,
 	(delta, target_quantity): (u64, u64),
 	event_timestamp: leptoskit_db::Timestamp,
-) -> rpc::Result<PendingMeterExport> {
+) -> rpc::Result<PendingMeterEvent> {
 	let period = period.to_owned();
 	let meter = meter.to_owned();
-	let identifier = identifier.to_owned();
-	let delta = i64::try_from(delta).unwrap_or(i64::MAX);
-	let target_quantity = i64::try_from(target_quantity).unwrap_or(i64::MAX);
+	let event = PendingMeterEvent {
+		identifier: identifier.to_owned(),
+		delta: i64::try_from(delta).unwrap_or(i64::MAX),
+		target_quantity: i64::try_from(target_quantity).unwrap_or(i64::MAX),
+		event_timestamp,
+	};
 	jobs::serializable(db, move |tx| {
 		let period = period.clone();
 		let meter = meter.clone();
-		let identifier = identifier.clone();
+		let event = event.clone();
 		Box::pin(async move {
-			if let Some(existing) = PendingMeterExport::query()
+			if let Some(mut existing) = MeterExport::query()
 				.filter(|row| {
 					row.organization_id.eq(organization_id)
 						& row.period.eq(period.as_str())
@@ -1647,20 +1660,23 @@ async fn stage_pending_meter_export(
 				.first(tx)
 				.await?
 			{
-				return Ok(existing);
+				if let Some(Json(pending)) = existing.pending {
+					return Ok(pending);
+				}
+				existing.pending = Some(Json(event.clone()));
+				existing.save(tx).await?;
+				return Ok(event);
 			}
-			let inserted = NewPendingMeterExport {
+			NewMeterExport {
 				organization_id,
 				period,
 				meter,
-				identifier,
-				delta,
-				target_quantity,
-				event_timestamp,
+				exported_quantity: 0,
+				pending: Some(Json(event.clone())),
 			}
 			.insert(tx)
 			.await?;
-			Ok(inserted)
+			Ok(event)
 		})
 	})
 	.await
@@ -1668,13 +1684,13 @@ async fn stage_pending_meter_export(
 
 async fn confirm_pending_meter_export(
 	db: &leptoskit_db::Db,
-	pending: &PendingMeterExport,
+	organization_id: Id<Organization>,
+	period: &str,
+	meter: &str,
+	quantity: i64,
 ) -> rpc::Result<()> {
-	let pending_id = pending.id;
-	let organization_id = pending.organization_id;
-	let period = pending.period.clone();
-	let meter = pending.meter.clone();
-	let quantity = pending.target_quantity;
+	let period = period.to_owned();
+	let meter = meter.to_owned();
 	jobs::serializable(db, move |tx| {
 		let period = period.clone();
 		let meter = meter.clone();
@@ -1690,22 +1706,20 @@ async fn confirm_pending_meter_export(
 			{
 				if quantity > row.exported_quantity {
 					row.exported_quantity = quantity;
-					row.save(tx).await?;
 				}
+				row.pending = None;
+				row.save(tx).await?;
 			} else {
 				NewMeterExport {
 					organization_id,
 					period,
 					meter,
 					exported_quantity: quantity,
+					pending: None,
 				}
 				.insert(tx)
 				.await?;
 			}
-			PendingMeterExport::query()
-				.filter(|row| row.id.eq(pending_id))
-				.delete(tx)
-				.await?;
 			Ok(())
 		})
 	})
@@ -1746,9 +1760,6 @@ async fn settle(services: &Services, event: &Event, write: &Write) -> rpc::Resul
 				Write::Nothing => (None, false),
 			};
 			NewPaymentEvent {
-				collection_period: None,
-				collection_amount_atomic: None,
-				collection_overage_minor: None,
 				collection_terms: None,
 				event: event.id.clone(),
 				kind: event.kind.clone(),
@@ -1972,9 +1983,10 @@ async fn delegation_claimed_by_other(
 	organization_id: Id<Organization>,
 	delegation_pda: &str,
 ) -> leptoskit_db::Result<bool> {
+	let subscription_ref = solana_subscription_ref(delegation_pda);
 	let rows = BillingAccount::query()
 		.filter(|row| {
-			row.solana_delegation_pda.eq(delegation_pda) & row.organization_id.ne(organization_id)
+			row.subscription.eq(subscription_ref.as_str()) & row.organization_id.ne(organization_id)
 		})
 		.all(tx)
 		.await?;
@@ -2273,24 +2285,27 @@ async fn commit_solana_subscription(
 	let billed_before = existing
 		.as_ref()
 		.map(|existing| billed_by(services, existing));
-	let subscription_ref = format!("solana:{}", args.subscription_pda);
+	let subscription_ref = solana_subscription_ref(&args.subscription_pda);
 	let subscribed_plan = (!args.status.is_over()).then(|| args.plan_slug.clone());
 	let mut billing_account = match existing {
 		Some(mut row) => {
+			let tx_signature = args
+				.tx_signature
+				.or_else(|| row.solana.as_ref().and_then(|s| s.0.tx_signature.clone()));
 			row.provider = Some(BillingProvider::Solana.code().to_owned());
 			row.subscription = Some(subscription_ref);
 			row.status = Some(args.status.code().to_owned());
 			row.period_end = Some(args.period_end);
 			row.cancel_at_period_end = Some(args.cancel_at_period_end);
-			row.solana_subscriber = Some(args.subscriber);
-			row.solana_plan_pda = Some(args.plan_pda);
-			row.solana_delegation_pda = Some(args.subscription_pda.clone());
-			row.solana_authority_pda = Some(args.authority_pda);
-			row.solana_mint = Some(args.mint);
-			if args.tx_signature.is_some() {
-				row.solana_tx_signature = args.tx_signature;
-			}
+			row.solana = Some(Json(SolanaSubscriptionRecord {
+				subscriber: args.subscriber,
+				plan_pda: args.plan_pda,
+				authority_pda: args.authority_pda,
+				mint: args.mint,
+				tx_signature,
+			}));
 			row.subscribed_plan.clone_from(&subscribed_plan);
+			row.reconcile_held = false;
 			row.save(cx.tx()).await?;
 			row
 		}
@@ -2304,13 +2319,16 @@ async fn commit_solana_subscription(
 				period_end: Some(args.period_end),
 				cancel_at_period_end: Some(args.cancel_at_period_end),
 				provider: Some(BillingProvider::Solana.code().to_owned()),
-				solana_subscriber: Some(args.subscriber),
-				solana_plan_pda: Some(args.plan_pda),
-				solana_delegation_pda: Some(args.subscription_pda.clone()),
-				solana_authority_pda: Some(args.authority_pda),
-				solana_mint: Some(args.mint),
-				solana_tx_signature: args.tx_signature,
+				solana: Some(Json(SolanaSubscriptionRecord {
+					subscriber: args.subscriber,
+					plan_pda: args.plan_pda,
+					authority_pda: args.authority_pda,
+					mint: args.mint,
+					tx_signature: args.tx_signature,
+				})),
 				subscribed_plan,
+				reconcile_held: false,
+				pending_export_periods: None,
 			}
 			.insert(cx.tx())
 			.await?
@@ -2483,24 +2501,19 @@ async fn start_solana_lifecycle(
 				access.organization.slug
 			))
 		})?;
-	let subscriber_text = billing_account
-		.solana_subscriber
-		.as_deref()
+	let solana = &billing_account
+		.solana
+		.as_ref()
 		.ok_or_else(|| {
 			rpc::Error::conflict(format!(
 				"no_solana_subscription: `{}` has no Solana subscriber attached",
 				access.organization.slug
 			))
-		})?;
-	let plan_pda_text = billing_account.solana_plan_pda.as_deref().ok_or_else(|| {
-		rpc::Error::conflict(format!(
-			"no_solana_subscription: `{}` has no Solana plan PDA attached",
-			access.organization.slug
-		))
-	})?;
-	let subscriber = SolanaAddress::parse(subscriber_text)
+		})?
+		.0;
+	let subscriber = SolanaAddress::parse(&solana.subscriber)
 		.map_err(|_| rpc::Error::server("stored Solana subscriber address is malformed"))?;
-	let plan_pda = SolanaAddress::parse(plan_pda_text)
+	let plan_pda = SolanaAddress::parse(&solana.plan_pda)
 		.map_err(|_| rpc::Error::server("stored Solana plan PDA is malformed"))?;
 
 	pace(cx.tx(), services, organization_id).await?;
@@ -2514,7 +2527,7 @@ async fn start_solana_lifecycle(
 		action,
 		Some(organization_id),
 		None,
-		billing_account.solana_delegation_pda.clone(),
+		solana_delegation_pda(&billing_account).map(str::to_owned),
 		&client(cx.context()),
 	)
 	.await?;
@@ -2575,36 +2588,38 @@ async fn sweep_solana(services: &Services, config: &SolanaPaymentsConfig) -> rpc
 	let accounts = BillingAccount::query()
 		.filter(|row| {
 			row.provider.eq(BillingProvider::Solana.code())
-				& row.solana_mint.eq(mint.as_str())
-				& row.solana_subscriber.is_not_null()
-				& row.solana_plan_pda.is_not_null()
+				& row.solana.is_not_null()
 				& (row.status.eq(SubscriptionStatus::Trialing.code())
 					| row.status.eq(SubscriptionStatus::Active.code())
 					| row.status.eq(SubscriptionStatus::PastDue.code()))
 		})
 		.order_by(|row| row.updated_at.asc())
-		.limit(SOLANA_SYNC_BATCH)
+		.limit(SOLANA_SYNC_BATCH * 4)
 		.all(services.db())
 		.await?;
 	if accounts.is_empty() {
 		return Ok(0);
 	}
 
-	let mut delegations = Vec::with_capacity(accounts.len());
+	let batch_limit = usize::try_from(SOLANA_SYNC_BATCH).unwrap_or(25);
+	let mut delegations = Vec::with_capacity(accounts.len().min(batch_limit));
 	for row in &accounts {
-		let (Some(subscriber_text), Some(plan_text)) = (
-			row.solana_subscriber.as_deref(),
-			row.solana_plan_pda.as_deref(),
-		) else {
+		let Some(solana) = row.solana.as_ref().map(|s| &s.0) else {
 			continue;
 		};
+		if solana.mint != mint {
+			continue;
+		}
 		let (Ok(subscriber), Ok(plan_pda)) = (
-			SolanaAddress::parse(subscriber_text),
-			SolanaAddress::parse(plan_text),
+			SolanaAddress::parse(&solana.subscriber),
+			SolanaAddress::parse(&solana.plan_pda),
 		) else {
 			continue;
 		};
 		delegations.push((row.organization_id.uuid(), subscriber, plan_pda));
+		if delegations.len() >= batch_limit {
+			break;
+		}
 	}
 	if delegations.is_empty() {
 		return Ok(0);
@@ -2651,8 +2666,9 @@ pub(crate) async fn apply_synced_solana(
 				return Ok(false);
 			};
 			if provider_of(&billing_account) != Some(BillingProvider::Solana)
-				|| billing_account.solana_mint.as_deref() != Some(config.mint.to_string().as_str())
-				|| billing_account.solana_delegation_pda.as_deref() != Some(expected_pda.as_str())
+				|| billing_account.solana.as_ref().map(|s| s.0.mint.as_str())
+					!= Some(config.mint.to_string().as_str())
+				|| solana_delegation_pda(&billing_account) != Some(expected_pda.as_str())
 			{
 				return Ok(false);
 			}
@@ -3060,13 +3076,10 @@ mod tests {
 			period_end: None,
 			cancel_at_period_end: None,
 			provider: Some("stripe".to_owned()),
-			solana_subscriber: None,
-			solana_plan_pda: None,
-			solana_delegation_pda: None,
-			solana_authority_pda: None,
-			solana_mint: None,
-			solana_tx_signature: None,
+			solana: None,
 			subscribed_plan: Some("pro".to_owned()),
+			reconcile_held: false,
+			pending_export_periods: None,
 		}
 		.insert(&db)
 		.await
@@ -3089,23 +3102,18 @@ mod tests {
 			.expect("first export");
 		assert_eq!(exported, 0);
 		assert_eq!(provider.accepted_total(), 100);
-		assert!(
-			MeterExport::query()
-				.filter(|row| row.organization_id.eq(org.id))
-				.first(&db)
-				.await
-				.expect("query")
-				.is_none(),
-			"unconfirmed export must not advance MeterExport"
-		);
-		let pending = PendingMeterExport::query()
+		let staged = MeterExport::query()
 			.filter(|row| row.organization_id.eq(org.id))
-			.all(&db)
+			.one(&db)
 			.await
-			.expect("pending");
-		assert_eq!(pending.len(), 1);
-		assert_eq!(pending[0].delta, 100);
-		assert_eq!(pending[0].target_quantity, 100);
+			.expect("staged");
+		assert_eq!(
+			staged.exported_quantity, 0,
+			"unconfirmed export must not advance exported_quantity"
+		);
+		let pending = staged.pending.expect("pending event").0;
+		assert_eq!(pending.delta, 100);
+		assert_eq!(pending.target_quantity, 100);
 
 		// 10 more billable units arrive before the retry sweep.
 		usage.quantity = 112;
@@ -3143,22 +3151,12 @@ mod tests {
 			.await
 			.expect("ledger");
 		assert_eq!(ledger.exported_quantity, 110);
-		assert!(
-			PendingMeterExport::query()
-				.filter(|row| row.organization_id.eq(org.id))
-				.all(&db)
-				.await
-				.expect("pending")
-				.is_empty()
-		);
-		assert!(
-			PendingExportPeriod::query()
-				.filter(|row| row.organization_id.eq(org.id))
-				.all(&db)
-				.await
-				.expect("periods")
-				.is_empty()
-		);
+		assert!(ledger.pending.is_none());
+		let acct = account(&db, org.id)
+			.await
+			.expect("account")
+			.expect("account present");
+		assert!(acct.pending_export_periods.is_none());
 	}
 
 	/// Issue #1158 items 2 & 3: a failed start-up reconcile persists a DB hold
@@ -3194,13 +3192,10 @@ mod tests {
 			period_end: None,
 			cancel_at_period_end: None,
 			provider: Some("stripe".to_owned()),
-			solana_subscriber: None,
-			solana_plan_pda: None,
-			solana_delegation_pda: None,
-			solana_authority_pda: None,
-			solana_mint: None,
-			solana_tx_signature: None,
+			solana: None,
 			subscribed_plan: Some("pro".to_owned()),
+			reconcile_held: false,
+			pending_export_periods: None,
 		}
 		.insert(&db)
 		.await
@@ -3226,23 +3221,14 @@ mod tests {
 			0
 		);
 		assert!(provider.received().is_empty());
+		let held_acct = account(&db, org.id)
+			.await
+			.expect("account")
+			.expect("account present");
+		assert!(held_acct.reconcile_held);
 		assert_eq!(
-			SubscriptionReconcileHold::query()
-				.filter(|row| row.subscription.eq("sub_hold"))
-				.all(&db)
-				.await
-				.expect("holds")
-				.len(),
-			1
-		);
-		assert_eq!(
-			PendingExportPeriod::query()
-				.filter(|row| row.organization_id.eq(org.id) & row.period.eq("2026-11"))
-				.all(&db)
-				.await
-				.expect("pending periods")
-				.len(),
-			1
+			held_acct.pending_export_periods.map(|p| p.0),
+			Some(vec!["2026-11".to_owned()])
 		);
 
 		// Leader handoff to a brand-new Services instance (standby) after UTC
@@ -3286,19 +3272,11 @@ mod tests {
 			utc(2026, 11, 30, 23, 59, 59),
 			"closed-month export must carry a timestamp inside 2026-11"
 		);
-		assert!(
-			SubscriptionReconcileHold::query()
-				.all(&db)
-				.await
-				.expect("holds cleared")
-				.is_empty()
-		);
-		assert!(
-			PendingExportPeriod::query()
-				.all(&db)
-				.await
-				.expect("periods cleared")
-				.is_empty()
-		);
+		let cleared_acct = account(&db, org.id)
+			.await
+			.expect("account")
+			.expect("account present");
+		assert!(!cleared_acct.reconcile_held);
+		assert!(cleared_acct.pending_export_periods.is_none());
 	}
 }

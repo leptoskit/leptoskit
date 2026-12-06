@@ -1279,7 +1279,6 @@ pub async fn plan_downgrade_suspends_oversized_environments_and_upgrade_resumes(
 		placement.suspended_reason.as_deref(),
 		Some("plan_limit_exceeded")
 	);
-	assert!(placement.suspended_at.is_some());
 
 	let suspend_job = shop.cluster.take().await;
 	assert_eq!(suspend_job["input"]["kind"], "suspend_environment");

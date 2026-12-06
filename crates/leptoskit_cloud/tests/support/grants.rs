@@ -21,7 +21,7 @@ use leptoskit_cloud::server::solana_payments::FinalizedTransaction;
 use leptoskit_cloud::solana::SolanaAddress;
 use leptoskit_cloud::tables::AuditEvent;
 use leptoskit_cloud::tables::BillingAccount;
-use leptoskit_cloud::tables::CloudGrant;
+use leptoskit_cloud::tables::CloudAdmission;
 use leptoskit_cloud::tables::CloudInvite;
 use leptoskit_cloud::tables::CloudInviteRedemption;
 use leptoskit_cloud::tables::CollectionAttempt;
@@ -1911,11 +1911,11 @@ pub async fn concurrent_grant_and_invite_mutations_retry_unique_races(app: &App)
 			.expect("account uuid"),
 	);
 	assert_eq!(
-		CloudGrant::query()
-			.filter(|row| row.account_id.eq(bob_account))
+		CloudAdmission::query()
+			.filter(|row| row.account_id.eq(bob_account) & row.admitted_at.is_not_null())
 			.count(&app.system())
 			.await
-			.expect("grants"),
+			.expect("admissions"),
 		1
 	);
 
@@ -1949,7 +1949,7 @@ pub async fn concurrent_grant_and_invite_mutations_retry_unique_races(app: &App)
 	// 4. Concurrent redemptions by an already-admitted person on `hobby`
 	// racing on the redemptions table & `plans::put`: all succeed and
 	// consume one use. On Postgres, also force deterministic unique-key
-	// collisions on `organizations(slug)`, `cloud_grants(account_id)`, and
+	// collisions on `organizations(slug)`, `cloud_admissions(account_id)`, and
 	// `cloud_invite_redemptions(invite_id, account_id)`.
 	if app.system().dialect() == leptoskit_db::Dialect::Postgres {
 		// Deterministic `personal::ensure_in_tx` slug collision.
@@ -1973,7 +1973,7 @@ pub async fn concurrent_grant_and_invite_mutations_retry_unique_races(app: &App)
 			.to_owned();
 		assert_eq!(zoe_slug, "zoe-2", "retry must advance past raced slug");
 
-		// Deterministic `cloud_grants(account_id)` collision in
+		// Deterministic `cloud_admissions(account_id)` collision in
 		// `redeem_cloud_invite`.
 		let uma = app.sign_in("uma@example.com").await;
 		let uma_id: leptoskit_db::Id<leptoskit_auth::Account> = leptoskit_db::Id::from_uuid(
@@ -1982,14 +1982,17 @@ pub async fn concurrent_grant_and_invite_mutations_retry_unique_races(app: &App)
 				.parse()
 				.expect("uma uuid"),
 		);
-		let blocker = app.system().begin().await.expect("begin grant blocker");
-		leptoskit_cloud::tables::NewCloudGrant {
+		let blocker = app.system().begin().await.expect("begin admission blocker");
+		leptoskit_cloud::tables::NewCloudAdmission {
 			account_id: uma_id,
-			invite_id: None,
+			email: None,
+			waitlist_joined_at: None,
+			admitted_at: Some(leptoskit_db::now()),
+			admitted_by: None,
 		}
 		.insert(&blocker)
 		.await
-		.expect("insert cloud_grant blocker");
+		.expect("insert cloud_admission blocker");
 		let redeem_uma = app.call(
 			"redeem_cloud_invite",
 			json!({ "code": plain }),

@@ -75,13 +75,10 @@ async fn subscribe(db: &Db, slug: &str) {
 		period_end: None,
 		cancel_at_period_end: Some(false),
 		provider: Some("stripe".to_owned()),
-		solana_subscriber: None,
-		solana_plan_pda: None,
-		solana_delegation_pda: None,
-		solana_authority_pda: None,
-		solana_mint: None,
-		solana_tx_signature: None,
+		solana: None,
 		subscribed_plan: Some("pro".to_owned()),
+		reconcile_held: false,
+		pending_export_periods: None,
 	}
 	.insert(db)
 	.await

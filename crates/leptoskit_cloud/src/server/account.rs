@@ -814,14 +814,9 @@ pub(crate) async fn redeem_cloud_invite(
 
 	let admitted_now = !already_admitted;
 	if admitted_now {
-		crate::tables::NewCloudGrant {
-			account_id: account,
-			invite_id: Some(invite.id),
-		}
-		.insert(tx)
-		.await
-		.map_err(super::retry_conflict)?;
-		super::waitlist::admitted_otherwise(tx, account).await?;
+		super::waitlist::admit_member(tx, account)
+			.await
+			.map_err(super::retry_conflict)?;
 	}
 
 	// An invite is used and permanently recorded as redeemed only when it

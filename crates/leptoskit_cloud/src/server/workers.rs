@@ -37,11 +37,11 @@ use crate::operator::JobState;
 use crate::tables::Job;
 use crate::tables::LogChunk;
 use crate::tables::LogKind;
-use crate::tables::LogUsage;
 use crate::tables::NewLogChunk;
-use crate::tables::NewLogUsage;
+use crate::tables::NewOrgMeteringState;
 use crate::tables::NewStatusReport;
 use crate::tables::NewWorker;
+use crate::tables::OrgMeteringState;
 use crate::tables::Pairing;
 use crate::tables::Placement;
 use crate::tables::StatusReport;
@@ -226,7 +226,6 @@ async fn pair_worker(cx: &rpc::MutationCx, args: PairWorker) -> rpc::Result<Pair
 	.insert(cx.tx())
 	.await?;
 	pairing.used_at = Some(now);
-	pairing.worker_id = Some(worker.id);
 	pairing.save(cx.tx()).await?;
 	audit::record_system(
 		cx.tx(),
@@ -789,11 +788,11 @@ async fn charge_log(
 	settings: &super::ShippingSettings,
 ) -> rpc::Result<()> {
 	let cap = i64::try_from(settings.organization_log_cap).unwrap_or(i64::MAX);
-	let usage = LogUsage::query()
+	let usage = OrgMeteringState::query()
 		.filter(|usage| usage.organization_id.eq(organization))
 		.first(tx)
 		.await?;
-	let used = usage.as_ref().map_or(0, |usage| usage.bytes);
+	let used = usage.as_ref().map_or(0, |usage| usage.log_bytes);
 
 	if used.saturating_add(bytes) > cap {
 		return Err(rpc::Error::conflict(format!(
@@ -805,14 +804,16 @@ async fn charge_log(
 
 	match usage {
 		Some(mut usage) => {
-			usage.bytes += bytes;
+			usage.log_bytes += bytes;
 			usage.save(tx).await?;
 		}
 		None => {
-			NewLogUsage {
+			NewOrgMeteringState {
 				organization_id: organization,
-				bytes,
-				runtime_bytes: None,
+				log_bytes: bytes,
+				runtime_log_bytes: 0,
+				object_storage_metered_at: None,
+				object_storage_carry: 0,
 			}
 			.insert(tx)
 			.await?;
@@ -1002,7 +1003,8 @@ pub(crate) async fn finish(
 			Some(JobOutcome::DestroyEnvironment(
 				DestroyOutcome::Failed { .. }
 			))
-		) && outcome == JobOutcome::DestroyEnvironment(DestroyOutcome::Destroyed);
+		)
+		&& outcome == JobOutcome::DestroyEnvironment(DestroyOutcome::Destroyed);
 
 	if let Some(recorded) = row.outcome.0.as_ref().filter(|_| !retried_removal) {
 		return if *recorded == outcome {
@@ -1439,7 +1441,6 @@ async fn persist_one_status_in_tx(
 		existing.egress_carry = egress_carry;
 		existing.db_hours_carry = db_hours_carry;
 		existing.observed = Json(observed);
-		existing.cluster_id = placement.cluster_id;
 		existing.reported_at = now;
 		existing.save(tx).await?;
 		existing
@@ -1449,7 +1450,6 @@ async fn persist_one_status_in_tx(
 		let (db_storage_carry, egress_carry, db_hours_carry) = initial_carry.into_columns();
 		NewStatusReport {
 			environment_id,
-			cluster_id: placement.cluster_id,
 			observed: Json(observed),
 			reported_at: now,
 			metered_at: Some(now),
@@ -1512,14 +1512,11 @@ async fn persist_runtime_chunks_in_tx(
 	let runtime_cap = i64::try_from(services.shipping().settings.organization_runtime_log_cap)
 		.unwrap_or(i64::MAX);
 	let org_id = project.organization_id;
-	let mut usage = LogUsage::query()
+	let mut usage = OrgMeteringState::query()
 		.filter(|row| row.organization_id.eq(org_id))
 		.first(tx)
 		.await?;
-	let mut runtime_used: i64 = usage
-		.as_ref()
-		.and_then(|row| row.runtime_bytes)
-		.unwrap_or(0);
+	let mut runtime_used: i64 = usage.as_ref().map_or(0, |row| row.runtime_log_bytes);
 	let mut added_bytes: i64 = 0;
 	let mut lines = 0;
 
@@ -1560,14 +1557,16 @@ async fn persist_runtime_chunks_in_tx(
 	if added_bytes > 0 {
 		match usage.as_mut() {
 			Some(row) => {
-				row.runtime_bytes = Some(runtime_used);
+				row.runtime_log_bytes = runtime_used;
 				row.save(tx).await?;
 			}
 			None => {
-				NewLogUsage {
+				NewOrgMeteringState {
 					organization_id: org_id,
-					bytes: 0,
-					runtime_bytes: Some(runtime_used),
+					log_bytes: 0,
+					runtime_log_bytes: runtime_used,
+					object_storage_metered_at: None,
+					object_storage_carry: 0,
 				}
 				.insert(tx)
 				.await?;

@@ -1,0 +1,3 @@
+-- leptoskit: irreversible
+-- Write and review reverse SQL and data recovery before removing this marker.
+-- domains.created_by is NOT NULL with no default, so existing rows have no value for it; give it a default or make it nullable

@@ -48,10 +48,9 @@ use crate::tables::Deployment;
 use crate::tables::Domain;
 use crate::tables::Environment;
 use crate::tables::Job;
-use crate::tables::LogUsage;
-use crate::tables::MeterState;
-use crate::tables::NewMeterState;
+use crate::tables::NewOrgMeteringState;
 use crate::tables::NewUsageTotal;
+use crate::tables::OrgMeteringState;
 use crate::tables::Project;
 use crate::tables::SourceArchive;
 use crate::tables::UsageTotal;
@@ -495,9 +494,10 @@ pub(crate) async fn observed(
 /// Periodic storage and custom-hostname metering run from `jobs::sweep`.
 ///
 /// - **Object storage** (`object_storage_mb_months`): sums each organisation's
-///   `SourceArchive.size`, `LogUsage.bytes`, and `LogUsage.runtime_bytes`,
-///   prorated by elapsed time since its last tick (throttled to at least
-///   [`STORAGE_TICK_MIN`], carrying sub-MB-month remainders in `meter_states`).
+///   `SourceArchive.size`, `OrgMeteringState.log_bytes`, and
+///   `OrgMeteringState.runtime_log_bytes`, prorated by elapsed time since its
+///   last tick (throttled to at least [`STORAGE_TICK_MIN`], carrying
+///   sub-MB-month remainders in `org_metering_state`).
 /// - **Custom hostnames** (`custom_hostname_months`): updates each project's
 ///   current-month high-water mark of verified, non-removing `Domain` rows.
 ///
@@ -542,10 +542,10 @@ async fn sweep_object_storage(services: &Services) -> rpc::Result<()> {
 	}
 
 	// Add build + runtime log bytes per organisation in bounded pages.
-	let mut log_cursor: Option<Id<LogUsage>> = None;
+	let mut state_cursor: Option<Id<OrgMeteringState>> = None;
 	loop {
-		let batch = LogUsage::query()
-			.filter(|row| match log_cursor {
+		let batch = OrgMeteringState::query()
+			.filter(|row| match state_cursor {
 				Some(after) => row.id.gt(after),
 				None => row.id.is_not_null(),
 			})
@@ -555,18 +555,15 @@ async fn sweep_object_storage(services: &Services) -> rpc::Result<()> {
 			.await?;
 		let count = batch.len();
 		for row in &batch {
-			let build = u64::try_from(row.bytes.max(0)).unwrap_or(0);
-			let runtime = row
-				.runtime_bytes
-				.and_then(|v| u64::try_from(v.max(0)).ok())
-				.unwrap_or(0);
+			let build = u64::try_from(row.log_bytes.max(0)).unwrap_or(0);
+			let runtime = u64::try_from(row.runtime_log_bytes.max(0)).unwrap_or(0);
 			let sum = build.saturating_add(runtime);
 			if sum > 0 {
 				let entry = bytes_by_org.entry(row.organization_id).or_default();
 				*entry = entry.saturating_add(sum);
 			}
 		}
-		log_cursor = batch.last().map(|row| row.id);
+		state_cursor = batch.last().map(|row| row.id);
 		if count < ID_CHUNK {
 			break;
 		}
@@ -576,35 +573,42 @@ async fn sweep_object_storage(services: &Services) -> rpc::Result<()> {
 		jobs::serializable(db, move |tx| {
 			Box::pin(async move {
 				let now = leptoskit_db::now();
-				if let Some(mut state) = MeterState::query()
+				let Some(mut state) = OrgMeteringState::query()
 					.filter(|row| row.organization_id.eq(org_id))
 					.first(tx)
 					.await?
-				{
-					let gap = now - state.object_storage_metered_at;
-					if gap < STORAGE_TICK_MIN {
-						return Ok(());
-					}
-					let elapsed = u64::try_from(gap.min(MAX_STORAGE_SAMPLE).num_seconds().max(0))
-						.unwrap_or(0);
-					let carry = u64::try_from(state.object_storage_carry.max(0)).unwrap_or(0);
-					let (mb_months, rem) = prorate_mb_months(total_bytes, elapsed, carry);
-					state.object_storage_metered_at = now;
-					state.object_storage_carry = i64::try_from(rem).unwrap_or(0);
-					state.save(tx).await?;
-					if mb_months > 0 {
-						record(tx, org_id, no_project(), Meter::ObjectStorage, mb_months).await?;
-					}
-				} else {
-					// First sweep establishes the baseline timestamp so we
-					// never back-bill unknown elapsed time.
-					NewMeterState {
+				else {
+					NewOrgMeteringState {
 						organization_id: org_id,
-						object_storage_metered_at: now,
+						log_bytes: 0,
+						runtime_log_bytes: 0,
+						object_storage_metered_at: Some(now),
 						object_storage_carry: 0,
 					}
 					.insert(tx)
 					.await?;
+					return Ok(());
+				};
+				let Some(metered_at) = state.object_storage_metered_at else {
+					// First storage sweep establishes the baseline timestamp
+					// without back-billing unknown elapsed time.
+					state.object_storage_metered_at = Some(now);
+					state.save(tx).await?;
+					return Ok(());
+				};
+				let gap = now - metered_at;
+				if gap < STORAGE_TICK_MIN {
+					return Ok(());
+				}
+				let elapsed =
+					u64::try_from(gap.min(MAX_STORAGE_SAMPLE).num_seconds().max(0)).unwrap_or(0);
+				let carry = u64::try_from(state.object_storage_carry.max(0)).unwrap_or(0);
+				let (mb_months, rem) = prorate_mb_months(total_bytes, elapsed, carry);
+				state.object_storage_metered_at = Some(now);
+				state.object_storage_carry = i64::try_from(rem).unwrap_or(0);
+				state.save(tx).await?;
+				if mb_months > 0 {
+					record(tx, org_id, no_project(), Meter::ObjectStorage, mb_months).await?;
 				}
 				Ok(())
 			})

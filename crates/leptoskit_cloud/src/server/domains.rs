@@ -298,7 +298,6 @@ pub(crate) async fn attach_domain(
 		verified_at: None,
 		routed: false,
 		removing: false,
-		created_by: access.caller.account(),
 	}
 	.insert(cx.tx())
 	.await?;

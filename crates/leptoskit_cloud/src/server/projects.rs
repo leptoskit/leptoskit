@@ -193,7 +193,6 @@ pub(crate) async fn create_project(
 		region: region.as_str().to_owned(),
 		detected_targets: Json(detected.targets.clone()),
 		detected_variables: Json(detected.variables.clone()),
-		created_by: access.caller.account(),
 	}
 	.insert(cx.tx())
 	.await

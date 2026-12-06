@@ -66,7 +66,7 @@ use leptoskit_cloud::tables::Deployment;
 use leptoskit_cloud::tables::Environment;
 use leptoskit_cloud::tables::Job;
 use leptoskit_cloud::tables::MeterExport;
-use leptoskit_cloud::tables::MeterState;
+use leptoskit_cloud::tables::OrgMeteringState;
 use leptoskit_cloud::tables::Placement;
 use leptoskit_cloud::tables::SourceArchive;
 use leptoskit_cloud::tables::StatusReport;
@@ -427,11 +427,11 @@ async fn verify_metering_telemetry(app: &App, ada: &str, org: &str, cluster: &Wo
 		.run(&app.system())
 		.await
 		.expect("set archive size for storage metering");
-	MeterState::update()
+	OrgMeteringState::update()
 		.filter(|row| row.id.is_not_null())
 		.set(
 			|row| row.object_storage_metered_at,
-			leptoskit_db::now() - chrono::TimeDelta::seconds(SECONDS_PER_MONTH),
+			Some(leptoskit_db::now() - chrono::TimeDelta::seconds(SECONDS_PER_MONTH)),
 		)
 		.run(&app.system())
 		.await

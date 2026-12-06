@@ -71,8 +71,6 @@ pub struct Tenant {
 	/// Who made it.
 	#[db(no_foreign_key)]
 	pub created_by: Id<Account>,
-	#[db(created_at)]
-	pub created_at: Timestamp,
 }
 
 /// An API token, `lkc_<prefix>_<secret>`. The prefix finds the row; only
@@ -125,8 +123,6 @@ pub struct Project {
 	/// The variable names `lk cloud launch` noticed in `.env`, never their
 	/// values.
 	pub detected_variables: Json<Vec<String>>,
-	#[db(no_foreign_key)]
-	pub created_by: Id<Account>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
 }
@@ -282,8 +278,6 @@ pub struct Placement {
 	/// `plan_limit_exceeded`, `idle_hibernation`), or `None` when active.
 	#[db(max_len = 64)]
 	pub suspended_reason: Option<String>,
-	/// When this environment was suspended, if suspended.
-	pub suspended_at: Option<Timestamp>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
 	#[db(updated_at)]
@@ -386,8 +380,8 @@ pub struct Worker {
 }
 
 /// A one-use code that pairs one worker, for ten minutes. Only its SHA-256
-/// is kept.
-#[table(name = "worker_pairings")]
+/// is kept. Expired rows are pruned by the sweeper.
+#[table(name = "worker_pairings", index(expires_at))]
 pub struct Pairing {
 	pub id: Id<Self>,
 	#[db(unique, secret)]
@@ -398,11 +392,6 @@ pub struct Pairing {
 	pub cluster_id: Option<Id<Cluster>>,
 	pub expires_at: Timestamp,
 	pub used_at: Option<Timestamp>,
-	/// The worker it paired.
-	#[db(no_foreign_key)]
-	pub worker_id: Option<Id<Worker>>,
-	#[db(no_foreign_key)]
-	pub issued_by: Id<Account>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
 }
@@ -505,18 +494,30 @@ pub struct LogChunk {
 	pub created_at: Timestamp,
 }
 
-/// The log bytes an organisation keeps: every chunk's bytes from when it is
-/// indexed until it is deleted, held to the organisation's build and runtime
-/// log caps. One row per organisation, made by its first chunk.
-#[table(name = "log_usage")]
-pub struct LogUsage {
+/// Per-organisation high-frequency metering counters: unexpired build and
+/// runtime log byte totals held to the organisation's log caps, plus the
+/// periodic object-storage metering cursor and sub-megabyte-month remainder.
+/// Kept separate from `tenants` to avoid Postgres SSI contention with plan and
+/// auth reads, and cascaded when the organisation is deleted.
+#[table(name = "org_metering_state")]
+pub struct OrgMeteringState {
 	pub id: Id<Self>,
-	#[db(unique, no_foreign_key)]
+	#[db(unique, on_delete = cascade)]
 	pub organization_id: Id<Organization>,
-	pub bytes: i64,
+	/// Unexpired build log bytes kept across this organisation's deployments.
+	pub log_bytes: i64,
 	/// Unexpired runtime log bytes kept across this organisation's
 	/// environments.
-	pub runtime_bytes: Option<i64>,
+	pub runtime_log_bytes: i64,
+	/// Last sweeper tick that prorated archive + log storage for this
+	/// organisation, or `None` before its first storage sweep baseline.
+	pub object_storage_metered_at: Option<Timestamp>,
+	/// Sub-megabyte-month remainder in byte-seconds (`< 2_628_000_000_000`).
+	pub object_storage_carry: i64,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+	#[db(updated_at)]
+	pub updated_at: Timestamp,
 }
 
 /// What a cluster worker last reported an environment runs.
@@ -525,8 +526,6 @@ pub struct StatusReport {
 	pub id: Id<Self>,
 	#[db(unique, on_delete = cascade)]
 	pub environment_id: Id<Environment>,
-	#[db(no_foreign_key)]
-	pub cluster_id: Id<Cluster>,
 	pub observed: Json<leptoskit_cloud_runtime::Observed>,
 	pub reported_at: Timestamp,
 	/// The time the environment's compute is counted up to: `reported_at`,
@@ -555,8 +554,6 @@ pub struct Variable {
 	pub name: String,
 	#[db(max_len = 32_768)]
 	pub value: String,
-	#[db(no_foreign_key)]
-	pub updated_by: Id<Account>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
 	#[db(updated_at)]
@@ -592,8 +589,6 @@ pub struct Secret {
 	pub version: i64,
 	#[db(secret)]
 	pub sealed: Vec<u8>,
-	#[db(no_foreign_key)]
-	pub updated_by: Id<Account>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
 	#[db(updated_at)]
@@ -630,8 +625,6 @@ pub struct Domain {
 	/// route it. The row, and its claim, go when a release without it is
 	/// applied or the environment is removed from the cluster.
 	pub removing: bool,
-	#[db(no_foreign_key)]
-	pub created_by: Id<Account>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
 	#[db(updated_at)]
@@ -780,9 +773,26 @@ pub struct UsageTotal {
 	pub updated_at: Timestamp,
 }
 
+/// On-chain Solana subscription coordinates stored as JSON on [`BillingAccount`]
+/// (the delegation PDA itself lives in `BillingAccount.subscription`).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SolanaSubscriptionRecord {
+	/// Base58 subscriber wallet address.
+	pub subscriber: String,
+	/// Base58 on-chain `Plan` PDA.
+	pub plan_pda: String,
+	/// Base58 on-chain `SubscriptionAuthority` PDA.
+	pub authority_pda: String,
+	/// Base58 SPL token mint (for example USDC).
+	pub mint: String,
+	/// Optional base58 transaction signature last verified for this subscription.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub tx_signature: Option<String>,
+}
+
 /// An organisation's bill: its own spend cap, and its customer and
 /// subscription at the payment provider.
-#[table(name = "billing_accounts")]
+#[table(name = "billing_accounts", index(subscription))]
 pub struct BillingAccount {
 	pub id: Id<Self>,
 	#[db(unique, on_delete = cascade)]
@@ -794,7 +804,8 @@ pub struct BillingAccount {
 	/// one. Unique: an event about a customer is about one organisation.
 	#[db(unique, max_len = 255)]
 	pub customer: Option<String>,
-	/// The provider's subscription the organisation's plan follows.
+	/// The provider's subscription the organisation's plan follows (Stripe
+	/// subscription ID or `"solana:<delegation_pda>"`).
 	#[db(max_len = 255)]
 	pub subscription: Option<String>,
 	/// That subscription's status, as the provider last said it.
@@ -807,31 +818,24 @@ pub struct BillingAccount {
 	/// Which payment provider backs the subscription (`stripe` or `solana`).
 	#[db(max_len = 16)]
 	pub provider: Option<String>,
-	/// Base58 subscriber wallet address for a Solana subscription.
-	#[db(max_len = 44)]
-	pub solana_subscriber: Option<String>,
-	/// Base58 on-chain `Plan` PDA for a Solana subscription.
-	#[db(max_len = 44)]
-	pub solana_plan_pda: Option<String>,
-	/// Base58 on-chain `SubscriptionDelegation` PDA for a Solana subscription.
-	#[db(max_len = 44)]
-	pub solana_delegation_pda: Option<String>,
-	/// Base58 on-chain `SubscriptionAuthority` PDA for a Solana subscription.
-	#[db(max_len = 44)]
-	pub solana_authority_pda: Option<String>,
-	/// Base58 SPL token mint (for example USDC) for a Solana subscription.
-	#[db(max_len = 44)]
-	pub solana_mint: Option<String>,
-	/// Optional base58 transaction signature last verified for a Solana
-	/// subscription.
-	#[db(max_len = 88)]
-	pub solana_tx_signature: Option<String>,
+	/// Solana on-chain subscription coordinates when `provider == "solana"`.
+	pub solana: Option<Json<SolanaSubscriptionRecord>>,
 	/// The plan the followed subscription pays for, as last heard, while it
 	/// isn't over. Kept apart from `organizations.plan`, which a
 	/// [`PlanGrant`] can hold above it: when the grant ends, the
 	/// organisation goes back to this plan.
 	#[db(max_len = 40)]
 	pub subscribed_plan: Option<String>,
+	/// Database-backed hold set when start-up reconciliation could not reach
+	/// the payment provider. Survives leader handoff so a standby does not
+	/// export metered usage on a potentially stale `subscribed_plan` until a
+	/// provider refresh succeeds in `apply`.
+	#[db(default = false)]
+	pub reconcile_held: bool,
+	/// Durable list of billing months (`YYYY-MM`) that still have unexported
+	/// or held metered usage, preventing failed exports or reconcile holds
+	/// from losing a closed month across UTC midnight. `None` when empty.
+	pub pending_export_periods: Option<Json<Vec<String>>>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
 	#[db(updated_at)]
@@ -854,7 +858,7 @@ pub struct CollectionAttempt {
 
 /// An event the payment provider sent that was dealt with, so that the
 /// same event sent again is dealt with once.
-#[table(name = "payment_events")]
+#[table(name = "payment_events", index(organization_id))]
 pub struct PaymentEvent {
 	pub id: Id<Self>,
 	/// The provider's ID for the event.
@@ -866,15 +870,8 @@ pub struct PaymentEvent {
 	/// The organisation it was about, when it was about one here.
 	#[db(no_foreign_key)]
 	pub organization_id: Option<Id<Organization>>,
-	/// UTC catalogue month settled by a Solana collection.
-	pub collection_period: Option<String>,
-	/// Signed transfer quantity in raw SPL units.
-	pub collection_amount_atomic: Option<i64>,
-	/// Part of the collection applied to metered usage in catalogue minor
-	/// units.
-	pub collection_overage_minor: Option<i64>,
-	/// Reserved pricing, allocation, and subscription window for a settled
-	/// transfer.
+	/// Reserved pricing, allocation, billing period, and subscription window
+	/// for a settled Solana collection transfer.
 	pub collection_terms: Option<Json<crate::operator::ReservedSolanaCollection>>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
@@ -977,19 +974,6 @@ pub struct CloudInvite {
 	pub created_at: Timestamp,
 }
 
-/// Records that an account has been admitted to an invite-only cloud, either
-/// by redeeming a [`CloudInvite`] or by accepting an organisation invitation.
-#[table(name = "cloud_grants")]
-pub struct CloudGrant {
-	pub id: Id<Self>,
-	#[db(unique, no_foreign_key)]
-	pub account_id: Id<Account>,
-	#[db(no_foreign_key)]
-	pub invite_id: Option<Id<CloudInvite>>,
-	#[db(created_at)]
-	pub created_at: Timestamp,
-}
-
 /// Records permanently that `account_id` redeemed `invite_id`, whether to be
 /// admitted or to receive the plan the invite carries. Kept after any plan
 /// grant expires or is revoked so one account redeems a given invite at most
@@ -1005,26 +989,32 @@ pub struct CloudInviteRedemption {
 	pub created_at: Timestamp,
 }
 
-/// A signed-in person without an invite who asked to be let in to an
-/// invite-only cloud. One per account. Kept once they are in, with when and
-/// by which operator, so the list shows who came in this way.
-#[table(name = "waitlist_entries")]
-pub struct WaitlistEntry {
+/// One account's admission & waitlist lifecycle in an invite-only cloud.
+///
+/// - Waitlisted (pending): `waitlist_joined_at.is_some()`, `admitted_at.is_none()`.
+/// - Admitted directly (invite or org invitation): `waitlist_joined_at.is_none()`,
+///   `admitted_at.is_some()`.
+/// - Waitlisted then admitted: both timestamps set (with `admitted_by` naming
+///   the operator when admitted from the waitlist).
+#[table(name = "cloud_admissions")]
+pub struct CloudAdmission {
 	pub id: Id<Self>,
 	#[db(unique, no_foreign_key)]
 	pub account_id: Id<Account>,
-	/// The verified address they joined with, where the admission is
-	/// mailed.
+	/// The verified address they joined the waitlist with, where the admission
+	/// is mailed; `None` when admitted without joining the waitlist.
 	#[db(max_len = 320)]
-	pub email: String,
-	#[db(created_at)]
-	pub joined_at: Timestamp,
-	/// When they were let in; `None` while they wait.
+	pub email: Option<String>,
+	/// When they joined the waitlist; `None` if admitted directly.
+	pub waitlist_joined_at: Option<Timestamp>,
+	/// When they were let in; `None` while waiting on the waitlist.
 	pub admitted_at: Option<Timestamp>,
-	/// The operator who let them in; `None` while they wait, or when they
-	/// came in another way, by an invite or an organisation's invitation.
+	/// The operator who let them in; `None` while waiting or when admitted
+	/// through an invite or organisation invitation.
 	#[db(no_foreign_key)]
 	pub admitted_by: Option<Id<Account>>,
+	#[db(created_at)]
+	pub created_at: Timestamp,
 }
 
 /// An organisation put on a named plan without payment, until
@@ -1078,26 +1068,26 @@ pub struct GrantMonth {
 	pub created_at: Timestamp,
 }
 
-/// Periodic object-storage metering cursor per organisation, so repeated
-/// sweeper passes prorate archive and log storage without double-counting or
-/// truncating sub-megabyte-month remainders.
-#[table(name = "meter_states")]
-pub struct MeterState {
-	pub id: Id<Self>,
-	#[db(unique, on_delete = cascade)]
-	pub organization_id: Id<Organization>,
-	pub object_storage_metered_at: Timestamp,
-	/// Sub-megabyte-month remainder in byte-seconds (`< 2_628_000_000_000`).
-	pub object_storage_carry: i64,
-	#[db(created_at)]
-	pub created_at: Timestamp,
-	#[db(updated_at)]
-	pub updated_at: Timestamp,
+/// An in-flight Stripe Billing Meter Event persisted on [`MeterExport`] before
+/// sending, so a lost acknowledgement or crash retries the exact same
+/// identifier, delta, and event timestamp until confirmed before exporting any
+/// later delta.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PendingMeterEvent {
+	/// Deterministic Stripe idempotency identifier sent in `report_meter_event`.
+	pub identifier: String,
+	/// Positive delta sent to Stripe for this event.
+	pub delta: i64,
+	/// Cumulative exported quantity once this event is confirmed (`exported + delta`).
+	pub target_quantity: i64,
+	/// Event timestamp sent to Stripe, always inside `period`.
+	pub event_timestamp: Timestamp,
 }
 
 /// Billable usage already exported to the payment provider's metered billing
 /// API for one organisation, calendar month (UTC), and meter, so repeated
-/// sweeps send only the positive delta.
+/// sweeps send only the positive delta. Any in-flight unconfirmed event lives
+/// in `pending` on the same row for atomic single-row exactly-once delivery.
 #[table(name = "meter_exports", unique(organization_id, period, meter))]
 pub struct MeterExport {
 	pub id: Id<Self>,
@@ -1109,71 +1099,14 @@ pub struct MeterExport {
 	/// The meter's code, such as `compute_seconds_xs`.
 	#[db(min_len = 1, max_len = 40)]
 	pub meter: String,
-	/// Cumulative billable quantity already reported for this period.
+	/// Cumulative billable quantity already confirmed for this period.
 	pub exported_quantity: i64,
+	/// In-flight unconfirmed meter event awaiting provider acknowledgement.
+	pub pending: Option<Json<PendingMeterEvent>>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
 	#[db(updated_at)]
 	pub updated_at: Timestamp,
-}
-
-/// A single Stripe Billing Meter Event persisted before sending, so a lost
-/// acknowledgement or crash retries the exact same identifier, delta, and
-/// event timestamp until confirmed before exporting any later delta for that
-/// organisation, period, and meter.
-#[table(name = "pending_meter_exports", unique(organization_id, period, meter))]
-pub struct PendingMeterExport {
-	pub id: Id<Self>,
-	#[db(on_delete = cascade)]
-	pub organization_id: Id<Organization>,
-	/// The billing month, as `2026-11`.
-	#[db(min_len = 7, max_len = 7)]
-	pub period: String,
-	/// The meter's code, such as `compute_seconds_xs`.
-	#[db(min_len = 1, max_len = 40)]
-	pub meter: String,
-	/// Deterministic Stripe idempotency identifier sent in `report_meter_event`.
-	#[db(min_len = 1, max_len = 255)]
-	pub identifier: String,
-	/// Positive delta sent to Stripe for this event.
-	pub delta: i64,
-	/// Cumulative exported quantity once this event is confirmed (`exported + delta`).
-	pub target_quantity: i64,
-	/// Event timestamp sent to Stripe, always inside `period`.
-	pub event_timestamp: Timestamp,
-	#[db(created_at)]
-	pub created_at: Timestamp,
-}
-
-/// Durable marker that `organization_id` still has unexported or held metered
-/// usage for `period` (`YYYY-MM`), preventing a failed export or reconcile hold
-/// from losing a closed month across UTC midnight.
-#[table(name = "pending_export_periods", unique(organization_id, period))]
-pub struct PendingExportPeriod {
-	pub id: Id<Self>,
-	#[db(on_delete = cascade)]
-	pub organization_id: Id<Organization>,
-	/// The billing month, as `2026-11`.
-	#[db(min_len = 7, max_len = 7)]
-	pub period: String,
-	#[db(created_at)]
-	pub created_at: Timestamp,
-}
-
-/// Shared database-backed hold placed on a running Stripe subscription when
-/// start-up reconciliation could not reach the payment provider. Survives
-/// leader handoff so a standby does not export metered usage on a potentially
-/// stale `subscribed_plan` until a provider refresh succeeds in `apply`.
-#[table(name = "subscription_reconcile_holds", index(organization_id))]
-pub struct SubscriptionReconcileHold {
-	pub id: Id<Self>,
-	/// The Stripe subscription ID whose lookup failed.
-	#[db(unique, min_len = 1, max_len = 255)]
-	pub subscription: String,
-	#[db(on_delete = cascade)]
-	pub organization_id: Id<Organization>,
-	#[db(created_at)]
-	pub created_at: Timestamp,
 }
 
 /// A shared fixed-window rate-limit counter used when distributed throttling
