@@ -40,3 +40,11 @@ expression: "readable(desktop.palette(Appearance::Light))"
 "What people use."                           #4d4558 on #fffdf8  8.95
 "app: s, 256 MiB · 1–3 copies · always on"   #16111f on #fffdf8 18.22
 "search: m, 512 MiB · up to 2 copies · sl"   #16111f on #fffdf8 18.22
+"App users"                                  #16111f on #fffdf8 18.22
+"Workings"                                   #0a6e59 on #e3f6ee  5.52
+"1,204"                                      #16111f on #fffdf8 18.22
+"users"                                      #4d4558 on #fffdf8  8.95
+"In the last 30 days, 38 signed up and 41"   #16111f on #fffdf8 18.22
+"People sign in with emailed codes, passk"   #16111f on #fffdf8 18.22
+"People whose role is admin need a second"   #16111f on #fffdf8 18.22
+"The app's [auth] settings in leptoskit.t"   #6e6578 on #fffdf8  5.44

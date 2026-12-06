@@ -6,8 +6,11 @@
 //! section of another. It reads the project (`projects::project`) for its
 //! environments, and stands in for the page while that loads or when the
 //! address names something that isn't there. The overview reads what the
-//! environment's cluster last reported (`projects::environment_status`).
+//! environment's cluster last reported (`projects::environment_status`),
+//! and, for those who see the app's users, the app's users in sum through
+//! the cloud's operator routes (`/auth/operator/summary`).
 
+use leptoskit::auth::AuthSummary;
 use leptoskit::native::Current;
 use leptoskit::native::Role;
 use leptoskit::prelude::*;
@@ -27,6 +30,7 @@ use super::project::not_here;
 use super::project::purpose;
 use super::project::scale_lines;
 use super::project::workings;
+use super::thousands;
 use crate::components::CommandBlock;
 use crate::components::EnvRow;
 use crate::components::Environment;
@@ -37,6 +41,7 @@ use crate::components::link;
 use crate::components::status_word;
 use crate::console::Console;
 use crate::console::Load;
+use crate::console::auth_problem;
 use crate::console::environment_in;
 use crate::console::rpc_problem;
 use crate::routes::Navigation;
@@ -292,6 +297,18 @@ pub struct EnvironmentPage {
 	pub environment: EnvironmentSummary,
 	/// What its cluster last said.
 	pub status: Load<EnvironmentStatus>,
+	/// The app's users in sum, for those who see them, once something has
+	/// shipped.
+	pub users: Option<AppUsers>,
+}
+
+/// The overview's card of the app's users.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppUsers {
+	/// The Users section.
+	pub href: String,
+	/// The app's sum of them.
+	pub summary: Load<AuthSummary>,
 }
 
 impl EnvironmentPage {
@@ -305,14 +322,29 @@ impl EnvironmentPage {
 			return None;
 		};
 
+		let status = match Load::of(&console.environment, rpc_problem) {
+			// What the cluster said about this environment, not the one
+			// before it.
+			Load::Ready(status) if status.environment != route.env => Load::Loading,
+			status => status,
+		};
+		let summary = match &status {
+			_ if !place.organization.role.allows(Permission::ViewUsers) => None,
+			Load::Loading => Some(Load::Loading),
+			Load::Ready(status) if status.hostname.is_some() => {
+				Some(Load::of(&console.app_summary, auth_problem))
+			}
+			// Nothing shipped, or no word from the cluster: no app to ask.
+			Load::Ready(_) | Load::Failed(_) => None,
+		};
+
 		Some(Self {
 			environment: place.environment,
-			status: match Load::of(&console.environment, rpc_problem) {
-				// What the cluster said about this environment, not the one
-				// before it.
-				Load::Ready(status) if status.environment != route.env => Load::Loading,
-				status => status,
-			},
+			status,
+			users: summary.map(|summary| AppUsers {
+				href: format!("/{}/{}/{}/users", route.org, route.project, route.env),
+				summary,
+			}),
 		})
 	}
 }
@@ -358,11 +390,172 @@ pub fn view(
 	}
 	.build(console.turned);
 
+	let users = page.users.as_ref().map(|users| app_users(&console, users));
+
 	View()
 		.class("grid grid-cols-1 lg:grid-cols-2 gap-4 w-full")
 		.test_id("environment-overview")
 		.child(running)
 		.child(scale)
+		.children(users)
+}
+
+/// The app's users in sum: how many, how many came and came back lately,
+/// and how they sign in, which the app's `[auth]` settings decide.
+fn app_users(console: &Console, users: &AppUsers) -> Element {
+	let console = *console;
+	let summary = match &users.summary {
+		Load::Loading => return super::loading("Loading the app's users", &["h-40 w-full"]),
+		Load::Failed(error) => {
+			let query = console.app_summary;
+			return super::load_failed("the app's users", error.trim_end_matches('.'), move || {
+				drop(query.refetch());
+			});
+		}
+		Load::Ready(summary) => summary,
+	};
+	let front = vec![
+		View()
+			.class("flex-row flex-wrap items-end gap-2")
+			.child(Text(thousands(summary.accounts)).class(style::HERO_NUMBER))
+			.child(
+				Text(if summary.accounts == 1 {
+					"user"
+				} else {
+					"users"
+				})
+				.class(style::SECONDARY),
+			),
+		Text(lately(summary)).class(style::BODY),
+		Text(ways_in(summary)).class(style::BODY),
+		Text(second_step(summary)).class(style::BODY),
+		Text("The app's [auth] settings in leptoskit.toml decide how people sign in.")
+			.class(style::MUTED),
+	];
+	let back = vec![
+		fact("Accounts", &summary.accounts.to_string()),
+		fact(
+			&format!("Signed up, {} days", summary.days),
+			&summary.signed_up.to_string(),
+		),
+		fact(
+			&format!("Active, {} days", summary.days),
+			&summary.active.to_string(),
+		),
+		fact("Methods", &list_or_none(summary.methods.iter().cloned())),
+		fact(
+			"Providers",
+			&list_or_none(summary.providers.iter().map(|provider| provider.id.clone())),
+		),
+		fact(
+			"Second step",
+			&if summary.second_step_required {
+				"everyone".to_owned()
+			} else if summary.second_step_roles.is_empty() {
+				"optional".to_owned()
+			} else {
+				format!("roles: {}", summary.second_step_roles.join(", "))
+			},
+		),
+		fact(
+			"Organisations",
+			if summary.organizations { "on" } else { "off" },
+		),
+	];
+
+	TurnCard {
+		id: "environment-users".to_owned(),
+		title: "App users".to_owned(),
+		href: Some(users.href.clone()),
+		source: "auth operator summary".to_owned(),
+		index: 2,
+		front,
+		back,
+	}
+	.build(console.turned)
+}
+
+/// How many signed up and came back in the summary's days.
+fn lately(summary: &AuthSummary) -> String {
+	let days = summary.days;
+	match (summary.signed_up, summary.active) {
+		(0, 0) => format!("No one signed up or signed in in the last {days} days."),
+		(signed_up, active) => format!(
+			"In the last {days} days, {} signed up and {} {} active.",
+			thousands(signed_up),
+			thousands(active),
+			if active == 1 { "was" } else { "were" },
+		),
+	}
+}
+
+/// The ways in, in words: "People sign in with emailed codes, passkeys and
+/// Google."
+fn ways_in(summary: &AuthSummary) -> String {
+	let ways: Vec<String> = summary
+		.methods
+		.iter()
+		.map(|method| {
+			match method.as_str() {
+				"email" => "emailed codes",
+				"password" => "passwords",
+				"passkey" => "passkeys",
+				"wallet" => "wallets",
+				other => other,
+			}
+			.to_owned()
+		})
+		.chain(
+			summary
+				.providers
+				.iter()
+				.map(|provider| provider.name.clone()),
+		)
+		.collect();
+
+	if ways.is_empty() {
+		"No way to sign in is turned on.".to_owned()
+	} else {
+		format!("People sign in with {}.", and_list(&ways))
+	}
+}
+
+/// Who needs a second step, in words.
+fn second_step(summary: &AuthSummary) -> String {
+	if summary.second_step_required {
+		"Everyone needs a second step.".to_owned()
+	} else if summary.second_step_roles.is_empty() {
+		"A second step is up to each person.".to_owned()
+	} else {
+		let roles = &summary.second_step_roles;
+		let list = match roles.as_slice() {
+			[one] => one.clone(),
+			[rest @ .., last] => format!("{} or {last}", rest.join(", ")),
+			[] => String::new(),
+		};
+		format!(
+			"People whose role is {list} need a second step; for everyone else it's up to them."
+		)
+	}
+}
+
+/// `a`, `a and b`, `a, b and c`.
+fn and_list(items: &[String]) -> String {
+	match items {
+		[] => String::new(),
+		[one] => one.clone(),
+		[rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+	}
+}
+
+/// The items joined by commas, or "none".
+fn list_or_none(items: impl Iterator<Item = String>) -> String {
+	let items: Vec<String> = items.collect();
+	if items.is_empty() {
+		"none".to_owned()
+	} else {
+		items.join(", ")
+	}
 }
 
 /// What the environment runs, as its cluster last said.
@@ -470,5 +663,107 @@ pub fn deploy_command(environment: &EnvironmentSummary) -> String {
 		EnvironmentKind::Staging | EnvironmentKind::Preview => {
 			format!("lk cloud deploy --environment {}", environment.name)
 		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use leptoskit::auth::ProviderInfo;
+
+	use super::*;
+
+	fn summary() -> AuthSummary {
+		AuthSummary {
+			accounts: 1,
+			signed_up: 0,
+			active: 0,
+			days: 30,
+			methods: Vec::new(),
+			providers: Vec::new(),
+			second_step_required: false,
+			second_step_roles: Vec::new(),
+			organizations: false,
+		}
+	}
+
+	#[test]
+	fn the_users_card_says_how_many_came_lately() {
+		assert_eq!(
+			lately(&summary()),
+			"No one signed up or signed in in the last 30 days."
+		);
+		assert_eq!(
+			lately(&AuthSummary {
+				signed_up: 1,
+				active: 1,
+				..summary()
+			}),
+			"In the last 30 days, 1 signed up and 1 was active."
+		);
+		assert_eq!(
+			lately(&AuthSummary {
+				signed_up: 0,
+				active: 12_000,
+				..summary()
+			}),
+			"In the last 30 days, 0 signed up and 12,000 were active."
+		);
+	}
+
+	#[test]
+	fn the_users_card_names_the_ways_in() {
+		assert_eq!(ways_in(&summary()), "No way to sign in is turned on.");
+		assert_eq!(
+			ways_in(&AuthSummary {
+				methods: vec!["password".to_owned()],
+				..summary()
+			}),
+			"People sign in with passwords."
+		);
+		assert_eq!(
+			ways_in(&AuthSummary {
+				methods: vec!["email".to_owned(), "wallet".to_owned()],
+				providers: vec![
+					ProviderInfo {
+						id: "github".to_owned(),
+						name: "GitHub".to_owned(),
+					},
+					ProviderInfo {
+						id: "google".to_owned(),
+						name: "Google".to_owned(),
+					},
+				],
+				..summary()
+			}),
+			"People sign in with emailed codes, wallets, GitHub and Google."
+		);
+	}
+
+	#[test]
+	fn the_users_card_says_who_needs_a_second_step() {
+		assert_eq!(
+			second_step(&summary()),
+			"A second step is up to each person."
+		);
+		assert_eq!(
+			second_step(&AuthSummary {
+				second_step_required: true,
+				second_step_roles: vec!["admin".to_owned()],
+				..summary()
+			}),
+			"Everyone needs a second step."
+		);
+		assert_eq!(
+			second_step(&AuthSummary {
+				second_step_roles: vec![
+					"owner".to_owned(),
+					"admin".to_owned(),
+					"billing".to_owned()
+				],
+				..summary()
+			}),
+			"People whose role is owner, admin or billing need a second step; for everyone else \
+			 it's up to them."
+		);
 	}
 }
