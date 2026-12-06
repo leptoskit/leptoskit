@@ -79,7 +79,7 @@ jobs:
           fi
           # The crates a screen's frame passes through, the benchmarks, and
           # what builds them.
-          pattern='^(crates/leptoskit(_native|_yoga|_virtual|_wasm|_animation|_rive|_log|_aria)?/|benchmarks/(native|scripts|policy\.json)|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/performance\.yml$)'
+          pattern='^(crates/leptoskit(_native|_reactive|_web|_yoga|_virtual|_wasm|_animation|_rive|_log|_aria)?/|benchmarks/(native|scripts|policy\.json)|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/performance\.yml$)'
           if [ "$EVENT" = workflow_dispatch ] || git diff --name-only "$base...$head" | grep -Eq "$pattern"; then
             measure=true
           else
