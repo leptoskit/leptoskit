@@ -98,6 +98,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 			MutationList::new()
 		};
 		self.overlays.clear();
+		self.layout_changes.clear();
 		self.collect_frames(root, 0.0, 0.0, pass, &mut frames);
 		self.place_popovers(pass, &mut frames);
 		self.scroll_to_reveals(&mut frames);
@@ -110,6 +111,13 @@ impl<B: NativeBackend> NativeSurface<B> {
 
 			if let Some(observer) = &mut self.devtools.observer {
 				observer(&commit);
+			}
+		}
+
+		for idx in 0..self.layout_changes.len() {
+			let (id, rect) = self.layout_changes[idx];
+			if self.is_alive(id) {
+				let _ = self.dispatch_event(id, &crate::NativeEvent::Layout(rect));
 			}
 		}
 	}
@@ -439,6 +447,17 @@ impl<B: NativeBackend> NativeSurface<B> {
 			}
 
 			self.frames[id.index()] = Some(frame);
+			if self.shadows[id.index()].observes_layout {
+				self.layout_changes.push((
+					id,
+					crate::LayoutRect {
+						x: frame.x,
+						y: frame.y,
+						width: frame.width,
+						height: frame.height,
+					},
+				));
+			}
 			out.push(Mutation::UpdateLayout {
 				id,
 				x: frame.x,

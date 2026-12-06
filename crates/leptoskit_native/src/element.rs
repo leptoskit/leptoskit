@@ -230,6 +230,18 @@ pub enum NativeEventSlot {
 	Key,
 	/// A request to close an open overlay.
 	Dismiss,
+	/// [`NativeEvent::Pointer`].
+	Pointer,
+	/// [`NativeEvent::Hover`].
+	Hover,
+	/// [`NativeEvent::Wheel`].
+	Wheel,
+	/// [`NativeEvent::ContextMenu`].
+	ContextMenu,
+	/// [`NativeEvent::Layout`].
+	Layout,
+	/// [`NativeEvent::Gesture`].
+	Gesture,
 }
 
 impl NativeEventSlot {
@@ -247,6 +259,12 @@ impl NativeEventSlot {
 				| (Self::ValueChange, NativeEvent::ValueChange { .. })
 				| (Self::Key, NativeEvent::Key(_))
 				| (Self::Dismiss, NativeEvent::Dismiss)
+				| (Self::Pointer, NativeEvent::Pointer(_))
+				| (Self::Hover, NativeEvent::Hover { .. })
+				| (Self::Wheel, NativeEvent::Wheel(_))
+				| (Self::ContextMenu, NativeEvent::ContextMenu { .. })
+				| (Self::Layout, NativeEvent::Layout(_))
+				| (Self::Gesture, NativeEvent::Gesture(_))
 		)
 	}
 }
@@ -3559,6 +3577,94 @@ impl Element {
 
 			crate::props::EventOutcome::Handled
 		})
+	}
+
+	/// Handles raw pointer down, move, up, and cancel events.
+	#[must_use]
+	pub fn on_pointer(
+		self,
+		handler: impl Fn(&crate::PointerEvent) -> crate::EventOutcome + Send + Sync + 'static,
+	) -> Self {
+		self.on(NativeEventSlot::Pointer, move |event| match event {
+			NativeEvent::Pointer(pointer) => handler(pointer),
+			_ => crate::EventOutcome::Unhandled,
+		})
+	}
+
+	/// Handles pointer enter (`true`) and leave (`false`) transitions.
+	#[must_use]
+	pub fn on_hover(self, handler: impl Fn(bool) + Send + Sync + 'static) -> Self {
+		self.on(NativeEventSlot::Hover, move |event| {
+			if let NativeEvent::Hover { entered } = event {
+				handler(*entered);
+			}
+
+			crate::props::EventOutcome::Handled
+		})
+	}
+
+	/// Handles mouse wheel or trackpad scroll delta events.
+	#[must_use]
+	pub fn on_wheel(
+		self,
+		handler: impl Fn(&crate::WheelEvent) -> crate::EventOutcome + Send + Sync + 'static,
+	) -> Self {
+		self.on(NativeEventSlot::Wheel, move |event| match event {
+			NativeEvent::Wheel(wheel) => handler(wheel),
+			_ => crate::EventOutcome::Unhandled,
+		})
+	}
+
+	/// Handles secondary click / context-menu requests at `(x, y)` in viewport
+	/// layout units. Return [`EventOutcome::Handled`](crate::EventOutcome::Handled)
+	/// to suppress the default platform context menu.
+	#[must_use]
+	pub fn on_context_menu(
+		self,
+		handler: impl Fn(f32, f32) -> crate::EventOutcome + Send + Sync + 'static,
+	) -> Self {
+		self.on(NativeEventSlot::ContextMenu, move |event| match event {
+			NativeEvent::ContextMenu { x, y } => handler(*x, *y),
+			_ => crate::EventOutcome::Unhandled,
+		})
+	}
+
+	/// Runs whenever this element's laid-out rectangle changes.
+	#[must_use]
+	pub fn on_layout(self, handler: impl Fn(crate::LayoutRect) + Send + Sync + 'static) -> Self {
+		self.on(NativeEventSlot::Layout, move |event| {
+			if let NativeEvent::Layout(rect) = event {
+				handler(*rect);
+			}
+
+			crate::props::EventOutcome::Handled
+		})
+	}
+
+	/// Whether this element has registered a layout-observation callback.
+	#[must_use]
+	pub fn observes_layout(&self) -> bool {
+		self.handlers
+			.iter()
+			.any(|entry| entry.event == NativeEventSlot::Layout)
+	}
+
+	/// Marks this element as observing layout changes in place (used by hosts
+	/// reconstructing wire nodes whose handlers live inside a Wasm guest).
+	#[doc(hidden)]
+	pub fn observe_layout(&mut self) {
+		if !self.observes_layout() {
+			self.handlers.push(HandlerEntry {
+				event: NativeEventSlot::Layout,
+				handler: Arc::new(|_| crate::props::EventOutcome::Handled),
+			});
+		}
+	}
+
+	/// Attaches a host-side gesture recognizer tree in place.
+	#[doc(hidden)]
+	pub fn set_gesture(&mut self, gesture: crate::gesture::Gesture) {
+		self.gesture = Some(Box::new(gesture));
 	}
 
 	/// The handlers registered on this element.

@@ -110,6 +110,7 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
     private static let pressIn: UInt32 = 8
     private static let pressOut: UInt32 = 9
     private static let dismiss: UInt32 = 10
+    static let key: UInt32 = 11
     private let view: NSView
     var widgets: [Int: NSView] = [:]
     var properties: [Int: WidgetProps] = [:]
@@ -123,6 +124,8 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
     private var focusTarget: Int?
     /// The text field being edited, which has reported focus and not yet blur.
     private var editing: Int?
+    /// The latest rendered root node, used as keyboard fallback when no widget is focused.
+    private var root: Int?
     /// The DevTools highlight and picking, in apps `leptoskit dev` reports to a hub.
     private(set) var devtools: DevtoolsOverlay?
     var onEvent: ((Int, UInt32, String) -> Void)?
@@ -155,6 +158,7 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
         scrolls.removeAll()
         motion.removeAll()
         exits.removeAll()
+        root = nil
     }
 
     func riveVisible(_ node: Int) -> Bool {
@@ -186,11 +190,14 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
 
         for change in transaction.mutations { try apply(change) }
 
-        if let root = transaction.root, let widget = widgets[root], widget.superview !== view {
-            if let devtools {
-                view.addSubview(widget, positioned: .below, relativeTo: devtools)
-            } else {
-                view.addSubview(widget)
+        if let rootNode = transaction.root {
+            root = rootNode
+            if let widget = widgets[rootNode], widget.superview !== view {
+                if let devtools {
+                    view.addSubview(widget, positioned: .below, relativeTo: devtools)
+                } else {
+                    view.addSubview(widget)
+                }
             }
         }
 
@@ -547,6 +554,61 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
     func event(_ node: Int, _ kind: UInt32, _ text: String = "") {
         guard !applying, properties[node]?.enabled != false, widgets[node] != nil else { return }
         onEvent?(node, kind, text)
+    }
+
+    /// Delivers a keyboard press to the focused widget, or the root widget when none is focused.
+    func handleKeyDown(_ keyEvent: NSEvent) {
+        guard !applying, let name = Self.keyName(for: keyEvent) else { return }
+        guard let target = focusedNode() ?? root else { return }
+        let flags = keyEvent.modifierFlags
+        let payload: [String: Any] = [
+            "key": name,
+            "ctrl": flags.contains(.control),
+            "alt": flags.contains(.option),
+            "shift": flags.contains(.shift),
+            "meta": flags.contains(.command)
+        ]
+
+        if let data = try? JSONSerialization.data(withJSONObject: payload),
+           let json = String(data: data, encoding: .utf8) {
+            event(target, Self.key, json)
+        }
+    }
+
+    private func focusedNode() -> Int? {
+        var cursor = view.window?.firstResponder as? NSView
+
+        while let current = cursor {
+            if let nodeId = node(current) { return nodeId }
+            cursor = current.superview
+        }
+
+        return editing
+    }
+
+    private static func keyName(for keyEvent: NSEvent) -> String? {
+        switch keyEvent.keyCode {
+        case 36, 76: return "Enter"
+        case 53: return "Escape"
+        case 48: return "Tab"
+        case 51: return "Backspace"
+        case 117: return "Delete"
+        case 126: return "ArrowUp"
+        case 125: return "ArrowDown"
+        case 123: return "ArrowLeft"
+        case 124: return "ArrowRight"
+        case 115: return "Home"
+        case 119: return "End"
+        case 116: return "PageUp"
+        case 121: return "PageDown"
+        case 49: return " "
+        default:
+            guard let chars = keyEvent.charactersIgnoringModifiers, !chars.isEmpty else { return nil }
+            if let scalar = chars.unicodeScalars.first, scalar.value >= 0xF700 && scalar.value <= 0xF8FF {
+                return nil
+            }
+            return chars
+        }
     }
 }
 

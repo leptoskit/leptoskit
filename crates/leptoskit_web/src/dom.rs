@@ -1178,6 +1178,54 @@ impl MemoryDom {
 		}
 		outcome
 	}
+
+	/// Dispatches any [`NativeEvent`] at `target`, bubbling through interactive
+	/// ancestors for bubbling events (`Press`, `Key`, `Pointer`, `Wheel`,
+	/// `ContextMenu`, …) and staying on `target` alone for non-bubbling events
+	/// (`Dismiss`, `Hover`, `Layout`, `Gesture`).
+	pub fn dispatch_event(&self, target: DomNodeId, event: &NativeEvent) -> EventOutcome {
+		let target_only = matches!(
+			event,
+			NativeEvent::Dismiss
+				| NativeEvent::Hover { .. }
+				| NativeEvent::Layout(_)
+				| NativeEvent::Gesture(_)
+		);
+		let chain: Vec<Handlers> = {
+			let state = self.inner.lock();
+			if !state.is_interactive(Some(target)) {
+				return EventOutcome::Unhandled;
+			}
+			let mut out = Vec::new();
+			let mut cur = Some(target);
+			while let Some(id) = cur {
+				let entry = &state.entries[id.0];
+				if let Some(MemNode::Element(el)) = &entry.node
+					&& let Some(h) = &el.handlers
+				{
+					out.push(Arc::clone(h));
+				}
+				if target_only {
+					break;
+				}
+				cur = entry.parent;
+			}
+			out
+		};
+
+		for handlers in chain {
+			let mut handled = false;
+			for entry in handlers.iter() {
+				if entry.event.matches(event) && (entry.handler)(event) == EventOutcome::Handled {
+					handled = true;
+				}
+			}
+			if handled {
+				return EventOutcome::Handled;
+			}
+		}
+		EventOutcome::Unhandled
+	}
 }
 
 fn set_mem_attr(
@@ -1925,25 +1973,30 @@ mod browser {
 	#[derive(Default)]
 	struct Listeners {
 		/// Which listeners are attached, from [`listener_shape`].
-		shape: u16,
+		shape: u32,
 		state: Option<Rc<RefCell<Listening>>>,
 		handles: Vec<ListenerHandle>,
 	}
 
-	const PRESS: u16 = 1;
-	const FOCUS: u16 = 1 << 1;
-	const BLUR: u16 = 1 << 2;
-	const KEY: u16 = 1 << 3;
-	const TEXT_INPUT: u16 = 1 << 4;
-	const CONTROL_INPUT: u16 = 1 << 5;
-	const SCROLL: u16 = 1 << 6;
-	const LINK: u16 = 1 << 7;
-	const CUSTOM_CONTROL: u16 = 1 << 8;
-	const MODAL: u16 = 1 << 9;
-	const POPOVER: u16 = 1 << 10;
-	const FORM_SUBMIT: u16 = 1 << 11;
-	const SELECT_CHANGE: u16 = 1 << 12;
-	const FILE_CHANGE: u16 = 1 << 13;
+	const PRESS: u32 = 1;
+	const FOCUS: u32 = 1 << 1;
+	const BLUR: u32 = 1 << 2;
+	const KEY: u32 = 1 << 3;
+	const TEXT_INPUT: u32 = 1 << 4;
+	const CONTROL_INPUT: u32 = 1 << 5;
+	const SCROLL: u32 = 1 << 6;
+	const LINK: u32 = 1 << 7;
+	const CUSTOM_CONTROL: u32 = 1 << 8;
+	const MODAL: u32 = 1 << 9;
+	const POPOVER: u32 = 1 << 10;
+	const FORM_SUBMIT: u32 = 1 << 11;
+	const SELECT_CHANGE: u32 = 1 << 12;
+	const FILE_CHANGE: u32 = 1 << 13;
+	const POINTER: u32 = 1 << 14;
+	const HOVER: u32 = 1 << 15;
+	const WHEEL: u32 = 1 << 16;
+	const CONTEXT_MENU: u32 = 1 << 17;
+	const LAYOUT: u32 = 1 << 18;
 
 	/// The listeners an element with `listening` needs, as bits: two
 	/// renders of the same shape keep the same listeners.
@@ -1952,7 +2005,7 @@ mod browser {
 		kind: Option<NativeKind>,
 		is_link: bool,
 		custom_control: bool,
-	) -> u16 {
+	) -> u32 {
 		let mut shape = 0;
 		if let Some(handlers) = &listening.handlers {
 			let has = |slot| handlers.iter().any(|h| h.event == slot);
@@ -1980,6 +2033,21 @@ mod browser {
 				if custom_control {
 					shape |= CUSTOM_CONTROL;
 				}
+			}
+			if has(NativeEventSlot::Pointer) {
+				shape |= POINTER;
+			}
+			if has(NativeEventSlot::Hover) {
+				shape |= HOVER;
+			}
+			if has(NativeEventSlot::Wheel) {
+				shape |= WHEEL;
+			}
+			if has(NativeEventSlot::ContextMenu) {
+				shape |= CONTEXT_MENU;
+			}
+			if has(NativeEventSlot::Layout) {
+				shape |= LAYOUT;
 			}
 		}
 		if !listening.control_chain.is_empty() {
@@ -2119,6 +2187,9 @@ mod browser {
 				}),
 			);
 		}
+		if shape & (POINTER | HOVER | WHEEL | CONTEXT_MENU | LAYOUT) != 0 {
+			attach_interaction_listeners(&target, el, shape, &state, &mut attached);
+		}
 		if shape & (TEXT_INPUT | CONTROL_INPUT | SELECT_CHANGE | SCROLL | FORM_SUBMIT) != 0 {
 			attach_control_listeners(&target, shape, &state, &mut attached);
 		}
@@ -2133,9 +2204,207 @@ mod browser {
 		}
 	}
 
+	fn attach_interaction_listeners(
+		target: &web_sys::EventTarget,
+		el: &web_sys::Element,
+		shape: u32,
+		state: &Rc<RefCell<Listening>>,
+		attached: &mut Vec<ListenerHandle>,
+	) {
+		if shape & (POINTER | HOVER) != 0 {
+			attach_pointer_hover_listeners(target, el, shape, state, attached);
+		}
+		if shape & (WHEEL | CONTEXT_MENU | LAYOUT) != 0 {
+			attach_wheel_context_layout_listeners(target, el, shape, state, attached);
+		}
+	}
+
+	fn attach_pointer_hover_listeners(
+		target: &web_sys::EventTarget,
+		el: &web_sys::Element,
+		shape: u32,
+		state: &Rc<RefCell<Listening>>,
+		attached: &mut Vec<ListenerHandle>,
+	) {
+		let mut register = |event_type: &'static str, handler: Box<dyn FnMut(web_sys::Event)>| {
+			let closure = Closure::wrap(handler);
+			let _ = target
+				.add_event_listener_with_callback(event_type, closure.as_ref().unchecked_ref());
+			attached.push(ListenerHandle {
+				target: target.clone(),
+				event_type,
+				closure,
+			});
+		};
+		let handlers = |state: &Rc<RefCell<Listening>>| state.borrow().handlers.clone();
+
+		if shape & POINTER != 0 {
+			for (name, phase) in [
+				("pointerdown", leptoskit_native::PointerPhase::Down),
+				("pointermove", leptoskit_native::PointerPhase::Move),
+				("pointerup", leptoskit_native::PointerPhase::Up),
+				("pointercancel", leptoskit_native::PointerPhase::Cancel),
+			] {
+				let state = Rc::clone(state);
+				let element = el.clone();
+				register(
+					name,
+					Box::new(move |ev: web_sys::Event| {
+						let Some(h) = handlers(&state) else {
+							return;
+						};
+						let Ok(pe) = ev.dyn_into::<web_sys::PointerEvent>() else {
+							return;
+						};
+						let rect = element.get_bounding_client_rect();
+						let x = pe.client_x() as f32;
+						let y = pe.client_y() as f32;
+						let kind = match pe.pointer_type().as_str() {
+							"touch" => leptoskit_native::PointerKind::Touch,
+							"pen" => leptoskit_native::PointerKind::Pen,
+							_ => leptoskit_native::PointerKind::Mouse,
+						};
+						let native = NativeEvent::Pointer(leptoskit_native::PointerEvent {
+							phase,
+							x,
+							y,
+							local_x: x - rect.left() as f32,
+							local_y: y - rect.top() as f32,
+							pointer_id: u64::try_from(pe.pointer_id()).unwrap_or(0),
+							kind,
+							button: u8::try_from(pe.button()).unwrap_or(0),
+							pressure: pe.pressure(),
+						});
+						let _ = dispatch_native(&h, &native, pe.as_ref());
+					}),
+				);
+			}
+		}
+
+		if shape & HOVER != 0 {
+			for (name, entered) in [("pointerenter", true), ("pointerleave", false)] {
+				let state = Rc::clone(state);
+				register(
+					name,
+					Box::new(move |ev: web_sys::Event| {
+						if let Some(h) = handlers(&state) {
+							let _ = dispatch_native(&h, &NativeEvent::Hover { entered }, &ev);
+						}
+					}),
+				);
+			}
+		}
+	}
+
+	fn emit_layout_rect(el: &web_sys::Element, h: &[leptoskit_native::element::HandlerEntry]) {
+		let rect = el.get_bounding_client_rect();
+		let native = NativeEvent::Layout(leptoskit_native::LayoutRect {
+			x: rect.x() as f32,
+			y: rect.y() as f32,
+			width: rect.width() as f32,
+			height: rect.height() as f32,
+		});
+		for entry in h {
+			if entry.event.matches(&native) {
+				let _ = (entry.handler)(&native);
+			}
+		}
+	}
+
+	fn attach_wheel_context_layout_listeners(
+		target: &web_sys::EventTarget,
+		el: &web_sys::Element,
+		shape: u32,
+		state: &Rc<RefCell<Listening>>,
+		attached: &mut Vec<ListenerHandle>,
+	) {
+		let mut register = |event_type: &'static str, handler: Box<dyn FnMut(web_sys::Event)>| {
+			let closure = Closure::wrap(handler);
+			let _ = target
+				.add_event_listener_with_callback(event_type, closure.as_ref().unchecked_ref());
+			attached.push(ListenerHandle {
+				target: target.clone(),
+				event_type,
+				closure,
+			});
+		};
+		let handlers = |state: &Rc<RefCell<Listening>>| state.borrow().handlers.clone();
+
+		if shape & WHEEL != 0 {
+			let state = Rc::clone(state);
+			register(
+				"wheel",
+				Box::new(move |ev: web_sys::Event| {
+					let Some(h) = handlers(&state) else {
+						return;
+					};
+					let Ok(we) = ev.dyn_into::<web_sys::WheelEvent>() else {
+						return;
+					};
+					let native = NativeEvent::Wheel(leptoskit_native::WheelEvent {
+						delta_x: we.delta_x() as f32,
+						delta_y: we.delta_y() as f32,
+						ctrl: we.ctrl_key(),
+						shift: we.shift_key(),
+						alt: we.alt_key(),
+						meta: we.meta_key(),
+					});
+					if dispatch_native(&h, &native, we.as_ref()) == EventOutcome::Handled {
+						we.prevent_default();
+					}
+				}),
+			);
+		}
+
+		if shape & CONTEXT_MENU != 0 {
+			let state = Rc::clone(state);
+			register(
+				"contextmenu",
+				Box::new(move |ev: web_sys::Event| {
+					let Some(h) = handlers(&state) else {
+						return;
+					};
+					let Ok(me) = ev.dyn_into::<web_sys::MouseEvent>() else {
+						return;
+					};
+					let native = NativeEvent::ContextMenu {
+						x: me.client_x() as f32,
+						y: me.client_y() as f32,
+					};
+					if dispatch_native(&h, &native, me.as_ref()) == EventOutcome::Handled {
+						me.prevent_default();
+					}
+				}),
+			);
+		}
+
+		if shape & LAYOUT != 0 {
+			if let Some(h) = handlers(state) {
+				emit_layout_rect(el, &h);
+			}
+			if let Some(win) = web_sys::window() {
+				let win_target: web_sys::EventTarget = win.into();
+				let state = Rc::clone(state);
+				let element = el.clone();
+				let closure = Closure::wrap(Box::new(move |_ev: web_sys::Event| {
+					if let Some(h) = handlers(&state) {
+						emit_layout_rect(&element, &h);
+					}
+				}) as Box<dyn FnMut(web_sys::Event)>);
+				let _ = win_target
+					.add_event_listener_with_callback("resize", closure.as_ref().unchecked_ref());
+				attached.push(ListenerHandle {
+					target: win_target,
+					event_type: "resize",
+					closure,
+				});
+			}
+		}
+	}
+
 	fn attach_control_listeners(
 		target: &web_sys::EventTarget,
-		shape: u16,
+		shape: u32,
 		state: &Rc<RefCell<Listening>>,
 		attached: &mut Vec<ListenerHandle>,
 	) {
@@ -2246,7 +2515,7 @@ mod browser {
 
 	fn attach_overlay_listeners(
 		target: &web_sys::EventTarget,
-		shape: u16,
+		shape: u32,
 		state: &Rc<RefCell<Listening>>,
 		attached: &mut Vec<ListenerHandle>,
 	) {

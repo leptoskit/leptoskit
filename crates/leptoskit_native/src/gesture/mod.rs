@@ -28,6 +28,7 @@ pub(crate) use engine::Session;
 
 /// Which part of a gesture a callback is seeing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum GestureState {
 	/// The recognizer won the arena and the gesture has started.
 	Began,
@@ -42,6 +43,7 @@ pub enum GestureState {
 
 /// Where a pointer came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum PointerKind {
 	/// A finger.
 	Touch,
@@ -53,6 +55,7 @@ pub enum PointerKind {
 
 /// What the platform should do with the pointer that was just reported.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum PointerRoute {
 	/// No gesture wants the pointer. The platform control handles it.
 	Platform,
@@ -66,6 +69,7 @@ pub enum PointerRoute {
 
 /// One sample in a pointer's life, in viewport layout units.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct PointerSample {
 	/// Stable id for this contact. A mouse uses one id; each finger uses its
 	/// own.
@@ -84,6 +88,7 @@ pub struct PointerSample {
 
 /// Down, move, up, or cancel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum PointerPhase {
 	/// The contact touched the screen.
 	Down,
@@ -124,6 +129,7 @@ impl PointerSample {
 /// [`NativeSurface::advance_gestures`](crate::NativeSurface::advance_gestures)
 /// at that time so a long press can win without another move.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct PointerDecision {
 	/// How the host should treat this pointer.
 	pub route: PointerRoute,
@@ -149,6 +155,7 @@ impl PointerDecision {
 /// radians, clockwise positive in screen space (y grows downward). Fields
 /// that a recognizer does not use stay at their neutral value.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct GestureEvent {
 	/// Which callback this is.
 	pub state: GestureState,
@@ -551,6 +558,217 @@ impl Gesture {
 		self
 	}
 
+	/// Serializes this gesture's recognizer tree into a closure-free
+	/// [`GestureSpec`] for crossing the Wasm ABI boundary.
+	///
+	/// Leaf recognizers receive deterministic pre-order IDs (`0, 1, 2, …`)
+	/// matching [`Self::invoke_by_id`].
+	#[must_use]
+	pub fn to_spec(&self) -> GestureSpec {
+		let mut next_id = 0_u32;
+		self.to_spec_inner(&mut next_id)
+	}
+
+	fn to_spec_inner(&self, next_id: &mut u32) -> GestureSpec {
+		let mut alloc_id = || {
+			let id = *next_id;
+			*next_id = next_id.saturating_add(1);
+			id
+		};
+
+		match &self.node {
+			GestureNode::Tap { slop, max_ms, .. } => GestureSpec::Tap {
+				id: alloc_id(),
+				slop: *slop,
+				max_ms: *max_ms,
+			},
+			GestureNode::LongPress {
+				slop, duration_ms, ..
+			} => GestureSpec::LongPress {
+				id: alloc_id(),
+				slop: *slop,
+				duration_ms: *duration_ms,
+			},
+			GestureNode::Pan {
+				slop,
+				axis,
+				preempt,
+				..
+			} => GestureSpec::Pan {
+				id: alloc_id(),
+				slop: *slop,
+				axis: match axis {
+					Axis::Free => GestureAxis::Free,
+					Axis::Horizontal => GestureAxis::Horizontal,
+					Axis::Vertical => GestureAxis::Vertical,
+				},
+				preempt: *preempt,
+			},
+			GestureNode::Pinch { .. } => GestureSpec::Pinch { id: alloc_id() },
+			GestureNode::Rotation { .. } => GestureSpec::Rotation { id: alloc_id() },
+			GestureNode::Fling { min_speed, .. } => GestureSpec::Fling {
+				id: alloc_id(),
+				min_speed: *min_speed,
+			},
+			GestureNode::Native => GestureSpec::Native,
+			GestureNode::Group { mode, children } => GestureSpec::Group {
+				mode: match mode {
+					GroupMode::Simultaneous => GestureGroupMode::Simultaneous,
+					GroupMode::Exclusive => GestureGroupMode::Exclusive,
+					GroupMode::Race => GestureGroupMode::Race,
+				},
+				children: children
+					.iter()
+					.map(|child| child.to_spec_inner(next_id))
+					.collect(),
+			},
+		}
+	}
+
+	/// Reconstructs a host-side [`Gesture`] from a [`GestureSpec`], wiring
+	/// every recognizer phase to `emit(recognizer_id, event)`.
+	///
+	/// Returns `None` if the spec exceeds [`MAX_GESTURE_DEPTH`] or
+	/// [`MAX_GESTURE_NODES`].
+	#[must_use]
+	pub fn from_spec(
+		spec: &GestureSpec,
+		emit: &Arc<dyn Fn(u32, GestureEvent) + Send + Sync>,
+	) -> Option<Self> {
+		let mut remaining = MAX_GESTURE_NODES;
+		Self::from_spec_inner(spec, emit, 0, &mut remaining)
+	}
+
+	fn from_spec_inner(
+		spec: &GestureSpec,
+		emit: &Arc<dyn Fn(u32, GestureEvent) + Send + Sync>,
+		depth: usize,
+		remaining: &mut usize,
+	) -> Option<Self> {
+		if depth >= MAX_GESTURE_DEPTH || *remaining == 0 {
+			return None;
+		}
+
+		*remaining -= 1;
+
+		let make_calls = |id: u32| {
+			let emit = Arc::clone(emit);
+			let cb: Callback = Arc::new(move |event| emit(id, event));
+			Calls {
+				begin: Some(Arc::clone(&cb)),
+				update: Some(Arc::clone(&cb)),
+				end: Some(Arc::clone(&cb)),
+				cancel: Some(cb),
+			}
+		};
+
+		let sanitize_non_neg = |v: f32| if v.is_finite() { v.max(0.0) } else { 0.0 };
+
+		let node = match spec {
+			GestureSpec::Tap { id, slop, max_ms } => GestureNode::Tap {
+				slop: sanitize_non_neg(*slop),
+				max_ms: *max_ms,
+				calls: make_calls(*id),
+			},
+			GestureSpec::LongPress {
+				id,
+				slop,
+				duration_ms,
+			} => GestureNode::LongPress {
+				slop: sanitize_non_neg(*slop),
+				duration_ms: *duration_ms,
+				calls: make_calls(*id),
+			},
+			GestureSpec::Pan {
+				id,
+				slop,
+				axis,
+				preempt,
+			} => GestureNode::Pan {
+				slop: sanitize_non_neg(*slop),
+				axis: match axis {
+					GestureAxis::Free => Axis::Free,
+					GestureAxis::Horizontal => Axis::Horizontal,
+					GestureAxis::Vertical => Axis::Vertical,
+				},
+				preempt: *preempt,
+				calls: make_calls(*id),
+			},
+			GestureSpec::Pinch { id } => GestureNode::Pinch {
+				calls: make_calls(*id),
+			},
+			GestureSpec::Rotation { id } => GestureNode::Rotation {
+				calls: make_calls(*id),
+			},
+			GestureSpec::Fling { id, min_speed } => GestureNode::Fling {
+				min_speed: sanitize_non_neg(*min_speed),
+				calls: make_calls(*id),
+			},
+			GestureSpec::Native => GestureNode::Native,
+			GestureSpec::Group { mode, children } => {
+				let mut built = Vec::with_capacity(children.len());
+
+				for child in children {
+					built.push(Self::from_spec_inner(child, emit, depth + 1, remaining)?);
+				}
+
+				GestureNode::Group {
+					mode: match mode {
+						GestureGroupMode::Simultaneous => GroupMode::Simultaneous,
+						GestureGroupMode::Exclusive => GroupMode::Exclusive,
+						GestureGroupMode::Race => GroupMode::Race,
+					},
+					children: built,
+				}
+			}
+		};
+
+		Some(Self { node })
+	}
+
+	/// Invokes the callback matching `event.state` on the leaf recognizer with
+	/// pre-order `recognizer_id`. Returns `true` if a matching callback ran.
+	pub fn invoke_by_id(&self, recognizer_id: u32, event: GestureEvent) -> bool {
+		let mut current_id = 0_u32;
+		self.invoke_by_id_inner(recognizer_id, event, &mut current_id)
+	}
+
+	fn invoke_by_id_inner(&self, target_id: u32, event: GestureEvent, next_id: &mut u32) -> bool {
+		match &self.node {
+			GestureNode::Native => false,
+			GestureNode::Group { children, .. } => children
+				.iter()
+				.any(|child| child.invoke_by_id_inner(target_id, event, next_id)),
+			GestureNode::Tap { calls, .. }
+			| GestureNode::LongPress { calls, .. }
+			| GestureNode::Pan { calls, .. }
+			| GestureNode::Pinch { calls }
+			| GestureNode::Rotation { calls }
+			| GestureNode::Fling { calls, .. } => {
+				let id = *next_id;
+				*next_id = next_id.saturating_add(1);
+
+				if id != target_id {
+					return false;
+				}
+
+				let callback = match event.state {
+					GestureState::Began => calls.begin.as_ref(),
+					GestureState::Active => calls.update.as_ref(),
+					GestureState::End => calls.end.as_ref(),
+					GestureState::Cancelled => calls.cancel.as_ref(),
+				};
+
+				if let Some(cb) = callback {
+					cb(event);
+					true
+				} else {
+					false
+				}
+			}
+		}
+	}
+
 	fn group(self, mode: GroupMode, other: Self) -> Self {
 		let children = match self.node {
 			GestureNode::Group {
@@ -580,6 +798,98 @@ impl Gesture {
 			GestureNode::Native | GestureNode::Group { .. } => None,
 		}
 	}
+}
+
+/// Maximum nesting depth accepted when reconstructing a [`GestureSpec`].
+pub const MAX_GESTURE_DEPTH: usize = 16;
+
+/// Maximum recognizer nodes accepted when reconstructing a [`GestureSpec`].
+pub const MAX_GESTURE_NODES: usize = 64;
+
+/// Axis restriction for a serialized pan recognizer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum GestureAxis {
+	/// Any direction.
+	Free,
+	/// Mostly horizontal drags.
+	Horizontal,
+	/// Mostly vertical drags.
+	Vertical,
+}
+
+/// Composition mode for a serialized gesture group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum GestureGroupMode {
+	/// All children may win simultaneously.
+	Simultaneous,
+	/// First child has priority; later children win only after earlier fail.
+	Exclusive,
+	/// First child to accept wins.
+	Race,
+}
+
+/// Closure-free serializable description of a [`Gesture`] tree for crossing
+/// the Wasm guest ABI.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum GestureSpec {
+	/// Tap recognizer.
+	Tap {
+		/// Deterministic pre-order leaf ID.
+		id: u32,
+		/// Touch slop in layout units.
+		slop: f32,
+		/// Optional maximum tap duration in ms.
+		max_ms: Option<u64>,
+	},
+	/// Long-press recognizer.
+	LongPress {
+		/// Deterministic pre-order leaf ID.
+		id: u32,
+		/// Touch slop in layout units.
+		slop: f32,
+		/// Minimum hold duration in ms.
+		duration_ms: u64,
+	},
+	/// Pan/drag recognizer.
+	Pan {
+		/// Deterministic pre-order leaf ID.
+		id: u32,
+		/// Activation distance in layout units.
+		slop: f32,
+		/// Allowed drag axis.
+		axis: GestureAxis,
+		/// Whether this pan preempts native controls.
+		preempt: bool,
+	},
+	/// Two-finger pinch recognizer.
+	Pinch {
+		/// Deterministic pre-order leaf ID.
+		id: u32,
+	},
+	/// Two-finger rotation recognizer.
+	Rotation {
+		/// Deterministic pre-order leaf ID.
+		id: u32,
+	},
+	/// Velocity fling recognizer.
+	Fling {
+		/// Deterministic pre-order leaf ID.
+		id: u32,
+		/// Minimum lift speed in layout units per second.
+		min_speed: f32,
+	},
+	/// Platform native control participant.
+	Native,
+	/// Composed group of child specs.
+	Group {
+		/// Composition semantics.
+		mode: GestureGroupMode,
+		/// Child recognizers.
+		children: Vec<Self>,
+	},
 }
 
 fn millis(duration: Duration) -> u64 {

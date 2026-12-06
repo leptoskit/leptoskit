@@ -336,6 +336,12 @@ class LeptosKitView(
         return super.dispatchTouchEvent(event)
     }
 
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        renderer.handleKeyEvent(event)
+
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         riveAnimator?.requestFrame()

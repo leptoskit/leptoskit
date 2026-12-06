@@ -400,3 +400,85 @@ where
 		}
 	})
 }
+
+/// Renders `view` when it returns `Ok`, or `fallback(error)` when it returns `Err`.
+///
+/// Unlike panic-catching error boundaries — which abort on `wasm32` where
+/// `panic = "abort"` is required — `ErrorBoundary` is fallible by construction
+/// and works identically across web, native, and Wasm guests. Because it is
+/// backed by a reactive region, changing a signal read inside `view`
+/// automatically recovers back to `Ok` without rebuilding the surrounding
+/// screen.
+///
+/// ```
+/// use leptoskit_native::Element;
+/// use leptoskit_native::reactive::ErrorBoundary;
+///
+/// let ok = ErrorBoundary(
+/// 	|| Ok::<_, &'static str>(Element::text("loaded")),
+/// 	|err| Element::text(err),
+/// );
+/// assert_eq!(ok.children[0].props.text.as_deref(), Some("loaded"));
+///
+/// let err = ErrorBoundary(
+/// 	|| Err::<Element, _>("network offline"),
+/// 	|msg| Element::text(format!("Error: {msg}")),
+/// );
+/// assert_eq!(
+/// 	err.children[0].props.text.as_deref(),
+/// 	Some("Error: network offline")
+/// );
+/// ```
+#[allow(non_snake_case)]
+#[must_use]
+pub fn ErrorBoundary<E, VF, FF>(view: VF, fallback: FF) -> Element
+where
+	E: 'static,
+	VF: Fn() -> Result<Element, E> + Send + Sync + 'static,
+	FF: Fn(E) -> Element + Send + Sync + 'static,
+{
+	let view = Arc::new(view);
+	let fallback = Arc::new(fallback);
+	region_element(move || match view() {
+		Ok(element) => vec![(1, element)],
+		Err(error) => vec![(2, fallback(error))],
+	})
+}
+
+/// Renders `view` once it yields `Some(element)`, showing `fallback` while it
+/// yields `None`.
+///
+/// Pairs naturally with signals, `leptoskit_query` handles, and lazy modules:
+/// when the tracked state transitions from pending (`None`) to ready
+/// (`Some(el)`), only this region swaps its child on both web and native.
+///
+/// ```
+/// use leptoskit_native::Element;
+/// use leptoskit_native::reactive::Suspense;
+///
+/// let loading = Suspense(|| Element::text("Loading..."), || None);
+/// assert_eq!(
+/// 	loading.children[0].props.text.as_deref(),
+/// 	Some("Loading...")
+/// );
+///
+/// let ready = Suspense(
+/// 	|| Element::text("Loading..."),
+/// 	|| Some(Element::text("Ready")),
+/// );
+/// assert_eq!(ready.children[0].props.text.as_deref(), Some("Ready"));
+/// ```
+#[allow(non_snake_case)]
+#[must_use]
+pub fn Suspense<FF, VF>(fallback: FF, view: VF) -> Element
+where
+	FF: Fn() -> Element + Send + Sync + 'static,
+	VF: Fn() -> Option<Element> + Send + Sync + 'static,
+{
+	let fallback = Arc::new(fallback);
+	let view = Arc::new(view);
+	region_element(move || match view() {
+		Some(element) => vec![(1, element)],
+		None => vec![(2, fallback())],
+	})
+}

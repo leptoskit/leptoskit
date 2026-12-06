@@ -205,6 +205,10 @@ pub struct WireNode {
 	/// The `#[component]` whose body created the node. Only a guest built
 	/// with `DevTools` sends it.
 	pub component: Option<String>,
+	/// Serialized gesture recognizer tree attached to this node, if any.
+	pub gesture: Option<crate::GestureSpec>,
+	/// Whether the guest registered an `on_layout` observer on this node.
+	pub observes_layout: bool,
 }
 
 /// The keys of a [`WireNode`] that are not props. A host reads it alone only
@@ -225,15 +229,21 @@ pub struct Envelope {
 	source_location: Option<String>,
 	#[serde(default)]
 	component: Option<String>,
+	#[serde(default)]
+	gesture: Option<crate::GestureSpec>,
+	#[serde(default)]
+	observes_layout: bool,
 }
 
 /// The keys the guest sends beside the props. No prop may use one.
-pub const ENVELOPE_KEYS: [&str; 5] = [
+pub const ENVELOPE_KEYS: [&str; 7] = [
 	"style",
 	"class",
 	"rive_inputs",
 	"source_location",
 	"component",
+	"gesture",
+	"observes_layout",
 ];
 
 /// Flat single-pass JSON representation of [`WireNode`].
@@ -307,6 +317,8 @@ struct FlatWireNode {
 	rive_inputs: Option<BTreeMap<leptoskit_rive::Name, leptoskit_rive::Update>>,
 	source_location: Option<String>,
 	component: Option<String>,
+	gesture: Option<crate::GestureSpec>,
+	observes_layout: bool,
 }
 
 impl From<FlatWireNode> for WireNode {
@@ -378,6 +390,8 @@ impl From<FlatWireNode> for WireNode {
 			rive_inputs: flat.rive_inputs,
 			source: flat.source_location,
 			component: flat.component,
+			gesture: flat.gesture,
+			observes_layout: flat.observes_layout,
 		}
 	}
 }
@@ -446,6 +460,10 @@ struct RestWireNode<'a> {
 	style: Option<&'a leptoskit_yoga::Style>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	rive_inputs: Option<&'a BTreeMap<leptoskit_rive::Name, leptoskit_rive::Update>>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	gesture: Option<&'a crate::GestureSpec>,
+	#[serde(skip_serializing_if = "std::ops::Not::not")]
+	observes_layout: bool,
 }
 
 #[derive(Default, serde::Deserialize)]
@@ -481,6 +499,8 @@ struct RestWireNodeOwned {
 	extra: BTreeMap<String, PropValue>,
 	style: leptoskit_yoga::Style,
 	rive_inputs: Option<BTreeMap<leptoskit_rive::Name, leptoskit_rive::Update>>,
+	gesture: Option<crate::GestureSpec>,
+	observes_layout: bool,
 }
 
 const F_CLASS: u32 = 1 << 0;
@@ -659,12 +679,6 @@ fn put_str(out: &mut Vec<u8>, s: &str) {
 /// `NativeProps`. Rarely-set structured fields are appended as a compact JSON
 /// tail only when present.
 #[allow(clippy::too_many_arguments)]
-#[expect(
-	clippy::too_many_lines,
-	clippy::cognitive_complexity,
-	reason = "flat binary wire encoder writes every hot NativeProps field sequentially without \
-	          serde overhead"
-)]
 pub fn encode_binary_into(
 	out: &mut Vec<u8>,
 	props: &NativeProps,
@@ -675,12 +689,50 @@ pub fn encode_binary_into(
 	devtools_source: Option<&str>,
 	devtools_component: Option<&str>,
 ) {
+	encode_binary_with_interactions(
+		out,
+		props,
+		style,
+		class,
+		omit_rive,
+		rive_inputs,
+		devtools_source,
+		devtools_component,
+		None,
+		false,
+	);
+}
+
+/// Encodes a node into `out` using the compact `LKW1` binary wire format,
+/// including optional host-side gesture recognizer specs and layout observer
+/// subscriptions.
+#[allow(clippy::too_many_arguments)]
+#[expect(
+	clippy::too_many_lines,
+	clippy::cognitive_complexity,
+	reason = "flat binary wire encoder writes every hot NativeProps field sequentially without \
+	          serde overhead"
+)]
+pub fn encode_binary_with_interactions(
+	out: &mut Vec<u8>,
+	props: &NativeProps,
+	style: Option<&leptoskit_yoga::Style>,
+	class: &str,
+	omit_rive: bool,
+	rive_inputs: Option<&BTreeMap<leptoskit_rive::Name, leptoskit_rive::Update>>,
+	devtools_source: Option<&str>,
+	devtools_component: Option<&str>,
+	gesture: Option<&crate::GestureSpec>,
+	observes_layout: bool,
+) {
 	// A style the host reads packed leaves the JSON tail, which a row that
 	// sets only its place then does without.
 	let packed = style.filter(|style| style.grid.is_none() && offered(WIRE_PACKED_STYLE));
 	let style = if packed.is_some() { None } else { style };
 	let aria = props.aria.as_deref().filter(|_| offered(WIRE_PACKED_ARIA));
-	let rest = has_rest_fields(props, aria.is_some(), style, omit_rive, rive_inputs);
+	let rest = gesture.is_some()
+		|| observes_layout
+		|| has_rest_fields(props, aria.is_some(), style, omit_rive, rive_inputs);
 	let rare = props.rare.get_if_set();
 	// One pass writes each set field and its bit together, then fills in the
 	// header: a second pass over every field to find which are set first
@@ -863,7 +915,16 @@ pub fn encode_binary_into(
 	out[header + 1..header + 5].copy_from_slice(&present.to_le_bytes());
 
 	if rest {
-		write_rest(out, props, omit_rive, aria.is_some(), style, rive_inputs);
+		write_rest(
+			out,
+			props,
+			omit_rive,
+			aria.is_some(),
+			style,
+			rive_inputs,
+			gesture,
+			observes_layout,
+		);
 	}
 }
 
@@ -873,6 +934,7 @@ pub fn encode_binary_into(
 /// through, because the interpreter translates a function whole the first
 /// time it runs. Most elements set none of these properties, and a screen
 /// whose elements set none never translates the serializer.
+#[allow(clippy::too_many_arguments)]
 #[inline(never)]
 fn write_rest(
 	out: &mut Vec<u8>,
@@ -881,6 +943,8 @@ fn write_rest(
 	aria_packed: bool,
 	style: Option<&leptoskit_yoga::Style>,
 	rive_inputs: Option<&BTreeMap<leptoskit_rive::Name, leptoskit_rive::Update>>,
+	gesture: Option<&crate::GestureSpec>,
+	observes_layout: bool,
 ) {
 	let tail = RestWireNode {
 		rive: (!omit_rive).then_some(props.rive.as_deref()).flatten(),
@@ -917,6 +981,8 @@ fn write_rest(
 		extra: &props.extra,
 		style,
 		rive_inputs,
+		gesture,
+		observes_layout,
 	};
 	serde_json::to_writer(out, &tail).expect("native element properties serialize");
 }
@@ -1255,6 +1321,8 @@ impl WireNode {
 			}
 			node.style = rest.style;
 			node.rive_inputs = rest.rive_inputs;
+			node.gesture = rest.gesture;
+			node.observes_layout = rest.observes_layout;
 		} else if !cursor.rest().is_empty() {
 			return Err("trailing bytes in binary wire payload".to_owned());
 		}

@@ -28,6 +28,7 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
     static let pressIn: UInt32 = 8
     static let pressOut: UInt32 = 9
     static let dismiss: UInt32 = 10
+    static let key: UInt32 = 11
     let view: UIView
     private var widgets: [Int: UIView] = [:]
     var properties: [Int: WidgetProps] = [:]
@@ -451,6 +452,59 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         if let view = sender.view { event(view.tag, 0) }
     }
 
+    /// Delivers a hardware keyboard press to the focused widget, or the root widget when none is focused.
+    func handlePresses(_ presses: Set<UIPress>) {
+        guard open, !applying else { return }
+        let target = focusedNode() ?? root
+        guard let target else { return }
+
+        for press in presses {
+            guard let uiKey = press.key, let name = Self.keyName(for: uiKey) else { continue }
+            let flags = uiKey.modifierFlags
+            let payload: [String: Any] = [
+                "key": name,
+                "ctrl": flags.contains(.control),
+                "alt": flags.contains(.alternate),
+                "shift": flags.contains(.shift),
+                "meta": flags.contains(.command)
+            ]
+
+            if let data = try? JSONSerialization.data(withJSONObject: payload),
+               let json = String(data: data, encoding: .utf8) {
+                event(target, Self.key, json)
+            }
+        }
+    }
+
+    private func focusedNode() -> Int? {
+        for (nodeId, widget) in widgets where widget.isFirstResponder {
+            return nodeId
+        }
+
+        return nil
+    }
+
+    private static func keyName(for uiKey: UIKey) -> String? {
+        switch uiKey.keyCode {
+        case .keyboardReturnOrEnter, .keypadEnter: return "Enter"
+        case .keyboardEscape: return "Escape"
+        case .keyboardTab: return "Tab"
+        case .keyboardDeleteOrBackspace: return "Backspace"
+        case .keyboardDeleteForward: return "Delete"
+        case .keyboardUpArrow: return "ArrowUp"
+        case .keyboardDownArrow: return "ArrowDown"
+        case .keyboardLeftArrow: return "ArrowLeft"
+        case .keyboardRightArrow: return "ArrowRight"
+        case .keyboardHome: return "Home"
+        case .keyboardEnd: return "End"
+        case .keyboardPageUp: return "PageUp"
+        case .keyboardPageDown: return "PageDown"
+        case .keyboardSpacebar: return " "
+        default:
+            let chars = uiKey.charactersIgnoringModifiers
+            return chars.isEmpty ? nil : chars
+        }
+    }
 }
 
 /// The Rive views the guest thread advances, and the frames it presents.

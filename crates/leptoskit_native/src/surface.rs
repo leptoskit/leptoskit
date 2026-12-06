@@ -132,6 +132,7 @@ struct ShadowNode {
 	props: NativeProps,
 	handlers: Vec<HandlerEntry>,
 	gesture: Option<crate::gesture::Gesture>,
+	observes_layout: bool,
 	children: Vec<NodeId>,
 	parent: Option<NodeId>,
 	/// The key the element that built this node carried, which a rebuild
@@ -446,6 +447,9 @@ pub struct NativeSurface<B: NativeBackend> {
 	/// recycle guarantees a single commit never emits `Delete` and `Create`
 	/// for the same dense slot index.
 	pending_free: Vec<NodeId>,
+	/// Changed layout rectangles collected during the latest `commit_layout`
+	/// for nodes that observe layout (`on_layout`).
+	layout_changes: Vec<(NodeId, crate::LayoutRect)>,
 	#[cfg(feature = "devtools")]
 	devtools: Devtools,
 }
@@ -489,9 +493,16 @@ impl<B: NativeBackend> NativeSurface<B> {
 			scrolled: RefCell::default(),
 			kept: std::collections::HashSet::default(),
 			pending_free: Vec::new(),
+			layout_changes: Vec::new(),
 			#[cfg(feature = "devtools")]
 			devtools: Devtools::default(),
 		}
+	}
+
+	/// Takes layout rectangle changes produced by the most recent commit for
+	/// nodes that registered an `on_layout` observer.
+	pub fn take_layout_changes(&mut self) -> Vec<(NodeId, crate::LayoutRect)> {
+		std::mem::take(&mut self.layout_changes)
 	}
 
 	/// The backend, for platform-specific calls outside the mutation stream.

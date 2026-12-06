@@ -10,6 +10,7 @@ public final class LeptosKitMacViewController: NSViewController, NSTextFieldDele
     private var development: NativeDevelopmentGuests?
     private let register: (OpaquePointer, NativeDispatcher, NativePluginContext) throws -> Void
     private var riveAnimator: NativeRiveAnimator?
+    private var keyMonitor: Any?
     private static let errorInset = CGSize(width: 20, height: 40)
 
     public init(
@@ -39,10 +40,12 @@ public final class LeptosKitMacViewController: NSViewController, NSTextFieldDele
 
     public override func viewDidAppear() {
         super.viewDidAppear()
+        installKeyMonitor()
         riveAnimator?.setPresented(true)
     }
 
     public override func viewWillDisappear() {
+        removeKeyMonitor()
         riveAnimator?.setPresented(false)
         super.viewWillDisappear()
     }
@@ -54,9 +57,27 @@ public final class LeptosKitMacViewController: NSViewController, NSTextFieldDele
     }
 
     public func close() {
+        removeKeyMonitor()
         development?.close()
         development = nil
         closeGuest()
+    }
+
+    private func installKeyMonitor() {
+        guard keyMonitor == nil else { return }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] keyEvent in
+            MainActor.assumeIsolated {
+                guard let self, keyEvent.window === self.view.window else { return }
+                self.renderer?.handleKeyDown(keyEvent)
+            }
+
+            return keyEvent
+        }
+    }
+
+    private func removeKeyMonitor() {
+        if let monitor = keyMonitor { NSEvent.removeMonitor(monitor) }
+        keyMonitor = nil
     }
 
     public func closeAndWait() async throws {

@@ -21,6 +21,7 @@ import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
 import android.util.TypedValue
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -781,6 +782,32 @@ internal class NativeWidgetRenderer(
         root.addView(child, devtools?.let(root::indexOfChild) ?: -1)
     }
 
+    /** Delivers a key-down press to the focused widget, or the root widget when none is focused. */
+    fun handleKeyEvent(keyEvent: KeyEvent) {
+        if (applying || keyEvent.action != KeyEvent.ACTION_DOWN) return
+        val name = keyName(keyEvent) ?: return
+        val target = focusedNode() ?: rootId ?: return
+        val payload =
+            JSONObject()
+                .put("key", name)
+                .put("ctrl", keyEvent.isCtrlPressed)
+                .put("alt", keyEvent.isAltPressed)
+                .put("shift", keyEvent.isShiftPressed)
+                .put("meta", keyEvent.isMetaPressed)
+        event(target, KEY, payload.toString())
+    }
+
+    private fun focusedNode(): Long? {
+        var current: View? = root.findFocus()
+
+        while (current != null) {
+            nodeOf(current)?.let { return it }
+            current = current.parent as? View
+        }
+
+        return null
+    }
+
     private companion object {
         /** Enough for a screen of a few thousand views; beyond it, views go. */
         const val RECYCLE_LIMIT = 4096
@@ -792,6 +819,29 @@ internal class NativeWidgetRenderer(
         const val PRESS_IN = 8
         const val PRESS_OUT = 9
         const val DISMISS = 10
+        const val KEY = 11
+
+        fun keyName(keyEvent: KeyEvent): String? =
+            when (keyEvent.keyCode) {
+                KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_DPAD_CENTER -> "Enter"
+                KeyEvent.KEYCODE_ESCAPE -> "Escape"
+                KeyEvent.KEYCODE_TAB -> "Tab"
+                KeyEvent.KEYCODE_DEL -> "Backspace"
+                KeyEvent.KEYCODE_FORWARD_DEL -> "Delete"
+                KeyEvent.KEYCODE_DPAD_UP -> "ArrowUp"
+                KeyEvent.KEYCODE_DPAD_DOWN -> "ArrowDown"
+                KeyEvent.KEYCODE_DPAD_LEFT -> "ArrowLeft"
+                KeyEvent.KEYCODE_DPAD_RIGHT -> "ArrowRight"
+                KeyEvent.KEYCODE_MOVE_HOME -> "Home"
+                KeyEvent.KEYCODE_MOVE_END -> "End"
+                KeyEvent.KEYCODE_PAGE_UP -> "PageUp"
+                KeyEvent.KEYCODE_PAGE_DOWN -> "PageDown"
+                KeyEvent.KEYCODE_SPACE -> " "
+                else -> {
+                    val code = keyEvent.getUnicodeChar(keyEvent.metaState and KeyEvent.META_SHIFT_MASK)
+                    if (code > 0) code.toChar().toString() else null
+                }
+            }
     }
 }
 

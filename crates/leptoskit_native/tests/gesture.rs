@@ -656,3 +656,121 @@ fn a_pen_sample_is_tracked_and_a_zero_dt_move_has_no_velocity() {
 	assert_eq!(log.speed(), 0.0);
 	assert_eq!(log.states(), vec![GestureState::End]);
 }
+
+#[test]
+fn gesture_spec_round_trips_and_invokes_callbacks_by_deterministic_id() {
+	use leptoskit_native::GestureAxis;
+	use leptoskit_native::GestureEvent;
+	use leptoskit_native::GestureGroupMode;
+	use leptoskit_native::GestureSpec;
+	use leptoskit_native::MAX_GESTURE_DEPTH;
+	use leptoskit_native::MAX_GESTURE_NODES;
+
+	let tap_hits = Arc::new(Mutex::new(Vec::new()));
+	let pan_hits = Arc::new(Mutex::new(Vec::new()));
+	let tap_hits_cb = Arc::clone(&tap_hits);
+	let pan_hits_cb = Arc::clone(&pan_hits);
+
+	let composed = Gesture::tap()
+		.on_end(move |ev| tap_hits_cb.lock().expect("tap").push(ev.state))
+		.race(
+			Gesture::pan()
+				.horizontal()
+				.blocks_native()
+				.on_begin(move |ev| pan_hits_cb.lock().expect("pan").push(ev.state)),
+		);
+
+	let spec = composed.to_spec();
+	assert_eq!(
+		spec,
+		GestureSpec::Group {
+			mode: GestureGroupMode::Race,
+			children: vec![
+				GestureSpec::Tap {
+					id: 0,
+					slop: 18.0,
+					max_ms: None,
+				},
+				GestureSpec::Pan {
+					id: 1,
+					slop: 18.0,
+					axis: GestureAxis::Horizontal,
+					preempt: true,
+				},
+			],
+		}
+	);
+
+	// Reconstruct host-side gesture from spec and verify emitted (id, event) pairs.
+	let emitted: Arc<Mutex<Vec<(u32, GestureEvent)>>> = Arc::new(Mutex::new(Vec::new()));
+	let emitted_cb = Arc::clone(&emitted);
+	let emit: Arc<dyn Fn(u32, GestureEvent) + Send + Sync> = Arc::new(move |id, ev| {
+		emitted_cb.lock().expect("emitted").push((id, ev));
+	});
+	let host_gesture = Gesture::from_spec(&spec, &emit).expect("valid spec");
+
+	let surface = mount(&View().class("w-40 h-40").gesture(host_gesture));
+	surface.pointer(down(10.0, 10.0));
+	surface.pointer(sample(PointerPhase::Move, 45.0, 10.0, 20));
+
+	let fired = emitted.lock().expect("emitted").clone();
+	assert!(
+		fired
+			.iter()
+			.any(|(id, ev)| *id == 1 && ev.state == GestureState::Began)
+	);
+
+	// Replay those host events back into the original guest Gesture by recognizer ID.
+	for (id, ev) in fired {
+		let _ = composed.invoke_by_id(id, ev);
+	}
+	assert_eq!(*pan_hits.lock().expect("pan"), vec![GestureState::Began]);
+	assert!(tap_hits.lock().expect("tap").is_empty());
+
+	// Security caps: overly deep or overly wide specs are rejected.
+	let noop: Arc<dyn Fn(u32, GestureEvent) + Send + Sync> = Arc::new(|_, _| {});
+	let mut deep = GestureSpec::Tap {
+		id: 0,
+		slop: 5.0,
+		max_ms: None,
+	};
+	for _ in 0..=MAX_GESTURE_DEPTH {
+		deep = GestureSpec::Group {
+			mode: GestureGroupMode::Race,
+			children: vec![deep],
+		};
+	}
+	assert!(Gesture::from_spec(&deep, &noop).is_none());
+
+	let wide = GestureSpec::Group {
+		mode: GestureGroupMode::Simultaneous,
+		children: (0..=MAX_GESTURE_NODES)
+			.map(|index| GestureSpec::Tap {
+				id: u32::try_from(index).unwrap(),
+				slop: 5.0,
+				max_ms: None,
+			})
+			.collect(),
+	};
+	assert!(Gesture::from_spec(&wide, &noop).is_none());
+
+	// Non-finite floats in an untrusted spec are sanitized to 0.0.
+	let dirty = GestureSpec::Pan {
+		id: 0,
+		slop: f32::NAN,
+		axis: GestureAxis::Free,
+		preempt: false,
+	};
+	let sanitized = Gesture::from_spec(&dirty, &noop)
+		.expect("sanitized")
+		.to_spec();
+	assert_eq!(
+		sanitized,
+		GestureSpec::Pan {
+			id: 0,
+			slop: 0.0,
+			axis: GestureAxis::Free,
+			preempt: false,
+		}
+	);
+}

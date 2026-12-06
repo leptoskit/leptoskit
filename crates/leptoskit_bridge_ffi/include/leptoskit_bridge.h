@@ -148,9 +148,10 @@ int32_t lk_app_start(lk_app *app, float width, float height);
 int32_t lk_app_resize(lk_app *app, float width, float height, bool dark);
 
 /* Kinds: press 0, change 1, submit 2, focus 3, blur 4, scroll 5, toggle 6,
- * value change 7, press in 8,
- * press out 9. Press in and out bracket a button's native pressed state; a
- * scroll's text is its content offset in layout units, as {"x":0,"y":120.5}. */
+ * value change 7, press in 8, press out 9, dismiss 10, key 11, pointer 12,
+ * hover 13, wheel 14, context menu 15, layout 16. Press in and out bracket a
+ * button's native pressed state; scroll and context menu carry {"x", "y"};
+ * key carries KeyPress JSON; pointer/wheel/layout carry their struct JSON. */
 int32_t lk_app_event(lk_app *app, size_t node, uint32_t kind, const uint8_t *text, size_t len);
 int32_t lk_app_wake(lk_app *app);
 /* The display frame clock, for hosts with a display link: enable it before

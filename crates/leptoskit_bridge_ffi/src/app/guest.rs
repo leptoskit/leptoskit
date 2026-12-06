@@ -269,7 +269,7 @@ impl Shared {
 		}
 
 		match (&command, state.commands.back_mut()) {
-			// The guest only needs where the view settled.
+			// The guest only needs where the view or pointer settled.
 			(
 				Command::Event {
 					node,
@@ -283,6 +283,22 @@ impl Shared {
 				if let Command::Event { event, .. } = command {
 					*queued_event = event;
 				}
+			}
+			(
+				Command::Event {
+					node,
+					event: NativeEvent::Pointer(next),
+				},
+				Some(Command::Event {
+					node: queued,
+					event: NativeEvent::Pointer(prev),
+				}),
+			) if node == queued
+				&& next.phase == leptoskit_native::PointerPhase::Move
+				&& prev.phase == leptoskit_native::PointerPhase::Move
+				&& next.pointer_id == prev.pointer_id =>
+			{
+				*prev = *next;
 			}
 
 			(Command::Wake, Some(Command::Wake))
