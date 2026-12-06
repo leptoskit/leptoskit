@@ -529,6 +529,54 @@ pub async fn a_release_always_finds_its_secrets(app: &App) {
 	shop.cluster.finish(&release, applied()).await.expect(200);
 }
 
+/// A release whose failure reason quotes a value its claim leased keeps
+/// none of it: not in the job's outcome, the deployment's lines, an event,
+/// or the audit log, while the rest of the reason is kept.
+pub async fn a_failed_release_keeps_no_secret_value(app: &App) {
+	let shop = Shop::open(app).await;
+	set(&shop, "set_secret", "API_KEY", SECRET)
+		.await
+		.expect(200);
+
+	let number = build(&shop, b"with a secret").await;
+	let release = shop.cluster.take().await;
+	assert_eq!(release["secrets"], json!({ "API_KEY": SECRET }));
+
+	// A worker's reason quotes what the process printed, password and all.
+	let reason = format!("migration 0001_names failed: the database refused the password {SECRET}");
+	shop.cluster
+		.finish(
+			&release,
+			json!({
+				"kind": "release",
+				"result": "migrations_failed",
+				"reason": reason,
+			}),
+		)
+		.await
+		.expect(200);
+	assert_eq!(
+		shop.state("production", number).await["state"],
+		"failed",
+		"the release failed"
+	);
+
+	// The sheet tells the tenant what happened, with the value hidden.
+	let sheet = shop.on("deployment", "production", number).await;
+	let sheet = sheet.expect(200);
+	assert!(
+		sheet.text.contains("the database refused the password"),
+		"{}",
+		sheet.text
+	);
+	assert!(!sheet.text.contains(SECRET), "{}", sheet.text);
+
+	// Nothing stored holds the value: the job's outcome, the deployment's
+	// lines, an event, or the audit log.
+	let found = app.find_in_every_table(SECRET).await;
+	assert!(found.is_empty(), "the secret's value is stored: {found:?}");
+}
+
 /// A sealed value opens only where it was sealed: a row copied onto another
 /// environment's secret, or changed, isn't handed to anyone. Its release
 /// fails as `secret_unavailable` before a worker is given it, and the

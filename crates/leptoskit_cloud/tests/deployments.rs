@@ -502,6 +502,11 @@ async fn a_release_always_finds_its_secrets() {
 }
 
 #[tokio::test]
+async fn a_failed_release_keeps_no_secret_value() {
+	config::a_failed_release_keeps_no_secret_value(&support::app().await).await;
+}
+
+#[tokio::test]
 async fn a_copied_secret_opens_nowhere_else() {
 	config::a_copied_secret_opens_nowhere_else(&support::app().await).await;
 }
