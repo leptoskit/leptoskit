@@ -46,6 +46,33 @@ pub enum Connection {
 	Lost,
 }
 
+/// Connection settings and status for the standalone desktop debugger.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Desktop {
+	/// The normalized hub base URL currently targeted, such as `http://127.0.0.1:7340`.
+	pub address: String,
+	/// The hub address field's current text, which may not be submitted yet.
+	pub draft: String,
+	/// The last connection or validation error shown on the connect screen.
+	pub error: Option<String>,
+	/// Whether the connect screen is shown even while connected to a hub.
+	pub editing: bool,
+}
+
+impl Desktop {
+	/// Starts targeting `address`.
+	#[must_use]
+	pub fn new(address: impl Into<String>) -> Self {
+		let address = address.into();
+		Self {
+			draft: address.clone(),
+			address,
+			error: None,
+			editing: false,
+		}
+	}
+}
+
 /// The panel beside the tree.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Panel {
@@ -231,6 +258,8 @@ pub struct Counterpart<'a> {
 pub struct Model {
 	/// Framed by the browser `DevTools` panel: no sessions sidebar.
 	pub embed: bool,
+	/// Standalone desktop debugger connection state (`None` on the web).
+	pub desktop: Option<Desktop>,
 	/// Whether the change stream is connected.
 	pub connection: Connection,
 	/// What the hub said about itself.
@@ -543,7 +572,7 @@ impl Model {
 
 	/// Find the selected node again by its key, after the tree changed or the
 	/// session did. The selection clears when the key is gone.
-	fn reselect(&mut self) {
+	pub(crate) fn reselect(&mut self) {
 		let Some(selection) = self.selected.clone() else {
 			return;
 		};

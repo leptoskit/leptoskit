@@ -1066,4 +1066,84 @@ mod tests {
 			&format!("http://127.0.0.1:{WEB}")
 		);
 	}
+
+	#[tokio::test]
+	async fn a_native_desktop_client_without_origin_can_read_and_send_commands() {
+		let state = state();
+		// Open a session first (as an agent does).
+		let id: SessionId = body(
+			app(&state)
+				.oneshot(
+					HttpRequest::builder()
+						.method("POST")
+						.uri("/agent/sessions")
+						.header(header::HOST, format!("127.0.0.1:{PORT}"))
+						.header(header::CONTENT_TYPE, "application/json")
+						.body(Body::from(serde_json::to_vec(&hello()).unwrap()))
+						.unwrap(),
+				)
+				.await
+				.unwrap(),
+		)
+		.await;
+
+		// Native desktop debugger sends no Origin and no Sec-Fetch-Site.
+		for uri in [
+			"/api/hub".to_owned(),
+			"/api/sessions".to_owned(),
+			format!("/api/sessions/{}", id.0),
+		] {
+			let response = app(&state)
+				.oneshot(
+					HttpRequest::builder()
+						.method("GET")
+						.uri(&uri)
+						.header(header::HOST, format!("127.0.0.1:{PORT}"))
+						.header(header::ACCEPT, "application/json")
+						.body(Body::empty())
+						.unwrap(),
+				)
+				.await
+				.unwrap();
+			assert_eq!(response.status(), StatusCode::OK, "{uri}");
+			assert!(
+				response
+					.headers()
+					.get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+					.is_none(),
+				"native requests without Origin get no wildcard CORS header"
+			);
+		}
+
+		// Sending a JSON command with no Origin succeeds; non-JSON is still refused.
+		let ok = app(&state)
+			.oneshot(
+				HttpRequest::builder()
+					.method("POST")
+					.uri(format!("/api/sessions/{}/commands", id.0))
+					.header(header::HOST, format!("127.0.0.1:{PORT}"))
+					.header(header::CONTENT_TYPE, "application/json")
+					.body(Body::from(
+						serde_json::to_vec(&Command::RequestSnapshot).unwrap(),
+					))
+					.unwrap(),
+			)
+			.await
+			.unwrap();
+		assert_eq!(ok.status(), StatusCode::NO_CONTENT);
+
+		let bad = app(&state)
+			.oneshot(
+				HttpRequest::builder()
+					.method("POST")
+					.uri(format!("/api/sessions/{}/commands", id.0))
+					.header(header::HOST, format!("127.0.0.1:{PORT}"))
+					.header(header::CONTENT_TYPE, "text/plain")
+					.body(Body::from("{}"))
+					.unwrap(),
+			)
+			.await
+			.unwrap();
+		assert_eq!(bad.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+	}
 }

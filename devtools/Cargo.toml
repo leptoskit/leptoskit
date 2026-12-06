@@ -6,22 +6,44 @@ publish = false
 description = "The leptoskit DevTools interface: a leptoskit app that the DevTools hub serves."
 
 # A standalone workspace, like the projects `leptoskit new` scaffolds: the
-# interface is built with `leptoskit build --platform web`, which generates
-# `.leptoskit/` beside it, so it stays out of the repository's workspace.
+# interface is built with `leptoskit build --platform web|extension|linux|macos`,
+# which generates `.leptoskit/` beside it, so it stays out of the repository's
+# workspace.
 [workspace]
 resolver = "2"
+members = ["linux", "macos"]
+default-members = ["."]
 
 [lib]
 crate-type = ["rlib", "cdylib"]
 
 [features]
 default = []
-# The browser client. `leptoskit build --platform web` builds for wasm32,
-# where the dependencies below turn the web renderer on.
-csr = []
+# The browser client. `leptoskit build --platform web` turns `web` and `csr` on.
+web = [
+	"leptoskit/web",
+	"leptoskit/csr",
+	"dep:js-sys",
+	"dep:leptoskit_web",
+	"dep:wasm-bindgen",
+	"dep:wasm-bindgen-futures",
+	"dep:web-sys",
+]
+csr = ["web"]
 # The browser DevTools panel, `src/panel.rs`, in place of the interface.
 # `leptoskit build --platform extension` turns it on.
 extension = ["csr", "leptoskit/extension"]
+# The standalone desktop debugger: a native Wasm guest that talks to the hub
+# over the HTTP runtime plugin and remembers the last hub address in the
+# settings store.
+native = [
+	"leptoskit/guest",
+	"dep:leptoskit_bridge",
+	"dep:leptoskit_plugin_http",
+	"dep:leptoskit_plugin_store",
+]
+linux = ["native", "leptoskit/linux"]
+macos = ["native", "leptoskit/macos"]
 
 [dependencies]
 leptoskit = { version = "=0.4.0", default-features = false, path = "../crates/leptoskit" }
@@ -32,16 +54,18 @@ leptoskit_extension = { version = "=0.4.0", path = "../crates/leptoskit_extensio
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
-# The interface only ever runs in a browser; on the host it is built for its
-# tests, which render the same screens on the headless backend.
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-js-sys = "0.3"
-leptoskit = { version = "=0.4.0", default-features = false, path = "../crates/leptoskit", features = ["web"] }
-leptoskit_web = { version = "=0.4.0", path = "../crates/leptoskit_web", features = ["csr"] }
+# Browser dependencies, enabled by the `web` / `extension` features.
+js-sys = { version = "0.3", optional = true }
+leptoskit_web = { version = "=0.4.0", path = "../crates/leptoskit_web", features = ["csr"], optional = true }
 # The embedded wasm-bindgen CLI accepts exactly its matching library version.
-wasm-bindgen = "=0.2.129"
-wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["AbortSignal", "EventSource", "EventTarget", "Headers", "Location", "MessageEvent", "Request", "RequestCache", "RequestInit", "Response", "UrlSearchParams", "Window"] }
+wasm-bindgen = { version = "=0.2.129", optional = true }
+wasm-bindgen-futures = { version = "0.4", optional = true }
+web-sys = { version = "0.3", optional = true, features = ["AbortSignal", "EventSource", "EventTarget", "Headers", "Location", "MessageEvent", "Request", "RequestCache", "RequestInit", "Response", "UrlSearchParams", "Window"] }
+
+# Native guest dependencies, enabled by the `native` / `linux` / `macos` features.
+leptoskit_bridge = { version = "=0.4.0", default-features = false, path = "../crates/leptoskit_bridge", features = ["guest"], optional = true }
+leptoskit_plugin_http = { version = "=0.4.0", default-features = false, path = "../crates/leptoskit_plugin_http", features = ["guest"], optional = true }
+leptoskit_plugin_store = { version = "=0.4.0", default-features = false, path = "../crates/leptoskit_plugin_store", features = ["guest"], optional = true }
 
 [dev-dependencies]
 leptoskit_testing = { version = "=0.4.0", path = "../crates/leptoskit_testing" }

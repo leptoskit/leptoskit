@@ -252,7 +252,7 @@ fn missing(shell: &Shell) -> Element {
 		)
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "extension"))]
 mod browser {
 	use std::cell::RefCell;
 
@@ -406,8 +406,8 @@ mod browser {
 	}
 }
 
-/// On the host, for tests, the browser side does nothing.
-#[cfg(not(target_arch = "wasm32"))]
+/// On the host (and non-extension builds), the browser panel side does nothing.
+#[cfg(not(all(target_arch = "wasm32", feature = "extension")))]
 mod browser {
 	pub fn add_panel() {}
 

@@ -2,16 +2,18 @@
 
 schema_version = 0
 
-# The DevTools interface: the page `leptoskit dev`'s hub serves, and the
-# browser DevTools panel frames. It is built once per release, archived, and
-# downloaded by the CLI of the same version; `devenv shell devtools:build`
-# builds it from this checkout. Built as an extension, it is the panel.
+# The DevTools interface: the page `leptoskit dev`'s hub serves, the browser
+# DevTools panel frames, and the standalone desktop debugger for Linux and
+# macOS. It is built once per release, archived, and downloaded by the CLI of
+# the same version; `devenv shell devtools:build` builds the web bundle from
+# this checkout. Built as an extension, it is the panel; built for `linux` or
+# `macos`, it runs natively as a standalone desktop app.
 
 [app]
 name = "leptoskit-devtools"
 version = "0.1.0"
 default_platform = "web"
-platforms = ["web", "extension"]
+platforms = ["web", "extension", "linux", "macos"]
 # Rendered in the browser; the hub serves the files and the API.
 render = "csr"
 
@@ -19,6 +21,40 @@ render = "csr"
 client_package = "leptoskit_devtools_ui"
 features = []
 rustflags = []
+
+[native]
+update_contract = "mobile-v1"
+package_id = "dev.leptoskit.devtools"
+viewport_width = 1200.0
+viewport_height = 800.0
+plugins = ["http", "store"]
+
+# The desktop debugger reaches `leptoskit dev`'s loopback hub through the HTTP
+# plugin, which only talks to origins listed here. Covering the default port
+# (7340) and several adjacent ports lets developers run multiple hubs without
+# rebuilding the app; add other origins here when using another `--devtools-port`.
+[native.plugin-options.http]
+origins = [
+	"http://127.0.0.1:7340",
+	"http://localhost:7340",
+	"http://[::1]:7340",
+	"http://127.0.0.1:7341",
+	"http://localhost:7341",
+	"http://[::1]:7341",
+	"http://127.0.0.1:7342",
+	"http://localhost:7342",
+	"http://[::1]:7342",
+	"http://127.0.0.1:7343",
+	"http://localhost:7343",
+	"http://[::1]:7343",
+	"http://127.0.0.1:7344",
+	"http://localhost:7344",
+	"http://[::1]:7344",
+	"http://127.0.0.1:7345",
+	"http://localhost:7345",
+	"http://[::1]:7345",
+]
+timeout_ms = 5000
 
 [bundle]
 optimize = "smallest"
