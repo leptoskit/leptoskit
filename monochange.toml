@@ -58,6 +58,7 @@ directory = ".changeset"
 packages = [
 	"leptoskit_testing_library",
 	"leptoskit_yoga",
+	"leptoskit_gpu",
 	"leptoskit_canvas",
 	"leptoskit_3d",
 	"leptoskit_game",
@@ -93,6 +94,7 @@ packages = [
 	"leptoskit_bridge",
 	"leptoskit_bridge_ffi",
 	"leptoskit_log",
+	"leptoskit_wire",
 	"leptoskit_build",
 	"leptoskit_plugin_crypto",
 	"leptoskit_plugin_os",
@@ -288,6 +290,10 @@ type = "cargo"
 path = "crates/leptoskit_yoga"
 type = "cargo"
 
+[package.leptoskit_gpu]
+path = "crates/leptoskit_gpu"
+type = "cargo"
+
 [package.leptoskit_canvas]
 path = "crates/leptoskit_canvas"
 type = "cargo"
@@ -422,6 +428,10 @@ path = "crates/leptoskit_bridge_ffi"
 
 [package.leptoskit_log]
 path = "crates/leptoskit_log"
+
+[package.leptoskit_wire]
+path = "crates/leptoskit_wire"
+type = "cargo"
 
 [package.leptoskit_plugin_crypto]
 path = "crates/leptoskit_plugin_crypto"

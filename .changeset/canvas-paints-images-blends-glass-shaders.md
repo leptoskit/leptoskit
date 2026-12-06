@@ -1,3 +1,7 @@
+---
+"leptoskit_canvas": minor
+---
+
 # Add rich canvas paints, images, blends, glass, and shaders
 
 - Added two-point focal radial gradients, sweep (conic) gradients, `TileMode::{Clamp, Repeat, Mirror, Decal}`, affine paint transforms, `ColorSpace::{Srgb, LinearSrgb, Oklab, Oklch}` perceptual ramps, Interleaved Gradient Noise dithering, and Coons patch mesh gradients to `leptoskit_canvas`.
