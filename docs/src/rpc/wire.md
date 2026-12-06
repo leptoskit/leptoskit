@@ -76,6 +76,9 @@ client::configure(ClientConfig::new().origin("https://api.example.com").wire());
 - **Go:** `&api.Client{ServerURL: "https://api.example.com", Transport: api.TransportWire}`
 - **Dart / Flutter:** `Client(serverUrl: 'https://api.example.com', transport: WireTransport.wire)`
 - **Rust SDK:** `Client::with_server_url("https://api.example.com").with_wire()`
+- **Generated CLI (`--target cli`):** `my-cli --transport wire …` (supports `json`, `wire`, `wire+raw`, `wire+lz4`, and `wire+deflate`, or via `<CLI>_TRANSPORT` / `LEPTOSKIT_RPC_TRANSPORT`)
+
+You can also override `[rpc].transports` and `[rpc].default_transport` for a single generation run with `leptoskit rpc generate --transport json,wire --default-transport wire`.
 
 ## What each platform does
 

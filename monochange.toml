@@ -198,6 +198,7 @@ packages = [
 	"leptoskit_rpc_codegen",
 	"leptoskit_rpc_macros",
 	"leptoskit_rpc",
+	"leptoskit_wire",
 	"leptoskit_query",
 	"leptoskit_reactive",
 	"leptoskit_web",
@@ -739,6 +740,10 @@ type = "cargo"
 path = "crates/leptoskit_rpc"
 type = "cargo"
 
+[package.leptoskit_wire]
+path = "crates/leptoskit_wire"
+type = "cargo"
+
 [package.leptoskit_query]
 path = "crates/leptoskit_query"
 type = "cargo"
@@ -1275,6 +1280,7 @@ packages = [
 	{ name = "leptoskit_devtools", default_features = false, features = ["web", "query", "form"] },
 	{ name = "leptoskit_rpc", default_features = false, features = ["web"] },
 	{ name = "leptoskit_rpc", default_features = false, features = ["guest"] },
+	{ name = "leptoskit_wire", default_features = false },
 	{ name = "huddle_app", features = ["csr"] },
 	{ name = "huddle_app", features = ["native"] },
 	{ name = "leptoskit_app", features = ["csr"] },
@@ -1529,6 +1535,8 @@ steps = [
 	{ type = "Command", name = "refresh the arena lockfile", when = "{{ number_of_changesets > 0 }}", command = "cargo update --workspace --manifest-path benchmarks/arena/apps/leptoskit/Cargo.toml" },
 	{ type = "Command", name = "refresh the app-service fixture lockfile", when = "{{ number_of_changesets > 0 }}", command = "cargo update --workspace --manifest-path crates/leptoskit_cli/tests/fixtures/app-service/Cargo.toml" },
 	{ type = "Command", name = "refresh the migration-window fixture lockfile", when = "{{ number_of_changesets > 0 }}", command = "cargo update --workspace --manifest-path docs/agents/migration-window-fixture/Cargo.toml" },
+	{ type = "Command", name = "refresh the wire benchmark lockfile", when = "{{ number_of_changesets > 0 }}", command = "cargo update --workspace --manifest-path benchmarks/wire/Cargo.toml" },
+	{ type = "Command", name = "refresh the wire_wasm benchmark lockfile", when = "{{ number_of_changesets > 0 }}", command = "cargo update --workspace --manifest-path benchmarks/wire_wasm/Cargo.toml" },
 	# Formatting the version bumps keeps the release commit clean, but a missing formatter must never
 	# block a release: the manifests monochange writes are already well-formed, so the fallback is to
 	# commit them unformatted rather than to fail the release.

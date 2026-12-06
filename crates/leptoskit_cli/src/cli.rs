@@ -122,6 +122,15 @@ pub enum RpcCommand {
 		/// instead of falling back to a dynamic type or skipping it.
 		#[arg(long)]
 		strict: bool,
+		/// Wire transport(s) to generate support for (`json` and/or `wire`);
+		/// repeatable or comma-separated (for example `--transport json,wire`).
+		/// Overrides `[rpc].transports` for this run.
+		#[arg(long, value_delimiter = ',')]
+		transport: Vec<String>,
+		/// Default wire transport for generated clients (`json` or `wire`).
+		/// Overrides `[rpc].default_transport` for this run.
+		#[arg(long)]
+		default_transport: Option<String>,
 	},
 }
 
