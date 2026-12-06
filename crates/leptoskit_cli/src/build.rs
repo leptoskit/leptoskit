@@ -1023,6 +1023,10 @@ fn platform_env(
 			.trim_end_matches('/')
 			.to_owned(),
 	);
+	env.insert(
+		"LEPTOSKIT_RPC_DEFAULT_TRANSPORT".to_owned(),
+		config.rpc.default_transport.clone(),
+	);
 
 	env
 }
@@ -1662,9 +1666,16 @@ mod tests {
 			env.get("LEPTOSKIT_RPC_LIVE_PATH").map(String::as_str),
 			Some("/live")
 		);
+		assert_eq!(
+			env.get("LEPTOSKIT_RPC_DEFAULT_TRANSPORT")
+				.map(String::as_str),
+			Some("json")
+		);
 
 		let mut config = LeptoskitConfig::default();
 		config.rpc.path = "/gateway/".to_owned();
+		config.rpc.transports = vec!["json".to_owned(), "wire".to_owned()];
+		config.rpc.default_transport = "wire".to_owned();
 		let env = platform_env(&config, Platform::Native, BTreeMap::new());
 		assert_eq!(
 			env.get("LEPTOSKIT_RPC_PATH").map(String::as_str),
@@ -1674,6 +1685,11 @@ mod tests {
 		assert_eq!(
 			env.get("LEPTOSKIT_RPC_LIVE_PATH").map(String::as_str),
 			Some("/gateway/live")
+		);
+		assert_eq!(
+			env.get("LEPTOSKIT_RPC_DEFAULT_TRANSPORT")
+				.map(String::as_str),
+			Some("wire")
 		);
 
 		config.rpc.live_path = Some("/realtime".to_owned());

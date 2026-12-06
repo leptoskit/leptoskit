@@ -601,6 +601,9 @@ pub(crate) fn generate(context: &Context<'_>) -> Generated {
 	// The live runtime is its own library next to this one, and everything
 	// it declares is part of the package's API.
 	library.push_str("import 'src/live.dart';\n\nexport 'src/live.dart';\n\n");
+	if context.options.wire {
+		library.push_str("import 'src/wire.dart';\n\nexport 'src/wire.dart';\n\n");
+	}
 	library.push_str(&models);
 
 	for synthesized in &types.models {
@@ -616,14 +619,21 @@ pub(crate) fn generate(context: &Context<'_>) -> Generated {
 	let mut live = context.banner("//");
 	live.push_str(include_str!("templates/live.dart"));
 
-	Generated {
-		files: vec![
-			GeneratedFile::scaffold("pubspec.yaml", pubspec(context, &package)),
-			GeneratedFile::code(format!("lib/{package}.dart"), library),
-			GeneratedFile::code("lib/src/live.dart", live),
-			GeneratedFile::scaffold("README.md", readme(context, &methods, &channels)),
-		],
+	let mut files = vec![
+		GeneratedFile::scaffold("pubspec.yaml", pubspec(context, &package)),
+		GeneratedFile::code(format!("lib/{package}.dart"), library),
+		GeneratedFile::code("lib/src/live.dart", live),
+	];
+	if context.options.wire {
+		let mut wire = context.banner("//");
+		wire.push_str(include_str!("templates/wire.dart"));
+		files.push(GeneratedFile::code("lib/src/wire.dart", wire));
 	}
+	files.push(GeneratedFile::scaffold(
+		"README.md",
+		readme(context, &methods, &channels),
+	));
+	Generated { files }
 }
 
 /// The member name of every callable function and then every channel, in
@@ -836,7 +846,16 @@ fn client_class(
 	));
 	out.push_str("/// A typed client over `package:http`, with a live side over one WebSocket.\n");
 	out.push_str("class Client {\n");
-	out.push_str(CLIENT_FIELDS);
+	if context.options.wire {
+		let default_transport = if context.options.default_wire {
+			"WireTransport.wire"
+		} else {
+			"WireTransport.json"
+		};
+		out.push_str(&CLIENT_FIELDS_WIRE.replace("WireTransport.json", default_transport));
+	} else {
+		out.push_str(CLIENT_FIELDS);
+	}
 
 	for (function, name) in context.functions().zip(methods) {
 		out.push('\n');
@@ -890,7 +909,11 @@ fn client_class(
 		members.push_str(&channel_class(channel, &class, name, types, context.spec));
 	}
 
-	out.push_str(INVOKE);
+	out.push_str(if context.options.wire {
+		INVOKE_WIRE
+	} else {
+		INVOKE
+	});
 	out.push_str(&members);
 	out
 }
@@ -1021,6 +1044,19 @@ const CLIENT_FIELDS: &str = "\t/// Creates a client for [serverUrl], an origin s
 	 liveOptions = live;\n\n\t/// The origin the client sends requests to, without a trailing \
 	 slash.\n\tfinal String? serverUrl;\n\n\tfinal http.Client _http;\n\n\t/// How the live \
 	 connection signs in and reconnects.\n\tfinal LiveOptions liveOptions;\n\n\tLiveConnection? \
+	 _live;\n\n\t/// The live connection: one WebSocket for every subscription, live\n\t/// \
+	 mutation and channel, opened on first use. Read [LiveConnection.status]\n\t/// or listen to \
+	 [LiveConnection.statuses] for a connection banner, and\n\t/// call [LiveConnection.close] \
+	 when done.\n\tLiveConnection get live =>\n\t\t_live ??= LiveConnection(liveUrl(serverUrl, \
+	 livePath), liveOptions);\n";
+
+const CLIENT_FIELDS_WIRE: &str = "\t/// Creates a client for [serverUrl], an origin such as\n\t/// `https://api.example.com`; \
+	 defaults to [defaultServerUrl]. Pass [transport] to use LKW v1 binary wire.\n\tClient({String? serverUrl, \
+	 http.Client? httpClient, LiveOptions live = const LiveOptions(), WireTransport transport = WireTransport.json})\n\t\t : serverUrl = \
+	 serverUrl ?? defaultServerUrl,\n\t\t   _http = httpClient ?? http.Client(),\n\t\t   \
+	 liveOptions = live,\n\t\t   this.transport = transport;\n\n\t/// The origin the client sends requests to, without a trailing \
+	 slash.\n\tfinal String? serverUrl;\n\n\tfinal http.Client _http;\n\n\t/// How the live \
+	 connection signs in and reconnects.\n\tfinal LiveOptions liveOptions;\n\n\t/// Selected HTTP wire transport (JSON or LKW v1 binary).\n\tfinal WireTransport transport;\n\n\tLiveConnection? \
 	 _live;\n\n\t/// The live connection: one WebSocket for every subscription, live\n\t/// \
 	 mutation and channel, opened on first use. Read [LiveConnection.status]\n\t/// or listen to \
 	 [LiveConnection.statuses] for a connection banner, and\n\t/// call [LiveConnection.close] \
@@ -1373,3 +1409,23 @@ const INVOKE: &str = "\n\tFuture<Object?> _invoke(\n\t\tString method,\n\t\tStri
 	 reach $url: $error');\n\t\t}\n\t\tif (response.statusCode >= 400) {\n\t\t\tthrow \
 	 FnError.fromResponse(response.statusCode, response.body);\n\t\t}\n\t\tif \
 	 (response.body.isEmpty) return null;\n\t\treturn jsonDecode(response.body);\n\t}\n}\n";
+
+const INVOKE_WIRE: &str = "\n\tFuture<Object?> _invoke(\n\t\tString method,\n\t\tString path,\n\t\tString \
+	 encoding,\n\t\tMap<String, Object?> payload, {\n\t\tString? idempotencyKey,\n\t}) async \
+	 {\n\t\tvar url = '${serverUrl ?? ''}$path';\n\t\tfinal useWire = encoding == 'json' && transport != WireTransport.json;\n\t\tfinal headers = <String, String>{'Accept': \
+	 useWire ? wireAcceptHeader(transport) : 'application/json'};\n\t\tif (idempotencyKey != \
+	 null) headers['Idempotency-Key'] = idempotencyKey;\n\t\tUint8List? body;\n\t\tif (encoding \
+	 == 'query') {\n\t\t\tfinal query = toQueryString(payload);\n\t\t\tif (query.isNotEmpty) \
+	 {\n\t\t\t\turl += (url.contains('?') ? '&' : '?') + query;\n\t\t\t}\n\t\t} else if (encoding \
+	 == 'form') {\n\t\t\theaders['Content-Type'] = \
+	 'application/x-www-form-urlencoded';\n\t\t\tbody = \
+	 Uint8List.fromList(utf8.encode(toQueryString(payload)));\n\t\t} else if (useWire) \
+	 {\n\t\t\theaders['Content-Type'] = wireContentType;\n\t\t\tbody = encodeWire(payload, transport);\n\t\t} else \
+	 {\n\t\t\theaders['Content-Type'] = 'application/json';\n\t\t\tbody = \
+	 Uint8List.fromList(utf8.encode(jsonEncode(payload)));\n\t\t}\n\t\tlate http.Response \
+	 response;\n\t\ttry {\n\t\t\tfinal uri = Uri.parse(url);\n\t\t\tfinal request = \
+	 http.Request(method, uri)\n\t\t\t\t..headers.addAll(headers);\n\t\t\tif (body != null) \
+	 request.bodyBytes = body;\n\t\t\tresponse = await http.Response.fromStream(await \
+	 _http.send(request));\n\t\t} catch (error) {\n\t\t\tthrow FnError('network', 'could not \
+	 reach $url: $error');\n\t\t}\n\t\tif (response.statusCode >= 400) {\n\t\t\tthrow \
+	 FnError.fromResponse(response.statusCode, response.body);\n\t\t}\n\t\tfinal ct = response.headers['content-type'] ?? '';\n\t\tif (ct.contains(wireContentType)) {\n\t\t\tif (response.bodyBytes.isEmpty) return null;\n\t\t\ttry {\n\t\t\t\treturn decodeWire(response.bodyBytes);\n\t\t\t} catch (error) {\n\t\t\t\tthrow FnError('decode', 'invalid LKW wire response: $error', status: response.statusCode);\n\t\t\t}\n\t\t}\n\t\tif (response.body.isEmpty) return null;\n\t\treturn jsonDecode(response.body);\n\t}\n}\n";

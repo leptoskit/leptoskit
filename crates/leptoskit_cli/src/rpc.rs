@@ -266,6 +266,8 @@ fn generate(config: &LeptoskitConfig, root: &Utf8PathBuf, request: GenerateReque
 					.or_else(|| config.rpc.servers.first().cloned()),
 				include_internal,
 				exclude: config.rpc.exclude.clone(),
+				wire: config.rpc.serves_wire(),
+				default_wire: config.rpc.default_transport == "wire",
 			};
 			Ok((scaffold, options))
 		})

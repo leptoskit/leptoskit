@@ -897,6 +897,27 @@ impl<'de> de::VariantAccess<'de> for ColVariantAccess<'_, '_> {
 					human_readable: self.human_readable,
 				})
 			}
+			(VariantPayloadCol::Tuple(elems), VariantCursor::Tuple(curs)) => {
+				seed.deserialize(ColTupleDeserializer {
+					elems,
+					curs,
+					human_readable: self.human_readable,
+				})
+			}
+			(
+				VariantPayloadCol::Struct(s),
+				VariantCursor::Struct {
+					pos,
+					fields,
+					fast_fields_ptr,
+				},
+			) => seed.deserialize(ColStructDeserializer {
+				s,
+				pos,
+				fields,
+				fast_fields_ptr,
+				human_readable: self.human_readable,
+			}),
 			_ => Err(Error::TypeMismatch {
 				expected: "newtype variant",
 				actual: "other variant kind",
@@ -904,7 +925,7 @@ impl<'de> de::VariantAccess<'de> for ColVariantAccess<'_, '_> {
 		}
 	}
 
-	fn tuple_variant<V: Visitor<'de>>(self, _len: usize, visitor: V) -> Result<V::Value> {
+	fn tuple_variant<V: Visitor<'de>>(self, len: usize, visitor: V) -> Result<V::Value> {
 		match (self.payload, self.vcur) {
 			(VariantPayloadCol::Tuple(elems), VariantCursor::Tuple(curs)) => {
 				visitor.visit_seq(ColTupleAccess {
@@ -914,6 +935,12 @@ impl<'de> de::VariantAccess<'de> for ColVariantAccess<'_, '_> {
 					human_readable: self.human_readable,
 				})
 			}
+			(VariantPayloadCol::Newtype(col), VariantCursor::Newtype(cur)) => ColDeserializer {
+				col,
+				cur,
+				human_readable: self.human_readable,
+			}
+			.deserialize_tuple(len, visitor),
 			_ => Err(Error::TypeMismatch {
 				expected: "tuple variant",
 				actual: "other variant kind",
@@ -934,45 +961,166 @@ impl<'de> de::VariantAccess<'de> for ColVariantAccess<'_, '_> {
 					fields: fcurs,
 					fast_fields_ptr,
 				},
-			) => {
-				let row_idx = *pos;
-				*pos += 1;
-				let target_ptr = expected_fields.as_ptr() as usize;
-				let is_fast = if *fast_fields_ptr == target_ptr {
-					true
-				} else if *fast_fields_ptr == 0 {
-					let ok = s.fields.len() == expected_fields.len()
-						&& s.fields
-							.iter()
-							.zip(expected_fields)
-							.all(|(f, &name)| f.present.is_none() && f.name.as_ref() == name);
-					*fast_fields_ptr = if ok { target_ptr } else { 1 };
-					ok
-				} else {
-					false
-				};
-				if is_fast {
-					return visitor.visit_seq(StructSeqAccess {
-						s,
-						fcurs,
-						next_field: 0,
-						human_readable: self.human_readable,
-					});
-				}
-				visitor.visit_map(StructMapAccess {
-					s,
-					row_idx,
-					fcurs,
-					next_field: 0,
-					current_field: 0,
-					human_readable: self.human_readable,
-				})
+			) => decode_col_struct_fields(
+				s,
+				pos,
+				fcurs,
+				fast_fields_ptr,
+				expected_fields,
+				self.human_readable,
+				visitor,
+			),
+			(VariantPayloadCol::Newtype(col), VariantCursor::Newtype(cur)) => ColDeserializer {
+				col,
+				cur,
+				human_readable: self.human_readable,
 			}
+			.deserialize_struct("", expected_fields, visitor),
 			_ => Err(Error::TypeMismatch {
 				expected: "struct variant",
 				actual: "other variant kind",
 			}),
 		}
+	}
+}
+
+fn decode_col_struct_fields<'de, V: Visitor<'de>>(
+	s: &StructCol,
+	pos: &mut usize,
+	fcurs: &mut [ColCursor],
+	fast_fields_ptr: &mut usize,
+	expected_fields: &'static [&'static str],
+	human_readable: bool,
+	visitor: V,
+) -> Result<V::Value> {
+	let row_idx = *pos;
+	*pos += 1;
+	let target_ptr = expected_fields.as_ptr() as usize;
+	let is_fast = if *fast_fields_ptr == target_ptr {
+		true
+	} else if *fast_fields_ptr == 0 {
+		let ok = s.fields.len() == expected_fields.len()
+			&& s.fields
+				.iter()
+				.zip(expected_fields)
+				.all(|(f, &name)| f.present.is_none() && f.name.as_ref() == name);
+		*fast_fields_ptr = if ok { target_ptr } else { 1 };
+		ok
+	} else {
+		false
+	};
+	if is_fast {
+		return visitor.visit_seq(StructSeqAccess {
+			s,
+			fcurs,
+			next_field: 0,
+			human_readable,
+		});
+	}
+	visitor.visit_map(StructMapAccess {
+		s,
+		row_idx,
+		fcurs,
+		next_field: 0,
+		current_field: 0,
+		human_readable,
+	})
+}
+
+struct ColTupleDeserializer<'a, 'c> {
+	elems: &'a [Column],
+	curs: &'c mut [ColCursor],
+	human_readable: bool,
+}
+
+impl<'de> de::Deserializer<'de> for ColTupleDeserializer<'_, '_> {
+	type Error = Error;
+
+	fn is_human_readable(&self) -> bool {
+		self.human_readable
+	}
+
+	fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
+		visitor.visit_seq(ColTupleAccess {
+			elems: self.elems,
+			curs: self.curs,
+			idx: 0,
+			human_readable: self.human_readable,
+		})
+	}
+
+	fn deserialize_newtype_struct<V: Visitor<'de>>(
+		self,
+		_name: &'static str,
+		visitor: V,
+	) -> Result<V::Value> {
+		visitor.visit_newtype_struct(self)
+	}
+
+	serde::forward_to_deserialize_any! {
+		bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+		bytes byte_buf option unit unit_struct seq tuple tuple_struct map
+		struct enum identifier ignored_any
+	}
+}
+
+struct ColStructDeserializer<'a, 'c> {
+	s: &'a StructCol,
+	pos: &'c mut usize,
+	fields: &'c mut [ColCursor],
+	fast_fields_ptr: &'c mut usize,
+	human_readable: bool,
+}
+
+impl<'de> de::Deserializer<'de> for ColStructDeserializer<'_, '_> {
+	type Error = Error;
+
+	fn is_human_readable(&self) -> bool {
+		self.human_readable
+	}
+
+	fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
+		let row_idx = *self.pos;
+		*self.pos += 1;
+		visitor.visit_map(StructMapAccess {
+			s: self.s,
+			row_idx,
+			fcurs: self.fields,
+			next_field: 0,
+			current_field: 0,
+			human_readable: self.human_readable,
+		})
+	}
+
+	fn deserialize_struct<V: Visitor<'de>>(
+		self,
+		_name: &'static str,
+		fields: &'static [&'static str],
+		visitor: V,
+	) -> Result<V::Value> {
+		decode_col_struct_fields(
+			self.s,
+			self.pos,
+			self.fields,
+			self.fast_fields_ptr,
+			fields,
+			self.human_readable,
+			visitor,
+		)
+	}
+
+	fn deserialize_newtype_struct<V: Visitor<'de>>(
+		self,
+		_name: &'static str,
+		visitor: V,
+	) -> Result<V::Value> {
+		visitor.visit_newtype_struct(self)
+	}
+
+	serde::forward_to_deserialize_any! {
+		bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+		bytes byte_buf option unit unit_struct seq tuple tuple_struct map
+		enum identifier ignored_any
 	}
 }
 
