@@ -52,12 +52,14 @@ screen 1080x2400 hash=7c3a91e04b12
 @e3 switch "Remember me" checked
 ```
 
-Act on any ref from that snapshot directly with `--locator-ref` (or `{"by": "ref", "value": "e1"}` in a control document; a leading `@` is accepted too):
+Act on any ref from that snapshot directly with `--locator-ref` (or `{"by": "ref", "value": "e1"}` in a control document; a leading `@` is accepted, and you can pin a ref to its snapshot hash as `e1@7c3a91e04b12` or `@e1@7c3a91e04b12` so a stale screen fails loudly):
 
 ```sh
 leptoskit device enter-text --device SM02E4060324957 --locator-ref e2 --text "alice@example.com"
-leptoskit device tap --device SM02E4060324957 --locator-ref e1
+leptoskit device tap --device SM02E4060324957 --locator-ref e1@7c3a91e04b12
 ```
+
+When `enter-text` (or `enter_text`) targets a ref, it taps the element and types at the cursor without clearing text that is already in the field, and each newline (`\n`) sends Enter.
 
 Useful options on `snapshot`:
 
@@ -69,11 +71,11 @@ Useful options on `snapshot`:
 
 How each target handles `snapshot`:
 
-- **Android (`android`)**: runs `adb exec-out uiautomator dump /dev/tty` directly — no Appium server needed — unless the document already has a driver session open or sets `driver: true`. Follow-up `tap` and `enter_text` by ref inject input through `adb` directly.
-- **iOS simulator, iOS device, and macOS (`ios_simulator`, `ios_device`, `macos`)**: reads the accessibility tree through the Appium session (`source`), and follow-up ref actions dispatch pointer taps and keystrokes through that session.
+- **Android (`android`)**: runs `adb exec-out uiautomator dump /dev/tty` directly — no Appium server needed — unless the document already has a driver session open or sets `driver: true`. Follow-up `tap` and `enter_text` by ref inject input through `adb` directly, and `adb` ref tables are persisted under `<target.artifacts>/refs/` so separate CLI commands can reuse them.
+- **iOS simulator, iOS device, and macOS (`ios_simulator`, `ios_device`, `macos`) — and Android with `--driver`**: reads the accessibility tree through the Appium session (`source`), and follow-up ref actions dispatch pointer taps and keystrokes through that session. Driver snapshot refs live only in memory for the current run and are **not** persisted across commands (closing a driver session can quit and relaunch the app, invalidating coordinates); put `snapshot` and its follow-up ref actions in one `device run` document.
 - **Web, Windows, and Linux (`web`, `windows`, `linux`)**: `snapshot` is not supported yet; use `source` instead.
 
-Refs are recorded positions from the last snapshot saved under `<target.artifacts>/refs/`, not live element handles. Take a new `snapshot` whenever the screen changes. Ref locators only support `tap` and `enter_text`; use `text`, `id`, or `accessibility_id` locators for `expect_visible`, `expect_absent`, and `expect_text`.
+Refs are recorded positions from the last snapshot, not live element handles. Take a new `snapshot` whenever the screen changes (or pass `eN@<hash>` to reject stale refs). Ref locators only support `tap` and `enter_text`; use `text`, `id`, or `accessibility_id` locators for `expect_visible`, `expect_absent`, and `expect_text`.
 
 ## One document for whole journeys
 
@@ -231,7 +233,7 @@ Current limits for remotes:
 }
 ```
 
-Five tools cover device control: `list_devices` reports the merged local and remote inventory (accepting optional `local` and `remotes` filters), `control` runs a whole document (its JSON Schema ships with the tool, so clients validate journeys before sending them), `snapshot` returns the compact screen tree with `@eN` refs for `tap` and `enter_text`, `screenshot` returns the capture as image content (scaled so its longest edge is at most `max_edge` pixels, default `1568`, `0` for original resolution) alongside the full-resolution artifact path, original and returned dimensions, and coordinate scale factor, and `read_logs` reads recent Android or iOS simulator logs (accepting an optional configured `remote` name).
+Five tools cover device control: `list_devices` reports the merged local and remote inventory (accepting optional `local` and `remotes` filters), `control` runs a whole document (its JSON Schema ships with the tool, so clients validate journeys before sending them), `snapshot` returns the compact screen tree with `@eN` refs for `tap` and `enter_text`, `screenshot` returns the capture as image content (scaled so its longest edge is at most `max_edge` pixels, default `1568`, `0` for original resolution) alongside the full-resolution artifact path, original and returned dimensions, and per-axis coordinate scale factors (`scale_x` and `scale_y`), and `read_logs` reads recent Android or iOS simulator logs (accepting an optional configured `remote` name).
 
 `leptoskit mcp http --port 7331` accepts the identical JSON-RPC messages as POST bodies on loopback — no MCP client required:
 

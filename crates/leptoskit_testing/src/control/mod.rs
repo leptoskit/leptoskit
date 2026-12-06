@@ -277,8 +277,9 @@ pub enum Locator {
 	Css(String),
 	/// An explicit `XPath` into the native tree or the DOM.
 	Xpath(String),
-	/// A short ref from the last `snapshot` step (e.g. `"e3"` or `"@e3"`).
-	/// Supported by `tap` and `enter_text` only.
+	/// A short ref from the last `snapshot` step (e.g. `"e3"`, `"@e3"`, or
+	/// pinned `"e3@<hash>"` / `"@e3@<hash>"`). Supported by `tap` and
+	/// `enter_text` only.
 	Ref(String),
 }
 
@@ -319,7 +320,9 @@ pub enum Step {
 		/// What to click.
 		locator: Locator,
 	},
-	/// Replace the text of a visible enabled input.
+	/// Replace the text of a visible enabled input. When targeting a snapshot
+	/// ref (`{"by": "ref", ...}`), taps the element and types at the cursor
+	/// without clearing existing text; a newline (`\n`) sends Enter.
 	EnterText {
 		/// The input to write into.
 		locator: Locator,
@@ -450,7 +453,8 @@ pub enum Step {
 	StartApp {
 		/// The bundle identifier or package name.
 		identifier: String,
-		/// Arguments passed to the simulator launch.
+		/// Arguments passed to the launch (one element per literal argument,
+		/// e.g. `["--es", "greeting", "hello"]` on Android).
 		#[serde(default, skip_serializing_if = "Vec::is_empty")]
 		arguments: Vec<String>,
 		/// Environment variables set for the launched app, on simulators.
@@ -996,6 +1000,7 @@ struct ExecutionContext {
 	artifacts: PathBuf,
 	driver: Option<Box<dyn ControlDriver>>,
 	tunnel: Option<remote::SshTunnel>,
+	in_memory_refs: Option<snapshot::RefTable>,
 }
 
 impl ExecutionContext {
@@ -1033,6 +1038,7 @@ impl ExecutionContext {
 			artifacts,
 			driver: None,
 			tunnel: None,
+			in_memory_refs: None,
 		})
 	}
 
@@ -1412,15 +1418,33 @@ impl ExecutionContext {
 		};
 		let rendered = snapshot::render_snapshot(&raw_xml, &options)?;
 
+		let target_id =
+			snapshot::RefTarget::from_target_and_remote(&self.target, self.remote.as_ref());
 		let table = snapshot::RefTable {
-			target: snapshot::RefTarget::from_target(&self.target),
+			target: target_id.clone(),
 			source,
 			hash: rendered.hash.clone(),
 			width: rendered.width,
 			height: rendered.height,
 			refs: rendered.refs,
 		};
-		snapshot::save_ref_table(&snapshot::ref_table_path(&self.target), &table)?;
+		match source {
+			snapshot::SnapshotSource::Adb => {
+				if !rendered.unchanged {
+					snapshot::save_ref_table(&snapshot::ref_table_path(&self.target), &table)?;
+				}
+				self.in_memory_refs = Some(table);
+			}
+			snapshot::SnapshotSource::Driver => {
+				if !rendered.unchanged {
+					snapshot::save_driver_snapshot_marker(
+						&snapshot::ref_table_path(&self.target),
+						&target_id,
+					)?;
+				}
+				self.in_memory_refs = Some(table);
+			}
+		}
 
 		let artifact = if rendered.unchanged {
 			None
@@ -1436,16 +1460,59 @@ impl ExecutionContext {
 		})
 	}
 
-	fn resolve_ref(&self, raw_ref: &str) -> Result<(snapshot::SnapshotSource, (i64, i64)), Error> {
-		let path = snapshot::ref_table_path(&self.target);
-		let table = snapshot::load_ref_table(&path)?;
-		let expected = snapshot::RefTarget::from_target(&self.target);
-		let entry = table.resolve(&expected, raw_ref)?;
-		Ok((table.source, entry.bounds.center()))
+	fn resolve_ref(
+		&self,
+		raw_ref: &str,
+	) -> Result<
+		(
+			snapshot::SnapshotSource,
+			String,
+			snapshot::RefEntry,
+			(i64, i64),
+		),
+		Error,
+	> {
+		let expected =
+			snapshot::RefTarget::from_target_and_remote(&self.target, self.remote.as_ref());
+		let loaded;
+		let table = if let Some(in_memory) = self.in_memory_refs.as_ref() {
+			in_memory
+		} else {
+			let path = snapshot::ref_table_path(&self.target);
+			loaded = match snapshot::load_ref_table(&path) {
+				Ok(table) => table,
+				Err(_)
+					if matches!(
+						self.target.kind,
+						TargetKind::IosSimulator | TargetKind::IosDevice | TargetKind::Macos
+					) && !path.exists() =>
+				{
+					return Err(snapshot::driver_refs_not_persisted_error());
+				}
+				Err(error) => return Err(error),
+			};
+			&loaded
+		};
+		let (ref_id, entry) = table.resolve_with_id(&expected, raw_ref)?;
+		let clipped = entry
+			.bounds
+			.clip_to_screen(table.width, table.height)
+			.ok_or_else(|| {
+				Error::Configuration(format!(
+					"snapshot ref {raw_ref:?} has empty bounds on screen {}x{}",
+					table.width, table.height
+				))
+			})?;
+		Ok((
+			table.source,
+			ref_id.to_owned(),
+			entry.clone(),
+			clipped.center(),
+		))
 	}
 
 	fn tap_ref(&mut self, raw_ref: &str) -> Result<StepValue, Error> {
-		let (source, (x, y)) = self.resolve_ref(raw_ref)?;
+		let (source, ref_id, entry, (x, y)) = self.resolve_ref(raw_ref)?;
 		match source {
 			snapshot::SnapshotSource::Adb => {
 				device::tap_point(
@@ -1460,11 +1527,16 @@ impl ExecutionContext {
 				self.driver()?.tap_at(x, y)?;
 			}
 		}
-		Ok(StepValue::default())
+		Ok(StepValue {
+			value: Some(Value::String(snapshot::format_ref_action(
+				"tapped", &ref_id, &entry, x, y,
+			))),
+			artifact: None,
+		})
 	}
 
 	fn enter_text_ref(&mut self, raw_ref: &str, text: &str) -> Result<StepValue, Error> {
-		let (source, (x, y)) = self.resolve_ref(raw_ref)?;
+		let (source, ref_id, entry, (x, y)) = self.resolve_ref(raw_ref)?;
 		match source {
 			snapshot::SnapshotSource::Adb => {
 				device::tap_point(
@@ -1486,7 +1558,16 @@ impl ExecutionContext {
 				self.driver()?.type_text(text)?;
 			}
 		}
-		Ok(StepValue::default())
+		Ok(StepValue {
+			value: Some(Value::String(snapshot::format_ref_action(
+				"typed into",
+				&ref_id,
+				&entry,
+				x,
+				y,
+			))),
+			artifact: None,
+		})
 	}
 
 	/// Validates the PNG and writes it under a sanitized label.

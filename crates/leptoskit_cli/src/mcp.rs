@@ -595,15 +595,17 @@ fn call_tool(params: Option<&Value>) -> Result<Value, String> {
 			use base64::Engine;
 			let encoded = base64::engine::general_purpose::STANDARD.encode(&scaled.png_bytes);
 			let summary = format!(
-				"{}\noriginal: {}x{} returned: {}x{} coordinate_factor: {:.4} (multiply image \
-				 coordinates by {:.4} to get device pixels)",
+				"{}\noriginal: {}x{} returned: {}x{} scale_x: {:.4} scale_y: {:.4} (multiply x by \
+				 {:.4} and y by {:.4} to get device pixels)",
 				artifact.display(),
 				scaled.original_width,
 				scaled.original_height,
 				scaled.returned_width,
 				scaled.returned_height,
-				scaled.coordinate_factor,
-				scaled.coordinate_factor,
+				scaled.scale_x,
+				scaled.scale_y,
+				scaled.scale_x,
+				scaled.scale_y,
 			);
 			Ok(json!({
 				"content": [
@@ -619,7 +621,7 @@ fn call_tool(params: Option<&Value>) -> Result<Value, String> {
 }
 
 /// Inline screenshot bytes paired with original/returned dimensions and
-/// device-pixel scale factor.
+/// per-axis device-pixel scale factors.
 #[derive(Debug, Clone)]
 struct ScaledScreenshot {
 	png_bytes: Vec<u8>,
@@ -627,7 +629,8 @@ struct ScaledScreenshot {
 	original_height: u32,
 	returned_width: u32,
 	returned_height: u32,
-	coordinate_factor: f64,
+	scale_x: f64,
+	scale_y: f64,
 }
 
 /// Scales `bytes` so the longest edge is at most `max_edge` pixels (`0` keeps
@@ -647,14 +650,15 @@ fn scale_screenshot_png(bytes: &[u8], max_edge: u32) -> Result<ScaledScreenshot,
 			original_height,
 			returned_width: original_width,
 			returned_height: original_height,
-			coordinate_factor: 1.0,
+			scale_x: 1.0,
+			scale_y: 1.0,
 		});
 	}
 
 	let resized = decoded.resize(max_edge, max_edge, image::imageops::FilterType::Triangle);
 	let (returned_width, returned_height) = resized.dimensions();
-	let returned_longest = returned_width.max(returned_height).max(1);
-	let coordinate_factor = f64::from(longest) / f64::from(returned_longest);
+	let scale_x = f64::from(original_width) / f64::from(returned_width.max(1));
+	let scale_y = f64::from(original_height) / f64::from(returned_height.max(1));
 
 	let mut png_bytes = Vec::new();
 	resized
@@ -670,7 +674,8 @@ fn scale_screenshot_png(bytes: &[u8], max_edge: u32) -> Result<ScaledScreenshot,
 		original_height,
 		returned_width,
 		returned_height,
-		coordinate_factor,
+		scale_x,
+		scale_y,
 	})
 }
 
@@ -1082,7 +1087,10 @@ mod tests {
 		let summary = shot["result"]["content"][1]["text"].as_str().unwrap();
 		assert!(summary.contains("original: 2x1"), "{summary}");
 		assert!(summary.contains("returned: 2x1"), "{summary}");
-		assert!(summary.contains("coordinate_factor: 1.0000"), "{summary}");
+		assert!(
+			summary.contains("multiply x by 1.0000 and y by 1.0000"),
+			"{summary}"
+		);
 		let path = summary.lines().next().unwrap();
 		std::fs::remove_file(path).unwrap();
 
@@ -1304,7 +1312,8 @@ mod tests {
 			out
 		}
 
-		// Tall phone screenshot (1200x2670) scales longest edge to 1568.
+		// Tall phone screenshot (1200x2670) scales longest edge to 1568 and
+		// reports exact per-axis factors from the actual returned dimensions.
 		let tall_bytes = solid_png(1200, 2670);
 		let tall = scale_screenshot_png(&tall_bytes, DEFAULT_SCREENSHOT_MAX_EDGE).unwrap();
 		assert_eq!((tall.original_width, tall.original_height), (1200, 2670));
@@ -1314,12 +1323,15 @@ mod tests {
 			"width={}",
 			tall.returned_width
 		);
-		let expected_factor = 2670.0 / 1568.0;
+		let expected_x = 1200.0 / f64::from(tall.returned_width);
+		let expected_y = 2670.0 / f64::from(tall.returned_height);
+		assert!((tall.scale_x - expected_x).abs() < 1e-9);
+		assert!((tall.scale_y - expected_y).abs() < 1e-9);
 		assert!(
-			(tall.coordinate_factor - expected_factor).abs() < 1e-6,
-			"factor={} expected={}",
-			tall.coordinate_factor,
-			expected_factor
+			(tall.scale_x - tall.scale_y).abs() > 1e-4,
+			"expected distinct rounded per-axis factors: x={} y={}",
+			tall.scale_x,
+			tall.scale_y
 		);
 		let decoded = image::load_from_memory(&tall.png_bytes).unwrap();
 		assert_eq!(
@@ -1327,12 +1339,22 @@ mod tests {
 			(tall.returned_width, tall.returned_height)
 		);
 
+		// Extreme aspect ratio (3x10000) rounds width to 1 while height scales
+		// to 1568, yielding very different x and y factors.
+		let skinny_bytes = solid_png(3, 10_000);
+		let skinny = scale_screenshot_png(&skinny_bytes, DEFAULT_SCREENSHOT_MAX_EDGE).unwrap();
+		assert_eq!((skinny.original_width, skinny.original_height), (3, 10_000));
+		assert_eq!((skinny.returned_width, skinny.returned_height), (1, 1568));
+		assert!((skinny.scale_x - 3.0).abs() < 1e-9);
+		assert!((skinny.scale_y - (10_000.0 / 1568.0)).abs() < 1e-9);
+
 		// Small image (400x600) is never upscaled.
 		let small_bytes = solid_png(400, 600);
 		let small = scale_screenshot_png(&small_bytes, DEFAULT_SCREENSHOT_MAX_EDGE).unwrap();
 		assert_eq!((small.original_width, small.original_height), (400, 600));
 		assert_eq!((small.returned_width, small.returned_height), (400, 600));
-		assert!((small.coordinate_factor - 1.0).abs() < 1e-9);
+		assert!((small.scale_x - 1.0).abs() < 1e-9);
+		assert!((small.scale_y - 1.0).abs() < 1e-9);
 		assert_eq!(small.png_bytes, small_bytes);
 
 		// max_edge: 0 returns original resolution untouched.
@@ -1341,7 +1363,8 @@ mod tests {
 			(original.returned_width, original.returned_height),
 			(1200, 2670)
 		);
-		assert!((original.coordinate_factor - 1.0).abs() < 1e-9);
+		assert!((original.scale_x - 1.0).abs() < 1e-9);
+		assert!((original.scale_y - 1.0).abs() < 1e-9);
 		assert_eq!(original.png_bytes, tall_bytes);
 	}
 
