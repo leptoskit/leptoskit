@@ -64,10 +64,24 @@ struct Material {
 	emissive: vec4<f32>,
 	// metallic, roughness, normal scale, occlusion strength.
 	surface: vec4<f32>,
-	// x: alpha mode (0 opaque, 1 mask, 2 blend); y: unlit; z: texture mask
-	// (1 base, 2 metallic-roughness, 4 normal, 8 occlusion, 16 emissive);
+	// x: alpha mode (0 opaque, 1 mask, 2 blend); y: unlit;
+	// z: texture mask (bits 0..4 presence, bits 8..12 TEXCOORD_1 selector, bit 16 extended PBR);
 	// w: alpha cutoff as bits.
 	flags: vec4<u32>,
+	// clearcoat, clearcoat_roughness, ior, specular_factor.
+	clearcoat_ior_spec: vec4<f32>,
+	// specular_color.rgb, anisotropy_strength.
+	specular_color_aniso: vec4<f32>,
+	// sheen_color.rgb, sheen_roughness.
+	sheen: vec4<f32>,
+	// iridescence, iridescence_ior, iridescence_thickness_nm, anisotropy_rotation.
+	iridescence_aniso: vec4<f32>,
+	// transmission, thickness, inv_attenuation_distance, subsurface.
+	transmission_vol: vec4<f32>,
+	// attenuation_color.rgb, pad.
+	attenuation_color: vec4<f32>,
+	// subsurface_color.rgb, pad.
+	subsurface_color: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -110,8 +124,11 @@ struct Vertex {
 	@builtin(vertex_index) index: u32,
 	@location(0) position: vec3<f32>,
 	@location(1) normal: vec3<f32>,
-	@location(2) uv: vec2<f32>,
+	// xy: TEXCOORD_0, zw: TEXCOORD_1.
+	@location(2) uv: vec4<f32>,
 	@location(3) color: vec4<f32>,
+	// xyz: MikkTSpace tangent; w: bitangent handedness (+1 or -1).
+	@location(15) tangent: vec4<f32>,
 }
 
 struct Skin {
@@ -121,23 +138,25 @@ struct Skin {
 
 struct Varyings {
 	@builtin(position) clip: vec4<f32>,
-	@location(0) world: vec3<f32>,
+	// xyz: world position; w: view-space depth for occlusion and CSM.
+	@location(0) world_depth: vec4<f32>,
 	@location(1) normal: vec3<f32>,
-	@location(2) uv: vec2<f32>,
+	@location(2) uv: vec4<f32>,
 	@location(3) color: vec4<f32>,
 	@location(4) tint: vec4<f32>,
 	@location(5) emissive: vec4<f32>,
 	@location(6) rim: vec4<f32>,
-	@location(7) @interpolate(flat) rim_power: f32,
-	@location(8) view_depth: f32,
-	@location(9) @interpolate(flat) additive: f32,
-	@location(10) @interpolate(flat) ink: vec4<f32>,
+	// x: rim power; y: additive flag (0.0 or 1.0).
+	@location(7) @interpolate(flat) power_additive: vec2<f32>,
+	@location(8) @interpolate(flat) ink: vec4<f32>,
 	// The position in the model's own space before morphs and skinning, so
 	// ink drawn on the surface stays fixed to it.
-	@location(11) local: vec3<f32>,
+	@location(9) local: vec3<f32>,
 	// Print mode: high 8 bits are flags (bit 0 flat, bit 1 cross-hatch,
 	// bit 2 rim, bit 3 knockout); low 24 bits index the per-part data texel.
-	@location(12) @interpolate(flat) print_meta: u32,
+	@location(10) @interpolate(flat) print_meta: u32,
+	// World-space MikkTSpace tangent xyz and handedness w.
+	@location(11) tangent: vec4<f32>,
 }
 
 fn data_texel(index: u32) -> vec4<f32> {
@@ -188,10 +207,16 @@ fn local_position(position: vec3<f32>, params: u32) -> vec3<f32> {
 	return position * exp2(unpack2x16float(params).y);
 }
 
-fn finish(world: vec4<f32>, normal: vec3<f32>, vertex: Vertex, instance: Instance) -> Varyings {
+fn finish(
+	world: vec4<f32>,
+	normal: vec3<f32>,
+	tangent: vec4<f32>,
+	vertex: Vertex,
+	instance: Instance,
+) -> Varyings {
 	var out: Varyings;
 	out.clip = globals.view_projection * world;
-	out.world = world.xyz;
+	out.world_depth = vec4<f32>(world.xyz, -(globals.view * world).z);
 	out.normal = normal;
 	out.uv = vertex.uv;
 	out.color = vertex.color;
@@ -199,12 +224,14 @@ fn finish(world: vec4<f32>, normal: vec3<f32>, vertex: Vertex, instance: Instanc
 	out.emissive = instance.emissive;
 	out.rim = instance.rim;
 	let is_print = globals.style.x > 1.5;
-	out.rim_power = select(bitcast<f32>(instance.params.z), 0.0, is_print);
-	out.view_depth = -(globals.view * world).z;
-	out.additive = f32(instance.params.w & 1u);
+	out.power_additive = vec2<f32>(
+		select(bitcast<f32>(instance.params.z), 0.0, is_print),
+		f32(instance.params.w & 1u),
+	);
 	out.ink = instance.ink;
 	out.local = local_position(vertex.position, instance.params.w);
 	out.print_meta = select(0u, instance.params.z, is_print);
+	out.tangent = tangent;
 	return out;
 }
 
@@ -217,6 +244,13 @@ fn cofactor_matrix(m: mat3x3<f32>) -> mat3x3<f32> {
 	return mat3x3<f32>(c0 * sign, cross(m[2], m[0]) * sign, cross(m[0], m[1]) * sign);
 }
 
+// Normalizes vectors even at gltfpack-quantized scales (e.g. 5e-5 -> cofactor^2 ~ 1e-18)
+// where a fixed 1e-12 threshold would zero out valid normals/tangents.
+fn normalize_nonzero(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
+	let len_sq = dot(v, v);
+	return select(fallback, v * inverseSqrt(len_sq), len_sq > 0.0);
+}
+
 @vertex
 fn vs_static(vertex: Vertex, instance: Instance) -> Varyings {
 	let model = mat4x4<f32>(instance.model_0, instance.model_1, instance.model_2, instance.model_3);
@@ -226,7 +260,11 @@ fn vs_static(vertex: Vertex, instance: Instance) -> Varyings {
 	let world = model * vec4<f32>(position, 1.0);
 	let m = mat3x3<f32>(model[0].xyz, model[1].xyz, model[2].xyz);
 	let cofactor = cofactor_matrix(m);
-	return finish(world, normalize(cofactor * normal), vertex, instance);
+	let world_n = normalize_nonzero(cofactor * normal, vec3<f32>(0.0, 1.0, 0.0));
+	let det_sign = select(1.0, -1.0, dot(m[0], cross(m[1], m[2])) < 0.0);
+	let world_t = normalize_nonzero(m * vertex.tangent.xyz, vec3<f32>(1.0, 0.0, 0.0));
+	let handedness = select(1.0, -1.0, vertex.tangent.w < 0.0) * det_sign;
+	return finish(world, world_n, vec4<f32>(world_t, handedness), vertex, instance);
 }
 
 @vertex
@@ -242,7 +280,11 @@ fn vs_skinned(vertex: Vertex, skin: Skin, instance: Instance) -> Varyings {
 	let world = skinning * vec4<f32>(position, 1.0);
 	let m = mat3x3<f32>(skinning[0].xyz, skinning[1].xyz, skinning[2].xyz);
 	let cofactor = cofactor_matrix(m);
-	return finish(world, normalize(cofactor * normal), vertex, instance);
+	let world_n = normalize_nonzero(cofactor * normal, vec3<f32>(0.0, 1.0, 0.0));
+	let det_sign = select(1.0, -1.0, dot(m[0], cross(m[1], m[2])) < 0.0);
+	let world_t = normalize_nonzero(m * vertex.tangent.xyz, vec3<f32>(1.0, 0.0, 0.0));
+	let handedness = select(1.0, -1.0, vertex.tangent.w < 0.0) * det_sign;
+	return finish(world, world_n, vec4<f32>(world_t, handedness), vertex, instance);
 }
 
 fn srgb_to_linear(color: vec3<f32>) -> vec3<f32> {
@@ -309,8 +351,84 @@ fn visibility(n_dot_v: f32, n_dot_l: f32, alpha: f32) -> f32 {
 	return 0.5 / max(v + l, 1.0e-5);
 }
 
-// A tangent frame from screen-space derivatives (Schüler), so normal maps
-// need no tangent attribute.
+// Anisotropic GGX NDF & correlated Smith visibility (KHR_materials_anisotropy).
+fn distribution_anisotropic(
+	n_dot_h: f32,
+	t_dot_h: f32,
+	b_dot_h: f32,
+	at: f32,
+	ab: f32,
+) -> f32 {
+	let a2 = at * ab;
+	let v = vec3<f32>(ab * t_dot_h, at * b_dot_h, a2 * n_dot_h);
+	let v2 = dot(v, v);
+	let w2 = a2 / max(v2, 1.0e-6);
+	return a2 * w2 * w2 / PI;
+}
+
+fn visibility_anisotropic(
+	n_dot_v: f32,
+	n_dot_l: f32,
+	t_dot_v: f32,
+	b_dot_v: f32,
+	t_dot_l: f32,
+	b_dot_l: f32,
+	at: f32,
+	ab: f32,
+) -> f32 {
+	let gv = n_dot_l * length(vec3<f32>(at * t_dot_v, ab * b_dot_v, n_dot_v));
+	let gl = n_dot_v * length(vec3<f32>(at * t_dot_l, ab * b_dot_l, n_dot_l));
+	return 0.5 / max(gv + gl, 1.0e-5);
+}
+
+// Charlie NDF & Ashikhmin visibility for cloth/velvet sheen (KHR_materials_sheen).
+fn distribution_charlie(n_dot_h: f32, roughness: f32) -> f32 {
+	let alpha = max(roughness * roughness, 0.0049);
+	let inv_a = 1.0 / alpha;
+	let sin2 = max(1.0 - n_dot_h * n_dot_h, 0.0078125);
+	return (2.0 + inv_a) * pow(sin2, inv_a * 0.5) / (2.0 * PI);
+}
+
+fn visibility_charlie(n_dot_v: f32, n_dot_l: f32) -> f32 {
+	return 1.0 / max(4.0 * (n_dot_l + n_dot_v - n_dot_l * n_dot_v), 1.0e-4);
+}
+
+// Thin-film Airy interference reflectance (KHR_materials_iridescence, Belcour & Barla).
+fn eval_iridescence(
+	outside_ior: f32,
+	eta2: f32,
+	cos_theta1: f32,
+	thickness_nm: f32,
+	base_f0: vec3<f32>,
+) -> vec3<f32> {
+	let ior = mix(outside_ior, eta2, smoothstep(0.0, 0.03, thickness_nm));
+	let sin_theta2_sq = (outside_ior / max(ior, 1.0e-4)) * (outside_ior / max(ior, 1.0e-4))
+		* (1.0 - cos_theta1 * cos_theta1);
+	let cos_theta2_sq = 1.0 - sin_theta2_sq;
+	if (cos_theta2_sq < 0.0) {
+		return vec3<f32>(1.0);
+	}
+	let cos_theta2 = sqrt(cos_theta2_sq);
+	let r0 = (ior - outside_ior) / max(ior + outside_ior, 1.0e-4);
+	let r12_0 = r0 * r0;
+	let f12 = r12_0 + (1.0 - r12_0) * pow(1.0 - cos_theta1, 5.0);
+	let phi12 = select(0.0, PI, ior < outside_ior);
+	let opd = 2.0 * ior * thickness_nm * cos_theta2;
+	// Evaluate interference across RGB reference wavelengths (650nm, 550nm, 450nm).
+	let phase = (2.0 * PI * opd) / vec3<f32>(650.0, 550.0, 450.0) + vec3<f32>(phi12);
+	let r23 = clamp(base_f0, vec3<f32>(0.02), vec3<f32>(0.98));
+	let num = vec3<f32>(f12) + r23 + 2.0 * sqrt(vec3<f32>(f12) * r23) * cos(phase);
+	let den = vec3<f32>(1.0) + vec3<f32>(f12) * r23 + 2.0 * sqrt(vec3<f32>(f12) * r23) * cos(phase);
+	return clamp(num / max(den, vec3<f32>(1.0e-4)), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+// Selects TEXCOORD_0 (`uv.xy`) or TEXCOORD_1 (`uv.zw`) for a texture slot bit.
+fn slot_uv(uv: vec4<f32>, mask: u32, tex1_bit: u32) -> vec2<f32> {
+	return select(uv.xy, uv.zw, (mask & tex1_bit) != 0u);
+}
+
+// A tangent frame from screen-space derivatives (Schüler), fallback when a
+// mesh supplies degenerate tangents.
 fn perturb(normal: vec3<f32>, position: vec3<f32>, uv: vec2<f32>, sample_value: vec3<f32>) -> vec3<f32> {
 	let dp1 = dpdx(position);
 	let dp2 = dpdy(position);
@@ -465,12 +583,13 @@ fn print_shade(in: Varyings, front: bool) -> vec4<f32> {
 	let n_dot_l = dot(n, l);
 	// Half a pixel's change in N·L on either side of a band edge.
 	let band_edge = 0.5 * max(fwidth(n_dot_l), 1.0e-5);
+	let base_uv = slot_uv(in.uv, material.flags.z, 256u);
 
 	var alpha = in.tint.a;
 	if (material.flags.x == 1u) {
 		var mask_alpha = material.base_color.a * in.color.a * in.tint.a;
 		if ((material.flags.z & 1u) != 0u) {
-			mask_alpha *= textureSample(base_texture, material_sampler, in.uv).a;
+			mask_alpha *= textureSample(base_texture, material_sampler, base_uv).a;
 		}
 		if (mask_alpha < bitcast<f32>(material.flags.w)) {
 			discard;
@@ -480,7 +599,7 @@ fn print_shade(in: Varyings, front: bool) -> vec4<f32> {
 		// The texture's alpha too, as PBR takes it, so the clear texels of
 		// glass, hair cards and decals stay clear.
 		if ((material.flags.z & 1u) != 0u) {
-			alpha *= textureSample(base_texture, material_sampler, in.uv).a;
+			alpha *= textureSample(base_texture, material_sampler, base_uv).a;
 		}
 	}
 
@@ -491,7 +610,7 @@ fn print_shade(in: Varyings, front: bool) -> vec4<f32> {
 
 	var color = in.tint.rgb;
 	if (!flat_mode) {
-		let v = safe_normalize(globals.camera.xyz - in.world, vec3<f32>(0.0, 0.0, 1.0));
+		let v = safe_normalize(globals.camera.xyz - in.world_depth.xyz, vec3<f32>(0.0, 0.0, 1.0));
 		let n_dot_v = max(dot(n, v), 0.0);
 
 		// How far into the lit band and into the deep band, from 0 to 1,
@@ -529,12 +648,175 @@ fn print_shade(in: Varyings, front: bool) -> vec4<f32> {
 		color = linear_to_srgb(color);
 	}
 	let opacity = clamp(alpha, 0.0, 1.0);
-	return vec4<f32>(color * opacity, opacity * (1.0 - in.additive));
+	return vec4<f32>(color * opacity, opacity * (1.0 - in.power_additive.y));
+}
+
+// Evaluates extended glTF 2.0 PBR materials: IOR/specular, iridescence,
+// anisotropy, clearcoat, sheen, transmission + Beer-Lambert volume, and
+// subsurface scattering.
+fn shade_extended_pbr(
+	base_rgb: vec3<f32>,
+	metallic: f32,
+	roughness: f32,
+	n: vec3<f32>,
+	geo_n: vec3<f32>,
+	v: vec3<f32>,
+	t_dir: vec3<f32>,
+	b_dir: vec3<f32>,
+	ao: f32,
+	emissive: vec3<f32>,
+	csm_vis: f32,
+) -> vec3<f32> {
+	let ior = material.clearcoat_ior_spec.z;
+	let spec_factor = material.clearcoat_ior_spec.w;
+	let spec_tint = material.specular_color_aniso.rgb;
+	let r_ior = (ior - 1.0) / max(ior + 1.0, 1.0e-4);
+	let dielectric_f0 = min(vec3<f32>(r_ior * r_ior) * spec_tint, vec3<f32>(1.0)) * spec_factor;
+	let specular_color = mix(dielectric_f0, base_rgb, metallic);
+	let transmission = material.transmission_vol.x;
+	let diffuse_color = base_rgb * (1.0 - metallic) * (1.0 - transmission);
+
+	let alpha = roughness * roughness;
+	let n_dot_v = clamp(dot(n, v), 1.0e-4, 1.0);
+	let l = globals.light_direction.xyz;
+	let h = safe_normalize(l + v, n);
+	let n_dot_l = clamp(dot(n, l), 0.0, 1.0);
+	let n_dot_h = clamp(dot(n, h), 0.0, 1.0);
+	let v_dot_h = clamp(dot(v, h), 0.0, 1.0);
+
+	var fresnel = specular_color + (vec3<f32>(1.0) - specular_color) * pow(1.0 - v_dot_h, 5.0);
+	let irid_factor = material.iridescence_aniso.x;
+	if (irid_factor > 0.0) {
+		let irid_fresnel = eval_iridescence(
+			1.0,
+			material.iridescence_aniso.y,
+			v_dot_h,
+			material.iridescence_aniso.z,
+			specular_color,
+		);
+		fresnel = mix(fresnel, irid_fresnel, irid_factor);
+	}
+
+	let aniso = material.specular_color_aniso.w;
+	var specular: vec3<f32>;
+	if (abs(aniso) > 1.0e-3) {
+		let rot = material.iridescence_aniso.w;
+		let cs = cos(rot);
+		let sn = sin(rot);
+		let t_rot = safe_normalize(t_dir * cs + b_dir * sn, t_dir);
+		let b_rot = safe_normalize(cross(n, t_rot), b_dir);
+		let at = max(mix(alpha, 1.0, aniso * aniso), 0.002);
+		let ab = max(alpha, 0.002);
+		let d_aniso = distribution_anisotropic(n_dot_h, dot(t_rot, h), dot(b_rot, h), at, ab);
+		let v_aniso = visibility_anisotropic(
+			n_dot_v,
+			n_dot_l,
+			dot(t_rot, v),
+			dot(b_rot, v),
+			dot(t_rot, l),
+			dot(b_rot, l),
+			at,
+			ab,
+		);
+		specular = d_aniso * v_aniso * fresnel;
+	} else {
+		specular = distribution(n_dot_h, alpha) * visibility(n_dot_v, n_dot_l, alpha) * fresnel;
+	}
+
+	let light_rad = globals.light_color.rgb * globals.light_direction.w * csm_vis;
+	var direct = (diffuse_color * (vec3<f32>(1.0) - fresnel) / PI + specular) * light_rad * n_dot_l;
+
+	// Subsurface scattering wrap-diffuse + backlit translucency.
+	let sss = material.transmission_vol.w;
+	if (sss > 0.0) {
+		let wrap = clamp((dot(n, l) + 0.5) / 1.5, 0.0, 1.0);
+		let back_dir = safe_normalize(l + n * 0.4, l);
+		let trans_lobe = pow(clamp(dot(v, -back_dir), 0.0, 1.0), 3.0);
+		let sss_tint = material.subsurface_color.rgb * base_rgb;
+		direct += sss_tint * (wrap * 0.45 + trans_lobe * 0.85) * sss * light_rad / PI;
+	}
+
+	let strength = globals.light_color.w;
+	let r_vec = reflect(-v, n);
+	let prefiltered = textureSampleLevel(
+		environment,
+		environment_sampler,
+		r_vec,
+		roughness * globals.params.w,
+	).rgb;
+	var env_spec_f0 = specular_color;
+	if (irid_factor > 0.0) {
+		let env_irid = eval_iridescence(
+			1.0,
+			material.iridescence_aniso.y,
+			n_dot_v,
+			material.iridescence_aniso.z,
+			specular_color,
+		);
+		env_spec_f0 = mix(specular_color, env_irid, irid_factor);
+	}
+	var ambient = (diffuse_color * irradiance(n) + prefiltered * environment_brdf(env_spec_f0, roughness, n_dot_v))
+		* strength * ao;
+
+	// Transmission + Beer-Lambert volume attenuation.
+	if (transmission > 0.0) {
+		let refr = refract(-v, n, 1.0 / max(ior, 1.001));
+		let refr_dir = select(refr, -v, dot(refr, refr) < 1.0e-5);
+		let trans_mip = clamp(roughness * clamp(ior * 0.65 - 0.35, 0.0, 1.0), 0.0, 1.0) * globals.params.w;
+		let env_trans = textureSampleLevel(environment, environment_sampler, refr_dir, trans_mip).rgb * strength;
+		let thickness = material.transmission_vol.y;
+		let inv_dist = material.transmission_vol.z;
+		var atten = vec3<f32>(1.0);
+		if (thickness > 0.0 && inv_dist > 0.0) {
+			let sigma = -log(max(material.attenuation_color.rgb, vec3<f32>(1.0e-4))) * inv_dist;
+			atten = exp(-sigma * thickness);
+		}
+		let fresnel_v = specular_color + (vec3<f32>(1.0) - specular_color) * pow(1.0 - n_dot_v, 5.0);
+		ambient += env_trans * base_rgb * atten * (vec3<f32>(1.0) - fresnel_v) * transmission;
+	}
+
+	var result = direct + ambient;
+
+	// Sheen micro-fiber grazing lobe (KHR_materials_sheen).
+	let sheen_rgb = material.sheen.rgb;
+	let sheen_peak = max(sheen_rgb.r, max(sheen_rgb.g, sheen_rgb.b));
+	if (sheen_peak > 0.0) {
+		let sr = clamp(material.sheen.w, 0.07, 1.0);
+		let sheen_direct = sheen_rgb * distribution_charlie(n_dot_h, sr) * visibility_charlie(n_dot_v, n_dot_l)
+			* light_rad * n_dot_l;
+		let sheen_env = sheen_rgb * irradiance(n) * strength * ao * (0.25 + 0.75 * pow(1.0 - n_dot_v, 3.0));
+		let sheen_scale = clamp(1.0 - 0.5 * sheen_peak * (1.0 - n_dot_v), 0.15, 1.0);
+		result = result * sheen_scale + sheen_direct + sheen_env;
+	}
+
+	// Clearcoat dual-lobe lacquer layer (KHR_materials_clearcoat).
+	let cc = material.clearcoat_ior_spec.x;
+	if (cc > 0.0) {
+		let cc_r = clamp(material.clearcoat_ior_spec.y, 0.045, 1.0);
+		let cc_a = cc_r * cc_r;
+		let cc_ndv = clamp(dot(geo_n, v), 1.0e-4, 1.0);
+		let cc_ndl = clamp(dot(geo_n, l), 0.0, 1.0);
+		let cc_ndh = clamp(dot(geo_n, h), 0.0, 1.0);
+		let cc_f = 0.04 + 0.96 * pow(1.0 - v_dot_h, 5.0);
+		let cc_f_env = 0.04 + 0.96 * pow(1.0 - cc_ndv, 5.0);
+		let cc_direct = distribution(cc_ndh, cc_a) * visibility(cc_ndv, cc_ndl, cc_a)
+			* cc_f * cc * light_rad * cc_ndl;
+		let cc_pref = textureSampleLevel(
+			environment,
+			environment_sampler,
+			reflect(-v, geo_n),
+			cc_r * globals.params.w,
+		).rgb;
+		let cc_env = cc_pref * environment_brdf(vec3<f32>(0.04), cc_r, cc_ndv) * cc * strength * ao;
+		result = result * (1.0 - cc * cc_f_env) + cc_direct + cc_env;
+	}
+
+	return result + emissive;
 }
 
 @fragment
 fn fs_mesh(in: Varyings, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-	let hidden = occluded(in.clip, in.view_depth);
+	let hidden = occluded(in.clip, in.world_depth.w);
 	if (globals.style.x > 1.5) {
 		// Shaded first and dropped after: on GLSL ES a discarded fragment
 		// leaves its quad's derivatives undefined, and print_shade takes
@@ -549,9 +831,15 @@ fn fs_mesh(in: Varyings, @builtin(front_facing) front: bool) -> @location(0) vec
 		discard;
 	}
 	let mask = material.flags.z;
+	let uv_base = slot_uv(in.uv, mask, 256u);
+	let uv_surface = slot_uv(in.uv, mask, 512u);
+	let uv_normal = slot_uv(in.uv, mask, 1024u);
+	let uv_occlusion = slot_uv(in.uv, mask, 2048u);
+	let uv_emissive = slot_uv(in.uv, mask, 4096u);
+
 	var base = material.base_color * in.color * in.tint;
 	if ((mask & 1u) != 0u) {
-		let texel = textureSample(base_texture, material_sampler, in.uv);
+		let texel = textureSample(base_texture, material_sampler, uv_base);
 		base *= vec4<f32>(srgb_to_linear(texel.rgb), texel.a);
 	}
 	if (material.flags.x == 1u && base.a < bitcast<f32>(material.flags.w)) {
@@ -564,18 +852,30 @@ fn fs_mesh(in: Varyings, @builtin(front_facing) front: bool) -> @location(0) vec
 	}
 	var emissive = material.emissive.rgb * material.emissive.w;
 	if ((mask & 16u) != 0u) {
-		emissive *= srgb_to_linear(textureSample(emissive_texture, material_sampler, in.uv).rgb);
+		emissive *= srgb_to_linear(textureSample(emissive_texture, material_sampler, uv_emissive).rgb);
 	}
 	if (in.emissive.w >= 0.0) {
 		emissive = in.emissive.rgb * in.emissive.w;
 	}
 
 	var color: vec3<f32>;
-	let v = normalize(globals.camera.xyz - in.world);
+	let v = normalize(globals.camera.xyz - in.world_depth.xyz);
 	var n = normalize(in.normal);
 	if (!front) {
 		n = -n;
 	}
+	let geo_n = n;
+	// Orthogonalize MikkTSpace vertex tangent against shading normal.
+	let raw_t = in.tangent.xyz - geo_n * dot(geo_n, in.tangent.xyz);
+	let has_tangent = dot(raw_t, raw_t) > 1.0e-6;
+	let t_world = select(
+		safe_normalize(cross(geo_n, select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), abs(geo_n.z) < 0.999)), vec3<f32>(1.0, 0.0, 0.0)),
+		raw_t * inverseSqrt(max(dot(raw_t, raw_t), 1.0e-12)),
+		has_tangent,
+	);
+	let t_sign = select(1.0, -1.0, in.tangent.w < 0.0) * select(-1.0, 1.0, front);
+	let b_world = cross(geo_n, t_world) * t_sign;
+
 	// The surface's own facing, before a normal map, for the inner line:
 	// from the file's normal, whichever way the triangle is wound, since
 	// quantizing a mesh turns some of its tiniest triangles over.
@@ -588,17 +888,22 @@ fn fs_mesh(in: Varyings, @builtin(front_facing) front: bool) -> @location(0) vec
 		var metallic = material.surface.x;
 		var roughness = material.surface.y;
 		if ((mask & 2u) != 0u) {
-			let surface = textureSample(surface_texture, material_sampler, in.uv);
+			let surface = textureSample(surface_texture, material_sampler, uv_surface);
 			roughness *= surface.g;
 			metallic *= surface.b;
 		}
 		if ((mask & 4u) != 0u) {
-			let sampled = textureSample(normal_texture, material_sampler, in.uv).xyz * 2.0 - 1.0;
-			n = perturb(n, in.world, in.uv, vec3<f32>(sampled.xy * material.surface.z, sampled.z));
+			let sampled = textureSample(normal_texture, material_sampler, uv_normal).xyz * 2.0 - 1.0;
+			let ts_n = vec3<f32>(sampled.xy * material.surface.z, sampled.z);
+			if (has_tangent) {
+				n = safe_normalize(t_world * ts_n.x + b_world * ts_n.y + geo_n * ts_n.z, geo_n);
+			} else {
+				n = perturb(n, in.world_depth.xyz, uv_normal, ts_n);
+			}
 		}
 		var ao = 1.0;
 		if ((mask & 8u) != 0u) {
-			ao = 1.0 + material.surface.w * (textureSample(occlusion_texture, material_sampler, in.uv).r - 1.0);
+			ao = 1.0 + material.surface.w * (textureSample(occlusion_texture, material_sampler, uv_occlusion).r - 1.0);
 		}
 		roughness = clamp(roughness, 0.045, 1.0);
 		if (toon) {
@@ -629,6 +934,21 @@ fn fs_mesh(in: Varyings, @builtin(front_facing) front: bool) -> @location(0) vec
 			let ambient = (diffuse_color * irradiance(n) + prefiltered * environment_brdf(specular_color, roughness, n_dot_v))
 				* strength * ao;
 			color = direct + ambient + emissive;
+			if ((mask & 65536u) != 0u) {
+				color = shade_extended_pbr(
+					base.rgb,
+					metallic,
+					roughness,
+					n,
+					geo_n,
+					v,
+					t_world,
+					b_world,
+					ao,
+					emissive,
+					1.0,
+				);
+			}
 		}
 	}
 
@@ -638,9 +958,9 @@ fn fs_mesh(in: Varyings, @builtin(front_facing) front: bool) -> @location(0) vec
 	let facing = 1.0 - clamp(dot(n, v), 0.0, 1.0);
 	let facing_edge = max(fwidth(facing), 1.0e-5);
 	if (in.rim.w > 0.0) {
-		var rim = pow(facing, max(in.rim_power, 0.01));
+		var rim = pow(facing, max(in.power_additive.x, 0.01));
 		if (toon) {
-			let start = pow(0.5, 1.0 / max(in.rim_power, 0.01));
+			let start = pow(0.5, 1.0 / max(in.power_additive.x, 0.01));
 			rim = smoothstep(start - facing_edge, start + facing_edge, facing);
 		}
 		color += in.rim.rgb * in.rim.w * rim;
@@ -668,7 +988,7 @@ fn fs_mesh(in: Varyings, @builtin(front_facing) front: bool) -> @location(0) vec
 	let opacity = clamp(base.a, 0.0, 1.0);
 	// Premultiplied blending adds the colour and keeps what is behind it by
 	// one minus alpha, so an additive part writes no alpha at all.
-	return vec4<f32>(color * opacity, opacity * (1.0 - in.additive));
+	return vec4<f32>(color * opacity, opacity * (1.0 - in.power_additive.y));
 }
 
 // The ink outline: the mesh again with its front faces culled, each vertex
@@ -813,7 +1133,7 @@ struct KnockoutVertex {
 	@builtin(vertex_index) index: u32,
 	@location(0) position: vec3<f32>,
 	@location(1) normal: vec3<f32>,
-	@location(2) uv: vec2<f32>,
+	@location(2) uv: vec4<f32>,
 	@location(3) color: vec4<f32>,
 }
 
@@ -915,7 +1235,7 @@ fn vs_knockout_static(vertex: KnockoutVertex, instance: KnockoutInstance, @locat
 		model * vec4<f32>(position, 1.0),
 		world_normal,
 		local,
-		vertex.uv,
+		vertex.uv.xy,
 		vertex.color.a * instance.tint.a,
 		instance.ink,
 		ink_vertex.w + 1.0,
@@ -940,7 +1260,7 @@ fn vs_knockout_skinned(vertex: KnockoutVertex, skin: Skin, instance: KnockoutIns
 		skinning * vec4<f32>(position, 1.0),
 		world_normal,
 		local,
-		vertex.uv,
+		vertex.uv.xy,
 		vertex.color.a * instance.tint.a,
 		instance.ink,
 		ink_vertex.w + 1.0,

@@ -70,7 +70,16 @@ const SUPPORTED_EXTENSIONS: &[&str] = &[
 	"KHR_mesh_quantization",
 	"KHR_materials_emissive_strength",
 	"KHR_materials_unlit",
+	"KHR_materials_ior",
+	"KHR_materials_specular",
+	"KHR_materials_clearcoat",
+	"KHR_materials_sheen",
+	"KHR_materials_anisotropy",
+	"KHR_materials_iridescence",
+	"KHR_materials_transmission",
+	"KHR_materials_volume",
 	"KHR_texture_transform",
+	"KHR_texture_basisu",
 ];
 
 /// glTF's accessor component types, which are OpenGL's type enums.
@@ -755,8 +764,7 @@ fn texture_ref(
 	index: usize,
 	tex_coord: u32,
 ) -> Result<Option<TextureRef>, LoadError> {
-	if tex_coord != 0 {
-		// Only the first texture coordinate set is read.
+	if tex_coord > 1 {
 		return Ok(None);
 	}
 
@@ -765,7 +773,13 @@ fn texture_ref(
 		.textures
 		.get(index)
 		.ok_or_else(|| malformed("a material names a missing texture"))?;
-	let Some(image) = texture.source else {
+	let Some(image) = texture
+		.extensions
+		.basisu
+		.as_ref()
+		.and_then(|b| b.source)
+		.or(texture.source)
+	else {
 		return Ok(None);
 	};
 
@@ -788,6 +802,7 @@ fn texture_ref(
 			repeat_u: wrap(sampler.and_then(|sampler| sampler.wrap_s)),
 			repeat_v: wrap(sampler.and_then(|sampler| sampler.wrap_t)),
 		},
+		tex_coord: tex_coord as u8,
 	}))
 }
 
@@ -872,6 +887,7 @@ impl UvTransform {
 
 /// Reads the materials, then appends a default one for primitives that
 /// name none.
+#[allow(clippy::too_many_lines)]
 fn load_materials(
 	document: &Document<'_>,
 	asset: &mut Asset,
@@ -881,6 +897,7 @@ fn load_materials(
 
 	for material in &document.root.materials {
 		let pbr = &material.pbr_metallic_roughness;
+		let ext = &material.extensions;
 		let mut slot = |info: Option<(usize, u32)>| -> Result<Option<TextureRef>, LoadError> {
 			let Some((index, tex_coord)) = info else {
 				return Ok(None);
@@ -940,21 +957,80 @@ fn load_materials(
 					.as_ref()
 					.map(|t| (t.index, coordinate_set(t.tex_coord, &t.extensions))),
 			)?,
-			emissive_strength: material
-				.extensions
-				.emissive_strength
-				.as_ref()
-				.map_or(1.0, |strength| {
-					finite(strength.emissive_strength, 1.0).clamp(0.0, MAX_INTENSITY)
-				}),
+			emissive_strength: ext.emissive_strength.as_ref().map_or(1.0, |strength| {
+				finite(strength.emissive_strength, 1.0).clamp(0.0, MAX_INTENSITY)
+			}),
 			alpha: match material.alpha_mode.as_str() {
 				"MASK" => AlphaMode::Mask(finite(material.alpha_cutoff, 0.5).clamp(0.0, 1.0)),
 				"BLEND" => AlphaMode::Blend,
 				_ => AlphaMode::Opaque,
 			},
-
 			double_sided: material.double_sided,
-			unlit: material.extensions.unlit.is_some(),
+			unlit: ext.unlit.is_some(),
+			ior: ext
+				.ior
+				.as_ref()
+				.map_or(1.5, |v| finite(v.ior, 1.5).clamp(1.0, 3.0)),
+			specular_factor: ext
+				.specular
+				.as_ref()
+				.map_or(1.0, |v| finite(v.specular_factor, 1.0).clamp(0.0, 1.0)),
+			specular_color: ext.specular.as_ref().map_or([1.0; 3], |v| {
+				v.specular_color_factor
+					.map(|c| finite(c, 1.0).clamp(0.0, 1.0))
+			}),
+			clearcoat: ext
+				.clearcoat
+				.as_ref()
+				.map_or(0.0, |v| finite(v.clearcoat_factor, 0.0).clamp(0.0, 1.0)),
+			clearcoat_roughness: ext.clearcoat.as_ref().map_or(0.0, |v| {
+				finite(v.clearcoat_roughness_factor, 0.0).clamp(0.0, 1.0)
+			}),
+			sheen_color: ext.sheen.as_ref().map_or([0.0; 3], |v| {
+				v.sheen_color_factor.map(|c| finite(c, 0.0).clamp(0.0, 1.0))
+			}),
+			sheen_roughness: ext.sheen.as_ref().map_or(0.0, |v| {
+				finite(v.sheen_roughness_factor, 0.0).clamp(0.0, 1.0)
+			}),
+			anisotropy: ext
+				.anisotropy
+				.as_ref()
+				.map_or(0.0, |v| finite(v.anisotropy_strength, 0.0).clamp(-1.0, 1.0)),
+			anisotropy_rotation: ext
+				.anisotropy
+				.as_ref()
+				.map_or(0.0, |v| finite(v.anisotropy_rotation, 0.0)),
+			iridescence: ext
+				.iridescence
+				.as_ref()
+				.map_or(0.0, |v| finite(v.iridescence_factor, 0.0).clamp(0.0, 1.0)),
+			iridescence_ior: ext
+				.iridescence
+				.as_ref()
+				.map_or(1.3, |v| finite(v.iridescence_ior, 1.3).clamp(1.0, 3.0)),
+			iridescence_thickness: ext.iridescence.as_ref().map_or(400.0, |v| {
+				finite(v.iridescence_thickness_maximum, 400.0).clamp(100.0, 1200.0)
+			}),
+			transmission: ext
+				.transmission
+				.as_ref()
+				.map_or(0.0, |v| finite(v.transmission_factor, 0.0).clamp(0.0, 1.0)),
+			thickness: ext
+				.volume
+				.as_ref()
+				.map_or(0.0, |v| finite(v.thickness_factor, 0.0).max(0.0)),
+			attenuation_distance: ext.volume.as_ref().map_or(f32::INFINITY, |v| {
+				if v.attenuation_distance.is_finite() && v.attenuation_distance > 0.0 {
+					v.attenuation_distance
+				} else {
+					f32::INFINITY
+				}
+			}),
+			attenuation_color: ext.volume.as_ref().map_or([1.0; 3], |v| {
+				v.attenuation_color.map(|c| finite(c, 1.0).clamp(0.0, 1.0))
+			}),
+			subsurface: 0.0,
+			subsurface_color: [1.0, 0.25, 0.15],
 		});
 	}
 
@@ -969,6 +1045,7 @@ fn load_materials(
 				width: 1,
 				height: 1,
 				pixels: vec![255; 4],
+				ktx2: None,
 			}
 		});
 	}
@@ -1907,6 +1984,29 @@ fn load_primitive(
 		}
 	}
 
+	let uvs1 = match reader.attribute("TEXCOORD_1") {
+		Some(index) => reader.read(index, 2)?,
+		None => uvs.clone(),
+	};
+
+	let tangents: Vec<[i8; 4]> = if let Some(index) = reader.attribute("TANGENT") {
+		reader
+			.read(index, 4)?
+			.as_chunks::<4>()
+			.0
+			.iter()
+			.map(|chunk| crate::tangent::pack_tangent(glam::Vec4::from_slice(chunk)))
+			.collect()
+	} else {
+		let uv0_vecs: Vec<glam::Vec2> = uvs
+			.as_chunks::<2>()
+			.0
+			.iter()
+			.map(|uv| glam::Vec2::from_slice(uv))
+			.collect();
+		crate::tangent::generate_tangents(&positions, &normals, &uv0_vecs, &indices)
+	};
+
 	let colors = reader.colors()?;
 	let ink_weights = reader.ink_weights()?;
 
@@ -1922,8 +2022,14 @@ fn load_primitive(
 		asset.vertices.push(Vertex {
 			position: positions[index].to_array(),
 			normal: normals[index].to_array(),
-			uv: [uvs[index * 2], uvs[index * 2 + 1]],
+			uv: [
+				uvs[index * 2],
+				uvs[index * 2 + 1],
+				uvs1[index * 2],
+				uvs1[index * 2 + 1],
+			],
 			color: colors[index],
+			tangent: tangents[index],
 		});
 		asset.ink_vertices.push(InkVertex {
 			normal: snorm(normals[index]),
@@ -1955,34 +2061,114 @@ fn load_primitive(
 	}))
 }
 
-/// Reads a primitive's joints and weights into the asset's skin vertices,
-/// and returns where they start. Weights are renormalized so they sum to
-/// one, since exporters round them and the shader does not divide.
+/// Reads a primitive's joints and weights (`JOINTS_0`/`WEIGHTS_0`, plus optional
+/// `JOINTS_1`/`WEIGHTS_1` for up to 8 bones per vertex). Full 8-bone influences
+/// are jointly normalized and stored in `asset.skin_vertices_8`, while the
+/// strongest 4 influences are renormalized into `asset.skin_vertices` for
+/// WebGL2/Compat vertex shaders.
 fn load_skin(reader: &Attributes<'_, '_>, asset: &mut Asset) -> Result<Option<u32>, LoadError> {
-	let (Some(joints), Some(weights)) =
+	let (Some(joints0_idx), Some(weights0_idx)) =
 		(reader.attribute("JOINTS_0"), reader.attribute("WEIGHTS_0"))
 	else {
 		return Ok(None);
 	};
-	let (joints, joint_width) = reader.document.integers(joints)?;
-	let weights = reader.read(weights, 4)?;
+	let (joints0, joint_width0) = reader.document.integers(joints0_idx)?;
+	let weights0 = reader.read(weights0_idx, 4)?;
 
-	if joint_width != 4 || joints.len() != reader.count * 4 {
+	if joint_width0 != 4 || joints0.len() != reader.count * 4 {
 		return Err(malformed("JOINTS_0 must be VEC4 per vertex"));
 	}
 
-	let base = asset.skin_vertices.len() as u32;
-
-	for (joints, weights) in joints
-		.as_chunks::<4>()
-		.0
-		.iter()
-		.zip(weights.as_chunks::<4>().0)
+	let extra_skin = if let (Some(joints1_idx), Some(weights1_idx)) =
+		(reader.attribute("JOINTS_1"), reader.attribute("WEIGHTS_1"))
 	{
-		asset.skin_vertices.push(SkinVertex {
-			joints: [0, 1, 2, 3].map(|slot| joints[slot].min(u32::from(u16::MAX)) as u16),
-			weights: skin_weights(weights),
+		let (joints1, joint_width1) = reader.document.integers(joints1_idx)?;
+		let weights1 = reader.read(weights1_idx, 4)?;
+		if joint_width1 != 4 || joints1.len() != reader.count * 4 {
+			return Err(malformed("JOINTS_1 must be VEC4 per vertex"));
+		}
+		Some((joints1, weights1))
+	} else {
+		None
+	};
+
+	let base = asset.skin_vertices.len() as u32;
+	let j0_chunks = joints0.as_chunks::<4>().0;
+	let w0_chunks = weights0.as_chunks::<4>().0;
+
+	for idx in 0..reader.count {
+		let j0 = j0_chunks[idx].map(|j| j.min(u32::from(u16::MAX)) as u16);
+		let w0_raw = w0_chunks[idx];
+		let (j1, w1_raw) = if let Some((ref joints1, ref weights1)) = extra_skin {
+			let j1 =
+				[0, 1, 2, 3].map(|slot| joints1[idx * 4 + slot].min(u32::from(u16::MAX)) as u16);
+			let w1 = [0, 1, 2, 3].map(|slot| weights1[idx * 4 + slot]);
+			(j1, w1)
+		} else {
+			([0; 4], [0.0; 4])
+		};
+
+		let clean = |val: f32| if val.is_finite() { val.max(0.0) } else { 0.0 };
+		let mut all_w = [
+			clean(w0_raw[0]),
+			clean(w0_raw[1]),
+			clean(w0_raw[2]),
+			clean(w0_raw[3]),
+			clean(w1_raw[0]),
+			clean(w1_raw[1]),
+			clean(w1_raw[2]),
+			clean(w1_raw[3]),
+		];
+		let sum8: f32 = all_w.iter().sum();
+		if sum8 > 0.0 {
+			for w in &mut all_w {
+				*w /= sum8;
+			}
+		} else {
+			all_w[0] = 1.0;
+		}
+		let quant = |val: f32| (val.clamp(0.0, 1.0) * f32::from(u16::MAX)).round() as u16;
+		asset.skin_vertices_8.push(SkinVertex8 {
+			joints0: j0,
+			weights0: [
+				quant(all_w[0]),
+				quant(all_w[1]),
+				quant(all_w[2]),
+				quant(all_w[3]),
+			],
+			joints1: j1,
+			weights1: [
+				quant(all_w[4]),
+				quant(all_w[5]),
+				quant(all_w[6]),
+				quant(all_w[7]),
+			],
 		});
+
+		if extra_skin.is_some() {
+			// Pick the 4 strongest influences for the 4-bone Compat vertex path.
+			let mut pairs = [
+				(j0[0], all_w[0]),
+				(j0[1], all_w[1]),
+				(j0[2], all_w[2]),
+				(j0[3], all_w[3]),
+				(j1[0], all_w[4]),
+				(j1[1], all_w[5]),
+				(j1[2], all_w[6]),
+				(j1[3], all_w[7]),
+			];
+			pairs.sort_by(|a, b| b.1.total_cmp(&a.1));
+			let top4_w = [pairs[0].1, pairs[1].1, pairs[2].1, pairs[3].1];
+			asset.skin_vertices.push(SkinVertex {
+				joints: [pairs[0].0, pairs[1].0, pairs[2].0, pairs[3].0],
+				weights: skin_weights(&top4_w),
+			});
+		} else {
+			asset.skin_vertices.push(SkinVertex {
+				joints: j0,
+				weights: skin_weights(&w0_raw),
+			});
+		}
 	}
 
 	Ok(Some(base))
@@ -2452,7 +2638,11 @@ mod tests {
 	}
 
 	fn uvs(asset: &Asset) -> Vec<[f32; 2]> {
-		asset.vertices.iter().map(|vertex| vertex.uv).collect()
+		asset
+			.vertices
+			.iter()
+			.map(|vertex| [vertex.uv[0], vertex.uv[1]])
+			.collect()
 	}
 
 	#[test]
@@ -3013,8 +3203,9 @@ mod tests {
 			asset.vertices.push(Vertex {
 				position,
 				normal: [0.0, 0.0, 1.0],
-				uv: [0.0, 0.0],
+				uv: [0.0, 0.0, 0.0, 0.0],
 				color: [255; 4],
+				tangent: [127, 0, 0, 127],
 			});
 			asset.ink_vertices.push(InkVertex::default());
 		}

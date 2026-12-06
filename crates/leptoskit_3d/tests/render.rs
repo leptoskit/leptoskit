@@ -4382,3 +4382,373 @@ fn protocol_round_trips_modern_lighting_shadows_post_and_probe_ops() {
 	let decoded = decode_ops(&encoded).expect("valid encoded ops");
 	assert_eq!(decoded, ops);
 }
+
+fn spawn_asset(renderer: &mut Renderer, id: u32, node: u32, asset: &Arc<Asset>) {
+	let world = renderer.world_mut();
+	world.apply([
+		Op::LoadAsset {
+			asset: AssetId(id),
+			path: format!("models/proc_{id}.glb"),
+		},
+		Op::Spawn {
+			node: NodeId(node),
+			asset: Some(AssetId(id)),
+			parent: None,
+		},
+	]);
+	world.take_loads();
+	world.asset_loaded(AssetId(id), Ok(asset.clone()));
+	world.take_events();
+}
+
+#[test]
+fn extended_pbr_clearcoat_sheen_iridescence_transmission_anisotropy_and_sss_render() {
+	let Some(gpu) = gpu() else { return };
+	let render_mat = |mat: ProceduralMaterial| -> Image {
+		let mut renderer = renderer(gpu);
+		let sphere = Arc::new(Asset::sphere(0.85, 32, 24, mat));
+		spawn_asset(&mut renderer, 1, 1, &sphere);
+		renderer.world_mut().apply([
+			Op::SetBackdrop(Backdrop::Color([0.02, 0.02, 0.04, 1.0])),
+			Op::SetLight(Light {
+				direction: [-0.35, -0.35, -0.85],
+				color: [1.0, 1.0, 1.0],
+				intensity: 3.5,
+				ambient: 1.0,
+				shadow: 0.0,
+				..Light::default()
+			}),
+		]);
+		draw(&mut renderer)
+	};
+
+	let matte = render_mat(
+		ProceduralMaterial::new()
+			.base_color([0.65, 0.08, 0.08, 1.0])
+			.roughness(0.85),
+	);
+	let coated = render_mat(
+		ProceduralMaterial::new()
+			.base_color([0.65, 0.08, 0.08, 1.0])
+			.roughness(0.85)
+			.clearcoat(1.0, 0.06),
+	);
+	let velvet = render_mat(
+		ProceduralMaterial::new()
+			.base_color([0.1, 0.1, 0.15, 1.0])
+			.roughness(0.9)
+			.sheen([0.2, 0.9, 1.0], 0.4),
+	);
+	let irid = render_mat(
+		ProceduralMaterial::new()
+			.base_color([0.2, 0.2, 0.2, 1.0])
+			.metallic(0.9)
+			.roughness(0.25)
+			.iridescence(1.0, 1.4, 480.0),
+	);
+	let glass = render_mat(
+		ProceduralMaterial::new()
+			.base_color([0.85, 0.98, 0.92, 1.0])
+			.roughness(0.08)
+			.ior(1.52)
+			.transmission(0.95, 0.5, 1.2, [0.3, 0.95, 0.6]),
+	);
+	let brushed = render_mat(
+		ProceduralMaterial::new()
+			.base_color([0.85, 0.85, 0.9, 1.0])
+			.metallic(1.0)
+			.roughness(0.35)
+			.anisotropy(0.85, 0.4),
+	);
+	let skin_sss = render_mat(
+		ProceduralMaterial::new()
+			.base_color([0.65, 0.5, 0.45, 1.0])
+			.roughness(0.75)
+			.subsurface(0.9, [1.0, 0.2, 0.1]),
+	);
+
+	// Clearcoat must add a bright specular highlight on top of matte red.
+	let max_luma = |img: &Image| -> u32 {
+		(16..SIZE - 16)
+			.flat_map(|y| (16..SIZE - 16).map(move |x| img.at(x, y)))
+			.map(|p| u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2]))
+			.max()
+			.unwrap_or(0)
+	};
+	assert!(
+		max_luma(&coated) > max_luma(&matte) + 25,
+		"clearcoat should add glossy highlight over matte base ({} vs {})",
+		max_luma(&coated),
+		max_luma(&matte)
+	);
+	// Velvet sheen must tint the sphere noticeably cyan/blue.
+	let velvet_center = velvet.at(SIZE / 2, SIZE / 2);
+	assert!(
+		velvet_center[2] > velvet_center[0].saturating_add(15),
+		"sheen must add cyan micro-fiber reflection, got {velvet_center:?}"
+	);
+	// Iridescence, glass transmission, brushed anisotropy, and SSS must all render non-empty lit spheres.
+	for (label, img) in [
+		("iridescence", &irid),
+		("glass", &glass),
+		("anisotropy", &brushed),
+		("subsurface", &skin_sss),
+	] {
+		let px = img.at(SIZE / 2, SIZE / 2);
+		let sum = u32::from(px[0]) + u32::from(px[1]) + u32::from(px[2]);
+		assert!(sum > 40, "{label} sphere must be visibly lit, got {px:?}");
+	}
+}
+
+#[test]
+fn procedural_primitives_and_projected_decal_render_and_raycast() {
+	let Some(gpu) = gpu() else { return };
+	let floor = Arc::new(Asset::plane(
+		4.0,
+		4.0,
+		4,
+		ProceduralMaterial::new()
+			.base_color([0.85, 0.85, 0.85, 1.0])
+			.roughness(0.8),
+	));
+	let decal = Arc::new(Asset::project_decal_onto(
+		&floor,
+		ProjectedDecal {
+			position: [0.0, 0.0, 0.0],
+			rotation: glam::Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2).to_array(),
+			size: [1.4, 1.4, 0.4],
+			depth_bias: 0.01,
+		},
+		ProceduralMaterial::new()
+			.base_color([0.95, 0.05, 0.05, 1.0])
+			.unlit(true),
+	));
+
+	let mut renderer = renderer(gpu);
+	spawn_asset(&mut renderer, 1, 1, &floor);
+	spawn_asset(&mut renderer, 2, 2, &decal);
+	renderer.world_mut().apply([
+		Op::SetBackdrop(Backdrop::Color([0.02, 0.02, 0.04, 1.0])),
+		Op::SetCamera {
+			transform: Transform::from_translation(0.0, 3.0, 0.0).with_rotation(
+				glam::Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2).to_array(),
+			),
+			fov_y: 0.8,
+			near: 0.1,
+			far: 50.0,
+		},
+		Op::SetLight(Light {
+			direction: [0.0, -1.0, 0.0],
+			intensity: 2.5,
+			shadow: 0.0,
+			..Light::default()
+		}),
+	]);
+
+	// Center hits the projected red decal; outer floor hits white plane.
+	let img = draw(&mut renderer);
+	let center = img.at(SIZE / 2, SIZE / 2);
+	let outer = img.at(SIZE / 2, 4);
+	assert!(
+		center[0] > 170 && center[1] < 80,
+		"center must show projected red decal, got {center:?}"
+	);
+	assert!(
+		outer[1] > center[1].saturating_add(40),
+		"outer floor must remain neutral white/grey, got {outer:?} vs center {center:?}"
+	);
+
+	// Raycast downward hits the projected decal (node 2) first since it sits at y = +0.01.
+	let hits = renderer
+		.world()
+		.raycast([0.0, 2.0, 0.0], [0.0, -1.0, 0.0], 10.0);
+	assert!(!hits.is_empty(), "raycast must hit decal/floor");
+	assert_eq!(hits[0].node, NodeId(2));
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn gltf_pbr_extensions_ktx2_texcoord1_and_eight_bone_compute_skinning() {
+	let Some(gpu) = gpu() else { return };
+	if !gpu.capabilities().supports_compute {
+		return;
+	}
+
+	let mut bin = Vec::new();
+	let push_bytes = |buf: &mut Vec<u8>, bytes: &[u8]| -> (usize, usize) {
+		while !buf.len().is_multiple_of(4) {
+			buf.push(0);
+		}
+		let off = buf.len();
+		buf.extend_from_slice(bytes);
+		(off, bytes.len())
+	};
+
+	let pos: [[f32; 3]; 3] = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+	let norm: [[f32; 3]; 3] = [[0.0, 0.0, 1.0]; 3];
+	let uv0: [[f32; 2]; 3] = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
+	let uv1: [[f32; 2]; 3] = [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75]];
+	let j0: [[u8; 4]; 3] = [[0, 1, 2, 3]; 3];
+	let w0: [[f32; 4]; 3] = [[0.0, 0.0, 0.0, 0.0]; 3];
+	let j1: [[u8; 4]; 3] = [[5, 4, 0, 0]; 3];
+	let w1: [[f32; 4]; 3] = [[1.0, 0.0, 0.0, 0.0]; 3];
+	let ibms = [Mat4::IDENTITY.to_cols_array(); 6];
+	let green_mip0: Vec<u8> = [20_u8, 240, 30, 255].repeat(16);
+	let ktx2_bytes = Ktx2Image::encode(4, 4, Ktx2Format::Rgba8Unorm, &[&green_mip0]);
+
+	let (pos_off, pos_len) = push_bytes(&mut bin, bytemuck::cast_slice(&pos));
+	let (norm_off, norm_len) = push_bytes(&mut bin, bytemuck::cast_slice(&norm));
+	let (uv0_off, uv0_len) = push_bytes(&mut bin, bytemuck::cast_slice(&uv0));
+	let (uv1_off, uv1_len) = push_bytes(&mut bin, bytemuck::cast_slice(&uv1));
+	let (j0_off, j0_len) = push_bytes(&mut bin, bytemuck::cast_slice(&j0));
+	let (w0_off, w0_len) = push_bytes(&mut bin, bytemuck::cast_slice(&w0));
+	let (j1_off, j1_len) = push_bytes(&mut bin, bytemuck::cast_slice(&j1));
+	let (w1_off, w1_len) = push_bytes(&mut bin, bytemuck::cast_slice(&w1));
+	let (ibm_off, ibm_len) = push_bytes(&mut bin, bytemuck::cast_slice(&ibms));
+	let (ktx_off, ktx_len) = push_bytes(&mut bin, &ktx2_bytes);
+
+	let json = format!(
+		r#"{{
+			"asset":{{"version":"2.0"}},
+			"extensionsRequired":[
+				"KHR_materials_clearcoat",
+				"KHR_materials_sheen",
+				"KHR_materials_ior",
+				"KHR_materials_iridescence",
+				"KHR_materials_transmission",
+				"KHR_materials_volume",
+				"KHR_texture_basisu"
+			],
+			"buffers":[{{"byteLength":{bin_len}}}],
+			"bufferViews":[
+				{{"buffer":0,"byteOffset":{pos_off},"byteLength":{pos_len}}},
+				{{"buffer":0,"byteOffset":{norm_off},"byteLength":{norm_len}}},
+				{{"buffer":0,"byteOffset":{uv0_off},"byteLength":{uv0_len}}},
+				{{"buffer":0,"byteOffset":{uv1_off},"byteLength":{uv1_len}}},
+				{{"buffer":0,"byteOffset":{j0_off},"byteLength":{j0_len}}},
+				{{"buffer":0,"byteOffset":{w0_off},"byteLength":{w0_len}}},
+				{{"buffer":0,"byteOffset":{j1_off},"byteLength":{j1_len}}},
+				{{"buffer":0,"byteOffset":{w1_off},"byteLength":{w1_len}}},
+				{{"buffer":0,"byteOffset":{ibm_off},"byteLength":{ibm_len}}},
+				{{"buffer":0,"byteOffset":{ktx_off},"byteLength":{ktx_len}}}
+			],
+			"accessors":[
+				{{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}},
+				{{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"}},
+				{{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"}},
+				{{"bufferView":3,"componentType":5126,"count":3,"type":"VEC2"}},
+				{{"bufferView":4,"componentType":5121,"count":3,"type":"VEC4"}},
+				{{"bufferView":5,"componentType":5126,"count":3,"type":"VEC4"}},
+				{{"bufferView":6,"componentType":5121,"count":3,"type":"VEC4"}},
+				{{"bufferView":7,"componentType":5126,"count":3,"type":"VEC4"}},
+				{{"bufferView":8,"componentType":5126,"count":6,"type":"MAT4"}}
+			],
+			"images":[{{"bufferView":9,"mimeType":"image/ktx2"}}],
+			"textures":[{{"extensions":{{"KHR_texture_basisu":{{"source":0}}}}}}],
+			"materials":[{{
+				"pbrMetallicRoughness":{{
+					"baseColorTexture":{{"index":0,"texCoord":1}},
+					"metallicFactor":0.0,
+					"roughnessFactor":0.4
+				}},
+				"extensions":{{
+					"KHR_materials_clearcoat":{{"clearcoatFactor":0.8,"clearcoatRoughnessFactor":0.1}},
+					"KHR_materials_sheen":{{"sheenColorFactor":[0.5,0.5,0.5],"sheenRoughnessFactor":0.3}},
+					"KHR_materials_ior":{{"ior":1.6}},
+					"KHR_materials_iridescence":{{"iridescenceFactor":0.5,"iridescenceIor":1.3}},
+					"KHR_materials_transmission":{{"transmissionFactor":0.2}},
+					"KHR_materials_volume":{{"thicknessFactor":0.3,"attenuationDistance":2.0}}
+				}}
+			}}],
+			"meshes":[{{"primitives":[{{
+				"attributes":{{
+					"POSITION":0,"NORMAL":1,"TEXCOORD_0":2,"TEXCOORD_1":3,
+					"JOINTS_0":4,"WEIGHTS_0":5,"JOINTS_1":6,"WEIGHTS_1":7
+				}},
+				"material":0
+			}}]}}],
+			"skins":[{{"joints":[1,2,3,4,5,6],"inverseBindMatrices":8}}],
+			"nodes":[
+				{{"mesh":0,"skin":0}},
+				{{"name":"j0"}},{{"name":"j1"}},{{"name":"j2"}},
+				{{"name":"j3"}},{{"name":"j4"}},{{"name":"j5"}}
+			],
+			"scenes":[{{"nodes":[0,1,2,3,4,5,6]}}],
+			"scene":0
+		}}"#,
+		bin_len = bin.len()
+	);
+
+	let mut json_bytes = json.into_bytes();
+	while !json_bytes.len().is_multiple_of(4) {
+		json_bytes.push(b' ');
+	}
+	while !bin.len().is_multiple_of(4) {
+		bin.push(0);
+	}
+	let total_len = 12 + 8 + json_bytes.len() + 8 + bin.len();
+	let mut glb = Vec::with_capacity(total_len);
+	glb.extend_from_slice(b"glTF");
+	glb.extend_from_slice(&2_u32.to_le_bytes());
+	glb.extend_from_slice(&(total_len as u32).to_le_bytes());
+	glb.extend_from_slice(&(json_bytes.len() as u32).to_le_bytes());
+	glb.extend_from_slice(&0x4E4F_534A_u32.to_le_bytes());
+	glb.extend_from_slice(&json_bytes);
+	glb.extend_from_slice(&(bin.len() as u32).to_le_bytes());
+	glb.extend_from_slice(&0x004E_4942_u32.to_le_bytes());
+	glb.extend_from_slice(&bin);
+
+	let asset = Arc::new(
+		Asset::from_slice(&glb)
+			.expect("glTF with PBR extensions, KTX2, TEXCOORD_1, and 8-bone skin loads"),
+	);
+	assert!(asset.has_eight_bone_skin());
+	assert_eq!(asset.vertex_count(), 3);
+
+	let mut skinner = ComputeSkinner::new(gpu).expect("compute skinner on Modern GPU");
+	let mut joints = [Mat4::IDENTITY; 6];
+	joints[5] = Mat4::from_translation(Vec3::new(3.5, -2.0, 1.25));
+	let mut encoder = gpu
+		.device()
+		.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+			label: Some("test compute skin"),
+		});
+	let (deformed_buf, vcount) = skinner
+		.deform_asset_primitive(gpu, &mut encoder, &asset, 0, 0, &joints)
+		.expect("deform_asset_primitive succeeded");
+	assert_eq!(vcount, 3);
+
+	let byte_len = u64::from(vcount) * 48;
+	let readback = gpu.device().create_buffer(&wgpu::BufferDescriptor {
+		label: Some("test compute skin readback"),
+		size: byte_len,
+		usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+		mapped_at_creation: false,
+	});
+	encoder.copy_buffer_to_buffer(deformed_buf, 0, &readback, 0, byte_len);
+	gpu.queue().submit([encoder.finish()]);
+
+	let slice = readback.slice(..);
+	let (tx, rx) = std::sync::mpsc::channel();
+	slice.map_async(wgpu::MapMode::Read, move |res| {
+		let _ = tx.send(res);
+	});
+	let _ = gpu.device().poll(wgpu::PollType::wait_indefinitely());
+	rx.recv().expect("map callback").expect("readback mapped");
+	let mapped = slice.get_mapped_range().expect("mapped view");
+	let floats: &[f32] = bytemuck::cast_slice(&mapped);
+	assert!((floats[0] - 3.5).abs() < 1.0e-4, "deformed x={}", floats[0]);
+	assert!((floats[1] + 2.0).abs() < 1.0e-4, "deformed y={}", floats[1]);
+	assert!(
+		(floats[2] - 1.25).abs() < 1.0e-4,
+		"deformed z={}",
+		floats[2]
+	);
+	assert!(
+		(floats[12] - 4.5).abs() < 1.0e-4,
+		"deformed v1.x={}",
+		floats[12]
+	);
+	drop(mapped);
+	readback.unmap();
+}
