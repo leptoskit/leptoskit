@@ -736,7 +736,14 @@ fn compile_element_node(
 	});
 	let chain_slice: &[Handlers] = owned_chain.as_deref().unwrap_or(ancestors);
 
-	let classes = element.classes().classes().to_owned();
+	// The class attribute: the utilities, then the scope, in one allocation.
+	let utilities = element.classes().classes();
+	let mut class = String::with_capacity(utilities.len() + 1 + scope.len());
+	class.push_str(utilities);
+	if !class.is_empty() {
+		class.push(' ');
+	}
+	class.push_str(&scope);
 	let kind = element.kind;
 	let mut props = element.props;
 	let id = props.id.take();
@@ -859,6 +866,8 @@ fn compile_element_node(
 		label.clone(),
 	);
 
+	// Room for the attributes most elements get, so they don't regrow.
+	out.attrs.reserve(4 + semantic_attrs.len());
 	out.key = element_key;
 	out.memo_hash = memo_hash;
 	out.handlers = handlers;
@@ -897,11 +906,6 @@ fn compile_element_node(
 	// sheet of new class rules restyles only the elements with those
 	// classes, where new attribute rules restyle every element that has the
 	// attribute.
-	let mut class = classes;
-	if !class.is_empty() {
-		class.push(' ');
-	}
-	class.push_str(&scope);
 	out.set_attr("class", class);
 	out.set_attr_opt("aria-label", label);
 	if !enabled {
