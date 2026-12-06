@@ -995,6 +995,18 @@ async fn ensure_databases(
 			planned,
 		)
 		.await?;
+	} else if let Some(row) = super::databases::for_environment(tx, environment.id).await?
+		&& row.settings.0.size != crate::size::DatabaseSize::Shared
+	{
+		// A plan without Postgres says nothing about the dedicated
+		// CloudNativePG cluster the environment already runs: it would stay
+		// in its namespace, unmetered, until the environment is deleted.
+		return Err(rpc::Error::conflict(format!(
+			"database_tier_change: `{}` runs a dedicated Postgres instance, and leaving \
+			 `[cloud.database]` out would leave it running unmetered; keep it configured, \
+			 or ask the operator to migrate the database",
+			environment.name
+		)));
 	}
 
 	if notifications {
