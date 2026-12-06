@@ -700,9 +700,12 @@ pub mod prelude {
 	pub use leptoskit_macros::lazy;
 	pub use leptoskit_macros::platform_module;
 	pub use leptoskit_macros::slot;
+	pub use leptoskit_native::BoxShadow;
 	pub use leptoskit_native::ButtonType;
 	pub use leptoskit_native::Color;
+	pub use leptoskit_native::CornerRadii;
 	pub use leptoskit_native::Element;
+	pub use leptoskit_native::ErrorBoundary;
 	pub use leptoskit_native::EventOutcome;
 	pub use leptoskit_native::FocusIndicator;
 	pub use leptoskit_native::FocusRequest;
@@ -711,6 +714,8 @@ pub mod prelude {
 	pub use leptoskit_native::Gesture;
 	pub use leptoskit_native::GestureEvent;
 	pub use leptoskit_native::GestureState;
+	pub use leptoskit_native::KeyPress;
+	pub use leptoskit_native::LayoutRect;
 	pub use leptoskit_native::LinkTarget;
 	pub use leptoskit_native::NativeEvent;
 	pub use leptoskit_native::NativeEventSlot;
@@ -718,8 +723,15 @@ pub mod prelude {
 	pub use leptoskit_native::NativeProps;
 	pub use leptoskit_native::NativeSurface;
 	pub use leptoskit_native::Placement;
+	pub use leptoskit_native::PointerEvent;
+	pub use leptoskit_native::PointerKind;
+	pub use leptoskit_native::PointerPhase;
 	pub use leptoskit_native::Reveal;
 	pub use leptoskit_native::ScrollAlign;
+	pub use leptoskit_native::SelectOption;
+	pub use leptoskit_native::Suspense;
+	pub use leptoskit_native::ThemeScope;
+	pub use leptoskit_native::WheelEvent;
 	pub use leptoskit_native::components::*;
 	pub use leptoskit_native::motion::Easing;
 	pub use leptoskit_native::motion::Inset;
@@ -744,6 +756,7 @@ pub mod prelude {
 	pub use leptoskit_native::tailwind::Tailwind;
 	pub use leptoskit_native::tailwind::Theme;
 	pub use leptoskit_native::tailwind::ThemeLength;
+	pub use leptoskit_native::tailwind::ThemeOverrides;
 	pub use leptoskit_native::target::Capability;
 	pub use leptoskit_native::target::CapabilitySupport;
 	pub use leptoskit_native::target::PlatformCapabilities;

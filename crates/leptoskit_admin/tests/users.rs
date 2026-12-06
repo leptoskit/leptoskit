@@ -1,54 +1,16 @@
 //! The Users area end to end: the admin asks the main site for `operate`,
-//! keeps the operator's token, and reaches the main site's accounts with it,
-//! as one of its operators.
+//! keeps the operator's token, and passes the operator screens' calls on to
+//! the main site's accounts with it, as one of its operators.
 
 mod support;
 
+use axum::body::Body;
+use axum::http::Request;
 use axum::http::StatusCode;
+use axum::http::header;
 use leptoskit_db::Id;
 use serde_json::json;
 use support::*;
-
-/// Replaces what changes between runs: account ids, dates and clock times.
-fn redact(text: &str, ids: &[(&str, &str)]) -> String {
-	let mut text = text.to_owned();
-
-	for (id, name) in ids {
-		text = text.replace(id, name);
-	}
-
-	let today = leptoskit_admin_pages::analytics::format::date(&leptoskit_db::now());
-	text = text.replace(&today, "<today>");
-	// How long ago, which a slow run can push past `now`.
-	text = text.replace("used now", "used <ago>");
-
-	for seconds in 5..60 {
-		text = text.replace(&format!("used {seconds}s ago"), "used <ago>");
-	}
-
-	let chars: Vec<char> = text.chars().collect();
-	let mut out = String::with_capacity(text.len());
-	let mut index = 0;
-
-	while index < chars.len() {
-		let clock = index + 5 <= chars.len()
-			&& chars[index].is_ascii_digit()
-			&& chars[index + 1].is_ascii_digit()
-			&& chars[index + 2] == ':'
-			&& chars[index + 3].is_ascii_digit()
-			&& chars[index + 4].is_ascii_digit();
-
-		if clock {
-			out.push_str("<hh:mm>");
-			index += 5;
-		} else {
-			out.push(chars[index]);
-			index += 1;
-		}
-	}
-
-	out
-}
 
 /// The main site's account for `name`.
 async fn account(world: &World, name: &str) -> Id<leptoskit_auth::Account> {
@@ -71,23 +33,31 @@ async fn operating() -> (World, Browser, Browser) {
 	(world, ada, grace)
 }
 
+/// The admin's route for the main site's operator `path`.
+fn operator(path: &str) -> String {
+	format!("{BASE}/api/operator/{path}")
+}
+
 #[tokio::test]
 async fn the_users_area_says_how_to_turn_it_on() {
 	let world = world().await;
 	let mut ada = world.ada().await;
-	let response = ada.get(&world.admin, ADMIN, &format!("{BASE}/users")).await;
-	assert_eq!(response.status(), StatusCode::OK);
-	let html = text(response).await;
-	assert!(html.contains("users-not-configured"), "{html}");
-	assert!(html.contains("operate"), "{html}");
 
-	// An action can't reach the main site either.
+	for page in ["/users", "/organizations"] {
+		let response = ada.get(&world.admin, ADMIN, &format!("{BASE}{page}")).await;
+		assert_eq!(response.status(), StatusCode::OK);
+		let html = text(response).await;
+		assert!(html.contains("users-not-configured"), "{html}");
+		assert!(html.contains("operate"), "{html}");
+	}
+
+	// The screens' calls can't reach the main site either.
 	let grace = account(&world, "ada").await;
 	let refused = ada
 		.post_json(
 			&world.admin,
 			ADMIN,
-			&format!("{BASE}/api/users/{grace}/unlock"),
+			&operator(&format!("accounts/{grace}/unlock")),
 			json!({}),
 		)
 		.await;
@@ -96,56 +66,86 @@ async fn the_users_area_says_how_to_turn_it_on() {
 }
 
 #[tokio::test]
-async fn operators_find_accounts_and_open_one() {
+async fn the_pages_hold_the_operator_screens() {
 	let (world, mut ada, _) = operating().await;
 	let grace = account(&world, "grace").await;
-	let ada_id = account(&world, "ada").await;
-	let ids = [
-		(grace.to_string(), "<grace>"),
-		(ada_id.to_string(), "<ada>"),
-	];
-	let ids: Vec<(&str, &str)> = ids.iter().map(|(id, name)| (id.as_str(), *name)).collect();
 
-	let list = ada
-		.get(&world.admin, ADMIN, &format!("{BASE}/users?q=grace"))
+	for (page, title) in [
+		("/users".to_owned(), "Users"),
+		(format!("/users/{grace}"), "User"),
+		("/organizations".to_owned(), "Organizations"),
+		(
+			format!(
+				"/organizations/{}",
+				Id::<leptoskit_auth::Organization>::new()
+			),
+			"Organization",
+		),
+	] {
+		let response = ada.get(&world.admin, ADMIN, &format!("{BASE}{page}")).await;
+		assert_eq!(response.status(), StatusCode::OK, "{page}");
+		let html = text(response).await;
+		assert!(html.contains("data-testid=\"users\""), "{page}: {html}");
+		assert!(
+			html.contains(&format!("<title>{title} · ")),
+			"{page}: {html}"
+		);
+		assert!(!html.contains("users-not-configured"), "{page}: {html}");
+	}
+
+	// An address whose ID isn't one is a 404, as any admin page is.
+	for page in ["/users/nobody", "/organizations/nothing"] {
+		let response = ada.get(&world.admin, ADMIN, &format!("{BASE}{page}")).await;
+		assert_eq!(response.status(), StatusCode::NOT_FOUND, "{page}");
+	}
+}
+
+#[tokio::test]
+async fn operators_read_the_main_site_through_the_admin() {
+	let (world, mut ada, _) = operating().await;
+	let grace = account(&world, "grace").await;
+
+	let found = ada
+		.get(&world.admin, ADMIN, &operator("accounts?q=grace"))
 		.await;
-	assert_eq!(list.status(), StatusCode::OK);
-	let html = text(list).await;
-	insta::assert_snapshot!(
-		"users_search",
-		redact(&regions(&outline(&html), &["main"]), &ids)
-	);
+	assert_eq!(found.status(), StatusCode::OK);
+	let found = json_body(found).await;
+	assert_eq!(found[0]["id"], grace.to_string(), "{found}");
+	assert_eq!(found[0]["email"], "grace@example.com", "{found}");
 
-	let page = ada
-		.get(&world.admin, ADMIN, &format!("{BASE}/users/{grace}"))
-		.await;
-	assert_eq!(page.status(), StatusCode::OK);
-	let html = text(page).await;
-	insta::assert_snapshot!(
-		"user_page",
-		redact(&regions(&outline(&html), &["main"]), &ids)
-	);
-	// Its buttons ask first, through the sheet the page carries.
-	assert!(html.contains("confirm-sheet"), "{html}");
-
-	// An operator's own page offers nothing to do.
-	let html = text(
-		ada.get(&world.admin, ADMIN, &format!("{BASE}/users/{ada_id}"))
+	let overview = json_body(
+		ada.get(&world.admin, ADMIN, &operator(&format!("accounts/{grace}")))
 			.await,
 	)
 	.await;
-	assert!(html.contains("An operator"), "{html}");
-	assert!(!html.contains("user-disable"), "{html}");
+	assert_eq!(overview["emails"][0]["email"], "grace@example.com");
 
-	// Someone who isn't there is a 404, as any admin page is.
+	let summary = json_body(ada.get(&world.admin, ADMIN, &operator("summary")).await).await;
+	assert!(summary["accounts"].as_u64() >= Some(2), "{summary}");
+
+	// The notes app has no organizations, and its Organizations page says
+	// so.
+	assert_eq!(summary["organizations"], false, "{summary}");
+	let html = text(
+		ada.get(&world.admin, ADMIN, &format!("{BASE}/organizations"))
+			.await,
+	)
+	.await;
+	assert!(html.contains("users-no-organizations"), "{html}");
+
+	// The main site's own answers pass back as they came.
 	let nobody = ada
 		.get(
 			&world.admin,
 			ADMIN,
-			&format!("{BASE}/users/{}", Id::<leptoskit_auth::Account>::new()),
+			&operator(&format!(
+				"accounts/{}",
+				Id::<leptoskit_auth::Account>::new()
+			)),
 		)
 		.await;
 	assert_eq!(nobody.status(), StatusCode::NOT_FOUND);
+	assert_eq!(json_body(nobody).await["error"], "not_found");
 }
 
 #[tokio::test]
@@ -153,61 +153,41 @@ async fn support_disables_an_account_for_a_while_and_enables_it() {
 	let (world, mut ada, mut grace) = operating().await;
 	let id = account(&world, "grace").await;
 
-	// A reason is needed.
-	let without = ada
-		.post_json(
-			&world.admin,
-			ADMIN,
-			&format!("{BASE}/api/users/{id}/disable"),
-			json!({ "reason": " ", "days": 7 }),
-		)
-		.await;
-	assert_eq!(without.status(), StatusCode::BAD_REQUEST);
-
 	let disabled = ada
 		.post_json(
 			&world.admin,
 			ADMIN,
-			&format!("{BASE}/api/users/{id}/disable"),
-			json!({ "reason": "chargeback", "days": 7 }),
+			&operator(&format!("accounts/{id}/disable")),
+			json!({ "reason": "chargeback", "until": null }),
 		)
 		.await;
-	assert_eq!(disabled.status(), StatusCode::OK);
-	assert_eq!(
-		json_body(disabled).await["href"],
-		format!("{BASE}/users/{id}")
-	);
+	assert!(disabled.status().is_success(), "{disabled:?}");
 
-	// Grace is signed out at the main site, and the page says why and for
-	// how long.
+	// Grace is signed out at the main site, and her account says why.
 	let session = json_body(grace.get(&world.notes, NOTES, "/auth/session").await).await;
 	assert!(session["session"].is_null(), "{session}");
-	let html = text(
-		ada.get(&world.admin, ADMIN, &format!("{BASE}/users/{id}"))
+	let overview = json_body(
+		ada.get(&world.admin, ADMIN, &operator(&format!("accounts/{id}")))
 			.await,
 	)
 	.await;
-	assert!(html.contains("chargeback"), "{html}");
-	assert!(html.contains("Disabled until"), "{html}");
-	assert!(html.contains("user-enable"), "{html}");
-	assert!(html.contains("by support"), "{html}");
+	assert_eq!(overview["disabled"]["reason"], "chargeback", "{overview}");
 
 	let enabled = ada
 		.post_json(
 			&world.admin,
 			ADMIN,
-			&format!("{BASE}/api/users/{id}/enable"),
+			&operator(&format!("accounts/{id}/enable")),
 			json!({}),
 		)
 		.await;
-	assert_eq!(enabled.status(), StatusCode::OK);
-	let html = text(
-		ada.get(&world.admin, ADMIN, &format!("{BASE}/users/{id}"))
+	assert!(enabled.status().is_success(), "{enabled:?}");
+	let overview = json_body(
+		ada.get(&world.admin, ADMIN, &operator(&format!("accounts/{id}")))
 			.await,
 	)
 	.await;
-	assert!(!html.contains("Disabled until"), "{html}");
-	assert!(html.contains("user-disable"), "{html}");
+	assert!(overview["disabled"].is_null(), "{overview}");
 }
 
 #[tokio::test]
@@ -223,30 +203,52 @@ async fn changes_need_a_sign_in_from_the_last_five_minutes() {
 	let id = account(&world, "grace").await;
 
 	// Reading is fine.
-	let page = ada
-		.get(&world.admin, ADMIN, &format!("{BASE}/users/{id}"))
+	let read = ada
+		.get(&world.admin, ADMIN, &operator(&format!("accounts/{id}")))
 		.await;
-	assert_eq!(page.status(), StatusCode::OK);
+	assert_eq!(read.status(), StatusCode::OK);
 
-	// Changing asks for a fresh sign-in, which comes back to the page.
+	// Changing asks to sign in again, which the screens send the person to
+	// do at the main site.
 	let refused = ada
 		.post_json(
 			&world.admin,
 			ADMIN,
-			&format!("{BASE}/api/users/{id}/disable"),
+			&operator(&format!("accounts/{id}/disable")),
 			json!({ "reason": "spam" }),
 		)
 		.await;
 	assert_eq!(refused.status(), StatusCode::FORBIDDEN);
-	let body = json_body(refused).await;
-	assert_eq!(body["error"], "fresh_sign_in");
-	assert_eq!(
-		body["sign_in"].as_str(),
-		world
-			.handle
-			.fresh_sign_in_path(&format!("{BASE}/users/{id}"))
-			.as_deref()
-	);
+	assert_eq!(json_body(refused).await["error"], "reauthenticate");
+}
+
+#[tokio::test]
+async fn changes_come_only_from_the_admins_own_pages() {
+	let (world, mut ada, _) = operating().await;
+	let id = account(&world, "grace").await;
+	let request = Request::post(operator(&format!("accounts/{id}/unlock")))
+		.header(header::ORIGIN, "https://elsewhere.example");
+	let refused = ada.send(&world.admin, ADMIN, request, Body::empty()).await;
+	assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+	assert_eq!(json_body(refused).await["error"], "forbidden");
+}
+
+#[tokio::test]
+async fn only_the_operator_routes_are_passed_on() {
+	let (world, mut ada, _) = operating().await;
+
+	for path in ["accounts%2F..%2F..%2Fsession", "accounts/x%20y"] {
+		let refused = ada.get(&world.admin, ADMIN, &operator(path)).await;
+		assert_eq!(refused.status(), StatusCode::NOT_FOUND, "{path}");
+		assert_eq!(json_body(refused).await["error"], "not_found", "{path}");
+	}
+
+	// Signed out, nothing is.
+	let mut stranger = Browser::default();
+	let refused = stranger
+		.get(&world.admin, ADMIN, &operator("accounts"))
+		.await;
+	assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]
@@ -257,12 +259,12 @@ async fn support_signs_in_as_someone_from_the_admin() {
 		.post_json(
 			&world.admin,
 			ADMIN,
-			&format!("{BASE}/api/users/{id}/impersonate"),
+			&operator(&format!("accounts/{id}/impersonate")),
 			json!({}),
 		)
 		.await;
 	assert_eq!(answer.status(), StatusCode::OK);
-	let href = json_body(answer).await["href"].as_str().unwrap().to_owned();
+	let href = json_body(answer).await["url"].as_str().unwrap().to_owned();
 	assert!(
 		href.starts_with(&format!("{NOTES}/auth/impersonate?token=")),
 		"{href}"
@@ -282,34 +284,20 @@ async fn support_signs_in_as_someone_from_the_admin() {
 }
 
 #[tokio::test]
-async fn deleting_takes_the_accounts_name() {
+async fn deleting_an_account_takes_it_away() {
 	let (world, mut ada, _) = operating().await;
 	let id = account(&world, "grace").await;
-	let path = format!("{BASE}/api/users/{id}/delete");
-
-	let wrong = ada
-		.post_json(&world.admin, ADMIN, &path, json!({ "confirm": "grace" }))
-		.await;
-	assert_eq!(wrong.status(), StatusCode::BAD_REQUEST);
-	assert!(
-		json_body(wrong).await["message"]
-			.as_str()
-			.unwrap()
-			.contains("grace@example.com")
-	);
-
 	let deleted = ada
 		.post_json(
 			&world.admin,
 			ADMIN,
-			&path,
-			json!({ "confirm": "grace@example.com" }),
+			&operator(&format!("accounts/{id}/delete")),
+			json!({}),
 		)
 		.await;
-	assert_eq!(deleted.status(), StatusCode::OK);
-	assert_eq!(json_body(deleted).await["href"], format!("{BASE}/users"));
+	assert!(deleted.status().is_success(), "{deleted:?}");
 	let gone = ada
-		.get(&world.admin, ADMIN, &format!("{BASE}/users/{id}"))
+		.get(&world.admin, ADMIN, &operator(&format!("accounts/{id}")))
 		.await;
 	assert_eq!(gone.status(), StatusCode::NOT_FOUND);
 }
@@ -323,16 +311,12 @@ async fn operators_accounts_are_left_alone() {
 		.post_json(
 			&world.admin,
 			ADMIN,
-			&format!("{BASE}/api/users/{id}/disable"),
+			&operator(&format!("accounts/{id}/disable")),
 			json!({ "reason": "testing" }),
 		)
 		.await;
-	assert_eq!(refused.status(), StatusCode::CONFLICT);
-	let message = json_body(refused).await["message"]
-		.as_str()
-		.unwrap()
-		.to_owned();
-	assert!(message.ends_with("Nothing changed."), "{message}");
+	assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+	assert_eq!(json_body(refused).await["error"], "operator_refused");
 }
 
 #[tokio::test]
@@ -355,4 +339,8 @@ async fn without_a_token_the_page_asks_to_sign_in_again() {
 	let html = text(ada.get(&world.admin, ADMIN, &format!("{BASE}/users")).await).await;
 	assert!(html.contains("users-sign-in-again"), "{html}");
 	assert!(html.contains("/sign-in/fresh?return_to="), "{html}");
+
+	let refused = ada.get(&world.admin, ADMIN, &operator("accounts")).await;
+	assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+	assert_eq!(json_body(refused).await["error"], "reauthenticate");
 }

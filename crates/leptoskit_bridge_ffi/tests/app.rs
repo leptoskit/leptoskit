@@ -482,10 +482,26 @@ fn control_events(app: &mut App) {
 			(6, r#"{"checked":true}"#),
 			(6, r#"{"checked":false}"#),
 			(7, r#"{"value":12.5}"#),
+			(
+				11,
+				r#"{"key":"Enter","ctrl":false,"alt":false,"shift":false,"meta":true}"#,
+			),
+			(
+				12,
+				r#"{"phase":"Move","x":10.0,"y":20.5,"local_x":4.0,"local_y":5.5,"pointer_id":1,"kind":"Mouse","button":0,"pressure":0.5}"#,
+			),
+			(13, r#"{"entered":true}"#),
+			(
+				14,
+				r#"{"delta_x":0.0,"delta_y":-16.0,"ctrl":true,"shift":false,"alt":false,"meta":false}"#,
+			),
+			(15, r#"{"x":12.0,"y":24.0}"#),
+			(16, r#"{"x":0.0,"y":0.0,"width":320.0,"height":48.0}"#),
 		] {
 			assert_eq!(
 				lk_app_event(app, usize::MAX, kind, payload.as_ptr(), payload.len()),
-				0
+				0,
+				"valid kind={kind} payload={payload}"
 			);
 		}
 		for (kind, payload) in [
@@ -493,10 +509,24 @@ fn control_events(app: &mut App) {
 			(6, r#"{"checked":1}"#),
 			(7, r#"{"value":"NaN"}"#),
 			(7, r#"{"value":1e999}"#),
+			(11, "{}"),
+			(
+				12,
+				r#"{"phase":"Down","x":1e999,"y":0.0,"local_x":0.0,"local_y":0.0,"pointer_id":0,"kind":"Mouse","button":0,"pressure":0.0}"#,
+			),
+			(13, r#"{"entered":"yes"}"#),
+			(
+				14,
+				r#"{"delta_x":0.0,"delta_y":1e999,"ctrl":false,"shift":false,"alt":false,"meta":false}"#,
+			),
+			(15, r#"{"x":1.0}"#),
+			(16, r#"{"x":0.0,"y":0.0,"width":1e999,"height":10.0}"#),
+			(17, ""),
 		] {
 			assert_eq!(
 				lk_app_event(app, usize::MAX, kind, payload.as_ptr(), payload.len()),
-				-1
+				-1,
+				"invalid kind={kind} payload={payload}"
 			);
 		}
 	}

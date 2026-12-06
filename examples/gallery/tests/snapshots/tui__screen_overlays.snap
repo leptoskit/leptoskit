@@ -1,0 +1,37 @@
+---
+source: examples/gallery/tests/tui.rs
+expression: text
+---
+                                                                                                                                                      
+   02 / OVERLAYS & FEEDBACK                                                                                                                           
+   Dialogs, Sheets & Status                                                                                                                           
+                                                                                                                                                      
+   Native top-layer dialogs and popovers on web; sheets and live regions everywhere.                                                                  
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                                                                      
+   ╭─────────────────────────────────────────────────────────────────────╮  ╭─────────────────────────────────────────────────────────────────────╮   
+   │  Interactive Overlays                                               │  │  Callouts & Live Regions                                            │   
+   │                                                                     │  │                                                                     │   
+   │  Open any overlay to inspect top-layer presentation, focus          │  │  ╭───────────────────────────────────────────────────────────────╮  │   
+   │  trapping, and dismiss handling.                                    │  │  │ Progressive enhancement                                       │  │   
+   │                                                                     │  │  │ Forms submit natively even before Wasm hydrates.              │  │   
+   │    Open AlertDialog     Open Sheet    ╭─Show Tooltip─╮              │  │  │                                                               │  │   
+   │                                       ╰──────────────╯              │  │  ╰───────────────────────────────────────────────────────────────╯  │   
+   │                                                                     │  │  ╭───────────────────────────────────────────────────────────────╮  │   
+   │  Progress & Skeletons                                               │  │  │ Deployment healthy                                            │  │   
+   │                                                                     │  │  │ All 5 platform targets passed verification.                   │  │   
+   │                                                                     │  │  │                                                               │  │   
+   │  ⠋   Syncing live components...                                     │  │  ╰───────────────────────────────────────────────────────────────╯  │   
+   │                                                                     │  │  ╭───────────────────────────────────────────────────────────────╮  │   
+   │                                                                     │  │  │ Approaching quota                                             │  │   
+   │                                                                     │  │  │ 85% of monthly build minutes used.                            │  │   
+   │                                                                     │  │  │                                                               │  │   
+   │                                                                     │  │  ╰───────────────────────────────────────────────────────────────╯  │   
+   │                                                                     │  │  ╭───────────────────────────────────────────────────────────────╮  │   
+   │   ▀▀▀▀▀                                                             │  │  │ Action required                                               │  │   
+   │                                                                     │  │  │ Rotate your signing key before the next OTA release.          │  │   
+   │                                                                     │  │  │                                                               │  │   
+   │                                                                     │  │  ╰───────────────────────────────────────────────────────────────╯  │   
+   │                                                                     │  │  Live status region: ready                                          │   
+   │                                                                     │  │                                                                     │   
+   ╰─────────────────────────────────────────────────────────────────────╯  ╰─────────────────────────────────────────────────────────────────────╯

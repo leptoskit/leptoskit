@@ -359,3 +359,124 @@ fn the_filter_folds_unicode_case_and_matches_whitespace_literally() {
 	// Whitespace is part of the query, not trimmed away.
 	assert_eq!(matching(" "), ["São Paulo"]);
 }
+
+#[test]
+fn multi_column_sorting_breaks_ties_in_priority_order_and_promotes_on_removal() {
+	use leptoskit_table::for_multi_header_press;
+
+	struct Entry {
+		dept: &'static str,
+		score: u32,
+		name: &'static str,
+	}
+
+	let entries = [
+		Entry {
+			dept: "Eng",
+			score: 90,
+			name: "Cara",
+		},
+		Entry {
+			dept: "Art",
+			score: 70,
+			name: "Ben",
+		},
+		Entry {
+			dept: "Eng",
+			score: 95,
+			name: "Ada",
+		},
+		Entry {
+			dept: "Art",
+			score: 95,
+			name: "Zoe",
+		},
+		Entry {
+			dept: "Eng",
+			score: 90,
+			name: "Dan",
+		},
+	];
+	let columns = [
+		Column::new("dept", "Dept", |e: &Entry| e.dept.to_owned()).sortable(),
+		Column::new("score", "Score", |e: &Entry| e.score.to_string())
+			.sort_by(|a, b| a.score.cmp(&b.score)),
+		Column::new("name", "Name", |e: &Entry| e.name.to_owned()).sortable(),
+	];
+
+	// Primary: dept ascending; Secondary: score descending.
+	let state = for_multi_header_press(&TableState::new(), "dept");
+	let state = for_multi_header_press(&state, "score");
+	let state = for_multi_header_press(&state, "score");
+	assert_eq!(state.sort_priority("dept"), Some(0));
+	assert_eq!(state.sort_priority("score"), Some(1));
+	assert_eq!(
+		state.sort_direction("score"),
+		Some(SortDirection::Descending)
+	);
+
+	let ordered: Vec<_> = rows(&entries, &columns, &state)
+		.rows
+		.into_iter()
+		.map(|e| e.name)
+		.collect();
+	assert_eq!(ordered, ["Zoe", "Ben", "Ada", "Cara", "Dan"]);
+
+	// Removing primary (dept: Asc -> Desc -> None) promotes score to primary.
+	let state = for_multi_header_press(&state, "dept");
+	let state = for_multi_header_press(&state, "dept");
+	assert_eq!(state.sort_priority("dept"), None);
+	assert_eq!(state.sort_priority("score"), Some(0));
+	assert_eq!(
+		state.sorting,
+		Some(SortSpec {
+			column: "score".to_owned(),
+			direction: SortDirection::Descending,
+		})
+	);
+}
+
+#[test]
+fn fifty_thousand_rows_multi_sort_completes_quickly() {
+	use std::time::Instant;
+
+	use leptoskit_table::for_multi_header_press;
+
+	struct Row {
+		group: u8,
+		value: u32,
+	}
+
+	let data: Vec<Row> = (0..50_000_u32)
+		.map(|i| Row {
+			group: (i % 16) as u8,
+			value: (i.wrapping_mul(2_654_435_761)) % 100_000,
+		})
+		.collect();
+	let columns = [
+		Column::new("group", "Group", |r: &Row| r.group.to_string())
+			.sort_by(|a, b| a.group.cmp(&b.group)),
+		Column::new("value", "Value", |r: &Row| r.value.to_string())
+			.sort_by(|a, b| a.value.cmp(&b.value)),
+	];
+	let state = for_multi_header_press(
+		&for_multi_header_press(&TableState::new(), "group"),
+		"value",
+	);
+
+	let start = Instant::now();
+	let result = rows(&data, &columns, &state);
+	let elapsed = start.elapsed();
+
+	assert_eq!(result.total, 50_000);
+	assert!(
+		result
+			.rows
+			.windows(2)
+			.all(|w| { (w[0].group, w[0].value) <= (w[1].group, w[1].value) })
+	);
+	assert!(
+		elapsed.as_millis() < 2_000,
+		"50k-row multi-column sort took {elapsed:?}"
+	);
+}

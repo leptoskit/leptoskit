@@ -15,6 +15,10 @@ use crate::props::NativeKind;
 impl<B: NativeBackend> NativeSurface<B> {
 	/// Dispatches an event at a target, bubbling to ancestors until handled.
 	pub fn dispatch_event(&self, target: NodeId, event: &NativeEvent) -> EventOutcome {
+		if !self.is_alive(target) {
+			return EventOutcome::Unhandled;
+		}
+
 		let Some(event) = self.normalized_event(target, event) else {
 			return EventOutcome::Unhandled;
 		};
@@ -31,9 +35,21 @@ impl<B: NativeBackend> NativeSurface<B> {
 				.insert(target, (offset_x, offset_y));
 		}
 
-		// A dismissal is for the overlay it names: a popover the app keeps
-		// open does not close the modal around it.
-		if matches!(*event, NativeEvent::Dismiss) {
+		// A dismissal, hover transition, layout measurement, or serialized
+		// gesture callback belongs to the target node alone and never bubbles.
+		if matches!(
+			*event,
+			NativeEvent::Dismiss
+				| NativeEvent::Hover { .. }
+				| NativeEvent::Layout(_)
+				| NativeEvent::Gesture(_)
+		) {
+			if let NativeEvent::Gesture(ref gesture_event) = *event
+				&& let Some(gesture) = self.shadows[target.index()].gesture.clone()
+				&& gesture.invoke_by_id(gesture_event.recognizer_id, gesture_event.event)
+			{
+				return EventOutcome::Handled;
+			}
 			return self.dispatch_handlers(target, &event);
 		}
 

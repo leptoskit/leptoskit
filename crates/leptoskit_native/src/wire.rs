@@ -26,6 +26,7 @@ use crate::Progress;
 use crate::RadioGroup;
 use crate::RevealRequest;
 use crate::ScrollOffset;
+use crate::SelectOption;
 use crate::SliderState;
 use crate::SubmitLabel;
 use crate::TextAlign;
@@ -91,7 +92,7 @@ fn offered(feature: u64) -> bool {
 ///
 /// Codes are append-only: a kind keeps its index for as long as the ABI
 /// version stays the same.
-pub const KINDS: [NativeKind; 28] = [
+pub const KINDS: [NativeKind; 33] = [
 	NativeKind::View,
 	NativeKind::Text,
 	NativeKind::TextRun,
@@ -120,6 +121,11 @@ pub const KINDS: [NativeKind; 28] = [
 	NativeKind::CanvistEditor,
 	NativeKind::Form,
 	NativeKind::HiddenInput,
+	NativeKind::Select,
+	NativeKind::NumberInput,
+	NativeKind::FileInput,
+	NativeKind::ColorPicker,
+	NativeKind::RichText,
 ];
 
 /// The ABI code of `kind`, or `None` for a custom widget, which has none.
@@ -159,6 +165,11 @@ pub fn kind_code(kind: NativeKind) -> Option<i32> {
 		NativeKind::CanvistEditor => 25,
 		NativeKind::Form => 26,
 		NativeKind::HiddenInput => 27,
+		NativeKind::Select => 28,
+		NativeKind::NumberInput => 29,
+		NativeKind::FileInput => 30,
+		NativeKind::ColorPicker => 31,
+		NativeKind::RichText => 32,
 		NativeKind::Custom(_) => return None,
 	})
 }
@@ -194,6 +205,10 @@ pub struct WireNode {
 	/// The `#[component]` whose body created the node. Only a guest built
 	/// with `DevTools` sends it.
 	pub component: Option<String>,
+	/// Serialized gesture recognizer tree attached to this node, if any.
+	pub gesture: Option<crate::GestureSpec>,
+	/// Whether the guest registered an `on_layout` observer on this node.
+	pub observes_layout: bool,
 }
 
 /// The keys of a [`WireNode`] that are not props. A host reads it alone only
@@ -214,15 +229,21 @@ pub struct Envelope {
 	source_location: Option<String>,
 	#[serde(default)]
 	component: Option<String>,
+	#[serde(default)]
+	gesture: Option<crate::GestureSpec>,
+	#[serde(default)]
+	observes_layout: bool,
 }
 
 /// The keys the guest sends beside the props. No prop may use one.
-pub const ENVELOPE_KEYS: [&str; 5] = [
+pub const ENVELOPE_KEYS: [&str; 7] = [
 	"style",
 	"class",
 	"rive_inputs",
 	"source_location",
 	"component",
+	"gesture",
+	"observes_layout",
 ];
 
 /// Flat single-pass JSON representation of [`WireNode`].
@@ -255,6 +276,7 @@ struct FlatWireNode {
 	value: Option<String>,
 	checked: Option<bool>,
 	radio_group: Option<RadioGroup>,
+	select_options: Option<Vec<SelectOption>>,
 	slider: Option<SliderState>,
 	progress: Option<Progress>,
 	running: Option<bool>,
@@ -268,6 +290,10 @@ struct FlatWireNode {
 	corner_radius: Option<f32>,
 	border_width: Option<f32>,
 	border_widths: Option<BorderWidths>,
+	corner_radii: Option<crate::props::CornerRadii>,
+	box_shadow: Option<crate::props::BoxShadow>,
+	z_index: Option<i32>,
+	theme_vars: Option<BTreeMap<String, String>>,
 	border_color: Option<Color>,
 	opacity: Option<f32>,
 	transform: Option<Transform>,
@@ -295,6 +321,8 @@ struct FlatWireNode {
 	rive_inputs: Option<BTreeMap<leptoskit_rive::Name, leptoskit_rive::Update>>,
 	source_location: Option<String>,
 	component: Option<String>,
+	gesture: Option<crate::GestureSpec>,
+	observes_layout: bool,
 }
 
 impl From<FlatWireNode> for WireNode {
@@ -341,11 +369,16 @@ impl From<FlatWireNode> for WireNode {
 					value: flat.value,
 					checked: flat.checked,
 					radio_group: flat.radio_group,
+					select_options: flat.select_options,
 					slider: flat.slider,
 					progress: flat.progress,
 					running: flat.running,
 					drawing: flat.drawing,
 					border_widths: flat.border_widths,
+					corner_radii: flat.corner_radii,
+					box_shadow: flat.box_shadow,
+					z_index: flat.z_index,
+					theme_vars: flat.theme_vars,
 					transform: flat.transform,
 					animation: flat.animation,
 					spans: flat.spans,
@@ -365,6 +398,8 @@ impl From<FlatWireNode> for WireNode {
 			rive_inputs: flat.rive_inputs,
 			source: flat.source_location,
 			component: flat.component,
+			gesture: flat.gesture,
+			observes_layout: flat.observes_layout,
 		}
 	}
 }
@@ -404,6 +439,8 @@ struct RestWireNode<'a> {
 	#[serde(skip_serializing_if = "Option::is_none")]
 	radio_group: Option<&'a RadioGroup>,
 	#[serde(skip_serializing_if = "Option::is_none")]
+	select_options: Option<&'a [SelectOption]>,
+	#[serde(skip_serializing_if = "Option::is_none")]
 	slider: Option<SliderState>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	progress: Option<Progress>,
@@ -413,6 +450,14 @@ struct RestWireNode<'a> {
 	aria: Option<&'a Aria>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	border_widths: Option<BorderWidths>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	corner_radii: Option<crate::props::CornerRadii>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	box_shadow: Option<crate::props::BoxShadow>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	z_index: Option<i32>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	theme_vars: Option<&'a BTreeMap<String, String>>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	transform: Option<Transform>,
 	#[serde(skip_serializing_if = "Option::is_none")]
@@ -431,6 +476,10 @@ struct RestWireNode<'a> {
 	style: Option<&'a leptoskit_yoga::Style>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	rive_inputs: Option<&'a BTreeMap<leptoskit_rive::Name, leptoskit_rive::Update>>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	gesture: Option<&'a crate::GestureSpec>,
+	#[serde(skip_serializing_if = "std::ops::Not::not")]
+	observes_layout: bool,
 }
 
 #[derive(Default, serde::Deserialize)]
@@ -451,11 +500,16 @@ struct RestWireNodeOwned {
 	autocorrect: Option<bool>,
 	submit_label: Option<SubmitLabel>,
 	radio_group: Option<RadioGroup>,
+	select_options: Option<Vec<SelectOption>>,
 	slider: Option<SliderState>,
 	progress: Option<Progress>,
 	drawing: Option<Drawing>,
 	aria: Option<Box<Aria>>,
 	border_widths: Option<BorderWidths>,
+	corner_radii: Option<crate::props::CornerRadii>,
+	box_shadow: Option<crate::props::BoxShadow>,
+	z_index: Option<i32>,
+	theme_vars: Option<BTreeMap<String, String>>,
 	transform: Option<Transform>,
 	animation: Option<Box<crate::Animation>>,
 	font_family: Option<FontFamily>,
@@ -465,6 +519,8 @@ struct RestWireNodeOwned {
 	extra: BTreeMap<String, PropValue>,
 	style: leptoskit_yoga::Style,
 	rive_inputs: Option<BTreeMap<leptoskit_rive::Name, leptoskit_rive::Update>>,
+	gesture: Option<crate::GestureSpec>,
+	observes_layout: bool,
 }
 
 const F_CLASS: u32 = 1 << 0;
@@ -583,11 +639,16 @@ fn has_rest_fields(
 		value: _,
 		checked: _,
 		radio_group,
+		select_options,
 		slider,
 		progress,
 		running: _,
 		drawing,
 		border_widths,
+		corner_radii,
+		box_shadow,
+		z_index,
+		theme_vars,
 		transform,
 		animation,
 		spans,
@@ -616,10 +677,15 @@ fn has_rest_fields(
 		|| autocorrect.is_some()
 		|| submit_label.is_some()
 		|| radio_group.is_some()
+		|| select_options.is_some()
 		|| slider.is_some()
 		|| progress.is_some()
 		|| drawing.is_some()
 		|| border_widths.is_some()
+		|| corner_radii.is_some()
+		|| box_shadow.is_some()
+		|| z_index.is_some()
+		|| theme_vars.is_some()
 		|| transform.is_some()
 		|| animation.is_some()
 		|| spans.is_some()
@@ -641,12 +707,6 @@ fn put_str(out: &mut Vec<u8>, s: &str) {
 /// `NativeProps`. Rarely-set structured fields are appended as a compact JSON
 /// tail only when present.
 #[allow(clippy::too_many_arguments)]
-#[expect(
-	clippy::too_many_lines,
-	clippy::cognitive_complexity,
-	reason = "flat binary wire encoder writes every hot NativeProps field sequentially without \
-	          serde overhead"
-)]
 pub fn encode_binary_into(
 	out: &mut Vec<u8>,
 	props: &NativeProps,
@@ -657,12 +717,50 @@ pub fn encode_binary_into(
 	devtools_source: Option<&str>,
 	devtools_component: Option<&str>,
 ) {
+	encode_binary_with_interactions(
+		out,
+		props,
+		style,
+		class,
+		omit_rive,
+		rive_inputs,
+		devtools_source,
+		devtools_component,
+		None,
+		false,
+	);
+}
+
+/// Encodes a node into `out` using the compact `LKW1` binary wire format,
+/// including optional host-side gesture recognizer specs and layout observer
+/// subscriptions.
+#[allow(clippy::too_many_arguments)]
+#[expect(
+	clippy::too_many_lines,
+	clippy::cognitive_complexity,
+	reason = "flat binary wire encoder writes every hot NativeProps field sequentially without \
+	          serde overhead"
+)]
+pub fn encode_binary_with_interactions(
+	out: &mut Vec<u8>,
+	props: &NativeProps,
+	style: Option<&leptoskit_yoga::Style>,
+	class: &str,
+	omit_rive: bool,
+	rive_inputs: Option<&BTreeMap<leptoskit_rive::Name, leptoskit_rive::Update>>,
+	devtools_source: Option<&str>,
+	devtools_component: Option<&str>,
+	gesture: Option<&crate::GestureSpec>,
+	observes_layout: bool,
+) {
 	// A style the host reads packed leaves the JSON tail, which a row that
 	// sets only its place then does without.
 	let packed = style.filter(|style| style.grid.is_none() && offered(WIRE_PACKED_STYLE));
 	let style = if packed.is_some() { None } else { style };
 	let aria = props.aria.as_deref().filter(|_| offered(WIRE_PACKED_ARIA));
-	let rest = has_rest_fields(props, aria.is_some(), style, omit_rive, rive_inputs);
+	let rest = gesture.is_some()
+		|| observes_layout
+		|| has_rest_fields(props, aria.is_some(), style, omit_rive, rive_inputs);
 	let rare = props.rare.get_if_set();
 	// One pass writes each set field and its bit together, then fills in the
 	// header: a second pass over every field to find which are set first
@@ -845,7 +943,16 @@ pub fn encode_binary_into(
 	out[header + 1..header + 5].copy_from_slice(&present.to_le_bytes());
 
 	if rest {
-		write_rest(out, props, omit_rive, aria.is_some(), style, rive_inputs);
+		write_rest(
+			out,
+			props,
+			omit_rive,
+			aria.is_some(),
+			style,
+			rive_inputs,
+			gesture,
+			observes_layout,
+		);
 	}
 }
 
@@ -855,6 +962,7 @@ pub fn encode_binary_into(
 /// through, because the interpreter translates a function whole the first
 /// time it runs. Most elements set none of these properties, and a screen
 /// whose elements set none never translates the serializer.
+#[allow(clippy::too_many_arguments)]
 #[inline(never)]
 fn write_rest(
 	out: &mut Vec<u8>,
@@ -863,6 +971,8 @@ fn write_rest(
 	aria_packed: bool,
 	style: Option<&leptoskit_yoga::Style>,
 	rive_inputs: Option<&BTreeMap<leptoskit_rive::Name, leptoskit_rive::Update>>,
+	gesture: Option<&crate::GestureSpec>,
+	observes_layout: bool,
 ) {
 	let tail = RestWireNode {
 		rive: (!omit_rive).then_some(props.rive.as_deref()).flatten(),
@@ -880,6 +990,7 @@ fn write_rest(
 		autocorrect: props.autocorrect,
 		submit_label: props.submit_label,
 		radio_group: props.radio_group.as_ref(),
+		select_options: props.select_options.as_deref(),
 		slider: props.slider,
 		progress: props.progress,
 		drawing: props.drawing.as_ref(),
@@ -889,6 +1000,10 @@ fn write_rest(
 			props.aria.as_deref()
 		},
 		border_widths: props.border_widths,
+		corner_radii: props.corner_radii,
+		box_shadow: props.box_shadow,
+		z_index: props.z_index,
+		theme_vars: props.theme_vars.as_ref(),
 		transform: props.transform,
 		animation: props.animation.as_deref(),
 		font_family: props.font_family,
@@ -898,6 +1013,8 @@ fn write_rest(
 		extra: &props.extra,
 		style,
 		rive_inputs,
+		gesture,
+		observes_layout,
 	};
 	serde_json::to_writer(out, &tail).expect("native element properties serialize");
 }
@@ -1216,10 +1333,15 @@ impl WireNode {
 				autocorrect,
 				submit_label,
 				radio_group,
+				select_options,
 				slider,
 				progress,
 				drawing,
 				border_widths,
+				corner_radii,
+				box_shadow,
+				z_index,
+				theme_vars,
 				transform,
 				animation,
 				spans,
@@ -1235,6 +1357,8 @@ impl WireNode {
 			}
 			node.style = rest.style;
 			node.rive_inputs = rest.rive_inputs;
+			node.gesture = rest.gesture;
+			node.observes_layout = rest.observes_layout;
 		} else if !cursor.rest().is_empty() {
 			return Err("trailing bytes in binary wire payload".to_owned());
 		}

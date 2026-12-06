@@ -22,6 +22,10 @@
 //! | `view_billing`          | organisation |   ✓   |   ✓   |           |    ✓    |        | `billing`        |
 //! | `manage_billing`        | organisation |   ✓   |       |           |    ✓    |        | never: a person  |
 //! | `manage_crypto_billing` | organisation |   ✓   |       |           |    ✓    |        | `billing`        |
+//! | `view_users`              | project      |   ✓   |   ✓   |     ✓     |         |        | never: a person  |
+//! | `manage_users`            | project      |   ✓   |   ✓   |     ✓     |         |        | never: a person  |
+//! | `manage_production_users` | project      |   ✓   |   ✓   |           |         |        | never: a person  |
+//! | `delete_users`            | project      |   ✓   |   ✓   |           |         |        | never: a person  |
 //!
 //! A person, signed in themselves or through the CLI, has their role's
 //! permissions. A token has a permission when one of its scopes grants it
@@ -57,6 +61,17 @@
 //! and resumes on-chain Solana Subscriptions: owners, billing members, and
 //! API tokens carrying the `billing` scope minted by an owner or billing
 //! member, so autonomous agents can self-fund on chain.
+//!
+//! An app's users live in its own database, and the cloud reaches them
+//! through the app's own sign-in, for the project's team only
+//! (`server::users`). `view_users` finds the app's users and organizations
+//! and reads one. `manage_users` disables, enables, unlocks, resets
+//! two-step verification, signs out everywhere, signs in as someone,
+//! changes an organization's members and makes its setup links, outside
+//! production; `manage_production_users` does the same in production,
+//! where signing in as someone also needs a reason. `delete_users` deletes
+//! a user or an organization, in any environment. They are a person's
+//! only: no token's scope grants them yet.
 //!
 //! Configuration (`manage_config`) is setting and removing an environment's
 //! variables and secrets. Reading variables, and the names of secrets, is
@@ -117,12 +132,16 @@ impl Role {
 			Permission::ManageMembers
 			| Permission::ManageTokens
 			| Permission::DeleteProject
-			| Permission::DeleteEnvironment => matches!(self, Self::Owner | Self::Admin),
+			| Permission::DeleteEnvironment
+			| Permission::ManageProductionUsers
+			| Permission::DeleteUsers => matches!(self, Self::Owner | Self::Admin),
 			Permission::CreateProject
 			| Permission::ManageEnvironments
 			| Permission::Deploy
 			| Permission::Publish
-			| Permission::ManageConfig => {
+			| Permission::ManageConfig
+			| Permission::ViewUsers
+			| Permission::ManageUsers => {
 				matches!(self, Self::Owner | Self::Admin | Self::Developer)
 			}
 		}
@@ -232,7 +251,11 @@ impl TokenScope {
 			Permission::ManageMembers
 			| Permission::ManageOwners
 			| Permission::ManageTokens
-			| Permission::ManageBilling => false,
+			| Permission::ManageBilling
+			| Permission::ViewUsers
+			| Permission::ManageUsers
+			| Permission::ManageProductionUsers
+			| Permission::DeleteUsers => false,
 		}
 	}
 }
@@ -280,11 +303,21 @@ pub enum Permission {
 	ManageBilling,
 	/// Prepare, verify, cancel, and resume on-chain Solana Subscriptions.
 	ManageCryptoBilling,
+	/// Find an environment's users and organizations, and read one.
+	ViewUsers,
+	/// Help an environment's users outside production: disable, enable,
+	/// unlock, reset two-step verification, sign out everywhere, sign in as
+	/// one, and change an organization's members and setup links.
+	ManageUsers,
+	/// The same in production.
+	ManageProductionUsers,
+	/// Delete one of an environment's users or organizations.
+	DeleteUsers,
 }
 
 impl Permission {
 	/// Every permission.
-	pub const ALL: [Self; 15] = [
+	pub const ALL: [Self; 19] = [
 		Self::ViewOrganization,
 		Self::ViewProjects,
 		Self::ManageMembers,
@@ -300,6 +333,10 @@ impl Permission {
 		Self::ViewBilling,
 		Self::ManageBilling,
 		Self::ManageCryptoBilling,
+		Self::ViewUsers,
+		Self::ManageUsers,
+		Self::ManageProductionUsers,
+		Self::DeleteUsers,
 	];
 
 	/// The permission's name, as errors and the docs spell it.
@@ -321,6 +358,10 @@ impl Permission {
 			Self::ViewBilling => "view_billing",
 			Self::ManageBilling => "manage_billing",
 			Self::ManageCryptoBilling => "manage_crypto_billing",
+			Self::ViewUsers => "view_users",
+			Self::ManageUsers => "manage_users",
+			Self::ManageProductionUsers => "manage_production_users",
+			Self::DeleteUsers => "delete_users",
 		}
 	}
 
@@ -330,12 +371,20 @@ impl Permission {
 	/// the authority to act there. A token that could invite someone,
 	/// change a role, or make a token could turn itself into a membership
 	/// or a credential that outlives its own scopes, expiry, and
-	/// revocation, so only people hand those out.
+	/// revocation, so only people hand those out. An app's users are a
+	/// person's to reach too, until a scope names them.
 	#[must_use]
 	pub const fn requires_person(self) -> bool {
 		matches!(
 			self,
-			Self::ManageMembers | Self::ManageOwners | Self::ManageTokens | Self::ManageBilling
+			Self::ManageMembers
+				| Self::ManageOwners
+				| Self::ManageTokens
+				| Self::ManageBilling
+				| Self::ViewUsers
+				| Self::ManageUsers
+				| Self::ManageProductionUsers
+				| Self::DeleteUsers
 		)
 	}
 
@@ -353,6 +402,10 @@ impl Permission {
 				| Self::Deploy
 				| Self::Publish
 				| Self::ManageConfig
+				| Self::ViewUsers
+				| Self::ManageUsers
+				| Self::ManageProductionUsers
+				| Self::DeleteUsers
 		)
 	}
 
@@ -673,7 +726,7 @@ mod tests {
 
 	#[test]
 	fn the_table_is_the_module_docs() {
-		let expected: [(Permission, [bool; 5]); 15] = [
+		let expected: [(Permission, [bool; 5]); 19] = [
 			(Permission::ViewOrganization, [true, true, true, true, true]),
 			(Permission::ViewProjects, [true, true, true, true, true]),
 			(Permission::ManageMembers, [true, true, false, false, false]),
@@ -698,6 +751,13 @@ mod tests {
 				Permission::ManageCryptoBilling,
 				[true, false, false, true, false],
 			),
+			(Permission::ViewUsers, [true, true, true, false, false]),
+			(Permission::ManageUsers, [true, true, true, false, false]),
+			(
+				Permission::ManageProductionUsers,
+				[true, true, false, false, false],
+			),
+			(Permission::DeleteUsers, [true, true, false, false, false]),
 		];
 
 		for (permission, roles) in expected {
@@ -788,7 +848,11 @@ mod tests {
 				Permission::ManageMembers,
 				Permission::ManageOwners,
 				Permission::ManageTokens,
-				Permission::ManageBilling
+				Permission::ManageBilling,
+				Permission::ViewUsers,
+				Permission::ManageUsers,
+				Permission::ManageProductionUsers,
+				Permission::DeleteUsers,
 			]
 		);
 

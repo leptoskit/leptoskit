@@ -305,15 +305,15 @@ impl Yoga {
 		mode: RunMode,
 		external: &mut crate::ExternalMeasure<'_>,
 	) -> Size<f32> {
-		let ctx = ctx.normalized(&self.nodes[node.0].style);
+		let ctx = ctx.normalized(&self.nodes[node.index()].style);
 
-		if let Some(size) = self.nodes[node.0].layout_cache.get(&ctx, mode) {
+		if let Some(size) = self.nodes[node.index()].layout_cache.get(&ctx, mode) {
 			return size;
 		}
 
 		let size = self.run_layout(node, ctx, mode, external);
 		let pass = self.pass;
-		let entry = &mut self.nodes[node.0];
+		let entry = &mut self.nodes[node.index()];
 		entry.layout_cache.insert(ctx, size, mode, pass);
 		entry.subtree_pass = pass;
 		entry.dirty = false;
@@ -331,7 +331,7 @@ impl Yoga {
 		let style = self.shared_style(node);
 
 		if style.display == Display::None {
-			self.nodes[node.0].layout = Layout::default();
+			self.nodes[node.index()].layout = Layout::default();
 
 			return Size::new(0.0, 0.0);
 		}
@@ -393,8 +393,8 @@ impl Yoga {
 		);
 
 		// Fast path for leaf nodes: avoid allocating any child or line vectors.
-		if self.nodes[node.0].children.is_empty() {
-			if self.nodes[node.0].is_measured() {
+		if self.nodes[node.index()].children.is_empty() {
+			if self.nodes[node.index()].is_measured() {
 				return self.layout_measured_leaf(
 					node,
 					metrics,
@@ -409,7 +409,7 @@ impl Yoga {
 				definite_border.width.unwrap_or(inner_padding.horizontal()),
 				definite_border.height.unwrap_or(inner_padding.vertical()),
 			));
-			let layout = &mut self.nodes[node.0].layout;
+			let layout = &mut self.nodes[node.index()].layout;
 			layout.width = size.width;
 			layout.height = size.height;
 			layout.content_width = size.width;
@@ -437,8 +437,8 @@ impl Yoga {
 
 		// Fast path when every direct child is a normal in-flow box: build
 		// `FlexItem`s directly without allocating an intermediate `flow` Vec.
-		let all_in_flow = self.nodes[node.0].children.iter().all(|&child| {
-			let child_style = &self.nodes[child.0].style;
+		let all_in_flow = self.nodes[node.index()].children.iter().all(|&child| {
+			let child_style = &self.nodes[child.index()].style;
 			!matches!(child_style.display, Display::None | Display::Contents)
 				&& !matches!(
 					child_style.position,
@@ -447,11 +447,11 @@ impl Yoga {
 		});
 
 		let (mut items, absolute) = if all_in_flow {
-			let count = self.nodes[node.0].children.len();
+			let count = self.nodes[node.index()].children.len();
 			let mut items = Vec::with_capacity(count);
 
 			for index in 0..count {
-				let child = self.nodes[node.0].children[index];
+				let child = self.nodes[node.index()].children[index];
 				items.push(self.flex_item(child, &container, external));
 			}
 
@@ -460,7 +460,7 @@ impl Yoga {
 			let (flow, absolute) = self.layout_children(node);
 
 			// Measured leaves whose only children are `display: none`.
-			if self.nodes[node.0].is_measured() && flow.is_empty() && absolute.is_empty() {
+			if self.nodes[node.index()].is_measured() && flow.is_empty() && absolute.is_empty() {
 				return self.layout_measured_leaf(
 					node,
 					metrics,
@@ -498,7 +498,7 @@ impl Yoga {
 		// layout).
 		if mode == RunMode::Measure {
 			let border_box = placement.border_box;
-			let layout = &mut self.nodes[node.0].layout;
+			let layout = &mut self.nodes[node.index()].layout;
 			layout.width = border_box.width;
 			layout.height = border_box.height;
 			layout.content_width = border_box.width;
@@ -535,13 +535,13 @@ impl Yoga {
 
 		for child in absolute {
 			self.layout_absolute(child, border_box, border, style.direction, mode, external);
-			let layout = self.nodes[child.0].layout;
+			let layout = self.nodes[child.index()].layout;
 			content_max_width = content_max_width.max(layout.x + layout.width);
 			content_max_height = content_max_height.max(layout.y + layout.height);
 		}
 
 		{
-			let layout = &mut self.nodes[node.0].layout;
+			let layout = &mut self.nodes[node.index()].layout;
 			layout.width = border_box.width;
 			layout.height = border_box.height;
 			layout.content_width = content_max_width.max(border_box.width);
@@ -575,7 +575,7 @@ impl Yoga {
 				)
 			}
 		});
-		let layout = &mut self.nodes[node.0].layout;
+		let layout = &mut self.nodes[node.index()].layout;
 		layout.width = size.width;
 		layout.height = size.height;
 		layout.content_width = size.width;
@@ -722,7 +722,8 @@ impl Yoga {
 
 			for index in line.range() {
 				if definite_cross
-					&& single_line && self.stretches_unmeasured(&items[index], container)
+					&& single_line
+					&& self.stretches_unmeasured(&items[index], container)
 				{
 					// Placement sets the final cross size from the line.
 					items[index].inner_cross = 0.0;
@@ -940,7 +941,7 @@ impl Yoga {
 			relative,
 		);
 
-		let layout = &mut self.nodes[item.node.0].layout;
+		let layout = &mut self.nodes[item.node.index()].layout;
 		layout.order = index as u32;
 		layout.x = x;
 		layout.y = y;
@@ -1019,7 +1020,7 @@ impl Yoga {
 			border.top + margins.top
 		};
 
-		let layout = &mut self.nodes[child.0].layout;
+		let layout = &mut self.nodes[child.index()].layout;
 		layout.order = 0;
 		layout.x = x;
 		layout.y = y;

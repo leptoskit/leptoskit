@@ -123,7 +123,9 @@ impl Players {
 	/// Updates the player already playing this node, when its scene didn't
 	/// change. Says whether it did.
 	fn reuse(&mut self, id: NodeId, content: &Playback, running: bool) -> bool {
-		if let Some((_, previous)) = self.entries.get_mut(&id.index()) {
+		if let Some((entry_id, previous)) = self.entries.get_mut(&id.index())
+			&& *entry_id == id
+		{
 			if previous.content == *content && previous.running == running {
 				return true;
 			}

@@ -144,11 +144,20 @@ pub struct Session {
 	/// session never counts as stepped up.
 	#[db(on_delete = cascade, private)]
 	pub impersonator_id: Option<Id<Account>>,
+	/// Who for the platform hosting the app is signed in as the account,
+	/// when its token made the session: as
+	/// [`impersonator_id`](Self::impersonator_id), with no account here.
+	#[db(max_len = 200, private)]
+	pub impersonator_name: Option<String>,
 	/// The organization the session is working in, which the person
 	/// chooses among theirs: the app scopes what it shows by it. `None` for
 	/// their own things, or when the app has no organizations.
 	#[db(on_delete = set_null)]
 	pub organization_id: Option<Id<Organization>>,
+	/// The organization whose single sign-on signed the session in, which
+	/// that organization's policy may ask for.
+	#[db(on_delete = set_null, private)]
+	pub sso_organization_id: Option<Id<Organization>>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
 }
@@ -396,6 +405,9 @@ pub enum EventKind {
 	/// They ran a test sign-in through an organization's single sign-on.
 	/// `detail` names the organization.
 	SsoTested,
+	/// They changed how an organization's members must sign in to work in
+	/// it. `detail` names the organization.
+	OrganizationPolicyChanged,
 }
 
 /// The audit trail: what happened to an account, and from where. Never
@@ -415,6 +427,10 @@ pub struct Event {
 	/// on the account, or impersonating it.
 	#[db(on_delete = set_null)]
 	pub actor_id: Option<Id<Account>>,
+	/// Who did it for the platform hosting the app, such as "LeptosKit
+	/// Cloud: Ana Lima", when its token did: they have no account here.
+	#[db(max_len = 200)]
+	pub actor_name: Option<String>,
 	pub kind: EventKind,
 	/// What it concerns, such as the app that was connected: never a
 	/// credential.
@@ -692,6 +708,22 @@ pub struct Organization {
 	/// Who made it, while their account exists.
 	#[db(on_delete = set_null, private)]
 	pub created_by: Option<Id<Account>>,
+	/// Whether its members' sessions work in it only after signing in
+	/// through its single sign-on, while that's on. Owners may come in
+	/// another way with a second step, so an identity provider that breaks
+	/// can't lock everyone out.
+	#[db(default = false)]
+	pub require_sso: bool,
+	/// Whether its members' sessions work in it only after a second step:
+	/// their own, or the identity provider's where its connection trusts
+	/// it.
+	#[db(default = false)]
+	pub require_second_step: bool,
+	/// How many hours after signing in its members' sessions stop working
+	/// in it, until they sign in again. `None` for as long as a session
+	/// lasts.
+	#[db(min = 1, max = 720)]
+	pub session_hours: Option<i32>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
 	#[db(updated_at)]

@@ -101,6 +101,7 @@ The cloud runs at `https://cloud.leptoskit.dev` by default (contract §5's `url`
 | `/<org>/new`, `?path=terminal\|starter\|github`                | New project                                                                                 | §8      |
 | `/<org>/new/github`                                            | Import: pick a repository                                                                   | §8.3    |
 | `/<org>/<project>`, `?env=<env>`                               | Project overview                                                                            | §10.2   |
+| `/<org>/<project>/<env>`                                       | An environment: what its cluster reports, its scale, and its sections                       | §10.2   |
 | `/<org>/<project>/releases`, `?env=<env>&failed=true`          | Release history                                                                             | §9.8    |
 | `/<org>/<project>/<env>/<n>`, `?log=events\|build\|runtime`    | Release sheet `n` in an environment                                                         | §9      |
 | `/<org>/<project>/<env>/ship`, `?from=<n>` or `?again=<n>`     | A draft sheet: roll back to `n`, or ship `n`'s source again                                 | §9.5    |

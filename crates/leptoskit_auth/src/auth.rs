@@ -127,6 +127,10 @@ pub(crate) struct Inner {
 	/// which are reached at public addresses only.
 	#[cfg(all(feature = "oauth", feature = "organizations"))]
 	pub organization_providers: crate::oauth::Providers,
+	/// The platform hosting the app that may act on its accounts, and its
+	/// keys.
+	#[cfg(feature = "platform")]
+	pub platform: Option<crate::platform::Trusted>,
 	/// How wallets work here.
 	pub solana: crate::SolanaOptions,
 	/// How accounts' data moves when they merge, when the app moves some
@@ -191,6 +195,8 @@ impl Auth {
 			providers: Vec::new(),
 			#[cfg(feature = "oauth")]
 			provider_http: None,
+			#[cfg(feature = "platform")]
+			platform: None,
 			passwords: None,
 			#[cfg(feature = "password")]
 			breaches: None,
@@ -269,6 +275,8 @@ pub struct AuthBuilder {
 	providers: Vec<crate::oauth::Provider>,
 	#[cfg(feature = "oauth")]
 	provider_http: Option<Arc<dyn crate::oauth::ProviderHttp>>,
+	#[cfg(feature = "platform")]
+	platform: Option<crate::Platform>,
 	passwords: Option<crate::PasswordOptions>,
 	#[cfg(feature = "password")]
 	breaches: Option<Arc<dyn crate::BreachedPasswords>>,
@@ -490,6 +498,21 @@ impl AuthBuilder {
 		self
 	}
 
+	/// Trusts `platform`, the one hosting the app, such as LeptosKit Cloud,
+	/// to act on its accounts as an [`Operator`](crate::Operator) does,
+	/// with tokens it signs: the `/auth/operator` routes take them in
+	/// [`PLATFORM_HEADER`](crate::PLATFORM_HEADER), whatever the
+	/// [`operator_roles`](Self::operator_roles). Needs the `platform`
+	/// feature. [`Auth::from_config`] reads it from
+	/// [`PLATFORM_ISSUER_ENV`](crate::PLATFORM_ISSUER_ENV) and
+	/// [`PLATFORM_AUDIENCE_ENV`](crate::PLATFORM_AUDIENCE_ENV), which
+	/// LeptosKit Cloud sets for each release.
+	#[cfg(feature = "platform")]
+	pub fn platform(mut self, platform: crate::Platform) -> Self {
+		self.platform = Some(platform);
+		self
+	}
+
 	/// Turns organizations on: people make them, invite others by email,
 	/// give members roles, and choose the one their session works in.
 	/// Needs the `organizations` feature. `[auth.organizations]` in
@@ -666,6 +689,11 @@ impl AuthBuilder {
 		#[cfg(all(feature = "oauth", feature = "organizations"))]
 		let organization_providers =
 			crate::oauth::Providers::for_organizations(self.provider_http.clone());
+		#[cfg(feature = "platform")]
+		let platform = self
+			.platform
+			.map(|platform| crate::platform::Trusted::new(platform, self.provider_http.clone()))
+			.transpose()?;
 		#[cfg(feature = "oauth")]
 		let providers = crate::oauth::Providers::new(list, self.provider_http);
 
@@ -765,6 +793,8 @@ impl AuthBuilder {
 				providers,
 				#[cfg(all(feature = "oauth", feature = "organizations"))]
 				organization_providers,
+				#[cfg(feature = "platform")]
+				platform,
 				passwords: self.passwords,
 				#[cfg(feature = "password")]
 				breaches,
@@ -886,6 +916,9 @@ pub struct RequestInfo {
 	/// on the account through [`Operator`](crate::Operator). The audit
 	/// trail records them as each event's actor.
 	pub actor: Option<Id<Account>>,
+	/// Who acted for the platform hosting the app, through its token, as
+	/// the audit trail names them, such as "LeptosKit Cloud: Ana Lima".
+	pub actor_name: Option<String>,
 }
 
 /// The longest device name kept, in characters.

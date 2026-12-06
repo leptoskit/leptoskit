@@ -14,6 +14,7 @@ use leptoskit_native::EventOutcome;
 use leptoskit_native::NativeEvent;
 use leptoskit_native::NativeKind;
 use leptoskit_native::SliderState;
+use leptoskit_native::reactive::Bindings;
 use leptoskit_native::remember::ScreenState;
 use leptoskit_reactive::MemorySharedContext;
 use leptoskit_reactive::Owner;
@@ -21,11 +22,13 @@ use leptoskit_reactive::RenderEffect;
 use leptoskit_reactive::SharedContext as _;
 use leptoskit_reactive::flight_recorder;
 use leptoskit_reactive::flight_recorder::FlightEventKind;
+use leptoskit_reactive::on_cleanup;
 use parking_lot::Mutex;
 
 use crate::html::is_void_element;
 use crate::html::write_escaped_attr;
 use crate::html::write_escaped_text;
+use crate::styles::color_css;
 use crate::vdom::AttrPatch;
 use crate::vdom::ChildOp;
 use crate::vdom::Handlers;
@@ -143,7 +146,10 @@ enum MemNode {
 struct MemEntry {
 	node: Option<MemNode>,
 	parent: Option<DomNodeId>,
+	binding_owner: Option<Owner>,
 }
+
+type BindingWork = (Vec<(DomNodeId, Box<Bindings>)>, Vec<Owner>);
 
 #[derive(Default)]
 struct MemoryDomState {
@@ -152,14 +158,35 @@ struct MemoryDomState {
 	stylesheet: String,
 	last_scan: TreeScan,
 	stats: DomStats,
+	pending_bindings: Vec<(DomNodeId, Box<Bindings>)>,
+	retired_owners: Vec<Owner>,
 }
 
 impl MemoryDomState {
+	fn take_binding_work(&mut self) -> BindingWork {
+		(
+			std::mem::take(&mut self.pending_bindings),
+			std::mem::take(&mut self.retired_owners),
+		)
+	}
+
+	fn retire_all_bindings(&mut self) -> Vec<Owner> {
+		self.pending_bindings.clear();
+		let mut retired = std::mem::take(&mut self.retired_owners);
+		for entry in &mut self.entries {
+			if let Some(owner) = entry.binding_owner.take() {
+				retired.push(owner);
+			}
+		}
+		retired
+	}
+
 	fn alloc(&mut self, node: MemNode, parent: Option<DomNodeId>) -> DomNodeId {
 		let id = DomNodeId(self.entries.len());
 		self.entries.push(MemEntry {
 			node: Some(node),
 			parent,
+			binding_owner: None,
 		});
 		self.stats.nodes_created += 1;
 		id
@@ -224,12 +251,18 @@ impl MemoryDomState {
 				if let Some(MemNode::Element(slot)) = &mut self.entries[id.0].node {
 					slot.children = child_ids;
 				}
+				if let Some(bindings) = &el.bindings {
+					self.pending_bindings.push((id, bindings.clone()));
+				}
 				id
 			}
 		}
 	}
 
 	fn remove_subtree(&mut self, id: DomNodeId) {
+		if let Some(owner) = self.entries[id.0].binding_owner.take() {
+			self.retired_owners.push(owner);
+		}
 		let children = match self.entries[id.0].node.take() {
 			Some(MemNode::Element(el)) => el.children,
 			Some(MemNode::Fragment(c) | MemNode::Island { children: c, .. }) => c,
@@ -335,6 +368,12 @@ impl MemoryDomState {
 						actual.kind = expected.kind;
 						actual.slider = expected.slider;
 						actual.children = new_children;
+					}
+					if let Some(owner) = self.entries[existing_id.0].binding_owner.take() {
+						self.retired_owners.push(owner);
+					}
+					if let Some(bindings) = &expected.bindings {
+						self.pending_bindings.push((existing_id, bindings.clone()));
 					}
 					return existing_id;
 				}
@@ -443,6 +482,7 @@ impl MemoryDomState {
 				new_control_chain,
 				new_scroll_chain,
 				new_slider,
+				new_bindings,
 				children: ops,
 			} => {
 				self.stats.nodes_reused += 1;
@@ -461,6 +501,14 @@ impl MemoryDomState {
 				} else {
 					return id;
 				};
+				if let Some(next_bindings) = new_bindings {
+					if let Some(owner) = self.entries[id.0].binding_owner.take() {
+						self.retired_owners.push(owner);
+					}
+					if let Some(bindings) = next_bindings {
+						self.pending_bindings.push((id, bindings));
+					}
+				}
 				let new_children = self.apply_child_ops(id, &old_children, ops);
 				if let Some(MemNode::Element(el)) = &mut self.entries[id.0].node {
 					el.children = new_children;
@@ -646,8 +694,94 @@ impl MemoryDom {
 		let mut state = self.inner.lock();
 		let root = state.create_vnode(vnode, None);
 		state.root = Some(root);
+		state.pending_bindings.clear();
 		// Reset counters so hydration stats reflect only hydration + post-hydration work.
 		state.stats = DomStats::default();
+	}
+
+	fn register_binding_cleanup(&self) {
+		let dom = self.clone();
+		on_cleanup(move || {
+			let retired = dom.inner.lock().retire_all_bindings();
+			drop(retired);
+		});
+	}
+
+	fn flush_bindings(&self, (pending, retired): BindingWork) {
+		drop(retired);
+		for (id, bindings) in pending {
+			let owner = Owner::new();
+			let dom = self.clone();
+			owner.with(move || install_memory_binding_effects(&dom, id, &bindings));
+			let stale = {
+				let mut state = self.inner.lock();
+				if let Some(entry) = state.entries.get_mut(id.0)
+					&& entry.node.is_some()
+				{
+					entry.binding_owner.replace(owner)
+				} else {
+					Some(owner)
+				}
+			};
+			drop(stale);
+		}
+	}
+
+	fn commit_vnode(
+		&self,
+		prev: &mut Option<VNode>,
+		next: VNode,
+		compiled: Option<(String, TreeScan)>,
+	) {
+		let work = {
+			let mut state = self.inner.lock();
+			state.stats.commits += 1;
+			if let Some((stylesheet, scan)) = compiled {
+				state.stylesheet = stylesheet;
+				state.last_scan = scan;
+			}
+			if let (Some(old), Some(root_id)) = (prev.as_ref(), state.root) {
+				if let Some(patch) = diff_node(old, &next) {
+					let new_root = state.apply_patch(root_id, patch, None);
+					state.root = Some(new_root);
+				}
+			} else {
+				let root_id = state.create_vnode(&next, None);
+				state.root = Some(root_id);
+			}
+			*prev = Some(next);
+			flight_recorder::breadcrumb(FlightEventKind::Operation, "dom.commit");
+			state.take_binding_work()
+		};
+		self.flush_bindings(work);
+	}
+
+	fn commit_hydrated(
+		&self,
+		prev: &mut Option<VNode>,
+		hydrated: &mut bool,
+		shared: &Arc<MemorySharedContext>,
+		next: VNode,
+	) {
+		if *hydrated {
+			self.commit_vnode(prev, next, None);
+			return;
+		}
+		let work = {
+			let mut state = self.inner.lock();
+			state.stats.commits += 1;
+			*hydrated = true;
+			let root_id = match state.root {
+				Some(existing_root) => state.hydrate_node(existing_root, &next, None),
+				None => state.create_vnode(&next, None),
+			};
+			state.root = Some(root_id);
+			shared.set_is_hydrating(false);
+			flight_recorder::breadcrumb(FlightEventKind::Operation, "dom.hydrate");
+			*prev = Some(next);
+			state.take_binding_work()
+		};
+		self.flush_bindings(work);
 	}
 
 	/// Mounts a reactive [`VNode`] view closure and patches this DOM whenever
@@ -657,23 +791,12 @@ impl MemoryDom {
 		let owner = Owner::new_root(None);
 		let dom = self.clone();
 		owner.with(move || {
+			dom.register_binding_cleanup();
 			let prev: Arc<Mutex<Option<VNode>>> = Arc::new(Mutex::new(None));
 			RenderEffect::new(move |_| {
 				let next = view();
 				let mut prev_guard = prev.lock();
-				let mut state = dom.inner.lock();
-				state.stats.commits += 1;
-				if let (Some(old), Some(root_id)) = (&*prev_guard, state.root) {
-					if let Some(patch) = diff_node(old, &next) {
-						let new_root = state.apply_patch(root_id, patch, None);
-						state.root = Some(new_root);
-					}
-				} else {
-					let root_id = state.create_vnode(&next, None);
-					state.root = Some(root_id);
-				}
-				*prev_guard = Some(next);
-				flight_recorder::breadcrumb(FlightEventKind::Operation, "dom.commit");
+				dom.commit_vnode(&mut prev_guard, next, None);
 			});
 		});
 		MountedHandle::new(owner)
@@ -689,6 +812,7 @@ impl MemoryDom {
 		let owner = Owner::new_root(None);
 		let dom = self.clone();
 		owner.with(move || {
+			dom.register_binding_cleanup();
 			let screen_state = ScreenState::new();
 			screen_state.provide();
 			let prev: Arc<Mutex<Option<VNode>>> = Arc::new(Mutex::new(None));
@@ -697,21 +821,11 @@ impl MemoryDom {
 					leptoskit_native::reactive::defer_regions_scope(|| screen_state.build(&view));
 				let compiled = compile_element(element);
 				let mut prev_guard = prev.lock();
-				let mut state = dom.inner.lock();
-				state.stats.commits += 1;
-				state.stylesheet = compiled.stylesheet;
-				state.last_scan = compiled.scan;
-				if let (Some(old), Some(root_id)) = (&*prev_guard, state.root) {
-					if let Some(patch) = diff_node(old, &compiled.root) {
-						let new_root = state.apply_patch(root_id, patch, None);
-						state.root = Some(new_root);
-					}
-				} else {
-					let root_id = state.create_vnode(&compiled.root, None);
-					state.root = Some(root_id);
-				}
-				*prev_guard = Some(compiled.root);
-				flight_recorder::breadcrumb(FlightEventKind::Operation, "dom.commit");
+				dom.commit_vnode(
+					&mut prev_guard,
+					compiled.root,
+					Some((compiled.stylesheet, compiled.scan)),
+				);
 			});
 		});
 		MountedHandle::new(owner)
@@ -733,33 +847,14 @@ impl MemoryDom {
 		let owner = Owner::new_root(Some(shared.clone()));
 		let dom = self.clone();
 		owner.with(move || {
+			dom.register_binding_cleanup();
 			let prev: Arc<Mutex<Option<VNode>>> = Arc::new(Mutex::new(None));
 			let hydrated = Arc::new(Mutex::new(false));
 			RenderEffect::new(move |_| {
 				let next = view();
 				let mut prev_guard = prev.lock();
 				let mut hydrated_guard = hydrated.lock();
-				let mut state = dom.inner.lock();
-				state.stats.commits += 1;
-				if !*hydrated_guard {
-					*hydrated_guard = true;
-					if let Some(existing_root) = state.root {
-						let root_id = state.hydrate_node(existing_root, &next, None);
-						state.root = Some(root_id);
-					} else {
-						let root_id = state.create_vnode(&next, None);
-						state.root = Some(root_id);
-					}
-					shared.set_is_hydrating(false);
-					flight_recorder::breadcrumb(FlightEventKind::Operation, "dom.hydrate");
-				} else if let (Some(old), Some(root_id)) = (&*prev_guard, state.root)
-					&& let Some(patch) = diff_node(old, &next)
-				{
-					let new_root = state.apply_patch(root_id, patch, None);
-					state.root = Some(new_root);
-					flight_recorder::breadcrumb(FlightEventKind::Operation, "dom.commit");
-				}
-				*prev_guard = Some(next);
+				dom.commit_hydrated(&mut prev_guard, &mut hydrated_guard, &shared, next);
 			});
 		});
 		MountedHandle::new(owner)
@@ -1083,6 +1178,325 @@ impl MemoryDom {
 		}
 		outcome
 	}
+
+	/// Dispatches any [`NativeEvent`] at `target`, bubbling through interactive
+	/// ancestors for bubbling events (`Press`, `Key`, `Pointer`, `Wheel`,
+	/// `ContextMenu`, …) and staying on `target` alone for non-bubbling events
+	/// (`Dismiss`, `Hover`, `Layout`, `Gesture`).
+	pub fn dispatch_event(&self, target: DomNodeId, event: &NativeEvent) -> EventOutcome {
+		let target_only = matches!(
+			event,
+			NativeEvent::Dismiss
+				| NativeEvent::Hover { .. }
+				| NativeEvent::Layout(_)
+				| NativeEvent::Gesture(_)
+		);
+		let chain: Vec<Handlers> = {
+			let state = self.inner.lock();
+			if !state.is_interactive(Some(target)) {
+				return EventOutcome::Unhandled;
+			}
+			let mut out = Vec::new();
+			let mut cur = Some(target);
+			while let Some(id) = cur {
+				let entry = &state.entries[id.0];
+				if let Some(MemNode::Element(el)) = &entry.node
+					&& let Some(h) = &el.handlers
+				{
+					out.push(Arc::clone(h));
+				}
+				if target_only {
+					break;
+				}
+				cur = entry.parent;
+			}
+			out
+		};
+
+		for handlers in chain {
+			let mut handled = false;
+			for entry in handlers.iter() {
+				if entry.event.matches(event) && (entry.handler)(event) == EventOutcome::Handled {
+					handled = true;
+				}
+			}
+			if handled {
+				return EventOutcome::Handled;
+			}
+		}
+		EventOutcome::Unhandled
+	}
+}
+
+fn set_mem_attr(
+	attrs: &mut Vec<(Cow<'static, str>, Option<String>)>,
+	name: &'static str,
+	value: Option<String>,
+) -> bool {
+	if let Some(existing) = attrs.iter_mut().find(|(k, _)| k.as_ref() == name) {
+		if existing.1 == value {
+			return false;
+		}
+		existing.1 = value;
+		return true;
+	}
+	attrs.push((Cow::Borrowed(name), value));
+	true
+}
+
+fn remove_mem_attr(
+	attrs: &mut Vec<(Cow<'static, str>, Option<String>)>,
+	name: &'static str,
+) -> bool {
+	let before = attrs.len();
+	attrs.retain(|(k, _)| k.as_ref() != name);
+	attrs.len() != before
+}
+
+fn set_mem_prop(
+	props: &mut Vec<(Cow<'static, str>, String)>,
+	name: &'static str,
+	value: String,
+) -> bool {
+	if let Some(existing) = props.iter_mut().find(|(k, _)| k.as_ref() == name) {
+		if existing.1 == value {
+			return false;
+		}
+		existing.1 = value;
+		return true;
+	}
+	props.push((Cow::Borrowed(name), value));
+	true
+}
+
+fn set_mem_style_prop(
+	attrs: &mut Vec<(Cow<'static, str>, Option<String>)>,
+	prop: &str,
+	value: Option<&str>,
+) -> bool {
+	let existing = attrs
+		.iter()
+		.find(|(k, _)| k.as_ref() == "style")
+		.and_then(|(_, v)| v.as_deref())
+		.unwrap_or("");
+	let mut entries: Vec<(&str, &str)> = existing
+		.split(';')
+		.filter_map(|decl| {
+			let (k, v) = decl.split_once(':')?;
+			let k = k.trim();
+			let v = v.trim();
+			(!k.is_empty()).then_some((k, v))
+		})
+		.collect();
+	entries.retain(|(k, _)| !k.eq_ignore_ascii_case(prop));
+	if let Some(val) = value {
+		entries.push((prop, val));
+	}
+	if entries.is_empty() {
+		return remove_mem_attr(attrs, "style");
+	}
+	let mut next = String::new();
+	for (idx, (k, v)) in entries.iter().enumerate() {
+		if idx > 0 {
+			next.push(';');
+		}
+		next.push_str(k);
+		next.push(':');
+		next.push_str(v);
+	}
+	set_mem_attr(attrs, "style", Some(next))
+}
+
+fn is_disabled_capable_tag(tag: &str) -> bool {
+	matches!(tag, "button" | "input" | "select" | "textarea" | "fieldset")
+}
+
+fn install_memory_binding_effects(dom: &MemoryDom, id: DomNodeId, bindings: &Bindings) {
+	install_memory_content_bindings(dom, id, bindings);
+	install_memory_control_bindings(dom, id, bindings);
+}
+
+fn install_memory_content_bindings(dom: &MemoryDom, id: DomNodeId, bindings: &Bindings) {
+	if let Some(binding) = bindings.text.clone() {
+		let dom = dom.clone();
+		RenderEffect::new(move |_| {
+			let next = binding.read();
+			let mut state = dom.inner.lock();
+			let text_child = match state.entries.get(id.0).and_then(|e| e.node.as_ref()) {
+				Some(MemNode::Element(el)) => el
+					.children
+					.iter()
+					.copied()
+					.find(|&cid| matches!(state.entries[cid.0].node, Some(MemNode::Text(_)))),
+				_ => return,
+			};
+			if let Some(cid) = text_child {
+				if let Some(MemNode::Text(current)) = &mut state.entries[cid.0].node
+					&& *current != next
+				{
+					*current = next;
+					state.stats.text_updates += 1;
+				}
+			} else if !next.is_empty() {
+				let cid = state.alloc(MemNode::Text(next), Some(id));
+				if let Some(MemNode::Element(el)) = &mut state.entries[id.0].node {
+					el.children.insert(0, cid);
+					state.stats.text_updates += 1;
+				}
+			}
+		});
+	}
+	if let Some(binding) = bindings.background.clone() {
+		let dom = dom.clone();
+		RenderEffect::new(move |first: Option<()>| {
+			let css = color_css(binding.read());
+			if first.is_none() {
+				return;
+			}
+			let mut state = dom.inner.lock();
+			if let Some(MemNode::Element(el)) =
+				state.entries.get_mut(id.0).and_then(|e| e.node.as_mut())
+				&& set_mem_style_prop(&mut el.attrs, "background-color", Some(&css))
+			{
+				state.stats.attr_updates += 1;
+			}
+		});
+	}
+	if let Some(binding) = bindings.color.clone() {
+		let dom = dom.clone();
+		RenderEffect::new(move |first: Option<()>| {
+			let css = color_css(binding.read());
+			if first.is_none() {
+				return;
+			}
+			let mut state = dom.inner.lock();
+			if let Some(MemNode::Element(el)) =
+				state.entries.get_mut(id.0).and_then(|e| e.node.as_mut())
+				&& set_mem_style_prop(&mut el.attrs, "color", Some(&css))
+			{
+				state.stats.attr_updates += 1;
+			}
+		});
+	}
+	if let Some(binding) = bindings.opacity.clone() {
+		let dom = dom.clone();
+		RenderEffect::new(move |first: Option<()>| {
+			let opacity = binding.read();
+			if first.is_none() {
+				return;
+			}
+			let clamped = if opacity.is_finite() {
+				opacity.clamp(0.0, 1.0)
+			} else {
+				1.0
+			};
+			let formatted = format!("{clamped}");
+			let mut state = dom.inner.lock();
+			if let Some(MemNode::Element(el)) =
+				state.entries.get_mut(id.0).and_then(|e| e.node.as_mut())
+				&& set_mem_style_prop(&mut el.attrs, "opacity", Some(&formatted))
+			{
+				state.stats.attr_updates += 1;
+			}
+		});
+	}
+}
+
+fn install_memory_control_bindings(dom: &MemoryDom, id: DomNodeId, bindings: &Bindings) {
+	if let Some(binding) = bindings.value.clone() {
+		let dom = dom.clone();
+		RenderEffect::new(move |_| {
+			let next = binding.read();
+			let mut state = dom.inner.lock();
+			if let Some(MemNode::Element(el)) =
+				state.entries.get_mut(id.0).and_then(|e| e.node.as_mut())
+			{
+				let mut changed = set_mem_prop(&mut el.props, "value", next.clone());
+				changed |= set_mem_attr(&mut el.attrs, "data-lk-value", Some(next.clone()));
+				if el.tag.as_ref() == "input" {
+					changed |= set_mem_attr(&mut el.attrs, "value", Some(next));
+				}
+				if changed {
+					state.stats.attr_updates += 1;
+				}
+			}
+		});
+	}
+	if let Some(binding) = bindings.checked.clone() {
+		let dom = dom.clone();
+		RenderEffect::new(move |_| {
+			let next = binding.read();
+			let mut state = dom.inner.lock();
+			if let Some(MemNode::Element(el)) =
+				state.entries.get_mut(id.0).and_then(|e| e.node.as_mut())
+			{
+				let text = if next { "true" } else { "false" };
+				let mut changed = set_mem_prop(&mut el.props, "checked", text.to_owned());
+				if el.tag.as_ref() == "input" {
+					changed |= if next {
+						set_mem_attr(&mut el.attrs, "checked", None)
+					} else {
+						remove_mem_attr(&mut el.attrs, "checked")
+					};
+				}
+				if el.attrs.iter().any(|(k, _)| k.as_ref() == "aria-checked") {
+					changed |= set_mem_attr(&mut el.attrs, "aria-checked", Some(text.to_owned()));
+				}
+				if changed {
+					state.stats.attr_updates += 1;
+				}
+			}
+		});
+	}
+	if let Some(binding) = bindings.enabled.clone() {
+		let dom = dom.clone();
+		RenderEffect::new(move |_| {
+			let enabled = binding.read();
+			let mut state = dom.inner.lock();
+			if let Some(MemNode::Element(el)) =
+				state.entries.get_mut(id.0).and_then(|e| e.node.as_mut())
+			{
+				let mut changed = if enabled {
+					remove_mem_attr(&mut el.attrs, "aria-disabled")
+				} else {
+					set_mem_attr(&mut el.attrs, "aria-disabled", Some("true".to_owned()))
+				};
+				if is_disabled_capable_tag(&el.tag) {
+					changed |= if enabled {
+						remove_mem_attr(&mut el.attrs, "disabled")
+					} else {
+						set_mem_attr(&mut el.attrs, "disabled", None)
+					};
+				}
+				if changed {
+					state.stats.attr_updates += 1;
+				}
+			}
+		});
+	}
+	if let Some(binding) = bindings.hidden.clone() {
+		let dom = dom.clone();
+		RenderEffect::new(move |first: Option<()>| {
+			let hidden = binding.read();
+			if first.is_none() {
+				return;
+			}
+			let mut state = dom.inner.lock();
+			if let Some(MemNode::Element(el)) =
+				state.entries.get_mut(id.0).and_then(|e| e.node.as_mut())
+			{
+				let mut changed = if hidden {
+					set_mem_attr(&mut el.attrs, "aria-hidden", Some("true".to_owned()))
+				} else {
+					remove_mem_attr(&mut el.attrs, "aria-hidden")
+				};
+				changed |= set_mem_style_prop(&mut el.attrs, "display", hidden.then_some("none"));
+				if changed {
+					state.stats.attr_updates += 1;
+				}
+			}
+		});
+	}
 }
 
 // ===========================================================================
@@ -1101,6 +1515,7 @@ mod browser {
 	use leptoskit_native::NativeKind;
 	use leptoskit_native::SliderState;
 	use leptoskit_native::memo;
+	use leptoskit_native::reactive::Bindings;
 	use leptoskit_native::remember::ScreenState;
 	use leptoskit_reactive::MemorySharedContext;
 	use leptoskit_reactive::Owner;
@@ -1114,10 +1529,12 @@ mod browser {
 	use wasm_bindgen::closure::Closure;
 
 	use super::MountedHandle;
+	use super::is_disabled_capable_tag;
 	use super::parse_hydration_payload;
 	use crate::adopt::RootStyles;
 	use crate::post_commit;
 	use crate::ssr::HYDRATION_SCRIPT_ID;
+	use crate::styles::color_css;
 	use crate::vdom::AttrPatch;
 	use crate::vdom::ChildOp;
 	use crate::vdom::Handlers;
@@ -1149,6 +1566,7 @@ mod browser {
 		dom: web_sys::Node,
 		listeners: Listeners,
 		children: Vec<BrowserNode>,
+		binding_owner: Option<Owner>,
 	}
 
 	fn document() -> web_sys::Document {
@@ -1181,6 +1599,195 @@ mod browser {
 			let _ = style_el.set_attribute("data-lk-styles", "");
 			style_el.set_text_content(Some(css));
 			let _ = head.append_child(&style_el);
+		}
+	}
+
+	/// Appends or updates a dedicated `<style data-lk-island-styles="...">` tag
+	/// for a hydrated island's compiled stylesheet.
+	pub(crate) fn sync_island_stylesheet(name: &str, css: &str) {
+		if css.is_empty() {
+			return;
+		}
+		let doc = document();
+		let selector = format!("style[data-lk-island-styles=\"{name}\"]");
+		if let Ok(Some(existing)) = doc.query_selector(&selector) {
+			if existing.text_content().as_deref() != Some(css) {
+				existing.set_text_content(Some(css));
+			}
+			return;
+		}
+		if let Some(head) = doc.head()
+			&& let Ok(style_el) = doc.create_element("style")
+		{
+			let _ = style_el.set_attribute("data-lk-island-styles", name);
+			style_el.set_text_content(Some(css));
+			let _ = head.append_child(&style_el);
+		}
+	}
+
+	fn set_browser_style_prop(el: &web_sys::Element, name: &str, value: Option<&str>) {
+		if let Some(html) = el.dyn_ref::<web_sys::HtmlElement>() {
+			let style = html.style();
+			match value {
+				Some(val) => {
+					let _ = style.set_property(name, val);
+				}
+				None => {
+					let _ = style.remove_property(name);
+				}
+			}
+		}
+	}
+
+	fn attach_browser_bindings(
+		doc: &web_sys::Document,
+		el: &web_sys::Element,
+		bindings: Option<&Bindings>,
+	) -> Option<Owner> {
+		let bindings = bindings?;
+		if bindings.is_empty() {
+			return None;
+		}
+		let owner = Owner::new();
+		owner.with(|| {
+			install_browser_content_bindings(doc, el, bindings);
+			install_browser_control_bindings(el, bindings);
+		});
+		Some(owner)
+	}
+
+	fn set_browser_text(doc: &web_sys::Document, el: &web_sys::Element, next: &str) {
+		let children = el.child_nodes();
+		for i in 0..children.length() {
+			if let Some(child) = children.item(i)
+				&& child.node_type() == web_sys::Node::TEXT_NODE
+			{
+				if child.text_content().as_deref() != Some(next) {
+					child.set_text_content(Some(next));
+				}
+				return;
+			}
+		}
+		if !next.is_empty() {
+			let node = doc.create_text_node(next);
+			let _ = el.insert_before(&node, el.first_child().as_ref());
+		}
+	}
+
+	fn set_browser_enabled(el: &web_sys::Element, enabled: bool) {
+		if enabled {
+			let _ = el.remove_attribute("aria-disabled");
+		} else {
+			let _ = el.set_attribute("aria-disabled", "true");
+		}
+		let tag = el.tag_name().to_ascii_lowercase();
+		if !is_disabled_capable_tag(&tag) {
+			return;
+		}
+		if enabled {
+			let _ = el.remove_attribute("disabled");
+		} else {
+			let _ = el.set_attribute("disabled", "");
+		}
+	}
+
+	fn install_browser_content_bindings(
+		doc: &web_sys::Document,
+		el: &web_sys::Element,
+		bindings: &Bindings,
+	) {
+		if let Some(binding) = bindings.text.clone() {
+			let doc = SendWrapper::new(doc.clone());
+			let el = SendWrapper::new(el.clone());
+			RenderEffect::new(move |_| {
+				let next = binding.read();
+				set_browser_text(&doc, &el, &next);
+			});
+		}
+		if let Some(binding) = bindings.background.clone() {
+			let el = SendWrapper::new(el.clone());
+			RenderEffect::new(move |first: Option<()>| {
+				let css = color_css(binding.read());
+				if first.is_some() {
+					set_browser_style_prop(&el, "background-color", Some(&css));
+				}
+			});
+		}
+		if let Some(binding) = bindings.color.clone() {
+			let el = SendWrapper::new(el.clone());
+			RenderEffect::new(move |first: Option<()>| {
+				let css = color_css(binding.read());
+				if first.is_some() {
+					set_browser_style_prop(&el, "color", Some(&css));
+				}
+			});
+		}
+		if let Some(binding) = bindings.opacity.clone() {
+			let el = SendWrapper::new(el.clone());
+			RenderEffect::new(move |first: Option<()>| {
+				let opacity = binding.read();
+				if first.is_some() {
+					let clamped = if opacity.is_finite() {
+						opacity.clamp(0.0, 1.0)
+					} else {
+						1.0
+					};
+					let formatted = format!("{clamped}");
+					set_browser_style_prop(&el, "opacity", Some(&formatted));
+				}
+			});
+		}
+	}
+
+	fn install_browser_control_bindings(el: &web_sys::Element, bindings: &Bindings) {
+		if let Some(binding) = bindings.value.clone() {
+			let el = SendWrapper::new(el.clone());
+			RenderEffect::new(move |first: Option<()>| {
+				let next = binding.read();
+				if first.is_some() {
+					let _ = el.set_attribute("data-lk-value", &next);
+					sync_element_props(&el, &[(std::borrow::Cow::Borrowed("value"), next)]);
+				}
+			});
+		}
+		if let Some(binding) = bindings.checked.clone() {
+			let el = SendWrapper::new(el.clone());
+			RenderEffect::new(move |first: Option<()>| {
+				let checked = binding.read();
+				if first.is_some() {
+					let text = if checked { "true" } else { "false" };
+					if el.has_attribute("aria-checked") {
+						let _ = el.set_attribute("aria-checked", text);
+					}
+					sync_element_props(
+						&el,
+						&[(std::borrow::Cow::Borrowed("checked"), text.to_owned())],
+					);
+				}
+			});
+		}
+		if let Some(binding) = bindings.enabled.clone() {
+			let el = SendWrapper::new(el.clone());
+			RenderEffect::new(move |first: Option<()>| {
+				let enabled = binding.read();
+				if first.is_some() {
+					set_browser_enabled(&el, enabled);
+				}
+			});
+		}
+		if let Some(binding) = bindings.hidden.clone() {
+			let el = SendWrapper::new(el.clone());
+			RenderEffect::new(move |first: Option<()>| {
+				let hidden = binding.read();
+				if first.is_some() {
+					if hidden {
+						let _ = el.set_attribute("aria-hidden", "true");
+					} else {
+						let _ = el.remove_attribute("aria-hidden");
+					}
+					set_browser_style_prop(&el, "display", hidden.then_some("none"));
+				}
+			});
 		}
 	}
 
@@ -1234,6 +1841,7 @@ mod browser {
 				dom: doc.create_text_node(text).into(),
 				listeners: Listeners::default(),
 				children: Vec::new(),
+				binding_owner: None,
 			},
 			VNode::RawHtml(raw) => {
 				let span = doc.create_element("span").expect("create raw wrapper");
@@ -1242,6 +1850,7 @@ mod browser {
 					dom: span.into(),
 					listeners: Listeners::default(),
 					children: Vec::new(),
+					binding_owner: None,
 				}
 			}
 			VNode::Fragment(children) => {
@@ -1257,6 +1866,7 @@ mod browser {
 					dom: wrapper.into(),
 					listeners: Listeners::default(),
 					children: child_nodes,
+					binding_owner: None,
 				}
 			}
 			VNode::Island(island) => {
@@ -1276,6 +1886,7 @@ mod browser {
 					dom: el.into(),
 					listeners: Listeners::default(),
 					children: child_nodes,
+					binding_owner: None,
 				}
 			}
 			VNode::Element(ve) => {
@@ -1302,10 +1913,12 @@ mod browser {
 					let _ = el.append_child(&built.dom);
 					child_nodes.push(built);
 				}
+				let binding_owner = attach_browser_bindings(doc, &el, ve.bindings.as_deref());
 				BrowserNode {
 					dom: el.into(),
 					listeners,
 					children: child_nodes,
+					binding_owner,
 				}
 			}
 		}
@@ -1326,6 +1939,10 @@ mod browser {
 						&& area.value() != *val
 					{
 						area.set_value(val);
+					} else if let Some(select) = el.dyn_ref::<web_sys::HtmlSelectElement>()
+						&& select.value() != *val
+					{
+						select.set_value(val);
 					}
 				}
 				"checked" => {
@@ -1356,23 +1973,30 @@ mod browser {
 	#[derive(Default)]
 	struct Listeners {
 		/// Which listeners are attached, from [`listener_shape`].
-		shape: u16,
+		shape: u32,
 		state: Option<Rc<RefCell<Listening>>>,
 		handles: Vec<ListenerHandle>,
 	}
 
-	const PRESS: u16 = 1;
-	const FOCUS: u16 = 1 << 1;
-	const BLUR: u16 = 1 << 2;
-	const KEY: u16 = 1 << 3;
-	const TEXT_INPUT: u16 = 1 << 4;
-	const CONTROL_INPUT: u16 = 1 << 5;
-	const SCROLL: u16 = 1 << 6;
-	const LINK: u16 = 1 << 7;
-	const CUSTOM_CONTROL: u16 = 1 << 8;
-	const MODAL: u16 = 1 << 9;
-	const POPOVER: u16 = 1 << 10;
-	const FORM_SUBMIT: u16 = 1 << 11;
+	const PRESS: u32 = 1;
+	const FOCUS: u32 = 1 << 1;
+	const BLUR: u32 = 1 << 2;
+	const KEY: u32 = 1 << 3;
+	const TEXT_INPUT: u32 = 1 << 4;
+	const CONTROL_INPUT: u32 = 1 << 5;
+	const SCROLL: u32 = 1 << 6;
+	const LINK: u32 = 1 << 7;
+	const CUSTOM_CONTROL: u32 = 1 << 8;
+	const MODAL: u32 = 1 << 9;
+	const POPOVER: u32 = 1 << 10;
+	const FORM_SUBMIT: u32 = 1 << 11;
+	const SELECT_CHANGE: u32 = 1 << 12;
+	const FILE_CHANGE: u32 = 1 << 13;
+	const POINTER: u32 = 1 << 14;
+	const HOVER: u32 = 1 << 15;
+	const WHEEL: u32 = 1 << 16;
+	const CONTEXT_MENU: u32 = 1 << 17;
+	const LAYOUT: u32 = 1 << 18;
 
 	/// The listeners an element with `listening` needs, as bits: two
 	/// renders of the same shape keep the same listeners.
@@ -1381,7 +2005,7 @@ mod browser {
 		kind: Option<NativeKind>,
 		is_link: bool,
 		custom_control: bool,
-	) -> u16 {
+	) -> u32 {
 		let mut shape = 0;
 		if let Some(handlers) = &listening.handlers {
 			let has = |slot| handlers.iter().any(|h| h.event == slot);
@@ -1410,10 +2034,31 @@ mod browser {
 					shape |= CUSTOM_CONTROL;
 				}
 			}
+			if has(NativeEventSlot::Pointer) {
+				shape |= POINTER;
+			}
+			if has(NativeEventSlot::Hover) {
+				shape |= HOVER;
+			}
+			if has(NativeEventSlot::Wheel) {
+				shape |= WHEEL;
+			}
+			if has(NativeEventSlot::ContextMenu) {
+				shape |= CONTEXT_MENU;
+			}
+			if has(NativeEventSlot::Layout) {
+				shape |= LAYOUT;
+			}
 		}
 		if !listening.control_chain.is_empty() {
 			match kind {
-				Some(NativeKind::TextInput | NativeKind::TextArea | NativeKind::PasswordInput) => {
+				Some(
+					NativeKind::TextInput
+					| NativeKind::TextArea
+					| NativeKind::PasswordInput
+					| NativeKind::NumberInput
+					| NativeKind::ColorPicker,
+				) => {
 					shape |= TEXT_INPUT;
 				}
 				Some(
@@ -1422,6 +2067,8 @@ mod browser {
 					| NativeKind::Switch
 					| NativeKind::Slider,
 				) => shape |= CONTROL_INPUT,
+				Some(NativeKind::Select) => shape |= SELECT_CHANGE,
+				Some(NativeKind::FileInput) => shape |= FILE_CHANGE,
 				_ => {}
 			}
 		}
@@ -1540,8 +2187,241 @@ mod browser {
 				}),
 			);
 		}
+		if shape & (POINTER | HOVER | WHEEL | CONTEXT_MENU | LAYOUT) != 0 {
+			attach_interaction_listeners(&target, el, shape, &state, &mut attached);
+		}
+		if shape & (TEXT_INPUT | CONTROL_INPUT | SELECT_CHANGE | SCROLL | FORM_SUBMIT) != 0 {
+			attach_control_listeners(&target, shape, &state, &mut attached);
+		}
+		if shape & (MODAL | POPOVER) != 0 {
+			attach_overlay_listeners(&target, shape, &state, &mut attached);
+		}
+
+		Listeners {
+			shape,
+			state: Some(state),
+			handles: attached,
+		}
+	}
+
+	fn attach_interaction_listeners(
+		target: &web_sys::EventTarget,
+		el: &web_sys::Element,
+		shape: u32,
+		state: &Rc<RefCell<Listening>>,
+		attached: &mut Vec<ListenerHandle>,
+	) {
+		if shape & (POINTER | HOVER) != 0 {
+			attach_pointer_hover_listeners(target, el, shape, state, attached);
+		}
+		if shape & (WHEEL | CONTEXT_MENU | LAYOUT) != 0 {
+			attach_wheel_context_layout_listeners(target, el, shape, state, attached);
+		}
+	}
+
+	fn attach_pointer_hover_listeners(
+		target: &web_sys::EventTarget,
+		el: &web_sys::Element,
+		shape: u32,
+		state: &Rc<RefCell<Listening>>,
+		attached: &mut Vec<ListenerHandle>,
+	) {
+		let mut register = |event_type: &'static str, handler: Box<dyn FnMut(web_sys::Event)>| {
+			let closure = Closure::wrap(handler);
+			let _ = target
+				.add_event_listener_with_callback(event_type, closure.as_ref().unchecked_ref());
+			attached.push(ListenerHandle {
+				target: target.clone(),
+				event_type,
+				closure,
+			});
+		};
+		let handlers = |state: &Rc<RefCell<Listening>>| state.borrow().handlers.clone();
+
+		if shape & POINTER != 0 {
+			for (name, phase) in [
+				("pointerdown", leptoskit_native::PointerPhase::Down),
+				("pointermove", leptoskit_native::PointerPhase::Move),
+				("pointerup", leptoskit_native::PointerPhase::Up),
+				("pointercancel", leptoskit_native::PointerPhase::Cancel),
+			] {
+				let state = Rc::clone(state);
+				let element = el.clone();
+				register(
+					name,
+					Box::new(move |ev: web_sys::Event| {
+						let Some(h) = handlers(&state) else {
+							return;
+						};
+						let Ok(pe) = ev.dyn_into::<web_sys::PointerEvent>() else {
+							return;
+						};
+						let rect = element.get_bounding_client_rect();
+						let x = pe.client_x() as f32;
+						let y = pe.client_y() as f32;
+						let kind = match pe.pointer_type().as_str() {
+							"touch" => leptoskit_native::PointerKind::Touch,
+							"pen" => leptoskit_native::PointerKind::Pen,
+							_ => leptoskit_native::PointerKind::Mouse,
+						};
+						let native = NativeEvent::Pointer(leptoskit_native::PointerEvent {
+							phase,
+							x,
+							y,
+							local_x: x - rect.left() as f32,
+							local_y: y - rect.top() as f32,
+							pointer_id: u64::try_from(pe.pointer_id()).unwrap_or(0),
+							kind,
+							button: u8::try_from(pe.button()).unwrap_or(0),
+							pressure: pe.pressure(),
+						});
+						let _ = dispatch_native(&h, &native, pe.as_ref());
+					}),
+				);
+			}
+		}
+
+		if shape & HOVER != 0 {
+			for (name, entered) in [("pointerenter", true), ("pointerleave", false)] {
+				let state = Rc::clone(state);
+				register(
+					name,
+					Box::new(move |ev: web_sys::Event| {
+						if let Some(h) = handlers(&state) {
+							let _ = dispatch_native(&h, &NativeEvent::Hover { entered }, &ev);
+						}
+					}),
+				);
+			}
+		}
+	}
+
+	fn emit_layout_rect(el: &web_sys::Element, h: &[leptoskit_native::element::HandlerEntry]) {
+		let rect = el.get_bounding_client_rect();
+		let native = NativeEvent::Layout(leptoskit_native::LayoutRect {
+			x: rect.x() as f32,
+			y: rect.y() as f32,
+			width: rect.width() as f32,
+			height: rect.height() as f32,
+		});
+		for entry in h {
+			if entry.event.matches(&native) {
+				let _ = (entry.handler)(&native);
+			}
+		}
+	}
+
+	fn attach_wheel_context_layout_listeners(
+		target: &web_sys::EventTarget,
+		el: &web_sys::Element,
+		shape: u32,
+		state: &Rc<RefCell<Listening>>,
+		attached: &mut Vec<ListenerHandle>,
+	) {
+		let mut register = |event_type: &'static str, handler: Box<dyn FnMut(web_sys::Event)>| {
+			let closure = Closure::wrap(handler);
+			let _ = target
+				.add_event_listener_with_callback(event_type, closure.as_ref().unchecked_ref());
+			attached.push(ListenerHandle {
+				target: target.clone(),
+				event_type,
+				closure,
+			});
+		};
+		let handlers = |state: &Rc<RefCell<Listening>>| state.borrow().handlers.clone();
+
+		if shape & WHEEL != 0 {
+			let state = Rc::clone(state);
+			register(
+				"wheel",
+				Box::new(move |ev: web_sys::Event| {
+					let Some(h) = handlers(&state) else {
+						return;
+					};
+					let Ok(we) = ev.dyn_into::<web_sys::WheelEvent>() else {
+						return;
+					};
+					let native = NativeEvent::Wheel(leptoskit_native::WheelEvent {
+						delta_x: we.delta_x() as f32,
+						delta_y: we.delta_y() as f32,
+						ctrl: we.ctrl_key(),
+						shift: we.shift_key(),
+						alt: we.alt_key(),
+						meta: we.meta_key(),
+					});
+					if dispatch_native(&h, &native, we.as_ref()) == EventOutcome::Handled {
+						we.prevent_default();
+					}
+				}),
+			);
+		}
+
+		if shape & CONTEXT_MENU != 0 {
+			let state = Rc::clone(state);
+			register(
+				"contextmenu",
+				Box::new(move |ev: web_sys::Event| {
+					let Some(h) = handlers(&state) else {
+						return;
+					};
+					let Ok(me) = ev.dyn_into::<web_sys::MouseEvent>() else {
+						return;
+					};
+					let native = NativeEvent::ContextMenu {
+						x: me.client_x() as f32,
+						y: me.client_y() as f32,
+					};
+					if dispatch_native(&h, &native, me.as_ref()) == EventOutcome::Handled {
+						me.prevent_default();
+					}
+				}),
+			);
+		}
+
+		if shape & LAYOUT != 0 {
+			if let Some(h) = handlers(state) {
+				emit_layout_rect(el, &h);
+			}
+			if let Some(win) = web_sys::window() {
+				let win_target: web_sys::EventTarget = win.into();
+				let state = Rc::clone(state);
+				let element = el.clone();
+				let closure = Closure::wrap(Box::new(move |_ev: web_sys::Event| {
+					if let Some(h) = handlers(&state) {
+						emit_layout_rect(&element, &h);
+					}
+				}) as Box<dyn FnMut(web_sys::Event)>);
+				let _ = win_target
+					.add_event_listener_with_callback("resize", closure.as_ref().unchecked_ref());
+				attached.push(ListenerHandle {
+					target: win_target,
+					event_type: "resize",
+					closure,
+				});
+			}
+		}
+	}
+
+	fn attach_control_listeners(
+		target: &web_sys::EventTarget,
+		shape: u32,
+		state: &Rc<RefCell<Listening>>,
+		attached: &mut Vec<ListenerHandle>,
+	) {
+		let mut register = |event_type: &'static str, handler: Box<dyn FnMut(web_sys::Event)>| {
+			let closure = Closure::wrap(handler);
+			let _ = target
+				.add_event_listener_with_callback(event_type, closure.as_ref().unchecked_ref());
+			attached.push(ListenerHandle {
+				target: target.clone(),
+				event_type,
+				closure,
+			});
+		};
+		let handlers = |state: &Rc<RefCell<Listening>>| state.borrow().handlers.clone();
+
 		if shape & TEXT_INPUT != 0 {
-			let state = Rc::clone(&state);
+			let state = Rc::clone(state);
 			register(
 				"input",
 				Box::new(move |ev: web_sys::Event| {
@@ -1551,7 +2431,7 @@ mod browser {
 			);
 		}
 		if shape & CONTROL_INPUT != 0 {
-			let state = Rc::clone(&state);
+			let state = Rc::clone(state);
 			register(
 				"input",
 				Box::new(move |ev: web_sys::Event| {
@@ -1563,8 +2443,28 @@ mod browser {
 				}),
 			);
 		}
+		if shape & SELECT_CHANGE != 0 {
+			let state = Rc::clone(state);
+			register(
+				"change",
+				Box::new(move |ev: web_sys::Event| {
+					let chain = state.borrow().control_chain.clone();
+					handle_browser_select_change(&chain, &ev);
+				}),
+			);
+		}
+		if shape & FILE_CHANGE != 0 {
+			let state = Rc::clone(state);
+			register(
+				"change",
+				Box::new(move |ev: web_sys::Event| {
+					let chain = state.borrow().control_chain.clone();
+					handle_browser_file_change(&chain, &ev);
+				}),
+			);
+		}
 		if shape & SCROLL != 0 {
-			let state = Rc::clone(&state);
+			let state = Rc::clone(state);
 			register(
 				"scroll",
 				Box::new(move |ev: web_sys::Event| {
@@ -1591,7 +2491,7 @@ mod browser {
 			);
 		}
 		if shape & FORM_SUBMIT != 0 {
-			let state = Rc::clone(&state);
+			let state = Rc::clone(state);
 			register(
 				"submit",
 				Box::new(move |ev: web_sys::Event| {
@@ -1611,20 +2511,11 @@ mod browser {
 				}),
 			);
 		}
-		if shape & (MODAL | POPOVER) != 0 {
-			attach_overlay_listeners(&target, shape, &state, &mut attached);
-		}
-
-		Listeners {
-			shape,
-			state: Some(state),
-			handles: attached,
-		}
 	}
 
 	fn attach_overlay_listeners(
 		target: &web_sys::EventTarget,
-		shape: u16,
+		shape: u32,
 		state: &Rc<RefCell<Listening>>,
 		attached: &mut Vec<ListenerHandle>,
 	) {
@@ -1819,6 +2710,60 @@ mod browser {
 		ev.stop_propagation();
 	}
 
+	fn handle_browser_select_change(control_chain: &[Handlers], ev: &web_sys::Event) {
+		let Some(select) = ev
+			.target()
+			.and_then(|t| t.dyn_into::<web_sys::HtmlSelectElement>().ok())
+		else {
+			return;
+		};
+		let native = NativeEvent::Change {
+			value: select.value(),
+		};
+		for group in control_chain.iter().rev() {
+			if dispatch_native(group, &native, ev) == EventOutcome::Handled {
+				break;
+			}
+		}
+		if let Some(committed) = select.get_attribute("data-lk-value")
+			&& select.value() != committed
+		{
+			select.set_value(&committed);
+		}
+		ev.stop_propagation();
+	}
+
+	fn handle_browser_file_change(control_chain: &[Handlers], ev: &web_sys::Event) {
+		let Some(input) = ev
+			.target()
+			.and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok())
+		else {
+			return;
+		};
+		let value = if let Some(files) = input.files() {
+			let mut names = Vec::with_capacity(files.length() as usize);
+			for idx in 0..files.length() {
+				if let Some(file) = files.item(idx) {
+					names.push(file.name());
+				}
+			}
+			if names.is_empty() {
+				input.value()
+			} else {
+				names.join(", ")
+			}
+		} else {
+			input.value()
+		};
+		let native = NativeEvent::Change { value };
+		for group in control_chain.iter().rev() {
+			if dispatch_native(group, &native, ev) == EventOutcome::Handled {
+				break;
+			}
+		}
+		ev.stop_propagation();
+	}
+
 	fn dispatch_native(
 		handlers: &[leptoskit_native::element::HandlerEntry],
 		native: &NativeEvent,
@@ -1891,6 +2836,7 @@ mod browser {
 				new_control_chain,
 				new_scroll_chain,
 				new_slider,
+				new_bindings,
 				children: ops,
 			} => {
 				if let Some(el) = node.dom.dyn_ref::<web_sys::Element>() {
@@ -1923,6 +2869,11 @@ mod browser {
 							is_link,
 							custom_control,
 						);
+					}
+					if let Some(next_bindings) = new_bindings {
+						node.binding_owner = None;
+						node.binding_owner =
+							attach_browser_bindings(doc, el, next_bindings.as_deref());
 					}
 				}
 				if let (VNode::Element(old_e), VNode::Element(new_e)) = (old_vnode, new_vnode) {
@@ -2035,6 +2986,27 @@ mod browser {
 		*children = ordered;
 	}
 
+	fn hydrate_browser_children(
+		doc: &web_sys::Document,
+		container: &web_sys::Element,
+		expected: &[VNode],
+	) -> Vec<BrowserNode> {
+		let existing_children = collect_child_nodes(container);
+		let mut hydrated_children = Vec::with_capacity(expected.len());
+		for (idx, child) in expected.iter().enumerate() {
+			hydrated_children.push(hydrate_browser_node(
+				doc,
+				container,
+				existing_children.get(idx).cloned(),
+				child,
+			));
+		}
+		for extra in existing_children.into_iter().skip(expected.len()) {
+			let _ = container.remove_child(&extra);
+		}
+		hydrated_children
+	}
+
 	fn hydrate_browser_node(
 		doc: &web_sys::Document,
 		parent_dom: &web_sys::Node,
@@ -2051,6 +3023,56 @@ mod browser {
 						dom: existing,
 						listeners: Listeners::default(),
 						children: Vec::new(),
+						binding_owner: None,
+					};
+				}
+				VNode::RawHtml(expected)
+					if existing.node_type() == web_sys::Node::ELEMENT_NODE
+						&& existing
+							.dyn_ref::<web_sys::Element>()
+							.is_some_and(|el| el.tag_name().eq_ignore_ascii_case("span")) =>
+				{
+					let el = existing.unchecked_into::<web_sys::Element>();
+					if el.inner_html() != expected.as_str() {
+						el.set_inner_html(expected.as_str());
+					}
+					return BrowserNode {
+						dom: el.into(),
+						listeners: Listeners::default(),
+						children: Vec::new(),
+						binding_owner: None,
+					};
+				}
+				VNode::Fragment(children)
+					if existing.node_type() == web_sys::Node::ELEMENT_NODE
+						&& existing
+							.dyn_ref::<web_sys::Element>()
+							.is_some_and(|el| el.tag_name().eq_ignore_ascii_case("div")) =>
+				{
+					let el = existing.unchecked_into::<web_sys::Element>();
+					let hydrated_children = hydrate_browser_children(doc, &el, children);
+					return BrowserNode {
+						dom: el.into(),
+						listeners: Listeners::default(),
+						children: hydrated_children,
+						binding_owner: None,
+					};
+				}
+				VNode::Island(island)
+					if existing.node_type() == web_sys::Node::ELEMENT_NODE
+						&& existing.dyn_ref::<web_sys::Element>().is_some_and(|el| {
+							el.tag_name().eq_ignore_ascii_case("lk-island")
+								&& el.get_attribute("data-lk-island").as_deref()
+									== Some(island.name.as_str())
+						}) =>
+				{
+					let el = existing.unchecked_into::<web_sys::Element>();
+					let hydrated_children = hydrate_browser_children(doc, &el, &island.children);
+					return BrowserNode {
+						dom: el.into(),
+						listeners: Listeners::default(),
+						children: hydrated_children,
+						binding_owner: None,
 					};
 				}
 				VNode::Element(ve)
@@ -2068,23 +3090,22 @@ mod browser {
 						ve.is_link,
 						ve.is_custom_control,
 					);
-					let existing_children = collect_child_nodes(&el);
-					let mut hydrated_children = Vec::with_capacity(ve.children.len());
-					for (idx, child) in ve.children.iter().enumerate() {
-						hydrated_children.push(hydrate_browser_node(
-							doc,
-							&el,
-							existing_children.get(idx).cloned(),
-							child,
-						));
-					}
-					for extra in existing_children.into_iter().skip(ve.children.len()) {
-						let _ = el.remove_child(&extra);
-					}
+					let hydrated_children = if ve.children.len() == 1
+						&& let Some(VNode::RawHtml(raw)) = ve.children.first()
+					{
+						if el.inner_html() != raw.as_str() {
+							el.set_inner_html(raw.as_str());
+						}
+						Vec::new()
+					} else {
+						hydrate_browser_children(doc, &el, &ve.children)
+					};
+					let binding_owner = attach_browser_bindings(doc, &el, ve.bindings.as_deref());
 					return BrowserNode {
 						dom: el.into(),
 						listeners,
 						children: hydrated_children,
+						binding_owner,
 					};
 				}
 				_ => {
@@ -2438,3 +3459,5 @@ pub use browser::mount_html_to_body;
 pub use browser::mount_to;
 #[cfg(all(target_arch = "wasm32", feature = "csr"))]
 pub use browser::mount_to_body;
+#[cfg(all(target_arch = "wasm32", feature = "csr"))]
+pub(crate) use browser::sync_island_stylesheet;

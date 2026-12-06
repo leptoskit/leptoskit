@@ -51,6 +51,7 @@ mod application {
 		}
 
 		super::generated::configure(&mut app);
+		app.set_dark_mode(WindowsWindow::is_dark_mode());
 		let (width, height) = window.client_size()?;
 		app.start(width, height)?;
 

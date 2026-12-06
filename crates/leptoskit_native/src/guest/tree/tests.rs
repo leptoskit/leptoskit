@@ -575,11 +575,89 @@ fn event_payloads_decode_unicode_controls_and_reject_malformed_values() {
 		(6, br#"{"checked":"false"}"#),
 		(7, br#"{"value":1e999}"#),
 		(10, b""),
+		(10, br#"{"phase":"Down","kind":"Mouse","x":1e999,"y":0,"local_x":0,"local_y":0,"pointer_id":1,"button":0,"pressure":0}"#),
+		(11, br#"{"entered":"yes"}"#),
+		(12, br#"{"delta_x":1e999,"delta_y":0,"ctrl":false,"alt":false,"shift":false,"meta":false}"#),
+		(13, br#"{"x":0}"#),
+		(14, br#"{"x":0,"y":0,"width":1e999,"height":10}"#),
+		(15, br#"{"recognizer_id":0}"#),
+		(16, b""),
 	] {
-		assert!(decode_event(kind, payload).is_none());
+		assert!(decode_event(kind, payload).is_none(), "kind={kind}");
 	}
 
 	assert_eq!(decode_event(9, b""), Some(NativeEvent::Dismiss));
+	assert_eq!(
+		decode_event(
+			10,
+			br#"{"phase":"Down","x":10.5,"y":20.0,"local_x":5.0,"local_y":6.0,"pointer_id":2,"kind":"Touch","button":0,"pressure":0.75}"#,
+		),
+		Some(NativeEvent::Pointer(crate::PointerEvent {
+			phase: crate::PointerPhase::Down,
+			x: 10.5,
+			y: 20.0,
+			local_x: 5.0,
+			local_y: 6.0,
+			pointer_id: 2,
+			kind: crate::PointerKind::Touch,
+			button: 0,
+			pressure: 0.75,
+		}))
+	);
+	assert_eq!(
+		decode_event(11, br#"{"entered":true}"#),
+		Some(NativeEvent::Hover { entered: true })
+	);
+	assert_eq!(
+		decode_event(
+			12,
+			br#"{"delta_x":-4.0,"delta_y":12.5,"ctrl":true,"alt":false,"shift":false,"meta":false}"#,
+		),
+		Some(NativeEvent::Wheel(crate::WheelEvent {
+			delta_x: -4.0,
+			delta_y: 12.5,
+			ctrl: true,
+			alt: false,
+			shift: false,
+			meta: false,
+		}))
+	);
+	assert_eq!(
+		decode_event(13, br#"{"x":14.0,"y":28.5}"#),
+		Some(NativeEvent::ContextMenu { x: 14.0, y: 28.5 })
+	);
+	assert_eq!(
+		decode_event(14, br#"{"x":1.0,"y":2.0,"width":100.0,"height":50.0}"#),
+		Some(NativeEvent::Layout(crate::LayoutRect {
+			x: 1.0,
+			y: 2.0,
+			width: 100.0,
+			height: 50.0,
+		}))
+	);
+	assert_eq!(
+		decode_event(
+			15,
+			br#"{"recognizer_id":3,"event":{"state":"Began","x":1.0,"y":2.0,"translation_x":3.0,"translation_y":4.0,"velocity_x":5.0,"velocity_y":6.0,"scale":1.0,"rotation":0.0,"pointers":1,"pointer":7,"kind":"Mouse"}}"#,
+		),
+		Some(NativeEvent::Gesture(crate::GestureCallbackEvent {
+			recognizer_id: 3,
+			event: crate::GestureEvent {
+				state: crate::GestureState::Began,
+				x: 1.0,
+				y: 2.0,
+				translation_x: 3.0,
+				translation_y: 4.0,
+				velocity_x: 5.0,
+				velocity_y: 6.0,
+				scale: 1.0,
+				rotation: 0.0,
+				pointers: 1,
+				pointer: 7,
+				kind: crate::PointerKind::Mouse,
+			},
+		}))
+	);
 }
 
 #[test]
@@ -1075,11 +1153,7 @@ fn a_list_region_replaces_its_rows_and_leaves_the_rest_of_the_screen() {
 	tree.update(
 		Element::view().children([
 			Element::text("static"),
-			crate::reactive::For(
-				move || items.get(),
-				Clone::clone,
-				|item| Element::text(item),
-			),
+			crate::reactive::For(move || items.get(), Clone::clone, Element::text),
 		]),
 		&mut host,
 	);

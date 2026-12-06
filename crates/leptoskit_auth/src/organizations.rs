@@ -48,6 +48,10 @@ pub use scim::ScimRequest;
 #[cfg(feature = "scim")]
 pub use scim::ScimResponse;
 #[cfg(feature = "organizations")]
+mod operate;
+#[cfg(feature = "organizations")]
+mod policy;
+#[cfg(feature = "organizations")]
 mod setup;
 #[cfg(all(feature = "organizations", feature = "oauth"))]
 #[cfg_attr(
@@ -447,8 +451,9 @@ pub enum Leaving {
 /// person why. Register one with
 /// [`AuthBuilder::on_organization`](crate::AuthBuilder::on_organization).
 ///
-/// `actor` is the account making the change, or `None` when an identity
-/// provider or directory makes it. Changes the app makes in its own
+/// `actor` is the account making the change, an operator's included, or
+/// `None` when an identity provider, a directory, or the platform hosting
+/// the app makes it. Changes the app makes in its own
 /// tables don't come through here, and merging accounts, which moves
 /// memberships, is [`OnMerge`](crate::OnMerge)'s.
 ///
@@ -516,6 +521,7 @@ mod server {
 	use super::slug_from;
 	use crate::ADMIN_ROLE;
 	use crate::Account;
+	use crate::AccountOrganization;
 	use crate::ActiveOrganization;
 	use crate::Auth;
 	use crate::AuthError;
@@ -679,6 +685,9 @@ mod server {
 					name,
 					image_url: None,
 					created_by: Some(owner),
+					require_sso: false,
+					require_second_step: false,
+					session_hours: None,
 				}
 				.insert(&tx)
 				.await
@@ -793,7 +802,36 @@ mod server {
 				.collect())
 		}
 
-		/// `organization`, as `me` sees it.
+		/// The organizations `me` is in, as [`Auth::organizations_of`] lists
+		/// them, with what their session lacks to work in each.
+		///
+		/// # Errors
+		///
+		/// As [`Auth::organizations_of`].
+		pub async fn my_organizations(&self, me: &SignedIn) -> Result<Vec<OrganizationInfo>> {
+			let mut list = self.organizations_of(me.account).await?;
+			let ids: Vec<Id<Organization>> = list.iter().map(|info| info.id).collect();
+			let asking = Organization::query()
+				.filter(|row| {
+					row.id.in_list(ids)
+						& (row.require_sso.eq(true)
+							| row.require_second_step.eq(true)
+							| row.session_hours.is_not_null())
+				})
+				.all(&self.inner.db)
+				.await?;
+
+			for row in &asking {
+				if let Some(info) = list.iter_mut().find(|info| info.id == row.id) {
+					info.needs = self.need(me, row, &info.role).await?;
+				}
+			}
+
+			Ok(list)
+		}
+
+		/// `organization`, as `me` sees it, with what their session lacks to
+		/// work in it, if anything.
 		///
 		/// # Errors
 		///
@@ -807,7 +845,30 @@ mod server {
 			let options = self.organization_options()?;
 			let (row, membership) = self.membership_of(me.account, organization).await?;
 			let count = self.member_count(organization).await?;
-			Ok(info(options, &row, &membership, count))
+			let mut info = info(options, &row, &membership, count);
+			info.needs = self.need(me, &row, &membership.role).await?;
+			Ok(info)
+		}
+
+		/// `me`'s membership of `organization`, when their session meets its
+		/// policy.
+		///
+		/// # Errors
+		///
+		/// [`AuthError::NotFound`] when they aren't in it;
+		/// [`AuthError::OrganizationPolicy`] when the session doesn't meet
+		/// its policy; when the database fails.
+		pub(super) async fn membership_for(
+			&self,
+			me: &SignedIn,
+			organization: Id<Organization>,
+		) -> Result<(Organization, Membership)> {
+			let (row, membership) = self.membership_of(me.account, organization).await?;
+
+			match self.need(me, &row, &membership.role).await? {
+				Some(need) => Err(AuthError::OrganizationPolicy(need)),
+				None => Ok((row, membership)),
+			}
 		}
 
 		/// `account`'s role in `organization`, or `None` when they aren't in
@@ -871,7 +932,7 @@ mod server {
 			changes: &UpdateOrganization,
 		) -> Result<OrganizationInfo> {
 			let options = self.organization_options()?;
-			let (row, membership) = self.membership_of(me.account, organization).await?;
+			let (row, membership) = self.membership_for(me, organization).await?;
 			permit(options, &membership, UPDATE_ORGANIZATION)?;
 			let name = changes.name.as_deref().map(checked_name).transpose()?;
 			let slug = changes.slug.as_deref().map(checked_slug).transpose()?;
@@ -936,7 +997,7 @@ mod server {
 			request: &RequestInfo,
 		) -> Result<()> {
 			self.organization_options()?;
-			let (row, membership) = self.membership_of(me.account, organization).await?;
+			let (row, membership) = self.membership_for(me, organization).await?;
 
 			if membership.role != OWNER_ROLE {
 				return Err(AuthError::organization_refused(
@@ -945,24 +1006,31 @@ mod server {
 			}
 
 			self.require_fresh(&self.inner.db, me).await?;
+			self.delete_organization_by(&row, Some(me.account), request)
+				.await
+		}
+
+		/// Deletes `organization` for `actor`, once the app's hook agrees.
+		pub(super) async fn delete_organization_by(
+			&self,
+			organization: &Organization,
+			actor: Option<Id<Account>>,
+			request: &RequestInfo,
+		) -> Result<()> {
+			let id = organization.id;
 			let tx = self.inner.db.begin().await?;
 			let result = async {
-				self.changing(
-					&tx,
-					organization,
-					Some(me.account),
-					OrganizationChange::Delete,
-				)
-				.await?;
+				self.changing(&tx, id, actor, OrganizationChange::Delete)
+					.await?;
 				Organization::query()
-					.filter(|update| update.id.eq(organization))
+					.filter(|update| update.id.eq(id))
 					.delete(&tx)
 					.await?;
 				self.record(
 					&tx,
-					Some(me.account),
+					actor,
 					EventKind::OrganizationDeleted,
-					Some(&row.name),
+					Some(&organization.name),
 					request,
 				)
 				.await
@@ -984,8 +1052,18 @@ mod server {
 			organization: Id<Organization>,
 		) -> Result<Vec<MemberInfo>> {
 			let options = self.organization_options()?;
-			let (_, membership) = self.membership_of(me.account, organization).await?;
+			let (_, membership) = self.membership_for(me, organization).await?;
 			permit(options, &membership, READ_MEMBERS)?;
+			self.members_of(organization, Some(me.account)).await
+		}
+
+		/// Who's in `organization`, as [`Auth::members`] lists them, `you`
+		/// marking `you`.
+		pub(super) async fn members_of(
+			&self,
+			organization: Id<Organization>,
+			you: Option<Id<Account>>,
+		) -> Result<Vec<MemberInfo>> {
 			let db = &self.inner.db;
 			let mut members = Membership::query()
 				.filter(|row| row.organization_id.eq(organization))
@@ -1008,7 +1086,7 @@ mod server {
 						.iter()
 						.find(|email| email.account_id == member.account_id)
 						.map(|email| email.address.clone()),
-					you: member.account_id == me.account,
+					you: Some(member.account_id) == you,
 					role: member.role,
 					joined_at: member.created_at,
 				})
@@ -1042,7 +1120,7 @@ mod server {
 				));
 			}
 
-			let (row, mine) = self.membership_of(me.account, organization).await?;
+			let (row, mine) = self.membership_for(me, organization).await?;
 			permit(options, &mine, MANAGE_MEMBERS)?;
 			let (_, theirs) = self.membership_of(account, organization).await?;
 			let touches_owner = theirs.role == OWNER_ROLE || role == OWNER_ROLE;
@@ -1053,20 +1131,36 @@ mod server {
 				));
 			}
 
+			self.change_role(&row, &theirs, role, Some(me.account), request)
+				.await?;
+			self.member(me, organization, account).await
+		}
+
+		/// Gives `theirs`'s holder `role` in `organization`, for `actor`,
+		/// unless they have it: the last owner keeps theirs.
+		pub(super) async fn change_role(
+			&self,
+			organization: &Organization,
+			theirs: &Membership,
+			role: &str,
+			actor: Option<Id<Account>>,
+			request: &RequestInfo,
+		) -> Result<()> {
 			if theirs.role == role {
-				return self.member(me, organization, account).await;
+				return Ok(());
 			}
 
+			let account = theirs.account_id;
 			let tx = self.inner.db.begin().await?;
 			let result = async {
 				if theirs.role == OWNER_ROLE {
-					require_another_owner(&tx, organization, account).await?;
+					require_another_owner(&tx, organization.id, account).await?;
 				}
 
 				self.changing(
 					&tx,
-					organization,
-					Some(me.account),
+					organization.id,
+					actor,
 					OrganizationChange::Role {
 						account,
 						from: &theirs.role,
@@ -1079,7 +1173,7 @@ mod server {
 					.set(|update| update.role, role.to_owned())
 					.run(&tx)
 					.await?;
-				let detail = format!("{}: {role}", row.name);
+				let detail = format!("{}: {role}", organization.name);
 				self.record(
 					&tx,
 					Some(account),
@@ -1090,8 +1184,7 @@ mod server {
 				.await
 			}
 			.await;
-			finish(tx, result).await?;
-			self.member(me, organization, account).await
+			finish(tx, result).await
 		}
 
 		/// One member, as [`Auth::members`] lists them.
@@ -1127,7 +1220,7 @@ mod server {
 			}
 
 			let options = self.organization_options()?;
-			let (row, mine) = self.membership_of(me.account, organization).await?;
+			let (row, mine) = self.membership_for(me, organization).await?;
 			permit(options, &mine, MANAGE_MEMBERS)?;
 			let (_, theirs) = self.membership_of(account, organization).await?;
 
@@ -1137,18 +1230,36 @@ mod server {
 				));
 			}
 
+			self.remove_from(&row, &theirs, Some(me.account), request)
+				.await
+		}
+
+		/// Takes `theirs`'s holder out of `organization`, for `actor`: the
+		/// last owner stays.
+		pub(super) async fn remove_from(
+			&self,
+			organization: &Organization,
+			theirs: &Membership,
+			actor: Option<Id<Account>>,
+			request: &RequestInfo,
+		) -> Result<()> {
+			let account = theirs.account_id;
 			let tx = self.inner.db.begin().await?;
 			let result = async {
-				self.end_membership(&tx, &theirs, Leaving::Removed, Some(me.account))
+				if theirs.role == OWNER_ROLE {
+					require_another_owner(&tx, organization.id, account).await?;
+				}
+
+				self.end_membership(&tx, theirs, Leaving::Removed, actor)
 					.await?;
 				// Their address may be at one of its domains: it stops
 				// offering the organization to them, until an invitation.
-				super::rows::turn_away(&tx, organization, account).await?;
+				super::rows::turn_away(&tx, organization.id, account).await?;
 				self.record(
 					&tx,
 					Some(account),
 					EventKind::OrganizationRemoved,
-					Some(&row.name),
+					Some(&organization.name),
 					request,
 				)
 				.await
@@ -1236,7 +1347,7 @@ mod server {
 			}
 
 			let db = &self.inner.db;
-			let (row, mine) = self.membership_of(me.account, organization).await?;
+			let (row, mine) = self.membership_for(me, organization).await?;
 			permit(options, &mine, MANAGE_MEMBERS)?;
 
 			if role == OWNER_ROLE && mine.role != OWNER_ROLE {
@@ -1366,8 +1477,17 @@ mod server {
 			organization: Id<Organization>,
 		) -> Result<Vec<InvitationInfo>> {
 			let options = self.organization_options()?;
-			let (_, mine) = self.membership_of(me.account, organization).await?;
+			let (_, mine) = self.membership_for(me, organization).await?;
 			permit(options, &mine, MANAGE_MEMBERS)?;
+			self.invitations_to(organization).await
+		}
+
+		/// The invitations to `organization` still waiting, as
+		/// [`Auth::invitations`] lists them.
+		pub(super) async fn invitations_to(
+			&self,
+			organization: Id<Organization>,
+		) -> Result<Vec<InvitationInfo>> {
 			let db = &self.inner.db;
 			let now = leptoskit_db::now();
 			let invitations = Invitation::query()
@@ -1415,7 +1535,7 @@ mod server {
 			invitation: Id<Invitation>,
 		) -> Result<()> {
 			let options = self.organization_options()?;
-			let (_, mine) = self.membership_of(me.account, organization).await?;
+			let (_, mine) = self.membership_for(me, organization).await?;
 			permit(options, &mine, MANAGE_MEMBERS)?;
 			let closed = Invitation::update()
 				.filter(|row| {
@@ -1632,8 +1752,22 @@ mod server {
 			}
 			.await;
 			finish(tx, result).await?;
-			self.choose_organization(me, Some(organization)).await?;
+			self.enter(me, organization).await?;
 			self.organization(me, organization).await
+		}
+
+		/// Has `me`'s session work in `organization`, which they just
+		/// joined, when it meets its policy; otherwise the organization they
+		/// see says what it asks.
+		pub(super) async fn enter(
+			&self,
+			me: &SignedIn,
+			organization: Id<Organization>,
+		) -> Result<()> {
+			match self.choose_organization(me, Some(organization)).await {
+				Ok(_) | Err(AuthError::OrganizationPolicy(_)) => Ok(()),
+				Err(error) => Err(error),
+			}
 		}
 
 		/// `invitations`, as their invitee sees them.
@@ -1680,15 +1814,22 @@ mod server {
 		///
 		/// # Errors
 		///
-		/// [`AuthError::NotFound`] when they aren't in it; when the database
-		/// fails.
+		/// [`AuthError::NotFound`] when they aren't in it;
+		/// [`AuthError::OrganizationPolicy`] when the session doesn't meet
+		/// its policy; when the database fails.
 		pub async fn choose_organization(
 			&self,
 			me: &SignedIn,
 			organization: Option<Id<Organization>>,
 		) -> Result<Option<ActiveOrganization>> {
 			let active = if let Some(organization) = organization {
-				Some(self.organization(me, organization).await?)
+				let info = self.organization(me, organization).await?;
+
+				if let Some(need) = info.needs {
+					return Err(AuthError::OrganizationPolicy(need));
+				}
+
+				Some(info)
 			} else {
 				self.organization_options()?;
 				None
@@ -1702,7 +1843,7 @@ mod server {
 		}
 
 		/// The organization `me`'s session works in, while they're still in
-		/// it.
+		/// it and the session meets its policy.
 		///
 		/// # Errors
 		///
@@ -1723,8 +1864,8 @@ mod server {
 			};
 
 			match self.organization(me, organization).await {
-				Ok(info) => Ok(Some(info.into())),
-				Err(AuthError::NotFound) => Ok(None),
+				Ok(info) if info.needs.is_none() => Ok(Some(info.into())),
+				Ok(_) | Err(AuthError::NotFound) => Ok(None),
 				Err(error) => Err(error),
 			}
 		}
@@ -1756,8 +1897,9 @@ mod server {
 			Ok(member.then_some(organization))
 		}
 
-		/// Has a new session work in `organization`, while its account is in
-		/// it.
+		/// Has a new session that signed in through `organization`'s single
+		/// sign-on work in it, while its account is in it, which its policy
+		/// may ask for.
 		pub(crate) async fn work_in(
 			&self,
 			tx: &Tx,
@@ -1779,9 +1921,11 @@ mod server {
 			Session::update()
 				.filter(|row| row.id.eq(sign_in.session.id))
 				.set(|row| row.organization_id, Some(organization))
+				.set(|row| row.sso_organization_id, Some(organization))
 				.run(tx)
 				.await?;
 			sign_in.session.organization_id = Some(organization);
+			sign_in.session.sso_organization_id = Some(organization);
 			Ok(())
 		}
 
@@ -1801,6 +1945,48 @@ mod server {
 				.await?
 				.ok_or(AuthError::NotFound)?;
 			Ok((row, membership))
+		}
+
+		/// The organizations `account` is in, the oldest membership first,
+		/// as an operator sees them: none when the app has none.
+		pub(crate) async fn account_organizations(
+			&self,
+			account: Id<Account>,
+		) -> Result<Vec<AccountOrganization>> {
+			if !self.has_organizations() {
+				return Ok(Vec::new());
+			}
+
+			let db = &self.inner.db;
+			let memberships = Membership::query()
+				.filter(|row| row.account_id.eq(account))
+				.order_by(|row| row.created_at.asc())
+				.all(db)
+				.await?;
+			let ids: Vec<Id<Organization>> = memberships
+				.iter()
+				.map(|membership| membership.organization_id)
+				.collect();
+			let organizations = Organization::query()
+				.filter(|row| row.id.in_list(ids))
+				.all(db)
+				.await?;
+
+			Ok(memberships
+				.into_iter()
+				.filter_map(|membership| {
+					let organization = organizations
+						.iter()
+						.find(|row| row.id == membership.organization_id)?;
+					Some(AccountOrganization {
+						id: organization.id,
+						slug: organization.slug.clone(),
+						name: organization.name.clone(),
+						role: membership.role,
+						joined_at: membership.created_at,
+					})
+				})
+				.collect())
 		}
 
 		/// How many people are in `organization`.
@@ -1922,6 +2108,7 @@ mod server {
 			role: membership.role.clone(),
 			members,
 			created_at: organization.created_at,
+			needs: None,
 		}
 	}
 

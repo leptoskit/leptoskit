@@ -10,6 +10,7 @@
 use std::sync::Arc;
 
 use leptoskit::auth::ActiveOrganization;
+use leptoskit::auth::AuthSummary;
 use leptoskit::auth::ErrorResponse;
 use leptoskit::auth::Organization;
 use leptoskit::auth::ProviderInfo;
@@ -42,6 +43,7 @@ use leptoskit::rpc::client::Args;
 use leptoskit::rpc::client::action_scope;
 use leptoskit::rpc::client::mutation_scope;
 use leptoskit::rpc::client::query_scope;
+use leptoskit_cloud::access::Permission;
 use leptoskit_cloud::account::CreateOrganization;
 use leptoskit_cloud::account::JoinWaitlist;
 use leptoskit_cloud::account::OrganizationSummary;
@@ -62,6 +64,7 @@ use leptoskit_cloud::billing::Subscription;
 use leptoskit_cloud::billing::SubscriptionSummary;
 use leptoskit_cloud::billing::Usage;
 use leptoskit_cloud::billing::UsageReport;
+use leptoskit_cloud::deployments::EnvironmentStatus;
 use leptoskit_cloud::operator::AdmitFromWaitlist;
 use leptoskit_cloud::operator::CloudInviteSummary;
 use leptoskit_cloud::operator::CloudInvites;
@@ -74,6 +77,8 @@ use leptoskit_cloud::operator::RevokeCloudInvite;
 use leptoskit_cloud::operator::RevokePlanGrant;
 use leptoskit_cloud::operator::Waitlist;
 use leptoskit_cloud::operator::WaitlistEntrySummary;
+use leptoskit_cloud::projects;
+use leptoskit_cloud::projects::ProjectDetail;
 use leptoskit_cloud::projects::ProjectSummary;
 use leptoskit_cloud::projects::Projects;
 use uuid::Uuid;
@@ -624,6 +629,84 @@ pub fn plans_changed(client: &QueryClient) -> impl Future<Output = ()> + Send + 
 		.into_future()
 }
 
+/// The project and the environment in the address, for their pages: both
+/// keyed by the route alone.
+fn place(
+	navigation: &Navigation,
+) -> (
+	QueryHandle<ProjectDetail, FnError>,
+	QueryHandle<EnvironmentStatus, FnError>,
+) {
+	let project = use_query_with(
+		query_scope::<projects::Project>(),
+		{
+			let navigation = navigation.clone();
+			move || {
+				project_in(&navigation.current()).map(|(organization, slug)| {
+					Args::new(projects::Project {
+						organization: organization.to_owned(),
+						slug: slug.to_owned(),
+					})
+				})
+			}
+		},
+		QueryObserverOptions::default(),
+	);
+	let environment = use_query_with(
+		query_scope::<projects::EnvironmentStatus>(),
+		{
+			let navigation = navigation.clone();
+			move || {
+				environment_in(&navigation.current()).map(|(organization, project, environment)| {
+					Args::new(projects::EnvironmentStatus {
+						organization: organization.to_owned(),
+						project: project.to_owned(),
+						environment: environment.to_owned(),
+					})
+				})
+			}
+		},
+		QueryObserverOptions::default(),
+	);
+
+	(project, environment)
+}
+
+/// The environment overview's sum of the app's users: asked on
+/// `/<org>/<project>/<env>` once the page is live, the person's role there
+/// sees the app's users (`view_users`), and the cluster says something has
+/// shipped, since until then there's no app to ask.
+fn app_summary(
+	navigation: &Navigation,
+	mounted: RwSignal<bool>,
+	whoami: QueryHandle<WhoAmI, FnError>,
+	environment: QueryHandle<EnvironmentStatus, FnError>,
+) -> QueryHandle<AuthSummary, ErrorResponse> {
+	let navigation = navigation.clone();
+
+	use_query_with(
+		leptoskit::auth::client::operator_summary(),
+		move || {
+			let Route::OrgProjectEnv(route) = navigation.current() else {
+				return None;
+			};
+			let sees_users = whoami.with_data(|me| {
+				me.organizations.iter().any(|organization| {
+					organization.slug == route.org
+						&& organization.role.allows(Permission::ViewUsers)
+				})
+			});
+			let shipped = environment
+				.with_data(|status| status.environment == route.env && status.hostname.is_some());
+
+			(mounted.get() && sees_users == Some(true) && shipped == Some(true)).then(|| {
+				leptoskit_cloud::users::operator_routes(&route.org, &route.project, &route.env)
+			})
+		},
+		QueryObserverOptions::default(),
+	)
+}
+
 impl SignInFlow {
 	fn new() -> Self {
 		Self {
@@ -748,10 +831,10 @@ impl UsernameState {
 /// `whoami` and the organisations at once, so the rail, its links and the
 /// projects it asks for name the new slug, and a billing page's typed state
 /// that belonged to the old slug moves with it (`billing_owner`). What the
-/// console holds under the old slug (projects and billing) is dropped, and
-/// any fetch of it stopped, so no request names the old slug again. Then it
-/// asks again for the person, their organisations and the projects, without
-/// waiting.
+/// console holds under the old slug (projects, a project and its
+/// environment's status, and billing) is dropped, and any fetch of it
+/// stopped, so no request names the old slug again. Then it asks again for
+/// the person, their organisations and the projects, without waiting.
 pub fn organization_renamed(
 	client: &QueryClient,
 	old: &str,
@@ -797,6 +880,14 @@ pub fn organization_renamed(
 			let old = old.to_owned();
 			move |args: &Args<Projects>| args.get().organization == old
 		}),
+		QueryFilter::keys_where(&query_scope::<projects::Project>(), {
+			let old = old.to_owned();
+			move |args: &Args<projects::Project>| args.get().organization == old
+		}),
+		QueryFilter::keys_where(&query_scope::<projects::EnvironmentStatus>(), {
+			let old = old.to_owned();
+			move |args: &Args<projects::EnvironmentStatus>| args.get().organization == old
+		}),
 		QueryFilter::keys_where(&query_scope::<Subscription>(), {
 			let old = old.to_owned();
 			move |args: &Args<Subscription>| args.get().organization == old
@@ -815,6 +906,8 @@ pub fn organization_renamed(
 	drop(client.invalidate_scope(&query_scope::<Whoami>()));
 	drop(client.invalidate_scope(&query_scope::<Organizations>()));
 	drop(client.invalidate_scope(&query_scope::<Projects>()));
+	drop(client.invalidate_scope(&query_scope::<projects::Project>()));
+	drop(client.invalidate_scope(&query_scope::<projects::EnvironmentStatus>()));
 }
 
 impl AccountState {
@@ -862,6 +955,14 @@ pub struct Console {
 	pub organizations: QueryHandle<Vec<OrganizationSummary>, FnError>,
 	/// The projects of the organisation on screen.
 	pub projects: QueryHandle<Vec<ProjectSummary>, FnError>,
+	/// The project on screen, with its environments.
+	pub project: QueryHandle<ProjectDetail, FnError>,
+	/// What the environment on screen runs, as its cluster last said.
+	pub environment: QueryHandle<EnvironmentStatus, FnError>,
+	/// The app's users in sum, for the environment's overview: asked
+	/// through the cloud's operator routes once something has shipped, and
+	/// only for those who see the app's users.
+	pub app_summary: QueryHandle<AuthSummary, ErrorResponse>,
 	/// The sign-in sheets.
 	pub sign_in: SignInFlow,
 	/// The device sheet.
@@ -902,6 +1003,7 @@ pub struct Console {
 	pub copied: RwSignal<Option<String>>,
 	services: StoredValue<Services>,
 	host: StoredValue<String>,
+	navigation: StoredValue<Navigation>,
 }
 
 impl Console {
@@ -917,11 +1019,13 @@ impl Console {
 	/// once that answer arrives, and may finish the page before that query
 	/// does. So every key here comes from the route alone, and the console
 	/// is made after the page's `Suspense` has taken its own number
-	/// (`app::App`). The one exception, the projects of the person's own
-	/// organisation, waits on `whoami`: it's made last, and asked only once
-	/// the page is live, so the server's page and the browser's first render
-	/// both go without it. A query a signed-out visit starts fails quietly:
-	/// the frame follows the session.
+	/// (`app::App`). The exceptions wait on other answers: the projects of
+	/// the person's own organisation and the operator screen's reads on
+	/// `whoami`, and the app's users in sum on `whoami` and the environment's
+	/// status. They're made last, and asked only once the page is live, so
+	/// the server's page and the browser's first render both go without
+	/// them. A query a signed-out visit starts fails quietly: the frame
+	/// follows the session.
 	pub fn new(navigation: &Navigation, services: Services, host: String) -> Self {
 		let mounted = RwSignal::new(Owner::current_shared_context().is_none());
 		let session = use_query_with(
@@ -975,6 +1079,7 @@ impl Console {
 			},
 			QueryObserverOptions::default(),
 		);
+		let (project, environment) = place(navigation);
 		let device = DeviceFlow::new(navigation);
 		let account = AccountState::new();
 		let billing = BillingState::new(navigation);
@@ -996,6 +1101,12 @@ impl Console {
 						Route::Org(route) => route.org,
 						Route::OrgBilling(route) => route.org,
 						Route::OrgSettings(route) => route.org,
+						Route::OrgProject(route) => route.org,
+						Route::OrgProjectEnv(route) => route.org,
+						Route::EnvUsers(route) => route.org,
+						Route::EnvUser(route) => route.org,
+						Route::EnvOrganizations(route) => route.org,
+						Route::EnvOrganization(route) => route.org,
 						Route::Home
 						| Route::SignIn(_)
 						| Route::SignInEmail(_)
@@ -1028,6 +1139,9 @@ impl Console {
 		// The operator screen's reads wait on `whoami` too, so they come
 		// last.
 		let operator = OperatorState::new(navigation, mounted, whoami);
+		// The app's users in sum wait on `whoami` and the environment's
+		// status, so they're made after everything else.
+		let app_summary = app_summary(navigation, mounted, whoami, environment);
 
 		Self {
 			session,
@@ -1038,6 +1152,9 @@ impl Console {
 			whoami,
 			organizations,
 			projects,
+			project,
+			environment,
+			app_summary,
 			sign_in,
 			device,
 			invite,
@@ -1057,6 +1174,7 @@ impl Console {
 			copied: RwSignal::new(None),
 			services: StoredValue::new(services),
 			host: StoredValue::new(host),
+			navigation: StoredValue::new(navigation.clone()),
 		}
 	}
 
@@ -1108,6 +1226,45 @@ impl Console {
 	#[must_use]
 	pub fn host(&self) -> String {
 		self.host.get_value()
+	}
+
+	/// The router, to go to another page.
+	#[must_use]
+	pub fn navigation(&self) -> Navigation {
+		self.navigation.get_value()
+	}
+
+	/// Whether the page on screen is about one of an environment's apps,
+	/// whose users and organizations are the app's own rather than the
+	/// cloud's.
+	#[must_use]
+	pub fn on_an_app(&self) -> bool {
+		let navigation = self.navigation.get_value();
+		let route = leptoskit::reactive::untrack(|| navigation.current());
+		environment_in(&route).is_some()
+	}
+}
+
+/// The project `route` is about, as its organisation's slug and its own.
+#[must_use]
+pub fn project_in(route: &Route) -> Option<(&str, &str)> {
+	match route {
+		Route::OrgProject(route) => Some((&route.org, &route.project)),
+		_ => environment_in(route).map(|(org, project, _)| (org, project)),
+	}
+}
+
+/// The environment `route` is about, as its organisation's slug, its
+/// project's and its own name.
+#[must_use]
+pub fn environment_in(route: &Route) -> Option<(&str, &str, &str)> {
+	match route {
+		Route::OrgProjectEnv(route) => Some((&route.org, &route.project, &route.env)),
+		Route::EnvUsers(route) => Some((&route.org, &route.project, &route.env)),
+		Route::EnvUser(route) => Some((&route.org, &route.project, &route.env)),
+		Route::EnvOrganizations(route) => Some((&route.org, &route.project, &route.env)),
+		Route::EnvOrganization(route) => Some((&route.org, &route.project, &route.env)),
+		_ => None,
 	}
 }
 

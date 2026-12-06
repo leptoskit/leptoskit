@@ -156,6 +156,11 @@ passkey = [
 ## Third-party sign-in: OpenID Connect and OAuth 2 providers, such as Google,
 ## Apple, Microsoft, GitHub, or any OpenID Connect issuer.
 oauth = ["server", "dep:reqwest", "dep:ring", "dep:url"]
+## The platform hosting the app, such as LeptosKit Cloud, acting on its
+## accounts through the `/auth/operator` routes with short-lived tokens it
+## signs: `AuthBuilder::platform`, and `LEPTOSKIT_PLATFORM_ISSUER` and
+## `LEPTOSKIT_PLATFORM_AUDIENCE` for `Auth::from_config`.
+platform = ["oauth"]
 ## Passwords, for apps that turn them on: Argon2id hashes, NIST SP 800-63B
 ## rules with a local list of common passwords, an optional Have I Been
 ## Pwned check, and resets through emailed codes.

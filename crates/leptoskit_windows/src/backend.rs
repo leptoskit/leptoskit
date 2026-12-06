@@ -1967,7 +1967,7 @@ fn create_windows(parking: HWND, kind: NativeKind) -> (HWND, HWND, Option<HWND>,
 		.expect("Windows could not create a native frame");
 
 		let class_and_style = match kind {
-			NativeKind::Text | NativeKind::TextRun => {
+			NativeKind::Text | NativeKind::TextRun | NativeKind::RichText => {
 				Some((w!("STATIC"), SS_LEFT.0 | SS_NOPREFIX.0))
 			}
 			NativeKind::Button | NativeKind::Pressable => {
@@ -1975,7 +1975,9 @@ fn create_windows(parking: HWND, kind: NativeKind) -> (HWND, HWND, Option<HWND>,
 			}
 			NativeKind::Switch | NativeKind::Checkbox => Some((w!("BUTTON"), BS_CHECKBOX as u32)),
 			NativeKind::Radio => Some((w!("BUTTON"), BS_RADIOBUTTON as u32)),
-			NativeKind::TextInput => Some((w!("EDIT"), ES_AUTOHSCROLL as u32)),
+			NativeKind::TextInput | NativeKind::NumberInput => {
+				Some((w!("EDIT"), ES_AUTOHSCROLL as u32))
+			}
 			NativeKind::PasswordInput => Some((w!("EDIT"), (ES_AUTOHSCROLL | ES_PASSWORD) as u32)),
 			// A multi-line edit wraps at its width, scrolls vertically, and
 			// keeps Enter for a new line.
@@ -1991,7 +1993,10 @@ fn create_windows(parking: HWND, kind: NativeKind) -> (HWND, HWND, Option<HWND>,
 		let control = class_and_style.map(|(class, style)| {
 			let tab = if matches!(
 				kind,
-				NativeKind::Text | NativeKind::TextRun | NativeKind::LinearProgressIndicator
+				NativeKind::Text
+					| NativeKind::TextRun
+					| NativeKind::RichText
+					| NativeKind::LinearProgressIndicator
 			) {
 				WINDOW_STYLE::default()
 			} else {

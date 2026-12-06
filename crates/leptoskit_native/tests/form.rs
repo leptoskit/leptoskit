@@ -102,8 +102,84 @@ fn form_props_and_safe_action_policy() {
 fn wire_codes_roundtrip_form_and_hidden_input() {
 	use leptoskit_native::wire;
 
-	for kind in [NativeKind::Form, NativeKind::HiddenInput] {
+	for kind in [
+		NativeKind::Form,
+		NativeKind::HiddenInput,
+		NativeKind::Select,
+		NativeKind::NumberInput,
+		NativeKind::FileInput,
+		NativeKind::ColorPicker,
+		NativeKind::RichText,
+	] {
 		let code = wire::kind_code(kind).expect("built-in kind has code");
 		assert_eq!(wire::kind(code), Some(kind));
 	}
+}
+
+#[test]
+fn number_file_color_and_date_builders_carry_props() {
+	use leptoskit_native::Keyboard;
+	use leptoskit_native::components::ColorPicker;
+	use leptoskit_native::components::DatePicker;
+	use leptoskit_native::components::DateTimePicker;
+	use leptoskit_native::components::FileInput;
+	use leptoskit_native::components::NumberInput;
+	use leptoskit_native::components::TimePicker;
+
+	let num = NumberInput()
+		.name("qty")
+		.min("1")
+		.max("99")
+		.step("0.5")
+		.value("4");
+	assert_eq!(num.props.name(), Some("qty"));
+	assert_eq!(num.props.numeric_min(), Some("1"));
+	assert_eq!(num.props.numeric_max(), Some("99"));
+	assert_eq!(num.props.step(), Some("0.5"));
+	assert_eq!(num.props.value.as_deref(), Some("4"));
+
+	let file = FileInput()
+		.name("avatar")
+		.accept("image/png,image/jpeg")
+		.multiple(true);
+	assert_eq!(file.props.name(), Some("avatar"));
+	assert_eq!(file.props.accept(), Some("image/png,image/jpeg"));
+	assert!(file.props.multiple());
+
+	let color = ColorPicker().name("accent").value("#3b82f6");
+	assert_eq!(color.props.name(), Some("accent"));
+	assert_eq!(color.props.value.as_deref(), Some("#3b82f6"));
+
+	assert_eq!(DatePicker().props.keyboard, Some(Keyboard::Date));
+	assert_eq!(TimePicker().props.keyboard, Some(Keyboard::Time));
+	assert_eq!(DateTimePicker().props.keyboard, Some(Keyboard::DateTime));
+}
+
+#[test]
+fn rich_text_and_link_rel_target_builders_work() {
+	use leptoskit_native::LinkTarget;
+	use leptoskit_native::components::Link;
+	use leptoskit_native::components::RichText;
+	use leptoskit_native::components::SanitizedHtml;
+
+	let rich = RichText("<h2>Hello</h2><p>Safe <strong>text</strong></p><script>bad()</script>");
+	assert_eq!(
+		rich.props.rich_html().as_deref(),
+		Some("<h2>Hello</h2><p>Safe <strong>text</strong></p>")
+	);
+	assert_eq!(rich.props.text.as_deref(), Some("Hello\nSafe text"));
+
+	let alias = SanitizedHtml("<p>Notes</p>");
+	assert_eq!(alias.props.text.as_deref(), Some("Notes"));
+
+	let link = Link("Docs", "https://leptoskit.dev")
+		.target(LinkTarget::NewTab)
+		.rel("nofollow external");
+	assert_eq!(link.props.href(), Some("https://leptoskit.dev"));
+	assert_eq!(link.props.link_target(), LinkTarget::NewTab);
+	assert_eq!(link.props.link_target_attr(), Some("_blank"));
+	assert_eq!(link.props.link_rel(), Some("nofollow external"));
+
+	let framed = Link("Preview", "/preview").target_name("preview-pane");
+	assert_eq!(framed.props.link_target_attr(), Some("preview-pane"));
 }

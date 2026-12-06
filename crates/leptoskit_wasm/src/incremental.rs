@@ -244,7 +244,7 @@ impl HostState {
 					let Some(SourcePatch::Node { element, .. }) = patches.sources.last_mut() else {
 						unreachable!("a node patch was just planned");
 					};
-					Self::fill_element(element, id, wire_node)?;
+					Self::fill_element(element, id, wire_node, &self.gesture_events)?;
 				}
 				patches.regions.push(WireRegion {
 					wire: id,
@@ -445,7 +445,14 @@ impl HostState {
 	/// Fills `element`, new and of the node's kind, from the wire node `id`,
 	/// without its children. Elements are large, so each is filled where it
 	/// will stay instead of being built and moved there.
-	fn fill_element(element: &mut Element, id: i64, node: &HostNode) -> Result<(), HostTrap> {
+	fn fill_element(
+		element: &mut Element,
+		id: i64,
+		node: &HostNode,
+		gesture_sink: &std::sync::Arc<
+			std::sync::Mutex<Vec<(i64, leptoskit_native::GestureCallbackEvent)>>,
+		>,
+	) -> Result<(), HostTrap> {
 		// The wire id is the guest node's identity: keyed by it, a child the
 		// guest moved keeps its widget instead of rebinding its neighbour's.
 		element.set_key(id);
@@ -456,6 +463,32 @@ impl HostState {
 			element
 				.try_add_class(&node.wire.class)
 				.map_err(|error| host_trap(format!("node {id}: {error}")))?;
+		}
+
+		if node.wire.observes_layout {
+			element.observe_layout();
+		}
+
+		if let Some(spec) = &node.wire.gesture {
+			let sink = std::sync::Arc::clone(gesture_sink);
+			let emit: std::sync::Arc<dyn Fn(u32, leptoskit_native::GestureEvent) + Send + Sync> =
+				std::sync::Arc::new(move |recognizer_id, event| {
+					if let Ok(mut pending) = sink.lock() {
+						pending.push((
+							id,
+							leptoskit_native::GestureCallbackEvent {
+								recognizer_id,
+								event,
+							},
+						));
+					}
+				});
+			let gesture = leptoskit_native::Gesture::from_spec(spec, &emit).ok_or_else(|| {
+				host_trap(format!(
+					"node {id}: gesture specification exceeds depth or node limits"
+				))
+			})?;
+			element.set_gesture(gesture);
 		}
 
 		Ok(())
@@ -528,7 +561,7 @@ impl HostState {
 				element.children.reserve_exact(count);
 
 				if let Some(node) = node {
-					Self::fill_element(element, id, node)?;
+					Self::fill_element(element, id, node, &self.gesture_events)?;
 				}
 
 				if charge {
@@ -694,7 +727,7 @@ fn remap_patched<B: NativeBackend>(
 
 fn unmap(state: &mut HostState, wire: i64) {
 	if let Some(node) = state.committed.node_by_wire.remove(&wire) {
-		state.clear_wire_by_node(node.index());
+		state.clear_wire_by_node(node.index(), wire);
 	}
 }
 

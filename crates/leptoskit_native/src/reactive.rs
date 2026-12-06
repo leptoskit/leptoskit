@@ -132,11 +132,8 @@ impl<T> Binding<T> {
 
 	/// Whether `other` is this binding, rather than one made by another
 	/// build of the same element.
-	#[cfg_attr(
-		not(all(feature = "guest", any(target_arch = "wasm32", test))),
-		allow(dead_code, reason = "only the wasm guest runtime calls this")
-	)]
-	pub(crate) fn same(&self, other: &Self) -> bool {
+	#[must_use]
+	pub fn same(&self, other: &Self) -> bool {
 		Arc::ptr_eq(&self.0, &other.0)
 	}
 }
@@ -156,6 +153,35 @@ where
 	}
 }
 
+fn same_opt<T>(left: Option<&Binding<T>>, right: Option<&Binding<T>>) -> bool {
+	match (left, right) {
+		(Some(left), Some(right)) => left.same(right),
+		(None, None) => true,
+		_ => false,
+	}
+}
+
+/// One snapshot of the values read from a node's [`Bindings`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BoundValues {
+	/// Bound text content.
+	pub text: Option<String>,
+	/// Bound background colour.
+	pub background: Option<Color>,
+	/// Bound foreground/text colour.
+	pub color: Option<Color>,
+	/// Bound opacity (`0.0..=1.0`).
+	pub opacity: Option<f32>,
+	/// Bound control value.
+	pub value: Option<String>,
+	/// Bound control checked state.
+	pub checked: Option<bool>,
+	/// Bound enabled state.
+	pub enabled: Option<bool>,
+	/// Bound hidden (`aria-hidden` / display visibility) state.
+	pub hidden: Option<bool>,
+}
+
 /// What an element reads from application state instead of from the tree it
 /// was built in.
 #[derive(Clone, Debug, Default)]
@@ -164,13 +190,72 @@ pub struct Bindings {
 	pub text: Option<Binding<String>>,
 	/// The element's background colour.
 	pub background: Option<Binding<Color>>,
+	/// The element's foreground colour.
+	pub color: Option<Binding<Color>>,
+	/// The element's opacity (`0.0..=1.0`).
+	pub opacity: Option<Binding<f32>>,
+	/// The element's control value.
+	pub value: Option<Binding<String>>,
+	/// The element's control checked state.
+	pub checked: Option<Binding<bool>>,
+	/// Whether the element is enabled.
+	pub enabled: Option<Binding<bool>>,
+	/// Whether the element is hidden.
+	pub hidden: Option<Binding<bool>>,
 }
 
 impl Bindings {
+	/// An empty binding set shared by unbound elements.
+	pub const EMPTY: Self = Self {
+		text: None,
+		background: None,
+		color: None,
+		opacity: None,
+		value: None,
+		checked: None,
+		enabled: None,
+		hidden: None,
+	};
+
 	/// Whether nothing is bound.
 	#[must_use]
 	pub fn is_empty(&self) -> bool {
-		self.text.is_none() && self.background.is_none()
+		self.text.is_none()
+			&& self.background.is_none()
+			&& self.color.is_none()
+			&& self.opacity.is_none()
+			&& self.value.is_none()
+			&& self.checked.is_none()
+			&& self.enabled.is_none()
+			&& self.hidden.is_none()
+	}
+
+	/// Whether `other` holds the exact same binding closures as `self`.
+	#[must_use]
+	pub fn same(&self, other: &Self) -> bool {
+		same_opt(self.text.as_ref(), other.text.as_ref())
+			&& same_opt(self.background.as_ref(), other.background.as_ref())
+			&& same_opt(self.color.as_ref(), other.color.as_ref())
+			&& same_opt(self.opacity.as_ref(), other.opacity.as_ref())
+			&& same_opt(self.value.as_ref(), other.value.as_ref())
+			&& same_opt(self.checked.as_ref(), other.checked.as_ref())
+			&& same_opt(self.enabled.as_ref(), other.enabled.as_ref())
+			&& same_opt(self.hidden.as_ref(), other.hidden.as_ref())
+	}
+
+	/// Reads every active binding once, tracking any reactive signals they read.
+	#[must_use]
+	pub fn read_all(&self) -> BoundValues {
+		BoundValues {
+			text: self.text.as_ref().map(Binding::read),
+			background: self.background.as_ref().map(Binding::read),
+			color: self.color.as_ref().map(Binding::read),
+			opacity: self.opacity.as_ref().map(Binding::read),
+			value: self.value.as_ref().map(Binding::read),
+			checked: self.checked.as_ref().map(Binding::read),
+			enabled: self.enabled.as_ref().map(Binding::read),
+			hidden: self.hidden.as_ref().map(Binding::read),
+		}
 	}
 }
 
@@ -314,4 +399,120 @@ where
 			Vec::new()
 		}
 	})
+}
+
+/// Renders `view` when it returns `Ok`, or `fallback(error)` when it returns `Err`.
+///
+/// Unlike panic-catching error boundaries — which abort on `wasm32` where
+/// `panic = "abort"` is required — `ErrorBoundary` is fallible by construction
+/// and works identically across web, native, and Wasm guests. Because it is
+/// backed by a reactive region, changing a signal read inside `view`
+/// automatically recovers back to `Ok` without rebuilding the surrounding
+/// screen.
+///
+/// ```
+/// use leptoskit_native::Element;
+/// use leptoskit_native::reactive::ErrorBoundary;
+///
+/// let ok = ErrorBoundary(
+/// 	|| Ok::<_, &'static str>(Element::text("loaded")),
+/// 	|err| Element::text(err),
+/// );
+/// assert_eq!(ok.children[0].props.text.as_deref(), Some("loaded"));
+///
+/// let err = ErrorBoundary(
+/// 	|| Err::<Element, _>("network offline"),
+/// 	|msg| Element::text(format!("Error: {msg}")),
+/// );
+/// assert_eq!(
+/// 	err.children[0].props.text.as_deref(),
+/// 	Some("Error: network offline")
+/// );
+/// ```
+#[allow(non_snake_case)]
+#[must_use]
+pub fn ErrorBoundary<E, VF, FF>(view: VF, fallback: FF) -> Element
+where
+	E: 'static,
+	VF: Fn() -> Result<Element, E> + Send + Sync + 'static,
+	FF: Fn(E) -> Element + Send + Sync + 'static,
+{
+	let view = Arc::new(view);
+	let fallback = Arc::new(fallback);
+	region_element(move || match view() {
+		Ok(element) => vec![(1, element)],
+		Err(error) => vec![(2, fallback(error))],
+	})
+}
+
+/// Renders `view` once it yields `Some(element)`, showing `fallback` while it
+/// yields `None`.
+///
+/// Pairs naturally with signals, `leptoskit_query` handles, and lazy modules:
+/// when the tracked state transitions from pending (`None`) to ready
+/// (`Some(el)`), only this region swaps its child on both web and native.
+///
+/// ```
+/// use leptoskit_native::Element;
+/// use leptoskit_native::reactive::Suspense;
+///
+/// let loading = Suspense(|| Element::text("Loading..."), || None);
+/// assert_eq!(
+/// 	loading.children[0].props.text.as_deref(),
+/// 	Some("Loading...")
+/// );
+///
+/// let ready = Suspense(
+/// 	|| Element::text("Loading..."),
+/// 	|| Some(Element::text("Ready")),
+/// );
+/// assert_eq!(ready.children[0].props.text.as_deref(), Some("Ready"));
+/// ```
+#[allow(non_snake_case)]
+#[must_use]
+pub fn Suspense<FF, VF>(fallback: FF, view: VF) -> Element
+where
+	FF: Fn() -> Element + Send + Sync + 'static,
+	VF: Fn() -> Option<Element> + Send + Sync + 'static,
+{
+	let fallback = Arc::new(fallback);
+	let view = Arc::new(view);
+	region_element(move || match view() {
+		Some(element) => vec![(1, element)],
+		None => vec![(2, fallback())],
+	})
+}
+
+/// Wraps a subtree in scoped CSS custom property overrides (`ThemeOverrides`).
+///
+/// On the web, the container emits inline CSS custom properties (`--name: …;`)
+/// that cascade naturally to descendants. On native surfaces, the overrides
+/// push onto [`Theme`](crate::Theme)'s panic-safe scope stack while resolving
+/// the subtree, so `bg-[var(--brand)]` and semantic light/dark tokens resolve
+/// locally without mutating the global theme.
+///
+/// ```
+/// use leptoskit_native::Color;
+/// use leptoskit_native::ThemeOverrides;
+/// use leptoskit_native::ThemeScope;
+/// use leptoskit_native::components::View;
+///
+/// let scoped = ThemeScope(
+/// 	ThemeOverrides::new().color("brand", Color::rgba(0x25, 0x63, 0xeb, 0xff)),
+/// 	View().class("bg-[var(--brand)]"),
+/// );
+/// assert!(scoped.props.theme_vars.is_some());
+/// ```
+#[allow(non_snake_case)]
+#[must_use]
+pub fn ThemeScope(
+	overrides: impl std::borrow::Borrow<crate::ThemeOverrides>,
+	child: Element,
+) -> Element {
+	let vars = overrides.borrow().to_css_vars();
+	let mut wrapper = Element::view().child(child);
+	if !vars.is_empty() {
+		wrapper.props.theme_vars = Some(vars);
+	}
+	wrapper
 }

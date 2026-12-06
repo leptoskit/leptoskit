@@ -1773,3 +1773,10 @@ async fn auths_member_changes_follow_the_clouds_rules() {
 		organizations::auths_member_changes_follow_the_clouds_rules(&app).await;
 	}
 }
+
+#[tokio::test]
+async fn a_sign_in_policy_holds_for_the_clouds_operations() {
+	if let Some((_postgres, app)) = app().await {
+		organizations::a_sign_in_policy_holds_for_the_clouds_operations(&app).await;
+	}
+}

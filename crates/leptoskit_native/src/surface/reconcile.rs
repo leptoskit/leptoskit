@@ -133,8 +133,10 @@ impl<B: NativeBackend> NativeSurface<B> {
 		}
 	}
 
-	/// Hands a reconciled batch to the backend, then lays out and pushes the
-	/// changed frames.
+	/// Hands a reconciled batch to the backend, lays out and pushes the
+	/// changed frames, and finally returns torn-down slots to the layout
+	/// arena's free list so future commits can reuse them without ever
+	/// aliasing a `Delete` and `Create` in the same commit.
 	pub(super) fn apply_and_lay_out(&mut self, mutations: MutationList) {
 		#[cfg(all(feature = "rive", not(target_arch = "wasm32")))]
 		let mutations = self.sync_rive(mutations);
@@ -147,25 +149,34 @@ impl<B: NativeBackend> NativeSurface<B> {
 		self.devtools.source(mutation_count, source_start);
 
 		self.commit_layout();
+		self.recycle_deleted_nodes();
+	}
+
+	fn recycle_deleted_nodes(&mut self) {
+		for id in self.pending_free.drain(..) {
+			self.yoga.free_node(id);
+		}
 	}
 
 	fn reserve_nodes(&mut self, additional: usize) {
 		self.yoga.reserve(additional);
-		self.shadows.reserve(additional);
-		self.frames.reserve(additional);
-		self.hit_areas.reserve(additional);
-		self.meta_dirty.reserve(additional);
-		self.subtree_has_overlay.reserve(additional);
+		let grow = additional.saturating_sub(self.yoga.free_slot_count());
+		self.shadows.reserve(grow);
+		self.frames.reserve(grow);
+		self.hit_areas.reserve(grow);
+		self.meta_dirty.reserve(grow);
+		self.subtree_has_overlay.reserve(grow);
 	}
 
 	pub(super) fn allocate(&mut self, kind: NativeKind) -> NodeId {
 		let id = self.yoga.create_node();
-		debug_assert_eq!(id.index(), self.shadows.len());
-		self.shadows.push(ShadowNode {
+		let idx = id.index();
+		let fresh = ShadowNode {
 			kind,
 			props: NativeProps::default(),
 			handlers: Vec::new(),
 			gesture: None,
+			observes_layout: false,
 			children: Vec::new(),
 			parent: None,
 			key: None,
@@ -176,17 +187,52 @@ impl<B: NativeBackend> NativeSurface<B> {
 			component: None,
 			#[cfg(feature = "devtools")]
 			classes: Vec::new(),
-		});
-		self.frames.push(None);
-		self.hit_areas.push(HitArea::DETACHED);
-		self.meta_dirty.push(true);
-		self.subtree_has_overlay.push(false);
+		};
+
+		if idx < self.shadows.len() {
+			self.shadows[idx] = fresh;
+			self.frames[idx] = None;
+			self.hit_areas[idx] = HitArea::DETACHED;
+			self.meta_dirty[idx] = true;
+			self.subtree_has_overlay[idx] = false;
+		} else {
+			debug_assert_eq!(idx, self.shadows.len());
+			self.shadows.push(fresh);
+			self.frames.push(None);
+			self.hit_areas.push(HitArea::DETACHED);
+			self.meta_dirty.push(true);
+			self.subtree_has_overlay.push(false);
+		}
+
 		id
 	}
 
 	/// Streaming build from an unresolved source element, avoiding the
 	/// intermediate resolved `Element` tree allocation.
 	fn build_source_subtree(
+		&mut self,
+		slot: Option<(NodeId, usize)>,
+		source: &Element,
+		context: &StyleContext,
+		parent_inherited: InheritedProps,
+		held: Option<&[usize]>,
+		out: &mut MutationList,
+	) -> NodeId {
+		if let Some(vars) = source
+			.props
+			.rare
+			.get_if_set()
+			.and_then(|rare| rare.theme_vars.as_ref())
+		{
+			crate::Theme::with_css_vars(vars, || {
+				self.build_source_subtree_inner(slot, source, context, parent_inherited, held, out)
+			})
+		} else {
+			self.build_source_subtree_inner(slot, source, context, parent_inherited, held, out)
+		}
+	}
+
+	fn build_source_subtree_inner(
 		&mut self,
 		slot: Option<(NodeId, usize)>,
 		source: &Element,
@@ -221,6 +267,29 @@ impl<B: NativeBackend> NativeSurface<B> {
 	/// Streaming update from an unresolved source element, avoiding the
 	/// intermediate resolved `Element` tree allocation.
 	pub(super) fn update_source_node(
+		&mut self,
+		id: NodeId,
+		source: &Element,
+		context: &StyleContext,
+		parent_inherited: InheritedProps,
+		held: Option<&[usize]>,
+		out: &mut MutationList,
+	) -> NodeId {
+		if let Some(vars) = source
+			.props
+			.rare
+			.get_if_set()
+			.and_then(|rare| rare.theme_vars.as_ref())
+		{
+			crate::Theme::with_css_vars(vars, || {
+				self.update_source_node_inner(id, source, context, parent_inherited, held, out)
+			})
+		} else {
+			self.update_source_node_inner(id, source, context, parent_inherited, held, out)
+		}
+	}
+
+	fn update_source_node_inner(
 		&mut self,
 		id: NodeId,
 		source: &Element,
@@ -375,6 +444,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 		}
 
 		shadow.gesture = meta.attached_gesture().cloned();
+		shadow.observes_layout = meta.observes_layout();
 		#[cfg(feature = "devtools")]
 		{
 			shadow.source = meta.source_location();
@@ -618,6 +688,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 		let gesture_removed =
 			self.shadows[idx].gesture.is_some() && meta.attached_gesture().is_none();
 		self.shadows[idx].gesture = meta.attached_gesture().cloned();
+		self.shadows[idx].observes_layout = meta.observes_layout();
 
 		if gesture_removed {
 			let effects = {
@@ -759,9 +830,10 @@ impl<B: NativeBackend> NativeSurface<B> {
 	/// (`RemoveChild`) and then deleted (`Delete`), so a widget never outlives
 	/// its children and is always parentless when deleted.
 	///
-	/// The shadow slot stays allocated (ids are never reused), but it is left
-	/// inert: no handlers, no parent, no children, and no measure function, so
-	/// a stale id can neither receive events nor keep closures alive.
+	/// The shadow slot is immediately cleared (no handlers, no parent, no
+	/// children, no retained props or measure function) and queued in
+	/// `pending_free` so its arena slot is recycled with an incremented
+	/// generation after the commit finishes applying to the backend.
 	///
 	/// Children go last to first, as reconciliation removes them, so each
 	/// removal finds its child at the end of the parent's list and clearing a
@@ -794,7 +866,8 @@ impl<B: NativeBackend> NativeSurface<B> {
 		let shadow = &mut self.shadows[id.index()];
 		shadow.handlers.clear();
 		shadow.gesture = None;
-		// Inert arena slots must not retain removed assets or other owned
+		shadow.observes_layout = false;
+		// Retired arena slots must not retain removed assets or other owned
 		// props.
 		shadow.props = NativeProps::default();
 		self.yoga.set_style(id, Style::default());
@@ -809,6 +882,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 		self.subtree_has_overlay[id.index()] = false;
 		self.scrolled.borrow_mut().remove(&id);
 		out.push(Mutation::Delete { id });
+		self.pending_free.push(id);
 	}
 }
 

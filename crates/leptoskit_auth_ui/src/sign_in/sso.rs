@@ -22,8 +22,9 @@ use crate::use_appearance;
 use crate::use_messages;
 
 impl SignInState {
-	/// "Continue with" the organization's provider, or a code after all, or
-	/// another address.
+	/// "Continue with" the organization's provider, or a code after all
+	/// unless the organization asks for its single sign-on, or another
+	/// address.
 	pub(super) fn sso_step(&self, route: &SsoRoute, redirect_to: Option<&String>) -> Element {
 		let appearance = use_appearance();
 		let messages = use_messages();
@@ -44,12 +45,12 @@ impl SignInState {
 					.on_press(move || this.continue_with(provider.clone(), redirect_to.clone()))
 					.class(appearance.class(Part::PrimaryButton)),
 			)
-			.child(
+			.children((!route.required).then(|| {
 				Button(messages.email_code_instead())
 					.enabled(!starting && !sending)
 					.on_press(move || this.code_instead())
-					.class(appearance.class(Part::SecondaryButton)),
-			)
+					.class(appearance.class(Part::SecondaryButton))
+			}))
 			.child(
 				Button(messages.use_another_address())
 					.on_press(move || this.another_address())

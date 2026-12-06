@@ -1,0 +1,38 @@
+---
+source: crates/leptoskit_cloud_app/tests/screens.rs
+expression: "readable(desktop.palette(Appearance::Light))"
+---
+"ana"                                        #16111f on #fffdf8 18.22
+"/"                                          #4d4558 on #fffdf8  8.95
+"notes"                                      #16111f on #fffdf8 18.22
+"production"                                 #ffffff on #c42a47  5.57
+"Hobby"                                      #4d4558 on #fffdf8  8.95
+"A"                                          #16111f on #f3ede4 15.91
+"ana"                                        #16111f on #fffdf8 18.22
+"Filter projects"                            #4d4558 on #fffdf8  8.95
+"/"                                          #6e6578 on #fffdf8  5.44
+"Projects"                                   #4d4558 on #fffdf8  8.95
+"PROJECTS"                                   #6e6578 on #fffdf8  5.44
+"N"                                          #16111f on #f3ede4 15.91
+"notes"                                      #16111f on #f3ede4 15.91
+"B"                                          #4d4558 on #f3ede4  7.82
+"Blog"                                       #4d4558 on #fffdf8  8.95
+"New project"                                #4d4558 on #fffdf8  8.95
+"Billing"                                    #4d4558 on #fffdf8  8.95
+"Organisation"                               #4d4558 on #fffdf8  8.95
+"notes"                                      #16111f on #faf6f0 17.20
+"ana/notes overview"                         #0a6e59 on #faf6f0  5.76
+"production"                                 #ffffff on #c42a47  5.57
+"staging"                                    #c42a47 on #faf6f0  5.17
+"pr-81"                                      #4d4558 on #f3ede4  7.82
+"pr-80"                                      #4d4558 on #f3ede4  7.82
+"Overview"                                   #4d4558 on #faf6f0  8.45
+"Users"                                      #4d4558 on #faf6f0  8.45
+"Organisations"                              #16111f on #f3ede4 15.91
+"Organisations"                              #16111f on #fffdf8 18.22
+"All organisations"                          #16111f on #fffdf8 18.22
+"The newest organisations first, 50 at a "   #4d4558 on #fffdf8  8.95
+"Bo's Bakery"                                #16111f on #fffdf8 18.22
+"bakery"                                     #4d4558 on #fffdf8  8.95
+"3 members"                                  #4d4558 on #fffdf8  8.95
+"Made 22 November 2026"                      #4d4558 on #fffdf8  8.95

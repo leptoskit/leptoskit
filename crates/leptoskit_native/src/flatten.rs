@@ -106,6 +106,11 @@ pub fn is_layout_only(kind: NativeKind, props: &NativeProps) -> bool {
 		running,
 		drawing,
 		border_widths,
+		corner_radii,
+		box_shadow,
+		z_index,
+		// Theme vars are web CSS custom properties; native resolves colors before flatten.
+		theme_vars: _,
 		transform,
 		animation,
 		spans,
@@ -120,10 +125,12 @@ pub fn is_layout_only(kind: NativeKind, props: &NativeProps) -> bool {
 		motion: _,
 		// Read from the root by the surface; it draws nothing.
 		appearance: _,
+		select_options,
 		extra,
 	} = rare.get();
 
 	rive.is_none()
+		&& select_options.is_none()
 		&& scene3d.is_none()
 		&& video.is_none()
 		&& camera.is_none()
@@ -153,6 +160,9 @@ pub fn is_layout_only(kind: NativeKind, props: &NativeProps) -> bool {
 		&& corner_radius.is_none()
 		&& border_width.is_none()
 		&& border_widths.is_none()
+		&& corner_radii.is_none()
+		&& box_shadow.is_none()
+		&& z_index.is_none()
 		&& border_color.is_none()
 		&& opacity.is_none()
 		&& transform.is_none()
@@ -198,6 +208,7 @@ struct Frame {
 
 #[derive(Debug)]
 struct Node {
+	id: NodeId,
 	kind: NativeKind,
 	props: NativeProps,
 	parent: Option<NodeId>,
@@ -264,7 +275,7 @@ impl Flattener {
 				.nodes
 				.get(id.index())
 				.and_then(Option::as_ref)
-				.is_some_and(|node| node.undecided)
+				.is_some_and(|node| node.id == id && node.undecided)
 			{
 				self.decide(id, true, &mut out);
 			}
@@ -280,7 +291,7 @@ impl Flattener {
 		self.nodes
 			.get(id.index())
 			.and_then(Option::as_ref)
-			.is_some_and(|node| node.native)
+			.is_some_and(|node| node.id == id && node.native)
 	}
 
 	#[inline]
@@ -309,6 +320,7 @@ impl Flattener {
 				}
 
 				self.nodes[idx] = Some(Node {
+					id,
 					kind,
 					props: *props,
 					parent: None,

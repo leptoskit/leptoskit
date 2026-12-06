@@ -204,10 +204,15 @@ pub(crate) fn handle_key(backend: &mut TuiBackend, key: Key) -> Vec<Dispatch> {
 		NativeKind::TextInput | NativeKind::TextArea | NativeKind::PasswordInput => {
 			edit_field(backend, focused, key)
 		}
-		NativeKind::Button | NativeKind::Pressable => activate(focused, key),
+		NativeKind::NumberInput => number_key(backend, focused, key),
+		NativeKind::Button | NativeKind::Pressable | NativeKind::FileInput => {
+			activate(focused, key)
+		}
 		NativeKind::Switch | NativeKind::Checkbox => toggle(focused, node.props.checked, key),
 		NativeKind::Radio => radio_key(backend, focused, key),
 		NativeKind::Slider => slider_key(backend, focused, key),
+		NativeKind::Select => select_key(backend, focused, key),
+		NativeKind::ColorPicker => color_key(backend, focused, key),
 		NativeKind::ScrollView => scroll_key(backend, focused, key),
 		_ => Vec::new(),
 	}
@@ -731,7 +736,9 @@ fn click(backend: &mut TuiBackend, hit: NodeId, x: f32, y: f32) -> Vec<Dispatch>
 	};
 
 	let event = match node.kind {
-		NativeKind::Button | NativeKind::Pressable => Some(NativeEvent::Press),
+		NativeKind::Button | NativeKind::Pressable | NativeKind::FileInput => {
+			Some(NativeEvent::Press)
+		}
 		NativeKind::Switch | NativeKind::Checkbox => Some(NativeEvent::Toggle {
 			checked: !node.props.checked.unwrap_or(false),
 		}),
@@ -744,7 +751,11 @@ fn click(backend: &mut TuiBackend, hit: NodeId, x: f32, y: f32) -> Vec<Dispatch>
 				frame.width,
 			)
 		}),
-		NativeKind::TextInput | NativeKind::PasswordInput => {
+		NativeKind::Select => select_step(node, 1).map(|value| NativeEvent::Change { value }),
+		NativeKind::ColorPicker => Some(NativeEvent::Change {
+			value: color_step(node, 1),
+		}),
+		NativeKind::TextInput | NativeKind::PasswordInput | NativeKind::NumberInput => {
 			place_caret(backend, hit, x);
 			None
 		}
@@ -807,4 +818,128 @@ fn place_area_caret(backend: &mut TuiBackend, id: NodeId, x: f32, y: f32) {
 	let column = ((x - frame.x) / CELL_WIDTH).floor().max(0.0) as usize;
 	let caret = crate::text::area_caret(&draft.value, &layout, layout.first + row, column);
 	set_caret(backend, id, caret);
+}
+
+fn select_key(backend: &TuiBackend, id: NodeId, key: Key) -> Vec<Dispatch> {
+	if key.ctrl || key.alt {
+		return Vec::new();
+	}
+	let delta = match key.code {
+		KeyCode::Down | KeyCode::Right | KeyCode::Enter | KeyCode::Char(' ') => 1,
+		KeyCode::Up | KeyCode::Left => -1,
+		_ => return Vec::new(),
+	};
+	let Some(node) = backend.node(id) else {
+		return Vec::new();
+	};
+	select_step(node, delta)
+		.map(|value| {
+			vec![Dispatch {
+				node: id,
+				event: NativeEvent::Change { value },
+			}]
+		})
+		.unwrap_or_default()
+}
+
+fn select_step(node: &crate::backend::Node, delta: isize) -> Option<String> {
+	let options = node.props.select_options.as_deref()?;
+	let enabled: Vec<&str> = options
+		.iter()
+		.filter(|opt| !opt.disabled)
+		.map(|opt| opt.value.as_str())
+		.collect();
+	if enabled.is_empty() {
+		return None;
+	}
+	let current = node.props.value.as_deref().unwrap_or_default();
+	let next_index = match enabled.iter().position(|val| *val == current) {
+		Some(idx) => {
+			let len = enabled.len() as isize;
+			((idx as isize + delta).rem_euclid(len)) as usize
+		}
+		None => 0,
+	};
+	Some(enabled[next_index].to_owned())
+}
+
+fn number_key(backend: &mut TuiBackend, id: NodeId, key: Key) -> Vec<Dispatch> {
+	if !key.ctrl && !key.alt && matches!(key.code, KeyCode::Up | KeyCode::Down) {
+		let Some(node) = backend.node(id) else {
+			return Vec::new();
+		};
+		let step = node
+			.props
+			.step()
+			.and_then(|s| s.parse::<f64>().ok())
+			.filter(|s| s.is_finite() && *s > 0.0)
+			.unwrap_or(1.0);
+		let current = node
+			.props
+			.value
+			.as_deref()
+			.or(node.props.text.as_deref())
+			.and_then(|s| s.trim().parse::<f64>().ok())
+			.filter(|v| v.is_finite())
+			.unwrap_or(0.0);
+		let delta = if key.code == KeyCode::Up { step } else { -step };
+		let mut next = current + delta;
+		if let Some(min) = node.props.numeric_min().and_then(|s| s.parse::<f64>().ok()) {
+			next = next.max(min);
+		}
+		if let Some(max) = node.props.numeric_max().and_then(|s| s.parse::<f64>().ok()) {
+			next = next.min(max);
+		}
+		let formatted = if (next - next.round()).abs() < 1e-9 {
+			format!("{}", next.round() as i64)
+		} else {
+			format!("{next}")
+		};
+		return vec![Dispatch {
+			node: id,
+			event: NativeEvent::Change { value: formatted },
+		}];
+	}
+	edit_field(backend, id, key)
+}
+
+const TUI_COLORS: [&str; 8] = [
+	"#000000", "#ef4444", "#f97316", "#eab308", "#22c55e", "#3b82f6", "#8b5cf6", "#ffffff",
+];
+
+fn color_key(backend: &TuiBackend, id: NodeId, key: Key) -> Vec<Dispatch> {
+	if key.ctrl || key.alt {
+		return Vec::new();
+	}
+	let delta = match key.code {
+		KeyCode::Right | KeyCode::Down | KeyCode::Enter | KeyCode::Char(' ') => 1,
+		KeyCode::Left | KeyCode::Up => -1,
+		_ => return Vec::new(),
+	};
+	let Some(node) = backend.node(id) else {
+		return Vec::new();
+	};
+	vec![Dispatch {
+		node: id,
+		event: NativeEvent::Change {
+			value: color_step(node, delta),
+		},
+	}]
+}
+
+fn color_step(node: &crate::backend::Node, delta: isize) -> String {
+	let current = node
+		.props
+		.value
+		.as_deref()
+		.unwrap_or(TUI_COLORS[0])
+		.to_ascii_lowercase();
+	let next_index = match TUI_COLORS.iter().position(|c| *c == current) {
+		Some(idx) => {
+			let len = TUI_COLORS.len() as isize;
+			((idx as isize + delta).rem_euclid(len)) as usize
+		}
+		None => 0,
+	};
+	TUI_COLORS[next_index].to_owned()
 }

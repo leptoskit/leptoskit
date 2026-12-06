@@ -328,6 +328,7 @@ fn acme() -> SsoRoute {
 		provider: "sso-00000000-0000-4000-8000-0000000000c1".to_owned(),
 		name: "Okta".to_owned(),
 		organization: "Acme Corp".to_owned(),
+		required: false,
 	}
 }
 
@@ -369,6 +370,22 @@ fn an_organizations_address_may_still_get_a_code_or_be_changed() {
 
 	assert!(screen.has(&Finder::role(NativeKind::Button, "Sending a code…")));
 	assert!(!screen.has(&Finder::text("Acme Corp signs you in with Okta.")));
+}
+
+#[test]
+fn an_organization_that_asks_for_its_sign_on_offers_no_code() {
+	let mut screen = Screen::sign_in(&World::default());
+	screen.change(|state| {
+		state.email.set("ada@acme.com".to_owned());
+		state.sso_route.set(Some(SsoRoute {
+			required: true,
+			..acme()
+		}));
+	});
+
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Continue with Okta")));
+	assert!(!screen.has(&Finder::role(NativeKind::Button, "Email me a code instead")));
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Use a different address")));
 }
 
 #[test]

@@ -160,12 +160,12 @@ impl Auth {
 		part: Option<Part>,
 	) -> Result<Organization> {
 		let options = self.organization_options()?;
-		let refused = match self.membership_of(me.account, organization).await {
+		let refused = match self.membership_for(me, organization).await {
 			Ok((row, mine)) => match permit(options, &mine, permission) {
 				Ok(()) => return Ok(row),
 				Err(refused) => refused,
 			},
-			Err(AuthError::NotFound) => AuthError::NotFound,
+			Err(refused @ (AuthError::NotFound | AuthError::OrganizationPolicy(_))) => refused,
 			Err(other) => return Err(other),
 		};
 		let Some(part) = part else {
@@ -218,6 +218,14 @@ impl Auth {
 		organization: Id<Organization>,
 	) -> Result<Option<SetupLinkInfo>> {
 		self.authority(me, organization, MANAGE_SSO, None).await?;
+		self.current_link(organization).await
+	}
+
+	/// `organization`'s setup link, while it works.
+	pub(super) async fn current_link(
+		&self,
+		organization: Id<Organization>,
+	) -> Result<Option<SetupLinkInfo>> {
 		let now = leptoskit_db::now();
 		let link = SetupLink::query()
 			.filter(|link| link.organization_id.eq(organization) & link.expires_at.gt(now))
@@ -254,10 +262,23 @@ impl Auth {
 		new: &CreateSetupLink,
 		request: &RequestInfo,
 	) -> Result<SetupLinkMade> {
-		let options = self.organization_options()?;
-		let origin = self.inner.origin.clone().ok_or_else(|| {
-			AuthError::Config("setup links link to the site: set `[auth] origin`".into())
-		})?;
+		let address = self.checked_setup_link(new)?;
+		let row = self.authority(me, organization, MANAGE_SSO, None).await?;
+		self.require_fresh(&self.inner.db, me).await?;
+		self.make_setup_link(&row, new.parts, address, Some(me.account), request)
+			.await
+	}
+
+	/// The address `new` sends its link to, if any, once it checks out.
+	pub(super) fn checked_setup_link(&self, new: &CreateSetupLink) -> Result<Option<Email>> {
+		self.organization_options()?;
+
+		if self.inner.origin.is_none() {
+			return Err(AuthError::Config(
+				"setup links link to the site: set `[auth] origin`".into(),
+			));
+		}
+
 		let parts = new.parts;
 
 		if parts.is_empty() {
@@ -284,9 +305,26 @@ impl Auth {
 			self.check_address(address)?;
 		}
 
-		let row = self.authority(me, organization, MANAGE_SSO, None).await?;
+		Ok(address)
+	}
+
+	/// Makes a setup link for `parts` of `organization`, emailed to
+	/// `address` when there is one, for `by`: a member, whom the link and
+	/// its email name, or `None` for an operator, when they name the app.
+	pub(super) async fn make_setup_link(
+		&self,
+		row: &Organization,
+		parts: SetupParts,
+		address: Option<Email>,
+		by: Option<Id<crate::Account>>,
+		request: &RequestInfo,
+	) -> Result<SetupLinkMade> {
+		let options = self.organization_options()?;
+		let origin = self.inner.origin.clone().ok_or_else(|| {
+			AuthError::Config("setup links link to the site: set `[auth] origin`".into())
+		})?;
 		let db = &self.inner.db;
-		self.require_fresh(db, me).await?;
+		let organization = row.id;
 		let id = organization.uuid();
 		self.limit(
 			&[b"setup-links", id.as_bytes()],
@@ -314,13 +352,13 @@ impl Auth {
 				account_id: None,
 				claimed_at: None,
 				expires_at: leptoskit_db::now() + lifetime,
-				created_by: Some(me.account),
+				created_by: by,
 			}
 			.insert(&tx)
 			.await?;
 			self.record(
 				&tx,
-				Some(me.account),
+				by.or(request.actor),
 				EventKind::SetupLinkCreated,
 				Some(&row.name),
 				request,
@@ -338,7 +376,10 @@ impl Auth {
 		);
 
 		if let Some(address) = &address {
-			let inviter = crate::mfa::primary_email(db, me.account).await?;
+			let inviter = match by {
+				Some(account) => crate::mfa::primary_email(db, account).await?,
+				None => None,
+			};
 			let rendered = self
 				.inner
 				.email_renderer
@@ -382,8 +423,14 @@ impl Auth {
 		request: &RequestInfo,
 	) -> Result<()> {
 		let row = self.authority(me, organization, MANAGE_SSO, None).await?;
-		self.end_link(me, &row, None, EventKind::SetupLinkRevoked, request)
-			.await
+		self.end_link(
+			Some(me.account),
+			&row,
+			None,
+			EventKind::SetupLinkRevoked,
+			request,
+		)
+		.await
 	}
 
 	/// What the setup link whose token is `token` asks of whoever opens
@@ -522,7 +569,7 @@ impl Auth {
 			.await?
 			.ok_or(AuthError::NotFound)?;
 		self.end_link(
-			me,
+			Some(me.account),
 			&row,
 			Some(me.account),
 			EventKind::SetupFinished,
@@ -532,10 +579,10 @@ impl Auth {
 	}
 
 	/// Deletes `organization`'s setup link, only the one `holder` opened
-	/// when there's one, and records `kind` for `me`.
-	async fn end_link(
+	/// when there's one, and records `kind` for `actor`.
+	pub(super) async fn end_link(
 		&self,
-		me: &SignedIn,
+		actor: Option<Id<crate::Account>>,
 		organization: &Organization,
 		holder: Option<Id<crate::Account>>,
 		kind: EventKind,
@@ -556,14 +603,8 @@ impl Auth {
 				return Err(AuthError::NotFound);
 			}
 
-			self.record(
-				&tx,
-				Some(me.account),
-				kind,
-				Some(&organization.name),
-				request,
-			)
-			.await
+			self.record(&tx, actor, kind, Some(&organization.name), request)
+				.await
 		}
 		.await;
 		finish(tx, result).await

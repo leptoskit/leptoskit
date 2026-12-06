@@ -1822,3 +1822,59 @@ fn a_filling_root_takes_the_available_width_within_its_constraints() {
 	tree.calculate_layout_filling_width(root, definite(320.0, 480.0));
 	assert_eq!(tree.layout(root).width, 100.0, "an explicit width wins");
 }
+
+#[test]
+fn sticky_child_participates_in_flow_and_overflow_axes_resolve() {
+	let mut tree = Yoga::new();
+	let root = tree.create_node();
+	tree.set_style(
+		root,
+		Style {
+			width: points(200.0),
+			height: points(120.0),
+			overflow_x: Some(leptoskit_yoga::Overflow::Scroll),
+			overflow_y: Some(leptoskit_yoga::Overflow::Hidden),
+			..Style::default()
+		},
+	);
+	let header = simple_child(
+		&mut tree,
+		root,
+		Style {
+			position: PositionType::Sticky,
+			inset: leptoskit_yoga::Rect {
+				top: points(0.0),
+				..Default::default()
+			},
+			height: points(32.0),
+			z_index: Some(10),
+			..Style::default()
+		},
+	);
+	let body = simple_child(
+		&mut tree,
+		root,
+		Style {
+			height: points(40.0),
+			..Style::default()
+		},
+	);
+	tree.calculate_layout(root, definite(200.0, 120.0));
+
+	assert_eq!(tree.layout(header).y, 0.0);
+	assert_eq!(tree.layout(header).height, 32.0);
+	assert_eq!(
+		tree.layout(body).y,
+		32.0,
+		"sticky element occupies normal flow space before its sibling"
+	);
+	assert_eq!(
+		tree.style(root).effective_overflow_x(),
+		leptoskit_yoga::Overflow::Scroll
+	);
+	assert_eq!(
+		tree.style(root).effective_overflow_y(),
+		leptoskit_yoga::Overflow::Hidden
+	);
+	assert_eq!(tree.style(header).z_index, Some(10));
+}

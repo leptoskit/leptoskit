@@ -1,0 +1,57 @@
+---
+source: crates/leptoskit_cloud_app/tests/screens.rs
+expression: desktop.semantics()
+---
+banner
+  button "LeptosKit Cloud: your projects"
+  button "ana: projects"
+  button "notes: overview"
+  button "production: overview"
+  status "Plan: Hobby. Spend isn't available yet." live=polite atomic
+  button "Switch to dark appearance"
+  button "Your account"
+navigation "Console"
+  text "ana"
+  textbox "Filter projects"
+  button "Projects"
+  list "Projects"
+    listitem
+      button "notes" [current=location]
+    listitem
+      button "Blog"
+  button "New project"
+  button "Billing"
+  button "Organisation settings"
+main
+  heading(1) "notes"
+  button "ana/notes overview"
+  list "Environments"
+    listitem
+      button "Environment production" [current=page]
+    listitem
+      button "Environment staging"
+    listitem
+      button "Environment pr-81"
+    listitem
+      button "Environment pr-80"
+  navigation "In production"
+    button "Overview"
+    button "Users" [current=page]
+    button "Organisations"
+  region "Users"
+    heading(2) "Users"
+    heading(3) "Accounts"
+    text "The newest accounts first, 50 at a time."
+    search
+      textbox "Search accounts"
+      button "Search"
+    text "bo@example.com"
+    text "Made 21 November 2026"
+    button "Open bo@example.com"
+    text "cy@example.com"
+    text "Disabled"
+    text "Made 20 November 2026"
+    button "Open cy@example.com"
+navigation "Sections"
+  button "Apps" [current=page]
+  button "You"

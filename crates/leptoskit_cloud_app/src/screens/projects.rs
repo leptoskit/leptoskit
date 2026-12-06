@@ -201,8 +201,6 @@ fn card(
 	index: usize,
 ) -> Element {
 	let console = *console;
-	// The card's title is the project's name. It links nowhere until the
-	// project's overview exists (UI 2).
 	let front = vec![
 		Text(format!("{}/{}", organization.slug, project.slug))
 			.class(style::CODE)
@@ -224,6 +222,7 @@ fn card(
 	TurnCard {
 		id: format!("project-{}", project.slug),
 		title: project.name.clone(),
+		href: Some(format!("/{}/{}", organization.slug, project.slug)),
 		source: "projects::projects".to_owned(),
 		index,
 		front,
@@ -232,7 +231,8 @@ fn card(
 	.build(console.turned)
 }
 
-fn fact(label: &str, value: &str) -> Element {
+/// A label and its value, on the back of a card.
+pub(crate) fn fact(label: &str, value: &str) -> Element {
 	View()
 		.class("flex-row flex-wrap items-center gap-2")
 		.child(Text(label).class(style::UNDERSIDE_LABEL).class("w-16"))

@@ -86,6 +86,21 @@ pub enum NativeKind {
 	/// A non-visual named form field (`<input type="hidden">` on web, hidden
 	/// zero-size entry on native).
 	HiddenInput,
+	/// A controlled dropdown/picker selection control (`<select>` on web,
+	/// native dropdown/picker on desktop, mobile, and terminal).
+	Select,
+	/// A numeric form input (`<input type="number">` on web, numeric text/stepper
+	/// field on native and terminal).
+	NumberInput,
+	/// A file selection control (`<input type="file">` on web, document picker
+	/// trigger on native and terminal).
+	FileInput,
+	/// A color selection control (`<input type="color">` on web, color picker on
+	/// native and terminal).
+	ColorPicker,
+	/// A sanitized rich-text HTML fragment (`<div data-lk-rich-text>` on web,
+	/// plain-text fallback on native and terminal).
+	RichText,
 	/// A platform-defined widget referenced by registered name.
 	Custom(&'static str),
 }
@@ -132,6 +147,11 @@ impl NativeKind {
 			Self::CanvistEditor => "canvist_editor",
 			Self::Form => "form",
 			Self::HiddenInput => "hidden_input",
+			Self::Select => "select",
+			Self::NumberInput => "number_input",
+			Self::FileInput => "file_input",
+			Self::ColorPicker => "color_picker",
+			Self::RichText => "rich_text",
 			Self::Custom(name) => name,
 		}
 	}
@@ -181,6 +201,11 @@ impl<'de> serde::de::Visitor<'de> for NativeKindVisitor {
 			"canvist_editor" | "CanvistEditor" => Ok(NativeKind::CanvistEditor),
 			"form" | "Form" => Ok(NativeKind::Form),
 			"hidden_input" | "HiddenInput" => Ok(NativeKind::HiddenInput),
+			"select" | "Select" => Ok(NativeKind::Select),
+			"number_input" | "NumberInput" => Ok(NativeKind::NumberInput),
+			"file_input" | "FileInput" => Ok(NativeKind::FileInput),
+			"color_picker" | "ColorPicker" => Ok(NativeKind::ColorPicker),
+			"rich_text" | "RichText" => Ok(NativeKind::RichText),
 			"button" | "Button" => Ok(NativeKind::Button),
 			"switch" | "Switch" => Ok(NativeKind::Switch),
 			"checkbox" | "Checkbox" => Ok(NativeKind::Checkbox),
@@ -547,6 +572,19 @@ pub struct RareProps {
 	/// rather than boxing the whole widget.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
 	pub border_widths: Option<BorderWidths>,
+	/// Per-corner border radii (`rounded-t-*`, `rounded-tl-*`, …). Unset means
+	/// every corner uses [`corner_radius`](NativeProps::corner_radius).
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub corner_radii: Option<CornerRadii>,
+	/// Drop shadow rendered behind the widget (`shadow-*`).
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub box_shadow: Option<BoxShadow>,
+	/// Stacking order (`z-*`).
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub z_index: Option<i32>,
+	/// Scoped CSS custom property overrides attached by [`ThemeScope`](crate::ThemeScope).
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub theme_vars: Option<BTreeMap<String, String>>,
 	/// Moves, scales, and rotates the widget's drawing around its center,
 	/// without changing its layout. Platforms apply it on their compositor.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
@@ -616,9 +654,68 @@ pub struct RareProps {
 	/// commit. Unset leaves the surface's appearance as it was.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
 	pub appearance: Option<crate::Appearance>,
+	/// The choices offered by a `Select` control, in display order.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub select_options: Option<Vec<SelectOption>>,
 	/// Platform-specific properties, keyed by name.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "BTreeMap::is_empty"))]
 	pub extra: BTreeMap<String, PropValue>,
+}
+
+/// One choice in a [`Select`](crate::components::Select) control.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct SelectOption {
+	/// The submitted / controlled option value.
+	pub value: String,
+	/// The visible human-readable label.
+	pub label: String,
+	/// Optional `<optgroup label="...">` / section heading name.
+	#[cfg_attr(
+		feature = "serde",
+		serde(default, skip_serializing_if = "Option::is_none")
+	)]
+	pub group: Option<String>,
+	/// Whether this option cannot be chosen.
+	#[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_false"))]
+	pub disabled: bool,
+}
+
+#[cfg(feature = "serde")]
+#[expect(
+	clippy::trivially_copy_pass_by_ref,
+	reason = "serde skip_serializing_if requires a shared reference"
+)]
+const fn is_false(value: &bool) -> bool {
+	!*value
+}
+
+impl SelectOption {
+	/// Builds an enabled, ungrouped option with `value` and visible `label`.
+	#[must_use]
+	pub fn new(value: impl Into<String>, label: impl Into<String>) -> Self {
+		Self {
+			value: value.into(),
+			label: label.into(),
+			group: None,
+			disabled: false,
+		}
+	}
+
+	/// Places this option under an `<optgroup>` / section named `group`.
+	#[must_use]
+	pub fn group(mut self, group: impl Into<String>) -> Self {
+		let group = group.into();
+		self.group = (!group.is_empty()).then_some(group);
+		self
+	}
+
+	/// Marks this option as disabled.
+	#[must_use]
+	pub const fn disabled(mut self, disabled: bool) -> Self {
+		self.disabled = disabled;
+		self
+	}
 }
 
 impl RareProps {
@@ -647,6 +744,10 @@ impl RareProps {
 		running: None,
 		drawing: None,
 		border_widths: None,
+		corner_radii: None,
+		box_shadow: None,
+		z_index: None,
+		theme_vars: None,
 		transform: None,
 		animation: None,
 		spans: None,
@@ -657,6 +758,7 @@ impl RareProps {
 		overlay: None,
 		motion: None,
 		appearance: None,
+		select_options: None,
 		extra: BTreeMap::new(),
 	};
 }
@@ -772,7 +874,8 @@ impl std::ops::DerefMut for NativeProps {
 static EMPTY_ARIA: Aria = Aria::EMPTY;
 
 /// Restricts navigation before a raw prop can reach an anchor attribute.
-fn is_safe_href(href: &str) -> bool {
+#[must_use]
+pub fn is_safe_href(href: &str) -> bool {
 	// Browsers remove leading controls and embedded tabs/newlines before
 	// interpreting schemes. Reject them rather than validating a different URL.
 	if href.is_empty()
@@ -843,8 +946,12 @@ pub enum LinkTarget {
 	/// nothing is set.
 	#[default]
 	SameTab,
-	/// In a new browser tab, leaving the page as it is.
+	/// In a new browser tab, leaving the page as it is (`target="_blank"`).
 	NewTab,
+	/// In the parent browsing context (`target="_parent"`).
+	Parent,
+	/// In the topmost browsing context (`target="_top"`).
+	Top,
 }
 
 impl LinkTarget {
@@ -853,6 +960,20 @@ impl LinkTarget {
 		match self {
 			Self::SameTab => "same_tab",
 			Self::NewTab => "new_tab",
+			Self::Parent => "_parent",
+			Self::Top => "_top",
+		}
+	}
+
+	/// The HTML `target` attribute value, or `None` for the default same-tab
+	/// navigation.
+	#[must_use]
+	pub const fn html_attr(self) -> Option<&'static str> {
+		match self {
+			Self::SameTab => None,
+			Self::NewTab => Some("_blank"),
+			Self::Parent => Some("_parent"),
+			Self::Top => Some("_top"),
 		}
 	}
 }
@@ -964,6 +1085,9 @@ impl ButtonType {
 }
 
 impl NativeProps {
+	/// The key in [`extra`](RareProps::extra) that holds accepted file MIME
+	/// types or extensions for a `FileInput` (e.g. `".png,.jpg,image/*"`).
+	pub const ACCEPT: &'static str = "accept";
 	/// The key in [`extra`](RareProps::extra) that holds a button's form type.
 	pub const BUTTON_TYPE: &'static str = "button_type";
 	/// The key in [`extra`](RareProps::extra) that holds the file name of a
@@ -993,14 +1117,20 @@ impl NativeProps {
 	/// The key in [`extra`](RareProps::extra) that marks a `Checkbox` as mixed /
 	/// indeterminate.
 	pub const INDETERMINATE: &'static str = "indeterminate";
+	/// The key in [`extra`](RareProps::extra) that holds link relation tokens
+	/// (`rel="..."`) set by [`Element::rel`](crate::Element::rel).
+	pub const LINK_REL: &'static str = "link_rel";
 	/// The key in [`extra`](RareProps::extra) that holds where a link opens.
 	pub const LINK_TARGET: &'static str = "link_target";
-	/// The key in [`extra`](RareProps::extra) that holds a date or time field's
-	/// latest value, set by [`Element::max`](crate::Element::max).
+	/// The key in [`extra`](RareProps::extra) that holds a date, time, or numeric
+	/// field's maximum value, set by [`Element::max`](crate::Element::max).
 	pub const MAX: &'static str = "max";
-	/// The key in [`extra`](RareProps::extra) that holds a date or time field's
-	/// earliest value, set by [`Element::min`](crate::Element::min).
+	/// The key in [`extra`](RareProps::extra) that holds a date, time, or numeric
+	/// field's minimum value, set by [`Element::min`](crate::Element::min).
 	pub const MIN: &'static str = "min";
+	/// The key in [`extra`](RareProps::extra) that marks a `Select` or file
+	/// input as allowing multiple selections.
+	pub const MULTIPLE: &'static str = "multiple";
 	/// The key in [`extra`](RareProps::extra) that holds a form control's field
 	/// name (such as `"email"` or `"repositories[]"`).
 	pub const NAME: &'static str = "name";
@@ -1010,6 +1140,12 @@ impl NativeProps {
 	/// The key in [`extra`](RareProps::extra) that marks a form control as
 	/// required.
 	pub const REQUIRED: &'static str = "required";
+	/// The key in [`extra`](RareProps::extra) that holds the sanitized HTML
+	/// fragment of a [`RichText`](crate::components::RichText) element.
+	pub const RICH_HTML: &'static str = "rich_html";
+	/// The key in [`extra`](RareProps::extra) that holds a numeric or date/time
+	/// field's step increment (such as `"0.5"`, `"1"`, or `"any"`).
+	pub const STEP: &'static str = "step";
 	/// The key in [`extra`](RareProps::extra) that holds a test identifier.
 	pub const TEST_ID: &'static str = "test_id";
 
@@ -1064,10 +1200,70 @@ impl NativeProps {
 	#[must_use]
 	pub fn link_target(&self) -> LinkTarget {
 		match self.extra.get(Self::LINK_TARGET) {
-			Some(PropValue::Str(target)) if target == LinkTarget::NewTab.wire_name() => {
-				LinkTarget::NewTab
-			}
+			Some(PropValue::Str(target)) => match target.as_str() {
+				"new_tab" | "_blank" => LinkTarget::NewTab,
+				"_parent" => LinkTarget::Parent,
+				"_top" => LinkTarget::Top,
+				_ => LinkTarget::SameTab,
+			},
 			_ => LinkTarget::SameTab,
+		}
+	}
+
+	/// The HTML `target` attribute value to emit on a web anchor, supporting
+	/// both [`LinkTarget`] variants and custom browsing-context names set via
+	/// [`Element::target_name`](crate::Element::target_name).
+	#[must_use]
+	pub fn link_target_attr(&self) -> Option<&str> {
+		match self.extra.get(Self::LINK_TARGET) {
+			Some(PropValue::Str(target)) => match target.as_str() {
+				"" | "same_tab" | "_self" => None,
+				"new_tab" | "_blank" => Some("_blank"),
+				"_parent" => Some("_parent"),
+				"_top" => Some("_top"),
+				other
+					if !other.starts_with('_')
+						&& other
+							.bytes()
+							.all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') =>
+				{
+					Some(other)
+				}
+				_ => None,
+			},
+			_ => None,
+		}
+	}
+
+	/// The space-separated link relation tokens set by
+	/// [`Element::rel`](crate::Element::rel), when valid.
+	#[must_use]
+	pub fn link_rel(&self) -> Option<&str> {
+		match self.extra.get(Self::LINK_REL) {
+			Some(PropValue::Str(rel)) => {
+				let trimmed = rel.trim();
+				if !trimmed.is_empty()
+					&& trimmed.split_whitespace().all(|token| {
+						token
+							.bytes()
+							.all(|b| b.is_ascii_alphanumeric() || b == b'-')
+					}) {
+					Some(trimmed)
+				} else {
+					None
+				}
+			}
+			_ => None,
+		}
+	}
+
+	/// The sanitized HTML fragment of a `RichText` element. Always re-runs the
+	/// sanitizer so untrusted wire payloads cannot bypass it.
+	#[must_use]
+	pub fn rich_html(&self) -> Option<String> {
+		match self.extra.get(Self::RICH_HTML) {
+			Some(PropValue::Str(html)) => Some(crate::rich_text::sanitize_html(html)),
+			_ => None,
 		}
 	}
 
@@ -1103,6 +1299,12 @@ impl NativeProps {
 			Some(PropValue::Str(name)) if !name.is_empty() => Some(name),
 			_ => None,
 		}
+	}
+
+	/// Whether this control allows multiple selections (such as a multi-select).
+	#[must_use]
+	pub fn multiple(&self) -> bool {
+		matches!(self.extra.get(Self::MULTIPLE), Some(PropValue::Bool(true)))
 	}
 
 	/// Whether this form control is marked required.
@@ -1197,6 +1399,62 @@ impl NativeProps {
 
 		match self.extra.get(key) {
 			Some(PropValue::Str(bound)) if keyboard.is_well_formed(bound) => Some(bound),
+			_ => None,
+		}
+	}
+
+	/// The numeric lower bound of a `NumberInput`, set by
+	/// [`Element::min`](crate::Element::min), when it parses as a finite number.
+	#[must_use]
+	pub fn numeric_min(&self) -> Option<&str> {
+		self.numeric_bound(Self::MIN)
+	}
+
+	/// The numeric upper bound of a `NumberInput`, set by
+	/// [`Element::max`](crate::Element::max), when it parses as a finite number.
+	#[must_use]
+	pub fn numeric_max(&self) -> Option<&str> {
+		self.numeric_bound(Self::MAX)
+	}
+
+	fn numeric_bound(&self, key: &str) -> Option<&str> {
+		match self.extra.get(key) {
+			Some(PropValue::Str(bound))
+				if bound.trim().parse::<f64>().is_ok_and(f64::is_finite) =>
+			{
+				Some(bound.trim())
+			}
+			_ => None,
+		}
+	}
+
+	/// The step increment of a numeric or date/time field (either `"any"` or a
+	/// positive finite number), set by [`Element::step`](crate::Element::step).
+	#[must_use]
+	pub fn step(&self) -> Option<&str> {
+		match self.extra.get(Self::STEP) {
+			Some(PropValue::Str(step)) => {
+				let trimmed = step.trim();
+				if trimmed.eq_ignore_ascii_case("any")
+					|| trimmed
+						.parse::<f64>()
+						.is_ok_and(|value| value.is_finite() && value > 0.0)
+				{
+					Some(trimmed)
+				} else {
+					None
+				}
+			}
+			_ => None,
+		}
+	}
+
+	/// The accepted file MIME types or extensions of a `FileInput`, set by
+	/// [`Element::accept`](crate::Element::accept).
+	#[must_use]
+	pub fn accept(&self) -> Option<&str> {
+		match self.extra.get(Self::ACCEPT) {
+			Some(PropValue::Str(accept)) if !accept.trim().is_empty() => Some(accept.trim()),
 			_ => None,
 		}
 	}
@@ -1345,6 +1603,8 @@ impl NativeProps {
 			|| self.border_width.is_some()
 			|| self.border_widths.is_some()
 			|| self.corner_radius.is_some()
+			|| self.corner_radii.is_some()
+			|| self.box_shadow.is_some()
 	}
 
 	/// The border width of each edge: the per-edge widths when set, else
@@ -1353,6 +1613,14 @@ impl NativeProps {
 	pub fn border_edges(&self) -> BorderWidths {
 		self.border_widths
 			.unwrap_or_else(|| BorderWidths::uniform(self.border_width.unwrap_or(0.0)))
+	}
+
+	/// The corner radius of each corner: per-corner radii when set, else
+	/// [`corner_radius`](Self::corner_radius) on all four corners.
+	#[must_use]
+	pub fn resolved_corner_radii(&self) -> CornerRadii {
+		self.corner_radii
+			.unwrap_or_else(|| CornerRadii::uniform(self.corner_radius.unwrap_or(0.0)))
 	}
 }
 
@@ -1386,6 +1654,94 @@ impl BorderWidths {
 	#[must_use]
 	pub fn any(self) -> bool {
 		self.top > 0.0 || self.right > 0.0 || self.bottom > 0.0 || self.left > 0.0
+	}
+}
+
+/// Per-corner border radii of a widget, in layout units.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct CornerRadii {
+	/// Top-left corner radius.
+	pub top_left: f32,
+	/// Top-right corner radius.
+	pub top_right: f32,
+	/// Bottom-right corner radius.
+	pub bottom_right: f32,
+	/// Bottom-left corner radius.
+	pub bottom_left: f32,
+}
+
+impl CornerRadii {
+	/// The same radius on all four corners.
+	#[must_use]
+	pub const fn uniform(radius: f32) -> Self {
+		Self {
+			top_left: radius,
+			top_right: radius,
+			bottom_right: radius,
+			bottom_left: radius,
+		}
+	}
+
+	/// Whether any corner has a positive radius.
+	#[must_use]
+	pub fn any(self) -> bool {
+		self.top_left > 0.0
+			|| self.top_right > 0.0
+			|| self.bottom_right > 0.0
+			|| self.bottom_left > 0.0
+	}
+}
+
+/// A drop shadow rendered behind a widget (`shadow-*` utilities).
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct BoxShadow {
+	/// Horizontal offset in layout units.
+	pub offset_x: f32,
+	/// Vertical offset in layout units.
+	pub offset_y: f32,
+	/// Blur radius in layout units (non-negative).
+	pub blur: f32,
+	/// Spread radius in layout units.
+	pub spread: f32,
+	/// Shadow color and alpha.
+	pub color: Color,
+}
+
+impl Default for BoxShadow {
+	fn default() -> Self {
+		Self::new(0.0, 0.0, 0.0, 0.0, Color(0))
+	}
+}
+
+impl BoxShadow {
+	/// Constructs a drop shadow with finite, non-negative blur.
+	#[must_use]
+	pub const fn new(offset_x: f32, offset_y: f32, blur: f32, spread: f32, color: Color) -> Self {
+		Self {
+			offset_x,
+			offset_y,
+			blur,
+			spread,
+			color,
+		}
+	}
+
+	/// Formats this shadow as a CSS `box-shadow` value.
+	#[must_use]
+	pub fn to_css(self) -> String {
+		let r = (self.color.0 >> 24) & 0xff;
+		let g = (self.color.0 >> 16) & 0xff;
+		let b = (self.color.0 >> 8) & 0xff;
+		let a = f32::from((self.color.0 & 0xff) as u8) / 255.0;
+		format!(
+			"{}px {}px {}px {}px rgba({r},{g},{b},{a:.3})",
+			self.offset_x,
+			self.offset_y,
+			self.blur.max(0.0),
+			self.spread
+		)
 	}
 }
 
@@ -1437,7 +1793,7 @@ impl ScrollOffset {
 }
 
 /// One styled run of a `Text`: syntax-highlighted code, a bold word inside a
-/// sentence, a colored key hint.
+/// sentence, an inline link, or a colored key hint.
 ///
 /// Unset fields inherit the `Text`'s own style. Runs flow and wrap together
 /// as one paragraph.
@@ -1462,6 +1818,16 @@ pub struct TextSpan {
 	/// Whether the run draws italic.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
 	pub italic: Option<bool>,
+	/// Optional font size override in layout units.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub font_size: Option<f32>,
+	/// Whether the run draws underlined.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub underline: Option<bool>,
+	/// Optional safe navigation target URL (`http`, `https`, `mailto`, `tel`,
+	/// `sms`, or relative path). Unsafe schemes are rejected.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub href: Option<String>,
 }
 
 impl TextSpan {
@@ -1505,6 +1871,33 @@ impl TextSpan {
 	#[must_use]
 	pub const fn italic(mut self) -> Self {
 		self.italic = Some(true);
+		self
+	}
+
+	/// Overrides the run's font size in layout units when finite and positive.
+	#[must_use]
+	pub fn font_size(mut self, size: f32) -> Self {
+		if size.is_finite() && size > 0.0 {
+			self.font_size = Some(size);
+		}
+		self
+	}
+
+	/// Draws the run underlined.
+	#[must_use]
+	pub const fn underline(mut self) -> Self {
+		self.underline = Some(true);
+		self
+	}
+
+	/// Attaches a link destination to this inline run if the URL passes
+	/// [`is_safe_href`]; unsafe schemes (such as `javascript:`) are ignored.
+	#[must_use]
+	pub fn href(mut self, href: impl Into<String>) -> Self {
+		let href = href.into();
+		if is_safe_href(&href) {
+			self.href = Some(href);
+		}
 		self
 	}
 }
@@ -1913,6 +2306,110 @@ pub enum NativeEvent {
 	/// [`EventOutcome::Handled`] keeps the key from the widget, the way a
 	/// command palette takes ctrl+p from a text field.
 	Key(KeyPress),
+	/// A raw pointer contact went down, moved, lifted, or was cancelled.
+	Pointer(PointerEvent),
+	/// A pointer entered (`entered == true`) or left (`entered == false`) the
+	/// widget's bounds. Does not bubble.
+	Hover {
+		/// Whether the pointer is now inside the widget.
+		entered: bool,
+	},
+	/// A mouse wheel or trackpad scroll gesture occurred over the widget.
+	Wheel(WheelEvent),
+	/// A secondary click or long-press context menu was requested.
+	ContextMenu {
+		/// Viewport x coordinate in layout units.
+		x: f32,
+		/// Viewport y coordinate in layout units.
+		y: f32,
+	},
+	/// The widget's laid-out rectangle changed. Does not bubble.
+	Layout(LayoutRect),
+	/// A host gesture recognizer fired for a serialized [`GestureSpec`](crate::GestureSpec).
+	Gesture(GestureCallbackEvent),
+}
+
+/// One raw pointer contact event delivered to [`Element::on_pointer`](crate::Element::on_pointer).
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct PointerEvent {
+	/// Down, move, up, or cancel.
+	pub phase: crate::gesture::PointerPhase,
+	/// Viewport x coordinate in layout units.
+	pub x: f32,
+	/// Viewport y coordinate in layout units.
+	pub y: f32,
+	/// Target-local x coordinate in layout units.
+	#[cfg_attr(feature = "serde", serde(default))]
+	pub local_x: f32,
+	/// Target-local y coordinate in layout units.
+	#[cfg_attr(feature = "serde", serde(default))]
+	pub local_y: f32,
+	/// Stable contact identifier (`0` for primary mouse).
+	#[cfg_attr(feature = "serde", serde(default))]
+	pub pointer_id: u64,
+	/// Input device kind (touch, mouse, pen).
+	#[cfg_attr(feature = "serde", serde(default = "default_pointer_kind"))]
+	pub kind: crate::gesture::PointerKind,
+	/// Mouse button index (`0` primary, `1` middle, `2` secondary).
+	#[cfg_attr(feature = "serde", serde(default))]
+	pub button: u8,
+	/// Normalized stylus/touch pressure (`0.0..=1.0`).
+	#[cfg_attr(feature = "serde", serde(default))]
+	pub pressure: f32,
+}
+
+#[cfg(feature = "serde")]
+fn default_pointer_kind() -> crate::gesture::PointerKind {
+	crate::gesture::PointerKind::Mouse
+}
+
+/// One wheel / trackpad scroll delta event delivered to
+/// [`Element::on_wheel`](crate::Element::on_wheel).
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[allow(clippy::struct_excessive_bools)]
+pub struct WheelEvent {
+	/// Horizontal scroll delta in logical pixels.
+	pub delta_x: f32,
+	/// Vertical scroll delta in logical pixels.
+	pub delta_y: f32,
+	/// Whether control was held (also set for pinch-to-zoom trackpad wheel events on web).
+	#[cfg_attr(feature = "serde", serde(default))]
+	pub ctrl: bool,
+	/// Whether shift was held.
+	#[cfg_attr(feature = "serde", serde(default))]
+	pub shift: bool,
+	/// Whether alt/option was held.
+	#[cfg_attr(feature = "serde", serde(default))]
+	pub alt: bool,
+	/// Whether command/meta was held.
+	#[cfg_attr(feature = "serde", serde(default))]
+	pub meta: bool,
+}
+
+/// A widget's laid-out bounds reported by [`NativeEvent::Layout`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct LayoutRect {
+	/// Left offset relative to parent (or viewport for root) in layout units.
+	pub x: f32,
+	/// Top offset relative to parent (or viewport for root) in layout units.
+	pub y: f32,
+	/// Width in layout units.
+	pub width: f32,
+	/// Height in layout units.
+	pub height: f32,
+}
+
+/// A gesture recognizer callback delivered across the Wasm ABI.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct GestureCallbackEvent {
+	/// Deterministic pre-order leaf recognizer id within the node's [`Gesture`](crate::Gesture).
+	pub recognizer_id: u32,
+	/// The gesture state and kinematics.
+	pub event: crate::gesture::GestureEvent,
 }
 
 /// One key press: the key's name and the modifiers held with it.

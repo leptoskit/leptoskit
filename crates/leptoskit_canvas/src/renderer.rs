@@ -278,6 +278,14 @@ fn create_pipeline(
 }
 
 impl Renderer {
+	/// A renderer backed by a shared [`leptoskit_gpu::GpuDevice`], sharing the
+	/// process-wide `wgpu::Device` and `wgpu::Queue` with 3D scenes and other
+	/// canvases.
+	#[must_use]
+	pub fn from_gpu(gpu: &leptoskit_gpu::GpuDevice, format: wgpu::TextureFormat) -> Self {
+		Self::new(gpu.device(), gpu.queue(), format)
+	}
+
 	/// A renderer that draws into textures of `format` on `device`.
 	///
 	/// Use a format without sRGB encoding (such as `Rgba8Unorm` or
@@ -826,23 +834,11 @@ impl Renderer {
 /// Creates a device with no window, for drawing offscreen.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn headless_device() -> Result<(wgpu::Device, wgpu::Queue), Error> {
-	pollster::block_on(async {
-		let instance =
-			wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-		let adapter = instance
-			.request_adapter(&wgpu::RequestAdapterOptions::default())
-			.await
-			.map_err(|error| Error::NoAdapter(error.to_string()))?;
-		adapter
-			.request_device(&wgpu::DeviceDescriptor {
-				label: Some("leptoskit_canvas"),
-				required_limits: wgpu::Limits::downlevel_defaults()
-					.using_resolution(adapter.limits()),
-				..wgpu::DeviceDescriptor::default()
-			})
-			.await
-			.map_err(|error| Error::Device(error.to_string()))
-	})
+	let gpu = leptoskit_gpu::GpuDevice::headless().map_err(|error| match error {
+		leptoskit_gpu::GpuError::NoAdapter(msg) => Error::NoAdapter(msg),
+		other => Error::Device(other.to_string()),
+	})?;
+	Ok((gpu.device().clone(), gpu.queue().clone()))
 }
 
 /// Draws `scene` on a GPU device of its own and returns the pixels as RGBA

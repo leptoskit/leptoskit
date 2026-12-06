@@ -45,6 +45,9 @@ pub enum Rebuild {
 	Server,
 	/// Files the browser loads without a compile.
 	Assets,
+	/// Only `[theme]` in `leptoskit.toml` changed: refresh theme/font CSS
+	/// without running cargo.
+	Theme,
 }
 
 impl Rebuild {
@@ -68,8 +71,38 @@ impl Rebuild {
 			Self::Client => "the client",
 			Self::Server => "the server",
 			Self::Assets => "assets",
+			Self::Theme => "theme and fonts",
 		}
 	}
+}
+
+/// Classifies a `leptoskit.toml`-only edit: if only `[theme]` changed,
+/// web stylesheets can be regenerated without recompiling Rust.
+#[must_use]
+pub fn classify_config_change(
+	previous: &leptoskit_config::LeptoskitConfig,
+	current: &leptoskit_config::LeptoskitConfig,
+) -> Rebuild {
+	let mut prev = previous.clone();
+	let mut next = current.clone();
+	prev.theme = None;
+	next.theme = None;
+	if prev == next {
+		Rebuild::Theme
+	} else {
+		Rebuild::Full
+	}
+}
+
+/// Whether `paths` consists exclusively of `leptoskit.toml` edits.
+#[must_use]
+pub fn is_config_only_edit(paths: &[PathBuf]) -> bool {
+	!paths.is_empty()
+		&& paths.iter().all(|path| {
+			path.file_name()
+				.and_then(|name| name.to_str())
+				.is_some_and(|name| name == leptoskit_config::CONFIG_FILE)
+		})
 }
 
 /// One workspace package, reduced to the fields classification needs.
@@ -695,5 +728,34 @@ mod tests {
 			String::from_utf8_lossy(&output.stdout),
 			String::from_utf8_lossy(&output.stderr)
 		);
+	}
+
+	#[test]
+	fn theme_only_config_change_skips_cargo_rebuild() {
+		let base: leptoskit_config::LeptoskitConfig =
+			toml::from_str("[app]\nname = \"demo\"\n[theme.colors]\naccent = \"#3b82f6\"\n")
+				.unwrap();
+		let theme_changed: leptoskit_config::LeptoskitConfig =
+			toml::from_str("[app]\nname = \"demo\"\n[theme.colors]\naccent = \"#ec4899\"\n")
+				.unwrap();
+		let port_changed: leptoskit_config::LeptoskitConfig = toml::from_str(
+			"[app]\nname = \"demo\"\n[serve]\nport = 8080\n[theme.colors]\naccent = \"#ec4899\"\n",
+		)
+		.unwrap();
+
+		assert_eq!(
+			classify_config_change(&base, &theme_changed),
+			Rebuild::Theme
+		);
+		assert!(!Rebuild::Theme.compiles_server());
+		assert!(!Rebuild::Theme.compiles_client());
+		assert_eq!(classify_config_change(&base, &port_changed), Rebuild::Full);
+
+		assert!(is_config_only_edit(&[PathBuf::from("/app/leptoskit.toml")]));
+		assert!(!is_config_only_edit(&[
+			PathBuf::from("/app/leptoskit.toml"),
+			PathBuf::from("/app/src/lib.rs"),
+		]));
+		assert!(!is_config_only_edit(&[]));
 	}
 }

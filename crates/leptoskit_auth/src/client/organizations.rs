@@ -46,6 +46,7 @@ use crate::Organization;
 use crate::OrganizationDirectory;
 use crate::OrganizationDomain;
 use crate::OrganizationInfo;
+use crate::OrganizationPolicy;
 use crate::OrganizationSso;
 use crate::OrganizationSuggestion;
 use crate::PendingInvitation;
@@ -60,6 +61,7 @@ use crate::SetupToken;
 use crate::SsoLookup;
 use crate::SsoRoute;
 use crate::SsoTestStart;
+use crate::StartProvider;
 use crate::UpdateDomain;
 use crate::UpdateOrganization;
 
@@ -164,6 +166,15 @@ pub fn membership_requests()
 pub fn organization_sso() -> QueryScope<Id<Organization>, OrganizationSso, ErrorResponse> {
 	QueryScope::new(|organization: Id<Organization>| async move {
 		api().organization_sso(organization).await
+	})
+}
+
+/// How an organization asks its members to have signed in: through its
+/// single sign-on, with a second step, or within some hours. Needs
+/// `sso:manage`.
+pub fn organization_policy() -> QueryScope<Id<Organization>, OrganizationPolicy, ErrorResponse> {
+	QueryScope::new(|organization: Id<Organization>| async move {
+		api().organization_policy(organization).await
 	})
 }
 
@@ -789,6 +800,63 @@ pub fn test_organization_sso() -> MutationScope<Id<Organization>, (), ErrorRespo
 	})
 }
 
+/// The sign-in policy [`set_organization_policy`] sets for an
+/// organization.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PolicyChange {
+	/// The organization.
+	pub organization: Id<Organization>,
+	/// The whole policy, as it should be.
+	pub policy: OrganizationPolicy,
+}
+
+/// Sets how an organization asks its members to have signed in. Needs
+/// `sso:manage` and a fresh sign-in, so it fails with `step_up_required`
+/// or `reauthenticate` without one, and `organization_refused` for hours
+/// out of range, single sign-on that isn't on, or a policy the person's
+/// own session wouldn't meet, saying what to do first.
+pub fn set_organization_policy() -> MutationScope<PolicyChange, OrganizationPolicy, ErrorResponse> {
+	MutationScope::new(|input: PolicyChange| async move {
+		request::<OrganizationPolicy>(
+			Method::Post,
+			format!("/auth/organizations/{}/policy", input.organization),
+			Some(json(&input.policy)),
+		)
+		.await
+	})
+	.with_on_success_async(|args| async move {
+		args.client.set_query_data(
+			&organization_policy(),
+			args.variables.organization,
+			args.data.clone(),
+		);
+		args.client.invalidate_scope(&organizations()).await;
+	})
+}
+
+/// Signs in through an organization's single sign-on, by the provider an
+/// [`OrganizationNeed::SingleSignOn`](crate::OrganizationNeed::SingleSignOn)
+/// names, when its policy asks for it: the browser goes to its identity
+/// provider and comes back to this page, the session working in the
+/// organization. A native app goes there in the system browser and
+/// resolves once it's back. Fails as
+/// [`sign_in_with_provider`](super::sign_in_with_provider) does.
+pub fn sign_in_through_organization() -> MutationScope<String, (), ErrorResponse> {
+	MutationScope::new(|provider: String| async move {
+		let api = api();
+		let start = StartProvider {
+			provider,
+			redirect_to: api.page_path().filter(|path| path.starts_with('/')),
+			prompt: None,
+		};
+		api.start_provider(start, false).await
+	})
+	.with_on_success_async(|args| async move {
+		args.client.invalidate_scope(&super::session()).await;
+		refresh(&args.client).await;
+	})
+}
+
 /// Makes the token an organization's identity provider syncs its
 /// directory with, setting the directory up if it has none. Needs
 /// `sso:manage` and a fresh sign-in, so it fails with `step_up_required` or
@@ -956,9 +1024,12 @@ pub fn choose_organization()
 		)
 		.await
 	})
-	.with_on_success(|args| {
+	.with_on_success_async(|args| async move {
 		args.client
 			.set_query_data(&active_organization(), (), args.data.clone());
+		// A step-up or sign-in that let the session in changes what the
+		// others ask too.
+		args.client.invalidate_scope(&organizations()).await;
 	})
 }
 
@@ -1013,6 +1084,14 @@ pub(super) mod remote {
 		organization: Id<Organization>,
 	) -> Result<OrganizationSso, ErrorResponse> {
 		let path = format!("/auth/organizations/{organization}/sso");
+		ask(api, Method::Get, path, None).await
+	}
+
+	pub(in super::super) async fn organization_policy<A: Api + ?Sized>(
+		api: &A,
+		organization: Id<Organization>,
+	) -> Result<OrganizationPolicy, ErrorResponse> {
+		let path = format!("/auth/organizations/{organization}/policy");
 		ask(api, Method::Get, path, None).await
 	}
 

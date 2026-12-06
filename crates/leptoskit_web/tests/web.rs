@@ -1423,3 +1423,296 @@ fn native_form_and_named_controls_render_html_for_ssr() {
 	let unsafe_form = render(Form().action("javascript:alert(1)")).to_html();
 	assert!(!unsafe_form.contains("action="), "{unsafe_form}");
 }
+
+#[test]
+fn select_renders_options_optgroups_and_label_for() {
+	use leptoskit_native::SelectOption;
+	use leptoskit_native::components::Select;
+
+	let tree = View().child(Text("Region").id("region-label")).child(
+		Select()
+			.id("region-select")
+			.name("region")
+			.required(true)
+			.placeholder("Choose a region")
+			.value("eu-west")
+			.aria_labelled_by(["region-label"])
+			.option("auto", "Automatic")
+			.option_item(SelectOption::new("us-east", "US East").group("Americas"))
+			.option_item(SelectOption::new("us-west", "US West").group("Americas"))
+			.option_item(SelectOption::new("eu-west", "EU West").group("Europe"))
+			.option_item(
+				SelectOption::new("ap-south", "AP South")
+					.group("Asia")
+					.disabled(true),
+			),
+	);
+
+	let html = render(tree).to_html();
+	assert!(html.contains("<label "), "{html}");
+	assert!(html.contains(r#"for="region-select""#), "{html}");
+	assert!(
+		html.contains(r#"<select name="region" required data-lk-value="eu-west""#),
+		"{html}"
+	);
+	assert!(
+		html.contains(r#"<option value="" disabled>Choose a region</option>"#),
+		"{html}"
+	);
+	assert!(
+		html.contains(r#"<option value="auto">Automatic</option>"#),
+		"{html}"
+	);
+	assert!(
+		html.contains(
+			r#"<optgroup label="Americas"><option value="us-east">US East</option><option value="us-west">US West</option></optgroup>"#
+		),
+		"{html}"
+	);
+	assert!(
+		html.contains(
+			r#"<optgroup label="Europe"><option value="eu-west" selected>EU West</option></optgroup>"#
+		),
+		"{html}"
+	);
+	assert!(
+		html.contains(
+			r#"<optgroup label="Asia"><option value="ap-south" disabled>AP South</option></optgroup>"#
+		),
+		"{html}"
+	);
+}
+
+#[test]
+fn number_file_color_and_date_inputs_render_native_html() {
+	use leptoskit_native::components::ColorPicker;
+	use leptoskit_native::components::DatePicker;
+	use leptoskit_native::components::DateTimePicker;
+	use leptoskit_native::components::FileInput;
+	use leptoskit_native::components::Form;
+	use leptoskit_native::components::NumberInput;
+	use leptoskit_native::components::TimePicker;
+
+	let tree = Form()
+		.child(Text("Quantity").id("qty-label"))
+		.child(
+			NumberInput()
+				.id("qty-field")
+				.name("quantity")
+				.min("1")
+				.max("50")
+				.step("0.5")
+				.required(true)
+				.value("2.5")
+				.aria_labelled_by(["qty-label"]),
+		)
+		.child(
+			FileInput()
+				.name("attachments[]")
+				.accept(".pdf,image/*")
+				.multiple(true)
+				.aria_label("Attachments"),
+		)
+		.child(
+			ColorPicker()
+				.name("brand_color")
+				.value("#3B82F6")
+				.aria_label("Brand color"),
+		)
+		.child(DatePicker().name("start_date").min("2026-01-01"))
+		.child(TimePicker().name("start_time").step("60"))
+		.child(DateTimePicker().name("scheduled_at"));
+
+	let html = render(tree).to_html();
+	assert!(html.contains(r#"for="qty-field""#), "{html}");
+	assert!(
+		html.contains(
+			r#"<input type="number" name="quantity" required min="1" max="50" step="0.5" value="2.5""#
+		),
+		"{html}"
+	);
+	assert!(
+		html.contains(r#"<input type="file" name="attachments[]" accept=".pdf,image/*" multiple"#),
+		"{html}"
+	);
+	assert!(
+		html.contains(r##"<input type="color" name="brand_color" value="#3b82f6""##),
+		"{html}"
+	);
+	assert!(
+		html.contains(r#"<input type="date" name="start_date""#),
+		"{html}"
+	);
+	assert!(
+		html.contains(r#"<input type="time" name="start_time""#) && html.contains(r#"step="60""#),
+		"{html}"
+	);
+	assert!(
+		html.contains(r#"<input type="datetime-local" name="scheduled_at""#),
+		"{html}"
+	);
+}
+
+#[test]
+fn rich_text_renders_sanitized_html_and_links_emit_target_and_rel() {
+	use leptoskit_native::LinkTarget;
+	use leptoskit_native::components::Link;
+	use leptoskit_native::components::RichText;
+
+	let tree = View()
+		.child(RichText(
+			r#"<h3>Changelog</h3><p>Added <a href="https://leptoskit.dev" target="_blank">forms</a>.</p><script>alert(1)</script>"#,
+		))
+		.child(
+			Link("External", "https://example.com")
+				.target(LinkTarget::NewTab)
+				.rel("nofollow"),
+		)
+		.child(Link("Same tab", "/about").rel("author"))
+		.child(Link("Parent", "/top").target(LinkTarget::Parent))
+		.child(Link("Frame", "/pane").target_name("docs-frame"));
+
+	let html = render(tree).to_html();
+	assert!(html.contains(r#"data-lk-rich-text="true""#), "{html}");
+	assert!(
+		html.contains(r#"><h3>Changelog</h3><p>Added <a href="https://leptoskit.dev" target="_blank" rel="noopener noreferrer">forms</a>.</p></div>"#),
+		"{html}"
+	);
+	assert!(!html.contains("<script"), "{html}");
+	assert!(
+		html.contains(
+			r#"<a href="https://example.com" target="_blank" rel="nofollow noopener noreferrer""#
+		),
+		"{html}"
+	);
+	assert!(html.contains(r#"<a href="/about" rel="author""#), "{html}");
+	assert!(
+		html.contains(r#"<a href="/top" target="_parent""#),
+		"{html}"
+	);
+	assert!(
+		html.contains(r#"<a href="/pane" target="docs-frame""#),
+		"{html}"
+	);
+}
+
+#[test]
+fn composable_ui_kit_renders_accessible_html() {
+	use leptoskit_native::components::Accordion;
+	use leptoskit_native::components::AccordionItem;
+	use leptoskit_native::components::AlertDialog;
+	use leptoskit_native::components::Avatar;
+	use leptoskit_native::components::AvatarSize;
+	use leptoskit_native::components::Breadcrumb;
+	use leptoskit_native::components::BreadcrumbItem;
+	use leptoskit_native::components::Button;
+	use leptoskit_native::components::Callout;
+	use leptoskit_native::components::CalloutTone;
+	use leptoskit_native::components::Pagination;
+	use leptoskit_native::components::SegmentedControl;
+	use leptoskit_native::components::SegmentedOption;
+	use leptoskit_native::components::Tooltip;
+
+	let tree = View()
+		.child(Callout(CalloutTone::Danger, "Failed", "Check logs."))
+		.child(Avatar("Ada Lovelace", None, AvatarSize::Md))
+		.child(Breadcrumb(&[
+			BreadcrumbItem::link("Home", "/"),
+			BreadcrumbItem::current("Billing"),
+		]))
+		.child(Pagination(1, 3, |_| {}))
+		.child(SegmentedControl(
+			"View",
+			&[
+				SegmentedOption::new("list", "List"),
+				SegmentedOption::new("grid", "Grid"),
+			],
+			"grid",
+			|_| {},
+		))
+		.child(Accordion(
+			"docs",
+			vec![AccordionItem::new("one", "Intro", Text("Hello world"))],
+			Some(0),
+			|_| {},
+		))
+		.child(Button("Help").id("help-btn"))
+		.child(Tooltip("help-btn", "Keyboard shortcuts", true))
+		.child(AlertDialog(
+			"confirm",
+			"Archive?",
+			"You can restore later.",
+			"Archive",
+			"Cancel",
+			true,
+			|| {},
+			|| {},
+		));
+
+	let html = render(tree).to_html();
+	assert!(html.contains(r#"role="alert""#), "{html}");
+	assert!(html.contains(">AL<"), "{html}");
+	assert!(html.contains("<nav "), "{html}");
+	assert!(html.contains(r#"aria-current="page""#), "{html}");
+	assert!(html.contains(r#"role="radiogroup""#), "{html}");
+	assert!(html.contains(r#"aria-expanded="true""#), "{html}");
+	assert!(html.contains(r#"role="tooltip""#), "{html}");
+	assert!(html.contains(r#"role="alertdialog""#), "{html}");
+}
+
+#[test]
+fn sticky_overflow_axes_z_index_shadow_corner_radii_theme_scope_and_rich_spans() {
+	use leptoskit_native::BoxShadow;
+	use leptoskit_native::CornerRadii;
+	use leptoskit_native::TextSpan;
+	use leptoskit_native::ThemeOverrides;
+	use leptoskit_native::ThemeScope;
+
+	let card = View()
+		.class("sticky top-0 overflow-x-scroll overflow-y-hidden")
+		.z_index(25)
+		.box_shadow(BoxShadow::new(0.0, 4.0, 8.0, 0.0, Color::rgba(0, 0, 0, 51)))
+		.corner_radii(CornerRadii {
+			top_left: 12.0,
+			top_right: 12.0,
+			bottom_right: 0.0,
+			bottom_left: 0.0,
+		})
+		.child(ThemeScope(
+			ThemeOverrides::new().semantic_color(
+				"card-bg",
+				Color::rgba(255, 255, 255, 255),
+				Color::rgba(15, 23, 42, 255),
+			),
+			Text("").spans([
+				TextSpan::new("See "),
+				TextSpan::new("guide")
+					.font_size(15.0)
+					.underline()
+					.href("https://leptoskit.dev/guide"),
+				TextSpan::new(" blocked").href("javascript:alert(1)"),
+			]),
+		));
+
+	let html = render(card).to_html();
+	assert!(html.contains("position:sticky"), "{html}");
+	assert!(html.contains("overflow-x:scroll"), "{html}");
+	assert!(html.contains("overflow-y:hidden"), "{html}");
+	assert!(html.contains("z-index:25;"), "{html}");
+	assert!(
+		html.contains("box-shadow:0px 4px 8px 0px rgba(0,0,0,"),
+		"{html}"
+	);
+	assert!(html.contains("border-radius:12px 12px 0px 0px;"), "{html}");
+	assert!(
+		html.contains("--card-bg:light-dark(#ffffffff,#0f172aff);"),
+		"{html}"
+	);
+	assert!(
+		html.contains(r#"<a href="https://leptoskit.dev/guide""#),
+		"{html}"
+	);
+	assert!(html.contains("font-size:15px;"), "{html}");
+	assert!(html.contains("text-decoration:underline;"), "{html}");
+	assert!(!html.contains("javascript:"), "{html}");
+}

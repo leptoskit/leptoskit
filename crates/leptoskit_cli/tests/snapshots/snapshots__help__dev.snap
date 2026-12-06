@@ -47,6 +47,9 @@ Options:
       --studio
           Serve the database studio beside the app, as `leptoskit db studio` does
 
+      --timings
+          Print a per-phase timing breakdown for every build and rebuild
+
   -h, --help
           Print help (see a summary with '-h')
 

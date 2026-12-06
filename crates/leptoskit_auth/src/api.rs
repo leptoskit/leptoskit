@@ -590,6 +590,12 @@ pub struct Activity {
 	/// Roughly where that was, when the server knew.
 	#[serde(default)]
 	pub place: Option<Place>,
+	/// Who acted for the platform hosting the app, such as "LeptosKit
+	/// Cloud: Ana Lima", when its [`PlatformOperation`] did it. Only
+	/// operators see it; the account's owner sees only
+	/// [`by_operator`](Self::by_operator).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub actor_name: Option<String>,
 }
 
 /// What kind of device a session is on.
@@ -667,7 +673,8 @@ pub struct ErrorResponse {
 	/// `wallet_failed`, `wallet_in_use`, `unknown_wallet`, `proof_required`,
 	/// `merge_conflict`, `invalid_password`, `weak_password`, `new_device`,
 	/// `human_check`, `address_not_allowed`, `operator_refused`,
-	/// `unsupported`, `forbidden`, `mail`, `sign_up`, or `server`; and from
+	/// `organization_refused`, `organization_policy`, `unsupported`,
+	/// `forbidden`, `mail`, `sign_up`, or `server`; and from
 	/// the client, `network` when the server can't be reached, `config` when
 	/// the app isn't set up to reach it, `storage` when a native app's secure
 	/// store fails, `cancelled` when the person dismissed a passkey or wallet
@@ -1624,6 +1631,38 @@ pub struct AccountSearch {
 	/// Empty lists the newest accounts.
 	#[serde(default)]
 	pub q: String,
+	/// The last account the previous page listed, for the next page.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub before: Option<Id<crate::Account>>,
+}
+
+/// An app's sign-in at a glance, as `GET /auth/operator/summary` gives it
+/// to an operator: how many accounts it has, how many were made and used
+/// lately, and the ways in it offers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthSummary {
+	/// Every account.
+	pub accounts: u64,
+	/// The accounts made in the last [`days`](Self::days).
+	pub signed_up: u64,
+	/// The accounts with a session in use in the last
+	/// [`days`](Self::days).
+	pub active: u64,
+	/// The days those count over: 30.
+	pub days: u64,
+	/// The ways people sign in, besides providers, as
+	/// [`AuthBuilder::sign_in_methods`](crate::AuthBuilder::sign_in_methods)
+	/// names them: `email` for emailed codes, `password`, `passkey`, and
+	/// `wallet`.
+	pub methods: Vec<String>,
+	/// The providers they may sign in with.
+	pub providers: Vec<ProviderInfo>,
+	/// Whether everyone must have a second step.
+	pub second_step_required: bool,
+	/// The roles whose people must have one.
+	pub second_step_roles: Vec<String>,
+	/// Whether the app has organizations.
+	pub organizations: bool,
 }
 
 /// An account, as an operator's search lists it.
@@ -1687,6 +1726,25 @@ pub struct AccountOverview {
 	/// What happened to it lately, newest first: the first page of
 	/// `GET /auth/operator/accounts/{id}/activity`.
 	pub activity: Vec<Activity>,
+	/// The organizations it's in, the oldest membership first: none when
+	/// the app has none.
+	#[serde(default)]
+	pub organizations: Vec<AccountOrganization>,
+}
+
+/// One of an account's organizations, as an operator sees it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountOrganization {
+	/// The organization.
+	pub id: Id<crate::Organization>,
+	/// What addresses call it, such as `acme`.
+	pub slug: String,
+	/// What people call it.
+	pub name: String,
+	/// The account's role in it, such as `owner`.
+	pub role: String,
+	/// When the account joined it.
+	pub joined_at: Timestamp,
 }
 
 /// The body of `POST /auth/operator/accounts/{id}/disable`.
@@ -1709,6 +1767,151 @@ pub struct ImpersonationLink {
 	pub url: String,
 	/// When the link stops working, a minute after it was made.
 	pub expires_at: Timestamp,
+}
+
+/// The query of `GET /auth/operator/organizations`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct OrganizationSearch {
+	/// What to look for: part of an organization's name or slug, or its
+	/// ID. Empty lists the newest organizations.
+	#[serde(default)]
+	pub q: String,
+	/// The last organization the previous page listed, for the next page.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub before: Option<Id<crate::Organization>>,
+}
+
+/// An organization, as an operator's search lists it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrganizationSummary {
+	/// The organization.
+	pub id: Id<crate::Organization>,
+	/// What addresses call it, such as `acme`.
+	pub slug: String,
+	/// What people call it.
+	pub name: String,
+	/// Its logo, as an `https` address.
+	#[serde(default)]
+	pub image_url: Option<String>,
+	/// How many people are in it.
+	pub members: u64,
+	/// When it was made.
+	pub created_at: Timestamp,
+}
+
+/// Everything an operator sees about an organization, from
+/// `GET /auth/operator/organizations/{id}`: who's in it, who's invited, and
+/// how its people sign in.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OrganizationOverview {
+	/// The organization.
+	pub id: Id<crate::Organization>,
+	/// What addresses call it, such as `acme`.
+	pub slug: String,
+	/// What people call it.
+	pub name: String,
+	/// Its logo, as an `https` address.
+	#[serde(default)]
+	pub image_url: Option<String>,
+	/// When it was made.
+	pub created_at: Timestamp,
+	/// Who's in it, owners first, then by when they joined. `you` marks the
+	/// operator's own account.
+	pub members: Vec<MemberInfo>,
+	/// The invitations still waiting for an answer, newest first.
+	pub invitations: Vec<InvitationInfo>,
+	/// Its email domains, oldest first.
+	pub domains: Vec<DomainInfo>,
+	/// How its members must sign in to work in it.
+	pub policy: OrganizationPolicy,
+	/// Its single sign-on connection, once it has one.
+	#[serde(default)]
+	pub sso: Option<SsoConnectionInfo>,
+	/// Its directory sync, once it has one.
+	#[serde(default)]
+	pub directory: Option<DirectoryInfo>,
+	/// Its setup link for its IT admin, while one works.
+	#[serde(default)]
+	pub setup_link: Option<SetupLinkInfo>,
+	/// What a setup link for it can cover in this app: its domains always,
+	/// single sign-on and directory sync when the app has them.
+	#[serde(default)]
+	pub offers: SetupParts,
+}
+
+/// The header the platform hosting the app, such as LeptosKit Cloud, sends
+/// its token in, to act on accounts through the `/auth/operator` routes:
+/// a JWS whose claims are [`PlatformClaims`].
+pub const PLATFORM_HEADER: &str = "leptoskit-platform";
+
+/// The `typ` a platform's token carries in its header, so that no other
+/// token its issuer signs, such as an ID token, passes for one.
+pub const PLATFORM_TOKEN_TYPE: &str = "lk-platform+jwt";
+
+/// The longest a platform's token may live, from `iat` to `exp`: five
+/// minutes.
+pub const PLATFORM_TOKEN_LIFETIME: u64 = 5 * 60;
+
+/// What a platform's token lets it do: one operation, so a token taken
+/// from one call can't be spent on another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum PlatformOperation {
+	/// Search accounts, and read one and its activity.
+	Read,
+	/// Disable an account.
+	Disable,
+	/// Let a disabled account sign in again.
+	Enable,
+	/// Let a locked account sign in again.
+	Unlock,
+	/// Reset an account's two-step verification.
+	ResetTwoStep,
+	/// Delete an account.
+	Delete,
+	/// Sign in as an account, to see what its owner sees.
+	Impersonate,
+	/// End every session an account has.
+	SignOut,
+	/// Change a member's role in an organization, or take them out of it.
+	ManageMembers,
+	/// Make an organization's setup link for its IT admin, or end it.
+	ManageSetupLinks,
+	/// Delete an organization.
+	DeleteOrganization,
+}
+
+/// The claims of a platform's token, in [`PLATFORM_HEADER`]: signed by the
+/// platform's issuer with a key its OpenID discovery document publishes,
+/// for this deployment, for one [`PlatformOperation`], once, within
+/// [`PLATFORM_TOKEN_LIFETIME`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlatformClaims {
+	/// The platform's issuer, such as `https://cloud.leptoskit.dev`.
+	pub iss: String,
+	/// This deployment, as the platform names it, such as an environment's
+	/// ID.
+	pub aud: String,
+	/// The platform's own ID for the person acting.
+	pub sub: String,
+	/// Their name, as the audit trail says it: 100 characters at most.
+	pub name: String,
+	/// When the token was made, in seconds since the epoch.
+	pub iat: i64,
+	/// When it stops working.
+	pub exp: i64,
+	/// When the person last proved who they are at the platform, second
+	/// step included: a change needs it within the last five minutes.
+	pub auth_time: i64,
+	/// The token's own ID, which works once.
+	pub jti: String,
+	/// What it lets the platform do.
+	pub operation: PlatformOperation,
+	/// Why, as the person said it, such as for signing in as an account in
+	/// production: the audit trail keeps it with what they did.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub reason: Option<String>,
 }
 
 /// The query of `GET /auth/impersonate`.
@@ -1778,6 +1981,11 @@ pub struct OrganizationInfo {
 	pub members: u64,
 	/// When it was made.
 	pub created_at: Timestamp,
+	/// What this session lacks to work in it, by its policy: `None` when
+	/// it may. A session that lacks something can't choose it, and the
+	/// organization's routes refuse it, until it does what this says.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub needs: Option<OrganizationNeed>,
 }
 
 impl OrganizationInfo {
@@ -1887,6 +2095,92 @@ impl From<OrganizationInfo> for ActiveOrganization {
 			image_url: info.image_url,
 			role: info.role,
 			permissions: info.permissions,
+		}
+	}
+}
+
+/// How an organization's members must sign in for a session to work in it,
+/// as `GET /auth/organizations/{id}/policy` shows it and
+/// `PUT /auth/organizations/{id}/policy` sets it, for those who may set up
+/// its single sign-on. As [WorkOS's organization policies](https://workos.com/docs/authkit/organization-policies)
+/// and [Stytch's organization settings](https://stytch.com/docs/multi-tenant-auth/enterprise-ready/org-management/configure-auth-methods)
+/// do, it holds for each session: someone who signed in another way is
+/// still a member, and works in the organization once they sign in as it
+/// asks.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrganizationPolicy {
+	/// Members sign in through the organization's single sign-on, while
+	/// it's on. Owners may come in another way with a second step, so an
+	/// identity provider that breaks can't lock everyone out.
+	#[serde(default)]
+	pub require_sso: bool,
+	/// Members have used a second step: their own, or the identity
+	/// provider's where the connection trusts it.
+	#[serde(default)]
+	pub require_second_step: bool,
+	/// Members sign in again this many hours after they last did, from 1
+	/// to 720 (30 days). `None` for as long as a session lasts.
+	#[serde(default)]
+	pub session_hours: Option<u32>,
+}
+
+impl OrganizationPolicy {
+	/// Whether it asks anything of a session.
+	#[must_use]
+	pub const fn asks(&self) -> bool {
+		self.require_sso || self.require_second_step || self.session_hours.is_some()
+	}
+}
+
+/// What a session lacks to work in an organization, by the organization's
+/// [`OrganizationPolicy`], in [`OrganizationInfo::needs`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum OrganizationNeed {
+	/// Signing in through the organization's single sign-on: start the
+	/// provider flow with `provider`, as [`SsoRoute`] says to.
+	SingleSignOn {
+		/// The provider ID: `sso-` and the organization's ID.
+		provider: String,
+		/// What people call the provider, such as "Okta".
+		name: String,
+	},
+	/// A second step this session hasn't used: step up, or, when the
+	/// account has no second factor, set one up first.
+	SecondStep {
+		/// Whether the account has a second factor to use.
+		enrolled: bool,
+	},
+	/// Signing in again: this session signed in longer ago than the
+	/// organization allows.
+	SignInAgain {
+		/// How many hours a sign-in lasts there.
+		hours: u32,
+	},
+}
+
+impl std::fmt::Display for OrganizationNeed {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		match self {
+			Self::SingleSignOn { name, .. } => {
+				write!(f, "this organization asks you to sign in with {name}")
+			}
+			Self::SecondStep { enrolled: true } => f.write_str(
+				"this organization asks for two-step verification: confirm it's you to continue",
+			),
+			Self::SecondStep { enrolled: false } => f.write_str(
+				"this organization asks for two-step verification: set it up to continue",
+			),
+			Self::SignInAgain { hours: 1 } => {
+				f.write_str("this organization asks you to sign in again every hour")
+			}
+			Self::SignInAgain { hours } => {
+				write!(
+					f,
+					"this organization asks you to sign in again every {hours} hours"
+				)
+			}
 		}
 	}
 }
@@ -2274,6 +2568,11 @@ pub struct SsoRoute {
 	pub name: String,
 	/// The organization whose sign-in it is.
 	pub organization: String,
+	/// Whether the organization asks its members to sign in through it:
+	/// the sign-in screen offers no other way for the address, though
+	/// another way still signs the person in to anything else.
+	#[serde(default)]
+	pub required: bool,
 }
 
 /// An organization's directory sync, as `GET /auth/organizations/{id}/directory`
@@ -2504,6 +2803,10 @@ pub struct OrganizationSuggestion {
 /// What `POST /auth/organizations/{id}/join` did.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
+#[allow(
+	clippy::large_enum_variant,
+	reason = "an answer, made once and read once"
+)]
 pub enum JoinOutcome {
 	/// They're in, and their session works in it.
 	Joined {

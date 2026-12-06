@@ -385,6 +385,7 @@ impl Role {
 			| NativeKind::ScrollView
 			| NativeKind::Popover
 			| NativeKind::HiddenInput
+			| NativeKind::RichText
 			| NativeKind::Custom(_) => None,
 			NativeKind::Form => Some(Self::Form),
 			NativeKind::Modal => Some(Self::Dialog),
@@ -400,11 +401,16 @@ impl Role {
 			| NativeKind::TextArea
 			| NativeKind::PasswordInput
 			| NativeKind::CanvistEditor => Some(Self::TextBox),
-			NativeKind::Button | NativeKind::Pressable => Some(Self::Button),
+			NativeKind::Button
+			| NativeKind::Pressable
+			| NativeKind::FileInput
+			| NativeKind::ColorPicker => Some(Self::Button),
+			NativeKind::NumberInput => Some(Self::SpinButton),
 			NativeKind::Switch => Some(Self::Switch),
 			NativeKind::Checkbox => Some(Self::Checkbox),
 			NativeKind::Radio => Some(Self::Radio),
 			NativeKind::Slider => Some(Self::Slider),
+			NativeKind::Select => Some(Self::ComboBox),
 			NativeKind::LinearProgressIndicator | NativeKind::ActivityIndicator => {
 				Some(Self::ProgressBar)
 			}

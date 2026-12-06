@@ -125,6 +125,11 @@ public final class LeptosKitViewController: UIViewController, UITextFieldDelegat
         renderer?.textFieldDidEndEditing(textField)
     }
 
+    public override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        renderer?.handlePresses(presses)
+        super.pressesBegan(presses, with: event)
+    }
+
     private func fail(_ error: Error) {
         // Every build logs why the app stopped drawing, with its causes.
         NativeLog.error(NativeLog.bridge, "the app stopped", error)

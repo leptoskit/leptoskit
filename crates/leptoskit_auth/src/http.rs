@@ -223,11 +223,15 @@ impl Auth {
 	/// | `POST /auth/wallets/update`          | label, public, signs in ([`UpdateWallet`])          |
 	/// | `POST /auth/wallets/unlink`          | unlinks one ([`UnlinkWallet`])                      |
 	/// | `POST /auth/wallets/sign-in/…`       | signs in: `options`, then it ([`WalletSignIn`])     |
-	/// | `GET /auth/operator/accounts`        | an operator's search ([`AccountSummary`])          |
-	/// | `GET /auth/operator/accounts/{id}`   | an account, to an operator ([`AccountOverview`])   |
+	/// | `GET /auth/operator/summary`         | the app's sign-in at a glance ([`AuthSummary`](crate::AuthSummary)) |
+	/// | `GET /auth/operator/accounts`        | an operator's search ([`AccountSummary`](crate::AccountSummary)) |
+	/// | `GET /auth/operator/accounts/{id}`   | an account, to an operator ([`AccountOverview`](crate::AccountOverview)) |
 	/// | `GET /auth/operator/accounts/{id}/…` | `activity`, a page at a time ([`Activity`])        |
-	/// | `POST /auth/operator/…/{id}/disable` | disables one ([`DisableAccount`])                  |
-	/// | `POST /auth/operator/…/{id}/…`       | `enable`, `unlock`, `reset-two-step`, `delete`     |
+	/// | `POST /auth/operator/…/{id}/disable` | disables one ([`DisableAccount`](crate::DisableAccount)) |
+	/// | `POST /auth/operator/…/{id}/…`       | `enable`, `unlock`, `reset-two-step`, `sign-out`, `delete` |
+	/// | `GET /auth/operator/organizations`   | finds organizations ([`OrganizationSummary`](crate::OrganizationSummary)) |
+	/// | `GET /auth/operator/organizations/{id}` | one, to an operator ([`OrganizationOverview`](crate::OrganizationOverview)) |
+	/// | `POST /auth/operator/organizations/{id}/…` | `members/{account}/role`, `members/{account}/remove`, `setup-link`, `setup-link/revoke`, `delete` |
 	///
 	/// The routes a way to sign in needs exist only while
 	/// [`AuthBuilder::sign_in_methods`](crate::AuthBuilder::sign_in_methods)
@@ -238,7 +242,10 @@ impl Auth {
 	///
 	/// The `/auth/operator` routes, for [`Operator`]s, exist only while
 	/// someone can be one: see
-	/// [`AuthBuilder::operator_roles`](crate::AuthBuilder::operator_roles).
+	/// [`AuthBuilder::operator_roles`](crate::AuthBuilder::operator_roles),
+	/// or while the app trusts a platform, such as LeptosKit Cloud, whose
+	/// team sends a token it signed in [`PLATFORM_HEADER`](crate::PLATFORM_HEADER)
+	/// (feature `platform`).
 	///
 	/// In development,
 	/// [`AuthBuilder::dev_mailbox`](crate::AuthBuilder::dev_mailbox)
@@ -291,30 +298,13 @@ impl Auth {
 			router = organization_routes(router);
 		}
 
-		if self.has_operators() {
-			router = router
-				.route("/auth/operator/accounts", get(operator_search))
-				.route("/auth/operator/accounts/{id}", get(operator_overview))
-				.route(
-					"/auth/operator/accounts/{id}/activity",
-					get(operator_activity),
-				)
-				.route(
-					"/auth/operator/accounts/{id}/disable",
-					post(operator_disable),
-				)
-				.route("/auth/operator/accounts/{id}/enable", post(operator_enable))
-				.route("/auth/operator/accounts/{id}/unlock", post(operator_unlock))
-				.route(
-					"/auth/operator/accounts/{id}/reset-two-step",
-					post(operator_reset_two_step),
-				)
-				.route("/auth/operator/accounts/{id}/delete", post(operator_delete))
-				.route(
-					"/auth/operator/accounts/{id}/impersonate",
-					post(operator_impersonate),
-				)
-				.route("/auth/impersonate", get(impersonate));
+		#[cfg(feature = "platform")]
+		let operated = self.has_operators() || self.has_platform();
+		#[cfg(not(feature = "platform"))]
+		let operated = self.has_operators();
+
+		if operated {
+			router = operator_routes(router);
 		}
 
 		// Whether passwords and wallets work here, and which bot check runs,
@@ -452,6 +442,7 @@ impl Auth {
 				.get(crate::CLIENT_HEADER)
 				.is_some_and(|client| client.as_bytes().eq_ignore_ascii_case(b"native")),
 			actor: None,
+			actor_name: None,
 		}
 	}
 
@@ -475,6 +466,9 @@ impl Auth {
 		// operator's doing.
 		let request = RequestInfo {
 			actor: resolved.as_ref().and_then(|resolved| resolved.impersonator),
+			actor_name: resolved
+				.as_ref()
+				.and_then(|resolved| resolved.impersonator_name.clone()),
 			..request
 		};
 		let (signed_in, enrolling) = match resolved {
@@ -960,7 +954,9 @@ impl AuthError {
 			Self::WeakPassword(_) => (StatusCode::BAD_REQUEST, "weak_password"),
 			Self::UnavailableFactor(_) => (StatusCode::CONFLICT, "unavailable_factor"),
 			Self::OperatorRefused(_) => (StatusCode::FORBIDDEN, "operator_refused"),
+			Self::PlatformToken(_) => (StatusCode::UNAUTHORIZED, "platform_token"),
 			Self::OrganizationRefused(_) => (StatusCode::FORBIDDEN, "organization_refused"),
+			Self::OrganizationPolicy(_) => (StatusCode::FORBIDDEN, "organization_policy"),
 			Self::SlugTaken => (StatusCode::CONFLICT, "slug_taken"),
 			Self::InvalidInvitation => (StatusCode::NOT_FOUND, "invalid_invitation"),
 			Self::DomainUnproven => (StatusCode::CONFLICT, "domain_unproven"),
@@ -1206,9 +1202,11 @@ impl<S: Send + Sync> FromRequestParts<S> for RequestInfo {
 	}
 }
 
-/// The operator a request is from: its session's owner, or, through an
-/// access token another app of the site's sent, such as the admin's, the
-/// token's person, when it carries [`OPERATE_SCOPE`](crate::OPERATE_SCOPE).
+/// The operator a request is from: the person a platform's token in
+/// [`PLATFORM_HEADER`](crate::PLATFORM_HEADER) names, its session's owner,
+/// or, through an access token another app of the site's sent, such as the
+/// admin's, the token's person, when it carries
+/// [`OPERATE_SCOPE`](crate::OPERATE_SCOPE).
 struct AsOperator(Operator);
 
 impl<S: Send + Sync> FromRequestParts<S> for AsOperator {
@@ -1219,6 +1217,20 @@ impl<S: Send + Sync> FromRequestParts<S> for AsOperator {
 			parts.extensions.get::<Auth>().cloned().ok_or_else(|| {
 				AuthError::Config("add `auth.layer()` to the server's router".into())
 			})?;
+
+		if let Some(token) = parts.headers.get(crate::PLATFORM_HEADER) {
+			let token = token.to_str().map_err(|_| {
+				AuthError::PlatformToken("the platform's token isn't one it signed")
+			})?;
+			#[cfg(feature = "platform")]
+			return Ok(Self(auth.platform_operator(token.trim()).await?));
+			#[cfg(not(feature = "platform"))]
+			{
+				let _ = token;
+				return Err(AuthError::PlatformToken("this app trusts no platform"));
+			}
+		}
+
 		let current = parts
 			.extensions
 			.get::<CurrentSession>()
@@ -1249,7 +1261,22 @@ async fn operator_search(
 	AsOperator(operator): AsOperator,
 	Query(query): Query<crate::AccountSearch>,
 ) -> Result<Json<Vec<crate::AccountSummary>>, AuthError> {
-	Ok(Json(operator.search(&query.q).await?))
+	Ok(Json(operator.search_before(&query.q, query.before).await?))
+}
+
+async fn operator_summary(
+	AsOperator(operator): AsOperator,
+) -> Result<Json<crate::AuthSummary>, AuthError> {
+	Ok(Json(operator.summary().await?))
+}
+
+async fn operator_sign_out(
+	AsOperator(operator): AsOperator,
+	Path(account): Path<Id<Account>>,
+	request: RequestInfo,
+) -> Result<StatusCode, AuthError> {
+	operator.sign_out_everywhere(account, &request).await?;
+	Ok(StatusCode::NO_CONTENT)
 }
 
 async fn operator_overview(
@@ -1323,16 +1350,91 @@ async fn operator_impersonate(
 	Ok(Json(operator.impersonate(account, &request).await?))
 }
 
+#[cfg(feature = "organizations")]
+async fn operator_organizations(
+	AsOperator(operator): AsOperator,
+	Query(query): Query<crate::OrganizationSearch>,
+) -> Result<Json<Vec<crate::OrganizationSummary>>, AuthError> {
+	Ok(Json(
+		operator
+			.search_organizations(&query.q, query.before)
+			.await?,
+	))
+}
+
+#[cfg(feature = "organizations")]
+async fn operator_organization(
+	AsOperator(operator): AsOperator,
+	Path(id): Path<Id<crate::Organization>>,
+) -> Result<Json<crate::OrganizationOverview>, AuthError> {
+	Ok(Json(operator.organization_overview(id).await?))
+}
+
+#[cfg(feature = "organizations")]
+async fn operator_set_member_role(
+	AsOperator(operator): AsOperator,
+	Path((id, account)): Path<(Id<crate::Organization>, Id<Account>)>,
+	request: RequestInfo,
+	Json(body): Json<crate::ChangeRole>,
+) -> Result<Json<crate::MemberInfo>, AuthError> {
+	Ok(Json(
+		operator
+			.set_member_role(id, account, &body.role, &request)
+			.await?,
+	))
+}
+
+#[cfg(feature = "organizations")]
+async fn operator_remove_member(
+	AsOperator(operator): AsOperator,
+	Path((id, account)): Path<(Id<crate::Organization>, Id<Account>)>,
+	request: RequestInfo,
+) -> Result<StatusCode, AuthError> {
+	operator.remove_member(id, account, &request).await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(feature = "organizations")]
+async fn operator_create_setup_link(
+	AsOperator(operator): AsOperator,
+	Path(id): Path<Id<crate::Organization>>,
+	request: RequestInfo,
+	Json(body): Json<crate::CreateSetupLink>,
+) -> Result<Json<crate::SetupLinkMade>, AuthError> {
+	Ok(Json(operator.create_setup_link(id, &body, &request).await?))
+}
+
+#[cfg(feature = "organizations")]
+async fn operator_revoke_setup_link(
+	AsOperator(operator): AsOperator,
+	Path(id): Path<Id<crate::Organization>>,
+	request: RequestInfo,
+) -> Result<StatusCode, AuthError> {
+	operator.revoke_setup_link(id, &request).await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(feature = "organizations")]
+async fn operator_delete_organization(
+	AsOperator(operator): AsOperator,
+	Path(id): Path<Id<crate::Organization>>,
+	request: RequestInfo,
+) -> Result<StatusCode, AuthError> {
+	operator.delete_organization(id, &request).await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
 /// Follows an operator's link: the browser, signed in as the operator,
-/// signs in as the account instead, and goes to the site's home page.
+/// signs in as the account instead, and goes to the site's home page. A
+/// platform's link needs no session, and ends any the browser had.
 async fn impersonate(
 	State(auth): State<Auth>,
-	me: SignedIn,
+	me: Option<SignedIn>,
 	request: RequestInfo,
 	Query(query): Query<crate::ImpersonationQuery>,
 ) -> Result<Response, AuthError> {
 	let token = SessionToken::new(query.token);
-	let sign_in = auth.impersonate_with(&token, &me, &request).await?;
+	let sign_in = auth.impersonate_with(&token, me.as_ref(), &request).await?;
 	let mut response = (StatusCode::SEE_OTHER, [(header::LOCATION, "/")]).into_response();
 	response
 		.headers_mut()
@@ -1655,7 +1757,8 @@ async fn session(
 	let organization = None;
 
 	Ok(Json(SessionResponse {
-		impersonated: session.is_some() && current.request.actor.is_some(),
+		impersonated: session.is_some()
+			&& (current.request.actor.is_some() || current.request.actor_name.is_some()),
 		session,
 		organization,
 	}))
@@ -2844,6 +2947,73 @@ fn rpc_error(error: &AuthError) -> leptoskit_rpc::Error {
 }
 
 /// The `/auth/organizations` and `/auth/invitations` routes.
+/// The `/auth/operator` routes, and following an operator's link.
+fn operator_routes(router: Router<Auth>) -> Router<Auth> {
+	#[cfg(feature = "organizations")]
+	let router = operator_organization_routes(router);
+
+	router
+		.route("/auth/operator/accounts", get(operator_search))
+		.route("/auth/operator/accounts/{id}", get(operator_overview))
+		.route(
+			"/auth/operator/accounts/{id}/activity",
+			get(operator_activity),
+		)
+		.route(
+			"/auth/operator/accounts/{id}/disable",
+			post(operator_disable),
+		)
+		.route("/auth/operator/accounts/{id}/enable", post(operator_enable))
+		.route("/auth/operator/accounts/{id}/unlock", post(operator_unlock))
+		.route(
+			"/auth/operator/accounts/{id}/reset-two-step",
+			post(operator_reset_two_step),
+		)
+		.route("/auth/operator/accounts/{id}/delete", post(operator_delete))
+		.route(
+			"/auth/operator/accounts/{id}/sign-out",
+			post(operator_sign_out),
+		)
+		.route("/auth/operator/summary", get(operator_summary))
+		.route(
+			"/auth/operator/accounts/{id}/impersonate",
+			post(operator_impersonate),
+		)
+		.route("/auth/impersonate", get(impersonate))
+}
+
+/// What operators do to organizations, which answer as unsupported when
+/// the app has none.
+#[cfg(feature = "organizations")]
+fn operator_organization_routes(router: Router<Auth>) -> Router<Auth> {
+	router
+		.route("/auth/operator/organizations", get(operator_organizations))
+		.route(
+			"/auth/operator/organizations/{id}",
+			get(operator_organization),
+		)
+		.route(
+			"/auth/operator/organizations/{id}/members/{account}/role",
+			post(operator_set_member_role),
+		)
+		.route(
+			"/auth/operator/organizations/{id}/members/{account}/remove",
+			post(operator_remove_member),
+		)
+		.route(
+			"/auth/operator/organizations/{id}/setup-link",
+			post(operator_create_setup_link),
+		)
+		.route(
+			"/auth/operator/organizations/{id}/setup-link/revoke",
+			post(operator_revoke_setup_link),
+		)
+		.route(
+			"/auth/operator/organizations/{id}/delete",
+			post(operator_delete_organization),
+		)
+}
+
 #[cfg(feature = "organizations")]
 fn organization_routes(router: Router<Auth>) -> Router<Auth> {
 	use axum::routing::patch;
@@ -2939,7 +3109,7 @@ async fn organizations(
 	State(auth): State<Auth>,
 	me: SignedIn,
 ) -> Result<Json<Vec<crate::OrganizationInfo>>, AuthError> {
-	Ok(Json(auth.organizations_of(me.account).await?))
+	Ok(Json(auth.my_organizations(&me).await?))
 }
 
 #[cfg(feature = "organizations")]
@@ -3151,6 +3321,33 @@ fn setup_routes(router: Router<Auth>) -> Router<Auth> {
 		.route("/auth/organizations/{id}/setup/finish", post(finish_setup))
 		.route("/auth/setup/lookup", post(setup_invitation))
 		.route("/auth/setup/claim", post(claim_setup_link))
+		.route(
+			"/auth/organizations/{id}/policy",
+			get(organization_policy).post(set_organization_policy),
+		)
+}
+
+#[cfg(feature = "organizations")]
+async fn organization_policy(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	Path(id): Path<Id<crate::Organization>>,
+) -> Result<Json<crate::OrganizationPolicy>, AuthError> {
+	Ok(Json(auth.organization_policy(&me, id).await?))
+}
+
+#[cfg(feature = "organizations")]
+async fn set_organization_policy(
+	State(auth): State<Auth>,
+	me: SignedIn,
+	request: RequestInfo,
+	Path(id): Path<Id<crate::Organization>>,
+	Json(body): Json<crate::OrganizationPolicy>,
+) -> Result<Json<crate::OrganizationPolicy>, AuthError> {
+	Ok(Json(
+		auth.set_organization_policy(&me, id, &body, &request)
+			.await?,
+	))
 }
 
 #[cfg(feature = "organizations")]

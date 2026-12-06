@@ -34,6 +34,7 @@ use leptoskit_auth::EventKind;
 use leptoskit_auth::Factor;
 use leptoskit_auth::MergeData;
 use leptoskit_auth::MergeFate;
+use leptoskit_auth::OrganizationNeed;
 use leptoskit_auth::SamlBinding;
 use leptoskit_auth::SetupParts;
 use leptoskit_auth::SsoProtocol;
@@ -630,6 +631,11 @@ pub trait Messages: Send + Sync + 'static {
 	fn by_operator(&self) -> String {
 		"By support".to_owned()
 	}
+	/// Who did it, to an operator: one of them, or someone acting for the
+	/// platform hosting the app, such as "LeptosKit Cloud: Ana Lima".
+	fn by_named(&self, name: &str) -> String {
+		format!("By {name}")
+	}
 
 	// Delete account.
 	fn delete_account_title(&self) -> String {
@@ -677,6 +683,11 @@ pub trait Messages: Send + Sync + 'static {
 	}
 	fn sign_out_to_sign_in_again(&self) -> String {
 		"Sign out to sign in again".to_owned()
+	}
+	/// The button that signs in again the app's way, when it provides one
+	/// ([`provide_sign_in_again`](crate::provide_sign_in_again)).
+	fn sign_in_again_elsewhere(&self) -> String {
+		"Sign in again".to_owned()
 	}
 
 	// Signing in.
@@ -985,6 +996,52 @@ pub trait Messages: Send + Sync + 'static {
 	/// What asking to join did.
 	fn join_requested(&self, organization: &str) -> String {
 		format!("You asked to join {organization}. Someone there will answer.")
+	}
+	/// Under an organization in the menu, when the session's sign-in isn't
+	/// the one its policy asks for.
+	fn organization_need(&self, need: &OrganizationNeed) -> String {
+		match need {
+			OrganizationNeed::SingleSignOn { name, .. } => format!("Sign in with {name} to switch"),
+			OrganizationNeed::SecondStep { enrolled: true } => {
+				"Confirm it's you to switch".to_owned()
+			}
+			OrganizationNeed::SecondStep { enrolled: false } => {
+				"Asks for two-step verification".to_owned()
+			}
+			OrganizationNeed::SignInAgain { .. } => "Sign in again to switch".to_owned(),
+			_ => "Asks for another sign-in".to_owned(),
+		}
+	}
+	/// What `organization` asks of the session before it works there, in
+	/// the dialog that asks for it, or said when it can't be given here.
+	fn organization_asks(&self, organization: &str, need: &OrganizationNeed) -> String {
+		match need {
+			OrganizationNeed::SingleSignOn { name, .. } => {
+				format!("{organization} asks you to sign in with {name}.")
+			}
+			OrganizationNeed::SecondStep { enrolled: true } => format!(
+				"{organization} asks for two-step verification. Confirm it's you to work in it."
+			),
+			OrganizationNeed::SecondStep { enrolled: false } => format!(
+				"{organization} asks for two-step verification. Set it up in your account, then \
+				 switch to it."
+			),
+			OrganizationNeed::SignInAgain { hours: 1 } => {
+				format!("{organization} asks you to sign in again every hour.")
+			}
+			OrganizationNeed::SignInAgain { hours } => {
+				format!("{organization} asks you to sign in again every {hours} hours.")
+			}
+			_ => format!("{organization} asks you to sign in another way."),
+		}
+	}
+	/// Joining went through, but the session doesn't work in the
+	/// organization until it does what the organization asks.
+	fn joined_but(&self, organization: &str, need: &OrganizationNeed) -> String {
+		format!(
+			"You joined {organization}. {}",
+			self.organization_asks(organization, need)
+		)
 	}
 
 	// The organization page.
@@ -1486,6 +1543,71 @@ pub trait Messages: Send + Sync + 'static {
 		format!("It sent {claims}.")
 	}
 
+	// How an organization's members sign in, on its General page.
+	fn policy_title(&self) -> String {
+		"Sign-in policy".to_owned()
+	}
+	fn policy_description(&self) -> String {
+		"How members must have signed in to work in the organization. Someone who signed in \
+		 another way stays a member, and is asked for what's missing when they switch to it."
+			.to_owned()
+	}
+	fn policy_sso_label(&self) -> String {
+		"Sign in through".to_owned()
+	}
+	/// Whether members must sign in through `provider`.
+	fn policy_sso(&self, required: bool, provider: &str) -> String {
+		if required {
+			format!("{provider} only")
+		} else {
+			"Any way the app offers".to_owned()
+		}
+	}
+	fn policy_sso_hint(&self) -> String {
+		"Owners can still come in another way with two-step verification, so an identity provider \
+		 that breaks can't lock everyone out."
+			.to_owned()
+	}
+	/// Under the choice while single sign-on is off.
+	fn policy_sso_off(&self) -> String {
+		"Single sign-on is off, so this asks nothing until it's on again.".to_owned()
+	}
+	fn policy_second_step_label(&self) -> String {
+		"Members' two-step verification".to_owned()
+	}
+	/// Whether members must have used a second step.
+	fn policy_second_step(&self, required: bool) -> String {
+		if required {
+			"Required".to_owned()
+		} else {
+			"Optional".to_owned()
+		}
+	}
+	fn policy_second_step_hint(&self) -> String {
+		"The identity provider's counts when single sign-on trusts it.".to_owned()
+	}
+	fn policy_hours_label(&self) -> String {
+		"Sign in again".to_owned()
+	}
+	/// How often members sign in again, in hours, or `None` for as long as
+	/// a session lasts.
+	fn policy_hours(&self, hours: Option<u32>) -> String {
+		match hours {
+			None => "Not asked".to_owned(),
+			Some(1) => "Every hour".to_owned(),
+			Some(24) => "Every day".to_owned(),
+			Some(168) => "Every week".to_owned(),
+			Some(hours) if hours % 24 == 0 => format!("Every {} days", hours / 24),
+			Some(hours) => format!("Every {hours} hours"),
+		}
+	}
+	fn policy_hours_hint(&self) -> String {
+		"Counted from when they last signed in.".to_owned()
+	}
+	fn policy_saved(&self) -> String {
+		"Sign-in policy saved.".to_owned()
+	}
+
 	// An organization's directory sync.
 	fn directory_title(&self) -> String {
 		"Directory sync".to_owned()
@@ -1978,6 +2100,373 @@ pub trait Messages: Send + Sync + 'static {
 		"Register without a secret".to_owned()
 	}
 
+	// The operator screens: the app's support staff, or the platform
+	// hosting it, finding people's accounts and helping them.
+	fn operator_users_title(&self) -> String {
+		"Users".to_owned()
+	}
+	fn operator_search_accounts(&self) -> String {
+		"Search accounts".to_owned()
+	}
+	fn operator_search(&self) -> String {
+		"Search".to_owned()
+	}
+	fn operator_accounts_title(&self) -> String {
+		"Accounts".to_owned()
+	}
+	/// Under the list: what it shows.
+	fn operator_accounts_description(&self, searched: Option<&str>) -> String {
+		match searched {
+			Some(searched) => format!("Matching \u{201c}{searched}\u{201d}, newest first."),
+			None => "The newest accounts first, 50 at a time.".to_owned(),
+		}
+	}
+	fn operator_no_accounts(&self) -> String {
+		"No accounts yet.".to_owned()
+	}
+	fn operator_no_matches(&self) -> String {
+		"Nothing matches.".to_owned()
+	}
+	/// The button that shows the next 50.
+	fn operator_next_page(&self) -> String {
+		"Show more".to_owned()
+	}
+	/// The button that goes back to the first 50.
+	fn operator_first_page(&self) -> String {
+		"Back to the first page".to_owned()
+	}
+	fn operator_open(&self) -> String {
+		"Open".to_owned()
+	}
+	/// The button that opens `name`'s page, to a screen reader.
+	fn operator_open_label(&self, name: &str) -> String {
+		format!("Open {name}")
+	}
+	fn disabled_badge(&self) -> String {
+		"Disabled".to_owned()
+	}
+	fn locked_badge(&self) -> String {
+		"Locked".to_owned()
+	}
+	fn operator_badge(&self) -> String {
+		"Operator".to_owned()
+	}
+	/// When an account or an organization was made.
+	fn made_on(&self, date: &str) -> String {
+		format!("Made {date}")
+	}
+	/// An account's or an organization's ID.
+	fn id_detail(&self, id: &str) -> String {
+		format!("ID {id}")
+	}
+
+	// One account, to an operator.
+	fn operator_account_title(&self) -> String {
+		"Account".to_owned()
+	}
+	fn operator_account_description(&self) -> String {
+		"Its state, and what support can do. Each change needs a recent sign-in, and its \
+		 activity names who made it."
+			.to_owned()
+	}
+	/// Why and until when an operator disabled it.
+	fn operator_disabled_detail(
+		&self,
+		at: &str,
+		reason: Option<&str>,
+		until: Option<&str>,
+	) -> String {
+		let mut detail = format!("Disabled {at}");
+
+		if let Some(reason) = reason {
+			detail.push_str(": ");
+			detail.push_str(reason.trim_end_matches('.'));
+		}
+
+		detail.push('.');
+
+		if let Some(until) = until {
+			detail.push_str(" It may sign in again ");
+			detail.push_str(until);
+			detail.push('.');
+		}
+
+		detail
+	}
+	fn operator_locked_until(&self, until: &str) -> String {
+		format!("Too many failed attempts locked it until {until}.")
+	}
+	fn operator_account_note(&self) -> String {
+		"It's an operator's account: operators can't change each other's accounts.".to_owned()
+	}
+	fn operator_disable(&self) -> String {
+		"Disable".to_owned()
+	}
+	fn operator_enable(&self) -> String {
+		"Enable".to_owned()
+	}
+	fn operator_unlock(&self) -> String {
+		"Unlock".to_owned()
+	}
+	fn operator_sign_out(&self) -> String {
+		"Sign out everywhere".to_owned()
+	}
+	fn operator_reset_two_step(&self) -> String {
+		"Reset two-step verification".to_owned()
+	}
+	fn operator_impersonate(&self) -> String {
+		"Sign in as them".to_owned()
+	}
+	fn operator_delete(&self) -> String {
+		"Delete account".to_owned()
+	}
+	fn operator_disable_explained(&self) -> String {
+		"Ends every session it has, and it can't sign in until you enable it or the time you \
+		 choose runs out. Its owner is told it's disabled, but not why."
+			.to_owned()
+	}
+	fn operator_disable_reason(&self) -> String {
+		"Why, for other operators".to_owned()
+	}
+	fn operator_disable_for(&self) -> String {
+		"For how long".to_owned()
+	}
+	/// One of the lengths a disable may last: `None` until enabled.
+	fn operator_disable_days(&self, days: Option<u32>) -> String {
+		match days {
+			None => "Until it's enabled".to_owned(),
+			Some(1) => "A day".to_owned(),
+			Some(7) => "A week".to_owned(),
+			Some(days) => format!("{days} days"),
+		}
+	}
+	fn operator_sign_out_explained(&self) -> String {
+		"Ends every session it has, on every device. It can sign in again.".to_owned()
+	}
+	fn operator_reset_explained(&self) -> String {
+		"Removes its authenticator app, recovery codes and passkeys, and ends every session, \
+		 for someone who lost them. Be sure it's them asking: whoever signs in next with the \
+		 address gets in with no second step."
+			.to_owned()
+	}
+	fn operator_reset(&self) -> String {
+		"Reset".to_owned()
+	}
+	fn operator_impersonate_explained(&self) -> String {
+		"Opens the app signed in as them, in this browser, for an hour, to see what they see. \
+		 It can't change how they sign in or delete the account, and their activity shows what \
+		 it does as done by support."
+			.to_owned()
+	}
+	/// The field for why an operator signs in as someone, where the routes
+	/// keep a reason.
+	fn operator_impersonate_reason(&self) -> String {
+		"Why are you signing in as them?".to_owned()
+	}
+	/// Under that field: who keeps the reason, and whether it may be left
+	/// out.
+	fn operator_impersonate_reason_hint(&self, required: bool) -> String {
+		if required {
+			"Their activity and the audit log keep what you write.".to_owned()
+		} else {
+			"Optional. Their activity and the audit log keep what you write.".to_owned()
+		}
+	}
+	/// What to type to delete the account called `name`.
+	fn operator_delete_prompt(&self, name: &str) -> String {
+		format!("Type {name} to delete the account and everything the app keeps with it, for good.")
+	}
+	fn operator_disabled(&self) -> String {
+		"Disabled. Its sessions ended.".to_owned()
+	}
+	fn operator_enabled(&self) -> String {
+		"Enabled. It can sign in again.".to_owned()
+	}
+	fn operator_unlocked(&self) -> String {
+		"Unlocked.".to_owned()
+	}
+	fn operator_signed_out(&self) -> String {
+		"Signed out everywhere.".to_owned()
+	}
+	fn operator_was_reset(&self) -> String {
+		"Two-step verification reset. Its sessions ended.".to_owned()
+	}
+	fn operator_deleted(&self) -> String {
+		"Deleted, with everything the app kept with it.".to_owned()
+	}
+	fn operator_emails_description(&self) -> String {
+		"Codes and notices go to the primary one.".to_owned()
+	}
+	fn operator_methods_title(&self) -> String {
+		"Signs in with".to_owned()
+	}
+	fn operator_methods_description(&self) -> String {
+		"Its password, second factors, passkeys, connected accounts and wallets.".to_owned()
+	}
+	/// Whether it has a password.
+	fn operator_password(&self, set: bool) -> String {
+		if set { "Set" } else { "Not set" }.to_owned()
+	}
+	/// Whether it has the authenticator app, and its recovery codes.
+	fn operator_totp(&self, on: bool, recovery_codes: u32) -> String {
+		match (on, recovery_codes) {
+			(false, _) => "Off".to_owned(),
+			(true, 1) => "On, with 1 recovery code left".to_owned(),
+			(true, codes) => format!("On, with {codes} recovery codes left"),
+		}
+	}
+	fn passkey_badge(&self) -> String {
+		"Passkey".to_owned()
+	}
+	fn wallet_badge(&self) -> String {
+		"Wallet".to_owned()
+	}
+	/// When something was added, and last used.
+	fn added_and_used(&self, added: &str, used: Option<&str>) -> String {
+		match used {
+			Some(used) => format!("Added {added} · last used {used}"),
+			None => format!("Added {added} · never used"),
+		}
+	}
+	fn operator_devices_description(&self) -> String {
+		"Where it's signed in now.".to_owned()
+	}
+	fn operator_no_devices(&self) -> String {
+		"Signed in nowhere.".to_owned()
+	}
+	fn operator_organizations_title(&self) -> String {
+		"Organizations".to_owned()
+	}
+	fn operator_account_organizations_description(&self) -> String {
+		"The organizations it's in, and its role in each.".to_owned()
+	}
+	fn operator_activity_description(&self) -> String {
+		"Sign-ins and changes, newest first, with who made them.".to_owned()
+	}
+
+	// The operators' list of organizations, and one organization.
+	fn operator_all_organizations(&self) -> String {
+		"All organizations".to_owned()
+	}
+	/// Under the list: what it shows.
+	fn operator_organizations_description(&self, searched: Option<&str>) -> String {
+		match searched {
+			Some(searched) => format!("Matching \u{201c}{searched}\u{201d}, newest first."),
+			None => "The newest organizations first, 50 at a time.".to_owned(),
+		}
+	}
+	fn operator_search_organizations(&self) -> String {
+		"Search organizations".to_owned()
+	}
+	fn operator_no_organizations(&self) -> String {
+		"No organizations yet.".to_owned()
+	}
+	/// How many people are in an organization.
+	fn operator_members_count(&self, members: u64) -> String {
+		match members {
+			1 => "1 member".to_owned(),
+			members => format!("{members} members"),
+		}
+	}
+	fn operator_organization_title(&self) -> String {
+		"Organization".to_owned()
+	}
+	fn operator_organization_description(&self) -> String {
+		"Its name and address, and what support can do. Each change needs a recent sign-in, and \
+		 its members' activity names who made it."
+			.to_owned()
+	}
+	fn operator_delete_organization(&self) -> String {
+		"Delete organization".to_owned()
+	}
+	/// What to type to delete the organization whose address is `slug`.
+	fn operator_delete_organization_prompt(&self, slug: &str) -> String {
+		format!(
+			"Type {slug} to delete the organization with its memberships, invitations, domains and \
+			 connections, for good. Its people keep their accounts."
+		)
+	}
+	fn operator_organization_deleted(&self) -> String {
+		"Deleted. Its people keep their accounts.".to_owned()
+	}
+	fn operator_members_description(&self) -> String {
+		"Who's in it, and their roles. Support can make someone an owner, such as after the last \
+		 one left, or take them out."
+			.to_owned()
+	}
+	fn operator_make_owner(&self) -> String {
+		"Make owner".to_owned()
+	}
+	/// The button that makes `who` an owner, to a screen reader.
+	fn operator_make_owner_label(&self, who: &str) -> String {
+		format!("Make {who} an owner")
+	}
+	/// What making `who` an owner of `organization` does.
+	fn operator_make_owner_explained(&self, who: &str, organization: &str) -> String {
+		format!(
+			"{who} becomes an owner of {organization}, who may change anything in it, delete it included."
+		)
+	}
+	/// What taking `who` out of `organization` does.
+	fn operator_remove_explained(&self, who: &str, organization: &str) -> String {
+		format!("{who} leaves {organization}, and what it let them do. Their account stays.")
+	}
+	fn operator_made_owner(&self, who: &str) -> String {
+		format!("{who} is an owner now.")
+	}
+	fn operator_removed(&self, who: &str) -> String {
+		format!("{who} isn't in it any more.")
+	}
+	fn operator_no_members(&self) -> String {
+		"No one is in it.".to_owned()
+	}
+	/// Who sent an invitation, when someone did.
+	fn operator_invited_by(&self, by: &str) -> String {
+		format!("Invited by {by}")
+	}
+	fn operator_domains_description(&self) -> String {
+		"The domains its people's addresses are at, and how it proved them.".to_owned()
+	}
+	fn operator_sign_in_title(&self) -> String {
+		"Sign-in".to_owned()
+	}
+	fn operator_sign_in_description(&self) -> String {
+		"How its people sign in. Its owners change it on its own page, or its IT admin with a \
+		 setup link."
+			.to_owned()
+	}
+	/// Whether its members must use a second step, as a line under the
+	/// policy.
+	fn operator_policy_second_step(&self, required: bool) -> String {
+		format!(
+			"{}: {}",
+			self.policy_second_step_label(),
+			self.policy_second_step(required)
+		)
+	}
+	/// How often its members sign in again, as a line under the policy.
+	fn operator_policy_hours(&self, hours: Option<u32>) -> String {
+		format!(
+			"{}: {}",
+			self.policy_hours_label(),
+			self.policy_hours(hours)
+		)
+	}
+	/// Whether its members must sign in through single sign-on, as a line
+	/// under the policy.
+	fn operator_policy_sso(&self, required: bool, provider: &str) -> String {
+		format!(
+			"{}: {}",
+			self.policy_sso_label(),
+			self.policy_sso(required, provider)
+		)
+	}
+	fn operator_setup_link_description(&self) -> String {
+		"A link that lets its IT admin set up its domains, single sign-on or directory sync \
+		 without joining it. Its email names the app, not you."
+			.to_owned()
+	}
+
 	// The sign-in screen, when it was opened to go somewhere afterwards,
 	// such as back to an app signing in with this one.
 	fn continue_signed_in(&self) -> String {
@@ -2037,6 +2526,10 @@ fn article_with(role: &str) -> String {
 	format!("{} {lower}", if vowel { "an" } else { "a" })
 }
 
+#[allow(
+	clippy::too_many_lines,
+	reason = "a line of words for each kind of event"
+)]
 fn activity(kind: EventKind, detail: Option<&str>) -> String {
 	let detail = detail.filter(|detail| !detail.trim().is_empty());
 	// Words without the detail, or with it.
@@ -2188,5 +2681,10 @@ fn activity(kind: EventKind, detail: Option<&str>) -> String {
 		EventKind::SsoTested => either("Tested an organization's single sign-on", &|name| {
 			format!("Tested single sign-on for {name}")
 		}),
+		EventKind::OrganizationPolicyChanged => {
+			either("Changed how an organization's members sign in", &|name| {
+				format!("Changed how members of {name} sign in")
+			})
+		}
 	}
 }

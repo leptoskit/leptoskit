@@ -80,7 +80,8 @@ mod application {
 		install_events(&host, &window, &failure, &frames, &wake);
 
 		install_viewport(&host, &window, &frames, &wake);
-		let (settings, motion_listener) = install_rive_environment(&window, &frames);
+		let (settings, motion_listener, dark_listener) =
+			install_rive_environment(&host, &window, &frames);
 		install_development(&host, &plugins, &wasm, &frames, &wake);
 
 		wake.arm();
@@ -89,6 +90,7 @@ mod application {
 		frames.stop();
 		wake.stop();
 		settings.disconnect(motion_listener);
+		settings.disconnect(dark_listener);
 
 		if let Some(error) = failure.take() {
 			return Err(error);
@@ -473,10 +475,22 @@ mod application {
 		}
 	}
 
+	fn is_dark_theme(settings: &gtk::Settings) -> bool {
+		settings.is_gtk_application_prefer_dark_theme()
+			|| settings
+				.gtk_theme_name()
+				.is_some_and(|name| name.to_ascii_lowercase().ends_with("-dark"))
+	}
+
 	fn install_rive_environment(
+		host: &Host,
 		window: &gtk::Window,
 		frames: &Rc<RiveFrames>,
-	) -> (gtk::Settings, gtk::glib::SignalHandlerId) {
+	) -> (
+		gtk::Settings,
+		gtk::glib::SignalHandlerId,
+		gtk::glib::SignalHandlerId,
+	) {
 		let owner = Rc::clone(frames);
 		window.connect_is_active_notify(move |_| owner.request());
 		let owner = Rc::clone(frames);
@@ -485,13 +499,20 @@ mod application {
 		window.connect_unmap(move |_| owner.stop());
 		let owner = Rc::downgrade(frames);
 		let settings = window.settings();
+		host.borrow_mut().set_dark_mode(is_dark_theme(&settings));
 
 		let listener = settings.connect_gtk_enable_animations_notify(move |_| {
 			if let Some(owner) = owner.upgrade() {
 				owner.request();
 			}
 		});
-		(settings, listener)
+		let weak_host = Rc::downgrade(host);
+		let dark_listener = settings.connect_gtk_theme_name_notify(move |settings| {
+			if let Some(host) = weak_host.upgrade() {
+				host.borrow_mut().set_dark_mode(is_dark_theme(settings));
+			}
+		});
+		(settings, listener, dark_listener)
 	}
 }
 

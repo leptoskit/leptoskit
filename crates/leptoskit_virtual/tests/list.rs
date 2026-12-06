@@ -463,3 +463,112 @@ fn a_memo_list_places_its_items_like_a_plain_list() {
 		assert_eq!(memo_row.props.aria(), plain_row.props.aria());
 	}
 }
+
+#[test]
+fn dynamic_virtual_list_reports_measured_heights_via_on_layout() -> Result<(), TestError> {
+	use std::sync::Mutex;
+
+	use leptoskit_virtual::DynamicVirtualList;
+
+	let measured = Arc::new(Mutex::new(Vec::<(usize, f64)>::new()));
+	let measured_cb = Arc::clone(&measured);
+	let render = move || {
+		let mut virtualizer = Virtualizer::new(VirtualOptions::fixed(20, 40.0));
+		virtualizer.set_viewport(120.0);
+		let cb = Arc::clone(&measured_cb);
+		DynamicVirtualList(
+			&virtualizer,
+			Axis::Vertical,
+			|_| (),
+			move |index, size| cb.lock().expect("uncontended").push((index, size)),
+			|item| {
+				// Row 0 is actually 84px tall (estimate 40px), Row 1 is 40px (matches estimate),
+				// Row 2 is 64px tall (estimate 40px).
+				let height = match item.index {
+					0 => "h-[84px]",
+					2 => "h-[64px]",
+					_ => "h-[40px]",
+				};
+				View()
+					.class(height)
+					.child(Text(format!("Dynamic {}", item.index)))
+			},
+		)
+		.expect("valid estimate")
+		.class("w-[300px] h-[120px]")
+	};
+
+	let _tester = WidgetTester::new(render, 300.0, 200.0)?;
+	let reported = measured.lock().expect("uncontended").clone();
+	assert!(
+		reported.contains(&(0, 84.0)),
+		"expected row 0 measured at 84.0, got {reported:?}"
+	);
+	assert!(
+		reported.contains(&(2, 64.0)),
+		"expected row 2 measured at 64.0, got {reported:?}"
+	);
+	assert!(
+		!reported.iter().any(|&(idx, _)| idx == 1),
+		"row 1 matched its 40px estimate and should not re-report: {reported:?}"
+	);
+	Ok(())
+}
+
+#[test]
+fn virtual_grid_materializes_only_visible_cells_of_one_million_cell_grid() {
+	use std::time::Instant;
+
+	use leptoskit_virtual::VirtualGrid;
+
+	let mut rows = Virtualizer::new(VirtualOptions::fixed(10_000, 40.0));
+	rows.set_viewport(600.0);
+	rows.scroll_to(200_000.0); // row 5,000..5,015
+
+	let mut cols = Virtualizer::new(VirtualOptions::fixed(100, 120.0));
+	cols.set_viewport(720.0);
+	cols.scroll_to(2_400.0); // col 20..26
+
+	let start = Instant::now();
+	let grid = VirtualGrid(
+		&rows,
+		&cols,
+		|_, _| (),
+		|cell| Text(format!("R{}C{}", cell.row.index, cell.column.index)),
+	)
+	.expect("valid fixed estimates");
+	let elapsed = start.elapsed();
+
+	assert_eq!(grid.props.aria().role, Some(Role::Grid));
+	assert_eq!(
+		grid.props
+			.aria()
+			.extra
+			.get("aria-rowcount")
+			.map(String::as_str),
+		Some("10000")
+	);
+	assert_eq!(
+		grid.props
+			.aria()
+			.extra
+			.get("aria-colcount")
+			.map(String::as_str),
+		Some("100")
+	);
+	let content = &grid.children[0];
+	assert_eq!(content.children.len(), 15, "only 15 rows out of 10,000");
+	let total_cells: usize = content.children.iter().map(|r| r.children.len()).sum();
+	assert_eq!(total_cells, 15 * 6, "only 90 cells out of 1,000,000");
+	assert_eq!(
+		content.children[0].children[0].children[0]
+			.props
+			.text
+			.as_deref(),
+		Some("R5000C20")
+	);
+	assert!(
+		elapsed.as_millis() < 100,
+		"1M-cell VirtualGrid viewport build took {elapsed:?}"
+	);
+}

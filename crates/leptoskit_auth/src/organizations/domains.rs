@@ -89,6 +89,14 @@ impl Auth {
 	) -> Result<Vec<DomainInfo>> {
 		self.authority(me, organization, MANAGE_DOMAINS, Some(Part::Domains))
 			.await?;
+		self.domains_of(organization).await
+	}
+
+	/// `organization`'s email domains, oldest first.
+	pub(super) async fn domains_of(
+		&self,
+		organization: Id<Organization>,
+	) -> Result<Vec<DomainInfo>> {
 		let rows = OrganizationDomain::query()
 			.filter(|row| row.organization_id.eq(organization))
 			.order_by(|row| row.created_at.asc())
@@ -657,7 +665,7 @@ impl Auth {
 			}
 			.await;
 			finish(tx, result).await?;
-			self.choose_organization(me, Some(organization)).await?;
+			self.enter(me, organization).await?;
 			return Ok(JoinOutcome::Joined {
 				organization: self.organization(me, organization).await?,
 			});
@@ -711,7 +719,7 @@ impl Auth {
 		organization: Id<Organization>,
 	) -> Result<Vec<MembershipRequestInfo>> {
 		let options = self.organization_options()?;
-		let (_, mine) = self.membership_of(me.account, organization).await?;
+		let (_, mine) = self.membership_for(me, organization).await?;
 		permit(options, &mine, MANAGE_MEMBERS)?;
 		Ok(MembershipRequest::query()
 			.filter(|row| row.organization_id.eq(organization) & row.closed_at.is_null())
@@ -743,7 +751,7 @@ impl Auth {
 		request: &RequestInfo,
 	) -> Result<()> {
 		let options = self.organization_options()?;
-		let (row, mine) = self.membership_of(me.account, organization).await?;
+		let (row, mine) = self.membership_for(me, organization).await?;
 		permit(options, &mine, MANAGE_MEMBERS)?;
 		let waiting = self.waiting_request(organization, asked).await?;
 		let already = self
@@ -793,7 +801,7 @@ impl Auth {
 		asked: Id<MembershipRequest>,
 	) -> Result<()> {
 		let options = self.organization_options()?;
-		let (_, mine) = self.membership_of(me.account, organization).await?;
+		let (_, mine) = self.membership_for(me, organization).await?;
 		permit(options, &mine, MANAGE_MEMBERS)?;
 		let waiting = self.waiting_request(organization, asked).await?;
 		MembershipRequest::update()

@@ -563,19 +563,15 @@ fn unsupported_syntax_and_inactive_utilities_are_errors() {
 		"block",
 		"contents",
 		"inline-flex",
-		"fixed",
-		"sticky",
 		"items-baseline",
 		"font-heavy",
 		"border-x-red-500",
-		"overflow-x-hidden",
 		"hover:p-4",
 		"hover:translate-x-1",
 		"focus:bg-black",
 		"group-hover:bg-black",
 		"active:",
 		"dark:md:made-up",
-		"2xl:shadow-lg",
 		"w-[calc(100%-1px)]",
 		"bg-[url(https://example.com/a.png)]",
 		"bg-[var(--brand,var(--mid,var(--deep)))]",
@@ -1626,4 +1622,122 @@ fn theme_colors_resolve_directly_and_custom_classes_can_pass_through() {
 
 	Theme::clear();
 	assert!(Tailwind::parse("prose-custom").is_err());
+}
+
+#[test]
+fn sticky_fixed_overflow_axes_z_index_shadows_and_corner_radii() {
+	let (style, props) = resolve(
+		"sticky top-0 overflow-x-scroll overflow-y-hidden z-40 shadow-md rounded-tl-lg rounded-br-xl",
+	);
+	assert_eq!(style.position, PositionType::Sticky);
+	assert_eq!(style.inset.top, Dimension::Points(0.0));
+	assert_eq!(style.overflow_x, Some(Overflow::Scroll));
+	assert_eq!(style.overflow_y, Some(Overflow::Hidden));
+	assert_eq!(style.z_index, Some(40));
+	assert_eq!(props.z_index, Some(40));
+	let shadow = props.box_shadow.expect("shadow-md sets box_shadow");
+	assert!(shadow.blur > 0.0 && shadow.offset_y > 0.0);
+	let radii = props.corner_radii.expect("per-corner radii set");
+	assert_eq!(radii.top_left, 8.0);
+	assert_eq!(radii.top_right, 0.0);
+	assert_eq!(radii.bottom_right, 12.0);
+	assert_eq!(radii.bottom_left, 0.0);
+
+	// Negative z-index, max bound, and out-of-range rejection.
+	assert_eq!(resolve("-z-10").0.z_index, Some(-10));
+	assert_eq!(resolve("z-[100000]").0.z_index, Some(100_000));
+	assert!(Tailwind::parse("z-[999999]").is_err());
+	assert_eq!(resolve("fixed").0.position, PositionType::Fixed);
+	assert!(resolve("shadow-none").1.box_shadow.is_none());
+
+	let css = Tailwind::parse("sticky overflow-x-scroll -z-10 shadow-md rounded-t-lg")
+		.expect("valid utilities")
+		.css();
+	assert!(css.contains("position:sticky;"), "{css}");
+	assert!(css.contains("overflow-x:scroll;"), "{css}");
+	assert!(css.contains("z-index:-10;"), "{css}");
+	assert!(css.contains("box-shadow:"), "{css}");
+	assert!(css.contains("border-top-left-radius:0.5rem;"), "{css}");
+	assert!(css.contains("border-top-right-radius:0.5rem;"), "{css}");
+}
+
+#[test]
+fn semantic_theme_colors_and_nested_theme_scopes_are_isolated_and_safe() {
+	use leptoskit_native::Appearance;
+	use leptoskit_native::HeadlessBackend;
+	use leptoskit_native::NativeSurface;
+	use leptoskit_native::ThemeOverrides;
+	use leptoskit_native::ThemeScope;
+	use leptoskit_native::components::View;
+
+	Theme::clear();
+	let light_surface = Color::rgba(250, 250, 250, 255);
+	let dark_surface = Color::rgba(15, 23, 42, 255);
+	let scoped_accent = Color::rgba(220, 38, 38, 255);
+	Theme::set_semantic_color("surface", light_surface, dark_surface);
+	Theme::set_color("accent", Color::rgba(37, 99, 235, 255));
+
+	// Native surface resolves light vs dark semantic color without remounting.
+	let mut surface = NativeSurface::new(HeadlessBackend::new());
+	let build = || {
+		View().class("bg-surface").child(ThemeScope(
+			ThemeOverrides::new().color("accent", scoped_accent),
+			View().class("bg-accent"),
+		))
+	};
+	surface.set_root(&build());
+	let root = surface.root().expect("root mounted");
+	assert_eq!(surface.props(root).background, Some(light_surface));
+	let scoped_child = surface.children(root)[0];
+	let inner = surface.children(scoped_child)[0];
+	assert_eq!(surface.props(inner).background, Some(scoped_accent));
+
+	// Switch to Dark appearance: semantic token re-resolves dark color immediately
+	// without rebuilding the element tree.
+	surface.set_appearance(Appearance::Dark);
+	assert_eq!(surface.props(root).background, Some(dark_surface));
+
+	// Global token remained untouched outside ThemeScope.
+	assert_eq!(
+		Theme::color_for_mode("accent", false),
+		Some(Color::rgba(37, 99, 235, 255))
+	);
+
+	// Security: CSS variable injection attempts are rejected.
+	assert!(!leptoskit_native::tailwind::is_valid_css_var_name(
+		"bad;color:red"
+	));
+	assert!(!leptoskit_native::tailwind::is_valid_css_var_value(
+		"#fff; } body { display:none"
+	));
+	assert!(!leptoskit_native::tailwind::is_valid_css_var_value(
+		"url(https://evil.example/x)"
+	));
+	let overrides = ThemeOverrides::new()
+		.color("bad;name", scoped_accent)
+		.color("good-token", scoped_accent);
+	let vars = overrides.to_css_vars();
+	assert!(!vars.contains_key("--bad;name"));
+	assert!(vars.contains_key("--good-token"));
+
+	Theme::clear();
+}
+
+#[test]
+fn text_span_builders_enforce_safe_hrefs() {
+	use leptoskit_native::TextSpan;
+
+	let safe = TextSpan::new("Read docs")
+		.font_size(14.0)
+		.underline()
+		.href("https://leptoskit.dev/docs");
+	assert_eq!(safe.font_size, Some(14.0));
+	assert_eq!(safe.underline, Some(true));
+	assert_eq!(safe.href.as_deref(), Some("https://leptoskit.dev/docs"));
+
+	let unsafe_js = TextSpan::new("Click").href("javascript:alert(1)");
+	assert_eq!(unsafe_js.href, None, "javascript: scheme must be stripped");
+
+	let unsafe_data = TextSpan::new("Data").href("data:text/html,<script>alert(1)</script>");
+	assert_eq!(unsafe_data.href, None, "data: scheme must be stripped");
 }

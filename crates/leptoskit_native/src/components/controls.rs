@@ -83,6 +83,60 @@ pub fn Pressable(label: impl Into<String>) -> Element {
 	Element::new(NativeKind::Pressable).accessibility_label(label)
 }
 
+/// A controlled dropdown/picker selection control (`<select>` on web, native
+/// picker on desktop, mobile, and terminal). Populate choices with
+/// [`Element::option`], [`Element::option_item`], or [`Element::options`],
+/// select the current value with [`Element::value`], and handle selections
+/// with [`Element::on_change`].
+#[cfg_attr(feature = "devtools", track_caller)]
+pub fn Select() -> Element {
+	sized(NativeKind::Select, 180.0, 28.0)
+}
+
+/// A controlled numeric input field (`<input type="number">` on web, numeric
+/// field on native and terminal). Configure bounds with [`Element::min`],
+/// [`Element::max`], and [`Element::step`].
+#[cfg_attr(feature = "devtools", track_caller)]
+pub fn NumberInput() -> Element {
+	sized(NativeKind::NumberInput, 140.0, 28.0)
+}
+
+/// A file selection control (`<input type="file">` on web, document picker on
+/// native and terminal). Restrict types with [`Element::accept`] and allow
+/// multi-file picks with [`Element::multiple`].
+#[cfg_attr(feature = "devtools", track_caller)]
+pub fn FileInput() -> Element {
+	sized(NativeKind::FileInput, 220.0, 32.0)
+}
+
+/// A controlled color picker (`<input type="color">` on web, color selector on
+/// native and terminal). Values use `#rrggbb` hex notation.
+#[cfg_attr(feature = "devtools", track_caller)]
+pub fn ColorPicker() -> Element {
+	sized(NativeKind::ColorPicker, 44.0, 32.0)
+}
+
+/// A date input field (`<input type="date">` on web, ISO-8601 `YYYY-MM-DD`
+/// validated date field on native and terminal).
+#[cfg_attr(feature = "devtools", track_caller)]
+pub fn DatePicker() -> Element {
+	Element::text_input().keyboard(crate::Keyboard::Date)
+}
+
+/// A time input field (`<input type="time">` on web, ISO-8601 `HH:MM`
+/// validated time field on native and terminal).
+#[cfg_attr(feature = "devtools", track_caller)]
+pub fn TimePicker() -> Element {
+	Element::text_input().keyboard(crate::Keyboard::Time)
+}
+
+/// A local date-and-time input field (`<input type="datetime-local">` on web,
+/// ISO-8601 `YYYY-MM-DDTHH:MM` validated field on native and terminal).
+#[cfg_attr(feature = "devtools", track_caller)]
+pub fn DateTimePicker() -> Element {
+	Element::text_input().keyboard(crate::Keyboard::DateTime)
+}
+
 tag!(Switch => Switch(false));
 tag!(Checkbox => Checkbox(false));
 tag!(Radio => sized(NativeKind::Radio, 20.0, 20.0).checked(false));
@@ -91,3 +145,10 @@ tag!(LinearProgressIndicator => LinearProgressIndicator(Progress::default()));
 tag!(ActivityIndicator => ActivityIndicator(true));
 tag!(PasswordInput => PasswordInput());
 tag!(Pressable => Element::new(NativeKind::Pressable));
+tag!(Select => Select());
+tag!(NumberInput => NumberInput());
+tag!(FileInput => FileInput());
+tag!(ColorPicker => ColorPicker());
+tag!(DatePicker => DatePicker());
+tag!(TimePicker => TimePicker());
+tag!(DateTimePicker => DateTimePicker());

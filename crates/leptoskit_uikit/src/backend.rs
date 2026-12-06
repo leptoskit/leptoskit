@@ -335,7 +335,7 @@ impl UIKitBackend {
 		let target = || ActionTarget::new(self.mtm, id, kind, Rc::clone(&self.sink));
 
 		let (view, control) = match kind {
-			NativeKind::Text | NativeKind::TextRun => {
+			NativeKind::Text | NativeKind::TextRun | NativeKind::RichText => {
 				let label = UILabel::initWithFrame(UILabel::alloc(self.mtm), frame);
 				label.setNumberOfLines(0);
 				label.setLineBreakMode(objc2_ui_kit::NSLineBreakMode::ByWordWrapping);
@@ -381,7 +381,7 @@ impl UIKitBackend {
 					Control::Slider { slider, target },
 				)
 			}
-			NativeKind::TextInput | NativeKind::PasswordInput => {
+			NativeKind::TextInput | NativeKind::PasswordInput | NativeKind::NumberInput => {
 				build_input(self.mtm, kind, frame, target())
 			}
 			NativeKind::TextArea => build_area(self.mtm, frame, target()),
@@ -450,6 +450,9 @@ impl UIKitBackend {
 			NativeKind::View
 			| NativeKind::Form
 			| NativeKind::HiddenInput
+			| NativeKind::Select
+			| NativeKind::FileInput
+			| NativeKind::ColorPicker
 			| NativeKind::Custom(_)
 			| NativeKind::Scene3d
 			| NativeKind::Video

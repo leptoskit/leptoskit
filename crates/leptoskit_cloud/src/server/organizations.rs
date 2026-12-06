@@ -113,6 +113,9 @@ pub(crate) struct Org {
 	/// Who made it.
 	pub(crate) created_by: Id<Account>,
 	pub(crate) created_at: Timestamp,
+	/// Whether its sign-in policy asks anything of a session: its single
+	/// sign-on, a second step, or a recent sign-in.
+	pub(crate) asks_sign_in: bool,
 }
 
 /// An organisation for [`Org::create`] to make.
@@ -162,6 +165,9 @@ impl Org {
 			personal_owner: tenant.personal_owner,
 			created_by: tenant.created_by,
 			created_at: organization.created_at,
+			asks_sign_in: organization.require_sso
+				|| organization.require_second_step
+				|| organization.session_hours.is_some(),
 		}
 	}
 

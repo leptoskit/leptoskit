@@ -1,3 +1,5 @@
+mod common;
+
 use leptoskit_bridge::Bytes;
 use leptoskit_bridge::Error;
 use leptoskit_bridge::Event;
@@ -355,10 +357,17 @@ fn cached_memory_handles_work_during_instantiation_and_after_growth() {
 }
 
 #[test]
-#[ignore = "run test:plugins:guest to compile and load the Rust wasm fixture"]
 fn compiled_rust_guest_handles_async_calls_events_and_cancellation() {
-	let path = std::env::var("LEPTOSKIT_PLUGIN_GUEST").expect("fixture wasm path");
-	let mut host = WasmHost::headless(&std::fs::read(path).unwrap()).unwrap();
+	let Some(wasm) = common::load_guest_fixture(common::GuestFixture {
+		env_var: "LEPTOSKIT_PLUGIN_GUEST",
+		package: "plugin_guest_probe",
+		release: true,
+		features: &[],
+		target_subdir: "",
+	}) else {
+		return;
+	};
+	let mut host = WasmHost::headless(&wasm).unwrap();
 	host.plugins().register("unrelated", [MethodId(0)]).unwrap();
 	let plugin = host
 		.plugins()

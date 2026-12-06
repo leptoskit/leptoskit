@@ -15,6 +15,7 @@ use leptoskit_cloud::projects::ProjectSummary;
 use leptoskit_router::Routable as _;
 
 use crate::components::CostMeter;
+use crate::components::Environment;
 use crate::components::ICON_ACCOUNT;
 use crate::components::ICON_APPS;
 use crate::components::ICON_BILLING;
@@ -25,6 +26,7 @@ use crate::components::ICON_SEARCH;
 use crate::components::ICON_SWITCH;
 use crate::components::OfflineChip;
 use crate::components::ShippingChip;
+use crate::components::env_pill;
 use crate::components::focus_ring;
 use crate::components::icon;
 use crate::components::mark;
@@ -32,7 +34,9 @@ use crate::components::theme_toggle;
 use crate::console::Console;
 use crate::console::Load;
 use crate::console::Who;
+use crate::console::environment_in;
 use crate::console::first_organization;
+use crate::console::project_in;
 use crate::routes::Navigation;
 use crate::routes::Route;
 use crate::screens;
@@ -59,7 +63,13 @@ pub fn current_organization<'a>(route: &Route, me: &'a WhoAmI) -> Option<&'a Org
 	match route {
 		Route::Org(crate::routes::Org { org })
 		| Route::OrgBilling(crate::routes::OrgBilling { org })
-		| Route::OrgSettings(crate::routes::OrgSettings { org }) => me
+		| Route::OrgSettings(crate::routes::OrgSettings { org })
+		| Route::OrgProject(crate::routes::OrgProject { org, .. })
+		| Route::OrgProjectEnv(crate::routes::OrgProjectEnv { org, .. })
+		| Route::EnvUsers(crate::routes::EnvUsers { org, .. })
+		| Route::EnvUser(crate::routes::EnvUser { org, .. })
+		| Route::EnvOrganizations(crate::routes::EnvOrganizations { org, .. })
+		| Route::EnvOrganization(crate::routes::EnvOrganization { org, .. }) => me
 			.organizations
 			.iter()
 			.find(|organization| &organization.slug == org),
@@ -292,13 +302,42 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 	let crumb = organization.map(|org| {
 		Pressable(format!("{}: projects", org.name))
 			.href(home.clone())
-			.class("min-h-11 flex-row items-center cursor-pointer")
+			.class("min-h-11 flex-row items-center cursor-pointer shrink")
 			.child(
 				Text(org.name.clone())
 					.class(style::CARD_TITLE)
 					.class("truncate"),
 			)
 	});
+	// On a project's pages, the project after the organisation, and on an
+	// environment's, its pill: each a link up.
+	let project = organization
+		.and_then(|org| project_in(&chrome.route).filter(|(slug, _)| *slug == org.slug))
+		.map(|(org, project)| {
+			let mut crumbs = vec![
+				Text("/").class(style::SECONDARY).aria_hidden(true),
+				Pressable(format!("{project}: overview"))
+					.href(format!("/{org}/{project}"))
+					.class("min-h-11 flex-row items-center cursor-pointer shrink")
+					.child(
+						Text(project.to_owned())
+							.class(style::CARD_TITLE)
+							.class("truncate"),
+					),
+			];
+
+			if let Some((_, _, env)) = environment_in(&chrome.route) {
+				crumbs.push(
+					Pressable(format!("{env}: overview"))
+						.href(format!("/{org}/{project}/{env}"))
+						.class("min-h-11 flex-row items-center cursor-pointer shrink-0")
+						.child(env_pill(&Environment::named(env))),
+				);
+			}
+
+			crumbs
+		})
+		.unwrap_or_default();
 	let email = match &chrome.me {
 		Load::Ready(me) => me.email.clone(),
 		_ => None,
@@ -314,6 +353,7 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 				.child(mark(24.0)),
 		)
 		.children(crumb)
+		.children(project)
 		.child(View().class("flex-1"))
 		.children(offline)
 		.children(shipping)
@@ -558,9 +598,15 @@ fn rail_projects(console: &Console, chrome: &Chrome, organization: &str) -> Elem
 					.unwrap_or_default();
 				let href = format!("/{organization}/{}", project.slug);
 				let id = format!("rail-project-{}", project.slug);
-				let item = Pressable(project.name.clone())
+				let current = project_in(&chrome.route)
+					.is_some_and(|(org, slug)| org == organization && slug == project.slug);
+				let mut item = Pressable(project.name.clone())
 					.href(href)
-					.class(style::RAIL_ITEM)
+					.class(if current {
+						style::RAIL_ITEM_CURRENT
+					} else {
+						style::RAIL_ITEM
+					})
 					.child(
 						View()
 							.class(
@@ -571,6 +617,16 @@ fn rail_projects(console: &Console, chrome: &Chrome, organization: &str) -> Elem
 							.child(Text(initial).class("text-[12px] leading-none")),
 					)
 					.child(Text(project.name.clone()).class(style::RAIL_WORDS));
+
+				// The overview is the project's page; on one of its
+				// environments' pages the project is where the person is.
+				if current {
+					item = item.aria_current(if matches!(chrome.route, Route::OrgProject(_)) {
+						Current::Page
+					} else {
+						Current::Location
+					});
+				}
 
 				View()
 					.role(Role::ListItem)
@@ -613,7 +669,15 @@ fn tab_bar(chrome: &Chrome) -> Element {
 	);
 	let on_apps = matches!(
 		chrome.route,
-		Route::Org(_) | Route::OrgBilling(_) | Route::OrgSettings(_)
+		Route::Org(_)
+			| Route::OrgBilling(_)
+			| Route::OrgSettings(_)
+			| Route::OrgProject(_)
+			| Route::OrgProjectEnv(_)
+			| Route::EnvUsers(_)
+			| Route::EnvUser(_)
+			| Route::EnvOrganizations(_)
+			| Route::EnvOrganization(_)
 	);
 	let on_you = matches!(chrome.route, Route::Account | Route::Organizations);
 

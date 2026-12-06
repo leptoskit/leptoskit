@@ -670,6 +670,7 @@ impl Auth {
 			provider: provider_id(owned.organization_id),
 			name: connection.name,
 			organization: organization.name,
+			required: organization.require_sso,
 		}))
 	}
 
@@ -829,13 +830,22 @@ impl Auth {
 			.transpose()
 	}
 
-	/// `organization`'s single sign-on as those who set it up see it.
-	async fn sso_of(
+	/// `organization`'s single sign-on connection, as an operator sees it.
+	pub(super) async fn sso_connection(
 		&self,
 		organization: Id<Organization>,
-		row: Option<&SsoConnection>,
-	) -> Result<OrganizationSso> {
-		let domains: Vec<String> = OrganizationDomain::query()
+	) -> Result<Option<SsoConnectionInfo>> {
+		let Some(row) = connection_of(&self.inner.db, organization).await? else {
+			return Ok(None);
+		};
+		let domains = self.sso_domains(organization).await?;
+		Ok(Some(connection_info(&row, &domains)))
+	}
+
+	/// The domains `organization` proved it owns, which its single sign-on
+	/// signs people in for.
+	async fn sso_domains(&self, organization: Id<Organization>) -> Result<Vec<String>> {
+		Ok(OrganizationDomain::query()
 			.filter(|domains| {
 				domains.organization_id.eq(organization) & domains.owned_at.is_not_null()
 			})
@@ -844,7 +854,16 @@ impl Auth {
 			.await?
 			.into_iter()
 			.map(|domain| domain.domain)
-			.collect();
+			.collect())
+	}
+
+	/// `organization`'s single sign-on as those who set it up see it.
+	async fn sso_of(
+		&self,
+		organization: Id<Organization>,
+		row: Option<&SsoConnection>,
+	) -> Result<OrganizationSso> {
+		let domains = self.sso_domains(organization).await?;
 
 		#[cfg(feature = "saml")]
 		let saml = Some(self.saml_service_provider(organization)?);
@@ -856,38 +875,45 @@ impl Auth {
 			// is set up, while the app is being registered at the provider.
 			redirect_uri: self.redirect_uri_for(&provider_id(organization))?,
 			saml,
-			connection: row.map(|row| SsoConnectionInfo {
-				id: row.id,
-				name: row.name.clone(),
-				protocol: row.protocol,
-				issuer: row.issuer.clone(),
-				client_id: row.client_id.clone(),
-				has_secret: row.client_secret.is_some(),
-				sso_url: row.sso_url.clone(),
-				sso_binding: row.sso_binding,
-				certificates: certificates_of(row),
-				enabled: row.enabled,
-				trust_idp_mfa: row.trust_idp_mfa,
-				last_test: row.tested_at.map(|tested_at| SsoTestInfo {
-					tested_at,
-					error: row.test_error.clone(),
-					domain_verified: row.test_email.as_ref().is_some_and(|email| {
-						domains.iter().any(|domain| domain == domain_of(email))
-					}),
-					email: row.test_email.clone(),
-					subject: row.test_subject.clone(),
-					mfa: row.test_mfa,
-					claims: row
-						.test_claims
-						.as_deref()
-						.map(|claims| claims.lines().map(str::to_owned).collect())
-						.unwrap_or_default(),
-				}),
-				created_at: row.created_at,
-				updated_at: row.updated_at,
-			}),
+			connection: row.map(|row| connection_info(row, &domains)),
 			domains,
 		})
+	}
+}
+
+/// `row` as those who set it up see it, `domains` being those its
+/// organization owns.
+fn connection_info(row: &SsoConnection, domains: &[String]) -> SsoConnectionInfo {
+	SsoConnectionInfo {
+		id: row.id,
+		name: row.name.clone(),
+		protocol: row.protocol,
+		issuer: row.issuer.clone(),
+		client_id: row.client_id.clone(),
+		has_secret: row.client_secret.is_some(),
+		sso_url: row.sso_url.clone(),
+		sso_binding: row.sso_binding,
+		certificates: certificates_of(row),
+		enabled: row.enabled,
+		trust_idp_mfa: row.trust_idp_mfa,
+		last_test: row.tested_at.map(|tested_at| SsoTestInfo {
+			tested_at,
+			error: row.test_error.clone(),
+			domain_verified: row
+				.test_email
+				.as_ref()
+				.is_some_and(|email| domains.iter().any(|domain| domain == domain_of(email))),
+			email: row.test_email.clone(),
+			subject: row.test_subject.clone(),
+			mfa: row.test_mfa,
+			claims: row
+				.test_claims
+				.as_deref()
+				.map(|claims| claims.lines().map(str::to_owned).collect())
+				.unwrap_or_default(),
+		}),
+		created_at: row.created_at,
+		updated_at: row.updated_at,
 	}
 }
 

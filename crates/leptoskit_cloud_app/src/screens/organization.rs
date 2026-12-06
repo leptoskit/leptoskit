@@ -14,6 +14,7 @@
 //! the page, the rail and the console's links to the new slug at once.
 
 use leptoskit::auth::ActiveOrganization;
+use leptoskit::auth::EventKind;
 use leptoskit::auth_ui::English;
 use leptoskit::auth_ui::Messages;
 use leptoskit::auth_ui::OrganizationProfile;
@@ -21,6 +22,7 @@ use leptoskit::db::Id;
 use leptoskit::prelude::*;
 use leptoskit::query::QueryClient;
 use leptoskit::query::use_query_client;
+use leptoskit::reactive::use_context;
 use leptoskit::rpc::client::query_scope;
 use leptoskit_cloud::account::OrganizationSummary;
 use leptoskit_cloud::account::Organizations;
@@ -286,15 +288,153 @@ pub fn view(console: &Console, navigation: &Navigation, page: &SettingsPage) -> 
 		.children(body)
 }
 
-/// The drop-in screens' words, with the cloud's name for the role auth
-/// calls `member`: the cloud's viewer.
+/// The drop-in screens' words, as the console says them: "organisation",
+/// and the cloud's name for the role auth calls `member`, the cloud's
+/// viewer.
 pub struct Words;
+
+/// `text` with the console's spelling of "organisation".
+fn spelled(text: &str) -> String {
+	text.replace("organization", "organisation")
+		.replace("Organization", "Organisation")
+}
 
 impl Messages for Words {
 	fn organization_role(&self, role: &str) -> String {
+		// The cloud keeps its viewers as auth's `member`; an app's own
+		// organizations, on an environment's pages, keep their roles as
+		// the app names them.
+		let cloud = !use_context::<Console>().is_some_and(|console| console.on_an_app());
+
 		match role {
-			"member" => "Viewer".to_owned(),
+			"member" if cloud => "Viewer".to_owned(),
 			other => English.organization_role(other),
+		}
+	}
+	fn operator_account_organizations_description(&self) -> String {
+		spelled(&English.operator_account_organizations_description())
+	}
+	fn operator_all_organizations(&self) -> String {
+		spelled(&English.operator_all_organizations())
+	}
+	fn operator_delete_organization(&self) -> String {
+		spelled(&English.operator_delete_organization())
+	}
+	fn operator_delete_organization_prompt(&self, slug: &str) -> String {
+		spelled(&English.operator_delete_organization_prompt("\u{1}")).replace('\u{1}', slug)
+	}
+	fn operator_make_owner_explained(&self, who: &str, organization: &str) -> String {
+		spelled(&English.operator_make_owner_explained("\u{1}", "\u{2}"))
+			.replace('\u{1}', who)
+			.replace('\u{2}', organization)
+	}
+	fn operator_no_organizations(&self) -> String {
+		spelled(&English.operator_no_organizations())
+	}
+	fn operator_organization_title(&self) -> String {
+		spelled(&English.operator_organization_title())
+	}
+	fn operator_organizations_description(&self, searched: Option<&str>) -> String {
+		match searched {
+			Some(searched) => spelled(&English.operator_organizations_description(Some("\u{1}")))
+				.replace('\u{1}', searched),
+			None => spelled(&English.operator_organizations_description(None)),
+		}
+	}
+	fn operator_organizations_title(&self) -> String {
+		spelled(&English.operator_organizations_title())
+	}
+	fn operator_remove_explained(&self, who: &str, organization: &str) -> String {
+		spelled(&English.operator_remove_explained("\u{1}", "\u{2}"))
+			.replace('\u{1}', who)
+			.replace('\u{2}', organization)
+	}
+	fn operator_search_organizations(&self) -> String {
+		spelled(&English.operator_search_organizations())
+	}
+	fn operator_setup_link_description(&self) -> String {
+		spelled(&English.operator_setup_link_description())
+	}
+	fn organization_menu(&self) -> String {
+		spelled(&English.organization_menu())
+	}
+	fn choose_organization(&self) -> String {
+		spelled(&English.choose_organization())
+	}
+	fn create_organization(&self) -> String {
+		spelled(&English.create_organization())
+	}
+	fn manage_organization(&self) -> String {
+		spelled(&English.manage_organization())
+	}
+	fn organization_title(&self) -> String {
+		spelled(&English.organization_title())
+	}
+	fn no_organization(&self) -> String {
+		spelled(&English.no_organization())
+	}
+	fn organization_profile_title(&self) -> String {
+		spelled(&English.organization_profile_title())
+	}
+	fn leave_organization_title(&self) -> String {
+		spelled(&English.leave_organization_title())
+	}
+	fn leave_organization(&self) -> String {
+		spelled(&English.leave_organization())
+	}
+	fn delete_organization_title(&self) -> String {
+		spelled(&English.delete_organization_title())
+	}
+	fn delete_organization_description(&self) -> String {
+		spelled(&English.delete_organization_description())
+	}
+	fn delete_organization(&self) -> String {
+		spelled(&English.delete_organization())
+	}
+	fn delete_organization_confirm(&self) -> String {
+		spelled(&English.delete_organization_confirm())
+	}
+	fn members_description(&self) -> String {
+		spelled(&English.members_description())
+	}
+	fn domain_owned_elsewhere(&self) -> String {
+		spelled(&English.domain_owned_elsewhere())
+	}
+	fn domain_hint(&self) -> String {
+		spelled(&English.domain_hint())
+	}
+	fn sso_description(&self) -> String {
+		spelled(&English.sso_description())
+	}
+	fn policy_description(&self) -> String {
+		spelled(&English.policy_description())
+	}
+	fn domain_dns_hint(&self, domain: &str, verified: bool) -> String {
+		spelled(&English.domain_dns_hint(domain, verified))
+	}
+	fn sso_test_unverified(&self, domain: &str) -> String {
+		spelled(&English.sso_test_unverified(domain))
+	}
+	// An organisation's own name keeps its spelling.
+	fn setup_title(&self, organization: Option<&str>) -> String {
+		match organization {
+			Some(_) => English.setup_title(organization),
+			None => spelled(&English.setup_title(None)),
+		}
+	}
+	fn join_title(&self, organization: Option<&str>) -> String {
+		match organization {
+			Some(_) => English.join_title(organization),
+			None => spelled(&English.join_title(None)),
+		}
+	}
+	fn activity(&self, kind: EventKind, detail: Option<&str>) -> String {
+		let words = English.activity(kind, detail);
+
+		if detail.is_some_and(|name| name.to_lowercase().contains("organization")) {
+			words
+		} else {
+			spelled(&words)
 		}
 	}
 }

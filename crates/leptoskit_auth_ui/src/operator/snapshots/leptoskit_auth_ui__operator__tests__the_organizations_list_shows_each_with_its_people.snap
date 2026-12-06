@@ -1,0 +1,21 @@
+---
+source: crates/leptoskit_auth_ui/src/operator/tests.rs
+expression: screen.tester.semantics()
+---
+region "Organizations"
+  heading(2) "Organizations"
+  heading(3) "All organizations"
+  text "The newest organizations first, 50 at a time."
+  search
+    textbox "Search organizations"
+    button "Search"
+  text "Acme Corp"
+  text "acme"
+  text "3 members"
+  text "Made 18 November 2026"
+  button "Open Acme Corp"
+  text "Globex"
+  text "globex"
+  text "1 member"
+  text "Made 17 November 2026"
+  button "Open Globex"

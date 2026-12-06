@@ -2,17 +2,25 @@
 //! native runtime builds it once per event, however the handler asks, and
 //! not at all for an event the handler says changed nothing.
 
+mod common;
+
 use leptoskit_native::HeadlessBackend;
 use leptoskit_native::NativeEvent;
 use leptoskit_native::NativeKind;
 use leptoskit_wasm::WasmHost;
 
 #[test]
-#[ignore = "run test:plugins:guest to compile and load the Rust wasm fixture"]
 fn a_plain_screen_builds_once_per_event_and_not_for_one_that_changed_nothing() {
-	let path = std::env::var("LEPTOSKIT_PLAIN_GUEST").expect("fixture wasm path");
-	let mut host = WasmHost::headless(&std::fs::read(path).expect("fixture wasm"))
-		.expect("the plain guest instantiates");
+	let Some(wasm) = common::load_guest_fixture(common::GuestFixture {
+		env_var: "LEPTOSKIT_PLAIN_GUEST",
+		package: "plain_guest_probe",
+		release: false,
+		features: &[],
+		target_subdir: "",
+	}) else {
+		return;
+	};
+	let mut host = WasmHost::headless(&wasm).expect("the plain guest instantiates");
 	host.start(320.0, 480.0).expect("the plain guest mounts");
 	assert_eq!(count(&host), "Count: 0");
 

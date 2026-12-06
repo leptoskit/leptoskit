@@ -1,4 +1,4 @@
-//! The console's screens (`docs/agents/cloud-design.md` §7, §10.1, §14).
+//! The console's screens (`docs/agents/cloud-design.md` §7, §10, §14).
 //!
 //! Each route file's page calls one function here. A page reads the
 //! console's state, works out which of its states it is in, and builds that
@@ -8,14 +8,17 @@
 pub mod account;
 pub mod billing;
 pub mod device;
+pub mod environment;
 pub mod invite;
 pub mod join;
 pub mod operator;
 pub mod organization;
 pub mod organizations;
+pub mod project;
 pub mod projects;
 pub mod sign_in;
 pub mod username;
+pub mod users;
 pub mod welcome;
 
 use leptoskit::native::Role;
@@ -188,4 +191,19 @@ pub fn session_failed(console: Console, error: &str) -> Element {
 	load_failed("your session", error, move || {
 		drop(session.refetch());
 	})
+}
+
+/// `10000` as `10,000`.
+pub(crate) fn thousands(number: u64) -> String {
+	let digits = number.to_string();
+	let mut out = String::new();
+
+	for (index, digit) in digits.chars().enumerate() {
+		if index > 0 && (digits.len() - index).is_multiple_of(3) {
+			out.push(',');
+		}
+		out.push(digit);
+	}
+
+	out
 }

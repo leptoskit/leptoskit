@@ -64,6 +64,9 @@ pub struct ScreenState {
 	range: Arc<AtomicUsize>,
 	password: Arc<RwLock<String>>,
 	drafts: Arc<RwLock<BTreeMap<&'static str, String>>>,
+	submissions: Arc<AtomicUsize>,
+	page: Arc<AtomicUsize>,
+	accordion: Arc<RwLock<Option<usize>>>,
 	on_change: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
@@ -93,6 +96,7 @@ impl ScreenState {
 				"Haptics",
 				"Wi-Fi",
 				"Bluetooth",
+				"repo_core",
 			]))),
 			assets,
 			volume: Arc::new(RwLock::new(64.0)),
@@ -100,6 +104,9 @@ impl ScreenState {
 			range: Arc::new(AtomicUsize::new(Self::INITIAL_RANGE)),
 			password: Arc::new(RwLock::new(String::new())),
 			drafts: Arc::new(RwLock::new(BTreeMap::new())),
+			submissions: Arc::new(AtomicUsize::new(0)),
+			page: Arc::new(AtomicUsize::new(1)),
+			accordion: Arc::new(RwLock::new(Some(0))),
 			on_change: None,
 		}
 	}
@@ -281,6 +288,84 @@ impl ScreenState {
 			state.notify();
 		}
 	}
+
+	/// Returns the draft for `field`, or `default` when not yet edited.
+	pub fn draft_or(&self, field: &str, default: &str) -> String {
+		self.drafts
+			.read()
+			.unwrap_or_else(PoisonError::into_inner)
+			.get(field)
+			.cloned()
+			.unwrap_or_else(|| default.to_owned())
+	}
+
+	/// Number of times the forms studio form was submitted.
+	pub fn submissions(&self) -> usize {
+		self.submissions.load(Ordering::SeqCst)
+	}
+
+	/// Records a form submission and notifies the host.
+	pub fn record_submission(&self) -> impl Fn() + Send + Sync + 'static {
+		let state = self.clone();
+		move || {
+			state.submissions.fetch_add(1, Ordering::SeqCst);
+			state.notify();
+		}
+	}
+
+	/// Selects or deselects all demo repository checkboxes together.
+	pub fn set_all_repos(&self) -> impl Fn(bool) + Send + Sync + 'static {
+		let state = self.clone();
+		move |checked| {
+			let mut switches = state
+				.switches
+				.write()
+				.unwrap_or_else(PoisonError::into_inner);
+			for key in ["repo_core", "repo_web"] {
+				if checked {
+					switches.insert(key);
+				} else {
+					switches.remove(key);
+				}
+			}
+			drop(switches);
+			state.notify();
+		}
+	}
+
+	/// Current 1-based page on the navigation studio screen.
+	pub fn page(&self) -> usize {
+		self.page.load(Ordering::SeqCst)
+	}
+
+	/// Updates the current page on the navigation studio screen.
+	pub fn set_page(&self) -> impl Fn(usize) + Send + Sync + 'static {
+		let state = self.clone();
+		move |next| {
+			state.page.store(next, Ordering::SeqCst);
+			state.notify();
+		}
+	}
+
+	/// Currently open accordion index on the navigation studio screen.
+	pub fn accordion(&self) -> Option<usize> {
+		*self
+			.accordion
+			.read()
+			.unwrap_or_else(PoisonError::into_inner)
+	}
+
+	/// Updates the open accordion section.
+	pub fn set_accordion(&self) -> impl Fn(Option<usize>) + Send + Sync + 'static {
+		let state = self.clone();
+		move |next| {
+			*state
+				.accordion
+				.write()
+				.unwrap_or_else(PoisonError::into_inner) = next;
+			state.notify();
+		}
+	}
 }
 
 /// One screen of the gallery.
@@ -304,7 +389,7 @@ impl Screen {
 }
 
 /// Every screen, in gallery order.
-pub const SCREENS: [Screen; 7] = [
+pub const SCREENS: [Screen; 11] = [
 	Screen {
 		slug: "counter",
 		title: "Counter",
@@ -346,6 +431,30 @@ pub const SCREENS: [Screen; 7] = [
 		title: "Components",
 		viewport: DESKTOP,
 		build: screens::components::Screen,
+	},
+	Screen {
+		slug: "forms",
+		title: "Forms",
+		viewport: DESKTOP,
+		build: screens::forms::Screen,
+	},
+	Screen {
+		slug: "overlays",
+		title: "Overlays",
+		viewport: DESKTOP,
+		build: screens::overlays::Screen,
+	},
+	Screen {
+		slug: "navigation",
+		title: "Navigation",
+		viewport: DESKTOP,
+		build: screens::navigation::Screen,
+	},
+	Screen {
+		slug: "content",
+		title: "Content",
+		viewport: DESKTOP,
+		build: screens::content::Screen,
 	},
 ];
 

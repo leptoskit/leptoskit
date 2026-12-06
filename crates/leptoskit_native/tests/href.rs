@@ -55,11 +55,16 @@ fn a_link_opens_in_place_unless_it_asks_for_a_new_tab() {
 	assert_eq!(back.props.link_target(), LinkTarget::SameTab);
 	assert!(!back.props.extra.contains_key(NativeProps::LINK_TARGET));
 
-	// A value this version does not know is the default, not an error.
+	// `_top` is recognized as Top, while an unknown value falls back to the default.
 	let mut props = NativeProps::default();
 	props.extra.insert(
 		NativeProps::LINK_TARGET.to_owned(),
 		PropValue::Str("_top".to_owned()),
+	);
+	assert_eq!(props.link_target(), LinkTarget::Top);
+	props.extra.insert(
+		NativeProps::LINK_TARGET.to_owned(),
+		PropValue::Str("_unknown".to_owned()),
 	);
 	assert_eq!(props.link_target(), LinkTarget::SameTab);
 }

@@ -66,6 +66,7 @@ pub use protocol::Method;
 use serde::Deserialize;
 use serde::Serialize;
 
+pub use self::operator::*;
 pub use self::organizations::*;
 pub use self::qr::QrCode;
 pub use self::qr::qr_code;
@@ -111,6 +112,7 @@ mod browser;
 	all(feature = "guest", target_arch = "wasm32"),
 ))]
 mod native;
+mod operator;
 mod organizations;
 mod protocol;
 mod qr;
@@ -517,6 +519,12 @@ pub(crate) trait Api: Send + Sync + 'static {
 		organization: Id<crate::Organization>,
 	) -> Pending<'_, crate::OrganizationSso> {
 		Box::pin(remote::organization_sso(self, organization))
+	}
+	fn organization_policy(
+		&self,
+		organization: Id<crate::Organization>,
+	) -> Pending<'_, crate::OrganizationPolicy> {
+		Box::pin(remote::organization_policy(self, organization))
 	}
 	fn organization_directory(
 		&self,

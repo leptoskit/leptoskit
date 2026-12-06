@@ -1,0 +1,50 @@
+---
+source: crates/leptoskit_cloud_app/tests/screens.rs
+expression: "readable(desktop.palette(Appearance::Dark))"
+---
+"ana"                                        #f4efe8 on #1d1726 15.26
+"/"                                          #c9c0d0 on #1d1726  9.92
+"notes"                                      #f4efe8 on #1d1726 15.26
+"production"                                 #16111f on #ff5a73  6.14
+"Hobby"                                      #c9c0d0 on #1d1726  9.92
+"A"                                          #f4efe8 on #251e30 14.05
+"ana"                                        #f4efe8 on #1d1726 15.26
+"Filter projects"                            #c9c0d0 on #1d1726  9.92
+"/"                                          #9d93a8 on #1d1726  5.96
+"Projects"                                   #c9c0d0 on #1d1726  9.92
+"PROJECTS"                                   #9d93a8 on #1d1726  5.96
+"N"                                          #f4efe8 on #251e30 14.05
+"notes"                                      #f4efe8 on #251e30 14.05
+"B"                                          #c9c0d0 on #251e30  9.13
+"Blog"                                       #c9c0d0 on #1d1726  9.92
+"New project"                                #c9c0d0 on #1d1726  9.92
+"Billing"                                    #c9c0d0 on #1d1726  9.92
+"Organisation"                               #c9c0d0 on #1d1726  9.92
+"notes"                                      #f4efe8 on #16111f 16.19
+"ana/notes overview"                         #5ef2c2 on #16111f 13.19
+"production"                                 #16111f on #ff5a73  6.14
+"staging"                                    #ff5a73 on #16111f  6.14
+"pr-81"                                      #c9c0d0 on #251e30  9.13
+"pr-80"                                      #c9c0d0 on #251e30  9.13
+"Overview"                                   #f4efe8 on #251e30 14.05
+"Users"                                      #c9c0d0 on #16111f 10.52
+"Organisations"                              #c9c0d0 on #16111f 10.52
+"Now running"                                #f4efe8 on #1d1726 15.26
+"Workings"                                   #5ef2c2 on #11302a 10.10
+"notes-ana.apps.example.test ↗"              #5ef2c2 on #1d1726 12.43
+"✓ app: 2 of 2 ready · restarted once"       #5fd08a on #1d1726  9.04
+"• search: asleep; the next request wakes"   #c9c0d0 on #1d1726  9.92
+"Reported 20 Nov 2026, 14:02 UTC."           #9d93a8 on #1d1726  5.96
+"Scale"                                      #f4efe8 on #1d1726 15.26
+"Workings"                                   #5ef2c2 on #11302a 10.10
+"What people use."                           #c9c0d0 on #1d1726  9.92
+"app: s, 256 MiB · 1–3 copies · always on"   #f4efe8 on #1d1726 15.26
+"search: m, 512 MiB · up to 2 copies · sl"   #f4efe8 on #1d1726 15.26
+"App users"                                  #f4efe8 on #1d1726 15.26
+"Workings"                                   #5ef2c2 on #11302a 10.10
+"1,204"                                      #f4efe8 on #1d1726 15.26
+"users"                                      #c9c0d0 on #1d1726  9.92
+"In the last 30 days, 38 signed up and 41"   #f4efe8 on #1d1726 15.26
+"People sign in with emailed codes, passk"   #f4efe8 on #1d1726 15.26
+"People whose role is admin need a second"   #f4efe8 on #1d1726 15.26
+"The app's [auth] settings in leptoskit.t"   #9d93a8 on #1d1726  5.96

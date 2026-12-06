@@ -380,7 +380,7 @@ impl Yoga {
 
 		let border_box = sized.border_box;
 		{
-			let layout = &mut self.nodes[node.0].layout;
+			let layout = &mut self.nodes[node.index()].layout;
 			layout.width = border_box.width;
 			layout.height = border_box.height;
 			layout.content_width = content_max_width.max(border_box.width);
@@ -404,7 +404,7 @@ impl Yoga {
 			}
 
 			let contribution =
-				BoxMetrics::of(&self.nodes[item.node.0].style, Size::new(None, None))
+				BoxMetrics::of(&self.nodes[item.node.index()].style, Size::new(None, None))
 					.size
 					.width
 					.unwrap_or_else(|| {
@@ -415,7 +415,8 @@ impl Yoga {
 							external,
 						)
 						.width
-					}) + item.margins.horizontal();
+					})
+					+ item.margins.horizontal();
 			columns.contribute(item.col_start, item.col_span, contribution, gap);
 		}
 	}
@@ -438,7 +439,7 @@ impl Yoga {
 
 			let area_width = spanned_size(column_bases, item.col_start, item.col_span, column_gap);
 			let contribution = BoxMetrics::of(
-				&self.nodes[item.node.0].style,
+				&self.nodes[item.node.index()].style,
 				Size::new(Some(area_width), None),
 			)
 			.size
@@ -550,14 +551,18 @@ impl Yoga {
 			sized.style.direction,
 		);
 		let x = inner_padding.left
-			+ area_x + sized.offset.width
-			+ lead_x + margins.left
+			+ area_x
+			+ sized.offset.width
+			+ lead_x
+			+ margins.left
 			+ relative.width;
 		let y = inner_padding.top
-			+ area_y + sized.offset.height
-			+ lead_y + margins.top
+			+ area_y
+			+ sized.offset.height
+			+ lead_y
+			+ margins.top
 			+ relative.height;
-		let layout = &mut self.nodes[item.node.0].layout;
+		let layout = &mut self.nodes[item.node.index()].layout;
 		layout.order = index as u32;
 		layout.x = x;
 		layout.y = y;
@@ -617,7 +622,7 @@ impl Yoga {
 			sized.mode,
 			external,
 		);
-		let layout = &self.nodes[child.0].layout;
+		let layout = &self.nodes[child.index()].layout;
 		Size::new(layout.x + layout.width, layout.y + layout.height)
 	}
 
@@ -682,7 +687,7 @@ impl Yoga {
 			mode,
 			external,
 		);
-		let layout = &mut self.nodes[child.0].layout;
+		let layout = &mut self.nodes[child.index()].layout;
 		layout.order = 0;
 		layout.x = horizontal.position(size.width);
 		layout.y = vertical.position(size.height);

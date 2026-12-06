@@ -115,7 +115,7 @@ impl Painter<'_> {
 			NativeKind::ScrollView => {
 				self.container(rect, node, dim, id, x, y, underline, true);
 			}
-			NativeKind::Text | NativeKind::TextRun => {
+			NativeKind::Text | NativeKind::TextRun | NativeKind::RichText => {
 				self.container(rect, node, dim, id, x, y, underline, false);
 				self.label(id, rect, fg, bg, attrs, false);
 			}
@@ -135,7 +135,7 @@ impl Painter<'_> {
 					false,
 				);
 			}
-			NativeKind::TextInput | NativeKind::PasswordInput => {
+			NativeKind::TextInput | NativeKind::PasswordInput | NativeKind::NumberInput => {
 				self.container(rect, node, dim, id, x, y, underline, false);
 				self.field(id, rect, fg, bg, attrs, focused);
 			}
@@ -147,6 +147,18 @@ impl Painter<'_> {
 			NativeKind::Checkbox => self.mark(id, rect, fg, bg, attrs, focused, "checkbox"),
 			NativeKind::Radio => self.mark(id, rect, fg, bg, attrs, focused, "radio"),
 			NativeKind::Slider => self.slider(id, rect, fg, bg, attrs, focused),
+			NativeKind::Select => {
+				self.container(rect, node, dim, id, x, y, underline, false);
+				self.select(id, rect, fg, bg, attrs, focused);
+			}
+			NativeKind::FileInput => {
+				self.container(rect, node, dim, id, x, y, underline, false);
+				self.file_input(id, rect, fg, bg, attrs, focused);
+			}
+			NativeKind::ColorPicker => {
+				self.container(rect, node, dim, id, x, y, underline, false);
+				self.color_picker(id, rect, fg, bg, attrs, focused);
+			}
 			NativeKind::LinearProgressIndicator => {
 				self.progress(id, rect, fg, bg, attrs);
 			}
@@ -599,6 +611,94 @@ impl Painter<'_> {
 		};
 
 		self.write(&line, start, rect.top, fg, bg, attrs);
+	}
+
+	/// A select control: `[ selected label ▾ ]`, reverse video when focused.
+	fn select(
+		&mut self,
+		id: NodeId,
+		rect: Rect,
+		fg: TuiColor,
+		bg: TuiColor,
+		attrs: Attributes,
+		focused: bool,
+	) {
+		let Some(node) = self.backend.node(id) else {
+			return;
+		};
+		let selected = node.props.value.as_deref().unwrap_or_default();
+		let label = node
+			.props
+			.select_options
+			.as_deref()
+			.and_then(|opts| opts.iter().find(|opt| opt.value == selected))
+			.map(|opt| opt.label.as_str())
+			.or(node.props.placeholder.as_deref())
+			.unwrap_or("Select");
+		let line = format!("[ {label} v ]");
+		let attrs = if focused {
+			attrs.union(Attributes::REVERSE)
+		} else {
+			attrs
+		};
+		self.write(&line, rect.left, rect.top, fg, bg, attrs);
+	}
+
+	/// A file input control: `[ Choose file: <value> ]`, reverse video when focused.
+	fn file_input(
+		&mut self,
+		id: NodeId,
+		rect: Rect,
+		fg: TuiColor,
+		bg: TuiColor,
+		attrs: Attributes,
+		focused: bool,
+	) {
+		let Some(node) = self.backend.node(id) else {
+			return;
+		};
+		let selected = node
+			.props
+			.value
+			.as_deref()
+			.filter(|v| !v.is_empty())
+			.or(node.props.placeholder.as_deref())
+			.unwrap_or("No file chosen");
+		let line = format!("[ File: {selected} ]");
+		let attrs = if focused {
+			attrs.union(Attributes::REVERSE)
+		} else {
+			attrs
+		};
+		self.write(&line, rect.left, rect.top, fg, bg, attrs);
+	}
+
+	/// A color picker control: `[ #rrggbb ]`, reverse video when focused.
+	fn color_picker(
+		&mut self,
+		id: NodeId,
+		rect: Rect,
+		fg: TuiColor,
+		bg: TuiColor,
+		attrs: Attributes,
+		focused: bool,
+	) {
+		let Some(node) = self.backend.node(id) else {
+			return;
+		};
+		let color = node
+			.props
+			.value
+			.as_deref()
+			.filter(|v| !v.is_empty())
+			.unwrap_or("#000000");
+		let line = format!("[ {color} ]");
+		let attrs = if focused {
+			attrs.union(Attributes::REVERSE)
+		} else {
+			attrs
+		};
+		self.write(&line, rect.left, rect.top, fg, bg, attrs);
 	}
 
 	/// A field's value or placeholder with its block caret.

@@ -108,6 +108,9 @@ use self::declaration::AlignField;
 use self::declaration::Declaration;
 pub use self::theme::Theme;
 pub use self::theme::ThemeLength;
+pub use self::theme::ThemeOverrides;
+pub use self::theme::is_valid_css_var_name;
+pub use self::theme::is_valid_css_var_value;
 use crate::Color;
 use crate::NativeProps;
 
@@ -402,7 +405,7 @@ impl Tailwind {
 				flags |= FLAG_STARTING;
 			}
 
-			if rule.conditions.dark {
+			if rule.conditions.dark || rule.declarations.iter().any(Declaration::uses_var_color) {
 				flags |= FLAG_DARK;
 			}
 
@@ -425,6 +428,7 @@ impl Tailwind {
 				matches!(
 					declaration,
 					Declaration::Overflow(leptoskit_yoga::Overflow::Scroll)
+						| Declaration::OverflowAxis(_, leptoskit_yoga::Overflow::Scroll)
 				)
 			}) {
 				flags |= FLAG_MAY_SCROLL;
@@ -467,7 +471,8 @@ impl Tailwind {
 							| Declaration::Align(
 								AlignField::Items | AlignField::Content | AlignField::JustifyItems,
 								_
-							) | Declaration::GridTracks(..)
+							)
+							| Declaration::GridTracks(..)
 							| Declaration::GridAutoTrack(..)
 							| Declaration::GridAutoFlow(_)
 					)

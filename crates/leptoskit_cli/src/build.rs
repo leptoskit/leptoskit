@@ -30,6 +30,10 @@ use std::io::BufReader;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+use std::time::Instant;
 
 use anyhow::Context;
 use anyhow::Result;
@@ -52,9 +56,93 @@ use crate::server::BuiltServer;
 use crate::split;
 use crate::ui::BOLD;
 use crate::ui::DIM;
+use crate::ui::Outcome;
+use crate::ui::Summary;
 use crate::wasm::CargoOptions;
 use crate::wasm::ClientInfo;
 use crate::wasm::{self};
+
+static PRINT_TIMINGS: AtomicBool = AtomicBool::new(false);
+
+/// Enables or disables per-phase timing reports on `leptoskit build` and
+/// `leptoskit dev`.
+pub(crate) fn set_timings(enabled: bool) {
+	PRINT_TIMINGS.store(enabled, Ordering::Relaxed);
+}
+
+fn timings_enabled() -> bool {
+	PRINT_TIMINGS.load(Ordering::Relaxed)
+}
+
+/// Per-phase timing breakdown collected during a build when `--timings` is set.
+#[derive(Debug, Default)]
+pub struct BuildTimings {
+	phases: Vec<TimingPhase>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TimingPhase {
+	name: String,
+	detail: String,
+	elapsed: Duration,
+	skipped: bool,
+}
+
+impl BuildTimings {
+	/// Records a completed build phase.
+	pub fn record(
+		&mut self,
+		name: impl Into<String>,
+		detail: impl Into<String>,
+		elapsed: Duration,
+	) {
+		self.phases.push(TimingPhase {
+			name: name.into(),
+			detail: detail.into(),
+			elapsed,
+			skipped: false,
+		});
+	}
+
+	/// Records a cached or skipped phase.
+	pub fn record_skipped(
+		&mut self,
+		name: impl Into<String>,
+		detail: impl Into<String>,
+		elapsed: Duration,
+	) {
+		self.phases.push(TimingPhase {
+			name: name.into(),
+			detail: detail.into(),
+			elapsed,
+			skipped: true,
+		});
+	}
+
+	/// Formats phases into a CLI summary table including the wall-clock total.
+	#[must_use]
+	pub fn summary(&self, total: Duration) -> Summary {
+		let mut summary = Summary::default();
+
+		for phase in &self.phases {
+			let outcome = if phase.skipped {
+				Outcome::Skipped
+			} else {
+				Outcome::Passed
+			};
+			summary.row(outcome, &phase.name, &phase.detail, Some(phase.elapsed));
+		}
+
+		summary.row(Outcome::Passed, "total", "wall clock", Some(total));
+		summary
+	}
+
+	/// Prints the phase timing table to standard output.
+	pub fn print(&self, label: &str, total: Duration) {
+		crate::ui::heading("timings", label);
+		self.summary(total).print();
+	}
+}
 
 /// What a build produced, for the commands that run it.
 #[derive(Debug, Clone)]
@@ -202,6 +290,8 @@ fn run_with(
 	dev: bool,
 	edit: crate::budgets::Rebuild,
 ) -> Result<BuildOutput> {
+	let wall = Instant::now();
+	let mut timings = BuildTimings::default();
 	let (mut config, root) = LeptoskitConfig::load()?;
 	config.ensure_application_root()?;
 
@@ -224,33 +314,31 @@ fn run_with(
 	std::fs::create_dir_all(&out_dir).with_context(|| format!("could not create {out_dir}"))?;
 
 	if dev && edit == crate::budgets::Rebuild::Assets && platform == Platform::Web {
-		return copy_assets_only(&config, &root, out_dir);
+		let started = Instant::now();
+		let output = copy_assets_only(&config, &root, out_dir)?;
+		timings.record("assets & fonts", "copied without cargo", started.elapsed());
+		if timings_enabled() {
+			timings.print("web assets", wall.elapsed());
+		}
+		return Ok(output);
 	}
 
-	let registry = resolve_plugins(&config)?;
-	registry.generate(root.as_std_path(), platform, release)?;
-	crate::l10n::sync(root.as_std_path(), &config)?;
-
-	let (registry, context) = plugin_context(&config, platform, release)?;
-	let mut rustflags = config.build.rustflags.clone();
-	rustflags.extend(context.rustflags.iter().cloned());
-
-	if !rustflags.is_empty() && std::env::var_os("RUSTFLAGS").is_some() {
-		crate::ui::warning(
-			"RUSTFLAGS is set, so cargo ignores build.rustflags and plugin rustflags",
+	if dev && edit == crate::budgets::Rebuild::Theme && platform == Platform::Web {
+		let started = Instant::now();
+		let output = refresh_theme_only(&config, &root, out_dir)?;
+		timings.record(
+			"theme & fonts",
+			"regenerated without cargo",
+			started.elapsed(),
 		);
+		if timings_enabled() {
+			timings.print("web theme", wall.elapsed());
+		}
+		return Ok(output);
 	}
 
-	let options = CargoOptions {
-		release,
-		no_default_features: false,
-		target_directory: None,
-		features: context.cargo_features.clone(),
-		rustflags,
-		env: platform_env(&config, platform, context.env.clone()),
-		profile: None,
-		config: Vec::new(),
-	};
+	let (registry, options) =
+		prepare_plugins_and_options(&config, root.as_std_path(), platform, release, &mut timings)?;
 	let metadata = wasm::cargo_metadata(root.as_std_path())?;
 	let server_package = server::backend_package(&config, &metadata, platform)?;
 	let client = wasm::target_client(&config, platform, &metadata)?;
@@ -274,6 +362,7 @@ fn run_with(
 	};
 
 	let mut server_options = options.with_features(&mode.server);
+	let fast_linker = server_options.apply_host_linker(&metadata.workspace_root);
 	// An extension renders in the browser whatever the website does, so it
 	// takes no render mode, only its own platform feature.
 	let extension_package = client
@@ -297,7 +386,7 @@ fn run_with(
 		&mut client_options,
 	);
 
-	let (server_binary, services, wasm_path) = compile_sides(
+	let compiled = compile_sides(
 		&config,
 		&root,
 		&metadata,
@@ -312,22 +401,145 @@ fn run_with(
 			client: edit.compiles_client() && builds_client,
 		},
 	)?;
+	record_side_timings(&mut timings, compiled.timings, fast_linker);
+
+	let bind_started = Instant::now();
 	let (wasm_bound, wasm_bundle) = bind_built_wasm(
-		wasm_path.as_deref(),
+		compiled.wasm_path.as_deref(),
 		client.as_ref(),
 		&out_dir,
 		release,
 		&config,
 		&metadata,
 	)?;
+	record_bindgen_timing(
+		&mut timings,
+		compiled.wasm_path.is_some(),
+		wasm_bound,
+		release && config.bundle.wasm_opt,
+		bind_started.elapsed(),
+	);
 
-	if platform == Platform::Web {
-		collect_assets(&config, &root, &out_dir)?;
-		write_web_branding(&root, &config, out_dir.as_std_path())?;
-		crate::theme::write_web(&config, out_dir.as_std_path())?;
-		crate::fonts::write_web(root.as_std_path(), &config, out_dir.as_std_path())?;
+	let sizes = finalize_build_output(
+		&config,
+		&root,
+		&out_dir,
+		platform,
+		release,
+		client.as_ref(),
+		&metadata,
+		&registry,
+		wasm_bundle,
+		&mut timings,
+	)?;
+
+	report_build_result(
+		&config,
+		platform,
+		release,
+		dev,
+		edit,
+		builds_client,
+		client.is_some(),
+		wasm_bound,
+		&out_dir,
+		&sizes,
+		&timings,
+		wall.elapsed(),
+	)?;
+
+	Ok(BuildOutput {
+		out_dir,
+		client,
+		server_binary: compiled.server_binary,
+		services: compiled.services,
+	})
+}
+
+fn prepare_plugins_and_options(
+	config: &LeptoskitConfig,
+	root: &Path,
+	platform: Platform,
+	release: bool,
+	timings: &mut BuildTimings,
+) -> Result<(leptoskit_plugin::PluginRegistry, CargoOptions)> {
+	let phase = Instant::now();
+	let registry = resolve_plugins(config)?;
+	registry.generate(root, platform, release)?;
+	crate::l10n::sync(root, config)?;
+	let (registry, context) = plugin_context(config, platform, release)?;
+	timings.record("plugins & l10n", "codegen & context", phase.elapsed());
+
+	let mut rustflags = config.build.rustflags.clone();
+	rustflags.extend(context.rustflags.iter().cloned());
+	if !rustflags.is_empty() && std::env::var_os("RUSTFLAGS").is_some() {
+		crate::ui::warning(
+			"RUSTFLAGS is set, so cargo ignores build.rustflags and plugin rustflags",
+		);
 	}
 
+	let options = CargoOptions {
+		release,
+		no_default_features: false,
+		target_directory: None,
+		features: context.cargo_features.clone(),
+		rustflags,
+		env: platform_env(config, platform, context.env.clone()),
+		profile: None,
+		config: Vec::new(),
+	};
+	Ok((registry, options))
+}
+
+fn record_bindgen_timing(
+	timings: &mut BuildTimings,
+	ran: bool,
+	bound: bool,
+	optimized: bool,
+	elapsed: Duration,
+) {
+	if !ran {
+		return;
+	}
+	if bound {
+		let detail = if optimized {
+			"split, bindgen, wasm-opt & minify"
+		} else {
+			"split & bindgen"
+		};
+		timings.record("wasm bindgen", detail, elapsed);
+	} else {
+		timings.record_skipped("wasm bindgen", "cached", elapsed);
+	}
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finalize_build_output(
+	config: &LeptoskitConfig,
+	root: &Utf8PathBuf,
+	out_dir: &Utf8PathBuf,
+	platform: Platform,
+	release: bool,
+	client: Option<&ClientInfo>,
+	metadata: &wasm::CargoMetadata,
+	registry: &leptoskit_plugin::PluginRegistry,
+	wasm_bundle: Option<PathBuf>,
+	timings: &mut BuildTimings,
+) -> Result<BTreeMap<PathBuf, compress::Sizes>> {
+	if platform == Platform::Web {
+		let assets_started = Instant::now();
+		collect_assets(config, root, out_dir)?;
+		write_web_branding(root, config, out_dir.as_std_path())?;
+		crate::theme::write_web(config, out_dir.as_std_path())?;
+		crate::fonts::write_web(root.as_std_path(), config, out_dir.as_std_path())?;
+		timings.record(
+			"assets & fonts",
+			"web/, theme, fonts",
+			assets_started.elapsed(),
+		);
+	}
+
+	let post_started = Instant::now();
 	let mut post = leptoskit_plugin::PluginPostBuildContext {
 		config: config.clone(),
 		platform,
@@ -336,25 +548,47 @@ fn run_with(
 		wasm_bundle,
 	};
 	registry.after_build(&mut post)?;
-	let mut sizes = BTreeMap::new();
+	if !config.plugins.is_empty() {
+		timings.record("plugin hooks", "after_build", post_started.elapsed());
+	}
 
+	let mut sizes = BTreeMap::new();
 	if platform == Platform::Web {
 		inject_web_preloads(
 			out_dir.as_std_path(),
-			client.as_ref().map(|client| client.lib_name.as_str()),
+			client.map(|client| client.lib_name.as_str()),
 		)?;
 
 		if release && config.bundle.precompress {
+			let compress_started = Instant::now();
 			let mut cache =
 				PrecompressCache::load(&metadata.target_directory, out_dir.as_std_path());
 			sizes = compress::precompress(out_dir.as_std_path(), &mut cache)?;
 			cache.save()?;
+			timings.record("precompress", "brotli & gzip", compress_started.elapsed());
 		} else {
 			compress::remove_precompressed(out_dir.as_std_path())?;
 		}
 	}
+	Ok(sizes)
+}
 
-	if platform != Platform::Server && client.is_none() {
+#[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
+fn report_build_result(
+	config: &LeptoskitConfig,
+	platform: Platform,
+	release: bool,
+	dev: bool,
+	edit: crate::budgets::Rebuild,
+	builds_client: bool,
+	has_client: bool,
+	wasm_bound: bool,
+	out_dir: &Utf8Path,
+	sizes: &BTreeMap<PathBuf, compress::Sizes>,
+	timings: &BuildTimings,
+	elapsed: Duration,
+) -> Result<()> {
+	if platform != Platform::Server && !has_client {
 		crate::ui::warning("no cdylib client crate found; built the server only");
 	} else if wasm_bound {
 		crate::ui::success(format_args!("wasm client bound into {out_dir}/pkg"));
@@ -367,16 +601,21 @@ fn run_with(
 		config.app.render
 	));
 
-	if release && builds_client {
-		report_client_bundle(&config.bundle, &out_dir, &sizes)?;
+	if timings_enabled() {
+		let mode_label = if release {
+			"release"
+		} else if dev {
+			"dev"
+		} else {
+			"debug"
+		};
+		timings.print(&format!("{platform} ({mode_label})"), elapsed);
 	}
 
-	Ok(BuildOutput {
-		out_dir,
-		client,
-		server_binary,
-		services,
-	})
+	if release && builds_client {
+		report_client_bundle(&config.bundle, out_dir, sizes)?;
+	}
+	Ok(())
 }
 
 fn client_is_portable(client: Option<&ClientInfo>, metadata: &wasm::CargoMetadata) -> bool {
@@ -488,6 +727,25 @@ fn copy_assets_only(
 	})
 }
 
+/// Regenerates web theme/font stylesheets and branding for a `[theme]`-only
+/// `leptoskit.toml` change without running Cargo.
+fn refresh_theme_only(
+	config: &LeptoskitConfig,
+	root: &Utf8PathBuf,
+	out_dir: Utf8PathBuf,
+) -> Result<BuildOutput> {
+	write_web_branding(root, config, out_dir.as_std_path())?;
+	crate::theme::write_web(config, out_dir.as_std_path())?;
+	crate::fonts::write_web(root.as_std_path(), config, out_dir.as_std_path())?;
+	crate::ui::success(format_args!("updated theme and fonts in {out_dir}"));
+	Ok(BuildOutput {
+		out_dir,
+		client: None,
+		server_binary: None,
+		services: Vec::new(),
+	})
+}
+
 /// Selects the line-table dev profile and a wasm target directory that does
 /// not share the server's cargo lock.
 fn apply_dev_profile(
@@ -551,6 +809,49 @@ struct Sides {
 	client: bool,
 }
 
+/// Elapsed durations from [`compile_sides`].
+#[derive(Debug, Default, Clone, Copy)]
+struct SideTimings {
+	server: Option<Duration>,
+	client: Option<Duration>,
+	parallel: bool,
+}
+
+fn record_side_timings(
+	timings: &mut BuildTimings,
+	sides: SideTimings,
+	fast_linker: Option<wasm::HostLinker>,
+) {
+	if let Some(elapsed) = sides.server {
+		let mut detail = match fast_linker {
+			Some(linker) => format!("compiled (linker: {})", linker.as_str()),
+			None => "compiled".to_owned(),
+		};
+		if sides.parallel {
+			detail.push_str(", parallel");
+		}
+		timings.record("cargo server", detail, elapsed);
+	}
+
+	if let Some(elapsed) = sides.client {
+		let detail = if sides.parallel {
+			"wasm32-unknown-unknown, parallel"
+		} else {
+			"wasm32-unknown-unknown"
+		};
+		timings.record("cargo client", detail, elapsed);
+	}
+}
+
+/// Artifacts and elapsed durations from [`compile_sides`].
+#[derive(Debug, Default)]
+struct CompiledSides {
+	server_binary: Option<PathBuf>,
+	services: Vec<crate::services::BuiltService>,
+	wasm_path: Option<PathBuf>,
+	timings: SideTimings,
+}
+
 /// Compiles the sides `server_job` and `client_job` name. Both at once run
 /// in parallel: the client's target directory is not the server's, so the
 /// two cargo processes do not share a lock.
@@ -566,11 +867,7 @@ fn compile_sides(
 	client: Option<&ClientInfo>,
 	release: bool,
 	sides: Sides,
-) -> Result<(
-	Option<PathBuf>,
-	Vec<crate::services::BuiltService>,
-	Option<PathBuf>,
-)> {
+) -> Result<CompiledSides> {
 	let Sides {
 		server: server_job,
 		client: client_job,
@@ -588,6 +885,7 @@ fn compile_sides(
 
 		return std::thread::scope(|scope| {
 			let server = scope.spawn(|| {
+				let started = Instant::now();
 				compile_server_and_services(
 					config,
 					root,
@@ -597,14 +895,29 @@ fn compile_sides(
 					server_options,
 					release,
 				)
+				.map(|result| (result, started.elapsed()))
 			});
-			let wasm =
-				scope.spawn(|| wasm::compile_wasm(root.as_std_path(), client, client_options));
+			let wasm = scope.spawn(|| {
+				let started = Instant::now();
+				wasm::compile_wasm(root.as_std_path(), client, client_options)
+					.map(|result| (result, started.elapsed()))
+			});
 			let server = joined(server.join());
 			let wasm = joined(wasm.join());
 
 			match (server, wasm) {
-				(Ok((binary, services)), Ok(wasm)) => Ok((binary, services, Some(wasm))),
+				(Ok(((server_binary, services), server_dur)), Ok((wasm, client_dur))) => {
+					Ok(CompiledSides {
+						server_binary,
+						services,
+						wasm_path: Some(wasm),
+						timings: SideTimings {
+							server: Some(server_dur),
+							client: Some(client_dur),
+							parallel: true,
+						},
+					})
+				}
 				(Err(server), Err(client)) => {
 					anyhow::bail!("{server:#}\n{client:#}")
 				}
@@ -614,7 +927,8 @@ fn compile_sides(
 	}
 
 	if server_job {
-		let (binary, services) = compile_server_and_services(
+		let started = Instant::now();
+		let (server_binary, services) = compile_server_and_services(
 			config,
 			root,
 			metadata,
@@ -623,16 +937,35 @@ fn compile_sides(
 			server_options,
 			release,
 		)?;
-		return Ok((binary, services, None));
+		return Ok(CompiledSides {
+			server_binary,
+			services,
+			wasm_path: None,
+			timings: SideTimings {
+				server: Some(started.elapsed()),
+				client: None,
+				parallel: false,
+			},
+		});
 	}
 
 	if client_job {
 		let client = client.context("this build has a wasm client but no client crate")?;
+		let started = Instant::now();
 		let wasm = wasm::compile_wasm(root.as_std_path(), client, client_options)?;
-		return Ok((None, Vec::new(), Some(wasm)));
+		return Ok(CompiledSides {
+			server_binary: None,
+			services: Vec::new(),
+			wasm_path: Some(wasm),
+			timings: SideTimings {
+				server: None,
+				client: Some(started.elapsed()),
+				parallel: false,
+			},
+		});
 	}
 
-	Ok((None, Vec::new(), None))
+	Ok(CompiledSides::default())
 }
 
 fn joined<T>(result: std::thread::Result<Result<T>>) -> Result<T> {
@@ -1569,5 +1902,39 @@ mod preload_tests {
 		            init from \"/pkg/app.js\";</script></body></html>";
 		let updated = inject_web_preloads_html(html, "app", true, true);
 		assert!(updated.contains("<link rel=\"preload\" href=\"/pkg/app_bg.wasm\" as=\"fetch\""));
+	}
+}
+
+#[cfg(test)]
+mod timings_tests {
+	use super::*;
+
+	#[test]
+	fn records_parallel_and_cached_phases_with_linker_label() {
+		let mut timings = BuildTimings::default();
+		timings.record("plugins & l10n", "codegen", Duration::from_millis(12));
+		record_side_timings(
+			&mut timings,
+			SideTimings {
+				server: Some(Duration::from_millis(900)),
+				client: Some(Duration::from_millis(1_100)),
+				parallel: true,
+			},
+			Some(wasm::HostLinker::Mold),
+		);
+		timings.record_skipped("wasm bindgen", "cached", Duration::from_millis(3));
+
+		assert_eq!(timings.phases.len(), 4);
+		assert_eq!(timings.phases[1].name, "cargo server");
+		assert_eq!(
+			timings.phases[1].detail,
+			"compiled (linker: mold), parallel"
+		);
+		assert_eq!(timings.phases[2].name, "cargo client");
+		assert_eq!(timings.phases[2].detail, "wasm32-unknown-unknown, parallel");
+		assert!(timings.phases[3].skipped);
+
+		let summary = timings.summary(Duration::from_millis(1_200));
+		assert!(!summary.failed());
 	}
 }

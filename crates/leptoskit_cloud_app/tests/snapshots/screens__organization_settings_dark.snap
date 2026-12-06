@@ -12,11 +12,11 @@ expression: "readable(desktop.palette(Appearance::Dark))"
 "New project"                                #c9c0d0 on #1d1726  9.92
 "Billing"                                    #c9c0d0 on #1d1726  9.92
 "Organisation"                               #f4efe8 on #251e30 14.05
-"Organization"                               #f4efe8 on #1d1726 15.26
+"Organisation"                               #f4efe8 on #1d1726 15.26
 "A"                                          #16111f on #f4efe8 16.19
 "ana"                                        #c9c0d0 on #1d1726  9.92
 "General"                                    #f4efe8 on #1d1726 15.26
-"Organization profile"                       #f4efe8 on #1d1726 15.26
+"Organisation profile"                       #f4efe8 on #1d1726 15.26
 "Its name, short name and logo, which eve"   #c9c0d0 on #1d1726  9.92
 "Name"                                       #f4efe8 on #1d1726 15.26
 "Short name"                                 #f4efe8 on #1d1726 15.26
@@ -32,6 +32,14 @@ expression: "readable(desktop.palette(Appearance::Dark))"
 "Redirect URI"                               #f4efe8 on #1d1726 15.26
 "https://cloud.example.test/auth/callback"   #f4efe8 on #1d1726 15.26
 "Register this as the sign-in redirect UR"   #c9c0d0 on #1d1726  9.92
+"Sign-in policy"                             #f4efe8 on #1d1726 15.26
+"How members must have signed in to work "   #c9c0d0 on #1d1726  9.92
+"Members' two-step verification"             #f4efe8 on #1d1726 15.26
+"Optional"                                   #f4efe8 on #1d1726 15.26
+"The identity provider's counts when sing"   #c9c0d0 on #1d1726  9.92
+"Sign in again"                              #f4efe8 on #1d1726 15.26
+"Not asked"                                  #f4efe8 on #1d1726 15.26
+"Counted from when they last signed in."     #c9c0d0 on #1d1726  9.92
 "Directory sync"                             #f4efe8 on #1d1726 15.26
 "Your identity provider, such as Okta or "   #c9c0d0 on #1d1726  9.92
 "It adds only people at domains verified "   #c9c0d0 on #1d1726  9.92
@@ -48,7 +56,7 @@ expression: "readable(desktop.palette(Appearance::Dark))"
 "Connect your identity provider's directo"   #c9c0d0 on #251e30  9.13
 "IT admin's email (optional)"                #f4efe8 on #1d1726 15.26
 "We'll email them the link, and only some"   #c9c0d0 on #1d1726  9.92
-"Leave organization"                         #f4efe8 on #1d1726 15.26
+"Leave organisation"                         #f4efe8 on #1d1726 15.26
 "You'll lose access to ana until someone "   #c9c0d0 on #1d1726  9.92
-"Delete organization"                        #f4efe8 on #1d1726 15.26
+"Delete organisation"                        #f4efe8 on #1d1726 15.26
 "A personal organisation goes when the ac"   #c9c0d0 on #1d1726  9.92

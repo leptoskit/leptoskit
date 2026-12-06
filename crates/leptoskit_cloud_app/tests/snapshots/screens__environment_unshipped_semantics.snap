@@ -1,0 +1,53 @@
+---
+source: crates/leptoskit_cloud_app/tests/screens.rs
+expression: desktop.semantics()
+---
+banner
+  button "LeptosKit Cloud: your projects"
+  button "ana: projects"
+  button "notes: overview"
+  button "staging: overview"
+  status "Plan: Hobby. Spend isn't available yet." live=polite atomic
+  button "Switch to dark appearance"
+  button "Your account"
+navigation "Console"
+  text "ana"
+  textbox "Filter projects"
+  button "Projects"
+  list "Projects"
+    listitem
+      button "notes" [current=location]
+    listitem
+      button "Blog"
+  button "New project"
+  button "Billing"
+  button "Organisation settings"
+main
+  heading(1) "notes"
+  button "ana/notes overview"
+  list "Environments"
+    listitem
+      button "Environment production"
+    listitem
+      button "Environment staging" [current=page]
+    listitem
+      button "Environment pr-81"
+    listitem
+      button "Environment pr-80"
+  navigation "In staging"
+    button "Overview" [current=page]
+    button "Users"
+    button "Organisations"
+  heading(2) "Now running"
+  button "Show workings for Now running: projects::environment_status"
+  text "Nothing has shipped to staging yet."
+  text "lk cloud deploy --environment staging"
+  button "Copy lk cloud deploy --environment staging"
+  heading(2) "Scale"
+  button "Show workings for Scale: projects::project"
+  text "For trying things before production."
+  text "app: s, 256 MiB · 1 copy · always on"
+  text "! Changed here since the last release's leptoskit.toml"
+navigation "Sections"
+  button "Apps" [current=page]
+  button "You"

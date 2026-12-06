@@ -86,6 +86,14 @@ class RenderBatchTest {
                 props.scrollOffset,
                 props.transform,
                 props.animation,
+                props.direction,
+                props.italic,
+                props.lineHeight,
+                props.fontFamily,
+                props.checked,
+                props.running,
+                props.borderWidths,
+                props.spans,
             )
         val rest = props.rest
         val others =
@@ -122,6 +130,14 @@ class RenderBatchTest {
                 "scroll_offset",
                 "transform",
                 "animation",
+                "direction",
+                "italic",
+                "line_height",
+                "font_family",
+                "checked",
+                "running",
+                "border_widths",
+                "spans",
             )
     }
 }

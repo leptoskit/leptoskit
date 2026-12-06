@@ -390,6 +390,17 @@ impl Api for Server {
 		feature = "organizations",
 		any(feature = "postgres", feature = "sqlite")
 	))]
+	fn organization_policy(
+		&self,
+		organization: Id<crate::Organization>,
+	) -> Pending<'_, crate::OrganizationPolicy> {
+		Box::pin(organization_reads::organization_policy(organization))
+	}
+
+	#[cfg(all(
+		feature = "organizations",
+		any(feature = "postgres", feature = "sqlite")
+	))]
 	fn organization_directory(
 		&self,
 		organization: Id<crate::Organization>,
@@ -471,7 +482,7 @@ mod organization_reads {
 	pub(super) async fn organizations() -> Result<Vec<OrganizationInfo>, ErrorResponse> {
 		let me = crate::require_signed_in()?;
 		let auth: Auth = crate::guards::extension()?;
-		Ok(auth.organizations_of(me.account).await?)
+		Ok(auth.my_organizations(&me).await?)
 	}
 
 	pub(super) async fn active_organization() -> Result<Option<ActiveOrganization>, ErrorResponse> {
@@ -538,6 +549,14 @@ mod organization_reads {
 		let me = crate::require_signed_in()?;
 		let auth: Auth = crate::guards::extension()?;
 		Ok(auth.organization_sso(&me, organization).await?)
+	}
+
+	pub(super) async fn organization_policy(
+		organization: Id<Organization>,
+	) -> Result<crate::OrganizationPolicy, ErrorResponse> {
+		let me = crate::require_signed_in()?;
+		let auth: Auth = crate::guards::extension()?;
+		Ok(auth.organization_policy(&me, organization).await?)
 	}
 
 	#[cfg(feature = "scim")]

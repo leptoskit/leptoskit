@@ -24,9 +24,8 @@ use leptoskit_reactive::graph::Subscriber;
 use leptoskit_reactive::graph::ToAnySubscriber;
 
 use crate::local::local;
-use crate::props::Color;
-use crate::reactive::Binding;
 use crate::reactive::Bindings;
+use crate::reactive::BoundValues;
 
 local! {
 	/// Nodes whose bindings read a signal that changed since the last
@@ -50,18 +49,12 @@ pub(super) fn discard_dirty() {
 /// time would otherwise collect them all.
 const KEPT_SOURCES: usize = 16;
 
-/// The bindings a slot reads.
-struct Reads {
-	text: Option<Binding<String>>,
-	background: Option<Binding<Color>>,
-}
-
 /// The subscription for one bound node.
 pub(super) struct BindingSlot {
 	id: i64,
 	/// Behind a lock because a subscriber must be `Sync`; the guest has one
 	/// thread.
-	reads: Mutex<Reads>,
+	reads: Mutex<Bindings>,
 	/// Whether the node is listed in [`DIRTY`]. The guest has one thread;
 	/// the flag is atomic because a subscriber must be `Sync`.
 	queued: AtomicBool,
@@ -79,10 +72,7 @@ impl BindingSlot {
 			);
 			Self {
 				id,
-				reads: Mutex::new(Reads {
-					text: bindings.text.clone(),
-					background: bindings.background.clone(),
-				}),
+				reads: Mutex::new(bindings.clone()),
 				queued: AtomicBool::new(false),
 				sources: Mutex::new(Vec::new()),
 				this: subscriber,
@@ -93,9 +83,7 @@ impl BindingSlot {
 	/// Whether this slot subscribed `bindings` rather than the ones an
 	/// earlier build of the node had.
 	pub(super) fn reads(&self, bindings: &Bindings) -> bool {
-		let reads = self.lock_reads();
-		same(reads.text.as_ref(), bindings.text.as_ref())
-			&& same(reads.background.as_ref(), bindings.background.as_ref())
+		self.lock_reads().same(bindings)
 	}
 
 	/// Follows the bindings a new build of the node made, keeping the
@@ -104,10 +92,7 @@ impl BindingSlot {
 	/// afresh each time cost a tap a third more. The caller reads the slot
 	/// next, which subscribes whatever else the new bindings read.
 	pub(super) fn rebind(&self, bindings: &Bindings) {
-		*self.lock_reads() = Reads {
-			text: bindings.text.clone(),
-			background: bindings.background.clone(),
-		};
+		*self.lock_reads() = bindings.clone();
 
 		let crowded = self
 			.sources
@@ -120,7 +105,7 @@ impl BindingSlot {
 		}
 	}
 
-	fn lock_reads(&self) -> std::sync::MutexGuard<'_, Reads> {
+	fn lock_reads(&self) -> std::sync::MutexGuard<'_, Bindings> {
 		self.reads
 			.lock()
 			.unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -136,17 +121,12 @@ impl BindingSlot {
 	/// A binding keeps the signals it read before as well: one that reads a
 	/// signal only sometimes is read again for a change it no longer
 	/// depends on, which costs a read and sends nothing.
-	pub(super) fn read(&self) -> (Option<String>, Option<Color>) {
+	pub(super) fn read(&self) -> BoundValues {
 		self.queued.store(false, Ordering::Relaxed);
 		// Only the tree takes the lock, between reads, so holding it while
 		// the closures run leaves them free to read or write any signal.
 		let reads = self.lock_reads();
-		self.this.with_observer(|| {
-			(
-				reads.text.as_ref().map(Binding::read),
-				reads.background.as_ref().map(Binding::read),
-			)
-		})
+		self.this.with_observer(|| reads.read_all())
 	}
 
 	fn queue(&self) {
@@ -166,14 +146,6 @@ impl BindingSlot {
 		for source in sources {
 			source.remove_subscriber(&self.this);
 		}
-	}
-}
-
-fn same<T>(left: Option<&Binding<T>>, right: Option<&Binding<T>>) -> bool {
-	match (left, right) {
-		(Some(left), Some(right)) => left.same(right),
-		(None, None) => true,
-		_ => false,
 	}
 }
 

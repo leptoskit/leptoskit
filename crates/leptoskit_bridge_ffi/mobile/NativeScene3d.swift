@@ -216,15 +216,25 @@ final class NativeScene3dView: NativeScene3dBase {
         }
     #endif
 
+    private var resizeSync = false
+
     private func fit() {
+        let oldPixels = (UInt32(max(0, (metal.bounds.width * metal.contentsScale).rounded())),
+                         UInt32(max(0, (metal.bounds.height * metal.contentsScale).rounded())))
+        let (width, height) = pixels
+        let resized = oldPixels.0 != width || oldPixels.1 != height
+
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        if resized {
+            metal.presentsWithTransaction = true
+            resizeSync = true
+        }
         metal.frame = bounds
         metal.contentsScale = scale
         CATransaction.commit()
 
         guard let handle else { reattach(); return }
-        let (width, height) = pixels
         lk_scene3d_view_resize(handle, width, height)
     }
 
@@ -267,6 +277,8 @@ final class NativeScene3dView: NativeScene3dBase {
         if let handle { lk_scene3d_view_detach(handle) }
         handle = nil
         attachedScene = nil
+        resizeSync = false
+        metal.presentsWithTransaction = false
         // The waker is gone with the view, so its context can go too.
         wake?.release()
         wake = nil
@@ -281,7 +293,7 @@ final class NativeScene3dView: NativeScene3dBase {
         #else
         let display = CADisplayLink(target: self, selector: #selector(step(_:)))
         #endif
-        display.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 120, preferred: 60)
+        display.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 120, preferred: 120)
         link = display
         display.add(to: .main, forMode: .common)
         // A scene with nothing new still draws once, so a resized view never shows stale pixels.
@@ -297,7 +309,12 @@ final class NativeScene3dView: NativeScene3dBase {
         // A half turn between the two landscapes changes no size, so the rotation is read every frame.
         lk_scene3d_view_set_rotation(handle, quarterTurns)
 
-        if lk_scene3d_view_frame(handle, display.timestamp) != 1 { stop() }
+        let keepRunning = lk_scene3d_view_frame(handle, display.timestamp) == 1
+        if resizeSync {
+            resizeSync = false
+            metal.presentsWithTransaction = false
+        }
+        if !keepRunning { stop() }
     }
 
     private nonisolated static let wakeCallback: lk_scene3d_wake_fn = { context in

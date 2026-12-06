@@ -28,6 +28,7 @@ fn bump_generation() {
 #[derive(Default)]
 struct GlobalTheme {
 	colors: HashMap<Box<str>, Color, FastHash>,
+	dark_colors: HashMap<Box<str>, Color, FastHash>,
 	lengths: HashMap<Box<str>, ThemeLength, FastHash>,
 	allowed_classes: Vec<Box<str>>,
 	allow_unknown_classes: bool,
@@ -35,6 +36,155 @@ struct GlobalTheme {
 
 static GLOBAL: LazyLock<RwLock<GlobalTheme>> =
 	LazyLock::new(|| RwLock::new(GlobalTheme::default()));
+
+/// Subtree-scoped CSS custom property overrides for [`ThemeScope`](crate::ThemeScope)
+/// and [`Theme::with_scope`].
+///
+/// Overrides cascade to descendants without mutating the thread or global theme:
+/// on the web they emit inline CSS custom properties (`--name: value;`), and on
+/// native surfaces they resolve via a panic-safe thread-local scope stack.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ThemeOverrides {
+	/// Light (and default) color overrides, keyed with leading `--`.
+	pub colors: BTreeMap<String, Color>,
+	/// Dark-mode color overrides, keyed with leading `--`.
+	pub dark_colors: BTreeMap<String, Color>,
+	/// Length overrides, keyed with leading `--`.
+	pub lengths: BTreeMap<String, ThemeLength>,
+}
+
+impl ThemeOverrides {
+	/// An empty set of scoped overrides.
+	#[must_use]
+	pub fn new() -> Self {
+		Self::default()
+	}
+
+	/// Overrides color token `name` (`--brand` or `brand`) in both light and dark modes.
+	#[must_use]
+	pub fn color(mut self, name: impl AsRef<str>, color: Color) -> Self {
+		let key = normalize_name(name.as_ref());
+		if is_valid_css_var_name(&key) {
+			self.colors.insert(key.into_string(), color);
+		}
+		self
+	}
+
+	/// Overrides color token `name` with separate `light` and `dark` values.
+	#[must_use]
+	pub fn semantic_color(mut self, name: impl AsRef<str>, light: Color, dark: Color) -> Self {
+		let key = normalize_name(name.as_ref());
+		if is_valid_css_var_name(&key) {
+			let key = key.into_string();
+			self.dark_colors.insert(key.clone(), dark);
+			self.colors.insert(key, light);
+		}
+		self
+	}
+
+	/// Overrides length token `name` (`--gap` or `gap`).
+	#[must_use]
+	pub fn length(mut self, name: impl AsRef<str>, length: ThemeLength) -> Self {
+		let key = normalize_name(name.as_ref());
+		if is_valid_css_var_name(&key) {
+			self.lengths.insert(key.into_string(), length);
+		}
+		self
+	}
+
+	/// Whether no token overrides are present.
+	#[must_use]
+	pub fn is_empty(&self) -> bool {
+		self.colors.is_empty() && self.dark_colors.is_empty() && self.lengths.is_empty()
+	}
+
+	/// Encodes these overrides into validated CSS custom property pairs.
+	///
+	/// Tokens with both a light and a dark value serialize as CSS `light-dark(#light,#dark)`.
+	#[must_use]
+	pub fn to_css_vars(&self) -> BTreeMap<String, String> {
+		let mut vars = BTreeMap::new();
+		for (name, &light) in &self.colors {
+			if !is_valid_css_var_name(name) {
+				continue;
+			}
+			let value = match self.dark_colors.get(name) {
+				Some(&dark) => format!("light-dark(#{:08x},#{:08x})", light.0, dark.0),
+				None => format!("#{:08x}", light.0),
+			};
+			vars.insert(name.clone(), value);
+		}
+		for (name, &dark) in &self.dark_colors {
+			if !self.colors.contains_key(name) && is_valid_css_var_name(name) {
+				vars.insert(name.clone(), format!("#{:08x}", dark.0));
+			}
+		}
+		for (name, &length) in &self.lengths {
+			if is_valid_css_var_name(name) {
+				vars.insert(name.clone(), length.css());
+			}
+		}
+		vars
+	}
+
+	/// Parses validated CSS custom property pairs back into typed overrides for native resolution.
+	#[must_use]
+	pub fn from_css_vars(vars: &BTreeMap<String, String>) -> Self {
+		let mut out = Self::new();
+		for (name, value) in vars {
+			if !is_valid_css_var_name(name) || !is_valid_css_var_value(value) {
+				continue;
+			}
+			let trimmed = value.trim();
+			if let Some(inner) = trimmed
+				.strip_prefix("light-dark(")
+				.and_then(|s| s.strip_suffix(')'))
+				&& let Some((light_s, dark_s)) = inner.split_once(',')
+				&& let (Ok(light), Ok(dark)) =
+					(parse_theme_color(light_s), parse_theme_color(dark_s))
+			{
+				out.colors.insert(name.clone(), light);
+				out.dark_colors.insert(name.clone(), dark);
+				continue;
+			}
+			if let Ok(color) = parse_theme_color(trimmed) {
+				out.colors.insert(name.clone(), color);
+			} else if let Ok(length) = ThemeLength::parse(trimmed) {
+				out.lengths.insert(name.clone(), length);
+			}
+		}
+		out
+	}
+}
+
+/// Returns `true` when `name` is a safe CSS custom property identifier (`--[A-Za-z0-9_-]+`).
+#[must_use]
+pub fn is_valid_css_var_name(name: &str) -> bool {
+	let Some(rest) = name.strip_prefix("--") else {
+		return false;
+	};
+	!rest.is_empty()
+		&& rest
+			.bytes()
+			.all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// Returns `true` when `value` is a safe CSS custom property value free of injection tokens.
+#[must_use]
+pub fn is_valid_css_var_value(value: &str) -> bool {
+	let trimmed = value.trim();
+	if trimmed.is_empty()
+		|| trimmed.chars().any(|ch| {
+			ch.is_control() || matches!(ch, ';' | '{' | '}' | '<' | '>' | '"' | '\'' | '\\')
+		}) {
+		return false;
+	}
+	let lower = trimmed.to_ascii_lowercase();
+	!lower.contains("url(")
+		&& !lower.contains("expression(")
+		&& !lower.contains("@import")
+		&& !lower.contains("/*")
+}
 
 fn matches_pattern(pattern: &str, class: &str) -> bool {
 	pattern
@@ -47,12 +197,27 @@ thread_local! {
 	static COLORS: RefCell<HashMap<Box<str>, Color, FastHash>> =
 		const { RefCell::new(HashMap::with_hasher(FastHash::new())) };
 	#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
+	static DARK_COLORS: RefCell<HashMap<Box<str>, Color, FastHash>> =
+		const { RefCell::new(HashMap::with_hasher(FastHash::new())) };
+	#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
 	static LENGTHS: RefCell<HashMap<Box<str>, ThemeLength, FastHash>> =
 		const { RefCell::new(HashMap::with_hasher(FastHash::new())) };
+	#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
+	static SCOPES: RefCell<Vec<ThemeOverrides>> = const { RefCell::new(Vec::new()) };
 	#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
 	static ALLOWED_CLASSES: RefCell<Vec<Box<str>>> = const { RefCell::new(Vec::new()) };
 	#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
 	static ALLOW_UNKNOWN_CLASSES: Cell<bool> = const { Cell::new(false) };
+}
+
+struct ScopeGuard;
+
+impl Drop for ScopeGuard {
+	fn drop(&mut self) {
+		SCOPES.with(|scopes| {
+			let _ = scopes.borrow_mut().pop();
+		});
+	}
 }
 
 /// A length token stored in [`Theme`], matching the absolute units the
@@ -136,6 +301,21 @@ impl Theme {
 		bump_generation();
 	}
 
+	/// Records a semantic light/dark color pair for `name`.
+	///
+	/// Native resolution picks `dark` when dark mode is active and `light`
+	/// otherwise; [`Theme::css`] emits CSS `light-dark(#light,#dark)`.
+	pub fn set_semantic_color(name: impl AsRef<str>, light: Color, dark: Color) {
+		let name = normalize_name(name.as_ref());
+		DARK_COLORS.with(|colors| {
+			colors.borrow_mut().insert(name.clone(), dark);
+		});
+		COLORS.with(|colors| {
+			colors.borrow_mut().insert(name, light);
+		});
+		bump_generation();
+	}
+
 	/// Records `name` → `length`. `name` may be `--gap` or `gap`.
 	pub fn set_length(name: impl AsRef<str>, length: ThemeLength) {
 		let name = normalize_name(name.as_ref());
@@ -145,10 +325,56 @@ impl Theme {
 		bump_generation();
 	}
 
-	/// The color for `name`, if one was set. Accepts `--brand` or `brand`.
+	/// Runs `f` with `overrides` pushed onto the current thread's scoped theme stack.
+	pub fn with_scope<R>(overrides: ThemeOverrides, f: impl FnOnce() -> R) -> R {
+		if overrides.is_empty() {
+			return f();
+		}
+		SCOPES.with(|scopes| scopes.borrow_mut().push(overrides));
+		let _guard = ScopeGuard;
+		f()
+	}
+
+	/// Runs `f` with validated CSS custom properties pushed onto the scoped theme stack.
+	pub(crate) fn with_css_vars<R>(vars: &BTreeMap<String, String>, f: impl FnOnce() -> R) -> R {
+		let overrides = ThemeOverrides::from_css_vars(vars);
+		Self::with_scope(overrides, f)
+	}
+
+	/// The color for `name` in the requested color scheme (`dark == true` prefers
+	/// dark semantic overrides before falling back to the light value).
 	#[must_use]
-	pub fn color(name: &str) -> Option<Color> {
+	pub fn color_for_mode(name: &str, dark: bool) -> Option<Color> {
 		let name = normalize_name(name);
+		let scoped = SCOPES.with(|scopes| {
+			let scopes = scopes.borrow();
+			for scope in scopes.iter().rev() {
+				if dark && let Some(&color) = scope.dark_colors.get(name.as_ref()) {
+					return Some(color);
+				}
+				if let Some(&color) = scope.colors.get(name.as_ref()) {
+					return Some(color);
+				}
+			}
+			None
+		});
+		if scoped.is_some() {
+			return scoped;
+		}
+		if dark {
+			if let Some(color) = DARK_COLORS.with(|colors| colors.borrow().get(&name).copied()) {
+				return Some(color);
+			}
+			if let Some(color) = GLOBAL
+				.read()
+				.unwrap_or_else(PoisonError::into_inner)
+				.dark_colors
+				.get(&name)
+				.copied()
+			{
+				return Some(color);
+			}
+		}
 		COLORS
 			.with(|colors| colors.borrow().get(&name).copied())
 			.or_else(|| {
@@ -161,10 +387,28 @@ impl Theme {
 			})
 	}
 
+	/// The color for `name`, if one was set. Accepts `--brand` or `brand`.
+	#[must_use]
+	pub fn color(name: &str) -> Option<Color> {
+		Self::color_for_mode(name, false)
+	}
+
 	/// The length for `name`, if one was set. Accepts `--gap` or `gap`.
 	#[must_use]
 	pub fn length(name: &str) -> Option<ThemeLength> {
 		let name = normalize_name(name);
+		let scoped = SCOPES.with(|scopes| {
+			let scopes = scopes.borrow();
+			for scope in scopes.iter().rev() {
+				if let Some(&length) = scope.lengths.get(name.as_ref()) {
+					return Some(length);
+				}
+			}
+			None
+		});
+		if scoped.is_some() {
+			return scoped;
+		}
 		LENGTHS
 			.with(|lengths| lengths.borrow().get(&name).copied())
 			.or_else(|| {
@@ -396,6 +640,7 @@ impl Theme {
 	/// current thread's theme and resets its unknown-class passthrough to `false`.
 	pub fn clear() {
 		COLORS.with(|colors| colors.borrow_mut().clear());
+		DARK_COLORS.with(|colors| colors.borrow_mut().clear());
 		LENGTHS.with(|lengths| lengths.borrow_mut().clear());
 		ALLOWED_CLASSES.with(|allowed| allowed.borrow_mut().clear());
 		ALLOW_UNKNOWN_CLASSES.with(|slot| slot.set(false));
@@ -407,6 +652,7 @@ impl Theme {
 	pub fn clear_global() {
 		let mut global = GLOBAL.write().unwrap_or_else(PoisonError::into_inner);
 		global.colors.clear();
+		global.dark_colors.clear();
 		global.lengths.clear();
 		global.allowed_classes.clear();
 		global.allow_unknown_classes = false;
@@ -420,43 +666,77 @@ impl Theme {
 	pub fn css() -> String {
 		let global = GLOBAL.read().unwrap_or_else(PoisonError::into_inner);
 		COLORS.with(|colors| {
-			LENGTHS.with(|lengths| {
-				let colors = colors.borrow();
-				let lengths = lengths.borrow();
-				if colors.is_empty()
-					&& lengths.is_empty()
-					&& global.colors.is_empty()
-					&& global.lengths.is_empty()
-				{
-					return String::new();
-				}
-
-				let mut names: Vec<_> = global
-					.colors
-					.keys()
-					.chain(global.lengths.keys())
-					.chain(colors.keys())
-					.chain(lengths.keys())
-					.cloned()
-					.collect();
-				names.sort_unstable();
-				names.dedup();
-				let mut css = String::from(":root{");
-				for name in names {
-					use std::fmt::Write as _;
-					if let Some(color) = colors.get(&name).or_else(|| global.colors.get(&name)) {
-						let _ = write!(css, "{name}:#{:08x};", color.0);
-					} else if let Some(length) =
-						lengths.get(&name).or_else(|| global.lengths.get(&name))
+			DARK_COLORS.with(|dark_colors| {
+				LENGTHS.with(|lengths| {
+					let colors = colors.borrow();
+					let dark_colors = dark_colors.borrow();
+					let lengths = lengths.borrow();
+					if colors.is_empty()
+						&& dark_colors.is_empty()
+						&& lengths.is_empty()
+						&& global.colors.is_empty()
+						&& global.dark_colors.is_empty()
+						&& global.lengths.is_empty()
 					{
-						let _ = write!(css, "{name}:{};", length.css());
+						return String::new();
 					}
-				}
 
-				css.push('}');
-				css
+					let mut names: Vec<_> = global
+						.colors
+						.keys()
+						.chain(global.dark_colors.keys())
+						.chain(global.lengths.keys())
+						.chain(colors.keys())
+						.chain(dark_colors.keys())
+						.chain(lengths.keys())
+						.cloned()
+						.collect();
+					names.sort_unstable();
+					names.dedup();
+					let mut css = String::from(":root{");
+					for name in names {
+						let light = colors.get(&name).or_else(|| global.colors.get(&name));
+						let dark = dark_colors
+							.get(&name)
+							.or_else(|| global.dark_colors.get(&name));
+						let length = lengths.get(&name).or_else(|| global.lengths.get(&name));
+						write_css_token(
+							&mut css,
+							&name,
+							light.copied(),
+							dark.copied(),
+							length.copied(),
+						);
+					}
+
+					css.push('}');
+					css
+				})
 			})
 		})
+	}
+}
+
+fn write_css_token(
+	css: &mut String,
+	name: &str,
+	light: Option<Color>,
+	dark: Option<Color>,
+	length: Option<ThemeLength>,
+) {
+	use std::fmt::Write as _;
+	match (light, dark) {
+		(Some(light), Some(dark)) => {
+			let _ = write!(css, "{name}:light-dark(#{:08x},#{:08x});", light.0, dark.0);
+		}
+		(Some(color), None) | (None, Some(color)) => {
+			let _ = write!(css, "{name}:#{:08x};", color.0);
+		}
+		(None, None) => {
+			if let Some(length) = length {
+				let _ = write!(css, "{name}:{};", length.css());
+			}
+		}
 	}
 }
 

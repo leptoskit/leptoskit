@@ -1,0 +1,65 @@
+---
+source: crates/leptoskit_cloud_app/tests/screens.rs
+expression: desktop.semantics()
+---
+banner
+  button "LeptosKit Cloud: your projects"
+  button "ana: projects"
+  button "notes: overview"
+  button "production: overview"
+  status "Plan: Hobby. Spend isn't available yet." live=polite atomic
+  button "Switch to dark appearance"
+  button "Your account"
+navigation "Console"
+  text "ana"
+  textbox "Filter projects"
+  button "Projects"
+  list "Projects"
+    listitem
+      button "notes" [current=location]
+    listitem
+      button "Blog"
+  button "New project"
+  button "Billing"
+  button "Organisation settings"
+main
+  heading(1) "notes"
+  button "ana/notes overview"
+  list "Environments"
+    listitem
+      button "Environment production" [current=page]
+    listitem
+      button "Environment staging"
+    listitem
+      button "Environment pr-81"
+    listitem
+      button "Environment pr-80"
+  navigation "In production"
+    button "Overview" [current=page]
+    button "Users"
+    button "Organisations"
+  heading(2) "Now running"
+  button "Show workings for Now running: projects::environment_status"
+  button "notes-ana.apps.example.test ↗"
+  list "Processes"
+    listitem
+      text "✓ app: 2 of 2 ready · restarted once"
+    listitem
+      text "• search: asleep; the next request wakes it"
+  text "Reported 20 Nov 2026, 14:02 UTC."
+  heading(2) "Scale"
+  button "Show workings for Scale: projects::project"
+  text "What people use."
+  text "app: s, 256 MiB · 1–3 copies · always on"
+  text "search: m, 512 MiB · up to 2 copies · sleeps when idle"
+  button "App users"
+  button "Show workings for App users: auth operator summary"
+  text "1,204"
+  text "users"
+  text "In the last 30 days, 38 signed up and 410 were active."
+  text "People sign in with emailed codes, passkeys and Google."
+  text "People whose role is admin need a second step; for everyone else it's up to them."
+  text "The app's [auth] settings in leptoskit.toml decide how people sign in."
+navigation "Sections"
+  button "Apps" [current=page]
+  button "You"

@@ -791,11 +791,11 @@ class WidgetHost(
         var content = outer
         val control: View? =
             when (kind) {
-                "view", "form", "hidden_input" -> {
+                "view", "form", "hidden_input", "select", "file_input", "color_picker" -> {
                     null
                 }
 
-                "text", "text_run" -> {
+                "text", "text_run", "rich_text" -> {
                     Label(context).apply {
                         TextLayout.apply(this)
                         gravity = Gravity.TOP or Gravity.START
@@ -815,7 +815,7 @@ class WidgetHost(
                     }
                 }
 
-                "text_input", "password_input" -> {
+                "text_input", "password_input", "number_input" -> {
                     EditText(context).apply {
                         setSingleLine(true)
                         inputType =

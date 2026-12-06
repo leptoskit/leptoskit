@@ -8,6 +8,9 @@
 //! this, which answers "forbidden". So nothing outside a tenant learns what
 //! is inside it.
 
+use leptoskit_auth::Auth;
+use leptoskit_auth::AuthError;
+use leptoskit_auth::SignedIn;
 use leptoskit_db::Context;
 use leptoskit_rpc as rpc;
 
@@ -18,6 +21,7 @@ use super::organizations::Org;
 use super::organizations::membership_of;
 use crate::access::Permission;
 use crate::access::Role;
+use crate::account::Via;
 use crate::tables::Project;
 
 /// What a caller may do in an organisation, after the checks.
@@ -173,11 +177,38 @@ pub(crate) async fn visible_organization(
 		.await?
 		.ok_or_else(not_found)?;
 
+	if organization.asks_sign_in && caller.via() == Via::Web {
+		signed_in_as_asked(context, &organization).await?;
+	}
+
 	Ok(Access {
 		caller,
 		organization,
 		role,
 	})
+}
+
+/// `Forbidden` while the caller's session hasn't signed in as `organization`'s
+/// sign-in policy asks, saying what it asks: its single sign-on, a second
+/// step, or signing in again. Only a session on the web is held to it; the
+/// CLI and API tokens act for the person as they were let in.
+async fn signed_in_as_asked(context: &Context, organization: &Org) -> rpc::Result<()> {
+	let (Some(me), Some(auth)) = (context.get::<SignedIn>(), context.get::<Auth>()) else {
+		return Ok(());
+	};
+
+	match auth.organization_needs(me, organization.id).await {
+		Ok(None) => Ok(()),
+		Ok(Some(need)) => Err(rpc::Error::forbidden(format!(
+			"organization_policy: {need}"
+		))),
+		// A membership that ended since it was read.
+		Err(AuthError::NotFound) => Err(rpc::Error::not_found(format!(
+			"organization_not_found: there is no organisation `{}` that you can see",
+			organization.slug
+		))),
+		Err(error) => Err(super::account::auth_error(error)),
+	}
 }
 
 /// What a permission lets someone do, for errors.
@@ -198,5 +229,9 @@ fn describe(permission: Permission) -> &'static str {
 		Permission::ViewBilling => "see its usage and what it costs",
 		Permission::ManageBilling => "change its spend cap, its subscription and how it pays",
 		Permission::ManageCryptoBilling => "manage its Solana subscriptions",
+		Permission::ViewUsers => "see an app's users",
+		Permission::ManageUsers => "help an app's users outside production",
+		Permission::ManageProductionUsers => "help an app's users in production",
+		Permission::DeleteUsers => "delete an app's users or organizations",
 	}
 }

@@ -240,7 +240,7 @@ impl Pool {
 	/// A frame for a new node of `kind`, from the pool when one is there.
 	fn frame(&mut self, kind: NativeKind, props: &NativeProps) -> Frame {
 		match kind {
-			NativeKind::Text | NativeKind::TextRun => self
+			NativeKind::Text | NativeKind::TextRun | NativeKind::RichText => self
 				.texts
 				.pop()
 				.map_or_else(|| crate::text::Text::new().upcast(), Cast::upcast),
@@ -254,7 +254,9 @@ impl Pool {
 	/// Whether `widget`'s frame can serve another node once it is deleted.
 	fn takes(widget: &Widget) -> bool {
 		let plain = match widget.kind {
-			NativeKind::Text | NativeKind::TextRun => widget.content.get().is_none(),
+			NativeKind::Text | NativeKind::TextRun | NativeKind::RichText => {
+				widget.content.get().is_none()
+			}
 			NativeKind::View => widget.children.is_empty(),
 			_ => false,
 		};
@@ -281,7 +283,9 @@ impl Pool {
 			}
 
 			match kind {
-				NativeKind::Text | NativeKind::TextRun if self.texts.len() < POOL_LIMIT => {
+				NativeKind::Text | NativeKind::TextRun | NativeKind::RichText
+					if self.texts.len() < POOL_LIMIT =>
+				{
 					if let Ok(text) = frame.downcast::<crate::text::Text>() {
 						self.texts.push(text);
 					}
@@ -1003,6 +1007,9 @@ impl NativeBackend for GtkBackend {
 			| NativeKind::Popover
 			| NativeKind::Form
 			| NativeKind::HiddenInput
+			| NativeKind::Select
+			| NativeKind::FileInput
+			| NativeKind::ColorPicker
 			| NativeKind::Custom(_)
 			| NativeKind::Scene3d
 			| NativeKind::Video
@@ -1010,7 +1017,7 @@ impl NativeBackend for GtkBackend {
 			| NativeKind::Map
 			| NativeKind::LivePhoto
 			| NativeKind::CanvistEditor => content.get_or_init(Frame::new).clone().upcast(),
-			NativeKind::Text | NativeKind::TextRun => frame.clone().upcast(),
+			NativeKind::Text | NativeKind::TextRun | NativeKind::RichText => frame.clone().upcast(),
 			NativeKind::Button => gtk::Button::new().upcast(),
 			NativeKind::Pressable => {
 				let button = gtk::Button::new();
@@ -1019,13 +1026,13 @@ impl NativeBackend for GtkBackend {
 				button.set_child(Some(content));
 				button.upcast()
 			}
-			NativeKind::TextInput | NativeKind::PasswordInput => {
+			NativeKind::TextInput | NativeKind::PasswordInput | NativeKind::NumberInput => {
 				let entry = gtk::Entry::new();
 				entry.set_visibility(kind != NativeKind::PasswordInput);
-				entry.set_input_purpose(if kind == NativeKind::PasswordInput {
-					gtk::InputPurpose::Password
-				} else {
-					gtk::InputPurpose::FreeForm
+				entry.set_input_purpose(match kind {
+					NativeKind::PasswordInput => gtk::InputPurpose::Password,
+					NativeKind::NumberInput => gtk::InputPurpose::Number,
+					_ => gtk::InputPurpose::FreeForm,
 				});
 
 				entry.upcast()
@@ -1120,7 +1127,7 @@ impl NativeBackend for GtkBackend {
 		// A view's or a text's frame is its control too.
 		if !matches!(
 			kind,
-			NativeKind::View | NativeKind::Text | NativeKind::TextRun
+			NativeKind::View | NativeKind::Text | NativeKind::TextRun | NativeKind::RichText
 		) {
 			frame.put(&control, graphene::Rect::new(0.0, 0.0, 0.0, 0.0), 0, true);
 		}
@@ -2013,7 +2020,10 @@ fn control_css(kind: NativeKind, props: &NativeProps) -> String {
 		);
 	}
 
-	if matches!(kind, NativeKind::TextInput | NativeKind::PasswordInput) {
+	if matches!(
+		kind,
+		NativeKind::TextInput | NativeKind::PasswordInput | NativeKind::NumberInput
+	) {
 		// Yoga sizes an input from its text. The theme's minimum (34px in
 		// Adwaita) would make the entry taller than that frame and
 		// center its text and placeholder below the visible area.
@@ -2310,6 +2320,7 @@ const fn holds_user_state(kind: NativeKind) -> bool {
 		kind,
 		NativeKind::TextInput
 			| NativeKind::PasswordInput
+			| NativeKind::NumberInput
 			| NativeKind::TextArea
 			| NativeKind::Switch
 			| NativeKind::Checkbox
@@ -2396,6 +2407,7 @@ fn connect(state: &Rc<RefCell<State>>, id: NodeId, widget: &Widget) {
 			| NativeKind::TextInput
 			| NativeKind::TextArea
 			| NativeKind::PasswordInput
+			| NativeKind::NumberInput
 			| NativeKind::Switch
 			| NativeKind::Checkbox
 			| NativeKind::Radio

@@ -53,10 +53,16 @@ mod controls;
 /// kinds.
 pub mod helpers;
 
+/// Composable cross-platform UI kit components (`Accordion`, `AlertDialog`,
+/// `Avatar`, `Breadcrumb`, `Callout`, `EmptyState`, `Pagination`,
+/// `SegmentedControl`, `Sheet`, `Skeleton`, `StatCard`, `Tooltip`).
+pub mod kit;
+
 /// Ding-inspired toast notifications: morphing pills with spring motion.
 pub mod toast;
 
 pub use controls::*;
+pub use kit::*;
 pub use toast::Toast;
 pub use toast::ToastAction;
 pub use toast::ToastIcon;
@@ -438,7 +444,40 @@ pub fn HiddenInput(name: impl Into<String>, value: impl Into<String>) -> Element
 	Element::hidden_input(name, value)
 }
 
+/// Renders a sanitized HTML fragment on the web (SSR and CSR) and a clean,
+/// entity-decoded plain-text fallback on native platforms and terminals.
+///
+/// The input HTML is always sanitized through
+/// [`crate::rich_text::sanitize_html`] to strip `<script>`, `<iframe>`, event
+/// handlers, and unsafe URLs while keeping headings, paragraphs, links, lists,
+/// code blocks, emphasis, and tables.
+#[cfg_attr(feature = "devtools", track_caller)]
+pub fn RichText(html: impl Into<String>) -> Element {
+	Element::rich_text(html)
+}
+
+/// Alias for [`RichText`] for callers migrating from raw or pre-sanitized HTML
+/// fragments.
+#[cfg_attr(feature = "devtools", track_caller)]
+pub fn SanitizedHtml(html: impl Into<String>) -> Element {
+	Element::rich_text(html)
+}
+
+/// An accessible hyperlink (`<a href>` on web, pressable link on native) built
+/// on [`Pressable`] with a visible text label.
+///
+/// Chain `.target(LinkTarget::NewTab)` or `.rel("nofollow")` to configure link
+/// target and relation attributes.
+#[cfg_attr(feature = "devtools", track_caller)]
+pub fn Link(label: impl Into<String>, href: impl Into<String>) -> Element {
+	let text = label.into();
+	Pressable(text.clone()).href(href).child(Text(text))
+}
+
 tag!(Modal => Modal(false));
 tag!(Popover => Popover("", false));
 tag!(Form => Form());
 tag!(HiddenInput => HiddenInput("", ""));
+tag!(RichText => RichText(""));
+tag!(SanitizedHtml => SanitizedHtml(""));
+tag!(Link => Element::new(crate::NativeKind::Pressable));

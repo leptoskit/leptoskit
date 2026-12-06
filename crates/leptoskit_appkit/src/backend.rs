@@ -465,6 +465,9 @@ impl AppKitBackend {
 			NativeKind::View
 			| NativeKind::Form
 			| NativeKind::HiddenInput
+			| NativeKind::Select
+			| NativeKind::FileInput
+			| NativeKind::ColorPicker
 			| NativeKind::Custom(_)
 			| NativeKind::Scene3d
 			| NativeKind::Video
@@ -475,7 +478,7 @@ impl AppKitBackend {
 				Retained::into_super(FlippedView::new(mtm)),
 				Control::Container,
 			),
-			NativeKind::Text | NativeKind::TextRun => build_label(mtm),
+			NativeKind::Text | NativeKind::TextRun | NativeKind::RichText => build_label(mtm),
 			NativeKind::Button | NativeKind::Pressable => build_button(mtm, kind, target()),
 			NativeKind::Switch => build_switch(mtm, target()),
 			NativeKind::Checkbox | NativeKind::Radio => build_toggle(mtm, kind, target()),
@@ -483,7 +486,9 @@ impl AppKitBackend {
 			NativeKind::LinearProgressIndicator | NativeKind::ActivityIndicator => {
 				build_progress(mtm, kind)
 			}
-			NativeKind::TextInput | NativeKind::PasswordInput => build_input(mtm, kind, target()),
+			NativeKind::TextInput | NativeKind::PasswordInput | NativeKind::NumberInput => {
+				build_input(mtm, kind, target())
+			}
 			NativeKind::TextArea => build_area(mtm, target()),
 			NativeKind::Image | NativeKind::Rive => build_image(mtm),
 			NativeKind::Vector => {

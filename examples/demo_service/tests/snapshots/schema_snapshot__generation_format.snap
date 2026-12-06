@@ -3,7 +3,7 @@ source: examples/demo_service/tests/schema_snapshot.rs
 expression: snapshot
 ---
 {
-  "admin_schema_json": "7bda6ba5d0c055c39c9a4ddcc71c7a9b7b25cb719a826b9d7d94459f84af1109",
+  "admin_schema_json": "6b3a4b7f02306974a7cc21c2da4b8208b1daf5e0003d1e3b2407f64551451064",
   "admin_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -145,6 +145,8 @@ expression: snapshot
       "notification_wakes_person_key",
       "operators_account_id_key",
       "payment_events_event_key",
+      "pending_export_periods_organization_id_period_key",
+      "pending_meter_exports_organization_id_period_meter_key",
       "person_attributes_key_value_idx",
       "person_attributes_person_key_key",
       "persons_created_at_idx",
@@ -182,6 +184,8 @@ expression: snapshot
       "solana_collection_attempts_organization_id_key",
       "source_archives_expires_at_idx",
       "source_archives_organization_id_digest_key",
+      "subscription_reconcile_holds_organization_id_idx",
+      "subscription_reconcile_holds_subscription_key",
       "tenants_personal_owner_key",
       "topic_subscriptions_person_topic_key",
       "topic_subscriptions_topic_person_idx",
@@ -276,6 +280,8 @@ expression: snapshot
       "notification_wakes",
       "operators",
       "payment_events",
+      "pending_export_periods",
+      "pending_meter_exports",
       "person_attributes",
       "person_distinct_ids",
       "person_overrides",
@@ -295,6 +301,7 @@ expression: snapshot
       "sessions",
       "solana_collection_attempts",
       "source_archives",
+      "subscription_reconcile_holds",
       "tenants",
       "topic_subscriptions",
       "usage_totals",
@@ -349,8 +356,8 @@ expression: snapshot
       "live_topic_subscriptions_insert",
       "live_topic_subscriptions_update"
     ],
-    "objects": 342,
-    "sql_sha256": "50ad47caab3f6e85d3ae9b310eb0b5d88db4c024c6e3594e2e1fe460b3e09658"
+    "objects": 349,
+    "sql_sha256": "f40c630d1e43bb7c91dc35d3b3b33f5d5f2471a926a7a93ba1c2287f5550fd24"
   },
   "analytics_sqlite_master": {
     "names": [
@@ -431,8 +438,8 @@ expression: snapshot
     "objects": 11,
     "sql_sha256": "bbf053fc26946fc27ad5b928e6112e5c3ba51165d2d6fbd77854eb87823ff70f"
   },
-  "fingerprint": "98256a71213119db9d04310da6fdc5a490c9c9c6b7799cf437e43c4a0f083b28",
-  "format": 24,
+  "fingerprint": "92cdf2d9a92368047435c7d2e88a20a9f12c000366545d1a95ff307616116677",
+  "format": 26,
   "site_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -574,6 +581,8 @@ expression: snapshot
       "notification_wakes_person_key",
       "operators_account_id_key",
       "payment_events_event_key",
+      "pending_export_periods_organization_id_period_key",
+      "pending_meter_exports_organization_id_period_meter_key",
       "person_attributes_key_value_idx",
       "person_attributes_person_key_key",
       "persons_created_at_idx",
@@ -611,6 +620,8 @@ expression: snapshot
       "solana_collection_attempts_organization_id_key",
       "source_archives_expires_at_idx",
       "source_archives_organization_id_digest_key",
+      "subscription_reconcile_holds_organization_id_idx",
+      "subscription_reconcile_holds_subscription_key",
       "tenants_personal_owner_key",
       "topic_subscriptions_person_topic_key",
       "topic_subscriptions_topic_person_idx",
@@ -705,6 +716,8 @@ expression: snapshot
       "notification_wakes",
       "operators",
       "payment_events",
+      "pending_export_periods",
+      "pending_meter_exports",
       "person_attributes",
       "person_distinct_ids",
       "person_overrides",
@@ -724,6 +737,7 @@ expression: snapshot
       "sessions",
       "solana_collection_attempts",
       "source_archives",
+      "subscription_reconcile_holds",
       "tenants",
       "topic_subscriptions",
       "usage_totals",
@@ -778,7 +792,7 @@ expression: snapshot
       "live_topic_subscriptions_insert",
       "live_topic_subscriptions_update"
     ],
-    "objects": 342,
-    "sql_sha256": "50ad47caab3f6e85d3ae9b310eb0b5d88db4c024c6e3594e2e1fe460b3e09658"
+    "objects": 349,
+    "sql_sha256": "f40c630d1e43bb7c91dc35d3b3b33f5d5f2471a926a7a93ba1c2287f5550fd24"
   }
 }

@@ -42,7 +42,18 @@ where
 	P: DeserializeOwned + 'static,
 	F: Fn(P) -> Element + Send + Sync + 'static,
 {
-	register_island(name, move |props: P| compile_element(render(props)).root);
+	let name = name.into();
+	let style_name = name.clone();
+	register_island(name, move |props: P| {
+		let compiled = compile_element(render(props));
+		#[cfg(all(target_arch = "wasm32", feature = "csr"))]
+		if !compiled.stylesheet.is_empty() {
+			crate::dom::sync_island_stylesheet(&style_name, &compiled.stylesheet);
+		}
+		#[cfg(not(all(target_arch = "wasm32", feature = "csr")))]
+		let _ = &style_name;
+		compiled.root
+	});
 }
 
 /// Wraps server-rendered island output in a `<lk-island>` boundary carrying
@@ -95,15 +106,55 @@ pub fn registered_islands() -> Vec<String> {
 	ISLAND_REGISTRY.lock().keys().cloned().collect()
 }
 
+#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
+type LazyTriggerEntry = (
+	web_sys::Element,
+	wasm_bindgen::closure::Closure<dyn FnMut(web_sys::Event)>,
+);
+
+#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
+thread_local! {
+	static LIVE_ISLANDS: std::cell::RefCell<Vec<(web_sys::Element, crate::dom::MountedHandle)>> =
+		const { std::cell::RefCell::new(Vec::new()) };
+	static LAZY_TRIGGERS: std::cell::RefCell<Vec<LazyTriggerEntry>> =
+		const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Disposes hydrated island owners and pending lazy triggers whose DOM
+/// `<lk-island>` elements are no longer connected to the document.
+#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
+pub fn unmount_disconnected_islands() {
+	use wasm_bindgen::JsCast as _;
+
+	LIVE_ISLANDS.with(|live| {
+		live.borrow_mut().retain(|(el, _)| el.is_connected());
+	});
+	LAZY_TRIGGERS.with(|triggers| {
+		triggers.borrow_mut().retain(|(el, cb)| {
+			let keep = el.is_connected()
+				&& el.get_attribute("data-lk-hydrated").as_deref() != Some("true");
+			if !keep {
+				let func = cb.as_ref().unchecked_ref();
+				let _ = el.remove_event_listener_with_callback("pointerenter", func);
+				let _ = el.remove_event_listener_with_callback("focusin", func);
+				let _ = el.remove_event_listener_with_callback("click", func);
+			}
+			keep
+		});
+	});
+}
+
 /// Hydrates all `<lk-island data-lk-island="...">` boundaries present in the
 /// active browser document.
 ///
 /// Eager islands mount immediately; islands marked `data-lk-lazy="true"` defer
 /// hydration until first pointer/focus interaction or an explicit
-/// [`hydrate_lazy_island`] call.
+/// [`hydrate_island_element`] call.
 #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
 pub fn hydrate_islands() {
 	use wasm_bindgen::JsCast as _;
+
+	unmount_disconnected_islands();
 
 	let Some(document) = web_sys::window().and_then(|w| w.document()) else {
 		return;
@@ -158,12 +209,18 @@ fn attach_lazy_trigger(element: &web_sys::Element) {
 		cb.as_ref().unchecked_ref(),
 		&options,
 	);
-	cb.forget();
+	LAZY_TRIGGERS.with(|triggers| {
+		triggers.borrow_mut().push((element.clone(), cb));
+	});
 }
 
 /// Immediately hydrates a single `<lk-island>` DOM element.
 #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
 pub fn hydrate_island_element(element: &web_sys::Element) {
+	LIVE_ISLANDS.with(|live| {
+		live.borrow_mut().retain(|(el, _)| el.is_connected());
+	});
+
 	let Some(name) = element.get_attribute("data-lk-island") else {
 		return;
 	};
@@ -175,5 +232,7 @@ pub fn hydrate_island_element(element: &web_sys::Element) {
 	let handle = crate::dom::hydrate_to(element.clone(), move || {
 		hydrate_island_from_json(&name, &props_json).unwrap_or_else(VNode::Text)
 	});
-	std::mem::forget(handle);
+	LIVE_ISLANDS.with(|live| {
+		live.borrow_mut().push((element.clone(), handle));
+	});
 }

@@ -10,8 +10,6 @@ enum WidgetTextStyle {
         let alignment = alignment(props)
 
         if let label = widget as? UILabel {
-            // Each setter re-lays out the label's text, so only changes are set.
-            if label.text != props.text { label.text = props.text }
             let accessibilityLabel = props.accessibilityLabel ?? props.text
 
             if label.accessibilityLabel != accessibilityLabel { label.accessibilityLabel = accessibilityLabel }
@@ -26,20 +24,33 @@ enum WidgetTextStyle {
 
             if label.textAlignment != alignment { label.textAlignment = alignment }
 
-            if let lineHeight = props.lineHeight?.points(fontSize: font.pointSize) {
+            let lineHeight = props.lineHeight?.points(fontSize: font.pointSize)
+
+            if let spans = props.spans, !spans.isEmpty {
+                let rich = attributed(
+                    spans: spans, props: props, baseFont: font, baseColor: color,
+                    alignment: alignment, lineHeight: lineHeight)
+
+                if label.attributedText != rich { label.attributedText = rich }
+            } else if let lineHeight {
                 let lined = lined(props.text ?? "", font: font, color: color, alignment: alignment,
                                   lineHeight: lineHeight)
 
                 if label.attributedText != lined { label.attributedText = lined }
-            } else if let shown = label.attributedText, shown.length > 0,
-                      shown.attribute(.baselineOffset, at: 0, effectiveRange: nil) != nil {
-                // Plain text drops the line height's paragraph style.
-                label.text = props.text
+            } else {
+                if label.attributedText != nil,
+                   let shown = label.attributedText, shown.length > 0,
+                   shown.attribute(.baselineOffset, at: 0, effectiveRange: nil) != nil
+                   || shown.attribute(.backgroundColor, at: 0, effectiveRange: nil) != nil {
+                    label.text = props.text
+                } else if label.text != props.text {
+                    label.text = props.text
+                }
             }
         }
 
         if let button = widget as? UIButton {
-            button.setTitle(props.text, for: .normal)
+            if !(button is MobileSelectButton) { button.setTitle(props.text, for: .normal) }
             button.titleLabel?.font = font
             button.setTitleColor(
                 props.color.map(WidgetStyle.color) ?? .systemBlue,
@@ -55,6 +66,44 @@ enum WidgetTextStyle {
         if let area = widget as? MobileTextArea {
             applyArea(props, to: area, font: font, alignment: alignment)
         }
+    }
+
+    private static func attributed(
+        spans: [WidgetTextSpan], props: WidgetProps, baseFont: UIFont, baseColor: UIColor,
+        alignment: NSTextAlignment, lineHeight: CGFloat?
+    ) -> NSAttributedString {
+        let result = NSMutableAttributedString()
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = alignment
+        paragraph.lineBreakMode = .byWordWrapping
+
+        if let lineHeight {
+            paragraph.minimumLineHeight = lineHeight
+            paragraph.maximumLineHeight = lineHeight
+        }
+
+        for span in spans {
+            let spanFont = resolveFont(
+                size: props.fontSize ?? defaultSize,
+                family: props.fontFamily?.declared,
+                weightName: span.fontWeight ?? props.fontWeight,
+                italic: span.italic ?? props.italic ?? false)
+            var attrs: [NSAttributedString.Key: Any] = [
+                .font: spanFont,
+                .foregroundColor: span.color.map(WidgetStyle.color) ?? baseColor,
+                .paragraphStyle: paragraph
+            ]
+
+            if let bg = span.background { attrs[.backgroundColor] = WidgetStyle.color(bg) }
+
+            if let lineHeight {
+                attrs[.baselineOffset] = (lineHeight - (baseFont.ascender - baseFont.descender)) / 2
+            }
+
+            result.append(NSAttributedString(string: span.text, attributes: attrs))
+        }
+
+        return result
     }
 
     private static func applyArea(
@@ -152,12 +201,13 @@ enum WidgetTextStyle {
     private static func alignment(_ props: WidgetProps) -> NSTextAlignment {
         switch props.textAlign {
         case "center": .center
-        case "end": .right
-        default: .natural
+        case "end": props.isRtl ? .left : .right
+        case "start": props.isRtl ? .right : .left
+        default: props.isRtl ? .right : .natural
         }
     }
 
-    /// System fonts by size and weight: every label asks for one, and a
+    /// System fonts by size, weight, and slant: every label asks for one, and a
     /// screen uses only a few.
     private static var fonts: [FontKey: UIFont] = [:]
 
@@ -168,25 +218,41 @@ enum WidgetTextStyle {
     private struct FontKey: Hashable {
         let size: CGFloat
         let weight: CGFloat
+        let italic: Bool
     }
 
     /// The font every text view draws in: the declared face its family,
     /// weight, and style choose, as layout measured it, else the system font.
     private static func font(_ props: WidgetProps) -> UIFont {
-        let size = props.fontSize ?? defaultSize
+        resolveFont(
+            size: props.fontSize ?? defaultSize,
+            family: props.fontFamily?.declared,
+            weightName: props.fontWeight,
+            italic: props.italic ?? false)
+    }
 
+    private static func resolveFont(
+        size: CGFloat, family: UInt32?, weightName: String?, italic: Bool
+    ) -> UIFont {
         if let declared = NativeFonts.font(
-            family: props.fontFamily?.declared, weight: props.fontWeight, italic: props.italic ?? false, size: size
+            family: family, weight: weightName, italic: italic, size: size
         ) {
             return declared as UIFont
         }
 
-        let weight = WidgetFontWeight.uiKit(props.fontWeight)
-        let key = FontKey(size: size, weight: weight.rawValue)
+        let weight = WidgetFontWeight.uiKit(weightName)
+        let key = FontKey(size: size, weight: weight.rawValue, italic: italic)
 
         if let cached = fonts[key] { return cached }
 
-        let font = UIFont.systemFont(ofSize: size, weight: weight)
+        let base = UIFont.systemFont(ofSize: size, weight: weight)
+        let font: UIFont
+
+        if italic, let desc = base.fontDescriptor.withSymbolicTraits(.traitItalic) {
+            font = UIFont(descriptor: desc, size: size)
+        } else {
+            font = base
+        }
 
         if fonts.count >= fontLimit { fonts.removeAll(keepingCapacity: true) }
 

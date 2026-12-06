@@ -230,6 +230,18 @@ pub enum NativeEventSlot {
 	Key,
 	/// A request to close an open overlay.
 	Dismiss,
+	/// [`NativeEvent::Pointer`].
+	Pointer,
+	/// [`NativeEvent::Hover`].
+	Hover,
+	/// [`NativeEvent::Wheel`].
+	Wheel,
+	/// [`NativeEvent::ContextMenu`].
+	ContextMenu,
+	/// [`NativeEvent::Layout`].
+	Layout,
+	/// [`NativeEvent::Gesture`].
+	Gesture,
 }
 
 impl NativeEventSlot {
@@ -247,6 +259,12 @@ impl NativeEventSlot {
 				| (Self::ValueChange, NativeEvent::ValueChange { .. })
 				| (Self::Key, NativeEvent::Key(_))
 				| (Self::Dismiss, NativeEvent::Dismiss)
+				| (Self::Pointer, NativeEvent::Pointer(_))
+				| (Self::Hover, NativeEvent::Hover { .. })
+				| (Self::Wheel, NativeEvent::Wheel(_))
+				| (Self::ContextMenu, NativeEvent::ContextMenu { .. })
+				| (Self::Layout, NativeEvent::Layout(_))
+				| (Self::Gesture, NativeEvent::Gesture(_))
 		)
 	}
 }
@@ -312,6 +330,11 @@ fn has_own_rules(kind: NativeKind) -> bool {
 			| NativeKind::ActivityIndicator
 			| NativeKind::Vector
 			| NativeKind::HiddenInput
+			| NativeKind::Select
+			| NativeKind::NumberInput
+			| NativeKind::FileInput
+			| NativeKind::ColorPicker
+			| NativeKind::RichText
 	)
 }
 
@@ -549,6 +572,10 @@ impl Element {
 				| NativeKind::Radio
 				| NativeKind::Slider
 				| NativeKind::Form
+				| NativeKind::Select
+				| NativeKind::NumberInput
+				| NativeKind::FileInput
+				| NativeKind::ColorPicker
 		) || self.style.overflow == leptoskit_yoga::Overflow::Scroll
 			|| self.classes.may_scroll()
 			|| (container == NativeKind::Pressable
@@ -667,6 +694,11 @@ impl Element {
 				| NativeKind::ActivityIndicator
 				| NativeKind::Vector
 				| NativeKind::HiddenInput
+				| NativeKind::Select
+				| NativeKind::NumberInput
+				| NativeKind::FileInput
+				| NativeKind::ColorPicker
+				| NativeKind::RichText
 		) && !self.children.is_empty()
 		{
 			return Err(ControlTreeError::Children { kind: self.kind });
@@ -678,6 +710,10 @@ impl Element {
 				| NativeKind::TextArea
 				| NativeKind::PasswordInput
 				| NativeKind::CanvistEditor
+				| NativeKind::Select
+				| NativeKind::NumberInput
+				| NativeKind::FileInput
+				| NativeKind::ColorPicker
 		) && !self.props.names_itself()
 			&& self
 				.props
@@ -845,13 +881,82 @@ impl Element {
 		element
 	}
 
+	/// Binds this element's text content to a reactive closure so only this
+	/// node updates when its signals change.
+	#[must_use]
+	pub fn bind_text(mut self, read: impl Fn() -> String + Send + Sync + 'static) -> Self {
+		let reactive = Binding::new(read);
+		self.props.text = Some(crate::reactive::read_binding(&reactive));
+		self.bindings.get_or_insert_default().text = Some(reactive);
+		self
+	}
+
+	/// Binds this element's background colour to a reactive closure.
+	#[must_use]
+	pub fn bind_background(mut self, read: impl Fn() -> Color + Send + Sync + 'static) -> Self {
+		let reactive = Binding::new(read);
+		self.props.background = Some(crate::reactive::read_binding(&reactive));
+		self.bindings.get_or_insert_default().background = Some(reactive);
+		self
+	}
+
+	/// Binds this element's foreground/text colour to a reactive closure.
+	#[must_use]
+	pub fn bind_color(mut self, read: impl Fn() -> Color + Send + Sync + 'static) -> Self {
+		let reactive = Binding::new(read);
+		self.props.color = Some(crate::reactive::read_binding(&reactive));
+		self.bindings.get_or_insert_default().color = Some(reactive);
+		self
+	}
+
+	/// Binds this element's opacity (`0.0..=1.0`) to a reactive closure.
+	#[must_use]
+	pub fn bind_opacity(mut self, read: impl Fn() -> f32 + Send + Sync + 'static) -> Self {
+		let reactive = Binding::new(read);
+		self.props.opacity = Some(crate::reactive::read_binding(&reactive));
+		self.bindings.get_or_insert_default().opacity = Some(reactive);
+		self
+	}
+
+	/// Binds this control's string value to a reactive closure.
+	#[must_use]
+	pub fn bind_value(mut self, read: impl Fn() -> String + Send + Sync + 'static) -> Self {
+		let reactive = Binding::new(read);
+		self.props.rare.get_mut().value = Some(crate::reactive::read_binding(&reactive));
+		self.bindings.get_or_insert_default().value = Some(reactive);
+		self
+	}
+
+	/// Binds this control's checked state to a reactive closure.
+	#[must_use]
+	pub fn bind_checked(mut self, read: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+		let reactive = Binding::new(read);
+		self.props.rare.get_mut().checked = Some(crate::reactive::read_binding(&reactive));
+		self.bindings.get_or_insert_default().checked = Some(reactive);
+		self
+	}
+
+	/// Binds this element's enabled state to a reactive closure.
+	#[must_use]
+	pub fn bind_enabled(mut self, read: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+		let reactive = Binding::new(read);
+		self.props.enabled = Some(crate::reactive::read_binding(&reactive));
+		self.bindings.get_or_insert_default().enabled = Some(reactive);
+		self
+	}
+
+	/// Binds this element's hidden state to a reactive closure.
+	#[must_use]
+	pub fn bind_hidden(mut self, read: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+		let reactive = Binding::new(read);
+		self.props.aria_mut().hidden = Some(crate::reactive::read_binding(&reactive));
+		self.bindings.get_or_insert_default().hidden = Some(reactive);
+		self
+	}
+
 	/// The values this node reads from application state.
 	pub fn bindings(&self) -> &Bindings {
-		static EMPTY: Bindings = Bindings {
-			text: None,
-			background: None,
-		};
-		self.bindings.as_deref().unwrap_or(&EMPTY)
+		self.bindings.as_deref().unwrap_or(&Bindings::EMPTY)
 	}
 
 	/// A `Text` element with the given content.
@@ -1079,6 +1184,21 @@ impl Element {
 		element
 	}
 
+	/// A `RichText` element: renders a sanitized HTML fragment on web and an
+	/// entity-decoded plain-text fallback on native platforms and terminals.
+	#[cfg_attr(feature = "devtools", track_caller)]
+	pub fn rich_text(html: impl Into<String>) -> Self {
+		let sanitized = crate::rich_text::sanitize_html(&html.into());
+		let fallback = crate::rich_text::plain_text_fallback(&sanitized);
+		let mut element = Self::new(NativeKind::RichText);
+		element.props.text = Some(fallback);
+		element
+			.props
+			.extra
+			.insert(NativeProps::RICH_HTML.to_owned(), PropValue::Str(sanitized));
+		element
+	}
+
 	/// Appends built-in Tailwind utilities to this component.
 	///
 	/// Classes override the typed layout and visual properties, regardless of
@@ -1216,6 +1336,26 @@ impl Element {
 	/// tree-wide accessibility pass. Callers check
 	/// [`Self::declares_relationships`] first.
 	pub(crate) fn resolve_inherited(
+		&self,
+		context: &StyleContext,
+		parent: InheritedProps,
+		held: Option<&[usize]>,
+	) -> (Self, bool) {
+		if let Some(vars) = self
+			.props
+			.rare
+			.get_if_set()
+			.and_then(|rare| rare.theme_vars.as_ref())
+		{
+			crate::Theme::with_css_vars(vars, || {
+				self.resolve_inherited_inner(context, parent, held)
+			})
+		} else {
+			self.resolve_inherited_inner(context, parent, held)
+		}
+	}
+
+	fn resolve_inherited_inner(
 		&self,
 		context: &StyleContext,
 		parent: InheritedProps,
@@ -1626,6 +1766,39 @@ impl Element {
 		self
 	}
 
+	/// Sets an explicit HTML browsing-context `target` on a link (such as
+	/// `"_blank"`, `"_self"`, `"_parent"`, `"_top"`, or a named frame).
+	///
+	/// When `"_blank"` is used, the web renderer automatically enforces
+	/// `noopener noreferrer` on `rel` alongside any caller-supplied tokens.
+	/// Ignored on native hosts without browsing contexts.
+	#[must_use]
+	pub fn target_name(mut self, target: impl Into<String>) -> Self {
+		let value = target.into();
+		if value.is_empty() || value == "_self" || value == "same_tab" {
+			self.props.extra.remove(NativeProps::LINK_TARGET);
+		} else {
+			self.props
+				.extra
+				.insert(NativeProps::LINK_TARGET.to_owned(), PropValue::Str(value));
+		}
+		self
+	}
+
+	/// Sets the HTML `rel` attribute on a link made with [`Self::href`] (for
+	/// example `"noopener noreferrer"`, `"nofollow"`, or `"external"`).
+	///
+	/// On `target="_blank"` links, `noopener` and `noreferrer` are always
+	/// preserved in addition to any tokens passed here. Ignored on native
+	/// hosts without an HTML anchor equivalent.
+	#[must_use]
+	pub fn rel(mut self, rel: impl Into<String>) -> Self {
+		self.props
+			.extra
+			.insert(NativeProps::LINK_REL.to_owned(), PropValue::Str(rel.into()));
+		self
+	}
+
 	/// Makes a link made with [`Self::href`] save its target as a file
 	/// called `file_name`, instead of opening it.
 	///
@@ -2031,35 +2204,6 @@ impl Element {
 			keying,
 			memo,
 		} = self;
-		let Style {
-			display,
-			position,
-			direction,
-			flex_direction,
-			justify_content,
-			align_items,
-			align_self,
-			align_content,
-			flex_wrap,
-			overflow,
-			box_sizing,
-			flex_grow,
-			flex_shrink,
-			flex_basis,
-			gap,
-			width,
-			height,
-			min_width,
-			max_width,
-			min_height,
-			max_height,
-			aspect_ratio,
-			inset,
-			margin,
-			padding,
-			border,
-			grid,
-		} = style;
 		let NativeProps {
 			text,
 			source: media_source,
@@ -2089,32 +2233,6 @@ impl Element {
 			kind,
 			keying,
 			memo,
-			display,
-			position,
-			direction,
-			flex_direction,
-			justify_content,
-			align_items,
-			align_self,
-			align_content,
-			flex_wrap,
-			overflow,
-			box_sizing,
-			flex_grow,
-			flex_shrink,
-			flex_basis,
-			gap,
-			width,
-			height,
-			min_width,
-			max_width,
-			min_height,
-			max_height,
-			aspect_ratio,
-			inset,
-			margin,
-			padding,
-			border,
 			color,
 			background,
 			enabled,
@@ -2132,6 +2250,8 @@ impl Element {
 			text_align,
 			text_direction
 		);
+
+		let style_grid_none = Self::style_owns_nothing(style);
 		#[cfg(feature = "devtools")]
 		frees_nothing!(source, component);
 
@@ -2140,7 +2260,7 @@ impl Element {
 		#[cfg(not(feature = "devtools"))]
 		let applied = true;
 
-		grid.is_none()
+		style_grid_none
 			&& text.is_none()
 			&& media_source.is_none()
 			&& accessibility_label.is_none()
@@ -2154,6 +2274,84 @@ impl Element {
 			&& bindings.is_none()
 			&& region.is_none()
 			&& applied
+	}
+
+	#[cfg(any(target_arch = "wasm32", test))]
+	fn style_owns_nothing(style: &Style) -> bool {
+		macro_rules! frees_nothing {
+			($($field:expr),* $(,)?) => {
+				$(frees_nothing($field);)*
+			};
+		}
+
+		const fn frees_nothing<T>(_: &T) {
+			const { assert!(!std::mem::needs_drop::<T>()) }
+		}
+
+		let Style {
+			display,
+			position,
+			direction,
+			flex_direction,
+			justify_content,
+			align_items,
+			align_self,
+			align_content,
+			flex_wrap,
+			overflow,
+			overflow_x,
+			overflow_y,
+			z_index,
+			box_sizing,
+			flex_grow,
+			flex_shrink,
+			flex_basis,
+			gap,
+			width,
+			height,
+			min_width,
+			max_width,
+			min_height,
+			max_height,
+			aspect_ratio,
+			inset,
+			margin,
+			padding,
+			border,
+			grid,
+		} = style;
+		frees_nothing!(
+			display,
+			position,
+			direction,
+			flex_direction,
+			justify_content,
+			align_items,
+			align_self,
+			align_content,
+			flex_wrap,
+			overflow,
+			overflow_x,
+			overflow_y,
+			z_index,
+			box_sizing,
+			flex_grow,
+			flex_shrink,
+			flex_basis,
+			gap,
+			width,
+			height,
+			min_width,
+			max_width,
+			min_height,
+			max_height,
+			aspect_ratio,
+			inset,
+			margin,
+			padding,
+			border
+		);
+		grid.is_none()
 	}
 
 	/// Whether this element stands for a committed one, as [`kept`](Self::kept)
@@ -2576,6 +2774,51 @@ impl Element {
 		self
 	}
 
+	/// Appends a single `(value, label)` choice to a [`Select`](crate::components::Select).
+	#[must_use]
+	pub fn option(self, value: impl Into<String>, label: impl Into<String>) -> Self {
+		self.option_item(crate::SelectOption::new(value, label))
+	}
+
+	/// Appends a configured [`SelectOption`](crate::SelectOption) (supporting
+	/// `group` and `disabled`) to a [`Select`](crate::components::Select).
+	#[must_use]
+	pub fn option_item(mut self, option: crate::SelectOption) -> Self {
+		self.props
+			.select_options
+			.get_or_insert_with(Vec::new)
+			.push(option);
+		self
+	}
+
+	/// Replaces or appends choices on a [`Select`](crate::components::Select)
+	/// from an iterator of [`SelectOption`](crate::SelectOption).
+	#[must_use]
+	pub fn options<I>(mut self, options: I) -> Self
+	where
+		I: IntoIterator<Item = crate::SelectOption>,
+	{
+		self.props
+			.select_options
+			.get_or_insert_with(Vec::new)
+			.extend(options);
+		self
+	}
+
+	/// Allows multiple selections on a [`Select`](crate::components::Select)
+	/// (`multiple` HTML attribute).
+	#[must_use]
+	pub fn multiple(mut self, multiple: bool) -> Self {
+		if multiple {
+			self.props
+				.extra
+				.insert(NativeProps::MULTIPLE.to_owned(), PropValue::Bool(true));
+		} else {
+			self.props.extra.remove(NativeProps::MULTIPLE);
+		}
+		self
+	}
+
 	/// Replaces a `Text`'s content with styled runs that flow and wrap as one
 	/// paragraph, such as syntax-highlighted code or a bold word in a
 	/// sentence.
@@ -2773,14 +3016,36 @@ impl Element {
 		self
 	}
 
-	/// The latest value a date or time field offers, in the field's own
-	/// format. It works as [`min`](Self::min) does, and the web passes it as
-	/// `max`.
+	/// The latest value a date, time, or numeric field offers. It works as
+	/// [`min`](Self::min) does, and the web passes it as `max`.
 	#[must_use]
 	pub fn max(mut self, max: impl Into<String>) -> Self {
 		self.props
 			.extra
 			.insert(NativeProps::MAX.to_owned(), PropValue::Str(max.into()));
+		self
+	}
+
+	/// The step increment of a numeric or date/time field (for example `"1"`,
+	/// `"0.01"`, or `"any"`). On web this emits the HTML `step` attribute; in
+	/// terminal and stepper controls it controls arrow-key stepping.
+	#[must_use]
+	pub fn step(mut self, step: impl Into<String>) -> Self {
+		self.props
+			.extra
+			.insert(NativeProps::STEP.to_owned(), PropValue::Str(step.into()));
+		self
+	}
+
+	/// The accepted file MIME types or filename extensions for a `FileInput`
+	/// (for example `"image/*"` or `".pdf,.csv"`). On web this emits the HTML
+	/// `accept` attribute.
+	#[must_use]
+	pub fn accept(mut self, accept: impl Into<String>) -> Self {
+		self.props.extra.insert(
+			NativeProps::ACCEPT.to_owned(),
+			PropValue::Str(accept.into()),
+		);
 		self
 	}
 
@@ -2985,6 +3250,30 @@ impl Element {
 	#[must_use]
 	pub fn corner_radius(mut self, radius: f32) -> Self {
 		self.props.corner_radius = Some(radius);
+		self
+	}
+
+	/// Rounds each corner independently (top-left, top-right, bottom-right,
+	/// bottom-left), taking precedence over [`corner_radius`](Self::corner_radius).
+	#[must_use]
+	pub fn corner_radii(mut self, radii: crate::CornerRadii) -> Self {
+		self.props.corner_radii = Some(radii);
+		self
+	}
+
+	/// Draws an elevation drop shadow behind the widget.
+	#[must_use]
+	pub fn box_shadow(mut self, shadow: crate::BoxShadow) -> Self {
+		self.props.box_shadow = Some(shadow);
+		self
+	}
+
+	/// Sets the stacking order (`z-index`) among sibling widgets.
+	#[must_use]
+	pub fn z_index(mut self, z: i32) -> Self {
+		let clamped = z.clamp(-100_000, 100_000);
+		self.style.z_index = Some(clamped);
+		self.props.z_index = Some(clamped);
 		self
 	}
 
@@ -3359,6 +3648,94 @@ impl Element {
 		})
 	}
 
+	/// Handles raw pointer down, move, up, and cancel events.
+	#[must_use]
+	pub fn on_pointer(
+		self,
+		handler: impl Fn(&crate::PointerEvent) -> crate::EventOutcome + Send + Sync + 'static,
+	) -> Self {
+		self.on(NativeEventSlot::Pointer, move |event| match event {
+			NativeEvent::Pointer(pointer) => handler(pointer),
+			_ => crate::EventOutcome::Unhandled,
+		})
+	}
+
+	/// Handles pointer enter (`true`) and leave (`false`) transitions.
+	#[must_use]
+	pub fn on_hover(self, handler: impl Fn(bool) + Send + Sync + 'static) -> Self {
+		self.on(NativeEventSlot::Hover, move |event| {
+			if let NativeEvent::Hover { entered } = event {
+				handler(*entered);
+			}
+
+			crate::props::EventOutcome::Handled
+		})
+	}
+
+	/// Handles mouse wheel or trackpad scroll delta events.
+	#[must_use]
+	pub fn on_wheel(
+		self,
+		handler: impl Fn(&crate::WheelEvent) -> crate::EventOutcome + Send + Sync + 'static,
+	) -> Self {
+		self.on(NativeEventSlot::Wheel, move |event| match event {
+			NativeEvent::Wheel(wheel) => handler(wheel),
+			_ => crate::EventOutcome::Unhandled,
+		})
+	}
+
+	/// Handles secondary click / context-menu requests at `(x, y)` in viewport
+	/// layout units. Return [`EventOutcome::Handled`](crate::EventOutcome::Handled)
+	/// to suppress the default platform context menu.
+	#[must_use]
+	pub fn on_context_menu(
+		self,
+		handler: impl Fn(f32, f32) -> crate::EventOutcome + Send + Sync + 'static,
+	) -> Self {
+		self.on(NativeEventSlot::ContextMenu, move |event| match event {
+			NativeEvent::ContextMenu { x, y } => handler(*x, *y),
+			_ => crate::EventOutcome::Unhandled,
+		})
+	}
+
+	/// Runs whenever this element's laid-out rectangle changes.
+	#[must_use]
+	pub fn on_layout(self, handler: impl Fn(crate::LayoutRect) + Send + Sync + 'static) -> Self {
+		self.on(NativeEventSlot::Layout, move |event| {
+			if let NativeEvent::Layout(rect) = event {
+				handler(*rect);
+			}
+
+			crate::props::EventOutcome::Handled
+		})
+	}
+
+	/// Whether this element has registered a layout-observation callback.
+	#[must_use]
+	pub fn observes_layout(&self) -> bool {
+		self.handlers
+			.iter()
+			.any(|entry| entry.event == NativeEventSlot::Layout)
+	}
+
+	/// Marks this element as observing layout changes in place (used by hosts
+	/// reconstructing wire nodes whose handlers live inside a Wasm guest).
+	#[doc(hidden)]
+	pub fn observe_layout(&mut self) {
+		if !self.observes_layout() {
+			self.handlers.push(HandlerEntry {
+				event: NativeEventSlot::Layout,
+				handler: Arc::new(|_| crate::props::EventOutcome::Handled),
+			});
+		}
+	}
+
+	/// Attaches a host-side gesture recognizer tree in place.
+	#[doc(hidden)]
+	pub fn set_gesture(&mut self, gesture: crate::gesture::Gesture) {
+		self.gesture = Some(Box::new(gesture));
+	}
+
 	/// The handlers registered on this element.
 	#[doc(hidden)]
 	#[must_use]
@@ -3491,6 +3868,10 @@ fn has_no_props_other_than_text(props: &NativeProps) -> bool {
 		running,
 		drawing,
 		border_widths,
+		corner_radii,
+		box_shadow,
+		z_index,
+		theme_vars,
 		transform,
 		animation,
 		spans,
@@ -3501,10 +3882,12 @@ fn has_no_props_other_than_text(props: &NativeProps) -> bool {
 		overlay,
 		motion,
 		appearance,
+		select_options,
 		extra,
 	} = rare.get();
 
 	rive.is_none()
+		&& select_options.is_none()
 		&& scene3d.is_none()
 		&& video.is_none()
 		&& camera.is_none()
@@ -3536,6 +3919,10 @@ fn has_no_props_other_than_text(props: &NativeProps) -> bool {
 		&& corner_radius.is_none()
 		&& border_width.is_none()
 		&& border_widths.is_none()
+		&& corner_radii.is_none()
+		&& box_shadow.is_none()
+		&& z_index.is_none()
+		&& theme_vars.is_none()
 		&& border_color.is_none()
 		&& opacity.is_none()
 		&& transform.is_none()

@@ -268,8 +268,9 @@ impl Element {
 			// of the row; stacked under it, they're as tall as what they hold.
 			Self::SectionBody | Self::PageBody => "flex-col md:flex-1",
 			// A row's actions go under its words once the words would be
-			// narrower than RowText's minimum, rather than squeeze them.
-			Self::Row | Self::RowHeading => "flex-row flex-wrap items-center",
+			// narrower than RowText's minimum, rather than squeeze them, and
+			// onto another line once they don't fit on one.
+			Self::Row | Self::RowHeading | Self::RowActions => "flex-row flex-wrap items-center",
 			Self::RowText => "flex-col flex-1 min-w-[180px]",
 			Self::Codes => "flex-row flex-wrap",
 			Self::ProviderRow => "flex-row flex-wrap justify-center",
@@ -281,7 +282,6 @@ impl Element {
 			| Self::Footer => "flex-row items-center justify-center",
 			Self::LinkButton
 			| Self::Divider
-			| Self::RowActions
 			| Self::Badge
 			| Self::UserButton
 			| Self::OrganizationButton

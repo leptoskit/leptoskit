@@ -6,6 +6,10 @@
 //! account has one. The server refuses with `step_up_required` or
 //! `reauthenticate`; [`Proof::refused`] keeps the change, asks for the proof
 //! in a dialog, and runs the change again once it's given.
+//!
+//! Signing in again means signing out here, unless the app says how with
+//! [`provide_sign_in_again`]: an app whose sessions come from another site,
+//! such as an admin signed in through its main site, sends the person there.
 
 use std::sync::Arc;
 
@@ -36,6 +40,8 @@ use leptoskit_reactive::GetUntracked;
 use leptoskit_reactive::RwSignal;
 use leptoskit_reactive::Set;
 use leptoskit_reactive::With;
+use leptoskit_reactive::provide_context;
+use leptoskit_reactive::use_context;
 
 use crate::Element as Part;
 use crate::parts::field;
@@ -43,6 +49,23 @@ use crate::parts::on_enter;
 use crate::parts::problem;
 use crate::use_appearance;
 use crate::use_messages;
+
+/// How the app signs someone in again, when it isn't signing out here.
+#[derive(Clone)]
+struct SignInAgain(Arc<dyn Fn() + Send + Sync>);
+
+/// Says how someone signs in again when a change needs a recent sign-in:
+/// "Sign in again" runs `sign_in_again` in place of signing out here. An
+/// app whose sessions come from another site provides it, such as an admin
+/// that sends the person to its main site and back to the page they were
+/// on. Call it once, beside [`provide`](crate::provide).
+///
+/// ```ignore
+/// leptoskit::auth_ui::provide_sign_in_again(|| go("/sign-in/fresh?return_to=/users"));
+/// ```
+pub fn provide_sign_in_again(sign_in_again: impl Fn() + Send + Sync + 'static) {
+	provide_context(SignInAgain(Arc::new(sign_in_again)));
+}
 
 /// A change to run again once the person has proved it's them.
 #[derive(Clone)]
@@ -61,6 +84,9 @@ pub(crate) struct Proof {
 	/// Whether the person asked for the codes, when the dialog starts with
 	/// a passkey.
 	other_method: RwSignal<bool>,
+	/// Why the dialog asks, in place of its usual words: what an
+	/// organization asks of the session.
+	why: RwSignal<Option<String>>,
 	problem: RwSignal<Option<ErrorResponse>>,
 }
 
@@ -77,6 +103,7 @@ impl Proof {
 			reauthenticate: RwSignal::new(false),
 			code: RwSignal::new(String::new()),
 			other_method: RwSignal::new(false),
+			why: RwSignal::new(None),
 			problem: RwSignal::new(None),
 		}
 	}
@@ -90,18 +117,37 @@ impl Proof {
 	) -> bool {
 		match error.error.as_str() {
 			"step_up_required" => {
-				self.code.set(String::new());
-				self.other_method.set(false);
-				self.problem.set(None);
-				self.waiting.set(Some(Retry(Arc::new(retry))));
+				self.why.set(None);
+				self.step_up(retry);
 				true
 			}
 			"reauthenticate" => {
+				self.why.set(None);
 				self.reauthenticate.set(true);
 				true
 			}
 			_ => false,
 		}
+	}
+
+	/// Asks for a step-up, saying `why`, such as an organization's policy,
+	/// and runs `retry` once the person gives it.
+	pub(crate) fn step_up_for(&self, why: String, retry: impl Fn() + Send + Sync + 'static) {
+		self.why.set(Some(why));
+		self.step_up(retry);
+	}
+
+	/// Asks the person to sign in again, saying `why`.
+	pub(crate) fn sign_in_again_for(&self, why: String) {
+		self.why.set(Some(why));
+		self.reauthenticate.set(true);
+	}
+
+	fn step_up(&self, retry: impl Fn() + Send + Sync + 'static) {
+		self.code.set(String::new());
+		self.other_method.set(false);
+		self.problem.set(None);
+		self.waiting.set(Some(Retry(Arc::new(retry))));
 	}
 
 	/// Whether a change is waiting for proof.
@@ -149,7 +195,11 @@ impl Proof {
 		let messages = use_messages();
 		let this = *self;
 		let checking = self.step_up.is_pending() || self.passkey.is_pending();
-		let panel = Self::panel(messages.confirm_description());
+		let panel = Self::panel(
+			self.why
+				.get()
+				.unwrap_or_else(|| messages.confirm_description()),
+		);
 
 		let Some(status) = self.mfa.data() else {
 			return panel.child(match self.mfa.error() {
@@ -235,8 +285,25 @@ impl Proof {
 		let messages = use_messages();
 		let this = *self;
 		let signing_out = self.sign_out.is_pending();
+		let panel = Self::panel(self.why.get().unwrap_or_else(|| messages.sign_in_again()));
+		let cancel = Button(messages.cancel())
+			.on_press(move || this.cancel())
+			.class(appearance.class(Part::LinkButton));
 
-		Self::panel(messages.sign_in_again()).child(
+		if let Some(SignInAgain(sign_in_again)) = use_context::<SignInAgain>() {
+			return panel.child(
+				View()
+					.class(appearance.class(Part::Form))
+					.child(
+						Button(messages.sign_in_again_elsewhere())
+							.on_press(move || sign_in_again())
+							.class(appearance.class(Part::PrimaryButton)),
+					)
+					.child(cancel),
+			);
+		}
+
+		panel.child(
 			View()
 				.class(appearance.class(Part::Form))
 				.child(
@@ -254,11 +321,7 @@ impl Proof {
 						.class(appearance.class(Part::PrimaryButton)),
 				)
 				.children(problem(self.sign_out.error()))
-				.child(
-					Button(messages.cancel())
-						.on_press(move || this.cancel())
-						.class(appearance.class(Part::LinkButton)),
-				),
+				.child(cancel),
 		)
 	}
 
@@ -306,6 +369,7 @@ impl Proof {
 	pub(crate) fn cancel(&self) {
 		self.waiting.set(None);
 		self.reauthenticate.set(false);
+		self.why.set(None);
 		self.problem.set(None);
 		self.code.set(String::new());
 		self.other_method.set(false);

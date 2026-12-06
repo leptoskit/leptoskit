@@ -90,15 +90,48 @@ pub use style::Style;
 pub use style::TrackSizing;
 pub use style::minmax;
 
-/// A handle to a node inside a [`Yoga`] arena.
+/// A generational handle to a node inside a [`Yoga`] arena.
+///
+/// The low 32-bit `index` addresses dense per-node arrays in O(1), while the
+/// 32-bit `generation` distinguishes recycled slots from stale handles across
+/// up to four billion reuses per slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct NodeId(usize);
+pub struct NodeId {
+	index: u32,
+	generation: u32,
+}
 
 impl NodeId {
-	/// The node's index in the arena; also usable as a dense node key.
-	pub fn index(self) -> usize {
-		self.0
+	/// The node's dense slot index in the arena.
+	#[inline]
+	#[must_use]
+	pub const fn index(self) -> usize {
+		self.index as usize
+	}
+
+	/// The slot's reuse generation, incremented each time the slot is freed.
+	#[inline]
+	#[must_use]
+	pub const fn generation(self) -> u32 {
+		self.generation
+	}
+}
+
+#[cfg(feature = "serde")]
+impl serde::Serialize for NodeId {
+	fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+		serializer.serialize_u64(u64::from(self.index))
+	}
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for NodeId {
+	fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+		let index = u32::deserialize(deserializer)?;
+		Ok(Self {
+			index,
+			generation: 0,
+		})
 	}
 }
 
@@ -470,13 +503,18 @@ impl SizingCtx {
 
 /// The layout arena.
 ///
-/// Nodes are stored in a flat `Vec` and reference each other by index, so
-/// there are no pointers and no reference counting. Nodes are
-/// never freed until the arena is dropped, which keeps [`NodeId`] values stable
-/// for the lifetime of the tree.
+/// Nodes are stored in a flat `Vec` and reference each other by dense
+/// generational [`NodeId`] handles, so there are no pointers and no reference
+/// counting. Freed slots are recycled via a free list with incremented
+/// generations, bounding arena memory to peak live nodes while rejecting stale
+/// handles.
 #[derive(Default)]
 pub struct Yoga {
 	nodes: Vec<Node>,
+	generations: Vec<u32>,
+	alive: Vec<bool>,
+	free: Vec<u32>,
+	live_count: usize,
 	/// Counts [`Yoga::calculate_layout`] calls, tagging cache entries with the
 	/// pass that recorded them.
 	pub(crate) pass: u64,
@@ -489,7 +527,8 @@ pub struct Yoga {
 impl std::fmt::Debug for Yoga {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		f.debug_struct("Yoga")
-			.field("nodes", &self.nodes.len())
+			.field("slots", &self.nodes.len())
+			.field("live", &self.live_count)
 			.finish_non_exhaustive()
 	}
 }
@@ -500,21 +539,97 @@ impl Yoga {
 		Self::default()
 	}
 
-	/// Reserves arena capacity for at least `additional` more nodes.
+	/// Reserves arena capacity for at least `additional` more live nodes,
+	/// accounting for recycled free slots already available.
 	pub fn reserve(&mut self, additional: usize) {
-		self.nodes.reserve(additional);
+		let grow = additional.saturating_sub(self.free.len());
+		self.nodes.reserve(grow);
+		self.generations.reserve(grow);
+		self.alive.reserve(grow);
 	}
 
-	/// Allocates a node with default style.
+	/// Allocates a node with default style, reusing a freed slot when available.
 	pub fn create_node(&mut self) -> NodeId {
+		if let Some(index) = self.free.pop() {
+			let idx = index as usize;
+			self.nodes[idx] = Node::new();
+			self.alive[idx] = true;
+			self.live_count += 1;
+			return NodeId {
+				index,
+				generation: self.generations[idx],
+			};
+		}
+
+		let idx = self.nodes.len();
+		let index = u32::try_from(idx).expect("Yoga arena node count exceeds u32::MAX");
 		self.nodes.push(Node::new());
-		NodeId(self.nodes.len() - 1)
+		self.generations.push(0);
+		self.alive.push(true);
+		self.live_count += 1;
+		NodeId {
+			index,
+			generation: 0,
+		}
+	}
+
+	/// Releases `node` and returns its slot to the free list with an
+	/// incremented generation so stale handles never alias future nodes.
+	///
+	/// Returns `false` if `node` was already freed or stale.
+	pub fn free_node(&mut self, node: NodeId) -> bool {
+		if !self.is_alive(node) {
+			return false;
+		}
+		let idx = node.index();
+		self.detach(node);
+		for child in std::mem::take(&mut self.nodes[idx].children) {
+			if self.is_alive(child) && self.nodes[child.index()].parent == Some(node) {
+				self.nodes[child.index()].parent = None;
+			}
+		}
+		self.nodes[idx] = Node::new();
+		self.alive[idx] = false;
+		self.generations[idx] = self.generations[idx].wrapping_add(1);
+		self.free.push(node.index);
+		self.live_count = self.live_count.saturating_sub(1);
+		true
+	}
+
+	/// Whether `node` refers to a currently live arena slot (matching both
+	/// index and generation).
+	#[inline]
+	#[must_use]
+	pub fn is_alive(&self, node: NodeId) -> bool {
+		let idx = node.index();
+		self.alive.get(idx) == Some(&true) && self.generations[idx] == node.generation
+	}
+
+	/// Number of currently live nodes in the arena.
+	#[inline]
+	#[must_use]
+	pub fn live_node_count(&self) -> usize {
+		self.live_count
+	}
+
+	/// Total arena slot capacity (peak concurrent live nodes).
+	#[inline]
+	#[must_use]
+	pub fn slot_count(&self) -> usize {
+		self.nodes.len()
+	}
+
+	/// Number of freed slots currently waiting for reuse.
+	#[inline]
+	#[must_use]
+	pub fn free_slot_count(&self) -> usize {
+		self.free.len()
 	}
 
 	/// Replaces the style of a node, marking it and its ancestors dirty.
 	pub fn set_style(&mut self, node: NodeId, style: Style) {
 		let sanitized = sanitize_style(style);
-		let entry = &mut self.nodes[node.0];
+		let entry = &mut self.nodes[node.index()];
 
 		if entry.style.style != sanitized {
 			entry.style = Arc::new(NodeStyle::new(sanitized));
@@ -525,18 +640,18 @@ impl Yoga {
 	/// The style of a node, shared rather than copied, for layout code that
 	/// keeps it while mutating the tree.
 	pub(crate) fn shared_style(&self, node: NodeId) -> Arc<NodeStyle> {
-		Arc::clone(&self.nodes[node.0].style)
+		Arc::clone(&self.nodes[node.index()].style)
 	}
 
 	/// Returns the style of a node.
 	pub fn style(&self, node: NodeId) -> &Style {
-		&self.nodes[node.0].style
+		&self.nodes[node.index()].style
 	}
 
 	/// Attaches an intrinsic-content measurement function.
 	pub fn set_measure_func(&mut self, node: NodeId, measure: Option<MeasureFunc>) {
-		self.nodes[node.0].measure = measure;
-		self.nodes[node.0].measure_cache.clear();
+		self.nodes[node.index()].measure = measure;
+		self.nodes[node.index()].measure_cache.clear();
 		self.mark_dirty(node);
 	}
 
@@ -550,24 +665,24 @@ impl Yoga {
 	pub fn insert_child(&mut self, parent: NodeId, child: NodeId, index: usize) {
 		self.assert_acyclic(parent, child);
 		self.detach(child);
-		let entry = &mut self.nodes[parent.0];
+		let entry = &mut self.nodes[parent.index()];
 		let index = index.min(entry.children.len());
 		entry.children.insert(index, child);
-		self.nodes[child.0].parent = Some(parent);
+		self.nodes[child.index()].parent = Some(parent);
 		self.mark_dirty(parent);
 	}
 
 	/// Removes a child from its parent.
 	pub fn remove_child(&mut self, parent: NodeId, child: NodeId) {
-		let entry = &mut self.nodes[parent.0];
+		let entry = &mut self.nodes[parent.index()];
 
 		// Children are removed last to first, so the search starts at the end.
 		if let Some(index) = entry.children.iter().rposition(|&c| c == child) {
 			entry.children.remove(index);
 		}
 
-		if self.nodes[child.0].parent == Some(parent) {
-			self.nodes[child.0].parent = None;
+		if self.nodes[child.index()].parent == Some(parent) {
+			self.nodes[child.index()].parent = None;
 		}
 
 		self.mark_dirty(parent);
@@ -575,7 +690,7 @@ impl Yoga {
 
 	/// Detaches a node from its parent, returning the former parent.
 	pub fn detach(&mut self, node: NodeId) -> Option<NodeId> {
-		let parent = self.nodes[node.0].parent;
+		let parent = self.nodes[node.index()].parent;
 
 		if let Some(parent) = parent {
 			self.remove_child(parent, node);
@@ -597,14 +712,14 @@ impl Yoga {
 			self.assert_acyclic(parent, child);
 		}
 
-		for existing in std::mem::take(&mut self.nodes[parent.0].children) {
-			self.nodes[existing.0].parent = None;
+		for existing in std::mem::take(&mut self.nodes[parent.index()].children) {
+			self.nodes[existing.index()].parent = None;
 		}
 
 		for child in children {
 			self.detach(child);
-			self.nodes[parent.0].children.push(child);
-			self.nodes[child.0].parent = Some(parent);
+			self.nodes[parent.index()].children.push(child);
+			self.nodes[child.index()].parent = Some(parent);
 		}
 
 		self.mark_dirty(parent);
@@ -612,12 +727,12 @@ impl Yoga {
 
 	/// The parent of a node, if attached.
 	pub fn parent(&self, node: NodeId) -> Option<NodeId> {
-		self.nodes[node.0].parent
+		self.nodes[node.index()].parent
 	}
 
 	/// The children of a node, in order.
 	pub fn children(&self, node: NodeId) -> &[NodeId] {
-		&self.nodes[node.0].children
+		&self.nodes[node.index()].children
 	}
 
 	/// Marks a node and its ancestors for relayout, discarding their cached
@@ -635,14 +750,14 @@ impl Yoga {
 		while let Some(id) = current {
 			// A boundary an earlier change already queued stops this walk
 			// too: its ancestors were left clean then, and still are.
-			if id != node && self.nodes[id.0].queued {
+			if id != node && self.nodes[id.index()].queued {
 				return;
 			}
 
 			// `node` itself always reaches its parent: a change to its own
 			// style can change how the parent sizes it.
 			let boundary = (id != node).then(|| self.relayout_boundary(id)).flatten();
-			let entry = &mut self.nodes[id.0];
+			let entry = &mut self.nodes[id.index()];
 			entry.dirty = true;
 			entry.measure_cache.clear();
 			entry.layout_cache.clear();
@@ -661,13 +776,13 @@ impl Yoga {
 	/// The constraints to lay `node` out again with on its own, when it is a
 	/// relayout boundary.
 	fn relayout_boundary(&self, node: NodeId) -> Option<SizingCtx> {
-		let entry = &self.nodes[node.0];
+		let entry = &self.nodes[node.index()];
 		let parent = entry.parent?;
 		// A baseline depends on content, and a baseline-aligned parent reads
 		// it.
 		let baseline = entry.style.align_self == Align::Baseline
 			|| (entry.style.align_self == Align::Auto
-				&& self.nodes[parent.0].style.align_items == Align::Baseline);
+				&& self.nodes[parent.index()].style.align_items == Align::Baseline);
 
 		if baseline || entry.dirty {
 			return None;
@@ -685,7 +800,7 @@ impl Yoga {
 				id != child,
 				"inserting {child:?} under {parent:?} would create a cycle in the layout tree"
 			);
-			current = self.nodes[id.0].parent;
+			current = self.nodes[id.index()].parent;
 		}
 	}
 
@@ -693,20 +808,20 @@ impl Yoga {
 	/// passed to [`Self::calculate_layout_with_measure`], avoiding per-node
 	/// `Arc` closure allocations.
 	pub fn set_measured(&mut self, node: NodeId, measured: bool) {
-		self.nodes[node.0].has_external_measure = measured;
-		self.nodes[node.0].measure_cache.clear();
+		self.nodes[node.index()].has_external_measure = measured;
+		self.nodes[node.index()].measure_cache.clear();
 		self.mark_dirty(node);
 	}
 
 	/// Clears `node`'s cached intrinsic measurements and marks it dirty.
 	pub fn clear_measure_cache(&mut self, node: NodeId) {
-		self.nodes[node.0].measure_cache.clear();
+		self.nodes[node.index()].measure_cache.clear();
 		self.mark_dirty(node);
 	}
 
 	/// Returns `true` when the node still needs layout.
 	pub fn is_dirty(&self, node: NodeId) -> bool {
-		self.nodes[node.0].dirty
+		self.nodes[node.index()].dirty
 	}
 
 	/// Runs layout from `root` with the given available space.
@@ -759,7 +874,7 @@ impl Yoga {
 	}
 
 	fn filling_width(&self, root: NodeId, available: Size<AvailableSpace>) -> Option<f32> {
-		let style = &self.nodes[root.0].style;
+		let style = &self.nodes[root.index()].style;
 
 		match available.width {
 			AvailableSpace::Definite(width) if style.width.is_auto() => {
@@ -789,32 +904,35 @@ impl Yoga {
 		// Boundaries dirtied from inside: their ancestors stayed clean, so the
 		// pass above did not reach them. One the pass did reach is clean now.
 		for (node, ctx) in std::mem::take(&mut self.pending) {
-			self.nodes[node.0].queued = false;
+			if !self.is_alive(node) {
+				continue;
+			}
+			self.nodes[node.index()].queued = false;
 
-			if self.nodes[node.0].dirty {
+			if self.nodes[node.index()].dirty {
 				self.layout_node(node, ctx, RunMode::Commit, external);
 				// Mark ancestors so a frame walk starting at `root` knows a
 				// boundary inside them laid out during this pass.
-				let mut ancestor = self.nodes[node.0].parent;
+				let mut ancestor = self.nodes[node.index()].parent;
 
 				while let Some(id) = ancestor {
-					if self.nodes[id.0].subtree_pass == pass {
+					if self.nodes[id.index()].subtree_pass == pass {
 						break;
 					}
 
-					self.nodes[id.0].subtree_pass = pass;
-					ancestor = self.nodes[id.0].parent;
+					self.nodes[id.index()].subtree_pass = pass;
+					ancestor = self.nodes[id.index()].parent;
 				}
 			}
 		}
 
 		// Laying out a subtree on its own rewrites sizes its ancestors' last
 		// runs positioned, so those runs no longer describe the tree.
-		let mut ancestor = self.nodes[root.0].parent;
+		let mut ancestor = self.nodes[root.index()].parent;
 
 		while let Some(id) = ancestor {
-			self.nodes[id.0].layout_cache.committed = None;
-			ancestor = self.nodes[id.0].parent;
+			self.nodes[id.index()].layout_cache.committed = None;
+			ancestor = self.nodes[id.index()].parent;
 		}
 	}
 
@@ -827,13 +945,13 @@ impl Yoga {
 	/// Whether `node` or any descendant ran layout during `pass`.
 	#[inline]
 	pub fn subtree_changed_in(&self, node: NodeId, pass: u64) -> bool {
-		self.nodes[node.0].subtree_pass == pass
+		self.nodes[node.index()].subtree_pass == pass
 	}
 
 	/// The computed layout of a node.
 	#[inline]
 	pub fn layout(&self, node: NodeId) -> &Layout {
-		&self.nodes[node.0].layout
+		&self.nodes[node.index()].layout
 	}
 
 	/// Runs the node's measurement function through the cache.
@@ -843,25 +961,27 @@ impl Yoga {
 		available: Size<AvailableSpace>,
 		external: &mut ExternalMeasure<'_>,
 	) -> Size<f32> {
-		if let Some(size) = self.nodes[node.0].measure_cache.get(available) {
+		if let Some(size) = self.nodes[node.index()].measure_cache.get(available) {
 			return size;
 		}
 
-		let output = if self.nodes[node.0].has_external_measure {
+		let output = if self.nodes[node.index()].has_external_measure {
 			external
 				.as_deref_mut()
 				.expect("external measure callback must be provided for set_measured nodes")(
 				node, available
 			)
 		} else {
-			let measure = self.nodes[node.0]
+			let measure = self.nodes[node.index()]
 				.measure
 				.clone()
 				.expect("measure called on a node without a measure function");
 			measure(available)
 		};
 		let output = Size::new(output.width.max(0.0), output.height.max(0.0));
-		self.nodes[node.0].measure_cache.insert(available, output);
+		self.nodes[node.index()]
+			.measure_cache
+			.insert(available, output);
 		output
 	}
 
@@ -880,14 +1000,14 @@ impl Yoga {
 
 		let has_contents = children
 			.iter()
-			.any(|&child| self.nodes[child.0].style.display == Display::Contents);
+			.any(|&child| self.nodes[child.index()].style.display == Display::Contents);
 
 		if !has_contents {
 			let mut flow = Vec::with_capacity(children.len());
 			let mut absolute = Vec::new();
 
 			for &child in children {
-				let style = &self.nodes[child.0].style;
+				let style = &self.nodes[child.index()].style;
 
 				if style.display == Display::None {
 					continue;
@@ -1353,7 +1473,7 @@ mod boundary_tests {
 	fn relabel(yoga: &mut Yoga, label: &Label, width: u32) {
 		label.width.store(width, Ordering::Relaxed);
 		// What a text change does: the measured content is stale.
-		yoga.set_measure_func(label.node, yoga.nodes[label.node.0].measure.clone());
+		yoga.set_measure_func(label.node, yoga.nodes[label.node.index()].measure.clone());
 	}
 
 	const SPACE: Size<AvailableSpace> = Size::new(
@@ -1668,5 +1788,48 @@ mod boundary_tests {
 				BoxMetrics::new(&percent, basis)
 			);
 		}
+	}
+
+	#[test]
+	fn freed_node_slots_are_recycled_with_incremented_generations() {
+		let mut yoga = Yoga::new();
+		let first = yoga.create_node();
+		assert_eq!(first.index(), 0);
+		assert_eq!(first.generation(), 0);
+		assert!(yoga.is_alive(first));
+		assert_eq!(yoga.live_node_count(), 1);
+		assert_eq!(yoga.slot_count(), 1);
+
+		assert!(yoga.free_node(first));
+		assert!(!yoga.is_alive(first));
+		assert!(!yoga.free_node(first), "double free must be a no-op");
+		assert_eq!(yoga.live_node_count(), 0);
+		assert_eq!(yoga.free_slot_count(), 1);
+
+		let recycled = yoga.create_node();
+		assert_eq!(recycled.index(), 0);
+		assert_eq!(recycled.generation(), 1);
+		assert_ne!(first, recycled);
+		assert!(yoga.is_alive(recycled));
+		assert!(
+			!yoga.is_alive(first),
+			"stale handle must never alias recycled slot"
+		);
+		assert_eq!(yoga.slot_count(), 1);
+		assert_eq!(yoga.live_node_count(), 1);
+	}
+
+	#[test]
+	fn sustained_alloc_free_cycles_keep_arena_slots_constant() {
+		let mut yoga = Yoga::new();
+		for generation in 0..100_000u32 {
+			let id = yoga.create_node();
+			assert_eq!(id.index(), 0);
+			assert_eq!(id.generation(), generation);
+			assert!(yoga.free_node(id));
+		}
+		assert_eq!(yoga.slot_count(), 1);
+		assert_eq!(yoga.live_node_count(), 0);
+		assert_eq!(yoga.free_slot_count(), 1);
 	}
 }

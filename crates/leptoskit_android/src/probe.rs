@@ -471,9 +471,16 @@ pub extern "system" fn Java_dev_leptoskit_widgets_ProbeActivity_nativeMount(
 					NativeEvent::Scroll { .. } => state.events[7] += 1,
 					NativeEvent::PressIn => state.events[8] += 1,
 					NativeEvent::PressOut => state.events[9] += 1,
-					// Android widgets deliver no key presses yet, and the
-					// fixture has no overlay to dismiss.
-					NativeEvent::Key(_) | NativeEvent::Dismiss => {}
+					// Android probe fixture tracks core control events; other
+					// interaction events are delivered through the shared surface.
+					NativeEvent::Key(_)
+					| NativeEvent::Dismiss
+					| NativeEvent::Pointer(_)
+					| NativeEvent::Hover { .. }
+					| NativeEvent::Wheel(_)
+					| NativeEvent::ContextMenu { .. }
+					| NativeEvent::Layout(_)
+					| NativeEvent::Gesture(_) => {}
 				}
 			}
 			match event {

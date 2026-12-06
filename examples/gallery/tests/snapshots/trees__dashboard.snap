@@ -2,204 +2,204 @@
 source: examples/gallery/tests/trees.rs
 expression: "lines.join(\"\\n\")"
 ---
-View [h-full lg:flex-row lg:items-stretch lg:overflow-hidden overflow-scroll w-full] #a2e84b7bc657
-  View [flex-col gap-0.5 hidden lg:flex pb-safe-offset-6 pt-safe-offset-6 px-3 w-[236px]] #d8898b660b3c
-    View [flex-row gap-3 items-center pb-3 px-3] #96a987b3d807
-      View [h-7 items-center justify-center rounded-[8px] w-7] #49dfc3170f43
-        Text "H" [font-bold text-[15px]] #a6cf3c0ca49b
-      Text "Harmattan" [font-bold text-[17px]] #ae715784bab2
-    View [pb-2 pt-4 px-3] #35e2260c63a5
-      Text "STORE" #eea111beaddb
-    View [flex-row gap-3 h-9 items-center px-3 py-0 rounded-[8px]] #81f4800ce298
-      View [h-4 rounded-[4px] w-4] #6f3a9b7e27ab
-      Text "Overview" #2d63b297cd52
-    View [flex-row gap-3 h-9 items-center px-3 py-0 rounded-[8px]] #ee4dcf199029
-      View [h-4 rounded-[4px] w-4] #6e8db9ca26d5
-      Text "Orders" #399b09d938a1
-    View [flex-row gap-3 h-9 items-center px-3 py-0 rounded-[8px]] #ee4dcf199029
-      View [h-4 rounded-[4px] w-4] #6e8db9ca26d5
-      Text "Products" #2c12693f1c68
-    View [flex-row gap-3 h-9 items-center px-3 py-0 rounded-[8px]] #ee4dcf199029
-      View [h-4 rounded-[4px] w-4] #6e8db9ca26d5
-      Text "Customers" #16ee9ccce993
-    View [pb-2 pt-4 px-3] #35e2260c63a5
-      Text "INSIGHTS" #8078ba75ad19
-    View [flex-row gap-3 h-9 items-center px-3 py-0 rounded-[8px]] #ee4dcf199029
-      View [h-4 rounded-[4px] w-4] #6e8db9ca26d5
-      Text "Analytics" #5e57f53081bf
-    View [flex-row gap-3 h-9 items-center px-3 py-0 rounded-[8px]] #ee4dcf199029
-      View [h-4 rounded-[4px] w-4] #6e8db9ca26d5
-      Text "Reports" #542e5ac248d9
-    View [flex-1] #2da8315ca2f8
-    View [flex-col gap-2 p-4 rounded-[12px]] #cc00333ae246
-      Text "Free plan" #ba6dfaf35df2
-      Text "2,400 of 3,000 orders used this month." #f0be943eea3e
-      View [h-1.5 rounded-[3px]] #cd9fc1fc22f9
-        View [h-full rounded-[3px] w-[80%]] #d7505350f18a
-    View [flex-row gap-3 items-center pt-4 px-2] #aa52e835ce1f
-      Image [h-[34px] rounded-[17px] w-[34px]] #4492f9e69bce
-      View [flex-col gap-0.5] #f905872bcfa9
-        Text "Efua Mensah" #f1301dc16596
-        Text "efua@harmattan.example" #4618ae81eda2
-  View [flex-col gap-6 lg:flex-1 lg:pb-safe-offset-8 lg:pt-safe-offset-8 lg:px-10 pb-safe-offset-6 pt-safe-offset-4 px-4] #711e0cf5334d
-    View [flex-row flex-wrap gap-3 items-center] #e1eb69af20e4
-      View [basis-64 flex-col gap-1 grow min-w-0 shrink] #3cbd524b8c61
-        Text "Overview" [font-bold text-[28px]] #6c7f8c2b16d9
-        Text "Tuesday, 20 October · Store performance across every channel" #eb085b88929a
-      View [flex-row items-center p-0.5 rounded-[9px]] #56fd699cfe19
-        Button "7 days" [h-[30px] px-3 py-0 rounded-[7px]] #8311ca7c0cee
-        Button "30 days" [h-[30px] px-3 py-0 rounded-[7px]] #efa06b111b90
-        Button "12 months" [h-[30px] px-3 py-0 rounded-[7px]] #baad7cb87a77
-      Button "Export" [h-9 px-4 py-0 rounded-[9px]] #9f7525189385
-    View [gap-4 grid grid-cols-2 lg:grid-cols-4] #c609c68c2d68
-      View [flex-col gap-2 p-5 rounded-[14px]] #58e31cf502b7
-        Text "Revenue" #b7c6593e5a91
-        Text "$92,418" [font-bold text-[28px]] #2616174b5dac
-        View [flex-row flex-wrap gap-2 items-center] #689a4763dbae
-          View [px-2 py-0.5 rounded-[10px]] #4d7d57e66e53
-            Text "+12.4%" [font-semibold text-[12px]] #9c3a6bbefde5
-          Text "vs last week" #76c1a873e538
-      View [flex-col gap-2 p-5 rounded-[14px]] #58e31cf502b7
-        Text "Orders" #c673b75b7311
-        Text "1,864" [font-bold text-[28px]] #729d50186aa5
-        View [flex-row flex-wrap gap-2 items-center] #689a4763dbae
-          View [px-2 py-0.5 rounded-[10px]] #4d7d57e66e53
-            Text "+8.1%" [font-semibold text-[12px]] #6295effb1a1f
-          Text "vs last week" #76c1a873e538
-      View [flex-col gap-2 p-5 rounded-[14px]] #58e31cf502b7
-        Text "Average order" #c4da60f0c7e1
-        Text "$49.58" [font-bold text-[28px]] #a558019948c4
-        View [flex-row flex-wrap gap-2 items-center] #689a4763dbae
-          View [px-2 py-0.5 rounded-[10px]] #4d7d57e66e53
-            Text "+3.9%" [font-semibold text-[12px]] #da7aa94c6e24
-          Text "vs last week" #76c1a873e538
-      View [flex-col gap-2 p-5 rounded-[14px]] #58e31cf502b7
-        Text "Refund rate" #6bf6d0ba2dfb
-        Text "2.1%" [font-bold text-[28px]] #ba3dfb6d719a
-        View [flex-row flex-wrap gap-2 items-center] #689a4763dbae
-          View [px-2 py-0.5 rounded-[10px]] #6de2a402fdad
-            Text "−0.6%" [font-semibold text-[12px]] #37c50f23a7e9
-          Text "vs last week" #76c1a873e538
-    View [flex-col gap-4 items-stretch lg:flex-1 lg:flex-row] #56f2eefa8de7
-      View [flex-col gap-6 h-80 lg:flex-1 lg:h-auto p-5 rounded-[14px]] #22a1e821c6eb
-        View [flex-row flex-wrap gap-3 items-start] #07a16ecde99b
-          View [basis-48 flex-col gap-1 grow min-w-0 shrink] #07c3dcdeee08
-            Text "Revenue" #25df5ec92489
-            View [flex-row flex-wrap gap-2 items-center] #689a4763dbae
-              Text "$735,210" [font-bold text-[22px]] #38b9f627fc58
-              View [px-2 py-0.5 rounded-[10px]] #4d7d57e66e53
-                Text "+18.2%" [font-semibold text-[12px]] #c88787e05da6
-          View [flex-row gap-4 items-center] #4398de6e30db
-            View [flex-row gap-1.5 items-center] #ed7a67d038f1
-              View #2eaa5809e013
-              Text "This month" #629a256478b7
-            View [flex-row gap-1.5 items-center] #ed7a67d038f1
-              View #608866522598
-              Text "Previous" #4e55e0475473
-        View [flex-1 flex-row gap-1 items-stretch lg:gap-2] #114fd793f777
-          View [flex-1 flex-col gap-2 items-center] #81314e8c3164
-            View [flex-1 flex-col justify-end w-full] #7f1552a2bfb5
-              View [rounded-[6px]] #4f93f3d3e79c
-            Text "N" [lg:hidden] #1023e2a17bd5
-            Text "Nov" [hidden lg:flex] #597d3e3d0bf9
-          View [flex-1 flex-col gap-2 items-center] #81314e8c3164
-            View [flex-1 flex-col justify-end w-full] #7f1552a2bfb5
-              View [rounded-[6px]] #d15ff7d7dc28
-            Text "D" [lg:hidden] #9b2c3e6f458e
-            Text "Dec" [hidden lg:flex] #96c5924150ba
-          View [flex-1 flex-col gap-2 items-center] #81314e8c3164
-            View [flex-1 flex-col justify-end w-full] #7f1552a2bfb5
-              View [rounded-[6px]] #b1b445d5ae33
-            Text "J" [lg:hidden] #3311d1b18a53
-            Text "Jan" [hidden lg:flex] #231706d10c49
-          View [flex-1 flex-col gap-2 items-center] #81314e8c3164
-            View [flex-1 flex-col justify-end w-full] #7f1552a2bfb5
-              View [rounded-[6px]] #eb4dc806347d
-            Text "F" [lg:hidden] #d18e42a81032
-            Text "Feb" [hidden lg:flex] #dedc754f1f0e
-          View [flex-1 flex-col gap-2 items-center] #81314e8c3164
-            View [flex-1 flex-col justify-end w-full] #7f1552a2bfb5
-              View [rounded-[6px]] #6816120d8ed6
-            Text "M" [lg:hidden] #3c08813269a0
-            Text "Mar" [hidden lg:flex] #dce42b8c330e
-          View [flex-1 flex-col gap-2 items-center] #81314e8c3164
-            View [flex-1 flex-col justify-end w-full] #7f1552a2bfb5
-              View [rounded-[6px]] #e3bec6eb5f84
-            Text "A" [lg:hidden] #6b89fe06743b
-            Text "Apr" [hidden lg:flex] #7f2226cd4298
-          View [flex-1 flex-col gap-2 items-center] #81314e8c3164
-            View [flex-1 flex-col justify-end w-full] #7f1552a2bfb5
-              View [rounded-[6px]] #70252b2c7b6c
-            Text "M" [lg:hidden] #3c08813269a0
-            Text "May" [hidden lg:flex] #5b9577e4d0c6
-          View [flex-1 flex-col gap-2 items-center] #81314e8c3164
-            View [flex-1 flex-col justify-end w-full] #7f1552a2bfb5
-              View [rounded-[6px]] #7479cfbc9f07
-            Text "J" [lg:hidden] #3311d1b18a53
-            Text "Jun" [hidden lg:flex] #1a6af302d807
-          View [flex-1 flex-col gap-2 items-center] #81314e8c3164
-            View [flex-1 flex-col justify-end w-full] #7f1552a2bfb5
-              View [rounded-[6px]] #afa3b97b0b06
-            Text "J" [lg:hidden] #3311d1b18a53
-            Text "Jul" [hidden lg:flex] #ef4c3911ce24
-          View [flex-1 flex-col gap-2 items-center] #81314e8c3164
-            View [flex-1 flex-col justify-end w-full] #7f1552a2bfb5
-              View [rounded-[6px]] #8a47bc90e241
-            Text "A" [lg:hidden] #6b89fe06743b
-            Text "Aug" [hidden lg:flex] #f3d08471d9b7
-          View [flex-1 flex-col gap-2 items-center] #81314e8c3164
-            View [flex-1 flex-col justify-end w-full] #7f1552a2bfb5
-              View [rounded-[6px]] #969db02c0ba4
-            Text "S" [lg:hidden] #623cf0003e09
-            Text "Sep" [hidden lg:flex] #c052760885c0
-          View [flex-1 flex-col gap-2 items-center] #81314e8c3164
-            View [flex-1 flex-col justify-end w-full] #7f1552a2bfb5
-              View [rounded-[6px]] #32c78b26aa33
-            Text "O" [lg:hidden] #d5e8604c83ea
-            Text "Oct" [hidden lg:flex] #29d41844aeb4
-      View [flex-col gap-4 lg:w-80 p-5 rounded-[14px] w-full] #e3d031791681
-        View [flex-row items-center justify-between] #e4fd33cf6713
-          Text "Top products" #9a523d2c1eec
-          Text "View all" #a8b861d503cf
-        View [flex-row gap-3 items-center] #0fff541a17d7
-          Image [h-10 rounded-[8px] w-10] #e93faa425dfa
-          View [flex-1 flex-col gap-0.5] #8c70132a92d3
-            Text "Linen field jacket" #9c9cd66f8e0b
-            Text "Outerwear" #6a7021b62ec4
-          Text "$48,210" [text-end] #839799732fdf
-        View [flex-row gap-3 items-center] #0fff541a17d7
-          Image [h-10 rounded-[8px] w-10] #abc74a397a3c
-          View [flex-1 flex-col gap-0.5] #8c70132a92d3
-            Text "Clay pour-over set" #2226798765ec
-            Text "Kitchen" #3f16500b4f86
-          Text "$36,940" [text-end] #cef831c2c723
-        View [flex-row gap-3 items-center] #0fff541a17d7
-          Image [h-10 rounded-[8px] w-10] #0eb521dc87de
-          View [flex-1 flex-col gap-0.5] #8c70132a92d3
-            Text "Kente weekender" #a4beb2029fef
-            Text "Bags" #3ed63d34559e
-          Text "$29,115" [text-end] #112c517f7782
-        View [flex-row gap-3 items-center] #0fff541a17d7
-          Image [h-10 rounded-[8px] w-10] #2e8960b27e59
-          View [flex-1 flex-col gap-0.5] #8c70132a92d3
-            Text "Shea wax candle" #2be918a46673
-            Text "Home" #e1ca653e96fa
-          Text "$21,780" [text-end] #1e1df48ae7c3
-        View [flex-row gap-3 items-center] #0fff541a17d7
-          Image [h-10 rounded-[8px] w-10] #2b41ac9f22a6
-          View [flex-1 flex-col gap-0.5] #8c70132a92d3
-            Text "Indigo throw" #21a09d48a670
-            Text "Home" #e1ca653e96fa
-          Text "$18,402" [text-end] #6e365d948a80
-        View [flex-row gap-3 items-center] #0fff541a17d7
-          Image [h-10 rounded-[8px] w-10] #4ebee10611f0
-          View [flex-1 flex-col gap-0.5] #8c70132a92d3
-            Text "Brass desk lamp" #70f0445552db
-            Text "Lighting" #9d4dd4d7b6b2
-          Text "$15,960" [text-end] #45ca34bac412
-        View [flex-row gap-3 items-center] #0fff541a17d7
-          Image [h-10 rounded-[8px] w-10] #3a860e22fd74
-          View [flex-1 flex-col gap-0.5] #8c70132a92d3
-            Text "Raffia market tote" #c4405260d999
-            Text "Bags" #3ed63d34559e
-          Text "$12,337" [text-end] #8dc7f4d49c9f
+View [h-full lg:flex-row lg:items-stretch lg:overflow-hidden overflow-scroll w-full] #e1e8ef6b977c
+  View [flex-col gap-0.5 hidden lg:flex pb-safe-offset-6 pt-safe-offset-6 px-3 w-[236px]] #25a37c1b279f
+    View [flex-row gap-3 items-center pb-3 px-3] #f308fb5a184e
+      View [h-7 items-center justify-center rounded-[8px] w-7] #8efeb1f081fc
+        Text "H" [font-bold text-[15px]] #570d86000afa
+      Text "Harmattan" [font-bold text-[17px]] #a615733a5499
+    View [pb-2 pt-4 px-3] #8d80c5166e61
+      Text "STORE" #9df2a5f5fa73
+    View [flex-row gap-3 h-9 items-center px-3 py-0 rounded-[8px]] #ae4ee7c08d3f
+      View [h-4 rounded-[4px] w-4] #2b43f97777f6
+      Text "Overview" #25cb3bc9296c
+    View [flex-row gap-3 h-9 items-center px-3 py-0 rounded-[8px]] #3d599085e939
+      View [h-4 rounded-[4px] w-4] #da95fb5906ca
+      Text "Orders" #8f4fcfb01929
+    View [flex-row gap-3 h-9 items-center px-3 py-0 rounded-[8px]] #3d599085e939
+      View [h-4 rounded-[4px] w-4] #da95fb5906ca
+      Text "Products" #b67a099b3e19
+    View [flex-row gap-3 h-9 items-center px-3 py-0 rounded-[8px]] #3d599085e939
+      View [h-4 rounded-[4px] w-4] #da95fb5906ca
+      Text "Customers" #45c3b58e99e5
+    View [pb-2 pt-4 px-3] #8d80c5166e61
+      Text "INSIGHTS" #9dad9875bb1a
+    View [flex-row gap-3 h-9 items-center px-3 py-0 rounded-[8px]] #3d599085e939
+      View [h-4 rounded-[4px] w-4] #da95fb5906ca
+      Text "Analytics" #ee31ae021bc0
+    View [flex-row gap-3 h-9 items-center px-3 py-0 rounded-[8px]] #3d599085e939
+      View [h-4 rounded-[4px] w-4] #da95fb5906ca
+      Text "Reports" #989d9c5df2ad
+    View [flex-1] #8c7e957d1880
+    View [flex-col gap-2 p-4 rounded-[12px]] #f308c92b530f
+      Text "Free plan" #4e20e1ee58d4
+      Text "2,400 of 3,000 orders used this month." #b5c9a09782b6
+      View [h-1.5 rounded-[3px]] #e548dc667208
+        View [h-full rounded-[3px] w-[80%]] #90495cb493ca
+    View [flex-row gap-3 items-center pt-4 px-2] #7efec689171e
+      Image [h-[34px] rounded-[17px] w-[34px]] #1541f30f04d1
+      View [flex-col gap-0.5] #d738673e218f
+        Text "Efua Mensah" #a71e3f99a564
+        Text "efua@harmattan.example" #bfea0c80e759
+  View [flex-col gap-6 lg:flex-1 lg:pb-safe-offset-8 lg:pt-safe-offset-8 lg:px-10 pb-safe-offset-6 pt-safe-offset-4 px-4] #360f48815aab
+    View [flex-row flex-wrap gap-3 items-center] #f8159e0e7c7e
+      View [basis-64 flex-col gap-1 grow min-w-0 shrink] #00873cfb6a21
+        Text "Overview" [font-bold text-[28px]] #5f7c81dfbf34
+        Text "Tuesday, 20 October · Store performance across every channel" #5a609fa5397d
+      View [flex-row items-center p-0.5 rounded-[9px]] #1d47e7b9d463
+        Button "7 days" [h-[30px] px-3 py-0 rounded-[7px]] #c817282d7d24
+        Button "30 days" [h-[30px] px-3 py-0 rounded-[7px]] #65e183210e0e
+        Button "12 months" [h-[30px] px-3 py-0 rounded-[7px]] #131c55028598
+      Button "Export" [h-9 px-4 py-0 rounded-[9px]] #a71d23b7fa5b
+    View [gap-4 grid grid-cols-2 lg:grid-cols-4] #870ba7cde163
+      View [flex-col gap-2 p-5 rounded-[14px]] #d71793f61339
+        Text "Revenue" #f095e00b60f7
+        Text "$92,418" [font-bold text-[28px]] #f331b57398a9
+        View [flex-row flex-wrap gap-2 items-center] #f74f8082e295
+          View [px-2 py-0.5 rounded-[10px]] #0eea354b9563
+            Text "+12.4%" [font-semibold text-[12px]] #de458bdc496c
+          Text "vs last week" #4ecdbb68f800
+      View [flex-col gap-2 p-5 rounded-[14px]] #d71793f61339
+        Text "Orders" #d6a4440d07cc
+        Text "1,864" [font-bold text-[28px]] #5ce0f3d2b407
+        View [flex-row flex-wrap gap-2 items-center] #f74f8082e295
+          View [px-2 py-0.5 rounded-[10px]] #0eea354b9563
+            Text "+8.1%" [font-semibold text-[12px]] #b420052bb790
+          Text "vs last week" #4ecdbb68f800
+      View [flex-col gap-2 p-5 rounded-[14px]] #d71793f61339
+        Text "Average order" #998a256b6d8a
+        Text "$49.58" [font-bold text-[28px]] #0b1945418d96
+        View [flex-row flex-wrap gap-2 items-center] #f74f8082e295
+          View [px-2 py-0.5 rounded-[10px]] #0eea354b9563
+            Text "+3.9%" [font-semibold text-[12px]] #b84e435bd5da
+          Text "vs last week" #4ecdbb68f800
+      View [flex-col gap-2 p-5 rounded-[14px]] #d71793f61339
+        Text "Refund rate" #e8d0502df623
+        Text "2.1%" [font-bold text-[28px]] #3bb103c5482c
+        View [flex-row flex-wrap gap-2 items-center] #f74f8082e295
+          View [px-2 py-0.5 rounded-[10px]] #29a44190ac73
+            Text "−0.6%" [font-semibold text-[12px]] #ebfa3d57d0fb
+          Text "vs last week" #4ecdbb68f800
+    View [flex-col gap-4 items-stretch lg:flex-1 lg:flex-row] #97cfb72541b1
+      View [flex-col gap-6 h-80 lg:flex-1 lg:h-auto p-5 rounded-[14px]] #ed54c147ab66
+        View [flex-row flex-wrap gap-3 items-start] #26790cfd1c6b
+          View [basis-48 flex-col gap-1 grow min-w-0 shrink] #cae568658a91
+            Text "Revenue" #f38ef4fb210e
+            View [flex-row flex-wrap gap-2 items-center] #f74f8082e295
+              Text "$735,210" [font-bold text-[22px]] #dec571231f55
+              View [px-2 py-0.5 rounded-[10px]] #0eea354b9563
+                Text "+18.2%" [font-semibold text-[12px]] #fbfe00ffe178
+          View [flex-row gap-4 items-center] #b423d5c0a200
+            View [flex-row gap-1.5 items-center] #56b67ae52101
+              View #a89093e0e783
+              Text "This month" #d07223654818
+            View [flex-row gap-1.5 items-center] #56b67ae52101
+              View #a9ec5e45f40a
+              Text "Previous" #a022eb2a927a
+        View [flex-1 flex-row gap-1 items-stretch lg:gap-2] #675f284961ec
+          View [flex-1 flex-col gap-2 items-center] #fd387776bacf
+            View [flex-1 flex-col justify-end w-full] #e3e39c25ae07
+              View [rounded-[6px]] #be0cb4722ad6
+            Text "N" [lg:hidden] #643bb2200f1a
+            Text "Nov" [hidden lg:flex] #a515bf2f5fcf
+          View [flex-1 flex-col gap-2 items-center] #fd387776bacf
+            View [flex-1 flex-col justify-end w-full] #e3e39c25ae07
+              View [rounded-[6px]] #06a469a193e0
+            Text "D" [lg:hidden] #51cc5ae7b996
+            Text "Dec" [hidden lg:flex] #85cf6391dc40
+          View [flex-1 flex-col gap-2 items-center] #fd387776bacf
+            View [flex-1 flex-col justify-end w-full] #e3e39c25ae07
+              View [rounded-[6px]] #f86f63ab4dee
+            Text "J" [lg:hidden] #ab28e41ee61f
+            Text "Jan" [hidden lg:flex] #6797cbb1ea04
+          View [flex-1 flex-col gap-2 items-center] #fd387776bacf
+            View [flex-1 flex-col justify-end w-full] #e3e39c25ae07
+              View [rounded-[6px]] #a908b81f1f51
+            Text "F" [lg:hidden] #3a8666e3051e
+            Text "Feb" [hidden lg:flex] #b76d0b9c894f
+          View [flex-1 flex-col gap-2 items-center] #fd387776bacf
+            View [flex-1 flex-col justify-end w-full] #e3e39c25ae07
+              View [rounded-[6px]] #0a0c67b17456
+            Text "M" [lg:hidden] #be1f06838ac1
+            Text "Mar" [hidden lg:flex] #5c3ac09b75c5
+          View [flex-1 flex-col gap-2 items-center] #fd387776bacf
+            View [flex-1 flex-col justify-end w-full] #e3e39c25ae07
+              View [rounded-[6px]] #99d5b54602e7
+            Text "A" [lg:hidden] #3cf38779d980
+            Text "Apr" [hidden lg:flex] #69ee037a4811
+          View [flex-1 flex-col gap-2 items-center] #fd387776bacf
+            View [flex-1 flex-col justify-end w-full] #e3e39c25ae07
+              View [rounded-[6px]] #e01f2291d446
+            Text "M" [lg:hidden] #be1f06838ac1
+            Text "May" [hidden lg:flex] #4aebdf9a1a4d
+          View [flex-1 flex-col gap-2 items-center] #fd387776bacf
+            View [flex-1 flex-col justify-end w-full] #e3e39c25ae07
+              View [rounded-[6px]] #464d349e4d6c
+            Text "J" [lg:hidden] #ab28e41ee61f
+            Text "Jun" [hidden lg:flex] #9b72663cca7d
+          View [flex-1 flex-col gap-2 items-center] #fd387776bacf
+            View [flex-1 flex-col justify-end w-full] #e3e39c25ae07
+              View [rounded-[6px]] #dabedb3d1f71
+            Text "J" [lg:hidden] #ab28e41ee61f
+            Text "Jul" [hidden lg:flex] #9dc6e068ce12
+          View [flex-1 flex-col gap-2 items-center] #fd387776bacf
+            View [flex-1 flex-col justify-end w-full] #e3e39c25ae07
+              View [rounded-[6px]] #5fe29654c486
+            Text "A" [lg:hidden] #3cf38779d980
+            Text "Aug" [hidden lg:flex] #104d1df40181
+          View [flex-1 flex-col gap-2 items-center] #fd387776bacf
+            View [flex-1 flex-col justify-end w-full] #e3e39c25ae07
+              View [rounded-[6px]] #0fff21a0523c
+            Text "S" [lg:hidden] #17ca15eb3b9c
+            Text "Sep" [hidden lg:flex] #6be52d314a03
+          View [flex-1 flex-col gap-2 items-center] #fd387776bacf
+            View [flex-1 flex-col justify-end w-full] #e3e39c25ae07
+              View [rounded-[6px]] #6b6b31fbd8be
+            Text "O" [lg:hidden] #4a3f80a391d6
+            Text "Oct" [hidden lg:flex] #ec1311b6ae67
+      View [flex-col gap-4 lg:w-80 p-5 rounded-[14px] w-full] #5f9e8d751b0d
+        View [flex-row items-center justify-between] #a4ecdf1a72a7
+          Text "Top products" #9a6c2c3c3dee
+          Text "View all" #ba54bed1acfc
+        View [flex-row gap-3 items-center] #a88960491065
+          Image [h-10 rounded-[8px] w-10] #48948a6aa9e1
+          View [flex-1 flex-col gap-0.5] #e79a41a61e98
+            Text "Linen field jacket" #54ecca07b229
+            Text "Outerwear" #5b7120a3e188
+          Text "$48,210" [text-end] #2f574fc63d9f
+        View [flex-row gap-3 items-center] #a88960491065
+          Image [h-10 rounded-[8px] w-10] #4fc3da408be3
+          View [flex-1 flex-col gap-0.5] #e79a41a61e98
+            Text "Clay pour-over set" #b83e14da5626
+            Text "Kitchen" #1db81aabda2e
+          Text "$36,940" [text-end] #bcdedcf4cc0a
+        View [flex-row gap-3 items-center] #a88960491065
+          Image [h-10 rounded-[8px] w-10] #8ecb723bee0c
+          View [flex-1 flex-col gap-0.5] #e79a41a61e98
+            Text "Kente weekender" #b52745722965
+            Text "Bags" #0a6b58b5d275
+          Text "$29,115" [text-end] #4a4b00358c57
+        View [flex-row gap-3 items-center] #a88960491065
+          Image [h-10 rounded-[8px] w-10] #ccfc8342add6
+          View [flex-1 flex-col gap-0.5] #e79a41a61e98
+            Text "Shea wax candle" #2bd342531ae6
+            Text "Home" #c61eb05a3952
+          Text "$21,780" [text-end] #faf769573de7
+        View [flex-row gap-3 items-center] #a88960491065
+          Image [h-10 rounded-[8px] w-10] #3476e9cd18fa
+          View [flex-1 flex-col gap-0.5] #e79a41a61e98
+            Text "Indigo throw" #bf7c0518c8a0
+            Text "Home" #c61eb05a3952
+          Text "$18,402" [text-end] #5d1bae976959
+        View [flex-row gap-3 items-center] #a88960491065
+          Image [h-10 rounded-[8px] w-10] #f8da5fa6a69a
+          View [flex-1 flex-col gap-0.5] #e79a41a61e98
+            Text "Brass desk lamp" #597858b21d56
+            Text "Lighting" #fad7070d9b9f
+          Text "$15,960" [text-end] #4b0c39fbbd1b
+        View [flex-row gap-3 items-center] #a88960491065
+          Image [h-10 rounded-[8px] w-10] #d3acd43ca3d3
+          View [flex-1 flex-col gap-0.5] #e79a41a61e98
+            Text "Raffia market tote" #499005fe60fc
+            Text "Bags" #0a6b58b5d275
+          Text "$12,337" [text-end] #8de22ba1121b

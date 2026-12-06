@@ -60,9 +60,13 @@ use sha2::Sha256;
 /// their email domains and requests to join; format 19 their single
 /// sign-on connections; format 20 those connections' SAML settings;
 /// format 21 their directory sync, format 22 their setup links, format
-/// 23 their single sign-on's last test, and format 24 how a SAML identity
-/// provider takes sign-in requests.
-pub const GENERATION_FORMAT: u32 = 24;
+/// 23 their single sign-on's last test, format 24 how a SAML identity
+/// provider takes sign-in requests, format 25 their sign-in policies
+/// and the organization whose single sign-on signed each session in, and
+/// format 26 the name of whoever acted for the platform hosting the app
+/// on events and sessions, and the linked Cloud tables that export Stripe
+/// usage exactly once.
+pub const GENERATION_FORMAT: u32 = 26;
 
 /// `published` inside the generation directory.
 const FILE: &str = "published";

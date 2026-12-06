@@ -34,6 +34,7 @@ use leptoskit_cloud::operator::Waitlist;
 use leptoskit_cloud::operator::WaitlistEntrySummary;
 
 use super::account::date;
+use super::thousands;
 use crate::components::CommandBlock;
 use crate::components::ICON_BIN;
 use crate::components::IconTone;
@@ -268,30 +269,15 @@ pub fn refusal(error: &FnError, catalogue: &Catalogue) -> FormProblem {
 fn uses_problem() -> String {
 	format!(
 		"Uses are a whole number from 1 to {}.",
-		thousands(MAX_INVITE_USES)
+		thousands(u64::from(MAX_INVITE_USES))
 	)
 }
 
 fn expiry_problem() -> String {
 	format!(
 		"Days are a whole number from 1 to {}.",
-		thousands(MAX_INVITE_DAYS)
+		thousands(u64::from(MAX_INVITE_DAYS))
 	)
-}
-
-/// `10000` as `10,000`.
-fn thousands(number: u32) -> String {
-	let digits = number.to_string();
-	let mut out = String::new();
-
-	for (index, digit) in digits.chars().enumerate() {
-		if index > 0 && (digits.len() - index).is_multiple_of(3) {
-			out.push(',');
-		}
-		out.push(digit);
-	}
-
-	out
 }
 
 /// What's wrong with a note: one is needed when `required`, and it fits in

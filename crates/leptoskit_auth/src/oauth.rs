@@ -1227,6 +1227,40 @@ impl Providers {
 }
 
 impl Providers {
+	/// The payload of `token`, a JWS of the type `typ` that the OpenID
+	/// issuer `issuer` signed with a key its discovery document publishes.
+	/// `None` when it isn't one: malformed, another type, a key it doesn't
+	/// publish, or a signature that doesn't check out. An `Err` when the
+	/// issuer's keys couldn't be read.
+	#[cfg(feature = "platform")]
+	pub(crate) async fn issuer_signed(
+		&self,
+		issuer: &str,
+		token: &str,
+		typ: &str,
+	) -> Result<Option<Vec<u8>>> {
+		let Ok(jws) = parse_jws(token) else {
+			return Ok(None);
+		};
+
+		if jws.header.typ.as_deref() != Some(typ) {
+			return Ok(None);
+		}
+
+		let discovery = Provider::oidc("platform", "Platform", issuer, "platform", None)?;
+		let endpoints = self.endpoints(&discovery).await?;
+		let Some(uri) = endpoints.jwks_uri.as_deref() else {
+			return Ok(None);
+		};
+		let key = match self.key(uri, jws.header.kid.as_deref()).await {
+			Ok(key) => key,
+			Err(AuthError::Provider(_)) if jws.header.kid.is_some() => return Ok(None),
+			Err(error) => return Err(error),
+		};
+
+		Ok(verify_signature(&jws, &key).ok().map(|()| jws.payload))
+	}
+
 	/// Trades `refresh` for new tokens at `provider`. `None` when the
 	/// provider ended the grant (`invalid_grant`), so asking again won't
 	/// help.
@@ -1372,6 +1406,14 @@ struct JwsHeader {
 	alg: String,
 	#[serde(default)]
 	kid: Option<String>,
+	/// What kind of token it is, such as a platform's
+	/// [`PLATFORM_TOKEN_TYPE`](crate::PLATFORM_TOKEN_TYPE).
+	#[serde(default)]
+	#[cfg_attr(
+		not(feature = "platform"),
+		allow(dead_code, reason = "only platform tokens read it")
+	)]
+	typ: Option<String>,
 	#[serde(default)]
 	crit: Option<serde_json::Value>,
 }

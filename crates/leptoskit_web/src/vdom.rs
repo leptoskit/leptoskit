@@ -23,6 +23,7 @@ use leptoskit_native::SliderState;
 use leptoskit_native::TextSpan;
 use leptoskit_native::element::HandlerEntry;
 use leptoskit_native::memo::Shown;
+use leptoskit_native::reactive::Bindings;
 use leptoskit_yoga::Overflow;
 
 use crate::html::HtmlElement;
@@ -192,6 +193,8 @@ pub struct VElement {
 	pub is_root: bool,
 	/// Child virtual nodes in order.
 	pub children: Vec<VNode>,
+	/// Fine-grained reactive bindings subscribed directly by the DOM driver.
+	pub bindings: Option<Box<Bindings>>,
 	/// What `Element::memo` built this subtree from, and whether a later
 	/// render may keep it in place of building it again.
 	pub(crate) keepable: Option<Keepable>,
@@ -231,6 +234,7 @@ impl VElement {
 			slider: None,
 			is_root: false,
 			children: Vec::new(),
+			bindings: None,
 			keepable: None,
 		}
 	}
@@ -578,9 +582,7 @@ impl Inherited {
 /// an overlay.
 fn depends_on_tree(element: &Element) -> bool {
 	let props = &element.props;
-	let bindings = element.bindings();
-	bindings.text.is_some()
-		|| bindings.background.is_some()
+	!element.bindings().is_empty()
 		|| props.id.is_some()
 		|| props.focused == Some(true)
 		|| props.focus_request.is_some()
@@ -667,6 +669,8 @@ fn compile_element_node(
 	let base = styles::delta_for(&element, inherited.root);
 	let scrolls = element.kind == NativeKind::ScrollView
 		|| element.style.overflow == Overflow::Scroll
+		|| element.style.overflow_x == Some(Overflow::Scroll)
+		|| element.style.overflow_y == Some(Overflow::Scroll)
 		|| element.classes().may_scroll();
 	let styles_active = element.classes().active_class().is_some();
 	let motion = element
@@ -726,6 +730,7 @@ fn compile_element_node(
 
 	let element_key = element.element_key().map(|k| format!("{k:016x}"));
 	let memo_hash = element.memo_hash();
+	let bindings = (!element.bindings().is_empty()).then(|| Box::new(element.bindings().clone()));
 	let handlers: Option<Handlers> =
 		(!element.handlers().is_empty()).then(|| element.handlers().to_vec().into());
 	let owned_chain: Option<Vec<Handlers>> = handlers.as_ref().map(|current| {
@@ -794,6 +799,10 @@ fn compile_element_node(
 			| NativeKind::Checkbox
 			| NativeKind::Radio
 			| NativeKind::Slider
+			| NativeKind::Select
+			| NativeKind::NumberInput
+			| NativeKind::FileInput
+			| NativeKind::ColorPicker
 			| NativeKind::Modal
 			| NativeKind::Popover
 	);
@@ -835,13 +844,20 @@ fn compile_element_node(
 	);
 	let is_text_input = matches!(
 		kind,
-		NativeKind::TextInput | NativeKind::TextArea | NativeKind::PasswordInput
+		NativeKind::TextInput
+			| NativeKind::TextArea
+			| NativeKind::PasswordInput
+			| NativeKind::NumberInput
 	);
 
 	let mut content_nodes = Vec::new();
 	let mut input_text = String::new();
 	if is_text_input {
 		input_text = props.text.take().unwrap_or_default();
+	} else if kind == NativeKind::RichText {
+		// Web renders the sanitized HTML fragment via `props.rich_html()`;
+		// `props.text` carries the plain-text fallback for native/TUI hosts.
+		let _ = props.text.take();
 	} else if let Some(spans) = props
 		.rare
 		.get_mut_if_set()
@@ -870,6 +886,7 @@ fn compile_element_node(
 	out.attrs.reserve(4 + semantic_attrs.len());
 	out.key = element_key;
 	out.memo_hash = memo_hash;
+	out.bindings = bindings;
 	out.handlers = handlers;
 	out.control_chain = control_chain;
 	out.scroll_chain = scroll_chain;
@@ -923,7 +940,17 @@ fn compile_element_node(
 
 fn compile_span(span: TextSpan) -> VNode {
 	let style = styles::span_css(&span);
-	let mut el = VElement::new("span");
+	let safe_href = span
+		.href
+		.filter(|href| leptoskit_native::props::is_safe_href(href));
+	let mut el = if safe_href.is_some() {
+		VElement::new("a")
+	} else {
+		VElement::new("span")
+	};
+	if let Some(href) = safe_href {
+		el.set_attr("href", href);
+	}
 	if !style.is_empty() {
 		el.set_attr("style", style);
 	}
@@ -996,7 +1023,20 @@ fn build_typed_velement(
 		}
 		NativeKind::Pressable => {
 			if let Some(href) = href {
-				let new_tab = enabled && props.link_target() == LinkTarget::NewTab;
+				let target = enabled
+					.then(|| props.link_target_attr().map(str::to_owned))
+					.flatten();
+				let rel = if enabled {
+					if target.as_deref() == Some("_blank") {
+						Some(leptoskit_native::rich_text::merge_blank_rel(
+							props.link_rel(),
+						))
+					} else {
+						props.link_rel().map(str::to_owned)
+					}
+				} else {
+					None
+				};
 				let download = enabled
 					.then(|| props.download().map(str::to_owned))
 					.flatten();
@@ -1004,10 +1044,8 @@ fn build_typed_velement(
 				if enabled {
 					el.set_attr("href", href);
 				}
-				if new_tab {
-					el.set_attr("target", "_blank");
-					el.set_attr("rel", "noopener noreferrer");
-				}
+				el.set_attr_opt("target", target);
+				el.set_attr_opt("rel", rel);
 				el.set_attr_opt("download", download);
 				el.children = child_nodes;
 				el
@@ -1090,7 +1128,11 @@ fn build_typed_velement(
 		| NativeKind::Switch
 		| NativeKind::Checkbox
 		| NativeKind::Radio
-		| NativeKind::Slider => build_form_control_velement(kind, props, input_text, enabled),
+		| NativeKind::Slider
+		| NativeKind::Select
+		| NativeKind::NumberInput
+		| NativeKind::FileInput
+		| NativeKind::ColorPicker => build_form_control_velement(kind, props, input_text, enabled),
 		NativeKind::LinearProgressIndicator => {
 			let mut el = VElement::new("progress");
 			el.set_attr("max", "1");
@@ -1155,6 +1197,16 @@ fn build_typed_velement(
 			el.children = child_nodes;
 			el
 		}
+		NativeKind::RichText => {
+			let mut el = VElement::new("div");
+			el.set_attr("data-lk-rich-text", "true");
+			if let Some(html) = props.rich_html()
+				&& !html.is_empty()
+			{
+				el.children.push(VNode::RawHtml(RawHtml::trusted(html)));
+			}
+			el
+		}
 		NativeKind::Custom(name) => {
 			panic!("leptoskit_web does not support platform-specific Custom widget `{name}`")
 		}
@@ -1216,13 +1268,14 @@ fn build_form_control_velement(
 			let name = props.name().map(str::to_owned);
 			let required = props.required();
 			let pattern = props.pattern().map(str::to_owned);
-			let (min, max) = if kind == NativeKind::TextInput {
+			let (min, max, step) = if kind == NativeKind::TextInput {
 				(
 					props.min().map(str::to_owned),
 					props.max().map(str::to_owned),
+					props.step().map(str::to_owned),
 				)
 			} else {
-				(None, None)
+				(None, None, None)
 			};
 			let rare = props.rare.into_props();
 			let value = rare.value.unwrap_or(input_text);
@@ -1259,6 +1312,7 @@ fn build_form_control_velement(
 			el.set_attr_opt("inputmode", input_mode.map(str::to_owned));
 			el.set_attr_opt("min", min);
 			el.set_attr_opt("max", max);
+			el.set_attr_opt("step", step);
 			el.set_bool_attr("readonly", rare.read_only == Some(true));
 			el.set_attr_opt("maxlength", rare.max_length.map(|l| l.to_string()));
 			el.set_attr_opt(
@@ -1348,8 +1402,155 @@ fn build_form_control_velement(
 			el.slider = Some(state);
 			el
 		}
+		NativeKind::Select => build_select_velement(props, enabled),
+		NativeKind::NumberInput => build_number_velement(props, input_text, enabled),
+		NativeKind::FileInput => build_file_velement(props, enabled),
+		NativeKind::ColorPicker => build_color_velement(props, enabled),
 		_ => unreachable!("non-form-control kind routed to build_form_control_velement"),
 	}
+}
+
+fn build_number_velement(props: NativeProps, input_text: String, enabled: bool) -> VElement {
+	let name = props.name().map(str::to_owned);
+	let required = props.required();
+	let min = props.numeric_min().map(str::to_owned);
+	let max = props.numeric_max().map(str::to_owned);
+	let step = props.step().map(str::to_owned);
+	let rare = props.rare.into_props();
+	let value = rare.value.unwrap_or(input_text);
+
+	let mut el = VElement::new("input");
+	el.set_attr("type", "number");
+	el.set_attr_opt("name", name);
+	el.set_bool_attr("disabled", !enabled);
+	el.set_bool_attr("required", required);
+	el.set_bool_attr("readonly", rare.read_only == Some(true));
+	el.set_attr_opt("placeholder", rare.placeholder.filter(|p| !p.is_empty()));
+	el.set_attr_opt("autocomplete", rare.autocomplete);
+	el.set_attr_opt("min", min);
+	el.set_attr_opt("max", max);
+	el.set_attr_opt("step", step);
+	el.set_attr("value", value.clone());
+	el.set_attr("data-lk-value", value.clone());
+	el.set_prop("value", value);
+	el
+}
+
+fn build_file_velement(props: NativeProps, enabled: bool) -> VElement {
+	let name = props.name().map(str::to_owned);
+	let required = props.required();
+	let multiple = props.multiple();
+	let accept = props.accept().map(str::to_owned);
+	let rare = props.rare.into_props();
+
+	let mut el = VElement::new("input");
+	el.set_attr("type", "file");
+	el.set_attr_opt("name", name);
+	el.set_attr_opt("accept", accept);
+	el.set_bool_attr("multiple", multiple);
+	el.set_bool_attr("disabled", !enabled);
+	el.set_bool_attr("required", required);
+	if let Some(selected) = rare.value.filter(|v| !v.is_empty()) {
+		el.set_attr("data-lk-value", selected);
+	}
+	el
+}
+
+fn build_color_velement(props: NativeProps, enabled: bool) -> VElement {
+	let name = props.name().map(str::to_owned);
+	let required = props.required();
+	let rare = props.rare.into_props();
+	let value = rare
+		.value
+		.as_deref()
+		.and_then(normalize_hex_color)
+		.unwrap_or_else(|| "#000000".to_owned());
+
+	let mut el = VElement::new("input");
+	el.set_attr("type", "color");
+	el.set_attr_opt("name", name);
+	el.set_bool_attr("disabled", !enabled);
+	el.set_bool_attr("required", required);
+	el.set_attr("value", value.clone());
+	el.set_attr("data-lk-value", value.clone());
+	el.set_prop("value", value);
+	el
+}
+
+fn normalize_hex_color(raw: &str) -> Option<String> {
+	let trimmed = raw.trim();
+	let hex = trimmed.strip_prefix('#')?;
+	if hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+		Some(format!("#{}", hex.to_ascii_lowercase()))
+	} else {
+		None
+	}
+}
+
+fn build_select_velement(props: NativeProps, enabled: bool) -> VElement {
+	let name = props.name().map(str::to_owned);
+	let required = props.required();
+	let multiple = props.multiple();
+	let rare = props.rare.into_props();
+	let selected_value = rare.value.unwrap_or_default();
+	let placeholder = rare.placeholder.filter(|p| !p.is_empty());
+	let options = rare.select_options.unwrap_or_default();
+
+	let mut el = VElement::new("select");
+	el.set_attr_opt("name", name);
+	el.set_bool_attr("disabled", !enabled);
+	el.set_bool_attr("required", required);
+	el.set_bool_attr("multiple", multiple);
+	el.set_attr("data-lk-value", selected_value.clone());
+	el.set_prop("value", selected_value.clone());
+
+	if let Some(placeholder) = placeholder {
+		let mut opt = VElement::new("option");
+		opt.set_attr("value", "");
+		opt.set_bool_attr("disabled", true);
+		opt.set_bool_attr("selected", selected_value.is_empty());
+		opt.children.push(VNode::Text(placeholder));
+		el.children.push(VNode::Element(Box::new(opt)));
+	}
+
+	let mut current_group: Option<(String, Vec<VNode>)> = None;
+	let flush_group = |children: &mut Vec<VNode>, group: &mut Option<(String, Vec<VNode>)>| {
+		if let Some((label, items)) = group.take() {
+			let mut optgroup = VElement::new("optgroup");
+			optgroup.set_attr("label", label);
+			optgroup.children = items;
+			children.push(VNode::Element(Box::new(optgroup)));
+		}
+	};
+
+	for option in options {
+		let mut opt = VElement::new("option");
+		opt.set_attr("value", option.value.clone());
+		opt.set_bool_attr("disabled", option.disabled);
+		opt.set_bool_attr("selected", option.value == selected_value);
+		opt.children.push(VNode::Text(option.label));
+		let node = VNode::Element(Box::new(opt));
+
+		if let Some(group_name) = option.group {
+			if current_group
+				.as_ref()
+				.is_some_and(|(name, _)| *name == group_name)
+			{
+				if let Some((_, items)) = current_group.as_mut() {
+					items.push(node);
+				}
+			} else {
+				flush_group(&mut el.children, &mut current_group);
+				current_group = Some((group_name, vec![node]));
+			}
+		} else {
+			flush_group(&mut el.children, &mut current_group);
+			el.children.push(node);
+		}
+	}
+	flush_group(&mut el.children, &mut current_group);
+
+	el
 }
 
 /// Serializes any [`VNode`] tree directly into HTML with automatic escaping.
@@ -1475,6 +1676,8 @@ pub enum NodePatch {
 		new_scroll_chain: Option<Vec<Handlers>>,
 		/// Updated slider state.
 		new_slider: Option<SliderState>,
+		/// Updated reactive bindings (`None` = unchanged, `Some(next)` = rebind).
+		new_bindings: Option<Option<Box<Bindings>>>,
 		/// Child reconciliation operations.
 		children: Vec<ChildOp>,
 	},
@@ -1487,6 +1690,38 @@ pub enum NodePatch {
 		/// Child reconciliation operations.
 		children: Vec<ChildOp>,
 	},
+}
+
+fn same_handlers(left: Option<&Handlers>, right: Option<&Handlers>) -> bool {
+	match (left, right) {
+		(Some(a), Some(b)) => Arc::ptr_eq(a, b),
+		(None, None) => true,
+		_ => false,
+	}
+}
+
+fn same_handler_chain(left: &[Handlers], right: &[Handlers]) -> bool {
+	left.len() == right.len()
+		&& left
+			.iter()
+			.zip(right.iter())
+			.all(|(a, b)| Arc::ptr_eq(a, b))
+}
+
+fn same_scroll_chain(left: Option<&[Handlers]>, right: Option<&[Handlers]>) -> bool {
+	match (left, right) {
+		(Some(a), Some(b)) => same_handler_chain(a, b),
+		(None, None) => true,
+		_ => false,
+	}
+}
+
+fn same_bindings(left: Option<&Bindings>, right: Option<&Bindings>) -> bool {
+	match (left, right) {
+		(Some(a), Some(b)) => a.same(b),
+		(None, None) => true,
+		_ => false,
+	}
 }
 
 /// Computes the minimal [`NodePatch`] to transform `old` into `new`, returning
@@ -1521,8 +1756,9 @@ pub fn diff_node(old: &VNode, new: &VNode) -> Option<NodePatch> {
 			// in the same context: a parent that disables or hides its children
 			// changes what a memoized child shows.
 			if let (Some(ha), Some(hb)) = (a.memo_hash, b.memo_hash)
-				&& ha == hb && a.keepable.map(|keepable| keepable.inherited)
-				== b.keepable.map(|keepable| keepable.inherited)
+				&& ha == hb
+				&& a.keepable.map(|keepable| keepable.inherited)
+					== b.keepable.map(|keepable| keepable.inherited)
 			{
 				return None;
 			}
@@ -1530,18 +1766,22 @@ pub fn diff_node(old: &VNode, new: &VNode) -> Option<NodePatch> {
 			let attrs = diff_attrs(&a.attrs, &b.attrs);
 			let props = b.props.clone();
 			let props_changed = a.props != b.props || !b.props.is_empty();
-			let update_listeners = b.handlers.is_some()
-				|| a.handlers.is_some()
-				|| !b.control_chain.is_empty()
-				|| !a.control_chain.is_empty()
-				|| b.scroll_chain.is_some()
-				|| a.scroll_chain.is_some();
+			let update_listeners = !same_handlers(a.handlers.as_ref(), b.handlers.as_ref())
+				|| !same_handler_chain(&a.control_chain, &b.control_chain)
+				|| !same_scroll_chain(a.scroll_chain.as_deref(), b.scroll_chain.as_deref())
+				|| a.slider != b.slider;
+			let bindings_changed = !same_bindings(a.bindings.as_deref(), b.bindings.as_deref());
 			let children = diff_children(&a.children, &b.children);
 			let children_changed = children
 				.iter()
 				.any(|op| !matches!(op, ChildOp::Keep { patch: None, .. }));
 
-			if attrs.is_empty() && !props_changed && !update_listeners && !children_changed {
+			if attrs.is_empty()
+				&& !props_changed
+				&& !update_listeners
+				&& !bindings_changed
+				&& !children_changed
+			{
 				return None;
 			}
 
@@ -1553,6 +1793,7 @@ pub fn diff_node(old: &VNode, new: &VNode) -> Option<NodePatch> {
 				new_control_chain: b.control_chain.clone(),
 				new_scroll_chain: b.scroll_chain.clone(),
 				new_slider: b.slider,
+				new_bindings: bindings_changed.then(|| b.bindings.clone()),
 				children,
 			})
 		}
