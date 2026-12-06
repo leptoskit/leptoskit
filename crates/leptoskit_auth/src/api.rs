@@ -590,6 +590,12 @@ pub struct Activity {
 	/// Roughly where that was, when the server knew.
 	#[serde(default)]
 	pub place: Option<Place>,
+	/// Who acted for the platform hosting the app, such as "LeptosKit
+	/// Cloud: Ana Lima", when its [`PlatformOperation`] did it. Only
+	/// operators see it; the account's owner sees only
+	/// [`by_operator`](Self::by_operator).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub actor_name: Option<String>,
 }
 
 /// What kind of device a session is on.
@@ -1710,6 +1716,73 @@ pub struct ImpersonationLink {
 	pub url: String,
 	/// When the link stops working, a minute after it was made.
 	pub expires_at: Timestamp,
+}
+
+/// The header the platform hosting the app, such as LeptosKit Cloud, sends
+/// its token in, to act on accounts through the `/auth/operator` routes:
+/// a JWS whose claims are [`PlatformClaims`].
+pub const PLATFORM_HEADER: &str = "leptoskit-platform";
+
+/// The `typ` a platform's token carries in its header, so that no other
+/// token its issuer signs, such as an ID token, passes for one.
+pub const PLATFORM_TOKEN_TYPE: &str = "lk-platform+jwt";
+
+/// The longest a platform's token may live, from `iat` to `exp`: five
+/// minutes.
+pub const PLATFORM_TOKEN_LIFETIME: u64 = 5 * 60;
+
+/// What a platform's token lets it do: one operation, so a token taken
+/// from one call can't be spent on another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum PlatformOperation {
+	/// Search accounts, and read one and its activity.
+	Read,
+	/// Disable an account.
+	Disable,
+	/// Let a disabled account sign in again.
+	Enable,
+	/// Let a locked account sign in again.
+	Unlock,
+	/// Reset an account's two-step verification.
+	ResetTwoStep,
+	/// Delete an account.
+	Delete,
+	/// Sign in as an account, to see what its owner sees.
+	Impersonate,
+}
+
+/// The claims of a platform's token, in [`PLATFORM_HEADER`]: signed by the
+/// platform's issuer with a key its OpenID discovery document publishes,
+/// for this deployment, for one [`PlatformOperation`], once, within
+/// [`PLATFORM_TOKEN_LIFETIME`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlatformClaims {
+	/// The platform's issuer, such as `https://cloud.leptoskit.dev`.
+	pub iss: String,
+	/// This deployment, as the platform names it, such as an environment's
+	/// ID.
+	pub aud: String,
+	/// The platform's own ID for the person acting.
+	pub sub: String,
+	/// Their name, as the audit trail says it: 100 characters at most.
+	pub name: String,
+	/// When the token was made, in seconds since the epoch.
+	pub iat: i64,
+	/// When it stops working.
+	pub exp: i64,
+	/// When the person last proved who they are at the platform, second
+	/// step included: a change needs it within the last five minutes.
+	pub auth_time: i64,
+	/// The token's own ID, which works once.
+	pub jti: String,
+	/// What it lets the platform do.
+	pub operation: PlatformOperation,
+	/// Why, as the person said it, such as for signing in as an account in
+	/// production: the audit trail keeps it with what they did.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub reason: Option<String>,
 }
 
 /// The query of `GET /auth/impersonate`.

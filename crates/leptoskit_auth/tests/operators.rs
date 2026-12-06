@@ -186,7 +186,7 @@ async fn operators_find_accounts_and_see_what_their_owners_see() {
 			Err(AuthError::NotAllowed)
 		));
 		let operator = auth.operator(&support.signed_in()).await.unwrap();
-		assert_eq!(operator.account(), support.session.account_id);
+		assert_eq!(operator.account(), Some(support.session.account_id));
 
 		// By part of an address, whatever its case, or by ID.
 		let found = operator.search("  ADA@ ").await.unwrap();
@@ -683,12 +683,12 @@ async fn an_operator_signs_in_as_someone_for_an_hour() {
 
 		// Only in the operator's own browser.
 		assert!(matches!(
-			auth.impersonate_with(&token, &ada.signed_in(), &request())
+			auth.impersonate_with(&token, Some(&ada.signed_in()), &request())
 				.await,
 			Err(AuthError::NotAllowed)
 		));
 		let as_ada = auth
-			.impersonate_with(&token, &support.signed_in(), &request())
+			.impersonate_with(&token, Some(&support.signed_in()), &request())
 			.await
 			.unwrap();
 		assert_eq!(as_ada.session.account_id, ada_id);
@@ -698,7 +698,7 @@ async fn an_operator_signs_in_as_someone_for_an_hour() {
 
 		// Once.
 		assert!(matches!(
-			auth.impersonate_with(&token, &support.signed_in(), &request())
+			auth.impersonate_with(&token, Some(&support.signed_in()), &request())
 				.await,
 			Err(AuthError::SignInExpired)
 		));

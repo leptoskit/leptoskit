@@ -172,6 +172,12 @@ pub enum AuthError {
 	/// without a reason. The message says which.
 	#[error("{0}")]
 	OperatorRefused(&'static str),
+	/// The platform hosting the app sent a token that doesn't work here:
+	/// the app trusts no platform, or the token is from another issuer, for
+	/// another deployment or operation, expired, or already used. The
+	/// message says which.
+	#[error("{0}")]
+	PlatformToken(&'static str),
 	/// The organization doesn't allow it: the person's role there may not,
 	/// it would leave the organization without an owner, the request
 	/// breaks a rule, such as a slug with spaces, or the app's

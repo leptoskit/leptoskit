@@ -144,6 +144,11 @@ pub struct Session {
 	/// session never counts as stepped up.
 	#[db(on_delete = cascade, private)]
 	pub impersonator_id: Option<Id<Account>>,
+	/// Who for the platform hosting the app is signed in as the account,
+	/// when its token made the session: as
+	/// [`impersonator_id`](Self::impersonator_id), with no account here.
+	#[db(max_len = 200, private)]
+	pub impersonator_name: Option<String>,
 	/// The organization the session is working in, which the person
 	/// chooses among theirs: the app scopes what it shows by it. `None` for
 	/// their own things, or when the app has no organizations.
@@ -422,6 +427,10 @@ pub struct Event {
 	/// on the account, or impersonating it.
 	#[db(on_delete = set_null)]
 	pub actor_id: Option<Id<Account>>,
+	/// Who did it for the platform hosting the app, such as "LeptosKit
+	/// Cloud: Ana Lima", when its token did: they have no account here.
+	#[db(max_len = 200)]
+	pub actor_name: Option<String>,
 	pub kind: EventKind,
 	/// What it concerns, such as the app that was connected: never a
 	/// credential.

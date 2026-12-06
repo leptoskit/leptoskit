@@ -12,6 +12,7 @@ doc-valid-idents = [
 	"OpenAPI",
 	"DPoP",
 	"TypeScript",
+	"LeptosKit",
 	"JavaScript",
 	"WebAssembly",
 	"PyPI",
