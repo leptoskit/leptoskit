@@ -457,6 +457,19 @@ impl Idp {
 			.first(tx)
 			.await?
 			.ok_or_else(|| IdpError::invalid_grant("the person disconnected this app"))?;
+
+		// A code minted before the app lost a scope can't mint it now: a
+		// family carries only what the app may still ask for and the person
+		// still lets it have.
+		if scopes
+			.iter()
+			.any(|scope| !self.client_may_ask(client, scope) || !grant.scopes.contains(scope))
+		{
+			return Err(IdpError::invalid_grant(
+				"this app is no longer allowed one or more of those scopes",
+			));
+		}
+
 		Ok(NewFamily {
 			grant_id: Some(grant.id),
 			account_id: Some(account),

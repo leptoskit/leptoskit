@@ -471,6 +471,19 @@ impl Idp {
 
 		let tx = self.inner.db.begin().await?;
 		let result = async {
+			// The app may have lost a scope while this waited, so approving
+			// never grants one it may no longer ask for.
+			if approve
+				&& authorization
+					.scopes
+					.iter()
+					.any(|scope| !self.client_may_ask(&client, scope))
+			{
+				return Err(IdpError::invalid_scope(
+					"this app may no longer ask for one or more of those scopes",
+				));
+			}
+
 			let now = leptoskit_db::now();
 			let code = secrets::token()?;
 			let mut update = Authorization::update()

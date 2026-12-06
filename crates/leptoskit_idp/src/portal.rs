@@ -11,8 +11,10 @@ use leptoskit_db::Json;
 use leptoskit_db::Tx;
 
 use crate::AppChanges;
+use crate::Authorization;
 use crate::Client;
 use crate::ClientInfo;
+use crate::DeviceCode;
 use crate::Family;
 use crate::Grant;
 use crate::Idp;
@@ -329,6 +331,41 @@ pub(crate) async fn narrow_grants(
 	kept: &[String],
 	removed: &[String],
 ) -> Result<()> {
+	// Codes not yet traded go too, so none mints a removed scope later. Used
+	// ones stay, so a replayed code still ends the sign-in it started.
+	let authorizations = Authorization::query()
+		.filter(|row| row.client_id.eq(client.id) & row.used_at.is_null())
+		.all(tx)
+		.await?;
+
+	for authorization in authorizations {
+		if authorization
+			.scopes
+			.iter()
+			.any(|scope| removed.contains(scope))
+		{
+			Authorization::query()
+				.filter(|row| row.id.eq(authorization.id))
+				.delete(tx)
+				.await?;
+		}
+	}
+
+	// Devices still waiting for their tokens go too.
+	let devices = DeviceCode::query()
+		.filter(|row| row.client_id.eq(client.id) & row.used_at.is_null())
+		.all(tx)
+		.await?;
+
+	for device in devices {
+		if device.scopes.iter().any(|scope| removed.contains(scope)) {
+			DeviceCode::query()
+				.filter(|row| row.id.eq(device.id))
+				.delete(tx)
+				.await?;
+		}
+	}
+
 	let grants = Grant::query()
 		.filter(|grant| grant.client_id.eq(client.id))
 		.all(tx)
