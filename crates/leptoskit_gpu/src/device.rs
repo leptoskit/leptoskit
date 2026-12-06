@@ -264,6 +264,7 @@ fn negotiated_limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
 		limits.max_compute_workgroups_per_dimension = adapter_limits
 			.max_compute_workgroups_per_dimension
 			.min(65_535);
+		limits.max_multiview_view_count = adapter_limits.max_multiview_view_count.min(4);
 		limits
 	}
 }

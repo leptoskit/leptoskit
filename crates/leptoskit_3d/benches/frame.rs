@@ -145,6 +145,32 @@ mod native {
 	}
 
 	#[divan::bench]
+	fn raycast_dense_sphere(bencher: divan::Bencher<'_, '_>) {
+		// 64-segment UV sphere (~8,000 triangles) raycast through its center.
+		let asset = Arc::new(Asset::from_slice(&fixture::lit_sphere(64, None)).unwrap());
+		let mut world = World::new();
+		world.apply([
+			Op::LoadAsset {
+				asset: AssetId(1),
+				path: "models/sphere.glb".into(),
+			},
+			Op::Spawn {
+				node: NodeId(1),
+				asset: Some(AssetId(1)),
+				parent: None,
+			},
+		]);
+		world.take_loads();
+		world.asset_loaded(AssetId(1), Ok(asset));
+		world.advance(0.0);
+		bencher.bench_local(|| {
+			let hits = world.raycast([0.15, 0.25, 5.0], [0.0, 0.0, -1.0], 20.0);
+			assert!(!hits.is_empty());
+			hits
+		});
+	}
+
+	#[divan::bench]
 	fn advance_six_reapers(bencher: divan::Bencher<'_, '_>) {
 		let Some(mut world) = reapers() else {
 			eprintln!("skipping: LEPTOSKIT_3D_MODELS is not set");

@@ -32,8 +32,10 @@ use crate::world::World;
 /// The most views one target may have.
 pub const MAX_VIEWS: usize = 4;
 const GLOBALS_STRIDE: u64 = 512;
-// Each view's globals fit their stride with at least one vec4 of headroom.
-const _: () = assert!(size_of::<GlobalsUniform>() as u64 + 16 <= GLOBALS_STRIDE);
+// Each view's globals are exactly 496 bytes, so adding one 16-byte `pad_stereo`
+// vec4 in the multiview shader matches `GLOBALS_STRIDE` (512 bytes) byte-for-byte.
+const _: () = assert!(size_of::<GlobalsUniform>() == 496);
+const _: () = assert!(size_of::<GlobalsUniform>() as u64 + 16 == GLOBALS_STRIDE);
 const NONE: u32 = u32::MAX;
 
 /// One view of the scene: where it looks from, how it projects, and the
@@ -57,6 +59,18 @@ pub enum TargetColor<'a> {
 	/// One texture (or array layer) per view, in the views' order, such as
 	/// the layers of an `OpenXR` swapchain image.
 	Layers(&'a [&'a wgpu::TextureView]),
+	/// Single-pass hardware stereo `MULTIVIEW` into a 2-layer `D2Array` color
+	/// texture view, with an optional 2-layer `D2Array` `Depth32Float` depth
+	/// swapchain view (for `XR_KHR_composition_layer_depth` reprojection).
+	/// Requires `wgpu::Features::MULTIVIEW` and exactly two views.
+	Multiview {
+		/// 2-layer `D2Array` color texture view.
+		color: &'a wgpu::TextureView,
+		/// Optional 2-layer `D2Array` `Depth32Float` swapchain texture view
+		/// written directly with `StoreOp::Store` (when `sample_count == 1`
+		/// and stencil is unused).
+		depth: Option<&'a wgpu::TextureView>,
+	},
 }
 
 /// A camera frame's pixels.
@@ -404,6 +418,7 @@ struct ShadowRecord {
 }
 
 /// The six planes of a view's frustum, each `ax + by + cz + d >= 0` inside.
+#[derive(Clone, Copy, Default)]
 struct Frustum([Vec4; 6]);
 
 impl Frustum {
@@ -470,7 +485,7 @@ struct Item {
 	outlined: bool,
 	/// Relief-print paper knockout settings when this item draws one.
 	knockout: Option<KnockoutDraw>,
-	/// Its figure among [`Renderer::figures`], or [`NONE`] without a
+	/// Its figure among [`FrameScratch::figures`], or [`NONE`] without a
 	/// knockout style.
 	figure: u32,
 	/// Its figure's stencil reference (`1..=255`) when that figure draws a
@@ -531,7 +546,7 @@ struct ViewScale {
 /// What every view can see, the first view's eye for sorting, and the scene's
 /// ink with how large things look in each view.
 struct Sight {
-	frustums: Vec<Frustum>,
+	frustums: [Frustum; MAX_VIEWS],
 	eye: Mat4,
 	ink: Option<Ink>,
 	print: Option<Print>,
@@ -541,7 +556,9 @@ struct Sight {
 
 impl Sight {
 	fn sees(&self, bounds: &Aabb) -> bool {
-		self.frustums.iter().any(|frustum| frustum.sees(bounds))
+		self.frustums[..self.views]
+			.iter()
+			.any(|frustum| frustum.sees(bounds))
 	}
 
 	/// Whether some view sees `bounds` large enough for a line of `weight`.
@@ -584,60 +601,19 @@ impl Sight {
 	}
 }
 
-/// One model instance's state for a frame, copied out of the world.
-struct ModelState {
-	asset: Arc<crate::asset::Asset>,
-	weights: Vec<Vec<f32>>,
-	overrides: Vec<crate::world::Overrides>,
-	print_by_material: Arc<[PrintOverride]>,
-	print_by_node: Arc<[PrintOverride]>,
-	hidden: Vec<bool>,
-	worlds: Vec<Mat4>,
-	/// Per node: a skinned part's joint matrices and posed bounds.
-	skins: Vec<Option<(Vec<Mat4>, Aabb)>>,
-	cast_shadow: bool,
-	/// The height of the instance's origin, where its shadow falls.
-	ground: f32,
-}
-
-impl ModelState {
-	/// The state of the node `id`, if it is a visible, loaded model.
-	fn of(world: &World, id: crate::protocol::NodeId) -> Option<Self> {
-		let node = &world.nodes[&id];
-		let instance = node.instance.as_ref().filter(|_| !node.hidden)?;
-		let asset = instance.asset.clone()?;
-		let pose = instance.pose.as_ref()?;
-		let skins = (0..asset.nodes.len())
-			.map(|index| {
-				raycast::joint_matrices(&asset, instance, index)
-					.zip(raycast::skinned_bounds(&asset, instance, index))
-			})
-			.collect();
-
-		Some(Self {
-			weights: pose.weights.clone(),
-			overrides: instance.overrides.clone(),
-			// Shared, not copied: a frame only reads them.
-			print_by_material: Arc::clone(&instance.print_by_material),
-			print_by_node: Arc::clone(&instance.print_by_node),
-			hidden: instance.hidden.clone(),
-			worlds: instance.world.clone(),
-			skins,
-			cast_shadow: instance.cast_shadow,
-			ground: node.world.w_axis.y,
-			asset,
-		})
-	}
-}
-
-/// A mesh node of a model: which one, its asset's slot, its joints, and its
-/// figure.
+/// A mesh node of a model borrowed directly from [`World`] (zero per-frame
+/// allocations or clones).
 struct Part<'a> {
-	model: &'a ModelState,
+	asset: &'a crate::asset::Asset,
+	instance: &'a crate::world::Instance,
+	pose: &'a crate::animation::Pose,
 	index: usize,
 	slot: usize,
 	joints: u32,
+	skinned_bounds: Option<Aabb>,
+	skin_mirrored: Option<bool>,
 	figure: u32,
+	time: f64,
 }
 
 /// A figure met this frame: whether any of its opaque parts in view draws a
@@ -824,28 +800,20 @@ fn shadow_record(bounds: Aabb, ground: f32, opacity: f32, sight: &Sight) -> Opti
 }
 
 struct Attachments {
-	key: (u32, u32, wgpu::TextureFormat, u32, bool),
+	key: (u32, u32, wgpu::TextureFormat, u32, bool, u32),
 	color: Option<wgpu::TextureView>,
 	depth: wgpu::TextureView,
 }
 
-/// Draws a [`World`] with wgpu.
-///
-/// It owns its scene: apply ops with [`Renderer::world_mut`], move time on
-/// with [`Renderer::advance`], and draw with [`Renderer::render`]. Its
-/// buffers and attachments are kept between frames, so keep one renderer
-/// per scene. Every renderer on one [`Gpu`] shares its pipelines, its
-/// environment, and its uploaded assets.
-pub struct Renderer {
-	gpu: Gpu,
-	shared: Arc<Shared>,
-	world: World,
-	instances: Growable,
-	shadows: Growable,
-	globals: wgpu::Buffer,
-	data: Option<(wgpu::Texture, wgpu::TextureView, u32)>,
-	attachments: Option<Attachments>,
+/// Reusable per-frame scratch buffers kept on [`Renderer`] so steady-state
+/// frames perform zero heap allocations and zero clones of [`World`] state.
+#[derive(Default)]
+struct FrameScratch {
 	items: Vec<Item>,
+	opaque: Vec<Item>,
+	transparent: Vec<Item>,
+	records: Vec<InstanceRecord>,
+	draws: Vec<Draw>,
 	texels: Vec<[f32; 4]>,
 	print_extras: HashMap<[u32; 8], u32>,
 	/// This frame's figures under a knockout style, in the order met, and
@@ -856,6 +824,520 @@ pub struct Renderer {
 	/// The uploaded assets this frame draws, which [`Item::asset`] indexes.
 	assets: Vec<Arc<GpuAsset>>,
 	asset_index: HashMap<usize, usize>,
+	ids: Vec<crate::protocol::NodeId>,
+	joints: Vec<Mat4>,
+	culled: u32,
+}
+
+impl FrameScratch {
+	/// The index of `asset` among this frame's assets, uploading it first if
+	/// the device has no copy.
+	fn asset_slot(
+		&mut self,
+		shared: &Shared,
+		gpu: &Gpu,
+		asset: &Arc<crate::asset::Asset>,
+	) -> usize {
+		let key = Arc::as_ptr(asset) as usize;
+
+		if let Some(index) = self.asset_index.get(&key) {
+			return *index;
+		}
+
+		let uploaded = shared.asset(gpu.device(), gpu.queue(), asset);
+		self.assets.push(uploaded);
+		let slot = self.assets.len() - 1;
+		self.asset_index.insert(key, slot);
+		slot
+	}
+
+	/// Writes a primitive's active morph weights after a header texel with
+	/// zero heap allocations, returning the header's texel or [`NONE`].
+	fn push_morphs(&mut self, base: u32, vertex_count: u32, weights: &[f32]) -> u32 {
+		let active_count = weights.iter().filter(|&&weight| weight != 0.0).count();
+		if active_count == 0 {
+			return NONE;
+		}
+
+		let header = self.texels.len() as u32;
+		self.texels
+			.push([base as f32, vertex_count as f32, active_count as f32, 0.0]);
+
+		let mut pending: Option<(usize, f32)> = None;
+		for (index, &weight) in weights.iter().enumerate() {
+			if weight == 0.0 {
+				continue;
+			}
+			if let Some((first_idx, first_w)) = pending.take() {
+				self.texels
+					.push([first_idx as f32, first_w, index as f32, weight]);
+			} else {
+				pending = Some((index, weight));
+			}
+		}
+		if let Some((first_idx, first_w)) = pending {
+			self.texels.push([first_idx as f32, first_w, 0.0, 0.0]);
+		}
+
+		header
+	}
+
+	/// Deduplicates and writes two per-primitive relief-print texels into
+	/// `self.texels`: `[spot.rgb, hatch_per_m]` and `[noise.xyz, wobble_freq]`.
+	fn push_print_extra(&mut self, spot_hatch: [f32; 4], noise_freq: [f32; 4]) -> u32 {
+		let key = [
+			spot_hatch[0].to_bits(),
+			spot_hatch[1].to_bits(),
+			spot_hatch[2].to_bits(),
+			spot_hatch[3].to_bits(),
+			noise_freq[0].to_bits(),
+			noise_freq[1].to_bits(),
+			noise_freq[2].to_bits(),
+			noise_freq[3].to_bits(),
+		];
+
+		if let Some(&index) = self.print_extras.get(&key) {
+			return index;
+		}
+
+		let index = self.texels.len() as u32;
+		self.texels.push(spot_hatch);
+		self.texels.push(noise_freq);
+		self.print_extras.insert(key, index);
+		index
+	}
+
+	/// Collects every visible primitive of every instance directly from
+	/// `world` with zero clones, culling what no view sees.
+	fn build(&mut self, world: &World, shared: &Shared, gpu: &Gpu, views: &[ViewParams]) {
+		self.items.clear();
+		self.texels.clear();
+		self.print_extras.clear();
+		self.figures.clear();
+		self.figure_index.clear();
+		self.shadow_records.clear();
+		self.assets.clear();
+		self.asset_index.clear();
+		// Texel 0 is never a valid offset, so a zeroed record reads nothing.
+		self.texels.push([0.0; 4]);
+		let ink = world.settings.style.ink;
+		let print = match world.settings.style.shading {
+			Shading::Print(print) => Some(print),
+			_ => None,
+		};
+		let print_knockout = print.is_some_and(|print| print.knockout_width > 0.0);
+		let mut scales = [ViewScale::default(); MAX_VIEWS];
+		let mut frustums = [Frustum::default(); MAX_VIEWS];
+
+		for ((scale, frustum), view) in scales.iter_mut().zip(frustums.iter_mut()).zip(views) {
+			*scale = ViewScale {
+				view: view.view,
+				focal: view.projection.y_axis.y.abs() * view.viewport[3] * 0.5,
+				line: ink.map_or(0.0, |ink| line_pixels(&ink, view)),
+			};
+			*frustum = Frustum::new(&(view.projection * view.view));
+		}
+
+		let sight = Sight {
+			frustums,
+			eye: views[0].view,
+			ink,
+			print,
+			scales,
+			views: views.len(),
+		};
+		let shadow = world.settings.light.shadow;
+
+		self.ids.clear();
+		self.ids.extend(world.nodes.keys().copied());
+		self.ids.sort_unstable();
+		self.culled = 0;
+
+		for i in 0..self.ids.len() {
+			let id = self.ids[i];
+			let node = &world.nodes[&id];
+			let Some(instance) = node.instance.as_ref().filter(|_| !node.hidden) else {
+				continue;
+			};
+			let (Some(asset), Some(pose)) = (&instance.asset, &instance.pose) else {
+				continue;
+			};
+			let figure = if print_knockout {
+				let next = self.figures.len() as u32;
+				let figure = *self
+					.figure_index
+					.entry(figure_root(world, id))
+					.or_insert(next);
+
+				if figure == next {
+					self.figures.push(Figure::default());
+				}
+
+				figure
+			} else {
+				NONE
+			};
+			let bounds = self.build_model(
+				shared, gpu, asset, instance, pose, world.time, &sight, figure,
+			);
+
+			if instance.cast_shadow
+				&& let Some(record) = shadow_record(bounds, node.world.w_axis.y, shadow, &sight)
+			{
+				self.shadow_records.push(record);
+			}
+		}
+
+		self.assign_stencil_refs();
+	}
+
+	/// Gives each figure whose knockout draws this frame a stencil reference,
+	/// in the order the figures were met, and every opaque item of that figure
+	/// its reference.
+	fn assign_stencil_refs(&mut self) {
+		let mut drawn = 0_usize;
+
+		for figure in &mut self.figures {
+			if figure.knockout {
+				figure.stencil_ref = ((drawn % 255) + 1) as u8;
+				drawn += 1;
+			}
+		}
+
+		for item in &mut self.items {
+			if let Some(figure) = self.figures.get(item.figure as usize)
+				&& !item.variant.blend
+			{
+				item.stencil_ref = figure.stencil_ref;
+			}
+		}
+	}
+
+	/// Adds a model's visible parts, returning its bounds in this pose.
+	#[allow(clippy::too_many_arguments)]
+	fn build_model(
+		&mut self,
+		shared: &Shared,
+		gpu: &Gpu,
+		asset: &Arc<crate::asset::Asset>,
+		instance: &crate::world::Instance,
+		pose: &crate::animation::Pose,
+		time: f64,
+		sight: &Sight,
+		figure: u32,
+	) -> Aabb {
+		let slot = self.asset_slot(shared, gpu, asset);
+		let mut bounds = Aabb::EMPTY;
+
+		for (index, node) in asset.nodes.iter().enumerate() {
+			let Some(mesh) = node.mesh else {
+				continue;
+			};
+
+			if instance.hidden[index] || instance.overrides[index].opacity <= 0.0 {
+				continue;
+			}
+
+			// A skinned part's joints, written once into reusable scratch and
+			// uploaded into `texels` for all its primitives.
+			let (joints, skinned_bounds, skin_mirrored) =
+				if raycast::write_joint_matrices(asset, instance, index, &mut self.joints) {
+					let first = self.texels.len() as u32;
+					for matrix in &self.joints {
+						for row_idx in 0..3 {
+							self.texels.push(matrix.row(row_idx).to_array());
+						}
+					}
+					let mirrored = self.joints.first().map(|m| m.determinant() < 0.0);
+					let sbounds = raycast::skinned_bounds(asset, instance, index);
+					(first, sbounds, mirrored)
+				} else {
+					(NONE, None, None)
+				};
+
+			for primitive in &asset.meshes[mesh].primitives {
+				let part = Part {
+					asset,
+					instance,
+					pose,
+					index,
+					slot,
+					joints,
+					skinned_bounds,
+					skin_mirrored,
+					figure,
+					time,
+				};
+				bounds = bounds.union(self.build_primitive(&part, primitive, sight));
+			}
+		}
+
+		bounds
+	}
+
+	/// Adds one primitive's draw unless no view sees it, returning its bounds.
+	fn build_primitive(
+		&mut self,
+		part: &Part<'_>,
+		primitive: &crate::asset::Primitive,
+		sight: &Sight,
+	) -> Aabb {
+		let index = part.index;
+		let skinned = primitive.skin_base.is_some() && part.skinned_bounds.is_some();
+
+		let bounds = match (part.skinned_bounds, skinned) {
+			(Some(bounds), true) => bounds,
+			_ => primitive.bounds.transformed(&part.instance.world[index]),
+		};
+
+		let weights = &part.pose.weights[index];
+		// Weights outside 0 to 1 can push vertices past the bounds the loader
+		// measured, so such parts are never culled.
+		let unusual = weights.iter().any(|weight| !(0.0..=1.0).contains(weight));
+
+		if !unusual && !sight.sees(&bounds) {
+			self.culled += 1;
+
+			return bounds;
+		}
+
+		let morph = match primitive.morph {
+			Some(range) if self.assets[part.slot].morphs.is_some() => {
+				let active = &weights[..weights.len().min(range.targets as usize)];
+				self.push_morphs(range.base / 2, primitive.vertex_count, active)
+			}
+
+			_ => NONE,
+		};
+
+		let material = &part.asset.materials[primitive.material];
+		let overrides = &part.instance.overrides[index];
+		let blend = material.alpha == AlphaMode::Blend
+			|| overrides.color[3] * overrides.opacity < 1.0
+			|| overrides.blend == Blend::Additive;
+		let masked = matches!(material.alpha, AlphaMode::Mask(_));
+
+		let (outlined, knockout, record) = if let Some(print) = sight.print {
+			let mut resolved = part.instance.print_by_material[primitive.material];
+			resolved.overlay(&part.instance.print_by_node[index]);
+			let mut ink = part_ink_print(overrides, material, &resolved, blend, sight.ink.as_ref());
+			let inked = !blend && ink[3] > 0.0 && sight.visible_for_print_outline(&bounds);
+
+			if !blend && !inked {
+				ink[3] = 0.0;
+			}
+
+			let outlined = inked
+				&& material.alpha == AlphaMode::Opaque
+				&& sight.ink.is_some_and(|ink| ink.width > 0.0);
+			let knockout =
+				!blend && print.knockout_width > 0.0 && resolved.knockout.unwrap_or(true);
+			let spot = resolved.spot.unwrap_or(print.paper);
+			let hatch_per_m = resolved.hatch_per_m.unwrap_or(print.hatch_per_m);
+			let noise = match sight.ink {
+				Some(ink) => {
+					let part_seed = part.asset.seeds.get(index).copied().unwrap_or(0) ^ ink.seed;
+					let step = resolved.boil_step.map_or_else(
+						|| boil_step(part.time, ink.boil) % 3,
+						|step| u64::from(step % 3),
+					);
+					noise_offset(part_seed, step)
+				}
+				None => [0.0; 3],
+			};
+			let extra = self.push_print_extra(
+				[spot[0], spot[1], spot[2], hatch_per_m],
+				[noise[0], noise[1], noise[2], print.wobble_frequency],
+			);
+			let units = part.asset.units.get(index).copied().unwrap_or(1.0);
+			let record = print_instance_record(
+				overrides,
+				material,
+				&resolved,
+				if skinned {
+					Mat4::IDENTITY
+				} else {
+					part.instance.world[index]
+				},
+				[if skinned { part.joints } else { NONE }, morph],
+				ink,
+				extra,
+				knockout,
+				units,
+			);
+			(outlined, knockout, record)
+		} else {
+			let mut ink = part_ink(overrides, material, blend, sight.ink.as_ref());
+			let inked = !blend && ink[3] > 0.0 && sight.worth_outlining(&bounds, ink[3]);
+
+			if !blend && !inked {
+				// Too small for a line: no ink drawn on its surface either.
+				ink[3] = 0.0;
+			}
+
+			let outlined = inked
+				&& material.alpha == AlphaMode::Opaque
+				&& sight.ink.is_some_and(|ink| ink.width > 0.0);
+
+			let record = instance_record(
+				overrides,
+				material,
+				if skinned {
+					Mat4::IDENTITY
+				} else {
+					part.instance.world[index]
+				},
+				[if skinned { part.joints } else { NONE }, morph],
+				ink,
+				if sight.ink.is_some() {
+					part.asset.units.get(index).copied().unwrap_or(1.0)
+				} else {
+					0.0
+				},
+			);
+			(outlined, false, record)
+		};
+		let mirrored = if skinned {
+			part.skin_mirrored
+				.unwrap_or_else(|| part.instance.world[index].determinant() < 0.0)
+		} else {
+			part.instance.world[index].determinant() < 0.0
+		};
+		let vertex_size = size_of::<crate::asset::Vertex>() as u64;
+		let ink_size = size_of::<crate::asset::InkVertex>() as u64;
+		let skin_size = size_of::<crate::asset::SkinVertex>() as u64;
+
+		if knockout && let Some(figure) = self.figures.get_mut(part.figure as usize) {
+			figure.knockout = true;
+		}
+
+		self.items.push(Item {
+			variant: Variant {
+				skinned,
+				blend,
+				double_sided: material.double_sided,
+				mirrored,
+			},
+			asset: part.slot,
+			material: primitive.material,
+			first_index: primitive.first_index,
+			index_count: primitive.index_count,
+			vertex_offset: u64::from(primitive.base_vertex) * vertex_size,
+			ink_offset: u64::from(primitive.base_vertex) * ink_size,
+			outlined,
+			knockout: knockout.then_some(KnockoutDraw {
+				open_edges: primitive.has_open_edges,
+				masked,
+			}),
+			figure: part.figure,
+			stencil_ref: 0,
+			skin_offset: primitive
+				.skin_base
+				.filter(|_| skinned)
+				.map(|base| u64::from(base) * skin_size),
+			morphed: morph != NONE,
+			batchable: !skinned && morph == NONE,
+			depth: -(sight.eye * bounds.center().extend(1.0)).z,
+			record,
+		});
+
+		bounds
+	}
+
+	/// Sorts the items and merges identical opaque ones into instanced draws
+	/// using reusable buffers (zero per-frame heap allocations).
+	fn batch(&mut self, instances: &mut Growable, gpu: &Gpu) {
+		self.opaque.clear();
+		self.transparent.clear();
+		for item in self.items.drain(..) {
+			if item.variant.blend {
+				self.transparent.push(item);
+			} else {
+				self.opaque.push(item);
+			}
+		}
+		// Opaque front to back within each pipeline and material, so the depth
+		// test rejects hidden fragments early.
+		self.opaque.sort_by(|a, b| {
+			(a.variant, a.stencil_ref, a.asset, a.material, a.first_index)
+				.cmp(&(b.variant, b.stencil_ref, b.asset, b.material, b.first_index))
+				.then(a.depth.total_cmp(&b.depth))
+		});
+		self.transparent.sort_by(|a, b| b.depth.total_cmp(&a.depth));
+
+		self.records.clear();
+		self.draws.clear();
+
+		for item in self.opaque.drain(..).chain(self.transparent.drain(..)) {
+			let index = self.records.len() as u32;
+			self.records.push(item.record);
+
+			if let Some(last) = self.draws.last_mut()
+				&& item.batchable
+				&& !last.variant.blend
+				&& last.variant == item.variant
+				&& last.stencil_ref == item.stencil_ref
+				&& last.asset == item.asset
+				&& last.material == item.material
+				&& last.first_index == item.first_index
+				&& last.vertex_offset == item.vertex_offset
+				&& !last.morphed
+				&& last.skin_offset.is_none()
+				&& last.instances.end == index
+			{
+				last.instances.end += 1;
+				last.outlined |= item.outlined;
+				last.knockout = last.knockout.or(item.knockout);
+				continue;
+			}
+			self.draws.push(Draw {
+				variant: item.variant,
+				asset: item.asset,
+				material: item.material,
+				first_index: item.first_index,
+				index_count: item.index_count,
+				vertex_offset: item.vertex_offset,
+				ink_offset: item.ink_offset,
+				outlined: item.outlined,
+				knockout: item.knockout,
+				stencil_ref: item.stencil_ref,
+				skin_offset: item.skin_offset,
+				morphed: item.morphed,
+				instances: index..index + 1,
+			});
+		}
+
+		instances.upload(
+			gpu.device(),
+			gpu.queue(),
+			bytemuck::cast_slice(&self.records),
+		);
+	}
+}
+
+/// Draws a [`World`] with wgpu.
+///
+/// It owns its scene: apply ops with [`Renderer::world_mut`], move time on
+/// with [`Renderer::advance`], and draw with [`Renderer::render`]. Its
+/// buffers, bind groups, and attachments are kept between frames, so keep one
+/// renderer per scene. Every renderer on one [`Gpu`] shares its pipelines, its
+/// environment, and its uploaded assets.
+pub struct Renderer {
+	gpu: Gpu,
+	shared: Arc<Shared>,
+	world: World,
+	instances: Growable,
+	shadows: Growable,
+	globals: wgpu::Buffer,
+	background_uniform: wgpu::Buffer,
+	data: Option<(wgpu::Texture, wgpu::TextureView, u32)>,
+	data_gen: u64,
+	cached_globals_bg: Option<(u64, wgpu::BindGroup)>,
+	cached_mv_globals_bg: Option<(u64, wgpu::BindGroup)>,
+	cached_occ_bg: Option<(u64, bool, wgpu::TextureView, wgpu::BindGroup)>,
+	cached_bg: Option<(wgpu::TextureView, wgpu::TextureView, wgpu::BindGroup)>,
+	attachments: Option<Attachments>,
+	scratch: FrameScratch,
 	stats: FrameStats,
 }
 
@@ -874,6 +1356,12 @@ impl Renderer {
 			usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
 			mapped_at_creation: false,
 		});
+		let background_uniform = gpu.device().create_buffer(&wgpu::BufferDescriptor {
+			label: Some("leptoskit_3d background"),
+			size: size_of::<BackgroundUniform>() as u64,
+			usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+			mapped_at_creation: false,
+		});
 		Self {
 			gpu: gpu.clone(),
 			shared,
@@ -881,16 +1369,15 @@ impl Renderer {
 			instances: Growable::new("leptoskit_3d instances", wgpu::BufferUsages::VERTEX),
 			shadows: Growable::new("leptoskit_3d shadows", wgpu::BufferUsages::VERTEX),
 			globals,
+			background_uniform,
 			data: None,
+			data_gen: 0,
+			cached_globals_bg: None,
+			cached_mv_globals_bg: None,
+			cached_occ_bg: None,
+			cached_bg: None,
 			attachments: None,
-			items: Vec::new(),
-			texels: Vec::new(),
-			print_extras: HashMap::new(),
-			figures: Vec::new(),
-			figure_index: HashMap::new(),
-			shadow_records: Vec::new(),
-			assets: Vec::new(),
-			asset_index: HashMap::new(),
+			scratch: FrameScratch::default(),
 			stats: FrameStats::default(),
 		}
 	}
@@ -927,6 +1414,7 @@ impl Renderer {
 	}
 
 	/// Draws the scene into `target`, replacing what it held.
+	#[allow(clippy::too_many_lines)]
 	pub fn render(&mut self, target: &RenderTarget<'_>) -> Result<FrameStats, Error> {
 		let [width, height] = target.size;
 
@@ -944,32 +1432,66 @@ impl Renderer {
 			});
 		}
 
-		let views = self.views(target)?;
+		let (view_buf, view_count) = self.views(target)?;
+		let views = &view_buf[..view_count];
 
-		if let TargetColor::Layers(layers) = target.color
-			&& layers.len() != views.len()
-		{
-			return Err(Error::Target("a layered target needs one layer per view"));
-		}
+		let multiview_mask = match target.color {
+			TargetColor::Layers(layers) if layers.len() != views.len() => {
+				return Err(Error::Target("a layered target needs one layer per view"));
+			}
+			TargetColor::Multiview { .. } => {
+				if views.len() != 2 {
+					return Err(Error::Target("a multiview target requires exactly 2 views"));
+				}
+				let device = self.gpu.device();
+				if !device.features().contains(wgpu::Features::MULTIVIEW)
+					|| device.limits().max_multiview_view_count < 2
+				{
+					return Err(Error::Target(
+						"multiview target requires wgpu::Features::MULTIVIEW and max_multiview_view_count >= 2",
+					));
+				}
+				std::num::NonZeroU32::new(0b11)
+			}
+			_ => None,
+		};
+
 		self.world
 			.set_aspect(views[0].viewport[2] / views[0].viewport[3].max(1.0));
-		self.build(&views);
-		let draws = self.batch();
+		self.scratch
+			.build(&self.world, &self.shared, &self.gpu, views);
+		self.scratch.batch(&mut self.instances, &self.gpu);
 		self.upload_data();
-		let shadow_count = self.upload_shadows(&views);
+		let shadow_count = self.upload_shadows();
 
-		self.write_globals(target, &views);
+		self.write_globals(target, views);
 		// The style alone decides, so the attachments and the pipeline set
 		// stay put while knockout figures walk in and out of view.
 		let use_stencil = matches!(
 			self.world.settings.style.shading,
 			Shading::Print(print) if print.knockout_width > 0.0
 		);
-		let samples = self.gpu.samples(target.format, use_stencil);
-		let pipelines =
-			self.shared
-				.pipelines(self.gpu.device(), target.format, samples, use_stencil);
-		let outline_count = draws
+		let external_mv_depth = match target.color {
+			TargetColor::Multiview {
+				depth: Some(depth), ..
+			} if !use_stencil => Some(depth),
+			_ => None,
+		};
+		let samples = if external_mv_depth.is_some() {
+			1
+		} else {
+			self.gpu.samples(target.format, use_stencil)
+		};
+		let pipelines = self.shared.pipelines(
+			self.gpu.device(),
+			target.format,
+			samples,
+			use_stencil,
+			multiview_mask,
+		);
+		let outline_count = self
+			.scratch
+			.draws
 			.iter()
 			.filter(|draw| draw.outlined && !draw.variant.blend)
 			.count() as u32;
@@ -980,7 +1502,9 @@ impl Renderer {
 		});
 		let knockout_solid = (use_stencil
 			&& !occluded
-			&& draws
+			&& self
+				.scratch
+				.draws
 				.iter()
 				.any(|draw| !draw.variant.blend && draw.knockout.is_some_and(|ko| !ko.masked)))
 		.then(|| {
@@ -988,17 +1512,32 @@ impl Renderer {
 				.knockout_pipelines(self.gpu.device(), &pipelines, false)
 		});
 		let knockout_discard = (use_stencil
-			&& draws.iter().any(|draw| {
+			&& self.scratch.draws.iter().any(|draw| {
 				!draw.variant.blend && draw.knockout.is_some_and(|ko| occluded || ko.masked)
 			}))
 		.then(|| {
 			self.shared
 				.knockout_pipelines(self.gpu.device(), &pipelines, true)
 		});
-		self.prepare_attachments(width, height, target.format, samples, use_stencil);
-		let globals = self.globals_bind_group(target.occlusion.as_ref());
-		let background = self.background_bind_group(target);
-		let assets = std::mem::take(&mut self.assets);
+		let array_layers = if multiview_mask.is_some() { 2 } else { 1 };
+		if external_mv_depth.is_none() {
+			self.prepare_attachments(
+				width,
+				height,
+				target.format,
+				samples,
+				use_stencil,
+				array_layers,
+			);
+		}
+		self.ensure_globals_bind_group(target.occlusion.as_ref(), multiview_mask.is_some());
+		self.ensure_background_bind_group(target);
+
+		let globals =
+			self.active_globals_bind_group(target.occlusion.is_some(), multiview_mask.is_some());
+		let background = matches!(target.background, Background::Camera(_))
+			.then(|| self.cached_bg.as_ref().map(|(_, _, bg)| bg))
+			.flatten();
 		let mut encoder =
 			self.gpu
 				.device()
@@ -1007,46 +1546,59 @@ impl Renderer {
 				});
 		let clear = self.clear_color(target);
 
-		let passes: Vec<(&wgpu::TextureView, std::ops::Range<usize>)> = match target.color {
-			TargetColor::View(view) => vec![(view, 0..views.len())],
-			TargetColor::Layers(layers) => layers
-				.iter()
-				.enumerate()
-				.map(|(index, view)| (*view, index..index + 1))
-				.collect(),
-		};
-
 		let frame = FramePass {
-			views: &views,
+			views,
 			pipelines: &pipelines,
 			outlines,
 			knockout_solid,
 			knockout_discard,
-			globals: &globals,
-			background: background.as_ref(),
-			assets: &assets,
-			draws: &draws,
+			globals,
+			background,
+			assets: &self.scratch.assets,
+			draws: &self.scratch.draws,
 			clear,
 			shadow_count,
 			use_stencil,
 			occluded,
 		};
 
-		for (view, range) in passes {
-			self.record_pass(&mut encoder, view, range, &frame);
+		match target.color {
+			TargetColor::View(view) => {
+				self.record_pass(&mut encoder, view, 0..views.len(), &frame);
+			}
+			TargetColor::Layers(layers) => {
+				for (index, view) in layers.iter().enumerate() {
+					self.record_pass(&mut encoder, view, index..index + 1, &frame);
+				}
+			}
+			TargetColor::Multiview { color, .. } => {
+				self.record_multiview_pass(
+					&mut encoder,
+					color,
+					external_mv_depth,
+					multiview_mask,
+					&frame,
+				);
+			}
 		}
 
 		self.gpu.queue().submit([encoder.finish()]);
-		self.assets = assets;
-		let instances = draws.iter().map(|draw| draw.instances.len() as u32).sum();
+		let instances = self
+			.scratch
+			.draws
+			.iter()
+			.map(|draw| draw.instances.len() as u32)
+			.sum();
 		self.stats = FrameStats {
-			draws: draws.len() as u32,
+			draws: self.scratch.draws.len() as u32,
 			instances,
-			triangles: draws
+			triangles: self
+				.scratch
+				.draws
 				.iter()
 				.map(|draw| u64::from(draw.index_count / 3) * draw.instances.len() as u64)
 				.sum(),
-			culled: self.stats.culled,
+			culled: self.scratch.culled,
 			shadows: shadow_count,
 			outlines: outline_count,
 		};
@@ -1110,546 +1662,163 @@ impl Renderer {
 
 			let offset = (index as u64 * GLOBALS_STRIDE) as u32;
 			pass.set_bind_group(0, frame.globals, &[offset]);
-			self.draw_meshes(
-				&mut pass,
-				frame.pipelines,
-				frame.assets,
-				frame.draws,
-				frame.use_stencil,
-				|draw| !draw.variant.blend,
-			);
-
-			// After the opaque meshes, so most of the hull fails the depth
-			// test early, and before anything blended.
-			if let Some(outlines) = frame.outlines {
-				self.draw_outlines(
-					&mut pass,
-					outlines,
-					frame.assets,
-					frame.draws,
-					frame.use_stencil,
-				);
-			}
-
-			if frame.shadow_count > 0
-				&& let Some(buffer) = &self.shadows.buffer
-			{
-				pass.set_pipeline(&frame.pipelines.shadow);
-				pass.set_vertex_buffer(0, buffer.slice(..));
-				pass.draw(0..4, 0..frame.shadow_count);
-			}
-
-			// After the shadows, which it covers: the knockout writes no
-			// depth, so a shadow drawn later would darken the paper.
-			if frame.use_stencil {
-				self.draw_knockout(
-					&mut pass,
-					frame.knockout_solid,
-					frame.knockout_discard,
-					frame.occluded,
-					frame.assets,
-					frame.draws,
-				);
-			}
-			self.draw_meshes(
-				&mut pass,
-				frame.pipelines,
-				frame.assets,
-				frame.draws,
-				false,
-				|draw| draw.variant.blend,
-			);
+			self.record_view_draws(&mut pass, frame);
 		}
 	}
 
-	fn views(&self, target: &RenderTarget<'_>) -> Result<Vec<ViewParams>, Error> {
+	fn record_multiview_pass(
+		&self,
+		encoder: &mut wgpu::CommandEncoder,
+		color: &wgpu::TextureView,
+		external_depth: Option<&wgpu::TextureView>,
+		multiview_mask: Option<std::num::NonZeroU32>,
+		frame: &FramePass<'_>,
+	) {
+		let (color_view, resolve, depth_view, store_depth) = if let Some(ext_depth) = external_depth
+		{
+			(color, None, ext_depth, true)
+		} else {
+			let attachments = self
+				.attachments
+				.as_ref()
+				.expect("multiview attachments were prepared");
+			let (cv, res) = match &attachments.color {
+				Some(msaa) => (msaa, Some(color)),
+				None => (color, None),
+			};
+			(cv, res, &attachments.depth, false)
+		};
+
+		let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+			label: Some("leptoskit_3d multiview"),
+			color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+				view: color_view,
+				depth_slice: None,
+				resolve_target: resolve,
+				ops: wgpu::Operations {
+					load: wgpu::LoadOp::Clear(frame.clear),
+					store: if resolve.is_some() {
+						wgpu::StoreOp::Discard
+					} else {
+						wgpu::StoreOp::Store
+					},
+				},
+			})],
+			depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+				view: depth_view,
+				depth_ops: Some(wgpu::Operations {
+					load: wgpu::LoadOp::Clear(1.0),
+					store: if store_depth {
+						wgpu::StoreOp::Store
+					} else {
+						wgpu::StoreOp::Discard
+					},
+				}),
+				stencil_ops: frame.use_stencil.then_some(wgpu::Operations {
+					load: wgpu::LoadOp::Clear(0),
+					store: wgpu::StoreOp::Discard,
+				}),
+			}),
+			multiview_mask,
+			..wgpu::RenderPassDescriptor::default()
+		});
+
+		let [x, y, w, h] = frame.views[0].viewport;
+		pass.set_viewport(x, y, w, h, 0.0, 1.0);
+
+		if let Some(background) = frame.background {
+			pass.set_pipeline(&frame.pipelines.background);
+			pass.set_bind_group(0, background, &[]);
+			pass.draw(0..3, 0..1);
+		}
+
+		pass.set_bind_group(0, frame.globals, &[]);
+		self.record_view_draws(&mut pass, frame);
+	}
+
+	fn record_view_draws<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, frame: &FramePass<'a>) {
+		self.draw_meshes(
+			pass,
+			frame.pipelines,
+			frame.assets,
+			frame.draws,
+			frame.use_stencil,
+			|draw| !draw.variant.blend,
+		);
+
+		// After the opaque meshes, so most of the hull fails the depth
+		// test early, and before anything blended.
+		if let Some(outlines) = frame.outlines {
+			self.draw_outlines(pass, outlines, frame.assets, frame.draws, frame.use_stencil);
+		}
+
+		if frame.shadow_count > 0
+			&& let Some(buffer) = &self.shadows.buffer
+		{
+			pass.set_pipeline(&frame.pipelines.shadow);
+			pass.set_vertex_buffer(0, buffer.slice(..));
+			pass.draw(0..4, 0..frame.shadow_count);
+		}
+
+		// After the shadows, which it covers: the knockout writes no
+		// depth, so a shadow drawn later would darken the paper.
+		if frame.use_stencil {
+			self.draw_knockout(
+				pass,
+				frame.knockout_solid,
+				frame.knockout_discard,
+				frame.occluded,
+				frame.assets,
+				frame.draws,
+			);
+		}
+		self.draw_meshes(
+			pass,
+			frame.pipelines,
+			frame.assets,
+			frame.draws,
+			false,
+			|draw| draw.variant.blend,
+		);
+	}
+
+	fn views(&self, target: &RenderTarget<'_>) -> Result<([ViewParams; MAX_VIEWS], usize), Error> {
 		if target.views.len() > MAX_VIEWS {
 			return Err(Error::Target("a target has more views than the limit"));
 		}
 
+		let placeholder = ViewParams {
+			view: Mat4::IDENTITY,
+			projection: Mat4::IDENTITY,
+			viewport: [0.0; 4],
+		};
+		let mut out = [placeholder; MAX_VIEWS];
+
 		if !target.views.is_empty() {
-			return Ok(target.views.to_vec());
+			out[..target.views.len()].copy_from_slice(target.views);
+			return Ok((out, target.views.len()));
 		}
 
 		let [width, height] = target.size;
 		let (view, projection) = self.world.camera.matrices(width as f32 / height as f32);
-		Ok(vec![ViewParams {
+		out[0] = ViewParams {
 			view,
 			projection,
 			viewport: [0.0, 0.0, width as f32, height as f32],
-		}])
+		};
+		Ok((out, 1))
 	}
 }
 
 impl Renderer {
-	/// The index of `asset` among this frame's assets, uploading it first if
-	/// the device has no copy.
-	fn asset_slot(&mut self, asset: &Arc<crate::asset::Asset>) -> usize {
-		let key = Arc::as_ptr(asset) as usize;
-
-		if let Some(index) = self.asset_index.get(&key) {
-			return *index;
-		}
-
-		let uploaded = self
-			.shared
-			.asset(self.gpu.device(), self.gpu.queue(), asset);
-		self.assets.push(uploaded);
-		self.asset_index.insert(key, self.assets.len() - 1);
-		self.assets.len() - 1
-	}
-
-	/// Writes `matrices` as three rows each, returning the first texel.
-	fn push_joints(&mut self, matrices: &[Mat4]) -> u32 {
-		let first = self.texels.len() as u32;
-
-		for matrix in matrices {
-			for index in 0..3 {
-				self.texels.push(matrix.row(index).to_array());
-			}
-		}
-
-		first
-	}
-
-	/// Writes a primitive's active morph weights after a header texel,
-	/// returning the header's texel, or [`NONE`] when no weight is set.
-	fn push_morphs(&mut self, base: u32, vertex_count: u32, weights: &[f32]) -> u32 {
-		let active: Vec<(usize, f32)> = weights
-			.iter()
-			.copied()
-			.enumerate()
-			.filter(|(_, weight)| *weight != 0.0)
-			.collect();
-
-		if active.is_empty() {
-			return NONE;
-		}
-
-		let header = self.texels.len() as u32;
-		self.texels
-			.push([base as f32, vertex_count as f32, active.len() as f32, 0.0]);
-
-		for pair in active.chunks(2) {
-			let second = pair.get(1).copied().unwrap_or((0, 0.0));
-			self.texels
-				.push([pair[0].0 as f32, pair[0].1, second.0 as f32, second.1]);
-		}
-
-		header
-	}
-
-	/// Deduplicates and writes two per-primitive relief-print texels into
-	/// `self.texels`: `[spot.rgb, hatch_per_m]` and `[noise.xyz, wobble_freq]`.
-	fn push_print_extra(&mut self, spot_hatch: [f32; 4], noise_freq: [f32; 4]) -> u32 {
-		let key = [
-			spot_hatch[0].to_bits(),
-			spot_hatch[1].to_bits(),
-			spot_hatch[2].to_bits(),
-			spot_hatch[3].to_bits(),
-			noise_freq[0].to_bits(),
-			noise_freq[1].to_bits(),
-			noise_freq[2].to_bits(),
-			noise_freq[3].to_bits(),
-		];
-
-		if let Some(&index) = self.print_extras.get(&key) {
-			return index;
-		}
-
-		let index = self.texels.len() as u32;
-		self.texels.push(spot_hatch);
-		self.texels.push(noise_freq);
-		self.print_extras.insert(key, index);
-		index
-	}
-
-	/// Collects every visible primitive of every instance, with its instance
-	/// record, culling what no view sees.
-	fn build(&mut self, views: &[ViewParams]) {
-		self.items.clear();
-		self.texels.clear();
-		self.print_extras.clear();
-		self.figures.clear();
-		self.figure_index.clear();
-		self.shadow_records.clear();
-		self.assets.clear();
-		self.asset_index.clear();
-		// Texel 0 is never a valid offset, so a zeroed record reads nothing.
-		self.texels.push([0.0; 4]);
-		let ink = self.world.settings.style.ink;
-		let print = match self.world.settings.style.shading {
-			Shading::Print(print) => Some(print),
-			_ => None,
-		};
-		let print_knockout = print.is_some_and(|print| print.knockout_width > 0.0);
-		let mut scales = [ViewScale::default(); MAX_VIEWS];
-
-		for (scale, view) in scales.iter_mut().zip(views) {
-			*scale = ViewScale {
-				view: view.view,
-				focal: view.projection.y_axis.y.abs() * view.viewport[3] * 0.5,
-				line: ink.map_or(0.0, |ink| line_pixels(&ink, view)),
-			};
-		}
-
-		let sight = Sight {
-			frustums: views
-				.iter()
-				.map(|view| Frustum::new(&(view.projection * view.view)))
-				.collect(),
-			eye: views[0].view,
-			ink,
-			print,
-			scales,
-			views: views.len(),
-		};
-		let shadow = self.world.settings.light.shadow;
-
-		let mut ids: Vec<_> = self.world.nodes.keys().copied().collect();
-		ids.sort_unstable();
-		self.stats.culled = 0;
-
-		for id in ids {
-			let Some(model) = ModelState::of(&self.world, id) else {
-				continue;
-			};
-			let figure = if print_knockout {
-				let next = self.figures.len() as u32;
-				let figure = *self
-					.figure_index
-					.entry(figure_root(&self.world, id))
-					.or_insert(next);
-
-				if figure == next {
-					self.figures.push(Figure::default());
-				}
-
-				figure
-			} else {
-				NONE
-			};
-			let bounds = self.build_model(&model, &sight, figure);
-
-			if model.cast_shadow
-				&& let Some(record) = shadow_record(bounds, model.ground, shadow, &sight)
-			{
-				self.shadow_records.push(record);
-			}
-		}
-
-		self.assign_stencil_refs();
-	}
-
-	/// Gives each figure whose knockout draws this frame a stencil reference,
-	/// in the order the figures were met, and every opaque item of that figure
-	/// its reference. Figures out of view, or without a knockout, take none.
-	/// There are 255 references, so past 255 knockout figures in one frame
-	/// they repeat, and two figures sharing one draw no paper between them.
-	fn assign_stencil_refs(&mut self) {
-		let mut drawn = 0_usize;
-
-		for figure in &mut self.figures {
-			if figure.knockout {
-				figure.stencil_ref = ((drawn % 255) + 1) as u8;
-				drawn += 1;
-			}
-		}
-
-		for item in &mut self.items {
-			if let Some(figure) = self.figures.get(item.figure as usize)
-				&& !item.variant.blend
-			{
-				item.stencil_ref = figure.stencil_ref;
-			}
-		}
-	}
-
-	/// Adds a model's visible parts, returning its bounds in this pose.
-	fn build_model(&mut self, model: &ModelState, sight: &Sight, figure: u32) -> Aabb {
-		let slot = self.asset_slot(&model.asset);
-		let mut bounds = Aabb::EMPTY;
-
-		for (index, node) in model.asset.nodes.iter().enumerate() {
-			let Some(mesh) = node.mesh else {
-				continue;
-			};
-
-			if model.hidden[index] || model.overrides[index].opacity <= 0.0 {
-				continue;
-			}
-
-			// A skinned part's joints, written once for all its primitives.
-			let joints = match &model.skins[index] {
-				Some((matrices, _)) => self.push_joints(matrices),
-				None => NONE,
-			};
-
-			for primitive in &model.asset.meshes[mesh].primitives {
-				let part = Part {
-					model,
-					index,
-					slot,
-					joints,
-					figure,
-				};
-				bounds = bounds.union(self.build_primitive(&part, primitive, sight));
-			}
-		}
-
-		bounds
-	}
-
-	/// Adds one primitive's draw unless no view sees it, returning its bounds.
-	fn build_primitive(
-		&mut self,
-		part: &Part<'_>,
-		primitive: &crate::asset::Primitive,
-		sight: &Sight,
-	) -> Aabb {
-		let model = part.model;
-		let index = part.index;
-		let skinned = primitive.skin_base.is_some() && model.skins[index].is_some();
-
-		let bounds = match (&model.skins[index], skinned) {
-			(Some((_, bounds)), true) => *bounds,
-			_ => primitive.bounds.transformed(&model.worlds[index]),
-		};
-
-		let weights = &model.weights[index];
-		// Weights outside 0 to 1 can push vertices past the bounds the loader
-		// measured, so such parts are never culled.
-		let unusual = weights.iter().any(|weight| !(0.0..=1.0).contains(weight));
-
-		if !unusual && !sight.sees(&bounds) {
-			self.stats.culled += 1;
-
-			return bounds;
-		}
-
-		let morph = match primitive.morph {
-			Some(range) if self.assets[part.slot].morphs.is_some() => {
-				let active = &weights[..weights.len().min(range.targets as usize)];
-				self.push_morphs(range.base / 2, primitive.vertex_count, active)
-			}
-
-			_ => NONE,
-		};
-
-		let material = &model.asset.materials[primitive.material];
-		let overrides = &model.overrides[index];
-		let blend = material.alpha == AlphaMode::Blend
-			|| overrides.color[3] * overrides.opacity < 1.0
-			|| overrides.blend == Blend::Additive;
-		let masked = matches!(material.alpha, AlphaMode::Mask(_));
-
-		let (outlined, knockout, record) = if let Some(print) = sight.print {
-			let mut resolved = model.print_by_material[primitive.material];
-			resolved.overlay(&model.print_by_node[index]);
-			let mut ink = part_ink_print(overrides, material, &resolved, blend, sight.ink.as_ref());
-			let inked = !blend && ink[3] > 0.0 && sight.visible_for_print_outline(&bounds);
-
-			if !blend && !inked {
-				ink[3] = 0.0;
-			}
-
-			// A scene's ink of no width draws no outline, and alpha-masked
-			// cutouts skip the inverted hull so transparent cutout
-			// holes are never filled with ink, while keeping their
-			// inner lines and hatching.
-			let outlined = inked
-				&& material.alpha == AlphaMode::Opaque
-				&& sight.ink.is_some_and(|ink| ink.width > 0.0);
-			let knockout =
-				!blend && print.knockout_width > 0.0 && resolved.knockout.unwrap_or(true);
-			let spot = resolved.spot.unwrap_or(print.paper);
-			let hatch_per_m = resolved.hatch_per_m.unwrap_or(print.hatch_per_m);
-			let noise = match sight.ink {
-				Some(ink) => {
-					let part_seed = model.asset.seeds.get(index).copied().unwrap_or(0) ^ ink.seed;
-					let step = resolved.boil_step.map_or_else(
-						|| boil_step(self.world.time, ink.boil) % 3,
-						|step| u64::from(step % 3),
-					);
-					noise_offset(part_seed, step)
-				}
-				None => [0.0; 3],
-			};
-			let extra = self.push_print_extra(
-				[spot[0], spot[1], spot[2], hatch_per_m],
-				[noise[0], noise[1], noise[2], print.wobble_frequency],
-			);
-			let units = model.asset.units.get(index).copied().unwrap_or(1.0);
-			let record = print_instance_record(
-				overrides,
-				material,
-				&resolved,
-				if skinned {
-					Mat4::IDENTITY
-				} else {
-					model.worlds[index]
-				},
-				[if skinned { part.joints } else { NONE }, morph],
-				ink,
-				extra,
-				knockout,
-				units,
-			);
-			(outlined, knockout, record)
-		} else {
-			let mut ink = part_ink(overrides, material, blend, sight.ink.as_ref());
-			let inked = !blend && ink[3] > 0.0 && sight.worth_outlining(&bounds, ink[3]);
-
-			if !blend && !inked {
-				// Too small for a line: no ink drawn on its surface either.
-				ink[3] = 0.0;
-			}
-
-			// A scene's ink of no width draws no outline, and alpha-masked
-			// cutouts skip the inverted hull so transparent cutout
-			// holes are never filled with ink, while keeping their
-			// inner lines and hatching.
-			let outlined = inked
-				&& material.alpha == AlphaMode::Opaque
-				&& sight.ink.is_some_and(|ink| ink.width > 0.0);
-
-			let record = instance_record(
-				overrides,
-				material,
-				if skinned {
-					Mat4::IDENTITY
-				} else {
-					model.worlds[index]
-				},
-				[if skinned { part.joints } else { NONE }, morph],
-				ink,
-				// Only ink reads the units, so a scene without it packs them as
-				// zero, as it always did.
-				if sight.ink.is_some() {
-					model.asset.units.get(index).copied().unwrap_or(1.0)
-				} else {
-					0.0
-				},
-			);
-			(outlined, false, record)
-		};
-		let mirrored = match (&model.skins[index], skinned) {
-			(Some((matrices, _)), true) => matrices.first().map_or_else(
-				|| model.worlds[index].determinant() < 0.0,
-				|matrix| matrix.determinant() < 0.0,
-			),
-			_ => model.worlds[index].determinant() < 0.0,
-		};
-		let vertex_size = size_of::<crate::asset::Vertex>() as u64;
-		let ink_size = size_of::<crate::asset::InkVertex>() as u64;
-		let skin_size = size_of::<crate::asset::SkinVertex>() as u64;
-
-		if knockout && let Some(figure) = self.figures.get_mut(part.figure as usize) {
-			figure.knockout = true;
-		}
-
-		self.items.push(Item {
-			variant: Variant {
-				skinned,
-				blend,
-				double_sided: material.double_sided,
-				mirrored,
-			},
-			asset: part.slot,
-			material: primitive.material,
-			first_index: primitive.first_index,
-			index_count: primitive.index_count,
-			vertex_offset: u64::from(primitive.base_vertex) * vertex_size,
-			ink_offset: u64::from(primitive.base_vertex) * ink_size,
-			outlined,
-			knockout: knockout.then_some(KnockoutDraw {
-				open_edges: primitive.has_open_edges,
-				masked,
-			}),
-			figure: part.figure,
-			// Set once every figure in view is known.
-			stencil_ref: 0,
-			skin_offset: primitive
-				.skin_base
-				.filter(|_| skinned)
-				.map(|base| u64::from(base) * skin_size),
-			morphed: morph != NONE,
-			batchable: !skinned && morph == NONE,
-			depth: -(sight.eye * bounds.center().extend(1.0)).z,
-			record,
-		});
-
-		bounds
-	}
-
-	/// Sorts the items and merges identical opaque ones into instanced
-	/// draws, writing the instance records in draw order.
-	fn batch(&mut self) -> Vec<Draw> {
-		let (mut opaque, mut transparent): (Vec<Item>, Vec<Item>) =
-			self.items.drain(..).partition(|item| !item.variant.blend);
-		// Opaque front to back within each pipeline and material, so the depth
-		// test rejects hidden fragments early.
-		opaque.sort_by(|a, b| {
-			(a.variant, a.stencil_ref, a.asset, a.material, a.first_index)
-				.cmp(&(b.variant, b.stencil_ref, b.asset, b.material, b.first_index))
-				.then(a.depth.total_cmp(&b.depth))
-		});
-		transparent.sort_by(|a, b| b.depth.total_cmp(&a.depth));
-		let mut records = Vec::with_capacity(opaque.len() + transparent.len());
-		let mut draws: Vec<Draw> = Vec::new();
-
-		for item in opaque.into_iter().chain(transparent) {
-			let index = records.len() as u32;
-
-			records.push(item.record);
-
-			if let Some(last) = draws.last_mut()
-				&& item.batchable
-				&& !last.variant.blend
-				&& last.variant == item.variant
-				&& last.stencil_ref == item.stencil_ref
-				&& last.asset == item.asset
-				&& last.material == item.material
-				&& last.first_index == item.first_index
-				&& last.vertex_offset == item.vertex_offset
-				&& !last.morphed
-				&& last.skin_offset.is_none()
-				&& last.instances.end == index
-			{
-				last.instances.end += 1;
-				last.outlined |= item.outlined;
-				last.knockout = last.knockout.or(item.knockout);
-				continue;
-			}
-			draws.push(Draw {
-				variant: item.variant,
-				asset: item.asset,
-				material: item.material,
-				first_index: item.first_index,
-				index_count: item.index_count,
-				vertex_offset: item.vertex_offset,
-				ink_offset: item.ink_offset,
-				outlined: item.outlined,
-				knockout: item.knockout,
-				stencil_ref: item.stencil_ref,
-				skin_offset: item.skin_offset,
-				morphed: item.morphed,
-				instances: index..index + 1,
-			});
-		}
-
-		self.instances.upload(
-			self.gpu.device(),
-			self.gpu.queue(),
-			bytemuck::cast_slice(&records),
-		);
-		draws
-	}
-
 	/// Uploads this frame's joint matrices and morph weights.
 	fn upload_data(&mut self) {
-		let rows = (self.texels.len() as u32).div_ceil(DATA_WIDTH).max(1);
-		self.texels.resize((rows * DATA_WIDTH) as usize, [0.0; 4]);
+		let rows = (self.scratch.texels.len() as u32)
+			.div_ceil(DATA_WIDTH)
+			.max(1);
+		self.scratch
+			.texels
+			.resize((rows * DATA_WIDTH) as usize, [0.0; 4]);
 		let replace = self
 			.data
 			.as_ref()
@@ -1673,12 +1842,13 @@ impl Renderer {
 			});
 			let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
 			self.data = Some((texture, view, capacity));
+			self.data_gen = self.data_gen.wrapping_add(1);
 		}
 
 		if let Some((texture, ..)) = &self.data {
 			self.gpu.queue().write_texture(
 				texture.as_image_copy(),
-				bytemuck::cast_slice(&self.texels),
+				bytemuck::cast_slice(&self.scratch.texels),
 				wgpu::TexelCopyBufferLayout {
 					offset: 0,
 					bytes_per_row: Some(DATA_WIDTH * 16),
@@ -1693,16 +1863,13 @@ impl Renderer {
 		}
 	}
 
-	fn upload_shadows(&mut self, _views: &[ViewParams]) -> u32 {
-		let records = std::mem::take(&mut self.shadow_records);
+	fn upload_shadows(&mut self) -> u32 {
 		self.shadows.upload(
 			self.gpu.device(),
 			self.gpu.queue(),
-			bytemuck::cast_slice(&records),
+			bytemuck::cast_slice(&self.scratch.shadow_records),
 		);
-		let count = records.len() as u32;
-		self.shadow_records = records;
-		count
+		self.scratch.shadow_records.len() as u32
 	}
 
 	fn write_globals(&self, target: &RenderTarget<'_>, views: &[ViewParams]) {
@@ -1719,7 +1886,7 @@ impl Renderer {
 			None => ([0.0; 4], [0.0; 4], [0.0; 4], 0.0),
 		};
 
-		let mut bytes = vec![0_u8; GLOBALS_STRIDE as usize * views.len()];
+		let mut bytes = [0_u8; GLOBALS_STRIDE as usize * MAX_VIEWS];
 
 		for (index, view) in views.iter().enumerate() {
 			let view_inverse = view.view.inverse();
@@ -1755,7 +1922,10 @@ impl Renderer {
 				.copy_from_slice(bytemuck::bytes_of(&uniform));
 		}
 
-		self.gpu.queue().write_buffer(&self.globals, 0, &bytes);
+		let byte_len = GLOBALS_STRIDE as usize * views.len();
+		self.gpu
+			.queue()
+			.write_buffer(&self.globals, 0, &bytes[..byte_len]);
 	}
 
 	fn prepare_attachments(
@@ -1765,8 +1935,9 @@ impl Renderer {
 		format: wgpu::TextureFormat,
 		samples: u32,
 		stencil: bool,
+		array_layers: u32,
 	) {
-		let key = (width, height, format, samples, stencil);
+		let key = (width, height, format, samples, stencil, array_layers);
 
 		if self
 			.attachments
@@ -1776,6 +1947,11 @@ impl Renderer {
 			return;
 		}
 		let device = self.gpu.device();
+		let view_dim = if array_layers > 1 {
+			Some(wgpu::TextureViewDimension::D2Array)
+		} else {
+			Some(wgpu::TextureViewDimension::D2)
+		};
 		let texture = |label, format| {
 			device
 				.create_texture(&wgpu::TextureDescriptor {
@@ -1783,7 +1959,7 @@ impl Renderer {
 					size: wgpu::Extent3d {
 						width,
 						height,
-						depth_or_array_layers: 1,
+						depth_or_array_layers: array_layers,
 					},
 					mip_level_count: 1,
 					sample_count: samples,
@@ -1792,7 +1968,10 @@ impl Renderer {
 					usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
 					view_formats: &[],
 				})
-				.create_view(&wgpu::TextureViewDescriptor::default())
+				.create_view(&wgpu::TextureViewDescriptor {
+					dimension: view_dim,
+					..wgpu::TextureViewDescriptor::default()
+				})
 		};
 		let depth_format = if stencil {
 			DEPTH_STENCIL_FORMAT
@@ -1806,21 +1985,35 @@ impl Renderer {
 		});
 	}
 
-	fn globals_bind_group(&self, occlusion: Option<&Occlusion<'_>>) -> wgpu::BindGroup {
+	fn create_globals_bind_group(
+		&self,
+		occlusion: &wgpu::TextureView,
+		multiview: bool,
+	) -> wgpu::BindGroup {
 		let data = &self.data.as_ref().expect("the data texture was uploaded").1;
-		let occlusion = occlusion.map_or(&self.shared.no_occlusion, |occlusion| occlusion.depth);
+		let (layout, size) = if multiview {
+			(
+				&self.shared.multiview(self.gpu.device()).globals_layout,
+				GLOBALS_STRIDE * 2,
+			)
+		} else {
+			(
+				&self.shared.globals_layout,
+				size_of::<GlobalsUniform>() as u64,
+			)
+		};
 		self.gpu
 			.device()
 			.create_bind_group(&wgpu::BindGroupDescriptor {
 				label: Some("leptoskit_3d globals"),
-				layout: &self.shared.globals_layout,
+				layout,
 				entries: &[
 					wgpu::BindGroupEntry {
 						binding: 0,
 						resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
 							buffer: &self.globals,
 							offset: 0,
-							size: wgpu::BufferSize::new(size_of::<GlobalsUniform>() as u64),
+							size: wgpu::BufferSize::new(size),
 						}),
 					},
 					wgpu::BindGroupEntry {
@@ -1843,9 +2036,67 @@ impl Renderer {
 			})
 	}
 
-	fn background_bind_group(&self, target: &RenderTarget<'_>) -> Option<wgpu::BindGroup> {
+	fn ensure_globals_bind_group(&mut self, occlusion: Option<&Occlusion<'_>>, multiview: bool) {
+		if let Some(occ) = occlusion {
+			let hit = self
+				.cached_occ_bg
+				.as_ref()
+				.is_some_and(|(cached_gen, mv, view, _)| {
+					*cached_gen == self.data_gen && *mv == multiview && view == occ.depth
+				});
+			if !hit {
+				let bg = self.create_globals_bind_group(occ.depth, multiview);
+				self.cached_occ_bg = Some((self.data_gen, multiview, occ.depth.clone(), bg));
+			}
+			return;
+		}
+		self.cached_occ_bg = None;
+		let stale = if multiview {
+			self.cached_mv_globals_bg
+				.as_ref()
+				.is_none_or(|(cached_gen, _)| *cached_gen != self.data_gen)
+		} else {
+			self.cached_globals_bg
+				.as_ref()
+				.is_none_or(|(cached_gen, _)| *cached_gen != self.data_gen)
+		};
+		if stale {
+			let bg = self.create_globals_bind_group(&self.shared.no_occlusion, multiview);
+			let entry = Some((self.data_gen, bg));
+			if multiview {
+				self.cached_mv_globals_bg = entry;
+			} else {
+				self.cached_globals_bg = entry;
+			}
+		}
+	}
+
+	fn active_globals_bind_group(&self, occluded: bool, multiview: bool) -> &wgpu::BindGroup {
+		if occluded {
+			&self
+				.cached_occ_bg
+				.as_ref()
+				.expect("occlusion globals bind group was prepared")
+				.3
+		} else if multiview {
+			&self
+				.cached_mv_globals_bg
+				.as_ref()
+				.expect("multiview globals bind group was prepared")
+				.1
+		} else {
+			&self
+				.cached_globals_bg
+				.as_ref()
+				.expect("globals bind group was prepared")
+				.1
+		}
+	}
+
+	fn ensure_background_bind_group(&mut self, target: &RenderTarget<'_>) {
 		let Background::Camera(image) = target.background else {
-			return None;
+			self.cached_bg = None;
+			return;
 		};
 
 		let (mode, first, second) = match image.planes {
@@ -1863,37 +2114,42 @@ impl Renderer {
 				0.0,
 			],
 		};
-		let device = self.gpu.device();
-		let buffer = wgpu::util::DeviceExt::create_buffer_init(
-			device,
-			&wgpu::util::BufferInitDescriptor {
-				label: Some("leptoskit_3d background"),
-				contents: bytemuck::bytes_of(&uniform),
-				usage: wgpu::BufferUsages::UNIFORM,
-			},
-		);
-		Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
-			label: Some("leptoskit_3d background"),
-			layout: &self.shared.background_layout,
-			entries: &[
-				wgpu::BindGroupEntry {
-					binding: 0,
-					resource: buffer.as_entire_binding(),
-				},
-				wgpu::BindGroupEntry {
-					binding: 1,
-					resource: wgpu::BindingResource::TextureView(first),
-				},
-				wgpu::BindGroupEntry {
-					binding: 2,
-					resource: wgpu::BindingResource::TextureView(second),
-				},
-				wgpu::BindGroupEntry {
-					binding: 3,
-					resource: wgpu::BindingResource::Sampler(&self.shared.linear_sampler),
-				},
-			],
-		}))
+		self.gpu
+			.queue()
+			.write_buffer(&self.background_uniform, 0, bytemuck::bytes_of(&uniform));
+
+		let hit = self
+			.cached_bg
+			.as_ref()
+			.is_some_and(|(a, b, _)| a == first && b == second);
+		if !hit {
+			let bg = self
+				.gpu
+				.device()
+				.create_bind_group(&wgpu::BindGroupDescriptor {
+					label: Some("leptoskit_3d background"),
+					layout: &self.shared.background_layout,
+					entries: &[
+						wgpu::BindGroupEntry {
+							binding: 0,
+							resource: self.background_uniform.as_entire_binding(),
+						},
+						wgpu::BindGroupEntry {
+							binding: 1,
+							resource: wgpu::BindingResource::TextureView(first),
+						},
+						wgpu::BindGroupEntry {
+							binding: 2,
+							resource: wgpu::BindingResource::TextureView(second),
+						},
+						wgpu::BindGroupEntry {
+							binding: 3,
+							resource: wgpu::BindingResource::Sampler(&self.shared.linear_sampler),
+						},
+					],
+				});
+			self.cached_bg = Some((first.clone(), second.clone(), bg));
+		}
 	}
 
 	/// The colour the target clears to, premultiplied and encoded for its
@@ -1939,11 +2195,20 @@ impl Renderer {
 		};
 		let mut current: Option<Variant> = None;
 		let mut current_ref: Option<u8> = None;
+		let mut current_mat: Option<(usize, usize)> = None;
+		let mut current_asset: Option<usize> = None;
+		let mut current_vb0: Option<(usize, u64)> = None;
+		let mut current_skin: Option<(usize, u64)> = None;
+		let mut instances_bound = false;
 
 		for draw in draws.iter().filter(|draw| include(draw)) {
 			if current != Some(draw.variant) {
 				pass.set_pipeline(&pipelines.meshes[&draw.variant]);
 				current = Some(draw.variant);
+			}
+			if !instances_bound {
+				pass.set_vertex_buffer(1, instances.slice(..));
+				instances_bound = true;
 			}
 			if write_stencil && current_ref != Some(draw.stencil_ref) {
 				pass.set_stencil_reference(u32::from(draw.stencil_ref));
@@ -1952,20 +2217,30 @@ impl Renderer {
 
 			let asset = &assets[draw.asset];
 
-			pass.set_bind_group(1, &asset.materials[draw.material].bind_group, &[]);
-			pass.set_bind_group(
-				2,
-				asset.morphs.as_ref().unwrap_or(&self.shared.no_morphs),
-				&[],
-			);
-			pass.set_vertex_buffer(0, asset.vertices.slice(draw.vertex_offset..));
-			pass.set_vertex_buffer(1, instances.slice(..));
-
-			if let (Some(offset), Some(skin)) = (draw.skin_offset, &asset.skin) {
+			if current_mat != Some((draw.asset, draw.material)) {
+				pass.set_bind_group(1, &asset.materials[draw.material].bind_group, &[]);
+				current_mat = Some((draw.asset, draw.material));
+			}
+			if current_asset != Some(draw.asset) {
+				pass.set_bind_group(
+					2,
+					asset.morphs.as_ref().unwrap_or(&self.shared.no_morphs),
+					&[],
+				);
+				pass.set_index_buffer(asset.indices.slice(..), wgpu::IndexFormat::Uint32);
+				current_asset = Some(draw.asset);
+			}
+			if current_vb0 != Some((draw.asset, draw.vertex_offset)) {
+				pass.set_vertex_buffer(0, asset.vertices.slice(draw.vertex_offset..));
+				current_vb0 = Some((draw.asset, draw.vertex_offset));
+			}
+			if let (Some(offset), Some(skin)) = (draw.skin_offset, &asset.skin)
+				&& current_skin != Some((draw.asset, offset))
+			{
 				pass.set_vertex_buffer(2, skin.slice(offset..));
+				current_skin = Some((draw.asset, offset));
 			}
 
-			pass.set_index_buffer(asset.indices.slice(..), wgpu::IndexFormat::Uint32);
 			pass.draw_indexed(
 				draw.first_index..draw.first_index + draw.index_count,
 				0,
@@ -1989,6 +2264,12 @@ impl Renderer {
 		};
 		let mut current: Option<(bool, bool)> = None;
 		let mut current_ref: Option<u8> = None;
+		let mut current_mat: Option<(usize, usize)> = None;
+		let mut current_asset: Option<usize> = None;
+		let mut current_vb0: Option<(usize, u64)> = None;
+		let mut current_ink: Option<(usize, u64)> = None;
+		let mut current_skin: Option<(usize, u64)> = None;
+		let mut instances_bound = false;
 
 		for draw in draws
 			.iter()
@@ -2001,6 +2282,10 @@ impl Renderer {
 				pass.set_pipeline(&pipelines[slot]);
 				current = Some(key);
 			}
+			if !instances_bound {
+				pass.set_vertex_buffer(1, instances.slice(..));
+				instances_bound = true;
+			}
 			if write_stencil && current_ref != Some(draw.stencil_ref) {
 				pass.set_stencil_reference(u32::from(draw.stencil_ref));
 				current_ref = Some(draw.stencil_ref);
@@ -2008,21 +2293,34 @@ impl Renderer {
 
 			let asset = &assets[draw.asset];
 
-			pass.set_bind_group(1, &asset.materials[draw.material].bind_group, &[]);
-			pass.set_bind_group(
-				2,
-				asset.morphs.as_ref().unwrap_or(&self.shared.no_morphs),
-				&[],
-			);
-			pass.set_vertex_buffer(0, asset.vertices.slice(draw.vertex_offset..));
-			pass.set_vertex_buffer(1, instances.slice(..));
-			pass.set_vertex_buffer(2, asset.ink.slice(draw.ink_offset..));
-
-			if let (Some(offset), Some(skin)) = (draw.skin_offset, &asset.skin) {
+			if current_mat != Some((draw.asset, draw.material)) {
+				pass.set_bind_group(1, &asset.materials[draw.material].bind_group, &[]);
+				current_mat = Some((draw.asset, draw.material));
+			}
+			if current_asset != Some(draw.asset) {
+				pass.set_bind_group(
+					2,
+					asset.morphs.as_ref().unwrap_or(&self.shared.no_morphs),
+					&[],
+				);
+				pass.set_index_buffer(asset.indices.slice(..), wgpu::IndexFormat::Uint32);
+				current_asset = Some(draw.asset);
+			}
+			if current_vb0 != Some((draw.asset, draw.vertex_offset)) {
+				pass.set_vertex_buffer(0, asset.vertices.slice(draw.vertex_offset..));
+				current_vb0 = Some((draw.asset, draw.vertex_offset));
+			}
+			if current_ink != Some((draw.asset, draw.ink_offset)) {
+				pass.set_vertex_buffer(2, asset.ink.slice(draw.ink_offset..));
+				current_ink = Some((draw.asset, draw.ink_offset));
+			}
+			if let (Some(offset), Some(skin)) = (draw.skin_offset, &asset.skin)
+				&& current_skin != Some((draw.asset, offset))
+			{
 				pass.set_vertex_buffer(3, skin.slice(offset..));
+				current_skin = Some((draw.asset, offset));
 			}
 
-			pass.set_index_buffer(asset.indices.slice(..), wgpu::IndexFormat::Uint32);
 			pass.draw_indexed(
 				draw.first_index..draw.first_index + draw.index_count,
 				0,
@@ -2047,6 +2345,12 @@ impl Renderer {
 		};
 		let mut current_pipeline: Option<(bool, usize)> = None;
 		let mut current_ref: Option<u8> = None;
+		let mut current_mat: Option<(usize, usize)> = None;
+		let mut current_asset: Option<usize> = None;
+		let mut current_vb0: Option<(usize, u64)> = None;
+		let mut current_normals: Option<(usize, bool, u64)> = None;
+		let mut current_skin: Option<(usize, u64)> = None;
+		let mut instances_bound = false;
 
 		for draw in draws.iter().filter(|draw| !draw.variant.blend) {
 			let Some(ko) = draw.knockout else {
@@ -2068,6 +2372,10 @@ impl Renderer {
 				pass.set_pipeline(&pipelines[slot]);
 				current_pipeline = Some((use_discard, slot));
 			}
+			if !instances_bound {
+				pass.set_vertex_buffer(1, instances.slice(..));
+				instances_bound = true;
+			}
 			if current_ref != Some(draw.stencil_ref) {
 				pass.set_stencil_reference(u32::from(draw.stencil_ref));
 				current_ref = Some(draw.stencil_ref);
@@ -2080,21 +2388,34 @@ impl Renderer {
 				&asset.ink
 			};
 
-			pass.set_bind_group(1, &asset.materials[draw.material].bind_group, &[]);
-			pass.set_bind_group(
-				2,
-				asset.morphs.as_ref().unwrap_or(&self.shared.no_morphs),
-				&[],
-			);
-			pass.set_vertex_buffer(0, asset.vertices.slice(draw.vertex_offset..));
-			pass.set_vertex_buffer(1, instances.slice(..));
-			pass.set_vertex_buffer(2, normals.slice(draw.ink_offset..));
-
-			if let (Some(offset), Some(skin)) = (draw.skin_offset, &asset.skin) {
+			if current_mat != Some((draw.asset, draw.material)) {
+				pass.set_bind_group(1, &asset.materials[draw.material].bind_group, &[]);
+				current_mat = Some((draw.asset, draw.material));
+			}
+			if current_asset != Some(draw.asset) {
+				pass.set_bind_group(
+					2,
+					asset.morphs.as_ref().unwrap_or(&self.shared.no_morphs),
+					&[],
+				);
+				pass.set_index_buffer(asset.indices.slice(..), wgpu::IndexFormat::Uint32);
+				current_asset = Some(draw.asset);
+			}
+			if current_vb0 != Some((draw.asset, draw.vertex_offset)) {
+				pass.set_vertex_buffer(0, asset.vertices.slice(draw.vertex_offset..));
+				current_vb0 = Some((draw.asset, draw.vertex_offset));
+			}
+			if current_normals != Some((draw.asset, ko.open_edges, draw.ink_offset)) {
+				pass.set_vertex_buffer(2, normals.slice(draw.ink_offset..));
+				current_normals = Some((draw.asset, ko.open_edges, draw.ink_offset));
+			}
+			if let (Some(offset), Some(skin)) = (draw.skin_offset, &asset.skin)
+				&& current_skin != Some((draw.asset, offset))
+			{
 				pass.set_vertex_buffer(3, skin.slice(offset..));
+				current_skin = Some((draw.asset, offset));
 			}
 
-			pass.set_index_buffer(asset.indices.slice(..), wgpu::IndexFormat::Uint32);
 			pass.draw_indexed(
 				draw.first_index..draw.first_index + draw.index_count,
 				0,
@@ -2461,7 +2782,7 @@ mod tests {
 			line: 2.0,
 		};
 		let sight = Sight {
-			frustums: Vec::new(),
+			frustums: [Frustum::default(); MAX_VIEWS],
 			eye: v.view,
 			ink: Some(Ink::default()),
 			print: None,

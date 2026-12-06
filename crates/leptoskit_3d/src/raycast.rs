@@ -17,7 +17,7 @@ use crate::world::Instance;
 use crate::world::World;
 
 /// Where a ray enters a box, if it does within `max`.
-fn ray_box(origin: Vec3, inverse: Vec3, bounds: &Aabb, max: f32) -> Option<f32> {
+pub(crate) fn ray_box(origin: Vec3, inverse: Vec3, bounds: &Aabb, max: f32) -> Option<f32> {
 	if bounds.is_empty() {
 		return None;
 	}
@@ -31,7 +31,7 @@ fn ray_box(origin: Vec3, inverse: Vec3, bounds: &Aabb, max: f32) -> Option<f32> 
 
 /// Möller–Trumbore, both faces.
 #[allow(clippy::many_single_char_names)]
-fn ray_triangle(origin: Vec3, direction: Vec3, [a, b, c]: [Vec3; 3]) -> Option<f32> {
+pub(crate) fn ray_triangle(origin: Vec3, direction: Vec3, [a, b, c]: [Vec3; 3]) -> Option<f32> {
 	let edge1 = b - a;
 	let edge2 = c - a;
 	let p = direction.cross(edge2);
@@ -67,7 +67,7 @@ struct Poser<'a> {
 	asset: &'a Asset,
 	primitive: &'a Primitive,
 	model: Mat4,
-	joints: Option<Vec<Mat4>>,
+	joints: Option<&'a [Mat4]>,
 	weights: &'a [f32],
 }
 
@@ -90,7 +90,7 @@ impl Poser<'_> {
 			}
 		}
 
-		match (&self.joints, self.primitive.skin_base) {
+		match (self.joints, self.primitive.skin_base) {
 			(Some(joints), Some(base)) => {
 				let influence = self.asset.skin_vertices[(base + index) as usize];
 				let mut skinned = Vec3::ZERO;
@@ -123,6 +123,28 @@ pub(crate) fn joint_matrices(asset: &Asset, instance: &Instance, node: usize) ->
 	)
 }
 
+/// Writes the skin's joint matrices in world space into `out` without
+/// allocating, returning `true` if `node` has a skin.
+pub(crate) fn write_joint_matrices(
+	asset: &Asset,
+	instance: &Instance,
+	node: usize,
+	out: &mut Vec<Mat4>,
+) -> bool {
+	out.clear();
+	let Some(skin_idx) = asset.nodes[node].skin else {
+		return false;
+	};
+	let skin = &asset.skins[skin_idx];
+	out.extend(
+		skin.joints
+			.iter()
+			.zip(&skin.inverse_bind)
+			.map(|(joint, inverse)| instance.world[*joint] * *inverse),
+	);
+	true
+}
+
 /// The bounds of a skinned part in its current pose, from its joints'
 /// reach.
 pub(crate) fn skinned_bounds(asset: &Asset, instance: &Instance, node: usize) -> Option<Aabb> {
@@ -147,9 +169,70 @@ pub(crate) fn skinned_bounds(asset: &Asset, instance: &Instance, node: usize) ->
 	Some(bounds)
 }
 
+/// Tests a rigid (unskinned, unmorphed) primitive in its own local space via
+/// its prebuilt SAH-BVH (or direct local-space scan for tiny meshes), avoiding
+/// per-triangle matrix transforms.
+fn raycast_rigid_local(
+	asset: &Asset,
+	primitive: &Primitive,
+	model: &Mat4,
+	inv_model: &Mat4,
+	world_origin: Vec3,
+	world_direction: Vec3,
+	limit: f32,
+) -> Option<(f32, [Vec3; 3])> {
+	let local_origin = inv_model.transform_point3(world_origin);
+	let local_dir = inv_model.transform_vector3(world_direction);
+	let local_inv = local_dir.recip();
+
+	let local_hit = if primitive.bvh.is_empty() {
+		let base = primitive.base_vertex as usize;
+		let indices = &asset.indices[primitive.first_index as usize
+			..(primitive.first_index + primitive.index_count) as usize];
+		let mut best_t = limit;
+		let mut best_tri: Option<[Vec3; 3]> = None;
+		for triangle in indices.as_chunks::<3>().0 {
+			let a = Vec3::from(asset.vertices[base + triangle[0] as usize].position);
+			let b = Vec3::from(asset.vertices[base + triangle[1] as usize].position);
+			let c = Vec3::from(asset.vertices[base + triangle[2] as usize].position);
+			if let Some(t) = ray_triangle(local_origin, local_dir, [a, b, c])
+				&& t <= best_t
+			{
+				best_t = t;
+				best_tri = Some([a, b, c]);
+			}
+		}
+		best_tri.map(|tri| (best_t, tri))
+	} else {
+		primitive.bvh.raycast(
+			local_origin,
+			local_dir,
+			local_inv,
+			limit,
+			&asset.vertices,
+			primitive.base_vertex,
+			&asset.indices,
+			primitive.first_index,
+			ray_box,
+			ray_triangle,
+		)
+	};
+
+	local_hit.map(|(t, [a, b, c])| {
+		(
+			t,
+			[
+				model.transform_point3(a),
+				model.transform_point3(b),
+				model.transform_point3(c),
+			],
+		)
+	})
+}
+
 /// Adds an instance's nearest hit per part. Each part is tested against
-/// its bounds first and then triangle by triangle, posed, so a raycast
-/// costs little for the parts it misses.
+/// its bounds first, then via its prebuilt local-space SAH-BVH for rigid
+/// meshes or posed triangle-by-triangle for skinned/morphed meshes.
 fn instance_hits(
 	id: NodeId,
 	instance: &Instance,
@@ -174,10 +257,13 @@ fn instance_hits(
 
 		let joints = joint_matrices(asset, instance, index);
 		let model = instance.world[index];
+		let inv_model = (model.determinant().abs() > 1.0e-12).then(|| model.inverse());
 		let skinned = skinned_bounds(asset, instance, index);
+		let weights = &pose.weights[index];
 		let mut nearest: Option<(f32, [Vec3; 3])> = None;
 
 		for primitive in &asset.meshes[mesh].primitives {
+			let is_skinned = skinned.is_some() && primitive.skin_base.is_some();
 			let bounds = match (skinned, primitive.skin_base) {
 				(Some(bounds), Some(_)) => bounds,
 				_ => primitive.bounds.transformed(&model),
@@ -189,12 +275,31 @@ fn instance_hits(
 				continue;
 			}
 
+			let has_active_morph = primitive.morph.is_some_and(|morph| {
+				weights
+					.iter()
+					.take(morph.targets as usize)
+					.any(|weight| *weight != 0.0)
+			});
+
+			if !is_skinned
+				&& !has_active_morph
+				&& let Some(inv) = inv_model
+			{
+				if let Some(hit) =
+					raycast_rigid_local(asset, primitive, &model, &inv, origin, direction, limit)
+				{
+					nearest = Some(hit);
+				}
+				continue;
+			}
+
 			let poser = Poser {
 				asset,
 				primitive,
 				model,
-				joints: joints.clone(),
-				weights: &pose.weights[index],
+				joints: joints.as_deref(),
+				weights,
 			};
 			let indices = &asset.indices[primitive.first_index as usize
 				..(primitive.first_index + primitive.index_count) as usize];

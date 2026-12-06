@@ -270,30 +270,63 @@ impl Run {
 		let textures = FrameTextures::new();
 		let size = vulkan.size();
 
+		let use_multiview = gpu.device().features().contains(wgpu::Features::MULTIVIEW)
+			&& gpu.device().limits().max_multiview_view_count >= 2;
+
 		while !self.stopped() && bridge::current(&self.immersive.platform) == Some(true) {
 			let frame = runtime.update(runtime.now())?;
 			let scene = runtime.presented();
-			let drew = vulkan.render(|eyes| {
-				let layers: Vec<&wgpu::TextureView> = eyes.iter().collect();
-				let drawn = frame.as_ref().zip(scene).and_then(|(frame, scene)| {
-					self.immersive
-						.hub
-						.draw_scene(SceneId(scene), gpu, frame.time, |renderer| {
-							super::scene3d::draw(
-								renderer,
-								frame,
-								&textures,
-								TargetColor::Layers(&layers),
-								openxr_vulkan::FORMAT,
-								size,
+			let drew = if use_multiview {
+				vulkan.render_multiview(
+					super::scene3d::NEAR,
+					super::scene3d::FAR,
+					|color, depth| {
+						let drawn = frame.as_ref().zip(scene).and_then(|(frame, scene)| {
+							self.immersive.hub.draw_scene(
+								SceneId(scene),
+								gpu,
+								frame.time,
+								|renderer| {
+									super::scene3d::draw(
+										renderer,
+										frame,
+										&textures,
+										TargetColor::Multiview { color, depth },
+										openxr_vulkan::FORMAT,
+										size,
+									)
+								},
 							)
-						})
-				});
+						});
 
-				if !matches!(drawn, Some(Ok(()))) {
-					clear(gpu, eyes);
-				}
-			})?;
+						if !matches!(drawn, Some(Ok(()))) {
+							clear_multiview(gpu, color);
+						}
+					},
+				)?
+			} else {
+				vulkan.render(|eyes| {
+					let layers: Vec<&wgpu::TextureView> = eyes.iter().collect();
+					let drawn = frame.as_ref().zip(scene).and_then(|(frame, scene)| {
+						self.immersive
+							.hub
+							.draw_scene(SceneId(scene), gpu, frame.time, |renderer| {
+								super::scene3d::draw(
+									renderer,
+									frame,
+									&textures,
+									TargetColor::Layers(&layers),
+									openxr_vulkan::FORMAT,
+									size,
+								)
+							})
+					});
+
+					if !matches!(drawn, Some(Ok(()))) {
+						clear(gpu, eyes);
+					}
+				})?
+			};
 
 			if !drew {
 				std::thread::sleep(POLL);
@@ -302,6 +335,30 @@ impl Run {
 
 		Ok(())
 	}
+}
+
+/// Clears a 2-layer `D2Array` multiview target to transparent in a single pass.
+fn clear_multiview(gpu: &leptoskit_3d::Gpu, color: &wgpu::TextureView) {
+	let mut encoder = gpu
+		.device()
+		.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+			label: Some("xr clear multiview"),
+		});
+	encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+		label: Some("xr clear multiview"),
+		color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+			view: color,
+			depth_slice: None,
+			resolve_target: None,
+			ops: wgpu::Operations {
+				load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+				store: wgpu::StoreOp::Store,
+			},
+		})],
+		multiview_mask: std::num::NonZeroU32::new(0b11),
+		..wgpu::RenderPassDescriptor::default()
+	});
+	gpu.queue().submit([encoder.finish()]);
 }
 
 /// Clears the eyes to transparent, so passthrough (or black) shows where no

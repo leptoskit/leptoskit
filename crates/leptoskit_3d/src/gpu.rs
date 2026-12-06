@@ -296,7 +296,8 @@ fn color_target(format: wgpu::TextureFormat, blend: bool) -> [Option<wgpu::Color
 	})]
 }
 
-/// Every pipeline for one target format, sample count, and depth/stencil mode.
+/// Every pipeline for one target format, sample count, depth/stencil mode,
+/// and optional hardware stereo multiview mask.
 pub(crate) struct Pipelines {
 	pub meshes: HashMap<Variant, wgpu::RenderPipeline>,
 	pub shadow: wgpu::RenderPipeline,
@@ -304,6 +305,7 @@ pub(crate) struct Pipelines {
 	format: wgpu::TextureFormat,
 	multisample: wgpu::MultisampleState,
 	stencil: bool,
+	multiview_mask: Option<std::num::NonZeroU32>,
 	/// The ink outline's pipelines (`[static, skinned]` for unmirrored then
 	/// mirrored transforms), compiled when a scene first draws a line, so
 	/// scenes without ink never build them. `outlines_solid` omits the AR
@@ -403,6 +405,134 @@ const _: () = {
 	assert!(size_of::<InstanceRecord>() == 144);
 };
 
+/// Hardware single-pass stereo `MULTIVIEW` shader and layouts, created lazily
+/// only on devices that enable `wgpu::Features::MULTIVIEW` and render a
+/// [`TargetColor::Multiview`](crate::TargetColor::Multiview) target.
+pub(crate) struct MultiviewShared {
+	pub globals_layout: wgpu::BindGroupLayout,
+	mesh_layout: wgpu::PipelineLayout,
+	shadow_layout: wgpu::PipelineLayout,
+	mesh_shader: wgpu::ShaderModule,
+}
+
+/// Generates the hardware `MULTIVIEW` stereo variant of `shader.wgsl`, reading
+/// `@builtin(view_index)` in every vertex stage and forwarding it flat to
+/// every fragment stage so both eyes share one render pass and one draw stream.
+///
+/// Kept as a deterministic source transform so mono and stereo shaders never
+/// drift and `shader.wgsl` stays strictly WebGL2 / GLES 3.0 compatible.
+#[must_use]
+pub fn multiview_shader_source() -> String {
+	let base = include_str!("shader.wgsl");
+	let mut src = base
+		.replace(
+			"\t// Print: [paper.rgb, knockout_px]. Zero in PBR and Toon.\n\tprint_paper: vec4<f32>,\n}",
+			"\t// Print: [paper.rgb, knockout_px]. Zero in PBR and Toon.\n\tprint_paper: vec4<f32>,\n\tpad_stereo: vec4<f32>,\n}\n\nstruct StereoGlobals {\n\tviews: array<Globals, 2>,\n}",
+		)
+		.replace(
+			"@group(0) @binding(0) var<uniform> globals: Globals;",
+			"@group(0) @binding(0) var<uniform> stereo_globals: StereoGlobals;\nvar<private> active_view: u32 = 0u;",
+		)
+		.replace("globals.", "stereo_globals.views[active_view].");
+
+	// Add flat view_idx varying to all four varying structs and initialize it.
+	for (needle, replacement) in [
+		(
+			"\t@location(12) @interpolate(flat) print_meta: u32,\n}",
+			"\t@location(12) @interpolate(flat) print_meta: u32,\n\t@location(13) @interpolate(flat) view_idx: u32,\n}",
+		),
+		(
+			"\tout.print_meta = select(0u, instance.params.z, is_print);\n\treturn out;",
+			"\tout.print_meta = select(0u, instance.params.z, is_print);\n\tout.view_idx = active_view;\n\treturn out;",
+		),
+		(
+			"struct OutlineVaryings {\n\t@builtin(position) clip: vec4<f32>,\n\t@location(0) @interpolate(flat) color: vec3<f32>,\n\t@location(1) view_depth: f32,\n}",
+			"struct OutlineVaryings {\n\t@builtin(position) clip: vec4<f32>,\n\t@location(0) @interpolate(flat) color: vec3<f32>,\n\t@location(1) view_depth: f32,\n\t@location(2) @interpolate(flat) view_idx: u32,\n}",
+		),
+		(
+			"fn outline(world: vec4<f32>, normal: vec3<f32>, local: vec3<f32>, ink: vec4<f32>, vertex_weight: f32, params_z: u32) -> OutlineVaryings {\n\tvar out: OutlineVaryings;",
+			"fn outline(world: vec4<f32>, normal: vec3<f32>, local: vec3<f32>, ink: vec4<f32>, vertex_weight: f32, params_z: u32) -> OutlineVaryings {\n\tvar out: OutlineVaryings;\n\tout.view_idx = active_view;",
+		),
+		(
+			"struct KnockoutVaryings {\n\t@builtin(position) clip: vec4<f32>,\n\t@location(0) @interpolate(flat) color: vec3<f32>,\n\t@location(1) view_depth: f32,\n\t@location(2) uv: vec2<f32>,\n\t@location(3) alpha: f32,\n}",
+			"struct KnockoutVaryings {\n\t@builtin(position) clip: vec4<f32>,\n\t@location(0) @interpolate(flat) color: vec3<f32>,\n\t@location(1) view_depth: f32,\n\t@location(2) uv: vec2<f32>,\n\t@location(3) alpha: f32,\n\t@location(4) @interpolate(flat) view_idx: u32,\n}",
+		),
+		(
+			"\tvar out: KnockoutVaryings;\n\tout.color = stereo_globals.views[active_view].print_paper.rgb;",
+			"\tvar out: KnockoutVaryings;\n\tout.view_idx = active_view;\n\tout.color = stereo_globals.views[active_view].print_paper.rgb;",
+		),
+		(
+			"struct ShadowVaryings {\n\t@builtin(position) clip: vec4<f32>,\n\t@location(0) local: vec2<f32>,\n\t@location(1) opacity: f32,\n\t@location(2) view_depth: f32,\n}",
+			"struct ShadowVaryings {\n\t@builtin(position) clip: vec4<f32>,\n\t@location(0) local: vec2<f32>,\n\t@location(1) opacity: f32,\n\t@location(2) view_depth: f32,\n\t@location(3) @interpolate(flat) view_idx: u32,\n}",
+		),
+		(
+			"\tout.view_depth = -(stereo_globals.views[active_view].view * world).z;\n\treturn out;\n}\n\n@fragment\nfn fs_shadow",
+			"\tout.view_depth = -(stereo_globals.views[active_view].view * world).z;\n\tout.view_idx = active_view;\n\treturn out;\n}\n\n@fragment\nfn fs_shadow",
+		),
+		// Inject @builtin(view_index) into all 7 vertex entry points.
+		(
+			"fn vs_static(vertex: Vertex, instance: Instance) -> Varyings {",
+			"fn vs_static(vertex: Vertex, instance: Instance, @builtin(view_index) mv_view: u32) -> Varyings {\n\tactive_view = mv_view;",
+		),
+		(
+			"fn vs_skinned(vertex: Vertex, skin: Skin, instance: Instance) -> Varyings {",
+			"fn vs_skinned(vertex: Vertex, skin: Skin, instance: Instance, @builtin(view_index) mv_view: u32) -> Varyings {\n\tactive_view = mv_view;",
+		),
+		(
+			"fn vs_outline_static(vertex: OutlineVertex, instance: OutlineInstance, @location(15) ink_vertex: vec4<f32>) -> OutlineVaryings {",
+			"fn vs_outline_static(vertex: OutlineVertex, instance: OutlineInstance, @location(15) ink_vertex: vec4<f32>, @builtin(view_index) mv_view: u32) -> OutlineVaryings {\n\tactive_view = mv_view;",
+		),
+		(
+			"fn vs_outline_skinned(vertex: OutlineVertex, skin: Skin, instance: OutlineInstance, @location(15) ink_vertex: vec4<f32>) -> OutlineVaryings {",
+			"fn vs_outline_skinned(vertex: OutlineVertex, skin: Skin, instance: OutlineInstance, @location(15) ink_vertex: vec4<f32>, @builtin(view_index) mv_view: u32) -> OutlineVaryings {\n\tactive_view = mv_view;",
+		),
+		(
+			"fn vs_knockout_static(vertex: KnockoutVertex, instance: KnockoutInstance, @location(15) ink_vertex: vec4<f32>) -> KnockoutVaryings {",
+			"fn vs_knockout_static(vertex: KnockoutVertex, instance: KnockoutInstance, @location(15) ink_vertex: vec4<f32>, @builtin(view_index) mv_view: u32) -> KnockoutVaryings {\n\tactive_view = mv_view;",
+		),
+		(
+			"fn vs_knockout_skinned(vertex: KnockoutVertex, skin: Skin, instance: KnockoutInstance, @location(15) ink_vertex: vec4<f32>) -> KnockoutVaryings {",
+			"fn vs_knockout_skinned(vertex: KnockoutVertex, skin: Skin, instance: KnockoutInstance, @location(15) ink_vertex: vec4<f32>, @builtin(view_index) mv_view: u32) -> KnockoutVaryings {\n\tactive_view = mv_view;",
+		),
+		(
+			"fn vs_shadow(@builtin(vertex_index) index: u32, instance: ShadowInstance) -> ShadowVaryings {",
+			"fn vs_shadow(@builtin(vertex_index) index: u32, instance: ShadowInstance, @builtin(view_index) mv_view: u32) -> ShadowVaryings {\n\tactive_view = mv_view;",
+		),
+		// Restore active_view in all 6 fragment entry points.
+		(
+			"fn fs_mesh(in: Varyings, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {",
+			"fn fs_mesh(in: Varyings, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {\n\tactive_view = in.view_idx;",
+		),
+		(
+			"fn fs_outline(in: OutlineVaryings) -> @location(0) vec4<f32> {",
+			"fn fs_outline(in: OutlineVaryings) -> @location(0) vec4<f32> {\n\tactive_view = in.view_idx;",
+		),
+		(
+			"fn fs_outline_solid(in: OutlineVaryings) -> @location(0) vec4<f32> {",
+			"fn fs_outline_solid(in: OutlineVaryings) -> @location(0) vec4<f32> {\n\tactive_view = in.view_idx;",
+		),
+		(
+			"fn fs_knockout(in: KnockoutVaryings) -> @location(0) vec4<f32> {",
+			"fn fs_knockout(in: KnockoutVaryings) -> @location(0) vec4<f32> {\n\tactive_view = in.view_idx;",
+		),
+		(
+			"fn fs_knockout_solid(in: KnockoutVaryings) -> @location(0) vec4<f32> {",
+			"fn fs_knockout_solid(in: KnockoutVaryings) -> @location(0) vec4<f32> {\n\tactive_view = in.view_idx;",
+		),
+		(
+			"fn fs_shadow(in: ShadowVaryings) -> @location(0) vec4<f32> {",
+			"fn fs_shadow(in: ShadowVaryings) -> @location(0) vec4<f32> {\n\tactive_view = in.view_idx;",
+		),
+	] {
+		debug_assert!(
+			src.contains(needle),
+			"multiview shader anchor missing: {needle}"
+		);
+		src = src.replacen(needle, replacement, 1);
+	}
+	src
+}
+
 /// What a device's renderers share.
 pub(crate) struct Shared {
 	pub globals_layout: wgpu::BindGroupLayout,
@@ -414,6 +544,7 @@ pub(crate) struct Shared {
 	mesh_layout: wgpu::PipelineLayout,
 	shadow_layout: wgpu::PipelineLayout,
 	background_pipeline_layout: wgpu::PipelineLayout,
+	multiview: OnceLock<MultiviewShared>,
 	pub environment: wgpu::TextureView,
 	pub irradiance: [[f32; 4]; 9],
 	pub linear_sampler: wgpu::Sampler,
@@ -421,9 +552,12 @@ pub(crate) struct Shared {
 	pub flat_normal: wgpu::TextureView,
 	pub no_occlusion: wgpu::TextureView,
 	pub no_morphs: wgpu::BindGroup,
-	pipelines: Mutex<HashMap<(wgpu::TextureFormat, u32, bool), Arc<Pipelines>>>,
+	pipelines: Mutex<HashMap<PipelineKey, Arc<Pipelines>>>,
 	assets: Mutex<UploadedAssets>,
 }
+
+/// Cache key for compiled render pipelines: `(target_format, samples, stencil, multiview_mask)`.
+type PipelineKey = (wgpu::TextureFormat, u32, bool, Option<std::num::NonZeroU32>);
 
 /// Uploaded copies by the address of the asset they copy, with a weak
 /// reference that tells when no scene holds it any more.
@@ -691,28 +825,78 @@ impl Shared {
 			mesh_layout,
 			shadow_layout,
 			background_pipeline_layout,
+			multiview: OnceLock::new(),
 			linear_sampler,
 			pipelines: Mutex::new(HashMap::new()),
 			assets: Mutex::new(HashMap::new()),
 		}
 	}
 
+	/// Lazily creates the hardware `MULTIVIEW` stereo shader and layouts.
+	pub fn multiview(&self, device: &wgpu::Device) -> &MultiviewShared {
+		self.multiview.get_or_init(|| {
+			use wgpu::ShaderStages as S;
+			use wgpu::TextureSampleType as T;
+			use wgpu::TextureViewDimension as D;
+			let unfiltered = T::Float { filterable: false };
+			let filtered = T::Float { filterable: true };
+			let globals_layout =
+				device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+					label: Some("leptoskit_3d multiview globals"),
+					entries: &[
+						uniform_entry(0, S::VERTEX | S::FRAGMENT, false),
+						texture_entry(1, S::FRAGMENT, filtered, D::Cube),
+						sampler_entry(2),
+						texture_entry(3, S::VERTEX | S::FRAGMENT, unfiltered, D::D2),
+						texture_entry(4, S::FRAGMENT, unfiltered, D::D2),
+					],
+				});
+			let mesh_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+				label: Some("leptoskit_3d multiview meshes"),
+				bind_group_layouts: &[
+					Some(&globals_layout),
+					Some(&self.material_layout),
+					Some(&self.morph_layout),
+				],
+				immediate_size: 0,
+			});
+			let shadow_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+				label: Some("leptoskit_3d multiview shadows"),
+				bind_group_layouts: &[Some(&globals_layout)],
+				immediate_size: 0,
+			});
+			let mesh_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+				label: Some("leptoskit_3d multiview meshes"),
+				source: wgpu::ShaderSource::Wgsl(multiview_shader_source().into()),
+			});
+			MultiviewShared {
+				globals_layout,
+				mesh_layout,
+				shadow_layout,
+				mesh_shader,
+			}
+		})
+	}
+
 	/// The pipelines for `format` at `samples` (and `stencil` depth-stencil
-	/// mode), compiled on first use.
+	/// mode and optional `multiview_mask`), compiled on first use.
 	pub fn pipelines(
 		&self,
 		device: &wgpu::Device,
 		format: wgpu::TextureFormat,
 		samples: u32,
 		stencil: bool,
+		multiview_mask: Option<std::num::NonZeroU32>,
 	) -> Arc<Pipelines> {
 		let mut pipelines = self
 			.pipelines
 			.lock()
 			.unwrap_or_else(std::sync::PoisonError::into_inner);
 		pipelines
-			.entry((format, samples, stencil))
-			.or_insert_with(|| Arc::new(self.compile(device, format, samples, stencil)))
+			.entry((format, samples, stencil, multiview_mask))
+			.or_insert_with(|| {
+				Arc::new(self.compile(device, format, samples, stencil, multiview_mask))
+			})
 			.clone()
 	}
 
@@ -754,15 +938,15 @@ impl Shared {
 			.count()
 	}
 
-	/// Compiles every pipeline for one target format and sample count. Each
-	/// mesh variant has its own pipeline, so a draw picks one by its skin
-	/// and material rather than branching in the shader.
+	/// Compiles every pipeline for one target format, sample count, and
+	/// optional hardware stereo `multiview_mask`.
 	fn compile(
 		&self,
 		device: &wgpu::Device,
 		format: wgpu::TextureFormat,
 		samples: u32,
 		stencil: bool,
+		multiview_mask: Option<std::num::NonZeroU32>,
 	) -> Pipelines {
 		let multisample = wgpu::MultisampleState {
 			count: samples,
@@ -773,6 +957,7 @@ impl Shared {
 			format,
 			multisample,
 			stencil,
+			multiview_mask,
 			outlines: OnceLock::new(),
 			outlines_solid: OnceLock::new(),
 			knockouts: OnceLock::new(),
@@ -781,12 +966,25 @@ impl Shared {
 				.map(|variant| {
 					(
 						variant,
-						self.mesh_pipeline(device, format, multisample, stencil, variant),
+						self.mesh_pipeline(
+							device,
+							format,
+							multisample,
+							stencil,
+							multiview_mask,
+							variant,
+						),
 					)
 				})
 				.collect(),
-			shadow: self.shadow_pipeline(device, format, multisample, stencil),
-			background: self.background_pipeline(device, format, multisample, stencil),
+			shadow: self.shadow_pipeline(device, format, multisample, stencil, multiview_mask),
+			background: self.background_pipeline(
+				device,
+				format,
+				multisample,
+				stencil,
+				multiview_mask,
+			),
 		}
 	}
 
@@ -796,6 +994,7 @@ impl Shared {
 		format: wgpu::TextureFormat,
 		multisample: wgpu::MultisampleState,
 		stencil: bool,
+		multiview_mask: Option<std::num::NonZeroU32>,
 		variant: Variant,
 	) -> wgpu::RenderPipeline {
 		let vertex =
@@ -825,12 +1024,18 @@ impl Shared {
 		}
 
 		let targets = color_target(format, variant.blend);
+		let (layout, shader) = if multiview_mask.is_some() {
+			let mv = self.multiview(device);
+			(&mv.mesh_layout, &mv.mesh_shader)
+		} else {
+			(&self.mesh_layout, &self.mesh_shader)
+		};
 
 		device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
 			label: Some("leptoskit_3d mesh"),
-			layout: Some(&self.mesh_layout),
+			layout: Some(layout),
 			vertex: wgpu::VertexState {
-				module: &self.mesh_shader,
+				module: shader,
 				entry_point: Some(if variant.skinned {
 					"vs_skinned"
 				} else {
@@ -861,12 +1066,12 @@ impl Shared {
 			)),
 			multisample,
 			fragment: Some(wgpu::FragmentState {
-				module: &self.mesh_shader,
+				module: shader,
 				entry_point: Some("fs_mesh"),
 				compilation_options: wgpu::PipelineCompilationOptions::default(),
 				targets: &targets,
 			}),
-			multiview_mask: None,
+			multiview_mask,
 			cache: None,
 		})
 	}
@@ -899,6 +1104,7 @@ impl Shared {
 					pipelines.format,
 					pipelines.multisample,
 					pipelines.stencil,
+					pipelines.multiview_mask,
 					skinned,
 					front_face,
 					occluded,
@@ -916,6 +1122,7 @@ impl Shared {
 		format: wgpu::TextureFormat,
 		multisample: wgpu::MultisampleState,
 		stencil: bool,
+		multiview_mask: Option<std::num::NonZeroU32>,
 		skinned: bool,
 		front_face: wgpu::FrontFace,
 		occluded: bool,
@@ -946,12 +1153,18 @@ impl Shared {
 		}
 
 		let targets = color_target(format, false);
+		let (layout, shader) = if multiview_mask.is_some() {
+			let mv = self.multiview(device);
+			(&mv.mesh_layout, &mv.mesh_shader)
+		} else {
+			(&self.mesh_layout, &self.mesh_shader)
+		};
 
 		device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
 			label: Some("leptoskit_3d outline"),
-			layout: Some(&self.mesh_layout),
+			layout: Some(layout),
 			vertex: wgpu::VertexState {
-				module: &self.mesh_shader,
+				module: shader,
 				entry_point: Some(if skinned {
 					"vs_outline_skinned"
 				} else {
@@ -981,7 +1194,7 @@ impl Shared {
 			}),
 			multisample,
 			fragment: Some(wgpu::FragmentState {
-				module: &self.mesh_shader,
+				module: shader,
 				entry_point: Some(if occluded {
 					"fs_outline"
 				} else {
@@ -990,7 +1203,7 @@ impl Shared {
 				compilation_options: wgpu::PipelineCompilationOptions::default(),
 				targets: &targets,
 			}),
-			multiview_mask: None,
+			multiview_mask,
 			cache: None,
 		})
 	}
@@ -1019,6 +1232,7 @@ impl Shared {
 					device,
 					pipelines.format,
 					pipelines.multisample,
+					pipelines.multiview_mask,
 					cull_mode,
 					skinned,
 					discard,
@@ -1031,11 +1245,13 @@ impl Shared {
 	/// ink line and draws only where the stencil differs from that figure's
 	/// reference (`CompareFunction::NotEqual`), using `CompareFunction::Less`
 	/// with a small positive depth bias (`clamp: 0.0`, WebGL2-safe).
+	#[allow(clippy::too_many_arguments)]
 	fn knockout_pipeline(
 		&self,
 		device: &wgpu::Device,
 		format: wgpu::TextureFormat,
 		multisample: wgpu::MultisampleState,
+		multiview_mask: Option<std::num::NonZeroU32>,
 		cull_mode: Option<wgpu::Face>,
 		skinned: bool,
 		discard: bool,
@@ -1067,6 +1283,12 @@ impl Shared {
 		}
 
 		let targets = color_target(format, false);
+		let (layout, shader) = if multiview_mask.is_some() {
+			let mv = self.multiview(device);
+			(&mv.mesh_layout, &mv.mesh_shader)
+		} else {
+			(&self.mesh_layout, &self.mesh_shader)
+		};
 		let depth = wgpu::DepthStencilState {
 			format: crate::upload::DEPTH_STENCIL_FORMAT,
 			depth_write_enabled: Some(false),
@@ -1083,9 +1305,9 @@ impl Shared {
 
 		device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
 			label: Some("leptoskit_3d knockout"),
-			layout: Some(&self.mesh_layout),
+			layout: Some(layout),
 			vertex: wgpu::VertexState {
-				module: &self.mesh_shader,
+				module: shader,
 				entry_point: Some(if skinned {
 					"vs_knockout_skinned"
 				} else {
@@ -1103,7 +1325,7 @@ impl Shared {
 			depth_stencil: Some(depth),
 			multisample,
 			fragment: Some(wgpu::FragmentState {
-				module: &self.mesh_shader,
+				module: shader,
 				entry_point: Some(if discard {
 					"fs_knockout"
 				} else {
@@ -1112,7 +1334,7 @@ impl Shared {
 				compilation_options: wgpu::PipelineCompilationOptions::default(),
 				targets: &targets,
 			}),
-			multiview_mask: None,
+			multiview_mask,
 			cache: None,
 		})
 	}
@@ -1124,15 +1346,22 @@ impl Shared {
 		format: wgpu::TextureFormat,
 		multisample: wgpu::MultisampleState,
 		stencil: bool,
+		multiview_mask: Option<std::num::NonZeroU32>,
 	) -> wgpu::RenderPipeline {
 		let attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4];
 		let targets = color_target(format, true);
+		let (layout, shader) = if multiview_mask.is_some() {
+			let mv = self.multiview(device);
+			(&mv.shadow_layout, &mv.mesh_shader)
+		} else {
+			(&self.shadow_layout, &self.mesh_shader)
+		};
 
 		device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
 			label: Some("leptoskit_3d shadow"),
-			layout: Some(&self.shadow_layout),
+			layout: Some(layout),
 			vertex: wgpu::VertexState {
-				module: &self.mesh_shader,
+				module: shader,
 				entry_point: Some("vs_shadow"),
 				compilation_options: wgpu::PipelineCompilationOptions::default(),
 				buffers: &[Some(buffer_layout::<[[f32; 4]; 2]>(
@@ -1152,12 +1381,12 @@ impl Shared {
 			)),
 			multisample,
 			fragment: Some(wgpu::FragmentState {
-				module: &self.mesh_shader,
+				module: shader,
 				entry_point: Some("fs_shadow"),
 				compilation_options: wgpu::PipelineCompilationOptions::default(),
 				targets: &targets,
 			}),
-			multiview_mask: None,
+			multiview_mask,
 			cache: None,
 		})
 	}
@@ -1170,6 +1399,7 @@ impl Shared {
 		format: wgpu::TextureFormat,
 		multisample: wgpu::MultisampleState,
 		stencil: bool,
+		multiview_mask: Option<std::num::NonZeroU32>,
 	) -> wgpu::RenderPipeline {
 		let targets = color_target(format, false);
 
@@ -1196,7 +1426,7 @@ impl Shared {
 				compilation_options: wgpu::PipelineCompilationOptions::default(),
 				targets: &targets,
 			}),
-			multiview_mask: None,
+			multiview_mask,
 			cache: None,
 		})
 	}

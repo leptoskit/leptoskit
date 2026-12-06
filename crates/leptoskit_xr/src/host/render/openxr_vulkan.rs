@@ -44,12 +44,14 @@ pub struct Gpu {
 	pub queue: wgpu::Queue,
 }
 
-/// A running headset session with its swapchain, for the renderer.
+/// A running headset session with its stereo color (and optional depth)
+/// swapchain, for the renderer.
 pub struct VulkanHeadset {
 	/// The session, which the backend also updates each frame.
 	pub session: Arc<Mutex<HeadsetSession<xr::Vulkan>>>,
 	swapchain: xr::Swapchain<xr::Vulkan>,
 	textures: Vec<wgpu::Texture>,
+	depth_swapchain: Option<(xr::Swapchain<xr::Vulkan>, Vec<wgpu::Texture>)>,
 	size: [u32; 2],
 }
 
@@ -57,6 +59,7 @@ impl std::fmt::Debug for VulkanHeadset {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		f.debug_struct("VulkanHeadset")
 			.field("size", &self.size)
+			.field("has_depth_swapchain", &self.depth_swapchain.is_some())
 			.finish_non_exhaustive()
 	}
 }
@@ -67,12 +70,7 @@ impl VulkanHeadset {
 		self.size
 	}
 
-	/// Renders the frame the last update began: `draw` gets one texture view
-	/// per eye ([`FORMAT`], [`VulkanHeadset::size`]), in the order of the
-	/// frame's views, and the views are shown with the session's passthrough
-	/// beneath them. Does nothing when the runtime says not to render, and
-	/// returns whether a frame was under way. The session is not locked while
-	/// `draw` runs, so it may lock the runtime or a scene.
+	/// Renders the frame the last update began using per-eye 2D views.
 	pub fn render(&mut self, draw: impl FnOnce(&[wgpu::TextureView])) -> Result<bool, Error> {
 		let lock = || {
 			self.session
@@ -107,7 +105,74 @@ impl VulkanHeadset {
 			.session
 			.lock()
 			.unwrap_or_else(std::sync::PoisonError::into_inner);
-		self.submit(&mut session, state.predicted_display_time)
+		self.submit(&mut session, state.predicted_display_time, None)
+			.map(|()| true)
+	}
+
+	/// Renders the frame using a single-pass hardware `MULTIVIEW` 2-layer
+	/// `D2Array` color view (and optional 2-layer `D2Array` `Depth32Float`
+	/// depth swapchain view submitted via `XR_KHR_composition_layer_depth`
+	/// when the runtime supports it).
+	pub fn render_multiview(
+		&mut self,
+		near_z: f32,
+		far_z: f32,
+		draw: impl FnOnce(&wgpu::TextureView, Option<&wgpu::TextureView>),
+	) -> Result<bool, Error> {
+		let lock = || {
+			self.session
+				.lock()
+				.unwrap_or_else(std::sync::PoisonError::into_inner)
+		};
+		let Some(state) = lock().frame_state() else {
+			return Ok(false);
+		};
+
+		if !state.should_render {
+			return lock().end_frame(&[]).map(|()| true);
+		}
+
+		let color_idx = self.swapchain.acquire_image().map_err(native)? as usize;
+		self.swapchain
+			.wait_image(xr::Duration::INFINITE)
+			.map_err(native)?;
+		let color_view = self.textures[color_idx].create_view(&wgpu::TextureViewDescriptor {
+			dimension: Some(wgpu::TextureViewDimension::D2Array),
+			base_array_layer: 0,
+			array_layer_count: Some(2),
+			..wgpu::TextureViewDescriptor::default()
+		});
+
+		let depth_view = if let Some((ref mut depth_sc, ref depth_textures)) = self.depth_swapchain
+		{
+			let depth_idx = depth_sc.acquire_image().map_err(native)? as usize;
+			depth_sc
+				.wait_image(xr::Duration::INFINITE)
+				.map_err(native)?;
+			Some(
+				depth_textures[depth_idx].create_view(&wgpu::TextureViewDescriptor {
+					dimension: Some(wgpu::TextureViewDimension::D2Array),
+					base_array_layer: 0,
+					array_layer_count: Some(2),
+					..wgpu::TextureViewDescriptor::default()
+				}),
+			)
+		} else {
+			None
+		};
+
+		draw(&color_view, depth_view.as_ref());
+
+		self.swapchain.release_image().map_err(native)?;
+		if let Some((ref mut depth_sc, _)) = self.depth_swapchain {
+			depth_sc.release_image().map_err(native)?;
+		}
+		let depth_planes = depth_view.is_some().then_some((near_z, far_z));
+		let mut session = self
+			.session
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner);
+		self.submit(&mut session, state.predicted_display_time, depth_planes)
 			.map(|()| true)
 	}
 
@@ -115,6 +180,7 @@ impl VulkanHeadset {
 		&self,
 		session: &mut HeadsetSession<xr::Vulkan>,
 		time: xr::Time,
+		depth_planes: Option<(f32, f32)>,
 	) -> Result<(), Error> {
 		let (_, views) = session
 			.session()
@@ -131,11 +197,30 @@ impl VulkanHeadset {
 				height: self.size[1] as i32,
 			},
 		};
+		let depth_infos: Vec<xr::sys::CompositionLayerDepthInfoKHR> =
+			match (depth_planes, &self.depth_swapchain) {
+				(Some((near_z, far_z)), Some((depth_sc, _))) => (0..views.len())
+					.map(|eye| xr::sys::CompositionLayerDepthInfoKHR {
+						ty: xr::sys::CompositionLayerDepthInfoKHR::TYPE,
+						next: std::ptr::null(),
+						sub_image: xr::SwapchainSubImage::new()
+							.swapchain(depth_sc)
+							.image_array_index(eye as u32)
+							.image_rect(rect)
+							.into_raw(),
+						min_depth: 0.0,
+						max_depth: 1.0,
+						near_z,
+						far_z,
+					})
+					.collect(),
+				_ => Vec::new(),
+			};
 		let projection_views: Vec<_> = views
 			.iter()
 			.enumerate()
 			.map(|(eye, view)| {
-				xr::CompositionLayerProjectionView::new()
+				let pv = xr::CompositionLayerProjectionView::new()
 					.pose(view.pose)
 					.fov(view.fov)
 					.sub_image(
@@ -143,7 +228,17 @@ impl VulkanHeadset {
 							.swapchain(&self.swapchain)
 							.image_array_index(eye as u32)
 							.image_rect(rect),
-					)
+					);
+				if let Some(depth_info) = depth_infos.get(eye) {
+					let mut raw = pv.into_raw();
+					raw.next = std::ptr::from_ref(depth_info).cast();
+					// SAFETY: `depth_infos` and `self.depth_swapchain` outlive `projection_views`
+					// and `session.end_projection`, and `depth_infos` is never mutated or moved
+					// after taking this pointer.
+					unsafe { xr::CompositionLayerProjectionView::from_raw(raw) }
+				} else {
+					pv
+				}
 			})
 			.collect();
 		session.end_projection(&projection_views)
@@ -177,12 +272,18 @@ pub fn factory(ready: impl FnMut(Gpu, VulkanHeadset) + Send + 'static) -> Sessio
 			)?;
 			let headset = Arc::new(Mutex::new(headset));
 			let (swapchain, textures, size) = swapchain(system, &session, &gpu)?;
+			let depth_swapchain = if system.extensions.khr_composition_layer_depth {
+				depth_swapchain(&session, &gpu, size).ok()
+			} else {
+				None
+			};
 			ready(
 				gpu,
 				VulkanHeadset {
 					session: Arc::clone(&headset),
 					swapchain,
 					textures,
+					depth_swapchain,
 					size,
 				},
 			);
@@ -283,8 +384,16 @@ fn create_device(system: &System) -> Result<(Gpu, VulkanHandles), Error> {
 	let gpu = unsafe {
 		let instance = wgpu::Instance::from_hal::<hal::api::Vulkan>(hal_instance);
 		let adapter = instance.create_adapter_from_hal(adapter);
+		let mut limits = wgpu::Limits::default();
+		limits.max_multiview_view_count = adapter.limits().max_multiview_view_count.min(4);
+		let descriptor = wgpu::DeviceDescriptor {
+			label: Some("openxr vulkan"),
+			required_features: wgpu::Features::MULTIVIEW,
+			required_limits: limits,
+			..wgpu::DeviceDescriptor::default()
+		};
 		let (device, queue) = adapter
-			.create_device_from_hal(open, &wgpu::DeviceDescriptor::default())
+			.create_device_from_hal(open, &descriptor)
 			.map_err(native)?;
 		Gpu {
 			instance,
@@ -365,6 +474,8 @@ fn open_device(
 	let device = vk::Device::from_raw(raw as u64);
 	// SAFETY: `device` was just created on `instance`.
 	let loaded = unsafe { ash::Device::load(instance.fp_v1_0(), device) };
+	let mut limits = wgpu::Limits::default();
+	limits.max_multiview_view_count = adapter.capabilities.limits.max_multiview_view_count.min(4);
 	// SAFETY: wgpu-hal adopts the device with the extensions and queue it
 	// was made with.
 	let open = unsafe {
@@ -373,7 +484,7 @@ fn open_device(
 			None,
 			&extensions,
 			features,
-			&wgpu::Limits::default(),
+			&limits,
 			&wgpu::MemoryHints::Performance,
 			family,
 			0,
@@ -440,16 +551,61 @@ fn swapchain(
 		.enumerate_images()
 		.map_err(native)?
 		.into_iter()
-		.map(|image| adopt(gpu, image, &descriptor))
+		.map(|image| adopt(gpu, image, &descriptor, false))
 		.collect::<Result<_, Error>>()?;
 
 	Ok((swapchain, textures, size))
+}
+
+/// Optional stereo `Depth32Float` swapchain for `XR_KHR_composition_layer_depth`
+/// hardware reprojection / asynchronous spacewarp.
+fn depth_swapchain(
+	session: &xr::Session<xr::Vulkan>,
+	gpu: &Gpu,
+	size: [u32; 2],
+) -> Result<(xr::Swapchain<xr::Vulkan>, Vec<wgpu::Texture>), Error> {
+	let swapchain = session
+		.create_swapchain(&xr::SwapchainCreateInfo {
+			create_flags: xr::SwapchainCreateFlags::EMPTY,
+			usage_flags: xr::SwapchainUsageFlags::DEPTH_STENCIL_ATTACHMENT
+				| xr::SwapchainUsageFlags::SAMPLED,
+			format: vk::Format::D32_SFLOAT.as_raw() as _,
+			sample_count: 1,
+			width: size[0],
+			height: size[1],
+			face_count: 1,
+			array_size: 2,
+			mip_count: 1,
+		})
+		.map_err(native)?;
+	let descriptor = wgpu::TextureDescriptor {
+		label: Some("xr depth swapchain"),
+		size: wgpu::Extent3d {
+			width: size[0],
+			height: size[1],
+			depth_or_array_layers: 2,
+		},
+		mip_level_count: 1,
+		sample_count: 1,
+		dimension: wgpu::TextureDimension::D2,
+		format: wgpu::TextureFormat::Depth32Float,
+		usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+		view_formats: &[],
+	};
+	let textures = swapchain
+		.enumerate_images()
+		.map_err(native)?
+		.into_iter()
+		.map(|image| adopt(gpu, image, &descriptor, true))
+		.collect::<Result<_, Error>>()?;
+	Ok((swapchain, textures))
 }
 
 fn adopt(
 	gpu: &Gpu,
 	image: u64,
 	descriptor: &wgpu::TextureDescriptor<'_>,
+	is_depth: bool,
 ) -> Result<wgpu::Texture, Error> {
 	let hal_descriptor = hal::TextureDescriptor {
 		label: descriptor.label,
@@ -458,7 +614,11 @@ fn adopt(
 		sample_count: 1,
 		dimension: descriptor.dimension,
 		format: descriptor.format,
-		usage: wgpu::TextureUses::COLOR_TARGET | wgpu::TextureUses::RESOURCE,
+		usage: if is_depth {
+			wgpu::TextureUses::DEPTH_STENCIL_WRITE | wgpu::TextureUses::RESOURCE
+		} else {
+			wgpu::TextureUses::COLOR_TARGET | wgpu::TextureUses::RESOURCE
+		},
 		memory_flags: hal::MemoryFlags::empty(),
 		view_formats: Vec::new(),
 	};

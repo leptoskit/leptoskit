@@ -120,6 +120,8 @@ pub(crate) struct Primitive {
 	/// its mesh, so paper knockout draws it double-sided with outward edge
 	/// normals.
 	pub has_open_edges: bool,
+	/// Flat SAH-BVH built once at load time for fast local-space raycasting.
+	pub bvh: crate::bvh::MeshBvh,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

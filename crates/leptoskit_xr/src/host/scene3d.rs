@@ -27,9 +27,9 @@ use crate::host::render::affine_matrix;
 use crate::host::render::view_matrices;
 
 /// The nearest a real thing can be and still be drawn in front of, in metres.
-const NEAR: f32 = 0.05;
+pub(crate) const NEAR: f32 = 0.05;
 /// The farthest the scene is drawn, in metres.
-const FAR: f32 = 100.0;
+pub(crate) const FAR: f32 = 100.0;
 /// How far behind real depth a surface may sit and still show, in metres:
 /// enough to absorb the depth sensor's noise at arm's length.
 const OCCLUSION_TOLERANCE: f32 = 0.05;
