@@ -1,0 +1,43 @@
+[package]
+name = "leptoskit_gpu"
+version = "0.4.0"
+authors.workspace = true
+categories = ["graphics", "rendering", "gui"]
+edition.workspace = true
+homepage.workspace = true
+keywords = ["wgpu", "gpu", "metal", "vulkan", "webgpu"]
+license.workspace = true
+readme = "readme.md"
+repository.workspace = true
+rust-version.workspace = true
+description = "Shared wgpu device, capability tier probing, surface configuration, and device-lost recovery shared by leptoskit_canvas, leptoskit_3d, leptoskit_rive, and leptoskit_game."
+
+[dependencies]
+leptoskit_log = { workspace = true }
+log = { workspace = true }
+thiserror = { workspace = true }
+
+# Each platform compiles only the graphics backends it uses: Metal on Apple
+# platforms, Direct3D 12 on Windows, Vulkan on Linux, Vulkan and OpenGL ES on
+# Android (OpenGL ES is the default there, see `Backend`), and WebGPU with a
+# WebGL2 fallback in the browser.
+[target.'cfg(target_vendor = "apple")'.dependencies]
+wgpu = { workspace = true, features = ["metal", "std", "wgsl"] }
+
+[target.'cfg(windows)'.dependencies]
+wgpu = { workspace = true, features = ["dx12", "std", "wgsl"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+wgpu = { workspace = true, features = ["gles", "std", "vulkan", "wgsl"] }
+
+[target.'cfg(all(unix, not(target_vendor = "apple"), not(target_os = "android"), not(target_arch = "wasm32")))'.dependencies]
+wgpu = { workspace = true, features = ["std", "vulkan", "wgsl"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wgpu = { workspace = true, features = ["std", "webgl", "webgpu", "wgsl"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+pollster = { workspace = true }
+
+[lints]
+workspace = true

@@ -68,9 +68,15 @@ pub use gltf::MAX_OUTLINE_SMOOTH_RINGS;
 #[cfg(feature = "renderer")]
 pub use gpu::Backend;
 #[cfg(feature = "renderer")]
+pub use gpu::Capabilities;
+#[cfg(feature = "renderer")]
 pub use gpu::Error;
 #[cfg(feature = "renderer")]
 pub use gpu::Gpu;
+#[cfg(feature = "renderer")]
+pub use gpu::GpuDevice;
+#[cfg(feature = "renderer")]
+pub use gpu::RenderTier;
 pub use pointer::PointerInput;
 pub use pointer::PointerPhase;
 pub use protocol::*;

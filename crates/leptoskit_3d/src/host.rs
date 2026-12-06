@@ -251,14 +251,31 @@ struct Job {
 	source: Arc<dyn AssetSource>,
 }
 
+/// Where a [`Hub`] obtains its shared `wgpu::Instance` and [`GpuDevice`].
+/// `Hub::global()` shares the process-wide [`leptoskit_gpu::GpuHub::global`]
+/// so 2D canvases, 3D scenes, vector animations, and game overlays share one
+/// GPU device; test hubs created via `Hub::new()` stay isolated.
+enum HubGpu {
+	Global,
+	Local(leptoskit_gpu::GpuHub),
+}
+
+impl HubGpu {
+	fn as_hub(&self) -> &leptoskit_gpu::GpuHub {
+		match self {
+			Self::Global => leptoskit_gpu::GpuHub::global(),
+			Self::Local(hub) => hub,
+		}
+	}
+}
+
 /// Every scene in the process, the device they draw with, and the loader
 /// that reads their assets.
 pub struct Hub {
 	inputs: crate::pointer::host::Inputs,
 	scenes: Mutex<HashMap<SceneId, Arc<Scene>>>,
 	source: Mutex<Option<Arc<dyn AssetSource>>>,
-	backend: Mutex<Backend>,
-	instance: OnceLock<wgpu::Instance>,
+	device_source: HubGpu,
 	gpu: Mutex<Option<Gpu>>,
 	loader: Mutex<Option<mpsc::Sender<Job>>>,
 	next_view: std::sync::atomic::AtomicU64,
@@ -274,12 +291,15 @@ impl Default for Hub {
 impl Hub {
 	/// An empty hub. Apps use [`Hub::global`]; tests make their own.
 	pub fn new() -> Self {
+		Self::with_gpu_hub(HubGpu::Local(leptoskit_gpu::GpuHub::new()))
+	}
+
+	fn with_gpu_hub(device_source: HubGpu) -> Self {
 		Self {
 			inputs: crate::pointer::host::Inputs::default(),
 			scenes: Mutex::new(HashMap::new()),
 			source: Mutex::new(None),
-			backend: Mutex::new(Backend::Auto),
-			instance: OnceLock::new(),
+			device_source,
 			gpu: Mutex::new(None),
 			loader: Mutex::new(None),
 			next_view: std::sync::atomic::AtomicU64::new(1),
@@ -290,7 +310,7 @@ impl Hub {
 	/// The process's hub, which the plugin and the native views share.
 	pub fn global() -> &'static Self {
 		static HUB: OnceLock<Hub> = OnceLock::new();
-		HUB.get_or_init(Self::new)
+		HUB.get_or_init(|| Self::with_gpu_hub(HubGpu::Global))
 	}
 
 	/// Where asset paths lead. Until it is set, every load fails.
@@ -381,29 +401,29 @@ impl Hub {
 	/// The graphics API to draw with. It takes effect only before the first
 	/// view attaches; returns whether it did.
 	pub fn set_backend(&self, backend: Backend) -> bool {
-		if self.instance.get().is_some() {
-			return false;
-		}
-		*lock(&self.backend) = backend;
-		true
+		self.device_source.as_hub().set_backend(backend)
 	}
 
 	/// The wgpu instance views create their surfaces from.
 	pub fn instance(&self) -> &wgpu::Instance {
-		self.instance
-			.get_or_init(|| pollster::block_on(Gpu::instance(*lock(&self.backend))))
+		self.device_source.as_hub().instance()
 	}
 
 	/// The device, created on first use with an adapter that can present to
-	/// `surface`.
+	/// `surface`, and automatically recreated if the driver reported the
+	/// previous device lost.
 	pub fn gpu(&self, surface: Option<&wgpu::Surface<'_>>) -> Result<Gpu, Error> {
 		let mut gpu = lock(&self.gpu);
 
-		if let Some(gpu) = &*gpu {
-			return Ok(gpu.clone());
+		if let Some(existing) = &*gpu {
+			if !existing.is_lost() {
+				return Ok(existing.clone());
+			}
+			*gpu = None;
 		}
 
-		let created = pollster::block_on(Gpu::request_on(self.instance().clone(), surface))?;
+		let device = self.device_source.as_hub().device(surface)?;
+		let created = Gpu::from_device(device);
 		*gpu = Some(created.clone());
 		Ok(created)
 	}
@@ -552,32 +572,13 @@ impl Hub {
 		height: u32,
 	) -> Result<View, Error> {
 		let gpu = self.gpu(Some(&surface))?;
-		let capabilities = surface.get_capabilities(gpu.adapter());
-		let format = capabilities
-			.formats
-			.iter()
-			.copied()
-			.find(|format| {
-				matches!(
-					format,
-					wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm
-				)
-			})
-			.or_else(|| capabilities.formats.first().copied())
-			.ok_or(Error::Target("the surface supports no format"))?;
-		let alpha_mode = crate::gpu::surface_alpha_mode(gpu.backend(), &capabilities.alpha_modes);
-		let config = wgpu::SurfaceConfiguration {
-			usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-			format,
-			width: width.max(1),
-			height: height.max(1),
-			present_mode: wgpu::PresentMode::Fifo,
-			desired_maximum_frame_latency: 2,
-			alpha_mode,
-			view_formats: Vec::new(),
-			color_space: wgpu::SurfaceColorSpace::Auto,
-		};
-		surface.configure(gpu.device(), &config);
+		let config = leptoskit_gpu::configure_surface(
+			gpu.gpu_device(),
+			&surface,
+			width,
+			height,
+			leptoskit_gpu::SurfaceOptions::default(),
+		)?;
 		let id = self
 			.next_view
 			.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -770,31 +771,32 @@ impl View {
 			return Ok(false);
 		}
 
+		// Automatically recover if the driver reported the GPU device lost.
+		if self.gpu.is_lost() {
+			let recovered = self.hub.gpu(Some(&self.surface))?;
+			self.config = leptoskit_gpu::configure_surface(
+				recovered.gpu_device(),
+				&self.surface,
+				self.config.width,
+				self.config.height,
+				leptoskit_gpu::SurfaceOptions::default(),
+			)?;
+			self.painter = None;
+			self.gpu = recovered;
+		}
+
 		state.renderer_on(&self.gpu);
 		state.advance_to(time);
 
-		let texture = match self.surface.get_current_texture() {
-			wgpu::CurrentSurfaceTexture::Success(texture)
-			| wgpu::CurrentSurfaceTexture::Suboptimal(texture) => texture,
-			wgpu::CurrentSurfaceTexture::Outdated => {
-				log::debug!(
-					target: leptoskit_log::target::GPU,
-					"the surface is outdated; configuring it again"
-				);
-				self.surface.configure(self.gpu.device(), &self.config);
+		let texture = match leptoskit_gpu::acquire_frame(
+			self.gpu.gpu_device(),
+			&self.surface,
+			&self.config,
+		) {
+			leptoskit_gpu::FrameAcquire::Ready(texture) => texture,
+			leptoskit_gpu::FrameAcquire::Reconfigured | leptoskit_gpu::FrameAcquire::Skip => {
 				return Ok(true);
 			}
-			wgpu::CurrentSurfaceTexture::Lost => {
-				log::warn!(
-					target: leptoskit_log::target::GPU,
-					"the surface was lost; restoring it at {}×{}",
-					self.config.width,
-					self.config.height
-				);
-				self.surface.configure(self.gpu.device(), &self.config);
-				return Ok(true);
-			}
-			_ => return Ok(true),
 		};
 
 		let view = texture
