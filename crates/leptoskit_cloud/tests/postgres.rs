@@ -1110,6 +1110,26 @@ mod scaling {
 	}
 
 	#[tokio::test]
+	async fn deleting_while_a_resume_release_is_queued_keeps_the_queue_moving() {
+		let Some(server) = postgres::Postgres::start() else {
+			return;
+		};
+		let db = leptoskit_db::Db::connect(&server.database())
+			.await
+			.expect("connect");
+		db.migrate(leptoskit_cloud::POSTGRES_MIGRATIONS)
+			.await
+			.expect("the Postgres migrations apply");
+		let app = support::app_with(db, |config| {
+			config.catalogue = Some(support::billing::catalogue());
+			config.shipping.hibernation_after_days = Some(14);
+		})
+		.await;
+		support::shipping::deleting_while_a_resume_release_is_queued_keeps_the_queue_moving(&app)
+			.await;
+	}
+
+	#[tokio::test]
 	async fn sharded_notification_tenants_partitions_cluster_without_overlap() {
 		if let Some((_postgres, app)) = app().await {
 			support::notifications::sharded_notification_tenants_partitions_cluster_without_overlap(
