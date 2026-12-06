@@ -1,6 +1,8 @@
 //! What is attached right now: simulators, phones, emulators, AVDs, the
 //! desktop, and the browsers whose drivers are installed.
 
+use std::ffi::OsStr;
+use std::path::Path;
 use std::time::Duration;
 use std::time::Instant;
 
@@ -112,6 +114,19 @@ pub struct RemoteStatus {
 	/// Why discovery failed when `reachable` is false.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub error: Option<String>,
+	/// Listing tools that failed or timed out on a reachable remote. Empty when
+	/// every installed listing tool answered cleanly.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub incomplete: Vec<String>,
+}
+
+impl RemoteStatus {
+	/// Whether this remote answered cleanly enough to prove a bare `--device`
+	/// id is unique: reachable with no failed or timed-out listing tools.
+	#[must_use]
+	pub fn is_complete(&self) -> bool {
+		self.reachable && self.incomplete.is_empty()
+	}
 }
 
 /// A device listing.
@@ -214,6 +229,7 @@ pub fn list_with_remotes_timeout(
 							reachable: false,
 							os: None,
 							error: Some("remote discovery panicked".to_owned()),
+							incomplete: Vec::new(),
 						},
 					)
 				})
@@ -252,18 +268,38 @@ fn discover_remote(remote: &Remote, timeout: Duration) -> (Vec<Device>, RemoteSt
 }
 
 fn discover_ssh_remote(remote: &Remote, timeout: Duration) -> (Vec<Device>, RemoteStatus) {
+	let control = remote::ssh_control_path();
+	discover_ssh_remote_with(&remote::ssh_program(), remote, timeout, control.as_deref())
+}
+
+/// [`discover_ssh_remote`] with explicit `ssh` executable and control path
+/// (for tests).
+pub(crate) fn discover_ssh_remote_with(
+	ssh_bin: &OsStr,
+	remote: &Remote,
+	timeout: Duration,
+	control_path: Option<&Path>,
+) -> (Vec<Device>, RemoteStatus) {
 	let started = Instant::now();
 	let connect_timeout = remote::DEFAULT_SSH_CONNECT_TIMEOUT_SECS.min(timeout.as_secs().max(1));
-	match remote::probe_ssh(remote, connect_timeout, timeout, true) {
+	match remote::probe_ssh_with(ssh_bin, remote, connect_timeout, timeout, control_path) {
 		Ok(probe) => {
 			let remaining = timeout.saturating_sub(started.elapsed());
-			let devices = list_ssh_devices(remote, &probe, remaining);
+			let (devices, incomplete) = list_ssh_devices_with(
+				ssh_bin,
+				remote,
+				&probe,
+				connect_timeout,
+				remaining,
+				control_path,
+			);
 			let status = RemoteStatus {
 				name: remote.name.clone(),
 				url: remote.url(),
 				reachable: true,
 				os: probe.os,
 				error: None,
+				incomplete,
 			};
 			(devices, status)
 		}
@@ -275,23 +311,54 @@ fn discover_ssh_remote(remote: &Remote, timeout: Duration) -> (Vec<Device>, Remo
 				reachable: false,
 				os: None,
 				error: Some(error.to_string()),
+				incomplete: Vec::new(),
 			},
 		),
 	}
 }
 
 /// Lists simulators, iPhones, Android devices, AVDs, and the desktop host on
-/// an already-probed SSH remote within `timeout`.
+/// an already-probed SSH remote within `timeout`, returning the discovered
+/// devices together with any listing tools that failed or timed out.
 pub(super) fn list_ssh_devices(
 	remote: &Remote,
 	probe: &RemoteProbe,
 	timeout: Duration,
-) -> Vec<Device> {
+) -> (Vec<Device>, Vec<String>) {
+	let control = remote::ssh_control_path();
+	let connect_timeout = remote::DEFAULT_SSH_CONNECT_TIMEOUT_SECS.min(timeout.as_secs().max(1));
+	list_ssh_devices_with(
+		&remote::ssh_program(),
+		remote,
+		probe,
+		connect_timeout,
+		timeout,
+		control.as_deref(),
+	)
+}
+
+fn list_ssh_devices_with(
+	ssh_bin: &OsStr,
+	remote: &Remote,
+	probe: &RemoteProbe,
+	connect_timeout_secs: u64,
+	timeout: Duration,
+	control_path: Option<&Path>,
+) -> (Vec<Device>, Vec<String>) {
 	let started = Instant::now();
 	let has_xcrun = probe.os.as_deref() == Some("macos") && probe_has_tool(probe, "xcrun");
 	let has_adb = probe_has_tool(probe, "adb");
 	let has_emulator = probe_has_tool(probe, "emulator");
-	let mut devices = collect_ssh_tool_devices(remote, has_xcrun, has_adb, has_emulator, timeout);
+	let (mut devices, incomplete) = collect_ssh_tool_devices_with(
+		ssh_bin,
+		remote,
+		has_xcrun,
+		has_adb,
+		has_emulator,
+		connect_timeout_secs,
+		timeout,
+		control_path,
+	);
 
 	// Remote Windows machines are out of scope; contribute `host` for macOS
 	// and Linux remotes only.
@@ -314,7 +381,14 @@ pub(super) fn list_ssh_devices(
 			if budget.is_zero() {
 				return None;
 			}
-			running_avd_name_on(Some(remote), serial, budget.min(Duration::from_secs(3)))
+			running_avd_name_ssh_with(
+				ssh_bin,
+				remote,
+				serial,
+				connect_timeout_secs,
+				control_path,
+				budget.min(Duration::from_secs(3)),
+			)
 		});
 	}
 
@@ -322,58 +396,101 @@ pub(super) fn list_ssh_devices(
 		device.remote = Some(remote.name.clone());
 	}
 
-	devices
+	(devices, incomplete)
 }
 
 fn probe_has_tool(probe: &RemoteProbe, name: &str) -> bool {
 	probe.tools.get(name).is_some_and(Option::is_some)
 }
 
-fn collect_ssh_tool_devices(
+#[allow(clippy::too_many_arguments)]
+fn collect_ssh_tool_devices_with(
+	ssh_bin: &OsStr,
 	remote: &Remote,
 	has_xcrun: bool,
 	has_adb: bool,
 	has_emulator: bool,
+	connect_timeout_secs: u64,
 	timeout: Duration,
-) -> Vec<Device> {
+	control_path: Option<&Path>,
+) -> (Vec<Device>, Vec<String>) {
 	let (simulators, iphones, android, avds) = std::thread::scope(|scope| {
 		let simulators = scope.spawn(|| {
-			has_xcrun
-				.then(|| tools::simulator_list_on(Some(remote), timeout))
-				.flatten()
-				.map(|output| parse_simulators(&output))
+			if !has_xcrun {
+				return Ok(Vec::new());
+			}
+			tools::list_remote_simulators_with(
+				ssh_bin,
+				remote,
+				connect_timeout_secs,
+				control_path,
+				timeout,
+			)
+			.map(|maybe| maybe.map_or_else(Vec::new, |output| parse_simulators(&output)))
 		});
 		let iphones = scope.spawn(|| {
-			has_xcrun
-				.then(|| tools::iphone_list_on(Some(remote), timeout))
-				.flatten()
-				.map(|output| parse_iphones(&output))
+			if !has_xcrun {
+				return Ok(Vec::new());
+			}
+			tools::list_remote_iphones_with(
+				ssh_bin,
+				remote,
+				connect_timeout_secs,
+				control_path,
+				timeout,
+			)
+			.map(|maybe| maybe.map_or_else(Vec::new, |output| parse_iphones(&output)))
 		});
 		let android = scope.spawn(|| {
-			has_adb
-				.then(|| tools::android_list_on(Some(remote), timeout))
-				.flatten()
-				.map(|output| parse_android(&output))
+			if !has_adb {
+				return Ok(Vec::new());
+			}
+			tools::list_remote_android_with(
+				ssh_bin,
+				remote,
+				connect_timeout_secs,
+				control_path,
+				timeout,
+			)
+			.map(|maybe| maybe.map_or_else(Vec::new, |output| parse_android(&output)))
 		});
 		let avds = scope.spawn(|| {
-			has_emulator
-				.then(|| tools::avd_list_on(Some(remote), timeout))
-				.flatten()
-				.map(|output| parse_avds(&output))
+			if !has_emulator {
+				return Ok(Vec::new());
+			}
+			tools::list_remote_avds_with(
+				ssh_bin,
+				remote,
+				connect_timeout_secs,
+				control_path,
+				timeout,
+			)
+			.map(|maybe| maybe.map_or_else(Vec::new, |output| parse_avds(&output)))
 		});
 		(
-			simulators.join().ok().flatten(),
-			iphones.join().ok().flatten(),
-			android.join().ok().flatten(),
-			avds.join().ok().flatten(),
+			simulators
+				.join()
+				.unwrap_or_else(|_| Err("xcrun simctl: listing panicked".to_owned())),
+			iphones
+				.join()
+				.unwrap_or_else(|_| Err("xcrun devicectl: listing panicked".to_owned())),
+			android
+				.join()
+				.unwrap_or_else(|_| Err("adb devices: listing panicked".to_owned())),
+			avds.join()
+				.unwrap_or_else(|_| Err("emulator -list-avds: listing panicked".to_owned())),
 		)
 	});
 
-	[simulators, iphones, android, avds]
-		.into_iter()
-		.flatten()
-		.flatten()
-		.collect()
+	let mut devices = Vec::new();
+	let mut incomplete = Vec::new();
+	for outcome in [simulators, iphones, android, avds] {
+		match outcome {
+			Ok(found) => devices.extend(found),
+			Err(reason) => incomplete.push(reason),
+		}
+	}
+	(devices, incomplete)
 }
 
 fn discover_adb_remote(remote: &Remote, timeout: Duration) -> (Vec<Device>, RemoteStatus) {
@@ -388,6 +505,7 @@ fn discover_adb_remote(remote: &Remote, timeout: Duration) -> (Vec<Device>, Remo
 					reachable: false,
 					os: None,
 					error: Some(error.to_string()),
+					incomplete: Vec::new(),
 				},
 			);
 		}
@@ -407,6 +525,7 @@ fn discover_adb_remote(remote: &Remote, timeout: Duration) -> (Vec<Device>, Remo
 					reachable: true,
 					os: None,
 					error: None,
+					incomplete: Vec::new(),
 				},
 			)
 		}
@@ -418,6 +537,7 @@ fn discover_adb_remote(remote: &Remote, timeout: Duration) -> (Vec<Device>, Remo
 				reachable: false,
 				os: None,
 				error: Some(format!("adb server failed: {}", output.failure())),
+				incomplete: Vec::new(),
 			},
 		),
 		Err(error) => (
@@ -428,6 +548,7 @@ fn discover_adb_remote(remote: &Remote, timeout: Duration) -> (Vec<Device>, Remo
 				reachable: false,
 				os: None,
 				error: Some(error.to_string()),
+				incomplete: Vec::new(),
 			},
 		),
 	}
@@ -740,6 +861,37 @@ fn running_avd_name_on(remote: Option<&Remote>, serial: &str, timeout: Duration)
 	super::device::parse_emulator_avd_name(&output.stdout).map(str::to_owned)
 }
 
+fn running_avd_name_ssh_with(
+	ssh_bin: &OsStr,
+	remote: &Remote,
+	serial: &str,
+	connect_timeout_secs: u64,
+	control_path: Option<&Path>,
+	timeout: Duration,
+) -> Option<String> {
+	let mut command = remote::ssh_exec_command_with(
+		ssh_bin,
+		remote,
+		&[],
+		"adb",
+		&[
+			"-s".to_owned(),
+			serial.to_owned(),
+			"emu".to_owned(),
+			"avd".to_owned(),
+			"name".to_owned(),
+		],
+		connect_timeout_secs,
+		control_path,
+	)
+	.ok()?;
+	let output = tools::run(&mut command, timeout).ok()?;
+	if !output.success() {
+		return None;
+	}
+	super::device::parse_emulator_avd_name(&output.stdout).map(str::to_owned)
+}
+
 /// Parses `emulator -list-avds`.
 pub fn parse_avds(output: &str) -> Vec<Device> {
 	output
@@ -995,6 +1147,7 @@ mod tests {
 						reachable: true,
 						os: Some("macos".to_owned()),
 						error: None,
+						incomplete: Vec::new(),
 					},
 				),
 				(
@@ -1005,6 +1158,7 @@ mod tests {
 						reachable: false,
 						os: None,
 						error: Some("authentication failed".to_owned()),
+						incomplete: Vec::new(),
 					},
 				),
 			],
@@ -1029,5 +1183,130 @@ mod tests {
 		assert!(json["devices"][0].get("remote").is_none());
 		assert_eq!(json["devices"][1]["remote"], "studio");
 		assert_eq!(json["remotes"][1]["reachable"], false);
+		assert!(json["remotes"][0].get("incomplete").is_none());
+	}
+
+	#[cfg(unix)]
+	fn make_stub_ssh_and_adb(
+		tag: &str,
+		adb_script: &str,
+	) -> (std::path::PathBuf, std::path::PathBuf, Remote) {
+		use std::os::unix::fs::PermissionsExt as _;
+
+		let dir = std::env::temp_dir().join(format!(
+			"leptoskit-inv-{tag}-{}-{}",
+			std::process::id(),
+			std::time::SystemTime::now()
+				.duration_since(std::time::UNIX_EPOCH)
+				.unwrap()
+				.as_nanos()
+		));
+		let fake_bin = dir.join("bin");
+		std::fs::create_dir_all(&fake_bin).unwrap();
+
+		let fake_adb = fake_bin.join("adb");
+		std::fs::write(&fake_adb, adb_script).unwrap();
+		std::fs::set_permissions(&fake_adb, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+		// Shadow `uname` (so macOS runners do not invoke host `xcrun`) and
+		// `emulator` (exit 127 = not installed) ahead of host PATH entries.
+		let fake_uname = fake_bin.join("uname");
+		std::fs::write(&fake_uname, "#!/bin/sh\nprintf 'Linux\\n'\n").unwrap();
+		std::fs::set_permissions(&fake_uname, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+		let fake_emulator = fake_bin.join("emulator");
+		std::fs::write(&fake_emulator, "#!/bin/sh\nexit 127\n").unwrap();
+		std::fs::set_permissions(&fake_emulator, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+		// Stub ssh runs the shell-agnostic bootstrap script without inheriting
+		// Android SDK env vars; `remote.path` prepends `fake_bin` to PATH.
+		let stub_ssh = dir.join("stub-ssh");
+		std::fs::write(
+			&stub_ssh,
+			"#!/bin/sh\n\
+			 unset HOME ANDROID_HOME ANDROID_SDK_ROOT\n\
+			 shift $(($# - 1))\n\
+			 exec sh -c \"$1\"\n",
+		)
+		.unwrap();
+		std::fs::set_permissions(&stub_ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+		let remote = Remote::new(
+			"lab",
+			"ssh://lab-host",
+			None,
+			vec![fake_bin.display().to_string()],
+		)
+		.unwrap();
+		(dir, stub_ssh, remote)
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn ssh_remote_adb_nonzero_exit_marks_status_incomplete() {
+		let (dir, stub_ssh, remote) = make_stub_ssh_and_adb(
+			"adb-fail",
+			"#!/bin/sh\nprintf 'adb server failed to start\\n' >&2\nexit 1\n",
+		);
+		let (_devices, status) =
+			discover_ssh_remote_with(stub_ssh.as_os_str(), &remote, Duration::from_secs(5), None);
+		let _ = std::fs::remove_dir_all(&dir);
+
+		assert!(status.reachable, "{status:?}");
+		assert!(!status.is_complete(), "{status:?}");
+		assert!(
+			status
+				.incomplete
+				.iter()
+				.any(|entry| entry.contains("adb devices") && entry.contains("adb server failed")),
+			"expected adb devices failure in incomplete, got: {status:?}"
+		);
+		let json = serde_json::to_value(&status).unwrap();
+		assert!(json.get("incomplete").is_some(), "{json}");
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn ssh_remote_adb_exit_127_is_not_incomplete() {
+		let (dir, stub_ssh, remote) = make_stub_ssh_and_adb("adb-127", "#!/bin/sh\nexit 127\n");
+		let (_devices, status) =
+			discover_ssh_remote_with(stub_ssh.as_os_str(), &remote, Duration::from_secs(5), None);
+		let _ = std::fs::remove_dir_all(&dir);
+
+		assert!(status.reachable, "{status:?}");
+		assert!(status.is_complete(), "{status:?}");
+		assert!(status.incomplete.is_empty(), "{status:?}");
+		let json = serde_json::to_value(&status).unwrap();
+		assert!(json.get("incomplete").is_none(), "{json}");
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn ssh_remote_adb_timeout_marks_status_incomplete() {
+		let (dir, stub_ssh, remote) =
+			make_stub_ssh_and_adb("adb-timeout", "#!/bin/sh\nexec sleep 30\n");
+		let started = Instant::now();
+		let (_devices, status) = discover_ssh_remote_with(
+			stub_ssh.as_os_str(),
+			&remote,
+			Duration::from_millis(600),
+			None,
+		);
+		let _ = std::fs::remove_dir_all(&dir);
+
+		assert!(status.reachable, "{status:?}");
+		assert!(!status.is_complete(), "{status:?}");
+		assert!(
+			status
+				.incomplete
+				.iter()
+				.any(|entry| entry.contains("adb devices") && entry.contains("exceeded")),
+			"expected adb devices timeout in incomplete, got: {status:?}"
+		);
+		assert!(
+			started.elapsed() < Duration::from_secs(4),
+			"discovery timeout took {:?}",
+			started.elapsed()
+		);
 	}
 }
