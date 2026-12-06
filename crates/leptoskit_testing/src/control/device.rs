@@ -2461,11 +2461,6 @@ mod plan_tests {
 
 	#[test]
 	fn new_tool_commands_reject_unsupported_targets_and_preserve_shell_quoting() {
-		let tricky_url = "https://example.com/?a=1&b=two words;x='y'";
-		let tricky_text = "a & b ? c; 'd'";
-		let expected_quoted_url = "'https://example.com/?a=1&b=two words;x='\\''y'\\'''";
-		let expected_quoted_text = "'a%s&%sb%s?%sc;%s'\\''d'\\'''";
-
 		// Unsupported targets fail with a clear "not supported on <kind>" message.
 		for unsupported in [
 			TargetKind::IosDevice,
@@ -2503,6 +2498,11 @@ mod plan_tests {
 		// the exact literal URL and input text without interpreting &, ?, ;, or '.
 		#[cfg(unix)]
 		{
+			let tricky_url = "https://example.com/?a=1&b=two words;x='y'";
+			let tricky_text = "a & b ? c; 'd'";
+			let expected_quoted_url = "'https://example.com/?a=1&b=two words;x='\\''y'\\'''";
+			let expected_quoted_text = "'a%s&%sb%s?%sc;%s'\\''d'\\'''";
+
 			let out = std::process::Command::new("/bin/sh")
 				.args(["-c", &format!("printf '%s' {expected_quoted_url}")])
 				.output()
