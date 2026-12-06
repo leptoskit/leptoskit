@@ -129,13 +129,17 @@ pub fn scope_hash(bytes: &[u8]) -> u64 {
 }
 
 fn short_scope(prefix: &str, digest: u64) -> String {
-	const HEX: &[u8; 16] = b"0123456789abcdef";
 	let mut scope = String::with_capacity(prefix.len() + 16);
 	scope.push_str(prefix);
-	for shift in (0..16).rev() {
-		scope.push(char::from(HEX[(digest >> (shift * 4)) as usize & 0xf]));
-	}
+	push_hex(&mut scope, digest);
 	scope
+}
+
+fn push_hex(out: &mut String, digest: u64) {
+	const HEX: &[u8; 16] = b"0123456789abcdef";
+	for shift in (0..16).rev() {
+		out.push(char::from(HEX[(digest >> (shift * 4)) as usize & 0xf]));
+	}
 }
 
 fn control_discriminant(kind: NativeKind, styles_active: bool) -> u8 {
@@ -162,13 +166,31 @@ fn control_discriminant(kind: NativeKind, styles_active: bool) -> u8 {
 /// control decoration.
 #[must_use]
 pub fn style_scope(base: &str, classes: &str, kind: NativeKind, styles_active: bool) -> String {
+	let mut scope = String::with_capacity(SCOPE_LEN);
+	push_style_scope(&mut scope, base, classes, kind, styles_active);
+	scope
+}
+
+/// The length of a [`style_scope`]: `lk-` and 16 hex digits.
+pub const SCOPE_LEN: usize = 3 + 16;
+
+/// Appends [`style_scope`] to `out`, so a caller can write the scope straight
+/// into the class attribute.
+pub fn push_style_scope(
+	out: &mut String,
+	base: &str,
+	classes: &str,
+	kind: NativeKind,
+	styles_active: bool,
+) {
 	let mut hasher = ScopeHasher::new();
 	hasher.update(base.as_bytes());
 	hasher.update(b"\0");
 	hasher.update(classes.as_bytes());
 	hasher.update(b"\0");
 	hasher.update(&[control_discriminant(kind, styles_active)]);
-	short_scope("lk-", hasher.finish())
+	out.push_str("lk-");
+	push_hex(out, hasher.finish());
 }
 
 /// Deterministic CSS scope identifier for a root render's collected sheets.
@@ -259,15 +281,22 @@ pub fn defaults() -> &'static str {
 ///
 /// For plain `View` / `Text` nodes styled only with Tailwind utilities, this
 /// returns an empty `String` with zero heap allocations.
+#[must_use]
+pub fn delta_for(element: &Element, root: bool) -> String {
+	let mut css = String::new();
+	delta_into(&mut css, element, root);
+	css
+}
+
+/// Appends what [`delta_for`] returns to `css`, so a caller compiling many
+/// elements can reuse one buffer.
 #[expect(
 	clippy::too_many_lines,
 	clippy::cognitive_complexity,
 	reason = "flat exhaustive emission of non-default base CSS declarations keeps hot-path \
 	          zero-allocation"
 )]
-#[must_use]
-pub fn delta_for(element: &Element, root: bool) -> String {
-	let mut css = String::new();
+pub fn delta_into(css: &mut String, element: &Element, root: bool) {
 	let props = &element.props;
 	let style = &element.style;
 
@@ -309,7 +338,7 @@ pub fn delta_for(element: &Element, root: bool) -> String {
 			 center;",
 		);
 		if let Some(color) = props.background {
-			write_color(&mut css, "--lk-switch-active", color);
+			write_color(css, "--lk-switch-active", color);
 		}
 	}
 
@@ -334,51 +363,43 @@ pub fn delta_for(element: &Element, root: bool) -> String {
 		keyword::display(style.display)
 	};
 	if final_display != "flex" {
-		property(&mut css, "display", final_display);
+		property(css, "display", final_display);
 	}
 
 	if style.box_sizing != BoxSizing::BorderBox {
-		property(
-			&mut css,
-			"box-sizing",
-			keyword::box_sizing(style.box_sizing),
-		);
+		property(css, "box-sizing", keyword::box_sizing(style.box_sizing));
 	}
 	if style.position != PositionType::Relative {
-		property(&mut css, "position", keyword::position(style.position));
+		property(css, "position", keyword::position(style.position));
 	}
 	if style.direction != Direction::Ltr {
-		property(&mut css, "direction", direction(style.direction));
+		property(css, "direction", direction(style.direction));
 	}
 	if style.flex_direction != FlexDirection::Column {
 		property(
-			&mut css,
+			css,
 			"flex-direction",
 			keyword::flex_direction(style.flex_direction),
 		);
 	}
 	if style.flex_wrap != FlexWrap::NoWrap {
-		property(&mut css, "flex-wrap", keyword::flex_wrap(style.flex_wrap));
+		property(css, "flex-wrap", keyword::flex_wrap(style.flex_wrap));
 	}
 	if style.justify_content != JustifyContent::FlexStart {
 		property(
-			&mut css,
+			css,
 			"justify-content",
 			keyword::justify_content(style.justify_content),
 		);
 	}
 	if style.align_items != leptoskit_yoga::Align::Stretch {
-		property(&mut css, "align-items", keyword::align(style.align_items));
+		property(css, "align-items", keyword::align(style.align_items));
 	}
 	if style.align_self != leptoskit_yoga::Align::Auto {
-		property(&mut css, "align-self", keyword::align(style.align_self));
+		property(css, "align-self", keyword::align(style.align_self));
 	}
 	if style.align_content != leptoskit_yoga::Align::Auto {
-		property(
-			&mut css,
-			"align-content",
-			keyword::align(style.align_content),
-		);
+		property(css, "align-content", keyword::align(style.align_content));
 	}
 
 	let final_overflow = if props.clip == Some(true)
@@ -391,13 +412,13 @@ pub fn delta_for(element: &Element, root: bool) -> String {
 		overflow(element.kind, style.overflow)
 	};
 	if final_overflow != "visible" {
-		property(&mut css, "overflow", final_overflow);
+		property(css, "overflow", final_overflow);
 	}
 	if let Some(ox) = style.overflow_x {
-		property(&mut css, "overflow-x", overflow(element.kind, ox));
+		property(css, "overflow-x", overflow(element.kind, ox));
 	}
 	if let Some(oy) = style.overflow_y {
-		property(&mut css, "overflow-y", overflow(element.kind, oy));
+		property(css, "overflow-y", overflow(element.kind, oy));
 	}
 	if let Some(z) = style.z_index.or(props.z_index) {
 		let _ = write!(css, "z-index:{z};");
@@ -410,31 +431,31 @@ pub fn delta_for(element: &Element, root: bool) -> String {
 		let _ = write!(css, "flex-shrink:{};", style.flex_shrink);
 	}
 	if style.flex_basis != Dimension::Auto {
-		write_dimension(&mut css, "flex-basis", style.flex_basis, "auto");
+		write_dimension(css, "flex-basis", style.flex_basis, "auto");
 	}
 	if style.width != Dimension::Auto {
-		write_dimension(&mut css, "width", style.width, "auto");
+		write_dimension(css, "width", style.width, "auto");
 	}
 	if style.height != Dimension::Auto {
-		write_dimension(&mut css, "height", style.height, "auto");
+		write_dimension(css, "height", style.height, "auto");
 	}
 	if !matches!(style.min_width, Dimension::Auto) && style.min_width != Dimension::Points(0.0) {
-		write_dimension(&mut css, "min-width", style.min_width, "0px");
+		write_dimension(css, "min-width", style.min_width, "0px");
 	}
 	if !matches!(style.min_height, Dimension::Auto) && style.min_height != Dimension::Points(0.0) {
-		write_dimension(&mut css, "min-height", style.min_height, "0px");
+		write_dimension(css, "min-height", style.min_height, "0px");
 	}
 	if style.max_width != Dimension::Auto {
-		write_dimension(&mut css, "max-width", style.max_width, "none");
+		write_dimension(css, "max-width", style.max_width, "none");
 	}
 	if style.max_height != Dimension::Auto {
-		write_dimension(&mut css, "max-height", style.max_height, "none");
+		write_dimension(css, "max-height", style.max_height, "none");
 	}
 	if !matches!(style.gap.top, Dimension::Auto) && style.gap.top != Dimension::Points(0.0) {
-		write_dimension(&mut css, "row-gap", style.gap.top, "0px");
+		write_dimension(css, "row-gap", style.gap.top, "0px");
 	}
 	if !matches!(style.gap.left, Dimension::Auto) && style.gap.left != Dimension::Points(0.0) {
-		write_dimension(&mut css, "column-gap", style.gap.left, "0px");
+		write_dimension(css, "column-gap", style.gap.left, "0px");
 	}
 
 	for (name, value) in [
@@ -444,7 +465,7 @@ pub fn delta_for(element: &Element, root: bool) -> String {
 		("margin-left", style.margin.left),
 	] {
 		if value != Dimension::Points(0.0) {
-			write_dimension(&mut css, name, value, "auto");
+			write_dimension(css, name, value, "auto");
 		}
 	}
 
@@ -455,7 +476,7 @@ pub fn delta_for(element: &Element, root: bool) -> String {
 		("padding-left", style.padding.left),
 	] {
 		if !matches!(value, Dimension::Auto) && value != Dimension::Points(0.0) {
-			write_dimension(&mut css, name, value, "0px");
+			write_dimension(css, name, value, "0px");
 		}
 	}
 
@@ -466,7 +487,7 @@ pub fn delta_for(element: &Element, root: bool) -> String {
 		("left", style.inset.left, style.border.left),
 	] {
 		if inset != Dimension::Auto {
-			write_dimension(&mut css, edge, inset, "auto");
+			write_dimension(css, edge, inset, "auto");
 		}
 		if border != 0.0 {
 			let _ = write!(css, "border-{edge}-width:{border}px;");
@@ -477,14 +498,13 @@ pub fn delta_for(element: &Element, root: bool) -> String {
 		let _ = write!(css, "aspect-ratio:{ratio};");
 	}
 	if let Some(grid) = &style.grid {
-		grid_layout(&mut css, grid);
+		grid_layout(css, grid);
 	}
 
-	paints(&mut css, props);
-	corners(&mut css, props);
-	motion_decl(&mut css, props);
-	text(&mut css, element);
-	css
+	paints(css, props);
+	corners(css, props);
+	motion_decl(css, props);
+	text(css, element);
 }
 
 fn base(element: &Element, root: bool) -> String {

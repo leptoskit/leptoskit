@@ -427,6 +427,7 @@ pub(crate) fn compile_scoped(
 		tainted: false,
 		keepable: false,
 		stale: false,
+		base: String::new(),
 	};
 	let mut labels = Labels::default();
 	let mut scan = TreeScan::default();
@@ -473,6 +474,9 @@ struct Sheets<'a> {
 	keepable: bool,
 	/// Whether a stand-in named a subtree `kept` could not supply.
 	stale: bool,
+	/// A buffer for each element's base declarations, reused so compiling
+	/// an element allocates none for them.
+	base: String,
 }
 
 impl Sheets<'_> {
@@ -666,7 +670,9 @@ fn compile_element_node(
 		std::mem::replace(&mut sheets.tainted, tracking && depends_on_tree(&element));
 
 	let devtools = path.attributes(&element);
-	let base = styles::delta_for(&element, inherited.root);
+	let mut base = std::mem::take(&mut sheets.base);
+	base.clear();
+	styles::delta_into(&mut base, &element, inherited.root);
 	let scrolls = element.kind == NativeKind::ScrollView
 		|| element.style.overflow == Overflow::Scroll
 		|| element.style.overflow_x == Some(Overflow::Scroll)
@@ -679,23 +685,28 @@ fn compile_element_node(
 		.as_deref()
 		.map(|props| styles::motion_css(props, inherited.stagger))
 		.unwrap_or_default();
-	let scope = styles::style_scope(
-		&base,
-		element.classes().classes(),
-		element.kind,
-		styles_active,
-	);
-	if sheets.needs(&scope) {
+	// The class attribute: the utilities, then the scope, in one allocation.
+	let utilities = element.classes().classes();
+	let mut class = String::with_capacity(utilities.len() + 1 + styles::SCOPE_LEN);
+	class.push_str(utilities);
+	if !class.is_empty() {
+		class.push(' ');
+	}
+	let scope_start = class.len();
+	styles::push_style_scope(&mut class, &base, utilities, element.kind, styles_active);
+	let scope = &class[scope_start..];
+	if sheets.needs(scope) {
 		let sheet = styles::scoped_sheet(
-			&scope,
+			scope,
 			&base,
 			element.classes(),
 			element.kind,
 			styles_active,
 			&styles::motion_rules(&element.props),
 		);
-		sheets.map.insert(scope.clone(), sheet);
+		sheets.map.insert(scope.to_owned(), sheet);
 	}
+	sheets.base = base;
 
 	let motion_scope = (!motion.rules.is_empty()).then(|| styles::motion_scope(&motion.rules));
 	if let Some(mscope) = &motion_scope
@@ -741,14 +752,6 @@ fn compile_element_node(
 	});
 	let chain_slice: &[Handlers] = owned_chain.as_deref().unwrap_or(ancestors);
 
-	// The class attribute: the utilities, then the scope, in one allocation.
-	let utilities = element.classes().classes();
-	let mut class = String::with_capacity(utilities.len() + 1 + scope.len());
-	class.push_str(utilities);
-	if !class.is_empty() {
-		class.push(' ');
-	}
-	class.push_str(&scope);
 	let kind = element.kind;
 	let mut props = element.props;
 	let id = props.id.take();
@@ -938,6 +941,16 @@ fn compile_element_node(
 	VNode::Element(Box::new(out))
 }
 
+/// An element's own content, then its children, without copying the children
+/// when it has no content of its own.
+fn joined(mut content: Vec<VNode>, children: Vec<VNode>) -> Vec<VNode> {
+	if content.is_empty() {
+		return children;
+	}
+	content.extend(children);
+	content
+}
+
 fn compile_span(span: TextSpan) -> VNode {
 	let style = styles::span_css(&span);
 	let safe_href = span
@@ -970,7 +983,7 @@ fn build_typed_velement(
 	tag: Tag,
 	props: NativeProps,
 	input_text: String,
-	mut content_nodes: Vec<VNode>,
+	content_nodes: Vec<VNode>,
 	child_nodes: Vec<VNode>,
 	enabled: bool,
 	href: Option<String>,
@@ -980,8 +993,7 @@ fn build_typed_velement(
 		NativeKind::View | NativeKind::ScrollView => {
 			let mut el = VElement::new(tag.as_str());
 			if tag != Tag::Rule {
-				content_nodes.extend(child_nodes);
-				el.children = content_nodes;
+				el.children = joined(content_nodes, child_nodes);
 			}
 			el
 		}
@@ -994,8 +1006,7 @@ fn build_typed_velement(
 				props.form_enctype().map(|e| e.as_str().to_owned()),
 			);
 			el.set_bool_attr("novalidate", props.form_novalidate());
-			content_nodes.extend(child_nodes);
-			el.children = content_nodes;
+			el.children = joined(content_nodes, child_nodes);
 			el
 		}
 		NativeKind::Text | NativeKind::TextRun => {
@@ -1004,8 +1015,7 @@ fn build_typed_velement(
 				_ => "span",
 			};
 			let mut el = VElement::new(tag_name);
-			content_nodes.extend(child_nodes);
-			el.children = content_nodes;
+			el.children = joined(content_nodes, child_nodes);
 			el
 		}
 		NativeKind::Button => {
@@ -1017,8 +1027,7 @@ fn build_typed_velement(
 			el.set_attr_opt("name", name);
 			el.set_attr_opt("value", value);
 			el.set_bool_attr("disabled", !enabled);
-			content_nodes.extend(child_nodes);
-			el.children = content_nodes;
+			el.children = joined(content_nodes, child_nodes);
 			el
 		}
 		NativeKind::Pressable => {
