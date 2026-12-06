@@ -162,12 +162,38 @@ fn multiview_shader_translates_for_msl_spv_and_hlsl() {
 #[test]
 fn modern_tier_shaders_translate_for_msl_spv_and_hlsl() {
 	let forward_plus = leptoskit_3d::forward_plus_shader_source();
-	let shaders: [(&str, &str); 5] = [
+	let mut registry = leptoskit_3d::ShaderRegistry::new();
+	let custom_pbr = registry
+		.compile(
+			"custom_test",
+			r"
+#import leptoskit::brdf
+#import leptoskit::noise
+#import leptoskit::tonemap
+@fragment
+fn fs_custom(@location(0) n: vec3<f32>, @location(1) v: vec3<f32>) -> @location(0) vec4<f32> {
+	let f0 = vec3<f32>(lk_ior_to_f0(1.5));
+	let f = lk_fresnel_schlick(f0, max(dot(normalize(n), normalize(v)), 0.0));
+	let d = lk_ggx_distribution(0.9, 0.25);
+	let g = lk_ggx_visibility(0.8, 0.8, 0.25);
+	let grain = lk_value_noise3(n * 4.0);
+	return vec4<f32>(lk_tonemap_reinhard(f * d * g + vec3<f32>(grain * 0.1)), 1.0);
+}
+",
+			&[],
+		)
+		.expect("custom composable shader compiles");
+	let shaders: [(&str, &str); 7] = [
 		("post.wgsl", leptoskit_3d::post_shader_source()),
 		("clustered.wgsl", leptoskit_3d::clustered_shader_source()),
 		("shadow_csm.wgsl", leptoskit_3d::csm_shader_source()),
 		("ibl.wgsl", leptoskit_3d::ibl_shader_source()),
+		(
+			"compute_skin.wgsl",
+			leptoskit_3d::compute_skin_shader_source(),
+		),
 		("shader_forward_plus.wgsl", &forward_plus),
+		("custom_registry.wgsl", &custom_pbr.wgsl),
 	];
 
 	for (name, source) in shaders {

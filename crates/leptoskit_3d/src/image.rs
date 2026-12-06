@@ -7,15 +7,30 @@ use zune_jpeg::zune_core::options::DecoderOptions;
 use crate::asset::Image;
 use crate::sanitize::MAX_TEXTURE_SIZE;
 
-/// Decodes a PNG or JPEG, refusing anything wider or taller than
-/// [`MAX_TEXTURE_SIZE`].
+/// Decodes a PNG, JPEG, or KTX2 texture, refusing anything wider or taller
+/// than [`MAX_TEXTURE_SIZE`].
 pub(crate) fn decode(bytes: &[u8]) -> Result<Image, String> {
+	if crate::ktx2::Ktx2Image::is_ktx2(bytes) {
+		let ktx2 = crate::ktx2::Ktx2Image::parse(bytes).map_err(|err| err.to_string())?;
+		if ktx2.width > MAX_TEXTURE_SIZE || ktx2.height > MAX_TEXTURE_SIZE {
+			return Err(format!(
+				"a {}×{} KTX2 texture is outside the limits",
+				ktx2.width, ktx2.height
+			));
+		}
+		return Ok(Image {
+			width: ktx2.width,
+			height: ktx2.height,
+			pixels: vec![255; 4],
+			ktx2: Some(ktx2),
+		});
+	}
 	if bytes.starts_with(b"\x89PNG") {
 		png_rgba(bytes)
 	} else if bytes.starts_with(&[0xff, 0xd8]) {
 		jpeg_rgba(bytes)
 	} else {
-		Err("only PNG and JPEG textures are supported".into())
+		Err("only PNG, JPEG, and KTX2 textures are supported".into())
 	}
 }
 
@@ -67,6 +82,7 @@ fn png_rgba(bytes: &[u8]) -> Result<Image, String> {
 		width,
 		height,
 		pixels,
+		ktx2: None,
 	})
 }
 
@@ -89,5 +105,6 @@ fn jpeg_rgba(bytes: &[u8]) -> Result<Image, String> {
 		width,
 		height,
 		pixels,
+		ktx2: None,
 	})
 }

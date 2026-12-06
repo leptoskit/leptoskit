@@ -7,24 +7,39 @@ use glam::Mat4;
 use glam::Quat;
 use glam::Vec3;
 
-/// One vertex as the GPU reads it: 36 bytes.
+/// One vertex as the GPU reads it: 48 bytes (16-byte aligned).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct Vertex {
 	pub position: [f32; 3],
 	pub normal: [f32; 3],
-	pub uv: [f32; 2],
+	/// `xy` = `TEXCOORD_0`, `zw` = `TEXCOORD_1` (defaults to `TEXCOORD_0`).
+	pub uv: [f32; 4],
 	/// Linear RGBA, from `COLOR_0`; white when the mesh has none.
 	pub color: [u8; 4],
+	/// `MikkTSpace` unit tangent `xyz` and bitangent handedness `w` (`±127`),
+	/// stored as `wgpu::VertexFormat::Snorm8x4`.
+	pub tangent: [i8; 4],
 }
 
-/// The joints and weights of a skinned vertex: 16 bytes.
+/// The top-4 joints and weights of a skinned vertex: 16 bytes (WebGL2/Compat vertex shader).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct SkinVertex {
 	pub joints: [u16; 4],
 	/// Weights as unsigned normalized 16-bit values, summing to one.
 	pub weights: [u16; 4],
+}
+
+/// Full 8-bone skinning influences (`JOINTS_0`/`WEIGHTS_0` + `JOINTS_1`/`WEIGHTS_1`):
+/// 32 bytes, consumed by the Modern GPU compute skinning pre-pass.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct SkinVertex8 {
+	pub joints0: [u16; 4],
+	pub weights0: [u16; 4],
+	pub joints1: [u16; 4],
+	pub weights1: [u16; 4],
 }
 
 /// What the ink line needs of a vertex: 4 bytes, beside [`Vertex`] so the
@@ -113,7 +128,7 @@ pub(crate) struct Primitive {
 	pub index_count: u32,
 	pub material: usize,
 	pub bounds: Aabb,
-	/// Where its joints and weights start in [`Asset::skin_vertices`].
+	/// Where its joints and weights start in [`Asset::skin_vertices`] and [`Asset::skin_vertices_8`].
 	pub skin_base: Option<u32>,
 	pub morph: Option<MorphRange>,
 	/// Whether any triangle in this primitive touches an open boundary edge of
@@ -201,11 +216,12 @@ pub(crate) struct SamplerDesc {
 	pub repeat_v: u8,
 }
 
-/// A texture slot: which decoded image, sampled how.
+/// A texture slot: which decoded image, sampled how, and which UV set (`0` or `1`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct TextureRef {
 	pub image: usize,
 	pub sampler: SamplerDesc,
+	pub tex_coord: u8,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -226,6 +242,59 @@ pub(crate) struct Material {
 	pub alpha: AlphaMode,
 	pub double_sided: bool,
 	pub unlit: bool,
+	// Extended glTF 2.0 PBR extensions:
+	/// `KHR_materials_ior` (default `1.5`).
+	pub ior: f32,
+	/// `KHR_materials_specular` scalar factor (default `1.0`).
+	pub specular_factor: f32,
+	/// `KHR_materials_specular` linear RGB color factor (default `[1.0; 3]`).
+	pub specular_color: [f32; 3],
+	/// `KHR_materials_clearcoat` strength in `[0, 1]`.
+	pub clearcoat: f32,
+	/// `KHR_materials_clearcoat` roughness in `[0, 1]`.
+	pub clearcoat_roughness: f32,
+	/// `KHR_materials_sheen` linear RGB color factor.
+	pub sheen_color: [f32; 3],
+	/// `KHR_materials_sheen` roughness in `[0, 1]`.
+	pub sheen_roughness: f32,
+	/// `KHR_materials_anisotropy` strength in `[-1, 1]`.
+	pub anisotropy: f32,
+	/// `KHR_materials_anisotropy` rotation angle in radians.
+	pub anisotropy_rotation: f32,
+	/// `KHR_materials_iridescence` strength in `[0, 1]`.
+	pub iridescence: f32,
+	/// `KHR_materials_iridescence` thin-film index of refraction (default `1.3`).
+	pub iridescence_ior: f32,
+	/// `KHR_materials_iridescence` thin-film thickness in nanometres (default `400.0`).
+	pub iridescence_thickness: f32,
+	/// `KHR_materials_transmission` factor in `[0, 1]`.
+	pub transmission: f32,
+	/// `KHR_materials_volume` thickness in metres.
+	pub thickness: f32,
+	/// `KHR_materials_volume` Beer-Lambert attenuation distance in metres.
+	pub attenuation_distance: f32,
+	/// `KHR_materials_volume` linear RGB attenuation tint.
+	pub attenuation_color: [f32; 3],
+	/// Subsurface scattering wrap/translucency strength in `[0, 1]`.
+	pub subsurface: f32,
+	/// Subsurface scattering linear RGB tint.
+	pub subsurface_color: [f32; 3],
+}
+
+impl Material {
+	/// Returns `true` when any extended PBR property differs from baseline metallic-roughness.
+	#[must_use]
+	pub fn has_extended_pbr(&self) -> bool {
+		(self.ior - 1.5).abs() > 1.0e-4
+			|| (self.specular_factor - 1.0).abs() > 1.0e-4
+			|| self.specular_color != [1.0; 3]
+			|| self.clearcoat > 0.0
+			|| self.sheen_color.iter().any(|&c| c > 0.0)
+			|| self.anisotropy.abs() > 1.0e-4
+			|| self.iridescence > 0.0
+			|| self.transmission > 0.0
+			|| self.subsurface > 0.0
+	}
 }
 
 impl Default for Material {
@@ -247,23 +316,43 @@ impl Default for Material {
 			alpha: AlphaMode::Opaque,
 			double_sided: false,
 			unlit: false,
+			ior: 1.5,
+			specular_factor: 1.0,
+			specular_color: [1.0; 3],
+			clearcoat: 0.0,
+			clearcoat_roughness: 0.0,
+			sheen_color: [0.0; 3],
+			sheen_roughness: 0.0,
+			anisotropy: 0.0,
+			anisotropy_rotation: 0.0,
+			iridescence: 0.0,
+			iridescence_ior: 1.3,
+			iridescence_thickness: 400.0,
+			transmission: 0.0,
+			thickness: 0.0,
+			attenuation_distance: f32::INFINITY,
+			attenuation_color: [1.0; 3],
+			subsurface: 0.0,
+			subsurface_color: [1.0, 0.25, 0.15],
 		}
 	}
 }
 
-/// A decoded image, RGBA with 8 bits a channel.
+/// A decoded image: either standard RGBA8 pixels or a pre-compressed/mipmapped KTX2 container.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Image {
 	pub width: u32,
 	pub height: u32,
 	pub pixels: Vec<u8>,
+	pub ktx2: Option<crate::ktx2::Ktx2Image>,
 }
 
-/// A model loaded from a glTF file, decoded and ready to draw.
+/// A model loaded from a glTF file or built procedurally, decoded and ready to draw.
 ///
-/// Load one with [`Asset::from_slice`]. It holds no GPU objects: a renderer
-/// uploads it once per device, and every instance of it shares those
-/// buffers.
+/// Load one with [`Asset::from_slice`] or build primitives with [`Asset::sphere`],
+/// [`Asset::box_mesh`], [`Asset::plane`], [`Asset::cylinder`], [`Asset::capsule`],
+/// or [`Asset::torus`]. It holds no GPU objects: a renderer uploads it once per
+/// device, and every instance of it shares those buffers.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Asset {
 	pub(crate) nodes: Vec<AssetNode>,
@@ -275,6 +364,8 @@ pub struct Asset {
 	pub(crate) clips: Vec<Clip>,
 	pub(crate) vertices: Vec<Vertex>,
 	pub(crate) skin_vertices: Vec<SkinVertex>,
+	/// Full 8-bone skinning influences (parallel to `skin_vertices`) for Modern GPU compute skinning.
+	pub(crate) skin_vertices_8: Vec<SkinVertex8>,
 	/// One per vertex, in [`Asset::vertices`]' order.
 	pub(crate) ink_vertices: Vec<InkVertex>,
 	/// Optional per-vertex knockout normals for assets that contain open
@@ -336,6 +427,12 @@ impl Asset {
 	/// How many skins it has.
 	pub fn skin_count(&self) -> usize {
 		self.skins.len()
+	}
+
+	/// Returns `true` if any skinned vertex uses secondary bone influences (`JOINTS_1`/`WEIGHTS_1`).
+	#[must_use]
+	pub fn has_eight_bone_skin(&self) -> bool {
+		self.skin_vertices_8.iter().any(|s| s.weights1 != [0; 4])
 	}
 
 	/// A clip's length in seconds.

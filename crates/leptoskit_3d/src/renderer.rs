@@ -857,7 +857,7 @@ impl FrameScratch {
 			return *index;
 		}
 
-		let uploaded = shared.asset(gpu.device(), gpu.queue(), asset);
+		let uploaded = shared.asset(gpu.device(), gpu.queue(), gpu.capabilities(), asset);
 		self.assets.push(uploaded);
 		let slot = self.assets.len() - 1;
 		self.asset_index.insert(key, slot);

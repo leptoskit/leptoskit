@@ -34,6 +34,8 @@ mod asset;
 #[cfg(feature = "renderer")]
 mod bvh;
 #[cfg(feature = "renderer")]
+pub mod compute_skin;
+#[cfg(feature = "renderer")]
 mod environment;
 #[cfg(feature = "renderer")]
 pub mod gltf;
@@ -49,14 +51,21 @@ pub mod ibl;
 #[cfg(feature = "renderer")]
 mod image;
 #[cfg(feature = "renderer")]
+pub mod ktx2;
+#[cfg(feature = "renderer")]
 pub mod lighting;
+pub mod material_shader;
 #[cfg(feature = "renderer")]
 mod post;
+#[cfg(feature = "renderer")]
+pub mod procedural;
 #[cfg(feature = "renderer")]
 mod raycast;
 
 #[cfg(feature = "renderer")]
 mod renderer;
+#[cfg(feature = "renderer")]
+mod tangent;
 #[cfg(feature = "renderer")]
 mod upload;
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
@@ -66,6 +75,12 @@ mod world;
 
 #[cfg(feature = "renderer")]
 pub use asset::Asset;
+#[cfg(feature = "renderer")]
+pub use compute_skin::ComputeSkinner;
+#[cfg(feature = "renderer")]
+pub use compute_skin::SkinDispatch;
+#[cfg(feature = "renderer")]
+pub use compute_skin::compute_skin_shader_source;
 /// The math types the renderer's API takes, so hosts use the same version.
 #[cfg(feature = "renderer")]
 pub use glam;
@@ -116,6 +131,14 @@ pub use ibl::IblError;
 #[cfg(feature = "renderer")]
 pub use ibl::ibl_shader_source;
 #[cfg(feature = "renderer")]
+pub use ktx2::Ktx2Error;
+#[cfg(feature = "renderer")]
+pub use ktx2::Ktx2Format;
+#[cfg(feature = "renderer")]
+pub use ktx2::Ktx2Image;
+#[cfg(feature = "renderer")]
+pub use ktx2::Ktx2Level;
+#[cfg(feature = "renderer")]
 pub use lighting::CsmCascades;
 #[cfg(feature = "renderer")]
 pub use lighting::clustered_shader_source;
@@ -127,10 +150,17 @@ pub use lighting::compute_spot_shadow_matrix;
 pub use lighting::csm_shader_source;
 #[cfg(feature = "renderer")]
 pub use lighting::forward_plus_shader_source;
+pub use material_shader::PreprocessedShader;
+pub use material_shader::ShaderPreprocessError;
+pub use material_shader::ShaderRegistry;
 pub use pointer::PointerInput;
 pub use pointer::PointerPhase;
 #[cfg(feature = "renderer")]
 pub use post::post_shader_source;
+#[cfg(feature = "renderer")]
+pub use procedural::ProceduralMaterial;
+#[cfg(feature = "renderer")]
+pub use procedural::ProjectedDecal;
 pub use protocol::*;
 #[cfg(feature = "renderer")]
 pub use renderer::*;

@@ -373,8 +373,9 @@ mod tests {
 				vertices.push(Vertex {
 					position: [x as f32, y as f32, 0.0],
 					normal: [0.0, 0.0, 1.0],
-					uv: [0.0, 0.0],
+					uv: [0.0, 0.0, 0.0, 0.0],
 					color: [255; 4],
+					tangent: [127, 0, 0, 127],
 				});
 			}
 		}

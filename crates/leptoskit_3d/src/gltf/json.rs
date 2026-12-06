@@ -197,6 +197,22 @@ pub struct MaterialExtensions {
 	pub emissive_strength: Option<EmissiveStrength>,
 	#[serde(rename = "KHR_materials_unlit")]
 	pub unlit: Option<serde_json::Value>,
+	#[serde(rename = "KHR_materials_ior")]
+	pub ior: Option<MaterialIor>,
+	#[serde(rename = "KHR_materials_specular")]
+	pub specular: Option<MaterialSpecular>,
+	#[serde(rename = "KHR_materials_clearcoat")]
+	pub clearcoat: Option<MaterialClearcoat>,
+	#[serde(rename = "KHR_materials_sheen")]
+	pub sheen: Option<MaterialSheen>,
+	#[serde(rename = "KHR_materials_anisotropy")]
+	pub anisotropy: Option<MaterialAnisotropy>,
+	#[serde(rename = "KHR_materials_iridescence")]
+	pub iridescence: Option<MaterialIridescence>,
+	#[serde(rename = "KHR_materials_transmission")]
+	pub transmission: Option<MaterialTransmission>,
+	#[serde(rename = "KHR_materials_volume")]
+	pub volume: Option<MaterialVolume>,
 }
 
 #[derive(Deserialize)]
@@ -209,6 +225,100 @@ impl Default for EmissiveStrength {
 	fn default() -> Self {
 		Self {
 			emissive_strength: 1.0,
+		}
+	}
+}
+
+#[derive(Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct MaterialIor {
+	pub ior: f32,
+}
+
+impl Default for MaterialIor {
+	fn default() -> Self {
+		Self { ior: 1.5 }
+	}
+}
+
+#[derive(Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct MaterialSpecular {
+	pub specular_factor: f32,
+	pub specular_color_factor: [f32; 3],
+}
+
+impl Default for MaterialSpecular {
+	fn default() -> Self {
+		Self {
+			specular_factor: 1.0,
+			specular_color_factor: [1.0; 3],
+		}
+	}
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct MaterialClearcoat {
+	pub clearcoat_factor: f32,
+	pub clearcoat_roughness_factor: f32,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct MaterialSheen {
+	pub sheen_color_factor: [f32; 3],
+	pub sheen_roughness_factor: f32,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct MaterialAnisotropy {
+	pub anisotropy_strength: f32,
+	pub anisotropy_rotation: f32,
+}
+
+#[derive(Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+#[allow(clippy::struct_field_names)]
+pub struct MaterialIridescence {
+	pub iridescence_factor: f32,
+	pub iridescence_ior: f32,
+	pub iridescence_thickness_minimum: f32,
+	pub iridescence_thickness_maximum: f32,
+}
+
+impl Default for MaterialIridescence {
+	fn default() -> Self {
+		Self {
+			iridescence_factor: 0.0,
+			iridescence_ior: 1.3,
+			iridescence_thickness_minimum: 100.0,
+			iridescence_thickness_maximum: 400.0,
+		}
+	}
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct MaterialTransmission {
+	pub transmission_factor: f32,
+}
+
+#[derive(Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct MaterialVolume {
+	pub thickness_factor: f32,
+	pub attenuation_distance: f32,
+	pub attenuation_color: [f32; 3],
+}
+
+impl Default for MaterialVolume {
+	fn default() -> Self {
+		Self {
+			thickness_factor: 0.0,
+			attenuation_distance: f32::INFINITY,
+			attenuation_color: [1.0; 3],
 		}
 	}
 }
@@ -318,6 +428,20 @@ impl Default for TextureTransform {
 pub struct Texture {
 	pub source: Option<usize>,
 	pub sampler: Option<usize>,
+	pub extensions: TextureExtensions,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct TextureExtensions {
+	#[serde(rename = "KHR_texture_basisu")]
+	pub basisu: Option<TextureBasisu>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct TextureBasisu {
+	pub source: Option<usize>,
 }
 
 #[derive(Deserialize, Default)]

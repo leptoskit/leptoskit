@@ -397,12 +397,19 @@ const KNOCKOUT_INSTANCE: [wgpu::VertexAttribute; 7] = [
 const _: () = {
 	use std::mem::offset_of;
 
+	use crate::asset::Vertex;
 	use crate::upload::InstanceRecord;
 	assert!(offset_of!(InstanceRecord, model) == 0);
 	assert!(offset_of!(InstanceRecord, tint) == 64);
 	assert!(offset_of!(InstanceRecord, params) == 112);
 	assert!(offset_of!(InstanceRecord, ink) == 128);
 	assert!(size_of::<InstanceRecord>() == 144);
+	assert!(offset_of!(Vertex, position) == 0);
+	assert!(offset_of!(Vertex, normal) == 12);
+	assert!(offset_of!(Vertex, uv) == 24);
+	assert!(offset_of!(Vertex, color) == 40);
+	assert!(offset_of!(Vertex, tangent) == 44);
+	assert!(size_of::<Vertex>() == 48);
 };
 
 const SHADOW_VERTEX_ATTRS: [wgpu::VertexAttribute; 2] =
@@ -493,12 +500,12 @@ pub fn multiview_shader_source() -> String {
 	// Add flat view_idx varying to all four varying structs and initialize it.
 	for (needle, replacement) in [
 		(
-			"\t@location(12) @interpolate(flat) print_meta: u32,\n}",
-			"\t@location(12) @interpolate(flat) print_meta: u32,\n\t@location(13) @interpolate(flat) view_idx: u32,\n}",
+			"\t@location(11) tangent: vec4<f32>,\n}",
+			"\t@location(11) tangent: vec4<f32>,\n\t@location(12) @interpolate(flat) view_idx: u32,\n}",
 		),
 		(
-			"\tout.print_meta = select(0u, instance.params.z, is_print);\n\treturn out;",
-			"\tout.print_meta = select(0u, instance.params.z, is_print);\n\tout.view_idx = active_view;\n\treturn out;",
+			"\tout.tangent = tangent;\n\treturn out;",
+			"\tout.tangent = tangent;\n\tout.view_idx = active_view;\n\treturn out;",
 		),
 		(
 			"struct OutlineVaryings {\n\t@builtin(position) clip: vec4<f32>,\n\t@location(0) @interpolate(flat) color: vec3<f32>,\n\t@location(1) view_depth: f32,\n}",
@@ -608,6 +615,7 @@ pub(crate) struct Shared {
 	pub flat_normal: wgpu::TextureView,
 	pub no_occlusion: wgpu::TextureView,
 	pub no_morphs: wgpu::BindGroup,
+	pub no_morphs_view: wgpu::TextureView,
 	pipelines: Mutex<HashMap<PipelineKey, Arc<Pipelines>>>,
 	assets: Mutex<UploadedAssets>,
 }
@@ -878,6 +886,7 @@ impl Shared {
 				&0.0_f32.to_le_bytes(),
 			),
 			no_morphs,
+			no_morphs_view: no_morph_texture,
 			globals_layout,
 			material_layout,
 			morph_layout,
@@ -1020,6 +1029,7 @@ impl Shared {
 		&self,
 		device: &wgpu::Device,
 		queue: &wgpu::Queue,
+		caps: &Capabilities,
 		asset: &Arc<Asset>,
 	) -> Arc<GpuAsset> {
 		let key = Arc::as_ptr(asset) as usize;
@@ -1035,7 +1045,7 @@ impl Shared {
 		}
 		// Drop copies of assets no scene holds any more.
 		assets.retain(|_, (weak, _)| weak.strong_count() > 0);
-		let uploaded = Arc::new(GpuAsset::new(device, queue, self, asset));
+		let uploaded = Arc::new(GpuAsset::new(device, queue, caps, self, asset));
 		assets.insert(key, (Arc::downgrade(asset), uploaded.clone()));
 		uploaded
 	}
@@ -1115,8 +1125,13 @@ impl Shared {
 		forward_plus_group3: Option<&wgpu::BindGroupLayout>,
 		variant: Variant,
 	) -> wgpu::RenderPipeline {
-		let vertex =
-			wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Unorm8x4];
+		let vertex = wgpu::vertex_attr_array![
+			0 => Float32x3,
+			1 => Float32x3,
+			2 => Float32x4,
+			3 => Unorm8x4,
+			15 => Snorm8x4,
+		];
 		let instance = wgpu::vertex_attr_array![
 			4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4,
 			8 => Float32x4, 9 => Float32x4, 10 => Float32x4, 11 => Uint32x4,
@@ -1378,7 +1393,7 @@ impl Shared {
 		discard: bool,
 	) -> wgpu::RenderPipeline {
 		let vertex =
-			wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Unorm8x4];
+			wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Unorm8x4];
 		let ink = wgpu::vertex_attr_array![15 => Snorm8x4];
 		let skin = wgpu::vertex_attr_array![12 => Uint16x4, 13 => Unorm16x4];
 		let mut buffers = vec![
