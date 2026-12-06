@@ -1,0 +1,42 @@
+---
+source: crates/leptoskit_mcp_codegen/tests/codegen.rs
+expression: "by_path[\"bundle:.grok-plugin/plugin.json\"].as_str().unwrap()"
+---
+{
+  "description": "Zero-based envelope budgeting over MCP.",
+  "displayName": "OpenBudget",
+  "homepage": "https://openbudget.fun",
+  "icon": "https://openbudget.fun/icon.png",
+  "keywords": [
+    "budgeting",
+    "finance"
+  ],
+  "license": "MIT",
+  "mcpServers": {
+    "openbudget": {
+      "type": "http",
+      "url": "https://openbudget.fun/mcp"
+    }
+  },
+  "name": "openbudget",
+  "repository": "https://github.com/openbudgetfun/openbudget",
+  "skills": "./skills/",
+  "tools": [
+    {
+      "description": "Permanently remove a transaction from a budget ledger.",
+      "name": "delete_transaction",
+      "reviewClass": "sensitive write"
+    },
+    {
+      "description": "List active budget accounts with current balances.",
+      "name": "list_accounts",
+      "reviewClass": "read"
+    },
+    {
+      "description": "Propose moving money between two budget categories.",
+      "name": "propose_move",
+      "reviewClass": "write"
+    }
+  ],
+  "version": "1.2.0"
+}

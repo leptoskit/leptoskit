@@ -1,0 +1,40 @@
+---
+source: crates/leptoskit_mcp_codegen/tests/codegen.rs
+expression: "by_path[\"bundle:TOOLS.md\"].as_str().unwrap()"
+---
+# OpenBudget — MCP Tools Reference
+
+Endpoint: `https://openbudget.fun/mcp`  
+Protocol: `2026-07-28`  
+Authentication: `idp_and_pat`
+
+## Access Levels
+
+| Level | Scope | Default Consent Cap | Description |
+| --- | --- | --- | --- |
+| **Read only** | `budget:read` | no | Inspect accounts, categories, and transactions. |
+| **Suggest changes** | `budget:propose` | yes | Draft budget moves and proposed transactions for approval. |
+| **Full control** | `budget:write` | no | Apply mutations and delete entries directly. |
+
+## Tool Catalog & Review Classes
+
+| Tool | Access Level / Scopes | Review Class | Hints | Description |
+| --- | --- | --- | --- | --- |
+| `delete_transaction` | Full control (`budget:write`) | `sensitive write` | destructive, confirm | Permanently remove a transaction from a budget ledger. |
+| `list_accounts` | Read only (`budget:read`) | `read` | read-only, idempotent | List active budget accounts with current balances. |
+| `propose_move` | Suggest changes (`budget:propose`) | `write` | — | Propose moving money between two budget categories. |
+
+## Resources
+
+- `openbudget://guide/rules` (`money-guide`): Envelope budgeting rules
+- `openbudget://accounts/{id}` (`account`): Single account snapshot
+
+## Prompts
+
+- `monthly_review`: Audit spending and overspent categories for a month.
+
+## Review Policy
+
+- `read`: Safe read-only inspection; may run automatically.
+- `write`: Mutates or proposes changes; review parameters before approving.
+- `sensitive write`: Destructive or irreversible mutation; require explicit user confirmation.

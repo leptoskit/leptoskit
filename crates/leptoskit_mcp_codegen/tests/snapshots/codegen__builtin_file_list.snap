@@ -1,0 +1,25 @@
+---
+source: crates/leptoskit_mcp_codegen/tests/codegen.rs
+expression: paths
+---
+[
+  "bundle:.claude-plugin/plugin.json",
+  "bundle:.cursor/mcp.json",
+  "bundle:.cursor-plugin/plugin.json",
+  "bundle:.grok-plugin/plugin.json",
+  "bundle:.mcp.json",
+  "bundle:.vscode/mcp.json",
+  "bundle:GEMINI.md",
+  "bundle:README.md",
+  "bundle:TOOLS.md",
+  "bundle:commands/monthly-review.md",
+  "bundle:gemini-extension.json",
+  "bundle:mcp.json",
+  "bundle:openbudget.mcpb",
+  "bundle:plugin.json",
+  "bundle:server.json",
+  "bundle:skills/money-guide/SKILL.md",
+  "root:.agents/plugins/marketplace.json",
+  "root:.claude-plugin/marketplace.json",
+  "root:.grok-plugin/marketplace.json"
+]

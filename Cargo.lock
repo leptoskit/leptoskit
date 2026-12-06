@@ -5912,6 +5912,8 @@ dependencies = [
  "leptoskit_idp",
  "leptoskit_l10n_codegen",
  "leptoskit_lint",
+ "leptoskit_mcp",
+ "leptoskit_mcp_codegen",
  "leptoskit_native",
  "leptoskit_platform",
  "leptoskit_platform_harmonyos",
@@ -6600,6 +6602,24 @@ dependencies = [
  "tower",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "leptoskit_mcp_codegen"
+version = "0.4.0"
+dependencies = [
+ "base64 0.22.1",
+ "crc32fast",
+ "flate2",
+ "insta",
+ "leptoskit_config",
+ "leptoskit_mcp",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml 0.9.12+spec-1.1.0",
+ "url",
 ]
 
 [[package]]

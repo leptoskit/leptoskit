@@ -26,15 +26,21 @@ use clap::Subcommand;
 use serde_json::Value;
 use serde_json::json;
 
+pub(crate) mod app;
 pub(crate) mod cloud;
 pub(crate) mod devtools;
+mod doctor;
+mod enable;
+mod export;
 
 /// The protocol revisions this server speaks.
 const PROTOCOL_VERSION: &str = "2025-06-18";
 /// Older clients still in the wild.
 const LEGACY_PROTOCOL_VERSION: &str = "2024-11-05";
 
-/// MCP commands.
+/// MCP commands: both LeptosKit's own device/devtools server (`serve`, `http`)
+/// and app-level MCP setup, codegen, auditing, and testing (`enable`, `spec`,
+/// `list`, `doctor`, `plugin`, `install`, `call`).
 #[derive(Debug, Subcommand)]
 pub enum McpCommand {
 	/// Serves MCP on standard input and output, as clients launch it.
@@ -48,6 +54,95 @@ pub enum McpCommand {
 		#[arg(long, default_value_t = 7331)]
 		port: u16,
 	},
+	/// Enables `[mcp]` (and recommended `[auth.idp]` OAuth 2.1 flags) in
+	/// `leptoskit.toml`.
+	Enable {
+		/// Default tool exposure policy written to `[mcp].expose`.
+		#[arg(long, value_enum, default_value_t = app::ExposeArg::Annotated)]
+		expose: app::ExposeArg,
+		/// Authentication mode written to `[mcp].auth`.
+		#[arg(long, value_enum, default_value_t = app::AuthArg::Auto)]
+		auth: app::AuthArg,
+		/// Print the updated `leptoskit.toml` without writing it.
+		#[arg(long)]
+		dry_run: bool,
+	},
+	/// Exports the app's compiled MCP manifest JSON (`LEPTOSKIT_MCP_SPEC_OUT`).
+	Spec {
+		/// Write to this file (relative to project root) instead of stdout.
+		#[arg(long)]
+		out: Option<String>,
+		/// Read the manifest from a JSON file or URL instead of compiling the
+		/// server binary.
+		#[arg(long)]
+		from: Option<String>,
+	},
+	/// Lists published MCP tools, access levels, review classes, resources,
+	/// and prompts.
+	List {
+		/// Read the manifest from a JSON file or URL instead of compiling the
+		/// server binary.
+		#[arg(long)]
+		from: Option<String>,
+	},
+	/// Audits `[mcp]`, `[auth.idp]`, provider compatibility, and generated
+	/// plugin drift.
+	Doctor {
+		/// Enforce production release checks (HTTPS origin, non-public
+		/// exposure, `OpenAI` domain verification env var).
+		#[arg(long)]
+		release: bool,
+		/// Optional MCP manifest file or URL to also check generated plugins
+		/// for drift.
+		#[arg(long)]
+		from: Option<String>,
+	},
+	/// Generates or lists AI provider plugins, `.mcpb` bundles, `TOOLS.md`,
+	/// `server.json`, and marketplace indexes.
+	Plugin {
+		#[command(subcommand)]
+		command: app::McpPluginCommand,
+	},
+	/// Installs this app's MCP server into a local AI client config (or prints
+	/// its one-click deeplink / connector instructions).
+	Install {
+		/// Provider ID (`claude`, `claude-desktop`, `chatgpt`, `gemini`,
+		/// `grok`, `muse`, `cursor`, `vscode`, `registry`, or a custom ID).
+		provider: String,
+		/// Override the MCP endpoint URL.
+		#[arg(long)]
+		url: Option<String>,
+		/// Optional MCP manifest JSON file or URL.
+		#[arg(long)]
+		from: Option<String>,
+		/// Write into the current project directory instead of the user's home
+		/// config directory.
+		#[arg(long)]
+		local: bool,
+		/// Preview the merged JSON config without writing it.
+		#[arg(long)]
+		dry_run: bool,
+	},
+	/// Calls one MCP tool over Streamable HTTP (`2026-07-28`) and prints the
+	/// JSON-RPC response.
+	Call {
+		/// Tool name to invoke.
+		tool: String,
+		/// MCP endpoint URL (defaults to the project's configured origin +
+		/// `[mcp].path`).
+		#[arg(long)]
+		url: Option<String>,
+		/// Bearer token (OAuth access token or `pat_...`); falls back to
+		/// `LEPTOSKIT_MCP_TOKEN`.
+		#[arg(long)]
+		token: Option<String>,
+		/// JSON object of tool arguments.
+		#[arg(long, default_value = "{}")]
+		args: String,
+		/// Value sent in the `MCP-Protocol-Version` header.
+		#[arg(long, default_value = leptoskit_mcp::PROTOCOL_VERSION_LATEST)]
+		protocol_version: String,
+	},
 }
 
 /// Dispatches MCP commands.
@@ -55,6 +150,29 @@ pub fn run(command: McpCommand) -> Result<()> {
 	match command {
 		McpCommand::Serve => stdio(),
 		McpCommand::Http { address, port } => http(&address, port),
+		McpCommand::Enable {
+			expose,
+			auth,
+			dry_run,
+		} => app::enable(expose, auth, dry_run),
+		McpCommand::Spec { out, from } => app::spec(out, from.as_deref()),
+		McpCommand::List { from } => app::list(from.as_deref()),
+		McpCommand::Doctor { release, from } => app::doctor(release, from.as_deref()),
+		McpCommand::Plugin { command } => app::plugin(command),
+		McpCommand::Install {
+			provider,
+			url,
+			from,
+			local,
+			dry_run,
+		} => app::install(&provider, url.as_deref(), from.as_deref(), local, dry_run),
+		McpCommand::Call {
+			tool,
+			url,
+			token,
+			args,
+			protocol_version,
+		} => app::call_tool(&tool, url, token, &args, &protocol_version),
 	}
 }
 
