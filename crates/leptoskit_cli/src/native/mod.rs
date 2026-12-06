@@ -194,8 +194,7 @@ impl Target {
 		matches!(
 			self,
 			Self::Macos
-				| Self::Ios
-				| Self::IosSimulator
+				| Self::Ios | Self::IosSimulator
 				| Self::Android
 				| Self::AndroidX86_64
 				| Self::Quest
