@@ -400,8 +400,17 @@ internal class NativeWidgetRenderer(
         val id = item.id
         val widget =
             when (val kind = item.kind) {
-                "view", "View", "form", "Form", "hidden_input", "HiddenInput", "select", "Select", "file_input", "FileInput", "color_picker", "ColorPicker" -> {
+                "view", "View", "form", "Form", "hidden_input", "HiddenInput", "file_input", "FileInput", "color_picker", "ColorPicker" -> {
                     recycledViews.removeLastOrNull() ?: container()
+                }
+
+                "select", "Select" -> {
+                    NativeSelectSpinner(context) { value ->
+                        if (!applying) {
+                            event(id, 1, value)
+                            restoreControl(id, widget(id))
+                        }
+                    }
                 }
 
                 "text", "text_run", "Text", "TextRun", "rich_text", "RichText" -> {
@@ -563,7 +572,9 @@ internal class NativeWidgetRenderer(
         view: View,
         value: WidgetProps,
     ) {
-        if (view is CompoundButton || view is NativeSlider) controlProps[id] = value
+        if (view is CompoundButton || view is NativeSlider || view is EditText || view is NativeSelectSpinner) {
+            controlProps[id] = value
+        }
     }
 
     // Events are proposals. A guest may reject them without sending another prop update.
@@ -651,7 +662,7 @@ internal class NativeWidgetRenderer(
                 InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         }
 
-        input.addTextChangedListener(InputWatcher(id, event))
+        input.addTextChangedListener(InputWatcher(id, { applying }, event) { restoreControl(id, input) })
         input.imeOptions = EditorInfo.IME_ACTION_DONE
         input.setOnEditorActionListener { _, action, key ->
             val enter = action == EditorInfo.IME_NULL && key?.keyCode == android.view.KeyEvent.KEYCODE_ENTER
@@ -689,7 +700,7 @@ internal class NativeWidgetRenderer(
         input.imeOptions = EditorInfo.IME_FLAG_NO_ENTER_ACTION
         input.setHorizontallyScrolling(false)
         input.isVerticalScrollBarEnabled = true
-        input.addTextChangedListener(InputWatcher(id, event))
+        input.addTextChangedListener(InputWatcher(id, { applying }, event) { restoreControl(id, input) })
         input.setOnFocusChangeListener { _, focused -> event(id, if (focused) FOCUS else BLUR, "") }
 
         return input
@@ -901,7 +912,9 @@ internal class PressFrame(
 
 private class InputWatcher(
     private val id: Long,
+    private val isApplying: () -> Boolean,
     private val event: (Long, Int, String) -> Unit,
+    private val restore: () -> Unit,
 ) : TextWatcher {
     override fun beforeTextChanged(
         text: CharSequence?,
@@ -918,7 +931,57 @@ private class InputWatcher(
         before: Int,
         count: Int,
     ) {
+        if (isApplying()) return
         event(id, 1, text?.toString() ?: "")
+        restore()
+    }
+}
+
+/** Native Android dropdown selector for `Select` widgets. */
+internal class NativeSelectSpinner(
+    context: Context,
+    private val onSelect: (String) -> Unit,
+) : android.widget.Spinner(context) {
+    private var options: List<SelectOption> = emptyList()
+    private var updating = false
+
+    init {
+        onItemSelectedListener =
+            object : android.widget.AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(
+                    parent: android.widget.AdapterView<*>?,
+                    view: View?,
+                    position: Int,
+                    id: Long,
+                ) {
+                    if (updating) return
+                    val option = options.getOrNull(position) ?: return
+                    if (!option.disabled) onSelect(option.value)
+                }
+
+                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+            }
+    }
+
+    fun applyOptions(props: WidgetProps) {
+        val next = props.selectOptions ?: emptyList()
+        updating = true
+        try {
+            if (next != options) {
+                options = next
+                adapter =
+                    android.widget.ArrayAdapter(
+                        context,
+                        android.R.layout.simple_spinner_dropdown_item,
+                        next.map(SelectOption::label),
+                    )
+            }
+            val selected = props.value
+            val idx = if (selected != null) next.indexOfFirst { it.value == selected } else -1
+            if (idx >= 0 && selectedItemPosition != idx) setSelection(idx, false)
+        } finally {
+            updating = false
+        }
     }
 }
 
@@ -1428,6 +1491,10 @@ internal class NativeMotion(
         created.clear()
     }
 
+    /** Whether OS-level animation reduction disables motion. */
+    private fun reducedMotion(): Boolean =
+        android.os.Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()
+
     private fun update(
         id: Long,
         view: View,
@@ -1447,6 +1514,15 @@ internal class NativeMotion(
             states.remove(id)
             target.applyTo(view, ALL)
 
+            return
+        }
+
+        if (reducedMotion()) {
+            state.transition?.animator?.cancel()
+            state.keyframesAnimator?.cancel()
+            state.keyframesAnimator = null
+            state.keyframes = null
+            target.applyTo(view, ALL)
             return
         }
 
@@ -1621,6 +1697,7 @@ internal class NativeMotion(
         view: View,
         parent: ViewGroup,
     ): Boolean {
+        if (reducedMotion()) return false
         val state = states[id] ?: return false
         val exiting = state.props.animation?.exiting ?: return false
         val own = state.own ?: return false

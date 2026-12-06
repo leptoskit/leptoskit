@@ -98,6 +98,7 @@ mod application {
 		}
 
 		super::generated::configure(&mut host);
+		host.set_dark_mode(options.dark);
 		host.start(cols as f32 * 8.0, rows as f32 * 16.0)?;
 		host.pump_timers()
 			.map_err(|error| format!("pump timers: {error}"))?;

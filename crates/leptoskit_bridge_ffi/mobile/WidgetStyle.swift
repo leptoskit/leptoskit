@@ -30,6 +30,12 @@ enum WidgetStyle {
             widget.accessibilityIdentifier = props.accessibilityLabel
         }
 
+        if let direction = props.direction {
+            let attr: UISemanticContentAttribute = direction == "Rtl" ? .forceRightToLeft : .forceLeftToRight
+
+            if widget.semanticContentAttribute != attr { widget.semanticContentAttribute = attr }
+        }
+
         let background = props.background.map(color) ?? .clear
 
         if widget.backgroundColor != background { widget.backgroundColor = background }
@@ -47,19 +53,132 @@ enum WidgetStyle {
         let radius = fitRadius(props.cornerRadius ?? 0, to: widget.bounds.size)
 
         if widget.layer.cornerRadius != radius { widget.layer.cornerRadius = radius }
-        let borderWidth = props.borderWidth ?? 0
-
-        if widget.layer.borderWidth != borderWidth { widget.layer.borderWidth = borderWidth }
-        let borderColor = props.borderColor.map(color)?.cgColor
-
-        if widget.layer.borderColor != borderColor { widget.layer.borderColor = borderColor }
+        applyBorder(props, to: widget)
 
         applyClipping(props, to: widget)
         applyFocusEffect(props, to: widget)
         WidgetTextStyle.apply(props, to: widget)
         applyControl(props, to: widget)
+        applyAria(props, to: widget)
         try WidgetImageStyle.apply(props, to: widget)
         (widget as? VectorView)?.apply(props)
+    }
+
+    private static let borderNames = ["lk.border.t", "lk.border.r", "lk.border.b", "lk.border.l"]
+
+    private static func applyBorder(_ props: WidgetProps, to widget: UIView) {
+        let borderColor = props.borderColor.map(color)?.cgColor
+
+        if let widths = props.borderWidths, !widths.isUniform {
+            if widget.layer.borderWidth != 0 { widget.layer.borderWidth = 0 }
+            let edges = [widths.top, widths.right, widths.bottom, widths.left]
+            updateEdgeBorders(on: widget.layer, edges: edges, color: borderColor)
+            return
+        }
+
+        removeEdgeBorders(on: widget.layer)
+        let borderWidth = props.borderWidths?.top ?? props.borderWidth ?? 0
+
+        if widget.layer.borderWidth != borderWidth { widget.layer.borderWidth = borderWidth }
+
+        if widget.layer.borderColor != borderColor { widget.layer.borderColor = borderColor }
+    }
+
+    private static func updateEdgeBorders(on layer: CALayer, edges: [CGFloat], color: CGColor?) {
+        let size = layer.bounds.size
+        let frames = [
+            CGRect(x: 0, y: 0, width: size.width, height: edges[0]),
+            CGRect(x: max(0, size.width - edges[1]), y: 0, width: edges[1], height: size.height),
+            CGRect(x: 0, y: max(0, size.height - edges[2]), width: size.width, height: edges[2]),
+            CGRect(x: 0, y: 0, width: edges[3], height: size.height)
+        ]
+
+        for (index, name) in borderNames.enumerated() {
+            let existing = layer.sublayers?.first { $0.name == name }
+
+            guard edges[index] > 0 else {
+                existing?.removeFromSuperlayer()
+                continue
+            }
+
+            let edge = existing ?? {
+                let sub = CALayer()
+                sub.name = name
+                layer.addSublayer(sub)
+                return sub
+            }()
+            edge.backgroundColor = color
+            edge.frame = frames[index]
+        }
+    }
+
+    private static func removeEdgeBorders(on layer: CALayer) {
+        layer.sublayers?.filter { $0.name.map(borderNames.contains) == true }.forEach { $0.removeFromSuperlayer() }
+    }
+
+    private static func relayoutEdgeBorders(on layer: CALayer) {
+        guard let subs = layer.sublayers else { return }
+        let size = layer.bounds.size
+
+        for sub in subs {
+            switch sub.name {
+            case "lk.border.t": sub.frame = CGRect(x: 0, y: 0, width: size.width, height: sub.frame.height)
+            case "lk.border.r":
+                sub.frame = CGRect(
+                    x: max(0, size.width - sub.frame.width), y: 0, width: sub.frame.width, height: size.height)
+            case "lk.border.b":
+                sub.frame = CGRect(
+                    x: 0, y: max(0, size.height - sub.frame.height), width: size.width, height: sub.frame.height)
+            case "lk.border.l": sub.frame = CGRect(x: 0, y: 0, width: sub.frame.width, height: size.height)
+            default: break
+            }
+        }
+    }
+
+    /// Maps WAI-ARIA roles, states, hints, and live regions to UIAccessibility.
+    private static func applyAria(_ props: WidgetProps, to widget: UIView) {
+        guard let aria = props.aria else { return }
+
+        if let hidden = aria.ariaHidden {
+            widget.accessibilityElementsHidden = hidden
+            if hidden { widget.isAccessibilityElement = false }
+        }
+
+        if let desc = aria.ariaDescription, widget.accessibilityHint != desc {
+            widget.accessibilityHint = desc
+        }
+
+        if let val = aria.resolvedValueText, widget.accessibilityValue != val {
+            widget.accessibilityValue = val
+        }
+
+        var traits = widget.accessibilityTraits
+
+        switch aria.role {
+        case "heading": traits.insert(.header)
+        case "button": traits.insert(.button)
+        case "link": traits.insert(.link)
+        case "img": traits.insert(.image)
+        case "searchbox": traits.insert(.searchField)
+        case "slider": traits.insert(.adjustable)
+        case "tablist": traits.insert(.tabBar)
+        case "progressbar", "timer", "status", "marquee": traits.insert(.updatesFrequently)
+        case "none", "presentation": widget.isAccessibilityElement = false
+        default: break
+        }
+
+        if aria.ariaSelected == true || aria.ariaChecked == "true" || aria.ariaPressed == "true" {
+            traits.insert(.selected)
+        }
+
+        if props.enabled == false { traits.insert(.notEnabled) }
+
+        if widget.accessibilityTraits != traits { widget.accessibilityTraits = traits }
+
+        if let live = aria.ariaLive, live == "polite" || live == "assertive",
+           let announcement = aria.ariaLiveText, !announcement.isEmpty {
+            UIAccessibility.post(notification: .announcement, argument: announcement)
+        }
     }
 
     /// A control whose app draws its own focus indicator gets an effect that
@@ -99,7 +218,7 @@ enum WidgetStyle {
             let state = props.slider ?? .initial
             slider.value = state.coordinate
             slider.minimumTrackTintColor = tint
-            slider.accessibilityValue = props.aria?.valueText ?? String(state.value)
+            slider.accessibilityValue = props.aria?.resolvedValueText ?? String(state.value)
         }
 
         if let progress = widget as? LinearProgressView { progress.apply(props) }
@@ -114,10 +233,44 @@ enum WidgetStyle {
             spinner.isAccessibilityElement = props.accessibilityLabel != nil
         }
 
+        if let select = widget as? MobileSelectButton { select.apply(props) }
+
+        if let well = widget as? UIColorWell, let hex = props.value, let parsed = parseHexColor(hex) {
+            well.selectedColor = parsed
+        }
+
         if widget is UISwitch || widget is ChoiceButton || widget is UISlider
             || widget is LinearProgressView || widget is UIActivityIndicatorView {
             widget.accessibilityElementsHidden = props.aria?.ariaHidden ?? false
         }
+    }
+
+    /// Parses `#rrggbb` into a `UIColor`.
+    static func parseHexColor(_ hex: String) -> UIColor? {
+        let cleaned = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
+
+        guard cleaned.count == 6, let rgb = UInt32(cleaned, radix: 16) else { return nil }
+
+        return UIColor(
+            red: CGFloat((rgb >> 16) & 255) / 255,
+            green: CGFloat((rgb >> 8) & 255) / 255,
+            blue: CGFloat(rgb & 255) / 255,
+            alpha: 1
+        )
+    }
+
+    /// Formats a `UIColor` as `#rrggbb`.
+    static func formatHexColor(_ color: UIColor) -> String {
+        var red: CGFloat = 0
+        var green: CGFloat = 0
+        var blue: CGFloat = 0
+        var alpha: CGFloat = 0
+        color.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        let rVal = Int(max(0, min(255, (red * 255).rounded())))
+        let gVal = Int(max(0, min(255, (green * 255).rounded())))
+        let bVal = Int(max(0, min(255, (blue * 255).rounded())))
+
+        return String(format: "#%02x%02x%02x", rVal, gVal, bVal)
     }
 
     @MainActor
@@ -136,6 +289,7 @@ enum WidgetStyle {
             widget.bounds.size = frame.size
             widget.center = CGPoint(x: frame.midX, y: frame.midY)
         }
+        relayoutEdgeBorders(on: widget.layer)
     }
 
     /// Scales a radius down to fit the view, as CSS does: `rounded-full`
@@ -168,6 +322,26 @@ final class ChoiceButton: UIButton {
     var radio = false
 }
 
+/// Native iOS dropdown menu button for `Select` widgets.
+final class MobileSelectButton: UIButton {
+    var onSelect: ((String) -> Void)?
+
+    func apply(_ props: WidgetProps) {
+        let options = props.selectOptions ?? []
+        let selected = props.value
+        let title = options.first { $0.value == selected }?.label ?? props.placeholder ?? selected ?? ""
+        setTitle(title, for: .normal)
+        showsMenuAsPrimaryAction = true
+        menu = UIMenu(children: options.map { option in
+            let state: UIMenuElement.State = option.value == selected ? .on : .off
+            let attrs: UIMenuElement.Attributes = option.disabled == true ? .disabled : []
+            return UIAction(title: option.label, attributes: attrs, state: state) { [weak self] _ in
+                self?.onSelect?(option.value)
+            }
+        })
+    }
+}
+
 /// A determinate native bar or an indeterminate sweep, within the guest's frame.
 final class LinearProgressView: UIView {
     private let bar = UIProgressView(progressViewStyle: .bar)
@@ -193,11 +367,11 @@ final class LinearProgressView: UIView {
         switch props.progress ?? .indeterminate {
         case .indeterminate:
             indeterminate = true
-            accessibilityValue = props.aria?.valueText ?? "Loading"
+            accessibilityValue = props.aria?.resolvedValueText ?? "Loading"
         case .determinate(let value):
             indeterminate = false
             bar.progress = value
-            accessibilityValue = props.aria?.valueText ?? "\(Int((value * 100).rounded()))%"
+            accessibilityValue = props.aria?.resolvedValueText ?? "\(Int((value * 100).rounded()))%"
         }
         bar.isHidden = indeterminate
         sweep.isHidden = !indeterminate

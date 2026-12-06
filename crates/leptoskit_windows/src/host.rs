@@ -121,6 +121,18 @@ impl WindowsWindow {
 		self.hwnd
 	}
 
+	/// Whether the system theme is currently dark, inferred from the Win32
+	/// window surface color luminance (covers Windows dark themes and high
+	/// contrast modes without requiring registry access).
+	pub fn is_dark_mode() -> bool {
+		// SAFETY: `GetSysColor` is a pure read of the current desktop palette.
+		let rgb = unsafe { GetSysColor(COLOR_WINDOW) };
+		let r = f32::from((rgb & 0xff) as u8);
+		let g = f32::from(((rgb >> 8) & 0xff) as u8);
+		let b = f32::from(((rgb >> 16) & 0xff) as u8);
+		(0.299 * r + 0.587 * g + 0.114 * b) < 128.0
+	}
+
 	/// Whether this owned host is still open. A destroyed HWND cannot become
 	/// open again if Windows later reuses its numeric value for another window.
 	pub fn is_open(&self) -> bool {
