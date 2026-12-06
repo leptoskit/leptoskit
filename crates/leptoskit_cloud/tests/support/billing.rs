@@ -497,6 +497,105 @@ pub async fn usage_is_counted_priced_and_capped(app: &App) {
 	assert_eq!(rows.len(), 2, "{}", rows.len());
 }
 
+/// A spend cap raised past the plan's own while metered billing was on
+/// holds while it stays on, and stops once it is off: over the same
+/// database, a control plane whose provider has no meter events enforces
+/// the plan's own ceiling again, whatever a stored cap says. Nothing
+/// migrates and nobody calls `set_spend_cap` in between.
+pub async fn a_cap_raised_while_metered_billing_was_on_stops_when_metering_is_off(
+	app: &App,
+	till: &super::subscriptions::Till,
+) {
+	let shop = Shop::open(app).await;
+	put_on(&shop, "pro").await;
+
+	// With metered billing on, the organisation raises its own cap past
+	// the plan's, and it holds.
+	let raised = app
+		.call(
+			"set_spend_cap",
+			json!({ "organization": shop.org, "cap": 5000 }),
+			shop.as_ana(),
+		)
+		.await;
+	assert_eq!(
+		raised.expect(200).json(),
+		json!({ "cap": 5000, "own": true })
+	);
+	// Ten build minutes: 100 minor units, 80 past what Pro includes, well
+	// inside the raised cap, deployed without refusal.
+	ship_after(&shop, b"metered", 600).await;
+	let metered = usage(&shop).await;
+	assert_eq!(
+		(
+			&metered["cost"]["spend_cap"],
+			&metered["cost"]["own_spend_cap"],
+			&metered["cost"]["cap_reached"]
+		),
+		(&json!(5000), &json!(true), &json!(false)),
+		"{metered}"
+	);
+
+	// Metered billing is off: a second control plane over the same
+	// database, with no meter events for the provider. The cap of 5000
+	// stays stored, but it has no effect.
+	let restarted =
+		super::app_with(app.db.clone(), super::subscriptions::taking_payment(till)).await;
+	let ana = restarted.sign_in("ana@example.com").await;
+	// Still nobody raises their own cap past the plan's.
+	restarted
+		.call(
+			"set_spend_cap",
+			json!({ "organization": shop.org, "cap": 51 }),
+			As::Session(&ana),
+		)
+		.await
+		.refused(403, "cap_above_plan");
+	// The same usage now sits at the plan's own ceiling.
+	let after = restarted
+		.call(
+			"usage",
+			json!({ "organization": shop.org }),
+			As::Session(&ana),
+		)
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(
+		(
+			&after["cost"]["spend_cap"],
+			&after["cost"]["own_spend_cap"],
+			&after["cost"]["cap_reached"]
+		),
+		(&json!(50), &json!(false), &json!(true)),
+		"{after}"
+	);
+	// And nothing new deploys past it.
+	let digest = super::shipping::upload(
+		&restarted,
+		As::Session(&ana),
+		&shop.org,
+		"notes",
+		b"past the plan",
+	)
+	.await;
+	restarted
+		.call(
+			"deploy",
+			json!({
+				"organization": shop.org,
+				"project": "notes",
+				"environment": "production",
+				"source": { "kind": "upload", "archive": digest },
+				"config": { "app": { "database": "sqlite" } },
+				"host": "ana-laptop",
+			}),
+			As::Session(&ana),
+		)
+		.await
+		.refused(403, "spend_cap_reached");
+}
+
 /// A plan's limits are counted when something is made: projects, and
 /// custom domains over every environment.
 pub async fn a_plans_limits_are_counted(app: &App) {
