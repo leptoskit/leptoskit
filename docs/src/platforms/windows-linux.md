@@ -74,8 +74,8 @@ The build registers each plugin it can run. Plugins that answer at once run on t
 
 Plugins that keep files, such as `store` and `filesystem`, keep them in the app's own folders, named by `native.package_id`: `~/.local/share/<package id>` for data and `~/.cache/<package id>` for caches, or under `$XDG_DATA_HOME` and `$XDG_CACHE_HOME` when those are set.
 
-A Linux app created before plugins ran there keeps building, without its plugins. To add them, compare `linux/src/main.rs` with a new project's: it creates a `PluginHost`, calls the generated `plugins` function before it starts the app and again after a reload, and pumps the host whenever the app wakes.
+A desktop or terminal app created before plugins ran there keeps building, without its plugins. To add them, compare `linux/src/main.rs`, `windows/src/main.rs`, or `tui/src/main.rs` with a new project's: each creates a `PluginHost`, calls the generated `plugins` function before it starts the app and again after a reload, and pumps the host whenever the app wakes.
 
-The generated Windows and terminal apps can't host plugins yet; a build for them leaves every plugin out with a warning.
+The generated Windows, Linux, and terminal apps all register Rust plugins (sync, worker, and async); plugins that only have a Swift or Kotlin implementation, and app-owned services, are left out with a warning and answer `Unavailable`.
 
 Build and test on the operating system you ship to. A build that compiles on another OS says nothing about how the widgets render or respond.

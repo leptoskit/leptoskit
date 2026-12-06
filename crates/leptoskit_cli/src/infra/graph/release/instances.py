@@ -97,6 +97,11 @@ class Instances:
         contracts = host.get("executables", {})
         insist(isinstance(contracts, dict) and set(contracts) <= set(host["units"]),
                "executable declarations must belong to selected units")
+        if "unit_order" in host:
+            order = host["unit_order"]
+            insist(isinstance(order, list) and all(isinstance(u, str) for u in order)
+                   and len(order) == len(set(order)) and set(order) == set(host["units"]),
+                   "unit_order must name every selected unit exactly once")
         addresses = set()
 
         for unit, contract in contracts.items():
@@ -112,6 +117,14 @@ class Instances:
                        "application route has no declared upstream")
 
         return contracts
+
+    @staticmethod
+    def ordered_executables(host):
+        contracts = host.get("executables", {})
+        order = host.get("unit_order")
+        if order is None:
+            return list(contracts.items())
+        return [(unit, contracts[unit]) for unit in order if unit in contracts]
 
     @staticmethod
     def allocate(excluded):
@@ -158,7 +171,7 @@ class Instances:
     def start(self, host, releases):
         observations = {}
 
-        for unit, requested in host.get("executables", {}).items():
+        for unit, requested in self.ordered_executables(host):
             release = releases[unit]
             observations[unit] = self.adapter.start(release, self.check(release, requested), self.write)
 
@@ -167,7 +180,7 @@ class Instances:
     def observe(self, host, releases, enable=False):
         observations = {}
 
-        for unit, requested in host.get("executables", {}).items():
+        for unit, requested in self.ordered_executables(host):
             release = releases[unit]
             method = self.adapter.enable if enable else self.adapter.observe
             observations[unit] = method(release, self.check(release, requested))

@@ -787,32 +787,6 @@ fn selects_the_workspace_application_instead_of_a_same_named_dependency() {
 	);
 }
 
-#[test]
-fn desktop_runners_build_without_the_plugins_they_cannot_host() {
-	let mut config = LeptoskitConfig::default();
-	config.native.plugins = vec!["http".into(), "secure-store".into()];
-	config
-		.native
-		.plugin_options
-		.insert("http".into(), toml::Table::new());
-
-	for target in [Target::Windows, Target::Tui] {
-		let (desktop, skipped) = without_plugins(&config, target).unwrap();
-		assert_eq!(desktop.native.plugins, [] as [String; 0]);
-		assert!(desktop.native.plugin_options.is_empty());
-		assert_eq!(skipped, "http, secure-store");
-	}
-
-	// The Linux runner hosts plugins, so it resolves them like the mobile
-	// hosts do.
-	for target in [Target::Ios, Target::Android, Target::Macos, Target::Linux] {
-		assert!(without_plugins(&config, target).is_none());
-	}
-
-	config.native.plugins.clear();
-	assert!(without_plugins(&config, Target::Windows).is_none());
-}
-
 /// A registry with `plugins` and nothing else, for helpers that only read
 /// plugin fields.
 fn pod_registry(plugins: Vec<Plugin>) -> Registry {

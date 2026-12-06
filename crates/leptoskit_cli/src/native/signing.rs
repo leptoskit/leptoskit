@@ -404,10 +404,16 @@ pub(crate) fn gradle_release(
 		tool = tool.arg(format!("-Pleptoskit.versionCode={build_number}"));
 	}
 
-	tool.env(
+	tool = tool.env(
 		ANDROID_KEYSTORE,
 		Secret::new(signing.keystore.display().to_string()),
-	)
+	);
+
+	if let Some(java_home) = super::detect_android_java_home() {
+		tool = tool.env("JAVA_HOME", Secret::new(java_home.display().to_string()));
+	}
+
+	tool
 }
 
 /// Where Gradle writes the release APK and App Bundle, under the host.

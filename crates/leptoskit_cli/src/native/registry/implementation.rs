@@ -298,22 +298,12 @@ impl HostCapabilities {
 				native: Some(NativeKind::ArkTs),
 				timer: true,
 			},
-			// The Linux runner pumps a `PluginHost`, which has no plugin
-			// services, and enables the reserved timer.
-			Target::Linux => Self {
+			// The Linux, Windows, and terminal runners pump a `PluginHost`,
+			// which has no plugin services, and enable the reserved timer.
+			Target::Linux | Target::Windows | Target::Tui => Self {
 				sync: true,
 				worker: true,
 				asynchronous: true,
-				service: false,
-				native: None,
-				timer: true,
-			},
-			// The Windows and terminal runners enable the reserved timer but
-			// don't register runtime plugins yet.
-			Target::Windows | Target::Tui => Self {
-				sync: false,
-				worker: false,
-				asynchronous: false,
 				service: false,
 				native: None,
 				timer: true,

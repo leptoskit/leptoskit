@@ -3305,7 +3305,8 @@ fn capability_workspace(scratch: &Scratch) {
 	std::fs::write(
 		plugin.join("Cargo.toml"),
 		"[package]\nname = \"echo\"\nversion = \"0.1.0\"\nedition = \
-		 \"2021\"\n\n[package.metadata.leptoskit.runtime]\nname = \"echo\"\nrust-type = \"Echo\"\n",
+		 \"2021\"\n\n[package.metadata.leptoskit.runtime]\nname = \"echo\"\nrust-service-factory \
+		 = \"service\"\n",
 	)
 	.unwrap();
 	std::fs::write(plugin.join("src/lib.rs"), "").unwrap();

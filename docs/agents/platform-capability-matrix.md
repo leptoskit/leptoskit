@@ -13,6 +13,6 @@ Generated from the same host support model as `capabilities.json`; do not edit b
 | `harmonyos-x86_64` | `harmonyos` | yes          | yes       | no          | no         | no      | yes   | arkts   | no        |
 | `wearos`           | `wearos`    | yes          | yes       | yes         | yes        | yes     | yes   | android | no        |
 | `watchos`          | `watchos`   | yes          | yes       | yes         | yes        | yes     | yes   | apple   | no        |
-| `windows`          | `windows`   | no           | no        | no          | no         | no      | yes   | —       | no        |
+| `windows`          | `windows`   | no           | yes       | yes         | yes        | no      | yes   | —       | no        |
 | `linux`            | `linux`     | no           | yes       | yes         | yes        | no      | yes   | —       | no        |
-| `tui`              | `tui`       | no           | no        | no          | no         | no      | yes   | —       | no        |
+| `tui`              | `tui`       | no           | yes       | yes         | yes        | no      | yes   | —       | no        |

@@ -687,7 +687,12 @@ pub(super) fn worker_documents(
 		});
 		let mut build_env: Vec<Value> = Vec::new();
 		match config.scaling.build_sandbox_profile {
-			BuildSandboxProfile::RootlessBuildkit => {}
+			BuildSandboxProfile::RootlessBuildkit => {
+				build_env.push(json!({
+					"name": "LEPTOSKIT_CLOUD_BUILDER_SANDBOX_PROFILE",
+					"value": "rootless-buildkit"
+				}));
+			}
 			BuildSandboxProfile::HardenedContainer => {
 				build_env.push(json!({
 					"name": "LEPTOSKIT_CLOUD_BUILDER_SANDBOX_PROFILE",

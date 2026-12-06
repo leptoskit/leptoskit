@@ -19,8 +19,10 @@ use serde_json::Value;
 use serde_json::json;
 use sha2::Digest as _;
 
+mod approval;
 mod contracts;
 mod edge_runtime;
+mod ordering;
 mod payload;
 mod recovery;
 
@@ -61,6 +63,20 @@ pub struct Args {
 	/// Independently obtained SHA-256 of the Linux Caddy executable.
 	#[arg(long, requires = "caddy")]
 	caddy_sha256: Option<String>,
+	/// Signed graph release approval bundle; required when `--policy strict`.
+	#[arg(long, requires = "approval_sha256")]
+	approval: Option<PathBuf>,
+	/// Independently obtained SHA-256 of the signed graph release approval
+	/// bundle.
+	#[arg(long, requires = "approval")]
+	approval_sha256: Option<String>,
+	/// Independently maintained graph approval trust policy; required when
+	/// `--policy strict`.
+	#[arg(long, requires = "approval_trust_sha256")]
+	approval_trust: Option<PathBuf>,
+	/// Independently obtained SHA-256 of the graph approval trust policy.
+	#[arg(long, requires = "approval_trust")]
+	approval_trust_sha256: Option<String>,
 	/// Release identifier; rollback selects a previously installed version.
 	#[arg(long)]
 	version: String,
@@ -74,7 +90,9 @@ pub struct Args {
 	/// its original saved plan. Retains historical operation/host identities.
 	#[arg(long)]
 	recover_plan_sha256: Option<String>,
-	/// Graph approvals are not implemented; strict fails before mutation.
+	/// Release authorization policy: `operator` checks independent pins;
+	/// `strict` requires signed quorum approvals via `--approval` and
+	/// `--approval-trust`.
 	#[arg(long, default_value = "operator", value_parser = ["operator", "strict"])]
 	policy: String,
 }
@@ -147,19 +165,30 @@ pub(crate) fn run(root: &Path, config: &LeptoskitConfig, command: &Command) -> R
 	| Command::Rollback(args)) = command;
 	validate(args, command)?;
 	let infra_settings = super::lifecycle::settings(config)?;
-	ensure!(
-		!root
-			.join("infra")
-			.join(&infra_settings.name)
-			.join("backend-trust.json")
-			.exists(),
-		"backend-only trust cannot authorize graph fields; graph approval integration is pending"
-	);
+	if args.policy == "operator" {
+		ensure!(
+			!root
+				.join("infra")
+				.join(&infra_settings.name)
+				.join("backend-trust.json")
+				.exists(),
+			"backend-only trust cannot authorize graph fields; pass --policy strict with \
+			 --approval and --approval-trust"
+		);
+	}
 	let checked = crate::verify::graph::check(root, config, &args.bundle, &args.sha256)?;
-	// Reject unsupported selected units and readiness prerequisites before
-	// writes.
+	// Reject missing dependencies, host cycles, and invalid approvals before
+	// any writes.
 	let inventory = checked.release_inventory(&args.unit)?;
-	check_selection(config, &inventory)?;
+	let graph = leptoskit_config::deployment::compile(config)
+		.map_err(anyhow::Error::msg)?
+		.context("graph required")?;
+	let activation = ordering::plan(&graph, &inventory)?;
+	let strict_approval = if args.policy == "strict" {
+		Some(approval::verify_strict(args, &inventory)?)
+	} else {
+		None
+	};
 	let trust_bytes = pinned(&args.trust, &args.trust_sha256, 1024 * 1024)?;
 	let trust: Trust = serde_json::from_slice(&trust_bytes)?;
 	let caddy = edge_runtime::bytes(args)?;
@@ -167,19 +196,43 @@ pub(crate) fn run(root: &Path, config: &LeptoskitConfig, command: &Command) -> R
 	let _lock = super::lifecycle::lock(&dir)?;
 	let historical = recovery::load(args)?;
 	let inputs = recovery::inputs(&dir, config, historical.as_ref())?;
-	let hosts = bound_hosts(config, args, &inventory, &trust, &inputs, &dir, &checked)?;
+	let hosts = bound_hosts(
+		config,
+		args,
+		&inventory,
+		&trust,
+		&inputs,
+		&dir,
+		&checked,
+		&activation,
+	)?;
 	edge_runtime::check_usage(&hosts, caddy.as_deref())?;
+	let evidence = match &strict_approval {
+		Some(verified) => json!({
+			"integrity": "checked",
+			"authorization": "strict-quorum",
+			"approval_sha256": verified.approval_sha256,
+			"approval_trust_sha256": verified.approval_trust_sha256,
+			"approved_commit": verified.commit,
+			"approvers_verified": verified.approvers_verified,
+			"source_reproduction": "attested_by_quorum",
+			"runtime_attestation": "absent"
+		}),
+		None => json!({
+			"integrity": "checked",
+			"authorization": "operator-directed",
+			"source_reproduction": "not_checked",
+			"runtime_attestation": "absent"
+		}),
+	};
 	let plan = json!({"format_version":1,"kind":"graph-release","version":args.version,
 	"installer_sha256":hash(worker().as_bytes()),
 	"transport_sha256":hash(include_bytes!("release/transport.py")),
 	"manifest":args.sha256,"trust":args.trust_sha256,"inputs":inputs,"hosts":hosts,
-	"evidence":{
-		"integrity":"checked", "authorization":"operator-directed",
-		"source_reproduction":"not_checked", "runtime_attestation":"absent"
-	}});
+	"evidence":evidence});
 
 	if matches!(command, Command::Plan(_)) {
-		save_plan(&args.plan, &plan)?;
+		save_plan(&args.plan, &plan, strict_approval.is_some())?;
 
 		return Ok(());
 	}
@@ -199,7 +252,10 @@ pub(crate) fn run(root: &Path, config: &LeptoskitConfig, command: &Command) -> R
 	let operation = hash(&serde_json::to_vec(&plan)?);
 
 	if matches!(command, Command::Status(_)) {
-		for host in hosts.values() {
+		for host_name in &activation.host_order {
+			let host = hosts
+				.get(host_name)
+				.context("ordered release host missing")?;
 			transport(
 				host,
 				&json!({"action":"status","operation":operation,"version":args.version,
@@ -213,7 +269,13 @@ pub(crate) fn run(root: &Path, config: &LeptoskitConfig, command: &Command) -> R
 	let staged = checked.stage_release(&dir, &args.unit)?;
 	let request = json!({"operation":operation,"version":args.version,
 		"rollback":matches!(command, Command::Rollback(_)), "recovery":historical.is_some()});
-	prepare(&staged, hosts, &request, caddy.as_deref())?;
+	prepare(
+		&staged,
+		hosts,
+		&activation.host_order,
+		&request,
+		caddy.as_deref(),
+	)?;
 	staged.recheck()?;
 	let (current_config, current_root) = LeptoskitConfig::load()?;
 	ensure!(
@@ -227,9 +289,15 @@ pub(crate) fn run(root: &Path, config: &LeptoskitConfig, command: &Command) -> R
 			&& recovery::inputs(&dir, config, historical.as_ref())? == inputs,
 		"release inputs changed during preparation; candidates remain inactive"
 	);
-	// Each host commits independently. Failure leaves explicit durable partial
-	// state.
-	for host in hosts.values() {
+	if let Some(verified) = &strict_approval {
+		approval::recheck_strict(args, verified)?;
+	}
+	// Each host commits in topological dependency order, completing readiness
+	// observation before any dependent host begins activation.
+	for host_name in &activation.host_order {
+		let host = hosts
+			.get(host_name)
+			.context("ordered release host missing")?;
 		staged.recheck()?;
 		transport(
 			host,
@@ -241,43 +309,31 @@ pub(crate) fn run(root: &Path, config: &LeptoskitConfig, command: &Command) -> R
 	Ok(())
 }
 
-fn check_selection(config: &LeptoskitConfig, inventory: &Value) -> Result<()> {
-	let graph = leptoskit_config::deployment::compile(config)
-		.map_err(anyhow::Error::msg)?
-		.context("graph required")?;
-
-	for name in inventory
-		.as_object()
-		.context("release inventory missing")?
-		.keys()
-	{
-		ensure!(
-			graph.placements()[&super::unit(name)?]
-				.depends_on
-				.is_empty(),
-			"ordered dependency readiness observation is not implemented; release has not started"
-		);
-	}
-	Ok(())
-}
-
-fn save_plan(path: &Path, plan: &Value) -> Result<()> {
+fn save_plan(path: &Path, plan: &Value, strict_approved: bool) -> Result<()> {
 	let mut file = std::fs::OpenOptions::new()
 		.create_new(true)
 		.write(true)
 		.open(path)?;
 	serde_json::to_writer_pretty(&mut file, plan)?;
 	file.sync_all()?;
-	println!(
-		"Saved graph release plan; independent approval and runtime acceptance remain \
-		 unestablished."
-	);
+	if strict_approved {
+		println!(
+			"Saved strict quorum-approved graph release plan; runtime acceptance remains \
+			 unestablished until activation."
+		);
+	} else {
+		println!(
+			"Saved graph release plan; independent approval and runtime acceptance remain \
+			 unestablished."
+		);
+	}
 	Ok(())
 }
 
 fn prepare(
 	staged: &crate::verify::graph::Staged<'_>,
 	hosts: &serde_json::Map<String, Value>,
+	host_order: &[String],
 	context: &Value,
 	caddy: Option<&[u8]>,
 ) -> Result<()> {
@@ -286,7 +342,10 @@ fn prepare(
 		"readiness observer required"
 	);
 
-	for host in hosts.values() {
+	for host_name in host_order {
+		let host = hosts
+			.get(host_name)
+			.context("ordered release host missing")?;
 		let runtime = edge_runtime::payload(host, caddy)?;
 		let runtime_size = runtime.map_or(0, <[u8]>::len);
 		let payload = staged.consume(|source| payload::read(source, host, runtime_size))?;
@@ -306,11 +365,16 @@ fn prepare(
 }
 
 fn validate(args: &Args, command: &Command) -> Result<()> {
-	ensure!(
-		args.policy == "operator",
-		"strict graph authorization/source reproduction evidence is unsupported; no mutation \
-		 performed"
-	);
+	if args.policy == "strict" {
+		ensure!(
+			args.approval.is_some()
+				&& args.approval_sha256.is_some()
+				&& args.approval_trust.is_some()
+				&& args.approval_trust_sha256.is_some(),
+			"strict graph release policy requires --approval, --approval-sha256, \
+			 --approval-trust, and --approval-trust-sha256; no mutation performed"
+		);
+	}
 	ensure!(
 		!args.version.is_empty()
 			&& args.version.len() <= 80
@@ -327,6 +391,7 @@ fn validate(args: &Args, command: &Command) -> Result<()> {
 	Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn bound_hosts(
 	config: &LeptoskitConfig,
 	args: &Args,
@@ -335,6 +400,7 @@ fn bound_hosts(
 	inputs: &Value,
 	dir: &Path,
 	checked: &crate::verify::graph::Checked,
+	activation: &ordering::ActivationPlan,
 ) -> Result<serde_json::Map<String, Value>> {
 	let graph = leptoskit_config::deployment::compile(config)
 		.map_err(anyhow::Error::msg)?
@@ -411,14 +477,17 @@ fn bound_hosts(
 				)
 			})
 			.collect();
-		hosts.insert(
-			host_name.clone(),
-			json!({"trust":host,"edge":edge.config,"edge_sha256":edge.sha256,
+		let mut host_entry = json!({"trust":host,"edge":edge.config,"edge_sha256":edge.sha256,
 			"units":units, "routes":routes, "executables":bound.executables,
 			"linux_formats":bound.formats, "root":install,
 			"caddy_sha256":if public { args.caddy_sha256.as_deref() } else { None },
-			"caddy_version":public.then_some(super::edge::CADDY_VERSION)}),
-		);
+			"caddy_version":public.then_some(super::edge::CADDY_VERSION)});
+		if activation.hosts_with_internal_deps.contains(host_name)
+			&& let Some(order) = activation.host_unit_orders.get(host_name)
+		{
+			host_entry["unit_order"] = json!(order);
+		}
+		hosts.insert(host_name.clone(), host_entry);
 	}
 
 	Ok(hosts)
@@ -470,6 +539,52 @@ mod tests {
 			b"pinned public input"
 		);
 		assert!(super::pinned(relative, &"0".repeat(64), 1024).is_err());
+	}
+
+	#[test]
+	fn strict_policy_requires_pinned_approval_and_trust_flags() {
+		let mut args = super::Args {
+			bundle: std::path::PathBuf::from("bundle"),
+			sha256: "a".repeat(64),
+			trust: std::path::PathBuf::from("trust.json"),
+			trust_sha256: "b".repeat(64),
+			caddy: None,
+			caddy_sha256: None,
+			approval: None,
+			approval_sha256: None,
+			approval_trust: None,
+			approval_trust_sha256: None,
+			version: "v1".to_owned(),
+			unit: vec!["frontends.docs".to_owned()],
+			plan: std::path::PathBuf::from("plan.json"),
+			recover_plan_sha256: None,
+			policy: "strict".to_owned(),
+		};
+		let command = super::Command::Plan(super::Args {
+			bundle: args.bundle.clone(),
+			sha256: args.sha256.clone(),
+			trust: args.trust.clone(),
+			trust_sha256: args.trust_sha256.clone(),
+			caddy: None,
+			caddy_sha256: None,
+			approval: None,
+			approval_sha256: None,
+			approval_trust: None,
+			approval_trust_sha256: None,
+			version: args.version.clone(),
+			unit: args.unit.clone(),
+			plan: args.plan.clone(),
+			recover_plan_sha256: None,
+			policy: "strict".to_owned(),
+		});
+		let err = super::validate(&args, &command).expect_err("strict must require approval pins");
+		assert!(err.to_string().contains("--approval-trust"), "{err}");
+
+		args.approval = Some(std::path::PathBuf::from("approvals.json"));
+		args.approval_sha256 = Some("c".repeat(64));
+		args.approval_trust = Some(std::path::PathBuf::from("approval-trust.json"));
+		args.approval_trust_sha256 = Some("d".repeat(64));
+		assert!(super::validate(&args, &command).is_ok());
 	}
 
 	#[test]

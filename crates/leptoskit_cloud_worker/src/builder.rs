@@ -125,6 +125,12 @@ pub struct BuildAppArgs {
 	/// <builder_args...>`.
 	#[arg(long, env = "LEPTOSKIT_CLOUD_BUILDER_SANDBOX_RUNNER")]
 	pub sandbox_runner: Option<PathBuf>,
+	/// Optional sandbox profile (`rootless-buildkit`, `hardened-container`,
+	/// or `external-microvm`). When set to `external-microvm`,
+	/// `--sandbox-runner` is mandatory so builds fail closed instead of
+	/// silently downgrading to unisolated execution.
+	#[arg(long, env = "LEPTOSKIT_CLOUD_BUILDER_SANDBOX_PROFILE")]
+	pub sandbox_profile: Option<String>,
 	/// Optional OCI registry `BuildKit` cache reference (for example
 	/// `registry.example.com/leptoskit/cache:org-app`).
 	#[arg(long, env = "LEPTOSKIT_BUILD_CACHE_REGISTRY_REF")]
@@ -470,6 +476,11 @@ fn validate_inputs(
 		validate_sandbox_runner(runner)?;
 	}
 
+	validate_sandbox_profile(
+		args.sandbox_profile.as_deref(),
+		args.sandbox_runner.as_deref(),
+	)?;
+
 	if args.web_assets_dir.is_some() {
 		validate_web_assets_prefix(&args.web_assets_prefix)?;
 	}
@@ -477,6 +488,33 @@ fn validate_inputs(
 	let _ = resolve_web_assets_s3(args)?;
 
 	resolve_remote_cache(args, cache_scope)
+}
+
+fn validate_sandbox_profile(
+	profile: Option<&str>,
+	sandbox_runner: Option<&Path>,
+) -> Result<(), String> {
+	let Some(profile) = profile.map(str::trim).filter(|value| !value.is_empty()) else {
+		return Ok(());
+	};
+
+	match profile {
+		"rootless-buildkit" | "hardened-container" => Ok(()),
+		"external-microvm" => {
+			if sandbox_runner.is_none() {
+				return Err(
+					"sandbox profile `external-microvm` requires --sandbox-runner / \
+					 LEPTOSKIT_CLOUD_BUILDER_SANDBOX_RUNNER"
+						.to_owned(),
+				);
+			}
+			Ok(())
+		}
+		other => Err(format!(
+			"unknown sandbox profile `{other}` (expected `rootless-buildkit`, \
+			 `hardened-container`, or `external-microvm`)"
+		)),
+	}
 }
 
 fn validate_sandbox_runner(runner: &Path) -> Result<(), String> {
@@ -1705,6 +1743,7 @@ mod tests {
 			insecure_registry: false,
 			port: DEFAULT_APP_PORT,
 			sandbox_runner: None,
+			sandbox_profile: None,
 			cache_registry_ref: None,
 			cache_s3_bucket: None,
 			cache_s3_endpoint: None,
@@ -2515,5 +2554,27 @@ mod tests {
 		}
 
 		server.abort();
+	}
+
+	#[test]
+	fn sandbox_profile_validation_fails_closed() {
+		assert!(validate_sandbox_profile(None, None).is_ok());
+		assert!(validate_sandbox_profile(Some("rootless-buildkit"), None).is_ok());
+		assert!(validate_sandbox_profile(Some("hardened-container"), None).is_ok());
+		assert!(
+			validate_sandbox_profile(
+				Some("external-microvm"),
+				Some(Path::new("/usr/local/bin/microvm-wrap"))
+			)
+			.is_ok()
+		);
+
+		let err = validate_sandbox_profile(Some("external-microvm"), None)
+			.expect_err("external-microvm without runner must fail");
+		assert!(err.contains("external-microvm"), "{err}");
+
+		let unknown = validate_sandbox_profile(Some("untrusted-profile"), None)
+			.expect_err("unknown profile must fail");
+		assert!(unknown.contains("unknown sandbox profile"), "{unknown}");
 	}
 }

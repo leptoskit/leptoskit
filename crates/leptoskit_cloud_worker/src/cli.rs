@@ -88,7 +88,7 @@ pub struct Run {
 	#[arg(long, env = "LEPTOSKIT_CLOUD_WORKER_BUILD_COMMAND")]
 	pub build_command: Option<PathBuf>,
 	/// An argument for the build command. Repeat it for more.
-	#[arg(long = "build-arg")]
+	#[arg(long = "build-arg", allow_hyphen_values = true)]
 	pub build_arguments: Vec<String>,
 	/// The name of a variable of the worker's own to give the build
 	/// command, which otherwise gets `PATH` and nothing else of them.
@@ -130,10 +130,22 @@ pub struct Run {
 		default_value_t = crate::command::DEFAULT_CACHE_MAX_USED_PERCENT
 	)]
 	pub build_cache_max_used_percent: u64,
-	/// Optional sandbox wrapper command prefix (repeatable, e.g.
-	/// `--build-sandbox bwrap --build-sandbox --unshare-pid`).
-	#[arg(long = "build-sandbox")]
+	/// Sandbox wrapper command prefix (repeatable, e.g.
+	/// `--build-sandbox bwrap --build-sandbox --unshare-pid`). Required for
+	/// build workers unless `--allow-unsandboxed-builds`,
+	/// `LEPTOSKIT_CLOUD_BUILDER_SANDBOX_RUNNER`, or a hardened built-in
+	/// sandbox profile (`LEPTOSKIT_CLOUD_BUILDER_SANDBOX_PROFILE`) is set.
+	#[arg(long = "build-sandbox", allow_hyphen_values = true)]
 	pub build_sandbox: Vec<String>,
+	/// Explicitly allow a build worker to execute builds without a sandbox
+	/// wrapper or hardened builder profile. Intended only for trusted local
+	/// development.
+	#[arg(
+		long,
+		env = "LEPTOSKIT_CLOUD_WORKER_ALLOW_UNSANDBOXED_BUILDS",
+		default_value_t = false
+	)]
+	pub allow_unsandboxed_builds: bool,
 	/// How long one build may run, in minutes.
 	#[arg(long, default_value_t = 60)]
 	pub build_timeout_minutes: u64,
@@ -482,6 +494,7 @@ const BUILTIN_BUILDER_ENV_VARS: &[&str] = &[
 	"LEPTOSKIT_CLOUD_BUILDER_INSECURE_REGISTRY",
 	"LEPTOSKIT_CLOUD_BUILDER_PORT",
 	"LEPTOSKIT_CLOUD_BUILDER_SANDBOX_RUNNER",
+	"LEPTOSKIT_CLOUD_BUILDER_SANDBOX_PROFILE",
 	"LEPTOSKIT_BUILD_CACHE_REGISTRY_REF",
 	"LEPTOSKIT_BUILD_CACHE_S3_BUCKET",
 	"LEPTOSKIT_BUILD_CACHE_S3_ENDPOINT",
@@ -514,6 +527,84 @@ fn effective_build_env(explicit: Vec<String>, using_builtin: bool) -> Vec<String
 		}
 	}
 	passed
+}
+
+fn build_args_have_sandbox_runner(args: &[String]) -> bool {
+	let mut iter = args.iter();
+	while let Some(arg) = iter.next() {
+		if arg == "--sandbox-runner" {
+			if iter.next().is_some_and(|value| !value.trim().is_empty()) {
+				return true;
+			}
+		} else if let Some(value) = arg.strip_prefix("--sandbox-runner=")
+			&& !value.trim().is_empty()
+		{
+			return true;
+		}
+	}
+	false
+}
+
+/// Enforces fail-closed build sandboxing for `WorkerRole::Build`.
+///
+/// Build workers must configure an explicit sandbox (`--build-sandbox`,
+/// `LEPTOSKIT_CLOUD_BUILDER_SANDBOX_RUNNER` / `--sandbox-runner` for the
+/// built-in builder, or `LEPTOSKIT_CLOUD_BUILDER_SANDBOX_PROFILE` set to
+/// `hardened-container` / `rootless-buildkit` for the built-in builder)
+/// unless `--allow-unsandboxed-builds` is explicitly passed. When the
+/// `external-microvm` profile is active, an explicit sandbox wrapper or
+/// runner is always mandatory.
+fn validate_build_sandbox(
+	arguments: &Run,
+	env_sandbox_profile: Option<&str>,
+	env_sandbox_runner: Option<&str>,
+) -> Result<(), CommandError> {
+	let using_builtin = arguments.build_command.is_none();
+	let has_build_sandbox = !arguments.build_sandbox.is_empty();
+	let has_builder_runner = using_builtin
+		&& (env_sandbox_runner.is_some_and(|value| !value.trim().is_empty())
+			|| build_args_have_sandbox_runner(&arguments.build_arguments));
+	let profile = env_sandbox_profile
+		.map(str::trim)
+		.filter(|value| !value.is_empty());
+
+	match profile {
+		Some("external-microvm") => {
+			if !has_build_sandbox && !has_builder_runner {
+				return Err(CommandError::Usage(
+					"LEPTOSKIT_CLOUD_BUILDER_SANDBOX_PROFILE=external-microvm requires \
+					 --build-sandbox or LEPTOSKIT_CLOUD_BUILDER_SANDBOX_RUNNER"
+						.to_owned(),
+				));
+			}
+			return Ok(());
+		}
+		Some("hardened-container" | "rootless-buildkit") => {
+			if using_builtin || has_build_sandbox {
+				return Ok(());
+			}
+		}
+		Some(other) => {
+			return Err(CommandError::Usage(format!(
+				"unknown LEPTOSKIT_CLOUD_BUILDER_SANDBOX_PROFILE `{other}` (expected \
+				 `rootless-buildkit`, `hardened-container`, or `external-microvm`)"
+			)));
+		}
+		None => {}
+	}
+
+	if has_build_sandbox || has_builder_runner || arguments.allow_unsandboxed_builds {
+		return Ok(());
+	}
+
+	Err(CommandError::Usage(
+		"build workers require a sandbox (`--build-sandbox`, \
+		 `LEPTOSKIT_CLOUD_BUILDER_SANDBOX_RUNNER`, or \
+		 `LEPTOSKIT_CLOUD_BUILDER_SANDBOX_PROFILE=hardened-container|rootless-buildkit`); pass \
+		 `--allow-unsandboxed-builds` (or `LEPTOSKIT_CLOUD_WORKER_ALLOW_UNSANDBOXED_BUILDS=true`) \
+		 only for trusted local development"
+			.to_owned(),
+	))
 }
 
 /// Pairs the state directory with a control plane, as `pair` does.
@@ -721,6 +812,15 @@ async fn run(arguments: Run, shutdown: watch::Receiver<bool>) -> Result<(), Comm
 			));
 			}
 			WorkerRole::Build => {
+				validate_build_sandbox(
+					&arguments,
+					std::env::var("LEPTOSKIT_CLOUD_BUILDER_SANDBOX_PROFILE")
+						.ok()
+						.as_deref(),
+					std::env::var("LEPTOSKIT_CLOUD_BUILDER_SANDBOX_RUNNER")
+						.ok()
+						.as_deref(),
+				)?;
 				// Build workers always run strictly one job at a time for tenant
 				// isolation, regardless of --concurrency.
 				settings.concurrency = 1;
@@ -1266,5 +1366,83 @@ mod tests {
 			};
 			assert!(validate_run_args(&invalid).is_err());
 		}
+	}
+
+	#[test]
+	fn build_worker_requires_sandbox_unless_explicitly_opted_out() {
+		let parse = |extra: &[&str]| {
+			let mut argv = vec!["leptoskit-cloud-worker", "run", "--state", "/tmp/state"];
+			argv.extend_from_slice(extra);
+			let Command::Run(parsed) = Command::parse_from(argv) else {
+				panic!("expected Run");
+			};
+			parsed
+		};
+
+		// Bare build worker with no sandbox fails closed by default.
+		let bare = parse(&[]);
+		let err = validate_build_sandbox(&bare, None, None).expect_err("must reject bare build");
+		assert!(
+			err.to_string().contains("--allow-unsandboxed-builds"),
+			"{err}"
+		);
+
+		// Explicit --build-sandbox succeeds.
+		let bwrap = parse(&[
+			"--build-sandbox",
+			"bwrap",
+			"--build-sandbox",
+			"--unshare-pid",
+		]);
+		assert!(validate_build_sandbox(&bwrap, None, None).is_ok());
+
+		// Built-in builder with LEPTOSKIT_CLOUD_BUILDER_SANDBOX_RUNNER or --build-arg --sandbox-runner succeeds.
+		assert!(validate_build_sandbox(&bare, None, Some("/usr/local/bin/kata-wrap")).is_ok());
+		let arg_runner = parse(&["--build-arg", "--sandbox-runner=/usr/local/bin/kata-wrap"]);
+		assert!(validate_build_sandbox(&arg_runner, None, None).is_ok());
+
+		// Custom --build-command cannot rely on built-in sandbox runner/profile env vars.
+		let custom = parse(&["--build-command", "/usr/local/bin/my-builder"]);
+		assert!(
+			validate_build_sandbox(&custom, Some("hardened-container"), Some("/usr/bin/wrap"))
+				.is_err()
+		);
+		let custom_sandboxed = parse(&[
+			"--build-command",
+			"/usr/local/bin/my-builder",
+			"--build-sandbox",
+			"bwrap",
+		]);
+		assert!(validate_build_sandbox(&custom_sandboxed, None, None).is_ok());
+
+		// Hardened built-in profiles succeed for built-in builder.
+		assert!(validate_build_sandbox(&bare, Some("hardened-container"), None).is_ok());
+		assert!(validate_build_sandbox(&bare, Some("rootless-buildkit"), None).is_ok());
+
+		// external-microvm ALWAYS requires an explicit sandbox wrapper or runner, even with --allow-unsandboxed-builds.
+		let opted_out = parse(&["--allow-unsandboxed-builds"]);
+		assert!(validate_build_sandbox(&opted_out, None, None).is_ok());
+		let microvm_err = validate_build_sandbox(&opted_out, Some("external-microvm"), None)
+			.expect_err("external-microvm must fail closed without a runner");
+		assert!(
+			microvm_err.to_string().contains("external-microvm"),
+			"{microvm_err}"
+		);
+		assert!(
+			validate_build_sandbox(
+				&bare,
+				Some("external-microvm"),
+				Some("/usr/local/bin/firecracker-wrap"),
+			)
+			.is_ok()
+		);
+		assert!(validate_build_sandbox(&bwrap, Some("external-microvm"), None).is_ok());
+
+		// Unknown profile fails closed.
+		assert!(validate_build_sandbox(&opted_out, Some("none"), None).is_err());
+
+		// Built-in env forwarding includes LEPTOSKIT_CLOUD_BUILDER_SANDBOX_PROFILE.
+		let forwarded = effective_build_env(Vec::new(), true);
+		assert!(forwarded.contains(&"LEPTOSKIT_CLOUD_BUILDER_SANDBOX_PROFILE".to_owned()));
 	}
 }
