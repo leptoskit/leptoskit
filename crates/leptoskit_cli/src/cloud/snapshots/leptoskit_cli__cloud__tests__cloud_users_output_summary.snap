@@ -1,0 +1,8 @@
+---
+source: crates/leptoskit_cli/src/cloud/tests.rs
+expression: "format_human(&args.command, &result)"
+---
+1,204 users. In the last 30 days, 37 signed up and 410 were active.
+Ways in: emailed codes, passkeys, Google.
+Second step: required for these roles: owner, admin.
+Organisations: on.

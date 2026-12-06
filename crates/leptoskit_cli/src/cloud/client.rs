@@ -348,16 +348,7 @@ impl Client {
 		let discovery = self.discovery()?;
 		let token = self.access(None)?;
 		let send = |token: &Secret| {
-			let mut authorization =
-				ureq::http::HeaderValue::from_str(&format!("Bearer {}", token.expose())).map_err(
-					|_| {
-						anyhow::anyhow!(
-							"Invalid cloud credential. Run `lk cloud login` or check \
-							 LEPTOSKIT_CLOUD_TOKEN."
-						)
-					},
-				)?;
-			authorization.set_sensitive(true);
+			let authorization = bearer(token)?;
 			transport::read(
 				self.agent
 					.post(format!(
@@ -379,6 +370,61 @@ impl Client {
 		let mut secrets = vec![&token];
 		secrets.extend_from_slice(hidden);
 		reply.result(&secrets)
+	}
+
+	/// Calls the cloud's routes for an environment's app's users
+	/// ([`leptoskit_cloud::users`]): `GET`, or `POST` with `body` when
+	/// `change` is set, of
+	/// `/api/<organization>/<project>/<environment>/operator/<segments>`,
+	/// which the cloud passes on to the app's own `/auth/operator` routes.
+	/// Answers the app's JSON, or `null` when it answered nothing.
+	///
+	/// # Errors
+	/// Network, authentication, or a typed [`Rejected`]: the cloud's own
+	/// refusal, such as `not_shipped` or `reauthenticate`, or the app's.
+	pub fn users(&self, call: &UsersCall<'_>) -> Result<serde_json::Value> {
+		let mut url = url::Url::parse(&self.origin).context("Invalid cloud URL.")?;
+		url.path_segments_mut()
+			.map_err(|()| anyhow::anyhow!("Invalid cloud URL."))?
+			.clear()
+			.extend(["api", call.organization, call.project, call.environment])
+			.push("operator")
+			.extend(call.segments);
+
+		if !call.query.is_empty() {
+			url.query_pairs_mut().extend_pairs(call.query);
+		}
+
+		let token = self.access(None)?;
+		let send = |token: &Secret| {
+			let authorization = bearer(token)?;
+			transport::read(if call.change {
+				let request = self
+					.agent
+					.post(url.as_str())
+					.header("Authorization", authorization)
+					.header("Accept", "application/json");
+
+				match call.body {
+					Some(body) => request.send_json(body),
+					None => request.send_empty(),
+				}
+			} else {
+				self.agent
+					.get(url.as_str())
+					.header("Authorization", authorization)
+					.header("Accept", "application/json")
+					.call()
+			})
+		};
+		let reply = send(&token)?;
+
+		if reply.status == 401 && self.api_token.is_none() {
+			let fresh = self.access(Some(&token))?;
+			return send(&fresh)?.answer(&[&token, &fresh]);
+		}
+
+		reply.answer(&[&token])
 	}
 
 	/// Calls `set_secret`, hiding the value in what a refusal says as well
@@ -403,6 +449,38 @@ impl Client {
 		let code = Secret::new(args.code.clone());
 		self.call_hiding("redeem_cloud_invite", args, &[&code])
 	}
+}
+
+/// One call to an environment's app's users, for [`Client::users`].
+#[derive(Clone, Copy, Debug)]
+pub struct UsersCall<'a> {
+	/// The organization's slug.
+	pub organization: &'a str,
+	/// The project's slug.
+	pub project: &'a str,
+	/// The environment's name.
+	pub environment: &'a str,
+	/// The route under the app's `/auth/operator/`, a segment at a time,
+	/// such as `["accounts", "<id>", "disable"]`.
+	pub segments: &'a [&'a str],
+	/// The query, such as `q` for a search.
+	pub query: &'a [(&'a str, &'a str)],
+	/// Whether it changes anything: a `POST` rather than a `GET`.
+	pub change: bool,
+	/// What a change sends, as JSON.
+	pub body: Option<&'a serde_json::Value>,
+}
+
+/// `token` as an `Authorization` header, which no log or error shows.
+fn bearer(token: &Secret) -> Result<ureq::http::HeaderValue> {
+	let mut authorization =
+		ureq::http::HeaderValue::from_str(&format!("Bearer {}", token.expose())).map_err(|_| {
+			anyhow::anyhow!(
+				"Invalid cloud credential. Run `lk cloud login` or check LEPTOSKIT_CLOUD_TOKEN."
+			)
+		})?;
+	authorization.set_sensitive(true);
+	Ok(authorization)
 }
 
 macro_rules! operations {

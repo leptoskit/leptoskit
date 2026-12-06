@@ -1,0 +1,5 @@
+---
+source: crates/leptoskit_cli/src/cloud/tests.rs
+expression: "format_human(&args.command, &result)"
+---
+Disabled 00000000-0000-4000-8000-000000000001 until 2027-01-31. They're signed out everywhere.
