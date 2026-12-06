@@ -58,6 +58,10 @@ private struct WidgetExtras: Decodable {
     let italic: Bool?
     let fontFamily: WidgetFontFamily?
     let lineHeight: WidgetLineHeight?
+    let direction: String?
+    let borderWidths: WidgetBorderWidths?
+    let spans: [WidgetTextSpan]?
+    let selectOptions: [WidgetSelectOption]?
     let keyboard: String?
     let readOnly: Bool?
     let maxLength: Int?
@@ -75,6 +79,7 @@ private struct BinaryReader {
         "regular", "medium", "semibold", "bold", "thin", "extra_light", "light", "extra_bold", "black"
     ]
     private static let textAligns = ["start", "center", "end"]
+    private static let directions = ["Ltr", "Rtl"]
     private let bytes: UnsafeRawBufferPointer
     private var offset = 0
     var atEnd: Bool { offset == bytes.count }
@@ -90,6 +95,10 @@ private struct BinaryReader {
     }
 
     mutating func uint8() throws -> UInt8 { try take(1)[0] }
+
+    mutating func uint16() throws -> UInt16 {
+        UInt16(littleEndian: try take(2).loadUnaligned(as: UInt16.self))
+    }
 
     mutating func uint32() throws -> UInt32 {
         UInt32(littleEndian: try take(4).loadUnaligned(as: UInt32.self))
@@ -170,24 +179,73 @@ private struct BinaryReader {
         let textAlign = has(16) ? try choice(Self.textAligns) : nil
         let transform = has(17) ? try self.transform() : nil
         let animation = has(18) ? try self.animation() : nil
+        let direction = has(19) ? try choice(Self.directions) : nil
+        let italic = has(20) ? try uint8() != 0 : nil
+        let lineHeight = has(21) ? try self.lineHeight() : nil
+        let fontFamily = has(22) ? try self.fontFamily() : nil
+        let checked = has(23) ? try uint8() != 0 : nil
+        let running = has(24) ? try uint8() != 0 : nil
+        let borderWidths = has(25) ? try self.borderWidths() : nil
+        let spans = has(26) ? try self.spans() : nil
         let extras = has(31) ? try extras() : nil
 
         return WidgetProps(
             id: extras?.id, text: text, source: source, placeholder: placeholder,
             autocomplete: extras?.autocomplete, value: value,
-            checked: extras?.checked, slider: extras?.slider, progress: extras?.progress,
-            running: extras?.running, focused: extras?.focused, focusRequest: extras?.focusRequest,
+            checked: checked ?? extras?.checked, slider: extras?.slider, progress: extras?.progress,
+            running: running ?? extras?.running, focused: extras?.focused, focusRequest: extras?.focusRequest,
             accessibilityLabel: accessibilityLabel, color: color, background: background,
             enabled: enabled, hidden: hidden, clip: clip, cornerRadius: cornerRadius,
-            borderWidth: borderWidth, borderColor: borderColor, opacity: opacity,
-            fontSize: fontSize, fontWeight: fontWeight, italic: extras?.italic, fontFamily: extras?.fontFamily,
-            lineHeight: extras?.lineHeight, textAlign: textAlign,
-            drawing: extras?.drawing, aria: extras?.aria, scrollOffset: extras?.scrollOffset,
-            transform: transform, animation: animation, scene3d: extras?.scene3d, video: extras?.video,
-            camera: extras?.camera, map: extras?.map, livePhoto: extras?.livePhoto,
-            keyboard: extras?.keyboard, readOnly: extras?.readOnly, maxLength: extras?.maxLength,
-            capitalize: extras?.capitalize, autocorrect: extras?.autocorrect, submitLabel: extras?.submitLabel,
-            overlay: extras?.overlay, extra: extras?.extra)
+            borderWidth: borderWidth, borderWidths: borderWidths ?? extras?.borderWidths,
+            borderColor: borderColor, opacity: opacity, fontSize: fontSize, fontWeight: fontWeight,
+            italic: italic ?? extras?.italic, fontFamily: fontFamily ?? extras?.fontFamily,
+            lineHeight: lineHeight ?? extras?.lineHeight, textAlign: textAlign,
+            direction: direction ?? extras?.direction, spans: spans ?? extras?.spans,
+            selectOptions: extras?.selectOptions, drawing: extras?.drawing, aria: extras?.aria,
+            scrollOffset: extras?.scrollOffset, transform: transform, animation: animation,
+            scene3d: extras?.scene3d, video: extras?.video, camera: extras?.camera, map: extras?.map,
+            livePhoto: extras?.livePhoto, keyboard: extras?.keyboard, readOnly: extras?.readOnly,
+            maxLength: extras?.maxLength, capitalize: extras?.capitalize, autocorrect: extras?.autocorrect,
+            submitLabel: extras?.submitLabel, overlay: extras?.overlay, extra: extras?.extra)
+    }
+
+    private mutating func lineHeight() throws -> WidgetLineHeight {
+        switch try uint8() {
+        case 0: return WidgetLineHeight(relative: try float(), fixed: nil)
+        case 1: return WidgetLineHeight(relative: nil, fixed: try float())
+        default: throw malformed
+        }
+    }
+
+    private mutating func fontFamily() throws -> WidgetFontFamily {
+        switch try uint8() {
+        case 0: return .system
+        case 1: return .declared(try uint32())
+        default: throw malformed
+        }
+    }
+
+    private mutating func borderWidths() throws -> WidgetBorderWidths {
+        WidgetBorderWidths(top: try float(), right: try float(), bottom: try float(), left: try float())
+    }
+
+    private mutating func spans() throws -> [WidgetTextSpan] {
+        let count = Int(try uint16())
+        var list: [WidgetTextSpan] = []
+        list.reserveCapacity(min(count, (bytes.count - offset) / 5))
+
+        for _ in 0..<count {
+            let text = try string()
+            let flags = try uint8()
+            let color = flags & 1 != 0 ? try uint32() : nil
+            let background = flags & 2 != 0 ? try uint32() : nil
+            let fontWeight = flags & 4 != 0 ? try choice(Self.fontWeights) : nil
+            let italic = flags & 8 != 0 ? try uint8() != 0 : nil
+            list.append(WidgetTextSpan(
+                text: text, color: color, background: background, fontWeight: fontWeight, italic: italic))
+        }
+
+        return list
     }
 
     private mutating func transform() throws -> WidgetTransform {

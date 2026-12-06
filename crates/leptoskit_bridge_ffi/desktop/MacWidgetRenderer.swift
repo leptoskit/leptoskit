@@ -302,7 +302,7 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
         let widget: NSView
         switch item.kind {
         case "view", "View", "form", "Form", "hidden_input", "HiddenInput",
-            "select", "Select", "file_input", "FileInput", "color_picker", "ColorPicker":
+            "file_input", "FileInput":
             widget = FlippedView()
         case "modal", "Modal": widget = overlay(.sheet, item.id)
         case "popover", "Popover": widget = overlay(.popover, item.id)
@@ -333,7 +333,13 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
             }
         case "text_area", "TextArea":
             let area = MacTextArea()
-            area.onChange = { [weak self] value in self?.event(item.id, 1, value) }
+            area.onChange = { [weak self, weak area] value in
+                guard let self, let area else { return }
+                self.event(item.id, 1, value)
+                if let expected = self.properties[item.id]?.value, area.text.string != expected {
+                    area.text.string = expected
+                }
+            }
             area.onFocus = { [weak self] focused in self?.event(item.id, focused ? 3 : 4) }
             widget = area
         case "scroll_view", "ScrollView":
@@ -394,7 +400,7 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
             (widget as? NativeVideoView)?.show(player: item.props.video)
             (widget as? NativeCameraView)?.show(session: item.props.camera)
             (widget as? NativeMapView)?.show(session: item.props.map)
-        (widget as? NativeLivePhotoView)?.show(session: item.props.livePhoto)
+            (widget as? NativeLivePhotoView)?.show(session: item.props.livePhoto)
         }
 
         if let item = change.updateLayout, let widget = widgets[item.id] {
@@ -409,6 +415,7 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
                 widget.frame = CGRect(
                     x: item.offsetX, y: item.offsetY, width: item.width, height: item.height
                 )
+                if let layer = widget.layer { MacWidgetStyle.relayoutEdgeBorders(on: layer) }
             }
         }
 
@@ -501,6 +508,10 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
             }
 
             event(id, 1, value)
+
+            if let expected = properties[id]?.value, field.stringValue != expected {
+                field.stringValue = expected
+            }
         }
     }
 
@@ -545,16 +556,21 @@ enum MacWidgetStyle {
     private static let defaultFontSize: CGFloat = 14
     private static let greenShift: UInt32 = 16
     private static let blueShift: UInt32 = 8
+    private static let borderNames = ["lk.border.t", "lk.border.r", "lk.border.b", "lk.border.l"]
 
     static func apply(_ props: WidgetProps, to widget: NSView) throws {
         widget.setAccessibilityLabel(props.accessibilityLabel)
         widget.setAccessibilityIdentifier(props.accessibilityLabel)
+        if let direction = props.direction {
+            widget.userInterfaceLayoutDirection = direction == "Rtl" ? .rightToLeft : .leftToRight
+        }
         widget.wantsLayer = true
         applyLayer(props, to: widget)
         widget.isHidden = props.hidden ?? false
         widget.alphaValue = props.opacity ?? 1
         applyText(props, to: widget)
         MacControlStyle.apply(props, to: widget)
+        applyAria(props, to: widget)
 
         if let image = widget as? NativeRiveImageView {
             image.imageScaling = .scaleProportionallyUpOrDown
@@ -562,6 +578,60 @@ enum MacWidgetStyle {
         } else if let image = widget as? NSImageView { try applyImage(props.source, to: image) }
 
         if let vector = widget as? MacVectorView { vector.apply(props) }
+    }
+
+    private static func applyAria(_ props: WidgetProps, to widget: NSView) {
+        guard let aria = props.aria else { return }
+
+        if let hidden = aria.ariaHidden { widget.setAccessibilityElement(!hidden) }
+
+        if let desc = aria.ariaDescription { widget.setAccessibilityHelp(desc) }
+
+        if let val = aria.resolvedValueText { widget.setAccessibilityValue(val) }
+
+        if let role = ariaRole(aria.role) { widget.setAccessibilityRole(role) }
+
+        if let roleDesc = aria.ariaRoleDescription { widget.setAccessibilityRoleDescription(roleDesc) }
+
+        if aria.ariaSelected == true || aria.ariaChecked == "true" || aria.ariaPressed == "true" {
+            widget.setAccessibilitySelected(true)
+        } else if aria.ariaSelected == false {
+            widget.setAccessibilitySelected(false)
+        }
+
+        if let live = aria.ariaLive, live == "polite" || live == "assertive",
+           let text = aria.ariaLiveText, !text.isEmpty, let window = widget.window {
+            let priority: NSAccessibilityPriorityLevel = live == "assertive" ? .high : .medium
+            NSAccessibility.post(
+                element: window,
+                notification: .announcementRequested,
+                userInfo: [.announcement: text, .priority: priority.rawValue])
+        }
+    }
+
+    private static func ariaRole(_ name: String?) -> NSAccessibility.Role? {
+        switch name {
+        case "button": .button
+        case "link": .link
+        case "img": .image
+        case "checkbox": .checkBox
+        case "radio": .radioButton
+        case "slider": .slider
+        case "progressbar": .progressIndicator
+        case "dialog", "alertdialog": .sheet
+        case "group", "region", "form", "main", "navigation", "banner", "contentinfo": .group
+        case "list": .list
+        case "row": .row
+        case "table", "grid": .table
+        case "tablist": .tabGroup
+        case "toolbar": .toolbar
+        case "menu", "menubar": .menu
+        case "menuitem", "menuitemcheckbox", "menuitemradio": .menuItem
+        case "textbox", "searchbox": .textField
+        case "heading": .staticText
+        case "none", "presentation": .unknown
+        default: nil
+        }
     }
 
     private static func applyLayer(_ props: WidgetProps, to widget: NSView) {
@@ -573,8 +643,66 @@ enum MacWidgetStyle {
     }
 
     private static func applyBorder(_ props: WidgetProps, to widget: NSView) {
-        widget.layer?.borderWidth = props.borderWidth ?? 0
-        widget.layer?.borderColor = props.borderColor.map(color)?.cgColor
+        guard let layer = widget.layer else { return }
+        let borderColor = props.borderColor.map(color)?.cgColor
+
+        if let widths = props.borderWidths, !widths.isUniform {
+            layer.borderWidth = 0
+            updateEdgeBorders(
+                on: layer, edges: [widths.top, widths.right, widths.bottom, widths.left], color: borderColor)
+            return
+        }
+
+        layer.sublayers?.filter { $0.name.map(borderNames.contains) == true }.forEach { $0.removeFromSuperlayer() }
+        layer.borderWidth = props.borderWidths?.top ?? props.borderWidth ?? 0
+        layer.borderColor = borderColor
+    }
+
+    private static func updateEdgeBorders(on layer: CALayer, edges: [CGFloat], color: CGColor?) {
+        let size = layer.bounds.size
+        let frames = [
+            CGRect(x: 0, y: 0, width: size.width, height: edges[0]),
+            CGRect(x: max(0, size.width - edges[1]), y: 0, width: edges[1], height: size.height),
+            CGRect(x: 0, y: max(0, size.height - edges[2]), width: size.width, height: edges[2]),
+            CGRect(x: 0, y: 0, width: edges[3], height: size.height)
+        ]
+
+        for (index, name) in borderNames.enumerated() {
+            let existing = layer.sublayers?.first { $0.name == name }
+
+            guard edges[index] > 0 else {
+                existing?.removeFromSuperlayer()
+                continue
+            }
+
+            let edge = existing ?? {
+                let sub = CALayer()
+                sub.name = name
+                layer.addSublayer(sub)
+                return sub
+            }()
+            edge.backgroundColor = color
+            edge.frame = frames[index]
+        }
+    }
+
+    static func relayoutEdgeBorders(on layer: CALayer) {
+        guard let subs = layer.sublayers else { return }
+        let size = layer.bounds.size
+
+        for sub in subs {
+            switch sub.name {
+            case "lk.border.t": sub.frame = CGRect(x: 0, y: 0, width: size.width, height: sub.frame.height)
+            case "lk.border.r":
+                sub.frame = CGRect(
+                    x: max(0, size.width - sub.frame.width), y: 0, width: sub.frame.width, height: size.height)
+            case "lk.border.b":
+                sub.frame = CGRect(
+                    x: 0, y: max(0, size.height - sub.frame.height), width: size.width, height: sub.frame.height)
+            case "lk.border.l": sub.frame = CGRect(x: 0, y: 0, width: sub.frame.width, height: size.height)
+            default: break
+            }
+        }
     }
 
     private static func applyImage(_ source: String?, to image: NSImageView) throws {
@@ -628,15 +756,23 @@ enum MacWidgetStyle {
     /// The font every text view draws in: the declared face its family,
     /// weight, and style choose, as layout measured it, else the system font.
     private static func font(_ props: WidgetProps) -> NSFont {
-        let size = props.fontSize ?? defaultFontSize
+        resolveFont(
+            size: props.fontSize ?? defaultFontSize,
+            family: props.fontFamily?.declared,
+            weightName: props.fontWeight,
+            italic: props.italic ?? false)
+    }
 
+    private static func resolveFont(
+        size: CGFloat, family: UInt32?, weightName: String?, italic: Bool
+    ) -> NSFont {
         if let declared = NativeFonts.font(
-            family: props.fontFamily?.declared, weight: props.fontWeight, italic: props.italic ?? false, size: size
+            family: family, weight: weightName, italic: italic, size: size
         ) {
             return declared as NSFont
         }
 
-        let weight: NSFont.Weight = switch props.fontWeight {
+        let weight: NSFont.Weight = switch weightName {
         case "thin": .ultraLight
         case "extra_light": .thin
         case "light": .light
@@ -648,34 +784,49 @@ enum MacWidgetStyle {
         default: .regular
         }
 
-        return NSFont.systemFont(ofSize: size, weight: weight)
+        let base = NSFont.systemFont(ofSize: size, weight: weight)
+
+        return italic ? NSFontManager.shared.convert(base, toHaveTrait: .italicFontMask) : base
     }
 
-    private static func alignment(_ value: String?) -> NSTextAlignment {
-        switch value {
+    private static func alignment(_ props: WidgetProps) -> NSTextAlignment {
+        switch props.textAlign {
         case "center": .center
-        case "end": .right
-        default: .natural
+        case "end": props.isRtl ? .left : .right
+        case "start": props.isRtl ? .right : .left
+        default: props.isRtl ? .right : .natural
         }
     }
 
     private static func applyText(_ props: WidgetProps, to widget: NSView) {
-        if let button = widget as? NSButton { applyButton(props, to: button) }
+        if let button = widget as? NSButton, !(button is MacSelectButton) {
+            applyButton(props, to: button)
+        }
 
         if let field = widget as? NSTextField { applyField(props, to: field) }
 
         if let area = widget as? MacTextArea {
             area.apply(
                 props, font: font(props), color: props.color.map(color) ?? .labelColor,
-                alignment: alignment(props.textAlign))
+                alignment: alignment(props))
         }
 
         if let label = widget as? TextLabel {
             let font = font(props)
+            let size = props.fontSize ?? defaultFontSize
+            let family = props.fontFamily?.declared
             label.update(
                 text: props.text ?? "", font: font,
-                color: props.color.map(color) ?? .labelColor, alignment: alignment(props.textAlign),
-                lineHeight: props.lineHeight?.points(fontSize: font.pointSize)
+                color: props.color.map(color) ?? .labelColor, alignment: alignment(props),
+                lineHeight: props.lineHeight?.points(fontSize: font.pointSize),
+                spans: props.spans,
+                spanFont: { span in
+                    resolveFont(
+                        size: size, family: family,
+                        weightName: span.fontWeight ?? props.fontWeight,
+                        italic: span.italic ?? props.italic ?? false)
+                },
+                spanColor: { color($0) }
             )
         }
     }
@@ -700,7 +851,7 @@ enum MacWidgetStyle {
         field.contentType = contentType(props.textContent)
         field.font = font(props)
         field.textColor = props.color.map(color) ?? .labelColor
-        field.alignment = alignment(props.textAlign)
+        field.alignment = alignment(props)
         field.isEnabled = props.enabled ?? true
         // A field the app paints draws none of its own chrome: no bezel, no
         // fill and no border inside the app's frame, as `MacTextArea` does.

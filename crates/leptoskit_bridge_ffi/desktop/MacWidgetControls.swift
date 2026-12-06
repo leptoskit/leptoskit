@@ -5,6 +5,11 @@ final class MacChoiceButton: NSButton {
     var radio = false
 }
 
+/// Native macOS pop-up dropdown button for `Select` widgets.
+final class MacSelectButton: NSPopUpButton {
+    var optionValues: [String] = []
+}
+
 /// Keyboard and accessibility increments use the guest's step grid.
 final class MacValueSlider: NSSlider {
     var state = WidgetSlider.initial
@@ -140,6 +145,16 @@ extension MacWidgetRenderer {
             let control = MacValueSlider(value: 0, minValue: 0, maxValue: 1, target: self, action: #selector(slid(_:)))
             control.isContinuous = true
             return control
+        case "select", "Select":
+            let control = MacSelectButton(frame: .zero, pullsDown: false)
+            control.target = self
+            control.action = #selector(selectedOption(_:))
+            return control
+        case "color_picker", "ColorPicker":
+            let control = NSColorWell()
+            control.target = self
+            control.action = #selector(pickedColor(_:))
+            return control
         case "linear_progress_indicator", "LinearProgressIndicator", "activity_indicator", "ActivityIndicator":
             let control = NSProgressIndicator()
             control.style = ["activity_indicator", "ActivityIndicator"].contains(item.kind) ? .spinning : .bar
@@ -147,6 +162,21 @@ extension MacWidgetRenderer {
         default:
             throw NativeAppError(message: "Unsupported native widget: \(item.kind ?? "missing kind")")
         }
+    }
+
+    @objc private func selectedOption(_ control: MacSelectButton) {
+        guard let id = node(control) else { return }
+        let idx = control.indexOfSelectedItem
+
+        guard idx >= 0, idx < control.optionValues.count else { return }
+        event(id, 1, control.optionValues[idx])
+
+        if let props = properties[id] { MacControlStyle.apply(props, to: control) }
+    }
+
+    @objc private func pickedColor(_ control: NSColorWell) {
+        guard let id = node(control) else { return }
+        event(id, 1, MacControlStyle.formatHexColor(control.color))
     }
 
     @objc private func toggled(_ control: NSControl) {
@@ -189,6 +219,25 @@ enum MacControlStyle {
             control.isBordered = false
         }
 
+        if let control = widget as? MacSelectButton {
+            let options = props.selectOptions ?? []
+            control.optionValues = options.map(\.value)
+            control.removeAllItems()
+
+            for option in options {
+                control.addItem(withTitle: option.label)
+                control.lastItem?.isEnabled = option.disabled != true
+            }
+
+            if let selected = props.value, let idx = control.optionValues.firstIndex(of: selected) {
+                control.selectItem(at: idx)
+            }
+        }
+
+        if let well = widget as? NSColorWell, let hex = props.value, let parsed = parseHexColor(hex) {
+            well.color = parsed
+        }
+
         if let control = widget as? NSSlider {
             let state = props.slider ?? .initial
             (control as? MacValueSlider)?.state = state
@@ -196,7 +245,8 @@ enum MacControlStyle {
             control.minValue = state.min
             control.maxValue = state.max
             control.doubleValue = state.value
-            control.setAccessibilityValue(NSNumber(value: (props.slider ?? .initial).value))
+            control.setAccessibilityValue(
+                props.aria?.resolvedValueText ?? NSNumber(value: (props.slider ?? .initial).value))
         }
 
         if let control = widget as? NSProgressIndicator {
@@ -218,5 +268,27 @@ enum MacControlStyle {
                 }
             }
         }
+    }
+
+    static func parseHexColor(_ hex: String) -> NSColor? {
+        let cleaned = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
+
+        guard cleaned.count == 6, let rgb = UInt32(cleaned, radix: 16) else { return nil }
+
+        return NSColor(
+            srgbRed: CGFloat((rgb >> 16) & 255) / 255,
+            green: CGFloat((rgb >> 8) & 255) / 255,
+            blue: CGFloat(rgb & 255) / 255,
+            alpha: 1
+        )
+    }
+
+    static func formatHexColor(_ color: NSColor) -> String {
+        let srgb = color.usingColorSpace(.sRGB) ?? color
+        let rVal = Int(max(0, min(255, (srgb.redComponent * 255).rounded())))
+        let gVal = Int(max(0, min(255, (srgb.greenComponent * 255).rounded())))
+        let bVal = Int(max(0, min(255, (srgb.blueComponent * 255).rounded())))
+
+        return String(format: "#%02x%02x%02x", rVal, gVal, bVal)
     }
 }

@@ -27,6 +27,7 @@ struct WidgetProps: Decodable {
     let clip: Bool?
     let cornerRadius: CGFloat?
     let borderWidth: CGFloat?
+    let borderWidths: WidgetBorderWidths?
     let borderColor: UInt32?
     let opacity: CGFloat?
     let fontSize: CGFloat?
@@ -37,6 +38,12 @@ struct WidgetProps: Decodable {
     let fontFamily: WidgetFontFamily?
     let lineHeight: WidgetLineHeight?
     let textAlign: String?
+    /// Layout and text writing direction: `"Ltr"` or `"Rtl"`.
+    let direction: String?
+    /// Inline styled text runs on `Text` / `RichText`.
+    let spans: [WidgetTextSpan]?
+    /// Options for a native `Select` picker.
+    let selectOptions: [WidgetSelectOption]?
     let drawing: VectorDrawing?
     let aria: WidgetAria?
     let scrollOffset: ScrollOffset?
@@ -71,6 +78,33 @@ struct WidgetProps: Decodable {
     let extra: WidgetExtraProps?
 }
 
+/// Per-edge border widths, matching `BorderWidths`.
+struct WidgetBorderWidths: Decodable, Equatable {
+    let top: CGFloat
+    let right: CGFloat
+    let bottom: CGFloat
+    let left: CGFloat
+
+    var isUniform: Bool { top == right && right == bottom && bottom == left }
+    var any: Bool { top > 0 || right > 0 || bottom > 0 || left > 0 }
+}
+
+/// One inline styled run of text, matching `TextSpan`.
+struct WidgetTextSpan: Decodable, Equatable {
+    let text: String
+    let color: UInt32?
+    let background: UInt32?
+    let fontWeight: String?
+    let italic: Bool?
+}
+
+/// One selectable option for a native `Select` widget.
+struct WidgetSelectOption: Decodable, Equatable {
+    let value: String
+    let label: String
+    let disabled: Bool?
+}
+
 /// The named properties of `NativeProps::extra` that hosts act on. Each value
 /// arrives tagged with its type, as `{"Str":"drawn"}`.
 struct WidgetExtraProps: Decodable, Equatable {
@@ -103,7 +137,12 @@ extension WidgetProps {
 
     /// Whether the app paints the control's background, border, or corners,
     /// which replace a field's or button's own chrome: `NativeProps::is_custom_drawn`.
-    var isCustomDrawn: Bool { background != nil || borderWidth != nil || cornerRadius != nil }
+    var isCustomDrawn: Bool {
+        background != nil || borderWidth != nil || borderWidths?.any == true || cornerRadius != nil
+    }
+
+    /// Whether layout and writing direction are right-to-left.
+    var isRtl: Bool { direction == "Rtl" }
 
     /// The first `autocomplete` token password managers read on every platform.
     var textContent: TextContent? {
@@ -133,9 +172,32 @@ enum TextContent: String {
     case newPassword = "new-password"
 }
 
-struct WidgetAria: Decodable {
+struct WidgetAria: Decodable, Equatable {
+    let role: String?
+    let ariaLevel: UInt32?
     let ariaHidden: Bool?
+    let ariaLive: String?
+    let ariaLiveText: String?
+    let ariaExpanded: Bool?
+    let ariaSelected: Bool?
+    let ariaChecked: String?
+    let ariaPressed: String?
+    let ariaBusy: Bool?
+    let ariaInvalid: String?
+    let ariaRequired: Bool?
+    let ariaReadOnly: Bool?
+    let ariaModal: Bool?
+    let ariaCurrent: String?
+    let ariaPosInSet: UInt32?
+    let ariaSetSize: UInt32?
+    let ariaDescription: String?
+    let ariaRoleDescription: String?
+    let ariaValueText: String?
     let valueText: String?
+    let tabIndex: Int32?
+
+    /// Rust serializes `aria_value_text`; keep `valueText` for legacy fixtures.
+    var resolvedValueText: String? { ariaValueText ?? valueText }
 }
 
 /// Where a scroll view's content is scrolled to, in points, as `Element::scroll_offset` sets it.

@@ -143,24 +143,50 @@
           "background": 4294967040,
           "border_color": 128,
           "border_width": 1.0,
+          "border_widths": {
+            "bottom": 3.0,
+            "left": 4.0,
+            "right": 2.0,
+            "top": 1.0
+          },
           "checked": true,
           "clip": true,
           "color": 287454207,
           "corner_radius": 8.5,
+          "direction": "Rtl",
           "enabled": false,
+          "font_family": {
+            "declared": 2
+          },
           "font_size": 13.0,
           "font_weight": "semibold",
           "hidden": true,
           "id": "card-7",
           "italic": true,
+          "line_height": {
+            "relative": 1.5
+          },
           "opacity": 0.25,
           "placeholder": "Search",
+          "running": false,
           "scroll_offset": {
             "animated": true,
             "x": 0.0,
             "y": 120.5
           },
           "source": "file:///image.png",
+          "spans": [
+            {
+              "color": 573785343,
+              "font_weight": "bold",
+              "text": "Card "
+            },
+            {
+              "background": 4293787903,
+              "italic": true,
+              "text": "7"
+            }
+          ],
           "text": "Card 7 — ✓",
           "text_align": "end",
           "transform": {

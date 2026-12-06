@@ -1,15 +1,26 @@
 package dev.leptoskit.mobile
 
 import android.content.res.ColorStateList
+import android.graphics.Canvas
+import android.graphics.ColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PixelFormat
 import android.graphics.RectF
+import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.text.InputFilter
 import android.text.InputType
+import android.text.Spannable
+import android.text.SpannableStringBuilder
+import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 import android.view.Gravity
 import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.CompoundButton
@@ -52,6 +63,10 @@ internal class NativeWidgetProps(
         val description = props.accessibilityLabel
 
         if (widget.contentDescription?.toString() != description) widget.contentDescription = description
+        if (props.direction != null) {
+            val dir = if (props.isRtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            if (widget.layoutDirection != dir) widget.layoutDirection = dir
+        }
         val enabled = props.enabled ?: true
 
         if (widget.isEnabled != enabled) widget.isEnabled = enabled
@@ -78,12 +93,17 @@ internal class NativeWidgetProps(
         // A button without paint of its own keeps a platform pressed ripple;
         // painted buttons show their `active:` styles or the shared dim.
         if (widget is PressButton) {
-            val painted = props.background != null || props.borderWidth != null || props.cornerRadius != null
+            val painted =
+                props.background != null ||
+                    props.borderWidth != null ||
+                    props.borderWidths?.any == true ||
+                    props.cornerRadius != null
             widget.foreground = if (painted) null else widget.ripple
         }
 
         if (widget is TextView) applyText(widget, props)
         applyControl(widget, props)
+        applyAria(widget, props)
 
         if (widget is NativeRiveImage) {
             widget.scaleType = ImageView.ScaleType.FIT_CENTER
@@ -100,6 +120,74 @@ internal class NativeWidgetProps(
         if (widget is NativeVectorView) applyVector(widget, props)
     }
 
+    /** Maps WAI-ARIA roles, states, live regions, and hints to Android accessibility APIs. */
+    private fun applyAria(
+        widget: View,
+        props: WidgetProps,
+    ) {
+        val aria = props.rest?.optJSONObject("aria") ?: return
+        if (aria.has("aria_hidden")) {
+            widget.importantForAccessibility =
+                if (aria.optBoolean("aria_hidden", false)) {
+                    View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                } else {
+                    View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                }
+        }
+        when (aria.optString("aria_live")) {
+            "polite" -> widget.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            "assertive" -> widget.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE
+            "off" -> widget.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_NONE
+        }
+        val valueText = aria.takeUnless { it.isNull("aria_value_text") }?.optString("aria_value_text")
+        if (valueText != null && android.os.Build.VERSION.SDK_INT >= 30) {
+            widget.stateDescription = valueText
+        }
+        val role = aria.takeUnless { it.isNull("role") }?.optString("role")
+        val hasSelected = aria.has("aria_selected")
+        val selected = aria.optBoolean("aria_selected", false)
+        val checked = aria.takeUnless { it.isNull("aria_checked") }?.optString("aria_checked")
+        val invalid = aria.takeUnless { it.isNull("aria_invalid") }?.optString("aria_invalid")
+        val desc = aria.takeUnless { it.isNull("aria_description") }?.optString("aria_description")
+        val roleDesc = aria.takeUnless { it.isNull("aria_role_description") }?.optString("aria_role_description")
+        val posInSet = if (aria.has("aria_pos_in_set")) aria.optInt("aria_pos_in_set") else null
+        val setSize = if (aria.has("aria_set_size")) aria.optInt("aria_set_size") else null
+
+        if (role != null || hasSelected || checked != null || invalid != null || desc != null || roleDesc != null || posInSet != null) {
+            widget.accessibilityDelegate =
+                object : View.AccessibilityDelegate() {
+                    override fun onInitializeAccessibilityNodeInfo(
+                        host: View,
+                        info: AccessibilityNodeInfo,
+                    ) {
+                        super.onInitializeAccessibilityNodeInfo(host, info)
+                        if (role == "heading" && android.os.Build.VERSION.SDK_INT >= 28) info.isHeading = true
+                        when (role) {
+                            "button" -> info.className = Button::class.java.name
+                            "checkbox" -> info.className = android.widget.CheckBox::class.java.name
+                            "radio" -> info.className = android.widget.RadioButton::class.java.name
+                            "switch" -> info.className = Switch::class.java.name
+                            "slider" -> info.className = android.widget.SeekBar::class.java.name
+                            "progressbar" -> info.className = ProgressBar::class.java.name
+                            "textbox", "searchbox" -> info.className = EditText::class.java.name
+                        }
+                        if (hasSelected) info.isSelected = selected
+                        if (checked != null) {
+                            info.isCheckable = true
+                            info.isChecked = checked == "true"
+                        }
+                        if (invalid != null && invalid != "false") info.isContentInvalid = true
+                        if (desc != null && android.os.Build.VERSION.SDK_INT >= 26) info.hintText = desc
+                        if (roleDesc != null) info.extras.putCharSequence("AccessibilityNodeInfo.roleDescription", roleDesc)
+                        if (posInSet != null && setSize != null) {
+                            info.collectionItemInfo =
+                                AccessibilityNodeInfo.CollectionItemInfo.obtain(posInSet - 1, 1, 0, 1, false, selected)
+                        }
+                    }
+                }
+        }
+    }
+
     private fun applyControl(
         widget: View,
         props: WidgetProps,
@@ -108,7 +196,7 @@ internal class NativeWidgetProps(
         val tint = ColorStateList.valueOf(props.color?.let(NativeWidgetColor::argb) ?: 0xff2563eb.toInt())
         when (widget) {
             is CompoundButton -> {
-                widget.isChecked = rest?.optBoolean("checked") ?: false
+                widget.isChecked = props.checked ?: false
                 val dark =
                     widget.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
                         android.content.res.Configuration.UI_MODE_NIGHT_YES
@@ -124,6 +212,10 @@ internal class NativeWidgetProps(
                 } else {
                     widget.buttonTintList = checkedTint
                 }
+            }
+
+            is NativeSelectSpinner -> {
+                widget.applyOptions(props)
             }
 
             is NativeSlider -> {
@@ -149,7 +241,7 @@ internal class NativeWidgetProps(
                 widget.progressTintList = tint
                 widget.indeterminateTintList = tint
 
-                if (rest?.optBoolean("running", true) == false) widget.visibility = View.INVISIBLE
+                if (props.running == false) widget.visibility = View.INVISIBLE
             }
         }
     }
@@ -164,12 +256,25 @@ internal class NativeWidgetProps(
         props: WidgetProps,
         clip: Boolean,
     ) {
+        val scale = density()
+        val widths = props.borderWidths
+        val uniformStroke = ((widths?.takeIf { it.isUniform }?.top ?: props.borderWidth ?: 0.0) * scale).toInt()
+        val edges =
+            widths?.takeUnless { it.isUniform }?.let {
+                EdgeStroke(
+                    (it.top * scale).toFloat(),
+                    (it.right * scale).toFloat(),
+                    (it.bottom * scale).toFloat(),
+                    (it.left * scale).toFloat(),
+                )
+            }
         val backdrop =
             Backdrop(
                 color = props.background?.let(NativeWidgetColor::argb) ?: android.graphics.Color.TRANSPARENT,
-                radius = (props.cornerRadius ?: 0.0).toFloat() * density(),
-                strokeWidth = ((props.borderWidth ?: 0.0) * density()).toInt(),
+                radius = (props.cornerRadius ?: 0.0).toFloat() * scale,
+                strokeWidth = if (edges != null) 0 else uniformStroke,
                 strokeColor = props.borderColor?.let(NativeWidgetColor::argb) ?: 0,
+                edges = edges,
             )
 
         if (backdrops[widget] == backdrop) return
@@ -178,6 +283,8 @@ internal class NativeWidgetProps(
         widget.background =
             if (!backdrop.draws && !clip) {
                 null
+            } else if (edges != null) {
+                PerEdgeBorderDrawable(backdrop.color, backdrop.radius, backdrop.strokeColor, edges)
             } else {
                 (widget.background as? GradientDrawable ?: GradientDrawable()).apply {
                     setColor(backdrop.color)
@@ -194,14 +301,65 @@ internal class NativeWidgetProps(
             ?.optJSONObject("focus_ring")
             ?.optString("Str") == "drawn"
 
+    private data class EdgeStroke(
+        val top: Float,
+        val right: Float,
+        val bottom: Float,
+        val left: Float,
+    ) {
+        val any get() = top > 0f || right > 0f || bottom > 0f || left > 0f
+    }
+
+    /** Draws a background fill plus independent per-edge border strokes. */
+    private class PerEdgeBorderDrawable(
+        fillColor: Int,
+        private val radius: Float,
+        strokeColor: Int,
+        private val edges: EdgeStroke,
+    ) : Drawable() {
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fillColor; style = Paint.Style.FILL }
+        private val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = strokeColor; style = Paint.Style.FILL }
+        private val rect = RectF()
+
+        override fun draw(canvas: Canvas) {
+            rect.set(bounds)
+            if (fillPaint.color != android.graphics.Color.TRANSPARENT) {
+                if (radius > 0f) canvas.drawRoundRect(rect, radius, radius, fillPaint) else canvas.drawRect(rect, fillPaint)
+            }
+            if (edges.top > 0f) canvas.drawRect(rect.left, rect.top, rect.right, rect.top + edges.top, edgePaint)
+            if (edges.right > 0f) canvas.drawRect(rect.right - edges.right, rect.top, rect.right, rect.bottom, edgePaint)
+            if (edges.bottom > 0f) canvas.drawRect(rect.left, rect.bottom - edges.bottom, rect.right, rect.bottom, edgePaint)
+            if (edges.left > 0f) canvas.drawRect(rect.left, rect.top, rect.left + edges.left, rect.bottom, edgePaint)
+        }
+
+        override fun setAlpha(alpha: Int) {
+            fillPaint.alpha = alpha
+            edgePaint.alpha = alpha
+        }
+
+        override fun setColorFilter(colorFilter: ColorFilter?) {
+            fillPaint.colorFilter = colorFilter
+            edgePaint.colorFilter = colorFilter
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
     /** A view's background color, corner radius and border. */
     private data class Backdrop(
         val color: Int,
         val radius: Float,
         val strokeWidth: Int,
         val strokeColor: Int,
+        val edges: EdgeStroke? = null,
     ) {
-        val draws get() = color != android.graphics.Color.TRANSPARENT || radius > 0 || strokeWidth > 0
+        val draws
+            get() =
+                color != android.graphics.Color.TRANSPARENT ||
+                    radius > 0 ||
+                    strokeWidth > 0 ||
+                    edges?.any == true
     }
 
     /** A label's size, color, weight and alignment. */
@@ -216,6 +374,7 @@ internal class NativeWidgetProps(
         /** Every line's height in pixels, or null for the font's own. */
         val lineHeight: Float?,
         val gravity: Int,
+        val spans: List<TextSpan>? = null,
     )
 
     /** A labelled drawing is an image to accessibility services; an unlabelled one is decorative. */
@@ -248,9 +407,20 @@ internal class NativeWidgetProps(
             } else {
                 props.lineHeight?.let { NativeTextLayout.lineHeight(it.toFloat(), fontSize, widget.resources.displayMetrics) }
             }
-        val retext = widget.text.toString() != value || textStyles[widget]?.lineHeight != lineHeight
+        val spans = if (widget is EditText) null else props.spans?.takeIf { it.isNotEmpty() }
+        val retext =
+            widget.text.toString() != value ||
+                textStyles[widget]?.lineHeight != lineHeight ||
+                textStyles[widget]?.spans != spans
 
-        if (retext) widget.text = ExactLineHeightSpan.lined(value, lineHeight)
+        if (retext) {
+            widget.text =
+                if (spans != null) {
+                    buildSpans(spans, lineHeight)
+                } else {
+                    ExactLineHeightSpan.lined(value, lineHeight)
+                }
+        }
         NativeTextLayout.apply(widget)
         val hint = props.placeholder
 
@@ -349,6 +519,7 @@ internal class NativeWidgetProps(
                         "start" -> Gravity.START or vertical
                         else -> unaligned
                     },
+                spans = spans,
             )
 
         if (textStyles[widget] == style) return
@@ -357,6 +528,40 @@ internal class NativeWidgetProps(
         widget.setTextColor(style.color)
         widget.typeface = NativeFonts.typeface(style.family, style.weight, style.italic)
         widget.gravity = style.gravity
+    }
+
+    private fun buildSpans(
+        spans: List<TextSpan>,
+        lineHeight: Float?,
+    ): CharSequence {
+        val builder = SpannableStringBuilder()
+        for (span in spans) {
+            val start = builder.length
+            builder.append(span.text)
+            val end = builder.length
+            span.color?.let {
+                builder.setSpan(ForegroundColorSpan(NativeWidgetColor.argb(it)), start, end, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            span.background?.let {
+                builder.setSpan(BackgroundColorSpan(NativeWidgetColor.argb(it)), start, end, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            val bold = span.fontWeight?.let { cssWeight(it) >= 600 } == true
+            val italic = span.italic == true
+            val styleFlag =
+                when {
+                    bold && italic -> Typeface.BOLD_ITALIC
+                    bold -> Typeface.BOLD
+                    italic -> Typeface.ITALIC
+                    else -> null
+                }
+            if (styleFlag != null) {
+                builder.setSpan(StyleSpan(styleFlag), start, end, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
+        if (lineHeight != null && builder.isNotEmpty()) {
+            builder.setSpan(ExactLineHeightSpan(lineHeight), 0, builder.length, Spannable.SPAN_INCLUSIVE_INCLUSIVE)
+        }
+        return builder
     }
 
     /**

@@ -30,6 +30,14 @@ internal class WidgetProps(
     val textAlign: String? = null,
     val transform: MotionTransform? = null,
     val animation: MotionAnimation? = null,
+    val direction: String? = null,
+    val italic: Boolean = false,
+    val lineHeight: Double? = null,
+    val fontFamily: Int? = null,
+    val checked: Boolean? = null,
+    val running: Boolean? = null,
+    val borderWidths: BorderWidths? = null,
+    val spans: List<TextSpan>? = null,
     val rest: JSONObject? = null,
 ) {
     /** What a text field holds, as HTML's `autocomplete`; it travels in [rest]. */
@@ -51,41 +59,10 @@ internal class WidgetProps(
     val livePhoto: Long? = rest?.takeUnless { it.isNull("live_photo") }?.getLong("live_photo")
 
     /**
-     * The height in points of every line of text, or null for the font's own;
-     * it travels in [rest] as a multiple of the font size or as points.
-     */
-    val lineHeight: Double? =
-        rest
-            ?.optJSONObject("line_height")
-            ?.let { height ->
-                when {
-                    // Text without a font size is 14 points.
-                    height.has("relative") -> height.getDouble("relative") * (fontSize ?: 14.0)
-
-                    height.has("fixed") -> height.getDouble("fixed")
-
-                    else -> null
-                }
-            }?.takeIf { it.isFinite() && it > 0 }
-
-    /**
      * The serial of a one-shot focus request, as `Element::focus_on` makes
      * it. It travels in [rest], only in the batch that makes the request.
      */
     val focusRequest: Long? = rest?.takeUnless { it.isNull("focus_request") }?.getLong("focus_request")
-
-    /**
-     * The declared family text draws in, or null for the system font; it
-     * travels in [rest] as `{"declared": n}`.
-     */
-    val fontFamily: Int? =
-        rest
-            ?.optJSONObject("font_family")
-            ?.takeIf { it.has("declared") }
-            ?.getInt("declared")
-
-    /** Whether text draws italic; it travels in [rest]. */
-    val italic: Boolean = rest?.optBoolean("italic") ?: false
 
     /** The `id` the app gave the element; it travels in [rest]. */
     val name: String? = rest?.takeUnless { it.isNull("id") }?.getString("id")
@@ -95,6 +72,15 @@ internal class WidgetProps(
 
     /** Where a scroll view's content is scrolled to; it travels in [rest]. */
     val scrollOffset: ScrollOffset? = rest?.optJSONObject("scroll_offset")?.let(ScrollOffset::fromJson)
+
+    /** Options for a native `Select` widget; it travels in [rest]. */
+    val selectOptions: List<SelectOption>? =
+        rest?.optJSONArray("select_options")?.let { array ->
+            List(array.length()) { index -> SelectOption.fromJson(array.getJSONObject(index)) }
+        }
+
+    /** Whether the layout and text writing direction is right-to-left. */
+    val isRtl: Boolean get() = direction == "Rtl"
 
     companion object {
         /** Missing and JSON-null properties are both unset. */
@@ -106,6 +92,28 @@ internal class WidgetProps(
             fun double(key: String) = if (props.isNull(key)) null else props.getDouble(key)
 
             fun boolean(key: String) = if (props.isNull(key)) null else props.getBoolean(key)
+
+            val fontSize = double("font_size")
+            val lineHeight =
+                props
+                    .optJSONObject("line_height")
+                    ?.let { height ->
+                        when {
+                            height.has("relative") -> height.getDouble("relative") * (fontSize ?: 14.0)
+                            height.has("fixed") -> height.getDouble("fixed")
+                            else -> null
+                        }
+                    }?.takeIf { it.isFinite() && it > 0 }
+            val fontFamily =
+                props
+                    .optJSONObject("font_family")
+                    ?.takeIf { it.has("declared") }
+                    ?.getInt("declared")
+            val borderWidths = props.optJSONObject("border_widths")?.let(BorderWidths::fromJson)
+            val spans =
+                props.optJSONArray("spans")?.let { array ->
+                    List(array.length()) { index -> TextSpan.fromJson(array.getJSONObject(index)) }
+                }
 
             return WidgetProps(
                 text = string("text"),
@@ -122,14 +130,79 @@ internal class WidgetProps(
                 cornerRadius = double("corner_radius"),
                 borderWidth = double("border_width"),
                 opacity = double("opacity"),
-                fontSize = double("font_size"),
+                fontSize = fontSize,
                 fontWeight = string("font_weight"),
                 textAlign = string("text_align"),
                 transform = props.optJSONObject("transform")?.let(MotionTransform::fromJson),
                 animation = props.optJSONObject("animation")?.let(MotionAnimation::fromJson),
+                direction = string("direction"),
+                italic = boolean("italic") ?: false,
+                lineHeight = lineHeight,
+                fontFamily = fontFamily,
+                checked = boolean("checked"),
+                running = boolean("running"),
+                borderWidths = borderWidths,
+                spans = spans,
                 rest = props,
             )
         }
+    }
+}
+
+/** Per-edge border widths, matching `BorderWidths`. */
+internal data class BorderWidths(
+    val top: Double,
+    val right: Double,
+    val bottom: Double,
+    val left: Double,
+) {
+    val isUniform: Boolean get() = top == right && right == bottom && bottom == left
+    val any: Boolean get() = top > 0 || right > 0 || bottom > 0 || left > 0
+
+    companion object {
+        fun fromJson(obj: JSONObject) =
+            BorderWidths(
+                obj.getDouble("top"),
+                obj.getDouble("right"),
+                obj.getDouble("bottom"),
+                obj.getDouble("left"),
+            )
+    }
+}
+
+/** One inline styled run of text, matching `TextSpan`. */
+internal data class TextSpan(
+    val text: String,
+    val color: Long? = null,
+    val background: Long? = null,
+    val fontWeight: String? = null,
+    val italic: Boolean? = null,
+) {
+    companion object {
+        fun fromJson(obj: JSONObject) =
+            TextSpan(
+                text = obj.getString("text"),
+                color = if (obj.isNull("color")) null else obj.getLong("color"),
+                background = if (obj.isNull("background")) null else obj.getLong("background"),
+                fontWeight = if (obj.isNull("font_weight")) null else obj.getString("font_weight"),
+                italic = if (obj.isNull("italic")) null else obj.getBoolean("italic"),
+            )
+    }
+}
+
+/** One selectable option for a native `Select` widget. */
+internal data class SelectOption(
+    val value: String,
+    val label: String,
+    val disabled: Boolean = false,
+) {
+    companion object {
+        fun fromJson(obj: JSONObject) =
+            SelectOption(
+                value = obj.getString("value"),
+                label = obj.getString("label"),
+                disabled = obj.optBoolean("disabled", false),
+            )
     }
 }
 
@@ -268,6 +341,7 @@ internal class RenderBatch(
         private val FONT_WEIGHTS =
             arrayOf("regular", "medium", "semibold", "bold", "thin", "extra_light", "light", "extra_bold", "black")
         private val TEXT_ALIGNS = arrayOf("start", "center", "end")
+        private val DIRECTIONS = arrayOf("Ltr", "Rtl")
 
         private fun ByteBuffer.id(): Long = int.toLong() and U32
 
@@ -328,27 +402,106 @@ internal class RenderBatch(
 
             fun color(bit: Int) = if (has(bit)) int.toLong() and U32 else null
 
+            val text = if (has(0)) string(bytes) else null
+            val source = if (has(1)) string(bytes) else null
+            val placeholder = if (has(2)) string(bytes) else null
+            val value = if (has(3)) string(bytes) else null
+            val accessibilityLabel = if (has(4)) string(bytes) else null
+            val color = color(5)
+            val background = color(6)
+            val borderColor = color(7)
+            val enabled = if (has(8)) get().toInt() != 0 else null
+            val hidden = if (has(9)) get().toInt() != 0 else null
+            val clip = if (has(10)) get().toInt() != 0 else null
+            val cornerRadius = if (has(11)) float.toDouble() else null
+            val borderWidth = if (has(12)) float.toDouble() else null
+            val opacity = if (has(13)) float.toDouble() else null
+            val fontSize = if (has(14)) float.toDouble() else null
+            val fontWeight = if (has(15)) FONT_WEIGHTS[get().toInt()] else null
+            val textAlign = if (has(16)) TEXT_ALIGNS[get().toInt()] else null
+            val transform = if (has(17)) transform() else null
+            val animation = if (has(18)) animation() else null
+            val direction = if (has(19)) DIRECTIONS[get().toInt()] else null
+            val italic = if (has(20)) get().toInt() != 0 else null
+            val lineHeight =
+                if (has(21)) {
+                    val tag = get().toInt()
+                    val v = float.toDouble()
+                    when (tag) {
+                        0 -> v * (fontSize ?: 14.0)
+                        1 -> v
+                        else -> error("Unknown line_height: $tag")
+                    }.takeIf { it.isFinite() && it > 0 }
+                } else {
+                    null
+                }
+            val fontFamily =
+                if (has(22)) {
+                    when (val tag = get().toInt()) {
+                        0 -> null
+                        1 -> int
+                        else -> error("Unknown font_family: $tag")
+                    }
+                } else {
+                    null
+                }
+            val checked = if (has(23)) get().toInt() != 0 else null
+            val running = if (has(24)) get().toInt() != 0 else null
+            val borderWidths =
+                if (has(25)) {
+                    BorderWidths(float.toDouble(), float.toDouble(), float.toDouble(), float.toDouble())
+                } else {
+                    null
+                }
+            val spans =
+                if (has(26)) {
+                    val count = short.toInt() and 0xffff
+                    require(count * 5 <= remaining()) { "Truncated spans: $count" }
+                    List(count) {
+                        val spanText = string(bytes)
+                        val flags = get().toInt() and 0xff
+                        TextSpan(
+                            text = spanText,
+                            color = if (flags and 1 != 0) int.toLong() and U32 else null,
+                            background = if (flags and 2 != 0) int.toLong() and U32 else null,
+                            fontWeight = if (flags and 4 != 0) FONT_WEIGHTS[get().toInt()] else null,
+                            italic = if (flags and 8 != 0) get().toInt() != 0 else null,
+                        )
+                    }
+                } else {
+                    null
+                }
+            val rest = if (has(31)) JSONObject(string(bytes)) else null
+
             return WidgetProps(
-                text = if (has(0)) string(bytes) else null,
-                source = if (has(1)) string(bytes) else null,
-                placeholder = if (has(2)) string(bytes) else null,
-                value = if (has(3)) string(bytes) else null,
-                accessibilityLabel = if (has(4)) string(bytes) else null,
-                color = color(5),
-                background = color(6),
-                borderColor = color(7),
-                enabled = if (has(8)) get().toInt() != 0 else null,
-                hidden = if (has(9)) get().toInt() != 0 else null,
-                clip = if (has(10)) get().toInt() != 0 else null,
-                cornerRadius = if (has(11)) float.toDouble() else null,
-                borderWidth = if (has(12)) float.toDouble() else null,
-                opacity = if (has(13)) float.toDouble() else null,
-                fontSize = if (has(14)) float.toDouble() else null,
-                fontWeight = if (has(15)) FONT_WEIGHTS[get().toInt()] else null,
-                textAlign = if (has(16)) TEXT_ALIGNS[get().toInt()] else null,
-                transform = if (has(17)) transform() else null,
-                animation = if (has(18)) animation() else null,
-                rest = if (has(31)) JSONObject(string(bytes)) else null,
+                text = text,
+                source = source,
+                placeholder = placeholder,
+                value = value,
+                accessibilityLabel = accessibilityLabel,
+                color = color,
+                background = background,
+                borderColor = borderColor,
+                enabled = enabled,
+                hidden = hidden,
+                clip = clip,
+                cornerRadius = cornerRadius,
+                borderWidth = borderWidth,
+                opacity = opacity,
+                fontSize = fontSize,
+                fontWeight = fontWeight,
+                textAlign = textAlign,
+                transform = transform,
+                animation = animation,
+                direction = direction ?: rest?.takeUnless { it.isNull("direction") }?.getString("direction"),
+                italic = italic ?: (rest?.optBoolean("italic") ?: false),
+                lineHeight = lineHeight,
+                fontFamily = fontFamily,
+                checked = checked ?: rest?.takeUnless { it.isNull("checked") }?.getBoolean("checked"),
+                running = running ?: rest?.takeUnless { it.isNull("running") }?.getBoolean("running"),
+                borderWidths = borderWidths,
+                spans = spans,
+                rest = rest,
             )
         }
 

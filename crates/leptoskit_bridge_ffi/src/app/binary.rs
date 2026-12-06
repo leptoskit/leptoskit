@@ -33,10 +33,21 @@
 //!               16 text_align u8 (0 start, 1 center, 2 end)
 //!               17 transform
 //!               18 animation
+//!               19 direction u8 (0 Ltr, 1 Rtl)
+//!               20 italic u8
+//!               21 line_height (0 relative:f32 | 1 fixed:f32)
+//!               22 font_family (0 system | 1 declared:u32)
+//!               23 checked u8
+//!               24 running u8
+//!               25 border_widths (top:f32 right:f32 bottom:f32 left:f32)
+//!               26 spans (count:u16 span{count})
 //!               31 rest str: every other set property, as the JSON object
 //!                  the JSON transaction sends for props
 //! str8        = length:u8 utf8
 //! str         = length:u32 utf8
+//! span        = text:str flags:u8 (1 color, 2 background, 4 font_weight,
+//!               8 italic) [color:u32] [background:u32] [font_weight:u8]
+//!               [italic:u8]
 //! transform   = translate_x:offset translate_y:offset scale_x:f32 scale_y:f32
 //!               rotate:f32 (clockwise degrees)
 //! offset      = points:f32 percent:f32 (of the widget's own size)
@@ -61,10 +72,14 @@
 
 use std::io;
 
+use leptoskit_native::BorderWidths;
+use leptoskit_native::FontFamily;
 use leptoskit_native::FontWeight;
+use leptoskit_native::LineHeight;
 use leptoskit_native::Mutation;
 use leptoskit_native::NativeProps;
 use leptoskit_native::TextAlign;
+use leptoskit_native::TextSpan;
 use leptoskit_native::animation::Animation;
 use leptoskit_native::animation::Curve;
 use leptoskit_native::animation::Easing;
@@ -104,6 +119,14 @@ const FONT_WEIGHT: u32 = 1 << 15;
 const TEXT_ALIGN: u32 = 1 << 16;
 const TRANSFORM: u32 = 1 << 17;
 const ANIMATION: u32 = 1 << 18;
+const DIRECTION: u32 = 1 << 19;
+const ITALIC: u32 = 1 << 20;
+const LINE_HEIGHT: u32 = 1 << 21;
+const FONT_FAMILY: u32 = 1 << 22;
+const CHECKED: u32 = 1 << 23;
+const RUNNING: u32 = 1 << 24;
+const BORDER_WIDTHS: u32 = 1 << 25;
+const SPANS: u32 = 1 << 26;
 const REST: u32 = 1 << 31;
 
 /// Encodes one commit's mutations, failing once the transaction would pass
@@ -185,6 +208,22 @@ fn too_large(what: &str) -> io::Error {
 	io::Error::other(format!("render transaction {what} out of range"))
 }
 
+fn font_weight_code(weight: FontWeight) -> u8 {
+	// The weights added later follow the first four, so a renderer
+	// built before them still reads those.
+	match weight {
+		FontWeight::Regular => 0,
+		FontWeight::Medium => 1,
+		FontWeight::Semibold => 2,
+		FontWeight::Bold => 3,
+		FontWeight::Thin => 4,
+		FontWeight::ExtraLight => 5,
+		FontWeight::Light => 6,
+		FontWeight::ExtraBold => 7,
+		FontWeight::Black => 8,
+	}
+}
+
 struct Writer {
 	bytes: Vec<u8>,
 	limit: usize,
@@ -198,6 +237,10 @@ impl Writer {
 
 		self.bytes.extend_from_slice(bytes);
 		Ok(())
+	}
+
+	fn u16(&mut self, value: u16) -> io::Result<()> {
+		self.put(&value.to_le_bytes())
 	}
 
 	fn u32(&mut self, value: u32) -> io::Result<()> {
@@ -237,7 +280,15 @@ impl Writer {
 			(TEXT_ALIGN, props.text_align.is_some()),
 			(TRANSFORM, props.transform.is_some()),
 			(ANIMATION, props.animation.is_some()),
-			(REST, rest.as_str().is_some()),
+			(DIRECTION, props.direction.is_some()),
+			(ITALIC, props.italic.is_some()),
+			(LINE_HEIGHT, props.line_height.is_some()),
+			(FONT_FAMILY, props.font_family.is_some()),
+			(CHECKED, props.checked.is_some()),
+			(RUNNING, props.running.is_some()),
+			(BORDER_WIDTHS, props.border_widths.is_some()),
+			(SPANS, props.spans.is_some()),
+			(REST, rest.is_some()),
 		] {
 			if set {
 				present |= bit;
@@ -285,19 +336,7 @@ impl Writer {
 		}
 
 		if let Some(weight) = props.font_weight {
-			// The weights added later follow the first four, so a renderer
-			// built before them still reads those.
-			self.put(&[match weight {
-				FontWeight::Regular => 0,
-				FontWeight::Medium => 1,
-				FontWeight::Semibold => 2,
-				FontWeight::Bold => 3,
-				FontWeight::Thin => 4,
-				FontWeight::ExtraLight => 5,
-				FontWeight::Light => 6,
-				FontWeight::ExtraBold => 7,
-				FontWeight::Black => 8,
-			}])?;
+			self.put(&[font_weight_code(weight)])?;
 		}
 
 		if let Some(align) = props.text_align {
@@ -316,8 +355,105 @@ impl Writer {
 			self.animation(animation)?;
 		}
 
-		if let Some(rest) = rest.as_str() {
+		self.props_extended(props, rest.as_deref())
+	}
+
+	fn props_extended(&mut self, props: &NativeProps, rest: Option<&str>) -> io::Result<()> {
+		if let Some(direction) = props.direction {
+			self.put(&[match direction {
+				leptoskit_yoga::Direction::Ltr => 0,
+				leptoskit_yoga::Direction::Rtl => 1,
+			}])?;
+		}
+
+		if let Some(italic) = props.italic {
+			self.put(&[u8::from(italic)])?;
+		}
+
+		if let Some(line_height) = props.line_height {
+			self.line_height(line_height)?;
+		}
+
+		if let Some(family) = props.font_family {
+			self.font_family(family)?;
+		}
+
+		if let Some(checked) = props.checked {
+			self.put(&[u8::from(checked)])?;
+		}
+
+		if let Some(running) = props.running {
+			self.put(&[u8::from(running)])?;
+		}
+
+		if let Some(widths) = props.border_widths {
+			self.border_widths(widths)?;
+		}
+
+		if let Some(spans) = props.spans.as_deref() {
+			self.spans(spans)?;
+		}
+
+		if let Some(rest) = rest {
 			self.string(rest)?;
+		}
+
+		Ok(())
+	}
+
+	fn line_height(&mut self, height: LineHeight) -> io::Result<()> {
+		match height {
+			LineHeight::Relative(value) => {
+				self.put(&[0])?;
+				self.f32s(&[value])
+			}
+			LineHeight::Fixed(value) => {
+				self.put(&[1])?;
+				self.f32s(&[value])
+			}
+		}
+	}
+
+	fn font_family(&mut self, family: FontFamily) -> io::Result<()> {
+		match family {
+			FontFamily::System => self.put(&[0]),
+			FontFamily::Declared(index) => {
+				self.put(&[1])?;
+				self.u32(u32::from(index))
+			}
+		}
+	}
+
+	fn border_widths(&mut self, widths: BorderWidths) -> io::Result<()> {
+		self.f32s(&[widths.top, widths.right, widths.bottom, widths.left])
+	}
+
+	fn spans(&mut self, spans: &[TextSpan]) -> io::Result<()> {
+		self.u16(u16::try_from(spans.len()).map_err(|_| too_large("span count"))?)?;
+
+		for span in spans {
+			self.string(&span.text)?;
+			let flags = u8::from(span.color.is_some())
+				| (u8::from(span.background.is_some()) << 1)
+				| (u8::from(span.font_weight.is_some()) << 2)
+				| (u8::from(span.italic.is_some()) << 3);
+			self.put(&[flags])?;
+
+			if let Some(color) = span.color {
+				self.u32(color.0)?;
+			}
+
+			if let Some(background) = span.background {
+				self.u32(background.0)?;
+			}
+
+			if let Some(weight) = span.font_weight {
+				self.put(&[font_weight_code(weight)])?;
+			}
+
+			if let Some(italic) = span.italic {
+				self.put(&[u8::from(italic)])?;
+			}
 		}
 
 		Ok(())
@@ -450,26 +586,10 @@ impl Writer {
 	}
 }
 
-enum RestProps {
-	None,
-	Static(&'static str),
-	Owned(String),
-}
-
-impl RestProps {
-	fn as_str(&self) -> Option<&str> {
-		match self {
-			Self::None => None,
-			Self::Static(s) => Some(s),
-			Self::Owned(s) => Some(s.as_str()),
-		}
-	}
-}
-
-/// Encodes any property outside the typed `LKB1` bitset as JSON, fast-pathing
-/// the overwhelmingly common cases (empty or `direction`-only) with zero
-/// cloning and zero JSON allocation.
-fn encode_rest(props: &NativeProps) -> io::Result<RestProps> {
+/// Encodes any property outside the typed `LKB1` bitset as JSON, returning
+/// `None` with zero cloning and zero JSON allocation when only typed fields
+/// are present.
+fn encode_rest(props: &NativeProps) -> io::Result<Option<String>> {
 	let NativeProps {
 		// Typed fields sent directly in the binary record.
 		text: _,
@@ -487,13 +607,13 @@ fn encode_rest(props: &NativeProps) -> io::Result<RestProps> {
 		font_size: _,
 		font_weight: _,
 		text_align: _,
+		direction: _,
+		italic: _,
+		line_height: _,
+		font_family: _,
 		// Non-typed fields that ride in the JSON `rest` payload.
 		aria,
 		id,
-		line_height,
-		italic,
-		font_family,
-		direction,
 		rare,
 	} = props;
 	let leptoskit_native::RareProps {
@@ -502,6 +622,10 @@ fn encode_rest(props: &NativeProps) -> io::Result<RestProps> {
 		value: _,
 		transform: _,
 		animation: _,
+		checked: _,
+		running: _,
+		border_widths: _,
+		spans: _,
 		// `motion` is `#[serde(skip)]`, so it never serializes.
 		motion: _,
 		// Non-typed fields that ride in the JSON `rest` payload.
@@ -519,15 +643,11 @@ fn encode_rest(props: &NativeProps) -> io::Result<RestProps> {
 		capitalize,
 		autocorrect,
 		submit_label,
-		checked,
 		radio_group,
 		select_options,
 		slider,
 		progress,
-		running,
 		drawing,
-		border_widths,
-		spans,
 		focused,
 		focus_request,
 		reveal,
@@ -537,7 +657,7 @@ fn encode_rest(props: &NativeProps) -> io::Result<RestProps> {
 		extra,
 	} = rare.get();
 
-	let has_other_rest = rive.is_some()
+	let has_rest = rive.is_some()
 		|| scene3d.is_some()
 		|| video.is_some()
 		|| camera.is_some()
@@ -551,20 +671,13 @@ fn encode_rest(props: &NativeProps) -> io::Result<RestProps> {
 		|| capitalize.is_some()
 		|| autocorrect.is_some()
 		|| submit_label.is_some()
-		|| checked.is_some()
 		|| radio_group.is_some()
 		|| select_options.is_some()
 		|| slider.is_some()
 		|| progress.is_some()
-		|| running.is_some()
 		|| drawing.is_some()
 		|| aria.is_some()
 		|| id.is_some()
-		|| border_widths.is_some()
-		|| line_height.is_some()
-		|| italic.is_some()
-		|| font_family.is_some()
-		|| spans.is_some()
 		|| focused.is_some()
 		|| focus_request.is_some()
 		|| reveal.is_some()
@@ -573,12 +686,8 @@ fn encode_rest(props: &NativeProps) -> io::Result<RestProps> {
 		|| appearance.is_some()
 		|| !extra.is_empty();
 
-	if !has_other_rest {
-		return Ok(match direction {
-			None => RestProps::None,
-			Some(leptoskit_yoga::Direction::Ltr) => RestProps::Static("{\"direction\":\"Ltr\"}"),
-			Some(leptoskit_yoga::Direction::Rtl) => RestProps::Static("{\"direction\":\"Rtl\"}"),
-		});
+	if !has_rest {
+		return Ok(None);
 	}
 
 	let mut rest = props.clone();
@@ -601,8 +710,16 @@ fn encode_rest(props: &NativeProps) -> io::Result<RestProps> {
 	rest.text_align = None;
 	rest.transform = None;
 	rest.animation = None;
+	rest.direction = None;
+	rest.italic = None;
+	rest.line_height = None;
+	rest.font_family = None;
+	rest.checked = None;
+	rest.running = None;
+	rest.border_widths = None;
+	rest.spans = None;
 	serde_json::to_string(&rest)
-		.map(RestProps::Owned)
+		.map(Some)
 		.map_err(io::Error::other)
 }
 

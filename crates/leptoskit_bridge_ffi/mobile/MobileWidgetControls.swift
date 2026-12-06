@@ -64,10 +64,34 @@ extension MobileWidgetRenderer: UITextFieldDelegate, UITextViewDelegate, UIGestu
         if secure { field.maskEntry() }
         field.addAction(
             UIAction { [weak self, weak field] _ in
-                self?.event(id, 1, field?.text ?? "")
+                guard let self, let field else { return }
+                let proposed = field.text ?? ""
+                self.event(id, 1, proposed)
+                // Restore authoritative guest value if the proposal was rejected or rewritten.
+                if let expected = self.properties[id]?.value, field.text != expected {
+                    field.text = expected
+                }
             }, for: .editingChanged)
 
         return field
+    }
+
+    func makeSelect(_ id: Int) -> MobileSelectButton {
+        let button = MobileSelectButton(type: .system)
+        button.onSelect = { [weak self] value in self?.event(id, 1, value) }
+
+        return button
+    }
+
+    func makeColorPicker(_ id: Int) -> UIColorWell {
+        let well = UIColorWell()
+        well.supportsAlpha = false
+        well.addAction(UIAction { [weak self, weak well] _ in
+            guard let self, let color = well?.selectedColor else { return }
+            self.event(id, 1, WidgetStyle.formatHexColor(color))
+        }, for: .valueChanged)
+
+        return well
     }
 
     func makeTextArea() -> MobileTextArea {
@@ -78,8 +102,12 @@ extension MobileWidgetRenderer: UITextFieldDelegate, UITextViewDelegate, UIGestu
     }
 
     func textViewDidChange(_ textView: UITextView) {
+        let id = textView.tag
+        event(id, 1, textView.text ?? "")
+        if let expected = properties[id]?.value, textView.text != expected {
+            textView.text = expected
+        }
         (textView as? MobileTextArea)?.hint.isHidden = !textView.text.isEmpty
-        event(textView.tag, 1, textView.text ?? "")
     }
 
     func textViewDidBeginEditing(_ textView: UITextView) { event(textView.tag, 3) }
@@ -101,6 +129,8 @@ extension MobileWidgetRenderer: UITextFieldDelegate, UITextViewDelegate, UIGestu
         case "checkbox", "Checkbox", "radio", "Radio":
             widget = makeChoice(item.id, radio: ["radio", "Radio"].contains(item.kind))
         case "slider", "Slider": widget = makeSlider(item.id)
+        case "select", "Select": widget = makeSelect(item.id)
+        case "color_picker", "ColorPicker": widget = makeColorPicker(item.id)
         case "linear_progress_indicator", "LinearProgressIndicator": widget = LinearProgressView()
         case "activity_indicator", "ActivityIndicator": widget = UIActivityIndicatorView(style: .medium)
         default:

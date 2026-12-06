@@ -75,6 +75,15 @@ final class LayerMotion {
         playing.removeAll()
     }
 
+    /// Whether the user enabled OS-level reduced motion.
+    private static var reduceMotion: Bool {
+        #if canImport(UIKit)
+        UIAccessibility.isReduceMotionEnabled
+        #else
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        #endif
+    }
+
     /// Applies the transaction's transforms and starts its animations.
     func finish(layer: (Int) -> CALayer?, props: (Int) -> WidgetProps?) {
         guard !touched.isEmpty else { return }
@@ -87,11 +96,20 @@ final class LayerMotion {
             before.removeAll()
         }
 
+        let reduced = Self.reduceMotion
+
         for id in touched {
             guard let layer = layer(id), let props = props(id) else { continue }
             let model = Self.matrix(props.transform ?? .identity, in: layer)
 
             if !CATransform3DEqualToTransform(layer.transform, model) { layer.transform = model }
+
+            if reduced {
+                layer.removeAnimation(forKey: Self.keyframesKey + ".opacity")
+                layer.removeAnimation(forKey: Self.keyframesKey + ".transform")
+                playing[id] = nil
+                continue
+            }
 
             if let before = before[id] {
                 if let transition = props.animation?.transition { animate(layer, from: before, transition) }
@@ -113,6 +131,13 @@ final class LayerMotion {
     /// without calling `done`, when the widget has no exiting animation.
     func exit(_ layer: CALayer, _ props: WidgetProps?, done: @escaping () -> Void) -> Bool {
         guard let presence = props?.animation?.exiting else { return false }
+
+        if Self.reduceMotion {
+            done()
+
+            return true
+        }
+
         let own = (props?.opacity ?? 1, props?.transform ?? .identity)
         let (opacity, transform) = presence.visual.over(opacity: own.0, transform: own.1)
         let shown = layer.presentation() ?? layer

@@ -43,6 +43,10 @@ impl Reader<'_> {
 		self.take(1)[0]
 	}
 
+	fn u16(&mut self) -> u16 {
+		u16::from_le_bytes(self.take(2).try_into().unwrap())
+	}
+
 	fn u32(&mut self) -> u32 {
 		u32::from_le_bytes(self.take(4).try_into().unwrap())
 	}
@@ -54,6 +58,20 @@ impl Reader<'_> {
 	fn string(&mut self) -> String {
 		let len = self.u32() as usize;
 		String::from_utf8(self.take(len).to_vec()).unwrap()
+	}
+
+	fn font_weight(&mut self) -> &'static str {
+		[
+			"regular",
+			"medium",
+			"semibold",
+			"bold",
+			"thin",
+			"extra_light",
+			"light",
+			"extra_bold",
+			"black",
+		][self.u8() as usize]
 	}
 
 	fn transform(&mut self) -> Transform {
@@ -197,18 +215,7 @@ impl Reader<'_> {
 		}
 
 		if has(15) {
-			let weight = [
-				"regular",
-				"medium",
-				"semibold",
-				"bold",
-				"thin",
-				"extra_light",
-				"light",
-				"extra_bold",
-				"black",
-			][self.u8() as usize];
-			props.insert("font_weight".into(), weight.into());
+			props.insert("font_weight".into(), self.font_weight().into());
 		}
 
 		if has(16) {
@@ -230,6 +237,64 @@ impl Reader<'_> {
 			);
 		}
 
+		self.props_extended(present, &mut props);
+		Value::Object(props)
+	}
+
+	fn props_extended(&mut self, present: u32, props: &mut Map<String, Value>) {
+		let has = |bit: u32| present & (1 << bit) != 0;
+
+		if has(19) {
+			let dir = ["Ltr", "Rtl"][self.u8() as usize];
+			props.insert("direction".into(), dir.into());
+		}
+
+		if has(20) {
+			props.insert("italic".into(), (self.u8() != 0).into());
+		}
+
+		if has(21) {
+			let height = match self.u8() {
+				0 => json!({ "relative": self.f32() }),
+				1 => json!({ "fixed": self.f32() }),
+				tag => panic!("unknown line_height {tag}"),
+			};
+			props.insert("line_height".into(), height);
+		}
+
+		if has(22) {
+			let family = match self.u8() {
+				0 => json!("system"),
+				1 => json!({ "declared": self.u32() }),
+				tag => panic!("unknown font_family {tag}"),
+			};
+			props.insert("font_family".into(), family);
+		}
+
+		if has(23) {
+			props.insert("checked".into(), (self.u8() != 0).into());
+		}
+
+		if has(24) {
+			props.insert("running".into(), (self.u8() != 0).into());
+		}
+
+		if has(25) {
+			props.insert(
+				"border_widths".into(),
+				json!({
+					"top": self.f32(),
+					"right": self.f32(),
+					"bottom": self.f32(),
+					"left": self.f32(),
+				}),
+			);
+		}
+
+		if has(26) {
+			props.insert("spans".into(), self.spans());
+		}
+
 		if has(31) {
 			let Value::Object(rest) = serde_json::from_str(&self.string()).unwrap() else {
 				panic!("the rest of the props is an object");
@@ -239,8 +304,37 @@ impl Reader<'_> {
 				assert!(props.insert(key, value).is_none(), "a property sent twice");
 			}
 		}
+	}
 
-		Value::Object(props)
+	fn spans(&mut self) -> Value {
+		let count = self.u16();
+		let mut spans = Vec::with_capacity(usize::from(count));
+
+		for _ in 0..count {
+			let mut span = Map::new();
+			span.insert("text".into(), self.string().into());
+			let flags = self.u8();
+
+			if flags & 1 != 0 {
+				span.insert("color".into(), self.u32().into());
+			}
+
+			if flags & 2 != 0 {
+				span.insert("background".into(), self.u32().into());
+			}
+
+			if flags & 4 != 0 {
+				span.insert("font_weight".into(), self.font_weight().into());
+			}
+
+			if flags & 8 != 0 {
+				span.insert("italic".into(), (self.u8() != 0).into());
+			}
+
+			spans.push(Value::Object(span));
+		}
+
+		Value::Array(spans)
 	}
 }
 
@@ -306,12 +400,30 @@ fn sample() -> (Option<usize>, Vec<Mutation>) {
 		font_size: Some(13.0),
 		font_weight: Some(FontWeight::Semibold),
 		text_align: Some(TextAlign::End),
+		direction: Some(leptoskit_yoga::Direction::Rtl),
 		id: Some("card-7".into()),
 		italic: Some(true),
+		line_height: Some(leptoskit_native::LineHeight::Relative(1.5)),
+		font_family: Some(leptoskit_native::FontFamily::Declared(2)),
 		rare: leptoskit_native::RareProps {
 			placeholder: Some("Search".into()),
 			value: Some("typed".into()),
 			checked: Some(true),
+			running: Some(false),
+			border_widths: Some(leptoskit_native::BorderWidths {
+				top: 1.0,
+				right: 2.0,
+				bottom: 3.0,
+				left: 4.0,
+			}),
+			spans: Some(vec![
+				leptoskit_native::TextSpan::new("Card ")
+					.color(Color(0x2233_44ff))
+					.weight(FontWeight::Bold),
+				leptoskit_native::TextSpan::new("7")
+					.background(Color(0xffee_00ff))
+					.italic(),
+			]),
 			scroll_offset: Some(ScrollOffset::new(0.0, 120.5).animated()),
 			transform: Some(
 				Transform::IDENTITY
@@ -406,6 +518,53 @@ fn the_binary_transaction_carries_exactly_what_the_json_one_does() {
 }
 
 #[test]
+fn binary_encoding_eliminates_rest_json_and_shrinks_wire_bytes() {
+	let mut yoga = Yoga::new();
+	let mutations: Vec<Mutation> = (0..1_000)
+		.map(|i| Mutation::Create {
+			id: yoga.create_node(),
+			kind: NativeKind::Text,
+			props: Box::new(NativeProps {
+				text: Some(format!("Row {i}")),
+				direction: Some(leptoskit_yoga::Direction::Ltr),
+				italic: Some(i % 2 == 0),
+				line_height: Some(leptoskit_native::LineHeight::Relative(1.4)),
+				font_family: Some(leptoskit_native::FontFamily::System),
+				font_size: Some(15.0),
+				color: Some(Color(0x1118_27ff)),
+				rare: leptoskit_native::RareProps {
+					border_widths: Some(leptoskit_native::BorderWidths {
+						top: 0.0,
+						right: 0.0,
+						bottom: 1.0,
+						left: 0.0,
+					}),
+					spans: Some(vec![
+						leptoskit_native::TextSpan::new("Row ").weight(FontWeight::Semibold),
+						leptoskit_native::TextSpan::new(i.to_string()),
+					]),
+					..leptoskit_native::RareProps::default()
+				}
+				.into(),
+				..NativeProps::default()
+			}),
+		})
+		.collect();
+
+	let bin = encode(Some(0), &mutations, usize::MAX).unwrap();
+	let json = serde_json::to_vec(&json_transaction(Some(0), &mutations)).unwrap();
+	// No mutation should have set the JSON fallback REST bit (bit 31).
+	assert!(!bin.windows(11).any(|w| w == b"\"direction\""));
+	assert!(
+		bin.len() * 3 < json.len(),
+		"expected binary ({} B) to be >3x smaller than JSON ({} B)",
+		bin.len(),
+		json.len()
+	);
+	assert_eq!(decode(&bin), json_transaction(Some(0), &mutations));
+}
+
+#[test]
 fn partial_animations_carry_only_their_parts() {
 	let mut yoga = Yoga::new();
 	let id = yoga.create_node();
@@ -454,17 +613,14 @@ fn every_weight_and_a_line_height_cross_in_the_binary_transaction() {
 	let mut yoga = Yoga::new();
 	let mutations = FontWeight::ALL
 		.into_iter()
-		.map(|weight| {
-			Mutation::Create {
-				id: yoga.create_node(),
-				kind: NativeKind::Text,
-				props: Box::new(NativeProps {
-					font_weight: Some(weight),
-					// Not a typed field: it travels with the other properties.
-					line_height: Some(leptoskit_native::LineHeight::Relative(1.25)),
-					..NativeProps::text("Weighed")
-				}),
-			}
+		.map(|weight| Mutation::Create {
+			id: yoga.create_node(),
+			kind: NativeKind::Text,
+			props: Box::new(NativeProps {
+				font_weight: Some(weight),
+				line_height: Some(leptoskit_native::LineHeight::Relative(1.25)),
+				..NativeProps::text("Weighed")
+			}),
 		})
 		.collect::<Vec<_>>();
 	let bytes = encode(None, &mutations, usize::MAX).unwrap();
