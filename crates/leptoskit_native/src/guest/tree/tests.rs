@@ -1075,11 +1075,7 @@ fn a_list_region_replaces_its_rows_and_leaves_the_rest_of_the_screen() {
 	tree.update(
 		Element::view().children([
 			Element::text("static"),
-			crate::reactive::For(
-				move || items.get(),
-				Clone::clone,
-				|item| Element::text(item),
-			),
+			crate::reactive::For(move || items.get(), Clone::clone, Element::text),
 		]),
 		&mut host,
 	);

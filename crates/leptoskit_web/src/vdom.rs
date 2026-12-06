@@ -23,6 +23,7 @@ use leptoskit_native::SliderState;
 use leptoskit_native::TextSpan;
 use leptoskit_native::element::HandlerEntry;
 use leptoskit_native::memo::Shown;
+use leptoskit_native::reactive::Bindings;
 use leptoskit_yoga::Overflow;
 
 use crate::html::HtmlElement;
@@ -192,6 +193,8 @@ pub struct VElement {
 	pub is_root: bool,
 	/// Child virtual nodes in order.
 	pub children: Vec<VNode>,
+	/// Fine-grained reactive bindings subscribed directly by the DOM driver.
+	pub bindings: Option<Box<Bindings>>,
 	/// What `Element::memo` built this subtree from, and whether a later
 	/// render may keep it in place of building it again.
 	pub(crate) keepable: Option<Keepable>,
@@ -231,6 +234,7 @@ impl VElement {
 			slider: None,
 			is_root: false,
 			children: Vec::new(),
+			bindings: None,
 			keepable: None,
 		}
 	}
@@ -578,9 +582,7 @@ impl Inherited {
 /// an overlay.
 fn depends_on_tree(element: &Element) -> bool {
 	let props = &element.props;
-	let bindings = element.bindings();
-	bindings.text.is_some()
-		|| bindings.background.is_some()
+	!element.bindings().is_empty()
 		|| props.id.is_some()
 		|| props.focused == Some(true)
 		|| props.focus_request.is_some()
@@ -726,6 +728,7 @@ fn compile_element_node(
 
 	let element_key = element.element_key().map(|k| format!("{k:016x}"));
 	let memo_hash = element.memo_hash();
+	let bindings = (!element.bindings().is_empty()).then(|| Box::new(element.bindings().clone()));
 	let handlers: Option<Handlers> =
 		(!element.handlers().is_empty()).then(|| element.handlers().to_vec().into());
 	let owned_chain: Option<Vec<Handlers>> = handlers.as_ref().map(|current| {
@@ -872,6 +875,7 @@ fn compile_element_node(
 
 	out.key = element_key;
 	out.memo_hash = memo_hash;
+	out.bindings = bindings;
 	out.handlers = handlers;
 	out.control_chain = control_chain;
 	out.scroll_chain = scroll_chain;
@@ -1656,6 +1660,8 @@ pub enum NodePatch {
 		new_scroll_chain: Option<Vec<Handlers>>,
 		/// Updated slider state.
 		new_slider: Option<SliderState>,
+		/// Updated reactive bindings (`None` = unchanged, `Some(next)` = rebind).
+		new_bindings: Option<Option<Box<Bindings>>>,
 		/// Child reconciliation operations.
 		children: Vec<ChildOp>,
 	},
@@ -1668,6 +1674,38 @@ pub enum NodePatch {
 		/// Child reconciliation operations.
 		children: Vec<ChildOp>,
 	},
+}
+
+fn same_handlers(left: Option<&Handlers>, right: Option<&Handlers>) -> bool {
+	match (left, right) {
+		(Some(a), Some(b)) => Arc::ptr_eq(a, b),
+		(None, None) => true,
+		_ => false,
+	}
+}
+
+fn same_handler_chain(left: &[Handlers], right: &[Handlers]) -> bool {
+	left.len() == right.len()
+		&& left
+			.iter()
+			.zip(right.iter())
+			.all(|(a, b)| Arc::ptr_eq(a, b))
+}
+
+fn same_scroll_chain(left: Option<&[Handlers]>, right: Option<&[Handlers]>) -> bool {
+	match (left, right) {
+		(Some(a), Some(b)) => same_handler_chain(a, b),
+		(None, None) => true,
+		_ => false,
+	}
+}
+
+fn same_bindings(left: Option<&Bindings>, right: Option<&Bindings>) -> bool {
+	match (left, right) {
+		(Some(a), Some(b)) => a.same(b),
+		(None, None) => true,
+		_ => false,
+	}
 }
 
 /// Computes the minimal [`NodePatch`] to transform `old` into `new`, returning
@@ -1711,18 +1749,22 @@ pub fn diff_node(old: &VNode, new: &VNode) -> Option<NodePatch> {
 			let attrs = diff_attrs(&a.attrs, &b.attrs);
 			let props = b.props.clone();
 			let props_changed = a.props != b.props || !b.props.is_empty();
-			let update_listeners = b.handlers.is_some()
-				|| a.handlers.is_some()
-				|| !b.control_chain.is_empty()
-				|| !a.control_chain.is_empty()
-				|| b.scroll_chain.is_some()
-				|| a.scroll_chain.is_some();
+			let update_listeners = !same_handlers(a.handlers.as_ref(), b.handlers.as_ref())
+				|| !same_handler_chain(&a.control_chain, &b.control_chain)
+				|| !same_scroll_chain(a.scroll_chain.as_deref(), b.scroll_chain.as_deref())
+				|| a.slider != b.slider;
+			let bindings_changed = !same_bindings(a.bindings.as_deref(), b.bindings.as_deref());
 			let children = diff_children(&a.children, &b.children);
 			let children_changed = children
 				.iter()
 				.any(|op| !matches!(op, ChildOp::Keep { patch: None, .. }));
 
-			if attrs.is_empty() && !props_changed && !update_listeners && !children_changed {
+			if attrs.is_empty()
+				&& !props_changed
+				&& !update_listeners
+				&& !bindings_changed
+				&& !children_changed
+			{
 				return None;
 			}
 
@@ -1734,6 +1776,7 @@ pub fn diff_node(old: &VNode, new: &VNode) -> Option<NodePatch> {
 				new_control_chain: b.control_chain.clone(),
 				new_scroll_chain: b.scroll_chain.clone(),
 				new_slider: b.slider,
+				new_bindings: bindings_changed.then(|| b.bindings.clone()),
 				children,
 			})
 		}
