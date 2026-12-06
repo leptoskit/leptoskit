@@ -39,12 +39,6 @@ impl Stop {
 		stop
 	}
 
-	/// Whether the build was told to stop.
-	#[must_use]
-	pub fn is_stopped(&self) -> bool {
-		*self.0.borrow()
-	}
-
 	/// Waits until the build is told to stop.
 	pub async fn stopped(&mut self) {
 		if self.0.wait_for(|stopped| *stopped).await.is_err() {

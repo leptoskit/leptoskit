@@ -201,7 +201,7 @@ async fn a_release_is_applied_and_goes_live() {
 	assert_eq!(applied.len(), 1);
 	assert_eq!(applied[0].deployment, number);
 	assert_eq!(applied[0].environment.environment.slug, "production");
-	assert!(!directory.path().join("state/job.json").exists());
+	assert!(!directory.path().join("state/jobs").exists());
 }
 
 /// A release that never becomes ready fails its deployment, and the
@@ -432,7 +432,7 @@ async fn reconcile_on_start_clears_stale_cluster_marker() {
 	let state = State::open(&directory.path().join("state")).expect("opens");
 	state.pair(&identity).expect("pairs");
 	state
-		.start(&leptoskit_cloud_worker::Marker {
+		.start_job(&leptoskit_cloud_worker::Marker {
 			job: uuid::Uuid::from_u128(42),
 			attempt: 1,
 			kind: leptoskit_cloud::workers::JobKind::Release,
@@ -465,7 +465,7 @@ async fn reconcile_on_start_clears_stale_cluster_marker() {
 		worker.step().await.expect("clears stale marker"),
 		Step::Idle
 	);
-	assert!(!directory.path().join("state/job.json").exists());
+	assert!(!directory.path().join("state/jobs").exists());
 }
 
 /// A fresh cluster worker (as after a pod restart) that never ran the

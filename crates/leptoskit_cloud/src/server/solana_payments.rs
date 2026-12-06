@@ -615,7 +615,6 @@ struct FakeSolanaState {
 	fail_next: Option<SolanaRpcError>,
 	fail_all: Option<SolanaRpcError>,
 	submitted_transactions: Vec<String>,
-	get_account_calls: usize,
 	get_multiple_accounts_calls: usize,
 }
 
@@ -643,7 +642,6 @@ impl FakeSolanaRpc {
 				fail_next: None,
 				fail_all: None,
 				submitted_transactions: Vec::new(),
-				get_account_calls: 0,
 				get_multiple_accounts_calls: 0,
 			}),
 		}
@@ -672,15 +670,6 @@ impl FakeSolanaRpc {
 			.expect("fake Solana RPC lock")
 			.accounts
 			.insert(address, account);
-	}
-
-	/// Removes any account at `address`.
-	pub fn remove_account(&self, address: &SolanaAddress) {
-		self.state
-			.write()
-			.expect("fake Solana RPC lock")
-			.accounts
-			.remove(address);
 	}
 
 	/// Sets the blockhash returned by `get_latest_blockhash`.
@@ -722,14 +711,6 @@ impl FakeSolanaRpc {
 			.read()
 			.expect("fake Solana RPC lock")
 			.get_multiple_accounts_calls
-	}
-
-	/// Number of `get_account` calls observed.
-	pub fn account_calls(&self) -> usize {
-		self.state
-			.read()
-			.expect("fake Solana RPC lock")
-			.get_account_calls
 	}
 
 	/// Helper: stores an encoded [`PlanAccount`] owned by `program_id`.
@@ -847,7 +828,6 @@ impl SolanaRpc for FakeSolanaRpc {
 	fn get_account<'a>(&'a self, address: &'a SolanaAddress) -> Call<'a, Option<RpcAccount>> {
 		let result = {
 			let mut guard = self.state.write().expect("fake Solana RPC lock");
-			guard.get_account_calls += 1;
 			Self::take_failure(&mut guard).map(|()| guard.accounts.get(address).cloned())
 		};
 		Box::pin(async move { result })

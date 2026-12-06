@@ -46,7 +46,6 @@ use leptoskit_cloud_app::components::QrCode;
 use leptoskit_cloud_app::components::ShippingChip;
 use leptoskit_cloud_app::components::Turned;
 use leptoskit_cloud_app::console::Console;
-use leptoskit_cloud_app::console::Services;
 use leptoskit_cloud_app::data::InFlight;
 use leptoskit_cloud_app::data::ShippingRelease;
 use leptoskit_cloud_app::data::Spend;
@@ -467,12 +466,7 @@ impl Screen {
 			client.provide();
 			world.fill(&client);
 			let navigation = Navigation::new(route);
-			let console = Console::new(
-				&navigation,
-				Services::default(),
-				"cloud.example.test".to_owned(),
-			)
-			.provide();
+			let console = Console::new(&navigation, "cloud.example.test".to_owned()).provide();
 			(navigation, console)
 		});
 		let drawing = owner.clone();
@@ -518,12 +512,7 @@ impl Screen {
 			client.provide();
 			world.fill(&client);
 			let navigation = Navigation::new(route);
-			let console = Console::new(
-				&navigation,
-				Services::default(),
-				"cloud.example.test".to_owned(),
-			)
-			.provide();
+			let console = Console::new(&navigation, "cloud.example.test".to_owned()).provide();
 			(navigation, console)
 		});
 		let drawing = owner.clone();

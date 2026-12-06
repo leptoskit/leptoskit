@@ -1582,15 +1582,6 @@ mod grants {
 	}
 
 	#[tokio::test]
-	async fn the_sweeper_records_a_redemption_an_earlier_release_left_out() {
-		if let Some((_postgres, db)) = db().await {
-			let till = Till::default();
-			let app = support::app_with(db, grants::granting(&till)).await;
-			grants::the_sweeper_records_a_redemption_an_earlier_release_left_out(&app).await;
-		}
-	}
-
-	#[tokio::test]
 	async fn the_months_a_grant_is_held_in_are_recorded() {
 		if let Some((_postgres, db)) = db().await {
 			let till = Till::default();
@@ -1619,15 +1610,6 @@ mod grants {
 				&app, &till, &solana,
 			)
 			.await;
-		}
-	}
-
-	#[tokio::test]
-	async fn an_admission_by_an_earlier_release_is_a_redemption() {
-		if let Some((_postgres, db)) = db().await {
-			let till = Till::default();
-			let app = support::app_with(db, grants::trialling_by_invite(&till)).await;
-			grants::an_admission_by_an_earlier_release_is_a_redemption(&app).await;
 		}
 	}
 

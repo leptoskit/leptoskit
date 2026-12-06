@@ -674,7 +674,7 @@ impl<B: Builder> Worker<B> {
 		let attempt = assignment.attempt;
 		// Before anything runs: a worker that dies from here on knows on
 		// its return which job it had.
-		self.state.start(&Marker {
+		self.state.start_job(&Marker {
 			job,
 			attempt,
 			kind: kind_of(&assignment.input),
@@ -691,7 +691,7 @@ impl<B: Builder> Worker<B> {
 			Arc::clone(&fate),
 			stopper,
 		));
-		let (log, shipping) = logs::ship(self.control.clone(), job, attempt);
+		let (log, mut shipping) = logs::ship(self.control.clone(), job, attempt);
 		let done = match work {
 			Work::Build(input) => self
 				.build_in(input, &log, &stop)
@@ -727,80 +727,31 @@ impl<B: Builder> Worker<B> {
 		// what it holds.
 		drop(log);
 
-		let mut shipping = shipping;
 		let outcome = match outcome {
-			Ok(outcome) => {
-				if tokio::time::timeout(LOG_FLUSH, &mut shipping)
-					.await
-					.is_err()
-				{
-					shipping.abort();
-					note(&format!("job {job}: reporting without the end of its log"));
-				}
-
-				outcome
-			}
+			Ok(outcome) => outcome,
 			Err(reason) => {
 				shipping.abort();
 				lease_task.abort();
-				self.state.clear()?;
+				self.state.clear_job(job)?;
+				self.state.cleanup_empty_jobs_dir();
 				note(&format!("job {job}: left for another attempt: {reason}"));
 				return Ok(Ended::Abandoned(reason));
 			}
 		};
 
-		// Before the control plane is told: a worker that dies between the
-		// two sends this on its return.
-		self.state.save(&Saved {
+		let ended = finish_and_clear_job(
+			&self.control,
+			&self.state,
 			job,
 			attempt,
-			outcome: outcome.clone(),
-		})?;
-		let mut wait = Duration::from_secs(1);
-		let mut tries = 0;
-		let ended = loop {
-			tries += 1;
-
-			match self.control.finish(job, attempt, outcome.clone()).await {
-				Ok(_) => break Ended::Reported(outcome),
-				Err(error) if error.is_unauthorized() => {
-					lease_task.abort();
-					return Err(RunError::Revoked);
-				}
-				Err(error)
-					if error.is_transient()
-						&& (is_cluster || fate.load(Ordering::SeqCst) != LOST)
-						&& tries < FINISH_TRIES =>
-				{
-					tokio::time::sleep(wait).await;
-					wait = (wait * 2).min(MAX_BACKOFF);
-				}
-				Err(error) if error.is_transient() => {
-					// Keep `result.json` on disk so `recover()` retries on the
-					// next loop iteration once the control plane returns.
-					lease_task.abort();
-					return Err(RunError::Call(error));
-				}
-				Err(error) => break Ended::Abandoned(format!("its outcome wasn't taken: {error}")),
-			}
-		};
-		lease_task.abort();
-		self.state.clear()?;
-
-		match &ended {
-			Ended::Reported(JobOutcome::BuildServer(BuildOutcome::Succeeded(_))) => {
-				note(&format!("job {job}: built"));
-			}
-			Ended::Reported(JobOutcome::BuildServer(BuildOutcome::Failed { reason, .. })) => {
-				note(&format!("job {job}: failed: {reason}"));
-			}
-			Ended::Reported(JobOutcome::BuildServer(BuildOutcome::Stopped)) => {
-				note(&format!("job {job}: stopped"));
-			}
-			Ended::Reported(outcome) => note(&format!("job {job}: {}", summary(outcome))),
-			Ended::Abandoned(reason) => note(&format!("job {job}: {reason}")),
-		}
-
+			outcome,
+			&mut shipping,
+			&lease_task,
+			&fate,
+			is_cluster,
+		)
+		.await?;
+		self.state.cleanup_empty_jobs_dir();
 		Ok(ended)
 	}
 
@@ -1256,6 +1207,84 @@ fn reap_completed(
 	None
 }
 
+/// Flushes a job's log stream, persists its outcome on disk, retries
+/// `control.finish` on transient failures, aborts lease renewal, and clears the
+/// per-job disk markers.
+#[allow(clippy::too_many_arguments)]
+async fn finish_and_clear_job(
+	control: &Control,
+	state: &State,
+	job: Uuid,
+	attempt: u32,
+	outcome: JobOutcome,
+	shipping: &mut tokio::task::JoinHandle<u64>,
+	lease_task: &tokio::task::JoinHandle<()>,
+	fate: &AtomicU8,
+	is_cluster: bool,
+) -> Result<Ended, RunError> {
+	if tokio::time::timeout(LOG_FLUSH, &mut *shipping)
+		.await
+		.is_err()
+	{
+		shipping.abort();
+		note(&format!("job {job}: reporting without the end of its log"));
+	}
+
+	// Before the control plane is told: a worker that dies between the
+	// two sends this on its return.
+	state.save_job(&Saved {
+		job,
+		attempt,
+		outcome: outcome.clone(),
+	})?;
+	let mut wait = Duration::from_secs(1);
+	let mut tries = 0;
+	let ended = loop {
+		tries += 1;
+
+		match control.finish(job, attempt, outcome.clone()).await {
+			Ok(_) => break Ended::Reported(outcome),
+			Err(error) if error.is_unauthorized() => {
+				lease_task.abort();
+				return Err(RunError::Revoked);
+			}
+			Err(error)
+				if error.is_transient()
+					&& (is_cluster || fate.load(Ordering::SeqCst) != LOST)
+					&& tries < FINISH_TRIES =>
+			{
+				tokio::time::sleep(wait).await;
+				wait = (wait * 2).min(MAX_BACKOFF);
+			}
+			Err(error) if error.is_transient() => {
+				// Keep the saved outcome on disk so `recover()` retries once
+				// the control plane returns.
+				lease_task.abort();
+				return Err(RunError::Call(error));
+			}
+			Err(error) => break Ended::Abandoned(format!("its outcome wasn't taken: {error}")),
+		}
+	};
+	lease_task.abort();
+	state.clear_job(job)?;
+
+	match &ended {
+		Ended::Reported(JobOutcome::BuildServer(BuildOutcome::Succeeded(_))) => {
+			note(&format!("job {job}: built"));
+		}
+		Ended::Reported(JobOutcome::BuildServer(BuildOutcome::Failed { reason, .. })) => {
+			note(&format!("job {job}: failed: {reason}"));
+		}
+		Ended::Reported(JobOutcome::BuildServer(BuildOutcome::Stopped)) => {
+			note(&format!("job {job}: stopped"));
+		}
+		Ended::Reported(outcome) => note(&format!("job {job}: {}", summary(outcome))),
+		Ended::Abandoned(reason) => note(&format!("job {job}: {reason}")),
+	}
+
+	Ok(ended)
+}
+
 /// Runs one claimed cluster job concurrently with its own per-job disk marker,
 /// lease renewal task, log shipper, and `finish` retry loop.
 async fn run_cluster_job(
@@ -1294,49 +1323,18 @@ async fn run_cluster_job(
 	}
 
 	drop(log);
-	if tokio::time::timeout(LOG_FLUSH, &mut shipping)
-		.await
-		.is_err()
-	{
-		shipping.abort();
-		note(&format!("job {job}: reporting without the end of its log"));
-	}
-
-	state.save_job(&Saved {
+	finish_and_clear_job(
+		&control,
+		&state,
 		job,
 		attempt,
-		outcome: outcome.clone(),
-	})?;
-	let mut wait = Duration::from_secs(1);
-	let mut tries = 0;
-	let ended = loop {
-		tries += 1;
-		match control.finish(job, attempt, outcome.clone()).await {
-			Ok(_) => break Ended::Reported(outcome),
-			Err(error) if error.is_unauthorized() => {
-				lease_task.abort();
-				return Err(RunError::Revoked);
-			}
-			Err(error) if error.is_transient() && tries < FINISH_TRIES => {
-				tokio::time::sleep(wait).await;
-				wait = (wait * 2).min(MAX_BACKOFF);
-			}
-			Err(error) if error.is_transient() => {
-				lease_task.abort();
-				return Err(RunError::Call(error));
-			}
-			Err(error) => break Ended::Abandoned(format!("its outcome wasn't taken: {error}")),
-		}
-	};
-	lease_task.abort();
-	state.clear_job(job)?;
-
-	match &ended {
-		Ended::Reported(outcome) => note(&format!("job {job}: {}", summary(outcome))),
-		Ended::Abandoned(reason) => note(&format!("job {job}: {reason}")),
-	}
-
-	Ok(ended)
+		outcome,
+		&mut shipping,
+		&lease_task,
+		&fate,
+		true,
+	)
+	.await
 }
 
 /// Periodically scrapes observed runtime status and recent logs for tracked

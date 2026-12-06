@@ -20,3 +20,4 @@ main
   text "Only approve a code you started yourself, just now."
   button "Approve this terminal"
   button "Not me, deny"
+  dialog "Confirm it's you"

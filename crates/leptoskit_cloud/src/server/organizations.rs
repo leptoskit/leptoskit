@@ -110,8 +110,6 @@ pub(crate) struct Org {
 	pub(crate) plan: String,
 	/// The person whose personal organisation this is.
 	pub(crate) personal_owner: Option<Id<Account>>,
-	/// Who made it.
-	pub(crate) created_by: Id<Account>,
 	pub(crate) created_at: Timestamp,
 	/// Whether its sign-in policy asks anything of a session: its single
 	/// sign-on, a second step, or a recent sign-in.
@@ -163,7 +161,6 @@ impl Org {
 			name: organization.name,
 			plan: tenant.plan,
 			personal_owner: tenant.personal_owner,
-			created_by: tenant.created_by,
 			created_at: organization.created_at,
 			asks_sign_in: organization.require_sso
 				|| organization.require_second_step

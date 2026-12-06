@@ -24,8 +24,6 @@ use serde::de::DeserializeOwned;
 use uuid::Uuid;
 
 const IDENTITY: &str = "worker.json";
-const MARKER: &str = "job.json";
-const RESULT: &str = "result.json";
 const JOBS_DIR: &str = "jobs";
 const MARKER_SUFFIX: &str = ".marker.json";
 const RESULT_SUFFIX: &str = ".result.json";
@@ -230,10 +228,6 @@ impl State {
 		self.write_path(&self.directory.join(name), value)
 	}
 
-	fn remove(&self, name: &str) -> Result<(), StateError> {
-		self.remove_path(&self.directory.join(name))
-	}
-
 	// Only the idle worker or exclusive recovery may remove this parent.
 	// An assignment can still be syncing it after unlinking its last file.
 	pub(crate) fn cleanup_empty_jobs_dir(&self) {
@@ -273,57 +267,8 @@ impl State {
 		Ok(())
 	}
 
-	/// The job that was started and not yet cleared (legacy single-file path).
-	///
-	/// # Errors
-	///
-	/// When the file can't be read.
-	pub fn marker(&self) -> Result<Option<Marker>, StateError> {
-		self.read(MARKER)
-	}
-
-	/// Notes that `marker`'s job is about to run (legacy single-file path).
-	///
-	/// # Errors
-	///
-	/// When it can't be written: the job must not run then.
-	pub fn start(&self, marker: &Marker) -> Result<(), StateError> {
-		self.write(MARKER, marker)
-	}
-
-	/// The outcome that was saved and not yet acknowledged (legacy single-file
-	/// path).
-	///
-	/// # Errors
-	///
-	/// When the file can't be read.
-	pub fn saved(&self) -> Result<Option<Saved>, StateError> {
-		self.read(RESULT)
-	}
-
-	/// Keeps `saved` until the control plane has it (legacy single-file path).
-	///
-	/// # Errors
-	///
-	/// When it can't be written.
-	pub fn save(&self, saved: &Saved) -> Result<(), StateError> {
-		self.write(RESULT, saved)
-	}
-
-	/// Forgets the legacy single-job files: its outcome first, then its marker,
-	/// so a crash between the two leaves a marker, never an outcome without
-	/// one.
-	///
-	/// # Errors
-	///
-	/// When a file can't be removed.
-	pub fn clear(&self) -> Result<(), StateError> {
-		self.remove(RESULT)?;
-		self.remove(MARKER)
-	}
-
 	/// Records a per-job marker under `jobs/<job>.marker.json` before starting
-	/// a concurrent job.
+	/// a job.
 	///
 	/// # Errors
 	///
@@ -348,9 +293,8 @@ impl State {
 		self.write_path(&path, saved)
 	}
 
-	/// Clears the saved outcome and marker for `job` (both per-job files under
-	/// `jobs/` and any matching legacy single-file entry), removing outcome
-	/// before marker.
+	/// Clears the saved outcome and marker for `job` under `jobs/`, removing
+	/// outcome before marker so a crash never leaves an outcome without one.
 	///
 	/// # Errors
 	///
@@ -358,28 +302,17 @@ impl State {
 	pub fn clear_job(&self, job: Uuid) -> Result<(), StateError> {
 		let jobs = self.jobs_dir();
 		self.remove_path(&jobs.join(format!("{job}{RESULT_SUFFIX}")))?;
-		self.remove_path(&jobs.join(format!("{job}{MARKER_SUFFIX}")))?;
-
-		if self.saved()?.is_some_and(|saved| saved.job == job) {
-			self.remove(RESULT)?;
-		}
-		if self.marker()?.is_some_and(|marker| marker.job == job) {
-			self.remove(MARKER)?;
-		}
-		Ok(())
+		self.remove_path(&jobs.join(format!("{job}{MARKER_SUFFIX}")))
 	}
 
-	/// Lists every pending job marker across both `jobs/*.marker.json` and the
-	/// legacy `job.json`, sorted by job ID.
+	/// Lists every pending job marker under `jobs/*.marker.json`, sorted by job
+	/// ID.
 	///
 	/// # Errors
 	///
 	/// When a marker file can't be read.
 	pub fn pending_markers(&self) -> Result<Vec<Marker>, StateError> {
 		let mut by_job = std::collections::BTreeMap::new();
-		if let Some(legacy) = self.marker()? {
-			by_job.insert(legacy.job, legacy);
-		}
 		let jobs = self.jobs_dir();
 		match fs::read_dir(&jobs) {
 			Ok(entries) => {
@@ -407,17 +340,14 @@ impl State {
 		Ok(by_job.into_values().collect())
 	}
 
-	/// Lists every saved job outcome across both `jobs/*.result.json` and the
-	/// legacy `result.json`, sorted by job ID.
+	/// Lists every saved job outcome under `jobs/*.result.json`, sorted by job
+	/// ID.
 	///
 	/// # Errors
 	///
 	/// When an outcome file can't be read.
 	pub fn saved_outcomes(&self) -> Result<Vec<Saved>, StateError> {
 		let mut by_job = std::collections::BTreeMap::new();
-		if let Some(legacy) = self.saved()? {
-			by_job.insert(legacy.job, legacy);
-		}
 		let jobs = self.jobs_dir();
 		match fs::read_dir(&jobs) {
 			Ok(entries) => {
@@ -445,8 +375,8 @@ impl State {
 		Ok(by_job.into_values().collect())
 	}
 
-	/// Forgets every pending job marker and saved outcome (both legacy and
-	/// per-job files under `jobs/`), returning the forgotten markers.
+	/// Forgets every pending job marker and saved outcome under `jobs/`,
+	/// returning the forgotten markers.
 	///
 	/// # Errors
 	///
@@ -460,7 +390,6 @@ impl State {
 		for marker in &markers {
 			self.clear_job(marker.job)?;
 		}
-		self.clear()?;
 		self.cleanup_empty_jobs_dir();
 		Ok(markers)
 	}
@@ -553,26 +482,29 @@ mod tests {
 	fn a_job_is_marked_saved_and_cleared() {
 		let directory = tempfile::tempdir().expect("a directory");
 		let state = State::open(directory.path()).expect("opens");
-		assert_eq!(state.marker().expect("reads"), None);
+		assert_eq!(state.pending_markers().expect("reads"), Vec::new());
 		let marker = Marker {
 			job: Uuid::from_u128(7),
 			attempt: 2,
 			kind: JobKind::BuildServer,
 		};
-		state.start(&marker).expect("marks");
-		assert_eq!(state.marker().expect("reads"), Some(marker));
-		assert_eq!(state.saved().expect("reads"), None);
+		state.start_job(&marker).expect("marks");
+		assert_eq!(state.pending_markers().expect("reads"), vec![marker]);
+		assert_eq!(state.saved_outcomes().expect("reads"), Vec::new());
 		let saved = Saved {
 			job: marker.job,
 			attempt: marker.attempt,
 			outcome: JobOutcome::BuildServer(BuildOutcome::Stopped),
 		};
-		state.save(&saved).expect("saves");
-		assert_eq!(state.saved().expect("reads"), Some(saved));
-		state.clear().expect("clears");
-		assert_eq!(state.marker().expect("reads"), None);
-		assert_eq!(state.saved().expect("reads"), None);
-		state.clear().expect("clearing nothing is fine");
+		state.save_job(&saved).expect("saves");
+		assert_eq!(state.saved_outcomes().expect("reads"), vec![saved]);
+		state.clear_job(marker.job).expect("clears");
+		state.cleanup_empty_jobs_dir();
+		assert_eq!(state.pending_markers().expect("reads"), Vec::new());
+		assert_eq!(state.saved_outcomes().expect("reads"), Vec::new());
+		state
+			.clear_job(marker.job)
+			.expect("clearing nothing is fine");
 		// Nothing temporary is left behind.
 		let left: Vec<_> = fs::read_dir(directory.path())
 			.expect("lists")
@@ -585,8 +517,17 @@ mod tests {
 	fn a_file_that_is_not_ours_is_not_guessed_at() {
 		let directory = tempfile::tempdir().expect("a directory");
 		let state = State::open(directory.path()).expect("opens");
-		fs::write(directory.path().join(MARKER), b"{ not json").expect("written");
-		assert!(matches!(state.marker(), Err(StateError::Unreadable { .. })));
+		let jobs = directory.path().join(JOBS_DIR);
+		fs::create_dir(&jobs).expect("jobs dir");
+		fs::write(
+			jobs.join(format!("{}{MARKER_SUFFIX}", Uuid::from_u128(1))),
+			b"{ not json",
+		)
+		.expect("written");
+		assert!(matches!(
+			state.pending_markers(),
+			Err(StateError::Unreadable { .. })
+		));
 	}
 
 	#[test]
@@ -648,14 +589,9 @@ mod tests {
 	}
 
 	#[test]
-	fn concurrent_per_job_markers_and_results_coexist_with_legacy_files() {
+	fn concurrent_per_job_markers_and_results_clear_independently() {
 		let directory = tempfile::tempdir().expect("a directory");
 		let state = State::open(directory.path()).expect("opens");
-		let legacy = Marker {
-			job: Uuid::from_u128(1),
-			attempt: 1,
-			kind: JobKind::Release,
-		};
 		let job_a = Marker {
 			job: Uuid::from_u128(2),
 			attempt: 1,
@@ -666,12 +602,11 @@ mod tests {
 			attempt: 2,
 			kind: JobKind::SuspendEnvironment,
 		};
-		state.start(&legacy).expect("legacy marker");
 		state.start_job(&job_a).expect("job a marker");
 		state.start_job(&job_b).expect("job b marker");
 
 		let markers = state.pending_markers().expect("markers");
-		assert_eq!(markers, vec![legacy, job_a, job_b]);
+		assert_eq!(markers, vec![job_a, job_b]);
 
 		let saved_a = Saved {
 			job: job_a.job,
@@ -681,18 +616,14 @@ mod tests {
 		state.save_job(&saved_a).expect("saves a");
 		assert_eq!(state.saved_outcomes().expect("saved"), vec![saved_a]);
 
-		// Clearing job A leaves legacy and job B untouched.
+		// Clearing job A leaves job B untouched.
 		state.clear_job(job_a.job).expect("clears a");
 		assert_eq!(state.saved_outcomes().expect("saved"), Vec::new());
-		assert_eq!(
-			state.pending_markers().expect("markers"),
-			vec![legacy, job_b]
-		);
+		assert_eq!(state.pending_markers().expect("markers"), vec![job_b]);
 
-		// Clearing all removes legacy + per-job files AND the empty `jobs/`
-		// dir.
+		// Clearing all removes all per-job files AND the empty `jobs/` dir.
 		let forgotten = state.clear_all().expect("clears all");
-		assert_eq!(forgotten, vec![legacy, job_b]);
+		assert_eq!(forgotten, vec![job_b]);
 		assert_eq!(state.pending_markers().expect("empty"), Vec::new());
 		assert!(!directory.path().join(JOBS_DIR).exists());
 	}

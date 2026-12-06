@@ -372,14 +372,14 @@ async fn a_worker_that_died_picks_up_where_it_can() {
 	{
 		let state = bench.state();
 		state
-			.start(&Marker {
+			.start_job(&Marker {
 				job: assignment.job,
 				attempt: assignment.attempt,
 				kind: JobKind::BuildServer,
 			})
 			.expect("marks");
 		state
-			.save(&Saved {
+			.save_job(&Saved {
 				job: assignment.job,
 				attempt: assignment.attempt,
 				outcome: built(&assignment),
@@ -416,7 +416,7 @@ async fn a_worker_that_died_picks_up_where_it_can() {
 	assert_eq!(assignment.attempt, 1);
 	bench
 		.state()
-		.start(&Marker {
+		.start_job(&Marker {
 			job: assignment.job,
 			attempt: assignment.attempt,
 			kind: JobKind::BuildServer,
@@ -455,7 +455,7 @@ async fn a_started_job_of_unknown_effect_stops_the_worker() {
 	let job = uuid::Uuid::from_u128(9);
 	bench
 		.state()
-		.start(&Marker {
+		.start_job(&Marker {
 			job,
 			attempt: 1,
 			kind: JobKind::Release,
@@ -467,7 +467,7 @@ async fn a_started_job_of_unknown_effect_stops_the_worker() {
 		matches!(refused, RunError::Unreconciled { job: found, kind: JobKind::Release } if found == job),
 		"{refused}"
 	);
-	assert_eq!(bench.job_files(), ["job.json"]);
+	assert_eq!(bench.job_files(), ["jobs"]);
 }
 
 /// A revoked worker is told so, and stops.

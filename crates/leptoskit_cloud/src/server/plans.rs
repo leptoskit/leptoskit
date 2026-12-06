@@ -683,44 +683,6 @@ pub(crate) async fn record_redemption(
 	Ok(())
 }
 
-/// Records the redemption of every invite an admission (`cloud_grants`)
-/// names that has none, and answers how many it recorded. An earlier
-/// release admitted accounts by invite without recording a redemption, so
-/// one it admits while a rollout runs could redeem the same invite again;
-/// the sweeper runs this to close that. Running it again records nothing.
-///
-/// # Errors
-///
-/// When the database fails.
-pub(crate) async fn repair_redemptions(db: &leptoskit_db::Db) -> leptoskit_db::Result<u32> {
-	use leptoskit_db::Connection as _;
-	use leptoskit_db::Dialect;
-
-	let id = match db.dialect() {
-		Dialect::Postgres => "gen_random_uuid()",
-		Dialect::Sqlite => "randomblob(16)",
-	};
-	let sql = format!(
-		r#"INSERT INTO "cloud_invite_redemptions" ("id", "invite_id", "account_id", "created_at")
-SELECT {id}, "cloud_grants"."invite_id", "cloud_grants"."account_id", "cloud_grants"."created_at"
-FROM "cloud_grants"
-WHERE "cloud_grants"."invite_id" IS NOT NULL
-	AND EXISTS (
-		SELECT 1 FROM "cloud_invites" WHERE "cloud_invites"."id" = "cloud_grants"."invite_id"
-	)
-	AND NOT EXISTS (
-		SELECT 1 FROM "cloud_invite_redemptions"
-		WHERE "cloud_invite_redemptions"."invite_id" = "cloud_grants"."invite_id"
-			AND "cloud_invite_redemptions"."account_id" = "cloud_grants"."account_id"
-	)
-ON CONFLICT DO NOTHING"#
-	);
-	let recorded = db
-		.execute(leptoskit_db::Statement::new(sql, Vec::new()))
-		.await?;
-	Ok(u32::try_from(recorded).unwrap_or(u32::MAX))
-}
-
 /// Whether an invite's or admission's plan may be placed on an organisation
 /// holding `grant` and `account` at `now`: replaces a trial or an expired
 /// unswept grant, never a live operator or invite grant, and never over a

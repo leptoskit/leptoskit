@@ -336,13 +336,6 @@ async fn the_sweeper_puts_right_a_plan_an_earlier_release_wrote() {
 }
 
 #[tokio::test]
-async fn the_sweeper_records_a_redemption_an_earlier_release_left_out() {
-	let till = support::subscriptions::Till::default();
-	let app = support::app_with(sqlite().await, grants::granting(&till)).await;
-	grants::the_sweeper_records_a_redemption_an_earlier_release_left_out(&app).await;
-}
-
-#[tokio::test]
 async fn the_months_a_grant_is_held_in_are_recorded() {
 	let till = support::subscriptions::Till::default();
 	let app = support::app_with(sqlite().await, grants::granting(&till)).await;
@@ -367,13 +360,6 @@ async fn a_control_plane_asks_about_every_subscription_before_it_exports() {
 	.await;
 	grants::a_control_plane_asks_about_every_subscription_before_it_exports(&app, &till, &solana)
 		.await;
-}
-
-#[tokio::test]
-async fn an_admission_by_an_earlier_release_is_a_redemption() {
-	let till = support::subscriptions::Till::default();
-	let app = support::app_with(sqlite().await, grants::trialling_by_invite(&till)).await;
-	grants::an_admission_by_an_earlier_release_is_a_redemption(&app).await;
 }
 
 #[tokio::test]

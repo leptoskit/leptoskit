@@ -63,7 +63,7 @@ impl ProjectsPage {
 						slug: route.org.clone(),
 					},
 					Some(organization) => Self::Organization {
-						plan: console.services().billing.plan(&organization.plan),
+						plan: PlanTerms::NotAvailable,
 						organization: organization.clone(),
 						projects: Load::of(&console.projects, rpc_problem),
 					},

@@ -7,8 +7,6 @@
 //! for the one that also waits on `whoami`): a screen never makes a handle of
 //! its own while it builds.
 
-use std::sync::Arc;
-
 use leptoskit::auth::ActiveOrganization;
 use leptoskit::auth::AuthSummary;
 use leptoskit::auth::ErrorResponse;
@@ -85,9 +83,6 @@ use uuid::Uuid;
 
 use crate::components::Connection;
 use crate::components::Turned;
-use crate::data::Billing;
-use crate::data::Deployments;
-use crate::data::NotAvailableYet;
 use crate::routes::Navigation;
 use crate::routes::Route;
 
@@ -922,25 +917,6 @@ impl AccountState {
 	}
 }
 
-/// The operations the control plane doesn't have yet (§20), behind their
-/// boundaries.
-#[derive(Clone)]
-pub struct Services {
-	/// `deployments::in_flight`.
-	pub deployments: Arc<dyn Deployments>,
-	/// `billing::plans` and `usage`.
-	pub billing: Arc<dyn Billing>,
-}
-
-impl Default for Services {
-	fn default() -> Self {
-		Self {
-			deployments: Arc::new(NotAvailableYet),
-			billing: Arc::new(NotAvailableYet),
-		}
-	}
-}
-
 /// Everything the console's screens read and change.
 #[derive(Clone, Copy)]
 pub struct Console {
@@ -1005,7 +981,6 @@ pub struct Console {
 	pub connection: RwSignal<Connection>,
 	/// What a copy button copied last, while that's recent.
 	pub copied: RwSignal<Option<String>>,
-	services: StoredValue<Services>,
 	host: StoredValue<String>,
 	navigation: StoredValue<Navigation>,
 }
@@ -1030,7 +1005,7 @@ impl Console {
 	/// the server's page and the browser's first render both go without
 	/// them. A query a signed-out visit starts fails quietly: the frame
 	/// follows the session.
-	pub fn new(navigation: &Navigation, services: Services, host: String) -> Self {
+	pub fn new(navigation: &Navigation, host: String) -> Self {
 		let mounted = RwSignal::new(Owner::current_shared_context().is_none());
 		let session = use_query_with(
 			leptoskit::auth::client::session()
@@ -1176,7 +1151,6 @@ impl Console {
 			mounted,
 			connection: RwSignal::new(Connection::Fine),
 			copied: RwSignal::new(None),
-			services: StoredValue::new(services),
 			host: StoredValue::new(host),
 			navigation: StoredValue::new(navigation.clone()),
 		}
@@ -1218,12 +1192,6 @@ impl Console {
 	#[must_use]
 	pub fn me(&self) -> Load<WhoAmI> {
 		Load::of(&self.whoami, rpc_problem)
-	}
-
-	/// The operations behind boundaries.
-	#[must_use]
-	pub fn services(&self) -> Services {
-		self.services.get_value()
 	}
 
 	/// Where the console is, such as `cloud.leptoskit.dev`.
