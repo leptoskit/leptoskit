@@ -210,6 +210,7 @@ pub struct SnapshotResult {
 
 /// Normalizes a ref string (`"@e3"` or `"e3"` -> `"e3"`).
 pub fn normalize_ref(raw: &str) -> Result<&str, Error> {
+	super::remote::validate_no_nul(raw, "snapshot ref")?;
 	let trimmed = raw.trim();
 	let stripped = trimmed.strip_prefix('@').unwrap_or(trimmed);
 	if stripped.is_empty() {
