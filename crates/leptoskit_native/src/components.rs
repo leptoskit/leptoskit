@@ -53,10 +53,16 @@ mod controls;
 /// kinds.
 pub mod helpers;
 
+/// Composable cross-platform UI kit components (`Accordion`, `AlertDialog`,
+/// `Avatar`, `Breadcrumb`, `Callout`, `EmptyState`, `Pagination`,
+/// `SegmentedControl`, `Sheet`, `Skeleton`, `StatCard`, `Tooltip`).
+pub mod kit;
+
 /// Ding-inspired toast notifications: morphing pills with spring motion.
 pub mod toast;
 
 pub use controls::*;
+pub use kit::*;
 pub use toast::Toast;
 pub use toast::ToastAction;
 pub use toast::ToastIcon;
