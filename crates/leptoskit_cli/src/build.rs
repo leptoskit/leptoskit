@@ -323,6 +323,20 @@ fn run_with(
 		return Ok(output);
 	}
 
+	if dev && edit == crate::budgets::Rebuild::Theme && platform == Platform::Web {
+		let started = Instant::now();
+		let output = refresh_theme_only(&config, &root, out_dir)?;
+		timings.record(
+			"theme & fonts",
+			"regenerated without cargo",
+			started.elapsed(),
+		);
+		if timings_enabled() {
+			timings.print("web theme", wall.elapsed());
+		}
+		return Ok(output);
+	}
+
 	let (registry, options) =
 		prepare_plugins_and_options(&config, root.as_std_path(), platform, release, &mut timings)?;
 	let metadata = wasm::cargo_metadata(root.as_std_path())?;
@@ -705,6 +719,25 @@ fn copy_assets_only(
 	crate::theme::write_web(config, out_dir.as_std_path())?;
 	crate::fonts::write_web(root.as_std_path(), config, out_dir.as_std_path())?;
 	crate::ui::success(format_args!("copied assets into {out_dir}"));
+	Ok(BuildOutput {
+		out_dir,
+		client: None,
+		server_binary: None,
+		services: Vec::new(),
+	})
+}
+
+/// Regenerates web theme/font stylesheets and branding for a `[theme]`-only
+/// `leptoskit.toml` change without running Cargo.
+fn refresh_theme_only(
+	config: &LeptoskitConfig,
+	root: &Utf8PathBuf,
+	out_dir: Utf8PathBuf,
+) -> Result<BuildOutput> {
+	write_web_branding(root, config, out_dir.as_std_path())?;
+	crate::theme::write_web(config, out_dir.as_std_path())?;
+	crate::fonts::write_web(root.as_std_path(), config, out_dir.as_std_path())?;
+	crate::ui::success(format_args!("updated theme and fonts in {out_dir}"));
 	Ok(BuildOutput {
 		out_dir,
 		client: None,
