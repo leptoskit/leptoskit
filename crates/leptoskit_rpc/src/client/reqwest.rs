@@ -50,12 +50,12 @@ impl Http for Reqwest {
 			}
 
 			let response = builder
-				.body(request.body.clone())
+				.body(request.body)
 				.send()
 				.await
 				.map_err(unreachable)?;
 			let status = response.status().as_u16();
-			let body = response.bytes().await.map_err(unreachable)?.to_vec();
+			let body = response.bytes().await.map_err(unreachable)?;
 			Ok(HttpResponse { status, body })
 		})
 	}

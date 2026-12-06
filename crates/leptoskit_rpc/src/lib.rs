@@ -228,15 +228,12 @@ pub const RPC_ROUTE_PREFIX: &str = "/rpc";
 /// `Content-Type` / `Accept` for JSON operation bodies.
 pub const JSON_CONTENT_TYPE: &str = "application/json";
 
-#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use leptoskit_wire as wire_codec;
 pub mod wire;
-#[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use wire::Transport;
-#[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use wire::TransportSet;
-#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use wire::WIRE_CONTENT_TYPE;
 pub use wire::WireArgs;
-#[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use wire::WireBody;
 
 #[cfg(any(feature = "postgres", feature = "sqlite"))]

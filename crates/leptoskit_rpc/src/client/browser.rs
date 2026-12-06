@@ -46,7 +46,8 @@ async fn fetch(request: HttpRequest) -> Result<HttpResponse, FnError> {
 	}
 
 	init.set_headers(&headers);
-	init.set_body(&JsValue::from_str(&request.body));
+	let body_bytes = js_sys::Uint8Array::from(request.body.as_ref());
+	init.set_body(&body_bytes);
 
 	let window = web_sys::window().ok_or_else(|| {
 		FnError::Other("the browser client needs a window to fetch from".to_owned())
@@ -57,12 +58,13 @@ async fn fetch(request: HttpRequest) -> Result<HttpResponse, FnError> {
 			.map_err(offline)?
 			.dyn_into()
 			.map_err(offline)?;
-	let text = JsFuture::from(response.text().map_err(offline)?)
+	let buffer = JsFuture::from(response.array_buffer().map_err(offline)?)
 		.await
 		.map_err(offline)?;
+	let body = bytes::Bytes::from(js_sys::Uint8Array::new(&buffer).to_vec());
 
 	Ok(HttpResponse {
 		status: response.status(),
-		body: text.as_string().unwrap_or_default().into_bytes(),
+		body,
 	})
 }

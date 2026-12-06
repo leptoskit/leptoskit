@@ -2705,8 +2705,8 @@ fn default_transport_name() -> String {
 	"json".into()
 }
 
-/// The only wire encoding operation routes speak.
-const RPC_TRANSPORTS: &[&str] = &["json"];
+/// The wire encodings operation routes may speak.
+const RPC_TRANSPORTS: &[&str] = &["json", "wire"];
 
 /// The published RPC, as `leptoskit rpc` describes it and generates clients
 /// for it.
@@ -2729,11 +2729,11 @@ pub struct RpcConfig {
 	/// `{path}/live` once `path` moves; set it to mount the socket anywhere.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub live_path: Option<String>,
-	/// Which wire encodings the server accepts on operation routes. The only
-	/// transport is `json` (serde JSON).
+	/// Which wire encodings the server accepts on operation routes: `json`
+	/// (serde JSON, default) and/or `wire` (LKW v1 binary columnar wire).
 	#[serde(default = "default_transports")]
 	pub transports: Vec<String>,
-	/// The encoding generated SDKs prefer. The only transport is `json`.
+	/// The encoding generated SDKs prefer: `json` (default) or `wire`.
 	#[serde(default = "default_transport_name")]
 	pub default_transport: String,
 	/// The RPC title; defaults to `<app.name> RPC`.
@@ -2800,6 +2800,12 @@ impl RpcConfig {
 	#[must_use]
 	pub fn serves_json(&self) -> bool {
 		self.transports.iter().any(|transport| transport == "json")
+	}
+
+	/// Whether LKW v1 binary wire bodies are accepted on the operation routes.
+	#[must_use]
+	pub fn serves_wire(&self) -> bool {
+		self.transports.iter().any(|transport| transport == "wire")
 	}
 }
 
@@ -4714,7 +4720,8 @@ impl LeptoskitConfig {
 	/// - [`ConfigError::CodePushServerMissing`] when code push is enabled
 	///   without a `server`.
 	/// - [`ConfigError::InvalidRpcTransport`] when `rpc.transports` or
-	///   `rpc.default_transport` names anything other than `json`.
+	///   `rpc.default_transport` names an unknown transport (expected `json` or
+	///   `wire`), or `rpc.default_transport` is not listed in `rpc.transports`.
 	/// - [`ConfigError::UnknownRpcTarget`] when a `rpc.targets` entry names a
 	///   target `leptoskit rpc generate` cannot write.
 	/// - [`ConfigError::UnknownRpcScaffold`] when a `rpc.targets` entry names a
@@ -4964,21 +4971,21 @@ impl LeptoskitConfig {
 	fn validate_rpc(&self) -> Result<(), ConfigError> {
 		if self.rpc.transports.is_empty() {
 			return Err(ConfigError::InvalidRpcTransport(
-				"rpc.transports must list `json`".into(),
+				"rpc.transports must list at least one transport (`json` or `wire`)".into(),
 			));
 		}
 
 		for transport in &self.rpc.transports {
 			if !RPC_TRANSPORTS.contains(&transport.as_str()) {
 				return Err(ConfigError::InvalidRpcTransport(format!(
-					"unknown rpc transport `{transport}`; the only transport is `json`"
+					"unknown rpc transport `{transport}`; supported transports are `json` and `wire`"
 				)));
 			}
 		}
 
 		if !RPC_TRANSPORTS.contains(&self.rpc.default_transport.as_str()) {
 			return Err(ConfigError::InvalidRpcTransport(format!(
-				"unknown rpc.default_transport `{}`; the only transport is `json`",
+				"unknown rpc.default_transport `{}`; supported transports are `json` and `wire`",
 				self.rpc.default_transport
 			)));
 		}
@@ -5336,7 +5343,7 @@ pub enum ConfigError {
 		 openapi"
 	)]
 	UnknownRpcTarget(String),
-	/// `rpc.transports` or `rpc.default_transport` is not JSON.
+	/// `rpc.transports` or `rpc.default_transport` names an unknown or unlisted transport.
 	#[error("{0}")]
 	InvalidRpcTransport(String),
 	/// A `rpc.targets` entry names an unknown scaffold mode.

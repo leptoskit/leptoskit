@@ -54,9 +54,11 @@ impl Api for InProcess {
 				)
 				.await
 				.map_err(FnError::from)
-				.map(|body| {
-					let crate::wire::WireBody::Json(value) = body;
-					value
+				.map(|body| match body {
+					crate::wire::WireBody::Json(value) => value,
+					crate::wire::WireBody::Wire(bytes) => {
+						leptoskit_wire::to_json_value(&bytes).unwrap_or(Value::Null)
+					}
 				})
 		})
 	}

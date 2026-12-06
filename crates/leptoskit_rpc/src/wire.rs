@@ -1,14 +1,21 @@
 //! Request and response bodies on the HTTP operation routes.
 //!
-//! The server speaks JSON through serde. A client that sends the retired LK
-//! Pod content type is refused so the mismatch is obvious.
+//! The server speaks JSON (`application/json`) by default and optionally LKW v1
+//! binary wire (`application/vnd.leptoskit.wire.v1`) when enabled via
+//! `[rpc] transports = ["json", "wire"]` or [`crate::server::Server::with_wire`].
+//! A client that sends the retired LK Pod content type is still refused so the
+//! mismatch is obvious.
 
 use serde_json::Value;
 
 pub(crate) use crate::JSON_CONTENT_TYPE;
 
+/// Content type of the LKW v1 binary columnar wire encoding (`leptoskit_wire`).
+pub const WIRE_CONTENT_TYPE: &str = leptoskit_wire::CONTENT_TYPE;
+
 /// Content type of the retired LK Pod encoding. It is not a configured
 /// transport; requests that send it are rejected.
+#[cfg(any(test, feature = "server"))]
 const RETIRED_POD_CONTENT_TYPE: &str = "application/vnd.leptoskit.rpc.v1+bin";
 
 /// Which wire encoding a call uses.
@@ -16,36 +23,98 @@ const RETIRED_POD_CONTENT_TYPE: &str = "application/vnd.leptoskit.rpc.v1+bin";
 pub enum Transport {
 	/// `application/json`.
 	Json,
+	/// `application/vnd.leptoskit.wire.v1` (LKW v1 binary columnar wire).
+	Wire(leptoskit_wire::Compression),
+}
+
+impl Transport {
+	/// Smart LKW v1 binary columnar wire (`application/vnd.leptoskit.wire.v1`) with
+	/// automatic LZ4 compression (skips payloads < 384 B and incompressible data).
+	///
+	/// This is the single recommended binary transport for 99% of RPC traffic.
+	pub const WIRE: Self = Self::Wire(leptoskit_wire::Compression::Lz4);
+
+	/// Uncompressed LKW v1 binary wire (`compress=none`).
+	///
+	/// Optional override when sitting behind an edge Brotli/zstd proxy on a fast LAN.
+	pub const WIRE_RAW: Self = Self::Wire(leptoskit_wire::Compression::None);
+
+	/// Alias for [`Self::WIRE`] (smart Auto-LZ4).
+	pub const WIRE_LZ4: Self = Self::WIRE;
+
+	/// LKW v1 binary wire with Raw Deflate compression for payloads >= 192 B.
+	///
+	/// Optional override for severely bandwidth-constrained links.
+	pub const WIRE_DEFLATE: Self = Self::Wire(leptoskit_wire::Compression::Deflate);
+
+	/// HTTP `Content-Type` header value for this transport.
+	#[must_use]
+	pub const fn content_type(self) -> &'static str {
+		match self {
+			Self::Json => JSON_CONTENT_TYPE,
+			Self::Wire(_) => WIRE_CONTENT_TYPE,
+		}
+	}
+
+	/// HTTP `Accept` header value requesting this transport (including compression hint).
+	#[must_use]
+	pub const fn accept_header(self) -> &'static str {
+		match self {
+			Self::Json => JSON_CONTENT_TYPE,
+			Self::Wire(leptoskit_wire::Compression::Lz4) => WIRE_CONTENT_TYPE,
+			Self::Wire(leptoskit_wire::Compression::None) => {
+				"application/vnd.leptoskit.wire.v1; compress=none"
+			}
+			Self::Wire(leptoskit_wire::Compression::Deflate) => {
+				"application/vnd.leptoskit.wire.v1; compress=deflate"
+			}
+		}
+	}
 }
 
 /// Which transports the server allows on operation routes.
 ///
-/// JSON is the only transport. The flag stays so `[rpc].transports` can turn
-/// the routes off explicitly, and so another encoding can be added later
-/// without changing the call shape.
+/// JSON is enabled by default. Enable `wire` via `[rpc] transports = ["json", "wire"]`
+/// or [`crate::server::Server::with_wire`] to negotiate LKW v1 binary frames on the
+/// exact same `/rpc/<name>` routes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TransportSet {
-	/// JSON through serde.
+	/// JSON through serde (`application/json`).
 	pub json: bool,
+	/// LKW v1 binary wire (`application/vnd.leptoskit.wire.v1`).
+	pub wire: bool,
 }
 
 impl Default for TransportSet {
 	fn default() -> Self {
-		Self { json: true }
+		Self {
+			json: true,
+			wire: false,
+		}
 	}
 }
 
 impl TransportSet {
-	/// Builds the set from `[rpc].transports` names. The only name is `json`.
-	/// An empty list is JSON, matching the configuration default.
+	/// Allows both JSON and LKW v1 binary wire on every operation route.
+	#[must_use]
+	pub const fn json_and_wire() -> Self {
+		Self {
+			json: true,
+			wire: true,
+		}
+	}
+
+	/// Builds the set from `[rpc].transports` names (`json`, `wire`).
+	/// An empty list defaults to JSON, matching the configuration default.
 	#[must_use]
 	pub fn from_names(names: &[String]) -> Self {
 		if names.is_empty() {
-			return Self { json: true };
+			return Self::default();
 		}
 
 		Self {
 			json: names.iter().any(|name| name == "json"),
+			wire: names.iter().any(|name| name == "wire"),
 		}
 	}
 
@@ -54,6 +123,7 @@ impl TransportSet {
 	pub const fn allows(self, transport: Transport) -> bool {
 		match transport {
 			Transport::Json => self.json,
+			Transport::Wire(_) => self.wire,
 		}
 	}
 }
@@ -63,14 +133,17 @@ impl TransportSet {
 pub enum WireArgs {
 	/// One JSON object.
 	Json(Value),
+	/// One LKW v1 binary frame (empty [`bytes::Bytes`] denotes `{}`).
+	Wire(bytes::Bytes),
 }
 
 impl WireArgs {
-	/// Empty arguments: `{}`.
+	/// Empty arguments: `{}` for JSON, or empty frame for Wire.
 	#[must_use]
 	pub fn empty(transport: Transport) -> Self {
 		match transport {
 			Transport::Json => Self::Json(Value::Object(serde_json::Map::new())),
+			Transport::Wire(_) => Self::Wire(bytes::Bytes::new()),
 		}
 	}
 }
@@ -80,45 +153,112 @@ impl WireArgs {
 pub enum WireBody {
 	/// JSON value.
 	Json(Value),
+	/// LKW v1 binary frame bytes.
+	Wire(Vec<u8>),
 }
 
 /// Parses `Content-Type` into a [`Transport`] the server allows.
 ///
-/// A missing content type is JSON. The retired Pod content type is rejected.
+/// A missing content type defaults to JSON when enabled (or Wire if wire-only).
+/// The retired Pod content type is always rejected.
+#[cfg(any(test, feature = "server"))]
 pub(crate) fn request_transport(
 	content_type: Option<&str>,
 	allowed: TransportSet,
 ) -> Result<Transport, &'static str> {
-	let requested = content_type.map_or(JSON_CONTENT_TYPE, media_type);
+	let requested = content_type.map_or(
+		if allowed.json {
+			JSON_CONTENT_TYPE
+		} else {
+			WIRE_CONTENT_TYPE
+		},
+		media_type,
+	);
 
 	if requested == RETIRED_POD_CONTENT_TYPE {
-		return Err("this server speaks JSON; send application/json");
+		return Err(
+			"LK Pod is retired; send application/json or application/vnd.leptoskit.wire.v1",
+		);
 	}
 
-	if !allowed.json {
-		return Err("JSON is not enabled for this server");
+	if requested == WIRE_CONTENT_TYPE {
+		return if allowed.wire {
+			Ok(Transport::WIRE)
+		} else {
+			Err("LKW wire transport is not enabled for this server; send application/json")
+		};
 	}
 
 	if requested == JSON_CONTENT_TYPE {
-		return Ok(Transport::Json);
+		return if allowed.json {
+			Ok(Transport::Json)
+		} else {
+			Err("JSON is not enabled for this server; send application/vnd.leptoskit.wire.v1")
+		};
 	}
 
-	Err("send the arguments as application/json")
+	if allowed.wire && allowed.json {
+		Err("send the arguments as application/json or application/vnd.leptoskit.wire.v1")
+	} else if allowed.wire {
+		Err("send the arguments as application/vnd.leptoskit.wire.v1")
+	} else {
+		Err("send the arguments as application/json")
+	}
 }
 
-/// Responses are JSON. `Accept` is ignored until another transport exists.
+/// Negotiates the response [`Transport`] from the HTTP `Accept` header,
+/// falling back to the request transport (or whichever transport is enabled).
+#[cfg(any(test, feature = "server"))]
 #[must_use]
 pub(crate) fn response_transport(
 	accept: Option<&str>,
 	allowed: TransportSet,
 	request: Transport,
 ) -> Transport {
-	let _ = (accept, allowed, request);
-	Transport::Json
+	if let Some(header) = accept {
+		for entry in header.split(',') {
+			let mt = media_type(entry);
+			if mt == WIRE_CONTENT_TYPE && allowed.wire {
+				return Transport::Wire(parse_wire_compression(entry));
+			}
+			if mt == JSON_CONTENT_TYPE && allowed.json {
+				return Transport::Json;
+			}
+		}
+	}
+
+	if allowed.allows(request) {
+		request
+	} else if allowed.json {
+		Transport::Json
+	} else {
+		Transport::WIRE
+	}
 }
 
+#[cfg(any(test, feature = "server"))]
 fn media_type(value: &str) -> &str {
 	value.split(';').next().unwrap_or(value).trim()
+}
+
+#[cfg(any(test, feature = "server"))]
+fn parse_wire_compression(entry: &str) -> leptoskit_wire::Compression {
+	for param in entry.split(';').skip(1) {
+		let Some((k, v)) = param.split_once('=') else {
+			continue;
+		};
+		if k.trim().eq_ignore_ascii_case("compress") {
+			match v.trim().to_ascii_lowercase().as_str() {
+				"none" | "raw" => return leptoskit_wire::Compression::None,
+				"deflate" => return leptoskit_wire::Compression::Deflate,
+				// "lz4" and any unknown hint fall back to smart Auto-LZ4.
+				_ => return leptoskit_wire::Compression::Lz4,
+			}
+		}
+	}
+	// Plain `application/vnd.leptoskit.wire.v1` defaults to smart Auto-LZ4
+	// (skips payloads < 384 B and incompressible frames automatically).
+	leptoskit_wire::Compression::Lz4
 }
 
 #[cfg(test)]
@@ -126,29 +266,80 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn config_transports_name_json() {
+	fn config_transports_name_json_and_wire() {
 		let json = TransportSet::from_names(&["json".into()]);
 		assert!(json.allows(Transport::Json));
+		assert!(!json.allows(Transport::WIRE));
+
+		let both = TransportSet::from_names(&["json".into(), "wire".into()]);
+		assert!(both.allows(Transport::Json));
+		assert!(both.allows(Transport::WIRE));
 
 		let empty = TransportSet::from_names(&[]);
 		assert!(empty.allows(Transport::Json));
+		assert!(!empty.allows(Transport::WIRE));
 
 		let unknown = TransportSet::from_names(&["pod".into()]);
 		assert!(!unknown.allows(Transport::Json));
+		assert!(!unknown.allows(Transport::WIRE));
 	}
 
 	#[test]
 	fn negotiate_request_and_response() {
 		let json = TransportSet::default();
 		assert!(request_transport(Some(RETIRED_POD_CONTENT_TYPE), json).is_err());
+		assert!(request_transport(Some(WIRE_CONTENT_TYPE), json).is_err());
 		assert_eq!(
 			request_transport(Some(JSON_CONTENT_TYPE), json).unwrap(),
 			Transport::Json
 		);
 		assert_eq!(request_transport(None, json).unwrap(), Transport::Json);
-		assert!(request_transport(Some(JSON_CONTENT_TYPE), TransportSet { json: false }).is_err());
+		assert!(
+			request_transport(
+				Some(JSON_CONTENT_TYPE),
+				TransportSet {
+					json: false,
+					wire: false,
+				}
+			)
+			.is_err()
+		);
+
+		let both = TransportSet::json_and_wire();
 		assert_eq!(
-			response_transport(Some("application/json"), json, Transport::Json),
+			request_transport(Some(WIRE_CONTENT_TYPE), both).unwrap(),
+			Transport::WIRE
+		);
+		assert_eq!(
+			response_transport(Some(WIRE_CONTENT_TYPE), both, Transport::Json),
+			Transport::WIRE
+		);
+		assert_eq!(
+			response_transport(
+				Some("application/vnd.leptoskit.wire.v1; compress=none"),
+				both,
+				Transport::Json
+			),
+			Transport::WIRE_RAW
+		);
+		assert_eq!(
+			response_transport(
+				Some("application/vnd.leptoskit.wire.v1; compress=lz4"),
+				both,
+				Transport::Json
+			),
+			Transport::WIRE_LZ4
+		);
+		assert_eq!(
+			response_transport(
+				Some("application/vnd.leptoskit.wire.v1; compress=deflate"),
+				both,
+				Transport::Json
+			),
+			Transport::WIRE_DEFLATE
+		);
+		assert_eq!(
+			response_transport(Some("application/json"), both, Transport::WIRE),
 			Transport::Json
 		);
 	}

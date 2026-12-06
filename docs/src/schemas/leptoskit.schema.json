@@ -4639,7 +4639,7 @@
 			"type": "object",
 			"properties": {
 				"default_transport": {
-					"description": "The encoding generated SDKs prefer. The only transport is `json`.",
+					"description": "The encoding generated SDKs prefer: `json` (default) or `wire`.",
 					"type": "string",
 					"default": "json"
 				},
@@ -4715,7 +4715,7 @@
 					"default": null
 				},
 				"transports": {
-					"description": "Which wire encodings the server accepts on operation routes. The only\ntransport is `json` (serde JSON).",
+					"description": "Which wire encodings the server accepts on operation routes: `json`\n(serde JSON, default) and/or `wire` (LKW v1 binary columnar wire).",
 					"type": "array",
 					"default": [
 						"json"
