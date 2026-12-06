@@ -518,20 +518,30 @@ pub fn format_inventory_table(inventory: &inventory::Inventory) -> String {
 		}
 	}
 
-	let unreachable: Vec<&inventory::RemoteStatus> = inventory
+	let degraded: Vec<&inventory::RemoteStatus> = inventory
 		.remotes
 		.iter()
-		.filter(|status| !status.reachable)
+		.filter(|status| !status.is_complete())
 		.collect();
-	if !unreachable.is_empty() {
+	if !degraded.is_empty() {
 		let _ = writeln!(out);
-		for status in unreachable {
-			let reason = status.error.as_deref().unwrap_or("unreachable");
-			let _ = writeln!(
-				out,
-				"remote {:?} ({}): unreachable — {reason}",
-				status.name, status.url
-			);
+		for status in degraded {
+			if status.reachable {
+				let _ = writeln!(
+					out,
+					"remote {:?} ({}): incomplete — {}",
+					status.name,
+					status.url,
+					status.incomplete.join("; ")
+				);
+			} else {
+				let reason = status.error.as_deref().unwrap_or("unreachable");
+				let _ = writeln!(
+					out,
+					"remote {:?} ({}): unreachable — {reason}",
+					status.name, status.url
+				);
+			}
 		}
 	}
 
@@ -961,33 +971,51 @@ fn select_unique_device<'a>(
 		);
 	}
 
-	let unreachable: Vec<&inventory::RemoteStatus> = if local_only {
+	let degraded: Vec<&inventory::RemoteStatus> = if local_only {
 		Vec::new()
 	} else {
 		inventory
 			.remotes
 			.iter()
 			.filter(|status| {
-				!status.reachable && remote_filter.is_none_or(|requested| status.name == requested)
+				!status.is_complete()
+					&& remote_filter.is_none_or(|requested| status.name == requested)
 			})
 			.collect()
 	};
 
-	if !unreachable.is_empty() {
-		let summary = format_unreachable_remotes(&unreachable);
+	if !degraded.is_empty() {
 		if let Some(name) = remote_filter {
-			bail!("remote {name:?} did not answer: {summary}");
-		}
-		if matches.len() == 1 {
+			let status = degraded[0];
+			if !status.reachable {
+				let summary = format_degraded_remotes(&degraded);
+				bail!("remote {name:?} did not answer: {summary}");
+			}
+			// Explicit `--remote <name>` matched the device on that remote even
+			// though another listing tool on the same host failed.
+			if matches.is_empty() {
+				let summary = format_degraded_remotes(&degraded);
+				bail!("remote {name:?} returned an incomplete listing: {summary}");
+			}
+		} else {
+			let summary = format_degraded_remotes(&degraded);
+			let all_unreachable = degraded.iter().all(|status| !status.reachable);
+			let problem = if all_unreachable {
+				"did not answer"
+			} else {
+				"did not return a complete listing"
+			};
+			if matches.len() == 1 {
+				bail!(
+					"cannot confirm {id:?} is unique because remote(s) {problem}: {summary}; \
+					 pass --remote <name> or --local"
+				);
+			}
 			bail!(
-				"cannot confirm {id:?} is unique because remote(s) did not answer: {summary}; \
+				"{id:?} was not found on reachable machines and remote(s) {problem}: {summary}; \
 				 pass --remote <name> or --local"
 			);
 		}
-		bail!(
-			"{id:?} was not found on reachable machines and remote(s) did not answer: {summary}; \
-			 pass --remote <name> or --local"
-		);
 	}
 
 	match matches.as_slice() {
@@ -997,12 +1025,20 @@ fn select_unique_device<'a>(
 	}
 }
 
-fn format_unreachable_remotes(remotes: &[&inventory::RemoteStatus]) -> String {
+fn format_degraded_remotes(remotes: &[&inventory::RemoteStatus]) -> String {
 	remotes
 		.iter()
 		.map(|status| {
-			let reason = status.error.as_deref().unwrap_or("unreachable");
-			format!("{:?} ({reason})", status.name)
+			if status.reachable {
+				format!(
+					"{:?} (incomplete: {})",
+					status.name,
+					status.incomplete.join("; ")
+				)
+			} else {
+				let reason = status.error.as_deref().unwrap_or("unreachable");
+				format!("{:?} ({reason})", status.name)
+			}
 		})
 		.collect::<Vec<_>>()
 		.join("; ")
@@ -1224,6 +1260,7 @@ mod tests {
 				reachable: true,
 				os: Some("macos".to_owned()),
 				error: None,
+				incomplete: Vec::new(),
 			}],
 		};
 
@@ -1288,6 +1325,7 @@ mod tests {
 				reachable: false,
 				os: None,
 				error: Some("authentication failed".to_owned()),
+				incomplete: Vec::new(),
 			}],
 		};
 		let table = format_inventory_table(&with_remote);
@@ -1324,6 +1362,7 @@ mod tests {
 					reachable: true,
 					os: Some("macos".to_owned()),
 					error: None,
+					incomplete: Vec::new(),
 				},
 				inventory::RemoteStatus {
 					name: "bogus".to_owned(),
@@ -1331,6 +1370,7 @@ mod tests {
 					reachable: false,
 					os: None,
 					error: Some("Could not resolve hostname".to_owned()),
+					incomplete: Vec::new(),
 				},
 			],
 		};
@@ -1363,6 +1403,82 @@ mod tests {
 		both.local = true;
 		both.remote = Some("studio".to_owned());
 		assert!(both.resolve_with(&inv).is_err());
+	}
+
+	#[test]
+	fn bare_device_refuses_single_match_when_any_remote_is_incomplete_and_table_reports_it() {
+		let inv = inventory::Inventory {
+			schema_version: 1,
+			devices: vec![
+				inventory::Device {
+					id: "emulator-5554".to_owned(),
+					name: "local-emu".to_owned(),
+					kind: inventory::DeviceKind::AndroidEmulator,
+					state: "device".to_owned(),
+					remote: None,
+				},
+				inventory::Device {
+					id: "host".to_owned(),
+					name: "studio-mac".to_owned(),
+					kind: inventory::DeviceKind::Host,
+					state: "available".to_owned(),
+					remote: Some("studio".to_owned()),
+				},
+			],
+			remotes: vec![inventory::RemoteStatus {
+				name: "studio".to_owned(),
+				url: "ssh://macbookpro".to_owned(),
+				reachable: true,
+				os: Some("macos".to_owned()),
+				error: None,
+				incomplete: vec!["adb devices: exceeded 15 seconds".to_owned()],
+			}],
+		};
+
+		// Bare --device fails even though `emulator-5554` only appeared locally,
+		// because `studio` had an incomplete Android listing.
+		let err = target_args(None, None).resolve_with(&inv).unwrap_err();
+		let msg = err.to_string();
+		assert!(msg.contains("studio"), "{msg}");
+		assert!(msg.contains("adb devices: exceeded 15 seconds"), "{msg}");
+		assert!(msg.contains("--remote"), "{msg}");
+		assert!(msg.contains("--local"), "{msg}");
+
+		// --local gets past it and picks the local emulator.
+		let mut local_args = target_args(None, None);
+		local_args.local = true;
+		let local = local_args.resolve_with(&inv).unwrap();
+		assert_eq!(local.kind, TargetKind::Android);
+		assert_eq!(local.remote, None);
+
+		// --remote studio still resolves a device that WAS listed on studio,
+		// and reports the incomplete listing if the device is missing there.
+		let mut studio_host = target_args(None, None);
+		studio_host.device = Some("host".to_owned());
+		studio_host.remote = Some("studio".to_owned());
+		let resolved_host = studio_host.resolve_with(&inv).unwrap();
+		assert_eq!(resolved_host.kind, TargetKind::Macos);
+		assert_eq!(resolved_host.remote.as_deref(), Some("studio"));
+
+		let mut studio_missing = target_args(None, None);
+		studio_missing.device = Some("emulator-5554".to_owned());
+		studio_missing.remote = Some("studio".to_owned());
+		let missing_err = studio_missing.resolve_with(&inv).unwrap_err();
+		assert!(
+			missing_err
+				.to_string()
+				.contains("adb devices: exceeded 15 seconds"),
+			"{missing_err}"
+		);
+
+		// `device list` prints incomplete remotes after the table.
+		let table = format_inventory_table(&inv);
+		assert!(
+			table.contains(
+				"remote \"studio\" (ssh://macbookpro): incomplete — adb devices: exceeded 15 seconds"
+			),
+			"{table}"
+		);
 	}
 
 	#[test]

@@ -4,6 +4,8 @@
 //! Every invocation has a deadline, so a wedged tool fails the step instead
 //! of hanging the run.
 
+use std::ffi::OsStr;
+use std::path::Path;
 use std::path::PathBuf;
 use std::process::Child;
 use std::process::ChildStdin;
@@ -580,7 +582,7 @@ pub fn iphone_list(timeout: Duration) -> Option<String> {
 }
 
 /// `xcrun devicectl list devices --json-output <path>`.
-fn devicectl_list_command(json_path: &std::path::Path) -> Command {
+fn devicectl_list_command(json_path: &Path) -> Command {
 	let mut command = Command::new("xcrun");
 	command
 		.args(["devicectl", "list", "devices", "--json-output"])
@@ -602,7 +604,7 @@ fn devicectl_listing_path() -> PathBuf {
 }
 
 /// The JSON file devicectl wrote, when it wrote one.
-fn read_listing(path: &std::path::Path) -> Option<String> {
+fn read_listing(path: &Path) -> Option<String> {
 	let text = std::fs::read_to_string(path).ok()?;
 	if text.trim().is_empty() {
 		None
@@ -614,17 +616,125 @@ fn read_listing(path: &std::path::Path) -> Option<String> {
 /// The JSON file devicectl wrote, when the command succeeded and the file
 /// has a document. The file is removed either way, so a failed command cannot
 /// return a stale document.
-fn listing_body(command_ok: bool, path: &std::path::Path) -> Option<String> {
+fn listing_body(command_ok: bool, path: &Path) -> Option<String> {
 	let body = read_listing(path);
 	let _ = std::fs::remove_file(path);
 	if command_ok { body } else { None }
 }
 
-/// Reads `xcrun simctl list devices --json` on `remote` (or locally when
-/// `None`).
-pub fn simulator_list_on(remote: Option<&Remote>, timeout: Duration) -> Option<String> {
-	let command = simctl_command(remote, &["list", "devices", "--json"], &[]).ok()?;
-	list(command, timeout)
+/// Runs a remote listing command, distinguishing a missing tool (`exit 127`,
+/// returning `Ok(None)`) from a real failure or timeout (`Err(reason)`).
+pub(super) fn list_remote(
+	remote: &Remote,
+	tool_label: &str,
+	mut command: Command,
+	timeout: Duration,
+) -> Result<Option<String>, String> {
+	if timeout.is_zero() {
+		return Err(format!("{tool_label}: exceeded discovery timeout"));
+	}
+	match run(&mut command, timeout) {
+		Ok(output) if output.success() => Ok(Some(output.stdout)),
+		Ok(output) if output.code == Some(127) => Ok(None),
+		Ok(output) => {
+			let detail = if output.code == Some(255) {
+				remote::classify_ssh_failure(&remote.name, tool_label, &output).to_string()
+			} else {
+				output.failure()
+			};
+			Err(format!("{tool_label}: {detail}"))
+		}
+		Err(error) => Err(format!("{tool_label}: {error}")),
+	}
+}
+
+/// Runs `xcrun simctl list devices --json` on an SSH `remote`, distinguishing
+/// missing tooling (`exit 127`) from a failed or timed-out listing.
+pub(super) fn list_remote_simulators_with(
+	ssh_bin: &OsStr,
+	remote: &Remote,
+	connect_timeout_secs: u64,
+	control_path: Option<&Path>,
+	timeout: Duration,
+) -> Result<Option<String>, String> {
+	let command = remote::ssh_exec_command_with(
+		ssh_bin,
+		remote,
+		&[],
+		"xcrun",
+		&[
+			"simctl".to_owned(),
+			"list".to_owned(),
+			"devices".to_owned(),
+			"--json".to_owned(),
+		],
+		connect_timeout_secs,
+		control_path,
+	)
+	.map_err(|error| format!("xcrun simctl: {error}"))?;
+	list_remote(remote, "xcrun simctl", command, timeout)
+}
+
+/// Runs `xcrun devicectl list devices --json-output` on an SSH `remote`,
+/// distinguishing missing tooling (`exit 127`) from a failed or timed-out
+/// listing.
+pub(super) fn list_remote_iphones_with(
+	ssh_bin: &OsStr,
+	remote: &Remote,
+	connect_timeout_secs: u64,
+	control_path: Option<&Path>,
+	timeout: Duration,
+) -> Result<Option<String>, String> {
+	let script = devicectl_list_script(&remote.path);
+	let command =
+		remote::ssh_command_with(ssh_bin, remote, &script, connect_timeout_secs, control_path)
+			.map_err(|error| format!("xcrun devicectl: {error}"))?;
+	list_remote(remote, "xcrun devicectl", command, timeout)
+		.map(|maybe| maybe.filter(|body| !body.trim().is_empty()))
+}
+
+/// Runs `adb devices -l` on an SSH `remote`, distinguishing missing tooling
+/// (`exit 127`) from a failed or timed-out listing.
+pub(super) fn list_remote_android_with(
+	ssh_bin: &OsStr,
+	remote: &Remote,
+	connect_timeout_secs: u64,
+	control_path: Option<&Path>,
+	timeout: Duration,
+) -> Result<Option<String>, String> {
+	let command = remote::ssh_exec_command_with(
+		ssh_bin,
+		remote,
+		&[],
+		"adb",
+		&["devices".to_owned(), "-l".to_owned()],
+		connect_timeout_secs,
+		control_path,
+	)
+	.map_err(|error| format!("adb devices: {error}"))?;
+	list_remote(remote, "adb devices", command, timeout)
+}
+
+/// Runs `emulator -list-avds` on an SSH `remote`, distinguishing missing
+/// tooling (`exit 127`) from a failed or timed-out listing.
+pub(super) fn list_remote_avds_with(
+	ssh_bin: &OsStr,
+	remote: &Remote,
+	connect_timeout_secs: u64,
+	control_path: Option<&Path>,
+	timeout: Duration,
+) -> Result<Option<String>, String> {
+	let command = remote::ssh_exec_command_with(
+		ssh_bin,
+		remote,
+		&[],
+		"emulator",
+		&["-list-avds".to_owned()],
+		connect_timeout_secs,
+		control_path,
+	)
+	.map_err(|error| format!("emulator -list-avds: {error}"))?;
+	list_remote(remote, "emulator -list-avds", command, timeout)
 }
 
 /// Builds the remote POSIX script that captures `xcrun devicectl list devices`
@@ -640,21 +750,6 @@ pub(crate) fn devicectl_list_script(extra_paths: &[String]) -> String {
 		xcrun devicectl list devices --json-output \"$tmp\" >/dev/null && cat -- \"$tmp\"\n",
 		remote::path_preamble(extra_paths)
 	)
-}
-
-/// Reads `xcrun devicectl list devices --json-output <file>` on `remote` (or
-/// locally when `None`), streaming the remote temporary file back over stdout
-/// and removing it afterwards.
-pub fn iphone_list_on(remote: Option<&Remote>, timeout: Duration) -> Option<String> {
-	let Some(remote) = remote else {
-		return iphone_list(timeout);
-	};
-	if !remote.is_ssh() {
-		return None;
-	}
-	let script = devicectl_list_script(&remote.path);
-	let command = remote::ssh_command(remote, &script).ok()?;
-	list(command, timeout).filter(|body| !body.trim().is_empty())
 }
 
 /// Reads `adb devices -l` on `remote` (or locally when `None`).

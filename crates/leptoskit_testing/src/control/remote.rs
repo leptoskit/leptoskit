@@ -8,12 +8,13 @@
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::ffi::OsString;
-use std::net::TcpStream;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Child;
+use std::process::ChildStdin;
 use std::process::Command;
 use std::process::Stdio;
+use std::sync::mpsc;
 use std::time::Duration;
 use std::time::Instant;
 
@@ -719,8 +720,31 @@ pub fn ssh_exec_command(
 	program: &str,
 	args: &[String],
 ) -> Result<Command, Error> {
+	let control = ssh_control_path();
+	ssh_exec_command_with(
+		&ssh_program(),
+		remote,
+		env,
+		program,
+		args,
+		DEFAULT_SSH_CONNECT_TIMEOUT_SECS,
+		control.as_deref(),
+	)
+}
+
+/// [`ssh_exec_command`] with explicit `ssh` program, connect timeout, and
+/// control path (for tests and scoped discovery).
+pub fn ssh_exec_command_with(
+	ssh_bin: &OsStr,
+	remote: &Remote,
+	env: &[(String, String)],
+	program: &str,
+	args: &[String],
+	connect_timeout_secs: u64,
+	control_path: Option<&Path>,
+) -> Result<Command, Error> {
 	let script = posix_exec_script(&remote.path, env, program, args)?;
-	ssh_command(remote, &script)
+	ssh_command_with(ssh_bin, remote, &script, connect_timeout_secs, control_path)
 }
 
 /// Classifies a non-zero tool result, distinguishing remote SSH auth failures,
@@ -961,7 +985,8 @@ fn check_ssh(remote: &Remote, timeout: Duration) -> RemoteCheck {
 	match probe_ssh(remote, DEFAULT_SSH_CONNECT_TIMEOUT_SECS, timeout, true) {
 		Ok(probe) => {
 			let remaining = timeout.saturating_sub(started.elapsed());
-			let devices = super::inventory::list_ssh_devices(remote, &probe, remaining);
+			let (devices, _incomplete) =
+				super::inventory::list_ssh_devices(remote, &probe, remaining);
 			RemoteCheck {
 				name: remote.name.clone(),
 				url: remote.url(),
@@ -1041,9 +1066,21 @@ fn check_adb_server(remote: &Remote, timeout: Duration) -> RemoteCheck {
 	}
 }
 
+/// Marker printed by the remote tunnel command once `ssh -o ExitOnForwardFailure=yes`
+/// has bound the local `-L` forward and started the remote session.
+const TUNNEL_READY_MARKER: &str = "LEPTOSKIT_TUNNEL_READY";
+
+/// Remote POSIX script run by an Appium tunnel: prints [`TUNNEL_READY_MARKER`]
+/// after SSH sets up port forwarding, then blocks reading stdin until the local
+/// tunnel handle drops and closes the pipe.
+fn tunnel_ready_script() -> String {
+	format!("printf '{TUNNEL_READY_MARKER}\\n'\nexec cat >/dev/null\n")
+}
+
 /// An active SSH local port forward (`-L`), closed when dropped.
 pub struct SshTunnel {
 	child: Child,
+	stdin: Option<ChildStdin>,
 	local_endpoint: String,
 }
 
@@ -1056,8 +1093,13 @@ impl SshTunnel {
 
 impl Drop for SshTunnel {
 	fn drop(&mut self) {
-		let _ = tools::terminate_child(&mut self.child);
-		let _ = self.child.wait();
+		// Closing stdin sends EOF to the remote `cat`, letting the remote end
+		// exit cleanly alongside local termination.
+		drop(self.stdin.take());
+		if matches!(self.child.try_wait(), Ok(None)) {
+			let _ = tools::terminate_child(&mut self.child);
+			let _ = self.child.wait();
+		}
 	}
 }
 
@@ -1077,6 +1119,10 @@ pub fn open_appium_tunnel(remote: &Remote) -> Result<SshTunnel, Error> {
 
 /// [`open_appium_tunnel`] with explicit `ssh` program, local port, and timeout
 /// (for tests).
+///
+/// Uses `-o ControlMaster=no -S none` deliberately so the tunnel owns its own
+/// dedicated SSH connection and `-L` listener socket rather than handing the
+/// forward to a persistent `ControlMaster` that could outlive this run.
 pub fn open_appium_tunnel_with(
 	program: &OsStr,
 	remote: &Remote,
@@ -1095,9 +1141,9 @@ pub fn open_appium_tunnel_with(
 		None => host.clone(),
 	};
 
+	let script = tunnel_ready_script();
 	let mut command = Command::new(program);
 	command.args([
-		"-N",
 		"-T",
 		"-o",
 		"BatchMode=yes",
@@ -1115,81 +1161,171 @@ pub fn open_appium_tunnel_with(
 	if let Some(port) = port {
 		command.args(["-p", &port.to_string()]);
 	}
-	command.arg("--").arg(destination);
+	command
+		.arg("--")
+		.arg(destination)
+		.arg(remote_shell_command(&script));
 	tools::isolate_command(&mut command);
 	command
-		.stdin(Stdio::null())
-		.stdout(Stdio::null())
+		.stdin(Stdio::piped())
+		.stdout(Stdio::piped())
 		.stderr(Stdio::piped());
 
-	let child = command.spawn().map_err(|error| Error::Tool {
+	let mut child = command.spawn().map_err(|error| Error::Tool {
 		name: format!("ssh ({})", remote.name),
 		detail: format!("starting Appium tunnel: {error}"),
 	})?;
 
-	// Place `child` in its `Drop` guard immediately so any early error or panic
-	// terminates and reaps the SSH process.
+	let stdin = child.stdin.take();
+	let stdout = child.stdout.take();
+	let stderr = child.stderr.take();
+
+	// Place `child` and its open stdin handle in the `Drop` guard immediately so
+	// any early error or panic terminates and reaps the SSH process.
 	let mut tunnel = SshTunnel {
 		child,
+		stdin,
 		local_endpoint: format!("{}://127.0.0.1:{local_port}{}", appium.scheme, appium.path),
 	};
 
-	wait_for_tunnel_ready(&remote.name, &mut tunnel.child, local_port, ready_timeout)?;
+	wait_for_tunnel_ready(&remote.name, &mut tunnel, stdout, stderr, ready_timeout)?;
 	Ok(tunnel)
 }
 
-/// Polls the forwarded loopback port until `ssh -L` begins accepting
-/// connections AND remains running afterwards, failing with SSH's stderr if
-/// `ssh` exits (for instance because another process owns `local_port`).
-fn wait_for_tunnel_ready(
-	remote_name: &str,
-	child: &mut Child,
-	local_port: u16,
-	ready_timeout: Duration,
-) -> Result<(), Error> {
-	let deadline = Instant::now() + ready_timeout;
+/// Spawns a reader watching tunnel stdout for [`TUNNEL_READY_MARKER`], then
+/// continues draining stdout to EOF so the remote session never hits SIGPIPE.
+fn spawn_tunnel_stdout_reader(stdout: Option<std::process::ChildStdout>) -> mpsc::Receiver<bool> {
+	let (tx, rx) = mpsc::channel::<bool>();
+	let Some(stdout) = stdout else {
+		let _ = tx.send(false);
+		return rx;
+	};
+	std::thread::spawn(move || {
+		use std::io::BufRead as _;
+
+		let mut reader = std::io::BufReader::new(stdout);
+		let mut line = String::new();
+		let mut signaled = false;
+		loop {
+			line.clear();
+			match reader.read_line(&mut line) {
+				Ok(0) | Err(_) => break,
+				Ok(_) if !signaled && line.trim() == TUNNEL_READY_MARKER => {
+					let _ = tx.send(true);
+					signaled = true;
+				}
+				Ok(_) => {}
+			}
+		}
+		if !signaled {
+			let _ = tx.send(false);
+		}
+	});
+	rx
+}
+
+/// Spawns a reader capturing tunnel stderr until EOF.
+fn spawn_tunnel_stderr_reader(stderr: Option<std::process::ChildStderr>) -> mpsc::Receiver<String> {
+	let (tx, rx) = mpsc::channel::<String>();
+	let Some(mut stderr) = stderr else {
+		let _ = tx.send(String::new());
+		return rx;
+	};
+	std::thread::spawn(move || {
+		use std::io::Read as _;
+
+		let mut buf = String::new();
+		let _ = stderr.read_to_string(&mut buf);
+		let _ = tx.send(buf);
+	});
+	rx
+}
+
+/// Waits briefly for `tunnel.child` to finish exiting after stdout closes, or
+/// kills and reaps it if it stayed alive.
+fn wait_or_terminate_tunnel(
+	tunnel: &mut SshTunnel,
+	deadline: Instant,
+) -> Option<std::process::ExitStatus> {
+	let wait_until = deadline.min(Instant::now() + Duration::from_millis(500));
 	loop {
-		check_tunnel_alive(remote_name, child)?;
-		if let Ok(stream) = TcpStream::connect(("127.0.0.1", local_port)) {
-			drop(stream);
-			// Brief confirmation beat: if another listener grabbed `local_port`,
-			// `ssh -o ExitOnForwardFailure=yes` exits with `Address already in use`.
-			std::thread::sleep(Duration::from_millis(50));
-			check_tunnel_alive(remote_name, child)?;
-			return Ok(());
+		match tunnel.child.try_wait() {
+			Ok(Some(status)) => return Some(status),
+			Ok(None) if Instant::now() < wait_until => {
+				std::thread::sleep(Duration::from_millis(10));
+			}
+			_ => {
+				drop(tunnel.stdin.take());
+				let _ = tools::terminate_child(&mut tunnel.child);
+				return tunnel.child.wait().ok();
+			}
 		}
-		if Instant::now() >= deadline {
-			return Err(Error::Tool {
-				name: format!("ssh ({remote_name})"),
-				detail: format!("timed out opening Appium port forward to remote {remote_name:?}"),
-			});
-		}
-		std::thread::sleep(Duration::from_millis(25));
 	}
 }
 
-/// Returns `Ok(())` when `child` is still running, or the classified SSH error
-/// if it exited (or `try_wait` itself failed).
-fn check_tunnel_alive(remote_name: &str, child: &mut Child) -> Result<(), Error> {
-	match child.try_wait() {
-		Ok(None) => Ok(()),
-		Ok(Some(status)) => {
-			let mut stderr = String::new();
-			if let Some(mut pipe) = child.stderr.take() {
-				let _ = std::io::Read::read_to_string(&mut pipe, &mut stderr);
+/// Waits until the remote tunnel command prints [`TUNNEL_READY_MARKER`] on
+/// stdout (which OpenSSH only executes after `-L` forwarding succeeds under
+/// `ExitOnForwardFailure=yes`). Fails with SSH's stderr if `ssh` exits early
+/// or `ready_timeout` elapses, ensuring the child is terminated and reaped on
+/// every failure path.
+fn wait_for_tunnel_ready(
+	remote_name: &str,
+	tunnel: &mut SshTunnel,
+	stdout: Option<std::process::ChildStdout>,
+	stderr: Option<std::process::ChildStderr>,
+	ready_timeout: Duration,
+) -> Result<(), Error> {
+	let ready_rx = spawn_tunnel_stdout_reader(stdout);
+	let err_rx = spawn_tunnel_stderr_reader(stderr);
+	let deadline = Instant::now() + ready_timeout;
+
+	match ready_rx.recv_timeout(ready_timeout) {
+		Ok(true) => match tunnel.child.try_wait() {
+			Ok(None) => Ok(()),
+			Ok(Some(status)) => {
+				let output = tools::ToolOutput {
+					stdout: String::new(),
+					stderr: err_rx
+						.recv_timeout(Duration::from_millis(250))
+						.unwrap_or_default(),
+					raw: Vec::new(),
+					code: status.code(),
+				};
+				Err(classify_ssh_failure(remote_name, "ssh tunnel", &output))
 			}
+			Err(error) => Err(Error::Tool {
+				name: format!("ssh ({remote_name})"),
+				detail: format!("checking Appium tunnel: {error}"),
+			}),
+		},
+		Ok(false) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+			let status = wait_or_terminate_tunnel(tunnel, deadline);
 			let output = tools::ToolOutput {
 				stdout: String::new(),
-				stderr,
+				stderr: err_rx
+					.recv_timeout(Duration::from_millis(250))
+					.unwrap_or_default(),
 				raw: Vec::new(),
-				code: status.code(),
+				code: status.and_then(|s| s.code()),
 			};
 			Err(classify_ssh_failure(remote_name, "ssh tunnel", &output))
 		}
-		Err(error) => Err(Error::Tool {
-			name: format!("ssh ({remote_name})"),
-			detail: format!("checking Appium tunnel: {error}"),
-		}),
+		Err(mpsc::RecvTimeoutError::Timeout) => {
+			drop(tunnel.stdin.take());
+			let _ = tools::terminate_child(&mut tunnel.child);
+			let _ = tunnel.child.wait();
+			let err_text = err_rx
+				.recv_timeout(Duration::from_millis(250))
+				.unwrap_or_default();
+			let detail_text = relevant_stderr(&err_text);
+			Err(Error::Tool {
+				name: format!("ssh ({remote_name})"),
+				detail: format!(
+					"timed out opening Appium port forward to remote {remote_name:?}{}",
+					colon_detail(&detail_text)
+				),
+			})
+		}
 	}
 }
 
@@ -1598,8 +1734,76 @@ mod tests {
 	}
 
 	#[cfg(unix)]
+	fn assert_pid_gone(pid: i32) {
+		use rustix::process::Pid;
+		use rustix::process::test_kill_process;
+
+		let Some(raw) = Pid::from_raw(pid) else {
+			return;
+		};
+		let deadline = Instant::now() + Duration::from_secs(2);
+		loop {
+			match test_kill_process(raw) {
+				Err(rustix::io::Errno::SRCH) => return,
+				_ if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+				other => panic!("expected child pid {pid} to be gone and reaped, got {other:?}"),
+			}
+		}
+	}
+
+	#[cfg(unix)]
+	fn read_pid_file(path: &Path) -> i32 {
+		std::fs::read_to_string(path)
+			.unwrap_or_else(|err| panic!("reading pid file {}: {err}", path.display()))
+			.trim()
+			.parse::<i32>()
+			.unwrap()
+	}
+
+	#[cfg(unix)]
 	#[test]
-	fn tunnel_fails_when_another_listener_owns_the_port_and_ssh_exits() {
+	fn tunnel_ready_on_marker_and_child_is_reaped_on_drop() {
+		use std::os::unix::fs::PermissionsExt as _;
+
+		let dir = std::env::temp_dir().join(format!(
+			"leptoskit-tunnel-ready-{}-{}",
+			std::process::id(),
+			std::time::SystemTime::now()
+				.duration_since(std::time::UNIX_EPOCH)
+				.unwrap()
+				.as_nanos()
+		));
+		std::fs::create_dir_all(&dir).unwrap();
+		let pid_file = dir.join("ssh.pid");
+		let stub = dir.join("ready-ssh");
+		std::fs::write(
+			&stub,
+			format!(
+				"#!/bin/sh\n\
+				 printf '%s\\n' \"$$\" > {}\n\
+				 shift $(($# - 1))\n\
+				 exec sh -c \"$1\"\n",
+				posix_quote(&pid_file.display().to_string())
+			),
+		)
+		.unwrap();
+		std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+		let remote = Remote::new("studio", "ssh://macbookpro", None, vec![]).unwrap();
+		let tunnel =
+			open_appium_tunnel_with(stub.as_os_str(), &remote, 47991, Duration::from_secs(3))
+				.expect("tunnel should become ready once remote command prints marker");
+		assert_eq!(tunnel.endpoint(), "http://127.0.0.1:47991");
+		let pid = read_pid_file(&pid_file);
+		drop(tunnel);
+		assert_pid_gone(pid);
+
+		let _ = std::fs::remove_dir_all(&dir);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn tunnel_fails_when_stub_exits_before_marker_even_with_slow_auth_and_occupant() {
 		use std::net::TcpListener;
 		use std::os::unix::fs::PermissionsExt as _;
 
@@ -1612,18 +1816,24 @@ mod tests {
 				.as_nanos()
 		));
 		std::fs::create_dir_all(&dir).unwrap();
+		let pid_file = dir.join("ssh.pid");
 
-		// Someone else holds the loopback port before ssh binds it.
+		// Someone else holds the loopback port before ssh finishes auth and tries to bind it.
 		let occupant = TcpListener::bind("127.0.0.1:0").unwrap();
 		let port = occupant.local_addr().unwrap().port();
 
-		// Stub ssh fails bind like `-o ExitOnForwardFailure=yes` and exits 255.
+		// Stub ssh simulates >50ms auth latency, then fails bind like `-o ExitOnForwardFailure=yes`.
 		let stub = dir.join("fail-bind-ssh");
 		std::fs::write(
 			&stub,
-			"#!/bin/sh\n\
-			 printf 'bind [127.0.0.1]:%s: Address already in use\\n' \"$1\" >&2\n\
-			 exit 255\n",
+			format!(
+				"#!/bin/sh\n\
+				 printf '%s\\n' \"$$\" > {}\n\
+				 sleep 0.15\n\
+				 printf 'bind [127.0.0.1]:%s: Address already in use\\n' \"$1\" >&2\n\
+				 exit 255\n",
+				posix_quote(&pid_file.display().to_string())
+			),
 		)
 		.unwrap();
 		std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -1631,11 +1841,69 @@ mod tests {
 		let remote = Remote::new("studio", "ssh://macbookpro", None, vec![]).unwrap();
 		let err = open_appium_tunnel_with(stub.as_os_str(), &remote, port, Duration::from_secs(2))
 			.err()
-			.expect("must fail when ssh exits even though another listener accepts TCP");
+			.expect("must fail when ssh exits before printing the readiness marker");
 		assert!(
 			err.to_string().contains("Address already in use"),
 			"expected ssh stderr in error, got: {err}"
 		);
+		let pid = read_pid_file(&pid_file);
+		assert_pid_gone(pid);
+
+		drop(occupant);
+		let _ = std::fs::remove_dir_all(&dir);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn tunnel_times_out_when_stub_hangs_without_marker_and_reaps_child() {
+		use std::net::TcpListener;
+		use std::os::unix::fs::PermissionsExt as _;
+
+		let dir = std::env::temp_dir().join(format!(
+			"leptoskit-tunnel-hang-{}-{}",
+			std::process::id(),
+			std::time::SystemTime::now()
+				.duration_since(std::time::UNIX_EPOCH)
+				.unwrap()
+				.as_nanos()
+		));
+		std::fs::create_dir_all(&dir).unwrap();
+		let pid_file = dir.join("ssh.pid");
+
+		// Even if another process listens on `port`, hanging without the marker must time out.
+		let occupant = TcpListener::bind("127.0.0.1:0").unwrap();
+		let port = occupant.local_addr().unwrap().port();
+
+		let stub = dir.join("hang-ssh");
+		std::fs::write(
+			&stub,
+			format!(
+				"#!/bin/sh\n\
+				 printf '%s\\n' \"$$\" > {}\n\
+				 printf 'waiting on remote auth\\n' >&2\n\
+				 exec sleep 30\n",
+				posix_quote(&pid_file.display().to_string())
+			),
+		)
+		.unwrap();
+		std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+		let remote = Remote::new("studio", "ssh://macbookpro", None, vec![]).unwrap();
+		let started = Instant::now();
+		let err =
+			open_appium_tunnel_with(stub.as_os_str(), &remote, port, Duration::from_millis(300))
+				.err()
+				.expect("must time out when ssh hangs without printing marker");
+		let msg = err.to_string();
+		assert!(msg.contains("timed out"), "{msg}");
+		assert!(msg.contains("waiting on remote auth"), "{msg}");
+		assert!(
+			started.elapsed() < Duration::from_secs(3),
+			"tunnel timeout took {:?}",
+			started.elapsed()
+		);
+		let pid = read_pid_file(&pid_file);
+		assert_pid_gone(pid);
 
 		drop(occupant);
 		let _ = std::fs::remove_dir_all(&dir);
