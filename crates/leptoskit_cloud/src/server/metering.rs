@@ -541,7 +541,11 @@ async fn sweep_object_storage(services: &Services) -> rpc::Result<()> {
 		}
 	}
 
-	// Add build + runtime log bytes per organisation in bounded pages.
+	// Add build + runtime log bytes per organisation in bounded pages, and
+	// collect zero-byte organisations whose object-storage cursor is stale so
+	// we can advance them without a second scan of `OrgMeteringState`.
+	let now = leptoskit_db::now();
+	let mut advance_zero: Vec<Id<Organization>> = Vec::new();
 	let mut state_cursor: Option<Id<OrgMeteringState>> = None;
 	loop {
 		let batch = OrgMeteringState::query()
@@ -561,6 +565,13 @@ async fn sweep_object_storage(services: &Services) -> rpc::Result<()> {
 			if sum > 0 {
 				let entry = bytes_by_org.entry(row.organization_id).or_default();
 				*entry = entry.saturating_add(sum);
+			} else if !bytes_by_org.contains_key(&row.organization_id)
+				&& let Some(metered_at) = row.object_storage_metered_at
+				&& now - metered_at >= STORAGE_TICK_MIN
+			{
+				// As often as the billed path writes: a sweep that comes sooner
+				// than the tick leaves the cursor where it is.
+				advance_zero.push(row.organization_id);
 			}
 		}
 		state_cursor = batch.last().map(|row| row.id);
@@ -610,6 +621,26 @@ async fn sweep_object_storage(services: &Services) -> rpc::Result<()> {
 				if mb_months > 0 {
 					record(tx, org_id, no_project(), Meter::ObjectStorage, mb_months).await?;
 				}
+				Ok(())
+			})
+		})
+		.await?;
+	}
+
+	// Advance the cursor for organisations this sweep billed nothing for, so a
+	// zero-byte period never freezes it and bytes that reappear are billable
+	// only from the moment they reappeared.
+	for org_id in advance_zero {
+		jobs::serializable(db, move |tx| {
+			Box::pin(async move {
+				OrgMeteringState::update()
+					.filter(|row| row.organization_id.eq(org_id))
+					.set(
+						|row| row.object_storage_metered_at,
+						Some(leptoskit_db::now()),
+					)
+					.run(tx)
+					.await?;
 				Ok(())
 			})
 		})

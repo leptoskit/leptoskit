@@ -681,6 +681,102 @@ pub async fn a_build_whose_lease_ran_out_is_counted(app: &App) {
 	assert_eq!(usage(&shop).await["cost"]["cap_reached"], true);
 }
 
+async fn cursor_behind(app: &App) -> chrono::TimeDelta {
+	let state = leptoskit_cloud::tables::OrgMeteringState::query()
+		.filter(|row| row.id.is_not_null())
+		.first(&app.system())
+		.await
+		.expect("the meter state")
+		.expect("a meter state row");
+	leptoskit_db::now()
+		- state
+			.object_storage_metered_at
+			.expect("object storage cursor set")
+}
+
+async fn age_object_storage_cursor(app: &App, age: chrono::TimeDelta) {
+	leptoskit_cloud::tables::OrgMeteringState::update()
+		.filter(|row| row.id.is_not_null())
+		.set(
+			|row| row.object_storage_metered_at,
+			Some(leptoskit_db::now() - age),
+		)
+		.run(&app.system())
+		.await
+		.expect("age the cursor");
+}
+
+async fn upload_sized_archive(shop: &Shop<'_>, payload: &[u8], size: i64) -> String {
+	let digest = shop.upload(payload).await;
+	leptoskit_cloud::tables::SourceArchive::update()
+		.filter(|row| row.digest.eq(digest.clone()))
+		.set(|row| row.size, size)
+		.run(&shop.app.system())
+		.await
+		.expect("grow archive size");
+	digest
+}
+
+async fn expire_archive(app: &App, digest: String) {
+	leptoskit_cloud::tables::SourceArchive::update()
+		.filter(|row| row.digest.eq(digest))
+		.set(
+			|row| row.expires_at,
+			leptoskit_db::now() - chrono::TimeDelta::seconds(1),
+		)
+		.run(&app.system())
+		.await
+		.expect("expire the archive");
+}
+
+/// Sweeps that see no stored bytes still advance the organisation's
+/// object-storage cursor, so bytes that reappear are billed only from the
+/// moment they reappeared, not across the whole zero-byte gap.
+pub async fn a_zero_byte_sweep_keeps_the_meter_moving(app: &App) {
+	let shop = Shop::open(app).await;
+	put_on(&shop, "pro").await;
+
+	// Store 10 MB and sweep: the first pass sets the baseline cursor and
+	// bills nothing.
+	let digest = upload_sized_archive(&shop, b"reappearing-object-storage", 10_000_000).await;
+	shop.sweep().await;
+	assert_eq!(quantity(&usage(&shop).await, "object_storage_mb_months"), 0);
+
+	// The archive expires, the sweeper deletes it, and nothing is stored
+	// again for a long while.
+	expire_archive(app, digest).await;
+	let swept = shop.sweep().await;
+	assert_eq!(swept.archives, 1);
+
+	// Age the cursor as though the zero bytes had lasted ninety days, then
+	// sweep again: the pass must advance the cursor, not freeze it.
+	age_object_storage_cursor(app, chrono::TimeDelta::days(90)).await;
+	shop.sweep().await;
+	let behind = cursor_behind(app).await;
+	assert!(
+		behind < chrono::TimeDelta::seconds(60),
+		"the zero-byte sweep left the cursor {behind:?} behind"
+	);
+
+	// The organisation stores bytes again: the next sweep bills only since
+	// the last one, not since the last non-zero one.
+	let digest = upload_sized_archive(&shop, b"returned-object-storage", 10_000_000).await;
+	shop.sweep().await;
+	assert_eq!(quantity(&usage(&shop).await, "object_storage_mb_months"), 0);
+
+	// A sweep that comes sooner than the storage tick leaves the cursor
+	// alone: the advance writes as rarely as the billed path does.
+	expire_archive(app, digest).await;
+	shop.sweep().await;
+	age_object_storage_cursor(app, chrono::TimeDelta::seconds(30)).await;
+	shop.sweep().await;
+	let behind = cursor_behind(app).await;
+	assert!(
+		behind >= chrono::TimeDelta::seconds(20),
+		"a sweep sooner than the tick moved the cursor to {behind:?} behind"
+	);
+}
+
 /// A catalogue pricing every resource newly metered in status reports and
 /// sweeps (database storage, egress, dedicated DB hours, object storage, and
 /// custom hostnames).
