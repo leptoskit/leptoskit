@@ -179,21 +179,27 @@ impl Client {
 	}
 
 	/// Runs device login, calling `show` before polling and replacing the
-	/// stored session.
+	/// stored session. A `fresh` login asks the browser for a sign-in made
+	/// after it started (`max_age=0`): the person confirms it's them before
+	/// approving, and the cloud counts the login as a recent sign-in, which
+	/// changing an app's users needs.
 	///
 	/// # Errors
 	/// When discovery, approval, or private credential storage fails.
-	pub fn login(&self, show: impl FnOnce(&Verification) -> Result<()>) -> Result<()> {
+	pub fn login(&self, fresh: bool, show: impl FnOnce(&Verification) -> Result<()>) -> Result<()> {
 		let discovery = self.discovery()?;
 		let oauth = self.oauth()?;
+		let mut fields = vec![
+			("client_id", discovery.cli_client_id.as_str()),
+			("scope", discovery.scope.as_str()),
+		];
+
+		if fresh {
+			fields.push(("max_age", "0"));
+		}
+
 		let device: DeviceAuthorization = self
-			.form(
-				&oauth.device_authorization,
-				&[
-					("client_id", &discovery.cli_client_id),
-					("scope", &discovery.scope),
-				],
-			)?
+			.form(&oauth.device_authorization, &fields)?
 			.result(&[])
 			.context("Device authorization failed")?;
 		// Only open a same-origin verification URL. Discovery cannot redirect

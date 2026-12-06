@@ -376,6 +376,114 @@ async fn the_device_flow_is_only_for_apps_registered_for_it() {
 }
 
 #[tokio::test]
+async fn a_device_that_asks_for_a_recent_sign_in_waits_for_one() {
+	let cluster = PostgresCluster::start();
+
+	for db in databases(cluster.as_ref()).await {
+		let app = app(db).await;
+		let (client_id, _) = app
+			.register_spec(NewClientSpec {
+				name: "Notes CLI".into(),
+				redirect_uris: Vec::new(),
+				grant_types: vec![GrantType::DeviceCode],
+				..spec(ClientAuth::None, &["openid", "notes:read"])
+			})
+			.await;
+		let start = |max_age: &'static str| {
+			let client_id = client_id.clone();
+			let app = &app;
+			async move {
+				app.post_form(
+					"/oauth/device_authorization",
+					&[
+						("client_id", client_id.as_str()),
+						("scope", "openid notes:read"),
+						("max_age", max_age),
+					],
+					None,
+				)
+				.await
+			}
+		};
+
+		for max_age in ["-1", "soon"] {
+			assert_eq!(
+				App::error(start(max_age).await, StatusCode::BAD_REQUEST).await,
+				"invalid_request",
+				"{max_age}"
+			);
+		}
+
+		// Ada signed in on her laptop two hours ago.
+		let cookie = app.sign_in("ada@example.com").await;
+		signed_in_at(&app, leptoskit_db::now() - chrono::TimeDelta::hours(2)).await;
+
+		// A CLI that takes a sign-in from the last three hours takes hers.
+		let lenient: DeviceAuthorization = body(start("10800").await).await;
+		let approved = app
+			.post_json(
+				"/oauth/device",
+				json!({ "user_code": lenient.user_code, "approve": true }),
+				Some(&cookie),
+			)
+			.await;
+		assert_eq!(approved.status(), StatusCode::NO_CONTENT);
+
+		// One that wants a sign-in from after it asked shows her what it
+		// asks for, but her approval waits until she signs in again: she
+		// has no second factor to confirm it's her with.
+		let device: DeviceAuthorization = body(start("0").await).await;
+		let path = format!("/oauth/device?user_code={}", device.user_code);
+		let request: DeviceRequest = body(app.get(&path, Some(&cookie)).await).await;
+		assert_eq!(request.app.name, "Notes CLI");
+		let decide = |approve: bool, cookie: String| {
+			let user_code = device.user_code.clone();
+			let app = &app;
+			async move {
+				app.post_json(
+					"/oauth/device",
+					json!({ "user_code": user_code, "approve": approve }),
+					Some(&cookie),
+				)
+				.await
+			}
+		};
+		let stale = decide(true, cookie.clone()).await;
+		assert_eq!(
+			App::error(stale, StatusCode::FORBIDDEN).await,
+			"reauthenticate"
+		);
+		let pending = app.poll(&client_id, &device.device_code).await;
+		assert_eq!(
+			App::error(pending, StatusCode::BAD_REQUEST).await,
+			"authorization_pending"
+		);
+
+		// Signed in again, she approves, and the CLI's tokens say when.
+		let fresh = app.sign_in("ada@example.com").await;
+		let approved = decide(true, fresh).await;
+		assert_eq!(approved.status(), StatusCode::NO_CONTENT);
+		app.wait_out_the_interval().await;
+		let tokens: TokenResponse = body(app.poll(&client_id, &device.device_code).await).await;
+		let auth_time = claims(tokens.id_token.as_deref().unwrap())["auth_time"]
+			.as_i64()
+			.unwrap();
+		assert!(leptoskit_db::now().timestamp() - auth_time < 60);
+
+		// Saying no needs no proof.
+		let unwanted: DeviceAuthorization = body(start("0").await).await;
+		let denied = app
+			.post_json(
+				"/oauth/device",
+				json!({ "user_code": unwanted.user_code, "approve": false }),
+				Some(&cookie),
+			)
+			.await;
+		assert_eq!(denied.status(), StatusCode::NO_CONTENT);
+	}
+}
+
+#[tokio::test]
 async fn a_server_acts_as_itself_with_client_credentials() {
 	let cluster = PostgresCluster::start();
 

@@ -65,6 +65,7 @@ fn scopes() -> Value {
 
 struct Screen {
 	tester: WidgetTester,
+	owner: Owner,
 }
 
 impl Screen {
@@ -86,15 +87,16 @@ impl Screen {
 			fill(&cache);
 			screens::provide(Appearance::default().layout(Layout::default().app_name("Notes")));
 		});
+		let drawing = owner.clone();
 		let tester = WidgetTester::new(
 			// The tester draws again on `pump`, so drawing tracks nothing.
-			move || owner.with(|| untrack(&draw)),
+			move || drawing.with(|| untrack(&draw)),
 			480.0,
 			900.0,
 		)
 		.expect("the screen draws");
 
-		Self { tester }
+		Self { tester, owner }
 	}
 
 	fn has(&self, finder: &Finder) -> bool {
@@ -248,4 +250,48 @@ fn a_devices_link_carries_its_code() {
 	assert!(screen.has(&Finder::text("Check that your device shows WDJB-MJHT.")));
 	assert!(screen.has(&Finder::text("notes:read")));
 	assert_snapshot!("device_ask", screen.tester.semantics());
+}
+
+#[test]
+fn a_device_that_wants_a_recent_sign_in_waits_for_one() {
+	let mut screen = Screen::open(
+		true,
+		device_for(
+			"WDJB-MJHT",
+			json!({
+				"app": { "client_id": "cli", "name": "Notes CLI" },
+				"scopes": scopes(),
+				"user_code": "WDJB-MJHT",
+			}),
+		),
+		|| DeviceCode::new(Some("WDJB-MJHT")).into_view(),
+	);
+	assert!(!screen.has(&Finder::text("Confirm it's you")));
+
+	// The server refused the approval: the account has no second factor,
+	// so the person signs in again, and allows it then.
+	let refused = screen.owner.with(|| {
+		let messages = crate::use_messages();
+		screens::device().confirm.refused(
+			&leptoskit_auth::ErrorResponse {
+				error: "reauthenticate".to_owned(),
+				message: "sign in again".to_owned(),
+				retry_after: None,
+			},
+			Some(messages.device_sign_in_again("Notes CLI")),
+			|| {},
+		)
+	});
+	assert!(refused);
+	screen.tester.pump();
+
+	assert!(screen.has(&Finder::text("Confirm it's you")));
+	assert!(screen.has(&Finder::text(
+		"Notes CLI asks for a recent sign-in. Sign in again, then allow it."
+	)));
+	assert!(screen.has(&Finder::role(
+		NativeKind::Button,
+		"Sign out to sign in again"
+	)));
+
 }

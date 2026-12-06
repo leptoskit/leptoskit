@@ -1378,26 +1378,6 @@ async fn signed_in_ago(app: &App, minutes: i64) -> leptoskit_db::Timestamp {
 	.await
 }
 
-/// Dates every session's sign-in at `then`, as a sign-in that took a while
-/// to come back would be.
-async fn signed_in_at(app: &App, then: leptoskit_db::Timestamp) -> leptoskit_db::Timestamp {
-	let (table, value) = match app.db.dialect() {
-		leptoskit_db::Dialect::Postgres => (
-			"auth.sessions",
-			format!("'{}'::timestamptz", then.to_rfc3339()),
-		),
-		leptoskit_db::Dialect::Sqlite => (
-			"auth_sessions",
-			format!("'{}'", then.format("%Y-%m-%dT%H:%M:%S%.3fZ")),
-		),
-	};
-	app.db
-		.run_script(&format!("UPDATE {table} SET authenticated_at = {value}"))
-		.await
-		.unwrap();
-	then
-}
-
 /// The browser half for an authorization page that should come straight
 /// back with a code, through consent when it's asked for.
 async fn code_from(app: &App, url: &str, cookie: &str) -> String {

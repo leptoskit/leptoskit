@@ -199,6 +199,9 @@ pub struct DeviceFlow {
 	pub request: QueryHandle<DeviceRequest, ErrorResponse>,
 	/// The answer.
 	pub decide: MutationHandle<DeviceDecision, (), ErrorResponse>,
+	/// Asks the person to confirm it's them, when the terminal wants a
+	/// recent sign-in, as `lk cloud login --fresh` does.
+	pub confirm: leptoskit::auth_ui::ConfirmItsYou,
 }
 
 /// The invite redemption sheet's state.
@@ -757,6 +760,7 @@ impl DeviceFlow {
 				QueryObserverOptions::default(),
 			),
 			decide: use_mutation(leptoskit::idp::client::decide_device()),
+			confirm: leptoskit::auth_ui::ConfirmItsYou::new(),
 		}
 	}
 }

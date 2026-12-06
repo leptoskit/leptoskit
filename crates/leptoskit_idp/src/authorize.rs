@@ -981,7 +981,13 @@ pub(crate) fn settled_max_age(asked: Option<i64>) -> String {
 
 /// `max_age`, in seconds, when the request asks for one.
 fn checked_max_age(request: &AuthorizeRequest) -> Result<Option<i64>> {
-	let Some(value) = request.max_age.as_deref() else {
+	max_age(request.max_age.as_deref())
+}
+
+/// A `max_age` as a request spells it: a whole number of seconds, zero or
+/// more.
+pub(crate) fn max_age(value: Option<&str>) -> Result<Option<i64>> {
+	let Some(value) = value else {
 		return Ok(None);
 	};
 
