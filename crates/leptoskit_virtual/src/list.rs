@@ -179,8 +179,7 @@ pub fn DynamicVirtualList(
 						Axis::Horizontal => rect.width,
 					});
 					if measured.is_finite()
-						&& measured > 0.0
-						&& (measured - expected).abs() > MEASURE_EPSILON
+						&& measured > 0.0 && (measured - expected).abs() > MEASURE_EPSILON
 					{
 						on_measure(index, measured);
 					}

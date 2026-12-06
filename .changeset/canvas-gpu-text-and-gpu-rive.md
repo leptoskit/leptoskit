@@ -1,3 +1,9 @@
+---
+"leptoskit_canvas": minor
+"leptoskit_game": minor
+"leptoskit_rive": minor
+---
+
 # Add GPU text engine with glyph atlas and GPU-native Rive
 
 - Added a pure-Rust TrueType/OpenType (`SFNT`) font parser (`leptoskit_canvas::font`) supporting `cmap` Format 4/12, `hmtx`, `kern` Format 0 kerning pairs, and simple + recursive composite `glyf` outlines, plus a proportional geometric vector fallback font.

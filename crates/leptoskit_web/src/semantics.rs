@@ -193,8 +193,7 @@ pub fn attributes(
 						| NativeKind::Canvas
 						| NativeKind::Video
 						| NativeKind::Camera
-						| NativeKind::Map
-						| NativeKind::LivePhoto
+						| NativeKind::Map | NativeKind::LivePhoto
 				)
 				.then_some(Role::Img)
 			})

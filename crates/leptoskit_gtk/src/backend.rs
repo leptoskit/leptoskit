@@ -1609,8 +1609,7 @@ fn top_overlay(state: &State, window: &gtk::Window) -> Option<NodeId> {
 			.get(id)
 			.and_then(|widget| widget.overlay.as_ref())
 			.and_then(Overlay::root)
-			.as_ref()
-			== Some(window)
+			.as_ref() == Some(window)
 	})
 }
 

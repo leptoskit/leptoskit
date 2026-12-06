@@ -901,8 +901,7 @@ impl Style {
 				| border.right.to_bits()
 				| border.bottom.to_bits()
 				| border.left.to_bits())
-				== 0)
-			&& grid.is_none()
+				== 0) && grid.is_none()
 	}
 }
 

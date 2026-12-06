@@ -722,8 +722,7 @@ impl Yoga {
 
 			for index in line.range() {
 				if definite_cross
-					&& single_line
-					&& self.stretches_unmeasured(&items[index], container)
+					&& single_line && self.stretches_unmeasured(&items[index], container)
 				{
 					// Placement sets the final cross size from the line.
 					items[index].inner_cross = 0.0;

@@ -1199,13 +1199,11 @@ impl Encoder<'_> {
 				let x = (1.0 - v) * top_p.x + v * bot_p.x + (1.0 - u) * left_p.x + u * right_p.x
 					- ((1.0 - u) * (1.0 - v) * tl.x
 						+ u * (1.0 - v) * tr.x
-						+ u * v * br.x
-						+ (1.0 - u) * v * bl.x);
+						+ u * v * br.x + (1.0 - u) * v * bl.x);
 				let y = (1.0 - v) * top_p.y + v * bot_p.y + (1.0 - u) * left_p.y + u * right_p.y
 					- ((1.0 - u) * (1.0 - v) * tl.y
 						+ u * (1.0 - v) * tr.y
-						+ u * v * br.y
-						+ (1.0 - u) * v * bl.y);
+						+ u * v * br.y + (1.0 - u) * v * bl.y);
 				let screen = device.apply(Point::new(x, y));
 				let color = mix_premultiplied(c_left, c_right, u, patch.color_space);
 				self.frame.color_mesh.vertices.push(ColorMeshVertex {

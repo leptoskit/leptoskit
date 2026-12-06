@@ -188,8 +188,7 @@ fn cluster_triangles(
 			(a as usize) < len
 				&& (b as usize) < len
 				&& (c as usize) < len
-				&& a != b
-				&& b != c
+				&& a != b && b != c
 				&& c != a
 		})
 		.collect();

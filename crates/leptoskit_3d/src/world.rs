@@ -1663,8 +1663,7 @@ mod tests {
 		assert!(
 			Quat::from_array(end.rotation)
 				.dot(Quat::from_array(target.rotation))
-				.abs()
-				> 0.99999,
+				.abs() > 0.99999,
 			"expected final rotation {:?}, got {:?}",
 			target.rotation,
 			end.rotation
