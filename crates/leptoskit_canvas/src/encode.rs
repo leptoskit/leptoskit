@@ -1693,6 +1693,12 @@ impl Encoder<'_> {
 				*transform,
 			),
 			Paint::ImagePattern { .. } => solid(Color::TRANSPARENT),
+			Paint::HdrSolid(hdr) => PaintRecord {
+				header: [5.0, 0.0, 0.0, 0.0],
+				color: hdr.premultiplied(),
+				geom: [0.0; 4],
+				extra: [0.0; 4],
+			},
 		};
 
 		let index = self.frame.paints.len() as u32;

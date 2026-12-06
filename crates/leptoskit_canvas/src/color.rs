@@ -145,6 +145,63 @@ pub fn mix_premultiplied(from: Color, to: Color, factor: f32, space: ColorSpace)
 	}
 }
 
+/// Converts gamma-encoded Display P3 `[r, g, b]` (using the sRGB transfer
+/// function, per CSS Color 4) into extended linear sRGB (`scRGB`).
+///
+/// Out-of-sRGB-gamut Display P3 primaries produce channel values slightly
+/// outside `[0, 1]` (e.g., pure Display P3 red maps to `(1.2249, -0.0421, -0.0196)`),
+/// which `Rgba16Float` targets preserve faithfully.
+#[must_use]
+pub fn display_p3_to_linear_srgb(red: f32, green: f32, blue: f32) -> [f32; 3] {
+	let pr = srgb_channel_to_linear(red);
+	let pg = srgb_channel_to_linear(green);
+	let pb = srgb_channel_to_linear(blue);
+	[
+		1.224_940_2 * pr - 0.224_940_2 * pg,
+		-0.042_056_955 * pr + 1.042_057 * pg,
+		-0.019_637_555 * pr - 0.078_636_05 * pg + 1.098_273_6 * pb,
+	]
+}
+
+/// Converts extended linear sRGB (`scRGB`) `[r, g, b]` into gamma-encoded
+/// Display P3 `[r, g, b]` clamped to `[0, 1]`.
+#[must_use]
+pub fn linear_srgb_to_display_p3(red: f32, green: f32, blue: f32) -> [f32; 3] {
+	let pr = 0.822_462 * red + 0.177_538_03 * green;
+	let pg = 0.033_194_2 * red + 0.966_805_8 * green;
+	let pb = 0.017_082_63 * red + 0.072_397_44 * green + 0.910_519_96 * blue;
+	[
+		linear_channel_to_srgb(pr),
+		linear_channel_to_srgb(pg),
+		linear_channel_to_srgb(pb),
+	]
+}
+
+/// Decodes an IEEE-754 binary16 (`f16`) bit pattern to `f32` without extra
+/// dependencies (used when reading back `Rgba16Float` HDR render targets).
+#[must_use]
+pub fn f16_to_f32(bits: u16) -> f32 {
+	let sign = u32::from(bits >> 15) << 31;
+	let exp = u32::from((bits >> 10) & 0x1f);
+	let frac = u32::from(bits & 0x03ff);
+	let f32_bits = if exp == 0 {
+		if frac == 0 {
+			sign
+		} else {
+			// Subnormal half-float: normalize mantissa.
+			let shift = frac.leading_zeros() - 21;
+			let norm_frac = (frac << shift) & 0x03ff;
+			let norm_exp = 127 - 14 - shift;
+			sign | (norm_exp << 23) | (norm_frac << 13)
+		}
+	} else if exp == 0x1f {
+		sign | (0xff << 23) | (frac << 13)
+	} else {
+		sign | ((exp + (127 - 15)) << 23) | (frac << 13)
+	};
+	f32::from_bits(f32_bits)
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -186,5 +243,28 @@ mod tests {
 			oklch[0] > srgb[0] + 0.1 || oklch[2] > srgb[2] + 0.1,
 			"{srgb:?} vs {oklch:?}"
 		);
+	}
+
+	#[test]
+	fn display_p3_round_trips_and_preserves_wide_gamut_red() {
+		let lin = display_p3_to_linear_srgb(1.0, 0.0, 0.0);
+		assert!(lin[0] > 1.22, "P3 red exceeds sRGB gamut: {lin:?}");
+		assert!(lin[1] < -0.04, "P3 red has negative linear G: {lin:?}");
+		let back = linear_srgb_to_display_p3(lin[0], lin[1], lin[2]);
+		assert!((back[0] - 1.0).abs() < 1e-3 && back[1].abs() < 1e-3 && back[2].abs() < 1e-3);
+
+		let white = display_p3_to_linear_srgb(1.0, 1.0, 1.0);
+		for ch in white {
+			assert!((ch - 1.0).abs() < 1e-5, "D65 white invariant: {white:?}");
+		}
+	}
+
+	#[test]
+	fn f16_decoder_handles_normals_negatives_and_subnormals() {
+		assert_eq!(f16_to_f32(0x0000), 0.0);
+		assert_eq!(f16_to_f32(0x3c00), 1.0);
+		assert_eq!(f16_to_f32(0x4000), 2.0);
+		assert_eq!(f16_to_f32(0xc000), -2.0);
+		assert!((f16_to_f32(0x0001) - 5.960_464_5e-8).abs() < 1e-12);
 	}
 }

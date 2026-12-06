@@ -51,6 +51,74 @@ impl Color {
 	}
 }
 
+/// A wide-gamut / extended-range HDR colour in extended linear sRGB (`scRGB`)
+/// with straight alpha in `[0, 1]`.
+///
+/// RGB channels may exceed `1.0` for HDR peak luminance (up to
+/// [`MAX_HDR_CHANNEL`](crate::MAX_HDR_CHANNEL)) or dip below `0.0` (down to
+/// [`MIN_HDR_CHANNEL`](crate::MIN_HDR_CHANNEL)) for out-of-sRGB Display P3 /
+/// Rec.2020 colours. On `Rgba16Float` targets, the full extended linear range
+/// is written directly; on 8-bit SDR targets it falls back cleanly to clamped
+/// sRGB.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct HdrColor {
+	pub r: f32,
+	pub g: f32,
+	pub b: f32,
+	pub a: f32,
+}
+
+impl HdrColor {
+	/// Extended linear sRGB colour (`scRGB`), where `1.0` is SDR reference white.
+	pub const fn linear(r: f32, g: f32, b: f32, a: f32) -> Self {
+		Self { r, g, b, a }
+	}
+
+	/// Converts a Display P3 colour `(r, g, b, a)` in `[0, 1]` into extended
+	/// linear sRGB, preserving out-of-sRGB wide-gamut primaries.
+	#[must_use]
+	pub fn display_p3(r: f32, g: f32, b: f32, a: f32) -> Self {
+		let [lr, lg, lb] = crate::color::display_p3_to_linear_srgb(r, g, b);
+		Self {
+			r: lr,
+			g: lg,
+			b: lb,
+			a,
+		}
+	}
+
+	/// Converts an sRGB [`Color`] to extended linear sRGB scaled by `headroom`
+	/// (for example `2.0` for 2× SDR peak white).
+	#[must_use]
+	pub fn from_srgb(color: Color, headroom: f32) -> Self {
+		let gain = headroom.max(0.0);
+		Self {
+			r: crate::color::srgb_channel_to_linear(color.r) * gain,
+			g: crate::color::srgb_channel_to_linear(color.g) * gain,
+			b: crate::color::srgb_channel_to_linear(color.b) * gain,
+			a: color.a,
+		}
+	}
+
+	/// Premultiplied extended linear RGBA ready for GPU upload.
+	#[must_use]
+	pub fn premultiplied(self) -> [f32; 4] {
+		[self.r * self.a, self.g * self.a, self.b * self.a, self.a]
+	}
+
+	/// Clamped sRGB approximation for SDR fallbacks.
+	#[must_use]
+	pub fn to_srgb_clamped(self) -> Color {
+		Color::rgba(
+			crate::color::linear_channel_to_srgb(self.r),
+			crate::color::linear_channel_to_srgb(self.g),
+			crate::color::linear_channel_to_srgb(self.b),
+			self.a.clamp(0.0, 1.0),
+		)
+	}
+}
+
 /// A point in the canvas's coordinate space, in logical points.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -324,6 +392,8 @@ pub enum Paint {
 		filter: FilterQuality,
 		opacity: f32,
 	},
+	/// Wide-gamut Display P3 or extended-range HDR solid colour (`scRGB`).
+	HdrSolid(HdrColor),
 }
 
 impl Default for Paint {
@@ -335,6 +405,12 @@ impl Default for Paint {
 impl From<Color> for Paint {
 	fn from(color: Color) -> Self {
 		Self::Solid(color)
+	}
+}
+
+impl From<HdrColor> for Paint {
+	fn from(color: HdrColor) -> Self {
+		Self::HdrSolid(color)
 	}
 }
 

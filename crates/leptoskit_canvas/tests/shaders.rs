@@ -165,3 +165,46 @@ fn wrapped_runtime_effect_translates_for_all_backends() {
 	let wrapped = leptoskit_canvas::validate_and_wrap_effect(&effect).expect("valid effect");
 	verify_all_backends("runtime_effect.wgsl", &wrapped, 1);
 }
+
+#[test]
+fn compute_vector_shader_translates_for_msl_spv_and_hlsl() {
+	let source = include_str!("../src/compute.wgsl");
+	let module = naga::front::wgsl::parse_str(source).unwrap_or_else(|error| {
+		panic!("{}", error.emit_to_string_with_path(source, "compute.wgsl"))
+	});
+	let info = Validator::new(ValidationFlags::all(), Capabilities::default())
+		.validate(&module)
+		.unwrap_or_else(|error| {
+			panic!("{}", error.emit_to_string_with_path(source, "compute.wgsl"))
+		});
+
+	let compute_entries = module
+		.entry_points
+		.iter()
+		.filter(|entry| entry.stage == ShaderStage::Compute)
+		.count();
+	assert_eq!(
+		compute_entries, 2,
+		"expected cs_bin_tiles + cs_raster_tiles"
+	);
+
+	msl::write_string(
+		&module,
+		&info,
+		&msl::Options::default(),
+		&msl::PipelineOptions::default(),
+	)
+	.unwrap_or_else(|error| panic!("compute.wgsl as MSL: {error}"));
+
+	spv::write_vec(&module, &info, &spv::Options::default(), None)
+		.unwrap_or_else(|error| panic!("compute.wgsl as SPIR-V: {error}"));
+
+	let mut hlsl_source = String::new();
+	hlsl::Writer::new(
+		&mut hlsl_source,
+		&hlsl::Options::default(),
+		&hlsl::PipelineOptions::default(),
+	)
+	.write(&module, &info, None)
+	.unwrap_or_else(|error| panic!("compute.wgsl as HLSL: {error}"));
+}
