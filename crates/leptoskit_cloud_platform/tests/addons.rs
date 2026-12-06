@@ -950,7 +950,7 @@ fn assert_scale_1m_cluster_workloads(cluster_key: &str, docs: &[Value]) {
 		}));
 
 		// Build worker StatefulSet on clusters with build nodes uses
-		// external-microvm.
+		// hardened-container.
 		let build_worker = docs
 			.iter()
 			.find(|d| d["kind"] == "StatefulSet" && d["metadata"]["name"] == "build-worker")
@@ -962,7 +962,7 @@ fn assert_scale_1m_cluster_workloads(cluster_key: &str, docs: &[Value]) {
 		);
 		assert_eq!(
 			build_worker["spec"]["template"]["spec"]["containers"][0]["env"][0]["value"],
-			"external-microvm"
+			"hardened-container"
 		);
 	}
 }
@@ -1029,6 +1029,27 @@ fn traefik_replicas_and_hardened_build_sandbox_profile() {
 		bw["spec"]["template"]["spec"]["containers"][0]["env"][0]["value"],
 		"hardened-container"
 	);
+}
+
+#[test]
+fn external_microvm_build_sandbox_profile_is_refused_as_undelivered() {
+	use leptoskit_cloud_platform::config::BuildSandboxProfile;
+
+	let mut config = PlatformConfig::parse(include_str!("../examples/full-stack.toml")).unwrap();
+	config.scaling.build_sandbox_profile = BuildSandboxProfile::ExternalMicroVm;
+
+	// Nothing ships a microVM runner in the build-worker image, so the
+	// profile would generate build workers that run tenant builds
+	// unsandboxed: validation must refuse it by name instead.
+	let refused = config
+		.validate()
+		.expect_err("external-microvm must be refused");
+	assert!(
+		refused.to_string().contains("external-microvm")
+			&& refused.to_string().contains("unsandboxed"),
+		"{refused}"
+	);
+	assert!(addons::generate(&config).is_err());
 }
 
 #[test]

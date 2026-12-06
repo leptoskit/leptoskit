@@ -370,7 +370,7 @@ fn scale_1m_example_scaling_validation_and_dynamic_cidr_limits() {
 	assert!(scale.scaling.sysctl_tuning);
 	assert_eq!(
 		scale.scaling.build_sandbox_profile,
-		BuildSandboxProfile::ExternalMicroVm
+		BuildSandboxProfile::HardenedContainer
 	);
 	assert_eq!(scale.scaling.notifications_shards, Some(4));
 	let encoded = toml::to_string(&scale).unwrap();
