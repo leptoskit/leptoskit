@@ -62,6 +62,7 @@ pub(crate) struct Inner {
 	pub on_delete: DeleteHook,
 	#[cfg_attr(not(feature = "organizations"), allow(dead_code))]
 	pub on_organization: crate::organizations::OrganizationHook,
+	pub on_disable: DisableHook,
 	pub app_name: String,
 	pub sessions: SessionLifetimes,
 	pub codes: CodeRules,
@@ -168,6 +169,7 @@ impl Auth {
 			sign_up: |_, _, _| Box::pin(async { Ok(()) }),
 			on_delete: |_, _| Box::pin(async { Ok(()) }),
 			on_organization: |_, _, _, _| Box::pin(async { Ok(()) }),
+			on_disable: |_, _| Box::pin(async { Ok(()) }),
 			app_name: "this app".into(),
 			sessions: SessionLifetimes::default(),
 			codes: CodeRules::default(),
@@ -246,6 +248,7 @@ pub struct AuthBuilder {
 	sign_up: SignUpHook,
 	on_delete: DeleteHook,
 	on_organization: crate::organizations::OrganizationHook,
+	on_disable: DisableHook,
 	app_name: String,
 	sessions: SessionLifetimes,
 	codes: CodeRules,
@@ -634,6 +637,15 @@ impl AuthBuilder {
 		self
 	}
 
+	/// Runs `U::on_disable_account` whenever an account is disabled, in
+	/// the transaction that disables it, so the app can end what the
+	/// account holds that the schema can't see, such as credentials kept
+	/// without a foreign key.
+	pub fn on_disable_account<U: OnDisableAccount + 'static>(mut self) -> Self {
+		self.on_disable = |tx, account| Box::pin(U::on_disable_account(tx, account));
+		self
+	}
+
 	/// The configured service.
 	///
 	/// # Errors
@@ -764,6 +776,7 @@ impl AuthBuilder {
 				sign_up: self.sign_up,
 				on_delete: self.on_delete,
 				on_organization: self.on_organization,
+				on_disable: self.on_disable,
 				app_name: self.app_name,
 				sessions: self.sessions,
 				codes: self.codes,
@@ -1057,6 +1070,34 @@ pub trait OnDeleteAccount {
 	fn on_delete_account(tx: &Tx, account: Id<Account>) -> impl Future<Output = Result<()>> + Send;
 }
 
+/// Deals with the app's own rows for an account that's being disabled.
+/// Runs in the transaction that disables it, after the account is marked:
+/// if it fails, nothing is disabled. This is for what the disable can't
+/// reach by itself — rows the app links to the account without a foreign
+/// key, such as API tokens a person made that must stop working with them.
+/// A disabled account can't sign in, and every session it has ends now;
+/// what it holds has to end with it too.
+///
+/// ```ignore
+/// impl auth::OnDisableAccount for User {
+/// 	async fn on_disable_account(tx: &Tx, account: Id<auth::Account>) -> auth::Result<()> {
+/// 		Post::update()
+/// 			.filter(|post| post.author_id.eq(Some(account.into())) & post.live.eq(true))
+/// 			.set(|post| post.live, false)
+/// 			.run(tx)
+/// 			.await?;
+/// 		Ok(())
+/// 	}
+/// }
+/// ```
+///
+/// The transaction bypasses policies.
+pub trait OnDisableAccount {
+	/// Deals with the app's rows for `account`.
+	fn on_disable_account(tx: &Tx, account: Id<Account>)
+	-> impl Future<Output = Result<()>> + Send;
+}
+
 /// Who must have a second factor. The default asks no one: people turn
 /// it on themselves, and sensitive actions ask for step-up.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1316,6 +1357,9 @@ pub(crate) type SignUpHook = for<'a> fn(
 ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
 
 pub(crate) type DeleteHook =
+	for<'a> fn(&'a Tx, Id<Account>) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
+
+pub(crate) type DisableHook =
 	for<'a> fn(&'a Tx, Id<Account>) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
 
 /// The ways an app may sign people in: emailed codes, passwords, passkeys,

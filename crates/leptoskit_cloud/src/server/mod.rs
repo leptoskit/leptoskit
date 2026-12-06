@@ -26,6 +26,7 @@ pub(crate) mod config;
 mod control;
 pub(crate) mod databases;
 pub(crate) mod deployments;
+mod disabling;
 mod dns;
 pub(crate) mod domains;
 pub mod emails;

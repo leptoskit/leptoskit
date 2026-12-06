@@ -29,6 +29,7 @@ use serde::Serialize;
 use super::Services;
 use super::Shipping;
 use super::ShippingSettings;
+use super::disabling::Disabling;
 use super::identity::CloudIdentify;
 use super::jobs;
 use super::jobs::Swept;
@@ -837,8 +838,9 @@ fn check_registry(registry: &str) -> Result<(), ControlError> {
 ///
 /// People delete their own accounts from the console's account page. Cloud
 /// keeps its members without a foreign key, so [`Leaving`] deals with their
-/// organisations first, or refuses and says what has to happen before, and
-/// [`Merging`] deals with the rows of one that is merged into another.
+/// organisations first, or refuses and says what has to happen before,
+/// [`Merging`] deals with the rows of one that is merged into another, and
+/// [`Disabling`] stops the tokens of one an administrator has disabled.
 ///
 /// Organisations are auth's, with single sign-on, directory sync, verified
 /// domains, and setup links, but only the cloud's operations make them,
@@ -858,6 +860,7 @@ fn auth(db: &Db, origin: &str, config: &ControlConfig) -> Result<Auth, ControlEr
 		.email_renderer(super::emails::CloudEmailRenderer)
 		.on_delete_account::<Leaving>()
 		.on_merge::<Merging>()
+		.on_disable_account::<Disabling>()
 		.organizations(leptoskit_auth::OrganizationOptions {
 			self_serve: false,
 			roles: [

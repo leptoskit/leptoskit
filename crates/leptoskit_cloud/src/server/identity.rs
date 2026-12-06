@@ -203,7 +203,7 @@ impl CloudIdentify {
 
 	/// The API token `value` names, when it is live: known, matching,
 	/// neither revoked nor expired, and still acting for a member whose
-	/// account is still there.
+	/// account is still there and not disabled.
 	async fn token(&self, value: &str) -> rpc::Result<Option<TokenCaller>> {
 		let Some(value) = TokenValue::parse(value) else {
 			return Ok(None);
@@ -235,9 +235,10 @@ impl CloudIdentify {
 		}
 
 		// The token acts for its creator, so one who has gone — merged away
-		// or deleted — has no live tokens, whatever rows they left behind.
+		// or deleted — has no live tokens, whatever rows they left behind;
+		// nor has one an administrator has disabled.
 		let creator = Account::query()
-			.filter(|account| account.id.eq(row.created_by))
+			.filter(|account| account.id.eq(row.created_by) & account.disabled_at.is_null())
 			.first(db)
 			.await?;
 
@@ -597,8 +598,19 @@ impl Identify for CloudIdentify {
 						.first(self.services.db())
 						.await?;
 
-					if still.is_none() {
-						return Err(rpc::Error::unauthorized("the token was revoked or expired"));
+					// The token acts for its creator: one an administrator
+					// has disabled has no live tokens, even one whose
+					// revocation was missed.
+					let creator_live = Account::query()
+						.filter(|row| row.id.eq(token.created_by) & row.disabled_at.is_null())
+						.first(self.services.db())
+						.await?
+						.is_some();
+
+					if still.is_none() || !creator_live {
+						return Err(rpc::Error::unauthorized(
+							"the token was revoked, expired, or its account was disabled",
+						));
 					}
 
 					let expires: SystemTime = token.expires_at.into();
