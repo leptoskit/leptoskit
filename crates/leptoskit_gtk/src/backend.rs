@@ -1012,6 +1012,7 @@ impl NativeBackend for GtkBackend {
 			| NativeKind::ColorPicker
 			| NativeKind::Custom(_)
 			| NativeKind::Scene3d
+			| NativeKind::Canvas
 			| NativeKind::Video
 			| NativeKind::Camera
 			| NativeKind::Map
@@ -1608,7 +1609,8 @@ fn top_overlay(state: &State, window: &gtk::Window) -> Option<NodeId> {
 			.get(id)
 			.and_then(|widget| widget.overlay.as_ref())
 			.and_then(Overlay::root)
-			.as_ref() == Some(window)
+			.as_ref()
+			== Some(window)
 	})
 }
 
@@ -1965,6 +1967,7 @@ fn needs_stylesheet(kind: NativeKind, props: &NativeProps) -> bool {
 		| NativeKind::Popover => false,
 		NativeKind::Custom(_)
 		| NativeKind::Scene3d
+		| NativeKind::Canvas
 		| NativeKind::Video
 		| NativeKind::Camera
 		| NativeKind::Map

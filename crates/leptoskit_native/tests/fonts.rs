@@ -307,6 +307,7 @@ fn every_text_bearing_kind_measures_in_the_declared_face() {
 		// The kinds that show something the app owns need a handle to it.
 		match kind {
 			NativeKind::Scene3d => element.props.scene3d = Some(1),
+			NativeKind::Canvas => element.props.canvas = Some(1),
 			NativeKind::Video => element.props.video = Some(1),
 			NativeKind::Camera => element.props.camera = Some(1),
 			NativeKind::Map => element.props.map = Some(1),

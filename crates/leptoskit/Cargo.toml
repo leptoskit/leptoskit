@@ -23,6 +23,7 @@ leptoskit_auth = { workspace = true, optional = true }
 leptoskit_auth_ui = { workspace = true, optional = true }
 leptoskit_axum = { workspace = true, optional = true }
 leptoskit_bridge = { workspace = true, optional = true }
+leptoskit_canvas = { workspace = true, optional = true }
 leptoskit_codepush = { workspace = true, optional = true }
 leptoskit_config = { workspace = true }
 leptoskit_db = { workspace = true, optional = true }
@@ -181,6 +182,10 @@ links = ["leptoskit_native/links"]
 # page. A native app built with it gets the bridge's `scene3d` feature and
 # its `assets/` folder from `leptoskit build`.
 3d = ["dep:leptoskit_3d"]
+# GPU 2D vector canvas: `leptoskit::canvas` (display list and `LK2D` retained
+# protocol). Enable `canvas-renderer` to also compile the wgpu renderer.
+canvas = ["dep:leptoskit_canvas"]
+canvas-renderer = ["canvas", "leptoskit_canvas/renderer"]
 # Rust gameplay with leptoskit menus, drawn by a wgpu host. `leptoskit game`
 # builds and runs a crate that enables this.
 game = ["dep:leptoskit_game"]

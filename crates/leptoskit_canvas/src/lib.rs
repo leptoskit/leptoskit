@@ -2,19 +2,22 @@
 //!
 //! It is the drawing model for custom graphics that native widgets cannot
 //! express: a `Scene` lists shapes, paths, gradients, shadows, clips, and
-//! layers in order, and the wgpu renderer draws it on the GPU. It is standalone
-//! for now; later work hosts it in native surfaces and the browser.
+//! layers in order, and the wgpu renderer draws it on the GPU. Apps can place
+//! a `Canvas(CanvasId)` element in their UI tree and stream retained `LK2D`
+//! ops to the host's `CanvasHub`.
 //!
 //! <!-- {/canvasSummary} -->
 //!
-//! A [`Scene`] is plain data, so a Wasm guest can build one and send it to
-//! its host. Hosts call [`Scene::sanitized`] (the [`Renderer`] does it for
-//! them) to bound every number, list, and nesting depth before drawing.
+//! A [`Scene`] and [`CanvasOp`] batch are plain data, so a Wasm guest can
+//! build them and send them to its host. Hosts call [`Scene::sanitized`] (the
+//! [`Renderer`] and [`RetainedCanvas`] do it for them) to bound every number,
+//! list, and nesting depth before drawing.
 //!
 //! Rounded rectangles, borders, and box shadows are drawn as single quads
 //! whose shader computes the shape's edge exactly, so they stay smooth at any
-//! scale. Paths are cut into triangles with `lyon` and smoothed by 4×
-//! multisampling, as are clip edges.
+//! scale. Paths are cut into triangles with `lyon` (cached across frames) and
+//! smoothed by hardware multisampling, while axis-aligned rectangular clips
+//! use zero-cost hardware scissor rects.
 //!
 //! ```no_run
 //! use leptoskit_canvas::Color;
@@ -41,12 +44,34 @@
 
 #[cfg(feature = "renderer")]
 mod encode;
+#[cfg(feature = "renderer")]
+pub mod hub;
 mod model;
+pub mod protocol;
 #[cfg(feature = "renderer")]
 mod renderer;
 mod sanitize;
 
+#[cfg(feature = "renderer")]
+pub use hub::CanvasHub;
+#[cfg(feature = "renderer")]
+pub use hub::HubError;
+#[cfg(feature = "renderer")]
+pub use leptoskit_gpu;
 pub use model::*;
+pub use protocol::CanvasId;
+pub use protocol::CanvasOp;
+pub use protocol::DecodeError;
+pub use protocol::ImageId;
+pub use protocol::MAX_CANVASES;
+pub use protocol::MAX_OPS;
+pub use protocol::MAX_RETAINED_PATHS;
+pub use protocol::MAX_RETAINED_PICTURES;
+pub use protocol::PathId;
+pub use protocol::PictureId;
+pub use protocol::RetainedCanvas;
+pub use protocol::decode_ops;
+pub use protocol::encode_ops;
 #[cfg(feature = "renderer")]
 pub use renderer::Error;
 #[cfg(feature = "renderer")]

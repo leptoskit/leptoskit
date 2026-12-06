@@ -470,6 +470,7 @@ impl AppKitBackend {
 			| NativeKind::ColorPicker
 			| NativeKind::Custom(_)
 			| NativeKind::Scene3d
+			| NativeKind::Canvas
 			| NativeKind::Video
 			| NativeKind::Camera
 			| NativeKind::Map

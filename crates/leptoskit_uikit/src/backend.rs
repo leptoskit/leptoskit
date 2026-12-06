@@ -455,6 +455,7 @@ impl UIKitBackend {
 			| NativeKind::ColorPicker
 			| NativeKind::Custom(_)
 			| NativeKind::Scene3d
+			| NativeKind::Canvas
 			| NativeKind::Video
 			| NativeKind::Camera
 			| NativeKind::Map
@@ -1004,11 +1005,12 @@ fn apply_button_props(
 					UIAccessibilityTraitSelected
 				} else {
 					0
-				} | if enabled {
-				0
-			} else {
-				UIAccessibilityTraitNotEnabled
-			}
+				}
+				| if enabled {
+					0
+				} else {
+					UIAccessibilityTraitNotEnabled
+				}
 		};
 		button.setAccessibilityTraits(traits, mtm);
 		button.setAccessibilityValue(

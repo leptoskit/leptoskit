@@ -1,7 +1,11 @@
 // The leptoskit canvas shaders: instanced quads that shade rounded rectangles,
 // borders, and box shadows analytically from signed distances, triangle meshes
-// for tessellated paths, stencil-only meshes for clips, and the quad that blends
-// a finished layer into its parent.
+// for tessellated paths, stencil-only meshes for rounded/arbitrary clips, and
+// a bounded quad that blends a finished layer into its parent.
+//
+// All paint records are stored in an Rgba32Float 2D texture read with
+// `textureLoad` (no storage buffers), so the shader translates cleanly to
+// Metal, SPIR-V, HLSL, and GLSL ES 3.0 (WebGL2 / OpenGL ES 3.0).
 //
 // `sd_rounded`, `gaussian`, `erf2`, `shadow_x`, and `shadow` are adapted from
 // Rune's uber shader (crates/rune/src/shader.wgsl and clip.wgsl), which carries
@@ -32,30 +36,34 @@
 // encode gives the same colours back (blending then happens in linear light).
 
 struct Globals {
+	// Active render-pass region size in device pixels.
 	viewport: vec2<f32>,
+	// Pixel origin of the active render-pass region in canvas device pixels.
+	origin: vec2<f32>,
+	// 1.0 when drawing to an sRGB render target, 0.0 otherwise.
 	srgb: f32,
-	pad: f32,
+	pad0: f32,
+	pad1: f32,
+	pad2: f32,
 };
 
-// A fill: solid (kind 0), linear gradient (1), or radial gradient (2). A
-// gradient's colours are row `row` of the ramp texture; `geom` holds the start
-// and the direction scaled by 1/length² (linear), or the centre and 1/radius
-// (radial).
-struct Paint {
-	kind: u32,
-	row: u32,
-	pad: vec2<u32>,
-	color: vec4<f32>,
-	geom: vec4<f32>,
-};
+// Paint records are packed into an Rgba32Float 2D texture, 4 texels per paint,
+// 64 paints (256 texels) per row:
+//   texel 0: (kind, ramp_row, flags, extra)
+//   texel 1: solid colour (premultiplied RGBA)
+//   texel 2: geometry (linear: start.xy, dir/len².xy; radial: center.xy, 1/r, 0)
+//   texel 3: reserved for extended paint parameters
+const PAINTS_PER_ROW: u32 = 64u;
+const PAINT_TEXELS: u32 = 4u;
 
 @group(0) @binding(0) var<uniform> g: Globals;
-@group(0) @binding(1) var<storage, read> paints: array<Paint>;
+@group(0) @binding(1) var paints: texture_2d<f32>;
 @group(0) @binding(2) var ramps: texture_2d<f32>;
 @group(0) @binding(3) var ramp_sampler: sampler;
 
 fn to_clip(screen: vec2<f32>) -> vec4<f32> {
-	return vec4<f32>(screen.x / g.viewport.x * 2.0 - 1.0, 1.0 - screen.y / g.viewport.y * 2.0, 0.0, 1.0);
+	let p = screen - g.origin;
+	return vec4<f32>(p.x / g.viewport.x * 2.0 - 1.0, 1.0 - p.y / g.viewport.y * 2.0, 0.0, 1.0);
 }
 
 fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
@@ -70,18 +78,22 @@ fn output(c: vec4<f32>) -> vec4<f32> {
 }
 
 fn paint(id: u32, p: vec2<f32>) -> vec4<f32> {
-	let r = paints[id];
-	if (r.kind == 0u) {
-		return r.color;
+	let base_x = i32((id & (PAINTS_PER_ROW - 1u)) * PAINT_TEXELS);
+	let row_y = i32(id / PAINTS_PER_ROW);
+	let header = textureLoad(paints, vec2<i32>(base_x, row_y), 0);
+	let kind = u32(header.x + 0.5);
+	if (kind == 0u) {
+		return textureLoad(paints, vec2<i32>(base_x + 1, row_y), 0);
 	}
+	let geom = textureLoad(paints, vec2<i32>(base_x + 2, row_y), 0);
 	var t: f32;
-	if (r.kind == 1u) {
-		t = dot(p - r.geom.xy, r.geom.zw);
+	if (kind == 1u) {
+		t = dot(p - geom.xy, geom.zw);
 	} else {
-		t = length(p - r.geom.xy) * r.geom.z;
+		t = length(p - geom.xy) * geom.z;
 	}
 	let u = (clamp(t, 0.0, 1.0) * 255.0 + 0.5) / 256.0;
-	let v = (f32(r.row) + 0.5) / f32(textureDimensions(ramps).y);
+	let v = (header.y + 0.5) / f32(textureDimensions(ramps).y);
 	return textureSampleLevel(ramps, ramp_sampler, vec2<f32>(u, v), 0.0);
 }
 
@@ -249,24 +261,36 @@ fn fs_clip() -> @location(0) vec4<f32> {
 	return vec4<f32>(0.0);
 }
 
-// A finished layer, the size of the target, blended at `opacity`.
+// A finished layer covering `bounds` (ox, oy, width, height) in canvas device
+// pixels, blended into its parent at `opacity`.
 @group(1) @binding(0) var layer: texture_2d<f32>;
+
+struct CompositeIn {
+	@builtin(vertex_index) vi: u32,
+	@location(0) bounds: vec4<f32>,
+	@location(1) opacity: f32,
+};
 
 struct CompositeOut {
 	@builtin(position) pos: vec4<f32>,
-	@location(0) @interpolate(flat) opacity: f32,
+	@location(0) uv_px: vec2<f32>,
+	@location(1) @interpolate(flat) opacity: f32,
 };
 
 @vertex
-fn vs_composite(@builtin(vertex_index) vi: u32, @location(0) opacity: f32) -> CompositeOut {
-	let uv = vec2<f32>(f32((vi << 1u) & 2u), f32(vi & 2u));
+fn vs_composite(i: CompositeIn) -> CompositeOut {
+	let corner = vec2<f32>(f32(i.vi & 1u), f32(i.vi >> 1u));
+	let screen = i.bounds.xy + i.bounds.zw * corner;
 	var o: CompositeOut;
-	o.pos = vec4<f32>(uv * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0), 0.0, 1.0);
-	o.opacity = opacity;
+	o.pos = to_clip(screen);
+	o.uv_px = i.bounds.zw * corner;
+	o.opacity = i.opacity;
 	return o;
 }
 
 @fragment
 fn fs_composite(i: CompositeOut) -> @location(0) vec4<f32> {
-	return textureLoad(layer, vec2<i32>(i.pos.xy), 0) * i.opacity;
+	let dims = vec2<i32>(textureDimensions(layer));
+	let coord = clamp(vec2<i32>(floor(i.uv_px)), vec2<i32>(0), dims - vec2<i32>(1));
+	return textureLoad(layer, coord, 0) * i.opacity;
 }

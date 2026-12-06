@@ -125,6 +125,7 @@ pub use gesture::PointerSample;
 pub use leptoskit_animation as animation;
 pub use leptoskit_animation::Animation;
 pub use leptoskit_animation::Transform;
+pub use leptoskit_canvas::CanvasId;
 pub use leptoskit_rive::Error as RiveError;
 pub use leptoskit_rive::Frame as RiveFrame;
 pub use motion::Easing;

@@ -263,6 +263,21 @@ pub fn Scene3d(scene: leptoskit_3d::SceneId) -> Element {
 
 tag!(Scene3d => Element::new(crate::NativeKind::Scene3d));
 
+/// A 2D GPU canvas the host owns and draws with `leptoskit_canvas`: shapes,
+/// Bezier paths, gradients, shadows, clips, and layers.
+///
+/// The element only says where the canvas shows. Build and update the canvas
+/// with `leptoskit_canvas::CanvasOp` / `CanvasHub` (`leptoskit::canvas` with
+/// the `canvas` feature), whose ops go straight to the host without
+/// re-rendering this element. Give it a size, such as `w-full h-96`, and an
+/// accessible label, or mark it decorative with `aria_hidden(true)`.
+#[cfg_attr(feature = "devtools", track_caller)]
+pub fn Canvas(canvas: leptoskit_canvas::CanvasId) -> Element {
+	Element::canvas(canvas)
+}
+
+tag!(Canvas => Element::new(crate::NativeKind::Canvas));
+
 /// A host-owned video player surface.
 ///
 /// The element only says where the player shows. Create and control the player

@@ -36,6 +36,7 @@ pub const BUILT_IN_COMPONENTS: &[&str] = &[
 	"Alert",
 	"Button",
 	"Camera",
+	"Canvas",
 	"CanvistEditor",
 	"Card",
 	"Center",
@@ -219,7 +220,8 @@ pub fn suggest_file_components(file: &syn::File) -> Vec<ComponentCandidate> {
 					.is_some_and(|seg| seg.ident == "test")
 			});
 			if is_snake
-				&& !is_test && !SKIPPED_SUGGESTION_NAMES.contains(&name.as_str())
+				&& !is_test
+				&& !SKIPPED_SUGGESTION_NAMES.contains(&name.as_str())
 				&& !is_component(&function.attrs)
 				&& returns_view(&function.sig.output)
 			{

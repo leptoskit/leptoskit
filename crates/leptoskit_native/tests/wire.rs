@@ -81,8 +81,8 @@ fn mutation_kinds_use_canonical_names_and_read_legacy_kind_payloads() {
 		(NativeKind::Button, serde_json::json!("Button")),
 		(NativeKind::Checkbox, serde_json::json!("Checkbox")),
 		(
-			NativeKind::Custom("canvas"),
-			serde_json::json!({ "Custom": "canvas" }),
+			NativeKind::Custom("sparkline"),
+			serde_json::json!({ "Custom": "sparkline" }),
 		),
 	] {
 		let mut surface = NativeSurface::new(HeadlessBackend::new());

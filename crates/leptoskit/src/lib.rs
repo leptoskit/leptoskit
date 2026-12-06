@@ -536,6 +536,14 @@ pub mod scene3d {
 	pub use leptoskit_3d::*;
 }
 
+#[cfg(feature = "canvas")]
+pub mod canvas {
+	//! GPU 2D vector canvas: shapes, Bezier paths, gradients, shadows, clips,
+	//! layers, and the compact `LK2D` retained display-list protocol. Show a
+	//! host-owned canvas with a `Canvas(CanvasId)` element.
+	pub use leptoskit_canvas::*;
+}
+
 #[cfg(feature = "game")]
 pub mod game {
 	//! A game host: Rust gameplay, leptoskit menus, and a wgpu picture of the

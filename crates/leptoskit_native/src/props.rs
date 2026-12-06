@@ -101,6 +101,10 @@ pub enum NativeKind {
 	/// A sanitized rich-text HTML fragment (`<div data-lk-rich-text>` on web,
 	/// plain-text fallback on native and terminal).
 	RichText,
+	/// A host-owned 2D GPU canvas surface drawn with `leptoskit_canvas`,
+	/// displayed as an accessible image; the canvas comes from the `canvas`
+	/// prop.
+	Canvas,
 	/// A platform-defined widget referenced by registered name.
 	Custom(&'static str),
 }
@@ -137,6 +141,7 @@ impl NativeKind {
 			Self::Pressable => "pressable",
 			Self::Vector => "vector",
 			Self::Scene3d => "scene3d",
+			Self::Canvas => "canvas",
 			Self::Video => "video",
 			Self::Camera => "camera",
 			Self::Map => "map",
@@ -189,6 +194,7 @@ impl<'de> serde::de::Visitor<'de> for NativeKindVisitor {
 			"image" | "Image" => Ok(NativeKind::Image),
 			"rive" | "Rive" => Ok(NativeKind::Rive),
 			"scene3d" | "Scene3d" => Ok(NativeKind::Scene3d),
+			"canvas" | "Canvas" => Ok(NativeKind::Canvas),
 			"video" | "Video" => Ok(NativeKind::Video),
 			"camera" | "Camera" => Ok(NativeKind::Camera),
 			"map" | "Map" => Ok(NativeKind::Map),
@@ -480,6 +486,10 @@ pub struct RareProps {
 	/// guest changes it with ops, never through props.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
 	pub scene3d: Option<u32>,
+	/// The 2D GPU canvas a `Canvas` shows, by its id. The host owns the canvas;
+	/// the guest changes it with `LK2D` ops, never through props.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub canvas: Option<u32>,
 	/// The player a `Video` shows, by its id. The host owns the player; the
 	/// guest changes it through the `video` plugin, never through props.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
@@ -723,6 +733,7 @@ impl RareProps {
 	pub const EMPTY: Self = Self {
 		rive: None,
 		scene3d: None,
+		canvas: None,
 		video: None,
 		camera: None,
 		map: None,
@@ -1578,6 +1589,7 @@ impl NativeProps {
 	pub(crate) fn has_media(&self) -> bool {
 		self.rive.is_some()
 			|| self.scene3d.is_some()
+			|| self.canvas.is_some()
 			|| self.video.is_some()
 			|| self.camera.is_some()
 			|| self.map.is_some()
