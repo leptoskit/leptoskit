@@ -86,7 +86,7 @@ pub fn home(session: Session) -> Element {
 				.class("rounded-xl bg-slate-900 px-4 py-3 text-white")
 				.aria_label("Development address")
 				.value(typed.get_untracked())
-				.placeholder("http://192.168.1.10:43123/_leptoskit/dev")
+				.placeholder("http://192.168.1.10:43123/_leptoskit/dev/<token>")
 				.on_change(move |text| typed.set(text.to_owned())),
 		)
 		.child(

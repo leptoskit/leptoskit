@@ -81,9 +81,18 @@ internal object DevClientWire {
         val authority = if (slash < 0) rest else rest.substring(0, slash)
         val path = if (slash < 0) "" else rest.substring(slash).trimEnd('/')
         val (host, port) = splitHost(authority, scheme)
-        val guest = "/_leptoskit/dev/$platform/guest"
-        if (path.isNotEmpty() && path != "/_leptoskit/dev" && path != guest) throw invalid()
-        return "$scheme://$host:$port$guest"
+        // The session token gates everything, so the address names no
+        // development guest without it.
+        val prefix = "/_leptoskit/dev/"
+        if (!path.startsWith(prefix)) throw invalid()
+        val segments = path.substring(prefix.length).split('/')
+        if (segments.first().isEmpty()) throw invalid()
+        val guest = "/_leptoskit/dev/${segments[0]}/$platform/guest"
+        if (segments.size == 1) return "$scheme://$host:$port$guest"
+        if (segments.size == 3 && segments[1] == platform && segments[2] == "guest") {
+            return "$scheme://$host:$port$guest"
+        }
+        throw invalid()
     }
 
     private fun splitHost(
