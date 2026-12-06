@@ -1,0 +1,15 @@
+{
+  "metadata": {
+    "description": "Envelope budgeting app with hierarchical AI access levels, confirmations, tasks, interactive cards, and portable multi-provider plugins.",
+    "version": "0.1.0"
+  },
+  "name": "mcp-budget-marketplace",
+  "plugins": [
+    {
+      "description": "Envelope budgeting app with hierarchical AI access levels, confirmations, tasks, interactive cards, and portable multi-provider plugins.",
+      "name": "mcp-budget",
+      "source": "./integrations/mcp-budget",
+      "version": "0.1.0"
+    }
+  ]
+}

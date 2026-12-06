@@ -1,0 +1,19 @@
+{
+  "interface": {
+    "displayName": "MCP Budget"
+  },
+  "name": "mcp-budget-plugins",
+  "plugins": [
+    {
+      "name": "mcp-budget",
+      "policy": {
+        "authentication": "NONE",
+        "installation": "AVAILABLE"
+      },
+      "source": {
+        "path": "./integrations/mcp-budget",
+        "source": "local"
+      }
+    }
+  ]
+}

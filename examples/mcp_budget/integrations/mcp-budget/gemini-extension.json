@@ -1,0 +1,11 @@
+{
+  "contextFileName": "GEMINI.md",
+  "description": "Envelope budgeting app with hierarchical AI access levels, confirmations, tasks, interactive cards, and portable multi-provider plugins.",
+  "mcpServers": {
+    "mcp-budget": {
+      "httpUrl": "https://budget.example.com/mcp"
+    }
+  },
+  "name": "mcp-budget",
+  "version": "0.1.0"
+}

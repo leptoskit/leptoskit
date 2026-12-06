@@ -1,0 +1,18 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "description": "Envelope budgeting app with hierarchical AI access levels, confirmations, tasks, interactive cards, and portable multi-provider plugins.",
+  "name": "com.example.budget/mcp-budget",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://budget.example.com/mcp"
+    }
+  ],
+  "repository": {
+    "source": "github",
+    "url": "https://github.com/leptoskit/leptoskit"
+  },
+  "title": "MCP Budget",
+  "version": "0.1.0",
+  "websiteUrl": "https://budget.example.com"
+}

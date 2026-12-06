@@ -225,8 +225,9 @@ impl LevelSet {
 #[macro_export]
 macro_rules! levels {
 	(
-		$(#[doc = $enum_doc:literal])*
+		$(#[doc = $enum_doc_before:literal])*
 		#[default_cap = $cap:ident]
+		$(#[doc = $enum_doc_after:literal])*
 		$vis:vis enum $name:ident {
 			$(
 				$(#[doc = $doc:literal])*
@@ -236,7 +237,7 @@ macro_rules! levels {
 		}
 	) => {
 		$crate::__levels_impl! {
-			@docs [$(#[doc = $enum_doc])*]
+			@docs [$(#[doc = $enum_doc_before])* $(#[doc = $enum_doc_after])*]
 			@cap [::core::option::Option::Some($name::$cap as usize)]
 			@vis $vis,
 			@name $name
