@@ -14,6 +14,7 @@ use std::collections::BTreeSet;
 use std::fs::File;
 use std::io;
 use std::io::Read;
+use std::ops::Bound;
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -218,9 +219,12 @@ fn prepare(destination: &Path) -> Result<(), UnpackError> {
 /// What has been unpacked so far.
 #[derive(Default)]
 struct State {
-	/// Every path an entry named.
+	/// Every path an entry named. A path with another entry under it is a
+	/// directory the archive implied but never named itself; no ancestor
+	/// is recorded on its own, so one entry's state stays linear in its
+	/// path's length.
 	seen: BTreeSet<String>,
-	/// Directories, named or implied by a deeper entry.
+	/// Directories the archive names with a directory entry.
 	directories: BTreeSet<String>,
 	/// Symlinks still to create, path to target.
 	links: BTreeMap<String, String>,
@@ -231,15 +235,14 @@ struct State {
 }
 
 impl State {
-	/// Refuses a path seen before, a file or symlink where a directory is,
-	/// and anything under a symlink; then records the path's ancestors as
-	/// directories.
+	/// Refuses a path seen before, a file or symlink where a directory is
+	/// named or implied, and anything under a symlink.
 	fn check_place(&mut self, path: &str, directory: bool) -> Result<(), UnpackError> {
 		if !self.seen.insert(path.to_owned()) {
 			return Err(UnpackError::Collision(path.to_owned()));
 		}
 
-		if !directory && self.directories.contains(path) {
+		if !directory && self.is_implied_directory(path) {
 			return Err(UnpackError::Collision(path.to_owned()));
 		}
 
@@ -264,11 +267,20 @@ impl State {
 			if self.seen.contains(&ancestor) && !self.directories.contains(&ancestor) {
 				return Err(UnpackError::Collision(ancestor));
 			}
-
-			self.directories.insert(ancestor.clone());
 		}
 
 		Ok(())
+	}
+
+	/// Whether an entry lives under `path`, which makes `path` a directory
+	/// the archive implied but never named itself.
+	fn is_implied_directory(&self, path: &str) -> bool {
+		let under = format!("{path}/");
+
+		self.seen
+			.range::<str, _>((Bound::Included(under.as_str()), Bound::Unbounded))
+			.next()
+			.is_some_and(|next| next.starts_with(under.as_str()))
 	}
 
 	fn count_entry(&mut self, limits: &Limits) -> Result<(), UnpackError> {
@@ -306,7 +318,7 @@ impl State {
 	/// Checks every symlink against the whole archive, then creates them.
 	fn finish(self, destination: &Path) -> Result<Unpacked, UnpackError> {
 		for (path, target) in &self.links {
-			if self.directories.contains(path) {
+			if self.is_implied_directory(path) {
 				return Err(UnpackError::Collision(path.clone()));
 			}
 
@@ -363,4 +375,80 @@ fn set_mode(file: &File, mode: u32) -> io::Result<()> {
 )]
 fn set_mode(_: &File, _: u32) -> io::Result<()> {
 	Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// One entry's kept state grows with its path's length, never its
+	/// square: no per-ancestor copies. Doubling the depth at most doubles
+	/// what is kept; per-ancestor copies grew fourfold, and one hostile
+	/// deep path could exhaust the build worker's memory.
+	#[test]
+	fn one_entry_keeps_state_linear_in_its_path_length() {
+		let mut previous = None;
+
+		for depth in [256_usize, 512, 1024, 2048] {
+			let path = vec!["a"; depth].join("/");
+			let mut state = State::default();
+			state.check_place(&path, false).unwrap();
+
+			let kept: u64 = state
+				.seen
+				.iter()
+				.chain(state.directories.iter())
+				.map(|kept_path| kept_path.len() as u64)
+				.sum::<u64>()
+				+ state
+					.links
+					.iter()
+					.map(|(link, target)| (link.len() + target.len()) as u64)
+					.sum::<u64>();
+
+			assert!(
+				kept <= 2 * path.len() as u64,
+				"depth {depth}: {kept} bytes kept for a {}-byte path",
+				path.len()
+			);
+
+			if let Some(previous) = previous {
+				assert!(
+					kept < 3 * previous,
+					"depth {depth}: kept {kept} bytes after doubling the depth, over three times the {previous} before"
+				);
+			}
+
+			previous = Some(kept);
+		}
+	}
+
+	/// The collision checks the ancestor walk used to answer from the
+	/// recorded ancestors: an entry under a path makes it a directory, so
+	/// a file or symlink may not take that path afterwards, while a
+	/// directory entry may.
+	#[test]
+	fn an_entry_under_a_path_makes_it_a_directory() {
+		let mut state = State::default();
+		state.check_place("a/b", false).unwrap();
+		assert!(state.is_implied_directory("a"));
+		assert!(!state.is_implied_directory("ab"));
+		assert!(!state.is_implied_directory("a/b"));
+
+		let mut state = State::default();
+		state.check_place("a/b", false).unwrap();
+		assert!(matches!(
+			state.check_place("a", false),
+			Err(UnpackError::Collision(_))
+		));
+
+		let mut state = State::default();
+		state.check_place("a/b", false).unwrap();
+		state.check_place("a", true).unwrap();
+
+		// `unpack` records the directory entry, and entries under it stay
+		// fine afterwards.
+		state.directories.insert("a".to_owned());
+		state.check_place("a/c", false).unwrap();
+	}
 }
