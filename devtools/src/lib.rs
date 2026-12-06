@@ -20,8 +20,9 @@ pub mod store;
 pub mod view;
 
 /// Mounts the interface when the page loads its Wasm module. The extension's
-/// pages start the panel instead, through `entry!`.
-#[cfg(all(target_arch = "wasm32", not(feature = "extension")))]
+/// pages start the panel instead, through `entry!`, and the desktop debugger
+/// starts through `leptoskit_main`.
+#[cfg(all(target_arch = "wasm32", feature = "web", not(feature = "extension")))]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
 	leptoskit_web::mount_element_to_body(view::page).forget();
@@ -31,3 +32,48 @@ pub fn start() {
 // The panel's two pages; see `panel`.
 #[cfg(feature = "extension")]
 leptoskit_extension::entry!(main: panel::main);
+
+/// Mounts the standalone desktop debugger in the native Wasm runtime.
+#[cfg(all(target_arch = "wasm32", feature = "native", not(feature = "web")))]
+#[unsafe(no_mangle)]
+pub extern "C" fn leptoskit_main() {
+	store::init_desktop(hub::native::DEFAULT_ADDRESS);
+	leptoskit::guest::mount(view::page);
+	hub::start();
+}
+
+/// Forwards platform-neutral events to the shared tree's handlers.
+#[cfg(all(target_arch = "wasm32", feature = "native", not(feature = "web")))]
+#[unsafe(no_mangle)]
+pub extern "C" fn leptoskit_event(node: i64, kind: i32, ptr: i32, len: i32) -> i32 {
+	leptoskit::guest::dispatch(node, kind, ptr, len)
+}
+
+/// Settles the values application state bound, after a turn.
+#[cfg(all(target_arch = "wasm32", feature = "native", not(feature = "web")))]
+#[unsafe(no_mangle)]
+pub extern "C" fn leptoskit_flush() {
+	leptoskit::guest::flush();
+}
+
+/// Runs tasks the runtime queued, then settles what they wrote. The host calls
+/// this after a plugin reply or timer wakeup.
+#[cfg(all(target_arch = "wasm32", feature = "native", not(feature = "web")))]
+#[unsafe(no_mangle)]
+pub extern "C" fn leptoskit_poll() {
+	leptoskit::guest::poll();
+}
+
+/// Allocates the native runtime's event payload buffer.
+#[cfg(all(target_arch = "wasm32", feature = "native", not(feature = "web")))]
+#[unsafe(no_mangle)]
+pub extern "C" fn leptoskit_alloc(len: i32) -> i32 {
+	leptoskit::guest::alloc(len)
+}
+
+/// Reports the native UI bridge ABI implemented by this app.
+#[cfg(all(target_arch = "wasm32", feature = "native", not(feature = "web")))]
+#[unsafe(no_mangle)]
+pub extern "C" fn leptoskit_abi_version() -> i32 {
+	leptoskit::guest::ABI_VERSION as i32
+}
