@@ -42,16 +42,28 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+pub mod color;
+#[cfg(feature = "renderer")]
+pub mod effects;
 #[cfg(feature = "renderer")]
 mod encode;
 #[cfg(feature = "renderer")]
 pub mod hub;
 mod model;
+pub mod path_ops;
 pub mod protocol;
 #[cfg(feature = "renderer")]
 mod renderer;
 mod sanitize;
 
+#[cfg(feature = "renderer")]
+pub use effects::MAX_EFFECT_SOURCE_BYTES;
+#[cfg(feature = "renderer")]
+pub use effects::MAX_EFFECTS;
+#[cfg(feature = "renderer")]
+pub use effects::RuntimeEffectError;
+#[cfg(feature = "renderer")]
+pub use effects::validate_and_wrap_effect;
 #[cfg(feature = "renderer")]
 pub use hub::CanvasHub;
 #[cfg(feature = "renderer")]
@@ -59,9 +71,11 @@ pub use hub::HubError;
 #[cfg(feature = "renderer")]
 pub use leptoskit_gpu;
 pub use model::*;
+pub use path_ops::PathBooleanOp;
 pub use protocol::CanvasId;
 pub use protocol::CanvasOp;
 pub use protocol::DecodeError;
+pub use protocol::EffectId;
 pub use protocol::ImageId;
 pub use protocol::MAX_CANVASES;
 pub use protocol::MAX_OPS;
@@ -74,6 +88,8 @@ pub use protocol::decode_ops;
 pub use protocol::encode_ops;
 #[cfg(feature = "renderer")]
 pub use renderer::Error;
+#[cfg(feature = "renderer")]
+pub use renderer::MAX_IMAGES;
 #[cfg(feature = "renderer")]
 pub use renderer::Renderer;
 #[cfg(all(feature = "renderer", not(target_arch = "wasm32")))]

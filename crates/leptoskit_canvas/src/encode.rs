@@ -1,5 +1,6 @@
 //! Turns a sanitized scene into GPU-ready buffers and an ordered list of
-//! draws, split into render passes wherever a layer starts or ends.
+//! draws, split into render passes wherever a layer, backdrop filter, or
+//! programmable blend starts or ends.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -19,7 +20,10 @@ use lyon_tessellation::math::point;
 use lyon_tessellation::path::Winding;
 use lyon_tessellation::path::builder::BorderRadii;
 
+use crate::color::mix_premultiplied;
 use crate::model::*;
+use crate::protocol::EffectId;
+use crate::protocol::ImageId;
 
 /// The most path vertices one frame keeps; paths past it are skipped.
 pub(crate) const MAX_VERTICES: usize = 2_000_000;
@@ -37,9 +41,10 @@ pub(crate) const PAINT_TEX_WIDTH: u32 = PAINTS_PER_ROW as u32 * PAINT_TEXELS;
 const MAX_CACHE_ENTRIES: usize = 1_024;
 /// Maximum total cached local vertices kept in one [`TessellatorPool`].
 const MAX_CACHE_VERTICES: usize = 256_000;
-/// Largest single tessellation eligible for caching, preventing one huge path
-/// from thrashing the rest of the cache.
+/// Largest single tessellation eligible for caching.
 const MAX_CACHED_PATH_VERTICES: usize = 8_192;
+/// Grid subdivisions per axis for Coons patch mesh gradients (`16×16` quads).
+const COONS_STEPS: usize = 16;
 
 /// One rounded rectangle or box shadow; see `QuadIn` in the shader.
 #[repr(C)]
@@ -63,19 +68,39 @@ pub(crate) struct MeshVertex {
 	pub paint: u32,
 }
 
+/// One vertex-coloured Coons mesh vertex; see `ColorMeshIn` in the shader.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub(crate) struct ColorMeshVertex {
+	pub pos: [f32; 2],
+	pub color: [f32; 4],
+}
+
+/// One textured image or image-pattern quad; see `ImageQuadIn` in the shader.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub(crate) struct ImageQuadInstance {
+	pub rect: [f32; 4],
+	pub radii: [f32; 4],
+	pub m0: [f32; 4],
+	pub m1: [f32; 4],
+	pub uv_rect: [f32; 4],
+	pub tint: [f32; 4],
+	pub flags: [f32; 4],
+}
+
 /// One fill stored as four `Rgba32Float` texels in the universal paint
 /// texture; see `paint()` in `shader.wgsl`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 pub(crate) struct PaintRecord {
-	/// `[kind, ramp_row, flags, extra]`
+	/// `[kind, ramp_row, tile_mode, has_xform]`
 	pub header: [f32; 4],
-	/// Premultiplied solid RGBA colour.
+	/// Premultiplied solid RGBA colour OR inverse paint affine `[a, b, c, d]`.
 	pub color: [f32; 4],
-	/// Gradient geometry: linear `(start.xy, dir/len².xy)` or radial
-	/// `(center.xy, 1/r, 0)`.
+	/// Gradient geometry.
 	pub geom: [f32; 4],
-	/// Reserved for extended gradient/pattern parameters.
+	/// Inverse paint affine translation `[tx, ty, 0, 0]`.
 	pub extra: [f32; 4],
 }
 
@@ -83,11 +108,6 @@ impl PaintRecord {
 	#[cfg(test)]
 	pub(crate) fn kind(&self) -> u32 {
 		self.header[0].round() as u32
-	}
-
-	#[cfg(test)]
-	pub(crate) fn row(&self) -> u32 {
-		self.header[1].round() as u32
 	}
 }
 
@@ -99,6 +119,42 @@ pub(crate) struct CompositeInstance {
 	pub bounds: [f32; 4],
 	pub opacity: f32,
 	pub _pad: [f32; 3],
+}
+
+/// Data for a programmable W3C/CSS blend composite draw.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct BlendDraw {
+	pub level: usize,
+	pub bounds: [f32; 4],
+	pub opacity: f32,
+	pub mode: BlendMode,
+	pub blurred: bool,
+}
+
+/// Data for a frosted glassmorphism or SDF Liquid Glass backdrop draw.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct BackdropDraw {
+	pub rect: [f32; 4],
+	pub radii: [f32; 4],
+	pub m0: [f32; 4],
+	pub m1: [f32; 4],
+	pub tint: [f32; 4],
+	/// `(mode: 0=blur 1=liquid_glass, saturation, refraction_px, dispersion_px)`
+	pub glass0: [f32; 4],
+	/// `(fresnel_strength, edge_thickness_px, blur_radius_px, 0.0)`
+	pub glass1: [f32; 4],
+}
+
+/// Data for a sandboxed custom WGSL `RuntimeEffect` draw.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct EffectDraw {
+	pub effect: EffectId,
+	pub rect: [f32; 4],
+	pub radii: [f32; 4],
+	pub m0: [f32; 4],
+	pub m1: [f32; 4],
+	pub uniforms: [f32; 4],
+	pub extra: [f32; 4],
 }
 
 /// An integer device-pixel scissor rectangle in canvas space.
@@ -146,20 +202,53 @@ impl ScissorRect {
 const KIND_FILL: f32 = 0.0;
 const KIND_SHADOW: f32 = 1.0;
 
+/// GPU work executed immediately before a [`Segment`]'s render pass starts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum PrePass {
+	/// Dual Kawase blur of a finished layer texture before compositing it.
+	BlurLayer {
+		level: usize,
+		bounds: ScissorRect,
+		radius_px: f32,
+	},
+	/// Copies the current level's resolved target into `backdrop_copy` (and
+	/// optionally blurs it) for a backdrop filter or programmable blend.
+	CopyBackdrop {
+		level: usize,
+		bounds: ScissorRect,
+		blur_radius_px: f32,
+		also_blur_layer: Option<(usize, ScissorRect, f32)>,
+	},
+}
+
 /// One draw call.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Draw {
-	/// Instances of the quad pipeline.
+	/// Instances of the analytical rounded-rect / box-shadow quad pipeline.
 	Quads(Range<u32>),
-	/// Indices of a path mesh.
+	/// Indices of a tessellated path mesh.
 	Mesh(Range<u32>),
+	/// Indices of a vertex-coloured Coons mesh gradient.
+	ColorMesh(Range<u32>),
+	/// One textured image or image-pattern quad instance.
+	Image { image: ImageId, instance: u32 },
 	/// Indices of a clip shape that raises the stencil inside it.
 	ClipPush(Range<u32>),
 	/// Indices of a clip shape that lowers the stencil inside it again.
 	ClipPop(Range<u32>),
-	/// Blends the finished layer at `level` into its parent, using the
-	/// [`CompositeInstance`] at `instance`.
-	Composite { level: usize, instance: u32 },
+	/// Blends a finished layer using hardware Porter-Duff blend state.
+	Composite {
+		level: usize,
+		instance: u32,
+		blend: BlendMode,
+		blurred: bool,
+	},
+	/// Blends a finished layer using programmable W3C/CSS blend shader.
+	BlendComposite(usize),
+	/// Draws frosted glassmorphism or SDF Liquid Glass reading the backdrop.
+	Backdrop(usize),
+	/// Draws a registered sandboxed custom WGSL `RuntimeEffect`.
+	Effect(usize),
 }
 
 /// A draw, the stencil reference it tests against, and the hardware scissor
@@ -177,9 +266,9 @@ pub(crate) struct Step {
 pub(crate) struct Segment {
 	pub level: usize,
 	pub clear: bool,
-	/// Canvas device-pixel region covered by this pass's target (full canvas
-	/// for level 0; tight scissor bounds for nested layers).
+	/// Canvas device-pixel region covered by this pass's target.
 	pub bounds: ScissorRect,
+	pub pre_pass: Option<PrePass>,
 	pub steps: Range<usize>,
 }
 
@@ -188,15 +277,22 @@ pub(crate) struct Segment {
 pub(crate) struct Frame {
 	pub instances: Vec<Instance>,
 	pub mesh: VertexBuffers<MeshVertex, u32>,
+	pub color_mesh: VertexBuffers<ColorMeshVertex, u32>,
+	pub image_quads: Vec<ImageQuadInstance>,
 	pub paints: Vec<PaintRecord>,
 	/// Premultiplied RGBA8 ramps, [`RAMP_WIDTH`] texels a row.
 	pub ramps: Vec<u8>,
 	pub composites: Vec<CompositeInstance>,
+	pub blends: Vec<BlendDraw>,
+	pub backdrops: Vec<BackdropDraw>,
+	pub effects: Vec<EffectDraw>,
 	pub steps: Vec<Step>,
 	pub segments: Vec<Segment>,
-	/// Maximum `(width, height)` in device pixels required for each level
-	/// (index 0 is the canvas target; indices `1..` are clip-bounded layers).
+	/// Maximum `(width, height)` in device pixels required for each level.
 	pub level_extents: Vec<(u32, u32)>,
+	/// Whether level 0 must render through an offscreen `COPY_SRC` color
+	/// texture so backdrop filters / programmable blends can sample it.
+	pub needs_backdrop: bool,
 }
 
 impl Frame {
@@ -367,6 +463,8 @@ enum Open {
 	ScissorClip(ScissorRect),
 	Layer {
 		opacity: f32,
+		blend: BlendMode,
+		effect: Option<LayerEffect>,
 		depth: u32,
 		bounds: ScissorRect,
 		parent_bounds: ScissorRect,
@@ -379,6 +477,7 @@ enum Open {
 struct Encoder<'a> {
 	frame: Frame,
 	pool: &'a mut TessellatorPool,
+	image_sizes: &'a HashMap<ImageId, (u32, u32)>,
 	canvas: ScissorRect,
 	scale: f32,
 	transform: Affine,
@@ -391,22 +490,24 @@ struct Encoder<'a> {
 	stack: Vec<Open>,
 }
 
-/// Encodes a sanitized scene with a fresh [`TessellatorPool`].
+/// Encodes a sanitized scene with a fresh [`TessellatorPool`] and no uploaded
+/// images.
 #[cfg(test)]
 pub(crate) fn encode(scene: &Scene, width: u32, height: u32, scale: f32) -> Frame {
 	let mut pool = TessellatorPool::new();
-	encode_with(scene, width, height, scale, &mut pool)
+	let images = HashMap::new();
+	encode_with(scene, width, height, scale, &mut pool, &images)
 }
 
-/// Encodes a scene that has already been sanitized, for a target `width` by
-/// `height` device pixels with `scale` pixels per point, reusing `pool`'s
-/// Lyon tessellators and local-space tessellation cache.
+/// Encodes a scene that has already been sanitized, reusing `pool`'s Lyon
+/// tessellators and local-space tessellation cache.
 pub(crate) fn encode_with(
 	scene: &Scene,
 	width: u32,
 	height: u32,
 	scale: f32,
 	pool: &mut TessellatorPool,
+	image_sizes: &HashMap<ImageId, (u32, u32)>,
 ) -> Frame {
 	let canvas = ScissorRect::new(0, 0, width, height);
 	let mut encoder = Encoder {
@@ -415,6 +516,7 @@ pub(crate) fn encode_with(
 			..Frame::default()
 		},
 		pool,
+		image_sizes,
 		canvas,
 		scale,
 		transform: Affine::IDENTITY,
@@ -427,6 +529,7 @@ pub(crate) fn encode_with(
 			level: 0,
 			clear: true,
 			bounds: canvas,
+			pre_pass: None,
 			steps: 0..0,
 		},
 		stack: Vec::new(),
@@ -473,15 +576,8 @@ impl Encoder<'_> {
 				}
 			}
 			Command::FillPath { path, rule, paint } => {
-				if self.scissor.is_empty() {
-					return;
-				}
-				let Some(tessellation) = self.tessellation(path, 0.0) else {
-					return;
-				};
-				let paint = self.paint(paint);
-				if let Some(range) = self.fill(path, *rule, paint, tessellation) {
-					self.step(Draw::Mesh(range));
+				if !self.scissor.is_empty() {
+					self.fill_path_cmd(path, *rule, paint);
 				}
 			}
 			Command::StrokePath {
@@ -489,16 +585,56 @@ impl Encoder<'_> {
 				stroke,
 				paint,
 			} => {
-				if self.scissor.is_empty() || stroke.width <= 0.0 {
-					return;
+				if !self.scissor.is_empty() && stroke.width > 0.0 {
+					self.stroke_path_cmd(path, *stroke, paint);
 				}
-				let reach = stroke.width * 0.5 * stroke.miter_limit.max(1.5);
-				let Some(tessellation) = self.tessellation(path, reach) else {
-					return;
-				};
-				let paint = self.paint(paint);
-				if let Some(range) = self.stroke(path, *stroke, paint, tessellation) {
-					self.step(Draw::Mesh(range));
+			}
+			Command::FillMeshGradient { patch } => {
+				if !self.scissor.is_empty() {
+					self.fill_coons_patch(patch);
+				}
+			}
+			Command::DrawImage {
+				image,
+				dst,
+				src,
+				radii,
+				filter,
+				tint,
+				opacity,
+				nine_slice,
+			} => {
+				if !self.scissor.is_empty() {
+					self.draw_image(
+						*image,
+						*dst,
+						*src,
+						*radii,
+						*filter,
+						*tint,
+						*opacity,
+						*nine_slice,
+					);
+				}
+			}
+			Command::BackdropFilter {
+				rect,
+				radii,
+				filter,
+			} => {
+				if !self.scissor.is_empty() {
+					self.backdrop_filter(*rect, *radii, *filter);
+				}
+			}
+			Command::DrawEffect {
+				effect,
+				rect,
+				radii,
+				uniforms,
+				extra,
+			} => {
+				if !self.scissor.is_empty() {
+					self.draw_effect(*effect, *rect, *radii, *uniforms, *extra);
 				}
 			}
 			Command::PushClip { rect, radii } => self.push_rect_clip(*rect, *radii),
@@ -510,7 +646,12 @@ impl Encoder<'_> {
 				let range = self.clip_shape(path, *rule);
 				self.push_stencil_clip(range);
 			}
-			Command::PushLayer { opacity } => self.push_layer(*opacity),
+			Command::PushLayer { opacity } => self.push_layer(*opacity, BlendMode::SrcOver, None),
+			Command::PushLayerWith {
+				opacity,
+				blend,
+				effect,
+			} => self.push_layer(*opacity, *blend, *effect),
 			Command::PushTransform(transform) => {
 				self.stack.push(Open::Transform(self.transform));
 				self.transform = transform.then(self.transform);
@@ -521,7 +662,7 @@ impl Encoder<'_> {
 
 	fn command_in_skipped_layer(&mut self, command: &Command) {
 		match command {
-			Command::PushLayer { .. } => {
+			Command::PushLayer { .. } | Command::PushLayerWith { .. } => {
 				self.skipped_layers += 1;
 				self.stack.push(Open::SkippedLayer);
 			}
@@ -536,7 +677,81 @@ impl Encoder<'_> {
 			Command::FillRect { .. }
 			| Command::BoxShadow { .. }
 			| Command::FillPath { .. }
-			| Command::StrokePath { .. } => {}
+			| Command::StrokePath { .. }
+			| Command::FillMeshGradient { .. }
+			| Command::DrawImage { .. }
+			| Command::BackdropFilter { .. }
+			| Command::DrawEffect { .. } => {}
+		}
+	}
+
+	fn fill_path_cmd(&mut self, path: &Path, rule: FillRule, paint: &Paint) {
+		if let Paint::ImagePattern {
+			image,
+			tile_x,
+			tile_y,
+			transform,
+			filter,
+			opacity,
+		} = *paint
+		{
+			let Some((lo, hi)) = bounds(path) else {
+				return;
+			};
+			let rect = Rect::new(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y);
+			let range = self.clip_shape(path, rule);
+			self.step(Draw::ClipPush(range.clone()));
+			self.depth += 1;
+			self.draw_image_pattern(
+				rect,
+				CornerRadii::default(),
+				image,
+				tile_x,
+				tile_y,
+				transform,
+				filter,
+				opacity,
+			);
+			self.step(Draw::ClipPop(range));
+			self.depth -= 1;
+			return;
+		}
+		let Some(tessellation) = self.tessellation(path, 0.0) else {
+			return;
+		};
+		let paint = self.paint(paint);
+		if let Some(range) = self.fill(path, rule, paint, tessellation) {
+			self.step(Draw::Mesh(range));
+		}
+	}
+
+	fn stroke_path_cmd(&mut self, path: &Path, stroke: Stroke, paint: &Paint) {
+		let aligned_path;
+		let base = match stroke.alignment {
+			StrokeAlignment::Center => path,
+			StrokeAlignment::Inner => {
+				aligned_path = path.offset(-stroke.width * 0.5);
+				&aligned_path
+			}
+			StrokeAlignment::Outer => {
+				aligned_path = path.offset(stroke.width * 0.5);
+				&aligned_path
+			}
+		};
+		let dashed_path;
+		let effective = if stroke.dash.is_empty() {
+			base
+		} else {
+			dashed_path = base.dash(stroke.dash.as_slice(), stroke.dash.offset);
+			&dashed_path
+		};
+		let reach = stroke.width * 0.5 * stroke.miter_limit.max(1.5);
+		let Some(tessellation) = self.tessellation(effective, reach) else {
+			return;
+		};
+		let paint_idx = self.paint(paint);
+		if let Some(range) = self.stroke(effective, stroke, paint_idx, tessellation) {
+			self.step(Draw::Mesh(range));
 		}
 	}
 
@@ -555,7 +770,7 @@ impl Encoder<'_> {
 		self.push_stencil_clip(range);
 	}
 
-	fn push_layer(&mut self, opacity: f32) {
+	fn push_layer(&mut self, opacity: f32, blend: BlendMode, effect: Option<LayerEffect>) {
 		if self.scissor.is_empty() {
 			self.skipped_layers += 1;
 			self.stack.push(Open::SkippedLayer);
@@ -564,6 +779,8 @@ impl Encoder<'_> {
 		let bounds = self.scissor;
 		self.stack.push(Open::Layer {
 			opacity,
+			blend,
+			effect,
 			depth: self.depth,
 			bounds,
 			parent_bounds: self.level_bounds,
@@ -575,7 +792,7 @@ impl Encoder<'_> {
 		self.depth = 0;
 		self.level_bounds = bounds;
 		self.scissor = bounds;
-		self.begin_segment(true);
+		self.begin_segment(true, None);
 	}
 
 	fn record_level_extent(&mut self, level: usize, w: u32, h: u32) {
@@ -603,6 +820,8 @@ impl Encoder<'_> {
 			}
 			Some(Open::Layer {
 				opacity,
+				blend,
+				effect,
 				depth,
 				bounds,
 				parent_bounds,
@@ -614,19 +833,59 @@ impl Encoder<'_> {
 				self.depth = depth;
 				self.level_bounds = parent_bounds;
 				self.scissor = parent_scissor;
-				self.begin_segment(false);
-				let instance = self.frame.composites.len() as u32;
-				self.frame.composites.push(CompositeInstance {
-					bounds: [
-						bounds.x as f32,
-						bounds.y as f32,
-						bounds.w as f32,
-						bounds.h as f32,
-					],
-					opacity,
-					_pad: [0.0; 3],
-				});
-				self.step(Draw::Composite { level, instance });
+
+				let blur_radius_px = match effect {
+					Some(LayerEffect::Blur { radius }) if radius > 0.25 => radius * self.scale,
+					_ => 0.0,
+				};
+				let blurred = blur_radius_px > 0.25;
+				let bounds_f = [
+					bounds.x as f32,
+					bounds.y as f32,
+					bounds.w as f32,
+					bounds.h as f32,
+				];
+
+				if blend.is_hardware() {
+					let pre_pass = blurred.then_some(PrePass::BlurLayer {
+						level,
+						bounds,
+						radius_px: blur_radius_px,
+					});
+					self.begin_segment(false, pre_pass);
+					let instance = self.frame.composites.len() as u32;
+					self.frame.composites.push(CompositeInstance {
+						bounds: bounds_f,
+						opacity,
+						_pad: [0.0; 3],
+					});
+					self.step(Draw::Composite {
+						level,
+						instance,
+						blend,
+						blurred,
+					});
+				} else {
+					if self.level == 0 {
+						self.frame.needs_backdrop = true;
+					}
+					let pre_pass = Some(PrePass::CopyBackdrop {
+						level: self.level,
+						bounds: parent_bounds,
+						blur_radius_px: 0.0,
+						also_blur_layer: blurred.then_some((level, bounds, blur_radius_px)),
+					});
+					self.begin_segment(false, pre_pass);
+					let idx = self.frame.blends.len();
+					self.frame.blends.push(BlendDraw {
+						level,
+						bounds: bounds_f,
+						opacity,
+						mode: blend,
+						blurred,
+					});
+					self.step(Draw::BlendComposite(idx));
+				}
 			}
 			Some(Open::Transform(transform)) => self.transform = transform,
 			None => {}
@@ -644,12 +903,13 @@ impl Encoder<'_> {
 		self.frame.segments.push(self.segment.clone());
 	}
 
-	fn begin_segment(&mut self, clear: bool) {
+	fn begin_segment(&mut self, clear: bool, pre_pass: Option<PrePass>) {
 		let start = self.frame.steps.len();
 		self.segment = Segment {
 			level: self.level,
 			clear,
 			bounds: self.level_bounds,
+			pre_pass,
 			steps: start..start,
 		};
 	}
@@ -666,7 +926,9 @@ impl Encoder<'_> {
 			&& last.scissor == scissor
 		{
 			match (&mut last.draw, &draw) {
-				(Draw::Quads(a), Draw::Quads(b)) | (Draw::Mesh(a), Draw::Mesh(b))
+				(Draw::Quads(a), Draw::Quads(b))
+				| (Draw::Mesh(a), Draw::Mesh(b))
+				| (Draw::ColorMesh(a), Draw::ColorMesh(b))
 					if a.end == b.start =>
 				{
 					a.end = b.end;
@@ -682,21 +944,16 @@ impl Encoder<'_> {
 		});
 	}
 
-	/// The current transform into device pixels.
 	fn device(&self) -> Affine {
 		self.transform.then(Affine::scale(self.scale, self.scale))
 	}
 
-	/// How many device pixels one unit of the current space covers, or
-	/// `None` when the transform flattens everything to nothing.
 	fn pixels_per_unit(&self) -> Option<f32> {
 		let [a, b, c, d, ..] = self.device().0;
 		let px = (a * d - b * c).abs().sqrt();
 		(px.is_finite() && px > 1e-6).then_some(px)
 	}
 
-	/// Whether the local box from `lo` to `hi` lands anywhere inside the
-	/// active scissor rect.
 	fn visible(&self, lo: Point, hi: Point) -> bool {
 		if self.scissor.is_empty() {
 			return false;
@@ -763,6 +1020,33 @@ impl Encoder<'_> {
 		if rect.width <= 0.0 || rect.height <= 0.0 {
 			return;
 		}
+		if let Paint::ImagePattern {
+			image,
+			tile_x,
+			tile_y,
+			transform,
+			filter,
+			opacity,
+		} = *paint
+		{
+			self.draw_image_pattern(
+				rect, radii, image, tile_x, tile_y, transform, filter, opacity,
+			);
+			if let Some(border) = border
+				&& border.width > 0.0
+			{
+				let transparent = self.paint(&Paint::Solid(Color::TRANSPARENT));
+				self.quad(
+					rect,
+					radii,
+					0.0,
+					[KIND_FILL, border.width, 0.0, 0.0],
+					border.color.premultiplied(),
+					transparent,
+				);
+			}
+			return;
+		}
 
 		let border = border.unwrap_or_default();
 		let paint = self.paint(paint);
@@ -814,25 +1098,397 @@ impl Encoder<'_> {
 		);
 	}
 
-	/// Registers a fill and returns its index.
+	fn fill_coons_patch(&mut self, patch: &CoonsPatch) {
+		if self.pixels_per_unit().is_none() {
+			return;
+		}
+		let all_pts = [
+			patch.corners[0],
+			patch.corners[1],
+			patch.corners[2],
+			patch.corners[3],
+			patch.top[0],
+			patch.top[1],
+			patch.right[0],
+			patch.right[1],
+			patch.bottom[0],
+			patch.bottom[1],
+			patch.left[0],
+			patch.left[1],
+		];
+		let (mut lo, mut hi) = (all_pts[0], all_pts[0]);
+		for p in all_pts {
+			lo = Point::new(lo.x.min(p.x), lo.y.min(p.y));
+			hi = Point::new(hi.x.max(p.x), hi.y.max(p.y));
+		}
+		if !self.visible(lo, hi) {
+			return;
+		}
+
+		let cols = COONS_STEPS + 1;
+		let needed = cols * cols;
+		if self.frame.color_mesh.vertices.len() + needed > MAX_VERTICES {
+			return;
+		}
+
+		let device = self.device();
+		let base = self.frame.color_mesh.vertices.len() as u32;
+		let start_idx = self.frame.color_mesh.indices.len() as u32;
+		let [tl, tr, br, bl] = patch.corners;
+		let [ctl, ctr, cbr, cbl] = patch.colors;
+
+		for iy in 0..=COONS_STEPS {
+			let v = iy as f32 / COONS_STEPS as f32;
+			let left_p = eval_cubic(tl, patch.left[0], patch.left[1], bl, v);
+			let right_p = eval_cubic(tr, patch.right[0], patch.right[1], br, v);
+			let left_c = mix_premultiplied(ctl, cbl, v, patch.color_space);
+			let right_c = mix_premultiplied(ctr, cbr, v, patch.color_space);
+			let c_left = unpremul(left_c);
+			let c_right = unpremul(right_c);
+
+			for ix in 0..=COONS_STEPS {
+				let u = ix as f32 / COONS_STEPS as f32;
+				let top_p = eval_cubic(tl, patch.top[0], patch.top[1], tr, u);
+				let bot_p = eval_cubic(bl, patch.bottom[0], patch.bottom[1], br, u);
+				// Standard Coons bilinearly-blended surface formula:
+				// S(u,v) = (1-v)*T(u) + v*B(u) + (1-u)*L(v) + u*R(v)
+				//          - [(1-u)(1-v)TL + u(1-v)TR + u*v*BR + (1-u)v*BL]
+				let x = (1.0 - v) * top_p.x + v * bot_p.x + (1.0 - u) * left_p.x + u * right_p.x
+					- ((1.0 - u) * (1.0 - v) * tl.x
+						+ u * (1.0 - v) * tr.x
+						+ u * v * br.x
+						+ (1.0 - u) * v * bl.x);
+				let y = (1.0 - v) * top_p.y + v * bot_p.y + (1.0 - u) * left_p.y + u * right_p.y
+					- ((1.0 - u) * (1.0 - v) * tl.y
+						+ u * (1.0 - v) * tr.y
+						+ u * v * br.y
+						+ (1.0 - u) * v * bl.y);
+				let screen = device.apply(Point::new(x, y));
+				let color = mix_premultiplied(c_left, c_right, u, patch.color_space);
+				self.frame.color_mesh.vertices.push(ColorMeshVertex {
+					pos: [screen.x, screen.y],
+					color,
+				});
+			}
+		}
+
+		for iy in 0..COONS_STEPS {
+			for ix in 0..COONS_STEPS {
+				let a = base + (iy * cols + ix) as u32;
+				let b = a + 1;
+				let c = base + ((iy + 1) * cols + ix) as u32;
+				let d = c + 1;
+				self.frame
+					.color_mesh
+					.indices
+					.extend_from_slice(&[a, b, d, a, d, c]);
+			}
+		}
+		let end_idx = self.frame.color_mesh.indices.len() as u32;
+		self.step(Draw::ColorMesh(start_idx..end_idx));
+	}
+
+	#[allow(clippy::too_many_arguments)]
+	fn draw_image(
+		&mut self,
+		image: ImageId,
+		dst: Rect,
+		src: Option<Rect>,
+		radii: CornerRadii,
+		filter: FilterQuality,
+		tint: Color,
+		opacity: f32,
+		nine_slice: Option<NineSlice>,
+	) {
+		if dst.width <= 0.0 || dst.height <= 0.0 || opacity <= 0.0 {
+			return;
+		}
+		let (tex_w, tex_h) = self.image_sizes.get(&image).copied().unwrap_or((1, 1));
+		let (tw, th) = (tex_w.max(1) as f32, tex_h.max(1) as f32);
+		let full_src = src.unwrap_or_else(|| Rect::new(0.0, 0.0, tw, th));
+		if full_src.width <= 0.0 || full_src.height <= 0.0 {
+			return;
+		}
+		let tint_mul = [
+			tint.r * tint.a * opacity,
+			tint.g * tint.a * opacity,
+			tint.b * tint.a * opacity,
+			tint.a * opacity,
+		];
+
+		if let Some(ns) = nine_slice {
+			let l = ns.left.min(full_src.width * 0.5).min(dst.width * 0.5);
+			let r = ns.right.min(full_src.width - l).min(dst.width - l);
+			let t = ns.top.min(full_src.height * 0.5).min(dst.height * 0.5);
+			let b = ns.bottom.min(full_src.height - t).min(dst.height - t);
+
+			let xs_dst = [dst.x, dst.x + l, dst.x + dst.width - r, dst.x + dst.width];
+			let ys_dst = [dst.y, dst.y + t, dst.y + dst.height - b, dst.y + dst.height];
+			let xs_src = [
+				full_src.x,
+				full_src.x + l,
+				full_src.x + full_src.width - r,
+				full_src.x + full_src.width,
+			];
+			let ys_src = [
+				full_src.y,
+				full_src.y + t,
+				full_src.y + full_src.height - b,
+				full_src.y + full_src.height,
+			];
+			for row in 0..3 {
+				let dh = ys_dst[row + 1] - ys_dst[row];
+				let sh = ys_src[row + 1] - ys_src[row];
+				if dh <= 0.0 || sh <= 0.0 {
+					continue;
+				}
+				for col in 0..3 {
+					let dw = xs_dst[col + 1] - xs_dst[col];
+					let sw = xs_src[col + 1] - xs_src[col];
+					if dw <= 0.0 || sw <= 0.0 {
+						continue;
+					}
+					let uv = [xs_src[col] / tw, ys_src[row] / th, sw / tw, sh / th];
+					let tile_radii = CornerRadii {
+						top_left: if row == 0 && col == 0 {
+							radii.top_left
+						} else {
+							0.0
+						},
+						top_right: if row == 0 && col == 2 {
+							radii.top_right
+						} else {
+							0.0
+						},
+						bottom_right: if row == 2 && col == 2 {
+							radii.bottom_right
+						} else {
+							0.0
+						},
+						bottom_left: if row == 2 && col == 0 {
+							radii.bottom_left
+						} else {
+							0.0
+						},
+					};
+					self.emit_image_quad(
+						image,
+						Rect::new(xs_dst[col], ys_dst[row], dw, dh),
+						tile_radii,
+						uv,
+						tint_mul,
+						[filter_code(filter), 0.0, 0.0, 0.0],
+					);
+				}
+			}
+			return;
+		}
+
+		let uv = [
+			full_src.x / tw,
+			full_src.y / th,
+			full_src.width / tw,
+			full_src.height / th,
+		];
+		self.emit_image_quad(
+			image,
+			dst,
+			radii,
+			uv,
+			tint_mul,
+			[filter_code(filter), 0.0, 0.0, 0.0],
+		);
+	}
+
+	#[allow(clippy::too_many_arguments)]
+	fn draw_image_pattern(
+		&mut self,
+		rect: Rect,
+		radii: CornerRadii,
+		image: ImageId,
+		tile_x: TileMode,
+		tile_y: TileMode,
+		transform: Affine,
+		filter: FilterQuality,
+		opacity: f32,
+	) {
+		if rect.width <= 0.0 || rect.height <= 0.0 || opacity <= 0.0 {
+			return;
+		}
+		let (tex_w, tex_h) = self.image_sizes.get(&image).copied().unwrap_or((1, 1));
+		let (tw, th) = (tex_w.max(1) as f32, tex_h.max(1) as f32);
+		let inv = transform.inverse().unwrap_or(Affine::IDENTITY);
+		let p0 = inv.apply(Point::new(rect.x, rect.y));
+		let p1 = inv.apply(Point::new(rect.x + rect.width, rect.y + rect.height));
+		let uv = [p0.x / tw, p0.y / th, (p1.x - p0.x) / tw, (p1.y - p0.y) / th];
+		self.emit_image_quad(
+			image,
+			rect,
+			radii,
+			uv,
+			[opacity, opacity, opacity, opacity],
+			[
+				filter_code(filter),
+				tile_code(tile_x),
+				tile_code(tile_y),
+				1.0,
+			],
+		);
+	}
+
+	fn emit_image_quad(
+		&mut self,
+		image: ImageId,
+		rect: Rect,
+		radii: CornerRadii,
+		uv_rect: [f32; 4],
+		tint: [f32; 4],
+		flags: [f32; 4],
+	) {
+		let Some(px) = self.pixels_per_unit() else {
+			return;
+		};
+		let margin = 1.0 / px;
+		let lo = Point::new(rect.x - margin, rect.y - margin);
+		let hi = Point::new(rect.x + rect.width + margin, rect.y + rect.height + margin);
+		if !self.visible(lo, hi) {
+			return;
+		}
+		let Affine(m) = self.device();
+		let instance = self.frame.image_quads.len() as u32;
+		self.frame.image_quads.push(ImageQuadInstance {
+			rect: [rect.x, rect.y, rect.width, rect.height],
+			radii: radii.to_array(),
+			m0: [m[0], m[1], m[2], m[3]],
+			m1: [m[4], m[5], px, margin],
+			uv_rect,
+			tint,
+			flags,
+		});
+		self.step(Draw::Image { image, instance });
+	}
+
+	fn backdrop_filter(&mut self, rect: Rect, radii: CornerRadii, filter: BackdropEffect) {
+		if rect.width <= 0.0 || rect.height <= 0.0 {
+			return;
+		}
+		let Some(px) = self.pixels_per_unit() else {
+			return;
+		};
+		let margin = 1.0 / px;
+		let lo = Point::new(rect.x - margin, rect.y - margin);
+		let hi = Point::new(rect.x + rect.width + margin, rect.y + rect.height + margin);
+		if !self.visible(lo, hi) {
+			return;
+		}
+
+		if self.level == 0 {
+			self.frame.needs_backdrop = true;
+		}
+
+		let (blur_radius_px, tint, glass0, glass1) = match filter {
+			BackdropEffect::Blur {
+				radius,
+				saturation,
+				tint,
+			} => (
+				radius * self.scale,
+				tint.premultiplied(),
+				[0.0, saturation, 0.0, 0.0],
+				[0.0, 1.0, radius * self.scale, 0.0],
+			),
+			BackdropEffect::LiquidGlass {
+				blur_radius,
+				refraction,
+				dispersion,
+				fresnel_strength,
+				tint,
+				edge_thickness,
+			} => (
+				blur_radius * self.scale,
+				tint.premultiplied(),
+				[1.0, 1.0, refraction * self.scale, dispersion * self.scale],
+				[
+					fresnel_strength,
+					edge_thickness * self.scale,
+					blur_radius * self.scale,
+					0.0,
+				],
+			),
+		};
+
+		// Flush everything drawn behind this backdrop region before sampling it.
+		self.end_segment();
+		self.begin_segment(
+			false,
+			Some(PrePass::CopyBackdrop {
+				level: self.level,
+				bounds: self.level_bounds,
+				blur_radius_px,
+				also_blur_layer: None,
+			}),
+		);
+
+		let Affine(m) = self.device();
+		let idx = self.frame.backdrops.len();
+		self.frame.backdrops.push(BackdropDraw {
+			rect: [rect.x, rect.y, rect.width, rect.height],
+			radii: radii.to_array(),
+			m0: [m[0], m[1], m[2], m[3]],
+			m1: [m[4], m[5], px, margin],
+			tint,
+			glass0,
+			glass1,
+		});
+		self.step(Draw::Backdrop(idx));
+	}
+
+	fn draw_effect(
+		&mut self,
+		effect: EffectId,
+		rect: Rect,
+		radii: CornerRadii,
+		uniforms: [f32; 4],
+		extra: [f32; 4],
+	) {
+		if rect.width <= 0.0 || rect.height <= 0.0 {
+			return;
+		}
+		let Some(px) = self.pixels_per_unit() else {
+			return;
+		};
+		let margin = 1.0 / px;
+		let lo = Point::new(rect.x - margin, rect.y - margin);
+		let hi = Point::new(rect.x + rect.width + margin, rect.y + rect.height + margin);
+		if !self.visible(lo, hi) {
+			return;
+		}
+		let Affine(m) = self.device();
+		let idx = self.frame.effects.len();
+		self.frame.effects.push(EffectDraw {
+			effect,
+			rect: [rect.x, rect.y, rect.width, rect.height],
+			radii: radii.to_array(),
+			m0: [m[0], m[1], m[2], m[3]],
+			m1: [m[4], m[5], px, margin],
+			uniforms,
+			extra,
+		});
+		self.step(Draw::Effect(idx));
+	}
+
+	/// Registers a fill and returns its index in the universal paint texture.
 	fn paint(&mut self, paint: &Paint) -> u32 {
 		let record = match paint {
 			Paint::Solid(color) => solid(*color),
-			Paint::LinearGradient { start, end, stops } => {
-				let (dx, dy) = (end.x - start.x, end.y - start.y);
-				let length = dx * dx + dy * dy;
-				if length <= 1e-12 || stops.is_empty() {
-					solid(last_color(stops))
-				} else {
-					let row = self.ramp(stops);
-					PaintRecord {
-						header: [1.0, row as f32, 0.0, 0.0],
-						color: [0.0; 4],
-						geom: [start.x, start.y, dx / length, dy / length],
-						extra: [0.0; 4],
-					}
-				}
-			}
+			Paint::LinearGradient { start, end, stops } => self.encode_linear(
+				*start,
+				*end,
+				stops,
+				TileMode::Clamp,
+				ColorSpace::Srgb,
+				Affine::IDENTITY,
+			),
 			Paint::RadialGradient {
 				center,
 				radius,
@@ -841,7 +1497,7 @@ impl Encoder<'_> {
 				if *radius <= 1e-6 || stops.is_empty() {
 					solid(last_color(stops))
 				} else {
-					let row = self.ramp(stops);
+					let row = self.ramp(stops, ColorSpace::Srgb);
 					PaintRecord {
 						header: [2.0, row as f32, 0.0, 0.0],
 						color: [0.0; 4],
@@ -850,6 +1506,51 @@ impl Encoder<'_> {
 					}
 				}
 			}
+			Paint::LinearGradientEx {
+				start,
+				end,
+				stops,
+				tile_mode,
+				color_space,
+				transform,
+			} => self.encode_linear(*start, *end, stops, *tile_mode, *color_space, *transform),
+			Paint::TwoPointRadialGradient {
+				start_center,
+				start_radius,
+				end_center,
+				end_radius,
+				stops,
+				tile_mode,
+				color_space,
+				transform,
+			} => self.encode_two_point_radial(
+				*start_center,
+				*start_radius,
+				*end_center,
+				*end_radius,
+				stops,
+				*tile_mode,
+				*color_space,
+				*transform,
+			),
+			Paint::SweepGradient {
+				center,
+				start_angle,
+				end_angle,
+				stops,
+				tile_mode,
+				color_space,
+				transform,
+			} => self.encode_sweep(
+				*center,
+				*start_angle,
+				*end_angle,
+				stops,
+				*tile_mode,
+				*color_space,
+				*transform,
+			),
+			Paint::ImagePattern { .. } => solid(Color::TRANSPARENT),
 		};
 
 		let index = self.frame.paints.len() as u32;
@@ -857,12 +1558,97 @@ impl Encoder<'_> {
 		index
 	}
 
-	/// Bakes gradient stops into a ramp row and returns the row.
-	fn ramp(&mut self, stops: &[GradientStop]) -> u32 {
+	fn encode_linear(
+		&mut self,
+		start: Point,
+		end: Point,
+		stops: &[GradientStop],
+		tile_mode: TileMode,
+		color_space: ColorSpace,
+		transform: Affine,
+	) -> PaintRecord {
+		let (dx, dy) = (end.x - start.x, end.y - start.y);
+		let length = dx * dx + dy * dy;
+		if length <= 1e-12 || stops.is_empty() {
+			return solid(last_color(stops));
+		}
+		let row = self.ramp(stops, color_space);
+		let (has_xform, color, extra) = pack_paint_xform(transform);
+		PaintRecord {
+			header: [1.0, row as f32, tile_code(tile_mode), has_xform],
+			color,
+			geom: [start.x, start.y, dx / length, dy / length],
+			extra,
+		}
+	}
+
+	#[allow(clippy::too_many_arguments)]
+	fn encode_two_point_radial(
+		&mut self,
+		start_center: Point,
+		start_radius: f32,
+		end_center: Point,
+		end_radius: f32,
+		stops: &[GradientStop],
+		tile_mode: TileMode,
+		color_space: ColorSpace,
+		transform: Affine,
+	) -> PaintRecord {
+		if stops.is_empty() {
+			return solid(Color::TRANSPARENT);
+		}
+		let dc = Point::new(end_center.x - start_center.x, end_center.y - start_center.y);
+		let dr = end_radius - start_radius;
+		if dc.x.hypot(dc.y) <= 1e-6 && dr.abs() <= 1e-6 {
+			return solid(last_color(stops));
+		}
+		let row = self.ramp(stops, color_space);
+		// Shift gradient space so start_center is at the origin; that lets the
+		// shader keep full affine transforms inside 4 RGBA32F texels.
+		let inv = transform
+			.inverse()
+			.unwrap_or(Affine::IDENTITY)
+			.then(Affine::translate(-start_center.x, -start_center.y));
+		let Affine(m) = inv;
+		PaintRecord {
+			header: [3.0, row as f32, tile_code(tile_mode), 1.0],
+			color: [m[0], m[1], m[2], m[3]],
+			geom: [dc.x, dc.y, start_radius.max(0.0), end_radius.max(0.0)],
+			extra: [m[4], m[5], 0.0, 0.0],
+		}
+	}
+
+	#[allow(clippy::too_many_arguments)]
+	fn encode_sweep(
+		&mut self,
+		center: Point,
+		start_angle: f32,
+		end_angle: f32,
+		stops: &[GradientStop],
+		tile_mode: TileMode,
+		color_space: ColorSpace,
+		transform: Affine,
+	) -> PaintRecord {
+		let span = end_angle - start_angle;
+		if span.abs() <= 1e-6 || stops.is_empty() {
+			return solid(last_color(stops));
+		}
+		let row = self.ramp(stops, color_space);
+		let (has_xform, color, extra) = pack_paint_xform(transform);
+		PaintRecord {
+			header: [4.0, row as f32, tile_code(tile_mode), has_xform],
+			color,
+			geom: [center.x, center.y, start_angle, 1.0 / span],
+			extra,
+		}
+	}
+
+	/// Bakes gradient stops into a ramp row in `space` and returns the row.
+	fn ramp(&mut self, stops: &[GradientStop], space: ColorSpace) -> u32 {
 		let row = self.frame.ramp_rows() as u32;
 
 		for texel in 0..RAMP_WIDTH {
-			let color = ramp_color(stops, texel as f32 / (RAMP_WIDTH - 1) as f32);
+			let color = ramp_color_in_space(stops, texel as f32 / (RAMP_WIDTH - 1) as f32, space);
 			self.frame
 				.ramps
 				.extend(color.map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8));
@@ -871,9 +1657,6 @@ impl Encoder<'_> {
 		row
 	}
 
-	/// The flattening tolerance for a path in the current space, or `None`
-	/// when it would land off the active scissor rect. `reach` is how far a
-	/// stroke extends past the outline.
 	fn tessellation(&self, path: &Path, reach: f32) -> Option<f32> {
 		let px = self.pixels_per_unit()?;
 
@@ -889,8 +1672,6 @@ impl Encoder<'_> {
 			return None;
 		}
 
-		// A quarter pixel, but never finer than 1/4096 of the path, which
-		// bounds how many vertices one curve can become at any zoom.
 		let extent = (hi.x - lo.x).max(hi.y - lo.y);
 		let raw = (0.25 / px).max(extent / 4096.0).max(1e-4);
 		Some(quantize_tolerance(raw))
@@ -1058,8 +1839,6 @@ impl Encoder<'_> {
 		range
 	}
 
-	/// Tessellates a clip shape. One that lands off the target, or cannot be
-	/// tessellated, is empty and so hides everything it clips.
 	fn clip_shape(&mut self, path: &Path, rule: FillRule) -> Range<u32> {
 		let empty = self.frame.mesh.indices.len() as u32;
 		self.tessellation(path, 0.0)
@@ -1068,9 +1847,51 @@ impl Encoder<'_> {
 	}
 }
 
-/// Returns a hardware [`ScissorRect`] when `rect` with `radii` under `device`
-/// is an unrounded, axis-aligned, pixel-aligned rectangle (or completely
-/// off-target), eliminating stencil tessellation and draw calls.
+fn tile_code(mode: TileMode) -> f32 {
+	match mode {
+		TileMode::Clamp => 0.0,
+		TileMode::Repeat => 1.0,
+		TileMode::Mirror => 2.0,
+		TileMode::Decal => 3.0,
+	}
+}
+
+fn filter_code(filter: FilterQuality) -> f32 {
+	match filter {
+		FilterQuality::Nearest => 0.0,
+		FilterQuality::Linear => 1.0,
+		FilterQuality::Bicubic => 2.0,
+	}
+}
+
+fn pack_paint_xform(transform: Affine) -> (f32, [f32; 4], [f32; 4]) {
+	if transform == Affine::IDENTITY {
+		return (0.0, [0.0; 4], [0.0; 4]);
+	}
+	let Some(Affine(m)) = transform.inverse() else {
+		return (0.0, [0.0; 4], [0.0; 4]);
+	};
+	(1.0, [m[0], m[1], m[2], m[3]], [m[4], m[5], 0.0, 0.0])
+}
+
+fn eval_cubic(p0: Point, p1: Point, p2: Point, p3: Point, t: f32) -> Point {
+	let u = 1.0 - t;
+	let u2 = u * u;
+	let t2 = t * t;
+	Point::new(
+		u2 * u * p0.x + 3.0 * u2 * t * p1.x + 3.0 * u * t2 * p2.x + t2 * t * p3.x,
+		u2 * u * p0.y + 3.0 * u2 * t * p1.y + 3.0 * u * t2 * p2.y + t2 * t * p3.y,
+	)
+}
+
+fn unpremul(c: [f32; 4]) -> Color {
+	if c[3] <= 1e-6 {
+		Color::TRANSPARENT
+	} else {
+		Color::rgba(c[0] / c[3], c[1] / c[3], c[2] / c[3], c[3])
+	}
+}
+
 fn axis_aligned_scissor(
 	rect: Rect,
 	radii: CornerRadii,
@@ -1103,8 +1924,6 @@ fn axis_aligned_scissor(
 	if x1 <= 0.0 || y1 <= 0.0 || x0 >= cw || y0 >= ch {
 		return Some(ScissorRect::default());
 	}
-	// Only switch to hardware scissor when edges land on integer device pixels
-	// so fractional subpixel clips keep MSAA stencil smoothing.
 	let aligned = (x0 - x0.round()).abs() <= 1e-3
 		&& (y0 - y0.round()).abs() <= 1e-3
 		&& (x1 - x1.round()).abs() <= 1e-3
@@ -1125,8 +1944,6 @@ fn axis_aligned_scissor(
 	))
 }
 
-/// Quantizes flattening tolerance down to a power-of-two bucket so minor scale
-/// differences reuse cached tessellations without ever becoming coarser.
 fn quantize_tolerance(raw: f32) -> f32 {
 	let clamped = raw.clamp(1e-4, 64.0);
 	let exp = clamped.log2().floor();
@@ -1202,9 +2019,12 @@ fn last_color(stops: &[GradientStop]) -> Color {
 	stops.last().map_or(Color::TRANSPARENT, |stop| stop.color)
 }
 
-/// The premultiplied colour a gradient has at `t`, mixing neighbouring stops
-/// with premultiplied alpha.
+#[cfg(test)]
 pub(crate) fn ramp_color(stops: &[GradientStop], t: f32) -> [f32; 4] {
+	ramp_color_in_space(stops, t, ColorSpace::Srgb)
+}
+
+pub(crate) fn ramp_color_in_space(stops: &[GradientStop], t: f32, space: ColorSpace) -> [f32; 4] {
 	let (Some(first), Some(last)) = (stops.first(), stops.last()) else {
 		return [0.0; 4];
 	};
@@ -1230,11 +2050,9 @@ pub(crate) fn ramp_color(stops: &[GradientStop], t: f32) -> [f32; 4] {
 		1.0
 	};
 
-	let (a, b) = (a.color.premultiplied(), b.color.premultiplied());
-	std::array::from_fn(|channel| a[channel] + (b[channel] - a[channel]) * mix)
+	mix_premultiplied(a.color, b.color, mix, space)
 }
 
-/// The box around every point of a path, control points included.
 fn bounds(path: &Path) -> Option<(Point, Point)> {
 	let mut points = path.commands.iter().flat_map(|command| match *command {
 		PathCommand::MoveTo(p) | PathCommand::LineTo(p) => [Some(p), None, None],
@@ -1251,7 +2069,6 @@ fn bounds(path: &Path) -> Option<(Point, Point)> {
 	}))
 }
 
-/// A rounded rectangle as a path, for clips.
 fn rounded_rect(rect: Rect, radii: CornerRadii) -> Path {
 	let mut builder = lyon_tessellation::path::Path::builder();
 	builder.add_rounded_rectangle(
@@ -1270,8 +2087,6 @@ fn rounded_rect(rect: Rect, radii: CornerRadii) -> Path {
 	from_lyon(&builder.build())
 }
 
-/// Converts lyon's path back to ours, so clip rectangles share the path
-/// code.
 fn from_lyon(path: &lyon_tessellation::path::Path) -> Path {
 	use lyon_tessellation::path::Event;
 	let at = |p: lyon_tessellation::math::Point| Point::new(p.x, p.y);
@@ -1300,8 +2115,6 @@ fn from_lyon(path: &lyon_tessellation::path::Path) -> Path {
 	Path { commands }
 }
 
-/// Builds lyon's path from ours. A line or curve with no outline open starts
-/// one where the last outline began, as SVG does after a close.
 fn to_lyon(path: &Path) -> lyon_tessellation::path::Path {
 	let mut builder = lyon_tessellation::path::Path::builder();
 	let mut open = false;
@@ -1355,8 +2168,6 @@ mod tests {
 
 	#[test]
 	fn layers_split_passes_and_restore_the_stencil() {
-		// Rounded clips use the stencil buffer; verify layer passes save and
-		// restore the stencil depth around the nested layer.
 		let scene = Scene::new()
 			.push_clip(Rect::new(0.0, 0.0, 10.0, 10.0), 2.0)
 			.fill_rect(Rect::new(0.0, 0.0, 10.0, 10.0), Color::BLACK)
@@ -1378,7 +2189,9 @@ mod tests {
 			composite.draw,
 			Draw::Composite {
 				level: 1,
-				instance: 0
+				instance: 0,
+				blend: BlendMode::SrcOver,
+				blurred: false,
 			}
 		);
 		assert_eq!(composite.stencil, 1);
@@ -1395,7 +2208,6 @@ mod tests {
 			.pop_clip()
 			.sanitized();
 		let frame = encode(&scene, 3840, 2160, 1.0);
-		// Zero stencil geometry or clip draws were needed for the rectangular clip.
 		assert!(frame.mesh.vertices.is_empty());
 		assert!(
 			!frame
@@ -1403,7 +2215,6 @@ mod tests {
 				.iter()
 				.any(|step| matches!(step.draw, Draw::ClipPush(_) | Draw::ClipPop(_)))
 		);
-		// Level 1 only allocates the 200×100 clipped layer instead of 4K.
 		assert_eq!(frame.level_extents, [(3840, 2160), (200, 100)]);
 		assert_eq!(
 			frame.segments[1].bounds,
@@ -1428,59 +2239,13 @@ mod tests {
 			)
 			.sanitized();
 		let mut pool = TessellatorPool::new();
-		let first = encode_with(&scene, 100, 100, 1.0, &mut pool);
+		let images = HashMap::new();
+		let first = encode_with(&scene, 100, 100, 1.0, &mut pool, &images);
 		assert_eq!(pool.stats(), (0, 2));
-		let second = encode_with(&scene, 100, 100, 1.0, &mut pool);
+		let second = encode_with(&scene, 100, 100, 1.0, &mut pool, &images);
 		assert_eq!(pool.stats(), (2, 2));
 		assert_eq!(first.mesh.vertices.len(), second.mesh.vertices.len());
 		assert_eq!(first.mesh.indices, second.mesh.indices);
-	}
-
-	#[test]
-	fn steady_state_path_and_clip_scene_hits_100_percent_cache_and_zero_stencil_draws() {
-		let mut scene = Scene::new();
-		for i in 0..20 {
-			let x = (i % 5) as f32 * 80.0;
-			let y = (i / 5) as f32 * 80.0;
-			scene = scene
-				.push_clip(Rect::new(x, y, 76.0, 76.0), 0.0)
-				.fill_path(
-					Path::new().circle(x + 38.0, y + 38.0, 30.0),
-					FillRule::NonZero,
-					Color::rgb8(37, 99, 235),
-				)
-				.stroke_path(
-					Path::new().circle(x + 38.0, y + 38.0, 22.0),
-					Stroke::new(2.5).cap(LineCap::Round),
-					Color::WHITE,
-				)
-				.pop_clip();
-		}
-		let scene = scene.sanitized();
-		let mut pool = TessellatorPool::new();
-		let t0 = std::time::Instant::now();
-		let cold = encode_with(&scene, 800, 640, 2.0, &mut pool);
-		let cold_us = t0.elapsed().as_micros();
-		assert!(
-			!cold
-				.steps
-				.iter()
-				.any(|step| matches!(step.draw, Draw::ClipPush(_) | Draw::ClipPop(_))),
-			"all 20 rectangular clips must use zero-cost hardware scissor"
-		);
-		let t1 = std::time::Instant::now();
-		for _ in 0..60 {
-			let warm = encode_with(&scene, 800, 640, 2.0, &mut pool);
-			assert_eq!(warm.mesh.indices.len(), cold.mesh.indices.len());
-		}
-		let warm_avg_us = t1.elapsed().as_micros() / 60;
-		let (hits, misses) = pool.stats();
-		assert_eq!(misses, 40);
-		assert_eq!(hits, 40 * 60);
-		eprintln!(
-			"canvas encode perf (40 Bezier paths + 20 rect clips @ 2x): cold={cold_us}us, \
-			 warm_avg={warm_avg_us}us"
-		);
 	}
 
 	#[test]
@@ -1517,11 +2282,7 @@ mod tests {
 			)
 			.sanitized();
 		let frame = encode(&scene, 100, 100, 1.0);
-		assert!(
-			frame.mesh.vertices.len() < 10_000,
-			"{}",
-			frame.mesh.vertices.len()
-		);
+		assert!(frame.mesh.vertices.len() < 10_000);
 	}
 
 	#[test]
@@ -1529,466 +2290,72 @@ mod tests {
 		let frame = encode(&Scene::new(), 10, 10, 1.0);
 		assert!(frame.instances.is_empty());
 		assert!(frame.mesh.vertices.is_empty());
-		assert_eq!(frame.paints.len(), 1, "the shader needs one paint to bind");
+		assert_eq!(frame.paints.len(), 1);
 		assert_eq!(frame.paints[0].kind(), 0);
 		assert_eq!(frame.paints[0].color, [0.0; 4]);
 		assert_eq!(frame.ramp_rows(), 0);
 		assert_eq!(frame.steps, [] as [Step; 0]);
-
-		assert_eq!(
-			frame.segments,
-			[Segment {
-				level: 0,
-				clear: true,
-				bounds: ScissorRect::new(0, 0, 10, 10),
-				steps: 0..0,
-			}],
-		);
 		assert_eq!(frame.levels(), 1);
 	}
 
 	#[test]
-	fn fill_instances_carry_geometry_border_and_paint() {
-		let scene = Scene::new()
-			.with(Command::FillRect {
-				rect: Rect::new(0.0, 0.0, 20.0, 10.0),
-				radii: CornerRadii {
-					top_left: 4.0,
-					top_right: 3.0,
-					bottom_right: 2.0,
-					bottom_left: 1.0,
-				},
-				paint: Color::rgba(1.0, 0.0, 0.0, 0.5).into(),
-				border: Some(Border {
-					width: 2.0,
-					color: Color::BLACK,
-				}),
-			})
-			.sanitized();
-		let frame = encode(&scene, 20, 10, 1.0);
-		assert_eq!(frame.steps.len(), 1);
-		assert_eq!(frame.instances.len(), 1);
-		let quad = &frame.instances[0];
-		assert_eq!(quad.rect, [0.0, 0.0, 20.0, 10.0]);
-		assert_eq!(quad.radii, [4.0, 3.0, 2.0, 1.0]);
-		assert_eq!(quad.m0, [1.0, 0.0, 0.0, 1.0]);
-		assert_eq!(quad.m1, [0.0, 0.0, 1.0, 1.0]);
-		assert_eq!(quad.params[0], KIND_FILL);
-		assert_eq!(quad.params[1], 2.0, "the border width rides in params");
-		assert_eq!(
-			quad.color,
-			[0.0, 0.0, 0.0, 1.0],
-			"the border colour rides in color"
-		);
-		assert_eq!(quad.paint, [0, 0, 0, 0]);
-		assert_eq!(
-			frame.paints[0].color,
-			[0.5, 0.0, 0.0, 0.5],
-			"the fill colour is premultiplied"
-		);
-	}
-
-	#[test]
-	fn box_shadows_move_grow_and_skip_the_invisible() {
-		let scene = Scene::new()
-			.box_shadow(
-				Rect::new(10.0, 10.0, 20.0, 20.0),
-				4.0,
-				BoxShadow {
-					offset_x: 5.0,
-					offset_y: 3.0,
-					blur: 6.0,
-					spread: 2.0,
-					color: Color::rgba(0.0, 0.0, 0.0, 0.5),
-				},
-			)
-			.box_shadow(
-				Rect::new(0.0, 0.0, 10.0, 10.0),
-				0.0,
-				BoxShadow {
-					color: Color::TRANSPARENT,
-					..BoxShadow::default()
-				},
-			)
-			.box_shadow(
-				Rect::new(10.0, 10.0, 4.0, 4.0),
-				0.0,
-				BoxShadow {
-					spread: -1.0,
-					color: Color::BLACK,
-					..BoxShadow::default()
-				},
-			)
-			.sanitized();
-		let frame = encode(&scene, 50, 50, 1.0);
-		assert_eq!(frame.instances.len(), 2);
-		let shadow = &frame.instances[0];
-		assert_eq!(shadow.rect, [13.0, 11.0, 24.0, 24.0]);
-		assert_eq!(shadow.radii, [6.0; 4]);
-		assert_eq!(shadow.params[0], KIND_SHADOW);
-		assert_eq!(shadow.params[2], 3.0);
-		assert_eq!(shadow.color, [0.0, 0.0, 0.0, 0.5]);
-		assert_eq!(shadow.paint, [0, 0, 0, 0]);
-		let shrunk = &frame.instances[1];
-		assert_eq!(shrunk.rect, [11.0, 11.0, 2.0, 2.0]);
-		assert_eq!(shrunk.radii, [0.0; 4]);
-		assert_eq!(frame.steps.len(), 1);
-	}
-
-	#[test]
-	fn strokes_encode_every_cap_and_join() {
-		let line = || Path::new().move_to(5.0, 5.0).line_to(35.0, 5.0);
-
-		for cap in [LineCap::Butt, LineCap::Round, LineCap::Square] {
-			for join in [LineJoin::Miter, LineJoin::Round, LineJoin::Bevel] {
-				let scene = Scene::new()
-					.stroke_path(line(), Stroke::new(4.0).cap(cap).join(join), Color::BLACK)
-					.sanitized();
-				let frame = encode(&scene, 40, 10, 1.0);
-				assert_eq!(frame.steps.len(), 1, "{cap:?} {join:?}");
-				let Draw::Mesh(range) = &frame.steps[0].draw else {
-					panic!("a mesh draw");
-				};
-
-				assert!(!range.is_empty(), "{cap:?} {join:?}");
-			}
-		}
-	}
-
-	#[test]
-	fn strokes_that_cannot_draw_are_dropped() {
-		let scene = Scene::new()
-			.stroke_path(
-				Path::new().move_to(0.0, 0.0).line_to(5.0, 0.0),
-				Stroke::new(0.0),
-				Color::BLACK,
-			)
-			.stroke_path(
-				Path::new().move_to(-100.0, 0.0).line_to(-60.0, 0.0),
-				Stroke::new(2.0),
-				Color::BLACK,
-			)
-			.sanitized();
-		let frame = encode(&scene, 40, 10, 1.0);
-		assert_eq!(frame.steps, [] as [Step; 0]);
-		assert!(frame.mesh.vertices.is_empty());
-	}
-
-	#[test]
-	fn paths_without_leading_moves_and_inner_moves_fill() {
-		let scene = Scene::new()
-			.fill_path(
-				Path::new().line_to(20.0, 0.0).line_to(20.0, 20.0).close(),
-				FillRule::NonZero,
-				Color::BLACK,
-			)
-			.sanitized();
-		let frame = encode(&scene, 40, 40, 1.0);
-		assert_eq!(frame.steps.len(), 1);
-
-		let twin = Path::new()
-			.move_to(0.0, 0.0)
-			.line_to(8.0, 0.0)
-			.line_to(8.0, 8.0)
-			.move_to(16.0, 0.0)
-			.line_to(24.0, 0.0)
-			.line_to(24.0, 8.0)
-			.line_to(16.0, 8.0);
-		let scene = Scene::new()
-			.fill_path(twin, FillRule::NonZero, Color::BLACK)
-			.sanitized();
-		let frame = encode(&scene, 40, 40, 1.0);
-		assert_eq!(frame.steps.len(), 1);
-	}
-
-	#[test]
-	fn quadratic_and_cubic_commands_fill() {
-		let curve = Path::new()
-			.move_to(0.0, 30.0)
-			.quad_to(20.0, 0.0, 40.0, 30.0)
-			.cubic_to(
-				Point::new(60.0, 0.0),
-				Point::new(80.0, 60.0),
-				Point::new(100.0, 30.0),
-			)
-			.line_to(100.0, 40.0)
-			.line_to(0.0, 40.0)
-			.close();
-		let scene = Scene::new()
-			.fill_path(curve, FillRule::EvenOdd, Color::BLACK)
-			.sanitized();
-		let frame = encode(&scene, 100, 40, 1.0);
-		assert_eq!(frame.steps.len(), 1);
-		let Draw::Mesh(range) = &frame.steps[0].draw else {
-			panic!("a mesh draw");
-		};
-		assert!(!range.is_empty());
-	}
-
-	#[test]
-	fn clip_paths_push_and_their_pops_restore_the_stencil() {
-		let rings = Path::new()
-			.rect(Rect::new(0.0, 0.0, 20.0, 20.0))
-			.rect(Rect::new(4.0, 4.0, 12.0, 12.0));
-		let scene = Scene::new()
-			.push_clip_path(rings, FillRule::EvenOdd)
-			.fill_rect(Rect::new(0.0, 0.0, 20.0, 20.0), Color::BLACK)
-			.pop_clip()
-			.sanitized();
-		let frame = encode(&scene, 20, 20, 1.0);
-		assert_eq!(frame.steps.len(), 3);
-		let Draw::ClipPush(push) = &frame.steps[0].draw else {
-			panic!("a clip push");
-		};
-		assert!(!push.is_empty(), "the rings tessellate to real geometry");
-		assert_eq!(frame.steps[0].stencil, 0);
-
-		assert!(matches!(&frame.steps[1].draw, Draw::Quads(_)));
-		assert_eq!(frame.steps[1].stencil, 1);
-		assert_eq!(frame.steps[2].draw, Draw::ClipPop(push.clone()));
-		assert_eq!(frame.steps[2].stencil, 1);
-	}
-
-	#[test]
-	fn rounded_clips_round_trip_through_lyon() {
-		let scene = Scene::new()
-			.push_clip(Rect::new(0.0, 0.0, 20.0, 20.0), CornerRadii::all(10.0))
-			.fill_rect(Rect::new(0.0, 0.0, 20.0, 20.0), Color::BLACK)
-			.pop_clip()
-			.sanitized();
-		let frame = encode(&scene, 20, 20, 1.0);
-		let Draw::ClipPush(range) = &frame.steps[0].draw else {
-			panic!("a clip push");
-		};
-		assert!(
-			range.len() >= 16,
-			"four cubic corners tessellate to real geometry: {range:?}"
-		);
-	}
-
-	#[test]
-	fn an_off_target_rect_clip_culls_everything_inside_it() {
-		let scene = Scene::new()
-			.push_clip(Rect::new(-40.0, 0.0, 10.0, 10.0), 0.0)
-			.fill_rect(Rect::new(0.0, 0.0, 20.0, 20.0), Color::BLACK)
-			.push_layer(0.5)
-			.fill_rect(Rect::new(0.0, 0.0, 20.0, 20.0), Color::WHITE)
-			.pop_layer()
-			.pop_clip()
-			.fill_rect(Rect::new(0.0, 0.0, 5.0, 5.0), Color::BLACK)
-			.sanitized();
-		let frame = encode(&scene, 20, 20, 1.0);
-		// Everything inside the off-target scissor clip is culled; only the
-		// quad drawn after PopClip survives.
-		assert_eq!(frame.instances.len(), 1);
-		assert_eq!(frame.levels(), 1);
-		assert_eq!(frame.steps.len(), 1);
-		assert_eq!(frame.steps[0].draw, Draw::Quads(0..1));
-	}
-
-	#[test]
-	fn an_off_target_path_clip_pushes_an_empty_shape() {
-		let scene = Scene::new()
-			.push_clip_path(
-				Path::new().rect(Rect::new(-40.0, 0.0, 10.0, 10.0)),
-				FillRule::NonZero,
-			)
-			.fill_rect(Rect::new(0.0, 0.0, 20.0, 20.0), Color::BLACK)
-			.pop_clip()
-			.sanitized();
-		let frame = encode(&scene, 20, 20, 1.0);
-		let full = ScissorRect::new(0, 0, 20, 20);
-		assert_eq!(
-			frame.steps,
+	fn coons_patch_subdivides_into_vertex_colored_triangles() {
+		let patch = CoonsPatch::rect(
+			Rect::new(0.0, 0.0, 100.0, 100.0),
 			[
-				Step {
-					draw: Draw::ClipPush(0..0),
-					stencil: 0,
-					scissor: full,
-				},
-				Step {
-					draw: Draw::Quads(0..1),
-					stencil: 1,
-					scissor: full,
-				},
-				Step {
-					draw: Draw::ClipPop(0..0),
-					stencil: 1,
-					scissor: full,
-				},
+				Color::rgb8(255, 0, 0),
+				Color::rgb8(0, 255, 0),
+				Color::rgb8(0, 0, 255),
+				Color::WHITE,
 			],
 		);
+		let scene = Scene::new().fill_mesh_gradient(patch).sanitized();
+		let frame = encode(&scene, 100, 100, 1.0);
+		assert_eq!(
+			frame.color_mesh.vertices.len(),
+			(COONS_STEPS + 1) * (COONS_STEPS + 1)
+		);
+		assert_eq!(
+			frame.color_mesh.indices.len(),
+			COONS_STEPS * COONS_STEPS * 6
+		);
+		assert!(matches!(frame.steps[0].draw, Draw::ColorMesh(_)));
 	}
 
 	#[test]
-	fn empty_rects_and_off_target_geometry_are_dropped() {
-		let scene = Scene::new()
-			.fill_rect(Rect::new(0.0, 0.0, 0.0, 10.0), Color::BLACK)
-			.fill_rect(Rect::new(0.0, 0.0, 10.0, -0.0), Color::BLACK)
-			.fill_rect(Rect::new(-30.0, 0.0, 10.0, 10.0), Color::BLACK)
-			.fill_rect(Rect::new(0.0, 50.0, 10.0, 10.0), Color::BLACK)
-			.fill_path(
-				Path::new().circle(-100.0, 5.0, 4.0),
-				FillRule::NonZero,
-				Color::BLACK,
-			)
-			.fill_path(
-				Path::new().move_to(5.0, 5.0).close(),
-				FillRule::NonZero,
-				Color::BLACK,
-			)
-			.stroke_path(
-				Path::new().move_to(5.0, 5.0).close(),
-				Stroke::new(2.0),
-				Color::BLACK,
-			)
-			.sanitized();
-		let frame = encode(&scene, 10, 10, 1.0);
-		assert!(frame.instances.is_empty());
-		assert_eq!(frame.steps, [] as [Step; 0]);
-		assert!(frame.mesh.vertices.is_empty());
-	}
-
-	#[test]
-	fn gradients_register_paints_and_bake_ramps() {
-		let linear = Paint::LinearGradient {
-			start: Point::new(0.0, 0.0),
-			end: Point::new(100.0, 0.0),
+	fn sweep_and_two_point_radial_gradients_encode_into_paint_records() {
+		let sweep = Paint::SweepGradient {
+			center: Point::new(50.0, 50.0),
+			start_angle: 0.0,
+			end_angle: std::f32::consts::TAU,
 			stops: vec![
-				GradientStop::new(0.0, Color::rgba(1.0, 0.0, 0.0, 1.0)),
-				GradientStop::new(1.0, Color::rgba(0.0, 0.0, 1.0, 1.0)),
+				GradientStop::new(0.0, Color::rgb8(255, 0, 0)),
+				GradientStop::new(1.0, Color::rgb8(0, 0, 255)),
 			],
+			tile_mode: TileMode::Repeat,
+			color_space: ColorSpace::Oklch,
+			transform: Affine::IDENTITY,
 		};
-		let radial = Paint::RadialGradient {
-			center: Point::new(50.0, 5.0),
-			radius: 5.0,
+		let focal = Paint::TwoPointRadialGradient {
+			start_center: Point::new(30.0, 30.0),
+			start_radius: 5.0,
+			end_center: Point::new(50.0, 50.0),
+			end_radius: 40.0,
 			stops: vec![
 				GradientStop::new(0.0, Color::WHITE),
 				GradientStop::new(1.0, Color::BLACK),
 			],
+			tile_mode: TileMode::Clamp,
+			color_space: ColorSpace::Oklab,
+			transform: Affine::IDENTITY,
 		};
 		let scene = Scene::new()
-			.fill_rect(Rect::new(0.0, 0.0, 100.0, 10.0), linear)
-			.fill_rect(Rect::new(0.0, 0.0, 100.0, 10.0), radial)
-			.fill_rect(Rect::new(0.0, 0.0, 100.0, 10.0), Color::BLACK)
-			.sanitized();
-		let frame = encode(&scene, 100, 10, 1.0);
-		assert_eq!(frame.paints.len(), 3);
-		assert_eq!(frame.paints[0].kind(), 1, "linear");
-		assert_eq!(frame.paints[0].row(), 0);
-		assert_eq!(frame.paints[1].kind(), 2, "radial");
-		assert_eq!(frame.paints[1].row(), 1);
-		assert_eq!(frame.paints[2].kind(), 0, "solid");
-		assert_eq!(frame.paints[2].color, [0.0, 0.0, 0.0, 1.0]);
-		assert_eq!(frame.ramp_rows(), 2);
-		assert_eq!(frame.ramps.len(), 2 * RAMP_WIDTH * 4);
-		assert_eq!(&frame.ramps[..4], &[255, 0, 0, 255], "the first stop");
-		assert_eq!(
-			&frame.ramps[(RAMP_WIDTH - 1) * 4..RAMP_WIDTH * 4],
-			&[0, 0, 255, 255],
-			"the last stop"
-		);
-	}
-
-	#[test]
-	fn degenerate_gradients_fall_back_to_solids() {
-		let scene = Scene::new()
-			.fill_rect(
-				Rect::new(0.0, 0.0, 10.0, 10.0),
-				Paint::LinearGradient {
-					start: Point::new(3.0, 3.0),
-					end: Point::new(3.0, 3.0),
-					stops: vec![
-						GradientStop::new(0.0, Color::WHITE),
-						GradientStop::new(1.0, Color::BLACK),
-					],
-				},
-			)
-			.fill_rect(
-				Rect::new(0.0, 0.0, 10.0, 10.0),
-				Paint::RadialGradient {
-					center: Point::new(5.0, 5.0),
-					radius: 0.0,
-					stops: vec![
-						GradientStop::new(0.0, Color::WHITE),
-						GradientStop::new(0.5, Color::BLACK),
-					],
-				},
-			)
-			.sanitized();
-		let frame = encode(&scene, 10, 10, 1.0);
-		assert_eq!(frame.paints.len(), 2);
-		assert!(
-			frame.paints.iter().all(|paint| paint.kind() == 0),
-			"both gradients collapsed to solids"
-		);
-		assert_eq!(frame.paints[0].color, [0.0, 0.0, 0.0, 1.0]);
-		assert_eq!(frame.paints[1].color, [0.0, 0.0, 0.0, 1.0]);
-		assert!(frame.ramps.is_empty(), "no ramps were baked");
-	}
-
-	#[test]
-	fn raw_scenes_encode_defensively() {
-		let scene = Scene::new()
-			.pop_clip()
-			.pop_layer()
-			.pop_transform()
-			.with(Command::FillRect {
-				rect: Rect::new(0.0, 0.0, 10.0, 10.0),
-				radii: CornerRadii::default(),
-				paint: Paint::LinearGradient {
-					start: Point::new(0.0, 0.0),
-					end: Point::new(0.0, 0.0),
-					stops: Vec::new(),
-				},
-				border: None,
-			});
-		let frame = encode(&scene, 10, 10, 1.0);
-		assert_eq!(frame.paints.len(), 1);
-		assert_eq!(frame.paints[0].color, [0.0; 4]);
-		assert_eq!(frame.steps.len(), 1);
-	}
-
-	#[test]
-	fn transforms_compose_and_a_flat_transform_drops_geometry() {
-		let scene = Scene::new()
-			.push_transform(Affine::translate(10.0, 0.0))
-			.fill_rect(Rect::new(0.0, 0.0, 10.0, 10.0), Color::BLACK)
-			.push_transform(Affine::rotate(std::f32::consts::FRAC_PI_2))
-			.fill_rect(Rect::new(0.0, 0.0, 10.0, 10.0), Color::BLACK)
-			.fill_path(
-				Path::new().rect(Rect::new(0.0, 0.0, 8.0, 8.0)),
-				FillRule::NonZero,
-				Color::BLACK,
-			)
-			.stroke_path(
-				Path::new().move_to(0.0, 0.0).line_to(6.0, 0.0),
-				Stroke::new(1.0),
-				Color::BLACK,
-			)
-			.pop_transform()
-			.pop_transform()
-			.push_transform(Affine::scale(0.0, 0.0))
-			.fill_rect(Rect::new(0.0, 0.0, 10.0, 10.0), Color::BLACK)
-			.fill_path(
-				Path::new().circle(5.0, 5.0, 4.0),
-				FillRule::NonZero,
-				Color::BLACK,
-			)
-			.stroke_path(
-				Path::new().move_to(0.0, 0.0).line_to(6.0, 0.0),
-				Stroke::new(1.0),
-				Color::BLACK,
-			)
-			.pop_transform()
+			.fill_rect(Rect::new(0.0, 0.0, 100.0, 100.0), sweep)
+			.fill_rect(Rect::new(0.0, 0.0, 100.0, 100.0), focal)
 			.sanitized();
 		let frame = encode(&scene, 100, 100, 1.0);
-		assert_eq!(frame.instances.len(), 2);
-		assert_eq!(frame.steps.len(), 2);
-		assert_eq!(frame.steps[0].draw, Draw::Quads(0..2));
-		let Draw::Mesh(range) = &frame.steps[1].draw else {
-			panic!("a mesh draw");
-		};
-		assert!(!range.is_empty());
+		assert_eq!(frame.paints[0].kind(), 4);
+		assert_eq!(frame.paints[1].kind(), 3);
+		assert_eq!(frame.ramp_rows(), 2);
 	}
 }

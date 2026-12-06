@@ -179,6 +179,56 @@ impl Affine {
 			m[1] * point.x + m[3] * point.y + m[5],
 		)
 	}
+
+	/// The inverse of this affine transform, or `None` if it is singular.
+	#[must_use]
+	pub fn inverse(self) -> Option<Self> {
+		let Self(m) = self;
+		let det = m[0] * m[3] - m[1] * m[2];
+		if !det.is_finite() || det.abs() <= 1e-12 {
+			return None;
+		}
+		let inv = 1.0 / det;
+		let ia = m[3] * inv;
+		let ib = -m[1] * inv;
+		let ic = -m[2] * inv;
+		let id = m[0] * inv;
+		let ie = -(ia * m[4] + ic * m[5]);
+		let if_ = -(ib * m[4] + id * m[5]);
+		Some(Self([ia, ib, ic, id, ie, if_]))
+	}
+}
+
+/// How a gradient or image pattern extends beyond `[0, 1]`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum TileMode {
+	/// Repeats the edge colour outside `[0, 1]`.
+	#[default]
+	Clamp,
+	/// Tiles periodically (`fract(t)`).
+	Repeat,
+	/// Alternates mirrored copies across integer boundaries.
+	Mirror,
+	/// Renders transparent black outside `[0, 1]`.
+	Decal,
+}
+
+/// Colour space in which gradient stops and mesh patches are interpolated.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum ColorSpace {
+	/// Premultiplied sRGB (browser default).
+	#[default]
+	Srgb,
+	/// Linear-light sRGB.
+	LinearSrgb,
+	/// Björn Ottosson's perceptual `OKLab` space (eliminates muddy midtones).
+	Oklab,
+	/// Cylindrical perceptual OKLCH with shorter-arc hue interpolation.
+	Oklch,
 }
 
 /// One colour on a gradient, at `offset` between 0 (the start) and 1 (the
@@ -194,6 +244,20 @@ impl GradientStop {
 	pub const fn new(offset: f32, color: Color) -> Self {
 		Self { offset, color }
 	}
+}
+
+/// Sampling filter used when drawing images or image patterns.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum FilterQuality {
+	/// Crisp pixel-art sampling.
+	Nearest,
+	/// Hardware bilinear filtering.
+	#[default]
+	Linear,
+	/// Sharp Catmull-Rom 16-tap bicubic resampling.
+	Bicubic,
 }
 
 /// What fills a shape. Gradients are positioned in the shape's own
@@ -217,6 +281,48 @@ pub enum Paint {
 		center: Point,
 		radius: f32,
 		stops: Vec<GradientStop>,
+	},
+	/// Linear gradient with explicit [`TileMode`], perceptual [`ColorSpace`],
+	/// and affine paint transform.
+	LinearGradientEx {
+		start: Point,
+		end: Point,
+		stops: Vec<GradientStop>,
+		tile_mode: TileMode,
+		color_space: ColorSpace,
+		transform: Affine,
+	},
+	/// Two-point focal conical radial gradient (matching Skia / `Canvas2D`
+	/// `createRadialGradient(x0, y0, r0, x1, y1, r1)`).
+	TwoPointRadialGradient {
+		start_center: Point,
+		start_radius: f32,
+		end_center: Point,
+		end_radius: f32,
+		stops: Vec<GradientStop>,
+		tile_mode: TileMode,
+		color_space: ColorSpace,
+		transform: Affine,
+	},
+	/// Angular / conic sweep gradient around `center` from `start_angle` to
+	/// `end_angle` (radians, clockwise from +X).
+	SweepGradient {
+		center: Point,
+		start_angle: f32,
+		end_angle: f32,
+		stops: Vec<GradientStop>,
+		tile_mode: TileMode,
+		color_space: ColorSpace,
+		transform: Affine,
+	},
+	/// Repeating or clamped texture pattern backed by an uploaded [`ImageId`](crate::ImageId).
+	ImagePattern {
+		image: crate::protocol::ImageId,
+		tile_x: TileMode,
+		tile_y: TileMode,
+		transform: Affine,
+		filter: FilterQuality,
+		opacity: f32,
 	},
 }
 
@@ -268,6 +374,57 @@ pub enum LineJoin {
 	Bevel,
 }
 
+/// Where a stroke sits relative to a closed path's contour.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum StrokeAlignment {
+	/// Half the width on each side of the path (default).
+	#[default]
+	Center,
+	/// Entire stroke drawn inside the closed contour.
+	Inner,
+	/// Entire stroke drawn outside the closed contour.
+	Outer,
+}
+
+/// Inline fixed-capacity dash pattern (up to 8 intervals) keeping [`Stroke`]
+/// `Copy` and allocation-free.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct DashPattern {
+	pub intervals: [f32; 8],
+	pub len: u8,
+	pub offset: f32,
+}
+
+impl DashPattern {
+	/// Builds a dash pattern from up to 8 dash/gap lengths and a phase offset.
+	#[must_use]
+	pub fn new(intervals: &[f32], offset: f32) -> Self {
+		let mut fixed = [0.0; 8];
+		let count = intervals.len().min(8);
+		fixed[..count].copy_from_slice(&intervals[..count]);
+		Self {
+			intervals: fixed,
+			len: count as u8,
+			offset,
+		}
+	}
+
+	/// Active dash/gap interval slice.
+	#[must_use]
+	pub fn as_slice(&self) -> &[f32] {
+		&self.intervals[..(self.len as usize).min(8)]
+	}
+
+	/// Whether a non-empty dash pattern is configured.
+	#[must_use]
+	pub const fn is_empty(&self) -> bool {
+		self.len == 0
+	}
+}
+
 /// The outline drawn along a path.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -278,6 +435,12 @@ pub struct Stroke {
 	/// How far a miter join may reach, as a multiple of half the width,
 	/// before it is cut to a bevel. The canvas default is 10.
 	pub miter_limit: f32,
+	/// Whether the stroke is centered, inset, or outset on closed contours.
+	#[cfg_attr(feature = "serde", serde(default))]
+	pub alignment: StrokeAlignment,
+	/// Optional dash/gap pattern along the path.
+	#[cfg_attr(feature = "serde", serde(default))]
+	pub dash: DashPattern,
 }
 
 impl Default for Stroke {
@@ -287,6 +450,8 @@ impl Default for Stroke {
 			cap: LineCap::Butt,
 			join: LineJoin::Miter,
 			miter_limit: 10.0,
+			alignment: StrokeAlignment::Center,
+			dash: DashPattern::default(),
 		}
 	}
 }
@@ -315,6 +480,20 @@ impl Stroke {
 	#[must_use]
 	pub fn miter_limit(mut self, miter_limit: f32) -> Self {
 		self.miter_limit = miter_limit;
+		self
+	}
+
+	/// Positions the stroke on the center, inside, or outside of closed paths.
+	#[must_use]
+	pub fn alignment(mut self, alignment: StrokeAlignment) -> Self {
+		self.alignment = alignment;
+		self
+	}
+
+	/// Applies a repeating dash/gap pattern starting at `offset`.
+	#[must_use]
+	pub fn dashed(mut self, intervals: &[f32], offset: f32) -> Self {
+		self.dash = DashPattern::new(intervals, offset);
 		self
 	}
 }
@@ -445,6 +624,239 @@ pub struct BoxShadow {
 	pub color: Color,
 }
 
+/// Nine-slice insets in source pixels for stretchable UI imagery.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct NineSlice {
+	pub left: f32,
+	pub top: f32,
+	pub right: f32,
+	pub bottom: f32,
+}
+
+/// Maximum image width or height accepted by [`ImageData::new_rgba8`].
+pub const MAX_IMAGE_DIMENSION: u32 = 4_096;
+
+/// Validated RGBA8 image pixels uploaded to the renderer under an
+/// [`ImageId`](crate::ImageId).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct ImageData {
+	pub width: u32,
+	pub height: u32,
+	/// Straight or premultiplied RGBA8 pixels, `width * height * 4` bytes.
+	pub pixels: Vec<u8>,
+}
+
+impl ImageData {
+	/// Creates validated RGBA8 image data, returning `None` if dimensions are
+	/// zero, exceed [`MAX_IMAGE_DIMENSION`], or do not match `pixels.len()`.
+	#[must_use]
+	pub fn new_rgba8(width: u32, height: u32, pixels: Vec<u8>) -> Option<Self> {
+		if width == 0 || height == 0 || width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION
+		{
+			return None;
+		}
+		let expected = (width as usize)
+			.checked_mul(height as usize)?
+			.checked_mul(4)?;
+		if pixels.len() != expected {
+			return None;
+		}
+		Some(Self {
+			width,
+			height,
+			pixels,
+		})
+	}
+}
+
+/// A cubic Coons patch mesh gradient defined by 4 corners (`TL, TR, BR, BL`),
+/// 4 corner colours, and 2 cubic interior control points along each boundary
+/// edge.
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct CoonsPatch {
+	/// Corners `[top_left, top_right, bottom_right, bottom_left]`.
+	pub corners: [Point; 4],
+	/// Colours at `[top_left, top_right, bottom_right, bottom_left]`.
+	pub colors: [Color; 4],
+	/// Interior cubic controls along top edge (`TL -> TR`).
+	pub top: [Point; 2],
+	/// Interior cubic controls along right edge (`TR -> BR`).
+	pub right: [Point; 2],
+	/// Interior cubic controls along bottom edge (`BL -> BR`).
+	pub bottom: [Point; 2],
+	/// Interior cubic controls along left edge (`TL -> BL`).
+	pub left: [Point; 2],
+	/// Colour space used when interpolating across the patch.
+	#[cfg_attr(feature = "serde", serde(default))]
+	pub color_space: ColorSpace,
+}
+
+impl CoonsPatch {
+	/// Builds an axis-aligned rectangular mesh gradient with straight edges
+	/// and the four corner colours `[top_left, top_right, bottom_right, bottom_left]`.
+	#[must_use]
+	pub fn rect(rect: Rect, colors: [Color; 4]) -> Self {
+		let tl = Point::new(rect.x, rect.y);
+		let tr = Point::new(rect.x + rect.width, rect.y);
+		let br = Point::new(rect.x + rect.width, rect.y + rect.height);
+		let bl = Point::new(rect.x, rect.y + rect.height);
+		let lerp =
+			|a: Point, b: Point, t: f32| Point::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+		Self {
+			corners: [tl, tr, br, bl],
+			colors,
+			top: [lerp(tl, tr, 1.0 / 3.0), lerp(tl, tr, 2.0 / 3.0)],
+			right: [lerp(tr, br, 1.0 / 3.0), lerp(tr, br, 2.0 / 3.0)],
+			bottom: [lerp(bl, br, 1.0 / 3.0), lerp(bl, br, 2.0 / 3.0)],
+			left: [lerp(tl, bl, 1.0 / 3.0), lerp(tl, bl, 2.0 / 3.0)],
+			color_space: ColorSpace::Oklab,
+		}
+	}
+}
+
+/// Porter-Duff and W3C/CSS blend modes for compositing layers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum BlendMode {
+	/// Standard alpha compositing (`src + dst * (1 - src_a)`).
+	#[default]
+	SrcOver,
+	/// Replaces destination with source.
+	Src,
+	/// Draws source behind destination.
+	DstOver,
+	/// Keeps source only where destination is opaque.
+	SrcIn,
+	/// Keeps destination only where source is opaque.
+	DstIn,
+	/// Keeps source only where destination is transparent.
+	SrcOut,
+	/// Keeps destination only where source is transparent.
+	DstOut,
+	/// Draws source over destination only where destination is opaque.
+	SrcAtop,
+	/// Exclusive-or of source and destination alpha.
+	Xor,
+	/// Additive (`lighter`) blending.
+	Plus,
+	/// W3C separable blend modes.
+	Multiply,
+	Screen,
+	Overlay,
+	Darken,
+	Lighten,
+	ColorDodge,
+	ColorBurn,
+	HardLight,
+	SoftLight,
+	Difference,
+	Exclusion,
+	/// W3C non-separable HSL blend modes.
+	Hue,
+	Saturation,
+	Color,
+	Luminosity,
+}
+
+impl BlendMode {
+	/// Whether this mode maps directly to fixed-function GPU blend hardware
+	/// without reading the destination backdrop texture.
+	#[must_use]
+	pub const fn is_hardware(self) -> bool {
+		matches!(
+			self,
+			Self::SrcOver
+				| Self::Src
+				| Self::DstOver
+				| Self::SrcIn
+				| Self::DstIn
+				| Self::SrcOut
+				| Self::DstOut
+				| Self::SrcAtop
+				| Self::Xor
+				| Self::Plus
+		)
+	}
+
+	/// Numeric code passed to `blend.wgsl` for programmable W3C blend modes.
+	#[cfg(feature = "renderer")]
+	pub(crate) const fn shader_code(self) -> u32 {
+		match self {
+			Self::Screen => 1,
+			Self::Overlay => 2,
+			Self::Darken => 3,
+			Self::Lighten => 4,
+			Self::ColorDodge => 5,
+			Self::ColorBurn => 6,
+			Self::HardLight => 7,
+			Self::SoftLight => 8,
+			Self::Difference => 9,
+			Self::Exclusion => 10,
+			Self::Hue => 11,
+			Self::Saturation => 12,
+			Self::Color => 13,
+			Self::Luminosity => 14,
+			// `Self::Multiply` (code 0) and any hardware mode fallback.
+			_ => 0,
+		}
+	}
+}
+
+/// Filter applied to a layer's pixels before compositing into its parent.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(tag = "type", rename_all = "snake_case"))]
+pub enum LayerEffect {
+	/// Multi-pass Dual Kawase GPU blur with radius in logical points.
+	Blur { radius: f32 },
+}
+
+/// Filter applied to the already-drawn canvas backdrop behind a rounded region.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(tag = "type", rename_all = "snake_case"))]
+pub enum BackdropEffect {
+	/// Frosted glassmorphism: Dual Kawase blur, vibrancy saturation multiplier,
+	/// and translucent tint colour.
+	Blur {
+		radius: f32,
+		saturation: f32,
+		tint: Color,
+	},
+	/// Continuous SDF Liquid Glass lens: interior Dual Kawase blur, curved-edge
+	/// UV refraction, subtle RGB chromatic dispersion, and Fresnel specular rim.
+	LiquidGlass {
+		blur_radius: f32,
+		refraction: f32,
+		dispersion: f32,
+		fresnel_strength: f32,
+		tint: Color,
+		edge_thickness: f32,
+	},
+}
+
+/// A sandboxed custom WGSL fragment effect defining
+/// `fn effect(pos: vec2<f32>, size: vec2<f32>, uniforms: vec4<f32>, extra: vec4<f32>) -> vec4<f32>`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct RuntimeEffect {
+	pub source: String,
+}
+
+impl RuntimeEffect {
+	/// Creates a custom WGSL effect from fragment helper source.
+	#[must_use]
+	pub fn new(source: impl Into<String>) -> Self {
+		Self {
+			source: source.into(),
+		}
+	}
+}
+
 /// One drawing instruction. Commands draw in order, each over the ones
 /// before it. Every push must be closed by the matching pop, innermost
 /// first, the way the canvas pairs `save` and `restore`.
@@ -486,6 +898,38 @@ pub enum Command {
 		stroke: Stroke,
 		paint: Paint,
 	},
+	/// Fills a cubic Coons patch mesh gradient.
+	FillMeshGradient {
+		patch: Box<CoonsPatch>,
+	},
+	/// Draws an uploaded [`ImageId`](crate::ImageId) with optional rounded
+	/// corners, source crop, filter quality, tint, opacity, and 9-slice insets.
+	DrawImage {
+		image: crate::protocol::ImageId,
+		dst: Rect,
+		src: Option<Rect>,
+		radii: CornerRadii,
+		filter: FilterQuality,
+		tint: Color,
+		opacity: f32,
+		nine_slice: Option<NineSlice>,
+	},
+	/// Captures and filters the already-drawn canvas backdrop behind a rounded
+	/// rectangle (frosted glassmorphism or Liquid Glass refraction).
+	BackdropFilter {
+		rect: Rect,
+		radii: CornerRadii,
+		filter: BackdropEffect,
+	},
+	/// Draws a sandboxed custom WGSL [`RuntimeEffect`] registered under
+	/// `effect` inside a rounded rectangle.
+	DrawEffect {
+		effect: crate::protocol::EffectId,
+		rect: Rect,
+		radii: CornerRadii,
+		uniforms: [f32; 4],
+		extra: [f32; 4],
+	},
 	/// Limits drawing to a rectangle, optionally rounded, until `PopClip`.
 	/// Nested clips intersect.
 	PushClip {
@@ -502,6 +946,13 @@ pub enum Command {
 	/// blends the layer at `opacity`, so overlapping shapes fade as one.
 	PushLayer {
 		opacity: f32,
+	},
+	/// Like `PushLayer`, with an explicit [`BlendMode`] and optional
+	/// [`LayerEffect`] (such as Dual Kawase blur).
+	PushLayerWith {
+		opacity: f32,
+		blend: BlendMode,
+		effect: Option<LayerEffect>,
 	},
 	PopLayer,
 	/// Transforms everything until `PopTransform`, after the transforms
@@ -588,6 +1039,98 @@ impl Scene {
 		})
 	}
 
+	/// Fills a Coons patch mesh gradient.
+	#[must_use]
+	pub fn fill_mesh_gradient(self, patch: CoonsPatch) -> Self {
+		self.with(Command::FillMeshGradient {
+			patch: Box::new(patch),
+		})
+	}
+
+	/// Draws an uploaded image into `dst` with linear filtering and full
+	/// opacity.
+	#[must_use]
+	pub fn draw_image(self, image: crate::protocol::ImageId, dst: Rect) -> Self {
+		self.with(Command::DrawImage {
+			image,
+			dst,
+			src: None,
+			radii: CornerRadii::default(),
+			filter: FilterQuality::Linear,
+			tint: Color::WHITE,
+			opacity: 1.0,
+			nine_slice: None,
+		})
+	}
+
+	/// Draws a frosted glassmorphism backdrop blur behind `rect`.
+	#[must_use]
+	pub fn backdrop_blur(
+		self,
+		rect: Rect,
+		radii: impl Into<CornerRadii>,
+		radius: f32,
+		saturation: f32,
+		tint: Color,
+	) -> Self {
+		self.with(Command::BackdropFilter {
+			rect,
+			radii: radii.into(),
+			filter: BackdropEffect::Blur {
+				radius,
+				saturation,
+				tint,
+			},
+		})
+	}
+
+	/// Draws an Apple-style SDF Liquid Glass lens over the backdrop behind
+	/// `rect`.
+	#[must_use]
+	#[allow(clippy::too_many_arguments)]
+	pub fn liquid_glass(
+		self,
+		rect: Rect,
+		radii: impl Into<CornerRadii>,
+		blur_radius: f32,
+		refraction: f32,
+		dispersion: f32,
+		fresnel_strength: f32,
+		tint: Color,
+	) -> Self {
+		self.with(Command::BackdropFilter {
+			rect,
+			radii: radii.into(),
+			filter: BackdropEffect::LiquidGlass {
+				blur_radius,
+				refraction,
+				dispersion,
+				fresnel_strength,
+				tint,
+				edge_thickness: 14.0,
+			},
+		})
+	}
+
+	/// Draws a registered sandboxed custom WGSL [`RuntimeEffect`].
+	#[must_use]
+	pub fn draw_effect(
+		self,
+		effect: crate::protocol::EffectId,
+		rect: Rect,
+		radii: impl Into<CornerRadii>,
+		uniforms: [f32; 4],
+		extra: [f32; 4],
+	) -> Self {
+		self.with(Command::DrawEffect {
+			effect,
+			rect,
+			radii: radii.into(),
+			uniforms,
+			extra,
+		})
+	}
+
 	/// Clips what follows to a rectangle, optionally rounded, until
 	/// `pop_clip`.
 	#[must_use]
@@ -614,6 +1157,22 @@ impl Scene {
 	#[must_use]
 	pub fn push_layer(self, opacity: f32) -> Self {
 		self.with(Command::PushLayer { opacity })
+	}
+
+	/// Groups what follows into a layer with an explicit [`BlendMode`] and
+	/// optional [`LayerEffect`].
+	#[must_use]
+	pub fn push_layer_with(
+		self,
+		opacity: f32,
+		blend: BlendMode,
+		effect: Option<LayerEffect>,
+	) -> Self {
+		self.with(Command::PushLayerWith {
+			opacity,
+			blend,
+			effect,
+		})
 	}
 
 	#[must_use]

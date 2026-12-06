@@ -16,6 +16,7 @@ description = "A GPU canvas for leptoskit: a 2D display list of shapes, paths, g
 bytemuck = { workspace = true, optional = true, features = ["derive"] }
 leptoskit_gpu = { workspace = true, optional = true }
 lyon_tessellation = { workspace = true, optional = true }
+naga = { version = "30.0.1", default-features = false, features = ["wgsl-in"], optional = true }
 serde = { workspace = true, optional = true, features = ["derive"] }
 thiserror = { workspace = true, optional = true }
 wgpu = { workspace = true, optional = true }
@@ -32,6 +33,7 @@ renderer = [
 	"dep:bytemuck",
 	"dep:leptoskit_gpu",
 	"dep:lyon_tessellation",
+	"dep:naga",
 	"dep:thiserror",
 	"dep:wgpu",
 ]

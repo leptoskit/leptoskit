@@ -508,3 +508,441 @@ fn offset_clip_bounded_nested_layers_composite_pixel_accurately() {
 	// Inside outer clip but outside red rect: background blue shows through transparent layer pixels.
 	assert_eq!(image.at(22, 32), [0, 0, 200, 255]);
 }
+
+#[test]
+fn two_point_focal_radial_sweep_tile_modes_and_oklch_gradients() {
+	// 1. Two-point focal radial gradient: focal centre shifted left of outer circle.
+	let focal = Scene::new().fill_rect(
+		Rect::new(0.0, 0.0, 80.0, 80.0),
+		Paint::TwoPointRadialGradient {
+			start_center: Point::new(24.0, 40.0),
+			start_radius: 4.0,
+			end_center: Point::new(40.0, 40.0),
+			end_radius: 36.0,
+			stops: vec![
+				GradientStop::new(0.0, Color::WHITE),
+				GradientStop::new(1.0, BLUE),
+			],
+			tile_mode: TileMode::Clamp,
+			color_space: ColorSpace::Srgb,
+			transform: Affine::IDENTITY,
+		},
+	);
+	let Some(img) = render(&focal, 80, 80) else {
+		return;
+	};
+	assert!(near(img.at(24, 40), [255, 255, 255, 255], 4));
+	assert!(near(img.at(78, 40), [0, 0, 255, 255], 4));
+
+	// 2. Sweep (conic) gradient from red (0 rad) to green (pi) to blue (tau).
+	let sweep = Scene::new().fill_rect(
+		Rect::new(0.0, 0.0, 80.0, 80.0),
+		Paint::SweepGradient {
+			center: Point::new(40.0, 40.0),
+			start_angle: 0.0,
+			end_angle: std::f32::consts::TAU,
+			stops: vec![
+				GradientStop::new(0.0, RED),
+				GradientStop::new(0.5, Color::rgb8(0, 255, 0)),
+				GradientStop::new(1.0, BLUE),
+			],
+			tile_mode: TileMode::Clamp,
+			color_space: ColorSpace::Srgb,
+			transform: Affine::IDENTITY,
+		},
+	);
+	let Some(img) = render(&sweep, 80, 80) else {
+		return;
+	};
+	// +X (angle 0) near red, -X (angle pi) near green, -Y (3pi/2) blueish-green.
+	assert!(img.at(70, 41)[0] > 200);
+	assert!(img.at(10, 40)[1] > 200);
+	assert!(img.at(40, 10)[2] > 100);
+
+	// 3. TileMode::Repeat & TileMode::Decal & OKLCH midpoint brightness.
+	let tile_scene = Scene::new()
+		.fill_rect(
+			Rect::new(0.0, 0.0, 80.0, 20.0),
+			Paint::LinearGradientEx {
+				start: Point::new(0.0, 0.0),
+				end: Point::new(20.0, 0.0),
+				stops: vec![GradientStop::new(0.0, RED), GradientStop::new(1.0, BLUE)],
+				tile_mode: TileMode::Repeat,
+				color_space: ColorSpace::Oklch,
+				transform: Affine::IDENTITY,
+			},
+		)
+		.fill_rect(
+			Rect::new(0.0, 20.0, 80.0, 20.0),
+			Paint::LinearGradientEx {
+				start: Point::new(20.0, 20.0),
+				end: Point::new(40.0, 20.0),
+				stops: vec![GradientStop::new(0.0, RED), GradientStop::new(1.0, BLUE)],
+				tile_mode: TileMode::Decal,
+				color_space: ColorSpace::Srgb,
+				transform: Affine::IDENTITY,
+			},
+		);
+	let Some(img) = render(&tile_scene, 80, 40) else {
+		return;
+	};
+	// Repeated gradient wraps back to red near x=21 and x=41.
+	assert!(img.at(21, 10)[0] > 180);
+	assert!(img.at(41, 10)[0] > 180);
+	// OKLCH midpoint at x=10 stays vibrant (non-zero chroma across R/G/B).
+	let mid = img.at(10, 10);
+	assert!(mid[0] > 140 || mid[1] > 100 || mid[2] > 140);
+	// Decal mode is transparent outside [20, 40].
+	assert_eq!(img.at(5, 30)[3], 0);
+	assert_eq!(img.at(70, 30)[3], 0);
+	assert_eq!(img.at(30, 30)[3], 255);
+}
+
+#[test]
+fn coons_patch_mesh_gradient_interpolates_four_corners() {
+	let patch = CoonsPatch::rect(
+		Rect::new(0.0, 0.0, 64.0, 64.0),
+		[RED, Color::rgb8(0, 255, 0), BLUE, Color::WHITE],
+	);
+	let scene = Scene::new().fill_mesh_gradient(patch);
+	let Some(img) = render(&scene, 64, 64) else {
+		return;
+	};
+	let tl = img.at(0, 0);
+	let tr = img.at(63, 0);
+	let br = img.at(63, 63);
+	let bl = img.at(0, 63);
+	assert!(
+		tl[0] > 230 && tl[1] < 60 && tl[2] < 60 && tl[3] == 255,
+		"tl={tl:?}"
+	);
+	assert!(
+		tr[1] > 230 && tr[0] < 60 && tr[2] < 60 && tr[3] == 255,
+		"tr={tr:?}"
+	);
+	assert!(
+		br[2] > 230 && br[0] < 60 && br[1] < 60 && br[3] == 255,
+		"br={br:?}"
+	);
+	assert!(
+		bl[0] > 220 && bl[1] > 220 && bl[2] > 220 && bl[3] == 255,
+		"bl={bl:?}"
+	);
+	let center = img.at(32, 32);
+	assert_eq!(center[3], 255);
+	assert!(
+		center[0] > 90 && center[1] > 90 && center[2] > 90,
+		"center={center:?}"
+	);
+}
+
+#[test]
+fn dashed_aligned_strokes_and_squircle_render_accurately() {
+	let line = Path::new().move_to(0.0, 10.0).line_to(80.0, 10.0);
+	let rect_path = Path::new().rect(Rect::new(20.0, 30.0, 40.0, 30.0));
+	let squircle = Path::new().squircle(Rect::new(85.0, 10.0, 40.0, 40.0), 12.0, 0.6);
+
+	let scene = Scene::new()
+		.stroke_path(line, Stroke::new(4.0).dashed(&[10.0, 10.0], 0.0), RED)
+		.stroke_path(
+			rect_path.clone(),
+			Stroke::new(6.0).alignment(StrokeAlignment::Inner),
+			BLUE,
+		)
+		.stroke_path(
+			rect_path,
+			Stroke::new(6.0).alignment(StrokeAlignment::Outer),
+			Color::rgb8(0, 255, 0),
+		)
+		.fill_path(squircle, FillRule::NonZero, RED);
+
+	let Some(img) = render(&scene, 140, 80) else {
+		return;
+	};
+	// Dash at x=5 (on), gap at x=15 (off), dash at x=25 (on).
+	assert_eq!(img.at(5, 10), [255, 0, 0, 255]);
+	assert_eq!(img.at(15, 10)[3], 0);
+	assert_eq!(img.at(25, 10), [255, 0, 0, 255]);
+	// Inner stroke (blue) lies inside x=23, Outer stroke (green) lies outside x=17.
+	assert_eq!(img.at(23, 45), [0, 0, 255, 255]);
+	assert_eq!(img.at(17, 45), [0, 255, 0, 255]);
+	// Center of squircle filled, far corner transparent.
+	assert_eq!(img.at(105, 30), [255, 0, 0, 255]);
+	assert_eq!(img.at(85, 10)[3], 0);
+}
+
+#[test]
+fn images_bicubic_nine_slice_and_image_pattern_render_accurately() {
+	let Ok((device, queue)) = headless_device() else {
+		eprintln!("skipping: no GPU");
+		return;
+	};
+	let mut renderer = Renderer::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
+
+	// 4x4 checkerboard/bordered image: 1px red border, 2x2 blue interior.
+	let mut pixels = Vec::with_capacity(4 * 4 * 4);
+	for y in 0..4 {
+		for x in 0..4 {
+			let border = x == 0 || y == 0 || x == 3 || y == 3;
+			if border {
+				pixels.extend_from_slice(&[255, 0, 0, 255]);
+			} else {
+				pixels.extend_from_slice(&[0, 0, 255, 255]);
+			}
+		}
+	}
+	let img_data = ImageData::new_rgba8(4, 4, pixels).expect("valid 4x4 image");
+	renderer
+		.upload_image(ImageId(1), &img_data)
+		.expect("upload image");
+
+	let scene = Scene::new()
+		// 1. Direct Nearest draw.
+		.with(Command::DrawImage {
+			image: ImageId(1),
+			src: None,
+			dst: Rect::new(0.0, 0.0, 16.0, 16.0),
+			radii: CornerRadii::default(),
+			opacity: 1.0,
+			tint: Color::WHITE,
+			filter: FilterQuality::Nearest,
+			nine_slice: None,
+		})
+		// 2. Bicubic draw with rounded corners.
+		.with(Command::DrawImage {
+			image: ImageId(1),
+			src: None,
+			dst: Rect::new(20.0, 0.0, 20.0, 20.0),
+			radii: CornerRadii::all(6.0),
+			opacity: 1.0,
+			tint: Color::WHITE,
+			filter: FilterQuality::Bicubic,
+			nine_slice: None,
+		})
+		// 3. 9-slice draw preserving crisp 1px red border stretched to 40x20.
+		.with(Command::DrawImage {
+			image: ImageId(1),
+			src: None,
+			dst: Rect::new(0.0, 24.0, 40.0, 20.0),
+			radii: CornerRadii::default(),
+			opacity: 1.0,
+			tint: Color::WHITE,
+			filter: FilterQuality::Nearest,
+			nine_slice: Some(NineSlice {
+				left: 1.0,
+				top: 1.0,
+				right: 1.0,
+				bottom: 1.0,
+			}),
+		})
+		// 4. ImagePattern repeating across a 32x16 rect aligned to x=48 (exact 8px tile multiple).
+		.fill_rect(
+			Rect::new(48.0, 0.0, 32.0, 16.0),
+			Paint::ImagePattern {
+				image: ImageId(1),
+				tile_x: TileMode::Repeat,
+				tile_y: TileMode::Repeat,
+				filter: FilterQuality::Nearest,
+				opacity: 1.0,
+				transform: Affine::scale(2.0, 2.0),
+			},
+		);
+
+	let out = renderer
+		.render_to_rgba(&scene, 80, 48, 1.0)
+		.expect("render images");
+	let img = Image {
+		pixels: out,
+		width: 80,
+	};
+	// Nearest image: border red, center blue.
+	assert_eq!(img.at(1, 1), [255, 0, 0, 255]);
+	assert_eq!(img.at(8, 8), [0, 0, 255, 255]);
+	// Bicubic rounded image: corner clipped transparent, center blue-dominant.
+	assert_eq!(img.at(20, 0)[3], 0);
+	assert!(img.at(30, 10)[2] > 180);
+	// 9-slice stretched rect: 1px top/left border red, wide center blue.
+	assert_eq!(img.at(0, 24), [255, 0, 0, 255]);
+	assert_eq!(img.at(20, 34), [0, 0, 255, 255]);
+	// ImagePattern (4x4 scaled 2x -> 8x8 tile): tile 0 border red at (48, 0), center blue at (52, 4), tile 1 border red at (56, 0).
+	assert_eq!(img.at(48, 0), [255, 0, 0, 255]);
+	assert_eq!(img.at(52, 4), [0, 0, 255, 255]);
+	assert_eq!(img.at(56, 0), [255, 0, 0, 255]);
+}
+
+#[test]
+fn hardware_porter_duff_and_w3c_programmable_blend_modes() {
+	// 1. Hardware Porter-Duff Plus: red + blue = magenta.
+	let plus = Scene::new()
+		.fill_rect(Rect::new(0.0, 0.0, 20.0, 20.0), RED)
+		.push_layer_with(1.0, BlendMode::Plus, None)
+		.fill_rect(Rect::new(0.0, 0.0, 20.0, 20.0), BLUE)
+		.pop_layer();
+	let Some(img) = render(&plus, 20, 20) else {
+		return;
+	};
+	assert_eq!(img.at(10, 10), [255, 0, 255, 255]);
+
+	// 2. W3C Multiply: (200, 100, 50) * (128, 255, 255) ≈ (100, 100, 50).
+	let multiply = Scene::new()
+		.fill_rect(Rect::new(0.0, 0.0, 20.0, 20.0), Color::rgb8(200, 100, 50))
+		.push_layer_with(1.0, BlendMode::Multiply, None)
+		.fill_rect(Rect::new(0.0, 0.0, 20.0, 20.0), Color::rgb8(128, 255, 255))
+		.pop_layer();
+	let Some(img) = render(&multiply, 20, 20) else {
+		return;
+	};
+	assert!(near(img.at(10, 10), [100, 100, 50, 255], 3));
+
+	// 3. W3C Difference: white - red = cyan (0, 255, 255).
+	let diff = Scene::new()
+		.fill_rect(Rect::new(0.0, 0.0, 20.0, 20.0), Color::WHITE)
+		.push_layer_with(1.0, BlendMode::Difference, None)
+		.fill_rect(Rect::new(0.0, 0.0, 20.0, 20.0), RED)
+		.pop_layer();
+	let Some(img) = render(&diff, 20, 20) else {
+		return;
+	};
+	assert!(near(img.at(10, 10), [0, 255, 255, 255], 2));
+
+	// 4. W3C Non-separable Luminosity: keeps base hue (blue) with source luminance (mid-gray).
+	let lum = Scene::new()
+		.fill_rect(Rect::new(0.0, 0.0, 20.0, 20.0), BLUE)
+		.push_layer_with(1.0, BlendMode::Luminosity, None)
+		.fill_rect(Rect::new(0.0, 0.0, 20.0, 20.0), Color::rgb8(128, 128, 128))
+		.pop_layer();
+	let Some(img) = render(&lum, 20, 20) else {
+		return;
+	};
+	let p = img.at(10, 10);
+	assert_eq!(p[3], 255);
+	assert!(p[2] > p[0] && p[2] > p[1], "preserves blue hue: {p:?}");
+	assert!(p[0] > 40, "raises luminance toward 0.5: {p:?}");
+}
+
+#[test]
+fn dual_kawase_layer_blur_softens_sharp_edges() {
+	let scene = Scene::new()
+		.push_layer_with(
+			1.0,
+			BlendMode::SrcOver,
+			Some(LayerEffect::Blur { radius: 8.0 }),
+		)
+		.fill_rect(Rect::new(24.0, 24.0, 32.0, 32.0), RED)
+		.pop_layer();
+	let Some(img) = render(&scene, 80, 80) else {
+		return;
+	};
+	// Center stays strongly red, halo just outside the rect edge is softly blurred, far corner stays clear.
+	assert!(img.at(40, 40)[0] > 200);
+	let halo = img.at(21, 40);
+	assert!(
+		halo[3] > 10 && halo[3] < 245,
+		"expected soft blur halo at x=21, got {halo:?}"
+	);
+	assert!(img.at(1, 1)[3] < 10);
+}
+
+#[test]
+fn frosted_glassmorphism_and_sdf_liquid_glass_refract_and_highlight() {
+	// High-contrast vertical split: left half red, right half blue.
+	// Top card: Frosted Glassmorphism (BackdropEffect::Blur).
+	// Bottom card: Apple-style SDF Liquid Glass (BackdropEffect::LiquidGlass).
+	let scene = Scene::new()
+		.fill_rect(Rect::new(0.0, 0.0, 50.0, 100.0), RED)
+		.fill_rect(Rect::new(50.0, 0.0, 50.0, 100.0), BLUE)
+		.with(Command::BackdropFilter {
+			rect: Rect::new(15.0, 10.0, 70.0, 34.0),
+			radii: CornerRadii::all(12.0),
+			filter: BackdropEffect::Blur {
+				radius: 10.0,
+				tint: Color::rgba(1.0, 1.0, 1.0, 0.15),
+				saturation: 1.4,
+			},
+		})
+		.with(Command::BackdropFilter {
+			rect: Rect::new(15.0, 54.0, 70.0, 36.0),
+			radii: CornerRadii::all(16.0),
+			filter: BackdropEffect::LiquidGlass {
+				blur_radius: 6.0,
+				refraction: 10.0,
+				dispersion: 3.0,
+				fresnel_strength: 0.9,
+				tint: Color::rgba(1.0, 1.0, 1.0, 0.08),
+				edge_thickness: 10.0,
+			},
+		});
+
+	let Some(img) = render(&scene, 100, 100) else {
+		return;
+	};
+	// Outside both glass cards: crisp unmodified red & blue.
+	assert_eq!(img.at(4, 50), [255, 0, 0, 255]);
+	assert_eq!(img.at(96, 50), [0, 0, 255, 255]);
+	// Inside frosted glass along the x=50 seam: red and blue blur together (both R and B > 40).
+	let frosted_seam = img.at(50, 27);
+	assert!(
+		frosted_seam[0] > 40 && frosted_seam[2] > 40,
+		"expected blurred red/blue blend on frosted seam, got {frosted_seam:?}"
+	);
+	// Inside Liquid Glass top-left specular bevel edge: Fresnel brightens green channel well above pure red/tint.
+	let rim_px = img.at(25, 56);
+	let interior_px = img.at(32, 72);
+	assert!(
+		rim_px[1] > interior_px[1] + 15,
+		"expected Fresnel rim highlight on Liquid Glass edge: rim={rim_px:?}, interior={interior_px:?}"
+	);
+}
+
+#[test]
+fn sandboxed_runtime_effect_renders_and_rejects_unsafe_wgsl() {
+	let Ok((device, queue)) = headless_device() else {
+		eprintln!("skipping: no GPU");
+		return;
+	};
+	let mut renderer = Renderer::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
+
+	// Unsafe shader using storage buffers must be rejected before hitting the GPU.
+	let evil = RuntimeEffect::new(
+		"@group(1) @binding(0) var<storage, read_write> x: array<u32>; fn effect(p: vec2<f32>, s: vec2<f32>, u: vec4<f32>, e: vec4<f32>) -> vec4<f32> { return vec4<f32>(1.0); }",
+	);
+	assert!(renderer.register_effect(EffectId(99), &evil).is_err());
+
+	// Safe pure fragment shader coloring based on normalized position and uniforms.
+	let good = RuntimeEffect::new(
+		r"
+		fn effect(pos: vec2<f32>, size: vec2<f32>, uniforms: vec4<f32>, extra: vec4<f32>) -> vec4<f32> {
+			let uv = pos / max(size, vec2<f32>(1.0));
+			return vec4<f32>(uv.x * uniforms.x, uv.y * uniforms.y, extra.z, 1.0);
+		}
+		",
+	);
+	renderer
+		.register_effect(EffectId(1), &good)
+		.expect("register valid effect");
+
+	let scene = Scene::new()
+		.draw_effect(
+			EffectId(1),
+			Rect::new(10.0, 10.0, 40.0, 40.0),
+			CornerRadii::all(8.0),
+			[1.0, 1.0, 0.0, 0.0],
+			[0.0, 0.0, 0.5, 0.0],
+		)
+		// Also draw a normal rect AFTER the custom effect in the same segment to verify @group(0) re-binding.
+		.fill_rect(Rect::new(0.0, 0.0, 8.0, 8.0), RED);
+
+	let out = renderer
+		.render_to_rgba(&scene, 60, 60, 1.0)
+		.expect("render effect");
+	let img = Image {
+		pixels: out,
+		width: 60,
+	};
+	// Center of effect rect (30, 30) has uv ≈ (0.5, 0.5) -> rgb ≈ (128, 128, 128).
+	assert!(near(img.at(30, 30), [128, 128, 128, 255], 6));
+	// Rounded corner of effect rect clipped transparent.
+	assert_eq!(img.at(10, 10)[3], 0);
+	// Normal rect drawn after custom effect renders crisp red.
+	assert_eq!(img.at(4, 4), [255, 0, 0, 255]);
+}
