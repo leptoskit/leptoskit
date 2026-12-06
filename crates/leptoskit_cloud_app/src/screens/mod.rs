@@ -192,3 +192,18 @@ pub fn session_failed(console: Console, error: &str) -> Element {
 		drop(session.refetch());
 	})
 }
+
+/// `10000` as `10,000`.
+pub(crate) fn thousands(number: u64) -> String {
+	let digits = number.to_string();
+	let mut out = String::new();
+
+	for (index, digit) in digits.chars().enumerate() {
+		if index > 0 && (digits.len() - index).is_multiple_of(3) {
+			out.push(',');
+		}
+		out.push(digit);
+	}
+
+	out
+}

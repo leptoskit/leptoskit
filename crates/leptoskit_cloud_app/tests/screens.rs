@@ -231,6 +231,7 @@ struct AppLists {
 	accounts: serde_json::Value,
 	account: serde_json::Value,
 	organizations: serde_json::Value,
+	summary: serde_json::Value,
 }
 
 impl AppLists {
@@ -260,6 +261,11 @@ impl AppLists {
 				leptoskit::auth::OrganizationSearch::default(),
 			),
 			serde_json::from_value(self.organizations.clone()).expect("organizations"),
+		);
+		client.set_query_data(
+			&client::operator_summary(),
+			self.routes.clone(),
+			serde_json::from_value(self.summary.clone()).expect("a summary"),
 		);
 	}
 }
@@ -3950,7 +3956,10 @@ fn a_project_card_opens_the_project() {
 
 #[test]
 fn an_environment_says_what_runs_and_its_switch_keeps_the_page() {
-	let world = ana_s_notes(Some(production_running()));
+	let world = World {
+		app: Some(notes_app("production")),
+		..ana_s_notes(Some(production_running()))
+	};
 	snapshot_screen("environment", |width| {
 		Screen::open(notes_in("production"), &world, width)
 	});
@@ -3970,6 +3979,48 @@ fn an_environment_says_what_runs_and_its_switch_keeps_the_page() {
 		.tester
 		.get_by_text("• search: asleep; the next request wakes it")
 		.expect("the service");
+}
+
+#[test]
+fn an_environment_sums_up_its_app_s_users_for_those_who_see_them() {
+	let world = World {
+		app: Some(notes_app("production")),
+		..ana_s_notes(Some(production_running()))
+	};
+	let screen = Screen::open(notes_in("production"), &world, DESKTOP);
+	for words in [
+		"1,204",
+		"In the last 30 days, 38 signed up and 410 were active.",
+		"People sign in with emailed codes, passkeys and Google.",
+		"People whose role is admin need a second step; for everyone else it's up to them.",
+	] {
+		screen.tester.get_by_text(words).expect(words);
+	}
+	assert_eq!(href(&screen, "App users"), "/ana/notes/production/users");
+	let semantics = screen.semantics();
+	assert!(
+		semantics.contains("button \"Show workings for App users: auth operator summary\""),
+		"{semantics}"
+	);
+
+	// Until the app answers, the card waits.
+	let screen = Screen::open(
+		notes_in("production"),
+		&ana_s_notes(Some(production_running())),
+		DESKTOP,
+	);
+	let semantics = screen.semantics();
+	assert!(semantics.contains("Loading the app's users"), "{semantics}");
+
+	// A viewer doesn't see the app's users, so there's no card.
+	let world = World {
+		me: Some(me(&[organization("ana", "ana", true, "viewer")])),
+		..world
+	};
+	let screen = Screen::open(notes_in("production"), &world, DESKTOP);
+	let semantics = screen.semantics();
+	assert!(!semantics.contains("1,204"), "{semantics}");
+	assert!(!semantics.contains("app's users"), "{semantics}");
 }
 
 #[test]
@@ -4096,6 +4147,17 @@ fn notes_app(env: &str) -> AppLists {
 			"members": 3,
 			"created_at": "2026-11-22T09:00:00Z",
 		}]),
+		summary: json!({
+			"accounts": 1204,
+			"signed_up": 38,
+			"active": 410,
+			"days": 30,
+			"methods": ["email", "passkey"],
+			"providers": [{ "id": "google", "name": "Google" }],
+			"second_step_required": false,
+			"second_step_roles": ["admin"],
+			"organizations": true,
+		}),
 	}
 }
 

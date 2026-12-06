@@ -75,7 +75,7 @@ view text=None label=None value=None frame=(0.0,0.0,400.0,1600.0) visible=true e
     view text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
     scroll_view text=None label=None value=None frame=(0.0,49.0,400.0,1486.0) visible=true enabled=true
       view text=None label=None value=None frame=(0.0,49.0,400.0,1486.0) visible=true enabled=true
-        view text=None label=None value=None frame=(16.0,73.0,368.0,732.0) visible=true enabled=true
+        view text=None label=None value=None frame=(16.0,73.0,368.0,1141.0) visible=true enabled=true
           view text=None label=None value=None frame=(16.0,73.0,368.0,141.5) visible=true enabled=true
             view text=None label=None value=None frame=(16.0,73.0,368.0,85.5) visible=true enabled=true
               text text=Some("notes") label=None value=None frame=(16.0,73.0,368.0,37.5) visible=true enabled=true
@@ -110,8 +110,8 @@ view text=None label=None value=None frame=(0.0,0.0,400.0,1600.0) visible=true e
             view text=None label=None value=None frame=(195.4,238.5,141.4,48.0) visible=true enabled=true
               pressable text=None label=Some("Organisations") value=None frame=(197.4,240.5,137.4,44.0) visible=true enabled=true
                 text text=Some("Organisations") label=None value=None frame=(210.4,253.9,111.4,17.1) visible=true enabled=true
-          view text=None label=None value=None frame=(16.0,310.5,368.0,494.5) visible=true enabled=true
-            view text=None label=None value=None frame=(16.0,310.5,368.0,494.5) visible=true enabled=true
+          view text=None label=None value=None frame=(16.0,310.5,368.0,903.5) visible=true enabled=true
+            view text=None label=None value=None frame=(16.0,310.5,368.0,903.5) visible=true enabled=true
               view text=None label=None value=None frame=(16.0,310.5,368.0,252.0) visible=true enabled=true
                 view text=None label=None value=None frame=(16.0,310.5,368.0,252.0) visible=true enabled=true
                   view text=None label=None value=None frame=(33.0,327.5,334.0,44.0) visible=true enabled=true
@@ -141,6 +141,23 @@ view text=None label=None value=None frame=(0.0,0.0,400.0,1600.0) visible=true e
                   text text=Some("What people use.") label=None value=None frame=(33.0,651.5,334.0,22.5) visible=true enabled=true
                   text text=Some("app: s, 256 MiB · 1–3 copies · always on") label=None value=None frame=(33.0,686.0,334.0,45.0) visible=true enabled=true
                   text text=Some("search: m, 512 MiB · up to 2 copies · sleeps when idle") label=None value=None frame=(33.0,743.0,334.0,45.0) visible=true enabled=true
+              view text=None label=None value=None frame=(16.0,821.0,368.0,393.0) visible=true enabled=true
+                view text=None label=None value=None frame=(16.0,821.0,368.0,393.0) visible=true enabled=true
+                  view text=None label=None value=None frame=(33.0,838.0,334.0,44.0) visible=true enabled=true
+                    pressable text=None label=Some("App users") value=None frame=(33.0,838.0,92.6,44.0) visible=true enabled=true
+                      text text=Some("App users") label=None value=None frame=(33.0,846.6,92.6,24.8) visible=true enabled=true
+                      view text=None label=None value=None frame=(33.0,872.4,92.6,1.0) visible=true enabled=true
+                    view text=None label=None value=None frame=(133.6,860.0,130.0,0.0) visible=false enabled=true
+                    pressable text=None label=Some("Show workings for App users: auth operator summary") value=None frame=(271.6,838.0,95.4,44.0) visible=true enabled=true
+                      view text=None label=None value=None frame=(278.6,854.0,12.0,12.0) visible=true enabled=true
+                      text text=Some("Workings") label=None value=None frame=(296.6,852.6,59.4,14.9) visible=true enabled=true
+                  view text=None label=None value=None frame=(33.0,894.0,334.0,30.0) visible=true enabled=true
+                    text text=Some("1,204") label=None value=None frame=(33.0,894.0,85.7,30.0) visible=true enabled=true
+                    text text=Some("users") label=None value=None frame=(126.7,901.5,42.9,22.5) visible=true enabled=true
+                  text text=Some("In the last 30 days, 38 signed up and 410 were active.") label=None value=None frame=(33.0,936.0,334.0,45.0) visible=true enabled=true
+                  text text=Some("People sign in with emailed codes, passkeys and Google.") label=None value=None frame=(33.0,993.0,334.0,45.0) visible=true enabled=true
+                  text text=Some("People whose role is admin need a second step; for everyone else it's up to them.") label=None value=None frame=(33.0,1050.0,334.0,67.5) visible=true enabled=true
+                  text text=Some("The app's [auth] settings in leptoskit.toml decide how people sign in.") label=None value=None frame=(33.0,1129.5,334.0,67.5) visible=true enabled=true
   view text=None label=None value=None frame=(0.0,1535.0,400.0,1.0) visible=true enabled=true
   view text=None label=Some("Sections") value=None frame=(0.0,1536.0,400.0,64.0) visible=true enabled=true
     pressable text=None label=Some("Apps") value=None frame=(0.0,1536.0,200.0,64.0) visible=true enabled=true

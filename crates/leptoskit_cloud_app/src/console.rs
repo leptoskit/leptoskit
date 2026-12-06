@@ -10,6 +10,7 @@
 use std::sync::Arc;
 
 use leptoskit::auth::ActiveOrganization;
+use leptoskit::auth::AuthSummary;
 use leptoskit::auth::ErrorResponse;
 use leptoskit::auth::Organization;
 use leptoskit::auth::ProviderInfo;
@@ -42,6 +43,7 @@ use leptoskit::rpc::client::Args;
 use leptoskit::rpc::client::action_scope;
 use leptoskit::rpc::client::mutation_scope;
 use leptoskit::rpc::client::query_scope;
+use leptoskit_cloud::access::Permission;
 use leptoskit_cloud::account::CreateOrganization;
 use leptoskit_cloud::account::JoinWaitlist;
 use leptoskit_cloud::account::OrganizationSummary;
@@ -670,6 +672,41 @@ fn place(
 	(project, environment)
 }
 
+/// The environment overview's sum of the app's users: asked on
+/// `/<org>/<project>/<env>` once the page is live, the person's role there
+/// sees the app's users (`view_users`), and the cluster says something has
+/// shipped, since until then there's no app to ask.
+fn app_summary(
+	navigation: &Navigation,
+	mounted: RwSignal<bool>,
+	whoami: QueryHandle<WhoAmI, FnError>,
+	environment: QueryHandle<EnvironmentStatus, FnError>,
+) -> QueryHandle<AuthSummary, ErrorResponse> {
+	let navigation = navigation.clone();
+
+	use_query_with(
+		leptoskit::auth::client::operator_summary(),
+		move || {
+			let Route::OrgProjectEnv(route) = navigation.current() else {
+				return None;
+			};
+			let sees_users = whoami.with_data(|me| {
+				me.organizations.iter().any(|organization| {
+					organization.slug == route.org
+						&& organization.role.allows(Permission::ViewUsers)
+				})
+			});
+			let shipped = environment
+				.with_data(|status| status.environment == route.env && status.hostname.is_some());
+
+			(mounted.get() && sees_users == Some(true) && shipped == Some(true)).then(|| {
+				leptoskit_cloud::users::operator_routes(&route.org, &route.project, &route.env)
+			})
+		},
+		QueryObserverOptions::default(),
+	)
+}
+
 impl SignInFlow {
 	fn new() -> Self {
 		Self {
@@ -922,6 +959,10 @@ pub struct Console {
 	pub project: QueryHandle<ProjectDetail, FnError>,
 	/// What the environment on screen runs, as its cluster last said.
 	pub environment: QueryHandle<EnvironmentStatus, FnError>,
+	/// The app's users in sum, for the environment's overview: asked
+	/// through the cloud's operator routes once something has shipped, and
+	/// only for those who see the app's users.
+	pub app_summary: QueryHandle<AuthSummary, ErrorResponse>,
 	/// The sign-in sheets.
 	pub sign_in: SignInFlow,
 	/// The device sheet.
@@ -978,11 +1019,13 @@ impl Console {
 	/// once that answer arrives, and may finish the page before that query
 	/// does. So every key here comes from the route alone, and the console
 	/// is made after the page's `Suspense` has taken its own number
-	/// (`app::App`). The one exception, the projects of the person's own
-	/// organisation, waits on `whoami`: it's made last, and asked only once
-	/// the page is live, so the server's page and the browser's first render
-	/// both go without it. A query a signed-out visit starts fails quietly:
-	/// the frame follows the session.
+	/// (`app::App`). The exceptions wait on other answers: the projects of
+	/// the person's own organisation and the operator screen's reads on
+	/// `whoami`, and the app's users in sum on `whoami` and the environment's
+	/// status. They're made last, and asked only once the page is live, so
+	/// the server's page and the browser's first render both go without
+	/// them. A query a signed-out visit starts fails quietly: the frame
+	/// follows the session.
 	pub fn new(navigation: &Navigation, services: Services, host: String) -> Self {
 		let mounted = RwSignal::new(Owner::current_shared_context().is_none());
 		let session = use_query_with(
@@ -1096,6 +1139,9 @@ impl Console {
 		// The operator screen's reads wait on `whoami` too, so they come
 		// last.
 		let operator = OperatorState::new(navigation, mounted, whoami);
+		// The app's users in sum wait on `whoami` and the environment's
+		// status, so they're made after everything else.
+		let app_summary = app_summary(navigation, mounted, whoami, environment);
 
 		Self {
 			session,
@@ -1108,6 +1154,7 @@ impl Console {
 			projects,
 			project,
 			environment,
+			app_summary,
 			sign_in,
 			device,
 			invite,
