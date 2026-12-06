@@ -6,7 +6,8 @@
 //! The order of the checks is [`authorize`]'s: whether the caller can see
 //! the project, then the environment, then whether their role allows the
 //! operation there. Then a change needs a recent sign-in, and signing in as
-//! someone in production a reason. Each change is in the audit log before
+//! someone in production a reason. An API token with the `users` scope
+//! reads, and changes nothing, since it never signed in. Each change is in the audit log before
 //! it is passed on, so none is ever without its entry; the app's own
 //! activity says whether it was done. Nothing the app answers is kept or
 //! logged here.
@@ -284,13 +285,35 @@ impl Users {
 		access
 			.require(call.permission(environment.kind))
 			.map_err(|error| from_rpc(&error))?;
-		let me = context
-			.get::<SignedIn>()
-			.ok_or_else(|| AuthError::SignedOut.into_response())?;
-		let proved_at = if call.changes() {
-			self.fresh(me).await?
-		} else {
-			proved_at(me)
+		let acting = match access.caller.token() {
+			// The `users` scope reads and changes nothing: a change needs a
+			// recent sign-in, which a token never has. Its role check above
+			// already refused one.
+			Some(_) if call.changes() => {
+				return Err(from_rpc(&authorize::person_required("change an app's users")).into());
+			}
+			Some(token) => Acting {
+				account: token.created_by,
+				token: Some(token.name.clone()),
+				// It proves nothing about a person, so it says nobody
+				// signed in: the app's own check refuses any change.
+				auth_time: 0,
+			},
+			None => {
+				let me = context
+					.get::<SignedIn>()
+					.ok_or_else(|| AuthError::SignedOut.into_response())?;
+				let proved_at = if call.changes() {
+					self.fresh(me).await?
+				} else {
+					proved_at(me)
+				};
+				Acting {
+					account: me.account,
+					token: None,
+					auth_time: proved_at.timestamp(),
+				}
+			}
 		};
 		let body = leptoskit_axum::axum::body::to_bytes(body, BODY_LIMIT)
 			.await
@@ -341,7 +364,7 @@ impl Users {
 		}
 
 		let token = self
-			.token(me, environment.id.to_string(), proved_at, &call, reason)
+			.token(&acting, environment.id.to_string(), &call, reason)
 			.await?;
 		let query = parts
 			.uri
@@ -401,29 +424,32 @@ impl Users {
 	/// person by their address.
 	async fn token(
 		&self,
-		me: &SignedIn,
+		acting: &Acting,
 		audience: String,
-		proved_at: Timestamp,
 		call: &Call,
 		reason: Option<String>,
 	) -> Result<String, Refusal> {
 		let db = self.inner.services.db();
-		let name = super::primary_email(db, me.account)
+		let person = super::primary_email(db, acting.account)
 			.await
 			.map_err(|error| from_rpc(&error.into()))?
-			.map_or_else(
-				|| format!("account {}", me.account),
-				|address| address.chars().take(NAME_LENGTH).collect(),
-			);
+			.map_or_else(|| format!("account {}", acting.account), String::from);
+		let name = match &acting.token {
+			Some(token) => format!("API token {token} of {person}"),
+			None => person,
+		}
+		.chars()
+		.take(NAME_LENGTH)
+		.collect();
 		let now = leptoskit_db::now().timestamp();
 		let claims = PlatformClaims {
 			iss: self.inner.idp.issuer().to_owned(),
 			aud: audience,
-			sub: me.account.to_string(),
+			sub: acting.account.to_string(),
 			name,
 			iat: now,
 			exp: now + TOKEN_LIFETIME,
-			auth_time: proved_at.timestamp(),
+			auth_time: acting.auth_time,
 			jti: super::secret::random_hex(16).map_err(|_| server_error())?,
 			operation: call.operation,
 			reason,
@@ -436,6 +462,17 @@ impl Users {
 			.await
 			.map_err(|_| server_error())?)
 	}
+}
+
+/// Who a call acts for, as the app's token names them.
+struct Acting {
+	/// The person: the one signed in, or the one who made the API token.
+	account: leptoskit_db::Id<leptoskit_auth::Account>,
+	/// The API token's name, for a token's call.
+	token: Option<String>,
+	/// When the person last proved who they are, in seconds since the
+	/// epoch: never (0) for a token.
+	auth_time: i64,
 }
 
 /// When `me` last proved who they are: their sign-in, or their latest

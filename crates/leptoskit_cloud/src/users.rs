@@ -14,7 +14,9 @@
 //! plane checks the person's role ([`Permission::ViewUsers`] and the
 //! rest), that a change comes from someone who signed in or stepped up within
 //! the last five minutes, and that signing in as someone in production
-//! comes with a reason ([`ImpersonationReason`]). Its own refusals are
+//! comes with a reason ([`ImpersonationReason`]). An API token with the
+//! `users` scope reads, and is refused every change with `person_required`.
+//! Its own refusals are
 //! `leptoskit_auth`'s `ErrorResponse`s too:
 //!
 //! - `not_shipped`: the environment has no release yet.

@@ -121,7 +121,7 @@ fn message(code: &str) -> Option<&'static str> {
 		}
 		"invalid_lifetime" => "That token lifetime isn't valid. Use --expires 30, 90 or 365.",
 		"invalid_scopes" => {
-			"A token needs a scope. Pass --scope read, deploy, manage, publish, billing or admin."
+			"A token needs a scope. Pass --scope read, deploy, manage, publish, billing, admin or users."
 		}
 		"invite_required" => {
 			"This cloud is invite-only. Redeem an invite code with `lk cloud invite redeem <code>`."

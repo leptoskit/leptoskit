@@ -423,7 +423,7 @@ fn scope(value: &str) -> Result<TokenScope, String> {
 	TokenScope::ALL
 		.into_iter()
 		.find(|scope| scope.name() == value)
-		.ok_or_else(|| "Use read, deploy, manage, publish, billing or admin.".into())
+		.ok_or_else(|| "Use read, deploy, manage, publish, billing, admin or users.".into())
 }
 fn kind(value: &str) -> Result<projects::EnvironmentKind, String> {
 	match value {
@@ -641,7 +641,7 @@ fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 		CloudCommand::Operator { .. } => Requirement::Operator,
 		CloudCommand::Token { .. } => Requirement::Organization(Permission::ManageTokens),
 		CloudCommand::Usage { .. } => Requirement::Organization(Permission::ViewBilling),
-		CloudCommand::Users { .. } => Requirement::Project(Permission::ViewUsers),
+		CloudCommand::Users { command } => Requirement::Project(users::permission(command)),
 		CloudCommand::Billing { command } => match command {
 			billing::BillingCommand::Status => Requirement::Organization(Permission::ViewBilling),
 			billing::BillingCommand::Solana { .. } => {

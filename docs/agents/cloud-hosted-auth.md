@@ -34,7 +34,7 @@ Each environment of a project in the Cloud console gets a **Users** section. The
 | Disable, unlock, reset, sign out, change roles, make setup links | yes   | yes   | outside production | no              |
 | Delete a user, or impersonate in production                      | yes   | yes   | no                 | no              |
 
-Any change needs a sign-in within the last 5 minutes, as the admin asks today. API tokens get a `users` scope later, with the CLI.
+Any change needs a sign-in within the last 5 minutes, as the admin asks today. API tokens get a `users` scope with the CLI, which reads and changes nothing.
 
 ## Work in `leptoskit_auth`
 
@@ -56,7 +56,7 @@ Each step is its own PR:
    1. ~~idp, auth_ui, Cloud, CLI: a device can ask for a recent sign-in~~ (#1384: `max_age` on `/oauth/device_authorization`, so approving with an older proof answers `step_up_required` or `reauthenticate`; the tokens' `auth_time` is the latest proof, a step-up included; `ConfirmItsYou` and the device page; `lk cloud login --fresh`; demo format 27).
    2. ~~CLI: users commands~~ (`lk cloud users summary | list | show | activity | disable | enable | unlock | reset-two-step | sign-out | delete | impersonate`, through `/api/<org>/<project>/<env>/operator/…` with the person's own token; a change that answers `step_up_required` or `reauthenticate` asks the browser to confirm it's you and tries again once, in a terminal only).
    3. ~~CLI: organisations commands~~ (`lk cloud users orgs list | show | set-role | remove-member | setup-link | revoke-setup-link | delete`; an organisation by ID or slug, a member by ID or address from the organisation's own members; a setup link without parts named covers what the organisation's `offers` say).
-   4. API tokens: a `users` scope.
+   4. ~~API tokens: a `users` scope~~ (`TokenScope::Users` grants `view_users` alone: a token reads users and organisations and changes nothing, because every change needs a recent sign-in; its platform token names "API token <name> of <maker>" with `auth_time` 0, so the app refuses a change too).
 
 ## Decisions
 

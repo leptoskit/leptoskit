@@ -2954,7 +2954,11 @@ fn users_cloud(
 	let seen = Arc::new(Mutex::new(0));
 	let count = Arc::clone(&seen);
 	let server = cloud(move |method, uri, authorization, body| {
-		assert_eq!(authorization, "Bearer known-access");
+		// The person signed in, or an API token.
+		assert!(
+			["Bearer known-access", "Bearer known-api"].contains(&authorization),
+			"{authorization}"
+		);
 		let place = uri.path_and_query().unwrap().as_str();
 
 		if method == axum::http::Method::GET
@@ -3235,12 +3239,31 @@ fn cloud_users_say_what_to_do_when_the_cloud_refuses() {
 		"Pass the exact slug or ID with --confirm."
 	);
 
-	// An app's users are a person's to reach.
-	let error = run_users(&server, &["users", "list"], true).unwrap_err();
-	assert_eq!(
-		error.to_string(),
-		"This needs `lk cloud login`. Unset LEPTOSKIT_CLOUD_TOKEN first."
-	);
+	// An API token reads, with the `users` scope, and a change is a
+	// person's: it needs a recent sign-in.
+	let (server, seen) = users_cloud(vec![(
+		"GET",
+		format!("{routes}/accounts?q="),
+		None,
+		json!([app_user()]),
+	)]);
+	run_users(&server, &["users", "list"], true).unwrap();
+	assert_eq!(*seen.lock().unwrap(), 1);
+
+	for change in [
+		&["users", "disable", APP_USER, "--reason", "spam"][..],
+		&["users", "delete", APP_USER, "--confirm", APP_USER],
+		&[
+			"users", "orgs", "set-role", "acme", APP_USER, "--role", "admin",
+		],
+	] {
+		let error = run_users(&server, change, true).unwrap_err();
+		assert_eq!(
+			error.to_string(),
+			"This needs `lk cloud login`. Unset LEPTOSKIT_CLOUD_TOKEN first.",
+			"{change:?}"
+		);
+	}
 }
 
 const APP_ORGANISATION: &str = "00000000-0000-4000-8000-0000000000a1";

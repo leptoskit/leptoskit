@@ -12,6 +12,7 @@ use std::fmt::Write as _;
 use anyhow::Result;
 use anyhow::bail;
 use clap::Subcommand;
+use leptoskit_cloud::access::Permission;
 use serde_json::Value;
 use serde_json::json;
 
@@ -99,6 +100,15 @@ pub enum OrgsCommand {
 		#[arg(long)]
 		confirm: String,
 	},
+}
+
+/// What `command` needs of the caller, as for users.
+pub(super) const fn permission(command: &OrgsCommand) -> Permission {
+	match command {
+		OrgsCommand::List { .. } | OrgsCommand::Show { .. } => Permission::ViewUsers,
+		OrgsCommand::Delete { .. } => Permission::DeleteUsers,
+		_ => Permission::ManageUsers,
+	}
 }
 
 /// Runs `command` in the environment at `place`.

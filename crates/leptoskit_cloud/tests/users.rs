@@ -3,7 +3,8 @@
 //! and here the app is a real one, trusting the cloud's issuer for its
 //! environment. Who may do what follows the project's roles, a change needs
 //! a recent sign-in, signing in as someone in production needs a reason,
-//! and the audit log keeps each change.
+//! and the audit log keeps each change. An API token with the `users` scope
+//! reads them, and changes nothing.
 
 #![cfg(not(target_arch = "wasm32"))]
 
@@ -377,9 +378,20 @@ async fn roles_decide_who_sees_and_who_changes() {
 	hidden.expect(404);
 	assert_eq!(hidden.json()["error"], "organization_not_found");
 	shop.get("accounts", As::Nobody).await.expect(401);
-	// An API token isn't a person.
-	let (token, _) = shop.app.token(ana, &shop.org, &["admin"], None).await;
-	let refused = shop.get("accounts", As::Bearer(&token)).await;
+	// An API token reads them only with the `users` scope, and changes
+	// nothing.
+	let (admin, _) = shop.app.token(ana, &shop.org, &["admin"], None).await;
+	let refused = shop.get("accounts", As::Bearer(&admin)).await;
+	refused.expect(403);
+	assert_eq!(refused.json()["error"], "insufficient_scope");
+	let (users, _) = shop.app.token(ana, &shop.org, &["users"], None).await;
+	let refused = shop
+		.post(
+			&format!("accounts/{bo}/sign-out"),
+			json!({}),
+			As::Bearer(&users),
+		)
+		.await;
 	refused.expect(403);
 	assert_eq!(refused.json()["error"], "person_required");
 	// The app was never asked.
@@ -390,6 +402,41 @@ async fn roles_decide_who_sees_and_who_changes() {
 		.await
 		.expect(404);
 	assert_eq!(shop.tenant.calls.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn an_api_token_with_the_users_scope_reads_them() {
+	let shop = Shop::open().await;
+	let ana = As::Session(&shop.ana);
+	let bo = shop.bo;
+	let (token, _) = shop
+		.app
+		.token(ana, &shop.org, &["users"], Some("notes"))
+		.await;
+	let token = As::Bearer(&token);
+
+	let found = shop.get("accounts?q=bo", token).await;
+	found.expect(200);
+	assert_eq!(found.json()[0]["id"], bo.to_string());
+	shop.get("summary", token).await.expect(200);
+	shop.get(&format!("accounts/{bo}"), token).await.expect(200);
+	assert_eq!(shop.tenant.calls.lock().unwrap().len(), 3);
+
+	// Every change is a person's, since it needs a recent sign-in.
+	for action in ["disable", "unlock", "sign-out", "delete", "impersonate"] {
+		let refused = shop
+			.post(
+				&format!("accounts/{bo}/{action}"),
+				json!({ "reason": "a script" }),
+				token,
+			)
+			.await;
+		refused.expect(403);
+		assert_eq!(refused.json()["error"], "person_required", "{action}");
+	}
+
+	assert_eq!(shop.tenant.calls.lock().unwrap().len(), 3);
+	assert!(shop.audited("user.disable").await.is_empty());
 }
 
 #[tokio::test]
