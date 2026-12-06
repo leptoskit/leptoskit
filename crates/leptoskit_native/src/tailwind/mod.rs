@@ -471,8 +471,7 @@ impl Tailwind {
 							| Declaration::Align(
 								AlignField::Items | AlignField::Content | AlignField::JustifyItems,
 								_
-							)
-							| Declaration::GridTracks(..)
+							) | Declaration::GridTracks(..)
 							| Declaration::GridAutoTrack(..)
 							| Declaration::GridAutoFlow(_)
 					)

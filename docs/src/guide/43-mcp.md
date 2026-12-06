@@ -39,24 +39,24 @@ scope_visibility = "filtered"
 
 By default, `[mcp].expose` is `"annotated"` so nothing is published to AI clients by accident. You can change the app-wide default in `leptoskit.toml` and still override individual operations with `#[mcp::tool]` or `#[mcp::hidden]`:
 
-| `expose` value | What becomes an MCP tool by default | Per-operation override |
-| --- | --- | --- |
-| `"annotated"` (default) | Only `#[api]` operations explicitly marked `#[mcp::tool]`, plus standalone `#[mcp::tool]` functions. | Add `#[mcp::tool]` to expose. |
-| `"scoped"` | Every `#[api(scope = ...)]` operation with declared scopes, plus standalone `#[mcp::tool]` functions. | Add `#[mcp::hidden]` to keep private; add `#[mcp::tool]` to customize or expose an unscoped operation. |
-| `"public"` | Every `#[api]` operation that is not excluded or marked `#[mcp::hidden]`. | Add `#[mcp::hidden]` or list the name in `[mcp].exclude`. |
+| `expose` value          | What becomes an MCP tool by default                                                                   | Per-operation override                                                                                 |
+| ----------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `"annotated"` (default) | Only `#[api]` operations explicitly marked `#[mcp::tool]`, plus standalone `#[mcp::tool]` functions.  | Add `#[mcp::tool]` to expose.                                                                          |
+| `"scoped"`              | Every `#[api(scope = ...)]` operation with declared scopes, plus standalone `#[mcp::tool]` functions. | Add `#[mcp::hidden]` to keep private; add `#[mcp::tool]` to customize or expose an unscoped operation. |
+| `"public"`              | Every `#[api]` operation that is not excluded or marked `#[mcp::hidden]`.                             | Add `#[mcp::hidden]` or list the name in `[mcp].exclude`.                                              |
 
 ### Authentication modes and Personal Access Tokens
 
 `[mcp].auth` selects how callers authenticate on `/mcp`:
 
-| `auth` value | Behavior |
-| --- | --- |
-| `"auto"` (default) | Requires `leptoskit_idp` OAuth 2.1 tokens whenever `[auth.idp]` is attached; otherwise runs unauthenticated (useful for local development or public read-only servers). |
-| `"idp"` | OAuth 2.1 access tokens issued by `leptoskit_idp` with RFC 9728 Protected Resource Metadata discovery and in-band `_meta["mcp/www_authenticate"]` step-up challenges. |
-| `"pat"` | Scoped Personal Access Tokens (`pat_…`) stored as SHA-256 hashes in the `mcp` database pack. |
-| `"idp_and_pat"` | Accepts both OAuth 2.1 tokens (for Claude, ChatGPT, Gemini, Cursor, VS Code) and scoped PATs (for xAI/Grok API, CI scripts, and headless agents) on the same `/mcp` endpoint. |
-| `"bearer"` | Delegates bearer token verification to your own `BearerVerifier` implementation. |
-| `"none"` | Allows unauthenticated access. |
+| `auth` value       | Behavior                                                                                                                                                                      |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `"auto"` (default) | Requires `leptoskit_idp` OAuth 2.1 tokens whenever `[auth.idp]` is attached; otherwise runs unauthenticated (useful for local development or public read-only servers).       |
+| `"idp"`            | OAuth 2.1 access tokens issued by `leptoskit_idp` with RFC 9728 Protected Resource Metadata discovery and in-band `_meta["mcp/www_authenticate"]` step-up challenges.         |
+| `"pat"`            | Scoped Personal Access Tokens (`pat_…`) stored as SHA-256 hashes in the `mcp` database pack.                                                                                  |
+| `"idp_and_pat"`    | Accepts both OAuth 2.1 tokens (for Claude, ChatGPT, Gemini, Cursor, VS Code) and scoped PATs (for xAI/Grok API, CI scripts, and headless agents) on the same `/mcp` endpoint. |
+| `"bearer"`         | Delegates bearer token verification to your own `BearerVerifier` implementation.                                                                                              |
+| `"none"`           | Allows unauthenticated access.                                                                                                                                                |
 
 When using PATs, register the `mcp` database pack next to `auth` and `idp`:
 
@@ -368,14 +368,14 @@ For Rust-side codegen extensions, implement `ProviderPlugin` and register it on 
 
 ## Platform notes
 
-| Platform | What works | Specific differences or limits |
-| --- | --- | --- |
-| **Server (Linux, macOS, Windows)** | Full Streamable HTTP `/mcp`, `stdio`, OAuth 2.1 + PATs, MRTR elicitations, MCP Tasks, MCP Apps, opt-in Events/SSE, and CLI codegen/doctor. | Run the server on a host reachable over HTTPS for remote AI clients (ChatGPT, Claude Web, Gemini, Grok). Local `http://localhost:3000/mcp` and `stdio` work for desktop/CLI clients on the same machine. |
-| **Web** | `ConnectAi`, `ConnectedAiApps`, `PersonalAccessTokens`, and downgradeable `Consent` screens render as DOM elements and talk to `/.well-known/mcp-connect.json`, `/mcp-tokens`, and `/oauth/*`. | Browser security blocks arbitrary `cursor://` / `vscode:` protocol opens unless the user confirms the OS prompt; copyable setup steps and endpoints always remain available. |
-| **macOS, Windows, Linux (native)** | All `leptoskit::mcp_ui` and `Consent` screens render as native widgets (AppKit, Win32, GTK 4). | Pass `on_copy` and `on_open_url` callbacks on `ConnectAi` to wire your host's clipboard and URL opener plugins; desktop deeplinks launch installed local editors directly. |
-| **iOS and Android** | All `leptoskit::mcp_ui` and `Consent` screens render as native mobile controls (UIKit, Android views). | Desktop editor deeplinks (`cursor://`, `vscode:`) do not open desktop IDEs on phones; users copy the endpoint URL or connect mobile/cloud AI apps through OAuth. |
-| **Terminal** | `ConnectAi`, `ConnectedAiApps`, `PersonalAccessTokens`, and `Consent` render in TUI layouts, and `leptoskit mcp` CLI commands work directly. | Protocol deeplinks cannot launch GUI editors in headless terminals; use `leptoskit mcp install` or copy the endpoint URL instead. |
-| **HarmonyOS (experimental)** | Shared `mcp_ui` screens use standard built-in widgets (`View`, `Text`, `Button`, `Radio`, `TextInput`). | Device-side OAuth redirect handoff and clipboard integration have not yet been validated on HarmonyOS hardware. |
-| **Wear OS / watchOS (experimental)** | Not targeted for MCP settings or OAuth consent flows. | Direct users to manage AI connections and Personal Access Tokens from your phone, desktop, or web app. |
+| Platform                             | What works                                                                                                                                                                                     | Specific differences or limits                                                                                                                                                                           |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Server (Linux, macOS, Windows)**   | Full Streamable HTTP `/mcp`, `stdio`, OAuth 2.1 + PATs, MRTR elicitations, MCP Tasks, MCP Apps, opt-in Events/SSE, and CLI codegen/doctor.                                                     | Run the server on a host reachable over HTTPS for remote AI clients (ChatGPT, Claude Web, Gemini, Grok). Local `http://localhost:3000/mcp` and `stdio` work for desktop/CLI clients on the same machine. |
+| **Web**                              | `ConnectAi`, `ConnectedAiApps`, `PersonalAccessTokens`, and downgradeable `Consent` screens render as DOM elements and talk to `/.well-known/mcp-connect.json`, `/mcp-tokens`, and `/oauth/*`. | Browser security blocks arbitrary `cursor://` / `vscode:` protocol opens unless the user confirms the OS prompt; copyable setup steps and endpoints always remain available.                             |
+| **macOS, Windows, Linux (native)**   | All `leptoskit::mcp_ui` and `Consent` screens render as native widgets (AppKit, Win32, GTK 4).                                                                                                 | Pass `on_copy` and `on_open_url` callbacks on `ConnectAi` to wire your host's clipboard and URL opener plugins; desktop deeplinks launch installed local editors directly.                               |
+| **iOS and Android**                  | All `leptoskit::mcp_ui` and `Consent` screens render as native mobile controls (UIKit, Android views).                                                                                         | Desktop editor deeplinks (`cursor://`, `vscode:`) do not open desktop IDEs on phones; users copy the endpoint URL or connect mobile/cloud AI apps through OAuth.                                         |
+| **Terminal**                         | `ConnectAi`, `ConnectedAiApps`, `PersonalAccessTokens`, and `Consent` render in TUI layouts, and `leptoskit mcp` CLI commands work directly.                                                   | Protocol deeplinks cannot launch GUI editors in headless terminals; use `leptoskit mcp install` or copy the endpoint URL instead.                                                                        |
+| **HarmonyOS (experimental)**         | Shared `mcp_ui` screens use standard built-in widgets (`View`, `Text`, `Button`, `Radio`, `TextInput`).                                                                                        | Device-side OAuth redirect handoff and clipboard integration have not yet been validated on HarmonyOS hardware.                                                                                          |
+| **Wear OS / watchOS (experimental)** | Not targeted for MCP settings or OAuth consent flows.                                                                                                                                          | Direct users to manage AI connections and Personal Access Tokens from your phone, desktop, or web app.                                                                                                   |
 
 See the complete working reference example in [`examples/mcp_budget`](https://github.com/leptoskit/leptoskit/tree/main/examples/mcp_budget) (and [Examples](../examples.md)).

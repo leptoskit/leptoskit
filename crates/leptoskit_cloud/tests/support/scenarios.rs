@@ -278,7 +278,9 @@ pub async fn tokens_are_never_stronger_than_their_maker(app: &App) {
 		.token(
 			As::Session(&ana),
 			&org,
-			&["read", "deploy", "manage", "publish", "billing", "admin", "users"],
+			&[
+				"read", "deploy", "manage", "publish", "billing", "admin", "users",
+			],
 			None,
 		)
 		.await;

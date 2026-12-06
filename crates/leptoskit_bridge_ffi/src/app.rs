@@ -307,16 +307,14 @@ impl App {
 		// Layout measures text with the platform's own fonts so the boxes it
 		// gives labels and buttons match what the native views draw.
 		#[cfg(target_os = "macos")]
-		let backend =
-			backend.with_text_measurer(Arc::new(leptoskit_appkit::AppKitTextMeasurer::new()));
+		let backend = backend.with_text_measurer(Arc::new(leptoskit_appkit::AppKitTextMeasurer::new()));
 		// The macOS, iOS and Android renderers present a `Modal` and a
 		// `Popover` in windows of their own, so they are told the real
 		// kinds. Every other host still draws them in place, as a `View`.
 		#[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
 		let backend = backend.presenting_overlays();
 		#[cfg(target_os = "ios")]
-		let backend =
-			backend.with_text_measurer(Arc::new(leptoskit_uikit::UIKitTextMeasurer::new()));
+		let backend = backend.with_text_measurer(Arc::new(leptoskit_uikit::UIKitTextMeasurer::new()));
 		#[cfg_attr(
 			not(all(feature = "devtools", not(target_arch = "wasm32"))),
 			expect(unused_mut, reason = "only DevTools observes the host's commits")
@@ -858,8 +856,7 @@ impl App {
 			|| matches!(
 				self.service,
 				Some(ServiceState::Deferred(_) | ServiceState::Failed)
-			)
-			|| !valid_viewport(width, height)
+			) || !valid_viewport(width, height)
 		{
 			self.fail("invalid viewport or application already started");
 

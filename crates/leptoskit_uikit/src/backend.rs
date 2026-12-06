@@ -1005,12 +1005,11 @@ fn apply_button_props(
 					UIAccessibilityTraitSelected
 				} else {
 					0
-				}
-				| if enabled {
-					0
-				} else {
-					UIAccessibilityTraitNotEnabled
-				}
+				} | if enabled {
+				0
+			} else {
+				UIAccessibilityTraitNotEnabled
+			}
 		};
 		button.setAccessibilityTraits(traits, mtm);
 		button.setAccessibilityValue(

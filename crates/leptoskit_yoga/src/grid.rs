@@ -415,8 +415,7 @@ impl Yoga {
 							external,
 						)
 						.width
-					})
-					+ item.margins.horizontal();
+					}) + item.margins.horizontal();
 			columns.contribute(item.col_start, item.col_span, contribution, gap);
 		}
 	}
@@ -551,16 +550,12 @@ impl Yoga {
 			sized.style.direction,
 		);
 		let x = inner_padding.left
-			+ area_x
-			+ sized.offset.width
-			+ lead_x
-			+ margins.left
+			+ area_x + sized.offset.width
+			+ lead_x + margins.left
 			+ relative.width;
 		let y = inner_padding.top
-			+ area_y
-			+ sized.offset.height
-			+ lead_y
-			+ margins.top
+			+ area_y + sized.offset.height
+			+ lead_y + margins.top
 			+ relative.height;
 		let layout = &mut self.nodes[item.node.index()].layout;
 		layout.order = index as u32;

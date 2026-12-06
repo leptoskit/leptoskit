@@ -58,6 +58,7 @@ directory = ".changeset"
 packages = [
 	"leptoskit_testing_library",
 	"leptoskit_yoga",
+	"leptoskit_gpu",
 	"leptoskit_canvas",
 	"leptoskit_3d",
 	"leptoskit_game",
@@ -193,6 +194,7 @@ packages = [
 	"leptoskit_codepush",
 	"leptoskit_wasm",
 	"leptoskit_axum",
+	"leptoskit_wire",
 	"leptoskit_rpc_codegen",
 	"leptoskit_rpc_macros",
 	"leptoskit_rpc",
@@ -290,6 +292,10 @@ type = "cargo"
 
 [package.leptoskit_yoga]
 path = "crates/leptoskit_yoga"
+type = "cargo"
+
+[package.leptoskit_gpu]
+path = "crates/leptoskit_gpu"
 type = "cargo"
 
 [package.leptoskit_canvas]
@@ -715,6 +721,10 @@ type = "cargo"
 
 [package.leptoskit_axum]
 path = "crates/leptoskit_axum"
+type = "cargo"
+
+[package.leptoskit_wire]
+path = "crates/leptoskit_wire"
 type = "cargo"
 
 [package.leptoskit_rpc_codegen]

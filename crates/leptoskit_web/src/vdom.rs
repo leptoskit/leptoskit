@@ -1757,9 +1757,8 @@ pub fn diff_node(old: &VNode, new: &VNode) -> Option<NodePatch> {
 			// in the same context: a parent that disables or hides its children
 			// changes what a memoized child shows.
 			if let (Some(ha), Some(hb)) = (a.memo_hash, b.memo_hash)
-				&& ha == hb
-				&& a.keepable.map(|keepable| keepable.inherited)
-					== b.keepable.map(|keepable| keepable.inherited)
+				&& ha == hb && a.keepable.map(|keepable| keepable.inherited)
+				== b.keepable.map(|keepable| keepable.inherited)
 			{
 				return None;
 			}

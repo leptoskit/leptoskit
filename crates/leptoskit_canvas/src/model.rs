@@ -846,15 +846,13 @@ impl BlendMode {
 		matches!(
 			self,
 			Self::SrcOver
-				| Self::Src
-				| Self::DstOver
+				| Self::Src | Self::DstOver
 				| Self::SrcIn
 				| Self::DstIn
 				| Self::SrcOut
 				| Self::DstOut
 				| Self::SrcAtop
-				| Self::Xor
-				| Self::Plus
+				| Self::Xor | Self::Plus
 		)
 	}
 
