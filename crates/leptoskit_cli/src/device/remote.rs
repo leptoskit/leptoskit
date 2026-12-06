@@ -2,6 +2,7 @@
 //! and `scan`.
 
 use anyhow::Result;
+use anyhow::bail;
 use clap::Subcommand;
 use leptoskit_testing::control::remote::REMOTE_DISCOVERY_TIMEOUT;
 use leptoskit_testing::control::remote::RemoteCheck;
@@ -126,7 +127,12 @@ fn run_list(json: bool) -> Result<()> {
 }
 
 fn run_remove(name: &str) -> Result<()> {
-	let config_path = config::default_path()?;
+	let Some(config_path) = config::optional_default_path() else {
+		bail!(
+			"unknown remote {name:?}; run `{} device remote list` to see configured remotes",
+			crate::cli::invoked_name()
+		);
+	};
 	let removed = config::remove_remote_from(&config_path, name)?;
 	println!("removed remote {:?} ({})", name, removed.url);
 	Ok(())
@@ -222,22 +228,21 @@ fn run_scan(add: bool, json: bool) -> Result<()> {
 	}
 
 	let mut results = scan::probe_candidates(&candidates);
-	if add {
+	if add && results.iter().any(scan::ScanResult::has_device_tool) {
 		let config_path = config::default_path()?;
-		let mut existing = config::load_config_from(&config_path)?;
 		for result in &mut results {
 			if !result.has_device_tool() {
 				continue;
 			}
-			if existing.remotes.contains_key(&result.suggested_name) {
-				continue;
-			}
 			let url = format!("ssh://{}", result.host);
-			if config::add_remote_to(&config_path, &result.suggested_name, &url, None, Vec::new())
-				.is_ok()
-			{
+			if config::add_remote_if_absent_to(
+				&config_path,
+				&result.suggested_name,
+				&url,
+				None,
+				Vec::new(),
+			)? {
 				result.added = true;
-				existing = config::load_config_from(&config_path)?;
 			}
 		}
 	}

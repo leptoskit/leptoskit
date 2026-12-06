@@ -120,7 +120,7 @@ leptoskit device screenshot --device SM02E4060324957
 leptoskit device logs --device SM02E4060324957 --tail 100
 ```
 
-When `--device` matches a device on only one machine, `leptoskit` picks that machine automatically. When the same id exists on more than one machine (such as `emulator-5554` or `host`), it lists those machines and asks for `--remote <name>`. Pass `--kind` alongside `--remote` to skip remote discovery altogether.
+When `--device` matches a device on only one machine and every configured remote answered, `leptoskit` picks that machine automatically. When the same id exists on more than one machine (such as `emulator-5554` or `host`), it lists those machines and asks for `--remote <name>` or `--local`. If any configured remote did not answer during discovery, a single match cannot prove uniqueness, so the command fails, names the remote(s) that did not answer and why, and asks you to pass `--remote <name>` or `--local`. Pass `--local` on any device command to target this machine only and skip remote discovery (conflicting with `--remote`), or pass `--kind` alongside `--remote` to skip remote discovery altogether.
 
 `leptoskit device list` queries local tools and every configured remote concurrently. Pass `--local` to skip remotes, or `--remote <name>` (repeatable) to query only those remotes alongside local devices. Unreachable remotes are printed after the table with the reason they did not answer rather than failing the whole listing.
 
@@ -166,14 +166,14 @@ Control documents, CLI target flags, and MCP calls refer to a remote only by its
 | `ssh://[user@]host[:port]` | Non-interactive SSH key login (`BatchMode=yes`) and the platform tools (`adb`, `xcrun`, `emulator`) | Simulators, iPhones, Android devices and emulators, AVDs, macOS/Linux desktop host, package uploads for `install_app`, and Appium steps |
 | `adb://host[:port]` (5037) | A reachable `adb` server over TCP and a local `adb` binary                                          | Android devices and emulators through `adb -H host -P port`; driver steps need an explicit `target.endpoint`                            |
 
-On `ssh://` remotes, driver steps open a local SSH port forward to the remote's `appium` address (`http://127.0.0.1:4723` by default) unless `target.endpoint` is set, and close it when the run ends. Screenshots, sources, and logs are always saved locally in the run's artifacts directory.
+On `ssh://` remotes, driver steps open a local SSH port forward to the remote's `appium` address (`http://127.0.0.1:4723` by default; `remotes.<name>.appium` only accepts `http://`) unless `target.endpoint` is set, and close it when the run ends. An explicit `target.endpoint` (or `--endpoint`) is used **exactly as given** even when the target names a remote, without opening an SSH tunnel — so it must be an address reachable from this machine that reaches the Appium server on that remote (for example, a direct `https://` Appium server). Screenshots, sources, and logs are always saved locally in the run's artifacts directory.
 
 Current limits for remotes:
 
 - **Remote Windows machines** are not supported.
 - **Remote browsers** are not listed or spawned through remotes; pass `--endpoint` (or `target.endpoint`) to drive a remote WebDriver server instead.
 - **Remote Linux pointer injection and binary launch**: `inject_tap`, `inject_long_press`, `inject_pan` (which use `xdotool`), and `open_app` cannot drive a remote Linux desktop without a display session; use a UI driver session instead.
-- **`adb://` remotes** handle Android devices only — they do not list or control iOS simulators, physical iPhones, AVDs, or desktop hosts, and cannot start emulators.
+- **`adb://` remotes** handle Android devices only — they do not list or control iOS simulators, physical iPhones, AVDs, or desktop hosts, and cannot start or shut down emulators (use an `ssh://` remote for emulator lifecycle commands).
 
 ## Agents: MCP
 

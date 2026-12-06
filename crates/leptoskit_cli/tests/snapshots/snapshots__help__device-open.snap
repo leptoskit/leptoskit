@@ -28,6 +28,9 @@ Options:
       --remote <REMOTE>
           Configured remote machine name; omit to infer from `--device` or target locally
 
+      --local
+          Target this machine only and skip remote discovery
+
       --app <APP>
           The app a session launches or attaches to: an installed identity, a path containing a separator, or `desktop` for the whole Windows or Linux screen
 

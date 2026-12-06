@@ -6,8 +6,12 @@
 
 use std::path::PathBuf;
 use std::process::Child;
+use std::process::ChildStdin;
 use std::process::Command;
 use std::process::Stdio;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::time::Duration;
 use std::time::Instant;
@@ -91,7 +95,8 @@ pub fn run_feeding_then(
 	)
 }
 
-/// Runs `command`, optionally writing standard input in one or two parts.
+/// Runs `command`, optionally writing standard input in one or two parts on a
+/// background feeder thread so a stalled reader never blocks past `timeout`.
 fn feed(
 	command: &mut Command,
 	timeout: Duration,
@@ -109,36 +114,22 @@ fn feed(
 	let name = command.get_program().to_string_lossy().into_owned();
 	let started = Instant::now();
 	let mut child = spawn(command, &name)?;
-	if let Some(bytes) = input
-		&& let Some(mut pipe) = child.stdin.take()
-	{
-		use std::io::Write;
-		let _ = pipe.write_all(bytes);
-		let _ = pipe.flush();
-		if let Some((pause, second)) = then {
-			let pause_started = Instant::now();
-			while pause_started.elapsed() < pause {
-				if started.elapsed() >= timeout {
-					let _ = terminate(&mut child);
-					let _ = child.wait();
-					return Err(Error::Tool {
-						name,
-						detail: format!("exceeded {} seconds", timeout.as_secs()),
-					});
-				}
-				if matches!(child.try_wait(), Ok(Some(_))) {
-					break;
-				}
-				let left = pause.saturating_sub(pause_started.elapsed());
-				std::thread::sleep(Duration::from_millis(20).min(left));
-			}
-			let _ = pipe.write_all(second);
-			let _ = pipe.flush();
-		}
-	}
 	let (receiver, readers) = read_pipes(&mut child);
+	let stop_feeding = Arc::new(AtomicBool::new(false));
+	if let Some(bytes) = input
+		&& let Some(pipe) = child.stdin.take()
+	{
+		spawn_stdin_feeder(
+			pipe,
+			bytes.to_vec(),
+			then.map(|(pause, second)| (pause, second.to_vec())),
+			Arc::clone(&stop_feeding),
+		);
+	}
+
 	let left = timeout.saturating_sub(started.elapsed());
 	let timed_out = wait(&mut child, left, &name);
+	stop_feeding.store(true, Ordering::Relaxed);
 
 	// Reap the child in either case. After a kill this also lets the tool's
 	// own pipe ends close, so the readers usually finish inside the grace.
@@ -158,6 +149,48 @@ fn feed(
 		raw,
 		code,
 	})
+}
+
+/// Feeds standard input from its own thread so writes larger than the OS pipe
+/// buffer cannot block the timeout loop on a stalled child.
+fn spawn_stdin_feeder(
+	mut pipe: ChildStdin,
+	first: Vec<u8>,
+	then: Option<(Duration, Vec<u8>)>,
+	stop: Arc<AtomicBool>,
+) {
+	std::thread::spawn(move || {
+		if !write_chunks(&mut pipe, &first, &stop) {
+			return;
+		}
+		if let Some((pause, second)) = then {
+			let pause_started = Instant::now();
+			while pause_started.elapsed() < pause {
+				if stop.load(Ordering::Relaxed) {
+					return;
+				}
+				let left = pause.saturating_sub(pause_started.elapsed());
+				std::thread::sleep(Duration::from_millis(20).min(left));
+			}
+			if !stop.load(Ordering::Relaxed) {
+				let _ = write_chunks(&mut pipe, &second, &stop);
+			}
+		}
+	});
+}
+
+fn write_chunks(pipe: &mut ChildStdin, bytes: &[u8], stop: &AtomicBool) -> bool {
+	use std::io::Write as _;
+
+	for chunk in bytes.chunks(16 * 1024) {
+		if stop.load(Ordering::Relaxed) {
+			return false;
+		}
+		if pipe.write_all(chunk).is_err() {
+			return false;
+		}
+	}
+	pipe.flush().is_ok()
 }
 
 /// Which pipe a reader is on.
@@ -410,6 +443,13 @@ pub fn adb_command(remote: Option<&Remote>, serial: &str, args: &[&str]) -> Resu
 		}
 		Some(remote) => match &remote.transport {
 			Transport::AdbServer { .. } => {
+				if args.first() == Some(&"emu") {
+					return Err(Error::Configuration(format!(
+						"`adb emu` connects to the local emulator console rather than the remote \
+						 adb server; use an ssh:// remote instead of adb:// remote {:?}",
+						remote.name
+					)));
+				}
 				let mut command = adb_server_command(remote)?;
 				command.args(["-s", serial]).args(args);
 				Ok(command)
@@ -551,7 +591,7 @@ fn devicectl_list_command(json_path: &std::path::Path) -> Command {
 /// A private path for one `devicectl` listing.
 fn devicectl_listing_path() -> PathBuf {
 	static LISTINGS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-	let listing = LISTINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+	let listing = LISTINGS.fetch_add(1, Ordering::Relaxed);
 	let nanos = std::time::SystemTime::now()
 		.duration_since(std::time::UNIX_EPOCH)
 		.map_or(0, |duration| duration.as_nanos());
@@ -587,6 +627,21 @@ pub fn simulator_list_on(remote: Option<&Remote>, timeout: Duration) -> Option<S
 	list(command, timeout)
 }
 
+/// Builds the remote POSIX script that captures `xcrun devicectl list devices`
+/// JSON into a temporary file, streams it back on stdout, and cleans it up on
+/// exit or hang-up.
+pub(crate) fn devicectl_list_script(extra_paths: &[String]) -> String {
+	format!(
+		"{}\
+		tmpbase=\"${{TMPDIR:-/tmp}}\"\n\
+		case \"$tmpbase\" in -*) tmpbase=\"./$tmpbase\" ;; esac\n\
+		tmp=$(mktemp -- \"$tmpbase/leptoskit-devicectl.XXXXXX\") || exit 1\n\
+		trap 'rm -f -- \"$tmp\"' EXIT HUP INT TERM\n\
+		xcrun devicectl list devices --json-output \"$tmp\" >/dev/null && cat -- \"$tmp\"\n",
+		remote::path_preamble(extra_paths)
+	)
+}
+
 /// Reads `xcrun devicectl list devices --json-output <file>` on `remote` (or
 /// locally when `None`), streaming the remote temporary file back over stdout
 /// and removing it afterwards.
@@ -597,13 +652,7 @@ pub fn iphone_list_on(remote: Option<&Remote>, timeout: Duration) -> Option<Stri
 	if !remote.is_ssh() {
 		return None;
 	}
-	let script = format!(
-		"{}\
-		tmp=$(mktemp \"${{TMPDIR:-/tmp}}/leptoskit-devicectl.XXXXXX\") || exit 1\n\
-		trap 'rm -f \"$tmp\"' EXIT\n\
-		xcrun devicectl list devices --json-output \"$tmp\" >/dev/null && cat \"$tmp\"\n",
-		remote::path_preamble(&remote.path)
-	);
+	let script = devicectl_list_script(&remote.path);
 	let command = remote::ssh_command(remote, &script).ok()?;
 	list(command, timeout).filter(|body| !body.trim().is_empty())
 }
@@ -824,6 +873,40 @@ mod tests {
 
 		assert!(simctl_command(Some(&remote), &["list"], &[]).is_err());
 		assert!(devicectl_command(Some(&remote), &["list"]).is_err());
+		// `adb emu` connects to local loopback console regardless of -H/-P.
+		let emu_err = adb_command(Some(&remote), "emulator-5554", &["emu", "kill"]).unwrap_err();
+		assert!(emu_err.to_string().contains("ssh://"), "{emu_err}");
+		assert!(adb_command(Some(&remote), "emulator-5554", &["emu", "avd", "name"]).is_err());
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn stalled_stdin_upload_times_out_and_reaps_child() {
+		// 2 MiB exceeds the OS pipe buffer (~64 KiB on Linux), so a synchronous
+		// write_all before the deadline would hang until `sleep 30` exits.
+		let payload = vec![b'x'; 2 * 1024 * 1024];
+		let mut command = Command::new("sh");
+		command.args(["-c", "sleep 30"]);
+		let started = Instant::now();
+		let err =
+			run_feeding(&mut command, Duration::from_millis(300), Some(&payload)).unwrap_err();
+		assert!(err.to_string().contains("exceeded"), "{err}");
+		assert!(
+			started.elapsed() < Duration::from_secs(3),
+			"stalled upload should fail promptly, took {:?}",
+			started.elapsed()
+		);
+	}
+
+	#[test]
+	fn devicectl_list_script_traps_hup_and_guards_options() {
+		let script = devicectl_list_script(&[]);
+		assert!(
+			script.contains("trap 'rm -f -- \"$tmp\"' EXIT HUP INT TERM"),
+			"{script}"
+		);
+		assert!(script.contains("mktemp -- "), "{script}");
+		assert!(script.contains("cat -- \"$tmp\""), "{script}");
 	}
 
 	#[test]

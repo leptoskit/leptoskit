@@ -39,6 +39,16 @@ pub struct RemoteEntry {
 	pub path: Vec<String>,
 }
 
+/// Returns `$XDG_CONFIG_HOME/leptoskit/devices.toml` when either
+/// `XDG_CONFIG_HOME` or `HOME` is set, or [`None`] when neither is set.
+pub fn optional_default_path() -> Option<PathBuf> {
+	path_from(
+		std::env::var_os("XDG_CONFIG_HOME"),
+		std::env::var_os("HOME"),
+	)
+	.ok()
+}
+
 /// Returns `$XDG_CONFIG_HOME/leptoskit/devices.toml`, falling back to
 /// `$HOME/.config/leptoskit/devices.toml`.
 pub fn default_path() -> Result<PathBuf> {
@@ -66,9 +76,24 @@ pub fn path_from(
 }
 
 /// Loads all configured remotes from the default user config file. Returns an
-/// empty list when the file does not exist yet.
+/// empty list when the file does not exist yet or when neither `HOME` nor
+/// `XDG_CONFIG_HOME` is set.
 pub fn load_remotes() -> Result<Vec<Remote>> {
-	let path = default_path()?;
+	load_remotes_with_env(
+		std::env::var_os("XDG_CONFIG_HOME"),
+		std::env::var_os("HOME"),
+	)
+}
+
+/// Loads all configured remotes from explicit `XDG_CONFIG_HOME` and `HOME`
+/// values, returning an empty list when neither is set.
+pub fn load_remotes_with_env(
+	xdg_config_home: Option<std::ffi::OsString>,
+	home: Option<std::ffi::OsString>,
+) -> Result<Vec<Remote>> {
+	let Ok(path) = path_from(xdg_config_home, home) else {
+		return Ok(Vec::new());
+	};
 	load_remotes_from(&path)
 }
 
@@ -106,6 +131,26 @@ pub fn remotes_from_config(config: &DevicesConfig) -> Result<Vec<Remote>> {
 	Ok(remotes)
 }
 
+/// Acquires an exclusive advisory lock on a sibling `.lock` file next to
+/// `path`, creating parent directories as needed.
+fn lock_config_file(path: &Path) -> Result<std::fs::File> {
+	let parent = path
+		.parent()
+		.context("remote configuration file needs a parent directory")?;
+	std::fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
+	let lock_path = path.with_extension("toml.lock");
+	let file = std::fs::OpenOptions::new()
+		.create(true)
+		.read(true)
+		.write(true)
+		.truncate(false)
+		.open(&lock_path)
+		.with_context(|| format!("opening lock file {}", lock_path.display()))?;
+	file.lock()
+		.with_context(|| format!("locking {}", lock_path.display()))?;
+	Ok(file)
+}
+
 /// Atomically saves `config` to `path`, creating parent directories as needed.
 pub fn save_config_to(path: &Path, config: &DevicesConfig) -> Result<()> {
 	let parent = path
@@ -131,6 +176,7 @@ pub fn add_remote_to(
 	extra_paths: Vec<String>,
 ) -> Result<Remote> {
 	let remote = Remote::new(name, url, appium, extra_paths)?;
+	let _lock = lock_config_file(path)?;
 	let mut config = load_config_from(path)?;
 	if config.remotes.contains_key(name) {
 		bail!(
@@ -152,9 +198,38 @@ pub fn add_remote_to(
 	Ok(remote)
 }
 
+/// Adds a validated remote to `path` under the exclusive config lock when its
+/// name is not already registered, returning `Ok(true)` if added or `Ok(false)`
+/// if it already existed.
+pub fn add_remote_if_absent_to(
+	path: &Path,
+	name: &str,
+	url: &str,
+	appium: Option<&str>,
+	extra_paths: Vec<String>,
+) -> Result<bool> {
+	let remote = Remote::new(name, url, appium, extra_paths)?;
+	let _lock = lock_config_file(path)?;
+	let mut config = load_config_from(path)?;
+	if config.remotes.contains_key(name) {
+		return Ok(false);
+	}
+	config.remotes.insert(
+		remote.name.clone(),
+		RemoteEntry {
+			url: remote.url(),
+			appium: appium.map(str::to_owned),
+			path: remote.path.clone(),
+		},
+	);
+	save_config_to(path, &config)?;
+	Ok(true)
+}
+
 /// Removes a remote by name from `path`, failing if it does not exist.
 pub fn remove_remote_from(path: &Path, name: &str) -> Result<RemoteEntry> {
 	validate_name(name)?;
+	let _lock = lock_config_file(path)?;
 	let mut config = load_config_from(path)?;
 	let removed = config.remotes.remove(name).with_context(|| {
 		format!(
@@ -260,5 +335,72 @@ mod tests {
 		assert_eq!(after.len(), 1);
 		assert_eq!(after[0].name, "farm");
 		assert!(remove_remote_from(&path, "studio").is_err());
+	}
+
+	#[test]
+	fn missing_home_and_xdg_loads_empty_remotes_without_failing() {
+		assert_eq!(load_remotes_with_env(None, None).unwrap(), Vec::new());
+		assert!(path_from(None, None).is_err());
+	}
+
+	#[test]
+	fn https_appium_is_rejected_at_add_and_at_config_load() {
+		let temp = tempfile::tempdir().unwrap();
+		let path = path_from(Some(temp.path().as_os_str().to_owned()), None).unwrap();
+
+		let add_err = add_remote_to(
+			&path,
+			"studio",
+			"ssh://macbookpro",
+			Some("https://127.0.0.1:4723"),
+			vec![],
+		)
+		.unwrap_err();
+		assert!(
+			add_err.to_string().contains("target.endpoint"),
+			"{add_err:#}"
+		);
+
+		// Also reject when written directly into devices.toml.
+		std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+		std::fs::write(
+			&path,
+			"[remotes.studio]\nurl = \"ssh://macbookpro\"\nappium = \"https://macbookpro:4723\"\n",
+		)
+		.unwrap();
+		let load_err = load_remotes_from(&path).unwrap_err();
+		assert!(
+			format!("{load_err:#}").contains("target.endpoint"),
+			"{load_err:#}"
+		);
+	}
+
+	#[test]
+	fn concurrent_remote_adds_do_not_lose_entries() {
+		let temp = tempfile::tempdir().unwrap();
+		let path = path_from(Some(temp.path().as_os_str().to_owned()), None).unwrap();
+		let barrier = std::sync::Arc::new(std::sync::Barrier::new(4));
+
+		std::thread::scope(|scope| {
+			for index in 0..4 {
+				let path = path.clone();
+				let barrier = std::sync::Arc::clone(&barrier);
+				scope.spawn(move || {
+					barrier.wait();
+					add_remote_to(
+						&path,
+						&format!("box-{index}"),
+						&format!("ssh://host-{index}"),
+						None,
+						vec![],
+					)
+					.unwrap();
+				});
+			}
+		});
+
+		let loaded = load_remotes_from(&path).unwrap();
+		let names: Vec<&str> = loaded.iter().map(|r| r.name.as_str()).collect();
+		assert_eq!(names, ["box-0", "box-1", "box-2", "box-3"]);
 	}
 }
