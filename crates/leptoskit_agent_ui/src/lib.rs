@@ -112,6 +112,8 @@ pub struct Limits {
 	pub formula_fuel: usize,
 	/// The most items in a list.
 	pub max_list: usize,
+	/// The most bytes the values one formula builds may take, in total.
+	pub max_formula_bytes: usize,
 	/// The largest value an input may hold, in bytes.
 	pub max_value_bytes: usize,
 	/// The most points a chart draws, across its series.
@@ -127,6 +129,7 @@ impl Default for Limits {
 			max_variables: 128,
 			formula_fuel: 20_000,
 			max_list: 1000,
+			max_formula_bytes: 64 * 1024,
 			max_value_bytes: 4096,
 			max_chart_points: 500,
 		}
@@ -240,7 +243,11 @@ pub(crate) struct Inner {
 
 impl Inner {
 	pub(crate) const fn budget(&self) -> Budget {
-		Budget::new(self.limits.formula_fuel, self.limits.max_list)
+		Budget::new(
+			self.limits.formula_fuel,
+			self.limits.max_list,
+			self.limits.max_formula_bytes,
+		)
 	}
 }
 
