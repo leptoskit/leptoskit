@@ -164,6 +164,15 @@ impl Buffer {
 		bg: TuiColor,
 		attrs: Attributes,
 	) {
+		// Widget text is data, never commands: a control character would
+		// leave through the differ as a raw byte and assemble escape
+		// sequences with its neighbors. The cell keeps whatever was painted
+		// under it; measurement counts no cell for the glyph, so nothing
+		// after it shifts.
+		if symbol.is_control() {
+			return;
+		}
+
 		let index = match (u16::try_from(col), u16::try_from(row)) {
 			(Ok(col), Ok(row)) if col < self.width && row < self.height => {
 				usize::from(row) * usize::from(self.width) + usize::from(col)
