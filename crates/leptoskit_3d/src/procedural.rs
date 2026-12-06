@@ -666,6 +666,64 @@ impl Asset {
 		Self::from_mesh_data("torus", &positions, &normals, &uvs, &indices, material)
 	}
 
+	/// Generates an RGBA-textured vertical quad in the XY plane facing `+Z`
+	/// (`[-width/2, width/2] × [-height/2, height/2]`), with `(0, 0)` at top-left
+	/// and `(1, 1)` at bottom-right — ideal for world-space VR/AR UI panels,
+	/// diegetic screens, and billboards.
+	#[must_use]
+	pub fn textured_quad(
+		width: f32,
+		height: f32,
+		tex_width: u32,
+		tex_height: u32,
+		rgba: Vec<u8>,
+		unlit: bool,
+	) -> Self {
+		let half_w = width.max(1.0e-4) * 0.5;
+		let half_h = height.max(1.0e-4) * 0.5;
+		let positions = [
+			Vec3::new(-half_w, -half_h, 0.0),
+			Vec3::new(half_w, -half_h, 0.0),
+			Vec3::new(half_w, half_h, 0.0),
+			Vec3::new(-half_w, half_h, 0.0),
+		];
+		let normals = [Vec3::Z; 4];
+		let uvs = [
+			Vec2::new(0.0, 1.0),
+			Vec2::new(1.0, 1.0),
+			Vec2::new(1.0, 0.0),
+			Vec2::new(0.0, 0.0),
+		];
+		let indices = [0_u32, 1, 2, 0, 2, 3];
+		let mat = ProceduralMaterial::new()
+			.base_color([1.0, 1.0, 1.0, 1.0])
+			.double_sided(true)
+			.unlit(unlit)
+			.alpha_blend();
+		let mut asset =
+			Self::from_mesh_data("textured_quad", &positions, &normals, &uvs, &indices, mat);
+		let expected = (tex_width as usize)
+			.saturating_mul(tex_height as usize)
+			.saturating_mul(4);
+		let (img_w, img_h, pixels) = if tex_width > 0 && tex_height > 0 && rgba.len() == expected {
+			(tex_width, tex_height, rgba)
+		} else {
+			(1, 1, vec![255, 255, 255, 255])
+		};
+		asset.images.push(crate::asset::Image {
+			width: img_w,
+			height: img_h,
+			pixels,
+			ktx2: None,
+		});
+		asset.materials[0].base_color_texture = Some(crate::asset::TextureRef {
+			image: 0,
+			sampler: crate::asset::SamplerDesc::default(),
+			tex_coord: 0,
+		});
+		asset
+	}
+
 	/// Projects a [`ProjectedDecal`] oriented box onto `target`'s triangles using
 	/// Sutherland-Hodgman 6-plane clipping, generating a conformant surface decal
 	/// [`Asset`] with `[0, 1]²` projected UVs and normal depth bias.

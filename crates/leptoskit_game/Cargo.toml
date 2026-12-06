@@ -14,6 +14,7 @@ description = "A high-performance 3D and 2D game engine for leptoskit: archetype
 
 [dependencies]
 glam = { workspace = true }
+leptoskit_3d = { workspace = true, features = ["renderer"] }
 leptoskit_canvas = { workspace = true, features = ["renderer"] }
 leptoskit_native = { workspace = true }
 leptoskit_yoga = { workspace = true }

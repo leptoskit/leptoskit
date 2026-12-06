@@ -361,6 +361,24 @@ impl World {
 		self.ecs.par_for_each_chunk_2::<A, B>(f);
 	}
 
+	/// Returns a thread-safe (`Send + Sync`) immutable ECS view over entities
+	/// and components.
+	#[inline]
+	#[must_use]
+	pub const fn ecs_read_view(&self) -> crate::ecs::EcsReadView<'_> {
+		crate::ecs::EcsReadView::new(&self.ecs)
+	}
+
+	#[inline]
+	pub(crate) const fn ecs_ref(&self) -> &EcsStore {
+		&self.ecs
+	}
+
+	#[inline]
+	pub(crate) fn ecs_mut(&mut self) -> &mut EcsStore {
+		&mut self.ecs
+	}
+
 	// -------------------------------------------------------------------------
 	// Deferred Commands
 	// -------------------------------------------------------------------------

@@ -590,4 +590,136 @@ impl EcsStore {
 	pub fn component_type_count(&self) -> usize {
 		self.registry.len()
 	}
+
+	/// Extracts all columns of component `type_id` across non-empty archetypes
+	/// for exclusive concurrent mutation inside a parallel schedule wave,
+	/// swapping zero-size [`EmptyColumn`](column::EmptyColumn) sentinels into
+	/// their slots.
+	pub(crate) fn extract_columns_by_type(
+		&mut self,
+		type_id: std::any::TypeId,
+	) -> Vec<ExtractedColumn> {
+		let Some(comp_id) = self.registry.id_of_type_id(type_id) else {
+			return Vec::new();
+		};
+		let mut out = Vec::new();
+		for (arch_idx, arch) in self.archetypes.as_mut_slice().iter_mut().enumerate() {
+			if arch.is_empty() {
+				continue;
+			}
+			if let Some(col_idx) = arch.column_index(comp_id) {
+				let col =
+					std::mem::replace(&mut arch.columns[col_idx], Box::new(column::EmptyColumn));
+				out.push(ExtractedColumn {
+					arch_idx,
+					col_idx,
+					column: col,
+				});
+			}
+		}
+		out
+	}
+
+	/// Restores previously extracted columns back into their exact archetype slots.
+	pub(crate) fn restore_columns(&mut self, extracted: Vec<ExtractedColumn>) {
+		let slice = self.archetypes.as_mut_slice();
+		for item in extracted {
+			slice[item.arch_idx].columns[item.col_idx] = item.column;
+		}
+	}
+}
+
+/// Temporarily extracted archetype column owned exclusively by one parallel
+/// system during a conflict-free [`Schedule`] wave.
+pub(crate) struct ExtractedColumn {
+	pub arch_idx: usize,
+	pub col_idx: usize,
+	pub column: Box<dyn column::Column>,
+}
+
+/// Thread-safe (`Send + Sync`) immutable view over the ECS store passed to
+/// concurrent systems executing in the same conflict-free [`Schedule`] wave.
+#[derive(Clone, Copy)]
+pub struct EcsReadView<'a> {
+	pub(crate) store: &'a EcsStore,
+}
+
+const _: () = {
+	const fn assert_send_sync<T: Send + Sync>() {}
+	assert_send_sync::<EcsReadView<'static>>();
+};
+
+impl<'a> EcsReadView<'a> {
+	#[inline]
+	pub(crate) const fn new(store: &'a EcsStore) -> Self {
+		Self { store }
+	}
+
+	/// Number of live entities in the world.
+	#[inline]
+	#[must_use]
+	pub fn entity_count(&self) -> usize {
+		self.store.entities.len()
+	}
+
+	/// Returns whether `entity` is currently alive.
+	#[inline]
+	#[must_use]
+	pub fn is_alive(&self, entity: Entity) -> bool {
+		self.store.entities.is_alive(entity)
+	}
+
+	/// Borrows component `T` on `entity` in O(1).
+	#[inline]
+	#[must_use]
+	pub fn get_component<T: Component>(&self, entity: Entity) -> Option<&'a T> {
+		self.store.get_component(entity)
+	}
+
+	/// Returns whether `entity` currently holds component `T`.
+	#[inline]
+	#[must_use]
+	pub fn has_component<T: Component>(&self, entity: Entity) -> bool {
+		self.store.has_component::<T>(entity)
+	}
+
+	/// Looks up an entity by its unique name in O(1).
+	#[inline]
+	#[must_use]
+	pub fn named(&self, name: &str) -> Option<Entity> {
+		self.store.named(name)
+	}
+
+	/// Returns all live entities in `group`.
+	#[inline]
+	#[must_use]
+	pub fn group(&self, group: &str) -> &'a [Entity] {
+		self.store.group(group)
+	}
+
+	/// Visits every entity matching read-only query `Q`.
+	#[inline]
+	pub fn for_each_read<Q: ReadQuery>(&self, f: impl FnMut(Q::Item<'_>)) {
+		self.store.for_each_read::<Q, ()>(0, f);
+	}
+
+	/// Visits every entity matching read-only query `Q` and filter `F` since
+	/// `since_tick`.
+	#[inline]
+	pub fn for_each_read_filtered<Q: ReadQuery, F: QueryFilter>(
+		&self,
+		since_tick: u32,
+		f: impl FnMut(Q::Item<'_>),
+	) {
+		self.store.for_each_read::<Q, F>(since_tick, f);
+	}
+
+	/// Borrows immutable component slice `T` inside archetype `arch_idx`, if present.
+	#[inline]
+	pub(crate) fn archetype_slice<T: Component>(self, arch_idx: usize) -> Option<&'a [T]> {
+		let comp_id = self.store.registry.id_of::<T>()?;
+		let arch = self.store.archetypes.as_slice().get(arch_idx)?;
+		let col_idx = arch.column_index(comp_id)?;
+		Some(arch.column_slice::<T>(col_idx))
+	}
 }

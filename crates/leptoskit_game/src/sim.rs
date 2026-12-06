@@ -30,13 +30,13 @@ pub fn clear_posts() {
 	INBOX.with(|inbox| inbox.borrow_mut().clear());
 }
 
-fn drain_posts() -> Vec<String> {
+pub(crate) fn drain_posts() -> Vec<String> {
 	INBOX.with(|inbox| std::mem::take(&mut *inbox.borrow_mut()))
 }
 
 /// What a tick can read: held and newly pressed actions, and messages posted
 /// since the last tick.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Input {
 	held: BTreeSet<String>,
 	pressed: BTreeSet<String>,
@@ -57,6 +57,23 @@ impl Input {
 	/// Messages posted since the previous tick, in arrival order.
 	pub fn messages(&self) -> &[String] {
 		&self.messages
+	}
+
+	#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+	pub(crate) fn set_held(&mut self, actions: &[String]) {
+		let desired: BTreeSet<String> = actions.iter().cloned().collect();
+		for action in &desired {
+			if self.held.insert(action.clone()) {
+				self.pressed.insert(action.clone());
+			}
+		}
+		self.held.retain(|action| desired.contains(action));
+		self.pressed.retain(|action| self.held.contains(action));
+	}
+
+	#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+	pub(crate) fn set_messages(&mut self, messages: Vec<String>) {
+		self.messages = messages;
 	}
 }
 
