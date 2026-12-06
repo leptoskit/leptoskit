@@ -1,0 +1,25 @@
+[workspace]
+
+[package]
+name = "leptoskit_wire_wasm"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Universal wasm32-unknown-unknown LKW v1 binary wire codec bundle."
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+default = []
+deflate = ["leptoskit_wire/deflate"]
+
+[dependencies]
+leptoskit_wire = { path = "../../crates/leptoskit_wire", default-features = false }
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

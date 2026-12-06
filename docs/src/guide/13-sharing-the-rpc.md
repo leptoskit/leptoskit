@@ -747,11 +747,23 @@ The generated clients reproduce what leptos's own codecs do, per function:
 - `#[server(input = GetUrl)]` sends `GET` with the same encoding in the query string, and `DeleteUrl` sends `DELETE` the same way;
 - `PatchUrl` and `PutUrl` send `PATCH` and `PUT` with the form-urlencoded body, and `PatchJson` and `PutJson` with a JSON body;
 - `#[server(input = Json)]` sends `POST` with a JSON body, absent optional arguments omitted so the server's `#[server(default)]` applies;
-- queries and mutations always send `POST /api/<name>` with a JSON body, and a mutation may carry an `Idempotency-Key` header. The spec marks them with `kind`, and the OpenAPI document with `x-leptoskit-kind`;
-- responses are JSON; errors are the `text/plain` `Kind|message` body above;
+- queries and mutations send `POST /rpc/<name>` (also mounted on `/api/<name>` for JSON) with either a JSON body or, when binary wire is enabled, an LKW v1 columnar binary body (`application/vnd.leptoskit.wire.v1`), and a mutation may carry an `Idempotency-Key` header. The spec marks them with `kind`, and the OpenAPI document with `x-leptoskit-kind`;
+- responses match the negotiated transport (`application/json` or `application/vnd.leptoskit.wire.v1`); errors are the `text/plain` `Kind|message` body above;
 - the live side speaks the app's own socket protocol, `leptoskit.live.v1.json`, at the spec's live path (`/live` unless the server nests it elsewhere), and the AsyncAPI document describes its subscriptions, mutations, and channels.
 
 Because the schemas come from `schemars`, `serde` attributes — `rename_all`, `tag`, `default`, `skip` — are already reflected in the generated types; the clients do not guess.
+
+### Binary wire in generated clients
+
+Every generated client — TypeScript, Python (`Client` and `AsyncClient`), Go, Dart, and Rust — includes a built-in LKW v1 binary codec with zero extra runtime dependencies for the non-Rust targets. Once `[rpc] transports = ["json", "wire"]` is enabled on the server, callers can opt into binary wire per client while JSON callers keep working on the same routes:
+
+- **TypeScript:** `new Client({ serverUrl: "https://api.todos.example", transport: "wire" })`
+- **Python:** `Client("https://api.todos.example", transport="wire")` (and `AsyncClient(..., transport="wire")`)
+- **Go:** `&todos.Client{ServerURL: "https://api.todos.example", Transport: todos.TransportWire}`
+- **Dart / Flutter:** `Client(serverUrl: 'https://api.todos.example', transport: WireTransport.wire)`
+- **Rust:** `Client::with_server_url("https://api.todos.example").with_wire()`
+
+Setting `default_transport = "wire"` in `leptoskit.toml` makes `"wire"` the default constructor transport when `leptoskit rpc generate` runs, so callers do not need to pass the option explicitly. See [RPC wire](../rpc/wire.md) for compression modes and platform behavior.
 
 ## Checking compatibility
 
