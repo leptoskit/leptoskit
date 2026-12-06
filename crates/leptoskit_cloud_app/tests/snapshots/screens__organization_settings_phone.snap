@@ -62,19 +62,19 @@ view text=None label=None value=None frame=(0.0,0.0,400.0,1600.0) visible=true e
               view text=None label=None value=None frame=(16.0,73.0,368.0,3056.6) visible=true enabled=true
                 view text=None label=None value=None frame=(41.0,98.0,318.0,137.0) visible=true enabled=true
                   view text=None label=None value=None frame=(41.0,98.0,318.0,77.0) visible=true enabled=true
-                    text text=Some("Organization") label=None value=None frame=(41.0,98.0,318.0,25.0) visible=true enabled=true
+                    text text=Some("Organisation") label=None value=None frame=(41.0,98.0,318.0,25.0) visible=true enabled=true
                     view text=None label=None value=None frame=(41.0,127.0,318.0,48.0) visible=true enabled=true
                       view text=None label=None value=None frame=(53.0,135.0,32.0,32.0) visible=true enabled=true
                         text text=Some("A") label=None value=None frame=(65.3,143.6,7.4,14.9) visible=true enabled=true
                       text text=Some("ana") label=None value=None frame=(97.0,142.4,25.7,17.1) visible=true enabled=true
-                  view text=None label=Some("Organization") value=None frame=(41.0,191.0,318.0,44.0) visible=true enabled=true
+                  view text=None label=Some("Organisation") value=None frame=(41.0,191.0,318.0,44.0) visible=true enabled=true
                     button text=Some("General") label=None value=None frame=(41.0,191.0,84.0,44.0) visible=true enabled=true
                     button text=Some("Members") label=None value=None frame=(129.0,191.0,84.0,44.0) visible=true enabled=true
                 view text=None label=Some("General") value=None frame=(41.0,259.0,318.0,2845.6) visible=true enabled=true
                   text text=Some("General") label=None value=None frame=(41.0,259.0,318.0,25.0) visible=true enabled=true
                   view text=None label=None value=None frame=(41.0,292.0,318.0,500.1) visible=true enabled=true
                     view text=None label=None value=None frame=(41.0,317.0,318.0,55.4) visible=true enabled=true
-                      text text=Some("Organization profile") label=None value=None frame=(41.0,317.0,318.0,17.1) visible=true enabled=true
+                      text text=Some("Organisation profile") label=None value=None frame=(41.0,317.0,318.0,17.1) visible=true enabled=true
                       text text=Some("Its name, short name and logo, which everyone in it sees.") label=None value=None frame=(41.0,338.1,318.0,34.3) visible=true enabled=true
                     view text=None label=None value=None frame=(41.0,388.4,318.0,379.7) visible=true enabled=true
                       view text=None label=None value=None frame=(41.0,388.4,318.0,379.7) visible=true enabled=true
@@ -104,7 +104,7 @@ view text=None label=None value=None frame=(0.0,0.0,400.0,1600.0) visible=true e
                   view text=None label=None value=None frame=(41.0,1046.9,318.0,367.3) visible=true enabled=true
                     view text=None label=None value=None frame=(41.0,1071.9,318.0,106.9) visible=true enabled=true
                       text text=Some("Single sign-on") label=None value=None frame=(41.0,1071.9,318.0,17.1) visible=true enabled=true
-                      text text=Some("People at your verified domains sign in with your company's identity provider, such as Okta, Microsoft Entra ID, or Google Workspace, and join the organization the first time.") label=None value=None frame=(41.0,1093.0,318.0,85.7) visible=true enabled=true
+                      text text=Some("People at your verified domains sign in with your company's identity provider, such as Okta, Microsoft Entra ID, or Google Workspace, and join the organisation the first time.") label=None value=None frame=(41.0,1093.0,318.0,85.7) visible=true enabled=true
                     view text=None label=None value=None frame=(41.0,1194.7,318.0,195.4) visible=true enabled=true
                       text text=Some("It signs in only people at domains verified by DNS: verify one above first.") label=None value=None frame=(41.0,1194.7,318.0,29.7) visible=true enabled=true
                       view text=None label=None value=None frame=(41.0,1232.4,318.0,105.7) visible=true enabled=true
@@ -117,7 +117,7 @@ view text=None label=None value=None frame=(0.0,0.0,400.0,1600.0) visible=true e
                   view text=None label=None value=None frame=(41.0,1422.1,318.0,370.7) visible=true enabled=true
                     view text=None label=None value=None frame=(41.0,1447.1,318.0,106.9) visible=true enabled=true
                       text text=Some("Sign-in policy") label=None value=None frame=(41.0,1447.1,318.0,17.1) visible=true enabled=true
-                      text text=Some("How members must have signed in to work in the organization. Someone who signed in another way stays a member, and is asked for what's missing when they switch to it.") label=None value=None frame=(41.0,1468.3,318.0,85.7) visible=true enabled=true
+                      text text=Some("How members must have signed in to work in the organisation. Someone who signed in another way stays a member, and is asked for what's missing when they switch to it.") label=None value=None frame=(41.0,1468.3,318.0,85.7) visible=true enabled=true
                     view text=None label=None value=None frame=(41.0,1570.0,318.0,198.9) visible=false enabled=true
                       view text=None label=None value=None frame=(41.0,1570.0,318.0,102.9) visible=false enabled=true
                         text text=Some("Members' two-step verification") label=None value=None frame=(41.0,1570.0,318.0,17.1) visible=false enabled=true
@@ -170,14 +170,14 @@ view text=None label=None value=None frame=(0.0,0.0,400.0,1600.0) visible=true e
                           button text=Some("Make a link") label=None value=None frame=(41.0,2725.4,126.3,54.3) visible=false enabled=true
                   view text=None label=None value=None frame=(41.0,2811.7,318.0,164.4) visible=false enabled=true
                     view text=None label=None value=None frame=(41.0,2836.7,318.0,55.4) visible=false enabled=true
-                      text text=Some("Leave organization") label=None value=None frame=(41.0,2836.7,318.0,17.1) visible=false enabled=true
+                      text text=Some("Leave organisation") label=None value=None frame=(41.0,2836.7,318.0,17.1) visible=false enabled=true
                       text text=Some("You'll lose access to ana until someone invites you again.") label=None value=None frame=(41.0,2857.9,318.0,34.3) visible=false enabled=true
                     view text=None label=None value=None frame=(41.0,2908.1,318.0,44.0) visible=false enabled=true
                       view text=None label=None value=None frame=(41.0,2908.1,318.0,44.0) visible=false enabled=true
-                        button text=Some("Leave organization") label=None value=None frame=(41.0,2908.1,186.3,44.0) visible=false enabled=true
+                        button text=Some("Leave organisation") label=None value=None frame=(41.0,2908.1,186.3,44.0) visible=false enabled=true
                   view text=None label=None value=None frame=(41.0,2984.1,318.0,120.4) visible=false enabled=true
                     view text=None label=None value=None frame=(41.0,3009.1,318.0,55.4) visible=false enabled=true
-                      text text=Some("Delete organization") label=None value=None frame=(41.0,3009.1,318.0,17.1) visible=false enabled=true
+                      text text=Some("Delete organisation") label=None value=None frame=(41.0,3009.1,318.0,17.1) visible=false enabled=true
                       text text=Some("A personal organisation goes when the account it's named for is deleted.") label=None value=None frame=(41.0,3030.3,318.0,34.3) visible=false enabled=true
                     view text=None label=None value=None frame=(41.0,3080.6,318.0,0.0) visible=false enabled=true
               modal text=None label=Some("Confirm it's you") value=None frame=(16.0,73.0,0.0,0.0) visible=false enabled=true

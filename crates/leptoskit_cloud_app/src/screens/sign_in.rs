@@ -557,7 +557,8 @@ fn send_code(flow: SignInFlow, email: String) {
 }
 
 /// The address's organisation signs in with its own identity provider:
-/// continue there, have a code emailed after all, or use another address.
+/// continue there, have a code emailed after all unless the organisation
+/// asks for its single sign-on, or use another address.
 fn sso_step(console: &Console, route: &SsoRoute, state: &SignInSheet) -> Element {
 	let console = *console;
 	let flow = console.sign_in;
@@ -625,7 +626,9 @@ fn sso_step(console: &Console, route: &SsoRoute, state: &SignInSheet) -> Element
 		.child(
 			View()
 				.class("flex-row flex-wrap items-center gap-2")
-				.child(focus_ring(console.focus, "sign-in-sso-code", code))
+				.children(
+					(!route.required).then(|| focus_ring(console.focus, "sign-in-sso-code", code)),
+				)
 				.child(focus_ring(console.focus, "sign-in-sso-another", another)),
 		)
 }

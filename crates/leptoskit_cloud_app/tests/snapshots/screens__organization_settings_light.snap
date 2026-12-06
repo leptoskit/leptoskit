@@ -12,11 +12,11 @@ expression: "readable(desktop.palette(Appearance::Light))"
 "New project"                                #4d4558 on #fffdf8  8.95
 "Billing"                                    #4d4558 on #fffdf8  8.95
 "Organisation"                               #16111f on #f3ede4 15.91
-"Organization"                               #16111f on #fffdf8 18.22
+"Organisation"                               #16111f on #fffdf8 18.22
 "A"                                          #faf6f0 on #16111f 17.20
 "ana"                                        #4d4558 on #fffdf8  8.95
 "General"                                    #16111f on #fffdf8 18.22
-"Organization profile"                       #16111f on #fffdf8 18.22
+"Organisation profile"                       #16111f on #fffdf8 18.22
 "Its name, short name and logo, which eve"   #4d4558 on #fffdf8  8.95
 "Name"                                       #16111f on #fffdf8 18.22
 "Short name"                                 #16111f on #fffdf8 18.22
@@ -56,7 +56,7 @@ expression: "readable(desktop.palette(Appearance::Light))"
 "Connect your identity provider's directo"   #4d4558 on #f3ede4  7.82
 "IT admin's email (optional)"                #16111f on #fffdf8 18.22
 "We'll email them the link, and only some"   #4d4558 on #fffdf8  8.95
-"Leave organization"                         #16111f on #fffdf8 18.22
+"Leave organisation"                         #16111f on #fffdf8 18.22
 "You'll lose access to ana until someone "   #4d4558 on #fffdf8  8.95
-"Delete organization"                        #16111f on #fffdf8 18.22
+"Delete organisation"                        #16111f on #fffdf8 18.22
 "A personal organisation goes when the ac"   #4d4558 on #fffdf8  8.95

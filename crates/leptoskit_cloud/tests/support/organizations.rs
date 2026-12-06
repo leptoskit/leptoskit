@@ -295,3 +295,51 @@ async fn demoting(app: &App, ana: &str, org: &str, bob: &str, bob_id: &str) {
 		.expect("bob");
 	assert_eq!(bobs["role"], "viewer", "{members}");
 }
+
+/// An organisation's sign-in policy holds for the cloud's own operations: a
+/// web session that didn't sign in as it asks is refused, saying what it
+/// asks, while an API token made before acts as it did.
+pub async fn a_sign_in_policy_holds_for_the_clouds_operations(app: &App) {
+	let ana = app.sign_in("ana@example.com").await;
+	let org = app.personal(As::Session(&ana)).await;
+	let id = super::org(&app.system(), &org).await.id;
+	let (token, _) = app.token(As::Session(&ana), &org, &["read"], None).await;
+	let projects = |caller| app.call("projects", json!({ "organization": org }), caller);
+	projects(As::Session(&ana)).await.expect(200);
+
+	// Asking for a second step: her session signed in with an emailed code.
+	let changed = super::set_in_auth(
+		&app.system(),
+		"organizations",
+		"require_second_step",
+		leptoskit_db::Value::Bool(true),
+		&[("id", leptoskit_db::Value::Uuid(id.uuid()))],
+	)
+	.await;
+	assert_eq!(changed, 1);
+
+	let refused = projects(As::Session(&ana)).await;
+	refused.expect(403);
+	assert!(
+		refused.text.contains("organization_policy"),
+		"{}",
+		refused.text
+	);
+	assert!(
+		refused.text.contains("two-step verification"),
+		"{}",
+		refused.text
+	);
+	projects(As::Bearer(&token)).await.expect(200);
+
+	// Leaving the policy as it was lets her in again.
+	super::set_in_auth(
+		&app.system(),
+		"organizations",
+		"require_second_step",
+		leptoskit_db::Value::Bool(false),
+		&[("id", leptoskit_db::Value::Uuid(id.uuid()))],
+	)
+	.await;
+	projects(As::Session(&ana)).await.expect(200);
+}
