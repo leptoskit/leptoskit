@@ -88,8 +88,18 @@ enum DevClientWire {
         while path.count > 1, path.hasSuffix("/") { path.removeLast() }
         if path == "/" { path = "" }
         guard let (host, port) = split(String(authority), scheme: scheme) else { return nil }
-        let guest = "/_leptoskit/dev/\(platform)/guest"
-        guard path.isEmpty || path == "/_leptoskit/dev" || path == guest else { return nil }
+        // The session token gates everything, so the address names no
+        // development guest without it.
+        let guestPrefix = "/_leptoskit/dev/"
+        guard path.hasPrefix(guestPrefix) else { return nil }
+        let segments = path.dropFirst(guestPrefix.count)
+            .split(separator: "/", omittingEmptySubsequences: false)
+        guard let token = segments.first, !token.isEmpty else { return nil }
+        let guest = "/_leptoskit/dev/\(token)/\(platform)/guest"
+        if segments.count == 1 { return "\(scheme)://\(host):\(port)\(guest)" }
+        guard segments.count == 3, segments[1] == platform, segments[2] == "guest" else {
+            return nil
+        }
         return "\(scheme)://\(host):\(port)\(guest)"
     }
 

@@ -50,6 +50,9 @@ Options:
       --timings
           Print a per-phase timing breakdown for every build and rebuild
 
+      --expose-guests
+          Serve the compiled guests on every network interface, so a phone on the same network can load the app from the printed link. The link carries a token for this run, which the server requires of every request; without the flag the guests are loopback only
+
   -h, --help
           Print help (see a summary with '-h')
 

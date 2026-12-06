@@ -13,10 +13,18 @@
 //! answers `204 No Content` after holding the request for [`WAIT`]. Without
 //! `after`, the current guest is returned at once.
 //!
+//! Every request also carries the session's capability token, which
+//! [`fresh_token`] mints per run, [`guest_path`] puts in the guest path, and
+//! [`token_matches`] checks before anything is served or waited for.
+//!
 //! Development guests are unsigned, so only debug builds accept them: in a
 //! release build [`DevGuests::new`] fails, however the app was launched.
 
 use std::time::Duration;
+
+/// How many random bytes a session token carries: 128 bits, enough that
+/// guessing one within a dev session is not feasible.
+const TOKEN_BYTES: usize = 16;
 
 /// The environment variable carrying the guest URL to an app `leptoskit dev`
 /// launched on a desktop or in the iOS Simulator.
@@ -28,10 +36,40 @@ pub const GUEST_EXTRA: &str = "leptoskit.dev_guest";
 /// How long the server holds a request with no newer guest to send.
 pub const WAIT: Duration = Duration::from_secs(25);
 
-/// The path of a platform's guest on the development server.
+/// The path of a platform's guest on the development server, under the
+/// session `token` the server runs with and requires of every request.
 #[must_use]
-pub fn guest_path(platform: &str) -> String {
-	format!("/_leptoskit/dev/{platform}/guest")
+pub fn guest_path(token: &str, platform: &str) -> String {
+	format!("/_leptoskit/dev/{token}/{platform}/guest")
+}
+
+/// Mints the session token a development server runs with: 128 bits from the
+/// operating system's randomness, as lowercase hex. The server's printed
+/// link and the URLs of its launched apps carry it. Returns `None` on a
+/// platform without a source of randomness.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn fresh_token() -> Option<String> {
+	let mut bytes = [0_u8; TOKEN_BYTES];
+	getrandom::fill(&mut bytes).ok()?;
+	Some(hex::encode(bytes))
+}
+
+/// Whether the token a request presented is the session's, comparing every
+/// byte so the time taken does not hint at how much of it matched.
+#[must_use]
+pub fn token_matches(presented: &str, expected: &str) -> bool {
+	let (presented, expected) = (presented.as_bytes(), expected.as_bytes());
+
+	if presented.len() != expected.len() {
+		return false;
+	}
+
+	presented
+		.iter()
+		.zip(expected)
+		.fold(0_u8, |diff, (a, b)| diff | (a ^ b))
+		== 0
 }
 
 #[cfg(all(feature = "http", not(target_arch = "wasm32")))]

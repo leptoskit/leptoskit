@@ -8,7 +8,7 @@ Usage: leptoskit mcp [OPTIONS] <COMMAND>
 
 Commands:
   serve    Serves MCP on standard input and output, as clients launch it
-  http     Serves MCP over HTTP POST on loopback, for direct JSON calls
+  http     Serves MCP over HTTP POST, for direct JSON calls; requests need the generated bearer token
   enable   Enables `[mcp]` (and recommended `[auth.idp]` OAuth 2.1 flags) in `leptoskit.toml`
   spec     Exports the app's compiled MCP manifest JSON (`LEPTOSKIT_MCP_SPEC_OUT`)
   list     Lists published MCP tools, access levels, review classes, resources, and prompts
