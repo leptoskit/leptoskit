@@ -336,6 +336,8 @@ With it on, mutations and actions dispatched while the connection is down wait, 
 
 A mutation is replayed with the idempotency key it was dispatched with, so if its first send did reach the server before the network went, the replay runs nothing twice. An action can't be made safe to repeat, so it is kept only until it is sent: an app that closes while an action is in flight never sends it again.
 
+A queued change belongs to the account that dispatched it. Each one is stamped with who queued it, so an app that starts or reconnects as somebody else drops what they queued instead of sending it under the new account, and the calls waiting on those fail. Refreshing the same sign-in's token keeps what is queued.
+
 `use_live_status()` shows what is happening, for a banner:
 
 ```rust
