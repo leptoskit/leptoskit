@@ -1321,7 +1321,7 @@ mod tests {
 		.unwrap();
 		let replay_val: serde_json::Value = serde_json::from_str(&replay_json).unwrap();
 		assert_eq!(replay_val["outcome"]["status"], "reproduced");
-		assert_eq!(replay_val["outcome"]["step"], expected_step);
+		assert_eq!(replay_val["outcome"]["detail"]["step"], expected_step);
 		assert_eq!(replay_val["last_step"], expected_step);
 		assert!(replay_val.get("tree").is_none());
 

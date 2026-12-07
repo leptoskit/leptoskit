@@ -279,12 +279,12 @@ fn end_to_end_fixture_crash_saved_and_replayed_with_lk_debug() {
 	let json_val: serde_json::Value =
 		serde_json::from_slice(&replay_json_out.stdout).expect("valid JSON");
 	assert_eq!(json_val["outcome"]["status"], "reproduced");
-	assert_eq!(json_val["outcome"]["step"], recorded_step);
+	assert_eq!(json_val["outcome"]["detail"]["step"], recorded_step);
 	assert_eq!(json_val["last_step"], recorded_step);
-	let json_file = json_val["outcome"]["outcome"]["panic"]["location"]["file"]
+	let json_file = json_val["outcome"]["detail"]["outcome"]["data"]["panic"]["location"]["file"]
 		.as_str()
 		.unwrap();
-	let json_line = json_val["outcome"]["outcome"]["panic"]["location"]["line"]
+	let json_line = json_val["outcome"]["detail"]["outcome"]["data"]["panic"]["location"]["line"]
 		.as_u64()
 		.unwrap();
 	assert_eq!(format!("{json_file}:{json_line}"), panic_file_line);
