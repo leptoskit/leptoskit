@@ -999,26 +999,10 @@ mod imp {
 				Ok(poll) => {
 					// Avoid rewriting the signal when nothing changed so typing
 					// in inputs or scrolling isn't disturbed every poll.
-					let changed = store::peek(|model| {
-						let mut candidate = model.clone();
-						native::apply_poll_success(&mut candidate, poll.clone());
-						candidate != *model
-					});
-
-					if changed {
-						store::update(|model| native::apply_poll_success(model, poll));
-					}
+					store::update_if_changed(|model| native::apply_poll_success(model, poll));
 				}
 				Err(error) => {
-					let changed = store::peek(|model| {
-						let mut candidate = model.clone();
-						native::apply_poll_error(&mut candidate, error.clone());
-						candidate != *model
-					});
-
-					if changed {
-						store::update(|model| native::apply_poll_error(model, error));
-					}
+					store::update_if_changed(|model| native::apply_poll_error(model, error));
 				}
 			}
 

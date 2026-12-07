@@ -45,6 +45,20 @@ pub fn update<T>(change: impl FnOnce(&mut Model) -> T) -> T {
 	})
 }
 
+/// Applies `change` to a candidate copy and commits it only when the model
+/// actually changed, avoiding redundant reactive notifications and double work.
+pub fn update_if_changed(change: impl FnOnce(&mut Model)) {
+	let next = peek(|model| {
+		let mut candidate = model.clone();
+		change(&mut candidate);
+		(candidate != *model).then_some(candidate)
+	});
+
+	if let Some(next) = next {
+		update(|model| *model = next);
+	}
+}
+
 /// Puts a problem on screen.
 pub fn problem(message: impl Into<String>) {
 	let message = message.into();
