@@ -1322,8 +1322,7 @@ impl Cluster {
 					)?;
 					require(
 						slug(server_type)
-							&& slug(location)
-							&& !ssh_key_ids.is_empty()
+							&& slug(location) && !ssh_key_ids.is_empty()
 							&& ssh_key_ids.iter().all(|id| *id > 0),
 						"cloud nodes require server_type, location and SSH key IDs",
 					)?;

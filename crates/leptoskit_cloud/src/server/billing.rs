@@ -1845,8 +1845,7 @@ async fn update_suspended_reason(
 			if let Some(mut row) = Placement::query()
 				.filter(|p| p.id.eq(placement_id) & p.removing.eq(false))
 				.first(tx)
-				.await?
-				&& row.suspended_reason.is_some()
+				.await? && row.suspended_reason.is_some()
 			{
 				row.suspended_reason = Some(target.to_owned());
 				row.save(tx).await?;
@@ -2177,8 +2176,7 @@ async fn try_hibernate_placement(
 			if let Some(status) = crate::tables::StatusReport::query()
 				.filter(|row| row.environment_id.eq(env_id))
 				.first(tx)
-				.await?
-				&& status_has_running_replicas(&status)
+				.await? && status_has_running_replicas(&status)
 			{
 				return Ok(false);
 			}
