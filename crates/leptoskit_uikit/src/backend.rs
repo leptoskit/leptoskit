@@ -1013,12 +1013,11 @@ fn apply_button_props(
 					UIAccessibilityTraitSelected
 				} else {
 					0
-				}
-				| if enabled {
-					0
-				} else {
-					UIAccessibilityTraitNotEnabled
-				}
+				} | if enabled {
+				0
+			} else {
+				UIAccessibilityTraitNotEnabled
+			}
 		};
 		button.setAccessibilityTraits(traits, mtm);
 		button.setAccessibilityValue(
@@ -1847,8 +1846,7 @@ impl NativeBackend for UIKitBackend {
 			let below = parent_widget.children[..index]
 				.iter()
 				.filter(|&&sibling| !self.widget(sibling).is_overlay())
-				.count()
-				+ usize::from(parent_widget.backdrop.is_some());
+				.count() + usize::from(parent_widget.backdrop.is_some());
 			parent_widget
 				.view
 				.insertSubview_atIndex(&view, below as isize);
