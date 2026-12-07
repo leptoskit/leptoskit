@@ -414,11 +414,14 @@ async fn the_oauth_provider_answers_beside_the_probes() {
 	assert!(started["device_code"].is_string(), "{started}");
 
 	// With the console built in, its pages answer beside them, and an
-	// address nothing claims is the console's not-found page.
+	// address nothing claims is the console's not-found page. Two segments
+	// are a project's overview (`/<org>/<project>`) and three an
+	// environment's, so the unclaimed address has a fourth no route names.
 	#[cfg(feature = "ssr")]
 	{
 		assert_eq!(get("/sign-in").await.status().as_u16(), 200, "/sign-in");
-		let missing = get("/no-such-organisation/or-page").await;
+		let missing =
+			get("/no-such-organisation/no-such-project/no-such-environment/or-page").await;
 		assert_eq!(missing.status().as_u16(), 404);
 		let page = missing.text().await.expect("text");
 		assert!(page.contains("<!DOCTYPE html>"), "{page}");
