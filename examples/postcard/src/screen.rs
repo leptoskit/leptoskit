@@ -36,7 +36,7 @@ pub fn right_to_left(mut element: Element) -> Element {
 
 /// The whole screen.
 #[component]
-pub fn Screen(trip: Trip) -> impl IntoView {
+pub fn Screen(trip: Trip) -> Element {
 	let l10n = use_l10n();
 	let screen = View()
 		.class("flex-row gap-8 p-8 w-full h-full bg-amber-50")
@@ -47,14 +47,14 @@ pub fn Screen(trip: Trip) -> impl IntoView {
 					Heading(1, move || l10n.app_title().to_owned())
 						.class("text-[34px] font-bold text-slate-900"),
 				)
-				.child(Card(trip).into_view())
-				.child(Controls(trip).into_view()),
+				.child(Card(trip))
+				.child(Controls(trip)),
 		)
 		.child(
 			View()
 				.class("gap-5 flex-1")
-				.child(Stamps().into_view())
-				.child(PluralGauge(trip).into_view()),
+				.child(Stamps())
+				.child(PluralGauge(trip)),
 		);
 
 	// The whole screen mirrors for a right-to-left language.
@@ -68,7 +68,7 @@ pub fn Screen(trip: Trip) -> impl IntoView {
 /// The postcard itself. Tapping the weather or the signature changes them,
 /// so every case of their selects shows.
 #[component]
-pub fn Card(trip: Trip) -> impl IntoView {
+pub fn Card(trip: Trip) -> Element {
 	let l10n = use_l10n();
 	let weather = l10n.weather(trip.sky.get().key());
 	let signature = l10n.sign_off(trip.traveler.get().key());
@@ -95,7 +95,7 @@ pub fn Card(trip: Trip) -> impl IntoView {
 
 /// Sliders for the numbers the plurals count.
 #[component]
-pub fn Controls(trip: Trip) -> impl IntoView {
+pub fn Controls(trip: Trip) -> Element {
 	let l10n = use_l10n();
 	View()
 		.class("gap-3")
@@ -141,7 +141,7 @@ fn Counter(
 /// A stamp per language the app has, labelled with its tag, the one in use
 /// pressed. Pressing one switches every message on screen.
 #[component]
-pub fn Stamps() -> impl IntoView {
+pub fn Stamps() -> Element {
 	let l10n = use_l10n();
 	let current = l10n.locale();
 	let stamps = l10n.supported_locales().iter().map(|locale| {
@@ -173,7 +173,7 @@ pub fn Stamps() -> impl IntoView {
 /// for the same number, side by side. Drag the days and watch Polish move
 /// from one to few to many while Japanese never leaves other.
 #[component]
-pub fn PluralGauge(trip: Trip) -> impl IntoView {
+pub fn PluralGauge(trip: Trip) -> Element {
 	let l10n = use_l10n();
 	let days = trip.days.get();
 	let rows = l10n.supported_locales().iter().map(move |locale| {

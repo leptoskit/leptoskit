@@ -1,14 +1,12 @@
 //! <!-- {=cliSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! `leptoskit verify build` builds a backend from a public Git commit in a
-//! container without network access, twice, and records a bundle, its
-//! inventory, and SLSA provenance; `leptoskit verify reproduce` lets anyone
-//! rebuild that bundle and compare the source, dependencies, and executable
-//! byte for byte. `verify record` and `verify check` inventory and check a
-//! bundle offline. None of them verifies a running backend. See [checking a backend bundle](https://leptoskit.dev/docs/guide/30-verifying-releases.html). Every workflow starts
-//! here. The binary is a thin wrapper over the library, so the same code drives
-//! `leptoskit dev`, CI builds, native host preparation, and release checks.
-//! Generated projects call it by name; tooling calls the library directly.
+//! The `leptoskit` (`lk`) command-line interface and library driving every workflow:
+//! project scaffolding (`lk new`), live development (`lk dev`), cross-platform builds (`lk
+//! build`), file routing, database migrations, RPC codegen, app and developer MCP servers
+//! (`lk mcp`), offline-embedded agent skills (`lk skill`), code push, store publishing,
+//! LeptosKit Cloud (`lk cloud`), self-hosted `OpenTofu` + Kamal infrastructure (`lk infra`),
+//! and reproducible backend verification (`lk verify build`, `reproduce`, `record`,
+//! `check`).
 //!
 //! <!-- {/cliSummary} -->
 //!

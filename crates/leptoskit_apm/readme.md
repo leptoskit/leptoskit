@@ -1,8 +1,20 @@
 # leptoskit_apm
 
+<!-- {=crateBadges|replace:"CRATE_NAME":"leptoskit_apm"} -->
+
+<p align="center">
+  <a href="https://crates.io/crates/leptoskit_apm"><img alt="crates.io" src="https://img.shields.io/crates/v/leptoskit_apm.svg"></a>
+  <a href="https://docs.rs/leptoskit_apm"><img alt="docs.rs" src="https://docs.rs/leptoskit_apm/badge.svg"></a>
+  <a href="https://github.com/leptoskit/leptoskit/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/leptoskit/leptoskit/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/leptoskit/leptoskit/blob/main/Cargo.toml"><img alt="MSRV" src="https://img.shields.io/badge/MSRV-1.95.0-blue.svg"></a>
+  <a href="https://opensource.org/license/unlicense"><img alt="License: Unlicense" src="https://img.shields.io/badge/license-Unlicense-blue.svg"></a>
+</p>
+
+<!-- {/crateBadges} -->
+
 <!-- {=apmSummary} -->
 
-See which application routes are failing or slow. The app keeps bounded minute aggregates and a small correlation buffer in memory. Connect the optional deployment service for durable fleet history, or use the per-process endpoint without an extra observability service. Unexported in-memory data resets on restart.
+Track slow and failing application routes without external infrastructure. The crate keeps bounded minute aggregates and a small correlation buffer in memory, exposes a per-process endpoint, and connects to `lk infra apm` or LeptosKit Cloud when you want durable fleet history. Unexported in-memory data resets on restart.
 
 <!-- {/apmSummary} -->
 

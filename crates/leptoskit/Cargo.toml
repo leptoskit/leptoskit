@@ -12,7 +12,7 @@ license.workspace = true
 readme = "readme.md"
 repository.workspace = true
 rust-version.workspace = true
-description = "The all-encompassing toolkit for building, deploying, and shipping leptos apps to web and native."
+description = "The full-stack Rust toolkit for building, deploying, and shipping universal web and native leptoskit apps."
 
 [dependencies]
 leptoskit_3d = { workspace = true, optional = true }
@@ -315,7 +315,13 @@ macos = ["appkit"]
 ## itself is `leptoskit_notifications`'s `service` feature.
 notifications = ["dep:leptoskit_notifications"]
 query = ["dep:leptoskit_query", "leptoskit_devtools?/query"]
-rive = ["dep:leptoskit_rive", "leptoskit_rive/native", "leptoskit_native/rive", "leptoskit_web?/rive", "leptoskit_wasm?/rive"]
+rive = [
+	"dep:leptoskit_rive",
+	"leptoskit_rive/native",
+	"leptoskit_native/rive",
+	"leptoskit_web?/rive",
+	"leptoskit_wasm?/rive",
+]
 uikit = ["dep:leptoskit_uikit"]
 use = ["dep:leptoskit_use"]
 # `use_clock`: a clock that advances on the platform's own timer.

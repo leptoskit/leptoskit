@@ -223,6 +223,9 @@ pub fn Screen(state: &ScreenState) -> Element {
 									(1..=3)
 										.map(|index| {
 											Image(assets.photo(index * 4))
+												.accessibility_label(format!(
+													"Recent work photo {index}"
+												))
 												.class("flex-1 rounded-[14px] aspect-square")
 										})
 										.collect::<Fragment>(),
@@ -234,9 +237,8 @@ pub fn Screen(state: &ScreenState) -> Element {
 					// flow, over both.
 					.child(
 						View()
-							.class("absolute left-5 p-1 w-24 h-24 top-[92px]")
+							.class("absolute left-5 p-1 w-24 h-24 top-[92px] rounded-[48px]")
 							.background(colors.surface)
-							.class("rounded-[48px]")
 							.child(
 								Image(assets.avatar(0))
 									.accessibility_label("Profile photo")

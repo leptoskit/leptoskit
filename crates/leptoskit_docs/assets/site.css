@@ -667,6 +667,28 @@ a > code {
 	box-shadow: var(--lk-shadow);
 }
 
+.lk-code-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.75rem;
+	padding: 0.45rem 0.75rem 0.45rem 1rem;
+	border-bottom: 1px solid var(--lk-code-line);
+}
+
+.lk-code-head .lk-code-title {
+	padding: 0;
+	border-bottom: 0;
+}
+
+.lk-code-lang {
+	color: #b9afc6;
+	font-family: var(--lk-font-mono);
+	font-size: 0.75rem;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+}
+
 .lk-code-title {
 	padding: 0.55rem 1rem;
 	border-bottom: 1px solid var(--lk-code-line);
@@ -702,40 +724,24 @@ a > code {
 }
 
 .lk-copy {
-	position: absolute;
-	right: 0.5rem;
-	bottom: 0.5rem;
-	padding: 0.3rem 0.6rem;
+	padding: 0.25rem 0.6rem;
 	border: 1px solid var(--lk-code-line);
 	border-radius: 0.45rem;
 	background: #241d2e;
-	color: #b9afc6;
+	color: #c8bfd6;
 	font: 500 0.75rem var(--lk-font-body);
 	cursor: pointer;
-	opacity: 0;
-	transition: opacity 0.15s, color 0.15s;
+	transition: background 0.15s, color 0.15s, border-color 0.15s;
 }
 
-.lk-code-title ~ .lk-copy,
-.lk-code:has(.lk-code-title) .lk-copy {
-	top: 0.3rem;
-	bottom: auto;
-}
-
-.lk-code:hover .lk-copy,
-.lk-copy:focus-visible,
-.lk-copy[data-copied] {
-	opacity: 1;
+.lk-copy:hover {
+	border-color: var(--lk-ember-warm);
+	color: #fff8f0;
 }
 
 .lk-copy[data-copied] {
+	border-color: var(--lk-mint);
 	color: var(--lk-mint-bright);
-}
-
-@media (hover: none) {
-	.lk-copy {
-		opacity: 1;
-	}
 }
 
 /* Highlighting: code sits on ink in both themes, so one palette serves. The
@@ -1096,11 +1102,152 @@ a.lk-card:hover .lk-card-title::after {
 	margin-top: 4rem;
 }
 
+.lk-page-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5rem 1.25rem;
+	margin-bottom: 1.5rem;
+}
+
 .lk-edit {
 	display: inline-block;
-	margin-bottom: 1.5rem;
 	color: var(--lk-muted);
 	font-size: 0.9rem;
+}
+
+.lk-copy-md {
+	padding: 0;
+	border: 0;
+	background: none;
+	font: inherit;
+	font-size: 0.9rem;
+	text-decoration: underline;
+	text-decoration-thickness: 0.08em;
+	text-underline-offset: 0.18em;
+	cursor: pointer;
+}
+
+.lk-copy-md:hover,
+.lk-copy-md[data-copied] {
+	color: var(--lk-link-hover);
+}
+
+.lk-breadcrumb {
+	margin: 0 0 0.85rem;
+	font-size: 0.86rem;
+	color: var(--lk-muted);
+}
+
+.lk-breadcrumb ol {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.3rem;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.lk-breadcrumb li + li::before {
+	content: "/";
+	margin-right: 0.3rem;
+	opacity: 0.5;
+}
+
+.lk-breadcrumb a {
+	color: var(--lk-muted);
+	text-decoration: none;
+}
+
+.lk-breadcrumb a:hover {
+	color: var(--lk-heading);
+	text-decoration: underline;
+}
+
+.lk-crumb-current {
+	color: var(--lk-heading);
+	font-weight: 500;
+}
+
+.lk-nav-row {
+	display: flex;
+	align-items: center;
+	gap: 0.15rem;
+}
+
+.lk-nav-row > a,
+.lk-nav-row > .lk-nav-draft {
+	flex: 1;
+	min-width: 0;
+}
+
+.lk-nav-toggle {
+	display: inline-grid;
+	place-items: center;
+	flex-shrink: 0;
+	width: 1.65rem;
+	height: 1.65rem;
+	padding: 0;
+	border: 0;
+	border-radius: 0.4rem;
+	background: transparent;
+	color: var(--lk-muted);
+	cursor: pointer;
+	transition: background 0.15s, color 0.15s;
+}
+
+.lk-nav-toggle:hover {
+	background: var(--lk-surface);
+	color: var(--lk-heading);
+}
+
+.lk-nav-toggle svg {
+	transition: transform 0.2s var(--lk-ease);
+}
+
+.lk-nav-toggle[aria-expanded="true"] svg {
+	transform: rotate(90deg);
+}
+
+.lk-toc-mobile {
+	display: none;
+	margin: 0 0 1.5rem;
+	padding: 0.7rem 0.95rem;
+	border: 1px solid var(--lk-line);
+	border-radius: var(--lk-radius);
+	background: var(--lk-surface);
+	font-size: 0.9rem;
+}
+
+.lk-toc-mobile summary {
+	color: var(--lk-heading);
+	font-family: var(--lk-font-display);
+	font-weight: 700;
+	cursor: pointer;
+}
+
+.lk-toc-mobile ul {
+	margin: 0.55rem 0 0;
+	padding: 0;
+	list-style: none;
+}
+
+.lk-toc-mobile li {
+	margin: 0.2rem 0;
+}
+
+.lk-toc-mobile .lk-toc-3 {
+	padding-left: 1rem;
+}
+
+.lk-toc-mobile a {
+	color: var(--lk-muted);
+	text-decoration: none;
+}
+
+.lk-toc-mobile a:hover {
+	color: var(--lk-heading);
 }
 
 .lk-pager {
@@ -1213,6 +1360,16 @@ a.lk-card:hover .lk-card-title::after {
 	display: none;
 }
 
+.lk-search-heading {
+	padding: 0.3rem 0.8rem 0.2rem;
+	color: var(--lk-muted);
+	font-family: var(--lk-font-display);
+	font-size: 0.72rem;
+	font-weight: 700;
+	letter-spacing: 0.1em;
+	text-transform: uppercase;
+}
+
 .lk-search-results a {
 	display: block;
 	padding: 0.65rem 0.8rem;
@@ -1223,6 +1380,18 @@ a.lk-card:hover .lk-card-title::after {
 
 .lk-search-results [aria-selected="true"] a {
 	background: var(--lk-surface-strong);
+}
+
+.lk-result-badge {
+	display: inline-block;
+	margin-right: 0.45rem;
+	padding: 0.06rem 0.4rem;
+	border-radius: 0.35rem;
+	background: var(--lk-surface);
+	color: var(--lk-muted);
+	font-size: 0.74rem;
+	font-weight: 600;
+	vertical-align: 0.06em;
 }
 
 .lk-result-title {
@@ -1295,6 +1464,10 @@ a.lk-card:hover .lk-card-title::after {
 
 	.lk-toc {
 		display: none;
+	}
+
+	.lk-toc-mobile {
+		display: block;
 	}
 }
 

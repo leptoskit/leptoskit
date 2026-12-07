@@ -1,3 +1,11 @@
+//! <!-- {=cloudNotificationsSummary|trim|linePrefix:"//! ":true} -->
+//!
+//! Multi-tenant hosted notifications hub (`leptoskit-cloud-notifications`) for LeptosKit
+//! Cloud clusters. Serves `[services.notifications]` tenants from one cluster-level process
+//! with isolated per-environment Postgres databases and push transport credentials.
+//!
+//! <!-- {/cloudNotificationsSummary} -->
+//!
 //! `LeptosKit` Cloud's notifications hub: one process per cluster that serves
 //! the hosted notifications of every environment on it.
 //!

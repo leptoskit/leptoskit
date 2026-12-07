@@ -28,13 +28,13 @@ name = "router"
 options = { dir = "water_app/src/routes" }
 ```
 
-A single-crate app (or an older project) can use the default directory, `src/routes`, by omitting `options`, or keep a legacy `[router]` table until you run `leptoskit migrate`. Without the plugin (or the table), leptoskit leaves the routes directory alone.
+A single-crate app can use the default directory, `src/routes`, by omitting `options`. Without the `router` plugin, leptoskit leaves the routes directory alone.
 
 The generated module calls `leptoskit_router` by name, so the app depends on it directly. Turn on its `web` feature in web builds, so the router follows the address bar:
 
 ```toml
 [dependencies]
-leptoskit_router = "0.1"
+leptoskit_router = "0.4"
 
 [features]
 web = ["leptoskit/web", "leptoskit_router/web"]
@@ -172,9 +172,11 @@ pub fn navigator() -> Tabs<Route> {
 ```rust
 Stack::new()
 	.present(Presentation::Sheet, |route| matches!(route, Route::Compose(_)))
-	.surface(|_, screen| View()
-		.class("absolute inset-x-0 bottom-0 top-16 rounded-t-3xl bg-amber-50")
-		.children(Fragment::new().with(screen)))
+	.surface(|_, screen| {
+		View()
+			.class("absolute inset-x-0 bottom-0 top-16 rounded-t-3xl bg-amber-50")
+			.child(screen)
+	})
 ```
 
 A drawer lists typed roots in a side panel. Open state lives on the router, so it survives re-renders. [`examples/file_routes`](https://github.com/leptoskit/leptoskit/tree/main/examples/file_routes) uses Stack at the root, Tabs under `(tabs)/`, and a Drawer under `settings/`.
@@ -183,7 +185,7 @@ A drawer lists typed roots in a side panel. Open state lives on the router, so i
 
 `Navigation::open_url` turns an incoming URL into a typed route: `myapp://notes/42` and `/notes/42` both reach `Route::Note`. Custom schemes treat the host as the first path segment; `http(s)` uses the URL path and query. Prefer `open_url_with(..., OpenMode::Replace)` on cold start so Back leaves the app. Drain a host deep-link queue with `apply_activations` and the same open modes.
 
-On native mounts, call `navigation.bind_system_back()` and export `leptoskit_system_back` so Android's Back gesture and Back button go back one route; new projects do both. On the first route, Back leaves the app. Only Android sends system Back today; on other platforms the export is never called. [Android](../platforms/android.md#the-back-gesture) lists what an app scaffolded before this needs. Packaging still has to declare URL schemes; mobile inbound handlers beyond the host push queue remain a platform gap (see the [plugin inventory](../platforms/plugin-inventory.md)).
+On native mounts, call `navigation.bind_system_back()` and export `leptoskit_system_back` so Android's Back gesture and Back button pop one route (`leptoskit new` wires both automatically). On the first route, Back leaves the app. Only Android sends system Back today; on other platforms the export is never called. Packaging still has to declare URL schemes; mobile inbound handlers beyond the host push queue remain a platform gap (see the [plugin inventory](../platforms/plugin-inventory.md)).
 
 ### Props
 
@@ -202,7 +204,6 @@ A page whose route has no `#[derive(Route)]` struct has no `route` to receive. A
 Keep startup and primary screens eager, and annotate heavier route pages with `#[lazy]` (or `pub async fn page`) to split them into deferred `wasm-split` chunks on the web:
 
 ```rust
-use leptos::lazy;
 use leptoskit::prelude::*;
 
 use crate::routes::Navigation;
@@ -315,19 +316,16 @@ pub fn Page(navigation: &Navigation) -> Element {
 }
 ```
 
-The current route is a reactive signal. Natively, the host renders again after each event, so give it the router's render function: `UIKitHost::new(mtm, move || navigation.render())`. Earlier routes stay in memory for `back`.
+The current route is a reactive signal. Natively, the host renders again after each event, so give it the router's render function: `leptoskit::guest::mount(move || navigation.render())` (or `UIKitHost::new(mtm, move || navigation.render())` when embedding a backend directly). Earlier routes stay in memory for `back`.
 
 In the browser, turn on `leptoskit_router`'s `web` feature and start from the page's URL. The router then adds a history entry for each navigation and follows the back and forward buttons:
 
 ```rust
 let navigation = Navigation::from_browser()?;
-leptos::mount::mount_to_body(move || {
-	let navigation = navigation.clone();
-	leptoskit::web::screen(move || navigation.render())
-});
+leptoskit::web::mount_element_to_body(move || navigation.render()).forget();
 ```
 
-`leptoskit::web::screen` renders the current route again whenever a signal it read changes, and keeps what each screen [remembers](07-shared-components.md#keep-a-screens-own-state-across-rebuilds) until you leave it.
+`leptoskit::web::mount_element_to_body` tracks reactive signals read inside the closure, updates the DOM in place when the route or app state changes, and keeps what each screen [remembers](07-shared-components.md#keep-a-screens-own-state-across-rebuilds) until you leave it.
 
 `from_browser` fails only when the page's URL matches no route, which can't happen with a root `+not-found.rs`.
 

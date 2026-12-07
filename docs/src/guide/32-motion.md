@@ -102,5 +102,5 @@ Every motion respects the system's reduce-motion setting. When it is on, element
 
 ## What each platform does
 
-- **Web:** motion renders as CSS animations. Springs become `linear()` easing curves. Scroll-driven motion uses CSS scroll timelines; browsers without them, such as Firefox and Safari releases before scroll timelines shipped, show the elements at rest. Pages without JavaScript animate too, because no script is involved.
-- **macOS, iOS, Android, Windows, Linux, the terminal, and HarmonyOS (experimental):** elements show their resting pose. Native apps never receive motion, so adding it doesn't change what they build or how they lay out. Use [Rive animations](20-rive.md) for motion that has to play inside native apps today.
+- **Web:** motion renders as CSS animations. Springs become `linear()` easing curves. Scroll-driven motion uses CSS scroll timelines; browsers without them show the elements at rest. Pages without JavaScript animate too, because no script is involved.
+- **macOS, iOS, Android, Windows, Linux, the terminal, and HarmonyOS (experimental):** `Motion` leaves elements in their resting pose without changing layout or builds. For compositor-driven native springs, transitions, and entering/exiting animations across iOS, macOS, Android, and Web, use [Animations](32-animations.md); for interactive vector animations, use [Rive animations](20-rive.md).

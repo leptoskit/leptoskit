@@ -60,7 +60,7 @@ def probe(origin):
         ("/", "GET", 200, b"One tree."),
         ("/console/", "GET", 200, b"bootstrap.js"),
         ("/docs/", "GET", 200, b"skribble.css"),
-        ("/docs/guide/29-hosted-deployments.html", "GET", 200, b"Hosted"),
+        ("/docs/guide/41-leptoskit-cloud.html", "GET", 200, b"LeptosKit Cloud"),
         ("/docs/_leptoskit/search.json", "GET", 200, None),
         ("/rive/rive.wasm", "HEAD", 200, None),
         ("/pkg/leptoskit_app_bg.wasm", "HEAD", 200, None),

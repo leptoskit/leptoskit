@@ -35,7 +35,7 @@ The generated module calls into `leptoskit_l10n`, so the app depends on it direc
 
 ```toml
 [dependencies]
-leptoskit_l10n = "0.1"
+leptoskit_l10n = "0.4"
 
 [features]
 web = ["leptoskit/web", "leptoskit_l10n/web"]
@@ -120,7 +120,7 @@ use leptoskit_l10n::Locale;
 use crate::l10n::L10n;
 
 #[component]
-pub fn App(preferred: Vec<Locale>) -> impl IntoView {
+pub fn App(preferred: Vec<Locale>) -> Element {
 	L10n::new(&preferred).provide();
 	Home::builder().build()
 }
@@ -140,9 +140,10 @@ let preferred = leptoskit_l10n::browser_locales();
 </Tab>
 <Tab label="Server">
 
-A server-rendered page should come out in the language the browser will hydrate it in. `accept_language` turns the request's `Accept-Language` header into the same ordered list the browser would give; with `leptos_axum`, the request's parts are in context.
+A server-rendered page should come out in the language the browser will hydrate it in. `accept_language` turns the request's `Accept-Language` header into the same ordered list the browser would give:
 
 ```rust
+use leptoskit::reactive::use_context;
 use leptoskit_l10n::accept_language;
 
 let preferred = use_context::<http::request::Parts>()
@@ -185,7 +186,7 @@ use leptoskit::prelude::*;
 use crate::l10n::use_l10n;
 
 #[component]
-pub fn Cart(count: RwSignal<i64>) -> impl IntoView {
+pub fn Cart(count: RwSignal<i64>) -> Element {
 	let l10n = use_l10n();
 	View()
 		.class("gap-2 p-4")
@@ -195,7 +196,7 @@ pub fn Cart(count: RwSignal<i64>) -> impl IntoView {
 }
 ```
 
-Read every message inside a closure, even one without placeholders: `{l10n.app_title()}` reads the title once, when the view is built, and keeps showing it in the old language after a switch.
+Read every message inside a closure, even one without placeholders: `Text(l10n.app_title())` reads the title once when the view is built and keeps showing the old language after a switch.
 
 A message without placeholders returns `&'static str`; one with placeholders returns a `String`. Rust infers `3` as the `i64` that `cart_items` takes, so counts read as plainly as `l10n.cart_items(3)`.
 
@@ -209,7 +210,7 @@ use leptoskit::prelude::*;
 use crate::l10n::use_l10n;
 
 #[component]
-pub fn LanguageMenu() -> impl IntoView {
+pub fn LanguageMenu() -> Element {
 	let l10n = use_l10n();
 	View().class("flex-row gap-2").children(
 		l10n.supported_locales()
@@ -359,25 +360,13 @@ impl Messages for PtBr {
 
 Alongside these, the module declares `L10n`, the handle for this app's messages; `use_l10n`, which returns the one an ancestor provided; and `AppTranslations`, which tells the runtime which locale has which messages. Every locale has its own struct and messages, so `ca-ES-valencia.arb` and `ca-ES.arb` can sit side by side. leptoskit never overwrites an `l10n.rs` it did not write.
 
-## Coming from Flutter
+## ARB format notes
 
-| Flutter                                          | leptoskit                                                |
-| ------------------------------------------------ | -------------------------------------------------------- |
-| `l10n.yaml`                                      | the `[l10n]` table in `leptoskit.toml`                   |
-| `lib/l10n/app_en.arb`                            | `locales/en.arb`                                         |
-| `flutter gen-l10n`                               | `leptoskit l10n`, also run by `dev` and `build`          |
-| `AppLocalizations`                               | the generated `Messages` trait and `L10n` handle         |
-| `AppLocalizations.of(context)!.cartItems(count)` | `use_l10n().cart_items(count)`                           |
-| `supportedLocales`                               | `l10n.supported_locales()`, from the files in `locales/` |
-| `basicLocaleListResolution`                      | `L10n::new(&preferred)`, `set_locale`, and `negotiate`   |
-| `untranslated-messages-file`                     | the missing messages `leptoskit l10n` lists per locale   |
-| `MaterialApp(locale: ...)`                       | `l10n.set_locale(&locale)`                               |
+Standard ICU `.arb` files work directly. Keep three details in mind when authoring or importing them:
 
-Most ARB files work as they are. Check these when you bring one over:
-
-- **Apostrophes.** Flutter treats `'` as plain text unless `use-escaping: true` is set in `l10n.yaml`, which is off by default. leptoskit always quotes the way ICU does, and the way Flutter does with `use-escaping` on. `"Delete '{name}'?"` shows the name between apostrophes in a default Flutter project; here it is an error that names both fixes, and `"Delete ''{name}''?"` gives the Flutter output. A doubled `''` is one apostrophe here, and two in a default Flutter project. A lone apostrophe, as in `don't`, means the same everywhere.
-- **Choosing a locale.** The resolution is based on Flutter's, and differs in the four cases [above](#how-a-locale-is-chosen).
-- **Placeholder types.** `DateTime` and Flutter's number formats are not supported yet; see below.
+- **Apostrophes.** leptoskit follows ICU quoting rules: a lone apostrophe (`don't`) stays literal, while a quote before `{` starts an escaped literal. To show curly-brace placeholders inside apostrophes, double the apostrophes (`"Delete ''{name}''?"`).
+- **Choosing a locale.** Resolution follows the matching rules [above](#how-a-locale-is-chosen).
+- **Placeholder types.** Dates, times, and custom number formats are formatted in Rust and passed as string placeholders (see below).
 
 ## What is not here yet
 

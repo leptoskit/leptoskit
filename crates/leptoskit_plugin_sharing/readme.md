@@ -84,7 +84,7 @@ References: [`share_plus`](https://pub.dev/packages/share_plus), [Expo Sharing](
 
 <!-- {=p_sharingSummary} -->
 
-Add `leptoskit_plugin_sharing` as a direct dependency and select the `sharing` plugin in `native.plugins`; supported generated hosts discover it from Cargo metadata. Generated Linux hosts register it where it has a Linux Rust implementation; generated Windows and terminal hosts currently omit runtime plugins, so use explicit registration in a custom host there. The app supplies text, a web URL, or files from its own files directory or memory; the user picks the destination, and the reply says which one where the platform reports it. It never confirms delivery.
+Add `leptoskit_plugin_sharing` as a direct dependency and select the `sharing` plugin in `native.plugins`; supported generated hosts discover it from Cargo metadata. Generated Linux, Windows, and terminal hosts automatically register it where it has a Rust implementation (`Sync`, `Worker`, or `Async`); app-owned `Service` plugins still require explicit registration in a custom host. The app supplies text, a web URL, or files from its own files directory or memory; the user picks the destination, and the reply says which one where the platform reports it. It never confirms delivery.
 
 <!-- {/p_sharingSummary} -->
 

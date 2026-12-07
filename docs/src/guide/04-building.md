@@ -33,7 +33,7 @@ Ctrl-C stops `dev` along with your app's server and the desktop apps it opened. 
 
 The [terminal app](../platforms/tui.md) needs the terminal you run `dev` in, so it never runs beside the other platforms. A plain `dev` skips it unless `app.default_platform` is `tui`, and `--platform tui` must be the only platform you name. `dev` builds it once and runs it until you quit.
 
-On the web, `app.render = "csr"` serves `dist/` itself. With `"ssr"` or `"islands"`, `dev` runs your server binary instead, with the `LEPTOS_*` environment pointing at `dist/`. New projects render on the server, so `dev` builds and runs your server. `dev` watches workspace sources, configuration, and web assets, and waits for a burst of changes to finish before rebuilding.
+On the web, `app.render = "csr"` serves `dist/` itself. With `"ssr"` or `"islands"`, `dev` runs your server binary instead, with the `LEPTOSKIT_*` environment pointing at `dist/`. New projects render on the server, so `dev` builds and runs your server. `dev` watches workspace sources, configuration, and web assets, and waits for a burst of changes to finish before rebuilding.
 
 | Flag                    | Default                                    | Meaning                                                                                                                                     |
 | ----------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -80,18 +80,18 @@ A web build:
 2. when the client contains lazy code, runs wasm-split in process by default, writing the lazily loaded chunks, their loader, and `__wasm_split_manifest.json` to `<out>/pkg/` (`bundle.split = false` opts out);
 3. runs wasm-bindgen in process, writing `<out>/pkg/<client>.js` and `<out>/pkg/<client>_bg.wasm`;
 4. runs `wasm-opt -Oz` over the module and every chunk on release builds, when `bundle.wasm_opt` is on;
-5. copies `web/` into `<out>` and shared `assets/` into `<out>/assets/`, also accepting `public/` from older projects;
+5. copies `web/` into `<out>` and shared `assets/` into `<out>/assets/`;
 6. on release builds, writes `.br` and `.gz` copies of every compressible file, and prints the [client bundle report](09-small-bundles.md#see-what-you-ship).
 
 `bundle.optimize` decides how hard a release build optimizes the wasm client, and `--optimize fast` or `--optimize smallest` overrides it for one build (see [release builds](09-small-bundles.md#release-builds)). The server keeps your own `release` profile either way.
 
-`--platform server` compiles only the web server. Older projects can also use `--platform native`, which builds the platform in `native.targets`; projects created with `leptoskit new` name the platform instead.
+`--platform server` compiles only the web server.
 
-Features from `build.features`, and from any leptos plugins you've turned on, reach both cargo builds. `app.render` adds each side's own features on top: `ssr` for the server and `hydrate` for the client, plus `leptos/islands` for both in islands mode (see [render modes](03-configuration.md#render-modes)).
+Features from `build.features`, and from any plugins you've turned on, reach both cargo builds. `app.render` adds each side's own features on top: `ssr` for the server and `hydrate` for the client, plus `leptoskit/islands` (or `leptoskit_web/hydrate`) for both in islands mode (see [render modes](03-configuration.md#render-modes)).
 
 In a project created with `leptoskit new`, each build turns on exactly one platform feature in `<name>_app`: `web` for the browser, `web` and `ssr` for the server, or one native platform plus `native` for a native app. The browser and each native platform build into their own target directory under `.leptoskit/<platform>/`, so switching platforms doesn't throw away the other builds.
 
-The server and the client can be one package, the layout most leptos apps use: a crate with both `src/main.rs` and a `cdylib` library. When the package `app.name` names has a `cdylib` target, it is the client too. The wasm build compiles only its library, so the server code never has to build for wasm. `build.rustflags` applies to the wasm client and merges with `[target.wasm32-unknown-unknown] rustflags` in `.cargo/config.toml`. Once it is set, cargo ignores a `[build] rustflags` table for the wasm build, so keep wasm flags under the target table.
+The server and the client can also be one package: a crate with both `src/main.rs` and a `cdylib` library. When the package `app.name` names has a `cdylib` target, it is the client too. The wasm build compiles only its library, so the server code never has to build for wasm. `build.rustflags` applies to the wasm client and merges with `[target.wasm32-unknown-unknown] rustflags` in `.cargo/config.toml`. Once it is set, cargo ignores a `[build] rustflags` table for the wasm build, so keep wasm flags under the target table.
 
 ### What gets cached
 
@@ -116,7 +116,7 @@ leptoskit dev --timings
 
 **Keep crates split along change boundaries.** `leptoskit new` separates the workspace into the UI crate (`<name>_app`), the backend crate (`<name>_backend`), and the thin server binary. `leptoskit dev` inspects the dependency graph and only recompiles the side an edit touches:
 
-- Editing files under `web/`, `public/`, or `assets/` copies them directly without invoking Cargo.
+- Editing files under `web/` or `assets/` copies them directly without invoking Cargo.
 - Editing only `[theme]` in `leptoskit.toml` regenerates the theme and font stylesheets directly without invoking Cargo or restarting the server.
 - Editing only string literals inside `.class("...")` calls compiles the updated Tailwind CSS in milliseconds into `dist/_leptoskit/hot-patch.css` and `hot-patch.json` while Cargo syncs the compiled binary in the background. Structural Rust edits fall straight back to a normal incremental rebuild.
 - Editing `<name>_backend` recompiles only the server binary and leaves the Wasm client untouched.
@@ -125,14 +125,14 @@ leptoskit dev --timings
 
 **Expected build times per platform.** Exact numbers depend on CPU cores and crate size; on a modern 8-core machine for a medium workspace app:
 
-| Platform / edit kind                    | Cold build  | Incremental rebuild |
-| --------------------------------------- | ----------- | ------------------- |
-| Web asset, `[theme]`, or `.class("...")` hot-patch | —  | < 100 ms            |
-| Web dev (server-only edit, `mold`/`lld`) | 45–90 s     | 1–3 s               |
-| Web dev (UI crate edit, SSR parallel)   | 60–120 s    | 2–6 s               |
-| Web release (`--release`, `wasm-opt`)   | 90–180 s    | 15–40 s             |
-| Native guest rebuild (iOS / Android / desktop) | 45–90 s | 2–5 s (hot-swapped) |
-| Native host wrapper (first `dev` start) | 30–120 s    | Cached once booted  |
+| Platform / edit kind                               | Cold build | Incremental rebuild |
+| -------------------------------------------------- | ---------- | ------------------- |
+| Web asset, `[theme]`, or `.class("...")` hot-patch | —          | < 100 ms            |
+| Web dev (server-only edit, `mold`/`lld`)           | 45–90 s    | 1–3 s               |
+| Web dev (UI crate edit, SSR parallel)              | 60–120 s   | 2–6 s               |
+| Web release (`--release`, `wasm-opt`)              | 90–180 s   | 15–40 s             |
+| Native guest rebuild (iOS / Android / desktop)     | 45–90 s    | 2–5 s (hot-swapped) |
+| Native host wrapper (first `dev` start)            | 30–120 s   | Cached once booted  |
 
 ## `leptoskit serve`
 
@@ -146,7 +146,7 @@ leptoskit serve --dir dist --port 8080
 | `--dir <DIR>`   | `dist`       | The directory to serve. |
 | `--port <PORT>` | `serve.port` | The port to serve on.   |
 
-With `app.render = "ssr"` or `"islands"`, `serve` runs the server binary the last `leptoskit build` produced, with leptos in its `PROD` environment and pointed at `--dir`. Your server renders the pages and serves the files; mount [`static_files`](https://docs.rs/leptoskit_axum/latest/leptoskit_axum/fn.static_files.html) from `leptoskit::server` as its fallback to serve `dist/` the same way leptoskit does.
+With `app.render = "ssr"` or `"islands"`, `serve` runs the server binary the last `leptoskit build` produced, with `LEPTOSKIT_ENV=PROD` and `LEPTOSKIT_SITE_ROOT` pointed at `--dir`. Your server renders the pages and serves the files; mount [`static_files`](https://docs.rs/leptoskit_axum/latest/leptoskit_axum/fn.static_files.html) from `leptoskit::server` to serve `dist/` with precompressed brotli and gzip copies.
 
 With `app.render = "csr"`, `serve` runs the same Axum server your production deployment can use:
 
@@ -158,42 +158,60 @@ To use the same server from your own binary, depend on `leptoskit` with its `ser
 
 ## One dependency for the server
 
-A server that renders pages or answers server functions is built from a handful of crates: `axum`, `tokio`, `tower`, `tower-http`, `leptos`, and `leptos_axum`. Every leptoskit deployment links them, so `leptoskit` re-exports them, and a server package depends on `leptoskit` alone:
+A server that renders pages or answers RPCs needs `axum`, `tokio`, `tower`, `tower-http`, and `leptoskit_web`'s SSR router integration. Every leptoskit deployment links them, so `leptoskit` re-exports all of them under `leptoskit::server`, and a server package depends on `leptoskit` alone:
 
 ```toml
 [dependencies]
-leptoskit = { version = "0.1", features = ["server"] }
+leptoskit = { version = "0.4", features = ["server"] }
 ```
 
-- **`leptoskit::server`** is the server toolkit (`serve`, `serve_router`, `serve_listener`, `static_files`, `dev_router`) together with `axum`, `tokio`, `tower`, `tower_http`, and `leptos_axum`, at the versions leptoskit was built against. `tokio` carries the `macros` and `rt-multi-thread` features, so `use leptoskit::server::tokio;` is all `#[tokio::main]` needs; `tower` and `tower_http` carry the limit, load-shed, and timeout layers from [security and scale](16-security-and-scale.md).
-- **`leptoskit::leptos`**, **`leptoskit::leptos_router`**, and **`leptoskit::leptos_meta`** are leptos itself, behind the `leptos` feature. The `csr`, `hydrate`, `ssr`, and `islands` features forward to them, so a package can write `hydrate = ["leptoskit/hydrate"]` instead of naming leptos, and `leptoskit build` turns islands on through `leptoskit/islands` when a package reaches leptos this way. `server` implies `ssr`.
+- **`leptoskit::server`** is the server toolkit (`serve`, `serve_router`, `serve_listener`, `serve_listener_with`, `GracefulShutdown`, `Readiness`, `static_files`, `dev_router`, `LeptoskitRoutes`) together with `axum`, `tokio`, `tower`, and `tower_http` at the exact versions leptoskit was built against. `tokio` carries the `macros` and `rt-multi-thread` features, so `use leptoskit::server::tokio;` is all `#[tokio::main]` needs; `tower` and `tower_http` carry the limit, load-shed, and timeout layers from [security and scale](16-security-and-scale.md).
+- **`leptoskit::web`** provides `ShellOptions`, `SsrOptions`, `MetaContext`, `HtmlNode`, `html::*`, `render`, `mount_element_to_body`, `hydrate_element_body`, `hydrate_html_body`, and `hydrate_islands`, enabled by `web`, `csr`, `hydrate`, `islands`, or `ssr` (`server` implies `ssr`).
 - **`leptoskit::codepush`** re-exports `ed25519_dalek` and `semver`, for code that signs or numbers releases itself rather than through the CLI.
 
-The one thing that stays a dependency of its own is `leptos` in a crate that uses its macros: `view!`, `#[component]`, `#[island]`, and `#[server]` expand to `::leptos::` paths, which only a direct dependency resolves. `leptoskit new` follows that line: the `_app` crate depends on `leptos`, and so does the `_backend` crate, whose `health` check is a `#[server]` function, while the server package depends on `leptoskit` alone. This is the server it generates:
+This is the server `leptoskit new` generates:
 
 ```rust,ignore
-use leptoskit::server::leptos_axum::LeptosRoutes;
-use leptoskit::server::leptos_axum::generate_route_list;
+use my_app_app::routes;
+use my_app_app::shell;
+use leptoskit::server::GracefulShutdown;
+use leptoskit::server::LeptoskitRoutes as _;
+use leptoskit::server::Readiness;
 use leptoskit::server::tokio;
+use leptoskit::web::ShellOptions;
+use leptoskit::web::SsrOptions;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	// Writes the published API and exits when `leptoskit rpc` asks for it.
 	leptoskit::rpc::spec::export_if_requested();
-	let options = leptoskit::leptos::config::get_configuration(None)?.leptos_options;
-	let address = options.site_addr;
-	let package_dir = format!("{}/{}", options.site_root, options.site_pkg_dir);
-	let routes = generate_route_list(App);
-	let app_options = options.clone();
+
+	let mut shell_options = ShellOptions::from_env();
+	if std::env::var_os("LEPTOSKIT_OUTPUT_NAME").is_none() {
+		shell_options.output_name = "my_app_app".into();
+	}
+
+	let site_root = std::env::var("LEPTOSKIT_SITE_ROOT").unwrap_or_else(|_| "dist".to_owned());
+	let address: std::net::SocketAddr = std::env::var("LEPTOSKIT_SITE_ADDR")
+		.unwrap_or_else(|_| "127.0.0.1:3000".to_owned())
+		.parse()?;
+	let package_dir = format!("{site_root}/{}", shell_options.site_pkg_dir);
+	let assets_dir = format!("{site_root}/assets");
+	let ssr = SsrOptions::new(shell_options);
+	let readiness = Readiness::new();
+	let routes = leptoskit_router::ssr::route_listings(routes::axum_route_list());
 	let app = my_app_backend::router()
 		.nest_service("/pkg", leptoskit::server::static_files(package_dir.as_ref()))
-		.leptos_routes(&options, routes, move || shell(app_options.clone()))
-		.with_state(options);
+		.nest_service("/assets", leptoskit::server::static_files(assets_dir.as_ref()))
+		.leptoskit_routes(ssr, routes, shell)
+		.merge(readiness.routes());
 	let listener = tokio::net::TcpListener::bind(address).await?;
+
 	println!("listening on http://{address}");
-	leptoskit::server::serve_listener(listener, app).await?;
+	let shutdown = GracefulShutdown::new().readiness(&readiness);
+	leptoskit::server::serve_listener_with(listener, app, shutdown).await?;
 	Ok(())
 }
 ```
 
-`serve_listener` and `serve_router` finish the requests in flight on Ctrl-C or `SIGTERM`, the same way `leptoskit serve` does, and `static_files` serves the precompressed copies a release build writes.
+`serve_listener_with`, `serve_listener`, and `serve_router` fail `/readyz` and drain in-flight requests cleanly on Ctrl-C or `SIGTERM`, and `static_files` serves the precompressed `.br` and `.gz` copies a release build writes.

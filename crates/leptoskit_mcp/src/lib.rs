@@ -1,3 +1,13 @@
+//! <!-- {=mcpSummary|trim|linePrefix:"//! ":true} -->
+//!
+//! First-class Model Context Protocol (MCP) server framework for leptoskit apps. Implements
+//! MCP `2026-07-28` plus stateless legacy protocol compatibility over Streamable HTTP and
+//! stdio, with cumulative `mcp::levels!`, single-source `Guide` instructions, stateless
+//! MRTR confirmations, MCP Tasks, sandboxed `ui://` MCP Apps, opt-in Events, OAuth 2.1 via
+//! `leptoskit_idp`, and scoped Personal Access Tokens.
+//!
+//! <!-- {/mcpSummary} -->
+//!
 //! First-class Model Context Protocol (MCP) support for LeptosKit apps.
 //!
 //! `leptoskit_mcp` owns a zero-`unsafe` MCP `2026-07-28` + stateless legacy

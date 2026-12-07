@@ -1,20 +1,13 @@
 # counter
 
-The whole leptoskit stack in one binary, and the example written with **builder calls** instead of `view!` markup.
+The whole leptoskit stack in one binary: a component tree, Yoga layout, mutation diffing, headless event dispatch, and signed code push.
 
-- **The interface** (`src/main.rs`): a column with a count and a button, built as `View().class(…).child(Text(…))`. Builders are the API `view!` expands to, so this is the same tree markup would build, written by hand.
-- **The renderer**: a headless `NativeSurface` lays the tree out with yoga, diffs each rebuild into native mutations, and dispatches a press to the button the way a platform shell does.
-- **Code push**: the example packs its own source into a signed release, as an app ships an update over the air.
+- **The interface** (`src/main.rs`): a column with a count and an increment button built with `View().class(…).child(Text(…))`.
+- **The renderer**: a headless `NativeSurface` lays the tree out with Yoga, diffs each rebuild into native mutations, and dispatches a press to the button the way a platform shell does.
+- **Code push**: the example packs a bundle into a signed release, just as an app ships an update over the air.
 
 ```bash
 cargo run -p counter_example
 ```
 
-Every other example writes markup, which `leptoskit lint` asks for by default. This one's `leptoskit.toml` relaxes the rule:
-
-```toml
-[lint]
-markup = "any" # builder calls and `view!` side by side; "builder" asks for builders everywhere
-```
-
-See the [linting guide](https://leptoskit.dev/docs/guide/23-linting.html) for the rules and the [`view!` reference](https://leptoskit.dev/docs/reference/view.html) for how markup maps to builder calls.
+See the [linting guide](https://leptoskit.dev/docs/guide/23-linting.html) for the rules and the [Builder UI reference](https://leptoskit.dev/docs/reference/view.html) for composing element trees.

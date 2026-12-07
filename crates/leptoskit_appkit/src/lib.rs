@@ -1,9 +1,8 @@
 //! <!-- {=appkitSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! A `NativeSurface` built on it renders the same tree the web build renders as
-//! DOM. AppKit is the reference backend, used by the gallery and custom Rust
-//! hosts. Generated macOS apps use the smaller Swift renderer in
-//! `leptoskit_bridge_ffi`.
+//! A `NativeSurface` built on it renders the same tree the web build renders as DOM. AppKit
+//! is the reference backend, used by the gallery and custom Rust hosts. Generated macOS
+//! apps use the smaller Swift renderer in `leptoskit_bridge_ffi`.
 //!
 //! <!-- {/appkitSummary} -->
 //!

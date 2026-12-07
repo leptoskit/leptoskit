@@ -1,8 +1,8 @@
 //! <!-- {=uikitSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! It consumes the same Yoga mutation stream as every other backend. Custom
-//! Rust hosts embed it through `UIKitHost`. Generated iOS apps use the smaller
-//! Swift renderer in `leptoskit_bridge_ffi`.
+//! It consumes the same Yoga mutation stream as every other backend. Custom Rust hosts
+//! embed it through `UIKitHost`. Generated iOS apps use the smaller Swift renderer in
+//! `leptoskit_bridge_ffi`.
 //!
 //! <!-- {/uikitSummary} -->
 //!

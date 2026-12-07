@@ -1,16 +1,15 @@
 //! <!-- {=p_live_photoSummary|trim|linePrefix:"//! ":true} -->
 //!
 //! Add `leptoskit_plugin_live_photo` as a direct dependency and select the
-//! `live-photo` plugin in `native.plugins`; supported generated hosts discover
-//! it from Cargo metadata. Generated Linux hosts register it where it has a
-//! Linux Rust implementation; generated Windows and terminal hosts currently
-//! omit runtime plugins, so use explicit registration in a custom host there.
-//! Guests enable the `guest` feature and reuse `guest::LivePhoto` rather than
-//! resolving the plugin on every call. Create a session from an app-owned Live
-//! Photo asset URI, bind it with `LivePhoto(session)`, then start or stop
-//! playback. iOS and macOS use `PHLivePhotoView`; Android, Windows, Linux,
-//! HarmonyOS, and the browser return `Unavailable`. Editing and export remain
-//! later scope.
+//! `live-photo` plugin in
+//! `native.plugins`; supported generated hosts discover it from Cargo metadata. Generated
+//! Linux, Windows, and terminal hosts automatically register it where it has a Rust
+//! implementation (`Sync`, `Worker`, or `Async`); app-owned `Service` plugins still require
+//! explicit registration in a custom host. Guests enable the `guest` feature and reuse
+//! `guest::LivePhoto` rather than resolving the plugin on every call. Create a session from
+//! an app-owned Live Photo asset URI, bind it with `LivePhoto(session)`, then start or stop
+//! playback. iOS and macOS use `PHLivePhotoView`; Android, Windows, Linux, HarmonyOS, and
+//! the browser return `Unavailable`. Editing and export remain later scope.
 //!
 //! <!-- {/p_live_photoSummary} -->
 //!

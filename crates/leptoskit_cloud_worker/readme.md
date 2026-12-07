@@ -1,5 +1,17 @@
 # leptoskit_cloud_worker
 
+<!-- {=crateBadges|replace:"CRATE_NAME":"leptoskit_cloud_worker"} -->
+
+<p align="center">
+  <a href="https://crates.io/crates/leptoskit_cloud_worker"><img alt="crates.io" src="https://img.shields.io/crates/v/leptoskit_cloud_worker.svg"></a>
+  <a href="https://docs.rs/leptoskit_cloud_worker"><img alt="docs.rs" src="https://docs.rs/leptoskit_cloud_worker/badge.svg"></a>
+  <a href="https://github.com/leptoskit/leptoskit/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/leptoskit/leptoskit/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/leptoskit/leptoskit/blob/main/Cargo.toml"><img alt="MSRV" src="https://img.shields.io/badge/MSRV-1.95.0-blue.svg"></a>
+  <a href="https://opensource.org/license/unlicense"><img alt="License: Unlicense" src="https://img.shields.io/badge/license-Unlicense-blue.svg"></a>
+</p>
+
+<!-- {/crateBadges} -->
+
 <!-- {=cloudWorkerSummary} -->
 
 `LeptosKit` Cloud execution worker (`leptoskit-cloud-worker`) supporting the `build` role (with the built-in `build-app` OCI builder and optional store publishing) and the `cluster` role (Kubernetes rollouts, shared Postgres provisioning, periodic status and runtime log reporting, and `--reconcile-on-start` recovery).

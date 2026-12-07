@@ -1,8 +1,8 @@
 //! <!-- {=router_codegenSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! The `leptoskit routes` command and the CLI's build pipeline use it; apps
-//! never depend on it. It reports every problem with its file and line, and
-//! never overwrites a file leptoskit did not write.
+//! The `leptoskit routes` command and the CLI's build pipeline use it; apps never depend on
+//! it. It reports every problem with its file and line, and never overwrites a file
+//! leptoskit did not write.
 //!
 //! <!-- {/router_codegenSummary} -->
 //!

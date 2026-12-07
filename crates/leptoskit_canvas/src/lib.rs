@@ -1,10 +1,9 @@
 //! <!-- {=canvasSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! It is the drawing model for custom graphics that native widgets cannot
-//! express: a `Scene` lists shapes, paths, gradients, shadows, clips, and
-//! layers in order, and the wgpu renderer draws it on the GPU. Apps can place
-//! a `Canvas(CanvasId)` element in their UI tree and stream retained `LK2D`
-//! ops to the host's `CanvasHub`.
+//! GPU-accelerated 2D retained vector canvas for custom graphics that native widgets cannot
+//! express. A `Scene` lists shapes, paths, gradients, shadows, clips, and layers in order;
+//! apps place `Canvas(CanvasId)` in any UI tree and stream retained `LK2D` ops to the
+//! host's `CanvasHub` backed by `leptoskit_gpu` (`wgpu`).
 //!
 //! <!-- {/canvasSummary} -->
 //!

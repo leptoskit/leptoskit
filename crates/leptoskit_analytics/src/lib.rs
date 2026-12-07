@@ -1,3 +1,12 @@
+//! <!-- {=analyticsSummary|trim|linePrefix:"//! ":true} -->
+//!
+//! Product analytics for leptoskit apps. Feature-free builds stay lightweight with the
+//! event client and batch wire format; enable `web` or `native` for client capture,
+//! `derive` for `#[derive(Event)]`, `ops` for typed read queries, or `service` to run the
+//! standalone analytics service process declared under `[services.analytics]`.
+//!
+//! <!-- {/analyticsSummary} -->
+//!
 //! Product analytics for leptoskit apps.
 //!
 //! Without features, this crate is the client apps record events with

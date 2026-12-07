@@ -1,16 +1,15 @@
 //! <!-- {=querySummary|trim|linePrefix:"//! ":true} -->
 //!
-//! It is the data layer for screens that read server functions: queries share a
-//! cache across components, refetch on focus and reconnect, persist across tabs
-//! or native windows, and pause offline. `leptoskit_rpc` supplies the calls it
-//! wraps.
+//! It is the data layer for screens that read server functions: queries share a cache
+//! across components, refetch on focus and reconnect, persist across tabs or native
+//! windows, and pause offline. `leptoskit_rpc` supplies the calls it wraps.
 //!
 //! <!-- {/querySummary} -->
 //!
 //! Queries are cached, deduplicated, retried, refetched when stale, and
 //! garbage collected when nobody is looking. Mutations get lifecycle
 //! callbacks and optimistic updates. Infinite queries page in either
-//! direction. Everything is exposed through fine-grained leptos signals, so a
+//! direction. Everything is exposed through fine-grained reactive signals, so a
 //! view that reads `todos.data()` re-renders when the data changes and not
 //! when a background refetch starts.
 //!

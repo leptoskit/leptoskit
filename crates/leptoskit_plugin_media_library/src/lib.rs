@@ -1,15 +1,15 @@
 //! <!-- {=p_media_librarySummary|trim|linePrefix:"//! ":true} -->
 //!
 //! Add `leptoskit_plugin_media_library` as a direct dependency and select the
-//! `media-library` plugin in `native.plugins`; supported generated hosts
-//! discover it from Cargo metadata. Generated Linux hosts register it where it
-//! has a Linux Rust implementation; generated Windows and terminal hosts
-//! currently omit runtime plugins, so use explicit registration in a custom
-//! host there. Guests enable the `guest` feature and reuse
-//! `guest::MediaLibrary`. Status never prompts. List returns at most 64 assets
-//! with id, media kind, URI, dimensions, and creation time. Save copies an
-//! app-owned file URI into the system library. Change observation, albums, and
-//! limited-library nuance remain later scope. Browsers report Unavailable.
+//! `media-library` plugin in
+//! `native.plugins`; supported generated hosts discover it from Cargo metadata. Generated
+//! Linux, Windows, and terminal hosts automatically register it where it has a Rust
+//! implementation (`Sync`, `Worker`, or `Async`); app-owned `Service` plugins still require
+//! explicit registration in a custom host. Guests enable the `guest` feature and reuse
+//! `guest::MediaLibrary`. Status never prompts. List returns at most 64 assets with id,
+//! media kind, URI, dimensions, and creation time. Save copies an app-owned file URI into
+//! the system library. Change observation, albums, and limited-library nuance remain later
+//! scope. Browsers report Unavailable.
 //!
 //! <!-- {/p_media_librarySummary} -->
 

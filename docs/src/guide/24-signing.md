@@ -76,27 +76,7 @@ What the build does:
 
 The build is signed with your upload key. Google Play re-signs what it installs with the app signing key it keeps (Play App Signing). Other stores, and people who sideload the APK, see your key, so keep using the same one for every update.
 
-Projects made by `leptoskit new` already read the key in their Gradle script. A project made before that needs the `signingConfigs` block in `android/app/build.gradle.kts`, inside `android { … }`, and the release build type pointed at it:
-
-```kotlin
-signingConfigs {
-    val keystore = providers.environmentVariable("LEPTOSKIT_ANDROID_KEYSTORE").orNull
-
-    if (keystore != null) {
-        create("release") {
-            storeFile = file(keystore)
-            storePassword = providers.environmentVariable("LEPTOSKIT_ANDROID_KEYSTORE_PASSWORD").orNull
-            keyAlias = providers.environmentVariable("LEPTOSKIT_ANDROID_KEY_ALIAS").orNull
-            keyPassword = providers.environmentVariable("LEPTOSKIT_ANDROID_KEY_PASSWORD").orNull
-        }
-    }
-}
-buildTypes {
-    release {
-        signingConfig = signingConfigs.findByName("release")
-    }
-}
-```
+Projects made by `leptoskit new` already wire `signingConfigs` in `android/app/build.gradle.kts` to read `LEPTOSKIT_ANDROID_KEYSTORE` and its passwords from the environment. If you author a custom Android Gradle script, include the same `signingConfigs` block and point `buildTypes.release.signingConfig` at it.
 
 The Quest build signs with the same variables and the same Gradle script, and writes its own folder, `.leptoskit/release/quest/`, so an Android release and a Quest release don't replace each other.
 
@@ -136,7 +116,7 @@ The rest comes from the environment:
 
 **Manual signing** names a certificate and a provisioning profile you've already installed in this Mac's keychain and in `~/Library/MobileDevice/Provisioning Profiles`. The profile must be for `native.package_id` and match the export method: an App Store profile for `app-store-connect`, an ad hoc one for `ad-hoc`.
 
-A device build without `--release` is still unsigned, for running from Xcode, and simulator builds are signed ad hoc, as before.
+A device build without `--release` stays unsigned for running from Xcode, and simulator builds are signed ad hoc.
 
 ## macOS apps that receive push
 
@@ -169,11 +149,24 @@ The profile is not a secret, but it names your team and devices, so decide wheth
 
 leptoskit checks that the profile file is there. It does not read what the profile grants. A profile for another bundle id, for the wrong environment, or without the push capability is reported by macOS when the app launches, not by the build. A development profile also runs only on the Macs listed in it.
 
-An app without `aps-environment` needs neither setting and is built exactly as before. [Enroll a macOS device](notifications/push-setup.md#enroll-a-macos-device) covers the rest of push on a Mac, and [publishing](24-publishing.md#a-notarized-macos-download) covers the build you distribute.
+An app without `aps-environment` needs neither setting. [Enroll a macOS device](notifications/push-setup.md#enroll-a-macos-device) covers the rest of push on a Mac, and [publishing](24-publishing.md#a-notarized-macos-download) covers the build you distribute.
+
+## Signing variable summary
+
+<!-- {=releaseSigningEnvVars} -->
+
+| Platform      | Environment variables                                                                                                                                                     |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Android**   | `LEPTOSKIT_ANDROID_KEYSTORE` (base64 or path), `LEPTOSKIT_ANDROID_KEYSTORE_PASSWORD`, `LEPTOSKIT_ANDROID_KEY_ALIAS`, `LEPTOSKIT_ANDROID_KEY_PASSWORD`                     |
+| **iOS**       | `LEPTOSKIT_IOS_CERTIFICATE_P12`, `LEPTOSKIT_IOS_CERTIFICATE_PASSWORD`, `LEPTOSKIT_IOS_PROVISIONING_PROFILE`, `LEPTOSKIT_IOS_TEAM_ID`                                      |
+| **macOS**     | `LEPTOSKIT_MACOS_CERTIFICATE_P12`, `LEPTOSKIT_MACOS_CERTIFICATE_PASSWORD`, `LEPTOSKIT_MACOS_NOTARY_KEY`, `LEPTOSKIT_MACOS_NOTARY_KEY_ID`, `LEPTOSKIT_MACOS_NOTARY_ISSUER` |
+| **Code Push** | `LEPTOSKIT_CODEPUSH_SIGNING_KEY` (Ed25519 private key; public key pinned in `leptoskit.toml`)                                                                             |
+
+<!-- {/releaseSigningEnvVars} -->
 
 ## An unsigned release, on purpose
 
-Measuring an app's size, or testing a release build on an emulator, doesn't need your key. `--unsigned` asks for an unsigned build, exactly as earlier versions made it:
+Measuring an app's size, or testing a release build on an emulator, doesn't need your key. `--unsigned` produces an unsigned release build explicitly:
 
 ```bash
 leptoskit build --release --platform android --unsigned
@@ -184,5 +177,4 @@ No store takes it. `--unsigned` is never chosen for you: a release without its s
 ## What doesn't work yet
 
 - **Manual signing with a Safari extension, or with plugins that use CocoaPods:** manual signing names one provisioning profile, which Xcode applies to every target it builds, and the extension needs its own while the pods' targets refuse one. The build says so before compiling; use automatic signing for such an app.
-- **Uploading to the Meta Horizon Store and the Solana dApp Store:** upload the APK with each store's own tools. `leptoskit publish` uploads to Google Play and the App Store.
 - **A killed build** leaves a base64 keystore or an App Store Connect key it wrote in the system's temporary directory, readable only by you. A build that ends, successfully or not, removes it.

@@ -1,9 +1,8 @@
 //! <!-- {=sensorSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! The sensor plugins share its request/reply layout, cancellation rules,
-//! timestamps, and browser fallbacks, so an app can switch sensors without
-//! relearning the contract. Apps depend on the individual sensor crate; this
-//! crate is the common floor.
+//! The sensor plugins share its request/reply layout, cancellation rules, timestamps, and
+//! browser fallbacks, so an app can switch sensors without relearning the contract. Apps
+//! depend on the individual sensor crate; this crate is the common floor.
 //!
 //! <!-- {/sensorSummary} -->
 //!

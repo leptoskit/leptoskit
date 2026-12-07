@@ -38,11 +38,19 @@ leptoskit device sanity --kind android --device emulator-5554 --app dev.example.
 
 ## Reading the screen cheaply and acting by ref
 
-A full-resolution screenshot or a raw accessibility XML `source` dump can cost thousands of tokens per look and still leaves you guessing coordinates or writing XPath queries. `leptoskit device snapshot` solves both problems at once: it returns a compact indented tree of the visible screen where every actionable element starts with a short ref (`@e1`, `@e2`, …):
+A full-resolution screenshot or a raw accessibility XML `source` dump can cost thousands of tokens per look and still leaves you guessing coordinates or writing XPath queries.
 
-```sh
-leptoskit device snapshot --device SM02E4060324957
-```
+<!-- {=deviceSnapshotLoop} -->
+
+Prefer `snapshot` over `screenshot` when driving simulators, emulators, or desktop windows:
+
+1. Call `snapshot` to capture the accessibility tree with stable `@eN` locator refs (and `eN@<hash>` drift guards). Pass `unchanged_since` to skip redundant payload transfer when the UI has not changed.
+2. Call `control` using the `@eN` ref (press, type, scroll, back, deep link) rather than fragile pixel coordinates.
+3. Fall back to `screenshot` only when inspecting visual styling or pixel layout; `max_edge` defaults to `1568` px (pass `0` for native resolution) and returns `scale_x` / `scale_y` factors when mapping coordinates.
+
+<!-- {/deviceSnapshotLoop} -->
+
+Example `snapshot` output:
 
 ```text
 screen 1080x2400 hash=7c3a91e04b12
@@ -50,13 +58,6 @@ screen 1080x2400 hash=7c3a91e04b12
 @e2 textfield "Email" value="a@example.com" focused
     text "Forgot your password?"
 @e3 switch "Remember me" checked
-```
-
-Act on any ref from that snapshot directly with `--locator-ref` (or `{"by": "ref", "value": "e1"}` in a control document; a leading `@` is accepted, and you can pin a ref to its snapshot hash as `e1@7c3a91e04b12` or `@e1@7c3a91e04b12` so a stale screen fails loudly):
-
-```sh
-leptoskit device enter-text --device SM02E4060324957 --locator-ref e2 --text "alice@example.com"
-leptoskit device tap --device SM02E4060324957 --locator-ref e1@7c3a91e04b12
 ```
 
 When `enter-text` (or `enter_text`) targets a ref, it taps the element and types at the cursor without clearing text that is already in the field, and each newline (`\n`) sends Enter.

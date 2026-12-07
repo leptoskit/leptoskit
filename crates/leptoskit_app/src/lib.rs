@@ -1,9 +1,7 @@
 //! <!-- {=appSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! Legacy operator-enrolled deployment console and public website crate. One
-//! `LeptosKit` component tree manages hosted `lk console` installations from
-//! web and native clients. New `LeptosKit` Cloud deployments use
-//! `leptoskit_cloud` and `leptoskit_cloud_app`.
+//! Public website (`leptoskit.dev`), browser playground shell, and operator console crate
+//! built with leptoskit's own component builders and declarative `Motion` API.
 //!
 //! <!-- {/appSummary} -->
 pub mod client;

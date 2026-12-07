@@ -1,11 +1,10 @@
 //! <!-- {=kitSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! Start here. A web build enables `web` (or `csr`/`hydrate`/`ssr`/`islands`)
-//! and renders through `leptoskit_web`; a native build enables a platform
-//! backend and commits the same tree as real widgets. Features add routing,
-//! queries, forms, localization, database, auth, extensions, and `DevTools`
-//! only when the app asks for them, so the meta crate stays a front door
-//! rather than a bundle of everything.
+//! Start here. A web build enables `web` (or `csr`, `hydrate`, `ssr`, `islands`) and
+//! renders through `leptoskit_web`; a native build enables a platform backend and commits
+//! the same component tree as real OS widgets. Optional features add routing, queries,
+//! forms, localization, database, auth, MCP, notifications, extensions, and `DevTools` only
+//! when the app asks for them, keeping the facade lean.
 //!
 //! <!-- {/kitSummary} -->
 //!
@@ -18,7 +17,7 @@
 //! - [`plugin`] — the plugin system;
 //! - [`reactive`] — the fine-grained reactive graph, field stores, scoped
 //!   executor, and causal flight recorder;
-//! - `web` — the owned zero-Tachys DOM renderer, Async SSR, single-pass
+//! - `web` — the direct browser DOM renderer, Async SSR, single-pass
 //!   hydrator, islands, and HTML builder (behind `web`, `csr`, `hydrate`,
 //!   `islands`, or `ssr`);
 //! - `hooks` — cross-platform reactive primitives, behind the `use` feature;

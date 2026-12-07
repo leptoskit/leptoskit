@@ -1,16 +1,16 @@
 //! <!-- {=p_app_integritySummary|trim|linePrefix:"//! ":true} -->
 //!
 //! Add `leptoskit_plugin_app_integrity` as a direct dependency and select the
-//! `app-integrity` plugin in `native.plugins`; supported generated hosts
-//! discover it from Cargo metadata. Generated Linux hosts register it where it
-//! has a Linux Rust implementation; generated Windows and terminal hosts
-//! currently omit runtime plugins, so use explicit registration in a custom
-//! host there. Guests enable the `guest` feature and reuse
-//! `guest::AppIntegrity` rather than resolving the plugin on every call. Query
-//! whether attestation is available, then request a bounded token for an
-//! app-owned challenge. Tokens are opaque bytes for server verification; this
-//! MVP returns Unavailable on every host until App Attest / Play Integrity
-//! wiring lands. Never invents a passing attestation.
+//! `app-integrity` plugin in
+//! `native.plugins`; supported generated hosts discover it from Cargo metadata. Generated
+//! Linux, Windows, and terminal hosts automatically register it where it has a Rust
+//! implementation (`Sync`, `Worker`, or `Async`); app-owned `Service` plugins still require
+//! explicit registration in a custom host. Guests enable the `guest` feature and reuse
+//! `guest::AppIntegrity` rather than resolving the plugin on every call. Query whether
+//! attestation is available, then request a bounded token for an app-owned challenge.
+//! Tokens are opaque bytes for server verification; this MVP returns Unavailable on every
+//! host until App Attest / Play Integrity wiring lands. Never invents a passing
+//! attestation.
 //!
 //! <!-- {/p_app_integritySummary} -->
 //!

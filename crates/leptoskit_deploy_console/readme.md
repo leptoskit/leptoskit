@@ -1,8 +1,20 @@
 # LeptosKit deployment service
 
+<!-- {=crateBadges|replace:"CRATE_NAME":"leptoskit_deploy_console"} -->
+
+<p align="center">
+  <a href="https://crates.io/crates/leptoskit_deploy_console"><img alt="crates.io" src="https://img.shields.io/crates/v/leptoskit_deploy_console.svg"></a>
+  <a href="https://docs.rs/leptoskit_deploy_console"><img alt="docs.rs" src="https://docs.rs/leptoskit_deploy_console/badge.svg"></a>
+  <a href="https://github.com/leptoskit/leptoskit/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/leptoskit/leptoskit/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/leptoskit/leptoskit/blob/main/Cargo.toml"><img alt="MSRV" src="https://img.shields.io/badge/MSRV-1.95.0-blue.svg"></a>
+  <a href="https://opensource.org/license/unlicense"><img alt="License: Unlicense" src="https://img.shields.io/badge/license-Unlicense-blue.svg"></a>
+</p>
+
+<!-- {/crateBadges} -->
+
 <!-- {=deploy_consoleSummary} -->
 
-One optional service hosts the dashboard, durable operation queue, scoped agent API and analytics history. It uses SQLite and reuses the existing `OpenTofu`/Kamal engine through fixed CLI operations. No Redis or separate monitoring database is required.
+Internal operator deployment broker and durable operation queue backed by SQLite, driving the `OpenTofu` and Kamal deployment engine through fixed CLI operations.
 
 <!-- {/deploy_consoleSummary} -->
 

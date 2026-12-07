@@ -1,5 +1,17 @@
 # leptoskit_cloud_app
 
+<!-- {=crateBadges|replace:"CRATE_NAME":"leptoskit_cloud_app"} -->
+
+<p align="center">
+  <a href="https://crates.io/crates/leptoskit_cloud_app"><img alt="crates.io" src="https://img.shields.io/crates/v/leptoskit_cloud_app.svg"></a>
+  <a href="https://docs.rs/leptoskit_cloud_app"><img alt="docs.rs" src="https://docs.rs/leptoskit_cloud_app/badge.svg"></a>
+  <a href="https://github.com/leptoskit/leptoskit/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/leptoskit/leptoskit/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/leptoskit/leptoskit/blob/main/Cargo.toml"><img alt="MSRV" src="https://img.shields.io/badge/MSRV-1.95.0-blue.svg"></a>
+  <a href="https://opensource.org/license/unlicense"><img alt="License: Unlicense" src="https://img.shields.io/badge/license-Unlicense-blue.svg"></a>
+</p>
+
+<!-- {/crateBadges} -->
+
 <!-- {=cloudAppSummary} -->
 
 Production binary (`leptoskit-cloud-control`) and hydrated web console for `LeptosKit` Cloud. Wraps `leptoskit_cloud`'s server routes, OAuth/OIDC device login, readiness probes, database migrations, operator bootstrapping, and S3/Stripe/SMTP environment validation.

@@ -1,3 +1,12 @@
+//! <!-- {=solanaKitSummary|trim|linePrefix:"//! ":true} -->
+//!
+//! Explicit leptoskit RPC transports and optional wallet controls for off-chain Solana Kit
+//! clients. Interpreted Wasm guests use typed clients while the native host owns network
+//! connections, signing sessions, and platform access; published in lockstep with
+//! leptoskit.
+//!
+//! <!-- {/solanaKitSummary} -->
+
 #![doc(
 	html_logo_url = "https://raw.githubusercontent.com/pina-rs/solana_kit/main/assets/brand/solana-kit-mark.png"
 )]

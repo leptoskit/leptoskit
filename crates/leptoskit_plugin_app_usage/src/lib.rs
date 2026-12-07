@@ -1,16 +1,16 @@
 //! <!-- {=p_appUsageSummary|trim|linePrefix:"//! ":true} -->
 //!
 //! Add `leptoskit_plugin_app_usage` as a direct dependency and select the
-//! `app-usage` plugin in `native.plugins`; supported generated hosts discover
-//! it from Cargo metadata. Generated Windows, Linux, and terminal hosts
-//! currently omit runtime plugins, so use explicit registration in a custom
-//! host there. Guests enable the `guest` feature and reuse `guest::AppUsage`
-//! rather than resolving the plugin on every call. Android reports typed
-//! usage events, foreground sessions and screen-time summaries from Usage
-//! Access, which the app's owner grants on the system's own screen; iOS and
-//! macOS give third-party apps no per-app usage, so sessions and summaries are
-//! unavailable and events are the lock and unlock transitions buffered while
-//! the app is alive.
+//! `app-usage` plugin in
+//! `native.plugins`; supported generated hosts discover it from Cargo metadata. Generated
+//! Linux, Windows, and terminal hosts automatically register it where it has a Rust
+//! implementation (`Sync`, `Worker`, or `Async`); app-owned `Service` plugins still require
+//! explicit registration in a custom host. Guests enable the `guest` feature and reuse
+//! `guest::AppUsage` rather than resolving the plugin on every call. Android reports typed
+//! usage events, foreground sessions and screen-time summaries from Usage Access, which the
+//! app's owner grants on the system's own screen; iOS and macOS give third-party apps no
+//! per-app usage, so sessions and summaries are unavailable and events are the lock and
+//! unlock transitions buffered while the app is alive.
 //!
 //! <!-- {/p_appUsageSummary} -->
 

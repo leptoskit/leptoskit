@@ -18,10 +18,10 @@ When a feature is limited, say so on the page, specifically: which platform, whi
 ## Writing a page
 
 - Start a feature with the problem it solves, then a concrete example, then the details. Name the platforms an example targets and say what happens on each.
-- Write UI trees with `view!` and reusable UI functions as PascalCase `#[component]` functions. Use leptos macros for web HTML and leptoskit macros for shared widgets; import explicitly when both preludes are present. Keep plain functions for fixed host entry points, model methods, fallible factories, and element transforms. Builder API explanations and intentional lint violations may show builders; name the reason. `examples/counter` is the deliberate builder example.
+- Write UI trees with builder calls (`View().class(…).child(Text(…))`) and reusable UI functions as PascalCase `#[component]` functions with explicit `#[derive(Props)]` where appropriate. Keep plain functions for fixed host entry points, model methods, fallible factories, and element transforms.
 - Prefer one complete example that builds over several fragments. Examples on guide pages should compile against the current CLI scaffold.
-- Use the current CLI: `leptoskit build --platform <platform>` for apps, `leptoskit native build <target>` only for simulator and architecture variants such as `ios-simulator` or `android-x86_64`.
-- List every platform when listing platforms: web, iOS, Android, macOS, Windows, Linux, the terminal, HarmonyOS (experimental), and Wear OS / watchOS (experimental).
+- Use the current CLI: `leptoskit build --platform <platform>` (or `lk build --platform <platform>`) for apps, `leptoskit native build <target>` only for simulator and architecture variants such as `ios-simulator` or `android-x86_64`.
+- List every platform when listing platforms: web, iOS, Android, macOS, Windows, Linux, the terminal, browser extensions, HarmonyOS (experimental), Meta Quest (experimental), and Wear OS / watchOS (experimental).
 
 ## What the strict build rejects
 
@@ -30,20 +30,7 @@ Pages are MDX-style Markdown, and the build fails on any of these, with the file
 - a tag that is never closed: write `<br />` and `<img ... />`; HTML comments are fine;
 - an unknown component, or an attribute a component never reads;
 - a link that is not relative, or that points at a `.html` page instead of its `.md` source (`guide/x.md#anchor`), or at a chapter missing from `SUMMARY.md`, or at a heading that does not exist;
-- a link to a local address such as `http://localhost:3000` or `http://127.0.0.1:3000`. Bare URLs in prose become links in GitHub-flavoured Markdown, so write dev-server addresses as inline code;
-- leptoskit `view!` markup in a Rust sample that has no builder form (see below).
-
-## Markup and builder samples
-
-Readers choose whether component trees read as `view!` markup or as builder calls (`View().class(…).child(Text(…))`), with a switch on every sample that has leptoskit markup. Write samples as markup only: the build derives the builder form from it, so the two cannot drift. The conversion lives in [`crates/leptoskit_docs/src/builder.rs`](../../crates/leptoskit_docs/src/builder.rs); its module docs say what it reads. A sample gets the switch when a `rust` block has a leptoskit `view!`. leptos's own `view!` (written `leptos::view!`, with lowercase HTML tags, or imported from leptos alone) is left as it is, as is everything around the markup.
-
-When markup has no builder form, the build fails with the file, line, and column, and says why: a comment after the last child, a closure inside literal text, a `<Pressable>` without `accessibility_label`, a component the page defines that is missing a required prop, and so on. Rewrite the markup, or, when the sample is about markup itself, write `markup-only` after the language to show it as written, without the switch:
-
-````markdown
-```rust markup-only
-view! { <Text>"Count: " {move || count.get()}</Text> }
-```
-````
+- a link to a local address such as `http://localhost:3000` or `http://127.0.0.1:3000`. Bare URLs in prose become links in GitHub-flavoured Markdown, so write dev-server addresses as inline code.
 
 Show an example app with `<Play>`, its playable web build, rather than a screenshot: the repository holds no raster images. Give it a `description` that reads as alt text for the screen, and a `native` link to the AppKit render where one exists.
 

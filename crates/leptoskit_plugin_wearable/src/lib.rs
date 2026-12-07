@@ -1,3 +1,14 @@
+//! <!-- {=p_wearableSummary|trim|linePrefix:"//! ":true} -->
+//!
+//! Add `leptoskit_plugin_wearable` as a direct dependency and select the
+//! `wearable` plugin in
+//! `native.plugins`; guests enable the `guest` feature and reuse `guest::Wearable`.
+//! Provides direct on-watch live and passive biometric sensors across Wear OS (Health
+//! Services and Android `SensorManager`), watchOS (`HKWorkoutSession` and `CMPedometer`),
+//! and HarmonyOS Wearable.
+//!
+//! <!-- {/p_wearableSummary} -->
+//!
 //! Direct on-watch live and passive biometric sensors for Wear OS (including
 //! Samsung Galaxy Watch), watchOS, and HarmonyOS wearables.
 //!

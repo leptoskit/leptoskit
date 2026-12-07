@@ -16,9 +16,9 @@ plugins = ["posture"]
 Keep the posture in a signal and hand it to `use_posture`, from `leptoskit::hooks`, which turns it into memoized signals for your screens:
 
 ```rust
-use leptos::prelude::*;
 use leptoskit::hooks::Posture;
 use leptoskit::hooks::use_posture;
+use leptoskit::prelude::*;
 
 let posture = RwSignal::new(Posture::default());
 let fold = use_posture(posture);
@@ -33,7 +33,7 @@ let watching = leptoskit_plugin_posture::guest::DevicePosture::new()?.watch(move
 });
 ```
 
-In a browser build, `leptoskit_plugin_posture::web::watch` takes the same callback, and leptos re-renders on its own.
+In a browser build, `leptoskit_plugin_posture::web::watch` takes the same callback, and the web renderer updates automatically.
 
 Folding also changes the window size. Combine `use_posture` with `use_window_size` when a layout depends on both. On Android, the generated activity already lists `orientation|screenSize|screenLayout|smallestScreenSize` in `android:configChanges`, so the activity stays alive while the view resizes and the posture plugin reports the new fold.
 
@@ -105,7 +105,7 @@ The angle is also an input in its own right. A game can treat the hinge like a l
 - **HarmonyOS:** book folds, wide folds, and trifolds report each hinge's state, where each fold crosses your window, and, from HarmonyOS 5.0 (API 12), each hinge's angle. Folded onto the cover screen or in split screen, no fold crosses the window, and you get the fold state alone. Flip phones say they do not fold, so they report unknown. This hasn't been checked on a HarmonyOS emulator or device yet; see [HarmonyOS](../platforms/harmonyos.md#foldable-phones).
 - **macOS, Windows, and Linux:** the plugin is unavailable.
 
-Apps created before the foldable release declare which configuration changes their Android activity handles itself. Add `screenLayout|smallestScreenSize` to `android:configChanges` in `android/app/src/main/AndroidManifest.xml` so folding resizes the app instead of restarting it. New projects already include those flags with `orientation|screenSize`.
+The generated Android manifest includes `orientation|screenSize|screenLayout|smallestScreenSize` in `android:configChanges` so folding and unfolding resizes the app smoothly instead of restarting the activity.
 
 ## Related: wide windows without a hinge
 

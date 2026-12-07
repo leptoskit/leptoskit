@@ -324,7 +324,7 @@ All of an app's services share its release. `lk build` in the image's build stag
 
 `recovery.py` treats `releases.json` as opaque, so its backups and restores keep the `services` map unchanged; `recovery_tests.py` checks that.
 
-Kamal claims, checked against Kamal v2.10.1 (the version `lk infra` runtime config was validated with, see [infrastructure-exploration.md](infrastructure-exploration.md)):
+Kamal claims, checked against Kamal v2.10.1 (the version `lk infra` runtime config was validated with):
 
 - `env.secret` entries of the form `NAME:SECRET` set `NAME` from the secret `SECRET`: `lib/kamal/configuration/docs/env.yml` ("Aliased secrets", `DB_PASSWORD:MAIN_DB_PASSWORD`) and `Kamal::Configuration::Env#extract_alias` (`key.split(":", 2)`).
 - A role's `options` map becomes `docker run` flags through `Kamal::Utils.optionize` (`--<key> <value>`), appended after `--network kamal` in `Kamal::Commands::App#run`, so `network-alias` becomes `--network-alias`, Docker's stable DNS name on that user-defined network.

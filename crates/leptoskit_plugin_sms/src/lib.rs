@@ -1,13 +1,13 @@
 //! <!-- {=p_smsSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! Add `leptoskit_plugin_sms` as a direct dependency and select the `sms`
-//! plugin in `native.plugins`; supported generated hosts discover it from Cargo
-//! metadata. Generated Linux hosts register it where it has a Linux Rust
-//! implementation; generated Windows and terminal hosts currently omit runtime
-//! plugins, so use explicit registration in a custom host there. Guests enable
-//! the `guest` feature and reuse `guest::Sms` rather than resolving the plugin
-//! on every call. Completion means the OS finished its composer callback; it
-//! never confirms delivery. Outbound `sms:` URLs remain
+//! Add `leptoskit_plugin_sms` as a direct dependency and select the
+//! `sms` plugin in `native.plugins`;
+//! supported generated hosts discover it from Cargo metadata. Generated Linux, Windows, and
+//! terminal hosts automatically register it where it has a Rust implementation (`Sync`,
+//! `Worker`, or `Async`); app-owned `Service` plugins still require explicit registration
+//! in a custom host. Guests enable the `guest` feature and reuse `guest::Sms` rather than
+//! resolving the plugin on every call. Completion means the OS finished its composer
+//! callback; it never confirms delivery. Outbound `sms:` URLs remain
 //! `leptoskit_plugin_linking`.
 //!
 //! <!-- {/p_smsSummary} -->

@@ -110,18 +110,15 @@ pub fn Page(route: &ClipPage, navigation: &Navigation) -> Element {
 				.build()
 				.child(Text(format!("\u{201c}{}\u{201d}", clip.quote)).class("text-xl")),
 		)
-		.children(
-			Fragment::new().with(match source {
-				Some(source) => ui::PanelCard::builder()
-					.build()
-					.child(Text(source.title.clone()).class("font-semibold"))
-					.child(Text(source.url.clone()).class(ui::QUIET))
-					.child(Text(context).class("italic")),
-				None => View(),
-			}),
-		)
-		.child(ui::Section::builder().text("Your note").build().into_view())
-		.children(Fragment::new().with(note))
+		.children(source.map(|source| {
+			ui::PanelCard::builder()
+				.build()
+				.child(Text(source.title.clone()).class("font-semibold"))
+				.child(Text(source.url.clone()).class(ui::QUIET))
+				.child(Text(context).class("italic"))
+		}))
+		.child(ui::Section::builder().text("Your note").build())
+		.child(note)
 		.child(
 			ui::Secondary::builder()
 				.label("Delete clip")
@@ -131,7 +128,6 @@ pub fn Page(route: &ClipPage, navigation: &Navigation) -> Element {
 						navigation.navigate(Project { project })
 					});
 				})
-				.build()
-				.into_view(),
+				.build(),
 		)
 }

@@ -1,3 +1,10 @@
+//! <!-- {=horizonPlatformSummary|trim|linePrefix:"//! ":true} -->
+//!
+//! Experimental Meta Horizon platform extension: Horizon Worlds TypeScript Custom UI
+//! (`horizon/ui`) host templates, capability manifest, and offline web-bundle validation.
+//!
+//! <!-- {/horizonPlatformSummary} -->
+//!
 //! Experimental Meta Horizon platform extension: Horizon Worlds TypeScript
 //! Custom UI (`horizon/ui`) host templates, capability manifest, and MHCP
 //! offline web-bundle validation.

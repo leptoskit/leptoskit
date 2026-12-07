@@ -1,3 +1,14 @@
+//! <!-- {=p_bleSummary|trim|linePrefix:"//! ":true} -->
+//!
+//! Add `leptoskit_plugin_ble` as a direct dependency and select the
+//! `ble` plugin in `native.plugins`;
+//! supported generated hosts discover it from Cargo metadata. Provides Bluetooth Low Energy
+//! GATT central scanning, characteristic subscriptions, and standard wearable sensor
+//! decoders (heart rate, HRV/RR-intervals, `SpO2`, temperature, cadence, cycling power) on
+//! iOS, watchOS, macOS, Android, Wear OS, and HarmonyOS.
+//!
+//! <!-- {/p_bleSummary} -->
+//!
 //! Bluetooth Low Energy (BLE) GATT central scanning, subscriptions, and
 //! standard wearable sensor decoders.
 //!

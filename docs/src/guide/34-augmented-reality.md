@@ -33,8 +33,8 @@ Add the crate, select the plugin, and the `permissions` plugin for the camera:
 ```toml
 # Cargo.toml
 [dependencies]
-leptoskit_xr = { version = "0.3", features = ["guest"] }
-leptoskit_plugin_permissions = { version = "0.3", features = ["guest"] }
+leptoskit_xr = { version = "0.4", features = ["guest"] }
+leptoskit_plugin_permissions = { version = "0.4", features = ["guest"] }
 
 # leptoskit.toml
 [native]
@@ -85,11 +85,11 @@ async fn start_hunt() -> Result<leptoskit_xr::Session, leptoskit_xr::Error> {
 Read frames in a loop and keep what you need in signals. Planes arrive complete in every frame you receive, but they are only sent over when they change, so a room full of planes costs nothing per frame:
 
 ```rust
-use leptos::prelude::*;
+use leptoskit::prelude::*;
 
 let creature_floor = RwSignal::new(None);
 
-leptos::task::spawn_local(async move {
+leptoskit::reactive::spawn_local(async move {
 	let mut session = start_hunt().await?;
 
 	while let Ok(frame) = session.next_frame().await {

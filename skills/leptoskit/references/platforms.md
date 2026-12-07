@@ -1,21 +1,26 @@
-# Platform-specific features
+# Platform-specific features, Host Projects, Runtime Plugins & Code Push
 
-leptoskit lets you keep one shared UI tree and add platform-native capabilities for iOS, Android, macOS, Windows, Linux, watchOS, Wear OS, HarmonyOS, and Chromium/Firefox/Safari browser extensions.
-
-Use `https://leptoskit.dev/llms.txt` (structured chapter index) or `https://leptoskit.dev/llms-full.txt` (full plain-Markdown book) when you need deeper reference details for any platform or plugin.
+leptoskit lets you keep one shared UI tree and add platform-native capabilities for iOS, Android, macOS, Windows, Linux, terminal, watchOS, Wear OS, HarmonyOS, Meta Quest/Horizon, and Chromium/Firefox/Safari browser extensions.
 
 ## Detecting the platform and capabilities
 
-Use `leptoskit::target` for both compile-time (`TargetPlatform::current()`) and runtime branching (always use builder syntax in agent-written code):
+<!-- {=targetDetectionSummary} -->
+
+Query the active platform at runtime with `leptoskit::target` (or compile-time `#[cfg(feature = "...")]` emitted by `leptoskit_build::platforms()`):
+
+- **`TargetPlatform` variants:** `Web`, `Ios`, `Android`, `Macos`, `Windows`, `Linux`, `Tui`, `Extension`, `HarmonyOs`, `Quest`, `WatchOs`, `WearOs`.
+- **`PlatformCapabilities` helpers:** `is_mobile()`, `is_desktop()`, `is_web()`, `is_native()`, `is_apple()`, `supports_hover()`, `supports_touch()`, `supports_codepush()`.
+- **Declarative branching:** use `PlatformSwitch` to pick per-platform trees cleanly without sprinkling `#[cfg]` across shared UI modules.
+- **Build-time target files:** place platform-specific code in `*.web.rs`, `*.ios.rs`, `*.android.rs`, `*.macos.rs`, `*.windows.rs`, `*.linux.rs`, `*.native.rs`, or `*.tui.rs` via `platform_module!`.
+
+<!-- {/targetDetectionSummary} -->
 
 ```rust
 use leptoskit::prelude::*;
-use leptoskit::target::Capability;
-use leptoskit::target::PlatformCapabilities;
-use leptoskit::target::PlatformSwitch;
-use leptoskit::target::TargetPlatform;
+use leptoskit::target::{Capability, PlatformCapabilities, PlatformSwitch};
 
-pub fn screen() -> Element {
+#[component]
+pub fn WorkspaceBanner() -> Element {
 	let caps = PlatformCapabilities::current();
 	let has_live_updates = caps.is_available(Capability::LiveActivities);
 
@@ -34,84 +39,85 @@ pub fn screen() -> Element {
 }
 ```
 
-Helpers in `leptoskit::target`:
+Additional `leptoskit::target` helpers:
 
-- `TargetPlatform`: `Web`, `Extension`, `Ios`, `Android`, `Macos`, `Windows`, `Linux`, `Harmonyos`, `Wearos`, `Watchos`, `Quest`, `Tui`, `Server`, `Shared`.
-- `PlatformCapabilities::for_platform(p)`, `p.supports(cap)`, `caps.is_supported(cap)`, `caps.is_available(cap)`, `caps.supported_capabilities()`, `caps.available_capabilities()`: query platform support without hand-rolled `#[cfg]` trees.
-- `Capability::ALL`, `cap.as_str()`, `cap.has_builtin_plugin()`, `cap.plugin_crate()`, `cap.runtime_plugin_name()`, `cap.cargo_feature()`, `cap.summary()`: inspect what leptoskit wires natively vs. what requires host-supplied native code.
-- `on_ios`, `on_android`, `on_mobile`, `on_macos`, `on_windows`, `on_linux`, `on_desktop`, `on_apple`, `on_watch`, `on_extension`, `on_web`, `with_platform`: ergonomic conditional and testing helpers.
-- `leptoskit::platform_module!`: load separate module files per platform (`foo.ios.rs`, `foo.android.rs`, `foo.extension.rs`, …) when implementations diverge.
-- Build scripts: `leptoskit_build::platforms()` inspects the crate's platform Cargo features (`web`, `ios`, `android`, `macos`, `windows`, `linux`, `harmonyos`, `wearos`, `watchos`, `quest`, `tui`, `extension`) and sets `LEPTOSKIT_PLATFORM` for both `platform_module!` and `TargetPlatform::current()`.
+- `PlatformCapabilities::for_platform(p)`, `p.supports(cap)`, `caps.is_supported(cap)`, `caps.is_available(cap)`, `caps.supported_capabilities()`, `caps.available_capabilities()`.
+- `Capability::ALL`, `cap.as_str()`, `cap.has_builtin_plugin()`, `cap.plugin_crate()`, `cap.runtime_plugin_name()`, `cap.cargo_feature()`, `cap.summary()`.
+- Conditional & testing helpers: `on_ios`, `on_android`, `on_mobile`, `on_macos`, `on_windows`, `on_linux`, `on_desktop`, `on_apple`, `on_watch`, `on_extension`, `on_web`, `with_platform(TargetPlatform::..., || ...)`.
+- `leptoskit_build::platforms()` in `build.rs` sets `LEPTOSKIT_PLATFORM` for both `platform_module!` and `TargetPlatform::current()`.
 
-## Opting in through `leptoskit` Cargo features
+## Generated hosts vs. backend crates
 
-Enable individual features (`live-activities`, `home-widgets`, `app-shortcuts`, `android-intent`, `menu`, `window-state`, `updater`) or bundles (`mobile-surfaces`, `desktop-extras`) on `leptoskit` to import from `leptoskit::platform::*`. Enabling `leptoskit/guest` forwards `guest` to each enabled runtime plugin. For native host auto-registration, also add each runtime plugin crate as a direct dependency of the platform host package and list its runtime name under `native.plugins` in `leptoskit.toml`.
+<!-- {=generatedHostLimits} -->
+
+Generated macOS, iOS, and Android apps use the Swift or Kotlin renderers in `leptoskit_bridge_ffi`. They support all built-in widget kinds, including layout, text, rich text, forms, inputs, pickers, controls, modals, popovers, scroll views, images, vectors, Rive, and media surfaces. Accessible names are forwarded; a labelled `Vector` is an accessible image and `Rive` can be decorative. Some platform-specific roles and states remain narrower than on macOS. Generated Linux, Windows, and terminal apps use the full Rust backends and automatically register Rust runtime plugins (`Sync`, `Worker`, and `Async` flavours); app-owned `Service` plugins still require explicit registration in a custom host. Automatic code push update checks currently run only in generated iOS and Android hosts.
+
+<!-- {/generatedHostLimits} -->
+
+- Edit platform-owned host files inside `ios/`, `android/`, `macos/`, `windows/`, `linux/`, and `tui/`. Never hand-edit `.leptoskit/<platform>/` (regenerated by `lk native prepare` / `lk build`).
+- Control missing plugins per platform in `leptoskit.toml`:
+  ```toml
+  [native]
+  plugins = ["os", "crypto", "http", "haptics"]
+  required-plugins = ["http"]
+  optional-plugins = ["haptics"]
+  required-capabilities = ["host.timer", "plugin.http"]
+
+  [native.plugin-options.http]
+  origins = ["https://api.example.com"]
+  ```
+- Enable `leptoskit` Cargo features (`live-activities`, `home-widgets`, `app-shortcuts`, `android-intent`, `menu`, `window-state`, `updater`, or bundles `mobile-surfaces` / `desktop-extras`) to import under `leptoskit::platform::*`. Enabling `leptoskit/guest` forwards `guest` to each enabled runtime plugin; also add each runtime plugin crate as a direct dependency of each native host's `Cargo.toml` and list its runtime name under `native.plugins`.
+- Scaffold custom runtime plugins with `lk generate plugin my-plugin`.
+
+## Over-the-air updates (Code Push)
+
+<!-- {=codePushOverview} -->
+
+An installed native app is a thin platform host that runs your interface as a WebAssembly bundle inside an interpreter (`wasmi`) rather than shipping a web view or JavaScript runtime. When you ship a UI fix, `lk codepush publish` compiles a fresh `.wasm` guest, signs it with Ed25519, and uploads a versioned release manifest. Installed iOS and Android hosts verify the signature and host capability contract on startup, swap to the new guest without waiting for store review, and automatically roll back to the previous known-good bundle if the new guest fails to start.
+
+<!-- {/codePushOverview} -->
+
+```bash
+lk codepush keygen --out ~/.config/leptoskit/codepush.key
+lk native bundle --target ios --out dist/ios
+lk codepush release --from dist/ios --platform ios --channel production
+lk codepush publish --platform ios --endpoint https://... --bucket my-updates
+```
 
 ## iOS and iPadOS
 
-Enable plugins in `leptoskit.toml` under `[native] plugins = [...]` or through host registration.
+| Capability                                  | Plugin / API                                                                                                                                                                                      | Notes                                                                                                                                                                                                                                                                               |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Live Activities & Dynamic Island            | `leptoskit::platform::live_activities` (`live-activities`)                                                                                                                                        | ActivityKit `start`/`update`/`end`/`list`, `DynamicIslandLayout`, `ActivitySchedule`, `wait_push_token`, iOS 17.2+ `wait_push_to_start_token`. Requires `NSSupportsLiveActivities`, Widget Extension for `LeptosKitLiveActivityAttributes`, and Push Notifications for APNs tokens. |
+| Home, Lock Screen, StandBy & Control Center | `leptoskit::platform::home_widgets` (`home-widgets`)                                                                                                                                              | Snapshots, timelines, iOS 18+ Control Center (`set_control`/`reload_controls`). Reads `LeptosKitAppGroup`; Swift decodes via `LeptosKitWidgetStore`.                                                                                                                                |
+| iPadOS / Catalyst menu bar & shortcuts      | `leptoskit::platform::menu::ios`                                                                                                                                                                  | `MenuBar`, `Submenu`, `Command`, `Check`, `Radio`, `Role`, `ContextMenu`, `UIMenuBuilder` / `UIKeyCommand`.                                                                                                                                                                         |
+| Quick Actions, Spotlight, Handoff & Share   | `leptoskit::platform::app_shortcuts` (`app-shortcuts`)                                                                                                                                            | `UIApplicationShortcutItem`, `CoreSpotlight`, `NSUserActivity`, `consume_incoming_share`.                                                                                                                                                                                           |
+| Auth, Security, Media, Sensors & Health     | `passkeys`, `web-auth`, `device-keys`, `local-authentication`, `health`, `ble`, `nfc`, `watch-sync`, `xr`, `camera`, `video`, `audio`, `recorder`, `live-photo`, `maps`, `notifications`, `badge` | Full Apple native handlers (SPM auto-resolved; CocoaPods only when a plugin declares `apple-pods`).                                                                                                                                                                                 |
 
-| Capability                                          | Plugin / API                                                                                    | Notes                                                                                                                                                                                                                                                                                                                                                                           |
-| --------------------------------------------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Live Activities & Dynamic Island                    | `leptoskit::platform::live_activities` / `leptoskit_plugin_live_activities` (`live-activities`) | ActivityKit `start`/`update`/`end`/`list`, `DynamicIslandLayout` via `ContentState::with_dynamic_island`, `start_scheduled`/`update_scheduled` (`ActivitySchedule`), `wait_push_token`, and iOS 17.2+ `wait_push_to_start_token`. Requires `NSSupportsLiveActivities`, a Widget Extension rendering `LeptosKitLiveActivityAttributes`, and Push Notifications for APNs updates. |
-| Home, Lock Screen, StandBy & Control Center widgets | `leptoskit::platform::home_widgets` / `leptoskit_plugin_home_widgets` (`home-widgets`)          | `set`/`get`/`clear`/`reload`, `set_timeline`/`get_timeline` (`TimelineSchedule`), and iOS 18+ `set_control`/`get_control`/`reload_controls` (`ControlCenterControl`). Reads `LeptosKitAppGroup` from `Info.plist` automatically; Swift extensions decode via `LeptosKitWidgetStore.readSnapshot` / `readControl`.                                                               |
-| iPadOS / Catalyst menu bar & shortcuts              | `leptoskit::platform::menu::ios` / `leptoskit_plugin_menu` (`ios::IosMenuBar`)                  | `MenuBar`, `Submenu`, `Command`, `Check`, `Radio`, `Role`, `MenuRole`, `ContextMenu`, and `UIMenuBuilder` / `UIKeyCommand` descriptors.                                                                                                                                                                                                                                         |
-| Quick Actions, CoreSpotlight, Handoff & Share       | `leptoskit::platform::app_shortcuts` / `leptoskit_plugin_app_shortcuts` (`app-shortcuts`)       | `UIApplicationShortcutItem` (`set`/`clear`/`consume_launch`), `CoreSpotlight` (`index_spotlight`/`delete_spotlight`), `NSUserActivity` Handoff (`start_user_activity`/`end_user_activity`), `consume_incoming_share` (via `noteIncomingShare`), plus `AppIntentDefinition`, `MultiSceneConfig`, `PencilPreference` in `integrations`.                                           |
-| Sign-in, Passkeys & Hardware Keys                   | `passkeys`, `web-auth`, `device-keys`, `local-authentication`                                   | `ASAuthorizationController`, Face ID / Touch ID, Secure Enclave keys.                                                                                                                                                                                                                                                                                                           |
-| Health, BLE, NFC, Watch & XR                        | `health`, `ble`, `nfc`, `watch-sync`, `wearable`, `xr`                                          | HealthKit, CoreBluetooth, CoreNFC NDEF read, WatchConnectivity, ARKit + `Scene3d`.                                                                                                                                                                                                                                                                                              |
-| Media, Camera, Live Photo & Maps                    | `camera`, `video`, `audio`, `recorder`, `live-photo`, `maps`, `sharing`                         | `AVCaptureSession`, `AVPlayer`, Core Audio, Live Photos, MapKit, `UIActivityViewController`.                                                                                                                                                                                                                                                                                    |
-| Privacy, Store Review, Screen Capture & Push        | `tracking-transparency`, `store-review`, `screen-capture`, `notifications`, `badge`             | ATT prompt, `SKStoreReviewController`, capture observation, APNs enrollment & local notifications, icon badge.                                                                                                                                                                                                                                                                  |
-
-### iOS capabilities not yet wired as native plugins
-
-`Capability::has_builtin_plugin()` returns `false` for these — use a host-registered Swift `NativePlugin`:
-
-- StoreKit 2 in-app purchases & subscriptions
-- Apple Pay (`PassKit`) & Apple Wallet passes
-- CallKit / PushKit VoIP calling UI
-- VisionKit document / barcode / Live Text scanner
-- `SFSpeechRecognizer` speech-to-text (`speech` is TTS only) & `MPNowPlayingInfoCenter` media controls
-- Apple Intelligence / Foundation Models / Core ML on-device inference
-- App Clips, SharePlay (`GroupActivities`), CloudKit / iCloud Key-Value Sync, AirPlay, `CLMonitor` geofencing, FamilyControls / Screen Time shields
-- Live App Attest (`app-integrity` currently ships an `Unavailable` stub)
-- Periodic `background-task` (returns `Unavailable` on Apple until declared `BGTaskScheduler` IDs land; use `background` for basic iOS background tasks)
+Unwired iOS frameworks (`Capability::has_builtin_plugin() == false` — supply a host Swift `NativePlugin`): StoreKit 2 IAP, Apple Pay / Wallet, CallKit VoIP, VisionKit scanners, `SFSpeechRecognizer` STT, `MPNowPlayingInfoCenter`, Apple Intelligence / Core ML, App Clips, SharePlay, CloudKit, AirPlay, `CLMonitor` geofencing, FamilyControls, live App Attest (`app-integrity` stub), periodic `background-task`.
 
 ## Android
 
-| Capability                                       | Plugin / API                                                                                                                                                                                  | Notes                                                                                                                                                                                                                                                             |
-| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| App Widgets, Glance & Quick Settings tiles       | `leptoskit::platform::home_widgets` / `leptoskit_plugin_home_widgets` (`home-widgets`)                                                                                                        | `set`/`get`/`clear`/`reload`/`installed`, `set_timeline`/`get_timeline`, and `set_quick_tile`/`get_quick_tile` (`QuickSettingsTile`). Kotlin `AppWidgetProvider` / Glance / `TileService` subclasses read via `HomeWidgetsPlugin.readSnapshot` / `readQuickTile`. |
-| Android 16+ Live Updates & ongoing notifications | `leptoskit::platform::live_activities` / `leptoskit_plugin_live_activities` (`live-activities`)                                                                                               | `post_android_live_update` / `end_android_live_update`: API 36 `Notification.ProgressStyle` + promoted ongoing chip with automatic standard ongoing progress notification fallback on API < 36.                                                                   |
-| Intents & Exact Background Alarms                | `leptoskit::platform::android_intent` (`android_intent`), `android_alarm_manager`                                                                                                             | Launch/broadcast/resolve intents; exact/wakeup/reboot alarms that can wake the guest headlessly for up to 8 seconds (without code push).                                                                                                                          |
-| PiP, Draw Over Apps & Foldables                  | `picture-in-picture`, `posture`                                                                                                                                                               | Activity PiP, `SYSTEM_ALERT_WINDOW` system overlay, Jetpack WindowManager folding posture.                                                                                                                                                                        |
-| Shortcuts, Incoming Shares, Badges & NFC         | `leptoskit::platform::app_shortcuts` (`app-shortcuts`), `badge`, `nfc`, `sharing`                                                                                                             | Dynamic `ShortcutManager` shortcuts, automatic incoming `ACTION_SEND` share capture (`consume_incoming_share`), NDEF reads, badges.                                                                                                                               |
-| Health, BLE, Wearables, Security, MDM & Capture  | `health`, `ble`, `wearable`, `watch-sync`, `device-keys`, `passkeys`, `local-authentication`, `device-policy`, `app-usage`, `screen-capture`, `store-review`, `background`, `background-task` | Health Connect, Android BLE, Wear OS Data Layer, StrongBox, Credential Manager, Device Admin, UsageStatsManager, `FLAG_SECURE`, WorkManager.                                                                                                                      |
-| Media, Camera, Maps & ARCore                     | `camera`, `video`, `audio`, `recorder`, `maps`, `xr`                                                                                                                                          | CameraX, Media3, OpenGL ES/Vulkan `Scene3d` + ARCore, Google Maps.                                                                                                                                                                                                |
+| Capability                                  | Plugin / API                                                                                                                                                                                                                                                                                    | Notes                                                                                                                                                    |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| App Widgets, Glance & Quick Settings        | `leptoskit::platform::home_widgets` (`home-widgets`)                                                                                                                                                                                                                                            | `SharedPreferences` snapshots/timelines, `APPWIDGET_UPDATE`, `QuickSettingsTile`. Read in Kotlin via `HomeWidgetsPlugin.readSnapshot` / `readQuickTile`. |
+| Android 16+ Live Updates                    | `leptoskit::platform::live_activities` (`live-activities`)                                                                                                                                                                                                                                      | API 36 `Notification.ProgressStyle` + promoted ongoing chip with standard progress-notification fallback below API 36.                                   |
+| Intents & Exact Alarms                      | `android_intent`, `android_alarm_manager`                                                                                                                                                                                                                                                       | Explicit/implicit intents, choosers, broadcasts, `intent:` URIs; exact/wakeup/reboot alarms with up to 8s headless guest wake (without code push).       |
+| PiP, Overlay & Foldables                    | `picture-in-picture`, `posture`                                                                                                                                                                                                                                                                 | Activity PiP, `SYSTEM_ALERT_WINDOW` overlay, Jetpack WindowManager folding posture & hinge sensor.                                                       |
+| Shortcuts, Shares, Security, Media & Health | `app-shortcuts`, `badge`, `nfc`, `sharing`, `health`, `ble`, `wearable`, `watch-sync`, `device-keys`, `passkeys`, `local-authentication`, `device-policy`, `app-usage`, `screen-capture`, `store-review`, `background`, `background-task`, `camera`, `video`, `audio`, `recorder`, `maps`, `xr` | Health Connect, StrongBox, Credential Manager, Device Admin, WorkManager, CameraX, Media3, OpenGL ES/Vulkan `Scene3d`, Google Maps.                      |
 
-### Android capabilities not yet wired as native plugins
+Unwired Android frameworks (`Capability::has_builtin_plugin() == false`): Play Billing IAP, Play In-App Updates, Google Pay / Wallet, `MediaSession`, ML Kit scanner, `SpeechRecognizer` STT, live Bubble posting / Material You extraction, Jetpack `AppSearch`, `GeofencingClient`, Google Cast, `ConnectionService` VoIP, predictive back animations, Android Auto, Gemini Nano, Play Instant, live Play Integrity (`app-integrity` stub).
 
-`Capability::has_builtin_plugin()` returns `false` for these (or only typed descriptors exist):
+## Desktop (macOS, Windows, Linux) & Terminal
 
-- Google Play Billing (in-app purchases & subscriptions) and Google Play In-App Updates (`AppUpdateManager`)
-- Google Pay & Google Wallet passes
-- `MediaSession` / lock-screen media transport controls
-- ML Kit barcode & document scanner, `SpeechRecognizer` (`speech` is TTS only)
-- Posting `Notification.BubbleMetadata` & Material You dynamic theme extraction (typed `BubbleConfig` / `DynamicColorRole` descriptors exist in `app-shortcuts`)
-- Jetpack `AppSearch` (`index_spotlight` returns `Unavailable` on Android), `GeofencingClient`, Google Cast, `ConnectionService` VoIP
-- Predictive back swipe animations beyond `OnBackInvokedCallback` routing, Android Auto, Gemini Nano (`AICore`), Play Instant, Cloud Backup
-- Live Play Integrity attestation (`app-integrity` currently ships an `Unavailable` stub)
-
-## Desktop (macOS, Windows, Linux)
-
-- **Windowing & background apps:** `leptoskit::platform::window_state::desktop` (`WindowOptions`, `WindowLevel`, `WindowChrome`, `VibrancyMaterial`, `CloseBehavior`, `ActivationPolicy`, `TaskbarProgress`, `DockAttention`, `WindowController`), `NativeMode::Background`, and `[native.window]` in `leptoskit.toml`.
+- **Windowing & background modes:** `leptoskit::platform::window_state::desktop` (`WindowOptions`, `WindowLevel`, `WindowChrome`, `VibrancyMaterial`, `CloseBehavior`, `ActivationPolicy`, `TaskbarProgress`, `DockAttention`, `WindowController`), `[native] mode = "window" | "menu-bar" | "background"`, `[native.window]`.
 - **Menus & context menus:** `leptoskit::platform::menu` (`MenuBar`, `Submenu`, `Command`, `Check`, `Radio`, `Role`, `MenuRole`, `ContextMenu`).
-- **Auto-updates:** `leptoskit::platform::updater` (`Updater`, `FeedBackend`, `ReleaseManifest`, `UpdateChannel`, `UpdatePolicy`).
-- **Tray, lifecycle & system hooks:** `tray`, `single_instance`, `power_monitor`, `deep_link`, `shell`, `dialog`, `clipboard`, `notifications`.
+- **Auto-updates & lifecycle:** `leptoskit::platform::updater`, `tray`, `single_instance`, `power_monitor`, `deep_link`, `shell`, `dialog`, `clipboard`, `notifications`.
+- **Rust plugin auto-registration:** Linux, Windows, and terminal all auto-register Rust `Sync`, `Worker`, and `Async` plugins that declare support for that target (`os`, `crypto`, `store`, `sqlite`, `filesystem`, `http`, `websocket`, `shell`, `clipboard`, `audio`, `logging`, `blob`, `diagnostics`, `image_manipulator`). Linux also auto-registers `web-auth` and `secure-store` (on Windows register those manually in a custom host).
+- **Terminal (`--platform tui`):** Renders every built-in control except `Rive`; `Image`/`Vector`/`Scene3d` draw placeholders; supports `on_key` and controlled focus.
 
-## Watches (watchOS, Wear OS, HarmonyOS)
+## Experimental targets (HarmonyOS, Meta Quest/Horizon, Wear OS, watchOS)
 
-- Use `WearableApp` and `leptoskit::watch` (`crown`, `aod`, `workout`, `companion`, `interaction`, pages, tiles, glances, complications) alongside the `wearable`, `health`, `watch-sync`, and `ble` plugins.
-
-## Browser extensions (Chrome, Edge, Brave, Opera, Arc, Vivaldi, Firefox, Safari)
-
-- See [Browser extensions](extensions.md) and `leptoskit_extension::browser` (`BrowserFamily`, `ExtensionCapabilities`, `side_panel`, `windows`, `offscreen`, `omnibox`, `native_messaging`).
+- **HarmonyOS (`lk new my_app --platform harmonyos`):** 8 components via ArkUI + Node-API (`View`, `Text`, `Button`, `TextInput`, `PasswordInput`, `ScrollView`, `Image`, `Rive`), sync Rust + ArkTS plugins (`posture`, `health`, `wearable`, `watch-sync`, `ble`, `battery`, `thermal`, `pedometer`), `lk native build harmonyos` / `harmonyos-x86_64`.
+- **Meta Quest & Horizon:** Quest APK via `lk build --platform quest` (uses `android/` host) + OpenXR immersive `Scene3d` + `lk publish quest`; Horizon Worlds `horizon/ui` templates & offline MHCP web zips via `lk native platform package horizon`.
+- **Wear OS & watchOS:** `WearableApp` / `leptoskit::watch` surfaces (`pages`, `tiles`, `glances`, `complications`, layout budgets, `crown`, `aod`, `workout`, `companion`) + `lk native prepare/build wearos|watchos`.

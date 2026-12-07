@@ -1,16 +1,15 @@
 //! <!-- {=p_blobSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! Add `leptoskit_plugin_blob` as a direct dependency and select the `blob`
-//! plugin in `native.plugins`; supported generated hosts discover it from Cargo
-//! metadata. Generated Linux hosts register it where it has a Linux Rust
-//! implementation; generated Windows and terminal hosts currently omit runtime
-//! plugins, so use explicit registration in a custom host there. Guests enable
-//! the `guest` feature and reuse `guest::Blob` rather than resolving the plugin
-//! on every call. Query availability, create an owned byte blob, read a bounded
-//! slice, and release it without copying the whole payload through every
-//! control message. This MVP keeps blobs in process memory on Apple, Android,
-//! Linux, Windows, and the browser; durable shared-memory / object-URL backends
-//! remain later scope.
+//! Add `leptoskit_plugin_blob` as a direct dependency and select the
+//! `blob` plugin in `native.plugins`;
+//! supported generated hosts discover it from Cargo metadata. Generated Linux, Windows, and
+//! terminal hosts automatically register it where it has a Rust implementation (`Sync`,
+//! `Worker`, or `Async`); app-owned `Service` plugins still require explicit registration
+//! in a custom host. Guests enable the `guest` feature and reuse `guest::Blob` rather than
+//! resolving the plugin on every call. Query availability, create an owned byte blob, read
+//! a bounded slice, and release it without copying the whole payload through every control
+//! message. This MVP keeps blobs in process memory on Apple, Android, Linux, Windows, and
+//! the browser; durable shared-memory / object-URL backends remain later scope.
 //!
 //! <!-- {/p_blobSummary} -->
 //!

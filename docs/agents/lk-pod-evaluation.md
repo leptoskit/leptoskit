@@ -12,10 +12,10 @@ Decision record for issue [#791](https://github.com/leptoskit/leptoskit/issues/7
 
 ## Evidence reviewed
 
-| Artifact | Snapshot |
-| --- | --- |
-| Parked PR [#790](https://github.com/leptoskit/leptoskit/pull/790) | Closed on 2026-11-15 without merge; **142 changed files**, **+7,878 / -163 lines** spanning `crates/leptoskit_pod` (21 files), `crates/leptoskit_pod_macros` (4 files), `packages/leptoskit-pod-{dart,go,kotlin}` plus TypeScript, Swift, and Python runtimes, conformance vectors, Kani harnesses, mutation tests, and the `coverage:pod` gate. |
-| Shipped JSON wire ([#695](https://github.com/leptoskit/leptoskit/pull/695)) | Active on `POST /rpc/<name>` with ambient `rpc::cx()` / `rpc::mutation_cx()`, OpenAPI 3.1 export, and typed SDK generation (`leptoskit rpc generate`) for TypeScript, Python, Go, Rust, Dart, and CLI clients using each target language's built-in JSON parser. |
+| Artifact                                                                    | Snapshot                                                                                                                                                                                                                                                                                                                                         |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Parked PR [#790](https://github.com/leptoskit/leptoskit/pull/790)           | Closed on 2026-11-15 without merge; **142 changed files**, **+7,878 / -163 lines** spanning `crates/leptoskit_pod` (21 files), `crates/leptoskit_pod_macros` (4 files), `packages/leptoskit-pod-{dart,go,kotlin}` plus TypeScript, Swift, and Python runtimes, conformance vectors, Kani harnesses, mutation tests, and the `coverage:pod` gate. |
+| Shipped JSON wire ([#695](https://github.com/leptoskit/leptoskit/pull/695)) | Active on `POST /rpc/<name>` with ambient `rpc::cx()` / `rpc::mutation_cx()`, OpenAPI 3.1 export, and typed SDK generation (`leptoskit rpc generate`) for TypeScript, Python, Go, Rust, Dart, and CLI clients using each target language's built-in JSON parser.                                                                                 |
 
 ## Evaluation against the four questions in #791
 
@@ -33,7 +33,7 @@ Decision record for issue [#791](https://github.com/leptoskit/leptoskit/issues/7
 
 ### 3. Whether Kani proofs and mutation tests earn their keep
 
-- Parsing untrusted binary length-prefixed frames from the public internet requires strict bounds checking, recursion/allocation limits, and cross-implementation agreement; Kani harnesses and mutation tests *do* earn their keep **if** the project owns a custom binary parser.
+- Parsing untrusted binary length-prefixed frames from the public internet requires strict bounds checking, recursion/allocation limits, and cross-implementation agreement; Kani harnesses and mutation tests _do_ earn their keep **if** the project owns a custom binary parser.
 - However, needing formal verification and mutation testing just to achieve baseline parser safety underscores the cost of maintaining a custom binary wire format when `serde_json` and platform JSON parsers already carry decades of fuzzing and hardening outside this repository.
 
 ### 4. Offer beside JSON, replace JSON, or stay unused?

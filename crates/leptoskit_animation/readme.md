@@ -33,6 +33,12 @@
 
 <!-- {/crateBadges} -->
 
+<!-- {=animationSummary} -->
+
+Declarative animations that execute on the platform compositor rather than inside the Wasm guest: springs, timing curves, keyframes, layout transitions, and enter/exit transitions driven by Core Animation on Apple platforms, the Android animation framework, and CSS transitions/animations on the web.
+
+<!-- {/animationSummary} -->
+
 <br>
 
 ## Overview

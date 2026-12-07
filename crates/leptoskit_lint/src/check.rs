@@ -553,6 +553,80 @@ impl Checker<'_> {
 			);
 		}
 	}
+
+	fn visit_builder_embedded_exprs(&mut self, expr: &Expr) {
+		let mut methods = Vec::new();
+		let mut current = expr;
+
+		let root = loop {
+			match current {
+				Expr::MethodCall(call) => {
+					methods.push(call);
+					current = &call.receiver;
+				}
+				Expr::Try(attempt) => current = &attempt.expr,
+				Expr::Call(call) => break call,
+				_ => return,
+			}
+		};
+
+		for arg in &root.args {
+			syn::visit::visit_expr(self, arg);
+		}
+
+		for method in methods.into_iter().rev() {
+			self.visit_builder_method_args(method);
+		}
+	}
+
+	fn visit_builder_method_args(&mut self, method: &syn::ExprMethodCall) {
+		match method.method.to_string().as_str() {
+			"child" => {
+				if let Some(arg) = method.args.first() {
+					self.visit_child_or_expr(arg);
+				}
+
+				for extra in method.args.iter().skip(1) {
+					syn::visit::visit_expr(self, extra);
+				}
+			}
+			"children" => self.visit_children_method_args(&method.args),
+			_ => {
+				for arg in &method.args {
+					syn::visit::visit_expr(self, arg);
+				}
+			}
+		}
+	}
+
+	fn visit_children_method_args(
+		&mut self,
+		args: &syn::punctuated::Punctuated<Expr, syn::Token![,]>,
+	) {
+		if let Some(Expr::Array(array)) = args.first() {
+			for element in &array.elems {
+				self.visit_child_or_expr(element);
+			}
+
+			for extra in args.iter().skip(1) {
+				syn::visit::visit_expr(self, extra);
+			}
+
+			return;
+		}
+
+		for arg in args {
+			syn::visit::visit_expr(self, arg);
+		}
+	}
+
+	fn visit_child_or_expr(&mut self, expr: &Expr) {
+		if Tree::from_builder(expr, self.components).is_some() {
+			self.visit_builder_embedded_exprs(expr);
+		} else {
+			syn::visit::visit_expr(self, expr);
+		}
+	}
 }
 
 impl<'ast> Visit<'ast> for Checker<'_> {
@@ -565,11 +639,13 @@ impl<'ast> Visit<'ast> for Checker<'_> {
 	}
 
 	fn visit_expr(&mut self, expr: &'ast Expr) {
-		// A tree is checked whole, so the calls nested inside it are not
-		// visited again as trees of their own.
+		// A tree is checked whole, so direct child trees are not visited again
+		// as trees of their own; nested closures, iterators, conditionals, and
+		// non-tree arguments are still walked so trees inside them are linted.
 		if let Some(tree) = Tree::from_builder(expr, self.components) {
 			self.check_markup_style(&tree);
 			self.check_tree(&tree);
+			self.visit_builder_embedded_exprs(expr);
 
 			return;
 		}

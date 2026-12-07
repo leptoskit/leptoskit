@@ -10,25 +10,33 @@ use std::sync::atomic::AtomicU32;
 use std::sync::atomic::Ordering;
 
 use leptoskit::prelude::Button;
+use leptoskit::prelude::Props;
 use leptoskit::prelude::Text;
 use leptoskit::prelude::View;
+use leptoskit::prelude::component;
 use leptoskit_native::Element;
 use leptoskit_native::EventOutcome;
 use leptoskit_native::HeadlessBackend;
 use leptoskit_native::NativeEventSlot;
 use leptoskit_native::NativeSurface;
 
+/// Props for [`Counter`].
+#[derive(Props)]
+struct CounterProps {
+	count: u32,
+	presses: Arc<AtomicU32>,
+}
+
 /// Builds the counter interface for a count.
-fn counter_ui(count: u32, presses: &Arc<AtomicU32>) -> Element {
+#[component(props)]
+fn Counter(props: CounterProps) -> Element {
+	let presses = props.presses;
 	View()
 		.class("flex-col w-[390px] p-4 gap-y-2")
-		.child(Text(format!("Count: {count}")).class("grow"))
-		.child(Button("Increment").on(NativeEventSlot::Press, {
-			let presses = Arc::clone(presses);
-			move |_| {
-				presses.fetch_add(1, Ordering::SeqCst);
-				EventOutcome::Handled
-			}
+		.child(Text(format!("Count: {}", props.count)).class("grow"))
+		.child(Button("Increment").on(NativeEventSlot::Press, move |_| {
+			presses.fetch_add(1, Ordering::SeqCst);
+			EventOutcome::Handled
 		}))
 }
 
@@ -38,7 +46,12 @@ fn main() {
 	surface.set_viewport(390.0, 844.0);
 
 	for count in 0..3 {
-		surface.set_root(&counter_ui(count, &presses));
+		surface.set_root(&Counter(
+			CounterProps::builder()
+				.count(count)
+				.presses(Arc::clone(&presses))
+				.build(),
+		));
 	}
 
 	let root = surface.root().expect("root committed");

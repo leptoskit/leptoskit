@@ -80,7 +80,7 @@ See [`leptoskit_build`](../leptoskit_build/readme.md) for build-script setup and
 
 <!-- {=generatedHostLimits} -->
 
-Generated macOS, iOS, and Android apps use the Swift or Kotlin renderers in `leptoskit_bridge_ffi`. They support all built-in widget kinds, including layout, text, rich text, forms, inputs, pickers, controls, modals, popovers, scroll views, images, vectors, Rive, and media surfaces. Accessible names are forwarded; a labelled `Vector` is an accessible image and `Rive` can be decorative. Some platform-specific roles and states remain narrower than on macOS. Generated Windows and Linux apps use the full Rust backends, but currently omit runtime plugin registration. Automatic code push update checks currently run only in generated iOS and Android hosts.
+Generated macOS, iOS, and Android apps use the Swift or Kotlin renderers in `leptoskit_bridge_ffi`. They support all built-in widget kinds, including layout, text, rich text, forms, inputs, pickers, controls, modals, popovers, scroll views, images, vectors, Rive, and media surfaces. Accessible names are forwarded; a labelled `Vector` is an accessible image and `Rive` can be decorative. Some platform-specific roles and states remain narrower than on macOS. Generated Linux, Windows, and terminal apps use the full Rust backends and automatically register Rust runtime plugins (`Sync`, `Worker`, and `Async` flavours); app-owned `Service` plugins still require explicit registration in a custom host. Automatic code push update checks currently run only in generated iOS and Android hosts.
 
 <!-- {/generatedHostLimits} -->
 
@@ -88,7 +88,7 @@ Generated macOS, iOS, and Android apps use the Swift or Kotlin renderers in `lep
 
 <!-- {=kitSummary} -->
 
-Start here. A web build enables `web` and renders through leptos; a native build enables a platform backend and commits the same tree as real widgets. Features add routing, queries, forms, localization, database, auth, extensions, and `DevTools` only when the app asks for them, so the meta crate stays a front door rather than a bundle of everything.
+Start here. A web build enables `web` (or `csr`, `hydrate`, `ssr`, `islands`) and renders through `leptoskit_web`; a native build enables a platform backend and commits the same component tree as real OS widgets. Optional features add routing, queries, forms, localization, database, auth, MCP, notifications, extensions, and `DevTools` only when the app asks for them, keeping the facade lean.
 
 <!-- {/kitSummary} -->
 

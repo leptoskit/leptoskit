@@ -1,3 +1,13 @@
+//! <!-- {=reactiveSummary|trim|linePrefix:"//! ":true} -->
+//!
+//! Fine-grained push-pull reactive graph, field-level `Store`s, scoped async executor,
+//! causal `Observer` graph hooks, automatic cycle and use-after-dispose forensics, and a
+//! bounded zero-PII production `FlightRecorder`. Compiles to pure WebAssembly with zero
+//! `web-sys`, `js-sys`, or `wasm-bindgen` imports by default and supports callable signal
+//! reads on stable Rust.
+//!
+//! <!-- {/reactiveSummary} -->
+//!
 //! Fine-grained push-pull reactive graph, field-level stores, scoped async
 //! execution, causal observability, and production flight recording for
 //! `leptoskit`.

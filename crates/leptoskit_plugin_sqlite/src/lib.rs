@@ -1,16 +1,13 @@
 //! <!-- {=p_sqliteSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! Add `leptoskit_plugin_sqlite` as a direct dependency and select the `sqlite`
-//! plugin in `native.plugins`; supported generated hosts discover it from Cargo
-//! metadata. Generated Linux hosts register it where it has a Linux Rust
-//! implementation; generated Windows and terminal hosts currently omit runtime
-//! plugins, so use explicit registration in a custom host there. Guests enable
-//! the `guest` feature and reuse `guest::Sqlite` rather than resolving the
-//! plugin on every call. The database lives in Rust, not a platform channel or
-//! JavaScript engine, with native implementations for iOS, Android, macOS,
-//! Windows, and Linux. Generated Windows and Linux hosts do not yet register
-//! runtime plugins; custom hosts must register it themselves. The browser has
-//! no SQLite plugin.
+//! Add `leptoskit_plugin_sqlite` as a direct dependency and select the
+//! `sqlite` plugin in
+//! `native.plugins`; supported generated hosts discover it from Cargo metadata. Generated
+//! Linux, Windows, and terminal hosts automatically register it because it ships a Rust
+//! implementation (`Sync`, `Worker`, or `Async`). Guests enable the `guest` feature and
+//! reuse `guest::Sqlite` rather than resolving the plugin on every call. The database lives
+//! in Rust with native support on iOS, Android, macOS, Windows, Linux, and the terminal;
+//! the browser has no SQLite plugin.
 //!
 //! <!-- {/p_sqliteSummary} -->
 //!

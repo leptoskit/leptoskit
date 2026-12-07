@@ -1,6 +1,22 @@
 # leptoskit_analytics
 
-Product analytics for LeptosKit apps.
+<!-- {=crateBadges|replace:"CRATE_NAME":"leptoskit_analytics"} -->
+
+<p align="center">
+  <a href="https://crates.io/crates/leptoskit_analytics"><img alt="crates.io" src="https://img.shields.io/crates/v/leptoskit_analytics.svg"></a>
+  <a href="https://docs.rs/leptoskit_analytics"><img alt="docs.rs" src="https://docs.rs/leptoskit_analytics/badge.svg"></a>
+  <a href="https://github.com/leptoskit/leptoskit/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/leptoskit/leptoskit/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/leptoskit/leptoskit/blob/main/Cargo.toml"><img alt="MSRV" src="https://img.shields.io/badge/MSRV-1.95.0-blue.svg"></a>
+  <a href="https://opensource.org/license/unlicense"><img alt="License: Unlicense" src="https://img.shields.io/badge/license-Unlicense-blue.svg"></a>
+</p>
+
+<!-- {/crateBadges} -->
+
+<!-- {=analyticsSummary} -->
+
+Product analytics for leptoskit apps. Feature-free builds stay lightweight with the event client and batch wire format; enable `web` or `native` for client capture, `derive` for `#[derive(Event)]`, `ops` for typed read queries, or `service` to run the standalone analytics service process declared under `[services.analytics]`.
+
+<!-- {/analyticsSummary} -->
 
 The binary endpoint accepts at most 4 MiB per request and 16 MiB after gzip expansion. Decoding also has a 32 MiB allocation budget: dictionary references, repeated identities and collection reservations count toward it. A small encoded batch cannot expand an interned name or identity into unbounded allocations. Malformed or over-budget batches answer `400`; no event from that batch is queued. Extreme client clock corrections are clamped to the receive time.
 

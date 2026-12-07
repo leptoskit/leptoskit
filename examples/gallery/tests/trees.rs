@@ -1,6 +1,5 @@
-//! Each screen's element tree, recorded node by node, so a change to how a
-//! screen is written (builder calls or `view!` markup) cannot change what it
-//! renders without updating these snapshots.
+//! Each screen's element tree, recorded node by node, so refactors cannot
+//! silently change what a screen renders without updating these snapshots.
 
 use gallery::Assets;
 use gallery::SCREENS;

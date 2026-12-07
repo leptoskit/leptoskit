@@ -1,9 +1,8 @@
 //! <!-- {=agentUiSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! It interprets interfaces an agent writes as text while the app runs:
-//! Markdown with components, variables, formulas, charts, and actions. The
-//! documents are data, never code, so a published app shows new interfaces
-//! without a new build.
+//! It interprets interfaces an agent writes as text while the app runs: Markdown with
+//! components, variables, formulas, charts, and actions. The documents are data, never
+//! code, so a published app shows new interfaces without a new build.
 //!
 //! <!-- {/agentUiSummary} -->
 //!

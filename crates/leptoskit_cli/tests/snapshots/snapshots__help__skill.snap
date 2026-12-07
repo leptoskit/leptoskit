@@ -1,0 +1,28 @@
+---
+source: crates/leptoskit_cli/tests/snapshots.rs
+assertion_line: 250
+expression: "normalize(&stdout(&output), &scratch.path)"
+---
+Reads or installs the offline-embedded leptoskit agent skill (`list`, `show <topic>`, `install`, or full dump with no subcommand)
+
+Usage: leptoskit skill [OPTIONS] [COMMAND]
+
+Commands:
+  list     Lists every embedded skill topic and its summary (works offline)
+  show     Prints one skill topic offline (e.g. `overview`, `components`, `mcp-and-agents`, `platforms`)
+  install  Installs the skill offline into `.claude/skills/leptoskit` and `.agents/skills/leptoskit`, `--global` for every project, or `--dir`
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --app-target <NAME>  Select a named target from the root leptoskit.toml
+      --ref <GIT_REF>      Fetch a different git revision from GitHub (such as `main`) instead of reading the skill embedded in this CLI binary
+  -h, --help               Print help
+  -V, --version            Print version
+
+Examples:
+  lk skill list                      List every embedded documentation topic
+  lk skill show overview             Read the core SKILL.md guide
+  lk skill show components           Read the complete component & UI kit catalog
+  lk skill show mcp-and-agents       Read App MCP, CLI MCP & agent UI best practices
+  lk skill install                   Install into .claude/skills and .agents/skills
+  lk skill                           Print the entire skill as one document

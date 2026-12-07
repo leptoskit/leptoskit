@@ -1,5 +1,11 @@
 <h1 align="center">leptoskit_canvist</h1>
 
+<!-- {=canvistSummary} -->
+
+Canvas-rendered rich text editor (`CanvistEditor` / `CanvistState`) backed by `canvist` and compiled to WebAssembly with zero hand-written JavaScript. Load documents, subscribe to changes, and export content directly from Rust.
+
+<!-- {/canvistSummary} -->
+
 <p align="center">
   <a href="https://leptoskit.dev/"><img src="https://raw.githubusercontent.com/leptoskit/leptoskit/main/docs/src/assets/mark.svg" alt="leptoskit" width="64"></a>
 </p>

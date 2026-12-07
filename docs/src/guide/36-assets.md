@@ -10,7 +10,7 @@ With a portrait at `assets/portraits/ada.webp` in your project:
 use leptoskit::prelude::*;
 
 #[component]
-pub fn Portrait() -> impl IntoView {
+pub fn Portrait() -> Element {
 	Image("asset://portraits/ada.webp")
 		.class("w-24 h-24 rounded-lg")
 		.accessibility_label("Ada Lovelace")

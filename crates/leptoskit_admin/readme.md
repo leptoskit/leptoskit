@@ -34,6 +34,12 @@
 
 <!-- {/crateBadges} -->
 
+<!-- {=adminSummary} -->
+
+Deployable admin web application for a leptoskit site covering product analytics, messaging, infrastructure status, accounts, organizations, and interactive guides, signed in through your site's `leptoskit_idp` with the `admin` role.
+
+<!-- {/adminSummary} -->
+
 <br>
 
 ## Overview

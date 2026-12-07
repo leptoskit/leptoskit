@@ -1,8 +1,8 @@
 //! <!-- {=yogaSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! `leptoskit_native` calls it for every commit; backends only apply the frames
-//! it returns. It is also usable on its own when a Rust tool needs React
-//! Native-style layout or a CSS grid implementation without a browser.
+//! `leptoskit_native` calls it for every commit; backends only apply the frames it returns.
+//! It is also usable on its own when a Rust tool needs React Native-style layout or a CSS
+//! grid implementation without a browser.
 //!
 //! <!-- {/yogaSummary} -->
 //!

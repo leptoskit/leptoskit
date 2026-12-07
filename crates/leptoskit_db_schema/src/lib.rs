@@ -1,9 +1,8 @@
 //! <!-- {=db_schemaSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! `leptoskit db` and the `leptoskit_db` runtime use it; apps never depend on
-//! it. It uses no database connection or files, and renders Postgres and SQLite
-//! SQL from the same plan, with each step's risk assessed against existing
-//! rows.
+//! `leptoskit db` and the `leptoskit_db` runtime use it; apps never depend on it. It uses
+//! no database connection or files, and renders Postgres and SQLite SQL from the same plan,
+//! with each step's risk assessed against existing rows.
 //!
 //! <!-- {/db_schemaSummary} -->
 //!

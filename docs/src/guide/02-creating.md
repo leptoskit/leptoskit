@@ -78,7 +78,7 @@ pub struct Home;
 /// Builds the same screen for the browser and every native app.
 #[component]
 pub fn Page() -> Element {
-	let state = reactive_graph::owner::use_context::<Counter>()
+	let state = leptoskit::reactive::use_context::<Counter>()
 		.expect("the app entry provides Counter before rendering routes");
 	let glasses = state.value();
 	let filled = glasses.clamp(0, GOAL) as f32 / GOAL as f32;
@@ -131,7 +131,11 @@ Save, and the page reloads with a progress bar that fills as you tap. Here is wh
 - **`Counter`** is the starter's state, in `water_app/src/services/`. The app entry provides it before the router renders; `Page` reads it from context. `on_press` calls `increment`, and the screen is rebuilt from the new value: the browser re-renders it, and a native app commits only the widgets that changed.
 - **`cfg!(feature = "ios")`** picks a value per platform. The CLI builds your app with one platform feature turned on: `web`, `ios`, `android`, `macos`, `windows`, or `linux`. Use the feature, not `target_os`: native apps run your code as WebAssembly, so `target_os` is the same on every native platform.
 
-The starter's `[lint]` asks for builder calls (`markup = "builder"`). The example above uses `view!` because the guides show markup; rewrite it with builders, or set `markup = "view"` / `"any"`, before `leptoskit lint --deny-warnings`.
+<!-- {=builderSyntaxPolicy} -->
+
+Every leptoskit UI tree is written with **typed Rust builder calls** (`View().class("...").child(Text("..."))`), reusable PascalCase `#[component]` functions, and explicit `#[derive(Props)]` / `#[slot]` structs. There is no template macro layer to fight: the Rust compiler, `rust-analyzer`, and `leptoskit lint` (`[lint] markup = "builder"`, the default) check every prop, event handler, Tailwind class, and accessibility requirement directly.
+
+<!-- {/builderSyntaxPolicy} -->
 
 ## Run it as a native app
 
@@ -156,11 +160,7 @@ open .leptoskit/macos/App.app
 
 The same screen appears in a native window, and the last line reads **Drawn with AppKit**.
 
-<Callout kind="important" title="Components in the generated apps">
-
-The macOS, iOS, and Android apps that `leptoskit new` generates draw `View`, `Text`, `Button`, `Pressable`, `TextInput`, `PasswordInput`, `ScrollView`, `Image`, `Vector`, and `Rive`. Any other component, such as `Switch`, `Slider`, or `Checkbox`, stops those apps with an "unsupported widget" error for now. The Windows and Linux apps, and the web, draw every component. [Platforms](../platforms/readme.md#what-each-platform-doesnt-do-yet) has the details.
-
-</Callout>
+Every generated platform app renders the full set of built-in widgets. See [Platforms](../platforms/readme.md) for platform-specific capabilities and host notes.
 
 The CLI picks the browser when you don't pass `--platform`. To make another platform the default, create the project with it, for example `leptoskit new water --platform ios`, or change `app.default_platform` in `leptoskit.toml`. Every platform folder is generated either way. `leptoskit new .` creates the project in the current, empty directory, and `--name <NAME>` sets the app name when it differs from the directory. `leptoskit new` never overwrites existing files.
 

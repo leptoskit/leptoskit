@@ -1,15 +1,15 @@
 //! <!-- {=p_app_shortcutsSummary|trim|linePrefix:"//! ":true} -->
 //!
 //! Add `leptoskit_plugin_app_shortcuts` as a direct dependency and select the
-//! `app-shortcuts` plugin in `native.plugins`; supported generated hosts
-//! discover it from Cargo metadata. Generated Linux hosts register it where it
-//! has a Linux Rust implementation; generated Windows and terminal hosts
-//! currently omit runtime plugins, so use explicit registration in a custom
-//! host there. Guests enable the `guest` feature and reuse
-//! `guest::AppShortcuts` rather than resolving the plugin on every call. The
-//! plugin publishes a bounded static shortcut list to the OS launcher or dock;
-//! generated iOS, Android, and macOS hosts call `noteLaunch` when the OS
-//! activates one. It never invents icons or deep-link handlers.
+//! `app-shortcuts` plugin in
+//! `native.plugins`; supported generated hosts discover it from Cargo metadata. Generated
+//! Linux, Windows, and terminal hosts automatically register it where it has a Rust
+//! implementation (`Sync`, `Worker`, or `Async`); app-owned `Service` plugins still require
+//! explicit registration in a custom host. Guests enable the `guest` feature and reuse
+//! `guest::AppShortcuts` rather than resolving the plugin on every call. The plugin
+//! publishes a bounded static shortcut list to the OS launcher or dock; generated iOS,
+//! Android, and macOS hosts call `noteLaunch` when the OS activates one. It never invents
+//! icons or deep-link handlers.
 //!
 //! <!-- {/p_app_shortcutsSummary} -->
 

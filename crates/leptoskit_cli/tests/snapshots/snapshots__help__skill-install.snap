@@ -1,0 +1,17 @@
+---
+source: crates/leptoskit_cli/tests/snapshots.rs
+assertion_line: 250
+expression: "normalize(&stdout(&output), &scratch.path)"
+---
+Installs the skill offline into `.claude/skills/leptoskit` and `.agents/skills/leptoskit`, `--global` for every project, or `--dir`
+
+Usage: leptoskit skill install [OPTIONS]
+
+Options:
+      --app-target <NAME>  Select a named target from the root leptoskit.toml
+      --dir <DIR>          Install into this folder instead
+      --global             Install into `~/.claude/skills/leptoskit`, for every project
+      --force              Replace a folder this command didn't write
+      --ref <GIT_REF>      Fetch a different git revision from GitHub (such as `main`) instead of reading the skill embedded in this CLI binary
+  -h, --help               Print help
+  -V, --version            Print version

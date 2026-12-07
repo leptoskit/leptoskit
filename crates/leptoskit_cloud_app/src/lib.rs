@@ -1,3 +1,12 @@
+//! <!-- {=cloudAppSummary|trim|linePrefix:"//! ":true} -->
+//!
+//! Production binary (`leptoskit-cloud-control`) and hydrated web console for `LeptosKit`
+//! Cloud. Wraps `leptoskit_cloud`'s server routes, OAuth/OIDC device login, readiness
+//! probes, database migrations, operator bootstrapping, and S3/Stripe/SMTP environment
+//! validation.
+//!
+//! <!-- {/cloudAppSummary} -->
+//!
 //! `LeptosKit` Cloud, as a program: `leptoskit-cloud-control`, and the console
 //! it serves.
 //!

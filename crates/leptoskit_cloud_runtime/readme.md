@@ -1,8 +1,20 @@
 # leptoskit_cloud_runtime
 
+<!-- {=crateBadges|replace:"CRATE_NAME":"leptoskit_cloud_runtime"} -->
+
+<p align="center">
+  <a href="https://crates.io/crates/leptoskit_cloud_runtime"><img alt="crates.io" src="https://img.shields.io/crates/v/leptoskit_cloud_runtime.svg"></a>
+  <a href="https://docs.rs/leptoskit_cloud_runtime"><img alt="docs.rs" src="https://docs.rs/leptoskit_cloud_runtime/badge.svg"></a>
+  <a href="https://github.com/leptoskit/leptoskit/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/leptoskit/leptoskit/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/leptoskit/leptoskit/blob/main/Cargo.toml"><img alt="MSRV" src="https://img.shields.io/badge/MSRV-1.95.0-blue.svg"></a>
+  <a href="https://opensource.org/license/unlicense"><img alt="License: Unlicense" src="https://img.shields.io/badge/license-Unlicense-blue.svg"></a>
+</p>
+
+<!-- {/crateBadges} -->
+
 <!-- {=cloudRuntimeSummary} -->
 
-Desired-state `ReleaseSpec`, `Runtime` adapter trait, deterministic Kubernetes manifest generator, and `kube` cluster adapter for `LeptosKit` Cloud environments: gVisor sandboxing, default-deny `NetworkPolicy`, KEDA HTTP scale-to-zero, CPU autoscaling, custom-domain TLS, bounded log reads, and environment status observation.
+Desired-state `ReleaseSpec`, `Runtime` adapter trait, deterministic Kubernetes manifest generator, and `kube` cluster adapter for LeptosKit Cloud environments: `gVisor` sandboxing, default-deny `NetworkPolicy`, KEDA HTTP scale-to-zero, CPU autoscaling, custom-domain TLS, bounded log reads, and environment status observation.
 
 <!-- {/cloudRuntimeSummary} -->
 

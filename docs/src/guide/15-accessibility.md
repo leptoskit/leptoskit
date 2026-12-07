@@ -125,7 +125,7 @@ Create a `FocusRequest`, give it to the widget with `focus_on`, and call `reques
 
 ```rust
 #[component]
-fn SignIn() -> impl IntoView {
+fn SignIn() -> Element {
 	let to_code = FocusRequest::new();
 
 	View()
@@ -155,7 +155,7 @@ On macOS, Windows, iOS and Android the widget does not hear a `Focus` event for 
 
 ```rust
 #[component]
-fn Notes() -> impl IntoView {
+fn Notes() -> Element {
 	let search = FocusRequest::new();
 	let drawer = RwSignal::new(false);
 

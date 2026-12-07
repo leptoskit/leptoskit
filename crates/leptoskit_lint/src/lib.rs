@@ -1,7 +1,7 @@
 //! <!-- {=lintSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! rustc and clippy check Rust; these rules check the conventions a leptoskit
-//! project relies on, with diagnostics that name the file, line, and fix.
+//! rustc and clippy check Rust; these rules check the conventions a leptoskit project
+//! relies on, with diagnostics that name the file, line, and fix.
 //!
 //! <!-- {/lintSummary} -->
 //!

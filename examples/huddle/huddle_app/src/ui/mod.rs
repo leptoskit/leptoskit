@@ -1,4 +1,4 @@
-//! The signed-in screens, as `view!` markup over [`Huddle`]'s queries.
+//! The signed-in screens, built over [`Huddle`]'s queries.
 //!
 //! Wide screens put the sidebar beside the channel; phones stack them.
 //! Every control has a label a screen reader says, and the status lines
@@ -58,17 +58,12 @@ pub fn Screen(shell: &Shell, huddle: &Huddle) -> Element {
 		.child(
 			View()
 				.class("flex-1 flex-col lg:flex-row")
-				.child(
-					sidebar::Panel::builder()
-						.huddle(&huddle)
-						.build()
-						.into_view(),
-				)
+				.child(sidebar::Panel::builder().huddle(&huddle).build())
 				.child(
 					View()
 						.class("flex-1 min-w-0 p-4 gap-3")
 						.child(ChannelHeader(&huddle))
-						.children(Fragment::new().with(body)),
+						.child(body),
 				),
 		)
 }

@@ -1,13 +1,13 @@
 //! <!-- {=p_websocketSummary|trim|linePrefix:"//! ":true} -->
 //!
 //! Add `leptoskit_plugin_websocket` as a direct dependency and select the
-//! `websocket` plugin in `native.plugins`; supported generated hosts discover
-//! it from Cargo metadata. Generated Linux hosts register it where it has a
-//! Linux Rust implementation; generated Windows and terminal hosts currently
-//! omit runtime plugins, so use explicit registration in a custom host there.
-//! Native connections use tokio-tungstenite with rustls and need a Tokio
-//! runtime; browser connections own their socket and event callbacks. Every
-//! destination origin is explicit.
+//! `websocket` plugin in
+//! `native.plugins`; supported generated hosts discover it from Cargo metadata. Generated
+//! Linux, Windows, and terminal hosts automatically register it where it has a Rust
+//! implementation (`Sync`, `Worker`, or `Async`); app-owned `Service` plugins still require
+//! explicit registration in a custom host. Native connections use tokio-tungstenite with
+//! rustls and need a Tokio runtime; browser connections own their socket and event
+//! callbacks. Every destination origin is explicit.
 //!
 //! <!-- {/p_websocketSummary} -->
 //!
