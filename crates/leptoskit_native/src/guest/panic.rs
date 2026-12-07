@@ -276,8 +276,20 @@ fn escape_json_char(ch: char, scratch: &mut [u8; 6]) -> &[u8] {
 mod tests {
 	use super::*;
 
+	/// The tests share the one static panic slot, and libtest runs them in
+	/// parallel: each holds this from its write until it has read the slot
+	/// back, or another test's write lands in between (or is skipped while
+	/// the slot is taken) and the read sees the wrong JSON.
+	static SLOT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+	fn hold_slot() -> std::sync::MutexGuard<'static, ()> {
+		SLOT.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner)
+	}
+
 	fn read_current_string() -> String {
-		// SAFETY: unit tests run against the local static slot after `write_panic_json` releases it.
+		// SAFETY: unit tests run against the local static slot after `write_panic_json` releases it,
+		// and the caller holds `SLOT`, so no other test writes it meanwhile.
 		let bytes = unsafe {
 			let buf = &*PANIC_SLOT.data.get();
 			buf.bytes[..buf.len].to_vec()
@@ -287,6 +299,7 @@ mod tests {
 
 	#[test]
 	fn formats_message_and_location_as_valid_json() {
+		let _slot = hold_slot();
 		write_panic_json(
 			"boom \"quoted\"\nline2",
 			Some(("src/app/screen.rs", 123, 45)),
@@ -301,6 +314,7 @@ mod tests {
 
 	#[test]
 	fn truncates_oversized_message_without_breaking_json() {
+		let _slot = hold_slot();
 		let huge = "é".repeat(PANIC_BUFFER_CAP);
 		write_panic_json(&huge, Some(("src/main.rs", 7, 3)));
 		let raw = read_current_string();
