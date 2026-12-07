@@ -54,6 +54,7 @@ webpki-roots = { workspace = true }
 
 [target.'cfg(unix)'.dev-dependencies]
 base64 = { workspace = true }
+ed25519-dalek = { workspace = true }
 futures = { workspace = true }
 leptoskit_auth = { workspace = true }
 leptoskit_axum = { workspace = true }

@@ -6111,6 +6111,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "clap",
+ "ed25519-dalek",
  "futures",
  "hex",
  "hmac 0.12.1",
