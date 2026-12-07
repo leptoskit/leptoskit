@@ -225,7 +225,7 @@ impl TraceStore {
 		// saves in the same millisecond, common where the clock is coarse,
 		// would tie and fall back to the names, so a new id always starts
 		// after the newest one already saved.
-		let mut timestamp = now_ms().max(self.newest_id_ms(&traces_dir).saturating_add(1));
+		let mut timestamp = now_ms().max(self.newest_id_ms().saturating_add(1));
 		let id = loop {
 			let candidate = format!("{timestamp}-{app}-{platform}");
 			if !self.trace_path(&candidate).exists() {
@@ -242,8 +242,8 @@ impl TraceStore {
 	}
 
 	/// The timestamp of the newest saved trace's id, or 0 when there is none.
-	fn newest_id_ms(&self, traces_dir: &Path) -> u64 {
-		let Ok(entries) = std::fs::read_dir(traces_dir) else {
+	fn newest_id_ms(&self) -> u64 {
+		let Ok(entries) = std::fs::read_dir(self.traces_dir()) else {
 			return 0;
 		};
 		entries
