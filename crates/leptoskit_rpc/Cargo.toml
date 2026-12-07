@@ -36,7 +36,9 @@ leptoskit_query = { workspace = true }
 leptoskit_reactive = { workspace = true }
 leptoskit_rpc_codegen = { workspace = true, optional = true, features = [] }
 leptoskit_rpc_macros = { workspace = true }
-leptoskit_wire = { workspace = true }
+# Deflate compression, and the flate2 it brings, only where a call goes over
+# HTTP: `deflate`, which `web`, `guest`, and `services` turn on.
+leptoskit_wire = { workspace = true, features = ["std", "json"] }
 percent-encoding = { version = "2", optional = true }
 # Operations' argument structs serialize and describe themselves on every
 # target, so these are always on.
@@ -104,6 +106,7 @@ client = ["dep:futures"]
 # The client in the browser: same-origin `fetch`.
 web = [
 	"client",
+	"deflate",
 	"dep:js-sys",
 	"dep:leptoskit_plugin_websocket",
 	"leptoskit_plugin_websocket/browser",
@@ -117,6 +120,7 @@ web = [
 # plugin for idempotency keys when the app has it.
 guest = [
 	"client",
+	"deflate",
 	"dep:leptoskit_bridge",
 	"dep:leptoskit_plugin_crypto",
 	"dep:leptoskit_plugin_http",
@@ -133,7 +137,11 @@ server = ["axum", "client", "leptoskit_rpc_macros/server", "dep:tokio", "service
 # from a Rust server, such as the app's while it renders: over HTTP to
 # `$LEPTOSKIT_SERVICE_<NAME>_URL`, signed with its token. The browser and
 # native clients reach services through `web` and `guest` instead.
-services = ["client", "dep:reqwest"]
+services = ["client", "deflate", "dep:reqwest"]
+# Raw Deflate compression for LKW v1 frames (`Transport::WIRE_DEFLATE`).
+# `web`, `guest`, and `services` turn it on; `client` alone sends nothing
+# over HTTP, so it compiles no compression library.
+deflate = ["leptoskit_wire/deflate"]
 # Queries and mutations over `leptoskit_db`: their contexts, `Identify`, and
 # the `rpc` schema pack's receipts. Pick a driver with `postgres` or `sqlite`.
 db = [

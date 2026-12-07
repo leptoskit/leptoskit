@@ -44,7 +44,9 @@ impl Transport {
 
 	/// LKW v1 binary wire with Raw Deflate compression for payloads >= 192 B.
 	///
-	/// Optional override for severely bandwidth-constrained links.
+	/// Optional override for severely bandwidth-constrained links. Needs the
+	/// `deflate` feature, which `web`, `guest`, and `services` turn on.
+	#[cfg(feature = "deflate")]
 	pub const WIRE_DEFLATE: Self = Self::Wire(leptoskit_wire::Compression::Deflate);
 
 	/// HTTP `Content-Type` header value for this transport.
@@ -65,6 +67,7 @@ impl Transport {
 			Self::Wire(leptoskit_wire::Compression::None) => {
 				"application/vnd.leptoskit.wire.v1; compress=none"
 			}
+			#[cfg(feature = "deflate")]
 			Self::Wire(leptoskit_wire::Compression::Deflate) => {
 				"application/vnd.leptoskit.wire.v1; compress=deflate"
 			}
@@ -310,6 +313,7 @@ fn parse_wire_compression(entry: &str) -> leptoskit_wire::Compression {
 		if k.trim().eq_ignore_ascii_case("compress") {
 			match v.trim().to_ascii_lowercase().as_str() {
 				"none" | "raw" => return leptoskit_wire::Compression::None,
+				#[cfg(feature = "deflate")]
 				"deflate" => return leptoskit_wire::Compression::Deflate,
 				// "lz4" and any unknown hint fall back to smart Auto-LZ4.
 				_ => return leptoskit_wire::Compression::Lz4,
@@ -390,6 +394,7 @@ mod tests {
 			),
 			Transport::WIRE_LZ4
 		);
+		#[cfg(feature = "deflate")]
 		assert_eq!(
 			response_transport(
 				Some("application/vnd.leptoskit.wire.v1; compress=deflate"),
@@ -397,6 +402,16 @@ mod tests {
 				Transport::Json
 			),
 			Transport::WIRE_DEFLATE
+		);
+		// Without Deflate compiled in, a deflate hint gets the default Auto-LZ4.
+		#[cfg(not(feature = "deflate"))]
+		assert_eq!(
+			response_transport(
+				Some("application/vnd.leptoskit.wire.v1; compress=deflate"),
+				both,
+				Transport::Json
+			),
+			Transport::WIRE
 		);
 		assert_eq!(
 			response_transport(Some("application/json"), both, Transport::WIRE),

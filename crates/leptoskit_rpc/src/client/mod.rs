@@ -247,7 +247,9 @@ impl ClientConfig {
 		self.transport(crate::wire::Transport::WIRE_LZ4)
 	}
 
-	/// Uses Raw-Deflate-compressed LKW v1 binary columnar wire.
+	/// Uses Raw-Deflate-compressed LKW v1 binary columnar wire. Needs the
+	/// `deflate` feature.
+	#[cfg(feature = "deflate")]
 	#[must_use]
 	pub fn wire_deflate(self) -> Self {
 		self.transport(crate::wire::Transport::WIRE_DEFLATE)
