@@ -11,7 +11,6 @@
 #![allow(unsafe_code)]
 
 use std::cell::UnsafeCell;
-use std::fmt::Write as _;
 #[cfg(target_arch = "wasm32")]
 use std::panic::PanicHookInfo;
 use std::sync::atomic::AtomicBool;
@@ -115,9 +114,9 @@ pub(crate) fn write_panic_json(message: &str, location: Option<(&str, u32, u32)>
 		suffix.push_str(",\"file\":\"");
 		suffix.push_json_escaped(file, MAX_FILE_BYTES);
 		suffix.push_str("\",\"line\":");
-		let _ = write!(suffix, "{line}");
+		suffix.push_u32(line);
 		suffix.push_str(",\"column\":");
-		let _ = write!(suffix, "{column}");
+		suffix.push_u32(column);
 	}
 
 	suffix.push_str("}");
@@ -199,6 +198,24 @@ impl<const N: usize> StackBuf<N> {
 		self.len += take;
 	}
 
+	fn push_u32(&mut self, mut value: u32) {
+		let mut digits = [0_u8; 10];
+		let mut pos = digits.len();
+		loop {
+			pos -= 1;
+			digits[pos] = b'0' + (value % 10) as u8;
+			value /= 10;
+			if value == 0 {
+				break;
+			}
+		}
+		let slice = &digits[pos..];
+		let remaining = N.saturating_sub(self.len);
+		let take = slice.len().min(remaining);
+		self.bytes[self.len..self.len + take].copy_from_slice(&slice[..take]);
+		self.len += take;
+	}
+
 	fn push_json_escaped(&mut self, text: &str, max_bytes: usize) {
 		let start = self.len;
 		let limit = N.min(start.saturating_add(max_bytes));
@@ -214,13 +231,6 @@ impl<const N: usize> StackBuf<N> {
 			self.bytes[self.len..self.len + escaped.len()].copy_from_slice(escaped);
 			self.len += escaped.len();
 		}
-	}
-}
-
-impl<const N: usize> std::fmt::Write for StackBuf<N> {
-	fn write_str(&mut self, s: &str) -> std::fmt::Result {
-		self.push_str(s);
-		Ok(())
 	}
 }
 

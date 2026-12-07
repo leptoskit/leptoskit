@@ -621,11 +621,12 @@ pub(crate) fn on_commit(state: &mut HostState, root: i64) -> Result<(), HostTrap
 /// Computes a deterministic SHA-256 hex digest of the wire tree rooted at `root`.
 pub(crate) fn compute_tree_digest(state: &HostState, root: i64) -> String {
 	let mut hasher = DigestHasher::new();
-	hash_subtree(state, root, &mut hasher);
+	let mut scratch = Vec::with_capacity(256);
+	hash_subtree(state, root, &mut hasher, &mut scratch);
 	hasher.finish()
 }
 
-fn hash_subtree(state: &HostState, id: i64, hasher: &mut DigestHasher) {
+fn hash_subtree(state: &HostState, id: i64, hasher: &mut DigestHasher, scratch: &mut Vec<u8>) {
 	hasher.update(&id.to_le_bytes());
 
 	let Some(node) = state.nodes.get(&id) else {
@@ -643,18 +644,20 @@ fn hash_subtree(state: &HostState, id: i64, hasher: &mut DigestHasher) {
 	hash_opt_str(hasher, node.wire.source.as_deref());
 	hash_opt_str(hasher, node.wire.component.as_deref());
 
-	if let Ok(props) = serde_json::to_vec(&node.wire.props) {
-		hash_bytes(hasher, &props);
+	scratch.clear();
+	if serde_json::to_writer(&mut *scratch, &node.wire.props).is_ok() {
+		hash_bytes(hasher, scratch);
 	}
 
-	if let Ok(style) = serde_json::to_vec(&node.wire.style) {
-		hash_bytes(hasher, &style);
+	scratch.clear();
+	if serde_json::to_writer(&mut *scratch, &node.wire.style).is_ok() {
+		hash_bytes(hasher, scratch);
 	}
 
 	hasher.update(&(node.children.len() as u64).to_le_bytes());
 
 	for &child in &node.children {
-		hash_subtree(state, child, hasher);
+		hash_subtree(state, child, hasher, scratch);
 	}
 }
 
