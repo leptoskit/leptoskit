@@ -2144,9 +2144,9 @@ pub enum Capitalize {
 /// | Platform | What it draws |
 /// | -------- | ------------- |
 /// | Web | CSS `backdrop-filter: blur(…) saturate(…)` |
-/// | macOS 26 and later | The system's Liquid Glass (`NSGlassEffectView`) in the backdrop's style and tint |
-/// | Earlier macOS | A behind-window blur (`NSVisualEffectView`) |
-/// | iOS, Android, Linux, Windows, terminal | Nothing yet: only the view's background shows, so give it one that reads alone |
+/// | macOS 26, iOS 26 and later | The system's Liquid Glass (`NSGlassEffectView` / `UIGlassEffect`) in the backdrop's style and tint |
+/// | Earlier macOS and iOS | A system blur material (`NSVisualEffectView` / `UIBlurEffect`) |
+/// | Android, Linux, Windows, terminal | Nothing yet: only the view's background shows, so give it one that reads alone |
 ///
 /// ```
 /// use leptoskit_native::Backdrop;
