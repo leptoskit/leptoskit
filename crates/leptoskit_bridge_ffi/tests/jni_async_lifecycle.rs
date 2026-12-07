@@ -43,13 +43,27 @@ fn try_java_home() -> Option<PathBuf> {
 	try_tool_home("javac")
 }
 
+/// The C++ compiler `CXX` names, as a path or as a bare name on `PATH` (CI
+/// sets `CXX=g++`), or `c++` when `CXX` is unset.
+fn cxx_compiler() -> Option<PathBuf> {
+	let Some(compiler) = std::env::var_os("CXX") else {
+		return find_tool("c++");
+	};
+	let compiler = PathBuf::from(compiler);
+	if compiler.is_file() {
+		return Some(compiler);
+	}
+	if compiler.components().count() == 1 {
+		return compiler.to_str().and_then(find_tool);
+	}
+	None
+}
+
 fn has_cxx_compiler() -> bool {
 	if cfg!(target_os = "macos") {
 		Path::new("/usr/bin/xcrun").is_file()
-	} else if let Some(compiler) = std::env::var_os("CXX") {
-		PathBuf::from(compiler).is_file()
 	} else {
-		find_tool("c++").is_some()
+		cxx_compiler().is_some()
 	}
 }
 
@@ -62,11 +76,7 @@ fn cxx_command() -> Command {
 	}
 	#[cfg(not(target_os = "macos"))]
 	{
-		let compiler = std::env::var_os("CXX")
-			.map(PathBuf::from)
-			.filter(|path| path.is_file())
-			.unwrap_or_else(|| PathBuf::from("c++"));
-		Command::new(compiler)
+		Command::new(cxx_compiler().unwrap_or_else(|| PathBuf::from("c++")))
 	}
 }
 
