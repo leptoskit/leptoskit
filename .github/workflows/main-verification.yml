@@ -755,6 +755,16 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
+      # Verifying runs cargo metadata for several jobs at once. Without the
+      # toolchain each call starts its own rustup install, and they race
+      # over the same download file.
+      - name: install the pinned toolchain once
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          rustc --version
+
       - name: restore the gate decision memory
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
