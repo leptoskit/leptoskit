@@ -1,0 +1,17 @@
+[package]
+name = "leptoskit_devtools_macos"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "leptoskit_app"
+crate-type = ["staticlib"]
+
+# The macOS desktop debugger's native host: AppKit static library plus the
+# runtime plugins `leptoskit.toml` grants (HTTP for the hub API and store for
+# remembering the last hub address).
+[target.'cfg(target_os = "macos")'.dependencies]
+leptoskit_bridge_ffi = { version = "=0.4.0", default-features = false, path = "../../crates/leptoskit_bridge_ffi", features = ["app"] }
+leptoskit_plugin_http = { version = "=0.4.0", default-features = false, path = "../../crates/leptoskit_plugin_http" }
+leptoskit_plugin_store = { version = "=0.4.0", default-features = false, path = "../../crates/leptoskit_plugin_store" }

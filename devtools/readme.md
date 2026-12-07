@@ -1,18 +1,29 @@
 # The leptoskit DevTools interface
 
-The page `leptoskit dev`'s DevTools hub serves at `/`, and the browser DevTools panel frames with `?embed=panel`. It is a leptoskit app, written with leptoskit's own components and Tailwind classes, and built for the web.
+The page `leptoskit dev`'s DevTools hub serves at `/`, the browser DevTools panel frames with `?embed=panel`, and the standalone desktop debugger for Linux and macOS. It is a leptoskit app, written with leptoskit's own components and Tailwind classes, and built for the web, browser extensions, and native desktop hosts.
 
-- `src/model.rs`: what the interface shows, and how the hub's stream changes it.
-- `src/view.rs`: the screens.
+- `src/model.rs`: what the interface shows, desktop connection state, and how hub updates change it.
+- `src/view.rs`: the inspector screens and the desktop connect screen.
 - `src/store.rs`: the actions the controls run.
-- `src/hub.rs`: the hub API, the change stream, and the panel's `postMessage` contract.
+- `src/hub.rs`: the browser hub transport (`fetch`, `EventSource`, panel `postMessage`) and the native desktop transport (`leptoskit_plugin_http` polling and `leptoskit_plugin_store` address persistence).
 - `src/panel.rs`: the browser DevTools panel, which this app becomes when it's built as an extension. It is a small shell: it frames the hub's interface at `http://127.0.0.1:<port>/?embed=panel` rather than bundling it, and passes it the inspected tab's session.
+- `linux/` and `macos/`: the native desktop host runners.
 
-Build it, then run any app's `leptoskit dev` with the build:
+Build the web bundle, then run any app's `leptoskit dev` with the build:
 
 ```sh
 devenv shell devtools:build
 LEPTOSKIT_DEVTOOLS_UI=$PWD/target/devtools/ui leptoskit dev
+```
+
+Run the standalone desktop debugger against a running hub (`http://127.0.0.1:7340` by default):
+
+```sh
+cd devtools
+leptoskit dev --platform linux --no-devtools   # or --platform macos on macOS
+# or build a standalone binary:
+leptoskit build --platform linux
+./.leptoskit/linux/app/leptoskit-devtools
 ```
 
 Build the panel for Chromium and Firefox, and check it in Chrome for Testing:

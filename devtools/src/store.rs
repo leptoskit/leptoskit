@@ -16,6 +16,9 @@ use leptoskit_devtools_protocol::SessionId;
 use leptoskit_devtools_protocol::Value;
 
 use crate::hub;
+use crate::model::Connection;
+use crate::model::Desktop;
+use crate::model::Drafts;
 use crate::model::Model;
 use crate::model::Panel;
 
@@ -42,6 +45,20 @@ pub fn update<T>(change: impl FnOnce(&mut Model) -> T) -> T {
 	})
 }
 
+/// Applies `change` to a candidate copy and commits it only when the model
+/// actually changed, avoiding redundant reactive notifications and double work.
+pub fn update_if_changed(change: impl FnOnce(&mut Model)) {
+	let next = peek(|model| {
+		let mut candidate = model.clone();
+		change(&mut candidate);
+		(candidate != *model).then_some(candidate)
+	});
+
+	if let Some(next) = next {
+		update(|model| *model = next);
+	}
+}
+
 /// Puts a problem on screen.
 pub fn problem(message: impl Into<String>) {
 	let message = message.into();
@@ -58,6 +75,99 @@ fn send(command: Command) {
 /// Shows a session.
 pub fn show(session: &SessionId) {
 	update(|model| model.show(session));
+
+	if peek(|model| model.desktop.is_some()) {
+		hub::refresh_now();
+	}
+}
+
+/// Switches the store into standalone desktop mode targeting `address`.
+pub fn init_desktop(address: &str) {
+	update(|model| {
+		model.desktop = Some(Desktop::new(address));
+		model.connection = Connection::Connecting;
+	});
+}
+
+/// Updates the hub address field on the desktop connect screen.
+pub fn edit_hub_address(text: &str) {
+	update(|model| {
+		if let Some(desktop) = &mut model.desktop {
+			text.clone_into(&mut desktop.draft);
+		}
+	});
+}
+
+/// Connects the desktop debugger to the hub address currently in the field.
+pub fn connect_hub() {
+	let draft = peek(|model| model.desktop.as_ref().map(|desktop| desktop.draft.clone()));
+	let Some(draft) = draft else {
+		return;
+	};
+
+	match hub::native::parse_hub_address(&draft) {
+		Ok(address) => {
+			update(|model| {
+				model.connection = Connection::Connecting;
+				model.hub = None;
+				model.sessions.clear();
+				model.current = None;
+				model.wanted = None;
+				model.selected = None;
+				model.collapsed.clear();
+				model.picking = false;
+				model.drafts = Drafts::default();
+				model.notice = None;
+				model.desktop = Some(Desktop::new(address.clone()));
+			});
+			hub::reconnect(&address);
+		}
+		Err(reason) => {
+			update(|model| {
+				if let Some(desktop) = &mut model.desktop {
+					desktop.error = Some(reason.to_owned());
+				}
+			});
+		}
+	}
+}
+
+/// Retries connecting to the current hub address immediately.
+pub fn retry_hub() {
+	let active = update(|model| {
+		let Some(desktop) = &mut model.desktop else {
+			return false;
+		};
+		desktop.error = None;
+		model.connection = Connection::Connecting;
+		true
+	});
+
+	if active {
+		hub::retry();
+	}
+}
+
+/// Opens the connect screen so the user can inspect or change the hub address.
+pub fn open_connect() {
+	update(|model| {
+		if let Some(desktop) = &mut model.desktop {
+			desktop.draft.clone_from(&desktop.address);
+			desktop.editing = true;
+		}
+	});
+}
+
+/// Closes the connect screen and returns to the inspector when connected.
+pub fn close_connect() {
+	update(|model| {
+		if model.hub.is_some()
+			&& let Some(desktop) = &mut model.desktop
+		{
+			desktop.draft.clone_from(&desktop.address);
+			desktop.editing = false;
+		}
+	});
 }
 
 /// Selects a node, and selects and highlights it in the app.
