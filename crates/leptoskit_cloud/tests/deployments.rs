@@ -274,6 +274,49 @@ async fn a_preview_estimates_with_the_catalogue() {
 	);
 }
 
+/// An organisation whose plan the catalogue doesn't have is refused, not
+/// unlimited: it makes nothing new and deploys nothing, and its usage is
+/// still counted and shown.
+#[tokio::test]
+async fn an_organisation_without_a_price_is_refused() {
+	// The catalogue prices `hobby` alone: nothing else has a price.
+	let catalogue = leptoskit_cloud::server::catalogue_from_json(
+		r#"{
+			"currency": "usd",
+			"plans": [{ "id": "hobby", "name": "Hobby", "monthly": 0 }],
+			"meters": {}
+		}"#,
+	)
+	.expect("a catalogue");
+	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
+	let app = support::app_with(db, |config| config.catalogue = Some(catalogue)).await;
+	let shop = Shop::open(&app).await;
+
+	// `pro` isn't in the catalogue, so nothing prices the organisation on it.
+	billing::put_on(&shop, "pro").await;
+
+	// It makes nothing new...
+	app.call(
+		"create_project",
+		json!({ "organization": shop.org, "slug": "second", "name": "second" }),
+		shop.as_ana(),
+	)
+	.await
+	.refused(403, "unpriced");
+
+	// ...and deploys nothing, whatever it has used.
+	let digest = shop.upload(b"unpriced").await;
+	shop.deploy("production", &digest, json!({}))
+		.await
+		.refused(403, "unpriced");
+
+	// Its usage is still counted and shown, as unpriced.
+	let usage = app
+		.call("usage", json!({ "organization": shop.org }), shop.as_ana())
+		.await;
+	assert_eq!(usage.expect(200).json()["cost"]["kind"], "unpriced");
+}
+
 /// An organisation's archives are capped: past it, `begin_upload` says so
 /// and nothing is stored.
 #[tokio::test]
@@ -695,6 +738,16 @@ async fn a_plan_that_includes_no_pushes_stops_them_from_the_start_of_the_month()
 	.await;
 	notifications::a_plan_that_includes_no_pushes_stops_them_from_the_start_of_the_month(&app)
 		.await;
+}
+
+#[tokio::test]
+async fn a_plan_the_catalogue_dropped_stops_pushes() {
+	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
+	let app = support::app_with(db, |config| {
+		config.catalogue = Some(notifications::catalogue_with_hobby_alone());
+	})
+	.await;
+	notifications::a_plan_the_catalogue_dropped_stops_pushes(&app).await;
 }
 
 #[tokio::test]

@@ -34,6 +34,13 @@ pub const NOTIFICATIONS_HOST: &str = "hub.leptoskit-notifications.svc.cluster.lo
 /// the apps' calls and the hub's own `NetworkPolicy` all use this one.
 pub const NOTIFICATIONS_PORT: u16 = 8080;
 
+/// The `ConfigMap` that carries the control plane's price catalogue.
+pub(crate) const PRICE_CATALOGUE_CONFIG_MAP: &str = "control-price-catalogue";
+/// Where that `ConfigMap` is mounted into the `control` container, and the
+/// catalogue file in it that `LEPTOSKIT_CLOUD_PRICE_CATALOGUE` names.
+const PRICE_CATALOGUE_MOUNT: &str = "/etc/leptoskit";
+const PRICE_CATALOGUE_PATH: &str = "/etc/leptoskit/catalogue.json";
+
 /// Control-plane documents (`50-control-plane`) and their secret-inventory
 /// entries. Emitted only on the edge cluster when `[control_plane]` is
 /// configured.
@@ -130,6 +137,25 @@ pub(super) fn control_plane_documents(
 		env.push(json!({"name": "LEPTOSKIT_CLOUD_BOOTSTRAP_OPERATOR_EMAIL", "value": email}));
 	}
 
+	// The price catalogue the control plane refuses to start without: the
+	// shipped one, or the operator's own. Only `serve` reads it, at start-up.
+	let price_catalogue = cp
+		.price_catalogue
+		.clone()
+		.unwrap_or_else(crate::pricing::default_catalogue_json);
+	documents.push((
+		"50-control-plane",
+		object(
+			"v1",
+			"ConfigMap",
+			PRICE_CATALOGUE_CONFIG_MAP,
+			Some(CONTROL_NAMESPACE),
+			json!({
+				"data": {"catalogue.json": price_catalogue}
+			}),
+		),
+	));
+
 	let security_context = json!({
 		"allowPrivilegeEscalation": false,
 		"readOnlyRootFilesystem": true,
@@ -182,6 +208,8 @@ pub(super) fn control_plane_documents(
 	// its environment to all of them, and the sweeper's advisory lock lets
 	// only one sweep at a time, whatever `replicas` is.
 	let mut serve_env = env;
+	serve_env
+		.push(json!({"name": "LEPTOSKIT_CLOUD_PRICE_CATALOGUE", "value": PRICE_CATALOGUE_PATH}));
 	serve_env.push(json!({"name": "LEPTOSKIT_CLOUD_SWEEPER", "value": "true"}));
 	if config.scaling.invite_only {
 		serve_env.push(json!({"name": "LEPTOSKIT_CLOUD_INVITE_ONLY", "value": "true"}));
@@ -203,12 +231,18 @@ pub(super) fn control_plane_documents(
 	let mut serve_pod = platform.clone();
 	serve_pod["automountServiceAccountToken"] = json!(false);
 	serve_pod["securityContext"] = pod_security;
+	serve_pod["volumes"] = json!([
+		{"name": "price-catalogue", "configMap": {"name": PRICE_CATALOGUE_CONFIG_MAP}}
+	]);
 	serve_pod["containers"] = json!([{
 		"name": "control",
 		"image": cp.image,
 		"args": ["serve"],
 		"ports": [{"name": "http", "containerPort": 8080}],
 		"env": serve_env,
+		"volumeMounts": [
+			{"name": "price-catalogue", "mountPath": PRICE_CATALOGUE_MOUNT, "readOnly": true}
+		],
 		"readinessProbe": {"httpGet": {"path": "/readyz", "port": 8080}, "initialDelaySeconds": 5, "periodSeconds": 10},
 		"livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}, "initialDelaySeconds": 15, "periodSeconds": 20},
 		"resources": {
