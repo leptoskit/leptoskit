@@ -33,6 +33,7 @@ pub(crate) mod devtools;
 mod doctor;
 mod enable;
 mod export;
+pub(crate) mod trace;
 
 /// Default maximum pixel length of the longest edge for inline MCP
 /// screenshots (0 returns original resolution).
@@ -626,6 +627,7 @@ fn tools() -> Value {
 
 	if let Value::Array(tools) = &mut tools {
 		tools.extend(devtools::tools());
+		tools.extend(trace::tools());
 		tools.extend(cloud::tools());
 	}
 
@@ -822,6 +824,9 @@ fn call_tool(params: Option<&Value>) -> Result<Value, String> {
 
 	if devtools::NAMES.contains(&name) {
 		return Ok(devtools::call(name, &arguments));
+	}
+	if trace::NAMES.contains(&name) {
+		return Ok(trace::call(name, &arguments));
 	}
 	if cloud::NAMES.contains(&name) {
 		return Ok(cloud::call(name, &arguments));
@@ -1246,6 +1251,10 @@ mod tests {
 				"inspect_reactive_graph",
 				"why_rendered",
 				"flight_recorder",
+				"trace_list",
+				"trace_show",
+				"trace_replay",
+				"trace_inspect",
 				"cloud_estimate",
 				"cloud_deploy",
 				"cloud_status",
@@ -1921,7 +1930,8 @@ mod tests {
 	fn stdio_answers_one_response_per_line_and_swallows_notifications() {
 		let input = "not json\n".to_owned()
 			+ r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#
-			+ "\n" + r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#
+			+ "\n"
+			+ r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#
 			+ "\n\n";
 		let mut output = Vec::new();
 		serve(std::io::Cursor::new(input), &mut output).unwrap();
