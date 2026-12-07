@@ -216,6 +216,8 @@ pub struct DynamicTool {
 	pub confirm: Option<String>,
 	/// Optional MCP Apps `ui://` resource URI.
 	pub ui: Option<String>,
+	/// Who may call this tool: the model, an MCP App, or both (the default).
+	pub visibility: ToolVisibility,
 	/// Whether this tool runs as an asynchronous MCP Task (SEP-2663).
 	pub task: bool,
 	/// Async handler closure.
@@ -245,6 +247,7 @@ impl DynamicTool {
 			review_class: ReviewClass::Write,
 			confirm: None,
 			ui: None,
+			visibility: ToolVisibility::ModelAndApp,
 			task: false,
 			handler: Arc::new(move |cx, args| Box::pin(handler(cx, args))),
 		}
@@ -292,6 +295,15 @@ impl DynamicTool {
 		self
 	}
 
+	/// Sets who may call this tool. [`ToolVisibility::App`] keeps it out of
+	/// the model's tool list in MCP Apps hosts, for a tool only a widget
+	/// calls, such as one that draws the widget again.
+	#[must_use]
+	pub const fn visibility(mut self, visibility: ToolVisibility) -> Self {
+		self.visibility = visibility;
+		self
+	}
+
 	/// Runs this tool asynchronously via MCP Tasks (`io.modelcontextprotocol/tasks`).
 	#[must_use]
 	pub const fn as_task(mut self, enabled: bool) -> Self {
@@ -304,6 +316,33 @@ impl DynamicTool {
 	pub fn scope(mut self, scope: impl Into<String>) -> Self {
 		self.scopes.push(scope.into());
 		self
+	}
+}
+
+/// Who may call a tool in an MCP Apps host (`_meta.ui.visibility`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum ToolVisibility {
+	/// The model and MCP Apps widgets (the default, sent as nothing).
+	#[default]
+	ModelAndApp,
+	/// Only the model: widgets cannot call it.
+	Model,
+	/// Only MCP Apps widgets on this server: hosts leave it out of the
+	/// model's tool list. Hosts without MCP Apps still list it, so it must
+	/// be safe for a model to call.
+	App,
+}
+
+impl ToolVisibility {
+	/// The `_meta.ui.visibility` list, or `None` for the default.
+	#[must_use]
+	pub const fn wire(self) -> Option<&'static [&'static str]> {
+		match self {
+			Self::ModelAndApp => None,
+			Self::Model => Some(&["model"]),
+			Self::App => Some(&["app"]),
+		}
 	}
 }
 
@@ -440,6 +479,7 @@ pub(crate) struct ResolvedTool {
 	pub review_class: ReviewClass,
 	pub confirm: Option<String>,
 	pub ui: Option<String>,
+	pub visibility: ToolVisibility,
 	pub task: bool,
 	pub deprecated: bool,
 	pub source: ToolSource,
@@ -455,9 +495,16 @@ pub(crate) enum ToolExecutor {
 impl ResolvedTool {
 	pub(crate) fn to_wire_tool(&self) -> Tool {
 		let mut meta = Map::new();
+		let mut ui_meta = Map::new();
 		if let Some(ui) = &self.ui {
-			meta.insert("ui".to_owned(), serde_json::json!({ "resourceUri": ui }));
+			ui_meta.insert("resourceUri".to_owned(), Value::String(ui.clone()));
 			meta.insert("ui/resourceUri".to_owned(), Value::String(ui.clone()));
+		}
+		if let Some(visibility) = self.visibility.wire() {
+			ui_meta.insert("visibility".to_owned(), serde_json::json!(visibility));
+		}
+		if !ui_meta.is_empty() {
+			meta.insert("ui".to_owned(), Value::Object(ui_meta));
 		}
 		if self.task {
 			meta.insert(
@@ -693,6 +740,7 @@ fn build_rpc_tool(
 		review_class,
 		confirm: overlay.and_then(|o| o.confirm).map(str::to_owned),
 		ui: overlay.and_then(|o| o.ui).map(str::to_owned),
+		visibility: ToolVisibility::ModelAndApp,
 		task: overlay.is_some_and(|o| o.task),
 		deprecated: descriptor.deprecated || overlay.is_some_and(|o| o.deprecated),
 		source: ToolSource::Rpc,
@@ -849,6 +897,7 @@ pub(crate) fn resolve_standalone_tool(
 		review_class,
 		confirm: descriptor.confirm.map(str::to_owned),
 		ui: descriptor.ui.map(str::to_owned),
+		visibility: ToolVisibility::ModelAndApp,
 		task: descriptor.task,
 		deprecated: descriptor.deprecated,
 		source: ToolSource::Standalone,
@@ -875,6 +924,7 @@ pub(crate) fn resolve_dynamic_tool(
 		review_class: tool.review_class,
 		confirm: tool.confirm,
 		ui: tool.ui,
+		visibility: tool.visibility,
 		task: tool.task,
 		deprecated: false,
 		source: ToolSource::Standalone,

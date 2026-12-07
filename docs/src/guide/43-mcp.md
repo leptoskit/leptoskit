@@ -220,6 +220,42 @@ pub fn budget_overview_app() -> McpApp {
 }
 ```
 
+### Show what the agent writes inside the chat
+
+A chart that answers "what if I saved more?" helps more than a paragraph of numbers. With the `mcp-agent-ui` feature on the server, an agent can write the same [interfaces from agents](31-agent-interfaces.md) your app shows, and Claude, ChatGPT, Gemini, and Grok draw them inside the conversation: figures, charts, and sliders the person moves to explore a what-if.
+
+```rust
+use leptoskit::agent_ui::AgentUi;
+use leptoskit::mcp::{AgentUiViews, DynamicTool, Server};
+use serde_json::{json, Map};
+
+let views = AgentUiViews::new(AgentUi::new).title("Budget view");
+let shown = views.clone();
+let server = Server::builder()
+	.agent_ui(&views)
+	.tool(
+		DynamicTool::new(
+			"show_view",
+			"Shows the person a view you write: Markdown with components, formulas and charts.",
+			json!({ "type": "object", "properties": { "source": { "type": "string" } }, "required": ["source"] }),
+			move |_cx, arguments| {
+				let views = shown.clone();
+				async move {
+					let source = arguments["source"].as_str().unwrap_or_default().to_owned();
+					Ok(views.result(&source, &Map::new(), "Here is the view."))
+				}
+			},
+		)
+		.read_only()
+		.ui(views.uri()),
+	)
+	.build()?;
+```
+
+The server draws the document to HTML, so the card needs no WebAssembly, which these hosts do not run. When the person moves a slider or presses a button, the card asks the server to draw it again with their changes, through a tool that hosts keep out of the model's list. A button with `action="ask"` sends its value to the conversation as the person's next message. Problems in the document go back to the agent in the tool's text, so it can fix them. The card follows the host's light or dark theme.
+
+Put the language reference from `AgentUi::reference` in your guide or a resource, so agents know the components and formulas. Hosts without MCP Apps get the tool's text instead.
+
 ### Opt-in events and Standard Webhooks
 
 Set `events = true` under `[mcp]` (disabled by default) to enable typed `#[mcp::event]` broadcasts over authenticated caller-scoped SSE (`GET /mcp/events`) and Standard Webhooks HMAC-SHA256 subscriptions (`subscriptions/create`, `subscriptions/list`, `subscriptions/delete`):

@@ -846,6 +846,15 @@ impl ServerBuilder {
 		self
 	}
 
+	/// Shows documents agents write with `leptoskit_agent_ui` in MCP Apps
+	/// hosts: registers the widget and the render tool it calls. Link the
+	/// tools that return documents with `.ui(views.uri())`.
+	#[cfg(feature = "agent-ui")]
+	#[must_use]
+	pub fn agent_ui(self, views: &crate::agent_ui::AgentUiViews) -> Self {
+		self.app(views.app()).tool(views.tool())
+	}
+
 	/// Enables or disables MCP Tasks (`io.modelcontextprotocol/tasks`).
 	#[must_use]
 	pub const fn tasks_enabled(mut self, enabled: bool) -> Self {

@@ -1165,6 +1165,9 @@ impl NativeProps {
 	pub const STEP: &'static str = "step";
 	/// The key in [`extra`](RareProps::extra) that holds a test identifier.
 	pub const TEST_ID: &'static str = "test_id";
+	/// The prefix of the keys in [`extra`](RareProps::extra) that hold the
+	/// `data-*` attributes set by [`Element::data`](crate::Element::data).
+	pub const DATA_PREFIX: &'static str = "data-";
 
 	/// The widget's animation, created empty if it has none.
 	pub fn animation_mut(&mut self) -> &mut crate::Animation {
@@ -1518,6 +1521,21 @@ impl NativeProps {
 			Some(PropValue::Str(id)) => Some(id),
 			_ => None,
 		}
+	}
+
+	/// The `data-*` attributes set by [`Element::data`](crate::Element::data),
+	/// as full attribute names and values.
+	pub fn data_attributes(&self) -> impl Iterator<Item = (&str, &str)> {
+		self.extra
+			.range::<str, _>((
+				std::ops::Bound::Included(Self::DATA_PREFIX),
+				std::ops::Bound::Unbounded,
+			))
+			.take_while(|(key, _)| key.starts_with(Self::DATA_PREFIX))
+			.filter_map(|(key, value)| match value {
+				PropValue::Str(value) => Some((key.as_str(), value.as_str())),
+				_ => None,
+			})
 	}
 
 	/// The font these props measure and draw text with, resolving unset

@@ -317,3 +317,38 @@ fn numbers_are_displayed_the_way_documents_show_them() {
 	assert_eq!(Value::Number(0.25).to_string(), "0.25");
 	assert_eq!(Value::Number(f64::NAN).to_string(), "—");
 }
+
+#[test]
+fn values_write_themselves_as_json() {
+	let mut record = BTreeMap::new();
+	record.insert("name".to_owned(), Value::from("Rent \"May\"\n"));
+	record.insert("amount".to_owned(), Value::from(1800.5));
+	let value = Value::List(vec![
+		Value::Record(record),
+		Value::Bool(true),
+		Value::Null,
+		Value::Number(f64::NAN),
+		Value::from(3),
+	]);
+
+	assert_eq!(
+		value.to_json(),
+		r#"[{"amount":1800.5,"name":"Rent \"May\"\n"},true,null,null,3]"#
+	);
+}
+
+#[test]
+fn a_server_sets_an_input_and_renders_again() {
+	leptoskit_native::reactive::Owner::new().with(|| {
+		let ui = AgentUi::new();
+		let source = "<Var name=\"rent\" value={1800} />\n<Let name=\"year\" value={rent * 12} />";
+		let _ = ui.render(source);
+
+		ui.set_input("rent", 2000).unwrap();
+		let _ = ui.render(source);
+
+		assert_eq!(ui.value("year"), Some(Value::from(24000)));
+		assert!(ui.set_input("year", 1).is_err());
+		assert!(ui.set_input("missing", 1).is_err());
+	});
+}
