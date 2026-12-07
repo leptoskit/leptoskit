@@ -321,7 +321,7 @@ fn charts_format_percent_and_plain_axes() {
 #[test]
 fn money_shows_the_currency_symbol_a_document_names() {
 	leptoskit_native::reactive::Owner::new().with(|| {
-		let ui = leptoskit_agent_ui::AgentUi::new();
+		let ui = AgentUi::new();
 		let rendered = ui.render(
 			"<Stat label=\"Saved\" value={1500} format=\"money\" symbol=\"£\" />\n<Chart \
 			 labels={[\"A\", \"B\"]} values={[1200, 2500000]} format=\"money\" symbol=\"€\" />",

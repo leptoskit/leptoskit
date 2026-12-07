@@ -78,18 +78,16 @@ pub(crate) fn shown(number: f64, format: &str) -> String {
 	if let Some(symbol) = format.strip_prefix("money") {
 		return money(number, if symbol.is_empty() { "$" } else { symbol });
 	}
-	match format {
-		"percent" => format!("{}%", grouped(number * 100.0, 0)),
-		_ => {
-			let places = if (number * 100.0).round() % 100.0 == 0.0 {
-				0
-			} else {
-				2
-			};
-
-			grouped(number, places)
-		}
+	if format == "percent" {
+		return format!("{}%", grouped(number * 100.0, 0));
 	}
+
+	let places = if (number * 100.0).round() % 100.0 == 0.0 {
+		0
+	} else {
+		2
+	};
+	grouped(number, places)
 }
 
 /// A value in a component, formatted when it is a number.
