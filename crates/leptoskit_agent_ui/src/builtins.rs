@@ -75,8 +75,10 @@ pub(crate) fn all() -> Vec<Component> {
 /// A number as a document asked to show it: `money`, `percent` (of a
 /// fraction), or a plain `number`.
 pub(crate) fn shown(number: f64, format: &str) -> String {
+	if let Some(symbol) = format.strip_prefix("money") {
+		return money(number, if symbol.is_empty() { "$" } else { symbol });
+	}
 	match format {
-		"money" => money(number, "$"),
 		"percent" => format!("{}%", grouped(number * 100.0, 0)),
 		_ => {
 			let places = if (number * 100.0).round() % 100.0 == 0.0 {
@@ -104,6 +106,26 @@ fn format_prop() -> Prop {
 		"How numbers show: `number`, `money`, or `percent` (of a fraction).",
 	)
 	.default("number")
+}
+
+/// The `symbol` prop: the currency `format="money"` shows.
+pub(crate) fn symbol_prop() -> Prop {
+	Prop::text(
+		"symbol",
+		"The currency symbol `money` shows, such as `£` or `€`.",
+	)
+	.default("$")
+}
+
+/// The `format` a component shows its numbers in, with the currency symbol
+/// folded into `money` (`money£`), so that `shown` can draw it.
+pub(crate) fn format_of(props: &Props) -> String {
+	let format = props.text_or("format", "number");
+	if format == "money" {
+		format!("money{}", props.text_or("symbol", "$"))
+	} else {
+		format
+	}
 }
 
 /// The colour role for a tone a document names.
@@ -417,11 +439,8 @@ fn stat() -> Component {
 			)
 			.child(label(&theme, props.text("label")?))
 			.child(
-				Text(shown_value(
-					props.get("value"),
-					&props.text_or("format", "number"),
-				))
-				.class("text-2xl font-semibold"),
+				Text(shown_value(props.get("value"), &format_of(props)))
+					.class("text-2xl font-semibold"),
 			);
 
 			if props.has("delta") {
@@ -442,7 +461,7 @@ fn stat() -> Component {
 				};
 
 				let good_when_rising = props.text_or("good", "up") != "down";
-				let mut shown = shown_value(delta, &props.text_or("format", "number"));
+				let mut shown = shown_value(delta, &format_of(props));
 				if let (Some(false), Value::Number(_)) = (falling, delta) {
 					shown.insert(0, '+');
 				}
@@ -472,6 +491,7 @@ fn stat() -> Component {
 	.prop(Prop::text("label", "What the number is.").required())
 	.prop(Prop::any("value", "The number, or text such as `{money(left)}`.").required())
 	.prop(format_prop())
+	.prop(symbol_prop())
 	.prop(Prop::any(
 		"delta",
 		"The change, such as `{-120}` or `\"+4% vs May\"`; it shows an arrow.",
@@ -494,7 +514,7 @@ fn progress() -> Component {
 				return Err("`max` must be more than 0".to_owned());
 			}
 
-			let format = props.text_or("format", "number");
+			let format = format_of(props);
 			let over = value > max;
 			let theme = cx.theme().clone();
 			let fill = if over {
@@ -533,6 +553,7 @@ fn progress() -> Component {
 	.prop(Prop::number("max", "The total.").default("100"))
 	.prop(Prop::text("label", "What is measured."))
 	.prop(format_prop())
+	.prop(symbol_prop())
 	.prop(
 		Prop::text(
 			"tone",
@@ -599,6 +620,7 @@ fn data_table() -> Component {
 
 			let headers = props.texts("headers")?;
 			let money_columns = props.texts("money")?;
+			let symbol = props.text_or("symbol", "$");
 			let shown_rows = rows.len().min(MAX_TABLE_ROWS);
 			cx.reserve((shown_rows + 1) * (columns.len() + 2))?;
 			let theme = cx.theme().clone();
@@ -621,7 +643,7 @@ fn data_table() -> Component {
 						_ => Value::Null,
 					};
 					let text = match (&value, money_columns.contains(column)) {
-						(Value::Number(number), true) => money(*number, "$"),
+						(Value::Number(number), true) => money(*number, &symbol),
 						(value, _) => display(value),
 					};
 
@@ -654,6 +676,7 @@ fn data_table() -> Component {
 		"Column titles, in the same order; the field names when left out.",
 	))
 	.prop(Prop::list("money", "Fields to show as amounts."))
+	.prop(symbol_prop())
 	.example(
 		"<DataTable rows={transactions} columns={[\"date\", \"payee\", \"amount\"]} \
 		 money={[\"amount\"]} />",
@@ -897,7 +920,7 @@ fn slider() -> Component {
 				return Err("`step` must be more than 0 and at most `max - min`".to_owned());
 			}
 
-			let format = props.text_or("format", "number");
+			let format = format_of(props);
 			let current = props.get("bind.value").as_number().unwrap_or(min);
 			let value = snap(current, min, max, step);
 			let name = props.text_or("label", "Value");
@@ -939,6 +962,7 @@ fn slider() -> Component {
 	))
 	.prop(Prop::text("label", "What it changes."))
 	.prop(format_prop())
+	.prop(symbol_prop())
 	.example(
 		"<Slider bind=\"saving\" min={0} max={2000} step={50} label=\"Monthly saving\" \
 		 format=\"money\" />",
@@ -1020,7 +1044,7 @@ fn stepper() -> Component {
 			let step = props.number_or("step", 1.0)?.abs();
 			let min = optional_number(props, "min")?;
 			let max = optional_number(props, "max")?;
-			let format = props.text_or("format", "number");
+			let format = format_of(props);
 			let current = props.get("bind.value").as_number().unwrap_or(0.0);
 			let theme = cx.theme().clone();
 
@@ -1082,6 +1106,7 @@ fn stepper() -> Component {
 	.prop(Prop::number("max", "The highest value."))
 	.prop(Prop::text("label", "What it changes."))
 	.prop(format_prop())
+	.prop(symbol_prop())
 	.example("<Stepper bind=\"rent\" step={50} min={0} label=\"Rent\" format=\"money\" />")
 }
 
