@@ -75,12 +75,18 @@ final class LayerMotion {
         playing.removeAll()
     }
 
+    /// Replaces the OS-level reduced motion setting while set, so tests behave the same on machines and
+    /// CI runners where it is on.
+    static var reduceMotionOverride: Bool?
+
     /// Whether the user enabled OS-level reduced motion.
     private static var reduceMotion: Bool {
+        if let reduceMotionOverride { return reduceMotionOverride }
+
         #if canImport(UIKit)
-        UIAccessibility.isReduceMotionEnabled
+        return UIAccessibility.isReduceMotionEnabled
         #else
-        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        return NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         #endif
     }
 
