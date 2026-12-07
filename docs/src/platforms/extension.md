@@ -4,6 +4,23 @@ Many apps want a browser extension next to the website and the phone app: a popu
 
 A leptoskit extension is the app you already have, shown in a few more places. Each surface opens one of your app's routes, and one build packages it for Chromium browsers (Chrome, Edge, Brave, Opera, Arc, Vivaldi), Firefox, and Safari.
 
+## Supported surfaces
+
+<!-- {=extensionSurfaces} -->
+
+| Surface           | Entry point                   | Notes                                                           |
+| ----------------- | ----------------------------- | --------------------------------------------------------------- |
+| `popup`           | Toolbar icon click            | Bounded popover UI; renders with `leptoskit_web`                |
+| `side_panel`      | Persistent browser side panel | Chrome Side Panel API / Firefox Sidebar Action                  |
+| `options`         | Extension settings page       | Full-tab or embedded options UI                                 |
+| `new_tab`         | New tab override              | Replaces browser new-tab page                                   |
+| `content_scripts` | Injected into matched pages   | Runs inside an isolated Shadow DOM container                    |
+| `background`      | Service worker / event page   | Handles alarms, messaging, and storage without a visible window |
+
+<!-- {/extensionSurfaces} -->
+
+Plus `[extension.devtools_page]` for a custom developer tools panel in Chromium browsers and Firefox.
+
 ## An example: clipping quotes
 
 [Commonplace](https://github.com/leptoskit/leptoskit/tree/main/examples/commonplace) is a research notebook with a website, native apps, and an extension that clips quotes from the pages you read. Its extension has every surface:

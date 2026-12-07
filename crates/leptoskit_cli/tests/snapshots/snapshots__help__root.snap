@@ -1,8 +1,9 @@
 ---
 source: crates/leptoskit_cli/tests/snapshots.rs
+assertion_line: 250
 expression: "normalize(&stdout(&output), &scratch.path)"
 ---
-The command line interface for building, serving, and shipping leptos apps.
+The command line interface for building, testing, serving, and shipping leptoskit apps.
 
 Usage: leptoskit [OPTIONS] <COMMAND>
 
@@ -22,7 +23,7 @@ Commands:
   debug        Prints how a running app's tree, errors, and commits look, from the devtools hub. `open` prints the hub address for the inspector page
   mcp          Serves LeptosKit's device/devtools MCP server (`serve`, `http`) and manages your app's MCP server, plugins, diagnostics, and client installs
   publish      Uploads the app to the stores `[publish]` in leptoskit.toml names, and lists what is left to do in each store's dashboard. Nothing reaches users without `--submit`
-  skill        Prints the leptoskit skill for coding agents, or installs it with `install`. The skill matches this CLI's version
+  skill        Reads or installs the offline-embedded leptoskit agent skill (`list`, `show <topic>`, `install`, or full dump with no subcommand)
   rpc          Describes the published RPC and generates clients for it
   generate     Generates an application, sign-in screens, a runtime plugin crate, a tooling plugin program, or deployment files
   new          Scaffolds a new project
@@ -49,3 +50,15 @@ Options:
       --app-target <NAME>  Select a named target from the root leptoskit.toml
   -h, --help               Print help
   -V, --version            Print version
+
+Agent & offline documentation:
+  lk skill list             List every embedded documentation topic (100% offline)
+  lk skill show <topic>     Read a full guide offline (e.g. components, mcp-and-agents, platforms)
+  lk skill install          Install the skill into .claude/skills and .agents/skills
+  lk mcp serve              Start the developer MCP server (DevTools, trace replay, devices, cloud)
+
+Quick start:
+  lk new my_app             Scaffold a universal web + native app (--web-only, --db, --auth, --cloud)
+  lk dev                    Run web and native targets with live reload and DevTools
+  lk lint --deny-warnings   Check builder syntax, accessibility, Tailwind classes, and Clippy
+  lk doctor                 Verify required toolchains and SDKs for this project

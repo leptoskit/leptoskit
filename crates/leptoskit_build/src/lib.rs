@@ -1,8 +1,8 @@
 //! <!-- {=buildSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! Generated apps call it from `build.rs`. It lets a shared module be replaced
-//! by a `.macos.rs`, `.ios.rs`, or `.web.rs` file without changing the imports
-//! in the rest of the app.
+//! Generated apps call it from `build.rs`. It lets a shared module be replaced by a
+//! `.macos.rs`, `.ios.rs`, or `.web.rs` file without changing the imports in the rest of
+//! the app.
 //!
 //! <!-- {/buildSummary} -->
 //!

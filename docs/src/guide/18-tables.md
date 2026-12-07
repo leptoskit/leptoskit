@@ -4,7 +4,7 @@ A table is two things: a pipeline over rows — filter, sort, paginate — and a
 
 ```toml
 [dependencies]
-leptoskit_table = "0.1"
+leptoskit_table = "0.4"
 ```
 
 Or enable `leptoskit`'s `table` feature and import `leptoskit::table::*`.

@@ -1,11 +1,10 @@
 //! <!-- {=p_argumentsSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! Add `leptoskit_plugin_arguments` as a direct dependency and expose the
-//! plugin explicitly from the native host; it has no `native.plugins` entry.
-//! Guests enable the `guest` feature and reuse `guest::ArgumentsClient` rather
-//! than resolving the plugin on every call. The host chooses which arguments to
-//! disclose; mobile and browser process capture returns `Unavailable`, while
-//! explicit snapshots and parsing still work.
+//! Add `leptoskit_plugin_arguments` as a direct dependency and expose the plugin explicitly
+//! from the native host; it has no `native.plugins` entry. Guests enable the `guest`
+//! feature and reuse `guest::ArgumentsClient` rather than resolving the plugin on every
+//! call. The host chooses which arguments to disclose; mobile and browser process capture
+//! returns `Unavailable`, while explicit snapshots and parsing still work.
 //!
 //! <!-- {/p_argumentsSummary} -->
 //!

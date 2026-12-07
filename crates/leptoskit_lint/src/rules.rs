@@ -10,11 +10,11 @@ use leptoskit_config::LintRules;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Rule {
 	/// A capitalized function that returns a view is a component, so it
-	/// carries `#[component]`: `view!` can then call it with named props, and
-	/// rustc stops asking for a snake case name.
+	/// carries `#[component]`: `Component::builder()` can then call it with
+	/// named props, and rustc stops asking for a snake case name.
 	ComponentAttribute,
-	/// Component trees are written the way `[lint] markup` says: markup in
-	/// `view!` by default, or builder calls.
+	/// Component trees are written the way `[lint] markup` says: builder calls
+	/// by default, or `view!` markup.
 	MarkupStyle,
 	/// A `View` with no classes, props, or handlers that wraps a single child
 	/// adds a node and nothing else. Flutter's `avoid_unnecessary_containers`.

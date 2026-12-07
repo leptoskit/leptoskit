@@ -1,8 +1,9 @@
 //! <!-- {=macrosSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! Use them through `leptoskit::prelude`. Components use typed builder calls
-//! (`#[component]`, `#[derive(Props)]`, `#[slot]`) so the compiler checks
-//! every tree directly with no template macro layer.
+//! Procedural macros re-exported through `leptoskit::prelude`: `#[component]`, `#[island]`,
+//! `#[slot]`, `#[lazy]`, `#[derive(Props)]`, `#[derive(Store)]`, `#[derive(Patch)]`, and
+//! `platform_module!`. Components use typed builder calls checked directly by the Rust
+//! compiler with no template macro layer.
 //!
 //! <!-- {/macrosSummary} -->
 //!

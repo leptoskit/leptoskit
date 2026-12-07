@@ -10,29 +10,27 @@ leptoskit keeps deployment simple with two primary tracks:
 
 <!-- {=deploymentTracks} -->
 
-| Track                         | Best for                                                                               | Primary commands                                                                     | What it manages                                                                                                                                                       |
-| ----------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **LeptosKit Cloud** (managed) | Shipping fast with zero infrastructure boilerplate, including from AI agents           | `lk cloud login`, `lk cloud launch`, `lk deploy`, `lk cloud status`, `lk cloud logs` | Source archiving, OCI builds, rolling releases, scale-to-zero, managed Postgres, secrets vault, custom domains, and usage metering from `[cloud]` in `leptoskit.toml` |
-| **Self-hosted** (`lk infra`)  | Running on your own Hetzner, DigitalOcean, or Linux servers with full provider control | `lk infra generate`, `lk infra plan`, `lk infra apply`, `lk deploy`                  | OpenTofu VMs/networks/Cloudflare tunnels, Kamal app + Postgres containers, and encrypted Restic backups (`infra.mode = "graph"` is experimental)                      |
-
-`lk console` is the legacy operator-enrolled deployment dashboard and agent API; new projects should pick either **LeptosKit Cloud** (`lk cloud`) or **Self-hosted** (`lk infra`).
+| Track                         | Best for                                                                               | Primary commands                                                                     | What it manages                                                                                                                                                                          |
+| ----------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **LeptosKit Cloud** (managed) | Shipping fast with zero infrastructure boilerplate, including from AI agents           | `lk cloud login`, `lk cloud launch`, `lk deploy`, `lk cloud status`, `lk cloud logs` | Source archiving, OCI builds, rolling releases, scale-to-zero, managed Postgres, secrets vault, custom domains, notifications hub, and usage metering from `[cloud]` in `leptoskit.toml` |
+| **Self-hosted** (`lk infra`)  | Running on your own Hetzner, DigitalOcean, or Linux servers with full provider control | `lk infra generate`, `lk infra plan`, `lk infra apply`, `lk deploy`                  | OpenTofu VMs/networks/Cloudflare tunnels, Kamal app + Postgres containers, and encrypted Restic backups (`infra.mode = "graph"` is experimental)                                         |
 
 <!-- {/deploymentTracks} -->
 
-If you want to run everything on your own Hetzner or DigitalOcean VMs with OpenTofu and Kamal, follow [Deploying a server](24-deploying.md). For the legacy operator-enrolled console, see [Hosted deployment accounts](29-hosted-deployments.md).
+If you want to run everything on your own Hetzner or DigitalOcean VMs with OpenTofu and Kamal, follow [Deploying a server](24-deploying.md).
 
 ## Quickstart
 
-The cloud CLI and server software can be installed and run on your own infrastructure. The managed service is currently unavailable at the default origin `https://cloud.leptoskit.dev`. To deploy, use a running control plane with a registered cluster and build and cluster workers. Replace `https://cloud.example.com` below with the origin your operator gives you.
-
 <!-- {=cloudQuickstart} -->
+
+> The default control plane URL (`https://cloud.leptoskit.dev`) is not yet open to the public; point `LEPTOSKIT_CLOUD_URL` (or `[cloud].url`) at your operator's deployment.
 
 ```sh
 # 1. Create a cloud-ready app (add --web-only to skip mobile/desktop runners)
 lk new notes --cloud --auth --web-only
 cd notes
 
-# 2. Set your operator's control-plane URL and approve the device code
+# 2. Point at your control-plane URL and approve the device code
 export LEPTOSKIT_CLOUD_URL=https://cloud.example.com
 lk cloud login
 
@@ -80,30 +78,26 @@ url = "http://127.0.0.1:8080"
 
 Every `lk cloud` subcommand accepts `--json`, `--org <slug>`, `--project <slug>`, and `-e / --environment <name>` (defaulting to `production`).
 
-| Command                                                                                                       | What it does                                                                                                                                                                        |
-| ------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `lk cloud login [--no-browser] [--fresh]`                                                                     | Signs in via OAuth device flow; stores credentials in your user config directory (`0600`). `--fresh` confirms it's you in the browser first, for changes that need a recent sign-in |
-| `lk cloud invite redeem <code>`                                                                               | Redeems an invite code on an invite-only cloud and creates your personal organization                                                                                               |
-| `lk cloud waitlist join`                                                                                      | Joins an invite-only cloud's waitlist when you have no invite code; you get a mail when you're let in                                                                               |
-| `lk cloud launch [--name ...] [--region ...] [-y] [--detach]`                                                 | Creates and links a cloud project if needed, previews cost, and ships the first deployment                                                                                          |
-| `lk cloud deploy [--detach]` (or `lk deploy`)                                                                 | Packs the project (honouring `.gitignore` and `.leptoskitignore`), uploads once, builds, and rolls out                                                                              |
-| `lk cloud estimate`                                                                                           | Shows the resolved release plan and estimated monthly cost without deploying                                                                                                        |
-| `lk cloud status`                                                                                             | Prints the environment's live HTTPS hostname and per-process readiness                                                                                                              |
-| `lk cloud logs [--follow] [--process <name>] [--since-minutes <n>]`                                           | Reads or streams recent runtime logs                                                                                                                                                |
-| `lk cloud open [--print]`                                                                                     | Opens the environment's live HTTPS URL in your browser                                                                                                                              |
-| `lk cloud var list \| set <NAME> <VALUE> \| unset <NAME>`                                                     | Manages non-secret environment variables                                                                                                                                            |
-| `lk cloud secret list \| set <NAME> [--from-env <VAR>] \| unset <NAME>`                                       | Stores envelope-encrypted secrets (reads from stdin or `--from-env`, never command-line arguments)                                                                                  |
-| `lk cloud domain list \| add <host> \| verify <host> \| remove <host> --confirm <host>`                       | Attaches and verifies custom HTTPS domains                                                                                                                                          |
-| `lk cloud env list \| create <name> \| update <name> \| wake [name] \| delete <name> --confirm <name>`        | Creates staging/preview environments, wakes hibernated environments, and adjusts live size, replicas, or sleep                                                                      |
-| `lk cloud deployments` / `lk cloud rollback <number>`                                                         | Lists release history and rolls back to an earlier live image                                                                                                                       |
-| `lk cloud db show \| backups \| backup \| restore <id> --confirm <project>/<env>`                             | Inspects the managed Postgres instance, takes backups, and restores saved snapshots                                                                                                 |
-| `lk cloud notifications`                                                                                      | Shows whether the shared notifications service serves the environment, and its push providers                                                                                       |
-| `lk cloud billing status`                                                                                     | Shows the organization's plan, billing provider (Stripe or Solana), renewal status, and available Solana plans                                                                      |
-| `lk cloud billing solana prepare \| verify \| cancel \| resume`                                               | Prepares, signs/submits (`--keypair --submit`), verifies, cancels, or resumes on-chain Solana Subscriptions                                                                         |
-| `lk cloud token list \| create <name> --scope ... \| revoke <id> --confirm <id>`                              | Creates scoped CI and agent API tokens (`LEPTOSKIT_CLOUD_TOKEN`)                                                                                                                    |
-| `lk cloud users summary \| list [search] \| show <user> \| disable <user> --reason ... \| impersonate <user>` | Finds and helps an environment's app's users, and its organisations with `lk cloud users orgs` ([below](#your-apps-users))                                                          |
-| `lk cloud usage [--period YYYY-MM]`                                                                           | Shows monthly compute, build, database, and transfer usage                                                                                                                          |
-| `lk cloud publish <store>... [--submit] [--detach]`                                                           | Queues store publication on a configured build worker                                                                                                                               |
+<!-- {=cloudCommands} -->
+
+| Command                                                         | What it does                                                                                              |
+| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `lk cloud login` / `logout` / `whoami`                          | Authenticate with the control plane (device code) and inspect current identity and organizations          |
+| `lk cloud launch`                                               | Create, link, preview cost, and ship the first deployment in one step                                     |
+| `lk cloud project ...` / `lk cloud link <slug>`                 | Manage projects or bind `leptoskit.toml` to an existing cloud project                                     |
+| `lk deploy` / `lk cloud deploy` / `status` / `logs --follow`    | Ship a release, inspect readiness/URL/metrics, and stream runtime logs                                    |
+| `lk cloud deployments` / `lk cloud rollback`                    | List recent deployments and roll back to an earlier live image                                            |
+| `lk cloud env ...`                                              | Manage production and preview environments (`create`, `update`, `wake`, `list`, `delete`)                 |
+| `lk cloud var ...` / `lk cloud secret ...`                      | Manage plaintext environment variables and envelope-encrypted secrets (`set --from-env`, `list`, `unset`) |
+| `lk cloud domain ...`                                           | Bind custom domains (`add`, `verify`, `list`, `remove`) with automated TLS                                |
+| `lk cloud db ...`                                               | Inspect managed Postgres and run on-demand backups or restores (`show`, `backups`, `backup`, `restore`)   |
+| `lk cloud notifications` / `lk cloud users ...`                 | Inspect hosted notifications and manage hosted app users                                                  |
+| `lk cloud publish` / `lk cloud publications`                    | Build and upload store artifacts on a remote build worker using environment secrets                       |
+| `lk cloud billing ...` / `lk cloud usage` / `lk cloud estimate` | Preview plan cost, inspect monthly usage, and manage Stripe or Solana Subscriptions billing               |
+| `lk cloud invite redeem <code>` / `lk cloud waitlist join`      | Redeem an operator invite code or join an invite-only cloud's waitlist                                    |
+| `lk cloud token ...` / `lk cloud org ...` / `lk cloud open`     | Create scoped CI tokens, manage organizations, or open the live HTTPS URL in a browser                    |
+
+<!-- {/cloudCommands} -->
 
 An API token needs the `publish` scope to call `lk cloud publish`; the `deploy` scope alone doesn't publish to a store. The command uploads the source archive first, so the token needs `deploy` as well, as in `lk cloud token create ci --scope deploy --scope publish`.
 
@@ -122,7 +116,7 @@ An app that declares [the notifications service](notifications/readme.md) gets i
 ```toml
 [services.notifications]
 crate = "leptoskit_notifications"
-version = "0.3"
+version = "0.4"
 trust = "first-party"
 ```
 
@@ -311,25 +305,38 @@ Database hosting and hibernation live on the server side and apply equally to we
 
 ## Deploying from AI agents with `lk mcp`
 
-`lk mcp` exposes read-safe, deploy-ready, and self-funding cloud tools alongside the local DevTools and device controls so coding agents can verify schema health, redeem invites, inspect or prepare billing, wake hibernated environments, ship releases, and diagnose runtime logs without shell scraping:
+`lk mcp serve` and `lk mcp http` expose read-safe, deploy-ready, and self-funding cloud tools alongside local DevTools and device controls so coding agents can verify schema health, redeem invites, inspect or prepare billing, wake hibernated environments, ship releases, and diagnose runtime logs without shell scraping:
 
-- `db_check` — checks migrations and database configuration before shipping.
-- `cloud_estimate` — previews the resolved release plan and monthly cost estimate.
-- `cloud_deploy` — runs the same pack, upload, build, and rollout pipeline as `lk deploy`.
-- `cloud_status` — reads live hostname and process readiness.
-- `cloud_logs` — fetches recent runtime logs (filterable by process, time window, and substring).
-- `cloud_secrets_list` — lists configured secret names and version metadata only (never values).
-- `cloud_invite_redeem` — redeems an operator-issued invite code for a signed-in person on an invite-only cloud.
-- `cloud_env_wake` — wakes an idle-hibernated environment while preserving its database, secrets, and domains.
-- `cloud_billing_status` — inspects the organization's plan, billing provider (Stripe or Solana), renewal status, and Solana subscription details.
-- `cloud_billing_solana_prepare` — prepares unsigned on-chain Solana Subscriptions instructions for a plan and wallet public key.
-- `cloud_billing_solana_verify` — verifies a signed and submitted Solana subscription delegation on-chain and activates or syncs the organization's plan.
-- `cloud_billing_solana_cancel_prepare` — prepares an unsigned Solana `CancelSubscription` transaction to stop renewing at period end.
-- `cloud_billing_solana_resume_prepare` — prepares an unsigned Solana `ResumeSubscription` transaction to resume renewal before period end.
+<!-- {=mcpCloudTools} -->
+
+| Tool                                  | What it does                                                                |
+| ------------------------------------- | --------------------------------------------------------------------------- |
+| `cloud_estimate`                      | Estimates monthly cost from `[cloud]` in `leptoskit.toml` without deploying |
+| `cloud_deploy`                        | Archives source and triggers a rolling deployment to LeptosKit Cloud        |
+| `cloud_status`                        | Reads environment state, readiness, live URL, and replica health            |
+| `cloud_logs`                          | Fetches recent runtime logs for an environment                              |
+| `cloud_secrets_list`                  | Lists secret **names** only (never reveals secret values)                   |
+| `cloud_invite_redeem`                 | Redeems an operator invite code for invite-only clouds                      |
+| `cloud_env_wake`                      | Wakes a hibernated preview or scale-to-zero environment                     |
+| `cloud_billing_status`                | Checks current plan, usage metering, and payment status                     |
+| `cloud_billing_solana_prepare`        | Builds an unsigned Solana Subscriptions transaction for wallet approval     |
+| `cloud_billing_solana_verify`         | Verifies a signed Solana billing transaction on-chain                       |
+| `cloud_billing_solana_cancel_prepare` | Builds an unsigned Solana subscription cancellation transaction             |
+| `cloud_billing_solana_resume_prepare` | Builds an unsigned Solana subscription resume transaction                   |
+| `db_check`                            | Validates Rust database schemas and migration drift before deploying        |
+
+<!-- {/mcpCloudTools} -->
 
 <Callout kind="note" title="Agent security boundaries over MCP">
 
-Cloud MCP tools never accept a `url` or `rpc_url` argument—the target cloud comes only from `LEPTOSKIT_CLOUD_URL` or `[cloud].url`—never return secret values, and never accept private keys or keypair file paths. For Solana billing over MCP, agents call `cloud_billing_solana_prepare` (or cancel/resume prepare), sign the returned instructions in an external signer or wallet, broadcast, and confirm with `cloud_billing_solana_verify`.
+<!-- {=mcpCloudSecurityRules} -->
+
+- **No secret exfiltration:** `cloud_secrets_list` returns key names only; secret values are never exposed over MCP.
+- **No private keys:** Solana billing tools return unsigned transactions for an external wallet to sign — private keys never touch the CLI or MCP server.
+- **Explicit URLs only:** Cloud tools never follow untrusted redirects or accept arbitrary override URLs outside configured `api_url` / `rpc_url` endpoints.
+- **Authenticated HTTP transport:** `lk mcp http` binds to loopback (`127.0.0.1:7331` by default), requires a `0o600` bearer token from `$XDG_CONFIG_HOME/leptoskit/mcp-http.token` (or `~/.config/leptoskit/mcp-http.token`), enforces `application/json`, validates `Host`, and rejects browser `Origin` / `Sec-Fetch-Site` headers.
+
+<!-- {/mcpCloudSecurityRules} -->
 
 </Callout>
 
@@ -353,7 +360,7 @@ LeptosKit Cloud hosts your Rust server, web bundle, database, and backend APIs; 
 
 <!-- {=cloudLimits} -->
 
-- **Live cluster validation:** end-to-end provisioning on live Hetzner, Cloudflare, S3/R2, and Stripe accounts is still gated on operator acceptance runs (live gVisor isolation, sleep/wake traffic, live cluster backups, and Stripe checkout verification); Solana Subscriptions RPC compatibility has been exercised against live Solana devnet, while mainnet production collections await operator launch.
+- **Live cluster validation:** end-to-end provisioning on live Hetzner, Cloudflare, S3/R2, and Stripe accounts is gated on operator acceptance runs (live gVisor isolation, sleep/wake traffic, live cluster backups, and Stripe checkout verification); Solana Subscriptions RPC compatibility is exercised against live Solana devnet, while mainnet production collections await operator launch.
 - The Solana collector needs an operator-configured conversion between catalogue currency and token mint. It collects the catalogue base and any enabled metered usage within the signed period allowance.
 - Shared Postgres supports on-demand backups and restores when the worker has a backup store. Dedicated sizes `s`, `m`, and `l` run in the environment namespace on clusters with CloudNativePG. Keep idle hibernation disabled for workloads with dedicated Postgres or SQLite volumes because hibernation removes that namespace.
 - **Object storage & store publishing:** `[cloud.storage.buckets.<name>]` schema validation and static web-asset offloading are in place, while automatic per-bucket provisioning and live macOS App Store worker pools are still in progress.

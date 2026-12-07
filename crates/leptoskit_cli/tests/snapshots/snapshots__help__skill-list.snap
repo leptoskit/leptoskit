@@ -1,0 +1,15 @@
+---
+source: crates/leptoskit_cli/tests/snapshots.rs
+assertion_line: 250
+expression: "normalize(&stdout(&output), &scratch.path)"
+---
+Lists every embedded skill topic and its summary (works offline)
+
+Usage: leptoskit skill list [OPTIONS]
+
+Options:
+      --app-target <NAME>  Select a named target from the root leptoskit.toml
+      --json               Print machine-readable JSON for agents and scripts
+      --ref <GIT_REF>      Fetch a different git revision from GitHub (such as `main`) instead of reading the skill embedded in this CLI binary
+  -h, --help               Print help
+  -V, --version            Print version

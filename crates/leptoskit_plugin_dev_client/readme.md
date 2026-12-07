@@ -1,5 +1,23 @@
 # Development client
 
+<!-- {=crateBadges|replace:"CRATE_NAME":"leptoskit_plugin_dev_client"} -->
+
+<p align="center">
+  <a href="https://crates.io/crates/leptoskit_plugin_dev_client"><img alt="crates.io" src="https://img.shields.io/crates/v/leptoskit_plugin_dev_client.svg"></a>
+  <a href="https://docs.rs/leptoskit_plugin_dev_client"><img alt="docs.rs" src="https://docs.rs/leptoskit_plugin_dev_client/badge.svg"></a>
+  <a href="https://github.com/leptoskit/leptoskit/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/leptoskit/leptoskit/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/leptoskit/leptoskit/blob/main/Cargo.toml"><img alt="MSRV" src="https://img.shields.io/badge/MSRV-1.95.0-blue.svg"></a>
+  <a href="https://opensource.org/license/unlicense"><img alt="License: Unlicense" src="https://img.shields.io/badge/license-Unlicense-blue.svg"></a>
+</p>
+
+<!-- {/crateBadges} -->
+
+<!-- {=p_dev_clientSummary} -->
+
+Add `leptoskit_plugin_dev_client` as a direct dependency and select the `dev-client` plugin in `native.plugins`. Connects a development phone to a local `leptoskit dev` session via the run's scoped QR-code capability URL, restricting connections to local network hosts.
+
+<!-- {/p_dev_clientSummary} -->
+
 The LeptosKit phone app uses this plugin to follow the unsigned guest `leptoskit dev` is serving on the local network.
 
 `guest_url` turns a scanned or pasted address into `http://<host>:<port>/_leptoskit/dev/<token>/<android|ios>/guest`, where `<token>` is the session token the address carries. It accepts only `http` and `https`, with no username, query, or fragment, and only a host on the local network: loopback, a private or link-local address, `localhost`, or a `.local` name. An address without a token is refused too. Anything else is refused, so a code cannot point the phone at an arbitrary site.

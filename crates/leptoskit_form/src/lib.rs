@@ -1,8 +1,8 @@
 //! <!-- {=formSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! A form declares `FieldSpec` s once; the same state drives web inputs and
-//! native controls, and `leptoskit_aria` supplies the accessible field wiring.
-//! Validation and submission logic stay out of the view layer.
+//! A form declares `FieldSpec` s once; the same state drives web inputs and native
+//! controls, and `leptoskit_aria` supplies the accessible field wiring. Validation and
+//! submission logic stay out of the view layer.
 //!
 //! <!-- {/formSummary} -->
 //!

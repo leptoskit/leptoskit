@@ -1,5 +1,6 @@
 ---
 source: examples/gallery/tests/trees.rs
+assertion_line: 53
 expression: "lines.join(\"\\n\")"
 ---
 View [flex-col h-full w-full] #adba7cea454e
@@ -34,9 +35,9 @@ View [flex-col h-full w-full] #adba7cea454e
           Text "Recent work" #2e88cf5d36a0
           Text "See all" #cf389e1ea427
         View [flex-row gap-2 items-center] #f4c65abeb250
-          Image [aspect-square flex-1 rounded-[14px]] #1989dad115e8
-          Image [aspect-square flex-1 rounded-[14px]] #6c3614a97d54
-          Image [aspect-square flex-1 rounded-[14px]] #3c9af3b8f382
+          Image [aspect-square flex-1 rounded-[14px]] #1c429dae16a2
+          Image [aspect-square flex-1 rounded-[14px]] #d9ce1a39396e
+          Image [aspect-square flex-1 rounded-[14px]] #d1be1542dff0
         View [flex-row gap-2 items-center] #f4c65abeb250
           View [h-7 w-16] #d44f8e6f0728
             View [absolute h-7 p-0.5 rounded-[14px] top-0 w-7] #a3767827f436

@@ -1,8 +1,8 @@
 //! <!-- {=wasmSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! This is what makes the shipped app a shell: the interface arrives as Wasm, renders through
-//! the same renderer, and can be replaced without a store update. The generated iOS, Android,
-//! macOS, Windows, and Linux hosts embed it.
+//! This is what makes the shipped app a shell: the interface arrives as Wasm, renders
+//! through the same renderer, and can be replaced without a store update. The generated
+//! iOS, Android, macOS, Windows, and Linux hosts embed it.
 //!
 //! <!-- {/wasmSummary} -->
 //!

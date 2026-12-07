@@ -1,8 +1,8 @@
 //! <!-- {=l10n_codegenSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! The `leptoskit l10n` command and the CLI's build pipeline use it; apps never
-//! depend on it. It checks every translation against the template and reports
-//! placeholder, plural, and naming problems with a file and line.
+//! The `leptoskit l10n` command and the CLI's build pipeline use it; apps never depend on
+//! it. It checks every translation against the template and reports placeholder, plural,
+//! and naming problems with a file and line.
 //!
 //! <!-- {/l10n_codegenSummary} -->
 //!

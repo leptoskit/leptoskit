@@ -1,6 +1,6 @@
 # Writing docs
 
-[`leptoskit_docs`](https://github.com/leptoskit/leptoskit/tree/main/crates/leptoskit_docs) turns a folder of Markdown into a documentation site like this one. It works the way [MDX](https://mdxjs.com) does, with leptos where MDX has React: a capitalised tag in a Markdown file renders a leptos component, and the Markdown between its tags becomes the component's children.
+[`leptoskit_docs`](https://github.com/leptoskit/leptoskit/tree/main/crates/leptoskit_docs) turns a folder of Markdown into a documentation site like this one. It works the way [MDX](https://mdxjs.com) does, with Rust HTML builders where MDX has React: a capitalised tag in a Markdown file renders a registered component, and the Markdown between its tags becomes the component's children.
 
 This page is built that way. The callout below is a `<Callout>`, the numbered steps are a `<Steps>`, and the tabs are `<Tabs>`.
 
@@ -134,21 +134,26 @@ Lowercase tags are plain HTML, so `<kbd>⌘K</kbd>` renders <kbd>⌘K</kbd>. As 
 
 ## Write your own components
 
-Your own components are ordinary leptos components, registered under the tag name documents use:
+Your own components are Rust functions that return an `HtmlNode` (built with `leptoskit_web::html`), registered under the tag name documents use:
 
 ```rust
-use leptos::prelude::*;
+use leptoskit_docs::Children;
 use leptoskit_docs::Components;
+use leptoskit_docs::HtmlNode;
 use leptoskit_docs::Site;
+use leptoskit_web::html;
 
-#[component]
-fn Badge(tone: String, children: Children) -> impl IntoView {
-	view! { <span class="badge" data-tone=tone>{children()}</span> }
+fn badge(tone: &str, children: Children) -> HtmlNode {
+	html::span()
+		.class("badge")
+		.attr("data-tone", tone)
+		.child(children())
+		.into()
 }
 
 let components = Components::new().with("Badge", |props, children| {
-	let tone = props.get("tone").unwrap_or("ember").to_owned();
-	Ok(view! { <Badge tone>{children()}</Badge> }.into_any())
+	let tone = props.get("tone").unwrap_or("ember");
+	Ok(badge(tone, children))
 });
 
 Site::new("docs/src")
@@ -182,7 +187,7 @@ the docs have 3 problems:
 - Markdown that does not parse, such as a tag that is never closed.
 - Components that are not registered, and attributes a component never reads, which is how a misspelt prop shows up.
 - Props that do not parse, such as `kind="danger"` on a `<Callout>`.
-- Links to chapters that are not in `SUMMARY.md`, to headings that do not exist, to files missing from the book, or outside the book. Absolute paths are rejected too, since they break when the site is served from a subdirectory like `/leptoskit/`.
+- Links to chapters that are not in `SUMMARY.md`, to headings that do not exist, to files missing from the book, or outside the book. Absolute paths are rejected too, since they break when the site is served from a subdirectory like `/docs/`.
 - Links to local addresses such as `http://localhost:3000` or `http://127.0.0.1:3000`, including bare URLs that GitHub-flavoured Markdown would turn into links. They only work on the reader's own machine, so write them as inline code.
 
 Nothing is written until the build is clean, so a broken link never ships.

@@ -1,3 +1,13 @@
+//! <!-- {=p_watch_syncSummary|trim|linePrefix:"//! ":true} -->
+//!
+//! Add `leptoskit_plugin_watch_sync` as a direct dependency and select the
+//! `watch-sync` plugin in
+//! `native.plugins`; guests enable the `guest` feature and reuse `guest::WatchSync`.
+//! Provides bidirectional phone and watch companion messaging and durable transfers over
+//! `WatchConnectivity`, Wear OS Data Layer, and Huawei Wear Engine.
+//!
+//! <!-- {/p_watch_syncSummary} -->
+//!
 //! Bidirectional phone ↔ watch companion sync over `WatchConnectivity`, Wear
 //! OS Data Layer, and Huawei Wear Engine.
 //!

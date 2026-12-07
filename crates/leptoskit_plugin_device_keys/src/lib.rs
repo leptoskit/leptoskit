@@ -1,12 +1,12 @@
 //! <!-- {=p_device_keysSummary|trim|linePrefix:"//! ":true} -->
 //!
 //! Add `leptoskit_plugin_device_keys` as a direct dependency and select the
-//! `device-keys` plugin in `native.plugins`; supported generated hosts discover
-//! it from Cargo metadata. Apple generates a P-256 key in the Secure Enclave
-//! and signs through `LAContext`; Android generates in `AndroidKeyStore` and
-//! signs through `BiometricPrompt`. Every signature is fresh proof that the
-//! device owner authenticated on this device just now; the key can never be
-//! copied off the device. Desktop hosts without a native handler, and browsers,
+//! `device-keys` plugin in
+//! `native.plugins`; supported generated hosts discover it from Cargo metadata. Apple
+//! generates a P-256 key in the Secure Enclave and signs through `LAContext`; Android
+//! generates in `AndroidKeyStore` and signs through `BiometricPrompt`. Every signature is
+//! fresh proof that the device owner authenticated on this device just now; the key can
+//! never be copied off the device. Desktop hosts without a native handler, and browsers,
 //! report `Unavailable`.
 //!
 //! <!-- {/p_device_keysSummary} -->

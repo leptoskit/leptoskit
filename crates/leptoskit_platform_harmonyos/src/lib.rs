@@ -1,7 +1,7 @@
 //! <!-- {=harmonyosPlatformSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! HarmonyOS platform extension: ArkUI host templates and the capability
-//! manifest the CLI and docs use for the experimental destination.
+//! HarmonyOS platform extension: ArkUI host templates and the capability manifest the CLI
+//! and docs use for the experimental destination.
 //!
 //! <!-- {/harmonyosPlatformSummary} -->
 

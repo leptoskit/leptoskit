@@ -1,10 +1,9 @@
 //! <!-- {=p_autostartSummary|trim|linePrefix:"//! ":true} -->
 //!
 //! Native hosts construct it explicitly and may expose it through the bridge to
-//! `guest::AutostartClient`. There is no automatic `native.plugins`
-//! registration. Constructing the manager never enables login startup;
-//! registration is an explicit call, and mobile, browser, and unsupported
-//! desktops return `Unavailable`.
+//! `guest::AutostartClient`. There is no automatic `native.plugins` registration.
+//! Constructing the manager never enables login startup; registration is an explicit call,
+//! and mobile, browser, and unsupported desktops return `Unavailable`.
 //!
 //! <!-- {/p_autostartSummary} -->
 //!

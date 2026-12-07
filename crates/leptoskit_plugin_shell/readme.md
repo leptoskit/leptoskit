@@ -65,7 +65,7 @@ References: [Tauri shell scopes](https://v2.tauri.app/plugin/shell/), [Electron 
 
 <!-- {=p_shellSummary} -->
 
-Generated desktop hosts select `shell` in `native.plugins` with explicit command policies; guests enable `guest` and use `guest::ShellClient`. Custom hosts can construct and expose it explicitly. Generated Windows, Linux, and terminal hosts currently omit runtime plugins, so they require custom registration. macOS, Linux, and Windows run only absolute executables with fixed argument slots and an explicit environment; the host never accepts a shell command string from a guest.
+Generated desktop hosts select `shell` in `native.plugins` with explicit command policies; guests enable `guest` and use `guest::ShellClient`. Custom hosts can construct and expose it explicitly. Generated Linux, Windows, and terminal hosts automatically register it where it has a Rust implementation (`Sync`, `Worker`, or `Async`); app-owned `Service` plugins still require explicit registration in a custom host. macOS, Linux, and Windows run only absolute executables with fixed argument slots and an explicit environment; the host never accepts a shell command string from a guest.
 
 <!-- {/p_shellSummary} -->
 

@@ -18,7 +18,6 @@ This screen starts a looping piece of music when it opens, plays a short effect 
 ```rust
 use std::time::Duration;
 
-use leptos::prelude::*;
 use leptoskit::prelude::*;
 use leptoskit_plugin_audio::Filter;
 use leptoskit_plugin_audio::LoadMode;
@@ -28,11 +27,11 @@ use leptoskit_plugin_audio::Target;
 use leptoskit_plugin_audio::guest::Audio;
 
 #[component]
-pub fn Hunt() -> impl IntoView {
+pub fn Hunt() -> Element {
 	let paused = RwSignal::new(false);
 	let swing = StoredValue::new(None);
 
-	leptos::task::spawn_local(async move {
+	leptoskit::reactive::spawn_local(async move {
 		let Ok(audio) = Audio::new() else { return };
 		let Ok(music) = audio.load(Source::Asset("music/hunt.ogg"), LoadMode::Stream).await else {
 			return;
@@ -48,7 +47,7 @@ pub fn Hunt() -> impl IntoView {
 
 	let strike = move || {
 		let Some(sound) = swing.get_value() else { return };
-		leptos::task::spawn_local(async move {
+		leptoskit::reactive::spawn_local(async move {
 			if let Ok(audio) = Audio::new() {
 				let _ = audio.play(sound, Play::new().volume(0.8)).await;
 			}
@@ -58,7 +57,7 @@ pub fn Hunt() -> impl IntoView {
 	let toggle_menu = move || {
 		paused.update(|paused| *paused = !*paused);
 		let veil = paused.get_untracked().then(|| Filter::low_pass(500.0));
-		leptos::task::spawn_local(async move {
+		leptoskit::reactive::spawn_local(async move {
 			if let Ok(audio) = Audio::new() {
 				let glide = Duration::from_millis(400);
 				let _ = audio.set_filter(Target::Master, 0, veil, glide).await;

@@ -1,8 +1,8 @@
 //! <!-- {=devtoolsSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! Under `leptoskit dev`, the CLI starts the hub and these agents open
-//! sessions, mirror trees, and carry commands back. Hooks expose the route,
-//! named state, forms, and query caches that only the app knows.
+//! Under `leptoskit dev`, the CLI starts the hub and these agents open sessions, mirror
+//! trees, and carry commands back. Hooks expose the route, named state, forms, and query
+//! caches that only the app knows.
 //!
 //! <!-- {/devtoolsSummary} -->
 //!

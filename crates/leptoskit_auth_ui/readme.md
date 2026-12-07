@@ -28,6 +28,12 @@
 
 <!-- {/crateBadges} -->
 
+<!-- {=authUiSummary} -->
+
+Drop-in cross-platform authentication and account management screens (`SignIn`, `SecondStep`, `Account`, `Consent`) styled with Tailwind classes and rendered identically across web, iOS, Android, macOS, Windows, and Linux.
+
+<!-- {/authUiSummary} -->
+
 <br>
 
 ## Overview

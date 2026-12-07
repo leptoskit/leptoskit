@@ -1,6 +1,6 @@
 # Admin design direction
 
-Design direction for `leptoskit_admin`, the one admin web app that holds **Analytics**, **Infrastructure**, and **Learn**. It replaces the look of the deployment console (`crates/leptoskit_deploy_console/src/control/dashboard.rs`) and the analytics example page. Domain detail is in [analytics-service.md](analytics-service.md) (§1, §5, §8, §10, §14, §18) and [deployment-control-plane.md](deployment-control-plane.md). The brand is in [`docs/src/brand.md`](../src/brand.md).
+Design direction for `leptoskit_admin`, the one admin web app that holds **Analytics**, **Infrastructure**, and **Learn**. It replaces the look of the deployment console (`crates/leptoskit_deploy_console/src/control/dashboard.rs`) and the analytics example page. Domain detail is in [analytics-service.md](analytics-service.md) (§1, §5, §8, §10, §14, §18) and [cloud.md](cloud.md). The brand is in [`docs/src/brand.md`](../src/brand.md).
 
 A clickable prototype of this direction was built outside the repository (images and HTML aren't committed). The owner has a copy; ask for it rather than re-deriving the screens from prose.
 

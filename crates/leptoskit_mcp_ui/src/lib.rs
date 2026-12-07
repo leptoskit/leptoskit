@@ -1,4 +1,11 @@
-//! Drop-in cross-platform builder UI components for LeptosKit MCP servers.
+//! <!-- {=mcpUiSummary|trim|linePrefix:"//! ":true} -->
+//!
+//! Drop-in cross-platform builder UI components for app MCP integrations: `ConnectAi`
+//! (endpoint URL, copy action, extensible `ProviderCardRegistry`), `ConnectedAiApps`
+//! (unified OAuth 2.1 + PAT grant management), `PersonalAccessTokens` (scoped PAT creation
+//! and revocation), and `consent_access_levels` for downgradeable OAuth consent screens.
+//!
+//! <!-- {/mcpUiSummary} -->
 //!
 //! - [`ConnectAi`]: shows the MCP endpoint URL with one-click copy and an
 //!   extensible [`ProviderCardRegistry`] for Claude, `ChatGPT`, Gemini, Grok,

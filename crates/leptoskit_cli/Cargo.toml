@@ -10,7 +10,7 @@ license.workspace = true
 readme = "readme.md"
 repository.workspace = true
 rust-version.workspace = true
-description = "The command line interface for building, serving, and shipping leptos apps."
+description = "The command line interface for building, testing, serving, and shipping leptoskit apps."
 
 [[bin]]
 name = "leptoskit"

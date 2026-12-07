@@ -78,42 +78,37 @@ server {
 The static server and the registry only read files. The layers below matter for an `ssr` or `islands` app, where every page runs your code and every server function reads a body. Add them to the router your server binary builds. The islands example ships with them, so `router()` and `bounded()` in `examples/islands/src/server.rs` are the reference; this is the shape of it:
 
 ```rust
+use std::path::Path;
 use std::time::Duration;
 
-use leptos::prelude::*;
+use leptoskit::server::LeptoskitRoutes as _;
 use leptoskit::server::axum::BoxError;
 use leptoskit::server::axum::Router;
 use leptoskit::server::axum::error_handling::HandleErrorLayer;
 use leptoskit::server::axum::http::StatusCode;
 use leptoskit::server::axum::routing::get;
-use leptoskit::server::leptos_axum::LeptosRoutes;
-use leptoskit::server::leptos_axum::generate_route_list;
 use leptoskit::server::tower::ServiceBuilder;
 use leptoskit::server::tower::limit::GlobalConcurrencyLimitLayer;
 use leptoskit::server::tower_http::limit::RequestBodyLimitLayer;
 use leptoskit::server::tower_http::timeout::TimeoutLayer;
+use leptoskit::web::ShellOptions;
+use leptoskit::web::SsrOptions;
 
-pub fn router(options: LeptosOptions) -> Router {
-	let site_root = std::path::PathBuf::from(options.site_root.as_ref());
-	let routes = generate_route_list(App);
+pub fn router(options: ShellOptions, site_root: &Path) -> Router {
+	let ssr = SsrOptions::new(options.islands(true)).timeout(Duration::from_secs(10));
 	Router::new()
 		// The load balancer's probe: no render, just `ok`.
 		.route("/_leptoskit/health", get(|| async { "ok" }))
-		.leptos_routes(&options, routes, {
-			let options = options.clone();
-			move || shell(options.clone())
-		})
-		.fallback_service(leptoskit::server::static_files(&site_root))
-		.with_state(options)
-		// A render or server function that has not answered by now is a 408,
+		.leptoskit_routes(ssr, ["/"], notes_page)
+		.fallback_service(leptoskit::server::static_files(site_root))
+		// A render or RPC that has not answered by now is a 408,
 		// not a task pinned until the client gives up.
 		.layer(TimeoutLayer::with_status_code(
 			StatusCode::REQUEST_TIMEOUT,
 			Duration::from_secs(10),
 		))
-		// Caps the body stream itself, so it holds for leptos server
-		// functions, which read the body without axum's extractors. A body
-		// declared larger than this is a 413 before a byte of it is read.
+		// Caps the body stream itself. A body declared larger than this is
+		// a 413 before a byte of it is read.
 		.layer(RequestBodyLimitLayer::new(1024 * 1024))
 		.layer(
 			ServiceBuilder::new()
@@ -130,28 +125,33 @@ pub fn router(options: LeptosOptions) -> Router {
 
 Every layer comes through `leptoskit::server`, which re-exports `tower` and `tower-http` with the `limit`, `load-shed`, and `timeout` features already on (see [one dependency for the server](04-building.md#one-dependency-for-the-server)), so this needs nothing added to `Cargo.toml` beyond `leptoskit` with its `server` feature.
 
-Two details are easy to get wrong. `axum`'s own `DefaultBodyLimit` applies only to axum's extractors; `RequestBodyLimitLayer` wraps the body, which is why it is the one to use with leptos. And axum applies a router layer to each route separately, so `ServiceBuilder::concurrency_limit` would hand every route its own 512 permits; `GlobalConcurrencyLimitLayer` shares one semaphore across all of them, which is what "requests in flight" means for a server. The islands example has a test that fills every slot and watches the next request get its 503.
+Two details are easy to get wrong. `axum`'s own `DefaultBodyLimit` applies only to axum's extractors; `RequestBodyLimitLayer` wraps the raw body stream. And axum applies a router layer to each route separately, so `ServiceBuilder::concurrency_limit` would hand every route its own 512 permits; `GlobalConcurrencyLimitLayer` shares one semaphore across all of them, which is what "requests in flight" means for a server. The islands example has a test that fills every slot and watches the next request get its 503.
 
-Take the numbers from measurements, not from this page: the timeout a little above your slowest legitimate page, the body limit a little above your largest legitimate server function argument, and the concurrency limit from a load test on the instance size you deploy.
+Take the numbers from measurements, not from this page: the timeout a little above your slowest legitimate page, the body limit a little above your largest legitimate RPC argument, and the concurrency limit from a load test on the instance size you deploy.
 
 ### 3. Shut down cleanly
 
-In `csr` mode, `leptoskit serve` finishes the requests in flight when it receives `SIGINT` or `SIGTERM`. In `ssr` and `islands` mode the server is yours, and your orchestrator relies on the same behaviour to replace instances without dropping requests. Containers stop a process with `SIGTERM`, so a binary that waits on Ctrl-C alone cuts off whatever was in flight on every deploy. `leptoskit::server::serve_listener` (and `serve_router`, which binds the address for you) waits for both and drains before it returns; the islands example's `main.rs` is the whole of it:
+In `csr` mode, `leptoskit serve` finishes the requests in flight when it receives `SIGINT` or `SIGTERM`. In `ssr` and `islands` mode the server is yours, and your orchestrator relies on the same behaviour to replace instances without dropping requests. Containers stop a process with `SIGTERM`, so a binary that waits on Ctrl-C alone cuts off whatever was in flight on every deploy. `leptoskit::server::serve_listener` (and `serve_router`, which binds the address for you) waits for both and drains before it returns:
 
 ```rust
 use leptoskit::server::tokio;
+use leptoskit::web::ShellOptions;
 
 #[tokio::main]
 async fn main() {
-	let options = get_configuration(None)
-		.expect("leptoskit sets the LEPTOS_* environment")
-		.leptos_options;
-	let address = options.site_addr;
+	let options = ShellOptions::from_env();
+	let site_root = std::path::PathBuf::from(
+		std::env::var("LEPTOSKIT_SITE_ROOT").unwrap_or_else(|_| "dist".to_owned()),
+	);
+	let address: std::net::SocketAddr = std::env::var("LEPTOSKIT_SITE_ADDR")
+		.unwrap_or_else(|_| "127.0.0.1:3000".to_owned())
+		.parse()
+		.expect("valid LEPTOSKIT_SITE_ADDR");
 	let listener = tokio::net::TcpListener::bind(address)
 		.await
 		.expect("bind the server address");
 	println!("listening on http://{address}");
-	leptoskit::server::serve_listener(listener, router(options))
+	leptoskit::server::serve_listener(listener, router(options, &site_root))
 		.await
 		.expect("serve");
 }
@@ -169,7 +169,7 @@ Run `leptoskit codepush serve` as a user that can read `releases/` and write not
 
 Your queries, mutations, and actions can limit their callers themselves: `Server::rate_limit(RateLimit::new())` counts every caller, by address or by who they are, and `#[rpc::mutation(rate_limit = 5 / 1h, timeout = 10s, max_body = 16KiB)]` narrows one operation. [Limiting how often, how long, and how much](13-sharing-the-rpc.md#limiting-how-often-how-long-and-how-much) covers both. A per-address limit at the proxy still belongs in front of them, because it stops a flood before your server spends anything on it.
 
-After the steps above, the routes that do more than read a file are the registry's dynamic `check` and `delta`: each reads the container the client says it runs and hashes it, `check` to learn whether a delta applies and `delta` to find it. That is bounded by your bundle size and takes a few milliseconds for a few megabytes, but it is work an anonymous caller can request as often as they like, so give both a per-address rate limit at the proxy (`limit_req` above). The current client never calls the dynamic routes, so if nothing older is in the field you can block `check`, `download`, and `delta` at the proxy outright.
+After the steps above, the registry's dynamic `check` and `delta` routes do more than read a single file: each reads and hashes a container to check delta eligibility, so give both a per-address rate limit at the proxy (`limit_req` above), or block `check`, `download`, and `delta` at the proxy if every client uses the static `index.json` + delta URL layout.
 
 ## Scaling
 
@@ -183,7 +183,7 @@ One rule drives everything below: **keep the origin boring.** A leptoskit server
 
 An `ssr` or `islands` server keeps nothing between requests; leptoskit adds no sessions or server-side state of its own. Run as many replicas as you need behind the load balancer and scale on CPU, because rendering is CPU-bound. Build with `--release`, serve `dist/` from the CDN so replicas spend their CPU on pages, and add the layers from [step 2](#2-bound-every-request-your-own-server-accepts) so a slow dependency degrades one request rather than the whole instance.
 
-`leptoskit serve` sets the `LEPTOS_*` environment for the binary from `leptoskit.toml`. A container entry point does the same itself: `LEPTOS_SITE_ADDR=0.0.0.0:3000`, `LEPTOS_SITE_ROOT=dist`, `LEPTOS_OUTPUT_NAME=<client library name>`, and `LEPTOS_ENV=PROD`. The `Dockerfile` that [`leptoskit generate deploy`](24-deploying.md) writes sets them for you.
+`leptoskit serve` sets the `LEPTOSKIT_*` environment for the binary from `leptoskit.toml`. A container entry point does the same itself: `LEPTOSKIT_SITE_ADDR=0.0.0.0:3000`, `LEPTOSKIT_SITE_ROOT=dist`, `LEPTOSKIT_OUTPUT_NAME=<client library name>`, and `LEPTOSKIT_ENV=PROD`. The `Dockerfile` that [`leptoskit generate deploy`](24-deploying.md) writes sets them for you.
 
 ### Live apps: from one server to many
 
@@ -255,7 +255,7 @@ If you run `leptoskit codepush serve` instead, this is what one request costs th
 
 File responses stream in 64 KiB chunks and support Range and HEAD requests. The router admits at most 16 active responses, including downloads still in progress, and returns 503 for excess requests without queuing them. Metadata reads run off the async workers. Keep a proxy or CDN in front of a public origin to limit request rates and close slow connections.
 
-New ingests and imports persist the container hash. Older stores without this metadata continue to offer full downloads through the dynamic routes; importing the same release again restores delta offers without changing its bytes.
+Ingests and imports persist each container's hash alongside the release so dynamic delta checks never re-hash the full archive on request.
 
 Nothing depends on how many releases the channel has. The store grows with every release, since each adds a container, a signature, and, when it saves enough, a delta. Deleting an old release directory is safe as long as it is not the one `index.json` names: a device that ran the deleted release asks for its delta, gets a 404, and downloads the full container instead.
 

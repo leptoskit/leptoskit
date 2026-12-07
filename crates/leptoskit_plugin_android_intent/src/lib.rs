@@ -1,15 +1,14 @@
 //! <!-- {=p_android_intentSummary|trim|linePrefix:"//! ":true} -->
 //!
 //! Add `leptoskit_plugin_android_intent` as a direct dependency and select the
-//! `android_intent` plugin in `native.plugins`; generated Android hosts
-//! discover it from Cargo metadata. Guests enable the `guest` feature and reuse
-//! `guest::AndroidIntent` rather than resolving the plugin on every call. It
-//! launches, broadcasts and resolves arbitrary Android intents with typed
-//! extras, the way Flutter's `android_intent_plus` does. Only Android registers
-//! it: on the web, iOS, macOS, Windows, Linux, the terminal, HarmonyOS, Wear OS
-//! and watchOS, `guest::AndroidIntent::new` returns `Unavailable`. Guest code
-//! can change over the air, so the plugin refuses URI-permission grant flags,
-//! `file:` URIs and parcelable extras.
+//! `android_intent` plugin in
+//! `native.plugins`; generated Android hosts discover it from Cargo metadata. Guests enable
+//! the `guest` feature and reuse `guest::AndroidIntent` rather than resolving the plugin on
+//! every call. It launches, broadcasts and resolves arbitrary Android intents with typed
+//! extras, the way Flutter's `android_intent_plus` does. Only Android registers it: on the
+//! web, iOS, macOS, Windows, Linux, the terminal, HarmonyOS, Wear OS and watchOS,
+//! `guest::AndroidIntent::new` returns `Unavailable`. Guest code can change over the air,
+//! so the plugin refuses URI-permission grant flags, `file:` URIs and parcelable extras.
 //!
 //! <!-- {/p_android_intentSummary} -->
 //!

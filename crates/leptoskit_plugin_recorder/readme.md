@@ -66,7 +66,7 @@ Segment lengths are 5–3600 seconds (default 300, clamped), sample rates 8–48
 
 <!-- {=p_recorderSummary} -->
 
-Add `leptoskit_plugin_recorder` as a direct dependency and select the `recorder` plugin in `native.plugins`; supported generated hosts discover it from Cargo metadata. Generated Windows, Linux, and terminal hosts currently omit runtime plugins, so use explicit registration in a custom host there. Guests enable the `guest` feature and reuse `guest::Recorder` rather than resolving the plugin on every call. iOS records through `AVAudioEngine` and Android through `AudioRecord` with a `MediaCodec` AAC encoder; the app supplies its `NSMicrophoneUsageDescription` purpose string and, for Android background recording, runs the `background` plugin's microphone-typed foreground service.
+Add `leptoskit_plugin_recorder` as a direct dependency and select the `recorder` plugin in `native.plugins`; supported generated hosts discover it from Cargo metadata. Generated Linux, Windows, and terminal hosts automatically register it where it has a Rust implementation (`Sync`, `Worker`, or `Async`); app-owned `Service` plugins still require explicit registration in a custom host. Guests enable the `guest` feature and reuse `guest::Recorder` rather than resolving the plugin on every call. iOS records through `AVAudioEngine` and Android through `AudioRecord` with a `MediaCodec` AAC encoder; the app supplies its `NSMicrophoneUsageDescription` purpose string and, for Android background recording, runs the `background` plugin's microphone-typed foreground service.
 
 <!-- {/p_recorderSummary} -->
 

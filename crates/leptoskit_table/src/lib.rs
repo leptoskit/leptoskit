@@ -1,8 +1,7 @@
 //! <!-- {=tableSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! It computes the model; the app renders rows with leptoskit components and
-//! keeps the same behavior on web and native. It pairs with `leptoskit_virtual`
-//! for long lists.
+//! It computes the model; the app renders rows with leptoskit components and keeps the same
+//! behavior on web and native. It pairs with `leptoskit_virtual` for long lists.
 //!
 //! <!-- {/tableSummary} -->
 //!

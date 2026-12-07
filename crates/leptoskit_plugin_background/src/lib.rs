@@ -1,13 +1,12 @@
 //! <!-- {=p_backgroundSummary|trim|linePrefix:"//! ":true} -->
 //!
 //! Add `leptoskit_plugin_background` as a direct dependency and select the
-//! `background` plugin in `native.plugins`; supported generated hosts discover
-//! it from Cargo metadata. Android runs a foreground service with a persistent
-//! notification and wakes the app's `AppService` on a schedule, with a
-//! `WorkManager` fallback and an opt-in boot receiver; iOS
-//! registers `BGTaskScheduler` tasks that wake the `AppService`. iOS gives no
-//! guarantee of continuous execution, and macOS, desktop, and the browser
-//! report `Unavailable`.
+//! `background` plugin in
+//! `native.plugins`; supported generated hosts discover it from Cargo metadata. Android
+//! runs a foreground service with a persistent notification and wakes the app's
+//! `AppService` on a schedule, with a `WorkManager` fallback and an opt-in boot receiver;
+//! iOS registers `BGTaskScheduler` tasks that wake the `AppService`. iOS gives no guarantee
+//! of continuous execution, and macOS, desktop, and the browser report `Unavailable`.
 //!
 //! <!-- {/p_backgroundSummary} -->
 

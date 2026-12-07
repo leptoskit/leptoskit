@@ -75,7 +75,7 @@ controller
 assert!(!controller.handle_close_request().unwrap()); // stays alive in tray
 ```
 
-## First-wave desktop lifecycle
+## Desktop host lifecycle
 
 A typical desktop host wires the pieces like this:
 
@@ -114,7 +114,7 @@ let updater = Updater::new(UnavailableBackend);
 let _ = (guard, power, links, updater);
 ```
 
-## What this wave does not claim
+## Current limits
 
 - Writing Info.plist URL types, Windows registry verbs, or `.desktop` MimeType lines for you.
 - macOS/Linux idle-time backends, logind suspend observers, or generated host event-loop wiring.

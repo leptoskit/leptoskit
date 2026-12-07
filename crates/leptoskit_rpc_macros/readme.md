@@ -51,7 +51,7 @@ Options: `internal` (callable, just not publicized), `name = "..."`, `tag = "...
 
 <!-- {=rpc_macrosSummary} -->
 
-Use them through `leptoskit_rpc`; an `#[api]` publishes a leptos server function to generated clients, while query and mutation attributes generate operation arguments and server registration. Retry and cache behavior belongs to `leptoskit_rpc` and `leptoskit_query`.
+Procedural macros re-exported through `leptoskit_rpc` (`#[api]`, `#[rpc::query]`, `#[rpc::mutation]`, `#[rpc::action]`, `#[rpc::channel]`, `#[rpc::job]`). Publishes typed server operations across web, SSR, native Wasm guests, and generated multi-language clients; retry and cache behavior belongs to `leptoskit_rpc` and `leptoskit_query`.
 
 <!-- {/rpc_macrosSummary} -->
 

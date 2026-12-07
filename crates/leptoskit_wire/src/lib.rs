@@ -1,3 +1,14 @@
+//! <!-- {=wireSummary|trim|linePrefix:"//! ":true} -->
+//!
+//! Schema-aware, adaptive columnar binary wire format (`LKW v1`, media type
+//! `application/vnd.leptoskit.wire.v1`) for Rust and multi-language RPCs. Works with plain
+//! `serde::Serialize` / `Deserialize` types, transposes arrays of 4+ structs into compact
+//! per-field columns with automatic codec selection, supports both self-describing and
+//! fingerprint-cached schema modes, and decodes cleanly with zero-dependency TypeScript,
+//! Python, Go, Dart, and Wasm decoders.
+//!
+//! <!-- {/wireSummary} -->
+//!
 //! **LKW v1 (`leptoskit_wire`)**: a schema-aware, adaptive columnar binary wire
 //! format for Rust and multi-language RPCs.
 //!

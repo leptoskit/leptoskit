@@ -4,22 +4,23 @@
 #![deny(missing_docs)]
 //! <!-- {=useSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! The hooks read leptos signals and accept host services explicitly, so the
-//! same code runs in a browser and in a native guest. It is the utility layer
-//! beneath app screens, not a UI framework.
+//! Cross-platform reactive hooks and utilities built on `leptoskit_reactive` signals and
+//! explicit host services, so the same hook code runs in browsers and inside native Wasm
+//! guests without browser coupling.
 //!
 //! <!-- {/useSummary} -->
 //!
-//! Pure hooks use the same signals as `leptos::prelude`. Host-dependent hooks
-//! take explicit inputs: a monotonic time signal, a viewport signal, or a
+//! Pure hooks use signals from `leptoskit_reactive::prelude`. Host-dependent
+//! hooks take explicit inputs: a monotonic time signal, a viewport signal, or a
 //! [`Storage`] or [`AsyncStorage`] implementation. Pure hooks require no DOM
 //! or executor. The optional `local-storage` feature supplies persistent JSON
 //! adapters for native application directories and browser local storage.
 //!
-//! Create hooks inside a Leptos owner. Watchers run synchronously on every
-//! platform and stop on owner cleanup. Timer callbacks run when the host
-//! advances its clock. Async storage futures are polled by the host executor;
-//! native file adapters offload blocking I/O to worker threads.
+//! Create hooks inside a `leptoskit_reactive::Owner`. Watchers run
+//! synchronously on every platform and stop on owner cleanup. Timer callbacks
+//! run when the host advances its clock. Async storage futures are polled by
+//! the host executor; native file adapters offload blocking I/O to worker
+//! threads.
 //!
 //! ```
 //! use leptoskit_use::UseToggleReturn;

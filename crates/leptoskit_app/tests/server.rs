@@ -353,7 +353,7 @@ fn website(assets: &Path, docs: &Path) {
 	for page in [
 		"index.html",
 		"guide/01-installation.html",
-		"guide/29-hosted-deployments.html",
+		"guide/41-leptoskit-cloud.html",
 		"schema.json",
 		"llms.txt",
 		"llms-full.txt",

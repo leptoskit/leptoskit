@@ -1,3 +1,13 @@
+//! <!-- {=mcpCodegenSummary|trim|linePrefix:"//! ":true} -->
+//!
+//! Extensible AI provider plugin, marketplace, `.mcpb` desktop bundle, and local config
+//! installer code generator driven from `leptoskit_mcp::McpManifest`. Ships 10 built-in
+//! providers (Claude, Claude Desktop, `ChatGPT`, Gemini, Grok, Meta Muse, Cursor, VS Code,
+//! Official MCP Registry, and generic README) plus custom TOML/Rust providers and CI drift
+//! checking (`check_generated`).
+//!
+//! <!-- {/mcpCodegenSummary} -->
+//!
 //! Extensible AI provider plugin, marketplace, `.mcpb` desktop bundle, and
 //! local installer code generation for LeptosKit MCP servers.
 //!

@@ -1,14 +1,14 @@
 //! <!-- {=p_postureSummary|trim|linePrefix:"//! ":true} -->
 //!
 //! Add `leptoskit_plugin_posture` as a direct dependency and select the
-//! `posture` plugin in `native.plugins`; supported generated hosts discover it
-//! from Cargo metadata. Generated Linux hosts register it where it has a Linux
-//! Rust implementation; generated Windows and terminal hosts currently omit
-//! runtime plugins, so use explicit registration in a custom host there. Guests
-//! enable the `guest` feature and reuse `guest::DevicePosture` rather than
-//! resolving the plugin on every call. A posture describes the device the app
-//! is running on and every hinge that crosses its window; desktop reports
-//! a rigid device; supporting browsers use Device Posture and Viewport
+//! `posture` plugin in
+//! `native.plugins`; supported generated hosts discover it from Cargo metadata. Generated
+//! Linux, Windows, and terminal hosts automatically register it where it has a Rust
+//! implementation (`Sync`, `Worker`, or `Async`); app-owned `Service` plugins still require
+//! explicit registration in a custom host. Guests enable the `guest` feature and reuse
+//! `guest::DevicePosture` rather than resolving the plugin on every call. A posture
+//! describes the device the app is running on and every hinge that crosses its window;
+//! desktop reports a rigid device; supporting browsers use Device Posture and Viewport
 //! Segments, with a rigid fallback when those APIs are absent.
 //!
 //! <!-- {/p_postureSummary} -->

@@ -1,9 +1,8 @@
 //! <!-- {=windowsSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! The backend owns its HWNDs on one UI thread and consumes the existing Yoga
-//! mutation stream; it never embeds a browser or creates a second layout tree.
-//! The executable includes the provided manifest for version 6 common controls
-//! and layered-window support.
+//! The backend owns its HWNDs on one UI thread and consumes the existing Yoga mutation
+//! stream; it never embeds a browser or creates a second layout tree. The executable
+//! includes the provided manifest for version 6 common controls and layered-window support.
 //!
 //! <!-- {/windowsSummary} -->
 //!

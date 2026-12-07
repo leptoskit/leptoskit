@@ -6,13 +6,45 @@
 
 /* Lettering ---------------------------------------------------------------- */
 
+/* Fallback full fonts are declared first; browsers match @font-face rules in
+ * reverse order, so Latin pages fetch only the 25 KB + 14 KB Latin subsets
+ * while non-Latin glyphs still fall back to the full fonts automatically. */
 @font-face {
 	font-family: "SkribbleNotoSketch";
 	src: url("../assets/fonts/skribble/SkribbleNotoSketch-Regular.woff2")
 		format("woff2");
 	font-weight: 400;
 	font-style: normal;
-	font-display: block;
+	font-display: swap;
+}
+
+@font-face {
+	font-family: "SkribbleNotoSketch";
+	src: url("../assets/fonts/skribble/SkribbleNotoSketch-Latin.woff2")
+		format("woff2");
+	font-weight: 400;
+	font-style: normal;
+	font-display: swap;
+	unicode-range:
+		U+0000-00FF,
+		U+0131,
+		U+0152-0153,
+		U+02BB-02BC,
+		U+02C6,
+		U+02DA,
+		U+02DC,
+		U+0304,
+		U+0308,
+		U+0329,
+		U+2000-206F,
+		U+20AC,
+		U+2122,
+		U+2191,
+		U+2193,
+		U+2212,
+		U+2215,
+		U+FEFF,
+		U+FFFD;
 }
 
 @font-face {
@@ -22,6 +54,35 @@
 	font-weight: 400;
 	font-style: normal;
 	font-display: swap;
+}
+
+@font-face {
+	font-family: "SkribbleMonoPlayful";
+	src: url("../assets/fonts/skribble/SkribbleMonoPlayful-Latin.woff2")
+		format("woff2");
+	font-weight: 400;
+	font-style: normal;
+	font-display: swap;
+	unicode-range:
+		U+0000-00FF,
+		U+0131,
+		U+0152-0153,
+		U+02BB-02BC,
+		U+02C6,
+		U+02DA,
+		U+02DC,
+		U+0304,
+		U+0308,
+		U+0329,
+		U+2000-206F,
+		U+20AC,
+		U+2122,
+		U+2191,
+		U+2193,
+		U+2212,
+		U+2215,
+		U+FEFF,
+		U+FFFD;
 }
 
 @font-face {
@@ -60,7 +121,7 @@
 	--sk-tok-t: #315c83;
 	--sk-tok-f: #9c482b;
 	--sk-tok-n: #9a5d0f;
-	--sk-tok-c: #877a89;
+	--sk-tok-c: #6d6170;
 	--sk-tok-a: #b0457a;
 
 	--sk-font:
@@ -206,8 +267,6 @@
 .lk-toc a[aria-current="true"]::after,
 .lk-article blockquote::before,
 .lk-edit::after,
-.sk-button::after,
-.sk-button-primary::before,
 .lk-article h1::after {
 	content: "";
 	position: absolute;
@@ -215,15 +274,6 @@
 	background: var(--sk-ink-tone, var(--sk-ink));
 	-webkit-mask: var(--sk-mask) center / 100% 100% no-repeat;
 	mask: var(--sk-mask) center / 100% 100% no-repeat;
-}
-
-.sk-ink {
-	position: absolute;
-	inset: 0;
-	width: 100%;
-	height: 100%;
-	overflow: visible;
-	pointer-events: none;
 }
 
 /* Base --------------------------------------------------------------------- */
@@ -522,6 +572,12 @@ kbd {
 	);
 }
 
+.lk-play figcaption strong,
+.lk-swatch strong,
+.lk-table th strong {
+	background: none;
+}
+
 .lk-article hr {
 	--sk-mask: url("../_leptoskit/generated/rule-2.svg");
 	--sk-ink-tone: var(--sk-quiet);
@@ -551,7 +607,7 @@ kbd {
 }
 
 .lk-article img {
-	border-radius: var(--sk-wobbly);
+	border-radius: 0.75rem;
 }
 
 .lk-task input {
@@ -589,6 +645,14 @@ kbd {
 	--sk-mask: url("../_leptoskit/generated/box-4.svg");
 }
 
+.lk-code-head {
+	border-bottom: 1.5px dashed var(--sk-rule);
+}
+
+.lk-code-lang {
+	color: var(--sk-quiet);
+}
+
 .lk-code-title {
 	border-bottom: 1.5px dashed var(--sk-rule);
 	color: var(--sk-quiet);
@@ -614,7 +678,14 @@ kbd {
 	font: 400 0.85rem var(--sk-font);
 }
 
+.lk-copy:hover {
+	border-color: var(--sk-coral);
+	background: color-mix(in srgb, var(--sk-sun) 28%, var(--sk-paper));
+	color: var(--sk-ink);
+}
+
 .lk-copy[data-copied] {
+	border-color: var(--sk-ink);
 	background: var(--sk-mint);
 	color: var(--sk-on-accent);
 }
@@ -1010,7 +1081,32 @@ a.lk-card .lk-card-title::after {
 	background: color-mix(in srgb, var(--sk-sun) 60%, transparent);
 }
 
-/* Buttons ------------------------------------------------------------------ */
+.lk-result-badge {
+	border-radius: var(--sk-wobbly-small);
+	background: var(--sk-paper-3);
+	color: var(--sk-coral-text);
+	font-weight: 400;
+}
+
+.lk-toc-mobile {
+	border: 1.5px dashed var(--sk-rule);
+	border-radius: var(--sk-wobbly-small);
+	background: var(--sk-paper-2);
+}
+
+.lk-nav-toggle {
+	border-radius: var(--sk-wobbly-small);
+	color: var(--sk-quiet);
+}
+
+.lk-nav-toggle:hover {
+	background: color-mix(in srgb, var(--sk-sun) 26%, transparent);
+	color: var(--sk-ink);
+}
+
+.lk-copy-md {
+	text-decoration: none;
+}
 
 /* Narrow screens ----------------------------------------------------------- */
 
@@ -1033,33 +1129,19 @@ a.lk-card .lk-card-title::after {
 		margin-left: 0;
 		margin-right: 0;
 	}
-
-	.sk-hero {
-		grid-template-columns: 1fr;
-	}
-
-	.sk-hero-art {
-		order: -1;
-		min-height: 10rem;
-	}
-
-	.sk-hero-note,
-	.sk-hero-arrow {
-		display: none;
-	}
-}
-
-@media (prefers-reduced-motion: reduce) {
-	.sk-hero-mark-wrap svg {
-		animation: none;
-	}
 }
 
 .lk-brand::before {
 	display: none;
 }
+
 @media (prefers-reduced-motion: reduce) {
-	body, .lk-brand, .lk-icon-button, .lk-search-button, .lk-card, .lk-pager a {
+	body,
+	.lk-brand,
+	.lk-icon-button,
+	.lk-search-button,
+	.lk-card,
+	.lk-pager a {
 		transition: none;
 		animation: none;
 	}

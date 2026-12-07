@@ -81,7 +81,7 @@ The reply contains length-prefixed INSPECT information followed by length-prefix
 
 <!-- {=p_image_manipulatorSummary} -->
 
-Add `leptoskit_plugin_image_manipulator` as a direct dependency and select the `image_manipulator` plugin in `native.plugins`; supported generated hosts discover it from Cargo metadata. Generated Linux hosts register it where it has a Linux Rust implementation; generated Windows and terminal hosts currently omit runtime plugins, so use explicit registration in a custom host there. Native calls run on the Rust worker so a batch takes one bridge round trip; browser calls use the same engine compiled to Wasm, and large jobs belong in a Web Worker.
+Add `leptoskit_plugin_image_manipulator` as a direct dependency and select the `image_manipulator` plugin in `native.plugins`; supported generated hosts discover it from Cargo metadata. Generated Linux, Windows, and terminal hosts automatically register it where it has a Rust implementation (`Sync`, `Worker`, or `Async`); app-owned `Service` plugins still require explicit registration in a custom host. Native calls run on the Rust worker so a batch takes one bridge round trip; browser calls use the same engine compiled to Wasm, and large jobs belong in a Web Worker.
 
 <!-- {/p_image_manipulatorSummary} -->
 

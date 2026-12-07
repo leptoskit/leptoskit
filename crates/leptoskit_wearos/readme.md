@@ -18,6 +18,12 @@
 
 <!-- {/crateBadges} -->
 
+<!-- {=wearosSummary} -->
+
+Experimental Wear OS backend for `leptoskit_watch` surfaces. Builds on every host as a recording stub so guests and tests compile; the Kotlin files under `android/` name the Wear OS services a real device host will bind later.
+
+<!-- {/wearosSummary} -->
+
 <br>
 
 ## Status

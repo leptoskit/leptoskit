@@ -1,18 +1,17 @@
 //! <!-- {=p_networkSummary|trim|linePrefix:"//! ":true} -->
 //!
 //! Add `leptoskit_plugin_network` as a direct dependency and select the
-//! `network` plugin in `native.plugins`; supported generated hosts discover it
-//! from Cargo metadata. Generated Linux hosts register it where it has a Linux
-//! Rust implementation; generated Windows and terminal hosts currently omit
-//! runtime plugins, so use explicit registration in a custom host there. Guests
-//! enable the `guest` feature and reuse `guest::Network` rather than resolving
-//! the plugin on every call. Apple uses `NWPathMonitor`, Android uses
-//! `ConnectivityManager`, desktop reports interface state, and the browser uses
-//! `navigator.onLine` plus `NetworkInformation`. Each reading names a
-//! primary connection and the full set of transports in use (Wi-Fi, cellular,
-//! ethernet, Bluetooth, VPN, satellite, other), as Flutter's
-//! `connectivity_plus` lists them; an active connection never claims a server
-//! is reachable.
+//! `network` plugin in
+//! `native.plugins`; supported generated hosts discover it from Cargo metadata. Generated
+//! Linux, Windows, and terminal hosts automatically register it where it has a Rust
+//! implementation (`Sync`, `Worker`, or `Async`); app-owned `Service` plugins still require
+//! explicit registration in a custom host. Guests enable the `guest` feature and reuse
+//! `guest::Network` rather than resolving the plugin on every call. Apple uses
+//! `NWPathMonitor`, Android uses `ConnectivityManager`, desktop reports interface state,
+//! and the browser uses `navigator.onLine` plus `NetworkInformation`. Each reading names a
+//! primary connection and the full set of transports in use (Wi-Fi, cellular, ethernet,
+//! Bluetooth, VPN, satellite, other), as Flutter's `connectivity_plus` lists them; an
+//! active connection never claims a server is reachable.
 //!
 //! <!-- {/p_networkSummary} -->
 //!

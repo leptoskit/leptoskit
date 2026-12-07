@@ -1,5 +1,15 @@
-# The skill's files, which `leptoskit skill` fetches for its version.
+# The skill's files, embedded in `leptoskit_cli` and installed by `lk skill install`.
 SKILL.md
+references/components.md
+references/styling-and-assets.md
+references/state-and-routing.md
+references/rpc-and-data.md
+references/database-and-auth.md
+references/realtime-and-services.md
+references/mcp-and-agents.md
+references/media-and-motion.md
+references/testing-and-debugging.md
+references/cloud-and-infra.md
 references/platforms.md
 references/publishing.md
 references/extensions.md

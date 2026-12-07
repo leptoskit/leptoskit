@@ -56,8 +56,8 @@ pub fn OverlayDemo(
 				"tip-trigger",
 				"Press Escape or click outside to close.",
 				tip_open,
-				on_close_tip,
-			),
+			)
+			.on_dismiss(on_close_tip),
 		)
 }
 ```
@@ -99,12 +99,12 @@ pub fn FeedbackStack(progress: f64) -> Element {
 
 ## Platform behavior
 
-| Component | Web DOM | macOS / iOS / Android / Linux / Windows | Terminal |
-| --- | --- | --- | --- |
-| `Modal`, `AlertDialog`, `Sheet` | Top-layer `<dialog>` via `showModal()`, `role="alertdialog"` / `dialog`, focus capture & Escape dismiss | Native modal sheet / dialog window | Centered modal overlay layer |
-| `Popover`, `Tooltip` | Top-layer `[popover="auto"]` anchored to `anchor` id, `role="tooltip"` | `NSPopover` / UIKit popover / Android `PopupWindow` / `GtkPopover` / Win32 popup | Anchored overlay box |
-| `Callout`, `Status` | Semantic container with `role="status"` or `role="alert"` live region | Accessible live region (GTK announces on 4.14+) | Styled inline banner |
-| `LinearProgressIndicator`, `ActivityIndicator` | `<progress>` and reduced-motion-aware spinner | `NSProgressIndicator` / `UIProgressView` / `ProgressBar` / `GtkProgressBar` / Win32 progress bar | Unicode progress bar & spinner |
-| `Skeleton`, `SkeletonCircle`, `SkeletonText` | Decorative `aria-hidden="true"` placeholders | Styled native `View` blocks | Shaded placeholder bars |
+| Component                                      | Web DOM                                                                                                 | macOS / iOS / Android / Linux / Windows                                                          | Terminal                       |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------ |
+| `Modal`, `AlertDialog`, `Sheet`                | Top-layer `<dialog>` via `showModal()`, `role="alertdialog"` / `dialog`, focus capture & Escape dismiss | Native modal sheet / dialog window                                                               | Centered modal overlay layer   |
+| `Popover`, `Tooltip`                           | Top-layer `[popover="auto"]` anchored to `anchor` id, `role="tooltip"`                                  | `NSPopover` / UIKit popover / Android `PopupWindow` / `GtkPopover` / Win32 popup                 | Anchored overlay box           |
+| `Callout`, `Status`                            | Semantic container with `role="status"` or `role="alert"` live region                                   | Accessible live region (GTK announces on 4.14+)                                                  | Styled inline banner           |
+| `LinearProgressIndicator`, `ActivityIndicator` | `<progress>` and reduced-motion-aware spinner                                                           | `NSProgressIndicator` / `UIProgressView` / `ProgressBar` / `GtkProgressBar` / Win32 progress bar | Unicode progress bar & spinner |
+| `Skeleton`, `SkeletonCircle`, `SkeletonText`   | Decorative `aria-hidden="true"` placeholders                                                            | Styled native `View` blocks                                                                      | Shaded placeholder bars        |
 
 For animated morphing toast notifications, see [Toasts](../guide/33-toasts.md).

@@ -1,8 +1,20 @@
 # leptoskit_cloud
 
+<!-- {=crateBadges|replace:"CRATE_NAME":"leptoskit_cloud"} -->
+
+<p align="center">
+  <a href="https://crates.io/crates/leptoskit_cloud"><img alt="crates.io" src="https://img.shields.io/crates/v/leptoskit_cloud.svg"></a>
+  <a href="https://docs.rs/leptoskit_cloud"><img alt="docs.rs" src="https://docs.rs/leptoskit_cloud/badge.svg"></a>
+  <a href="https://github.com/leptoskit/leptoskit/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/leptoskit/leptoskit/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/leptoskit/leptoskit/blob/main/Cargo.toml"><img alt="MSRV" src="https://img.shields.io/badge/MSRV-1.95.0-blue.svg"></a>
+  <a href="https://opensource.org/license/unlicense"><img alt="License: Unlicense" src="https://img.shields.io/badge/license-Unlicense-blue.svg"></a>
+</p>
+
+<!-- {/crateBadges} -->
+
 <!-- {=cloudSummary} -->
 
-Shared types, deterministic source archive, price estimator, authorization matrix, and control-plane backend for `LeptosKit` Cloud. Feature-free builds compile for `wasm32-unknown-unknown`; the `server` feature provides typed RPC routes, envelope-encrypted secrets, deployments, domains, managed Postgres records, metering, and Stripe billing.
+Shared types, deterministic source archive, price estimator, authorization matrix, and control-plane backend for LeptosKit Cloud. Feature-free builds compile for `wasm32-unknown-unknown`; the `server` feature provides typed RPC routes, envelope-encrypted secrets, deployments, domains, managed Postgres records, metering, and both Stripe and Solana Subscriptions billing.
 
 <!-- {/cloudSummary} -->
 

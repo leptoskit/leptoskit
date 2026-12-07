@@ -1,9 +1,8 @@
 //! <!-- {=gtkSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! Initialize GTK on the application thread, construct `GtkBackend`, and hand
-//! it to `NativeSurface`. `open_window` hosts a committed root and
-//! `run_application` drives the loop; GTK objects stay on their creating
-//! thread.
+//! Initialize GTK on the application thread, construct `GtkBackend`, and hand it to
+//! `NativeSurface`. `open_window` hosts a committed root and `run_application` drives the
+//! loop; GTK objects stay on their creating thread.
 //!
 //! <!-- {/gtkSummary} -->
 //!

@@ -10,7 +10,7 @@ license.workspace = true
 readme = "readme.md"
 repository.workspace = true
 rust-version.workspace = true
-description = "Markdown with leptos components, in the style of MDX, and the static documentation site generator built on it."
+description = "MDX-style Markdown with Rust components (via leptoskit_web) and the static documentation site generator built on it."
 
 [dependencies]
 # Tree-sitter grammars for the languages leptoskit docs are written in.

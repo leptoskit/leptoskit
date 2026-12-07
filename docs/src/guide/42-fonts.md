@@ -26,7 +26,7 @@ Then choose a family with its name:
 use leptoskit::prelude::*;
 
 #[component]
-pub fn Title() -> impl IntoView {
+pub fn Title() -> Element {
 	View()
 		.class("font-[var(--hand)]")
 		.child(Text("Reap the dead market").class("text-3xl font-bold"))

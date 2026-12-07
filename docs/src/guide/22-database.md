@@ -23,9 +23,7 @@ Next to the usual crates, the scaffold adds:
 - a server that applies pending migrations before it serves the first request;
 - a `notes` query and an `add_note` mutation in `my_app_shared`, which every platform calls by name, and which the server answers at `POST /api/notes` and `POST /api/add_note` and over its live socket. They're published, so `leptoskit rpc generate` writes clients for them; [Sharing the RPC](13-sharing-the-rpc.md#in-a-new-app) shows one.
 
-The app's home screen is a small notes screen built from those two operations. It shows loading, empty, failed, and loaded states, checks the body before it sends it, reports the save result, and has a Refresh button. In the browser it follows the live socket; native apps, Linux's included, use the HTTP plugin and Refresh, and the Windows and terminal hosts report that they can't reach the server because they don't host plugins yet.
-
-An app created by an earlier leptoskit served `GET /api/notes` and `POST /api/notes` from handlers in its backend instead, and keeps them until you change them.
+The app's home screen is a small notes screen built from those two operations. It shows loading, empty, failed, and loaded states, checks the body before it sends it, reports the save result, and has a Refresh button. In the browser it follows the live socket; native hosts (including iOS, Android, macOS, Linux, Windows, and the terminal) call the server through the HTTP plugin and Refresh.
 
 Create the first migration, then run the app:
 
@@ -1401,8 +1399,6 @@ The pack's tables join your schema, in the pack's own namespace (`auth.sessions`
 - `db migration create`, `db push`, `db migration consolidate`, and the development watch refuse to remove a pack the latest snapshot recorded, or one a push recorded, until you name it with `--drop-pack <name>`. `--allow-destructive` does not cover a pack removal: accidentally dropping an omitted dependency looks exactly like deliberately deleting every table the pack owns.
 - A pack that a declared pack builds on is expected too, so `packs!(leptoskit_idp)` without the `auth` pack says which one is missing.
 - Changes inside a present pack, such as adding a column to one of its tables, are ordinary changes and need no special flag.
-
-Snapshots written by older leptoskit versions use format 1, which has no pack membership. They remain readable, and the next migration writes format 2. A pack that had already vanished before such a snapshot existed cannot be detected from it; the limitation is the missing evidence, not an inference from the pack's namespace.
 
 Push mode records changes to pack membership even when the tables stay the same. That record protects a newly linked pack on the next push. To commit a membership change that needs no SQL, use `db migration create record_packs --empty`; migration creation also checks the pack membership in any development push it adopts. Amending or consolidating a draft checks both the schema being replaced and its earlier migration baseline.
 

@@ -1,9 +1,8 @@
 //! <!-- {=tuiSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! Every cell is 8×16 logical pixels, so Yoga layout, Tailwind spacing, and
-//! text measurement land on the monospace grid. `leptoskit dev/build --platform
-//! tui` drives it, and `examples/opencode` is a full coding-agent interface
-//! built with it.
+//! Every cell is 8×16 logical pixels, so Yoga layout, Tailwind spacing, and text
+//! measurement land on the monospace grid. `leptoskit dev/build --platform tui` drives it,
+//! and `examples/opencode` is a full coding-agent interface built with it.
 //!
 //! <!-- {/tuiSummary} -->
 //!

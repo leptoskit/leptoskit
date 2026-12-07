@@ -1,6 +1,6 @@
 # Analytics and infrastructure plugins
 
-Research and implementation decision, 3 November 2026. The initial embedded analytics tier is now connected to the [single-owner management service](management-service.md): durable fleet history, host samples, an actual LeptosKit dashboard and OTLP/HTTP metrics export are implemented. The broader [control-plane design](deployment-control-plane.md) still describes future multi-tenant/Kubernetes adapters.
+Research and implementation decision, 3 November 2026. The initial embedded analytics tier is connected to `leptoskit_deploy_console`: durable fleet history, host samples, an actual LeptosKit dashboard and OTLP/HTTP metrics export are implemented. Multi-tenant and Kubernetes orchestration lives in [cloud.md](cloud.md).
 
 ## Decision
 

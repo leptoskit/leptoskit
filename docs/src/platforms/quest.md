@@ -9,14 +9,14 @@ The Quest build is new. It produces an APK with everything Horizon OS asks of a 
 Meta Quest headsets run Horizon OS, which is Android. A leptoskit app's Android project becomes a Quest app with one flag: the same Kotlin host, the same Rust, and the same plugins, packaged with the manifest a headset needs.
 
 ```sh
-leptoskit build --platform quest      # an APK in hosts/android/app/build/outputs/apk
+leptoskit build --platform quest      # an APK in android/app/build/outputs/apk
 leptoskit dev --platform quest        # install and run on a connected headset
 leptoskit build --release --platform quest  # a signed APK in .leptoskit/release/quest
 ```
 
 A release is signed with your Android upload key, from the same variables as an Android release; see [Signing a release](../guide/24-signing.md#android-and-meta-quest).
 
-Add `"quest"` to `app.platforms` next to `"android"`. The Quest build uses the app's `hosts/android` project, so build one platform at a time: each build regenerates `.leptoskit/android` for its own destination.
+Add `"quest"` to `app.platforms` next to `"android"`. The Quest build uses the app's `android/` project, so build one platform at a time: each build regenerates `.leptoskit/android` for its own destination.
 
 ## Connect a headset
 

@@ -1,10 +1,10 @@
 # Fetching data
 
-`leptoskit_query` is TanStack Query for leptos: a cache of async state shared by every component that reads it, kept fresh in the background, and exposed through fine-grained signals. It lives in the `leptoskit_query` crate and behind the `query` feature of the `leptoskit` meta crate.
+`leptoskit_query` is TanStack Query for leptoskit: a cache of async state shared by every component that reads it, kept fresh in the background, and exposed through fine-grained signals. It lives in the `leptoskit_query` crate and behind the `query` feature of the `leptoskit` meta crate.
 
 ```toml
 [dependencies]
-leptoskit_query = "0.1"
+leptoskit = { version = "0.4", features = ["query"] }
 ```
 
 [`examples/harbor`](https://github.com/leptoskit/leptoskit/tree/main/examples/harbor) is a complete app built this way: a ferry departures board with a cached query per day, a booking that shows before the server confirms it and rolls back when it refuses, and an infinite log.
@@ -14,13 +14,14 @@ leptoskit_query = "0.1"
 One `QueryClient` holds every query and mutation. Provide it at the root; it also wires the cache to window focus and network events in the browser.
 
 ```rust
-use leptos::prelude::*;
-use leptoskit_query::prelude::*;
+use leptoskit::prelude::*;
+use leptoskit::query::prelude::*;
 
 #[component]
-pub fn App() -> impl IntoView {
+pub fn App() -> Element {
 	QueryClient::new().provide();
 	// ...
+	View()
 }
 ```
 
@@ -31,7 +32,7 @@ Where TanStack identifies a query with an array key like `['todo', id]`, here th
 ```rust
 use std::time::Duration;
 
-use leptoskit_query::prelude::*;
+use leptoskit::query::prelude::*;
 
 fn todo() -> QueryScope<u32, Todo, ApiError> {
 	QueryScope::new(|id| async move { fetch_todo(id).await })
@@ -63,17 +64,27 @@ fn resource(path: &'static str) -> QueryScope<u32, Item, ApiError> {
 `use_query` takes the scope and a reactive key. The handle it returns is `Copy`, like a signal, and every accessor is a reactive read.
 
 ```rust
+use leptoskit::native::reactive::Show;
+use leptoskit::prelude::*;
+use leptoskit::query::prelude::*;
+
+#[derive(Props)]
+pub struct TodoViewProps {
+	pub id: RwSignal<u32>,
+}
+
 #[component]
-fn TodoView(id: RwSignal<u32>) -> impl IntoView {
+pub fn TodoView(props: TodoViewProps) -> Element {
+	let id = props.id;
 	let todo = use_query(todo(), move || id.get());
-	view! {
-		<Show when=move || todo.is_loading()>"Loading…"</Show>
-		<Show when=move || todo.is_error()>"Something went wrong"</Show>
-		<p>{move || todo.data().map(|todo| todo.title)}</p>
-		<button on:click=move |_| {
+	View()
+		.class("gap-3")
+		.child(Show(move || todo.is_loading(), || Text("Loading…")))
+		.child(Show(move || todo.is_error(), || Text("Something went wrong")))
+		.child(Text(move || todo.data().map(|item| item.title).unwrap_or_default()))
+		.child(Button("Refresh").on_press(move || {
 			todo.refetch();
-		}>"Refresh"</button>
-	}
+		}))
 }
 ```
 
@@ -142,9 +153,7 @@ fn feed() -> InfiniteQueryScope<UserId, Cursor, FeedPage, ApiError> {
 
 A plain query does not fetch during SSR; the browser fetches after hydration. Add `.with_ssr()` to a scope whose data is serializable and the server fetches it, streams it with the HTML, and the browser starts from that data, with no loading state. Add `.with_ssr_errors()` too when the error type is serializable, so a query that failed on the server shows the same error in the browser instead of loading again. RPC queries from `use_rpc_query` do both.
 
-Read such queries inside `<Suspense>`, exactly as you would a leptos resource. On the server, reading a query that is still loading — `query.data()`, `query.is_loading()`, or `query.await` — holds the boundary until the query settles, so the page shows the data or the error, and the browser's first render is the same page. Outside a boundary the server renders whatever the query holds at that moment, which can be "loading" while the browser hydrates the data, and leptos reports a hydration mismatch.
-
-For a portable UI, put the web adapter's closure that calls `leptoskit::web::render` inside the boundary. Its route reads the queries while the boundary is active. New projects already wrap their `App` adapter this way, including projects with a database or sign-in.
+Read such queries inside a `Suspense` boundary. On the server, reading a query that is still loading — `query.data()`, `query.is_loading()`, or `query.await` — holds the boundary until the query settles, so the page shows the data or the error, and the browser's first render matches the server HTML without a hydration mismatch.
 
 A query the server rendered doesn't fetch while the page hydrates. Once hydration finishes, it refetches only if it would have on mount: stale data in the background, and an error again unless the scope turns `retry_on_mount` off.
 
@@ -169,4 +178,4 @@ The library never assumes a browser. Where it runs decides who provides time and
 - **A native Wasm guest** — build with the `guest` feature instead of `browser`. The runtime reports the time before each call into the guest, and the reserved `leptoskit.timer` plugin schedules real, cancellable sleeps. Retry backoff, debounce, and cache expiry wait there instead of firing at once. Dropping a waiting future cancels its timer.
 - **Wasm hosted outside a browser by another shell** — build with `--no-default-features`, then `install_clock` and `install_sleep` before creating a client. Everything else is unchanged.
 
-A generated macOS, iOS, Android, Windows, Linux, terminal, or experimental HarmonyOS app offers the timer automatically. A host built before the timer plugin existed answers `Unavailable`. `leptoskit_query::try_sleep()` reports that failure, request retries surface their original error, interval refetching stays off, and timed cache cleanup retains entries rather than expiring them early. You can still install your own provider with `install_sleep`.
+Every generated macOS, iOS, Android, Windows, Linux, terminal, and experimental HarmonyOS host provides the timer plugin automatically. Custom shells without it can install their own sleeper with `install_sleep`.

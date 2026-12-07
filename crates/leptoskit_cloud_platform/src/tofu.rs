@@ -12,10 +12,9 @@ use crate::config::Pool;
 use crate::config::Role;
 use crate::topology::Machine;
 
-// Exact versions exercised by lk infra's provider acceptance, documented in
-// docs/agents/infrastructure-exploration.md. lk infra emits broader ~>
-// constraints; this offline generator pins those already validated versions for
-// reproducibility.
+// Pinned provider versions validated by `lk infra` acceptance; `lk infra` emits
+// broader `~>` constraints, while this offline generator pins exact versions
+// for reproducibility.
 const HCLOUD_VERSION: &str = "1.70.2";
 const CLOUDFLARE_VERSION: &str = "5.28.1";
 

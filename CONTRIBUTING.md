@@ -113,15 +113,13 @@ devenv shell schema:check
 devenv shell docs:build
 ```
 
-Do not edit generated JSON by hand. `schema:check` runs in local lint and pre-push checks and in CI. Tests validate real project configurations against the schema and exercise historical migrations. The docs workflow verifies that the built site contains the exact committed schema bytes.
+Do not edit generated JSON by hand. `schema:check` runs in local lint and pre-push checks and in CI. Tests validate real project configurations against the schema, and the docs workflow verifies that the built site contains the exact committed schema bytes.
 
-While the schema is unstable, update the v0 contract and regenerate the assets when configuration changes. For the first stable version 1 schema and subsequent breaking configuration changes:
+When configuration types in `leptoskit_config` change, run `devenv shell schema:update` and verify with `devenv shell schema:check`. When bumping `SCHEMA_VERSION` for a future major schema version:
 
 1. Increment `SCHEMA_VERSION` in `leptoskit_config`. The version constraint and pinned editor URL derive from it.
-2. Add the next explicit step to `migration::migrate`. Keep every older step, and reject missing steps and future versions.
-3. Add a historical fixture and verify that migration preserves its meaning and comments, rejects conflicts, and is idempotent.
-4. Run `schema:update`. It updates both latest aliases and writes the current major's versioned asset. It never removes or rewrites older majors.
-5. Preserve published older contracts and add the new major URL to the [schema page](docs/src/reference/schemas.md). Update schema tests to include the new asset.
+2. Run `schema:update`. It updates both latest aliases and writes the current major's versioned asset without removing older published majors.
+3. Add the new major URL to the [schema reference](docs/src/reference/schemas.md) and update schema tests to cover the new asset.
 
 ## Benchmarks
 
