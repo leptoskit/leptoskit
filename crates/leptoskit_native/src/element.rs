@@ -3132,6 +3132,26 @@ impl Element {
 		self
 	}
 
+	/// Shows a material behind the element's content: whatever is behind
+	/// the element, blurred and brightened, or the platform's own glass.
+	/// Give the element a background colour as well, translucent for frost,
+	/// so it still reads on platforms that draw no backdrop. See
+	/// [`Backdrop`](crate::Backdrop) for what each platform draws.
+	///
+	/// ```
+	/// use leptoskit_native::Backdrop;
+	/// use leptoskit_native::components::View;
+	///
+	/// let sidebar = View()
+	/// 	.class("rounded-3xl bg-white/40")
+	/// 	.backdrop(Backdrop::glass().blur(16.0));
+	/// ```
+	#[must_use]
+	pub fn backdrop(mut self, backdrop: crate::Backdrop) -> Self {
+		self.props.backdrop = Some(backdrop);
+		self
+	}
+
 	/// Whether a `TextInput` corrects spelling while typing. `false` turns
 	/// off suggestions and spelling marks; leaving it unset (or `true`)
 	/// keeps the platform's default.
@@ -3891,6 +3911,7 @@ fn has_no_props_other_than_text(props: &NativeProps) -> bool {
 		read_only,
 		max_length,
 		capitalize,
+		backdrop,
 		autocorrect,
 		submit_label,
 		value,
@@ -3935,6 +3956,7 @@ fn has_no_props_other_than_text(props: &NativeProps) -> bool {
 		&& read_only.is_none()
 		&& max_length.is_none()
 		&& capitalize.is_none()
+		&& backdrop.is_none()
 		&& autocorrect.is_none()
 		&& submit_label.is_none()
 		&& value.is_none()

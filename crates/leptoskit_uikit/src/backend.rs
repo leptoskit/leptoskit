@@ -76,6 +76,7 @@ use objc2_ui_kit::UIUserInterfaceStyle;
 use objc2_ui_kit::UIView;
 use objc2_ui_kit::UIViewContentMode;
 use objc2_ui_kit::UIViewController;
+use objc2_ui_kit::UIVisualEffectView;
 
 use crate::events::ActionTarget;
 use crate::events::ContentButton;
@@ -135,6 +136,9 @@ struct Widget {
 	/// The node this one was inserted into. An overlay's view is not in its
 	/// parent's view, so this is how it finds the controller to show over.
 	parent: Option<NodeId>,
+	/// The glass or blur behind the children, when the props ask for one,
+	/// and the backdrop it shows.
+	backdrop: Option<(Retained<UIVisualEffectView>, leptoskit_native::Backdrop)>,
 }
 
 enum Control {
@@ -483,6 +487,7 @@ impl UIKitBackend {
 			props: NativeProps::default(),
 			children: Vec::new(),
 			parent: None,
+			backdrop: None,
 		}
 	}
 
@@ -772,7 +777,7 @@ fn appearance(dark: bool) -> UIUserInterfaceStyle {
 	}
 }
 
-fn color(color: Color) -> Retained<UIColor> {
+pub(crate) fn color(color: Color) -> Retained<UIColor> {
 	UIColor::colorWithRed_green_blue_alpha(
 		f64::from(color.red()) / 255.0,
 		f64::from(color.green()) / 255.0,
@@ -952,6 +957,9 @@ fn apply_props(widget: &mut Widget, props: &NativeProps, mtm: MainThreadMarker) 
 	{
 		crate::accessibility::announce(text);
 	}
+	if props.backdrop.is_some() || widget.backdrop.is_some() {
+		crate::backdrop::sync(&widget.view, &mut widget.backdrop, props.backdrop, mtm);
+	}
 	widget.props.clone_from(props);
 }
 
@@ -1005,11 +1013,12 @@ fn apply_button_props(
 					UIAccessibilityTraitSelected
 				} else {
 					0
-				} | if enabled {
-				0
-			} else {
-				UIAccessibilityTraitNotEnabled
-			}
+				}
+				| if enabled {
+					0
+				} else {
+					UIAccessibilityTraitNotEnabled
+				}
 		};
 		button.setAccessibilityTraits(traits, mtm);
 		button.setAccessibilityValue(
@@ -1834,10 +1843,12 @@ impl NativeBackend for UIKitBackend {
 		// An overlay's view is not among its parent's subviews, so the
 		// overlays before this child do not count towards where it goes.
 		if !presented {
+			// A backdrop is the first subview, below every child.
 			let below = parent_widget.children[..index]
 				.iter()
 				.filter(|&&sibling| !self.widget(sibling).is_overlay())
-				.count();
+				.count()
+				+ usize::from(parent_widget.backdrop.is_some());
 			parent_widget
 				.view
 				.insertSubview_atIndex(&view, below as isize);

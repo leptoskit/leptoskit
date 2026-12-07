@@ -1345,6 +1345,36 @@ fn compositions_emit_scoped_grid_clipping_and_scroll_css_on_the_web() {
 }
 
 #[test]
+fn a_backdrop_blurs_and_saturates_what_is_behind_on_the_web() {
+	use leptoskit_native::Backdrop;
+
+	let html = render(
+		View()
+			.background(Color::rgba(255, 255, 255, 96))
+			.backdrop(Backdrop::glass().blur(16.0).saturation(1.5))
+			.child(Text("Toolbar")),
+	)
+	.to_html();
+	assert!(
+		html.contains("-webkit-backdrop-filter:blur(16px) saturate(1.5);"),
+		"{html}"
+	);
+	assert!(
+		html.contains("backdrop-filter:blur(16px) saturate(1.5);"),
+		"{html}"
+	);
+
+	let wild = render(View().backdrop(Backdrop::glass().blur(f32::NAN).saturation(99.0))).to_html();
+	assert!(
+		wild.contains("backdrop-filter:blur(0px) saturate(4);"),
+		"values every browser can draw: {wild}"
+	);
+
+	let plain = render(View().child(Text("No glass"))).to_html();
+	assert!(!plain.contains("backdrop-filter"), "{plain}");
+}
+
+#[test]
 fn native_form_and_named_controls_render_html_for_ssr() {
 	use leptoskit_native::ButtonType;
 	use leptoskit_native::FormEnctype;

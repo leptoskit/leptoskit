@@ -94,6 +94,8 @@ mod accessibility;
 #[cfg(target_os = "macos")]
 mod app;
 #[cfg(target_os = "macos")]
+mod backdrop;
+#[cfg(target_os = "macos")]
 mod backend;
 #[cfg(target_os = "macos")]
 mod fonts;

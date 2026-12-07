@@ -774,6 +774,23 @@ fn paints(css: &mut String, props: &NativeProps) {
 			}
 		}
 	}
+	if let Some(backdrop) = props.backdrop {
+		backdrop_filter(css, backdrop);
+	}
+}
+
+/// Blurs and saturates what is behind the element. Safari before 18 reads
+/// only the prefixed property.
+fn backdrop_filter(css: &mut String, backdrop: leptoskit_native::Backdrop) {
+	let (blur, saturation) = backdrop.clamped();
+	for name in ["-webkit-backdrop-filter", "backdrop-filter"] {
+		css.push_str(name);
+		css.push_str(":blur(");
+		write_css_number(css, blur);
+		css.push_str("px) saturate(");
+		write_css_number(css, saturation);
+		css.push_str(");");
+	}
 }
 
 fn corners(css: &mut String, props: &NativeProps) {
@@ -1192,15 +1209,26 @@ fn fraction(value: f32) -> f32 {
 	}
 }
 
-fn css_number(value: f32) -> String {
+fn write_css_number(out: &mut String, value: f32) {
+	let start = out.len();
 	let rounded = (value * 1000.0).round() / 1000.0;
-	let text = format!("{rounded:.3}");
-	let text = text.trim_end_matches('0').trim_end_matches('.');
-	if text == "-0" {
-		"0".to_owned()
-	} else {
-		text.to_owned()
+	let _ = write!(out, "{rounded:.3}");
+	while out.len() > start && out.as_bytes()[out.len() - 1] == b'0' {
+		out.pop();
 	}
+	if out.len() > start && out.as_bytes()[out.len() - 1] == b'.' {
+		out.pop();
+	}
+	if &out[start..] == "-0" {
+		out.truncate(start);
+		out.push('0');
+	}
+}
+
+fn css_number(value: f32) -> String {
+	let mut out = String::with_capacity(12);
+	write_css_number(&mut out, value);
+	out
 }
 
 /// Renders a vector [`Drawing`] as an inline `<svg>` [`HtmlElement`] with the

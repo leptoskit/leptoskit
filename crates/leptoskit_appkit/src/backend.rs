@@ -168,6 +168,11 @@ struct Widget {
 	/// The offset a scroll view was last told to scroll to. It scrolls when
 	/// the offset changes, and not again while it holds the same one.
 	scroll_offset: Option<leptoskit_native::ScrollOffset>,
+	/// The glass or blur behind the children, when the props ask for one.
+	backdrop: Option<crate::backdrop::BackdropView>,
+	/// The corner radius the props ask for, kept to the view's size again
+	/// on each layout.
+	corner_radius: Option<f32>,
 }
 
 impl Widget {
@@ -192,9 +197,23 @@ impl Widget {
 		matches!(self.control, Control::Sheet(_) | Control::Popover(_))
 	}
 
+	/// Shows, updates, or takes down the material behind the children.
+	fn sync_backdrop(&mut self, props: &NativeProps) {
+		if props.backdrop.is_none() && self.backdrop.is_none() {
+			return;
+		}
+		crate::backdrop::sync(
+			&self.view,
+			&mut self.backdrop,
+			props.backdrop,
+			self.view.mtm(),
+		);
+	}
+
 	/// Keeps what later batches look this widget up by.
 	fn remember(&mut self, props: &NativeProps) {
 		self.name.clone_from(&props.id);
+		self.corner_radius = props.corner_radius;
 		self.overlay.clone_from(&props.overlay);
 
 		// A sheet dims the window behind it, so the backdrop a modal draws
@@ -514,6 +533,8 @@ impl AppKitBackend {
 			overlay: None,
 			announced: None,
 			scroll_offset: None,
+			backdrop: None,
+			corner_radius: None,
 		}
 	}
 
@@ -1114,26 +1135,34 @@ fn apply_common(view: &NSView, props: &NativeProps, kind: NativeKind) {
 	};
 	let background = props.background.map(|color| ns_color(color).CGColor());
 	layer.setBackgroundColor(background.as_deref());
-	let radius = f64::from(props.corner_radius.unwrap_or(0.0).max(0.0));
-
-	layer.setCornerRadius(radius);
-	sync_corner_curve(view, kind);
-	layer.setMasksToBounds(radius > 0.0 || props.clip.unwrap_or(false));
+	let rounded = props.corner_radius.is_some_and(|radius| radius > 0.0);
+	sync_corners(view, kind, props.corner_radius);
+	layer.setMasksToBounds(rounded || props.clip.unwrap_or(false));
 	layer.setBorderWidth(f64::from(props.border_width.unwrap_or(0.0).max(0.0)));
 	let border = props.border_color.map(|color| ns_color(color).CGColor());
 	layer.setBorderColor(border.as_deref());
 }
 
-/// Picks the corner curve for the view's radius at its current size.
+/// Rounds the view's corners for its current size and picks their curve.
+///
+/// The radius is kept to half the shorter side, as UIKit's backend does:
+/// `rounded-full` asks for 9999, and a masked layer with a radius past half
+/// its size draws nothing at all, so a capsule would vanish.
 ///
 /// Continuous corners (the smooth "squircle" curve) suit cards and buttons,
 /// but a radius of half the side would draw a lumpy circle with them, so a
 /// fully rounded view gets circular corners.
-fn sync_corner_curve(view: &NSView, kind: NativeKind) {
+fn sync_corners(view: &NSView, kind: NativeKind, requested: Option<f32>) {
 	let Some(layer) = view.layer() else {
 		return;
 	};
 	let size = view.frame().size;
+	layer.setCornerRadius(
+		f64::from(requested.unwrap_or(0.0))
+			.max(0.0)
+			.min(size.width / 2.0)
+			.min(size.height / 2.0),
+	);
 	let fully_rounded = layer.cornerRadius() >= size.width.min(size.height) / 2.0 - 0.5;
 	// SAFETY: both curve names are immutable `NSString` statics exported by
 	// QuartzCore.
@@ -1543,6 +1572,7 @@ impl NativeBackend for AppKitBackend {
 	fn create(&mut self, id: NodeId, kind: NativeKind, props: &NativeProps) {
 		let mut widget = self.build(id, kind);
 		apply_common(&widget.view, props, widget.kind);
+		widget.sync_backdrop(props);
 		apply_control(&mut widget.control, props);
 		widget.remember(props);
 
@@ -1567,6 +1597,7 @@ impl NativeBackend for AppKitBackend {
 	fn update_props(&mut self, id: NodeId, props: &NativeProps) {
 		let widget = self.expect_widget_mut(id);
 		apply_common(&widget.view, props, widget.kind);
+		widget.sync_backdrop(props);
 		apply_control(&mut widget.control, props);
 		widget.remember(props);
 		let live = props.aria().effective_live(widget.kind);
@@ -1609,7 +1640,10 @@ impl NativeBackend for AppKitBackend {
 
 		let resized = widget.view.frame().size != frame.size;
 		widget.view.setFrame(frame);
-		sync_corner_curve(&widget.view, widget.kind);
+		sync_corners(&widget.view, widget.kind, widget.corner_radius);
+		if let Some(backdrop) = &widget.backdrop {
+			crate::backdrop::fit(backdrop, &widget.view);
+		}
 
 		if resized {
 			widget.redraw();

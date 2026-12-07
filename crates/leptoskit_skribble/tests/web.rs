@@ -310,3 +310,26 @@ fn the_browser_draws_no_focus_outline_and_the_frame_draws_its_own() {
 		"a click leaves no ring; keyboard focus shows one: {button}"
 	);
 }
+
+#[test]
+fn glass_blurs_what_is_behind_it_on_the_web() {
+	let html = html(
+		WiredGlass::builder()
+			.children(Fragment::new().with(Text("Weekend")))
+			.build(),
+	);
+	assert!(
+		html.contains("backdrop-filter:blur(12px) saturate(1.7);"),
+		"{html}"
+	);
+	assert!(
+		html.contains("-webkit-backdrop-filter:blur(12px) saturate(1.7);"),
+		"{html}"
+	);
+	let svgs = ink_svgs(&html);
+	assert_eq!(svgs.len(), 3, "a rim and two glints: {html}");
+	for svg in &svgs {
+		assert!(svg.contains("aria-hidden=\"true\""), "{svg}");
+	}
+	assert!(html.contains("Weekend"), "{html}");
+}
