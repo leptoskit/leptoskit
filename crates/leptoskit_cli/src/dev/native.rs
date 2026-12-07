@@ -1106,6 +1106,7 @@ fn spawn_logged(mut command: Command, platform: Platform) -> Result<Child> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	#[cfg(unix)]
 	use std::net::SocketAddr;
 
 	fn enabled(platforms: &[Platform]) -> LeptoskitConfig {
