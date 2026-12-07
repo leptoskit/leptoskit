@@ -151,7 +151,8 @@ impl TraceStore {
 			let trace = decode(&bytes)
 				.with_context(|| format!("decoding trace file {}", path.display()))?;
 			let (modified_ms, modified_nanos) = file_modified_times(&path);
-			let has_guest = self.guest_path(&trace.header.guest_sha256).is_file();
+			let has_guest = is_valid_sha256_hex(&trace.header.guest_sha256)
+				&& self.guest_path(&trace.header.guest_sha256).is_file();
 
 			summaries.push(TraceSummary {
 				id,
@@ -249,6 +250,10 @@ impl TraceStore {
 		expected_sha256: &str,
 		explicit_guest: Option<&Path>,
 	) -> Result<Vec<u8>> {
+		if !is_valid_sha256_hex(expected_sha256) {
+			bail!("invalid guest SHA-256 digest in trace header: {expected_sha256:?}");
+		}
+
 		let cached = self.guest_path(expected_sha256);
 		if cached.is_file() {
 			let bytes = std::fs::read(&cached)
@@ -351,6 +356,13 @@ pub fn find_project_root(start: &Path) -> PathBuf {
 	}
 
 	base.to_path_buf()
+}
+
+fn is_valid_sha256_hex(digest: &str) -> bool {
+	digest.len() == 64
+		&& digest
+			.bytes()
+			.all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn sanitize_segment(raw: &str, fallback: &str) -> String {
@@ -560,5 +572,26 @@ mod tests {
 
 		let store = TraceStore::open(&nested);
 		assert_eq!(store.root(), dir.path());
+	}
+
+	#[test]
+	fn rejects_path_traversal_guest_sha256() {
+		let dir = tempfile::tempdir().unwrap();
+		let store = TraceStore::at_root(dir.path());
+		std::fs::write(dir.path().join("outside.wasm"), b"secret-wasm").unwrap();
+
+		let mut trace = sample_trace("demo", "ios", b"ignored");
+		trace.header.guest_sha256 = "../../../outside".to_owned();
+		let _ = store.save_trace(&trace, None).unwrap();
+
+		let listed = store.list().unwrap();
+		assert_eq!(listed.len(), 1);
+		assert!(!listed[0].has_guest);
+
+		let err = store
+			.find_guest(&trace.header.guest_sha256, None)
+			.unwrap_err()
+			.to_string();
+		assert!(err.contains("invalid guest SHA-256"), "{err}");
 	}
 }
