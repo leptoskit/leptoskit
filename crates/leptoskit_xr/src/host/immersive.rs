@@ -276,28 +276,14 @@ impl Run {
 		while !self.stopped() && bridge::current(&self.immersive.platform) == Some(true) {
 			let frame = runtime.update(runtime.now())?;
 			let scene = runtime.presented();
+			let frame = frame.as_deref();
 			let drew = if use_multiview {
 				vulkan.render_multiview(
 					super::scene3d::NEAR,
 					super::scene3d::FAR,
 					|color, depth| {
-						let drawn = frame.as_ref().zip(scene).and_then(|(frame, scene)| {
-							self.immersive.hub.draw_scene(
-								SceneId(scene),
-								gpu,
-								frame.time,
-								|renderer| {
-									super::scene3d::draw(
-										renderer,
-										frame,
-										&textures,
-										TargetColor::Multiview { color, depth },
-										openxr_vulkan::FORMAT,
-										size,
-									)
-								},
-							)
-						});
+						let target = TargetColor::Multiview { color, depth };
+						let drawn = self.draw_presented(gpu, frame, scene, &textures, target, size);
 
 						if !matches!(drawn, Some(Ok(()))) {
 							clear_multiview(gpu, color);
@@ -307,20 +293,8 @@ impl Run {
 			} else {
 				vulkan.render(|eyes| {
 					let layers: Vec<&wgpu::TextureView> = eyes.iter().collect();
-					let drawn = frame.as_ref().zip(scene).and_then(|(frame, scene)| {
-						self.immersive
-							.hub
-							.draw_scene(SceneId(scene), gpu, frame.time, |renderer| {
-								super::scene3d::draw(
-									renderer,
-									frame,
-									&textures,
-									TargetColor::Layers(&layers),
-									openxr_vulkan::FORMAT,
-									size,
-								)
-							})
-					});
+					let target = TargetColor::Layers(&layers);
+					let drawn = self.draw_presented(gpu, frame, scene, &textures, target, size);
 
 					if !matches!(drawn, Some(Ok(()))) {
 						clear(gpu, eyes);
@@ -334,6 +308,33 @@ impl Run {
 		}
 
 		Ok(())
+	}
+
+	/// Draws the presented `scene` at `frame` into `target`. `None`, having
+	/// drawn nothing, when there is no frame, no presented scene, or the scene
+	/// is no longer open.
+	fn draw_presented(
+		&self,
+		gpu: &leptoskit_3d::Gpu,
+		frame: Option<&XrFrame>,
+		scene: Option<u32>,
+		textures: &FrameTextures,
+		target: TargetColor<'_>,
+		size: [u32; 2],
+	) -> Option<Result<(), leptoskit_3d::Error>> {
+		let (frame, scene) = frame.zip(scene)?;
+		self.immersive
+			.hub
+			.draw_scene(SceneId(scene), gpu, frame.time, |renderer| {
+				super::scene3d::draw(
+					renderer,
+					frame,
+					textures,
+					target,
+					openxr_vulkan::FORMAT,
+					size,
+				)
+			})
 	}
 }
 
