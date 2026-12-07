@@ -2,180 +2,180 @@
 source: examples/gallery/tests/trees.rs
 expression: "lines.join(\"\\n\")"
 ---
-View [bg-slate-100 h-full lg:overflow-hidden overflow-scroll text-slate-900 w-full] #716d0ee60328
-  View [bg-white flex-row flex-wrap gap-3 items-center min-h-20 pb-3 pt-safe-offset-3 px-6] #fe6e2d48e850
-    View [flex-1 flex-row flex-wrap gap-3 items-center min-w-0] #b8e7007020c5
-      Text "leptoskit" [font-bold text-[22px] text-slate-900] #7647f1b557db
-      View [bg-indigo-100 font-semibold items-center justify-center min-h-5 min-w-5 px-1.5 py-0.5 rounded-[10px] self-start text-[11px] text-indigo-700] #57dbc8d22228
-        Text "COMPONENT STUDIO" #af730d3a4751
-    Text "Shared by design" [text-slate-500 text-sm] #5e5d0eac642b
-  View [gap-5 grid grid-cols-1 lg:flex-1 lg:grid-cols-3 lg:grid-rows-1 min-h-0 min-w-0 p-6] #e8088878c1e4
-    View [bg-white gap-4 p-4 rounded-xl] #8d5935a548b6
-      View [gap-2] #162051f90563
-        Text "01 / INPUT" [font-semibold text-indigo-600 text-xs] #cd81d9f2c1e0
-        Text "Make it yours" [font-bold text-[22px] text-slate-900] #34697230e14d
-        Text "Real controls. One shared state." [text-slate-500 text-sm] #026ab61f563b
-      View [bg-slate-300 h-px self-stretch] #bc5d97b1e5a9
-      View [flex-row gap-3 items-center min-h-8] #1e850b38d9fe
-        Text "Haptic feedback" [flex-1 min-w-0 text-sm] #fb226c6f971b
-        Switch #f18b994d7eca
-      View [flex-row gap-3 items-center min-h-8] #1e850b38d9fe
-        Checkbox #c154a1d56d0f
-        Text "Enable previews" [flex-1 min-w-0 text-sm] #50ca555f022f
-      Text "Density" [font-semibold text-slate-500 text-xs] #40662e50dbc3
-      View [flex-row flex-wrap gap-3 items-center] #cc0e01f0dab9
-        Radio #38ca7bf225ce
-        Text "Comfortable" [text-sm] #46b92c7933a5
-        Radio #457396bca74b
-        Text "Compact" [text-sm] #456ef66349b7
-      View [gap-2] #162051f90563
-        View [flex-row justify-between] #62a42ef7f9c4
-          Text "Volume" [text-sm] #21a0051c0796
-          Text "64%" [font-semibold text-sm] #1488d628423f
-        Slider [w-full] #b05e8ac4f398
-      View [gap-2] #162051f90563
-        Text "Password" [font-semibold text-slate-500 text-xs] #c34a6719bd08
-        View [border border-slate-300 h-10 p-2 rounded-lg w-full] #277fdf96d886
-          PasswordInput [border-0 h-full text-slate-900 w-full] #fb129d1c04d3
-      View [flex-1 min-h-0] #238395701473
-      View [flex-row gap-3 items-center] #ec706c5f8c4b
-        ActivityIndicator #b994118d34fc
-        Text "Syncing in the background" [text-slate-500 text-xs] #d275c0f313c5
-      LinearProgressIndicator [w-full] #53c9c308ef9c
-    View [bg-white gap-5 p-4 rounded-xl] #0b81abb04106
-      View [gap-2] #162051f90563
-        Text "02 / COMPOSE" [font-semibold text-indigo-600 text-xs] #6666c4b3d5bf
-        Text "Small pieces, more room" [font-bold text-[22px] text-slate-900] #7088581ef1df
-        Text "Native primitives plus Tailwind." [text-slate-500 text-sm] #684f45d7e32d
-      View [bg-indigo-100 h-[148px] items-center justify-center overflow-hidden relative rounded-xl] #7b8d8776cb37
-        Vector [absolute left-3 size-6 top-3] #494406521db4
-        Vector [absolute bottom-3 left-3 size-12 text-[#1e40af]] #f35b550a6650
-        Text "Built together" [font-bold text-[24px] text-indigo-900] #a61a503e718a
-        View [h-[12px] mt-1 w-[180px]] #7465dc42d523
-          Vector [absolute inset-0] #38e97f827e3c
-        View [absolute bg-[#1e40af] font-semibold items-center justify-center min-h-5 min-w-5 px-1.5 py-0.5 right-3 rounded-[10px] self-start text-[11px] text-white top-3] #891f125df6f6
-          Text "LIVE" #79719919e781
-      View [content-start flex-row flex-wrap gap-2] #7dd97aae10d8
-        View [bg-slate-100 font-medium items-center min-h-8 px-3 py-1.5 rounded-2xl self-start text-[13px] text-slate-900] #9f96f328dc5a
-          Text "Native" #0a642e519831
-        View [bg-slate-100 font-medium items-center min-h-8 px-3 py-1.5 rounded-2xl self-start text-[13px] text-slate-900] #9f96f328dc5a
-          Text "Web" #f65ce81ff381
-        View [bg-slate-100 font-medium items-center min-h-8 px-3 py-1.5 rounded-2xl self-start text-[13px] text-slate-900] #9f96f328dc5a
-          Text "Tailwind" #8fa88a822408
-      View [bg-slate-300 h-px self-stretch] #bc5d97b1e5a9
-      View [flex-row gap-3 h-16] #574819c94e5b
-        View [bg-slate-100 flex-1 items-center justify-center min-h-0 min-w-0 rounded-lg] #df4fed720f51
-          Text "1 share" [text-slate-500 text-xs] #3e6a81b25614
-        View [basis-0 bg-indigo-100 grow-2 items-center justify-center min-h-0 min-w-0 rounded-lg shrink] #6cf88cdaa267
-          Text "2 shares" [text-indigo-900 text-xs] #6a1fe470ead2
-      View [flex-1 min-h-0] #238395701473
-      Pressable [bg-indigo-600 flex-row gap-3 p-4 rounded-xl text-white] #b8d93a2130bb
-        Text "+" [font-semibold text-[26px]] #198808f9c413
-        View [gap-1] #cc6cb5e39f83
-          Text "Add a preview" [font-semibold text-sm] #5bc823164151
-          Text "12 previews created" [text-xs] #1e5ee0f56c8d
-    View [bg-white gap-5 p-4 rounded-xl] #0b81abb04106
-      View [gap-2] #162051f90563
-        Text "03 / COLLECT" [font-semibold text-indigo-600 text-xs] #2540ba6e9b23
-        Text "A place for every idea" [font-bold text-[22px] text-slate-900] #069e62ec5512
-        Text "An eager list with room to scroll." [text-slate-500 text-sm] #449f18ea158f
-      ScrollView [gap-3 h-80 lg:grow lg:h-auto lg:shrink min-h-0 min-w-0] #6375774cb2d1
-        View [bg-slate-50 flex-row gap-3 items-center min-h-12 p-2 rounded-xl] #0505518e2f54
-          View [bg-rose-100 items-center justify-center rounded-lg size-10] #60e6befc90da
-            Text "01" [font-semibold text-rose-700 text-xs] #f492d1ccead4
-          View [flex-1 gap-1 min-h-0 min-w-0] #daefae6b1a2a
-            Text "Preview 01" [font-semibold text-slate-900 text-sm] #5260a4db7a8a
-            Text "Ready to explore" [text-slate-500 text-xs] #8cf728dd3c86
-          View [bg-slate-100 font-semibold items-center justify-center min-h-5 min-w-5 px-1.5 py-0.5 rounded-[10px] self-start text-[11px] text-slate-500] #b4a694493e48
-            Text "NEW" #24b1a9f74528
-        View [bg-slate-50 flex-row gap-3 items-center min-h-12 p-2 rounded-xl] #0505518e2f54
-          View [bg-rose-100 items-center justify-center rounded-lg size-10] #60e6befc90da
-            Text "02" [font-semibold text-rose-700 text-xs] #c7bf236a7a56
-          View [flex-1 gap-1 min-h-0 min-w-0] #daefae6b1a2a
-            Text "Preview 02" [font-semibold text-slate-900 text-sm] #3a925fcf57a8
-            Text "Ready to explore" [text-slate-500 text-xs] #8cf728dd3c86
-          View [bg-slate-100 font-semibold items-center justify-center min-h-5 min-w-5 px-1.5 py-0.5 rounded-[10px] self-start text-[11px] text-slate-500] #b4a694493e48
-            Text "NEW" #24b1a9f74528
-        View [bg-slate-50 flex-row gap-3 items-center min-h-12 p-2 rounded-xl] #0505518e2f54
-          View [bg-rose-100 items-center justify-center rounded-lg size-10] #60e6befc90da
-            Text "03" [font-semibold text-rose-700 text-xs] #4a1972809f3d
-          View [flex-1 gap-1 min-h-0 min-w-0] #daefae6b1a2a
-            Text "Preview 03" [font-semibold text-slate-900 text-sm] #5027d1c49bfb
-            Text "Ready to explore" [text-slate-500 text-xs] #8cf728dd3c86
-          View [bg-slate-100 font-semibold items-center justify-center min-h-5 min-w-5 px-1.5 py-0.5 rounded-[10px] self-start text-[11px] text-slate-500] #b4a694493e48
-            Text "NEW" #24b1a9f74528
-        View [bg-slate-50 flex-row gap-3 items-center min-h-12 p-2 rounded-xl] #0505518e2f54
-          View [bg-rose-100 items-center justify-center rounded-lg size-10] #60e6befc90da
-            Text "04" [font-semibold text-rose-700 text-xs] #d714a7c4aba2
-          View [flex-1 gap-1 min-h-0 min-w-0] #daefae6b1a2a
-            Text "Preview 04" [font-semibold text-slate-900 text-sm] #bf7541e7a891
-            Text "Ready to explore" [text-slate-500 text-xs] #8cf728dd3c86
-          View [bg-slate-100 font-semibold items-center justify-center min-h-5 min-w-5 px-1.5 py-0.5 rounded-[10px] self-start text-[11px] text-slate-500] #b4a694493e48
-            Text "NEW" #24b1a9f74528
-        View [bg-slate-50 flex-row gap-3 items-center min-h-12 p-2 rounded-xl] #0505518e2f54
-          View [bg-rose-100 items-center justify-center rounded-lg size-10] #60e6befc90da
-            Text "05" [font-semibold text-rose-700 text-xs] #24fdf8fc61ae
-          View [flex-1 gap-1 min-h-0 min-w-0] #daefae6b1a2a
-            Text "Preview 05" [font-semibold text-slate-900 text-sm] #e9a31c1ade6b
-            Text "Ready to explore" [text-slate-500 text-xs] #8cf728dd3c86
-          View [bg-slate-100 font-semibold items-center justify-center min-h-5 min-w-5 px-1.5 py-0.5 rounded-[10px] self-start text-[11px] text-slate-500] #b4a694493e48
-            Text "NEW" #24b1a9f74528
-        View [bg-slate-50 flex-row gap-3 items-center min-h-12 p-2 rounded-xl] #0505518e2f54
-          View [bg-rose-100 items-center justify-center rounded-lg size-10] #60e6befc90da
-            Text "06" [font-semibold text-rose-700 text-xs] #be0e3c9643c9
-          View [flex-1 gap-1 min-h-0 min-w-0] #daefae6b1a2a
-            Text "Preview 06" [font-semibold text-slate-900 text-sm] #750289704972
-            Text "Ready to explore" [text-slate-500 text-xs] #8cf728dd3c86
-          View [bg-slate-100 font-semibold items-center justify-center min-h-5 min-w-5 px-1.5 py-0.5 rounded-[10px] self-start text-[11px] text-slate-500] #b4a694493e48
-            Text "NEW" #24b1a9f74528
-        View [bg-slate-50 flex-row gap-3 items-center min-h-12 p-2 rounded-xl] #0505518e2f54
-          View [bg-rose-100 items-center justify-center rounded-lg size-10] #60e6befc90da
-            Text "07" [font-semibold text-rose-700 text-xs] #92307bc1e11b
-          View [flex-1 gap-1 min-h-0 min-w-0] #daefae6b1a2a
-            Text "Preview 07" [font-semibold text-slate-900 text-sm] #fae8faba6ee8
-            Text "Ready to explore" [text-slate-500 text-xs] #8cf728dd3c86
-          View [bg-slate-100 font-semibold items-center justify-center min-h-5 min-w-5 px-1.5 py-0.5 rounded-[10px] self-start text-[11px] text-slate-500] #b4a694493e48
-            Text "NEW" #24b1a9f74528
-        View [bg-slate-50 flex-row gap-3 items-center min-h-12 p-2 rounded-xl] #0505518e2f54
-          View [bg-rose-100 items-center justify-center rounded-lg size-10] #60e6befc90da
-            Text "08" [font-semibold text-rose-700 text-xs] #2ab1c65f9201
-          View [flex-1 gap-1 min-h-0 min-w-0] #daefae6b1a2a
-            Text "Preview 08" [font-semibold text-slate-900 text-sm] #494fc13f0b54
-            Text "Ready to explore" [text-slate-500 text-xs] #8cf728dd3c86
-          View [bg-slate-100 font-semibold items-center justify-center min-h-5 min-w-5 px-1.5 py-0.5 rounded-[10px] self-start text-[11px] text-slate-500] #b4a694493e48
-            Text "NEW" #24b1a9f74528
-        View [bg-slate-50 flex-row gap-3 items-center min-h-12 p-2 rounded-xl] #0505518e2f54
-          View [bg-rose-100 items-center justify-center rounded-lg size-10] #60e6befc90da
-            Text "09" [font-semibold text-rose-700 text-xs] #8882b5c9d402
-          View [flex-1 gap-1 min-h-0 min-w-0] #daefae6b1a2a
-            Text "Preview 09" [font-semibold text-slate-900 text-sm] #9c145f64877f
-            Text "Ready to explore" [text-slate-500 text-xs] #8cf728dd3c86
-          View [bg-slate-100 font-semibold items-center justify-center min-h-5 min-w-5 px-1.5 py-0.5 rounded-[10px] self-start text-[11px] text-slate-500] #b4a694493e48
-            Text "NEW" #24b1a9f74528
-        View [bg-slate-50 flex-row gap-3 items-center min-h-12 p-2 rounded-xl] #0505518e2f54
-          View [bg-rose-100 items-center justify-center rounded-lg size-10] #60e6befc90da
-            Text "10" [font-semibold text-rose-700 text-xs] #e12b7d0ddd4c
-          View [flex-1 gap-1 min-h-0 min-w-0] #daefae6b1a2a
-            Text "Preview 10" [font-semibold text-slate-900 text-sm] #9c68445f6631
-            Text "Ready to explore" [text-slate-500 text-xs] #8cf728dd3c86
-          View [bg-slate-100 font-semibold items-center justify-center min-h-5 min-w-5 px-1.5 py-0.5 rounded-[10px] self-start text-[11px] text-slate-500] #b4a694493e48
-            Text "NEW" #24b1a9f74528
-        View [bg-slate-50 flex-row gap-3 items-center min-h-12 p-2 rounded-xl] #0505518e2f54
-          View [bg-rose-100 items-center justify-center rounded-lg size-10] #60e6befc90da
-            Text "11" [font-semibold text-rose-700 text-xs] #6ff78f2d3912
-          View [flex-1 gap-1 min-h-0 min-w-0] #daefae6b1a2a
-            Text "Preview 11" [font-semibold text-slate-900 text-sm] #a0b80d38a5ba
-            Text "Ready to explore" [text-slate-500 text-xs] #8cf728dd3c86
-          View [bg-slate-100 font-semibold items-center justify-center min-h-5 min-w-5 px-1.5 py-0.5 rounded-[10px] self-start text-[11px] text-slate-500] #b4a694493e48
-            Text "NEW" #24b1a9f74528
-        View [bg-slate-50 flex-row gap-3 items-center min-h-12 p-2 rounded-xl] #0505518e2f54
-          View [bg-rose-100 items-center justify-center rounded-lg size-10] #60e6befc90da
-            Text "12" [font-semibold text-rose-700 text-xs] #3e7ca6bc5993
-          View [flex-1 gap-1 min-h-0 min-w-0] #daefae6b1a2a
-            Text "Preview 12" [font-semibold text-slate-900 text-sm] #e5b5b3b5b35f
-            Text "Ready to explore" [text-slate-500 text-xs] #8cf728dd3c86
-          View [bg-slate-100 font-semibold items-center justify-center min-h-5 min-w-5 px-1.5 py-0.5 rounded-[10px] self-start text-[11px] text-slate-500] #b4a694493e48
-            Text "NEW" #24b1a9f74528
-  View [flex-row flex-wrap gap-3 items-center justify-between pb-safe-offset-3 pt-3 px-6] #6ce9aa908b88
-    Text "Primitives first. Helpers optional." [text-slate-500 text-xs] #38966d43a90a
-    Text "Native + Web" [font-semibold text-indigo-600 text-xs] #a58cd627303a
+View [bg-slate-100 h-full lg:overflow-hidden overflow-scroll text-slate-900 w-full] #e1e20c3248c1
+  View [bg-white flex-row flex-wrap gap-3 items-center min-h-20 pb-3 pt-safe-offset-3 px-6] #3dcfa9b945e2
+    View [flex-1 flex-row flex-wrap gap-3 items-center min-w-0] #621426b4a358
+      Text "leptoskit" [font-bold text-[22px] text-slate-900] #b1e02de1cbf5
+      View [bg-indigo-100 font-semibold items-center justify-center min-h-5 min-w-5 px-1.5 py-0.5 rounded-[10px] self-start text-[11px] text-indigo-700] #1b0aff0a719e
+        Text "COMPONENT STUDIO" #6a1a70668464
+    Text "Shared by design" [text-slate-500 text-sm] #c0a04371a4ce
+  View [gap-5 grid grid-cols-1 lg:flex-1 lg:grid-cols-3 lg:grid-rows-1 min-h-0 min-w-0 p-6] #f86f0444a12d
+    View [bg-white gap-4 p-4 rounded-xl] #55b6603aac1c
+      View [gap-2] #a9b7408f4877
+        Text "01 / INPUT" [font-semibold text-indigo-600 text-xs] #2636fd0e79bb
+        Text "Make it yours" [font-bold text-[22px] text-slate-900] #53bd4eb905d8
+        Text "Real controls. One shared state." [text-slate-500 text-sm] #f6bc410b2d86
+      View [bg-slate-300 h-px self-stretch] #8585f4ae066a
+      View [flex-row gap-3 items-center min-h-8] #89a1c08392ac
+        Text "Haptic feedback" [flex-1 min-w-0 text-sm] #e1d484b5b130
+        Switch #4de05cb30b8d
+      View [flex-row gap-3 items-center min-h-8] #89a1c08392ac
+        Checkbox #83638d20e914
+        Text "Enable previews" [flex-1 min-w-0 text-sm] #e47f8cb91544
+      Text "Density" [font-semibold text-slate-500 text-xs] #612d23492dac
+      View [flex-row flex-wrap gap-3 items-center] #ed966add28fc
+        Radio #50a064fdac41
+        Text "Comfortable" [text-sm] #651078270a83
+        Radio #29c671fe3c3e
+        Text "Compact" [text-sm] #0c033c204c52
+      View [gap-2] #a9b7408f4877
+        View [flex-row justify-between] #821626811f5f
+          Text "Volume" [text-sm] #07d0e6782dfb
+          Text "64%" [font-semibold text-sm] #87210edaa878
+        Slider [w-full] #c2bf1eba5f2d
+      View [gap-2] #a9b7408f4877
+        Text "Password" [font-semibold text-slate-500 text-xs] #ff9e91c13d5a
+        View [border border-slate-300 h-10 p-2 rounded-lg w-full] #0714728eb8c4
+          PasswordInput [border-0 h-full text-slate-900 w-full] #20282d30c9cb
+      View [flex-1 min-h-0] #1456ba7e5d45
+      View [flex-row gap-3 items-center] #baf1b3655fc0
+        ActivityIndicator #01c2624c135b
+        Text "Syncing in the background" [text-slate-500 text-xs] #7147924acc1e
+      LinearProgressIndicator [w-full] #1df3db208b4e
+    View [bg-white gap-5 p-4 rounded-xl] #d84eb2cfe436
+      View [gap-2] #a9b7408f4877
+        Text "02 / COMPOSE" [font-semibold text-indigo-600 text-xs] #31d23dc7408a
+        Text "Small pieces, more room" [font-bold text-[22px] text-slate-900] #2be517410813
+        Text "Native primitives plus Tailwind." [text-slate-500 text-sm] #8e168ce05f1c
+      View [bg-indigo-100 h-[148px] items-center justify-center overflow-hidden relative rounded-xl] #62e864ea2ed7
+        Vector [absolute left-3 size-6 top-3] #96321e7197fe
+        Vector [absolute bottom-3 left-3 size-12 text-[#1e40af]] #ef8ca373606a
+        Text "Built together" [font-bold text-[24px] text-indigo-900] #6d2670d47a61
+        View [h-[12px] mt-1 w-[180px]] #739b3ceec2ad
+          Vector [absolute inset-0] #a5f9c4169ea0
+        View [absolute bg-[#1e40af] font-semibold items-center justify-center min-h-5 min-w-5 px-1.5 py-0.5 right-3 rounded-[10px] self-start text-[11px] text-white top-3] #6267c6a89dd0
+          Text "LIVE" #2cbef151aec4
+      View [content-start flex-row flex-wrap gap-2] #ea7faed41e21
+        View [bg-slate-100 font-medium items-center min-h-8 px-3 py-1.5 rounded-2xl self-start text-[13px] text-slate-900] #d0e0d172dcd8
+          Text "Native" #335c411a83bc
+        View [bg-slate-100 font-medium items-center min-h-8 px-3 py-1.5 rounded-2xl self-start text-[13px] text-slate-900] #d0e0d172dcd8
+          Text "Web" #43b3b082321d
+        View [bg-slate-100 font-medium items-center min-h-8 px-3 py-1.5 rounded-2xl self-start text-[13px] text-slate-900] #d0e0d172dcd8
+          Text "Tailwind" #fad4ed2510da
+      View [bg-slate-300 h-px self-stretch] #8585f4ae066a
+      View [flex-row gap-3 h-16] #82b9c796c269
+        View [bg-slate-100 flex-1 items-center justify-center min-h-0 min-w-0 rounded-lg] #dd15667a1c57
+          Text "1 share" [text-slate-500 text-xs] #b1c91098624d
+        View [basis-0 bg-indigo-100 grow-2 items-center justify-center min-h-0 min-w-0 rounded-lg shrink] #ad2961a2b3ed
+          Text "2 shares" [text-indigo-900 text-xs] #943c76b8e422
+      View [flex-1 min-h-0] #1456ba7e5d45
+      Pressable [bg-indigo-600 flex-row gap-3 p-4 rounded-xl text-white] #81e189def0d6
+        Text "+" [font-semibold text-[26px]] #203b584458be
+        View [gap-1] #7c4f331142d2
+          Text "Add a preview" [font-semibold text-sm] #c96c51b31f19
+          Text "12 previews created" [text-xs] #d2892b0cd0b4
+    View [bg-white gap-5 p-4 rounded-xl] #d84eb2cfe436
+      View [gap-2] #a9b7408f4877
+        Text "03 / COLLECT" [font-semibold text-indigo-600 text-xs] #7a029b7bfa4a
+        Text "A place for every idea" [font-bold text-[22px] text-slate-900] #307b90591d86
+        Text "An eager list with room to scroll." [text-slate-500 text-sm] #7e30d285dd9e
+      ScrollView [gap-3 h-80 lg:grow lg:h-auto lg:shrink min-h-0 min-w-0] #a32c83fe0d74
+        View [bg-slate-50 flex-row gap-3 items-center min-h-12 p-2 rounded-xl] #c840119dc6c9
+          View [bg-rose-100 items-center justify-center rounded-lg size-10] #307ea60df791
+            Text "01" [font-semibold text-rose-700 text-xs] #ed0001dd4376
+          View [flex-1 gap-1 min-h-0 min-w-0] #99937d575c44
+            Text "Preview 01" [font-semibold text-slate-900 text-sm] #3de00ab2e62f
+            Text "Ready to explore" [text-slate-500 text-xs] #a8f424007b88
+          View [bg-slate-100 font-semibold items-center justify-center min-h-5 min-w-5 px-1.5 py-0.5 rounded-[10px] self-start text-[11px] text-slate-500] #84a118e5ceb2
+            Text "NEW" #c45215296bb1
+        View [bg-slate-50 flex-row gap-3 items-center min-h-12 p-2 rounded-xl] #c840119dc6c9
+          View [bg-rose-100 items-center justify-center rounded-lg size-10] #307ea60df791
+            Text "02" [font-semibold text-rose-700 text-xs] #5c973cfd8383
+          View [flex-1 gap-1 min-h-0 min-w-0] #99937d575c44
+            Text "Preview 02" [font-semibold text-slate-900 text-sm] #c61910f8ebde
+            Text "Ready to explore" [text-slate-500 text-xs] #a8f424007b88
+          View [bg-slate-100 font-semibold items-center justify-center min-h-5 min-w-5 px-1.5 py-0.5 rounded-[10px] self-start text-[11px] text-slate-500] #84a118e5ceb2
+            Text "NEW" #c45215296bb1
+        View [bg-slate-50 flex-row gap-3 items-center min-h-12 p-2 rounded-xl] #c840119dc6c9
+          View [bg-rose-100 items-center justify-center rounded-lg size-10] #307ea60df791
+            Text "03" [font-semibold text-rose-700 text-xs] #e42d7400b0b4
+          View [flex-1 gap-1 min-h-0 min-w-0] #99937d575c44
+            Text "Preview 03" [font-semibold text-slate-900 text-sm] #d9645dcd36cb
+            Text "Ready to explore" [text-slate-500 text-xs] #a8f424007b88
+          View [bg-slate-100 font-semibold items-center justify-center min-h-5 min-w-5 px-1.5 py-0.5 rounded-[10px] self-start text-[11px] text-slate-500] #84a118e5ceb2
+            Text "NEW" #c45215296bb1
+        View [bg-slate-50 flex-row gap-3 items-center min-h-12 p-2 rounded-xl] #c840119dc6c9
+          View [bg-rose-100 items-center justify-center rounded-lg size-10] #307ea60df791
+            Text "04" [font-semibold text-rose-700 text-xs] #feeeae0b9771
+          View [flex-1 gap-1 min-h-0 min-w-0] #99937d575c44
+            Text "Preview 04" [font-semibold text-slate-900 text-sm] #2da8fea651d1
+            Text "Ready to explore" [text-slate-500 text-xs] #a8f424007b88
+          View [bg-slate-100 font-semibold items-center justify-center min-h-5 min-w-5 px-1.5 py-0.5 rounded-[10px] self-start text-[11px] text-slate-500] #84a118e5ceb2
+            Text "NEW" #c45215296bb1
+        View [bg-slate-50 flex-row gap-3 items-center min-h-12 p-2 rounded-xl] #c840119dc6c9
+          View [bg-rose-100 items-center justify-center rounded-lg size-10] #307ea60df791
+            Text "05" [font-semibold text-rose-700 text-xs] #b91f7554ae34
+          View [flex-1 gap-1 min-h-0 min-w-0] #99937d575c44
+            Text "Preview 05" [font-semibold text-slate-900 text-sm] #557dc8df108c
+            Text "Ready to explore" [text-slate-500 text-xs] #a8f424007b88
+          View [bg-slate-100 font-semibold items-center justify-center min-h-5 min-w-5 px-1.5 py-0.5 rounded-[10px] self-start text-[11px] text-slate-500] #84a118e5ceb2
+            Text "NEW" #c45215296bb1
+        View [bg-slate-50 flex-row gap-3 items-center min-h-12 p-2 rounded-xl] #c840119dc6c9
+          View [bg-rose-100 items-center justify-center rounded-lg size-10] #307ea60df791
+            Text "06" [font-semibold text-rose-700 text-xs] #cca233129942
+          View [flex-1 gap-1 min-h-0 min-w-0] #99937d575c44
+            Text "Preview 06" [font-semibold text-slate-900 text-sm] #e93bf6305e9a
+            Text "Ready to explore" [text-slate-500 text-xs] #a8f424007b88
+          View [bg-slate-100 font-semibold items-center justify-center min-h-5 min-w-5 px-1.5 py-0.5 rounded-[10px] self-start text-[11px] text-slate-500] #84a118e5ceb2
+            Text "NEW" #c45215296bb1
+        View [bg-slate-50 flex-row gap-3 items-center min-h-12 p-2 rounded-xl] #c840119dc6c9
+          View [bg-rose-100 items-center justify-center rounded-lg size-10] #307ea60df791
+            Text "07" [font-semibold text-rose-700 text-xs] #f4294cb99e25
+          View [flex-1 gap-1 min-h-0 min-w-0] #99937d575c44
+            Text "Preview 07" [font-semibold text-slate-900 text-sm] #682d21cbcdd4
+            Text "Ready to explore" [text-slate-500 text-xs] #a8f424007b88
+          View [bg-slate-100 font-semibold items-center justify-center min-h-5 min-w-5 px-1.5 py-0.5 rounded-[10px] self-start text-[11px] text-slate-500] #84a118e5ceb2
+            Text "NEW" #c45215296bb1
+        View [bg-slate-50 flex-row gap-3 items-center min-h-12 p-2 rounded-xl] #c840119dc6c9
+          View [bg-rose-100 items-center justify-center rounded-lg size-10] #307ea60df791
+            Text "08" [font-semibold text-rose-700 text-xs] #72ecfa5512bb
+          View [flex-1 gap-1 min-h-0 min-w-0] #99937d575c44
+            Text "Preview 08" [font-semibold text-slate-900 text-sm] #9d4b1e2030bc
+            Text "Ready to explore" [text-slate-500 text-xs] #a8f424007b88
+          View [bg-slate-100 font-semibold items-center justify-center min-h-5 min-w-5 px-1.5 py-0.5 rounded-[10px] self-start text-[11px] text-slate-500] #84a118e5ceb2
+            Text "NEW" #c45215296bb1
+        View [bg-slate-50 flex-row gap-3 items-center min-h-12 p-2 rounded-xl] #c840119dc6c9
+          View [bg-rose-100 items-center justify-center rounded-lg size-10] #307ea60df791
+            Text "09" [font-semibold text-rose-700 text-xs] #87ccf184701b
+          View [flex-1 gap-1 min-h-0 min-w-0] #99937d575c44
+            Text "Preview 09" [font-semibold text-slate-900 text-sm] #58d9872def3b
+            Text "Ready to explore" [text-slate-500 text-xs] #a8f424007b88
+          View [bg-slate-100 font-semibold items-center justify-center min-h-5 min-w-5 px-1.5 py-0.5 rounded-[10px] self-start text-[11px] text-slate-500] #84a118e5ceb2
+            Text "NEW" #c45215296bb1
+        View [bg-slate-50 flex-row gap-3 items-center min-h-12 p-2 rounded-xl] #c840119dc6c9
+          View [bg-rose-100 items-center justify-center rounded-lg size-10] #307ea60df791
+            Text "10" [font-semibold text-rose-700 text-xs] #54e9938015fc
+          View [flex-1 gap-1 min-h-0 min-w-0] #99937d575c44
+            Text "Preview 10" [font-semibold text-slate-900 text-sm] #76272b771dff
+            Text "Ready to explore" [text-slate-500 text-xs] #a8f424007b88
+          View [bg-slate-100 font-semibold items-center justify-center min-h-5 min-w-5 px-1.5 py-0.5 rounded-[10px] self-start text-[11px] text-slate-500] #84a118e5ceb2
+            Text "NEW" #c45215296bb1
+        View [bg-slate-50 flex-row gap-3 items-center min-h-12 p-2 rounded-xl] #c840119dc6c9
+          View [bg-rose-100 items-center justify-center rounded-lg size-10] #307ea60df791
+            Text "11" [font-semibold text-rose-700 text-xs] #1617dd70afd6
+          View [flex-1 gap-1 min-h-0 min-w-0] #99937d575c44
+            Text "Preview 11" [font-semibold text-slate-900 text-sm] #2f8bb20835e0
+            Text "Ready to explore" [text-slate-500 text-xs] #a8f424007b88
+          View [bg-slate-100 font-semibold items-center justify-center min-h-5 min-w-5 px-1.5 py-0.5 rounded-[10px] self-start text-[11px] text-slate-500] #84a118e5ceb2
+            Text "NEW" #c45215296bb1
+        View [bg-slate-50 flex-row gap-3 items-center min-h-12 p-2 rounded-xl] #c840119dc6c9
+          View [bg-rose-100 items-center justify-center rounded-lg size-10] #307ea60df791
+            Text "12" [font-semibold text-rose-700 text-xs] #a515256b4d51
+          View [flex-1 gap-1 min-h-0 min-w-0] #99937d575c44
+            Text "Preview 12" [font-semibold text-slate-900 text-sm] #f2ebe962aff1
+            Text "Ready to explore" [text-slate-500 text-xs] #a8f424007b88
+          View [bg-slate-100 font-semibold items-center justify-center min-h-5 min-w-5 px-1.5 py-0.5 rounded-[10px] self-start text-[11px] text-slate-500] #84a118e5ceb2
+            Text "NEW" #c45215296bb1
+  View [flex-row flex-wrap gap-3 items-center justify-between pb-safe-offset-3 pt-3 px-6] #c75a99423a7a
+    Text "Primitives first. Helpers optional." [text-slate-500 text-xs] #4a9f7cb6f6ee
+    Text "Native + Web" [font-semibold text-indigo-600 text-xs] #3fb8ab0ed784
