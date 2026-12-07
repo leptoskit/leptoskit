@@ -33,8 +33,8 @@ use crate::auth::Caller;
 use crate::auth::extract_bearer;
 use crate::auth::format_www_authenticate;
 use crate::dispatch::DispatchOutcome;
-use crate::error::McpError;
 use crate::dispatch::RequestMeta;
+use crate::error::McpError;
 use crate::protocol::PROTOCOL_VERSION_LATEST;
 use crate::server::Server;
 
@@ -609,7 +609,11 @@ fn verifier_unavailable_response() -> Response {
 		.into_response()
 }
 
-fn challenge_response(error: Option<&str>, metadata_url: Option<&str>, description: &str) -> Response {
+fn challenge_response(
+	error: Option<&str>,
+	metadata_url: Option<&str>,
+	description: &str,
+) -> Response {
 	let challenge = format_www_authenticate(error, None, metadata_url);
 	(
 		StatusCode::UNAUTHORIZED,

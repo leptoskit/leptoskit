@@ -108,7 +108,9 @@ async fn extensions_reach_tools() {
 #[tokio::test]
 async fn extensions_stay_out_of_debug_and_equality() {
 	let plain = Caller::with_scopes("grant:1", ["demo:read"]);
-	let extended = plain.clone().with_extension(Upstream("secret-token".to_owned()));
+	let extended = plain
+		.clone()
+		.with_extension(Upstream("secret-token".to_owned()));
 	assert_eq!(plain, extended);
 	let debug = format!("{extended:?}");
 	assert!(!debug.contains("secret-token"));
@@ -119,7 +121,9 @@ async fn extensions_stay_out_of_debug_and_equality() {
 async fn missing_token_gets_a_plain_challenge() {
 	let response = server().router().oneshot(call(None)).await.unwrap();
 	assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-	let challenge = response.headers()[header::WWW_AUTHENTICATE].to_str().unwrap();
+	let challenge = response.headers()[header::WWW_AUTHENTICATE]
+		.to_str()
+		.unwrap();
 	assert_eq!(
 		challenge,
 		"Bearer resource_metadata=\"https://auth.example/.well-known/oauth-protected-resource/mcp\""
@@ -128,16 +132,26 @@ async fn missing_token_gets_a_plain_challenge() {
 
 #[tokio::test]
 async fn refused_token_gets_invalid_token() {
-	let response = server().router().oneshot(call(Some("stolen"))).await.unwrap();
+	let response = server()
+		.router()
+		.oneshot(call(Some("stolen")))
+		.await
+		.unwrap();
 	assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-	let challenge = response.headers()[header::WWW_AUTHENTICATE].to_str().unwrap();
+	let challenge = response.headers()[header::WWW_AUTHENTICATE]
+		.to_str()
+		.unwrap();
 	assert!(challenge.starts_with("Bearer error=\"invalid_token\""));
 	assert!(challenge.contains("https://auth.example/"));
 }
 
 #[tokio::test]
 async fn verifier_outage_is_retryable() {
-	let response = server().router().oneshot(call(Some("outage"))).await.unwrap();
+	let response = server()
+		.router()
+		.oneshot(call(Some("outage")))
+		.await
+		.unwrap();
 	assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
 	assert_eq!(response.headers()[header::RETRY_AFTER], "5");
 	assert!(response.headers().get(header::WWW_AUTHENTICATE).is_none());
