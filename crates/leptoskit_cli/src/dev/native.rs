@@ -1106,7 +1106,7 @@ fn spawn_logged(mut command: Command, platform: Platform) -> Result<Child> {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	#[cfg(unix)]
+	#[cfg(target_os = "linux")]
 	use std::net::SocketAddr;
 
 	fn enabled(platforms: &[Platform]) -> LeptoskitConfig {
@@ -2241,7 +2241,10 @@ esac"#,
 	/// Loopback is the default: the server answers 127.0.0.1 and refuses a
 	/// second loopback address, which only a wildcard bind serves. Opting in
 	/// exposes it, and the token then gates every request.
-	#[cfg(unix)]
+	///
+	/// Linux only: Linux routes all of 127.0.0.0/8 to loopback, but macOS
+	/// configures only 127.0.0.1, so there no bind answers 127.0.0.2.
+	#[cfg(target_os = "linux")]
 	#[test]
 	fn guests_bind_loopback_until_exposed() {
 		let dir = tempfile::tempdir().unwrap();
@@ -2285,7 +2288,7 @@ esac"#,
 	}
 
 	/// Whether a TCP connection to `address` is accepted.
-	#[cfg(unix)]
+	#[cfg(target_os = "linux")]
 	fn reachable(address: SocketAddr) -> bool {
 		std::net::TcpStream::connect_timeout(&address, Duration::from_secs(2)).is_ok()
 	}
