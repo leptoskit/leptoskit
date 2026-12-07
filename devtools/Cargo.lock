@@ -2605,6 +2605,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "leptoskit_trace"
+version = "0.4.0"
+dependencies = [
+ "base64 0.22.1",
+ "flate2",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror",
+]
+
+[[package]]
 name = "leptoskit_uikit"
 version = "0.4.0"
 dependencies = [
@@ -2642,6 +2655,7 @@ dependencies = [
  "leptoskit_log",
  "leptoskit_native",
  "leptoskit_rive",
+ "leptoskit_trace",
  "leptoskit_yoga",
  "log",
  "serde",
