@@ -28,6 +28,11 @@ cargo nextest run --locked --package leptoskit_rpc --all-features \
 cargo nextest run --locked -p leptoskit_rpc_codegen --features generators \
 	--test dart_presence --run-ignored all --no-tests=fail --test-threads=1
 
+# The Dart client's LKW v1 wire round trip. The other languages' run in the
+# workspace suite; Linux CI has no Dart SDK there, so this one runs here.
+cargo nextest run --locked --package leptoskit_rpc --all-features \
+	--test wire_interop --run-ignored only --no-tests=fail --test-threads=1
+
 # URL codecs must distinguish absence, null and empty collections just as
 # the server does. This also executes the generated packages, not snippets.
 cargo nextest run --locked -p leptoskit_rpc_codegen --features generators \

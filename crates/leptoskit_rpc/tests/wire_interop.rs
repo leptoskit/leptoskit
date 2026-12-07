@@ -758,6 +758,7 @@ Uri liveUrl(String? serverUrl, String livePath) => Uri.parse('${serverUrl ?? ''}
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs dart; run with --run-ignored all"]
 async fn dart_sdk_wire_interop() {
 	let addr = start_server().await;
 	let dir = tempfile::Builder::new()
