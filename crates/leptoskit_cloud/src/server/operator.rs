@@ -36,6 +36,7 @@ use crate::tables::Placement;
 use crate::tables::Worker;
 use crate::workers::JobKind;
 use crate::workers::JobOutcome;
+use crate::workers::MAX_PAIRING_USES;
 use crate::workers::PAIRING_CODE_LEN;
 use crate::workers::PAIRING_CODE_PREFIX;
 use crate::workers::PAIRING_MINUTES;
@@ -575,11 +576,13 @@ pub(crate) async fn issue_pairing(
 	role: WorkerRole,
 	organization: Option<String>,
 	cluster: Option<String>,
+	uses: Option<u32>,
 ) -> rpc::Result<IssuedPairing> {
 	cx.mutate(IssuePairing {
 		role,
 		organization,
 		cluster,
+		uses,
 	})
 	.await
 }
@@ -591,6 +594,7 @@ struct IssuePairing {
 	role: WorkerRole,
 	organization: Option<String>,
 	cluster: Option<String>,
+	uses: Option<u32>,
 }
 
 impl rpc::Operation for IssuePairing {
@@ -638,6 +642,20 @@ async fn issue(cx: &rpc::MutationCx, args: IssuePairing) -> rpc::Result<IssuedPa
 		}
 	}
 
+	// One worker per code, except a sharded notifications hub's: every shard
+	// pairs itself with the cluster's one code, so its operator asks for as
+	// many uses as the cluster runs shards.
+	let uses = match (args.role, args.uses) {
+		(_, None | Some(1)) => 1,
+		(WorkerRole::Notifications, Some(uses @ 2..=MAX_PAIRING_USES)) => uses,
+		_ => {
+			return Err(rpc::Error::invalid(format!(
+				"invalid_pairing: `uses` pairs one worker per notifications hub shard, between 1 \
+				 and {MAX_PAIRING_USES}"
+			)));
+		}
+	};
+
 	let organization = match &args.organization {
 		Some(slug) => Some(Org::by_slug(cx.tx(), slug.as_str()).await?.ok_or_else(|| {
 			rpc::Error::not_found(format!(
@@ -673,6 +691,7 @@ async fn issue(cx: &rpc::MutationCx, args: IssuePairing) -> rpc::Result<IssuedPa
 		cluster_id: cluster.as_ref().map(|row| row.id),
 		expires_at,
 		used_at: None,
+		uses_left: i64::from(uses),
 	}
 	.insert(cx.tx())
 	.await?;
@@ -683,12 +702,17 @@ async fn issue(cx: &rpc::MutationCx, args: IssuePairing) -> rpc::Result<IssuedPa
 		organization.as_ref().map(|row| row.id),
 		None,
 		Some(format!(
-			"{} worker{}",
+			"{} worker{}{}",
 			args.role,
 			cluster
 				.as_ref()
 				.map(|row| format!(" for {}", row.name))
-				.unwrap_or_default()
+				.unwrap_or_default(),
+			if uses == 1 {
+				String::new()
+			} else {
+				format!(", pairing {uses} workers")
+			}
 		)),
 		&client(cx.context()),
 	)

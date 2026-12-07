@@ -787,6 +787,96 @@ fn without_a_notifications_image_there_is_no_hub() {
 	assert!(addons::generate(&config).is_err());
 }
 
+/// A sharded hub is one independently pairing state per replica, so the code
+/// it is rendered with must pair once per shard: `uses` names the shard
+/// count, and each pod derives its shard from its `StatefulSet` ordinal. An
+/// unsharded hub is one state, and its code pairs once.
+#[test]
+fn a_sharded_hub_gets_a_pairing_code_for_every_shard() {
+	let hub_pairing = |config: &PlatformConfig| {
+		let docs: Vec<Value> = addons::generate(config)
+			.unwrap()
+			.values()
+			.map(|content| serde_json::from_str(content).unwrap())
+			.collect();
+		let required = docs
+			.iter()
+			.find(|d| d["kind"] == "ConfigMap" && d["metadata"]["name"] == "required-secrets")
+			.expect("required-secrets");
+		let required: Value =
+			serde_json::from_str(required["data"]["requirements.json"].as_str().unwrap()).unwrap();
+		let entry = required
+			.as_array()
+			.unwrap()
+			.iter()
+			.find(|entry| {
+				entry["namespace"] == "leptoskit-notifications" && entry["name"] == "hub-pairing"
+			})
+			.expect("hub-pairing")
+			.clone();
+		let hub = docs
+			.iter()
+			.find(|d| {
+				(d["kind"] == "StatefulSet" || d["kind"] == "Deployment")
+					&& d["metadata"]["name"] == "hub"
+					&& d["metadata"]["namespace"] == "leptoskit-notifications"
+			})
+			.expect("hub")
+			.clone();
+		(entry, hub)
+	};
+
+	let mut config = PlatformConfig::parse(include_str!("../examples/full-stack.toml")).unwrap();
+	config.scaling.notifications_shards = Some(4);
+	let (entry, hub) = hub_pairing(&config);
+
+	// Four independently pairing states: one `StatefulSet` replica each,
+	// with its own state volume.
+	assert_eq!(hub["kind"], "StatefulSet");
+	assert_eq!(hub["spec"]["replicas"], 4);
+	let claims = hub["spec"]["volumeClaimTemplates"].as_array().unwrap();
+	assert_eq!(claims.len(), 1);
+	assert_eq!(claims[0]["metadata"]["name"], "state");
+
+	// Each pod derives its shard from its `StatefulSet` ordinal.
+	let env = hub["spec"]["template"]["spec"]["containers"][0]["env"]
+		.as_array()
+		.unwrap();
+	let pod_name = env
+		.iter()
+		.find(|e| e["name"] == "POD_NAME")
+		.expect("POD_NAME");
+	assert_eq!(
+		pod_name["valueFrom"]["fieldRef"]["fieldPath"],
+		"metadata.name"
+	);
+	assert!(env.iter().any(|e| {
+		e["name"] == "LEPTOSKIT_CLOUD_NOTIFICATIONS_SHARD_COUNT" && e["value"] == "4"
+	}));
+
+	// The one code pairs once per shard: as many uses as states.
+	assert_eq!(entry["uses"], 4);
+	assert!(
+		entry["purpose"]
+			.as_str()
+			.unwrap()
+			.contains("one worker per shard")
+	);
+	assert!(entry["source"].as_str().unwrap().contains("uses = 4"));
+
+	// An unsharded hub is one state, and its code pairs once, as before.
+	let unsharded = PlatformConfig::parse(include_str!("../examples/full-stack.toml")).unwrap();
+	let (entry, hub) = hub_pairing(&unsharded);
+	assert_eq!(hub["kind"], "Deployment");
+	assert_eq!(entry["uses"], 1);
+	assert!(
+		entry["purpose"]
+			.as_str()
+			.unwrap()
+			.starts_with("One-time pairing code")
+	);
+}
+
 #[test]
 fn every_control_plane_replica_runs_the_sweeper() {
 	// A Deployment hands its pod template's environment to every replica, so

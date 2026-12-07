@@ -192,7 +192,7 @@ async fn pair_worker(cx: &rpc::MutationCx, args: PairWorker) -> rpc::Result<Pair
 		.filter(|pairing| pairing.code_hash.eq(hash.clone()))
 		.first(cx.tx())
 		.await?
-		.filter(|pairing| pairing.used_at.is_none() && pairing.expires_at > now)
+		.filter(|pairing| pairing.uses_left > 0 && pairing.expires_at > now)
 	else {
 		return Err(pairing_invalid());
 	};
@@ -225,7 +225,10 @@ async fn pair_worker(cx: &rpc::MutationCx, args: PairWorker) -> rpc::Result<Pair
 	}
 	.insert(cx.tx())
 	.await?;
-	pairing.used_at = Some(now);
+	if pairing.used_at.is_none() {
+		pairing.used_at = Some(now);
+	}
+	pairing.uses_left -= 1;
 	pairing.save(cx.tx()).await?;
 	audit::record_system(
 		cx.tx(),
@@ -1018,7 +1021,8 @@ pub(crate) async fn finish(
 			Some(JobOutcome::DestroyEnvironment(
 				DestroyOutcome::Failed { .. }
 			))
-		) && outcome == JobOutcome::DestroyEnvironment(DestroyOutcome::Destroyed);
+		)
+		&& outcome == JobOutcome::DestroyEnvironment(DestroyOutcome::Destroyed);
 
 	if let Some(recorded) = row.outcome.0.as_ref().filter(|_| !retried_removal) {
 		return if *recorded == outcome {

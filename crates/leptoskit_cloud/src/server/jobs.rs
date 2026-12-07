@@ -982,6 +982,7 @@ mod tests {
 			cluster_id: None,
 			expires_at: now - PAIRING_RETENTION - chrono::TimeDelta::hours(1),
 			used_at: None,
+			uses_left: 1,
 		}
 		.insert(&db)
 		.await
@@ -993,6 +994,7 @@ mod tests {
 			cluster_id: None,
 			expires_at: now - chrono::TimeDelta::hours(1),
 			used_at: None,
+			uses_left: 1,
 		}
 		.insert(&db)
 		.await
@@ -1004,6 +1006,7 @@ mod tests {
 			cluster_id: None,
 			expires_at: now + chrono::TimeDelta::minutes(10),
 			used_at: None,
+			uses_left: 1,
 		}
 		.insert(&db)
 		.await
