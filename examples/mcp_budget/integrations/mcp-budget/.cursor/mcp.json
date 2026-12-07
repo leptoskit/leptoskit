@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "mcp-budget": {
+      "url": "https://budget.example.com/mcp"
+    }
+  }
+}

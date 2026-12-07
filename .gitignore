@@ -34,6 +34,8 @@ devenv.local.nix
 .playwright-cli/
 .opencode/
 .cursor/
+# Generated MCP plugin bundles ship their Cursor config (`leptoskit mcp plugins`).
+!examples/mcp_budget/integrations/*/.cursor/
 .copilot/
 .codex/
 .gemini/
