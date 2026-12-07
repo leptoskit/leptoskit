@@ -1930,8 +1930,7 @@ mod tests {
 	fn stdio_answers_one_response_per_line_and_swallows_notifications() {
 		let input = "not json\n".to_owned()
 			+ r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#
-			+ "\n"
-			+ r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#
+			+ "\n" + r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#
 			+ "\n\n";
 		let mut output = Vec::new();
 		serve(std::io::Cursor::new(input), &mut output).unwrap();
