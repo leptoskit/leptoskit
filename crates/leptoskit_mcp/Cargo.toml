@@ -30,6 +30,7 @@ leptoskit_log = { workspace = true, optional = true }
 leptoskit_mcp_macros = { workspace = true, optional = true }
 leptoskit_reactive = { workspace = true, optional = true }
 leptoskit_rpc = { workspace = true }
+leptoskit_web = { workspace = true, optional = true, features = ["ssr"] }
 parking_lot = { workspace = true, optional = true }
 schemars = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
@@ -42,7 +43,6 @@ tokio-stream = { workspace = true, optional = true, features = ["sync"] }
 tower = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
-leptoskit_web = { workspace = true, optional = true, features = ["ssr"] }
 
 [dev-dependencies]
 axum = { workspace = true, features = ["tokio"] }

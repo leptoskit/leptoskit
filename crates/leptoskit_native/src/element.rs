@@ -1896,11 +1896,11 @@ impl Element {
 		self
 	}
 
-	/// Sets a `data-*` attribute the web renders on this element, for a
-	/// script that enhances server-rendered HTML. `name` is the part after
+	/// Sets a `data-*` attribute that server-rendered HTML carries on this
+	/// element, for a script that enhances it. `name` is the part after
 	/// `data-`: lowercase ASCII letters, digits, and `-`, not starting with
 	/// `lk-`, which leptoskit keeps for its own attributes. Other names are
-	/// ignored. Native backends ignore the attribute.
+	/// ignored. Native backends and the wasm client ignore the attribute.
 	#[must_use]
 	pub fn data(mut self, name: &str, value: impl Into<String>) -> Self {
 		let valid = !name.is_empty()

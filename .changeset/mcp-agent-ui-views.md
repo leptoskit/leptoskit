@@ -6,7 +6,7 @@
 "leptoskit": minor
 ---
 
-# Show agent interfaces inside Claude, ChatGPT, Gemini, and Grok
+# Show agent interfaces inside AI chat apps
 
 An agent connected over MCP can now show the person the same interfaces it writes in your app: figures, charts, and sliders that explore a what-if, drawn inside the conversation by any MCP Apps host.
 
@@ -15,4 +15,4 @@ An agent connected over MCP can now show the person the same interfaces it write
 - `DynamicTool::visibility(ToolVisibility::App)` sends `_meta.ui.visibility: ["app"]`, so hosts keep a tool that only a widget calls out of the model's list.
 - `format="money"` no longer assumes dollars: `<Stat>`, `<Chart>`, `<Slider>`, `<Stepper>`, `<Progress>` and `<DataTable>` take a `symbol` prop, such as `symbol="£"`, so a chart of pounds says so on its axis.
 - `AgentUi::set_input` sets an input variable as a control would, and `Value::to_json` writes a value as JSON.
-- Controls in agent documents name what they change in `data-agent-bind`, `data-agent-set`, `data-agent-to`, `data-agent-action`, and `data-agent-value`, which `Element::data` renders on the web. Native backends ignore these attributes.
+- Controls in agent documents name what they change in `data-agent-bind`, `data-agent-set`, `data-agent-to`, `data-agent-action`, and `data-agent-value`, which `Element::data` adds to server-rendered HTML. Native backends and the wasm client leave them out.
