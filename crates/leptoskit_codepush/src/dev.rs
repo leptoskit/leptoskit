@@ -23,7 +23,9 @@
 use std::time::Duration;
 
 /// How many random bytes a session token carries: 128 bits, enough that
-/// guessing one within a dev session is not feasible.
+/// guessing one within a dev session is not feasible. Only
+/// `fresh_token` reads it, and it isn't built for wasm.
+#[cfg(not(target_arch = "wasm32"))]
 const TOKEN_BYTES: usize = 16;
 
 /// The environment variable carrying the guest URL to an app `leptoskit dev`
