@@ -285,6 +285,7 @@ pub(crate) fn commit(state: &mut HostState) -> Result<(), HostTrap> {
 		state.pending = Some(PendingCommit::Patch(patches));
 		state.commits = state.commits.saturating_add(1);
 		state.clear_dirty();
+		crate::trace::on_commit(state, root)?;
 
 		return Ok(());
 	}
@@ -293,6 +294,7 @@ pub(crate) fn commit(state: &mut HostState) -> Result<(), HostTrap> {
 	state.pending = Some(pending);
 	state.commits = state.commits.saturating_add(1);
 	state.clear_dirty();
+	crate::trace::on_commit(state, root)?;
 	Ok(())
 }
 
