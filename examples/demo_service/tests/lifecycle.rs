@@ -883,8 +883,14 @@ fn a_failed_initialization_stays_unready_and_retries_in_a_fresh_image() {
 		server.alive(),
 		"the process keeps the fallback rather than exiting"
 	);
+	// The retry may be rebuilding right now: it removes the unpublished
+	// generation before making it again, so for a moment there may be no
+	// generation directory at all. None of those that exist is published.
+	let generations = root.join("gen");
 	assert!(
-		!generation_dir(&root).join("published").exists(),
+		generation_names(&root)
+			.iter()
+			.all(|name| !generations.join(name).join("published").exists()),
 		"nothing publishes during the failure"
 	);
 
