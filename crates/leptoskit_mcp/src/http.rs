@@ -33,6 +33,7 @@ use crate::auth::Caller;
 use crate::auth::extract_bearer;
 use crate::auth::format_www_authenticate;
 use crate::dispatch::DispatchOutcome;
+use crate::error::McpError;
 use crate::dispatch::RequestMeta;
 use crate::protocol::PROTOCOL_VERSION_LATEST;
 use crate::server::Server;
@@ -170,7 +171,7 @@ where
 						request.extensions_mut().insert(verified.to_delegation());
 					}
 					Ok(None) => {
-						let mut resp = unauthorized_response(
+						let mut resp = invalid_token_response(
 							metadata_url.as_deref(),
 							"invalid or revoked token",
 						);
@@ -526,7 +527,7 @@ async fn resolve_caller(
 	{
 		return match pat.verify(token).await {
 			Ok(Some(verified)) => Ok(verified.to_caller()),
-			Ok(None) => Err(Box::new(unauthorized_response(
+			Ok(None) => Err(Box::new(invalid_token_response(
 				metadata_url,
 				"invalid or revoked token",
 			))),
@@ -538,10 +539,15 @@ async fn resolve_caller(
 	if matches!(mode, McpAuthMode::Bearer)
 		&& let Some(verifier) = &server.inner.bearer_verifier
 	{
-		return verifier
-			.verify(token)
-			.await
-			.map_err(|_| Box::new(unauthorized_response(metadata_url, "invalid bearer token")));
+		// `Unauthorized` means the token itself was refused. Anything else means
+		// the verifier could not decide, such as an upstream outage, and must
+		// not make clients throw away a token that may still be good.
+		return verifier.verify(token).await.map_err(|error| match error {
+			McpError::Unauthorized(_) => {
+				Box::new(invalid_token_response(metadata_url, "invalid bearer token"))
+			}
+			_ => Box::new(verifier_unavailable_response()),
+		});
 	}
 
 	// 3. Direct OAuth 2.1 verification via `leptoskit_idp` (works even without `idp.layer()`).
@@ -560,7 +566,7 @@ async fn resolve_caller(
 				};
 				Ok(Caller::from_delegation(&delegation, AuthKind::OAuth))
 			}
-			Ok(None) => Err(Box::new(unauthorized_response(
+			Ok(None) => Err(Box::new(invalid_token_response(
 				metadata_url,
 				"invalid or expired token",
 			))),
@@ -574,8 +580,37 @@ async fn resolve_caller(
 	)))
 }
 
+/// A `401` for a request with no bearer token: the challenge carries no error
+/// code (RFC 6750 section 3.1).
 fn unauthorized_response(metadata_url: Option<&str>, description: &str) -> Response {
-	let challenge = format_www_authenticate(None, None, metadata_url);
+	challenge_response(None, metadata_url, description)
+}
+
+/// A `401` for a bearer token that was presented and refused, with
+/// `error="invalid_token"` so clients refresh or sign in again.
+fn invalid_token_response(metadata_url: Option<&str>, description: &str) -> Response {
+	challenge_response(Some("invalid_token"), metadata_url, description)
+}
+
+/// A `503` for a verifier that could not reach its source of truth: the token
+/// may be fine, so clients retry instead of discarding it.
+fn verifier_unavailable_response() -> Response {
+	(
+		StatusCode::SERVICE_UNAVAILABLE,
+		[
+			(header::RETRY_AFTER, "5".to_owned()),
+			(header::CACHE_CONTROL, "no-store".to_owned()),
+		],
+		Json(json!({
+			"error": "temporarily_unavailable",
+			"error_description": "the token could not be checked; retry shortly"
+		})),
+	)
+		.into_response()
+}
+
+fn challenge_response(error: Option<&str>, metadata_url: Option<&str>, description: &str) -> Response {
+	let challenge = format_www_authenticate(error, None, metadata_url);
 	(
 		StatusCode::UNAUTHORIZED,
 		[
@@ -591,6 +626,9 @@ fn unauthorized_response(metadata_url: Option<&str>, description: &str) -> Respo
 }
 
 fn resource_metadata_url(server: &Server, headers: &HeaderMap) -> Option<String> {
+	if let Some(url) = &server.inner.resource_metadata_url {
+		return Some(url.clone());
+	}
 	let origin = resolve_site_origin(server, headers)?;
 	Some(format!(
 		"{origin}/.well-known/oauth-protected-resource{}",
@@ -701,7 +739,7 @@ async fn handle_create_pat(
 			Json(created),
 		)
 			.into_response(),
-		Err(crate::error::McpError::InvalidParams(message)) => (
+		Err(McpError::InvalidParams(message)) => (
 			StatusCode::BAD_REQUEST,
 			Json(json!({ "error": "invalid_request", "error_description": message })),
 		)

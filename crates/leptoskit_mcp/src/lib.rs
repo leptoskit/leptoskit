@@ -70,6 +70,8 @@ pub use auth::BearerVerifier;
 #[cfg(feature = "server")]
 pub use auth::Caller;
 #[cfg(feature = "server")]
+pub use auth::CallerExtensions;
+#[cfg(feature = "server")]
 pub use context::PromptCx;
 #[cfg(feature = "server")]
 pub use context::ResourceCx;
