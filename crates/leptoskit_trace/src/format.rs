@@ -142,8 +142,13 @@ impl TapeEntry {
 ///
 /// Every export call into the guest and every host import that returns a value
 /// or writes guest memory corresponds to a variant here.
+///
+/// The trace enums are adjacently tagged (`{"kind": …, "data": {…}}`) rather
+/// than internally tagged. Serde buffers an internally tagged enum before
+/// decoding it, and with `serde_json`'s `arbitrary_precision` feature, which any
+/// app's dependency graph can turn on, buffered numbers no longer decode.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", content = "data", rename_all = "snake_case")]
 pub enum Input {
 	/// Wire feature bitmask offered via `leptoskit_wire_features`.
 	WireFeatures {
@@ -362,7 +367,7 @@ impl ObservationEntry {
 
 /// An observable output produced by the guest during execution.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", content = "data", rename_all = "snake_case")]
 pub enum Observation {
 	/// A render commit completed, with its commit counter and canonical tree digest.
 	Commit {
@@ -431,7 +436,7 @@ impl fmt::Display for PanicLocation {
 
 /// How the recorded session ended.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", content = "data", rename_all = "snake_case")]
 pub enum Outcome {
 	/// The guest trapped (including Rust panics and host-trap violations).
 	Trap {

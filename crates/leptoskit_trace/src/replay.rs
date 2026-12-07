@@ -7,7 +7,7 @@ use crate::Outcome;
 
 /// Result of replaying a [`Trace`](crate::Trace) against a guest module.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "status", rename_all = "snake_case")]
+#[serde(tag = "status", content = "detail", rename_all = "snake_case")]
 pub enum ReplayOutcome {
 	/// Replay reproduced the trace's failure at the recorded step.
 	Reproduced {
@@ -73,4 +73,40 @@ pub struct TreeSnapshot {
 	/// Root node of the committed tree, or `None` if nothing has committed yet.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub root: Option<TreeNode>,
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::GuestPanic;
+
+	#[test]
+	fn replay_outcomes_round_trip_through_json() {
+		let outcomes = [
+			ReplayOutcome::Reproduced {
+				step: 16,
+				outcome: Outcome::Trap {
+					step: 16,
+					message: "unreachable".to_owned(),
+					panic: Some(GuestPanic {
+						message: "boom".to_owned(),
+						location: None,
+					}),
+				},
+			},
+			ReplayOutcome::Diverged {
+				step: 3,
+				expected: "commit 1".to_owned(),
+				found: "commit 2".to_owned(),
+			},
+			ReplayOutcome::NotReproduced,
+		];
+		for outcome in outcomes {
+			let json = serde_json::to_string(&outcome).unwrap();
+			assert_eq!(
+				serde_json::from_str::<ReplayOutcome>(&json).unwrap(),
+				outcome
+			);
+		}
+	}
 }

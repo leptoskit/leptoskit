@@ -234,7 +234,7 @@ jobs:
           fi
           cargo test --locked --package leptoskit_bridge --no-default-features --test allocations
           cargo test --locked -p leptoskit_native --features guest,rive,serde_json/arbitrary_precision wire_tests
-          cargo test --locked -p leptoskit_wasm --features serde_json/arbitrary_precision
+          cargo test --locked -p leptoskit_trace -p leptoskit_wasm --features serde_json/arbitrary_precision
 
       - name: run compiled Wasm guests through the interpreter
         shell: bash
