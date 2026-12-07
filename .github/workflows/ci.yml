@@ -61,7 +61,7 @@ jobs:
     needs: gate
     if: ${{ !cancelled() && (needs.gate.result != 'success' || needs.gate.outputs.run-all == 'true' || fromJSON(needs.gate.outputs.decisions)['fmt']) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 25
     steps:
       - name: checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -146,16 +146,15 @@ jobs:
     with:
       revision: ${{ github.event.pull_request.head.sha }}
 
-  build:
-    name: clippy, build, and unit tests
+  clippy:
+    name: clippy
     needs: gate
-    if: ${{ !cancelled() && (needs.gate.result != 'success' || needs.gate.outputs.run-all == 'true' || fromJSON(needs.gate.outputs.decisions)['build']) }}
+    if: ${{ !cancelled() && (needs.gate.result != 'success' || needs.gate.outputs.run-all == 'true' || fromJSON(needs.gate.outputs.decisions)['clippy']) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 35
     env:
-      # Clippy and the unit tests share one target directory. Incremental
-      # compilation lets the tests reuse the dependencies clippy just built.
-      CARGO_INCREMENTAL: "1"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
       # Bindgen needs clang on PATH, but the C++ sources (Rive) must use g++.
       # An explicit target triple makes clang miss libstdc++ headers.
       CC: gcc
@@ -184,7 +183,7 @@ jobs:
       - name: cache rust artifacts
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          prefix-key: linux-build
+          prefix-key: linux-clippy
           cache-on-failure: false
 
       - name: build and clippy
@@ -194,6 +193,45 @@ jobs:
           # Default members are the crates. Clippy compiles those libraries and
           # binaries with every feature, and denies rustc, clippy, and cargo warnings.
           cargo clippy --locked --all-features --keep-going --config 'build.warnings="deny"'
+
+  unit-tests:
+    name: unit and core runtime tests
+    needs: gate
+    if: ${{ !cancelled() && (needs.gate.result != 'success' || needs.gate.outputs.run-all == 'true' || fromJSON(needs.gate.outputs.decisions)['unit-tests']) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CC: gcc
+      CXX: g++
+    steps:
+      - name: free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: install native libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libssl-dev cmake clang libclang-dev \
+            libgtk-4-dev libasound2-dev
+
+      - name: install rust
+        uses: ./.github/actions/rust
+
+      - name: cache rust artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: linux-unit-tests
+          cache-on-failure: false
 
       - name: unit and core runtime tests
         shell: bash
@@ -224,6 +262,44 @@ jobs:
       - name: check generated configuration schemas
         shell: bash
         run: cargo run --locked --package leptoskit_config --features schema --example schema -- --check
+
+  workspace-check:
+    name: workspace, lockfiles, and web builds
+    needs: gate
+    if: ${{ !cancelled() && (needs.gate.result != 'success' || needs.gate.outputs.run-all == 'true' || fromJSON(needs.gate.outputs.decisions)['workspace-check']) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CC: gcc
+      CXX: g++
+    steps:
+      - name: free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: install native libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libssl-dev cmake clang libclang-dev \
+            libgtk-4-dev libasound2-dev
+
+      - name: install rust
+        uses: ./.github/actions/rust
+
+      - name: cache rust artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: linux-workspace-check
+          cache-on-failure: false
 
       - name: check standalone lockfiles
         shell: bash
