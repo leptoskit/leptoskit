@@ -268,7 +268,8 @@ fn indexes_the_names_a_table_lists() {
 	);
 	assert!(
 		html.contains(
-			"<code data-long data-words>leptoskit_<wbr>platform_<wbr>harmonyos new</code>"
+			"<code data-long data-words>leptoskit_<wbr>platform_<wbr>harmonyos <span \
+			 class=\"lk-tok\">new</span></code>"
 		),
 		"{html}"
 	);
@@ -281,8 +282,12 @@ fn indexes_the_names_a_table_lists() {
 		"a path breaks after its slashes, never before its extension: {html}"
 	);
 	assert!(
-		html.contains("<code data-long data-words>leptoskit build --platform web</code>"),
-		"a flag's dashes never break: {html}"
+		html.contains(
+			"<code data-long data-words><span class=\"lk-tok\">leptoskit</span> <span \
+			 class=\"lk-tok\">build</span> <span class=\"lk-tok\">--platform</span> <span \
+			 class=\"lk-tok\">web</span></code>"
+		),
+		"each word of a command stays whole: {html}"
 	);
 	assert!(html.contains("<code>lk run</code>"), "{html}");
 }

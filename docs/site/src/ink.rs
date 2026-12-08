@@ -57,6 +57,7 @@ pub fn files() -> Vec<(String, Vec<u8>)> {
 			("circle", 120.0, 120.0),
 			("rule", 600.0, 12.0),
 			("edge", 12.0, 600.0),
+			("tile", 12.0, 600.0),
 			("underline", 200.0, 40.0),
 		] {
 			let mut pen = generator(variant * 101, FillStyle::None);
@@ -65,6 +66,9 @@ pub fn files() -> Vec<(String, Vec<u8>)> {
 				"circle" => pen.ellipse(60.0, 60.0, 112.0, 112.0),
 				"rule" => pen.line(4.0, 6.0, 596.0, 6.0),
 				"edge" => pen.line(6.0, 4.0, 6.0, 596.0),
+				// A vertical edge that repeats down a page of any length: it
+				// runs past both ends, so tiles meet without a gap.
+				"tile" => pen.line(6.0, -6.0, 6.0, 606.0),
 				"underline" => pen.curve(&[
 					Point::new(3.0, 28.0),
 					Point::new(70.0, 25.0),

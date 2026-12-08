@@ -20,7 +20,8 @@
 	font-display: swap;
 	unicode-range:
 		U+00A1-00B6,
-		U+00B8-0377,
+		U+00B8-00D6,
+		U+00D8-0377,
 		U+037A-037F,
 		U+0384-038A,
 		U+038C,
@@ -98,6 +99,7 @@
 		U+0020-007E,
 		U+00A0,
 		U+00B7,
+		U+00D7,
 		U+2013-2014,
 		U+2018-201D,
 		U+2022,
@@ -113,7 +115,8 @@
 	font-display: swap;
 	unicode-range:
 		U+00A1-00B6,
-		U+00B8-017E,
+		U+00B8-00D6,
+		U+00D8-017E,
 		U+018F,
 		U+0192,
 		U+019D,
@@ -221,9 +224,9 @@
 		U+2264-2265,
 		U+25A0-25A1,
 		U+25B2-25B3,
-		U+25B6-25B7,
+		U+25B7,
 		U+25BC-25BD,
-		U+25C0-25C1,
+		U+25C1,
 		U+25C6-25C7,
 		U+25CA,
 		U+2610-2611,
@@ -247,12 +250,15 @@
 		U+0020-007E,
 		U+00A0,
 		U+00B7,
+		U+00D7,
 		U+2013-2014,
 		U+2018-201A,
 		U+201C-201D,
 		U+2022,
 		U+2026,
-		U+2190-2199;
+		U+2190-2199,
+		U+25B6,
+		U+25C0;
 }
 
 @font-face {
@@ -421,6 +427,22 @@
 	color-scheme: light;
 }
 
+/* Plain lettering, chosen with the header's Aa button: text in the system's
+ * face for long reading. Headings, the sidebar's lettering and the drawn
+ * frames stay as they are. */
+:root:root[data-lettering="plain"] {
+	--lk-font-body: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+	--lk-font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+
+.lk-lettering {
+	font: 400 1.1rem/1 var(--lk-font-body);
+}
+
+.lk-lettering[aria-pressed="true"] {
+	background: color-mix(in srgb, var(--sk-sun) 45%, transparent);
+}
+
 @media (prefers-color-scheme: dark) {
 	:root:not([data-theme="light"]) {
 		--sk-paper: #1b1720;
@@ -449,7 +471,7 @@
 		--sk-tok-c: #8f8494;
 		--sk-tok-a: #f09bbb;
 		--lk-code-bg: #141017;
-		--sk-hatch-tone: color-mix(in srgb, var(--sk-sun) 30%, transparent);
+		--sk-hatch-tone: color-mix(in srgb, var(--sk-sun) 50%, transparent);
 		--sk-marker-opacity: 0.5;
 		--sk-active-wash: var(--sk-paper-3);
 		--sk-strong-ink: inherit;
@@ -487,7 +509,7 @@
 	--sk-tok-c: #8f8494;
 	--sk-tok-a: #f09bbb;
 	--lk-code-bg: #141017;
-	--sk-hatch-tone: color-mix(in srgb, var(--sk-sun) 30%, transparent);
+	--sk-hatch-tone: color-mix(in srgb, var(--sk-sun) 50%, transparent);
 	--sk-marker-opacity: 0.5;
 	--sk-active-wash: var(--sk-paper-3);
 	--sk-strong-ink: inherit;
@@ -713,13 +735,18 @@ kbd {
 }
 
 /* A hand-ruled margin between the chapters and the page. */
+/* The line between the sidebar and the page repeats a drawn tile down the
+ * page instead of stretching one drawing, so it starts at the same height and
+ * wobbles the same way on a page of any length. */
 .lk-main::before {
-	--sk-mask: url("../_leptoskit/generated/edge-2.svg");
+	--sk-mask: url("../_leptoskit/generated/tile-2.svg");
 	--sk-ink-tone: var(--sk-rule);
 	top: 0;
 	left: -1.9rem;
 	bottom: 2rem;
 	width: 12px;
+	-webkit-mask: var(--sk-mask) top / 12px 600px repeat-y;
+	mask: var(--sk-mask) top / 12px 600px repeat-y;
 }
 
 .lk-sidebar ul ul {
@@ -799,6 +826,9 @@ kbd {
 	position: relative;
 	border-left: 0;
 	color: var(--sk-quiet);
+	/* A heading made of one long name wraps rather than running past the
+	 * column. */
+	overflow-wrap: anywhere;
 }
 
 .lk-toc a[aria-current="true"] {
@@ -953,6 +983,13 @@ kbd {
 }
 
 /* Code --------------------------------------------------------------------- */
+
+/* A zero with a dot, so `127.0.0.1` never reads as a capital O. */
+code,
+pre,
+kbd {
+	font-feature-settings: "zero";
+}
 
 :not(pre) > code {
 	border-radius: var(--sk-wobbly-small);
@@ -1345,6 +1382,7 @@ a.lk-card:nth-child(2n):hover {
 
 a.lk-card .lk-card-title::after {
 	content: "\00a0→";
+	content: "\00a0→" / "";
 	color: var(--sk-coral);
 }
 
@@ -1388,8 +1426,23 @@ a.lk-card .lk-card-title::after {
 
 .lk-edit {
 	position: relative;
+	min-height: 1.5rem;
 	color: var(--sk-quiet);
 	text-decoration: none;
+}
+
+/* Finger-sized targets for the page's small actions on a touch screen. */
+@media (pointer: coarse) {
+	.lk-edit,
+	.lk-copy-md {
+		display: inline-flex;
+		align-items: center;
+		min-height: 2.5rem;
+	}
+
+	.lk-copy {
+		min-height: 2.5rem;
+	}
 }
 
 .lk-edit:hover::after {
@@ -1441,9 +1494,13 @@ a.lk-card .lk-card-title::after {
 
 /* Search ------------------------------------------------------------------- */
 
+/* Room inside the drawn edge, so the field and results never touch it
+ * (written with the element so it outranks the base stylesheet's 0). */
+dialog.lk-search {
+	padding: 0.75rem 0.9rem 0.6rem;
+}
+
 .lk-search {
-	/* Room inside the drawn edge, so the field and results never touch it. */
-	padding: 0.6rem;
 	border: 0;
 	border-radius: 0;
 	background: var(--sk-paper);
@@ -1480,6 +1537,30 @@ a.lk-card .lk-card-title::after {
 .lk-search-field {
 	position: relative;
 	border-bottom: 0;
+}
+
+/* Focus shows on the drawn rule itself, not as a crisp line across it. */
+.lk-search-field:focus-within {
+	box-shadow: none;
+}
+
+.lk-search-field:focus-within::after {
+	--sk-ink-tone: var(--sk-coral);
+}
+
+.lk-search-results {
+	margin-bottom: 0.4rem;
+}
+
+/* On a phone a one-line snippet cuts off the very words it matched. */
+@media (max-width: 40rem) {
+	.lk-result-text {
+		display: -webkit-box;
+		white-space: normal;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+	}
 }
 
 .lk-search-field::after {
@@ -1633,6 +1714,12 @@ a.lk-card .lk-card-title::after {
 /* Narrow screens ----------------------------------------------------------- */
 
 @media (max-width: 54rem) {
+	/* A phone keeps the header and the contents bar that stick under it to
+	 * about 100px, an eighth of its screen. */
+	:root:root {
+		--lk-header: 3.6rem;
+	}
+
 	body {
 		font-size: 1.05rem;
 	}
@@ -1774,6 +1861,22 @@ a.lk-card .lk-card-title::after {
 
 .lk-article .lk-table td code:not([data-long], [data-words]) {
 	white-space: nowrap;
+}
+
+/* Five columns share the prose column: a smaller size and tighter cells let
+ * them fit, and a column of plain words never narrows to a word a line. */
+@media (min-width: 40.01rem) {
+	.lk-table:has(th:nth-child(5)) table {
+		font-size: 0.88rem;
+	}
+
+	.lk-table:has(th:nth-child(5)) :is(th, td) {
+		padding-inline: 0.5rem;
+	}
+
+	.lk-table:has(th:nth-child(5)) td:not(:has(code)) {
+		min-width: 8rem;
+	}
 }
 
 .lk-table[data-overflow] .lk-table-scroll {

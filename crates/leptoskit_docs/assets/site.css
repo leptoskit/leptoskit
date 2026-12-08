@@ -300,6 +300,22 @@ img {
 	color: var(--lk-heading);
 }
 
+.lk-lettering {
+	font: 600 0.95rem/1 var(--lk-font-body);
+}
+
+.lk-lettering[aria-pressed="true"] {
+	background: var(--lk-surface-strong);
+	color: var(--lk-heading);
+}
+
+/* Plain lettering: the text in the system's face; headings keep the site's
+ * display face. */
+:root[data-lettering="plain"] {
+	--lk-font-body: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+	--lk-font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+
 .lk-menu {
 	display: none;
 	margin-left: -0.5rem;
@@ -684,6 +700,12 @@ code {
 	background: var(--lk-inline-code-bg);
 	color: var(--lk-inline-code);
 	overflow-wrap: anywhere;
+}
+
+/* A word of a command (`--platform`) stays whole; the command wraps at its
+ * spaces. */
+.lk-tok {
+	white-space: nowrap;
 }
 
 a > code {
@@ -1127,6 +1149,8 @@ a.lk-card:hover {
 
 a.lk-card .lk-card-title::after {
 	content: " →";
+	/* Decoration: a screen reader reads the title alone. */
+	content: " →" / "";
 	color: var(--lk-ember-warm);
 	transition: margin 0.25s var(--lk-ease);
 }
@@ -1274,6 +1298,7 @@ a.lk-card:hover .lk-card-title::after {
 
 .lk-breadcrumb li + li::before {
 	content: "/";
+	content: "/" / "";
 	margin-right: 0.3rem;
 	opacity: 0.5;
 }

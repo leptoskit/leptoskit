@@ -20,7 +20,7 @@ expression: "snapshot(include_str!(\"fixtures/render/components.md\"), &Componen
 </div>
 <div class="lk-steps">
 <h3 id="install-the-cli">Install the CLI<a href="#install-the-cli" aria-hidden="true" tabindex="-1" class="lk-anchor">#</a></h3>
-<p>Run <code data-words>cargo install leptoskit_cli</code>.</p>
+<p>Run <code data-words><span class="lk-tok">cargo</span> <span class="lk-tok">install</span> <span class="lk-tok">leptoskit_cli</span></code>.</p>
 <h3 id="create-a-project">Create a project<a href="#create-a-project" aria-hidden="true" tabindex="-1" class="lk-anchor">#</a></h3>
 <p>Run <code>lk new my_app</code>.</p>
 </div>

@@ -1,6 +1,7 @@
 // The page's motion is CSS that leptoskit's renderer writes; this module
 // only defers the live example, without waiting for the Wasm client, and
-// runs the header's theme button. Without JavaScript the static example
+// runs the header's theme button, the install command's copy button and the
+// phone's row of platforms. Without JavaScript the static example
 // stays readable and the page follows the system's theme.
 
 // Theme ---------------------------------------------------------------------
@@ -31,6 +32,77 @@ if (themeButton) {
 			// Without storage the choice lasts until the page is left.
 		}
 		label();
+	});
+}
+
+// Install command -------------------------------------------------------------
+// Copies the hero's command and says so, aloud too, like the docs' code.
+const copyButton = document.getElementById("hero-install-copy");
+const command = document.getElementById("hero-install-command");
+
+if (copyButton && command) {
+	const status = Object.assign(document.createElement("span"), {
+		id: "hero-install-status",
+	});
+	status.setAttribute("role", "status");
+	copyButton.after(status);
+	copyButton.addEventListener("click", async () => {
+		try {
+			await navigator.clipboard.writeText(command.textContent.trim());
+		} catch {
+			return;
+		}
+		copyButton.textContent = "Copied";
+		status.textContent = "Copied the install command";
+		setTimeout(() => {
+			copyButton.textContent = "Copy";
+			status.textContent = "";
+		}, 2000);
+	});
+}
+
+// Platforms on a phone --------------------------------------------------------
+// There the stage's scenes sit in a row that swipes (landing.css). The
+// platform names under it jump along the row, and the one in view is marked.
+const scenes = document.getElementById("scenes");
+const row = matchMedia("(max-width: 700px)");
+
+if (scenes) {
+	const links = [...document.querySelectorAll('#ticker > a[href^="#on-"]')];
+	const sceneOf = (link) =>
+		document.getElementById(`scene-${link.getAttribute("href").slice(4)}`);
+	const still = matchMedia("(prefers-reduced-motion: reduce)");
+
+	for (const link of links) {
+		link.addEventListener("click", (event) => {
+			const scene = sceneOf(link);
+			if (!row.matches || !scene) return;
+			event.preventDefault();
+			scenes.scrollTo({
+				left: scene.offsetLeft - scenes.firstElementChild.offsetLeft,
+				behavior: still.matches ? "auto" : "smooth",
+			});
+		});
+	}
+
+	const mark = (scene) => {
+		for (const link of links) {
+			if (sceneOf(link) === scene) link.setAttribute("aria-current", "true");
+			else link.removeAttribute("aria-current");
+		}
+	};
+	const watcher = new IntersectionObserver(
+		(entries) => {
+			if (!row.matches) return;
+			for (const entry of entries) {
+				if (entry.isIntersecting) mark(entry.target);
+			}
+		},
+		{ root: scenes, threshold: 0.6 },
+	);
+	for (const scene of scenes.children) watcher.observe(scene);
+	row.addEventListener("change", () => {
+		if (!row.matches) mark(null);
 	});
 }
 

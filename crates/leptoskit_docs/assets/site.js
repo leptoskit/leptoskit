@@ -55,6 +55,27 @@
 		});
 	}
 
+	// Lettering: the drawn face, or the system's plain one for long reading.
+	const letteringButton = document.querySelector("[data-lk-lettering]");
+	if (letteringButton) {
+		const pressed = () =>
+			letteringButton.setAttribute(
+				"aria-pressed",
+				String(html.dataset.lettering === "plain"),
+			);
+		pressed();
+		letteringButton.addEventListener("click", () => {
+			if (html.dataset.lettering === "plain") {
+				delete html.dataset.lettering;
+				save("lk-lettering", "drawn");
+			} else {
+				html.dataset.lettering = "plain";
+				save("lk-lettering", "plain");
+			}
+			pressed();
+		});
+	}
+
 	// One polite live region announces copies and search counts.
 	const status = document.querySelector("[data-lk-search-status]") ||
 		document.body.appendChild(
@@ -716,9 +737,11 @@
 					const badge = `<span class="lk-result-badge">${
 						escape(sectionFor(entry.url))
 					}</span>`;
+					// A component or term found in a section is named with its
+					// page, which says where it is better than the section does.
 					const title = named
 						? `${badge}${mark(named, terms)} <span class="lk-result-page">· ${
-							escape(entry.heading || entry.page)
+							escape(entry.page)
 						}</span>`
 						: entry.heading
 						? `${badge}${

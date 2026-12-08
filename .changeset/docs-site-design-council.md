@@ -10,7 +10,7 @@ A design review of the leptoskit website and docs led to these changes in the ge
 - Code block heads (language or title, and the Copy button) and the narrow-screen "On this page" box now come with the page instead of being added by script, so nothing moves while a page loads. The Copy button stays hidden until the script finds a clipboard.
 - Each table cell carries its column heading in `data-label`. On a phone, a table of three or more columns becomes one card per row.
 - Tables are wrapped in `div.lk-table > div.lk-table-scroll`, so a wide table scrolls inside its frame instead of the frame scrolling with it.
-- Long inline code (and any code in a table) gets `<wbr>` break points before a method's `.` (not a file extension), after `::`, `,`, `/` and `|`, after the `-` of a hyphenated word (not `--flag`), and after `_` between long words of a long name. A call keeps its `(`. Inline code over 20 characters with a space in it carries `data-words` and may wrap there.
+- Long inline code (and any code in a table) gets `<wbr>` break points before a method's `.` (not a file extension), after `::`, `,`, `/` and `|`, after the `-` of a hyphenated word (not `--flag`), and after `_` between long words of a long name. A call keeps its `(`. Inline code over 20 characters with a space in it carries `data-words` and wraps only at its spaces: each word is an `lk-tok` span that never breaks, so a flag such as `--platform` (or `--allow-destructive`) stays whole.
 - Each sidebar part names the list under it (`aria-labelledby`), and `<main>` takes focus from the skip link.
 - Search suggests the nearest spelling when nothing matches ("tabel" shows results for "table"), and its excerpts start and end on whole words.
 - Callouts are `<div role="note">` instead of `<aside>`, so they no longer add complementary landmarks.
@@ -19,3 +19,6 @@ A design review of the leptoskit website and docs led to these changes in the ge
 - Search is a labelled combobox whose results are announced, the theme button names the theme it switches to, and the chapter drawer keeps focus inside while it is open.
 - The sidebar scrolls only itself to the current chapter, never the page.
 - The lead paragraph style applies only to the paragraph right after the title.
+- The header has a "Plain lettering" toggle (`data-lk-lettering`, `aria-pressed`) that sets the text and code in system faces, saved as `lk-lettering` and applied before first paint by `theme.js` (`data-lettering="plain"` on `<html>`).
+- Search labels a component or term found in a section with its page, not the section.
+- The breadcrumb separator and a card title's arrow are skipped by screen readers.

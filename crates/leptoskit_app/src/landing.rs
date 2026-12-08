@@ -484,6 +484,13 @@ fn hero() -> Element {
 						.child(text("hero-install-prompt", "$").aria_hidden(true))
 						.child(
 							Text("cargo install leptoskit_cli --locked").id("hero-install-command"),
+						)
+						// landing.mjs copies the command and says so; without
+						// a script the button hides.
+						.child(
+							Button("Copy")
+								.id("hero-install-copy")
+								.accessibility_label("Copy the install command"),
 						),
 				)
 				.child(
@@ -779,14 +786,35 @@ fn studio() -> Element {
 		.child(intro(
 			"studio-intro",
 			"02 / NOW TRY THE REAL ONE",
-			"One component.\nNo illustration.",
-			"The card is the real thing: leptoskit's web renderer running the code beside it. \
+			"Not a mock-up.\nThe real thing.",
+			"The card is the real thing: leptoskit's web renderer running the code that comes with it. \
 			 Press its button and three elements answer together.",
 		))
 		.child(
 			View()
 				.id("studio-board")
 				.motion(arrive(Pose::new().y(80.0).scale(0.96), 0))
+				// The card comes first, in reading order and on screen, with the
+				// code that makes it beside or under it.
+				.child(
+					View()
+						.id("preview-panel")
+						.child(text(
+							"preview-caption",
+							"A REAL LEPTOSKIT COMPONENT · TRY IT",
+						))
+						// The static preview waits for the Wasm event handlers.
+						.child(
+							View()
+								.id("live-demo")
+								.child(demo(RwSignal::new(0)).enabled(false)),
+						)
+						.child(text(
+							"preview-note",
+							"This interactive browser example changes local state. Native builds \
+							 use the same builders with their platform's widgets.",
+						)),
+				)
 				.child(
 					View()
 						.id("source-panel")
@@ -814,25 +842,6 @@ fn studio() -> Element {
 							"/docs/guide/32-motion.html",
 						))
 						.child(link("edit-code", "Edit this code →", "/play/")),
-				)
-				.child(
-					View()
-						.id("preview-panel")
-						.child(text(
-							"preview-caption",
-							"A REAL LEPTOSKIT COMPONENT · TRY IT",
-						))
-						// The static preview waits for the Wasm event handlers.
-						.child(
-							View()
-								.id("live-demo")
-								.child(demo(RwSignal::new(0)).enabled(false)),
-						)
-						.child(text(
-							"preview-note",
-							"This interactive browser example changes local state. Native builds \
-							 use the same builders with their platform's widgets.",
-						)),
 				),
 		)
 }
@@ -1108,7 +1117,7 @@ fn cloud(mode: Mode) -> Element {
 
 	let (managed_label, note) = match mode {
 		Mode::Public => (
-			"OR LET US RUN IT",
+			"LEPTOSKIT CLOUD",
 			"Not sure which? Compare the two tracks →",
 		),
 		Mode::Hosted => (

@@ -340,10 +340,14 @@ impl<'d> Walker<'d, '_> {
 				// never pushes a column wider than a phone.
 				let length = code.value.chars().count();
 				let long = length > 28;
+				let words = length > 20 && code.value.contains(' ');
+				let breaks = long || self.in_table > 0;
 				let element = html::code()
 					.bool_attr("data-long", long)
-					.bool_attr("data-words", length > 20 && code.value.contains(' '));
-				if long || self.in_table > 0 {
+					.bool_attr("data-words", words);
+				if words {
+					element.children(words_of(&code.value, breaks)).into()
+				} else if breaks {
 					element.children(breakable(&code.value)).into()
 				} else {
 					element.text(&code.value).into()
@@ -914,10 +918,33 @@ fn alert(text: &str) -> Option<(CalloutKind, &str)> {
 	(rest.is_empty() || rest.starts_with(char::is_whitespace)).then_some((kind, rest))
 }
 
+/// Code that wraps like a sentence, at its spaces only: each word is kept
+/// whole in an `lk-tok` span, so a browser never splits `--platform` after
+/// its dashes. A word too long for a phone's column (a path, a long crate
+/// name) may still break at its seams when `breaks` is set.
+fn words_of(code: &str, breaks: bool) -> Vec<HtmlNode> {
+	let mut nodes = Vec::new();
+	for (index, word) in code.split(' ').enumerate() {
+		if index > 0 {
+			nodes.push(HtmlNode::text(" "));
+		}
+		if word.is_empty() {
+			continue;
+		}
+		if breaks && word.chars().count() > 20 {
+			nodes.extend(breakable(word));
+		} else {
+			nodes.push(html::span().class("lk-tok").text(word).into());
+		}
+	}
+	nodes
+}
+
 /// `code` as text with `<wbr>` break opportunities where code reads well
 /// split: before a `.` that starts a method or a field (never before a short
 /// file extension such as `.rs`), after `,`, `/`, `|` and `::`, after a `-`
-/// inside a hyphenated word (never in `--flag`), and after a `_` between two
+/// inside a hyphenated word (never in a flag such as `--allow-destructive`),
+/// and after a `_` between two
 /// long words of a long name (`leptoskit_` / `platform`), never at either
 /// end. A call's `(` stays with its name.
 fn breakable(code: &str) -> Vec<HtmlNode> {
@@ -930,6 +957,15 @@ fn breakable(code: &str) -> Vec<HtmlNode> {
 		characters[..at].iter().rev().take_while(name).count()
 			+ characters[at..].iter().take_while(name).count()
 	};
+	// Whether the word around `at` is a flag (`--allow-destructive`), whose
+	// hyphens never break.
+	let flag = |at: usize| {
+		let start = characters[..at]
+			.iter()
+			.rposition(|character| character.is_whitespace())
+			.map_or(0, |space| space + 1);
+		characters[start] == '-'
+	};
 	let can_break = |at: usize| {
 		let (before, here) = (characters[at - 1], characters[at]);
 		let word_after = characters[at + 1..].iter().take_while(|c| word(c)).count();
@@ -940,7 +976,7 @@ fn breakable(code: &str) -> Vec<HtmlNode> {
 				.is_none_or(|after| !word(after) && *after != '(' && *after != '_');
 		(here == '.' && !matches!(before, '.' | '/') && !extension)
 			|| matches!(before, ',' | '/' | '|')
-			|| (before == '-' && at >= 2 && word(&characters[at - 2]) && word(&here))
+			|| (before == '-' && at >= 2 && word(&characters[at - 2]) && word(&here) && !flag(at))
 			|| (before == ':' && at >= 2 && characters[at - 2] == ':' && here != ':')
 			|| (before == '_'
 				&& identifier(at) >= 16

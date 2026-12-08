@@ -163,7 +163,7 @@ fn head(
 		// nothing moves when the script runs; without a script they would do
 		// nothing, so they hide and every branch of the sidebar opens.
 		.child(html::noscript().raw_html(RawHtml::trusted(
-			"<style>.lk-search-button,.lk-theme,.lk-nav-toggle{display:none}\
+			"<style>.lk-search-button,.lk-theme,.lk-lettering,.lk-nav-toggle{display:none}\
 			 .lk-sidebar ul[hidden]{display:block}</style>",
 		)))
 		.child(
@@ -315,6 +315,18 @@ fn header(site: &Site, root: &str) -> HtmlElement {
 						.child(html::kbd().attr("aria-hidden", "true").text("/")),
 				)
 				.child_opt(repository)
+				// Long reading in a drawn face tires some eyes: this sets the
+				// text (not the headings) in the system's plain face, and
+				// theme.js keeps the choice from page to page.
+				.child(
+					html::button()
+						.attr("type", "button")
+						.attr("aria-label", "Plain lettering")
+						.attr("aria-pressed", "false")
+						.attr("data-lk-lettering", "")
+						.class("lk-icon-button lk-lettering")
+						.child(html::span().attr("aria-hidden", "true").text("Aa")),
+				)
 				.child(
 					html::button()
 						.attr("type", "button")
