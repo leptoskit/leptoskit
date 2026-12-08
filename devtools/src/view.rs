@@ -33,6 +33,7 @@ use crate::model::Panel;
 use crate::model::Row;
 use crate::model::frame_text;
 use crate::model::node_ref_text;
+use crate::model::platform_name;
 use crate::store;
 use crate::style;
 use crate::style::BODY;
@@ -249,19 +250,17 @@ fn header(model: &Model) -> Element {
 
 	let showing_sessions = model.desktop.as_ref().is_none_or(|desktop| !desktop.editing)
 		&& !model.sessions.is_empty();
-	// The sessions sit in the header in the panel, which has no sidebar, and
-	// in a window too narrow for one.
-	// The strip takes its own width and gives way only when the header runs
-	// out of room; under 700px a picker replaces it, so no chip is ever cut.
-	let chips = showing_sessions.then(|| {
-		session_strip(model).class(if model.embed {
-			"min-w-0 shrink max-[699px]:hidden"
-		} else {
-			"hidden max-[1099px]:flex min-w-0 shrink max-[699px]:hidden"
-		})
-	});
+	// The panel lists its sessions as chips until one is picked; under 700px
+	// a picker replaces them, so no chip is ever cut. A window too narrow
+	// for the sidebar names its sessions in a picker.
+	let chips = (showing_sessions && model.embed)
+		.then(|| session_strip(model).class("min-w-0 shrink max-[699px]:hidden"));
 	let picker = showing_sessions.then(|| {
-		session_picker(model).class("hidden max-[699px]:flex")
+		session_picker(model).class(if model.embed {
+			"hidden max-[699px]:flex max-w-64"
+		} else {
+			"hidden max-[1099px]:flex max-w-80"
+		})
 	});
 
 	View()
@@ -388,7 +387,7 @@ fn session_picker(model: &Model) -> Element {
 	});
 	let mut picker = Select()
 		.class(FIELD)
-		.class("min-w-0 shrink max-w-64 py-0 truncate")
+		.class("min-w-0 shrink py-0 truncate")
 		.accessibility_label("Session")
 		.value(current);
 
@@ -1458,6 +1457,8 @@ fn frame_row(
 			.child(Text(text).class(DATA).class("tabular-nums"))
 	};
 	let label = live.label();
+	let platform = platform_name(live.info.hello.platform);
+	let device = live.info.hello.device.clone();
 	let screen = root.map(|root| format!(", in a {} window", size_text(&root))).unwrap_or_default();
 	let frame_words = frame.map_or_else(|| "not laid out".to_owned(), frame_text);
 	let content = |row: Element| {
@@ -1469,9 +1470,18 @@ fn frame_row(
 					.class("flex-1 min-w-0 flex-row items-center gap-2")
 					.child(platform_dot(live))
 					.child(
-						Text(label.clone())
-							.class("min-w-0 shrink truncate text-[15px]")
-							.class(if shown { "" } else { LINK_RULE }),
+						// The platform on top and the device under it, so
+						// a narrow inspector never cuts either.
+						View()
+							.class("min-w-0 shrink py-1")
+							.child(
+								Text(platform)
+									.class("self-start text-[15px] leading-tight text-[var(--dt-ink)]")
+									.class(if shown { "" } else { LINK_RULE }),
+							)
+							.children(device.clone().map(|device| {
+								Text(device).class(HINT).class("truncate")
+							})),
 					)
 					.children(shown.then(|| Text("here").class(DATA_QUIET).class("shrink-0"))),
 			)

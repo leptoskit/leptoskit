@@ -600,8 +600,14 @@ fn a_node_on_several_platforms_is_compared_and_highlighted_everywhere() {
 	tester
 		.find(&Finder::label("web, this session: 0, 120 · 390 × 40"))
 		.unwrap();
-	// The sidebar's session and the frame beside the web one.
-	assert_eq!(tester.find_all(&Finder::text("iOS · iPhone 17")).len(), 2);
+	// The frame beside the web one names the platform, with the device
+	// under it.
+	tester
+		.find(&Finder::label(
+			"Show on iOS · iPhone 17: 0, 120 · 390 × 40, in a 390×40 window",
+		))
+		.unwrap();
+	tester.find(&Finder::text("iPhone 17")).unwrap();
 	tester.tap(&Finder::text("Highlight everywhere")).unwrap();
 	let key = MatchKey::new("src/screen.rs:3:5#0");
 
