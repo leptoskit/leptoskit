@@ -14,6 +14,11 @@
 use leptoskit::native::Current;
 use leptoskit::native::EventOutcome;
 use leptoskit::native::FocusRequest;
+use leptoskit::native::Paint;
+use leptoskit::native::PathData;
+use leptoskit::native::Stroke;
+use leptoskit::native::VectorPath;
+use leptoskit::native::ViewBox;
 use leptoskit::native::Role;
 use leptoskit::native::shortcut::Shortcut;
 use leptoskit::native::shortcut::use_shortcut;
@@ -354,13 +359,8 @@ fn connection(model: &Model) -> Element {
 	View()
 		.class("shrink-0 flex-row items-center gap-1.5")
 		.child(icon(tone))
-		// On a phone the icon says it and the word is read, not shown, so
-		// the session picker has room.
-		.child(
-			Status(word)
-				.class(format!("text-[13px] {}", state_text(tone)))
-				.class("max-[480px]:absolute max-[480px]:left-0 max-[480px]:top-0 max-[480px]:h-px max-[480px]:w-px max-[480px]:overflow-hidden"),
-		)
+		// State is always a mark and a word, a phone included.
+		.child(Status(word).class(format!("text-[13px] {}", state_text(tone))))
 }
 
 fn appearance_toggle() -> Element {
@@ -372,36 +372,27 @@ fn appearance_toggle() -> Element {
 		Appearance::Light => "Light",
 		Appearance::Dark => "Dark",
 	};
-	// Drawn like the state icons, in ink: a sun, a moon, or a disc half
-	// light and half dark for the device's own.
-	let stroke = |class: &str| View().class("absolute border-[var(--dt-ink)]").class(class);
-	let drawn = View()
-		.class("relative mr-1 h-3 w-3 shrink-0")
-		.aria_hidden(true)
-		.children(match appearance {
-			Appearance::Light => vec![
-				stroke("left-[3px] top-[3px] h-1.5 w-1.5 rounded-full border-[3px]"),
-				stroke("left-[5px] top-0 h-[2px] w-0 border-l-2"),
-				stroke("left-[5px] top-[10px] h-[2px] w-0 border-l-2"),
-				stroke("left-0 top-[5px] h-0 w-[2px] border-t-2"),
-				stroke("left-[10px] top-[5px] h-0 w-[2px] border-t-2"),
-			],
-			Appearance::Dark => vec![stroke(
-				"left-[1px] top-[1px] h-[10px] w-[10px] rounded-full border-l-[3px] -rotate-45",
-			)],
-			Appearance::System => vec![
-				stroke("left-[1px] top-[1px] h-[10px] w-[10px] rounded-full border-2"),
-				stroke("left-[1px] top-[1px] h-[10px] w-[5px] rounded-l-full bg-[var(--dt-ink)]"),
-			],
-		});
+	// Drawn in ink: Cloud's sun and moon, or a disc half light and half
+	// dark for the device's own.
+	let drawn = match appearance {
+		Appearance::Light => line_icon(SUN, "", "h-4 w-4 text-[var(--dt-ink)]"),
+		Appearance::Dark => line_icon(MOON, "", "h-4 w-4 text-[var(--dt-ink)]"),
+		Appearance::System => line_icon(DISC, HALF_DISC, "h-4 w-4 text-[var(--dt-ink)]"),
+	};
 
 	Pressable(format!("Theme: {current}"))
 		.aria_description("Switches between the device's appearance, light, and dark.")
 		.class(BUTTON_QUIET)
 		.class("shrink-0 gap-1")
-		.child(drawn)
+		.child(drawn.class("mr-1"))
 		.child(Text("Theme:").class("text-[13px] text-[var(--dt-quiet)] max-[800px]:hidden"))
-		.child(Text(current).class("text-[13px] text-[var(--dt-ink)]"))
+		// The word keeps one width, so the icon stays put as it cycles; on a
+		// phone the icon says it, and the name still does.
+		.child(
+			Text(current)
+				.class("min-w-[3.25rem] text-[13px] text-[var(--dt-ink)]")
+				.class("max-[480px]:hidden"),
+		)
 		.on_press(store::cycle_appearance)
 }
 
@@ -967,7 +958,7 @@ fn tab(
 		.aria_controls([controls.to_owned()])
 		.tab_index(if on { 0 } else { -1 })
 		.enabled(enabled)
-		.class("relative h-full shrink-0 flex-row items-center gap-1.5 px-2 max-[700px]:px-1")
+		.class("relative h-full shrink-0 flex-row items-center gap-1.5 px-2 max-[700px]:px-1.5")
 		.class(if enabled {
 			"cursor-pointer"
 		} else {
@@ -988,12 +979,13 @@ fn tab(
 		.children(count.filter(|_| enabled).map(|count| {
 			Text(count.to_string())
 				.class(DATA_QUIET)
-				.class("max-[1100px]:hidden")
+				.class("max-[800px]:hidden")
 		}))
 		.children((failed > 0).then(|| failure_badge(failed)))
 		.children(on.then(|| {
 			View()
 				.class("absolute bottom-0 left-2 right-2 h-0.5 rounded-full bg-[var(--dt-ink)]")
+				.class("max-[700px]:left-1.5 max-[700px]:right-1.5")
 				.aria_hidden(true)
 		}))
 		.on_press(press);
@@ -1202,7 +1194,7 @@ fn tree_toolbar(model: &Model, live: &Live, field: FocusRequest, tree: FocusRequ
 						.aria_description(
 							"Enter moves to the next match, Shift+Enter to the one before. Shortcut: slash, or Ctrl+F.",
 						)
-						.placeholder("Search components, kinds, classes, text")
+						.placeholder("Search the tree")
 						.value(model.search.clone())
 						.focus_on(field)
 						.on_change(store::search)
@@ -1372,9 +1364,7 @@ fn tree_row(
 			})
 			.aria_hidden(true)
 			.child(
-				Text("›")
-					.class(MONO)
-					.class("text-[13px] text-[var(--dt-quiet)]")
+				line_icon(CHEVRON, "", "h-3 w-3 text-[var(--dt-quiet)]")
 					.class(if row.collapsed { "" } else { "rotate-90" }),
 			)
 			.on_press(move || store::toggle(&id))
@@ -1613,26 +1603,31 @@ fn inspector(model: &Model, live: &Live, moves: Focus) -> Element {
 		)
 }
 
+/// The way to pick an element in the app, for an inspector with nothing
+/// selected: it sits inside the empty state, just under its words.
+fn pick_offer(model: &Model, live: &Live) -> Option<Element> {
+	(live.has(Capability::Picking) && !model.picking).then(|| {
+		View()
+			.class("flex-row flex-wrap items-center gap-3 pt-2")
+			.child(
+				Button("Pick an element")
+					.class(BUTTON)
+					.on_press(store::pick),
+			)
+			.child(Text("or press Ctrl+Shift+C, Cmd+Shift+C on a Mac").class(HINT))
+	})
+}
+
 fn node_panel(model: &Model, live: &Live, focus: Focus) -> Vec<Element> {
 	let Some(node) = model.node() else {
-		let mut empty_state = vec![empty(
-			"Nothing selected",
-			"Select an element in the tree, or pick one in the app.",
-			None,
-		)];
-		if live.has(Capability::Picking) && !model.picking {
-			empty_state.push(
-				View()
-					.class("w-full max-w-md self-center flex-row flex-wrap items-center gap-3")
-					.child(
-						Button("Pick an element")
-							.class(BUTTON)
-							.on_press(store::pick),
-					)
-					.child(Text("or press Ctrl+Shift+C, Cmd+Shift+C on a Mac").class(HINT)),
-			);
-		}
-		return empty_state;
+		return vec![
+			empty(
+				"Nothing selected",
+				"Select an element in the tree, or pick one in the app.",
+				None,
+			)
+			.children(pick_offer(model, live)),
+		];
 	};
 
 	let mut title = View().class("gap-1").child(
@@ -1660,12 +1655,8 @@ fn node_panel(model: &Model, live: &Live, focus: Focus) -> Vec<Element> {
 						.enumerate()
 						.flat_map(|(index, (owner, name))| {
 							let (id, key) = (owner.id.clone(), owner.key.clone());
-							let separator = (index > 0).then(|| {
-								Text("›")
-									.class(MONO)
-									.class("text-[13px] text-[var(--dt-quiet)]")
-									.aria_hidden(true)
-							});
+							let separator = (index > 0)
+								.then(|| line_icon(CHEVRON, "", "h-2.5 w-2.5 text-[var(--dt-quiet)]"));
 							separator.into_iter().chain(std::iter::once(
 								Pressable(format!("Select <{name}>"))
 									.class(
@@ -1697,7 +1688,7 @@ fn node_panel(model: &Model, live: &Live, focus: Focus) -> Vec<Element> {
 						.class(BUTTON_QUIET)
 						.class("min-h-7 px-1.5")
 						.child(Text("Open in editor").class("text-[13px]").class(LINK_RULE))
-						.child(Text("↗").class(MONO).class("text-[13px]").aria_hidden(true))
+						.child(line_icon(OUT, "", "h-3 w-3"))
 						.on_press(move || store::open_in_editor(&url))
 				})),
 		);
@@ -2066,10 +2057,13 @@ fn frame_row(
 			)
 			.children((0..4).map(cell))
 			.child(
-				Text(if shown { "" } else { "→" })
-					.class(MONO)
-					.class("w-4 shrink-0 text-end text-[13px] text-[var(--dt-quiet)]")
-					.aria_hidden(true),
+				View()
+					.class("w-4 shrink-0 items-end")
+					.child(line_icon(ARROW, "", "h-3 w-3 text-[var(--dt-quiet)]").class(if shown {
+						"hidden"
+					} else {
+						""
+					})),
 			)
 	};
 
@@ -2233,11 +2227,14 @@ fn classes_editor(model: &Model, live: &Live, node: &Node, focus: Focus) -> Elem
 
 fn styles_panel(model: &Model, live: &Live) -> Vec<Element> {
 	let Some(node) = model.node() else {
-		return vec![empty(
-			"Nothing selected",
-			"Select an element to see its styles.",
-			None,
-		)];
+		return vec![
+			empty(
+				"Nothing selected",
+				"Select an element in the tree, or pick one in the app.",
+				None,
+			)
+			.children(pick_offer(model, live)),
+		];
 	};
 
 	if node.classes.is_empty() {
@@ -2394,10 +2391,7 @@ fn styles_panel(model: &Model, live: &Live) -> Vec<Element> {
 						}))
 						.child(View().class("flex-1"))
 						.child(
-							Text("→")
-								.class(MONO)
-								.class("shrink-0 text-[13px] text-[var(--dt-quiet)]")
-								.aria_hidden(true),
+							line_icon(ARROW, "", "h-3 w-3 text-[var(--dt-quiet)]"),
 						))
 				}))],
 		));
@@ -3009,10 +3003,11 @@ fn head_cell(
 				.class("truncate"),
 		)
 		.children(sorted.map(|sort| {
-			Text(if sort.descending { "↓" } else { "↑" })
-				.class(MONO)
-				.class("shrink-0 text-[12px] leading-none text-[var(--dt-ink)]")
-				.aria_hidden(true)
+			line_icon(
+				if sort.descending { DOWN } else { UP },
+				"",
+				"h-3 w-3 text-[var(--dt-ink)]",
+			)
 		}))
 		.on_press({
 			let spoken = spoken.clone();
@@ -3297,13 +3292,8 @@ fn filter_pill(panel: Panel, status: &str, count: usize, noun: (&str, &str), on:
 				.class("text-[12px] leading-none")
 				.class(state_text(tone)),
 		)
-		// A pressed pill shows how to undo it.
-		.children(on.then(|| {
-			Text("×")
-				.class(MONO)
-				.class("text-[12px] leading-none text-[var(--dt-ink)]")
-				.aria_hidden(true)
-		}))
+		// A pressed pill says so with its ink frame and its pressed state;
+		// one cross on it is the failure mark, never a second.
 		.on_press(move || {
 			// The toolbar's count, a live region, says what shows now.
 			store::filter(panel, (!on).then_some(pick.as_str()));
@@ -3878,10 +3868,7 @@ fn on_other_platforms(model: &Model, live: &Live, kind: Kind, name: &str) -> Opt
 								.class(format!("min-w-0 truncate text-[12px] {}", state_text(tone))),
 						))
 						.child(
-							Text("→")
-								.class(MONO)
-								.class("shrink-0 text-[13px] text-[var(--dt-quiet)]")
-								.aria_hidden(true),
+							line_icon(ARROW, "", "h-3 w-3 text-[var(--dt-quiet)]"),
 						),
 				)
 			}),
@@ -3986,7 +3973,7 @@ fn value_detail(
 						.child(
 							Text(field)
 								.class(style::CODE_QUIET)
-								.class("w-28 max-w-[45%] shrink-0 truncate leading-[22px]"),
+								.class("w-20 max-w-[45%] shrink-0 truncate leading-[22px]"),
 						)
 						.child(Text(why).class(BODY).class("min-w-0 flex-1 leading-[22px]"))
 				})
@@ -4789,10 +4776,7 @@ fn jump(
 		.child(View().class("flex-1"))
 		.child(Text(when.to_owned()).class(DATA_QUIET).class("shrink-0"))
 		.child(
-			Text("→")
-				.class(MONO)
-				.class("shrink-0 text-[13px] text-[var(--dt-quiet)]")
-				.aria_hidden(true),
+			line_icon(ARROW, "", "h-3 w-3 text-[var(--dt-quiet)]"),
 		)
 }
 
@@ -5586,7 +5570,7 @@ fn json_section(model: &Model, title: &str, name: &str, json: &serde_json::Value
 
 	// Framed like the terminal block: a title strip, then the value.
 	View()
-		.class("overflow-hidden rounded-lg border border-[var(--dt-line)] bg-[var(--dt-paper)]")
+		.class("overflow-hidden rounded-xl border border-[var(--dt-line)] bg-[var(--dt-surface)]")
 		.child(
 			View()
 				.class("min-h-9 flex-row items-center gap-3 border-b pl-3 pr-1")
@@ -5653,9 +5637,7 @@ fn json_view(model: &Model, name: &str, json: &serde_json::Value) -> Element {
 					.aria_expanded(open)
 					.class("-ml-6 h-6 w-6 shrink-0 items-center justify-center rounded cursor-pointer hover:bg-[var(--dt-sunken)]")
 					.child(
-						Text("›")
-							.class(MONO)
-							.class("text-[13px] leading-none text-[var(--dt-quiet)]")
+						line_icon(CHEVRON, "", "h-3 w-3 text-[var(--dt-quiet)]")
 							.class(if open { "rotate-90" } else { "" }),
 					)
 					.on_press(move || store::toggle_json(&path)),
@@ -6048,6 +6030,50 @@ fn state_text(tone: Tone) -> &'static str {
 	}
 }
 
+/// A line icon in a 24-unit box, drawn with round 2-unit strokes in the
+/// current text colour, so forced colours repaint it; `|` separates
+/// strokes. `fill` paths are filled instead. `class` sizes and colours it.
+fn line_icon(strokes: &str, fill: &str, class: &str) -> Element {
+	let Ok(view_box) = ViewBox::new(0.0, 0.0, 24.0, 24.0) else {
+		return View().class(class.to_owned());
+	};
+	let mut vector = Vector(view_box)
+		.class("shrink-0")
+		.class(class.to_owned())
+		.aria_hidden(true);
+	for part in strokes.split('|').filter(|part| !part.is_empty()) {
+		if let (Ok(data), Ok(stroke)) = (PathData::parse(part), Stroke::new(Paint::CurrentColor, 2.0)) {
+			vector = vector.path(VectorPath::new(data).stroke(stroke.round()));
+		}
+	}
+	for part in fill.split('|').filter(|part| !part.is_empty()) {
+		if let Ok(data) = PathData::parse(part) {
+			vector = vector.path(VectorPath::new(data).fill(Paint::CurrentColor));
+		}
+	}
+	vector
+}
+
+/// A chevron pointing right: a fold or a step along a path.
+const CHEVRON: &str = "M9 5l7 7-7 7";
+/// An arrow to the right: goes to another view.
+const ARROW: &str = "M4 12h16|M14 6l6 6-6 6";
+/// An arrow up and out: opens outside DevTools.
+const OUT: &str = "M7 17L17 7|M9 7h8v8";
+/// Arrows down and up: a sorted column's order.
+const DOWN: &str = "M12 4v16|M6 14l6 6 6-6";
+const UP: &str = "M12 20V4|M6 10l6-6 6 6";
+/// The sun, the moon (Cloud's own), and a disc half light, half dark.
+const SUN: &str = "M12 7.7c2.5-.1 4.4 1.9 4.3 4.4-.1 2.4-2 4.3-4.4 4.2-2.4 \
+                   0-4.3-2-4.2-4.4.1-2.3 1.9-4.1 4.6-4.3|M12 2.6v2.2|M12.1 19.3v2.1|M2.7 \
+                   12.1h2.1|M19.2 11.9h2.2|M5.3 5.4l1.5 1.5|M17.2 17.1l1.6 1.6|M5.4 \
+                   18.7l1.5-1.5|M17.3 6.8l1.5-1.6";
+const MOON: &str = "M9.4 3.3C5.8 4.5 3.2 7.9 3.2 12c0 5 4 8.9 8.9 8.9 3.8 0 7-2.3 \
+                    8.3-5.6c-1 .4-2.1.6-3.2.6-4.6 0-8.3-3.7-8.3-8.3 0-1.6.2-3.1 \
+                    1.1-4.4|M17.2 3.6v2.6|M15.9 4.9h2.6";
+const DISC: &str = "M3.5 12a8.5 8.5 0 1 0 17 0a8.5 8.5 0 1 0-17 0";
+const HALF_DISC: &str = "M12 3.5a8.5 8.5 0 0 0 0 17z";
+
 /// A state's icon, drawn rather than set in type, so all four share one
 /// 12px box and one 2px stroke, never fall back to another font, and keep
 /// their strokes in forced colours, being borders: a tick, an exclamation
@@ -6094,11 +6120,12 @@ fn status_tag(status: &str) -> Element {
 	tag(status, status.to_owned())
 }
 
-/// A pill in the tone of `status` that reads `text`.
+/// A stamp in the tone of `status` that reads `text`.
 fn tag(status: &str, text: String) -> Element {
 	let tone = tone_of(status);
 	View()
-		.class("min-h-6 shrink-0 flex-row items-center gap-1 rounded-full border px-2")
+		// A stamp, square-cornered like HERE: round is for filters you press.
+		.class("min-h-6 shrink-0 flex-row items-center gap-1 rounded-[4px] border px-2")
 		.class(match tone {
 			Tone::Good => "border-[var(--dt-good)]",
 			Tone::Warn => "border-[var(--dt-warn)]",
