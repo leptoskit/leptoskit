@@ -652,7 +652,12 @@ fn calls_and_commits_show_guest_reloads() {
 	tester_calls
 		.find(&Finder::text("1 ms waiting for the host"))
 		.unwrap();
-	tester_calls.find(&Finder::text("61 ms")).unwrap();
+	// The details' total is the list's: start to the host's answer. The
+	// app's read of it comes after, on its own line.
+	tester_calls.find(&Finder::text("60 ms")).unwrap();
+	tester_calls
+		.find(&Finder::text("1 ms after the answer"))
+		.unwrap();
 	// The plugin call and the server attempt both took 60 ms.
 	assert_eq!(tester_calls.find_all(&Finder::text("60")).len(), 2);
 
@@ -763,5 +768,41 @@ fn a_list_narrows_to_the_rows_that_show_the_words_typed() {
 		.find(&Finder::label("tags, pending, Vec<Tag>, no data yet"))
 		.unwrap();
 	assert!(tester.find_all(&Finder::text("projects")).is_empty());
+	// The count says how many rows show.
+	tester.find(&Finder::text("1 of 2 queries")).unwrap();
+	// Words that match nothing keep the details pane, which offers to
+	// clear the filter.
+	store::search_list(Panel::Queries, "zzz");
+	let tester = self::tester();
+	tester
+		.find(&Finder::text("Nothing matches the filter."))
+		.unwrap();
+	tester.find(&Finder::text("Clear the filter")).unwrap();
 	store::search_list(Panel::Queries, "");
+}
+
+#[test]
+fn a_list_sorts_by_a_column_and_back() {
+	load(false);
+	store::show(&ios());
+	store::panel(Panel::Calls);
+	let fetch = "http.fetch, plugin call, ok, started at 0.120 s, took 60 ms";
+	let projects =
+		"list_projects (attempt 2), server function, timeout, started at 0.100 s, took 60 ms";
+	let fetch_first = || {
+		let tester = tester();
+		tester.find(&Finder::label(fetch)).unwrap().frame.y
+			< tester.find(&Finder::label(projects)).unwrap().frame.y
+	};
+	// Newest first, as they happened.
+	assert!(fetch_first());
+	tester().find(&Finder::label("Sort by start")).unwrap();
+	// By start: latest first, then earliest first, then back in time order.
+	store::sort(Panel::Calls, 0, "start", true);
+	assert!(fetch_first());
+	store::sort(Panel::Calls, 0, "start", true);
+	assert!(!fetch_first());
+	store::sort(Panel::Calls, 0, "start", true);
+	assert!(fetch_first());
+	assert!(store::peek(|model| model.sorts.is_empty()));
 }

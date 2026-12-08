@@ -54,7 +54,6 @@ use crate::style::HINT;
 use crate::style::LINE;
 use crate::style::MONO;
 use crate::style::TITLE;
-use crate::style::WELL;
 
 pub(crate) use crate::style::PAGE;
 
@@ -100,12 +99,6 @@ pub fn screen(model: &Model) -> Element {
 		.class(PAGE)
 		.class("flex-col")
 		.children(headed.then(|| header(model)))
-		// Without the header the page keeps its heading, unseen.
-		.children(
-			(!headed).then(|| {
-				Heading(1, "leptoskit devtools").class("h-0 w-0 overflow-hidden text-[0px]")
-			}),
-		)
 		.children(model.notice.as_deref().map(notice))
 		.child(body)
 }
@@ -282,7 +275,7 @@ fn header(model: &Model) -> Element {
 			.child(
 				Text(desktop.address.clone())
 					.class(DATA_QUIET)
-					.class("max-[699px]:hidden"),
+					.class("max-[700px]:hidden"),
 			)
 			.children((!desktop.editing && model.hub.is_some()).then(|| {
 				Button("Change hub")
@@ -300,42 +293,44 @@ fn header(model: &Model) -> Element {
 	// a picker replaces them, so no chip is ever cut. A window too narrow
 	// for the sidebar names its sessions in a picker.
 	let chips = (showing_sessions && model.embed)
-		.then(|| session_strip(model).class("min-w-0 shrink max-[699px]:hidden"));
+		.then(|| session_strip(model).class("min-w-0 shrink max-[700px]:hidden"));
 	let picker = showing_sessions.then(|| {
 		session_picker(model).class(if model.embed {
-			"hidden max-[699px]:flex max-w-64 max-[479px]:flex-1 max-[479px]:max-w-none"
+			"hidden max-[700px]:flex max-w-64 max-[480px]:flex-1 max-[480px]:max-w-none"
 		} else {
-			"hidden max-[1099px]:flex min-w-0 flex-1 max-w-72 max-[799px]:max-w-none"
+			"hidden max-[1100px]:flex min-w-0 flex-1 max-w-72 max-[800px]:max-w-none"
 		})
 	});
 
+	let (brand, tool) = title.split_once(' ').unwrap_or((title, ""));
 	View()
 		.role(Role::Banner)
-		.class("shrink-0 flex-row items-center gap-3 border-b bg-[var(--dt-surface)] px-4")
+		.class("relative shrink-0 flex-row items-center gap-3 border-b bg-[var(--dt-surface)] px-4")
 		.class(if model.embed { "h-10" } else { "h-12" })
 		.class(LINE)
-		.children((!model.embed).then(|| mark(24.0).aria_hidden(true)))
-		// Under 800px the title gives its room to the session picker but
-		// stays the page's heading.
-		.children((!model.embed).then(|| {
-			Heading(1, title)
-				.class("shrink-0 text-lg leading-none text-[var(--dt-ink)] max-[799px]:w-0 max-[799px]:overflow-hidden max-[799px]:text-[0px]")
-		}))
-		.children(
-			model
-				.hub
-				.as_ref()
-				.filter(|_| !model.embed)
-				.map(|hub| {
-					Text(hub.version.clone())
-						.class(DATA_QUIET)
-						.class("shrink-0 max-[699px]:hidden")
-				}),
+		// The page's heading is read whole; the wordmark beside it puts the
+		// brand in ink and the tool's name in quiet, and under 800px gives
+		// its room to the session picker.
+		.child(
+			Heading(1, title).class("absolute left-0 top-0 h-px w-px overflow-hidden text-[13px]"),
 		)
+		.children((!model.embed).then(|| mark(24.0).aria_hidden(true)))
+		.children((!model.embed).then(|| {
+			View()
+				.class("shrink-0 flex-row items-center gap-1.5 max-[800px]:hidden")
+				.aria_hidden(true)
+				.child(Text(brand.to_owned()).class("text-lg leading-none text-[var(--dt-ink)]"))
+				.child(Text(tool.to_owned()).class("text-lg leading-none text-[var(--dt-quiet)]"))
+		}))
+		.children(model.hub.as_ref().filter(|_| !model.embed).map(|hub| {
+			Text(hub.version.clone())
+				.class(DATA_QUIET)
+				.class("shrink-0 max-[700px]:hidden")
+		}))
 		.child(connection(model))
 		.children(chips)
 		.children(picker)
-		.child(View().class("flex-1 max-[799px]:hidden"))
+		.child(View().class("flex-1 max-[800px]:hidden"))
 		.children(desktop_bar)
 		.children((!model.embed).then(appearance_toggle))
 }
@@ -368,7 +363,7 @@ fn appearance_toggle() -> Element {
 		.aria_description("Switches between the device's appearance, light, and dark.")
 		.class(BUTTON_QUIET)
 		.class("shrink-0 gap-1")
-		.child(Text("Theme:").class("text-[13px] text-[var(--dt-quiet)] max-[799px]:hidden"))
+		.child(Text("Theme:").class("text-[13px] text-[var(--dt-quiet)] max-[800px]:hidden"))
 		.child(Text(current).class("text-[13px] text-[var(--dt-ink)]"))
 		.on_press(store::cycle_appearance)
 }
@@ -531,7 +526,7 @@ fn sidebar(model: &Model) -> Element {
 	View()
 		.role(Role::Navigation)
 		.aria_label("Sessions")
-		.class("w-60 shrink-0 border-r bg-[var(--dt-surface)] max-[1099px]:hidden")
+		.class("w-60 shrink-0 border-r bg-[var(--dt-surface)] max-[1100px]:hidden")
 		.class(LINE)
 		.child(
 			ScrollView()
@@ -597,7 +592,8 @@ fn main(model: &Model, search: FocusRequest) -> Element {
 		// never out of reach above the header.
 		return View()
 			.role(Role::Main)
-			.class("flex-1 min-w-0 min-h-0")
+			.class("relative flex-1 min-w-0 min-h-0")
+			.child(announcer(model))
 			.child(
 				ScrollView().class("flex-1").child(
 					View()
@@ -613,9 +609,18 @@ fn main(model: &Model, search: FocusRequest) -> Element {
 		app_view(model, live)
 	};
 
+	// In the browser panel the shell's bar replaces the header, so the
+	// page keeps its heading here, unseen.
+	let heading = model.embed.then(|| {
+		Heading(1, "leptoskit devtools")
+			.class("absolute left-0 top-0 h-px w-px overflow-hidden text-[13px]")
+	});
+
 	View()
 		.role(Role::Main)
-		.class("flex-1 min-w-0 min-h-0")
+		.class("relative flex-1 min-w-0 min-h-0")
+		.children(heading)
+		.child(announcer(model))
 		// Picking says Escape stops it, wherever focus is; native hosts
 		// don't deliver shortcuts yet, so the key is heard here too.
 		.on_key(|key| {
@@ -650,7 +655,7 @@ fn waiting(model: &Model) -> Element {
 	}
 
 	if model.sessions.is_empty() {
-		return first_run();
+		return first_run(model.said.as_deref());
 	}
 
 	empty(
@@ -662,7 +667,7 @@ fn waiting(model: &Model) -> Element {
 
 /// The hub with no apps yet: the one place the working register shows the
 /// mark and a display heading.
-fn first_run() -> Element {
+fn first_run(said: Option<&str>) -> Element {
 	let inline = |text: &str| {
 		Text(text.to_owned())
 			.class(DATA)
@@ -683,11 +688,14 @@ fn first_run() -> Element {
 			)
 			.class(BODY),
 		)
-		.child(terminal(&[
-			"leptoskit dev --platform ios",
-			"leptoskit dev --platform android",
-			"leptoskit dev --platform macos",
-		]))
+		.child(terminal(
+			said,
+			&[
+				"leptoskit dev --platform ios",
+				"leptoskit dev --platform android",
+				"leptoskit dev --platform macos",
+			],
+		))
 		.child(
 			View()
 				.class("flex-row flex-wrap items-center gap-x-1")
@@ -754,7 +762,7 @@ fn view_tabs(model: &Model, live: &Live) -> Element {
 	// Under 480px no row of tabs fits: a picker names the views instead.
 	let mut views = Select()
 		.class(FIELD)
-		.class("hidden max-[599px]:flex min-w-0 py-0")
+		.class("hidden max-[600px]:flex min-w-0 py-0")
 		.accessibility_label("View")
 		.value(if elements_on {
 			"Elements"
@@ -800,7 +808,7 @@ fn view_tabs(model: &Model, live: &Live) -> Element {
 		return View()
 			.class("h-10 shrink-0 flex-row items-center border-b")
 			.class(LINE)
-			.child(strip.class("h-full min-w-0 flex-1 px-2 max-[599px]:hidden"))
+			.child(strip.class("h-full min-w-0 flex-1 px-2 max-[600px]:hidden"))
 			.child(views.class("mx-4 flex-1"));
 	}
 
@@ -808,22 +816,22 @@ fn view_tabs(model: &Model, live: &Live) -> Element {
 	// sit at the end of this row, or above it where the row is too short
 	// for both.
 	View()
-		.class("shrink-0 flex-row items-center border-b max-[999px]:flex-col-reverse max-[999px]:items-stretch")
+		.class("shrink-0 flex-row items-center border-b max-[1000px]:flex-col-reverse max-[1000px]:items-stretch")
 		.class(LINE)
 		.child(
 			View()
-				.class("h-10 shrink-0 min-w-0 flex-1 max-[999px]:flex-none flex-row items-center")
-				.child(strip.class("h-full min-w-0 flex-1 px-2 max-[599px]:hidden"))
+				.class("h-10 shrink-0 min-w-0 flex-1 max-[1000px]:flex-none flex-row items-center")
+				.child(strip.class("h-full min-w-0 flex-1 px-2 max-[600px]:hidden"))
 				.child(views.class("mx-4 flex-1")),
 		)
 		.child(
 			View()
-				.class("h-10 shrink-0 flex-row items-center gap-3 pl-2 pr-4 max-[999px]:h-9 max-[999px]:border-b max-[999px]:pl-4")
+				.class("h-10 shrink-0 flex-row items-center gap-3 pl-2 pr-4 max-[1000px]:h-9 max-[1000px]:border-b max-[1000px]:pl-4")
 				.class(LINE)
 				.child(connection(model))
 				.child(
 					session_picker(model)
-						.class("w-56 max-[999px]:w-auto max-[999px]:flex-1 max-[999px]:max-w-96"),
+						.class("w-56 max-[1000px]:w-auto max-[1000px]:flex-1 max-[1000px]:max-w-96"),
 				),
 		)
 }
@@ -901,7 +909,7 @@ fn tab(
 		.aria_controls([controls.to_owned()])
 		.tab_index(if on { 0 } else { -1 })
 		.enabled(enabled)
-		.class("relative h-full shrink-0 flex-row items-center gap-1.5 px-2 max-[699px]:px-1")
+		.class("relative h-full shrink-0 flex-row items-center gap-1.5 px-2 max-[700px]:px-1")
 		.class(if enabled {
 			"cursor-pointer"
 		} else {
@@ -909,7 +917,7 @@ fn tab(
 		})
 		.child(
 			Text(label.to_owned())
-				.class("text-[15px] max-[699px]:text-[14px]")
+				.class("text-[15px] max-[700px]:text-[14px]")
 				.class(if on {
 					"text-[var(--dt-ink)]"
 				} else if enabled {
@@ -922,7 +930,7 @@ fn tab(
 		.children(count.filter(|_| enabled).map(|count| {
 			Text(count.to_string())
 				.class(DATA_QUIET)
-				.class("max-[1099px]:hidden")
+				.class("max-[1100px]:hidden")
 		}))
 		.children((failed > 0).then(|| failure_badge(failed)))
 		.children(on.then(|| {
@@ -980,13 +988,38 @@ fn tab_strip(
 // Elements: the tree and the inspector.
 
 fn elements_view(model: &Model, live: &Live, search: FocusRequest) -> Element {
+	// Focus moves between the tree and the inspector: Enter on a row goes
+	// to its classes, and a breadcrumb goes back to the row it selects.
+	let focus = Focus {
+		tree: FocusRequest::new(),
+		classes: FocusRequest::new(),
+	};
 	View()
-		.class("flex-1 min-h-0 flex-row max-[799px]:flex-col")
-		.child(tree_column(model, live, search))
-		.child(inspector(model, live))
+		.class("flex-1 min-h-0 flex-row max-[800px]:flex-col")
+		.child(tree_column(model, live, search, focus))
+		.child(inspector(model, live, focus))
 }
 
-fn tree_column(model: &Model, live: &Live, search: FocusRequest) -> Element {
+/// The classes that show a tree row's parts by the tree's width: the third
+/// and fourth class, the count of the rest at each of the three widths, and
+/// the element's size.
+struct RowFit {
+	third: String,
+	fourth: String,
+	more: [String; 3],
+	size: String,
+}
+
+/// Where focus can be sent in the elements view.
+#[derive(Clone, Copy)]
+struct Focus {
+	/// The selected tree row.
+	tree: FocusRequest,
+	/// The classes field.
+	classes: FocusRequest,
+}
+
+fn tree_column(model: &Model, live: &Live, search: FocusRequest, focus: Focus) -> Element {
 	View()
 		.class(style::LIST_PANE)
 		.child(tree_toolbar(model, live, search))
@@ -996,7 +1029,7 @@ fn tree_column(model: &Model, live: &Live, search: FocusRequest) -> Element {
 		.child(
 			ScrollView()
 				.class("flex-1 py-1")
-				.child(tree_rows(model, live))
+				.child(tree_rows(model, live, focus))
 				.on_key(move |key| {
 					if key.key == "/" && !key.is_primary() {
 						search.request();
@@ -1048,7 +1081,7 @@ fn tree_toolbar(model: &Model, live: &Live, field: FocusRequest) -> Element {
 						)
 						.placeholder("Search components, kinds, classes, text")
 						.value(model.search.clone())
-						.focus_on(&field)
+						.focus_on(field)
 						.on_change(store::search)
 						.on_key(|key| match key.key.as_str() {
 							"Enter" if store::search_step(!key.shift) => EventOutcome::Handled,
@@ -1070,19 +1103,24 @@ fn tree_toolbar(model: &Model, live: &Live, field: FocusRequest) -> Element {
 						))
 				})),
 		)
-		.children(place.map(|(at, count)| {
-			Status(match (at, count) {
-				(_, 0) => "No matches".to_owned(),
-				(Some(at), count) => format!("{at} of {count}"),
-				(None, count) => plural(count, "match", "matches"),
-			})
+		// The count's live region is there while the search is empty too,
+		// so the first count is heard.
+		.child(
+			Status(
+				place.map_or_else(String::new, |(at, count)| match (at, count) {
+					(_, 0) => "No matches".to_owned(),
+					(Some(at), count) => format!("{at} of {count}"),
+					(None, count) => plural(count, "match", "matches"),
+				}),
+			)
 			.class(DATA_QUIET)
-			.class("shrink-0")
-		}))
+			.class("shrink-0"),
+		)
 		.children(place.filter(|(_, count)| *count > 1).map(|_| {
 			Text("Enter for the next")
 				.class(HINT)
-				.class(fit(model, "shrink-0 max-[1439px]:hidden"))
+				.class("shrink-0")
+				.class(when_under(model, 640, "hidden"))
 		}))
 		.children(searching.then(|| {
 			Button("Clear")
@@ -1102,16 +1140,31 @@ fn tree_toolbar(model: &Model, live: &Live, field: FocusRequest) -> Element {
 		)
 }
 
-/// While picking, what to do next, under the toolbar.
+/// While picking, what to do next, under the toolbar: an info callout,
+/// on the sunken fill with the control edge, so it never reads as a
+/// selection.
 fn picking_hint(model: &Model, live: &Live) -> Option<Element> {
 	model.picking.then(|| {
 		let armed = model.pick_targets().len();
 		View()
-			.class("shrink-0 flex-row items-center gap-2 border-b bg-[var(--dt-mark)] px-4 py-2")
+			.class(
+				"relative shrink-0 flex-row items-start gap-2 border-b bg-[var(--dt-sunken)] py-2 pl-4 pr-4",
+			)
 			.class(LINE)
-			.child(icon(Tone::Info))
 			.child(
-				Status(if armed > 1 {
+				View()
+					.class(
+						"absolute left-0 top-0 bottom-0 w-1 border-l-4 border-[var(--dt-control-line)]",
+					)
+					.aria_hidden(true),
+			)
+			.child(
+				View()
+					.class("h-[22px] shrink-0 justify-center")
+					.child(icon(Tone::Info)),
+			)
+			.child(
+				Text(if armed > 1 {
 					format!(
 						"Click an element in any of {}'s {armed} sessions to select it here. Escape stops picking.",
 						live.info.hello.app
@@ -1128,7 +1181,7 @@ fn picking_hint(model: &Model, live: &Live) -> Option<Element> {
 	})
 }
 
-fn tree_rows(model: &Model, live: &Live) -> Element {
+fn tree_rows(model: &Model, live: &Live, focus: Focus) -> Element {
 	if live.view.tree.is_none() {
 		return View().class("p-4").child(empty(
 			"No tree yet",
@@ -1147,7 +1200,16 @@ fn tree_rows(model: &Model, live: &Live) -> Element {
 		return Text("Nothing in the tree matches the search.").class(format!("p-4 {HINT}"));
 	}
 
-	let focus = FocusRequest::new();
+	let fit = RowFit {
+		third: when_under(model, 560, "hidden"),
+		fourth: when_under(model, 680, "hidden"),
+		more: [
+			when_between(model, 560, u32::MAX, "hidden"),
+			outside(model, 560, 680, "hidden"),
+			when_under(model, 680, "hidden"),
+		],
+		size: when_under(model, 480, "hidden"),
+	};
 	let hidden = model.node_count().saturating_sub(rows.len());
 	let selected = model.selected.as_ref().map(|selection| &selection.node);
 	let any_selected = rows.iter().any(|row| selected == Some(&row.node.id));
@@ -1161,7 +1223,8 @@ fn tree_rows(model: &Model, live: &Live) -> Element {
 					on,
 					on || (!any_selected && index == 0),
 					searching && !row.matched,
-					&focus,
+					focus,
+					&fit,
 				)
 			}),
 		))
@@ -1178,8 +1241,11 @@ fn tree_row(
 	selected: bool,
 	focusable: bool,
 	dimmed: bool,
-	focus: &FocusRequest,
+	focus: Focus,
+	fit: &RowFit,
 ) -> Element {
+	let classes_field = focus.classes;
+	let focus = &focus.tree;
 	let node = row.node;
 	let disclosure = if row.parent {
 		let id = node.id.clone();
@@ -1214,17 +1280,33 @@ fn tree_row(
 			colour
 		}
 	};
-	// Up to four classes on one line that ends in an ellipsis when the row
-	// is narrow, so a cut class never reads as another class. The count of
-	// the rest stays visible.
-	let shown_classes = node
+	// Up to four classes, each whole: the third and fourth give way as the
+	// tree narrows, and the count after them says how many aren't shown at
+	// that width.
+	let count = node.classes.len();
+	let classes = node
 		.classes
 		.iter()
 		.take(SHOWN_CLASSES)
-		.map(|class| format!(".{class}"))
-		.collect::<Vec<_>>()
-		.join(" ");
-	let more = node.classes.len().saturating_sub(SHOWN_CLASSES);
+		.enumerate()
+		.map(|(index, class)| {
+			Text(format!(".{class}"))
+				.class("shrink-0 text-[var(--dt-quiet)]")
+				.class(match index {
+					2 => fit.third.as_str(),
+					3 => fit.fourth.as_str(),
+					_ => "",
+				})
+		});
+	// One count for each width: two, three, or four classes showing.
+	let more = [2, 3, 4].into_iter().enumerate().filter_map(|(at, shown)| {
+		let rest = count.saturating_sub(shown);
+		(count > shown).then(|| {
+			Text(format!("+{rest}"))
+				.class("shrink-0 text-[var(--dt-quiet)]")
+				.class(fit.more[at].clone())
+		})
+	});
 	let text = node
 		.text
 		.as_deref()
@@ -1249,24 +1331,24 @@ fn tree_row(
 				.class("shrink-0")
 				.class(tone("text-[var(--dt-mint-text)]")),
 		)
-		.children(
-			(!node.classes.is_empty()).then(|| {
-				Text(shown_classes).class("min-w-0 shrink truncate text-[var(--dt-quiet)]")
-			}),
-		)
-		.children(
-			(more > 0).then(|| Text(format!("+{more}")).class("shrink-0 text-[var(--dt-quiet)]")),
-		)
+		.children((count > 0).then(|| {
+			View()
+				.class("min-w-0 shrink flex-row items-center gap-1.5 overflow-hidden")
+				.children(classes)
+				.children(more)
+		}))
+		// The text gives way before the classes do.
 		.children(text.map(|text| {
 			Text(format!("“{}”", shorten(text, 48)))
-				.class("min-w-16 shrink truncate")
+				.class("min-w-12 shrink-[4] truncate")
 				.class(tone("text-[var(--dt-coral-text)]"))
 		}))
 		.child(View().class("flex-1"))
 		.children(node.frame.as_ref().map(|frame| {
 			Text(size_text(frame))
 				.class(DATA_QUIET)
-				.class("shrink-0 pl-2 max-[899px]:hidden")
+				.class("shrink-0 pl-2")
+				.class(fit.size.clone())
 		}))
 		.on_press({
 			let focus = *focus;
@@ -1282,7 +1364,12 @@ fn tree_row(
 		.on_key({
 			let focus = *focus;
 			move |key| {
-				if store::tree_key(&key.key) {
+				if key.key == "Enter" && !key.is_primary() {
+					// Enter goes to what the row is for: its classes.
+					store::panel(Panel::Node);
+					classes_field.request();
+					EventOutcome::Handled
+				} else if !key.is_primary() && store::tree_key(&key.key) {
 					focus.request();
 					EventOutcome::Handled
 				} else {
@@ -1361,7 +1448,7 @@ fn row_label(node: &Node, component: Option<&str>) -> String {
 	label
 }
 
-fn inspector(model: &Model, live: &Live) -> Element {
+fn inspector(model: &Model, live: &Live, moves: Focus) -> Element {
 	let focus = FocusRequest::new();
 	let tabs = Panel::ELEMENT
 		.into_iter()
@@ -1413,12 +1500,12 @@ fn inspector(model: &Model, live: &Live) -> Element {
 				.class("flex-1 p-4")
 				.child(View().class("gap-6").children(match model.panel {
 					Panel::Styles => styles_panel(model, live),
-					_ => node_panel(model, live),
+					_ => node_panel(model, live, moves),
 				})),
 		)
 }
 
-fn node_panel(model: &Model, live: &Live) -> Vec<Element> {
+fn node_panel(model: &Model, live: &Live, focus: Focus) -> Vec<Element> {
 	let Some(node) = model.node() else {
 		let mut empty_state = vec![empty(
 			"Nothing selected",
@@ -1481,7 +1568,10 @@ fn node_panel(model: &Model, live: &Live) -> Vec<Element> {
 											.class(CODE_QUIET)
 											.class(LINK_RULE),
 									)
-									.on_press(move || store::select(id.clone(), key.clone())),
+									.on_press(move || {
+										store::select(id.clone(), key.clone());
+										focus.tree.request();
+									}),
 							))
 						}),
 				),
@@ -1511,7 +1601,7 @@ fn node_panel(model: &Model, live: &Live) -> Vec<Element> {
 	vec![
 		title,
 		across_platforms(model, live, node),
-		classes_editor(model, live, node),
+		classes_editor(model, live, node, focus.classes),
 		section(
 			"DETAILS",
 			vec![facts(&[
@@ -1643,7 +1733,7 @@ fn across_platforms(model: &Model, live: &Live, node: &Node) -> Element {
 		.children(["x", "y", "w", "h"].map(|axis| {
 			Text(axis)
 				.class(DATA_QUIET)
-				.class("w-11 max-[479px]:w-9 shrink-0 px-1 text-end")
+				.class("w-11 max-[480px]:w-9 shrink-0 px-1 text-end")
 		}))
 		.child(View().class("w-4 shrink-0"));
 	let rows = View()
@@ -1802,7 +1892,7 @@ fn frame_row(
 			.map_or_else(|| "–".to_owned(), |values| values[index].clone());
 		View()
 			.class(
-				"w-11 max-[479px]:w-9 shrink-0 flex-row items-center justify-end gap-0.5 rounded px-1",
+				"w-11 max-[480px]:w-9 shrink-0 flex-row items-center justify-end gap-0.5 rounded px-1",
 			)
 			.class(if fit == Fit::Differs {
 				"bg-[var(--dt-warn-wash)]"
@@ -1887,7 +1977,7 @@ fn frame_row(
 	}
 }
 
-fn classes_editor(model: &Model, live: &Live, node: &Node) -> Element {
+fn classes_editor(model: &Model, live: &Live, node: &Node, field: FocusRequest) -> Element {
 	let current = node.classes.join(" ");
 	let draft = model
 		.drafts
@@ -1906,6 +1996,7 @@ fn classes_editor(model: &Model, live: &Live, node: &Node) -> Element {
 			.class(style::AREA_MONO)
 			.class("min-h-16")
 			.accessibility_label("Classes")
+			.focus_on(field)
 			.placeholder("No classes")
 			.aria_description("Ctrl+Enter or ⌘Enter applies; Escape puts the current classes back.")
 			.value(draft)
@@ -1929,7 +2020,12 @@ fn classes_editor(model: &Model, live: &Live, node: &Node) -> Element {
 		let apply = Button("Apply classes")
 			.enabled(changed)
 			.aria_description("Replace this element's classes in the app.")
-			.on_press(store::apply_classes);
+			// The button turns off once pressed, so focus goes back to the
+			// field rather than to the page.
+			.on_press(move || {
+				store::apply_classes();
+				field.request();
+			});
 		let state = match (&applied, changed) {
 			(Some(_), true) => Some(status_line(
 				Tone::Info,
@@ -1975,7 +2071,10 @@ fn classes_editor(model: &Model, live: &Live, node: &Node) -> Element {
 				Button("Revert")
 					.class(BUTTON_QUIET)
 					.aria_description("Put back the classes your source gives this element.")
-					.on_press(store::revert_classes)
+					.on_press(move || {
+						store::revert_classes();
+						field.request();
+					})
 			});
 		body.push(
 			View()
@@ -1991,13 +2090,19 @@ fn classes_editor(model: &Model, live: &Live, node: &Node) -> Element {
 						.aria_description(
 							"Apply these classes to this element in every session of the app.",
 						)
-						.on_press(store::apply_classes_everywhere)
+						.on_press(move || {
+							store::apply_classes_everywhere();
+							field.request();
+						})
 				}))
 				.children(changed.then(|| {
 					Button("Reset")
 						.class(BUTTON_QUIET)
 						.aria_description("Put back the element's current classes.")
-						.on_press(store::reset_classes)
+						.on_press(move || {
+							store::reset_classes();
+							field.request();
+						})
 				}))
 				.children(revert)
 				.children(copy),
@@ -2265,27 +2370,36 @@ struct Item {
 	status: Option<String>,
 	/// What the row shows, in its columns.
 	cells: Vec<Element>,
+	/// What each column sorts it by, in the columns' order; `None` where a
+	/// column doesn't sort or the item has nothing there.
+	order: Vec<Option<Order>>,
+}
+
+/// What a column sorts an item by.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Order {
+	Number(u64),
+	/// Lowercased, so case doesn't split the order.
+	Text(String),
+}
+
+impl Order {
+	fn text(text: &str) -> Option<Self> {
+		Some(Self::Text(text.to_lowercase()))
+	}
 }
 
 /// A row that isn't an item, such as a guest reload between calls.
 enum Line {
 	Item(Item),
-	Marker(Element),
+	Marker(Box<Element>),
 }
 
-/// The app's list views: a toolbar, a list of items with fixed column
-/// names, and the picked item's details beside it, as the tree sits beside
-/// the inspector.
-fn list_detail(
-	model: &Model,
-	panel: Panel,
-	toolbar: Element,
-	columns: Option<Element>,
-	lines: Vec<Line>,
-	detail: impl FnOnce(&str) -> (Element, Vec<Element>),
-) -> Element {
-	// A toolbar filter keeps the items in its status, and drops the
-	// markers between them.
+/// The lines a list shows under its filters: a status pill keeps the
+/// items in its status, and drops the markers between them; words typed
+/// in the toolbar keep the rows whose name for assistive technology, which
+/// says everything the row shows, contains them.
+fn narrow(model: &Model, panel: Panel, lines: Vec<Line>) -> Vec<Line> {
 	let filter = model.filters.get(&panel).filter(|status| {
 		lines
 			.iter()
@@ -2298,14 +2412,12 @@ fn list_detail(
 			.collect(),
 		None => lines,
 	};
-	// Words typed in the toolbar keep the rows whose name for assistive
-	// technology, which says everything the row shows, contains them.
 	let words = model
 		.list_search
 		.get(&panel)
 		.map(|words| words.trim().to_lowercase())
 		.filter(|words| !words.is_empty());
-	let lines: Vec<Line> = match &words {
+	match &words {
 		Some(words) => lines
 			.into_iter()
 			.filter(
@@ -2313,8 +2425,74 @@ fn list_detail(
 			)
 			.collect(),
 		None => lines,
+	}
+}
+
+/// How many items a list's words filter keeps: the count the toolbar
+/// shows beside the list's size.
+fn kept_by_words(model: &Model, panel: Panel, lines: &[Line]) -> Option<usize> {
+	let words = model
+		.list_search
+		.get(&panel)
+		.map(|words| words.trim().to_lowercase())
+		.filter(|words| !words.is_empty())?;
+	let status = model.filters.get(&panel);
+	Some(
+		lines
+			.iter()
+			.filter(|line| match line {
+				Line::Item(item) => {
+					status.is_none_or(|status| keeps(item, status))
+						&& item.label.to_lowercase().contains(words.as_str())
+				}
+				Line::Marker(_) => false,
+			})
+			.count(),
+	)
+}
+
+/// The app's list views: a toolbar, a list of items with fixed column
+/// names, and the picked item's details beside it, as the tree sits beside
+/// the inspector.
+fn list_detail(
+	model: &Model,
+	panel: Panel,
+	head: Vec<Element>,
+	columns: Option<Element>,
+	lines: Vec<Line>,
+	detail: impl FnOnce(&str) -> (Element, Vec<Element>),
+) -> Element {
+	let lines = narrow(model, panel, lines);
+	let words = model
+		.list_search
+		.get(&panel)
+		.map(|words| words.trim().to_lowercase())
+		.filter(|words| !words.is_empty());
+	// A sorted list keeps its items in the column's order, and drops the
+	// markers between them, which only mean something in time order.
+	let lines: Vec<Line> = match model.sorts.get(&panel) {
+		Some(sort) => {
+			let mut items: Vec<Item> = lines
+				.into_iter()
+				.filter_map(|line| match line {
+					Line::Item(item) => Some(item),
+					Line::Marker(_) => None,
+				})
+				.collect();
+			let key = |item: &Item| item.order.get(sort.column).cloned().flatten();
+			items.sort_by(|a, b| match (key(a), key(b)) {
+				(Some(a), Some(b)) if sort.descending => b.cmp(&a),
+				(Some(a), Some(b)) => a.cmp(&b),
+				(Some(_), None) => std::cmp::Ordering::Less,
+				(None, Some(_)) => std::cmp::Ordering::Greater,
+				(None, None) => std::cmp::Ordering::Equal,
+			});
+			items.into_iter().map(Line::Item).collect()
+		}
+		None => lines,
 	};
-	let nothing = words.is_some() && lines.iter().all(|line| matches!(line, Line::Marker(_)));
+	let narrowed = words.is_some() || model.filters.contains_key(&panel);
+	let nothing = narrowed && lines.iter().all(|line| matches!(line, Line::Marker(_)));
 	let keys: Vec<String> = lines
 		.iter()
 		.filter_map(|line| match line {
@@ -2342,7 +2520,7 @@ fn list_detail(
 	let name = panel.label();
 
 	let rows = lines.into_iter().map(|line| match line {
-		Line::Marker(marker) => marker,
+		Line::Marker(marker) => *marker,
 		Line::Item(item) => {
 			let on = picked.as_deref() == Some(item.key.as_str());
 			let key = item.key.clone();
@@ -2352,6 +2530,7 @@ fn list_detail(
 				.aria_selected(on)
 				.tab_index(if on { 0 } else { -1 })
 				.class("relative min-h-7 min-w-0 shrink-0 flex-row items-center gap-3 overflow-hidden border-b px-4 cursor-pointer")
+				.class(PHONE_ROW)
 				.class(LINE)
 				// Sun and the ink edge mean selected and nothing else. A
 				// failed row also takes the bad wash; a slow one says so
@@ -2370,7 +2549,6 @@ fn list_detail(
 				.children(item.cells)
 				.on_press(move || store::pick_item(panel, &key))
 				.on_key({
-					let focus = focus;
 					let at = order.iter().position(|key| *key == item.key).unwrap_or(0);
 					move |press| {
 						let next = match press.key.as_str() {
@@ -2387,7 +2565,7 @@ fn list_detail(
 				});
 
 			if on {
-				row = row.focus_on(&focus);
+				row = row.focus_on(focus);
 			}
 
 			row
@@ -2396,7 +2574,7 @@ fn list_detail(
 
 	let list = View()
 		.class(style::LIST_PANE)
-		.child(toolbar)
+		.child(list_toolbar(model, panel, head, !keys.is_empty(), focus))
 		.children(columns)
 		.child(
 			ScrollView()
@@ -2407,13 +2585,37 @@ fn list_detail(
 				})),
 		);
 
-	let Some(picked) = picked else {
-		return list;
+	// The details pane is there whether or not anything is picked, so the
+	// list keeps its width and its place, and focus in the toolbar isn't
+	// lost when a filter matches nothing.
+	let (title, body) = match picked {
+		Some(picked) => detail(&picked),
+		None => (
+			Heading(2, "Nothing to show").class(style::TITLE),
+			vec![
+				View()
+					.class("items-start gap-3")
+					.child(
+						Text(if nothing {
+							"No row matches the filter."
+						} else {
+							"Nothing on this list yet."
+						})
+						.class(style::BODY_QUIET),
+					)
+					.children(nothing.then(|| {
+						Button("Clear the filter").class(BUTTON).on_press(move || {
+							store::search_list(panel, "");
+							store::filter(panel, None);
+							store::announce("Showing everything again.");
+						})
+					})),
+			],
+		),
 	};
-	let (title, body) = detail(&picked);
 
 	View()
-		.class("flex-1 min-h-0 flex-row max-[799px]:flex-col")
+		.class("flex-1 min-h-0 flex-row max-[800px]:flex-col")
 		.child(list)
 		.child(
 			View()
@@ -2429,91 +2631,237 @@ fn list_detail(
 		)
 }
 
+/// A list row's classes on a phone: its cells wrap, and the column that
+/// says the most takes a line of its own.
+const PHONE_ROW: &str = "max-[480px]:flex-wrap max-[480px]:gap-y-1 max-[480px]:py-1.5";
+
 /// A list view's toolbar: what it holds, and its action. Its words give
 /// way before its controls do, and nothing in it is cut at the strip's
 /// edge.
 fn toolbar(children: Vec<Element>) -> Element {
 	View()
-		.class(style::STRIP)
-		.class("min-w-0 gap-3")
+		.class(style::STRIP.replace("gap-2", "gap-3"))
+		.class("min-w-0")
 		.children(children)
 }
 
-/// [`toolbar`] with a field at its end that narrows the list to rows
-/// showing the words typed.
-fn list_toolbar(model: &Model, panel: Panel, children: Vec<Element>) -> Element {
+/// A list's toolbar: what it holds, then a field at its end that narrows
+/// the list to rows showing the words typed. On a phone the field takes a
+/// line of its own rather than going away. Down arrow moves from the field
+/// to the list.
+fn list_toolbar(
+	model: &Model,
+	panel: Panel,
+	head: Vec<Element>,
+	any: bool,
+	list: FocusRequest,
+) -> Element {
 	let what = panel.label().to_lowercase();
-	toolbar(children).child(
-		TextInput()
-			.class(FIELD)
-			.class("ml-auto w-44 min-w-24 shrink max-[479px]:hidden")
-			.accessibility_label(format!("Filter {what}"))
-			.placeholder(format!("Filter {what}"))
-			.value(model.list_search.get(&panel).cloned().unwrap_or_default())
-			.on_change(move |text| store::search_list(panel, text))
-			.on_key(move |key| {
-				if key.key == "Escape"
-					&& store::peek(|model| model.list_search.contains_key(&panel))
-				{
-					store::search_list(panel, "");
-					EventOutcome::Handled
-				} else {
-					EventOutcome::Unhandled
-				}
-			}),
-	)
+	toolbar(head)
+		.class("max-[480px]:h-auto max-[480px]:min-h-10 max-[480px]:flex-wrap max-[480px]:gap-y-1.5 max-[480px]:py-1.5")
+		.child(
+			TextInput()
+				.class(FIELD)
+				.class("ml-auto w-44 min-w-24 shrink max-[480px]:ml-0 max-[480px]:grow max-[480px]:basis-32")
+				.accessibility_label(format!("Filter {what}"))
+				.aria_description("Down arrow moves to the list. Escape clears the filter.")
+				.placeholder(format!("Filter {what}"))
+				.value(model.list_search.get(&panel).cloned().unwrap_or_default())
+				.on_change(move |text| store::search_list(panel, text))
+				.on_key(move |key| match key.key.as_str() {
+					"Escape" if store::peek(|model| model.list_search.contains_key(&panel)) => {
+						store::search_list(panel, "");
+						EventOutcome::Handled
+					}
+					// Focus lands on the row the details show.
+					"ArrowDown" if any => {
+						list.request();
+						EventOutcome::Handled
+					}
+					_ => EventOutcome::Unhandled,
+				}),
+		)
 }
 
 /// The fixed row of column names above a list. Like the rows, it never
 /// scrolls sideways: columns that don't fit are hidden at narrower widths.
-fn columns(model: &Model, names: &[(&str, &str)]) -> Element {
+fn columns(model: &Model, panel: Panel, names: &[Column], sorts: &[Option<bool>]) -> Element {
 	column_row(
 		names
 			.iter()
-			.map(|(name, width)| column(name, &fit(model, width)))
+			.enumerate()
+			.map(|(index, spec)| {
+				head_cell(
+					model,
+					panel,
+					index,
+					spec.0,
+					&sized(model, *spec),
+					sorts.get(index).copied().flatten(),
+				)
+			})
 			.collect(),
 	)
 }
 
-/// One column's name.
+/// One column's name, read by sight only: the rows' names say everything
+/// a column holds.
 fn column(name: &str, width: &str) -> Element {
 	Text(name.to_owned())
 		.class(HINT)
 		.class("truncate")
-		.class(width.to_owned())
+		.class(width)
+		.aria_hidden(true)
 }
 
-/// A column's classes for the layout showing: the breakpoints that hide
-/// columns assume the sessions sidebar beside the list, so in the browser
-/// panel, which has none, each comes 240px sooner and a column shows
-/// whenever the list itself has room for it.
-fn fit(model: &Model, classes: &str) -> String {
-	if !model.embed {
-		return classes.to_owned();
-	}
+/// A column's name that sorts the list by it, when `numeric` says how it
+/// sorts: numbers largest first, words from A. Pressed again it reverses,
+/// and a third time the list goes back to the order things happened. The
+/// arrow says which way it is sorted.
+fn head_cell(
+	model: &Model,
+	panel: Panel,
+	index: usize,
+	name: &str,
+	width: &str,
+	numeric: Option<bool>,
+) -> Element {
+	let Some(numeric) = numeric else {
+		return column(name, width);
+	};
+	let sorted = model
+		.sorts
+		.get(&panel)
+		.filter(|sort| sort.column == index)
+		.copied();
+	let spoken = match name {
+		"#" => "number".to_owned(),
+		"ms" => "duration".to_owned(),
+		"Obs" => "observers".to_owned(),
+		"Start (s)" => "start".to_owned(),
+		other => other.to_lowercase(),
+	};
+	let state = match (sorted, numeric) {
+		(None, _) => "Not sorted by this.".to_owned(),
+		(Some(sort), true) if sort.descending => "Sorted largest first.".to_owned(),
+		(Some(_), true) => "Sorted smallest first.".to_owned(),
+		(Some(sort), false) if sort.descending => "Sorted Z to A.".to_owned(),
+		(Some(_), false) => "Sorted A to Z.".to_owned(),
+	};
+	let end = width.contains("text-end");
+	Pressable(format!("Sort by {spoken}"))
+		.aria_description(state)
+		.class(width.replace("text-end", ""))
+		.class(
+			"min-h-6 min-w-0 flex-row items-center gap-1 rounded cursor-pointer hover:bg-[var(--dt-hover)]",
+		)
+		.class(if end { "justify-end" } else { "" })
+		.child(
+			Text(name.to_owned())
+				.class(if sorted.is_some() {
+					"text-[13px] leading-snug text-[var(--dt-ink)]"
+				} else {
+					HINT
+				})
+				.class("truncate"),
+		)
+		.children(sorted.map(|sort| {
+			Text(if sort.descending { "↓" } else { "↑" })
+				.class(MONO)
+				.class("shrink-0 text-[12px] leading-none text-[var(--dt-ink)]")
+				.aria_hidden(true)
+		}))
+		.on_press({
+			let spoken = spoken.clone();
+			move || store::sort(panel, index, &spoken, numeric)
+		})
+}
 
-	classes
-		.split(' ')
-		.map(|class| {
-			class
-				.strip_prefix("max-[")
-				.and_then(|rest| rest.strip_suffix("px]:hidden"))
-				.and_then(|px| px.parse::<u32>().ok())
-				.map_or_else(
-					|| class.to_owned(),
-					|px| format!("max-[{}px]:hidden", px.saturating_sub(240)),
-				)
+/// What sits beside a list at each span of window widths on the full
+/// page: from, until, and the pixels the sessions sidebar and the details
+/// pane take. Below 800 the details stack under the list, which takes the
+/// window's whole width.
+const PAGE_SPANS: [(u32, u32, u32); 4] = [
+	(0, 800, 0),
+	(800, 1100, 416),
+	(1100, 1400, 656),
+	(1400, u32::MAX, 720),
+];
+/// [`PAGE_SPANS`] in the browser panel, which has no sessions sidebar.
+const PANEL_SPANS: [(u32, u32, u32); 3] = [(0, 800, 0), (800, 1400, 416), (1400, u32::MAX, 480)];
+
+/// `class` at every window width where the list beside the details pane is
+/// narrower than `need` pixels, as media-query variants: the window's
+/// width is all a breakpoint sees, and the list's width jumps where the
+/// sidebar or the stacked details come and go.
+fn when_under(model: &Model, need: u32, class: &str) -> String {
+	when_between(model, 0, need, class)
+}
+
+/// `class` at every window width where the list is at least `low` and
+/// under `high` pixels wide.
+fn when_between(model: &Model, low: u32, high: u32, class: &str) -> String {
+	if high <= low {
+		return String::new();
+	}
+	let spans: &[(u32, u32, u32)] = if model.embed {
+		&PANEL_SPANS
+	} else {
+		&PAGE_SPANS
+	};
+	spans
+		.iter()
+		.filter_map(|&(from, until, beside)| {
+			let start = from.max(low.saturating_add(beside));
+			let end = until.min(high.saturating_add(beside));
+			(end > start).then(|| match (start, end) {
+				(0, end) => format!("max-[{end}px]:{class}"),
+				(start, u32::MAX) => format!("min-[{start}px]:{class}"),
+				(start, end) => format!("min-[{start}px]:max-[{end}px]:{class}"),
+			})
 		})
 		.collect::<Vec<_>>()
 		.join(" ")
 }
 
-/// The row that holds a list's column names.
+/// `class` wherever the list is narrower than `low` or at least `high`
+/// pixels wide: hides what shows only between the two.
+fn outside(model: &Model, low: u32, high: u32, class: &str) -> String {
+	format!(
+		"{} {}",
+		when_under(model, low, class),
+		when_between(model, high, u32::MAX, class)
+	)
+	.trim()
+	.to_owned()
+}
+
+/// A list's column: its name, its width, and the list width it needs to
+/// show, 0 for always.
+type Column = (&'static str, &'static str, u32);
+
+/// A column's classes: its width, hidden while the list is narrower than
+/// it needs.
+fn sized(model: &Model, column: Column) -> String {
+	let (_, width, need) = column;
+	format!("{width} {}", when_under(model, need, "hidden"))
+		.trim_end()
+		.to_owned()
+}
+
+/// The row that holds a list's column names. On a phone, where rows wrap
+/// into cards that say what they hold, it goes.
 fn column_row(cells: Vec<Element>) -> Element {
+	column_row_on_phone(cells).class("max-[480px]:hidden")
+}
+
+/// [`column_row`] that stays on a phone, for a list of bare numbers.
+fn column_row_on_phone(cells: Vec<Element>) -> Element {
 	View()
+		.role(Role::Group)
+		.aria_label("Sort")
 		.class("min-h-7 min-w-0 shrink-0 flex-row items-center gap-3 overflow-hidden border-b bg-[var(--dt-surface)] px-4")
 		.class(LINE)
-		.aria_hidden(true)
 		.children(cells)
 }
 
@@ -2568,6 +2916,7 @@ fn tally(
 	model: &Model,
 	panel: Panel,
 	count: usize,
+	kept: Option<usize>,
 	words: (&str, &str),
 	statuses: impl Iterator<Item = String>,
 ) -> Vec<Element> {
@@ -2588,14 +2937,16 @@ fn tally(
 		Tone::Good => 3,
 	});
 
-	// Two kinds of failure or more also get one pill that keeps them all,
-	// so the tab's failure badge has a filter to match it.
+	// Two kinds of failure or more share one pill that keeps them all, so
+	// the tab's failure badge has a filter to match it; each row still says
+	// which failure it had.
 	let failures: Vec<usize> = tally
 		.iter()
 		.filter(|(status, _)| tone_of(status) == Tone::Bad)
 		.map(|(_, count)| *count)
 		.collect();
 	if failures.len() > 1 {
+		tally.retain(|(status, _)| tone_of(status) != Tone::Bad);
 		tally.insert(0, (FAILED.to_owned(), failures.iter().sum()));
 	}
 
@@ -2606,23 +2957,23 @@ fn tally(
 			.find(|(status, _)| status == filter)
 			.map(|(_, count)| *count)
 	});
-	let counted = match shown {
+	// Words typed narrow the count too, so it always says how many rows
+	// show.
+	let counted = match kept.or(shown) {
 		Some(shown) => format!("{shown} of {}", plural(count, words.0, words.1)),
 		None => plural(count, words.0, words.1),
 	};
 
-	vec![
-		Text(counted).class(BODY).class("shrink-0"),
-		filter_pills(
-			tally
-				.into_iter()
-				.map(|(status, count)| {
-					let on = filter == Some(&status);
-					filter_pill(panel, &status, format!("{count} {status}"), on)
-				})
-				.collect(),
-		),
-	]
+	// The count scrolls with the pills, so a narrow toolbar never pushes
+	// the page sideways.
+	vec![filter_pills(
+		std::iter::once(Text(counted).class(BODY).class("shrink-0"))
+			.chain(tally.into_iter().map(|(status, count)| {
+				let on = filter == Some(&status);
+				filter_pill(panel, &status, count, words, on)
+			}))
+			.collect(),
+	)]
 }
 
 /// The status a pill uses for every kind of failure at once.
@@ -2637,19 +2988,26 @@ fn keeps(item: &Item, status: &str) -> bool {
 /// toolbar is too narrow for them, so none is ever out of reach.
 fn filter_pills(pills: Vec<Element>) -> Element {
 	ScrollView()
-		.class("min-w-0 shrink self-stretch flex-row items-center gap-2 px-1")
+		.class("min-w-0 shrink self-stretch flex-row items-center gap-2 -ml-2 px-2 py-1.5")
+		// On a phone it shares its line with the filter field, which
+		// takes a line of its own only when a button needs the room.
+		.class("max-[480px]:min-w-[7rem] max-[480px]:grow max-[480px]:basis-0")
 		.children(pills)
 }
 
 /// A status pill that shows only the items in its status, or all of them
 /// again.
-fn filter_pill(panel: Panel, status: &str, text: String, on: bool) -> Element {
+fn filter_pill(panel: Panel, status: &str, count: usize, noun: (&str, &str), on: bool) -> Element {
 	let tone = tone_of(status);
 	let pick = status.to_owned();
+	let text = format!("{count} {status}");
 	let said = if on {
 		"Showing everything again.".to_owned()
 	} else {
-		format!("Showing only the {text}.")
+		format!(
+			"Showing the {count} {status} {}.",
+			if count == 1 { noun.0 } else { noun.1 }
+		)
 	};
 	Pressable(text.clone())
 		.aria_pressed(on)
@@ -2658,15 +3016,18 @@ fn filter_pill(panel: Panel, status: &str, text: String, on: bool) -> Element {
 		} else {
 			"Show only these."
 		})
-		.class(
-			"min-h-7 shrink-0 flex-row items-center gap-1 rounded-full border px-2 cursor-pointer",
-		)
+		.class("min-h-7 shrink-0 flex-row items-center gap-1 rounded-full cursor-pointer")
+		// Pressed: a heavier ink frame on the hover fill, which every state
+		// colour keeps its contrast on; the padding gives back what the
+		// frame takes, so the pill doesn't move.
 		.class(match (on, tone) {
-			(true, _) => "border-[var(--dt-ink)] bg-[var(--dt-sunken)]",
-			(false, Tone::Good) => "border-[var(--dt-good)] hover:bg-[var(--dt-hover)]",
-			(false, Tone::Warn) => "border-[var(--dt-warn)] hover:bg-[var(--dt-hover)]",
-			(false, Tone::Bad) => "border-[var(--dt-bad)] hover:bg-[var(--dt-hover)]",
-			(false, Tone::Info) => "border-[var(--dt-control-line)] hover:bg-[var(--dt-hover)]",
+			(true, _) => "border-[1.5px] border-[var(--dt-ink)] bg-[var(--dt-hover)] px-[7.5px]",
+			(false, Tone::Good) => "border border-[var(--dt-good)] px-2 hover:bg-[var(--dt-hover)]",
+			(false, Tone::Warn) => "border border-[var(--dt-warn)] px-2 hover:bg-[var(--dt-hover)]",
+			(false, Tone::Bad) => "border border-[var(--dt-bad)] px-2 hover:bg-[var(--dt-hover)]",
+			(false, Tone::Info) => {
+				"border border-[var(--dt-control-line)] px-2 hover:bg-[var(--dt-hover)]"
+			}
 		})
 		.child(icon(tone))
 		.child(
@@ -2684,7 +3045,7 @@ fn filter_pill(panel: Panel, status: &str, text: String, on: bool) -> Element {
 		}))
 		.on_press(move || {
 			store::filter(panel, (!on).then_some(pick.as_str()));
-			store::say(said.clone());
+			store::announce(said.clone());
 		})
 }
 
@@ -2717,34 +3078,53 @@ impl Kind {
 		}
 	}
 
-	/// The list's columns: their names and widths. The type gives way
-	/// first, then the counts.
-	const fn columns(self) -> &'static [(&'static str, &'static str)] {
+	/// How each column sorts: `Some(true)` by number, `Some(false)` by
+	/// words, `None` not at all.
+	const fn sorts(self) -> &'static [Option<bool>] {
 		match self {
 			Self::Query => &[
-				("Status", "w-40 shrink-0"),
-				("Key", "w-36 shrink-0"),
-				("Type", "w-40 shrink-0 max-[1599px]:hidden"),
-				("Data", "min-w-0 flex-1"),
-				("Obs", "w-10 shrink-0 text-end max-[1099px]:hidden"),
-				("Updated", "w-20 shrink-0 text-end max-[1279px]:hidden"),
+				Some(false),
+				Some(false),
+				Some(false),
+				None,
+				Some(true),
+				Some(true),
+			],
+			Self::Mutation => &[Some(false), Some(false), Some(false), Some(true)],
+			Self::Form => &[Some(false), Some(false), Some(false), None],
+			Self::State => &[Some(false), Some(false), None],
+		}
+	}
+
+	/// The list's columns: their names, widths, and the list width each
+	/// needs. The type gives way first, then the counts. On a phone the
+	/// value takes a line of its own.
+	const fn columns(self) -> &'static [Column] {
+		match self {
+			Self::Query => &[
+				("Status", "w-36 shrink-0", 0),
+				("Key", "w-36 min-w-16 shrink max-[480px]:flex-1", 0),
+				("Type", "w-40 shrink-0", 840),
+				("Data", "min-w-28 flex-1 max-[480px]:basis-full", 0),
+				("Obs", "w-10 shrink-0 text-end", 640),
+				("Updated", "w-20 shrink-0 text-end", 580),
 			],
 			Self::Mutation => &[
-				("Status", "w-24 shrink-0"),
-				("Name", "w-48 shrink-0"),
-				("Type", "min-w-0 flex-1"),
-				("Submitted", "w-20 shrink-0 text-end"),
+				("Status", "w-24 shrink-0", 0),
+				("Name", "w-48 min-w-24 shrink max-[480px]:flex-1", 0),
+				("Type", "min-w-0 flex-1", 560),
+				("Submitted", "w-[4.5rem] shrink-0 text-end ml-auto", 0),
 			],
 			Self::Form => &[
-				("Status", "w-32 shrink-0"),
-				("Name", "w-40 shrink-0"),
-				("Type", "w-40 shrink-0 max-[1279px]:hidden"),
-				("Values", "min-w-0 flex-1"),
+				("Status", "w-32 shrink-0", 0),
+				("Name", "w-40 min-w-20 shrink max-[480px]:flex-1", 0),
+				("Type", "w-40 shrink-0", 680),
+				("Values", "min-w-32 flex-1 max-[480px]:basis-full", 0),
 			],
 			Self::State => &[
-				("Name", "w-48 shrink-0"),
-				("Type", "w-40 shrink-0 max-[1279px]:hidden"),
-				("Value", "min-w-0 flex-1"),
+				("Name", "w-48 min-w-24 shrink max-[480px]:flex-1", 0),
+				("Type", "w-40 shrink-0", 600),
+				("Value", "min-w-32 flex-1 max-[480px]:basis-full", 0),
 			],
 		}
 	}
@@ -2765,6 +3145,12 @@ fn json_bool(value: &Value, key: &str) -> Option<bool> {
 /// An epoch time the app reports, when it reports one.
 fn epoch(value: &Value, key: &str) -> Option<u64> {
 	json_u64(value, key).filter(|at| *at > 0)
+}
+
+/// When a query last changed: its data or its error, whichever came later,
+/// so a query whose fetch just failed doesn't read as untouched.
+fn query_updated(value: &Value) -> Option<u64> {
+	epoch(value, "data_updated_at").max(epoch(value, "error_updated_at"))
 }
 
 /// The status word a value's row, pill and filter use.
@@ -2915,7 +3301,7 @@ fn value_item(model: &Model, kind: Kind, name: &str, value: &Value) -> Item {
 	let fetching = json_str(value, "fetch_status").filter(|fetch| *fetch != "idle");
 	let errors = form_errors(value).len();
 	let short = short_type(&value.type_name);
-	let width = |index: usize| fit(model, kind.columns()[index].1);
+	let width = |index: usize| sized(model, kind.columns()[index]);
 	let mut cells = Vec::new();
 
 	if let Some(status) = &status {
@@ -2980,12 +3366,9 @@ fn value_item(model: &Model, kind: Kind, name: &str, value: &Value) -> Item {
 			.class(width(4)),
 		);
 		cells.push(
-			Text(
-				epoch(value, "data_updated_at")
-					.map_or_else(|| "–".to_owned(), |at| clock(model, at)),
-			)
-			.class(DATA_QUIET)
-			.class(width(5)),
+			Text(query_updated(value).map_or_else(|| "–".to_owned(), |at| clock(model, at)))
+				.class(DATA_QUIET)
+				.class(width(5)),
 		);
 	}
 
@@ -3004,7 +3387,7 @@ fn value_item(model: &Model, kind: Kind, name: &str, value: &Value) -> Item {
 			)
 		});
 	let updated = (kind == Kind::Query)
-		.then(|| epoch(value, "data_updated_at"))
+		.then(|| query_updated(value))
 		.flatten()
 		.map(|at| format!("updated {}", clock(model, at)));
 	let label = [
@@ -3022,12 +3405,38 @@ fn value_item(model: &Model, kind: Kind, name: &str, value: &Value) -> Item {
 	.collect::<Vec<_>>()
 	.join(", ");
 
+	let number = |key: &str| json_u64(value, key).map(Order::Number);
+	let order = match kind {
+		Kind::Query => vec![
+			status.as_deref().and_then(Order::text),
+			Order::text(name),
+			Order::text(&value.type_name),
+			None,
+			number("observers"),
+			query_updated(value).map(Order::Number),
+		],
+		Kind::Mutation => vec![
+			status.as_deref().and_then(Order::text),
+			Order::text(name),
+			Order::text(&value.type_name),
+			epoch(value, "submitted_at").map(Order::Number),
+		],
+		Kind::Form => vec![
+			status.as_deref().and_then(Order::text),
+			Order::text(name),
+			Order::text(&value.type_name),
+			None,
+		],
+		Kind::State => vec![Order::text(name), Order::text(&value.type_name), None],
+	};
+
 	Item {
 		key: name.to_owned(),
 		label,
 		tone,
 		status,
 		cells,
+		order,
 	}
 }
 
@@ -3053,12 +3462,20 @@ fn value_facts(model: &Model, kind: Kind, value: &Value) -> Vec<(&'static str, S
 				},
 			));
 			if let Some(fetch) = json_str(value, "fetch_status") {
-				rows.push(("Fetching", fetch.to_owned()));
+				rows.push((
+					"Fetching",
+					match fetch {
+						"idle" => "no".to_owned(),
+						"fetching" => "now".to_owned(),
+						"paused" => "paused: waiting for the network".to_owned(),
+						other => other.to_owned(),
+					},
+				));
 			}
 			if let Some(observers) = json_u64(value, "observers") {
 				rows.push(("Observers", observers.to_string()));
 			}
-			if let Some(at) = epoch(value, "data_updated_at") {
+			if let Some(at) = query_updated(value) {
 				rows.push(("Updated", clock(model, at)));
 			}
 			if let Some(failures) = failures {
@@ -3228,12 +3645,28 @@ fn value_view(model: &Model, live: &Live, kind: Kind) -> Element {
 
 	let editable = live.has(Capability::Editing);
 	let panel = kind.panel();
+	let lines: Vec<Line> = values
+		.iter()
+		.map(|(name, value)| Line::Item(value_item(model, kind, name, value)))
+		.collect();
+	let kept = kept_by_words(model, panel, &lines);
 	let head = match kind {
-		Kind::State => vec![Text(plural(values.len(), "named value", "named values")).class(BODY)],
+		Kind::State => vec![
+			Text(match kept {
+				Some(kept) => format!(
+					"{kept} of {}",
+					plural(values.len(), "named value", "named values")
+				),
+				None => plural(values.len(), "named value", "named values"),
+			})
+			.class(BODY)
+			.class("min-w-0 shrink truncate"),
+		],
 		_ => tally(
 			model,
 			panel,
 			values.len(),
+			kept,
 			kind.words(),
 			values
 				.values()
@@ -3244,12 +3677,9 @@ fn value_view(model: &Model, live: &Live, kind: Kind) -> Element {
 	list_detail(
 		model,
 		panel,
-		list_toolbar(model, kind.panel(), head),
-		Some(columns(model, kind.columns())),
-		values
-			.iter()
-			.map(|(name, value)| Line::Item(value_item(model, kind, name, value)))
-			.collect(),
+		head,
+		Some(columns(model, panel, kind.columns(), kind.sorts())),
+		lines,
 		|name| {
 			let Some(value) = values.get(name) else {
 				return (View(), Vec::new());
@@ -3280,7 +3710,7 @@ fn value_view(model: &Model, live: &Live, kind: Kind) -> Element {
 				})
 				.class(BUTTON)
 				.accessibility_label(format!("Edit {name}"))
-				.focus_on(&focus)
+				.focus_on(focus)
 				.on_press(move || {
 					match kind {
 						Kind::Query => store::edit_query(&key, &json),
@@ -3392,13 +3822,26 @@ fn status_of(value: &Value) -> Option<&str> {
 	value.json.get("status").and_then(serde_json::Value::as_str)
 }
 
-/// What the last action did, said politely and shown at the end of the
-/// pane's strip.
+/// What the last action did, shown at the end of the pane's strip. The
+/// main area's one live region ([`announcer`]) says it.
 fn said(model: &Model) -> Element {
-	// The live region is always there, so what it says is announced.
+	Text(
+		model
+			.said
+			.clone()
+			.filter(|_| !model.quiet)
+			.unwrap_or_default(),
+	)
+	.class(HINT)
+	.class("min-w-0 shrink truncate text-end")
+}
+
+/// The one live region that says what each action did, always in the main
+/// area so every announcement is heard, and out of sight: the panes show
+/// the same words where they happened.
+fn announcer(model: &Model) -> Element {
 	Status(model.said.clone().unwrap_or_default())
-		.class(DATA_QUIET)
-		.class("min-w-0 shrink truncate text-end")
+		.class("absolute left-0 top-0 h-px w-px overflow-hidden text-[13px]")
 }
 
 /// A callout: an opaque fill, a coloured edge rule, an icon and the words.
@@ -3552,15 +3995,16 @@ fn calls_view(model: &Model, live: &Live) -> Element {
 	let span = end - start;
 	let percent = |ms: u64| (ms.saturating_sub(start) * 100 / span).min(100);
 	let marks = ticks(start, end);
-	let timeline_column = fit(model, TIMELINE_COLUMN);
-	let sizes = fit(model, "w-16 shrink-0 text-end max-[1599px]:hidden");
-	let started_column = fit(model, "w-20 shrink-0 text-end max-[1099px]:hidden");
+	let timeline_column = sized(model, CALL_COLUMNS[4]);
+	let sizes = sized(model, CALL_COLUMNS[5]);
+	let started_column = sized(model, CALL_COLUMNS[0]);
+	let call_column = sized(model, CALL_COLUMNS[1]);
 
-	let lines = moments
+	let lines: Vec<Line> = moments
 		.iter()
 		.rev()
 		.filter_map(|moment| match moment {
-			Moment::Reload(at) => Some(Line::Marker(reload_row(*at))),
+			Moment::Reload(at) => Some(Line::Marker(Box::new(reload_row(*at)))),
 			_ => call_facts(moment).map(|call| {
 				let tone = tone_of(&call.status);
 				let took = call.finished.map(|end| end.saturating_sub(call.started));
@@ -3590,12 +4034,26 @@ fn calls_view(model: &Model, live: &Live) -> Element {
 					label,
 					tone: Some(tone),
 					status: Some(call.status.clone()),
+					order: vec![
+						Some(Order::Number(call.started)),
+						Order::text(&call.name),
+						Order::text(&call.status),
+						Some(Order::Number(
+							took.unwrap_or_else(|| end.saturating_sub(call.started)),
+						)),
+						None,
+						call.sent.map(Order::Number),
+						call.back.map(Order::Number),
+					],
 					cells: vec![
 						Text(secs(call.started))
 							.class(CODE_QUIET)
 							.class(started_column.clone())
 							.class("tabular-nums"),
-						Text(name).class(DATA).class(CALL_COLUMN).class("truncate"),
+						Text(name)
+							.class(DATA)
+							.class(call_column.clone())
+							.class("truncate"),
 						View()
 							.class("w-24 shrink-0 flex-row items-center")
 							.child(status_line(
@@ -3635,6 +4093,7 @@ fn calls_view(model: &Model, live: &Live) -> Element {
 		model,
 		Panel::Calls,
 		calls.len(),
+		kept_by_words(model, Panel::Calls, &lines),
 		("call", "calls"),
 		calls
 			.iter()
@@ -3645,26 +4104,49 @@ fn calls_view(model: &Model, live: &Live) -> Element {
 	list_detail(
 		model,
 		Panel::Calls,
-		list_toolbar(model, Panel::Calls, head),
+		head,
 		Some(column_row(vec![
-			column("Start (s)", &started_column),
-			column("Call", CALL_COLUMN),
-			column("Status", "w-24 shrink-0"),
-			column("ms", "w-14 shrink-0 text-end"),
+			head_cell(
+				model,
+				Panel::Calls,
+				0,
+				"Start (s)",
+				&started_column,
+				Some(true),
+			),
+			head_cell(model, Panel::Calls, 1, "Call", &call_column, Some(false)),
+			head_cell(
+				model,
+				Panel::Calls,
+				2,
+				"Status",
+				"w-24 shrink-0",
+				Some(false),
+			),
+			head_cell(
+				model,
+				Panel::Calls,
+				3,
+				"ms",
+				"w-14 shrink-0 text-end",
+				Some(true),
+			),
 			// The axis the bars share, marked at round times.
 			View()
 				.class(timeline_column.clone())
 				.class("relative self-stretch")
-				.children(marks.iter().filter(|tick| tick.at <= 85).map(|tick| {
-					Text(tick.label.clone())
-						.class(MONO)
-						.class(format!(
-							"absolute top-0 bottom-0 left-[{}%] pl-1 text-[12px] leading-7 text-[var(--dt-quiet)] tabular-nums",
-							tick.at
-						))
+				.children(axis_labels(start, &marks).into_iter().map(|(at, label)| {
+					let place = if at > 85 {
+						format!("right-[{}%] pr-1 text-end", 100 - at)
+					} else {
+						format!("left-[{at}%] pl-1")
+					};
+					Text(label).class(MONO).class(format!(
+						"absolute top-0 bottom-0 {place} text-[12px] leading-7 text-[var(--dt-quiet)] tabular-nums"
+					))
 				})),
-			column("Sent", &sizes),
-			column("Back", &sizes),
+			head_cell(model, Panel::Calls, 5, "Sent", &sizes, Some(true)),
+			head_cell(model, Panel::Calls, 6, "Back", &sizes, Some(true)),
 		])),
 		lines,
 		|key| {
@@ -3676,11 +4158,23 @@ fn calls_view(model: &Model, live: &Live) -> Element {
 	)
 }
 
-/// The calls list's name column: it keeps its share before the timeline
-/// does, since a name tells calls apart and a bar doesn't.
-const CALL_COLUMN: &str = "min-w-36 flex-3";
-/// The calls list's timeline column, hidden first when the list narrows.
-const TIMELINE_COLUMN: &str = "min-w-32 flex-2 max-[999px]:hidden";
+/// The calls list's columns. The name keeps its share before the timeline
+/// does, since a name tells calls apart and a bar doesn't, up to a width
+/// past which more name only pushes the bars away. The sizes give way
+/// first, then the start, then the timeline; on a phone the name takes a
+/// line of its own.
+const CALL_COLUMNS: [Column; 6] = [
+	("Start (s)", "w-20 shrink-0 text-end", 620),
+	(
+		"Call",
+		"min-w-36 flex-3 max-w-[22rem] max-[480px]:basis-full max-[480px]:max-w-none",
+		0,
+	),
+	("Status", "w-24 shrink-0", 0),
+	("ms", "w-14 shrink-0 text-end", 0),
+	("", "min-w-32 flex-2", 520),
+	("Sent", "w-16 shrink-0 text-end", 800),
+];
 
 /// A bar on the calls' shared time axis: blank until the call started, a
 /// quiet stretch while it waited for the host, then its run in its tone. A
@@ -3726,7 +4220,7 @@ fn timeline(start: u64, ran: u64, end: u64, tone: Tone, open: bool, ticks: &[Tic
 fn bar(width: u64, colour: &str) -> Element {
 	View()
 		.class(format!("relative h-0 shrink-0 w-[{width}%] border-y-[3px]"))
-		.class(colour.to_owned())
+		.class(colour)
 }
 
 /// One mark on a time axis: where it sits, in percent, and its time.
@@ -3756,6 +4250,29 @@ fn ticks(start: u64, end: u64) -> Vec<Tick> {
 			label: tick_label(at),
 		})
 		.collect()
+}
+
+/// The time axis's labels: where the axis starts, unless a tick is close
+/// by, then every tick with room for its words. A tick near the end has
+/// its label on its left, so it isn't cut at the column's edge.
+fn axis_labels(start: u64, ticks: &[Tick]) -> Vec<(u64, String)> {
+	let mut labels = Vec::new();
+	if ticks.first().is_none_or(|tick| tick.at >= 40) {
+		labels.push((0, tick_label(start)));
+	}
+	for tick in ticks {
+		let room = labels.last().is_none_or(|(at, _)| {
+			let gap = tick.at.saturating_sub(*at);
+			// Labels are about 40px wide and the column can be as narrow as
+			// 128px, so they keep two fifths of it apart; a label on the
+			// left of its tick needs room for both.
+			if tick.at > 85 { gap >= 60 } else { gap >= 40 }
+		});
+		if room {
+			labels.push((tick.at, tick.label.clone()));
+		}
+	}
+	labels
 }
 
 /// A tick's time in seconds, without trailing zeros: 1.5 s, 2 s.
@@ -3788,27 +4305,30 @@ fn call_detail(call: &CallFacts<'_>, calls: &[CallFacts<'_>]) -> (Element, Vec<E
 		.finished
 		.zip(call.taken)
 		.map(|(finished, taken)| taken.saturating_sub(finished));
-	let total = call
-		.taken
-		.or(call.finished)
-		.map(|end| end.saturating_sub(call.started));
+	// The same total the list shows: from start to the host's answer. The
+	// app's read of the answer comes after, on its own line.
+	let total = call.finished.map(|end| end.saturating_sub(call.started));
 	let mut phases = vec![
 		("Kind", call.kind.to_owned()),
 		("Started", seconds(call.started)),
 	];
 
-	if let Some(waited) = waited {
+	// Ran is only worth a line when something else shares the time.
+	let split = waited.is_some_and(|ms| ms > 0) || read.is_some_and(|ms| ms > 0);
+	if let Some(waited) = waited.filter(|ms| *ms > 0) {
 		phases.push(("Queued", format!("{waited} ms waiting for the host")));
 	}
-	phases.push((
-		"Ran",
-		ran.map_or_else(|| "still running".to_owned(), |ran| format!("{ran} ms")),
-	));
-	if let Some(read) = read {
-		phases.push(("Read", format!("{read} ms after the answer")));
+	if split || ran.is_none() {
+		phases.push((
+			"Ran",
+			ran.map_or_else(|| "still running".to_owned(), |ran| format!("{ran} ms")),
+		));
 	}
 	if let Some(total) = total {
 		phases.push(("Total", format!("{total} ms")));
+	}
+	if let Some(read) = read.filter(|ms| *ms > 0) {
+		phases.push(("Read", format!("{read} ms after the answer")));
 	}
 	if call.sent.is_some() || call.back.is_some() {
 		phases.push(("Sent", call.sent.map_or_else(|| "–".to_owned(), bytes)));
@@ -3841,35 +4361,41 @@ fn call_detail(call: &CallFacts<'_>, calls: &[CallFacts<'_>]) -> (Element, Vec<E
 		));
 	}
 
-	// Its phases as one bar: queued, ran, read, in proportion.
-	let phase_bar = total.filter(|total| *total > 0).map(|total| {
-		let share = |ms: u64| ms * 100 / total;
-		View()
-			.class(
-				"h-1.5 flex-row items-center gap-px overflow-hidden rounded-full bg-[var(--dt-line)]",
-			)
-			.aria_hidden(true)
-			.children(
-				waited
-					.filter(|ms| share(*ms) > 0)
-					.map(|ms| bar(share(ms), "border-[var(--dt-control-line)]")),
-			)
-			.children(ran.map(|ms| {
-				bar(
-					share(ms).max(1),
-					match tone {
-						Tone::Bad => "border-[var(--dt-bad)]",
-						Tone::Warn => "border-[var(--dt-warn)]",
-						Tone::Info => "border-[var(--dt-control-line)]",
-						Tone::Good => "border-[var(--dt-bar-good)]",
-					},
+	// Its phases as one bar, in proportion: queued in the control colour,
+	// the run in ink, the app's read in quiet, with a legend. A call that
+	// spent nearly all its time running gets no bar: it would be one ink
+	// stroke saying what Total already says.
+	let span = total.unwrap_or(0) + read.unwrap_or(0);
+	let phase_bar =
+		(split && span > 0 && ran.is_some_and(|ran| ran * 100 / span < 97)).then(|| {
+			let share = |ms: u64| ms * 100 / span;
+			let parts = [
+				(waited, "border-[var(--dt-control-line)]", "queued"),
+				(ran, "border-[var(--dt-ink)]", "ran"),
+				(read, "border-[var(--dt-quiet)]", "read"),
+			];
+			View()
+				.class("gap-2")
+				.child(
+					View()
+						.class(
+							"h-1.5 flex-row items-center gap-px overflow-hidden rounded-full bg-[var(--dt-line)]",
+						)
+						.aria_hidden(true)
+						.children(parts.iter().filter_map(|(ms, colour, _)| {
+							ms.filter(|ms| share(*ms) > 0)
+								.map(|ms| bar(share(ms), colour))
+						})),
 				)
-			}))
-			.children(
-				read.filter(|ms| share(*ms) > 0)
-					.map(|ms| bar(share(ms), "border-[var(--dt-quiet)]")),
-			)
-	});
+				.child(
+					View()
+						.class("flex-row flex-wrap items-center gap-x-3 gap-y-1")
+						.aria_hidden(true)
+						.children(parts.iter().filter_map(|(ms, colour, word)| {
+							ms.filter(|ms| share(*ms) > 0).map(|_| legend(colour, word))
+						})),
+				)
+		});
 
 	body.push(section(
 		"TIMING",
@@ -3928,6 +4454,7 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 
 	if live.has(Capability::Profiling) {
 		let on = live.profiling;
+		let label = live.label();
 		let toggle = Button(if on {
 			"Stop profiling"
 		} else {
@@ -3935,18 +4462,42 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 		})
 		// Its words say whether it is on, so it isn't also a pressed
 		// toggle: a screen reader would hear "Stop profiling, pressed".
-		.on_press(move || store::profile(!on));
-		head.push(if on {
-			toggle.class(BUTTON_ON.replace("min-h-8", "min-h-7"))
-		} else {
-			primary_strip(toggle)
+		.on_press(move || {
+			store::profile(!on);
+			store::announce(if on {
+				"Stopped profiling.".to_owned()
+			} else {
+				format!("Profiling {label}: each commit's layout and apply are timed.")
+			});
 		});
+		// On or off, the button keeps its frame, so pressing it doesn't
+		// rebuild it and focus stays on it.
+		head.push(
+			View()
+				.class(style::PRIMARY_FRAME_STRIP)
+				.child(
+					View()
+						.class(style::PRIMARY_BLOCK)
+						.class(if on { "hidden" } else { "flex" })
+						.aria_hidden(true),
+				)
+				.child(toggle.class(if on {
+					PROFILING_ON
+				} else {
+					style::PRIMARY_STRIP
+				})),
+		);
 		if on {
-			head.push(status_line(
-				Tone::Info,
-				Status(format!("Recording on {}", live.label()))
-					.class("text-[13px] text-[var(--dt-ink)] truncate"),
-			));
+			head.push(
+				View()
+					.class("min-w-0 shrink flex-row items-center gap-2")
+					.class(when_under(model, 640, "hidden"))
+					.child(icon(Tone::Info))
+					.child(
+						Text(format!("Recording on {}", live.label()))
+							.class("text-[13px] text-[var(--dt-ink)] truncate"),
+					),
+			);
 		}
 	}
 
@@ -4011,29 +4562,38 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 					label,
 					tone: slow.then_some(Tone::Warn),
 					status: slow.then(|| "slow".to_owned()),
+					order: vec![
+						Some(Order::Number(commit.seq)),
+						Some(Order::Number(commit.at_ms)),
+						Some(Order::Number(commit.mutations as u64)),
+						commit.layout_us.map(Order::Number),
+						commit.apply_us.map(Order::Number),
+						timed.then_some(Order::Number(total)),
+						None,
+					],
 					cells: vec![
 						Text(format!("#{}", commit.seq))
 							.class(DATA)
-							.class(fit(model, COMMIT_COLUMNS[0].1)),
+							.class(sized(model, COMMIT_COLUMNS[0])),
 						Text(secs(commit.at_ms))
 							.class(CODE_QUIET)
-							.class(fit(model, COMMIT_COLUMNS[1].1))
+							.class(sized(model, COMMIT_COLUMNS[1]))
 							.class("tabular-nums"),
 						Text(commit.mutations.to_string())
 							.class(DATA)
-							.class(fit(model, COMMIT_COLUMNS[2].1))
+							.class(sized(model, COMMIT_COLUMNS[2]))
 							.class("tabular-nums"),
 						Text(ms(commit.layout_us))
 							.class(DATA)
-							.class(fit(model, COMMIT_COLUMNS[3].1))
+							.class(sized(model, COMMIT_COLUMNS[3]))
 							.class("tabular-nums"),
 						Text(ms(commit.apply_us))
 							.class(DATA)
-							.class(fit(model, COMMIT_COLUMNS[4].1))
+							.class(sized(model, COMMIT_COLUMNS[4]))
 							.class("tabular-nums"),
 						// A slow total says so with the warn mark beside it.
 						View()
-							.class(fit(model, COMMIT_COLUMNS[5].1))
+							.class(sized(model, COMMIT_COLUMNS[5]))
 							.class("flex-row items-center justify-end gap-1")
 							.children(slow.then(|| icon(Tone::Warn)))
 							.child(
@@ -4049,7 +4609,7 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 						// Phases, not states: layout in mint, apply in ink,
 						// a hair of track between them.
 						View()
-							.class(fit(model, COMMIT_COLUMNS[6].1))
+							.class(sized(model, COMMIT_COLUMNS[6]))
 							.class(
 								"h-1.5 flex-row items-center gap-px overflow-hidden rounded-full bg-[var(--dt-line)]",
 							)
@@ -4065,40 +4625,57 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 					],
 				}))
 			}
-			Moment::Reload(at) => Some(Line::Marker(reload_row(*at))),
+			Moment::Reload(at) => Some(Line::Marker(Box::new(reload_row(*at)))),
 			Moment::Call(_) | Moment::Rpc(_) => None,
 		})
 		.collect();
 
 	if !commits.is_empty() {
-		head.push(
-			Text(plural(commits.len(), "commit", "commits"))
-				.class(BODY)
-				.class("shrink-0"),
-		);
+		// The count, the median and the slow filter scroll sideways
+		// together when the toolbar is too narrow for them.
+		let kept = kept_by_words(model, Panel::Commits, &lines).or_else(|| {
+			model
+				.filters
+				.get(&Panel::Commits)
+				.filter(|status| *status == "slow")
+				.map(|_| slow_count)
+		});
+		let mut facts = vec![
+			Text(match kept {
+				Some(kept) => format!("{kept} of {}", plural(commits.len(), "commit", "commits")),
+				None => plural(commits.len(), "commit", "commits"),
+			})
+			.class(BODY)
+			.class("shrink-0"),
+		];
 		if timed {
-			head.push(
+			facts.push(
 				Text(format!("median {} ms", ms2(median)))
 					.class(DATA_QUIET)
-					.class("shrink-0"),
+					.class("shrink-0")
+					.class(when_under(model, 560, "hidden")),
 			);
 			if slow_count > 0 {
 				let on = model
 					.filters
 					.get(&Panel::Commits)
 					.is_some_and(|status| status == "slow");
-				head.push(filter_pill(
+				facts.push(filter_pill(
 					Panel::Commits,
 					"slow",
-					format!("{slow_count} slow"),
+					slow_count,
+					("commit", "commits"),
 					on,
 				));
 			}
-		} else {
+		}
+		head.push(filter_pills(facts));
+		if !timed {
 			head.push(
 				Text("Profiling times each one's layout and apply.")
 					.class(HINT)
-					.class("min-w-0 shrink truncate"),
+					.class("min-w-0 shrink truncate")
+					.class(when_under(model, 560, "hidden")),
 			);
 		}
 	}
@@ -4110,16 +4687,26 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 	list_detail(
 		model,
 		Panel::Commits,
-		list_toolbar(model, Panel::Commits, head),
-		Some(column_row(
+		head,
+		Some(column_row_on_phone(
 			COMMIT_COLUMNS[..6]
 				.iter()
-				.map(|(name, width)| column(name, &fit(model, width)))
+				.enumerate()
+				.map(|(index, spec)| {
+					head_cell(
+						model,
+						Panel::Commits,
+						index,
+						spec.0,
+						&sized(model, *spec),
+						Some(true),
+					)
+				})
 				.chain(std::iter::once(
-					// The bar's legend.
+					// The bar's legend; on a phone the details say the split.
 					View()
-						.class(fit(model, COMMIT_COLUMNS[6].1))
-						.class("flex-row items-center gap-3")
+						.class(sized(model, COMMIT_COLUMNS[6]))
+						.class("flex-row items-center gap-3 max-[480px]:hidden")
 						.child(legend("border-[var(--dt-bar-good)]", "layout"))
 						.child(legend("border-[var(--dt-ink)]", "apply")),
 				))
@@ -4163,12 +4750,7 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 				));
 				rows.push((
 					"Total",
-					format!(
-						"{} ms, {:.1}× the median of {} ms",
-						ms2(total),
-						total as f64 / median.max(1) as f64,
-						ms2(median)
-					),
+					format!("{} ms (median {} ms)", ms2(total), ms2(median)),
 				));
 			}
 			let mut body = Vec::new();
@@ -4268,16 +4850,22 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 	)
 }
 
-/// The commits list's columns: their names and widths. Start and apply
-/// give way first; the bar shows the split.
-const COMMIT_COLUMNS: [(&str, &str); 7] = [
-	("#", "w-12 shrink-0 text-end"),
-	("Start (s)", "w-20 shrink-0 text-end max-[1399px]:hidden"),
-	("Mutations", "w-20 shrink-0 text-end"),
-	("Layout ms", "w-20 shrink-0 text-end"),
-	("Apply ms", "w-20 shrink-0 text-end max-[1399px]:hidden"),
-	("Total ms", "w-20 shrink-0 text-end"),
-	("", "min-w-24 flex-1"),
+/// The profiling toggle while it records: ink fill, sized for a strip.
+const PROFILING_ON: &str = "min-h-7 flex-row items-center justify-center gap-2 rounded-lg \
+                            border border-[var(--dt-ink)] bg-[var(--dt-ink)] px-3 text-[15px] \
+                            text-[var(--dt-paper)] cursor-pointer";
+
+/// The commits list's columns: their names, widths, and the list width
+/// each needs. Start and apply give way first, since the bar shows the
+/// split; on a phone the bar takes a line of its own.
+const COMMIT_COLUMNS: [Column; 7] = [
+	("#", "w-12 shrink-0 text-end", 0),
+	("Start (s)", "w-20 shrink-0 text-end", 700),
+	("Mutations", "w-20 shrink-0 text-end", 480),
+	("Layout ms", "w-20 shrink-0 text-end", 0),
+	("Apply ms", "w-20 shrink-0 text-end", 580),
+	("Total ms", "w-20 shrink-0 text-end", 0),
+	("", "min-w-24 flex-1 max-[480px]:basis-full", 0),
 ];
 
 /// 2nd, 3rd, 4th: a rank in words.
@@ -4300,7 +4888,7 @@ fn legend(fill: &str, words: &str) -> Element {
 			// A border, not a fill, so forced colours keep it.
 			View()
 				.class("size-2 border-4 rounded-sm")
-				.class(fill.to_owned())
+				.class(fill)
 				.aria_hidden(true),
 		)
 		.child(Text(words.to_owned()).class(HINT))
@@ -4379,17 +4967,23 @@ fn json_section(model: &Model, title: &str, name: &str, json: &serde_json::Value
 	);
 	let copied = format!("Copied {name}");
 
+	// Framed like the terminal block: a title strip, then the value.
 	View()
-		.class("gap-2")
+		.class("overflow-hidden rounded-lg border border-[var(--dt-line)] bg-[var(--dt-paper)]")
 		.child(
 			View()
-				.class("min-h-8 flex-row items-center gap-3")
+				.class("min-h-9 flex-row items-center gap-3 border-b pl-3 pr-1")
+				.class(LINE)
 				.child(eyebrow(title))
-				.child(Text(size).class(DATA_QUIET))
-				.child(View().class("flex-1"))
+				.child(
+					Text(size)
+						.class(DATA_QUIET)
+						.class("min-w-0 shrink truncate"),
+				)
 				.children(hub::CAN_COPY.then(|| {
 					Button("Copy")
 						.class(BUTTON_QUIET)
+						.class("ml-auto")
 						.accessibility_label(format!("Copy {name} as JSON"))
 						.on_press(move || store::copy(&text, &copied))
 				})),
@@ -4416,7 +5010,7 @@ fn json_view(model: &Model, name: &str, json: &serde_json::Value) -> Element {
 	View()
 		.role(Role::Region)
 		.aria_label(format!("{name} value"))
-		.class(WELL)
+		.class("px-3 py-2")
 		.children(lines.into_iter().take(shown).map(|line| {
 			let folded = line.fold.as_ref().is_some_and(|(_, open, _)| !*open);
 			// Every line keeps a 24px gutter for its fold, so a chevron sits
@@ -4738,7 +5332,7 @@ fn json_editor(
 		.aria_description("Ctrl+Enter or ⌘Enter saves; Escape cancels.")
 		.aria_invalid(invalid.is_some())
 		.value(draft.to_owned())
-		.focus_on(&focus)
+		.focus_on(focus)
 		.on_change(move |text| edit(&on_edit, text))
 		.on_key(move |key| {
 			if key.key == "Enter" && key.is_primary() {
@@ -4785,7 +5379,7 @@ fn json_editor(
 				.child(
 					Text("Ctrl+Enter or Cmd+Enter saves · Esc cancels")
 						.class(HINT)
-						.class("min-w-0 shrink max-[479px]:hidden"),
+						.class("min-w-0 shrink max-[480px]:hidden"),
 				),
 		)
 }
@@ -4806,7 +5400,7 @@ fn tone_of(status: &str) -> Tone {
 	match status {
 		"ok" | "success" | "fresh" | "valid" => Tone::Good,
 		"pending" | "loading" | "fetching" | "running" | "idle" => Tone::Info,
-		"cancelled" | "stale" | "slow" | "paused" => Tone::Warn,
+		"cancelled" | "stale" | "slow" | "paused" | "invalid" => Tone::Warn,
 		_ => Tone::Bad,
 	}
 }
@@ -4822,6 +5416,16 @@ fn state_text(tone: Tone) -> &'static str {
 
 /// A state's icon, in the mono face so it never falls back to another font.
 fn icon(tone: Tone) -> Element {
+	// The failure mark is drawn, not set: × in type reads as "close" or
+	// "times". Two crossed strokes, as borders so forced colours keep them.
+	if tone == Tone::Bad {
+		let stroke = "absolute left-[5px] top-[1px] h-[10px] w-0 border-l-2 border-[var(--dt-bad)]";
+		return View()
+			.class("relative h-3 w-3 shrink-0")
+			.aria_hidden(true)
+			.child(View().class(stroke).class("rotate-45"))
+			.child(View().class(stroke).class("-rotate-45"));
+	}
 	Text(match tone {
 		Tone::Good => "✓",
 		Tone::Warn => "!",
@@ -4829,8 +5433,8 @@ fn icon(tone: Tone) -> Element {
 		Tone::Info => "•",
 	})
 	.class(MONO)
-	// The cross and the dot draw lighter than the tick, so they are set a
-	// size up to weigh the same.
+	// The dot draws lighter than the tick, so it is set a size up to weigh
+	// the same.
 	.class(match tone {
 		Tone::Good | Tone::Warn => "w-3 shrink-0 text-center text-[13px] leading-none",
 		Tone::Bad | Tone::Info => "w-3 shrink-0 text-center text-[15px] leading-none",
@@ -4901,12 +5505,33 @@ fn facts(rows: &[(&str, String)]) -> Element {
 						.class("w-24 shrink-0"),
 				)
 				.child(
-					Text(value.clone())
+					Text(breakable(value))
 						.role(Role::Definition)
 						.class(DATA)
 						.class("flex-1 min-w-0"),
 				)
 		}))
+}
+
+/// `text` with a zero-width space after each `::`, `/`, and a `.` before
+/// a letter, so a long path or type wraps at its seams in a narrow pane
+/// instead of running past its edge. Numbers keep their points whole.
+fn breakable(text: &str) -> String {
+	let mut out = String::with_capacity(text.len() + 8);
+	let mut chars = text.chars().peekable();
+	while let Some(char) = chars.next() {
+		out.push(char);
+		let seam = match char {
+			'/' => true,
+			':' => chars.peek() != Some(&':') && out.ends_with("::"),
+			'.' => chars.peek().is_some_and(|next| next.is_alphabetic()),
+			_ => false,
+		};
+		if seam {
+			out.push('\u{200B}');
+		}
+	}
+	out
 }
 
 fn chip(text: &str) -> Element {
@@ -4930,8 +5555,9 @@ fn command(text: &str) -> Element {
 }
 
 /// Commands to run, as the language's code block: a title strip, then each
-/// command on its own line with its own Copy where the host can copy.
-fn terminal(lines: &[&str]) -> Element {
+/// command on its own line with its own Copy where the host can copy. The
+/// Copy just pressed says Copied, `said` being what the copy announced.
+fn terminal(said: Option<&str>, lines: &[&str]) -> Element {
 	View()
 		.class("overflow-hidden rounded-lg border border-[var(--dt-line)] bg-[var(--dt-paper)]")
 		.child(
@@ -4952,10 +5578,13 @@ fn terminal(lines: &[&str]) -> Element {
 				)
 				.child(Text(text.clone()).class(DATA).class("min-w-0 flex-1"))
 				.children(hub::CAN_COPY.then(|| {
-					Button("Copy")
+					let done = format!("Copied {text}.");
+					let copied = said == Some(done.as_str());
+					Button(if copied { "Copied" } else { "Copy" })
 						.class(BUTTON_QUIET)
+						.class("min-w-16")
 						.aria_label(format!("Copy {text}"))
-						.on_press(move || store::copy(&text, "Copied the command."))
+						.on_press(move || store::copy(&text, &done))
 				}))
 		}))
 }
@@ -4979,14 +5608,6 @@ fn primary(button: Element) -> Element {
 		.class(style::PRIMARY_FRAME)
 		.child(View().class(style::PRIMARY_BLOCK).aria_hidden(true))
 		.child(button.class(style::PRIMARY))
-}
-
-/// [`primary`] in a 40px strip.
-fn primary_strip(button: Element) -> Element {
-	View()
-		.class(style::PRIMARY_FRAME_STRIP)
-		.child(View().class(style::PRIMARY_BLOCK).aria_hidden(true))
-		.child(button.class(style::PRIMARY_STRIP))
 }
 
 /// The leptoskit mark: the tall coral box, the small one, and the mint

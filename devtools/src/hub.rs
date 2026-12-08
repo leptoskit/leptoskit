@@ -35,6 +35,8 @@ pub use imp::open;
 pub use imp::reconnect;
 pub use imp::refresh_now;
 pub use imp::retry;
+pub use imp::save_theme;
+pub use imp::saved_theme;
 pub use imp::send;
 #[cfg(all(target_arch = "wasm32", any(feature = "web", feature = "native")))]
 pub use imp::start;
@@ -590,6 +592,26 @@ mod imp {
 		});
 	}
 
+	/// Where the browser keeps the theme picked, as the docs site does.
+	const THEME_KEY: &str = "lk-theme";
+
+	/// Keeps the theme picked for the next visit.
+	pub fn save_theme(theme: &str) {
+		if let Some(storage) =
+			web_sys::window().and_then(|window| window.local_storage().ok().flatten())
+		{
+			let _ = storage.set_item(THEME_KEY, theme);
+		}
+	}
+
+	/// The theme picked on an earlier visit.
+	#[must_use]
+	pub fn saved_theme() -> Option<String> {
+		web_sys::window()
+			.and_then(|window| window.local_storage().ok().flatten())
+			.and_then(|storage| storage.get_item(THEME_KEY).ok().flatten())
+	}
+
 	/// Unused in the browser build (which always talks to the page's own origin).
 	pub fn reconnect(_address: &str) {}
 
@@ -924,6 +946,15 @@ mod imp {
 	/// Unused: the desktop app offers no Copy.
 	pub fn copy(_text: &str) {}
 
+	/// The desktop app follows the system's theme between runs.
+	pub fn save_theme(_theme: &str) {}
+
+	/// The desktop app keeps no theme between runs.
+	#[must_use]
+	pub fn saved_theme() -> Option<String> {
+		None
+	}
+
 	/// Editor URI schemes (`vscode://`) are not opened through `linking`, which
 	/// intentionally allows only `http(s)`, `mailto`, `tel`, and `sms`.
 	pub fn open(url: &str) {
@@ -1144,6 +1175,15 @@ mod imp {
 	/// Records copied text.
 	pub fn copy(text: &str) {
 		COPIED.with_borrow_mut(|copied| copied.push(text.to_owned()));
+	}
+
+	/// No storage on the host test stub.
+	pub fn save_theme(_theme: &str) {}
+
+	/// No storage on the host test stub.
+	#[must_use]
+	pub fn saved_theme() -> Option<String> {
+		None
 	}
 
 	/// The text copied since the last call.

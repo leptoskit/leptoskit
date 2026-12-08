@@ -26,6 +26,7 @@ pub mod view;
 #[cfg(all(target_arch = "wasm32", feature = "web", not(feature = "extension")))]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
+	store::restore_appearance();
 	leptoskit_web::mount_element_to_body(view::page).forget();
 	hub::start();
 }

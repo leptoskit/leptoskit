@@ -73,6 +73,15 @@ impl Desktop {
 	}
 }
 
+/// A list sorted by one of its columns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sort {
+	/// The column, counted from the first.
+	pub column: usize,
+	/// Largest or latest first.
+	pub descending: bool,
+}
+
 /// The panel beside the tree.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Panel {
@@ -341,6 +350,9 @@ pub struct Model {
 	/// The words each of the app's views is narrowed to, matched against
 	/// what its rows show.
 	pub list_search: BTreeMap<Panel, String>,
+	/// The column each of the app's views is sorted by, when not in the
+	/// order things happened.
+	pub sorts: BTreeMap<Panel, Sort>,
 	/// JSON objects and arrays folded or unfolded against their default,
 	/// by path: the value's name, then each key or index.
 	pub json_toggled: BTreeSet<String>,
@@ -351,6 +363,9 @@ pub struct Model {
 	/// What the last action did, said once to assistive technology and
 	/// shown in the pane it was taken in, until the next.
 	pub said: Option<String>,
+	/// Whether `said` is for assistive technology only, since the change it
+	/// describes shows for itself, as a sorted column's arrow does.
+	pub quiet: bool,
 }
 
 impl Model {
@@ -682,6 +697,7 @@ impl Model {
 
 		if let (Some(kind), Some(place)) = (picked, place) {
 			self.said = Some(format!("Picked {kind} in {place}."));
+			self.quiet = false;
 		}
 	}
 

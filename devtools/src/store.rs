@@ -22,6 +22,7 @@ use crate::model::Drafts;
 use crate::model::Live;
 use crate::model::Model;
 use crate::model::Panel;
+use crate::model::Sort;
 
 thread_local! {
 	static MODEL: ArcRwSignal<Model> = ArcRwSignal::new(Model::default());
@@ -262,7 +263,20 @@ pub fn show_all_json(name: &str) {
 /// Says what an action did, in the pane it was taken in.
 pub fn say(words: impl Into<String>) {
 	let words = words.into();
-	update(|model| model.said = Some(words));
+	update(|model| {
+		model.said = Some(words);
+		model.quiet = false;
+	});
+}
+
+/// Says what an action did to assistive technology only, for a change
+/// that shows for itself.
+pub fn announce(words: impl Into<String>) {
+	let words = words.into();
+	update(|model| {
+		model.said = Some(words);
+		model.quiet = true;
+	});
 }
 
 /// Copies `text`, and says so with `words`.
@@ -300,7 +314,45 @@ pub fn search_list(panel: Panel, text: &str) {
 		} else {
 			model.list_search.insert(panel, text.to_owned());
 		}
+		model.said = None;
 	});
+}
+
+/// Sorts one of the app's views by a column: numbers largest first and
+/// words from A, then the other way, then back in the order things
+/// happened.
+pub fn sort(panel: Panel, column: usize, name: &str, numeric: bool) {
+	let said = update(|model| {
+		let next = match model.sorts.get(&panel) {
+			Some(sort) if sort.column == column && sort.descending != numeric => None,
+			Some(sort) if sort.column == column => Some(Sort {
+				column,
+				descending: !sort.descending,
+			}),
+			_ => Some(Sort {
+				column,
+				descending: numeric,
+			}),
+		};
+		let said = match next {
+			Some(sort) => format!(
+				"Sorted by {name}, {}.",
+				match (numeric, sort.descending) {
+					(true, true) => "largest first",
+					(true, false) => "smallest first",
+					(false, false) => "A to Z",
+					(false, true) => "Z to A",
+				}
+			),
+			None => "Back in the order they happened.".to_owned(),
+		};
+		match next {
+			Some(sort) => model.sorts.insert(panel, sort),
+			None => model.sorts.remove(&panel),
+		};
+		said
+	});
+	announce(said);
 }
 
 /// Picks an item on one of the app's views to show its details.
@@ -316,6 +368,17 @@ pub fn pick() {
 	let (on, targets) = update(|model| {
 		let targets = model.pick_targets();
 		model.picking = !model.picking;
+		// Picking shows its hint over the tree, so it starts there.
+		if model.picking && !model.panel.is_element() {
+			model.panel = Panel::Node;
+		}
+		model.said = Some(if model.picking {
+			"Picking: click an element in the app to select it here. Escape stops.".to_owned()
+		} else {
+			"Stopped picking.".to_owned()
+		});
+		// The hint over the tree shows it.
+		model.quiet = true;
 		(model.picking, targets)
 	});
 
@@ -500,7 +563,7 @@ pub fn invalidate(key: &str) {
 	send(Command::InvalidateQuery {
 		key: key.to_owned(),
 	});
-	say(format!("Marked {key} stale."));
+	say(format!("Asked the app to mark {key} stale."));
 }
 
 /// Edits a query's data, as JSON, before it is saved.
@@ -654,7 +717,7 @@ pub fn switch(session: &SessionId) {
 	let shown = peek(|model| model.session().map(Live::label));
 
 	if let Some(shown) = shown {
-		say(format!("Showing {shown}."));
+		announce(format!("Showing {shown}."));
 	}
 }
 
@@ -669,6 +732,9 @@ enum TreeMove {
 /// right opens a row or steps into it, and left closes it or steps out to
 /// its parent. Returns whether the key moved anything, so the row can keep
 /// it from the page and move focus to the new row.
+/// How many rows Page Up and Page Down move in the tree.
+const PAGE_ROWS: usize = 10;
+
 pub fn tree_key(key: &str) -> bool {
 	let step = peek(|model| {
 		let rows = model.rows();
@@ -684,6 +750,11 @@ pub fn tree_key(key: &str) -> bool {
 		match (key, at) {
 			("ArrowDown" | "ArrowUp" | "ArrowRight" | "ArrowLeft", None) | ("Home", _) => select(0),
 			("End", _) => rows.len().checked_sub(1).and_then(select),
+			("PageDown", at) => select(
+				at.map_or(0, |at| at + PAGE_ROWS)
+					.min(rows.len().saturating_sub(1)),
+			),
+			("PageUp", at) => select(at.map_or(0, |at| at.saturating_sub(PAGE_ROWS))),
 			("ArrowDown", Some(at)) => select(at + 1),
 			("ArrowUp", Some(at)) => at.checked_sub(1).and_then(select),
 			("ArrowRight", Some(at)) => {
@@ -707,6 +778,24 @@ pub fn tree_key(key: &str) -> bool {
 						.and_then(select)
 				}
 			}
+			// Typing a letter moves to the next row whose component or
+			// kind starts with it, as in a file list.
+			(typed, at)
+				if typed.chars().count() == 1 && typed.chars().all(char::is_alphanumeric) =>
+			{
+				let typed = typed.to_lowercase();
+				let from = at.map_or(0, |at| at + 1);
+				(from..rows.len())
+					.chain(0..from)
+					.find(|&index| {
+						let row = &rows[index];
+						row.component
+							.unwrap_or(&row.node.kind)
+							.to_lowercase()
+							.starts_with(&typed)
+					})
+					.and_then(select)
+			}
 			_ => None,
 		}
 	});
@@ -728,11 +817,30 @@ pub fn tree_key(key: &str) -> bool {
 pub fn cycle_appearance() {
 	use leptoskit::appearance::Appearance;
 
-	leptoskit::appearance::set(match leptoskit::appearance::get_untracked() {
-		Appearance::System => Appearance::Light,
-		Appearance::Light => Appearance::Dark,
-		Appearance::Dark => Appearance::System,
+	let (next, word) = match leptoskit::appearance::get_untracked() {
+		Appearance::System => (Appearance::Light, "light"),
+		Appearance::Light => (Appearance::Dark, "dark"),
+		Appearance::Dark => (Appearance::System, "system"),
+	};
+	leptoskit::appearance::set(next);
+	hub::save_theme(word);
+	announce(match next {
+		Appearance::System => "Theme: the device's.",
+		Appearance::Light => "Theme: light.",
+		Appearance::Dark => "Theme: dark.",
 	});
+}
+
+/// Puts back the theme picked on an earlier visit.
+pub fn restore_appearance() {
+	use leptoskit::appearance::Appearance;
+
+	let theme = match hub::saved_theme().as_deref() {
+		Some("light") => Appearance::Light,
+		Some("dark") => Appearance::Dark,
+		_ => return,
+	};
+	leptoskit::appearance::set(theme);
 }
 
 /// Opens a source location in the editor.

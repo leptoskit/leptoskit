@@ -194,13 +194,13 @@ pub const STRIP: &str = "h-10 shrink-0 flex-row items-center gap-2 border-b \
                          border-[var(--dt-line)] px-4";
 /// A pane beside a list: the inspector, a value's or a call's details.
 pub const SIDE_PANE: &str = "min-h-0 w-[26rem] min-[1400px]:w-[30rem] shrink-0 \
-                             border-l border-[var(--dt-line)] max-[799px]:w-full \
-                             max-[799px]:border-l-0 max-[799px]:border-t \
-                             max-[799px]:flex-1 max-[799px]:basis-0";
+                             border-l border-[var(--dt-line)] max-[800px]:w-full \
+                             max-[800px]:border-l-0 max-[800px]:border-t \
+                             max-[800px]:flex-1 max-[800px]:basis-0";
 /// The list beside a [`SIDE_PANE`]. Stacked, it takes the height its rows
 /// need, up to under half, and the details take the rest.
-pub const LIST_PANE: &str = "flex-1 min-w-0 min-h-0 max-[799px]:flex-none \
-                             max-[799px]:max-h-[45%]";
+pub const LIST_PANE: &str = "flex-1 min-w-0 min-h-0 overflow-hidden max-[800px]:flex-none \
+                             max-[800px]:max-h-[45%] max-[800px]:min-h-[7rem]";
 /// A text field.
 pub const FIELD: &str = "min-h-8 rounded-lg border border-[var(--dt-control-line)] \
                          bg-[var(--dt-paper)] px-3 text-[15px] text-[var(--dt-ink)]";
@@ -221,10 +221,11 @@ pub fn platform_tint(platform: leptoskit_devtools_protocol::Platform) -> &'stati
 
 	match platform {
 		Platform::Web | Platform::Extension => "bg-[var(--dt-sky)]",
-		Platform::Ios | Platform::Macos => "bg-[var(--dt-lilac)]",
+		Platform::Ios => "bg-[var(--dt-pink)]",
+		Platform::Macos => "bg-[var(--dt-lilac)]",
 		Platform::Android => "bg-[var(--dt-mint)]",
 		Platform::Linux | Platform::Windows => "bg-[var(--dt-sun)]",
-		Platform::Harmonyos => "bg-[var(--dt-pink)]",
+		Platform::Harmonyos => "bg-[var(--dt-coral)]",
 		Platform::Tui => "bg-[var(--dt-quiet)]",
 	}
 }
