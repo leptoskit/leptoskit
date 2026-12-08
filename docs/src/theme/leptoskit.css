@@ -319,3 +319,11 @@
 		gap: 1.25rem 0.9rem;
 	}
 }
+
+/* On a phone the header already carries the mark, and the quickstart
+ * belongs in the first screen. */
+@media (max-width: 40rem) {
+	.lk-hero-mark {
+		display: none;
+	}
+}

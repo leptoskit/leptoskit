@@ -69,7 +69,8 @@
 		local("Helvetica Neue"),
 		local("Helvetica"),
 		local("Liberation Sans"),
-		local("Noto Sans");
+		local("Noto Sans"),
+		local("Roboto");
 	size-adjust: 116%;
 	ascent-override: 92.2%;
 	descent-override: 25.3%;
@@ -126,7 +127,7 @@
 	--terminal:
 		ui-monospace, "SFMono-Regular", "Cascadia Mono", Menlo, Consolas, monospace;
 	/* How much scrolling each platform on the stage gets. */
-	--turn: 24svh;
+	--turn: 20svh;
 	/* The sticky header's height above 72rem, where it stays in view. */
 	--header-h: 4.5rem;
 	/* Spacing, from widest to narrowest: around each section, between a
@@ -666,8 +667,10 @@ html {
 	}
 }
 #hero-note {
-	/* Wide enough for both links on one line beside a laptop's fan. */
-	max-width: 37rem;
+	/* Wide enough for both links on one line beside a laptop's fan, in
+	 * the fallback face as well, so the row doesn't rewrap when the drawn
+	 * face arrives. */
+	max-width: 40rem;
 	display: flex;
 	flex-direction: row;
 	flex-wrap: wrap;
@@ -1335,7 +1338,8 @@ html {
 		radial-gradient(var(--sk-dots) 1px, transparent 1.5px) 0 0 / 24px 24px,
 		color-mix(in oklch, var(--tint) var(--tint-amount, 24%), var(--sk-paper));
 }
-/* On the dark paper a tint mixed into the paper turns warm hues to mud.
+/* On the dark paper a tint mixed into the paper turns warm hues to mud
+ * (coral turns brown, so the Motion card takes pink there).
  * Instead a dark scene keeps the paper and carries its hue in a soft glow
  * behind the device and in the dot grid, so the stage still changes colour
  * as it turns. */
@@ -1343,35 +1347,35 @@ html {
 	:root:not([data-theme="light"]) #scenes > div {
 		background:
 			radial-gradient(
-				color-mix(in oklch, var(--tint) 45%, transparent) 1px,
+				color-mix(in oklch, var(--tint) 60%, transparent) 1px,
 				transparent 1.5px
 			) 0 0 / 24px 24px,
 			radial-gradient(
-			ellipse 75% 65% at 50% 45%,
-			color-mix(in oklch, var(--tint) 24%, transparent),
+			ellipse 85% 75% at 50% 45%,
+			color-mix(in oklch, var(--tint) 40%, transparent),
 			transparent 75%
 		),
 			var(--sk-paper-2);
 	}
 	:root:not([data-theme="light"]) #feature-motion {
-		background-color: color-mix(in oklch, var(--sk-coral) 16%, var(--paper));
+		background-color: color-mix(in oklch, var(--sk-pink) 16%, var(--paper));
 	}
 }
 :root[data-theme="dark"] #scenes > div {
 	background:
 		radial-gradient(
-			color-mix(in oklch, var(--tint) 45%, transparent) 1px,
+			color-mix(in oklch, var(--tint) 60%, transparent) 1px,
 			transparent 1.5px
 		) 0 0 / 24px 24px,
 		radial-gradient(
-		ellipse 75% 65% at 50% 45%,
-		color-mix(in oklch, var(--tint) 24%, transparent),
+		ellipse 85% 75% at 50% 45%,
+		color-mix(in oklch, var(--tint) 40%, transparent),
 		transparent 75%
 	),
 		var(--sk-paper-2);
 }
 :root[data-theme="dark"] #feature-motion {
-	background-color: color-mix(in oklch, var(--sk-coral) 16%, var(--paper));
+	background-color: color-mix(in oklch, var(--sk-pink) 16%, var(--paper));
 }
 /* Each platform gets a world of its own colour. */
 #scene-web {
@@ -1468,9 +1472,15 @@ html {
 		#tree {
 			height: calc(100svh + 8 * var(--turn));
 		}
-		/* Each platform's link lands in the middle of its turn. */
+		/* Each platform's link lands in the middle of its turn, where its
+		 * scene is at rest; scrolling that stops near one settles there, so
+		 * the stage is never left with a scene half wiped. */
+		html {
+			scroll-snap-type: y proximity;
+		}
 		#tree > [id^="on-"] {
 			top: calc(var(--turns) * var(--turn));
+			scroll-snap-align: start;
 		}
 		#on-web {
 			--turns: 0.5;
@@ -1806,8 +1816,9 @@ html {
 	color: var(--ember-text);
 	font-size: 0.8rem;
 }
+/* The steps' and the feature cards' titles are one size of h3. */
 [id^="step-0"][id$="-title"] {
-	font-size: 1.7rem;
+	font-size: 1.6rem;
 }
 [id^="step-0"][id$="-description"] {
 	color: var(--prose);
@@ -1839,6 +1850,10 @@ html {
 }
 /* The whole card is its link's target, and it lifts only under a pointer
  * that hovers (a tap leaves no card stuck in the air). */
+[id^="feature-"][id$="-link"] {
+	/* Static, so its stretched target spans the card, not the link. */
+	position: static;
+}
 [id^="feature-"][id$="-link"]::before {
 	content: "";
 	position: absolute;
@@ -2150,6 +2165,11 @@ noscript {
 		padding-top: var(--header-pad);
 		padding-bottom: 0.6rem;
 	}
+	/* A keyboard user tabbing into the top row brings it back into view,
+	 * rather than focusing controls above the screen. */
+	#header:has(#brand:focus-visible, #header-actions :focus-visible) {
+		top: 0;
+	}
 	#header-actions {
 		grid-column: 2;
 		grid-row: 1;
@@ -2308,24 +2328,32 @@ noscript {
 		display: none;
 	}
 	#header-actions {
-		gap: 0.9rem;
+		gap: 0.6rem;
+	}
+	/* The icon buttons' 36px targets sit side by side, never overlapping. */
+	#nav-lettering,
+	#nav-theme {
+		width: 2.25rem;
+		height: 2.25rem;
+		margin-inline: -0.25rem;
 	}
 }
 @media (max-width: 25rem) {
 	#brand > span {
-		font-size: 1.35rem;
+		font-size: 1.2rem;
 	}
 	#header-actions {
-		gap: 0.6rem;
+		gap: 0.5rem;
 	}
 	#nav-start {
 		padding-inline: 0.6rem;
 		font-size: 0.8rem;
 	}
 }
-/* Below 336px the mark stands alone (its name is still read out), so the
- * brand, plain lettering, the theme and "Get started" share 288px. */
-@media (max-width: 21rem) {
+/* Below 360px the mark stands alone (its name is still read out), so the
+ * brand, plain lettering, the theme and "Get started" fit inside the
+ * gutters. */
+@media (max-width: 22.49rem) {
 	#brand-mark {
 		width: 1.9rem;
 		height: 1.9rem;
@@ -2409,8 +2437,15 @@ noscript {
 	#ticker > a[aria-current="true"] [id$="-ink"] {
 		display: block;
 	}
+	/* Clear of the names above, its finger-sized target included. */
 	#ticker-more {
 		flex-basis: 100%;
+		margin-top: 0.4rem;
+	}
+	@media (pointer: coarse) {
+		#ticker-more {
+			margin-block: 0 -0.6rem;
+		}
 	}
 }
 /* The map names the platform in view in the row (landing.mjs sets

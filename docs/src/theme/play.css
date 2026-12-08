@@ -154,7 +154,18 @@
 	.lk-play:not(.lk-play-wide) .lk-play-stage {
 		max-height: calc(100svh - 10rem);
 	}
+}
 
+/* ...and the device narrows with it, so its frame and toolbar hug the
+ * screen rather than leaving a band beside it. */
+.lk-play:not(.lk-play-wide) .lk-play-device {
+	max-width: min(
+		var(--lk-play-width),
+		calc((100svh - 10rem) * var(--lk-play-ratio, 390 / 844) + 2px)
+	);
+}
+
+@container (max-width: 35rem) {
 	.lk-play-wide .lk-play-stage {
 		aspect-ratio: 2 / 3 !important;
 		max-height: 70svh;

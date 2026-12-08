@@ -60,7 +60,7 @@ pub fn Welcome(name: &str, on_start: impl Fn() + Send + Sync + 'static) -> Eleme
 }
 ```
 
-The same function renders as DOM elements in a browser and as `NSView`s, `UIView`s, Android views, GTK 4 widgets, Win32 controls, terminal cells, or ArkUI components natively. Start with the [shared components guide](guide/07-shared-components.md) and the [component API reference](reference/components.md).
+The same function renders as DOM elements in a browser and as AppKit views (`NSView`), UIKit views (`UIView`), Android views, GTK 4 widgets, Win32 controls, terminal cells, or ArkUI components natively. Start with the [shared components guide](guide/07-shared-components.md) and the [component API reference](reference/components.md).
 
 ## See it render
 

@@ -126,7 +126,7 @@ pub fn navigator() -> Tabs<Route> {
 }
 ```
 
-The layout still wraps the page for theme and spacing; the navigator adds the chrome around that layout's output. Switching tabs `replace`s to the tab's root so nested history under another tab is not left on the stack. A tab root matches itself and routes under it by href; `/` matches only `/`, so a Today tab does not steal `/notes`.
+The layout still wraps the page for theme and spacing; the navigator adds the chrome around that layout's output. Switching tabs calls `replace` to go to the tab's root so nested history under another tab is not left on the stack. A tab root matches itself and routes under it by href; `/` matches only `/`, so a Today tab does not steal `/notes`.
 
 A stack at the root of the app presents some routes as a sheet or modal above the previous screen, and can offer an edge hit target for Back where a true UIKit interactive-pop gesture is not available yet:
 

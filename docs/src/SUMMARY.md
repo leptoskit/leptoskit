@@ -31,7 +31,7 @@
 # Interaction and accessibility
 
 - [Accessibility basics](guide/15-accessibility.md)
-- [Accessible widgets](guide/16-accessible-components.md)
+- [Accessible components](guide/16-accessible-components.md)
 - [Animations and transitions](guide/32-animations.md)
 - [Motion and scroll effects](guide/32-motion.md)
 - [Gestures](guide/38-gestures.md)
@@ -50,7 +50,7 @@
 
 - [Server functions and RPC](guide/06-server-functions.md)
 - [Fetching data](guide/11-fetching-data.md)
-- [Sharing the RPC: multi-language SDKs](guide/13-sharing-the-rpc.md)
+- [Sharing the RPC: clients for any language](guide/13-sharing-the-rpc.md)
 - [The database](guide/22-database.md)
 - [Real-time screens](guide/24-real-time.md)
 - [Background work](guide/24-background-work.md)

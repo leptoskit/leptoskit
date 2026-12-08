@@ -178,7 +178,7 @@ Enable `leptoskit`'s `home-widgets` (or `mobile-surfaces`) feature, add `leptosk
 
 The [`home-widgets`](plugin-inventory.md) plugin stores bounded widget payloads in an App Group `UserDefaults` suite and triggers WidgetKit reloads:
 
-- **Home, Lock Screen, and StandBy widgets:** `set` / `get` / `clear` single snapshots, `set_timeline` / `get_timeline` for multi-entry `TimelineSchedule`s (`SurfaceKind::HomeSmall` through `HomeExtraLarge`, `LockScreenCircular`, `LockScreenRectangular`, `LockScreenInline`, and `StandBy`), and `reload` (`WidgetCenter.shared.reloadTimelines` / `reloadAllTimelines`).
+- **Home, Lock Screen, and StandBy widgets:** `set` / `get` / `clear` single snapshots, `set_timeline` / `get_timeline` for multi-entry `TimelineSchedule` values (`SurfaceKind::HomeSmall` through `HomeExtraLarge`, `LockScreenCircular`, `LockScreenRectangular`, `LockScreenInline`, and `StandBy`), and `reload` (`WidgetCenter.shared.reloadTimelines` / `reloadAllTimelines`).
 - **iOS 18+ Control Center controls:** `set_control` / `get_control` (`ControlCenterControl` with `ControlKind::Toggle` or `ControlKind::Button`, SF Symbol names, and `WidgetAction` deep links) and `reload_controls` (`ControlCenter.shared.reloadControls` / `reloadAllControls`).
 
 Share an App Group between your app and Widget Extension and add its identifier under the `LeptosKitAppGroup` key in both targets' `Info.plist` files; `HomeWidgetsPlugin` reads `LeptosKitAppGroup` automatically so the extension and app read the same suite. In your SwiftUI Widget Extension or ControlWidget target, decode the published data with `LeptosKitWidgetStore`:

@@ -312,7 +312,8 @@
 		local("Helvetica Neue"),
 		local("Helvetica"),
 		local("Liberation Sans"),
-		local("Noto Sans");
+		local("Noto Sans"),
+		local("Roboto");
 	size-adjust: 116%;
 	ascent-override: 92.2%;
 	descent-override: 25.3%;
@@ -400,7 +401,7 @@
 	 * band of sun turns olive. */
 	--sk-strong-ink: inherit;
 	--sk-strong-band: color-mix(in srgb, var(--sk-sun) 70%, transparent);
-	--sk-strong-from: 46%;
+	--sk-strong-from: 56%;
 }
 
 /* leptoskit_docs' own properties, mapped onto the paper. The doubled `:root`
@@ -492,9 +493,9 @@
 		--sk-hatch-tone: color-mix(in srgb, var(--sk-sun) 50%, transparent);
 		--sk-marker-opacity: 0.5;
 		--sk-active-wash: var(--sk-paper-3);
-		--sk-strong-ink: inherit;
-		--sk-strong-band: color-mix(in srgb, var(--sk-sun) 45%, transparent);
-		--sk-strong-from: 50%;
+		--sk-strong-ink: var(--sk-sun);
+		--sk-strong-band: color-mix(in srgb, var(--sk-sun) 40%, transparent);
+		--sk-strong-from: 80%;
 
 		color-scheme: dark;
 	}
@@ -530,9 +531,9 @@
 	--sk-hatch-tone: color-mix(in srgb, var(--sk-sun) 50%, transparent);
 	--sk-marker-opacity: 0.5;
 	--sk-active-wash: var(--sk-paper-3);
-	--sk-strong-ink: inherit;
-	--sk-strong-band: color-mix(in srgb, var(--sk-sun) 45%, transparent);
-	--sk-strong-from: 50%;
+	--sk-strong-ink: var(--sk-sun);
+	--sk-strong-band: color-mix(in srgb, var(--sk-sun) 40%, transparent);
+	--sk-strong-from: 80%;
 
 	color-scheme: dark;
 }
@@ -594,6 +595,14 @@ a {
 
 a:hover {
 	text-decoration-color: var(--sk-sun);
+}
+
+/* In running text, where links sit among highlights and code, the squiggle
+ * is drawn finer so a paragraph doesn't buzz; it is still there to mark the
+ * link, and on hover it takes the sun. */
+.lk-article :is(p, li, td, dd, blockquote) > a:not(:hover) {
+	text-decoration-thickness: 1.25px;
+	text-decoration-color: color-mix(in srgb, var(--sk-coral) 80%, transparent);
 }
 
 :focus-visible {
@@ -835,6 +844,18 @@ kbd {
 
 .lk-sidebar a[aria-current="page"]::after {
 	content: none;
+}
+
+/* On the dark paper thin sun lines turn olive: the hatching sits over a
+ * faint sun band there, so the current chapter reads as lit, not striped. */
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) .lk-sidebar a[aria-current="page"] {
+		background: color-mix(in srgb, var(--sk-sun) 12%, transparent);
+	}
+}
+
+:root[data-theme="dark"] .lk-sidebar a[aria-current="page"] {
+	background: color-mix(in srgb, var(--sk-sun) 12%, transparent);
 }
 
 .lk-nav-part {
@@ -1505,6 +1526,7 @@ a.lk-card:nth-child(2n):hover {
 .lk-card-title {
 	font-size: 1.3rem;
 	font-weight: 400;
+	line-height: var(--sk-leading-heading);
 }
 
 a.lk-card .lk-card-title::after {
@@ -1828,13 +1850,13 @@ dialog.lk-search {
 @media (prefers-color-scheme: dark) {
 	:root:not([data-theme="light"]) .lk-search-results mark {
 		background: color-mix(in srgb, var(--sk-sun) 35%, transparent);
-		color: inherit;
+		color: var(--sk-ink);
 	}
 }
 
 :root[data-theme="dark"] .lk-search-results mark {
 	background: color-mix(in srgb, var(--sk-sun) 35%, transparent);
-	color: inherit;
+	color: var(--sk-ink);
 }
 
 .lk-result-badge {
@@ -2015,6 +2037,8 @@ dialog.lk-search {
 	border-radius: 0;
 	background: var(--sk-paper);
 	color: var(--sk-ink) !important;
+	/* The landing page's button size, not the prose's. */
+	font-size: 1rem;
 	font-weight: 400;
 	box-shadow: none;
 }
@@ -2139,6 +2163,15 @@ dialog.lk-search {
 .lk-code[data-overflow][data-at-end] pre {
 	-webkit-mask-image: none;
 	mask-image: none;
+}
+
+/* The fade's mask hides a scroller's own focus ring, so a code block or a
+ * table that takes focus to scroll shows the ring around its frame. */
+.lk-code:has(pre:focus-visible),
+.lk-table:has(.lk-table-scroll:focus-visible) {
+	outline: 2.5px dashed var(--sk-coral-text);
+	outline-offset: 6px;
+	border-radius: var(--sk-wobbly-small);
 }
 
 /* Windows contrast themes drop masks and backgrounds; keep every boundary

@@ -866,7 +866,7 @@ fn studio() -> Element {
 			"02 / Now try the real one",
 			"Not a mock-up.\nThe real thing.",
 			"The card is the real thing: leptoskit's web renderer running the code that comes with it. \
-			 Press its button and three elements answer together.",
+			 Press its button and the count springs to its new value.",
 		))
 		.child(
 			View()

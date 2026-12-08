@@ -191,10 +191,11 @@ fn head(
 		.child(html::title().text(document_title.clone()))
 		// The header's buttons and the sidebar's toggles come with the page so
 		// nothing moves when the script runs; without a script they would do
-		// nothing, so they hide and every branch of the sidebar opens.
+		// nothing, so they hide and every branch of the sidebar opens. The
+		// rules are important because the stylesheets load after them.
 		.child(html::noscript().raw_html(RawHtml::trusted(
 			"<style>.lk-search-button,.lk-theme,.lk-lettering,.lk-sidebar-lettering,.lk-nav-toggle,\
-			 .lk-nav-part svg{display:none}.lk-sidebar ul[hidden]{display:block}</style>",
+			 .lk-nav-part svg{display:none!important}.lk-sidebar ul[hidden]{display:block!important}</style>",
 		)))
 		.child(
 			html::meta()

@@ -1,4 +1,4 @@
-# Platforms
+# Platform overview
 
 A leptoskit app is one tree of components. The web renders it directly to HTML and the DOM through `leptoskit_web`. Every other platform renders it with that platform's own widgets, laid out by leptoskit's layout engine. This page lists the platforms, how to build for each, and what each one doesn't do yet.
 

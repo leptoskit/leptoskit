@@ -36,3 +36,10 @@ A design review of the leptoskit website and docs led to these changes in the ge
 - A home page whose heading names the site takes that heading as its title ("Example docs"), so its tab is told apart from the project's own home page.
 - The "On this page" list scrolls itself to keep the section being read in view.
 - A page title that wraps gets its underline under the last line only (`--lk-title-last`).
+- Prose renders with typographer's quotes (`'` and `"` in text become curly; code is untouched, and the search index keeps the text as written).
+- The `<noscript>` rules that hide script-only controls and open the sidebar are `!important`, so the stylesheets loaded after them no longer undo them.
+- A heading's room below the narrow-screen contents bar is its own scroll margin, so header, bar and sidebar controls no longer scroll the page as they take focus; on a short screen the contents bar keeps its frame around itself.
+- An overflowing code block or table shows its focus ring around its frame.
+- The narrow-screen contents box closes when the reader scrolls on.
+- Search puts "Sign-in" first for "sign in", "login" and "auth", and the deploy guides first for "deploy"; its starting list leaves out the current page.
+- Search highlights in dark use ink text, and keyboard hints keep a 12px floor.

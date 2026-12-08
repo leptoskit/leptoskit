@@ -401,7 +401,8 @@ kbd {
 	background: var(--lk-surface);
 	color: var(--lk-muted);
 	font-family: var(--lk-font-mono);
-	font-size: 0.75em;
+	/* The drawn mono's strokes break up below 12px. */
+	font-size: max(0.75em, 0.75rem);
 }
 
 /* Layout ----------------------------------------------------------------- */
@@ -1730,9 +1731,17 @@ a.lk-card:hover .lk-card-title::after {
 		overscroll-behavior: contain;
 	}
 
-	/* A heading reached by a link lands below the contents bar too. */
-	html:has(.lk-toc-mobile) {
-		scroll-padding-top: calc(var(--lk-header) + 5rem);
+	/* A heading reached by a link lands below the contents bar too. Only
+	 * the targets take the extra room: as the page's scroll padding it would
+	 * scroll the page each time a control in the sticky header, the bar or
+	 * the sidebar took focus. */
+	.lk-article [id] {
+		scroll-margin-top: 3.5rem;
+	}
+
+	/* The bar's own toggle is always in view once it sticks. */
+	.lk-toc-mobile summary {
+		scroll-margin-top: calc(-1 * (var(--lk-header) + 1.5rem));
 	}
 }
 
@@ -1744,12 +1753,22 @@ a.lk-card:hover .lk-card-title::after {
 		position: relative;
 	}
 
+	/* Relative, not static, so its drawn frame stays around it rather than
+	 * the whole article. */
 	.lk-toc-mobile {
-		position: static;
+		position: relative;
+		top: auto;
 	}
 
-	html,
-	html:has(.lk-toc-mobile) {
+	/* The header and the bar scroll with the page here, so a control that
+	 * takes focus is scrolled into view like anything else. */
+	.lk-header *,
+	.lk-toc-mobile summary,
+	.lk-article [id] {
+		scroll-margin-top: 0;
+	}
+
+	html {
 		scroll-padding-top: 1rem;
 	}
 }

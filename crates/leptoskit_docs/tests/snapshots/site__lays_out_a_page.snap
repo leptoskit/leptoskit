@@ -9,7 +9,7 @@ expression: "page.replace(\"><\", \">\\n<\")"
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Install · Example</title>
 <noscript>
-<style>.lk-search-button,.lk-theme,.lk-lettering,.lk-sidebar-lettering,.lk-nav-toggle,.lk-nav-part svg{display:none}.lk-sidebar ul[hidden]{display:block}</style>
+<style>.lk-search-button,.lk-theme,.lk-lettering,.lk-sidebar-lettering,.lk-nav-toggle,.lk-nav-part svg{display:none!important}.lk-sidebar ul[hidden]{display:block!important}</style>
 </noscript>
 <meta name="description" content="Install the tool, then read about macOS.">
 <meta name="color-scheme" content="light dark">

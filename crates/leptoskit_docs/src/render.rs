@@ -328,8 +328,9 @@ impl<'d> Walker<'d, '_> {
 			Node::Table(table) => self.table(table),
 			Node::ThematicBreak(_) => html::hr().into(),
 			Node::Text(text) => {
+				// Search reads the text as typed; the page shows curly quotes.
 				self.prose(&text.value);
-				HtmlNode::text(&text.value)
+				HtmlNode::text(smart_quotes(&text.value))
 			}
 			Node::InlineCode(code) => {
 				self.prose(&code.value);
@@ -923,6 +924,45 @@ fn alert(text: &str) -> Option<(CalloutKind, &str)> {
 /// whole in an `lk-tok` span, so a browser never splits `--platform` after
 /// its dashes. A word too long for a phone's column (a path, a long crate
 /// name) may still break at its seams when `breaks` is set.
+/// Prose with typographer's quotes: `'` and `"` become curly by the
+/// characters beside them. A quote after a letter, a digit or closing
+/// punctuation closes (or is an apostrophe); one after a space, a dash or an
+/// opening bracket opens. At the start of a text node (after inline code or a
+/// link) an elided ending such as `'s` closes. Code never comes through here.
+fn smart_quotes(text: &str) -> String {
+	if !text.contains(['\'', '"']) {
+		return text.to_owned();
+	}
+	let characters: Vec<char> = text.chars().collect();
+	let mut out = String::with_capacity(text.len() + 8);
+	for (index, &character) in characters.iter().enumerate() {
+		if character != '\'' && character != '"' {
+			out.push(character);
+			continue;
+		}
+		let after = characters.get(index + 1).copied();
+		let opening = if let Some(before) = index.checked_sub(1).map(|at| characters[at]) {
+			(before.is_whitespace() || "([{\u{2014}\u{2013}-/".contains(before))
+				&& after.is_some_and(|next| !next.is_whitespace())
+		} else {
+			let ending: String = characters[index + 1..]
+				.iter()
+				.take_while(|next| next.is_alphabetic())
+				.collect();
+			let elided = character == '\''
+				&& matches!(ending.as_str(), "s" | "t" | "re" | "ll" | "d" | "ve" | "m");
+			!elided && after.is_some_and(|next| !next.is_whitespace() && !",.;:!?)".contains(next))
+		};
+		out.push(match (character, opening) {
+			('\'', true) => '\u{2018}',
+			('\'', false) => '\u{2019}',
+			(_, true) => '\u{201c}',
+			(_, false) => '\u{201d}',
+		});
+	}
+	out
+}
+
 fn words_of(code: &str, breaks: bool) -> Vec<HtmlNode> {
 	let mut nodes = Vec::new();
 	for (index, word) in code.split(' ').enumerate() {
@@ -1063,6 +1103,21 @@ fn position(node: &Node) -> (usize, usize) {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn curls_quotes_in_prose() {
+		assert_eq!(
+			smart_quotes("It's \"plain\" text, isn't it?"),
+			"It\u{2019}s \u{201c}plain\u{201d} text, isn\u{2019}t it?"
+		);
+		assert_eq!(smart_quotes("'s own view"), "\u{2019}s own view");
+		assert_eq!(
+			smart_quotes("\"Add one\" (or 'Save')"),
+			"\u{201c}Add one\u{201d} (or \u{2018}Save\u{2019})"
+		);
+		assert_eq!(smart_quotes("\", then"), "\u{201d}, then");
+		assert_eq!(smart_quotes("no quotes"), "no quotes");
+	}
 
 	#[test]
 	fn reads_alert_markers() {

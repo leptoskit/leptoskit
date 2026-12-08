@@ -121,7 +121,7 @@ Kind-to-provider matching is best-effort by class name; name providers after the
 
 ### Android 16+ Live Updates
 
-The [`live-activities`](plugin-inventory.md) plugin wires `post_android_live_update` and `end_android_live_update` on Android: on Android 16 (API 36) and newer it builds a promoted ongoing `Notification.ProgressStyle` with colored `ProgressSegment`s and a short status-bar critical chip, and on older Android versions it falls back automatically to a standard ongoing progress notification on channel `dev.leptoskit.live_updates`.
+The [`live-activities`](plugin-inventory.md) plugin wires `post_android_live_update` and `end_android_live_update` on Android: on Android 16 (API 36) and newer it builds a promoted ongoing `Notification.ProgressStyle` with colored `ProgressSegment` entries and a short status-bar critical chip, and on older Android versions it falls back automatically to a standard ongoing progress notification on channel `dev.leptoskit.live_updates`.
 
 ```rust
 use leptoskit::platform::live_activities::AndroidLiveUpdateRequest;

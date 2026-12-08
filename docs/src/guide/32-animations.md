@@ -87,7 +87,7 @@ Every value is checked before it reaches the platform. Durations and delays are 
 ## What each platform does
 
 - On **iOS, macOS, and Android**, a widget animating out is drawn above its former siblings until it is gone.
-- **iOS and macOS** run everything on Core Animation, with springs as real `CASpringAnimation`s. A transition or an entering or exiting animation that turns a widget more than half a turn takes the shorter way around. Keyframes turn as far as they say. Text color changes don't animate; background and border colors do.
+- **iOS and macOS** run everything on Core Animation, with springs as real `CASpringAnimation` objects. A transition or an entering or exiting animation that turns a widget more than half a turn takes the shorter way around. Keyframes turn as far as they say. Text color changes don't animate; background and border colors do.
 - **Android** runs everything with the Android animation framework, with springs evaluated by the same curve the other platforms use. Only background colors animate; text and border colors jump.
 - **Web** turns transforms, transitions, and keyframes into CSS, and entering animations into a CSS animation that runs once the element is shown. Springs become a CSS `linear()` easing sampled from the spring. `exiting` and `layout_transition` don't run in the browser yet: a removed element disappears at once, and a moved one jumps.
 - **Windows, Linux, the terminal, and HarmonyOS (experimental)** ignore transforms and animations for now. Values jump to their new state, and a removed widget disappears at once.

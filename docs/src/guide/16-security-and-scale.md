@@ -237,7 +237,7 @@ replica_url_envs = ["DATABASE_REPLICA_URL"]
 let db = leptoskit::db::Db::connect(&url).await?.with_replicas_from_env(&["DATABASE_REPLICA_URL"])?;
 ```
 
-Every other read stays on the primary, where it sees the request's own writes. For reads that can be a moment stale, such as reports or search pages, opt in with `db.on_replica()`; its `SELECT`s go to a replica, and its writes still go to the primary. SQLite has no replicas.
+Every other read stays on the primary, where it sees the request's own writes. For reads that can be a moment stale, such as reports or search pages, opt in with `db.on_replica()`; its `SELECT` queries go to a replica, and its writes still go to the primary. SQLite has no replicas.
 
 ### The code push registry: publish to a bucket
 

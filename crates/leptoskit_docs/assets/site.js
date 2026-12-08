@@ -58,7 +58,9 @@
 	// Lettering: the drawn face, or the system's plain one for long reading.
 	// A title that wraps is underlined as far as its last line's words
 	// reach; the theme draws the underline from `--lk-title-last`.
-	const title = document.querySelector(".lk-article > h1");
+	const title = document.querySelector(
+		".lk-article > h1, .lk-article .lk-hero-copy h1",
+	);
 	const measureTitle = () => {
 		if (!title) return;
 		const range = document.createRange();
@@ -397,6 +399,25 @@
 			mobileToc.open = false;
 		}
 	});
+	// Left open while the reader scrolls on, it would cover half a phone's
+	// screen: a scroll of more than a few lines closes it, unless focus is
+	// in it (a keyboard user moving through its links).
+	let openedAt = 0;
+	mobileToc?.addEventListener("toggle", () => {
+		openedAt = scrollY;
+	});
+	addEventListener(
+		"scroll",
+		() => {
+			if (
+				mobileToc?.open && Math.abs(scrollY - openedAt) > 96 &&
+				!mobileToc.querySelector(":focus-visible")
+			) {
+				mobileToc.open = false;
+			}
+		},
+		{ passive: true },
+	);
 
 	// The section being read is the last heading above the top fifth of the
 	// window, worked out once per frame while the page scrolls.
@@ -576,6 +597,14 @@
 			quickstart: ["Installation", "Creating a project"],
 			install: ["Installation"],
 			"new project": ["Creating a project"],
+			"sign in": ["Sign-in"],
+			"sign-in": ["Sign-in"],
+			signin: ["Sign-in"],
+			login: ["Sign-in"],
+			"log in": ["Sign-in"],
+			auth: ["Sign-in"],
+			deploy: ["LeptosKit Cloud", "Deploying a server (self-hosted)"],
+			deployment: ["LeptosKit Cloud", "Deploying a server (self-hosted)"],
 		};
 
 		/** The best `quality` of `term`, or of a word it stands for.
@@ -649,12 +678,16 @@
 			return found;
 		};
 
+		// Before a word is typed: the first chapters, leaving out the page
+		// being read.
 		const renderQuickLinks = () => {
 			const links = [
 				...document.querySelectorAll(
 					".lk-sidebar > nav > ul.lk-nav-list > li > a, .lk-sidebar > nav > ul.lk-nav-list > li > .lk-nav-row > a",
 				),
-			].slice(0, 6);
+			]
+				.filter((link) => link.getAttribute("aria-current") !== "page")
+				.slice(0, 6);
 			if (links.length === 0) {
 				results.replaceChildren();
 				return;

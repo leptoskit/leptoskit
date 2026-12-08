@@ -256,17 +256,26 @@ fn player(props: &Props<'_>, children: Children) -> Result<HtmlNode, PropError> 
 		native,
 	});
 
+	// The figure is named by its title alone: the whole caption would read
+	// the description twice, once here and once from the frame.
+	let title_id = format!("{id}-title");
 	Ok(html::figure()
 		.id(id)
+		.attr("aria-labelledby", &title_id)
 		.attr("data-lk-play", "")
 		.attr("data-width", width.to_string())
 		.attr("data-height", height.to_string())
-		.attr("style", format!("--lk-play-width: {width}px;"))
+		// The ratio lets play.css narrow a phone-shaped device when its
+		// height is capped, so the frame hugs the screen.
+		.attr(
+			"style",
+			format!("--lk-play-width: {width}px; --lk-play-ratio: {width} / {height};"),
+		)
 		.class(class)
 		.child(html::div().class("lk-play-device").child(bar).child(stage))
 		.child(
 			html::figcaption()
-				.child(html::strong().text(title))
+				.child(html::strong().id(title_id).text(title))
 				.text(" ")
 				// The description is for `aria-describedby` and the
 				// screenshot's alt text; the caption's own words say the
