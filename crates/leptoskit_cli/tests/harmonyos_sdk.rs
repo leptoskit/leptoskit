@@ -10,14 +10,14 @@ use std::process::Output;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
-/// Build the real native host and instrumentation package for arm64 HarmonyOS.
+/// Build the real native host and instrumentation package for `arm64` HarmonyOS.
 #[test]
 #[ignore = "requires the public API 12 SDK, Hvigor, and Hypium; run by HarmonyOS CI"]
 fn packages_counter_and_instrumentation_for_arm64() {
 	package_counter_and_instrumentation("harmonyos", "arm64-v8a", "debug");
 }
 
-/// Build the real native host and instrumentation package for x86_64 HarmonyOS.
+/// Build the real native host and instrumentation package for `x86_64` HarmonyOS.
 #[test]
 #[ignore = "requires the public API 12 SDK, Hvigor, and Hypium; run by HarmonyOS CI"]
 fn packages_counter_and_instrumentation_for_x86_64() {

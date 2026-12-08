@@ -12,10 +12,10 @@
 #   cli                the CLI
 #   cloud-control      `leptoskit_cloud` authorization and control-plane suites
 #   cloud-core         the rest of `leptoskit_cloud` (deployments, postgres, lib, etc.)
-#   cloud-apps         the companion cloud crates (app, worker, platform, runtime, notifications)
+#   cloud-apps         the companion cloud crates (app, worker, platform, runtime, notifications) and `demo_service`
 #   services           RPC, notifications, admin, analytics, MCP, docs, and server tooling
 #   plugins            `leptoskit_sensor` and every `leptoskit_plugin_*` crate
-#   examples           all non-`crates/` workspace packages (examples, benchmarks, game, setup)
+#   examples           all other non-`crates/` workspace packages (examples, benchmarks, game, setup)
 #   workspace          every other workspace package (catch-all)
 #   windows            the packages whose code or tests depend on Windows
 #   macos-core         macOS AppKit/bridge/testing/example packages
@@ -46,7 +46,12 @@ database=(
 	leptoskit_idp
 )
 cli=(leptoskit_cli)
+# `demo_service` links `leptoskit_cloud` through `admin_demo -> leptoskit_cli`,
+# and its `schema_snapshot` pins the `--workspace --all-features` schema with
+# `leptoskit_cloud/server` unified (matching `devenv shell test:all`), so it
+# runs alongside `leptoskit_cloud_app`.
 cloud_apps=(
+	demo_service
 	leptoskit_cloud_app
 	leptoskit_cloud_notifications
 	leptoskit_cloud_platform
@@ -170,7 +175,7 @@ plugin_packages() {
 example_packages() {
 	local crates_prefix="$repo_root/crates/"
 	metadata_json |
-		jq -r --arg prefix "$crates_prefix" '.packages[] | select(.manifest_path | startswith($prefix) | not) | .name' |
+		jq -r --arg prefix "$crates_prefix" '.packages[] | select((.manifest_path | startswith($prefix) | not) and .name != "demo_service") | .name' |
 		tr -d '\r' |
 		sort
 }

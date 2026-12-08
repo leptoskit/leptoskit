@@ -148,13 +148,18 @@ jobs:
           prefix-key: main-linux-${{ matrix.shard }}
           cache-on-failure: false
 
-      - name: fetch crates for offline compile-fail fixtures
-        if: matrix.shard == 'compile-errors'
+      - name: fetch crates for offline tests
+        if: >-
+          matrix.shard == 'compile-errors'
+          || matrix.shard == 'cloud-core'
+          || matrix.shard == 'cloud-apps'
+          || matrix.shard == 'services'
+          || matrix.shard == 'workspace'
         shell: bash
         run: |
           set -euo pipefail
           test_host="$(rustc -vV | sed -n 's/^host: //p')"
-          cargo fetch --locked --target "$test_host"
+          cargo fetch --locked --target "$test_host" --target wasm32-unknown-unknown
 
       - name: run shard tests
         shell: bash
