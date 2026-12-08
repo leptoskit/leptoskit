@@ -116,6 +116,10 @@ pub const CODE_QUIET: &str =
 /// A name the app chose, as the title of what a pane shows.
 pub const DATA_TITLE: &str =
 	"font-[var(--dt-mono)] text-[15px] leading-snug text-[var(--dt-ink)]";
+/// The title of what a pane shows when it is something the app named: a
+/// node's kind, a query's key, a call's name.
+pub const PANE_TITLE: &str =
+	"font-[var(--dt-mono)] text-lg leading-snug text-[var(--dt-ink)]";
 /// Prose that explains rather than tells.
 pub const BODY_QUIET: &str = "text-[15px] leading-normal text-[var(--dt-quiet)]";
 /// Machine data, quieter: types, units, timestamps.
@@ -133,8 +137,9 @@ pub const LINE: &str = "border-[var(--dt-line)]";
 pub const RULE: &str = "h-px w-full shrink-0 bg-[var(--dt-line)]";
 /// A card: surface, hairline, rounded.
 pub const CARD: &str = "gap-3 rounded-xl border border-[var(--dt-line)] bg-[var(--dt-surface)] p-3";
-/// A well for values: JSON, commands.
-pub const WELL: &str = "rounded-lg border border-[var(--dt-line)] bg-[var(--dt-paper)] px-3 py-2";
+/// A well for values: JSON, commands. A surface fill with no frame, so a
+/// value never looks like a field; every text token keeps 4.5:1 on it.
+pub const WELL: &str = "rounded-lg bg-[var(--dt-surface)] px-3 py-2";
 
 // Controls.
 
@@ -158,6 +163,14 @@ pub const PRIMARY: &str = "relative min-h-8 flex-row items-center justify-center
                            px-3 text-[15px] text-[var(--dt-on-accent)] cursor-pointer \
                            transition-transform duration-75 active:translate-x-1 \
                            active:translate-y-1";
+/// [`PRIMARY`] in a 40px strip: 28px tall, so with its block it sits
+/// clear of the strip's rules and its focus ring shows whole.
+pub const PRIMARY_STRIP: &str = "relative min-h-7 flex-row items-center justify-center gap-2 \
+                                 rounded-lg border-[1.5px] border-[var(--dt-ink)] \
+                                 bg-[var(--dt-sun)] px-3 text-[15px] \
+                                 text-[var(--dt-on-accent)] cursor-pointer \
+                                 transition-transform duration-75 active:translate-x-1 \
+                                 active:translate-y-1";
 /// The hard offset block behind [`PRIMARY`].
 pub const PRIMARY_BLOCK: &str =
 	"absolute inset-0 translate-x-1 translate-y-1 rounded-lg bg-[var(--dt-ink)]";
@@ -177,8 +190,10 @@ pub const SIDE_PANE: &str = "min-h-0 w-[26rem] min-[1400px]:w-[30rem] shrink-0 b
                              border-[var(--dt-line)] max-[899px]:w-full \
                              max-[899px]:border-l-0 max-[899px]:border-t \
                              max-[899px]:flex-1 max-[899px]:basis-0";
-/// The list beside a [`SIDE_PANE`].
-pub const LIST_PANE: &str = "flex-1 min-w-0 min-h-0 max-[899px]:basis-0";
+/// The list beside a [`SIDE_PANE`]. Stacked, it takes the height its rows
+/// need, up to under half, and the details take the rest.
+pub const LIST_PANE: &str = "flex-1 min-w-0 min-h-0 max-[899px]:flex-none \
+                             max-[899px]:max-h-[45%]";
 /// A text field.
 pub const FIELD: &str = "min-h-8 rounded-lg border border-[var(--dt-control-line)] \
                          bg-[var(--dt-paper)] px-3 text-[15px] text-[var(--dt-ink)]";

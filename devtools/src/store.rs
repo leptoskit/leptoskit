@@ -244,11 +244,40 @@ pub fn pick_item(panel: Panel, key: &str) {
 
 /// Turns picking in the app on or off.
 pub fn pick() {
-	let on = update(|model| {
+	let (on, targets) = update(|model| {
+		let targets = model.pick_targets();
 		model.picking = !model.picking;
-		model.picking
+		(model.picking, targets)
 	});
-	send(Command::Pick { on });
+
+	for session in targets {
+		hub::send(&session, Command::Pick { on });
+	}
+}
+
+/// Applies a change from the stream, then turns picking off in the
+/// sessions another session's pick left armed. Returns whether the
+/// interface should ask the hub for every session again.
+pub fn receive(change: leptoskit_devtools_protocol::Change, now_ms: u64) -> bool {
+	let reload = update(|model| model.apply(change, now_ms));
+	let unpick = update(|model| std::mem::take(&mut model.unpick));
+
+	for session in unpick {
+		hub::send(&session, Command::Pick { on: false });
+	}
+
+	reload
+}
+
+/// Outlines a hovered tree row's element in the app, and the selection's
+/// again when the pointer leaves, as browser DevTools do.
+pub fn hover(key: Option<&MatchKey>) {
+	let key = key.cloned().or_else(|| {
+		peek(|model| model.selected.as_ref().map(|selection| selection.key.clone()))
+	});
+	send(Command::Highlight {
+		key: key.unwrap_or_else(|| MatchKey::new("")),
+	});
 }
 
 /// Asks the shown session for a fresh snapshot.

@@ -15,6 +15,8 @@ use leptoskit::native::Current;
 use leptoskit::native::EventOutcome;
 use leptoskit::native::FocusRequest;
 use leptoskit::native::Role;
+use leptoskit::native::shortcut::Shortcut;
+use leptoskit::native::shortcut::use_shortcut;
 use leptoskit::prelude::*;
 use leptoskit_devtools_protocol::CallStatus;
 use leptoskit_devtools_protocol::Capability;
@@ -78,12 +80,17 @@ pub fn page() -> Element {
 /// The interface for `model`.
 #[must_use]
 pub fn screen(model: &Model) -> Element {
+	// The search field's focus lives here, so a shortcut reaches it from
+	// any view.
+	let search = FocusRequest::new();
+	shortcuts(search);
+
 	let body = match &model.desktop {
 		Some(desktop) if desktop.editing || model.hub.is_none() => connect_screen(model, desktop),
 		_ => View()
 			.class("flex-1 min-h-0 flex-row")
 			.children((!model.embed && !model.sessions.is_empty()).then(|| sidebar(model)))
-			.child(main(model)),
+			.child(main(model, search)),
 	};
 
 	// In the browser panel the shell already has a bar, so the session and
@@ -95,6 +102,28 @@ pub fn screen(model: &Model) -> Element {
 		.children(headed.then(|| header(model)))
 		.children(model.notice.as_deref().map(notice))
 		.child(body)
+}
+
+/// The keys that work wherever focus is: Escape stops picking, ⌘⇧C or
+/// Ctrl+Shift+C picks, and / or ⌘F / Ctrl+F searches the tree.
+fn shortcuts(search: FocusRequest) {
+	let find = move || {
+		if !store::peek(|model| model.panel.is_element()) {
+			store::panel(Panel::Node);
+		}
+		search.request();
+	};
+	use_shortcut(Shortcut::key("Escape"), || {
+		store::cancel_pick();
+	});
+	use_shortcut(Shortcut::primary("c").shift(), || {
+		let can = store::peek(|model| model.session().is_some_and(|live| live.has(Capability::Picking)));
+		if can {
+			store::pick();
+		}
+	});
+	use_shortcut(Shortcut::key("/").unless_typing(), find);
+	use_shortcut(Shortcut::primary("f"), find);
 }
 
 // The connect screen.
@@ -257,9 +286,9 @@ fn header(model: &Model) -> Element {
 		.then(|| session_strip(model).class("min-w-0 shrink max-[699px]:hidden"));
 	let picker = showing_sessions.then(|| {
 		session_picker(model).class(if model.embed {
-			"hidden max-[699px]:flex max-w-64"
+			"hidden max-[699px]:flex max-w-64 max-[479px]:flex-1 max-[479px]:max-w-none"
 		} else {
-			"hidden max-[1099px]:flex max-w-80"
+			"hidden max-[1099px]:flex w-72 max-[479px]:w-auto max-[479px]:flex-1"
 		})
 	});
 
@@ -290,7 +319,7 @@ fn header(model: &Model) -> Element {
 		.child(connection(model))
 		.children(chips)
 		.children(picker)
-		.child(View().class("flex-1"))
+		.child(View().class("flex-1 max-[479px]:hidden"))
 		.children(desktop_bar)
 		.children((!model.embed).then(appearance_toggle))
 }
@@ -299,6 +328,7 @@ fn header(model: &Model) -> Element {
 fn connection(model: &Model) -> Element {
 	let (tone, word) = match model.connection {
 		Connection::Connecting => (Tone::Info, "Connecting…"),
+		Connection::Live if model.sessions.is_empty() => (Tone::Good, "Hub running"),
 		Connection::Live => (Tone::Good, "Live"),
 		Connection::Lost => (Tone::Warn, "Reconnecting…"),
 	};
@@ -322,7 +352,7 @@ fn appearance_toggle() -> Element {
 		.aria_description("Switches between the device's appearance, light, and dark.")
 		.class(BUTTON_QUIET)
 		.class("shrink-0 gap-1")
-		.child(Text("Theme:").class("text-[13px] text-[var(--dt-quiet)]"))
+		.child(Text("Theme:").class("text-[13px] text-[var(--dt-quiet)] max-[479px]:hidden"))
 		.child(Text(current).class("text-[13px] text-[var(--dt-ink)]"))
 		.on_press(store::cycle_appearance)
 }
@@ -366,12 +396,17 @@ fn session_chip(model: &Model, live: &Live, label: String) -> Element {
 		.on_press(move || store::show(&id))
 }
 
-/// The sessions as a picker, for a panel too narrow for chips.
+/// The sessions as a picker, for a panel or a window too narrow for the
+/// sidebar. The shown session's failures sit beside it as a badge, so its
+/// name is never cut to fit them; the others say theirs in their names.
 fn session_picker(model: &Model) -> Element {
 	let current = model.current.as_ref().map(|id| id.0.clone()).unwrap_or_default();
 	let apps = model.apps();
 	let several = apps.len() > 1;
-	let options = apps.into_iter().flat_map(|(app, sessions)| {
+	let shown_failed = model.session().map_or(0, failures);
+	let shown = current.clone();
+	let options = apps.into_iter().flat_map(move |(app, sessions)| {
+		let current = shown.clone();
 		sessions.into_iter().map(move |live| {
 			let name = if several {
 				format!("{app} · {}", live.label())
@@ -379,23 +414,32 @@ fn session_picker(model: &Model) -> Element {
 				live.label()
 			};
 			let label = match failures(live) {
-				0 => name,
-				failed => format!("{name} ({failed} failed)"),
+				failed if failed > 0 && live.info.id.0 != current => {
+					format!("{name} ({failed} failed)")
+				}
+				_ => name,
 			};
 			SelectOption::new(live.info.id.0.clone(), label)
 		})
 	});
 	let mut picker = Select()
 		.class(FIELD)
-		.class("min-w-0 shrink py-0 truncate")
+		.class("min-w-0 flex-1 py-0 truncate")
 		.accessibility_label("Session")
 		.value(current);
+
+	if shown_failed > 0 {
+		picker = picker.aria_description(format!("{shown_failed} failed"));
+	}
 
 	for option in options {
 		picker = picker.option_item(option);
 	}
 
-	picker.on_change(|id| store::show(&SessionId::new(id)))
+	View()
+		.class("min-w-0 flex-row items-center gap-2")
+		.child(picker.on_change(|id| store::show(&SessionId::new(id))))
+		.children((shown_failed > 0).then(|| failure_badge(shown_failed).aria_hidden(true)))
 }
 
 /// How many of a session's queries, values and calls failed.
@@ -451,8 +495,9 @@ fn sidebar(model: &Model) -> Element {
 		View()
 			.class("gap-1")
 			.child(
+				// The app's name sits on the line of the view tabs beside it.
 				View()
-					.class("flex-row items-center gap-2 px-2 pb-1")
+					.class("h-10 flex-row items-center gap-2 px-3")
 					.child(Heading(2, app.to_uppercase()).class(EYEBROW).accessibility_label(app))
 					.child(Text(plural(count, "session", "sessions")).class(DATA_QUIET)),
 			)
@@ -464,7 +509,7 @@ fn sidebar(model: &Model) -> Element {
 		.aria_label("Sessions")
 		.class("w-60 shrink-0 border-r bg-[var(--dt-surface)] max-[1099px]:hidden")
 		.class(LINE)
-		.child(ScrollView().class("flex-1 px-2 py-4").child(View().class("gap-6").children(body)))
+		.child(ScrollView().class("flex-1 pr-2 pb-4").child(View().class("gap-4").children(body)))
 }
 
 fn session_row(model: &Model, live: &Live) -> Element {
@@ -482,13 +527,18 @@ fn session_row(model: &Model, live: &Live) -> Element {
 		},
 		failed,
 	))
-	.class("min-h-8 flex-row items-center gap-2 rounded-lg border px-2 cursor-pointer")
+	.class("relative min-h-8 flex-row items-center gap-2 rounded-r-lg pl-3 pr-2 cursor-pointer")
 	.class(if shown {
-		"border-[var(--dt-ink)] bg-[var(--dt-mark)]"
+		"bg-[var(--dt-mark)]"
 	} else {
-		"border-transparent hover:bg-[var(--dt-paper)]"
+		"hover:bg-[var(--dt-paper)]"
 	})
 	.aria_current(if shown { Current::True } else { Current::False })
+	.children(shown.then(|| {
+		View()
+			.class("absolute left-0 top-0 bottom-0 w-1 bg-[var(--dt-ink)]")
+			.aria_hidden(true)
+	}))
 	.child(platform_dot(live))
 	.child(
 		Text(label)
@@ -513,7 +563,7 @@ fn platform_dot(live: &Live) -> Element {
 
 // The main area: view tabs, then the view.
 
-fn main(model: &Model) -> Element {
+fn main(model: &Model, search: FocusRequest) -> Element {
 	let Some(live) = model.session() else {
 		return View()
 			.role(Role::Main)
@@ -522,7 +572,7 @@ fn main(model: &Model) -> Element {
 	};
 
 	let body = if model.panel.is_element() {
-		elements_view(model, live)
+		elements_view(model, live, search)
 	} else {
 		app_view(model, live)
 	};
@@ -530,6 +580,15 @@ fn main(model: &Model) -> Element {
 	View()
 		.role(Role::Main)
 		.class("flex-1 min-w-0 min-h-0")
+		// Picking says Escape stops it, wherever focus is; native hosts
+		// don't deliver shortcuts yet, so the key is heard here too.
+		.on_key(|key| {
+			if key.key == "Escape" && store::cancel_pick() {
+				EventOutcome::Handled
+			} else {
+				EventOutcome::Unhandled
+			}
+		})
 		.child(view_tabs(model, live))
 		.child(
 			View()
@@ -637,6 +696,30 @@ fn view_tabs(model: &Model, live: &Live) -> Element {
 		order.iter().position(|panel| *panel == model.panel).unwrap_or(0)
 	};
 
+	// Under 480px no row of tabs fits: a picker names the views instead.
+	let mut views = Select()
+		.class(FIELD)
+		.class("hidden max-[479px]:flex min-w-0 py-0")
+		.accessibility_label("View")
+		.value(if elements_on { "Elements" } else { model.panel.label() });
+	for panel in &order {
+		let label = if panel.is_element() { "Elements" } else { panel.label() };
+		let (_, failed) = counts(live, *panel);
+		views = views.option_item(SelectOption::new(
+			label,
+			if failed > 0 { format!("{label} ({failed} failed)") } else { label.to_owned() },
+		));
+	}
+	let views = views.on_change(|label| {
+		let panel = Panel::APP
+			.into_iter()
+			.find(|panel| panel.label() == label)
+			.unwrap_or(Panel::Node);
+		if !(panel == Panel::Node && store::peek(|model| model.panel.is_element())) {
+			store::panel(panel);
+		}
+	});
+
 	let strip = tab_strip("Views", tabs, focus, move |step| {
 		let next = match step {
 			Step::By(by) => (current as isize + by).rem_euclid(order.len() as isize) as usize,
@@ -647,17 +730,35 @@ fn view_tabs(model: &Model, live: &Live) -> Element {
 	});
 
 	if !model.embed {
-		return strip.class("h-10 border-b px-2").class(LINE);
+		return View()
+			.class("h-10 shrink-0 flex-row items-center border-b")
+			.class(LINE)
+			.child(strip.class("h-full min-w-0 flex-1 px-2 max-[479px]:hidden"))
+			.child(views.class("mx-4 flex-1"));
 	}
 
 	// The panel has no header of its own: the session and the connection
-	// sit at the end of this row.
+	// sit at the end of this row, or above it where the row is too short
+	// for both.
 	View()
-		.class("h-10 shrink-0 flex-row items-center gap-3 border-b pr-4")
+		.class("shrink-0 flex-row items-center border-b max-[999px]:flex-col-reverse max-[999px]:items-stretch")
 		.class(LINE)
-		.child(strip.class("h-full min-w-0 flex-1 px-2"))
-		.child(connection(model))
-		.child(session_picker(model).class("w-52"))
+		.child(
+			View()
+				.class("h-10 min-w-0 flex-1 flex-row items-center")
+				.child(strip.class("h-full min-w-0 flex-1 px-2 max-[479px]:hidden"))
+				.child(views.class("mx-4 flex-1")),
+		)
+		.child(
+			View()
+				.class("h-10 shrink-0 flex-row items-center gap-3 pl-2 pr-4 max-[999px]:h-9 max-[999px]:border-b max-[999px]:pl-4")
+				.class(LINE)
+				.child(connection(model))
+				.child(
+					session_picker(model)
+						.class("w-56 max-[999px]:w-auto max-[999px]:flex-1 max-[999px]:max-w-96"),
+				),
+		)
 }
 
 /// How many of a view's items the session holds, and how many failed.
@@ -697,15 +798,7 @@ fn counts(live: &Live, panel: Panel) -> (Option<usize>, usize) {
 
 /// Whether the session reports what a panel shows.
 fn supports(live: &Live, panel: Panel) -> bool {
-	match panel {
-		Panel::Node | Panel::Styles | Panel::Route => true,
-		Panel::Queries => live.has(Capability::Queries),
-		Panel::Mutations => live.has(Capability::Mutations),
-		Panel::Forms => live.has(Capability::Forms),
-		Panel::State => live.has(Capability::State),
-		Panel::Calls => live.has(Capability::Calls) || live.has(Capability::Rpc),
-		Panel::Commits => live.has(Capability::Commits),
-	}
+	live.reports(panel)
 }
 
 /// One tab: its word, its count, and how many of those failed.
@@ -720,10 +813,11 @@ fn tab(
 	controls: &str,
 	press: impl Fn() + Send + Sync + 'static,
 ) -> Element {
+	// The name reads as the tab looks: "Queries 3", then what failed.
 	let mut name = label.to_owned();
 
 	if let Some(count) = count.filter(|_| enabled) {
-		name.push_str(&format!(", {count}"));
+		name.push_str(&format!(" {count}"));
 	}
 
 	if failed > 0 {
@@ -737,11 +831,11 @@ fn tab(
 		.aria_controls([controls.to_owned()])
 		.tab_index(if on { 0 } else { -1 })
 		.enabled(enabled)
-		.class("relative h-full shrink-0 flex-row items-center gap-1.5 px-2 max-[699px]:px-1.5")
+		.class("relative h-full shrink-0 flex-row items-center gap-1.5 px-2 max-[699px]:px-1")
 		.class(if enabled { "cursor-pointer" } else { "cursor-default" })
 		.child(
 			Text(label.to_owned())
-				.class("text-[15px]")
+				.class("text-[15px] max-[699px]:text-[14px]")
 				.class(if on {
 					"text-[var(--dt-ink)]"
 				} else if enabled {
@@ -750,10 +844,11 @@ fn tab(
 					"text-[var(--dt-quiet)] opacity-60"
 				}),
 		)
+		// Counts give way before any tab does; failure counts never do.
 		.children(count.filter(|_| enabled).map(|count| {
 			Text(count.to_string())
 				.class(DATA_QUIET)
-				.class("max-[699px]:hidden")
+				.class("max-[1099px]:hidden")
 		}))
 		.children((failed > 0).then(|| failure_badge(failed)))
 		.children(on.then(|| {
@@ -810,36 +905,24 @@ fn tab_strip(
 
 // Elements: the tree and the inspector.
 
-fn elements_view(model: &Model, live: &Live) -> Element {
+fn elements_view(model: &Model, live: &Live, search: FocusRequest) -> Element {
 	View()
 		.class("flex-1 min-h-0 flex-row max-[899px]:flex-col")
-		.child(tree_column(model, live))
+		.child(tree_column(model, live, search))
 		.child(inspector(model, live))
 }
 
-fn tree_column(model: &Model, live: &Live) -> Element {
+fn tree_column(model: &Model, live: &Live, search: FocusRequest) -> Element {
 	View()
 		.class(style::LIST_PANE)
-		.child(tree_toolbar(model, live))
+		.child(tree_toolbar(model, live, search))
 		.children(picking_hint(model, live))
-		.child(
-			ScrollView()
-				.class("flex-1 py-1")
-				.on_key(|key| {
-					if key.key == "Escape" && store::cancel_pick() {
-						EventOutcome::Handled
-					} else {
-						EventOutcome::Unhandled
-					}
-				})
-				.child(tree_rows(model, live)),
-		)
+		.child(ScrollView().class("flex-1 py-1").child(tree_rows(model, live)))
 }
 
-fn tree_toolbar(model: &Model, live: &Live) -> Element {
+fn tree_toolbar(model: &Model, live: &Live, field: FocusRequest) -> Element {
 	let can_pick = live.has(Capability::Picking);
 	let searching = !model.search.trim().is_empty();
-	let field = FocusRequest::new();
 	let place = searching.then(|| model.match_position());
 
 	let pick = Button(if model.picking { "Picking…" } else { "Pick" })
@@ -851,8 +934,9 @@ fn tree_toolbar(model: &Model, live: &Live) -> Element {
 			BUTTON
 		})
 		.enabled(can_pick)
+		.aria_pressed(model.picking)
 		.aria_description(if can_pick {
-			"Choose an element in the app to select it here. Escape stops."
+			"Choose an element in the app to select it here. Escape stops. Shortcut: Ctrl+Shift+C, or ⌘⇧C on a Mac."
 		} else {
 			"This session can't pick elements."
 		})
@@ -862,11 +946,14 @@ fn tree_toolbar(model: &Model, live: &Live) -> Element {
 		.class(style::STRIP)
 		.child(pick)
 		.child(
+			View()
+				.class("relative flex-1 min-w-24 max-w-[36rem]")
+				.child(
 			TextInput()
 				.class(FIELD)
-				.class("flex-1 min-w-24")
+				.class("w-full pr-8")
 				.accessibility_label("Search the tree")
-				.aria_description("Enter moves to the next match, Shift+Enter to the one before.")
+				.aria_description("Enter moves to the next match, Shift+Enter to the one before. Shortcut: slash, or Ctrl+F.")
 				.placeholder("Search components, kinds, classes, text")
 				.value(model.search.clone())
 				.focus_on(&field)
@@ -880,7 +967,20 @@ fn tree_toolbar(model: &Model, live: &Live) -> Element {
 					}
 					_ => EventOutcome::Unhandled,
 				}),
+				)
+				.children((!searching).then(|| {
+					// The key that reaches this field from anywhere.
+					View()
+						.class("absolute right-2 top-0 bottom-0 justify-center")
+						.aria_hidden(true)
+						.child(
+							Text("/")
+								.class(MONO)
+								.class("rounded border border-[var(--dt-line)] px-1.5 text-[11px] leading-4 text-[var(--dt-quiet)]"),
+						)
+				})),
 		)
+
 		.children(place.map(|(at, count)| {
 			Status(match (at, count) {
 				(_, 0) => "No matches".to_owned(),
@@ -899,6 +999,7 @@ fn tree_toolbar(model: &Model, live: &Live) -> Element {
 					field.request();
 				})
 		}))
+		.child(View().class("flex-1 max-[1279px]:hidden"))
 		.child(
 			Button("Refresh")
 				.class(BUTTON)
@@ -910,15 +1011,23 @@ fn tree_toolbar(model: &Model, live: &Live) -> Element {
 /// While picking, what to do next, under the toolbar.
 fn picking_hint(model: &Model, live: &Live) -> Option<Element> {
 	model.picking.then(|| {
+		let armed = model.pick_targets().len();
 		View()
 			.class("shrink-0 flex-row items-center gap-2 border-b bg-[var(--dt-mark)] px-4 py-2")
 			.class(LINE)
 			.child(icon(Tone::Info))
 			.child(
-				Status(format!(
-					"Click an element in {} to select it here. Escape stops picking.",
-					live.label()
-				))
+				Status(if armed > 1 {
+					format!(
+						"Click an element in any of {}'s {armed} sessions to select it here. Escape stops picking.",
+						live.info.hello.app
+					)
+				} else {
+					format!(
+						"Click an element in {} to select it here. Escape stops picking.",
+						live.label()
+					)
+				})
 				.class(BODY),
 			)
 	})
@@ -949,18 +1058,21 @@ fn tree_rows(model: &Model, live: &Live) -> Element {
 	let any_selected = rows.iter().any(|row| selected == Some(&row.node.id));
 	let searching = !model.search.trim().is_empty();
 	View()
-		.role(Role::Tree)
-		.aria_label("Element tree")
-		.children(rows.iter().enumerate().map(|(index, row)| {
-			let on = selected == Some(&row.node.id);
-			tree_row(
-				row,
-				on,
-				on || (!any_selected && index == 0),
-				searching && !row.matched,
-				&focus,
-			)
-		}))
+		.child(
+			View()
+				.role(Role::Tree)
+				.aria_label("Element tree")
+				.children(rows.iter().enumerate().map(|(index, row)| {
+					let on = selected == Some(&row.node.id);
+					tree_row(
+						row,
+						on,
+						on || (!any_selected && index == 0),
+						searching && !row.matched,
+						&focus,
+					)
+				})),
+		)
 		.children(
 			(!searching && rows.len() == crate::model::MAX_ROWS).then(|| {
 				Text(format!("{hidden} more nodes: search to narrow the tree."))
@@ -975,18 +1087,22 @@ fn tree_row(row: &Row<'_>, selected: bool, focusable: bool, dimmed: bool, focus:
 		let id = node.id.clone();
 
 		// The row's own aria-expanded and the arrow keys carry this for
-		// assistive technology, so the tree holds only tree items.
-		Button("›")
-			.class("h-6 w-6 shrink-0 items-center justify-center text-[13px] text-[var(--dt-quiet)] cursor-pointer")
-			.class(MONO)
-			.class(if row.collapsed { "" } else { "rotate-90" })
+		// assistive technology, so the tree holds only tree items, and the
+		// chevron is a plain view that takes clicks but never focus.
+		View()
+			.class("h-6 w-6 shrink-0 items-center justify-center cursor-pointer")
 			.accessibility_label(if row.collapsed {
 				format!("Expand {}", node.kind)
 			} else {
 				format!("Collapse {}", node.kind)
 			})
 			.aria_hidden(true)
-			.tab_index(-1)
+			.child(
+				Text("›")
+					.class(MONO)
+					.class("text-[13px] text-[var(--dt-quiet)]")
+					.class(if row.collapsed { "" } else { "rotate-90" }),
+			)
 			.on_press(move || store::toggle(&id))
 	} else {
 		View().class("h-6 w-6 shrink-0")
@@ -994,17 +1110,11 @@ fn tree_row(row: &Row<'_>, selected: bool, focusable: bool, dimmed: bool, focus:
 
 	let (id, key) = (node.id.clone(), node.key.clone());
 	let tone = |colour: &'static str| if dimmed { "text-[var(--dt-quiet)]" } else { colour };
-	// Four classes where there is room, two where there isn't; the count of
-	// the rest stays visible either way.
-	let class_list = |take: usize| {
-		node.classes
-			.iter()
-			.take(take)
-			.map(|class| format!(".{class}"))
-			.collect::<Vec<_>>()
-			.join(" ")
-	};
-	let more = |take: usize| node.classes.len().saturating_sub(take);
+	// Up to four classes, each whole: a class that doesn't fit wraps onto a
+	// hidden second line rather than showing cut, which would read as
+	// another class. The count of the rest stays visible.
+	let shown_classes = node.classes.iter().take(SHOWN_CLASSES);
+	let more = node.classes.len().saturating_sub(SHOWN_CLASSES);
 	let text = node
 		.text
 		.as_deref()
@@ -1030,24 +1140,19 @@ fn tree_row(row: &Row<'_>, selected: bool, focusable: bool, dimmed: bool, focus:
 				.class(tone("text-[var(--dt-mint-text)]")),
 		)
 		.children((!node.classes.is_empty()).then(|| {
-			Text(class_list(4))
-				.class("min-w-0 shrink truncate text-[var(--dt-quiet)] max-[1279px]:hidden")
+			View()
+				.class("h-6 min-w-0 shrink max-w-[55%] flex-row flex-wrap gap-x-1.5 overflow-hidden")
+				.children(shown_classes.map(|class| {
+					Text(format!(".{class}"))
+						.class("shrink-0 leading-6 text-[var(--dt-quiet)]")
+				}))
 		}))
-		.children((more(4) > 0).then(|| {
-			Text(format!("+{}", more(4)))
-				.class("shrink-0 text-[var(--dt-quiet)] max-[1279px]:hidden")
-		}))
-		.children((!node.classes.is_empty()).then(|| {
-			Text(class_list(2))
-				.class("hidden min-w-0 shrink truncate text-[var(--dt-quiet)] max-[1279px]:flex")
-		}))
-		.children((more(2) > 0).then(|| {
-			Text(format!("+{}", more(2)))
-				.class("hidden shrink-0 text-[var(--dt-quiet)] max-[1279px]:flex")
+		.children((more > 0).then(|| {
+			Text(format!("+{more}")).class("shrink-0 text-[var(--dt-quiet)]")
 		}))
 		.children(text.map(|text| {
 			Text(format!("“{}”", shorten(text, 48)))
-				.class("min-w-0 shrink-0 max-w-[45%] truncate")
+				.class("min-w-16 shrink truncate")
 				.class(tone("text-[var(--dt-coral-text)]"))
 		}))
 		.child(View().class("flex-1"))
@@ -1056,7 +1161,17 @@ fn tree_row(row: &Row<'_>, selected: bool, focusable: bool, dimmed: bool, focus:
 				.class(DATA_QUIET)
 				.class("shrink-0 pl-2 max-[899px]:hidden")
 		}))
-		.on_press(move || store::select(id.clone(), key.clone()))
+		.on_press({
+			let focus = *focus;
+			move || {
+				store::select(id.clone(), key.clone());
+				focus.request();
+			}
+		})
+		.on_hover({
+			let key = node.key.clone();
+			move |entered| store::hover(entered.then_some(&key))
+		})
 		.on_key({
 			let focus = *focus;
 			move |key| {
@@ -1072,8 +1187,15 @@ fn tree_row(row: &Row<'_>, selected: bool, focusable: bool, dimmed: bool, focus:
 		item = item.aria_expanded(!row.collapsed);
 	}
 
-	if row.matched {
-		item = item.aria_description("Matches the search");
+	let size = node.frame.as_ref().map(size_text);
+	let description = match (size, row.matched) {
+		(Some(size), true) => Some(format!("{size}, matches the search")),
+		(Some(size), false) => Some(size),
+		(None, true) => Some("Matches the search".to_owned()),
+		(None, false) => None,
+	};
+	if let Some(description) = description {
+		item = item.aria_description(description);
 	}
 
 	if selected {
@@ -1088,19 +1210,19 @@ fn tree_row(row: &Row<'_>, selected: bool, focusable: bool, dimmed: bool, focus:
 		} else {
 			"hover:bg-[var(--dt-surface)]"
 		})
-		.children((selected || row.matched).then(|| {
+		// The edge means selected and nothing else: a match says so by
+		// staying bright while the rest dims.
+		.children(selected.then(|| {
 			View()
-				.class("absolute left-0 top-0 bottom-0 w-0.5")
-				.class(if selected {
-					"bg-[var(--dt-ink)]"
-				} else {
-					"bg-[var(--dt-mint-text)]"
-				})
+				.class("absolute left-0 top-0 bottom-0 w-1 bg-[var(--dt-ink)]")
 				.aria_hidden(true)
 		}))
 		.child(disclosure)
 		.child(item)
 }
+
+/// How many of a node's classes its tree row shows.
+const SHOWN_CLASSES: usize = 4;
 
 /// A tree row's name for assistive technology and tests: the component whose
 /// output starts here, the kind, its first classes, and its text.
@@ -1108,13 +1230,13 @@ fn row_label(node: &Node, component: Option<&str>) -> String {
 	let mut label = component.map_or_else(String::new, |component| format!("<{component}> "));
 	label.push_str(&node.kind);
 
-	for class in node.classes.iter().take(3) {
+	for class in node.classes.iter().take(SHOWN_CLASSES) {
 		label.push_str(" .");
 		label.push_str(class);
 	}
 
-	if node.classes.len() > 3 {
-		label.push_str(" …");
+	if node.classes.len() > SHOWN_CLASSES {
+		label.push_str(&format!(" +{}", node.classes.len() - SHOWN_CLASSES));
 	}
 
 	if let Some(text) = node
@@ -1845,26 +1967,25 @@ fn list_detail(
 		Line::Marker(marker) => marker,
 		Line::Item(item) => {
 			let on = picked.as_deref() == Some(item.key.as_str());
-			let failed = item.tone == Some(Tone::Bad);
 			let key = item.key.clone();
 			let order = keys.clone();
 			let mut row = Pressable(item.label)
 				.role(Role::Option)
 				.aria_selected(on)
 				.tab_index(if on { 0 } else { -1 })
-				.class("relative min-h-8 shrink-0 flex-row items-center gap-3 border-b px-4 cursor-pointer")
+				.class("relative min-h-8 min-w-0 shrink-0 flex-row items-center gap-3 overflow-hidden border-b px-4 cursor-pointer")
 				.class(LINE)
-				.class(if on {
-					"bg-[var(--dt-mark)]"
-				} else if failed {
-					"bg-[var(--dt-bad-wash)]"
-				} else {
-					"hover:bg-[var(--dt-surface)]"
+				// The ink edge means selected and nothing else; a failed or
+				// slow row says so with its wash and its icon and word.
+				.class(match (on, item.tone) {
+					(true, _) => "bg-[var(--dt-mark)]",
+					(false, Some(Tone::Bad)) => "bg-[var(--dt-bad-wash)]",
+					(false, Some(Tone::Warn)) => "bg-[var(--dt-warn-wash)]",
+					(false, _) => "hover:bg-[var(--dt-surface)]",
 				})
-				.children((on || failed).then(|| {
+				.children(on.then(|| {
 					View()
-						.class("absolute left-0 top-0 bottom-0 w-0.5")
-						.class(if on { "bg-[var(--dt-ink)]" } else { "bg-[var(--dt-bad)]" })
+						.class("absolute left-0 top-0 bottom-0 w-1 bg-[var(--dt-ink)]")
 						.aria_hidden(true)
 				}))
 				.children(item.cells)
@@ -1925,23 +2046,27 @@ fn list_detail(
 		)
 }
 
-/// A list view's toolbar: what it holds, and its action.
+/// A list view's toolbar: what it holds, and its action. Its words give
+/// way before its controls do, and nothing in it is cut at the strip's
+/// edge.
 fn toolbar(children: Vec<Element>) -> Element {
 	View()
 		.class(style::STRIP)
-		.class("gap-3 overflow-hidden")
+		.class("min-w-0 gap-3")
 		.children(children)
 }
 
-/// The fixed row of column names above a list.
+/// The fixed row of column names above a list. Like the rows, it never
+/// scrolls sideways: columns that don't fit are hidden at narrower widths.
 fn columns(names: &[(&str, &str)]) -> Element {
 	View()
-		.class("min-h-7 shrink-0 flex-row items-center gap-3 border-b bg-[var(--dt-surface)] px-4")
+		.class("min-h-7 min-w-0 shrink-0 flex-row items-center gap-3 overflow-hidden border-b bg-[var(--dt-surface)] px-4")
 		.class(LINE)
 		.aria_hidden(true)
 		.children(names.iter().map(|(name, width)| {
 			Text((*name).to_owned())
 				.class(HINT)
+				.class("truncate")
 				.class(*width)
 		}))
 }

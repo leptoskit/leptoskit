@@ -350,9 +350,51 @@ fn picking_toggles_in_the_app() {
 	load(false);
 	store::show(&ios());
 	let mut tester = tester();
+	// Pick arms every session of the app, so the element can be picked on
+	// whichever is at hand.
 	tester.tap(&Finder::text("Pick")).unwrap();
-	assert_eq!(hub::take_sent(), [(ios(), Command::Pick { on: true })]);
+	assert_eq!(
+		hub::take_sent(),
+		[
+			(ios(), Command::Pick { on: true }),
+			(SessionId::new("web"), Command::Pick { on: true }),
+		]
+	);
 	tester.tap(&Finder::text("Picking…")).unwrap();
+	assert_eq!(
+		hub::take_sent(),
+		[
+			(ios(), Command::Pick { on: false }),
+			(SessionId::new("web"), Command::Pick { on: false }),
+		]
+	);
+}
+
+#[test]
+fn a_pick_on_another_session_shows_it_and_stops_the_rest() {
+	load(false);
+	store::show(&ios());
+	store::pick();
+	hub::take_sent();
+	store::receive(
+		Change::Event {
+			session: SessionId::new("web"),
+			event: Event::Picked {
+				node: NodeRef::Native(3),
+				key: MatchKey::new("src/screen.rs:3:5#0"),
+			},
+		},
+		0,
+	);
+	assert_eq!(
+		store::peek(|model| model.current.clone()),
+		Some(SessionId::new("web"))
+	);
+	assert!(!store::peek(|model| model.picking));
+	assert_eq!(
+		store::peek(|model| model.node().map(|node| node.kind.clone())),
+		Some("Button".to_owned())
+	);
 	assert_eq!(hub::take_sent(), [(ios(), Command::Pick { on: false })]);
 }
 

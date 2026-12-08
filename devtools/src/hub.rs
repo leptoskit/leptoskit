@@ -661,7 +661,7 @@ mod imp {
 					return;
 				};
 				let now = js_sys::Date::now() as u64;
-				if store::update(|model| model.apply(change, now)) {
+				if store::receive(change, now) {
 					spawn_local(load());
 				}
 			});

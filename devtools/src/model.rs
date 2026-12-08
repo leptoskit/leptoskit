@@ -179,6 +179,20 @@ impl Live {
 		self.info.hello.has(capability)
 	}
 
+	/// Whether the session reports what a panel shows.
+	#[must_use]
+	pub fn reports(&self, panel: Panel) -> bool {
+		match panel {
+			Panel::Node | Panel::Styles | Panel::Route => true,
+			Panel::Queries => self.has(Capability::Queries),
+			Panel::Mutations => self.has(Capability::Mutations),
+			Panel::Forms => self.has(Capability::Forms),
+			Panel::State => self.has(Capability::State),
+			Panel::Calls => self.has(Capability::Calls) || self.has(Capability::Rpc),
+			Panel::Commits => self.has(Capability::Commits),
+		}
+	}
+
 	/// The session's platform and device, for labels.
 	#[must_use]
 	pub fn label(&self) -> String {
@@ -319,6 +333,9 @@ pub struct Model {
 	/// The item picked on each of the app's views: a query, a call, a
 	/// commit. A view whose pick is gone shows its first item.
 	pub picked: BTreeMap<Panel, String>,
+	/// Sessions still picking after another session's pick ended it, for
+	/// the store to turn off.
+	pub unpick: Vec<SessionId>,
 }
 
 impl Model {
@@ -345,6 +362,29 @@ impl Model {
 				&& other.info.hello.device == live.info.hello.device
 				&& other.info.connected_at_ms > live.info.connected_at_ms
 		})
+	}
+
+	/// Where Pick arms: the shown session and every current session of its
+	/// app that can pick, so an element can be picked on any of them.
+	#[must_use]
+	pub fn pick_targets(&self) -> Vec<SessionId> {
+		let Some(shown) = self.session() else {
+			return Vec::new();
+		};
+
+		std::iter::once(shown.info.id.clone())
+			.chain(
+				self.sessions
+					.values()
+					.filter(|live| {
+						live.info.id != shown.info.id
+							&& live.info.hello.app == shown.info.hello.app
+							&& live.has(Capability::Picking)
+							&& !self.superseded(live)
+					})
+					.map(|live| live.info.id.clone()),
+			)
+			.collect()
 	}
 
 	/// Sessions grouped by app, each group newest first.
@@ -460,6 +500,12 @@ impl Model {
 		self.picking = false;
 		self.drafts = Drafts::default();
 
+		// A view the new session doesn't report falls back to Elements,
+		// rather than leaving a "Not reported" page.
+		if self.session().is_some_and(|live| !live.reports(self.panel)) {
+			self.panel = Panel::Node;
+		}
+
 		if same_app {
 			self.reselect();
 		} else {
@@ -554,6 +600,27 @@ impl Model {
 		}
 
 		live.view.apply(event);
+
+		// Pick arms every session of the app: the first to report a pick
+		// is shown with its element selected, and the others stop.
+		if let Event::Picked { node, key } = event
+			&& self.picking
+		{
+			let targets = self.pick_targets();
+			if !shown && !targets.contains(id) {
+				return false;
+			}
+			self.unpick = targets.into_iter().filter(|target| target != id).collect();
+			self.show(id);
+			self.picking = false;
+			self.select(node.clone(), key.clone());
+
+			if !self.panel.is_element() {
+				self.panel = Panel::Node;
+			}
+
+			return false;
+		}
 
 		if !shown {
 			return false;
