@@ -1,3 +1,11 @@
+//! <!-- {=gpuSummary|trim|linePrefix:"//! ":true} -->
+//!
+//! Shared process-wide `wgpu` GPU substrate (`GpuHub::global`, `GpuDevice`, capability tier
+//! probing, surface configuration, and device-lost recovery) shared across
+//! `leptoskit_canvas`, `leptoskit_3d`, `leptoskit_rive`, and `leptoskit_game`.
+//!
+//! <!-- {/gpuSummary} -->
+//!
 //! Shared GPU substrate for leptoskit.
 //!
 //! `leptoskit_canvas`, `leptoskit_3d`, `leptoskit_rive`, and `leptoskit_game`

@@ -1,8 +1,8 @@
 //! <!-- {=riveSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! The shared `Rive` component uses it on every backend that supports vector
-//! playback; the runtime crate pins the offline C++ build behind it. Apps bring
-//! their own assets and keep playback out of the network path.
+//! The shared `Rive` component uses it on every backend that supports vector playback; the
+//! runtime crate pins the offline C++ build behind it. Apps bring their own assets and keep
+//! playback out of the network path.
 //!
 //! <!-- {/riveSummary} -->
 //!

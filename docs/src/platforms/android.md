@@ -59,19 +59,11 @@ let fold = use_posture(posture);
 // if fold.is_dual_pane.get() { … panes as percentage widths … }
 ```
 
-Apps scaffolded before foldable support need `screenLayout|smallestScreenSize` added to `android:configChanges` by hand so folding does not restart the activity.
-
 ## The Back gesture
 
 Swiping back from the edge of the screen, or pressing the Back button, goes back one route through your [file router](../guide/10-file-routes.md#deep-links-and-system-back). On the first route there is nothing to go back to, so Back leaves the app as it does in any other app.
 
-Your router answers from its own thread, a moment after the gesture. Two quick Backs are answered in order, so from two routes deep they return to the first route, and from one route deep they go back and then leave. Because only your router knows whether it can go back, the app always takes Back, and Android does not show its preview of the home screen while you swipe.
-
-Apps scaffolded before Back reached the router need three changes, which a new project shows:
-
-- `MainActivity.kt` registers an `OnBackInvokedCallback` in `onCreate` on Android 13 and later, keeps `onBackPressed` for earlier versions, and asks `LeptosKitApplicationView.offerSystemBack` before leaving. Android 16 calls nothing else for an app that targets it, so without the callback every Back leaves the app.
-- `AndroidManifest.xml` sets `android:enableOnBackInvokedCallback="true"` on `<application>`, so Android 13, 14, and 15 use the same callback.
-- Your app's `lib.rs` calls `navigation.bind_system_back()` and exports `leptoskit_system_back`, as the [file routes guide](../guide/10-file-routes.md#deep-links-and-system-back) shows.
+Your router answers from its own thread, a moment after the gesture. Two quick Backs are answered in order, so from two routes deep they return to the first route, and from one route deep they go back and then leave. Because only your router knows whether it can go back, the app always takes Back, and Android does not show its preview of the home screen while you swipe. The generated `MainActivity.kt` registers `OnBackInvokedCallback` on Android 13+ (`android:enableOnBackInvokedCallback="true"`) alongside `onBackPressed` for earlier versions, and calls `navigation.bind_system_back()` through the exported `leptoskit_system_back` symbol.
 
 ## Test it
 

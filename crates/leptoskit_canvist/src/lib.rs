@@ -1,3 +1,11 @@
+//! <!-- {=canvistSummary|trim|linePrefix:"//! ":true} -->
+//!
+//! Canvas-rendered rich text editor (`CanvistEditor` / `CanvistState`) backed by `canvist`
+//! and compiled to WebAssembly with zero hand-written JavaScript. Load documents, subscribe
+//! to changes, and export content directly from Rust.
+//!
+//! <!-- {/canvistSummary} -->
+//!
 //! The canvist text editor for leptoskit.
 //!
 //! [canvist](https://github.com/canvist/canvist) is a text editor that draws

@@ -593,3 +593,19 @@ fn markup_in_a_builder_project_is_reported_at_its_first_tag() {
 		report.diagnostics[0].finding.message
 	);
 }
+
+#[test]
+fn builder_trees_inside_closures_and_iterators_are_checked() {
+	let source = r#"
+fn gallery() -> Element {
+	View()
+		.class("flex-row gap-2")
+		.children((1..=3).map(|i| Image(format!("photo-{i}.png")).class("flex-1")))
+		.child(Show(|| true, || View().child(Text("Wrapped"))))
+}
+"#;
+	assert_eq!(
+		lint_trees(source),
+		[(Rule::ImageLabel, 5), (Rule::RedundantView, 6)]
+	);
+}

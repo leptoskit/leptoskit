@@ -1,9 +1,8 @@
 //! <!-- {=p_traySummary|trim|linePrefix:"//! ":true} -->
 //!
-//! Native hosts construct it explicitly; it is not a guest plugin and installs
-//! nothing by default. The host calls `TrayHost::install` after its event loop
-//! starts and owns removal; Linux uses the GTK-free KSNI backend, and mobile
-//! and the browser have no tray.
+//! Native hosts construct it explicitly; it is not a guest plugin and installs nothing by
+//! default. The host calls `TrayHost::install` after its event loop starts and owns
+//! removal; Linux uses the GTK-free KSNI backend, and mobile and the browser have no tray.
 //!
 //! <!-- {/p_traySummary} -->
 //!

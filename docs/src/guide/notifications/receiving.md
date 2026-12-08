@@ -17,11 +17,11 @@ use crate::routes::Navigation;
 use crate::routes::Route;
 
 #[component]
-pub fn App() -> impl IntoView {
+pub fn App() -> Element {
 	let navigation = Navigation::new(Route::Home);
 	let taps = navigation.clone();
 
-	leptos::task::spawn_local(async move {
+	leptoskit::reactive::spawn_local(async move {
 		let mut receiver = Receiver::new();
 
 		while let Ok(received) = receiver.next().await {
@@ -121,40 +121,6 @@ Four things to know before you rely on it:
 - **On the web, a click reaches a page only while a receiver exists.** Create it once at startup. Until then, and in a page that never creates one, the worker behaves as before and loads the address.
 - **Dismissing a notification is not reported.** Only taps are.
 
-Where nothing can be received — Windows, Linux, the terminal, a browser without service workers, an app whose host predates this — `next` answers `ReceiveError::Unavailable` and the loop above ends. `ReceiveError::NoPlugin` means the notifications plugin is missing from `[native] plugins`.
+Where nothing can be received — Windows, Linux, the terminal, or a browser without service workers — `next` answers `ReceiveError::Unavailable` and the loop above ends. `ReceiveError::NoPlugin` means the notifications plugin is missing from `[native] plugins`.
 
-### Apps generated before receiving
-
-`hosts/ios/App.swift` and `hosts/macos/App.swift` are written once, when the host is first generated, and are yours from then on, so an existing app doesn't get the new lines by itself. Without them the app builds and enrolls as before, shows no banner while it is open, and its receiver hears nothing. Add them to your app delegate.
-
-On iOS, install the delegate before launch finishes and forward silent pushes:
-
-```swift
-func application(
-    _ application: UIApplication,
-    willFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
-) -> Bool {
-    #if canImport(LeptosKitNotifications)
-    NotificationsPlugin.installDelegate()
-    #endif
-
-    return true
-}
-
-func application(
-    _ application: UIApplication,
-    didReceiveRemoteNotification userInfo: [AnyHashable: Any],
-    fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
-) {
-    #if canImport(LeptosKitNotifications)
-    NotificationsPlugin.noteRemoteNotification(userInfo)
-    completionHandler(.newData)
-    #else
-    completionHandler(.noData)
-    #endif
-}
-```
-
-On macOS the two are `applicationWillFinishLaunching(_:)` and `application(_:didReceiveRemoteNotification:)`, with the same two calls. It has to be the _will_ finish launching callback: the system delivers the tap that started the app as launch ends, and only to a delegate that is already installed.
-
-An iOS app with `aps-environment` set also gets the `remote-notification` background mode in its `Info.plist`, which is what lets the system wake it for a silent push. That file is generated on every build, so there is nothing to add. Android needs no change at all.
+Generated iOS and macOS apps install `NotificationsPlugin.installDelegate()` and forward silent pushes automatically, and iOS builds with `aps-environment` include the `remote-notification` background mode in `Info.plist`. Android wires the Firebase messaging service and launch-intent tap forwarding on every build.

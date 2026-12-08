@@ -1,3 +1,12 @@
+//! <!-- {=gameSummary|trim|linePrefix:"//! ":true} -->
+//!
+//! High-performance 3D and 2D game engine for leptoskit combining a safe-Rust Archetype
+//! ECS, modular `GameApp` schedules, physics, and `wgpu` rendering with ordinary leptoskit
+//! builder components (`View`, `Text`, `Button`, Tailwind) rendered directly as HUDs and
+//! menus over the game world.
+//!
+//! <!-- {/gameSummary} -->
+//!
 //! A high-performance 3D and 2D game engine for leptoskit.
 //!
 //! Gameplay stays pure Rust, powered by a cache-friendly, safe-Rust Archetype

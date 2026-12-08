@@ -1,4 +1,4 @@
-//! `<ConnectAi />` drop-in screen driven by an extensible
+//! [`ConnectAi`] drop-in screen driven by an extensible
 //! [`ProviderCardRegistry`] and `/.well-known/mcp-connect.json`.
 
 use std::sync::Arc;
@@ -24,6 +24,7 @@ use crate::providers::ProviderCard;
 use crate::providers::ProviderCardRegistry;
 
 type CopyCallback = Arc<dyn Fn(String) + Send + Sync>;
+type OpenUrlCallback = Arc<dyn Fn(String) + Send + Sync>;
 type RegistryCustomizer = Arc<dyn Fn(&mut ProviderCardRegistry) + Send + Sync>;
 
 #[derive(Clone, Copy)]
@@ -57,6 +58,7 @@ pub struct ConnectAi {
 	app_slug: Option<String>,
 	customizer: Option<RegistryCustomizer>,
 	on_copy: Option<CopyCallback>,
+	on_open_url: Option<OpenUrlCallback>,
 }
 
 impl ConnectAi {
@@ -108,6 +110,15 @@ impl ConnectAi {
 		self
 	}
 
+	/// Invoked when the user presses a provider deeplink (such as `cursor://`
+	/// or `vscode:`). Wire to `leptoskit_plugin_linking` on native hosts or
+	/// `window.open` / location navigation in the browser.
+	#[must_use]
+	pub fn on_open_url(mut self, handler: impl Fn(String) + Send + Sync + 'static) -> Self {
+		self.on_open_url = Some(Arc::new(handler));
+		self
+	}
+
 	fn render(&self) -> Element {
 		let state = ConnectState::get_or_init();
 		let copied_label = state.copied_label;
@@ -138,11 +149,20 @@ impl ConnectAi {
 		}
 
 		let on_copy = self.on_copy.clone();
+		let on_open_url = self.on_open_url.clone();
 		let endpoint_for_copy = endpoint.clone();
 		let cards: Vec<Element> = registry
 			.visible_cards()
 			.into_iter()
-			.map(|card| render_provider_card(card, expanded, copied_label, on_copy.clone()))
+			.map(|card| {
+				render_provider_card(
+					card,
+					expanded,
+					copied_label,
+					on_copy.clone(),
+					on_open_url.clone(),
+				)
+			})
 			.collect();
 
 		let endpoint_copied = copied_label.get().as_deref() == Some("endpoint");
@@ -201,29 +221,68 @@ impl IntoView for ConnectAi {
 	}
 }
 
+fn render_deeplink_action(
+	card: &ProviderCard,
+	url: &str,
+	copied_label: RwSignal<Option<String>>,
+	on_copy: Option<CopyCallback>,
+	on_open_url: Option<OpenUrlCallback>,
+) -> Element {
+	let label = card
+		.deeplink_label
+		.clone()
+		.unwrap_or_else(|| format!("Open in {}", card.name));
+	let button_class = "rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white";
+
+	if let Some(handler) = on_open_url {
+		let target = url.to_owned();
+		return Button(label)
+			.class(button_class)
+			.on_press(move || handler(target.clone()));
+	}
+
+	if leptoskit_native::props::is_safe_href(url) {
+		return Pressable(label.clone())
+			.href(url.to_owned())
+			.class(button_class)
+			.child(Text(label));
+	}
+
+	let target = url.to_owned();
+	let copy_key = format!("deeplink:{}", card.id);
+
+	Button(label).class(button_class).on_press(move || {
+		if let Some(cb) = &on_copy {
+			cb(target.clone());
+		}
+
+		copied_label.set(Some(copy_key.clone()));
+	})
+}
+
 fn render_provider_card(
 	card: &ProviderCard,
 	expanded: RwSignal<Option<String>>,
 	copied_label: RwSignal<Option<String>>,
 	on_copy: Option<CopyCallback>,
+	on_open_url: Option<OpenUrlCallback>,
 ) -> Element {
 	let card_id = card.id.clone();
 	let is_open = expanded.get().as_deref() == Some(card_id.as_str());
 	let toggle_id = card_id.clone();
 
 	let mut actions = Vec::new();
+
 	if let Some(url) = &card.deeplink {
-		let label = card
-			.deeplink_label
-			.clone()
-			.unwrap_or_else(|| format!("Open in {}", card.name));
-		actions.push(
-			Pressable(label.clone())
-				.href(url.clone())
-				.class("rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white")
-				.child(Text(label)),
-		);
+		actions.push(render_deeplink_action(
+			card,
+			url,
+			copied_label,
+			on_copy.clone(),
+			on_open_url,
+		));
 	}
+
 	actions.push(
 		Button(if is_open { "Hide steps" } else { "Setup steps" })
 			.aria_label(format!("Setup steps for {}", card.name))

@@ -1,3 +1,12 @@
+//! <!-- {=p_dev_clientSummary|trim|linePrefix:"//! ":true} -->
+//!
+//! Add `leptoskit_plugin_dev_client` as a direct dependency and select the
+//! `dev-client` plugin in
+//! `native.plugins`. Connects a development phone to a local `leptoskit dev` session via
+//! the run's scoped QR-code capability URL, restricting connections to local network hosts.
+//!
+//! <!-- {/p_dev_clientSummary} -->
+//!
 //! Connect a development phone to the guest `leptoskit dev` serves.
 //!
 //! The address in the terminal's QR code is

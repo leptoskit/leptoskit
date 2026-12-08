@@ -259,12 +259,7 @@ fn People(huddle: &Huddle) -> Element {
 			});
 			View()
 				.class("flex-row gap-2 items-center flex-wrap")
-				.child(
-					crate::ui::Avatar::builder()
-						.name(&person.name)
-						.build()
-						.into_view(),
-				)
+				.child(crate::ui::Avatar(&person.name))
 				.child(
 					Text(if member {
 						person.name.clone()

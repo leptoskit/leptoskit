@@ -1,0 +1,56 @@
+# Animations, Motion, Toasts, Media, 3D, XR, Games & Gestures
+
+## Animations & transitions (`leptoskit::native::animation`)
+
+- **Tailwind transitions & keyframes:** `transition`, `transition-all`, `transition-opacity`, `transition-transform`, `transition-colors`, `duration-*`, `delay-*`, `ease-*` (including `ease-[cubic-bezier(...)]`), `animate-spin`, `animate-ping`, `animate-pulse`, `animate-bounce`, `starting:*`.
+- **Typed builder hooks:** `.transition(...)`, `.entering(...)`, `.exiting(...)`, `.layout_transition(...)`.
+- **Best practice:** Change the target value once (or toggle `Show`); the platform compositor runs the animation (CSS/WAAPI on web, Core Animation on iOS/macOS, Android animators). Never step animations from a guest timer.
+- **Platform notes:** Web does not run `exiting` or `layout_transition` yet; Windows, Linux, terminal, and HarmonyOS jump straight to resting values.
+
+## Motion (`leptoskit::prelude::{Motion, Pose, Spring, Inset}`)
+
+- Attach `.motion(Motion::enter(Pose::new().y(24.0).opacity(0.0)).spring(Spring::GENTLE))` and `.stagger(...)` directly on elements; compiles to zero-JS CSS animations on the web while native platforms render cleanly at rest.
+
+## Toasts (`leptoskit::prelude::{Toaster, ToastViewport, WithToasts}`)
+
+- Ding-inspired morphing toast pills built directly into `leptoskit_native` (`Toaster::success/error/warning/info/loading`, `ToastViewport`, `WithToasts`) with spring physics on platforms with compositor animations and clean resting display elsewhere.
+
+## Rive vector animations (`leptoskit_rive`)
+
+- Enable `leptoskit/rive`, load `.riv` bytes once via `Asset::new(include_bytes!(...))?`, and render with `Rive(playback)`.
+- Renders across web, macOS, iOS, Android, Linux, Windows, and experimental HarmonyOS (unsupported in terminal).
+- Native playback supports vector scenes only (native text, images, layout, scripts, audio, and view models inside `.riv` files are rejected).
+
+## 3D scenes (`Scene3d` / `leptoskit_3d`)
+
+- Enable `leptoskit/3d` (`leptoskit::scene3d`) and bundle `.glb` / glTF models (with PNG/JPEG textures, skins, morph targets, and animations) in `assets/`.
+- Renders on GPU via WebGPU/WebGL2 (web), Metal (iOS/macOS), and OpenGL ES or Vulkan (Android). Windows/Linux leave an empty box, terminal draws a placeholder, HarmonyOS errors, watch refuses.
+- Read normalized primary-pointer input via `Scene::next_pointer`.
+
+## Augmented & virtual reality (`leptoskit_xr` — experimental)
+
+- World tracking via ARKit (iOS), ARCore / Camera2 (Android), WebXR (browser), OpenXR (Meta Quest & desktop headsets), rotation-sensor fallback, and recorded playback.
+- Enable `depth-model` in `[native.plugin-options.xr]` for `leptoskit_depth` monocular depth occlusion on phones without LiDAR / ARCore Depth API.
+- On Meta Quest, panel apps can enter immersive 3D sessions with `Xr::new()?.start(SessionConfig::new(Mode::ImmersiveAr))` and `session.present(Some(scene_id))`.
+
+## Audio, video, camera, maps & canvas
+
+| Capability                   | Surface / Plugin                          | Platform coverage                                                                            |
+| ---------------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Polyphonic audio mixer       | `audio` (`leptoskit_plugin_audio`)        | iOS, Android, macOS, Linux, Windows, Web Audio (no HarmonyOS; no recording)                  |
+| Continuous background mic    | `recorder` (`leptoskit_plugin_recorder`)  | iOS (`AVAudioEngine`) & Android (`AudioRecord` + foreground service); AAC-LC `.m4a` segments |
+| Video playback               | `Video(player_id)` + `video` plugin       | iOS/macOS (`AVPlayer`), Android (Media3), Web (`<video>`)                                    |
+| Live camera preview & stills | `Camera(session_id)` + `camera` plugin    | iOS/macOS (`AVCaptureSession`), Android (CameraX), Web (`getUserMedia`)                      |
+| Native maps                  | `Map(session_id)` + `maps` plugin         | iOS/macOS (MapKit), Android (Google Maps; supply API key)                                    |
+| Live Photos                  | `LivePhoto(session_id)` + `live-photo`    | iOS/macOS (`PHLivePhotoView`) only                                                           |
+| Rich canvas text & ink       | `CanvistEditor(id)` + `leptoskit_canvist` | Experimental, web only (`ink` feature adds inline drawing sheets)                            |
+
+## Game host (`leptoskit_game` / `lk game`)
+
+- Write gameplay loops in Rust rendered over `wgpu` (with CPU software fallback when no GPU adapter exists), overlaid with standard leptoskit builder menus (`View`, `Text`, `Button`).
+- Run `lk game build` / `lk game run` (see `game/lantern`). Desktop Linux, macOS, and Windows binary; renders final frame to PNG.
+
+## Gesture arena (`leptoskit::prelude::Gesture`)
+
+- Attach `.gesture(Gesture::pan()...)` (`tap`, `long_press`, `pan`, `pinch`, `rotation`, `fling`, `simultaneous`) in one competitive arena (winning drags cancel underlying button clicks).
+- Active on the Android widget backend and Linux GTK backend; web, iOS, macOS, Windows, terminal, HarmonyOS, and generated Swift/Kotlin renderers currently deliver press/click events only.

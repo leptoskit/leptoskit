@@ -1,6 +1,6 @@
 # Sharing the RPC: clients for any language
 
-A leptos server function is already an RPC with a route, an encoding, and a typed payload. This chapter is about **publishing** that RPC: marking which functions are part of it, and generating typed clients — TypeScript, Python, Go, Rust, Dart, and a command line — directly from the codebase, docs included. Nothing new is served: the generated clients call the same routes the app itself uses.
+A leptoskit server function is already an RPC with a route, an encoding, and a typed payload. This chapter is about **publishing** that RPC: marking which functions are part of it, and generating typed clients — TypeScript, Python, Go, Rust, Dart, and a command line — directly from the codebase, docs included. Nothing new is served: the generated clients call the same routes the app itself uses.
 
 ```text
 app crate ── #[api] #[server] fns ──► spec (routes, schemas, docs) ──► OpenAPI
@@ -56,28 +56,29 @@ Add `leptoskit_rpc` to the app, and enable its `ssr` feature from the app's own 
 
 ```toml
 [dependencies]
-leptoskit_rpc = "0.1"
+leptoskit_rpc = "0.4"
 schemars = "1"
 
 [features]
-ssr = ["leptos/ssr", "leptoskit_rpc/ssr", "dep:leptos_axum"]
+ssr = ["leptoskit/ssr", "leptoskit_rpc/ssr"]
 ```
 
 If the app reaches `leptoskit_rpc` through the `leptoskit` crate instead, enable `rpc` for the client side and `rpc-ssr` from the `ssr` feature, which also turns on the server-side registration and the `leptoskit::rpc::spec` module, and write `#[api(crate = "leptoskit::rpc")]`. `rpc-axum` adds the OpenAPI router described below.
 
 ```toml
 [dependencies]
-leptoskit = { version = "0.1", features = ["rpc"] }
+leptoskit = { version = "0.4", features = ["rpc"] }
 
 [features]
-ssr = ["leptos/ssr", "leptoskit/rpc-ssr", "dep:leptos_axum"]
+ssr = ["leptoskit/server", "leptoskit/rpc-ssr"]
 ```
 
 Then put `#[api]` above `#[server]`. Every argument type and the `Ok` type of the return value must implement `schemars::JsonSchema` — one derive next to `Serialize`/`Deserialize`:
 
 ```rust
-use leptos::prelude::*;
-use leptoskit_rpc::api;
+use leptoskit::rpc::api;
+use leptoskit::rpc::server_fn::ServerFnError;
+use leptoskit::rpc::server_fn::server;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::Serialize;
@@ -126,7 +127,7 @@ pub async fn track_click(id: u64) -> Result<(), ServerFnError> {
 What `#[api]` does:
 
 - **Stable routes.** Unless `#[server]` sets an `endpoint`, the route becomes `/api/<name>`: the function name, or the `#[api(name = "...")]` you gave it. The default `#[server]` endpoint embeds a hash of the absolute path of the crate, which changes between checkouts — fine for an app calling itself, useless for a published client.
-- **One route per function.** Two functions named `list` in different modules would both answer `/api/list`, and leptos would quietly run only one of them. `export_if_requested`, which `main` calls first, checks every start: when two functions share a name or a route, the server exits with the pair instead of starting, and exporting the spec fails the same way. Give one of them its own `#[api(name = "...")]`, which renames the operation and moves its route with it.
+- **One route per function.** Two functions named `list` in different modules would both answer `/api/list`, and the router would quietly bind only one of them. `export_if_requested`, which `main` calls first, checks every start: when two functions share a name or a route, the server exits with the pair instead of starting, and exporting the spec fails the same way. Give one of them its own `#[api(name = "...")]`, which renames the operation and moves its route with it.
 - **Descriptions**, registered under the `ssr` feature: the route, the encodings, the doc comment, deprecation, tags, and a JSON Schema (via [`schemars`](https://docs.rs/schemars)) for every argument and the return value, honoring `serde` attributes exactly. Argument attributes `#[server(default)]` and `#[server(rename = "...")]` are honored, and `#[server(skip)]` arguments, which the server never reads, are left out of the clients.
 - **Docs on everything.** The doc comment travels with the function into every generated client. Each argument is documented by its own doc comment, or else by its entry in the `# Arguments` section — rustdoc's own convention, `*`name`- description` lines, which may wrap — in `--help` texts, parameter doc comments, docstrings, and the OpenAPI descriptions. Property docs on the types (the `/// The identifier.` above) land on the generated model fields.
 - **`internal` means unpublicized, not private.** An internal function is still callable — everything on the internet is — it is simply left out of generated clients and the OpenAPI document unless `--include-internal` is passed.
@@ -138,13 +139,13 @@ Options: `internal`, `name = "..."` (the operation name and the route, when the 
 - websocket protocols (`protocol = Websocket<...>`), streaming encodings (`Streaming`, `StreamingText`, as `input`, `output`, or inside `protocol = Http<...>`), and multipart forms (`MultipartFormData`). These have no single JSON request and response. An `Http<Input, Output>` protocol of ordinary encodings is fine;
 - `#[server(flatten)]` arguments, whose fields travel at the top level of the request, where generated clients would nest them under the argument. Pass the fields as separate arguments, or the struct as one named argument;
 - the positional form without its fourth argument, `#[server(Name, "/api")]`, whose route would keep the checkout hash. Add the endpoint, `#[server(Name, "/api", "Url", "name")]`, or use the named form;
-- functions named with a raw identifier such as `r#type`, which leptos cannot generate. Rename the function and keep the published name with `#[api(name = "type")]`. Raw argument names are fine and go on the wire without the `r#`.
+- functions named with a raw identifier such as `r#type`, which the server macro cannot generate. Rename the function and keep the published name with `#[api(name = "type")]`. Raw argument names are fine and go on the wire without the `r#`.
 
 Encodings that compile but that generated clients cannot build or decode, such as CBOR, are published and then skipped by the generators, as described under [generating clients](#generating-clients).
 
 ## Queries and mutations
 
-A leptos `#[server]` function only exists where leptos does. A native app runs its interface as a Wasm guest with no server functions in it, so on iOS, Android, macOS, Windows, Linux, and HarmonyOS a screen can't call one the way a browser page does. Queries and mutations are operations that every platform calls the same way: by name, with their arguments as one value.
+A `#[server]` function is tied to web-style HTTP calls. A native app runs its interface as a Wasm guest with no server functions compiled into it, so on iOS, Android, macOS, Windows, Linux, and HarmonyOS a screen cannot call one directly the way a browser page does. Queries and mutations are operations that every platform calls the same way: by name, with their arguments as one value.
 
 ```rust
 use leptoskit_rpc as rpc;
@@ -251,8 +252,6 @@ Text(move || notice.get()).role(Role::Status)
 - A refusal is never retried.
 
 This works the same on every platform and over every way an operation is called: a plain call, a live mutation or subscription over the socket, and a stream. Sign-in refusals (`leptoskit_auth::ErrorResponse`) have the same three parts, `error`, `message`, and `retry_after`, so both read alike. The generated clients for other languages carry the code and the wait too; see [Errors](#errors).
-
-An app built before this release reads a refusal as an `other` error whose text is the raw `Refused|{…}` body, so release the server after the clients that call it, or keep using plain errors for operations old clients still call.
 
 ### Serving them
 
@@ -410,11 +409,11 @@ language = "openapi"
 out = "docs/openapi"
 ```
 
-The generated app serves the operations at `path` (`/rpc` by default, with the JSON routes also kept on the legacy `/api` prefix) and the live socket at `live_path`. Unset, the socket stays at `/live`; set `path` without `live_path`, and the socket follows the operations at `{path}/live`. The spec export carries both mounts, so generated clients call the operations and open the socket where the app serves them. The app's own client follows them too: `leptoskit dev` and `leptoskit build` compile the browser and native clients with the configured mounts, and `ClientConfig::rpc_path` and `live_path` name them by hand when a build doesn't go through the CLI. A service's operations keep the default mounts under the service's prefix: `[rpc].path` moves the app's own. For example:
+The generated app serves the operations at `path` (`/rpc` by default, with JSON routes also available on `/api`) and the live socket at `live_path`. Unset, the socket stays at `/live`; set `path` without `live_path`, and the socket follows the operations at `{path}/live`. The spec export carries both mounts, so generated clients call the operations and open the socket where the app serves them. The app's own client follows them too: `leptoskit dev` and `leptoskit build` compile the browser and native clients with the configured mounts, and `ClientConfig::rpc_path` and `live_path` name them by hand when a build doesn't go through the CLI. A service's operations keep the default mounts under the service's prefix: `[rpc].path` moves the app's own. For example:
 
 ```toml
 [rpc]
-path = "/api/v2" # POST /api/v2/<op>, and /api/<op> for older JSON callers
+path = "/api/v2" # POST /api/v2/<op>
 live_path = "/ws" # the live socket; omit it for /api/v2/live
 ```
 
@@ -427,15 +426,15 @@ leptoskit rpc generate --target typescript --out web/api --package @acme/todos
 leptoskit rpc generate --from spec.json --target cli
 ```
 
-| Target       | Writes                                                                                                                                                                                                         |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `typescript` | A dependency-free `index.ts` over `fetch` and `live.ts` over the global `WebSocket`, plus `package.json` and `tsconfig.json`. Errors classify into `FnError`.                                                  |
-| `python`     | A package with `TypedDict` models, a standard-library `Client`, an `httpx`-backed `AsyncClient` (the `async` extra), and `live.py` over `websockets` (the `live` extra).                                       |
-| `go`         | A package over `net/http` with struct models, `json` tags, and string-enum types, and `live.go` over `github.com/gorilla/websocket`.                                                                           |
-| `rust`       | A `reqwest` crate with serde models reproducing the wire shapes — string enums, tagged enums, `Option` — depending on neither leptos nor `leptoskit_rpc`; its default `live` feature adds `tokio-tungstenite`. |
-| `dart`       | A package over `package:http` with model classes and `fromJson`/`toJson`, and `lib/src/live.dart` over `package:web_socket_channel`.                                                                           |
-| `cli`        | A clap command line, one kebab-case command per function, each `--flag` parsed as JSON into the function's own type; `--watch` on queries, and a `join` command per channel.                                   |
-| `openapi`    | `openapi.json` and `openapi.yaml`.                                                                                                                                                                             |
+| Target       | Writes                                                                                                                                                                                                              |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `typescript` | A dependency-free `index.ts` over `fetch` and `live.ts` over the global `WebSocket`, plus `package.json` and `tsconfig.json`. Errors classify into `FnError`.                                                       |
+| `python`     | A package with `TypedDict` models, a standard-library `Client`, an `httpx`-backed `AsyncClient` (the `async` extra), and `live.py` over `websockets` (the `live` extra).                                            |
+| `go`         | A package over `net/http` with struct models, `json` tags, and string-enum types, and `live.go` over `github.com/gorilla/websocket`.                                                                                |
+| `rust`       | A `reqwest` crate with serde models reproducing the wire shapes — string enums, tagged enums, `Option` — depending on neither `leptoskit` nor `leptoskit_rpc`; its default `live` feature adds `tokio-tungstenite`. |
+| `dart`       | A package over `package:http` with model classes and `fromJson`/`toJson`, and `lib/src/live.dart` over `package:web_socket_channel`.                                                                                |
+| `cli`        | A clap command line, one kebab-case command per function, each `--flag` parsed as JSON into the function's own type; `--watch` on queries, and a `join` command per channel.                                        |
+| `openapi`    | `openapi.json` and `openapi.yaml`.                                                                                                                                                                                  |
 
 Functions whose encodings a client cannot speak (CBOR and friends) are skipped with the reason recorded in that client's README rather than failing the run.
 
@@ -478,9 +477,7 @@ Strict runs the same diagnostics for every requested target first. If a diagnost
 
 When an endpoint has a default, omitting its argument and sending a zero value can mean different things. Generated Go clients use pointers for optional arguments and fields: `nil` omits the value, while `&enabled` sends `false` when `enabled` is false. The same applies to zero numbers and empty strings. This works in Go clients on any platform, for HTTP and live calls. HTTP and live calls preserve empty collections. Query and form requests encode an empty collection as `key=`, and an explicit null as a bare `key`, matching the server codec. A typed list or map reads `key=` as empty, but a free-form JSON value (`serde_json::Value`) reads it as an empty string, so send free-form values that may be empty collections with JSON encoding. Strict generation reports this encoding limitation for free-form parameters, including nested values and referenced schemas.
 
-After regenerating an older client, pass addresses for optional arguments you previously supplied directly. Optional nullable fields can still collapse JSON null into absence; `--strict` reports this limitation for fields, and for arguments whose schema declares a default. A plain `Option` argument loses nothing, because the server reads an omitted one as `None`. An `Option` argument with a server default function, `#[server(default = "...")]`, is the exception: Go and Rust clients cannot send an explicit null for it. New specs record the presence of that default without running it, so `--strict` reports the limitation. Regenerate older saved specs to receive this check. A `#[serde(default = "...")]` on an optional nullable model field also remains subject to strict field diagnostics.
-
-Exported schemas now carry `x-leptoskit-server-default: true` for arguments with server defaults. `rpc check` compares schema declarations conservatively and reports the added annotation as a change against an older export. If you pin compatibility baselines, review that change before replacing the independently selected baseline. The annotation records the default's presence; it does not establish that the default function's behavior is unchanged.
+Optional nullable fields can still collapse JSON null into absence; `--strict` reports this limitation for fields, and for arguments whose schema declares a default. A plain `Option` argument loses nothing, because the server reads an omitted one as `None`. An `Option` argument with a server default function, `#[server(default = "...")]`, is the exception: Go and Rust clients cannot send an explicit null for it. Exported schemas record `x-leptoskit-server-default: true` for those arguments without running the default function, so `--strict` reports the limitation. A `#[serde(default = "...")]` on an optional nullable model field is also covered by strict field diagnostics.
 
 ### Optional values in Python
 
@@ -735,13 +732,13 @@ A `refused` error is an operation [saying no with a reason](#saying-no-with-a-re
 | Go         | `err.Code` and `err.RetryAfter`, a `time.Duration` that is zero when there is no wait |
 | Python     | `error.code` and `error.retry_after`, in seconds                                      |
 
-Over the live connection, each language's `LiveError` has the same two values beside its `status`. Regenerate a client to get them: a client generated earlier reports a refusal as `other`, with the body in `raw`. In Rust, `Error` gained a variant, so a `match` over it without a wildcard arm needs a new arm after regenerating.
+Over the live connection, each language's `LiveError` exposes the same `code` and `retryAfter` / `retry_after` fields alongside its `status`.
 
 Custom error types are not described yet. A server function whose error type is its own, rather than `ServerFnError`, sends errors in that type's encoding: the OpenAPI document marks them `x-leptoskit-error-encoding: custom` with no schema, and every generated client reports them as `other`, with the raw body in its `raw` field (`Error::Fn`'s message in Rust) for you to decode.
 
 ## How the wire protocol is spoken
 
-The generated clients reproduce what leptos's own codecs do, per function:
+The generated clients reproduce the server's codecs per function:
 
 - `#[server]` (default) sends `POST` with a form-urlencoded body, nested values in brackets and arrays by index, exactly as `serde_qs` writes them;
 - `#[server(input = GetUrl)]` sends `GET` with the same encoding in the query string, and `DeleteUrl` sends `DELETE` the same way;
@@ -757,12 +754,21 @@ Because the schemas come from `schemars`, `serde` attributes — `rename_all`, `
 
 Every generated client — TypeScript, Python (`Client` and `AsyncClient`), Go, Dart, and Rust — includes a built-in LKW v1 binary codec with zero extra runtime dependencies for the non-Rust targets. Once `[rpc] transports = ["json", "wire"]` is enabled on the server, callers can opt into binary wire per client while JSON callers keep working on the same routes:
 
-- **TypeScript:** `new Client({ serverUrl: "https://api.todos.example", transport: "wire" })`
-- **Python:** `Client("https://api.todos.example", transport="wire")` (and `AsyncClient(..., transport="wire")`)
-- **Go:** `&todos.Client{ServerURL: "https://api.todos.example", Transport: todos.TransportWire}`
-- **Dart / Flutter:** `Client(serverUrl: 'https://api.todos.example', transport: WireTransport.wire)`
-- **Rust:** `Client::with_server_url("https://api.todos.example").with_wire()`
-- **Command line (`--target cli`):** `todos-cli --transport wire …` (accepts `json`, `wire`, `wire+raw`, `wire+lz4`, or `wire+deflate`, or reads `<CLI>_TRANSPORT` / `LEPTOSKIT_RPC_TRANSPORT`)
+<!-- {=rpcWireClientOptions} -->
+
+Generated multi-language SDKs (`lk rpc generate`) decode `LKW v1` with zero external runtime dependencies:
+
+| Client                   | Binary wire option                                                                |
+| ------------------------ | --------------------------------------------------------------------------------- |
+| **First-party Rust app** | `client::configure(ClientConfig::new().origin("https://api.example.com").wire())` |
+| **TypeScript**           | `new Client({ serverUrl: "https://api.example.com", transport: "wire" })`         |
+| **Python**               | `Client("https://api.example.com", transport="wire")`                             |
+| **Go**                   | `&api.Client{ServerURL: "https://api.example.com", Transport: api.TransportWire}` |
+| **Dart / Flutter**       | `Client(serverUrl: 'https://api.example.com', transport: WireTransport.wire)`     |
+| **Rust SDK**             | `Client::with_server_url("https://api.example.com").with_wire()`                  |
+| **Generated CLI**        | `my-cli --transport wire …` (or `LEPTOSKIT_RPC_TRANSPORT=wire`)                   |
+
+<!-- {/rpcWireClientOptions} -->
 
 Setting `default_transport = "wire"` in `leptoskit.toml` — or passing `--transport json,wire --default-transport wire` to `leptoskit rpc generate` — makes `"wire"` the default transport for newly generated clients, so callers do not need to pass the option explicitly. See [RPC wire](../rpc/wire.md) for compression modes and platform behavior.
 

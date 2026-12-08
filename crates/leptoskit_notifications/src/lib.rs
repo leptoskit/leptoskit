@@ -1,3 +1,12 @@
+//! <!-- {=notificationsSummary|trim|linePrefix:"//! ":true} -->
+//!
+//! Durable notifications service and client inbox for leptoskit apps. Send to explicit
+//! users, topic subscribers, attribute-filtered audiences, or everyone; store one durable
+//! inbox row per recipient in a dedicated database; and deliver push alerts over APNs, FCM,
+//! and Web Push with background retries.
+//!
+//! <!-- {/notificationsSummary} -->
+//!
 //! Durable notifications for leptoskit apps.
 //!
 //! An app's server sends a notification to explicit users, to a topic's

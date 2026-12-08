@@ -49,7 +49,7 @@ References: [Health Connect](https://developer.android.com/health-and-fitness/gu
 
 <!-- {=p_healthSummary} -->
 
-Add `leptoskit_plugin_health` as a direct dependency and select the `health` plugin in `native.plugins`; supported generated hosts discover it from Cargo metadata. Generated Windows, Linux, and terminal hosts currently omit runtime plugins; use explicit registration in a custom host there. Guests enable the `guest` feature and reuse `guest::Health` rather than resolving the plugin on every call. Android reads Health Connect and iOS reads `HealthKit`; the app supplies the Apple purpose string and any background or history manifest permissions it wants to request.
+Add `leptoskit_plugin_health` as a direct dependency and select the `health` plugin in `native.plugins`; supported generated hosts discover it from Cargo metadata. Generated Linux, Windows, and terminal hosts automatically register it where it has a Rust implementation (`Sync`, `Worker`, or `Async`); app-owned `Service` plugins still require explicit registration in a custom host. Guests enable the `guest` feature and reuse `guest::Health` rather than resolving the plugin on every call. Android reads Health Connect and iOS reads `HealthKit`; the app supplies the Apple purpose string and any background or history manifest permissions it wants to request.
 
 <!-- {/p_healthSummary} -->
 

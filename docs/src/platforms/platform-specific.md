@@ -6,13 +6,18 @@ Write your screens once, then opt into what each device and browser uniquely sup
 
 A universal app should not collapse to the lowest common denominator. Without a first-class way to inspect the active platform and branch cleanly, platform-specific code turns into scattered `#[cfg(...)]` attributes and hand-rolled fallbacks that are hard to test across targets.
 
-`leptoskit::target` gives every screen and library crate one consistent vocabulary for:
+<!-- {=targetDetectionSummary} -->
 
-- detecting the active [`TargetPlatform`](../platforms/readme.md),
-- selecting platform- or family-specific values with `PlatformSwitch`,
-- conditionally building platform-specific UI with `on_ios`, `on_android`, `on_desktop`, `on_extension`, and `on_watch`,
-- querying what OS-level capabilities a target supports with `PlatformCapabilities`, and
-- swapping whole modules per target with `platform_module!`.
+Query the active platform at runtime with `leptoskit::target` (or compile-time `#[cfg(feature = "...")]` emitted by `leptoskit_build::platforms()`):
+
+- **`TargetPlatform` variants:** `Web`, `Ios`, `Android`, `Macos`, `Windows`, `Linux`, `Tui`, `Extension`, `HarmonyOs`, `Quest`, `WatchOs`, `WearOs`.
+- **`PlatformCapabilities` helpers:** `is_mobile()`, `is_desktop()`, `is_web()`, `is_native()`, `is_apple()`, `supports_hover()`, `supports_touch()`, `supports_codepush()`.
+- **Declarative branching:** use `PlatformSwitch` to pick per-platform trees cleanly without sprinkling `#[cfg]` across shared UI modules.
+- **Build-time target files:** place platform-specific code in `*.web.rs`, `*.ios.rs`, `*.android.rs`, `*.macos.rs`, `*.windows.rs`, `*.linux.rs`, `*.native.rs`, or `*.tui.rs` via `platform_module!`.
+
+<!-- {/targetDetectionSummary} -->
+
+`leptoskit::target` also provides `on_ios`, `on_android`, `on_desktop`, `on_extension`, and `on_watch` for inline conditional UI helpers alongside `PlatformCapabilities`.
 
 ## Example: one screen with platform-native extras
 
@@ -91,7 +96,7 @@ assert_eq!(badge, "Glance");
 `PlatformCapabilities::for_platform(platform)` returns `CapabilitySupport::Supported`, `CapabilitySupport::Conditional`, or `CapabilitySupport::Unavailable` for every `Capability` variant, and `TargetPlatform::supports(capability)` checks whether a capability is available (`Supported` or `Conditional`):
 
 - `Supported`: first-class OS feature on that platform (for example, `Capability::IosMenuBar` and `Capability::LiveActivities` on iOS, `Capability::AndroidQuickSettingsTiles` and `Capability::AndroidExactAlarms` on Android, `Capability::AlwaysOnTopWindow` on macOS/Windows/Linux, `Capability::DigitalCrown` on watchOS/Wear OS).
-- `Conditional`: depends on the host, browser family, or OS version (for example, `Capability::ExtensionSidePanel` works on Chromium and Firefox but not Safari; `Capability::GlobalShortcuts` works on Linux X11 but not Wayland; `Capability::LiveActivities` on Android maps to Android 16+ Live Updates with a standard progress-notification fallback on older Android).
+- `Conditional`: depends on the host, browser family, or OS version (for example, `Capability::ExtensionSidePanel` works on Chromium and Firefox but not Safari; `Capability::GlobalShortcuts` works on Linux X11 but not Wayland; `Capability::LiveActivities` on Android maps to Android 16+ Live Updates with a standard progress-notification fallback on earlier Android versions).
 - `Unavailable`: the OS does not expose that concept.
 
 Every `Capability` entry in `Capability::ALL` also reports whether leptoskit ships a built-in crate/plugin for it or whether it currently requires host-supplied native code:
@@ -119,7 +124,7 @@ Your app crate can opt into mobile and desktop OS integrations directly through 
 ```toml
 [dependencies]
 # Pick individual features or the mobile-surfaces / desktop-extras bundles:
-leptoskit = { version = "0.3", features = ["mobile-surfaces"] }
+leptoskit = { version = "0.4", features = ["mobile-surfaces"] }
 ```
 
 | `leptoskit` Cargo feature | Re-exported module                     | Covers                                                                                   |

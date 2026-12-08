@@ -1,8 +1,12 @@
 # Code push
 
-An app shell that went through store review is mostly the same every release: the runtime, the native widgets, the permissions. What changes is the interface, and on native platforms the interface is a wasm bundle. Code push ships that bundle over the air, so an interface change reaches devices without another store review.
+<!-- {=codePushOverview} -->
 
-The iOS and Android apps that `leptoskit new` generates can install code push releases. The generated macOS, Windows, Linux, and HarmonyOS apps can't yet.
+An installed native app is a thin platform host that runs your interface as a WebAssembly bundle inside an interpreter (`wasmi`) rather than shipping a web view or JavaScript runtime. When you ship a UI fix, `lk codepush publish` compiles a fresh `.wasm` guest, signs it with Ed25519, and uploads a versioned release manifest. Installed iOS and Android hosts verify the signature and host capability contract on startup, swap to the new guest without waiting for store review, and automatically roll back to the previous known-good bundle if the new guest fails to start.
+
+<!-- {/codePushOverview} -->
+
+The generated iOS and Android hosts support over-the-air code push updates; generated macOS, Windows, Linux, and HarmonyOS hosts do not run automatic update checks yet.
 
 To see a release's whole life in one process — signing, serving, staging on a device, a delta, refusing a release that crashes, and mirroring a channel to a bucket — run the `release_lifecycle` example in [`leptoskit_codepush`](https://github.com/leptoskit/leptoskit/tree/main/crates/leptoskit_codepush/examples/release_lifecycle.rs): `cargo run -p leptoskit_codepush --example release_lifecycle`.
 
@@ -61,7 +65,7 @@ A device that runs a container with no matching delta asks for one and gets a 40
 
 ## Commands
 
-Each platform gets its own update channel. In a project created with `leptoskit new`, a channel named `production` becomes `production-ios` for iOS and `production-android` for Android, and the app, its built-in release, and the publisher all use that name. Keep `codepush.channel` and `--channel` set to the plain name, and pass `--platform` to `release`, `publish`, `pull`, and `check`: each platform then has its own newest release and its own build numbers. A release's `runtime.json` must match the platform you pass, and the CLI checks that before it reads the signing key. Older projects with a single native platform keep their channel names as they are.
+Each platform gets its own update channel. In a project created with `leptoskit new`, a channel named `production` becomes `production-ios` for iOS and `production-android` for Android, and the app, its built-in release, and the publisher all use that name. Keep `codepush.channel` and `--channel` set to the plain name, and pass `--platform` to `release`, `publish`, `pull`, and `check`: each platform then has its own newest release and its own build numbers. A release's `runtime.json` must match the platform you pass, and the CLI checks that before it reads the signing key.
 
 ### `leptoskit codepush keygen`
 

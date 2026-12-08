@@ -1,12 +1,13 @@
 //! <!-- {=docsSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! The leptoskit book is built with it, and apps can use the same generator for
-//! their own docs. It is MDX-shaped but Rust-native: components are leptos
-//! components, and mistakes fail the build with a location.
+//! MDX-style Rust-native static documentation site generator built on
+//! `leptoskit_web::html`. Powers the leptoskit book and lets apps publish strict,
+//! searchable documentation with custom Rust components, live reload, syntax highlighting,
+//! and `llms.txt` / `llms-full.txt` generation.
 //!
 //! <!-- {/docsSummary} -->
 //!
-//! A document is GitHub-flavoured Markdown where a capitalised tag is a leptos
+//! A document is GitHub-flavoured Markdown where a capitalised tag is a Rust
 //! component:
 //!
 //! ```markdown

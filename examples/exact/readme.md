@@ -2,7 +2,7 @@
 
 The example apps from [Exact](https://github.com/expo/exact), rebuilt as leptoskit screens. The game engine is not here. Fixture apps Exact does not list as examples are not here either.
 
-Each screen is one `view!` tree. State that should survive a rebuild uses `remember`.
+Each screen is one builder element tree. State that should survive a rebuild uses `remember`.
 
 ```bash
 cargo run -p exact_examples                 # the names

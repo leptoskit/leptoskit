@@ -1,3 +1,10 @@
+//! <!-- {=playgroundServerSummary|trim|linePrefix:"//! ":true} -->
+//!
+//! Resource-bounded compilation backend for the `leptoskit.dev/play/` browser playground,
+//! compiling fixed Cargo harnesses inside disposable containers.
+//!
+//! <!-- {/playgroundServerSummary} -->
+//!
 //! Resource-bounded compilation of a fixed Cargo harness in disposable
 //! containers.
 use std::collections::HashMap;

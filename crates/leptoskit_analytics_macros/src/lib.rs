@@ -1,3 +1,10 @@
+//! <!-- {=analyticsMacrosSummary|trim|linePrefix:"//! ":true} -->
+//!
+//! Procedural macro (`#[derive(Event)]`) powering typed product analytics events. Use it
+//! through `leptoskit_analytics` with the `derive` feature enabled.
+//!
+//! <!-- {/analyticsMacrosSummary} -->
+//!
 //! `#[derive(Event)]`, behind `leptoskit_analytics`'s typed events. Apps use
 //! it through `leptoskit_analytics` with its `derive` feature; the
 //! documentation lives there.

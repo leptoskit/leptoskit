@@ -1,16 +1,15 @@
 //! <!-- {=p_device_motionSummary|trim|linePrefix:"//! ":true} -->
 //!
 //! Add `leptoskit_plugin_device_motion` as a direct dependency and select the
-//! `device_motion` plugin in `native.plugins`; supported generated hosts
-//! discover it from Cargo metadata. Generated Linux hosts register it where it
-//! has a Linux Rust implementation; generated Windows and terminal hosts
-//! currently omit runtime plugins, so use explicit registration in a custom
-//! host there. Guests enable the `guest` feature and reuse
-//! `guest::DeviceMotion` rather than resolving the plugin on every call. iOS
-//! uses `CoreMotion` device motion, Android fuses accelerometer, gravity,
-//! gyroscope and rotation-vector sensors, desktop has no sensor, and the
-//! browser uses `DeviceMotionEvent` with `DeviceOrientationEvent` for
-//! attitude.
+//! `device_motion` plugin in
+//! `native.plugins`; supported generated hosts discover it from Cargo metadata. Generated
+//! Linux, Windows, and terminal hosts automatically register it where it has a Rust
+//! implementation (`Sync`, `Worker`, or `Async`); app-owned `Service` plugins still require
+//! explicit registration in a custom host. Guests enable the `guest` feature and reuse
+//! `guest::DeviceMotion` rather than resolving the plugin on every call. iOS uses
+//! `CoreMotion` device motion, Android fuses accelerometer, gravity, gyroscope and
+//! rotation-vector sensors, desktop has no sensor, and the browser uses `DeviceMotionEvent`
+//! with `DeviceOrientationEvent` for attitude.
 //!
 //! <!-- {/p_device_motionSummary} -->
 

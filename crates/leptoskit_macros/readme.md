@@ -69,7 +69,7 @@ This retains the original source file and module namespace: `self`, `super`, pri
 
 <!-- {=macrosSummary} -->
 
-Use them through `leptoskit::prelude`. The macro parses rstml markup and emits builder calls, so markup and builder code produce one element tree and neither is a second-class path.
+Procedural macros re-exported through `leptoskit::prelude`: `#[component]`, `#[island]`, `#[slot]`, `#[lazy]`, `#[derive(Props)]`, `#[derive(Store)]`, `#[derive(Patch)]`, and `platform_module!`. Components use typed builder calls checked directly by the Rust compiler with no template macro layer.
 
 <!-- {/macrosSummary} -->
 

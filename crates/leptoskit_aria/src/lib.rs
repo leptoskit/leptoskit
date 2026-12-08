@@ -1,9 +1,8 @@
 //! <!-- {=ariaSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! It owns behavior, not pixels: app code styles the pieces with Tailwind and
-//! gets shared focus, keyboard, and ARIA metadata. Platform renderers determine
-//! which semantics reach assistive technology. `leptoskit_form` builds its
-//! fields on top of it.
+//! It owns behavior, not pixels: app code styles the pieces with Tailwind and gets shared
+//! focus, keyboard, and ARIA metadata. Platform renderers determine which semantics reach
+//! assistive technology. `leptoskit_form` builds its fields on top of it.
 //!
 //! <!-- {/ariaSummary} -->
 //!

@@ -1,23 +1,21 @@
 //! <!-- {=p_notificationsSummary|trim|linePrefix:"//! ":true} -->
 //!
 //! Add `leptoskit_plugin_notifications` as a direct dependency and select the
-//! `notifications` plugin in `native.plugins`; supported generated hosts
-//! discover it from Cargo metadata. Generated Linux hosts register it where it
-//! has a Linux Rust implementation; generated Windows and terminal hosts
-//! currently omit runtime plugins, so use explicit registration in a custom
-//! host there. Guests enable the `guest` feature and reuse
-//! `guest::Notifications` rather than resolving the plugin on every call; web
-//! builds keep the default `browser` feature, and interpreter guests turn it
-//! off so their dependency tree stays free of browser imports. A successful
-//! call means the OS accepted the request, not that a banner appeared; focus
-//! modes and user settings can still suppress it. On iOS and macOS the
-//! generated app delegate forwards APNs device tokens into the plugin's broker,
-//! and on Android a push-enabled generated app forwards FCM registration tokens
-//! into the same broker; `REMOTE_REGISTER` turns an explicit opt-in into a
-//! bounded, typed registration answer, answers `unconfirmed` when the OS stays
-//! silent rather than replaying a prior token, and carries refusal as stable
-//! reason codes instead of the OS's own text. Every other platform reports
-//! `Unavailable` for it.
+//! `notifications` plugin in
+//! `native.plugins`; supported generated hosts discover it from Cargo metadata. Generated
+//! Linux, Windows, and terminal hosts automatically register it where it has a Rust
+//! implementation (`Sync`, `Worker`, or `Async`); app-owned `Service` plugins still require
+//! explicit registration in a custom host. Guests enable the `guest` feature and reuse
+//! `guest::Notifications` rather than resolving the plugin on every call; web builds keep
+//! the default `browser` feature, and interpreter guests turn it off so their dependency
+//! tree stays free of browser imports. A successful call means the OS accepted the request,
+//! not that a banner appeared; focus modes and user settings can still suppress it. On iOS
+//! and macOS the generated app delegate forwards APNs device tokens into the plugin's
+//! broker, and on Android a push-enabled generated app forwards FCM registration tokens
+//! into the same broker; `REMOTE_REGISTER` turns an explicit opt-in into a bounded, typed
+//! registration answer, answers `unconfirmed` when the OS stays silent rather than
+//! replaying a prior token, and carries refusal as stable reason codes instead of the OS's
+//! own text. Every other platform reports `Unavailable` for it.
 //!
 //! <!-- {/p_notificationsSummary} -->
 

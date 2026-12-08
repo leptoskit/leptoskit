@@ -28,6 +28,12 @@
 
 <!-- {/crateBadges} -->
 
+<!-- {=serviceWorkerSummary} -->
+
+Register a worker script, wait for control, exchange messages, open Cache Storage, describe caching strategies, and manage Web Push subscriptions. Outside a browser every call returns `Unavailable`.
+
+<!-- {/serviceWorkerSummary} -->
+
 <br>
 
 ## Overview

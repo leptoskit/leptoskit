@@ -1,57 +1,58 @@
-# Browser extensions
+# Browser Extensions
 
-A leptoskit extension is the app's own routes in a few more places. `[extension]` in `leptoskit.toml` lists the surfaces, and each opens one of the app's routes:
+A leptoskit browser extension compiles your existing Rust routes into one Wasm client packaged for Chromium browsers (Chrome, Edge, Brave, Opera, Arc, Vivaldi), Firefox, and Safari.
 
-| Surface                      | Config                          | Notes                                                    |
-| ---------------------------- | ------------------------------- | -------------------------------------------------------- |
-| Toolbar popup                | `[extension.popup]`             |                                                          |
-| Side panel                   | `[extension.side_panel]`        | Firefox's sidebar; not in Safari                         |
-| Options page                 | `[extension.options]`           |                                                          |
-| New tab page                 | `[extension.new_tab]`           | not in Safari                                            |
-| Frames on other sites' pages | `[[extension.content_scripts]]` | `inject = "manifest"`, `"on_request"`, or `"registered"` |
-| Background worker            | `[extension.background]`        | no screen; `events` lists what wakes it                  |
+## Supported surfaces
 
-The app crate has an `extension` feature and names its entry points once:
+<!-- {=extensionSurfaces} -->
+
+| Surface           | Entry point                   | Notes                                                           |
+| ----------------- | ----------------------------- | --------------------------------------------------------------- |
+| `popup`           | Toolbar icon click            | Bounded popover UI; renders with `leptoskit_web`                |
+| `side_panel`      | Persistent browser side panel | Chrome Side Panel API / Firefox Sidebar Action                  |
+| `options`         | Extension settings page       | Full-tab or embedded options UI                                 |
+| `new_tab`         | New tab override              | Replaces browser new-tab page                                   |
+| `content_scripts` | Injected into matched pages   | Runs inside an isolated Shadow DOM container                    |
+| `background`      | Service worker / event page   | Handles alarms, messaging, and storage without a visible window |
+
+<!-- {/extensionSurfaces} -->
+
+Plus `[extension.devtools_page]` (`route` + `panel`) for a custom developer tools panel in Chromium browsers and Firefox (omitted automatically from Safari).
+
+## Entry points & messaging
+
+Enable `extension = ["csr", "leptoskit/extension"]` in your app crate and declare entry points once:
 
 ```rust
 #[cfg(feature = "extension")]
 leptoskit::extension::entry!(main: extension::main, background: extension::background);
 ```
 
-- `main(surface)` returns the function that renders that surface, usually `Navigation::new(Route::parse(surface.route())…)` and `move || navigation.render()`.
-- `background(&worker)` registers handlers: `on_message`, `on_installed`, `on_alarm`, `on_context_menu`, `on_command`, `on_tab_updated`.
-- Surfaces talk to the worker with `leptoskit::extension::runtime::send(&message)`; the message and reply are the app's own serde types. For a long-lived channel, use `runtime::connect("name")` and `Background::on_connect` (list `runtime.connect` in `[extension.background].events`).
-- `storage` also has `clear`, `keys`, and `get_bytes_in_use`. `permissions` has `get_all`, `on_added`, and `on_removed`.
-- The website's own `#[wasm_bindgen(start)]` must be off in extension builds: `#[cfg(all(feature = "web", not(feature = "extension")))]`.
+- Guard your website's own `#[wasm_bindgen(start)]` with `#[cfg(all(feature = "web", not(feature = "extension")))]`.
+- `main(surface)` receives `leptoskit::extension::Surface` and returns `impl Fn() -> Element + Send + Sync + 'static` (usually `Navigation::new(Route::parse(surface.route())...)`).
+- `background(&worker)` registers handlers: `on_message`, `on_connect`, `on_installed`, `on_alarm`, `on_context_menu`, `on_command`, `on_tab_updated` (list matching events in `[extension.background].events`).
+- **One-shot RPC:** `leptoskit::extension::runtime::send(&msg).await?` with serde request/reply types.
+- **Streaming ports:** `leptoskit::extension::runtime::connect("channel")?` paired with `worker.on_connect(...)`.
+- **Browser APIs:** `browser` (`BrowserSwitch`, `current()`, `info()`, `with_browser()` for tests), `storage` (`get`, `set`, `remove`, `clear`, `keys`, `get_bytes_in_use`, `on_changed`), `permissions` (`request`, `request_permissions`, `get_all`, `on_added`, `on_removed`), `tabs`, `windows`, `action`, `scripting`, `alarms`, `context_menus`, `commands`, `notifications`, `side_panel`, `offscreen` (Chromium only), `omnibox`, `native_messaging`, `devtools`. Missing browser APIs return `Error::Unavailable`.
 
-## Content scripts
+## Content scripts (CSP-safe Shadow DOM)
 
-Most large sites forbid compiling WebAssembly in their pages, so a content script's interface runs in a frame of the extension's own page, inside a closed shadow root. The app reaches the page through `leptoskit::extension::page`:
+Because major sites forbid compiling Wasm in page contexts, content script UIs run inside an extension frame mounted in a closed shadow root. Interact with the host page through `leptoskit::extension::page`:
 
-- `connect()`;
-- `info()`: the address, title, author, site, and date;
-- `selection()`;
-- `place(Placement::…)`;
-- `highlight(&quotes)`;
-- `scroll_to(id)`;
-- `close()`;
-- `on_event`.
+- `connect()`, `info()`, `selection()`, `place(Placement::NearSelection { .. })`, `highlight(&quotes)`, `scroll_to(id)`, `close()`, `on_event`.
+- **Best practice for store review:** Prefer `inject = "on_request"` with the `activeTab` permission (inject via `scripting::inject(tab, name)` on user action) rather than requesting broad host permissions at install.
 
-Prefer `inject = "on_request"` with the `activeTab` permission, injected with `scripting::inject(tab, name)` after the user invokes the extension. It needs no host permission, which is what passes store review fastest.
-
-## Commands
+## Build, develop & test
 
 ```bash
-leptoskit build --platform extension [--release]   # .leptoskit/extension/{chromium,firefox,safari}/, zips, firefox-source.zip
-leptoskit dev --platform extension                 # Chrome for Testing, reloaded on every change
-leptoskit test extension                           # every page, the worker, and each content script in a real browser
+lk new my_app --extension                          # scaffold app with popup + background worker
+lk build --platform extension [--release]          # writes .leptoskit/extension/{chromium,firefox,safari}/ + zips + firefox-source.zip
+lk dev --platform extension                        # live reload in Chrome for Testing (--browser firefox for Firefox)
+lk test extension                                  # automated surface, worker, and CSP content-script tests (--browser firefox)
 ```
 
-- `dev` and `test` need Chrome for Testing and chromedriver: `npx @puppeteer/browsers install chrome@stable --path ~/.cache/puppeteer` and then the same with `chromedriver@stable` (the installer takes one browser a run), or `LEPTOSKIT_CHROME` and `LEPTOSKIT_CHROMEDRIVER`.
-- Safari's package goes inside the macOS and iOS apps, built with `leptoskit build --platform macos` and `ios`. People turn it on in Safari's settings.
-- Extension permissions come from `[extension].permissions`, from what the surfaces need, and from the plugins the app depends on (`extension-permissions` in their metadata).
-- Explain each permission in `store/permissions.toml`; `leptoskit publish` pastes those sentences into the store steps.
-
-## Firefox development and tests
-
-Use `leptoskit dev --platform extension --browser firefox` or `leptoskit test extension --browser firefox`. Install Firefox and geckodriver; set `LEPTOSKIT_FIREFOX` and `LEPTOSKIT_GECKODRIVER` when they are not in the usual locations or on PATH. Doctor reports both tools. Include Firefox in `extension.browsers` and configure its add-on ID. Development replaces the temporary add-on after successful builds; tests run headless.
+- **Chrome for Testing:** Install `chrome@stable` and matching `chromedriver@stable` (`npx @puppeteer/browsers install ... --path ~/.cache/puppeteer`, or set `LEPTOSKIT_CHROME` / `LEPTOSKIT_CHROMEDRIVER`).
+- **Firefox:** Install Firefox 138+ and `geckodriver` (or set `LEPTOSKIT_FIREFOX` / `LEPTOSKIT_GECKODRIVER`), include `"firefox"` in `[extension].browsers`, and set `[extension.firefox].id` + `data_collection`.
+- **Safari:** Automatically embedded inside your macOS (`Contents/PlugIns/SafariExtension.appex`) and iOS (`SafariExtension` Xcode target) builds when `"safari"` is in `[extension].browsers`.
+- **Code push rule:** Code push cannot be enabled when `"extension"` is in `app.platforms` (extension stores forbid remote code updates).
+- Explain every requested permission in `store/permissions.toml` for `lk publish`.

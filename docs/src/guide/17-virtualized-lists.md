@@ -4,7 +4,7 @@ A thousand rows of real native widgets is a heavy screen, and ten thousand does 
 
 ```toml
 [dependencies]
-leptoskit_virtual = "0.1"
+leptoskit_virtual = "0.4"
 ```
 
 Or enable `leptoskit`'s `virtual` feature and import `leptoskit::virtual_list::*`.
@@ -86,7 +86,7 @@ fn scrolled(feed: &mut Feed, offset: f64) -> bool {
 }
 ```
 
-Give the virtualizer every offset either way: it remembers how fast the list moves, which decides how far ahead the next window builds. Then skip the rebuild the way the screen keeps its state. With signals, move a virtualizer kept in a signal with `update_untracked`, which rebuilds nothing, and call `notify` on that signal only when the rows changed (both traits are in `reactive_graph::traits`). On the native guest, a screen that keeps its state in plain values is built again after every event it handles, because the runtime cannot see what a handler changed; when the rows did not change, call `leptoskit::guest::unchanged()` from the scroll handler and that build is skipped.
+Give the virtualizer every offset either way: it remembers how fast the list moves, which decides how far ahead the next window builds. Then skip the rebuild the way the screen keeps its state. With signals, move a virtualizer kept in a signal with `update_untracked`, which rebuilds nothing, and call `notify` on that signal only when the rows changed (both traits are in `leptoskit::reactive`). On the native guest, a screen that keeps its state in plain values is built again after every event it handles, because the runtime cannot see what a handler changed; when the rows did not change, call `leptoskit::guest::unchanged()` from the scroll handler and that build is skipped.
 
 ## Sizes
 

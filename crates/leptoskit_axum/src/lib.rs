@@ -1,8 +1,8 @@
 //! <!-- {=axumSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! The generated server mounts it beside `leptos_axum`; apps that serve their
-//! own assets use the same functions. It stays leptos-free so the server binary
-//! only pays for what it uses.
+//! Axum middleware, asset serving, compression, and HTTP helpers for leptoskit servers.
+//! Mounts cleanly beside `leptoskit_web` SSR and `leptoskit_rpc` routes while staying
+//! independent of the UI runtime.
 //!
 //! <!-- {/axumSummary} -->
 //!
@@ -27,9 +27,9 @@
 //!   [`tower`], and [`tower_http`], so a deployment depends on this crate alone
 //!   and never has to keep their versions in step by hand.
 //!
-//! Server-side rendering and leptos server functions mount through `leptos`
-//! and `leptos_axum` in the app itself; this crate stays leptos-free so the
-//! server binary stays small and the toolkit composes with any router.
+//! Server-side rendering and typed RPC routes mount through `leptoskit_web`
+//! and `leptoskit_rpc` in the app itself; this crate stays UI-free so the
+//! server binary stays small and composes cleanly with any Axum router.
 //!
 //! The re-exported [`tokio`] carries the `macros` and `rt-multi-thread`
 //! features, so a server binary needs only to bring it into scope for

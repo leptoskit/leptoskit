@@ -11,7 +11,7 @@ license.workspace = true
 readme = "readme.md"
 repository.workspace = true
 rust-version.workspace = true
-description = "Cross-platform reactive primitives for Leptos, inspired by leptos-use."
+description = "Cross-platform reactive hooks and utilities for leptoskit."
 
 [dependencies]
 futures = { workspace = true }
@@ -63,7 +63,14 @@ local-storage = [
 # `use_clock`, a clock that advances by itself on the platform's timer.
 clock = ["dep:leptoskit_query"]
 # Browser-only hooks over DOM and media APIs.
-web = ["dep:js-sys", "dep:wasm-bindgen", "dep:web-sys", "leptoskit_plugin_posture/web", "leptoskit_query?/browser", "leptoskit_reactive/wasm-bindgen"]
+web = [
+	"dep:js-sys",
+	"dep:wasm-bindgen",
+	"dep:web-sys",
+	"leptoskit_plugin_posture/web",
+	"leptoskit_query?/browser",
+	"leptoskit_reactive/wasm-bindgen",
+]
 
 [[test]]
 name = "clock"

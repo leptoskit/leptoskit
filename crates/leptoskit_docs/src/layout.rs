@@ -58,7 +58,8 @@ pub(crate) fn page(page: Page<'_>) -> String {
 		next,
 		body,
 	} = page;
-	let edit = edit_link(site, source);
+	let breadcrumb = breadcrumb(summary, output, &root);
+	let actions = page_actions(site, source, &root);
 	let pages = pager(&root, previous, next);
 
 	let document = html::html()
@@ -89,11 +90,12 @@ pub(crate) fn page(page: Page<'_>) -> String {
 							html::main()
 								.id("content")
 								.class("lk-main")
+								.child_opt(breadcrumb)
 								.child(html::article().class("lk-article").child(body))
 								.child(
 									html::footer()
 										.class("lk-page-footer")
-										.child_opt(edit)
+										.child_opt(actions)
 										.child_opt(pages),
 								),
 						)
@@ -296,10 +298,10 @@ fn header(site: &Site, root: &str) -> HtmlElement {
 		)
 }
 
-/// The link to the chapter's source in the site's repository, when the site
-/// has an edit URL and the page has a source.
-fn edit_link(site: &Site, source: Option<&str>) -> Option<HtmlElement> {
-	site.edit_url
+/// Footer actions for a chapter: edit link, plain-Markdown copy, and `llms.txt`.
+fn page_actions(site: &Site, source: Option<&str>, root: &str) -> Option<HtmlElement> {
+	let edit = site
+		.edit_url
 		.as_ref()
 		.zip(source)
 		.map(|(template, source)| {
@@ -307,7 +309,112 @@ fn edit_link(site: &Site, source: Option<&str>) -> Option<HtmlElement> {
 				.attr("href", template.replace("{path}", source))
 				.class("lk-edit")
 				.text("Edit this page")
-		})
+		});
+	let markdown = source.map(|source| {
+		let url = format!("{root}{source}");
+		html::a()
+			.attr("href", &url)
+			.attr("data-lk-md", url)
+			.class("lk-edit lk-md-link")
+			.text("View Markdown")
+	});
+	let llms = source.map(|_| {
+		html::a()
+			.attr("href", format!("{root}llms.txt"))
+			.class("lk-edit lk-llms-link")
+			.text("llms.txt")
+	});
+
+	(edit.is_some() || markdown.is_some()).then(|| {
+		html::div()
+			.class("lk-page-actions")
+			.child_opt(edit)
+			.child_opt(markdown)
+			.child_opt(llms)
+	})
+}
+
+/// Breadcrumb trail for pages inside a part or nested chapter.
+fn breadcrumb(summary: &Summary, current: &str, root: &str) -> Option<HtmlElement> {
+	if current == "index.html" || current == "404.html" {
+		return None;
+	}
+
+	let mut part: Option<&str> = None;
+	let mut trail: Vec<(&str, Option<String>)> = Vec::new();
+	for item in &summary.items {
+		match item {
+			SummaryItem::Part(title) => part = Some(title.as_str()),
+			SummaryItem::Separator => part = None,
+			SummaryItem::Chapter(chapter) => {
+				if find_trail(chapter, current, &mut trail) {
+					break;
+				}
+			}
+		}
+	}
+
+	// Only show a breadcrumb when a chapter sits under a part or parent chapter.
+	if trail.is_empty() || (part.is_none() && trail.len() <= 1) {
+		return None;
+	}
+
+	let mut items = Vec::new();
+	if let Some(part_title) = part {
+		items.push(html::li().child(html::span().class("lk-crumb-part").text(part_title)));
+	}
+	// Omit the leaf itself when it matches the page `<h1>` right below it, or
+	// include ancestors as clickable links and the current chapter as current.
+	let last = trail.len().saturating_sub(1);
+	for (index, (title, href)) in trail.into_iter().enumerate() {
+		if index == last {
+			items.push(
+				html::li().child(
+					html::span()
+						.attr("aria-current", "page")
+						.class("lk-crumb-current")
+						.text(title),
+				),
+			);
+		} else if let Some(output) = href {
+			items.push(
+				html::li().child(
+					html::a()
+						.attr("href", format!("{root}{output}"))
+						.text(title),
+				),
+			);
+		} else {
+			items.push(html::li().child(html::span().text(title)));
+		}
+	}
+
+	Some(
+		html::nav()
+			.attr("aria-label", "Breadcrumb")
+			.class("lk-breadcrumb")
+			.child(html::ol().children(items)),
+	)
+}
+
+fn find_trail<'a>(
+	chapter: &'a Chapter,
+	current: &str,
+	trail: &mut Vec<(&'a str, Option<String>)>,
+) -> bool {
+	let output = chapter.path.as_deref().map(output_path);
+	let matched = output.as_deref() == Some(current);
+	trail.push((chapter.title.as_str(), output));
+	if matched {
+		return true;
+	}
+	for child in &chapter.children {
+		if find_trail(child, current, trail) {
+			return true;
+		}
+	}
+	trail.pop();
+	false
 }
 
 /// Links to the previous and next chapters, when there are any.

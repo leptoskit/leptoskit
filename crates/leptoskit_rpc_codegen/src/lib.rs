@@ -1,9 +1,8 @@
 //! <!-- {=rpc_codegenSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! The server writes the specification; the CLI reads it back and generates
-//! clients that speak the RPC's own protocol, plus an OpenAPI 3.1 document. The
-//! generators sit behind a default feature, so the server binary can depend on
-//! the types alone.
+//! The server writes the specification; the CLI reads it back and generates clients that
+//! speak the RPC's own protocol, plus an OpenAPI 3.1 document. The generators sit behind a
+//! default feature, so the server binary can depend on the types alone.
 //!
 //! <!-- {/rpc_codegenSummary} -->
 //!

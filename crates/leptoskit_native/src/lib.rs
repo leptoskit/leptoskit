@@ -1,10 +1,10 @@
 //! <!-- {=nativeSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! Every native backend implements `NativeBackend` and consumes the mutations
-//! this crate produces; `leptoskit_web` renders the same builders directly to
-//! the browser DOM and SSR HTML. App code normally reaches this crate through
-//! `leptoskit::prelude`, not as a direct dependency, so one screen works on
-//! every target.
+//! Cross-platform UI primitives (`View`, `Text`, `Button`, `TextInput`, `ScrollView`, …),
+//! built-in Tailwind style compiler, accessibility properties, and mutation tree protocol.
+//! Native backends implement `NativeBackend` to render real OS widgets, while
+//! `leptoskit_web` renders the exact same builder trees directly to the browser DOM and SSR
+//! HTML. App code reaches it through `leptoskit::prelude`.
 //!
 //! <!-- {/nativeSummary} -->
 //!

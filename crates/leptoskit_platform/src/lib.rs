@@ -1,9 +1,8 @@
 //! <!-- {=platformSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! Contracts for platform extension crates: a versioned manifest, a capability
-//! matrix, and scaffold file lists. In-tree and (later) out-of-tree shells
-//! implement these so the CLI can grow destinations without baking every OS
-//! into `leptoskit_config`.
+//! Contracts for platform extension crates: a versioned manifest, a capability matrix, and
+//! scaffold file lists. In-tree and (later) out-of-tree shells implement these so the CLI
+//! can grow destinations without baking every OS into `leptoskit_config`.
 //!
 //! <!-- {/platformSummary} -->
 //!

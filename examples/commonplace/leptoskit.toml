@@ -33,7 +33,7 @@ split = true
 wasm_opt = true
 precompress = true
 
-# Screens use view! markup, matching the other examples and public guides.
+# Screens use builder calls, matching the other examples and public guides.
 [lint]
 markup = "builder"
 

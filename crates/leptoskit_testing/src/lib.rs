@@ -1,8 +1,8 @@
 //! <!-- {=testingSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! It tests element trees without a device, using semantic finders,
-//! interactions, bounded pumping, and diagnostic trees. The CLI can run the
-//! same journeys against a real native app.
+//! It tests element trees without a device, using semantic finders, interactions, bounded
+//! pumping, and diagnostic trees. The CLI can run the same journeys against a real native
+//! app.
 //!
 //! <!-- {/testingSummary} -->
 //!

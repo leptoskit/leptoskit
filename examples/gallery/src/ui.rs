@@ -86,8 +86,8 @@ pub fn alpha(color: Color, opacity: f32) -> Color {
 	)
 }
 
-/// A text label set in a type style and color: `<Label style=type_scale::BODY
-/// color=ink>"Hello"</Label>`.
+/// A text label set in a type style and color:
+/// `Label::builder().style(type_scale::BODY).color(ink).child(Text("Hello")).build()`.
 #[component]
 pub fn Label(
 	/// The step of the type scale.

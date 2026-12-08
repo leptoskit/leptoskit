@@ -19,7 +19,7 @@ Each transport is optional and reads its credentials from the service's environm
 ```toml
 [services.notifications]
 crate = "leptoskit_notifications"
-version = "0.3"
+version = "0.4"
 trust = "first-party"
 secrets = [
 	# APNs: iOS and macOS
@@ -138,7 +138,7 @@ On an iOS device the whole enrollment is this crate's `native` module, behind th
 
 ```toml
 [dependencies]
-leptoskit_notifications = { version = "0.3", features = ["native"] }
+leptoskit_notifications = { version = "0.4", features = ["native"] }
 
 [native]
 plugins = ["notifications"]
@@ -177,7 +177,7 @@ let enrollment = native::enroll().await?;
 
 At **launch**, once the person is signed in, call `native::reconcile(Some(&enrollment))` — with the enrollment you saved, and only with one: it is the record that this person opted in on this device. Reconciliation registers with APNs again — registration prompts nothing, Apple expects it every launch, and a device that never opted in is never registered, so a person who turned notifications off is not silently re-enabled. It also reads the [device's details](audiences.md#what-a-device-says-about-itself) again. The answer is an explicit transition you persist:
 
-- `Outcome::Kept` — the OS still issues the same token. When the device's details are unchanged too, nothing is registered: the module only asks the service, in one small read, whether the enrollment still stands (and if the service can't be reached, keeps the enrollment and asks again next launch). When they changed — an app update, a new language — the new details go in one idempotent call under the same endpoint id. Persist the enrollment it carries: it remembers what was sent, which is how the next launch knows whether anything changed. An enrollment saved by an older version of this module sends once, then settles.
+- `Outcome::Kept` — the OS still issues the same token. When the device's details are unchanged too, nothing is registered: the module only asks the service, in one small read, whether the enrollment still stands (and if the service can't be reached, keeps the enrollment and asks again next launch). When they changed — an app update, a new language — the new details go in one idempotent call under the same endpoint id. Persist the enrollment it carries: it remembers what was sent, which is how the next launch knows whether anything changed.
 - `Outcome::Rotated { current, retired }` — the OS now issues a different token. The module checks that the previous handle is still this person's and retires it — a rotated token never leaks an orphan endpoint — so you persist `current` and drop `retired`. When the person is at the ten-endpoint bound, the quota refusal is answered by retiring the known-stale handle and re-registering once, so rotation at the quota still completes.
 - `Outcome::Gone` — the service no longer has this enrollment for the signed-in person: it was [revoked on the server](#when-the-server-revokes-a-device), taken over by the device's next person, or was never theirs — a previous account's leftover handle. Nothing was registered. Clear the saved enrollment and the opt-in and show the switch as off; only the person's own tap enrolls again.
 - `Outcome::Off` — you passed no previous enrollment, so nothing was registered and nothing asked; the cue to show the opt-in switch.
@@ -208,7 +208,7 @@ Depend on the crate and select the plugin exactly as for iOS, then opt the Andro
 
 ```toml
 [dependencies]
-leptoskit_notifications = { version = "0.3", features = ["native"] }
+leptoskit_notifications = { version = "0.4", features = ["native"] }
 
 [native]
 plugins = ["notifications"]
@@ -228,7 +228,7 @@ The `push` line is the opt-in. Generation adds the Firebase pieces to the genera
 
 An app without the line generates byte-for-byte as before, so selecting the plugin for local banners never turns an app into a push-enabled one.
 
-Two things are yours, not leptoskit's: **`google-services.json`** — the file the Firebase console issues for your app's package id, placed at `android/app/google-services.json`. Generation stops and names the path when push is on and it's missing; leptoskit never generates or commits it. And the Gradle script: `android/app/build.gradle.kts` is your file, so generation checks it instead of rewriting it. An app scaffolded before this setting gets an error that names the exact lines to add, and an app scaffolded with a version whose lines read `apply(plugin)` gets one that says to change them to `apply(plugin = plugin)` — the first form asks Gradle for a script file named after the plugin, and the build fails.
+Place **`google-services.json`** (issued by the Firebase console for your app's package id) at `android/app/google-services.json`. Generation stops and names the path when push is on and it's missing; leptoskit never generates or commits it. Your `android/app/build.gradle.kts` remains yours; generation validates that it applies `.leptoskit/android/gradle-plugins.txt`.
 
 At runtime the flow is the iOS flow verbatim — request permission, enroll from the gesture, reconcile at launch with the saved enrollment, disable on sign out:
 
@@ -238,7 +238,7 @@ let enrollment = native::enroll().await?;
 
 What differs under the hood: Firebase answers with a registration token — printable ASCII of no assumed length, not hex — the generated messaging service forwards token **refreshes** to the same in-memory broker the registration task feeds, and a device without usable Firebase refuses instead of pretending. The refusal is a stable code, not SDK text: `firebase-not-configured` means the app generated without the push opt-in or has no `google-services.json` values (the Firebase classes are found reflectively, so an app that never opted in simply answers this), `os-refused` covers the rest, and `token-shape` means Firebase handed over something outside the contract's bounds. The token is held in memory only — Firebase hands it out again on the next launch — and its bytes never appear in a log, an error, or a `Debug` print.
 
-A device at Google Play services' mercy is a real constraint worth knowing: delivery needs Play services on the device. While your app is in the **foreground**, Firebase hands an arriving push to the app instead of showing it. The generated messaging service passes it to the notifications plugin, which posts it in the tray itself — title, body, the channel the send named or your default one, with a repeat of the same notification replacing the first — and tells your code it arrived. The image, color, and sound a send asked for are not applied to a push shown this way. What a push does while the app is **closed** is Google's work: the message's notification block shows the title and body in the system tray, collapsed by the notification's id, and your durable inbox row is already in the service. A tap on either opens the app and reaches your code through the [receiver](receiving.md#know-what-was-tapped-and-what-arrived). An app whose `android/` folder was generated before this needs nothing changed: the messaging service is generated on every build, and the tap is read from the intent your activity already keeps. And as everywhere: acceptance at the provider is only ever proven by a real device with real credentials, which this setup doesn't exercise.
+A device at Google Play services' mercy is a real constraint worth knowing: delivery needs Play services on the device. While your app is in the **foreground**, Firebase hands an arriving push to the app instead of showing it. The generated messaging service passes it to the notifications plugin, which posts it in the tray itself — title, body, the channel the send named or your default one, with a repeat of the same notification replacing the first — and tells your code it arrived. The image, color, and sound a send asked for are not applied to a push shown this way. What a push does while the app is **closed** is Google's work: the message's notification block shows the title and body in the system tray, collapsed by the notification's id, and your durable inbox row is already in the service. A tap on either opens the app and reaches your code through the [receiver](receiving.md#know-what-was-tapped-and-what-arrived). And as everywhere: acceptance at the provider is only ever proven by a real device with real credentials, which this setup doesn't exercise.
 
 ## Enroll a macOS device
 
@@ -246,7 +246,7 @@ On a Mac the enrollment is the same `native` module as iOS and Android — the s
 
 ```toml
 [dependencies]
-leptoskit_notifications = { version = "0.3", features = ["native"] }
+leptoskit_notifications = { version = "0.4", features = ["native"] }
 
 [native]
 plugins = ["notifications"]
@@ -290,7 +290,7 @@ What the app reports:
 | runs in the iOS simulator                                                    | `sandbox`                                                                   | Apple's sandbox server                                      |
 | has an embedded provisioning profile: run from Xcode, ad hoc, or a Mac build | what the profile's `aps-environment` says, where `development` is `sandbox` | the server it names                                         |
 | is an iOS build from TestFlight or the App Store                             | `production`                                                                | Apple's production server                                   |
-| could not tell, or predates this report                                      | nothing                                                                     | the server `LEPTOSKIT_NOTIFICATIONS_APNS_ENVIRONMENT` names |
+| did not report an environment                                                | nothing                                                                     | the server `LEPTOSKIT_NOTIFICATIONS_APNS_ENVIRONMENT` names |
 
 `LEPTOSKIT_NOTIFICATIONS_APNS_ENVIRONMENT` is the default, for a device that reported nothing. Set it to what most of your devices are: `production` for a service people use.
 
@@ -305,8 +305,8 @@ use leptoskit_notifications::push::ApnsEnvironment;
 use leptoskit_notifications::push::DeviceDetails;
 
 let device = DeviceDetails {
-    apns_environment: Some(ApnsEnvironment::Sandbox),
-    ..DeviceDetails::default()
+	apns_environment: Some(ApnsEnvironment::Sandbox),
+	..DeviceDetails::default()
 };
 ```
 
@@ -318,7 +318,7 @@ On the web the whole enrollment is this crate's `browser` module, behind the fea
 
 ```toml
 [dependencies]
-leptoskit_notifications = { version = "0.3", features = ["browser"] }
+leptoskit_notifications = { version = "0.4", features = ["browser"] }
 ```
 
 The module is three things: the **receiver** service-worker script, an **availability** check, and the **enroll** and **disable** flows. All of it rides your app's own RPC client, so the enrollment is the signed-in person's, forwarded by your app exactly as their inbox reads are — no service token, and no copy of the session anywhere in the module or in the worker.
@@ -337,10 +337,10 @@ use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 
 async fn sw_js() -> Response {
-    match leptoskit_notifications::browser::receiver_script("/inbox") {
-        Ok(script) => ([(header::CONTENT_TYPE, "text/javascript")], script).into_response(),
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-    }
+	match leptoskit_notifications::browser::receiver_script("/inbox") {
+		Ok(script) => ([(header::CONTENT_TYPE, "text/javascript")], script).into_response(),
+		Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+	}
 }
 
 // .route("/sw.js", get(sw_js)) on the same router that serves your app.
@@ -371,13 +371,13 @@ let _ = browser::ready().await?;
 // enrollment you kept beside this person's session, if they opted in:
 let options = browser::EnrollOptions::new(vapid_public_key);
 match browser::reconcile(&options, saved.as_ref()).await? {
-    // Still enrolled: keep the handle it answers.
-    Some(enrollment) => saved = Some(enrollment),
-    // Not enrolled, or not anymore: clear what you saved and show the
-    // switch. From its click handler, with the operator's VAPID public
-    // key — the private half never leaves the service:
-    //     saved = Some(browser::enroll(&options).await?);
-    None => saved = None,
+	// Still enrolled: keep the handle it answers.
+	Some(enrollment) => saved = Some(enrollment),
+	// Not enrolled, or not anymore: clear what you saved and show the
+	// switch. From its click handler, with the operator's VAPID public
+	// key — the private half never leaves the service:
+	//     saved = Some(browser::enroll(&options).await?);
+	None => saved = None,
 }
 ```
 
@@ -392,6 +392,31 @@ Disable requires a successful authenticated revoke acknowledgement. Failures, in
 **When the browser changes the subscription on its own** — a rotated or replaced subscription, the `pushsubscriptionchange` event — the worker cannot reconcile anything: it deliberately holds no credentials, so it has no identity to enroll with. The supported reconciliation is the next authenticated app launch calling `reconcile` again with the saved enrollment; a stale handle's `disable` leaves the replaced subscription alone, and the replaced subscription's endpoint dies at its push service, whose answer invalidates the stale record on its next delivery. Churn is bounded by the ten-endpoint limit, and the person can revoke the dead ones from their own list.
 
 The receiver itself shows what the service pushed: the envelope's title and body under a tag built from the notification's id, so a repeat replaces rather than stacks; the send's `data` rides on the banner's own data, inert. A send's options reach it too — an image, a badge count (`navigator.setAppBadge` where the browser has it), a silent flag, and the web presentation set. The service never pushes a [data message](shaping-messages.md#silent-data-messages) to a browser. One flagged `lkdata` that arrived anyway is handed to the pages that are open; when one of them is in view it shows nothing, and when none is it shows the "New notification" banner, because a browser punishes a push that shows nothing. A push that is missing, oversized (past the service's 4 KiB record), malformed, or typed wrong still shows one truthful banner — "New notification", no invented text — under a stable tag, so a broken sender can never silently swallow a delivery. A click closes the banner, focuses an app window of this origin and opens the send's own link when it resolves to this origin — a path like `/invoice/42`, or an absolute URL of this origin — and otherwise brings it to your inbox route with the notification's id, or opens that route in a new window. A click on one of the `web.actions` buttons does the same and adds the button's id to the address as `lka`, so the page can tell "Approve" from a click on the banner. An address the worker opens for a click always carries the notification's id as `lkn`, on a send's own link too. A page that runs a [receiver](receiving.md#know-what-was-tapped-and-what-arrived) is handed the click instead and changes its own route, with nothing loading again; a page that doesn't answer within half a second is brought to the address the old way, which loads it again there. A link anywhere else is refused at click time: payload content can never steer a click off the app's own origin. The worker holds no credentials and calls no server: nothing fetches, and **no read state changes until the authenticated app itself opens** and marks what it read.
+
+## Importing push tokens
+
+When your server already holds APNs device tokens or FCM registration tokens for your users, import them in batches of up to 500 with `ImportPushEndpoints` via `call_as_app`:
+
+```rust
+use leptoskit_notifications::push::DeviceDetails;
+use leptoskit_notifications::push::ImportEndpoint;
+use leptoskit_notifications::push::ImportPushEndpoints;
+use leptoskit_notifications::push::PushCredential;
+use leptoskit_rpc::client::call_as_app;
+
+let summary = call_as_app(ImportPushEndpoints {
+	endpoints: vec![ImportEndpoint {
+		person: alice_id,
+		credential: PushCredential::Fcm {
+			registration_token: token,
+		},
+		device: DeviceDetails::default(),
+	}],
+})
+.await?;
+```
+
+Imported endpoints appear in `person_endpoints` with `imported: true` until the device enrolls itself and replaces the imported record. Web Push subscriptions cannot be imported because they are tied to the browser's VAPID key pair.
 
 ## Which push services a browser may use
 

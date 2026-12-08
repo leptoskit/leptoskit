@@ -55,7 +55,7 @@ Enable the `guest` feature for native Wasm clients. Select `web-browser` in `nat
 
 <!-- {=p_web_browserSummary} -->
 
-Add `leptoskit_plugin_web_browser` as a direct dependency and select the `web-browser` plugin in `native.plugins`; supported generated hosts discover it from Cargo metadata. Generated Linux hosts register it where it has a Linux Rust implementation; generated Windows and terminal hosts currently omit runtime plugins, so use explicit registration in a custom host there. Guests enable the `guest` feature and reuse `guest::WebBrowser` rather than resolving the plugin on every call. This opens HTTP(S) in an in-app or system browser and answers when it is dismissed. It is not `web-auth` (no OAuth return address) and not `linking.open` (which does not wait for dismiss).
+Add `leptoskit_plugin_web_browser` as a direct dependency and select the `web-browser` plugin in `native.plugins`; supported generated hosts discover it from Cargo metadata. Generated Linux, Windows, and terminal hosts automatically register it where it has a Rust implementation (`Sync`, `Worker`, or `Async`); app-owned `Service` plugins still require explicit registration in a custom host. Guests enable the `guest` feature and reuse `guest::WebBrowser` rather than resolving the plugin on every call. This opens HTTP(S) in an in-app or system browser and answers when it is dismissed. It is not `web-auth` (no OAuth return address) and not `linking.open` (which does not wait for dismiss).
 
 <!-- {/p_web_browserSummary} -->
 

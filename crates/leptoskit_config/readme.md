@@ -39,9 +39,9 @@
 
 One `leptoskit.toml` at the project root describes the app: identity and version, default platform, server address and port, build features, native targets and viewport, code push channels, and plugin declarations. Everything is typed, defaulted, and round-trippable — the CLI scaffolds it, edits it, and reads it through this crate.
 
-Unknown fields are rejected, so typos fail at load time instead of silently doing nothing. The version 0 schema is unstable; breaking changes are expected until the first version 1 schema.
+Unknown fields are rejected, so typos fail at load time instead of silently doing nothing.
 
-The [schema and migration guide](https://leptoskit.dev/docs/reference/schemas.html) lists public schema URLs and the major-version policy. Run `leptoskit migrate --dry-run` to preview upgrades of an existing file, then `leptoskit migrate` to apply them. Unversioned files remain readable; migration stamps the contract and preserves comments. Enable this crate's `schema` feature to generate JSON Schema from the same Rust types.
+The [configuration schema reference](https://leptoskit.dev/docs/reference/schemas.html) lists public JSON Schema URLs for editor completion and validation. Enable this crate's `schema` feature to generate JSON Schema directly from the Rust configuration types.
 
 ## How it fits
 
@@ -59,9 +59,9 @@ The CLI, build pipeline, dev server, and native hosts all parse the same configu
 schema_version = 0
 
 [app]
-name = "counter"
+name = "notes"
 version = "0.1.0"
-default_platform = "native"
+default_platform = "web"
 
 [codepush]
 enabled = true
@@ -72,8 +72,7 @@ public_keys = [
 ]
 
 [[plugins]]
-name = "leptos_meta"
-leptos = true
+name = "leptoskit_plugin_router"
 ```
 
 ## Learn more

@@ -1,12 +1,12 @@
 //! <!-- {=p_osSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! Add `leptoskit_plugin_os` as a direct dependency and select the `os` plugin
-//! in `native.plugins`; supported generated hosts discover it from Cargo
-//! metadata. Generated Linux hosts register it where it has a Linux Rust
-//! implementation; generated Windows and terminal hosts currently omit runtime
-//! plugins, so use explicit registration in a custom host there. The values
-//! come from compile-time constants of the host build, so the guest sees the
-//! real platform even though its own target is wasm32.
+//! Add `leptoskit_plugin_os` as a direct dependency and select the
+//! `os` plugin in `native.plugins`;
+//! supported generated hosts discover it from Cargo metadata. Generated Linux, Windows, and
+//! terminal hosts automatically register it where it has a Rust implementation (`Sync`,
+//! `Worker`, or `Async`); app-owned `Service` plugins still require explicit registration
+//! in a custom host. The values come from compile-time constants of the host build, so the
+//! guest sees the real platform even though its own target is wasm32.
 //!
 //! <!-- {/p_osSummary} -->
 //!

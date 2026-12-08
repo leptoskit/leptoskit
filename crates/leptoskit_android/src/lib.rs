@@ -1,9 +1,8 @@
 //! <!-- {=androidSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! Compile `android/WidgetHost.kt` into an Android app and construct
-//! `AndroidBackend::new` on the UI thread. Every built-in primitive renders a
-//! real view; callbacks propose typed events that the app commits through
-//! `NativeSurface`.
+//! Compile `android/WidgetHost.kt` into an Android app and construct `AndroidBackend::new`
+//! on the UI thread. Every built-in primitive renders a real view; callbacks propose typed
+//! events that the app commits through `NativeSurface`.
 //!
 //! <!-- {/androidSummary} -->
 //!

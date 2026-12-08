@@ -48,8 +48,8 @@ public_keys = [
 ]
 
 [[plugins]]
-name = "leptos_meta"
-leptos = true
+name = "router"
+options = { dir = "my_app_app/src/routes" }
 ```
 
 ## `[app]`
@@ -69,21 +69,21 @@ leptos = true
 
 Listing a platform doesn't compile anything for it. Each build turns on one platform feature in your app crate, such as `ios`, and with it that platform's [per-platform files](02-creating.md#use-a-different-file-on-one-platform).
 
-`"harmonyos"` is also accepted, for the experimental [HarmonyOS](../platforms/harmonyos.md) starter. It is not in the default list, because the six-platform project has no HarmonyOS app. Older projects may also use `"native"`, which builds the platform in `native.targets`, or `"server"`, which builds only the web server.
+`"harmonyos"` is also accepted for the experimental [HarmonyOS](../platforms/harmonyos.md) starter, and `"server"` compiles only the web server.
 
 ### Render modes
 
-`render` decides the cargo features each side of a web build gets, following the leptos convention that every leptos app already uses:
+`render` decides the cargo features each side of a web build gets:
 
-| `render`    | Server package          | Client package              | Who serves the app                                                        |
-| ----------- | ----------------------- | --------------------------- | ------------------------------------------------------------------------- |
-| `"csr"`     | no mode feature         | no mode feature             | your server binary, or leptoskit's static server over `dist/` without one |
-| `"ssr"`     | `ssr`                   | `hydrate`                   | your server binary, rendering each page                                   |
-| `"islands"` | `ssr`, `leptos/islands` | `hydrate`, `leptos/islands` | your server binary, rendering each page                                   |
+| `render`    | Server package                                          | Client package                                              | Who serves the app                                                        |
+| ----------- | ------------------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `"csr"`     | no mode feature                                         | no mode feature                                             | your server binary, or leptoskit's static server over `dist/` without one |
+| `"ssr"`     | `ssr`                                                   | `hydrate`                                                   | your server binary, rendering each page                                   |
+| `"islands"` | `ssr`, `leptoskit/islands` (or `leptoskit_web/hydrate`) | `hydrate`, `leptoskit/islands` (or `leptoskit_web/hydrate`) | your server binary, rendering each page                                   |
 
 A client-rendered app with a server package, such as one with an API or sign-in, runs that server under `leptoskit dev` and `leptoskit serve`, and the server serves `dist/` itself. Without a server package, leptoskit's static server serves `dist/`.
 
-The server-rendering modes need the server package to declare an `ssr` feature and the client to declare a `hydrate` feature, and `islands` needs both to depend on `leptos` directly. When one is missing, the build stops and tells you which package needs what. The [small bundles guide](09-small-bundles.md) walks through each mode.
+The server-rendering modes need the server package to declare an `ssr` feature and the client to declare a `hydrate` feature, and `islands` needs both to depend on `leptoskit` or `leptoskit_web` directly. When one is missing, the build stops and tells you which package needs what. The [small bundles guide](09-small-bundles.md) walks through each mode.
 
 ## `[serve]`
 
@@ -135,13 +135,13 @@ gap = "1rem"
 pad = "16px"
 ```
 
-| Key                     | Default | Meaning                                                                                                                                      |
-| ----------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `colors`                | `{}`    | Color tokens as hex (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`), `rgb(...)`, `rgba(...)`, `black`, `white`, or `transparent`.                  |
-| `lengths`               | `{}`    | Length tokens as `px`, `rem`, `%`, `vw`, or `vh`.                                                                                            |
-| `fonts`                 | `{}`    | Typefaces the app bundles, one table per family. See [Fonts](42-fonts.md).                                                                   |
-| `allow_classes`         | `[]`    | External CSS class names or trailing-`*` prefix patterns (such as `"bg-brand-*"`) allowed to pass through verbatim when styled by your CSS.  |
-| `allow_unknown_classes` | `false` | When `true`, unrecognized class tokens pass through verbatim into web `class` attributes instead of failing Tailwind validation.             |
+| Key                     | Default | Meaning                                                                                                                                     |
+| ----------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `colors`                | `{}`    | Color tokens as hex (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`), `rgb(...)`, `rgba(...)`, `black`, `white`, or `transparent`.                 |
+| `lengths`               | `{}`    | Length tokens as `px`, `rem`, `%`, `vw`, or `vh`.                                                                                           |
+| `fonts`                 | `{}`    | Typefaces the app bundles, one table per family. See [Fonts](42-fonts.md).                                                                  |
+| `allow_classes`         | `[]`    | External CSS class names or trailing-`*` prefix patterns (such as `"bg-brand-*"`) allowed to pass through verbatim when styled by your CSS. |
+| `allow_unknown_classes` | `false` | When `true`, unrecognized class tokens pass through verbatim into web `class` attributes instead of failing Tailwind validation.            |
 
 Installed `[theme.colors]` keys work both via arbitrary `var()` syntax (`bg-[var(--brand)]`) and directly as named color utilities (`bg-brand`, `text-ink`, `border-brand/50`). Use 8-digit hex (`#rrggbbaa`), `rgba(r, g, b, a)`, or CSS Color 4 `rgb(r g b / a)` for translucent tokens.
 
@@ -193,7 +193,7 @@ faces = [
 | `optional-capabilities`     | `[]`                          | Capability identifiers the app can run without; an unavailable one warns.                                                     |
 | `missing-plugins`           | `"warn"`                      | What a build does with a granted plugin in neither list that the platform can't run: `"warn"` leaves it out, `"error"` stops. |
 | `experimental-rust-plugins` | `false`                       | Opts into experimental pure-Rust plugin implementations (`objc2` on iOS/macOS, `jni` on Android) where available.             |
-| `targets`                   | `["macos", "ios", "android"]` | The native platform for the HarmonyOS starter and older projects. Six-platform projects use `app.platforms`.                  |
+| `targets`                   | `["macos", "ios", "android"]` | Native target list for single-platform starters such as HarmonyOS. Standard workspaces use `app.platforms`.                   |
 | `orientation`               | —                             | Set to `"portrait"` to request upright portrait for the native iOS and Android apps.                                          |
 | `viewport_width`            | `390.0`                       | The initial viewport width for the headless layout pass.                                                                      |
 | `viewport_height`           | `844.0`                       | The initial viewport height for the headless layout pass.                                                                     |
@@ -245,9 +245,9 @@ Set it to make the iOS and Android apps install only code push releases that eno
 
 All three keys are required. The app ships the policy, so changing it takes a store release.
 
-## `[router]`
+## File router plugin
 
-**Deprecated:** file routes are now a plugin, activated like any other:
+Enable file-based routing by adding the built-in `router` plugin:
 
 ```toml
 [[plugins]]
@@ -258,7 +258,7 @@ dir = "src/routes" # optional, the default
 output = "src/routes.rs" # optional; the default sits beside the directory
 ```
 
-The `[router]` table still works and `leptoskit migrate` rewrites it into the plugin form. Without the plugin (or the table), leptoskit leaves `src/routes/` alone.
+Without the plugin, leptoskit leaves `src/routes/` alone.
 
 | Option   | Default        | Meaning                                                                                                                                                     |
 | -------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |

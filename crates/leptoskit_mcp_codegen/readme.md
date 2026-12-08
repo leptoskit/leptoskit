@@ -1,6 +1,22 @@
 # `leptoskit_mcp_codegen`
 
-Extensible AI provider plugin, marketplace, `.mcpb` desktop bundle, and local client configuration generator driven by a compiled [`leptoskit_mcp::McpManifest`].
+<!-- {=crateBadges|replace:"CRATE_NAME":"leptoskit_mcp_codegen"} -->
+
+<p align="center">
+  <a href="https://crates.io/crates/leptoskit_mcp_codegen"><img alt="crates.io" src="https://img.shields.io/crates/v/leptoskit_mcp_codegen.svg"></a>
+  <a href="https://docs.rs/leptoskit_mcp_codegen"><img alt="docs.rs" src="https://docs.rs/leptoskit_mcp_codegen/badge.svg"></a>
+  <a href="https://github.com/leptoskit/leptoskit/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/leptoskit/leptoskit/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/leptoskit/leptoskit/blob/main/Cargo.toml"><img alt="MSRV" src="https://img.shields.io/badge/MSRV-1.95.0-blue.svg"></a>
+  <a href="https://opensource.org/license/unlicense"><img alt="License: Unlicense" src="https://img.shields.io/badge/license-Unlicense-blue.svg"></a>
+</p>
+
+<!-- {/crateBadges} -->
+
+<!-- {=mcpCodegenSummary} -->
+
+Extensible AI provider plugin, marketplace, `.mcpb` desktop bundle, and local config installer code generator driven from `leptoskit_mcp::McpManifest`. Ships 10 built-in providers (Claude, Claude Desktop, `ChatGPT`, Gemini, Grok, Meta Muse, Cursor, VS Code, Official MCP Registry, and generic README) plus custom TOML/Rust providers and CI drift checking (`check_generated`).
+
+<!-- {/mcpCodegenSummary} -->
 
 ## Built-in providers
 

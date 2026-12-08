@@ -1,4 +1,4 @@
-//! `<ConnectedAiApps />` unified management screen showing both OAuth 2.1
+//! [`ConnectedAiApps`] unified management screen showing both OAuth 2.1
 //! connected AI apps (`leptoskit_idp`) and active Personal Access Tokens
 //! (`pat_...`) with access-level badges and one-click Disconnect / Revoke.
 

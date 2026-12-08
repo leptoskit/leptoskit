@@ -294,7 +294,7 @@ mod tests {
 		for book_page in [
 			"docs/index.html",
 			"docs/guide/01-installation.html",
-			"docs/guide/29-hosted-deployments.html",
+			"docs/guide/41-leptoskit-cloud.html",
 			"docs/llms.txt",
 			"docs/llms-full.txt",
 			"docs/platforms/ios.md",

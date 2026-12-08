@@ -1,18 +1,17 @@
 //! <!-- {=p_cameraSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! Add `leptoskit_plugin_camera` as a direct dependency and select the `camera`
-//! plugin in `native.plugins`; supported generated hosts discover it from Cargo
-//! metadata. Generated Linux hosts register it where it has a Linux Rust
-//! implementation; generated Windows and terminal hosts currently omit runtime
-//! plugins, so use explicit registration in a custom host there. Guests enable
-//! the `guest` feature and reuse `guest::Camera` rather than resolving the
-//! plugin on every call. Ask for camera access through the `permissions`
-//! plugin; this plugin returns `PermissionDenied` or `Unavailable` when capture
-//! lacks a grant. iOS and macOS use `AVCaptureSession` with an
-//! `AVCaptureVideoPreviewLayer` surface, Android uses `CameraX` with a
-//! `PreviewView`, and the browser uses `getUserMedia` into an HTML `<video>`
-//! element; Windows, Linux, and HarmonyOS return `Unavailable`. Video recording
-//! is not in this MVP.
+//! Add `leptoskit_plugin_camera` as a direct dependency and select the
+//! `camera` plugin in
+//! `native.plugins`; supported generated hosts discover it from Cargo metadata. Generated
+//! Linux, Windows, and terminal hosts automatically register it where it has a Rust
+//! implementation (`Sync`, `Worker`, or `Async`); app-owned `Service` plugins still require
+//! explicit registration in a custom host. Guests enable the `guest` feature and reuse
+//! `guest::Camera` rather than resolving the plugin on every call. Ask for camera access
+//! through the `permissions` plugin; this plugin returns `PermissionDenied` or
+//! `Unavailable` when capture lacks a grant. iOS and macOS use `AVCaptureSession` with an
+//! `AVCaptureVideoPreviewLayer` surface, Android uses `CameraX` with a `PreviewView`, and
+//! the browser uses `getUserMedia` into an HTML `<video>` element; Windows, Linux, and
+//! HarmonyOS return `Unavailable`. Video recording is not in this MVP.
 //!
 //! <!-- {/p_cameraSummary} -->
 //!

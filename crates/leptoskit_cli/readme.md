@@ -41,66 +41,86 @@
 
 The experimental [HarmonyOS target](../../docs/src/platforms/harmonyos.md) builds native ArkUI applications with `leptoskit native build harmonyos` (arm64) or `harmonyos-x86_64`. It requires DevEco's native SDK and Hvigor. Device signing and installation remain in DevEco Studio.
 
-`test run` executes a prebuilt native test binary on the host, a selected iOS simulator, or an Android device/emulator. `test web` runs browser component tests through wasm-bindgen-test. Both retain output and JSON reports. See the [testing guide](https://github.com/leptoskit/leptoskit/blob/main/docs/src/guide/07-testing.md) for device startup, deadlines, artifacts, and current platform limits.
+`test run` executes a prebuilt native test binary on the host, a selected iOS simulator, or an Android device/emulator. `test web` runs browser component tests through `wasm-bindgen-test`. Both retain output and JSON reports. See the [testing guide](https://leptoskit.dev/docs/guide/08-testing.html) for device startup, deadlines, artifacts, and current platform limits.
 
-`leptoskit new <dir>` writes a shared application workspace: `<name>_app` owns the screens and the browser/native Wasm client, `<name>_backend` owns server-only implementations, and `<name>_shared` owns contracts. The root `src/main.rs` starts the SSR server. Platform folders hold web and native host integration. The generated wasm-bindgen dependency matches the CLI’s embedded version. Existing files are not overwritten.
+`lk new <dir>` writes a shared universal workspace (`--web-only`, `--db`, `--auth`, `--cloud`, `--minimal` tailor the scaffold):
 
-`generate app` shares the `new` scaffold. `generate plugin` writes an independent runtime plugin crate with an echo method and a behavior test. Before SDK publication, use `--bridge-path /absolute/path/to/crates/leptoskit_bridge`. `native prepare` generates native host projects and Swift/Kotlin registrants from selected direct plugin dependencies; see the [runtime plugin inventory](../../docs/src/platforms/plugins.md).
+<!-- {=workspaceLayout} -->
 
-Plugin runtime metadata may declare `apple-usage-descriptions = ["NSUserTrackingUsageDescription"]`. These are required key names, never generated consent text. iOS preparation and builds validate nonempty app-owned strings in `ios/Info.plist` (or `hosts/ios/Info.plist` for legacy host layouts) before generating or compiling native code.
-
-`android-dependencies = ["com.google.android.play:review:2.0.2"]` declares explicit Maven coordinates. Groups, artifacts and numeric-leading versions accept only restricted ASCII identifiers and version punctuation; dynamic selectors, Gradle expressions, classifiers and extensions are rejected. Selected dependencies are sorted and deduplicated in `.leptoskit/android/plugin-dependencies.txt`. New Android scaffolds read this data file inside their `dependencies` block. Existing custom hosts selecting such plugins must add the same reader:
-
-```kotlin
-file("../../../.leptoskit/android/plugin-dependencies.txt").readLines().forEach {
-    implementation(it)
-}
+```text
+my_app/
+├── leptoskit.toml        # Platforms, routing, database, auth, RPC, MCP, and deployment
+├── Cargo.toml            # One Cargo workspace and lockfile
+├── src/main.rs           # Axum server binary (SSR, static files, RPC, auth, MCP)
+├── web/index.html        # Web HTML shell template
+├── my_app_app/           # Shared UI components, routes, and platform overrides
+├── my_app_backend/       # Typed RPC handlers, database schemas, auth, MCP server
+├── my_app_shared/        # Types and contracts shared between app and backend
+├── ios/                  # UIKit host (App.swift, Info.plist, Cargo.toml)
+├── android/              # Android host (Gradle, MainActivity.kt, Cargo.toml)
+├── macos/                # AppKit host (App.swift, Info.plist, Cargo.toml)
+├── windows/              # Win32 Rust runner
+├── linux/                # GTK 4 Rust runner
+├── tui/                  # Terminal Rust runner
+└── .leptoskit/           # Generated host projects, build artifacts, and caches (gitignored)
 ```
 
-`android-file-providers = [{ class = "…", authority-suffix = "…", paths = "…" }]` declares `FileProvider` subclasses a plugin ships. The class must be a qualified Kotlin/Java name, the suffix lower-case dotted segments, and `paths` a resource name whose `android/res/xml/<paths>.xml` in the plugin crate is a regular `<paths>` document. Preparation copies that XML into `.leptoskit/android/res/xml` and inserts an unexported `<provider>` with `grantUriPermissions="true"` and authority `${applicationId}.<suffix>` into the generated manifest, unless the app-owned manifest already declares that class.
+<!-- {/workspaceLayout} -->
 
-## It is also the cargo-leptos replacement
+`generate app` shares the `new` scaffold. `generate plugin` writes an independent runtime plugin crate with an echo method and a behavior test. `native prepare` generates native host projects and Swift/Kotlin/Rust registrants from selected direct plugin dependencies; see the [runtime plugin inventory](../../docs/src/platforms/plugins.md).
 
-`leptoskit build` runs the whole web pipeline cargo-leptos runs — server compile, wasm client compile, wasm-bindgen glue, optional `wasm-opt`, asset layout:
+Plugin runtime metadata may declare `apple-usage-descriptions = ["NSUserTrackingUsageDescription"]`. These are required key names, never generated consent text. iOS preparation and builds validate nonempty app-owned strings in `ios/Info.plist` before generating or compiling native code.
 
-- **Cargo always runs.** Server first, then the wasm client. Both share cargo's target directory (and its lock), and cargo's own incremental cache can reuse unchanged compilation outputs — and it is the only thing that sees a changed dependency, build script, or environment variable.
-- **In-process wasm-bindgen.** The glue generation runs as a library call, not a CLI subprocess, and is keyed on the compiled wasm's _content hash_ plus the output directory and flags, recorded in `<target dir>/leptoskit/cache/`. An unchanged compile into the same place skips bindgen entirely; deleted outputs or a new `--out` directory rebind.
-- **A version check before binding.** wasm-bindgen only accepts wasm built against its own version, so `build` (and `doctor`) compare the project's locked `wasm-bindgen` with the embedded one and fail with the `cargo update` command that fixes a mismatch.
-- **No optimizer in dev.** `wasm-opt` only ever runs in release (unless `bundle.wasm_opt = false`), as part of the cached bindgen phase.
-- **Content-compared assets.** The `public/` tree hashes with rayon and copies only files whose content differs from the copy already in the output.
+`android-dependencies = ["com.google.android.play:review:2.0.2"]` declares explicit Maven coordinates. Groups, artifacts, and numeric-leading versions accept only restricted ASCII identifiers and version punctuation; dynamic selectors, Gradle expressions, classifiers, and extensions are rejected. Selected dependencies are sorted and deduplicated in `.leptoskit/android/plugin-dependencies.txt`, which Android scaffolds read in their `dependencies` block.
 
-`build.features`, leptos plugins (`leptos = true`), and plugin features reach both cargo builds as `--features`; plugin environment variables are set on both. `build.rustflags` and plugin rustflags apply to the wasm client only, passed as `--config target.wasm32-unknown-unknown.rustflags=[...]` so they join any rustflags in `.cargo/config.toml` (an exported `RUSTFLAGS` overrides them, as it does every cargo config). An unknown plugin name is an error.
+`android-file-providers = [{ class = "…", authority-suffix = "…", paths = "…" }]` declares `FileProvider` subclasses a plugin ships. Preparation copies `android/res/xml/<paths>.xml` into `.leptoskit/android/res/xml` and inserts an unexported `<provider>` with `grantUriPermissions="true"` and authority `${applicationId}.<suffix>` into the generated manifest unless the app-owned manifest already declares that class.
 
-The client crate is detected automatically — the workspace member producing a `cdylib` target — or pinned with `build.client_package` in `leptoskit.toml`. The dev loop binds `serve.address`, watches every workspace member, `Cargo.toml`, `leptoskit.toml`, and `public/`, and rebuilds once changes have been quiet for 150 ms.
+## Web build pipeline
+
+`lk build --platform web` compiles the full web pipeline — server binary, Wasm client, `wasm-bindgen` glue, optional `wasm-opt`, and content-hashed asset layout:
+
+- **Cargo always runs.** Server first, then the Wasm client, sharing Cargo's incremental cache and lock.
+- **In-process `wasm-bindgen`.** Glue generation runs as a library call keyed on the compiled Wasm's content hash, skipping redundant rebinds automatically.
+- **Version check before binding.** `build` and `doctor` compare the project's locked `wasm-bindgen` version with the CLI's embedded version and report the exact `cargo update` command if they differ.
+- **No optimizer in dev.** `wasm-opt` runs in release builds only (unless `bundle.wasm_opt = false`) as part of the cached bindgen phase.
+- **Content-compared assets.** Static assets hash in parallel with `rayon` and copy only files whose content changed.
+
+The client crate is detected automatically (the workspace member producing a `cdylib` target) or pinned via `build.client_package` in `leptoskit.toml`. `lk dev` binds `serve.address`, watches workspace sources and assets, and rebuilds once edits settle.
 
 ## How it fits
 
 <!-- {=cliSummary} -->
 
-`leptoskit verify build` builds a backend from a public Git commit in a container without network access, twice, and records a bundle, its inventory, and SLSA provenance; `leptoskit verify reproduce` lets anyone rebuild that bundle and compare the source, dependencies, and executable byte for byte. `verify record` and `verify check` inventory and check a bundle offline. None of them verifies a running backend. See [checking a backend bundle](https://leptoskit.dev/docs/guide/30-verifying-releases.html). Every workflow starts here. The binary is a thin wrapper over the library, so the same code drives `leptoskit dev`, CI builds, native host preparation, and release checks. Generated projects call it by name; tooling calls the library directly.
+The `leptoskit` (`lk`) command-line interface and library driving every workflow: project scaffolding (`lk new`), live development (`lk dev`), cross-platform builds (`lk
+build`), file routing, database migrations, RPC codegen, app and developer MCP servers (`lk mcp`), offline-embedded agent skills (`lk skill`), code push, store publishing, LeptosKit Cloud (`lk cloud`), self-hosted `OpenTofu` + Kamal infrastructure (`lk infra`), and reproducible backend verification (`lk verify build`, `reproduce`, `record`, `check`).
 
 <!-- {/cliSummary} -->
 
-## Use it
+## Commands
 
-```bash
-leptoskit new my_app --platform native
-leptoskit new huawei_app --platform native --native-target harmonyos
-leptoskit generate app my_app --platform web
-leptoskit generate plugin my_plugin
-leptoskit dev            # run every platform this machine can, rebuild on change
-leptoskit build --release --platform web
-leptoskit serve
-leptoskit codepush release
-leptoskit codepush publish --endpoint <url> --bucket <name>
-leptoskit codepush pull --endpoint <url> --bucket <name>
-leptoskit codepush serve
-leptoskit codepush check
-leptoskit doctor
-leptoskit test run --binary target/debug/examples/widget_suite
-leptoskit test web --package leptoskit_testing_library --browser chrome
-leptoskit completions zsh
-```
+<!-- {=cliCommandTable} -->
+
+| Command                                       | What it does                                                                                                                                        |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lk new <name>`                               | Scaffold a full-stack universal app (`--web-only`, `--db`, `--auth`, `--cloud`, `--extension`, `--frontends`)                                       |
+| `lk dev`                                      | Run the development server, live-reload web client, local services, and native guest watcher                                                        |
+| `lk build --platform <p>`                     | Compile for `web`, `ios`, `android`, `macos`, `windows`, `linux`, `tui`, `extension`, `quest`, `harmonyos`, `watchos`, or `wearos`                  |
+| `lk doctor`                                   | Check required toolchains, SDKs, targets, and project configuration (`--all` for all local targets)                                                 |
+| `lk lint` / `lk format`                       | Enforce builder/accessibility/component rules and format Rust sources                                                                               |
+| `lk routes` / `lk l10n`                       | Generate or check (`--check`) file-based routes and typed ARB translations                                                                          |
+| `lk db ...`                                   | Check schemas, create/apply/rollback SQL migrations, open DB studio                                                                                 |
+| `lk rpc ...`                                  | Export RPC contract specs and generate TypeScript, Python, Dart, Go, Rust, OpenAPI, or CLI clients                                                  |
+| `lk mcp ...`                                  | Run the CLI developer MCP server (`serve`/`http`) or manage your app's MCP server (`enable`, `spec`, `list`, `doctor`, `plugin`, `install`, `call`) |
+| `lk skill [list\|show\|install]`              | Read or install the offline-embedded LeptosKit agent skill (all domains & references)                                                               |
+| `lk debug ...` / `lk device ...` / `lk test`  | Run component/device tests, inspect live DevTools, control devices, or replay `.lktrace` crashes                                                    |
+| `lk codepush ...`                             | Keygen, bundle, Ed25519-sign, publish, and roll back over-the-air native Wasm releases                                                              |
+| `lk publish ...`                              | Build, sign, and upload to App Store Connect, Google Play, Meta Horizon, Solana dApp Store, and browser extension stores                            |
+| `lk cloud ...` / `lk infra ...` / `lk deploy` | Deploy to managed LeptosKit Cloud or self-host on your own VMs with OpenTofu + Kamal                                                                |
+| `lk verify ...`                               | Record, check, and independently reproduce hermetic backend bundles and signed deployment policies                                                  |
+
+<!-- {/cliCommandTable} -->
+
+For AI coding agents without a pre-installed skill, run `lk skill list` or `lk skill show <topic>` (or `lk skill` for the full offline reference) and `lk mcp serve` for live DevTools, reactive graph inspection, offline trace replay, device control, and cloud deploys.
 
 ## Learn more
 

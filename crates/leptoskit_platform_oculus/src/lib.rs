@@ -1,7 +1,8 @@
 //! <!-- {=oculusPlatformSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! Experimental Meta Quest / Oculus platform extension: host stubs and the
-//! capability manifest. Packaging and `OpenXR` install are not implemented yet.
+//! Experimental Meta Quest / Oculus foreign-headless platform extension: host stubs and
+//! capability manifest. First-party Meta Quest packaging uses
+//! `leptoskit build --platform quest` and `leptoskit publish quest`.
 //!
 //! <!-- {/oculusPlatformSummary} -->
 

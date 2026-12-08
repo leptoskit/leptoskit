@@ -1,14 +1,14 @@
 //! <!-- {=p_store_reviewSummary|trim|linePrefix:"//! ":true} -->
 //!
 //! Add `leptoskit_plugin_store_review` as a direct dependency and select the
-//! `store-review` plugin in `native.plugins`; supported generated hosts
-//! discover it from Cargo metadata. Generated Linux hosts register it where it
-//! has a Linux Rust implementation; generated Windows and terminal hosts
-//! currently omit runtime plugins, so use explicit registration in a custom
-//! host there. Guests enable the `guest` feature and reuse `guest::StoreReview`
-//! rather than resolving the plugin on every call. Acceptance never
-//! proves a dialog appeared or a review was submitted, and the plugin never
-//! substitutes another application's scene.
+//! `store-review` plugin in
+//! `native.plugins`; supported generated hosts discover it from Cargo metadata. Generated
+//! Linux, Windows, and terminal hosts automatically register it where it has a Rust
+//! implementation (`Sync`, `Worker`, or `Async`); app-owned `Service` plugins still require
+//! explicit registration in a custom host. Guests enable the `guest` feature and reuse
+//! `guest::StoreReview` rather than resolving the plugin on every call. Acceptance never
+//! proves a dialog appeared or a review was submitted, and the plugin never substitutes
+//! another application's scene.
 //!
 //! <!-- {/p_store_reviewSummary} -->
 

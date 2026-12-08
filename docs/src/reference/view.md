@@ -66,17 +66,17 @@ If a component's single parameter is not named `props`, pass `#[component(props)
 
 ## Prop attributes
 
-| Attribute on field / parameter                        | Behaviour on the generated builder                                                   |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `title: String`                                       | Required. Omitting `.title(...)` is a compile error naming the missing prop.         |
-| `#[prop(into)] title: String`                         | Accepts `impl Into<String>`, such as `.title("Wi-Fi")`.                              |
-| `#[prop(optional)] detail: Option<String>`            | Optional (`None` by default); setter strips `Option` and accepts `String`.           |
-| `#[prop(optional)] dense: bool`                       | Optional (`Default::default()` when omitted).                                        |
-| `#[prop(optional_no_strip)] icon: Option<Element>`    | Optional (`None` by default); setter accepts `Option<Element>` directly.             |
-| `#[prop(default = 4)] gap: u8`                        | Optional; evaluates the default expression when omitted.                             |
-| `#[prop(slot)] header: CardHeader`                    | Single required slot. Wrap in `Option<T>` with `#[prop(optional, slot)]` if optional. |
-| `#[prop(slot)] items: Vec<TabItem>`                   | Repeated slot; call `.items(item)` multiple times or `.extend_items(iter)`.          |
-| `children: Children`                                  | Accepts `.child(view)` (repeatable) or `.children(fragment)`.                        |
+| Attribute on field / parameter                     | Behaviour on the generated builder                                                    |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `title: String`                                    | Required. Omitting `.title(...)` is a compile error naming the missing prop.          |
+| `#[prop(into)] title: String`                      | Accepts `impl Into<String>`, such as `.title("Wi-Fi")`.                               |
+| `#[prop(optional)] detail: Option<String>`         | Optional (`None` by default); setter strips `Option` and accepts `String`.            |
+| `#[prop(optional)] dense: bool`                    | Optional (`Default::default()` when omitted).                                         |
+| `#[prop(optional_no_strip)] icon: Option<Element>` | Optional (`None` by default); setter accepts `Option<Element>` directly.              |
+| `#[prop(default = 4)] gap: u8`                     | Optional; evaluates the default expression when omitted.                              |
+| `#[prop(slot)] header: CardHeader`                 | Single required slot. Wrap in `Option<T>` with `#[prop(optional, slot)]` if optional. |
+| `#[prop(slot)] items: Vec<TabItem>`                | Repeated slot; call `.items(item)` multiple times or `.extend_items(iter)`.           |
+| `children: Children`                               | Accepts `.child(view)` (repeatable) or `.children(fragment)`.                         |
 
 ## Built-in components
 
@@ -97,4 +97,4 @@ Mark a component as a partial-hydration island with `#[component(island)]` (or s
 
 ## Reactivity
 
-Screens rebuild whenever their state changes on native, or update reactively on the web. Wrap screens that read signals in `leptoskit::web::screen` on the web, and use `remember(|| initial)` for state that persists across rebuilds inside a screen function, as [shared components](../guide/07-shared-components.md#keep-a-screens-own-state-across-rebuilds) explains.
+Screens rebuild whenever their state changes on native, or update reactively in place on the web. In the browser, mount reactive screens with `leptoskit::web::mount_element_to_body(move || ...)` (or `leptoskit::web::hydrate_element_body(move || ...)` when hydrating SSR `Element` trees), and use `remember(|| initial)` for state that persists across rebuilds inside a screen function, as [shared components](../guide/07-shared-components.md#keep-a-screens-own-state-across-rebuilds) explains.

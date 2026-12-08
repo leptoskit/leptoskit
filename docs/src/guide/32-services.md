@@ -95,9 +95,9 @@ A service's operations live in its library, which the app depends on too. That's
 ```toml
 # analytics_service/Cargo.toml
 [dependencies]
-leptoskit_db = "0.2"
-leptoskit_rpc = { version = "0.2", features = ["client"] }
-leptoskit_axum = { version = "0.2", optional = true }
+leptoskit_db = "0.4"
+leptoskit_rpc = { version = "0.4", features = ["client"] }
+leptoskit_axum = { version = "0.4", optional = true }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
 
@@ -246,7 +246,7 @@ The app depends on the service's library, without its `service` feature:
 # my_app/Cargo.toml
 [dependencies]
 analytics_service = { path = "../analytics_service" }
-leptoskit_rpc = { version = "0.2", features = ["client"] }
+leptoskit_rpc = { version = "0.4", features = ["client"] }
 
 [features]
 # The server calls the service over HTTP while it renders.
@@ -265,10 +265,10 @@ use leptoskit_rpc::client::call;
 use leptoskit_rpc::use_live;
 
 #[component]
-pub fn Signups() -> impl IntoView {
+pub fn Signups() -> Element {
 	let summary = use_live(|| Summary { days: 7 });
 	let sign_up = move || {
-		leptos::task::spawn_local(async move {
+		leptoskit::reactive::spawn_local(async move {
 			let _ = call(Capture {
 				event: "signup".into(),
 				distinct_id: "visitor-1".into(),
@@ -475,7 +475,7 @@ What each deploy target makes of a service:
 
 - **Compose** (`--target compose`): an entry per service running `/app/services/<name>`, with its variables, its volumes, and a health check, which the app waits for. Public services get a small Caddy edge in front of the app that sends their paths to them, strips cookies for `isolated` services, and passes WebSockets through. It needs Docker Compose 2.23.1 or newer. On Postgres, each service gets its own role and database the first time the database volume starts; on SQLite, each service gets its own data volume.
 - **Kubernetes** (`--target kubernetes`, with or without `--split-roles`): a Deployment, a Service, and a Secret per service, checked on `/readyz` and `/healthz`. A service with a SQLite database or volumes runs one replica. An Ingress sends each public service's paths to it ahead of the app's catch-all. Stripping cookies for `isolated` services is left to your ingress controller, and the generated next steps say so.
-- **`leptoskit infra`**: each service runs as its own role on the primary host, with a stable network name the app calls, and kamal-proxy sends public paths to it. Every release creates or updates each service's Postgres role and database, and backups and restores cover every service's database as well as the app's. The release history records each service database's migrations beside the app's: a release whose service tables changed needs `--maintenance`, like one whose app tables changed, and `lk deploy --rollback <tag> --rollback-schema --yes` takes each service's database back to the release's tables with the service's down migrations, after stopping the services. Releases recorded by older versions of leptoskit hold only the app's tables, so rolling back to one leaves the services' databases as they are. Services need a single application host for now (`instances = 1`), and `leptoskit infra plan` refuses public `isolated` and public remote services, because the edge can't strip their cookies yet.
+- **`leptoskit infra`**: each service runs as its own role on the primary host, with a stable network name the app calls, and kamal-proxy sends public paths to it. Every release creates or updates each service's Postgres role and database, and backups and restores cover every service's database as well as the app's. The release history records each service database's migrations beside the app's: a release whose service tables changed needs `--maintenance`, like one whose app tables changed, and `lk deploy --rollback <tag> --rollback-schema --yes` takes each service's database back to the release's tables with the service's down migrations, after stopping the services. Services need a single application host for now (`instances = 1`), and `leptoskit infra plan` refuses public `isolated` and public remote services, because the edge can't strip their cookies yet.
 - **Fly and systemd** don't support services yet: generating them stops with an error that names the targets that do.
 
 Every process keeps its own Postgres connections, so `leptoskit infra plan`, releases, and `leptoskit doctor` add up the app's and each service's pools and stop when they don't fit the server's limit. `[infra.postgres]` sets that limit (`max_connections`, 100 by default) and the app's pool size (`app_pool`, 8 by default); a service's comes from its `pool`.

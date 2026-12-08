@@ -23,9 +23,29 @@ use crate::rpc;
 use crate::s3::S3Location;
 use crate::serve_cmd;
 
-/// Build, serve, and ship leptos apps: web, native, and over the air.
+const ROOT_AFTER_HELP: &str = "\
+Agent & offline documentation:
+  lk skill list             List every embedded documentation topic (100% offline)
+  lk skill show <topic>     Read a full guide offline (e.g. components, mcp-and-agents, platforms)
+  lk skill install          Install the skill into .claude/skills and .agents/skills
+  lk mcp serve              Start the developer MCP server (DevTools, trace replay, devices, cloud)
+
+Quick start:
+  lk new my_app             Scaffold a universal web + native app (--web-only, --db, --auth, --cloud)
+  lk dev                    Run web and native targets with live reload and DevTools
+  lk lint --deny-warnings   Check builder syntax, accessibility, Tailwind classes, and Clippy
+  lk doctor                 Verify required toolchains and SDKs for this project";
+
+/// Build, test, serve, and ship full-stack leptoskit apps: web, native, and
+/// over the air.
 #[derive(Debug, Parser)]
-#[command(name = "leptoskit", version, about, propagate_version = true)]
+#[command(
+	name = "leptoskit",
+	version,
+	about,
+	after_help = ROOT_AFTER_HELP,
+	propagate_version = true
+)]
 pub struct Cli {
 	/// Select a named target from the root leptoskit.toml.
 	#[arg(long, global = true, value_name = "NAME")]
@@ -266,8 +286,8 @@ pub enum Command {
 	/// and lists what is left to do in each store's dashboard. Nothing
 	/// reaches users without `--submit`.
 	Publish(crate::publish::PublishArgs),
-	/// Prints the leptoskit skill for coding agents, or installs it with
-	/// `install`. The skill matches this CLI's version.
+	/// Reads or installs the offline-embedded leptoskit agent skill (`list`,
+	/// `show <topic>`, `install`, or full dump with no subcommand).
 	Skill(crate::skill::SkillArgs),
 	/// Describes the published RPC and generates clients for it.
 	Rpc {
@@ -861,7 +881,7 @@ pub fn main() {
 		&& let Some(root) = std::env::current_dir().ok()
 		&& let Some(plugins) = crate::plugin_command::help_section(&root)
 	{
-		command = command.after_help(plugins);
+		command = command.after_help(format!("{ROOT_AFTER_HELP}\n\n{plugins}"));
 	}
 	let cli = Cli::from_arg_matches(&command.get_matches()).expect("clap derive matches");
 	if cli

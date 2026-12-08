@@ -1,3 +1,12 @@
+//! <!-- {=cloudWorkerSummary|trim|linePrefix:"//! ":true} -->
+//!
+//! `LeptosKit` Cloud execution worker (`leptoskit-cloud-worker`) supporting the `build`
+//! role (with the built-in `build-app` OCI builder and optional store publishing) and the
+//! `cluster` role (Kubernetes rollouts, shared Postgres provisioning, periodic status and
+//! runtime log reporting, and `--reconcile-on-start` recovery).
+//!
+//! <!-- {/cloudWorkerSummary} -->
+//!
 //! The worker of a cloud: the program that does what a control plane asks.
 //!
 //! A worker pairs with a control plane once, with a one-use code an

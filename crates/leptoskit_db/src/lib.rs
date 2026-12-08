@@ -1,8 +1,7 @@
 //! <!-- {=dbSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! It gives shared code a typed database without hand-written SQL; `leptoskit
-//! db` diffs the schema and writes migrations. Auth and IDP build their schema
-//! packs on it.
+//! It gives shared code a typed database without hand-written SQL; `leptoskit db` diffs the
+//! schema and writes migrations. Auth and IDP build their schema packs on it.
 //!
 //! <!-- {/dbSummary} -->
 //!

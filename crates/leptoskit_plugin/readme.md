@@ -46,7 +46,7 @@ Two kinds of plugins ride the same `leptoskit.toml` declaration:
 
 <!-- {=pluginSummary} -->
 
-A plugin crate implements `LeptoskitPlugin` and is declared in `leptoskit.toml`; leptos plugins are forwarded to the app build as cargo features. Runtime native plugins use the bridge instead; this is the build-time half.
+Build-time plugin contract (`LeptoskitPlugin`) declared in `leptoskit.toml` for build hooks, code generators (such as file routes), and optional Cargo feature forwarding. Runtime device plugins use `leptoskit_bridge` instead.
 
 <!-- {/pluginSummary} -->
 

@@ -8,7 +8,7 @@ Only your app's server sends. Add the crate and call `send` with `call_as_app`, 
 
 ```toml
 [dependencies]
-leptoskit_notifications = "0.3"
+leptoskit_notifications = "0.4"
 ```
 
 ```rust
@@ -213,7 +213,7 @@ A few things to know when you read the numbers:
 
 A report also says what the send was and how its pushes went:
 
-- `spec`: the send as you made it, so a screen can show the message or start a new send from it. A send made before the service kept a history may have none.
+- `spec`: the send as you made it, so a screen can show the message or start a new send from it.
 - `target`: who it went to, as a `TargetSummary`. `kind` is `recipients`, `topic`, `condition`, or `everyone`. `text` is the topic or the condition. For a recipients send there is no text, only `recipients`, the number of people listed: the list itself is not kept.
 - `push`: one `PushCounts` per platform the send pushed on, with how many pushes are `enqueued`, `retrying`, `accepted`, `rejected`, and `skipped`, and `reasons`, which says why the rejected and skipped ones ended (`unregistered`, `oversized`, and so on).
 - `reads_by_hour`: how many rows were read in each UTC hour, oldest first, for the first 168 hours (a week) in which any was read.
@@ -243,9 +243,8 @@ for sent in &page.items {
 
 Each `SendEntry` carries the send's key (pass it to `send_report` for the rest), when it was made, its state, label, category, title, kind, target summary, schedule (`visible_at`, `local_time`, `expires_at`), and the three counts `send_status` answers. Pass the page's `end` as the next call's `after` to read on. A page holds at most 100 sends. `SendFilter::all()` lists everything, and `in_state` keeps one state.
 
-Three things to know:
+Two things to know:
 
-- **The list starts when you upgrade.** Sends made by an earlier version of the service have a report but are not listed.
 - **A send leaves the list when its record is deleted.** That is the [send record's retention](privacy-and-retention.md#how-long-things-are-kept), 90 days by default and longer while any of its rows are stored.
 - **A condition is shown as written.** If you put personal values into a condition, anyone who can see this list sees them.
 

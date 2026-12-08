@@ -1,8 +1,8 @@
 //! <!-- {=testing_librarySummary|trim|linePrefix:"//! ":true} -->
 //!
-//! It mounts through the web renderer and shares finders with
-//! `leptoskit_testing`, so a team can test the browser build with the same
-//! vocabulary it uses for native widget tests.
+//! It mounts through the web renderer and shares finders with `leptoskit_testing`, so a
+//! team can test the browser build with the same vocabulary it uses for native widget
+//! tests.
 //!
 //! <!-- {/testing_librarySummary} -->
 //!

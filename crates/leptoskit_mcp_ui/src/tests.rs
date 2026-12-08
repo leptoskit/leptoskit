@@ -69,6 +69,8 @@ fn has_text(tester: &WidgetTester, text: &str) -> bool {
 fn connect_ai_renders_extensible_providers_copies_endpoint_and_expands_steps() {
 	let copied = Arc::new(Mutex::new(Vec::<String>::new()));
 	let copied_ref = Arc::clone(&copied);
+	let opened = Arc::new(Mutex::new(Vec::<String>::new()));
+	let opened_ref = Arc::clone(&opened);
 
 	let meta: ConnectMetadata = serde_json::from_value(json!({
 		"name": "openbudget",
@@ -89,6 +91,7 @@ fn connect_ai_renders_extensible_providers_copies_endpoint_and_expands_steps() {
 		move |cache| cache.set_query_data(&connect_metadata(), (), meta),
 		move || {
 			let copied_cb = Arc::clone(&copied_ref);
+			let opened_cb = Arc::clone(&opened_ref);
 			ConnectAi::new()
 				.customize_providers(|registry| {
 					registry
@@ -101,6 +104,7 @@ fn connect_ai_renders_extensible_providers_copies_endpoint_and_expands_steps() {
 						.order(&["acme", "claude", "muse"]);
 				})
 				.on_copy(move |text| copied_cb.lock().unwrap().push(text))
+				.on_open_url(move |url| opened_cb.lock().unwrap().push(url))
 				.into_view()
 		},
 	);
@@ -121,6 +125,17 @@ fn connect_ai_renders_extensible_providers_copies_endpoint_and_expands_steps() {
 	assert_eq!(
 		copied.lock().unwrap().as_slice(),
 		&["https://openbudget.fun/mcp"]
+	);
+
+	tester
+		.tap(&Finder::role(NativeKind::Button, "Install in Cursor"))
+		.expect("press Install in Cursor");
+	let opened_urls = opened.lock().unwrap();
+	assert_eq!(opened_urls.len(), 1);
+	assert!(
+		opened_urls[0].starts_with("cursor://anysphere.cursor-mcp/mcp/install?"),
+		"unexpected deeplink: {}",
+		opened_urls[0]
 	);
 
 	tester

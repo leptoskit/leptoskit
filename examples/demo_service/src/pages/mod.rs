@@ -2,7 +2,7 @@
 //! which it serves while a generation builds. The front door, sign-in, and
 //! Notes are `demo_pages`, rendered here and hydrated in the browser.
 //!
-//! The page is a real leptoskit component tree, written as `view!` markup
+//! The page is a real leptoskit component tree, written with builder calls
 //! and rendered by the same web renderer the admin uses, in the admin's
 //! paper, ink, ember, and mint ([`leptoskit_admin::theme_css`]). It carries
 //! nothing about the visitor, needs no script, and is `no-store`, which the

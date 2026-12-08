@@ -6,7 +6,7 @@ The admin is a separate app with its own address, such as `admin.notes.example`.
 
 ## What's inside
 
-- **Infrastructure** shows what's serving, the changes waiting in `leptoskit.toml`, releases, operations, health, backups, and the configuration. Plan, apply, deploy, first release, maintenance, roll back, health checks, and backup verification each ask you to confirm, run on the [deployment service](28-deployment-service.md)'s worker, and are recorded under your name. The page follows each one live, and the work carries on if you close the tab.
+- **Infrastructure** shows what's serving, the changes waiting in `leptoskit.toml`, releases, operations, health, backups, and the configuration. Plan, apply, deploy, first release, maintenance, roll back, health checks, and backup verification each ask you to confirm, run on the admin's built-in deployment worker, and are recorded under your name. The page follows each one live, and the work carries on if you close the tab.
 - **Analytics** reads your site's [product analytics](40-product-analytics.md): the web overview, trends, funnels, retention, people, a live event tail, and saved insights on dashboards. Before it's connected, it shows how to connect it rather than empty charts.
 - **Messaging** reads your site's [notifications](notifications/readme.md): how many people a send can reach, who has a device for push, what was sent and how much of it was read, each send's results, and what an audience can be built from. Before it's connected, it says what to set.
 - **Users** looks people up in your site's accounts and helps them: see how they sign in, their devices and what happened lately; disable an account with a reason, enable it, unlock it, reset its two-step verification, sign it out everywhere, delete it, or sign in as its owner to see what they see. **Organizations** does the same for your site's organizations. Both act as you, through your site's [operators](23-sign-in.md#operators), so they need the `operate` scope (below).
@@ -20,12 +20,12 @@ Your site decides. It gives some accounts the `admin` role with a `Roles` hook, 
 
 ```rust
 impl auth::Roles for User {
-    async fn roles(db: &Db, account: Id<Account>) -> auth::Result<Vec<String>> {
-        match User::find(db, account).await? {
-            Some(user) if user.admin => Ok(vec!["admin".into()]),
-            _ => Ok(Vec::new()),
-        }
-    }
+	async fn roles(db: &Db, account: Id<Account>) -> auth::Result<Vec<String>> {
+		match User::find(db, account).await? {
+			Some(user) if user.admin => Ok(vec!["admin".into()]),
+			_ => Ok(Vec::new()),
+		}
+	}
 }
 ```
 
@@ -56,11 +56,11 @@ That installs `leptoskit-admin`, with its pages' browser half built in. `lk admi
 
 ## Start the admin
 
-Run it on the same trusted machine as your [deployment service](28-deployment-service.md), with its three secrets in the environment:
+Run it on your trusted deployment host alongside your [self-hosted infrastructure](24-deploying.md), with its three secrets in the environment:
 
 - `LEPTOSKIT_ADMIN_CLIENT_SECRET`: the secret your site just issued.
 - `LEPTOSKIT_ADMIN_KEYS`: the admin's own session keys, in the same `id:key` form as `AUTH_ENCRYPTION_KEYS`.
-- `LEPTOSKIT_CONTROL_KEY`: the deployment service's owner credential.
+- `LEPTOSKIT_CONTROL_KEY`: the admin control service's owner credential.
 
 ```sh
 lk admin serve --project /srv/notes \
@@ -69,7 +69,7 @@ lk admin serve --project /srv/notes \
   --client-id <client id>
 ```
 
-Repeat `--project` for each repository. The admin listens on `127.0.0.1:4801`; put your TLS proxy or Cloudflare Tunnel in front of it, at the address `--url` names. It runs the deployment service and its worker inside itself, so stop `lk console serve` for those repositories first. Its database and the deployment journal live in `~/.local/share/leptoskit/console` unless you pass `--data`.
+Repeat `--project` for each repository. The admin listens on `127.0.0.1:4801`; put your TLS proxy or Cloudflare Tunnel in front of it, at the address `--url` names. It runs its own embedded deployment worker, and stores its SQLite database and deployment journal in `~/.local/share/leptoskit/console` unless you pass `--data`.
 
 `--role ops` lets in a different role (repeat it to accept several), `--environment staging` labels a staging admin, and `--app-name Notes` names it in the top bar.
 
@@ -309,27 +309,9 @@ let admin = Admin::builder("Notes")
 axum::serve(listener, admin.router()).await?;
 ```
 
-`service` is the deployment service's `control::Service`. Start its worker as `lk console serve` does, or operations wait in the queue. Add `.analytics(AnalyticsService::new(url, token))` (or `AnalyticsService::from_env()`, which reads the two variables above) to connect analytics, and `.notifications(NotificationsService::new(url, token))` (or `NotificationsService::from_env()`) to connect notifications.
+`service` is the deployment control `control::Service`. Start its background worker alongside the server so queued operations execute. Add `.analytics(AnalyticsService::new(url, token))` (or `AnalyticsService::from_env()`, which reads the two variables above) to connect analytics, and `.notifications(NotificationsService::new(url, token))` (or `NotificationsService::from_env()`) to connect notifications.
 
-The admin's pages run in the browser as Rust compiled to Wasm. A `leptoskit-admin` installed from crates.io has that browser half built in, made from the same pages, so there's nothing to set up. A build from a checkout of leptoskit, and an admin mounted in your own binary, need it built once:
-
-```sh
-cd crates/leptoskit_admin_pages
-leptoskit build --release --platform web --out /var/lib/notes-admin/client
-```
-
-Pass that directory to `lk admin serve --client-dir` (or set `LEPTOSKIT_ADMIN_CLIENT_DIR`), or to the library with `.client_dir("/var/lib/notes-admin/client")`. `.embedded_client()` serves the built-in one instead, when the crate came from crates.io. Without it, those pages render and stay as the server drew them: links work, but the theme switch, the account menu and search don't. So far that is Learn, its lessons, the Glossary, Projects, each operation's page, every project tab except Health, the analytics Library, People, and each person's page. Users and Organizations need it, since their screens read your site from the browser.
-
-## Try it on your machine
-
-The `admin_demo` example runs a site and its admin side by side, with two people: Ada, who is an admin, and Grace, who isn't. From a checkout of leptoskit:
-
-```sh
-cargo run -p admin_demo             # infrastructure, with analytics waiting for events
-cargo run -p admin_demo -- --seed   # and a month of analytics
-```
-
-Open `http://127.0.0.1:4801/_leptoskit/admin` and continue as either of them. The demo runs the real analytics and notifications services inside the main site, at `http://localhost:4800`. The notifications service starts out knowing eight people with a plan, a language, and a country (some with seats or a beta flag), three topics, and Ada's phone with its language and app version, enough to build a sentence clause by clause and watch the meter narrow. Signed in as Ada, **Test on my devices** reaches her phone, since the demo maps her email to her person in the service; its pushes go nowhere, because the demo has no provider credentials. `--seed` also makes a few sends from the server and a draft, a scheduled, and a sent campaign, some of them read, and one person opts out of a category, so every tab and the Audiences page have something on them. Its pages send typed events as you click around, so they show up under **Live**, and `--seed` first sends 30 days of visits, sign-ups, notes, and checkouts through the same ingestion your app's events use. The data lives in your temporary folder and starts fresh each run. The demo's operations are simulated and contact no cloud provider: a plan runs the real generator and compares the result with what it last applied, and every operation says it's a simulation. `cargo run -p admin_demo -- --executor lk` runs the real `lk` commands instead; without provider tokens, plans fail, and the admin shows the failure as it is.
+The admin's pages run in the browser as Rust compiled to Wasm. `leptoskit-admin` ships with its browser bundle embedded (`.embedded_client()`). If you customize or build `leptoskit_admin_pages` separately, pass `--client-dir` (or `LEPTOSKIT_ADMIN_CLIENT_DIR`, or `.client_dir(...)` on the builder) so hydrated interactive controls — theme switch, account menu, search, Users, and Organizations — load alongside the server-rendered HTML.
 
 ## What it doesn't do yet
 
@@ -337,4 +319,4 @@ Open `http://127.0.0.1:4801/_leptoskit/admin` and continue as either of them. Th
 - Analytics has no cohorts, actions, or SQL editor yet; the Workings drawer shows each query's SQL, but you can't edit it.
 - The budget card shows the limit `[infra.budget]` sets, without a cost estimate.
 - The admin manages the repositories passed to it with `--project`; adding one means restarting it.
-- A campaign can be cancelled only while it's scheduled, not once it's sending. There's no warning when you send the same thing to the same audience again soon after. A test only goes to your own devices, even for someone who may send. Groups in a sentence go one level deep; deeper conditions are written by hand. "With a device" is a count of people only when one platform is reached. The proofs, the audience, delivery and review cards, the Workings redrawing as you save, and the pages noting that you opened a notification's Workings or a send's results, aren't checked in a browser test yet. The Workings show the draft as saved, so they catch up with what you type once it saves. The Scheduled and Sent tabs sort the newest 500 campaigns; an attribute's top values are the most held among its first 10. The Notifications lessons look at the newest 50 campaigns, and for a test at the trails of the newest 10.
+- A campaign can be cancelled only while scheduled, not once sending. Groups in an audience sentence go one level deep (deeper conditions are written by hand). The Scheduled and Sent tabs sort the newest 500 campaigns; an attribute's top values reflect the most-held values among its first 10.

@@ -1,3 +1,12 @@
+//! <!-- {=emailSummary|trim|linePrefix:"//! ":true} -->
+//!
+//! Responsive, cross-client transactional HTML email components (`Html`, `Head`, `Preview`,
+//! `Body`, `Container`, `Section`, `Row`, `Column`, `Heading`, `Text`, `Button`, `Link`,
+//! `Img`, `Markdown`, `Badge`, `Callout`) with pixel-based Tailwind utilities and automatic
+//! plain-text fallback rendering.
+//!
+//! <!-- {/emailSummary} -->
+//!
 //! Responsive, cross-client HTML email components and plain-text rendering for
 //! leptoskit.
 //!

@@ -1,3 +1,13 @@
+//! <!-- {=cloudPlatformSummary|trim|linePrefix:"//! ":true} -->
+//!
+//! Operator provisioning tool (`leptoskit-cloud-platform`) for LeptosKit Cloud clusters:
+//! generates inspectable `OpenTofu` JSON, two-phase hardened k3s + `gVisor` node bootstrap
+//! scripts, Kubernetes add-ons (`CloudNativePG`, KEDA, cert-manager, Traefik, Zot,
+//! cloudflared, control plane, and workers), and orchestrates end-to-end installs via
+//! `leptoskit-cloud-platform up`.
+//!
+//! <!-- {/cloudPlatformSummary} -->
+//!
 //! Offline, two-phase platform infrastructure generation.
 
 pub mod addons;

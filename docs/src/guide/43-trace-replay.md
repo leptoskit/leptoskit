@@ -36,7 +36,18 @@ leptoskit debug replay 1750000000000-notes-ios --until 14 --depth 4
 
 Add `--guest <path>` when the guest `.wasm` is not cached in `.leptoskit/traces/guests/`. If the file's SHA-256 digest does not match the trace, `leptoskit debug replay` refuses it and prints both digests. Pass `--json` to any of `traces`, `trace show`, or `replay` for machine-readable output, and `--inputs N` on `trace show` to change how many trailing inputs are printed.
 
-Coding agents connected to `leptoskit mcp` have the same loop through `trace_list`, `trace_show`, `trace_replay`, and `trace_inspect`.
+Coding agents connected to `lk mcp serve` or `lk mcp http` have the same offline replay workflow:
+
+<!-- {=mcpTraceTools} -->
+
+| Tool            | CLI equivalent                           | What it does                                                                                                                |
+| --------------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `trace_list`    | `lk debug traces`                        | Lists recorded `.lktrace` crash and session files with target, timestamp, and error summary                                 |
+| `trace_show`    | `lk debug trace show <trace>`            | Shows trace metadata, outcome, observation counts, and trailing inputs in plain words                                       |
+| `trace_replay`  | `lk debug replay <trace>`                | Deterministically replays a sealed `.lktrace` against a Wasm guest and reports `Reproduced`, `Diverged`, or `NotReproduced` |
+| `trace_inspect` | `lk debug replay <trace> --until <step>` | Replays up to before a tape step and prints the committed element tree at that moment                                       |
+
+<!-- {/mcpTraceTools} -->
 
 ## Platform coverage
 

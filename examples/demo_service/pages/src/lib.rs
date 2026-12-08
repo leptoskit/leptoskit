@@ -1,7 +1,7 @@
 //! The public demo's pages: the front door, sign-in with its demo inbox,
 //! and Notes' notebook with the account menu.
 //!
-//! Every page is a leptoskit component tree written as `view!` markup. The
+//! Every page is a leptoskit component tree written with builder calls. The
 //! demo service renders it on the server, in the admin's paper, ink, ember,
 //! and mint, and the browser hydrates the same tree compiled to Wasm: the
 //! countdown, the drawers, the new-day dialog, and every request a page

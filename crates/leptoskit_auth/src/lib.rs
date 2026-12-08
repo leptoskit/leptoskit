@@ -1,8 +1,8 @@
 //! <!-- {=authSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! It owns the server-side session and the shared client, and uses the passkey
-//! and web-auth plugins for native sign-in. `leptoskit_idp` turns the same
-//! accounts into an OIDC provider.
+//! It owns the server-side session and the shared client, and uses the passkey and web-auth
+//! plugins for native sign-in. `leptoskit_idp` turns the same accounts into an OIDC
+//! provider.
 //!
 //! <!-- {/authSummary} -->
 //!

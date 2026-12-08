@@ -1,10 +1,10 @@
 //! <!-- {=logSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! It sends leptoskit's own records to the platform's log: logcat on Android,
-//! the unified log (`os_log`) on iOS and macOS, standard error on Linux and
-//! Windows, and the console in a browser. The runtime installs it when an app
-//! starts, with a panic hook, so a failure on a device says which plugin, call,
-//! node, and payload it was about. Nothing leaves the device.
+//! It sends leptoskit's own records to the platform's log: logcat on Android, the unified
+//! log (`os_log`) on iOS and macOS, standard error on Linux and Windows, and the console in
+//! a browser. The runtime installs it when an app starts, with a panic hook, so a failure
+//! on a device says which plugin, call, node, and payload it was about. Nothing leaves the
+//! device.
 //!
 //! <!-- {/logSummary} -->
 //!

@@ -2,8 +2,6 @@
 
 You want to tell someone something after they have left the screen: an invoice was paid, a ride is arriving, someone replied. The usual route hands your users and your sending patterns to a third-party push platform. leptoskit has a notifications **service** you add with one table in `leptoskit.toml`. It is a small program with its own database that runs beside your app's server. It stores one durable notification per recipient, serves each person their own inbox, and, once you configure a push transport, sends the same notification to the devices that person enrolled over APNs, FCM, and Web Push, with your app's own credentials.
 
-This chapter covers the whole service. If you are moving an app off Firebase Cloud Messaging, start with [Coming from Firebase](coming-from-firebase.md).
-
 ## How it fits together
 
 Five words carry the rest of the chapter:
@@ -40,7 +38,7 @@ Name it in your app's `leptoskit.toml`:
 ```toml
 [services.notifications]
 crate = "leptoskit_notifications"
-version = "0.3"
+version = "0.4"
 trust = "first-party"
 ```
 
@@ -51,7 +49,7 @@ The `trust` line matters because of what it defaults to: a `package` in your wor
 ```toml
 [services.notifications]
 crate = "leptoskit_notifications"
-version = "0.3"
+version = "0.4"
 trust = "first-party"
 forward_identity = true
 ```
@@ -66,7 +64,7 @@ Three steps take you from nothing to a notification on a screen. Each has its ow
 
 ```toml
 [dependencies]
-leptoskit_notifications = "0.3"
+leptoskit_notifications = "0.4"
 ```
 
 ```rust
@@ -75,15 +73,15 @@ use leptoskit_notifications::SendTarget;
 use leptoskit_rpc::client::call_as_app;
 
 let sent = call_as_app(leptoskit_notifications::Send {
-    idempotency_key: format!("invoice-paid-{invoice_id}"),
-    spec: SendSpec {
-        category: "billing".into(),
-        title: "Invoice paid".into(),
-        body: format!("Invoice #{invoice_id} is settled. Thank you!"),
-        ..SendSpec::default()
-    },
-    target: SendTarget::Recipients(vec![alice_id]),
-    validate_only: false,
+	idempotency_key: format!("invoice-paid-{invoice_id}"),
+	spec: SendSpec {
+		category: "billing".into(),
+		title: "Invoice paid".into(),
+		body: format!("Invoice #{invoice_id} is settled. Thank you!"),
+		..SendSpec::default()
+	},
+	target: SendTarget::Recipients(vec![alice_id]),
+	validate_only: false,
 })
 .await?;
 ```
@@ -98,22 +96,21 @@ use leptoskit_notifications::InboxShow;
 use leptoskit_rpc::use_live_paginated;
 
 #[component]
-pub fn InboxScreen() -> impl IntoView {
-    let inbox = use_live_paginated(
-        move |page| leptoskit_notifications::Inbox { page, show: InboxShow::Active },
-        20,
-    );
-    let list = move || {
-        let rows = inbox
-            .items()
-            .into_iter()
-            .map(|item| Text(item.title))
-            .collect::<Fragment>();
+pub fn InboxScreen() -> Element {
+	let inbox = use_live_paginated(
+		move |page| leptoskit_notifications::Inbox {
+			page,
+			show: InboxShow::Active,
+		},
+		20,
+	);
+	let rows = inbox
+		.items()
+		.into_iter()
+		.map(|item| Text(item.title))
+		.collect::<Vec<_>>();
 
-        View().children(Fragment::new().with(rows))
-    };
-
-    ScrollView().children(Fragment::new().with(list))
+	ScrollView().child(View().class("gap-2").children(rows))
 }
 ```
 
@@ -131,19 +128,18 @@ Nothing so far shows a banner on a device whose app is closed. That is push, and
 
 ## The pages in this chapter
 
-| Page                                                   | What it answers                                                                                 |
-| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
-| [Sending](sending.md)                                  | Sends, idempotency, schedules, cancel, repeating sends, progress, dry runs, reports, send list  |
-| [The inbox](inbox.md)                                  | Reading the inbox, the unread badge, read and dismissed state, categories, local banners        |
-| [Audiences](audiences.md)                              | Topics, conditions, attributes, segments, everyone, device targeting, local time, the catalogue |
-| [Shaping messages](shaping-messages.md)                | Options per platform, silent data messages, badges, translated variants, payload size, previews |
-| [Push setup](push-setup.md)                            | Transport credentials, and enrolling browsers, iOS, Android, and macOS devices                  |
-| [Receiving on the device](receiving.md)                | Taps, arrivals while the app is open, data messages, and recording an open                      |
-| [Delivery and troubleshooting](troubleshooting.md)     | What a send does, testing on a device, every reason code and error, and what to do about each   |
-| [Campaigns](campaigns.md)                              | Drafts a person writes, tests, schedules, and launches                                          |
-| [Privacy and data retention](privacy-and-retention.md) | What is stored, for how long, and how to erase a person                                         |
-| [Coming from Firebase](coming-from-firebase.md)        | Concept mapping, a migration in steps, and what is not there yet                                |
-| [Reference](reference.md)                              | Every operation and who may call it, limits, variables, features, deploying and upgrading       |
+| Page                                                   | What it answers                                                                                   |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| [Sending](sending.md)                                  | Sends, idempotency, schedules, cancel, repeating sends, progress, dry runs, reports, send list    |
+| [The inbox](inbox.md)                                  | Reading the inbox, the unread badge, read and dismissed state, categories, local banners          |
+| [Audiences](audiences.md)                              | Topics, conditions, attributes, segments, everyone, device targeting, local time, the catalogue   |
+| [Shaping messages](shaping-messages.md)                | Options per platform, silent data messages, badges, translated variants, payload size, previews   |
+| [Push setup](push-setup.md)                            | Transport credentials, bulk token import, and enrolling browsers, iOS, Android, and macOS devices |
+| [Receiving on the device](receiving.md)                | Taps, arrivals while the app is open, data messages, and recording an open                        |
+| [Delivery and troubleshooting](troubleshooting.md)     | What a send does, testing on a device, every reason code and error, and what to do about each     |
+| [Campaigns](campaigns.md)                              | Drafts a person writes, tests, schedules, and launches                                            |
+| [Privacy and data retention](privacy-and-retention.md) | What is stored, for how long, and how to erase a person                                           |
+| [Reference](reference.md)                              | Every operation and who may call it, limits, variables, features, deploying                       |
 
 ## What it doesn't do yet
 
@@ -155,5 +151,3 @@ Nothing so far shows a banner on a device whose app is closed. That is push, and
 - **Translations are yours to write.** [Variants](shaping-messages.md#say-it-in-each-persons-language) pick the right text for each person, but the service does not translate anything, and it has no localization keys that a device resolves from its own string tables.
 - **Person attributes are the app's own statements.** Segments read what your server set — plan, country, spend. Attributes are set in batches by the app's server only; a person cannot describe themselves into an audience.
 - **Device details are what the device reports.** The platform, locale, time zone, and app version are taken as each client sends them, checked for shape and never verified, and a device's time zone is not checked against a time zone database when it enrolls (a [local-time send](audiences.md#send-at-each-persons-local-time) skips one it does not know). There is no OS version or device model, `'apns'` doesn't tell an iPhone from a Mac, and a web app has a version only if you pass one. Windows and Linux devices can't enroll, so device conditions never reach them.
-
-The [Coming from Firebase](coming-from-firebase.md#what-is-not-there-yet) page has a longer list, written for apps that use Firebase Cloud Messaging today.
