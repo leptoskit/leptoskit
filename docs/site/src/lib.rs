@@ -38,7 +38,6 @@ pub fn site(root: impl Into<PathBuf>) -> Site {
 		.url(URL)
 		.repository(REPOSITORY)
 		.edit_url(format!("{REPOSITORY}/edit/main/docs/src/{{path}}"))
-		.logo("assets/logo-light.svg", "assets/logo-dark.svg")
 		.favicon("assets/mark.svg")
 		.social_image("https://f002.backblazeb2.com/file/leptoskit/docs/social.png")
 		.stylesheet("theme/leptoskit.css")

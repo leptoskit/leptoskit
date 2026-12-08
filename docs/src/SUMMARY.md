@@ -2,18 +2,20 @@
 
 [Introduction](readme.md)
 
-[Examples](examples.md)
-
 # Start Here
 
 - [Installation](guide/01-installation.md)
 - [Creating a project](guide/02-creating.md)
 - [Configuration](guide/03-configuration.md)
 - [Building and serving](guide/04-building.md)
+- [Examples](examples.md)
+
+# Project Structure
+
 - [Several targets in one application](guide/34-application-targets.md)
 - [Applications in one workspace](guide/33-workspaces.md)
 
-# UI & Components
+# Building UI
 
 - [Shared components and Tailwind](guide/07-shared-components.md)
 - [Component library](components/readme.md)
@@ -34,11 +36,14 @@
 - [Images and other assets](guide/36-assets.md)
 - [Fonts](guide/42-fonts.md)
 - [Localization](guide/19-localization.md)
+- [Foldable phones](guide/21-foldable-phones.md)
+
+# Media & Immersive
+
 - [Rive animations](guide/20-rive.md)
 - [Playing sound](guide/34-audio.md)
 - [3D scenes](guide/33-3d-scenes.md)
 - [Game engine](guide/39-game-engine.md)
-- [Foldable phones](guide/21-foldable-phones.md)
 - [Augmented reality on phones](guide/34-augmented-reality.md)
 - [VR and AR on headsets](guide/35-headsets.md)
 
@@ -123,30 +128,31 @@
 # Platforms
 
 - [Overview](platforms/readme.md)
-  - [Code reuse](platforms/code-reuse.md)
-  - [Platform-specific features](platforms/platform-specific.md)
-  - [Web](platforms/web.md)
-  - [iOS](platforms/ios.md)
-  - [Android](platforms/android.md)
-  - [macOS](platforms/macos.md)
-  - [Windows and Linux](platforms/windows-linux.md)
-  - [Terminal](platforms/tui.md)
-  - [Browser extensions](platforms/extension.md)
-  - [HarmonyOS](platforms/harmonyos.md)
-  - [Watch UIs](platforms/watch.md)
+- [Web](platforms/web.md)
+- [iOS](platforms/ios.md)
+- [Android](platforms/android.md)
+- [macOS](platforms/macos.md)
+- [Windows and Linux](platforms/windows-linux.md)
+- [Terminal](platforms/tui.md)
+- [Browser extensions](platforms/extension.md)
+- [HarmonyOS](platforms/harmonyos.md)
+- [Watch UIs](platforms/watch.md)
   - [Wear OS](platforms/wearos.md)
   - [watchOS](platforms/watchos.md)
-  - [Meta Quest](platforms/quest.md)
+- [Meta Quest](platforms/quest.md)
   - [Meta Horizon extension](platforms/horizon.md)
   - [Meta Quest / Oculus extension](platforms/oculus.md)
-  - [Host projects](platforms/host-projects.md)
-  - [Runtime plugins](platforms/plugins.md)
-  - [Plugin support matrix](platforms/plugin-inventory.md)
+- [Code reuse across platforms](platforms/code-reuse.md)
+  - [Platform-specific features](platforms/platform-specific.md)
   - [Desktop windowing & Electron concepts](platforms/electron.md)
+- [Host projects](platforms/host-projects.md)
+- [Runtime plugins](platforms/plugins.md)
+  - [Plugin support matrix](platforms/plugin-inventory.md)
 
 # Reference
 
 - [Component catalog](reference/components.md)
+- [The crates](reference/crates.md)
 - [`#[component]`, `#[derive(Props)]`, and `#[slot]`](reference/view.md)
 - [CSS and Tailwind coverage](reference/css-coverage.md)
 - [Configuration schema](reference/schemas.md)

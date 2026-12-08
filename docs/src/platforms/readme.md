@@ -92,3 +92,12 @@ Your screens run as WebAssembly inside a small interpreter that ships in the app
 - [Terminal](tui.md): the same screens in an interactive terminal, for long-lived apps.
 - [Host projects](host-projects.md): the platform folders in your project, their requirements, and plugin registration.
 - [Runtime plugins](plugins.md) and the [plugin support matrix](plugin-inventory.md): operating-system services such as the clipboard, location, and notifications.
+
+## Cross-cutting notes
+
+- **Styling & CSS:** Shared utilities cover flexbox, CSS Grid, spacing, borders, colors, `var(--token)` theme variables, `[theme.fonts]` (on web, iOS, Android, and macOS), and transforms/animations (on web, iOS, Android, and macOS). CSS shadows, gradients, and filters are not in the shared compiler yet—see [CSS coverage](../reference/css-coverage.md).
+- **Native images & media:** Native `Image` loads bundled [`asset://`](../guide/36-assets.md) files and local files (not remote URLs). `Video`, `Camera`, `Map`, and `LivePhoto` surfaces work on Apple/Android (and web for `Video`/`Camera`); Windows, Linux, and HarmonyOS return `Unavailable`.
+- **Native plugins & storage budgets:** Filesystem, SQLite, and secure-store plugins enforce aggregate storage quotas alongside per-operation limits; see [storage and networking](plugin-inventory.md#storage-and-networking). Unwired mobile frameworks (StoreKit 2 / Play Billing, Apple/Google Pay, CallKit, VisionKit/ML Kit scanners, live App Attest / Play Integrity) require host-supplied native plugins today.
+- **DevTools & overlays:** Web and generated macOS, iOS, and Android apps report live trees, element picking, and screenshots to [DevTools](../guide/26-devtools.md) and `lk mcp`; Windows, Linux, terminal, and HarmonyOS do not report yet. `Modal` and `Popover` work on every platform; `leptoskit_aria`'s `ComboBox` keyboard navigation is full on web and terminal and click/type-only on native.
+- **LeptosKit Cloud:** `lk cloud launch`, `lk deploy`, `lk cloud status`, `lk cloud logs`, `lk cloud estimate`, secrets, domains, usage, and the `lk mcp` cloud tools are wired end to end; live cluster acceptance runs, dedicated Postgres tiers (`s`/`m`/`l`), cluster-worker dump/restore, and automatic bucket provisioning remain open. See [LeptosKit Cloud](../guide/41-leptoskit-cloud.md).
+- **Server framework:** Axum is the supported web server.

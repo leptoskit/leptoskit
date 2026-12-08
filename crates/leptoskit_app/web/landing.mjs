@@ -3,8 +3,9 @@
 // Without JavaScript the static example stays readable.
 
 // Live example --------------------------------------------------------------
-// It loads the real LeptosKit Wasm client when the example comes near the
-// viewport or receives focus, so the first paint never waits for it.
+// It loads the real LeptosKit Wasm client well before the example scrolls
+// into view (about two screens ahead) or when it receives focus, so the
+// first paint never waits for it and the button is ready on arrival.
 const demo = document.getElementById("live-demo");
 let client;
 
@@ -21,7 +22,7 @@ if (demo) {
 				loader.disconnect();
 				loadDemo().catch(() => {});
 			}
-		}, { rootMargin: "250px" });
+		}, { rootMargin: "1600px 0px" });
 		loader.observe(demo);
 	} else {
 		loadDemo().catch(() => {});

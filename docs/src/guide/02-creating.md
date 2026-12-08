@@ -1,12 +1,19 @@
 # Creating a project
 
-`leptoskit new` creates one app that runs in the browser and as a native app on iOS, Android, macOS, Windows, and Linux. You write the screens once; each platform draws them with its own widgets. The starter uses server-side rendering (`app.render = "ssr"`), turns on the file router (`[[plugins]] name = "router"`), writes builder-mode `[lint]` to match the starter screens, and pins a `rust-toolchain.toml` so the `edition = "2024"` workspace builds even when rustup's default toolchain is older.
+`leptoskit new` creates one app that runs in the browser and as a native app on iOS, Android, macOS, Windows, and Linux. You write the screens once; each platform draws them with its own widgets.
 
 ```bash
 leptoskit new water
 cd water
 leptoskit dev
 ```
+
+The starter comes set up to:
+
+- render each page on the server first (`app.render = "ssr"`);
+- turn files under `src/routes/` into screens (the `router` plugin);
+- lint for the builder style its screens are written in (`[lint]`);
+- build with a pinned toolchain (`rust-toolchain.toml`), so its `edition = "2024"` workspace builds even when rustup's default toolchain is older.
 
 `leptoskit dev` builds the app, starts a server at `http://127.0.0.1:3000`, and rebuilds when you save. Open that address and you get the starter: a home screen with an **Add one** button, a Kit tab of the shared controls, and a Platforms tab. The server renders the page as HTML first, and the browser then takes it over, so the button works. The same screens are what every native app shows: `dev` also opens them in the iOS Simulator, on an Android emulator, and as a desktop app, on every platform this machine can run, and updates them all when you save. It also prints a QR code. The LeptosKit app on a phone, in `examples/dev_client`, scans that code and runs the same guest. [Building and serving](04-building.md#leptoskit-dev) lists what runs where.
 

@@ -246,7 +246,8 @@ fn indexes_the_names_a_table_lists() {
 	let components = Components::new();
 	let document = Document::parse(
 		"# Forms\n\n## Controls\n\n| Component | Web |\n| --- | --- |\n| `Button(label)` | \
-		 `<button>` |\n| `TextInput<T>` | `<input>` |\n| `.on_press()` | none |\n| plain | text |\n",
+		 `<button>` |\n| `TextInput<T>` | `<input>` |\n| `.on_press()` | none |\n| plain | text |\n| \
+		 `leptoskit_platform_harmonyos new` | command |\n| `.on_change(Fn(&str))` | method |\n",
 	)
 	.unwrap();
 	let rendered = Renderer::new(&components).render(&document).unwrap();
@@ -260,7 +261,17 @@ fn indexes_the_names_a_table_lists() {
 
 	let html = rendered.view.to_html_string();
 	assert!(
-		html.contains("<td data-label=\"Component\"><code>Button(label)</code></td>"),
+		html.contains("<td data-label=\"Component\"><code>Button<wbr>(label)</code></td>"),
+		"a table's code may break before its parentheses: {html}"
+	);
+	assert!(
+		html.contains(
+			"<code data-long data-words>leptoskit_<wbr>platform_<wbr>harmonyos new</code>"
+		),
+		"{html}"
+	);
+	assert!(
+		html.contains("<code>.on_change<wbr>(Fn<wbr>(&amp;str))</code>"),
 		"{html}"
 	);
 }

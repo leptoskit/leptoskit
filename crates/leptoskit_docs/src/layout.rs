@@ -16,7 +16,7 @@ use crate::summary::Chapter;
 
 const FONTS: &str = "https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Instrument+Sans:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500&display=swap";
 
-const MENU_ICON: &str = r#"<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>"#;
+const MENU_ICON: &str = r#"<svg class="lk-menu-open" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><svg class="lk-menu-close" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>"#;
 const SEARCH_ICON: &str = r#"<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="m16 16 4 4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>"#;
 const THEME_ICON: &str = r#"<svg class="lk-sun" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><svg class="lk-moon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>"#;
 const REPOSITORY_ICON: &str = r#"<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.9-.62.07-.6.07-.6 1 .07 1.53 1.03 1.53 1.03.9 1.52 2.34 1.08 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.64 0 0 .84-.27 2.75 1.02a9.6 9.6 0 0 1 5 0c1.91-1.3 2.75-1.02 2.75-1.02.55 1.37.2 2.39.1 2.64.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.68-4.57 4.93.36.31.68.92.68 1.85v2.75c0 .27.18.58.69.48A10 10 0 0 0 12 2Z"/></svg>"#;
@@ -84,7 +84,7 @@ pub(crate) fn page(page: Page<'_>) -> String {
 					html::div()
 						.class("lk-layout")
 						.child(
-							html::aside().id("lk-sidebar").class("lk-sidebar").child(
+							html::div().id("lk-sidebar").class("lk-sidebar").child(
 								html::nav()
 									.attr("aria-label", "Chapters")
 									.child(navigation(summary, output, &root)),
@@ -157,6 +157,13 @@ fn head(
 				.attr("content", "width=device-width, initial-scale=1"),
 		)
 		.child(html::title().text(document_title.clone()))
+		// The header's buttons and the sidebar's toggles come with the page so
+		// nothing moves when the script runs; without a script they would do
+		// nothing, so they hide and every branch of the sidebar opens.
+		.child(html::noscript().raw_html(RawHtml::trusted(
+			"<style>.lk-search-button,.lk-theme,.lk-nav-toggle{display:none}\
+			 .lk-sidebar ul[hidden]{display:block}</style>",
+		)))
 		.child(
 			html::meta()
 				.attr("name", "description")
@@ -291,7 +298,6 @@ fn header(site: &Site, root: &str) -> HtmlElement {
 						.attr("aria-label", "Search the docs")
 						.attr("aria-keyshortcuts", "/ Control+K Meta+K")
 						.attr("aria-haspopup", "dialog")
-						.bool_attr("hidden", true)
 						.class("lk-search-button")
 						.child(
 							html::span()
@@ -312,7 +318,6 @@ fn header(site: &Site, root: &str) -> HtmlElement {
 						.attr("type", "button")
 						.attr("aria-label", "Switch between light and dark")
 						.attr("data-lk-theme", "")
-						.bool_attr("hidden", true)
 						.class("lk-icon-button lk-theme")
 						.raw_html(RawHtml::trusted(THEME_ICON)),
 				),
@@ -582,16 +587,43 @@ fn nav_chapter(chapter: &Chapter, current: &str, root: &str) -> HtmlElement {
 		None => html::span().class("lk-nav-draft").text(&chapter.title),
 	};
 
-	let children = (!chapter.children.is_empty()).then(|| {
-		html::ul().children(
-			chapter
-				.children
-				.iter()
-				.map(|child| nav_chapter(child, current, root)),
-		)
-	});
+	if chapter.children.is_empty() {
+		return html::li().child(link);
+	}
 
-	html::li().child(link).child_opt(children)
+	// A branch opens on the current chapter's path and is closed elsewhere,
+	// as the page arrives, so the sidebar never jumps when the script runs.
+	let open = holds(chapter, current);
+	let children = html::ul().bool_attr("hidden", !open).children(
+		chapter
+			.children
+			.iter()
+			.map(|child| nav_chapter(child, current, root)),
+	);
+	let toggle = html::button()
+		.attr("type", "button")
+		.class("lk-nav-toggle")
+		.attr("aria-expanded", open.to_string())
+		.attr("aria-label", format!("Toggle {}", chapter.title))
+		.raw_html(RawHtml::trusted(
+			"<svg viewBox=\"0 0 16 16\" width=\"12\" height=\"12\" aria-hidden=\"true\"><path d=\"M5.5 \
+			 3.5 10.5 8l-5 4.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" \
+			 stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>",
+		));
+
+	html::li()
+		.child(html::div().class("lk-nav-row").child(link).child(toggle))
+		.child(children)
+}
+
+/// Whether `chapter` is the page at `current` or holds it among its
+/// descendants.
+fn holds(chapter: &Chapter, current: &str) -> bool {
+	chapter
+		.path
+		.as_ref()
+		.is_some_and(|source| output_path(source) == current)
+		|| chapter.children.iter().any(|child| holds(child, current))
 }
 
 /// The page's second- and third-level headings as list items, when there are
@@ -619,7 +651,7 @@ fn contents_items(headings: &[Heading]) -> Option<Vec<HtmlElement>> {
 /// "On this page" beside the article on a wide screen.
 fn contents(headings: &[Heading]) -> Option<HtmlElement> {
 	contents_items(headings).map(|items| {
-		html::aside().class("lk-toc").child(
+		html::div().class("lk-toc").child(
 			html::nav()
 				.attr("aria-label", "On this page")
 				.child(html::p().class("lk-toc-title").text("On this page"))
@@ -628,13 +660,26 @@ fn contents(headings: &[Heading]) -> Option<HtmlElement> {
 	})
 }
 
-/// "On this page" as a box that opens above the article, for screens too
-/// narrow for the column beside it.
+/// "On this page" as a box that opens above the article and stays under the
+/// header as the page scrolls, for screens too narrow for the column beside
+/// it. Its summary names the section being read once the script runs.
 fn contents_mobile(headings: &[Heading]) -> Option<HtmlElement> {
 	contents_items(headings).map(|items| {
 		html::details()
 			.class("lk-toc-mobile")
-			.child(html::summary().text("On this page"))
+			.child(
+				html::summary()
+					.child(
+						html::span()
+							.class("lk-toc-mobile-title")
+							.text("On this page"),
+					)
+					.child(
+						html::span()
+							.class("lk-toc-mobile-current")
+							.attr("data-lk-toc-current", ""),
+					),
+			)
 			.child(
 				html::nav()
 					.attr("aria-label", "On this page")

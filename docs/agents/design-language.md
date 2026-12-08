@@ -64,7 +64,7 @@ Two drawn faces, each served as a preloaded Latin subset with `font-display: swa
 - **Skribble Noto Sketch** (`--sk-font`) for display, headings, body, buttons, fields and navigation.
 - **Skribble Mono Playful** (`--sk-mono`) for code, commands, logs, identifiers, numbers that must line up, keycaps, eyebrows and stamps.
 
-Each face ships one weight. Set `font-synthesis: none`; hierarchy comes from size, ink (ink, quiet) and face (mono for labels), never from fake bold. The mono face has a bold; use it only in code highlighting.
+Each face ships one weight. Set `font-synthesis: none`; hierarchy comes from size, ink (ink, quiet) and face (mono for labels), never from fake bold. The mono face has a bold; use it only in code highlighting. Emphasis in prose: `strong` is a highlighter band behind the words (sun in light, a quieter band with sun-tinted ink in dark, `Mark`/`MarkText` in forced colours), never on a `strong` that holds code; `em` allows a synthesised slant (`font-synthesis: style`), the one exception to the rule. Under `prefers-contrast: more` both drawn faces give way to plain system faces.
 
 Fallbacks are sans, never handwriting: body text falls back to a metric-matched sans (`size-adjust: 116%`, `ascent-override: 66.5%`, `descent-override: 22.5%` on a `local()` Arial-class face) and then `system-ui`, so the page doesn't reflow when the drawn face arrives. Handwriting fallbacks (`Segoe Print`, `Comic Sans MS`) are banned. The sketch face has no arrows, so its stack borrows `U+2190–2199` from the mono subset through a family of its own (`SkribbleArrows`); never list the whole mono family in the sketch stack, which would pull in its bold.
 
@@ -92,7 +92,7 @@ A 4px base. The expressive register uses fluid steps (`--space-section: clamp(3.
 
 - **Rough frames** are generated, never hand-drawn per page: `docs/site/src/ink.rs` draws `box`, `card`, `frame`, `rule`, `edge`, `underline` and `hatch` SVGs with `skribble_rough` from fixed seeds, and CSS applies them as masks in `currentColor`. A frame must not be stretched out of shape: a box taller than about three times its width uses fixed-thickness edges (`rule` top and bottom, `edge` left and right), not one stretched mask.
 - **Hairlines** are 1px rules in `line` (decorative) or `control line` (needed). Working surfaces draw dense UI with hairlines; native platforms draw rules as 1px views, not per-edge borders (see [Cloud §4](cloud-design.md)).
-- **Corners.** Rough frames have no radius. Hairline cards use `rounded-xl` (12px), controls `rounded-lg` (8px), pills full, paper objects (sheets, stamps) 4–6px.
+- **Corners.** Rough frames have no radius, and neither does anything filled inside one (a button's sun fill, a preview panel): a rounded fill under a rough frame shows its corners. Hairline cards use `rounded-xl` (12px), controls `rounded-lg` (8px), pills full, paper objects (sheets, stamps) 4–6px.
 - **Elevation** is a hard offset block, never a blurred shadow: a sibling behind the element, offset 4px right and 4px down, filled ink (sun under the primary CTA, coral-warm under Cloud's primary button). Pressing a raised button moves it onto its block.
 
 ## Components
@@ -101,13 +101,15 @@ A 4px base. The expressive register uses fluid steps (`--space-section: clamp(3.
 - **Links** are underlined (`text-underline-offset: 0.22em`), ink, coral on hover. `→` marks a link that stays on the site, `↗` one that leaves it; both arrows are `aria-hidden`, and repeated link text ("Read the guide") gets a distinguishing accessible name.
 - **Focus** is never removed: a dashed 2.5px ring, `coral text` in light and coral in dark (3:1 against every tint it can sit on), offset 3px.
 - **Code blocks:** surface fill, a rough frame, a title strip with the language and Copy (Copy never sits over code; the strip comes with the page and keeps its height when Copy appears), mono at 0.8em, a right-edge fade when the block scrolls.
+- **Inline code** is a sunken chip that never breaks inside a short name. A long identifier or path breaks only at a seam the generator marks with `<wbr>`: before a `.` or a call's `(`, after `::`, `,`, `/`, `|` or `-`, and after `_` only between long words. Short code with a space in it (`lk run`) may wrap at the space.
 - **Callouts:** an opaque, square surface fill (the dot grid never shows through text) inside a four-edge rough frame, an icon and a word.
-- **Tables:** code in cells may wrap between words; a table wider than its column scrolls inside a labelled, focusable region with a thin visible scrollbar (no fade, which would hide the frame). On a phone, a table of three or more columns becomes one card per row: the first cell is its title, and each other value sits under its column's heading in mono caps.
-- **Contents ("On this page"):** a column beside the article on wide screens; below 75rem, a closed box above the title, rendered with the page (never inserted by script), with 44px rows.
+- **Tables:** a four-edge rough frame on an outer box, and the table scrolls inside it (`.lk-table > .lk-table-scroll`), so the frame never scrolls away. Code in cells wraps at its seams; a table still wider than its column scrolls inside a labelled, focusable region ("Table 2 of 5") with a thin visible scrollbar and a fade on the scroller, not the frame. On a phone, a table of three or more columns drops the frame and becomes one card per row: the first cell is its title, and each other value sits under its column's heading, which is set above it in mono caps.
+- **Contents ("On this page"):** a column beside the article on wide screens; below 75rem, a closed bar under the breadcrumb that sticks under the header as the page scrolls and names the section being read ("On this page · Testing a screen"). It is rendered with the page (never inserted by script), has 44px rows, and closes when a link in it is chosen. The current section is the last heading above 20% of the viewport (at most 160px down), marked with `aria-current` in both lists.
+- **Sidebar:** chapters with children have a separate disclosure button beside the link, rendered with the page, so the list doesn't shift while the script loads; children are open only on the current chapter's branch. Without script, every branch is open and the search and theme buttons are hidden.
 - **Search:** a dialog; the active result reads like the current chapter, a sun wash and an ink tick at its left.
 - **Icons** are drawn: generated `skribble_rough` glyphs in a fixed box, or a single icon font subset that ships with the page. Never a mix of Unicode symbols that fall back to system fonts.
 - **Status** is icon + word + state colour, and a stamp on Cloud's release sheet.
-- **Header:** the same logo size and gutter on every surface, with search, GitHub and the theme toggle at the right. The landing page and the docs share it.
+- **Header:** 4.5rem tall on every surface, with the same lockup (the drawn mark at 2.25rem and "leptoskit" set in the sketch face at 1.65rem, never a logo image of the word) and gutter, and search, GitHub and the theme toggle at the right. The landing page and the docs share it. On a phone, the landing header's navigation row stays pinned while the brand row scrolls away.
 
 ## Motion
 

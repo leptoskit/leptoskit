@@ -3,6 +3,7 @@
 //! when the page loads, and choreography that follows scrolling.
 use std::time::Duration;
 
+use leptoskit::native::Live;
 use leptoskit::native::Role;
 use leptoskit::prelude::*;
 
@@ -272,6 +273,15 @@ fn arrive(from: Pose, column: usize) -> Motion {
 	))
 }
 
+/// The release the site describes, as major.minor: "0.4".
+fn release() -> &'static str {
+	let version = env!("CARGO_PKG_VERSION");
+	version
+		.match_indices('.')
+		.nth(1)
+		.map_or(version, |(at, _)| &version[..at])
+}
+
 fn text(id: &str, content: &str) -> Element {
 	Text(content).id(id)
 }
@@ -440,19 +450,23 @@ fn hero() -> Element {
 						.motion(rise(380))
 						.child(text("hero-install-prompt", "$").aria_hidden(true))
 						.child(
-							Text("cargo install leptoskit_cli --locked")
-								.id("hero-install-command")
-								.accessibility_label(
-									"Install the command line tool: cargo install leptoskit_cli --locked",
-								),
+							Text("cargo install leptoskit_cli --locked").id("hero-install-command"),
 						),
 				)
 				.child(
-					text(
-						"hero-note",
-						"Open source under the Unlicense. Real native widgets. No mandatory cloud.",
-					)
-					.motion(rise(420)),
+					View()
+						.id("hero-note")
+						.motion(rise(420))
+						.child(Text(format!(
+							"Version {} · Open source under the Unlicense · The web is in production; \
+							 iOS, Android and desktop are in active development.",
+							release()
+						)))
+						.child(link(
+							"hero-status",
+							"Where each platform stands →",
+							"/docs/platforms/index.html",
+						)),
 				),
 		)
 		.child(fan())
@@ -571,8 +585,9 @@ fn stage() -> Element {
 				"stage-intro",
 				"01 / ONE TREE, EVERY SCREEN",
 				"Same tree.\nDifferent worlds.",
-				"Scroll, and watch one component become each platform's own widgets. The code \
-				 never changes; the renderer does.",
+				"One component becomes each platform's own widgets: a UIButton on iOS, an \
+				 NSButton on the Mac, a <button> on the web. The code never changes; the \
+				 renderer does.",
 			))
 			.child(widget_map())
 			.child(scenes())
@@ -747,7 +762,14 @@ fn studio() -> Element {
 								.id("source-head")
 								.child(text("source-caption", "ONE RUST COMPONENT")),
 						)
-						.child(text("source-code", SOURCE))
+						// Narrow screens scroll the source sideways, so a
+						// keyboard can reach and scroll it as a named region.
+						.child(
+							text("source-code", SOURCE)
+								.role(Role::Region)
+								.aria_label("The component's source")
+								.tab_index(0),
+						)
 						.child(link(
 							"source-guide",
 							"Learn the component model →",
@@ -793,7 +815,10 @@ pub fn demo(count: RwSignal<u32>) -> Element {
 	let pressed = shipped > 0;
 
 	let mut mark = crate::motion::mark().id("demo-mark");
-	let mut tally = Text(format!("{shipped} ideas shipped")).id("demo-count");
+	// Screen readers hear the new count after each press.
+	let mut tally = Text(format!("{shipped} ideas shipped"))
+		.id("demo-count")
+		.aria_live(Live::Polite);
 
 	if pressed {
 		mark = mark.motion(
@@ -1155,6 +1180,21 @@ fn footer(mode: Mode) -> Element {
 				.id("footer-links")
 				.child(link("footer-docs", "Documentation", "/docs/"))
 				.child(link("footer-examples", "Examples", "/docs/examples.html"))
+				.child(link(
+					"footer-status",
+					"Platform status",
+					"/docs/platforms/index.html",
+				))
+				.child(link(
+					"footer-benchmarks",
+					"Benchmarks",
+					"/docs/benchmarks.html",
+				))
+				.child(link(
+					"footer-releases",
+					"Releases",
+					&format!("{REPOSITORY}/releases"),
+				))
 				.child(link("footer-github", "GitHub", REPOSITORY))
 				.children(match mode {
 					Mode::Hosted => Some(link("footer-console", "Console", "/console/")),

@@ -99,7 +99,8 @@
 			centreInSidebar(current);
 			(current || sidebar?.querySelector("a"))?.focus({ preventScroll: true });
 		} else if (sidebar?.contains(document.activeElement)) {
-			menu?.focus();
+			// Back to the menu button without scrolling the page to it.
+			menu?.focus({ preventScroll: true });
 		}
 	};
 	menu?.addEventListener(
@@ -118,34 +119,18 @@
 		if (!event.matches) setDrawer(false);
 	});
 
-	for (const li of document.querySelectorAll(".lk-sidebar li")) {
-		const sublist = li.querySelector(":scope > ul");
-		const lead = li.querySelector(":scope > a, :scope > .lk-nav-draft");
-		if (!sublist || !lead) continue;
-
-		const hasCurrent = li.querySelector('[aria-current="page"]') !== null;
-		const row = document.createElement("div");
-		row.className = "lk-nav-row";
-		lead.before(row);
-		row.append(lead);
-
-		const toggle = document.createElement("button");
-		toggle.type = "button";
-		toggle.className = "lk-nav-toggle";
-		toggle.setAttribute("aria-expanded", String(hasCurrent));
-		toggle.setAttribute(
-			"aria-label",
-			`Toggle ${lead.textContent?.trim() || "section"}`,
-		);
-		toggle.innerHTML =
-			'<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M5.5 3.5 10.5 8l-5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-		sublist.hidden = !hasCurrent;
+	// Sidebar branches come closed (or open, on the current chapter's path)
+	// with the page; their toggles only need wiring.
+	for (
+		const toggle of document.querySelectorAll(".lk-sidebar .lk-nav-toggle")
+	) {
+		const sublist = toggle.closest("li")?.querySelector(":scope > ul");
+		if (!sublist) continue;
 		toggle.addEventListener("click", () => {
 			const expanded = toggle.getAttribute("aria-expanded") === "true";
 			toggle.setAttribute("aria-expanded", String(!expanded));
 			sublist.hidden = expanded;
 		});
-		row.append(toggle);
 	}
 
 	centreInSidebar(sidebar?.querySelector('[aria-current="page"]'));
@@ -180,17 +165,25 @@
 	// Scrolling code and tables --------------------------------------------
 	// A block wider than its column becomes a labelled region a keyboard can
 	// scroll, and fades at the edge that has more to show.
+	// Each region's name says which block it is, so a list of regions
+	// doesn't repeat one name.
+	const codeBlocks = [...document.querySelectorAll(".lk-code")];
+	const tables = [...document.querySelectorAll(".lk-table")];
 	const scrollers = [
-		...[...document.querySelectorAll(".lk-code")].map((figure) => ({
+		...codeBlocks.map((figure, index) => ({
 			box: figure,
 			scroller: figure.querySelector("pre"),
-			label: `Code${figure.dataset.lang ? `, ${figure.dataset.lang}` : ""}`,
+			label: `Code ${index + 1} of ${codeBlocks.length}${
+				figure.dataset.lang && figure.dataset.lang !== "text"
+					? `, ${figure.dataset.lang}`
+					: ""
+			}`,
 		})),
-		...[...document.querySelectorAll(".lk-table")].map((table) => ({
+		...tables.map((table, index) => ({
 			box: table,
-			scroller: table,
+			scroller: table.querySelector(".lk-table-scroll") || table,
 			label: table.querySelector("caption")?.textContent?.trim() ||
-				"Table",
+				`Table ${index + 1} of ${tables.length}`,
 		})),
 	].filter(({ scroller }) => scroller instanceof HTMLElement);
 
@@ -333,36 +326,54 @@
 		.map((id) => document.getElementById(id))
 		.filter((heading) => heading !== null);
 
-	// The narrow-screen contents box closes once a heading in it is chosen.
+	// The narrow-screen contents box closes once a heading in it is chosen,
+	// and its summary names the section being read.
 	const mobileToc = document.querySelector(".lk-toc-mobile");
+	const mobileLinks = [...(mobileToc?.querySelectorAll("a") || [])];
+	const mobileCurrent = mobileToc?.querySelector("[data-lk-toc-current]");
 	mobileToc?.addEventListener("click", (event) => {
 		if (event.target instanceof Element && event.target.closest("a")) {
 			mobileToc.open = false;
 		}
 	});
 
-	if (headings.length > 0 && "IntersectionObserver" in window) {
-		const visible = new Set();
-		const observer = new IntersectionObserver(
-			(entries) => {
-				for (const entry of entries) {
-					if (entry.isIntersecting) visible.add(entry.target);
-					else visible.delete(entry.target);
-				}
-
-				const current = headings.find((heading) => visible.has(heading)) ||
-					[...headings].reverse().find((heading) =>
-						heading.getBoundingClientRect().top < 0
-					);
-
-				for (const [id, link] of tocLinks) {
-					if (current?.id === id) link.setAttribute("aria-current", "true");
-					else link.removeAttribute("aria-current");
-				}
-			},
-			{ rootMargin: "-64px 0px -55% 0px" },
-		);
-		for (const heading of headings) observer.observe(heading);
+	// The section being read is the last heading above the top fifth of the
+	// window, worked out once per frame while the page scrolls.
+	if (headings.length > 0) {
+		let pending = false;
+		let shown;
+		const mark = (links, id) => {
+			for (const link of links) {
+				const target = decodeURIComponent(
+					link.getAttribute("href")?.slice(1) || "",
+				);
+				if (target === id) link.setAttribute("aria-current", "true");
+				else link.removeAttribute("aria-current");
+			}
+		};
+		const track = () => {
+			pending = false;
+			const line = Math.min(innerHeight * 0.2, 160);
+			const current = [...headings].reverse().find((heading) =>
+				heading.getBoundingClientRect().top <= line
+			);
+			if (current === shown) return;
+			shown = current;
+			mark(tocLinks.values(), current?.id);
+			mark(mobileLinks, current?.id);
+			if (mobileCurrent) {
+				mobileCurrent.textContent = current
+					? tocLinks.get(current.id)?.textContent?.trim() || ""
+					: "";
+			}
+		};
+		addEventListener("scroll", () => {
+			if (!pending) {
+				pending = true;
+				requestAnimationFrame(track);
+			}
+		}, { passive: true });
+		track();
 	}
 
 	// Search ------------------------------------------------------------------
@@ -461,6 +472,24 @@
 			return best;
 		};
 
+		// Words readers search for that the docs spell another way.
+		const SYNONYMS = {
+			auth: ["sign-in", "authentication"],
+			authentication: ["sign-in"],
+			login: ["sign-in"],
+			signin: ["sign-in"],
+			ota: ["code push", "over-the-air"],
+			deploy: ["deploying"],
+		};
+
+		/** The best `quality` of `term`, or of a word it stands for.
+		 * @param {string} field @param {string} term */
+		const best = (field, term) =>
+			Math.max(
+				quality(field, term),
+				...(SYNONYMS[term] || []).map((word) => quality(field, word)),
+			);
+
 		const renderQuickLinks = () => {
 			const links = [
 				...document.querySelectorAll(
@@ -514,11 +543,11 @@
 				let score = named ? 10 : 0;
 				for (const term of terms) {
 					const inTitle = Math.max(
-						quality(title, term),
+						best(title, term),
 						...names.map((name) => quality(name.toLowerCase(), term)),
 					);
-					const inPage = heading ? quality(page, term) : 0;
-					const inText = quality(text, term);
+					const inPage = heading ? best(page, term) : 0;
+					const inText = best(text, term);
 					const hit = inTitle * 6 + inPage * 2 + Math.min(inText, 2);
 					if (hit === 0) {
 						score = 0;
@@ -528,10 +557,10 @@
 					score += hit;
 				}
 				if (score === 0) continue;
-				if (
-					!entry.heading && terms.every((term) => quality(page, term) === 3)
-				) {
-					score += 8;
+				// A page whose own title matches every term, even as the start
+				// of a word, outranks the sections that mention it.
+				if (!entry.heading && terms.every((term) => best(page, term) >= 2)) {
+					score += terms.every((term) => best(page, term) === 3) ? 10 : 8;
 				}
 				if (/experimental/.test(title)) score *= 0.6;
 				scored.push({

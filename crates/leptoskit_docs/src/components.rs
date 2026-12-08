@@ -200,7 +200,8 @@ impl FromStr for CalloutKind {
 
 pub(crate) fn callout(kind: CalloutKind, title: Option<String>, body: HtmlNode) -> HtmlNode {
 	let title = title.unwrap_or_else(|| kind.title().to_owned());
-	html::aside()
+	html::div()
+		.attr("role", "note")
 		.attr("data-kind", kind.as_str())
 		.class("lk-callout")
 		.child(html::p().class("lk-callout-title").text(title))

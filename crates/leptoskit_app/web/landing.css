@@ -70,9 +70,9 @@
 	--terminal:
 		ui-monospace, "SFMono-Regular", "Cascadia Mono", Menlo, Consolas, monospace;
 	/* How much scrolling each platform on the stage gets. */
-	--turn: 50svh;
+	--turn: 38svh;
 	/* The sticky header's height above 62rem, where it stays in view. */
-	--header-h: 4.75rem;
+	--header-h: 4.5rem;
 	/* Spacing, from widest to narrowest: around each section, between a
 	 * section's introduction and its content, and inside cards and panels. */
 	--space-section: clamp(3.5rem, 2.25rem + 4vw, 6rem);
@@ -159,7 +159,6 @@ a:focus-visible, button:focus-visible {
 	z-index: 100;
 	left: 1rem;
 	top: -8rem;
-	z-index: 10;
 	padding: 1rem;
 	background: var(--warm);
 	color: var(--sk-on-accent);
@@ -278,10 +277,12 @@ html {
 
 /* Buttons drawn in ink ---------------------------------------------------- */
 
+/* The fill is square: the drawn frame over it supplies the wobble, and a
+ * rounded fill would show dark notches inside the frame on dark paper. */
 #hero-primary, #start-primary, #demo-increment, #nav-console, #nav-start {
 	position: relative;
 	border: 0;
-	border-radius: var(--sk-wobbly-small);
+	border-radius: 0;
 	background: var(--warm);
 	color: var(--sk-on-accent);
 	transition:
@@ -331,8 +332,10 @@ html {
 	display: flex;
 	gap: 1.5rem;
 }
+/* The one line that says plainly what leptoskit is reads in ink. */
 #hero-eyebrow {
-	color: var(--quiet);
+	color: var(--ink);
+	font-size: 0.85rem;
 }
 #hero-title {
 	display: flex;
@@ -396,15 +399,28 @@ html {
 	font: 0.88rem/1.5 var(--code);
 }
 #hero-install-prompt {
-	color: var(--ember-text);
+	/* Coral deepened toward ink: 4.5:1 and up on the sunken fill. */
+	color: color-mix(in oklch, var(--ember-text) 78%, var(--sk-ink));
 }
 #hero-install-command {
+	min-width: 0;
 	overflow-wrap: anywhere;
 	user-select: all;
 }
 #hero-note {
+	display: flex;
+	flex-direction: row;
+	flex-wrap: wrap;
+	gap: 0.25rem 0.75rem;
+	align-items: baseline;
 	color: var(--quiet);
 	font-size: 0.95rem;
+}
+#hero-status {
+	color: var(--ink);
+	text-decoration: underline;
+	text-decoration-color: var(--warm);
+	text-underline-offset: 0.22em;
 }
 
 /* One tree in front, every screen fanned behind it. */
@@ -1021,14 +1037,38 @@ html {
 		color-mix(in oklch, var(--tint) var(--tint-amount, 24%), var(--sk-paper));
 }
 /* On the dark paper a strong mix turns every tint to mud; a light one keeps
- * the hue. */
+ * the hue. Mixed in Oklab, a tint keeps its own hue instead of passing
+ * through the paper's purple, and sun and coral, which darken to olive and
+ * brown, get the lightest touch. */
 @media (prefers-color-scheme: dark) {
 	:root:not([data-theme="light"]) #scenes > div {
 		--tint-amount: 13%;
+		background:
+			radial-gradient(var(--sk-dots) 1px, transparent 1.5px) 0 0 / 24px 24px,
+			color-mix(in oklab, var(--tint) var(--tint-amount), var(--sk-paper));
+	}
+	:root:not([data-theme="light"])
+		#scenes
+		> :is(#scene-web, #scene-linux, #scene-windows) {
+		--tint-amount: 7%;
+	}
+	:root:not([data-theme="light"]) #feature-motion {
+		background-color: color-mix(in oklab, var(--sk-coral) 7%, var(--paper));
 	}
 }
 :root[data-theme="dark"] #scenes > div {
 	--tint-amount: 13%;
+	background:
+		radial-gradient(var(--sk-dots) 1px, transparent 1.5px) 0 0 / 24px 24px,
+		color-mix(in oklab, var(--tint) var(--tint-amount), var(--sk-paper));
+}
+:root[data-theme="dark"]
+	#scenes
+	> :is(#scene-web, #scene-linux, #scene-windows) {
+	--tint-amount: 7%;
+}
+:root[data-theme="dark"] #feature-motion {
+	background-color: color-mix(in oklab, var(--sk-coral) 7%, var(--paper));
 }
 /* Each platform gets a world of its own colour. */
 #scene-web {
@@ -1170,12 +1210,16 @@ html {
 			grid-area: scenes;
 			display: block;
 			position: relative;
+			container-type: size;
 			font-size: clamp(9px, 2svh, 17px);
 		}
 		#scenes > div {
 			position: absolute;
 			inset: 0;
 			min-height: 0;
+			/* A phone is about 38 of these tall with its scene's padding, so
+			 * it is sized from the panel it sits in, never cropped by it. */
+			font-size: min(1em, 2.5cqh);
 		}
 		[id^="scene-"][id$="-caption"] {
 			font-size: 0.78rem;
@@ -1259,7 +1303,7 @@ html {
 #source-panel {
 	padding: var(--space-card);
 	gap: 1.5rem;
-	border-radius: var(--sk-wobbly-small);
+	border-radius: 0;
 	background: var(--sk-paper-3);
 }
 #source-caption, #preview-caption {
@@ -1296,7 +1340,7 @@ html {
 	padding: var(--space-card);
 	gap: 1.5rem;
 	justify-content: center;
-	border-radius: var(--sk-wobbly-small);
+	border-radius: 0;
 	background: var(--sk-paper);
 }
 #preview-caption {
@@ -1349,8 +1393,16 @@ html {
 	width: 100%;
 	font-size: 0.95rem;
 }
+/* Until the client arrives the button is drawn faded with a pencilled
+ * stripe, so a touch reader sees it isn't ready yet. */
 #demo-increment:disabled {
 	cursor: progress;
+	background-image: repeating-linear-gradient(
+		-45deg,
+		transparent 0 8px,
+		color-mix(in srgb, var(--sk-ink) 10%, transparent) 8px 10px
+	);
+	opacity: 0.7;
 }
 #preview-note {
 	max-width: 340px;
@@ -1665,18 +1717,28 @@ noscript {
  * (or, at 200% zoom, a laptop's width), so the links drop to a second row.
  * Two rows would hold too much of a small screen, so the header scrolls away
  * with the page from here down. */
+/* Narrower screens: the header takes two rows, the brand and its actions
+ * above the links. As the page scrolls, the top row slides away and the
+ * row of links stays under the top edge: the header is sticky at minus the
+ * top row's height (--header-top), and --header-h is what stays in view. */
 @media (max-width: 68rem) {
 	:root {
-		--header-h: 0px;
+		--header-row: 2.75rem;
+		--header-pad: 0.75rem;
+		--header-gap: 0.5rem;
+		--header-top: calc(
+			var(--header-pad) + var(--header-row) + var(--header-gap)
+		);
+		--header-h: 3.4rem;
 	}
 	#header {
-		position: relative;
+		top: calc(-1 * var(--header-top));
 		grid-template-columns: 1fr auto;
-		gap: 0.75rem 1rem;
+		grid-template-rows: var(--header-row) auto;
+		gap: var(--header-gap) 1rem;
 		min-height: 0;
-		background: transparent;
-		-webkit-backdrop-filter: none;
-		backdrop-filter: none;
+		padding-top: var(--header-pad);
+		padding-bottom: 0.6rem;
 	}
 	#header-actions {
 		grid-column: 2;
@@ -1692,7 +1754,7 @@ noscript {
 }
 @media (max-width: 700px) {
 	#header {
-		padding: 1rem 5%;
+		padding-inline: 5%;
 	}
 	#header-actions {
 		font-size: 0.85rem;
@@ -1715,7 +1777,7 @@ noscript {
 		gap: 1.25rem;
 	}
 	#hero-eyebrow {
-		font-size: 0.75rem;
+		font-size: 0.8rem;
 	}
 	#hero-title {
 		font-size: clamp(2.5rem, 12.5vw, 3.5rem);
@@ -1724,7 +1786,7 @@ noscript {
 		margin-top: -0.9rem;
 	}
 	#hero-description {
-		font-size: 1.05rem;
+		font-size: 1.125rem;
 	}
 	#hero-fan {
 		height: 340px;

@@ -34,7 +34,7 @@
 //! )
 //! .unwrap();
 //!
-//! assert!(html.starts_with("<aside data-kind=\"tip\" class=\"lk-callout\">"));
+//! assert!(html.starts_with("<div role=\"note\" data-kind=\"tip\" class=\"lk-callout\">"));
 //! ```
 
 mod components;

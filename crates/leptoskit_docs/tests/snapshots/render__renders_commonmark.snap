@@ -3,7 +3,7 @@ source: crates/leptoskit_docs/tests/render.rs
 expression: "snapshot(include_str!(\"fixtures/render/commonmark.md\"), &Components::new())"
 ---
 <h1 id="the-title-of-the-page">The <code>title</code> of the page<a href="#the-title-of-the-page" aria-hidden="true" tabindex="-1" class="lk-anchor">#</a></h1>
-<p>The first paragraph has <strong>strong</strong>, <em>emphasis</em>, <code>inline code</code>, and a
+<p>The first paragraph has <strong>strong</strong>, <em>emphasis</em>, <code data-words>inline code</code>, and a
 hard break here<br>followed by <a href="guide/next.md" title="Next page">a link</a> and an <img src="assets/dot.svg" alt="inline image" loading="lazy">.</p>
 <h2 id="lists">Lists<a href="#lists" aria-hidden="true" tabindex="-1" class="lk-anchor">#</a></h2>
 <ul>

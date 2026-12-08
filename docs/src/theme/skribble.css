@@ -298,6 +298,16 @@
 	line-gap-override: 0%;
 }
 
+/* A reader who asks for more contrast gets the same pages in plain faces:
+ * the drawn lettering is the brand's voice, not something to read through
+ * when it costs effort. Frames, colours and layout stay. */
+@media (prefers-contrast: more) {
+	:root:root {
+		--sk-font: system-ui, -apple-system, "Segoe UI", sans-serif;
+		--sk-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+	}
+}
+
 /* Palette ------------------------------------------------------------------ */
 
 :root {
@@ -352,6 +362,13 @@
 	--sk-card-inset: -2.08% -1.28%;
 	--sk-hatch-tone: var(--sk-sun);
 	--sk-marker-opacity: 0.85;
+	--sk-active-wash: color-mix(in srgb, var(--sk-sun) 26%, var(--sk-paper));
+	/* Bold text: a highlighter stroke through the lower part of the words
+	 * in light, sun-coloured words over a thin stroke in dark, where a wide
+	 * band of sun turns olive. */
+	--sk-strong-ink: inherit;
+	--sk-strong-band: color-mix(in srgb, var(--sk-sun) 70%, transparent);
+	--sk-strong-from: 46%;
 }
 
 /* leptoskit_docs' own properties, mapped onto the paper. The doubled `:root`
@@ -362,7 +379,7 @@
 	--lk-font-display: var(--sk-font);
 	--lk-font-body: var(--sk-font);
 	--lk-font-mono: var(--sk-mono);
-	--lk-header: 4.25rem;
+	--lk-header: 4.5rem;
 	/* Prose keeps its own 40rem line; the column is wider so code and tables
 	 * have room beside it. */
 	--lk-measure: 52rem;
@@ -422,8 +439,12 @@
 		--sk-tok-c: #8f8494;
 		--sk-tok-a: #f09bbb;
 		--lk-code-bg: #141017;
-		--sk-hatch-tone: color-mix(in srgb, var(--sk-sun) 45%, transparent);
+		--sk-hatch-tone: color-mix(in srgb, var(--sk-sun) 30%, transparent);
 		--sk-marker-opacity: 0.5;
+		--sk-active-wash: var(--sk-paper-3);
+		--sk-strong-ink: var(--sk-sun);
+		--sk-strong-band: color-mix(in srgb, var(--sk-sun) 38%, transparent);
+		--sk-strong-from: 80%;
 
 		color-scheme: dark;
 	}
@@ -456,8 +477,12 @@
 	--sk-tok-c: #8f8494;
 	--sk-tok-a: #f09bbb;
 	--lk-code-bg: #141017;
-	--sk-hatch-tone: color-mix(in srgb, var(--sk-sun) 45%, transparent);
+	--sk-hatch-tone: color-mix(in srgb, var(--sk-sun) 30%, transparent);
 	--sk-marker-opacity: 0.5;
+	--sk-active-wash: var(--sk-paper-3);
+	--sk-strong-ink: var(--sk-sun);
+	--sk-strong-band: color-mix(in srgb, var(--sk-sun) 38%, transparent);
+	--sk-strong-from: 80%;
 
 	color-scheme: dark;
 }
@@ -474,6 +499,8 @@
 .lk-article hr,
 .lk-code::after,
 .lk-callout::before,
+.lk-table::after,
+.lk-toc-mobile::after,
 .lk-card::after,
 .lk-pager a::after,
 .lk-search-button::after,
@@ -547,21 +574,23 @@ kbd {
 	height: 12px;
 }
 
+/* The same lockup as the landing page's header: the mark at 36px beside
+ * the name hand-lettered at 1.65rem. */
 .lk-brand {
 	gap: 0.6rem;
 }
 
 .lk-brand::before {
 	content: "";
-	width: 1.9rem;
-	height: 2.05rem;
+	flex: none;
+	width: 2.25rem;
+	height: 2.25rem;
 	background: url("../assets/mark.svg") center / contain no-repeat;
-	transform: rotate(-4deg);
 	transition: transform 0.3s ease;
 }
 
 .lk-brand:hover::before {
-	transform: rotate(4deg) scale(1.06);
+	transform: rotate(-4deg) scale(1.06);
 }
 
 :root[data-theme="dark"] .lk-brand::before {
@@ -575,9 +604,10 @@ kbd {
 }
 
 .lk-brand-name {
-	font-size: 1.55rem;
+	color: var(--sk-ink);
+	font-size: 1.65rem;
 	font-weight: 400;
-	letter-spacing: 0;
+	letter-spacing: -0.02em;
 }
 
 .lk-icon-button {
@@ -598,9 +628,18 @@ kbd {
 	color: var(--sk-quiet);
 }
 
+/* A field drawn in the quiet ink, lighter than a button, so it reads as a
+ * place to type. On a phone it is an icon like its neighbours. */
 .lk-search-button::after {
 	--sk-mask: url("../_leptoskit/generated/box-2.svg");
+	--sk-ink-tone: var(--sk-quiet);
 	inset: var(--sk-box-inset);
+}
+
+@media (max-width: 54rem) {
+	.lk-search-button::after {
+		content: none;
+	}
 }
 
 .lk-search-button:hover {
@@ -790,14 +829,27 @@ kbd {
 
 .lk-article strong {
 	font-weight: 400;
+	color: var(--sk-strong-ink);
 	background: linear-gradient(
-		transparent 46%,
-		color-mix(in srgb, var(--sk-sun) 45%, transparent) 46%,
-		color-mix(in srgb, var(--sk-sun) 45%, transparent) 88%,
-		transparent 88%
+		transparent var(--sk-strong-from),
+		var(--sk-strong-band) var(--sk-strong-from),
+		var(--sk-strong-band) 90%,
+		transparent 90%
 	);
 	-webkit-box-decoration-break: clone;
 	box-decoration-break: clone;
+}
+
+/* Code chips inside bold text carry their own fill; a stroke running under
+ * them and the commas between would read as stripes. */
+.lk-article strong:has(code) {
+	background: none;
+}
+
+/* The sketch face has one style, so emphasis leans by synthesis rather than
+ * vanishing. */
+.lk-article em {
+	font-synthesis: style;
 }
 
 .lk-play figcaption strong,
@@ -854,10 +906,15 @@ kbd {
 }
 
 /* A flag or a file name reads as one word: it moves to the next line whole
- * rather than splitting at a hyphen. Only long paths and URLs, which the
- * generator marks, may break inside. */
-.lk-article :not(pre) > code:not([data-long]) {
+ * rather than splitting at a hyphen. Code with spaces wraps at them like
+ * words, and long paths and URLs may break inside; the generator marks
+ * both. */
+.lk-article :not(pre) > code:not([data-long], [data-words]) {
 	white-space: nowrap;
+}
+
+:not(pre) > code {
+	padding-inline: 0.25em;
 }
 
 .lk-article :not(pre) > code[data-long] {
@@ -873,13 +930,15 @@ kbd {
 	box-shadow: none;
 }
 
-/* Code blocks and callouts grow to any height, and one box drawing stretched
- * over a tall block turns its top edge into loops. They are framed instead by
+/* Code blocks, callouts and tables grow to any height, and one box drawing
+ * stretched over a tall block turns its top edge into loops. They are framed instead by
  * four ruled edges at a fixed 12px thickness, each stretched only along its
  * own length, so a 40-line block wobbles exactly like a 3-line one. Each edge
  * is drawn 6px into its strip, so the strips sit 6px outside the box. */
 .lk-code::after,
-.lk-callout::before {
+.lk-callout::before,
+.lk-table::after,
+.lk-toc-mobile::after {
 	--sk-top: url("../_leptoskit/generated/rule-1.svg");
 	--sk-bottom: url("../_leptoskit/generated/rule-3.svg");
 	--sk-left: url("../_leptoskit/generated/edge-2.svg");
@@ -899,7 +958,8 @@ kbd {
 }
 
 .lk-article .lk-code:nth-of-type(3n+2)::after,
-.lk-callout:nth-of-type(2n)::before {
+.lk-callout:nth-of-type(2n)::before,
+.lk-article .lk-table:nth-of-type(2n)::after {
 	--sk-top: url("../_leptoskit/generated/rule-2.svg");
 	--sk-bottom: url("../_leptoskit/generated/rule-4.svg");
 	--sk-left: url("../_leptoskit/generated/edge-3.svg");
@@ -1019,22 +1079,14 @@ kbd {
 
 /* Tables ------------------------------------------------------------------- */
 
-/* Wide tables scroll, so their frame is a background that stays put rather
- * than a pseudo-element that would scroll with the rows. The outline is
- * drawn 1.25% and 2% inside its canvas, and those insets stretch with a long
- * table, so the canvas is oversized by them: the outline then runs 3px
- * inside the table's edge however tall it grows, around the header too. */
+/* A table's frame is drawn edge by edge like a code block's; the rows scroll
+ * inside it (see .lk-table-scroll). */
 .lk-table {
 	margin-top: 0.4rem !important;
-	padding: 4px;
+	padding: 2px 4px;
 	border: 0;
 	border-radius: 0;
-	background: var(--sk-frame) center / calc((100% - 6px) / 0.975)
-		calc((100% - 6px) / 0.96) no-repeat;
-}
-
-.lk-article .lk-table:nth-of-type(2n) {
-	background-image: var(--sk-frame-2);
+	background: none;
 }
 
 .lk-table table {
@@ -1048,6 +1100,7 @@ kbd {
 
 .lk-table th {
 	background: none;
+	white-space: normal;
 	font-weight: 400;
 	font-size: 1.05rem;
 	border-bottom: 2px solid color-mix(in srgb, var(--sk-ink) 70%, transparent);
@@ -1063,6 +1116,10 @@ kbd {
 	.lk-article .lk-table:has(th:nth-child(3)) {
 		padding: 0;
 		background: none;
+	}
+
+	.lk-article .lk-table:has(th:nth-child(3))::after {
+		content: none;
 	}
 
 	.lk-table:has(th:nth-child(3)) tr {
@@ -1226,6 +1283,7 @@ a.lk-card:nth-child(2n):hover {
 }
 
 a.lk-card .lk-card-title::after {
+	content: "\00a0→";
 	color: var(--sk-coral);
 }
 
@@ -1356,7 +1414,7 @@ a.lk-card .lk-card-title::after {
  * the current chapter in the sidebar: a sun wash and an ink tick. */
 .lk-search-results a[aria-selected="true"],
 .lk-search-results a:hover {
-	background: color-mix(in srgb, var(--sk-sun) 26%, var(--sk-paper));
+	background: var(--sk-active-wash);
 	box-shadow: inset 3px 0 0 var(--sk-ink);
 	color: var(--sk-ink);
 }
@@ -1367,7 +1425,7 @@ a.lk-card .lk-card-title::after {
 
 .lk-search-results mark {
 	background: color-mix(in srgb, var(--sk-sun) 60%, transparent);
-	color: inherit;
+	color: var(--sk-on-accent);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -1389,11 +1447,16 @@ a.lk-card .lk-card-title::after {
 	font-weight: 400;
 }
 
+/* A drawn box like a code block's, opaque because the page scrolls under it
+ * once it sticks below the header. */
 .lk-toc-mobile {
 	padding: 0 0.95rem;
-	border: 1.5px dashed var(--sk-rule);
-	border-radius: var(--sk-wobbly-small);
+	border: 0;
+	border-radius: 0;
 	background: var(--sk-paper-2);
+	/* A paper margin as wide as the frame's strip, so the text the box slides
+	 * over never shows between the box and its drawn edge. */
+	box-shadow: 0 0 0 6px var(--sk-paper);
 	font-size: 1rem;
 }
 
@@ -1512,10 +1575,6 @@ a.lk-card .lk-card-title::after {
 	}
 }
 
-.lk-brand::before {
-	display: none;
-}
-
 @media (prefers-reduced-motion: reduce) {
 	body,
 	.lk-brand,
@@ -1536,7 +1595,7 @@ a.lk-card .lk-card-title::after {
 .lk-button {
 	position: relative;
 	border: 0;
-	border-radius: var(--sk-wobbly-small);
+	border-radius: 0;
 	background: var(--sk-paper);
 	color: var(--sk-ink) !important;
 	font-weight: 400;
@@ -1597,21 +1656,25 @@ a.lk-card .lk-card-title::after {
 	margin-top: 0.4rem;
 }
 
-/* Tables: code in a cell may wrap between words, and a name too long for
- * its column breaks only as a last resort. A table that still scrolls keeps
- * its frame whole and shows a thin scrollbar; a code block fades its last
- * columns instead, inside its frame. */
-.lk-table td code {
+/* Tables: code in a cell wraps at its spaces and after its punctuation (the
+ * generator marks those points), never mid-word. A table that still
+ * scrolls fades at the edge with more to show, inside its frame, like a
+ * code block. */
+.lk-article .lk-table td code {
 	white-space: normal;
 	overflow-wrap: break-word;
 }
 
-.lk-table[data-overflow] {
-	scrollbar-width: thin;
-	scrollbar-color: var(--sk-quiet) transparent;
-	padding-bottom: 10px;
+.lk-article .lk-table td code[data-long] {
+	overflow-wrap: anywhere;
 }
 
+.lk-table[data-overflow] .lk-table-scroll {
+	scrollbar-width: thin;
+	scrollbar-color: var(--sk-quiet) transparent;
+}
+
+.lk-table[data-overflow] .lk-table-scroll,
 .lk-code[data-overflow] pre {
 	-webkit-mask-image: linear-gradient(
 		to right,
@@ -1621,6 +1684,7 @@ a.lk-card .lk-card-title::after {
 	mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent);
 }
 
+.lk-table[data-overflow][data-at-end] .lk-table-scroll,
 .lk-code[data-overflow][data-at-end] pre {
 	-webkit-mask-image: none;
 	mask-image: none;
@@ -1644,7 +1708,8 @@ a.lk-card .lk-card-title::after {
 	}
 
 	.lk-article strong {
-		background: none;
-		text-decoration: underline;
+		forced-color-adjust: none;
+		background: Mark;
+		color: MarkText;
 	}
 }

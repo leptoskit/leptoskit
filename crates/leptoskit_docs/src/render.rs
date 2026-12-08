@@ -142,6 +142,7 @@ impl<'a> Renderer<'a> {
 			headings: Vec::new(),
 			sections: Vec::new(),
 			quiet: 0,
+			in_table: 0,
 			diagnostics: Vec::new(),
 		};
 		walker.collect_definitions(&document.root);
@@ -224,6 +225,8 @@ struct Walker<'d, 'r> {
 	/// Above zero while rendering text that is not section prose, such as a
 	/// heading's own text.
 	quiet: usize,
+	/// Above zero while rendering a table's cells.
+	in_table: usize,
 	diagnostics: Vec<Diagnostic>,
 }
 
@@ -331,13 +334,19 @@ impl<'d> Walker<'d, '_> {
 			Node::InlineCode(code) => {
 				self.prose(&code.value);
 				// A short token (a flag, a type, a file name) never breaks in
-				// the middle; a long path or address may, or it would push the
-				// column wider than a phone.
+				// the middle. Code with spaces may wrap at them, like words.
+				// Long code, and any code in a table, may also break after its
+				// punctuation (`leptoskit_` / `platform`), so it never pushes
+				// a column wider than a phone.
 				let long = code.value.chars().count() > 28;
-				html::code()
+				let element = html::code()
 					.bool_attr("data-long", long)
-					.text(&code.value)
-					.into()
+					.bool_attr("data-words", code.value.contains(' '));
+				if long || self.in_table > 0 {
+					element.children(breakable(&code.value)).into()
+				} else {
+					element.text(&code.value).into()
+				}
 			}
 			Node::Emphasis(_) => html::em().child(self.children(node, false)).into(),
 			Node::Strong(_) => html::strong().child(self.children(node, false)).into(),
@@ -615,17 +624,23 @@ impl<'d> Walker<'d, '_> {
 				}
 			}
 		}
+		self.in_table += 1;
 		let head = rows.next().map(|row| self.row(row, &table.align, None));
 		let body = rows
 			.map(|row| self.row(row, &table.align, Some(&labels)))
 			.collect::<Vec<_>>();
+		self.in_table -= 1;
 
+		// The outer box holds the frame still while the inner one scrolls a
+		// table wider than the column.
 		html::div()
 			.class("lk-table")
 			.child(
-				html::table()
-					.child(html::thead().child_opt(head))
-					.child(html::tbody().children(body)),
+				html::div().class("lk-table-scroll").child(
+					html::table()
+						.child(html::thead().child_opt(head))
+						.child(html::tbody().children(body)),
+				),
 			)
 			.into()
 	}
@@ -900,6 +915,45 @@ fn alert(text: &str) -> Option<(CalloutKind, &str)> {
 
 /// The `title="…"` of a fence's info string, as in
 /// ```` ```toml title="leptoskit.toml" ````.
+/// `code` as text with `<wbr>` break opportunities where code reads well
+/// split: before a `.` (a method chain), before a `(` that holds something,
+/// after `,`, `/`, `|`, `-` and `::`, and after a `_` between two long
+/// words (`leptoskit_` / `platform`), never at either end.
+fn breakable(code: &str) -> Vec<HtmlNode> {
+	let characters = code.chars().collect::<Vec<_>>();
+	let word = |character: &char| character.is_alphanumeric();
+	let can_break = |at: usize| {
+		let (before, here) = (characters[at - 1], characters[at]);
+		let next = characters.get(at + 1);
+		let word_after = characters[at..].iter().take_while(|c| word(c)).count();
+		(here == '.' && before != '.')
+			|| (here == '(' && next != Some(&')'))
+			|| matches!(before, ',' | '/' | '|' | '-')
+			|| (before == ':' && at >= 2 && characters[at - 2] == ':' && here != ':')
+			|| (before == '_'
+				&& word_after >= 4
+				&& characters[..at - 1]
+					.iter()
+					.rev()
+					.take_while(|c| word(c))
+					.count() >= 6)
+	};
+
+	let mut nodes = Vec::new();
+	let mut run = String::new();
+	for (at, character) in characters.iter().enumerate() {
+		if at > 0 && !run.is_empty() && can_break(at) {
+			nodes.push(HtmlNode::text(std::mem::take(&mut run)));
+			nodes.push(HtmlElement::new("wbr").into());
+		}
+		run.push(*character);
+	}
+	if !run.is_empty() {
+		nodes.push(HtmlNode::text(run));
+	}
+	nodes
+}
+
 /// The name a table row's leading code names, when it names a component or
 /// type: an identifier starting with a capital, before any `(` or `<`, such
 /// as `Button` in `Button(label)`.
