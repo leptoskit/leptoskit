@@ -326,7 +326,14 @@ impl<'d> Walker<'d, '_> {
 			}
 			Node::InlineCode(code) => {
 				self.prose(&code.value);
-				html::code().text(&code.value).into()
+				// A short token (a flag, a type, a file name) never breaks in
+				// the middle; a long path or address may, or it would push the
+				// column wider than a phone.
+				let long = code.value.chars().count() > 28;
+				html::code()
+					.bool_attr("data-long", long)
+					.text(&code.value)
+					.into()
 			}
 			Node::Emphasis(_) => html::em().child(self.children(node, false)).into(),
 			Node::Strong(_) => html::strong().child(self.children(node, false)).into(),
@@ -415,9 +422,15 @@ impl<'d> Walker<'d, '_> {
 		let children = self.nodes(&heading.children, false);
 		self.quiet -= 1;
 
+		// The `#` is a pointer affordance for copying a section's address. It
+		// sits inside the heading, so it is hidden from assistive technology
+		// and the tab order, as GitHub's are: otherwise every heading's name
+		// reads "…Link to this section", and "On this page" already links
+		// every section.
 		let anchor = html::a()
 			.attr("href", format!("#{id}"))
-			.attr("aria-label", "Link to this section")
+			.attr("aria-hidden", "true")
+			.attr("tabindex", "-1")
 			.class("lk-anchor")
 			.text("#");
 

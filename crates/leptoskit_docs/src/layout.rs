@@ -202,6 +202,14 @@ fn head(
 	}
 
 	head.child(html::script().attr("src", at(&format!("{ASSETS}/theme.js"))))
+		.children(site.fonts.iter().map(|font| {
+			html::link()
+				.attr("rel", "preload")
+				.attr("href", at(font))
+				.attr("as", "font")
+				.attr("type", "font/woff2")
+				.attr("crossorigin", "")
+		}))
 		.child(
 			html::link()
 				.attr("rel", "stylesheet")
@@ -275,6 +283,9 @@ fn header(site: &Site, root: &str) -> HtmlElement {
 					html::button()
 						.attr("type", "button")
 						.attr("data-lk-search-open", "")
+						.attr("aria-label", "Search the docs")
+						.attr("aria-keyshortcuts", "/ Control+K Meta+K")
+						.attr("aria-haspopup", "dialog")
 						.bool_attr("hidden", true)
 						.class("lk-search-button")
 						.child(
@@ -282,8 +293,13 @@ fn header(site: &Site, root: &str) -> HtmlElement {
 								.class("lk-search-icon")
 								.raw_html(RawHtml::trusted(SEARCH_ICON)),
 						)
-						.child(html::span().class("lk-search-hint").text("Search"))
-						.child(html::kbd().text("/")),
+						.child(
+							html::span()
+								.attr("aria-hidden", "true")
+								.class("lk-search-hint")
+								.text("Search"),
+						)
+						.child(html::kbd().attr("aria-hidden", "true").text("/")),
 				)
 				.child_opt(repository)
 				.child(
@@ -456,18 +472,30 @@ fn search_dialog() -> HtmlElement {
 				.child(
 					html::input()
 						.attr("type", "search")
+						.attr("role", "combobox")
+						.attr("aria-autocomplete", "list")
+						.attr("aria-controls", "lk-search-results")
+						.attr("aria-expanded", "false")
 						.attr("placeholder", "Search the docs")
 						.attr("aria-label", "Search the docs")
 						.attr("autocomplete", "off")
 						.attr("spellcheck", "false"),
 				)
-				.child(html::kbd().text("esc")),
+				.child(html::kbd().attr("aria-hidden", "true").text("esc")),
 		)
 		.child(
 			html::ol()
+				.id("lk-search-results")
 				.class("lk-search-results")
 				.attr("role", "listbox")
 				.attr("aria-label", "Results"),
+		)
+		.child(
+			html::p()
+				.class("lk-visually-hidden")
+				.attr("data-lk-search-status", "")
+				.attr("role", "status")
+				.attr("aria-live", "polite"),
 		)
 }
 

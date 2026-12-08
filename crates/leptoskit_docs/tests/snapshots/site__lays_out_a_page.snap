@@ -1,6 +1,5 @@
 ---
 source: crates/leptoskit_docs/tests/site.rs
-assertion_line: 241
 expression: "page.replace(\"><\", \">\\n<\")"
 ---
 <!DOCTYPE html>
@@ -43,15 +42,15 @@ expression: "page.replace(\"><\", \">\\n<\")"
 <img src="../assets/dot.svg" alt="Example" class="lk-logo lk-logo-dark">
 </a>
 <div class="lk-header-actions">
-<button type="button" data-lk-search-open="" hidden class="lk-search-button">
+<button type="button" data-lk-search-open="" aria-label="Search the docs" aria-keyshortcuts="/ Control+K Meta+K" aria-haspopup="dialog" hidden class="lk-search-button">
 <span class="lk-search-icon">
 <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
 <circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/>
 <path d="m16 16 4 4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
 </svg>
 </span>
-<span class="lk-search-hint">Search</span>
-<kbd>/</kbd>
+<span aria-hidden="true" class="lk-search-hint">Search</span>
+<kbd aria-hidden="true">/</kbd>
 </button>
 <a href="https://github.com/example/project" aria-label="Repository" class="lk-icon-button">
 <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
@@ -111,19 +110,19 @@ expression: "page.replace(\"><\", \">\\n<\")"
 </ol>
 </nav>
 <article class="lk-article">
-<h1 id="install">Install<a href="#install" aria-label="Link to this section" class="lk-anchor">#</a>
+<h1 id="install">Install<a href="#install" aria-hidden="true" tabindex="-1" class="lk-anchor">#</a>
 </h1>
 <p>Install the tool, then <a href="macos.html#homebrew">read about macOS</a>.</p>
-<h2 id="requirements">Requirements<a href="#requirements" aria-label="Link to this section" class="lk-anchor">#</a>
+<h2 id="requirements">Requirements<a href="#requirements" aria-hidden="true" tabindex="-1" class="lk-anchor">#</a>
 </h2>
 <p>You need Rust.</p>
-<h2 id="steps">Steps<a href="#steps" aria-label="Link to this section" class="lk-anchor">#</a>
+<h2 id="steps">Steps<a href="#steps" aria-hidden="true" tabindex="-1" class="lk-anchor">#</a>
 </h2>
 <div class="lk-steps">
-<h3 id="download">Download<a href="#download" aria-label="Link to this section" class="lk-anchor">#</a>
+<h3 id="download">Download<a href="#download" aria-hidden="true" tabindex="-1" class="lk-anchor">#</a>
 </h3>
 <p>Fetch it.</p>
-<h3 id="run">Run<a href="#run" aria-label="Link to this section" class="lk-anchor">#</a>
+<h3 id="run">Run<a href="#run" aria-hidden="true" tabindex="-1" class="lk-anchor">#</a>
 </h3>
 <p>Run it, then go <a href="../index.html">back home</a>.</p>
 </div>
@@ -174,11 +173,13 @@ expression: "page.replace(\"><\", \">\\n<\")"
 <path d="m16 16 4 4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
 </svg>
 </span>
-<input type="search" placeholder="Search the docs" aria-label="Search the docs" autocomplete="off" spellcheck="false">
-<kbd>esc</kbd>
+<input type="search" role="combobox" aria-autocomplete="list" aria-controls="lk-search-results" aria-expanded="false" placeholder="Search the docs" aria-label="Search the docs" autocomplete="off" spellcheck="false">
+<kbd aria-hidden="true">esc</kbd>
 </div>
-<ol class="lk-search-results" role="listbox" aria-label="Results">
+<ol id="lk-search-results" class="lk-search-results" role="listbox" aria-label="Results">
 </ol>
+<p class="lk-visually-hidden" data-lk-search-status="" role="status" aria-live="polite">
+</p>
 </dialog>
 </body>
 </html>

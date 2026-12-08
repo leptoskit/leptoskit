@@ -99,7 +99,9 @@
 * {
 	box-sizing: border-box;
 }
-html {
+/* Smooth only for clicks inside the page; a link that arrives with a #hash
+ * jumps straight there. */
+html:focus-within {
 	scroll-behavior: smooth;
 }
 body {
@@ -123,7 +125,8 @@ button {
 	cursor: pointer;
 }
 a:focus-visible, button:focus-visible {
-	outline: 3px dashed var(--ember);
+	/* The deeper coral keeps 3:1 on the paper and on every tinted card. */
+	outline: 3px dashed var(--ember-text);
 	outline-offset: 5px;
 }
 #site {
@@ -171,20 +174,43 @@ a:focus-visible, button:focus-visible {
 #map-head-tree,
 #map-head-becomes {
 	font-family: var(--code);
-	font-size: 0.68rem;
+	/* The drawn mono's strokes break up below 12px. */
+	font-size: 0.78rem;
 	line-height: 1.7;
 	letter-spacing: 0.08em;
 }
 
 /* Header ------------------------------------------------------------------ */
 
+/* The header stays in reach on a long page, as the docs' does. */
 #header {
-	position: relative;
+	position: sticky;
+	top: 0;
+	z-index: 20;
 	display: grid;
 	grid-template-columns: 1fr auto 1fr;
 	gap: 2rem;
 	align-items: center;
-	padding: 1.4rem var(--gutter);
+	padding: 1rem var(--gutter);
+	background: color-mix(in srgb, var(--paper) 90%, transparent);
+	-webkit-backdrop-filter: blur(8px);
+	backdrop-filter: blur(8px);
+}
+#header-actions {
+	display: flex;
+	flex-direction: row;
+	gap: 1.5rem;
+	align-items: center;
+	justify-self: end;
+	font-size: 0.95rem;
+}
+#nav-github {
+	padding: 0.5rem 0;
+	text-decoration: underline wavy var(--ember) 2px;
+	text-underline-offset: 0.3em;
+}
+#nav-github:hover {
+	text-decoration-color: var(--warm);
 }
 #header::after {
 	content: "";
@@ -237,15 +263,14 @@ a:focus-visible, button:focus-visible {
 #nav a:hover::after, #nav a:focus-visible::after {
 	clip-path: inset(0 0 0 0);
 }
-#nav-console {
-	justify-self: end;
-	padding: 0.75rem 1.1rem;
+#nav-console, #nav-start {
+	padding: 0.65rem 1rem;
 	font-size: 0.95rem;
 }
 
 /* Buttons drawn in ink ---------------------------------------------------- */
 
-#hero-primary, #start-primary, #demo-increment, #nav-console {
+#hero-primary, #start-primary, #demo-increment, #nav-console, #nav-start {
 	position: relative;
 	border: 0;
 	border-radius: var(--sk-wobbly-small);
@@ -258,7 +283,8 @@ a:focus-visible, button:focus-visible {
 #hero-primary:hover,
 #start-primary:hover,
 #demo-increment:hover,
-#nav-console:hover {
+#nav-console:hover,
+#nav-start:hover {
 	background: var(--ember);
 	color: var(--sk-on-accent);
 	transform: translateY(-2px) rotate(-0.6deg);
@@ -270,6 +296,7 @@ a:focus-visible, button:focus-visible {
 #start-primary::after,
 #demo-increment::after,
 #nav-console::after,
+#nav-start::after,
 #fan-tree::after {
 	content: "";
 	position: absolute;
@@ -347,6 +374,25 @@ a:focus-visible, button:focus-visible {
 }
 #hero-secondary:hover, #start-source:hover {
 	text-decoration-color: var(--warm);
+}
+#hero-install {
+	display: flex;
+	flex-direction: row;
+	gap: 0.6rem;
+	align-items: center;
+	width: max-content;
+	max-width: 100%;
+	padding: 0.55rem 0.9rem;
+	border-radius: var(--sk-wobbly-small);
+	background: var(--sk-paper-3);
+	font: 0.88rem/1.5 var(--code);
+}
+#hero-install-prompt {
+	color: var(--ember-text);
+}
+#hero-install-command {
+	overflow-wrap: anywhere;
+	user-select: all;
 }
 #hero-note {
 	color: var(--quiet);
@@ -448,7 +494,7 @@ a:focus-visible, button:focus-visible {
 }
 #fan-tree-label {
 	color: var(--ember-text);
-	font-size: 0.62rem;
+	font-size: 0.72rem;
 }
 #fan-tree-code {
 	white-space: pre;
@@ -858,9 +904,11 @@ a:focus-visible, button:focus-visible {
 #workflow-intro-description,
 #capabilities-intro-description,
 #cloud-intro-description {
-	max-width: 520px;
+	max-width: 560px;
 	color: var(--quiet);
-	line-height: 1.7;
+	/* Larger than the card text under it, smaller than the title above. */
+	font-size: 1.125rem;
+	line-height: 1.65;
 }
 
 /* The tree beside what it becomes. */
@@ -962,7 +1010,7 @@ a:focus-visible, button:focus-visible {
 	border-radius: var(--sk-wobbly-small);
 	background:
 		radial-gradient(var(--sk-dots) 1px, transparent 1.5px) 0 0 / 24px 24px,
-		color-mix(in srgb, var(--tint) 24%, var(--sk-paper));
+		color-mix(in oklch, var(--tint) 24%, var(--sk-paper));
 }
 /* Each platform gets a world of its own colour. */
 #scene-web {
@@ -1007,7 +1055,8 @@ a:focus-visible, button:focus-visible {
 	text-align: center;
 	justify-content: center;
 	font: 0.8rem/1.6 var(--code);
-	color: var(--quiet);
+	/* These sit on tinted tiles, where the quiet ink falls under 4.5:1. */
+	color: var(--ink);
 }
 #stage [id$="-swap"] > span:not(:first-child),
 #ticker > a[id^="ticker-"]:not(#ticker-more),
@@ -1040,7 +1089,7 @@ a:focus-visible, button:focus-visible {
 /* Staged: a tall track scrolls past a stage that stays put, and every part
  * of the stage follows the track's timeline. */
 @supports (animation-timeline: view()) {
-	@media (prefers-reduced-motion: no-preference) {
+	@media (prefers-reduced-motion: no-preference) and (min-height: 600px) {
 		#tree {
 			height: calc(100svh + 8 * var(--turn));
 		}
@@ -1353,10 +1402,15 @@ a:focus-visible, button:focus-visible {
 [id^="feature-"]:not([id$="-icon"]):not([id$="-link"]):hover {
 	transform: translateY(-4px) rotate(-0.4deg);
 }
+/* A plain label names each feature, in the mono that labels machinery. */
 [id^="feature-"][id$="-icon"] {
-	font: 1.65rem var(--code);
-	color: var(--ember);
-	margin-bottom: 0.4rem;
+	width: max-content;
+	padding: 0.2rem 0.55rem;
+	border-radius: var(--sk-wobbly-small);
+	background: var(--paper);
+	color: var(--ember-text);
+	font: 0.78rem/1.5 var(--code);
+	letter-spacing: 0.08em;
 }
 [id^="feature-"] h3 {
 	font-size: 1.6rem;
@@ -1367,10 +1421,10 @@ a:focus-visible, button:focus-visible {
 	line-height: 1.7;
 }
 #feature-motion {
-	background-color: color-mix(in srgb, var(--sk-coral) 11%, var(--paper));
+	background-color: color-mix(in oklch, var(--sk-coral) 11%, var(--paper));
 }
 #feature-live {
-	background-color: color-mix(in srgb, var(--sk-mint) 13%, var(--paper));
+	background-color: color-mix(in oklch, var(--sk-mint) 13%, var(--paper));
 }
 
 /* Your cloud -------------------------------------------------------------- */
@@ -1378,7 +1432,7 @@ a:focus-visible, button:focus-visible {
 #cloud {
 	padding: var(--space-section) var(--gutter);
 	gap: var(--space-stack);
-	background: color-mix(in srgb, var(--sk-mint) 13%, var(--paper));
+	background: color-mix(in oklch, var(--sk-mint) 13%, var(--paper));
 }
 #cloud-intro {
 	max-width: 760px;
@@ -1474,6 +1528,10 @@ a:focus-visible, button:focus-visible {
 		no-repeat;
 }
 #footer-brand {
+	display: flex;
+	flex-direction: row;
+	gap: 0.5rem;
+	align-items: center;
 	font-family: var(--display);
 	font-size: 1.4rem;
 	color: var(--ink);
@@ -1521,7 +1579,9 @@ noscript {
 		scale: none;
 	}
 	#source-code {
-		font-size: 0.72rem;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+		font-size: 0.75rem;
 	}
 	#capability-grid {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1533,7 +1593,7 @@ noscript {
 @supports (animation-timeline: view()) {
 	/* Below this width the map's column could not hold it at a readable
 	 * size, so the stage stacks. */
-	@media (prefers-reduced-motion: no-preference) and (max-width: 1180px) {
+	@media (prefers-reduced-motion: no-preference) and (min-height: 600px) and (max-width: 1180px) {
 		#stage {
 			grid-template-columns: minmax(0, 1fr);
 			grid-template-rows: auto auto minmax(0, 1fr) auto;
@@ -1585,11 +1645,20 @@ noscript {
 		padding: 1rem 5%;
 		gap: 1rem;
 	}
-	#nav-console {
+	/* On a phone two header rows would hold a sixth of the screen, so the
+	 * header scrolls away with the page. */
+	#header {
+		position: relative;
+	}
+	#header-actions {
 		grid-column: 2;
 		grid-row: 1;
-		padding: 0.65rem 0.8rem;
-		font-size: 0.8rem;
+		gap: 1rem;
+		font-size: 0.85rem;
+	}
+	#nav-console, #nav-start {
+		padding: 0.6rem 0.8rem;
+		font-size: 0.85rem;
 	}
 	#nav {
 		grid-column: 1 / -1;
@@ -1606,7 +1675,7 @@ noscript {
 		gap: 1.25rem;
 	}
 	#hero-eyebrow {
-		font-size: 0.6rem;
+		font-size: 0.75rem;
 	}
 	#hero-title {
 		font-size: clamp(2.5rem, 12.5vw, 3.5rem);
@@ -1696,22 +1765,21 @@ noscript {
 	}
 }
 @supports (animation-timeline: view()) {
-	@media (prefers-reduced-motion: no-preference) and (max-width: 700px) {
+	@media (prefers-reduced-motion: no-preference) and (min-height: 600px) and (max-width: 700px) {
 		#stage {
 			padding: 1.25rem 5% 1.75rem;
-		}
-		#stage-intro-eyebrow {
-			font-size: 0.6rem;
 		}
 		#widget-map {
 			gap: 0.1rem 0.6rem;
 			padding: 0.7rem 0.8rem;
-			font-size: 0.58rem;
+			font-size: clamp(0.7rem, 3vw, 0.78rem);
 		}
-		/* Only the code style switch stays above the tree. */
+		/* Only the code style switch stays above the tree, without the rule
+		 * that would hang over an empty head. */
 		#widget-map > #map-head {
 			padding-bottom: 0.4rem;
 			margin-bottom: 0.2rem;
+			border-bottom: 0;
 		}
 		#map-head-tree, #map-head-platforms {
 			display: none;
@@ -1733,7 +1801,8 @@ noscript {
 	#hero-primary,
 	#start-primary,
 	#demo-increment,
-	#nav-console {
+	#nav-console,
+	#nav-start {
 		transition: none;
 	}
 }

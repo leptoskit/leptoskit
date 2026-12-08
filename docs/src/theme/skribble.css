@@ -94,6 +94,21 @@
 	font-display: swap;
 }
 
+/* Until the drawn face arrives, text sets in a plain sans scaled to the
+ * sketch face's width and line metrics, so lines don't reflow when it swaps
+ * in. Its ascenders reach 0.77em and descenders 0.26em; its average
+ * character is about 9% wider than Arial's. */
+@font-face {
+	font-family: "SkribbleFallback";
+	src:
+		local("Arial"), local("Helvetica Neue"), local("Helvetica"),
+		local("Liberation Sans"), local("Noto Sans"), local("DejaVu Sans");
+	size-adjust: 109%;
+	ascent-override: 71%;
+	descent-override: 24%;
+	line-gap-override: 0%;
+}
+
 /* Palette ------------------------------------------------------------------ */
 
 :root {
@@ -125,8 +140,8 @@
 	--sk-tok-a: #b0457a;
 
 	--sk-font:
-		"SkribbleNotoSketch", "Segoe Print", "Bradley Hand", "Comic Sans MS",
-		cursive;
+		"SkribbleNotoSketch", "SkribbleFallback", system-ui, -apple-system,
+		"Segoe UI", sans-serif;
 	--sk-mono:
 		"SkribbleMonoPlayful", ui-monospace, "SFMono-Regular", Menlo, monospace;
 	/* Leading for the sketch lettering. Its ascenders reach 0.77em above the
@@ -301,7 +316,7 @@ a:hover {
 }
 
 :focus-visible {
-	outline: 2.5px dashed var(--sk-coral);
+	outline: 2.5px dashed var(--sk-coral-text);
 	outline-offset: 3px;
 	border-radius: var(--sk-wobbly-small);
 }
@@ -431,9 +446,15 @@ kbd {
 /* The current chapter is coloured in with a marker. */
 .lk-sidebar a[aria-current="page"]::before {
 	--sk-mask: url("../_leptoskit/generated/hatch-1.svg");
-	--sk-ink-tone: var(--sk-hatch-tone);
+	--sk-ink-tone: color-mix(in srgb, var(--sk-hatch-tone) 70%, transparent);
 	inset: 2px 0;
 	z-index: -1;
+}
+
+/* The current chapter is marked by more than the hatching: an ink tick in
+ * the margin, which forced colours and low-vision readers still see. */
+.lk-sidebar a[aria-current="page"] {
+	box-shadow: inset 3px 0 0 var(--sk-ink);
 }
 
 .lk-sidebar a[aria-current="page"]::after {
@@ -547,7 +568,8 @@ kbd {
 }
 
 .lk-article h4 {
-	font-size: 1.2rem;
+	color: var(--sk-coral-text);
+	font-size: 1.3rem;
 }
 
 .lk-anchor {
@@ -565,11 +587,13 @@ kbd {
 .lk-article strong {
 	font-weight: 400;
 	background: linear-gradient(
-		transparent 55%,
-		color-mix(in srgb, var(--sk-sun) 55%, transparent) 55%,
-		color-mix(in srgb, var(--sk-sun) 55%, transparent) 90%,
-		transparent 90%
+		transparent 66%,
+		color-mix(in srgb, var(--sk-sun) 55%, transparent) 66%,
+		color-mix(in srgb, var(--sk-sun) 55%, transparent) 94%,
+		transparent 94%
 	);
+	-webkit-box-decoration-break: clone;
+	box-decoration-break: clone;
 }
 
 .lk-play figcaption strong,
@@ -621,6 +645,19 @@ kbd {
 	background: var(--sk-paper-3);
 	color: var(--sk-ink);
 	font-size: 0.84em;
+	-webkit-box-decoration-break: clone;
+	box-decoration-break: clone;
+}
+
+/* A flag or a file name reads as one word: it moves to the next line whole
+ * rather than splitting at a hyphen. Only long paths and URLs, which the
+ * generator marks, may break inside. */
+.lk-article :not(pre) > code:not([data-long]) {
+	white-space: nowrap;
+}
+
+.lk-article :not(pre) > code[data-long] {
+	overflow-wrap: anywhere;
 }
 
 .lk-code {
@@ -632,17 +669,44 @@ kbd {
 	box-shadow: none;
 }
 
-.lk-code::after {
-	--sk-mask: url("../_leptoskit/generated/box-1.svg");
-	inset: var(--sk-box-inset);
+/* Code blocks and callouts grow to any height, and one box drawing stretched
+ * over a tall block turns its top edge into loops. They are framed instead by
+ * four ruled edges at a fixed 12px thickness, each stretched only along its
+ * own length, so a 40-line block wobbles exactly like a 3-line one. Each edge
+ * is drawn 6px into its strip, so the strips sit 6px outside the box. */
+.lk-code::after,
+.lk-callout::before {
+	--sk-top: url("../_leptoskit/generated/rule-1.svg");
+	--sk-bottom: url("../_leptoskit/generated/rule-3.svg");
+	--sk-left: url("../_leptoskit/generated/edge-2.svg");
+	--sk-right: url("../_leptoskit/generated/edge-4.svg");
+	inset: -6px;
+	width: auto;
+	-webkit-mask:
+		var(--sk-top) top / 100% 12px no-repeat,
+		var(--sk-bottom) bottom / 100% 12px no-repeat,
+		var(--sk-left) left / 12px 100% no-repeat,
+		var(--sk-right) right / 12px 100% no-repeat;
+	mask:
+		var(--sk-top) top / 100% 12px no-repeat,
+		var(--sk-bottom) bottom / 100% 12px no-repeat,
+		var(--sk-left) left / 12px 100% no-repeat,
+		var(--sk-right) right / 12px 100% no-repeat;
 }
 
-.lk-article .lk-code:nth-of-type(3n+2)::after {
-	--sk-mask: url("../_leptoskit/generated/box-3.svg");
+.lk-article .lk-code:nth-of-type(3n+2)::after,
+.lk-callout:nth-of-type(2n)::before {
+	--sk-top: url("../_leptoskit/generated/rule-2.svg");
+	--sk-bottom: url("../_leptoskit/generated/rule-4.svg");
+	--sk-left: url("../_leptoskit/generated/edge-3.svg");
+	--sk-right: url("../_leptoskit/generated/edge-1.svg");
 }
 
 .lk-article .lk-code:nth-of-type(3n)::after {
-	--sk-mask: url("../_leptoskit/generated/box-4.svg");
+	--sk-top: url("../_leptoskit/generated/rule-4.svg");
+	--sk-bottom: url("../_leptoskit/generated/rule-2.svg");
+	--sk-left: url("../_leptoskit/generated/edge-1.svg");
+	--sk-right: url("../_leptoskit/generated/edge-3.svg");
 }
 
 .lk-code-head {
@@ -799,14 +863,9 @@ kbd {
 	padding: 1rem 1.2rem 1rem 3.4rem;
 	border: 0;
 	border-radius: var(--sk-wobbly);
-	background: color-mix(in srgb, var(--lk-callout) 16%, transparent);
+	background: color-mix(in oklch, var(--lk-callout) 16%, var(--sk-paper));
 }
 
-.lk-callout::before {
-	--sk-mask: url("../_leptoskit/generated/card-1.svg");
-	inset: var(--sk-card-inset);
-	width: auto;
-}
 
 .lk-callout[data-kind="note"] {
 	--lk-callout: var(--sk-lilac);
@@ -1129,6 +1188,34 @@ a.lk-card .lk-card-title::after {
 		margin-left: 0;
 		margin-right: 0;
 	}
+
+	.lk-article h1 {
+		font-size: 2.2rem;
+	}
+
+	.lk-article h2 {
+		font-size: 1.6rem;
+	}
+
+	.lk-article h3 {
+		font-size: 1.3rem;
+	}
+
+	.lk-article h4 {
+		font-size: 1.15rem;
+	}
+
+	.lk-article > p:first-of-type {
+		font-size: 1.08rem;
+	}
+
+	.lk-callout {
+		padding: 0.9rem 1rem 0.9rem 3rem;
+	}
+
+	.lk-callout :is(ul, ol) {
+		padding-left: 1.1rem;
+	}
 }
 
 .lk-brand::before {
@@ -1144,5 +1231,120 @@ a.lk-card .lk-card-title::after {
 	.lk-pager a {
 		transition: none;
 		animation: none;
+	}
+}
+
+/* Docs buttons: the landing page's pair ------------------------------------ */
+
+/* The primary action is the landing page's: sun paper in an ink box with a
+ * hard offset block, never a glowing gradient. The secondary is ink on
+ * paper in a lighter box. */
+.lk-button {
+	position: relative;
+	border: 0;
+	border-radius: var(--sk-wobbly-small);
+	background: var(--sk-paper);
+	color: var(--sk-ink) !important;
+	font-weight: 400;
+	box-shadow: none;
+}
+
+.lk-button::after {
+	content: "";
+	position: absolute;
+	inset: var(--sk-box-inset);
+	pointer-events: none;
+	background: var(--sk-ink);
+	-webkit-mask: url("../_leptoskit/generated/box-2.svg") center / 100% 100%
+		no-repeat;
+	mask: url("../_leptoskit/generated/box-2.svg") center / 100% 100% no-repeat;
+}
+
+.lk-button-primary {
+	background: var(--sk-sun);
+	color: var(--sk-on-accent) !important;
+	box-shadow: none;
+}
+
+.lk-button-primary::after {
+	-webkit-mask-image: url("../_leptoskit/generated/box-4.svg");
+	mask-image: url("../_leptoskit/generated/box-4.svg");
+}
+
+.lk-button:hover,
+.lk-button-primary:hover {
+	border-color: transparent;
+	transform: translate(-2px, -2px) rotate(-0.6deg);
+	box-shadow: 4px 4px 0 var(--sk-ink);
+}
+
+.lk-button:active {
+	transform: translate(1px, 1px);
+	box-shadow: 1px 1px 0 var(--sk-ink);
+}
+
+/* Reading ------------------------------------------------------------------- */
+
+/* Prose holds to about 68 characters a line; code, tables and figures keep
+ * the full column. */
+.lk-article > :is(p, ul, ol, dl, blockquote) {
+	max-width: 40rem;
+}
+
+.lk-article {
+	overflow-wrap: break-word;
+}
+
+.lk-article :is(p, li) {
+	text-wrap: pretty;
+}
+
+.lk-article li + li {
+	margin-top: 0.4rem;
+}
+
+/* Tables: code in a cell wraps at its punctuation instead of pushing the
+ * table off the page; a table that still scrolls says so with a fade. */
+.lk-table td code {
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+.lk-table[data-overflow],
+.lk-code[data-overflow] pre {
+	-webkit-mask-image: linear-gradient(
+		to right,
+		#000 calc(100% - 2.5rem),
+		transparent
+	);
+	mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent);
+}
+
+.lk-table[data-overflow][data-at-end],
+.lk-code[data-overflow][data-at-end] pre {
+	-webkit-mask-image: none;
+	mask-image: none;
+}
+
+/* Windows contrast themes drop masks and backgrounds; keep every boundary
+ * and the current chapter visible with system colours. */
+@media (forced-colors: active) {
+	.lk-code,
+	.lk-callout,
+	.lk-table,
+	.lk-button,
+	.lk-search-button,
+	.lk-card {
+		border: 2px solid CanvasText;
+	}
+
+	.lk-sidebar a[aria-current="page"] {
+		outline: 2px solid Highlight;
+		outline-offset: 1px;
+	}
+
+	.lk-article strong {
+		background: none;
+		text-decoration: underline;
 	}
 }

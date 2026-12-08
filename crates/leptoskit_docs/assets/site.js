@@ -32,34 +32,81 @@
 
 	// Theme -------------------------------------------------------------------
 	const themeButton = document.querySelector("[data-lk-theme]");
+	const isDark = () =>
+		html.dataset.theme === "dark" ||
+		(!html.dataset.theme &&
+			matchMedia("(prefers-color-scheme: dark)").matches);
+	const labelTheme = () =>
+		themeButton?.setAttribute(
+			"aria-label",
+			isDark() ? "Switch to the light theme" : "Switch to the dark theme",
+		);
 	if (themeButton) {
 		themeButton.hidden = false;
+		labelTheme();
+		matchMedia("(prefers-color-scheme: dark)").addEventListener(
+			"change",
+			labelTheme,
+		);
 		themeButton.addEventListener("click", () => {
-			const dark = html.dataset.theme === "dark" ||
-				(!html.dataset.theme &&
-					matchMedia("(prefers-color-scheme: dark)").matches);
-			html.dataset.theme = dark ? "light" : "dark";
+			html.dataset.theme = isDark() ? "light" : "dark";
 			save("lk-theme", html.dataset.theme);
+			labelTheme();
 		});
 	}
 
+	// One polite live region announces copies and search counts.
+	const status = document.querySelector("[data-lk-search-status]") ||
+		document.body.appendChild(
+			Object.assign(document.createElement("p"), {
+				className: "lk-visually-hidden",
+			}),
+		);
+	status.setAttribute("role", "status");
+	/** @param {string} message */
+	const announce = (message) => {
+		status.textContent = "";
+		requestAnimationFrame(() => (status.textContent = message));
+	};
+
 	// Chapter drawer & collapsible nested branches ----------------------------
 	const menu = document.querySelector("[data-lk-menu]");
+	const sidebar = document.getElementById("lk-sidebar");
+	const behind = [
+		document.querySelector(".lk-main"),
+		document.querySelector(".lk-toc"),
+	].filter((element) => element !== null);
 	/** @param {boolean} open */
 	const setDrawer = (open) => {
+		const wasOpen = document.body.hasAttribute("data-nav-open");
+		if (open === wasOpen) return;
 		document.body.toggleAttribute("data-nav-open", open);
 		menu?.setAttribute("aria-expanded", String(open));
+		// The page behind the open drawer can't be reached by Tab or a
+		// screen reader's cursor.
+		for (const element of behind) element.inert = open;
+		if (open) {
+			const current = sidebar?.querySelector('[aria-current="page"]');
+			current?.scrollIntoView({ block: "center" });
+			(current || sidebar?.querySelector("a"))?.focus({ preventScroll: true });
+		} else if (sidebar?.contains(document.activeElement)) {
+			menu?.focus();
+		}
 	};
 	menu?.addEventListener(
 		"click",
 		() => setDrawer(!document.body.hasAttribute("data-nav-open")),
 	);
-	document.querySelector(".lk-main")?.addEventListener(
-		"click",
-		() => setDrawer(false),
-	);
+	document.querySelector(".lk-layout")?.addEventListener("click", (event) => {
+		if (
+			event.target instanceof Element && !event.target.closest(".lk-sidebar")
+		) setDrawer(false);
+	});
 	document.addEventListener("keydown", (event) => {
 		if (event.key === "Escape") setDrawer(false);
+	});
+	matchMedia("(max-width: 54rem)").addEventListener("change", (event) => {
+		if (!event.matches) setDrawer(false);
 	});
 
 	for (const li of document.querySelectorAll(".lk-sidebar li")) {
@@ -150,6 +197,7 @@
 					);
 					button.textContent = "Copied";
 					button.setAttribute("data-copied", "");
+					announce("Copied the code to the clipboard");
 					setTimeout(() => {
 						button.textContent = "Copy";
 						button.removeAttribute("data-copied");
@@ -163,6 +211,58 @@
 
 		figure.prepend(head);
 	}
+
+	// Scrolling code and tables --------------------------------------------
+	// A block wider than its column becomes a labelled region a keyboard can
+	// scroll, and fades at the edge that has more to show.
+	const scrollers = [
+		...[...document.querySelectorAll(".lk-code")].map((figure) => ({
+			box: figure,
+			scroller: figure.querySelector("pre"),
+			label: `Code${figure.dataset.lang ? `, ${figure.dataset.lang}` : ""}`,
+		})),
+		...[...document.querySelectorAll(".lk-table")].map((table) => ({
+			box: table,
+			scroller: table,
+			label: table.querySelector("caption")?.textContent?.trim() ||
+				"Table",
+		})),
+	].filter(({ scroller }) => scroller instanceof HTMLElement);
+
+	const measure = () => {
+		for (const { box, scroller, label } of scrollers) {
+			const overflows = scroller.scrollWidth > scroller.clientWidth + 1;
+			box.toggleAttribute("data-overflow", overflows);
+			box.toggleAttribute(
+				"data-at-end",
+				scroller.scrollLeft + scroller.clientWidth >= scroller.scrollWidth - 1,
+			);
+			if (overflows) {
+				scroller.tabIndex = 0;
+				scroller.setAttribute("role", "region");
+				scroller.setAttribute("aria-label", `${label} (scrolls sideways)`);
+			} else if (scroller.getAttribute("role") === "region") {
+				scroller.removeAttribute("tabindex");
+				scroller.removeAttribute("role");
+				scroller.removeAttribute("aria-label");
+			}
+		}
+	};
+	for (const { box, scroller } of scrollers) {
+		scroller.addEventListener(
+			"scroll",
+			() =>
+				box.toggleAttribute(
+					"data-at-end",
+					scroller.scrollLeft + scroller.clientWidth >=
+						scroller.scrollWidth - 1,
+				),
+			{ passive: true },
+		);
+	}
+	measure();
+	addEventListener("resize", measure, { passive: true });
+	document.fonts?.ready.then(measure);
 
 	// Copy page Markdown for LLMs ---------------------------------------------
 	const mdLink = document.querySelector("[data-lk-md]");
@@ -179,6 +279,7 @@
 				await navigator.clipboard.writeText(await response.text());
 				copyMd.textContent = "Copied Markdown";
 				copyMd.setAttribute("data-copied", "");
+				announce("Copied this page as Markdown");
 				setTimeout(() => {
 					copyMd.textContent = "Copy Markdown";
 					copyMd.removeAttribute("data-copied");
@@ -375,10 +476,36 @@
 
 		const highlight = () => {
 			const options = [...results.querySelectorAll('[role="option"]')];
+			input.setAttribute("aria-expanded", String(options.length > 0));
+			input.removeAttribute("aria-activedescendant");
 			for (const [position, item] of options.entries()) {
+				item.id = `lk-result-${position}`;
 				item.setAttribute("aria-selected", String(position === selected));
-				if (position === selected) item.scrollIntoView({ block: "nearest" });
+				if (position === selected) {
+					input.setAttribute("aria-activedescendant", item.id);
+					item.scrollIntoView({ block: "nearest" });
+				}
 			}
+		};
+
+		/** How well `term` matches `field`: a whole word, the start of a word,
+		 * or somewhere inside one.
+		 * @param {string} field @param {string} term */
+		const quality = (field, term) => {
+			const at = field.indexOf(term);
+			if (at < 0) return 0;
+			const word = new RegExp(
+				`(^|[^a-z0-9])${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`,
+				"g",
+			);
+			let best = 1;
+			for (const match of field.matchAll(word)) {
+				const end = match.index + match[0].length;
+				const whole = end === field.length || !/[a-z0-9]/.test(field[end]);
+				best = Math.max(best, whole ? 3 : 2);
+				if (best === 3) break;
+			}
+			return best;
 		};
 
 		const renderQuickLinks = () => {
@@ -398,7 +525,7 @@
 					.map((link) => {
 						const href = link.getAttribute("href") || "#";
 						const label = link.textContent?.trim() || "";
-						return `<li role="option"><a href="${
+						return `<li role="none"><a role="option" tabindex="-1" href="${
 							escape(href)
 						}"><span class="lk-result-title">${escape(label)}</span></a></li>`;
 					})
@@ -417,15 +544,22 @@
 			const entries = await loadIndex();
 			if (input.value.trim().toLowerCase() !== query) return;
 
+			// A whole-word match in a title beats a word that merely starts
+			// with the term, which beats a match buried in body text. A page's
+			// own entry outranks its sections when the page is what matched,
+			// and experimental entries sink below finished ones.
 			const scored = [];
-			for (const entry of entries) {
+			for (const [position, entry] of entries.entries()) {
 				const page = entry.page.toLowerCase();
 				const heading = (entry.heading || "").toLowerCase();
 				const text = entry.text.toLowerCase();
+				const title = heading || page;
 				let score = 0;
 				for (const term of terms) {
-					const hit = (heading.includes(term) ? 6 : 0) +
-						(page.includes(term) ? 4 : 0) + (text.includes(term) ? 1 : 0);
+					const inTitle = quality(title, term);
+					const inPage = heading ? quality(page, term) : 0;
+					const inText = quality(text, term);
+					const hit = inTitle * 6 + inPage * 2 + Math.min(inText, 2);
 					if (hit === 0) {
 						score = 0;
 						break;
@@ -433,22 +567,43 @@
 
 					score += hit;
 				}
-				if (score > 0) scored.push({ entry, score });
+				if (score === 0) continue;
+				if (!entry.heading && terms.every((term) => quality(page, term) === 3)) {
+					score += 8;
+				}
+				if (/experimental/.test(title)) score *= 0.6;
+				scored.push({ entry, score, position, length: title.length });
 			}
 
-			scored.sort((a, b) => b.score - a.score);
+			scored.sort((a, b) =>
+				b.score - a.score || a.length - b.length || a.position - b.position
+			);
+
+			// At most three results from one page, so one long chapter can't
+			// fill the list.
+			const perPage = new Map();
+			const shown = scored.filter(({ entry }) => {
+				const count = (perPage.get(entry.page) || 0) + 1;
+				perPage.set(entry.page, count);
+				return count <= 3;
+			});
 
 			selected = 0;
-			if (scored.length === 0) {
+			if (shown.length === 0) {
 				const empty = document.createElement("li");
 				empty.className = "lk-search-empty";
 				empty.textContent = `Nothing matches “${input.value.trim()}”.`;
 				results.replaceChildren(empty);
+				input.setAttribute("aria-expanded", "false");
+				input.removeAttribute("aria-activedescendant");
+				announce(`Nothing matches ${input.value.trim()}`);
 				return;
 			}
 
 			const MAX_SEARCH_RESULTS = 12;
-			results.innerHTML = scored
+			const count = Math.min(shown.length, MAX_SEARCH_RESULTS);
+			announce(`${count} result${count === 1 ? "" : "s"}`);
+			results.innerHTML = shown
 				.slice(0, MAX_SEARCH_RESULTS)
 				.map(({ entry }) => {
 					const badge = `<span class="lk-result-badge">${
@@ -459,7 +614,7 @@
 							mark(entry.heading, terms)
 						} <span class="lk-result-page">· ${escape(entry.page)}</span>`
 						: `${badge}${mark(entry.page, terms)}`;
-					return `<li role="option"><a href="${root}${
+					return `<li role="none"><a role="option" tabindex="-1" href="${root}${
 						escape(entry.url)
 					}"><span class="lk-result-title">${title}</span><span class="lk-result-text">${
 						mark(excerpt(entry.text, terms), terms)
@@ -480,7 +635,7 @@
 		openButton.addEventListener("click", open);
 		input.addEventListener("input", search);
 		input.addEventListener("keydown", (event) => {
-			const options = results.querySelectorAll('[role="option"] a');
+			const options = results.querySelectorAll('a[role="option"]');
 			const count = options.length;
 			if (event.key === "ArrowDown" || event.key === "ArrowUp") {
 				event.preventDefault();

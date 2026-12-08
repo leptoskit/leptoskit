@@ -278,8 +278,11 @@ fn text(id: &str, content: &str) -> Element {
 	Text(content).id(id)
 }
 
+/// A link whose arrow is drawn for the eye only: `→` stays on the site, `↗`
+/// leaves it, and `↓` moves down the page. Screen readers hear the words.
 fn link(id: &str, label: &str, href: &str) -> Element {
-	Pressable(label).id(id).href(href).child(Text(label))
+	let name = label.trim_end_matches(|c: char| c.is_whitespace() || "→↗↓".contains(c));
+	Pressable(name).id(id).href(href).child(Text(label))
 }
 
 /// A section's eyebrow, title, and description. Each `\n`-separated line of
@@ -359,12 +362,21 @@ fn header(mode: Mode) -> Element {
 				.child(link("nav-tree", "One tree", "#tree"))
 				.child(link("nav-toolkit", "Try it", "/play/"))
 				.child(link("nav-cloud", "Your cloud", "#cloud"))
-				.child(link("nav-docs", "Docs ↗", "/docs/")),
+				.child(link("nav-docs", "Docs", "/docs/")),
 		)
-		.children(match mode {
-			Mode::Hosted => Some(link("nav-console", "Open console ↗", "/console/")),
-			Mode::Public => None,
-		})
+		.child(
+			View()
+				.id("header-actions")
+				.child(link("nav-github", "GitHub ↗", REPOSITORY))
+				.child(match mode {
+					Mode::Hosted => link("nav-console", "Open console →", "/console/"),
+					Mode::Public => link(
+						"nav-start",
+						"Get started →",
+						"/docs/guide/01-installation.html",
+					),
+				}),
+		)
 }
 
 fn hero() -> Element {
@@ -383,7 +395,7 @@ fn hero() -> Element {
 				.child(
 					text(
 						"hero-eyebrow",
-						"A LITTLE LESS GLUE. A LOT MORE POSSIBILITY.",
+						"A RUST TOOLKIT FOR WEB, MOBILE, DESKTOP AND TERMINAL APPS",
 					)
 					.motion(rise(0)),
 				)
@@ -418,15 +430,26 @@ fn hero() -> Element {
 						.motion(rise(320))
 						.child(link(
 							"hero-primary",
-							"Start building  ↗",
+							"Start building  →",
 							"/docs/guide/01-installation.html",
 						))
 						.child(link("hero-secondary", "Watch it render  ↓", "#tree")),
 				)
 				.child(
+					View()
+						.id("hero-install")
+						.motion(rise(380))
+						.child(text("hero-install-prompt", "$").aria_hidden(true))
+						.child(
+							Text("cargo install leptoskit_cli --locked")
+								.id("hero-install-command")
+								.accessibility_label("Install the command line tool: cargo install leptoskit_cli --locked"),
+						),
+				)
+				.child(
 					text(
 						"hero-note",
-						"Open source. Real native widgets. No mandatory cloud.",
+						"Open source under the Unlicense. Real native widgets. No mandatory cloud.",
 					)
 					.motion(rise(420)),
 				),
@@ -625,28 +648,35 @@ fn scenes() -> Element {
 		.id("scenes")
 		.children(PLATFORMS.iter().enumerate().map(|(index, platform)| {
 			let id = format!("scene-{}", platform.id);
+			// The first platform is on stage from the start, finished: a reader
+			// who follows "Watch it render" lands on a whole scene, not one
+			// still drawing itself.
+			let first = index == 0;
+			let device = device("stage", platform, (!first).then_some(index)).aria_hidden(true);
+			let caption = text(
+				&format!("{id}-caption"),
+				&format!("{} · {}", platform.name, platform.toolkit),
+			);
 			let scene = View()
 				.id(id.clone())
-				.child(
-					device("stage", platform, Some(index))
-						.aria_hidden(true)
-						.motion(settle_on_stage(
-							index,
-							Pose::new().scale(0.92).rotate(-2.0),
-							0.2,
-						)),
-				)
-				.child(
-					text(
-						&format!("{id}-caption"),
-						&format!("{} · {}", platform.name, platform.toolkit),
-					)
-					.motion(settle_on_stage(
+				.child(if first {
+					device
+				} else {
+					device.motion(settle_on_stage(
+						index,
+						Pose::new().scale(0.92).rotate(-2.0),
+						0.2,
+					))
+				})
+				.child(if first {
+					caption
+				} else {
+					caption.motion(settle_on_stage(
 						index,
 						Pose::new().y(12.0).opacity(0.0),
 						0.5,
-					)),
-				)
+					))
+				})
 				.child(text(
 					&format!("{id}-widgets"),
 					&format!(
@@ -684,7 +714,7 @@ fn ticker() -> Element {
 		}))
 		.child(link(
 			"ticker-more",
-			"Platform details ↗",
+			"Platform details →",
 			"/docs/platforms/index.html",
 		))
 }
@@ -714,15 +744,15 @@ fn studio() -> Element {
 						.child(text("source-code", SOURCE))
 						.child(link(
 							"source-guide",
-							"Learn the component model ↗",
+							"Learn the component model →",
 							"/docs/guide/07-shared-components.html",
 						))
 						.child(link(
 							"source-motion",
-							"Learn about motion ↗",
+							"Learn about motion →",
 							"/docs/guide/32-motion.html",
 						))
-						.child(link("edit-code", "Edit this code ↗", "/play/")),
+						.child(link("edit-code", "Edit this code →", "/play/")),
 				)
 				.child(
 					View()
@@ -811,11 +841,12 @@ pub fn demo(count: RwSignal<u32>) -> Element {
 
 fn workflow() -> Element {
 	let mut steps = View().id("workflow-steps");
-	for (column, (number, title, description, href)) in [
+	for (column, (number, title, description, label, href)) in [
 		(
 			"01",
 			"Build something real.",
 			"Components, typed RPC, database schemas, and sign-in. Rust checks how the pieces fit.",
+			"Shared components →",
 			"/docs/guide/07-shared-components.html",
 		),
 		(
@@ -823,6 +854,7 @@ fn workflow() -> Element {
 			"Give it a place to live.",
 			"Describe compute, storage, live services, and backups in TOML. Review the OpenTofu \
 			 plan before applying it.",
+			"Deploying a server →",
 			"/docs/guide/24-deploying.html",
 		),
 		(
@@ -830,6 +862,7 @@ fn workflow() -> Element {
 			"Keep making it better.",
 			"Roll out container releases and signed native code pushes. Keep migration history \
 			 and a route back.",
+			"Code push →",
 			"/docs/guide/05-code-push.html",
 		),
 	]
@@ -864,11 +897,7 @@ fn workflow() -> Element {
 						.id(format!("step-{number}-description"))
 						.motion(arrive(Pose::new().y(32.0), column + 2)),
 				)
-				.child(link(
-					&format!("step-{number}-link"),
-					"See how it works ↗",
-					href,
-				)),
+				.child(link(&format!("step-{number}-link"), label, href)),
 		);
 	}
 	View()
@@ -885,54 +914,60 @@ fn workflow() -> Element {
 
 fn capabilities() -> Element {
 	let mut grid = View().id("capability-grid");
-	for (index, (id, number, title, description, href)) in [
+	for (index, (id, number, title, description, label, href)) in [
 		(
 			"data",
-			"{ }",
+			"DATABASE",
 			"Data with a point of view.",
 			"Typed schemas, migrations, row policies, and client-safe projections. Give every \
 			 caller exactly the view they need.",
+			"The database guide →",
 			"/docs/guide/22-database.html",
 		),
 		(
 			"live",
-			"↔",
+			"REAL TIME",
 			"A little more alive.",
 			"Typed requests, live queries, and relay-backed services that can stay connected. \
 			 Build collaboration around real application state.",
+			"The real-time guide →",
 			"/docs/guide/24-real-time.html",
 		),
 		(
 			"native",
-			"⌘",
+			"NATIVE APPS",
 			"Native means native.",
 			"System widgets, runtime plugins, secure storage, and signed updates. A Wasm \
 			 interface inside an installed native host.",
+			"Every platform →",
 			"/docs/platforms/index.html",
 		),
 		(
 			"identity",
-			"✳",
+			"SIGN-IN",
 			"Identity, built in.",
 			"Sign-in, passkeys, sessions, and an identity provider. Keep authorization close to \
 			 the data and operations it protects.",
+			"The sign-in guide →",
 			"/docs/guide/23-sign-in.html",
 		),
 		(
 			"motion",
-			"◌",
+			"MOTION",
 			"Make it move like yours.",
 			"Springs, entrances, and scroll-driven choreography as typed builders, plus Rive, \
 			 vector graphics, themes, and localization.",
+			"The motion guide →",
 			"/docs/guide/32-motion.html",
 		),
 		(
 			"confidence",
-			"✓",
-			"Room to move with confidence.",
+			"TESTING",
+			"Ship with confidence.",
 			"Accessible controls, component tests, device journeys, and agent-readable analytics. \
 			 See what the app is actually doing.",
-			"/docs/guide/27-analytics.html",
+			"The testing guide →",
+			"/docs/guide/08-testing.html",
 		),
 	]
 	.into_iter()
@@ -946,18 +981,10 @@ fn capabilities() -> Element {
 				.id(format!("feature-{id}"))
 				.class("gap-4")
 				.motion(arrive(Pose::new().y(64.0).rotate(tilt), index % 3))
-				.child(
-					Text(number)
-						.id(format!("feature-{id}-icon"))
-						.aria_hidden(true),
-				)
+				.child(Text(number).id(format!("feature-{id}-icon")))
 				.child(Heading(3, title))
 				.child(Text(description))
-				.child(link(
-					&format!("feature-{id}-link"),
-					"Read the guide ↗",
-					href,
-				)),
+				.child(link(&format!("feature-{id}-link"), label, href)),
 		);
 	}
 	View()
@@ -982,7 +1009,7 @@ fn cloud(mode: Mode) -> Element {
 				"Describe compute, storage, live services, and backups in TOML. Review the \
 					 OpenTofu plan before anything runs, and keep the deployment history in your \
 					 own hands.",
-				"Read about deploying ↗",
+				"Read about deploying →",
 				"/docs/guide/24-deploying.html",
 			),
 			(
@@ -990,7 +1017,7 @@ fn cloud(mode: Mode) -> Element {
 				"Publish container releases and signed native code pushes from your own \
 					 workflow. Keep migration history and a route back when a release needs to be \
 					 reversed.",
-				"Explore code push ↗",
+				"Explore code push →",
 				"/docs/guide/05-code-push.html",
 			),
 		),
@@ -1001,7 +1028,7 @@ fn cloud(mode: Mode) -> Element {
 				"Your account.\nYour infrastructure.",
 				"Connect your cloud credentials to a dedicated worker. Use the console for \
 					 reviewed plans, releases, encrypted state, and deployment history.",
-				"Connect your infrastructure ↗",
+				"Connect your infrastructure →",
 				"/docs/guide/41-leptoskit-cloud.html",
 			),
 			(
@@ -1009,7 +1036,7 @@ fn cloud(mode: Mode) -> Element {
 				"LeptosKit-managed capacity starts with an operator-approved quote and an \
 					 isolated environment. Cloud usage is separate from the management \
 					 subscription.",
-				"Read about LeptosKit Cloud ↗",
+				"Read about LeptosKit Cloud →",
 				"/docs/guide/41-leptoskit-cloud.html",
 			),
 		),
@@ -1095,7 +1122,7 @@ fn start() -> Element {
 				.motion(arrive(Pose::new().y(28.0), 3))
 				.child(link(
 					"start-primary",
-					"Build your first app  ↗",
+					"Build your first app  →",
 					"/docs/guide/01-installation.html",
 				))
 				.child(link("start-source", "Explore the source ↗", REPOSITORY)),
@@ -1106,7 +1133,17 @@ fn footer(mode: Mode) -> Element {
 	View()
 		.role(Role::ContentInfo)
 		.id("footer")
-		.child(text("footer-brand", "leptoskit"))
+		.child(
+			View()
+				.id("footer-brand")
+				.child(
+					Image("/docs/assets/mark.svg")
+						.id("footer-mark")
+						.class("w-7 h-7")
+						.aria_hidden(true),
+				)
+				.child(text("footer-name", "leptoskit")),
+		)
 		.child(Text("Made of Rust. Open by design."))
 		.child(
 			View()

@@ -63,6 +63,7 @@ pub struct Site {
 	pub(crate) social_image: Option<String>,
 	pub(crate) stylesheets: Vec<String>,
 	pub(crate) scripts: Vec<String>,
+	pub(crate) fonts: Vec<String>,
 	pub(crate) external_fonts: bool,
 	generated_assets: BTreeMap<String, Vec<u8>>,
 	pub(crate) components: Components,
@@ -95,6 +96,7 @@ impl Site {
 			social_image: None,
 			stylesheets: Vec::new(),
 			scripts: Vec::new(),
+			fonts: Vec::new(),
 			external_fonts: true,
 			generated_assets: BTreeMap::new(),
 			components: Components::new(),
@@ -194,6 +196,15 @@ impl Site {
 	#[must_use]
 	pub fn script(mut self, path: impl Into<String>) -> Self {
 		self.scripts.push(path.into());
+		self
+	}
+
+	/// A WOFF2 font in the book that every page preloads, so text draws in its
+	/// own face on the first paint instead of swapping once the stylesheet
+	/// finds it. Preload only the small subsets the first screen uses.
+	#[must_use]
+	pub fn preload_font(mut self, path: impl Into<String>) -> Self {
+		self.fonts.push(path.into());
 		self
 	}
 

@@ -2,10 +2,10 @@
 source: crates/leptoskit_docs/tests/render.rs
 expression: "snapshot(include_str!(\"fixtures/render/commonmark.md\"), &Components::new())"
 ---
-<h1 id="the-title-of-the-page">The <code>title</code> of the page<a href="#the-title-of-the-page" aria-label="Link to this section" class="lk-anchor">#</a></h1>
+<h1 id="the-title-of-the-page">The <code>title</code> of the page<a href="#the-title-of-the-page" aria-hidden="true" tabindex="-1" class="lk-anchor">#</a></h1>
 <p>The first paragraph has <strong>strong</strong>, <em>emphasis</em>, <code>inline code</code>, and a
 hard break here<br>followed by <a href="guide/next.md" title="Next page">a link</a> and an <img src="assets/dot.svg" alt="inline image" loading="lazy">.</p>
-<h2 id="lists">Lists<a href="#lists" aria-label="Link to this section" class="lk-anchor">#</a></h2>
+<h2 id="lists">Lists<a href="#lists" aria-hidden="true" tabindex="-1" class="lk-anchor">#</a></h2>
 <ul>
 <li>a tight list</li>
 <li>with two items
@@ -28,7 +28,7 @@ hard break here<br>followed by <a href="guide/next.md" title="Next page">a link<
 <p>A plain quote, with <em>markup</em>.</p>
 </blockquote>
 <hr>
-<h2 id="code">Code<a href="#code" aria-label="Link to this section" class="lk-anchor">#</a></h2>
+<h2 id="code">Code<a href="#code" aria-hidden="true" tabindex="-1" class="lk-anchor">#</a></h2>
 <figure data-lang="rust" class="lk-code">
 <figcaption class="lk-code-title">src/main.rs</figcaption>
 <pre><code><span class="hl-keyword">fn</span> <span class="hl-function">main</span><span class="hl-punctuation">()</span> <span class="hl-punctuation">{</span>
@@ -45,5 +45,5 @@ hard break here<br>followed by <a href="guide/next.md" title="Next page">a link<
 <figure data-lang="text" class="lk-code">
 <pre><code>no language at all</code></pre>
 </figure>
-<h2 id="references">References<a href="#references" aria-label="Link to this section" class="lk-anchor">#</a></h2>
+<h2 id="references">References<a href="#references" aria-hidden="true" tabindex="-1" class="lk-anchor">#</a></h2>
 <p>A <a href="guide/next.md#setup" title="The guide">reference link</a> and an <img src="assets/dot.svg" alt="image reference" loading="lazy">.</p>
