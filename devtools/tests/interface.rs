@@ -455,7 +455,9 @@ fn styles_list_declarations_and_inactive_classes() {
 	store::update(|model| model.select(NodeRef::Native(2), MatchKey::new("src/screen.rs:2:5#0")));
 	store::panel(Panel::Styles);
 	let tester = tester();
-	tester.find(&Finder::label("padding-top: 1rem, 16px")).unwrap();
+	tester
+		.find(&Finder::label("padding-top: 1rem, 16px"))
+		.unwrap();
 	// Both edges' 1rem, in pixels.
 	assert_eq!(tester.find_all(&Finder::text("16px")).len(), 2);
 	tester.find(&Finder::text("NOT ACTIVE HERE")).unwrap();
@@ -639,7 +641,11 @@ fn calls_and_commits_show_guest_reloads() {
 	tester_calls
 		.find(&Finder::text("Guest reloaded at"))
 		.unwrap();
-	assert!(!tester_calls.find_all(&Finder::text("2.500\u{a0}s")).is_empty());
+	assert!(
+		!tester_calls
+			.find_all(&Finder::text("2.500\u{a0}s"))
+			.is_empty()
+	);
 	assert!(
 		!tester_calls
 			.find_all(&Finder::text("http.fetch"))
@@ -650,7 +656,11 @@ fn calls_and_commits_show_guest_reloads() {
 	store::pick_item(Panel::Calls, "call-1");
 	let tester_calls = tester();
 	tester_calls.find(&Finder::text("Received")).unwrap();
-	assert!(!tester_calls.find_all(&Finder::text("4.2\u{a0}KiB")).is_empty());
+	assert!(
+		!tester_calls
+			.find_all(&Finder::text("4.2\u{a0}KiB"))
+			.is_empty()
+	);
 	tester_calls
 		.find(&Finder::text("1\u{a0}ms waiting for the host"))
 		.unwrap();
@@ -664,7 +674,11 @@ fn calls_and_commits_show_guest_reloads() {
 	assert_eq!(tester_calls.find_all(&Finder::text("60")).len(), 2);
 
 	// The row names the attempt beside the call, quietly.
-	assert!(!tester_calls.find_all(&Finder::text("list_projects")).is_empty());
+	assert!(
+		!tester_calls
+			.find_all(&Finder::text("list_projects"))
+			.is_empty()
+	);
 	assert!(!tester_calls.find_all(&Finder::text("attempt 2")).is_empty());
 	assert!(!tester_calls.find_all(&Finder::text("timeout")).is_empty());
 
@@ -789,8 +803,7 @@ fn a_list_sorts_by_a_column_and_back() {
 	store::show(&ios());
 	store::panel(Panel::Calls);
 	let fetch = "http.fetch, plugin call, ok, started at 0.120\u{a0}s, took 60\u{a0}ms";
-	let projects =
-		"list_projects (attempt 2), server function, timeout, started at 0.100\u{a0}s, took 60\u{a0}ms";
+	let projects = "list_projects (attempt 2), server function, timeout, started at 0.100\u{a0}s, took 60\u{a0}ms";
 	let fetch_first = || {
 		let tester = tester();
 		tester.find(&Finder::label(fetch)).unwrap().frame.y

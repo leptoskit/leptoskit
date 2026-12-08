@@ -384,8 +384,8 @@ pub fn go_to(panel: Panel, key: &str, at: u64, words: impl Into<String>) {
 		model.reveal += 1;
 		model.panel = panel;
 		model.picked.insert(panel, key.to_owned());
-		let narrowed = model.filters.remove(&panel).is_some()
-			| model.list_search.remove(&panel).is_some();
+		let narrowed =
+			model.filters.remove(&panel).is_some() | model.list_search.remove(&panel).is_some();
 		let cleared = model
 			.current
 			.clone()
