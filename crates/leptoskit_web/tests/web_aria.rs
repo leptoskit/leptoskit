@@ -380,3 +380,22 @@ fn web_renderer_never_uses_tachys_custom_elements() {
 		);
 	}
 }
+
+#[test]
+fn data_attributes_render_and_reserved_names_are_ignored() {
+	let page = html(
+		Button("Save")
+			.data("agent-set", "rent")
+			.data("agent-to", "\"<1800>\"")
+			.data("lk-node", "spoofed")
+			.data("Bad Name", "ignored"),
+	);
+
+	assert!(page.contains(r#"data-agent-set="rent""#), "{page}");
+	assert!(
+		page.contains(r#"data-agent-to="&quot;&lt;1800&gt;&quot;""#),
+		"{page}"
+	);
+	assert!(!page.contains("spoofed"), "{page}");
+	assert!(!page.contains("ignored"), "{page}");
+}

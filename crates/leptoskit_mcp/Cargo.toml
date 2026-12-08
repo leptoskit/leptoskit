@@ -21,13 +21,16 @@ hex = { workspace = true, optional = true }
 hmac = { workspace = true, optional = true }
 http = { workspace = true, optional = true }
 inventory = { workspace = true, optional = true }
+leptoskit_agent_ui = { workspace = true, optional = true }
 leptoskit_auth = { workspace = true }
 leptoskit_config = { workspace = true, optional = true }
 leptoskit_db = { workspace = true }
 leptoskit_idp = { workspace = true, optional = true }
 leptoskit_log = { workspace = true, optional = true }
 leptoskit_mcp_macros = { workspace = true, optional = true }
+leptoskit_reactive = { workspace = true, optional = true }
 leptoskit_rpc = { workspace = true }
+leptoskit_web = { workspace = true, optional = true, features = ["ssr"] }
 parking_lot = { workspace = true, optional = true }
 schemars = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
@@ -89,6 +92,14 @@ server = [
 	"leptoskit_idp/axum",
 	"leptoskit_rpc/server",
 	"leptoskit_rpc/ssr",
+]
+## Interfaces agents write with `leptoskit_agent_ui`, rendered on the server
+## and shown in MCP Apps hosts (`AgentUiViews`).
+agent-ui = [
+	"server",
+	"dep:leptoskit_agent_ui",
+	"dep:leptoskit_reactive",
+	"dep:leptoskit_web",
 ]
 ## Database-backed RPC bridge, `leptoskit_idp` OAuth 2.1, and scoped Personal
 ## Access Tokens on Postgres.

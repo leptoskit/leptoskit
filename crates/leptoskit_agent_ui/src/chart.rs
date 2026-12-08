@@ -67,6 +67,7 @@ pub(crate) fn chart() -> Component {
 		)
 		.default("number"),
 	)
+	.prop(crate::builtins::symbol_prop())
 	.prop(Prop::number("height", "The plot's height, from 80 to 480.").default("180"))
 	.data_child("Series")
 	.children("Any number of <Series> tags, up to 8.")
@@ -89,7 +90,7 @@ pub(crate) fn series() -> Component {
 
 fn render(props: &Props, cx: &mut Context) -> Result<Element, String> {
 	let kind = props.text_or("type", "bar");
-	let format = props.text_or("format", "number");
+	let format = crate::builtins::format_of(props);
 	let labels = props.texts("labels")?;
 	let height = props.number_or("height", 180.0)?.clamp(80.0, 480.0) as f32;
 
@@ -243,10 +244,16 @@ fn compact(value: f64, format: &str) -> String {
 
 	let number = format_number((scaled * 10.0).round() / 10.0);
 
-	match format {
-		"money" if value < 0.0 => format!("-${}{suffix}", number.trim_start_matches('-')),
-		"money" => format!("${number}{suffix}"),
-		_ => format!("{number}{suffix}"),
+	match format.strip_prefix("money") {
+		Some(symbol) => {
+			let symbol = if symbol.is_empty() { "$" } else { symbol };
+			if value < 0.0 {
+				format!("-{symbol}{}{suffix}", number.trim_start_matches('-'))
+			} else {
+				format!("{symbol}{number}{suffix}")
+			}
+		}
+		None => format!("{number}{suffix}"),
 	}
 }
 
@@ -739,6 +746,8 @@ mod tests {
 		assert_eq!(compact(1200.0, "number"), "1.2K");
 		assert_eq!(compact(2_500_000.0, "money"), "$2.5M");
 		assert_eq!(compact(-1500.0, "money"), "-$1.5K");
+		assert_eq!(compact(2_500_000.0, "money£"), "£2.5M");
+		assert_eq!(compact(-1500.0, "money€"), "-€1.5K");
 		assert_eq!(compact(0.25, "percent"), "25%");
 	}
 

@@ -260,6 +260,10 @@ idp = ["auth", "dep:leptoskit_idp", "leptoskit_idp/client", "leptoskit_auth_ui?/
 ## `#[mcp::prompt]`, `mcp::levels!`, `mcp::Guide`, and scoped Personal Access
 ## Tokens. Enable `server` (and `db-postgres` or `db-sqlite`) to serve `/mcp`.
 mcp = ["dep:leptoskit_mcp", "leptoskit_mcp/macros"]
+## Agent interfaces in MCP Apps hosts (`mcp::AgentUiViews`): the server
+## draws documents agents write and Claude, ChatGPT, Gemini, and Grok show
+## them in the chat.
+mcp-agent-ui = ["mcp", "agent-ui", "leptoskit_mcp/agent-ui"]
 ## Drop-in UI screens for connecting external AI assistants (`ConnectAi`),
 ## managing connected OAuth apps and PATs (`ConnectedAiApps`), and creating
 ## scoped Personal Access Tokens (`PersonalAccessTokens`): `leptoskit::mcp_ui`.

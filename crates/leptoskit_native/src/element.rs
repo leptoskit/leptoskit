@@ -1896,6 +1896,27 @@ impl Element {
 		self
 	}
 
+	/// Sets a `data-*` attribute that server-rendered HTML carries on this
+	/// element, for a script that enhances it. `name` is the part after
+	/// `data-`: lowercase ASCII letters, digits, and `-`, not starting with
+	/// `lk-`, which leptoskit keeps for its own attributes. Other names are
+	/// ignored. Native backends and the wasm client ignore the attribute.
+	#[must_use]
+	pub fn data(mut self, name: &str, value: impl Into<String>) -> Self {
+		let valid = !name.is_empty()
+			&& !name.starts_with("lk-")
+			&& name
+				.bytes()
+				.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
+		if valid {
+			self.props.extra.insert(
+				format!("{}{name}", NativeProps::DATA_PREFIX),
+				PropValue::Str(value.into()),
+			);
+		}
+		self
+	}
+
 	/// Says the app draws this control's focus indicator itself, so the
 	/// platform draws no focus ring of its own: the web sets `outline: none`,
 	/// macOS turns off the field's or button's focus ring, iOS its focus

@@ -75,19 +75,19 @@ pub(crate) fn all() -> Vec<Component> {
 /// A number as a document asked to show it: `money`, `percent` (of a
 /// fraction), or a plain `number`.
 pub(crate) fn shown(number: f64, format: &str) -> String {
-	match format {
-		"money" => money(number, "$"),
-		"percent" => format!("{}%", grouped(number * 100.0, 0)),
-		_ => {
-			let places = if (number * 100.0).round() % 100.0 == 0.0 {
-				0
-			} else {
-				2
-			};
-
-			grouped(number, places)
-		}
+	if let Some(symbol) = format.strip_prefix("money") {
+		return money(number, if symbol.is_empty() { "$" } else { symbol });
 	}
+	if format == "percent" {
+		return format!("{}%", grouped(number * 100.0, 0));
+	}
+
+	let places = if (number * 100.0).round() % 100.0 == 0.0 {
+		0
+	} else {
+		2
+	};
+	grouped(number, places)
 }
 
 /// A value in a component, formatted when it is a number.
@@ -104,6 +104,26 @@ fn format_prop() -> Prop {
 		"How numbers show: `number`, `money`, or `percent` (of a fraction).",
 	)
 	.default("number")
+}
+
+/// The `symbol` prop: the currency `format="money"` shows.
+pub(crate) fn symbol_prop() -> Prop {
+	Prop::text(
+		"symbol",
+		"The currency symbol `money` shows, such as `£` or `€`.",
+	)
+	.default("$")
+}
+
+/// The `format` a component shows its numbers in, with the currency symbol
+/// folded into `money` (`money£`), so that `shown` can draw it.
+pub(crate) fn format_of(props: &Props) -> String {
+	let format = props.text_or("format", "number");
+	if format == "money" {
+		format!("money{}", props.text_or("symbol", "$"))
+	} else {
+		format
+	}
 }
 
 /// The colour role for a tone a document names.
@@ -417,11 +437,8 @@ fn stat() -> Component {
 			)
 			.child(label(&theme, props.text("label")?))
 			.child(
-				Text(shown_value(
-					props.get("value"),
-					&props.text_or("format", "number"),
-				))
-				.class("text-2xl font-semibold"),
+				Text(shown_value(props.get("value"), &format_of(props)))
+					.class("text-2xl font-semibold"),
 			);
 
 			if props.has("delta") {
@@ -442,7 +459,7 @@ fn stat() -> Component {
 				};
 
 				let good_when_rising = props.text_or("good", "up") != "down";
-				let mut shown = shown_value(delta, &props.text_or("format", "number"));
+				let mut shown = shown_value(delta, &format_of(props));
 				if let (Some(false), Value::Number(_)) = (falling, delta) {
 					shown.insert(0, '+');
 				}
@@ -472,6 +489,7 @@ fn stat() -> Component {
 	.prop(Prop::text("label", "What the number is.").required())
 	.prop(Prop::any("value", "The number, or text such as `{money(left)}`.").required())
 	.prop(format_prop())
+	.prop(symbol_prop())
 	.prop(Prop::any(
 		"delta",
 		"The change, such as `{-120}` or `\"+4% vs May\"`; it shows an arrow.",
@@ -494,7 +512,7 @@ fn progress() -> Component {
 				return Err("`max` must be more than 0".to_owned());
 			}
 
-			let format = props.text_or("format", "number");
+			let format = format_of(props);
 			let over = value > max;
 			let theme = cx.theme().clone();
 			let fill = if over {
@@ -533,6 +551,7 @@ fn progress() -> Component {
 	.prop(Prop::number("max", "The total.").default("100"))
 	.prop(Prop::text("label", "What is measured."))
 	.prop(format_prop())
+	.prop(symbol_prop())
 	.prop(
 		Prop::text(
 			"tone",
@@ -599,6 +618,7 @@ fn data_table() -> Component {
 
 			let headers = props.texts("headers")?;
 			let money_columns = props.texts("money")?;
+			let symbol = props.text_or("symbol", "$");
 			let shown_rows = rows.len().min(MAX_TABLE_ROWS);
 			cx.reserve((shown_rows + 1) * (columns.len() + 2))?;
 			let theme = cx.theme().clone();
@@ -621,7 +641,7 @@ fn data_table() -> Component {
 						_ => Value::Null,
 					};
 					let text = match (&value, money_columns.contains(column)) {
-						(Value::Number(number), true) => money(*number, "$"),
+						(Value::Number(number), true) => money(*number, &symbol),
 						(value, _) => display(value),
 					};
 
@@ -654,6 +674,7 @@ fn data_table() -> Component {
 		"Column titles, in the same order; the field names when left out.",
 	))
 	.prop(Prop::list("money", "Fields to show as amounts."))
+	.prop(symbol_prop())
 	.example(
 		"<DataTable rows={transactions} columns={[\"date\", \"payee\", \"amount\"]} \
 		 money={[\"amount\"]} />",
@@ -666,34 +687,80 @@ fn data_table() -> Component {
 /// What pressing does: set a variable (`set` and `to`), send an action
 /// (`action` and `value`), or both. `None` when it does neither, so the
 /// control shows as disabled.
+/// What a press does, written on the element so that a script can drive a
+/// document rendered on a server: `data-agent-set` and `data-agent-to` for a
+/// variable it sets, `data-agent-action` and `data-agent-value` for an action.
+#[derive(Default)]
+struct PressHints(Vec<(&'static str, String)>);
+
+impl PressHints {
+	fn apply(self, element: Element) -> Element {
+		self.0
+			.into_iter()
+			.fold(element, |element, (name, value)| element.data(name, value))
+	}
+}
+
+/// Marks a control with the variable it changes and how to read its value
+/// (`number`, `text`, or `bool`), for a script that drives a document
+/// rendered on a server.
+fn binds(element: Element, input: &Input, kind: &str) -> Element {
+	element
+		.data("agent-bind", input.name())
+		.data("agent-kind", kind)
+}
+
+/// Marks a button with the value it sets a variable to, for a script that
+/// drives a document rendered on a server.
+fn sets(element: Element, input: &Input, value: &Value) -> Element {
+	element
+		.data("agent-set", input.name())
+		.data("agent-to", value.to_json())
+}
+
 fn press(
 	props: &Props,
 	cx: &Context,
 	label: &str,
-) -> Result<Option<impl Fn() + Send + Sync + 'static>, String> {
+) -> Result<(Option<impl Fn() + Send + Sync + 'static>, PressHints), String> {
+	let mut hints = PressHints::default();
 	let setter = if props.has("set") {
-		Some((cx.input(props, "set")?, props.get("to").clone()))
+		let input = cx.input(props, "set")?;
+		let to = props.get("to").clone();
+		hints.0.push(("agent-set", input.name().to_owned()));
+		hints.0.push(("agent-to", to.to_json()));
+		Some((input, to))
 	} else {
 		None
 	};
 	let action = if props.has("action") {
-		cx.action(&props.text("action")?, props.get("value").clone(), label)
+		let name = props.text("action")?;
+		let value = props.get("value").clone();
+		let handler = cx.action(&name, value.clone(), label);
+		if handler.is_some() {
+			hints.0.push(("agent-action", name));
+			hints.0.push(("agent-value", value.to_json()));
+		}
+		handler
 	} else {
 		None
 	};
 
 	if setter.is_none() && action.is_none() {
-		return Ok(None);
+		return Ok((None, hints));
 	}
 
-	Ok(Some(move || {
-		if let Some((input, value)) = &setter {
-			input.set(value.clone());
-		}
-		if let Some(action) = &action {
-			action();
-		}
-	}))
+	Ok((
+		Some(move || {
+			if let Some((input, value)) = &setter {
+				input.set(value.clone());
+			}
+			if let Some(action) = &action {
+				action();
+			}
+		}),
+		hints,
+	))
 }
 
 fn press_props(component: Component) -> Component {
@@ -726,11 +793,13 @@ fn button() -> Component {
 					return Err("needs a label, between its tags or as `label`".to_owned());
 				}
 
-				let pressed = press(props, cx, &label)?;
+				let (pressed, hints) = press(props, cx, &label)?;
 				let theme = cx.theme().clone();
-				let element = Button(label)
-					.class("rounded-lg px-4 py-2 font-medium")
-					.enabled(pressed.is_some());
+				let element = hints.apply(
+					Button(label)
+						.class("rounded-lg px-4 py-2 font-medium")
+						.enabled(pressed.is_some()),
+				);
 				let element = if props.text_or("variant", "primary") == "secondary" {
 					quiet(&theme, element)
 				} else {
@@ -767,7 +836,7 @@ fn pressable() -> Component {
 					return Err("needs a `label` that says what pressing it does".to_owned());
 				}
 
-				let pressed = press(props, cx, &label)?;
+				let (pressed, hints) = press(props, cx, &label)?;
 				let usable = pressed.is_some();
 				let on_press = move || {
 					if let Some(pressed) = &pressed {
@@ -778,18 +847,20 @@ fn pressable() -> Component {
 				if !cx.widgets().vectors() {
 					// A host without pressables shows a button that says the
 					// same thing.
-					return Ok(
+					return Ok(hints.apply(
 						quiet(cx.theme(), Button(label).class("rounded-lg px-4 py-2"))
 							.enabled(usable)
 							.on_press(on_press),
-					);
+					));
 				}
 
-				let element = Pressable(label)
-					.class("flex-col min-w-0")
-					.children(cx.take_children())
-					.enabled(usable)
-					.on_press(on_press);
+				let element = hints.apply(
+					Pressable(label)
+						.class("flex-col min-w-0")
+						.children(cx.take_children())
+						.enabled(usable)
+						.on_press(on_press),
+				);
 				element
 					.validate()
 					.map_err(|error| format!("cannot hold its content: {error}"))?;
@@ -847,7 +918,7 @@ fn slider() -> Component {
 				return Err("`step` must be more than 0 and at most `max - min`".to_owned());
 			}
 
-			let format = props.text_or("format", "number");
+			let format = format_of(props);
 			let current = props.get("bind.value").as_number().unwrap_or(min);
 			let value = snap(current, min, max, step);
 			let name = props.text_or("label", "Value");
@@ -864,7 +935,7 @@ fn slider() -> Component {
 			let control = if cx.widgets().controls() {
 				let state = SliderState::new(min, max, value, step)
 					.map_err(|error| format!("cannot slide over that range: {error}"))?;
-				Slider(state)
+				binds(Slider(state), &input, "number")
 					.class("w-full")
 					.aria_label(name)
 					.aria_value_text(shown(value, &format))
@@ -889,6 +960,7 @@ fn slider() -> Component {
 	))
 	.prop(Prop::text("label", "What it changes."))
 	.prop(format_prop())
+	.prop(symbol_prop())
 	.example(
 		"<Slider bind=\"saving\" min={0} max={2000} step={50} label=\"Monthly saving\" \
 		 format=\"money\" />",
@@ -913,10 +985,11 @@ fn track(
 	}
 	.max(2);
 
-	let set = |target: f64| {
-		let input = input.clone();
+	let set = |element: Element, target: f64| {
 		let target = round_step(snap(target, min, max, step));
-		move || input.set(Value::Number(target))
+		let writer = input.clone();
+		sets(element, input, &Value::Number(target))
+			.on_press(move || writer.set(Value::Number(target)))
 	};
 
 	let stops = (0..count).map(|index| {
@@ -927,21 +1000,25 @@ fn track(
 			step,
 		);
 		let reached = target <= value + fine / 2.0;
-		Button("")
-			.class("flex-1 h-6 rounded-md")
-			.class(theme.class("bg", if reached { "accent" } else { "line" }))
-			.aria_label(format!("Set {name} to {}", shown(target, format)))
-			.on_press(set(target))
+		set(
+			Button("")
+				.class("flex-1 h-6 rounded-md")
+				.class(theme.class("bg", if reached { "accent" } else { "line" }))
+				.aria_label(format!("Set {name} to {}", shown(target, format))),
+			target,
+		)
 	});
 
 	let nudge = |symbol: &str, direction: f64, enabled: bool, verb: &str| {
-		quiet(
-			theme,
-			Button(symbol).class("w-8 h-8 rounded-lg font-semibold"),
+		set(
+			quiet(
+				theme,
+				Button(symbol).class("w-8 h-8 rounded-lg font-semibold"),
+			)
+			.enabled(enabled)
+			.aria_label(format!("{verb} {name} by {}", shown(fine, format))),
+			value + direction * fine,
 		)
-		.enabled(enabled)
-		.aria_label(format!("{verb} {name} by {}", shown(fine, format)))
-		.on_press(set(value + direction * fine))
 	};
 
 	View()
@@ -965,7 +1042,7 @@ fn stepper() -> Component {
 			let step = props.number_or("step", 1.0)?.abs();
 			let min = optional_number(props, "min")?;
 			let max = optional_number(props, "max")?;
-			let format = props.text_or("format", "number");
+			let format = format_of(props);
 			let current = props.get("bind.value").as_number().unwrap_or(0.0);
 			let theme = cx.theme().clone();
 
@@ -977,6 +1054,12 @@ fn stepper() -> Component {
 					let value = max.map_or(value, |max| value.min(max));
 					input.set(Value::Number(round_step(value)));
 				}
+			};
+			let target = |direction: f64| {
+				let value = current + direction * step;
+				let value = min.map_or(value, |min| value.max(min));
+				let value = max.map_or(value, |max| value.min(max));
+				Value::Number(round_step(value))
 			};
 			let control = |symbol: &str, enabled: bool| {
 				quiet(
@@ -993,17 +1076,25 @@ fn stepper() -> Component {
 
 			Ok(row
 				.child(
-					control("−", min.is_none_or(|min| current > min))
-						.aria_label(format!("Decrease by {}", shown(step, &format)))
-						.on_press(change(-1.0)),
+					sets(
+						control("−", min.is_none_or(|min| current > min)),
+						&input,
+						&target(-1.0),
+					)
+					.aria_label(format!("Decrease by {}", shown(step, &format)))
+					.on_press(change(-1.0)),
 				)
 				.child(
 					Text(shown(current, &format)).class("min-w-[88px] text-center font-semibold"),
 				)
 				.child(
-					control("+", max.is_none_or(|max| current < max))
-						.aria_label(format!("Increase by {}", shown(step, &format)))
-						.on_press(change(1.0)),
+					sets(
+						control("+", max.is_none_or(|max| current < max)),
+						&input,
+						&target(1.0),
+					)
+					.aria_label(format!("Increase by {}", shown(step, &format)))
+					.on_press(change(1.0)),
 				))
 		},
 	)
@@ -1013,6 +1104,7 @@ fn stepper() -> Component {
 	.prop(Prop::number("max", "The highest value."))
 	.prop(Prop::text("label", "What it changes."))
 	.prop(format_prop())
+	.prop(symbol_prop())
 	.example("<Stepper bind=\"rent\" step={50} min={0} label=\"Rent\" format=\"money\" />")
 }
 
@@ -1020,19 +1112,24 @@ fn field(props: &Props, cx: &Context, number: bool) -> Result<Element, String> {
 	let input = cx.input(props, "bind")?;
 	let initial = display(&input.current());
 	let theme = cx.theme().clone();
-	let mut field = quiet(&theme, TextInput().class("rounded-lg px-3 py-2 min-w-0"))
-		.value(initial)
-		.on_change(move |text| {
-			if number {
-				if let Some(value) = parse_number(text) {
-					input.set(Value::Number(value));
-				} else if text.trim().is_empty() {
-					input.set(Value::Number(0.0));
-				}
-			} else {
-				input.set(Value::Text(text.to_owned()));
+	let kind = if number { "number" } else { "text" };
+	let mut field = binds(
+		quiet(&theme, TextInput().class("rounded-lg px-3 py-2 min-w-0")),
+		&input,
+		kind,
+	)
+	.value(initial)
+	.on_change(move |text| {
+		if number {
+			if let Some(value) = parse_number(text) {
+				input.set(Value::Number(value));
+			} else if text.trim().is_empty() {
+				input.set(Value::Number(0.0));
 			}
-		});
+		} else {
+			input.set(Value::Text(text.to_owned()));
+		}
+	});
 
 	if props.has("placeholder") {
 		field = field.placeholder(props.text("placeholder")?);
@@ -1124,18 +1221,15 @@ fn choice() -> Component {
 				let rows = options.into_iter().enumerate().map(|(index, option)| {
 					let text = text(index, &option);
 					let selected = option == current;
+					let marked = sets(Radio(group.clone(), selected), &input, &option);
 					let input = input.clone();
 					View()
 						.class("flex-row gap-2 items-center min-h-8 min-w-0")
-						.child(
-							Radio(group.clone(), selected)
-								.aria_label(text.clone())
-								.on_toggle(move |checked| {
-									if checked {
-										input.set(option.clone());
-									}
-								}),
-						)
+						.child(marked.aria_label(text.clone()).on_toggle(move |checked| {
+							if checked {
+								input.set(option.clone());
+							}
+						}))
 						.child(Text(text).class("flex-1 min-w-0").aria_hidden(true))
 				});
 				return Ok(choice.children(rows));
@@ -1143,7 +1237,11 @@ fn choice() -> Component {
 
 			let buttons = options.into_iter().enumerate().map(|(index, option)| {
 				let selected = option == current;
-				let button = Button(text(index, &option)).class("rounded-lg px-3 py-2");
+				let button = sets(
+					Button(text(index, &option)).class("rounded-lg px-3 py-2"),
+					&input,
+					&option,
+				);
 				let button = if selected {
 					loud(&theme, button)
 				} else {
@@ -1200,8 +1298,12 @@ fn toggle() -> Component {
 			if !cx.widgets().controls() {
 				return Ok(quiet(
 					&theme,
-					Button(format!("{} {text}", if on { "☑" } else { "☐" }))
-						.class("rounded-lg px-3 py-2"),
+					sets(
+						Button(format!("{} {text}", if on { "☑" } else { "☐" })),
+						&input,
+						&Value::Bool(!on),
+					)
+					.class("rounded-lg px-3 py-2"),
 				)
 				.on_press(move || {
 					let next = !input.get().truthy();
@@ -1209,9 +1311,13 @@ fn toggle() -> Component {
 				}));
 			}
 
-			let control = if checkbox { Checkbox(on) } else { Switch(on) }
-				.aria_label(text.clone())
-				.on_toggle(move |checked| input.set(Value::Bool(checked)));
+			let control = binds(
+				if checkbox { Checkbox(on) } else { Switch(on) },
+				&input,
+				"bool",
+			)
+			.aria_label(text.clone())
+			.on_toggle(move |checked| input.set(Value::Bool(checked)));
 			let words = Text(text).class("flex-1 min-w-0").aria_hidden(true);
 			let row = View().class("flex-row gap-3 items-center min-h-8 min-w-0");
 			Ok(if checkbox {

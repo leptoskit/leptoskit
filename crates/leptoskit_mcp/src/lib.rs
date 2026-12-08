@@ -12,6 +12,8 @@
 //! `server` (plus `sqlite` or `postgres` for RPC bridging, `leptoskit_idp`
 //! OAuth 2.1, and scoped Personal Access Tokens) to serve `/mcp` and `stdio`.
 
+#[cfg(feature = "agent-ui")]
+pub mod agent_ui;
 #[cfg(feature = "server")]
 pub mod apps;
 #[cfg(feature = "server")]
@@ -47,6 +49,8 @@ pub mod tasks;
 #[cfg(feature = "server")]
 pub mod testing;
 
+#[cfg(feature = "agent-ui")]
+pub use agent_ui::AgentUiViews;
 #[cfg(feature = "server")]
 pub use apps::AppDescriptor;
 #[cfg(feature = "server")]
@@ -197,6 +201,8 @@ pub use registry::DynamicPrompt;
 pub use registry::DynamicResource;
 #[cfg(feature = "server")]
 pub use registry::DynamicTool;
+#[cfg(feature = "server")]
+pub use registry::ToolVisibility;
 #[cfg(feature = "server")]
 pub use server::Server;
 #[cfg(feature = "server")]
