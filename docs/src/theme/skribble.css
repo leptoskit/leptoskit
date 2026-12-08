@@ -543,7 +543,10 @@
 .lk-toc a[aria-current="true"]::after,
 .lk-article blockquote::before,
 .lk-edit::after,
-.lk-article h1::after {
+.lk-article h1::after,
+.lk-play-device::after,
+.lk-play-bar::after,
+.lk-play-switch button[aria-pressed="true"]::after {
 	content: "";
 	position: absolute;
 	pointer-events: none;
@@ -610,6 +613,7 @@ kbd {
 /* The same lockup as the landing page's header: the mark at 36px beside
  * the name hand-lettered at 1.65rem. */
 .lk-brand {
+	flex: none;
 	gap: 0.6rem;
 }
 
@@ -679,8 +683,16 @@ kbd {
 }
 
 @media (max-width: 54rem) {
+	/* On a phone the search button is an icon like its neighbours: in ink,
+	 * at their size. */
 	.lk-search-button {
 		background: transparent;
+		color: var(--sk-ink);
+	}
+
+	.lk-search-button .lk-search-icon svg {
+		width: 20px;
+		height: 20px;
 	}
 
 	.lk-search-button::after {
@@ -688,7 +700,26 @@ kbd {
 	}
 }
 
-@media (max-width: 23.5rem) {
+/* Up to 424px wide the header holds the menu, the lockup and three
+ * buttons: the repository link moves into the chapters drawer, and the
+ * lockup steps down. */
+@media (max-width: 26.5rem) {
+	.lk-header .lk-repository {
+		display: none;
+	}
+
+	.lk-sidebar-repository {
+		display: flex;
+		align-items: center;
+		min-height: 2.75rem;
+		margin: 1rem 0 0;
+		padding-top: 0.75rem;
+		border-top: 1.5px dashed var(--sk-rule);
+		color: var(--sk-ink);
+		text-decoration: underline wavy var(--sk-coral) 1.5px;
+		text-underline-offset: 0.3em;
+	}
+
 	.lk-header {
 		gap: 0.4rem;
 	}
@@ -934,6 +965,17 @@ kbd {
 	background: none;
 }
 
+/* In a tinted callout the highlighter takes the callout's own colour, so
+ * it doesn't turn muddy over the tint. */
+.lk-callout strong {
+	--sk-strong-band: color-mix(in oklch, var(--lk-callout) 45%, transparent);
+}
+
+/* A callout keeps close to the prose measure. */
+.lk-article > .lk-callout {
+	max-width: 44rem;
+}
+
 /* The sketch face has one style, so emphasis leans by synthesis rather than
  * vanishing. */
 .lk-article em {
@@ -1033,7 +1075,8 @@ kbd {
 .lk-code::after,
 .lk-callout::before,
 .lk-table::after,
-.lk-toc-mobile::after {
+.lk-toc-mobile::after,
+.lk-play-device::after {
 	--sk-top: url("../_leptoskit/generated/rule-1.svg");
 	--sk-bottom: url("../_leptoskit/generated/rule-3.svg");
 	--sk-left: url("../_leptoskit/generated/edge-2.svg");
@@ -1089,7 +1132,8 @@ kbd {
 
 .lk-code pre {
 	color: var(--sk-ink);
-	font-size: 0.9rem;
+	/* The same size as inline code in the prose around it. */
+	font-size: 0.94rem;
 	scrollbar-color: var(--sk-rule) transparent;
 }
 
@@ -1418,6 +1462,79 @@ a.lk-card .lk-card-title::after {
 	height: 0.75rem;
 }
 
+/* Players ------------------------------------------------------------------ */
+
+/* A player is drawn like a code block: four ruled edges around the device.
+ * The device no longer clips, so the frame can sit outside it; the stage
+ * rounds its own lower corners to the device's wobble instead. The screen
+ * inside stays smooth: it is the app's, not the page's. play.css loads after
+ * this sheet, so these rules start at the figure to outrank it. */
+.lk-play .lk-play-device {
+	position: relative;
+	overflow: visible;
+	border: 0;
+	border-radius: var(--sk-wobbly-small);
+	box-shadow: none;
+}
+
+.lk-play.lk-play-wide .lk-play-device {
+	border-radius: var(--sk-wobbly-small);
+}
+
+.lk-play .lk-play-stage {
+	border-radius: 0 0 12px 5px / 0 0 5px 14px;
+}
+
+.lk-play .lk-play-bar {
+	border-bottom: 0;
+}
+
+.lk-play-bar::after {
+	--sk-mask: url("../_leptoskit/generated/rule-2.svg");
+	--sk-ink-tone: var(--sk-quiet);
+	left: 0.5rem;
+	right: 0.5rem;
+	bottom: -6px;
+	height: 12px;
+}
+
+/* The Web and native switch reads like the tabs: words in quiet ink, the
+ * chosen one in ink with a coral underline. */
+.lk-play .lk-play-switch {
+	gap: 0.1rem;
+	padding: 0;
+	border: 0;
+	border-radius: 0;
+	background: none;
+}
+
+.lk-play .lk-play-switch button {
+	position: relative;
+	min-height: 2.25rem;
+	padding: 0.2rem 0.55rem;
+	border-radius: var(--sk-wobbly-small);
+	color: var(--sk-quiet);
+	font: 400 1rem var(--sk-font);
+}
+
+.lk-play .lk-play-switch button:not(:disabled):hover {
+	background: color-mix(in srgb, var(--sk-sun) 22%, transparent);
+}
+
+.lk-play .lk-play-switch button[aria-pressed="true"] {
+	background: none;
+	color: var(--sk-ink);
+}
+
+.lk-play-switch button[aria-pressed="true"]::after {
+	--sk-mask: url("../_leptoskit/generated/underline-3.svg");
+	--sk-ink-tone: var(--sk-coral);
+	left: 0.35rem;
+	right: 0.35rem;
+	bottom: 0;
+	height: 0.6rem;
+}
+
 /* Footer and pager --------------------------------------------------------- */
 
 .lk-page-footer {
@@ -1428,7 +1545,9 @@ a.lk-card .lk-card-title::after {
 	position: relative;
 	min-height: 1.5rem;
 	color: var(--sk-quiet);
-	text-decoration: none;
+	text-decoration: underline wavy
+		color-mix(in srgb, var(--sk-quiet) 55%, transparent) 1.5px;
+	text-underline-offset: 0.3em;
 }
 
 /* Finger-sized targets for the page's small actions on a touch screen. */
@@ -1443,6 +1562,10 @@ a.lk-card .lk-card-title::after {
 	.lk-copy {
 		min-height: 2.5rem;
 	}
+}
+
+.lk-edit:hover {
+	text-decoration-color: transparent;
 }
 
 .lk-edit:hover::after {
@@ -1504,15 +1627,18 @@ dialog.lk-search {
 	border: 0;
 	border-radius: 0;
 	background: var(--sk-paper);
-	box-shadow: 8px 10px 0 -2px
-		color-mix(in srgb, var(--sk-ink) 18%, transparent);
+	box-shadow: none;
+	overflow: visible;
 }
 
 /* A drawn edge inside the dialog, so it holds its shape on the dimmed page
  * in both themes (the dialog clips anything drawn outside it). */
 .lk-search::after {
 	--sk-mask: url("../_leptoskit/generated/box-2.svg");
-	inset: 3px;
+	/* box-2 draws its line 4 units inside a 240 by 120 box: these insets
+	 * put the line on the dialog's own edge at any size, so the drawn line
+	 * is the edge. */
+	inset: -3.57% -1.72%;
 	z-index: 1;
 }
 
@@ -1526,11 +1652,13 @@ dialog.lk-search {
 	}
 }
 
-/* A key hint means nothing on a touch screen. */
+/* A key hint means nothing on a touch screen; there the close button
+ * says "Close" (see site.css). */
 @media (pointer: coarse) {
-	.lk-search kbd,
-	.lk-search-field kbd {
-		display: none;
+	.lk-search-close {
+		color: var(--sk-ink);
+		text-decoration: underline wavy var(--sk-coral) 1.5px;
+		text-underline-offset: 0.3em;
 	}
 }
 
@@ -1550,6 +1678,7 @@ dialog.lk-search {
 
 .lk-search-results {
 	margin-bottom: 0.4rem;
+	padding-bottom: 1rem;
 }
 
 /* On a phone a one-line snippet cuts off the very words it matched. */
@@ -1863,11 +1992,32 @@ dialog.lk-search {
 	white-space: nowrap;
 }
 
+/* On a phone a table is a stack of cards as wide as the screen: a name too
+ * long for one (an environment variable, a whole builder chain) breaks
+ * anywhere rather than running off it. The words of a command still stay
+ * whole. */
+@media (max-width: 40rem) {
+	.lk-article .lk-table td code,
+	.lk-article :is(li, p) > code[data-long] {
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+}
+
 /* Five columns share the prose column: a smaller size and tighter cells let
  * them fit, and a column of plain words never narrows to a word a line. */
 @media (min-width: 40.01rem) {
 	.lk-table:has(th:nth-child(5)) table {
 		font-size: 0.88rem;
+	}
+
+	/* The drawn mono needs 12px; the headings sit close to the cells. */
+	.lk-table:has(th:nth-child(5)) td code {
+		font-size: 0.78rem;
+	}
+
+	.lk-table:has(th:nth-child(5)) th {
+		font-size: 0.95rem;
 	}
 
 	.lk-table:has(th:nth-child(5)) :is(th, td) {
@@ -1908,8 +2058,14 @@ dialog.lk-search {
 	.lk-table,
 	.lk-button,
 	.lk-search-button,
-	.lk-card {
+	.lk-card,
+	.lk-play-device {
 		border: 2px solid CanvasText;
+	}
+
+	.lk-play-switch button[aria-pressed="true"] {
+		text-decoration: underline 2px;
+		text-underline-offset: 0.3em;
 	}
 
 	.lk-sidebar a[aria-current="page"] {
@@ -1922,4 +2078,34 @@ dialog.lk-search {
 		background: Mark;
 		color: MarkText;
 	}
+}
+
+/* A sidebar link starts on the sidebar's edge, which clips anything drawn
+ * outside it: the focus ring goes inside. */
+.lk-sidebar a:focus-visible,
+.lk-sidebar button:focus-visible {
+	outline-offset: -3px;
+}
+
+/* On the dark paper a strong sun wash turns olive: hover is lighter there. */
+:root[data-theme="dark"] :is(.lk-icon-button, .lk-nav-toggle):hover {
+	background: color-mix(in srgb, var(--sk-sun) 16%, transparent);
+}
+
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) :is(.lk-icon-button, .lk-nav-toggle):hover {
+		background: color-mix(in srgb, var(--sk-sun) 16%, transparent);
+	}
+}
+
+/* A title of one long word ("Troubleshooting") or of code breaks rather
+ * than running past a 320px screen. */
+.lk-article h1 {
+	overflow-wrap: break-word;
+	hyphens: auto;
+}
+
+.lk-article h1 code,
+.lk-article h1 code:not([data-long], [data-words]) {
+	white-space: normal;
 }

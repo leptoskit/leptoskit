@@ -30,24 +30,24 @@ hard break here<br>followed by <a href="guide/next.md" title="Next page">a link<
 <hr>
 <h2 id="code">Code<a href="#code" aria-hidden="true" tabindex="-1" class="lk-anchor">#</a></h2>
 <figure data-lang="rust" class="lk-code">
-<figcaption class="lk-code-head"><span class="lk-code-title">src/main.rs</span><button type="button" class="lk-copy" hidden>Copy</button></figcaption>
+<figcaption class="lk-code-head"><span class="lk-code-title">src/main.rs</span><button type="button" class="lk-copy" aria-label="Copy code" hidden>Copy</button></figcaption>
 <pre><code><span class="hl-keyword">fn</span> <span class="hl-function">main</span><span class="hl-punctuation">()</span> <span class="hl-punctuation">{</span>
 	<span class="hl-macro">println!</span><span class="hl-punctuation">(</span><span class="hl-string">&quot;&lt;escaped&gt;&quot;</span><span class="hl-punctuation">);</span>
 <span class="hl-punctuation">}</span></code></pre>
 </figure>
 <figure data-lang="toml" class="lk-code">
-<div class="lk-code-head"><span class="lk-code-lang">toml</span><button type="button" class="lk-copy" hidden>Copy</button>
+<div class="lk-code-head"><span class="lk-code-lang">toml</span><button type="button" class="lk-copy" aria-label="Copy code" hidden>Copy</button>
 </div>
 <pre><code><span class="hl-punctuation">[</span><span class="hl-property">app</span><span class="hl-punctuation">]</span>
 <span class="hl-property">name</span> <span class="hl-operator">=</span> <span class="hl-string">&quot;demo&quot;</span></code></pre>
 </figure>
 <figure data-lang="klingon" class="lk-code">
-<div class="lk-code-head"><span class="lk-code-lang">klingon</span><button type="button" class="lk-copy" hidden>Copy</button>
+<div class="lk-code-head"><span class="lk-code-lang">klingon</span><button type="button" class="lk-copy" aria-label="Copy code" hidden>Copy</button>
 </div>
 <pre><code>Qapla'</code></pre>
 </figure>
 <figure data-lang="text" class="lk-code">
-<div class="lk-code-head"><span class="lk-code-lang">code</span><button type="button" class="lk-copy" hidden>Copy</button>
+<div class="lk-code-head"><span class="lk-code-lang">code</span><button type="button" class="lk-copy" aria-label="Copy code" hidden>Copy</button>
 </div>
 <pre><code>no language at all</code></pre>
 </figure>

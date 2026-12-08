@@ -554,6 +554,7 @@ impl<'d> Walker<'d, '_> {
 		let copy = html::button()
 			.attr("type", "button")
 			.class("lk-copy")
+			.attr("aria-label", "Copy code")
 			.bool_attr("hidden", true)
 			.text("Copy");
 		let head = match title {

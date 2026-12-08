@@ -1,8 +1,8 @@
 <Hero start="guide/01-installation.md">
 
-# One tree. Every screen. Your cloud.
+# leptoskit documentation
 
-leptoskit is a full-stack Rust toolkit: you build an app once, with typed builder components, built-in Tailwind, backend RPC, a database, sign-in, MCP and cloud deploys, and it renders straight to the browser DOM and as real native widgets on every platform.
+One tree, every screen, your cloud: leptoskit is a full-stack Rust toolkit. You build an app once, with typed builder components, built-in Tailwind, backend RPC, a database, sign-in, MCP and cloud deploys, and it renders straight to the browser DOM and as real native widgets on every platform.
 
 </Hero>
 
@@ -12,11 +12,11 @@ You need Rust, installed with [rustup](https://rustup.rs). Then install the CLI,
 
 ```bash
 cargo install leptoskit_cli --locked
-lk new water
-cd water && lk dev
+leptoskit new water
+cd water && leptoskit dev
 ```
 
-`lk dev` serves the app at `http://127.0.0.1:3000` and opens it in every simulator and desktop shell this machine can run, rebuilding on save. [Installation](guide/01-installation.md) checks your setup with `lk doctor`, and [Creating a project](guide/02-creating.md) walks through what you just made.
+`leptoskit dev` serves the app at `http://127.0.0.1:3000` and opens it in every simulator and desktop shell this machine can run, rebuilding on save. The CLI also answers to `lk` for short. [Installation](guide/01-installation.md) checks your setup with `leptoskit doctor`, and [Creating a project](guide/02-creating.md) walks through what you just made.
 
 <Cards>
 	<Card title="Overview" href="overview.md">
@@ -73,10 +73,6 @@ This screen is a real leptoskit element tree running here as its web build: pres
 ## Where things stand
 
 The web and browser extensions are in production. iOS, Android, macOS, Linux, Windows and the terminal render every built-in control and are in active development. HarmonyOS, Meta Quest and the watches are experimental. [Where each platform stands](platforms/readme.md#where-each-platform-stands) lists what works on each today and its gaps, and the [plugin support matrix](platforms/plugin-inventory.md) goes feature by feature.
-
-## Read on
-
-[Overview](overview.md) explains what leptoskit is for, how the pieces fit, the two ways to ship, and over-the-air updates.
 
 ## For coding agents and LLMs
 

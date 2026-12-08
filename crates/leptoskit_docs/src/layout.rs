@@ -84,11 +84,26 @@ pub(crate) fn page(page: Page<'_>) -> String {
 					html::div()
 						.class("lk-layout")
 						.child(
-							html::div().id("lk-sidebar").class("lk-sidebar").child(
-								html::nav()
-									.attr("aria-label", "Chapters")
-									.child(navigation(summary, output, &root)),
-							),
+							html::div()
+								.id("lk-sidebar")
+								.class("lk-sidebar")
+								.child(
+									html::nav()
+										.attr("aria-label", "Chapters")
+										.child(navigation(summary, output, &root)),
+								)
+								// On a narrow phone the header has no room for the
+								// repository icon, so the drawer carries the link.
+								.child_opt(site.repository.as_ref().map(|repository| {
+									html::a()
+										.attr("href", repository)
+										.class("lk-sidebar-repository")
+										.text(if repository.contains("github.com") {
+											"Source on GitHub"
+										} else {
+											"Source code"
+										})
+								})),
 						)
 						.child(
 							html::main()
@@ -273,7 +288,7 @@ fn header(site: &Site, root: &str) -> HtmlElement {
 		html::a()
 			.attr("href", repository)
 			.attr("aria-label", "Repository")
-			.class("lk-icon-button")
+			.class("lk-icon-button lk-repository")
 			.raw_html(RawHtml::trusted(REPOSITORY_ICON))
 	});
 
@@ -321,7 +336,8 @@ fn header(site: &Site, root: &str) -> HtmlElement {
 				.child(
 					html::button()
 						.attr("type", "button")
-						.attr("aria-label", "Plain lettering")
+						.attr("aria-label", "Aa, plain lettering")
+						.attr("title", "Plain lettering")
 						.attr("aria-pressed", "false")
 						.attr("data-lk-lettering", "")
 						.class("lk-icon-button lk-lettering")
@@ -505,7 +521,22 @@ fn search_dialog() -> HtmlElement {
 						.attr("autocomplete", "off")
 						.attr("spellcheck", "false"),
 				)
-				.child(html::kbd().attr("aria-hidden", "true").text("esc")),
+				// A key hint on a keyboard, a word on a touch screen; either
+				// way a button a pointer, a finger or a screen reader can use.
+				.child(
+					html::button()
+						.attr("type", "button")
+						.attr("aria-label", "Close search")
+						.attr("data-lk-search-close", "")
+						.class("lk-search-close")
+						.child(html::kbd().attr("aria-hidden", "true").text("esc"))
+						.child(
+							html::span()
+								.attr("aria-hidden", "true")
+								.class("lk-search-close-word")
+								.text("Close"),
+						),
+				),
 		)
 		.child(
 			html::ol()

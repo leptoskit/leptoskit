@@ -403,6 +403,14 @@ fn header(mode: Mode) -> Element {
 				.id("header-actions")
 				// landing.mjs names the theme it switches to and saves the
 				// choice where the docs read it.
+				// The docs' plain-lettering switch: the text in the system's
+				// face, saved where the docs read it.
+				.child(
+					Button("Aa")
+						.id("nav-lettering")
+						.data("lettering-toggle", "")
+						.accessibility_label("Aa, plain lettering"),
+				)
 				.child(
 					Button("Theme")
 						.id("nav-theme")
@@ -482,8 +490,34 @@ fn hero() -> Element {
 						.id("hero-install")
 						.motion(rise(380))
 						.child(text("hero-install-prompt", "$").aria_hidden(true))
+						// Each word of the command is a run of its own, so a
+						// narrow phone wraps it between words, never inside
+						// `--locked`.
 						.child(
-							Text("cargo install leptoskit_cli --locked").id("hero-install-command"),
+							Text("")
+								.id("hero-install-command")
+								.data("prose", "")
+								.children(
+									// Each word never breaks; the spaces between
+									// them, outside the words, are where it wraps.
+									[
+										"cargo",
+										" ",
+										"install",
+										" ",
+										"leptoskit_cli",
+										" ",
+										"--locked",
+									]
+									.map(|run| {
+										let text = Text(run).data("run", "");
+										if run == " " {
+											text
+										} else {
+											text.data("word", "")
+										}
+									}),
+								),
 						)
 						// landing.mjs copies the command and says so; without
 						// a script the button hides.
@@ -506,6 +540,11 @@ fn hero() -> Element {
 							"hero-status",
 							"Where each platform stands →",
 							"/docs/platforms/index.html",
+						))
+						.child(link(
+							"hero-compare",
+							"How it compares with React Native and Flutter →",
+							"/docs/benchmarks.html#leptoskit-react-native-lynx-and-flutter",
 						)),
 				),
 		)
@@ -702,6 +741,10 @@ fn swapping(id: &str, label: impl Fn(&Platform) -> String) -> Element {
 fn scenes() -> Element {
 	View()
 		.id("scenes")
+		// On a phone the scenes are a row that scrolls sideways (landing.mjs
+		// makes it focusable there), named for a screen reader.
+		.role(Role::Region)
+		.aria_label("Each platform's screen")
 		.children(PLATFORMS.iter().enumerate().map(|(index, platform)| {
 			let id = format!("scene-{}", platform.id);
 			// The first platform is on stage from the start, finished: a reader
@@ -811,8 +854,9 @@ fn studio() -> Element {
 						)
 						.child(text(
 							"preview-note",
-							"This interactive browser example changes local state. Native builds \
-							 use the same builders with their platform's widgets.",
+							"It runs in your browser and changes only local state; its button \
+							 works once the page's WebAssembly has loaded, and needs JavaScript. \
+							 Native builds use the same builders with their platform's widgets.",
 						)),
 				)
 				.child(
@@ -841,7 +885,7 @@ fn studio() -> Element {
 							"Learn about motion →",
 							"/docs/guide/32-motion.html",
 						))
-						.child(link("edit-code", "Edit this code →", "/play/")),
+						.child(link("edit-code", "Open the playground →", "/play/")),
 				),
 		)
 }

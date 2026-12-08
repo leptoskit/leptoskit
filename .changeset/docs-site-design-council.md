@@ -22,3 +22,8 @@ A design review of the leptoskit website and docs led to these changes in the ge
 - The header has a "Plain lettering" toggle (`data-lk-lettering`, `aria-pressed`) that sets the text and code in system faces, saved as `lk-lettering` and applied before first paint by `theme.js` (`data-lettering="plain"` on `<html>`).
 - Search labels a component or term found in a section with its page, not the section.
 - The breadcrumb separator and a card title's arrow are skipped by screen readers.
+- The search dialog's `esc` hint is now a "Close search" button (`data-lk-search-close`), which reads "Close" on a touch screen.
+- A code block's Copy button is labelled "Copy code".
+- The header's repository link carries `lk-repository`, and the chapter drawer has its own repository link ("Source on GitHub"), shown on narrow phones in place of the header's.
+- The plain lettering toggle's accessible name starts with its visible "Aa", and it has a tooltip.
+- A phone-sized table's header row no longer widens the page.

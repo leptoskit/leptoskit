@@ -800,6 +800,9 @@
 		dialog.addEventListener("click", (event) => {
 			if (event.target === dialog) dialog.close();
 		});
+		dialog
+			.querySelector("[data-lk-search-close]")
+			?.addEventListener("click", () => dialog.close());
 		results.addEventListener("click", (event) => {
 			if (event.target instanceof Element && event.target.closest("a")) {
 				dialog.close();

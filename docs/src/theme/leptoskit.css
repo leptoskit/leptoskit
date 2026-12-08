@@ -15,6 +15,8 @@
 }
 
 .lk-hero-copy h1 {
+	/* Its underline ends with its words. */
+	width: fit-content;
 	margin: 0 0 1.5rem;
 }
 
@@ -39,7 +41,8 @@
 
 .lk-hero-copy > p:not(.lk-hero-actions) {
 	max-width: 34rem;
-	color: var(--lk-muted);
+	/* The docs' lede: between ink and quiet, like the landing page's. */
+	color: color-mix(in oklch, var(--lk-text) 82%, var(--lk-bg));
 	font-size: 1.2rem;
 }
 
@@ -109,7 +112,6 @@
 .lk-box-tall,
 .lk-box-square {
 	background: linear-gradient(170deg, var(--lk-ember-warm), var(--lk-ember));
-	box-shadow: 0 18px 30px -18px rgb(229 48 79 / 0.8);
 }
 
 .lk-box-tall {
@@ -138,7 +140,6 @@
 	width: 34.4%;
 	height: 34.4%;
 	background: linear-gradient(135deg, var(--lk-mint-bright), var(--lk-mint));
-	box-shadow: 0 16px 28px -14px rgb(20 191 155 / 0.9);
 	translate: 4.7% -4.7%;
 	rotate: -12deg;
 }

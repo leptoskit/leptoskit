@@ -4,13 +4,22 @@ Every example on this page is the real web build of an app from the leptoskit re
 
 Switch a player to **AppKit** to see that screen drawn natively instead: real AppKit views, rendered offscreen at 2x by the [`leptoskit_appkit`](https://github.com/leptoskit/leptoskit/tree/main/crates/leptoskit_appkit) backend crate, with layout from [`leptoskit_yoga`](https://github.com/leptoskit/leptoskit/tree/main/crates/leptoskit_yoga). Text is an `NSTextField`, and buttons are AppKit controls. The phone screens use a 390×844 viewport. Both the backend crates and the generated macOS, iOS, Android, Linux, and Windows apps draw all built-in controls; see [platforms](platforms/readme.md#generated-apps-and-backend-crates).
 
+## App screens
+
 <Gallery>
-	<Play app="gallery" start="?screen=counter" title="Counter" description="A counter screen in the leptoskit palette: a large count of 12, a progress bar at 60%, and a round minus button beside an ember Add one button." native="https://f002.backblazeb2.com/file/leptoskit/examples/macos/counter.png">A centred card, a progress bar from nested flex boxes, and a pill button that grows to fill the row. Press **Add one**, or the minus button.</Play>
+	<Play app="gallery" start="?screen=counter" title="Counter" description="A counter screen: a large count of 12, a progress bar at 60%, and a round minus button beside an Add one button." native="https://f002.backblazeb2.com/file/leptoskit/examples/macos/counter.png">A centred card, a progress bar from nested flex boxes, and a pill button that grows to fill the row. Press **Add one**, or the minus button.</Play>
 	<Play app="gallery" start="?screen=profile" title="Profile" description="A profile screen with a landscape header, an avatar overlapping it, Message and Follow buttons, a bio, a stats row, and three recent work thumbnails." native="https://f002.backblazeb2.com/file/leptoskit/examples/macos/profile.png">An avatar positioned over the header, wrapping bio text measured with each platform's font metrics, and a three-column stats card. Press **Follow**.</Play>
 	<Play app="gallery" start="?screen=settings" title="Settings" description="A settings screen with a search field, an account card, and grouped rows with coloured icons, values, chevrons, and switches." native="https://f002.backblazeb2.com/file/leptoskit/docs/settings.png">Grouped rows with inset separators, trailing values and chevrons, and controlled switches. Flip one, or type in the search field.</Play>
 	<Play app="gallery" start="?screen=photos" title="Photos" description="A photo library with a segmented control and a grid of landscape thumbnails, one spanning two rows and two columns, with video durations overlaid." native="https://f002.backblazeb2.com/file/leptoskit/examples/macos/photos.png">CSS grid inside a scroll view, with one item spanning two rows and two columns and duration badges positioned over the tiles. Scroll the library.</Play>
 	<Play app="gallery" start="?screen=chat" title="Chat" description="A chat thread with grey incoming bubbles, indigo outgoing bubbles, an image message, a read receipt, and a message composer." native="https://f002.backblazeb2.com/file/leptoskit/examples/macos/chat.png">Bubbles capped with `max_width` so text wraps inside them, aligned left or right by `align_self`. Type in the composer.</Play>
 	<Play app="gallery" start="?screen=dashboard" title="Dashboard" description="A desktop store dashboard with a dark sidebar, four stat cards, a revenue bar chart with a 7 days, 30 days, and 12 months range picker, and a list of top products." width="1200" height="800" native="https://f002.backblazeb2.com/file/leptoskit/examples/macos/dashboard.png">A 1200×800 desktop layout: a fixed sidebar, a row of stat cards that share the width, a bar chart built from flex items, and a product list. Pick another range for the chart.</Play>
+</Gallery>
+
+## Component studios
+
+The studios hold every built-in control, grouped as the [component library](components/readme.md) is.
+
+<Gallery>
 	<Play app="gallery" start="?screen=components" title="Component studio" description="The component studio with native input controls, a layered composition, a custom purple button, and a scrolling preview list." width="1200" height="800" native="https://f002.backblazeb2.com/file/leptoskit/docs/component-studio.png">Shared builders compose real native controls, typed layouts, clipping, decorative labels, and an eager scrolling list. The custom pressable supports keyboard and accessibility activation. Drag the slider, or tick a box.</Play>
 	<Play app="gallery" start="?screen=forms" title="Forms studio" description="The Forms and Inputs studio with a native Form, TextInput, PasswordInput, grouped Select, NumberInput, DatePicker, TimePicker, ColorPicker, FileInput, tri-state Checkboxes, Radio group, and submit Button." width="1200" height="800">Native HTML form elements on the web and native controls everywhere else. Enter a project name and press **Save project** — or explore the [Forms component library](components/forms.md).</Play>
 	<Play app="gallery" start="?screen=overlays" title="Overlays studio" description="The Overlays and Feedback studio with interactive AlertDialog, Sheet, Tooltip, four Callout tones, Status banner, ActivityIndicator, LinearProgressIndicator, and Skeleton placeholders." width="1200" height="800">Top-layer dialogs, slide-over sheets, anchored tooltips, callouts, and loading feedback. Press **Open AlertDialog** or see [Overlays and feedback](components/overlays.md).</Play>
@@ -121,16 +130,6 @@ cd examples/gallery
 leptoskit dev
 ```
 
-## A coding agent, in the terminal and the browser
-
-[`examples/opencode`](https://github.com/leptoskit/leptoskit/tree/main/examples/opencode) recreates the interface of the opencode coding agent's terminal app, cell for cell: the two-tone logo, the prompt, a conversation with markdown, a diff that splits side by side on wide screens, shell output, a context sidebar, and a command palette over a dimmed screen. Its screens are [file routes](guide/10-file-routes.md), one element tree run in your terminal and in your browser, and the leptoskit CLI builds both. Every reply is scripted, so it runs offline:
-
-```bash
-cd examples/opencode
-leptoskit dev                   # in the browser
-leptoskit dev --platform tui    # in this terminal
-```
-
 ### observatory and postcard
 
 ```bash
@@ -201,3 +200,13 @@ cargo run -p leptoskit_codepush --example release_lifecycle
 ```
 
 It prints each step of a release as it happens: the store build, a release staged and confirmed, a delta, a rejected release and its fallback, and a mirror to a bucket.
+
+## A coding agent, in the terminal and the browser
+
+[`examples/opencode`](https://github.com/leptoskit/leptoskit/tree/main/examples/opencode) recreates the interface of the opencode coding agent's terminal app, cell for cell: the two-tone logo, the prompt, a conversation with markdown, a diff that splits side by side on wide screens, shell output, a context sidebar, and a command palette over a dimmed screen. Its screens are [file routes](guide/10-file-routes.md), one element tree run in your terminal and in your browser, and the leptoskit CLI builds both. Every reply is scripted, so it runs offline:
+
+```bash
+cd examples/opencode
+leptoskit dev                   # in the browser
+leptoskit dev --platform tui    # in this terminal
+```

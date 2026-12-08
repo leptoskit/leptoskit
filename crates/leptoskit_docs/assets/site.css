@@ -946,7 +946,10 @@ a > code {
 		display: block;
 	}
 
+	/* As a block, so its overflow is clipped: table parts ignore
+	 * `overflow`, and a wide heading row would widen the page. */
 	.lk-table:has(th:nth-child(3)) thead {
+		display: block;
 		position: absolute;
 		width: 1px;
 		height: 1px;
@@ -982,7 +985,6 @@ a > code {
 		font-size: 0.75rem;
 		line-height: 1.35;
 		letter-spacing: 0.04em;
-		text-transform: uppercase;
 	}
 
 	.lk-table:has(th:nth-child(3)) td:first-child {
@@ -1494,6 +1496,46 @@ a.lk-card:hover .lk-card-title::after {
 }
 
 .lk-search-field input::-webkit-search-cancel-button {
+	display: none;
+}
+
+.lk-search-close {
+	display: inline-flex;
+	align-items: center;
+	min-height: 2rem;
+	padding: 0 0.25rem;
+	border: 0;
+	background: none;
+	color: var(--lk-muted);
+	font: inherit;
+	font-size: 0.9rem;
+	cursor: pointer;
+}
+
+.lk-search-close-word {
+	display: none;
+}
+
+/* A touch screen has no Escape key: the button says what it does. */
+@media (pointer: coarse) {
+	.lk-search-close {
+		min-height: 2.75rem;
+		padding-inline: 0.5rem;
+		color: var(--lk-link);
+		text-decoration: underline;
+		text-underline-offset: 0.2em;
+	}
+
+	.lk-search-close kbd {
+		display: none;
+	}
+
+	.lk-search-close-word {
+		display: inline;
+	}
+}
+
+.lk-sidebar-repository {
 	display: none;
 }
 

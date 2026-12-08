@@ -268,7 +268,15 @@ fn player(props: &Props<'_>, children: Children) -> Result<HtmlNode, PropError> 
 			html::figcaption()
 				.child(html::strong().text(title))
 				.text(" ")
-				.child(html::span().id(description_id).text(description))
+				// The description is for `aria-describedby` and the
+				// screenshot's alt text; the caption's own words say the
+				// rest, so it isn't shown twice.
+				.child(
+					html::span()
+						.id(description_id)
+						.class("lk-visually-hidden")
+						.text(description),
+				)
 				.text(" ")
 				.child(children()),
 		)

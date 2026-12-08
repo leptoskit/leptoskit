@@ -2,19 +2,16 @@
 
 [Introduction](readme.md)
 
-# Start Here
+# Start here
 
 - [Overview](overview.md)
 - [Installation](guide/01-installation.md)
 - [Creating a project](guide/02-creating.md)
 - [Configuration](guide/03-configuration.md)
 - [Building and serving](guide/04-building.md)
-- [Examples](examples.md)
-
-# Project Structure
-
 - [Several targets in one application](guide/34-application-targets.md)
 - [Applications in one workspace](guide/33-workspaces.md)
+- [Examples](examples.md)
 
 # Building UI
 
@@ -39,7 +36,7 @@
 - [Localization](guide/19-localization.md)
 - [Foldable phones](guide/21-foldable-phones.md)
 
-# Media & Immersive
+# Media and immersive
 
 - [Rive animations](guide/20-rive.md)
 - [Playing sound](guide/34-audio.md)
@@ -48,7 +45,7 @@
 - [Augmented reality on phones](guide/34-augmented-reality.md)
 - [VR and AR on headsets](guide/35-headsets.md)
 
-# Full-Stack & Data
+# Full stack and data
 
 - [Server functions and RPC](guide/06-server-functions.md)
 - [Fetching data](guide/11-fetching-data.md)
@@ -98,12 +95,12 @@
 - [Run an admin for your site](guide/32-admin.md)
 - [Secret management](guide/secrets.md)
 
-# AI & Agents
+# AI and agents
 
 - [Connect AI agents with MCP](guide/43-mcp.md)
 - [Interfaces from agents](guide/31-agent-interfaces.md)
 
-# Quality & Debugging
+# Quality and debugging
 
 - [Testing](guide/08-testing.md)
 - [Controlling devices, apps, and browsers](guide/19-controlling-devices.md)
@@ -115,7 +112,7 @@
 - [Small bundles](guide/09-small-bundles.md)
 - [Writing docs](guide/14-writing-docs.md)
 
-# Shipping & Production
+# Shipping and production
 
 - [LeptosKit Cloud](guide/41-leptoskit-cloud.md)
 - [Deploying a server (self-hosted)](guide/24-deploying.md)
@@ -154,12 +151,9 @@
 
 - [Component catalog](reference/components.md)
 - [The crates](reference/crates.md)
-- [`#[component]`, `#[derive(Props)]`, and `#[slot]`](reference/view.md)
+- [Component macros](reference/view.md)
 - [CSS and Tailwind coverage](reference/css-coverage.md)
 - [Configuration schema](reference/schemas.md)
 - [RPC wire (LKW v1 & JSON)](rpc/wire.md)
-
-# Project
-
 - [Benchmarks](benchmarks.md)
 - [Brand](brand.md)

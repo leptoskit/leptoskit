@@ -35,6 +35,32 @@ if (themeButton) {
 	});
 }
 
+// Lettering -------------------------------------------------------------------
+// The docs' plain-lettering switch, saved where both sites read it.
+const letteringButton = document.getElementById("nav-lettering");
+
+if (letteringButton) {
+	const root = document.documentElement;
+	const pressed = () =>
+		letteringButton.setAttribute(
+			"aria-pressed",
+			String(root.dataset.lettering === "plain"),
+		);
+	letteringButton.title = "Plain lettering";
+	pressed();
+	letteringButton.addEventListener("click", () => {
+		const plain = root.dataset.lettering !== "plain";
+		if (plain) root.dataset.lettering = "plain";
+		else delete root.dataset.lettering;
+		try {
+			localStorage.setItem("lk-lettering", plain ? "plain" : "drawn");
+		} catch {
+			// Without storage the choice lasts until the page is left.
+		}
+		pressed();
+	});
+}
+
 // Install command -------------------------------------------------------------
 // Copies the hero's command and says so, aloud too, like the docs' code.
 const copyButton = document.getElementById("hero-install-copy");
@@ -85,12 +111,24 @@ if (scenes) {
 		});
 	}
 
+	const map = document.getElementById("widget-map");
 	const mark = (scene) => {
 		for (const link of links) {
 			if (sceneOf(link) === scene) link.setAttribute("aria-current", "true");
 			else link.removeAttribute("aria-current");
 		}
+		// The map above names the platform in view.
+		if (map) {
+			if (scene) map.dataset.on = scene.id.replace("scene-", "");
+			else delete map.dataset.on;
+		}
 	};
+	// The row scrolls sideways: a keyboard reaches it there, and only there.
+	const focusable = () => {
+		if (row.matches) scenes.tabIndex = 0;
+		else scenes.removeAttribute("tabindex");
+	};
+	focusable();
 	const watcher = new IntersectionObserver(
 		(entries) => {
 			if (!row.matches) return;
@@ -103,6 +141,7 @@ if (scenes) {
 	for (const scene of scenes.children) watcher.observe(scene);
 	row.addEventListener("change", () => {
 		if (!row.matches) mark(null);
+		focusable();
 	});
 }
 
@@ -119,18 +158,29 @@ function loadDemo() {
 	return client;
 }
 
+// The watch starts once the page and its fonts have loaded, so on a phone,
+// where the example is close to the first screen, the client never competes
+// with the lettering.
+const afterLoad = (start) => {
+	const go = () => document.fonts.ready.then(start);
+	if (document.readyState === "complete") go();
+	else addEventListener("load", go, { once: true });
+};
+
 if (demo) {
-	if ("IntersectionObserver" in window) {
-		const loader = new IntersectionObserver((entries) => {
-			if (entries.some((entry) => entry.isIntersecting)) {
-				loader.disconnect();
-				loadDemo().catch(() => {});
-			}
-		}, { rootMargin: "1600px 0px" });
-		loader.observe(demo);
-	} else {
-		loadDemo().catch(() => {});
-	}
+	afterLoad(() => {
+		if ("IntersectionObserver" in window) {
+			const loader = new IntersectionObserver((entries) => {
+				if (entries.some((entry) => entry.isIntersecting)) {
+					loader.disconnect();
+					loadDemo().catch(() => {});
+				}
+			}, { rootMargin: "1600px 0px" });
+			loader.observe(demo);
+		} else {
+			loadDemo().catch(() => {});
+		}
+	});
 	demo.addEventListener("focusin", () => loadDemo().catch(() => {}), {
 		once: true,
 	});
