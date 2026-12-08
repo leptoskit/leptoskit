@@ -290,11 +290,21 @@
 		local("Helvetica Neue"),
 		local("Helvetica"),
 		local("Liberation Sans"),
-		local("Noto Sans"),
-		local("DejaVu Sans");
+		local("Noto Sans");
 	size-adjust: 116%;
 	ascent-override: 66.5%;
 	descent-override: 22.5%;
+	line-gap-override: 0%;
+}
+
+/* DejaVu Sans, the Linux default where Liberation is missing, is about 14%
+ * wider than Arial, so it gets its own scale. */
+@font-face {
+	font-family: "SkribbleFallbackWide";
+	src: local("DejaVu Sans");
+	size-adjust: 101.6%;
+	ascent-override: 75.8%;
+	descent-override: 25.6%;
 	line-gap-override: 0%;
 }
 
@@ -341,8 +351,8 @@
 	--sk-tok-a: #b0457a;
 
 	--sk-font:
-		"SkribbleNotoSketch", "SkribbleArrows", "SkribbleFallback", system-ui,
-		-apple-system, "Segoe UI", sans-serif;
+		"SkribbleNotoSketch", "SkribbleArrows", "SkribbleFallback",
+		"SkribbleFallbackWide", system-ui, -apple-system, "Segoe UI", sans-serif;
 	--sk-mono:
 		"SkribbleMonoPlayful", ui-monospace, "SFMono-Regular", Menlo, monospace;
 	/* Leading for the sketch lettering. Its ascenders reach 0.77em above the
@@ -442,9 +452,9 @@
 		--sk-hatch-tone: color-mix(in srgb, var(--sk-sun) 30%, transparent);
 		--sk-marker-opacity: 0.5;
 		--sk-active-wash: var(--sk-paper-3);
-		--sk-strong-ink: var(--sk-sun);
-		--sk-strong-band: color-mix(in srgb, var(--sk-sun) 38%, transparent);
-		--sk-strong-from: 80%;
+		--sk-strong-ink: inherit;
+		--sk-strong-band: color-mix(in srgb, var(--sk-sun) 30%, transparent);
+		--sk-strong-from: 50%;
 
 		color-scheme: dark;
 	}
@@ -480,9 +490,9 @@
 	--sk-hatch-tone: color-mix(in srgb, var(--sk-sun) 30%, transparent);
 	--sk-marker-opacity: 0.5;
 	--sk-active-wash: var(--sk-paper-3);
-	--sk-strong-ink: var(--sk-sun);
-	--sk-strong-band: color-mix(in srgb, var(--sk-sun) 38%, transparent);
-	--sk-strong-from: 80%;
+	--sk-strong-ink: inherit;
+	--sk-strong-band: color-mix(in srgb, var(--sk-sun) 30%, transparent);
+	--sk-strong-from: 50%;
 
 	color-scheme: dark;
 }
@@ -505,6 +515,7 @@
 .lk-pager a::after,
 .lk-search-button::after,
 .lk-search-field::after,
+.lk-search::after,
 .lk-tab-button[aria-selected="true"]::after,
 .lk-sidebar a[aria-current="page"]::before,
 .lk-toc a[aria-current="true"]::after,
@@ -636,9 +647,56 @@ kbd {
 	inset: var(--sk-box-inset);
 }
 
+/* On a phone the header's buttons keep their 40px, and the name gives way
+ * first: it steps down at 360px wide (the commonest Android width) and the
+ * mark stands alone below 336px. */
+.lk-menu,
+.lk-icon-button,
+.lk-search-button {
+	flex: none;
+}
+
 @media (max-width: 54rem) {
+	.lk-search-button {
+		background: transparent;
+	}
+
 	.lk-search-button::after {
 		content: none;
+	}
+}
+
+@media (max-width: 23.5rem) {
+	.lk-header {
+		gap: 0.4rem;
+	}
+
+	.lk-header-actions {
+		gap: 0.15rem;
+	}
+
+	.lk-brand {
+		gap: 0.45rem;
+	}
+
+	.lk-brand::before {
+		width: 1.9rem;
+		height: 1.9rem;
+	}
+
+	.lk-brand-name {
+		font-size: 1.4rem;
+	}
+}
+
+@media (max-width: 20.99rem) {
+	.lk-brand-name {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
 	}
 }
 
@@ -918,7 +976,7 @@ kbd {
 }
 
 .lk-article :not(pre) > code[data-long] {
-	overflow-wrap: anywhere;
+	overflow-wrap: break-word;
 }
 
 .lk-code {
@@ -1241,6 +1299,9 @@ kbd {
 /* Cards -------------------------------------------------------------------- */
 
 .lk-cards {
+	/* Two cards a row in the reading column, so a title fits on one line and
+	 * cards in a row start their text together. */
+	grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
 	gap: 1.4rem;
 }
 
@@ -1381,11 +1442,39 @@ a.lk-card .lk-card-title::after {
 /* Search ------------------------------------------------------------------- */
 
 .lk-search {
+	/* Room inside the drawn edge, so the field and results never touch it. */
+	padding: 0.6rem;
 	border: 0;
-	border-radius: var(--sk-wobbly);
+	border-radius: 0;
 	background: var(--sk-paper);
 	box-shadow: 8px 10px 0 -2px
 		color-mix(in srgb, var(--sk-ink) 18%, transparent);
+}
+
+/* A drawn edge inside the dialog, so it holds its shape on the dimmed page
+ * in both themes (the dialog clips anything drawn outside it). */
+.lk-search::after {
+	--sk-mask: url("../_leptoskit/generated/box-2.svg");
+	inset: 3px;
+	z-index: 1;
+}
+
+:root[data-theme="dark"] .lk-search {
+	background: var(--sk-paper-2);
+}
+
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) .lk-search {
+		background: var(--sk-paper-2);
+	}
+}
+
+/* A key hint means nothing on a touch screen. */
+@media (pointer: coarse) {
+	.lk-search kbd,
+	.lk-search-field kbd {
+		display: none;
+	}
 }
 
 .lk-search-field {
@@ -1442,7 +1531,7 @@ a.lk-card .lk-card-title::after {
 
 .lk-result-badge {
 	border-radius: var(--sk-wobbly-small);
-	background: var(--sk-paper-3);
+	background: var(--sk-paper-2);
 	color: var(--sk-coral-text);
 	font-weight: 400;
 }
@@ -1477,6 +1566,7 @@ a.lk-card .lk-card-title::after {
 /* A pen-drawn chevron that turns when the box opens. */
 .lk-toc-mobile summary::after {
 	content: "";
+	flex: none;
 	width: 0.5rem;
 	height: 0.5rem;
 	margin: -0.2rem 0.3rem 0 auto;
@@ -1522,6 +1612,22 @@ a.lk-card .lk-card-title::after {
 
 .lk-copy-md {
 	text-decoration: none;
+}
+
+/* Touch screens: each chapter in the drawer, and each branch toggle, is a
+ * 40px target rather than a line of text. */
+@media (pointer: coarse) and (max-width: 54rem) {
+	.lk-sidebar a,
+	.lk-sidebar .lk-nav-draft {
+		display: flex;
+		align-items: center;
+		min-height: 2.5rem;
+	}
+
+	.lk-nav-toggle {
+		width: 2.5rem;
+		height: 2.5rem;
+	}
 }
 
 /* Narrow screens ----------------------------------------------------------- */
@@ -1656,17 +1762,18 @@ a.lk-card .lk-card-title::after {
 	margin-top: 0.4rem;
 }
 
-/* Tables: code in a cell wraps at its spaces and after its punctuation (the
- * generator marks those points), never mid-word. A table that still
- * scrolls fades at the edge with more to show, inside its frame, like a
- * code block. */
+/* Tables: code in a cell wraps only where the generator marked a seam (a
+ * space in a longer command, a `/`, `::` or a method's `.`), never inside a
+ * name or a flag, so a column is as wide as its longest name. A table that
+ * still scrolls fades at the edge with more to show, inside its frame, like
+ * a code block. */
 .lk-article .lk-table td code {
 	white-space: normal;
-	overflow-wrap: break-word;
+	overflow-wrap: normal;
 }
 
-.lk-article .lk-table td code[data-long] {
-	overflow-wrap: anywhere;
+.lk-article .lk-table td code:not([data-long], [data-words]) {
+	white-space: nowrap;
 }
 
 .lk-table[data-overflow] .lk-table-scroll {

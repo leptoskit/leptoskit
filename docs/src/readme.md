@@ -7,8 +7,8 @@ leptoskit is a full-stack Rust toolkit for building an app once—typed builder 
 </Hero>
 
 <Cards>
-	<Card title="Get started" href="guide/01-installation.md">
-		Install the CLI (`leptoskit` / `lk`), scaffold a multi-platform workspace, and run it in minutes.
+	<Card title="Your first app" href="guide/02-creating.md">
+		Scaffold a multi-platform workspace with `leptoskit new` (or `lk new`) and run it in the browser and as a native app.
 	</Card>
 	<Card title="Build a shared screen" href="guide/07-shared-components.md">
 		Compose screens with uppercase builder components, signals, and built-in Tailwind on every target.
@@ -67,12 +67,10 @@ The same function renders as DOM elements in a browser and as `NSView`s, `UIView
 
 ## See it render
 
-These screens are real leptoskit element trees running here as their web build: tap, type, and scroll in them. Switch any player to **AppKit** to see the same Rust tree committed as real macOS AppKit views rendered offscreen. [Explore all examples](examples.md).
+This screen is a real leptoskit element tree running here as its web build: press **Add one**. Switch the player to **AppKit** to see the same Rust tree committed as real macOS AppKit views rendered offscreen. [Examples](examples.md) has a dozen more.
 
 <Gallery>
-	<Play app="gallery" start="?screen=profile" title="Profile" description="A profile screen with a landscape header, an avatar overlapping it, Message and Follow buttons, a bio, a stats row, and three recent work thumbnails." native="https://f002.backblazeb2.com/file/leptoskit/examples/macos/profile.png">An avatar over the header and wrapping text measured with each platform's font metrics. Press **Follow**.</Play>
 	<Play app="gallery" start="?screen=counter" title="Counter" description="A counter screen in the leptoskit palette: a large count of 12, a progress bar at 60%, and a round minus button beside an ember Add one button." native="https://f002.backblazeb2.com/file/leptoskit/examples/macos/counter.png">A centred card, a progress bar of nested flex boxes, and a pill button. Press **Add one**.</Play>
-	<Play app="gallery" start="?screen=chat" title="Chat" description="A chat thread with grey incoming bubbles, indigo outgoing bubbles, an image message, a read receipt, and a message composer." native="https://f002.backblazeb2.com/file/leptoskit/examples/macos/chat.png">Bubbles capped with `max_width`, aligned by `align_self`. Type in the composer.</Play>
 </Gallery>
 
 ## How the pieces fit
@@ -106,34 +104,7 @@ An installed native app is a thin platform host that runs your interface as a We
 
 ## Where things stand
 
-leptoskit is explicit about what works today and where each platform still has gaps. Every platform page and the [plugin support matrix](platforms/plugin-inventory.md) maintain the full per-feature breakdown.
-
-<Callout kind="note" title="Ready today">
-
-- **Web & Server:** Direct browser DOM renderer, Async SSR, single-pass hydration, partial-hydration islands, `wasm-opt`, Axum server toolkit (`LeptoskitRoutes`, `ShellOptions`, `SsrOptions`, readiness, graceful shutdown), and service workers.
-- **UI & Components:** Shared flexbox/grid layout engine (`leptoskit_yoga`), built-in Tailwind compiler with `[theme]` CSS tokens and `[theme.fonts]`, full form primitives (`Form`, `TextInput`, `PasswordInput`, `Select`, `NumberInput`, `DatePicker`, `TimePicker`, `DateTimePicker`, `FileInput`, `ColorPicker`, `RichText`, `Link`), composable UI kit (`AlertDialog`, `Sheet`, `Tooltip`, `Callout`, `Accordion`, `Breadcrumb`, `Pagination`, `SegmentedControl`, `Avatar`, `Skeleton`, `EmptyState`, `StatCard`), toasts, tables, virtualized lists, and typed `l10n` translations.
-- **Native Hosts:** Real widget backends and generated hosts for macOS, iOS, Android, Linux, Windows, browser extensions (Chromium, Firefox, Safari), and the terminal, plus Wasm code push on iOS and Android.
-- **Full-Stack & AI:** File routes, typed RPC (`LKW v1` binary wire + TypeScript/OpenAPI generation), cached queries, real-time live queries/channels/presence, SQLite/Postgres `leptoskit_db`, passkey/OAuth/OIDC sign-in, durable notifications + push (APNs/FCM/Web Push) + transactional email, product analytics, embedded admin console, app MCP servers (`leptoskit::mcp`), CLI developer MCP (`lk mcp`), `leptoskit_agent_ui`, trace flight recorder/replay, and LeptosKit Cloud / `lk infra` deploys.
-
-</Callout>
-
-### Platform status at a glance
-
-| Target                                       | Maturity     | Key working capabilities                                                                                                                                                                                                    | Notable current gaps                                                                                                                                                                       |
-| -------------------------------------------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| [Web](platforms/web.md)                      | Production   | Full DOM, SSR, hydration, islands, transforms, animations, motion, `Scene3d` (WebGPU/WebGL2), Rive, `CanvistEditor`, Web Push                                                                                               | No `exiting` / `layout_transition` animations; CSS shadows, gradients, and filters not in shared utility compiler                                                                          |
-| [Browser extensions](platforms/extension.md) | Production   | Popup, side panel/sidebar, options, new tab, isolated Shadow DOM content scripts, devtools panel, `lk publish` for Chrome/FF/Edge                                                                                           | Safari omits side panel, new tab, and devtools panel (browser limits); Mac App Store Safari host still needs sandboxing                                                                    |
-| [iOS & iPadOS](platforms/ios.md)             | Active       | All built-in controls, code push, custom fonts, transforms/animations, Metal `Scene3d`, Rive, passkeys/Sign in with Apple, Live Activities, WidgetKit snapshots                                                             | `Checkbox`/`Radio` drawn via `UIButton`; narrower VoiceOver roles; per-edge borders & system italic upright; custom widgets empty until registered; gestures press-only                    |
-| [Android](platforms/android.md)              | Active       | All built-in controls, code push, custom fonts, transforms/animations, italic & per-edge borders, OpenGL ES/Vulkan `Scene3d`, Rive, Credential Manager passkeys, foldables, Android 16+ Live Updates, intents, exact alarms | Narrower TalkBack roles; custom widgets empty until registered; generated host gestures press-only (backend arena supports full gestures); OAuth needs Chrome 137+ Auth Tab                |
-| [macOS](platforms/macos.md)                  | Active       | All built-in controls, custom fonts, transforms/animations, Metal `Scene3d`, Rive, passkeys, file drop, AppKit menu/tray/window APIs                                                                                        | No automatic code push checks; per-edge borders & system italic upright; generated Swift host ships minimal Edit menu; gestures press-only                                                 |
-| [Linux](platforms/windows-linux.md)          | Active       | All built-in controls (GTK 4), italic & per-edge borders, Rust `Sync`/`Worker`/`Async` plugins, browser OAuth + Secret Service                                                                                              | System font only; no code push checks, animations/transforms, `Scene3d`, passkeys, or `TextArea` placeholder; live regions need GTK 4.14+                                                  |
-| [Windows](platforms/windows-linux.md)        | Active       | All built-in controls (Win32), shared Rust `Sync`/`Worker`/`Async` plugins (`http`, `sqlite`, `store`, `shell`, `clipboard`, …)                                                                                             | `Switch` drawn as checkbox; non-antialiased rounded corners; system font & font line-height only; no code push checks, animations/transforms, `Scene3d`, or auto `web-auth`/`secure-store` |
-| [Terminal](platforms/tui.md)                 | Active       | All built-in controls except `Rive`, `on_key` / controlled focus, styled text runs, shared Rust plugins                                                                                                                     | User's terminal font only; `Image`/`Vector`/`Scene3d` draw placeholders; no RTL reordering or programmatic scroll                                                                          |
-| [HarmonyOS](platforms/harmonyos.md)          | Experimental | 8 core components via ArkUI + Node-API, italic & per-edge borders, sync Rust + ArkTS plugins (`posture`, `health`, wearables)                                                                                               | Other components error; no code push, dark mode, RTL, custom fonts, or worker/async Rust plugins; not yet run on device CI                                                                 |
-| [Meta Quest & Horizon](platforms/quest.md)   | Experimental | Quest APK + OpenXR immersive `Scene3d` + `lk publish quest`; Horizon Worlds `horizon/ui` templates + MHCP web-zip packaging                                                                                                 | Not yet verified on physical Quest hardware or in Horizon Worlds Desktop Editor; immersive mode renders 3D only                                                                            |
-| [Wear OS & watchOS](platforms/watch.md)      | Experimental | `WatchApp` / `WearableApp` surfaces (pages, tiles, glances, complications) with layout budgets, Gradle/Xcode build wiring                                                                                                   | No automated watch emulator/simulator CI, code push, or store watch-track upload automation                                                                                                |
-
-The [platforms overview](platforms/readme.md#cross-cutting-notes) adds the notes that apply across platforms: styling, native media, plugin storage, DevTools, Cloud and the server framework.
+The web and browser extensions are in production. iOS, Android, macOS, Linux, Windows and the terminal render every built-in control and are in active development. HarmonyOS, Meta Quest and the watches are experimental. [Where each platform stands](platforms/readme.md#where-each-platform-stands) lists what works on each today and its gaps, and the [plugin support matrix](platforms/plugin-inventory.md) goes feature by feature.
 
 ## For coding agents and LLMs
 

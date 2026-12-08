@@ -93,6 +93,8 @@ pub(crate) fn page(page: Page<'_>) -> String {
 						.child(
 							html::main()
 								.id("content")
+								// The skip link moves focus here in every browser.
+								.attr("tabindex", "-1")
 								.class("lk-main")
 								.child_opt(breadcrumb)
 								.child_opt(contents_box)
@@ -543,33 +545,48 @@ pub(crate) fn not_found(site: &Site, summary: &Summary, root: String) -> String 
 fn navigation(summary: &Summary, current: &str, root: &str) -> HtmlNode {
 	let mut groups = Vec::new();
 	let mut chapters = Vec::new();
+	// The id of the part label the next list sits under, which names it.
+	let mut part: Option<String> = None;
+	let mut parts = 0;
 
-	let flush = |chapters: &mut Vec<HtmlElement>, groups: &mut Vec<HtmlNode>| {
-		if !chapters.is_empty() {
-			groups.push(
-				html::ul()
+	let flush =
+		|chapters: &mut Vec<HtmlElement>, groups: &mut Vec<HtmlNode>, part: &mut Option<String>| {
+			if !chapters.is_empty() {
+				let list = html::ul()
 					.class("lk-nav-list")
-					.children(std::mem::take(chapters))
-					.into(),
-			);
-		}
-	};
+					.children(std::mem::take(chapters));
+				let list = match part.take() {
+					Some(id) => list.attr("aria-labelledby", id),
+					None => list,
+				};
+				groups.push(list.into());
+			}
+		};
 
 	for item in &summary.items {
 		match item {
 			SummaryItem::Chapter(chapter) => chapters.push(nav_chapter(chapter, current, root)),
 			SummaryItem::Part(title) => {
-				flush(&mut chapters, &mut groups);
-				groups.push(html::p().class("lk-nav-part").text(title).into());
+				flush(&mut chapters, &mut groups, &mut part);
+				parts += 1;
+				let id = format!("lk-part-{parts}");
+				groups.push(
+					html::p()
+						.id(id.clone())
+						.class("lk-nav-part")
+						.text(title)
+						.into(),
+				);
+				part = Some(id);
 			}
 			SummaryItem::Separator => {
-				flush(&mut chapters, &mut groups);
+				flush(&mut chapters, &mut groups, &mut part);
 				groups.push(html::hr().class("lk-nav-separator").into());
 			}
 		}
 	}
 
-	flush(&mut chapters, &mut groups);
+	flush(&mut chapters, &mut groups, &mut part);
 
 	HtmlNode::Fragment(groups)
 }

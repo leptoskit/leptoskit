@@ -286,6 +286,29 @@ fn text(id: &str, content: &str) -> Element {
 	Text(content).id(id)
 }
 
+/// Prose with commands and file names in it: each `` `…` `` part is set as
+/// code (`data-code`), so `lk infra` reads as a command, not as a word that
+/// starts with a capital I.
+///
+/// Every run is a span of its own (`data-run`; plain text would join the
+/// parent's own text, ahead of the code), and landing.css flows them inline
+/// as one paragraph (`data-prose`).
+fn prose(content: &str) -> Element {
+	let mut element = Text("").data("prose", "");
+	for (index, part) in content.split('`').enumerate() {
+		if part.is_empty() {
+			continue;
+		}
+		let piece = Text(part);
+		element = element.child(if index % 2 == 1 {
+			piece.data("code", "")
+		} else {
+			piece.data("run", "")
+		});
+	}
+	element
+}
+
 /// A link whose arrow is drawn for the eye only: `→` stays on the site, `↗`
 /// leaves it, and `↓` moves down the page. Screen readers hear the words.
 fn link(id: &str, label: &str, href: &str) -> Element {
@@ -317,7 +340,9 @@ fn intro(id: &str, eyebrow: &str, title: &str, description: &str) -> Element {
 				.motion(arrive(Pose::new().y(48.0).clip(Inset::from_bottom(0.0)), 1)),
 		)
 		.child(
-			text(&format!("{id}-description"), description).motion(arrive(Pose::new().y(28.0), 2)),
+			prose(description)
+				.id(format!("{id}-description"))
+				.motion(arrive(Pose::new().y(28.0), 2)),
 		)
 }
 
@@ -346,7 +371,7 @@ fn header(mode: Mode) -> Element {
 		.role(Role::Banner)
 		.id("header")
 		.child(
-			Pressable("LeptosKit home")
+			Pressable("leptoskit home")
 				.href("/")
 				.id("brand")
 				.child(
@@ -367,15 +392,23 @@ fn header(mode: Mode) -> Element {
 				.role(Role::Navigation)
 				.accessibility_label("Main navigation")
 				.id("nav")
-				.child(link("nav-tree", "One tree", "#tree"))
-				.child(link("nav-toolkit", "Try it", "#toolkit"))
-				.child(link("nav-cloud", "Your cloud", "#cloud"))
+				.child(link("nav-tree", "Platforms", "#tree"))
+				.child(link("nav-toolkit", "Live demo", "#toolkit"))
+				.child(link("nav-cloud", "Deploy", "#cloud"))
 				.child(link("nav-examples", "Examples", "/docs/examples.html"))
 				.child(link("nav-docs", "Docs", "/docs/")),
 		)
 		.child(
 			View()
 				.id("header-actions")
+				// landing.mjs names the theme it switches to and saves the
+				// choice where the docs read it.
+				.child(
+					Button("Theme")
+						.id("nav-theme")
+						.data("theme-toggle", "")
+						.accessibility_label("Switch between light and dark"),
+				)
 				.child(link("nav-github", "GitHub ↗", REPOSITORY))
 				.child(match mode {
 					Mode::Hosted => link("nav-console", "Open console →", "/console/"),
@@ -995,7 +1028,7 @@ fn capabilities() -> Element {
 			"confidence",
 			"AGENTS AND TESTS",
 			"Agents can build it. Tests keep it honest.",
-			"Builder code the compiler checks, an MCP server inside your app, and lk mcp to \
+			"Builder code the compiler checks, an MCP server inside your app, and `lk mcp` to \
 			 drive DevTools, devices, and component tests from an agent.",
 			"Connect agents with MCP →",
 			"/docs/guide/43-mcp.html",
@@ -1014,7 +1047,7 @@ fn capabilities() -> Element {
 				.motion(arrive(Pose::new().y(64.0).rotate(tilt), index % 3))
 				.child(Text(number).id(format!("feature-{id}-icon")))
 				.child(Heading(3, title))
-				.child(Text(description))
+				.child(prose(description))
 				.child(link(&format!("feature-{id}-link"), label, href)),
 		);
 	}
@@ -1023,7 +1056,7 @@ fn capabilities() -> Element {
 		.child(intro(
 			"capabilities-intro",
 			"04 / GOOD PIECES, ALREADY CONNECTED",
-			"Bring the idea.\nThe foundations are here.",
+			"Bring the idea.\nThe rest is here.",
 			"Explore the toolkit, choose the features your app needs, and leave the rest out.",
 		))
 		.child(grid)
@@ -1033,17 +1066,17 @@ fn cloud(mode: Mode) -> Element {
 	let (description, customer, managed) = match mode {
 		Mode::Public => (
 			"Run it on servers you own, or hand it to LeptosKit Cloud. Both read the same \
-				 leptoskit.toml, so changing your mind later is a command, not a rewrite.",
+				 `leptoskit.toml`, so changing your mind later is a command, not a rewrite.",
 			(
 				"Your own machines.",
-				"lk infra provisions Linux VMs with OpenTofu, and Kamal rolls each release onto \
+				"`lk infra` provisions Linux VMs with OpenTofu, and Kamal rolls each release onto \
 					 them. The state, the credentials, and the bill stay yours.",
 				"Self-host with lk infra →",
 				"/docs/guide/24-deploying.html",
 			),
 			(
 				"Or let us run it.",
-				"lk cloud launch builds the same app on LeptosKit Cloud, with managed Postgres, \
+				"`lk cloud launch` builds the same app on LeptosKit Cloud, with managed Postgres, \
 					 HTTPS, and scale to zero. It's an early pilot, and leaving takes one command.",
 				"About LeptosKit Cloud →",
 				"/docs/guide/41-leptoskit-cloud.html",
@@ -1076,8 +1109,7 @@ fn cloud(mode: Mode) -> Element {
 	let (managed_label, note) = match mode {
 		Mode::Public => (
 			"OR LET US RUN IT",
-			"Use the deployment guides to choose the services and release workflow your app \
-				 needs.",
+			"Not sure which? Compare the two tracks →",
 		),
 		Mode::Hosted => (
 			"LET US HELP YOU LAUNCH",
@@ -1104,7 +1136,7 @@ fn cloud(mode: Mode) -> Element {
 						.motion(arrive(Pose::new().x(-64.0).rotate(-1.5), 0))
 						.child(text("ownership-customer-label", "BRING YOUR OWN"))
 						.child(Heading(3, customer_title))
-						.child(Text(customer_body))
+						.child(prose(customer_body))
 						.child(link(
 							"ownership-customer-link",
 							customer_link,
@@ -1118,11 +1150,18 @@ fn cloud(mode: Mode) -> Element {
 						.motion(arrive(Pose::new().x(64.0).rotate(1.5), 1))
 						.child(text("ownership-managed-label", managed_label))
 						.child(Heading(3, managed_title))
-						.child(Text(managed_body))
+						.child(prose(managed_body))
 						.child(link("ownership-managed-link", managed_link, managed_href)),
 				),
 		)
-		.child(text("cloud-note", note))
+		.child(match mode {
+			Mode::Public => link(
+				"cloud-note",
+				note,
+				"/docs/guide/41-leptoskit-cloud.html#choosing-a-deployment-track",
+			),
+			Mode::Hosted => text("cloud-note", note),
+		})
 }
 
 fn start() -> Element {

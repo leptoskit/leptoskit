@@ -434,8 +434,22 @@
 			const first = Math.min(
 				...terms.map((term) => lower.indexOf(term)).filter((at) => at >= 0),
 			);
-			const start = Number.isFinite(first) ? Math.max(0, first - 40) : 0;
-			return (start > 0 ? "…" : "") + text.slice(start, start + 160);
+			// Start and end on whole words, never in the middle of one.
+			let start = Number.isFinite(first) ? Math.max(0, first - 40) : 0;
+			if (start > 0) {
+				const space = text.indexOf(" ", start);
+				start =
+					space >= 0 && space < (Number.isFinite(first) ? first : start + 40)
+						? space + 1
+						: start;
+			}
+			let end = Math.min(text.length, start + 160);
+			if (end < text.length) {
+				const space = text.lastIndexOf(" ", end);
+				if (space > start + 80) end = space;
+			}
+			return (start > 0 ? "…" : "") + text.slice(start, end) +
+				(end < text.length ? "…" : "");
 		};
 
 		const highlight = () => {
@@ -490,6 +504,69 @@
 				...(SYNONYMS[term] || []).map((word) => quality(field, word)),
 			);
 
+		/** Whether `a` and `b` are at most `limit` edits apart (an insertion,
+		 * a deletion, a substitution, or two letters swapped).
+		 * @param {string} a @param {string} b @param {number} limit */
+		const near = (a, b, limit) => {
+			if (Math.abs(a.length - b.length) > limit) return false;
+			let before = [];
+			let row = Array.from({ length: b.length + 1 }, (_, at) => at);
+			for (let i = 1; i <= a.length; i++) {
+				const next = [i];
+				let lowest = i;
+				for (let j = 1; j <= b.length; j++) {
+					const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+					let value = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + cost);
+					if (
+						i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]
+					) {
+						value = Math.min(value, before[j - 2] + 1);
+					}
+					next.push(value);
+					lowest = Math.min(lowest, value);
+				}
+				if (lowest > limit) return false;
+				before = row;
+				row = next;
+			}
+			return row[b.length] <= limit;
+		};
+
+		/** The words of every title, heading and listed name, with how often
+		 * each appears, built once for spelling suggestions.
+		 * @type {Map<string, number> | undefined} */
+		let vocabulary;
+		const words = (entries) => {
+			if (vocabulary) return vocabulary;
+			vocabulary = new Map();
+			for (const entry of entries) {
+				const text = [entry.page, entry.heading || "", ...(entry.terms || [])]
+					.join(" ")
+					.toLowerCase();
+				for (const word of text.match(/[a-z][a-z0-9-]{3,}/g) || []) {
+					vocabulary.set(word, (vocabulary.get(word) || 0) + 1);
+				}
+			}
+			return vocabulary;
+		};
+
+		/** The commonest title word one typo away from `term` (two for a long
+		 * term), or `term` itself.
+		 * @param {string} term @param {Map<string, number>} known */
+		const correct = (term, known) => {
+			if (term.length < 4 || known.has(term)) return term;
+			const limit = term.length >= 8 ? 2 : 1;
+			let found = term;
+			let seen = 0;
+			for (const [word, count] of known) {
+				if (count > seen && near(term, word, limit)) {
+					found = word;
+					seen = count;
+				}
+			}
+			return found;
+		};
+
 		const renderQuickLinks = () => {
 			const links = [
 				...document.querySelectorAll(
@@ -526,6 +603,25 @@
 			const entries = await loadIndex();
 			if (input.value.trim().toLowerCase() !== query) return;
 
+			let shown = rank(entries, terms, query);
+			// Nothing for a misspelling ("tabel"): search again with the
+			// nearest title words, and say so.
+			let corrected = "";
+			if (shown.length === 0) {
+				const known = words(entries);
+				const fixed = terms.map((term) => correct(term, known));
+				if (fixed.some((term, at) => term !== terms[at])) {
+					shown = rank(entries, fixed, fixed.join(" "));
+					if (shown.length > 0) corrected = fixed.join(" ");
+				}
+			}
+			show(shown, corrected ? corrected.split(" ") : terms, corrected);
+		};
+
+		/** The entries that match every term, best first, at most three from
+		 * one page.
+		 * @param {any[]} entries @param {string[]} terms @param {string} query */
+		const rank = (entries, terms, query) => {
 			// A whole-word match in a title beats a word that merely starts
 			// with the term, which beats a match buried in body text. A page's
 			// own entry outranks its sections when the page is what matched,
@@ -579,12 +675,17 @@
 			// At most three results from one page, so one long chapter can't
 			// fill the list.
 			const perPage = new Map();
-			const shown = scored.filter(({ entry }) => {
+			return scored.filter(({ entry }) => {
 				const count = (perPage.get(entry.page) || 0) + 1;
 				perPage.set(entry.page, count);
 				return count <= 3;
 			});
+		};
 
+		/** Lists `shown`, highlighting `terms`; `corrected` names the spelling
+		 * searched instead of what was typed.
+		 * @param {any[]} shown @param {string[]} terms @param {string} corrected */
+		const show = (shown, terms, corrected) => {
 			selected = 0;
 			if (shown.length === 0) {
 				const empty = document.createElement("li");
@@ -599,8 +700,17 @@
 
 			const MAX_SEARCH_RESULTS = 12;
 			const count = Math.min(shown.length, MAX_SEARCH_RESULTS);
-			announce(`${count} result${count === 1 ? "" : "s"}`);
-			results.innerHTML = shown
+			announce(
+				`${count} result${count === 1 ? "" : "s"}${
+					corrected ? ` for ${corrected}` : ""
+				}`,
+			);
+			const note = corrected
+				? `<li class="lk-search-heading" aria-hidden="true">Showing results for “${
+					escape(corrected)
+				}”</li>`
+				: "";
+			results.innerHTML = note + shown
 				.slice(0, MAX_SEARCH_RESULTS)
 				.map(({ entry, named }) => {
 					const badge = `<span class="lk-result-badge">${

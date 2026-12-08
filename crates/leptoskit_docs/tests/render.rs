@@ -247,7 +247,9 @@ fn indexes_the_names_a_table_lists() {
 	let document = Document::parse(
 		"# Forms\n\n## Controls\n\n| Component | Web |\n| --- | --- |\n| `Button(label)` | \
 		 `<button>` |\n| `TextInput<T>` | `<input>` |\n| `.on_press()` | none |\n| plain | text |\n| \
-		 `leptoskit_platform_harmonyos new` | command |\n| `.on_change(Fn(&str))` | method |\n",
+		 `leptoskit_platform_harmonyos new` | command |\n| `.on_change(Fn(&str))` | method |\n| \
+		 `water_app/src/routes/index.rs` | file |\n| `leptoskit build --platform web` | command |\n| \
+		 `lk run` | command |\n",
 	)
 	.unwrap();
 	let rendered = Renderer::new(&components).render(&document).unwrap();
@@ -261,8 +263,8 @@ fn indexes_the_names_a_table_lists() {
 
 	let html = rendered.view.to_html_string();
 	assert!(
-		html.contains("<td data-label=\"Component\"><code>Button<wbr>(label)</code></td>"),
-		"a table's code may break before its parentheses: {html}"
+		html.contains("<td data-label=\"Component\"><code>Button(label)</code></td>"),
+		"a call keeps its parentheses with its name: {html}"
 	);
 	assert!(
 		html.contains(
@@ -271,9 +273,18 @@ fn indexes_the_names_a_table_lists() {
 		"{html}"
 	);
 	assert!(
-		html.contains("<code>.on_change<wbr>(Fn<wbr>(&amp;str))</code>"),
+		html.contains("<code>.on_change(Fn(&amp;str))</code>"),
 		"{html}"
 	);
+	assert!(
+		html.contains("<code data-long>water_app/<wbr>src/<wbr>routes/<wbr>index.rs</code>"),
+		"a path breaks after its slashes, never before its extension: {html}"
+	);
+	assert!(
+		html.contains("<code data-long data-words>leptoskit build --platform web</code>"),
+		"a flag's dashes never break: {html}"
+	);
+	assert!(html.contains("<code>lk run</code>"), "{html}");
 }
 
 #[test]

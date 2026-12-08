@@ -333,15 +333,16 @@ impl<'d> Walker<'d, '_> {
 			}
 			Node::InlineCode(code) => {
 				self.prose(&code.value);
-				// A short token (a flag, a type, a file name) never breaks in
-				// the middle. Code with spaces may wrap at them, like words.
-				// Long code, and any code in a table, may also break after its
-				// punctuation (`leptoskit_` / `platform`), so it never pushes
-				// a column wider than a phone.
-				let long = code.value.chars().count() > 28;
+				// A short token (a flag, a type, a file name, `lk run`) never
+				// breaks in the middle. Longer code with spaces may wrap at
+				// them, like words. Long code, and any code in a table, may
+				// also break at its seams (`leptoskit_` / `platform`), so it
+				// never pushes a column wider than a phone.
+				let length = code.value.chars().count();
+				let long = length > 28;
 				let element = html::code()
 					.bool_attr("data-long", long)
-					.bool_attr("data-words", code.value.contains(' '));
+					.bool_attr("data-words", length > 20 && code.value.contains(' '));
 				if long || self.in_table > 0 {
 					element.children(breakable(&code.value)).into()
 				} else {
@@ -913,25 +914,37 @@ fn alert(text: &str) -> Option<(CalloutKind, &str)> {
 	(rest.is_empty() || rest.starts_with(char::is_whitespace)).then_some((kind, rest))
 }
 
-/// The `title="…"` of a fence's info string, as in
-/// ```` ```toml title="leptoskit.toml" ````.
 /// `code` as text with `<wbr>` break opportunities where code reads well
-/// split: before a `.` (a method chain), before a `(` that holds something,
-/// after `,`, `/`, `|`, `-` and `::`, and after a `_` between two long
-/// words (`leptoskit_` / `platform`), never at either end.
+/// split: before a `.` that starts a method or a field (never before a short
+/// file extension such as `.rs`), after `,`, `/`, `|` and `::`, after a `-`
+/// inside a hyphenated word (never in `--flag`), and after a `_` between two
+/// long words of a long name (`leptoskit_` / `platform`), never at either
+/// end. A call's `(` stays with its name.
 fn breakable(code: &str) -> Vec<HtmlNode> {
 	let characters = code.chars().collect::<Vec<_>>();
 	let word = |character: &char| character.is_alphanumeric();
+	// The length of the snake_case name around `at`: a short one such as
+	// `option_item` stays whole.
+	let identifier = |at: usize| {
+		let name = |character: &&char| word(character) || **character == '_';
+		characters[..at].iter().rev().take_while(name).count()
+			+ characters[at..].iter().take_while(name).count()
+	};
 	let can_break = |at: usize| {
 		let (before, here) = (characters[at - 1], characters[at]);
-		let next = characters.get(at + 1);
-		let word_after = characters[at..].iter().take_while(|c| word(c)).count();
-		(here == '.' && before != '.')
-			|| (here == '(' && next != Some(&')'))
-			|| matches!(before, ',' | '/' | '|' | '-')
+		let word_after = characters[at + 1..].iter().take_while(|c| word(c)).count();
+		let extension = here == '.'
+			&& word_after <= 4
+			&& characters
+				.get(at + 1 + word_after)
+				.is_none_or(|after| !word(after) && *after != '(' && *after != '_');
+		(here == '.' && !matches!(before, '.' | '/') && !extension)
+			|| matches!(before, ',' | '/' | '|')
+			|| (before == '-' && at >= 2 && word(&characters[at - 2]) && word(&here))
 			|| (before == ':' && at >= 2 && characters[at - 2] == ':' && here != ':')
 			|| (before == '_'
-				&& word_after >= 4
+				&& identifier(at) >= 16
+				&& characters[at..].iter().take_while(|c| word(c)).count() >= 4
 				&& characters[..at - 1]
 					.iter()
 					.rev()
@@ -983,6 +996,8 @@ fn code_label(language: &str) -> String {
 	}
 }
 
+/// The `title="…"` of a fence's info string, as in
+/// ```` ```toml title="leptoskit.toml" ````.
 fn code_title(meta: &str) -> Option<&str> {
 	let (_, rest) = meta.split_once("title=\"")?;
 	rest.split_once('"').map(|(title, _)| title)

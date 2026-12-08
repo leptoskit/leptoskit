@@ -82,8 +82,8 @@ expression: "page.replace(\"><\", \">\\n<\")"
 <a href="../index.html">Welcome</a>
 </li>
 </ul>
-<p class="lk-nav-part">Guide</p>
-<ul class="lk-nav-list">
+<p id="lk-part-1" class="lk-nav-part">Guide</p>
+<ul class="lk-nav-list" aria-labelledby="lk-part-1">
 <li>
 <div class="lk-nav-row">
 <a href="../guide/install.html" aria-current="page">Install</a>
@@ -111,7 +111,7 @@ expression: "page.replace(\"><\", \">\\n<\")"
 </ul>
 </nav>
 </div>
-<main id="content" class="lk-main">
+<main id="content" tabindex="-1" class="lk-main">
 <nav aria-label="Breadcrumb" class="lk-breadcrumb">
 <ol>
 <li>

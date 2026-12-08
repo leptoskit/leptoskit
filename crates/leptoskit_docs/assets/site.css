@@ -198,6 +198,12 @@ img {
 	transform: none;
 }
 
+/* The skip link's target takes focus without a ring around the whole page;
+ * the next Tab goes on from its first link. */
+.lk-main:focus {
+	outline: none;
+}
+
 /* Header ----------------------------------------------------------------- */
 
 .lk-header {
@@ -942,8 +948,11 @@ a > code {
 		text-align: left !important;
 	}
 
+	/* The label is for the eye: a screen reader already hears the cell's
+	 * column heading. */
 	.lk-table:has(th:nth-child(3)) td[data-label]::before {
 		content: attr(data-label);
+		content: attr(data-label) / "";
 		display: block;
 		margin-bottom: 0.15rem;
 		color: var(--lk-muted);
@@ -1605,6 +1614,29 @@ a.lk-card:hover .lk-card-title::after {
 		max-height: calc(100svh - var(--lk-header) - 6rem);
 		overflow-y: auto;
 		overscroll-behavior: contain;
+	}
+
+	/* A heading reached by a link lands below the contents bar too. */
+	html:has(.lk-toc-mobile) {
+		scroll-padding-top: calc(var(--lk-header) + 5rem);
+	}
+}
+
+/* On a short screen (a phone on its side, or a laptop at 200% zoom) the
+ * header and the contents bar would hold a third of it, so both scroll away
+ * with the page. */
+@media (max-height: 34rem) {
+	.lk-header {
+		position: relative;
+	}
+
+	.lk-toc-mobile {
+		position: static;
+	}
+
+	html,
+	html:has(.lk-toc-mobile) {
+		scroll-padding-top: 1rem;
 	}
 }
 

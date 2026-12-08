@@ -10,7 +10,9 @@ A design review of the leptoskit website and docs led to these changes in the ge
 - Code block heads (language or title, and the Copy button) and the narrow-screen "On this page" box now come with the page instead of being added by script, so nothing moves while a page loads. The Copy button stays hidden until the script finds a clipboard.
 - Each table cell carries its column heading in `data-label`. On a phone, a table of three or more columns becomes one card per row.
 - Tables are wrapped in `div.lk-table > div.lk-table-scroll`, so a wide table scrolls inside its frame instead of the frame scrolling with it.
-- Long inline code (and any code in a table) gets `<wbr>` break points before `.` and `(`, after `::`, `,`, `/`, `|` and `-`, and after `_` between long words. Inline code with a space in it carries `data-words` and may wrap there.
+- Long inline code (and any code in a table) gets `<wbr>` break points before a method's `.` (not a file extension), after `::`, `,`, `/` and `|`, after the `-` of a hyphenated word (not `--flag`), and after `_` between long words of a long name. A call keeps its `(`. Inline code over 20 characters with a space in it carries `data-words` and may wrap there.
+- Each sidebar part names the list under it (`aria-labelledby`), and `<main>` takes focus from the skip link.
+- Search suggests the nearest spelling when nothing matches ("tabel" shows results for "table"), and its excerpts start and end on whole words.
 - Callouts are `<div role="note">` instead of `<aside>`, so they no longer add complementary landmarks.
 - Sidebar disclosure buttons and the narrow-screen contents bar are rendered with the page. The contents bar sticks under the header and names the section being read. Without script, every sidebar branch is open and the search and theme buttons are hidden.
 - Search finds the components and types a table lists in its first column, so searching for `button` finds the row for `Button(label)`. Each section's names are in the new `Section::terms` and in `search.json`.

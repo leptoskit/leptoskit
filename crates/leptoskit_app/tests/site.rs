@@ -298,6 +298,8 @@ fn check_documentation_links(element: &leptoskit::prelude::Element, docs: &Path)
 		.href()
 		.and_then(|href| href.strip_prefix("/docs/"))
 	{
+		// A link to a section checks the chapter it is in.
+		let href = href.split_once('#').map_or(href, |(path, _)| path);
 		let path = if href.is_empty() { "index.html" } else { href };
 		assert!(
 			docs.join(path).is_file(),
@@ -362,7 +364,7 @@ fn the_public_landing_html_offers_documentation_without_account_actions() {
 	// evenly on its own instead of across the forced break.
 	for line in [
 		"id=\"capabilities-intro-title-0\">Bring the idea. <",
-		"id=\"capabilities-intro-title-1\">The foundations are here. <",
+		"id=\"capabilities-intro-title-1\">The rest is here. <",
 	] {
 		assert!(
 			html.contains(line),
