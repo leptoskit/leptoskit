@@ -23,29 +23,47 @@ lk_fail() {
 	return 1
 }
 
-LK_HAS_SHA256SUM=0
+LK_SHA256_MODE="shasum"
 if command -v sha256sum >/dev/null 2>&1; then
-	LK_HAS_SHA256SUM=1
+	LK_SHA256_MODE="sha256sum"
+elif command -v openssl >/dev/null 2>&1; then
+	LK_SHA256_MODE="openssl"
 fi
 
 lk_sha256_file() {
 	local out
-	if [[ "$LK_HAS_SHA256SUM" -eq 1 ]]; then
+	case "$LK_SHA256_MODE" in
+	sha256sum)
 		out="$(sha256sum "$1")"
-	else
+		printf '%s\n' "${out%% *}"
+		;;
+	openssl)
+		out="$(openssl dgst -sha256 "$1")"
+		printf '%s\n' "${out##* }"
+		;;
+	*)
 		out="$(shasum -a 256 "$1")"
-	fi
-	printf '%s\n' "${out%% *}"
+		printf '%s\n' "${out%% *}"
+		;;
+	esac
 }
 
 lk_sha256_str() {
 	local out
-	if [[ "$LK_HAS_SHA256SUM" -eq 1 ]]; then
+	case "$LK_SHA256_MODE" in
+	sha256sum)
 		out="$(printf '%s' "$1" | sha256sum)"
-	else
+		printf '%s\n' "${out%% *}"
+		;;
+	openssl)
+		out="$(printf '%s' "$1" | openssl dgst -sha256)"
+		printf '%s\n' "${out##* }"
+		;;
+	*)
 		out="$(printf '%s' "$1" | shasum -a 256)"
-	fi
-	printf '%s\n' "${out%% *}"
+		printf '%s\n' "${out%% *}"
+		;;
+	esac
 }
 
 lk_canonical_json() {
@@ -55,6 +73,11 @@ lk_canonical_json() {
 		jq -cS '.'
 	fi
 }
+
+LK_B64_DEC_FLAG="-d"
+if ! printf 'eA==' | base64 -d >/dev/null 2>&1; then
+	LK_B64_DEC_FLAG="-D"
+fi
 
 lk_b64_decode_file() {
 	local b64_str="$1"
@@ -78,10 +101,7 @@ lk_b64_decode_file() {
 		: >"$dest"
 		return 0
 	fi
-	if printf '%s' "$clean" | base64 -d >"$dest" 2>/dev/null; then
-		return 0
-	fi
-	if printf '%s' "$clean" | base64 -D >"$dest" 2>/dev/null; then
+	if printf '%s' "$clean" | base64 "$LK_B64_DEC_FLAG" >"$dest" 2>/dev/null; then
 		return 0
 	fi
 	lk_fail "invalid base64 payload"
@@ -92,12 +112,10 @@ lk_b64_encode_file() {
 	base64 <"$1" | tr -d '\r\n'
 }
 
+LK_EUID="${EUID:-$(id -u)}"
+
 lk_euid() {
-	if [[ -n "${EUID:-}" ]]; then
-		printf '%s\n' "$EUID"
-	else
-		id -u
-	fi
+	printf '%s\n' "$LK_EUID"
 }
 
 lk_platform() {
@@ -107,6 +125,11 @@ lk_platform() {
 lk_arch() {
 	uname -m
 }
+
+LK_STAT_FLAVOR="bsd"
+if stat -c '%u' / >/dev/null 2>&1; then
+	LK_STAT_FLAVOR="gnu"
+fi
 
 ST_KIND=""
 ST_UID=""
@@ -120,7 +143,8 @@ ST_INO=""
 lk_lstat_fields() {
 	local p="$1"
 	local raw=""
-	if raw="$(stat -c '%F|%u|%g|%h|%a|%s|%d|%i' -- "$p" 2>/dev/null)"; then
+	if [[ "$LK_STAT_FLAVOR" == "gnu" ]]; then
+		raw="$(stat -c '%F|%u|%g|%h|%a|%s|%d|%i' -- "$p" 2>/dev/null)" || return 1
 		local kind_raw="${raw%%|*}"
 		local rest="${raw#*|}"
 		ST_UID="${rest%%|*}"
@@ -142,7 +166,8 @@ lk_lstat_fields() {
 		*) ST_KIND="other" ;;
 		esac
 		return 0
-	elif raw="$(stat -f '%HT|%u|%g|%l|%Lp|%z|%d|%i' -- "$p" 2>/dev/null)"; then
+	else
+		raw="$(stat -f '%HT|%u|%g|%l|%Lp|%z|%d|%i' -- "$p" 2>/dev/null)" || return 1
 		local kind_raw="${raw%%|*}"
 		local rest="${raw#*|}"
 		ST_UID="${rest%%|*}"
@@ -165,15 +190,22 @@ lk_lstat_fields() {
 		esac
 		return 0
 	fi
-	return 1
 }
 
 lk_stat_dev_ino() {
-	stat -L -c '%d:%i' -- "$1" 2>/dev/null || stat -L -f '%d:%i' -- "$1" 2>/dev/null
+	if [[ "$LK_STAT_FLAVOR" == "gnu" ]]; then
+		stat -L -c '%d:%i' -- "$1" 2>/dev/null
+	else
+		stat -L -f '%d:%i' -- "$1" 2>/dev/null
+	fi
 }
 
 lk_stat_uid() {
-	stat -L -c '%u' -- "$1" 2>/dev/null || stat -L -f '%u' -- "$1" 2>/dev/null
+	if [[ "$LK_STAT_FLAVOR" == "gnu" ]]; then
+		stat -L -c '%u' -- "$1" 2>/dev/null
+	else
+		stat -L -f '%u' -- "$1" 2>/dev/null
+	fi
 }
 
 proc_masked_dropins_file() {

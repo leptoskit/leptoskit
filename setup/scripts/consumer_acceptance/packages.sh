@@ -6,9 +6,9 @@ set -euo pipefail
 ca_sha256() {
 	local path="$1"
 	if command -v sha256sum >/dev/null 2>&1; then
-		sha256sum "$path" | awk '{print $1}' | tr -d '\r'
+		sha256sum -b <"$path" | awk '{print $1}' | tr -d '\r'
 	else
-		shasum -a 256 "$path" | awk '{print $1}' | tr -d '\r'
+		shasum -a 256 <"$path" | awk '{print $1}' | tr -d '\r'
 	fi
 }
 
@@ -46,9 +46,16 @@ ca_validate_tar_members() {
 	local archive_name="$2"
 	local root_name="$3"
 
+	# Stream via stdin so GNU tar on Windows does not treat `C:/...` as a remote host.
 	local verbose_list names_list
-	verbose_list="$(tar -tvzf "$archive" | tr -d '\r')"
-	names_list="$(tar -tzf "$archive" | tr -d '\r')"
+	if ! verbose_list="$(tar -tvzf - <"$archive" | tr -d '\r')"; then
+		ca_fail "${archive_name}: failed to inspect archive"
+		return 1
+	fi
+	if ! names_list="$(tar -tzf - <"$archive" | tr -d '\r')"; then
+		ca_fail "${archive_name}: failed to list archive"
+		return 1
+	fi
 
 	# Check every tar entry type is strictly regular file (-) or directory (d).
 	local bad_type
@@ -131,7 +138,10 @@ ca_extract_archive() {
 	ca_validate_tar_members "$archive" "$archive_name" "$root_name" || return 1
 
 	mkdir -p "$output"
-	tar -xzf "$archive" -C "$output"
+	if ! (cd -- "$output" && tar -xzf -) <"$archive"; then
+		ca_fail "${archive_name}: failed to extract archive"
+		return 1
+	fi
 
 	local directory
 	directory="$(ca_resolve_path "${output}/${root_name}")"

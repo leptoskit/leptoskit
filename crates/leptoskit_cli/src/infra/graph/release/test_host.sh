@@ -201,28 +201,31 @@ test_foreign_operation_and_concurrent_lock() {
 	fi
 
 	# Hold real OS flock on operation.lock from a separate process.
-	local hold_in="${TEST_SCRATCH}/hold.in"
-	local hold_out="${TEST_SCRATCH}/hold.out"
-	mkfifo "$hold_in" "$hold_out"
+	local hold_ready="${TEST_SCRATCH}/hold.ready"
+	mkfifo "$hold_ready"
 	perl -MFcntl=:flock -e '
 		$| = 1;
 		open my $fh, "+<", $ARGV[0] or die;
 		flock($fh, LOCK_EX | LOCK_NB) or die;
 		print "LOCKED\n";
-		<STDIN>;
-	' "${TEST_ROOT}/operation.lock" <"$hold_in" >"$hold_out" &
+		close STDOUT;
+		$SIG{TERM} = sub { exit 0 };
+		while (1) {
+			select(undef, undef, undef, 0.25);
+			exit 0 if getppid() == 1;
+		}
+	' "${TEST_ROOT}/operation.lock" </dev/null >"$hold_ready" 2>/dev/null &
 	local hold_pid=$!
-	exec 7>"$hold_in"
 	local sig=""
-	IFS= read -r sig <"$hold_out"
+	IFS= read -r sig <"$hold_ready"
 	assert_eq "$sig" "LOCKED" "holder acquired flock"
 
 	if machine_run "$req"; then
-		exec 7>&-
+		kill "$hold_pid" 2>/dev/null || true
 		wait "$hold_pid" 2>/dev/null || true
 		fail "machine_run bypassed active flock"
 	fi
-	exec 7>&-
+	kill "$hold_pid" 2>/dev/null || true
 	wait "$hold_pid" 2>/dev/null || true
 	echo "PASS test_foreign_operation_and_concurrent_lock"
 }

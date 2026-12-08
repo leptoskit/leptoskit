@@ -29,56 +29,118 @@ transport_exchange() {
 		shift
 	fi
 
-	local work_dir
-	work_dir="$(mktemp -d "${TMPDIR:-/tmp}/lk-exch-XXXXXX")"
-	chmod 700 "$work_dir"
-	local fifo="${work_dir}/out.fifo"
-	local timeout_flag="${work_dir}/timed_out"
-	mkfifo "$fifo"
+	local rc=0
+	# shellcheck disable=SC2016
+	perl -e '
+		use strict;
+		use warnings;
+		use Fcntl qw(F_GETFL F_SETFL O_NONBLOCK);
+		use POSIX qw(:sys_wait_h);
+		use Time::HiRes qw(time);
 
-	local child_pid=""
-	local watch_pid=""
+		my ($req_file, $out_file, $timeout_sec, $output_limit, @cmd) = @ARGV;
+		pipe(my $r, my $w) or exit 2;
 
-	"$@" <"$req_file" >"$fifo" 2>/dev/null &
-	child_pid=$!
+		my $pid = fork();
+		defined $pid or exit 2;
+		if ($pid == 0) {
+			close $r;
+			setpgrp(0, 0);
+			open(STDIN, "<", $req_file) or POSIX::_exit(127);
+			open(STDOUT, ">&", $w) or POSIX::_exit(127);
+			open(STDERR, ">", "/dev/null") or POSIX::_exit(127);
+			close $w;
+			{ exec { $cmd[0] } @cmd; }
+			POSIX::_exit(127);
+		}
+		close $w;
 
-	(
-		sleep "$timeout_sec"
-		: >"$timeout_flag"
-		kill -9 "$child_pid" 2>/dev/null || true
-	) >/dev/null 2>&1 &
-	watch_pid=$!
+		my $flags = fcntl($r, F_GETFL, 0);
+		fcntl($r, F_SETFL, $flags | O_NONBLOCK) if defined $flags;
 
-	local read_cap=$((output_limit + 1))
-	head -c "$read_cap" <"$fifo" >"$out_file" 2>/dev/null || true
+		open(my $out_fh, ">", $out_file) or do {
+			kill("KILL", -$pid);
+			kill("KILL", $pid);
+			waitpid($pid, 0);
+			exit 2;
+		};
+		binmode $out_fh;
 
-	local actual_bytes
-	actual_bytes="$(wc -c <"$out_file" | tr -d '[:space:]')"
+		my $deadline = time() + $timeout_sec;
+		my $total = 0;
+		my $rfd = fileno($r);
+		my $eof = 0;
 
-	if [[ "$actual_bytes" -gt "$output_limit" ]]; then
-		kill -9 "$child_pid" 2>/dev/null || true
-		kill -9 "$watch_pid" 2>/dev/null || true
-		wait "$child_pid" 2>/dev/null || true
-		wait "$watch_pid" 2>/dev/null || true
-		rm -rf -- "$work_dir"
-		transport_fail "remote output exceeds limit"
-		return 1
-	fi
+		while (!$eof) {
+			my $rem = $deadline - time();
+			if ($rem <= 0) {
+				close $out_fh;
+				close $r;
+				kill("KILL", -$pid);
+				kill("KILL", $pid);
+				waitpid($pid, 0);
+				exit 124;
+			}
+			my $rin = "";
+			vec($rin, $rfd, 1) = 1;
+			my $nfound = select($rin, undef, undef, $rem);
+			next if !defined($nfound) || $nfound == 0;
+			while (1) {
+				my $buf = "";
+				my $n = sysread($r, $buf, 65536);
+				if (!defined $n) {
+					last if $!{EAGAIN} || $!{EWOULDBLOCK} || $!{EINTR};
+					$eof = 1;
+					last;
+				}
+				if ($n == 0) {
+					$eof = 1;
+					last;
+				}
+				$total += $n;
+				if ($total > $output_limit) {
+					close $out_fh;
+					close $r;
+					kill("KILL", -$pid);
+					kill("KILL", $pid);
+					waitpid($pid, 0);
+					exit 125;
+				}
+				print $out_fh $buf;
+			}
+		}
 
-	local child_rc=0
-	wait "$child_pid" 2>/dev/null || child_rc=$?
-	kill -9 "$watch_pid" 2>/dev/null || true
-	wait "$watch_pid" 2>/dev/null || true
+		close $out_fh;
+		close $r;
 
-	local timed_out=0
-	[[ -f "$timeout_flag" ]] && timed_out=1
-	rm -rf -- "$work_dir"
+		my $reaped = 0;
+		while (1) {
+			my $res = waitpid($pid, WNOHANG);
+			if ($res == $pid || $res == -1) {
+				$reaped = 1;
+				last;
+			}
+			my $rem = $deadline - time();
+			if ($rem <= 0) {
+				kill("KILL", -$pid);
+				kill("KILL", $pid);
+				waitpid($pid, 0);
+				exit 124;
+			}
+			select(undef, undef, undef, $rem < 0.02 ? $rem : 0.02);
+		}
+		exit($? == 0 ? 0 : 1);
+	' "$req_file" "$out_file" "$timeout_sec" "$output_limit" "$@" || rc=$?
 
-	if [[ "$timed_out" -eq 1 ]]; then
+	if [[ "$rc" -eq 124 ]]; then
 		transport_fail "SSH deadline exceeded"
 		return 1
 	fi
-	if [[ "$child_rc" -ne 0 ]]; then
+	if [[ "$rc" -eq 125 ]]; then
+		transport_fail "remote output exceeds limit"
+		return 1
+	fi
+	if [[ "$rc" -ne 0 ]]; then
 		transport_fail "SSH failed; journal may describe an interrupted operation"
 		return 1
 	fi

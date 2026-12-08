@@ -29,7 +29,7 @@ inst_edge_addresses() {
 	local rendered_json="$2"
 	local res
 	# shellcheck disable=SC2016
-	res="$(jq -nc --argjson tmpl "$template_json" --argjson rend "$rendered_json" '
+	res="$(jq -rnS --argjson tmpl "$template_json" --argjson rend "$rendered_json" '
 		def collect_slots:
 			if type == "object" then
 				(if .handler == "reverse_proxy" then
@@ -59,7 +59,7 @@ inst_edge_addresses() {
 				.
 			end;
 
-		try (
+		(try (
 			($tmpl | collect_slots) as $before
 			| ($rend | collect_slots) as $after
 			| if ($before | length) != ($after | length) then
@@ -88,19 +88,18 @@ inst_edge_addresses() {
 					end
 				)
 			  end
-		) catch {err: .}
+		) catch {err: .})
+		| if .err != null then "ERR\t" + (.err | tostring) else "OK\t" + (.addrs | tojson) end
 	')" || {
 		lk_fail "invalid edge configuration"
 		return 1
 	}
 
-	local err
-	err="$(jq -r '.err // empty' <<<"$res")"
-	if [[ -n "$err" ]]; then
-		lk_fail "$err"
+	if [[ "$res" == ERR$'\t'* ]]; then
+		lk_fail "${res#ERR$'\t'}"
 		return 1
 	fi
-	INST_EDGE_ADDRS_JSON="$(jq -cS '.addrs' <<<"$res")"
+	INST_EDGE_ADDRS_JSON="${res#OK$'\t'}"
 }
 
 inst_render_edge() {

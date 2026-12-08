@@ -231,8 +231,8 @@ elif [[ "$script" == "systemd-analyze verify"* ]]; then
 elif [[ "$script" == "systemd-analyze"* || "$script" == "systemctl"* || "$script" == "cloud-init"* || "$script" == *"docker ps -q"* || "$script" == *"pg_isready"* ]]; then
   :
 else
-  rewritten="${script//\/var\/lib\/leptoskit/${root}\/state}"
-  rewritten="${rewritten//\/etc\/systemd\/system/${root}\/etc\/systemd\/system}"
+  rewritten="${script//\/var\/lib\/leptoskit/${root}/state}"
+  rewritten="${rewritten//\/etc\/systemd\/system/${root}/etc/systemd/system}"
   exec /bin/sh -c "$rewritten"
 fi
 "#,

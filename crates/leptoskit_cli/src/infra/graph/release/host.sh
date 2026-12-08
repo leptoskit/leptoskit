@@ -17,18 +17,43 @@ HOST_RESULT_JSON=""
 HOST_EDGE_USER_SET=0
 HOST_EDGE_UID=""
 HOST_EDGE_GID=""
+HOST_TMP_SEQ=0
 
 host_atomic_file() {
 	local path="$1"
 	local src_file="$2"
 	local mode="${3:-600}"
 	local dir="${path%/*}"
-	local tmp
-	tmp="$(mktemp "${dir}/.write-XXXXXX")" || {
-		lk_fail "failed to create temp file"
-		return 1
-	}
-	if ! cp -- "$src_file" "$tmp" || ! chmod "$mode" "$tmp" || ! mv -f -- "$tmp" "$path"; then
+	HOST_TMP_SEQ=$((HOST_TMP_SEQ + 1))
+	local tmp="${dir}/.write-$$-${RANDOM}-${HOST_TMP_SEQ}"
+	if ! (
+		umask 077
+		set -C
+		cat <"$src_file" >"$tmp"
+	) 2>/dev/null; then
+		tmp="$(mktemp "${dir}/.write-XXXXXX")" || {
+			lk_fail "failed to create temp file"
+			return 1
+		}
+		if ! cp -- "$src_file" "$tmp"; then
+			rm -f -- "$tmp"
+			lk_fail "atomic file write failed"
+			return 1
+		fi
+		chmod 600 "$tmp" || {
+			rm -f -- "$tmp"
+			lk_fail "atomic file write failed"
+			return 1
+		}
+	fi
+	if [[ "$mode" != "600" && "$mode" != "0600" ]]; then
+		if ! chmod "$mode" "$tmp"; then
+			rm -f -- "$tmp"
+			lk_fail "atomic file write failed"
+			return 1
+		fi
+	fi
+	if ! mv -f -- "$tmp" "$path"; then
 		rm -f -- "$tmp"
 		lk_fail "atomic file write failed"
 		return 1
@@ -41,12 +66,36 @@ host_atomic_str() {
 	local content="$2"
 	local mode="${3:-600}"
 	local dir="${path%/*}"
-	local tmp
-	tmp="$(mktemp "${dir}/.write-XXXXXX")" || {
-		lk_fail "failed to create temp file"
-		return 1
-	}
-	if ! printf '%s' "$content" >"$tmp" || ! chmod "$mode" "$tmp" || ! mv -f -- "$tmp" "$path"; then
+	HOST_TMP_SEQ=$((HOST_TMP_SEQ + 1))
+	local tmp="${dir}/.write-$$-${RANDOM}-${HOST_TMP_SEQ}"
+	if ! (
+		umask 077
+		set -C
+		printf '%s' "$content" >"$tmp"
+	) 2>/dev/null; then
+		tmp="$(mktemp "${dir}/.write-XXXXXX")" || {
+			lk_fail "failed to create temp file"
+			return 1
+		}
+		if ! printf '%s' "$content" >"$tmp"; then
+			rm -f -- "$tmp"
+			lk_fail "atomic string write failed"
+			return 1
+		fi
+		chmod 600 "$tmp" || {
+			rm -f -- "$tmp"
+			lk_fail "atomic string write failed"
+			return 1
+		}
+	fi
+	if [[ "$mode" != "600" && "$mode" != "0600" ]]; then
+		if ! chmod "$mode" "$tmp"; then
+			rm -f -- "$tmp"
+			lk_fail "atomic string write failed"
+			return 1
+		fi
+	fi
+	if ! mv -f -- "$tmp" "$path"; then
 		rm -f -- "$tmp"
 		lk_fail "atomic string write failed"
 		return 1
@@ -74,8 +123,7 @@ host_safe_directory() {
 		path="${path%/}"
 	done
 
-	local euid
-	euid="$(lk_euid)"
+	local euid="$LK_EUID"
 	local err=""
 	# shellcheck disable=SC2016
 	if ! err="$(perl -e '
@@ -120,8 +168,7 @@ host_safe_directory() {
 host_regular_to_file() {
 	local path="$1"
 	local dest="$2"
-	local euid
-	euid="$(lk_euid)"
+	local euid="$LK_EUID"
 	if ! lk_lstat_fields "$path"; then
 		lk_fail "unsafe runtime file"
 		return 1
@@ -147,23 +194,19 @@ host_inventory() {
 	local expected_file="$2"
 	host_safe_directory "$dir" 0 || return 1
 
-	local euid
-	euid="$(lk_euid)"
-	local work
-	work="$(mktemp -d "${TMPDIR:-/tmp}/lk-inv-XXXXXX")"
-	local meta_file="${work}/meta.tsv"
-	local file_list="${work}/files.nul"
-	local hashes_file="${work}/hashes.tsv"
+	local euid="$LK_EUID"
+	HOST_TMP_SEQ=$((HOST_TMP_SEQ + 1))
+	local meta_file="${TMPDIR:-/tmp}/lk-inv-$$-${RANDOM}-${HOST_TMP_SEQ}.tsv"
 
 	# Walk directory without following symlinks, verifying ownership, hardlink count,
-	# permissions, and size in a single pass.
+	# permissions, size, and SHA-256 digest in a single in-process pass.
 	local walk_err=""
-	if ! walk_err="$(perl -e '
+	# shellcheck disable=SC2016
+	if ! walk_err="$(perl -MDigest::SHA -e '
 		use strict;
 		use warnings;
-		my ($root, $euid, $meta_path, $list_path) = @ARGV;
+		my ($root, $euid, $meta_path) = @ARGV;
 		open my $mf, ">", $meta_path or die "open meta: $!\n";
-		open my $lf, ">", $list_path or die "open list: $!\n";
 		my @stack = ("");
 		while (@stack) {
 			my $rel = pop @stack;
@@ -186,15 +229,20 @@ host_inventory() {
 				my $uid = $st[4];
 				my $size = $st[7];
 				if ($type == 0040000) {
-					print $mf "d\t$perm\t0\t$child_rel\n";
+					print $mf "d\t$perm\t0\t\t$child_rel\n";
 					push @stack, $child_rel;
 				} elsif ($type == 0100000) {
 					if ($uid != $euid || $nlink != 1 || ($perm & 022) != 0 || $size > 67108864) {
 						print "unsafe runtime file\n";
 						exit 2;
 					}
-					print $mf "f\t$perm\t$size\t$child_rel\n";
-					print $lf "$child_full\0";
+					open my $fh, "<:raw", $child_full or do {
+						print "unsafe runtime file\n";
+						exit 2;
+					};
+					my $sha = Digest::SHA->new(256)->addfile($fh)->hexdigest;
+					close $fh;
+					print $mf "f\t$perm\t$size\t$sha\t$child_rel\n";
 				} else {
 					print "unsafe runtime file\n";
 					exit 2;
@@ -202,52 +250,27 @@ host_inventory() {
 			}
 		}
 		close $mf;
-		close $lf;
 		exit 0;
-	' "$dir" "$euid" "$meta_file" "$file_list")"; then
-		rm -rf -- "$work"
+	' "$dir" "$euid" "$meta_file")"; then
+		rm -f -- "$meta_file"
 		lk_fail "${walk_err:-copied membership, mode or bytes differ}"
 		return 1
-	fi
-
-	: >"$hashes_file"
-	if [[ -s "$file_list" ]]; then
-		local hash_bin="sha256sum"
-		local hash_args=()
-		if ! command -v sha256sum >/dev/null 2>&1; then
-			hash_bin="shasum"
-			hash_args=(-a 256)
-		fi
-		# Prefix stripping is exact because every listed path begins with "${dir}/".
-		if ! xargs -0 "$hash_bin" "${hash_args[@]+"${hash_args[@]}"}" <"$file_list" >"$hashes_file" 2>/dev/null; then
-			rm -rf -- "$work"
-			lk_fail "copied membership, mode or bytes differ"
-			return 1
-		fi
 	fi
 
 	# Build found inventory JSON and compare against expected_file in one pass.
 	local cmp_ok=0
 	# shellcheck disable=SC2016
 	if jq -ne \
-		--arg prefix "${dir}/" \
 		--rawfile meta "$meta_file" \
-		--rawfile hashes "$hashes_file" \
 		--slurpfile exp "$expected_file" \
 		'
 		(
-			($hashes | split("\n") | map(select(length > 0)) | map(
-				capture("^(?<sha>[a-f0-9]{64}) [ *](?<path>.+)$")
-				| {key: (.path | ltrimstr($prefix)), value: .sha}
-			) | from_entries)
-		) as $sha_map
-		| (
 			$meta | split("\n") | map(select(length > 0)) | map(
 				split("\t") as $f
 				| if $f[0] == "d" then
-					{key: $f[3], value: {kind: "directory", mode: ($f[1] | tonumber)}}
+					{key: $f[4], value: {kind: "directory", mode: ($f[1] | tonumber)}}
 				  else
-					{key: $f[3], value: {kind: "file", mode: ($f[1] | tonumber), size: ($f[2] | tonumber), sha256: $sha_map[$f[3]]}}
+					{key: $f[4], value: {kind: "file", mode: ($f[1] | tonumber), size: ($f[2] | tonumber), sha256: $f[3]}}
 				  end
 			) | from_entries
 		) as $found
@@ -255,7 +278,7 @@ host_inventory() {
 		' >/dev/null 2>&1; then
 		cmp_ok=1
 	fi
-	rm -rf -- "$work"
+	rm -f -- "$meta_file"
 	if [[ "$cmp_ok" -ne 1 ]]; then
 		lk_fail "copied membership, mode or bytes differ"
 		return 1
@@ -1123,45 +1146,117 @@ machine_record() {
 	local root="$1"
 	local journal="$2"
 	local state_file="$3"
-	local canon_tmp
-	canon_tmp="$(mktemp "${TMPDIR:-/tmp}/lk-rec-XXXXXX")"
-	jq -cS '.' "$state_file" >"$canon_tmp"
-
-	host_atomic_file "$journal" "$canon_tmp" "600" || {
+	HOST_TMP_SEQ=$((HOST_TMP_SEQ + 1))
+	local canon_tmp="${TMPDIR:-/tmp}/lk-rec-$$-${RANDOM}-${HOST_TMP_SEQ}.json"
+	if ! jq -cS '.' "$state_file" >"$canon_tmp"; then
 		rm -f -- "$canon_tmp"
+		lk_fail "failed to canonicalize journal state"
 		return 1
-	}
-	host_safe_directory "${root}/operations" 1 "700" || {
-		rm -f -- "$canon_tmp"
-		return 1
-	}
-	local op_id tx_id
-	op_id="$(jq -r '.operation' "$canon_tmp")"
-	host_atomic_file "${root}/operations/${op_id}.json" "$canon_tmp" "600" || {
-		rm -f -- "$canon_tmp"
-		return 1
-	}
-
-	tx_id="$(jq -r '.transaction // empty' "$canon_tmp")"
-	if [[ -n "$tx_id" ]]; then
-		host_safe_directory "${root}/transactions" 1 "700" || {
-			rm -f -- "$canon_tmp"
-			return 1
-		}
-		host_atomic_file "${root}/transactions/${tx_id}.json" "$canon_tmp" "600" || {
-			rm -f -- "$canon_tmp"
-			return 1
-		}
 	fi
 
-	local unit
-	while IFS= read -r unit; do
-		[[ -n "$unit" ]] || continue
-		host_atomic_file "${root}/units/${unit}/journal.json" "$canon_tmp" "600" || {
-			rm -f -- "$canon_tmp"
-			return 1
+	local meta
+	meta="$(jq -r '(.operation // ""), (.transaction // ""), ((.previous // {}) | keys[])' "$canon_tmp")" || {
+		rm -f -- "$canon_tmp"
+		lk_fail "failed to read journal metadata"
+		return 1
+	}
+
+	local op_id="" tx_id=""
+	local units=()
+	local idx=0 line
+	while IFS= read -r line; do
+		if [[ "$idx" -eq 0 ]]; then
+			op_id="$line"
+		elif [[ "$idx" -eq 1 ]]; then
+			tx_id="$line"
+		elif [[ -n "$line" ]]; then
+			units+=("$line")
+		fi
+		idx=$((idx + 1))
+	done <<<"$meta"
+
+	local err=""
+	# shellcheck disable=SC2016
+	if ! err="$(perl -e '
+		use strict;
+		use warnings;
+		use Fcntl qw(O_WRONLY O_CREAT O_EXCL);
+		my ($canon_path, $root, $journal, $op_id, $tx_id, $euid, @units) = @ARGV;
+
+		open my $sf, "<:raw", $canon_path or do { print "atomic file write failed\n"; exit 1; };
+		local $/;
+		my $bytes = <$sf>;
+		close $sf;
+
+		sub safe_dir {
+			my ($path, $mode) = @_;
+			$path =~ s{/+}{/}g;
+			$path =~ s{/$}{} if $path ne "/";
+			if ($path !~ m{^/} || "/$path/" =~ m{/\.\./}) {
+				print "unsafe installation path\n";
+				exit 1;
+			}
+			my @parts = grep { length($_) > 0 } split(m{/}, $path);
+			my @anc = ("/");
+			my $cur = "";
+			for my $p (@parts) {
+				$cur .= "/$p";
+				push @anc, $cur;
+			}
+			for my $a (@anc) {
+				my @st = lstat($a);
+				if (!@st) {
+					my $tm = ($a eq $path) ? $mode : 0755;
+					mkdir($a, $tm) or do { print "failed to create directory\n"; exit 1; };
+					chmod($tm, $a) or do { print "failed to chmod directory\n"; exit 1; };
+					@st = lstat($a) or do { print "installation parent is not exclusively owned\n"; exit 1; };
+				}
+				my $m = $st[2];
+				if (($m & 0170000) != 0040000 || ($st[4] != 0 && $st[4] != $euid) || (($m & 0022) != 0)) {
+					print "installation parent is not exclusively owned\n";
+					exit 1;
+				}
+			}
 		}
-	done < <(jq -r '(.previous // {}) | keys[]' "$canon_tmp")
+
+		my $seq = 0;
+		sub atomic_write {
+			my ($dest) = @_;
+			(my $dir = $dest) =~ s{/[^/]+$}{};
+			my ($tmp, $fh);
+			for (1..16) {
+				$seq++;
+				$tmp = sprintf("%s/.write-%d-%d-%d", $dir, $$, int(rand(1000000)), $seq);
+				last if sysopen($fh, $tmp, O_WRONLY | O_CREAT | O_EXCL, 0600);
+			}
+			if (!$fh) {
+				print "failed to create temp file\n";
+				exit 1;
+			}
+			binmode $fh;
+			if (!print($fh $bytes) || !close($fh) || !chmod(0600, $tmp) || !rename($tmp, $dest)) {
+				unlink $tmp;
+				print "atomic file write failed\n";
+				exit 1;
+			}
+		}
+
+		atomic_write($journal);
+		safe_dir("$root/operations", 0700);
+		atomic_write("$root/operations/$op_id.json");
+		if (length($tx_id) > 0) {
+			safe_dir("$root/transactions", 0700);
+			atomic_write("$root/transactions/$tx_id.json");
+		}
+		for my $u (@units) {
+			atomic_write("$root/units/$u/journal.json");
+		}
+		exit 0;
+	' "$canon_tmp" "$root" "$journal" "$op_id" "$tx_id" "$LK_EUID" "${units[@]+"${units[@]}"}")"; then
+		rm -f -- "$canon_tmp"
+		lk_fail "${err:-atomic file write failed}"
+		return 1
+	fi
 
 	rm -f -- "$canon_tmp"
 	return 0
@@ -1174,32 +1269,31 @@ machine_validate_context() {
 	local host_binding="$4"
 
 	local req_recovery req_op req_action req_rollback req_version
-	req_recovery="$(jq -r '.recovery // false' "$req_file")"
-	req_op="$(jq -r '.operation' "$req_file")"
-	req_action="$(jq -r '.action' "$req_file")"
-	req_rollback="$(jq -r '.rollback // false' "$req_file")"
-	req_version="$(jq -r '.version' "$req_file")"
+	IFS=$'\t' read -r req_recovery req_op req_action req_rollback req_version < <(
+		jq -r '[(.recovery // false | tostring), (.operation // ""), (.action // ""), (.rollback // false | tostring), (.version // "")] | @tsv' "$req_file"
+	)
+
+	local st_phase="" st_op="" st_has_rb="false" st_has_tx="false" st_rb="false" st_ver="" st_bind=""
+	if [[ "$has_state" == "1" ]]; then
+		IFS=$'\t' read -r st_phase st_op st_has_rb st_has_tx st_rb st_ver st_bind < <(
+			jq -r '[(.phase // ""), (.operation // ""), (has("rollback") | tostring), (has("transaction") | tostring), (.rollback // false | tostring), (.version // ""), (.binding // "")] | @tsv' "$state_file"
+		)
+	fi
 
 	if [[ "$req_recovery" == "true" ]]; then
-		if [[ "$has_state" != "1" ]] || [[ "$(jq -r '.operation // empty' "$state_file")" != "$req_op" ]]; then
+		if [[ "$has_state" != "1" || "$st_op" != "$req_op" ]]; then
 			lk_fail "recovery requires the original journal operation"
 			return 1
 		fi
 	fi
 
 	if [[ "$has_state" == "1" ]]; then
-		local st_phase st_op st_has_rb st_has_tx st_rb st_ver st_bind
-		st_phase="$(jq -r '.phase // empty' "$state_file")"
-		st_op="$(jq -r '.operation // empty' "$state_file")"
 		if [[ "$st_phase" != "complete" && "$st_phase" != "reverted" ]]; then
 			if [[ "$st_op" != "$req_op" ]]; then
 				lk_fail "another operation owns interrupted/prepared state"
 				return 1
 			fi
-			st_has_rb="$(jq -r 'has("rollback")' "$state_file")"
-			st_has_tx="$(jq -r 'has("transaction")' "$state_file")"
 			if [[ "$req_action" != "status" ]] && [[ "$st_has_rb" == "true" || "$st_has_tx" == "true" ]]; then
-				st_rb="$(jq -r '.rollback // false' "$state_file")"
 				if [[ "$st_rb" != "$req_rollback" ]]; then
 					lk_fail "prepared rollback intent differs"
 					return 1
@@ -1210,8 +1304,6 @@ machine_validate_context() {
 		# Validate before entering cleanup handling: a rejected request
 		# must never acquire ownership of an earlier prepared candidate.
 		if [[ "$st_op" == "$req_op" ]]; then
-			st_ver="$(jq -r '.version // empty' "$state_file")"
-			st_bind="$(jq -r '.binding // empty' "$state_file")"
 			if [[ "$st_ver" != "$req_version" || "$st_bind" != "$host_binding" ]]; then
 				lk_fail "operation context differs"
 				return 1
@@ -2129,7 +2221,7 @@ machine_install_release() {
 			lk_fail "failed to create asset directory"
 			return 1
 		}
-		chmod 755 -- "${assets}/${rel_dir}" || {
+		chmod 755 "${assets}/${rel_dir}" || {
 			rm -rf -- "$temporary"
 			lk_fail "failed to chmod asset directory"
 			return 1
@@ -2872,29 +2964,34 @@ machine_run_file() {
 		exec 9>&-
 	else
 		# macOS fallback using real OS flock(2) held by a background perl process.
-		local lock_in="${work_dir}/lock.in"
-		local lock_out="${work_dir}/lock.out"
-		mkfifo "$lock_in" "$lock_out"
+		# Avoid holding an extra open FD in the parent shell so child processes
+		# cannot inherit it and deadlock wait() on unlock.
+		local lock_ready="${work_dir}/lock.ready"
+		mkfifo "$lock_ready"
 		perl -MFcntl=:flock -e '
 			$| = 1;
 			open my $fh, "+>>", $ARGV[0] or exit 2;
 			flock($fh, LOCK_EX | LOCK_NB) or exit 75;
 			print "OK\n";
-			<STDIN>;
-		' "$lock_path" <"$lock_in" >"$lock_out" &
+			close STDOUT;
+			$SIG{TERM} = sub { exit 0 };
+			while (1) {
+				select(undef, undef, undef, 0.25);
+				exit 0 if getppid() == 1;
+			}
+		' "$lock_path" </dev/null >"$lock_ready" 2>/dev/null &
 		local lock_pid=$!
-		exec 8>"$lock_in"
 		local lock_line=""
-		IFS= read -r lock_line <"$lock_out" || true
+		IFS= read -r lock_line <"$lock_ready" || true
 		if [[ "$lock_line" != "OK" ]]; then
-			exec 8>&-
+			kill "$lock_pid" 2>/dev/null || true
 			wait "$lock_pid" 2>/dev/null || true
 			rm -rf -- "$work_dir"
 			lk_fail "operation lock is already held"
 			return 1
 		fi
 		machine_locked "$req_file" "$host_file" "$root" "$host_binding" "$out_state" || rc=$?
-		exec 8>&-
+		kill "$lock_pid" 2>/dev/null || true
 		wait "$lock_pid" 2>/dev/null || true
 	fi
 
