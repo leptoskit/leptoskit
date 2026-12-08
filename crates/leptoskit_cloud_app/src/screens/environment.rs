@@ -19,7 +19,6 @@ use leptoskit_cloud::account::OrganizationSummary;
 use leptoskit_cloud::deployments::EnvironmentStatus;
 use leptoskit_cloud::deployments::ProcessCondition;
 use leptoskit_cloud::deployments::ProcessStatus;
-use leptoskit_cloud::projects::EnvironmentKind;
 use leptoskit_cloud::projects::EnvironmentSummary;
 use leptoskit_cloud::projects::ProjectSummary;
 
@@ -30,6 +29,7 @@ use super::project::not_here;
 use super::project::purpose;
 use super::project::scale_lines;
 use super::project::workings;
+use super::TerminalRow;
 use super::thousands;
 use crate::components::CommandBlock;
 use crate::components::EnvRow;
@@ -49,7 +49,8 @@ use crate::routes::OrgProject;
 use crate::routes::OrgProjectEnv;
 use crate::routes::Route;
 use crate::screens::account::date;
-use crate::screens::projects::fact;
+use crate::components::fact;
+use crate::components::fact_code;
 use crate::style;
 
 /// What the frame shows around an environment's page.
@@ -164,12 +165,14 @@ fn sections(route: &Route, place: &Place) -> Vec<(&'static str, String, bool)> {
 
 	if place.organization.role.allows(Permission::ViewUsers) {
 		sections.push((
-			"Users",
+			"App users",
 			format!("{base}/users"),
 			matches!(route, Route::EnvUsers(_) | Route::EnvUser(_)),
 		));
+		// "orgs", so the three tabs fit a 360px phone in the words their
+		// names say (the page's heading spells it out).
 		sections.push((
-			"Organisations",
+			"App orgs",
 			format!("{base}/organizations"),
 			matches!(
 				route,
@@ -223,31 +226,43 @@ pub fn build(
 		EnvironmentFrame::NotFound(missing) => vec![not_here(missing)],
 		EnvironmentFrame::Environment(place) => {
 			let sections = sections(route, place);
+			// The sections are tabs on a hairline, the current one under an
+			// ink bar: the same cue as the environment pills above them.
 			let nav = (sections.len() > 1).then(|| {
 				View()
-					.class("flex-row flex-wrap items-center gap-1")
-					.role(Role::Navigation)
-					.accessibility_label(format!("In {}", place.environment.name))
-					.children(sections.into_iter().map(|(words, href, current)| {
-						let mut item = Pressable(words)
-							.href(href)
-							.class(if current {
-								style::RAIL_ITEM_CURRENT
-							} else {
-								style::RAIL_ITEM
-							})
-							.child(Text(words));
+					.class("flex-col")
+					.child(
+						View()
+							.class("flex-row flex-wrap items-end gap-1")
+							.role(Role::Navigation)
+							.accessibility_label(format!("In {}", place.environment.name))
+							.children(sections.into_iter().map(|(words, href, current)| {
+								let mut item = Pressable(words)
+									.href(href)
+									.class(if current {
+										style::SECTION_TAB_CURRENT
+									} else {
+										style::SECTION_TAB
+									})
+									.child(Text(words))
+									.child(if current {
+										View().class(style::SECTION_TAB_MARK)
+									} else {
+										View().class(style::SECTION_TAB_SPACE)
+									});
 
-						if current {
-							item = item.aria_current(Current::Page);
-						}
+								if current {
+									item = item.aria_current(Current::Page);
+								}
 
-						focus_ring(
-							console.focus,
-							&format!("section-{}", words.to_lowercase()),
-							item,
-						)
-					}))
+								focus_ring(
+									console.focus,
+									&format!("section-{}", words.to_lowercase().replace(' ', "-")),
+									item,
+								)
+							})),
+					)
+					.child(View().class(style::RULE_ACROSS).aria_hidden(true))
 			});
 
 			vec![
@@ -255,15 +270,30 @@ pub fn build(
 					.class("flex-col gap-3")
 					.child(
 						View()
-							.class("flex-col gap-1")
-							.child(Heading(1, place.project.name.clone()).class(style::PAGE_TITLE))
-							.child(link(
-								format!(
-									"{}/{} overview",
-									place.organization.slug, place.project.slug
-								),
-								format!("/{}/{}", place.organization.slug, place.project.slug),
-							)),
+							.class("flex-col gap-1 items-start")
+							.child(
+								Heading(1, place.environment.name.clone())
+									.class(style::PAGE_TITLE)
+									// Each section's heading is its own to a
+									// screen reader, which lands on it after a
+									// tab is chosen.
+									.accessibility_label(match route {
+										Route::EnvUsers(_) | Route::EnvUser(_) => {
+											format!("{}: App users", place.environment.name)
+										}
+										Route::EnvOrganizations(_) | Route::EnvOrganization(_) => {
+											format!(
+												"{}: App organisations",
+												place.environment.name
+											)
+										}
+										_ => place.environment.name.clone(),
+									}),
+							)
+							.child(
+								Text(purpose(place.environment.kind))
+									.class(style::SECONDARY),
+							),
 					)
 					.child(
 						EnvRow {
@@ -377,32 +407,110 @@ pub fn view(
 		}
 		Load::Ready(status) => running(&console, environment, status),
 	};
-	let mut scale = vec![Text(purpose(environment.kind)).class(style::SECONDARY)];
-	scale.extend(scale_lines(environment));
+	let scale = scale_lines(environment);
 	let scale = TurnCard {
 		id: "environment-scale".to_owned(),
 		title: "Scale".to_owned(),
 		href: None,
-		source: "projects::project".to_owned(),
+		source: super::command_here(&console, None, "lk cloud env list"),
 		index: 1,
 		front: scale,
 		back: workings(environment),
 	}
 	.build(console.turned);
 
-	let users = page.users.as_ref().map(|users| app_users(&console, users));
+	let users = page
+		.users
+		.as_ref()
+		.map(|users| app_users(&console, environment, users));
+
+	// Whether anything has shipped: until then, "Now running" says how.
+	let shipped = match &page.status {
+		Load::Ready(status) => status.hostname.is_some(),
+		Load::Loading | Load::Failed(_) => true,
+	};
 
 	View()
-		.class("grid grid-cols-1 lg:grid-cols-2 gap-4 w-full")
+		// Each card is as tall as what it holds: a one-line card beside a
+		// tall one doesn't stretch into an empty box.
+		.class("grid grid-cols-1 xl:grid-cols-2 items-start gap-4 w-full")
 		.test_id("environment-overview")
 		.child(running)
 		.child(scale)
 		.children(users)
+		.child(in_the_terminal(&console, environment, shipped))
+}
+
+/// What's done from a terminal rather than here: logs, variables,
+/// secrets, domains and going back, each as the commands that do it,
+/// pointed at this environment so they run as printed.
+fn in_the_terminal(console: &Console, environment: &EnvironmentSummary, shipped: bool) -> Element {
+	let console = *console;
+	let here = |command: &str| super::command_here(&console, Some(environment), command);
+	let route = console.navigation().current();
+	let organization = crate::shell::organization_slug(&route)
+		.unwrap_or_default()
+		.to_owned();
+	let mut rows = Vec::new();
+	// Before anything has shipped, "Now running" shows how to deploy.
+	if shipped {
+		rows.push(TerminalRow::new(
+			"Ship a new version from the app's folder",
+			deploy_commands(&console, environment),
+		));
+	}
+	rows.extend([
+		TerminalRow::new("Follow its logs", vec![here("lk cloud logs --follow")]),
+		TerminalRow::new("Set a variable", vec![here("lk cloud var set <NAME> <value>")]),
+		TerminalRow::new(
+			"Keep a secret, read from a variable in your shell",
+			vec![here("lk cloud secret set <NAME> --from-env <VARIABLE>")],
+		),
+		TerminalRow::new(
+			"Add a domain, then verify it once its DNS records are up",
+			vec![
+				here("lk cloud domain add <hostname>"),
+				here("lk cloud domain verify <hostname>"),
+			],
+		),
+		TerminalRow::new(
+			"Go back to an earlier deployment: find its number, then roll back",
+			vec![here("lk cloud deployments"), here("lk cloud rollback <number>")],
+		),
+		super::scale_row(&console, &organization, &environment.name, "its", |command| {
+			super::command_here(&console, None, command)
+		}),
+	]);
+	if super::named(environment).is_some() {
+		rows.push(TerminalRow::new(
+			format!(
+				"Delete {}, naming it twice. Production and the other environments stay.",
+				environment.name
+			),
+			vec![super::command_here(
+				&console,
+				None,
+				&format!(
+					"lk cloud env delete {name} --confirm {name}",
+					name = environment.name
+				),
+			)],
+		));
+	}
+
+	super::terminal_card(
+		&console,
+		"environment-terminal",
+		"Each runs as printed: deploying from the app's folder, the rest from any folder. \
+		 Variables, secrets and domains apply at the next deployment.",
+		rows,
+	)
+	.class("xl:col-span-2")
 }
 
 /// The app's users in sum: how many, how many came and came back lately,
 /// and how they sign in, which the app's `[auth]` settings decide.
-fn app_users(console: &Console, users: &AppUsers) -> Element {
+fn app_users(console: &Console, environment: &EnvironmentSummary, users: &AppUsers) -> Element {
 	let console = *console;
 	let summary = match &users.summary {
 		Load::Loading => return super::loading("Loading the app's users", &["h-40 w-full"]),
@@ -429,21 +537,25 @@ fn app_users(console: &Console, users: &AppUsers) -> Element {
 		Text(lately(summary)).class(style::BODY),
 		Text(ways_in(summary)).class(style::BODY),
 		Text(second_step(summary)).class(style::BODY),
-		Text("The app's [auth] settings in leptoskit.toml decide how people sign in.")
-			.class(style::MUTED),
+		View()
+			.class("flex-row flex-wrap items-end gap-x-1.5")
+			.child(Text("How people sign in is set by").class(style::MUTED))
+			.child(Text("[auth]").class(style::CODE))
+			.child(Text("in").class(style::MUTED))
+			.child(Text("leptoskit.toml").class(style::CODE)),
 	];
 	let back = vec![
-		fact("Accounts", &summary.accounts.to_string()),
-		fact(
+		fact_code("Accounts", &summary.accounts.to_string()),
+		fact_code(
 			&format!("Signed up, {} days", summary.days),
 			&summary.signed_up.to_string(),
 		),
-		fact(
+		fact_code(
 			&format!("Active, {} days", summary.days),
 			&summary.active.to_string(),
 		),
 		fact("Methods", &list_or_none(summary.methods.iter().cloned())),
-		fact(
+		fact_code(
 			"Providers",
 			&list_or_none(summary.providers.iter().map(|provider| provider.id.clone())),
 		),
@@ -467,7 +579,7 @@ fn app_users(console: &Console, users: &AppUsers) -> Element {
 		id: "environment-users".to_owned(),
 		title: "App users".to_owned(),
 		href: Some(users.href.clone()),
-		source: "auth operator summary".to_owned(),
+		source: super::command_here(&console, Some(environment), "lk cloud users summary"),
 		index: 2,
 		front,
 		back,
@@ -569,19 +681,25 @@ fn running(
 	let (front, back) = match &status.hostname {
 		None => (
 			vec![
-				Text(format!("Nothing has shipped to {name} yet.")).class(style::BODY),
-				CommandBlock::one(deploy_command(environment)).build(console.copied),
+				Text(format!(
+					"Nothing has shipped to {name} yet. Deploy from the app's folder:"
+				))
+				.class(style::BODY),
+				CommandBlock {
+					commands: deploy_commands(&console, environment),
+				}
+				.build(console.copied),
 			],
-			vec![fact("Cluster", "not placed yet")],
+			vec![fact("Cluster", "none yet")],
 		),
 		Some(hostname) => {
 			let mut front = vec![link(format!("{hostname} ↗"), format!("https://{hostname}"))];
 			let mut back = vec![
-				fact(
-					"Cluster",
-					status.cluster.as_deref().unwrap_or("not placed yet"),
+				status.cluster.as_deref().map_or_else(
+					|| fact("Cluster", "none yet"),
+					|cluster| fact_code("Cluster", cluster),
 				),
-				fact("Host", hostname),
+				fact_code("Host", hostname),
 			];
 
 			if status.processes.is_empty() {
@@ -602,7 +720,7 @@ fn running(
 					status
 						.processes
 						.iter()
-						.map(|process| fact(&process.name, &process.image)),
+						.map(|process| fact_code(&process.name, &process.image)),
 				);
 			}
 
@@ -622,7 +740,7 @@ fn running(
 		id: "environment-running".to_owned(),
 		title: "Now running".to_owned(),
 		href: None,
-		source: "projects::environment_status".to_owned(),
+		source: super::command_here(&console, Some(environment), "lk cloud status"),
 		index: 0,
 		front,
 		back,
@@ -655,15 +773,21 @@ fn process_line(process: &ProcessStatus) -> Element {
 	status_word(tone, format!("{words}{restarts}"))
 }
 
-/// The command that ships to `environment`.
+/// The commands that ship the app in a folder to `environment`, on the
+/// page's project and this cloud.
 #[must_use]
-pub fn deploy_command(environment: &EnvironmentSummary) -> String {
-	match environment.kind {
-		EnvironmentKind::Production => "lk deploy".to_owned(),
-		EnvironmentKind::Staging | EnvironmentKind::Preview => {
-			format!("lk cloud deploy --environment {}", environment.name)
-		}
-	}
+pub fn deploy_commands(console: &Console, environment: &EnvironmentSummary) -> Vec<String> {
+	let navigation = console.navigation();
+	let route = leptoskit::reactive::untrack(|| navigation.current());
+	let (organization, project) =
+		crate::console::project_in(&route).unwrap_or(("<organisation>", "<project>"));
+
+	crate::commands::deploy(
+		&console.host(),
+		organization,
+		project,
+		super::named(environment),
+	)
 }
 
 #[cfg(test)]

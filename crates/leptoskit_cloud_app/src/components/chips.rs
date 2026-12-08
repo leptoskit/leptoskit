@@ -60,8 +60,9 @@ pub fn env_pill(environment: &Environment) -> Element {
 	Text(environment.name().to_owned()).class(environment.pill())
 }
 
-/// `EnvRow`: a wrapping row of environment pills, each a link, with an ink
-/// underline under the selected one.
+/// `EnvRow`: a wrapping row of environment pills, each a link. They're
+/// alike but for the one being looked at, which has an ink frame and a
+/// check. Filled ink means production, in the top bar, and nothing else.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EnvRow {
 	/// The environments, production first, then staging, then previews by
@@ -81,13 +82,18 @@ impl EnvRow {
 			let selected = self.selected.as_deref() == Some(environment.name());
 			let mut pill = Pressable(format!("Environment {}", environment.name()))
 				.href(self.href.replace("{env}", environment.name()))
-				.class("min-h-11 flex-col items-center justify-center gap-1 px-1")
-				.child(env_pill(environment))
-				.child(View().class(if selected {
-					"h-0.5 w-full rounded-full bg-[var(--cloud-ink)]"
+				.class("min-h-11 flex-col items-center justify-center cursor-pointer active:opacity-70")
+				.child(if selected {
+					View()
+						.class(style::SWITCH_CURRENT)
+						.child(super::glyph(super::ICON_CHECK))
+						.child(
+							Text(environment.name().to_owned())
+								.class("text-[13px] text-[var(--cloud-ink)]"),
+						)
 				} else {
-					"h-0.5 w-full"
-				}));
+					Text(environment.name().to_owned()).class(style::SWITCH)
+				});
 
 			if selected {
 				pill = pill.aria_current(Current::Page);
@@ -120,24 +126,34 @@ impl ShippingChip {
 			return None;
 		};
 		let first = releases.first()?;
-		let words = match releases.len() {
-			1 => format!("{} v{} · {}", first.project, first.number, first.stage),
-			count => format!("{count} shipping"),
+		let (words, short) = match releases.len() {
+			1 => (
+				format!("{} v{} · {}", first.project, first.number, first.stage),
+				format!("v{} · {}", first.number, first.stage),
+			),
+			count => (format!("{count} shipping"), format!("{count} shipping")),
 		};
 
 		Some(
 			Pressable(format!("Shipping: {words}"))
 				.href(first.href.clone())
 				.class(style::CHIP)
+				.class("active:opacity-70")
 				.child(
 					View()
 						.class(style::CHIP_FACE)
+						// Still, and named in words: nothing on a working
+						// screen moves on its own.
 						.child(
 							View()
-								.class("h-2 w-2 rounded-full bg-[var(--cloud-ember)] animate-pulse")
-								.aria_hidden(true),
+								.class("text-[var(--cloud-ink-2)]")
+								.aria_hidden(true)
+								.child(super::glyph(super::ICON_DOT)),
 						)
-						.child(Text(words)),
+						// A phone's bar has room for the release and its
+						// stage; the project's name is the page's.
+						.child(Text(short).class("sm:hidden"))
+						.child(Text(words).class("hidden sm:flex")),
 				),
 		)
 	}
@@ -170,9 +186,9 @@ impl CostMeter {
 				let words = format!("{} of {}", dollars(*spent_cents), dollars(*cap_cents));
 
 				if spent_cents >= cap_cents {
-					(format!("{} {words}", Tone::Bad.icon()), Some(Tone::Bad))
+					(words, Some(Tone::Bad))
 				} else if forecast_cents > cap_cents {
-					(format!("{} {words}", Tone::Warn.icon()), Some(Tone::Warn))
+					(words, Some(Tone::Warn))
 				} else {
 					(words, None)
 				}
@@ -206,7 +222,7 @@ impl CostMeter {
 			}
 			Spend::NotAvailable => {
 				format!(
-					"Plan: {}. Spend isn't available yet.",
+					"Plan: {}. Billing shows this month's spend.",
 					plan_name(&self.plan)
 				)
 			}
@@ -217,18 +233,23 @@ impl CostMeter {
 	#[must_use]
 	pub fn build(&self) -> Element {
 		let (words, tone) = self.words();
-		let mut text = Text(words);
+		let mut face = View().class(style::CHIP_FACE);
 
+		// Over the cap, or on course to pass it: the state's drawn icon
+		// and colour, never colour alone.
 		if let Some(tone) = tone {
-			text = text.class(tone.text());
+			face = face
+				.class(tone.text())
+				.child(crate::components::glyph(tone.icon()));
 		}
 
-		let face = View().class(style::CHIP_FACE).child(text.aria_hidden(true));
+		let face = face.child(Text(words).aria_hidden(true));
 
 		match &self.href {
 			Some(href) => Pressable(self.label())
 				.href(href.clone())
 				.class(style::CHIP)
+				.class("active:opacity-70")
 				.test_id("cost-chip")
 				.child(face),
 			None => View()
@@ -268,27 +289,43 @@ pub struct OfflineChip {
 }
 
 impl OfflineChip {
-	/// The chip, or nothing.
+	/// A polite status that's always there, holding the chip while the
+	/// connection isn't fine. A screen reader hears the state when it
+	/// changes ("Reconnecting", "Offline"), not each second of the
+	/// countdown, which is for the eye.
 	#[must_use]
-	pub fn build(&self) -> Option<Element> {
-		let words = match self.connection {
-			Connection::Fine => return None,
-			Connection::Reconnecting { next_in } => {
+	pub fn build(&self) -> Element {
+		let face = match self.connection {
+			Connection::Fine => None,
+			Connection::Reconnecting { next_in } => Some((
 				format!(
 					"Reconnecting · trying again in {}s",
 					next_in.as_secs().max(1)
-				)
-			}
-			Connection::Offline => "Offline · showing what was last loaded".to_owned(),
+				),
+				"Reconnecting",
+			)),
+			Connection::Offline => Some((
+				"Offline · showing what was last loaded".to_owned(),
+				"Offline",
+			)),
 		};
 
-		Some(
-			Status(words.clone())
-				.aria_live(Live::Polite)
-				.class(style::CHIP_FACE)
-				.class("text-[13px]")
-				.class(Tone::Warn.text())
-				.test_id("offline-chip"),
-		)
+		View()
+			.role(Role::Status)
+			.aria_live(Live::Polite)
+			.class("flex-row items-center")
+			.test_id("offline-status")
+			.children(face.map(|(words, short)| {
+				// The whole sentence from a tablet up; a phone's bar has room
+				// for the state alone.
+				View()
+					.class(style::CHIP_FACE)
+					.class("text-[13px]")
+					.class(Tone::Warn.text())
+					.test_id("offline-chip")
+					.child(Text(short).test_id("said"))
+					.child(Text(short).class("sm:hidden").aria_hidden(true))
+					.child(Text(words).class("hidden sm:flex").aria_hidden(true))
+			}))
 	}
 }

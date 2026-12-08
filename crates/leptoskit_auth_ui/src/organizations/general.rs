@@ -12,6 +12,7 @@ use leptoskit_auth::client::delete_organization;
 use leptoskit_auth::client::leave_organization;
 use leptoskit_auth::client::update_organization;
 use leptoskit_db::Id;
+use leptoskit_native::Capitalize;
 use leptoskit_native::Element;
 use leptoskit_native::Keyboard;
 use leptoskit_native::components::Button;
@@ -164,7 +165,6 @@ impl GeneralState {
 			slug: organization.slug.clone(),
 			image: organization.image_url.clone().unwrap_or_default(),
 		};
-		let changed = self.changes(&current).is_some();
 		let saving = self.update.is_pending();
 		let save = move || this.save(id, &current);
 		let input = |label: String, value: String, signal: RwSignal<Option<String>>| {
@@ -175,11 +175,13 @@ impl GeneralState {
 				.on_key(on_enter(save.clone()))
 				.class(appearance.class(Part::Input))
 		};
-		let hinted = |input: Element, hint: String| {
+		// The hint is the field's description, so it's heard on reaching
+		// the field, not only when reading on.
+		let hinted = |input: Element, hint: String, id: &str| {
 			View()
 				.class(appearance.class(Part::Field))
-				.child(input)
-				.child(Text(hint).class(appearance.class(Part::Hint)))
+				.child(input.aria_described_by([id.to_owned()]))
+				.child(Text(hint).id(id).class(appearance.class(Part::Hint)))
 		};
 
 		vec![
@@ -204,8 +206,11 @@ impl GeneralState {
 							self.slug,
 						)
 						.aria_required(true)
-						.autocomplete("off"),
+						.autocomplete("off")
+						.capitalize(Capitalize::None)
+						.autocorrect(false),
 						messages.organization_slug_hint(),
+						"organization-slug-hint",
 					),
 				))
 				.child(field(
@@ -220,6 +225,7 @@ impl GeneralState {
 						.autocomplete("url")
 						.placeholder("https://"),
 						messages.organization_logo_hint(),
+						"organization-logo-hint",
 					),
 				))
 				.children(self.saved.get().then(|| {
@@ -233,7 +239,9 @@ impl GeneralState {
 						} else {
 							messages.save()
 						})
-						.enabled(!saving && changed)
+						// Pressable while saving and with nothing changed, so
+						// focus never lands on a control that then goes away;
+						// `save` ignores a press it has nothing to do for.
 						.aria_busy(saving)
 						.on_press(save)
 						.class(appearance.class(Part::PrimaryButton)),

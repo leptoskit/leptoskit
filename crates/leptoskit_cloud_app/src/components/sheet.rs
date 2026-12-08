@@ -68,7 +68,7 @@ impl Stamp {
 			.role(Role::Img)
 			.accessibility_label(self.label.clone())
 			.motion(
-				Motion::enter(Pose::new().opacity(0.0).scale(1.4).rotate(resting - 6.0))
+				Motion::enter(Pose::new().scale(1.4).rotate(resting - 6.0))
 					.duration(Duration::from_millis(320))
 					.spring(Spring::SNAPPY),
 			)

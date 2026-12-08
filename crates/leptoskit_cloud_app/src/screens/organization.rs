@@ -200,7 +200,10 @@ fn left(client: &QueryClient, navigation: &Navigation) {
 /// The page.
 pub fn view(console: &Console, navigation: &Navigation, page: &SettingsPage) -> Element {
 	let console = *console;
-	let title = |name: &str| Heading(1, format!("{name} settings")).class(style::PAGE_TITLE);
+	// One name for the page wherever it's named: the rail's Organisation
+	// group and the tab bar say Settings, and the tab's title and the
+	// heading "Organisation settings".
+	let title = |_: &str| Heading(1, "Organisation settings").class(style::PAGE_TITLE);
 	let body = match page {
 		SettingsPage::Loading => vec![
 			Heading(1, "Organisation settings").class(style::PAGE_TITLE),
@@ -216,7 +219,7 @@ pub fn view(console: &Console, navigation: &Navigation, page: &SettingsPage) -> 
 			]
 		}
 		SettingsPage::NotFound { slug } => vec![
-			Heading(1, "Not here.").class(style::PAGE_TITLE),
+			Heading(1, "Page not found").class(style::PAGE_TITLE),
 			Text(format!(
 				"There's no organisation at {slug}, or you can't see it."
 			))
@@ -293,6 +296,12 @@ pub fn view(console: &Console, navigation: &Navigation, page: &SettingsPage) -> 
 /// viewer.
 pub struct Words;
 
+/// Whether the drop-in on screen is about an app's own users and
+/// organisations, which keep the drop-in's own words.
+fn on_an_app() -> bool {
+	use_context::<Console>().is_some_and(|console| console.on_an_app())
+}
+
 /// `text` with the console's spelling of "organisation".
 fn spelled(text: &str) -> String {
 	text.replace("organization", "organisation")
@@ -300,11 +309,40 @@ fn spelled(text: &str) -> String {
 }
 
 impl Messages for Words {
+	fn account_subtitle(&self) -> String {
+		"Who you are here, and how you sign in.".to_owned()
+	}
+	// The console calls an organisation's short name its slug, as the New
+	// project and New organisation forms and the command line do. An app's
+	// own organisations keep the drop-in's words.
+	fn organization_slug_label(&self) -> String {
+		if on_an_app() {
+			return English.organization_slug_label();
+		}
+
+		"Slug".to_owned()
+	}
+	fn organization_slug_hint(&self) -> String {
+		if on_an_app() {
+			return English.organization_slug_hint();
+		}
+
+		"Its address in the console and on the command line: lower-case letters, digits and \
+		 hyphens. A new slug changes both, so old links and scripts stop working."
+			.to_owned()
+	}
+	fn organization_profile_description(&self) -> String {
+		if on_an_app() {
+			return English.organization_profile_description();
+		}
+
+		"Its name, slug and logo, which everyone in it sees.".to_owned()
+	}
 	fn organization_role(&self, role: &str) -> String {
 		// The cloud keeps its viewers as auth's `member`; an app's own
 		// organizations, on an environment's pages, keep their roles as
 		// the app names them.
-		let cloud = !use_context::<Console>().is_some_and(|console| console.on_an_app());
+		let cloud = !on_an_app();
 
 		match role {
 			"member" if cloud => "Viewer".to_owned(),
@@ -368,7 +406,11 @@ impl Messages for Words {
 		spelled(&English.manage_organization())
 	}
 	fn organization_title(&self) -> String {
-		spelled(&English.organization_title())
+		if on_an_app() {
+			return spelled(&English.organization_title());
+		}
+
+		"Organisation settings".to_owned()
 	}
 	fn no_organization(&self) -> String {
 		spelled(&English.no_organization())
@@ -396,6 +438,11 @@ impl Messages for Words {
 	}
 	fn members_description(&self) -> String {
 		spelled(&English.members_description())
+	}
+	// A policy, not an action: the drop-in's "Sign in again" reads as a
+	// button's.
+	fn policy_hours_label(&self) -> String {
+		"How often members sign in again".to_owned()
 	}
 	fn domain_owned_elsewhere(&self) -> String {
 		spelled(&English.domain_owned_elsewhere())

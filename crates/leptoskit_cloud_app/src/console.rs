@@ -32,6 +32,8 @@ use leptoskit::query::QueryObserverOptions;
 use leptoskit::query::use_mutation;
 use leptoskit::query::use_query_with;
 use leptoskit::reactive::GetValue as _;
+use leptoskit::reactive::SetValue as _;
+use leptoskit::reactive::WithValue as _;
 use leptoskit::reactive::Owner;
 use leptoskit::reactive::StoredValue;
 use leptoskit::reactive::provide_context;
@@ -111,17 +113,69 @@ impl<T: Clone + Send + Sync + 'static> Load<T> {
 	}
 }
 
-/// An operation's error as the console says it: the server's own message,
-/// which the control plane writes in sentence case.
+/// An operation's error as the server wrote it, `code: sentence`, for the
+/// screens that turn a code they know into their own words. Never shown as
+/// it is: [`rpc_problem`] is what a person reads.
 #[must_use]
-pub fn rpc_problem(error: &FnError) -> String {
+pub fn rpc_message(error: &FnError) -> String {
 	match error {
-		FnError::Network(_) => "rpc: unavailable".to_owned(),
+		FnError::Network(_) => "network: unavailable".to_owned(),
 		FnError::Invalid(message)
 		| FnError::Server(message)
 		| FnError::Decode(message)
 		| FnError::Other(message)
 		| FnError::Refused { message, .. } => message.clone(),
+	}
+}
+
+/// What can't be reached, in the words every screen uses.
+pub const UNREACHABLE: &str = "We can't reach LeptosKit Cloud. Check your connection, then try again.";
+
+/// An operation's error as the console says it: one plain sentence, with no
+/// error code, no backticks, a capital and a full stop. A network failure
+/// and an ended session get the console's own words.
+#[must_use]
+pub fn rpc_problem(error: &FnError) -> String {
+	if let FnError::Network(_) = error {
+		return UNREACHABLE.to_owned();
+	}
+
+	let message = rpc_message(error);
+	let (code, sentence) = match message.split_once(": ") {
+		Some((code, sentence))
+			if !code.is_empty()
+				&& code
+					.chars()
+					.all(|letter| letter.is_ascii_lowercase() || letter == '_') =>
+		{
+			(Some(code), sentence)
+		}
+		_ => (None, message.as_str()),
+	};
+
+	match code {
+		Some("sign_in_required" | "session_expired") => {
+			"Your session has ended. Sign in again to carry on.".to_owned()
+		}
+		_ => plain_sentence(sentence),
+	}
+}
+
+/// `sentence` made plain: no backticks, a capital, one full stop.
+#[must_use]
+pub fn plain_sentence(sentence: &str) -> String {
+	let sentence = sentence.replace('`', "");
+	let sentence = sentence.trim().trim_end_matches('.');
+	let mut letters = sentence.chars();
+	let first = letters
+		.next()
+		.map(|first| first.to_uppercase().chain(letters).collect::<String>())
+		.unwrap_or_default();
+
+	if first.ends_with(['?', '!']) {
+		first
+	} else {
+		format!("{first}.")
 	}
 }
 
@@ -227,6 +281,38 @@ pub struct NewOrganization {
 	pub slug: RwSignal<Option<String>>,
 	/// Making it.
 	pub create: MutationHandle<CreateOrganization, OrganizationSummary, FnError>,
+	/// Whether Create was pressed with something missing, so the form says
+	/// what.
+	pub tried: RwSignal<bool>,
+}
+
+/// The new project page's form.
+#[derive(Clone, Copy)]
+pub struct NewProject {
+	/// The name, as typed.
+	pub name: RwSignal<String>,
+	/// The slug, as typed, or `None` while it follows the name.
+	pub slug: RwSignal<Option<String>>,
+	/// Making it.
+	pub create: MutationHandle<projects::CreateProject, projects::CreatedProject, FnError>,
+	/// Whether Create was pressed with something missing, so the form says
+	/// what.
+	pub tried: RwSignal<bool>,
+}
+
+impl NewProject {
+	fn new() -> Self {
+		Self {
+			name: RwSignal::new(String::new()),
+			slug: RwSignal::new(None),
+			tried: RwSignal::new(false),
+			create: use_mutation(mutation_scope::<projects::CreateProject>().with_on_success_async(
+				|args| async move {
+					args.client.invalidate_scope(&query_scope::<Projects>()).await;
+				},
+			)),
+		}
+	}
 }
 
 /// The account page's username field.
@@ -297,6 +383,9 @@ pub struct BillingState {
 	pub owner: RwSignal<Option<String>>,
 	/// The spend cap, as typed, in the currency's major unit.
 	pub cap: RwSignal<String>,
+	/// Whether "Set cap" was pressed with nothing typed, so the field
+	/// says what it needs.
+	pub cap_tried: RwSignal<bool>,
 	/// Setting the spend cap.
 	pub set_cap: MutationHandle<SetSpendCap, SpendCap, FnError>,
 	/// Asking the payment provider for a checkout page.
@@ -338,11 +427,18 @@ impl BillingState {
 				},
 				QueryObserverOptions::default(),
 			),
+			// The plans are asked for on a project's pages too, where the
+			// scale example keeps within the organisation's plan.
 			plans: use_query_with(
 				query_scope::<Plans>(),
 				{
-					let organization = organization.clone();
-					move || organization().map(|_| Args::new(Plans {}))
+					let navigation = navigation.clone();
+					move || match navigation.current() {
+						Route::OrgBilling(_) | Route::OrgProject(_) | Route::OrgProjectEnv(_) => {
+							Some(Args::new(Plans {}))
+						}
+						_ => None,
+					}
 				},
 				QueryObserverOptions::default(),
 			),
@@ -360,6 +456,7 @@ impl BillingState {
 			),
 			owner: RwSignal::new(None),
 			cap: RwSignal::new(String::new()),
+			cap_tried: RwSignal::new(false),
 			set_cap: use_mutation(mutation_scope::<SetSpendCap>().with_on_success_async(
 				|args| async move {
 					args.client.invalidate_scope(&query_scope::<Usage>()).await;
@@ -791,6 +888,7 @@ impl NewOrganization {
 			open: RwSignal::new(false),
 			name: RwSignal::new(String::new()),
 			slug: RwSignal::new(None),
+			tried: RwSignal::new(false),
 			create: use_mutation(
 				mutation_scope::<CreateOrganization>().with_on_success_async(|args| async move {
 					args.client.invalidate_scope(&query_scope::<Whoami>()).await;
@@ -951,6 +1049,8 @@ pub struct Console {
 	pub invite: InviteFlow,
 	/// The organisations page's form.
 	pub new_organization: NewOrganization,
+	/// The new project page's form.
+	pub new_project: NewProject,
 	/// The account page.
 	pub account: AccountState,
 	/// The account page's username field.
@@ -967,10 +1067,12 @@ pub struct Console {
 	pub focus: RwSignal<Option<String>>,
 	/// The rail's project filter.
 	pub filter: RwSignal<String>,
-	/// Whether `/` asked for the filter.
-	pub find: RwSignal<bool>,
 	/// Whether a text field has focus, so the console's keys leave it alone.
 	pub typing: RwSignal<bool>,
+	/// Moves keyboard focus, once, to the field a step leads to: the code
+	/// field on arriving at "Check your email", the username field after
+	/// "Edit username". Once there, focus stays where the person puts it.
+	pub field_focus: FocusRequest,
 	/// Whether the page is live: what only the browser knows, such as its
 	/// wallets, waits for it, so the server's page and the browser's first
 	/// render agree. It starts false where there's a page to agree with (the
@@ -983,6 +1085,9 @@ pub struct Console {
 	pub copied: RwSignal<Option<String>>,
 	host: StoredValue<String>,
 	navigation: StoredValue<Navigation>,
+	/// The organisation the person last had on screen, which pages that
+	/// belong to none (the account, the organisations list) keep showing.
+	last_organization: StoredValue<Option<String>>,
 }
 
 impl Console {
@@ -1067,10 +1172,13 @@ impl Console {
 		let sign_in = SignInFlow::new();
 		let invite = InviteFlow::new();
 		let new_organization = NewOrganization::new();
-		// The organisation on screen: the one in the address, or the
-		// person's own everywhere else, for the rail and the first-run pages.
-		// Away from an organisation's pages this waits on `whoami`, so it's
-		// the last query made, and only the live page asks (see above).
+		let new_project = NewProject::new();
+		// The organisation on screen: the one in the address, or the one
+		// last on screen (else the person's own) everywhere else, for the
+		// rail and the first-run pages. Away from an organisation's pages
+		// this waits on `whoami`, so it's the last query made, and only the
+		// live page asks (see above).
+		let last_organization = StoredValue::new(None::<String>);
 		let projects = use_query_with(
 			query_scope::<Projects>(),
 			{
@@ -1078,6 +1186,7 @@ impl Console {
 				move || {
 					let organization = match navigation.current() {
 						Route::Org(route) => route.org,
+						Route::OrgNew(route) => route.org,
 						Route::OrgBilling(route) => route.org,
 						Route::OrgSettings(route) => route.org,
 						Route::OrgProject(route) => route.org,
@@ -1105,7 +1214,8 @@ impl Console {
 							}
 
 							whoami.with_data(|me| {
-								first_organization(me).map(|org| org.slug.clone())
+								remembered(me, last_organization.get_value())
+									.map(|org| org.slug.clone())
 							})??
 						}
 					};
@@ -1138,6 +1248,7 @@ impl Console {
 			device,
 			invite,
 			new_organization,
+			new_project,
 			account,
 			username,
 			billing,
@@ -1146,13 +1257,14 @@ impl Console {
 			turned: Turned::new(),
 			focus: RwSignal::new(None),
 			filter: RwSignal::new(String::new()),
-			find: RwSignal::new(false),
 			typing: RwSignal::new(false),
+			field_focus: FocusRequest::new(),
 			mounted,
 			connection: RwSignal::new(Connection::Fine),
 			copied: RwSignal::new(None),
 			host: StoredValue::new(host),
 			navigation: StoredValue::new(navigation.clone()),
+			last_organization,
 		}
 	}
 
@@ -1200,6 +1312,19 @@ impl Console {
 		self.host.get_value()
 	}
 
+	/// The organisation last on screen, by slug.
+	#[must_use]
+	pub fn last_organization(&self) -> Option<String> {
+		self.last_organization.get_value()
+	}
+
+	/// Notes the organisation on screen, for pages that belong to none.
+	pub fn remember_organization(&self, slug: &str) {
+		if self.last_organization.with_value(|last| last.as_deref() != Some(slug)) {
+			self.last_organization.set_value(Some(slug.to_owned()));
+		}
+	}
+
 	/// The router, to go to another page.
 	#[must_use]
 	pub fn navigation(&self) -> Navigation {
@@ -1245,6 +1370,18 @@ pub fn environment_in(route: &Route) -> Option<(&str, &str, &str)> {
 #[must_use]
 pub const fn shows_an_account(route: &Route) -> bool {
 	!matches!(route, Route::SignIn(_) | Route::SignInEmail(_))
+}
+
+/// The organisation named `last`, if the person is still in it, or else
+/// their first.
+#[must_use]
+pub fn remembered(me: &WhoAmI, last: Option<String>) -> Option<&OrganizationSummary> {
+	last.and_then(|slug| {
+		me.organizations
+			.iter()
+			.find(|organization| organization.slug == slug)
+	})
+	.or_else(|| first_organization(me))
 }
 
 /// The organisation `/` and the first-run pages use: the personal one, or

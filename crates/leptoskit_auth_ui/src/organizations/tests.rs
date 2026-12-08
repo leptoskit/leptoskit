@@ -719,7 +719,9 @@ fn an_admin_changes_the_organizations_profile() {
 	let mut screen = Screen::open(IN_ACME, OrganizationProfile::new);
 
 	assert_snapshot!(screen.tester.semantics());
-	assert_eq!(screen.button("Save").props.enabled, Some(false));
+	// Save stays pressable, with nothing changed and while saving, so focus
+	// never lands on a control that then goes away.
+	assert_ne!(screen.button("Save").props.enabled, Some(false));
 	assert!(
 		!screen.has(&Finder::role(NativeKind::Button, "Delete organization")),
 		"only owners delete it"
@@ -730,11 +732,9 @@ fn an_admin_changes_the_organizations_profile() {
 		.enter_text(&Finder::label("Name"), "Acme Labs")
 		.expect("the name");
 
-	assert_eq!(screen.button("Save").props.enabled, Some(true));
-
 	screen.tap(NativeKind::Button, "Save");
 
-	assert_eq!(screen.button("Working…").props.enabled, Some(false));
+	assert_ne!(screen.button("Working…").props.enabled, Some(false));
 }
 
 #[test]
@@ -1539,15 +1539,25 @@ fn with_policy(screen: &mut Screen, policy: leptoskit_auth::OrganizationPolicy) 
 }
 
 /// What a chooser on the page shows, and whether it can be used.
+/// A menu button's value, read from its name ("Label: value"), and
+/// whether it can be pressed.
 fn chooser(screen: &Screen, label: &str) -> (Option<String>, Option<bool>) {
+	let outline = screen.tester.semantics();
+	let prefix = format!("button \"{label}: ");
+	let value = outline
+		.lines()
+		.find_map(|line| line.trim().strip_prefix(prefix.as_str()))
+		.and_then(|rest| rest.split('"').next())
+		.map(str::to_owned)
+		.unwrap_or_else(|| panic!("{label} in {outline}"));
 	let chooser = screen
 		.tester
-		.find(&Finder::role(NativeKind::Pressable, label))
+		.find(&Finder::role(
+			NativeKind::Pressable,
+			format!("{label}: {value}"),
+		))
 		.unwrap_or_else(|error| panic!("{label}: {error}"));
-	(
-		chooser.props.aria().description.clone(),
-		chooser.props.enabled,
-	)
+	(Some(value), chooser.props.enabled)
 }
 
 #[test]
@@ -1581,7 +1591,7 @@ fn an_owner_sets_how_members_sign_in() {
 		 provider that breaks can't lock everyone out."
 	)));
 
-	screen.tap(NativeKind::Pressable, "Sign in again");
+	screen.tap(NativeKind::Pressable, "Sign in again: Not asked");
 	for choice in [
 		"Not asked",
 		"Every hour",
@@ -1631,7 +1641,7 @@ fn the_policy_shows_what_it_asks_now() {
 		Some("Every 12 hours")
 	);
 
-	screen.tap(NativeKind::Pressable, "Sign in again");
+	screen.tap(NativeKind::Pressable, "Sign in again: Every 12 hours");
 	assert!(
 		screen.has(&Finder::role(NativeKind::Button, "Every 12 hours")),
 		"hours the menu wouldn't offer stay a choice"
@@ -1653,7 +1663,7 @@ fn single_sign_on_is_asked_for_only_while_its_on() {
 	});
 
 	assert!(screen.has(&Finder::text("Sign-in policy")));
-	assert!(!screen.has(&Finder::role(NativeKind::Pressable, "Sign in through")));
+	assert!(!screen.tester.semantics().contains("button \"Sign in through:"));
 
 	with_policy(
 		&mut screen,

@@ -79,7 +79,7 @@ impl PlanChoice {
 		cancel: Option<KeyAction>,
 		focus: Option<FocusRequest>,
 	) -> Element {
-		let options = self
+		let order: Vec<(Option<String>, String)> = self
 			.none
 			.iter()
 			.map(|none| (None, none.clone()))
@@ -88,12 +88,26 @@ impl PlanChoice {
 					.iter()
 					.map(|(slug, name)| (Some(slug.clone()), name.clone())),
 			)
-			.map(|(slug, name)| {
+			.collect();
+		let current = order.iter().position(|(slug, _)| *slug == self.chosen);
+		// One Tab stop for the group, the checked option or else the first;
+		// the arrow keys move between options and check the one they reach.
+		let focus = focus.unwrap_or_default();
+		let options = order
+			.iter()
+			.cloned()
+			.enumerate()
+			.map(|(index, (slug, name))| {
 				let selected = slug == self.chosen;
+				let stop = current.unwrap_or(0) == index;
 				let id = format!("{}-plan-{}", self.id, slug.as_deref().unwrap_or("none"));
+				// Busy, the choices keep focus and ignore presses, rather than
+				// go away from under it.
+				let enabled = self.enabled;
 				let mut choice = Pressable(name.clone())
 					.role(Role::Radio)
-					.enabled(self.enabled)
+					.tab_index(if stop { 0 } else { -1 })
+					.aria_busy(!enabled)
 					.aria_checked(if selected {
 						Tristate::True
 					} else {
@@ -107,20 +121,29 @@ impl PlanChoice {
 					.test_id(&id)
 					.on_press({
 						let choose = choose.clone();
-						move || choose(slug.clone())
+						move || {
+							if enabled {
+								choose(slug.clone());
+							}
+						}
 					})
-					.children(selected.then(|| Text("✓").aria_hidden(true)))
+					.children(selected.then(|| crate::components::glyph(crate::components::ICON_CHECK)))
 					.child(Text(name));
 
-				if selected && let Some(request) = focus {
-					choice = choice.focus_on(request);
+				if selected {
+					choice = choice.focus_on(focus);
 				}
 
 				focus_ring(console.focus, &id, choice)
-			});
+			})
+			.collect::<Vec<_>>();
 		let escape = cancel.clone();
+		let enabled = self.enabled;
+		let slugs: Vec<Option<String>> = order.into_iter().map(|(slug, _)| slug).collect();
+		// Two by two on a phone, so four plans never leave one alone on a
+		// second row; in a row from 640px.
 		let group = View()
-			.class("flex-row flex-wrap gap-2")
+			.class("grid grid-cols-2 gap-2 sm:flex sm:flex-row sm:flex-wrap")
 			.role(Role::RadioGroup)
 			.accessibility_label(self.label.clone())
 			.on_key(move |key| {
@@ -128,6 +151,12 @@ impl PlanChoice {
 					&& key.is("Escape", false, false, false)
 				{
 					cancel();
+					return EventOutcome::Handled;
+				}
+
+				if enabled && let Some(next) = super::radio_step(key, current, slugs.len()) {
+					choose(slugs[next].clone());
+					focus.request();
 					return EventOutcome::Handled;
 				}
 
@@ -150,7 +179,7 @@ impl PlanChoice {
 				.keyboard(Keyboard::Number)
 				.placeholder("Until it's taken away")
 				.autocomplete("off")
-				.enabled(self.enabled)
+				.read_only(!self.enabled)
 				.on_change(move |text: &str| type_days(text))
 				.on_key(move |key| {
 					if key.is("Enter", false, false, false) {

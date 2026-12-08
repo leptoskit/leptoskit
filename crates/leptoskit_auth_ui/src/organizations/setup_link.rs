@@ -230,10 +230,13 @@ impl SetupLinkState {
 							.value(email.get_untracked())
 							.on_change(move |text| email.set(text.to_owned()))
 							.on_key(on_enter(make))
+							.aria_described_by(["lk-setup-link-email-hint".to_owned()])
 							.class(appearance.class(Part::Input)),
 					)
 					.child(
-						Text(messages.setup_link_email_hint()).class(appearance.class(Part::Hint)),
+						Text(messages.setup_link_email_hint())
+							.id("lk-setup-link-email-hint")
+							.class(appearance.class(Part::Hint)),
 					),
 			))
 			.child(
@@ -246,7 +249,9 @@ impl SetupLinkState {
 					.enabled(!busy && !chosen.is_empty())
 					.aria_busy(making)
 					.on_press(make)
-					.class(appearance.class(Part::PrimaryButton)),
+					// The page's one primary is its profile's Save: a setup
+					// link is one of its quieter tools.
+					.class(appearance.class(Part::SecondaryButton)),
 				),
 			)
 	}

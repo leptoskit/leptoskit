@@ -12,12 +12,14 @@ use leptoskit::auth_ui::Appearance;
 use leptoskit::auth_ui::Element as Part;
 use leptoskit::auth_ui::Layout;
 use leptoskit::auth_ui::use_appearance;
+use leptoskit::native::Role;
 use leptoskit::prelude::*;
 use leptoskit::query::MutateCallbacks;
 
 use super::username::Username;
 use crate::components::Kind;
 use crate::components::focus_ring;
+use crate::components::link;
 use crate::components::plain_button;
 use crate::console::Console;
 use crate::console::Load;
@@ -45,12 +47,15 @@ pub fn appearance() -> Appearance {
 			let look = part.look();
 			let has = |class: &str| look.split_whitespace().any(|own| own == class);
 			let mut classes = Vec::new();
+			// The console's own size for a part wins over the stepped-up
+			// default.
+			let sized = own_look(part).is_some_and(sets_size);
 
-			if has("text-sm") {
+			if has("text-sm") && !sized {
 				classes.push("text-[15px]");
 			}
 
-			if has("text-xs") {
+			if has("text-xs") && !sized {
 				classes.push("text-[13px]");
 			}
 
@@ -73,6 +78,8 @@ pub fn appearance() -> Appearance {
 				classes.push("min-h-11");
 			}
 
+			classes.extend(own_look(part));
+
 			if classes.is_empty() {
 				appearance
 			} else {
@@ -82,12 +89,132 @@ pub fn appearance() -> Appearance {
 	)
 }
 
+/// Whether `look` sets a text size, at any width.
+fn sets_size(look: &str) -> bool {
+	look.split_whitespace().any(|class| {
+		let class = class.rsplit(':').next().unwrap_or(class);
+		class
+			.strip_prefix("text-")
+			.is_some_and(|size| {
+				matches!(size, "xs" | "sm" | "base" | "lg" | "xl" | "2xl" | "3xl")
+					|| size.strip_prefix('[').is_some_and(|size| size.starts_with(|c: char| c.is_ascii_digit()))
+			})
+	})
+}
+
+/// The console's own look for the drop-in's parts, over what the drop-in
+/// draws (the shared design language, `docs/agents/design-language.md`):
+/// no frame of its own, the console's fields, buttons, links and current
+/// item, panels side by side only from `lg` (beside the rail, `md` leaves
+/// too little room), and bodies that may shrink so long identifiers wrap
+/// (`style::document_css` breaks long words) rather than run out of their
+/// column.
+const fn own_look(part: Part) -> Option<&'static str> {
+	Some(match part {
+		// No frame of its own: the page is the console's, like Billing's.
+		Part::Page => {
+			"md:flex-col max-w-[720px] gap-8 p-0 md:p-0 border-0 rounded-none \
+			 bg-[var(--cloud-paper)]"
+		}
+		// The heading and its sections' list across the top at every width,
+		// so the page heading is never squeezed into a column, and a
+		// section's title over its body, in the page's one column.
+		Part::Sidebar => "md:w-full",
+		Part::SectionHeader => "md:w-full",
+		// The sections as the environment page's tabs: words on a hairline,
+		// the current one over an ink bar.
+		Part::Navigation => "flex-wrap md:flex-row gap-x-1 border-b border-[var(--cloud-line)]",
+		// Each section a console card, the page's sections a column of
+		// them, as the console's own pages are.
+		Part::Section => {
+			"md:flex-col gap-4 rounded-xl border border-[var(--cloud-line)] \
+			 bg-[var(--cloud-surface)] px-4 py-4 md:px-5 md:py-5"
+		}
+		Part::SectionBody => "min-w-0",
+		Part::PageBody => "min-w-0 gap-4",
+		// The page heading is the console's (`style::document_css` sets the
+		// h1's size); a tab's heading is a step above its sections' titles,
+		// which are card titles.
+		Part::Title => "text-xl leading-snug text-[var(--cloud-ink)]",
+		Part::Label => "text-[13px] text-[var(--cloud-ink-2)]",
+		// The console's leading for its prose, so a drop-in reads like the
+		// pages around it.
+		Part::Subtitle | Part::SectionDescription | Part::Loading | Part::Empty => {
+			"text-[15px] leading-normal text-[var(--cloud-ink-2)]"
+		}
+		Part::Hint | Part::RowDetail => "text-[13px] leading-snug text-[var(--cloud-ink-2)]",
+		Part::PrimaryButton => {
+			"self-start border-2 border-[var(--cloud-button-line)] bg-[var(--cloud-button)] \
+			 text-[var(--cloud-button-text)] hover:bg-[var(--cloud-button)]"
+		}
+		Part::SecondaryButton | Part::ProviderButton => {
+			"self-start border-[var(--cloud-control-line)] bg-[var(--cloud-surface)] \
+			 hover:bg-[var(--cloud-sunken)]"
+		}
+		// 16px on a phone, so iOS doesn't zoom in on focus.
+		Part::Input => {
+			"border-[var(--cloud-control-line)] bg-[var(--cloud-sunken)] text-base \
+			 md:text-[15px]"
+		}
+		Part::CodeInput => "border-[var(--cloud-control-line)] bg-[var(--cloud-sunken)]",
+		// Links: ink words on the coral line, as the console's own.
+		Part::LinkButton | Part::FooterLink => {
+			"self-start rounded-none border-b-2 border-[var(--cloud-ember)] \
+			 text-[var(--cloud-ink)] hover:opacity-100 hover:text-[var(--cloud-ember-text)]"
+		}
+		Part::NavigationItem => {
+			"min-h-11 -mb-px justify-start rounded-none border-b-[3px] border-transparent \
+			 bg-transparent px-2 text-[15px] text-[var(--cloud-ink-2)] hover:bg-transparent \
+			 hover:text-[var(--cloud-ink)]"
+		}
+		Part::NavigationItemActive => {
+			"min-h-11 -mb-px justify-start rounded-none border-b-[3px] border-[var(--cloud-ink)] \
+			 bg-transparent px-2 text-[15px] text-[var(--cloud-ink)]"
+		}
+		// The organisation's logo and name under the page heading, on the
+		// page's edge.
+		Part::MenuHeader => "px-0",
+		// Choices, danger and secrets as the console draws its own: a
+		// radio's outline in control ink, ink and a heavier line once
+		// chosen; danger in the bad ink on the surface, never a red fill;
+		// a secret in the code face.
+		Part::Choice => {
+			"rounded-lg border-[var(--cloud-control-line)] bg-[var(--cloud-surface)] \
+			 text-[var(--cloud-ink-2)] hover:bg-[var(--cloud-sunken)]"
+		}
+		// A chosen toggle: ink edge on the well, with the drawn check the
+		// console's style puts before its name.
+		Part::ChoiceSelected => {
+			"rounded-lg border border-[var(--cloud-ink)] bg-[var(--cloud-sunken)] \
+			 text-[var(--cloud-ink)]"
+		}
+		Part::DangerButton => {
+			"min-h-11 self-start rounded-lg border border-[var(--cloud-bad)] \
+			 bg-[var(--cloud-surface)] px-4 py-2 text-[15px] text-[var(--cloud-bad)] \
+			 hover:bg-[var(--cloud-sunken)]"
+		}
+		Part::MenuItemDanger => {
+			"rounded-lg text-[15px] text-[var(--cloud-bad)] hover:bg-[var(--cloud-sunken)]"
+		}
+		Part::Secret => {
+			"font-[var(--cloud-font-mono)] text-[13px] leading-relaxed tracking-normal \
+			 text-[var(--cloud-ink)]"
+		}
+		Part::SectionTitle => "text-lg leading-snug text-[var(--cloud-ink)]",
+		Part::Avatar | Part::OrganizationLogo => {
+			"border border-[var(--cloud-line)] bg-[var(--cloud-sunken)] text-[var(--cloud-ink)]"
+		}
+		_ => return None,
+	})
+}
+
 /// `/account`.
 pub fn page(navigation: &Navigation) -> Element {
 	view(&Console::get(), navigation)
 }
 
-/// The page: the account panel, then Sign out.
+/// The page: the account panel, then on a phone the pages about the person
+/// that live elsewhere, then Sign out.
 pub fn view(console: &Console, navigation: &Navigation) -> Element {
 	let console = *console;
 	let account = console.account;
@@ -110,9 +237,9 @@ pub fn view(console: &Console, navigation: &Navigation) -> Element {
 	View()
 		.class("flex-col gap-6 w-full")
 		.test_id("account")
-		// While focus is in the panel, its keys are its own: "/" or "W"
-		// typed into one of its fields stays there rather than opening the
-		// filter or turning the cards over.
+		// While focus is in the panel, its keys are its own: "W" typed
+		// into one of its fields stays there rather than turning the cards
+		// over.
 		.on(NativeEventSlot::Focus, move |_| {
 			typing.set(true);
 			EventOutcome::Unhandled
@@ -132,12 +259,13 @@ pub fn view(console: &Console, navigation: &Navigation) -> Element {
 				})
 				.into_view(),
 		)
+		.child(elsewhere(&console))
 		.children(problem)
 		.child(focus_ring(
 			console.focus,
 			"account-sign-out",
 			plain_button(
-				Kind::Danger,
+				Kind::Secondary,
 				"Sign out",
 				account.sign_out.is_pending().then_some("Signing out…"),
 				sign_out,
@@ -171,7 +299,10 @@ fn username(console: &Console) -> Element {
 				.class(appearance.class(Part::SectionHeader))
 				.child(Heading(3, "Username").class(appearance.class(Part::SectionTitle)))
 				.child(
-					Text("Your console's address, and the organisation commands take.")
+					Text(
+						"Your console's address, and the organisation the command line uses when \
+						 you don't name one.",
+					)
 						.class(appearance.class(Part::SectionDescription)),
 				),
 		)
@@ -180,6 +311,33 @@ fn username(console: &Console) -> Element {
 				.class(appearance.class(Part::SectionBody))
 				.child(body),
 		)
+}
+
+/// The other pages about the person: their organisations, the operator's
+/// screen for the cloud's operators, and the docs, with the appearance
+/// switch. Below 768px there's no rail and the top bar is only the trail,
+/// and the tab bar's You leads here, so they're listed after the account;
+/// wider, the rail and the bar have them.
+fn elsewhere(console: &Console) -> Element {
+	let operator = matches!(console.me(), Load::Ready(me) if me.operator);
+
+	View()
+		.class("md:hidden flex-col gap-1 w-full")
+		.role(Role::Navigation)
+		.accessibility_label("Organisations and help")
+		.child(
+			Text("MORE")
+				.class(crate::style::GROUP_LABEL)
+				.aria_hidden(true),
+		)
+		.child(
+			View()
+				.class("flex-row flex-wrap items-center gap-x-5")
+				.child(link("Your organisations →", "/organizations"))
+				.children(operator.then(|| link("Operator →", "/operator")))
+				.child(link("Docs ↗", crate::DOCS_URL)),
+		)
+		.child(crate::components::theme_switch(console))
 }
 
 /// After signing out: a fresh page in the browser, so nothing one account

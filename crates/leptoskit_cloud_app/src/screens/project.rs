@@ -17,8 +17,7 @@ use leptoskit_cloud::projects::ProcessScale;
 use leptoskit_cloud::projects::ProjectDetail;
 use leptoskit_cloud::size::Sleep;
 
-use crate::components::EnvRow;
-use crate::components::Environment;
+use super::TerminalRow;
 use crate::components::Tone;
 use crate::components::TurnCard;
 use crate::components::status_word;
@@ -28,7 +27,8 @@ use crate::console::rpc_problem;
 use crate::routes::Navigation;
 use crate::routes::OrgProject;
 use crate::screens::account::date;
-use crate::screens::projects::fact;
+use crate::components::fact;
+use crate::components::fact_code;
 use crate::style;
 
 /// Everything the overview shows.
@@ -112,7 +112,7 @@ impl ProjectPage {
 /// Whether the server said there's no such organisation or project for
 /// this person.
 fn not_found(error: &FnError) -> bool {
-	let message = rpc_problem(error);
+	let message = crate::console::rpc_message(error);
 	["organization_not_found:", "project_not_found:"]
 		.iter()
 		.any(|code| message.starts_with(code))
@@ -162,51 +162,41 @@ pub fn view(console: &Console, _navigation: &Navigation, page: &ProjectPage) -> 
 
 			vec![
 				View()
-					.class("flex-col gap-1")
+					.class("flex-col gap-2")
 					.child(Heading(1, project.name.clone()).class(style::PAGE_TITLE))
 					.child(
-						Text(format!("{}/{}", organization.slug, project.slug))
-							.class(style::CODE)
-							.class("text-[var(--cloud-ink-2)]"),
-					)
-					.child(
-						Text(format!(
-							"Region {} · since {}",
-							project.region,
-							date(&project.created_at)
-						))
-						.class(style::MUTED),
+						View()
+							.class("flex-row flex-wrap items-center gap-x-3 gap-y-1")
+							.child(facts_row(
+								std::iter::once(
+									Text(format!("{}/{}", organization.slug, project.slug))
+										.class(style::CODE)
+										.class("text-[var(--cloud-ink-2)]"),
+								)
+								.chain(region_facts(&project.region, &project.created_at))
+								.collect(),
+							)),
 					),
 				View()
-					.class("flex-col gap-3")
-					.child(Heading(2, "Environments").class(style::CARD_TITLE))
-					.child(
-						EnvRow {
-							environments: environments
-								.iter()
-								.map(|environment| Environment::named(&environment.name))
-								.collect(),
-							selected: None,
-							href: format!("{base}/{{env}}"),
-						}
-						.build(),
-					)
+					.class("flex-col gap-4 pt-2")
+					// An eyebrow, not a heading: the cards' own titles are the
+					// page's second level.
+					.child(Text("ENVIRONMENTS").class(style::GROUP_LABEL).aria_hidden(true))
 					.child(
 						View()
-							.class("grid grid-cols-1 lg:grid-cols-2 gap-4")
+							.class("grid grid-cols-1 xl:grid-cols-2 gap-4")
 							.role(Role::List)
 							.accessibility_label("Environments, with their scale")
 							.children(environments.iter().enumerate().map(
 								|(index, environment)| {
-									View().role(Role::ListItem).child(card(
-										&console,
-										&base,
-										environment,
-										index,
-									))
+									View().role(Role::ListItem).child(
+										card(&console, &base, environment, index)
+											.class("flex-1"),
+									)
 								},
 							)),
 					),
+				from_your_terminal(&console, organization, project),
 			]
 		}
 	};
@@ -217,12 +207,59 @@ pub fn view(console: &Console, _navigation: &Navigation, page: &ProjectPage) -> 
 		.children(body)
 }
 
+/// The project's own commands: more environments, another scale, and
+/// deleting it, which only the terminal does.
+fn from_your_terminal(
+	console: &Console,
+	organization: &OrganizationSummary,
+	project: &leptoskit_cloud::projects::ProjectSummary,
+) -> Element {
+	let host = console.host();
+	let scope = crate::commands::Scope {
+		host: &host,
+		organization: Some(&organization.slug),
+		project: Some(&project.slug),
+		environment: None,
+	};
+	let unscoped = crate::commands::Scope {
+		project: None,
+		..scope
+	};
+	let rows = vec![
+		TerminalRow::new(
+			"Ship to production: link the app's folder once, then deploy from it",
+			crate::commands::deploy(&host, &organization.slug, &project.slug, None),
+		),
+		TerminalRow::new(
+			"Add a staging or preview environment",
+			vec![scope.command("lk cloud env create <name> --kind staging")],
+		),
+		super::scale_row(console, &organization.slug, "<name>", "an environment's", |command| {
+			scope.command(command)
+		}),
+		TerminalRow::new(
+			"Delete the project and everything in it, naming it twice. There's no undo.",
+			vec![unscoped.command(&format!(
+				"lk cloud project delete {slug} --confirm {slug}",
+				slug = project.slug
+			))],
+		),
+	];
+
+	super::terminal_card(
+		console,
+		"project-terminal",
+		"Each runs as printed: deploying from the app's folder, the rest from any folder.",
+		rows,
+	)
+}
+
 /// What isn't there, with the way back.
 pub(crate) fn not_here(missing: &Missing) -> Element {
 	View()
 		.class("flex-col items-start gap-3")
 		.test_id("not-here")
-		.child(Heading(1, "Not here.").class(style::PAGE_TITLE))
+		.child(Heading(1, "Page not found").class(style::PAGE_TITLE))
 		.child(Text(missing.sentence.clone()).class(style::SECONDARY))
 		.child(crate::components::link(
 			missing.label.clone(),
@@ -233,14 +270,18 @@ pub(crate) fn not_here(missing: &Missing) -> Element {
 /// An environment's card: what it's for and its scale, with how they came
 /// about on the back.
 fn card(console: &Console, base: &str, environment: &EnvironmentSummary, index: usize) -> Element {
-	let mut front = vec![Text(purpose(environment.kind)).class(style::SECONDARY)];
+	let mut front = vec![
+		Text(purpose(environment.kind))
+			.class(style::SECONDARY)
+			.class("min-w-0 shrink"),
+	];
 	front.extend(scale_lines(environment));
 
 	TurnCard {
 		id: format!("environment-{}", environment.name),
 		title: environment.name.clone(),
 		href: Some(format!("{base}/{}", environment.name)),
-		source: "projects::project".to_owned(),
+		source: super::command_here(console, None, "lk cloud env list"),
 		index,
 		front,
 		back: workings(environment),
@@ -269,21 +310,85 @@ pub(crate) fn scale_lines(environment: &EnvironmentSummary) -> Vec<Element> {
 				.iter()
 				.map(|(name, scale)| (name.as_str(), scale)),
 		)
-		.map(|(name, scale)| {
-			Text(format!("{name}: {}", scale_words(scale)))
-				.class(style::BODY)
-				.class(style::MONO)
-		})
+		.map(|(name, scale)| scale_line(name, scale))
 		.collect();
 
 	if environment.scale_differs {
 		lines.push(status_word(
 			Tone::Warn,
-			"Changed here since the last release's leptoskit.toml",
+			"Changed here since the last deployment's leptoskit.toml",
 		));
 	}
 
 	lines
+}
+
+/// Where a project runs and when it was made, as facts in a row.
+pub(crate) fn region_line(region: &str, created_at: &leptoskit::db::Timestamp) -> Element {
+	facts_row(region_facts(region, created_at))
+}
+
+/// The region, then the day the project was made.
+pub(crate) fn region_facts(region: &str, created_at: &leptoskit::db::Timestamp) -> Vec<Element> {
+	vec![
+		View()
+			.class("flex-row items-end gap-x-1.5")
+			.child(Text("Region").class(style::MUTED))
+			.child(
+				Text(region.to_owned())
+					.class(style::CODE)
+					.class("text-[var(--cloud-ink-3)]"),
+			),
+		Text(format!("Created {}", date(created_at))).class(style::MUTED),
+	]
+}
+
+/// Facts in a row, a dot between each, wrapping between facts; a phone
+/// stacks them instead, one a line, so no line starts or ends on a dot.
+pub(crate) fn facts_row(facts: Vec<Element>) -> Element {
+	View()
+		.class("flex-col sm:flex-row sm:flex-wrap sm:items-center gap-x-2 gap-y-0.5")
+		.children(facts.into_iter().enumerate().map(|(index, fact)| {
+			let dot = (index > 0).then(|| {
+				Text("·")
+					.class(style::MUTED)
+					.class("hidden sm:flex")
+					.aria_hidden(true)
+			});
+			View()
+				.class("flex-row items-center gap-x-2")
+				.children(dot)
+				.child(fact)
+		}))
+}
+
+/// One process's scale as a row of facts that wrap between facts, never
+/// inside one: its name and size in mono, then copies and sleep in words,
+/// as `scale_words` writes them.
+fn scale_line(name: &str, scale: &ProcessScale) -> Element {
+	let words = scale_words(scale);
+	let facts = words
+		.split(" · ")
+		.enumerate()
+		.map(|(index, fact)| {
+			// The size is the cloud's own name for it, after the process's;
+			// copies and sleep are plain words.
+			if index == 0 {
+				View()
+					.class("flex-row items-center gap-x-2")
+					.child(Text(format!("{name}:")).class(style::CODE))
+					.child(
+						Text(fact.to_owned())
+							.class(style::CODE)
+							.class("text-[var(--cloud-ink-2)]"),
+					)
+			} else {
+				Text(fact.to_owned()).class(style::SECONDARY)
+			}
+		})
+		.collect();
+
+	facts_row(facts)
 }
 
 /// A process's scale in words: `s, 256 MiB · 1–3 copies · always on`.
@@ -318,9 +423,9 @@ pub fn scale_words(scale: &ProcessScale) -> String {
 /// The back of an environment's card.
 pub(crate) fn workings(environment: &EnvironmentSummary) -> Vec<Element> {
 	vec![
-		fact("Name", &environment.name),
-		fact("ID", &environment.id.to_string()),
-		fact("Revision", &environment.revision.to_string()),
+		fact_code("Name", &environment.name),
+		fact_code("ID", &environment.id.to_string()),
+		fact_code("Revision", &environment.revision.to_string()),
 		fact("Created", &date(&environment.created_at)),
 		fact("Changed", &date(&environment.updated_at)),
 	]

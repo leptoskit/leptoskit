@@ -4,14 +4,15 @@
 //! no projects, and asks one question. Anyone else goes on to their
 //! organisation.
 
-use leptoskit::native::Role;
 use leptoskit::prelude::*;
 
 use super::masthead;
 use super::redirect;
+use crate::components::CommandBlock;
 use crate::components::Kind;
 use crate::components::focus_ring;
 use crate::components::link_button;
+use crate::components::raised_block;
 use crate::components::sheet;
 use crate::components::sheet_rule;
 use crate::console::Console;
@@ -105,19 +106,19 @@ pub fn page(navigation: &Navigation) -> Element {
 }
 
 /// The plan's sentence: what it includes when the console knows, and always
-/// that nothing charges without a card.
+/// that nothing charges until a paid plan is chosen.
 #[must_use]
 pub fn plan_sentence(plan: &PlanTerms, slug: &str) -> String {
 	match plan {
 		PlanTerms::Known { name, includes } => {
 			format!(
-				"You're on {name}: {includes}, and nothing here can charge you until you add a \
-				 card."
+				"You're on {name}: {includes}. Nothing here charges you until you choose a paid \
+				 plan."
 			)
 		}
 		PlanTerms::NotAvailable => {
 			format!(
-				"You're on {}, and nothing here can charge you until you add a card.",
+				"You're on {}. Nothing here charges you until you choose a paid plan.",
 				plan_name(slug)
 			)
 		}
@@ -132,40 +133,51 @@ pub fn view(console: &Console, state: &WelcomeSheet) -> Element {
 		masthead(),
 		View()
 			.class("flex-col gap-2")
-			.child(Heading(1, format!("Hello, {}.", state.name)).class(style::DISPLAY))
+			.child(Heading(1, format!("Hello, {}", state.name)).class(style::DISPLAY))
 			.child(
-				Text(format!("Your projects live at {}/{org}.", state.host))
-					.class(style::SECONDARY),
+				View()
+					.class("flex-row flex-wrap items-center gap-x-1.5")
+					.child(Text("Your projects live at").class(style::SECONDARY))
+					.child(Text(format!("{}/{org}", state.host)).class(style::CODE)),
 			)
 			.child(Text(plan_sentence(&state.plan, &state.plan_slug)).class(style::SECONDARY)),
 		sheet_rule(),
-		Text("Do you have a leptoskit app already?").class(style::CARD_TITLE),
+		Heading(2, "Do you have a leptoskit app already?").class(style::CARD_TITLE),
+		focus_ring(
+			console.focus,
+			"welcome-terminal",
+			// The sheet's main action fills its row, as on the other sheets.
+			raised_block(
+				Pressable("Yes, ship it from my terminal")
+					.href(format!("/{org}/new"))
+					.class(Kind::Primary.class_name())
+					.class("w-full")
+					.child(Text("Yes, ship it from my terminal")),
+			),
+		)
+		.class("w-full"),
 		View()
-			.class("flex-col items-start gap-3")
-			.role(Role::Group)
-			.accessibility_label("Do you have a leptoskit app already?")
-			.child(focus_ring(
-				console.focus,
-				"welcome-terminal",
-				link_button(
-					Kind::Primary,
-					"Yes, ship it from my terminal",
-					format!("/{org}/new?path=terminal"),
-				),
-			))
-			.child(focus_ring(
-				console.focus,
-				"welcome-starter",
-				link_button(
-					Kind::Secondary,
-					"Not yet, ship a starter",
-					format!("/{org}/new?path=starter"),
-				),
-			)),
+			.class("flex-col gap-2 w-full")
+			.test_id("welcome-no-app")
+			.child(
+				Text("Not yet? Make one, connect your terminal, and launch it:")
+					.class(style::SECONDARY),
+			)
+			.child(
+				CommandBlock {
+					commands: vec![
+						"lk new my-app --cloud".to_owned(),
+						"cd my-app".to_owned(),
+						crate::commands::login(&state.host),
+						crate::commands::launch(&state.host, None),
+					],
+				}
+				.build(console.copied),
+			),
 		focus_ring(
 			console.focus,
 			"welcome-look",
-			link_button(Kind::Quiet, "Look around first", format!("/{org}")),
+			link_button(Kind::Quiet, "Look around first →", format!("/{org}")),
 		),
 	])
 	.test_id("welcome")
@@ -179,7 +191,7 @@ mod tests {
 	fn the_plan_is_named_without_terms_the_cloud_has_not_given() {
 		assert_eq!(
 			plan_sentence(&PlanTerms::NotAvailable, "hobby"),
-			"You're on Hobby, and nothing here can charge you until you add a card."
+			"You're on Hobby. Nothing here charges you until you choose a paid plan."
 		);
 		assert_eq!(
 			plan_sentence(
@@ -189,8 +201,8 @@ mod tests {
 				},
 				"hobby"
 			),
-			"You're on Hobby: free, one project, and nothing here can charge you until you add a \
-			 card."
+			"You're on Hobby: free, one project. Nothing here charges you until you choose a \
+			 paid plan."
 		);
 	}
 }

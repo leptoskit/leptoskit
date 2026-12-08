@@ -1017,7 +1017,7 @@ fn the_organisation_switch_shows_only_with_more_than_one() {
 		&World::ana(Vec::new()),
 		DESKTOP,
 	);
-	assert!(!one.semantics().contains("Switch organisation"));
+	assert!(!one.semantics().contains("Your organisations"));
 
 	let world = World {
 		me: Some(me(&[
@@ -1033,7 +1033,7 @@ fn the_organisation_switch_shows_only_with_more_than_one() {
 		&world,
 		DESKTOP,
 	);
-	assert!(two.semantics().contains("Switch organisation"));
+	assert!(two.semantics().contains("Your organisations"));
 }
 
 #[test]
@@ -1262,26 +1262,20 @@ fn send(screen: &mut Screen, name: &str, event: &NativeEvent) {
 fn keys_pressed_in_the_account_panel_stay_in_it() {
 	let mut screen = Screen::open(Route::Account, &ana_s_account(), DESKTOP);
 
-	// Focus in the panel: "/" is the panel's, not the filter's.
+	// Focus in the panel: "W" is the panel's, not the cards'.
 	send(&mut screen, "Security", &NativeEvent::Focus);
 	assert!(screen.console.typing.get_untracked());
 	assert!(
 		screen
 			.tester
-			.press_key(&Finder::text("Security"), KeyPress::new("/"))
+			.press_key(&Finder::text("Security"), KeyPress::new("W"))
 			.is_err(),
 		"nothing takes the key"
 	);
-	assert!(!screen.console.find.get_untracked());
 
 	// Focus gone: the console's keys are back.
 	send(&mut screen, "Security", &NativeEvent::Blur);
 	assert!(!screen.console.typing.get_untracked());
-	screen
-		.tester
-		.press_key(&Finder::text("Security"), KeyPress::new("/"))
-		.expect("the filter takes it");
-	assert!(screen.console.find.get_untracked());
 }
 
 #[test]
@@ -1439,7 +1433,7 @@ fn chips_say_only_what_the_console_knows() {
 				}
 				.build(),
 			)
-			.children(
+			.child(
 				OfflineChip {
 					connection: Connection::Reconnecting {
 						next_in: std::time::Duration::from_secs(8),
@@ -1447,7 +1441,7 @@ fn chips_say_only_what_the_console_knows() {
 				}
 				.build(),
 			)
-			.children(
+			.child(
 				OfflineChip {
 					connection: Connection::Fine,
 				}
@@ -1608,11 +1602,11 @@ fn billing_shows_the_plan_the_cap_and_this_months_receipt() {
 		.expect("the plan and its price");
 	screen
 		.tester
-		.get_by_text("$20.00 of usage included")
+		.get_by_text("of usage included each month")
 		.expect("what it includes");
 	screen
 		.tester
-		.get_by_text("$50.00 of usage a month beyond the plan, the plan's cap.")
+		.get_by_text("Usage beyond the plan stops at $50.00 a month, the plan's cap.")
 		.expect("the cap");
 	screen
 		.tester

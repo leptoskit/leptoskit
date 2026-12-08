@@ -27,6 +27,7 @@ pub use chips::ShippingChip;
 pub use chips::env_pill;
 pub use command_block::COPIED_FOR;
 pub use command_block::CommandBlock;
+pub use command_block::CommandLine;
 pub use icons::ICON_BIN;
 pub use icons::ICON_PENCIL;
 pub use icons::IconTone;
@@ -34,7 +35,14 @@ pub use icons::icon_button;
 use leptoskit::native::Live;
 use leptoskit::prelude::*;
 pub use mark::ICON_ACCOUNT;
+pub use mark::ICON_ALERT;
 pub use mark::ICON_APPS;
+pub use mark::ICON_ARROW;
+pub use mark::ICON_BACK;
+pub use mark::ICON_CHECK;
+pub use mark::ICON_CROSS;
+pub use mark::ICON_DOT;
+pub use mark::ICON_EXTERNAL;
 pub use mark::ICON_BILLING;
 pub use mark::ICON_INBOX;
 pub use mark::ICON_OPERATOR;
@@ -43,6 +51,7 @@ pub use mark::ICON_PLUS;
 pub use mark::ICON_RELEASES;
 pub use mark::ICON_SEARCH;
 pub use mark::ICON_SWITCH;
+pub use mark::glyph;
 pub use mark::icon;
 pub use mark::mark;
 pub use once_value::OnceValue;
@@ -54,8 +63,11 @@ pub use sheet::Stamp;
 pub use sheet::StampSize;
 pub use sheet::sheet;
 pub use sheet::sheet_rule;
+pub use theme_toggle::theme_switch;
 pub use theme_toggle::theme_toggle;
 pub use turn_card::TurnCard;
+pub use turn_card::fact;
+pub use turn_card::fact_code;
 pub use turn_card::Turned;
 pub use turn_card::mint_tab;
 
@@ -76,14 +88,14 @@ pub enum Tone {
 }
 
 impl Tone {
-	/// The tone's icon.
+	/// The tone's icon, as path data for [`glyph`].
 	#[must_use]
 	pub const fn icon(self) -> &'static str {
 		match self {
-			Self::Good => "✓",
-			Self::Warn => "!",
-			Self::Bad => "✕",
-			Self::Info => "•",
+			Self::Good => ICON_CHECK_PATH,
+			Self::Warn => ICON_ALERT_PATH,
+			Self::Bad => ICON_CROSS_PATH,
+			Self::Info => ICON_DOT_PATH,
 		}
 	}
 
@@ -110,17 +122,43 @@ impl Tone {
 	}
 }
 
-/// A state word with its icon: `✓ Approved`.
+const ICON_CHECK_PATH: &str = ICON_CHECK;
+const ICON_ALERT_PATH: &str = ICON_ALERT;
+const ICON_CROSS_PATH: &str = ICON_CROSS;
+const ICON_DOT_PATH: &str = ICON_DOT;
+
+/// A state word with its drawn icon: a tick and "Approved".
 pub fn status_word(tone: Tone, word: impl Into<String>) -> Element {
-	Text(format!("{} {}", tone.icon(), word.into()))
-		.class("text-[15px] leading-normal")
+	View()
+		.class("flex-row items-center gap-1.5")
 		.class(tone.text())
+		.child(glyph(tone.icon()))
+		.child(Text(word.into()).class("text-[15px] leading-normal"))
 }
 
 /// A sentence that says something went wrong, announced as it appears, with
-/// ✕ so it never relies on colour.
+/// a drawn cross so it never relies on colour.
 pub fn problem(text: impl Into<String>) -> Element {
-	Alert(format!("✕ {}", text.into())).class(style::FIELD_ERROR)
+	View()
+		.class("flex-row items-start gap-2")
+		.class(Tone::Bad.text())
+		.child(View().class("h-6 shrink-0 justify-center").child(glyph(ICON_CROSS_PATH)))
+		.child(Alert(text.into()).class(style::FIELD_ERROR).class("flex-1"))
+}
+
+/// A problem found while the person types: said politely, so it never
+/// cuts into what a screen reader is saying about the keystroke.
+pub fn problem_while_typing(text: impl Into<String>) -> Element {
+	View()
+		.class("flex-row items-start gap-2")
+		.class(Tone::Bad.text())
+		.child(View().class("h-6 shrink-0 justify-center").child(glyph(ICON_CROSS_PATH)))
+		.child(
+			Status(text.into())
+				.aria_live(Live::Polite)
+				.class(style::FIELD_ERROR)
+				.class("flex-1"),
+		)
 }
 
 /// A sentence that reports progress or an outcome politely.
@@ -133,11 +171,12 @@ pub fn notice(text: impl Into<String>) -> Element {
 /// What a button looks like.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-	/// Ink fill on an ember-warm offset block.
+	/// Sun fill, framed in ink, on an ink offset block.
 	Primary,
 	/// Surface with a control-contrast border.
 	Secondary,
-	/// Text only.
+	/// The secondary of the shared language: ink words over a coral pen
+	/// line, like a link, for an action beside the primary one.
 	Quiet,
 	/// Bad text and border.
 	Danger,
@@ -159,12 +198,20 @@ impl Kind {
 	}
 }
 
-/// A link that looks like a button: a real `<a href>` on the web.
+/// A link that looks like a button: a real `<a href>` on the web. A label
+/// that ends in ` →` or ` ↗` gets the drawn arrow instead, which screen
+/// readers don't hear.
 pub fn link_button(kind: Kind, label: &str, href: impl Into<String>) -> Element {
-	let link = Pressable(label)
+	if kind == Kind::Quiet {
+		return link(label, href);
+	}
+
+	let (words, arrow) = split_arrow(label);
+	let link = Pressable(words)
 		.href(href)
 		.class(kind.class_name())
-		.child(Text(label));
+		.child(Text(words))
+		.children(arrow.map(glyph));
 
 	if kind == Kind::Primary {
 		raised(link)
@@ -173,18 +220,62 @@ pub fn link_button(kind: Kind, label: &str, href: impl Into<String>) -> Element 
 	}
 }
 
-/// A plain text link, with a pencil line under it.
+/// A plain text link: ink words over a coral pen line. A label that ends
+/// in ` →` (stays in the console) or ` ↗` (leaves it), or starts with `← `
+/// (up to the page this one belongs to), gets the drawn arrow beside it
+/// instead of the character, and screen readers hear only the words.
 pub fn link(label: impl Into<String>, href: impl Into<String>) -> Element {
 	let label = label.into();
-	Pressable(label.clone())
+	let (words, back) = match label.strip_prefix("← ") {
+		Some(words) => (words, Some(ICON_BACK)),
+		None => (label.as_str(), None),
+	};
+	let (words, arrow) = split_arrow(words);
+	Pressable(words)
 		.href(href)
-		.class("min-h-11 justify-center cursor-pointer")
+		.class("min-h-11 justify-center cursor-pointer active:opacity-70")
 		.child(
 			View()
-				.class("flex-col self-start gap-px")
-				.child(Text(label).class(style::LINK))
-				.child(View().class(style::LINK_LINE).aria_hidden(true)),
+				.class("flex-row self-start items-center gap-1 text-[var(--cloud-ink)]")
+				.children(back.map(glyph))
+				.child(underlined(Text(words)))
+				.children(arrow.map(glyph)),
 		)
+}
+
+/// A link label's words, and the drawn arrow its trailing ` →` or ` ↗`
+/// asks for.
+#[must_use]
+pub fn split_arrow(label: &str) -> (&str, Option<&'static str>) {
+	if let Some(words) = label.strip_suffix(" →") {
+		(words, Some(ICON_ARROW))
+	} else if let Some(words) = label.strip_suffix(" ↗") {
+		(words, Some(ICON_EXTERNAL))
+	} else {
+		(label, None)
+	}
+}
+
+/// Where the arrow keys move in a radio group of `count` options from the
+/// checked one, `current`: right and down to the next, left and up to the
+/// one before, wrapping. With none checked, focus is on the first, so the
+/// next is the second. `None` for any other key.
+#[must_use]
+pub fn radio_step(key: &KeyPress, current: Option<usize>, count: usize) -> Option<usize> {
+	if count == 0 {
+		return None;
+	}
+
+	let forward = key.is("ArrowRight", false, false, false) || key.is("ArrowDown", false, false, false);
+	let back = key.is("ArrowLeft", false, false, false) || key.is("ArrowUp", false, false, false);
+
+	match (forward, back, current) {
+		(true, _, Some(at)) => Some((at + 1) % count),
+		(true, _, None) => Some(1 % count),
+		(_, true, Some(at)) => Some((at + count - 1) % count),
+		(_, true, None) => Some(count - 1),
+		_ => None,
+	}
 }
 
 /// A button that runs `action`, styled as `kind`, before any elevation. A
@@ -197,18 +288,36 @@ pub fn plain_button(
 ) -> Element {
 	let label = label.into();
 	let text = busy.map_or_else(|| label.clone(), str::to_owned);
+	// Busy, it ignores presses but keeps focus, so a keyboard user whose
+	// request fails is still where they were.
+	let busy_now = busy.is_some();
 	let mut button = Pressable(text.clone())
 		.class(kind.class_name())
 		.role(leptoskit::native::Role::Button)
-		.enabled(busy.is_none())
-		.aria_busy(busy.is_some())
-		.on_press(action);
+		.aria_busy(busy_now)
+		.on_press(move || {
+			if !busy_now {
+				action();
+			}
+		});
 
 	if busy.is_some() {
 		button = button.child(ActivityIndicator(true).aria_hidden(true));
 	}
 
+	if kind == Kind::Quiet {
+		return button.child(underlined(Text(text)));
+	}
+
 	button.child(Text(text))
+}
+
+/// Words over the coral pen line, as links and quiet buttons draw them.
+fn underlined(words: Element) -> Element {
+	View()
+		.class("flex-col gap-px")
+		.child(words.class(style::LINK))
+		.child(View().class(style::LINK_LINE).aria_hidden(true))
 }
 
 /// A button that runs `action`, styled as `kind`: a primary one sits on its
@@ -243,7 +352,11 @@ pub fn block_button(
 pub fn raised(control: Element) -> Element {
 	View()
 		.class("relative self-start")
-		.child(View().class(style::BUTTON_PRIMARY_BLOCK).aria_hidden(true))
+		.child(
+			View()
+				.class(style::BUTTON_PRIMARY_BLOCK)
+				.aria_hidden(true),
+		)
 		.child(control)
 }
 
@@ -251,7 +364,11 @@ pub fn raised(control: Element) -> Element {
 pub fn raised_block(control: Element) -> Element {
 	View()
 		.class("relative w-full")
-		.child(View().class(style::BUTTON_PRIMARY_BLOCK).aria_hidden(true))
+		.child(
+			View()
+				.class(style::BUTTON_PRIMARY_BLOCK)
+				.aria_hidden(true),
+		)
 		.child(control)
 }
 
@@ -261,7 +378,17 @@ pub fn margin_note(text: impl Into<String>) -> Element {
 		.class(style::NOTE)
 		.role(leptoskit::native::Role::Note)
 		.child(View().class(style::NOTE_LINE).aria_hidden(true))
-		.child(Text(text.into()).class(style::NOTE_TEXT))
+		.child(
+			View()
+				.class("flex-1 flex-col gap-1")
+				.child(
+					View()
+						.class("flex-row items-center gap-1.5 text-[var(--cloud-ink-2)]")
+						.child(glyph(mark::ICON_NOTE))
+						.child(Text("NOTE").class(style::NOTE_LABEL)),
+				)
+				.child(Text(text.into()).class(style::NOTE_TEXT)),
+		)
 }
 
 /// A placeholder block while something loads: a fixed shape, no shimmer.
@@ -302,6 +429,21 @@ pub fn focus_ring(focus: RwSignal<Option<String>>, id: &str, control: Element) -
 /// A labelled text field with its error under it. The label names the field
 /// for assistive technology and stays visible above it.
 pub fn field(id: &str, label: &str, input: Element, error: Option<&str>) -> Element {
+	field_with(id, label, input, error, problem)
+}
+
+/// [`field`] checked as the person types: its problem is said politely.
+pub fn field_while_typing(id: &str, label: &str, input: Element, error: Option<&str>) -> Element {
+	field_with(id, label, input, error, problem_while_typing)
+}
+
+fn field_with(
+	id: &str,
+	label: &str,
+	input: Element,
+	error: Option<&str>,
+	problem: fn(String) -> Element,
+) -> Element {
 	let error_id = format!("{id}-error");
 	let mut input = input
 		.id(id)
@@ -323,7 +465,7 @@ pub fn field(id: &str, label: &str, input: Element, error: Option<&str>) -> Elem
 		.class("flex-col gap-1.5 w-full")
 		.child(Text(label).class(style::LABEL).aria_hidden(true))
 		.child(input)
-		.children(error.map(|error| problem(error).id(error_id)))
+		.children(error.map(|error| problem(error.to_owned()).id(error_id)))
 }
 
 /// A field being edited with its buttons on one line under it, Save first,

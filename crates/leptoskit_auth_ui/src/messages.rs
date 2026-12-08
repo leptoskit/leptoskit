@@ -1584,7 +1584,7 @@ pub trait Messages: Send + Sync + 'static {
 		}
 	}
 	fn policy_second_step_hint(&self) -> String {
-		"The identity provider's counts when single sign-on trusts it.".to_owned()
+		"A second step at the identity provider counts when single sign-on trusts it.".to_owned()
 	}
 	fn policy_hours_label(&self) -> String {
 		"Sign in again".to_owned()

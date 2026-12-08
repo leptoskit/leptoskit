@@ -26,7 +26,7 @@ use leptoskit_cloud::projects::EnvironmentSummary;
 use leptoskit_cloud::users::operator_routes;
 
 use super::environment::EnvironmentFrame;
-use super::environment::deploy_command;
+use super::environment::deploy_commands;
 use crate::components::CommandBlock;
 use crate::components::notice;
 use crate::console::Console;
@@ -121,7 +121,7 @@ pub fn users(route: &EnvUsers, _navigation: &Navigation) -> Element {
 	let section = Section::read(&console, &Route::EnvUsers(route.clone()));
 	let route = route.clone();
 
-	view(&console, &section, move |reach| {
+	view(&console, &section, Kind::Users, move |reach| {
 		let navigation = console.navigation();
 		let route = route.clone();
 		operator::Users::new()
@@ -147,7 +147,7 @@ pub fn user(route: &EnvUser, _navigation: &Navigation) -> Element {
 	};
 	let route = route.clone();
 
-	view(&console, &section, move |reach| {
+	view(&console, &section, Kind::Users, move |reach| {
 		let navigation = console.navigation();
 		let to_list = {
 			let navigation = navigation.clone();
@@ -187,7 +187,7 @@ pub fn organizations(route: &EnvOrganizations, _navigation: &Navigation) -> Elem
 	let section = Section::read(&console, &Route::EnvOrganizations(route.clone()));
 	let route = route.clone();
 
-	view(&console, &section, move |reach| {
+	view(&console, &section, Kind::Organisations, move |reach| {
 		let navigation = console.navigation();
 		let route = route.clone();
 		operator::Organizations::new()
@@ -216,7 +216,7 @@ pub fn organization(route: &EnvOrganization, _navigation: &Navigation) -> Elemen
 	};
 	let route = route.clone();
 
-	view(&console, &section, move |reach| {
+	view(&console, &section, Kind::Organisations, move |reach| {
 		let navigation = console.navigation();
 		let to_list = {
 			let navigation = navigation.clone();
@@ -259,11 +259,21 @@ pub fn ask_why(environment: &EnvironmentSummary) -> AskWhy {
 	}
 }
 
+/// Which of the app's own lists a page shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+	/// The people who sign in to the app.
+	Users,
+	/// The organisations they make in it.
+	Organisations,
+}
+
 /// The page for `section`, with `screen` drawing the app's own once the
 /// console can reach it.
 pub fn view(
 	console: &Console,
 	section: &Section,
+	kind: Kind,
 	screen: impl FnOnce(&Reach) -> Element,
 ) -> Element {
 	let console = *console;
@@ -281,14 +291,46 @@ pub fn view(
 			"Loading the app's users",
 			&["h-11 w-full", "h-40 w-full"],
 		)],
-		Section::NotShipped(environment) => vec![
-			Text(format!(
-				"Nothing has shipped to {} yet, so its app has no users or organisations to show.",
-				environment.name
-			))
-			.class(style::BODY),
-			CommandBlock::one(deploy_command(environment)).build(console.copied),
-		],
+		Section::NotShipped(environment) => {
+			let (title, sentence) = match kind {
+				Kind::Users => (
+					"No app users yet",
+					format!(
+						"Once a deployment runs in {}, the people who sign in to its app show here, \
+						 with what you can do for them.",
+						environment.name
+					),
+				),
+				Kind::Organisations => (
+					"No app organisations yet",
+					format!(
+						"Once a deployment runs in {}, the organisations its users make show here, \
+						 with their members.",
+						environment.name
+					),
+				),
+			};
+
+			vec![
+				View()
+					.class(style::CARD)
+					.role(leptoskit::native::Role::Region)
+					.accessibility_label(title)
+					.child(super::empty_mark(match kind {
+						Kind::Users => crate::components::ICON_ACCOUNT,
+						Kind::Organisations => crate::components::ICON_PEOPLE,
+					}))
+					.child(Heading(2, title).class(style::CARD_TITLE))
+					.child(Text(sentence).class(style::SECONDARY))
+					.child(Text("Deploy from the app's folder:").class(style::SECONDARY))
+					.child(
+						CommandBlock {
+							commands: deploy_commands(&console, environment),
+						}
+						.build(console.copied),
+					),
+			]
+		}
 		Section::Ready(reach) => {
 			let mut body = Vec::new();
 

@@ -67,6 +67,42 @@ fn host() -> String {
 	}
 }
 
+/// The document's title for `route`: the page, then where it is, then the
+/// product, so a tab and a screen reader's announcement both say where the
+/// person is.
+#[must_use]
+pub fn page_title(route: &Route) -> String {
+	let page = match route {
+		Route::Home => return "LeptosKit Cloud".to_owned(),
+		Route::Account => "Your account".to_owned(),
+		Route::Device(_) => "Approve a terminal".to_owned(),
+		Route::Invitations(_) => "Invitation".to_owned(),
+		Route::Operator => "Operator".to_owned(),
+		Route::Organizations => "Your organisations".to_owned(),
+		Route::SignIn(_) => "Sign in".to_owned(),
+		Route::SignInEmail(_) => "Enter your code".to_owned(),
+		Route::Welcome => "Welcome".to_owned(),
+		Route::Join(_) => "Join an organisation".to_owned(),
+		Route::Setup(_) => "Set up single sign-on".to_owned(),
+		Route::Org(route) => format!("Projects · {}", route.org),
+		Route::OrgNew(route) => format!("New project · {}", route.org),
+		Route::OrgBilling(route) => format!("Billing · {}", route.org),
+		Route::OrgSettings(route) => format!("Organisation settings · {}", route.org),
+		Route::OrgProject(route) => format!("{} · {}", route.project, route.org),
+		Route::OrgProjectEnv(route) => format!("{} · {}", route.env, route.project),
+		Route::EnvUsers(route) => format!("App users · {} {}", route.project, route.env),
+		Route::EnvUser(route) => format!("App user · {} {}", route.project, route.env),
+		Route::EnvOrganizations(route) => {
+			format!("App organisations · {} {}", route.project, route.env)
+		}
+		Route::EnvOrganization(route) => {
+			format!("App organisation · {} {}", route.project, route.env)
+		}
+		Route::NotFound(_) => "Page not found".to_owned(),
+	};
+	format!("{page} · LeptosKit Cloud")
+}
+
 /// Installs the console's `QueryClient`, `Navigation`, and `Console` once on
 /// the current reactive owner, returning the navigation and console handles.
 #[must_use]
@@ -86,6 +122,32 @@ pub fn start_live(console: &Console) {
 	let console = *console;
 	console.mounted.set(true);
 	crate::components::theme_toggle::start(&console);
+
+	// The tab's title follows the page as the person moves between pages,
+	// and after a move focus goes to the new page's heading, so a screen
+	// reader says where they are and the next Tab starts on the page.
+	#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
+	if let Some(navigation) = leptoskit::reactive::use_context::<Navigation>() {
+		Effect::new(move |moved: Option<()>| {
+			let title = page_title(&navigation.current());
+			if let Some(document) = web_sys::window().and_then(|window| window.document()) {
+				document.set_title(&title);
+			}
+
+			// A page that leads with a field puts focus there instead,
+			// once: the emailed code's field, or the terminal's code.
+			let leads_with_field = match navigation.current() {
+				Route::SignInEmail(_) => true,
+				Route::Device(device) => device.user_code.is_none(),
+				_ => false,
+			};
+			if leads_with_field {
+				console.field_focus.request();
+			} else if moved.is_some() {
+				crate::focus::heading_soon();
+			}
+		});
+	}
 
 	let live = leptoskit::rpc::client::use_live_status();
 	let was_live = StoredValue::new(false);
@@ -113,20 +175,51 @@ pub fn start_live(console: &Console) {
 #[cfg(feature = "ssr")]
 #[must_use]
 pub fn render_ssr() -> leptoskit::web::HtmlNode {
+	let navigation = use_context::<Navigation>().unwrap_or_else(|| init_console().0);
+
 	if let Some(meta) = leptoskit::web::MetaContext::current() {
-		meta.set_title("LeptosKit Cloud");
+		meta.set_title(page_title(&navigation.current()));
+		// Cover the whole screen, so the tab bar's safe-area padding works
+		// on phones with a home indicator.
+		meta.set_meta(
+			"viewport",
+			"width=device-width, initial-scale=1, viewport-fit=cover",
+		);
 		meta.set_meta("color-scheme", "light dark");
+		// A phone's browser bar takes the top bar's surface, in each scheme.
+		for (scheme, appearance) in [
+			("light", crate::style::Appearance::Light),
+			("dark", crate::style::Appearance::Dark),
+		] {
+			meta.add_head_node(
+				leptoskit::web::html::meta()
+					.attr("name", "theme-color")
+					.attr("media", format!("(prefers-color-scheme: {scheme})"))
+					.attr("content", crate::style::surface(appearance)),
+			);
+		}
 		meta.add_link(
 			leptoskit::web::html::link()
 				.attr("rel", "icon")
 				.attr("type", "image/svg+xml")
 				.attr("href", crate::style::FAVICON_PATH),
 		);
+
+		// Both faces load with the page rather than after its first paint.
+		for font in [crate::style::SKETCH_FONT, crate::style::MONO_FONT] {
+			meta.add_link(
+				leptoskit::web::html::link()
+					.attr("rel", "preload")
+					.attr("as", "font")
+					.attr("type", "font/woff2")
+					.attr("crossorigin", "")
+					.attr("href", format!("{}/{font}", crate::style::FONT_PATH)),
+			);
+		}
 		meta.add_head_node(leptoskit::web::html::style().raw_html(
 			leptoskit::web::RawHtml::trusted(crate::style::document_css()),
 		));
 	}
 
-	let navigation = use_context::<Navigation>().unwrap_or_else(|| init_console().0);
 	leptoskit::web::render(navigation.render())
 }

@@ -579,7 +579,8 @@ impl SsoState {
 			messages.sso_protocol(draft.protocol),
 			choices,
 			self.open,
-			!self.is_busy(),
+			true,
+			self.is_busy(),
 			move |protocol| {
 				editing.update(|draft| {
 					if let Some(draft) = draft {
@@ -617,7 +618,8 @@ impl SsoState {
 			messages.sso_second_step(draft.trust_idp_mfa),
 			choices,
 			self.open,
-			!self.is_busy(),
+			true,
+			self.is_busy(),
 			move |trust| {
 				editing.update(|draft| {
 					if let Some(draft) = draft {
@@ -656,7 +658,8 @@ impl SsoState {
 			messages.sso_binding(draft.binding),
 			choices,
 			self.open,
-			!self.is_busy(),
+			true,
+			self.is_busy(),
 			move |binding| {
 				editing.update(|draft| {
 					if let Some(draft) = draft {

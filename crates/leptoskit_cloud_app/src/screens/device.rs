@@ -17,7 +17,7 @@ use leptoskit_router::Routable as _;
 
 use super::masthead;
 use super::redirect;
-use crate::components::CommandBlock;
+use crate::components::CommandLine;
 use crate::components::Kind;
 use crate::components::Stamp;
 use crate::components::StampSize;
@@ -97,15 +97,20 @@ pub struct Ask {
 
 /// What to say when the device flow fails, from the server's error.
 #[must_use]
-pub fn device_problem(error: &ErrorResponse) -> String {
+pub fn device_problem(error: &ErrorResponse, host: &str) -> String {
 	match error.error.as_str() {
 		"rate_limited" => "Too many tries. Wait a minute, then try again.".to_owned(),
-		"not_found" => {
-			"This code has expired or was already used. Run “lk cloud login” again for a new one."
-				.to_owned()
-		}
+		"not_found" => expired(host),
 		_ => error.message.clone(),
 	}
+}
+
+/// A code that's gone, and the command that makes a new one on this cloud.
+fn expired(host: &str) -> String {
+	format!(
+		"This code has expired or was already used. Run “{}” again for a new one.",
+		crate::commands::login(host)
+	)
 }
 
 impl DeviceSheet {
@@ -180,13 +185,13 @@ impl DeviceSheet {
 					// Asking for a recent sign-in is the dialog's to say.
 					problem: decision_error
 						.filter(|error| !ConfirmItsYou::answers(error))
-						.map(|error| device_problem(&error)),
+						.map(|error| device_problem(&error, &console.host())),
 				}))
 			}
 			(None, Some(error)) if error.error == "not_found" => Self::Expired { code },
 			(None, Some(error)) => Self::Failed {
 				code,
-				error: device_problem(&error),
+				error: device_problem(&error, &console.host()),
 			},
 			(None, None) => Self::Loading,
 		}
@@ -223,19 +228,16 @@ pub fn view(console: &Console, navigation: &Navigation, state: &DeviceSheet) -> 
 		}
 		DeviceSheet::Expired { code } => {
 			vec![
-				Heading(1, "This code can't be used.").class(style::CARD_TITLE),
+				Heading(1, "This code can't be used").class(style::DISPLAY),
 				code_text(code),
-				problem(
-					"This code has expired or was already used. Run “lk cloud login” again for a \
-					 new one.",
-				),
+				problem(expired(&console.host())),
 				link("Enter a different code →", "/device"),
 			]
 		}
 		DeviceSheet::Failed { code, error } => {
 			let request = console.device.request;
 			vec![
-				Heading(1, "Does your terminal show this code?").class(style::CARD_TITLE),
+				Heading(1, "Does your terminal show this code?").class(style::DISPLAY),
 				code_text(code),
 				super::load_failed("this code", error, move || {
 					drop(request.refetch());
@@ -254,14 +256,12 @@ pub fn view(console: &Console, navigation: &Navigation, state: &DeviceSheet) -> 
 		DeviceSheet::Denied => denied(),
 	};
 
-	sheet(
-		[
-			masthead(),
-			Text("CONNECT A TERMINAL").class(style::GROUP_LABEL),
-		]
-		.into_iter()
-		.chain(body),
-	)
+	// On the first step the heading says it; after that, a label keeps the
+	// errand in view.
+	let label = (!matches!(state, DeviceSheet::Enter { .. }))
+		.then(|| Text("CONNECT A TERMINAL").class(style::GROUP_LABEL));
+
+	sheet(std::iter::once(masthead()).chain(label).chain(body))
 	.test_id("device")
 }
 
@@ -293,10 +293,12 @@ fn enter(console: &Console, navigation: &Navigation, problem_text: Option<&str>)
 	};
 	let input = TextInput()
 		.value(flow.typed.get())
-		.placeholder("WDJB-MJHT")
+		.placeholder("XXXX-XXXX")
 		.class(style::MONO)
-		.autocomplete("one-time-code")
-		.focused(true)
+		.autocomplete("off")
+		.capitalize(leptoskit::native::Capitalize::Characters)
+		.autocorrect(false)
+		.focus_on(console.field_focus)
 		.on_change(move |text: &str| flow.typed.set(text.to_owned()))
 		.on(NativeEventSlot::Focus, move |_| {
 			typing.set(true);
@@ -319,7 +321,19 @@ fn enter(console: &Console, navigation: &Navigation, problem_text: Option<&str>)
 		});
 
 	vec![
-		Heading(1, "Enter the code your terminal shows.").class(style::CARD_TITLE),
+		Heading(1, "Connect a terminal").class(style::DISPLAY),
+		View()
+			.class("flex-col gap-2")
+			.child(
+				Text("Enter the code your terminal shows. To get one, run this there:")
+					.class(style::SECONDARY),
+			)
+			.child(
+				CommandLine {
+					command: crate::commands::login(&console.host()),
+				}
+				.build(console.copied),
+			),
 		field(
 			"device-code-input",
 			"Code from your terminal",
@@ -337,13 +351,14 @@ fn enter(console: &Console, navigation: &Navigation, problem_text: Option<&str>)
 
 fn ask(console: &Console, ask: &Ask) -> Vec<Element> {
 	let flow = console.device;
+	let land = console.field_focus;
 	let code = ask.request.user_code.clone();
 	let decide = move |approve: bool| {
 		let decision = DeviceDecision {
 			user_code: code.clone(),
 			approve,
 		};
-		move || answer(flow, decision.clone())
+		move || answer(flow, land, decision.clone())
 	};
 	let mut lines = Vec::new();
 
@@ -351,7 +366,7 @@ fn ask(console: &Console, ask: &Ask) -> Vec<Element> {
 		lines.push(margin_note("Your account is ready."));
 	}
 
-	lines.push(Heading(1, "Does your terminal show this code?").class(style::CARD_TITLE));
+	lines.push(Heading(1, "Does your terminal show this code?").class(style::DISPLAY));
 	lines.push(code_text(&ask.request.user_code));
 	lines.push(sheet_rule());
 	lines.push(
@@ -370,7 +385,11 @@ fn ask(console: &Console, ask: &Ask) -> Vec<Element> {
 				View()
 					.class("flex-row items-start gap-2")
 					.role(Role::ListItem)
-					.child(Text("•").class(style::SECONDARY).aria_hidden(true))
+					.child(
+						View()
+							.class("h-6 justify-center text-[var(--cloud-ink-2)]")
+							.child(crate::components::glyph(crate::components::ICON_DOT)),
+					)
 					// Takes the row's width and wraps, rather than running
 					// past the sheet's edge.
 					.child(
@@ -423,12 +442,15 @@ fn ask(console: &Console, ask: &Ask) -> Vec<Element> {
 
 /// Sends `decision`. A terminal that asked for a recent sign-in, as
 /// `lk cloud login --fresh` does, waits for the person to confirm it's
-/// them, or sign in again, and is approved once they have.
-fn answer(flow: DeviceFlow, decision: DeviceDecision) {
+/// them, or sign in again, and is approved once they have. Once answered,
+/// focus moves to what comes next (`land`), once.
+fn answer(flow: DeviceFlow, land: FocusRequest, decision: DeviceDecision) {
 	let again = decision.clone();
 	flow.decide.mutate_with(
 		decision,
-		MutateCallbacks::new().on_error(
+		MutateCallbacks::new()
+			.on_success(move |_| land.request())
+			.on_error(
 			move |args: ErrorArgs<ErrorResponse, DeviceDecision, ()>| {
 				let why = match args.error.error.as_str() {
 					"step_up_required" => {
@@ -442,7 +464,7 @@ fn answer(flow: DeviceFlow, decision: DeviceDecision) {
 				let retry = again.clone();
 				flow.confirm
 					.refused(&args.error, Some(why.to_owned()), move || {
-						answer(flow, retry.clone());
+						answer(flow, land, retry.clone());
 					});
 			},
 		),
@@ -459,14 +481,23 @@ fn approved(console: &Console, organization: Option<&str>, has_projects: bool) -
 			size: StampSize::Sheet,
 		}
 		.build(),
-		Heading(1, "Your terminal is signed in.").class(style::CARD_TITLE),
-		Text("Next, in the same terminal:").class(style::BODY),
-		CommandBlock::one("lk cloud launch").build(console.copied),
+		Heading(1, "Your terminal is connected").class(style::DISPLAY),
+		Text("Next, in your app's folder, in the same terminal:").class(style::BODY),
+		CommandLine {
+			command: crate::commands::launch(&console.host(), None),
+		}
+		.build(console.copied),
 	];
 
 	if has_projects {
 		lines.push(
-			Text("or “lk deploy” in a project you've launched before.").class(style::SECONDARY),
+			Text("Or, in a folder already linked to a project:").class(style::SECONDARY),
+		);
+		lines.push(
+			CommandLine {
+				command: "lk cloud deploy".to_owned(),
+			}
+			.build(console.copied),
 		);
 	}
 
@@ -479,7 +510,7 @@ fn approved(console: &Console, organization: Option<&str>, has_projects: bool) -
 			Pressable("Continue")
 				.href(next)
 				.class(Kind::Primary.class_name())
-				.focused(true)
+				.focus_on(console.field_focus)
 				.child(Text("Continue")),
 		),
 	));
@@ -497,7 +528,7 @@ fn denied() -> Vec<Element> {
 			size: StampSize::Sheet,
 		}
 		.build(),
-		Heading(1, "Denied.").class(style::CARD_TITLE),
+		Heading(1, "Denied").class(style::DISPLAY),
 		Text(
 			"Your terminal will say so. If you didn't start this, someone may have sent you the \
 			 link; you don't need to do anything else.",
@@ -518,7 +549,7 @@ mod tests {
 			retry_after: None,
 		};
 		assert_eq!(
-			device_problem(&error),
+			device_problem(&error, crate::commands::HOSTED),
 			"This code has expired or was already used. Run “lk cloud login” again for a new one."
 		);
 	}

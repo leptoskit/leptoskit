@@ -4,7 +4,7 @@
 use leptoskit_auth::RoleInfo;
 use leptoskit_native::Current;
 use leptoskit_native::Element;
-use leptoskit_native::HasPopup;
+use leptoskit_native::Role;
 use leptoskit_native::Placement;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::Popover;
@@ -32,9 +32,19 @@ pub(super) struct Choice<T> {
 	pub(super) current: bool,
 }
 
-/// A chooser named `label`, showing `shown`, whose menu offers `choices`
+/// A chooser named `label`, showing `shown`, whose list offers `choices`
 /// and runs `pick` with the one chosen. `id` names its button, and must be
-/// unique on the screen.
+/// unique on the screen. `enabled` says whether it can be changed at all;
+/// while `busy`, a choice is being saved: the button keeps its focus and
+/// says so, and opens nothing until the save is done.
+///
+/// It's a disclosure: a button that shows a group of buttons, one per
+/// choice, the chosen one marked current. A menu would promise arrow keys
+/// and checked items; this promises only what it does.
+#[expect(
+	clippy::too_many_arguments,
+	reason = "each chooser names its own label, value, choices and state"
+)]
 pub(super) fn choice_menu<T: Clone + Send + Sync + 'static>(
 	id: &str,
 	label: String,
@@ -42,25 +52,30 @@ pub(super) fn choice_menu<T: Clone + Send + Sync + 'static>(
 	choices: Vec<Choice<T>>,
 	open: OpenMenu,
 	enabled: bool,
+	busy: bool,
 	pick: impl Fn(T) + Clone + Send + Sync + 'static,
 ) -> [Element; 2] {
 	let appearance = use_appearance();
 	let menu = format!("{id}-menu");
-	let showing = enabled && open.get().as_deref() == Some(id);
+	let showing = enabled && !busy && open.get().as_deref() == Some(id);
 	let toggle = {
 		let id = id.to_owned();
 		move || {
+			if busy {
+				return;
+			}
 			let showing = open.get_untracked().as_deref() == Some(id.as_str());
 			open.set((!showing).then(|| id.clone()));
 		}
 	};
-	let button = Pressable(label.clone())
+	// Named by what it sets and its value, so the words on it are in its
+	// name and speech input can say them (WCAG 2.5.3).
+	let button = Pressable(format!("{label}: {shown}"))
 		.id(id)
 		.enabled(enabled)
-		.aria_has_popup(HasPopup::Menu)
+		.aria_busy(busy)
 		.aria_expanded(showing)
 		.aria_controls([menu.clone()])
-		.aria_description(shown.clone())
 		.on_press(toggle)
 		.class(appearance.class(Part::SecondaryButton))
 		.child(Text(shown).aria_hidden(true));
@@ -89,6 +104,7 @@ pub(super) fn choice_menu<T: Clone + Send + Sync + 'static>(
 	};
 	let popover = Popover(id, showing)
 		.id(menu)
+		.role(Role::Group)
 		.placement(Placement::BelowStart)
 		.aria_label(label)
 		.on_dismiss(move || open.set(None))
@@ -100,6 +116,10 @@ pub(super) fn choice_menu<T: Clone + Send + Sync + 'static>(
 
 /// A role chooser named `label`, showing `current`, whose menu offers
 /// `roles` and runs `pick` with the one chosen.
+#[expect(
+	clippy::too_many_arguments,
+	reason = "each chooser names its own label, value, choices and state"
+)]
 pub(super) fn role_menu(
 	id: &str,
 	label: String,
@@ -107,6 +127,7 @@ pub(super) fn role_menu(
 	roles: &[RoleInfo],
 	open: OpenMenu,
 	enabled: bool,
+	busy: bool,
 	pick: impl Fn(String) + Clone + Send + Sync + 'static,
 ) -> [Element; 2] {
 	let messages = use_messages();
@@ -126,6 +147,7 @@ pub(super) fn role_menu(
 		choices,
 		open,
 		enabled,
+		busy,
 		pick,
 	)
 }

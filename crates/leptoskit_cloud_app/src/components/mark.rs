@@ -12,11 +12,23 @@ use leptoskit::prelude::*;
 /// data in a 24-unit box; `|` separates strokes. A part that doesn't parse is
 /// left out, which the icon tests rule out for every constant here.
 pub fn icon(path: &str) -> Element {
+	icon_sized(path, "h-[18px] w-[18px]")
+}
+
+/// A small icon that sits inside a line of 13px to 15px text: a state's
+/// check or cross, or a link's arrow. Drawn, like every icon here, so none
+/// falls back to a system font's symbol.
+pub fn glyph(path: &str) -> Element {
+	icon_sized(path, "h-4 w-4")
+}
+
+fn icon_sized(path: &str, size: &str) -> Element {
 	let mut vector = match ViewBox::new(0.0, 0.0, 24.0, 24.0) {
 		Ok(view_box) => Vector(view_box),
-		Err(_) => return View().class("h-[18px] w-[18px] shrink-0"),
+		Err(_) => return View().class(size).class("shrink-0"),
 	}
-	.class("h-[18px] w-[18px] shrink-0")
+	.class(size)
+	.class("shrink-0")
 	.aria_hidden(true);
 
 	for part in path.split('|') {
@@ -51,6 +63,22 @@ pub const ICON_BILLING: &str = "M3 6h18v12H3z|M3 10h18|M7 15h4";
 pub const ICON_PEOPLE: &str = "M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z|M3 20c0-3 3-5 6-5s6 2 6 5|M16 5a3 3 0 0 1 0 6|M18 15c2 1 3 3 3 5";
 /// Operator: the controls of the cloud, three sliders.
 pub const ICON_OPERATOR: &str = "M6 4v16|M12 4v16|M18 4v16|M4 15h4|M10 8h4|M16 13h4";
+/// Good, done, chosen: a tick.
+pub const ICON_CHECK: &str = "M5 12.5l4.5 4.5L19 7";
+/// Bad, failed: a cross.
+pub const ICON_CROSS: &str = "M6 6l12 12|M18 6L6 18";
+/// Needs you: a mark of attention in a circle.
+pub const ICON_ALERT: &str = "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17z|M12 8v5|M12 16.5v.01";
+/// Waiting or quiet: a small ring.
+pub const ICON_DOT: &str = "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z";
+/// A link that stays in the console.
+pub const ICON_ARROW: &str = "M5 12h14|M13 6l6 6-6 6";
+/// A link that leaves it.
+pub const ICON_EXTERNAL: &str = "M7 17L17 7|M9 7h8v8";
+/// A link up, to the page this one belongs to.
+pub const ICON_BACK: &str = "M19 12H5|M11 6l-6 6 6 6";
+/// A note in the margin: a pencil.
+pub const ICON_NOTE: &str = "M4 20l1-5L16 4l4 4L9 19z|M14 6l4 4";
 
 /// Every icon, for the test that checks each one parses.
 #[cfg(test)]
@@ -65,48 +93,24 @@ const ICONS: &[&str] = &[
 	ICON_BILLING,
 	ICON_PEOPLE,
 	ICON_OPERATOR,
+	ICON_CHECK,
+	ICON_CROSS,
+	ICON_ALERT,
+	ICON_DOT,
+	ICON_ARROW,
+	ICON_BACK,
+	ICON_NOTE,
+	ICON_EXTERNAL,
 ];
 
 /// The leptoskit mark: two ember boxes and the mint piece that arrives over
-/// the air, tilted −12°.
+/// the air, tilted −12°. It's the brand's own drawing (`docs/src/assets/
+/// mark.svg`, served as the favicon), gradients and all, in both themes:
+/// the mark never follows the theme (`docs/src/brand.md`).
 pub fn mark(size: f32) -> Element {
-	let unit = size / 28.0;
-	let px = |value: f32| format!("{:.1}px", value * unit);
-	View()
-		.class("relative shrink-0")
-		.class(format!("h-[{}] w-[{}]", px(28.0), px(28.0)))
+	Image(crate::style::FAVICON_PATH)
+		.class(format!("h-[{size:.0}px] w-[{size:.0}px] shrink-0"))
 		.aria_hidden(true)
-		.child(
-			View()
-				.class("absolute rounded-[3px] bg-[var(--cloud-ember)]")
-				.class(format!(
-					"left-0 top-[{}] h-[{}] w-[{}]",
-					px(4.0),
-					px(24.0),
-					px(11.0)
-				)),
-		)
-		.child(
-			View()
-				.class("absolute rounded-[3px] bg-[var(--cloud-ember-warm)]")
-				.class(format!(
-					"left-[{}] top-[{}] h-[{}] w-[{}]",
-					px(14.0),
-					px(17.0),
-					px(11.0),
-					px(11.0)
-				)),
-		)
-		.child(
-			View()
-				.class("absolute rounded-[3px] bg-[var(--cloud-mint)] -rotate-12")
-				.class(format!(
-					"left-[{}] top-0 h-[{}] w-[{}]",
-					px(15.0),
-					px(11.0),
-					px(11.0)
-				)),
-		)
 }
 
 #[cfg(test)]

@@ -344,7 +344,8 @@ impl MembersState {
 			&member.role,
 			roles,
 			self.open,
-			!busy && !roles.is_empty(),
+			!roles.is_empty(),
+			busy,
 			move |role| this.set_role(organization, account, role),
 		);
 
@@ -389,7 +390,8 @@ impl MembersState {
 				&role,
 				&roles,
 				self.open,
-				!sending,
+				true,
+				sending,
 				move |role| this.role.set(Some(role)),
 			);
 			field(

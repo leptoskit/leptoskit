@@ -8,6 +8,7 @@
 pub mod account;
 pub mod billing;
 pub mod device;
+pub mod new_project;
 pub mod environment;
 pub mod invite;
 pub mod join;
@@ -24,7 +25,6 @@ pub mod welcome;
 use leptoskit::native::Role;
 use leptoskit::prelude::*;
 use leptoskit::reactive::spawn_local;
-#[cfg(feature = "ssr")]
 use leptoskit::reactive::use_context;
 use leptoskit_router::Routable as _;
 
@@ -126,11 +126,79 @@ pub fn home(navigation: &Navigation) -> Element {
 /// Any URL the console has no page for, or one the person can't see.
 pub fn not_found() -> Element {
 	respond_with(404);
+
+	// Someone signed in keeps the console around them, with the way back
+	// to their projects and which account they're using: the likeliest
+	// reason for a page they can't see.
+	if let Some(console) = use_context::<Console>()
+		&& let crate::shell::Frame::SignedIn(mut chrome) =
+			crate::shell::Frame::of(&console, &Route::Home)
+	{
+		// The rail keeps the organisation last on screen, without its
+		// project list, which the console only loads on its own pages.
+		chrome.projects = Load::Ready(Vec::new());
+		let navigation = console.navigation();
+		let page = signed_in_not_found(&chrome);
+		return crate::shell::build(
+			&console,
+			&navigation,
+			crate::shell::Frame::SignedIn(chrome),
+			Fragment::new().with(page),
+		);
+	}
+
 	crate::shell::desk(Fragment::new().with(desk_message(
-		"Not here.",
+		"Page not found",
 		"There's no page at this address, or you can't see it.",
 		Some(("Your organisations", "/organizations")),
 	)))
+}
+
+/// Not found, inside the console.
+fn signed_in_not_found(chrome: &crate::shell::Chrome) -> Element {
+	let (email, home) = match &chrome.me {
+		Load::Ready(me) => (
+			me.email.clone(),
+			chrome.organization.as_ref().or_else(|| first_organization(me)).map(|organization| {
+				(
+					format!("Projects in {} →", organization.name),
+					format!("/{}", organization.slug),
+				)
+			}),
+		),
+		_ => (None, None),
+	};
+	let reason = match email {
+		Some(email) => format!(
+			"There's no page at this address, or you can't see it as {email}. Another account \
+			 may see it."
+		),
+		None => "There's no page at this address, or you can't see it.".to_owned(),
+	};
+
+	View()
+		.class("flex-col items-start gap-3")
+		.class(style::PAGE_NARROW)
+		.test_id("not-found")
+		.child(empty_mark(crate::components::ICON_SEARCH))
+		.child(Heading(1, "Page not found").class(style::PAGE_TITLE))
+		.child(Text(reason).class(style::SECONDARY))
+		.child(
+			View()
+				.class("flex-row flex-wrap gap-x-6")
+				.children(home.map(|(words, href)| link(words, href)))
+				.child(link("Your organisations →", "/organizations")),
+		)
+}
+
+/// The drawn mark an empty or missing page opens with: its icon on the
+/// well, in quiet ink, so the page reads as composed rather than blank.
+pub(crate) fn empty_mark(path: &str) -> Element {
+	View()
+		.class("h-12 w-12 shrink-0 items-center justify-center rounded-xl")
+		.class("bg-[var(--cloud-sunken)] text-[var(--cloud-ink-2)]")
+		.aria_hidden(true)
+		.child(crate::components::icon(path))
 }
 
 /// A short sheet with a heading, a sentence, and a way on.
@@ -150,7 +218,7 @@ pub fn desk_message(heading: &str, sentence: &str, next: Option<(&str, &str)>) -
 pub fn masthead() -> Element {
 	View()
 		.class("flex-row items-center gap-2")
-		.child(mark(20.0))
+		.child(mark(28.0))
 		.child(Text("LeptosKit Cloud").class(style::WORDMARK))
 }
 
@@ -158,7 +226,7 @@ pub fn masthead() -> Element {
 /// sheet offers to sign in and come back.
 pub fn signed_out(next: &str) -> Element {
 	sheet([
-		Heading(1, "You've been signed out.").class(style::DISPLAY),
+		Heading(1, "You've been signed out").class(style::DISPLAY),
 		Text("Sign in and we'll bring you back here.").class(style::SECONDARY),
 		link_button(Kind::Primary, "Sign in", sign_in_href(next)),
 	])
@@ -181,7 +249,10 @@ pub fn loading(label: &str, shapes: &[&str]) -> Element {
 pub fn load_failed(what: &str, error: &str, retry: impl Fn() + Send + Sync + 'static) -> Element {
 	View()
 		.class("flex-col items-start gap-3")
-		.child(problem(format!("We couldn't load {what}: {error}.")))
+		.child(problem(format!(
+			"We couldn't load {what}. {}",
+			crate::console::plain_sentence(error)
+		)))
 		.child(button(Kind::Secondary, "Try again", None, retry))
 }
 
@@ -191,6 +262,168 @@ pub fn session_failed(console: Console, error: &str) -> Element {
 	load_failed("your session", error, move || {
 		drop(session.refetch());
 	})
+}
+
+/// `command` with the flags that point it at the project the page is
+/// about, and at `environment` unless that's production, on this cloud: it
+/// runs as printed from any folder.
+pub(crate) fn command_here(
+	console: &Console,
+	environment: Option<&leptoskit_cloud::projects::EnvironmentSummary>,
+	command: &str,
+) -> String {
+	let navigation = console.navigation();
+	let route = leptoskit::reactive::untrack(|| navigation.current());
+	let (organization, project) =
+		crate::console::project_in(&route).unwrap_or(("<organisation>", "<project>"));
+	let host = console.host();
+
+	crate::commands::Scope {
+		host: &host,
+		organization: Some(organization),
+		project: Some(project),
+		environment: environment.and_then(named),
+	}
+	.command(command)
+}
+
+/// A card of things done from a terminal: what each does, then the commands
+/// that do it, one copyable line each, and the guide's list of them all.
+pub(crate) fn terminal_card(
+	console: &Console,
+	id: &str,
+	sentence: &str,
+	rows: Vec<TerminalRow>,
+) -> Element {
+	let copied = console.copied;
+
+	View()
+		.class(style::CARD)
+		.role(Role::Region)
+		.accessibility_label("From your terminal")
+		.test_id(id)
+		.child(Heading(2, "From your terminal").class(style::CARD_TITLE))
+		.child(Text(sentence.to_owned()).class(style::SECONDARY))
+		.child(
+			View()
+				.class("flex-col gap-4")
+				.role(Role::List)
+				.accessibility_label("Commands")
+				.children(rows.into_iter().map(move |row| {
+					View()
+						.class("flex-col gap-2")
+						.role(Role::ListItem)
+						.child(Text(row.what).class(style::BODY))
+						.children(row.commands.into_iter().map(move |command| {
+							crate::components::CommandLine { command }.build(copied)
+						}))
+						.children(row.link.map(|(label, href)| link(label, href)))
+				})),
+		)
+		.child(link("Every command ↗", crate::CLI_DOCS_URL))
+}
+
+/// One thing to do from the terminal: what it does, its commands, and a
+/// link where a command alone won't do it.
+pub(crate) struct TerminalRow {
+	pub what: String,
+	pub commands: Vec<String>,
+	pub link: Option<(String, String)>,
+}
+
+impl TerminalRow {
+	/// What it does, and its commands.
+	pub(crate) fn new(what: impl Into<String>, commands: Vec<String>) -> Self {
+		Self {
+			what: what.into(),
+			commands,
+			link: None,
+		}
+	}
+}
+
+/// How to change an environment's scale, within the limits of the plan
+/// `organization` is on: the example never asks for more than the plan
+/// allows. On a plan that allows one size and one copy there's nothing to
+/// change, so the row says what the plan runs and leads to Billing.
+/// `command` scopes the example; `whose` is whose scale it is, "its" or
+/// "an environment's".
+pub(crate) fn scale_row(
+	console: &Console,
+	organization: &str,
+	environment: &str,
+	whose: &str,
+	command: impl Fn(&str) -> String,
+) -> TerminalRow {
+	use leptoskit_cloud::size::Size;
+
+	let plan = console
+		.whoami
+		.data()
+		.and_then(|me| {
+			me.organizations
+				.into_iter()
+				.find(|org| org.slug == organization)
+				.map(|org| org.plan)
+		})
+		.and_then(|plan| {
+			console
+				.billing
+				.plans
+				.data()?
+				.plans
+				.into_iter()
+				.find(|offered| offered.id == plan)
+		});
+	let Some(plan) = plan else {
+		return TerminalRow::new(
+			format!("Change {whose} scale: sizes run xs to xl"),
+			vec![command(&format!(
+				"lk cloud env update {environment} --size m --min 1 --max 3"
+			))],
+		);
+	};
+	let limits = plan.limits;
+	let largest = limits.max_size.unwrap_or(Size::Xl);
+	let most = limits.max_replicas.unwrap_or(3).min(3);
+
+	if largest == Size::Xs && most <= 1 {
+		return TerminalRow {
+			what: format!(
+				"The {} plan runs one xs copy{}. A paid plan runs larger and more.",
+				plan.name,
+				if limits.require_sleep {
+					" that sleeps when idle"
+				} else {
+					""
+				}
+			),
+			commands: Vec::new(),
+			link: Some((
+				"Plans →".to_owned(),
+				format!("/{organization}/settings/billing"),
+			)),
+		};
+	}
+
+	let size = largest.min(Size::M);
+	let least = u32::from(!limits.require_sleep);
+	TerminalRow::new(
+		format!("Change {whose} scale: on {}, sizes run xs to {largest}", plan.name),
+		vec![command(&format!(
+			"lk cloud env update {environment} --size {size} --min {least} --max {most}"
+		))],
+	)
+}
+
+/// The environment's name as `--environment` takes it, or `None` for
+/// production, which `lk` acts on by default.
+pub(crate) fn named(environment: &leptoskit_cloud::projects::EnvironmentSummary) -> Option<&str> {
+	match environment.kind {
+		leptoskit_cloud::projects::EnvironmentKind::Production => None,
+		leptoskit_cloud::projects::EnvironmentKind::Staging
+		| leptoskit_cloud::projects::EnvironmentKind::Preview => Some(environment.name.as_str()),
+	}
 }
 
 /// `10000` as `10,000`.

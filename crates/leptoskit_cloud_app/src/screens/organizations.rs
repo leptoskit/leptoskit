@@ -2,6 +2,7 @@
 //! inline form to make another (`docs/agents/cloud-design.md` §14.1).
 
 use leptoskit::native::Role;
+use leptoskit::native::Capitalize;
 use leptoskit::prelude::*;
 use leptoskit::query::MutateCallbacks;
 use leptoskit_cloud::access::RESERVED_ORGANIZATION_SLUGS;
@@ -13,6 +14,7 @@ use leptoskit_cloud::slug::Slug;
 use crate::components::Kind;
 use crate::components::button;
 use crate::components::field;
+use crate::components::field_while_typing;
 use crate::components::focus_ring;
 use crate::components::plain_button;
 use crate::components::problem;
@@ -123,7 +125,7 @@ impl OrganizationsPage {
 				slug_problem,
 				creating: new.create.is_pending(),
 				problem: new.create.error().map(|error| {
-					format!("The organisation wasn't created: {}.", rpc_problem(&error))
+					format!("The organisation wasn't created. {}", rpc_problem(&error))
 				}),
 			}
 		});
@@ -148,15 +150,15 @@ pub fn view(console: &Console, navigation: &Navigation, page: &OrganizationsPage
 	let header = View()
 		.class("flex-row flex-wrap items-center gap-3")
 		.child(
-			Heading(1, "Organisations")
+			Heading(1, "Your organisations")
 				.class(style::PAGE_TITLE)
-				.class("flex-1"),
+				.class("grow"),
 		)
 		.children(page.form.is_none().then(|| {
 			focus_ring(
 				console.focus,
 				"organizations-create",
-				button(Kind::Secondary, "Create an organisation", None, move || {
+				button(Kind::Primary, "Create an organisation", None, move || {
 					new.create.reset();
 					new.open.set(true);
 				}),
@@ -182,7 +184,8 @@ pub fn view(console: &Console, navigation: &Navigation, page: &OrganizationsPage
 	};
 
 	View()
-		.class("flex-col gap-6 w-full max-w-[720px]")
+		.class("flex-col gap-6")
+		.class(style::PAGE_NARROW)
 		.test_id("organizations")
 		.child(header)
 		.children(
@@ -218,8 +221,13 @@ fn row(console: &Console, organization: &OrganizationSummary) -> Element {
 					&format!("organization-{}", organization.slug),
 					Pressable(format!("{}: projects", organization.name))
 						.href(href)
-						.class("min-h-11 flex-row items-center cursor-pointer")
-						.child(Text(organization.name.clone()).class(style::CARD_TITLE)),
+						.class("min-h-11 flex-col justify-center gap-px cursor-pointer active:opacity-70")
+						.child(Text(organization.name.clone()).class(style::CARD_TITLE))
+						.child(
+							View()
+								.class(style::LINK_LINE)
+								.aria_hidden(true),
+						),
 				))
 				.child(
 					Text(format!("/{}", organization.slug))
@@ -254,26 +262,38 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 			.value(form.name.clone())
 			.placeholder("Acme")
 			.autocomplete("organization")
-			.focused(true)
 			.on_change(move |text: &str| new.name.set(text.to_owned())),
 	);
 	let slug = focus_events(
 		TextInput()
 			.value(form.slug.clone())
 			.placeholder("acme")
+			.class(style::MONO)
 			.autocomplete("off")
+			.capitalize(Capitalize::None)
+			.autocorrect(false)
 			.on_change(move |text: &str| {
 				new.slug
 					.set((!text.is_empty()).then(|| text.trim().to_lowercase()));
 			}),
 	);
+	// Create is always pressable; pressed with something missing, the
+	// fields say what.
 	let ready =
 		!form.name.trim().is_empty() && form.slug_problem.is_none() && !form.slug.is_empty();
+	let name_problem =
+		(new.tried.get() && form.name.trim().is_empty()).then(|| "Give it a name.".to_owned());
 	let create = {
 		let navigation = navigation.clone();
 		let slug = form.slug.clone();
 		let name = form.name.trim().to_owned();
 		move || {
+			if !ready {
+				new.tried.set(true);
+				return;
+			}
+
+			new.tried.set(false);
 			let to = format!("/{slug}");
 			let navigation = navigation.clone();
 			new.create.mutate_with(
@@ -293,26 +313,22 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 			);
 		}
 	};
-	let mut create_button = plain_button(
+	let create_button = plain_button(
 		Kind::Primary,
 		"Create organisation",
 		form.creating.then_some("Creating…"),
 		create,
 	);
 
-	if !ready {
-		create_button = create_button.enabled(false);
-	}
-
 	View()
 		.class(style::CARD)
 		.role(Role::Form)
 		.accessibility_label("New organisation")
 		.child(Heading(2, "New organisation").class(style::CARD_TITLE))
-		.child(field("organization-name", "Name", name, None))
-		.child(field(
+		.child(field("organization-name", "Name", name, name_problem.as_deref()))
+		.child(field_while_typing(
 			"organization-slug",
-			"Slug: the address of its projects",
+			"Slug: its address in the console and on the command line",
 			slug,
 			form.slug_problem.as_deref(),
 		))

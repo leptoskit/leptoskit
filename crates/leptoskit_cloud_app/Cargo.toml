@@ -58,8 +58,9 @@ leptoskit_plugin_clipboard = { workspace = true, optional = true }
 # The device's light or dark setting, and the appearance the browser keeps.
 leptoskit_use = { workspace = true, optional = true, features = ["local-storage", "web"] }
 wasm-bindgen = { workspace = true, optional = true }
-# The address bar's host, and a full reload after signing out.
-web-sys = { workspace = true, optional = true, features = ["Location", "Window"] }
+# The address bar's host, a full reload after signing out, the document's
+# title as the route changes, and focus on the new page's heading.
+web-sys = { workspace = true, optional = true, features = ["Document", "Element", "HtmlElement", "Location", "Window"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 http-body-util = { workspace = true }

@@ -177,7 +177,8 @@ impl PolicyState {
 			messages.policy_sso(policy.require_sso, &provider),
 			choices,
 			self.open,
-			!self.save.is_pending(),
+			true,
+			self.save.is_pending(),
 			move |required| {
 				this.send(
 					organization,
@@ -198,9 +199,13 @@ impl PolicyState {
 			messages.policy_sso_label(),
 			View()
 				.class(appearance.class(Part::Field))
-				.child(chooser)
+				.child(chooser.aria_described_by(["lk-policy-sso-hint".to_owned()]))
 				.child(menu)
-				.child(Text(hint).class(appearance.class(Part::Hint))),
+				.child(
+					Text(hint)
+						.id("lk-policy-sso-hint")
+						.class(appearance.class(Part::Hint)),
+				),
 		))
 	}
 
@@ -228,7 +233,8 @@ impl PolicyState {
 			messages.policy_second_step(policy.require_second_step),
 			choices,
 			self.open,
-			!self.save.is_pending(),
+			true,
+			self.save.is_pending(),
 			move |required| {
 				this.send(
 					organization,
@@ -244,10 +250,12 @@ impl PolicyState {
 			messages.policy_second_step_label(),
 			View()
 				.class(appearance.class(Part::Field))
-				.child(chooser)
+				.child(chooser.aria_described_by(["lk-policy-second-step-hint".to_owned()]))
 				.child(menu)
 				.child(
-					Text(messages.policy_second_step_hint()).class(appearance.class(Part::Hint)),
+					Text(messages.policy_second_step_hint())
+						.id("lk-policy-second-step-hint")
+						.class(appearance.class(Part::Hint)),
 				),
 		)
 	}
@@ -282,7 +290,8 @@ impl PolicyState {
 			messages.policy_hours(policy.session_hours),
 			choices,
 			self.open,
-			!self.save.is_pending(),
+			true,
+			self.save.is_pending(),
 			move |hours| {
 				this.send(
 					organization,
@@ -298,9 +307,13 @@ impl PolicyState {
 			messages.policy_hours_label(),
 			View()
 				.class(appearance.class(Part::Field))
-				.child(chooser)
+				.child(chooser.aria_described_by(["lk-policy-hours-hint".to_owned()]))
 				.child(menu)
-				.child(Text(messages.policy_hours_hint()).class(appearance.class(Part::Hint))),
+				.child(
+					Text(messages.policy_hours_hint())
+						.id("lk-policy-hours-hint")
+						.class(appearance.class(Part::Hint)),
+				),
 		)
 	}
 

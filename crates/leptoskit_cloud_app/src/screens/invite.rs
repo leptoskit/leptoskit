@@ -8,6 +8,7 @@
 //! sheet says since when, and an invite code still lets them in.
 
 use leptoskit::db::Timestamp;
+use leptoskit::native::Capitalize;
 use leptoskit::prelude::*;
 use leptoskit::query::MutateCallbacks;
 use leptoskit::reactive::spawn_local;
@@ -36,7 +37,7 @@ use crate::console::Console;
 use crate::console::Load;
 use crate::console::Who;
 use crate::console::first_organization;
-use crate::console::rpc_problem;
+use crate::console::rpc_message;
 use crate::data::plan_name;
 use crate::routes::Invitations;
 use crate::routes::Navigation;
@@ -87,7 +88,7 @@ pub fn join_problem(error: &FnError) -> String {
 			"We couldn't reach the server. Check your connection and try again.".to_owned()
 		}
 		other => {
-			let message = rpc_problem(other);
+			let message = rpc_message(other);
 			if message.starts_with("email_required:") {
 				"Your account has no verified email address, and that's where we'd tell you you're \
 				 in. Sign in with an email code first."
@@ -137,7 +138,7 @@ pub fn invite_problem(error: &FnError) -> String {
 			"We couldn't reach the server. Check your connection and try again.".to_owned()
 		}
 		other => {
-			let message = rpc_problem(other);
+			let message = rpc_message(other);
 			if message.starts_with("invite_invalid:") {
 				"That invite code is invalid, already used, revoked, or expired. Check the code \
 				 and try again."
@@ -175,7 +176,7 @@ impl InviteSheet {
 		let redeem_error = flow.redeem.error();
 		let plan_note = redeem_error
 			.as_ref()
-			.map(rpc_problem)
+			.map(rpc_message)
 			.filter(|message| message.starts_with("plan_not_applied:"))
 			.map(|message| plan_not_applied(&message));
 		let action_problem = redeem_error
@@ -308,6 +309,10 @@ pub fn view(console: &Console, navigation: &Navigation, state: &InviteSheet) -> 
 				return;
 			}
 
+			if flow.redeem.is_pending() {
+				return;
+			}
+
 			flow.problem.set(None);
 			let navigation = navigation.clone();
 			flow.redeem.mutate_with(
@@ -399,7 +404,7 @@ fn waiting(
 		masthead(),
 		View()
 			.class("flex-col gap-3")
-			.child(Heading(1, "You're on the waitlist.").class(style::DISPLAY))
+			.child(Heading(1, "You're on the waitlist").class(style::DISPLAY))
 			.child(Text(sentence).class(style::SECONDARY))
 			.child(
 				Stamp {
@@ -438,12 +443,12 @@ fn open(
 	let intro = match &state.email {
 		Some(email) => {
 			format!(
-				"This cloud is invite-only. Signed in as {email} — enter your invite code to \
-				 create your workspace."
+				"This cloud is invite-only. You're signed in as {email}: enter your invite \
+				 code to start using it."
 			)
 		}
 		None => {
-			"This cloud is invite-only. Enter your invite code to create your workspace.".to_owned()
+			"This cloud is invite-only. Enter your invite code to start using it.".to_owned()
 		}
 	};
 
@@ -451,16 +456,25 @@ fn open(
 		masthead(),
 		View()
 			.class("flex-col gap-2")
-			.child(Heading(1, "Enter your invite code.").class(style::DISPLAY))
+			.child(Heading(1, "Enter your invite code").class(style::DISPLAY))
 			.child(Text(intro).class(style::SECONDARY)),
 		field,
 		redeem,
 		View()
 			.class("flex-col gap-2 w-full")
-			.child(Text("Or redeem from your terminal:").class(style::SECONDARY))
+			.child(
+				Text("Or redeem it from your terminal, signed in as the same account:")
+					.class(style::SECONDARY),
+			)
 			.child(
 				CommandBlock {
-					commands: vec!["lk cloud invite redeem <code>".to_owned()],
+					commands: vec![
+						crate::commands::login(&console.host()),
+						format!(
+							"lk cloud invite redeem <code>{}",
+							crate::commands::url_flag(&console.host())
+						),
+					],
 				}
 				.build(console.copied),
 			),
@@ -504,7 +518,9 @@ fn invite_field(
 		.value(state.code.clone())
 		.placeholder("lki_…")
 		.autocomplete("off")
-		.enabled(!state.redeeming)
+		.read_only(state.redeeming)
+		.capitalize(Capitalize::None)
+		.autocorrect(false)
 		.class(if state.problem.is_some() {
 			style::INPUT_ERROR
 		} else {

@@ -34,7 +34,16 @@ pub const OUTPUT_NAME: &str = "leptoskit_cloud_app";
 
 const MONO: &[u8] = include_bytes!("../../assets/fonts/SkribbleMonoPlayful-Latin.woff2");
 const HAND: &[u8] = include_bytes!("../../assets/fonts/SkribbleNotoSketch-Latin.woff2");
-const FAVICON: &[u8] = include_bytes!("../../assets/favicon.svg");
+/// The full faces, for every character past the Latin cut: names such as
+/// "Zoë", the pound and euro signs, minus signs. Fetched only when a page
+/// has one (`style::fonts_css`'s `unicode-range`).
+const MONO_FULL: &[u8] =
+	include_bytes!("../../../../docs/src/assets/fonts/skribble/SkribbleMonoPlayful-Regular.woff2");
+const HAND_FULL: &[u8] =
+	include_bytes!("../../../../docs/src/assets/fonts/skribble/SkribbleNotoSketch-Regular.woff2");
+/// The brand's own mark, read from the brand's file so the console's can't
+/// drift from it.
+const FAVICON: &[u8] = include_bytes!("../../../../docs/src/assets/mark.svg");
 
 /// The SSR shell options the console renders with.
 #[must_use]
@@ -78,6 +87,14 @@ pub fn routes(site: Option<PathBuf>) -> Router {
 		.route(
 			&format!("{}/{}", style::FONT_PATH, style::SKETCH_FONT),
 			get(|| async { font(HAND) }),
+		)
+		.route(
+			&format!("{}/{}", style::FONT_PATH, style::MONO_FONT_FULL),
+			get(|| async { font(MONO_FULL) }),
+		)
+		.route(
+			&format!("{}/{}", style::FONT_PATH, style::SKETCH_FONT_FULL),
+			get(|| async { font(HAND_FULL) }),
 		);
 
 	if let Some(site) = site {

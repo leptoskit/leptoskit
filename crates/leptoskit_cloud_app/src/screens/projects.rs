@@ -11,8 +11,11 @@ use leptoskit::prelude::*;
 use leptoskit_cloud::account::OrganizationSummary;
 use leptoskit_cloud::projects::ProjectSummary;
 
+use crate::components::CommandBlock;
 use crate::components::Kind;
 use crate::components::TurnCard;
+use crate::components::fact;
+use crate::components::fact_code;
 use crate::components::focus_ring;
 use crate::components::link_button;
 use crate::components::sheet;
@@ -110,7 +113,7 @@ pub fn view(console: &Console, _navigation: &Navigation, page: &ProjectsPage) ->
 				View()
 					.class("flex-col items-start gap-3")
 					.test_id("organization-not-found")
-					.child(Heading(1, "Not here.").class(style::PAGE_TITLE))
+					.child(Heading(1, "Page not found").class(style::PAGE_TITLE))
 					.child(
 						Text(format!(
 							"There's no organisation at {slug}, or you can't see it."
@@ -150,16 +153,13 @@ pub fn view(console: &Console, _navigation: &Navigation, page: &ProjectsPage) ->
 				vec![
 					header(&console, Some(organization)),
 					View()
-						.class("grid grid-cols-1 lg:grid-cols-2 gap-4")
+						.class("grid grid-cols-1 xl:grid-cols-2 gap-4")
 						.role(Role::List)
 						.accessibility_label("Projects")
 						.children(projects.iter().enumerate().map(|(index, project)| {
-							View().role(Role::ListItem).child(card(
-								&console,
-								organization,
-								project,
-								index,
-							))
+							View().role(Role::ListItem).child(
+								card(&console, organization, project, index).class("flex-1"),
+							)
 						})),
 				]
 			}
@@ -174,12 +174,21 @@ pub fn view(console: &Console, _navigation: &Navigation, page: &ProjectsPage) ->
 
 fn header(console: &Console, organization: Option<&OrganizationSummary>) -> Element {
 	let console = *console;
+	// A phone has no rail: someone in more than one organisation switches
+	// from here.
+	let several = matches!(console.me(), Load::Ready(me) if me.organizations.len() > 1);
+
 	View()
 		.class("flex-row flex-wrap items-center gap-3")
 		.child(
-			Heading(1, "Projects")
-				.class(style::PAGE_TITLE)
-				.class("flex-1"),
+			View()
+				.class("grow flex-col items-start")
+				.child(Heading(1, "Projects").class(style::PAGE_TITLE))
+				.children(several.then(|| {
+					View()
+						.class("flex md:hidden")
+						.child(crate::components::link("Your organisations →", "/organizations"))
+				})),
 		)
 		.children(organization.map(|organization| {
 			focus_ring(
@@ -205,25 +214,26 @@ fn card(
 		Text(format!("{}/{}", organization.slug, project.slug))
 			.class(style::CODE)
 			.class("text-[var(--cloud-ink-2)]"),
-		Text(format!(
-			"Region {} · since {}",
-			project.region,
-			date(&project.created_at)
-		))
-		.class(style::MUTED),
+		super::project::region_line(&project.region, &project.created_at),
 	];
 	let back = vec![
-		fact("Slug", &project.slug),
-		fact("Region", &project.region),
+		fact_code("Slug", &project.slug),
+		fact_code("Region", &project.region),
 		fact("Created", &date(&project.created_at)),
-		fact("ID", &project.id.to_string()),
+		fact_code("ID", &project.id.to_string()),
 	];
 
 	TurnCard {
 		id: format!("project-{}", project.slug),
 		title: project.name.clone(),
 		href: Some(format!("/{}/{}", organization.slug, project.slug)),
-		source: "projects::projects".to_owned(),
+		source: crate::commands::Scope {
+			host: &console.host(),
+			organization: Some(&organization.slug),
+			project: Some(&project.slug),
+			environment: None,
+		}
+		.command("lk cloud project show"),
 		index,
 		front,
 		back,
@@ -231,72 +241,42 @@ fn card(
 	.build(console.turned)
 }
 
-/// A label and its value, on the back of a card.
-pub(crate) fn fact(label: &str, value: &str) -> Element {
-	View()
-		.class("flex-row flex-wrap items-center gap-2")
-		.child(Text(label).class(style::UNDERSIDE_LABEL).class("w-16"))
-		.child(
-			Text(value.to_owned())
-				.class(style::UNDERSIDE_TEXT)
-				.class(style::MONO),
-		)
-}
-
-/// No projects yet: a sheet with the three ways in.
+/// No projects yet: a sheet with the one way in, New project, and how to
+/// make an app first for someone who has none.
 fn empty(console: &Console, organization: &OrganizationSummary, plan: &PlanTerms) -> Element {
 	let console = *console;
 	let org = &organization.slug;
-	let ways = [
-		(
-			"From your terminal",
-			"For an app you already have.",
-			format!("/{org}/new?path=terminal"),
-		),
-		(
-			"A starter, in one press",
-			"No code yet? Ship one of ours and change it later.",
-			format!("/{org}/new?path=starter"),
-		),
-		(
-			"From GitHub",
-			"Ship a repository you already have on GitHub.",
-			format!("/{org}/new?path=github"),
-		),
-	];
 	let mut lines = vec![
-		Heading(1, "Ship your first app").class(style::DISPLAY),
-		Text("Three ways in. Each ends the same way: a signed release sheet and a live URL.")
-			.class(style::SECONDARY),
+		Heading(1, "No projects yet").class(style::DISPLAY),
+		Text(
+			"A project is one app here: its environments, its deployments and what they cost. \
+			 Ship one from your terminal, or make an empty one to ship to later.",
+		)
+		.class(style::SECONDARY),
+		focus_ring(
+			console.focus,
+			"projects-new",
+			link_button(Kind::Primary, "New project", format!("/{org}/new")),
+		),
 		View()
-			.class("flex-col gap-2")
-			.role(Role::List)
-			.accessibility_label("Ways to ship")
-			.children(
-				ways.into_iter()
-					.enumerate()
-					.map(|(index, (title, detail, href))| {
-						View().role(Role::ListItem).child(
-							focus_ring(
-								console.focus,
-								&format!("projects-way-{index}"),
-								Pressable(title)
-									.href(href)
-									.class(
-										"min-h-11 flex-row items-center gap-3 rounded-lg px-3 \
-										 py-2 hover:bg-[var(--cloud-sunken)] cursor-pointer",
-									)
-									.child(
-										View()
-											.class("flex-1 flex-col")
-											.child(Text(title).class(style::CARD_TITLE))
-											.child(Text(detail).class(style::SECONDARY)),
-									)
-									.child(Text("→").class(style::SECONDARY).aria_hidden(true)),
-							)
-							.class("w-full"),
-						)
-					}),
+			.class("flex-col gap-2 w-full")
+			.child(
+				Text("Or from your terminal: make an app, connect your terminal, and launch it.")
+					.class(style::SECONDARY),
+			)
+			.child(
+				CommandBlock {
+					commands: vec![
+						"lk new my-app --cloud".to_owned(),
+						"cd my-app".to_owned(),
+						crate::commands::login(&console.host()),
+						crate::commands::launch(
+							&console.host(),
+							(!organization.personal).then_some(org.as_str()),
+						),
+					],
+				}
+				.build(console.copied),
 			),
 	];
 

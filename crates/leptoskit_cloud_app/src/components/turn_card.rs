@@ -11,8 +11,8 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use leptoskit::prelude::*;
+use leptoskit::reactive::use_context;
 
-use super::Kind;
 use crate::style;
 
 /// How long the arriving face takes to open.
@@ -32,6 +32,9 @@ pub struct Turned {
 	cards: RwSignal<BTreeMap<String, (bool, u64)>>,
 	/// The card whose controls have focus, which `W` turns.
 	focused: RwSignal<Option<String>>,
+	/// Moves focus, once, onto the control of the face that arrives, when
+	/// the card turned from a control that had focus.
+	landing: FocusRequest,
 }
 
 impl Default for Turned {
@@ -48,6 +51,7 @@ impl Turned {
 			all: RwSignal::new((false, 0)),
 			cards: RwSignal::new(BTreeMap::new()),
 			focused: RwSignal::new(None),
+			landing: FocusRequest::new(),
 		}
 	}
 
@@ -83,6 +87,7 @@ impl Turned {
 			cards.insert(id.to_owned(), (back, turns + 1));
 		});
 		self.focused.set(Some(id.to_owned()));
+		self.landing.request();
 	}
 
 	fn is_turned_untracked(&self, id: &str) -> bool {
@@ -102,6 +107,13 @@ impl Turned {
 		}
 	}
 
+	/// Whether a control on one of the cards has focus, which `W` and
+	/// `Shift+W` need.
+	#[must_use]
+	pub fn has_focus(&self) -> bool {
+		self.focused.with_untracked(Option::is_some)
+	}
+
 	/// Turns every card over, as `Shift+W` does.
 	pub fn turn_all(&self) {
 		self.all.update(|(back, turns)| {
@@ -109,6 +121,9 @@ impl Turned {
 			*turns += 1;
 		});
 		self.cards.set(BTreeMap::new());
+		if self.has_focus() {
+			self.landing.request();
+		}
 	}
 
 	/// Turns every card back, as `Esc` does. Says whether any was turned.
@@ -124,6 +139,9 @@ impl Turned {
 				*turns += 1;
 			});
 			self.cards.set(BTreeMap::new());
+			if self.has_focus() {
+				self.landing.request();
+			}
 		}
 
 		any
@@ -132,6 +150,14 @@ impl Turned {
 	/// Notes that a control on card `id` has focus, or that none does.
 	pub fn focus(&self, id: Option<&str>) {
 		self.focused.set(id.map(str::to_owned));
+	}
+
+	/// Notes that a control on card `id` lost focus, so `W` turns nothing
+	/// until a card's control has focus again.
+	pub fn blur(&self, id: &str) {
+		if self.is_focused(id) {
+			self.focused.set(None);
+		}
 	}
 
 	fn is_focused(&self, id: &str) -> bool {
@@ -143,17 +169,21 @@ impl Turned {
 /// The mint tab: the logo's mint piece and `Workings`, naming the card's
 /// source for assistive technology.
 pub fn mint_tab(drawer: &str, source: &str) -> Element {
-	Pressable(format!("Show workings: {source}"))
+	Pressable(format!("Workings: {source}"))
 		.class(style::MINT_TAB)
 		.test_id(format!("workings-tab:{drawer}"))
 		.aria_expanded(false)
 		.child(
 			View()
-				.class(style::MINT_PIECE)
-				.aria_hidden(true)
-				.test_id("mint-piece"),
+				.class(style::MINT_TAB_FACE)
+				.child(
+					View()
+						.class(style::MINT_PIECE)
+						.aria_hidden(true)
+						.test_id("mint-piece"),
+				)
+				.child(Text("Workings")),
 		)
-		.child(Text("Workings"))
 }
 
 /// A card with a front and a back.
@@ -182,9 +212,9 @@ impl TurnCard {
 		let id = self.id.clone();
 		let back = turned.is_turned(&id);
 		let turns = turned.turns(&id);
-		// Focus follows the card that was turned on its own, onto the control
-		// on the face that arrived.
-		let take_focus = turns > 0 && turned.turned_alone(&id) && turned.is_focused(&id);
+		// Focus follows the card whose control had it, onto the control on
+		// the face that arrived, whether it turned alone or with every card.
+		let take_focus = turns > 0 && turned.is_focused(&id);
 		let face = if back {
 			self.back_face(turned, take_focus)
 		} else {
@@ -207,10 +237,11 @@ impl TurnCard {
 			)
 		};
 
+		// The face fills its place, so cards side by side end level.
 		View()
 			.class("relative flex-col")
 			.test_id(format!("card:{id}"))
-			.child(face)
+			.child(face.class("flex-1"))
 	}
 
 	fn front_face(&self, turned: Turned, take_focus: bool) -> Element {
@@ -218,24 +249,34 @@ impl TurnCard {
 		let focus_id = self.id.clone();
 		// Each card's tab names its card, so a screen of cards from one source
 		// doesn't read as a row of identical buttons.
+		let blur_id = self.id.clone();
 		let tab = mint_tab(&self.id, &self.source)
-			.accessibility_label(format!("Show workings for {}: {}", self.title, self.source))
-			.focused(take_focus)
+			.accessibility_label(format!("Workings: {}", self.title))
+			.aria_description("How this card is made, and the command that shows it")
 			.on_press(move || turned.turn(&id))
 			.on(NativeEventSlot::Focus, move |_| {
 				turned.focus(Some(&focus_id));
 				EventOutcome::Unhandled
+			})
+			.on(NativeEventSlot::Blur, move |_| {
+				turned.blur(&blur_id);
+				EventOutcome::Unhandled
 			});
+		let tab = if take_focus {
+			tab.focus_on(turned.landing)
+		} else {
+			tab
+		};
 
 		let title = Heading(2, self.title.clone()).class(style::CARD_TITLE);
 		let title = match &self.href {
 			Some(href) => Pressable(self.title.clone())
 				.href(href.clone())
-				.class("min-h-11 flex-col justify-center gap-px cursor-pointer")
+				.class("min-h-11 -my-2 flex-col justify-center gap-px cursor-pointer active:opacity-70")
 				.child(title)
 				.child(
 					View()
-						.class("h-px w-full rounded-full bg-[var(--cloud-line-strong)]")
+						.class(style::LINK_LINE)
 						.aria_hidden(true),
 				),
 			None => title,
@@ -257,17 +298,31 @@ impl TurnCard {
 		let id = self.id.clone();
 		let focus_id = self.id.clone();
 		let back = Pressable(format!("Turn back: {}", self.title))
-			.class(Kind::Quiet.class_name())
-			.class("text-[#f4efe8] hover:bg-[var(--cloud-underside-line)]")
+			.class(style::MINT_TAB)
 			.aria_expanded(true)
-			.focused(take_focus)
 			.test_id(format!("turn-back:{}", self.id))
 			.on_press(move || turned.turn(&id))
 			.on(NativeEventSlot::Focus, move |_| {
 				turned.focus(Some(&focus_id));
 				EventOutcome::Unhandled
 			})
-			.child(Text("Turn back"));
+			.on(NativeEventSlot::Blur, {
+				let id = self.id.clone();
+				move |_| {
+					turned.blur(&id);
+					EventOutcome::Unhandled
+				}
+			})
+			.child(
+				View()
+					.class(style::UNDERSIDE_TAB_FACE)
+					.child(Text("Turn back")),
+			);
+		let back = if take_focus {
+			back.focus_on(turned.landing)
+		} else {
+			back
+		};
 
 		View()
 			.class(style::UNDERSIDE)
@@ -277,15 +332,85 @@ impl TurnCard {
 					.child(View().class(style::MINT_PIECE).aria_hidden(true))
 					.child(
 						Heading(2, format!("Workings: {}", self.title))
-							.class(style::UNDERSIDE_TITLE),
+							.class(style::UNDERSIDE_TITLE)
+							.class("flex-1 min-w-0"),
 					)
-					.child(View().class("grow"))
 					.child(back),
 			)
 			.child(
-				Text(format!("From {}", self.source))
-					.class("font-[var(--cloud-font-mono)] text-[13px] text-[var(--cloud-mint)]"),
+				Text("What the front is made from, and the command that shows it in a terminal.")
+					.class(style::UNDERSIDE_TEXT),
 			)
+			.child(command_row(&self.source))
 			.children(self.back.iter().cloned())
 	}
+}
+
+/// The back's first fact: the command that shows the front in a terminal,
+/// its label above it so the whole width is the command's, wrapping only
+/// between words, with a Copy.
+fn command_row(command: &str) -> Element {
+	let copy = use_context::<crate::console::Console>().map(|console| {
+		let copied = console.copied;
+		let is_copied = copied.with(|copied| copied.as_deref() == Some(command));
+		[
+			Pressable(if is_copied {
+				"Copied".to_owned()
+			} else {
+				format!("Copy {}", super::command_block::verb(command))
+			})
+			.class(style::UNDERSIDE_COPY)
+			.on_press({
+				let text = command.to_owned();
+				move || super::command_block::copy(&text, copied)
+			})
+			.child(Text(if is_copied { "Copied" } else { "Copy" })),
+			super::command_block::copied_note(is_copied),
+		]
+	});
+
+	// The command in its own well in the ink, as it is on paper.
+	View()
+		.class("flex-col gap-1.5")
+		.child(Text("Command").class(style::UNDERSIDE_LABEL))
+		.child(
+			View()
+				.class(style::UNDERSIDE_COMMAND_LINE)
+				.child(super::command_block::prompt(
+					"self-start text-[var(--cloud-on-underside-2)]",
+				))
+				.child(super::command_block::words_in(
+					command,
+					"text-[var(--cloud-on-underside)]",
+					"text-[var(--cloud-on-underside-2)]",
+				))
+				.children(copy.into_iter().flatten()),
+		)
+}
+
+/// A fact on the back of a card, in words: a date, a state, a list.
+pub fn fact(label: &str, value: &str) -> Element {
+	fact_row(label, "pt-1", Text(value.to_owned()).class(style::UNDERSIDE_TEXT))
+}
+
+/// A fact that is a code, a name or a figure, in mono as the terminal
+/// writes it.
+pub fn fact_code(label: &str, value: &str) -> Element {
+	fact_row(label, "pt-0.5", Text(value.to_owned()).class(style::UNDERSIDE_DATA))
+}
+
+/// A label in a fixed column, so every value on a back starts at one edge,
+/// and the value, which wraps within its own column.
+/// `drop` lowers the label so it sits on the value's first baseline, which
+/// is lower beside words at 15px than beside code at 13px.
+fn fact_row(label: &str, drop: &'static str, value: Element) -> Element {
+	View()
+		.class("flex-row items-start gap-3")
+		.child(
+			Text(label.to_owned())
+				.class(style::UNDERSIDE_LABEL)
+				.class("w-28 shrink-0")
+				.class(drop),
+		)
+		.child(value.class("flex-1 min-w-0"))
 }

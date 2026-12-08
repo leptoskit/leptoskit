@@ -137,7 +137,10 @@ pub fn theme_toggle(console: &Console) -> Element {
 	let button = Pressable(label(showing_dark))
 		.role(Role::Button)
 		.class(style::TARGET)
-		.class("rounded-lg text-[var(--cloud-ink-2)] cursor-pointer hover:bg-[var(--cloud-sunken)]")
+		.class(
+			"rounded-lg text-[var(--cloud-ink-2)] cursor-pointer hover:bg-[var(--cloud-sunken)] \
+			 active:bg-[var(--cloud-sunken)]",
+		)
 		.on_press(move || {
 			let chosen = next(showing_dark);
 			leptoskit::appearance::set(chosen);
@@ -146,7 +149,32 @@ pub fn theme_toggle(console: &Console) -> Element {
 		.child(View().class("flex dark:hidden").child(icon(ICON_SUN)))
 		.child(View().class("hidden dark:flex").child(icon(ICON_MOON)));
 
-	focus_ring(console.focus, "theme-toggle", button)
+	// Centred in the top bar, like the chips and the avatar beside it.
+	View()
+		.class("self-center")
+		.child(focus_ring(console.focus, "theme-toggle", button))
+}
+
+/// The switch with its words, for a page's own list: what it does, beside
+/// the sun or moon.
+pub fn theme_switch(console: &Console) -> Element {
+	let device_dark = use_context::<DeviceDark>().is_some_and(|DeviceDark(dark)| dark.get());
+	let showing_dark = shows_dark(leptoskit::appearance::get(), device_dark);
+
+	let button = Pressable(label(showing_dark))
+		.role(Role::Button)
+		.class(style::BUTTON_SECONDARY)
+		.class("self-start")
+		.on_press(move || {
+			let chosen = next(showing_dark);
+			leptoskit::appearance::set(chosen);
+			remember(chosen);
+		})
+		.child(View().class("flex dark:hidden").child(icon(ICON_SUN)))
+		.child(View().class("hidden dark:flex").child(icon(ICON_MOON)))
+		.child(Text(label(showing_dark)));
+
+	focus_ring(console.focus, "theme-switch", button)
 }
 
 #[cfg(test)]

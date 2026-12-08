@@ -13,6 +13,7 @@ use leptoskit_auth::client::make_email_primary;
 use leptoskit_auth::client::remove_email;
 use leptoskit_db::Id;
 use leptoskit_native::Element;
+use leptoskit_native::Capitalize;
 use leptoskit_native::Keyboard;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::Status;
@@ -229,7 +230,10 @@ impl EmailsState {
 						TextInput()
 							.aria_label(label)
 							.aria_required(true)
-							.keyboard(Keyboard::Number)
+							// Emailed codes have letters: the full keyboard,
+							// in capitals.
+							.capitalize(Capitalize::Characters)
+							.autocorrect(false)
 							.autocomplete("one-time-code")
 							.value(code.get_untracked())
 							.on_change(move |text| code.set(text.to_owned()))

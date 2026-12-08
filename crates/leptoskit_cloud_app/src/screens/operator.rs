@@ -9,6 +9,7 @@ use std::sync::Arc;
 use leptoskit::db::Timestamp;
 use leptoskit::native::Keyboard;
 use leptoskit::native::Role;
+use leptoskit::native::Capitalize;
 use leptoskit::prelude::*;
 use leptoskit::query::MutateCallbacks;
 use leptoskit::query::SuccessArgs;
@@ -35,7 +36,6 @@ use leptoskit_cloud::operator::WaitlistEntrySummary;
 
 use super::account::date;
 use super::thousands;
-use crate::components::CommandBlock;
 use crate::components::ICON_BIN;
 use crate::components::IconTone;
 use crate::components::Kind;
@@ -92,21 +92,26 @@ pub fn view(console: &Console, now: Timestamp) -> Element {
 	};
 
 	View()
-		.class("flex-col gap-6 w-full max-w-[720px]")
+		.class("flex-col gap-6")
+		.class(style::PAGE_NARROW)
 		.test_id("operator")
 		.child(
 			View()
-				.class("flex-row flex-wrap items-center gap-3 w-full")
+				.class("flex-col gap-2 w-full")
 				.child(
-					Heading(1, "Operator")
-						.class(style::PAGE_TITLE)
-						.class("flex-1"),
+					View()
+						.class("flex-row flex-wrap items-center gap-3 w-full")
+						.child(
+							Heading(1, "Operator")
+								.class(style::PAGE_TITLE)
+								.class("grow"),
+						)
+						.child(refresh(console)),
 				)
-				.child(refresh(console)),
-		)
-		.child(
-			Text("Who gets into this cloud while it's invite-only, and on which plan.")
-				.class(style::SECONDARY),
+				.child(
+					Text("Who gets into this cloud while it's invite-only, and on which plan.")
+						.class(style::SECONDARY),
+				),
 		)
 		.child(card(
 			"Invites",
@@ -174,7 +179,7 @@ fn ticked(message: &str) -> Vec<&str> {
 
 /// A refusal's code, such as `subscribed`, and its sentence.
 fn coded(error: &FnError) -> (Option<String>, String) {
-	let message = rpc_problem(error);
+	let message = crate::console::rpc_message(error);
 
 	match message.split_once(": ") {
 		Some((code, sentence))
@@ -483,11 +488,19 @@ fn text_input(
 ) -> Element {
 	let typing = console.typing;
 
+	// Words are written as a sentence; an address or a count isn't.
+	let words = keyboard == Keyboard::Text;
 	TextInput()
 		.value(value.to_owned())
 		.keyboard(keyboard)
 		.autocomplete("off")
-		.enabled(enabled)
+		.capitalize(if words {
+			Capitalize::Sentences
+		} else {
+			Capitalize::None
+		})
+		.autocorrect(words)
+		.read_only(!enabled)
 		.on_change(move |text: &str| change(text))
 		.on_key(move |key| {
 			if key.is("Enter", false, false, false) {
@@ -634,11 +647,16 @@ fn invites(console: &Console, catalogue: &Catalogue, now: Timestamp) -> Vec<Elem
 	if let Load::Ready(mut all) = load {
 		if all.is_empty() {
 			body.push(
-				Text("No invites yet. Issue one above, or from the CLI:").class(style::SECONDARY),
+				Text("No invites yet. Issue one above, or from the command line:").class(style::SECONDARY),
 			);
 			body.push(
-				CommandBlock::one("lk cloud operator invite issue --note \"Beta group\"")
-					.build(console.copied),
+				crate::components::CommandLine {
+					command: format!(
+						"lk cloud operator invite issue --note \"<who it's for>\"{}",
+						crate::commands::url_flag(&console.host())
+					),
+				}
+				.build(console.copied),
 			);
 		} else {
 			all.sort_by_key(|invite| std::cmp::Reverse(invite.created_at));
@@ -700,7 +718,7 @@ fn invite_form(console: &Console, catalogue: &Catalogue) -> Element {
 			submit.clone(),
 		)
 		.max_length(MAX_INVITE_NOTE_LEN)
-		.placeholder("Beta group"),
+		.placeholder("e.g. Beta group"),
 		about(problem.as_ref(), "note"),
 	);
 	let email = field(
@@ -727,10 +745,11 @@ fn invite_form(console: &Console, catalogue: &Catalogue) -> Element {
 			!issuing,
 			change(|form, text| text.clone_into(&mut form.uses)),
 			submit.clone(),
-		),
+		)
+		.class(style::MONO),
 		about(problem.as_ref(), "uses"),
 	)
-	.class("max-w-[240px]");
+	.class("flex-1 min-w-[200px]");
 	let expires = field(
 		"operator-invite-expires",
 		"Days until it expires (optional)",
@@ -742,10 +761,11 @@ fn invite_form(console: &Console, catalogue: &Catalogue) -> Element {
 			change(|form, text| text.clone_into(&mut form.expires)),
 			submit.clone(),
 		)
+		.class(style::MONO)
 		.placeholder("Never"),
 		about(problem.as_ref(), "expires"),
 	)
-	.class("max-w-[240px]");
+	.class("flex-1 min-w-[200px]");
 	let plan = PlanChoice {
 		id: "operator-invite".to_owned(),
 		label: "Plan it grants (optional)".to_owned(),
@@ -1319,6 +1339,8 @@ fn grant_form(console: &Console, catalogue: &Catalogue) -> Element {
 			submit.clone(),
 		)
 		.class(style::MONO)
+		.capitalize(Capitalize::None)
+		.autocorrect(false)
 		.placeholder("acme"),
 		about(problem.as_ref(), "organization"),
 	);
@@ -1375,7 +1397,7 @@ fn grant_form(console: &Console, catalogue: &Catalogue) -> Element {
 			console.focus,
 			"operator-grant",
 			button(
-				Kind::Primary,
+				Kind::Secondary,
 				"Grant plan",
 				granting.then_some("Granting…"),
 				move || submit(),

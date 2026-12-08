@@ -60,8 +60,21 @@ pub fn desk(children: Children) -> Element {
 /// person's own on pages that belong to no organisation.
 #[must_use]
 pub fn current_organization<'a>(route: &Route, me: &'a WhoAmI) -> Option<&'a OrganizationSummary> {
+	match organization_slug(route) {
+		Some(org) => me
+			.organizations
+			.iter()
+			.find(|organization| organization.slug == org),
+		None => first_organization(me),
+	}
+}
+
+/// The organisation `route` is about, by slug, if any.
+#[must_use]
+pub fn organization_slug(route: &Route) -> Option<&str> {
 	match route {
 		Route::Org(crate::routes::Org { org })
+		| Route::OrgNew(crate::routes::OrgNew { org })
 		| Route::OrgBilling(crate::routes::OrgBilling { org })
 		| Route::OrgSettings(crate::routes::OrgSettings { org })
 		| Route::OrgProject(crate::routes::OrgProject { org, .. })
@@ -69,11 +82,8 @@ pub fn current_organization<'a>(route: &Route, me: &'a WhoAmI) -> Option<&'a Org
 		| Route::EnvUsers(crate::routes::EnvUsers { org, .. })
 		| Route::EnvUser(crate::routes::EnvUser { org, .. })
 		| Route::EnvOrganizations(crate::routes::EnvOrganizations { org, .. })
-		| Route::EnvOrganization(crate::routes::EnvOrganization { org, .. }) => me
-			.organizations
-			.iter()
-			.find(|organization| &organization.slug == org),
-		_ => first_organization(me),
+		| Route::EnvOrganization(crate::routes::EnvOrganization { org, .. }) => Some(org),
+		_ => None,
 	}
 }
 
@@ -146,8 +156,19 @@ impl Frame {
 					return Self::NotFound;
 				}
 
+				// A page of no organisation's keeps the one last on screen,
+				// so a tab away and back doesn't switch it.
 				let organization = match &me {
-					Load::Ready(me) => current_organization(route, me).cloned(),
+					Load::Ready(me) => match organization_slug(route) {
+						Some(_) => {
+							let organization = current_organization(route, me).cloned();
+							if let Some(organization) = &organization {
+								console.remember_organization(&organization.slug);
+							}
+							organization
+						}
+						None => crate::console::remembered(me, console.last_organization()).cloned(),
+					},
 					_ => None,
 				};
 				Self::SignedIn(Box::new(Chrome {
@@ -208,9 +229,11 @@ pub fn build(
 fn signed_in(console: &Console, chrome: &Chrome, children: Children) -> Element {
 	let console = *console;
 	let turned = console.turned;
-	let find = console.find;
 	let typing = console.typing;
 
+	// No single-character key acts from just anywhere: the rail's filter is
+	// a Tab stop like any other, and "W" turns a card only from the card's
+	// own control (WCAG 2.1.4).
 	View()
 		.class(style::SHELL)
 		.test_id("console")
@@ -218,11 +241,6 @@ fn signed_in(console: &Console, chrome: &Chrome, children: Children) -> Element 
 			// While someone types in a field, every key is the field's.
 			if typing.get_untracked() {
 				return EventOutcome::Unhandled;
-			}
-
-			if key.is("/", false, false, false) {
-				find.set(true);
-				return EventOutcome::Handled;
 			}
 
 			if key.is("w", false, false, false) || key.is("W", false, false, false) {
@@ -233,7 +251,11 @@ fn signed_in(console: &Console, chrome: &Chrome, children: Children) -> Element 
 				};
 			}
 
-			if key.is("W", false, false, true) || key.is("w", false, false, true) {
+			// Like "W", every card turns only from a card's own control, so
+			// the letter is never taken from the rest of the page.
+			if (key.is("W", false, false, true) || key.is("w", false, false, true))
+				&& turned.has_focus()
+			{
 				turned.turn_all();
 				return EventOutcome::Handled;
 			}
@@ -244,6 +266,14 @@ fn signed_in(console: &Console, chrome: &Chrome, children: Children) -> Element 
 
 			EventOutcome::Unhandled
 		})
+		// The first Tab stop, off screen until it has focus.
+		.child(
+			Pressable("Skip to the page")
+				.class(style::BUTTON_PRIMARY)
+				.test_id("skip-to-page")
+				.on_press(crate::focus::skip_to_page)
+				.child(Text("Skip to the page")),
+		)
 		.child(top_bar(&console, chrome))
 		.child(View().class(style::RULE_ACROSS).aria_hidden(true))
 		.child(
@@ -252,7 +282,7 @@ fn signed_in(console: &Console, chrome: &Chrome, children: Children) -> Element 
 				.child(rail(&console, chrome))
 				.child(
 					View()
-						.class("hidden sm:flex")
+						.class("hidden md:flex")
 						.class(style::RULE_DOWN)
 						.aria_hidden(true),
 				)
@@ -267,7 +297,7 @@ fn signed_in(console: &Console, chrome: &Chrome, children: Children) -> Element 
 		)
 		.child(
 			View()
-				.class("flex sm:hidden")
+				.class("flex md:hidden")
 				.class(style::RULE_ACROSS)
 				.aria_hidden(true),
 		)
@@ -290,7 +320,7 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 		CostMeter {
 			plan: org.plan.clone(),
 			spend: crate::data::Spend::NotAvailable,
-			href: None,
+			href: Some(format!("/{}/settings/billing", org.slug)),
 		}
 		.build()
 	});
@@ -298,38 +328,74 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 		connection: console.connection.get(),
 	}
 	.build();
-	let crumb = organization.map(|org| {
-		Pressable(format!("{}: projects", org.name))
+	// On a project's pages, the project after the organisation, and on an
+	// environment's, its pill: each a link up. On a phone only the deepest
+	// place shows, so the bar never squeezes one name over another.
+	let in_project = organization
+		.and_then(|org| project_in(&chrome.route).filter(|(slug, _)| *slug == org.slug));
+	let in_environment = environment_in(&chrome.route).is_some();
+	// A page about the person or the whole cloud belongs to no
+	// organisation: the bar names the page, and the rail keeps the
+	// organisation last on screen to go back to.
+	let own_page = match chrome.route {
+		Route::Account => Some("Your account"),
+		Route::Organizations => Some("Your organisations"),
+		Route::Operator => Some("Operator"),
+		_ => None,
+	};
+	let crumb = organization.filter(|_| own_page.is_none()).map(|org| {
+		let mut crumb = Pressable(format!("{}: projects", org.name))
 			.href(home.clone())
-			.class("min-h-11 flex-row items-center cursor-pointer shrink")
+			.class("min-h-11 min-w-0 flex-row items-center cursor-pointer shrink active:opacity-70")
+			.class(if in_project.is_some() {
+				"hidden sm:flex"
+			} else {
+				"flex"
+			})
 			.child(
 				Text(org.name.clone())
 					.class(style::CARD_TITLE)
 					.class("truncate"),
-			)
+			);
+
+		if in_project.is_none() && matches!(chrome.route, Route::Org(_)) {
+			crumb = crumb.aria_current(Current::Page);
+		}
+
+		crumb
 	});
-	// On a project's pages, the project after the organisation, and on an
-	// environment's, its pill: each a link up.
-	let project = organization
-		.and_then(|org| project_in(&chrome.route).filter(|(slug, _)| *slug == org.slug))
+	let project = in_project
 		.map(|(org, project)| {
+			let name = match &chrome.projects {
+				Load::Ready(projects) => projects
+					.iter()
+					.find(|summary| summary.slug == project)
+					.map_or_else(|| project.to_owned(), |summary| summary.name.clone()),
+				_ => project.to_owned(),
+			};
+			let mut link = Pressable(format!("{name}: overview"))
+				.href(format!("/{org}/{project}"))
+				.class("min-h-11 min-w-0 flex-row items-center cursor-pointer shrink active:opacity-70")
+				.child(Text(name).class(style::CARD_TITLE).class("truncate"));
+
+			if !in_environment {
+				link = link.aria_current(Current::Page);
+			}
+
 			let mut crumbs = vec![
-				Text("/").class(style::SECONDARY).aria_hidden(true),
-				Pressable(format!("{project}: overview"))
-					.href(format!("/{org}/{project}"))
-					.class("min-h-11 flex-row items-center cursor-pointer shrink")
-					.child(
-						Text(project.to_owned())
-							.class(style::CARD_TITLE)
-							.class("truncate"),
-					),
+				Text("/")
+					.class(style::SECONDARY)
+					.class("hidden sm:flex shrink-0")
+					.aria_hidden(true),
+				link,
 			];
 
 			if let Some((_, _, env)) = environment_in(&chrome.route) {
 				crumbs.push(
 					Pressable(format!("{env}: overview"))
 						.href(format!("/{org}/{project}/{env}"))
-						.class("min-h-11 flex-row items-center cursor-pointer shrink-0")
+						.class("min-h-11 flex-row items-center cursor-pointer shrink-0 active:opacity-70")
+						.aria_current(Current::Location)
 						.child(env_pill(&Environment::named(env))),
 				);
 			}
@@ -349,16 +415,45 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 			Pressable("LeptosKit Cloud: your projects")
 				.href(home)
 				.class(style::TARGET)
-				.child(mark(24.0)),
+				.class("active:opacity-70")
+				.child(mark(30.0)),
 		)
-		.children(crumb)
-		.children(project)
-		.child(View().class("flex-1"))
-		.children(offline)
+		.child({
+			// A trail only when there's one: an empty landmark is noise.
+			let trail = View().class("flex-1 min-w-0 flex-row items-center gap-1 sm:gap-2");
+			if let Some(page) = own_page {
+				trail.child(
+					Text(page)
+						.class(style::CARD_TITLE)
+						.class("truncate")
+						.aria_hidden(true),
+				)
+			} else if crumb.is_some() || !project.is_empty() {
+				trail
+					.role(Role::Navigation)
+					.accessibility_label("Where you are")
+					.children(crumb)
+					.children(project)
+			} else {
+				trail
+			}
+		})
+		.child(offline)
 		.children(shipping)
 		.children(cost.map(|cost| View().class("hidden sm:flex").child(cost)))
-		.child(theme_toggle(console))
-		.child(avatar(email.as_deref(), &chrome.route))
+		.child(
+			View()
+				.class("hidden sm:flex")
+				.child(crate::components::link("Docs ↗", crate::DOCS_URL)),
+		)
+		// Below 768px the tab bar's You is the account, and the account page
+		// has the appearance switch, so the bar keeps its room for the trail.
+		.child(View().class("hidden md:flex").child(theme_toggle(console)))
+		.child(
+			View()
+				.class("hidden md:flex")
+				.child(avatar(email.as_deref(), &chrome.route)),
+		)
 }
 
 /// The account's initial in a circle, to `/account`.
@@ -369,6 +464,7 @@ fn avatar(email: Option<&str>, route: &Route) -> Element {
 	let mut link = Pressable("Your account")
 		.href("/account")
 		.class(style::TARGET)
+		.class("active:opacity-70")
 		.child(
 			View()
 				.class(
@@ -414,8 +510,8 @@ fn rail(console: &Console, chrome: &Chrome) -> Element {
 		rail_item(
 			console.focus,
 			"rail-switch",
-			"Switch organisation",
-			"Switch",
+			"Your organisations",
+			"Your organisations",
 			ICON_SWITCH,
 			"/organizations",
 			chrome.route == Route::Organizations,
@@ -428,7 +524,7 @@ fn rail(console: &Console, chrome: &Chrome) -> Element {
 		.accessibility_label("Console")
 		.child(
 			View()
-				.class("hidden lg:flex flex-row items-center gap-2 px-3 min-h-11")
+				.class("flex-row items-center gap-2 px-3 min-h-11")
 				.child(
 					Text(organization.name.clone())
 						.class(style::CARD_TITLE)
@@ -436,7 +532,6 @@ fn rail(console: &Console, chrome: &Chrome) -> Element {
 				),
 		)
 		.children(switch)
-		.child(filter(console))
 		.child(rail_item(
 			console.focus,
 			"rail-projects",
@@ -446,16 +541,11 @@ fn rail(console: &Console, chrome: &Chrome) -> Element {
 			&projects_href,
 			on_projects,
 		))
-		// The group's label shows only over projects; an organisation with
-		// none has the empty state in the page instead.
+		// The filter sits over the list it filters, and only once there's
+		// a list to filter.
 		.children(
-			(!matches!(&chrome.projects, Load::Ready(projects) if projects.is_empty())).then(
-				|| {
-					View()
-						.class("hidden lg:flex px-3 pt-3")
-						.child(Text("PROJECTS").class(style::GROUP_LABEL).aria_hidden(true))
-				},
-			),
+			matches!(&chrome.projects, Load::Ready(projects) if projects.len() > 3)
+				.then(|| filter(console)),
 		)
 		.child(rail_projects(console, chrome, &organization.slug))
 		.child(rail_item(
@@ -465,8 +555,9 @@ fn rail(console: &Console, chrome: &Chrome) -> Element {
 			"New project",
 			ICON_PLUS,
 			&format!("/{}/new", organization.slug),
-			false,
+			matches!(&chrome.route, Route::OrgNew(route) if route.org == organization.slug),
 		))
+		.child(rail_group("Organisation"))
 		.child(rail_item(
 			console.focus,
 			"rail-billing",
@@ -480,12 +571,29 @@ fn rail(console: &Console, chrome: &Chrome) -> Element {
 			console.focus,
 			"rail-organization",
 			"Organisation settings",
-			"Organisation",
+			"Settings",
 			ICON_PEOPLE,
 			&format!("/{}/settings/organization", organization.slug),
 			matches!(&chrome.route, Route::OrgSettings(route) if route.org == organization.slug),
 		))
-		.children(operator)
+		.children(
+			operator
+				.into_iter()
+				.flat_map(|operator| [rail_group("This cloud"), operator]),
+		)
+}
+
+/// A group's name in the rail, under a rule.
+fn rail_group(name: &str) -> Element {
+	View()
+		.class("flex-col gap-2 pt-3")
+		.aria_hidden(true)
+		.child(View().class(style::RULE_ACROSS))
+		.child(
+			View()
+				.class("px-3 pt-1")
+				.child(Text(name.to_uppercase()).class(style::GROUP_LABEL)),
+		)
 }
 
 /// Whether the person runs the cloud, so the console offers the operator
@@ -511,12 +619,10 @@ fn operator_item(console: &Console, chrome: &Chrome) -> Option<Element> {
 
 fn filter(console: &Console) -> Element {
 	let filter = console.filter;
-	let find = console.find;
 	let typing = console.typing;
 	let input = TextInput()
 		.value(filter.get())
 		.placeholder("Filter")
-		.focused(find.get())
 		.on_change(move |text: &str| filter.set(text.to_owned()))
 		.on(NativeEventSlot::Focus, move |_| {
 			typing.set(true);
@@ -524,13 +630,11 @@ fn filter(console: &Console) -> Element {
 		})
 		.on(NativeEventSlot::Blur, move |_| {
 			typing.set(false);
-			find.set(false);
 			EventOutcome::Unhandled
 		})
 		.on_key(move |key| {
 			if key.is("Escape", false, false, false) {
 				filter.set(String::new());
-				find.set(false);
 				return EventOutcome::Handled;
 			}
 
@@ -538,12 +642,23 @@ fn filter(console: &Console) -> Element {
 		});
 
 	View()
-		.class("hidden lg:flex flex-row items-center gap-2 px-1")
-		.child(icon(ICON_SEARCH))
+		.class("hidden md:flex")
 		.child(
-			crate::components::field("rail-filter", "Filter projects", input, None).class("flex-1"),
+			View()
+				.class(style::INPUT)
+				.class("flex-row items-center gap-2 text-[var(--cloud-ink-3)]")
+				.test_id("rail-filter")
+				.child(icon(ICON_SEARCH))
+				.child(
+					input
+						.id("rail-filter")
+						.aria_label("Filter projects")
+						.class(
+							"flex-1 min-w-0 min-h-11 border border-transparent bg-transparent \
+							 text-[15px] text-[var(--cloud-ink)]",
+						),
+				),
 		)
-		.child(Text("/").class(style::KEY).aria_hidden(true))
 }
 
 fn rail_projects(console: &Console, chrome: &Chrome, organization: &str) -> Element {
@@ -559,9 +674,9 @@ fn rail_projects(console: &Console, chrome: &Chrome, organization: &str) -> Elem
 			&["h-11 w-full", "h-11 w-full"],
 		)),
 		Load::Failed(error) => list.child(
-			Text(format!("✕ Projects didn't load: {error}"))
-				.class(style::FIELD_ERROR)
-				.class("hidden lg:flex px-3"),
+			View()
+				.class("px-3")
+				.child(crate::components::problem(format!("Projects didn't load. {error}"))),
 		),
 		Load::Ready(projects) => {
 			let needle = chrome.filter.trim().to_lowercase();
@@ -580,15 +695,20 @@ fn rail_projects(console: &Console, chrome: &Chrome, organization: &str) -> Elem
 				return View();
 			}
 
-			if shown.is_empty() && !needle.is_empty() {
-				return list.child(
-					Status(format!("No projects match “{}”.", chrome.filter.trim()))
-						.class(style::MUTED)
-						.class("hidden lg:flex px-3"),
-				);
+			// Always there, so a filter that matches nothing is heard.
+			let matches = Status(if shown.is_empty() && !needle.is_empty() {
+				format!("No projects match “{}”.", chrome.filter.trim())
+			} else {
+				String::new()
+			})
+			.class(style::MUTED)
+			.class("px-3");
+
+			if shown.is_empty() {
+				return View().class("flex-col gap-1").child(list).child(matches);
 			}
 
-			list.children(shown.into_iter().map(|project| {
+			let list = list.children(shown.into_iter().map(|project| {
 				let initial: String = project
 					.name
 					.chars()
@@ -609,11 +729,11 @@ fn rail_projects(console: &Console, chrome: &Chrome, organization: &str) -> Elem
 					.child(
 						View()
 							.class(
-								"h-[18px] w-[18px] shrink-0 items-center justify-center \
-								 rounded-[4px] bg-[var(--cloud-sunken)]",
+								"h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border \
+								 border-[var(--cloud-control-line)]",
 							)
 							.aria_hidden(true)
-							.child(Text(initial).class("text-[12px] leading-none")),
+							.child(Text(initial).class("text-[13px] leading-none")),
 					)
 					.child(Text(project.name.clone()).class(style::RAIL_WORDS));
 
@@ -630,7 +750,9 @@ fn rail_projects(console: &Console, chrome: &Chrome, organization: &str) -> Elem
 				View()
 					.role(Role::ListItem)
 					.child(focus_ring(console.focus, &id, item).class("w-full"))
-			}))
+			}));
+
+			View().class("flex-col gap-1").child(list).child(matches)
 		}
 	}
 }
@@ -669,8 +791,7 @@ fn tab_bar(chrome: &Chrome) -> Element {
 	let on_apps = matches!(
 		chrome.route,
 		Route::Org(_)
-			| Route::OrgBilling(_)
-			| Route::OrgSettings(_)
+			| Route::OrgNew(_)
 			| Route::OrgProject(_)
 			| Route::OrgProjectEnv(_)
 			| Route::EnvUsers(_)
@@ -678,37 +799,54 @@ fn tab_bar(chrome: &Chrome) -> Element {
 			| Route::EnvOrganizations(_)
 			| Route::EnvOrganization(_)
 	);
-	let on_you = matches!(chrome.route, Route::Account | Route::Organizations);
+	let on_you = matches!(
+		chrome.route,
+		Route::Account | Route::Organizations | Route::Operator
+	);
+	let organization = chrome.organization.as_ref();
 
 	View()
 		.class(style::TAB_BAR)
 		.role(Role::Navigation)
 		.accessibility_label("Sections")
-		.child(tab("Apps", ICON_APPS, &apps, on_apps))
-		.children(runs_the_cloud(chrome).then(|| {
+		.child(tab("Projects", "Projects", ICON_APPS, &apps, on_apps))
+		.children(organization.map(|org| {
 			tab(
-				"Operator",
-				ICON_OPERATOR,
-				"/operator",
-				chrome.route == Route::Operator,
+				"Billing",
+				"Billing",
+				ICON_BILLING,
+				&format!("/{}/settings/billing", org.slug),
+				matches!(&chrome.route, Route::OrgBilling(_)),
 			)
 		}))
-		.child(tab("You", ICON_ACCOUNT, "/account", on_you))
+		.children(organization.map(|org| {
+			// "Organisation", so it isn't read as the person's own settings,
+			// which are under You.
+			tab(
+				"Organisation",
+				"Organisation settings",
+				ICON_PEOPLE,
+				&format!("/{}/settings/organization", org.slug),
+				matches!(&chrome.route, Route::OrgSettings(_)),
+			)
+		}))
+		.child(tab("You", "You", ICON_ACCOUNT, "/account", on_you))
 }
 
-fn tab(label: &str, path: &str, href: &str, current: bool) -> Element {
-	let mut tab = Pressable(label)
+/// A tab showing `label`, named `name`, which starts with it.
+fn tab(label: &str, name: &str, path: &str, href: &str, current: bool) -> Element {
+	let mut tab = Pressable(name)
 		.href(href)
 		.class(if current {
 			style::TAB_CURRENT
 		} else {
 			style::TAB
 		})
-		.child(View().class(if current {
-			style::TAB_BAR_MARK
+		.child(if current {
+			View().class(style::TAB_BAR_MARK)
 		} else {
-			style::TAB_BAR_SPACE
-		}))
+			View().class(style::TAB_BAR_SPACE)
+		})
 		.child(icon(path))
 		.child(Text(label).aria_hidden(true));
 

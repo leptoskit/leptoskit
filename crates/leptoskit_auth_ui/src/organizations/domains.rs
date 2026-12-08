@@ -25,6 +25,7 @@ use leptoskit_auth::client::send_domain_code;
 use leptoskit_auth::client::set_domain_enrollment;
 use leptoskit_db::Id;
 use leptoskit_native::Element;
+use leptoskit_native::Capitalize;
 use leptoskit_native::Keyboard;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::Status;
@@ -258,7 +259,8 @@ impl DomainsState {
 			messages.enrollment(domain.enrollment),
 			choices,
 			self.open,
-			!busy && verified,
+			verified,
+			busy,
 			move |enrollment| this.set_enrollment(organization, id, enrollment),
 		);
 		let open = self
@@ -362,7 +364,10 @@ impl DomainsState {
 						TextInput()
 							.aria_label(label)
 							.aria_required(true)
-							.keyboard(Keyboard::Number)
+							// Emailed codes have letters: the full keyboard,
+							// in capitals.
+							.capitalize(Capitalize::Characters)
+							.autocorrect(false)
 							.autocomplete("one-time-code")
 							.value(code.get_untracked())
 							.on_change(move |text| code.set(text.to_owned()))

@@ -3,6 +3,7 @@
 //! (`docs/agents/cloud-design.md` §14.5).
 
 use leptoskit::native::Role;
+use leptoskit::native::Capitalize;
 use leptoskit::prelude::*;
 use leptoskit::query::MutateCallbacks;
 use leptoskit_cloud::access::Role as OrganizationRole;
@@ -101,6 +102,7 @@ pub fn view(console: &Console, username: &Username) -> Element {
 
 fn row(console: &Console, username: &Username) -> Element {
 	let state = console.username;
+	let land = console.field_focus;
 	let current = username.slug.clone();
 
 	// The section's heading names it, so the row is the value, in the mono
@@ -120,6 +122,7 @@ fn row(console: &Console, username: &Username) -> Element {
 					state.problem.set(None);
 					state.typed.set(current.clone());
 					state.editing.set(true);
+					land.request();
 				})
 				.accessibility_label("Edit username"),
 			)
@@ -135,7 +138,9 @@ fn editor(console: &Console, current: &str, form: &UsernameForm) -> Element {
 		.placeholder(current.to_owned())
 		.class(style::MONO)
 		.autocomplete("username")
-		.focused(true)
+		.capitalize(Capitalize::None)
+		.autocorrect(false)
+		.focus_on(console.field_focus)
 		.on_change(move |text: &str| {
 			state.problem.set(None);
 			state.typed.set(text.trim().to_lowercase());
@@ -148,13 +153,26 @@ fn editor(console: &Console, current: &str, form: &UsernameForm) -> Element {
 			typing.set(false);
 			EventOutcome::Unhandled
 		});
-	let ready =
-		form.typed != current && !form.typed.is_empty() && form.problem.is_none() && !form.saving;
+	// Save is always pressable, so focus never lands on a control that
+	// then goes away; a press with nothing new to save says why instead.
+	let unchanged = form.typed.is_empty() || form.typed == current;
+	let wrong = form.problem.is_some();
 	let save = {
 		let organization = current.to_owned();
 		let slug = form.typed.clone();
 
 		move || {
+			if wrong {
+				return;
+			}
+
+			if unchanged {
+				state
+					.problem
+					.set(Some("That's already your username. Type a new one.".to_owned()));
+				return;
+			}
+
 			let typed = slug.clone();
 			// A personal organisation is called by its username, so the name
 			// the top bar shows follows it.
@@ -175,16 +193,12 @@ fn editor(console: &Console, current: &str, form: &UsernameForm) -> Element {
 			);
 		}
 	};
-	let mut save_button = plain_button(
+	let save_button = plain_button(
 		Kind::Primary,
 		"Save",
 		form.saving.then_some("Saving…"),
 		save,
 	);
-
-	if !ready {
-		save_button = save_button.enabled(false);
-	}
 
 	let host = console.host();
 	let consequences = if form.typed.is_empty() || form.typed == current {
