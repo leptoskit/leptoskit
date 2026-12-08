@@ -70,6 +70,8 @@ pub use auth::BearerVerifier;
 #[cfg(feature = "server")]
 pub use auth::Caller;
 #[cfg(feature = "server")]
+pub use auth::CallerExtensions;
+#[cfg(feature = "server")]
 pub use context::PromptCx;
 #[cfg(feature = "server")]
 pub use context::ResourceCx;
@@ -114,6 +116,14 @@ pub use guide::GuideSection;
 pub use http::McpLayer;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use http::McpService;
+/// `[mcp]` settings that [`ServerBuilder`] takes, re-exported so a server
+/// built in code needs no direct `leptoskit_config` dependency.
+#[cfg(feature = "server")]
+pub use leptoskit_config::McpAuthMode;
+#[cfg(feature = "server")]
+pub use leptoskit_config::McpExpose;
+#[cfg(feature = "server")]
+pub use leptoskit_config::McpScopeVisibility;
 #[cfg(feature = "macros")]
 pub use leptoskit_mcp_macros::app;
 #[cfg(feature = "macros")]

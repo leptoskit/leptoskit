@@ -117,6 +117,7 @@ pub(crate) struct ServerInner {
 	pub instructions: Option<String>,
 	pub path: String,
 	pub site_url: Option<String>,
+	pub resource_metadata_url: Option<String>,
 	pub expose: McpExpose,
 	pub auth_mode: McpAuthMode,
 	pub scope_visibility: McpScopeVisibility,
@@ -523,6 +524,7 @@ pub struct ServerBuilder {
 	instructions: Option<String>,
 	path: String,
 	site_url: Option<String>,
+	resource_metadata_url: Option<String>,
 	expose: McpExpose,
 	exclude: Vec<String>,
 	tags: Vec<String>,
@@ -577,6 +579,7 @@ impl ServerBuilder {
 			instructions: None,
 			path: "/mcp".to_owned(),
 			site_url: None,
+			resource_metadata_url: None,
 			expose: McpExpose::Annotated,
 			exclude: Vec::new(),
 			tags: Vec::new(),
@@ -723,6 +726,19 @@ impl ServerBuilder {
 	#[must_use]
 	pub fn site_url(mut self, site_url: impl Into<String>) -> Self {
 		self.site_url = Some(site_url.into().trim_end_matches('/').to_owned());
+		self
+	}
+
+	/// Sets the exact RFC 9728 protected resource metadata URL that `401`
+	/// challenges and step-up errors point to.
+	///
+	/// Without it the URL is `<site>/.well-known/oauth-protected-resource<path>`.
+	/// Set it when another service publishes the metadata, as it does when
+	/// `auth = "bearer"` verifies tokens from an external authorization server
+	/// that is not reachable on this server's origin.
+	#[must_use]
+	pub fn resource_metadata_url(mut self, url: impl Into<String>) -> Self {
+		self.resource_metadata_url = Some(url.into());
 		self
 	}
 
@@ -991,6 +1007,7 @@ impl ServerBuilder {
 					self.path
 				},
 				site_url: self.site_url,
+				resource_metadata_url: self.resource_metadata_url,
 				expose: self.expose,
 				auth_mode: self.auth_mode,
 				scope_visibility: self.scope_visibility,

@@ -66,6 +66,43 @@ leptoskit::db::packs!(leptoskit_auth, leptoskit_idp, leptoskit_mcp);
 
 Your next migration creates `mcp_personal_access_tokens`. Plaintext secrets are returned once at creation time, stored only as SHA-256 hashes, and verified in constant time. First-party browser/native user sessions manage PATs through `GET`/`POST /mcp-tokens` and `DELETE /mcp-tokens/{id}`; delegated OAuth tokens and PATs themselves are forbidden from minting or revoking tokens.
 
+### Check tokens with another service
+
+When people already sign in to AI apps through another authorization server, such as an existing backend, set `auth = "bearer"` and give the server a `BearerVerifier` that asks that service about each token. The verifier can attach what it learned to the caller, and every tool, resource, and prompt handler reads it back:
+
+```rust
+use std::future::Future;
+use std::pin::Pin;
+
+use leptoskit::mcp::{BearerVerifier, Caller, McpError};
+
+#[derive(Clone)]
+struct Upstream {
+	user_id: String,
+	token: String,
+}
+
+struct BackendVerifier;
+
+impl BearerVerifier for BackendVerifier {
+	fn verify<'a>(
+		&'a self,
+		token: &'a str,
+	) -> Pin<Box<dyn Future<Output = leptoskit::mcp::Result<Caller>> + Send + 'a>> {
+		Box::pin(async move {
+			// Ask the backend who owns `token` and which level it carries.
+			let user_id = "user-1".to_owned();
+			Ok(Caller::with_scopes(format!("grant:{user_id}"), ["budget:read"])
+				.with_extension(Upstream { user_id, token: token.to_owned() }))
+		})
+	}
+}
+```
+
+A handler calls `cx.caller().extension::<Upstream>()` to forward the token. Extensions never appear in logs, audit records, or `Debug` output.
+
+Return `McpError::Unauthorized` for a token the service refused: the client gets `401` with `error="invalid_token"` and signs in again. Any other error, such as the service being down, answers `503` with `Retry-After`, so the client keeps the token and retries. When the other service also publishes the protected resource metadata, point challenges at it with `.resource_metadata_url("https://auth.example.com/.well-known/oauth-protected-resource/mcp")` on the builder.
+
 ## Define hierarchical access levels
 
 Flat OAuth scopes are hard for end users to reason about. `mcp::levels!` lets you declare cumulative permission tiers—where each tier implies every tier below it—and pick a safer `#[default_cap = ...]` that preselects a lower tier on the consent screen even when an AI client asks for full access:

@@ -61,7 +61,76 @@ pub struct Caller {
 	pub auth_kind: AuthKind,
 	/// Stable isolated key for per-caller MCP and RPC rate limits / receipts.
 	pub identity_key: String,
+	/// Typed, application-specific facts a [`BearerVerifier`] attached while
+	/// verifying the request, such as the upstream credential a handler must
+	/// forward or the id of a user that does not live in `leptoskit_auth`.
+	///
+	/// They never reach audit logs, `Debug` output, or equality checks.
+	pub extensions: CallerExtensions,
 }
+
+/// Typed values a [`BearerVerifier`] attaches to a [`Caller`] for the tool,
+/// resource, and prompt handlers that serve it.
+///
+/// Use it when the app's own identity system is not `leptoskit_auth`: a
+/// verifier that checks tokens against another service can keep the
+/// verified user id, or the bearer itself for forwarding, next to the
+/// caller instead of in a side table keyed by `identity_key`.
+///
+/// ```
+/// use leptoskit_mcp::Caller;
+///
+/// #[derive(Clone)]
+/// struct UpstreamUser(u64);
+///
+/// let caller = Caller::with_scopes("grant:42", ["budget:read"]).with_extension(UpstreamUser(7));
+/// assert_eq!(caller.extension::<UpstreamUser>().map(|user| user.0), Some(7));
+/// ```
+///
+/// The contents are deliberately opaque: `Debug` prints only how many values
+/// there are, and two callers compare equal whatever their extensions hold,
+/// so secrets kept here cannot leak through logs or assertions.
+#[derive(Clone, Default)]
+pub struct CallerExtensions(http::Extensions);
+
+impl CallerExtensions {
+	/// Stores `value`, replacing any earlier value of the same type.
+	pub fn insert<T: Clone + Send + Sync + 'static>(&mut self, value: T) -> Option<T> {
+		self.0.insert(value)
+	}
+
+	/// The stored value of type `T`, if any.
+	#[must_use]
+	pub fn get<T: Send + Sync + 'static>(&self) -> Option<&T> {
+		self.0.get::<T>()
+	}
+
+	/// The number of stored values.
+	#[must_use]
+	pub fn len(&self) -> usize {
+		self.0.len()
+	}
+
+	/// Whether nothing is stored.
+	#[must_use]
+	pub fn is_empty(&self) -> bool {
+		self.0.is_empty()
+	}
+}
+
+impl std::fmt::Debug for CallerExtensions {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		write!(f, "CallerExtensions({} values)", self.0.len())
+	}
+}
+
+impl PartialEq for CallerExtensions {
+	fn eq(&self, _other: &Self) -> bool {
+		true
+	}
+}
+
+impl Eq for CallerExtensions {}
 
 impl Caller {
 	/// Anonymous unauthenticated caller (used when auth is disabled or in local `stdio`).
@@ -75,6 +144,7 @@ impl Caller {
 			scopes: Vec::new(),
 			auth_kind: AuthKind::Anonymous,
 			identity_key: "anonymous".to_owned(),
+			extensions: CallerExtensions::default(),
 		}
 	}
 
@@ -99,6 +169,7 @@ impl Caller {
 			scopes: delegation.scopes.clone(),
 			auth_kind,
 			identity_key,
+			extensions: CallerExtensions::default(),
 		}
 	}
 
@@ -118,7 +189,21 @@ impl Caller {
 			scopes: scopes.into_iter().map(Into::into).collect(),
 			auth_kind: AuthKind::Bearer,
 			identity_key: key,
+			extensions: CallerExtensions::default(),
 		}
+	}
+
+	/// Attaches a typed value for handlers to read with [`Self::extension`].
+	#[must_use]
+	pub fn with_extension<T: Clone + Send + Sync + 'static>(mut self, value: T) -> Self {
+		let _ = self.extensions.insert(value);
+		self
+	}
+
+	/// The value of type `T` a [`BearerVerifier`] attached, if any.
+	#[must_use]
+	pub fn extension<T: Send + Sync + 'static>(&self) -> Option<&T> {
+		self.extensions.get::<T>()
 	}
 
 	/// Returns `true` when this caller authenticated with any mechanism.
