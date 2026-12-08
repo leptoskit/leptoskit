@@ -288,7 +288,7 @@ mod tests {
 		);
 		let book = std::fs::read_to_string(out.join("docs/guide/01-installation.html"))?;
 		assert!(
-			book.contains(r#"<a href="/" class="lk-brand">"#),
+			book.contains(r#"<a href="/" aria-label="leptoskit home" class="lk-brand">"#),
 			"the book's logo must lead back to the landing page"
 		);
 		for book_page in [

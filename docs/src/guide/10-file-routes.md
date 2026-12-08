@@ -325,7 +325,7 @@ let navigation = Navigation::from_browser()?;
 leptoskit::web::mount_element_to_body(move || navigation.render()).forget();
 ```
 
-`leptoskit::web::mount_element_to_body` tracks reactive signals read inside the closure, updates the DOM in place when the route or app state changes, and keeps what each screen [remembers](07-shared-components.md#keep-a-screens-own-state-across-rebuilds) until you leave it.
+`leptoskit::web::mount_element_to_body` tracks reactive signals read inside the closure, updates the DOM in place when the route or app state changes, and keeps what each screen [remembers](shared/state.md#keep-a-screens-own-state-across-rebuilds) until you leave it.
 
 `from_browser` fails only when the page's URL matches no route, which can't happen with a root `+not-found.rs`.
 

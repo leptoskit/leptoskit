@@ -1,4 +1,4 @@
-# Forms
+# Forms and validation
 
 A form is field rules plus what the user did with them. `leptoskit_form` is that state, ported from [TanStack Form](https://tanstack.com/form) at its core loop, rendered through the [accessible components](16-accessible-components.md) field wiring: one form, correctly announced by screen readers on the web and every native backend.
 

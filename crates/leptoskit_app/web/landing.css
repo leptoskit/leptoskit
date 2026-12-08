@@ -308,8 +308,12 @@ html {
  * Its word stays for the button's text but isn't shown. */
 #nav-theme {
 	--icon: url("/docs/_leptoskit/generated/sun.svg");
-	display: inline-grid;
-	place-items: center;
+	/* Flex, not grid: the button's word is a bare text node, which a grid
+	 * would give a row of its own, lifting the icon off the row's centre. */
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	line-height: 0;
 	width: 2.5rem;
 	height: 2.5rem;
 	margin-inline: -0.5rem -0.75rem;
@@ -471,14 +475,18 @@ html {
 		background-color 0.2s ease,
 		transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
-#hero-primary:hover,
-#start-primary:hover,
-#demo-increment:hover,
-#nav-console:hover,
-#nav-start:hover {
-	background: var(--ember);
-	color: var(--sk-on-accent);
-	transform: translateY(-2px) rotate(-0.6deg);
+/* Only where a pointer hovers: a tap on a touch screen would leave the
+ * button coral and tilted until the next tap elsewhere. */
+@media (hover: hover) {
+	#hero-primary:hover,
+	#start-primary:hover,
+	#demo-increment:hover,
+	#nav-console:hover,
+	#nav-start:hover {
+		background: var(--ember);
+		color: var(--sk-on-accent);
+		transform: translateY(-2px) rotate(-0.6deg);
+	}
 }
 #hero-primary:active, #start-primary:active, #demo-increment:active {
 	transform: translateY(1px) scale(0.98);
@@ -604,6 +612,14 @@ html {
 	text-decoration: underline wavy var(--ember) 2px;
 	text-underline-offset: 0.3em;
 }
+/* Every wavy link answers a pointer the same way, its underline turning
+ * sun: written once here, above the links' own rules in specificity. */
+#site a:hover {
+	text-decoration-color: var(--warm);
+}
+#hero-install-copy:hover {
+	background: color-mix(in srgb, var(--sk-sun) 35%, transparent);
+}
 #hero-secondary:hover, #start-source:hover {
 	text-decoration-color: var(--warm);
 }
@@ -702,11 +718,19 @@ html {
 	gap: 0.5rem 1.5rem;
 	margin-top: 0.35rem;
 }
+/* The note's links are footnotes to the version line, set in its quiet
+ * ink with a quiet underline, like the docs' page tools: below the
+ * buttons and the install line, not a third kind of call to action. */
 #hero-status,
 #hero-compare {
-	color: var(--ink);
-	text-decoration: underline wavy var(--ember) 2px;
+	color: var(--quiet);
+	text-decoration: underline wavy
+		color-mix(in srgb, var(--quiet) 55%, transparent) 1.5px;
 	text-underline-offset: 0.3em;
+}
+#hero-status:hover,
+#hero-compare:hover {
+	color: var(--ink);
 }
 
 /* One tree in front, every screen fanned behind it. Only its cards take a
@@ -1490,14 +1514,12 @@ html {
 			height: calc(100svh - (var(--header-h) + 1rem) + 8 * var(--turn));
 		}
 		/* Each platform's link lands in the middle of its turn, where its
-		 * scene is at rest; scrolling that stops near one settles there, so
-		 * the stage is never left with a scene half wiped. */
-		html {
-			scroll-snap-type: y proximity;
-		}
+		 * scene is at rest. Scrolling that stops while a scene is redrawn
+		 * carries on to the next one in the same direction (landing.mjs);
+		 * no scroll snapping, which held a mouse wheel's small steps at the
+		 * first and last scenes. */
 		#tree > [id^="on-"] {
 			top: calc(var(--turns) * var(--turn));
-			scroll-snap-align: start;
 		}
 		#on-web {
 			--turns: 0.5;
@@ -1550,12 +1572,13 @@ html {
 			grid-area: map;
 			justify-self: stretch;
 			width: auto;
-			/* Its foot lines up with the scene frame's beside it. */
-			align-self: end;
-			/* ...and with the screen's height, so its 17 or so lines fit
-			 * the row left under the intro on a short laptop. Drawn mono
-			 * breaks up below 12px, so that is its floor. */
-			font-size: clamp(0.75rem, min(1.25cqi - 2.5px, 2.1svh - 1px), 1.05rem);
+			/* It sits in the middle of the row left under the intro, so no
+			 * gap opens between them on a tall screen. */
+			align-self: center;
+			/* It grows with the screen's height too, so its 17 or so lines
+			 * fit that row on a short laptop and fill it on a tall one.
+			 * Drawn mono breaks up below 12px, so that is its floor. */
+			font-size: clamp(0.75rem, min(1.25cqi - 2.5px, 2.1svh - 1px), 1.3rem);
 			gap: 0.65em 1.7em;
 			padding: 1.6em 1.8em 1.8em;
 		}
@@ -1795,8 +1818,15 @@ html {
 	);
 	opacity: 0.7;
 }
+/* The caption and the note share the card's width and left edge, so the
+ * three read as one column. */
+#preview-caption,
 #preview-note {
-	max-width: 340px;
+	align-self: center;
+	width: min(100%, 330px);
+	text-align: start;
+}
+#preview-note {
 	margin: 0 auto;
 	color: var(--quiet);
 	font-size: 0.95rem;

@@ -144,26 +144,86 @@ if (scenes) {
 		focusable();
 	});
 
-	// On a wider screen the stage turns as the page scrolls past one marker
-	// per platform; the name of the one on stage is marked for assistive
-	// technology too, not only by its underline.
-	const markers = document.querySelectorAll('#tree > [id^="on-"]');
-	const onStage = new IntersectionObserver(
-		(entries) => {
-			if (row.matches) return;
-			for (const entry of entries) {
-				if (!entry.isIntersecting) continue;
-				const target = `#${entry.target.id}`;
-				for (const link of links) {
-					if (link.getAttribute("href") === target) {
-						link.setAttribute("aria-current", "true");
-					} else link.removeAttribute("aria-current");
-				}
-			}
-		},
-		{ rootMargin: "-50% 0px -50% 0px" },
+	// On a wider screen the stage is pinned and turns as the page scrolls
+	// past one marker per platform (landing.css). The name of the one on
+	// stage is marked for assistive technology too, not only by its
+	// underline; a name pressed there scrolls to its marker and keeps the
+	// focus; and scrolling that stops while a scene is being redrawn
+	// carries on to the next scene in the same direction.
+	const pinned = matchMedia(
+		"(prefers-reduced-motion: no-preference) and (min-height: 600px) and (min-width: 1181px), (prefers-reduced-motion: no-preference) and (min-height: 820px) and (min-width: 701px)",
 	);
-	for (const marker of markers) onStage.observe(marker);
+	const timeline = CSS.supports("animation-timeline: view()");
+	const staged = () => timeline && pinned.matches && !row.matches;
+	const markers = [...document.querySelectorAll('#tree > [id^="on-"]')];
+	const markerOf = (link) =>
+		document.getElementById(link.getAttribute("href").slice(1));
+	// Where a marker sits from the line under the header that the page
+	// scrolls it to, in turns: one turn from one marker to the next.
+	const offsets = () => {
+		const line =
+			parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) ||
+			0;
+		const tops = markers.map((marker) =>
+			marker.getBoundingClientRect().top - line
+		);
+		const turn = tops[1] - tops[0] || 1;
+		return tops.map((top) => -top / turn);
+	};
+	const markStage = () => {
+		const past = staged() ? offsets() : null;
+		// A platform is on stage from halfway after the one before it.
+		let current = null;
+		if (past) {
+			for (const [index, offset] of past.entries()) {
+				if (offset >= -0.5) current = markers[index];
+			}
+		}
+		for (const link of links) {
+			if (current && markerOf(link) === current) {
+				link.setAttribute("aria-current", "true");
+			} else if (!row.matches) link.removeAttribute("aria-current");
+		}
+	};
+	let direction = 0;
+	let lastY = scrollY;
+	let queued = false;
+	addEventListener(
+		"scroll",
+		() => {
+			direction = Math.sign(scrollY - lastY) || direction;
+			lastY = scrollY;
+			if (queued) return;
+			queued = true;
+			requestAnimationFrame(() => {
+				queued = false;
+				markStage();
+			});
+		},
+		{ passive: true },
+	);
+	// A scene redraws from a little before halfway between two markers
+	// until a little before the next marker; at rest it sits still.
+	addEventListener("scrollend", () => {
+		if (!staged() || markers.length < 2) return;
+		const past = offsets();
+		const last = past.length - 1;
+		if (past[0] < 0 || past[last] > 0) return;
+		const index = past.findLastIndex((offset) => offset >= 0);
+		const offset = past[index];
+		if (offset <= 0.32 && offset >= -0.1) return;
+		if (index < last && past[index + 1] >= -0.1) return;
+		const target = direction < 0 ? markers[index] : markers[index + 1];
+		target?.scrollIntoView({ block: "start", behavior: "smooth" });
+	});
+	for (const link of links) {
+		link.addEventListener("click", (event) => {
+			if (!staged()) return;
+			event.preventDefault();
+			markerOf(link)?.scrollIntoView({ block: "start", behavior: "smooth" });
+		});
+	}
+	markStage();
 }
 
 // Live example --------------------------------------------------------------

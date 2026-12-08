@@ -201,10 +201,21 @@
 	// Copy buttons -------------------------------------------------------------
 	// Each code block's head, with a hidden button, comes in the page; the
 	// button shows only where there is a clipboard to write to.
+	// Each button's name says which block it copies, as the blocks' scroll
+	// regions do, so a list of buttons doesn't repeat one name.
 	if (navigator.clipboard) {
+		const blocks = [...document.querySelectorAll(".lk-code")];
 		for (const button of document.querySelectorAll(".lk-code .lk-copy")) {
-			const pre = button.closest(".lk-code")?.querySelector("pre");
+			const block = button.closest(".lk-code");
+			const pre = block?.querySelector("pre");
 			if (!pre) continue;
+			const kind = block
+				.querySelector(".lk-code-lang, .lk-code-title")
+				?.textContent.trim();
+			const which = `code ${blocks.indexOf(block) + 1} of ${blocks.length}${
+				kind ? `, ${kind}` : ""
+			}`;
+			button.setAttribute("aria-label", `Copy ${which}`);
 			button.hidden = false;
 			button.addEventListener("click", async () => {
 				try {
@@ -212,10 +223,12 @@
 						pre.innerText.replace(/\n$/, ""),
 					);
 					button.textContent = "Copied";
+					button.setAttribute("aria-label", `Copied ${which}`);
 					button.setAttribute("data-copied", "");
 					announce("Copied the code to the clipboard");
 					setTimeout(() => {
 						button.textContent = "Copy";
+						button.setAttribute("aria-label", `Copy ${which}`);
 						button.removeAttribute("data-copied");
 					}, 1600);
 				} catch {
@@ -540,10 +553,17 @@
 						? space + 1
 						: start;
 			}
+			// End on a whole word too, so the ellipsis never cuts a word, or
+			// a highlight in it, in half: back to the last space, or on to the
+			// next one when the last is too near the start.
 			let end = Math.min(text.length, start + 160);
 			if (end < text.length) {
 				const space = text.lastIndexOf(" ", end);
 				if (space > start + 80) end = space;
+				else {
+					const next = text.indexOf(" ", end);
+					end = next >= 0 ? next : text.length;
+				}
 			}
 			return (start > 0 ? "…" : "") + text.slice(start, end) +
 				(end < text.length ? "…" : "");

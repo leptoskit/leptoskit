@@ -154,7 +154,7 @@ A person who switches away from your app, or opens Settings to allow the camera,
 
 A system permission dialog, the app switcher, and another app in split screen leave your app on screen, so they don't suspend anything. Android tells an app it has left the screen a moment after it has, usually within a second. Headset sessions belong to the headset's own runtime, which suspends them.
 
-When another app takes the camera from an `Orientation` session on Android, the session goes on without the picture and opens the camera again when it can. To pause your own game too, [follow the app leaving the screen](07-shared-components.md#follow-the-app-leaving-the-screen).
+When another app takes the camera from an `Orientation` session on Android, the session goes on without the picture and opens the camera again when it can. To pause your own game too, [follow the app leaving the screen](shared/state.md#follow-the-app-leaving-the-screen).
 
 ## Put things where the user taps
 

@@ -313,7 +313,15 @@ fn header(site: &Site, root: &str) -> HtmlElement {
 	let repository = site.repository.as_ref().map(|repository| {
 		html::a()
 			.attr("href", repository)
-			.attr("aria-label", "Repository")
+			// The same name as the drawer's link to the same place.
+			.attr(
+				"aria-label",
+				if repository.contains("github.com") {
+					"Source on GitHub"
+				} else {
+					"Source code"
+				},
+			)
 			.class("lk-icon-button lk-repository")
 			.raw_html(RawHtml::trusted(REPOSITORY_ICON))
 	});
@@ -330,7 +338,24 @@ fn header(site: &Site, root: &str) -> HtmlElement {
 				.class("lk-icon-button lk-menu")
 				.raw_html(RawHtml::trusted(MENU_ICON)),
 		)
-		.child(html::a().attr("href", home).class("lk-brand").child(brand))
+		.child(
+			html::a()
+				.attr("href", &home)
+				// Where the brand leads out of the docs, it says so, and a
+				// "Docs" link beside it leads back to their first page.
+				.attr_opt(
+					"aria-label",
+					site.home.as_ref().map(|_| format!("{} home", site.title)),
+				)
+				.class("lk-brand")
+				.child(brand),
+		)
+		.child_opt(site.home.as_ref().map(|_| {
+			html::a()
+				.attr("href", at("index.html"))
+				.class("lk-docs-home")
+				.text("Docs")
+		}))
 		.child(
 			html::div()
 				.class("lk-header-actions")

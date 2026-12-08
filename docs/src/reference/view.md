@@ -97,4 +97,4 @@ Mark a component as a partial-hydration island with `#[component(island)]` (or s
 
 ## Reactivity
 
-Screens rebuild whenever their state changes on native, or update reactively in place on the web. In the browser, mount reactive screens with `leptoskit::web::mount_element_to_body(move || ...)` (or `leptoskit::web::hydrate_element_body(move || ...)` when hydrating SSR `Element` trees), and use `remember(|| initial)` for state that persists across rebuilds inside a screen function, as [shared components](../guide/07-shared-components.md#keep-a-screens-own-state-across-rebuilds) explains.
+Screens rebuild whenever their state changes on native, or update reactively in place on the web. In the browser, mount reactive screens with `leptoskit::web::mount_element_to_body(move || ...)` (or `leptoskit::web::hydrate_element_body(move || ...)` when hydrating SSR `Element` trees), and use `remember(|| initial)` for state that persists across rebuilds inside a screen function, as [shared components](../guide/shared/state.md#keep-a-screens-own-state-across-rebuilds) explains.

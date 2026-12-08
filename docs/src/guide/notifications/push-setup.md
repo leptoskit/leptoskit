@@ -37,7 +37,7 @@ secrets = [
 ]
 ```
 
-`leptoskit dev` warns about a listed variable that isn't set, and a generated [`compose` deploy](../24-deploying.md#the-targets) refuses to start without each one. What each holds:
+`leptoskit dev` warns about a listed variable that isn't set, and a generated [`compose` deploy](../deploying/export.md#the-targets) refuses to start without each one. What each holds:
 
 | Variable                                             | What it holds                                                                                                                                      |
 | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -918,7 +918,7 @@ fn studio() -> Element {
 						)
 						.child(link(
 							"source-guide",
-							"Learn the component model →",
+							"Shared components and Tailwind →",
 							"/docs/guide/07-shared-components.html",
 						))
 						.child(link(
@@ -1011,7 +1011,7 @@ fn workflow() -> Element {
 			"lk new notes --auth",
 			"One crate for the web, phones, and desktops, with sign-in and its tables already \
 			 wired.",
-			"Creating an app →",
+			"Creating a project →",
 			"/docs/guide/02-creating.html",
 		),
 		(
@@ -1020,7 +1020,7 @@ fn workflow() -> Element {
 			"lk dev",
 			"Serves the app and keeps the browser, the simulators, and the desktop window \
 			 current every time you save.",
-			"Building and running →",
+			"Building and serving →",
 			"/docs/guide/04-building.html",
 		),
 		(
@@ -1029,7 +1029,7 @@ fn workflow() -> Element {
 			"lk deploy",
 			"Rolls releases out to LeptosKit Cloud or your own servers, with migration history \
 			 and a route back. Native apps take signed code pushes.",
-			"Deploying →",
+			"Deploying a server →",
 			"/docs/guide/24-deploying.html",
 		),
 	]
@@ -1049,6 +1049,7 @@ fn workflow() -> Element {
 				.child(
 					Text(number)
 						.id(format!("step-{number}-number"))
+						.aria_hidden(true)
 						.motion(arrive(
 							Pose::new().y(20.0).clip(Inset::from_left(0.0)),
 							column,
@@ -1057,6 +1058,7 @@ fn workflow() -> Element {
 				.child(
 					Heading(3, title)
 						.id(format!("step-{number}-title"))
+						.accessibility_label(format!("Step {}: {title}", column + 1))
 						.motion(arrive(Pose::new().y(32.0), column + 1)),
 				)
 				// The command the step runs, as the hero's install line shows
@@ -1082,7 +1084,8 @@ fn workflow() -> Element {
 			"workflow-intro",
 			"03 / The whole journey",
 			"From a blank file\nto a living app.",
-			"Three commands, from an empty folder to an app people use.",
+			"Three commands, from an empty folder to an app people use. `lk` is short for \
+			 `leptoskit`; the install above adds both.",
 		))
 		.child(steps)
 }
@@ -1156,8 +1159,15 @@ fn capabilities() -> Element {
 				.id(format!("feature-{id}"))
 				.class("gap-4")
 				.motion(arrive(Pose::new().y(64.0).rotate(tilt), index % 3))
-				.child(Text(number).id(format!("feature-{id}-icon")))
-				.child(Heading(3, title))
+				// The topic above the heading is part of its name, so a
+				// reader moving by headings hears "Sign-in: Identity, built
+				// in.", and hears the topic once.
+				.child(
+					Text(number)
+						.id(format!("feature-{id}-icon"))
+						.aria_hidden(true),
+				)
+				.child(Heading(3, title).accessibility_label(format!("{number}: {title}")))
 				.child(prose(description))
 				.child(link(&format!("feature-{id}-link"), label, href)),
 		);
@@ -1245,8 +1255,11 @@ fn cloud(mode: Mode) -> Element {
 						.id("ownership-customer")
 						.class("gap-5")
 						.motion(arrive(Pose::new().x(-16.0).y(24.0).rotate(-1.5), 0))
-						.child(text("ownership-customer-label", "Bring your own"))
-						.child(Heading(3, customer_title))
+						.child(text("ownership-customer-label", "Bring your own").aria_hidden(true))
+						.child(Heading(3, customer_title).accessibility_label(format!(
+							"Bring your own: {}",
+							customer_title.replace('\n', " ")
+						)))
 						.child(prose(customer_body))
 						.child(link(
 							"ownership-customer-link",
@@ -1259,8 +1272,11 @@ fn cloud(mode: Mode) -> Element {
 						.id("ownership-managed")
 						.class("gap-5")
 						.motion(arrive(Pose::new().x(16.0).y(24.0).rotate(1.5), 1))
-						.child(text("ownership-managed-label", managed_label))
-						.child(Heading(3, managed_title))
+						.child(text("ownership-managed-label", managed_label).aria_hidden(true))
+						.child(Heading(3, managed_title).accessibility_label(format!(
+							"{managed_label}: {}",
+							managed_title.replace('\n', " ")
+						)))
 						.child(prose(managed_body))
 						.child(link("ownership-managed-link", managed_link, managed_href)),
 				),

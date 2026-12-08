@@ -249,7 +249,7 @@ fn indexes_the_names_a_table_lists() {
 		 `<button>` |\n| `TextInput<T>` | `<input>` |\n| `.on_press()` | none |\n| plain | text |\n| \
 		 `leptoskit_platform_harmonyos new` | command |\n| `.on_change(Fn(&str))` | method |\n| \
 		 `water_app/src/routes/index.rs` | file |\n| `leptoskit build --platform web` | command |\n| \
-		 `lk run` | command |\n",
+		 `lk run` | command |\n| `.option_item(SelectOption),` | method |\n",
 	)
 	.unwrap();
 	let rendered = Renderer::new(&components).render(&document).unwrap();
@@ -295,6 +295,10 @@ fn indexes_the_names_a_table_lists() {
 			 class=\"lk-tok\">run</span></code>"
 		),
 		"in a table, a short command may wrap at its space, never inside a word: {html}"
+	);
+	assert!(
+		html.contains("<code>.option_item(<wbr>SelectOption),</code>"),
+		"a long argument may start a new line after its call's paren: {html}"
 	);
 }
 

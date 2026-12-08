@@ -417,10 +417,22 @@ fn the_logo_leads_to_the_books_first_page_or_the_sites_home() {
 	let nested = tempfile::tempdir().unwrap();
 	site(fixture()).home("/").build(nested.path()).unwrap();
 
-	for page in ["index.html", "guide/install.html", "404.html"] {
+	// It says where it goes, and a "Docs" link beside it leads back to the
+	// book's first page.
+	for (page, first) in [
+		("index.html", "index.html"),
+		("guide/install.html", "../index.html"),
+		("404.html", "/project/index.html"),
+	] {
 		let html = read(nested.path().join(page));
 		assert!(
-			html.contains("<a href=\"/\" class=\"lk-brand\">"),
+			html.contains("<a href=\"/\" aria-label=\"Example home\" class=\"lk-brand\">"),
+			"{page}: {html}"
+		);
+		assert!(
+			html.contains(&format!(
+				"<a href=\"{first}\" class=\"lk-docs-home\">Docs</a>"
+			)),
 			"{page}: {html}"
 		);
 	}

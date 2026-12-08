@@ -1,4 +1,4 @@
-# Reference
+# Notifications reference
 
 This page lists everything in one place for when you know what you are looking for: every operation and who may call it, every limit, every variable the service reads, the crate's features, and what to plan for when you deploy. The other pages of the chapter explain each of these with an example.
 

@@ -229,6 +229,26 @@ img {
 	text-decoration: none;
 }
 
+/* Beside a brand that leads out of the docs: the way back to their first
+ * page, and a word that says these are the docs. A phone's drawer has the
+ * first page instead. */
+.lk-docs-home {
+	flex: none;
+	color: var(--lk-muted);
+	font-size: 0.95rem;
+	text-decoration: none;
+}
+
+.lk-docs-home:hover {
+	color: var(--lk-heading);
+}
+
+@media (max-width: 47.99rem) {
+	.lk-docs-home {
+		display: none;
+	}
+}
+
 .lk-brand-name {
 	font-family: var(--lk-font-display);
 	font-size: 1.25rem;
@@ -1354,6 +1374,14 @@ a.lk-card:hover .lk-card-title::after {
 	font-size: 0.86rem;
 }
 
+/* On a phone the title comes right after the breadcrumb: the page's
+ * tools wait in its footer, which has them all. */
+@media (max-width: 40rem) {
+	.lk-page-tools {
+		display: none;
+	}
+}
+
 .lk-breadcrumb {
 	margin: 0 0 0.85rem;
 	font-size: 0.86rem;
@@ -1507,12 +1535,16 @@ a.lk-card:hover .lk-card-title::after {
 	text-transform: uppercase;
 }
 
+/* The arrows are drawn, not read: a screen reader says "Previous", not
+ * "left-pointing arrow, Previous". */
 .lk-pager-previous .lk-pager-label::before {
 	content: "← ";
+	content: "← " / "";
 }
 
 .lk-pager-next .lk-pager-label::after {
 	content: " →";
+	content: " →" / "";
 }
 
 .lk-pager-title {

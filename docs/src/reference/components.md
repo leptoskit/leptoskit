@@ -53,7 +53,7 @@ Use `View` plus Tailwind for rows, grids, and layered content. Helpers remain av
 | `ListTile(leading, content, trailing)` | A noninteractive row with optional leading and trailing slots and an expanded content slot (`helpers`). Slots can contain real controls.                                           |
 | `AppBar(title)`                        | A header with an expanded title (`helpers`). Additional children are action slots. It does not control window chrome.                                                              |
 | `Scaffold(header, body, footer)`       | A column with optional header and footer and an expanded body (`helpers`). It needs a definite height or a parent allocation.                                                      |
-| `ScrollView()`                         | A scroll container. `scroll_offset` scrolls it to a number and `reveal_on` [scrolls an element inside it into view](../guide/07-shared-components.md#scroll-an-element-into-view). |
+| `ScrollView()`                         | A scroll container. `scroll_offset` scrolls it to a number and `reveal_on` [scrolls an element inside it into view](../guide/shared/controls.md#scroll-an-element-into-view). |
 | `ListView()`, `GridView(columns)`      | Eager scrolling collections (`helpers`) that fill the available height in a bounded column. Every item is constructed and laid out.                                                |
 
 ## Reactive control flow and boundaries
@@ -147,7 +147,7 @@ AppKit inherits the system appearance until the host calls `NativeSurface::set_d
 | `Modal(open)`           | Content above the screen that blocks it while open. `.on_dismiss(Fn())`, `.initial_focus(id)`. Covers the viewport and centres what it holds           | `dialog`, opened with `showModal()` |
 | `Popover(anchor, open)` | Content hanging from the element with the `id` `anchor`. `.placement(Placement)`, `.on_dismiss(Fn())`, `.initial_focus(id)`. As large as what it holds | An element with `popover="auto"`    |
 
-Applications own whether an overlay is open. `on_dismiss` is a request to close, from Escape or a press outside, and the overlay closes when the next tree says so. The web and the terminal present overlays fully, macOS and iOS show a sheet and a system popover, Android shows a dialog and a popup window, Linux shows a modal window and a GTK popover, and Windows shows owned popup windows. [Show a dialog or a menu above the screen](../guide/07-shared-components.md#show-a-dialog-or-a-menu-above-the-screen) says what each platform does.
+Applications own whether an overlay is open. `on_dismiss` is a request to close, from Escape or a press outside, and the overlay closes when the next tree says so. The web and the terminal present overlays fully, macOS and iOS show a sheet and a system popover, Android shows a dialog and a popup window, Linux shows a modal window and a GTK popover, and Windows shows owned popup windows. [Show a dialog or a menu above the screen](../guide/shared/overlays.md#show-a-dialog-or-a-menu-above-the-screen) says what each platform does.
 
 ## Vector drawings
 

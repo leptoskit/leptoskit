@@ -45,4 +45,10 @@ A design review of the leptoskit website and docs led to these changes in the ge
 - Search highlights in dark use ink text, and keyboard hints keep a 12px floor.
 - In a table, inline code with a space carries `data-words` at any length, so it wraps at its spaces rather than being cut on a phone.
 - With the narrow-screen contents bar, links, buttons and code blocks in the article also take a scroll margin, so one that takes focus is never hidden under the bar.
-- Every page but the home opens with its tools beside the breadcrumb (`div.lk-page-head > div.lk-page-tools`): "View Markdown", and a "Copy Markdown" button the script adds ahead of it. The footer keeps its own. The script now adds a copy button beside every `[data-lk-md]` link, not only the first.
+- Every page but the home opens with its tools beside the breadcrumb (`div.lk-page-head > div.lk-page-tools`): "View Markdown", and a "Copy Markdown" button the script adds ahead of it; on a phone they stay in the footer. The script now adds a copy button beside every `[data-lk-md]` link, not only the first.
+- Where `Site::home` leads out of the docs, the header's brand link is named "<title> home" and a "Docs" link (`a.lk-docs-home`) beside it leads to the docs' first page, from 48rem. The repository link is named "Source on GitHub" (or "Source code"), as in the drawer.
+- Each code block's copy button is named for its block ("Copy code 3 of 11, Rust"), and "Copied …" while it says so. The pager's arrows are skipped by screen readers.
+- A call's long argument may start a new line after its `(` in inline code (`.option_item(` / `SelectOption)`), and code in five-column tables wraps at those seams, so the tables fit their frame. On a phone, only tables stacked as cards break names anywhere; a two-column table keeps short names whole.
+- Table headings are set as labels: mono capitals in the quiet ink. Code blocks are 14.4px. In dark, bold is a 40% sun band from 42% of the line down, with its words tinted toward sun. Only inline code that can wrap is cloned across lines, so paragraphs keep `text-wrap: pretty`. Sidebar and contents entries balance their lines.
+- In the sidebar only the open part's name is coral, and a part's chapters hang from a dashed rule.
+- Search excerpts always end on a whole word.

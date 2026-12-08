@@ -159,7 +159,7 @@ async fn main() {
 
 The health route from [step 2](#2-bound-every-request-your-own-server-accepts) completes the picture: the load balancer stops sending traffic to an instance that fails its probe, and the instance finishes what it has before it exits.
 
-Behind a load balancer, do it in order: fail the readiness probe first, keep serving for a few seconds while the load balancer notices, then stop accepting and finish. `serve_listener_with`, with a `Readiness` that serves `/healthz` and `/readyz`, does exactly that, and gives up on requests still running after a grace period, so the instance exits before the platform kills it. [Deploying a server](24-deploying.md#stopping-without-dropping-requests) shows it, and new projects start with it.
+Behind a load balancer, do it in order: fail the readiness probe first, keep serving for a few seconds while the load balancer notices, then stop accepting and finish. `serve_listener_with`, with a `Readiness` that serves `/healthz` and `/readyz`, does exactly that, and gives up on requests still running after a grace period, so the instance exits before the platform kills it. [Deploying a server](deploying/export.md#stopping-without-dropping-requests) shows it, and new projects start with it.
 
 ### 4. Keep the registry read-only and keyless
 
@@ -224,7 +224,7 @@ Nothing is lost if NATS goes away or no server is publishing: a server that hear
 | `worker`  | Background jobs, cron, and pruning the change log                                   | As many as the job queues need                      |
 | `capture` | Replication capture (`[db] live_capture = "replication"`) and the relay's publisher | Two, so one can take over; only one works at a time |
 
-`leptoskit::rpc::server::Roles::from_env_and_args()` reads them, and the server starts only those parts; the scaffold's server shows where each goes. Every process answers `/healthz` and `/readyz`, and `/readyz` checks only what that process runs. [`leptoskit generate deploy --target kubernetes --split-roles`](24-deploying.md#kubernetes) writes one Deployment per role.
+`leptoskit::rpc::server::Roles::from_env_and_args()` reads them, and the server starts only those parts; the scaffold's server shows where each goes. Every process answers `/healthz` and `/readyz`, and `/readyz` checks only what that process runs. [`leptoskit generate deploy --target kubernetes --split-roles`](deploying/export.md#kubernetes) writes one Deployment per role.
 
 **Read replicas, when re-runs load the primary.** Each re-run is a read, and with many subscribers to different queries they add up. Give the database Postgres read replicas, and re-runs read from one once it has replayed the commit that caused them, falling back to the primary when no replica has caught up within 20 milliseconds. A screen therefore never shows a state older than the change that updated it. Name the replicas' URLs:
 
@@ -268,7 +268,7 @@ Point a load generator at the staging deployment, not at `leptoskit dev`: `GET /
 - `serve.address` is `127.0.0.1`, or a private or container address behind TLS termination. The server's port is not reachable from the internet.
 - A proxy or CDN terminates TLS, closes idle and slow connections, and limits connections and request rate per client address.
 - `ssr` and `islands` only: the router has a `TimeoutLayer`, a `RequestBodyLimitLayer`, and `load_shed` with a `GlobalConcurrencyLimitLayer`, with numbers from a load test.
-- `ssr` and `islands` only: the binary answers `/healthz` and `/readyz`, and on `SIGTERM` fails readiness, then finishes requests in flight within the platform's timeout (see [deploying a server](24-deploying.md#stopping-without-dropping-requests)).
+- `ssr` and `islands` only: the binary answers `/healthz` and `/readyz`, and on `SIGTERM` fails readiness, then finishes requests in flight within the platform's timeout (see [deploying a server](deploying/export.md#stopping-without-dropping-requests)).
 - Static assets and release files are cached at the edge; `index.html` and `index.json` revalidate.
 - The code push registry is a bucket, or a server that runs read-only with no signing key in its environment.
 - The registry's dynamic routes are rate-limited, or blocked when no older client needs them.

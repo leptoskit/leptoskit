@@ -67,7 +67,7 @@ The same function renders as DOM elements in a browser and as AppKit views (`NSV
 This screen is a real leptoskit element tree running here as its web build: press **Add one**. Switch the player to **AppKit** to see the same Rust tree committed as real macOS AppKit views rendered offscreen. [Examples](examples.md) has a dozen more.
 
 <Gallery>
-	<Play app="gallery" start="?screen=counter" title="Counter" description="A counter screen: a large count of 12, a progress bar at 60%, and a round minus button beside an Add one button." native="https://f002.backblazeb2.com/file/leptoskit/examples/macos/counter.png">A centred card, a progress bar of nested flex boxes, and a pill button. Press **Add one**.</Play>
+	<Play app="gallery" start="?screen=counter" title="Daily taps" description="A counter screen: a large count of 12, a progress bar at 60%, and a round minus button beside an Add one button." native="https://f002.backblazeb2.com/file/leptoskit/examples/macos/counter.png">A centred card, a progress bar of nested flex boxes, and a pill button. Press **Add one**.</Play>
 </Gallery>
 
 ## Where things stand

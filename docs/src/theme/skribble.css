@@ -493,9 +493,9 @@
 		--sk-hatch-tone: color-mix(in srgb, var(--sk-sun) 50%, transparent);
 		--sk-marker-opacity: 0.5;
 		--sk-active-wash: var(--sk-paper-3);
-		--sk-strong-ink: inherit;
-		--sk-strong-band: color-mix(in srgb, var(--sk-sun) 30%, transparent);
-		--sk-strong-from: 58%;
+		--sk-strong-ink: color-mix(in oklch, var(--sk-sun) 35%, var(--sk-ink));
+		--sk-strong-band: color-mix(in srgb, var(--sk-sun) 40%, transparent);
+		--sk-strong-from: 42%;
 
 		color-scheme: dark;
 	}
@@ -531,9 +531,9 @@
 	--sk-hatch-tone: color-mix(in srgb, var(--sk-sun) 50%, transparent);
 	--sk-marker-opacity: 0.5;
 	--sk-active-wash: var(--sk-paper-3);
-	--sk-strong-ink: inherit;
-	--sk-strong-band: color-mix(in srgb, var(--sk-sun) 30%, transparent);
-	--sk-strong-from: 58%;
+	--sk-strong-ink: color-mix(in oklch, var(--sk-sun) 35%, var(--sk-ink));
+	--sk-strong-band: color-mix(in srgb, var(--sk-sun) 40%, transparent);
+	--sk-strong-from: 42%;
 
 	color-scheme: dark;
 }
@@ -672,6 +672,23 @@ kbd {
 	font-size: 1.65rem;
 	font-weight: 400;
 	letter-spacing: -0.02em;
+}
+
+/* "Docs", after a dashed rule, in the hand the brand is set in. */
+.lk-docs-home {
+	position: relative;
+	padding: 0.1rem 0 0.1rem 0.85rem;
+	border-left: 1.5px dashed var(--sk-rule);
+	color: var(--sk-quiet);
+	font-family: var(--sk-font);
+	font-size: 1.25rem;
+	line-height: 1.4;
+}
+
+.lk-docs-home:hover {
+	color: var(--sk-ink);
+	text-decoration: underline wavy var(--sk-coral) 1.5px;
+	text-underline-offset: 0.3em;
 }
 
 .lk-icon-button {
@@ -890,6 +907,21 @@ button.lk-nav-part svg {
 	color: var(--sk-quiet);
 }
 
+/* Only the open part is coral; the names of the closed ones are ink, so
+ * the eye goes to the reader's part and its current chapter. */
+button.lk-nav-part[aria-expanded="false"] {
+	color: var(--sk-ink);
+}
+
+/* A part's chapters hang from a dashed rule under its name, as a chapter's
+ * own pages do under it, so a part and a chapter differ by more than
+ * colour. */
+button.lk-nav-part + .lk-nav-list {
+	margin-left: 0.75rem;
+	padding-left: 0.35rem;
+	border-left: 1.5px dashed var(--sk-rule);
+}
+
 .lk-nav-separator {
 	border-top: 1.5px dashed var(--sk-rule);
 }
@@ -930,6 +962,12 @@ button.lk-nav-part svg {
 .lk-toc a {
 	width: fit-content;
 	max-width: 100%;
+}
+
+/* An entry that wraps keeps more than one word on its last line. */
+.lk-toc a,
+.lk-sidebar a {
+	text-wrap: balance;
 }
 
 .lk-toc a[aria-current="true"]::after {
@@ -1154,6 +1192,12 @@ kbd {
 	background: var(--sk-paper-3);
 	color: var(--sk-ink);
 	font-size: 0.84em;
+}
+
+/* Only a chip that can wrap is cloned across lines: on every chip, clone
+ * cancels the paragraph's `text-wrap: pretty`, which keeps a last line
+ * from holding one word. */
+:not(pre) > code:is([data-long], [data-words]) {
 	-webkit-box-decoration-break: clone;
 	box-decoration-break: clone;
 }
@@ -1249,9 +1293,10 @@ kbd {
 
 .lk-code pre {
 	color: var(--sk-ink);
-	/* 14px: a prose column holds about 87 columns, so most snippets fit
-	 * without scrolling. */
-	font-size: 0.875rem;
+	/* 14.4px, 0.8 of the prose: close enough in size that code doesn't read
+	 * a size smaller than the words around it, and a prose column still
+	 * holds about 84 columns, so most snippets fit without scrolling. */
+	font-size: 0.9rem;
 	scrollbar-color: var(--sk-rule) transparent;
 }
 
@@ -1355,12 +1400,27 @@ kbd {
 	border-bottom: 1.5px dashed var(--sk-rule);
 }
 
+/* Column headings are labels, set like every eyebrow and like a phone
+ * card's labels: mono capitals in the quiet ink, so the header row reads
+ * apart from the rows by more than the rule under it. */
 .lk-table th {
 	background: none;
 	white-space: normal;
+	color: var(--sk-quiet);
+	font-family: var(--sk-mono);
 	font-weight: 400;
-	font-size: 1.05rem;
+	font-size: 0.78rem;
+	line-height: 1.4;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	vertical-align: bottom;
 	border-bottom: 2px solid color-mix(in srgb, var(--sk-ink) 70%, transparent);
+}
+
+/* A name in a heading keeps its own case. */
+.lk-table th code {
+	letter-spacing: 0;
+	text-transform: none;
 }
 
 .lk-table tbody tr:hover {
@@ -2143,8 +2203,13 @@ dialog.lk-search {
  * anywhere rather than running off it. The words of a command still stay
  * whole. */
 @media (max-width: 40rem) {
-	/* Written to outrank the rule that keeps short names whole. */
-	.lk-article .lk-table td :is(code:not([data-long], [data-words]), code, a),
+	/* Written to outrank the rule that keeps short names whole. Only in a
+	 * table stacked as cards: a two-column table stays a table, and its
+	 * short names stay whole rather than splitting mid-word. */
+	.lk-article
+		.lk-table:has(th:nth-child(3))
+		td
+		:is(code:not([data-long], [data-words]), code, a),
 	.lk-article :is(li, p) > code[data-long] {
 		white-space: normal;
 		overflow-wrap: anywhere;
@@ -2159,12 +2224,17 @@ dialog.lk-search {
 		font-size: 0.92rem;
 	}
 
-	.lk-table:has(th:nth-child(5)) td code {
+	/* Names in them wrap at their seams (a method's dot, a long argument
+	 * after its paren), so the fifth column isn't cut off under the fade by
+	 * one long chip. */
+	.lk-article .lk-table:has(th:nth-child(5)) td code {
 		font-size: 0.84rem;
+		white-space: normal;
+		overflow-wrap: break-word;
 	}
 
 	.lk-table:has(th:nth-child(5)) th {
-		font-size: 0.95rem;
+		font-size: 0.75rem;
 	}
 
 	.lk-table:has(th:nth-child(5)) :is(th, td) {

@@ -14,8 +14,11 @@
 # Building UI
 
 - [Shared components and Tailwind](guide/07-shared-components.md)
+  - [Screen state](guide/shared/state.md)
+  - [Use controls and scrolling](guide/shared/controls.md)
+  - [Links, dialogs, and menus](guide/shared/overlays.md)
 - [Live components](components/readme.md)
-  - [Forms and inputs](components/forms.md)
+  - [Form controls](components/forms.md)
   - [Overlays and feedback](components/overlays.md)
   - [Navigation and layout](components/navigation.md)
   - [Rich content and data](components/content.md)
@@ -46,7 +49,7 @@
 - [Augmented reality on phones](guide/34-augmented-reality.md)
 - [VR and AR on headsets](guide/35-headsets.md)
 
-# Full stack and data
+# Backend and data
 
 - [Server functions and RPC](guide/06-server-functions.md)
 - [Fetching data](guide/11-fetching-data.md)
@@ -63,6 +66,10 @@
   - [Migrations](guide/database/migrations.md)
 - [Real-time screens](guide/24-real-time.md)
 - [Background work](guide/24-background-work.md)
+- [Secret management](guide/secrets.md)
+
+# Sign-in and identity
+
 - [Sign-in](guide/23-sign-in.md)
   - [Build the sign-in screen](guide/auth/screens.md)
   - [Two-step verification](guide/auth/two-step.md)
@@ -97,21 +104,23 @@
   - [Organizations](guide/auth/organizations.md)
   - [Single sign-on](guide/auth/single-sign-on.md)
 - [Sign in with your app (OIDC IdP)](guide/25-sign-in-with-your-app.md)
+- [Run an admin for your site](guide/32-admin.md)
+
+# Services and notifications
+
 - [Services](guide/32-services.md)
   - [Product analytics](guide/40-product-analytics.md)
-  - [Notifications](guide/notifications/readme.md)
-    - [Sending](guide/notifications/sending.md)
-    - [The inbox](guide/notifications/inbox.md)
-    - [Audiences](guide/notifications/audiences.md)
-    - [Shaping messages](guide/notifications/shaping-messages.md)
-    - [Push setup](guide/notifications/push-setup.md)
-    - [Receiving on the device](guide/notifications/receiving.md)
-    - [Delivery and troubleshooting](guide/notifications/troubleshooting.md)
-    - [Campaigns](guide/notifications/campaigns.md)
-    - [Privacy and data retention](guide/notifications/privacy-and-retention.md)
-    - [Reference](guide/notifications/reference.md)
-- [Run an admin for your site](guide/32-admin.md)
-- [Secret management](guide/secrets.md)
+- [Notifications](guide/notifications/readme.md)
+  - [Sending](guide/notifications/sending.md)
+  - [The inbox](guide/notifications/inbox.md)
+  - [Audiences](guide/notifications/audiences.md)
+  - [Shaping messages](guide/notifications/shaping-messages.md)
+  - [Push setup](guide/notifications/push-setup.md)
+  - [Receiving on the device](guide/notifications/receiving.md)
+  - [Delivery and troubleshooting](guide/notifications/troubleshooting.md)
+  - [Campaigns](guide/notifications/campaigns.md)
+  - [Privacy and data retention](guide/notifications/privacy-and-retention.md)
+  - [Notifications reference](guide/notifications/reference.md)
 
 # AI and agents
 
@@ -134,6 +143,7 @@
 
 - [LeptosKit Cloud](guide/41-leptoskit-cloud.md)
 - [Deploying a server (self-hosted)](guide/24-deploying.md)
+  - [Exporting deployment files](guide/deploying/export.md)
 - [Code push (over-the-air updates)](guide/05-code-push.md)
 - [Signing a release](guide/24-signing.md)
 - [Publishing to the stores](guide/24-publishing.md)
@@ -164,9 +174,6 @@
 - [Host projects](platforms/host-projects.md)
 - [Runtime plugins](platforms/plugins.md)
   - [Plugin support matrix](platforms/plugin-inventory.md)
-
-# Project structure
-
 - [Several targets in one application](guide/34-application-targets.md)
 - [Applications in one workspace](guide/33-workspaces.md)
 

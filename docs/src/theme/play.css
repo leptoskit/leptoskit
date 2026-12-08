@@ -92,6 +92,13 @@
 	white-space: nowrap;
 }
 
+/* On the narrowest phones the label wraps rather than losing its end. */
+@media (max-width: 24rem) {
+	.lk-play-label {
+		white-space: normal;
+	}
+}
+
 .lk-play-switch {
 	display: inline-flex;
 	flex: none;
