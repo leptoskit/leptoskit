@@ -370,20 +370,25 @@ fn session_chip(model: &Model, live: &Live, label: String) -> Element {
 /// The sessions as a picker, for a panel too narrow for chips.
 fn session_picker(model: &Model) -> Element {
 	let current = model.current.as_ref().map(|id| id.0.clone()).unwrap_or_default();
-	let options = model.apps().into_iter().flat_map(|(app, sessions)| {
+	let apps = model.apps();
+	let several = apps.len() > 1;
+	let options = apps.into_iter().flat_map(|(app, sessions)| {
 		sessions.into_iter().map(move |live| {
-			let failed = failures(live);
-			let label = if failed > 0 {
-				format!("{app} · {} (× {failed})", live.label())
-			} else {
+			let name = if several {
 				format!("{app} · {}", live.label())
+			} else {
+				live.label()
+			};
+			let label = match failures(live) {
+				0 => name,
+				failed => format!("{name} ({failed} failed)"),
 			};
 			SelectOption::new(live.info.id.0.clone(), label)
 		})
 	});
 	let mut picker = Select()
 		.class(FIELD)
-		.class("min-w-0 shrink max-w-64")
+		.class("min-w-0 shrink max-w-64 py-0 truncate")
 		.accessibility_label("Session")
 		.value(current);
 
@@ -575,18 +580,18 @@ fn first_run() -> Element {
 		.child(mark(40.0))
 		.child(Heading(2, "Waiting for your app").class("text-[2rem] leading-tight text-[var(--dt-ink)]"))
 		.child(
-			View()
-				.class("flex-row flex-wrap items-center gap-x-1 gap-y-0.5")
-				.child(inline("leptoskit dev"))
-				.child(Text("is running. Open the app on the web, or start it on a simulator or device:").class(BODY))
-				.child(Text("each platform appears here as it connects.").class(BODY)),
+			Text(
+				"Open the app on the web, or start it on a simulator or device. Each platform \
+				 appears here as it connects.",
+			)
+			.class(BODY),
 		)
 		.child(
 			View()
 				.class("flex-row flex-wrap items-center gap-x-1")
 				.child(Text("Wrong project? Run").class(HINT))
 				.child(inline("leptoskit dev"))
-				.child(Text("in your app's folder.").class(HINT)),
+				.child(Text("in your app's folder.").class(HINT).class("min-w-0 shrink")),
 		)
 }
 
@@ -653,7 +658,7 @@ fn view_tabs(model: &Model, live: &Live) -> Element {
 		.class(LINE)
 		.child(strip.class("h-full min-w-0 flex-1 px-2"))
 		.child(connection(model))
-		.child(session_picker(model).class("max-w-56 min-h-7"))
+		.child(session_picker(model).class("w-52"))
 }
 
 /// How many of a view's items the session holds, and how many failed.
@@ -1343,7 +1348,7 @@ fn across_platforms(model: &Model, live: &Live, node: &Node) -> Element {
 		.class(LINE)
 		.child(Text("Session").class(HINT).class("flex-1"))
 		.children(["x", "y", "w", "h"].map(|axis| {
-			Text(axis).class(HINT).class("w-12 px-1 text-end")
+			Text(axis).class(HINT).class("w-11 px-1 text-end")
 		}))
 		.child(View().class("w-4 shrink-0"));
 	let rows = View()
@@ -1442,7 +1447,7 @@ fn frame_row(
 		let fit = fits[index];
 		let text = values.as_ref().map_or_else(|| "–".to_owned(), |values| values[index].clone());
 		View()
-			.class("w-12 flex-row items-center justify-end gap-0.5 rounded px-1")
+			.class("w-11 flex-row items-center justify-end gap-0.5 rounded px-1")
 			.class(if fit == Fit::Differs { "bg-[var(--dt-warn-wash)]" } else { "" })
 			.children((fit == Fit::Differs).then(|| {
 				Text("!")
@@ -1458,6 +1463,7 @@ fn frame_row(
 	let content = |row: Element| {
 		row.class("min-h-8 flex-row items-center gap-1 border-b px-1")
 			.class(LINE)
+			.class(if shown { "bg-[var(--dt-mark)]" } else { "" })
 			.child(
 				View()
 					.class("flex-1 min-w-0 flex-row items-center gap-2")
@@ -1467,11 +1473,7 @@ fn frame_row(
 							.class("min-w-0 shrink truncate text-[15px]")
 							.class(if shown { "" } else { LINK_RULE }),
 					)
-					.children(shown.then(|| {
-						Text("here")
-							.class(DATA_QUIET)
-							.class("shrink-0 rounded-full bg-[var(--dt-sunken)] px-1.5")
-					})),
+					.children(shown.then(|| Text("here").class(DATA_QUIET).class("shrink-0"))),
 			)
 			.children((0..4).map(cell))
 			.child(
@@ -2063,24 +2065,26 @@ fn value_item(name: &str, value: &Value) -> Item {
 				})),
 			Text(name.to_owned())
 				.class(DATA)
-				.class("min-w-0 shrink-0 max-w-[40%] truncate"),
+				.class("w-36 shrink-0 truncate"),
 			Text(value.type_name.clone())
 				.class(DATA_QUIET)
-				.class("min-w-0 shrink truncate max-[1179px]:hidden"),
+				.class("w-48 shrink-0 truncate max-[1279px]:hidden"),
 			Text(if value.truncated { "too large to show".to_owned() } else { preview })
 				.class(CODE_QUIET)
 				.class("min-w-0 flex-1 truncate"),
 			Text(updated.unwrap_or_default().to_owned())
 				.class(DATA_QUIET)
-				.class("shrink-0 max-[1279px]:hidden"),
+				.class("w-16 shrink-0 text-end max-[1279px]:hidden"),
 		],
 	}
 }
 
 const VALUE_COLUMNS: &[(&str, &str)] = &[
 	("Status", "w-24 shrink-0"),
-	("Name", "shrink-0"),
+	("Name", "w-36 shrink-0"),
+	("Type", "w-48 shrink-0 max-[1279px]:hidden"),
 	("Value", "flex-1"),
+	("Updated", "w-16 shrink-0 text-end max-[1279px]:hidden"),
 ];
 
 /// A value's details: its facts, error, actions, then the value itself.
@@ -2160,6 +2164,7 @@ fn queries_view(model: &Model, live: &Live) -> Element {
 			};
 			let (refetch, invalidate, edit) = (key.to_owned(), key.to_owned(), key.to_owned());
 			let draft = model.drafts.queries.get(key);
+			let focus = FocusRequest::new();
 			// A query whose scope has no codec says so in its value; its data
 			// can't be decoded, so it isn't offered for editing.
 			let read_only = value.json.get("read_only").is_some();
@@ -2182,10 +2187,22 @@ fn queries_view(model: &Model, live: &Live) -> Element {
 					Button("Edit data")
 						.class(BUTTON)
 						.accessibility_label(format!("Edit {key}"))
-						.on_press(move || store::edit_query(&edit, &json))
+						.focus_on(&focus)
+						.on_press(move || {
+							store::edit_query(&edit, &json);
+							focus.request();
+						})
 				}));
 			let body = match draft {
-				Some(draft) => json_editor(key, draft, store::edit_query, store::save_query, store::cancel_query),
+				Some(draft) => json_editor(
+					model,
+					key,
+					draft,
+					focus,
+					store::edit_query,
+					store::save_query,
+					store::cancel_query,
+				),
 				None => json_view(key, value),
 			};
 
@@ -2275,8 +2292,17 @@ fn state_view(model: &Model, live: &Live) -> Element {
 				return (View(), Vec::new());
 			};
 			let draft = model.drafts.state.get(name);
+			let focus = FocusRequest::new();
 			let body = match draft {
-				Some(draft) => json_editor(name, draft, store::edit_state, store::save_state, store::cancel_state),
+				Some(draft) => json_editor(
+					model,
+					name,
+					draft,
+					focus,
+					store::edit_state,
+					store::save_state,
+					store::cancel_state,
+				),
 				None => json_view(name, value),
 			};
 			let edit = (draft.is_none() && editable && !value.truncated).then(|| {
@@ -2285,7 +2311,11 @@ fn state_view(model: &Model, live: &Live) -> Element {
 					Button("Edit")
 						.class(BUTTON)
 						.accessibility_label(format!("Edit {name}"))
-						.on_press(move || store::edit_state(&name, &json)),
+						.focus_on(&focus)
+						.on_press(move || {
+							store::edit_state(&name, &json);
+							focus.request();
+						}),
 				)
 			});
 
@@ -2418,14 +2448,7 @@ fn calls_view(model: &Model, live: &Live) -> Element {
 					tone: Some(tone),
 					cells: vec![
 						Text(seconds(call.started)).class(DATA_QUIET).class("w-16 shrink-0 text-end"),
-						View()
-							.class("min-w-0 flex-1 flex-row items-center gap-2 overflow-hidden")
-							.child(Text(name).class(DATA).class("min-w-0 shrink truncate"))
-							.child(
-								Text(call.kind)
-									.class(HINT)
-									.class("min-w-0 shrink truncate max-[1279px]:hidden"),
-							),
+						Text(name).class(DATA).class("min-w-0 flex-1 truncate"),
 						View()
 							.class("w-24 shrink-0 flex-row items-center")
 							.child(status_line(
@@ -2442,13 +2465,13 @@ fn calls_view(model: &Model, live: &Live) -> Element {
 							tone,
 							call.finished.is_none(),
 						)
-						.class("w-40 shrink-0 max-[999px]:hidden"),
+						.class("w-32 shrink-0 max-[999px]:hidden"),
 						Text(call.sent.map_or_else(|| "–".to_owned(), bytes))
 							.class(DATA_QUIET)
-							.class("w-16 shrink-0 text-end max-[1279px]:hidden"),
+							.class("w-16 shrink-0 text-end max-[1599px]:hidden"),
 						Text(call.back.map_or_else(|| "–".to_owned(), bytes))
 							.class(DATA_QUIET)
-							.class("w-16 shrink-0 text-end max-[1279px]:hidden"),
+							.class("w-16 shrink-0 text-end max-[1599px]:hidden"),
 					],
 				})
 			}),
@@ -2474,9 +2497,9 @@ fn calls_view(model: &Model, live: &Live) -> Element {
 			("Call", "flex-1"),
 			("Status", "w-24 shrink-0"),
 			("ms", "w-14 shrink-0 text-end"),
-			("Timeline", "w-40 shrink-0 max-[999px]:hidden"),
-			("Sent", "w-16 shrink-0 text-end max-[1279px]:hidden"),
-			("Back", "w-16 shrink-0 text-end max-[1279px]:hidden"),
+			("Timeline", "w-32 shrink-0 max-[999px]:hidden"),
+			("Sent", "w-16 shrink-0 text-end max-[1599px]:hidden"),
+			("Back", "w-16 shrink-0 text-end max-[1599px]:hidden"),
 		])),
 		lines,
 		|key| {
@@ -2616,15 +2639,13 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 		} else {
 			primary(toggle)
 		});
-		head.push(if on {
-			status_line(
+		if on {
+			head.push(status_line(
 				Tone::Info,
 				Status("Recording: timing each commit's layout and apply.")
 					.class("text-[13px] text-[var(--dt-ink)]"),
-			)
-		} else {
-			Text("Profiling times each commit's layout and apply.").class(HINT).class("min-w-0 truncate")
-		});
+			));
+		}
 	}
 
 	let moments = model.commits();
@@ -2676,11 +2697,11 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 							.class(DATA_QUIET)
 							.class("w-16 shrink-0 text-end max-[799px]:hidden"),
 						Text(commit.mutations.to_string()).class(DATA).class("w-20 shrink-0 text-end tabular-nums"),
-						Text(ms(commit.layout_us)).class(DATA).class("w-16 shrink-0 text-end tabular-nums"),
-						Text(ms(commit.apply_us)).class(DATA).class("w-16 shrink-0 text-end tabular-nums"),
+						Text(ms(commit.layout_us)).class(DATA).class("w-20 shrink-0 text-end tabular-nums"),
+						Text(ms(commit.apply_us)).class(DATA).class("w-20 shrink-0 text-end tabular-nums"),
 						Text(if timed { ms2(total) } else { "–".to_owned() })
 							.class(DATA)
-							.class("w-16 shrink-0 text-end tabular-nums"),
+							.class("w-20 shrink-0 text-end tabular-nums"),
 						View()
 							.class("min-w-16 flex-1 h-1.5 flex-row overflow-hidden rounded-full bg-[var(--dt-sunken)]")
 							.aria_hidden(true)
@@ -2723,10 +2744,13 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 					slow_count
 				)
 			} else {
-				plural(commits.len(), "commit", "commits")
+				format!(
+					"{}. Profiling times each one's layout and apply.",
+					plural(commits.len(), "commit", "commits")
+				)
 			})
 			.class(DATA_QUIET)
-			.class("shrink-0 max-[999px]:hidden"),
+			.class("min-w-0 shrink truncate"),
 		);
 	}
 
@@ -2742,9 +2766,9 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 			("#", "w-12 shrink-0 text-end"),
 			("At s", "w-16 shrink-0 text-end max-[799px]:hidden"),
 			("Mutations", "w-20 shrink-0 text-end"),
-			("Layout ms", "w-16 shrink-0 text-end"),
-			("Apply ms", "w-16 shrink-0 text-end"),
-			("Total ms", "w-16 shrink-0 text-end"),
+			("Layout ms", "w-20 shrink-0 text-end"),
+			("Apply ms", "w-20 shrink-0 text-end"),
+			("Total ms", "w-20 shrink-0 text-end"),
 			("Layout + apply", "min-w-16 flex-1"),
 			("", "w-16 shrink-0"),
 		])),
@@ -2984,14 +3008,25 @@ fn inline_parts(value: &serde_json::Value, parts: &mut Vec<(Part, String)>) {
 	}
 }
 
+/// Edits a value as JSON. `focus` moves to the editor when it opens and
+/// back to the Edit button when it closes, so the keyboard never drops to
+/// the page.
 fn json_editor(
+	model: &Model,
 	name: &str,
 	draft: &str,
+	focus: FocusRequest,
 	edit: fn(&str, &str),
 	save: fn(&str),
 	cancel: fn(&str),
 ) -> Element {
 	let (on_edit, on_save, on_cancel) = (name.to_owned(), name.to_owned(), name.to_owned());
+	let invalid = model
+		.drafts
+		.invalid
+		.as_ref()
+		.filter(|(key, _)| key == name)
+		.map(|(_, why)| why.clone());
 	View()
 		.class("gap-2")
 		.child(
@@ -2999,21 +3034,35 @@ fn json_editor(
 				.class(FIELD_MONO)
 				.class("min-h-32")
 				.accessibility_label(format!("{name} as JSON"))
+				.aria_invalid(invalid.is_some())
 				.value(draft.to_owned())
+				.focus_on(&focus)
 				.on_change(move |text| edit(&on_edit, text)),
 		)
+		.children(invalid.map(|why| {
+			status_line(
+				Tone::Bad,
+				Alert(why).class(format!("text-[13px] {}", state_text(Tone::Bad))),
+			)
+		}))
 		.child(
 			View()
 				.class("flex-row items-center gap-2")
 				.child(primary(
 					Button("Save")
 						.aria_description("Send this value to the app.")
-						.on_press(move || save(&on_save)),
+						.on_press(move || {
+							save(&on_save);
+							focus.request();
+						}),
 				))
 				.child(
 					Button("Cancel")
 						.class(BUTTON_QUIET)
-						.on_press(move || cancel(&on_cancel)),
+						.on_press(move || {
+							cancel(&on_cancel);
+							focus.request();
+						}),
 				),
 		)
 }

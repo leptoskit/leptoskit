@@ -261,7 +261,8 @@ fn an_empty_hub_says_how_to_connect_an_app() {
 	tester.find(&Finder::text("Waiting for your app")).unwrap();
 	tester
 		.find(&Finder::text(
-			"is running. Open the app on the web, or start it on a simulator or device:",
+			"Open the app on the web, or start it on a simulator or device. Each platform appears \
+			 here as it connects.",
 		))
 		.unwrap();
 	// With no apps there is no sessions list to show.
@@ -448,7 +449,9 @@ fn queries_refetch_invalidate_and_take_new_data() {
 		.unwrap();
 	tester.tap(&Finder::text("Save")).unwrap();
 	assert!(hub::take_sent().is_empty());
-	assert!(store::peek(|model| model.notice.clone()).is_some());
+	// The problem shows under the editor, not as a page-wide notice.
+	assert!(store::peek(|model| model.drafts.invalid.is_some()));
+	assert!(store::peek(|model| model.notice.is_none()));
 
 	tester
 		.enter_text(
@@ -466,8 +469,8 @@ fn queries_refetch_invalidate_and_take_new_data() {
 	assert_eq!(value.type_name, "QueryState<Vec<Project>>");
 
 	assert_eq!(value.json["data"], serde_json::json!([]));
-	tester.tap(&Finder::text("Dismiss")).unwrap();
-	assert!(store::peek(|model| model.notice.clone()).is_none());
+	// Saving closes the editor and clears its problem.
+	assert!(store::peek(|model| model.drafts.invalid.is_none()));
 }
 
 #[test]
@@ -565,9 +568,12 @@ fn calls_and_commits_show_guest_reloads() {
 		.find(&Finder::text("Guest reloaded at 2.500 s"))
 		.unwrap();
 	assert!(!tester_calls.find_all(&Finder::text("http.fetch")).is_empty());
-	for cell in ["0.120 s", "96 B", "4.2 KiB"] {
-		assert!(!tester_calls.find_all(&Finder::text(cell)).is_empty(), "{cell}");
-	}
+	assert!(!tester_calls.find_all(&Finder::text("0.120 s")).is_empty());
+	// A picked call's details time each phase and give its sizes.
+	store::pick_item(Panel::Calls, "call-1");
+	let tester_calls = tester();
+	tester_calls.find(&Finder::text("96 B sent, 4.2 KiB back")).unwrap();
+	tester_calls.find(&Finder::text("1 ms for the host")).unwrap();
 	// The plugin call and the server attempt both took 60 ms.
 	assert_eq!(tester_calls.find_all(&Finder::text("60")).len(), 2);
 

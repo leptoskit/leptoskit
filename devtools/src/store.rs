@@ -347,12 +347,16 @@ pub fn invalidate(key: &str) {
 pub fn edit_query(key: &str, json: &str) {
 	update(|model| {
 		model.drafts.queries.insert(key.to_owned(), json.to_owned());
+		model.drafts.invalid = None;
 	});
 }
 
 /// Stops editing a query's data.
 pub fn cancel_query(key: &str) {
-	update(|model| model.drafts.queries.remove(key));
+	update(|model| {
+		model.drafts.queries.remove(key);
+		model.drafts.invalid = None;
+	});
 }
 
 /// Replaces a query's data with the JSON being edited.
@@ -364,7 +368,7 @@ pub fn save_query(key: &str) {
 	});
 
 	if let Some((draft, value)) = edit
-		&& let Some(value) = parsed(&draft, &value)
+		&& let Some(value) = parsed(key, &draft, &value)
 	{
 		send(Command::SetQueryData {
 			key: key.to_owned(),
@@ -378,12 +382,16 @@ pub fn save_query(key: &str) {
 pub fn edit_state(name: &str, json: &str) {
 	update(|model| {
 		model.drafts.state.insert(name.to_owned(), json.to_owned());
+		model.drafts.invalid = None;
 	});
 }
 
 /// Stops editing named state.
 pub fn cancel_state(name: &str) {
-	update(|model| model.drafts.state.remove(name));
+	update(|model| {
+		model.drafts.state.remove(name);
+		model.drafts.invalid = None;
+	});
 }
 
 /// Replaces named state with the JSON being edited.
@@ -395,7 +403,7 @@ pub fn save_state(name: &str) {
 	});
 
 	if let Some((draft, value)) = edit
-		&& let Some(value) = parsed(&draft, &value)
+		&& let Some(value) = parsed(name, &draft, &value)
 	{
 		send(Command::SetState {
 			name: name.to_owned(),
@@ -405,8 +413,9 @@ pub fn save_state(name: &str) {
 	}
 }
 
-/// The edited JSON as a value of the same type, or a problem on screen.
-fn parsed(draft: &str, current: &Value) -> Option<Value> {
+/// The edited JSON as a value of the same type. JSON that doesn't parse
+/// is reported under the editor for `name`, where it can be fixed.
+fn parsed(name: &str, draft: &str, current: &Value) -> Option<Value> {
 	match serde_json::from_str(draft) {
 		Ok(json) => Some(Value {
 			type_name: current.type_name.clone(),
@@ -414,7 +423,10 @@ fn parsed(draft: &str, current: &Value) -> Option<Value> {
 			truncated: false,
 		}),
 		Err(error) => {
-			problem(format!("That isn't valid JSON: {error}."));
+			update(|model| {
+				model.drafts.invalid =
+					Some((name.to_owned(), format!("That isn't valid JSON: {error}.")));
+			});
 			None
 		}
 	}

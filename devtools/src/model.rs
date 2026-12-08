@@ -220,6 +220,9 @@ pub struct Drafts {
 	pub queries: BTreeMap<String, String>,
 	/// Named state being edited, by name.
 	pub state: BTreeMap<String, String>,
+	/// The query or state whose edit didn't parse, and why, until it is
+	/// edited again or cancelled.
+	pub invalid: Option<(String, String)>,
 }
 
 /// One visible tree row.
