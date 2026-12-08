@@ -5,7 +5,7 @@ leptoskit_lint: patch
 leptoskit_mcp_ui: patch
 ---
 
-# Overhaul documentation, MDT single-source reuse, offline CLI skill, and docs site
+# Overhaul docs, MDT reuse, offline CLI skill, and site
 
 - Embed the complete `leptoskit` agent skill (root `SKILL.md` plus all 13 domain references) directly inside `leptoskit_cli`, adding offline `lk skill list`, `lk skill show <topic>`, and `lk skill install`, alongside agent-discoverable `lk --help` output.
 - Upgrade `leptoskit_docs` with breadcrumb navigation, Copy Markdown / View Markdown / `llms.txt` page actions, language-labelled code block headers with non-overlapping Copy controls, collapsible nested sidebar branches, a mobile collapsible table of contents, a single-pass search highlighter fix, quick-jump search links, and Latin font subset loading (39 KB vs. 616 KB initial font transfer).

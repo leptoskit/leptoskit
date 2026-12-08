@@ -51,7 +51,8 @@ pub const INVALID_PARAMS: i32 = -32602;
 pub const INTERNAL_ERROR: i32 = -32603;
 /// MCP unauthorized error.
 pub const UNAUTHORIZED: i32 = -32001;
-/// MCP resource not found error (`data: { "uri": "..." }`).
+/// MCP resource not found error (`data: { "uri": "..." }`) before `2026-07-28`;
+/// from `2026-07-28` the dispatcher reports it as [`INVALID_PARAMS`].
 pub const RESOURCE_NOT_FOUND: i32 = -32002;
 /// MCP `2026-07-28` HTTP header vs JSON-RPC body mismatch.
 pub const HEADER_MISMATCH: i32 = -32020;

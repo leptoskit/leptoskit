@@ -408,7 +408,9 @@ jobs:
     needs: gate
     if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['macos'] }}
     runs-on: macos-latest
-    timeout-minutes: 120
+    # macOS runners are short on capacity and slow: this job has taken up
+    # to 106 minutes when its steps all passed.
+    timeout-minutes: 180
     # Package.swift links the host static library for macOS 14. The runner's
     # rustc otherwise records the SDK version (26.5), and ld warns once per
     # object. That flood is what ran this job into its time limit.
@@ -564,7 +566,9 @@ jobs:
     needs: gate
     if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['ios'] }}
     runs-on: macos-latest
-    timeout-minutes: 120
+    # The simulator journey alone has taken 13 to 63 minutes on these runners,
+    # and a whole job ran 120 minutes on 2026-12-08 with every step passing.
+    timeout-minutes: 180
     steps:
       - name: checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

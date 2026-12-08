@@ -335,7 +335,7 @@ async fn macros_guide_skills_and_step_up_work_end_to_end() {
 		.await
 		.error
 		.unwrap();
-	assert_eq!(missing.code, -32002);
+	assert_eq!(missing.code, -32602);
 	assert_eq!(missing.data.unwrap()["uri"], "demo://missing");
 
 	let skills_val = read_client.list_skills().await.result.unwrap();
@@ -583,7 +583,7 @@ async fn well_known_rate_limit_stdio_and_manifest_work() {
 	assert_eq!(lines.len(), 1);
 	let parsed: Value = serde_json::from_str(lines[0]).unwrap();
 	assert_eq!(parsed["id"], 1);
-	assert_eq!(parsed["result"], json!({}));
+	assert_eq!(parsed["result"]["resultType"], "complete");
 
 	let manifest_json = server.manifest().to_json_pretty().unwrap();
 	let roundtrip = McpManifest::from_json(&manifest_json).unwrap();

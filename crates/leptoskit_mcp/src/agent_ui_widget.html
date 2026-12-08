@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>View</title>
+<style>
+html { color-scheme: light dark; }
+body {
+  margin: 0;
+  padding: 16px;
+  background: var(--color-background-primary, transparent);
+  color: var(--color-text-primary, CanvasText);
+  font-family: var(--font-sans, system-ui, -apple-system, "Segoe UI", sans-serif);
+  font-size: 15px;
+  line-height: 1.45;
+}
+#lk-view[aria-busy="true"] { opacity: 0.72; transition: opacity 120ms; }
+#lk-fallback { white-space: pre-wrap; color: var(--color-text-secondary, GrayText); }
+#lk-error { color: var(--color-text-danger, #b42318); font-size: 13px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<main id="lk-view" aria-live="polite"></main>
+<div id="lk-fallback" hidden></div>
+<div id="lk-error" role="alert" hidden></div>
+<script>
+(function () {
+  "use strict";
+  var config = __CONFIG__;
+  var root = document.getElementById("lk-view");
+  var fallback = document.getElementById("lk-fallback");
+  var errorBox = document.getElementById("lk-error");
+  var nextId = 1;
+  var pending = {};
+  var state = null;
+  var queued = null;
+  var rendering = false;
+
+  function post(message) {
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage(message, "*");
+    }
+  }
+
+  function request(method, params) {
+    var id = nextId++;
+    post({ jsonrpc: "2.0", id: id, method: method, params: params || {} });
+    return new Promise(function (resolve, reject) {
+      pending[id] = { resolve: resolve, reject: reject };
+    });
+  }
+
+  function notify(method, params) {
+    post({ jsonrpc: "2.0", method: method, params: params || {} });
+  }
+
+  function respond(id, result) {
+    post({ jsonrpc: "2.0", id: id, result: result || {} });
+  }
+
+  function showError(text) {
+    errorBox.textContent = text || "";
+    errorBox.hidden = !text;
+  }
+
+  // The host's theme: light or dark, and its colour and font variables.
+  function applyContext(context) {
+    if (!context) return;
+    if (context.theme === "dark" || context.theme === "light") {
+      document.documentElement.setAttribute("data-lk-appearance", context.theme);
+      document.documentElement.style.colorScheme = context.theme;
+    }
+    var styles = context.styles || {};
+    var variables = styles.variables || {};
+    Object.keys(variables).forEach(function (name) {
+      if (typeof variables[name] === "string") {
+        document.documentElement.style.setProperty(name, variables[name]);
+      }
+    });
+    if (styles.css && typeof styles.css.fonts === "string") {
+      var fonts = document.getElementById("lk-host-fonts") || document.createElement("style");
+      fonts.id = "lk-host-fonts";
+      fonts.textContent = styles.css.fonts;
+      document.head.appendChild(fonts);
+    }
+  }
+
+  function viewFrom(result) {
+    var meta = result && result._meta;
+    return meta && meta[config.metaKey];
+  }
+
+  function textFrom(result) {
+    var content = (result && result.content) || [];
+    return content
+      .filter(function (block) { return block && block.type === "text"; })
+      .map(function (block) { return block.text; })
+      .join("\n");
+  }
+
+  function show(view) {
+    state = { source: view.source, data: view.data || {}, inputs: view.inputs || {} };
+    root.innerHTML = view.html;
+    root.removeAttribute("aria-busy");
+    fallback.hidden = true;
+    reportSize();
+  }
+
+  function showResult(result) {
+    var view = viewFrom(result);
+    if (view && typeof view.html === "string") {
+      show(view);
+      showError(result.isError ? textFrom(result) : "");
+    } else {
+      fallback.textContent = textFrom(result);
+      fallback.hidden = false;
+    }
+  }
+
+  // Draws the document again with the user's inputs. Changes that arrive
+  // while a render is in flight wait, and only the latest one is sent.
+  function rerender() {
+    if (!state) return;
+    if (rendering) {
+      queued = true;
+      return;
+    }
+    rendering = true;
+    queued = false;
+    root.setAttribute("aria-busy", "true");
+    request("tools/call", {
+      name: config.renderTool,
+      arguments: { source: state.source, data: state.data, inputs: state.inputs }
+    }).then(function (result) {
+      rendering = false;
+      showResult(result);
+      if (queued) rerender();
+    }, function (error) {
+      rendering = false;
+      root.removeAttribute("aria-busy");
+      showError((error && error.message) || "Could not update the view.");
+    });
+  }
+
+  function setInput(name, value) {
+    if (!state || !name) return;
+    state.inputs[name] = value;
+    rerender();
+  }
+
+  function parse(text) {
+    try { return JSON.parse(text); } catch (error) { return text; }
+  }
+
+  function numberFrom(text) {
+    var cleaned = String(text).replace(/[^0-9.\-eE]/g, "");
+    var value = parseFloat(cleaned);
+    return isFinite(value) ? value : 0;
+  }
+
+  function read(element) {
+    var kind = element.getAttribute("data-agent-kind");
+    if (kind === "bool") return !!element.checked;
+    if (kind === "number") return numberFrom(element.value);
+    return element.value;
+  }
+
+  // A button sends its action to the conversation: `ask` sends its value as
+  // the user's next message.
+  function act(element) {
+    var name = element.getAttribute("data-agent-action");
+    if (!name) return;
+    var value = parse(element.getAttribute("data-agent-value") || "null");
+    var label = (element.textContent || "").trim();
+    var text = typeof value === "string" ? value : (value === null ? label : JSON.stringify(value));
+    if (name !== "ask") {
+      text = label + (value === null ? "" : ": " + text);
+    }
+    if (!text) return;
+    request("ui/message", { role: "user", content: [{ type: "text", text: text }] })
+      .catch(function () { showError("Could not send that to the conversation."); });
+  }
+
+  root.addEventListener("click", function (event) {
+    var target = event.target.closest("[data-agent-set],[data-agent-action]");
+    if (!target || !root.contains(target) || target.disabled) return;
+    if (target.matches("input")) return;
+    event.preventDefault();
+    act(target);
+    if (target.hasAttribute("data-agent-set")) {
+      setInput(target.getAttribute("data-agent-set"), parse(target.getAttribute("data-agent-to")));
+    }
+  });
+
+  // Sliders, fields, switches, and radios draw again when the user lets go
+  // or leaves the field, not on every keystroke.
+  root.addEventListener("change", function (event) {
+    var target = event.target;
+    if (target.hasAttribute("data-agent-bind")) {
+      setInput(target.getAttribute("data-agent-bind"), read(target));
+    } else if (target.hasAttribute("data-agent-set") && target.checked) {
+      setInput(target.getAttribute("data-agent-set"), parse(target.getAttribute("data-agent-to")));
+    }
+  });
+
+  root.addEventListener("keydown", function (event) {
+    var target = event.target;
+    if (event.key === "Enter" && target.matches("input[data-agent-bind]")) {
+      setInput(target.getAttribute("data-agent-bind"), read(target));
+    }
+  });
+
+  var lastSize = "";
+  function reportSize() {
+    // The content's own size: the document's would be at least the frame's.
+    var box = document.body.getBoundingClientRect();
+    var style = getComputedStyle(document.body);
+    var width = Math.ceil(document.body.scrollWidth);
+    var height = Math.ceil(box.height + parseFloat(style.marginTop) + parseFloat(style.marginBottom));
+    var size = width + "x" + height;
+    if (size === lastSize) return;
+    lastSize = size;
+    notify("ui/notifications/size-changed", { width: width, height: height });
+  }
+  if (typeof ResizeObserver === "function") {
+    new ResizeObserver(reportSize).observe(document.body);
+  }
+
+  window.addEventListener("message", function (event) {
+    if (event.source !== window.parent) return;
+    var message = event.data;
+    if (!message || typeof message !== "object" || message.jsonrpc !== "2.0") return;
+
+    if (message.id !== undefined && message.method === undefined) {
+      var waiting = pending[message.id];
+      if (!waiting) return;
+      delete pending[message.id];
+      if (message.error) waiting.reject(message.error);
+      else waiting.resolve(message.result);
+      return;
+    }
+
+    switch (message.method) {
+      case "ui/notifications/tool-result":
+        showResult(message.params);
+        break;
+      case "ui/notifications/host-context-changed":
+        applyContext(message.params);
+        break;
+      case "ui/notifications/tool-cancelled":
+        fallback.textContent = "Cancelled.";
+        fallback.hidden = false;
+        break;
+      case "ui/resource-teardown":
+        respond(message.id, {});
+        break;
+      default:
+        if (message.id !== undefined) {
+          post({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "Method not found" } });
+        }
+    }
+  });
+
+  request("ui/initialize", {
+    protocolVersion: config.protocolVersion,
+    appInfo: { name: config.title, version: "1" },
+    appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] },
+    clientInfo: { name: config.title, version: "1" },
+    capabilities: {}
+  }).then(function (result) {
+    applyContext(result && result.hostContext);
+    notify("ui/notifications/initialized", {});
+  }, function () {
+    notify("ui/notifications/initialized", {});
+  });
+})();
+</script>
+</body>
+</html>

@@ -139,6 +139,72 @@ pub(crate) fn group_thousands(digits: &str) -> String {
 	grouped
 }
 
+impl Value {
+	/// The value as JSON text: numbers that are not finite become `null`,
+	/// as JSON has no way to write them.
+	#[must_use]
+	pub fn to_json(&self) -> String {
+		let mut out = String::new();
+		self.write_json(&mut out);
+		out
+	}
+
+	fn write_json(&self, out: &mut String) {
+		use fmt::Write as _;
+
+		match self {
+			Self::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
+			Self::Number(number) if number.is_finite() => {
+				let _ = write!(out, "{number}");
+			}
+			Self::Null | Self::Number(_) => out.push_str("null"),
+			Self::Text(text) => write_json_text(out, text),
+			Self::List(items) => {
+				out.push('[');
+				for (index, item) in items.iter().enumerate() {
+					if index > 0 {
+						out.push(',');
+					}
+					item.write_json(out);
+				}
+				out.push(']');
+			}
+			Self::Record(fields) => {
+				out.push('{');
+				for (index, (key, value)) in fields.iter().enumerate() {
+					if index > 0 {
+						out.push(',');
+					}
+					write_json_text(out, key);
+					out.push(':');
+					value.write_json(out);
+				}
+				out.push('}');
+			}
+		}
+	}
+}
+
+fn write_json_text(out: &mut String, text: &str) {
+	use fmt::Write as _;
+
+	out.push('"');
+	for character in text.chars() {
+		match character {
+			'"' => out.push_str("\\\""),
+			'\\' => out.push_str("\\\\"),
+			'\n' => out.push_str("\\n"),
+			'\r' => out.push_str("\\r"),
+			'\t' => out.push_str("\\t"),
+			control if u32::from(control) < 0x20 => {
+				let _ = write!(out, "\\u{:04x}", u32::from(control));
+			}
+			other => out.push(other),
+		}
+	}
+	out.push('"');
+}
+
 impl fmt::Display for Value {
 	fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self {

@@ -77,6 +77,19 @@ pub enum DispatchOutcome {
 	Accepted,
 }
 
+/// `_meta` key that names the server in every `2026-07-28` result.
+const META_SERVER_INFO: &str = "io.modelcontextprotocol/serverInfo";
+
+/// `2026-07-28` methods whose results must carry `ttlMs` and `cacheScope`.
+const CACHEABLE_METHODS: &[&str] = &[
+	"server/discover",
+	"tools/list",
+	"prompts/list",
+	"resources/list",
+	"resources/read",
+	"resources/templates/list",
+];
+
 impl Server {
 	/// Dispatches a raw JSON-RPC text payload for `caller`.
 	pub async fn dispatch_raw(
@@ -178,7 +191,10 @@ impl Server {
 			.dispatch_method(&request, caller, &version, &trace, meta)
 			.await
 		{
-			Ok((result, outcome)) => {
+			Ok((mut result, outcome)) => {
+				if is_stateless_v2026(&version) {
+					finish_v2026_result(self, caller, &request.method, &mut result);
+				}
 				self.record_audit(
 					&request.method,
 					target.as_deref(),
@@ -199,7 +215,14 @@ impl Server {
 					started,
 					outcome,
 				);
-				let resp = JsonRpcResponse::err(Some(&id), error.to_json_rpc_error());
+				let mut wire = error.to_json_rpc_error();
+				// `2026-07-28` reports an unknown resource as invalid params.
+				if is_stateless_v2026(&version)
+					&& matches!(error, McpError::ResourceNotFound { .. })
+				{
+					wire.code = crate::protocol::INVALID_PARAMS;
+				}
+				let resp = JsonRpcResponse::err(Some(&id), wire);
 				if error.is_http_bad_request() {
 					DispatchOutcome::BadRequest(resp)
 				} else {
@@ -300,16 +323,12 @@ impl Server {
 			Value::String(version.to_owned()),
 		);
 		out.insert(
-			"supportedProtocolVersions".to_owned(),
+			"supportedVersions".to_owned(),
 			json!(SUPPORTED_PROTOCOL_VERSIONS),
 		);
 		out.insert(
 			"capabilities".to_owned(),
 			serde_json::to_value(self.capabilities()).unwrap_or_else(|_| json!({})),
-		);
-		out.insert(
-			"serverInfo".to_owned(),
-			serde_json::to_value(self.server_info()).unwrap_or_else(|_| json!({})),
 		);
 		if let Some(instructions) = self.instructions_for(caller) {
 			out.insert("instructions".to_owned(), Value::String(instructions));
@@ -1075,6 +1094,32 @@ fn cancelled_wire_value(message: impl Into<String>, is_v2026: bool) -> Value {
 		result.result_type = Some(ResultType::Complete);
 	}
 	serde_json::to_value(result).unwrap_or_else(|_| json!({}))
+}
+
+/// Adds the fields every `2026-07-28` result carries: `resultType`
+/// (`"complete"` unless a handler already chose one), the server's identity
+/// under `_meta["io.modelcontextprotocol/serverInfo"]`, and on the cacheable
+/// methods `cacheScope` plus `ttlMs` (`0` when nothing chose a lifetime, so
+/// clients refetch rather than guess).
+fn finish_v2026_result(server: &Server, caller: &Caller, method: &str, result: &mut Value) {
+	let Value::Object(out) = result else {
+		return;
+	};
+	out.entry("resultType")
+		.or_insert_with(|| json!(ResultType::Complete));
+	let meta = out
+		.entry("_meta")
+		.or_insert_with(|| Value::Object(Map::new()));
+	if let Value::Object(meta) = meta {
+		meta.entry(META_SERVER_INFO).or_insert_with(|| {
+			serde_json::to_value(server.server_info()).unwrap_or_else(|_| json!({}))
+		});
+	}
+	if CACHEABLE_METHODS.contains(&method) {
+		out.entry("cacheScope")
+			.or_insert_with(|| json!(cache_scope_for(caller)));
+		out.entry("ttlMs").or_insert_with(|| Value::from(0_u64));
+	}
 }
 
 fn cache_scope_for(caller: &Caller) -> CacheScope {

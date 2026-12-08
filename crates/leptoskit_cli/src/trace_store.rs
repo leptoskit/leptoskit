@@ -221,7 +221,11 @@ impl TraceStore {
 			"unknown",
 		);
 
-		let mut timestamp = now_ms();
+		// Ids start with a millisecond timestamp, and `list` orders by it. Two
+		// saves in the same millisecond, common where the clock is coarse,
+		// would tie and fall back to the names, so a new id always starts
+		// after the newest one already saved.
+		let mut timestamp = now_ms().max(self.newest_id_ms().saturating_add(1));
 		let id = loop {
 			let candidate = format!("{timestamp}-{app}-{platform}");
 			if !self.trace_path(&candidate).exists() {
@@ -235,6 +239,20 @@ impl TraceStore {
 			.with_context(|| format!("writing trace file {}", trace_path.display()))?;
 
 		Ok(id)
+	}
+
+	/// The timestamp of the newest saved trace's id, or 0 when there is none.
+	fn newest_id_ms(&self) -> u64 {
+		let Ok(entries) = std::fs::read_dir(self.traces_dir()) else {
+			return 0;
+		};
+		entries
+			.filter_map(|entry| {
+				let name = entry.ok()?.file_name();
+				id_timestamp_ms(name.to_str()?.strip_suffix(".lktrace")?)
+			})
+			.max()
+			.unwrap_or(0)
 	}
 
 	/// Encodes `trace` and saves it alongside optional `guest_wasm` bytes.

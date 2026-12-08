@@ -22,6 +22,8 @@
 //! `server` (plus `sqlite` or `postgres` for RPC bridging, `leptoskit_idp`
 //! OAuth 2.1, and scoped Personal Access Tokens) to serve `/mcp` and `stdio`.
 
+#[cfg(feature = "agent-ui")]
+pub mod agent_ui;
 #[cfg(feature = "server")]
 pub mod apps;
 #[cfg(feature = "server")]
@@ -57,6 +59,8 @@ pub mod tasks;
 #[cfg(feature = "server")]
 pub mod testing;
 
+#[cfg(feature = "agent-ui")]
+pub use agent_ui::AgentUiViews;
 #[cfg(feature = "server")]
 pub use apps::AppDescriptor;
 #[cfg(feature = "server")]
@@ -79,6 +83,8 @@ pub use auth::AuthKind;
 pub use auth::BearerVerifier;
 #[cfg(feature = "server")]
 pub use auth::Caller;
+#[cfg(feature = "server")]
+pub use auth::CallerExtensions;
 #[cfg(feature = "server")]
 pub use context::PromptCx;
 #[cfg(feature = "server")]
@@ -124,6 +130,14 @@ pub use guide::GuideSection;
 pub use http::McpLayer;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use http::McpService;
+/// `[mcp]` settings that [`ServerBuilder`] takes, re-exported so a server
+/// built in code needs no direct `leptoskit_config` dependency.
+#[cfg(feature = "server")]
+pub use leptoskit_config::McpAuthMode;
+#[cfg(feature = "server")]
+pub use leptoskit_config::McpExpose;
+#[cfg(feature = "server")]
+pub use leptoskit_config::McpScopeVisibility;
 #[cfg(feature = "macros")]
 pub use leptoskit_mcp_macros::app;
 #[cfg(feature = "macros")]
@@ -197,6 +211,8 @@ pub use registry::DynamicPrompt;
 pub use registry::DynamicResource;
 #[cfg(feature = "server")]
 pub use registry::DynamicTool;
+#[cfg(feature = "server")]
+pub use registry::ToolVisibility;
 #[cfg(feature = "server")]
 pub use server::Server;
 #[cfg(feature = "server")]

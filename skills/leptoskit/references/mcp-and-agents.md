@@ -20,7 +20,7 @@ enabled = true
 path = "/mcp"
 expose = "annotated" # never ship "public"
 scope_visibility = "filtered" # hide tools above the caller's granted level
-auth = "idp_and_pat" # "idp", "pat", "idp_and_pat", or "none" (dev only)
+auth = "idp_and_pat" # "idp", "pat", "idp_and_pat", "bearer", or "none" (dev only)
 ```
 
 ### Defining access levels, guide & tools
@@ -98,6 +98,11 @@ Use the built-in builder components (`leptoskit::mcp_ui` with feature `mcp-ui`) 
 - `ConnectedAiApps::new()`: displays unified OAuth + PAT connected assistants with revocation controls.
 - `PersonalAccessTokens::new()`: mints, lists, and revokes scoped PATs (displaying the raw token once on creation).
 - `leptoskit::auth_ui::Consent::new(request).access_levels(consent_access_levels::<AccessLevel>())`: renders downgradeable hierarchical `AccessLevels` radio options preselected at `#[default_cap]`.
+
+### External bearer verification & MCP Apps views
+
+- **Delegate token checks to another service (`auth = "bearer"`):** implement `BearerVerifier`, attach upstream context with `Caller::with_extension(...)` (never logged or included in `Debug`/audit records), read it back via `cx.caller().extension::<T>()`, return `McpError::Unauthorized` for refused tokens (`401 invalid_token`) or another error for outages (`503 Retry-After`), and point challenges at external metadata via `.resource_metadata_url(...)`.
+- **Render `leptoskit_agent_ui` inside MCP Apps hosts (`mcp-agent-ui` feature):** register `AgentUiViews::new(AgentUi::new)` via `.agent_ui(&views)` and mark a tool with `.ui(views.uri())` returning `views.result(&source, &inputs, fallback_text)`. The server renders interactive HTML cards (metrics, charts, sliders, `action="ask"` buttons) for Claude, ChatGPT, Gemini, and Grok with no WebAssembly required, and falls back to plain text on hosts without MCP Apps.
 
 ### App MCP CLI workflow (`lk mcp`)
 

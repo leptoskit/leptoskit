@@ -757,6 +757,13 @@ fn compile_element_node(
 	let id = props.id.take();
 	announce_read_only(kind, &mut props);
 	let test_id = props.test_id().map(str::to_owned);
+	// `data-*` attributes are for scripts that enhance server-rendered HTML,
+	// such as an MCP Apps widget, so the wasm client leaves them out.
+	#[cfg(not(target_arch = "wasm32"))]
+	let data_attrs: Vec<(String, String)> = props
+		.data_attributes()
+		.map(|(name, value)| (name.to_owned(), value.to_owned()))
+		.collect();
 	let focus_ring = props.draws_own_focus().then(|| String::from("drawn"));
 	let focus_indicator = props.focus_indicator().map(|shows| {
 		match shows {
@@ -930,6 +937,10 @@ fn compile_element_node(
 	out.set_attr_opt("aria-label", label);
 	if !enabled {
 		out.set_attr("aria-disabled", "true");
+	}
+	#[cfg(not(target_arch = "wasm32"))]
+	for (name, value) in data_attrs {
+		out.set_attr(name, value);
 	}
 	out.set_attr_opt("data-testid", test_id);
 	out.set_attr_opt("data-lk-focus-ring", focus_ring);

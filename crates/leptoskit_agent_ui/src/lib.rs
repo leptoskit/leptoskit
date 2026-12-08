@@ -436,6 +436,21 @@ impl AgentUi {
 		self.inner.store.inputs()
 	}
 
+	/// Sets an input variable a document declared, as a control would: for a
+	/// server that renders the document again with the user's changes.
+	///
+	/// # Errors
+	///
+	/// When `name` is not an input variable of a rendered document, or the
+	/// value is larger than [`Limits`] allow.
+	pub fn set_input(&self, name: &str, value: impl Into<Value>) -> Result<(), String> {
+		let value = value.into();
+		if value.weight() > self.inner.limits.max_value_bytes {
+			return Err(format!("the value for `{name}` is too large"));
+		}
+		self.inner.store.write(name, value)
+	}
+
 	/// Forgets the documents' variables, keeping the application's data.
 	pub fn reset(&self) {
 		self.inner.store.clear_document();
