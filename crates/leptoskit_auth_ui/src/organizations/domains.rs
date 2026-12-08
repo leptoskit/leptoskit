@@ -24,11 +24,11 @@ use leptoskit_auth::client::remove_domain;
 use leptoskit_auth::client::send_domain_code;
 use leptoskit_auth::client::set_domain_enrollment;
 use leptoskit_db::Id;
+use leptoskit_native::SubmitLabel;
 use leptoskit_native::Element;
 use leptoskit_native::Capitalize;
 use leptoskit_native::Keyboard;
 use leptoskit_native::components::Button;
-use leptoskit_native::components::Status;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::TextInput;
 use leptoskit_native::components::View;
@@ -53,6 +53,7 @@ use super::menus::choice_menu;
 use crate::Element as Part;
 use crate::parts::field;
 use crate::parts::on_enter;
+use crate::parts::notice;
 use crate::parts::problem;
 use crate::parts::row;
 use crate::parts::section;
@@ -130,7 +131,7 @@ impl DomainsState {
 			send_code: use_mutation(send_domain_code()),
 			confirm: use_mutation(confirm_domain()),
 			check: use_mutation(check_domain_record()),
-			open: RwSignal::new(None),
+			open: OpenMenu::new(),
 			adding: RwSignal::new(false),
 			typed: RwSignal::new(String::new()),
 			verifying: RwSignal::new(None),
@@ -188,9 +189,20 @@ impl DomainsState {
 			}
 		}
 
-		body.extend(self.verified.get().map(|domain| {
-			Status(messages.domain_verified(&domain)).class(appearance.class(Part::Notice))
-		}));
+		// One slot says what happened: a code sent, or a domain verified.
+		let sent = self
+			.verifying
+			.get()
+			.and_then(|(_, step)| match step {
+				Step::Code(email) => Some(messages.domain_code_sent(&email)),
+				Step::Address => None,
+			});
+		body.push(notice(
+			self.verified
+				.get()
+				.map(|domain| messages.domain_verified(&domain))
+				.or(sent),
+		));
 		body.extend(problem(self.problem.get()));
 		body.push(self.adding(organization.id));
 
@@ -330,6 +342,7 @@ impl DomainsState {
 							.placeholder(format!("you@{name}"))
 							.value(address.get_untracked())
 							.on_change(move |text| address.set(text.to_owned()))
+							.submit_label(SubmitLabel::Go)
 							.on_key(on_enter(send))
 							.class(appearance.class(Part::Input)),
 					))
@@ -347,7 +360,7 @@ impl DomainsState {
 						),
 					)
 			}
-			Step::Code(email) => {
+			Step::Code(_) => {
 				let code = self.code;
 				let label = messages.code_label();
 				let confirming = self.confirm.is_pending();
@@ -355,10 +368,6 @@ impl DomainsState {
 
 				View()
 					.class(appearance.class(Part::Form))
-					.child(
-						Status(messages.domain_code_sent(email))
-							.class(appearance.class(Part::Notice)),
-					)
 					.child(field(
 						label.clone(),
 						TextInput()
@@ -371,6 +380,7 @@ impl DomainsState {
 							.autocomplete("one-time-code")
 							.value(code.get_untracked())
 							.on_change(move |text| code.set(text.to_owned()))
+							.submit_label(SubmitLabel::Go)
 							.on_key(on_enter(send))
 							.class(appearance.class(Part::CodeInput)),
 					))
@@ -477,6 +487,7 @@ impl DomainsState {
 							.placeholder("acme.com")
 							.value(typed.get_untracked())
 							.on_change(move |text| typed.set(text.to_owned()))
+							.submit_label(SubmitLabel::Go)
 							.on_key(on_enter(send))
 							.class(appearance.class(Part::Input)),
 					)

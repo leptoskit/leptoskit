@@ -21,6 +21,7 @@ use leptoskit_auth::client::mfa;
 use leptoskit_auth::client::sign_out_mutation;
 use leptoskit_auth::client::step_up;
 use leptoskit_auth::client::step_up_with_passkey;
+use leptoskit_native::SubmitLabel;
 use leptoskit_native::Element;
 use leptoskit_native::Keyboard;
 use leptoskit_native::components::Alert;
@@ -360,6 +361,7 @@ impl Proof {
 							.autocomplete("one-time-code")
 							.value(code.get_untracked())
 							.on_change(move |text| code.set(text.to_owned()))
+							.submit_label(SubmitLabel::Go)
 							.on_key(on_enter(move || this.with_code()))
 							.class(appearance.class(Part::CodeInput)),
 					))

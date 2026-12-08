@@ -4,14 +4,17 @@
 
 use leptoskit::native::Role;
 use leptoskit::native::Capitalize;
+use leptoskit::native::Live;
+use leptoskit::native::SubmitLabel;
 use leptoskit::prelude::*;
 use leptoskit::query::MutateCallbacks;
+use leptoskit::rpc::FnError;
 use leptoskit_cloud::access::Role as OrganizationRole;
 use leptoskit_cloud::account::RenameOrganization;
 use leptoskit_cloud::account::WhoAmI;
 
 use crate::components::Kind;
-use crate::components::field;
+use crate::components::field_focused_hinted;
 use crate::components::field_with_buttons;
 use crate::components::focus_ring;
 use crate::components::plain_button;
@@ -84,25 +87,44 @@ impl Username {
 /// The server's refusal to rename to `typed`, as the field says it.
 #[must_use]
 pub fn refusal(typed: &str, message: &str) -> String {
-	if message.starts_with("slug_taken") {
-		format!("“{typed}” is taken; choose another.")
+	let error = FnError::Server(message.to_owned());
+
+	if crate::console::rpc_code(&error).as_deref() == Some("slug_taken") {
+		crate::console::slug_taken(typed)
 	} else {
-		format!("Your username wasn't changed: {message}.")
+		format!(
+			"Your username wasn't changed. {}",
+			crate::console::rpc_problem(&error)
+		)
 	}
 }
 
 /// The username's row, or its field while it's open.
 #[must_use]
 pub fn view(console: &Console, username: &Username) -> Element {
-	match &username.editing {
+	let shown = match &username.editing {
 		Some(form) => editor(console, &username.slug, form),
 		None => row(console, username),
-	}
+	};
+
+	// The status is there before a save, so its words are announced when
+	// one goes through; it's seen too, as the row's confirmation.
+	let saved = console.username.saved.get() && username.editing.is_none();
+	View()
+		.class("flex-col gap-2 w-full")
+		.child(shown)
+		.child(
+			Status(if saved { "Username saved." } else { "" })
+				.aria_live(Live::Polite)
+				.class(style::SECONDARY)
+				.test_id("username-saved"),
+		)
 }
 
 fn row(console: &Console, username: &Username) -> Element {
 	let state = console.username;
 	let land = console.field_focus;
+	let back = console.back_focus;
 	let current = username.slug.clone();
 
 	// The section's heading names it, so the row is the value, in the mono
@@ -120,11 +142,13 @@ fn row(console: &Console, username: &Username) -> Element {
 				"account-username-edit",
 				plain_button(Kind::Quiet, "Edit", None, move || {
 					state.problem.set(None);
+					state.saved.set(false);
 					state.typed.set(current.clone());
 					state.editing.set(true);
 					land.request();
 				})
-				.accessibility_label("Edit username"),
+				.accessibility_label("Edit username")
+				.focus_on(back),
 			)
 		}))
 }
@@ -132,12 +156,16 @@ fn row(console: &Console, username: &Username) -> Element {
 fn editor(console: &Console, current: &str, form: &UsernameForm) -> Element {
 	let console = *console;
 	let state = console.username;
+	let back = console.back_focus;
 	let typing = console.typing;
 	let input = TextInput()
+		.submit_label(SubmitLabel::Go)
 		.value(form.typed.clone())
 		.placeholder(current.to_owned())
 		.class(style::MONO)
-		.autocomplete("username")
+		// Not "username": that's for signing in, and phones offer saved
+		// sign-ins over a field that names a new one.
+		.autocomplete("off")
 		.capitalize(Capitalize::None)
 		.autocorrect(false)
 		.focus_on(console.field_focus)
@@ -155,21 +183,29 @@ fn editor(console: &Console, current: &str, form: &UsernameForm) -> Element {
 		});
 	// Save is always pressable, so focus never lands on a control that
 	// then goes away; a press with nothing new to save says why instead.
-	let unchanged = form.typed.is_empty() || form.typed == current;
+	let nothing_typed = form.typed.is_empty();
+	let unchanged = nothing_typed || form.typed == current;
 	let wrong = form.problem.is_some();
+	let field = console.field_focus;
 	let save = {
 		let organization = current.to_owned();
 		let slug = form.typed.clone();
 
+		// A refused press puts focus on the field, so its problem is read
+		// with it.
 		move || {
 			if wrong {
+				crate::focus::again(field);
 				return;
 			}
 
 			if unchanged {
-				state
-					.problem
-					.set(Some("That's already your username. Type a new one.".to_owned()));
+				state.problem.set(Some(if nothing_typed {
+					"Type the username you want.".to_owned()
+				} else {
+					"That's already your username. Type a new one.".to_owned()
+				}));
+				crate::focus::again(field);
 				return;
 			}
 
@@ -183,16 +219,45 @@ fn editor(console: &Console, current: &str, form: &UsernameForm) -> Element {
 					name: Some(slug.clone()),
 				},
 				MutateCallbacks::new()
-					.on_success(move |_| state.editing.set(false))
+					.on_success(move |_| {
+						state.saved.set(true);
+						state.editing.set(false);
+						back.request();
+					})
 					.on_error(move |error| {
-						state.problem.set(Some(refusal(
-							&typed,
-							&crate::console::rpc_problem(&error.error),
-						)));
+						crate::focus::again(field);
+						state.problem.set(Some(match &error.error {
+							FnError::Network(_) => crate::console::UNREACHABLE.to_owned(),
+							error => refusal(&typed, &crate::console::rpc_message(error)),
+						}));
 					}),
 			);
 		}
 	};
+	let cancel = move || {
+		state.rename.reset();
+		state.problem.set(None);
+		state.editing.set(false);
+		back.request();
+	};
+	// Enter saves and Escape leaves, as in the console's other one-field
+	// forms.
+	let input = input.on_key({
+		let save = save.clone();
+		move |key| {
+			if key.is("Enter", false, false, false) {
+				save();
+				return EventOutcome::Handled;
+			}
+
+			if key.is("Escape", false, false, false) {
+				cancel();
+				return EventOutcome::Handled;
+			}
+
+			EventOutcome::Unhandled
+		}
+	});
 	let save_button = plain_button(
 		Kind::Primary,
 		"Save",
@@ -217,15 +282,15 @@ fn editor(console: &Console, current: &str, form: &UsernameForm) -> Element {
 
 	// What saving does is said with the field, like its error, so it comes
 	// before the buttons.
-	let described = View()
-		.class("flex-col gap-3 w-full")
-		.child(field(
-			"account-username",
-			"Username",
-			input,
-			form.problem.as_deref(),
-		))
-		.child(Text(consequences).class(style::MUTED));
+	// Every refusal puts focus on the field, so its problem is the
+	// field's description, said as focus arrives.
+	let described = field_focused_hinted(
+		"account-username",
+		"Username",
+		input,
+		form.problem.as_deref(),
+		Text(consequences).class(style::MUTED),
+	);
 
 	field_with_buttons(
 		described,
@@ -238,11 +303,7 @@ fn editor(console: &Console, current: &str, form: &UsernameForm) -> Element {
 			focus_ring(
 				console.focus,
 				"account-username-cancel",
-				plain_button(Kind::Quiet, "Cancel", None, move || {
-					state.rename.reset();
-					state.problem.set(None);
-					state.editing.set(false);
-				}),
+				plain_button(Kind::Quiet, "Cancel", None, cancel),
 			),
 		],
 	)

@@ -24,6 +24,7 @@ use leptoskit_auth::client::remove_organization_sso;
 use leptoskit_auth::client::save_organization_sso;
 use leptoskit_auth::client::test_organization_sso;
 use leptoskit_db::Id;
+use leptoskit_native::SubmitLabel;
 use leptoskit_native::Element;
 use leptoskit_native::Keyboard;
 use leptoskit_native::components::Alert;
@@ -233,7 +234,7 @@ impl SsoState {
 			remove: use_mutation(remove_organization_sso()),
 			test: use_mutation(test_organization_sso()),
 			editing: RwSignal::new(None),
-			open: RwSignal::new(None),
+			open: OpenMenu::new(),
 			removing: RwSignal::new(false),
 			saved: RwSignal::new(None),
 			problem: RwSignal::new(None),
@@ -836,6 +837,7 @@ impl Form {
 				.placeholder(placeholder)
 				.value(value.to_owned())
 				.on_change(move |text| self.change(set, text))
+				.submit_label(SubmitLabel::Go)
 				.on_key(on_enter(move || self.save()))
 				.class(appearance.class(Part::Input)),
 		)
@@ -909,6 +911,7 @@ impl Form {
 							.on_change(move |text| {
 								self.change(|draft, text| text.clone_into(&mut draft.secret), text);
 							})
+							.submit_label(SubmitLabel::Go)
 							.on_key(on_enter(move || self.save()))
 							.class(appearance.class(Part::Input)),
 					)

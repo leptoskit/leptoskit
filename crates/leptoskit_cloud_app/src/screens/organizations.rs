@@ -3,6 +3,7 @@
 
 use leptoskit::native::Role;
 use leptoskit::native::Capitalize;
+use leptoskit::native::SubmitLabel;
 use leptoskit::prelude::*;
 use leptoskit::query::MutateCallbacks;
 use leptoskit_cloud::access::RESERVED_ORGANIZATION_SLUGS;
@@ -12,15 +13,15 @@ use leptoskit_cloud::account::OrganizationSummary;
 use leptoskit_cloud::slug::Slug;
 
 use crate::components::Kind;
-use crate::components::button;
-use crate::components::field;
-use crate::components::field_while_typing;
+use crate::components::field_focused;
 use crate::components::focus_ring;
 use crate::components::plain_button;
 use crate::components::problem;
 use crate::console::Console;
 use crate::console::Load;
+use crate::console::rpc_code;
 use crate::console::rpc_problem;
+use crate::console::slug_taken;
 use crate::data::plan_name;
 use crate::routes::Navigation;
 use crate::style;
@@ -56,34 +57,14 @@ pub fn slug_for(name: &str, typed: Option<&str>) -> (String, Option<String>) {
 	}
 
 	if RESERVED_ORGANIZATION_SLUGS.contains(&slug.as_str()) {
-		let problem = format!("“{slug}” is one of the console's own addresses; choose another.");
+		let problem = "That slug is one of the console's own addresses; choose another.".to_owned();
 		return (slug, Some(problem));
 	}
 
-	// The slug's errors quote it in backticks, which read as stray marks on
-	// a page: they become quotation marks.
-	let problem = Slug::parse(&slug).err().map(|error| {
-		let mut words = quoted(&error.to_string());
-		words.push('.');
-		words
-	});
+	let problem = Slug::parse(&slug)
+		.err()
+		.map(|error| crate::console::slug_problem(&error));
 	(slug, problem)
-}
-
-/// `text` with each pair of backticks turned into quotation marks.
-fn quoted(text: &str) -> String {
-	let mut open = true;
-	text.chars()
-		.map(|c| {
-			if c == '`' {
-				let mark = if open { '“' } else { '”' };
-				open = !open;
-				mark
-			} else {
-				c
-			}
-		})
-		.collect()
 }
 
 /// The form for a new organisation, as it stands.
@@ -95,6 +76,9 @@ pub struct Form {
 	pub slug: String,
 	/// What's wrong with the slug.
 	pub slug_problem: Option<String>,
+	/// Whether the slug's problem is the server's: taken. Focus went to the
+	/// field, which reads it then.
+	pub slug_refused: bool,
 	/// Whether it's being made.
 	pub creating: bool,
 	/// Why making it failed.
@@ -119,12 +103,17 @@ impl OrganizationsPage {
 			let name = new.name.get();
 			let typed = new.slug.get();
 			let (slug, slug_problem) = slug_for(&name, typed.as_deref());
+			let refused = new.create.error();
+			let slug_refused = refused
+				.as_ref()
+				.is_some_and(|error| rpc_code(error).as_deref() == Some("slug_taken"));
 			Form {
 				name,
+				slug_problem: slug_problem.or_else(|| slug_refused.then(|| slug_taken(&slug))),
+				slug_refused,
 				slug,
-				slug_problem,
 				creating: new.create.is_pending(),
-				problem: new.create.error().map(|error| {
+				problem: refused.filter(|_| !slug_refused).map(|error| {
 					format!("The organisation wasn't created. {}", rpc_problem(&error))
 				}),
 			}
@@ -158,10 +147,14 @@ pub fn view(console: &Console, navigation: &Navigation, page: &OrganizationsPage
 			focus_ring(
 				console.focus,
 				"organizations-create",
-				button(Kind::Primary, "Create an organisation", None, move || {
-					new.create.reset();
-					new.open.set(true);
-				}),
+				crate::components::raised(
+					plain_button(Kind::Primary, "Create an organisation", None, move || {
+						new.create.reset();
+						new.open.set(true);
+						console.field_focus.request();
+					})
+					.focus_on(console.back_focus),
+				),
 			)
 		}));
 	let list = match &page.list {
@@ -210,6 +203,18 @@ fn row(console: &Console, organization: &OrganizationSummary) -> Element {
 		facts.push(Text("Personal").class(style::SECONDARY));
 	}
 
+	// Heard as what each fact is, not three bare words.
+	let said = format!(
+		"Your role: {}. Plan: {}.{}",
+		role_name(organization.role),
+		plan_name(&organization.plan),
+		if organization.personal {
+			" Your personal organisation."
+		} else {
+			""
+		}
+	);
+
 	View()
 		.class(style::CARD)
 		.role(Role::ListItem)
@@ -238,8 +243,10 @@ fn row(console: &Console, organization: &OrganizationSummary) -> Element {
 		.child(
 			View()
 				.class("flex-row flex-wrap items-center gap-2")
+				.aria_hidden(true)
 				.children(facts),
 		)
+		.child(Text(said).test_id("said"))
 }
 
 fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
@@ -259,13 +266,21 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 	};
 	let name = focus_events(
 		TextInput()
+			.submit_label(SubmitLabel::Next)
 			.value(form.name.clone())
 			.placeholder("Acme")
 			.autocomplete("organization")
-			.on_change(move |text: &str| new.name.set(text.to_owned())),
+			.focus_on(console.field_focus)
+			.on_change(move |text: &str| {
+				if !new.create.is_pending() {
+					new.create.reset();
+				}
+				new.name.set(text.to_owned());
+			}),
 	);
 	let slug = focus_events(
 		TextInput()
+			.submit_label(SubmitLabel::Go)
 			.value(form.slug.clone())
 			.placeholder("acme")
 			.class(style::MONO)
@@ -273,6 +288,9 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 			.capitalize(Capitalize::None)
 			.autocorrect(false)
 			.on_change(move |text: &str| {
+				if !new.create.is_pending() {
+					new.create.reset();
+				}
 				new.slug
 					.set((!text.is_empty()).then(|| text.trim().to_lowercase()));
 			}),
@@ -283,13 +301,22 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 		!form.name.trim().is_empty() && form.slug_problem.is_none() && !form.slug.is_empty();
 	let name_problem =
 		(new.tried.get() && form.name.trim().is_empty()).then(|| "Give it a name.".to_owned());
+	let name_missing = form.name.trim().is_empty();
+	let field_focus = console.field_focus;
+	let next_field = console.next_field;
 	let create = {
 		let navigation = navigation.clone();
 		let slug = form.slug.clone();
 		let name = form.name.trim().to_owned();
 		move || {
 			if !ready {
+				// Focus goes to what's missing, so its problem is read.
 				new.tried.set(true);
+				if name_missing {
+					crate::focus::again(field_focus);
+				} else {
+					crate::focus::again(next_field);
+				}
 				return;
 			}
 
@@ -301,7 +328,14 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 					slug: slug.clone(),
 					name: name.clone(),
 				},
-				MutateCallbacks::new().on_success(move |_| {
+				MutateCallbacks::new()
+					// A taken slug is the Slug field's: focus goes there.
+					.on_error(move |error| {
+						if rpc_code(&error.error).as_deref() == Some("slug_taken") {
+							crate::focus::again(next_field);
+						}
+					})
+					.on_success(move |_| {
 					new.open.set(false);
 					new.name.set(String::new());
 					new.slug.set(None);
@@ -313,6 +347,27 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 			);
 		}
 	};
+	// Enter on Name moves to Slug; Enter on Slug creates, as the keyboard's
+	// Next and Go keys say.
+	let name = name.on_key(move |key| {
+		if key.is("Enter", false, false, false) {
+			next_field.request();
+			return EventOutcome::Handled;
+		}
+
+		EventOutcome::Unhandled
+	});
+	let slug = slug.focus_on(next_field).on_key({
+		let create = create.clone();
+		move |key| {
+			if key.is("Enter", false, false, false) {
+				create();
+				return EventOutcome::Handled;
+			}
+
+			EventOutcome::Unhandled
+		}
+	});
 	let create_button = plain_button(
 		Kind::Primary,
 		"Create organisation",
@@ -325,14 +380,31 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 		.role(Role::Form)
 		.accessibility_label("New organisation")
 		.child(Heading(2, "New organisation").class(style::CARD_TITLE))
-		.child(field("organization-name", "Name", name, name_problem.as_deref()))
-		.child(field_while_typing(
+		.child(field_focused("organization-name", "Name", name, name_problem.as_deref()))
+		.child(super::new_project::slug_field(
+			form.slug_refused,
 			"organization-slug",
-			"Slug: its address in the console and on the command line",
 			slug,
-			form.slug_problem.as_deref(),
+			// While the slug follows the name, a problem with it waits for
+			// Create: "A" on the way to "Acme" isn't wrong yet.
+			form.slug_problem
+				.as_deref()
+				.filter(|_| form.slug_refused || new.slug.get().is_some() || new.tried.get()),
+			// As New project says it: the address in mono, "…" until
+			// there's a slug.
+			View()
+				.class("flex-row flex-wrap items-center gap-x-2")
+				.child(Text("Its address in the console and on the command line:").class(style::MUTED).class("min-w-0 shrink"))
+				.child(
+					Text(if form.slug.is_empty() {
+						"/…".to_owned()
+					} else {
+						format!("/{}", form.slug)
+					})
+					.class(style::CODE)
+					.class("text-[var(--cloud-ink-2)]"),
+				),
 		))
-		.child(Text(format!("Its projects will be at /{}.", form.slug)).class(style::MUTED))
 		.children(form.problem.as_ref().map(|text| problem(text.clone())))
 		.child(
 			View()
@@ -348,6 +420,7 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 					plain_button(Kind::Quiet, "Cancel", None, move || {
 						new.open.set(false);
 						new.create.reset();
+						console.back_focus.request();
 					}),
 				)),
 		)
@@ -372,12 +445,12 @@ mod tests {
 		let (_, problem) = slug_for("", Some("device"));
 		assert_eq!(
 			problem.as_deref(),
-			Some("“device” is one of the console's own addresses; choose another.")
+			Some("That slug is one of the console's own addresses; choose another.")
 		);
 		let (_, problem) = slug_for("", Some("ab"));
 		assert_eq!(
 			problem.as_deref(),
-			Some("“ab” has 2 characters; a slug has 3 to 40.")
+			Some("A slug has 3 to 40 characters.")
 		);
 		let (slug, problem) = slug_for("Go", None);
 		assert_eq!(slug, "");

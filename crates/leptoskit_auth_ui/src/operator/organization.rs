@@ -24,6 +24,7 @@ use leptoskit_auth::client::operator_organization;
 use leptoskit_auth::client::operator_organization_change;
 use leptoskit_auth::client::use_auth;
 use leptoskit_db::Id;
+use leptoskit_native::SubmitLabel;
 use leptoskit_native::Element;
 use leptoskit_native::IntoView;
 use leptoskit_native::Keyboard;
@@ -392,6 +393,7 @@ impl OrganizationState {
 					.placeholder(slug.to_owned())
 					.value(typed.get_untracked())
 					.on_change(move |text| typed.set(text.to_owned()))
+					.submit_label(SubmitLabel::Go)
 					.on_key(on_enter(delete))
 					.class(appearance.class(Part::Input)),
 			))
@@ -737,6 +739,7 @@ impl OrganizationState {
 							.autocomplete("off")
 							.value(email.get_untracked())
 							.on_change(move |text| email.set(text.to_owned()))
+							.submit_label(SubmitLabel::Go)
 							.on_key(on_enter(move || this.make_link(offers)))
 							.class(appearance.class(Part::Input)),
 					)

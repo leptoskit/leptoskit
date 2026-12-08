@@ -11,6 +11,7 @@ use leptoskit_auth::client::passkeys;
 use leptoskit_auth::client::remove_passkey;
 use leptoskit_auth::client::rename_passkey;
 use leptoskit_db::Id;
+use leptoskit_native::SubmitLabel;
 use leptoskit_native::Element;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::Status;
@@ -184,6 +185,7 @@ impl PasskeysState {
 					.autocomplete("off")
 					.value(name.get_untracked())
 					.on_change(move |text| name.set(text.to_owned()))
+					.submit_label(SubmitLabel::Go)
 					.on_key(on_enter(move || this.save_name(id)))
 					.class(appearance.class(Part::Input)),
 			))

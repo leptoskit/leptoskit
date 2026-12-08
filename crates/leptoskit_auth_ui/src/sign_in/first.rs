@@ -10,6 +10,7 @@ use leptoskit_auth::client::SignInMethod;
 use leptoskit_auth::client::SignInStep;
 use leptoskit_auth::client::cancel_passkey_sign_in;
 use leptoskit_auth::client::provider_outcome;
+use leptoskit_native::SubmitLabel;
 use leptoskit_native::Element;
 use leptoskit_native::Keyboard;
 use leptoskit_native::components::Alert;
@@ -105,6 +106,7 @@ impl SignInState {
 							.placeholder(messages.email_placeholder())
 							.value(email.get_untracked())
 							.on_change(move |text| email.set(text.to_owned()))
+							.submit_label(SubmitLabel::Go)
 							.on_key(on_enter(move || this.submit_email()))
 							.class(appearance.class(Part::Input)),
 					)

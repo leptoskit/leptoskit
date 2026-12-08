@@ -130,7 +130,7 @@ const fn own_look(part: Part) -> Option<&'static str> {
 			"md:flex-col gap-4 rounded-xl border border-[var(--cloud-line)] \
 			 bg-[var(--cloud-surface)] px-4 py-4 md:px-5 md:py-5"
 		}
-		Part::SectionBody => "min-w-0",
+		Part::SectionBody => "min-w-0 gap-5",
 		Part::PageBody => "min-w-0 gap-4",
 		// The page heading is the console's (`style::document_css` sets the
 		// h1's size); a tab's heading is a step above its sections' titles,
@@ -140,16 +140,19 @@ const fn own_look(part: Part) -> Option<&'static str> {
 		// The console's leading for its prose, so a drop-in reads like the
 		// pages around it.
 		Part::Subtitle | Part::SectionDescription | Part::Loading | Part::Empty => {
-			"text-[15px] leading-normal text-[var(--cloud-ink-2)]"
+			"max-w-[560px] text-[15px] leading-normal text-[var(--cloud-ink-2)]"
 		}
-		Part::Hint | Part::RowDetail => "text-[13px] leading-snug text-[var(--cloud-ink-2)]",
+		// A field's hint is the size the console's own hints are; a row's
+		// details are fine print.
+		Part::Hint => "max-w-[560px] text-[15px] leading-normal text-[var(--cloud-ink-2)]",
+		Part::RowDetail => "max-w-[560px] text-[13px] leading-snug text-[var(--cloud-ink-2)]",
 		Part::PrimaryButton => {
 			"self-start border-2 border-[var(--cloud-button-line)] bg-[var(--cloud-button)] \
 			 text-[var(--cloud-button-text)] hover:bg-[var(--cloud-button)]"
 		}
 		Part::SecondaryButton | Part::ProviderButton => {
 			"self-start border-[var(--cloud-control-line)] bg-[var(--cloud-surface)] \
-			 hover:bg-[var(--cloud-sunken)]"
+			 hover:bg-[var(--cloud-sunken)] active:bg-[var(--cloud-sunken)]"
 		}
 		// 16px on a phone, so iOS doesn't zoom in on focus.
 		Part::Input => {
@@ -158,14 +161,22 @@ const fn own_look(part: Part) -> Option<&'static str> {
 		}
 		Part::CodeInput => "border-[var(--cloud-control-line)] bg-[var(--cloud-sunken)]",
 		// Links: ink words on the coral line, as the console's own.
-		Part::LinkButton | Part::FooterLink => {
-			"self-start rounded-none border-b-2 border-[var(--cloud-ember)] \
-			 text-[var(--cloud-ink)] hover:opacity-100 hover:text-[var(--cloud-ember-text)]"
+		// Pressed, a link fades as the console's do; the footer's link is
+		// words inside a pressable, which can't take a pressed look.
+		Part::LinkButton => {
+			"self-start rounded-none border-b-2 border-[var(--cloud-coral)] \
+			 text-[var(--cloud-ink)] hover:opacity-100 hover:text-[var(--cloud-coral-text)] \
+			 active:opacity-70"
+		}
+		Part::FooterLink => {
+			"self-start rounded-none border-b-2 border-[var(--cloud-coral)] \
+			 text-[var(--cloud-ink)] hover:opacity-100 hover:text-[var(--cloud-coral-text)]"
 		}
 		Part::NavigationItem => {
 			"min-h-11 -mb-px justify-start rounded-none border-b-[3px] border-transparent \
 			 bg-transparent px-2 text-[15px] text-[var(--cloud-ink-2)] hover:bg-transparent \
-			 hover:text-[var(--cloud-ink)]"
+			 hover:text-[var(--cloud-ink)] active:text-[var(--cloud-ink)] \
+			 active:bg-[var(--cloud-sunken)]"
 		}
 		Part::NavigationItemActive => {
 			"min-h-11 -mb-px justify-start rounded-none border-b-[3px] border-[var(--cloud-ink)] \
@@ -175,30 +186,36 @@ const fn own_look(part: Part) -> Option<&'static str> {
 		// page's edge.
 		Part::MenuHeader => "px-0",
 		// Choices, danger and secrets as the console draws its own: a
-		// radio's outline in control ink, ink and a heavier line once
-		// chosen; danger in the bad ink on the surface, never a red fill;
-		// a secret in the code face.
+		// radio's outline in control ink, ink and a check once chosen;
+		// danger in the bad ink on the surface, never a red fill; a secret
+		// in the code face.
 		Part::Choice => {
 			"rounded-lg border-[var(--cloud-control-line)] bg-[var(--cloud-surface)] \
-			 text-[var(--cloud-ink-2)] hover:bg-[var(--cloud-sunken)]"
+			 text-[var(--cloud-ink-2)] hover:bg-[var(--cloud-sunken)] active:bg-[var(--cloud-sunken)]"
 		}
-		// A chosen toggle: ink edge on the well, with the drawn check the
-		// console's style puts before its name.
+		// A chosen toggle: ink on the well, with the drawn check the
+		// console's style puts before its name. The line stays 1px, so a
+		// row of toggles doesn't shift as they're pressed.
 		Part::ChoiceSelected => {
-			"rounded-lg border border-[var(--cloud-ink)] bg-[var(--cloud-sunken)] \
-			 text-[var(--cloud-ink)]"
+			"rounded-lg border-[var(--cloud-ink)] bg-[var(--cloud-sunken)] text-[var(--cloud-ink)]"
 		}
 		Part::DangerButton => {
 			"min-h-11 self-start rounded-lg border border-[var(--cloud-bad)] \
 			 bg-[var(--cloud-surface)] px-4 py-2 text-[15px] text-[var(--cloud-bad)] \
-			 hover:bg-[var(--cloud-sunken)]"
+			 hover:bg-[var(--cloud-sunken)] active:bg-[var(--cloud-sunken)]"
+		}
+		Part::MenuItem => {
+			"rounded-lg text-[15px] text-[var(--cloud-ink)] hover:bg-[var(--cloud-sunken)] \
+			 active:bg-[var(--cloud-sunken)]"
 		}
 		Part::MenuItemDanger => {
-			"rounded-lg text-[15px] text-[var(--cloud-bad)] hover:bg-[var(--cloud-sunken)]"
+			"rounded-lg text-[15px] text-[var(--cloud-bad)] hover:bg-[var(--cloud-sunken)] \
+			 active:bg-[var(--cloud-sunken)]"
 		}
+		// A secret in a well, as the console's commands are.
 		Part::Secret => {
-			"font-[var(--cloud-font-mono)] text-[13px] leading-relaxed tracking-normal \
-			 text-[var(--cloud-ink)]"
+			"rounded-lg bg-[var(--cloud-sunken)] px-3 py-2 font-[var(--cloud-font-mono)] \
+			 text-[13px] leading-relaxed tracking-normal text-[var(--cloud-ink)]"
 		}
 		Part::SectionTitle => "text-lg leading-snug text-[var(--cloud-ink)]",
 		Part::Avatar | Part::OrganizationLogo => {
@@ -316,7 +333,7 @@ fn username(console: &Console) -> Element {
 /// The other pages about the person: their organisations, the operator's
 /// screen for the cloud's operators, and the docs, with the appearance
 /// switch. Below 768px there's no rail and the top bar is only the trail,
-/// and the tab bar's You leads here, so they're listed after the account;
+/// and the tab bar's Account leads here, so they're listed after the account;
 /// wider, the rail and the bar have them.
 fn elsewhere(console: &Console) -> Element {
 	let operator = matches!(console.me(), Load::Ready(me) if me.operator);

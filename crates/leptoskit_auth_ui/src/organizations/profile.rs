@@ -80,6 +80,7 @@ pub struct OrganizationProfile {
 	pages: Vec<AppPage>,
 	pub(super) left: Option<Then>,
 	kept: Option<String>,
+	stays: Option<String>,
 }
 
 /// A page the app adds after General and Members.
@@ -130,6 +131,16 @@ impl OrganizationProfile {
 		self
 	}
 
+	/// Keeps the person from leaving the organization on this page: they
+	/// read `why` where the button would be, such as "You're its only
+	/// owner: make someone else an owner first." when the server would
+	/// refuse them.
+	#[must_use]
+	pub fn unleavable(mut self, why: impl Into<String>) -> Self {
+		self.stays = Some(why.into());
+		self
+	}
+
 	fn render(&self) -> Element {
 		let appearance = use_appearance();
 		let messages = use_messages();
@@ -174,6 +185,13 @@ impl OrganizationProfile {
 				state.setup(&organization),
 				self.left.as_ref(),
 				self.kept.as_deref(),
+				self.stays.clone().or_else(|| {
+					state
+						.members
+						.only_owner(&organization)
+						.then(|| messages.leave_organization_only_owner())
+				})
+				.as_deref(),
 			),
 			MEMBERS => state.members.view(&organization),
 			other => vec![(self.pages[other - 2].render)(&organization)],
@@ -260,7 +278,17 @@ impl ProfileState {
 		let policy = PolicyState::new(proof, working_in, on_general);
 		let directory = DirectoryState::new(proof, working_in, on_general);
 		let setup_link = SetupLinkState::new(proof, working_in, on_general);
-		let members = MembersState::new(active, move || signed_in() && showing.get() == MEMBERS);
+		// An owner's General page needs the members too, to tell whether
+		// they're the only owner, who can't leave.
+		let members = MembersState::new(active, move || {
+			signed_in()
+				&& (showing.get() == MEMBERS
+					|| (showing.get() == GENERAL
+						&& active
+							.data()
+							.flatten()
+							.is_some_and(|organization| organization.role == leptoskit_auth::OWNER_ROLE)))
+		});
 		// Another organization: nothing typed for the last one stays.
 		let shown = RwSignal::new(None);
 		Effect::new_isomorphic(move |_| {

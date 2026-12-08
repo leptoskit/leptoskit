@@ -34,11 +34,8 @@ impl OnceValue {
 		done: impl Fn() + Send + Sync + 'static,
 	) -> Element {
 		let is_copied = copied.with(|copied| copied.as_deref() == Some(self.value.as_str()));
-		let mut copy_button = Pressable(if is_copied {
-			"Copied".to_owned()
-		} else {
-			format!("Copy the {}", self.what.to_lowercase())
-		})
+		// Its name stays put: the status under it says "Copied" once.
+		let mut copy_button = Pressable(format!("Copy the {}", self.what.to_lowercase()))
 		.role(Role::Button)
 		.class(style::UNDERSIDE_BUTTON)
 		.test_id("once-value-copy")
@@ -88,10 +85,15 @@ impl OnceValue {
 					.child(focus_ring(focus_signal, "once-value-copy", copy_button))
 					.child(focus_ring(focus_signal, "once-value-done", put_away)),
 			)
-			.children(is_copied.then(|| {
-				Status("Copied to the clipboard.")
-					.aria_live(Live::Polite)
-					.class(style::UNDERSIDE_LABEL)
-			}))
+			// There before it speaks, so "Copied" is announced.
+			.child(
+				Status(if is_copied {
+					"Copied to the clipboard."
+				} else {
+					""
+				})
+				.aria_live(Live::Polite)
+				.class(style::UNDERSIDE_LABEL),
+			)
 	}
 }

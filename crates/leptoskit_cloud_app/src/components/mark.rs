@@ -15,6 +15,11 @@ pub fn icon(path: &str) -> Element {
 	icon_sized(path, "h-[18px] w-[18px]")
 }
 
+/// A 24px icon, alone on a mark: an empty page's.
+pub fn icon_large(path: &str) -> Element {
+	icon_sized(path, "h-6 w-6")
+}
+
 /// A small icon that sits inside a line of 13px to 15px text: a state's
 /// check or cross, or a link's arrow. Drawn, like every icon here, so none
 /// falls back to a system font's symbol.
@@ -77,6 +82,12 @@ pub const ICON_ARROW: &str = "M5 12h14|M13 6l6 6-6 6";
 pub const ICON_EXTERNAL: &str = "M7 17L17 7|M9 7h8v8";
 /// A link up, to the page this one belongs to.
 pub const ICON_BACK: &str = "M19 12H5|M11 6l-6 6 6 6";
+/// A disclosure's chevron, pointing down while what it shows is folded.
+pub const ICON_CHEVRON_DOWN: &str = "M6 9l6 6 6-6";
+
+/// The same chevron pointing up, once it's open.
+pub const ICON_CHEVRON_UP: &str = "M6 15l6-6 6 6";
+
 /// A note in the margin: a pencil.
 pub const ICON_NOTE: &str = "M4 20l1-5L16 4l4 4L9 19z|M14 6l4 4";
 
@@ -103,7 +114,7 @@ const ICONS: &[&str] = &[
 	ICON_EXTERNAL,
 ];
 
-/// The leptoskit mark: two ember boxes and the mint piece that arrives over
+/// The leptoskit mark: two coral boxes and the mint piece that arrives over
 /// the air, tilted −12°. It's the brand's own drawing (`docs/src/assets/
 /// mark.svg`, served as the favicon), gradients and all, in both themes:
 /// the mark never follows the theme (`docs/src/brand.md`).

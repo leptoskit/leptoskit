@@ -51,17 +51,15 @@ impl CommandBlock {
 		// target reaches past the strip rather than making it taller.
 		View()
 			.class(style::CODE_BLOCK_PAPER)
-			.class("w-full flex-col gap-2 pt-1")
+			.class("w-full flex-col gap-2 pt-2")
 			.child(
 				View()
 					.class("flex-row items-center gap-2 pl-3 pr-1")
 					.child(Text("Terminal").class(style::LABEL).class("grow"))
 					.child(
-						Pressable(if is_copied {
-							"Copied".to_owned()
-						} else {
-							format!("Copy {}", and_list(&names))
-						})
+						// Its name stays put: the status under the block says
+						// "Copied" once.
+						Pressable(format!("Copy {}", and_list(&names)))
 						.class(style::COPY_BUTTON)
 						.class("-my-2")
 						.test_id("copy-commands")
@@ -101,11 +99,7 @@ impl CommandLine {
 			.child(prompt("self-start text-[var(--cloud-ink-3)]"))
 			.child(words(&self.command))
 			.child(
-				Pressable(if is_copied {
-					"Copied".to_owned()
-				} else {
-					format!("Copy {}", verb(&self.command))
-				})
+				Pressable(format!("Copy {}", verb(&self.command)))
 				.class(style::COPY_BUTTON)
 				.class("-my-3 shrink-0")
 				.on_press({

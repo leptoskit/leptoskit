@@ -19,6 +19,7 @@ use leptoskit_auth::client::create_setup_link;
 use leptoskit_auth::client::revoke_setup_link;
 use leptoskit_auth::client::setup_link;
 use leptoskit_db::Id;
+use leptoskit_native::SubmitLabel;
 use leptoskit_native::Element;
 use leptoskit_native::Keyboard;
 use leptoskit_native::components::Button;
@@ -229,6 +230,7 @@ impl SetupLinkState {
 							.autocomplete("off")
 							.value(email.get_untracked())
 							.on_change(move |text| email.set(text.to_owned()))
+							.submit_label(SubmitLabel::Go)
 							.on_key(on_enter(make))
 							.aria_described_by(["lk-setup-link-email-hint".to_owned()])
 							.class(appearance.class(Part::Input)),

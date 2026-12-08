@@ -26,6 +26,7 @@ use leptoskit_auth::client::operator_impersonate;
 use leptoskit_auth::client::use_auth;
 use leptoskit_db::Id;
 use leptoskit_db::Timestamp;
+use leptoskit_native::SubmitLabel;
 use leptoskit_native::Element;
 use leptoskit_native::IntoView;
 use leptoskit_native::components::Button;
@@ -544,6 +545,7 @@ impl UserState {
 							.autocomplete("off")
 							.value(reason.get_untracked())
 							.on_change(move |text| reason.set(text.to_owned()))
+							.submit_label(SubmitLabel::Go)
 							.on_key(on_enter(move || this.disable()))
 							.class(appearance.class(Part::Input)),
 					))
@@ -628,6 +630,7 @@ impl UserState {
 						.placeholder(name.to_owned())
 						.value(typed.get_untracked())
 						.on_change(move |text| typed.set(text.to_owned()))
+						.submit_label(SubmitLabel::Go)
 						.on_key(on_enter(delete))
 						.class(appearance.class(Part::Input)),
 				));
@@ -678,6 +681,7 @@ impl UserState {
 					.autocomplete("off")
 					.value(reason.get_untracked())
 					.on_change(move |text| reason.set(text.to_owned()))
+					.submit_label(SubmitLabel::Go)
 					.on_key(on_enter(move || this.sign_in_as()))
 					.class(appearance.class(Part::Input)),
 			));

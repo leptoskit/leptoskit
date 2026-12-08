@@ -40,6 +40,8 @@ pub use mark::ICON_APPS;
 pub use mark::ICON_ARROW;
 pub use mark::ICON_BACK;
 pub use mark::ICON_CHECK;
+pub use mark::ICON_CHEVRON_DOWN;
+pub use mark::ICON_CHEVRON_UP;
 pub use mark::ICON_CROSS;
 pub use mark::ICON_DOT;
 pub use mark::ICON_EXTERNAL;
@@ -53,6 +55,7 @@ pub use mark::ICON_SEARCH;
 pub use mark::ICON_SWITCH;
 pub use mark::glyph;
 pub use mark::icon;
+pub use mark::icon_large;
 pub use mark::mark;
 pub use once_value::OnceValue;
 pub use plan_choice::PlanChoice;
@@ -146,15 +149,46 @@ pub fn problem(text: impl Into<String>) -> Element {
 		.child(Alert(text.into()).class(style::FIELD_ERROR).class("flex-1"))
 }
 
-/// A problem found while the person types: said politely, so it never
-/// cuts into what a screen reader is saying about the keystroke.
-pub fn problem_while_typing(text: impl Into<String>) -> Element {
+/// [`problem`] for a field that focus is moved to with it: the field's
+/// description says it as focus arrives, so it isn't an alert as well,
+/// which would be heard twice.
+pub fn problem_described(text: &str) -> Element {
 	View()
 		.class("flex-row items-start gap-2")
 		.class(Tone::Bad.text())
 		.child(View().class("h-6 shrink-0 justify-center").child(glyph(ICON_CROSS_PATH)))
+		.child(Text(text.to_owned()).class(style::FIELD_ERROR).class("flex-1"))
+}
+
+/// How a field's problem is said.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Said {
+	/// Found on pressing, with focus left where it was: an alert.
+	Alert,
+	/// Found while typing: a polite status, there before it speaks.
+	AsTyped,
+	/// Found on pressing, with focus moved to the field: its description.
+	OnFocus,
+}
+
+/// The place a field's problem found while typing goes: always there, so
+/// the first problem is announced (a polite status mounted with its words
+/// often isn't), and out of the flow while it has nothing to say.
+fn problem_slot(text: Option<&str>) -> Element {
+	View()
+		.class(if text.is_some() {
+			"flex-row items-start gap-2"
+		} else {
+			"absolute h-px w-px overflow-hidden"
+		})
+		.class(Tone::Bad.text())
 		.child(
-			Status(text.into())
+			View()
+				.class("h-6 shrink-0 justify-center")
+				.children(text.map(|_| glyph(ICON_CROSS_PATH))),
+		)
+		.child(
+			Status(text.unwrap_or_default().to_owned())
 				.aria_live(Live::Polite)
 				.class(style::FIELD_ERROR)
 				.class("flex-1"),
@@ -313,7 +347,7 @@ pub fn plain_button(
 }
 
 /// Words over the coral pen line, as links and quiet buttons draw them.
-fn underlined(words: Element) -> Element {
+pub(crate) fn underlined(words: Element) -> Element {
 	View()
 		.class("flex-col gap-px")
 		.child(words.class(style::LINK))
@@ -372,7 +406,7 @@ pub fn raised_block(control: Element) -> Element {
 		.child(control)
 }
 
-/// A margin note in the hand, with its mint pencil line.
+/// A margin note in the hand, with its lilac pencil line.
 pub fn margin_note(text: impl Into<String>) -> Element {
 	View()
 		.class(style::NOTE)
@@ -385,7 +419,7 @@ pub fn margin_note(text: impl Into<String>) -> Element {
 					View()
 						.class("flex-row items-center gap-1.5 text-[var(--cloud-ink-2)]")
 						.child(glyph(mark::ICON_NOTE))
-						.child(Text("NOTE").class(style::NOTE_LABEL)),
+						.child(Text("NOTE").class(style::NOTE_LABEL).aria_hidden(true)),
 				)
 				.child(Text(text.into()).class(style::NOTE_TEXT)),
 		)
@@ -396,9 +430,9 @@ pub fn skeleton(class: &str) -> Element {
 	View().class(style::SKELETON).class(class).aria_hidden(true)
 }
 
-/// The keyboard focus ring: a 2px ember border on a wrapper, set while the
-/// control inside has focus. `focus` holds the focused control's `id`, so one
-/// signal serves every ring on the screen.
+/// The wrapper whose control's focus the console follows. The ring itself is
+/// the document's dashed coral `:focus-visible` outline; `focus` holds the
+/// focused control's `id`, so one signal serves every wrapper on the screen.
 pub fn focus_ring(focus: RwSignal<Option<String>>, id: &str, control: Element) -> Element {
 	let focused = focus.with(|current| current.as_deref() == Some(id));
 	let entered = id.to_owned();
@@ -429,12 +463,48 @@ pub fn focus_ring(focus: RwSignal<Option<String>>, id: &str, control: Element) -
 /// A labelled text field with its error under it. The label names the field
 /// for assistive technology and stays visible above it.
 pub fn field(id: &str, label: &str, input: Element, error: Option<&str>) -> Element {
-	field_with(id, label, input, error, problem)
+	field_with(id, label, input, error, Said::Alert, None)
 }
 
-/// [`field`] checked as the person types: its problem is said politely.
-pub fn field_while_typing(id: &str, label: &str, input: Element, error: Option<&str>) -> Element {
-	field_with(id, label, input, error, problem_while_typing)
+/// [`field`] whose form puts focus on it whenever it shows a problem, so
+/// the problem is its description rather than an alert.
+pub fn field_focused(id: &str, label: &str, input: Element, error: Option<&str>) -> Element {
+	field_with(id, label, input, error, Said::OnFocus, None)
+}
+
+/// [`field_focused`] with a hint under it.
+pub fn field_focused_hinted(
+	id: &str,
+	label: &str,
+	input: Element,
+	error: Option<&str>,
+	hint: Element,
+) -> Element {
+	field_with(id, label, input, error, Said::OnFocus, Some(hint))
+}
+
+/// [`field`] with a hint under it, such as what the value becomes: the
+/// field is described by its error, then the hint.
+pub fn field_hinted(
+	id: &str,
+	label: &str,
+	input: Element,
+	error: Option<&str>,
+	hint: Element,
+) -> Element {
+	field_with(id, label, input, error, Said::Alert, Some(hint))
+}
+
+/// [`field_hinted`] checked as the person types: its problem is said
+/// politely.
+pub fn field_while_typing(
+	id: &str,
+	label: &str,
+	input: Element,
+	error: Option<&str>,
+	hint: Element,
+) -> Element {
+	field_with(id, label, input, error, Said::AsTyped, Some(hint))
 }
 
 fn field_with(
@@ -442,12 +512,22 @@ fn field_with(
 	label: &str,
 	input: Element,
 	error: Option<&str>,
-	problem: fn(String) -> Element,
+	said: Said,
+	hint: Option<Element>,
 ) -> Element {
 	let error_id = format!("{id}-error");
+	let hint_id = format!("{id}-hint");
+	let label_id = format!("{id}-label");
+	let described: Vec<String> = error
+		.map(|_| error_id.clone())
+		.into_iter()
+		.chain(hint.as_ref().map(|_| hint_id.clone()))
+		.collect();
+	// The label names the field, and in the browser it's the field's
+	// `<label>`, so a tap on it puts the cursor in the field.
 	let mut input = input
 		.id(id)
-		.aria_label(label)
+		.aria_labelled_by([label_id.clone()])
 		.class(if error.is_some() {
 			style::INPUT_ERROR
 		} else {
@@ -456,16 +536,27 @@ fn field_with(
 		.class("w-full");
 
 	if error.is_some() {
-		input = input
-			.aria_invalid(true)
-			.aria_described_by([error_id.clone()]);
+		input = input.aria_invalid(true);
 	}
 
+	if !described.is_empty() {
+		input = input.aria_described_by(described);
+	}
+
+	// A problem said as it's typed has its place before there's one to say;
+	// one found on pressing is an alert.
+	let problem = match said {
+		Said::AsTyped => Some(problem_slot(error).id(error_id)),
+		Said::Alert => error.map(|error| problem(error.to_owned()).id(error_id)),
+		Said::OnFocus => error.map(|error| problem_described(error).id(error_id)),
+	};
+
 	View()
-		.class("flex-col gap-1.5 w-full")
-		.child(Text(label).class(style::LABEL).aria_hidden(true))
+		.class("relative flex-col gap-1.5 w-full")
+		.child(Text(label).id(label_id).class(style::LABEL))
 		.child(input)
-		.children(error.map(|error| problem(error.to_owned()).id(error_id)))
+		.children(problem)
+		.children(hint.map(|hint| hint.id(hint_id)))
 }
 
 /// A field being edited with its buttons on one line under it, Save first,

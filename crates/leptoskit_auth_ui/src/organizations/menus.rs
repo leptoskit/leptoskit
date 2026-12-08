@@ -4,6 +4,7 @@
 use leptoskit_auth::RoleInfo;
 use leptoskit_native::Current;
 use leptoskit_native::Element;
+use leptoskit_native::FocusRequest;
 use leptoskit_native::Role;
 use leptoskit_native::Placement;
 use leptoskit_native::components::Button;
@@ -12,6 +13,7 @@ use leptoskit_native::components::Pressable;
 use leptoskit_native::components::Text;
 use leptoskit_reactive::Get;
 use leptoskit_reactive::GetUntracked;
+use leptoskit_reactive::With;
 use leptoskit_reactive::RwSignal;
 use leptoskit_reactive::Set;
 
@@ -19,8 +21,33 @@ use crate::Element as Part;
 use crate::use_appearance;
 use crate::use_messages;
 
-/// Which menu is open, by its button's `id`: one at a time.
-pub(super) type OpenMenu = RwSignal<Option<String>>;
+/// Which menu is open, by its button's `id`: one at a time. A pick closes
+/// its menu and takes focus back to the chooser's button, so it isn't lost
+/// with the menu.
+#[derive(Clone, Copy)]
+pub(super) struct OpenMenu {
+	open: RwSignal<Option<String>>,
+	/// The chooser whose menu a pick closed last.
+	picked: RwSignal<Option<String>>,
+	/// Moves focus, once, to that chooser's button.
+	back: FocusRequest,
+}
+
+impl OpenMenu {
+	/// No menu open.
+	pub(super) fn new() -> Self {
+		Self {
+			open: RwSignal::new(None),
+			picked: RwSignal::new(None),
+			back: FocusRequest::new(),
+		}
+	}
+
+	/// Opens the menu of the button `id`, or closes every menu.
+	pub(super) fn set(&self, id: Option<String>) {
+		self.open.set(id);
+	}
+}
 
 /// One entry of a [`choice_menu`].
 pub(super) struct Choice<T> {
@@ -57,15 +84,16 @@ pub(super) fn choice_menu<T: Clone + Send + Sync + 'static>(
 ) -> [Element; 2] {
 	let appearance = use_appearance();
 	let menu = format!("{id}-menu");
-	let showing = enabled && !busy && open.get().as_deref() == Some(id);
+	let showing = enabled && !busy && open.open.get().as_deref() == Some(id);
+	let picked_here = open.picked.with(|picked| picked.as_deref() == Some(id));
 	let toggle = {
 		let id = id.to_owned();
 		move || {
 			if busy {
 				return;
 			}
-			let showing = open.get_untracked().as_deref() == Some(id.as_str());
-			open.set((!showing).then(|| id.clone()));
+			let showing = open.open.get_untracked().as_deref() == Some(id.as_str());
+			open.open.set((!showing).then(|| id.clone()));
 		}
 	};
 	// Named by what it sets and its value, so the words on it are in its
@@ -79,12 +107,18 @@ pub(super) fn choice_menu<T: Clone + Send + Sync + 'static>(
 		.on_press(toggle)
 		.class(appearance.class(Part::SecondaryButton))
 		.child(Text(shown).aria_hidden(true));
+	let button = if picked_here {
+		button.focus_on(open.back)
+	} else {
+		button
+	};
 	let entries: Vec<Element> = if showing {
 		choices
 			.into_iter()
 			.map(|choice| {
 				let pick = pick.clone();
 				let value = choice.value;
+				let id = id.to_owned();
 
 				Button(choice.label)
 					.aria_current(if choice.current {
@@ -93,7 +127,9 @@ pub(super) fn choice_menu<T: Clone + Send + Sync + 'static>(
 						Current::False
 					})
 					.on_press(move || {
-						open.set(None);
+						open.open.set(None);
+						open.picked.set(Some(id.clone()));
+						open.back.request();
 						pick(value.clone());
 					})
 					.class(appearance.class(Part::MenuItem))
@@ -107,7 +143,7 @@ pub(super) fn choice_menu<T: Clone + Send + Sync + 'static>(
 		.role(Role::Group)
 		.placement(Placement::BelowStart)
 		.aria_label(label)
-		.on_dismiss(move || open.set(None))
+		.on_dismiss(move || open.open.set(None))
 		.class(appearance.class(Part::Menu))
 		.children(entries);
 

@@ -3,6 +3,7 @@
 
 use leptoskit_auth::ErrorResponse;
 use leptoskit_auth::client::delete_account;
+use leptoskit_native::SubmitLabel;
 use leptoskit_native::Element;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::TextInput;
@@ -73,6 +74,7 @@ impl DeleteState {
 						.placeholder(phrase)
 						.value(typed.get_untracked())
 						.on_change(move |text| typed.set(text.to_owned()))
+						.submit_label(SubmitLabel::Go)
 						.on_key(on_enter({
 							let messages = messages.clone();
 							let then = then.clone();

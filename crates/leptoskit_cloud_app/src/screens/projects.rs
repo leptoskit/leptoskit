@@ -108,24 +108,7 @@ pub fn view(console: &Console, _navigation: &Navigation, page: &ProjectsPage) ->
 				}),
 			]
 		}
-		ProjectsPage::NotFound { slug } => {
-			vec![
-				View()
-					.class("flex-col items-start gap-3")
-					.test_id("organization-not-found")
-					.child(Heading(1, "Page not found").class(style::PAGE_TITLE))
-					.child(
-						Text(format!(
-							"There's no organisation at {slug}, or you can't see it."
-						))
-						.class(style::SECONDARY),
-					)
-					.child(crate::components::link(
-						"Your organisations →",
-						"/organizations",
-					)),
-			]
-		}
+		ProjectsPage::NotFound { slug } => vec![super::no_organization(slug)],
 		ProjectsPage::Organization {
 			organization,
 			projects,

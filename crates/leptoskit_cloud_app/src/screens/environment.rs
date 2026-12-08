@@ -27,7 +27,6 @@ use super::project::ProjectPage;
 use super::project::in_order;
 use super::project::not_here;
 use super::project::purpose;
-use super::project::scale_lines;
 use super::project::workings;
 use super::TerminalRow;
 use super::thousands;
@@ -407,7 +406,7 @@ pub fn view(
 		}
 		Load::Ready(status) => running(&console, environment, status),
 	};
-	let scale = scale_lines(environment);
+	let scale = scale_facts(environment);
 	let scale = TurnCard {
 		id: "environment-scale".to_owned(),
 		title: "Scale".to_owned(),
@@ -430,10 +429,10 @@ pub fn view(
 		Load::Loading | Load::Failed(_) => true,
 	};
 
+	// One column of cards, each across the page: what's running first, then
+	// its scale as facts, so no short card sits beside a tall one.
 	View()
-		// Each card is as tall as what it holds: a one-line card beside a
-		// tall one doesn't stretch into an empty box.
-		.class("grid grid-cols-1 xl:grid-cols-2 items-start gap-4 w-full")
+		.class("flex-col gap-4 w-full")
 		.test_id("environment-overview")
 		.child(running)
 		.child(scale)
@@ -482,16 +481,17 @@ fn in_the_terminal(console: &Console, environment: &EnvironmentSummary, shipped:
 		}),
 	]);
 	if super::named(environment).is_some() {
-		rows.push(TerminalRow::new(
+		rows.push(TerminalRow::danger(
 			format!(
-				"Delete {}, naming it twice. Production and the other environments stay.",
-				environment.name
+				"Delete {name} with its database, files and addresses: type its name, {name}, in \
+				 place of <environment>. Production and the other environments stay.",
+				name = environment.name
 			),
 			vec![super::command_here(
 				&console,
 				None,
 				&format!(
-					"lk cloud env delete {name} --confirm {name}",
+					"lk cloud env delete {name} --confirm <environment>",
 					name = environment.name
 				),
 			)],
@@ -501,11 +501,10 @@ fn in_the_terminal(console: &Console, environment: &EnvironmentSummary, shipped:
 	super::terminal_card(
 		&console,
 		"environment-terminal",
-		"Each runs as printed: deploying from the app's folder, the rest from any folder. \
-		 Variables, secrets and domains apply at the next deployment.",
+		"Run deploys in your app's folder; the other commands work from any folder. \
+		 Variables, secrets and domains take effect at the next deployment.",
 		rows,
 	)
-	.class("xl:col-span-2")
 }
 
 /// The app's users in sum: how many, how many came and came back lately,
@@ -671,6 +670,91 @@ fn list_or_none(items: impl Iterator<Item = String>) -> String {
 }
 
 /// What the environment runs, as its cluster last said.
+/// The environment's scale as facts, a label over each value: per process,
+/// its size, how many copies, and what it does when idle; a note when it
+/// was changed here since the last deployment.
+fn scale_facts(environment: &EnvironmentSummary) -> Vec<Element> {
+	use leptoskit_cloud::size::Sleep;
+
+	let scale = &environment.scale;
+	let several = !scale.services.is_empty();
+	let processes = std::iter::once(("app", &scale.app)).chain(
+		scale
+			.services
+			.iter()
+			.map(|(name, scale)| (name.as_str(), scale)),
+	);
+	// A label over its value, three across; on a phone, a label beside its
+	// value, a fact a line. Each is a list item, so the pair is heard
+	// together.
+	let fact = |label: &str, value: Element| {
+		View()
+			.role(Role::ListItem)
+			.class("flex-row items-center sm:flex-col sm:items-start gap-x-3 gap-y-0.5 sm:min-w-[120px]")
+			.child(
+				Text(label.to_owned())
+					.class(style::LABEL)
+					.class("w-24 sm:w-auto shrink-0")
+					.aria_hidden(true),
+			)
+			// Heard as "Size: xs, 256 MiB", the label and its colon first.
+			.child(Text(format!("{label}:")).test_id("said"))
+			.child(value)
+	};
+	let mut lines: Vec<Element> = processes
+		.map(|(name, process)| {
+			let copies = |count: u32| {
+				if count == 1 {
+					"1 copy".to_owned()
+				} else {
+					format!("{count} copies")
+				}
+			};
+			let replicas = if process.min == 0 {
+				format!("up to {}", copies(process.max))
+			} else if process.min == process.max {
+				copies(process.max)
+			} else {
+				format!("{}–{} copies", process.min, process.max)
+			};
+			let idle = match process.sleep {
+				Sleep::Never => "Stays on",
+				Sleep::WhenIdle => "Sleeps",
+			};
+
+			View()
+				.class("flex-col gap-2")
+				.children(several.then(|| Text(name.to_owned()).class(style::CODE)))
+				.child(
+					View()
+						.class("flex-col sm:flex-row sm:flex-wrap gap-x-8 gap-y-2")
+						.role(Role::List)
+						.child(fact(
+							"Size",
+							Text(format!(
+								"{}, {} MiB",
+								process.size.name(),
+								process.size.memory_mib()
+							))
+							.class(style::CODE)
+							.class("text-[15px]"),
+						))
+						.child(fact("Copies", Text(replicas).class(style::BODY)))
+						.child(fact("When idle", Text(idle).class(style::BODY))),
+				)
+		})
+		.collect();
+
+	if environment.scale_differs {
+		lines.push(status_word(
+			Tone::Warn,
+			"Changed here since the last deployment's leptoskit.toml",
+		));
+	}
+
+	lines
+}
+
 fn running(
 	console: &Console,
 	environment: &EnvironmentSummary,

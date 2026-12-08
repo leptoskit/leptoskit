@@ -13,6 +13,7 @@ use leptoskit_auth::client::enroll_totp;
 use leptoskit_auth::client::qr_code;
 use leptoskit_auth::client::regenerate_recovery_codes;
 use leptoskit_auth::client::set_default_factor;
+use leptoskit_native::SubmitLabel;
 use leptoskit_native::Color;
 use leptoskit_native::Element;
 use leptoskit_native::Keyboard;
@@ -250,6 +251,7 @@ impl TwoStepState {
 					.autocomplete("one-time-code")
 					.value(code.get_untracked())
 					.on_change(move |text| code.set(text.to_owned()))
+					.submit_label(SubmitLabel::Go)
 					.on_key(on_enter(move || this.turn_on()))
 					.class(appearance.class(Part::CodeInput)),
 			))

@@ -11,6 +11,7 @@ use leptoskit::auth::client::SignedTransaction;
 use leptoskit::auth::client::WalletApp;
 use leptoskit::native::Role;
 use leptoskit::native::Tristate;
+use leptoskit::native::SubmitLabel;
 use leptoskit::prelude::*;
 use leptoskit::query::MutateCallbacks;
 use leptoskit::reactive::spawn_local;
@@ -236,22 +237,13 @@ pub fn view(console: &Console, page: &BillingPage) -> Element {
 				}),
 			]
 		}
-		BillingPage::NotFound { slug } => {
-			vec![
-				Heading(1, "Page not found").class(style::PAGE_TITLE),
-				Text(format!(
-					"There's no organisation at {slug}, or you can't see it."
-				))
-				.class(style::SECONDARY),
-				crate::components::link("Your organisations →", "/organizations"),
-			]
-		}
+		BillingPage::NotFound { slug } => vec![super::no_organization(slug)],
 		BillingPage::NotAllowed { organization } => {
 			vec![
 				title(),
 				View()
 					.class(style::CARD)
-					.child(Heading(2, "Plan").class(style::CARD_TITLE))
+					.child(plan_heading())
 					.child(Text(plan_name(&organization.plan)).class(style::BODY))
 					.child(
 						Text("Billing is for owners and billing members.").class(style::SECONDARY),
@@ -296,6 +288,19 @@ pub fn view(console: &Console, page: &BillingPage) -> Element {
 		.children(body)
 }
 
+/// A billing card's heading: a small label over the card's headline, such
+/// as the plan's name. It's heard as `words`, not spelled out.
+fn eyebrow(words: &str) -> Element {
+	Heading(2, words.to_uppercase())
+		.class(style::GROUP_LABEL)
+		.accessibility_label(words)
+}
+
+/// The plan card's heading.
+fn plan_heading() -> Element {
+	eyebrow("Plan")
+}
+
 /// The plan, its price, and the way to change it.
 fn plan(console: &Console, billing: &Billing) -> Element {
 	let console = *console;
@@ -303,7 +308,7 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 		.class(style::CARD)
 		.role(Role::Region)
 		.accessibility_label("Plan")
-		.child(Heading(2, "Plan").class(style::CARD_TITLE));
+		.child(plan_heading());
 
 	let subscription = match &billing.subscription {
 		Load::Loading => return card.child(super::loading("Loading the plan", &["h-11 w-full"])),
@@ -332,11 +337,10 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 	// A grant names the plan at the top; its price would read as a charge.
 	let mut lines = match &subscription.grant {
 		Some(grant) => vec![granted(grant, pays)],
-		// The plan is the card's headline: its name and price a step above
-		// the card's own title.
+		// The plan is the card's headline, under its small heading, as
+		// the month is the usage card's.
 		None => vec![
-			Text(plan_line(subscription, plans))
-				.class("text-2xl leading-snug text-[var(--cloud-ink)]"),
+			Text(plan_line(subscription, plans)).class(style::CARD_HEADLINE),
 		],
 	};
 
@@ -353,6 +357,18 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 				)
 				.child(Text("of usage included each month").class(style::SECONDARY)),
 		);
+
+		// What a free plan does once that's used, as the server refuses
+		// it, so no one ships into it unaware.
+		if offered.monthly == Some(0) && subscription.grant.is_none() {
+			lines.push(
+				Text(
+					"Once it's used up, nothing new deploys and running environments sleep until \
+					 next month or a paid plan. Data and domains are kept.",
+				)
+				.class(style::SECONDARY),
+			);
+		}
 	}
 
 	if let Some((tone, sentence)) = standing(subscription) {
@@ -380,7 +396,18 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 				})
 				.class(style::MUTED),
 			)
-			.children(operator.then(|| crate::components::link("Give it a plan in Operator →", "/operator")));
+			.children(operator.then(|| {
+				// The grant form opens with this organisation in it.
+				let form = console.operator.grant_form;
+				let slug = billing.organization.slug.clone();
+				let navigation = console.navigation();
+				crate::components::link("Give it a plan in Operator →", "/operator").on_press(
+					move || {
+						form.update(|form| form.organization.clone_from(&slug));
+						navigation.navigate(crate::routes::Route::Operator);
+					},
+				)
+			}));
 	}
 
 	if !billing.manage {
@@ -472,11 +499,15 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 		);
 	}
 
+	// There before it speaks, so it's announced when it does.
+	card = card.child(notice(if billing.provider_link.is_some() {
+		"The payment provider's page is ready. It works once, for a short while."
+	} else {
+		""
+	}));
+
 	if let Some(url) = &billing.provider_link {
 		card = card
-			.child(notice(
-				"The payment provider's page is ready. It works once, for a short while.",
-			))
 			.child(focus_ring(
 				console.focus,
 				"billing-provider",
@@ -762,8 +793,8 @@ fn solana_manage_controls(
 			"billing-solana-manage",
 			plain_button(kind, label, busy_label, action),
 		))
-		.children(wallet_ui.status.clone().map(notice))
-		.children(wallet_ui.done.clone().map(notice))
+		.child(notice(wallet_ui.status.clone().unwrap_or_default()))
+		.child(notice(wallet_ui.done.clone().unwrap_or_default()))
 		.children(wallet_ui.problem.clone().map(problem))
 }
 
@@ -840,8 +871,8 @@ fn solana_offer(
 					.class("flex-row flex-wrap items-center gap-3")
 					.children(wallet_buttons),
 			)
-			.children(wallet_ui.status.clone().map(notice))
-			.children(wallet_ui.done.clone().map(notice))
+			.child(notice(wallet_ui.status.clone().unwrap_or_default()))
+			.child(notice(wallet_ui.done.clone().unwrap_or_default()))
 			.children(wallet_ui.problem.clone().map(problem));
 	}
 
@@ -1234,6 +1265,7 @@ fn cap(console: &Console, billing: &Billing) -> Element {
 	let state = console.billing;
 	let typing = console.typing;
 	let input = TextInput()
+		.submit_label(SubmitLabel::Go)
 		.value(billing.cap.clone())
 		.placeholder(major(bill.spend_cap.unwrap_or(0), &bill.currency))
 		.autocomplete("off")
@@ -1271,7 +1303,9 @@ fn cap(console: &Console, billing: &Billing) -> Element {
 			)
 		})
 	} else {
-		typed.is_none().then(|| {
+		// Said once Set is pressed, never mid-amount ("12." on the way to
+		// "12.50").
+		(typed.is_none() && state.cap_tried.get()).then(|| {
 			format!(
 				"Type an amount in {}, such as 50.",
 				bill.currency.to_uppercase()
@@ -1281,7 +1315,7 @@ fn cap(console: &Console, billing: &Billing) -> Element {
 	let preview = typed.map(|cap| format!("The cap will be {}.", money(&bill.currency, cap)));
 	let organization = billing.organization.slug.clone();
 	let busy = billing.setting_cap.then_some("Saving…");
-	let set = plain_button(Kind::Secondary, "Set cap", busy, {
+	let set_cap = {
 		let organization = organization.clone();
 		move || {
 			if typed.is_none() {
@@ -1298,7 +1332,20 @@ fn cap(console: &Console, billing: &Billing) -> Element {
 				);
 			}
 		}
+	};
+	// Enter in the field sets the cap, as the keyboard's Go says.
+	let input = input.on_key({
+		let set_cap = set_cap.clone();
+		move |key| {
+			if key.is("Enter", false, false, false) {
+				set_cap();
+				return EventOutcome::Handled;
+			}
+
+			EventOutcome::Unhandled
+		}
 	});
+	let set = plain_button(Kind::Secondary, "Set cap", busy, set_cap);
 
 	let mut actions = vec![focus_ring(console.focus, "billing-cap-set", set)];
 
@@ -1365,13 +1412,15 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 	let report = match &billing.usage {
 		Load::Loading => {
 			return card
-				.child(Heading(2, "This month so far").class(style::CARD_TITLE))
+				.child(eyebrow("Usage"))
+				.child(Text("This month so far").class(style::CARD_HEADLINE))
 				.child(super::loading("Loading usage", &["h-48 w-full"]));
 		}
 		Load::Failed(error) => {
 			let query = console.billing.usage;
 			return card
-				.child(Heading(2, "This month so far").class(style::CARD_TITLE))
+				.child(eyebrow("Usage"))
+				.child(Text("This month so far").class(style::CARD_HEADLINE))
 				.child(super::load_failed("this month's usage", error, move || {
 					drop(query.refetch());
 				}));
@@ -1380,8 +1429,8 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 	};
 	let heading = format!("{} so far", month(&report.period));
 	let card = card
-		.accessibility_label(heading.clone())
-		.child(Heading(2, heading).class(style::CARD_TITLE));
+		.child(eyebrow("Usage"))
+		.child(Text(heading).class(style::CARD_HEADLINE));
 
 	match &report.cost {
 		UsageCost::Unpriced { reason } => card
@@ -1398,6 +1447,7 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 						)
 					})
 					.collect(),
+				"Usage by meter",
 			)),
 		UsageCost::Bill(bill) => {
 			let currency = &bill.currency;
@@ -1428,7 +1478,8 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 				));
 			}
 
-			if let Some(plan) = bill.plan_price {
+			// A free plan's price is no line of its own.
+			if let Some(plan) = bill.plan_price.filter(|price| *price > 0) {
 				lines.push((
 					format!("{} plan", plan_name(&billing.organization.plan)),
 					String::new(),
@@ -1436,10 +1487,25 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 				));
 			}
 
+			// Nothing to add up, nothing to total: the sentence says it.
+			let nothing = lines.is_empty() && bill.total == 0;
 			let mut card = card
-				.children(unused.then(|| Text("Nothing used yet this month.").class(style::SECONDARY)))
-				.child(rows(lines))
-				.child(total("Total so far", money(currency, bill.total)));
+				.children(unused.then(|| {
+					View()
+						.class("flex-col gap-2")
+						.child(Text("Nothing used yet this month.").class(style::SECONDARY))
+						.child(
+							Text(
+								"Counted once an app runs: compute while it's up, database and \
+								 file storage, data sent out, build minutes, custom domains and \
+								 push notifications. Each is listed here with its price as it's \
+								 used.",
+							)
+							.class(style::MUTED),
+						)
+				}))
+				.children((!lines.is_empty()).then(|| rows(lines, "This month's charges")))
+				.children((!nothing).then(|| total("Total so far", money(currency, bill.total))));
 
 			if !bill.unpriced.is_empty() {
 				card = card.child(
@@ -1459,28 +1525,33 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 /// A table of label, quantity and amount, the amounts in a right-aligned
 /// column of figures. A hairline parts the rows; the last sits on the
 /// total's ink rule alone.
-fn rows(lines: Vec<(String, String, String)>) -> Element {
+fn rows(lines: Vec<(String, String, String)>, name: &str) -> Element {
 	let last = lines.len().saturating_sub(1);
 
 	View()
 		.class("flex-col w-full")
 		.role(Role::List)
-		.accessibility_label("Usage by meter")
+		.accessibility_label(name)
 		.children(lines.into_iter().enumerate().map(move |(index, (label, quantity, amount))| {
+			// Each line but the last has a hairline under it, a 1px view.
 			View()
 				.role(Role::ListItem)
-				.class("flex-row flex-wrap items-center gap-x-3 gap-y-1 py-2")
-				.class(if index == last {
-					""
-				} else {
-					"border-b border-[var(--cloud-line)]"
-				})
-				.child(Text(label).class(style::BODY).class("flex-1 min-w-[140px]"))
-				.children((!quantity.is_empty()).then(|| Text(quantity).class(style::SECONDARY)))
+				.class("flex-col w-full")
 				.child(
-					Text(amount)
-						.class(style::MONO)
-						.class("text-[15px] text-[var(--cloud-ink)] min-w-24 text-end"),
+					View()
+						.class("flex-row flex-wrap items-center gap-x-3 gap-y-1 py-2")
+						.child(Text(label).class(style::BODY).class("flex-1 min-w-[140px]"))
+						.children(
+							(!quantity.is_empty()).then(|| Text(quantity).class(style::SECONDARY)),
+						)
+						.child(
+							Text(amount)
+								.class(style::MONO)
+								.class("text-[15px] text-[var(--cloud-ink)] min-w-24 text-end"),
+						),
+				)
+				.children(
+					(index != last).then(|| View().class(style::RULE_ACROSS).aria_hidden(true)),
 				)
 		}))
 }
@@ -1489,12 +1560,17 @@ fn rows(lines: Vec<(String, String, String)>) -> Element {
 /// lines above it.
 fn total(label: &str, amount: String) -> Element {
 	View()
-		.class("flex-row items-center gap-3 pt-3 border-t-2 border-[var(--cloud-ink)]")
-		.child(Text(label).class(style::CARD_TITLE).class("flex-1"))
+		.class("flex-col gap-3 w-full")
+		.child(View().class(style::RULE_TOTAL).aria_hidden(true))
 		.child(
-			Text(amount)
-				.class(style::MONO)
-				.class("text-lg text-[var(--cloud-ink)] text-end min-w-24"),
+			View()
+				.class("flex-row items-center gap-3")
+				.child(Text(label).class(style::CARD_TITLE).class("flex-1"))
+				.child(
+					Text(amount)
+						.class(style::MONO)
+						.class("text-lg text-[var(--cloud-ink)] text-end min-w-24"),
+				),
 		)
 }
 

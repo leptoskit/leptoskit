@@ -27,10 +27,10 @@ use leptoskit_auth::client::remove_member;
 use leptoskit_auth::client::revoke_invitation;
 use leptoskit_auth::client::set_member_role;
 use leptoskit_db::Id;
+use leptoskit_native::SubmitLabel;
 use leptoskit_native::Element;
 use leptoskit_native::Keyboard;
 use leptoskit_native::components::Button;
-use leptoskit_native::components::Status;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::TextInput;
 use leptoskit_native::components::View;
@@ -52,6 +52,7 @@ use super::menus::role_menu;
 use crate::Element as Part;
 use crate::parts::field;
 use crate::parts::on_enter;
+use crate::parts::notice;
 use crate::parts::problem;
 use crate::parts::row;
 use crate::parts::section;
@@ -141,7 +142,7 @@ impl MembersState {
 			revoke: use_mutation(revoke_invitation()),
 			accept: use_mutation(accept_membership_request()),
 			decline: use_mutation(decline_membership_request()),
-			open: RwSignal::new(None),
+			open: OpenMenu::new(),
 			email: RwSignal::new(String::new()),
 			role: RwSignal::new(None),
 			sent: RwSignal::new(None),
@@ -163,6 +164,17 @@ impl MembersState {
 	}
 
 	/// The page's sections.
+	/// Whether the person is the organization's only owner, once its
+	/// members have loaded: the server won't let them leave.
+	pub(super) fn only_owner(&self, organization: &ActiveOrganization) -> bool {
+		organization.role == OWNER_ROLE
+			&& self.list.data().is_some_and(|members| {
+				!members
+					.iter()
+					.any(|member| !member.you && member.role == OWNER_ROLE)
+			})
+	}
+
 	pub(super) fn view(&self, organization: &ActiveOrganization) -> Vec<Element> {
 		let messages = use_messages();
 		let manages = organization.can(MANAGE);
@@ -414,13 +426,12 @@ impl MembersState {
 					.placeholder("grace@example.com")
 					.value(email.get_untracked())
 					.on_change(move |text| email.set(text.to_owned()))
+					.submit_label(SubmitLabel::Go)
 					.on_key(on_enter(send))
 					.class(appearance.class(Part::Input)),
 			))
 			.children(chooser)
-			.children(self.sent.get().map(|to| {
-				Status(messages.invitation_sent(&to)).class(appearance.class(Part::Notice))
-			}))
+			.child(notice(self.sent.get().map(|to| messages.invitation_sent(&to))))
 			.children(problem(self.invite_problem.get()))
 			.child(
 				View().class(appearance.class(Part::RowActions)).child(

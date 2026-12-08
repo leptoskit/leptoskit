@@ -10,6 +10,7 @@ use leptoskit::db::Timestamp;
 use leptoskit::native::Keyboard;
 use leptoskit::native::Role;
 use leptoskit::native::Capitalize;
+use leptoskit::native::SubmitLabel;
 use leptoskit::prelude::*;
 use leptoskit::query::MutateCallbacks;
 use leptoskit::query::SuccessArgs;
@@ -46,7 +47,7 @@ use crate::components::Stamp;
 use crate::components::StampSize;
 use crate::components::Tone;
 use crate::components::button;
-use crate::components::field;
+use crate::components::field_focused;
 use crate::components::field_with_buttons;
 use crate::components::focus_ring;
 use crate::components::icon_button;
@@ -114,16 +115,19 @@ pub fn view(console: &Console, now: Timestamp) -> Element {
 				),
 		)
 		.child(card(
+			&console.operator,
 			"Invites",
 			"operator-invites",
 			invites(console, &catalogue, now),
 		))
 		.child(card(
+			&console.operator,
 			"Waitlist",
 			"operator-waitlist",
 			waitlist(console, &catalogue),
 		))
 		.child(card(
+			&console.operator,
 			"Plan grants",
 			"operator-grants",
 			grants(console, &catalogue, now),
@@ -151,13 +155,20 @@ fn refresh(console: &Console) -> Element {
 	focus_ring(console.focus, "operator-refresh", button)
 }
 
-fn card(title: &str, id: &str, body: Vec<Element>) -> Element {
+fn card(state: &OperatorState, title: &str, id: &'static str, body: Vec<Element>) -> Element {
+	let heading = Heading(2, title).class(style::CARD_TITLE);
+	let heading = if state.landing.get() == Some(id) {
+		heading.focus_on(state.card_focus)
+	} else {
+		heading
+	};
+
 	View()
 		.class(style::CARD)
 		.role(Role::Region)
 		.accessibility_label(title)
 		.test_id(id)
-		.child(Heading(2, title).class(style::CARD_TITLE))
+		.child(heading)
 		.children(body)
 }
 
@@ -217,7 +228,7 @@ pub fn refusal(error: &FnError, catalogue: &Catalogue) -> FormProblem {
 	if let FnError::Network(_) = error {
 		return FormProblem {
 			field: None,
-			text: "We couldn't reach the server. Check your connection and try again.".to_owned(),
+			text: crate::console::UNREACHABLE.to_owned(),
 		};
 	}
 
@@ -353,6 +364,36 @@ pub fn check_invite(form: &InviteForm) -> Result<IssueCloudInvite, FormProblem> 
 	})
 }
 
+/// Where focus goes for a problem with the invite form's `field`.
+fn invite_field(
+	fields: &crate::console::OperatorFields,
+	field: Option<&str>,
+) -> Option<FocusRequest> {
+	match field? {
+		"note" => Some(fields.invite_note),
+		"email" => Some(fields.invite_email),
+		"uses" => Some(fields.invite_uses),
+		"expires" => Some(fields.invite_expires),
+		"plan" => Some(fields.invite_plan),
+		"plan-days" => Some(fields.invite_days),
+		_ => None,
+	}
+}
+
+/// Where focus goes for a problem with the grant form's `field`.
+fn grant_field(
+	fields: &crate::console::OperatorFields,
+	field: Option<&str>,
+) -> Option<FocusRequest> {
+	match field? {
+		"organization" => Some(fields.grant_organization),
+		"plan" => Some(fields.grant_plan),
+		"plan-days" => Some(fields.grant_days),
+		"note" => Some(fields.grant_note),
+		_ => None,
+	}
+}
+
 /// The grant form as the server takes it, or the first thing wrong with it.
 ///
 /// # Errors
@@ -401,6 +442,17 @@ fn edit_rows(state: &OperatorState, edit: OperatorEdit, back: Option<OperatorCon
 
 	state.edit.set(edit);
 	state.row_focus.request();
+}
+
+/// Closes the rows after an action that removed the control that had
+/// focus, and lands focus on `card`'s heading, where the card's status
+/// says what was done.
+fn done_rows(state: &OperatorState, card: &'static str) {
+	state.row_problem.set(None);
+	state.back.set(None);
+	state.edit.set(OperatorEdit::Idle);
+	state.landing.set(Some(card));
+	state.card_focus.request();
 }
 
 /// Whether focus goes back to `control` once the rows are idle.
@@ -466,14 +518,15 @@ fn list(state: &OperatorState, label: &str, rows: impl IntoIterator<Item = Eleme
 
 			EventOutcome::Unhandled
 		})
-		// A hairline between rows, so each invite, person or grant reads as
-		// one thing.
-		.children(rows.into_iter().enumerate().map(|(index, row)| {
-			if index == 0 {
-				row
-			} else {
-				row.class(style::ROW_RULE)
-			}
+		// A hairline between rows, a 1px view, so each invite, person or
+		// grant reads as one thing.
+		.children(rows.into_iter().enumerate().flat_map(|(index, row)| {
+			[
+				(index > 0).then(|| View().class(style::RULE_ACROSS).aria_hidden(true)),
+				Some(row),
+			]
+			.into_iter()
+			.flatten()
 		}))
 }
 
@@ -485,12 +538,24 @@ fn text_input(
 	enabled: bool,
 	change: impl Fn(&str) + Send + Sync + 'static,
 	submit: Action,
+	next: Option<FocusRequest>,
 ) -> Element {
 	let typing = console.typing;
 
 	// Words are written as a sentence; an address or a count isn't.
 	let words = keyboard == Keyboard::Text;
+	// Enter moves on to the next field, as the key says, and sends the
+	// form from the last.
+	let enter: Action = match next {
+		Some(next) => Arc::new(move || next.request()),
+		None => submit,
+	};
 	TextInput()
+		.submit_label(if next.is_some() {
+			SubmitLabel::Next
+		} else {
+			SubmitLabel::Go
+		})
 		.value(value.to_owned())
 		.keyboard(keyboard)
 		.autocomplete("off")
@@ -504,7 +569,7 @@ fn text_input(
 		.on_change(move |text: &str| change(text))
 		.on_key(move |key| {
 			if key.is("Enter", false, false, false) {
-				submit();
+				enter();
 				return EventOutcome::Handled;
 			}
 
@@ -636,7 +701,8 @@ fn invites(console: &Console, catalogue: &Catalogue, now: Timestamp) -> Vec<Elem
 
 	body.push(invite_form(console, catalogue));
 	body.push(View().class(style::RULE_ACROSS).aria_hidden(true));
-	body.extend(state.invite_notice.get().map(notice));
+	// There before it speaks, so what it says is announced.
+	body.push(notice(state.invite_notice.get().unwrap_or_default()));
 
 	let load = Load::of(&state.invites, rpc_problem);
 	let invites = state.invites;
@@ -686,12 +752,16 @@ fn issued_code(console: &Console, issued: &IssuedCloudInvite) -> Element {
 		console.focus,
 		console.copied,
 		Some(state.issued_focus),
-		move || state.issued.set(None),
+		move || {
+			state.issued.set(None);
+			state.issue_focus.request();
+		},
 	)
 }
 
 fn invite_form(console: &Console, catalogue: &Catalogue) -> Element {
 	let state = console.operator;
+	let fields = state.fields;
 	let form = state.invite_form.get();
 	let issuing = state.issue.is_pending();
 	let problem = state
@@ -706,7 +776,7 @@ fn invite_form(console: &Console, catalogue: &Catalogue) -> Element {
 			state.invite_form.update(|form| change(form, text));
 		}
 	};
-	let note = field(
+	let note = field_focused(
 		"operator-invite-note",
 		"What it's for",
 		text_input(
@@ -716,12 +786,14 @@ fn invite_form(console: &Console, catalogue: &Catalogue) -> Element {
 			!issuing,
 			change(|form, text| text.clone_into(&mut form.note)),
 			submit.clone(),
+			Some(fields.invite_email),
 		)
+		.focus_on(fields.invite_note)
 		.max_length(MAX_INVITE_NOTE_LEN)
 		.placeholder("e.g. Beta group"),
 		about(problem.as_ref(), "note"),
 	);
-	let email = field(
+	let email = field_focused(
 		"operator-invite-email",
 		"Only for this email (optional)",
 		text_input(
@@ -731,11 +803,13 @@ fn invite_form(console: &Console, catalogue: &Catalogue) -> Element {
 			!issuing,
 			change(|form, text| text.clone_into(&mut form.email)),
 			submit.clone(),
+			Some(fields.invite_uses),
 		)
+		.focus_on(fields.invite_email)
 		.placeholder("Anyone with the code"),
 		about(problem.as_ref(), "email"),
 	);
-	let uses = field(
+	let uses = field_focused(
 		"operator-invite-uses",
 		"Uses",
 		text_input(
@@ -745,12 +819,14 @@ fn invite_form(console: &Console, catalogue: &Catalogue) -> Element {
 			!issuing,
 			change(|form, text| text.clone_into(&mut form.uses)),
 			submit.clone(),
+			Some(fields.invite_expires),
 		)
+		.focus_on(fields.invite_uses)
 		.class(style::MONO),
 		about(problem.as_ref(), "uses"),
 	)
 	.class("flex-1 min-w-[200px]");
-	let expires = field(
+	let expires = field_focused(
 		"operator-invite-expires",
 		"Days until it expires (optional)",
 		text_input(
@@ -760,7 +836,9 @@ fn invite_form(console: &Console, catalogue: &Catalogue) -> Element {
 			!issuing,
 			change(|form, text| text.clone_into(&mut form.expires)),
 			submit.clone(),
+			Some(fields.invite_plan),
 		)
+		.focus_on(fields.invite_expires)
 		.class(style::MONO)
 		.placeholder("Never"),
 		about(problem.as_ref(), "expires"),
@@ -768,13 +846,16 @@ fn invite_form(console: &Console, catalogue: &Catalogue) -> Element {
 	.class("flex-1 min-w-[200px]");
 	let plan = PlanChoice {
 		id: "operator-invite".to_owned(),
-		label: "Plan it grants (optional)".to_owned(),
+		label: "Plan it grants".to_owned(),
 		plans: catalogue.clone(),
 		chosen: form.plan.clone(),
-		none: Some("No plan".to_owned()),
+		none: Some("Usual plan".to_owned()),
 		days: form.plan_days.clone(),
 		days_label: "Days the plan lasts (optional)".to_owned(),
 		days_problem: about(problem.as_ref(), "plan-days").map(str::to_owned),
+		problem: about(problem.as_ref(), "plan").map(str::to_owned),
+		days_focus: Some(fields.invite_days),
+		days_next: None,
 		enabled: !issuing,
 	}
 	.build(
@@ -787,12 +868,19 @@ fn invite_form(console: &Console, catalogue: &Catalogue) -> Element {
 		change(|form, text| text.clone_into(&mut form.plan_days)),
 		submit.clone(),
 		None,
-		None,
+		Some(fields.invite_plan),
 	);
+	let plan = View()
+		.class("flex-col gap-1.5 w-full")
+		.child(plan)
+		.children(form.plan.is_none().then(|| {
+			Text("On the usual plan, whoever uses it starts where everyone starts.")
+				.class(style::MUTED)
+		}));
 	let unplaced = problem.filter(|problem| {
 		!matches!(
 			problem.field,
-			Some("note" | "email" | "uses" | "expires" | "plan-days")
+			Some("note" | "email" | "uses" | "expires" | "plan" | "plan-days")
 		)
 	});
 
@@ -813,11 +901,14 @@ fn invite_form(console: &Console, catalogue: &Catalogue) -> Element {
 		.child(View().class("flex-row").child(focus_ring(
 			console.focus,
 			"operator-issue",
-			button(
-				Kind::Primary,
-				"Issue invite",
-				issuing.then_some("Issuing…"),
-				move || submit(),
+			crate::components::raised(
+				plain_button(
+					Kind::Primary,
+					"Issue invite",
+					issuing.then_some("Issuing…"),
+					move || submit(),
+				)
+				.focus_on(state.issue_focus),
 			),
 		)))
 		.children(unplaced.map(|problem| crate::components::problem(problem.text)))
@@ -834,6 +925,10 @@ fn issue(state: &OperatorState) {
 	match check_invite(&state.invite_form.get_untracked()) {
 		Err(problem) => {
 			state.issue.reset();
+			// Focus goes to the field that's wrong, so its problem is read.
+			if let Some(field) = invite_field(&state.fields, problem.field) {
+				crate::focus::again(field);
+			}
 			state.invite_problem.set(Some(problem));
 		}
 		Ok(args) => {
@@ -841,13 +936,23 @@ fn issue(state: &OperatorState) {
 			state.invite_notice.set(None);
 			state.issue.mutate_with(
 				args,
-				MutateCallbacks::new().on_success(
-					move |args: SuccessArgs<IssuedCloudInvite, IssueCloudInvite, ()>| {
-						state.invite_form.set(InviteForm::default());
-						state.issued.set(Some(args.data));
-						state.issued_focus.request();
-					},
-				),
+				MutateCallbacks::new()
+					// A refusal about a field, such as an address the server
+					// won't take, takes focus to it, where it's read.
+					.on_error(move |error| {
+						if let Some(field) =
+							invite_field(&state.fields, refusal(&error.error, &Vec::new()).field)
+						{
+							crate::focus::again(field);
+						}
+					})
+					.on_success(
+						move |args: SuccessArgs<IssuedCloudInvite, IssueCloudInvite, ()>| {
+							state.invite_form.set(InviteForm::default());
+							state.issued.set(Some(args.data));
+							state.issued_focus.request();
+						},
+					),
 			);
 		}
 	}
@@ -891,7 +996,7 @@ fn invite_row(
 						state
 							.invite_notice
 							.set(Some(format!("Revoked the invite for {called}.")));
-						edit_rows(&state, OperatorEdit::Idle, None);
+						done_rows(&state, "operator-invites");
 					}),
 				);
 			}
@@ -1003,7 +1108,8 @@ pub fn admitted_sentence(
 fn waitlist(console: &Console, catalogue: &Catalogue) -> Vec<Element> {
 	let state = console.operator;
 	let mut body = Vec::new();
-	body.extend(state.waitlist_notice.get().map(notice));
+	// There before it speaks, so what it says is announced.
+	body.push(notice(state.waitlist_notice.get().unwrap_or_default()));
 
 	let load = Load::of(&state.waitlist, rpc_problem);
 	let waitlist = state.waitlist;
@@ -1189,7 +1295,7 @@ fn admitting(
 							&args.variables,
 							&catalogue,
 						)));
-						edit_rows(&state, OperatorEdit::Idle, None);
+						done_rows(&state, "operator-waitlist");
 					},
 				),
 			);
@@ -1198,13 +1304,16 @@ fn admitting(
 	let no_plan = plan.is_none();
 	let chooser = PlanChoice {
 		id: format!("operator-admit-{id}"),
-		label: format!("Plan {} starts on (optional)", entry.email),
+		label: format!("Plan {} starts on", entry.email),
 		plans: catalogue.clone(),
 		chosen: plan,
-		none: Some("No plan".to_owned()),
+		none: Some("Usual plan".to_owned()),
 		days: days.to_owned(),
 		days_label: "Days the plan lasts (optional)".to_owned(),
 		days_problem: None,
+		problem: None,
+		days_focus: None,
+		days_next: None,
 		enabled: !busy,
 	}
 	.build(
@@ -1234,7 +1343,7 @@ fn admitting(
 		.class("flex-col gap-1.5 w-full")
 		.child(chooser)
 		.children(no_plan.then(|| {
-			Text("With no plan, they start on the plan everyone starts on.").class(style::MUTED)
+			Text("On the usual plan, they start where everyone starts.").class(style::MUTED)
 		}));
 
 	View()
@@ -1279,7 +1388,8 @@ fn grants(console: &Console, catalogue: &Catalogue, now: Timestamp) -> Vec<Eleme
 		grant_form(console, catalogue),
 		View().class(style::RULE_ACROSS).aria_hidden(true),
 	];
-	body.extend(state.grant_notice.get().map(notice));
+	// There before it speaks, so what it says is announced.
+	body.push(notice(state.grant_notice.get().unwrap_or_default()));
 
 	let load = Load::of(&state.grants, rpc_problem);
 	let grants = state.grants;
@@ -1310,6 +1420,7 @@ fn grants(console: &Console, catalogue: &Catalogue, now: Timestamp) -> Vec<Eleme
 
 fn grant_form(console: &Console, catalogue: &Catalogue) -> Element {
 	let state = console.operator;
+	let fields = state.fields;
 	let form = state.grant_form.get();
 	let granting = state.grant.is_pending();
 	let problem = state
@@ -1327,7 +1438,7 @@ fn grant_form(console: &Console, catalogue: &Catalogue) -> Element {
 			state.grant_form.update(|form| change(form, text));
 		}
 	};
-	let organization = field(
+	let organization = field_focused(
 		"operator-grant-organization",
 		"Organisation",
 		text_input(
@@ -1337,11 +1448,13 @@ fn grant_form(console: &Console, catalogue: &Catalogue) -> Element {
 			!granting,
 			change(|form, text| text.clone_into(&mut form.organization)),
 			submit.clone(),
+			Some(fields.grant_plan),
 		)
+		.focus_on(fields.grant_organization)
 		.class(style::MONO)
 		.capitalize(Capitalize::None)
 		.autocorrect(false)
-		.placeholder("acme"),
+		.placeholder("org-slug"),
 		about(problem.as_ref(), "organization"),
 	);
 	let plan = PlanChoice {
@@ -1353,6 +1466,9 @@ fn grant_form(console: &Console, catalogue: &Catalogue) -> Element {
 		days: form.days.clone(),
 		days_label: "Days it lasts (optional)".to_owned(),
 		days_problem: about(problem.as_ref(), "plan-days").map(str::to_owned),
+		problem: about(problem.as_ref(), "plan").map(str::to_owned),
+		days_focus: Some(fields.grant_days),
+		days_next: Some(fields.grant_note),
 		enabled: !granting,
 	}
 	.build(
@@ -1365,9 +1481,9 @@ fn grant_form(console: &Console, catalogue: &Catalogue) -> Element {
 		change(|form, text| text.clone_into(&mut form.days)),
 		submit.clone(),
 		None,
-		None,
+		Some(fields.grant_plan),
 	);
-	let note = field(
+	let note = field_focused(
 		"operator-grant-note",
 		"Note (optional)",
 		text_input(
@@ -1377,13 +1493,20 @@ fn grant_form(console: &Console, catalogue: &Catalogue) -> Element {
 			!granting,
 			change(|form, text| text.clone_into(&mut form.note)),
 			submit.clone(),
+			None,
 		)
+		.focus_on(fields.grant_note)
 		.max_length(MAX_GRANT_NOTE_LEN)
 		.placeholder("Why they have it"),
 		about(problem.as_ref(), "note"),
 	);
 	let unplaced = problem
-		.filter(|problem| !matches!(problem.field, Some("organization" | "plan-days" | "note")));
+		.filter(|problem| {
+			!matches!(
+				problem.field,
+				Some("organization" | "plan" | "plan-days" | "note")
+			)
+		});
 
 	View()
 		.class("flex-col gap-4 w-full")
@@ -1417,15 +1540,29 @@ fn grant(state: &OperatorState, catalogue: &Catalogue) {
 	match check_grant(&state.grant_form.get_untracked()) {
 		Err(problem) => {
 			state.grant.reset();
+			if let Some(field) = grant_field(&state.fields, problem.field) {
+				crate::focus::again(field);
+			}
 			state.grant_problem.set(Some(problem));
 		}
 		Ok(args) => {
 			let catalogue = catalogue.clone();
+			let refused = catalogue.clone();
 			state.grant_problem.set(None);
 			state.grant_notice.set(None);
 			state.grant.mutate_with(
 				args,
-				MutateCallbacks::new().on_success(
+				MutateCallbacks::new()
+					// A refusal about a field, such as an organisation
+					// that isn't there, takes focus to it too.
+					.on_error(move |error| {
+						if let Some(field) =
+							grant_field(&state.fields, refusal(&error.error, &refused).field)
+						{
+							crate::focus::again(field);
+						}
+					})
+					.on_success(
 					move |args: SuccessArgs<PlanGrantSummary, GrantPlan, ()>| {
 						let grant = args.data;
 						state.grant_form.set(GrantForm::default());
@@ -1480,7 +1617,7 @@ fn grant_row(
 					},
 					MutateCallbacks::new().on_success(move |_| {
 						state.grant_notice.set(Some(notice_text.clone()));
-						edit_rows(&state, OperatorEdit::Idle, None);
+						done_rows(&state, "operator-grants");
 					}),
 				);
 			}

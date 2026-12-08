@@ -12,11 +12,11 @@ use leptoskit_auth::client::emails;
 use leptoskit_auth::client::make_email_primary;
 use leptoskit_auth::client::remove_email;
 use leptoskit_db::Id;
+use leptoskit_native::SubmitLabel;
 use leptoskit_native::Element;
 use leptoskit_native::Capitalize;
 use leptoskit_native::Keyboard;
 use leptoskit_native::components::Button;
-use leptoskit_native::components::Status;
 use leptoskit_native::components::TextInput;
 use leptoskit_native::components::View;
 use leptoskit_query::MutateCallbacks;
@@ -34,6 +34,7 @@ use leptoskit_reactive::With;
 use crate::Element as Part;
 use crate::parts::field;
 use crate::parts::on_enter;
+use crate::parts::notice;
 use crate::parts::problem;
 use crate::parts::row;
 use crate::parts::section;
@@ -100,7 +101,6 @@ impl EmailsState {
 	}
 
 	pub(crate) fn view(&self) -> Element {
-		let appearance = use_appearance();
 		let messages = use_messages();
 		let mut body = Vec::new();
 
@@ -112,13 +112,14 @@ impl EmailsState {
 			body.push(unloaded(self.list.error(), move || drop(list.refetch())));
 		}
 
-		body.extend(self.notice.get().map(|added| {
-			Status(match added {
-				Added::Address(email) => messages.email_added(&email),
-				Added::Merge => messages.email_on_another_account(),
-			})
-			.class(appearance.class(Part::Notice))
-		}));
+		// One slot says what happened: a code sent, or an address added.
+		let said = match (self.notice.get(), self.adding.get()) {
+			(Some(Added::Address(email)), _) => Some(messages.email_added(&email)),
+			(Some(Added::Merge), _) => Some(messages.email_on_another_account()),
+			(None, Adding::Code(email)) => Some(messages.code_sent(&email)),
+			(None, _) => None,
+		};
+		body.push(notice(said));
 		body.extend(problem(self.problem.get()));
 		body.push(self.adding());
 
@@ -203,6 +204,7 @@ impl EmailsState {
 							.placeholder("ada@example.com")
 							.value(address.get_untracked())
 							.on_change(move |text| address.set(text.to_owned()))
+							.submit_label(SubmitLabel::Go)
 							.on_key(on_enter(move || this.send()))
 							.class(appearance.class(Part::Input)),
 					))
@@ -217,14 +219,13 @@ impl EmailsState {
 						move || this.send(),
 					))
 			}
-			Adding::Code(email) => {
+			Adding::Code(_) => {
 				let code = self.code;
 				let label = messages.code_label();
 				let confirming = self.confirm.is_pending();
 
 				View()
 					.class(appearance.class(Part::Form))
-					.child(Status(messages.code_sent(&email)).class(appearance.class(Part::Notice)))
 					.child(field(
 						label.clone(),
 						TextInput()
@@ -237,6 +238,7 @@ impl EmailsState {
 							.autocomplete("one-time-code")
 							.value(code.get_untracked())
 							.on_change(move |text| code.set(text.to_owned()))
+							.submit_label(SubmitLabel::Go)
 							.on_key(on_enter(move || this.confirm()))
 							.class(appearance.class(Part::CodeInput)),
 					))

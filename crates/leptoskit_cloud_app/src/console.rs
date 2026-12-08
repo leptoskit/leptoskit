@@ -128,6 +128,44 @@ pub fn rpc_message(error: &FnError) -> String {
 	}
 }
 
+/// The code an operation's error starts with, such as `slug_taken`, for a
+/// screen that answers one code in its own words.
+#[must_use]
+pub fn rpc_code(error: &FnError) -> Option<String> {
+	let message = rpc_message(error);
+	let (code, _) = message.split_once(": ")?;
+	(!code.is_empty()
+		&& code
+			.chars()
+			.all(|letter| letter.is_ascii_lowercase() || letter == '_'))
+	.then(|| code.to_owned())
+}
+
+/// What's wrong with a slug, as every slug field says it. The words stay
+/// the same while the slug changes, so a field that says its problem as
+/// it's typed doesn't repeat itself at every key.
+#[must_use]
+pub fn slug_problem(error: &leptoskit_cloud::slug::SlugError) -> String {
+	use leptoskit_cloud::slug::SlugError;
+
+	match error {
+		SlugError::Length { .. } => "A slug has 3 to 40 characters.",
+		SlugError::Start(_) => "A slug starts with a lower-case letter.",
+		SlugError::End(_) => "A slug ends with a lower-case letter or a digit.",
+		SlugError::Character { .. } => "A slug is lower-case letters, digits and hyphens.",
+		SlugError::DoubleHyphen(_) => "A slug has one hyphen between words, not two.",
+		SlugError::Reserved(_) => "That slug is one of the cloud's own addresses; choose another.",
+		SlugError::NoLetters(_) => "Choose a slug: 3 to 40 lower-case letters, digits and hyphens.",
+	}
+	.to_owned()
+}
+
+/// Says a slug someone chose is taken, as every form with a slug says it.
+#[must_use]
+pub fn slug_taken(slug: &str) -> String {
+	format!("“{slug}” is taken; choose another.")
+}
+
 /// What can't be reached, in the words every screen uses.
 pub const UNREACHABLE: &str = "We can't reach LeptosKit Cloud. Check your connection, then try again.";
 
@@ -216,6 +254,8 @@ pub struct SignInFlow {
 	pub second_step: RwSignal<bool>,
 	/// What's wrong with what was typed, found before anything is sent.
 	pub problem: RwSignal<Option<String>>,
+	/// The same, for the emailed code.
+	pub code_problem: RwSignal<Option<String>>,
 	/// Seconds until another code can be sent.
 	pub resend_in: RwSignal<u32>,
 	/// The provider being opened, by ID.
@@ -244,6 +284,8 @@ pub struct SignInFlow {
 pub struct DeviceFlow {
 	/// The code, as typed when the link didn't carry one.
 	pub typed: RwSignal<String>,
+	/// Whether Continue was pressed with no code typed.
+	pub empty: RwSignal<bool>,
 	/// The terminal waiting for the code in the address.
 	pub request: QueryHandle<DeviceRequest, ErrorResponse>,
 	/// The answer.
@@ -324,6 +366,8 @@ pub struct UsernameState {
 	pub typed: RwSignal<String>,
 	/// The server's refusal of the last save, as the field says it.
 	pub problem: RwSignal<Option<String>>,
+	/// Whether the last save went through, which a status says once.
+	pub saved: RwSignal<bool>,
 	/// Renaming the person's own organisation.
 	pub rename: MutationHandle<RenameOrganization, OrganizationSummary, FnError>,
 }
@@ -522,6 +566,43 @@ pub struct OperatorState {
 	/// Moves keyboard focus into a row when it opens, and back to `back`
 	/// when it closes.
 	pub row_focus: FocusRequest,
+	/// The card whose heading takes focus once an action has removed the
+	/// control that had it (an invite revoked, someone let in, a grant
+	/// taken away), by its test id.
+	pub landing: RwSignal<Option<&'static str>>,
+	/// Moves keyboard focus, once, to that card's heading.
+	pub card_focus: FocusRequest,
+	/// Moves keyboard focus, once, back to "Issue invite" when the code
+	/// shown once is put away.
+	pub issue_focus: FocusRequest,
+	/// Where Next on each of the forms' fields goes: the field after it,
+	/// in order, so Enter fills the form in rather than sending it early.
+	pub fields: OperatorFields,
+}
+
+/// The operator forms' fields that Next moves focus to.
+#[derive(Clone, Copy)]
+pub struct OperatorFields {
+	/// What the invite is for.
+	pub invite_note: FocusRequest,
+	/// The invite's email.
+	pub invite_email: FocusRequest,
+	/// The invite's uses.
+	pub invite_uses: FocusRequest,
+	/// The invite's days until it expires.
+	pub invite_expires: FocusRequest,
+	/// The invite's plan choice.
+	pub invite_plan: FocusRequest,
+	/// The days the invite's plan lasts.
+	pub invite_days: FocusRequest,
+	/// The organisation a plan is granted to.
+	pub grant_organization: FocusRequest,
+	/// The plan grant's plan choice.
+	pub grant_plan: FocusRequest,
+	/// The days the plan grant lasts.
+	pub grant_days: FocusRequest,
+	/// The plan grant's note.
+	pub grant_note: FocusRequest,
 }
 
 /// The invite form, as typed.
@@ -702,6 +783,21 @@ impl OperatorState {
 			row_problem: RwSignal::new(None),
 			back: RwSignal::new(None),
 			row_focus: FocusRequest::new(),
+			landing: RwSignal::new(None),
+			card_focus: FocusRequest::new(),
+			issue_focus: FocusRequest::new(),
+			fields: OperatorFields {
+				invite_note: FocusRequest::new(),
+				invite_email: FocusRequest::new(),
+				invite_uses: FocusRequest::new(),
+				invite_expires: FocusRequest::new(),
+				invite_plan: FocusRequest::new(),
+				invite_days: FocusRequest::new(),
+				grant_organization: FocusRequest::new(),
+				grant_plan: FocusRequest::new(),
+				grant_days: FocusRequest::new(),
+				grant_note: FocusRequest::new(),
+			},
 		}
 	}
 }
@@ -812,6 +908,7 @@ impl SignInFlow {
 			resent: RwSignal::new(false),
 			second_step: RwSignal::new(false),
 			problem: RwSignal::new(None),
+			code_problem: RwSignal::new(None),
 			resend_in: RwSignal::new(0),
 			opening: RwSignal::new(None),
 			send: use_mutation(leptoskit::auth::client::send_code()),
@@ -844,6 +941,7 @@ impl DeviceFlow {
 
 		Self {
 			typed: RwSignal::new(String::new()),
+			empty: RwSignal::new(false),
 			request: use_query_with(
 				leptoskit::idp::client::device_request()
 					.with_ssr()
@@ -909,6 +1007,7 @@ impl UsernameState {
 			editing: RwSignal::new(false),
 			typed: RwSignal::new(String::new()),
 			problem: RwSignal::new(None),
+			saved: RwSignal::new(false),
 			rename: use_mutation(mutation_scope::<RenameOrganization>().with_on_success(
 				move |args| {
 					organization_renamed(
@@ -1073,6 +1172,13 @@ pub struct Console {
 	/// field on arriving at "Check your email", the username field after
 	/// "Edit username". Once there, focus stays where the person puts it.
 	pub field_focus: FocusRequest,
+	/// Moves keyboard focus, once, back to the control that opened what
+	/// just closed: "Create an organisation" after Cancel, "Edit" after the
+	/// username is saved or left.
+	pub back_focus: FocusRequest,
+	/// Moves keyboard focus, once, to a form's next field, as Enter does
+	/// on a field that isn't the form's last.
+	pub next_field: FocusRequest,
 	/// Whether the page is live: what only the browser knows, such as its
 	/// wallets, waits for it, so the server's page and the browser's first
 	/// render agree. It starts false where there's a page to agree with (the
@@ -1083,6 +1189,9 @@ pub struct Console {
 	pub connection: RwSignal<Connection>,
 	/// What a copy button copied last, while that's recent.
 	pub copied: RwSignal<Option<String>>,
+	/// Whether a phone shows the "From your terminal" commands, which it
+	/// folds away so the page's own content comes first.
+	pub commands_shown: RwSignal<bool>,
 	host: StoredValue<String>,
 	navigation: StoredValue<Navigation>,
 	/// The organisation the person last had on screen, which pages that
@@ -1259,9 +1368,12 @@ impl Console {
 			filter: RwSignal::new(String::new()),
 			typing: RwSignal::new(false),
 			field_focus: FocusRequest::new(),
+			back_focus: FocusRequest::new(),
+			next_field: FocusRequest::new(),
 			mounted,
 			connection: RwSignal::new(Connection::Fine),
 			copied: RwSignal::new(None),
+			commands_shown: RwSignal::new(false),
 			host: StoredValue::new(host),
 			navigation: StoredValue::new(navigation.clone()),
 			last_organization,

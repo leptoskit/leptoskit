@@ -8,6 +8,7 @@
 
 use leptoskit::native::Role;
 use leptoskit::native::Capitalize;
+use leptoskit::native::SubmitLabel;
 use leptoskit::prelude::*;
 use leptoskit::query::MutateCallbacks;
 use leptoskit_cloud::access::RESERVED_PROJECT_SLUGS;
@@ -18,14 +19,17 @@ use leptoskit_cloud::slug::Slug;
 
 use crate::components::CommandBlock;
 use crate::components::Kind;
-use crate::components::field;
+use crate::components::field_focused;
+use crate::components::field_while_typing;
 use crate::components::focus_ring;
 use crate::components::link;
 use crate::components::plain_button;
 use crate::components::problem;
 use crate::console::Console;
 use crate::console::Load;
+use crate::console::rpc_code;
 use crate::console::rpc_problem;
+use crate::console::slug_taken;
 use crate::routes::Navigation;
 use crate::routes::OrgNew;
 use crate::routes::Route;
@@ -43,6 +47,9 @@ pub struct Form {
 	pub name_problem: Option<String>,
 	/// What's wrong with the slug.
 	pub slug_problem: Option<String>,
+	/// Whether the slug's problem is the server's: taken. Focus went to the
+	/// field, which reads it then.
+	pub slug_refused: bool,
 	/// Whether it's being made.
 	pub creating: bool,
 	/// Why making it failed.
@@ -88,13 +95,13 @@ pub fn slug_for(name: &str, typed: Option<&str>) -> (String, Option<String>) {
 	}
 
 	if RESERVED_PROJECT_SLUGS.contains(&slug.as_str()) {
-		let problem = format!("“{slug}” is one of the console's own addresses; choose another.");
+		let problem = "That slug is one of the console's own addresses; choose another.".to_owned();
 		return (slug, Some(problem));
 	}
 
 	let problem = Slug::parse(&slug)
 		.err()
-		.map(|error| crate::console::plain_sentence(&error.to_string()));
+		.map(|error| crate::console::slug_problem(&error));
 	(slug, problem)
 }
 
@@ -116,17 +123,23 @@ impl NewProjectPage {
 						let name = new.name.get();
 						let typed = new.slug.get();
 						let (slug, slug_problem) = slug_for(&name, typed.as_deref());
+						let refused = new.create.error();
+						let slug_refused = refused.as_ref().is_some_and(|error| {
+							rpc_code(error).as_deref() == Some("slug_taken")
+						});
 						let name_problem = (new.tried.get() && name.trim().is_empty())
 							.then(|| "Give it a name.".to_owned());
 						Self::Ready {
 							organization: organization.clone(),
 							form: Form {
 								name,
-								slug,
 								name_problem,
-								slug_problem,
+								slug_problem: slug_problem
+									.or_else(|| slug_refused.then(|| slug_taken(&slug))),
+								slug_refused,
+								slug,
 								creating: new.create.is_pending(),
-								problem: new.create.error().map(|error| {
+								problem: refused.filter(|_| !slug_refused).map(|error| {
 									format!("The project wasn't created. {}", rpc_problem(&error))
 								}),
 							},
@@ -162,12 +175,7 @@ pub fn view(console: &Console, navigation: &Navigation, page: &NewProjectPage) -
 				drop(whoami.refetch());
 			})]
 		}
-		NewProjectPage::NotFound { slug } => vec![
-			Heading(1, "Organisation not found").class(style::PAGE_TITLE),
-			Text(format!("There's no organisation at {slug}, or you can't see it."))
-				.class(style::SECONDARY),
-			link("Your organisations →", "/organizations"),
-		],
+		NewProjectPage::NotFound { slug } => vec![super::no_organization(slug)],
 		NewProjectPage::Ready { organization, form } => vec![
 			View()
 				.class("flex-col gap-2")
@@ -178,7 +186,20 @@ pub fn view(console: &Console, navigation: &Navigation, page: &NewProjectPage) -
 						organization.name
 					))
 					.class(style::SECONDARY),
-				),
+				)
+				// Stacked, the empty project's form is a long way down:
+				// this takes focus straight to its name.
+				.child({
+					let field = console.field_focus;
+					focus_ring(
+						console.focus,
+						"new-project-jump",
+						plain_button(Kind::Quiet, "Or start with an empty project", None, move || {
+							field.request();
+						}),
+					)
+					.class("xl:hidden")
+				}),
 			View()
 				.class("grid grid-cols-1 xl:grid-cols-2 gap-4 items-start")
 				.child(terminal(console, organization))
@@ -218,39 +239,40 @@ fn terminal(console: &Console, organization: &OrganizationSummary) -> Element {
 				)
 				.child(link("Install it ↗", crate::INSTALL_URL)),
 		)
+		// The same two steps as the welcome page, each command written once.
 		.child(
-			Text("For an app you already have: in its folder, connect your terminal (once), then launch it.")
-				.class(style::SECONDARY),
-		)
-		.child(
-			CommandBlock {
-				commands: vec![crate::commands::login(&host), launch.clone()],
-			}
-			.build(console.copied),
-		)
-		.child(
-			Text(
-				"Launch makes the project, shows what it will cost each month, and ships the \
-				 first deployment when you say yes. The project then appears in Projects.",
-			)
-			.class(style::MUTED),
+			View()
+				.class("flex-col gap-2")
+				.child(Heading(3, "Make an app").class(style::BODY))
+				.child(Text("Skip this if you have one.").class(style::SECONDARY))
+				.child(
+					CommandBlock {
+						commands: vec!["lk new my-app --cloud".to_owned(), "cd my-app".to_owned()],
+					}
+					.build(console.copied),
+				),
 		)
 		.child(
 			View()
 				.class("flex-col gap-2")
+				.child(Heading(3, "Launch it").class(style::BODY))
 				.child(
-					Text("No app yet? Make one, connect your terminal, and launch it.").class(style::SECONDARY),
+					Text("In the app's folder, connect your terminal (once), then launch:")
+						.class(style::SECONDARY),
 				)
 				.child(
 					CommandBlock {
-						commands: vec![
-							"lk new my-app --cloud".to_owned(),
-							"cd my-app".to_owned(),
-							crate::commands::login(&host),
-							launch,
-						],
+						commands: vec![crate::commands::login(&host), launch],
 					}
 					.build(console.copied),
+				)
+				.child(
+					Text(
+						"Launch makes the project, shows what it will cost each month, and ships \
+						 the first deployment when you say yes. The project then appears in \
+						 Projects.",
+					)
+					.class(style::MUTED),
 				),
 		)
 }
@@ -278,13 +300,21 @@ fn empty_form(
 	};
 	let name = focus_events(
 		TextInput()
+			.submit_label(SubmitLabel::Next)
 			.value(form.name.clone())
 			.placeholder("My app")
 			.autocomplete("off")
-			.on_change(move |text: &str| new.name.set(text.to_owned())),
+			.focus_on(console.field_focus)
+			.on_change(move |text: &str| {
+				if !new.create.is_pending() {
+					new.create.reset();
+				}
+				new.name.set(text.to_owned());
+			}),
 	);
 	let slug = focus_events(
 		TextInput()
+			.submit_label(SubmitLabel::Go)
 			.value(form.slug.clone())
 			.placeholder("my-app")
 			.class(style::MONO)
@@ -292,6 +322,9 @@ fn empty_form(
 			.capitalize(Capitalize::None)
 			.autocorrect(false)
 			.on_change(move |text: &str| {
+				if !new.create.is_pending() {
+					new.create.reset();
+				}
 				new.slug
 					.set((!text.is_empty()).then(|| text.trim().to_lowercase()));
 			}),
@@ -300,6 +333,9 @@ fn empty_form(
 		!form.name.trim().is_empty() && form.slug_problem.is_none() && !form.slug.is_empty();
 	// Create can always be pressed: with something missing, the fields say
 	// what, rather than a button that can't be reached saying nothing.
+	let name_missing = form.name.trim().is_empty();
+	let field_focus = console.field_focus;
+	let next_field = console.next_field;
 	let create = {
 		let navigation = navigation.clone();
 		let organization = organization.slug.clone();
@@ -307,7 +343,13 @@ fn empty_form(
 		let name = form.name.trim().to_owned();
 		move || {
 			if !ready {
+				// Focus goes to what's missing, so its problem is read.
 				new.tried.set(true);
+				if name_missing {
+					crate::focus::again(field_focus);
+				} else {
+					crate::focus::again(next_field);
+				}
 				return;
 			}
 
@@ -321,7 +363,14 @@ fn empty_form(
 					region: None,
 					detected: Detected::default(),
 				},
-				MutateCallbacks::new().on_success(move |_| {
+				MutateCallbacks::new()
+					// A taken slug is the Slug field's: focus goes there.
+					.on_error(move |error| {
+						if rpc_code(&error.error).as_deref() == Some("slug_taken") {
+							crate::focus::again(next_field);
+						}
+					})
+					.on_success(move |_| {
 					new.name.set(String::new());
 					new.slug.set(None);
 					new.tried.set(false);
@@ -333,6 +382,28 @@ fn empty_form(
 			);
 		}
 	};
+
+	// Enter on Name moves to Slug; Enter on Slug creates, as the keyboard's
+	// Next and Go keys say.
+	let name = name.on_key(move |key| {
+		if key.is("Enter", false, false, false) {
+			next_field.request();
+			return EventOutcome::Handled;
+		}
+
+		EventOutcome::Unhandled
+	});
+	let slug = slug.focus_on(next_field).on_key({
+		let create = create.clone();
+		move |key| {
+			if key.is("Enter", false, false, false) {
+				create();
+				return EventOutcome::Handled;
+			}
+
+			EventOutcome::Unhandled
+		}
+	});
 	let create_button = plain_button(
 		Kind::Primary,
 		"Create project",
@@ -359,23 +430,42 @@ fn empty_form(
 			)
 			.class(style::SECONDARY),
 		)
-		.child(field("project-name", "Name", name, form.name_problem.as_deref()))
-		.child(field(
+		.child(field_focused("project-name", "Name", name, form.name_problem.as_deref()))
+		.child(slug_field(
+			form.slug_refused,
 			"project-slug",
-			"Slug: its address in the console and on the command line",
 			slug,
-			form.slug_problem.as_deref(),
-		))
-		.child(
+			// While the slug follows the name, a problem with it waits for
+			// Create: "A" on the way to "Acme" isn't wrong yet.
+			form.slug_problem
+				.as_deref()
+				.filter(|_| form.slug_refused || new.slug.get().is_some() || new.tried.get()),
 			View()
 				.class("flex-row flex-wrap items-center gap-x-2")
-				.child(Text("Its address:").class(style::MUTED))
+				.child(Text("Its address in the console and on the command line:").class(style::MUTED).class("min-w-0 shrink"))
 				.child(Text(address).class(style::CODE).class("text-[var(--cloud-ink-2)]")),
-		)
+		))
 		.children(form.problem.as_ref().map(|text| problem(text.clone())))
 		.child(focus_ring(
 			console.focus,
 			"project-create",
 			crate::components::raised(create_button),
 		))
+}
+
+/// The Slug field, checked as it's typed: a problem is said politely. A
+/// slug the server `refused` as taken moved focus to the field instead,
+/// so the field reads it as focus arrives, and nothing says it twice.
+pub(crate) fn slug_field(
+	refused: bool,
+	id: &str,
+	input: Element,
+	problem: Option<&str>,
+	hint: Element,
+) -> Element {
+	if refused {
+		crate::components::field_focused_hinted(id, "Slug", input, problem, hint)
+	} else {
+		field_while_typing(id, "Slug", input, problem, hint)
+	}
 }

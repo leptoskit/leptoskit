@@ -16,7 +16,6 @@ use leptoskit_auth::client::organization_sso;
 use leptoskit_auth::client::set_organization_policy;
 use leptoskit_db::Id;
 use leptoskit_native::Element;
-use leptoskit_native::components::Status;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::View;
 use leptoskit_query::MutateCallbacks;
@@ -35,6 +34,7 @@ use super::menus::OpenMenu;
 use super::menus::choice_menu;
 use crate::Element as Part;
 use crate::parts::field;
+use crate::parts::notice;
 use crate::parts::problem;
 use crate::parts::section;
 use crate::parts::unloaded;
@@ -90,7 +90,7 @@ impl PolicyState {
 				QueryObserverOptions::default().with_enabled(managing),
 			),
 			save: use_mutation(set_organization_policy()),
-			open: RwSignal::new(None),
+			open: OpenMenu::new(),
 			saved: RwSignal::new(false),
 			problem: RwSignal::new(None),
 		}
@@ -111,7 +111,6 @@ impl PolicyState {
 		}
 
 		let messages = use_messages();
-		let appearance = use_appearance();
 		let mut body = Vec::new();
 
 		match (self.policy.data(), self.policy.error()) {
@@ -127,9 +126,7 @@ impl PolicyState {
 			}
 		}
 
-		if self.saved.get() {
-			body.push(Status(messages.policy_saved()).class(appearance.class(Part::Notice)));
-		}
+		body.push(notice(self.saved.get().then(|| messages.policy_saved())));
 
 		body.extend(problem(self.problem.get()));
 

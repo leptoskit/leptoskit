@@ -12,6 +12,7 @@ use leptoskit_idp::client::my_apps;
 use leptoskit_idp::client::register_app;
 use leptoskit_idp::client::rotate_app_secret;
 use leptoskit_idp::default_grant_types;
+use leptoskit_native::SubmitLabel;
 use leptoskit_native::Element;
 use leptoskit_native::components::Alert;
 use leptoskit_native::components::Button;
@@ -273,6 +274,7 @@ impl DevelopersState {
 					.placeholder(placeholder.to_owned())
 					.value(value.get_untracked())
 					.on_change(move |text| value.set(text.to_owned()))
+					.submit_label(SubmitLabel::Go)
 					.on_key(on_enter(move || this.submit(ClientAuth::SecretBasic)))
 					.class(appearance.class(Part::Input)),
 			)

@@ -9,6 +9,7 @@
 
 use leptoskit::db::Timestamp;
 use leptoskit::native::Capitalize;
+use leptoskit::native::SubmitLabel;
 use leptoskit::prelude::*;
 use leptoskit::query::MutateCallbacks;
 use leptoskit::reactive::spawn_local;
@@ -85,7 +86,7 @@ pub enum Waitlist {
 pub fn join_problem(error: &FnError) -> String {
 	match error {
 		FnError::Network(_) => {
-			"We couldn't reach the server. Check your connection and try again.".to_owned()
+			crate::console::UNREACHABLE.to_owned()
 		}
 		other => {
 			let message = rpc_message(other);
@@ -135,7 +136,7 @@ pub fn plan_not_applied(message: &str) -> String {
 pub fn invite_problem(error: &FnError) -> String {
 	match error {
 		FnError::Network(_) => {
-			"We couldn't reach the server. Check your connection and try again.".to_owned()
+			crate::console::UNREACHABLE.to_owned()
 		}
 		other => {
 			let message = rpc_message(other);
@@ -512,11 +513,13 @@ fn invite_field(
 	let flow = console.invite;
 	let typing = console.typing;
 	let mut input = TextInput()
+		.submit_label(SubmitLabel::Go)
 		.id("invite-code")
 		.aria_labelled_by(["invite-code-label"])
 		.aria_label("Invite code")
 		.value(state.code.clone())
 		.placeholder("lki_…")
+		.class(style::MONO)
 		.autocomplete("off")
 		.read_only(state.redeeming)
 		.capitalize(Capitalize::None)
@@ -570,7 +573,7 @@ fn invite_field(
 				.as_ref()
 				.map(|text| problem(text.clone()).id("invite-code-error")),
 		)
-		.children(state.plan_note.clone().map(notice))
+		.child(notice(state.plan_note.clone().unwrap_or_default()))
 }
 
 #[cfg(test)]
@@ -597,7 +600,7 @@ mod tests {
 		);
 		assert_eq!(
 			invite_problem(&FnError::Network("offline".to_owned())),
-			"We couldn't reach the server. Check your connection and try again."
+			crate::console::UNREACHABLE
 		);
 	}
 
@@ -628,7 +631,7 @@ mod tests {
 		);
 		assert_eq!(
 			join_problem(&FnError::Network("offline".to_owned())),
-			"We couldn't reach the server. Check your connection and try again."
+			crate::console::UNREACHABLE
 		);
 	}
 }

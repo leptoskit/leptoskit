@@ -78,7 +78,7 @@ impl ProjectPage {
 		else {
 			return Self::NotFound(Missing {
 				sentence: format!(
-					"There's no organisation at {}, or you can't see it.",
+					"There's no organisation at /{}, or you can't see it.",
 					route.org
 				),
 				label: "Your organisations →".to_owned(),
@@ -88,7 +88,7 @@ impl ProjectPage {
 		let missing_project = || {
 			Self::NotFound(Missing {
 				sentence: format!(
-					"There's no project at {}/{}, or you can't see it.",
+					"There's no project at /{}/{}, or you can't see it.",
 					route.org, route.project
 				),
 				label: format!("Projects in {} →", organization.name),
@@ -231,16 +231,20 @@ fn from_your_terminal(
 			crate::commands::deploy(&host, &organization.slug, &project.slug, None),
 		),
 		TerminalRow::new(
-			"Add a staging or preview environment",
+			"Add a staging environment: its name goes in place of <name>",
 			vec![scope.command("lk cloud env create <name> --kind staging")],
 		),
 		super::scale_row(console, &organization.slug, "<name>", "an environment's", |command| {
 			scope.command(command)
 		}),
-		TerminalRow::new(
-			"Delete the project and everything in it, naming it twice. There's no undo.",
+		TerminalRow::danger(
+			format!(
+				"Delete the project with its environments, their databases, files and \
+				 addresses: type its slug, {slug}, in place of <project>.",
+				slug = project.slug
+			),
 			vec![unscoped.command(&format!(
-				"lk cloud project delete {slug} --confirm {slug}",
+				"lk cloud project delete {slug} --confirm <project>",
 				slug = project.slug
 			))],
 		),
@@ -249,22 +253,18 @@ fn from_your_terminal(
 	super::terminal_card(
 		console,
 		"project-terminal",
-		"Each runs as printed: deploying from the app's folder, the rest from any folder.",
+		"Run deploys in your app's folder; the other commands work from any folder.",
 		rows,
 	)
 }
 
 /// What isn't there, with the way back.
 pub(crate) fn not_here(missing: &Missing) -> Element {
-	View()
-		.class("flex-col items-start gap-3")
-		.test_id("not-here")
-		.child(Heading(1, "Page not found").class(style::PAGE_TITLE))
-		.child(Text(missing.sentence.clone()).class(style::SECONDARY))
-		.child(crate::components::link(
-			missing.label.clone(),
-			missing.href.clone(),
-		))
+	super::missing_page(
+		missing.sentence.clone(),
+		vec![(missing.label.clone(), missing.href.clone())],
+	)
+	.test_id("not-here")
 }
 
 /// An environment's card: what it's for and its scale, with how they came
@@ -346,8 +346,10 @@ pub(crate) fn region_facts(region: &str, created_at: &leptoskit::db::Timestamp) 
 /// Facts in a row, a dot between each, wrapping between facts; a phone
 /// stacks them instead, one a line, so no line starts or ends on a dot.
 pub(crate) fn facts_row(facts: Vec<Element>) -> Element {
+	// A list, so each fact is heard on its own rather than run together.
 	View()
 		.class("flex-col sm:flex-row sm:flex-wrap sm:items-center gap-x-2 gap-y-0.5")
+		.role(Role::List)
 		.children(facts.into_iter().enumerate().map(|(index, fact)| {
 			let dot = (index > 0).then(|| {
 				Text("·")
@@ -357,6 +359,7 @@ pub(crate) fn facts_row(facts: Vec<Element>) -> Element {
 			});
 			View()
 				.class("flex-row items-center gap-x-2")
+				.role(Role::ListItem)
 				.children(dot)
 				.child(fact)
 		}))

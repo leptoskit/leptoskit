@@ -5,6 +5,7 @@ use leptoskit_auth::ErrorResponse;
 use leptoskit_native::Element;
 use leptoskit_native::EventOutcome;
 use leptoskit_native::KeyPress;
+use leptoskit_native::NativeKind;
 use leptoskit_native::components::Alert;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::Heading;
@@ -24,7 +25,11 @@ pub(crate) fn section(
 	body: impl IntoIterator<Item = Element>,
 ) -> Element {
 	let appearance = use_appearance();
+	let body: Vec<Element> = body.into_iter().collect();
 
+	// A section with nothing under its words, such as one that only says
+	// why something can't be done, has no body: an empty one would only
+	// add its spacing.
 	View()
 		.class(appearance.class(Part::Section))
 		.child(
@@ -33,21 +38,82 @@ pub(crate) fn section(
 				.child(Heading(3, title).class(appearance.class(Part::SectionTitle)))
 				.child(Text(description).class(appearance.class(Part::SectionDescription))),
 		)
-		.child(
+		.children((!body.is_empty()).then(|| {
 			View()
 				.class(appearance.class(Part::SectionBody))
-				.children(body),
-		)
+				.children(body)
+		}))
 }
 
-/// A labelled field around `input`.
+/// A confirmation, such as "Saved.": a polite status that's always there,
+/// empty until it has something to say, so its words are announced as they
+/// arrive, which a status mounted with its words already in it isn't.
+/// Empty, it takes no room.
+pub(crate) fn notice(text: Option<String>) -> Element {
+	match text {
+		Some(text) => Status(text).class(use_appearance().class(Part::Notice)),
+		None => Status("").class("absolute h-px w-px overflow-hidden"),
+	}
+}
+
+/// A labelled field around `input`: a text field, or a wrapper holding one
+/// with its hint. The label names the field by id, so in a browser it's
+/// the field's `<label>` and a tap on it puts the cursor in the field.
 pub(crate) fn field(label: String, input: Element) -> Element {
 	let appearance = use_appearance();
+	let (input, label_id) = labelled(input, &label);
+	let mut label = Text(label).class(appearance.class(Part::Label));
+
+	if let Some(id) = label_id {
+		label = label.id(id);
+	}
 
 	View()
 		.class(appearance.class(Part::Field))
-		.child(Text(label).class(appearance.class(Part::Label)))
+		.child(label)
 		.child(input)
+}
+
+/// `element`, or the text field it wraps, named by the label `label`: the
+/// field keeps its id, or gets one from the label's words, and the label's
+/// id is returned.
+fn labelled(mut element: Element, label: &str) -> (Element, Option<String>) {
+	if takes_text(element.kind) {
+		let id = element.props.id.clone().unwrap_or_else(|| {
+			let words: String = label
+				.chars()
+				.map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+				.collect();
+			format!("lk-field-{}", words.trim_matches('-'))
+		});
+		let label_id = format!("{id}-label");
+		return (
+			element.id(id).aria_labelled_by([label_id.clone()]),
+			Some(label_id),
+		);
+	}
+
+	let Some(index) = element
+		.children
+		.iter()
+		.position(|child| takes_text(child.kind))
+	else {
+		return (element, None);
+	};
+	let (child, label_id) = labelled(element.children.remove(index), label);
+	element.children.insert(index, child);
+	(element, label_id)
+}
+
+/// Whether a field of `kind` is typed into.
+fn takes_text(kind: NativeKind) -> bool {
+	matches!(
+		kind,
+		NativeKind::TextInput
+			| NativeKind::TextArea
+			| NativeKind::PasswordInput
+			| NativeKind::NumberInput
+	)
 }
 
 /// What went wrong, if anything.

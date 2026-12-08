@@ -7,9 +7,11 @@ use std::sync::Arc;
 use leptoskit::native::Keyboard;
 use leptoskit::native::Role;
 use leptoskit::native::Tristate;
+use leptoskit::native::SubmitLabel;
 use leptoskit::prelude::*;
 
-use super::field;
+use super::field_focused;
+use super::problem_described;
 use super::focus_ring;
 use crate::console::Console;
 use crate::style;
@@ -61,6 +63,14 @@ pub struct PlanChoice {
 	pub days_label: String,
 	/// What's wrong with the days.
 	pub days_problem: Option<String>,
+	/// What's wrong with the choice, such as none made: said under the
+	/// choices, and read with the one focus goes to.
+	pub problem: Option<String>,
+	/// Moves focus to the days field, for a problem with them.
+	pub days_focus: Option<FocusRequest>,
+	/// Where Enter in the days field goes, when a field follows it: the
+	/// key then says Next. With none, Enter sends the form.
+	pub days_next: Option<FocusRequest>,
 	/// Whether it can be changed: not while its form is being sent.
 	pub enabled: bool,
 }
@@ -69,7 +79,8 @@ impl PlanChoice {
 	/// The choices as a radio group, then the days once a plan is chosen.
 	/// `choose` and `type_days` change the form; Enter in the days field
 	/// does `submit`, and Escape anywhere in it does `cancel`, when given.
-	/// `focus` moves keyboard focus to the chosen option once, when given.
+	/// `focus` moves keyboard focus to the group's Tab stop once, when given:
+	/// the chosen option, or the first.
 	pub fn build(
 		&self,
 		console: &Console,
@@ -93,6 +104,8 @@ impl PlanChoice {
 		// One Tab stop for the group, the checked option or else the first;
 		// the arrow keys move between options and check the one they reach.
 		let focus = focus.unwrap_or_default();
+		let problem_id = format!("{}-plan-problem", self.id);
+		let problem = self.problem.clone();
 		let options = order
 			.iter()
 			.cloned()
@@ -130,8 +143,13 @@ impl PlanChoice {
 					.children(selected.then(|| crate::components::glyph(crate::components::ICON_CHECK)))
 					.child(Text(name));
 
-				if selected {
+				// Focus lands on the Tab stop, which reads what's wrong.
+				if stop {
 					choice = choice.focus_on(focus);
+
+					if problem.is_some() {
+						choice = choice.aria_described_by([problem_id.clone()]);
+					}
 				}
 
 				focus_ring(console.focus, &id, choice)
@@ -140,10 +158,15 @@ impl PlanChoice {
 		let escape = cancel.clone();
 		let enabled = self.enabled;
 		let slugs: Vec<Option<String>> = order.into_iter().map(|(slug, _)| slug).collect();
-		// Two by two on a phone, so four plans never leave one alone on a
-		// second row; in a row from 640px.
+		// On a phone, two by two when they pair up, and one under another
+		// when one would be left alone on a row; in a row from 640px.
+		let paired = slugs.len() % 2 == 0;
 		let group = View()
-			.class("grid grid-cols-2 gap-2 sm:flex sm:flex-row sm:flex-wrap")
+			.class(if paired {
+				"grid grid-cols-2 gap-2 sm:flex sm:flex-row sm:flex-wrap"
+			} else {
+				"grid grid-cols-1 gap-2 sm:flex sm:flex-row sm:flex-wrap"
+			})
 			.role(Role::RadioGroup)
 			.accessibility_label(self.label.clone())
 			.on_key(move |key| {
@@ -170,11 +193,22 @@ impl PlanChoice {
 					.class(style::LABEL)
 					.aria_hidden(true),
 			)
-			.child(group);
+			.child(group)
+			.children(
+				self.problem
+					.as_deref()
+					.map(|problem| problem_described(problem).id(problem_id.clone())),
+			);
 
 		if self.chosen.is_some() {
 			let typing = console.typing;
+			let next = self.days_next;
 			let input = TextInput()
+				.submit_label(if next.is_some() {
+					SubmitLabel::Next
+				} else {
+					SubmitLabel::Go
+				})
 				.value(self.days.clone())
 				.keyboard(Keyboard::Number)
 				.placeholder("Until it's taken away")
@@ -183,7 +217,10 @@ impl PlanChoice {
 				.on_change(move |text: &str| type_days(text))
 				.on_key(move |key| {
 					if key.is("Enter", false, false, false) {
-						submit();
+						match next {
+							Some(next) => next.request(),
+							None => submit(),
+						}
 						return EventOutcome::Handled;
 					}
 
@@ -204,9 +241,13 @@ impl PlanChoice {
 					typing.set(false);
 					EventOutcome::Unhandled
 				});
+			let input = match self.days_focus {
+				Some(days) => input.focus_on(days),
+				None => input,
+			};
 
 			chooser = chooser.child(
-				field(
+				field_focused(
 					&format!("{}-days", self.id),
 					&self.days_label,
 					input,

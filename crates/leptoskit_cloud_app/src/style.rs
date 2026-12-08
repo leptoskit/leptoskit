@@ -47,28 +47,34 @@ pub const TOKENS: &[Token] = &[
 	token("desk", "#fdf3e4", "#1b1720"),
 	// Rules: decorative hairlines, then edges a person must see.
 	token("line", "#d9cdc1", "#463c4d"),
-	token("line-strong", "#8a7f96", "#827591"),
 	token("control-line", "#8a7f96", "#827591"),
 	// Ink: text, then secondary text (ink at 80% on paper), then quiet.
 	token("ink", "#34283f", "#f3ebdf"),
 	token("ink-2", "#5d5262", "#c8c1b9"),
 	token("ink-3", "#6f6273", "#b9adbd"),
-	// Coral, the shared accent (`ember` is its older name here). Coral itself
+	// Coral, the shared accent. Coral itself
 	// is for marks and large text; coral text is for words at body size.
-	token("ember", "#e2674d", "#f08e76"),
-	token("ember-text", "#b8432b", "#f08e76"),
+	// Light coral text is a shade under the shared `#b8432b` (4.45:1 on
+	// sunken), so a link or ring holds 4.5:1 on every tint it sits on.
+	token("coral", "#e2674d", "#f08e76"),
+	token("coral-text", "#b2412a", "#f08e76"),
 	// The focus ring: coral text in light, coral in dark, at least 3:1 on
 	// every tint it can sit on.
-	token("focus", "#b8432b", "#f08e76"),
+	token("focus", "#b2412a", "#f08e76"),
 	// Sun: the primary button's fill, with on-accent ink on it.
 	token("sun", "#ffcc4d", "#f2c14e"),
 	token("on-accent", "#2a2033", "#1d1722"),
+	// Lilac: a margin note's edge rule, never text.
+	token("lilac", "#9c7bd4", "#b89ce6"),
 	// Mint: machinery. Mint text for words, the wash for what just changed.
 	token("mint", "#3fb3a4", "#5cc8b8"),
 	token("mint-text", "#1d7468", "#5cc8b8"),
 	token("mint-wash", "#cff0ea", "#213834"),
 	// The back of a card stays ink in both appearances.
 	token("underside", "#34283f", "#34283f"),
+	// Its edge: the ink itself on light paper; in dark, where the ink is
+	// near the page, a line that shows the card is turned over.
+	token("underside-edge", "#34283f", "#827591"),
 	token("underside-line", "#827591", "#827591"),
 	token("underside-well", "#2a2033", "#2a2033"),
 	token("underside-hover", "#463c4d", "#463c4d"),
@@ -83,9 +89,11 @@ pub const TOKENS: &[Token] = &[
 	token("rule", "#d9cdc1", "#463c4d"),
 	token("block", "#34283f", "#f3ebdf"),
 	token("pen", "#27348b", "#a9b4ff"),
-	// State, always with an icon and a word.
-	token("good", "#1f7a45", "#5fd08a"),
-	token("warn", "#9a5b00", "#e3b341"),
+	// State, always with an icon and a word. In light, a shade darker than
+	// the shared language's, so a word holds 4.5:1 on sunken too (a row's
+	// hover, a chosen option), not only on paper.
+	token("good", "#1e7643", "#5fd08a"),
+	token("warn", "#955800", "#e3b341"),
 	token("bad", "#b8233f", "#ff8a9e"),
 	token("info", "#6f6273", "#b9adbd"),
 ];
@@ -231,7 +239,9 @@ const BEYOND_LATIN: &str = "U+0000-001F,U+007F-009F,U+00A1-00B6,U+00B8-2012,U+20
 ///   navigation: a dashed 2.5px coral line 3px outside it, which never moves
 ///   the layout (`docs/agents/design-language.md`, Components). A sun
 ///   button's ring sits 7px out, clear of its offset block, and the heading
-///   the console moves focus to after a page change shows none.
+///   the console moves focus to after a page change shows none. A rounded
+///   control is clipped to its corners (leptoskit's `rounded-*` adds a
+///   `clip-path`), which would cut the ring away: focused, it isn't.
 /// - **Height.** A full-height frame is the dynamic viewport where the
 ///   browser knows it, so a phone's toolbars don't hide the tab bar.
 /// - **Placeholders** are quiet ink, at 4.5:1 on a sunken field.
@@ -244,10 +254,10 @@ pub fn document_css() -> String {
 	format!(
 		"{}{}html,body{{-webkit-tap-highlight-color:transparent;margin:0;background:var(--cloud-paper);color:var(--cloud-ink);font-family:\
 		 var(--cloud-font-sketch);font-synthesis:none;overflow-wrap:break-word}}:focus-visible{{outline:2.5px dashed \
-		 var(--cloud-focus);outline-offset:3px}}[class~=\"bg-[var(--cloud-button)]\"]:\
+		 var(--cloud-focus);outline-offset:3px;clip-path:none!important}}[class~=\"bg-[var(--cloud-button)]\"]:\
 		 focus-visible{{outline-offset:7px}}h1[tabindex=\"-1\"]:focus-visible{{outline:none}}h1[data-landed]:focus{{outline:\
 		 2.5px dashed var(--cloud-focus);outline-offset:3px}}[data-testid=rail-filter]:focus-within{{outline:2.5px \
-		 dashed var(--cloud-focus);outline-offset:3px}}[data-testid=rail-filter] \
+		 dashed var(--cloud-focus);outline-offset:3px;clip-path:none!important}}[data-testid=rail-filter] \
 		 :focus-visible{{outline:none}}@supports \
 		 (height:100dvh){{.h-screen{{height:100dvh!important}}.min-h-screen{{min-height:100dvh!\
 		 important}}}}::placeholder{{color:var(--cloud-ink-3);opacity:1}}@media \
@@ -255,14 +265,30 @@ pub fn document_css() -> String {
 		 [aria-current=false]):not(:focus-visible){{outline:2px solid CanvasText;outline-offset:-2px}}[class~=rounded-full]\
 		 [class~=\"h-0.5\"],[class~=rounded-full][class~=\"h-[3px]\"]{{forced-color-adjust:\
 		 none;background:CanvasText!important}}[class~=rounded-full][class~=\"h-0.5\"][class~=\
-		 \"bg-[var(--cloud-ember)]\"]{{background:LinkText!important}}[class~=\
+		 \"bg-[var(--cloud-coral)]\"]{{background:LinkText!important}}[class~=\
 		 border-transparent]{{border-color:Canvas!important}}button[disabled]:not([aria-busy=\
 		 true]),button[disabled]:not([aria-busy=true]) span{{color:GrayText!important;\
-		 border-color:GrayText!important}}}}{DISABLED}{UNDERSIDE_FOCUS}{SKIP}{DROP_IN}",
+		 border-color:GrayText!important}}}}{DISABLED}{UNDERSIDE_FOCUS}{SKIP}{DROP_IN}{WRAP}{CHOSEN}",
 		tokens_css(),
 		fonts_css()
 	)
 }
+
+/// A drop-in's chosen toggle: its 1px ink line and a second pixel inside
+/// it, so it reads as the console's 2px chosen outline without moving.
+const CHOSEN: &str = "[data-testid=account] [aria-pressed=true],[data-testid=organization-settin\
+                      gs] [aria-pressed=true]{box-shadow:inset 0 0 0 1px var(--cloud-ink)}";
+
+/// Lines break as a person would set them: no word left alone on a
+/// paragraph's last line, and headings in even lines. Capitals labels are
+/// spaced at the shared language's 0.08em (the class compiler has no
+/// arbitrary tracking, so `tracking-widest` is set to it here).
+/// Identifiers in the drop-in's organisation form are set in mono, as the
+/// console's own are.
+const WRAP: &str = "body{text-wrap:pretty}h1,h2{text-wrap:balance}[class~=tracking-widest]{letter-\
+                    spacing:.08em!important}[data-testid=organization-settin\
+                    gs] input:is([aria-describedby~=organization-slug-hint],[aria-describedby~=\
+                    organization-logo-hint]){font-family:var(--cloud-font-mono)}";
 
 /// A button that can't be pressed yet looks it: quiet words, and a framed
 /// one goes flat, a hairline on the paper, and leaves its offset block. A
@@ -284,18 +310,20 @@ const DISABLED: &str = "button[disabled]:not([aria-busy=true]){cursor:not-allowe
 /// The back of a card is ink in both themes: the focus ring there is the
 /// lighter coral, at 3:1 or more against it.
 const UNDERSIDE_FOCUS: &str =
-	"[class~=\"bg-[var(--cloud-underside)]\"]{--cloud-focus:var(--cloud-ember)}";
+	"[class~=\"bg-[var(--cloud-underside)]\"]{--cloud-focus:var(--cloud-coral)}";
 
 /// "Skip to the page" stays off screen until keyboard focus reaches it, and
 /// a few words are for screen readers only: a "Copied" note, whose button
 /// already says so, and the offline chip's state, said without its
-/// countdown.
+/// countdown. A status with nothing to say yet takes no room: it's there
+/// early so that what it says later is announced.
 const SKIP: &str = "[data-testid=skip-to-page]{position:absolute!important;left:-10000px!\
                     important;top:8px!important;z-index:50}[data-testid=skip-to-page]:focus{left:\
                     8px!important}[data-testid=skip-to-page]:focus-visible{outline-offset:3px}\
                     [data-testid=copied-note],[data-testid=said]{position:absolute!important;width:1px!important;\
                     height:1px!important;overflow:hidden!important;clip-path:inset(50%);\
-                    white-space:nowrap}";
+                    white-space:nowrap}[role=status]:empty,[role=status]:has(>span:only-child:empty){position:absolute!important;width:1px!\
+                    important;height:1px!important;overflow:hidden!important;clip-path:inset(50%)}";
 
 /// The account and organisation drop-ins: their page heading at the
 /// console's page-title size, kept whole on a narrow screen, their main
@@ -312,10 +340,10 @@ const DROP_IN: &str = "[data-testid=account] h1,[data-testid=organization-settin
                        --cloud-button)]\"]:not([disabled]):active,[data-testid=organization-setti\
                        ngs] button[class~=\"bg-[var(--cloud-button)]\"]:not([disabled]):active{bo\
                        x-shadow:none;transform:translate(4px,4px)}[data-testid=account] [class~=\"\
-                       border-[var(--cloud-ember)]\"],[data-testid=organization-settings] [class~\
-                       =\"border-[var(--cloud-ember)]\"]{position:relative}[data-testid=account] \
-                       [class~=\"border-[var(--cloud-ember)]\"]::after,[data-testid=organization-\
-                       settings] [class~=\"border-[var(--cloud-ember)]\"]::after{content:\"\";pos\
+                       border-[var(--cloud-coral)]\"],[data-testid=organization-settings] [class~\
+                       =\"border-[var(--cloud-coral)]\"]{position:relative}[data-testid=account] \
+                       [class~=\"border-[var(--cloud-coral)]\"]::after,[data-testid=organization-\
+                       settings] [class~=\"border-[var(--cloud-coral)]\"]::after{content:\"\";pos\
                        ition:absolute;left:0;right:0;top:-10px;bottom:-10px}[data-testid=account] \
                        [aria-pressed=true]>:first-child::before,[data-testid=organization-setting\
                        s] [aria-pressed=true]>:first-child::before{content:\"\";display:inline-bl\
@@ -373,6 +401,9 @@ pub const CARD_HEADER: &str = "flex-row flex-wrap items-center gap-2";
 pub const SKETCH: &str = "font-[var(--cloud-font-sketch)]";
 /// The face for code and identifiers, such as a field that takes a code.
 pub const MONO: &str = "font-[var(--cloud-font-mono)]";
+/// A card's headline under its small heading, such as a plan's name: a step
+/// above a card title.
+pub const CARD_HEADLINE: &str = "text-xl leading-snug text-[var(--cloud-ink)]";
 /// A card's title: a step up in size, in ink.
 pub const CARD_TITLE: &str = "text-lg leading-snug text-[var(--cloud-ink)]";
 /// A page title.
@@ -380,12 +411,20 @@ pub const PAGE_TITLE: &str = "text-3xl leading-tight text-[var(--cloud-ink)]";
 /// Body text. The sketch face's strokes need 15px to stay crisp.
 pub const BODY: &str = "text-[15px] leading-normal text-[var(--cloud-ink)]";
 /// Secondary text.
-pub const SECONDARY: &str = "text-[15px] leading-normal text-[var(--cloud-ink-2)]";
+/// It keeps to a reading measure (about 70 characters), however wide the
+/// page.
+pub const SECONDARY: &str = "max-w-[560px] text-[15px] leading-normal text-[var(--cloud-ink-2)]";
 /// Muted text: timestamps, captions.
 pub const MUTED: &str = "text-[15px] leading-normal text-[var(--cloud-ink-3)]";
 /// A small label: timestamps, field labels, fine print. 13px is the smallest
 /// the sketch face is set at.
 pub const LABEL: &str = "text-[13px] leading-snug text-[var(--cloud-ink-2)]";
+/// [`LABEL`] for something that can't be undone: the bad ink, beside a
+/// drawn alert, never colour alone.
+pub const LABEL_DANGER: &str = "max-w-[560px] text-[13px] leading-snug text-[var(--cloud-bad)]";
+/// [`GROUP_LABEL`] over what can't be undone, in the bad ink.
+pub const GROUP_LABEL_DANGER: &str =
+	"font-[var(--cloud-font-mono)] text-[12px] tracking-widest text-[var(--cloud-bad)]";
 /// A group label in capitals, as the rail uses: the mono face, like a stamp,
 /// at 12px, the smallest the mono face is set at for words a person reads.
 pub const GROUP_LABEL: &str =
@@ -413,17 +452,16 @@ pub const BUTTON_SECONDARY: &str = "min-h-11 flex-row items-center justify-cente
 /// A quiet button: text only, in ink, so it reads as an action beside
 /// secondary text.
 pub const BUTTON_QUIET: &str =
-	"min-h-11 flex-row items-center gap-2 self-start text-[15px] text-[var(--cloud-ink)] \
-	 cursor-pointer";
+	"min-h-11 min-w-11 flex-row items-center justify-center gap-2 self-start text-[15px] \
+	 text-[var(--cloud-ink)] cursor-pointer active:opacity-70";
 /// Copy, in a code block's title strip: small and quiet, off the code.
 pub const COPY_BUTTON: &str = "min-h-11 flex-row items-center gap-1.5 rounded-lg px-3 text-[13px] \
                                text-[var(--cloud-ink)] cursor-pointer \
                                hover:bg-[var(--cloud-surface)] active:bg-[var(--cloud-surface)]";
 /// One command in a line of prose: the paper tint, its words, and a small
 /// Copy at the end.
-pub const COMMAND_LINE: &str = "w-full flex-row items-center gap-2 rounded-lg border \
-                                border-[var(--cloud-line)] bg-[var(--cloud-sunken)] pl-3 pr-1 \
-                                py-1.5";
+pub const COMMAND_LINE: &str = "w-full flex-row items-center gap-2 rounded-lg \
+                                bg-[var(--cloud-sunken)] pl-3 pr-1 py-1.5";
 /// [`COMMAND_LINE`] on the back of a card: the well in the ink.
 pub const UNDERSIDE_COMMAND_LINE: &str = "w-full flex-row items-center gap-2 rounded-lg border \
                                           border-[var(--cloud-underside-line)] \
@@ -447,16 +485,19 @@ pub const MINT_TAB: &str =
 	 active:opacity-70";
 /// The mint tab's visible face: a small pill that sits level with a card
 /// title rather than towering over it.
+/// Quiet, so it's never read as the card's status: a control's line (3:1,
+/// as it's pressable) and the secondary ink, the mint piece its one colour.
 pub const MINT_TAB_FACE: &str = "flex-row items-center gap-1.5 rounded-full border \
-                                 border-[var(--cloud-mint-text)] py-0.5 hover:bg-[var(--cloud-mint-wash)] \
-                                 pl-1.5 pr-2.5 text-[13px] text-[var(--cloud-mint-text)] \
-                                 overflow-hidden";
+                                 border-[var(--cloud-control-line)] py-0.5 \
+                                 hover:bg-[var(--cloud-mint-wash)] pl-1.5 pr-2.5 text-[13px] \
+                                 text-[var(--cloud-ink-2)] overflow-hidden";
 /// The tilted mint piece inside a tab.
 pub const MINT_PIECE: &str = "h-3 w-3 shrink-0 rounded-[3px] bg-[var(--cloud-mint)] -rotate-12";
 
 /// The back of a card: always ink.
-pub const UNDERSIDE: &str = "flex-col gap-3 rounded-xl border border-[var(--cloud-underside)] \
-                             bg-[var(--cloud-underside)] p-4 md:p-5";
+pub const UNDERSIDE: &str = "flex-col gap-3 rounded-xl border \
+                             border-[var(--cloud-underside-edge)] bg-[var(--cloud-underside)] p-4 \
+                             md:p-5";
 /// Text on the back of a card.
 pub const UNDERSIDE_TEXT: &str = "text-[15px] leading-normal text-[var(--cloud-on-underside)]";
 /// A code, a name or a figure in a fact on the back of a card.
@@ -486,8 +527,6 @@ pub const UNDERSIDE_COPY: &str = "min-h-11 -my-3 shrink-0 flex-row items-center 
                                   text-[13px] text-[var(--cloud-on-underside)] cursor-pointer \
                                   hover:bg-[var(--cloud-underside-hover)] \
                                   active:bg-[var(--cloud-underside-hover)]";
-/// A row in a list after the first: a hairline above it.
-pub const ROW_RULE: &str = "border-t border-[var(--cloud-line)] pt-3";
 /// A value in the mono face on the back of a card, such as a code shown
 /// once.
 pub const UNDERSIDE_CODE: &str =
@@ -497,15 +536,14 @@ pub const CODE_BLOCK: &str = "relative flex-col rounded-lg border \
                               border-[var(--cloud-underside-line)] \
                               bg-[var(--cloud-underside-well)] py-2.5";
 /// A code block on paper.
-pub const CODE_BLOCK_PAPER: &str = "relative flex-col rounded-lg border \
-                                    border-[var(--cloud-line)] bg-[var(--cloud-sunken)] py-2.5";
+pub const CODE_BLOCK_PAPER: &str = "relative flex-col rounded-lg bg-[var(--cloud-sunken)] py-2.5";
 
 /// A pill-shaped chip.
 pub const CHIP: &str = "min-h-11 flex-row items-center gap-1.5 rounded-full px-1 text-[13px] \
                         text-[var(--cloud-ink-2)]";
 /// The visible pill inside a [`CHIP`]'s target.
 pub const CHIP_FACE: &str = "flex-row items-center gap-1.5 rounded-full border \
-                             border-[var(--cloud-line-strong)] bg-[var(--cloud-surface)] px-2.5 \
+                             border-[var(--cloud-control-line)] bg-[var(--cloud-surface)] px-2.5 \
                              py-0.5";
 
 // New in the cloud.
@@ -521,6 +559,8 @@ pub const TOP_BAR: &str = "h-12 sm:h-14 flex-row items-center gap-3 pl-safe-offs
                            md:pl-safe-offset-3 pr-safe-offset-4 bg-[var(--cloud-surface)]";
 /// A 1px rule across the page.
 pub const RULE_ACROSS: &str = "h-px w-full bg-[var(--cloud-line)]";
+/// The rule over a receipt's total: 2px of ink, a view like every rule.
+pub const RULE_TOTAL: &str = "h-[2px] w-full bg-[var(--cloud-ink)]";
 /// A 1px rule down the page.
 pub const RULE_DOWN: &str = "w-px h-full bg-[var(--cloud-line)]";
 /// The rail, from 768px: below that, phones and small tablets have the tab
@@ -537,7 +577,7 @@ pub const RAIL_ITEM: &str = "min-h-11 flex-row items-center gap-3 rounded-lg bor
 /// The rail entry for the page you're on: outlined and filled, in ink, not
 /// colour alone.
 pub const RAIL_ITEM_CURRENT: &str = "min-h-11 flex-row items-center gap-3 rounded-lg border \
-                                     border-[var(--cloud-line-strong)] bg-[var(--cloud-sunken)] \
+                                     border-[var(--cloud-control-line)] bg-[var(--cloud-sunken)] \
                                      px-3 text-[15px] text-[var(--cloud-ink)]";
 /// A rail entry's words.
 pub const RAIL_WORDS: &str = "flex-1 truncate";
@@ -545,7 +585,8 @@ pub const RAIL_WORDS: &str = "flex-1 truncate";
 /// App users and App organisations.
 pub const SECTION_TAB: &str = "min-h-11 flex-col justify-end gap-2 px-2 pt-2 text-[15px] \
                                text-[var(--cloud-ink-2)] hover:text-[var(--cloud-ink)] \
-                               active:text-[var(--cloud-ink)] cursor-pointer";
+                               active:text-[var(--cloud-ink)] active:bg-[var(--cloud-sunken)] \
+                               cursor-pointer";
 /// The section you're on: ink words over the ink bar.
 pub const SECTION_TAB_CURRENT: &str = "min-h-11 flex-col justify-end gap-2 px-2 pt-2 \
                                        text-[15px] text-[var(--cloud-ink)] cursor-pointer";
@@ -557,15 +598,17 @@ pub const SECTION_TAB_SPACE: &str = "h-[3px] w-full";
 pub const TAB_BAR: &str =
 	"flex md:hidden flex-row items-stretch bg-[var(--cloud-surface)] pb-safe";
 /// A tab.
-pub const TAB: &str = "min-h-16 flex-1 flex-col items-center justify-center gap-0.5 text-[13px] \
-                       text-[var(--cloud-ink-3)] active:text-[var(--cloud-ink)]";
+pub const TAB: &str = "min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 \
+                       text-[13px] text-[var(--cloud-ink-3)] active:text-[var(--cloud-ink)] \
+                       active:bg-[var(--cloud-sunken)]";
 /// The tab for the page you're on: ink, under the bar.
-pub const TAB_CURRENT: &str =
-	"min-h-16 flex-1 flex-col items-center justify-center gap-0.5 text-[13px] text-[var(--cloud-ink)]";
-/// The 2px ink bar above the current tab's icon.
-pub const TAB_BAR_MARK: &str = "h-0.5 w-6 rounded-full bg-[var(--cloud-ink)]";
+pub const TAB_CURRENT: &str = "min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 \
+                               px-1 text-[13px] text-[var(--cloud-ink)]";
+/// The 3px ink bar above the current tab's icon. It keeps its height when
+/// a long label squeezes the tab.
+pub const TAB_BAR_MARK: &str = "h-[3px] w-6 shrink-0 rounded-full bg-[var(--cloud-ink)]";
 /// The same space above the other tabs' icons, so nothing shifts.
-pub const TAB_BAR_SPACE: &str = "h-0.5 w-6";
+pub const TAB_BAR_SPACE: &str = "h-[3px] w-6 shrink-0";
 /// The page's own column. Its edges clear a landscape phone's sensor
 /// housing; beside the rail, the rail does on the left.
 pub const CONTENT: &str = "flex-1 pl-safe-offset-4 pr-safe-offset-4 md:pl-6 md:pr-safe-offset-6 \
@@ -590,9 +633,10 @@ pub const INPUT_ERROR: &str = "min-h-11 rounded-lg border-2 border-[var(--cloud-
 pub const PILL_PRODUCTION: &str = "shrink-0 rounded-full border border-[var(--cloud-ink)] px-2 \
                                    py-0.5 text-[13px] bg-[var(--cloud-ink)] \
                                    text-[var(--cloud-paper)]";
-/// The staging pill: an ink outline.
+/// The staging pill: an ink outline, so it isn't read as one of the
+/// switcher's quieter chips.
 pub const PILL_STAGING: &str = "shrink-0 rounded-full px-2 py-0.5 text-[13px] border \
-                                border-[var(--cloud-control-line)] text-[var(--cloud-ink)]";
+                                border-[var(--cloud-ink)] text-[var(--cloud-ink)]";
 /// A preview environment's pill.
 pub const PILL_PREVIEW: &str = "shrink-0 rounded-full border border-[var(--cloud-control-line)] \
                                 bg-[var(--cloud-sunken)] px-2 py-0.5 text-[13px] \
@@ -606,16 +650,16 @@ pub const SWITCH_CURRENT: &str = "flex-row items-center gap-1 rounded-full borde
                                   border-[var(--cloud-ink)] bg-[var(--cloud-sunken)] pl-2 pr-[11px] \
                                   py-[3px] text-[13px] text-[var(--cloud-ink)]";
 /// A margin note, the shared callout: an opaque surface with a hairline,
-/// a 3px mint edge rule as its first child, then a pencil and NOTE over
+/// a 3px lilac pencil line as its first child, then a pencil and NOTE over
 /// its words.
 pub const NOTE: &str = "flex-row items-stretch gap-3 rounded-lg border border-[var(--cloud-line)] \
                         bg-[var(--cloud-surface)] p-3";
 /// The word over a margin note.
 pub const NOTE_LABEL: &str =
 	"font-[var(--cloud-font-mono)] text-[12px] tracking-widest text-[var(--cloud-ink-2)]";
-/// A margin note's pencil line, in quiet ink: mint is kept for the
-/// machinery and for what ran.
-pub const NOTE_LINE: &str = "w-[3px] rounded-full bg-[var(--cloud-ink-3)]";
+/// A margin note's pencil line, in lilac, the hand's colour: mint is kept
+/// for the machinery and for what ran.
+pub const NOTE_LINE: &str = "w-[3px] rounded-full bg-[var(--cloud-lilac)]";
 /// The hand inside a margin note.
 pub const NOTE_TEXT: &str = "text-[15px] leading-snug text-[var(--cloud-ink-2)]";
 /// A placeholder while something loads. It never shimmers.
@@ -633,9 +677,9 @@ pub const TARGET: &str = "min-h-11 min-w-11 items-center justify-center";
 pub const DISPLAY: &str = "text-[28px] sm:text-[36px] leading-[1.15] text-[var(--cloud-ink)]";
 /// A plain text link, drawn with [`LINK_LINE`] under it: ink words that
 /// turn coral under the pointer, as on the website and in the docs.
-pub const LINK: &str = "text-[15px] text-[var(--cloud-ink)] hover:text-[var(--cloud-ember-text)]";
+pub const LINK: &str = "text-[15px] text-[var(--cloud-ink)] hover:text-[var(--cloud-coral-text)]";
 /// The coral pen line under a link: the cue that isn't colour alone.
-pub const LINK_LINE: &str = "h-0.5 w-full rounded-full bg-[var(--cloud-ember)]";
+pub const LINK_LINE: &str = "h-0.5 w-full rounded-full bg-[var(--cloud-coral)]";
 /// What went wrong with a field, under it.
 pub const FIELD_ERROR: &str = "text-[15px] leading-normal text-[var(--cloud-bad)]";
 /// A choice in a radio group, at rest.
@@ -643,8 +687,11 @@ pub const CHOICE: &str = "min-h-11 flex-row items-center gap-2 rounded-lg border
                           border-[var(--cloud-control-line)] bg-[var(--cloud-surface)] px-4 \
                           text-[15px] text-[var(--cloud-ink-2)] active:bg-[var(--cloud-sunken)]";
 /// The chosen one: a heavier ink outline and a ✓, not colour alone.
+/// The one chosen style across the console and the drop-ins: 2px ink on
+/// sunken, with a check before the name. (The drop-ins draw the second
+/// pixel inside their 1px line, [`CHOSEN`], so their rows don't shift.)
 pub const CHOICE_SELECTED: &str = "min-h-11 flex-row items-center gap-2 rounded-lg border-2 \
-                                   border-[var(--cloud-ink)] bg-[var(--cloud-surface)] px-4 \
+                                   border-[var(--cloud-ink)] bg-[var(--cloud-sunken)] px-[15px] \
                                    text-[15px] text-[var(--cloud-ink)]";
 /// The product's name beside the mark.
 pub const WORDMARK: &str = "text-lg leading-none text-[var(--cloud-ink)]";
@@ -659,7 +706,7 @@ pub const DESK: &str = "min-h-screen w-full items-center bg-[var(--cloud-desk)] 
 pub const SHEET_FRAME: &str = "relative w-full max-w-md";
 /// A sheet of paper.
 pub const SHEET: &str = "relative flex-col gap-5 rounded-[6px] border \
-                         border-[var(--cloud-line-strong)] bg-[var(--cloud-sheet)] px-5 py-6 \
+                         border-[var(--cloud-control-line)] bg-[var(--cloud-sheet)] px-5 py-6 \
                          md:px-8 md:py-8";
 /// The hard offset block under a sheet.
 pub const SHEET_BLOCK: &str =

@@ -7,6 +7,7 @@ use leptoskit_auth::PasswordSettings;
 use leptoskit_auth::client::password_settings;
 use leptoskit_auth::client::remove_password;
 use leptoskit_auth::client::set_password;
+use leptoskit_native::SubmitLabel;
 use leptoskit_native::Element;
 use leptoskit_native::components::Alert;
 use leptoskit_native::components::Button;
@@ -124,6 +125,7 @@ impl PasswordState {
 								.autocomplete("new-password")
 								.value(typed.get_untracked())
 								.on_change(move |text| typed.set(text.to_owned()))
+								.submit_label(SubmitLabel::Go)
 								.on_key(on_enter(move || this.save(settings)))
 								.class(appearance.class(Part::Input)),
 						)

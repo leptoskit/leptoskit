@@ -1079,6 +1079,11 @@ pub trait Messages: Send + Sync + 'static {
 	fn leave_organization_description(&self, organization: &str) -> String {
 		format!("You'll lose access to {organization} until someone invites you again.")
 	}
+	/// In place of Leave, for its only owner, whom the server won't let go.
+	fn leave_organization_only_owner(&self) -> String {
+		"You're its only owner: make someone else an owner in Members first, or delete it."
+			.to_owned()
+	}
 	fn leave_organization(&self) -> String {
 		"Leave organization".to_owned()
 	}

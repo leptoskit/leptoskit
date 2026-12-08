@@ -75,13 +75,13 @@ pub fn page_title(route: &Route) -> String {
 	let page = match route {
 		Route::Home => return "LeptosKit Cloud".to_owned(),
 		Route::Account => "Your account".to_owned(),
-		Route::Device(_) => "Approve a terminal".to_owned(),
-		Route::Invitations(_) => "Invitation".to_owned(),
+		Route::Device(_) => "Connect a terminal".to_owned(),
+		Route::Invitations(_) => "Enter your invite code".to_owned(),
 		Route::Operator => "Operator".to_owned(),
 		Route::Organizations => "Your organisations".to_owned(),
 		Route::SignIn(_) => "Sign in".to_owned(),
-		Route::SignInEmail(_) => "Enter your code".to_owned(),
-		Route::Welcome => "Welcome".to_owned(),
+		Route::SignInEmail(_) => "Check your email".to_owned(),
+		Route::Welcome => "Ship your first app".to_owned(),
 		Route::Join(_) => "Join an organisation".to_owned(),
 		Route::Setup(_) => "Set up single sign-on".to_owned(),
 		Route::Org(route) => format!("Projects · {}", route.org),
@@ -101,6 +101,45 @@ pub fn page_title(route: &Route) -> String {
 		Route::NotFound(_) => "Page not found".to_owned(),
 	};
 	format!("{page} · LeptosKit Cloud")
+}
+
+/// The tab's title for `route` as the console shows it: "Page not found"
+/// when the organisation, project or environment in the address isn't there
+/// for this person, as the page itself says.
+#[must_use]
+pub fn shown_title(console: &Console, route: &Route) -> String {
+	use crate::console::Load;
+	use crate::screens::environment::EnvironmentFrame;
+	use crate::screens::project::ProjectPage;
+
+	let missing = match route {
+		Route::Org(_) | Route::OrgNew(_) | Route::OrgBilling(_) | Route::OrgSettings(_) => {
+			matches!(
+				console.me(),
+				Load::Ready(me) if crate::shell::current_organization(route, &me).is_none()
+			)
+		}
+		Route::OrgProject(project) => {
+			matches!(ProjectPage::read(console, project), ProjectPage::NotFound(_))
+		}
+		Route::OrgProjectEnv(_)
+		| Route::EnvUsers(_)
+		| Route::EnvUser(_)
+		| Route::EnvOrganizations(_)
+		| Route::EnvOrganization(_) => {
+			matches!(
+				EnvironmentFrame::read(console, route),
+				EnvironmentFrame::NotFound(_)
+			)
+		}
+		_ => false,
+	};
+
+	if missing {
+		"Page not found · LeptosKit Cloud".to_owned()
+	} else {
+		page_title(route)
+	}
 }
 
 /// Installs the console's `QueryClient`, `Navigation`, and `Console` once on
@@ -128,12 +167,21 @@ pub fn start_live(console: &Console) {
 	// reader says where they are and the next Tab starts on the page.
 	#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
 	if let Some(navigation) = leptoskit::reactive::use_context::<Navigation>() {
-		Effect::new(move |moved: Option<()>| {
-			let title = page_title(&navigation.current());
-			if let Some(document) = web_sys::window().and_then(|window| window.document()) {
-				document.set_title(&title);
-			}
+		// The title also follows what loads ("Page not found" once the
+		// organisation turns out not to be there), so it has its own
+		// effect: a refetch retitles the tab and never moves focus.
+		{
+			let navigation = navigation.clone();
+			Effect::new(move |_| {
+				let title = shown_title(&console, &navigation.current());
+				if let Some(document) = web_sys::window().and_then(|window| window.document()) {
+					document.set_title(&title);
+				}
+			});
+		}
 
+		// Focus moves only when the page does.
+		Effect::new(move |moved: Option<()>| {
 			// A page that leads with a field puts focus there instead,
 			// once: the emailed code's field, or the terminal's code.
 			let leads_with_field = match navigation.current() {
@@ -178,7 +226,11 @@ pub fn render_ssr() -> leptoskit::web::HtmlNode {
 	let navigation = use_context::<Navigation>().unwrap_or_else(|| init_console().0);
 
 	if let Some(meta) = leptoskit::web::MetaContext::current() {
-		meta.set_title(page_title(&navigation.current()));
+		let title = use_context::<Console>().map_or_else(
+			|| page_title(&navigation.current()),
+			|console| shown_title(&console, &navigation.current()),
+		);
+		meta.set_title(title);
 		// Cover the whole screen, so the tab bar's safe-area padding works
 		// on phones with a home indicator.
 		meta.set_meta(

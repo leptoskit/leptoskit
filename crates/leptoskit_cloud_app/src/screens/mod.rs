@@ -30,6 +30,7 @@ use leptoskit_router::Routable as _;
 
 use crate::components::Kind;
 use crate::components::button;
+use crate::components::focus_ring;
 use crate::components::link;
 use crate::components::link_button;
 use crate::components::mark;
@@ -176,18 +177,45 @@ fn signed_in_not_found(chrome: &crate::shell::Chrome) -> Element {
 		None => "There's no page at this address, or you can't see it.".to_owned(),
 	};
 
+	missing_page(
+		reason,
+		home.into_iter()
+			.chain([(
+				"Your organisations →".to_owned(),
+				"/organizations".to_owned(),
+			)])
+			.collect(),
+	)
+	.test_id("not-found")
+}
+
+/// An organisation that isn't there, or that the person can't see, at
+/// any of its pages.
+pub(crate) fn no_organization(slug: &str) -> Element {
+	missing_page(
+		format!("There's no organisation at /{slug}, or you can't see it."),
+		vec![(
+			"Your organisations →".to_owned(),
+			"/organizations".to_owned(),
+		)],
+	)
+	.test_id("organization-not-found")
+}
+
+/// A page that isn't there, inside the console: the drawn mark, "Page not
+/// found", why, and the ways on. Every missing page in the console reads
+/// the same.
+pub(crate) fn missing_page(sentence: String, links: Vec<(String, String)>) -> Element {
 	View()
 		.class("flex-col items-start gap-3")
 		.class(style::PAGE_NARROW)
-		.test_id("not-found")
 		.child(empty_mark(crate::components::ICON_SEARCH))
 		.child(Heading(1, "Page not found").class(style::PAGE_TITLE))
-		.child(Text(reason).class(style::SECONDARY))
+		.child(Text(sentence).class(style::SECONDARY))
 		.child(
 			View()
 				.class("flex-row flex-wrap gap-x-6")
-				.children(home.map(|(words, href)| link(words, href)))
-				.child(link("Your organisations →", "/organizations")),
+				.children(links.into_iter().map(|(words, href)| link(words, href))),
 		)
 }
 
@@ -198,7 +226,7 @@ pub(crate) fn empty_mark(path: &str) -> Element {
 		.class("h-12 w-12 shrink-0 items-center justify-center rounded-xl")
 		.class("bg-[var(--cloud-sunken)] text-[var(--cloud-ink-2)]")
 		.aria_hidden(true)
-		.child(crate::components::icon(path))
+		.child(crate::components::icon_large(path))
 }
 
 /// A short sheet with a heading, a sentence, and a way on.
@@ -289,6 +317,9 @@ pub(crate) fn command_here(
 
 /// A card of things done from a terminal: what each does, then the commands
 /// that do it, one copyable line each, and the guide's list of them all.
+/// A row that can't be undone comes last, set apart. Below `lg` (phones
+/// and tablets) the list is folded under a button, so the page's own
+/// content comes first.
 pub(crate) fn terminal_card(
 	console: &Console,
 	id: &str,
@@ -296,6 +327,24 @@ pub(crate) fn terminal_card(
 	rows: Vec<TerminalRow>,
 ) -> Element {
 	let copied = console.copied;
+	let shown = console.commands_shown;
+	let is_shown = shown.get();
+	let list_id = format!("{id}-commands");
+	let count: usize = rows.iter().map(|row| row.commands.len()).sum();
+	let (kept, dangerous): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| !row.danger);
+	// One name, whether it's open or not: aria-expanded says which, and
+	// the chevron shows it.
+	let toggle = Pressable(format!("{count} commands"))
+		.class(style::BUTTON_QUIET)
+		.aria_expanded(is_shown)
+		.aria_controls([list_id.clone()])
+		.on_press(move || shown.set(!shown.get_untracked()))
+		.child(crate::components::underlined(Text(format!("{count} commands"))))
+		.child(crate::components::glyph(if is_shown {
+			crate::components::ICON_CHEVRON_UP
+		} else {
+			crate::components::ICON_CHEVRON_DOWN
+		}));
 
 	View()
 		.class(style::CARD)
@@ -304,23 +353,74 @@ pub(crate) fn terminal_card(
 		.test_id(id)
 		.child(Heading(2, "From your terminal").class(style::CARD_TITLE))
 		.child(Text(sentence.to_owned()).class(style::SECONDARY))
+		.child(focus_ring(console.focus, &format!("{id}-toggle"), toggle).class("lg:hidden"))
 		.child(
 			View()
-				.class("flex-col gap-4")
-				.role(Role::List)
-				.accessibility_label("Commands")
-				.children(rows.into_iter().map(move |row| {
+				.id(list_id)
+				.class(if is_shown {
+					"flex-col gap-6 pt-2"
+				} else {
+					"hidden lg:flex flex-col gap-6 pt-2"
+				})
+				.child(
 					View()
-						.class("flex-col gap-2")
-						.role(Role::ListItem)
-						.child(Text(row.what).class(style::BODY))
-						.children(row.commands.into_iter().map(move |command| {
-							crate::components::CommandLine { command }.build(copied)
-						}))
-						.children(row.link.map(|(label, href)| link(label, href)))
-				})),
+						.class("flex-col gap-6")
+						.role(Role::List)
+						.accessibility_label("Commands")
+						.children(kept.into_iter().map(move |row| terminal_row(row, copied))),
+				)
+				.children((!dangerous.is_empty()).then(|| {
+					// Set apart under a rule, a 1px view, named in words as
+					// well as the red.
+					View()
+						.class("flex-col gap-4")
+						.child(View().class(style::RULE_ACROSS).aria_hidden(true))
+						.child(
+							View()
+								.class("flex-row items-center gap-2")
+								.child(
+									View()
+										.class("text-[var(--cloud-bad)]")
+										.aria_hidden(true)
+										.child(crate::components::glyph(
+											crate::components::ICON_CROSS,
+										)),
+								)
+								.child(
+									Text("CAN'T BE UNDONE")
+										.class(style::GROUP_LABEL_DANGER)
+										.aria_hidden(true),
+								),
+						)
+						.child(
+							View()
+								.class("flex-col gap-6")
+								.role(Role::List)
+								.accessibility_label("Can't be undone")
+								.children(
+									dangerous.into_iter().map(move |row| terminal_row(row, copied)),
+								),
+						)
+				}))
+				.child(link("Every command ↗", crate::CLI_DOCS_URL)),
 		)
-		.child(link("Every command ↗", crate::CLI_DOCS_URL))
+}
+
+fn terminal_row(row: TerminalRow, copied: RwSignal<Option<String>>) -> Element {
+	View()
+		.class("flex-col gap-2")
+		.role(Role::ListItem)
+		.child(Text(row.what).class(if row.danger {
+			style::LABEL_DANGER
+		} else {
+			style::LABEL
+		}))
+		.children(
+			row.commands
+				.into_iter()
+				.map(move |command| crate::components::CommandLine { command }.build(copied)),
+		)
+		.children(row.link.map(|(label, href)| link(label, href)))
 }
 
 /// One thing to do from the terminal: what it does, its commands, and a
@@ -329,6 +429,8 @@ pub(crate) struct TerminalRow {
 	pub what: String,
 	pub commands: Vec<String>,
 	pub link: Option<(String, String)>,
+	/// Whether it can't be undone, which sets it apart.
+	pub danger: bool,
 }
 
 impl TerminalRow {
@@ -338,6 +440,15 @@ impl TerminalRow {
 			what: what.into(),
 			commands,
 			link: None,
+			danger: false,
+		}
+	}
+
+	/// What it does and its commands, which can't be undone.
+	pub(crate) fn danger(what: impl Into<String>, commands: Vec<String>) -> Self {
+		Self {
+			danger: true,
+			..Self::new(what, commands)
 		}
 	}
 }
@@ -403,6 +514,7 @@ pub(crate) fn scale_row(
 				"Plans →".to_owned(),
 				format!("/{organization}/settings/billing"),
 			)),
+			danger: false,
 		};
 	}
 

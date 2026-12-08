@@ -8,6 +8,7 @@
 
 use leptoskit::native::Current;
 use leptoskit::native::Role;
+use leptoskit::native::SubmitLabel;
 use leptoskit::prelude::*;
 use leptoskit_cloud::account::OrganizationSummary;
 use leptoskit_cloud::account::WhoAmI;
@@ -391,11 +392,20 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 			];
 
 			if let Some((_, _, env)) = environment_in(&chrome.route) {
+				// The page itself on the environment's overview; one of its
+				// pages, such as Users, below it. A phone has the
+				// environments' row under the heading, which names it
+				// already, so the top bar leaves it out.
+				let on_overview = matches!(chrome.route, Route::OrgProjectEnv(_));
 				crumbs.push(
 					Pressable(format!("{env}: overview"))
 						.href(format!("/{org}/{project}/{env}"))
-						.class("min-h-11 flex-row items-center cursor-pointer shrink-0 active:opacity-70")
-						.aria_current(Current::Location)
+						.class("min-h-11 hidden sm:flex flex-row items-center cursor-pointer shrink-0 active:opacity-70")
+						.aria_current(if on_overview {
+							Current::Page
+						} else {
+							Current::Location
+						})
 						.child(env_pill(&Environment::named(env))),
 				);
 			}
@@ -446,7 +456,7 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 				.class("hidden sm:flex")
 				.child(crate::components::link("Docs ↗", crate::DOCS_URL)),
 		)
-		// Below 768px the tab bar's You is the account, and the account page
+		// Below 768px the tab bar's Account is the account, and the account page
 		// has the appearance switch, so the bar keeps its room for the trail.
 		.child(View().class("hidden md:flex").child(theme_toggle(console)))
 		.child(
@@ -461,24 +471,34 @@ fn avatar(email: Option<&str>, route: &Route) -> Element {
 	let initial = email
 		.and_then(|email| email.chars().next())
 		.map_or_else(|| "·".to_owned(), |c| c.to_uppercase().collect());
+	// On the account page the circle is inked in, as the current tab's
+	// mark is, so it says where the person is to the eye as well.
+	let here = *route == Route::Account;
 	let mut link = Pressable("Your account")
 		.href("/account")
 		.class(style::TARGET)
 		.class("active:opacity-70")
 		.child(
 			View()
-				.class(
+				.class(if here {
 					"h-8 w-8 items-center justify-center rounded-full border \
-					 border-[var(--cloud-line-strong)] bg-[var(--cloud-sunken)]",
-				)
+					 border-[var(--cloud-ink)] bg-[var(--cloud-ink)]"
+				} else {
+					"h-8 w-8 items-center justify-center rounded-full border \
+					 border-[var(--cloud-control-line)] bg-[var(--cloud-sunken)]"
+				})
 				.child(
 					Text(initial)
-						.class("text-base leading-none")
+						.class(if here {
+							"text-base leading-none text-[var(--cloud-paper)]"
+						} else {
+							"text-base leading-none"
+						})
 						.aria_hidden(true),
 				),
 		);
 
-	if *route == Route::Account {
+	if here {
 		link = link.aria_current(Current::Page);
 	}
 
@@ -547,7 +567,7 @@ fn rail(console: &Console, chrome: &Chrome) -> Element {
 			matches!(&chrome.projects, Load::Ready(projects) if projects.len() > 3)
 				.then(|| filter(console)),
 		)
-		.child(rail_projects(console, chrome, &organization.slug))
+		.children(rail_projects(console, chrome, &organization.slug))
 		.child(rail_item(
 			console.focus,
 			"rail-new",
@@ -570,7 +590,8 @@ fn rail(console: &Console, chrome: &Chrome) -> Element {
 		.child(rail_item(
 			console.focus,
 			"rail-organization",
-			"Organisation settings",
+			// As the phone's tab names it: starting with the word shown.
+			&format!("Settings for {}", organization.name),
 			"Settings",
 			ICON_PEOPLE,
 			&format!("/{}/settings/organization", organization.slug),
@@ -621,6 +642,7 @@ fn filter(console: &Console) -> Element {
 	let filter = console.filter;
 	let typing = console.typing;
 	let input = TextInput()
+		.submit_label(SubmitLabel::Search)
 		.value(filter.get())
 		.placeholder("Filter")
 		.on_change(move |text: &str| filter.set(text.to_owned()))
@@ -661,14 +683,14 @@ fn filter(console: &Console) -> Element {
 		)
 }
 
-fn rail_projects(console: &Console, chrome: &Chrome, organization: &str) -> Element {
+fn rail_projects(console: &Console, chrome: &Chrome, organization: &str) -> Option<Element> {
 	// Named for screen readers, which skip the caption above it.
 	let list = View()
 		.class("flex-col gap-1")
 		.role(Role::List)
 		.accessibility_label("Projects");
 
-	match &chrome.projects {
+	Some(match &chrome.projects {
 		Load::Loading => list.child(screens::loading(
 			"Loading projects",
 			&["h-11 w-full", "h-11 w-full"],
@@ -690,9 +712,9 @@ fn rail_projects(console: &Console, chrome: &Chrome, organization: &str) -> Elem
 				.collect();
 
 			// No projects at all: no empty list for a screen reader to
-			// count; the page has the empty state.
+			// count, nor a gap in the rail; the page has the empty state.
 			if projects.is_empty() {
-				return View();
+				return None;
 			}
 
 			// Always there, so a filter that matches nothing is heard.
@@ -705,7 +727,7 @@ fn rail_projects(console: &Console, chrome: &Chrome, organization: &str) -> Elem
 			.class("px-3");
 
 			if shown.is_empty() {
-				return View().class("flex-col gap-1").child(list).child(matches);
+				return Some(View().class("flex-col gap-1").child(list).child(matches));
 			}
 
 			let list = list.children(shown.into_iter().map(|project| {
@@ -754,7 +776,7 @@ fn rail_projects(console: &Console, chrome: &Chrome, organization: &str) -> Elem
 
 			View().class("flex-col gap-1").child(list).child(matches)
 		}
-	}
+	})
 }
 
 fn rail_item(
@@ -788,21 +810,26 @@ fn tab_bar(chrome: &Chrome) -> Element {
 		|| "/organizations".to_owned(),
 		|org| format!("/{}", org.slug),
 	);
-	let on_apps = matches!(
-		chrome.route,
-		Route::Org(_)
-			| Route::OrgNew(_)
-			| Route::OrgProject(_)
-			| Route::OrgProjectEnv(_)
-			| Route::EnvUsers(_)
-			| Route::EnvUser(_)
-			| Route::EnvOrganizations(_)
-			| Route::EnvOrganization(_)
-	);
-	let on_you = matches!(
-		chrome.route,
-		Route::Account | Route::Organizations | Route::Operator
-	);
+	// A tab is the page only on its own page; on the pages under it, it
+	// marks where they are, so the trail's current page is the one page.
+	let on_apps = match chrome.route {
+		Route::Org(_) => Some(Current::Page),
+		Route::OrgNew(_)
+		| Route::OrgProject(_)
+		| Route::OrgProjectEnv(_)
+		| Route::EnvUsers(_)
+		| Route::EnvUser(_)
+		| Route::EnvOrganizations(_)
+		| Route::EnvOrganization(_) => Some(Current::Location),
+		_ => None,
+	};
+	// Your organisations and the operator page sit under Account.
+	let on_account = match chrome.route {
+		Route::Account => Some(Current::Page),
+		Route::Organizations | Route::Operator => Some(Current::Location),
+		_ => None,
+	};
+	let page = |current: bool| current.then_some(Current::Page);
 	let organization = chrome.organization.as_ref();
 
 	View()
@@ -816,42 +843,45 @@ fn tab_bar(chrome: &Chrome) -> Element {
 				"Billing",
 				ICON_BILLING,
 				&format!("/{}/settings/billing", org.slug),
-				matches!(&chrome.route, Route::OrgBilling(_)),
+				page(matches!(&chrome.route, Route::OrgBilling(_))),
 			)
 		}))
 		.children(organization.map(|org| {
-			// "Organisation", so it isn't read as the person's own settings,
-			// which are under You.
+			// "Settings", as the rail's Organisation group says it: the
+			// longer word doesn't fit a 360px phone's tab. Its name says
+			// whose, so it isn't heard as the person's own, under Account.
 			tab(
-				"Organisation",
-				"Organisation settings",
+				"Settings",
+				&format!("Settings for {}", org.name),
 				ICON_PEOPLE,
 				&format!("/{}/settings/organization", org.slug),
-				matches!(&chrome.route, Route::OrgSettings(_)),
+				page(matches!(&chrome.route, Route::OrgSettings(_))),
 			)
 		}))
-		.child(tab("You", "You", ICON_ACCOUNT, "/account", on_you))
+		.child(tab("Account", "Account", ICON_ACCOUNT, "/account", on_account))
 }
 
-/// A tab showing `label`, named `name`, which starts with it.
-fn tab(label: &str, name: &str, path: &str, href: &str, current: bool) -> Element {
+/// A tab showing `label`, named `name`, which starts with it; `current`
+/// when it's where the person is.
+fn tab(label: &str, name: &str, path: &str, href: &str, current: Option<Current>) -> Element {
+	let marked = current.is_some();
 	let mut tab = Pressable(name)
 		.href(href)
-		.class(if current {
+		.class(if marked {
 			style::TAB_CURRENT
 		} else {
 			style::TAB
 		})
-		.child(if current {
+		.child(if marked {
 			View().class(style::TAB_BAR_MARK)
 		} else {
 			View().class(style::TAB_BAR_SPACE)
 		})
 		.child(icon(path))
-		.child(Text(label).aria_hidden(true));
+		.child(Text(label).class("max-w-full truncate").aria_hidden(true));
 
-	if current {
-		tab = tab.aria_current(Current::Page);
+	if let Some(current) = current {
+		tab = tab.aria_current(current);
 	}
 
 	tab

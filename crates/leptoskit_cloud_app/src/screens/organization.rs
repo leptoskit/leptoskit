@@ -218,14 +218,7 @@ pub fn view(console: &Console, navigation: &Navigation, page: &SettingsPage) -> 
 				}),
 			]
 		}
-		SettingsPage::NotFound { slug } => vec![
-			Heading(1, "Page not found").class(style::PAGE_TITLE),
-			Text(format!(
-				"There's no organisation at {slug}, or you can't see it."
-			))
-			.class(style::SECONDARY),
-			crate::components::link("Your organisations →", "/organizations"),
-		],
+		SettingsPage::NotFound { slug } => vec![super::no_organization(slug)],
 		SettingsPage::Opening {
 			organization,
 			problem: None,
@@ -265,6 +258,24 @@ pub fn view(console: &Console, navigation: &Navigation, page: &SettingsPage) -> 
 				profile = profile.undeletable(
 					"A personal organisation goes when the account it's named for is deleted.",
 				);
+
+				// Nor can its owner leave it: it's theirs while the
+				// account is.
+				if organization.role == leptoskit_cloud::access::Role::Owner {
+					profile = profile.unleavable(
+						"It's your own organisation, named for your username: it stays yours while \
+						 your account does.",
+					);
+				}
+			} else if let Some(projects) = console.projects.data().filter(|projects| !projects.is_empty())
+			{
+				// The server refuses to delete one with projects: say so
+				// before anyone types its name.
+				let names: Vec<String> = projects.iter().map(|project| project.name.clone()).collect();
+				profile = profile.undeletable(format!(
+					"Delete its projects first: {}. Each project's page shows the command.",
+					names.join(", ")
+				));
 			}
 
 			vec![
@@ -309,8 +320,24 @@ fn spelled(text: &str) -> String {
 }
 
 impl Messages for Words {
+	// The server's refusals are in US spelling, as auth writes them.
+	fn error(&self, error: &leptoskit::auth::ErrorResponse) -> String {
+		spelled(&English.error(error))
+	}
+	// One name for the page wherever it's named: the top bar, the tab's
+	// title, the heading.
+	fn account_title(&self) -> String {
+		"Your account".to_owned()
+	}
 	fn account_subtitle(&self) -> String {
 		"Who you are here, and how you sign in.".to_owned()
+	}
+	// What a wallet is for comes first.
+	fn wallets_description(&self) -> String {
+		"A linked Solana wallet shows it's yours, and can sign you in where this cloud lets \
+		 wallets sign in. Linking signs a message for this site; nothing is sent on-chain, and a \
+		 wallet stays private unless you show it."
+			.to_owned()
 	}
 	// The console calls an organisation's short name its slug, as the New
 	// project and New organisation forms and the command line do. An app's

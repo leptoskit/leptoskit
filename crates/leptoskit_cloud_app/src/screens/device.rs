@@ -10,6 +10,7 @@ use leptoskit::auth_ui::ConfirmItsYou;
 use leptoskit::idp::DeviceDecision;
 use leptoskit::idp::DeviceRequest;
 use leptoskit::native::Role;
+use leptoskit::native::SubmitLabel;
 use leptoskit::prelude::*;
 use leptoskit::query::ErrorArgs;
 use leptoskit::query::MutateCallbacks;
@@ -23,7 +24,7 @@ use crate::components::Stamp;
 use crate::components::StampSize;
 use crate::components::Tone;
 use crate::components::block_button;
-use crate::components::field;
+use crate::components::field_focused;
 use crate::components::focus_ring;
 use crate::components::link;
 use crate::components::margin_note;
@@ -124,7 +125,12 @@ impl DeviceSheet {
 			.map(normalize_code)
 			.filter(|code| !code.is_empty());
 		let Some(code) = code else {
-			return Self::Enter { problem: None };
+			return Self::Enter {
+				problem: flow
+					.empty
+					.get()
+					.then(|| "Enter the code your terminal shows.".to_owned()),
+			};
 		};
 
 		if let Some(decision) = flow.decide.variables()
@@ -253,7 +259,7 @@ pub fn view(console: &Console, navigation: &Navigation, state: &DeviceSheet) -> 
 			organization,
 			has_projects,
 		} => approved(console, organization.as_deref(), *has_projects),
-		DeviceSheet::Denied => denied(),
+		DeviceSheet::Denied => denied(console),
 	};
 
 	// On the first step the heading says it; after that, a label keeps the
@@ -277,12 +283,17 @@ fn code_text(code: &str) -> Element {
 fn enter(console: &Console, navigation: &Navigation, problem_text: Option<&str>) -> Vec<Element> {
 	let flow = console.device;
 	let typing = console.typing;
+	let code_field = console.field_focus;
 	let go = {
 		let navigation = navigation.clone();
+		// An empty press says what's missing on the field, and puts focus
+		// there so it's read.
 		move || {
 			let code = normalize_code(&flow.typed.get_untracked());
 
 			if code.is_empty() {
+				flow.empty.set(true);
+				crate::focus::again(code_field);
 				return;
 			}
 
@@ -292,6 +303,7 @@ fn enter(console: &Console, navigation: &Navigation, problem_text: Option<&str>)
 		}
 	};
 	let input = TextInput()
+		.submit_label(SubmitLabel::Go)
 		.value(flow.typed.get())
 		.placeholder("XXXX-XXXX")
 		.class(style::MONO)
@@ -299,7 +311,10 @@ fn enter(console: &Console, navigation: &Navigation, problem_text: Option<&str>)
 		.capitalize(leptoskit::native::Capitalize::Characters)
 		.autocorrect(false)
 		.focus_on(console.field_focus)
-		.on_change(move |text: &str| flow.typed.set(text.to_owned()))
+		.on_change(move |text: &str| {
+			flow.empty.set(false);
+			flow.typed.set(text.to_owned());
+		})
 		.on(NativeEventSlot::Focus, move |_| {
 			typing.set(true);
 			EventOutcome::Unhandled
@@ -321,9 +336,10 @@ fn enter(console: &Console, navigation: &Navigation, problem_text: Option<&str>)
 		});
 
 	vec![
-		Heading(1, "Connect a terminal").class(style::DISPLAY),
+		// The heading and what to do go together, as on the other sheets.
 		View()
 			.class("flex-col gap-2")
+			.child(Heading(1, "Connect a terminal").class(style::DISPLAY))
 			.child(
 				Text("Enter the code your terminal shows. To get one, run this there:")
 					.class(style::SECONDARY),
@@ -334,7 +350,7 @@ fn enter(console: &Console, navigation: &Navigation, problem_text: Option<&str>)
 				}
 				.build(console.copied),
 			),
-		field(
+		field_focused(
 			"device-code-input",
 			"Code from your terminal",
 			input,
@@ -481,12 +497,29 @@ fn approved(console: &Console, organization: Option<&str>, has_projects: bool) -
 			size: StampSize::Sheet,
 		}
 		.build(),
-		Heading(1, "Your terminal is connected").class(style::DISPLAY),
-		Text("Next, in your app's folder, in the same terminal:").class(style::BODY),
+		// Focus lands on what happened, so a screen reader says it.
+		View()
+			.class("flex-col gap-2")
+			.child(
+				Heading(1, "Your terminal is connected")
+					.class(style::DISPLAY)
+					.focus_on(console.field_focus),
+			)
+			.child(Text("Next, in your app's folder, in the same terminal:").class(style::BODY)),
 		CommandLine {
 			command: crate::commands::launch(&console.host(), None),
 		}
 		.build(console.copied),
+		// Where it lands, as lk decides it in a folder not yet linked.
+		// The flag is code, so it's in the mono face, after the words.
+		View()
+			.class("flex-row flex-wrap items-center gap-x-1.5")
+			.child(
+				Text("Launch makes the project in your own organisation. For another, add")
+					.class(style::MUTED)
+					.class("min-w-0 shrink"),
+			)
+			.child(Text("--org <slug>").class(style::CODE)),
 	];
 
 	if has_projects {
@@ -502,23 +535,21 @@ fn approved(console: &Console, organization: Option<&str>, has_projects: bool) -
 	}
 
 	let next = organization.map_or_else(|| "/organizations".to_owned(), |org| format!("/{org}"));
-	// Focused, so Enter is enough.
 	lines.push(focus_ring(
 		console.focus,
 		"device-next",
 		raised(
-			Pressable("Continue")
+			Pressable("Go to your projects")
 				.href(next)
 				.class(Kind::Primary.class_name())
-				.focus_on(console.field_focus)
-				.child(Text("Continue")),
+				.child(Text("Go to your projects")),
 		),
 	));
 
 	lines
 }
 
-fn denied() -> Vec<Element> {
+fn denied(console: &Console) -> Vec<Element> {
 	vec![
 		Stamp {
 			words: "DENIED".to_owned(),
@@ -528,12 +559,15 @@ fn denied() -> Vec<Element> {
 			size: StampSize::Sheet,
 		}
 		.build(),
-		Heading(1, "Denied").class(style::DISPLAY),
+		Heading(1, "Terminal denied")
+			.class(style::DISPLAY)
+			.focus_on(console.field_focus),
 		Text(
 			"Your terminal will say so. If you didn't start this, someone may have sent you the \
 			 link; you don't need to do anything else.",
 		)
 		.class(style::BODY),
+		link("Go to your projects →", "/"),
 	]
 }
 

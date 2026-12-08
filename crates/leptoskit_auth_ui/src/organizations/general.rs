@@ -12,11 +12,11 @@ use leptoskit_auth::client::delete_organization;
 use leptoskit_auth::client::leave_organization;
 use leptoskit_auth::client::update_organization;
 use leptoskit_db::Id;
+use leptoskit_native::SubmitLabel;
 use leptoskit_native::Capitalize;
 use leptoskit_native::Element;
 use leptoskit_native::Keyboard;
 use leptoskit_native::components::Button;
-use leptoskit_native::components::Status;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::TextInput;
 use leptoskit_native::components::View;
@@ -36,6 +36,7 @@ use super::logo;
 use crate::Element as Part;
 use crate::parts::field;
 use crate::parts::on_enter;
+use crate::parts::notice;
 use crate::parts::problem;
 use crate::parts::row;
 use crate::parts::section;
@@ -103,13 +104,15 @@ impl GeneralState {
 
 	/// The page's sections, with the `setup` ones after the profile; `left`
 	/// runs once the person is out of it. An organization the app `kept`
-	/// says why in place of offering to delete it.
+	/// says why in place of offering to delete it, and one the person
+	/// `stays` in says why in place of offering to leave it.
 	pub(super) fn view(
 		&self,
 		organization: &ActiveOrganization,
 		setup: impl IntoIterator<Item = Element>,
 		left: Option<&Then>,
 		kept: Option<&str>,
+		stays: Option<&str>,
 	) -> Vec<Element> {
 		let messages = use_messages();
 		let owner = organization.role == leptoskit_auth::OWNER_ROLE;
@@ -121,11 +124,14 @@ impl GeneralState {
 		)]
 		.into_iter()
 		.chain(setup)
-		.chain([section(
-			messages.leave_organization_title(),
-			messages.leave_organization_description(&organization.name),
-			[self.leaving(organization, left.cloned())],
-		)])
+		.chain([match stays {
+			Some(why) => section(messages.leave_organization_title(), why.to_owned(), []),
+			None => section(
+				messages.leave_organization_title(),
+				messages.leave_organization_description(&organization.name),
+				[self.leaving(organization, left.cloned())],
+			),
+		}])
 		.chain(owner.then(|| match kept {
 			Some(why) => section(messages.delete_organization_title(), why.to_owned(), []),
 			None => section(
@@ -172,6 +178,7 @@ impl GeneralState {
 				.aria_label(label)
 				.value(signal.get_untracked().unwrap_or(value))
 				.on_change(move |text| signal.set(Some(text.to_owned())))
+				.submit_label(SubmitLabel::Go)
 				.on_key(on_enter(save.clone()))
 				.class(appearance.class(Part::Input))
 		};
@@ -228,9 +235,7 @@ impl GeneralState {
 						"organization-logo-hint",
 					),
 				))
-				.children(self.saved.get().then(|| {
-					Status(messages.organization_saved()).class(appearance.class(Part::Notice))
-				}))
+				.child(notice(self.saved.get().then(|| messages.organization_saved())))
 				.children(problem(self.problem.get()))
 				.child(
 					View().class(appearance.class(Part::RowActions)).child(
@@ -390,6 +395,7 @@ impl GeneralState {
 					.placeholder(name)
 					.value(typed.get_untracked())
 					.on_change(move |text| typed.set(text.to_owned()))
+					.submit_label(SubmitLabel::Go)
 					.on_key(on_enter(send.clone()))
 					.class(appearance.class(Part::Input)),
 			))

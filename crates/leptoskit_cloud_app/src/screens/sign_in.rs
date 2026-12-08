@@ -16,7 +16,9 @@ use leptoskit::auth::client::PasskeyMode;
 use leptoskit::auth::client::SignInStep;
 use leptoskit::native::Capitalize;
 use leptoskit::native::Keyboard;
+use leptoskit::native::FocusRequest;
 use leptoskit::native::Role;
+use leptoskit::native::SubmitLabel;
 use leptoskit::prelude::*;
 use leptoskit::query::MutateCallbacks;
 use leptoskit::query::SuccessArgs;
@@ -29,6 +31,7 @@ use crate::components::Kind;
 use crate::components::block_button;
 use crate::components::button;
 use crate::components::field;
+use crate::components::field_focused;
 use crate::components::focus_ring;
 use crate::components::link;
 use crate::components::margin_note;
@@ -98,6 +101,9 @@ pub struct SignInSheet {
 	/// Whether signing in is on the way to an invitation: to the cloud, or
 	/// to an organisation.
 	pub from_invitation: bool,
+	/// Whether they came from the invite page itself, where an invite code
+	/// lets a person in and the waitlist is.
+	pub from_invite_page: bool,
 	/// What went wrong last: a provider's answer, or the last action's error.
 	pub problem: Option<String>,
 	/// What's wrong with the address, found before anything is sent.
@@ -176,6 +182,7 @@ impl SignInSheet {
 			from_invitation: next.as_deref().is_some_and(|next| {
 				next.starts_with("/invitations?code=") || next.starts_with("/organizations/join")
 			}),
+			from_invite_page: next.as_deref() == Some("/invitations"),
 			next,
 			methods,
 			problem: action_error.or_else(|| {
@@ -423,10 +430,24 @@ pub fn view(console: &Console, state: &SignInSheet) -> Element {
 		));
 	}
 
+	if state.from_invite_page {
+		lines.push(margin_note(
+			"Have an invite code? Sign in, then enter it. No code yet? After signing in you can \
+			 join the waitlist.",
+		));
+	}
+
 	lines.push(sheet_rule());
+	// Someone with an invitation knows why they're here: on a phone the
+	// field comes first, without the list.
+	let invited = state.from_invitation || state.from_invite_page;
 	lines.push(
 		View()
-			.class("flex-col gap-2")
+			.class(if invited {
+				"hidden sm:flex flex-col gap-2"
+			} else {
+				"flex-col gap-2"
+			})
 			.role(Role::List)
 			.accessibility_label("What you get")
 			.children(
@@ -449,7 +470,12 @@ pub fn view(console: &Console, state: &SignInSheet) -> Element {
 				}),
 			),
 	);
-	lines.push(sheet_rule());
+	// The list's closing rule goes with it, so no two rules meet.
+	lines.push(if invited {
+		sheet_rule().class("hidden sm:flex")
+	} else {
+		sheet_rule()
+	});
 
 	if let Some(problem_text) = &state.problem {
 		lines.push(problem(problem_text.clone()));
@@ -522,12 +548,14 @@ pub fn view(console: &Console, state: &SignInSheet) -> Element {
 
 /// Continue from the typed address: to its organisation's single sign-on
 /// when it has one, or a code emailed to it.
-fn submit(flow: SignInFlow) {
+fn submit(flow: SignInFlow, field: FocusRequest) {
 	let email = flow.email.get_untracked().trim().to_owned();
 
+	// Focus goes to the address, so its problem is read with it.
 	if !looks_like_email(&email) {
 		flow.problem
 			.set(Some("That doesn't look like an email address.".to_owned()));
+		crate::focus::again(field);
 		return;
 	}
 
@@ -654,8 +682,11 @@ fn email_row(console: &Console, state: &SignInSheet, disabled: bool, main: bool)
 	let console = *console;
 	let flow = console.sign_in;
 	let typing = console.typing;
-	let send = move || submit(flow);
+	let field_focus = console.field_focus;
+	let send = move || submit(flow, field_focus);
 	let input = TextInput()
+		.submit_label(SubmitLabel::Send)
+		.focus_on(field_focus)
 		.value(flow.email.get())
 		.placeholder("you@example.com")
 		.autocomplete("email")
@@ -685,7 +716,7 @@ fn email_row(console: &Console, state: &SignInSheet, disabled: bool, main: bool)
 		Busy::Email => Some("Sending…"),
 		_ => None,
 	};
-	let field = field(
+	let field = field_focused(
 		"sign-in-email",
 		"Email",
 		input,
@@ -804,6 +835,7 @@ fn second_step(console: &Console) -> Element {
 			.mutate(flow.factor_code.get_untracked().trim().to_owned());
 	};
 	let input = TextInput()
+		.submit_label(SubmitLabel::Go)
 		.value(flow.factor_code.get())
 		.autocomplete("one-time-code")
 		// A recovery code has letters, so the full keyboard, in capitals.
@@ -899,6 +931,9 @@ pub struct EmailSheet {
 	pub second_step: bool,
 	/// What went wrong last.
 	pub problem: Option<String>,
+	/// Whether the problem is an empty press, which put focus on the
+	/// field: the field reads it then, rather than an alert saying it too.
+	pub problem_on_focus: bool,
 	/// What the sheet is waiting for.
 	pub waiting: EmailWait,
 	/// Whether another code went out, asked for from this sheet, after the
@@ -939,14 +974,18 @@ pub fn email_page(route: &SignInEmail, navigation: &Navigation) -> Element {
 		return continuing(&back);
 	};
 
+	let empty_press = flow.code_problem.get();
 	let state = EmailSheet {
 		second_step: matches!(flow.verify.data(), Some(SignInStep::SecondFactor(_))),
-		problem: flow
-			.verify
-			.error()
-			.or_else(|| flow.finish.error())
-			.or_else(|| flow.send.error())
-			.map(|error| sign_in_problem(&error)),
+		problem_on_focus: empty_press.is_some(),
+		// A press with no code says so before anything is sent.
+		problem: empty_press.or_else(|| {
+			flow.verify
+				.error()
+				.or_else(|| flow.finish.error())
+				.or_else(|| flow.send.error())
+				.map(|error| sign_in_problem(&error))
+		}),
 		waiting: if flow.verify.is_pending() {
 			EmailWait::Checking
 		} else if flow.send.is_pending() {
@@ -973,13 +1012,27 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 	let verify = {
 		let to = to.clone();
 		move || {
+			let code = flow.code.get_untracked().trim().to_owned();
+
+			// An empty press is answered on the field, where focus goes so
+			// it's read.
+			if code.is_empty() {
+				flow
+					.code_problem
+					.set(Some("Enter the code from the email.".to_owned()));
+				crate::focus::again(land);
+				return;
+			}
+
+			flow.code_problem.set(None);
 			flow.verify.mutate_with(
 				EmailCode {
 					email: to.clone(),
-					code: flow.code.get_untracked().trim().to_owned(),
+					code,
 				},
 				// The account has a second step: its field takes focus,
-				// once, as it appears.
+				// once, as it appears. A refused code is an alert under
+				// the field, with focus left where it was.
 				MutateCallbacks::new().on_success(
 					move |step: SuccessArgs<SignInStep, EmailCode, ()>| {
 						if matches!(step.data, SignInStep::SecondFactor(_)) {
@@ -991,11 +1044,16 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 		}
 	};
 	let mut input = TextInput()
+		.submit_label(SubmitLabel::Go)
 		.value(flow.code.get())
 		.autocomplete("one-time-code")
+		.class(style::MONO)
 		.capitalize(Capitalize::Characters)
 		.autocorrect(false)
-		.on_change(move |text: &str| flow.code.set(text.to_owned()))
+		.on_change(move |text: &str| {
+			flow.code_problem.set(None);
+			flow.code.set(text.to_owned());
+		})
 		.on(NativeEventSlot::Focus, move |_| {
 			typing.set(true);
 			EventOutcome::Unhandled
@@ -1025,6 +1083,7 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 		move || {
 			flow.send.reset();
 			flow.verify.reset();
+			flow.code_problem.set(None);
 			flow.code.set(String::new());
 			flow.resent.set(false);
 
@@ -1050,16 +1109,13 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 			);
 		}
 	};
-	let resend_label = if state.resend_in > 0 {
-		format!("Send another code in {}", clock(state.resend_in))
-	} else {
-		"Send another code".to_owned()
-	};
-	// Waiting, it keeps focus and says how long; a press does nothing yet.
+	// Waiting, it keeps focus and its name, so a screen reader isn't told
+	// a new name every second; the time left is beside it, to see, and a
+	// press does nothing yet.
 	let waiting = state.resend_in > 0;
 	let resend_button = plain_button(
 		Kind::Quiet,
-		resend_label,
+		"Send another code",
 		(state.waiting == EmailWait::Sending).then_some("Sending…"),
 		move || {
 			if !waiting {
@@ -1067,6 +1123,23 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 			}
 		},
 	);
+	// The button stays in the same place when the wait ends, so it keeps
+	// focus.
+	let resend_button = View()
+		.class("flex-row items-center gap-2")
+		.child(if waiting {
+			resend_button.aria_description(format!(
+				"You can send another {RESEND_AFTER} seconds after the last one."
+			))
+		} else {
+			resend_button
+		})
+		.children(waiting.then(|| {
+			Text(format!("in {}", clock(state.resend_in)))
+				.class(style::MUTED)
+				.class("tabular-nums")
+				.aria_hidden(true)
+		}));
 
 	let mut lines = vec![
 		masthead(),
@@ -1083,6 +1156,11 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 		lines.push(second_step(&console));
 	} else {
 		// A wrong code is the field's: it's marked, and says so under it.
+		let field = if state.problem_on_focus {
+			field_focused
+		} else {
+			field
+		};
 		lines.push(field(
 			"sign-in-code",
 			"Code from the email",
@@ -1107,9 +1185,12 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 		);
 	}
 
-	if state.resent && state.resend_in > 0 {
-		lines.push(notice(format!("We sent another code to {}.", state.to)));
-	}
+	// There before it speaks, so it's announced when it does.
+	lines.push(notice(if state.resent && state.resend_in > 0 {
+		format!("We sent another code to {}.", state.to)
+	} else {
+		String::new()
+	}));
 
 	lines.push(
 		View()

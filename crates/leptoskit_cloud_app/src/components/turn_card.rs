@@ -338,10 +338,10 @@ impl TurnCard {
 					.child(back),
 			)
 			.child(
-				Text("What the front is made from, and the command that shows it in a terminal.")
+				Text("Where the front's facts come from, and the command that prints them in a terminal.")
 					.class(style::UNDERSIDE_TEXT),
 			)
-			.child(command_row(&self.source))
+			.child(command_row(&self.source, turned, &self.id))
 			.children(self.back.iter().cloned())
 	}
 }
@@ -349,20 +349,29 @@ impl TurnCard {
 /// The back's first fact: the command that shows the front in a terminal,
 /// its label above it so the whole width is the command's, wrapping only
 /// between words, with a Copy.
-fn command_row(command: &str) -> Element {
+fn command_row(command: &str, turned: Turned, card: &str) -> Element {
+	let focus_id = card.to_owned();
+	let blur_id = card.to_owned();
 	let copy = use_context::<crate::console::Console>().map(|console| {
 		let copied = console.copied;
 		let is_copied = copied.with(|copied| copied.as_deref() == Some(command));
 		[
-			Pressable(if is_copied {
-				"Copied".to_owned()
-			} else {
-				format!("Copy {}", super::command_block::verb(command))
-			})
+			// Its name stays put: the status beside it says "Copied" once.
+			Pressable(format!("Copy {}", super::command_block::verb(command)))
 			.class(style::UNDERSIDE_COPY)
 			.on_press({
 				let text = command.to_owned();
 				move || super::command_block::copy(&text, copied)
+			})
+			// A control on the card, so Escape here turns it back and focus
+			// follows to the front's tab.
+			.on(NativeEventSlot::Focus, move |_| {
+				turned.focus(Some(&focus_id));
+				EventOutcome::Unhandled
+			})
+			.on(NativeEventSlot::Blur, move |_| {
+				turned.blur(&blur_id);
+				EventOutcome::Unhandled
 			})
 			.child(Text(if is_copied { "Copied" } else { "Copy" })),
 			super::command_block::copied_note(is_copied),

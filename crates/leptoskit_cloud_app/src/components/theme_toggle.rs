@@ -92,10 +92,51 @@ pub fn start(console: &Console) {
 				leptoskit::appearance::set(chosen);
 			}
 		});
+
+		// A phone's browser bar takes the top bar's surface in the appearance
+		// on screen, the switch's choice included, not only the device's.
+		Effect::new(move |_| {
+			let dark = shows_dark(leptoskit::appearance::get(), mounted.get() && preferred.get());
+			let surface = style::surface(if dark {
+				style::Appearance::Dark
+			} else {
+				style::Appearance::Light
+			});
+			if let Some(document) = web_sys::window().and_then(|window| window.document()) {
+				for scheme in ["light", "dark"] {
+					let selector = format!("meta[name=theme-color][media*={scheme}]");
+					if let Ok(Some(meta)) = document.query_selector(&selector) {
+						let _ = meta.set_attribute("content", surface);
+					}
+				}
+			}
+		});
+
+		touch_feedback();
 	}
 
 	#[cfg(not(all(target_arch = "wasm32", feature = "hydrate")))]
 	let _ = console;
+}
+
+/// Safari on iOS draws `:active` (a press's feedback) only on a page that
+/// listens for touches: a passive listener that does nothing turns it on.
+#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
+fn touch_feedback() {
+	use wasm_bindgen::JsCast as _;
+
+	let Some(document) = web_sys::window().and_then(|window| window.document()) else {
+		return;
+	};
+	let nothing = wasm_bindgen::closure::Closure::<dyn Fn()>::new(|| {});
+	let options = web_sys::AddEventListenerOptions::new();
+	options.set_passive(true);
+	let _ = document.add_event_listener_with_callback_and_add_event_listener_options(
+		"touchstart",
+		nothing.as_ref().unchecked_ref(),
+		&options,
+	);
+	nothing.forget();
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]

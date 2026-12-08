@@ -11,6 +11,7 @@ use super::redirect;
 use crate::components::CommandBlock;
 use crate::components::Kind;
 use crate::components::focus_ring;
+use crate::components::link;
 use crate::components::link_button;
 use crate::components::raised_block;
 use crate::components::sheet;
@@ -133,52 +134,78 @@ pub fn view(console: &Console, state: &WelcomeSheet) -> Element {
 		masthead(),
 		View()
 			.class("flex-col gap-2")
-			.child(Heading(1, format!("Hello, {}", state.name)).class(style::DISPLAY))
+			// The heading says what the page is for; the greeting is the line
+			// under it.
+			.child(Heading(1, "Ship your first app").class(style::DISPLAY))
+			.child(Text(format!("Hello, {}.", state.name)).class(style::BODY))
 			.child(
 				View()
 					.class("flex-row flex-wrap items-center gap-x-1.5")
-					.child(Text("Your projects live at").class(style::SECONDARY))
-					.child(Text(format!("{}/{org}", state.host)).class(style::CODE)),
+					.child(Text("Your projects live at").class(style::SECONDARY).class("min-w-0 shrink"))
+					.child(Text(format!("{}/{org}", state.host)).class(style::CODE))
+					// The address is the username the account was given;
+					// it can be changed before anything depends on it.
+					.child(focus_ring(
+						console.focus,
+						"welcome-username",
+						link_button(Kind::Quiet, "Change your username →", "/account"),
+					)),
 			)
 			.child(Text(plan_sentence(&state.plan, &state.plan_slug)).class(style::SECONDARY)),
 		sheet_rule(),
-		Heading(2, "Do you have a leptoskit app already?").class(style::CARD_TITLE),
-		focus_ring(
-			console.focus,
-			"welcome-terminal",
-			// The sheet's main action fills its row, as on the other sheets.
-			raised_block(
-				Pressable("Yes, ship it from my terminal")
-					.href(format!("/{org}/new"))
-					.class(Kind::Primary.class_name())
-					.class("w-full")
-					.child(Text("Yes, ship it from my terminal")),
-			),
-		)
-		.class("w-full"),
+		// The way to the first release is here, as the commands to run:
+		// nothing to open first. Each command is written once, in order;
+		// someone with an app already starts at the second step.
+		View()
+			.class("flex-row flex-wrap items-center gap-x-3")
+			.child(
+				Text("These use lk, leptoskit's command line.")
+					.class(style::SECONDARY)
+					.class("min-w-0 shrink"),
+			)
+			.child(link("Install it ↗", crate::INSTALL_URL)),
 		View()
 			.class("flex-col gap-2 w-full")
 			.test_id("welcome-no-app")
+			.child(Heading(2, "Make an app").class(style::CARD_TITLE))
+			.child(Text("Skip this if you have one.").class(style::SECONDARY))
 			.child(
-				Text("Not yet? Make one, connect your terminal, and launch it:")
+				CommandBlock {
+					commands: vec!["lk new my-app --cloud".to_owned(), "cd my-app".to_owned()],
+				}
+				.build(console.copied),
+			),
+		View()
+			.class("flex-col gap-2 w-full")
+			.test_id("welcome-app")
+			.child(Heading(2, "Launch it").class(style::CARD_TITLE))
+			.child(
+				Text("In the app's folder, connect your terminal (once), then launch:")
 					.class(style::SECONDARY),
 			)
 			.child(
 				CommandBlock {
 					commands: vec![
-						"lk new my-app --cloud".to_owned(),
-						"cd my-app".to_owned(),
 						crate::commands::login(&state.host),
 						crate::commands::launch(&state.host, None),
 					],
 				}
 				.build(console.copied),
 			),
+		// Launched projects appear there; so does the way to make one
+		// without the terminal.
 		focus_ring(
 			console.focus,
-			"welcome-look",
-			link_button(Kind::Quiet, "Look around first →", format!("/{org}")),
-		),
+			"welcome-projects",
+			raised_block(
+				Pressable("Go to your projects")
+					.href(format!("/{org}"))
+					.class(Kind::Primary.class_name())
+					.class("w-full")
+					.child(Text("Go to your projects")),
+			),
+		)
+		.class("w-full"),
 	])
 	.test_id("welcome")
 }

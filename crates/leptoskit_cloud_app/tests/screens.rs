@@ -2570,7 +2570,7 @@ fn the_operator_screen_has_invites_the_waitlist_and_plan_grants() {
 				"Let early@example.com in",
 				"Take away fjord's Pro plan",
 				"Grant plan",
-				"No plan",
+				"Usual plan",
 				"Pro",
 			],
 		);

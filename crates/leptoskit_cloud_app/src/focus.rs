@@ -10,7 +10,8 @@ pub fn skip_to_page() {
 /// Once the page has drawn, focuses its `h1`, made focusable by script
 /// only so it's never a Tab stop. A screen reader then says where the
 /// person is, and the next Tab starts on the page. A page still loading
-/// has no heading yet: it's looked for again for a couple of seconds.
+/// has no heading yet, or one it's about to replace: it's looked for again
+/// for a couple of seconds.
 pub fn heading_soon() {
 	focus_heading(false, 0);
 }
@@ -26,34 +27,166 @@ const TRIES: u32 = 16;
 fn focus_heading(landed: bool, attempt: u32) {
 	#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
 	{
-		use wasm_bindgen::JsCast as _;
+		// Where focus was when the move began: if it's somewhere else by the
+		// time the heading draws, the person (or a field that asked for it)
+		// has moved it, and it stays where it is.
+		let before = (!landed).then(active).flatten();
+		look(landed, attempt, before);
+	}
+}
 
-		let Some(window) = web_sys::window() else {
+/// The focused element, unless focus is on nothing in particular.
+#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
+fn active() -> Option<web_sys::Element> {
+	let document = web_sys::window()?.document()?;
+	let element = document.active_element()?;
+	let body = document.body().map(web_sys::Element::from);
+	(Some(&element) != body.as_ref()).then_some(element)
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
+fn look(landed: bool, attempt: u32, before: Option<web_sys::Element>) {
+	use wasm_bindgen::JsCast as _;
+
+	let Some(window) = web_sys::window() else {
+		return;
+	};
+	let focus = wasm_bindgen::closure::Closure::once_into_js(move || {
+		let Some(document) = web_sys::window().and_then(|window| window.document()) else {
 			return;
 		};
-		let focus = wasm_bindgen::closure::Closure::once_into_js(move || {
-			let Some(document) = web_sys::window().and_then(|window| window.document()) else {
+
+		if !landed {
+			let now = active();
+			if now.is_some() && now != before {
+				return;
+			}
+		}
+
+		// A page still loading may draw a stand-in heading that its own
+		// replaces, as the organisation's settings do, and focus on the
+		// stand-in would be lost with it: it waits for the page.
+		let loading = !landed
+			&& attempt + 1 < TRIES
+			&& matches!(
+				document.query_selector("main [role=group][aria-busy=true]"),
+				Ok(Some(_))
+			);
+
+		if loading {
+			look(landed, attempt + 1, before);
+			return;
+		}
+
+		match document.query_selector("main h1, h1") {
+			Ok(Some(heading)) => {
+				let _ = heading.set_attribute("tabindex", "-1");
+				if landed {
+					let _ = heading.set_attribute("data-landed", "");
+				} else {
+					let _ = heading.remove_attribute("data-landed");
+				}
+
+				if let Some(heading) = heading.dyn_ref::<web_sys::HtmlElement>() {
+					let _ = heading.focus();
+				}
+			}
+			_ if attempt + 1 < TRIES => look(landed, attempt + 1, before),
+			_ => {}
+		}
+	});
+	let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(focus.unchecked_ref(), 120);
+}
+
+/// Focus for a press that was refused: to the field whose problem it is,
+/// where the field reads the problem as focus arrives. When focus is in
+/// that field already, as after Enter in it, nothing moves and so nothing
+/// would be said: the problem is said once, as an alert, instead. Focus is
+/// never taken away and given back, so a phone's keyboard stays up.
+pub fn again(request: leptoskit::native::FocusRequest) {
+	#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
+	{
+		let before = active();
+		request.request();
+		say_if_still(before);
+	}
+	#[cfg(not(all(target_arch = "wasm32", feature = "hydrate")))]
+	request.request();
+}
+
+/// After the page has drawn the problem and the request has landed: if
+/// focus is still on `before`, a field, its problem goes to the alert.
+#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
+fn say_if_still(before: Option<web_sys::Element>) {
+	use wasm_bindgen::JsCast as _;
+
+	let Some(before) = before else {
+		return;
+	};
+	let Some(window) = web_sys::window() else {
+		return;
+	};
+	let check = wasm_bindgen::closure::Closure::once_into_js(move || {
+		if active().as_ref() != Some(&before) {
+			return;
+		}
+
+		let Some(document) = web_sys::window().and_then(|window| window.document()) else {
+			return;
+		};
+		// The field's own problem: what describes it, by the ids the console
+		// gives a problem.
+		let problem: Vec<String> = before
+			.get_attribute("aria-describedby")
+			.unwrap_or_default()
+			.split_whitespace()
+			.filter(|id| id.ends_with("-error") || id.ends_with("-problem"))
+			.filter_map(|id| document.get_element_by_id(id)?.text_content())
+			.map(|text| text.trim().to_owned())
+			.filter(|text| !text.is_empty())
+			.collect();
+
+		if !problem.is_empty() {
+			announce(&document, &problem.join(" "));
+		}
+	});
+	// Long enough for the page to draw the problem and the request to land.
+	let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(check.unchecked_ref(), 250);
+}
+
+/// Says `words` once, through an alert the console keeps outside the page
+/// it draws, emptied first so the same words are said again.
+#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
+fn announce(document: &web_sys::Document, words: &str) {
+	use wasm_bindgen::JsCast as _;
+
+	const ID: &str = "cloud-announcer";
+	let region = match document.get_element_by_id(ID) {
+		Some(region) => region,
+		None => {
+			let Ok(region) = document.create_element("div") else {
 				return;
 			};
-
-			match document.query_selector("main h1, h1") {
-				Ok(Some(heading)) => {
-					let _ = heading.set_attribute("tabindex", "-1");
-					if landed {
-						let _ = heading.set_attribute("data-landed", "");
-					} else {
-						let _ = heading.remove_attribute("data-landed");
-					}
-
-					if let Some(heading) = heading.dyn_ref::<web_sys::HtmlElement>() {
-						let _ = heading.focus();
-					}
-				}
-				_ if attempt + 1 < TRIES => focus_heading(landed, attempt + 1),
-				_ => {}
+			let _ = region.set_attribute("id", ID);
+			let _ = region.set_attribute("role", "alert");
+			let _ = region.set_attribute(
+				"style",
+				"position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);\
+				 white-space:nowrap",
+			);
+			if let Some(body) = document.body() {
+				let _ = body.append_child(&region);
 			}
-		});
+			region
+		}
+	};
+	region.set_text_content(None);
+	let words = words.to_owned();
+	let speak = wasm_bindgen::closure::Closure::once_into_js(move || {
+		region.set_text_content(Some(&words));
+	});
+	if let Some(window) = web_sys::window() {
 		let _ = window
-			.set_timeout_with_callback_and_timeout_and_arguments_0(focus.unchecked_ref(), 120);
+			.set_timeout_with_callback_and_timeout_and_arguments_0(speak.unchecked_ref(), 60);
 	}
 }

@@ -16,9 +16,9 @@ use crate::style;
 /// An environment, as its pill shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Environment {
-	/// `production`: ember fill.
+	/// `production`: coral fill.
 	Production,
-	/// `staging`: ember outline.
+	/// `staging`: coral outline.
 	Staging,
 	/// A preview, by name: sunken fill.
 	Preview(String),
