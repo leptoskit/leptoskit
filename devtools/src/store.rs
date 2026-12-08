@@ -365,10 +365,98 @@ pub fn highlight_everywhere() {
 	});
 
 	if let Some((key, sessions)) = targets {
+		let count = sessions.len();
+
 		for session in sessions {
 			hub::send(&session, Command::Highlight { key: key.clone() });
 		}
+
+		update(|model| model.highlighted = Some((key, count)));
 	}
+}
+
+/// Shows the selected node's counterpart in another session.
+pub fn compare(session: &SessionId) {
+	show(session);
+}
+
+/// What a key pressed on a tree row does.
+enum TreeMove {
+	Select(NodeRef, MatchKey),
+	Toggle(NodeRef),
+}
+
+/// Moves through the tree from the selected row, as a tree view does:
+/// up and down step through the visible rows, Home and End jump to the ends,
+/// right opens a row or steps into it, and left closes it or steps out to
+/// its parent. Returns whether the key moved anything, so the row can keep
+/// it from the page and move focus to the new row.
+pub fn tree_key(key: &str) -> bool {
+	let step = peek(|model| {
+		let rows = model.rows();
+		let at = model
+			.selected
+			.as_ref()
+			.and_then(|selection| rows.iter().position(|row| row.node.id == selection.node));
+		let select = |index: usize| {
+			rows.get(index)
+				.map(|row| TreeMove::Select(row.node.id.clone(), row.node.key.clone()))
+		};
+
+		match (key, at) {
+			("ArrowDown" | "ArrowUp" | "ArrowRight" | "ArrowLeft", None) | ("Home", _) => {
+				select(0)
+			}
+			("End", _) => rows.len().checked_sub(1).and_then(select),
+			("ArrowDown", Some(at)) => select(at + 1),
+			("ArrowUp", Some(at)) => at.checked_sub(1).and_then(select),
+			("ArrowRight", Some(at)) => {
+				let row = &rows[at];
+
+				match (row.parent, row.collapsed) {
+					(true, true) => Some(TreeMove::Toggle(row.node.id.clone())),
+					(true, false) => select(at + 1),
+					(false, _) => None,
+				}
+			}
+			("ArrowLeft", Some(at)) => {
+				let row = &rows[at];
+
+				if row.parent && !row.collapsed {
+					Some(TreeMove::Toggle(row.node.id.clone()))
+				} else {
+					let parent = row.node.parent.as_ref()?;
+					rows.iter()
+						.position(|other| &other.node.id == parent)
+						.and_then(select)
+				}
+			}
+			_ => None,
+		}
+	});
+
+	match step {
+		Some(TreeMove::Select(node, key)) => {
+			select(node, key);
+			true
+		}
+		Some(TreeMove::Toggle(node)) => {
+			toggle(&node);
+			true
+		}
+		None => false,
+	}
+}
+
+/// Shows the next appearance: the device's, light, or dark.
+pub fn cycle_appearance() {
+	use leptoskit::appearance::Appearance;
+
+	leptoskit::appearance::set(match leptoskit::appearance::get_untracked() {
+		Appearance::System => Appearance::Light,
+		Appearance::Light => Appearance::Dark,
+		Appearance::Dark => Appearance::System,
+	});
 }
 
 /// Opens a source location in the editor.

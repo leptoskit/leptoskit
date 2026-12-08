@@ -111,6 +111,26 @@ impl Panel {
 		Self::Commits,
 	];
 
+	/// The panels about the selected element, which share the tree's view.
+	pub const ELEMENT: [Self; 2] = [Self::Node, Self::Styles];
+
+	/// The panels about the whole app, each a view of its own.
+	pub const APP: [Self; 7] = [
+		Self::Route,
+		Self::Queries,
+		Self::Mutations,
+		Self::Forms,
+		Self::State,
+		Self::Calls,
+		Self::Commits,
+	];
+
+	/// Whether the panel is about the selected element, beside the tree.
+	#[must_use]
+	pub fn is_element(self) -> bool {
+		matches!(self, Self::Node | Self::Styles)
+	}
+
 	/// The tab's label.
 	#[must_use]
 	pub fn label(self) -> &'static str {
@@ -287,6 +307,9 @@ pub struct Model {
 	pub drafts: Drafts,
 	/// The last problem, until it is dismissed.
 	pub notice: Option<String>,
+	/// The element "Highlight everywhere" last lit, and in how many
+	/// sessions, until the selection changes.
+	pub highlighted: Option<(MatchKey, usize)>,
 }
 
 impl Model {
@@ -532,6 +555,10 @@ impl Model {
 			Event::Picked { node, key } => {
 				self.picking = false;
 				self.select(node.clone(), key.clone());
+
+				if !self.panel.is_element() {
+					self.panel = Panel::Node;
+				}
 			}
 			_ => {}
 		}
@@ -558,6 +585,11 @@ impl Model {
 	/// Select a node and reveal it in the tree.
 	pub fn select(&mut self, node: NodeRef, key: MatchKey) {
 		self.drafts.classes = None;
+
+		if self.highlighted.as_ref().is_some_and(|(lit, _)| *lit != key) {
+			self.highlighted = None;
+		}
+
 		let ancestors = self
 			.session()
 			.map(|live| ancestors(&live.view, &node))
@@ -641,21 +673,14 @@ impl Model {
 			}
 
 			let collapsed = search.is_empty() && self.collapsed.contains(id);
-			let parent_component = node
-				.parent
-				.as_ref()
-				.and_then(|parent| nodes.get(parent))
-				.and_then(|parent| parent.component.as_deref());
+			let component = shown_component(&nodes, node);
 			rows.push(Row {
 				node,
 				depth,
 				parent: !node.children.is_empty(),
 				collapsed,
-				matched: !search.is_empty() && matches(node, &search),
-				component: node
-					.component
-					.as_deref()
-					.filter(|component| Some(*component) != parent_component),
+				matched: !search.is_empty() && matches(node, component, &search),
+				component,
 			});
 
 			if !collapsed {
@@ -824,7 +849,22 @@ pub fn node_ref_text(node: &NodeRef) -> String {
 	}
 }
 
-fn matches(node: &Node, search: &str) -> bool {
+/// The component whose output starts at `node`: its component, when its
+/// parent belongs to another one.
+fn shown_component<'a>(nodes: &BTreeMap<&'a NodeRef, &'a Node>, node: &'a Node) -> Option<&'a str> {
+	let parent_component = node
+		.parent
+		.as_ref()
+		.and_then(|parent| nodes.get(parent))
+		.and_then(|parent| parent.component.as_deref());
+	node.component
+		.as_deref()
+		.filter(|component| Some(*component) != parent_component)
+}
+
+/// Whether `node` matches `search`. A component's name matches only the row
+/// its output starts at, where the tree shows it.
+fn matches(node: &Node, component: Option<&str>, search: &str) -> bool {
 	node.kind.to_lowercase().contains(search)
 		|| node
 			.classes
@@ -835,17 +875,17 @@ fn matches(node: &Node, search: &str) -> bool {
 			.as_ref()
 			.is_some_and(|text| text.to_lowercase().contains(search))
 		|| node.key.as_str().to_lowercase() == search
-		|| node
-			.component
-			.as_ref()
-			.is_some_and(|component| component.to_lowercase().contains(search))
+		|| component.is_some_and(|component| component.to_lowercase().contains(search))
 }
 
 /// The nodes matching `search`, with every ancestor of each.
 fn matched<'a>(nodes: &BTreeMap<&'a NodeRef, &'a Node>, search: &str) -> BTreeSet<&'a NodeRef> {
 	let mut keep = BTreeSet::new();
 
-	for node in nodes.values().filter(|node| matches(node, search)) {
+	for node in nodes
+		.values()
+		.filter(|node| matches(node, shown_component(nodes, node), search))
+	{
 		let mut current = Some(&node.id);
 
 		while let Some(id) = current
@@ -1181,6 +1221,21 @@ pub(crate) mod tests {
 		assert_eq!(ids(&model), ["r", "ra"]);
 		model.search = "gap-3".into();
 		assert_eq!(ids(&model), ["r", "rb", "rbc"]);
+	}
+
+	#[test]
+	fn a_component_name_matches_where_its_output_starts() {
+		let mut nodes = tree().nodes;
+		for node in &mut nodes[2..] {
+			node.component = Some("Toolbar".into());
+		}
+		let nodes: BTreeMap<&NodeRef, &Node> = nodes.iter().map(|node| (&node.id, node)).collect();
+		let found = matched(&nodes, "toolbar");
+		let found: Vec<_> = found.into_iter().map(node_ref_text).collect();
+
+		// `rbc` is inside `<Toolbar>` but doesn't start it, so only `rb` and its
+		// ancestor match.
+		assert_eq!(found, ["r", "rb"]);
 	}
 
 	#[test]

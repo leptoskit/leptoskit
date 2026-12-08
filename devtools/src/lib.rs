@@ -17,6 +17,7 @@ pub mod hub;
 pub mod model;
 pub mod panel;
 pub mod store;
+pub mod style;
 pub mod view;
 
 /// Mounts the interface when the page loads its Wasm module. The extension's

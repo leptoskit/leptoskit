@@ -201,6 +201,10 @@ fn content_type(file: &Path) -> &'static str {
 		Some("png") => "image/png",
 		Some("ico") => "image/x-icon",
 		Some("txt") => "text/plain; charset=utf-8",
+		// The interface's lettering (`[theme.fonts]` in `devtools/leptoskit.toml`).
+		Some("ttf") => "font/ttf",
+		Some("otf") => "font/otf",
+		Some("woff2") => "font/woff2",
 		_ => "application/octet-stream",
 	}
 }

@@ -7,8 +7,34 @@
     <link rel="icon" href="data:," />
     <title>leptoskit devtools</title>
     <style>
+      /* Paper and ink before the interface draws, so nothing flashes white
+         (docs/agents/design-language.md). The interface's own tokens are
+         the same values, under --dt-*. */
       html, body { margin: 0; height: 100%; }
-      body { font: 13px/1.4 ui-sans-serif, system-ui, sans-serif; }
+      html {
+        color-scheme: light dark;
+        background: light-dark(#fffaf0, #1b1720);
+        color: light-dark(#34283f, #f3ebdf);
+      }
+      body {
+        font: 15px/1.5 "Skribble Noto Sketch", ui-sans-serif, system-ui, sans-serif;
+        font-synthesis: none;
+        -webkit-font-smoothing: antialiased;
+      }
+      /* The language's focus ring: dashed, coral text in light and coral in
+         dark, never removed. Rows and tabs sit inside scrolling strips, so
+         their ring is drawn inside them. */
+      :focus-visible {
+        outline: 2.5px dashed light-dark(#b8432b, #f08e76);
+        outline-offset: 3px;
+      }
+      [role="treeitem"]:focus-visible,
+      [role="tab"]:focus-visible {
+        outline-offset: -3px;
+      }
+      @media (forced-colors: active) {
+        :focus-visible { outline-color: Highlight; }
+      }
     </style>
   </head>
   <body>

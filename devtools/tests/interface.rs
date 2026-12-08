@@ -259,9 +259,11 @@ fn an_empty_hub_says_how_to_connect_an_app() {
 	store::update(|model| *model = Model::default());
 	let tester = tester();
 	tester
+		.find(&Finder::text("No apps are connected"))
+		.unwrap();
+	tester
 		.find(&Finder::text(
-			"No apps are connected. Run your app with leptoskit dev: each platform it runs on \
-			 appears here.",
+			"Run your app with leptoskit dev: each platform it runs on appears here.",
 		))
 		.unwrap();
 }
@@ -284,7 +286,7 @@ fn selecting_a_row_selects_and_highlights_it_in_the_app() {
 	store::show(&ios());
 	let mut tester = tester();
 	tester
-		.tap(&Finder::text(
+		.tap(&Finder::label(
 			"<NewProjectButton> Button .p-4 .dark:bg-black “New project”",
 		))
 		.unwrap();
@@ -303,8 +305,10 @@ fn selecting_a_row_selects_and_highlights_it_in_the_app() {
 		]
 	);
 	tester.find(&Finder::text("src/screen.rs:3:5")).unwrap();
-	// The node's frame, then the same frame beside the web session's.
-	assert_eq!(tester.find_all(&Finder::text("0, 120 · 390 × 40")).len(), 3);
+	// The node's frame in its details, and beside the web session's frame.
+	tester.find(&Finder::text("0, 120 · 390 × 40")).unwrap();
+	assert_eq!(tester.find_all(&Finder::text("0, 120")).len(), 2);
+	assert_eq!(tester.find_all(&Finder::text("390 × 40")).len(), 2);
 
 	tester.tap(&Finder::text("Open in editor")).unwrap();
 	assert_eq!(
@@ -322,7 +326,7 @@ fn the_tree_collapses_and_searches() {
 	assert!(tester.find(&Finder::label("Expand View")).is_ok());
 	assert!(
 		tester
-			.find(&Finder::text("Text .p-4 .dark:bg-black “Library”"))
+			.find(&Finder::label("Text .p-4 .dark:bg-black “Library”"))
 			.is_err()
 	);
 
@@ -379,8 +383,10 @@ fn styles_list_declarations_and_inactive_classes() {
 	store::update(|model| model.select(NodeRef::Native(2), MatchKey::new("src/screen.rs:2:5#0")));
 	store::panel(Panel::Styles);
 	let tester = tester();
-	tester.find(&Finder::text("padding-top:1rem;")).unwrap();
-	tester.find(&Finder::text("Not active here")).unwrap();
+	tester.find(&Finder::label("padding-top: 1rem;")).unwrap();
+	// Both edges' 1rem, in pixels.
+	assert_eq!(tester.find_all(&Finder::text("16px")).len(), 2);
+	tester.find(&Finder::text("NOT ACTIVE HERE")).unwrap();
 	tester.find(&Finder::text("dark:bg-black")).unwrap();
 }
 
@@ -392,7 +398,7 @@ fn the_route_panel_navigates() {
 	let mut tester = tester();
 	tester.find(&Finder::text("/projects")).unwrap();
 	tester
-		.enter_text(&Finder::label("Route"), "/settings")
+		.enter_text(&Finder::label("Go to route"), "/settings")
 		.unwrap();
 	tester.tap(&Finder::text("Navigate")).unwrap();
 	assert_eq!(
@@ -412,7 +418,9 @@ fn queries_refetch_invalidate_and_take_new_data() {
 	store::show(&ios());
 	store::panel(Panel::Queries);
 	let mut tester = tester();
-	tester.find(&Finder::text("success")).unwrap();
+	// The summary counts the status and the card names it.
+	assert_eq!(tester.find_all(&Finder::text("1 success")).len(), 1);
+	assert_eq!(tester.find_all(&Finder::text("success")).len(), 1);
 	tester.tap(&Finder::label("Refetch projects")).unwrap();
 	tester.tap(&Finder::label("Invalidate projects")).unwrap();
 	assert_eq!(
@@ -551,11 +559,11 @@ fn calls_and_commits_show_guest_reloads() {
 		.find(&Finder::text("Guest reloaded at 2.500 s"))
 		.unwrap();
 	tester_calls.find(&Finder::text("http.fetch")).unwrap();
-	tester_calls
-		.find(&Finder::text(
-			"at 0.120 s · 60 ms · 96 B sent, 4.2 KiB back",
-		))
-		.unwrap();
+	for cell in ["0.120 s", "96 B", "4.2 KiB"] {
+		tester_calls.find(&Finder::text(cell)).unwrap();
+	}
+	// The plugin call and the server attempt both took 60 ms.
+	assert_eq!(tester_calls.find_all(&Finder::text("60 ms")).len(), 2);
 
 	tester_calls
 		.find(&Finder::text("list_projects (attempt 2)"))
@@ -577,7 +585,9 @@ fn a_node_on_several_platforms_is_compared_and_highlighted_everywhere() {
 	store::show(&SessionId::new("web"));
 	store::update(|model| model.select(NodeRef::Native(3), MatchKey::new("src/screen.rs:3:5#0")));
 	let mut tester = tester();
-	tester.find(&Finder::text("web (here)")).unwrap();
+	tester
+		.find(&Finder::label("web, this session: 0, 120 · 390 × 40"))
+		.unwrap();
 	// The sidebar's session and the frame beside the web one.
 	assert_eq!(tester.find_all(&Finder::text("iOS · iPhone 17")).len(), 2);
 	tester.tap(&Finder::text("Highlight everywhere")).unwrap();
@@ -605,7 +615,7 @@ fn the_panel_layout_lists_sessions_as_chips() {
 			"Waiting for the DevTools panel to name this tab's session…",
 		))
 		.unwrap();
-	assert!(tester.find(&Finder::text("Sessions")).is_err());
+	assert!(tester.find(&Finder::text("SESSIONS")).is_err());
 	tester.tap(&Finder::text("commonplace · web")).unwrap();
 	assert_eq!(
 		store::peek(|model| model.current.clone()),
@@ -621,13 +631,13 @@ fn components_name_where_their_output_starts_and_are_searchable() {
 	// The root starts `Library`; its text belongs to the same component, so
 	// only the button, another component, is named again.
 	tester
-		.find(&Finder::text("<Library> View .p-4 .dark:bg-black"))
+		.find(&Finder::label("<Library> View .p-4 .dark:bg-black"))
 		.unwrap();
 	tester
-		.find(&Finder::text("Text .p-4 .dark:bg-black “Library”"))
+		.find(&Finder::label("Text .p-4 .dark:bg-black “Library”"))
 		.unwrap();
 	tester
-		.tap(&Finder::text(
+		.tap(&Finder::label(
 			"<NewProjectButton> Button .p-4 .dark:bg-black “New project”",
 		))
 		.unwrap();

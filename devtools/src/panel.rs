@@ -26,11 +26,13 @@ use leptoskit::reactive::WithUntracked;
 use leptoskit_extension::Surface;
 use leptoskit_extension::devtools;
 
-use crate::view::CONTROL;
-use crate::view::FIELD;
-use crate::view::LINE;
-use crate::view::PAGE;
-use crate::view::QUIET;
+use crate::style;
+use crate::style::BODY;
+use crate::style::BUTTON;
+use crate::style::FIELD_MONO;
+use crate::style::HINT;
+use crate::style::LINE;
+use crate::style::PAGE;
 
 /// The route the developer tools open out of sight; it adds the panel.
 pub const REGISTER_ROUTE: &str = "/devtools";
@@ -41,8 +43,8 @@ pub const PANEL_ROUTE: &str = "/devtools/panel";
 /// The panel's title in the developer tools.
 pub const TITLE: &str = "leptoskit";
 
-/// Where the hub's frame starts: just below the bar, which is `h-9`.
-pub const FRAME_TOP: &str = "36px";
+/// Where the hub's frame starts: just below the bar, which is `h-10`.
+pub const FRAME_TOP: &str = "40px";
 
 /// Where the panel remembers the port it was last told, in extension
 /// storage.
@@ -178,6 +180,7 @@ pub fn main(surface: Surface) -> impl Fn() -> Element + Send + Sync + 'static {
 /// The panel, from the current state.
 #[must_use]
 pub fn page() -> Element {
+	style::install();
 	read(screen)
 }
 
@@ -187,30 +190,42 @@ pub fn page() -> Element {
 pub fn screen(shell: &Shell) -> Element {
 	View()
 		.class(PAGE)
+		.class("flex-col")
 		.child(bar(shell))
 		.children((shell.hub == Hub::Missing).then(|| missing(shell)))
 }
 
 fn bar(shell: &Shell) -> Element {
 	let typed = devtools::parse_port(&shell.draft);
+	let (icon, tone) = match shell.hub {
+		Hub::Looking => ("•", "text-[var(--dt-quiet)]"),
+		Hub::Found(_) => ("✓", "text-[var(--dt-good)]"),
+		Hub::Missing => ("!", "text-[var(--dt-warn)]"),
+	};
+
 	View()
 		.test_id("bar")
-		.class(format!(
-			"h-9 flex-row items-center gap-2 overflow-hidden border-b px-2 {LINE}"
-		))
-		.child(Text(TITLE).class("text-sm font-semibold"))
+		.role(leptoskit::native::Role::Banner)
+		.class(
+			"h-10 shrink-0 flex-row items-center gap-2 overflow-hidden border-b \
+			 bg-[var(--dt-surface)] px-2",
+		)
+		.class(LINE)
+		.child(Text(TITLE).class("shrink-0 text-[15px] text-[var(--dt-ink)]"))
 		.child(
 			TextInput()
-				.class(FIELD)
-				.class("w-20")
+				.class(FIELD_MONO)
+				.class("w-20 min-h-7 py-0.5")
 				.accessibility_label("Hub port")
 				.placeholder(devtools::HUB_PORT.to_string())
 				.value(shell.draft.clone())
-				.on_change(edit_port),
+				.on_change(edit_port)
+				.on_submit(connect),
 		)
 		.child(
 			Button("Connect")
-				.class(CONTROL)
+				.class(BUTTON)
+				.class("min-h-7")
 				.enabled(typed.is_some())
 				.aria_description(if typed.is_some() {
 					"Look for the hub on this port."
@@ -219,36 +234,72 @@ fn bar(shell: &Shell) -> Element {
 				})
 				.on_press(connect),
 		)
-		.child(Status(shell.status()).class(format!("flex-1 {QUIET}")))
+		.child(
+			View()
+				.class("flex-1 min-w-0 flex-row items-center gap-1.5")
+				.child(
+					Text(icon)
+						.class(style::MONO)
+						.class("w-3 shrink-0 text-center text-[13px]")
+						.class(tone)
+						.aria_hidden(true),
+				)
+				.child(
+					Status(shell.status())
+						.class("min-w-0 truncate text-[13px] text-[var(--dt-quiet)]"),
+				),
+		)
 }
 
 fn missing(shell: &Shell) -> Element {
 	View()
-		.class("gap-2 p-4")
-		.child(Heading(2, "No DevTools hub is running").class("text-base font-semibold"))
+		.role(leptoskit::native::Role::Main)
+		.class("flex-1 items-center justify-center p-6")
 		.child(
-			Text(format!(
-				"Nothing answers on {}. Run leptoskit dev in your app's folder: it starts the \
-				 hub and prints its address, such as [devtools] hub at http://127.0.0.1:{}. If \
-				 it prints another port, enter it above.",
-				shell.address(),
-				devtools::HUB_PORT,
-			))
-			.class("text-sm"),
-		)
-		.child(Text("The panel connects as soon as the hub starts.").class(QUIET))
-		.children((!shell.inspecting).then(|| {
-			Text(
-				"This page isn't in the browser's developer tools, so it has no tab to inspect. \
-				 Open the developer tools on your app's tab and choose the leptoskit panel.",
-			)
-			.class(QUIET)
-		}))
-		.child(
-			Button("Look again")
-				.class(CONTROL)
-				.class("self-start")
-				.on_press(look_again),
+			View()
+				.class(style::CARD)
+				.class("w-full max-w-lg gap-3 p-5")
+				.child(
+					Heading(2, "No DevTools hub is running")
+						.class("text-xl leading-tight text-[var(--dt-ink)]"),
+				)
+				.child(
+					Text(format!(
+						"Nothing answers on {}. Run leptoskit dev in your app's folder: it starts \
+						 the hub and prints its address, such as [devtools] hub at \
+						 http://127.0.0.1:{}. If it prints another port, enter it above.",
+						shell.address(),
+						devtools::HUB_PORT,
+					))
+					.class(BODY),
+				)
+				.child(
+					View()
+						.class(style::WELL)
+						.class("flex-row items-center gap-2 bg-[var(--dt-sunken)]")
+						.child(
+							Text("$")
+								.class(style::MONO)
+								.class("text-[13px] text-[var(--dt-quiet)]")
+								.aria_hidden(true),
+						)
+						.child(Text("leptoskit dev").class(style::DATA)),
+				)
+				.child(Text("The panel connects as soon as the hub starts.").class(HINT))
+				.children((!shell.inspecting).then(|| {
+					Text(
+						"This page isn't in the browser's developer tools, so it has no tab to \
+						 inspect. Open the developer tools on your app's tab and choose the \
+						 leptoskit panel.",
+					)
+					.class(HINT)
+				}))
+				.child(
+					Button("Look again")
+						.class(BUTTON)
+						.class("self-start")
+						.on_press(look_again),
+				),
 		)
 }
 

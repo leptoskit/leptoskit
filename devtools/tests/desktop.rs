@@ -436,10 +436,10 @@ fn connect_screen_shows_connecting_missing_validation_and_live_transitions() {
 	});
 	tester = WidgetTester::new(view::page, 1200.0, 800.0).unwrap();
 	assert!(tester.find(&Finder::test_id("connect-screen")).is_err());
-	tester.find(&Finder::text("Sessions")).unwrap();
+	tester.find(&Finder::text("SESSIONS")).unwrap();
 	tester.find(&Finder::text("Linux · desktop")).unwrap();
 	tester
-		.find(&Finder::text("<App> Text .p-4 “Live widget”"))
+		.find(&Finder::label("<App> Text .p-4 “Live widget”"))
 		.unwrap();
 	tester.find(&Finder::text("http://127.0.0.1:7341")).unwrap();
 
@@ -453,5 +453,5 @@ fn connect_screen_shows_connecting_missing_validation_and_live_transitions() {
 		.unwrap();
 	tester.tap(&Finder::text("Back")).unwrap();
 	assert!(tester.find(&Finder::test_id("connect-screen")).is_err());
-	tester.find(&Finder::text("Sessions")).unwrap();
+	tester.find(&Finder::text("SESSIONS")).unwrap();
 }

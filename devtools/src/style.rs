@@ -1,0 +1,197 @@
+//! The interface's tokens and the classes every screen is built from.
+//!
+//! DevTools is drawn in the shared design language's working register
+//! (`docs/agents/design-language.md`): warm paper and ink, the sketch hand for
+//! what a person reads, the drawn mono for everything the app reports, and
+//! hairlines for dense rows. Screens never spell a colour: they use these
+//! constants, which read the `--dt-*` custom properties.
+//!
+//! [`install`] puts every token in leptoskit's [`Theme`] with its light and
+//! dark value, so one class string serves every host: the browser gets CSS
+//! `light-dark()` pairs that follow the page's colour scheme, and the native
+//! desktop debugger resolves the pair for the window's appearance.
+
+use std::cell::Cell;
+
+use leptoskit::native::Color;
+use leptoskit::prelude::Theme;
+
+/// One colour token: its name after `--dt-`, and its light and dark values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Token {
+	/// The property's name after `--dt-`.
+	pub name: &'static str,
+	/// The value in the light appearance.
+	pub light: &'static str,
+	/// The value in the dark appearance.
+	pub dark: &'static str,
+}
+
+const fn token(name: &'static str, light: &'static str, dark: &'static str) -> Token {
+	Token { name, light, dark }
+}
+
+/// Every colour token. The first group are the design language's canonical
+/// values, unchanged; the washes are those colours mixed toward paper in
+/// OKLCH, as the language asks, and chosen so every text token on them still
+/// reads at 4.5:1.
+pub const TOKENS: &[Token] = &[
+	token("paper", "#fffaf0", "#1b1720"),
+	token("surface", "#fdf3e4", "#241e2b"),
+	token("sunken", "#f6e6d8", "#32283a"),
+	token("line", "#d9cdc1", "#463c4d"),
+	token("control-line", "#8a7f96", "#827591"),
+	token("ink", "#34283f", "#f3ebdf"),
+	token("quiet", "#6f6273", "#b9adbd"),
+	token("coral", "#e2674d", "#f08e76"),
+	token("coral-text", "#b8432b", "#f08e76"),
+	token("sun", "#ffcc4d", "#f2c14e"),
+	token("mint", "#3fb3a4", "#5cc8b8"),
+	token("mint-text", "#1d7468", "#5cc8b8"),
+	token("lilac", "#9c7bd4", "#b89ce6"),
+	token("sky", "#4e8fda", "#79aef0"),
+	token("pink", "#e57aa0", "#f09bbb"),
+	token("on-accent", "#2a2033", "#1d1722"),
+	token("good", "#1f7a45", "#5fd08a"),
+	token("warn", "#9a5b00", "#e3b341"),
+	token("bad", "#b8233f", "#ff8a9e"),
+	// Sun at 25% (18% in the dark): the highlighter under the selected row.
+	token("mark", "#ffefcd", "#3e331b"),
+	// State colours at 8% (14–16% in the dark), behind a row in that state.
+	token("good-wash", "#e3f3e7", "#1d3124"),
+	token("warn-wash", "#faecdf", "#382e18"),
+	token("bad-wash", "#ffe7e7", "#3b2427"),
+	// Mint at 18%: a value that just changed.
+	token("mint-wash", "#d4f0eb", "#1c3732"),
+];
+
+thread_local! {
+	static INSTALLED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Puts every token in leptoskit's [`Theme`], once per thread.
+pub fn install() {
+	if INSTALLED.get() {
+		return;
+	}
+
+	INSTALLED.set(true);
+
+	for token in TOKENS {
+		if let (Some(light), Some(dark)) = (Color::hex(token.light), Color::hex(token.dark)) {
+			Theme::set_semantic_color(format!("--dt-{}", token.name), light, dark);
+		}
+	}
+}
+
+// Faces.
+
+/// The sketch hand: headings, labels, buttons, prose. `[theme.fonts]` in
+/// `leptoskit.toml` declares it, so every host draws the same face.
+pub const SKETCH: &str = "font-[var(--dt-sketch)]";
+/// The drawn mono: everything the app reports (ids, classes, keys, frames,
+/// JSON, timings), so figures line up.
+pub const MONO: &str = "font-[var(--dt-mono)]";
+
+// Text.
+
+/// Working body text: the sketch face's strokes need 15px to stay crisp.
+pub const BODY: &str = "text-[15px] leading-normal text-[var(--dt-ink)]";
+/// Quieter prose: hints and explanations.
+pub const HINT: &str = "text-[13px] leading-snug text-[var(--dt-quiet)]";
+/// A card or element title.
+pub const TITLE: &str = "text-lg leading-snug text-[var(--dt-ink)]";
+/// A group label: mono capitals, like a stamp.
+pub const EYEBROW: &str = "font-[var(--dt-mono)] text-[12px] leading-snug tracking-wider \
+                           text-[var(--dt-quiet)]";
+/// Machine data at reading size.
+pub const DATA: &str = "font-[var(--dt-mono)] text-[13px] leading-normal text-[var(--dt-ink)]";
+/// Machine data, quieter: types, units, timestamps.
+pub const DATA_QUIET: &str =
+	"font-[var(--dt-mono)] text-[12px] leading-normal text-[var(--dt-quiet)] tabular-nums";
+
+// Surfaces.
+
+/// The page.
+pub const PAGE: &str = "h-screen bg-[var(--dt-paper)] text-[var(--dt-ink)] \
+                        font-[var(--dt-sketch)]";
+/// A decorative hairline colour, for `border-*` utilities.
+pub const LINE: &str = "border-[var(--dt-line)]";
+/// A 1px rule across.
+pub const RULE: &str = "h-px w-full shrink-0 bg-[var(--dt-line)]";
+/// A card: surface, hairline, rounded.
+pub const CARD: &str = "gap-3 rounded-xl border border-[var(--dt-line)] bg-[var(--dt-surface)] p-3";
+/// A well for values: JSON, commands.
+pub const WELL: &str = "rounded-lg border border-[var(--dt-line)] bg-[var(--dt-paper)] px-3 py-2";
+
+// Controls.
+
+/// A secondary button: paper, a control-contrast hairline, ink.
+pub const BUTTON: &str = "min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg border \
+                          border-[var(--dt-control-line)] bg-[var(--dt-paper)] px-3 text-[15px] \
+                          text-[var(--dt-ink)] cursor-pointer hover:bg-[var(--dt-sunken)] \
+                          active:bg-[var(--dt-sunken)]";
+/// A toggle that is on: ink fill, paper text.
+pub const BUTTON_ON: &str = "min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg \
+                             border border-[var(--dt-ink)] bg-[var(--dt-ink)] px-3 text-[15px] \
+                             text-[var(--dt-paper)] cursor-pointer";
+/// A quiet button: words only, such as Dismiss.
+pub const BUTTON_QUIET: &str = "min-h-8 flex-row items-center justify-center gap-1.5 \
+                                rounded-lg px-2 text-[15px] text-[var(--dt-ink)] cursor-pointer \
+                                hover:bg-[var(--dt-sunken)] active:bg-[var(--dt-sunken)]";
+/// The one primary action on a view: sun fill, ink frame, on its offset
+/// block ([`PRIMARY_BLOCK`]), which it moves onto when pressed.
+pub const PRIMARY: &str = "relative min-h-8 flex-row items-center justify-center gap-1.5 \
+                           rounded-lg border border-[var(--dt-ink)] bg-[var(--dt-sun)] px-3 \
+                           text-[15px] text-[var(--dt-on-accent)] cursor-pointer \
+                           transition-transform duration-75 active:translate-x-0.5 \
+                           active:translate-y-0.5";
+/// The hard offset block behind [`PRIMARY`].
+pub const PRIMARY_BLOCK: &str =
+	"absolute inset-0 translate-x-0.5 translate-y-0.5 rounded-lg bg-[var(--dt-ink)]";
+/// The frame a primary button and its block share.
+pub const PRIMARY_FRAME: &str = "relative self-start";
+/// A text field.
+pub const FIELD: &str = "min-h-8 rounded-lg border border-[var(--dt-control-line)] \
+                         bg-[var(--dt-paper)] px-2.5 text-[15px] text-[var(--dt-ink)]";
+/// A text field for machine data: mono.
+pub const FIELD_MONO: &str = "min-h-8 rounded-lg border border-[var(--dt-control-line)] \
+                              bg-[var(--dt-paper)] px-2.5 py-1.5 font-[var(--dt-mono)] \
+                              text-[13px] text-[var(--dt-ink)]";
+
+/// A platform's tint, for the dot beside its name: illustration only, never
+/// text.
+#[must_use]
+pub fn platform_tint(platform: leptoskit_devtools_protocol::Platform) -> &'static str {
+	use leptoskit_devtools_protocol::Platform;
+
+	match platform {
+		Platform::Web | Platform::Extension => "bg-[var(--dt-sky)]",
+		Platform::Ios | Platform::Macos => "bg-[var(--dt-lilac)]",
+		Platform::Android => "bg-[var(--dt-mint)]",
+		Platform::Linux | Platform::Windows => "bg-[var(--dt-sun)]",
+		Platform::Harmonyos => "bg-[var(--dt-pink)]",
+		Platform::Tui => "bg-[var(--dt-quiet)]",
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::TOKENS;
+
+	#[test]
+	fn every_token_parses_in_both_appearances() {
+		for token in TOKENS {
+			assert!(
+				leptoskit::native::Color::hex(token.light).is_some(),
+				"{}",
+				token.name
+			);
+			assert!(
+				leptoskit::native::Color::hex(token.dark).is_some(),
+				"{}",
+				token.name
+			);
+		}
+	}
+}
