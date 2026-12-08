@@ -377,6 +377,9 @@ pub struct Model {
 	/// Columns and other extras show by it; until it is known, by window
 	/// widths worked out from the panes beside the list.
 	pub list_width: Option<u32>,
+	/// Whether the person just narrowed a list by typing, so its count is
+	/// said once; data arriving changes the count without a word.
+	pub count_due: bool,
 }
 
 impl Model {

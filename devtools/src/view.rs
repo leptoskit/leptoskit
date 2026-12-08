@@ -1485,7 +1485,10 @@ fn tree_row(
 		item = item.aria_expanded(!row.collapsed);
 	}
 
-	let size = node.frame.as_ref().map(size_text);
+	let size = node
+		.frame
+		.as_ref()
+		.map(|frame| format!("{} by {}", round(frame.width), round(frame.height)));
 	let description = match (size, row.matched) {
 		(Some(size), true) => Some(format!("{size}, matches the search")),
 		(Some(size), false) => Some(size),
@@ -1546,7 +1549,7 @@ fn row_label(node: &Node, component: Option<&str>) -> String {
 		.filter(|text| !text.is_empty())
 	{
 		label.push_str(" “");
-		label.push_str(&shorten(text, 40));
+		label.push_str(text);
 		label.push('”');
 	}
 
@@ -2104,7 +2107,7 @@ fn classes_editor(model: &Model, live: &Live, node: &Node, focus: Focus) -> Elem
 			.accessibility_label("Classes")
 			.focus_on(field)
 			.placeholder("No classes")
-			.aria_description("Ctrl+Enter or ⌘Enter applies; Escape puts the current classes back.")
+			.aria_description("Ctrl+Enter or Cmd+Enter applies; Escape puts the current classes back.")
 			.value(draft)
 			.enabled(editable)
 			.on_change(store::edit_classes)
@@ -2415,7 +2418,10 @@ fn declaration(text: &str) -> Element {
 
 	View()
 		.role(Role::ListItem)
-		.aria_label(format!("{}: {value};", property.trim()))
+		.aria_label(match &pixels {
+			Some(pixels) => format!("{}: {value}, {pixels}", property.trim()),
+			None => format!("{}: {value}", property.trim()),
+		})
 		.class("flex-row flex-wrap items-center gap-x-1 pl-3")
 		.child(Text(format!("{}:", property.trim())).class(CODE_QUIET))
 		.children(swatch(value))
@@ -2758,6 +2764,17 @@ fn list_detail(
 		)
 }
 
+/// A list's count, and beside it a live region that says the count only
+/// when the person just narrowed the list by typing: calls and commits
+/// arriving change the count without a word.
+fn count_line(model: &Model, counted: String) -> [Element; 2] {
+	[
+		Text(counted.clone()).class(BODY).class("shrink-0"),
+		Status(if model.count_due { counted } else { String::new() })
+			.class("absolute left-0 top-0 h-px w-px overflow-hidden text-[13px]"),
+	]
+}
+
 /// What an empty list says in its own body: that the filter matched
 /// nothing, with the way to clear it, or `blank`'s title and words.
 fn empty_list(
@@ -2909,6 +2926,20 @@ fn columns(model: &Model, panel: Panel, names: &[Column], sorts: &[Option<bool>]
 	)
 }
 
+/// How a sorted column runs, in words: times newest or oldest first,
+/// other numbers largest or smallest first, words A to Z or back.
+pub fn sort_words(spoken: &str, numeric: bool, descending: bool) -> &'static str {
+	let time = spoken.starts_with("start") || matches!(spoken, "updated" | "submitted");
+	match (time, numeric, descending) {
+		(true, _, true) => "newest first",
+		(true, _, false) => "oldest first",
+		(false, true, true) => "largest first",
+		(false, true, false) => "smallest first",
+		(false, false, false) => "A to Z",
+		(false, false, true) => "Z to A",
+	}
+}
+
 /// One column's name, read by sight only: the rows' names say everything
 /// a column holds.
 fn column(name: &str, width: &str) -> Element {
@@ -2945,13 +2976,11 @@ fn head_cell(
 		"Obs" => "observers".to_owned(),
 		other => other.to_lowercase(),
 	};
-	let state = match (sorted, numeric) {
-		(None, _) => "Not sorted by this.".to_owned(),
-		(Some(sort), true) if sort.descending => "Sorted largest first.".to_owned(),
-		(Some(_), true) => "Sorted smallest first.".to_owned(),
-		(Some(sort), false) if sort.descending => "Sorted Z to A.".to_owned(),
-		(Some(_), false) => "Sorted A to Z.".to_owned(),
-	};
+	let order = sorted.map(|sort| sort_words(&spoken, numeric, sort.descending));
+	let state = order.map_or_else(
+		|| "Not sorted by this.".to_owned(),
+		|order| format!("Sorted {order}."),
+	);
 	let end = width.contains("text-end");
 	// The name holds the column's visible name, for speech input, and the
 	// sort, since a description is often left unread.
@@ -2960,13 +2989,8 @@ fn head_cell(
 	} else {
 		format!("Sort by {spoken} ({name})")
 	};
-	if let Some(sort) = sorted {
-		label.push_str(match (numeric, sort.descending) {
-			(true, true) => ", sorted largest first",
-			(true, false) => ", sorted smallest first",
-			(false, false) => ", sorted A to Z",
-			(false, true) => ", sorted Z to A",
-		});
+	if let Some(order) = order {
+		label.push_str(&format!(", sorted {order}"));
 	}
 	Pressable(label)
 		.aria_description(state)
@@ -3094,13 +3118,18 @@ fn column_row_on_phone(cells: Vec<Element>) -> Element {
 
 fn route_view(model: &Model, live: &Live) -> Vec<Element> {
 	let route = live.view.route.clone();
-	let mut sections = vec![section(
+	let mut sections = vec![
+		// The view's own heading, for those who move by headings; the
+		// tab above names it on screen.
+		Heading(2, "Route panel").class("absolute left-0 top-0 h-px w-px overflow-hidden text-[13px]"),
+		section(
 		"CURRENT ROUTE",
 		vec![match &route {
 			Some(route) => Text(route.clone()).class(style::DATA_TITLE),
 			None => Text("This session hasn't reported a route.").class(HINT),
 		}],
-	)];
+		),
+	];
 
 	if live.has(Capability::Navigation) {
 		sections.push(section(
@@ -3192,14 +3221,12 @@ fn tally(
 	};
 
 	// The count scrolls with the pills, so a narrow toolbar never pushes
-	// the page sideways.
-	// The count is a live region, so narrowing the list by a pill or by
-	// words says how many rows show. Where the toolbar is short of room,
-	// pills for rows that are fine or still running give way whole, and the
-	// failures stay.
+	// the page sideways. Where the toolbar is short of room, pills for rows
+	// that are fine or still running give way whole, and the failures stay.
 	vec![filter_pills(
 		model,
-		std::iter::once(Status(counted).class(BODY).class("shrink-0"))
+		count_line(model, counted)
+			.into_iter()
 			.chain(tally.into_iter().map(|(status, count)| {
 				let on = filter == Some(&status);
 				let calm = matches!(tone_of(&status), Tone::Good | Tone::Info) && !on;
@@ -3637,13 +3664,21 @@ fn value_item(model: &Model, kind: Kind, name: &str, value: &Value) -> Item {
 				"observers",
 			)
 		});
-	let updated = (kind == Kind::Query)
-		.then(|| query_updated(value))
-		.flatten()
-		.map(|at| format!("updated {}", clock(model, at)));
+	let updated = match kind {
+		Kind::Query => query_updated(value).map(|at| format!("updated {}", clock(model, at))),
+		Kind::Mutation => {
+			epoch(value, "submitted_at").map(|at| format!("submitted {}", clock(model, at)))
+		}
+		Kind::Form | Kind::State => None,
+	};
+	let said = if kind == Kind::Form && errors > 0 {
+		Some(plural(errors, "invalid field", "invalid fields"))
+	} else {
+		status.clone()
+	};
 	let label = [
 		Some(name.to_owned()),
-		status.clone(),
+		said,
 		stale.then(|| "stale".to_owned()),
 		fetching.map(str::to_owned),
 		Some(short),
@@ -4013,17 +4048,17 @@ fn value_view(model: &Model, live: &Live, kind: Kind) -> Element {
 		.collect();
 	let kept = kept_by_words(model, panel, &lines);
 	let head = match kind {
-		Kind::State => vec![
-			Text(match kept {
+		Kind::State => count_line(
+			model,
+			match kept {
 				Some(kept) => format!(
 					"{kept} of {}",
 					plural(values.len(), "named value", "named values")
 				),
 				None => plural(values.len(), "named value", "named values"),
-			})
-			.class(BODY)
-			.class("min-w-0 shrink truncate"),
-		],
+			},
+		)
+		.to_vec(),
 		_ => tally(
 			model,
 			panel,
@@ -4072,7 +4107,12 @@ fn value_view(model: &Model, live: &Live, kind: Kind) -> Element {
 					"Edit"
 				})
 				.class(BUTTON)
-				.accessibility_label(format!("Edit {name}"))
+				// The visible words come first in the name.
+				.accessibility_label(if kind == Kind::Query {
+					format!("Edit data of {name}")
+				} else {
+					format!("Edit {name}")
+				})
 				.focus_on(focus)
 				.on_press(move || {
 					match kind {
@@ -5206,14 +5246,14 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 				.filter(|status| *status == "slow")
 				.map(|_| slow_count)
 		});
-		let mut facts = vec![
-			Status(match kept {
+		let mut facts = count_line(
+			model,
+			match kept {
 				Some(kept) => format!("{kept} of {}", plural(commits.len(), "commit", "commits")),
 				None => plural(commits.len(), "commit", "commits"),
-			})
-			.class(BODY)
-			.class("shrink-0"),
-		];
+			},
+		)
+		.to_vec();
 		if timed {
 			facts.push(
 				Text(format!("median {} ms", ms2(median)))
@@ -5923,7 +5963,7 @@ fn json_editor(
 		.class(style::AREA_MONO)
 		.class(format!("h-[{height}px]"))
 		.accessibility_label(format!("{name} as JSON"))
-		.aria_description("Ctrl+Enter or ⌘Enter saves; Escape cancels.")
+		.aria_description("Ctrl+Enter or Cmd+Enter saves; Escape cancels.")
 		.aria_invalid(invalid.is_some())
 		.value(draft.to_owned())
 		.focus_on(focus)

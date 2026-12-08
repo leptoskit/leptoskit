@@ -64,6 +64,14 @@
          highlight there, and the primary button keeps a frame. */
       @media (forced-colors: active) {
         :focus-visible { outline-color: Highlight; }
+        /* A selected item is filled with Highlight, so its ring, drawn
+           inside it, takes the text colour on that fill. */
+        [role="tab"][aria-selected="true"]:focus-visible,
+        [role="treeitem"][aria-selected="true"]:focus-visible,
+        [role="option"][aria-selected="true"]:focus-visible,
+        [aria-current="true"]:focus-visible {
+          outline-color: HighlightText !important;
+        }
         /* The toolkit's own classes outrank attribute selectors, so these
            win with !important. */
         [role="tab"][aria-selected="true"],

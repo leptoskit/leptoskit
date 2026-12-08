@@ -455,7 +455,7 @@ fn styles_list_declarations_and_inactive_classes() {
 	store::update(|model| model.select(NodeRef::Native(2), MatchKey::new("src/screen.rs:2:5#0")));
 	store::panel(Panel::Styles);
 	let tester = tester();
-	tester.find(&Finder::label("padding-top: 1rem;")).unwrap();
+	tester.find(&Finder::label("padding-top: 1rem, 16px")).unwrap();
 	// Both edges' 1rem, in pixels.
 	assert_eq!(tester.find_all(&Finder::text("16px")).len(), 2);
 	tester.find(&Finder::text("NOT ACTIVE HERE")).unwrap();
@@ -515,7 +515,7 @@ fn queries_refetch_invalidate_and_take_new_data() {
 		]
 	);
 
-	tester.tap(&Finder::label("Edit projects")).unwrap();
+	tester.tap(&Finder::label("Edit data of projects")).unwrap();
 	tester
 		.enter_text(&Finder::label("projects as JSON"), "{\"status\": oops")
 		.unwrap();
@@ -770,8 +770,8 @@ fn a_list_narrows_to_the_rows_that_show_the_words_typed() {
 		.find(&Finder::label("tags, pending, Vec<Tag>, no data yet"))
 		.unwrap();
 	assert!(tester.find_all(&Finder::text("projects")).is_empty());
-	// The count says how many rows show.
-	tester.find(&Finder::text("1 of 2 queries")).unwrap();
+	// The count says how many rows show, and, typed, says it aloud once.
+	assert_eq!(tester.find_all(&Finder::text("1 of 2 queries")).len(), 2);
 	// Words that match nothing keep the details pane; the list says so
 	// and offers to clear the filter.
 	store::search_list(Panel::Queries, "zzz");

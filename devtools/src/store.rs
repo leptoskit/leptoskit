@@ -264,9 +264,20 @@ pub fn show_all_json(name: &str) {
 pub fn say(words: impl Into<String>) {
 	let words = words.into();
 	update(|model| {
-		model.said = Some(words);
+		model.said = Some(fresh(model.said.as_deref(), words));
 		model.quiet = false;
 	});
+}
+
+/// `words`, changed by a trailing no-break space when they are what was
+/// last said, so the live region speaks a repeated action again.
+fn fresh(last: Option<&str>, words: String) -> String {
+	match last {
+		Some(last) if last.trim_end_matches('\u{a0}') == words && !last.ends_with('\u{a0}') => {
+			format!("{words}\u{a0}")
+		}
+		_ => words,
+	}
 }
 
 /// Says what an action did to assistive technology only, for a change
@@ -274,7 +285,7 @@ pub fn say(words: impl Into<String>) {
 pub fn announce(words: impl Into<String>) {
 	let words = words.into();
 	update(|model| {
-		model.said = Some(words);
+		model.said = Some(fresh(model.said.as_deref(), words));
 		model.quiet = true;
 	});
 }
@@ -316,6 +327,7 @@ pub fn search_list(panel: Panel, text: &str) {
 			model.list_search.insert(panel, text.to_owned());
 		}
 		model.said = None;
+		model.count_due = true;
 	});
 }
 
@@ -339,12 +351,7 @@ pub fn sort(panel: Panel, column: usize, name: &str, numeric: bool) {
 		let said = match next {
 			Some(sort) => format!(
 				"Sorted by {name}, {}.",
-				match (numeric, sort.descending) {
-					(true, true) => "largest first",
-					(true, false) => "smallest first",
-					(false, false) => "A to Z",
-					(false, true) => "Z to A",
-				}
+				crate::view::sort_words(name, numeric, sort.descending)
 			),
 			None => "Back in the order they happened.".to_owned(),
 		};
@@ -473,7 +480,10 @@ pub fn pick() {
 /// sessions another session's pick left armed. Returns whether the
 /// interface should ask the hub for every session again.
 pub fn receive(change: leptoskit_devtools_protocol::Change, now_ms: u64) -> bool {
-	let reload = update(|model| model.apply(change, now_ms));
+	let reload = update(|model| {
+		model.count_due = false;
+		model.apply(change, now_ms)
+	});
 	let unpick = update(|model| std::mem::take(&mut model.unpick));
 
 	for session in unpick {
@@ -631,6 +641,7 @@ pub fn navigate() {
 	send(Command::Navigate {
 		href: href.to_owned(),
 	});
+	say(format!("Asked the app to go to {href}."));
 }
 
 /// Refetches a query.
