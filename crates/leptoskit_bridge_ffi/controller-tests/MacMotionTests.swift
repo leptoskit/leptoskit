@@ -9,6 +9,12 @@ import Testing
 struct MacMotionTests {
     private static let linear = #"{"timing":{"duration_ms":200,"easing":"linear"}}"#
 
+    /// These tests check the animations themselves, so they run as if reduced motion were off, whatever
+    /// the machine says.
+    init() {
+        LayerMotion.reduceMotionOverride = false
+    }
+
     /// A transform turns and moves the widget about its center, with percentages of its own size.
     @Test func transformsTurnAboutTheCenterAndFollowTheSize() throws {
         let view = NSView()
