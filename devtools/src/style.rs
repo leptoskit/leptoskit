@@ -132,9 +132,11 @@ pub const DATA_QUIET: &str =
 
 // Surfaces.
 
-/// The page.
-pub const PAGE: &str = "h-screen bg-[var(--dt-paper)] text-[var(--dt-ink)] \
-                        font-[var(--dt-sketch)]";
+/// The page: the window's height, and in a stacked layout at least 34rem,
+/// so a short or zoomed window scrolls the page, header and tabs away,
+/// rather than squeezing each pane to a sliver.
+pub const PAGE: &str = "h-screen max-[800px]:min-h-[34rem] bg-[var(--dt-paper)] \
+                        text-[var(--dt-ink)] font-[var(--dt-sketch)]";
 /// A decorative hairline colour, for `border-*` utilities.
 pub const LINE: &str = "border-[var(--dt-line)]";
 /// A 1px rule across.
@@ -196,11 +198,12 @@ pub const STRIP: &str = "h-10 shrink-0 flex-row items-center gap-2 border-b \
 pub const SIDE_PANE: &str = "min-h-0 w-[26rem] min-[1400px]:w-[30rem] shrink-0 \
                              border-l border-[var(--dt-line)] max-[800px]:w-full \
                              max-[800px]:border-l-0 max-[800px]:border-t \
-                             max-[800px]:flex-1 max-[800px]:basis-0";
+                             max-[800px]:flex-1 max-[800px]:basis-0 \
+                             max-[800px]:min-h-[12rem]";
 /// The list beside a [`SIDE_PANE`]. Stacked, it takes the height its rows
 /// need, up to under half, and the details take the rest.
 pub const LIST_PANE: &str = "flex-1 min-w-0 min-h-0 overflow-hidden max-[800px]:flex-none \
-                             max-[800px]:max-h-[45%] max-[800px]:min-h-[7rem]";
+                             max-[800px]:max-h-[45%]";
 /// A text field.
 pub const FIELD: &str = "min-h-8 rounded-lg border border-[var(--dt-control-line)] \
                          bg-[var(--dt-paper)] px-3 text-[15px] text-[var(--dt-ink)]";

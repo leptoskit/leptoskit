@@ -279,10 +279,9 @@ pub fn announce(words: impl Into<String>) {
 	});
 }
 
-/// Copies `text`, and says so with `words`.
+/// Copies `text`, and says so with `words` once it is copied.
 pub fn copy(text: &str, words: &str) {
-	hub::copy(text);
-	say(words.to_owned());
+	hub::copy(text, words.to_owned());
 }
 
 /// Puts the selected element's current classes back in the editor.
@@ -294,6 +293,7 @@ pub fn reset_classes() {
 /// them again.
 pub fn filter(panel: Panel, status: Option<&str>) {
 	update(|model| {
+		model.reveal += 1;
 		match status {
 			Some(status) => {
 				model.filters.insert(panel, status.to_owned());
@@ -309,6 +309,7 @@ pub fn filter(panel: Panel, status: Option<&str>) {
 /// Narrows one of the app's views to the rows that show `text`.
 pub fn search_list(panel: Panel, text: &str) {
 	update(|model| {
+		model.reveal += 1;
 		if text.trim().is_empty() {
 			model.list_search.remove(&panel);
 		} else {
@@ -323,6 +324,7 @@ pub fn search_list(panel: Panel, text: &str) {
 /// happened.
 pub fn sort(panel: Panel, column: usize, name: &str, numeric: bool) {
 	let said = update(|model| {
+		model.reveal += 1;
 		let next = match model.sorts.get(&panel) {
 			Some(sort) if sort.column == column && sort.descending != numeric => None,
 			Some(sort) if sort.column == column => Some(Sort {
@@ -358,9 +360,50 @@ pub fn sort(panel: Panel, column: usize, name: &str, numeric: bool) {
 /// Picks an item on one of the app's views to show its details.
 pub fn pick_item(panel: Panel, key: &str) {
 	update(|model| {
+		model.reveal += 1;
 		model.picked.insert(panel, key.to_owned());
 		model.said = None;
 	});
+}
+
+/// Shows an item on another of the app's views: that view, with the item
+/// picked and in sight, so a filter there that would hide it is cleared.
+pub fn go_to(panel: Panel, key: &str, words: impl Into<String>) {
+	update(|model| {
+		model.reveal += 1;
+		model.panel = panel;
+		model.picked.insert(panel, key.to_owned());
+		model.filters.remove(&panel);
+		model.list_search.remove(&panel);
+	});
+	announce(words);
+}
+
+/// Clears the calls or commits list of everything before `until`, in
+/// milliseconds since the session opened, so only what comes after shows.
+/// Nothing is dropped: `restore` shows it all again.
+pub fn clear(panel: Panel, until: u64, words: impl Into<String>) {
+	update(|model| {
+		if let Some(id) = model.current.clone() {
+			model.cleared.insert((id, panel), until);
+		}
+		model.reveal += 1;
+		model.picked.remove(&panel);
+		model.filters.remove(&panel);
+		model.list_search.remove(&panel);
+	});
+	announce(words);
+}
+
+/// Shows everything a `clear` hid on the calls or commits list again.
+pub fn restore(panel: Panel, words: impl Into<String>) {
+	update(|model| {
+		if let Some(id) = model.current.clone() {
+			model.cleared.remove(&(id, panel));
+		}
+		model.reveal += 1;
+	});
+	announce(words);
 }
 
 /// Turns picking in the app on or off.
@@ -426,6 +469,7 @@ pub fn refresh() {
 /// Shows a panel beside the tree.
 pub fn panel(panel: Panel) {
 	update(|model| {
+		model.reveal += 1;
 		model.panel = panel;
 		model.said = None;
 	});
@@ -702,6 +746,7 @@ pub fn highlight_everywhere() {
 		}
 
 		update(|model| model.highlighted = Some((key, count)));
+		announce(format!("Outlined in {count} sessions."));
 	}
 }
 
@@ -825,7 +870,7 @@ pub fn cycle_appearance() {
 	leptoskit::appearance::set(next);
 	hub::save_theme(word);
 	announce(match next {
-		Appearance::System => "Theme: the device's.",
+		Appearance::System => "Theme: the system's.",
 		Appearance::Light => "Theme: light.",
 		Appearance::Dark => "Theme: dark.",
 	});

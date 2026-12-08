@@ -366,9 +366,23 @@ pub struct Model {
 	/// Whether `said` is for assistive technology only, since the change it
 	/// describes shows for itself, as a sorted column's arrow does.
 	pub quiet: bool,
+	/// Grows each time the selection moves by anything but scrolling to it
+	/// (a pick, a session switch, a sort or filter, a key), so the selected
+	/// row is scrolled into view once.
+	pub reveal: u64,
+	/// Where each session's calls and commits lists were last cleared, in
+	/// milliseconds since it opened: only what starts from then on shows.
+	pub cleared: BTreeMap<(SessionId, Panel), u64>,
 }
 
 impl Model {
+	/// Where the shown session's `panel` list was last cleared.
+	#[must_use]
+	pub fn cleared(&self, panel: Panel) -> Option<u64> {
+		let id = self.current.as_ref()?;
+		self.cleared.get(&(id.clone(), panel)).copied()
+	}
+
 	/// The shown session.
 	#[must_use]
 	pub fn session(&self) -> Option<&Live> {
@@ -509,6 +523,7 @@ impl Model {
 
 	/// Show a session, or remember it until the hub reports it.
 	pub fn show(&mut self, id: &SessionId) {
+		self.reveal += 1;
 		if !self.sessions.contains_key(id) {
 			self.wanted = Some(id.clone());
 
@@ -719,6 +734,7 @@ impl Model {
 
 	/// Select a node and reveal it in the tree.
 	pub fn select(&mut self, node: NodeRef, key: MatchKey) {
+		self.reveal += 1;
 		self.drafts.classes = None;
 		self.said = None;
 
@@ -939,6 +955,7 @@ impl Model {
 			.map(Moment::Call)
 			.chain(live.view.rpc.iter().map(Moment::Rpc))
 			.chain(live.reloads.iter().copied().map(Moment::Reload))
+			.filter(|moment| moment.at() >= self.cleared(Panel::Calls).unwrap_or(0))
 			.collect();
 		moments.sort_by_key(Moment::at);
 		moments
@@ -956,6 +973,7 @@ impl Model {
 			.iter()
 			.map(Moment::Commit)
 			.chain(live.reloads.iter().copied().map(Moment::Reload))
+			.filter(|moment| moment.at() >= self.cleared(Panel::Commits).unwrap_or(0))
 			.collect();
 		moments.sort_by_key(Moment::at);
 		moments

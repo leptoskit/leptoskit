@@ -796,13 +796,60 @@ fn a_list_sorts_by_a_column_and_back() {
 	};
 	// Newest first, as they happened.
 	assert!(fetch_first());
-	tester().find(&Finder::label("Sort by start")).unwrap();
+	tester().find(&Finder::label("Sort by start (s)")).unwrap();
 	// By start: latest first, then earliest first, then back in time order.
-	store::sort(Panel::Calls, 0, "start", true);
+	store::sort(Panel::Calls, 0, "start (s)", true);
 	assert!(fetch_first());
-	store::sort(Panel::Calls, 0, "start", true);
+	store::sort(Panel::Calls, 0, "start (s)", true);
 	assert!(!fetch_first());
-	store::sort(Panel::Calls, 0, "start", true);
+	store::sort(Panel::Calls, 0, "start (s)", true);
 	assert!(fetch_first());
 	assert!(store::peek(|model| model.sorts.is_empty()));
+}
+
+#[test]
+fn a_commit_opens_the_calls_just_before_it_and_time_lists_clear() {
+	load(false);
+	store::show(&ios());
+	store::panel(Panel::Commits);
+	// The calls that answered just before a commit open on the calls list.
+	tester()
+		.tap(&Finder::label(
+			"http.fetch, ok, 20 ms before. Show it in Calls",
+		))
+		.unwrap();
+	assert!(store::peek(|model| model.panel == Panel::Calls
+		&& model.picked.get(&Panel::Calls).map(String::as_str)
+			== Some("call-1")));
+
+	// Clearing hides what's there, and nothing is lost.
+	tester().tap(&Finder::label("Clear calls")).unwrap();
+	let mut cleared = tester();
+	cleared
+		.find(&Finder::text("No calls since you cleared"))
+		.unwrap();
+	assert!(cleared.find_all(&Finder::text("http.fetch")).is_empty());
+	cleared
+		.tap(&Finder::text("Show the 2 cleared calls"))
+		.unwrap();
+	assert!(!tester().find_all(&Finder::text("http.fetch")).is_empty());
+
+	store::panel(Panel::Commits);
+	tester().tap(&Finder::label("Clear commits")).unwrap();
+	tester()
+		.find(&Finder::text("No commits since you cleared"))
+		.unwrap();
+	tester()
+		.find(&Finder::text("Show the cleared commit"))
+		.unwrap();
+}
+
+#[test]
+fn the_theme_cycles_through_the_device_light_and_dark() {
+	load(false);
+	for name in ["Theme: System", "Theme: Light", "Theme: Dark"] {
+		tester().find(&Finder::label(name)).unwrap();
+		store::cycle_appearance();
+	}
+	tester().find(&Finder::label("Theme: System")).unwrap();
 }

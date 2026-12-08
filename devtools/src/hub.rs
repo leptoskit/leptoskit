@@ -577,16 +577,19 @@ mod imp {
 	/// Whether this build can copy to the clipboard.
 	pub const CAN_COPY: bool = true;
 
-	/// Copies text to the clipboard.
-	pub fn copy(text: &str) {
+	/// Copies text to the clipboard, then says `done` only once the
+	/// browser has written it, or why it couldn't.
+	pub fn copy(text: &str, done: String) {
 		let Some(window) = web_sys::window() else {
 			return;
 		};
 		let written = window.navigator().clipboard().write_text(text);
 		spawn_local(async move {
-			if wasm_bindgen_futures::JsFuture::from(written).await.is_err() {
-				store::problem(
-					"The browser didn't let DevTools copy. Click the page, then try again.",
+			if wasm_bindgen_futures::JsFuture::from(written).await.is_ok() {
+				store::say(done);
+			} else {
+				store::say(
+					"Couldn't copy: the browser blocked the clipboard. Select the text and copy it yourself.",
 				);
 			}
 		});
@@ -944,7 +947,7 @@ mod imp {
 	pub const CAN_COPY: bool = false;
 
 	/// Unused: the desktop app offers no Copy.
-	pub fn copy(_text: &str) {}
+	pub fn copy(_text: &str, _done: String) {}
 
 	/// The desktop app follows the system's theme between runs.
 	pub fn save_theme(_theme: &str) {}
@@ -1172,9 +1175,10 @@ mod imp {
 	/// The host test stub copies, so tests see Copy.
 	pub const CAN_COPY: bool = true;
 
-	/// Records copied text.
-	pub fn copy(text: &str) {
+	/// Records copied text, and says so as the browser would.
+	pub fn copy(text: &str, done: String) {
 		COPIED.with_borrow_mut(|copied| copied.push(text.to_owned()));
+		crate::store::say(done);
 	}
 
 	/// No storage on the host test stub.
