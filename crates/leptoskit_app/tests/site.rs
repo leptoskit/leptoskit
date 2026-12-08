@@ -328,7 +328,7 @@ fn the_public_landing_html_offers_documentation_without_account_actions() {
 		"Connect your infrastructure",
 		"billing",
 		"checkout",
-		"LET US HELP YOU LAUNCH",
+		"Let us help you launch",
 		"Contact your service operator",
 	] {
 		assert!(
@@ -345,9 +345,12 @@ fn the_public_landing_html_offers_documentation_without_account_actions() {
 		.split('>')
 		.next()
 		.unwrap();
+	// landing.mjs marks it unavailable until its interactive Wasm replacement
+	// mounts; a `disabled` button would drop out of the tab order, and
+	// focusing it is what starts the load.
 	assert!(
-		demo_button.contains("disabled"),
-		"the static button waits for its interactive Wasm replacement"
+		!demo_button.contains("disabled"),
+		"the static button stays focusable"
 	);
 
 	// The polished page keeps its drawing style, responsive assets, and the

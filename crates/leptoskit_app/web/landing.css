@@ -52,6 +52,9 @@
 }
 
 :root {
+	/* The gap between the columns of the steps, the cards and the section
+	 * introductions above them, so their edges line up down the page. */
+	--columns-gap: 2.25rem;
 	/* Prose a visitor reads (ledes, card and step text) sits between ink and
 	 * quiet: about 8:1 on paper, and still lighter than the headings. */
 	--prose: color-mix(in oklch, var(--ink) 82%, var(--paper));
@@ -213,6 +216,20 @@ a:focus-visible, button:focus-visible {
 	line-height: 1.7;
 	letter-spacing: 0.08em;
 }
+/* Labels are written in sentence case, so a screen reader says words
+ * rather than spelling capitals, and set in capitals here. */
+#hero-eyebrow,
+[id$="-eyebrow"],
+#source-caption,
+#preview-caption,
+#fan-tree-label,
+#ownership-customer-label,
+#ownership-managed-label,
+#map-head-tree,
+#map-head-becomes,
+[id^="feature-"][id$="-icon"] {
+	text-transform: uppercase;
+}
 
 /* Header ------------------------------------------------------------------ */
 
@@ -230,7 +247,8 @@ html {
 	align-items: center;
 	min-height: var(--header-h);
 	padding: 0.75rem var(--gutter);
-	background: color-mix(in srgb, var(--paper) 90%, transparent);
+	/* Nearly opaque: display lettering passing under it would ghost. */
+	background: color-mix(in srgb, var(--paper) 97%, transparent);
 	-webkit-backdrop-filter: blur(8px);
 	backdrop-filter: blur(8px);
 }
@@ -309,6 +327,11 @@ html {
 #nav-lettering:hover,
 #nav-lettering[aria-pressed="true"] {
 	background: color-mix(in srgb, var(--sk-sun) 35%, transparent);
+}
+/* Switched on, it is underlined in ink as well: a wash alone is too faint
+ * to read as a state. */
+#nav-lettering[aria-pressed="true"] {
+	box-shadow: inset 0 -3px 0 var(--ink);
 }
 #nav-github {
 	padding: 0.5rem 0;
@@ -582,10 +605,19 @@ html {
 	font-size: 0.95rem;
 }
 #hero-note > span,
-#hero-note > a,
-#hero-note > a > span {
+#hero-links > a,
+#hero-links > a > span {
 	flex-shrink: 1;
 	min-width: 0;
+}
+#hero-links {
+	flex: 1 1 100%;
+	min-width: 0;
+	display: flex;
+	flex-direction: row;
+	flex-wrap: wrap;
+	gap: 0.5rem 1.5rem;
+	margin-top: 0.35rem;
 }
 #hero-status,
 #hero-compare {
@@ -594,9 +626,11 @@ html {
 	text-underline-offset: 0.3em;
 }
 
-/* One tree in front, every screen fanned behind it. */
+/* One tree in front, every screen fanned behind it. Only its cards take a
+ * tap: the drawing's box overlaps the copy's last links on a phone. */
 #hero-fan {
 	position: relative;
+	pointer-events: none;
 	height: 500px;
 	min-width: 0;
 	font-size: 7px;
@@ -609,6 +643,7 @@ html {
 }
 #fan-cards > a {
 	position: absolute;
+	pointer-events: auto;
 	left: calc(50% - 5.4rem);
 	top: 70px;
 	display: flex;
@@ -1207,6 +1242,14 @@ html {
 	gap: 1.5rem;
 	font-size: 9px;
 }
+/* Unpinned on a tablet or a short laptop, the eight scenes make two even
+ * rows of four, drawn to fit (a scene is about 32em across). */
+@media (min-width: 701px) {
+	#scenes {
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+		font-size: clamp(6px, calc((90vw - 4.5rem) / 130), 9px);
+	}
+}
 #scenes > div {
 	position: relative;
 	display: flex;
@@ -1221,39 +1264,40 @@ html {
 		radial-gradient(var(--sk-dots) 1px, transparent 1.5px) 0 0 / 24px 24px,
 		color-mix(in oklch, var(--tint) var(--tint-amount, 24%), var(--sk-paper));
 }
-/* On the dark paper a strong mix turns every tint to mud; a light one keeps
- * the hue. Mixed in Oklab, a tint keeps its own hue instead of passing
- * through the paper's purple, and sun and coral, which darken to olive and
- * brown, get the lightest touch. */
+/* On the dark paper a mix with the paper turns every tint to mud or to
+ * nothing. Instead each scene takes its tint's hue at one fixed, dark
+ * lightness and a little chroma, so the stage still changes colour as it
+ * turns, at the same quiet level for every platform. A browser without
+ * relative colours gets a light mix, which keeps the hue. */
 @media (prefers-color-scheme: dark) {
 	:root:not([data-theme="light"]) #scenes > div {
-		--tint-amount: 13%;
+		--scene-paper: color-mix(in oklab, var(--tint) 13%, var(--sk-paper));
 		background:
 			radial-gradient(var(--sk-dots) 1px, transparent 1.5px) 0 0 / 24px 24px,
-			color-mix(in oklab, var(--tint) var(--tint-amount), var(--sk-paper));
-	}
-	:root:not([data-theme="light"])
-		#scenes
-		> :is(#scene-web, #scene-linux, #scene-windows) {
-		--tint-amount: 7%;
+			var(--scene-paper);
 	}
 	:root:not([data-theme="light"]) #feature-motion {
 		background-color: color-mix(in oklab, var(--sk-coral) 7%, var(--paper));
 	}
 }
 :root[data-theme="dark"] #scenes > div {
-	--tint-amount: 13%;
+	--scene-paper: color-mix(in oklab, var(--tint) 13%, var(--sk-paper));
 	background:
 		radial-gradient(var(--sk-dots) 1px, transparent 1.5px) 0 0 / 24px 24px,
-		color-mix(in oklab, var(--tint) var(--tint-amount), var(--sk-paper));
-}
-:root[data-theme="dark"]
-	#scenes
-	> :is(#scene-web, #scene-linux, #scene-windows) {
-	--tint-amount: 7%;
+		var(--scene-paper);
 }
 :root[data-theme="dark"] #feature-motion {
 	background-color: color-mix(in oklab, var(--sk-coral) 7%, var(--paper));
+}
+@supports (color: oklch(from red l c h)) {
+	@media (prefers-color-scheme: dark) {
+		:root:not([data-theme="light"]) #scenes > div {
+			--scene-paper: oklch(from var(--tint) 0.3 0.045 h);
+		}
+	}
+	:root[data-theme="dark"] #scenes > div {
+		--scene-paper: oklch(from var(--tint) 0.3 0.045 h);
+	}
 }
 /* Each platform gets a world of its own colour. */
 #scene-web {
@@ -1406,7 +1450,7 @@ html {
 			/* ...and with the screen's height, so its 17 or so lines fit
 			 * the row left under the intro on a short laptop. Drawn mono
 			 * breaks up below 12px, so that is its floor. */
-			font-size: clamp(0.75rem, min(1.4cqi - 2.5px, 2.1svh - 1px), 1.05rem);
+			font-size: clamp(0.75rem, min(1.25cqi - 2.5px, 2.1svh - 1px), 1.05rem);
 			gap: 0.65em 1.7em;
 			padding: 1.6em 1.8em 1.8em;
 		}
@@ -1539,7 +1583,7 @@ html {
 	overflow-x: auto;
 	font: 0.82rem/1.85 var(--code);
 }
-#source-guide, #source-motion, #edit-code {
+#source-guide, #source-motion, #edit-code, #preview-native {
 	align-self: flex-start;
 	color: var(--quiet);
 	font-size: 0.95rem;
@@ -1548,6 +1592,14 @@ html {
 }
 #source-guide {
 	margin-top: auto;
+}
+/* Under the card, it starts where the note's lines do. */
+#preview-native {
+	align-self: center;
+	width: min(340px, 100%);
+}
+#preview-native > span {
+	flex-shrink: 1;
 }
 
 #source-head {
@@ -1628,7 +1680,7 @@ html {
 }
 /* Until the client arrives the button is drawn faded with a pencilled
  * stripe, so a touch reader sees it isn't ready yet. */
-#demo-increment:disabled {
+#demo-increment:is(:disabled, [aria-disabled="true"]) {
 	cursor: progress;
 	background-image: repeating-linear-gradient(
 		-45deg,
@@ -1640,7 +1692,6 @@ html {
 #preview-note {
 	max-width: 340px;
 	margin: 0 auto;
-	text-align: center;
 	color: var(--quiet);
 	font-size: 0.95rem;
 	line-height: 1.6;
@@ -1660,10 +1711,11 @@ html {
 	max-width: 680px;
 	gap: 1.25rem;
 }
+/* The steps sit right above the cards: they share the cards' columns. */
 #workflow-steps {
 	display: grid;
 	grid-template-columns: repeat(3, minmax(0, 1fr));
-	gap: 3rem;
+	gap: 3rem var(--columns-gap);
 }
 [id^="step-0"][id$="-rule"] {
 	height: 9px;
@@ -1697,7 +1749,7 @@ html {
 #capability-grid {
 	display: grid;
 	grid-template-columns: repeat(3, minmax(0, 1fr));
-	gap: 1.75rem;
+	gap: var(--columns-gap);
 }
 [id^="feature-"]:not([id$="-icon"]):not([id$="-link"]) {
 	position: relative;
@@ -1798,6 +1850,10 @@ a#cloud-note {
 /* On a touch screen a link of one line of small text gets a finger-sized
  * target, without moving anything around it. */
 @media (pointer: coarse) {
+	/* Far enough apart that their targets don't overlap. */
+	#hero-links {
+		row-gap: 1.4rem;
+	}
 	#hero-status,
 	#hero-compare,
 	a#cloud-note,
@@ -1805,7 +1861,8 @@ a#cloud-note {
 	#ticker-more,
 	#source-guide,
 	#source-motion,
-	#edit-code {
+	#edit-code,
+	#preview-native {
 		padding-block: 0.6rem;
 		margin-block: -0.6rem;
 	}
@@ -1932,7 +1989,7 @@ noscript {
 		scale: none;
 	}
 	#source-code {
-		font-size: 0.75rem;
+		font-size: 0.8rem;
 	}
 	#capability-grid {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2112,7 +2169,7 @@ noscript {
 		grid-template-columns: minmax(0, 1fr);
 	}
 	#source-code {
-		font-size: 0.75rem;
+		font-size: 0.8rem;
 	}
 	#workflow-steps {
 		grid-template-columns: minmax(0, 1fr);
@@ -2169,37 +2226,56 @@ noscript {
 	#nav-examples {
 		display: none;
 	}
-	/* A phone's top row holds the brand, the theme and "Get started"; the
-	 * lettering choice made in the docs still applies here. */
-	#nav-lettering {
-		display: none;
-	}
-}
-@media (max-width: 25rem) {
+	/* A phone's top row holds the brand, plain lettering, the theme and
+	 * "Get started"; GitHub is in the footer. */
 	#nav-github {
 		display: none;
 	}
-	#brand > span {
-		font-size: 1.45rem;
+	#header-actions {
+		gap: 0.9rem;
 	}
 }
-/* At 320px the brand, the theme button and "Get started" share 288px. */
-@media (max-width: 22rem) {
-	#brand {
-		gap: 0.45rem;
-	}
-	#brand-mark {
-		width: 1.9rem;
-		height: 1.9rem;
-	}
+@media (max-width: 25rem) {
 	#brand > span {
-		font-size: 1.3rem;
+		font-size: 1.35rem;
 	}
 	#header-actions {
 		gap: 0.6rem;
 	}
 	#nav-start {
 		padding-inline: 0.6rem;
+		font-size: 0.8rem;
+	}
+}
+/* Below 336px the mark stands alone (its name is still read out), so the
+ * brand, plain lettering, the theme and "Get started" share 288px. */
+@media (max-width: 21rem) {
+	#brand-mark {
+		width: 1.9rem;
+		height: 1.9rem;
+	}
+	#brand > span {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+	}
+	#nav-start {
+		padding-inline: 0.6rem;
+	}
+}
+
+/* On a phone the drawn mono labels keep 13px, a margin above the 12px
+ * its strokes need. */
+@media (max-width: 700px) {
+	#hero-eyebrow,
+	[id$="-eyebrow"],
+	#source-caption,
+	#preview-caption,
+	#ownership-customer-label,
+	#ownership-managed-label {
+		font-size: 0.8125rem;
 	}
 }
 
@@ -2324,10 +2400,18 @@ noscript {
 	#capabilities-intro,
 	#cloud-intro {
 		display: grid;
-		grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
-		column-gap: 4rem;
+		/* The cards' three columns: the title takes two, the description
+		 * the third, so it starts on the edge of the cards below. */
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		column-gap: var(--columns-gap);
 		align-items: end;
 		max-width: none;
+	}
+	#studio-intro-title,
+	#workflow-intro-title,
+	#capabilities-intro-title,
+	#cloud-intro-title {
+		grid-column: 1 / span 2;
 	}
 	#studio-intro-eyebrow,
 	#workflow-intro-eyebrow,
@@ -2339,7 +2423,7 @@ noscript {
 	#workflow-intro-description,
 	#capabilities-intro-description,
 	#cloud-intro-description {
-		grid-column: 2;
+		grid-column: 3;
 		grid-row: 2;
 		padding-bottom: 0.9rem;
 	}

@@ -16,23 +16,23 @@ leptoskit new water
 cd water && leptoskit dev
 ```
 
-`leptoskit dev` serves the app at `http://127.0.0.1:3000` and opens it in every simulator and desktop shell this machine can run, rebuilding on save. The CLI also answers to `lk` for short. [Installation](guide/01-installation.md) checks your setup with `leptoskit doctor`, and [Creating a project](guide/02-creating.md) walks through what you just made.
+`leptoskit dev` serves the app at `http://127.0.0.1:3000` and opens it in every simulator and desktop shell this machine can run, rebuilding on save. The CLI also answers to `lk` for short. [Installation](guide/01-installation.md) checks your setup with `leptoskit doctor`, and [Creating a project](guide/02-creating.md) walks through what you just made, and the [Overview](overview.md) shows how the pieces fit.
 
 <Cards>
-	<Card title="Overview" href="overview.md">
-		What leptoskit is for, how its pieces fit, the two ways to ship, and over-the-air updates.
-	</Card>
 	<Card title="Build a shared screen" href="guide/07-shared-components.md">
 		Compose screens with uppercase builder components, signals, and built-in Tailwind on every target.
 	</Card>
 	<Card title="Component library" href="components/readme.md">
 		Interact with forms, overlays, navigation, and rich-content components live in your browser.
 	</Card>
+	<Card title="Backend and data" href="guide/06-server-functions.md">
+		Typed server functions, a database with migrations, real-time screens, and sign-in, in the same Rust codebase.
+	</Card>
 	<Card title="MCP and AI agents" href="guide/43-mcp.md">
 		Expose a spec-compliant MCP server from your app, render generative UI, and drive live DevTools.
 	</Card>
-	<Card title="Ship to LeptosKit Cloud" href="guide/41-leptoskit-cloud.md">
-		Launch a full-stack Rust app with Postgres, secrets, domains, and logs straight from `leptoskit.toml`.
+	<Card title="Ship it: Cloud or your own servers" href="overview.md#shipping-your-app">
+		Deploy to servers you own with `lk infra`, or launch on LeptosKit Cloud; both read the same `leptoskit.toml`.
 	</Card>
 	<Card title="Pick your platforms" href="platforms/readme.md">
 		See what every target renders, how native hosts work, and where each platform stands today.

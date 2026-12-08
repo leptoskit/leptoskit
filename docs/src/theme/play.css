@@ -145,6 +145,24 @@
 	background: var(--lk-bg);
 }
 
+/* On a phone a wide app keeps its real size on a taller screen (play.js
+ * lays it out to fit), rather than shrinking to unreadable text. */
+@container (max-width: 35rem) {
+	.lk-play-wide .lk-play-stage {
+		aspect-ratio: 2 / 3 !important;
+		max-height: 70svh;
+	}
+
+	.lk-play-wide .lk-play-skeleton {
+		grid-template-columns: none;
+		grid-template-rows: 2.75rem 38% 1fr 1fr;
+	}
+
+	.lk-play-wide .lk-play-skeleton span:first-child {
+		grid-row: auto;
+	}
+}
+
 .lk-play-frame {
 	position: absolute;
 	top: 0;

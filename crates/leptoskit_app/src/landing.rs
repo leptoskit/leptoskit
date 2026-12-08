@@ -445,7 +445,7 @@ fn hero() -> Element {
 				.child(
 					text(
 						"hero-eyebrow",
-						"A RUST TOOLKIT FOR WEB, MOBILE, DESKTOP AND TERMINAL APPS",
+						"A Rust toolkit for web, mobile, desktop and terminal apps",
 					)
 					.motion(rise(0)),
 				)
@@ -536,16 +536,20 @@ fn hero() -> Element {
 							 iOS, Android and desktop are in active development.",
 							release()
 						)))
-						.child(link(
-							"hero-status",
-							"Where each platform stands →",
-							"/docs/platforms/index.html",
-						))
-						.child(link(
-							"hero-compare",
-							"How it compares with React Native and Flutter →",
-							"/docs/benchmarks.html#leptoskit-react-native-lynx-and-flutter",
-						)),
+						.child(
+							View()
+								.id("hero-links")
+								.child(link(
+									"hero-status",
+									"Where each platform stands →",
+									"/docs/platforms/index.html#each-platforms-maturity",
+								))
+								.child(link(
+									"hero-compare",
+									"Compared with React Native and Flutter →",
+									"/docs/benchmarks.html#leptoskit-react-native-lynx-and-flutter",
+								)),
+						),
 				),
 		)
 		.child(fan())
@@ -585,7 +589,7 @@ fn fan() -> Element {
 						.spring(Spring::BOUNCY)
 						.delay(ms(160)),
 				)
-				.child(text("fan-tree-label", "ONE COMPONENT TREE"))
+				.child(text("fan-tree-label", "One component tree"))
 				.child(text("fan-tree-code", &tree())),
 		)
 }
@@ -662,7 +666,7 @@ fn stage() -> Element {
 			.id("stage")
 			.child(intro(
 				"stage-intro",
-				"01 / ONE TREE, EVERY SCREEN",
+				"01 / One tree, every screen",
 				"Same tree.\nDifferent worlds.",
 				"One component becomes each platform's own widgets: a UIButton on iOS, an \
 				 NSButton on the Mac, a <button> on the web. The code never changes; the \
@@ -694,13 +698,13 @@ fn widget_map() -> Element {
 			.child(
 				View()
 					.id("map-head-code")
-					.child(text("map-head-tree", "ONE RUST TREE").aria_hidden(true)),
+					.child(text("map-head-tree", "One Rust tree").aria_hidden(true)),
 			)
 			.child(
 				View()
 					.id("map-head-platforms")
 					.aria_hidden(true)
-					.child(text("map-head-becomes", "BECOMES, ON"))
+					.child(text("map-head-becomes", "Becomes, on"))
 					.child(swapping("map-head", |platform| platform.name.to_owned())),
 			),
 	);
@@ -828,7 +832,7 @@ fn studio() -> Element {
 		.id("toolkit")
 		.child(intro(
 			"studio-intro",
-			"02 / NOW TRY THE REAL ONE",
+			"02 / Now try the real one",
 			"Not a mock-up.\nThe real thing.",
 			"The card is the real thing: leptoskit's web renderer running the code that comes with it. \
 			 Press its button and three elements answer together.",
@@ -844,19 +848,23 @@ fn studio() -> Element {
 						.id("preview-panel")
 						.child(text(
 							"preview-caption",
-							"A REAL LEPTOSKIT COMPONENT · TRY IT",
+							"A real leptoskit component · try it",
 						))
-						// The static preview waits for the Wasm event handlers.
-						.child(
-							View()
-								.id("live-demo")
-								.child(demo(RwSignal::new(0)).enabled(false)),
-						)
+						// The static preview waits for the Wasm event handlers:
+						// landing.mjs marks its button unavailable, which keeps
+						// it focusable, and focusing it starts the load.
+						.child(View().id("live-demo").child(demo(RwSignal::new(0))))
 						.child(text(
 							"preview-note",
-							"It runs in your browser and changes only local state; its button \
-							 works once the page's WebAssembly has loaded, and needs JavaScript. \
-							 Native builds use the same builders with their platform's widgets.",
+							"It runs in your browser with WebAssembly and changes only local \
+							 state. Native builds draw the same tree with their platform's widgets.",
+						))
+						// The docs' examples switch between the web build and
+						// the same screens rendered as real AppKit views.
+						.child(link(
+							"preview-native",
+							"See the same screens as AppKit views →",
+							"/docs/examples.html",
 						)),
 				)
 				.child(
@@ -865,7 +873,7 @@ fn studio() -> Element {
 						.child(
 							View()
 								.id("source-head")
-								.child(text("source-caption", "ONE RUST COMPONENT")),
+								.child(text("source-caption", "One Rust component")),
 						)
 						// Narrow screens scroll the source sideways, so a
 						// keyboard can reach and scroll it as a named region.
@@ -1021,7 +1029,7 @@ fn workflow() -> Element {
 		.id("workflow")
 		.child(intro(
 			"workflow-intro",
-			"03 / THE WHOLE JOURNEY",
+			"03 / The whole journey",
 			"From a blank file\nto a living app.",
 			"A toolkit for the parts you want to build — and the parts you shouldn't have to \
 			 assemble again.",
@@ -1034,7 +1042,7 @@ fn capabilities() -> Element {
 	for (index, (id, number, title, description, label, href)) in [
 		(
 			"data",
-			"DATABASE",
+			"Database",
 			"Data with a point of view.",
 			"Typed schemas, migrations, row policies, and client-safe projections. Give every \
 			 caller exactly the view they need.",
@@ -1043,7 +1051,7 @@ fn capabilities() -> Element {
 		),
 		(
 			"live",
-			"REAL TIME",
+			"Real time",
 			"A little more alive.",
 			"Typed requests, live queries, and relay-backed services that can stay connected. \
 			 Build collaboration around real application state.",
@@ -1052,7 +1060,7 @@ fn capabilities() -> Element {
 		),
 		(
 			"native",
-			"NATIVE APPS",
+			"Native apps",
 			"Native means native.",
 			"System widgets, runtime plugins, secure storage, and signed updates. A Wasm \
 			 interface inside an installed native host.",
@@ -1061,7 +1069,7 @@ fn capabilities() -> Element {
 		),
 		(
 			"identity",
-			"SIGN-IN",
+			"Sign-in",
 			"Identity, built in.",
 			"Sign-in, passkeys, sessions, and an identity provider. Keep authorization close to \
 			 the data and operations it protects.",
@@ -1070,7 +1078,7 @@ fn capabilities() -> Element {
 		),
 		(
 			"motion",
-			"MOTION",
+			"Motion",
 			"Make it move like yours.",
 			"Springs, entrances, and scroll-driven choreography as typed builders, plus Rive, \
 			 vector graphics, themes, and localization.",
@@ -1079,10 +1087,10 @@ fn capabilities() -> Element {
 		),
 		(
 			"confidence",
-			"AGENTS AND TESTS",
+			"Agents and tests",
 			"Agents can build it. Tests keep it honest.",
-			"Builder code the compiler checks, an MCP server inside your app, and `lk mcp` to \
-			 drive DevTools, devices, and component tests from an agent.",
+			"Builder code the compiler checks, an MCP server inside your app, and `lk mcp` (`lk` is \
+			 short for `leptoskit`) to drive DevTools, devices, and component tests from an agent.",
 			"Connect agents with MCP →",
 			"/docs/guide/43-mcp.html",
 		),
@@ -1108,7 +1116,7 @@ fn capabilities() -> Element {
 		.id("capabilities")
 		.child(intro(
 			"capabilities-intro",
-			"04 / GOOD PIECES, ALREADY CONNECTED",
+			"04 / Good pieces, already connected",
 			"Bring the idea.\nThe rest is here.",
 			"Explore the toolkit, choose the features your app needs, and leave the rest out.",
 		))
@@ -1161,11 +1169,11 @@ fn cloud(mode: Mode) -> Element {
 
 	let (managed_label, note) = match mode {
 		Mode::Public => (
-			"LEPTOSKIT CLOUD",
+			"LeptosKit Cloud",
 			"Not sure which? Compare the two tracks →",
 		),
 		Mode::Hosted => (
-			"LET US HELP YOU LAUNCH",
+			"Let us help you launch",
 			"Hosted access is an operator-enrolled pilot. Contact your service operator for \
 				 availability, pricing, and a reviewed infrastructure quote.",
 		),
@@ -1175,7 +1183,7 @@ fn cloud(mode: Mode) -> Element {
 		.id("cloud")
 		.child(intro(
 			"cloud-intro",
-			"05 / YOUR NEXT PLACE TO LAUNCH",
+			"05 / Your next place to launch",
 			"Your app.\nYour choice of cloud.",
 			description,
 		))
@@ -1186,8 +1194,8 @@ fn cloud(mode: Mode) -> Element {
 					View()
 						.id("ownership-customer")
 						.class("gap-5")
-						.motion(arrive(Pose::new().x(-64.0).rotate(-1.5), 0))
-						.child(text("ownership-customer-label", "BRING YOUR OWN"))
+						.motion(arrive(Pose::new().x(-16.0).y(24.0).rotate(-1.5), 0))
+						.child(text("ownership-customer-label", "Bring your own"))
 						.child(Heading(3, customer_title))
 						.child(prose(customer_body))
 						.child(link(
@@ -1200,7 +1208,7 @@ fn cloud(mode: Mode) -> Element {
 					View()
 						.id("ownership-managed")
 						.class("gap-5")
-						.motion(arrive(Pose::new().x(64.0).rotate(1.5), 1))
+						.motion(arrive(Pose::new().x(16.0).y(24.0).rotate(1.5), 1))
 						.child(text("ownership-managed-label", managed_label))
 						.child(Heading(3, managed_title))
 						.child(prose(managed_body))
@@ -1227,7 +1235,7 @@ fn start() -> Element {
 	View()
 		.id("start")
 		.child(
-			text("start-eyebrow", "WHAT WILL YOU MAKE?")
+			text("start-eyebrow", "What will you make?")
 				.motion(arrive(Pose::new().x(-16.0).clip(Inset::from_left(0.0)), 0)),
 		)
 		.child(

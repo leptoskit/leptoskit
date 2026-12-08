@@ -154,6 +154,18 @@
 		});
 	}
 
+	// Each part of the sidebar opens and closes the same way; only the
+	// reader's part comes open.
+	for (const label of document.querySelectorAll(".lk-sidebar .lk-nav-part")) {
+		const list = label.nextElementSibling;
+		if (!(label instanceof HTMLButtonElement) || !list) continue;
+		label.addEventListener("click", () => {
+			const expanded = label.getAttribute("aria-expanded") === "true";
+			label.setAttribute("aria-expanded", String(!expanded));
+			list.hidden = expanded;
+		});
+	}
+
 	centreInSidebar(sidebar?.querySelector('[aria-current="page"]'));
 
 	// Copy buttons -------------------------------------------------------------
@@ -517,6 +529,16 @@
 			deploy: ["deploying"],
 		};
 
+		// Whole questions readers type, and the pages that answer them first.
+		const ANSWERS = {
+			"get started": ["Installation", "Creating a project"],
+			"getting started": ["Installation", "Creating a project"],
+			"quick start": ["Installation", "Creating a project"],
+			quickstart: ["Installation", "Creating a project"],
+			install: ["Installation"],
+			"new project": ["Creating a project"],
+		};
+
 		/** The best `quality` of `term`, or of a word it stands for.
 		 * @param {string} field @param {string} term */
 		const best = (field, term) =>
@@ -647,6 +669,7 @@
 			// with the term, which beats a match buried in body text. A page's
 			// own entry outranks its sections when the page is what matched,
 			// and experimental entries sink below finished ones.
+			const answers = ANSWERS[query] || [];
 			const scored = [];
 			for (const [position, entry] of entries.entries()) {
 				const page = entry.page.toLowerCase();
@@ -657,6 +680,20 @@
 				// like its heading, and an exact name ranks above any heading.
 				const names = entry.terms || [];
 				const named = names.find((name) => name.toLowerCase() === query);
+				// A page that answers the question comes first, whatever its
+				// words.
+				const answer = !entry.heading && answers.indexOf(entry.page);
+				if (answer !== false && answer >= 0) {
+					scored.push({
+						entry,
+						named,
+						answer: true,
+						score: 1000 - answer,
+						position,
+						length: title.length,
+					});
+					continue;
+				}
 				let score = named ? 10 : 0;
 				for (const term of terms) {
 					const inTitle = Math.max(
@@ -694,11 +731,19 @@
 			);
 
 			// At most three results from one page, so one long chapter can't
-			// fill the list.
+			// fill the list, and one result for a section that sibling pages
+			// share ("What sign-in gets" on every provider's page).
 			const perPage = new Map();
+			const shared = new Set();
 			return scored.filter(({ entry }) => {
 				const count = (perPage.get(entry.page) || 0) + 1;
 				perPage.set(entry.page, count);
+				if (entry.heading) {
+					const folder = entry.url.slice(0, entry.url.lastIndexOf("/"));
+					const key = `${folder}\n${entry.heading}`;
+					if (shared.has(key)) return false;
+					shared.add(key);
+				}
 				return count <= 3;
 			});
 		};
@@ -733,7 +778,7 @@
 				: "";
 			results.innerHTML = note + shown
 				.slice(0, MAX_SEARCH_RESULTS)
-				.map(({ entry, named }) => {
+				.map(({ entry, named, answer }) => {
 					const badge = `<span class="lk-result-badge">${
 						escape(sectionFor(entry.url))
 					}</span>`;
@@ -748,10 +793,15 @@
 							mark(entry.heading, terms)
 						} <span class="lk-result-page">· ${escape(entry.page)}</span>`
 						: `${badge}${mark(entry.page, terms)}`;
+					// Matched by its name, a result's snippet is how its section
+					// starts, not the first table row that mentions the name.
+					const name = (named || entry.heading || entry.page).toLowerCase();
+					const byName = answer ||
+						terms.every((term) => name.includes(term));
 					return `<li role="none"><a role="option" tabindex="-1" href="${root}${
 						escape(entry.url)
 					}"><span class="lk-result-title">${title}</span><span class="lk-result-text">${
-						mark(excerpt(entry.text, terms), terms)
+						mark(excerpt(entry.text, byName ? [] : terms), terms)
 					}</span></a></li>`;
 				})
 				.join("");

@@ -416,7 +416,7 @@
 	--lk-code-bg: var(--sk-paper-2);
 	--lk-code-line: var(--sk-rule);
 	--lk-code-text: var(--sk-ink);
-	--lk-header-bg: color-mix(in srgb, var(--sk-paper) 88%, transparent);
+	--lk-header-bg: color-mix(in srgb, var(--sk-paper) 97%, transparent);
 	--lk-ember: var(--sk-coral);
 	--lk-ember-warm: var(--sk-coral);
 	/* White on the coral reads at only 3.4:1, and 2.4:1 in the dark. */
@@ -441,6 +441,8 @@
 
 .lk-lettering[aria-pressed="true"] {
 	background: color-mix(in srgb, var(--sk-sun) 45%, transparent);
+	/* A wash alone is too faint to read as a state. */
+	box-shadow: inset 0 -3px 0 var(--sk-ink);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -475,7 +477,7 @@
 		--sk-marker-opacity: 0.5;
 		--sk-active-wash: var(--sk-paper-3);
 		--sk-strong-ink: inherit;
-		--sk-strong-band: color-mix(in srgb, var(--sk-sun) 30%, transparent);
+		--sk-strong-band: color-mix(in srgb, var(--sk-sun) 45%, transparent);
 		--sk-strong-from: 50%;
 
 		color-scheme: dark;
@@ -513,7 +515,7 @@
 	--sk-marker-opacity: 0.5;
 	--sk-active-wash: var(--sk-paper-3);
 	--sk-strong-ink: inherit;
-	--sk-strong-band: color-mix(in srgb, var(--sk-sun) 30%, transparent);
+	--sk-strong-band: color-mix(in srgb, var(--sk-sun) 45%, transparent);
 	--sk-strong-from: 50%;
 
 	color-scheme: dark;
@@ -564,7 +566,6 @@ body {
 	font-size: 1.125rem;
 	line-height: 1.65;
 	font-synthesis: none;
-	transition: background-color 0.25s ease, color 0.25s ease;
 }
 
 a {
@@ -831,6 +832,25 @@ kbd {
 	transform-origin: left;
 }
 
+/* A closed part takes less room: the names of the parts read as a list. */
+button.lk-nav-part {
+	margin-top: 0.9rem;
+	border-radius: var(--sk-wobbly-small);
+	font-family: var(--sk-font);
+}
+
+button.lk-nav-part[aria-expanded="true"] {
+	margin-top: 1.8rem;
+}
+
+button.lk-nav-part:hover {
+	background: color-mix(in srgb, var(--sk-sun) 26%, transparent);
+}
+
+button.lk-nav-part svg {
+	color: var(--sk-quiet);
+}
+
 .lk-nav-separator {
 	border-top: 1.5px dashed var(--sk-rule);
 }
@@ -866,11 +886,18 @@ kbd {
 	color: var(--sk-ink);
 }
 
+/* A link is as wide as its words, so the current one's underline follows
+ * them, as every other underline on the site does. */
+.lk-toc a {
+	width: fit-content;
+	max-width: 100%;
+}
+
 .lk-toc a[aria-current="true"]::after {
 	--sk-mask: url("../_leptoskit/generated/underline-2.svg");
 	--sk-ink-tone: var(--sk-coral);
 	left: 0.6rem;
-	right: 15%;
+	right: 0;
 	bottom: -0.15rem;
 	height: 0.7rem;
 }
@@ -938,6 +965,29 @@ kbd {
 	color: var(--sk-coral-text);
 }
 
+/* A title's address is the page's own, and its hidden "#" would stretch the
+ * title's underline past the words. */
+.lk-article h1 > .lk-anchor {
+	display: none;
+}
+
+.lk-article h1 {
+	text-wrap: balance;
+}
+
+/* A touch screen has no hover to reveal a section's "#", so it has none. */
+@media (hover: none) {
+	.lk-anchor {
+		display: none;
+	}
+}
+
+/* In plain lettering the system face has a bold, so emphasis uses it as
+ * well as the band. */
+:root[data-lettering="plain"] .lk-article strong {
+	font-weight: 650;
+}
+
 .lk-article > h1 + p {
 	font-size: 1.22rem;
 }
@@ -973,7 +1023,7 @@ kbd {
 
 /* A callout keeps close to the prose measure. */
 .lk-article > .lk-callout {
-	max-width: 44rem;
+	max-width: 40rem;
 }
 
 /* The sketch face has one style, so emphasis leans by synthesis rather than
@@ -1327,7 +1377,7 @@ kbd {
 .lk-callout-title {
 	position: relative;
 	color: var(--sk-ink) !important;
-	font-size: 1.15rem;
+	font-size: 1.3rem;
 	font-weight: 400;
 	letter-spacing: 0.01em;
 	text-transform: none;
@@ -2025,7 +2075,7 @@ dialog.lk-search {
 	}
 
 	.lk-table:has(th:nth-child(5)) td:not(:has(code)) {
-		min-width: 8rem;
+		min-width: 7rem;
 	}
 }
 
@@ -2108,4 +2158,34 @@ dialog.lk-search {
 .lk-article h1 code,
 .lk-article h1 code:not([data-long], [data-words]) {
 	white-space: normal;
+}
+
+/* Stuck, the contents bar tucks its drawn top edge under the header, whose
+ * own rule becomes the bar's top: one line, and no gap for text to show
+ * through. */
+@media (max-width: 75rem) {
+	.lk-toc-mobile {
+		top: calc(var(--lk-header) - 8px);
+	}
+}
+
+/* Phones: code a size smaller with tighter sides, so a block shows about
+ * 40 columns before it scrolls. */
+@media (max-width: 40rem) {
+	.lk-code pre {
+		padding-inline: 0.85rem;
+		font-size: 0.86rem;
+	}
+}
+
+/* On the dark paper a live example's light screen glares; it is dimmed a
+ * little, as the room's light would. */
+:root[data-theme="dark"] .lk-play .lk-play-stage {
+	filter: brightness(0.88);
+}
+
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) .lk-play .lk-play-stage {
+		filter: brightness(0.88);
+	}
 }

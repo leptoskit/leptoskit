@@ -9,7 +9,7 @@ expression: "page.replace(\"><\", \">\\n<\")"
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Install · Example</title>
 <noscript>
-<style>.lk-search-button,.lk-theme,.lk-lettering,.lk-nav-toggle{display:none}.lk-sidebar ul[hidden]{display:block}</style>
+<style>.lk-search-button,.lk-theme,.lk-lettering,.lk-nav-toggle,.lk-nav-part svg{display:none}.lk-sidebar ul[hidden]{display:block}</style>
 </noscript>
 <meta name="description" content="Install the tool, then read about macOS.">
 <meta name="color-scheme" content="light dark">
@@ -65,6 +65,7 @@ expression: "page.replace(\"><\", \">\\n<\")"
 </a>
 <button type="button" aria-label="Aa, plain lettering" title="Plain lettering" aria-pressed="false" data-lk-lettering="" class="lk-icon-button lk-lettering">
 <span aria-hidden="true">Aa</span>
+<span aria-hidden="true" class="lk-lettering-word">Plain</span>
 </button>
 <button type="button" aria-label="Switch between light and dark" data-lk-theme="" class="lk-icon-button lk-theme">
 <svg class="lk-sun" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
@@ -85,8 +86,11 @@ expression: "page.replace(\"><\", \">\\n<\")"
 <a href="../index.html">Welcome</a>
 </li>
 </ul>
-<p id="lk-part-1" class="lk-nav-part">Guide</p>
-<ul class="lk-nav-list" aria-labelledby="lk-part-1">
+<button type="button" id="lk-part-1" class="lk-nav-part" aria-expanded="true" aria-controls="lk-part-1-list">Guide<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+<path d="M5.5 3.5 10.5 8l-5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
+</button>
+<ul class="lk-nav-list" id="lk-part-1-list" aria-labelledby="lk-part-1">
 <li>
 <div class="lk-nav-row">
 <a href="../guide/install.html" aria-current="page">Install</a>

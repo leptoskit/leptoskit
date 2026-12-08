@@ -17,23 +17,6 @@ The starter comes set up to:
 
 `leptoskit dev` builds the app, starts a server at `http://127.0.0.1:3000`, and rebuilds when you save. Open that address and you get the starter: a home screen with an **Add one** button, a Kit tab of the shared controls, and a Platforms tab. The server renders the page as HTML first, and the browser then takes it over, so the button works. The same screens are what every native app shows: `dev` also opens them in the iOS Simulator, on an Android emulator, and as a desktop app, on every platform this machine can run, and updates them all when you save. It also prints a QR code. The LeptosKit app on a phone, in `examples/dev_client`, scans that code and runs the same guest. [Building and serving](04-building.md#leptoskit-dev) lists what runs where.
 
-For a **web-only** project ready to ship to [LeptosKit Cloud](41-leptoskit-cloud.md) with sign-in and Postgres (skipping the mobile and desktop host directories):
-
-```bash
-leptoskit new notes --web-only --cloud --auth
-```
-
-`--web-only` sets `app.platforms = ["web"]` and omits native runners so builds stay lean. `--cloud` writes a starter `[cloud]` table and defaults `--auth` without `--db` to Postgres instead of SQLite so your local database matches managed cloud Postgres.
-
-For a **marketing site**, **product app**, and **admin console** as separate deployments in one repository:
-
-```bash
-leptoskit new shop --frontends
-leptoskit new shop --frontends landing,app --web-only --cloud --auth
-```
-
-That writes `leptoskit.workspace.toml` and `apps/{landing,app,admin}/` (pass `landing,app,admin` explicitly to name a subset). `--frontends` combines cleanly with `--db`, `--auth`, `--web-only`, and `--cloud` (wiring database and sign-in onto `apps/app`, or the first frontend when `app` is omitted). See [Applications in one workspace](33-workspaces.md#multiple-frontends).
-
 ## What's in the project
 
 ```text
@@ -65,9 +48,32 @@ water/
 
 Most of your work happens in `water_app`. Screens are files under `routes/`; the router plugin regenerates `routes.rs` when you build. The platform folders hold what only that platform needs: its permissions, its startup code, and its native dependencies. Build output goes into `.leptoskit/`, which is ignored by Git.
 
+## Other starters
+
+For a **web-only** project ready to ship to [LeptosKit Cloud](41-leptoskit-cloud.md) with sign-in and Postgres (skipping the mobile and desktop host directories):
+
+```bash
+leptoskit new notes --web-only --cloud --auth
+```
+
+`--web-only` sets `app.platforms = ["web"]` and omits native runners so builds stay lean. `--cloud` writes a starter `[cloud]` table and defaults `--auth` without `--db` to Postgres instead of SQLite so your local database matches managed cloud Postgres.
+
+For a **marketing site**, **product app**, and **admin console** as separate deployments in one repository:
+
+```bash
+leptoskit new shop --frontends
+leptoskit new shop --frontends landing,app --web-only --cloud --auth
+```
+
+That writes `leptoskit.workspace.toml` and `apps/{landing,app,admin}/` (pass `landing,app,admin` explicitly to name a subset). `--frontends` combines cleanly with `--db`, `--auth`, `--web-only`, and `--cloud` (wiring database and sign-in onto `apps/app`, or the first frontend when `app` is omitted). See [Applications in one workspace](33-workspaces.md#multiple-frontends).
+
 ## Make it yours
 
-The starter counter is deliberately plain. Here is a screen that shows what leptoskit is for: one page, drawn by six different toolkits, that tells you which one is drawing it. Replace `water_app/src/routes/index.rs` with:
+The starter counter is deliberately plain. Here is a screen that shows what leptoskit is for: one page, drawn by six different toolkits, that tells you which one is drawing it.
+
+### A water tracker
+
+Replace `water_app/src/routes/index.rs` with:
 
 ```rust
 use leptoskit::prelude::*;
@@ -131,12 +137,16 @@ fn toolkit() -> &'static str {
 }
 ```
 
-Save, and the page reloads with a progress bar that fills as you tap. Here is what each part does:
+Save, and the page reloads: a dark blue screen titled "Water today", a count of glasses, a progress bar that fills an eighth with each tap of **Drink a glass**, and a line naming the toolkit that drew it ("Drawn with the browser" here, "Drawn with AppKit" in the macOS app).
+
+### What each part does
 
 - **`View`, `Text`, and `Button`** are leptoskit's built-in components. In the browser they become HTML elements. In a native app they become that platform's real controls: `Button` is a `UIButton` on iOS, an `NSButton` on macOS, an Android `Button`, a GTK button, or a Win32 `BUTTON`. Nothing runs in a web view.
 - **`.class(...)`** takes Tailwind classes. They are built in: there is no Tailwind install and no CSS build step. In the browser they become CSS; on native, leptoskit's own layout engine applies them, so `items-center`, `gap-6`, and `w-64` lay the screen out the same way everywhere. `with_style` sets a style from a value instead, here the bar's width as a fraction of its track.
 - **`Counter`** is the starter's state, in `water_app/src/services/`. The app entry provides it before the router renders; `Page` reads it from context. `on_press` calls `increment`, and the screen is rebuilt from the new value: the browser re-renders it, and a native app commits only the widgets that changed.
 - **`cfg!(feature = "ios")`** picks a value per platform. The CLI builds your app with one platform feature turned on: `web`, `ios`, `android`, `macos`, `windows`, or `linux`. Use the feature, not `target_os`: native apps run your code as WebAssembly, so `target_os` is the same on every native platform.
+
+### Why builder calls
 
 <!-- {=builderSyntaxPolicy} -->
 

@@ -3,7 +3,8 @@
 // Each frame stays empty until its player comes near the viewport or takes
 // focus, then loads the example's build from `play/<name>/` under the book.
 // The app is laid out at its own size and scaled to the column, so loading it
-// never moves the page. The frame is sandboxed; `play-frame.js` runs inside
+// never moves the page; a column too narrow to show it legibly lays it out
+// narrower instead. The frame is sandboxed; `play-frame.js` runs inside
 // it and reports over `postMessage` when the app starts or fails and whether
 // it can go back, and goes back when the toolbar asks.
 
@@ -35,10 +36,33 @@
 		}, { rootMargin: "300px 0px" })
 		: null;
 
+	// An app shrunk past this would set its text under 10px and its controls
+	// under 24px. A column too narrow for the app's own size at this scale
+	// lays the app out narrower instead, and the app reflows.
+	const MIN_SCALE = 0.8;
+	// Below this column width the reader is on a phone: a wide app keeps its
+	// real size on a taller screen, which play.css's container query draws
+	// (at the same 35rem), so the page never moves when this runs.
+	const PHONE_COLUMN = 560;
+
 	const fit = new ResizeObserver((entries) => {
 		for (const { target } of entries) {
 			const figure = target.closest("[data-lk-play]");
-			const scale = target.clientWidth / Number(figure.dataset.width);
+			const frame = target.querySelector("iframe");
+			const width = Number(figure.dataset.width);
+			const height = Number(figure.dataset.height);
+			const column = target.clientWidth;
+			if (column === 0) continue;
+			const phone = column < PHONE_COLUMN && width > height;
+			const scale = phone
+				? Math.min(1, column / 360)
+				: Math.min(1, Math.max(MIN_SCALE, column / width));
+			const laidWidth = Math.round(column / scale);
+			const laidHeight = phone || laidWidth < width
+				? Math.round(target.clientHeight / scale)
+				: height;
+			frame.width = String(laidWidth);
+			frame.height = String(laidHeight);
 			target.style.setProperty("--lk-play-scale", String(scale));
 		}
 	});

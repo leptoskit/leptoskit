@@ -27,3 +27,6 @@ A design review of the leptoskit website and docs led to these changes in the ge
 - The header's repository link carries `lk-repository`, and the chapter drawer has its own repository link ("Source on GitHub"), shown on narrow phones in place of the header's.
 - The plain lettering toggle's accessible name starts with its visible "Aa", and it has a tooltip.
 - A phone-sized table's header row no longer widens the page.
+- Each sidebar part's name is a disclosure button (`button.lk-nav-part`, `aria-expanded`, `aria-controls`); only the part holding the current page comes open. Without script every part is open.
+- The plain lettering toggle shows the word "Plain" beside "Aa" on wide screens (`.lk-lettering-word`).
+- Search puts the page that answers a question ("get started", "quickstart") first, shows a section that sibling pages share once, and starts a result's snippet at its section's start when the result was found by its name.

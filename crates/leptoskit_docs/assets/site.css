@@ -304,6 +304,24 @@ img {
 	font: 600 0.95rem/1 var(--lk-font-body);
 }
 
+.lk-lettering-word {
+	display: none;
+}
+
+@media (min-width: 64rem) {
+	.lk-lettering {
+		display: inline-flex;
+		gap: 0.35rem;
+		width: auto;
+		padding-inline: 0.6rem;
+	}
+
+	.lk-lettering-word {
+		display: inline;
+		font-size: 0.85em;
+	}
+}
+
 .lk-lettering[aria-pressed="true"] {
 	background: var(--lk-surface-strong);
 	color: var(--lk-heading);
@@ -474,6 +492,29 @@ kbd {
 .lk-nav-draft {
 	color: var(--lk-muted);
 	font-style: italic;
+}
+
+button.lk-nav-part {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem;
+	width: 100%;
+	min-height: 2.25rem;
+	border: 0;
+	border-radius: 0.5rem;
+	background: none;
+	text-align: start;
+	cursor: pointer;
+}
+
+button.lk-nav-part svg {
+	flex: none;
+	transition: transform 0.2s var(--lk-ease);
+}
+
+button.lk-nav-part[aria-expanded="true"] svg {
+	transform: rotate(90deg);
 }
 
 .lk-nav-part {

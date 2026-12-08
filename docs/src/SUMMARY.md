@@ -9,8 +9,6 @@
 - [Creating a project](guide/02-creating.md)
 - [Configuration](guide/03-configuration.md)
 - [Building and serving](guide/04-building.md)
-- [Several targets in one application](guide/34-application-targets.md)
-- [Applications in one workspace](guide/33-workspaces.md)
 - [Examples](examples.md)
 
 # Building UI
@@ -23,17 +21,20 @@
   - [Rich content and data](components/content.md)
 - [File routes](guide/10-file-routes.md)
 - [Forms and validation](guide/19-forms.md)
-- [Accessibility basics](guide/15-accessibility.md)
-- [Accessible widgets](guide/16-accessible-components.md)
-- [Virtualized lists](guide/17-virtualized-lists.md)
 - [Tables](guide/18-tables.md)
+- [Virtualized lists](guide/17-virtualized-lists.md)
 - [Toasts](guide/33-toasts.md)
-- [Animations and transitions](guide/32-animations.md)
-- [Motion and scroll effects](guide/32-motion.md)
-- [Gestures](guide/38-gestures.md)
 - [Images and other assets](guide/36-assets.md)
 - [Fonts](guide/42-fonts.md)
 - [Localization](guide/19-localization.md)
+
+# Interaction and accessibility
+
+- [Accessibility basics](guide/15-accessibility.md)
+- [Accessible widgets](guide/16-accessible-components.md)
+- [Animations and transitions](guide/32-animations.md)
+- [Motion and scroll effects](guide/32-motion.md)
+- [Gestures](guide/38-gestures.md)
 - [Foldable phones](guide/21-foldable-phones.md)
 
 # Media and immersive
@@ -125,7 +126,7 @@
 
 # Platforms
 
-- [Overview](platforms/readme.md)
+- [Platform overview](platforms/readme.md)
 - [Web](platforms/web.md)
 - [iOS](platforms/ios.md)
 - [Android](platforms/android.md)
@@ -146,6 +147,11 @@
 - [Host projects](platforms/host-projects.md)
 - [Runtime plugins](platforms/plugins.md)
   - [Plugin support matrix](platforms/plugin-inventory.md)
+
+# Project structure
+
+- [Several targets in one application](guide/34-application-targets.md)
+- [Applications in one workspace](guide/33-workspaces.md)
 
 # Reference
 

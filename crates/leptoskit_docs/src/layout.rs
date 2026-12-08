@@ -178,8 +178,8 @@ fn head(
 		// nothing moves when the script runs; without a script they would do
 		// nothing, so they hide and every branch of the sidebar opens.
 		.child(html::noscript().raw_html(RawHtml::trusted(
-			"<style>.lk-search-button,.lk-theme,.lk-lettering,.lk-nav-toggle{display:none}\
-			 .lk-sidebar ul[hidden]{display:block}</style>",
+			"<style>.lk-search-button,.lk-theme,.lk-lettering,.lk-nav-toggle,.lk-nav-part \
+			 svg{display:none}.lk-sidebar ul[hidden]{display:block}</style>",
 		)))
 		.child(
 			html::meta()
@@ -341,7 +341,15 @@ fn header(site: &Site, root: &str) -> HtmlElement {
 						.attr("aria-pressed", "false")
 						.attr("data-lk-lettering", "")
 						.class("lk-icon-button lk-lettering")
-						.child(html::span().attr("aria-hidden", "true").text("Aa")),
+						.child(html::span().attr("aria-hidden", "true").text("Aa"))
+						// Shown beside "Aa" where the header has room, so the
+						// choice is found without hovering.
+						.child(
+							html::span()
+								.attr("aria-hidden", "true")
+								.class("lk-lettering-word")
+								.text("Plain"),
+						),
 				)
 				.child(
 					html::button()
@@ -585,54 +593,87 @@ pub(crate) fn not_found(site: &Site, summary: &Summary, root: String) -> String 
 }
 
 /// The chapter list, with the current page marked.
+///
+/// Each part is a disclosure: its label is a button, and its list is open
+/// where the current page is and closed elsewhere as the page arrives, so the
+/// sidebar shows the reader's part and the names of the others, and never
+/// jumps when the script runs. Without a script every part is open.
 fn navigation(summary: &Summary, current: &str, root: &str) -> HtmlNode {
 	let mut groups = Vec::new();
 	let mut chapters = Vec::new();
-	// The id of the part label the next list sits under, which names it.
-	let mut part: Option<String> = None;
+	// Whether the chapters gathered since the last part hold the current page.
+	let mut here = false;
+	// The id and title of the part the next list sits under.
+	let mut part: Option<(String, String)> = None;
 	let mut parts = 0;
 
-	let flush =
-		|chapters: &mut Vec<HtmlElement>, groups: &mut Vec<HtmlNode>, part: &mut Option<String>| {
-			if !chapters.is_empty() {
-				let list = html::ul()
-					.class("lk-nav-list")
-					.children(std::mem::take(chapters));
-				let list = match part.take() {
-					Some(id) => list.attr("aria-labelledby", id),
-					None => list,
-				};
-				groups.push(list.into());
+	let flush = |chapters: &mut Vec<HtmlElement>,
+	             here: &mut bool,
+	             groups: &mut Vec<HtmlNode>,
+	             part: &mut Option<(String, String)>| {
+		let open = std::mem::take(here);
+		let list = (!chapters.is_empty()).then(|| {
+			html::ul()
+				.class("lk-nav-list")
+				.children(std::mem::take(chapters))
+		});
+		match (part.take(), list) {
+			(Some((id, title)), Some(list)) => {
+				let list_id = format!("{id}-list");
+				groups.push(
+					html::button()
+						.attr("type", "button")
+						.id(id.clone())
+						.class("lk-nav-part")
+						.attr("aria-expanded", open.to_string())
+						.attr("aria-controls", list_id.clone())
+						.text(title)
+						.raw_html(RawHtml::trusted(CHEVRON))
+						.into(),
+				);
+				groups.push(
+					list.id(list_id)
+						.attr("aria-labelledby", id)
+						.bool_attr("hidden", !open)
+						.into(),
+				);
 			}
-		};
+			(Some((id, title)), None) => {
+				groups.push(html::p().id(id).class("lk-nav-part").text(title).into());
+			}
+			(None, Some(list)) => groups.push(list.into()),
+			(None, None) => {}
+		}
+	};
 
 	for item in &summary.items {
 		match item {
-			SummaryItem::Chapter(chapter) => chapters.push(nav_chapter(chapter, current, root)),
+			SummaryItem::Chapter(chapter) => {
+				here |= holds(chapter, current);
+				chapters.push(nav_chapter(chapter, current, root));
+			}
 			SummaryItem::Part(title) => {
-				flush(&mut chapters, &mut groups, &mut part);
+				flush(&mut chapters, &mut here, &mut groups, &mut part);
 				parts += 1;
-				let id = format!("lk-part-{parts}");
-				groups.push(
-					html::p()
-						.id(id.clone())
-						.class("lk-nav-part")
-						.text(title)
-						.into(),
-				);
-				part = Some(id);
+				part = Some((format!("lk-part-{parts}"), title.clone()));
 			}
 			SummaryItem::Separator => {
-				flush(&mut chapters, &mut groups, &mut part);
+				flush(&mut chapters, &mut here, &mut groups, &mut part);
 				groups.push(html::hr().class("lk-nav-separator").into());
 			}
 		}
 	}
 
-	flush(&mut chapters, &mut groups, &mut part);
+	flush(&mut chapters, &mut here, &mut groups, &mut part);
 
 	HtmlNode::Fragment(groups)
 }
+
+/// The chevron on a disclosure in the sidebar, which turns as it opens.
+const CHEVRON: &str = "<svg viewBox=\"0 0 16 16\" width=\"12\" height=\"12\" \
+                       aria-hidden=\"true\"><path d=\"M5.5 3.5 10.5 8l-5 4.5\" fill=\"none\" \
+                       stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" \
+                       stroke-linejoin=\"round\"/></svg>";
 
 fn nav_chapter(chapter: &Chapter, current: &str, root: &str) -> HtmlElement {
 	let link = match &chapter.path {
@@ -665,11 +706,7 @@ fn nav_chapter(chapter: &Chapter, current: &str, root: &str) -> HtmlElement {
 		.class("lk-nav-toggle")
 		.attr("aria-expanded", open.to_string())
 		.attr("aria-label", format!("Toggle {}", chapter.title))
-		.raw_html(RawHtml::trusted(
-			"<svg viewBox=\"0 0 16 16\" width=\"12\" height=\"12\" aria-hidden=\"true\"><path d=\"M5.5 \
-			 3.5 10.5 8l-5 4.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" \
-			 stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>",
-		));
+		.raw_html(RawHtml::trusted(CHEVRON));
 
 	html::li()
 		.child(html::div().class("lk-nav-row").child(link).child(toggle))

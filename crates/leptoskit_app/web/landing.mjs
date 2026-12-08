@@ -143,6 +143,27 @@ if (scenes) {
 		if (!row.matches) mark(null);
 		focusable();
 	});
+
+	// On a wider screen the stage turns as the page scrolls past one marker
+	// per platform; the name of the one on stage is marked for assistive
+	// technology too, not only by its underline.
+	const markers = document.querySelectorAll('#tree > [id^="on-"]');
+	const onStage = new IntersectionObserver(
+		(entries) => {
+			if (row.matches) return;
+			for (const entry of entries) {
+				if (!entry.isIntersecting) continue;
+				const target = `#${entry.target.id}`;
+				for (const link of links) {
+					if (link.getAttribute("href") === target) {
+						link.setAttribute("aria-current", "true");
+					} else link.removeAttribute("aria-current");
+				}
+			}
+		},
+		{ rootMargin: "-50% 0px -50% 0px" },
+	);
+	for (const marker of markers) onStage.observe(marker);
 }
 
 // Live example --------------------------------------------------------------
@@ -168,6 +189,23 @@ const afterLoad = (start) => {
 };
 
 if (demo) {
+	// Until the client mounts, the button says it isn't ready but stays in
+	// the tab order: focusing it starts the load. The mount replaces the
+	// card, so a reader focused inside it lands on the new button.
+	document.getElementById("demo-increment")?.setAttribute(
+		"aria-disabled",
+		"true",
+	);
+	let inside = false;
+	document.addEventListener("focusin", (event) => {
+		inside = demo.contains(/** @type {Node} */ (event.target));
+	});
+	const keepFocus = () => {
+		const lost = !document.activeElement ||
+			document.activeElement === document.body;
+		if (inside && lost) document.getElementById("demo-increment")?.focus();
+	};
+
 	afterLoad(() => {
 		if ("IntersectionObserver" in window) {
 			const loader = new IntersectionObserver((entries) => {
@@ -181,7 +219,9 @@ if (demo) {
 			loadDemo().catch(() => {});
 		}
 	});
-	demo.addEventListener("focusin", () => loadDemo().catch(() => {}), {
-		once: true,
-	});
+	demo.addEventListener(
+		"focusin",
+		() => loadDemo().then(keepFocus).catch(() => {}),
+		{ once: true },
+	);
 }
