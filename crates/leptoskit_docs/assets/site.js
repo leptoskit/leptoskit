@@ -56,15 +56,43 @@
 	}
 
 	// Lettering: the drawn face, or the system's plain one for long reading.
-	const letteringButton = document.querySelector("[data-lk-lettering]");
-	if (letteringButton) {
-		const pressed = () =>
-			letteringButton.setAttribute(
+	// A title that wraps is underlined as far as its last line's words
+	// reach; the theme draws the underline from `--lk-title-last`.
+	const title = document.querySelector(".lk-article > h1");
+	const measureTitle = () => {
+		if (!title) return;
+		const range = document.createRange();
+		range.selectNodeContents(title);
+		const rects = [...range.getClientRects()].filter((rect) => rect.width > 0);
+		const bottom = Math.max(...rects.map((rect) => rect.bottom));
+		const last = rects.filter((rect) => bottom - rect.bottom < 4);
+		if (last.length === rects.length) {
+			title.style.removeProperty("--lk-title-last");
+			return;
+		}
+		const left = title.getBoundingClientRect().left;
+		const right = Math.max(...last.map((rect) => rect.right));
+		title.style.setProperty("--lk-title-last", `${Math.ceil(right - left)}px`);
+	};
+	if (title) {
+		new ResizeObserver(measureTitle).observe(title);
+		document.fonts?.ready.then(measureTitle);
+	}
+
+	// The header's "Aa" and the sidebar's "Plain lettering" are one switch.
+	const letteringButtons = document.querySelectorAll("[data-lk-lettering]");
+	const pressed = () => {
+		for (const button of letteringButtons) {
+			button.setAttribute(
 				"aria-pressed",
 				String(html.dataset.lettering === "plain"),
 			);
-		pressed();
-		letteringButton.addEventListener("click", () => {
+		}
+		measureTitle();
+	};
+	pressed();
+	for (const button of letteringButtons) {
+		button.addEventListener("click", () => {
 			if (html.dataset.lettering === "plain") {
 				delete html.dataset.lettering;
 				save("lk-lettering", "drawn");
@@ -393,6 +421,17 @@
 			if (current === shown) return;
 			shown = current;
 			mark(tocLinks.values(), current?.id);
+			// A long chapter's list is taller than its column: it scrolls
+			// itself (never the page) to keep the current entry in view.
+			const active = current && tocLinks.get(current.id);
+			const box = active?.closest(".lk-toc");
+			if (active && box && box.scrollHeight > box.clientHeight) {
+				const link = active.getBoundingClientRect();
+				const frame = box.getBoundingClientRect();
+				if (link.top < frame.top + 40 || link.bottom > frame.bottom - 40) {
+					box.scrollTop += link.top - frame.top - box.clientHeight / 3;
+				}
+			}
 			mark(mobileLinks, current?.id);
 			if (mobileCurrent) {
 				mobileCurrent.textContent = current
@@ -833,6 +872,11 @@
 					event.preventDefault();
 					location.href = link.href;
 				}
+			} else if (event.key === "Escape") {
+				// A search field's Escape would only clear the query; this
+				// closes the dialog in one press, as its "esc" says.
+				event.preventDefault();
+				dialog.close();
 			}
 		});
 		results.addEventListener("pointermove", (event) => {
@@ -860,18 +904,17 @@
 		});
 
 		document.addEventListener("keydown", (event) => {
-			const typing = event.target instanceof HTMLElement &&
-				(event.target.isContentEditable ||
-					/^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName));
 			if (event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey)) {
 				event.preventDefault();
 				if (dialog.open) dialog.close();
 				else open();
-			} else if (event.key === "/" && !typing && !dialog.open) {
-				event.preventDefault();
-				open();
 			}
 		});
+		// The shortcut is ⌘K on Apple devices.
+		if (/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)) {
+			const key = document.querySelector("[data-lk-search-key]");
+			if (key) key.textContent = "⌘K";
+		}
 	}
 
 	// Live reload -------------------------------------------------------------

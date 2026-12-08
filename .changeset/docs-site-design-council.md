@@ -30,3 +30,9 @@ A design review of the leptoskit website and docs led to these changes in the ge
 - Each sidebar part's name is a disclosure button (`button.lk-nav-part`, `aria-expanded`, `aria-controls`); only the part holding the current page comes open. Without script every part is open.
 - The plain lettering toggle shows the word "Plain" beside "Aa" on wide screens (`.lk-lettering-word`).
 - Search puts the page that answers a question ("get started", "quickstart") first, shows a section that sibling pages share once, and starts a result's snippet at its section's start when the result was found by its name.
+- The chapter drawer has its own "Plain lettering" switch (`button.lk-sidebar-lettering`), shown where the header has no room for the word, and the header's and drawer's switches stay in step.
+- The repository link sits inside the chapters' `nav` landmark.
+- Search opens with Ctrl K, or ⌘K on Apple devices (the key hint says which); the bare `/` shortcut is gone. Escape closes search from the field.
+- A home page whose heading names the site takes that heading as its title ("Example docs"), so its tab is told apart from the project's own home page.
+- The "On this page" list scrolls itself to keep the section being read in view.
+- A page title that wraps gets its underline under the last line only (`--lk-title-last`).

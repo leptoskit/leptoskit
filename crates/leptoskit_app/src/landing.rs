@@ -38,6 +38,8 @@ struct Platform {
 	id: &'static str,
 	name: &'static str,
 	toolkit: &'static str,
+	/// Where the platform stands, as the docs' maturity table says.
+	status: &'static str,
 	form: Form,
 	widgets: [&'static str; 4],
 }
@@ -49,6 +51,7 @@ const PLATFORMS: [Platform; 8] = [
 		id: "web",
 		name: "Web",
 		toolkit: "HTML and the DOM",
+		status: "in production",
 		form: Form::Browser,
 		widgets: ["<div>", "<h3>", "<span>", "<button>"],
 	},
@@ -56,6 +59,7 @@ const PLATFORMS: [Platform; 8] = [
 		id: "ios",
 		name: "iOS",
 		toolkit: "UIKit",
+		status: "in development",
 		form: Form::Phone,
 		widgets: ["UIView", "UILabel", "UILabel", "UIButton"],
 	},
@@ -63,6 +67,7 @@ const PLATFORMS: [Platform; 8] = [
 		id: "android",
 		name: "Android",
 		toolkit: "Android views",
+		status: "in development",
 		form: Form::Phone,
 		widgets: ["FrameLayout", "TextView", "TextView", "Button"],
 	},
@@ -70,6 +75,7 @@ const PLATFORMS: [Platform; 8] = [
 		id: "macos",
 		name: "macOS",
 		toolkit: "AppKit",
+		status: "in development",
 		form: Form::Window,
 		widgets: ["NSView", "NSTextField", "NSTextField", "NSButton"],
 	},
@@ -77,6 +83,7 @@ const PLATFORMS: [Platform; 8] = [
 		id: "windows",
 		name: "Windows",
 		toolkit: "Win32",
+		status: "in development",
 		form: Form::Window,
 		widgets: ["child window", "STATIC", "STATIC", "BUTTON"],
 	},
@@ -84,6 +91,7 @@ const PLATFORMS: [Platform; 8] = [
 		id: "linux",
 		name: "Linux",
 		toolkit: "GTK 4",
+		status: "in development",
 		form: Form::Window,
 		widgets: ["GtkWidget", "GtkLabel", "GtkLabel", "GtkButton"],
 	},
@@ -91,6 +99,7 @@ const PLATFORMS: [Platform; 8] = [
 		id: "terminal",
 		name: "Terminal",
 		toolkit: "terminal cells",
+		status: "in development",
 		form: Form::Terminal,
 		widgets: [
 			"a box of cells",
@@ -102,7 +111,8 @@ const PLATFORMS: [Platform; 8] = [
 	Platform {
 		id: "harmonyos",
 		name: "HarmonyOS",
-		toolkit: "ArkUI, experimental",
+		toolkit: "ArkUI",
+		status: "experimental",
 		form: Form::Phone,
 		widgets: ["Stack", "Text", "Text", "Button"],
 	},
@@ -313,7 +323,24 @@ fn prose(content: &str) -> Element {
 /// leaves it, and `↓` moves down the page. Screen readers hear the words.
 fn link(id: &str, label: &str, href: &str) -> Element {
 	let name = label.trim_end_matches(|c: char| c.is_whitespace() || "→↗↓".contains(c));
-	Pressable(name).id(id).href(href).child(Text(label))
+	Pressable(name)
+		.id(id)
+		.href(href)
+		.child(Text(keep_arrow(label)))
+}
+
+/// `label` with its trailing arrow bound to the last word by a no-break
+/// space, so a wrapped link never leaves its arrow alone on a line.
+fn keep_arrow(label: &str) -> String {
+	match label.char_indices().last() {
+		Some((at, arrow)) if "→↗↓".contains(arrow) => {
+			let words = label[..at].trim_end();
+			// The same gap as before, in no-break spaces.
+			let gap = label[words.len()..at].chars().count().max(1);
+			format!("{words}{}{arrow}", "\u{a0}".repeat(gap))
+		}
+		_ => label.to_owned(),
+	}
 }
 
 /// A section's eyebrow, title, and description. Each `\n`-separated line of
@@ -409,7 +436,7 @@ fn header(mode: Mode) -> Element {
 					Button("Aa")
 						.id("nav-lettering")
 						.data("lettering-toggle", "")
-						.accessibility_label("Aa, plain lettering"),
+						.accessibility_label("Aa Plain lettering"),
 				)
 				.child(
 					Button("Theme")
@@ -480,7 +507,7 @@ fn hero() -> Element {
 						.motion(rise(320))
 						.child(link(
 							"hero-primary",
-							"Start building  →",
+							"Get started  →",
 							"/docs/guide/01-installation.html",
 						))
 						.child(link("hero-secondary", "Watch it render  ↓", "#tree")),
@@ -531,9 +558,10 @@ fn hero() -> Element {
 					View()
 						.id("hero-note")
 						.motion(rise(420))
+						// Where each platform stands is on the stage, in each
+						// scene's caption, and in the first link.
 						.child(Text(format!(
-							"Version {} · Open source under the Unlicense · The web is in production; \
-							 iOS, Android and desktop are in active development.",
+							"Version {} · Open source under the Unlicense",
 							release()
 						)))
 						.child(
@@ -758,7 +786,10 @@ fn scenes() -> Element {
 			let device = device("stage", platform, (!first).then_some(index)).aria_hidden(true);
 			let caption = text(
 				&format!("{id}-caption"),
-				&format!("{} · {}", platform.name, platform.toolkit),
+				&format!(
+					"{} · {} · {}",
+					platform.name, platform.toolkit, platform.status
+				),
 			);
 			let scene = View()
 				.id(id.clone())
@@ -1250,7 +1281,7 @@ fn start() -> Element {
 				.motion(arrive(Pose::new().y(28.0), 3))
 				.child(link(
 					"start-primary",
-					"Build your first app  →",
+					"Get started  →",
 					"/docs/guide/01-installation.html",
 				))
 				.child(link("start-source", "Explore the source ↗", REPOSITORY)),

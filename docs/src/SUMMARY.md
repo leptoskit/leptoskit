@@ -14,7 +14,7 @@
 # Building UI
 
 - [Shared components and Tailwind](guide/07-shared-components.md)
-- [Component library](components/readme.md)
+- [Live components](components/readme.md)
   - [Forms and inputs](components/forms.md)
   - [Overlays and feedback](components/overlays.md)
   - [Navigation and layout](components/navigation.md)
@@ -155,7 +155,7 @@
 
 # Reference
 
-- [Component catalog](reference/components.md)
+- [Component API reference](reference/components.md)
 - [The crates](reference/crates.md)
 - [Component macros](reference/view.md)
 - [CSS and Tailwind coverage](reference/css-coverage.md)

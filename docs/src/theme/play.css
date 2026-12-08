@@ -86,6 +86,7 @@
 	min-width: 0;
 	overflow: hidden;
 	padding-inline: 0.25rem;
+	font-size: 0.8125rem;
 	color: var(--lk-muted);
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -148,6 +149,12 @@
 /* On a phone a wide app keeps its real size on a taller screen (play.js
  * lays it out to fit), rather than shrinking to unreadable text. */
 @container (max-width: 35rem) {
+	/* A phone-shaped app fits under the header and the contents bar, so
+	 * its toolbar and its main button are on screen together. */
+	.lk-play:not(.lk-play-wide) .lk-play-stage {
+		max-height: calc(100svh - 10rem);
+	}
+
 	.lk-play-wide .lk-play-stage {
 		aspect-ratio: 2 / 3 !important;
 		max-height: 70svh;

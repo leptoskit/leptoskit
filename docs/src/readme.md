@@ -22,7 +22,7 @@ cd water && leptoskit dev
 	<Card title="Build a shared screen" href="guide/07-shared-components.md">
 		Compose screens with uppercase builder components, signals, and built-in Tailwind on every target.
 	</Card>
-	<Card title="Component library" href="components/readme.md">
+	<Card title="Live components" href="components/readme.md">
 		Interact with forms, overlays, navigation, and rich-content components live in your browser.
 	</Card>
 	<Card title="Backend and data" href="guide/06-server-functions.md">
@@ -60,7 +60,7 @@ pub fn Welcome(name: &str, on_start: impl Fn() + Send + Sync + 'static) -> Eleme
 }
 ```
 
-The same function renders as DOM elements in a browser and as `NSView`s, `UIView`s, Android views, GTK 4 widgets, Win32 controls, terminal cells, or ArkUI components natively. Start with the [shared components guide](guide/07-shared-components.md) and the [component catalog](reference/components.md).
+The same function renders as DOM elements in a browser and as `NSView`s, `UIView`s, Android views, GTK 4 widgets, Win32 controls, terminal cells, or ArkUI components natively. Start with the [shared components guide](guide/07-shared-components.md) and the [component API reference](reference/components.md).
 
 ## See it render
 

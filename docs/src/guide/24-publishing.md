@@ -1,7 +1,5 @@
 # Publishing to the stores
 
-Use [Monosecret](secrets.md) to manage the server and deployment credentials in this guide. New projects resolve their secret manifest automatically during development.
-
 Getting an app into a store is where a release usually loses a day. Every store has its own upload API, its own version rules, its own review form, and pages that can only be filled in by hand. `leptoskit publish` does the uploading, and finishes by telling you exactly what is left in each store's dashboard, with the text to paste.
 
 <!-- {=publishingTwoHalves} -->
@@ -72,7 +70,7 @@ Each run builds what it uploads in release mode, so a stale build is never uploa
 | Solana dApp Store      | `LEPTOSKIT_PUBLISH_SOLANA_API_KEY`: a Publisher Portal API key; `LEPTOSKIT_PUBLISH_SOLANA_KEYPAIR`: the publisher wallet's keypair file, or its JSON; and the signing keystore: `LEPTOSKIT_SOLANA_KEYSTORE` (its absolute path, or the keystore itself in `LEPTOSKIT_SOLANA_KEYSTORE_BASE64`), `LEPTOSKIT_SOLANA_KEYSTORE_PASSWORD`, `LEPTOSKIT_SOLANA_KEY_ALIAS`, `LEPTOSKIT_SOLANA_KEY_PASSWORD` | The Publisher Portal's **Settings**, **API keys** (`publish.solanamobile.com`); a new wallet from `solana-keygen new`, dedicated to publishing; a keystore from `keytool -genkeypair` that is **not** the Google Play one |
 | Meta Horizon Store     | `LEPTOSKIT_PUBLISH_QUEST_APP_SECRET` (or `LEPTOSKIT_PUBLISH_QUEST_TOKEN`), plus the Android upload key (`LEPTOSKIT_ANDROID_KEYSTORE` or `LEPTOSKIT_ANDROID_KEYSTORE_BASE64`, `LEPTOSKIT_ANDROID_KEYSTORE_PASSWORD`, `LEPTOSKIT_ANDROID_KEY_ALIAS`, `LEPTOSKIT_ANDROID_KEY_PASSWORD`)                                                                                                               | The Meta Horizon Developer Dashboard under **Development**, **API** (App Secret) or an Oculus platform utility user token; the Android upload key from `keytool -genkeypair`                                              |
 
-Set them in the environment, or put them in a TOML file outside the project and pass `--credentials <file>`. A file inside the project is refused unless git ignores it. Values are never printed, in output or in errors. (Xcode prints its own command line, which shows the App Store key's ID and issuer ID, but never the key.)
+Set them in the environment, where [Monosecret](secrets.md) can provide them from your keyring or your team's provider, or put them in a TOML file outside the project and pass `--credentials <file>`. A file inside the project is refused unless git ignores it. Values are never printed, in output or in errors. (Xcode prints its own command line, which shows the App Store key's ID and issuer ID, but never the key.)
 
 ## The App Store
 

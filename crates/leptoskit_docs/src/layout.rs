@@ -84,26 +84,34 @@ pub(crate) fn page(page: Page<'_>) -> String {
 					html::div()
 						.class("lk-layout")
 						.child(
-							html::div()
-								.id("lk-sidebar")
-								.class("lk-sidebar")
-								.child(
-									html::nav()
-										.attr("aria-label", "Chapters")
-										.child(navigation(summary, output, &root)),
-								)
-								// On a narrow phone the header has no room for the
-								// repository icon, so the drawer carries the link.
-								.child_opt(site.repository.as_ref().map(|repository| {
-									html::a()
-										.attr("href", repository)
-										.class("lk-sidebar-repository")
-										.text(if repository.contains("github.com") {
-											"Source on GitHub"
-										} else {
-											"Source code"
-										})
-								})),
+							html::div().id("lk-sidebar").class("lk-sidebar").child(
+								html::nav()
+									.attr("aria-label", "Chapters")
+									.child(navigation(summary, output, &root))
+									// On a narrow phone the header has no room for
+									// the repository icon, so the drawer carries the
+									// link.
+									.child_opt(site.repository.as_ref().map(|repository| {
+										html::a()
+											.attr("href", repository)
+											.class("lk-sidebar-repository")
+											.text(if repository.contains("github.com") {
+												"Source on GitHub"
+											} else {
+												"Source code"
+											})
+									}))
+									// Where the header's switch is a bare "Aa", the
+									// sidebar names it in full.
+									.child(
+										html::button()
+											.attr("type", "button")
+											.attr("aria-pressed", "false")
+											.attr("data-lk-lettering", "")
+											.class("lk-sidebar-lettering")
+											.text("Plain lettering"),
+									),
+							),
 						)
 						.child(
 							html::main()
@@ -140,8 +148,15 @@ fn head(
 ) -> HtmlElement {
 	let at = |path: &str| format!("{root}{path}");
 	let is_home = output == "index.html";
-	let document_title = if is_home || title == site.title {
+	// The home page is named by its heading where that heading names the
+	// site, as "leptoskit documentation" does, so its tab or history entry
+	// can be told apart from the project's own home page. Otherwise the
+	// site's title names it.
+	let names_site = title.to_lowercase().contains(&site.title.to_lowercase());
+	let document_title = if title == site.title || (is_home && !names_site) {
 		site.title.clone()
+	} else if is_home {
+		title.to_string()
 	} else {
 		format!("{title} · {}", site.title)
 	};
@@ -178,8 +193,8 @@ fn head(
 		// nothing moves when the script runs; without a script they would do
 		// nothing, so they hide and every branch of the sidebar opens.
 		.child(html::noscript().raw_html(RawHtml::trusted(
-			"<style>.lk-search-button,.lk-theme,.lk-lettering,.lk-nav-toggle,.lk-nav-part \
-			 svg{display:none}.lk-sidebar ul[hidden]{display:block}</style>",
+			"<style>.lk-search-button,.lk-theme,.lk-lettering,.lk-sidebar-lettering,.lk-nav-toggle,\
+			 .lk-nav-part svg{display:none}.lk-sidebar ul[hidden]{display:block}</style>",
 		)))
 		.child(
 			html::meta()
@@ -313,7 +328,7 @@ fn header(site: &Site, root: &str) -> HtmlElement {
 						.attr("type", "button")
 						.attr("data-lk-search-open", "")
 						.attr("aria-label", "Search the docs")
-						.attr("aria-keyshortcuts", "/ Control+K Meta+K")
+						.attr("aria-keyshortcuts", "Control+K Meta+K")
 						.attr("aria-haspopup", "dialog")
 						.class("lk-search-button")
 						.child(
@@ -327,7 +342,15 @@ fn header(site: &Site, root: &str) -> HtmlElement {
 								.class("lk-search-hint")
 								.text("Search"),
 						)
-						.child(html::kbd().attr("aria-hidden", "true").text("/")),
+						// site.js shows "⌘K" on Apple devices. A bare "/" would be
+						// a one-key shortcut no reader could turn off, and would
+						// take Firefox's find-in-page key.
+						.child(
+							html::kbd()
+								.attr("aria-hidden", "true")
+								.attr("data-lk-search-key", "")
+								.text("Ctrl K"),
+						),
 				)
 				.child_opt(repository)
 				// Long reading in a drawn face tires some eyes: this sets the
@@ -336,7 +359,7 @@ fn header(site: &Site, root: &str) -> HtmlElement {
 				.child(
 					html::button()
 						.attr("type", "button")
-						.attr("aria-label", "Aa, plain lettering")
+						.attr("aria-label", "Aa Plain lettering")
 						.attr("title", "Plain lettering")
 						.attr("aria-pressed", "false")
 						.attr("data-lk-lettering", "")

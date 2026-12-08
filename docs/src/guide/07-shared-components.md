@@ -1,6 +1,6 @@
 # Build shared screens with Tailwind
 
-Build your screen from native primitives such as `View`, `Text`, `Image`, `ScrollView`, `Form`, `Select`, and `Pressable`. These Rust functions return the same `Element` type on native and web. Tailwind expresses layouts and visual composition. The [component catalog](../reference/components.md) lists every primitive, composable UI kit builder, and optional layout helper, and the [component library](../components/readme.md) lets you interact with them live.
+Build your screen from native primitives such as `View`, `Text`, `Image`, `ScrollView`, `Form`, `Select`, and `Pressable`. These Rust functions return the same `Element` type on native and web. Tailwind expresses layouts and visual composition. The [component API reference](../reference/components.md) lists every primitive, composable UI kit builder, and optional layout helper, and the [live components](../components/readme.md) let you interact with them live.
 
 ```rust
 use leptoskit::prelude::*;

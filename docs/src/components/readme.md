@@ -1,8 +1,8 @@
-# Component library
+# Live components
 
 Every component in leptoskit is a Rust builder function exported from `leptoskit::prelude` (and `leptoskit::components`) that returns an `Element`. You write a screen once with Tailwind classes; on the web it renders real semantic HTML elements (including server rendering and hydration), and on macOS, iOS, Android, Linux, Windows, the terminal, HarmonyOS (experimental), and Wear OS / watchOS (experimental) it commits native widgets laid out by `leptoskit_yoga`.
 
-Every section below embeds the real WebAssembly build of that studio so you can type, select, toggle, open dialogs, and submit forms directly in the browser.
+Every section below embeds the real WebAssembly build of that studio so you can type, select, toggle, open dialogs, and submit forms directly in the browser. Each builder's full contract is in the [component API reference](../reference/components.md).
 
 <Cards>
 	<Card title="Forms and inputs" href="forms.md">
@@ -36,4 +36,4 @@ The studio below combines the core controls — text fields, switches, checkboxe
 | [Navigation and layout](navigation.md) | `View`, `ScrollView`, `Pressable`, `Link`, `Breadcrumb`, `SegmentedControl`, `Pagination`, `Accordion`, `Avatar`, `StatCard`, `EmptyState`                                                                            | `<nav>`, `<a href target rel>`, `<button>`, semantic landmarks                        | Native containers, scroll views, pressables, external link opener  |
 | [Rich content and data](content.md)    | `Text`, `Heading`, `RichText` (`SanitizedHtml`), `Vector`, `Image`, `Rive`, `Video`, `Camera`, `Scene3d`                                                                                                              | Sanitized HTML fragment, `<h1>`–`<h6>`, inline `<svg>`, `<img>`, `<video>`            | Native text fallback, CoreGraphics/Skia/Cairo paths, native media  |
 
-For the complete contract of every primitive, layout helper, and accessibility guarantee, see the [component catalog](../reference/components.md) and the [shared components guide](../guide/07-shared-components.md).
+For the complete contract of every primitive, layout helper, and accessibility guarantee, see the [component API reference](../reference/components.md) and the [shared components guide](../guide/07-shared-components.md).

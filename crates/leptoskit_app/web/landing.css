@@ -13,12 +13,17 @@
 	unicode-range:
 		U+0020-007E,
 		U+00A0,
+		U+00B0,
+		U+00B2-00B3,
+		U+00B5,
 		U+00B7,
 		U+00D7,
 		U+2013-2014,
 		U+2018-201D,
 		U+2022,
-		U+2026;
+		U+2026,
+		U+202F,
+		U+2212;
 }
 @font-face {
 	font-family: "SkribbleMonoLatin";
@@ -30,6 +35,9 @@
 	unicode-range:
 		U+0020-007E,
 		U+00A0,
+		U+00B0,
+		U+00B2-00B3,
+		U+00B5,
 		U+00B7,
 		U+00D7,
 		U+2013-2014,
@@ -38,6 +46,7 @@
 		U+2022,
 		U+2026,
 		U+2190-2199,
+		U+2212,
 		U+25B6,
 		U+25C0;
 }
@@ -49,6 +58,30 @@
 	font-style: normal;
 	font-display: swap;
 	unicode-range: U+2190-2199;
+}
+/* Until the drawn face arrives, text sets in a plain sans scaled to its
+ * width and line metrics, as in the docs (skribble.css explains the
+ * numbers), so the hero doesn't reflow when it swaps in. */
+@font-face {
+	font-family: "SkribbleFallback";
+	src:
+		local("Arial"),
+		local("Helvetica Neue"),
+		local("Helvetica"),
+		local("Liberation Sans"),
+		local("Noto Sans");
+	size-adjust: 116%;
+	ascent-override: 92.2%;
+	descent-override: 25.3%;
+	line-gap-override: 0%;
+}
+@font-face {
+	font-family: "SkribbleFallbackWide";
+	src: local("DejaVu Sans");
+	size-adjust: 101.6%;
+	ascent-override: 105.2%;
+	descent-override: 28.8%;
+	line-gap-override: 0%;
 }
 
 :root {
@@ -237,6 +270,11 @@ a:focus-visible, button:focus-visible {
 html {
 	scroll-padding-top: calc(var(--header-h) + 1rem);
 }
+/* ...which would also scroll the page whenever a control in the header
+ * takes focus. */
+#header * {
+	scroll-margin-top: calc(-1 * (var(--header-h) + 1rem));
+}
 #header {
 	position: sticky;
 	top: 0;
@@ -323,6 +361,20 @@ html {
 	color: var(--ink);
 	font: 1.1rem/1 var(--body);
 	cursor: pointer;
+}
+/* Where the header has room the switch says what it does, as in the
+ * docs. */
+@media (min-width: 1400px) {
+	#nav-lettering {
+		width: auto;
+		padding-inline: 0.5rem;
+		gap: 0.35rem;
+		grid-auto-flow: column;
+	}
+	#nav-lettering::after {
+		content: "Plain";
+		font-size: 0.85em;
+	}
 }
 #nav-lettering:hover,
 #nav-lettering[aria-pressed="true"] {
@@ -486,13 +538,32 @@ html {
 	line-height: var(--sk-leading-display);
 	max-width: 700px;
 }
+/* On a short laptop screen the title gives up a step, so the command and
+ * both links are in view without scrolling. */
+@media (min-width: 1181px) and (max-height: 940px) {
+	#hero-title {
+		font-size: clamp(3.5rem, 5vw, 4.5rem);
+	}
+}
+/* Short labels and notes break into even lines, not one word left over. */
+#preview-caption,
+#hero-links a,
+#cloud-note,
+#preview-native,
+#hero-note {
+	text-wrap: balance;
+}
 #hero-title > span {
 	width: max-content;
 	max-width: 100%;
 	transform-origin: 0 100%;
 }
-#hero-line-2 {
-	color: var(--ember);
+/* Display lines in coral take a step toward its text shade: the drawing
+ * coral is only 3.2:1 on the light paper. In dark they are the same. */
+#hero-line-2,
+#start-line-2,
+#map-head-swap {
+	color: color-mix(in oklch, var(--sk-coral) 50%, var(--sk-coral-text));
 }
 #hero-underline {
 	width: min(68%, 420px);
@@ -595,7 +666,8 @@ html {
 	}
 }
 #hero-note {
-	max-width: 34rem;
+	/* Wide enough for both links on one line beside a laptop's fan. */
+	max-width: 37rem;
 	display: flex;
 	flex-direction: row;
 	flex-wrap: wrap;
@@ -1225,7 +1297,6 @@ html {
 }
 #map-head-swap {
 	padding-left: 0;
-	color: var(--ember);
 	font-family: var(--display);
 	font-size: 2.4em;
 	line-height: var(--sk-leading-display);
@@ -1264,40 +1335,43 @@ html {
 		radial-gradient(var(--sk-dots) 1px, transparent 1.5px) 0 0 / 24px 24px,
 		color-mix(in oklch, var(--tint) var(--tint-amount, 24%), var(--sk-paper));
 }
-/* On the dark paper a mix with the paper turns every tint to mud or to
- * nothing. Instead each scene takes its tint's hue at one fixed, dark
- * lightness and a little chroma, so the stage still changes colour as it
- * turns, at the same quiet level for every platform. A browser without
- * relative colours gets a light mix, which keeps the hue. */
+/* On the dark paper a tint mixed into the paper turns warm hues to mud.
+ * Instead a dark scene keeps the paper and carries its hue in a soft glow
+ * behind the device and in the dot grid, so the stage still changes colour
+ * as it turns. */
 @media (prefers-color-scheme: dark) {
 	:root:not([data-theme="light"]) #scenes > div {
-		--scene-paper: color-mix(in oklab, var(--tint) 13%, var(--sk-paper));
 		background:
-			radial-gradient(var(--sk-dots) 1px, transparent 1.5px) 0 0 / 24px 24px,
-			var(--scene-paper);
+			radial-gradient(
+				color-mix(in oklch, var(--tint) 45%, transparent) 1px,
+				transparent 1.5px
+			) 0 0 / 24px 24px,
+			radial-gradient(
+			ellipse 75% 65% at 50% 45%,
+			color-mix(in oklch, var(--tint) 24%, transparent),
+			transparent 75%
+		),
+			var(--sk-paper-2);
 	}
 	:root:not([data-theme="light"]) #feature-motion {
-		background-color: color-mix(in oklab, var(--sk-coral) 7%, var(--paper));
+		background-color: color-mix(in oklch, var(--sk-coral) 16%, var(--paper));
 	}
 }
 :root[data-theme="dark"] #scenes > div {
-	--scene-paper: color-mix(in oklab, var(--tint) 13%, var(--sk-paper));
 	background:
-		radial-gradient(var(--sk-dots) 1px, transparent 1.5px) 0 0 / 24px 24px,
-		var(--scene-paper);
+		radial-gradient(
+			color-mix(in oklch, var(--tint) 45%, transparent) 1px,
+			transparent 1.5px
+		) 0 0 / 24px 24px,
+		radial-gradient(
+		ellipse 75% 65% at 50% 45%,
+		color-mix(in oklch, var(--tint) 24%, transparent),
+		transparent 75%
+	),
+		var(--sk-paper-2);
 }
 :root[data-theme="dark"] #feature-motion {
-	background-color: color-mix(in oklab, var(--sk-coral) 7%, var(--paper));
-}
-@supports (color: oklch(from red l c h)) {
-	@media (prefers-color-scheme: dark) {
-		:root:not([data-theme="light"]) #scenes > div {
-			--scene-paper: oklch(from var(--tint) 0.3 0.045 h);
-		}
-	}
-	:root[data-theme="dark"] #scenes > div {
-		--scene-paper: oklch(from var(--tint) 0.3 0.045 h);
-	}
+	background-color: color-mix(in oklch, var(--sk-coral) 16%, var(--paper));
 }
 /* Each platform gets a world of its own colour. */
 #scene-web {
@@ -1334,7 +1408,11 @@ html {
 		no-repeat;
 }
 [id^="scene-"][id$="-caption"] {
-	font-size: 0.72rem;
+	/* The drawn mono's strokes break up below 13px on a tinted tile. */
+	font-size: 0.8125rem;
+	text-align: center;
+	justify-content: center;
+	text-wrap: balance;
 	color: var(--ink);
 }
 [id^="scene-"][id$="-widgets"] {
@@ -1470,7 +1548,7 @@ html {
 			font-size: min(1em, 2.5cqh);
 		}
 		[id^="scene-"][id$="-caption"] {
-			font-size: 0.78rem;
+			font-size: 0.8125rem;
 		}
 		/* The map says it; the captions' widget lists stay for screen
 		 * readers, which read every scene in order. */
@@ -1895,9 +1973,6 @@ a#cloud-note {
 	overflow: clip;
 	padding: 0 0.15em var(--sk-descender-room);
 }
-#start-line-2 {
-	color: var(--ember);
-}
 #start-actions {
 	justify-content: center;
 }
@@ -2206,7 +2281,8 @@ noscript {
 	}
 }
 @media (prefers-reduced-motion: reduce) {
-	html {
+	html,
+	html:focus-within {
 		scroll-behavior: auto;
 	}
 	#fan-cards > a,

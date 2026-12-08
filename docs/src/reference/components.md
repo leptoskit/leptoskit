@@ -1,8 +1,8 @@
-# Component catalog
+# Component API reference
 
 leptoskit's primary components are native primitive builders exported by `leptoskit::components` and `leptoskit::prelude`. Each returns an `Element` and understands Tailwind. `View`, `Text`, `Image`, `ScrollView`, editable inputs, buttons, and native controls provide the building blocks for shared screens.
 
-The primary API exports native primitive builders (including forms, pickers, overlays, media, and optional `Rive`, `Video`, and `Camera`), ready-to-use composable UI kit builders (`Callout`, `Avatar`, `Skeleton`, `Breadcrumb`, `Pagination`, `SegmentedControl`, `Accordion`, `Tooltip`, `AlertDialog`, `Sheet`, `EmptyState`, `StatCard`, `Link`, `Toast`), and 31 optional layout helpers under `leptoskit::components::helpers`. Try every family live in the [Component Library](../components/readme.md).
+The primary API exports native primitive builders (including forms, pickers, overlays, media, and optional `Rive`, `Video`, and `Camera`), ready-to-use composable UI kit builders (`Callout`, `Avatar`, `Skeleton`, `Breadcrumb`, `Pagination`, `SegmentedControl`, `Accordion`, `Tooltip`, `AlertDialog`, `Sheet`, `EmptyState`, `StatCard`, `Link`, `Toast`), and 31 optional layout helpers under `leptoskit::components::helpers`. Try every family in the [live components](../components/readme.md).
 
 `View()` is a column container, `Text(content)` displays inherited system-font text, `RichText(html)` (`SanitizedHtml`) renders sanitized HTML on the web and clean plain text natively, `Image(source)` displays a host-resolvable image, `Vector(view_box)` draws filled and stroked paths, and `ScrollView()` contains scrolling children. The sections below list the form, control, UI kit, and overlay builders.
 

@@ -53,7 +53,7 @@ Every form control is available directly as a leptoskit builder in `leptoskit::p
 - **`HiddenInput(name, value)`** emits `<input type="hidden">` on the web and takes zero layout space natively.
 - **`Select()`**, **`NumberInput()`**, **`DatePicker()`**, **`TimePicker()`**, **`DateTimePicker()`**, **`FileInput()`**, **`ColorPicker()`**, **`TextInput()`**, **`PasswordInput()`**, **`TextArea()`**, **`Checkbox(checked).indeterminate(...)`**, **`Radio(group, checked)`**, and **`Button(label).submit()`** emit semantic HTML elements with `.name(...)`, `.required(true)`, `.pattern(...)`, `.min(...)`, `.max(...)`, `.step(...)`, `.accept(...)`, and `.multiple(true)` attributes so server-rendered pages progressively enhance before Wasm hydrates.
 
-Try every form control live in the [Forms and inputs component library](../components/forms.md).
+Try every form control live in the [live Forms and inputs components](../components/forms.md).
 
 ## What comes next
 

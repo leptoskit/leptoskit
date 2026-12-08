@@ -406,6 +406,12 @@ kbd {
 
 /* Layout ----------------------------------------------------------------- */
 
+/* The page's scroll padding keeps a heading clear of the sticky header;
+ * it would also scroll the page whenever a header control takes focus. */
+.lk-header * {
+	scroll-margin-top: calc(-1 * (var(--lk-header) + 1.5rem));
+}
+
 .lk-layout {
 	display: grid;
 	grid-template-columns: var(--lk-sidebar) minmax(0, 1fr) var(--lk-toc);

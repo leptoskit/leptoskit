@@ -51,6 +51,7 @@
 			const frame = target.querySelector("iframe");
 			const width = Number(figure.dataset.width);
 			const height = Number(figure.dataset.height);
+			if (!(width > 0 && height > 0)) continue;
 			const column = target.clientWidth;
 			if (column === 0) continue;
 			const phone = column < PHONE_COLUMN && width > height;
@@ -58,9 +59,9 @@
 				? Math.min(1, column / 360)
 				: Math.min(1, Math.max(MIN_SCALE, column / width));
 			const laidWidth = Math.round(column / scale);
-			const laidHeight = phone || laidWidth < width
-				? Math.round(target.clientHeight / scale)
-				: height;
+			// The stage's height is CSS's to choose (a phone caps it), and
+			// the app fills it.
+			const laidHeight = Math.round(target.clientHeight / scale);
 			frame.width = String(laidWidth);
 			frame.height = String(laidHeight);
 			target.style.setProperty("--lk-play-scale", String(scale));

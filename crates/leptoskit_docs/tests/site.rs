@@ -344,8 +344,8 @@ fn links_between_pages_relative_to_each_page() {
 	);
 	assert!(home.contains("href=\"reference.html#options\""), "{home}");
 	assert!(
-		home.contains("<title>Example</title>"),
-		"the home page is titled by the site"
+		home.contains("<title>Example docs</title>"),
+		"the home page is titled by its heading, which names the site"
 	);
 	assert!(home.contains("<link rel=\"canonical\" href=\"https://example.github.io/project/\">"));
 	assert!(

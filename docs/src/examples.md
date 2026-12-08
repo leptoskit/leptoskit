@@ -17,11 +17,11 @@ Switch a player to **AppKit** to see that screen drawn natively instead: real Ap
 
 ## Component studios
 
-The studios hold every built-in control, grouped as the [component library](components/readme.md) is.
+The studios hold every built-in control, grouped as the [live components](components/readme.md) are.
 
 <Gallery>
 	<Play app="gallery" start="?screen=components" title="Component studio" description="The component studio with native input controls, a layered composition, a custom purple button, and a scrolling preview list." width="1200" height="800" native="https://f002.backblazeb2.com/file/leptoskit/docs/component-studio.png">Shared builders compose real native controls, typed layouts, clipping, decorative labels, and an eager scrolling list. The custom pressable supports keyboard and accessibility activation. Drag the slider, or tick a box.</Play>
-	<Play app="gallery" start="?screen=forms" title="Forms studio" description="The Forms and Inputs studio with a native Form, TextInput, PasswordInput, grouped Select, NumberInput, DatePicker, TimePicker, ColorPicker, FileInput, tri-state Checkboxes, Radio group, and submit Button." width="1200" height="800">Native HTML form elements on the web and native controls everywhere else. Enter a project name and press **Save project** — or explore the [Forms component library](components/forms.md).</Play>
+	<Play app="gallery" start="?screen=forms" title="Forms studio" description="The Forms and Inputs studio with a native Form, TextInput, PasswordInput, grouped Select, NumberInput, DatePicker, TimePicker, ColorPicker, FileInput, tri-state Checkboxes, Radio group, and submit Button." width="1200" height="800">Native HTML form elements on the web and native controls everywhere else. Enter a project name and press **Save project** — or explore the [live Forms components](components/forms.md).</Play>
 	<Play app="gallery" start="?screen=overlays" title="Overlays studio" description="The Overlays and Feedback studio with interactive AlertDialog, Sheet, Tooltip, four Callout tones, Status banner, ActivityIndicator, LinearProgressIndicator, and Skeleton placeholders." width="1200" height="800">Top-layer dialogs, slide-over sheets, anchored tooltips, callouts, and loading feedback. Press **Open AlertDialog** or see [Overlays and feedback](components/overlays.md).</Play>
 	<Play app="gallery" start="?screen=navigation" title="Navigation studio" description="The Navigation and Layout studio with StatCards, Breadcrumb trail, SegmentedControl, Pagination, Avatar sizes, external Link, Accordion FAQ, and EmptyState." width="1200" height="800">Accessible navigation, disclosure, and summary components built from shared primitives. Switch the billing interval or see [Navigation and layout](components/navigation.md).</Play>
 	<Play app="gallery" start="?screen=content" title="Rich content studio" description="The Rich Content and Data studio with a Vector icon, sanitized RichText HTML fragment, Heading typography scale, and accessible Component Coverage Matrix table." width="1200" height="800">Sanitized HTML on the web with plain-text extraction on native and terminal, vectors, and accessible tables. Press **Test interaction** or see [Rich content and data](components/content.md).</Play>
@@ -88,7 +88,7 @@ Every example lives in the leptoskit repository, most under `examples/`:
 
 ### What plays here
 
-The gallery (including all four [Component Library](components/readme.md) studios), Observatory, Postcard, and Field play on this page, as the same web build `leptoskit build --platform web` makes. The others run elsewhere:
+The gallery (including all four [live components](components/readme.md) studios), Observatory, Postcard, and Field play on this page, as the same web build `leptoskit build --platform web` makes. The others run elsewhere:
 
 - `huddle`, `commonplace`, `analytics`, and `admin_demo` run their own servers (for live queries, sign-in, extensions, services, or admin APIs), and a static page has none.
 - `harbor` reads its board through server functions, and it has no browser client: it prints what a screen reader would read.

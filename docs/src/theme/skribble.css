@@ -6,7 +6,7 @@
 
 /* Lettering ---------------------------------------------------------------- */
 
-/* Each face is split in two: a Latin subset (25 KB sketch, 14 KB mono) and
+/* Each face is split in two: a Latin subset (26 KB sketch, 15 KB mono) and
  * the rest of the full font. The unicode-range lists are the exact character
  * maps of the files (generated with fontTools; the full face lists only what
  * its subset lacks), so a page fetches a full font only when it uses a
@@ -19,7 +19,10 @@
 	font-style: normal;
 	font-display: swap;
 	unicode-range:
-		U+00A1-00B6,
+		U+00A1-00AF,
+		U+00B1,
+		U+00B4,
+		U+00B6,
 		U+00B8-00D6,
 		U+00D8-0377,
 		U+037A-037F,
@@ -55,7 +58,8 @@
 		U+2015-2017,
 		U+201E-2021,
 		U+2023-2025,
-		U+2027-2064,
+		U+2027-202E,
+		U+2030-2064,
 		U+2066-2071,
 		U+2074-208E,
 		U+2090-209C,
@@ -64,7 +68,6 @@
 		U+2100-215F,
 		U+2183-2184,
 		U+2189,
-		U+2212,
 		U+25CC,
 		U+2C60-2C7F,
 		U+2DE0-2E5D,
@@ -98,12 +101,17 @@
 	unicode-range:
 		U+0020-007E,
 		U+00A0,
+		U+00B0,
+		U+00B2-00B3,
+		U+00B5,
 		U+00B7,
 		U+00D7,
 		U+2013-2014,
 		U+2018-201D,
 		U+2022,
-		U+2026;
+		U+2026,
+		U+202F,
+		U+2212;
 }
 
 @font-face {
@@ -114,7 +122,10 @@
 	font-style: normal;
 	font-display: swap;
 	unicode-range:
-		U+00A1-00B6,
+		U+00A1-00AF,
+		U+00B1,
+		U+00B4,
+		U+00B6,
 		U+00B8-00D6,
 		U+00D8-017E,
 		U+018F,
@@ -213,7 +224,7 @@
 		U+2202,
 		U+2205-2206,
 		U+220F,
-		U+2211-2212,
+		U+2211,
 		U+2215,
 		U+2219-221A,
 		U+221E,
@@ -249,6 +260,9 @@
 	unicode-range:
 		U+0020-007E,
 		U+00A0,
+		U+00B0,
+		U+00B2-00B3,
+		U+00B5,
 		U+00B7,
 		U+00D7,
 		U+2013-2014,
@@ -257,6 +271,7 @@
 		U+2022,
 		U+2026,
 		U+2190-2199,
+		U+2212,
 		U+25B6,
 		U+25C0;
 }
@@ -285,10 +300,11 @@
 }
 
 /* Until the drawn face arrives, text sets in a plain sans scaled to the
- * sketch face's width and line metrics, so lines don't reflow when it swaps
- * in. Its ascenders reach 0.77em and descenders 0.26em, and its average
- * character is about 16% wider than Arial's; the overrides divide those
- * metrics by the size adjustment. */
+ * sketch face's width and line metrics, so lines don't reflow or move when
+ * it swaps in. Its line metrics (hhea and typo, which it uses) are an ascent
+ * of 1.069em and a descent of 0.293em, and its average character is about
+ * 16% wider than Arial's; the overrides divide those metrics by the size
+ * adjustment. */
 @font-face {
 	font-family: "SkribbleFallback";
 	src:
@@ -298,8 +314,8 @@
 		local("Liberation Sans"),
 		local("Noto Sans");
 	size-adjust: 116%;
-	ascent-override: 66.5%;
-	descent-override: 22.5%;
+	ascent-override: 92.2%;
+	descent-override: 25.3%;
 	line-gap-override: 0%;
 }
 
@@ -309,8 +325,8 @@
 	font-family: "SkribbleFallbackWide";
 	src: local("DejaVu Sans");
 	size-adjust: 101.6%;
-	ascent-override: 75.8%;
-	descent-override: 25.6%;
+	ascent-override: 105.2%;
+	descent-override: 28.8%;
 	line-gap-override: 0%;
 }
 
@@ -834,6 +850,7 @@ kbd {
 
 /* A closed part takes less room: the names of the parts read as a list. */
 button.lk-nav-part {
+	transform: rotate(-0.6deg);
 	margin-top: 0.9rem;
 	border-radius: var(--sk-wobbly-small);
 	font-family: var(--sk-font);
@@ -963,6 +980,21 @@ button.lk-nav-part svg {
 
 .lk-anchor {
 	color: var(--sk-coral-text);
+}
+
+/* The docs home's big mark is the header's mark: the same gradients, and no
+ * dashed slot, which reads as a smudge at this size. */
+.lk-box-tall,
+.lk-box-square {
+	background: linear-gradient(170deg, #ff7a45, #e5304f);
+}
+
+.lk-box-ota {
+	background: linear-gradient(135deg, #5ef2c2, #14bf9b);
+}
+
+.lk-box-slot {
+	border: 0;
 }
 
 /* A title's address is the page's own, and its hidden "#" would stretch the
@@ -1167,6 +1199,7 @@ kbd {
 
 .lk-code-lang {
 	color: var(--sk-quiet);
+	font-size: 0.8125rem;
 }
 
 .lk-code-title {
@@ -1591,6 +1624,19 @@ a.lk-card .lk-card-title::after {
 	border-top: 0;
 }
 
+/* A crumb that leads somewhere is underlined at rest, faintly, so it reads
+ * apart from a part's plain name beside it; on hover it takes the coral. */
+.lk-breadcrumb a {
+	text-decoration: underline wavy
+		color-mix(in srgb, var(--sk-quiet) 45%, transparent) 1px;
+	text-underline-offset: 0.3em;
+}
+
+.lk-breadcrumb a:hover {
+	color: var(--sk-ink);
+	text-decoration-color: var(--sk-coral);
+}
+
 .lk-edit {
 	position: relative;
 	min-height: 1.5rem;
@@ -1777,19 +1823,22 @@ dialog.lk-search {
 	color: var(--sk-on-accent);
 }
 
+/* On the dark dialog a solid sun block glares: a wash, and the text's own
+ * colour. */
 @media (prefers-color-scheme: dark) {
 	:root:not([data-theme="light"]) .lk-search-results mark {
-		background: var(--sk-sun);
-		color: var(--sk-on-accent);
+		background: color-mix(in srgb, var(--sk-sun) 35%, transparent);
+		color: inherit;
 	}
 }
 
 :root[data-theme="dark"] .lk-search-results mark {
-	background: var(--sk-sun);
-	color: var(--sk-on-accent);
+	background: color-mix(in srgb, var(--sk-sun) 35%, transparent);
+	color: inherit;
 }
 
 .lk-result-badge {
+	font-size: 0.8125rem;
 	border-radius: var(--sk-wobbly-small);
 	background: var(--sk-paper-2);
 	color: var(--sk-coral-text);
@@ -1868,10 +1917,6 @@ dialog.lk-search {
 .lk-nav-toggle:hover {
 	background: color-mix(in srgb, var(--sk-sun) 26%, transparent);
 	color: var(--sk-ink);
-}
-
-.lk-copy-md {
-	text-decoration: none;
 }
 
 /* Touch screens: each chapter in the drawer, and each branch toggle, is a
@@ -2047,23 +2092,23 @@ dialog.lk-search {
  * anywhere rather than running off it. The words of a command still stay
  * whole. */
 @media (max-width: 40rem) {
-	.lk-article .lk-table td code,
+	.lk-article .lk-table td :is(code, a),
 	.lk-article :is(li, p) > code[data-long] {
 		white-space: normal;
 		overflow-wrap: anywhere;
 	}
 }
 
-/* Five columns share the prose column: a smaller size and tighter cells let
- * them fit, and a column of plain words never narrows to a word a line. */
+/* Five columns share the prose column: a size smaller and tighter cells
+ * help them fit, but the names in them stay 13px and up; a table still too
+ * wide scrolls inside its frame. */
 @media (min-width: 40.01rem) {
 	.lk-table:has(th:nth-child(5)) table {
-		font-size: 0.88rem;
+		font-size: 0.92rem;
 	}
 
-	/* The drawn mono needs 12px; the headings sit close to the cells. */
 	.lk-table:has(th:nth-child(5)) td code {
-		font-size: 0.78rem;
+		font-size: 0.84rem;
 	}
 
 	.lk-table:has(th:nth-child(5)) th {
@@ -2072,10 +2117,6 @@ dialog.lk-search {
 
 	.lk-table:has(th:nth-child(5)) :is(th, td) {
 		padding-inline: 0.5rem;
-	}
-
-	.lk-table:has(th:nth-child(5)) td:not(:has(code)) {
-		min-width: 7rem;
 	}
 }
 
@@ -2187,5 +2228,65 @@ dialog.lk-search {
 @media (prefers-color-scheme: dark) {
 	:root:not([data-theme="light"]) .lk-play .lk-play-stage {
 		filter: brightness(0.88);
+	}
+}
+
+/* Plain lettering sets narrower letters than the drawn face, so its lines
+ * would run past 75 characters at the drawn face's measure. */
+:root[data-lettering="plain"] .lk-article > :is(p, ul, ol, dl, blockquote) {
+	max-width: 37rem;
+}
+
+/* The ruled margin keeps clear of the prose on both sides. */
+@media (min-width: 54.01rem) {
+	.lk-layout {
+		column-gap: 4rem;
+	}
+
+	.lk-main::before {
+		left: -2.2rem;
+	}
+}
+
+/* A title that wraps is underlined as far as its last line's words reach
+ * (site.js measures them), not across the whole column. */
+.lk-article h1[style*="--lk-title-last"]::after {
+	right: auto;
+	width: calc(var(--lk-title-last) + 1rem);
+}
+
+/* Where the header's switch is a bare "Aa", the sidebar names it in full,
+ * with a drawn box that is filled while it is on. */
+.lk-sidebar-lettering {
+	display: none;
+}
+
+@media (max-width: 63.99rem) {
+	.lk-sidebar-lettering {
+		display: flex;
+		align-items: center;
+		gap: 0.6rem;
+		min-height: 2.5rem;
+		margin: 1.25rem 0.75rem 0;
+		padding: 0;
+		border: 0;
+		background: none;
+		color: var(--sk-ink);
+		font: inherit;
+		cursor: pointer;
+	}
+
+	.lk-sidebar-lettering::before {
+		content: "";
+		flex: none;
+		width: 1.05rem;
+		height: 1.05rem;
+		border: 2px solid currentColor;
+		border-radius: 3px 5px 3px 4px;
+	}
+
+	.lk-sidebar-lettering[aria-pressed="true"]::before {
+		background: var(--sk-coral);
+		box-shadow: inset 0 0 0 2px var(--sk-paper);
 	}
 }
