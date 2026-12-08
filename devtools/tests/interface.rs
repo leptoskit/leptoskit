@@ -2,6 +2,7 @@
 //! the classes the toolkit supports, and its controls send the commands the
 //! hub expects.
 
+use leptoskit::native::KeyPress;
 use leptoskit_devtools_protocol::CallRecord;
 use leptoskit_devtools_protocol::CallStatus;
 use leptoskit_devtools_protocol::Capability;
@@ -468,10 +469,20 @@ fn styles_list_declarations_and_inactive_classes() {
 #[test]
 fn the_route_panel_navigates() {
 	load(false);
+	store::update(|model| {
+		let web = model.sessions.get_mut(&SessionId::new("web")).unwrap();
+		web.view.route = Some("/settings/profile".into());
+	});
 	store::show(&ios());
 	store::panel(Panel::Route);
 	let mut tester = tester();
 	tester.find(&Finder::text("/projects")).unwrap();
+	// The web session is somewhere else, and says so.
+	tester
+		.find(&Finder::label(
+			"Show on web: /settings/profile, differs from here",
+		))
+		.unwrap();
 	tester
 		.enter_text(&Finder::label("Go to route"), "/settings")
 		.unwrap();
@@ -493,12 +504,14 @@ fn queries_refetch_invalidate_and_take_new_data() {
 	store::show(&ios());
 	store::panel(Panel::Queries);
 	let mut tester = tester();
-	// The toolbar counts the status; the row and the details name it, and
-	// so does the web session's row under "On other platforms".
+	// The toolbar counts the status; the row and the details name it. The
+	// web session holds the same value, so "On other platforms" says so in
+	// one line instead of repeating the status.
 	assert_eq!(tester.find_all(&Finder::text("1 success")).len(), 1);
-	assert_eq!(tester.find_all(&Finder::text("success")).len(), 3);
+	assert_eq!(tester.find_all(&Finder::text("success")).len(), 2);
+	tester.find(&Finder::text("Same on")).unwrap();
 	tester
-		.find(&Finder::label("Show on web: success, same as here"))
+		.find(&Finder::label("Show on web: same as here"))
 		.unwrap();
 	tester.tap(&Finder::label("Refetch projects")).unwrap();
 	tester.tap(&Finder::label("Invalidate projects")).unwrap();
@@ -605,22 +618,67 @@ fn named_state_is_edited_unless_truncated() {
 }
 
 #[test]
+fn ctrl_brackets_step_through_the_views_from_a_row() {
+	load(false);
+	store::show(&ios());
+	store::panel(Panel::Queries);
+	let mut tester = tester();
+	let row = Finder::label("projects, success, Vec<Project>, 1 item · { id, title }");
+	tester.press_key(&row, KeyPress::new("]").ctrl()).unwrap();
+	assert_eq!(store::peek(|model| model.panel), Panel::Mutations);
+	let mut tester = self::tester();
+	tester
+		.press_key(&Finder::label("Mutations 1"), KeyPress::new("[").ctrl())
+		.unwrap();
+	tester
+		.press_key(&Finder::label("Queries 2"), KeyPress::new("[").ctrl())
+		.unwrap();
+	assert_eq!(store::peek(|model| model.panel), Panel::Route);
+	// Stepping back from the first view wraps round to the last.
+	store::panel(Panel::Styles);
+	let mut tester = self::tester();
+	tester
+		.press_key(&Finder::label("Search the tree"), KeyPress::new("[").ctrl())
+		.unwrap();
+	assert_eq!(store::peek(|model| model.panel), Panel::Commits);
+}
+
+#[test]
 fn a_session_without_data_panels_says_so() {
 	load(false);
+	// The web session's hello names none of these, and it holds none of
+	// their values.
+	store::update(|model| {
+		let web = model.sessions.get_mut(&SessionId::new("web")).unwrap();
+		web.view = SessionView {
+			tree: web.view.tree.take(),
+			route: web.view.route.take(),
+			..SessionView::default()
+		};
+	});
 	store::show(&SessionId::new("web"));
 
-	for (panel, message) in [
-		(Panel::Queries, "This session doesn't report queries."),
-		(Panel::Forms, "This session doesn't report forms."),
-		(Panel::State, "This session doesn't report named state."),
-		(
-			Panel::Calls,
-			"This session doesn't report plugin or server calls.",
-		),
-		(Panel::Commits, "This session doesn't report commits."),
+	// Each says so, and offers the iOS session, which does report it.
+	for (panel, what) in [
+		(Panel::Queries, "queries"),
+		(Panel::Forms, "forms"),
+		(Panel::State, "named state"),
+		(Panel::Calls, "plugin or server calls"),
+		(Panel::Commits, "commits"),
 	] {
 		store::panel(panel);
-		tester().find(&Finder::text(message)).unwrap();
+		let tester = tester();
+		tester
+			.find(&Finder::text(format!("web doesn't report {what}")))
+			.unwrap();
+		tester
+			.find(&Finder::text(
+				"Its session doesn't send them. These sessions do:",
+			))
+			.unwrap();
+		tester
+			.find(&Finder::label(format!("Show {what} on iOS · iPhone 17")))
+			.unwrap();
 	}
 }
 
@@ -669,7 +727,12 @@ fn calls_and_commits_show_guest_reloads() {
 		.unwrap();
 	// The details' total is the list's: start to the host's answer. The
 	// app's read of it comes after, on its own line.
-	tester_calls.find(&Finder::text("60\u{a0}ms")).unwrap();
+	// The web session made the same call, which took as long; it is listed
+	// under "On other platforms".
+	assert_eq!(tester_calls.find_all(&Finder::text("60\u{a0}ms")).len(), 2);
+	tester_calls
+		.find(&Finder::label("Show on web: ok, 60\u{a0}ms, same as here"))
+		.unwrap();
 	tester_calls
 		.find(&Finder::text("1\u{a0}ms after the answer"))
 		.unwrap();

@@ -121,6 +121,49 @@ thread_local! {
 	static PICK: std::cell::Cell<Option<FocusRequest>> = const { std::cell::Cell::new(None) };
 	/// The row whose details the shown list shows, picked or not.
 	static SHOWN: std::cell::RefCell<Option<(Panel, String)>> = const { std::cell::RefCell::new(None) };
+	/// The shown list's or tree's selected row, which takes focus after a
+	/// switch to another session from inside a pane.
+	static ROW: std::cell::Cell<Option<FocusRequest>> = const { std::cell::Cell::new(None) };
+	/// The selected view's tab, which takes focus when a key steps views.
+	static TAB: std::cell::Cell<Option<FocusRequest>> = const { std::cell::Cell::new(None) };
+}
+
+/// The views in tab order: Elements, then the app's.
+fn view_order() -> Vec<Panel> {
+	std::iter::once(Panel::Node).chain(Panel::APP).collect()
+}
+
+/// Moves to the next or previous view, as Ctrl+] and Ctrl+[ do from
+/// anywhere in the shown session, and puts focus on its tab.
+fn step_view(by: isize) {
+	let order = view_order();
+	let (current, elements) = store::peek(|model| {
+		let at = if model.panel.is_element() {
+			0
+		} else {
+			order
+				.iter()
+				.position(|panel| *panel == model.panel)
+				.unwrap_or(0)
+		};
+		(at, model.panel.is_element())
+	});
+	let next = (current as isize + by).rem_euclid(order.len() as isize) as usize;
+	if !(next == 0 && elements) {
+		store::panel(order[next]);
+	}
+	if let Some(tab) = TAB.with(std::cell::Cell::get) {
+		tab.request();
+	}
+}
+
+/// Shows another session, then puts focus on its selected row, so focus
+/// isn't left on a control whose meaning just changed.
+fn switch_to(id: &SessionId) {
+	store::switch(id);
+	if let Some(row) = ROW.with(std::cell::Cell::get) {
+		row.request();
+	}
 }
 
 /// The list and row whose details show now, whether picked by hand or
@@ -131,8 +174,9 @@ pub fn shown_row() -> Option<(Panel, String)> {
 }
 
 /// The keys that work wherever focus is: Escape stops picking, ⌘⇧C or
-/// Ctrl+Shift+C picks, and ⌘F / Ctrl+F filters what is shown: the list on a
-/// list view, the tree elsewhere. A single character never works
+/// Ctrl+Shift+C picks, ⌘F / Ctrl+F filters what is shown: the list on a
+/// list view, the tree elsewhere, and ⌘[ / ⌘] or Ctrl+[ / Ctrl+] step
+/// through the views. A single character never works
 /// page-wide, so typing can't trip it: / works only from the tree or a list.
 fn shortcuts(search: FocusRequest) {
 	// Find means filter what is shown: a list's own field on a list view,
@@ -169,6 +213,8 @@ fn shortcuts(search: FocusRequest) {
 		}
 	});
 	use_shortcut(Shortcut::primary("f"), find);
+	use_shortcut(Shortcut::primary("["), || step_view(-1));
+	use_shortcut(Shortcut::primary("]"), || step_view(1));
 }
 
 // The connect screen.
@@ -346,7 +392,7 @@ fn header(model: &Model) -> Element {
 	let (brand, tool) = title.split_once(' ').unwrap_or((title, ""));
 	View()
 		.role(Role::Banner)
-		.class("relative shrink-0 flex-row items-center gap-3 border-b bg-[var(--dt-surface)] px-4")
+		.class("relative shrink-0 flex-row items-center gap-3 border-b bg-[var(--dt-surface)] px-4 max-[480px]:gap-2 max-[480px]:px-3")
 		.class(if model.embed { "h-10" } else { "h-12" })
 		.class(LINE)
 		// The page's heading is read whole; the wordmark beside it puts the
@@ -514,7 +560,13 @@ fn session_picker(model: &Model) -> Element {
 	View()
 		.class("min-w-0 flex-row items-center gap-2")
 		.child(picker.on_change(|id| store::switch(&SessionId::new(id))))
-		.children((shown_failed > 0).then(|| failure_badge(shown_failed).aria_hidden(true)))
+		// On a phone the name gets the room: the picker already says how
+		// many failed.
+		.children((shown_failed > 0).then(|| {
+			failure_badge(shown_failed)
+				.aria_hidden(true)
+				.class("max-[480px]:hidden")
+		}))
 }
 
 /// How many of a session's queries, values and calls failed.
@@ -680,13 +732,22 @@ fn main(model: &Model, search: FocusRequest) -> Element {
 		.children(heading)
 		.child(announcer(model))
 		// Picking says Escape stops it, wherever focus is; native hosts
-		// don't deliver shortcuts yet, so the key is heard here too.
+		// don't deliver shortcuts yet, so the key is heard here too. Ctrl+[
+		// and Ctrl+] (⌘ on a Mac) step through the views, as they step
+		// through a browser's own developer tools.
 		.on_key(|key| {
 			if key.key == "Escape" && store::cancel_pick() {
-				EventOutcome::Handled
-			} else {
-				EventOutcome::Unhandled
+				return EventOutcome::Handled;
 			}
+			if (key.ctrl || key.meta) && !key.alt && !key.shift {
+				match key.key.as_str() {
+					"[" => step_view(-1),
+					"]" => step_view(1),
+					_ => return EventOutcome::Unhandled,
+				}
+				return EventOutcome::Handled;
+			}
+			EventOutcome::Unhandled
 		})
 		.child(view_tabs(model, live))
 		.child(
@@ -770,6 +831,7 @@ fn first_run(said: Option<&str>) -> Element {
 /// The views: Elements, then each of the app's.
 fn view_tabs(model: &Model, live: &Live) -> Element {
 	let focus = FocusRequest::new();
+	TAB.with(|cell| cell.set(Some(focus)));
 	let elements_on = model.panel.is_element();
 	let mut tabs = vec![tab(
 		"Elements",
@@ -809,7 +871,7 @@ fn view_tabs(model: &Model, live: &Live) -> Element {
 
 	// Every view stays reachable: one the session doesn't report says so,
 	// and offers the sessions that do.
-	let order: Vec<Panel> = std::iter::once(Panel::Node).chain(Panel::APP).collect();
+	let order = view_order();
 	let current = if elements_on {
 		0
 	} else {
@@ -861,8 +923,15 @@ fn view_tabs(model: &Model, live: &Live) -> Element {
 			Step::First => 0,
 			Step::Last => order.len() - 1,
 		};
-		store::panel(order[next]);
+		// Elements keeps whichever of its views shows.
+		if !(next == 0 && store::peek(|model| model.panel.is_element())) {
+			store::panel(order[next]);
+		}
 	});
+	// The step keys work from anywhere; the tabs are where they are said.
+	let strip = strip.aria_description(
+		"Ctrl+[ and Ctrl+], or Cmd+[ and Cmd+] on a Mac, step through the views from anywhere.",
+	);
 
 	if !model.embed {
 		return View()
@@ -872,27 +941,28 @@ fn view_tabs(model: &Model, live: &Live) -> Element {
 			.child(views.class("mx-4 flex-1"));
 	}
 
-	// The panel has no header of its own: the session and the connection
-	// sit at the end of this row, or above it where the row is too short
-	// for both.
+	// The panel has no header of its own: the connection and the session
+	// start this row, or sit above it where the row is too short for both.
+	// They come first in the page too, so reading and Tab order match what
+	// is on screen at every width.
 	View()
-		.class("shrink-0 flex-row items-center border-b max-[1100px]:flex-col-reverse max-[1100px]:items-stretch")
+		.class("shrink-0 flex-row items-center border-b max-[1100px]:flex-col max-[1100px]:items-stretch")
 		.class(LINE)
 		.child(
 			View()
-				.class("h-10 shrink-0 min-w-0 flex-1 max-[1100px]:flex-none flex-row items-center")
-				.child(strip.class("h-full min-w-0 flex-1 px-2 max-[640px]:hidden"))
-				.child(views.class("mx-4 flex-1")),
-		)
-		.child(
-			View()
-				.class("h-10 shrink-0 flex-row items-center gap-3 pl-2 pr-4 max-[1100px]:h-9 max-[1100px]:border-b max-[1100px]:pl-4")
+				.class("h-10 shrink-0 flex-row items-center gap-3 border-r pl-4 pr-3 max-[1100px]:border-r-0 max-[1100px]:border-b max-[1100px]:pr-4")
 				.class(LINE)
 				.child(connection(model))
 				.child(
 					session_picker(model)
 						.class("w-56 max-[1100px]:w-auto max-[1100px]:flex-1 max-[1100px]:max-w-96"),
 				),
+		)
+		.child(
+			View()
+				.class("h-10 shrink-0 min-w-0 flex-1 max-[1100px]:flex-none flex-row items-center")
+				.child(strip.class("h-full min-w-0 flex-1 px-2 max-[640px]:hidden"))
+				.child(views.class("mx-4 flex-1")),
 		)
 }
 
@@ -997,10 +1067,8 @@ fn tab(
 				.class("text-[15px] max-[700px]:text-[14px]")
 				.class(if on {
 					"text-[var(--dt-ink)]"
-				} else if enabled {
-					"text-[var(--dt-quiet)]"
 				} else {
-					"text-[var(--dt-quiet)] opacity-60"
+					"text-[var(--dt-quiet)]"
 				}),
 		)
 		// Counts give way before any tab does; failure counts never do.
@@ -1166,6 +1234,11 @@ fn tree_column(model: &Model, live: &Live, search: FocusRequest, focus: Focus) -
 		// A pane of its own for each view, so it is measured as it mounts.
 		.key("tree")
 		.on_layout(|rect| store::list_width(rect.width))
+		// The view's heading, for those who move by headings.
+		.child(
+			Heading(2, "Elements")
+				.class("absolute left-0 top-0 h-px w-px overflow-hidden text-[13px]"),
+		)
 		.child(tree_toolbar(model, live, search, focus.tree))
 		// The hint keeps its place when hidden, so the tree after it isn't
 		// rebuilt, and focus in it isn't lost, when picking starts or stops.
@@ -1189,6 +1262,9 @@ fn tree_toolbar(model: &Model, live: &Live, field: FocusRequest, tree: FocusRequ
 	let can_pick = live.has(Capability::Picking);
 	let searching = !model.search.trim().is_empty();
 	let place = searching.then(|| model.match_position());
+	// In a tree as narrow as a phone's, the field keeps its room for the
+	// words typed: a shorter prompt, and the count and Clear packed close.
+	let narrow = model.list_width.is_some_and(|width| width < 480);
 
 	// One name whether on or off: its pressed state says which, and the
 	// hint under the toolbar says what to do.
@@ -1225,16 +1301,16 @@ fn tree_toolbar(model: &Model, live: &Live, field: FocusRequest, tree: FocusRequ
 						.class(in_strip(FIELD))
 						// Room inside for the count and Clear while searching,
 						// so starting a search never widens the toolbar.
-						.class(if searching {
-							"w-full pr-24"
-						} else {
-							"w-full pr-8"
+						.class(match (searching, narrow) {
+							(true, false) => "w-full pr-24",
+							(true, true) => "w-full pr-16",
+							(false, _) => "w-full pr-8",
 						})
 						.accessibility_label("Search the tree")
 						.aria_description(
 							"Enter moves to the next match, Shift+Enter to the one before. Shortcut: slash, or Ctrl+F.",
 						)
-						.placeholder("Search the tree")
+						.placeholder(if narrow { "Search" } else { "Search the tree" })
 						.value(model.search.clone())
 						.focus_on(field)
 						.on_change(store::search)
@@ -1257,7 +1333,7 @@ fn tree_toolbar(model: &Model, live: &Live, field: FocusRequest, tree: FocusRequ
 				.children((!searching).then(|| {
 					// The key that reaches this field from anywhere.
 					View()
-						.class("absolute right-2 top-0 bottom-0 justify-center")
+						.class("absolute right-2 top-0 bottom-0 justify-center max-[480px]:hidden")
 						.aria_hidden(true)
 						.child(Text("/").class(MONO).class(
 							"rounded border border-[var(--dt-line)] px-1.5 text-[11px] leading-4 text-[var(--dt-quiet)]",
@@ -1266,7 +1342,7 @@ fn tree_toolbar(model: &Model, live: &Live, field: FocusRequest, tree: FocusRequ
 				.children(searching.then(|| {
 					// The count, short, and Clear, inside the field.
 					View()
-						.class("absolute right-1 top-0 bottom-0 flex-row items-center gap-1")
+						.class("absolute right-1 top-0 bottom-0 flex-row items-center gap-0.5")
 						.child(
 							Text(
 								place.map_or_else(String::new, |(at, count)| match (at, count) {
@@ -1295,11 +1371,25 @@ fn tree_toolbar(model: &Model, live: &Live, field: FocusRequest, tree: FocusRequ
 		// The count's live region is there while the search is empty too,
 		// so the first count is heard; the field shows it short.
 		.child(
+			// It names the match selected, so stepping through matches is
+			// heard as well as seen.
 			Status(
 				place.map_or_else(String::new, |(at, count)| match (at, count) {
 					(_, 0) => "No matches".to_owned(),
-					(Some(at), count) => format!("{at} of {count}"),
-					(None, count) => plural(count, "match", "matches"),
+					(Some(at), count) => {
+						let selected = model.selected.as_ref().map(|selection| &selection.node);
+						let name = model
+							.rows()
+							.iter()
+							.find(|row| Some(&row.node.id) == selected)
+							.map(|row| row_label(row.node, row.component))
+							.unwrap_or_default();
+						format!("{at} of {count}: {name}")
+					}
+					(None, count) => format!(
+						"{}. Enter selects the first.",
+						plural(count, "match", "matches")
+					),
 				}),
 			)
 			.class("absolute left-0 top-0 h-px w-px overflow-hidden text-[13px]"),
@@ -1352,6 +1442,7 @@ fn picking_hint(model: &Model, live: &Live) -> Option<Element> {
 }
 
 fn tree_rows(model: &Model, live: &Live, focus: Focus) -> Element {
+	ROW.with(|cell| cell.set(Some(focus.tree)));
 	if live.view.tree.is_none() {
 		return View().class("p-4").child(empty(
 			"No tree yet",
@@ -1374,6 +1465,7 @@ fn tree_rows(model: &Model, live: &Live, focus: Focus) -> Element {
 	let selected = model.selected.as_ref().map(|selection| &selection.node);
 	let any_selected = rows.iter().any(|row| selected == Some(&row.node.id));
 	let searching = !model.search.trim().is_empty();
+	let places = sibling_places(&rows);
 	View()
 		.child(View().role(Role::Tree).aria_label("Element tree").children(
 			rows.iter().enumerate().map(|(index, row)| {
@@ -1382,7 +1474,8 @@ fn tree_rows(model: &Model, live: &Live, focus: Focus) -> Element {
 					row,
 					on,
 					on || (!any_selected && index == 0),
-					searching && !row.matched,
+					searching.then_some(row.matched),
+					places[index],
 					focus,
 					&RowFit::new(model, row),
 				)
@@ -1396,14 +1489,49 @@ fn tree_rows(model: &Model, live: &Live, focus: Focus) -> Element {
 		)
 }
 
+/// Each shown row's place among its shown siblings and how many there
+/// are, so a reader says "2 of 3" and not only the level.
+fn sibling_places(rows: &[Row<'_>]) -> Vec<(u32, u32)> {
+	let mut places = vec![(1, 1); rows.len()];
+	let mut groups: Vec<Vec<usize>> = Vec::new();
+	let finish = |group: Vec<usize>, places: &mut Vec<(u32, u32)>| {
+		let size = u32::try_from(group.len()).unwrap_or(u32::MAX);
+		for (at, index) in group.into_iter().enumerate() {
+			places[index] = (u32::try_from(at + 1).unwrap_or(u32::MAX), size);
+		}
+	};
+	for (index, row) in rows.iter().enumerate() {
+		while groups.len() > row.depth + 1 {
+			if let Some(group) = groups.pop() {
+				finish(group, &mut places);
+			}
+		}
+		while groups.len() < row.depth + 1 {
+			groups.push(Vec::new());
+		}
+		groups[row.depth].push(index);
+	}
+	while let Some(group) = groups.pop() {
+		finish(group, &mut places);
+	}
+	places
+}
+
+#[allow(
+	clippy::too_many_arguments,
+	reason = "a tree row is drawn from all of these"
+)]
 fn tree_row(
 	row: &Row<'_>,
 	selected: bool,
 	focusable: bool,
-	dimmed: bool,
+	matched: Option<bool>,
+	(position, siblings): (u32, u32),
 	focus: Focus,
 	fit: &RowFit,
 ) -> Element {
+	// While searching, rows around a match stay for context, dimmed.
+	let dimmed = matched == Some(false);
 	let classes_field = focus.classes;
 	let focus = &focus.tree;
 	let node = row.node;
@@ -1468,6 +1596,8 @@ fn tree_row(
 	let mut item = Pressable(row_label(node, row.component))
 		.role(Role::TreeItem)
 		.aria_level(u32::try_from(row.depth + 1).unwrap_or(u32::MAX))
+		.aria_pos_in_set(position)
+		.aria_set_size(siblings)
 		.aria_selected(selected)
 		.tab_index(if focusable { 0 } else { -1 })
 		.class("h-6 min-w-0 flex-1 flex-row items-center gap-1.5 pl-1 pr-3 cursor-pointer")
@@ -1571,6 +1701,19 @@ fn tree_row(
 				.class("absolute left-0 top-0 bottom-0 w-1 bg-[var(--dt-ink)]")
 				.class(if selected { "flex" } else { "hidden" })
 				.aria_hidden(true),
+		)
+		// A match also carries a drawn dot before it, so it doesn't rely
+		// on brightness alone, and keeps it in forced colours.
+		.child(
+			line_icon(
+				"",
+				DISC,
+				&format!(
+					"absolute top-[7px] left-[{}px] h-2.5 w-2.5 text-[var(--dt-ink)]",
+					(row.depth * 16).saturating_sub(3).max(5)
+				),
+			)
+			.class(if matched == Some(true) { "" } else { "hidden" }),
 		)
 		.child(disclosure)
 		.child(item)
@@ -1907,6 +2050,7 @@ fn across_platforms(model: &Model, live: &Live, node: &Node) -> Element {
 
 	let here = node.frame;
 	let here_root = root_frame(live);
+	let landing = FocusRequest::new();
 	let header = View()
 		// On a phone each row takes two lines, the session on the first
 		// and its numbers under their names on the second, so the names
@@ -1928,13 +2072,14 @@ fn across_platforms(model: &Model, live: &Live, node: &Node) -> Element {
 		.child(View().class("w-4 shrink-0"));
 	let rows = View()
 		.child(header)
-		.child(frame_row(live, here.as_ref(), None, None))
+		.child(frame_row(live, here.as_ref(), None, None, landing))
 		.children(counterparts.iter().map(|counterpart| {
 			frame_row(
 				counterpart.session,
 				counterpart.node.frame.as_ref(),
 				here.as_ref().map(|here| (here, here_root)),
 				Some(counterpart.session.info.id.clone()),
+				landing,
 			)
 		}));
 	card = card.child(rows);
@@ -2034,6 +2179,7 @@ fn frame_row(
 	frame: Option<&Frame>,
 	here: Option<(&Frame, Option<Frame>)>,
 	switch: Option<SessionId>,
+	landing: FocusRequest,
 ) -> Element {
 	let shown = switch.is_none();
 	let root = root_frame(live);
@@ -2177,14 +2323,21 @@ fn frame_row(
 	};
 
 	match switch {
+		// Focus lands here after switching from another row, so it reads
+		// the session now shown rather than staying on a row that changed.
 		None => content(View().role(Role::Group))
-			.aria_label(format!("{label}, this session: {frame_words}")),
+			.aria_label(format!("{label}, this session: {frame_words}"))
+			.tab_index(-1)
+			.focus_on(landing),
 		Some(id) => content(Pressable(format!(
 			"Show on {label}: {frame_words}{screen}{}",
 			if differs { ", differs from here" } else { "" }
 		)))
 		.class("cursor-pointer hover:bg-[var(--dt-sunken)]")
-		.on_press(move || store::compare(&id)),
+		.on_press(move || {
+			store::compare(&id);
+			landing.request();
+		}),
 	}
 }
 
@@ -2483,7 +2636,12 @@ fn styles_panel(model: &Model, live: &Live) -> Vec<Element> {
 						}
 					))
 						.class("min-h-7 flex-row items-center gap-2 rounded px-1 -mx-1 cursor-pointer hover:bg-[var(--dt-hover)]")
-						.on_press(move || store::compare(&id))
+						.on_press(move || {
+							store::compare(&id);
+							if let Some(row) = ROW.with(std::cell::Cell::get) {
+								row.request();
+							}
+						})
 						.child(platform_dot(counterpart.session))
 						.child(
 							Text(counterpart.session.label())
@@ -2589,7 +2747,11 @@ fn unsupported(model: &Model, live: &Live, panel: Panel, what: &str) -> Element 
 			"{} doesn't report {what}",
 			platform_name(live.info.hello.platform)
 		),
-		&format!("This session doesn't report {what}."),
+		&if others.is_empty() {
+			format!("No session of {} reports them yet.", live.info.hello.app)
+		} else {
+			"Its session doesn't send them. These sessions do:".to_owned()
+		},
 		None,
 	)];
 	if !others.is_empty() {
@@ -2606,15 +2768,16 @@ fn unsupported(model: &Model, live: &Live, panel: Panel, what: &str) -> Element 
 								.class(
 									"-mx-2 min-h-8 flex-row items-center gap-2 px-2 cursor-pointer hover:bg-[var(--dt-hover)]",
 								)
-								.on_press(move || store::switch(&id))
+								.on_press(move || switch_to(&id))
 								.child(platform_dot(other))
 								.child(
 									Text(other.label())
 										.class(
-											"min-w-0 flex-1 truncate text-[15px] text-[var(--dt-ink)]",
+											"min-w-0 shrink truncate text-[15px] text-[var(--dt-ink)]",
 										)
 										.class(LINK_RULE),
 								)
+								.child(View().class("flex-1"))
 								.child(line_icon(ARROW, "", "h-3 w-3 text-[var(--dt-quiet)]")),
 						)
 					})),
@@ -2785,6 +2948,7 @@ fn list_detail(
 		.or_else(|| keys.first().cloned());
 	SHOWN.with(|cell| cell.replace(picked.clone().map(|key| (panel, key))));
 	let focus = FocusRequest::new();
+	ROW.with(|cell| cell.set(Some(focus)));
 	let name = panel.label();
 	// Each row's spoken name, for type-ahead: a letter jumps to the next
 	// row whose name starts with it.
@@ -2813,14 +2977,13 @@ fn list_detail(
 				.class("relative min-h-7 min-w-0 shrink-0 flex-row items-center gap-3 overflow-hidden border-b px-4 cursor-pointer")
 				.class(as_card(model, PHONE_ROW))
 				.class(LINE)
-				// Sun and the ink edge mean selected and nothing else. A
-				// failed row also takes the bad wash; a slow one says so
-				// with its icon and word alone, since a warm wash would read
-				// as a second selection.
-				.class(match (on, item.tone) {
-					(true, _) => "bg-[var(--dt-mark)]",
-					(false, Some(Tone::Bad)) => "bg-[var(--dt-bad-wash)]",
-					(false, _) => "hover:bg-[var(--dt-hover)]",
+				// Sun and the ink edge mean selected and nothing else: a
+				// failed or slow row says so with its icon, word and bar,
+				// since any other wash would read as a second selection.
+				.class(if on {
+					"bg-[var(--dt-mark)]"
+				} else {
+					"hover:bg-[var(--dt-hover)]"
 				})
 				.child(
 					View()
@@ -2837,6 +3000,8 @@ fn list_detail(
 						let next = match press.key.as_str() {
 							"ArrowDown" => (at + 1).min(order.len() - 1),
 							"ArrowUp" => at.saturating_sub(1),
+							"PageDown" => (at + 10).min(order.len() - 1),
+							"PageUp" => at.saturating_sub(10),
 							"Home" => 0,
 							"End" => order.len() - 1,
 							_ if typed.chars().count() == 1
@@ -2890,7 +3055,7 @@ fn list_detail(
 		.child(
 			ScrollView()
 				// Stacked, the rows keep room for two at least.
-				.class("flex-1 max-[800px]:min-h-[4rem]")
+				.class("flex-1 max-[800px]:min-h-[4rem] max-[480px]:min-h-[10rem]")
 				.child(View().role(Role::ListBox).aria_label(name).children(rows))
 				// Slash reaches the filter from the list, as it reaches the
 				// search from the tree.
@@ -2950,10 +3115,17 @@ fn list_detail(
 /// when the person just narrowed the list by typing: calls and commits
 /// arriving change the count without a word.
 fn count_line(model: &Model, counted: String) -> [Element; 2] {
+	// Words that match nothing are said as such, not as "0 of 3".
+	let spoken = match model.list_search.get(&model.panel) {
+		Some(words) if counted.starts_with("0 of ") => {
+			format!("Nothing matches “{}”.", words.trim())
+		}
+		_ => counted.clone(),
+	};
 	[
-		Text(counted.clone()).class(BODY).class("shrink-0"),
+		Text(counted).class(BODY).class("shrink-0"),
 		Status(if model.count_due {
-			counted
+			spoken
 		} else {
 			String::new()
 		})
@@ -3062,7 +3234,7 @@ fn list_toolbar(
 	View()
 		.class(
 			style::STRIP
-				.replace("h-10", "min-h-10 flex-wrap py-1.5")
+				.replace("h-10", "min-h-10 flex-wrap py-1")
 				.replace("gap-2", "gap-x-3 gap-y-1.5"),
 		)
 		.class("min-w-0")
@@ -3071,11 +3243,17 @@ fn list_toolbar(
 			TextInput()
 				.class(in_strip(FIELD))
 				.focus_on(field)
-				// The field gives way before the pills do; in a narrow list
-				// it takes a line of its own under them.
-				.class("ml-auto w-44 min-w-28 shrink-[4]")
-				.class(["ml-0", "grow"].map(narrow).join(" "))
-				.class(narrow("basis-full"))
+				// It narrows before it wraps: it breaks lines at its
+				// smallest width, then grows to its own. In a narrow list it
+				// takes a line of its own under the pills.
+				.class(match model.list_width.map(|width| width < wraps) {
+					Some(true) => "basis-full grow min-w-28".to_owned(),
+					Some(false) => "ml-auto basis-28 grow max-w-44 min-w-28 shrink-[4]".to_owned(),
+					None => format!(
+						"ml-auto basis-28 grow max-w-44 min-w-28 shrink-[4] {}",
+						["ml-0", "basis-full", "max-w-none"].map(narrow).join(" ")
+					),
+				})
 				.accessibility_label(format!("Filter {what}"))
 				.aria_description(
 					"Down arrow moves to the list. Escape clears the filter. Shortcut: slash, or Ctrl+F.",
@@ -3392,14 +3570,21 @@ fn route_view(model: &Model, live: &Live) -> Vec<Element> {
 			"GO TO",
 			vec![
 				View()
-					.class("flex-row flex-wrap items-center gap-2 max-w-xl")
+					.class("flex-row flex-wrap items-center gap-2")
 					.child(
 						TextInput()
 							.class(FIELD_MONO)
 							.class("flex-1 min-w-48")
 							.accessibility_label("Go to route")
 							.placeholder("/settings")
-							.value(model.drafts.route.clone().or(route).unwrap_or_default())
+							.value(
+								model
+									.drafts
+									.route
+									.clone()
+									.or_else(|| route.clone())
+									.unwrap_or_default(),
+							)
 							.on_change(store::edit_route)
 							.on_submit(store::navigate),
 					)
@@ -3412,6 +3597,73 @@ fn route_view(model: &Model, live: &Live) -> Vec<Element> {
 		));
 	} else {
 		sections.push(Text("This session can't be navigated from here.").class(HINT));
+	}
+
+	// The route on the app's other platforms: when they disagree, one that
+	// has wandered off is the first thing to rule out.
+	let others: Vec<&Live> = model
+		.sessions
+		.values()
+		.filter(|other| {
+			other.info.id != live.info.id && other.info.hello.app == live.info.hello.app
+		})
+		.collect();
+	if !others.is_empty() {
+		sections.push(section(
+			"ON OTHER PLATFORMS",
+			vec![
+				View()
+					.role(Role::List)
+					.aria_label("Route on other platforms")
+					.children(others.into_iter().map(|other| {
+						let theirs = other.view.route.clone();
+						let verdict = match &theirs {
+							None => Verdict::Absent,
+							Some(theirs) if Some(theirs) == route.as_ref() => Verdict::Same,
+							Some(_) => Verdict::Differs,
+						};
+						let said = match (&theirs, verdict) {
+							(None, _) => "no route yet".to_owned(),
+							(Some(theirs), Verdict::Same) => format!("{theirs}, same as here"),
+							(Some(theirs), _) => format!("{theirs}, differs from here"),
+						};
+						let id = other.info.id.clone();
+						let row = Pressable(format!("Show on {}: {said}", other.label()))
+							.class(
+								"-mx-2 min-h-7 flex-row flex-wrap items-center gap-x-2 px-2 cursor-pointer hover:bg-[var(--dt-hover)]",
+							)
+							.on_press(move || switch_to(&id))
+							.child(
+								View()
+									.class("min-w-0 shrink flex-row items-center gap-2 max-[480px]:basis-full")
+									.child(platform_dot(other))
+									.child(
+										Text(other.label())
+											.class("min-w-0 shrink truncate text-[15px] text-[var(--dt-ink)]")
+											.class(LINK_RULE),
+									),
+							)
+							.child(View().class("flex-1"))
+							.children(theirs.map(|theirs| {
+								Text(theirs)
+									.class(style::CODE_QUIET)
+									.class("min-w-0 max-w-[16rem] shrink truncate")
+							}))
+							.child(match verdict {
+								Verdict::Same => Text("same").class(DATA_QUIET),
+								Verdict::Differs => status_line(
+									Tone::Warn,
+									Text("differs")
+										.class(MONO)
+										.class(format!("text-[12px] {}", state_text(Tone::Warn))),
+								),
+								Verdict::Absent => Text("no route yet").class(DATA_QUIET),
+							})
+							.child(line_icon(ARROW, "", "h-3 w-3 text-[var(--dt-quiet)]"));
+						View().role(Role::ListItem).child(row)
+					})),
+			],
+		));
 	}
 
 	vec![
@@ -4120,6 +4372,44 @@ fn on_other_platforms(model: &Model, live: &Live, kind: Kind, name: &str) -> Opt
 	if others.is_empty() {
 		return None;
 	}
+	// Where every other platform holds the same, one line says so, each
+	// name still a way there.
+	let all_same = others
+		.iter()
+		.all(|(_, value)| value.is_some_and(|value| compared(kind, value) == here));
+	if all_same {
+		let count = others.len();
+		return Some(section(
+			"ON OTHER PLATFORMS",
+			vec![
+				View()
+					.role(Role::List)
+					.aria_label("Same on other platforms")
+					.class("flex-row flex-wrap items-center gap-x-1 gap-y-1")
+					.child(Text("Same on").class(BODY).aria_hidden(true))
+					.children(others.into_iter().enumerate().map(|(index, (other, _))| {
+						let id = other.info.id.clone();
+						View()
+							.role(Role::ListItem)
+							.class("flex-row items-center")
+							.child(
+								Pressable(format!("Show on {}: same as here", other.label()))
+									.class("min-h-7 flex-row items-center gap-1.5 rounded px-1 cursor-pointer hover:bg-[var(--dt-hover)]")
+									.on_press(move || switch_to(&id))
+									.child(platform_dot(other))
+									.child(
+										Text(other.label())
+											.class("text-[15px] text-[var(--dt-ink)]")
+											.class(LINK_RULE),
+									),
+							)
+							.children((index + 1 < count).then(|| {
+								Text(",").class(BODY).aria_hidden(true)
+							}))
+					})),
+			],
+		));
+	}
 	Some(section(
 		"ON OTHER PLATFORMS",
 		vec![
@@ -4152,12 +4442,18 @@ fn on_other_platforms(model: &Model, live: &Live, kind: Kind, name: &str) -> Opt
 						.class(
 							"-mx-2 min-h-7 flex-row flex-wrap items-center gap-x-2 px-2 cursor-pointer hover:bg-[var(--dt-hover)]",
 						)
-						.on_press(move || store::switch(&id))
-						.child(platform_dot(other))
+						.on_press(move || switch_to(&id))
+						// On a phone every row takes the same two lines: the
+						// session, then what it holds.
 						.child(
-							Text(other.label())
-								.class("min-w-0 shrink truncate text-[15px] text-[var(--dt-ink)]")
-								.class(LINK_RULE),
+							View()
+								.class("min-w-0 shrink flex-row items-center gap-2 max-[480px]:basis-full")
+								.child(platform_dot(other))
+								.child(
+									Text(other.label())
+										.class("min-w-0 shrink truncate text-[15px] text-[var(--dt-ink)]")
+										.class(LINK_RULE),
+								),
 						)
 						.child(View().class("flex-1"));
 					row = match (&status, verdict) {
@@ -4336,34 +4632,30 @@ fn value_detail(
 /// The app's queries, mutations, forms or named state: a list beside the
 /// picked one's details.
 fn value_view(model: &Model, live: &Live, kind: Kind) -> Element {
-	let (values, capability, empty_title, hint) = match kind {
+	let (values, empty_title, hint) = match kind {
 		Kind::Query => (
 			&live.view.queries,
-			Capability::Queries,
 			"No queries yet",
 			"Queries appear here as the app runs them.",
 		),
 		Kind::Mutation => (
 			&live.view.mutations,
-			Capability::Mutations,
 			"No mutations yet",
 			"Mutations appear here when the app runs one.",
 		),
 		Kind::Form => (
 			&live.view.forms,
-			Capability::Forms,
 			"No forms yet",
 			"Track a form with devtools::track_form to see its values here.",
 		),
 		Kind::State => (
 			&live.view.state,
-			Capability::State,
 			"No named state yet",
 			"Name a signal with devtools::expose to see it here.",
 		),
 	};
 
-	if !live.has(capability) {
+	if !live.reports(kind.panel()) {
 		return unsupported(
 			model,
 			live,
@@ -4697,7 +4989,7 @@ fn call_facts<'a>(moment: &Moment<'a>) -> Option<CallFacts<'a>> {
 }
 
 fn calls_view(model: &Model, live: &Live) -> Element {
-	if !live.has(Capability::Calls) && !live.has(Capability::Rpc) {
+	if !live.reports(Panel::Calls) {
 		return unsupported(model, live, Panel::Calls, "plugin or server calls");
 	}
 
@@ -4767,7 +5059,7 @@ fn calls_view(model: &Model, live: &Live) -> Element {
 	// The timeline's width, from the list's: what the other columns, their
 	// gaps and the row's padding leave.
 	let timeline_px = model.list_width.map(|width| {
-		let mut used = 32 + name_px + 112 + 56 + 3 * 12;
+		let mut used = 32 + name_px + 96 + 56 + 3 * 12;
 		if width >= CALL_COLUMNS[0].2 {
 			used += 80 + 12;
 		}
@@ -4844,7 +5136,8 @@ fn calls_view(model: &Model, live: &Live) -> Element {
 								},
 							)),
 						View()
-							.class("w-28 shrink-0 flex-row items-center")
+							.class(CALL_COLUMNS[2].1)
+							.class("flex-row items-center")
 							.child(status_line(
 								tone,
 								Text(call.status.clone())
@@ -4933,7 +5226,7 @@ fn calls_view(model: &Model, live: &Live) -> Element {
 					Panel::Calls,
 					2,
 					"Status",
-					"w-28 shrink-0",
+					CALL_COLUMNS[2].1,
 					Some(false),
 				),
 				head_cell(
@@ -5050,15 +5343,17 @@ fn clear_buttons(
 /// first, then the start, then the timeline; on a phone the name takes a
 /// line of its own.
 const CALL_COLUMNS: [Column; 6] = [
-	("Start (s)", "w-20 shrink-0 text-end", 620),
+	("Start (s)", "w-20 shrink-0 text-end", 680),
 	(
 		"Call",
 		"min-w-44 flex-3 max-w-[18rem] max-[480px]:basis-full max-[480px]:max-w-none",
 		0,
 	),
-	("Status", "w-28 shrink-0", 0),
+	("Status", "w-24 shrink-0", 0),
 	("ms", "w-14 shrink-0 text-end", 0),
-	("", "min-w-32 flex-2", 520),
+	// The narrowest name, the status and the duration with their gaps and
+	// the row's padding take 396px; the timeline needs 128 more to read.
+	("", "min-w-32 flex-2", 536),
 	("Sent", "w-16 shrink-0 text-end", 1000),
 ];
 
@@ -5179,21 +5474,26 @@ fn axis_labels(start: u64, ticks: &[Tick], width: Option<u32>) -> Vec<(u64, Stri
 		reason = "a percentage and a column width"
 	)]
 	let x = |at: u64| at as f32 * width as f32 / 100.0;
+	// A label never crosses another tick's line, labelled or not.
+	let crosses = |from: f32, to: f32, own: u64| {
+		ticks
+			.iter()
+			.any(|tick| tick.at != own && (from - 4.0..to).contains(&x(tick.at)))
+	};
 	let mut labels: Vec<(u64, String, bool)> = Vec::new();
 	let mut last_end = 0.0_f32;
 	for tick in ticks {
 		let starts = x(tick.at) - wide(&tick.label);
-		if starts >= 4.0 && starts - last_end >= 12.0 {
+		if starts >= 4.0 && starts - last_end >= 12.0 && !crosses(starts, x(tick.at), tick.at) {
 			labels.push((tick.at, tick.label.clone(), false));
 			last_end = x(tick.at);
 		}
 	}
-	// The axis's start, at its left edge, where it has the room.
+	// The axis's start, at its left edge, only where it clears the first
+	// tick's line by 12px, so it never reads as that tick's label.
 	let first = tick_label(start);
-	let room = labels
-		.first()
-		.map_or(f32::MAX, |(at, label, _)| x(*at) - wide(label));
-	if room - wide(&first) >= 16.0 {
+	let room = ticks.first().map_or(f32::MAX, |tick| x(tick.at));
+	if room - wide(&first) >= 12.0 {
 		labels.insert(0, (0, first, false));
 	}
 	labels
@@ -5270,6 +5570,126 @@ fn jump(
 				.children((!when.is_empty()).then(|| Text(when.to_owned()).class(DATA_QUIET)))
 				.child(line_icon(ARROW, "", "h-3 w-3 text-[var(--dt-quiet)]")),
 		)
+}
+
+/// The latest call of the same name on each other session of the app:
+/// its status and time, and whether its status is the one here. Following
+/// a row shows that session's calls with it selected.
+fn call_on_other_platforms(
+	model: &Model,
+	live: &Live,
+	call: &CallFacts<'_>,
+	list: FocusRequest,
+) -> Option<Element> {
+	let others: Vec<(&Live, Option<CallFacts<'_>>)> = model
+		.sessions
+		.values()
+		.filter(|other| {
+			other.info.id != live.info.id
+				&& other.info.hello.app == live.info.hello.app
+				&& other.reports(Panel::Calls)
+		})
+		.map(|other| {
+			let latest = other
+				.view
+				.calls
+				.iter()
+				.map(Moment::Call)
+				.chain(other.view.rpc.iter().map(Moment::Rpc))
+				.filter_map(|moment| call_facts(&moment))
+				.filter(|facts| facts.name == call.name)
+				.max_by_key(|facts| facts.started);
+			(other, latest)
+		})
+		.collect();
+	if others.is_empty() {
+		return None;
+	}
+	Some(section(
+		"ON OTHER PLATFORMS",
+		vec![
+			View()
+				.role(Role::List)
+				.aria_label("On other platforms")
+				.children(others.into_iter().map(|(other, latest)| {
+					let id = other.info.id.clone();
+					let label = other.label();
+					let took = latest.as_ref().and_then(|facts| {
+						facts
+							.finished
+							.map(|end| format!("{}\u{a0}ms", end.saturating_sub(facts.started)))
+					});
+					let verdict = match &latest {
+						None => Verdict::Absent,
+						Some(facts) if facts.status == call.status => Verdict::Same,
+						Some(_) => Verdict::Differs,
+					};
+					let said = match (&latest, &took, verdict) {
+						(None, _, _) => "not called".to_owned(),
+						(Some(facts), Some(took), Verdict::Same) => {
+							format!("{}, {took}, same as here", facts.status)
+						}
+						(Some(facts), Some(took), _) => {
+							format!("{}, {took}, differs from here", facts.status)
+						}
+						(Some(facts), None, Verdict::Same) => format!("{}, same as here", facts.status),
+						(Some(facts), None, _) => format!("{}, differs from here", facts.status),
+					};
+					let target = latest
+						.as_ref()
+						.map(|facts| (facts.key.clone(), facts.started));
+					let words = format!("Showing {} on {label}.", call.name);
+					let mut row = Pressable(format!("Show on {label}: {said}"))
+						.class(
+							"-mx-2 min-h-7 flex-row flex-wrap items-center gap-x-2 px-2 cursor-pointer hover:bg-[var(--dt-hover)]",
+						)
+						.on_press(move || {
+							store::switch(&id);
+							if let Some((key, at)) = &target {
+								store::go_to(Panel::Calls, key, *at, words.clone());
+							}
+							list.request();
+						})
+						.child(
+							View()
+								.class("min-w-0 shrink flex-row items-center gap-2 max-[480px]:basis-full")
+								.child(platform_dot(other))
+								.child(
+									Text(label.clone())
+										.class("min-w-0 shrink truncate text-[15px] text-[var(--dt-ink)]")
+										.class(LINK_RULE),
+								),
+						)
+						.child(View().class("flex-1"));
+					row = match &latest {
+						Some(facts) => {
+							let tone = tone_of(&facts.status);
+							row.child(status_line(
+								tone,
+								Text(facts.status.clone())
+									.class(MONO)
+									.class(format!("text-[12px] {}", state_text(tone))),
+							))
+							.children(took.map(|took| Text(took).class(DATA_QUIET)))
+						}
+						None => row,
+					};
+					View().role(Role::ListItem).child(
+						row.child(match verdict {
+							Verdict::Same => Text("same").class(DATA_QUIET),
+							Verdict::Differs => status_line(
+								Tone::Warn,
+								Text("differs")
+									.class(MONO)
+									.class(format!("text-[12px] {}", state_text(Tone::Warn))),
+							),
+							Verdict::Absent => Text("not called").class(DATA_QUIET),
+						})
+						.child(line_icon(ARROW, "", "h-3 w-3 text-[var(--dt-quiet)]")),
+					)
+				})),
+		],
+	))
 }
 
 /// A row that opens `call` on the calls list.
@@ -5434,6 +5854,10 @@ fn call_detail(
 			.collect(),
 	));
 
+	// The same call on the app's other platforms: plugin calls differ by
+	// platform more than anything else the app does.
+	body.extend(call_on_other_platforms(model, live, call, list));
+
 	// A query of the same name is most often what the call was for.
 	if let Some(query) = live.view.queries.get(&call.name) {
 		let status = status_of(query).unwrap_or("idle").to_owned();
@@ -5521,7 +5945,7 @@ fn call_detail(
 }
 
 fn commits_view(model: &Model, live: &Live) -> Element {
-	if !live.has(Capability::Commits) {
+	if !live.reports(Panel::Commits) {
 		return unsupported(model, live, Panel::Commits, "commits");
 	}
 
@@ -6706,7 +7130,7 @@ fn facts(rows: &[(&str, String)]) -> Element {
 				.child(
 					Text(*name)
 						.role(Role::Term)
-						.class(HINT)
+						.class(HINT.replace("leading-snug", "leading-[19.5px]"))
 						.class("w-24 shrink-0"),
 				)
 				.child(
@@ -6809,9 +7233,9 @@ fn empty(title: &str, body: &str, run: Option<&str>) -> Element {
 		.children(run.map(command))
 }
 
-/// A link's underline: a hairline under the words, in their colour's
-/// quieter cousin, since the class subset draws no text decoration.
-const LINK_RULE: &str = "border-b border-[var(--dt-control-line)]";
+/// A link's underline: the language's coral line under the words, since
+/// the class subset draws no text decoration; never a faint line.
+const LINK_RULE: &str = "border-b border-[var(--dt-coral-text)]";
 
 /// The view's one primary action: sun, on its ink offset block.
 fn primary(button: Element) -> Element {

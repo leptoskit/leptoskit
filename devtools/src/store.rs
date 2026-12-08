@@ -266,6 +266,8 @@ pub fn say(words: impl Into<String>) {
 	update(|model| {
 		model.said = Some(fresh(model.said.as_deref(), words));
 		model.quiet = false;
+		// One voice per action: the list's count keeps quiet.
+		model.count_due = false;
 	});
 }
 
@@ -287,6 +289,7 @@ pub fn announce(words: impl Into<String>) {
 	update(|model| {
 		model.said = Some(fresh(model.said.as_deref(), words));
 		model.quiet = true;
+		model.count_due = false;
 	});
 }
 

@@ -180,10 +180,10 @@ pub const PRIMARY_STRIP: &str = "relative min-h-7 flex-row items-center justify-
 /// The hard offset block behind [`PRIMARY`].
 pub const PRIMARY_BLOCK: &str =
 	"absolute inset-0 translate-x-1 translate-y-1 rounded-lg bg-[var(--dt-ink)]";
-/// The frame a primary button and its block share.
-/// The margin leaves room for the block, so it never crowds what sits beside
-/// it.
-pub const PRIMARY_FRAME: &str = "relative self-start mr-1 mb-1";
+/// The frame a primary button and its block share. The margin leaves room
+/// for the block beside it; below, it hangs into the gap, so the button
+/// stays level with what sits beside it.
+pub const PRIMARY_FRAME: &str = "relative self-start mr-1";
 /// [`PRIMARY_FRAME`] in a strip: centred across it, so the button sits
 /// clear of both rules and its block hangs into the space below.
 pub const PRIMARY_FRAME_STRIP: &str = "relative self-center mr-1";

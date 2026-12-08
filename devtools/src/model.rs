@@ -191,14 +191,22 @@ impl Live {
 	/// Whether the session reports what a panel shows.
 	#[must_use]
 	pub fn reports(&self, panel: Panel) -> bool {
+		// A session that holds values for a view reports it, whatever its
+		// hello said, so a link to them never lands on "doesn't report".
+		let view = &self.view;
 		match panel {
 			Panel::Node | Panel::Styles | Panel::Route => true,
-			Panel::Queries => self.has(Capability::Queries),
-			Panel::Mutations => self.has(Capability::Mutations),
-			Panel::Forms => self.has(Capability::Forms),
-			Panel::State => self.has(Capability::State),
-			Panel::Calls => self.has(Capability::Calls) || self.has(Capability::Rpc),
-			Panel::Commits => self.has(Capability::Commits),
+			Panel::Queries => self.has(Capability::Queries) || !view.queries.is_empty(),
+			Panel::Mutations => self.has(Capability::Mutations) || !view.mutations.is_empty(),
+			Panel::Forms => self.has(Capability::Forms) || !view.forms.is_empty(),
+			Panel::State => self.has(Capability::State) || !view.state.is_empty(),
+			Panel::Calls => {
+				self.has(Capability::Calls)
+					|| self.has(Capability::Rpc)
+					|| !view.calls.is_empty()
+					|| !view.rpc.is_empty()
+			}
+			Panel::Commits => self.has(Capability::Commits) || !view.commits.is_empty(),
 		}
 	}
 
