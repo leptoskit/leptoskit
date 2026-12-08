@@ -1,0 +1,120 @@
+# leptoskit design language
+
+One visual language for every surface leptoskit ships: the public website (`crates/leptoskit_app`, the landing page), the documentation (`crates/leptoskit_docs` with `docs/src/theme/skribble.css`), LeptosKit Cloud's console (`crates/leptoskit_cloud_app`), the admin (`crates/leptoskit_admin_pages`), and DevTools (`crates/leptoskit_devtools` and the hub's page). Each surface has its own design notes ([website](website-design.md), [Cloud](cloud-design.md), [admin](admin-design.md), [DevTools](devtools-plan.md)); this page is what they share. When a surface's notes and this page disagree, this page wins, and the surface's notes should be updated to match.
+
+The website and docs are the reference implementation. Their tokens live in `docs/src/theme/skribble.css`; the landing page aliases them in `crates/leptoskit_app/web/landing.css`.
+
+## Paper and ink
+
+Everything is drawn on warm paper with a pen. Things a person makes (headings, prose, buttons, signatures) are in the sketch hand. Things a machine makes (code, commands, logs, identifiers, prices, counts, stamps) are in the drawn mono, so figures line up. Ornament is earned: the more someone is working rather than browsing, the quieter the page gets.
+
+Three registers use the same tokens at different volumes:
+
+| Register   | Surfaces                         | Lettering                                    | Frames and artwork                                                            | Motion                                  |
+| ---------- | -------------------------------- | -------------------------------------------- | ----------------------------------------------------------------------------- | --------------------------------------- |
+| Expressive | landing page, first-run screens  | display sizes, the sketch hand everywhere    | rough frames, hatching, illustrations, the offset block under the primary CTA | pen-stroke reveals, scroll-driven stage |
+| Reading    | docs                             | sketch body at 18px, mono for code           | rough frames on code blocks, callouts and tables; rules under headings        | none beyond hover and focus             |
+| Working    | Cloud console, admin, DevTools   | sketch body at 15px, mono for data           | hairlines for dense UI; rough frames only on the one object a screen is about (the release sheet, an empty state) | state changes only (press, turn over, changed-value wash) |
+
+A screen never mixes registers inside one component. A working screen may open with an expressive heading on first run, and that's all.
+
+## Colour
+
+Canonical values. Each surface may alias them under its own prefix (`--lk-`, `--cloud-`, `--admin-`), but not change the value. Contrast is WCAG 2.2, against `paper` unless the row says otherwise.
+
+| Role          | Token (site)       | Light     | Dark      | Use                                                        | Contrast (light / dark)  |
+| ------------- | ------------------ | --------- | --------- | ---------------------------------------------------------- | ------------------------ |
+| paper         | `--sk-paper`       | `#fffaf0` | `#1b1720` | page background                                            |                          |
+| surface       | `--sk-paper-2`     | `#fdf3e4` | `#241e2b` | code blocks, cards, rails, the header's tint               |                          |
+| sunken        | `--sk-paper-3`     | `#f6e6d8` | `#32283a` | inline code, inputs, wells, skeletons                      |                          |
+| line          | `--sk-rule`        | `#d9cdc1` | `#463c4d` | decorative hairlines                                       | decorative only          |
+| control line  | `--lk-control-line`| `#8a7f96` | `#827591` | borders a person must see: inputs, toggles, table frames   | 3.6:1 / 4.1:1 (non-text) |
+| ink           | `--sk-ink`         | `#34283f` | `#f3ebdf` | text, headings, frames, icons                              | 13.3:1 / 14.9:1          |
+| quiet         | `--sk-quiet`       | `#6f6273` | `#b9adbd` | secondary text, captions, code comments                    | 5.5:1 / 8.2:1 (4.7:1 on sunken) |
+| coral         | `--sk-coral`       | `#e2674d` | `#f08e76` | accents in artwork, the second hero line, underlines; large text only in light | 3.2:1 / 7.4:1 |
+| coral text    | `--sk-coral-text`  | `#b8432b` | `#f08e76` | coral words at body size, focus rings in light             | 5.2:1 / 7.4:1            |
+| sun           | `--sk-sun`         | `#ffcc4d` | `#f2c14e` | the primary button's fill, highlighter, hatching           | fill only; ink on sun 10.4:1 |
+| mint          | `--sk-mint`        | `#3fb3a4` | `#5cc8b8` | machinery: the workings rail, "it ran" accents             | fill only in light       |
+| mint text     | `--lk-mint-text`   | `#1d7468` | `#5cc8b8` | mint words on paper                                        | 5.4:1 / 8.8:1            |
+| lilac, sky, pink | `--sk-lilac`, `--sk-sky`, `--sk-pink` | `#9c7bd4`, `#4e8fda`, `#e57aa0` | `#b89ce6`, `#79aef0`, `#f09bbb` | illustration and platform tints only, never text | |
+| on accent     | `--sk-on-accent`   | `#2a2033` | `#1d1722` | text on sun, mint and coral fills                          | ≥ 6:1                    |
+| pen           | `--lk-pen`         | `#27348b` | `#a9b4ff` | a person's signature (Cloud's release sheet)               | 10.4:1 / 9.0:1           |
+
+State colours are for state only, always with an icon and a word, never alone:
+
+| State | Light     | Dark      | Icon | Contrast (light / dark) |
+| ----- | --------- | --------- | ---- | ----------------------- |
+| good  | `#1f7a45` | `#5fd08a` | ✓    | 5.1:1 / 9.1:1           |
+| warn  | `#9a5b00` | `#e3b341` | !    | 5.2:1 / 9.1:1           |
+| bad   | `#b8233f` | `#ff8a9e` | ✕    | 6.0:1 / 7.9:1           |
+| info  | quiet     | quiet     | •    | as quiet                |
+
+Rules:
+
+- Dark is not an inversion. The dark paper is a warm aubergine, never neutral grey or black, and tints are mixed toward paper in OKLCH so their hue survives (`color-mix(in oklch, var(--sk-mint) 18%, var(--sk-paper))`).
+- Coral at `#e2674d` is never body-size text on light paper; use `coral text`.
+- Don't introduce a new hue. A surface that needs one more role takes it from this table or asks for it to be added here.
+
+**Drift to fix.** Cloud, the admin and DevTools currently use an older product palette: ink `#16111f`, ember `#e5304f`, paper `#faf6f0`, mint `#14bf9b`/`#5ef2c2`. Map them as `cloud-ink` → ink, `cloud-ink-2` → ink at 80% mixed into paper, `cloud-ink-3` → quiet, `cloud-ember` → coral, `cloud-ember-text` and `cloud-ember-fill` → coral text, `cloud-mint` → mint, `cloud-mint-text` → mint text, `cloud-paper` → paper, `cloud-surface` → surface, `cloud-sunken` → sunken, `cloud-line` → line, `cloud-control-line` → control line, `cloud-pen` → pen. The underside (the back of a card) stays ink in both themes.
+
+## Type
+
+Two drawn faces, each served as a preloaded Latin subset with `font-display: swap`, with the full file behind a `unicode-range` for everything else:
+
+- **Skribble Noto Sketch** (`--sk-font`) for display, headings, body, buttons, fields and navigation.
+- **Skribble Mono Playful** (`--sk-mono`) for code, commands, logs, identifiers, numbers that must line up, keycaps, eyebrows and stamps.
+
+Each face ships one weight. Set `font-synthesis: none`; hierarchy comes from size, ink (ink, quiet) and face (mono for labels), never from fake bold. The mono face has a bold; use it only in code highlighting.
+
+Fallbacks are sans, never handwriting: body text falls back to a metric-matched sans (`size-adjust`, `ascent-override`, `descent-override` on a `local()` face) and then `system-ui`, so the page doesn't reflow when the drawn face arrives. Handwriting fallbacks (`Segoe Print`, `Comic Sans MS`) are banned.
+
+| Role                | Register   | Face   | Size                                 | Leading                     |
+| ------------------- | ---------- | ------ | ------------------------------------ | --------------------------- |
+| Hero                | expressive | sketch | `clamp(3rem, 2rem + 5vw, 6rem)`      | `--sk-leading-display` 1.15 |
+| Section title       | expressive | sketch | `clamp(2.2rem, 1.6rem + 2.6vw, 4rem)`| 1.15                        |
+| Section intro       | expressive | sketch | 1.125rem (1.05rem under 700px)       | 1.6                         |
+| Page title (h1)     | reading    | sketch | 3rem (2.2rem on phones)              | 1.2                         |
+| h2 / h3 / h4        | reading    | sketch | 2rem / 1.5rem / 1.3rem (1.6 / 1.3 / 1.2rem on phones) | 1.2–1.3    |
+| Body                | reading    | sketch | 1.125rem (18px)                      | 1.65                        |
+| Body                | working    | sketch | 15px                                 | 1.5                         |
+| Card title          | working    | sketch | 18px                                 | 1.3                         |
+| Labels, captions    | all        | sketch | 13px minimum                         | 1.4                         |
+| Code                | all        | mono   | 0.8em of the surrounding text, 13px minimum | 1.65                 |
+| Eyebrows, group labels, stamps | all | mono, capitals with 0.08em tracking | 12px minimum (0.75rem) | 1.3        |
+
+Floors: the sketch face breaks up below 13px and the mono face below 12px. Nothing a reader must read goes smaller; 11px mono is for keycaps only. Prose is held to about 68 characters a line (`max-width: 40rem` at 18px).
+
+## Space
+
+A 4px base. The expressive register uses fluid steps (`--space-section: clamp(3.5rem, 2.25rem + 4vw, 6rem)`, `--space-stack: clamp(2rem, 1.5rem + 1.6vw, 3rem)`, `--space-card: clamp(1.5rem, 1.1rem + 1.2vw, 2.25rem)`); the reading and working registers use the 4px scale (Tailwind's scale on product surfaces). Space above a heading is three to five times the space below it. One page gutter: `max(5vw, calc((100vw - 1320px) / 2))` on the landing page, and the docs and console headers line their logo up with their content's gutter.
+
+## Shape, frames and elevation
+
+- **Rough frames** are generated, never hand-drawn per page: `docs/site/src/ink.rs` draws `box`, `card`, `frame`, `rule`, `edge`, `underline` and `hatch` SVGs with `skribble_rough` from fixed seeds, and CSS applies them as masks in `currentColor`. A frame must not be stretched out of shape: a box taller than about three times its width uses fixed-thickness edges (`rule` top and bottom, `edge` left and right), not one stretched mask.
+- **Hairlines** are 1px rules in `line` (decorative) or `control line` (needed). Working surfaces draw dense UI with hairlines; native platforms draw rules as 1px views, not per-edge borders (see [Cloud §4](cloud-design.md)).
+- **Corners.** Rough frames have no radius. Hairline cards use `rounded-xl` (12px), controls `rounded-lg` (8px), pills full, paper objects (sheets, stamps) 4–6px.
+- **Elevation** is a hard offset block, never a blurred shadow: a sibling behind the element, offset 4px right and 4px down, filled ink (sun under the primary CTA, coral-warm under Cloud's primary button). Pressing a raised button moves it onto its block.
+
+## Components
+
+- **Primary button:** sun fill, ink frame (`box-4`), ink text, offset block; one per view. **Secondary:** the sketch underline link with an arrow. The docs, the landing page and Cloud's first-run screens share this pair; a gradient or glow button is off-language.
+- **Links** are underlined (`text-underline-offset: 0.22em`), ink, coral on hover. `→` marks a link that stays on the site, `↗` one that leaves it; both arrows are `aria-hidden`, and repeated link text ("Read the guide") gets a distinguishing accessible name.
+- **Focus** is never removed: a dashed 2.5px ring, `coral text` in light and coral in dark (3:1 against every tint it can sit on), offset 3px.
+- **Code blocks:** surface fill, a rough frame, a title strip with the language and Copy (Copy never sits over code), mono at 0.8em, a right-edge fade when the block scrolls.
+- **Callouts:** an opaque surface fill (the dot grid never shows through text), a coloured edge rule, an icon and a word.
+- **Tables:** code in cells may wrap; a table wider than its column scrolls inside a labelled, focusable region with an edge fade.
+- **Icons** are drawn: generated `skribble_rough` glyphs in a fixed box, or a single icon font subset that ships with the page. Never a mix of Unicode symbols that fall back to system fonts.
+- **Status** is icon + word + state colour, and a stamp on Cloud's release sheet.
+- **Header:** the same logo size and gutter on every surface, with search, GitHub and the theme toggle at the right. The landing page and the docs share it.
+
+## Motion
+
+Motion is a pen: things draw in (clip reveals along the stroke) or settle into place. Content never fades in, so contrast checks and the largest paint never wait on opacity. Scroll-driven motion lives behind `@supports (animation-timeline: view())`, `prefers-reduced-motion: no-preference` and a minimum height; everything has a static form that shows the same information. Under reduced motion, everything is at rest. Smooth scrolling is only for in-page clicks (`html:focus-within { scroll-behavior: smooth }`), never for loading a URL with a hash.
+
+## Accessibility baseline
+
+Every surface meets WCAG 2.2 AA in both themes: text 4.5:1 (3:1 at 24px and up), control boundaries and focus rings 3:1, targets at least 24×24px (44px on touch for primary actions), reflow at 320px and 200% zoom without losing content, and forced-colours fallbacks for anything drawn with masks or backgrounds (the current page in a navigation list, primary buttons, frames). Drawers and dialogs trap focus, make the page behind them `inert`, and return focus when they close. Decorative artwork is `aria-hidden`.
+
+## Voice
+
+Plain words, the problem first, sentence case, no exclamation marks. Name the feature in the heading ("Sign-in", not "A little more alive"); the playful line goes underneath. Write "leptoskit" in prose and `lk` only as the command, introduced once as short for `leptoskit`.
