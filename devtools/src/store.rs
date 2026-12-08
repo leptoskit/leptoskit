@@ -190,6 +190,58 @@ pub fn search(text: &str) {
 	update(|model| model.search = text.to_owned());
 }
 
+/// Selects the next search match after the selected row, or the one before
+/// it, wrapping round. Returns whether there was one to select.
+pub fn search_step(forward: bool) -> bool {
+	let next = peek(|model| {
+		let matches: Vec<_> = model
+			.rows()
+			.into_iter()
+			.filter(|row| row.matched)
+			.map(|row| (row.node.id.clone(), row.node.key.clone()))
+			.collect();
+		let at = model
+			.selected
+			.as_ref()
+			.and_then(|selection| matches.iter().position(|(id, _)| *id == selection.node));
+		let count = matches.len();
+		(count > 0).then(|| {
+			let index = match (at, forward) {
+				(Some(at), true) => (at + 1) % count,
+				(Some(at), false) => (at + count - 1) % count,
+				(None, true) => 0,
+				(None, false) => count - 1,
+			};
+			matches[index].clone()
+		})
+	});
+
+	match next {
+		Some((node, key)) => {
+			select(node, key);
+			true
+		}
+		None => false,
+	}
+}
+
+/// Turns picking off, if it is on. Returns whether it was.
+pub fn cancel_pick() -> bool {
+	if peek(|model| model.picking) {
+		pick();
+		true
+	} else {
+		false
+	}
+}
+
+/// Picks an item on one of the app's views to show its details.
+pub fn pick_item(panel: Panel, key: &str) {
+	update(|model| {
+		model.picked.insert(panel, key.to_owned());
+	});
+}
+
 /// Turns picking in the app on or off.
 pub fn pick() {
 	let on = update(|model| {
@@ -219,12 +271,40 @@ pub fn apply_classes() {
 	let change = peek(|model| {
 		let node = model.node()?;
 		let draft = model.drafts.classes.clone()?;
-		Some((node.id.clone(), draft))
+		Some((node.id.clone(), node.key.clone(), node.classes.join(" "), draft))
 	});
 
-	if let Some((node, draft)) = change {
+	if let Some((node, key, before, draft)) = change {
+		update(|model| {
+			// Keep the classes from before the first change, so Revert goes
+			// back to what the source says.
+			let before = match &model.applied {
+				Some((applied, earlier)) if *applied == key => earlier.clone(),
+				_ => before,
+			};
+			model.applied = Some((key, before));
+		});
 		let classes = draft.split_whitespace().map(str::to_owned).collect();
 		send(Command::SetClasses { node, classes });
+	}
+}
+
+/// Puts back the classes the selected element had before they were first
+/// applied.
+pub fn revert_classes() {
+	let before = peek(|model| {
+		let node = model.node()?;
+		model
+			.applied
+			.as_ref()
+			.filter(|(key, _)| *key == node.key)
+			.map(|(_, before)| before.clone())
+	});
+
+	if let Some(before) = before {
+		edit_classes(&before);
+		apply_classes();
+		update(|model| model.applied = None);
 	}
 }
 

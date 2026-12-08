@@ -68,9 +68,16 @@ impl FocusRequest {
 	#[must_use]
 	#[track_caller]
 	pub fn new() -> Self {
-		Self {
-			latest: Owner::current().map(|_| remember(|| 0)),
-		}
+		// `remember` is called here, not in a closure, so it sees the caller's
+		// location: each call site keeps its own handle whatever order the
+		// screen builds them in.
+		let latest = if Owner::current().is_some() {
+			Some(remember(|| 0))
+		} else {
+			None
+		};
+
+		Self { latest }
 	}
 
 	/// Moves focus to the widget this request was given to, once, after the
@@ -138,6 +145,29 @@ mod tests {
 			menu.request();
 			assert!(menu.serial().is_some());
 			assert_eq!(code.serial(), None);
+		});
+	}
+
+	#[test]
+	fn a_handle_follows_its_call_site_when_the_build_order_changes() {
+		fn menu() -> FocusRequest {
+			FocusRequest::new()
+		}
+		fn code() -> FocusRequest {
+			FocusRequest::new()
+		}
+
+		Owner::new().with(|| {
+			let state = ScreenState::new();
+			state.provide();
+			let (first_menu, _) = state.build(|| (menu(), code()));
+			first_menu.request();
+
+			// The next build makes the code handle first, as a screen does
+			// when a branch above the menu appears.
+			let (second_code, second_menu) = state.build(|| (code(), menu()));
+			assert_eq!(second_menu, first_menu);
+			assert_eq!(second_code.serial(), None);
 		});
 	}
 }

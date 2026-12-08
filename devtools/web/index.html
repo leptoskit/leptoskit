@@ -29,11 +29,39 @@
         outline-offset: 3px;
       }
       [role="treeitem"]:focus-visible,
-      [role="tab"]:focus-visible {
+      [role="tab"]:focus-visible,
+      [role="option"]:focus-visible {
         outline-offset: -3px;
       }
+      /* Rounded controls clip to their corners, which would hide the ring
+         drawn outside them. */
+      :focus-visible { clip-path: none !important; }
+      ::placeholder { color: light-dark(#6f6273, #b9adbd); opacity: 1; }
+      @media (prefers-reduced-motion: reduce) {
+        * { transition: none !important; }
+      }
+      /* Selection drawn with fills and edge rules would vanish in forced
+         colours, so selected, current and pressed items take the system
+         highlight there, and the primary button keeps a frame. */
       @media (forced-colors: active) {
         :focus-visible { outline-color: Highlight; }
+        [role="tab"][aria-selected="true"],
+        [role="treeitem"][aria-selected="true"],
+        [role="option"][aria-selected="true"],
+        [aria-current="true"],
+        [aria-pressed="true"] {
+          forced-color-adjust: none;
+          background: Highlight;
+          color: HighlightText;
+        }
+        [role="tab"][aria-selected="true"] *,
+        [role="treeitem"][aria-selected="true"] *,
+        [role="option"][aria-selected="true"] *,
+        [aria-current="true"] *,
+        [aria-pressed="true"] * {
+          color: HighlightText;
+        }
+        [data-primary] { border: 2px solid ButtonText; }
       }
     </style>
   </head>

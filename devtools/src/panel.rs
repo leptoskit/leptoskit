@@ -43,8 +43,9 @@ pub const PANEL_ROUTE: &str = "/devtools/panel";
 /// The panel's title in the developer tools.
 pub const TITLE: &str = "leptoskit";
 
-/// Where the hub's frame starts: just below the bar, which is `h-10`.
-pub const FRAME_TOP: &str = "40px";
+/// Where the hub's frame starts: just below the bar, which is `h-8`, so
+/// the panel spends as little height as it can on its own controls.
+pub const FRAME_TOP: &str = "32px";
 
 /// Where the panel remembers the port it was last told, in extension
 /// storage.
@@ -207,15 +208,15 @@ fn bar(shell: &Shell) -> Element {
 		.test_id("bar")
 		.role(leptoskit::native::Role::Banner)
 		.class(
-			"h-10 shrink-0 flex-row items-center gap-2 overflow-hidden border-b \
-			 bg-[var(--dt-surface)] px-2",
+			"h-8 shrink-0 flex-row items-center gap-2 overflow-hidden border-b \
+			 bg-[var(--dt-surface)] px-4",
 		)
 		.class(LINE)
 		.child(Text(TITLE).class("shrink-0 text-[15px] text-[var(--dt-ink)]"))
 		.child(
 			TextInput()
 				.class(FIELD_MONO)
-				.class("w-20 min-h-7 py-0.5")
+				.class("w-20 min-h-6 py-0")
 				.accessibility_label("Hub port")
 				.placeholder(devtools::HUB_PORT.to_string())
 				.value(shell.draft.clone())
@@ -225,7 +226,7 @@ fn bar(shell: &Shell) -> Element {
 		.child(
 			Button("Connect")
 				.class(BUTTON)
-				.class("min-h-7")
+				.class("min-h-6")
 				.enabled(typed.is_some())
 				.aria_description(if typed.is_some() {
 					"Look for the hub on this port."
@@ -295,7 +296,7 @@ fn missing(shell: &Shell) -> Element {
 					.class(HINT)
 				}))
 				.child(
-					Button("Look again")
+					Button("Try again")
 						.class(BUTTON)
 						.class("self-start")
 						.on_press(look_again),

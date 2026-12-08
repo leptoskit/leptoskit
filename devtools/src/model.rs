@@ -310,6 +310,12 @@ pub struct Model {
 	/// The element "Highlight everywhere" last lit, and in how many
 	/// sessions, until the selection changes.
 	pub highlighted: Option<(MatchKey, usize)>,
+	/// The element whose classes were last applied, and its classes before,
+	/// until the selection changes.
+	pub applied: Option<(MatchKey, String)>,
+	/// The item picked on each of the app's views: a query, a call, a
+	/// commit. A view whose pick is gone shows its first item.
+	pub picked: BTreeMap<Panel, String>,
 }
 
 impl Model {
@@ -590,6 +596,10 @@ impl Model {
 			self.highlighted = None;
 		}
 
+		if self.applied.as_ref().is_some_and(|(applied, _)| *applied != key) {
+			self.applied = None;
+		}
+
 		let ancestors = self
 			.session()
 			.map(|live| ancestors(&live.view, &node))
@@ -637,6 +647,25 @@ impl Model {
 		if !self.collapsed.remove(node) {
 			self.collapsed.insert(node.clone());
 		}
+	}
+
+	/// Where the selected row falls among the search's matches, counted
+	/// from one, and how many there are.
+	#[must_use]
+	pub fn match_position(&self) -> (Option<usize>, usize) {
+		let rows = self.rows();
+		let selected = self.selected.as_ref().map(|selection| &selection.node);
+		let mut at = None;
+		let mut count = 0;
+
+		for row in rows.iter().filter(|row| row.matched) {
+			count += 1;
+			if selected == Some(&row.node.id) {
+				at = Some(count);
+			}
+		}
+
+		(at, count)
 	}
 
 	/// The tree rows to draw: every expanded node, or with a search, the
@@ -697,6 +726,31 @@ impl Model {
 		self.session()
 			.and_then(|live| live.view.tree.as_ref())
 			.map_or(0, |tree| tree.nodes.len())
+	}
+
+	/// The components whose output holds `node`, outermost first: the node
+	/// each one's output starts at, and its name.
+	#[must_use]
+	pub fn owners<'a>(&'a self, node: &'a Node) -> Vec<(&'a Node, &'a str)> {
+		let Some(live) = self.session() else {
+			return Vec::new();
+		};
+		let parent_of = |node: &Node| node.parent.as_ref().and_then(|parent| live.view.node(parent));
+		let mut owners = Vec::new();
+		let mut current = parent_of(node);
+
+		while let Some(ancestor) = current {
+			let parent = parent_of(ancestor);
+			if let Some(component) = ancestor.component.as_deref()
+				&& parent.and_then(|parent| parent.component.as_deref()) != Some(component)
+			{
+				owners.push((ancestor, component));
+			}
+			current = parent;
+		}
+
+		owners.reverse();
+		owners
 	}
 
 	/// The selected node in every other session of the same app.

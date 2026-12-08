@@ -20,6 +20,7 @@ use leptoskit_devtools_protocol::CallStatus;
 use leptoskit_devtools_protocol::Capability;
 use leptoskit_devtools_protocol::Frame;
 use leptoskit_devtools_protocol::Node;
+use leptoskit_devtools_protocol::SessionId;
 use leptoskit_devtools_protocol::Value;
 
 use crate::hub;
@@ -40,6 +41,8 @@ use crate::style::BUTTON_ON;
 use crate::style::BUTTON_QUIET;
 use crate::style::CARD;
 use crate::style::DATA;
+use crate::style::CODE;
+use crate::style::CODE_QUIET;
 use crate::style::DATA_QUIET;
 use crate::style::EYEBROW;
 use crate::style::FIELD;
@@ -56,7 +59,7 @@ pub(crate) use crate::style::PAGE;
 const MAX_JSON_LINES: usize = 200;
 
 /// The widest a JSON array or object is printed on one line.
-const INLINE_JSON: usize = 56;
+const INLINE_JSON: usize = 48;
 
 /// The id of the region the view tabs control.
 const VIEW_PANEL: &str = "devtools-view";
@@ -78,14 +81,17 @@ pub fn screen(model: &Model) -> Element {
 		Some(desktop) if desktop.editing || model.hub.is_none() => connect_screen(model, desktop),
 		_ => View()
 			.class("flex-1 min-h-0 flex-row")
-			.children((!model.embed).then(|| sidebar(model)))
+			.children((!model.embed && !model.sessions.is_empty()).then(|| sidebar(model)))
 			.child(main(model)),
 	};
 
+	// In the browser panel the shell already has a bar, so the session and
+	// the connection move into the row of view tabs.
+	let headed = !model.embed || model.session().is_none();
 	View()
 		.class(PAGE)
 		.class("flex-col")
-		.child(header(model))
+		.children(headed.then(|| header(model)))
 		.children(model.notice.as_deref().map(notice))
 		.child(body)
 }
@@ -208,7 +214,7 @@ fn ConnectScreen(props: ConnectScreenProps) -> Element {
 							.class(HINT),
 						)
 						.children((props.connection == Connection::Lost).then(|| {
-							Button("Retry now")
+							Button("Try again")
 								.class(BUTTON)
 								.class("self-start")
 								.on_press(store::retry_hub)
@@ -245,21 +251,31 @@ fn header(model: &Model) -> Element {
 		&& !model.sessions.is_empty();
 	// The sessions sit in the header in the panel, which has no sidebar, and
 	// in a window too narrow for one.
+	// The strip takes its own width and gives way only when the header runs
+	// out of room; under 700px a picker replaces it, so no chip is ever cut.
 	let chips = showing_sessions.then(|| {
 		session_strip(model).class(if model.embed {
-			"flex-1"
+			"min-w-0 shrink max-[699px]:hidden"
 		} else {
-			"hidden max-[1099px]:flex flex-1"
+			"hidden max-[1099px]:flex min-w-0 shrink max-[699px]:hidden"
 		})
+	});
+	let picker = showing_sessions.then(|| {
+		session_picker(model).class("hidden max-[699px]:flex")
 	});
 
 	View()
 		.role(Role::Banner)
-		.class("h-12 shrink-0 flex-row items-center gap-3 border-b bg-[var(--dt-surface)] px-3")
+		.class("shrink-0 flex-row items-center gap-3 border-b bg-[var(--dt-surface)] px-4")
+		.class(if model.embed { "h-10" } else { "h-12" })
 		.class(LINE)
-		.children((!model.embed).then(|| mark(20.0)))
 		.children((!model.embed).then(|| {
-			Heading(1, title).class("shrink-0 text-lg leading-none text-[var(--dt-ink)]")
+			mark(24.0).accessibility_label(title).class("min-[480px]:hidden")
+		}))
+		.children((!model.embed).then(|| mark(24.0).class("max-[479px]:hidden")))
+		.children((!model.embed).then(|| {
+			Heading(1, title)
+				.class("shrink-0 text-lg leading-none text-[var(--dt-ink)] max-[479px]:hidden")
 		}))
 		.children(
 			model
@@ -270,14 +286,14 @@ fn header(model: &Model) -> Element {
 					Text(hub.version.clone())
 						.class(DATA_QUIET)
 						.class("shrink-0 max-[699px]:hidden")
-						.accessibility_label(format!("leptoskit {}", hub.version))
 				}),
 		)
 		.child(connection(model))
 		.children(chips)
+		.children(picker)
 		.child(View().class("flex-1"))
 		.children(desktop_bar)
-		.child(appearance_toggle())
+		.children((!model.embed).then(appearance_toggle))
 }
 
 /// The change stream's state: an icon, a word, and its colour.
@@ -303,11 +319,11 @@ fn appearance_toggle() -> Element {
 		Appearance::Dark => "Dark",
 	};
 
-	Pressable(format!("Appearance: {current}"))
+	Pressable(format!("Theme: {current}"))
 		.aria_description("Switches between the device's appearance, light, and dark.")
 		.class(BUTTON_QUIET)
-		.class("shrink-0")
-		.child(Text("Theme").class("text-[13px] text-[var(--dt-quiet)]"))
+		.class("shrink-0 gap-1")
+		.child(Text("Theme:").class("text-[13px] text-[var(--dt-quiet)]"))
 		.child(Text(current).class("text-[13px] text-[var(--dt-ink)]"))
 		.on_press(store::cycle_appearance)
 }
@@ -316,7 +332,7 @@ fn appearance_toggle() -> Element {
 fn session_strip(model: &Model) -> Element {
 	let shown = model.session().map(|live| live.info.hello.app.clone());
 	ScrollView()
-		.class("min-w-0 flex-row items-center gap-1.5")
+		.class("flex-row items-center gap-2")
 		.role(Role::Group)
 		.aria_label("Sessions")
 		.children(model.apps().into_iter().flat_map(|(app, sessions)| {
@@ -336,20 +352,76 @@ fn session_strip(model: &Model) -> Element {
 fn session_chip(model: &Model, live: &Live, label: String) -> Element {
 	let id = live.info.id.clone();
 	let shown = model.current.as_ref() == Some(&id);
-	Pressable(label.clone())
-		.class(
-			"min-h-7 shrink-0 flex-row items-center gap-1.5 rounded-full border px-2.5 \
-			 cursor-pointer",
-		)
+	let failed = failures(live);
+	Pressable(health_label(&label, failed))
+		.class("min-h-7 shrink-0 flex-row items-center gap-2 rounded-full border px-3 cursor-pointer")
 		.class(if shown {
 			"border-[var(--dt-ink)] bg-[var(--dt-mark)]"
 		} else {
 			"border-[var(--dt-line)] hover:bg-[var(--dt-paper)]"
 		})
-		.aria_pressed(shown)
+		.aria_current(if shown { Current::True } else { Current::False })
 		.child(platform_dot(live))
 		.child(Text(label).class("text-[13px] text-[var(--dt-ink)]"))
+		.children((failed > 0).then(|| failure_badge(failed)))
 		.on_press(move || store::show(&id))
+}
+
+/// The sessions as a picker, for a panel too narrow for chips.
+fn session_picker(model: &Model) -> Element {
+	let current = model.current.as_ref().map(|id| id.0.clone()).unwrap_or_default();
+	let options = model.apps().into_iter().flat_map(|(app, sessions)| {
+		sessions.into_iter().map(move |live| {
+			let failed = failures(live);
+			let label = if failed > 0 {
+				format!("{app} · {} (× {failed})", live.label())
+			} else {
+				format!("{app} · {}", live.label())
+			};
+			SelectOption::new(live.info.id.0.clone(), label)
+		})
+	});
+	let mut picker = Select()
+		.class(FIELD)
+		.class("min-w-0 shrink max-w-64")
+		.accessibility_label("Session")
+		.value(current);
+
+	for option in options {
+		picker = picker.option_item(option);
+	}
+
+	picker.on_change(|id| store::show(&SessionId::new(id)))
+}
+
+/// How many of a session's queries, values and calls failed.
+fn failures(live: &Live) -> usize {
+	Panel::APP
+		.into_iter()
+		.filter(|panel| supports(live, *panel))
+		.map(|panel| counts(live, panel).1)
+		.sum()
+}
+
+fn health_label(label: &str, failed: usize) -> String {
+	match failed {
+		0 => label.to_owned(),
+		failed => format!("{label}, {failed} failed"),
+	}
+}
+
+/// A failure count: the bad icon and the number on the bad wash, so it
+/// never reads as "times".
+fn failure_badge(failed: usize) -> Element {
+	View()
+		.class("shrink-0 flex-row items-center gap-1 rounded-full bg-[var(--dt-bad-wash)] px-1.5")
+		.aria_hidden(true)
+		.child(icon(Tone::Bad))
+		.child(
+			Text(failed.to_string())
+				.class(MONO)
+				.class("text-[12px] leading-snug tabular-nums text-[var(--dt-bad)]"),
+		)
 }
 
 fn notice(message: &str) -> Element {
@@ -370,36 +442,25 @@ fn notice(message: &str) -> Element {
 // The sessions.
 
 fn sidebar(model: &Model) -> Element {
-	let apps = model.apps();
-	let body = if apps.is_empty() {
-		vec![Text("No apps are connected yet.").class(HINT)]
-	} else {
-		apps.into_iter()
-			.map(|(app, sessions)| {
+	let body = model.apps().into_iter().map(|(app, sessions)| {
+		let count = sessions.len();
+		View()
+			.class("gap-1")
+			.child(
 				View()
-					.class("gap-1")
-					.child(
-						Heading(2, app)
-							.class("px-2 pb-1 text-[15px] leading-snug text-[var(--dt-ink)]"),
-					)
-					.children(sessions.into_iter().map(|live| session_row(model, live)))
-			})
-			.collect()
-	};
+					.class("flex-row items-center gap-2 px-2 pb-1")
+					.child(Heading(2, app.to_uppercase()).class(EYEBROW).accessibility_label(app))
+					.child(Text(plural(count, "session", "sessions")).class(DATA_QUIET)),
+			)
+			.children(sessions.into_iter().map(|live| session_row(model, live)))
+	});
 
 	View()
 		.role(Role::Navigation)
 		.aria_label("Sessions")
 		.class("w-60 shrink-0 border-r bg-[var(--dt-surface)] max-[1099px]:hidden")
 		.class(LINE)
-		.child(
-			ScrollView().class("flex-1 p-3").child(
-				View()
-					.class("gap-4")
-					.child(eyebrow("SESSIONS").class("px-2"))
-					.children(body),
-			),
-		)
+		.child(ScrollView().class("flex-1 px-2 py-4").child(View().class("gap-6").children(body)))
 }
 
 fn session_row(model: &Model, live: &Live) -> Element {
@@ -407,12 +468,16 @@ fn session_row(model: &Model, live: &Live) -> Element {
 	let shown = model.current.as_ref() == Some(&id);
 	let earlier = model.superseded(live);
 	let label = live.label();
+	let failed = failures(live);
 
-	Pressable(if earlier {
-		format!("{label}, an earlier load")
-	} else {
-		label.clone()
-	})
+	Pressable(health_label(
+		&if earlier {
+			format!("{label}, an earlier load")
+		} else {
+			label.clone()
+		},
+		failed,
+	))
 	.class("min-h-8 flex-row items-center gap-2 rounded-lg border px-2 cursor-pointer")
 	.class(if shown {
 		"border-[var(--dt-ink)] bg-[var(--dt-mark)]"
@@ -431,6 +496,7 @@ fn session_row(model: &Model, live: &Live) -> Element {
 			}),
 	)
 	.children(earlier.then(|| Text("earlier").class(DATA_QUIET)))
+	.children((failed > 0).then(|| failure_badge(failed)))
 	.on_press(move || store::show(&id))
 }
 
@@ -485,11 +551,7 @@ fn waiting(model: &Model) -> Element {
 	}
 
 	if model.sessions.is_empty() {
-		return empty(
-			"No apps are connected",
-			"Run your app with leptoskit dev: each platform it runs on appears here.",
-			Some("leptoskit dev"),
-		);
+		return first_run();
 	}
 
 	empty(
@@ -497,6 +559,35 @@ fn waiting(model: &Model) -> Element {
 		"Pick one of the app's sessions to inspect it.",
 		None,
 	)
+}
+
+/// The hub with no apps yet: the one place the working register shows the
+/// mark and a display heading.
+fn first_run() -> Element {
+	let inline = |text: &str| {
+		Text(text.to_owned())
+			.class(DATA)
+			.class("rounded bg-[var(--dt-sunken)] px-1")
+	};
+	View()
+		.class(CARD)
+		.class("w-full max-w-lg gap-4 self-center p-6")
+		.child(mark(40.0))
+		.child(Heading(2, "Waiting for your app").class("text-[2rem] leading-tight text-[var(--dt-ink)]"))
+		.child(
+			View()
+				.class("flex-row flex-wrap items-center gap-x-1 gap-y-0.5")
+				.child(inline("leptoskit dev"))
+				.child(Text("is running. Open the app on the web, or start it on a simulator or device:").class(BODY))
+				.child(Text("each platform appears here as it connects.").class(BODY)),
+		)
+		.child(
+			View()
+				.class("flex-row flex-wrap items-center gap-x-1")
+				.child(Text("Wrong project? Run").class(HINT))
+				.child(inline("leptoskit dev"))
+				.child(Text("in your app's folder.").class(HINT)),
+		)
 }
 
 /// The views: Elements, then each of the app's.
@@ -532,19 +623,37 @@ fn view_tabs(model: &Model, live: &Live) -> Element {
 		)
 	}));
 
-	let order: Vec<Panel> = std::iter::once(Panel::Node).chain(Panel::APP).collect();
+	// The arrow keys skip views the session doesn't report.
+	let order: Vec<Panel> = std::iter::once(Panel::Node)
+		.chain(Panel::APP.into_iter().filter(|panel| supports(live, *panel)))
+		.collect();
 	let current = if elements_on {
 		0
 	} else {
 		order.iter().position(|panel| *panel == model.panel).unwrap_or(0)
 	};
 
-	tab_strip("Views", tabs, focus, move |step| {
-		let next = (current as isize + step).rem_euclid(order.len() as isize) as usize;
+	let strip = tab_strip("Views", tabs, focus, move |step| {
+		let next = match step {
+			Step::By(by) => (current as isize + by).rem_euclid(order.len() as isize) as usize,
+			Step::First => 0,
+			Step::Last => order.len() - 1,
+		};
 		store::panel(order[next]);
-	})
-	.class("h-11 border-b px-2")
-	.class(LINE)
+	});
+
+	if !model.embed {
+		return strip.class("h-10 border-b px-2").class(LINE);
+	}
+
+	// The panel has no header of its own: the session and the connection
+	// sit at the end of this row.
+	View()
+		.class("h-10 shrink-0 flex-row items-center gap-3 border-b pr-4")
+		.class(LINE)
+		.child(strip.class("h-full min-w-0 flex-1 px-2"))
+		.child(connection(model))
+		.child(session_picker(model).class("max-w-56 min-h-7"))
 }
 
 /// How many of a view's items the session holds, and how many failed.
@@ -617,33 +726,32 @@ fn tab(
 		name.push_str(&format!(", {failed} failed"));
 	}
 
+	let failed = if enabled { failed } else { 0 };
 	let mut tab = Pressable(name)
 		.role(Role::Tab)
 		.aria_selected(on)
 		.aria_controls([controls.to_owned()])
 		.tab_index(if on { 0 } else { -1 })
 		.enabled(enabled)
-		.class("relative h-full shrink-0 flex-row items-center gap-1.5 px-2.5")
-		.class(if enabled { "cursor-pointer" } else { "" })
+		.class("relative h-full shrink-0 flex-row items-center gap-1.5 px-2 max-[699px]:px-1.5")
+		.class(if enabled { "cursor-pointer" } else { "cursor-default" })
 		.child(
 			Text(label.to_owned())
 				.class("text-[15px]")
 				.class(if on {
 					"text-[var(--dt-ink)]"
-				} else {
+				} else if enabled {
 					"text-[var(--dt-quiet)]"
+				} else {
+					"text-[var(--dt-quiet)] opacity-60"
 				}),
 		)
-		.children(
-			count
-				.filter(|_| enabled)
-				.map(|count| Text(count.to_string()).class(DATA_QUIET)),
-		)
-		.children((failed > 0).then(|| {
-			Text(format!("×{failed}"))
-				.class(MONO)
-				.class("text-[12px] text-[var(--dt-bad)]")
+		.children(count.filter(|_| enabled).map(|count| {
+			Text(count.to_string())
+				.class(DATA_QUIET)
+				.class("max-[699px]:hidden")
 		}))
+		.children((failed > 0).then(|| failure_badge(failed)))
 		.children(on.then(|| {
 			View()
 				.class("absolute bottom-0 left-2 right-2 h-0.5 rounded-full bg-[var(--dt-ink)]")
@@ -662,12 +770,20 @@ fn tab(
 	tab
 }
 
+/// Where an arrow key moves along a row of tabs.
+#[derive(Clone, Copy)]
+enum Step {
+	By(isize),
+	First,
+	Last,
+}
+
 /// A row of tabs that the arrow keys move along.
 fn tab_strip(
 	label: &str,
 	tabs: Vec<Element>,
 	focus: FocusRequest,
-	step: impl Fn(isize) + Send + Sync + 'static,
+	step: impl Fn(Step) + Send + Sync + 'static,
 ) -> Element {
 	ScrollView()
 		.role(Role::TabList)
@@ -676,8 +792,10 @@ fn tab_strip(
 		.children(tabs)
 		.on_key(move |key| {
 			let by = match key.key.as_str() {
-				"ArrowRight" => 1,
-				"ArrowLeft" => -1,
+				"ArrowRight" => Step::By(1),
+				"ArrowLeft" => Step::By(-1),
+				"Home" => Step::First,
+				"End" => Step::Last,
 				_ => return EventOutcome::Unhandled,
 			};
 			step(by);
@@ -697,44 +815,73 @@ fn elements_view(model: &Model, live: &Live) -> Element {
 
 fn tree_column(model: &Model, live: &Live) -> Element {
 	View()
-		.class("flex-1 min-w-0 min-h-0 max-[899px]:basis-1/2")
+		.class(style::LIST_PANE)
 		.child(tree_toolbar(model, live))
-		.child(ScrollView().class("flex-1 py-1").child(tree_rows(model, live)))
+		.children(picking_hint(model, live))
+		.child(
+			ScrollView()
+				.class("flex-1 py-1")
+				.on_key(|key| {
+					if key.key == "Escape" && store::cancel_pick() {
+						EventOutcome::Handled
+					} else {
+						EventOutcome::Unhandled
+					}
+				})
+				.child(tree_rows(model, live)),
+		)
 }
 
 fn tree_toolbar(model: &Model, live: &Live) -> Element {
 	let can_pick = live.has(Capability::Picking);
 	let searching = !model.search.trim().is_empty();
-	let matches = searching.then(|| model.rows().iter().filter(|row| row.matched).count());
+	let field = FocusRequest::new();
+	let place = searching.then(|| model.match_position());
+
+	let pick = Button(if model.picking { "Picking…" } else { "Pick" })
+		.class(if !can_pick {
+			style::BUTTON_OFF
+		} else if model.picking {
+			BUTTON_ON
+		} else {
+			BUTTON
+		})
+		.enabled(can_pick)
+		.aria_description(if can_pick {
+			"Choose an element in the app to select it here. Escape stops."
+		} else {
+			"This session can't pick elements."
+		})
+		.on_press(store::pick);
 
 	View()
-		.class("h-12 shrink-0 flex-row items-center gap-2 border-b px-3")
-		.class(LINE)
-		.child(
-			Button(if model.picking { "Picking…" } else { "Pick" })
-				.class(if model.picking { BUTTON_ON } else { BUTTON })
-				.enabled(can_pick)
-				.aria_pressed(model.picking)
-				.aria_description(if can_pick {
-					"Choose an element in the app to select it here."
-				} else {
-					"This session can't pick elements."
-				})
-				.on_press(store::pick),
-		)
+		.class(style::STRIP)
+		.child(pick)
 		.child(
 			TextInput()
 				.class(FIELD)
 				.class("flex-1 min-w-24")
 				.accessibility_label("Search the tree")
+				.aria_description("Enter moves to the next match, Shift+Enter to the one before.")
 				.placeholder("Search components, kinds, classes, text")
 				.value(model.search.clone())
-				.on_change(store::search),
+				.focus_on(&field)
+				.on_change(store::search)
+				.on_key(|key| match key.key.as_str() {
+					"Enter" if store::search_step(!key.shift) => EventOutcome::Handled,
+					"Escape" if store::cancel_pick() => EventOutcome::Handled,
+					"Escape" if store::peek(|model| !model.search.is_empty()) => {
+						store::search("");
+						EventOutcome::Handled
+					}
+					_ => EventOutcome::Unhandled,
+				}),
 		)
-		.children(matches.map(|count| {
-			Status(match count {
-				1 => "1 match".to_owned(),
-				count => format!("{count} matches"),
+		.children(place.map(|(at, count)| {
+			Status(match (at, count) {
+				(_, 0) => "No matches".to_owned(),
+				(Some(at), count) => format!("{at} of {count}"),
+				(None, count) => plural(count, "match", "matches"),
 			})
 			.class(DATA_QUIET)
 			.class("shrink-0")
@@ -743,7 +890,10 @@ fn tree_toolbar(model: &Model, live: &Live) -> Element {
 			Button("Clear")
 				.class(BUTTON_QUIET)
 				.aria_label("Clear the search")
-				.on_press(|| store::search(""))
+				.on_press(move || {
+					store::search("");
+					field.request();
+				})
 		}))
 		.child(
 			Button("Refresh")
@@ -751,6 +901,23 @@ fn tree_toolbar(model: &Model, live: &Live) -> Element {
 				.aria_description("Ask the app for a fresh snapshot.")
 				.on_press(store::refresh),
 		)
+}
+
+/// While picking, what to do next, under the toolbar.
+fn picking_hint(model: &Model, live: &Live) -> Option<Element> {
+	model.picking.then(|| {
+		View()
+			.class("shrink-0 flex-row items-center gap-2 border-b bg-[var(--dt-mark)] px-4 py-2")
+			.class(LINE)
+			.child(icon(Tone::Info))
+			.child(
+				Status(format!(
+					"Click an element in {} to select it here. Escape stops picking.",
+					live.label()
+				))
+				.class(BODY),
+			)
+	})
 }
 
 fn tree_rows(model: &Model, live: &Live) -> Element {
@@ -803,8 +970,10 @@ fn tree_row(row: &Row<'_>, selected: bool, focusable: bool, dimmed: bool, focus:
 	let disclosure = if row.parent {
 		let id = node.id.clone();
 
+		// The row's own aria-expanded and the arrow keys carry this for
+		// assistive technology, so the tree holds only tree items.
 		Button("›")
-			.class("h-6 w-5 shrink-0 items-center justify-center text-[13px] text-[var(--dt-quiet)] cursor-pointer")
+			.class("h-6 w-6 shrink-0 items-center justify-center text-[13px] text-[var(--dt-quiet)] cursor-pointer")
 			.class(MONO)
 			.class(if row.collapsed { "" } else { "rotate-90" })
 			.accessibility_label(if row.collapsed {
@@ -812,23 +981,26 @@ fn tree_row(row: &Row<'_>, selected: bool, focusable: bool, dimmed: bool, focus:
 			} else {
 				format!("Collapse {}", node.kind)
 			})
-			.aria_expanded(!row.collapsed)
+			.aria_hidden(true)
 			.tab_index(-1)
 			.on_press(move || store::toggle(&id))
 	} else {
-		View().class("h-6 w-5 shrink-0")
+		View().class("h-6 w-6 shrink-0")
 	};
 
 	let (id, key) = (node.id.clone(), node.key.clone());
 	let tone = |colour: &'static str| if dimmed { "text-[var(--dt-quiet)]" } else { colour };
-	let classes = node
-		.classes
-		.iter()
-		.take(4)
-		.map(|class| format!(".{class}"))
-		.collect::<Vec<_>>()
-		.join(" ");
-	let more = node.classes.len().saturating_sub(4);
+	// Four classes where there is room, two where there isn't; the count of
+	// the rest stays visible either way.
+	let class_list = |take: usize| {
+		node.classes
+			.iter()
+			.take(take)
+			.map(|class| format!(".{class}"))
+			.collect::<Vec<_>>()
+			.join(" ")
+	};
+	let more = |take: usize| node.classes.len().saturating_sub(take);
 	let text = node
 		.text
 		.as_deref()
@@ -853,24 +1025,32 @@ fn tree_row(row: &Row<'_>, selected: bool, focusable: bool, dimmed: bool, focus:
 				.class("shrink-0")
 				.class(tone("text-[var(--dt-mint-text)]")),
 		)
-		.children((!classes.is_empty()).then(|| {
-			Text(if more > 0 {
-				format!("{classes} +{more}")
-			} else {
-				classes
-			})
-			.class("min-w-0 shrink truncate text-[var(--dt-quiet)]")
+		.children((!node.classes.is_empty()).then(|| {
+			Text(class_list(4))
+				.class("min-w-0 shrink truncate text-[var(--dt-quiet)] max-[1279px]:hidden")
+		}))
+		.children((more(4) > 0).then(|| {
+			Text(format!("+{}", more(4)))
+				.class("shrink-0 text-[var(--dt-quiet)] max-[1279px]:hidden")
+		}))
+		.children((!node.classes.is_empty()).then(|| {
+			Text(class_list(2))
+				.class("hidden min-w-0 shrink truncate text-[var(--dt-quiet)] max-[1279px]:flex")
+		}))
+		.children((more(2) > 0).then(|| {
+			Text(format!("+{}", more(2)))
+				.class("hidden shrink-0 text-[var(--dt-quiet)] max-[1279px]:flex")
 		}))
 		.children(text.map(|text| {
 			Text(format!("“{}”", shorten(text, 48)))
-				.class("min-w-0 shrink truncate")
+				.class("min-w-0 shrink-0 max-w-[45%] truncate")
 				.class(tone("text-[var(--dt-coral-text)]"))
 		}))
 		.child(View().class("flex-1"))
 		.children(node.frame.as_ref().map(|frame| {
 			Text(size_text(frame))
 				.class(DATA_QUIET)
-				.class("shrink-0 max-[1279px]:hidden")
+				.class("shrink-0 pl-2 max-[899px]:hidden")
 		}))
 		.on_press(move || store::select(id.clone(), key.clone()))
 		.on_key({
@@ -886,6 +1066,10 @@ fn tree_row(row: &Row<'_>, selected: bool, focusable: bool, dimmed: bool, focus:
 
 	if row.parent {
 		item = item.aria_expanded(!row.collapsed);
+	}
+
+	if row.matched {
+		item = item.aria_description("Matches the search");
 	}
 
 	if selected {
@@ -969,15 +1153,17 @@ fn inspector(model: &Model, live: &Live) -> Element {
 	View()
 		.role(Role::Complementary)
 		.aria_label("Inspector")
-		.class(
-			"w-[26rem] min-[1400px]:w-[30rem] shrink-0 min-h-0 border-l \
-			 max-[899px]:w-full max-[899px]:flex-1 max-[899px]:border-l-0 max-[899px]:border-t",
-		)
-		.class(LINE)
+		.class(style::SIDE_PANE)
 		.child(
-			tab_strip("Inspector", tabs, focus, move |_| store::panel(other))
-				.class("h-12 border-b px-2")
-				.class(LINE),
+			tab_strip("Inspector", tabs, focus, move |step| {
+				store::panel(match step {
+					Step::First => Panel::Node,
+					Step::Last => Panel::Styles,
+					Step::By(_) => other,
+				});
+			})
+			.class("h-10 border-b px-2")
+			.class(LINE),
 		)
 		.child(
 			ScrollView()
@@ -985,7 +1171,7 @@ fn inspector(model: &Model, live: &Live) -> Element {
 				.role(Role::TabPanel)
 				.aria_label(model.panel.label())
 				.class("flex-1 p-4")
-				.child(View().class("gap-5").children(match model.panel {
+				.child(View().class("gap-6").children(match model.panel {
 					Panel::Styles => styles_panel(model, live),
 					_ => node_panel(model, live),
 				})),
@@ -1014,17 +1200,42 @@ fn node_panel(model: &Model, live: &Live) -> Vec<Element> {
 				),
 		);
 
+	let owners = model.owners(node);
+	if !owners.is_empty() {
+		title = title.child(
+			View()
+				.class("flex-row flex-wrap items-center gap-x-1")
+				.aria_label("Rendered by")
+				.child(Text("in").class(HINT))
+				.children(owners.into_iter().enumerate().flat_map(|(index, (owner, name))| {
+					let (id, key) = (owner.id.clone(), owner.key.clone());
+					let separator = (index > 0).then(|| {
+						Text("›")
+							.class(MONO)
+							.class("text-[13px] text-[var(--dt-quiet)]")
+							.aria_hidden(true)
+					});
+					separator.into_iter().chain(std::iter::once(
+						Pressable(format!("Select <{name}>"))
+							.class("min-h-6 rounded px-0.5 cursor-pointer hover:bg-[var(--dt-sunken)]")
+							.child(Text(format!("<{name}>")).class(CODE_QUIET).class(LINK_RULE))
+							.on_press(move || store::select(id.clone(), key.clone())),
+					))
+				})),
+		);
+	}
+
 	if let Some(source) = &node.source {
 		let location = format!("{}:{}:{}", source.file, source.line, source.column);
 		title = title.child(
 			View()
 				.class("flex-row flex-wrap items-center gap-2")
-				.child(Text(location).class(DATA_QUIET).class("text-[13px]"))
+				.child(Text(location).class(CODE_QUIET))
 				.children(model.editor_url(source).map(|url| {
 					Pressable("Open in editor")
 						.class(BUTTON_QUIET)
 						.class("min-h-7 px-1.5")
-						.child(Text("Open in editor").class("text-[13px]"))
+						.child(Text("Open in editor").class("text-[13px]").class(LINK_RULE))
 						.child(Text("↗").class(MONO).class("text-[13px]").aria_hidden(true))
 						.on_press(move || store::open_in_editor(&url))
 				})),
@@ -1042,13 +1253,7 @@ fn node_panel(model: &Model, live: &Live) -> Vec<Element> {
 		section(
 			"DETAILS",
 			vec![facts(&[
-				(
-					"Component",
-					node.component
-						.clone()
-						.unwrap_or_else(|| "none: built outside a #[component]".to_owned()),
-				),
-				("Key", node.key.as_str().to_owned()),
+				("Match key", node.key.as_str().to_owned()),
 				("Id", node_ref_text(&node.id)),
 				(
 					"Frame",
@@ -1056,19 +1261,58 @@ fn node_panel(model: &Model, live: &Live) -> Vec<Element> {
 						.as_ref()
 						.map_or_else(|| "not laid out".to_owned(), frame_text),
 				),
-				(
-					"Text",
-					node.text
-						.clone()
-						.unwrap_or_else(|| "none".to_owned()),
-				),
+				("Children", node.children.len().to_string()),
 			])],
 		),
 	]
 }
 
+/// The frame of a session's root: its window or screen.
+fn root_frame(live: &Live) -> Option<Frame> {
+	let tree = live.view.tree.as_ref()?;
+	live.view.node(&tree.root)?.frame
+}
+
+/// How one axis of a counterpart's frame compares with this session's.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fit {
+	/// The same value.
+	Same,
+	/// A different value that the window's size explains: the element keeps
+	/// its inset from one edge.
+	Moved,
+	/// A difference the window doesn't explain.
+	Differs,
+}
+
+/// Compares a position along one axis: the same inset from the start or the
+/// end of the root means the element sits the same way in a bigger or
+/// smaller window.
+fn position_fit(
+	value: f32,
+	size: f32,
+	root: Option<(f32, f32)>,
+	here: f32,
+	here_size: f32,
+	here_root: Option<(f32, f32)>,
+) -> Fit {
+	if round(value) == round(here) {
+		return Fit::Same;
+	}
+
+	let (Some((start, length)), Some((here_start, here_length))) = (root, here_root) else {
+		return Fit::Differs;
+	};
+	let lead = round(value - start) == round(here - here_start);
+	let trail = round(start + length - value - size) == round(here_start + here_length - here - here_size);
+
+	if lead || trail { Fit::Moved } else { Fit::Differs }
+}
+
 /// The selected element on every session of the app: where it is and how
-/// big, with what differs from this session marked.
+/// big. A size that differs, or a position the window's size doesn't
+/// explain, is washed and marked; a position that only follows the window is
+/// plain.
 fn across_platforms(model: &Model, live: &Live, node: &Node) -> Element {
 	let counterparts = model.counterparts();
 	let mut card = View()
@@ -1078,40 +1322,42 @@ fn across_platforms(model: &Model, live: &Live, node: &Node) -> Element {
 				.class("flex-row items-center justify-between gap-2")
 				.child(eyebrow("ACROSS PLATFORMS"))
 				.children((!counterparts.is_empty()).then(|| {
-					Text(format!("{} sessions", counterparts.len() + 1)).class(DATA_QUIET)
+					Text(plural(counterparts.len() + 1, "session", "sessions")).class(DATA_QUIET)
 				})),
 		);
 
 	if counterparts.is_empty() {
 		return card.child(
-			Text(
-				"Run the app on another platform under the same leptoskit dev to compare this \
-				 element's frame there.",
-			)
-			.class(HINT),
+			View()
+				.class("flex-row flex-wrap items-center gap-x-1")
+				.child(Text("Run the app on another platform under the same").class(HINT))
+				.child(Text("leptoskit dev").class(DATA_QUIET).class("rounded bg-[var(--dt-sunken)] px-1"))
+				.child(Text("to compare this element there.").class(HINT)),
 		);
 	}
 
 	let here = node.frame;
-	card = card
-		.child(
-			View()
-				.class("flex-row items-center gap-2 border-b pb-1")
-				.class(LINE)
-				.child(Text("Session").class(HINT).class("flex-1"))
-				.child(Text("x, y").class(HINT).class("w-24 text-end"))
-				.child(Text("w × h").class(HINT).class("w-24 text-end")),
-		)
-		.child(frame_row(live, here.as_ref(), here.as_ref(), None))
+	let here_root = root_frame(live);
+	let header = View()
+		.class("flex-row items-center gap-1 border-b px-1 pb-1")
+		.class(LINE)
+		.child(Text("Session").class(HINT).class("flex-1"))
+		.children(["x", "y", "w", "h"].map(|axis| {
+			Text(axis).class(HINT).class("w-12 px-1 text-end")
+		}))
+		.child(View().class("w-4 shrink-0"));
+	let rows = View()
+		.child(header)
+		.child(frame_row(live, here.as_ref(), None, None))
 		.children(counterparts.iter().map(|counterpart| {
-			let id = counterpart.session.info.id.clone();
 			frame_row(
 				counterpart.session,
 				counterpart.node.frame.as_ref(),
-				here.as_ref(),
-				Some(id),
+				here.as_ref().map(|here| (here, here_root)),
+				Some(counterpart.session.info.id.clone()),
 			)
 		}));
+	card = card.child(rows);
 
 	let missing: Vec<&Live> = model
 		.sessions
@@ -1127,7 +1373,7 @@ fn across_platforms(model: &Model, live: &Live, node: &Node) -> Element {
 		.collect();
 	card = card.children(missing.into_iter().map(|other| {
 		View()
-			.class("min-h-8 flex-row items-center gap-2")
+			.class("min-h-8 flex-row items-center gap-2 px-1")
 			.child(platform_dot(other))
 			.child(Text(other.label()).class("flex-1 text-[15px] text-[var(--dt-quiet)]"))
 			.child(Text("not in this session").class(DATA_QUIET))
@@ -1140,7 +1386,7 @@ fn across_platforms(model: &Model, live: &Live, node: &Node) -> Element {
 		.map(|(_, count)| *count);
 	card.child(
 		View()
-			.class("flex-row flex-wrap items-center gap-3 pt-1")
+			.class("flex-row flex-wrap items-center gap-3")
 			.child(
 				Button("Highlight everywhere")
 					.class(BUTTON)
@@ -1150,41 +1396,55 @@ fn across_platforms(model: &Model, live: &Live, node: &Node) -> Element {
 			.children(lit.map(|count| {
 				status_line(
 					Tone::Good,
-					Status(if count == 1 {
-						"Highlighted in 1 session".to_owned()
-					} else {
-						format!("Highlighted in {count} sessions")
-					})
-					.class(format!("text-[13px] {}", state_text(Tone::Good))),
+					Status(format!("Highlighted in {}", plural(count, "session", "sessions")))
+						.class(format!("text-[13px] {}", state_text(Tone::Good))),
 				)
 			})),
 	)
 }
 
-/// One session's frame for the selected element. Another session's row
-/// switches to it; a value that differs from this session's is washed and
-/// marked.
+/// One session's frame for the selected element, a hairline row. Another
+/// session's row switches to it and says so with its arrow.
 fn frame_row(
 	live: &Live,
 	frame: Option<&Frame>,
-	here: Option<&Frame>,
-	switch: Option<leptoskit_devtools_protocol::SessionId>,
+	here: Option<(&Frame, Option<Frame>)>,
+	switch: Option<SessionId>,
 ) -> Element {
 	let shown = switch.is_none();
-	let position = frame.map(|frame| (round(frame.x), round(frame.y)));
-	let size = frame.map(|frame| (round(frame.width), round(frame.height)));
-	let here_position = here.map(|frame| (round(frame.x), round(frame.y)));
-	let here_size = here.map(|frame| (round(frame.width), round(frame.height)));
-	let cell = |value: Option<(String, String)>, base: Option<(String, String)>, join: &str| {
-		let differs = !shown && value != base;
-		let text = value.map_or_else(
-			|| "not laid out".to_owned(),
-			|(a, b)| format!("{a}{join}{b}"),
-		);
+	let root = root_frame(live);
+	let fits: [Fit; 4] = match (frame, here) {
+		(Some(frame), Some((here, here_root))) => [
+			position_fit(
+				frame.x,
+				frame.width,
+				root.map(|root| (root.x, root.width)),
+				here.x,
+				here.width,
+				here_root.map(|root| (root.x, root.width)),
+			),
+			position_fit(
+				frame.y,
+				frame.height,
+				root.map(|root| (root.y, root.height)),
+				here.y,
+				here.height,
+				here_root.map(|root| (root.y, root.height)),
+			),
+			if round(frame.width) == round(here.width) { Fit::Same } else { Fit::Differs },
+			if round(frame.height) == round(here.height) { Fit::Same } else { Fit::Differs },
+		],
+		_ => [Fit::Same; 4],
+	};
+	let values = frame.map(|frame| [frame.x, frame.y, frame.width, frame.height].map(round));
+	let differs = fits.contains(&Fit::Differs);
+	let cell = |index: usize| {
+		let fit = fits[index];
+		let text = values.as_ref().map_or_else(|| "–".to_owned(), |values| values[index].clone());
 		View()
-			.class("w-24 flex-row items-center justify-end gap-1 rounded px-1")
-			.class(if differs { "bg-[var(--dt-warn-wash)]" } else { "" })
-			.children(differs.then(|| {
+			.class("w-12 flex-row items-center justify-end gap-0.5 rounded px-1")
+			.class(if fit == Fit::Differs { "bg-[var(--dt-warn-wash)]" } else { "" })
+			.children((fit == Fit::Differs).then(|| {
 				Text("!")
 					.class(MONO)
 					.class("text-[12px] text-[var(--dt-warn)]")
@@ -1192,33 +1452,40 @@ fn frame_row(
 			}))
 			.child(Text(text).class(DATA).class("tabular-nums"))
 	};
-	let differs = !shown && (position != here_position || size != here_size);
 	let label = live.label();
+	let screen = root.map(|root| format!(", in a {} window", size_text(&root))).unwrap_or_default();
+	let frame_words = frame.map_or_else(|| "not laid out".to_owned(), frame_text);
 	let content = |row: Element| {
-		row.class("min-h-8 flex-row items-center gap-2 rounded-lg px-1")
-			.child(platform_dot(live))
+		row.class("min-h-8 flex-row items-center gap-1 border-b px-1")
+			.class(LINE)
 			.child(
 				View()
 					.class("flex-1 min-w-0 flex-row items-center gap-2")
-					.child(Text(label.clone()).class("min-w-0 truncate text-[15px]"))
+					.child(platform_dot(live))
+					.child(
+						Text(label.clone())
+							.class("min-w-0 shrink truncate text-[15px]")
+							.class(if shown { "" } else { LINK_RULE }),
+					)
 					.children(shown.then(|| {
 						Text("here")
 							.class(DATA_QUIET)
-							.class("rounded-full bg-[var(--dt-sunken)] px-1.5")
+							.class("shrink-0 rounded-full bg-[var(--dt-sunken)] px-1.5")
 					})),
 			)
-			.child(cell(position.clone(), here_position.clone(), ", "))
-			.child(cell(size.clone(), here_size.clone(), " × "))
+			.children((0..4).map(cell))
+			.child(
+				Text(if shown { "" } else { "→" })
+					.class(MONO)
+					.class("w-4 shrink-0 text-end text-[13px] text-[var(--dt-quiet)]")
+					.aria_hidden(true),
+			)
 	};
 
 	match switch {
-		None => content(View()).aria_label(format!(
-			"{label}, this session: {}",
-			frame.map_or_else(|| "not laid out".to_owned(), frame_text)
-		)),
+		None => content(View()).aria_label(format!("{label}, this session: {frame_words}")),
 		Some(id) => content(Pressable(format!(
-			"Show on {label}: {}{}",
-			frame.map_or_else(|| "not laid out".to_owned(), frame_text),
+			"Show on {label}: {frame_words}{screen}{}",
 			if differs { ", differs from here" } else { "" }
 		)))
 		.class("cursor-pointer hover:bg-[var(--dt-paper)]")
@@ -1235,6 +1502,11 @@ fn classes_editor(model: &Model, live: &Live, node: &Node) -> Element {
 		.unwrap_or_else(|| current.clone());
 	let changed = draft.split_whitespace().ne(current.split_whitespace());
 	let editable = live.has(Capability::Styles);
+	let applied = model
+		.applied
+		.as_ref()
+		.filter(|(key, _)| *key == node.key)
+		.map(|(_, before)| before.clone());
 	let mut body = vec![
 		TextArea()
 			.class(FIELD_MONO)
@@ -1251,13 +1523,39 @@ fn classes_editor(model: &Model, live: &Live, node: &Node) -> Element {
 			.enabled(changed)
 			.aria_description("Replace this element's classes in the app.")
 			.on_press(store::apply_classes);
+		let state = match (&applied, changed) {
+			(Some(_), true) => Some(status_line(
+				Tone::Info,
+				Status("Waiting for the app…").class(HINT),
+			)),
+			(None, true) => Some(Text("Not applied yet").class(HINT)),
+			(Some(before), false) if before.split_whitespace().ne(current.split_whitespace()) => {
+				Some(status_line(
+					Tone::Good,
+					Status(format!(
+						"Applied in {}. Your source still has the old classes.",
+						live.label()
+					))
+					.class(format!("text-[13px] {}", state_text(Tone::Good))),
+				))
+			}
+			_ => None,
+		};
+		let revert = applied
+			.filter(|before| !changed && before.split_whitespace().ne(current.split_whitespace()))
+			.map(|_| {
+				Button("Revert")
+					.class(BUTTON_QUIET)
+					.aria_description("Put back the classes your source gives this element.")
+					.on_press(store::revert_classes)
+			});
 		body.push(
 			View()
-				.class("flex-row items-center gap-2")
+				.class("flex-row flex-wrap items-center gap-2")
 				.child(if changed {
 					primary(apply)
 				} else {
-					apply.class(BUTTON)
+					apply.class(style::BUTTON_OFF)
 				})
 				.children(changed.then(|| {
 					let id = node.id.clone();
@@ -1267,8 +1565,9 @@ fn classes_editor(model: &Model, live: &Live, node: &Node) -> Element {
 						.aria_description("Put back the element's current classes.")
 						.on_press(move || store::select(id.clone(), key.clone()))
 				}))
-				.children(changed.then(|| Text("Not applied yet").class(HINT))),
+				.children(revert),
 		);
+		body.extend(state);
 	} else {
 		body.push(Text("This session can't change classes.").class(HINT));
 	}
@@ -1302,7 +1601,7 @@ fn styles_panel(model: &Model, live: &Live) -> Vec<Element> {
 		return vec![
 			Text(reason).class(HINT),
 			View()
-				.class("flex-row flex-wrap gap-1.5")
+				.class("flex-row flex-wrap gap-2")
 				.children(node.classes.iter().map(|class| chip(class))),
 		];
 	}
@@ -1312,39 +1611,52 @@ fn styles_panel(model: &Model, live: &Live) -> Vec<Element> {
 		.iter()
 		.filter(|class| !node.styles.iter().any(|rule| &rule.class == *class))
 		.collect();
+	// One row per class: the class on the left, its declarations on the
+	// right, so a one-declaration utility takes one line.
 	let rules = View()
 		.class("rounded-xl border bg-[var(--dt-surface)]")
 		.class(LINE)
 		.children(node.styles.iter().enumerate().map(|(index, rule)| {
 			View()
-				.class("gap-1 px-3 py-2.5")
+				.class("flex-row gap-3 px-3 py-2")
 				.class(if index > 0 { "border-t" } else { "" })
 				.class(LINE)
 				.child(
 					View()
-						.class("flex-row items-center justify-between gap-2")
-						.child(Text(format!(".{}", rule.class)).class(DATA))
+						.class("w-32 shrink-0 gap-1")
+						.child(Text(format!(".{}", rule.class)).class(DATA).class("truncate"))
 						.children(rule.variant.clone().map(|variant| {
 							Text(format!("{variant}:"))
 								.class(DATA_QUIET)
-								.class("rounded-full bg-[var(--dt-sunken)] px-1.5")
+								.class("self-start rounded-full bg-[var(--dt-sunken)] px-1.5")
 						})),
 				)
-				.children(
-					rule.declarations
-						.split(';')
-						.map(str::trim)
-						.filter(|declaration| !declaration.is_empty())
-						.map(declaration),
+				.child(
+					View().class("flex-1 min-w-0 gap-0.5").children(
+						rule.declarations
+							.split(';')
+							.map(str::trim)
+							.filter(|declaration| !declaration.is_empty())
+							.map(declaration),
+					),
 				)
 		}));
 
 	let mut sections = vec![
-		Text(format!(
-			"{} of {} classes apply here.",
-			node.styles.len(),
-			node.classes.len()
-		))
+		Text(if inactive.is_empty() {
+			format!(
+				"All {} apply in {}.",
+				plural(node.classes.len(), "class", "classes"),
+				live.label()
+			)
+		} else {
+			format!(
+				"{} of {} apply in {}.",
+				node.styles.len(),
+				plural(node.classes.len(), "class", "classes"),
+				live.label()
+			)
+		})
 		.class(HINT),
 		rules,
 	];
@@ -1354,9 +1666,40 @@ fn styles_panel(model: &Model, live: &Live) -> Vec<Element> {
 			"NOT ACTIVE HERE",
 			vec![
 				View()
-					.class("flex-row flex-wrap gap-1.5")
+					.class("flex-row flex-wrap gap-2")
 					.children(inactive.into_iter().map(|class| chip(class))),
 			],
+		));
+	}
+
+	let counterparts = model.counterparts();
+	if !counterparts.is_empty() {
+		sections.push(section(
+			"ON OTHER PLATFORMS",
+			counterparts
+				.iter()
+				.map(|counterpart| {
+					let there = counterpart.node;
+					let off: Vec<&str> = there
+						.classes
+						.iter()
+						.filter(|class| !there.styles.iter().any(|rule| &rule.class == *class))
+						.map(String::as_str)
+						.collect();
+					let same = there.classes == node.classes;
+					let words = match (same, off.is_empty(), there.styles.is_empty()) {
+						(_, _, true) => "doesn't explain its styles".to_owned(),
+						(true, true, false) => "all classes apply".to_owned(),
+						(false, true, false) => "other classes, all apply".to_owned(),
+						(_, false, false) => format!("not active: {}", off.join(" ")),
+					};
+					View()
+						.class("min-h-7 flex-row items-center gap-2")
+						.child(platform_dot(counterpart.session))
+						.child(Text(counterpart.session.label()).class("shrink-0 text-[15px]"))
+						.child(Text(words).class(CODE_QUIET).class("min-w-0 shrink truncate"))
+				})
+				.collect(),
 		));
 	}
 
@@ -1376,7 +1719,7 @@ fn declaration(text: &str) -> Element {
 	View()
 		.class("flex-row flex-wrap items-center gap-x-1 pl-3")
 		.aria_label(format!("{property}: {value};"))
-		.child(Text(format!("{}:", property.trim())).class(DATA_QUIET).class("text-[13px]"))
+		.child(Text(format!("{}:", property.trim())).class(CODE_QUIET))
 		.children(swatch(value))
 		.child(Text(format!("{value};")).class(DATA))
 		.children(pixels.map(|pixels| Text(pixels).class(DATA_QUIET)))
@@ -1398,47 +1741,197 @@ fn swatch(value: &str) -> Option<Element> {
 // The app's views.
 
 fn app_view(model: &Model, live: &Live) -> Element {
-	let body = match model.panel {
-		Panel::Route => route_view(model, live),
+	match model.panel {
+		Panel::Route => padded(route_view(model, live)),
 		Panel::Queries => queries_view(model, live),
 		Panel::Mutations => values_view(
+			model,
 			live,
+			Panel::Mutations,
 			Capability::Mutations,
-			"mutations",
+			("mutation", "mutations"),
 			"Mutations appear here when the app runs one.",
 			&live.view.mutations,
 		),
 		Panel::Forms => values_view(
+			model,
 			live,
+			Panel::Forms,
 			Capability::Forms,
-			"forms",
+			("form", "forms"),
 			"Track a form with devtools::track_form to see its values here.",
 			&live.view.forms,
 		),
 		Panel::State => state_view(model, live),
 		Panel::Calls => calls_view(model, live),
 		Panel::Commits => commits_view(model, live),
-		Panel::Node | Panel::Styles => Vec::new(),
-	};
+		Panel::Node | Panel::Styles => View(),
+	}
+}
 
+/// A view with no list: its sections in a scrolling column.
+fn padded(body: Vec<Element>) -> Element {
 	ScrollView()
 		.class("flex-1")
-		.child(View().class("gap-4 p-4 max-w-[1400px] w-full").children(body))
+		.child(View().class("w-full max-w-[1400px] gap-4 p-4").children(body))
 }
 
-/// The app's cards, two to a row where there is room.
-fn cards(cards: Vec<Element>) -> Element {
-	View()
-		.class("grid grid-cols-1 min-[1180px]:grid-cols-2 gap-4 items-start")
-		.children(cards)
-}
-
-fn unsupported(what: &str) -> Vec<Element> {
-	vec![empty(
+fn unsupported(what: &str) -> Element {
+	padded(vec![empty(
 		"Not reported",
 		&format!("This session doesn't report {what}."),
 		None,
-	)]
+	)])
+}
+
+/// One item on a list beside a detail pane.
+struct Item {
+	/// What the list calls it, unique on the list.
+	key: String,
+	/// Its name for assistive technology: everything the row shows.
+	label: String,
+	/// Its state, for the row's edge rule and wash.
+	tone: Option<Tone>,
+	/// What the row shows, in its columns.
+	cells: Vec<Element>,
+}
+
+/// A row that isn't an item, such as a guest reload between calls.
+enum Line {
+	Item(Item),
+	Marker(Element),
+}
+
+/// The app's list views: a toolbar, a list of items with fixed column
+/// names, and the picked item's details beside it, as the tree sits beside
+/// the inspector.
+fn list_detail(
+	model: &Model,
+	panel: Panel,
+	toolbar: Element,
+	columns: Option<Element>,
+	lines: Vec<Line>,
+	detail: impl FnOnce(&str) -> (Element, Vec<Element>),
+) -> Element {
+	let keys: Vec<String> = lines
+		.iter()
+		.filter_map(|line| match line {
+			Line::Item(item) => Some(item.key.clone()),
+			Line::Marker(_) => None,
+		})
+		.collect();
+	let picked = model
+		.picked
+		.get(&panel)
+		.filter(|key| keys.contains(key))
+		.cloned()
+		.or_else(|| keys.first().cloned());
+	let focus = FocusRequest::new();
+	let name = panel.label();
+
+	let rows = lines.into_iter().map(|line| match line {
+		Line::Marker(marker) => marker,
+		Line::Item(item) => {
+			let on = picked.as_deref() == Some(item.key.as_str());
+			let failed = item.tone == Some(Tone::Bad);
+			let key = item.key.clone();
+			let order = keys.clone();
+			let mut row = Pressable(item.label)
+				.role(Role::Option)
+				.aria_selected(on)
+				.tab_index(if on { 0 } else { -1 })
+				.class("relative min-h-8 shrink-0 flex-row items-center gap-3 border-b px-4 cursor-pointer")
+				.class(LINE)
+				.class(if on {
+					"bg-[var(--dt-mark)]"
+				} else if failed {
+					"bg-[var(--dt-bad-wash)]"
+				} else {
+					"hover:bg-[var(--dt-surface)]"
+				})
+				.children((on || failed).then(|| {
+					View()
+						.class("absolute left-0 top-0 bottom-0 w-0.5")
+						.class(if on { "bg-[var(--dt-ink)]" } else { "bg-[var(--dt-bad)]" })
+						.aria_hidden(true)
+				}))
+				.children(item.cells)
+				.on_press(move || store::pick_item(panel, &key))
+				.on_key({
+					let focus = focus;
+					let at = order.iter().position(|key| *key == item.key).unwrap_or(0);
+					move |press| {
+						let next = match press.key.as_str() {
+							"ArrowDown" => (at + 1).min(order.len() - 1),
+							"ArrowUp" => at.saturating_sub(1),
+							"Home" => 0,
+							"End" => order.len() - 1,
+							_ => return EventOutcome::Unhandled,
+						};
+						store::pick_item(panel, &order[next]);
+						focus.request();
+						EventOutcome::Handled
+					}
+				});
+
+			if on {
+				row = row.focus_on(&focus);
+			}
+
+			row
+		}
+	});
+
+	let list = View()
+		.class(style::LIST_PANE)
+		.child(toolbar)
+		.children(columns)
+		.child(
+			ScrollView().class("flex-1").child(
+				View()
+					.role(Role::ListBox)
+					.aria_label(name)
+					.children(rows),
+			),
+		);
+
+	let Some(picked) = picked else {
+		return list;
+	};
+	let (title, body) = detail(&picked);
+
+	View()
+		.class("flex-1 min-h-0 flex-row max-[899px]:flex-col")
+		.child(list)
+		.child(
+			View()
+				.role(Role::Complementary)
+				.aria_label(format!("{name}: details"))
+				.class(style::SIDE_PANE)
+				.child(View().class(style::STRIP).child(title))
+				.child(ScrollView().class("flex-1 p-4").child(View().class("gap-6").children(body))),
+		)
+}
+
+/// A list view's toolbar: what it holds, and its action.
+fn toolbar(children: Vec<Element>) -> Element {
+	View()
+		.class(style::STRIP)
+		.class("gap-3 overflow-hidden")
+		.children(children)
+}
+
+/// The fixed row of column names above a list.
+fn columns(names: &[(&str, &str)]) -> Element {
+	View()
+		.class("min-h-7 shrink-0 flex-row items-center gap-3 border-b bg-[var(--dt-surface)] px-4")
+		.class(LINE)
+		.aria_hidden(true)
+		.children(names.iter().map(|(name, width)| {
+			Text((*name).to_owned())
+				.class(HINT)
+				.class(*width)
+		}))
 }
 
 fn route_view(model: &Model, live: &Live) -> Vec<Element> {
@@ -1446,7 +1939,7 @@ fn route_view(model: &Model, live: &Live) -> Vec<Element> {
 	let mut sections = vec![section(
 		"CURRENT ROUTE",
 		vec![match &route {
-			Some(route) => Text(route.clone()).class(DATA).class("text-[15px]"),
+			Some(route) => Text(route.clone()).class(style::DATA_TITLE),
 			None => Text("This session hasn't reported a route.").class(HINT),
 		}],
 	)];
@@ -1478,200 +1971,47 @@ fn route_view(model: &Model, live: &Live) -> Vec<Element> {
 		sections.push(Text("This session can't be navigated from here.").class(HINT));
 	}
 
-	vec![View().class(CARD).class("max-w-2xl gap-5 p-4").children(sections)]
+	vec![View().class(CARD).class("max-w-2xl gap-6 p-4").children(sections)]
 }
 
-fn queries_view(model: &Model, live: &Live) -> Vec<Element> {
-	if !live.has(Capability::Queries) {
-		return unsupported("queries");
-	}
-
-	if live.view.queries.is_empty() {
-		return vec![empty(
-			"No queries yet",
-			"Queries appear here as the app runs them.",
-			None,
-		)];
-	}
-
-	let editable = live.has(Capability::Editing);
-	vec![
-		summary(&live.view.queries, "queries"),
-		cards(
-			live.view
-				.queries
-				.iter()
-				.map(|(key, value)| {
-					let (refetch, invalidate, edit) = (key.clone(), key.clone(), key.clone());
-					let actions = View()
-						.class("flex-row flex-wrap gap-1.5")
-						.child(
-							Button("Refetch")
-								.class(BUTTON)
-								.accessibility_label(format!("Refetch {key}"))
-								.on_press(move || store::refetch(&refetch)),
-						)
-						.child(
-							Button("Invalidate")
-								.class(BUTTON)
-								.accessibility_label(format!("Invalidate {key}"))
-								.on_press(move || store::invalidate(&invalidate)),
-						);
-					let draft = model.drafts.queries.get(key);
-					// A query whose scope has no codec says so in its value; its data
-					// can't be decoded, so it isn't offered for editing.
-					let read_only = value.json.get("read_only").is_some();
-					let actions = if draft.is_none() && editable && !value.truncated && !read_only {
-						let json = value.json.to_string();
-						actions.child(
-							Button("Edit data")
-								.class(BUTTON)
-								.accessibility_label(format!("Edit {key}"))
-								.on_press(move || store::edit_query(&edit, &json)),
-						)
-					} else {
-						actions
-					};
-
-					value_card(
-						key,
-						value,
-						match draft {
-							Some(draft) => json_editor(
-								key,
-								draft,
-								store::edit_query,
-								store::save_query,
-								store::cancel_query,
-							),
-							None => json_view(value),
-						},
-						Some(actions),
-					)
-				})
-				.collect(),
-		),
-	]
-}
-
-/// A line counting a view's values by status.
-fn summary(values: &std::collections::BTreeMap<String, Value>, what: &str) -> Element {
+/// A view's items counted by status: the count, then a pill for each
+/// status with its count inside.
+fn tally(count: usize, words: (&str, &str), statuses: impl Iterator<Item = String>) -> Vec<Element> {
 	let mut tally: Vec<(String, usize)> = Vec::new();
 
-	for status in values.values().filter_map(status_of) {
-		match tally.iter_mut().find(|(seen, _)| seen == status) {
+	for status in statuses {
+		match tally.iter_mut().find(|(seen, _)| *seen == status) {
 			Some((_, count)) => *count += 1,
-			None => tally.push((status.to_owned(), 1)),
+			None => tally.push((status, 1)),
 		}
 	}
 
-	View()
-		.class("flex-row flex-wrap items-center gap-3")
-		.child(Text(format!("{} {what}", values.len())).class(BODY))
-		.children(
+	// Failures first, then what is still running.
+	tally.sort_by_key(|(status, _)| match tone_of(status) {
+		Tone::Bad => 0,
+		Tone::Warn => 1,
+		Tone::Info => 2,
+		Tone::Good => 3,
+	});
+
+	std::iter::once(Text(plural(count, words.0, words.1)).class(BODY).class("shrink-0"))
+		.chain(
 			tally
 				.into_iter()
 				.map(|(status, count)| tag(&status, format!("{count} {status}"))),
 		)
+		.collect()
 }
 
-fn values_view(
-	live: &Live,
-	capability: Capability,
-	what: &str,
-	hint: &str,
-	values: &std::collections::BTreeMap<String, Value>,
-) -> Vec<Element> {
-	if !live.has(capability) {
-		return unsupported(what);
-	}
-
-	if values.is_empty() {
-		return vec![empty(
-			&format!("No {what} yet"),
-			hint,
-			None,
-		)];
-	}
-
-	vec![
-		summary(values, what),
-		cards(
-			values
-				.iter()
-				.map(|(name, value)| value_card(name, value, json_view(value), None))
-				.collect(),
-		),
-	]
-}
-
-fn state_view(model: &Model, live: &Live) -> Vec<Element> {
-	if !live.has(Capability::State) {
-		return unsupported("named state");
-	}
-
-	if live.view.state.is_empty() {
-		return vec![empty(
-			"No named state yet",
-			"Name a signal with devtools::expose to see it here.",
-			None,
-		)];
-	}
-
-	let editable = live.has(Capability::Editing);
-	vec![
-		Text(format!("{} named values", live.view.state.len())).class(BODY),
-		cards(
-			live.view
-				.state
-				.iter()
-				.map(|(name, value)| {
-					let draft = model.drafts.state.get(name);
-					let body = match draft {
-						Some(draft) => json_editor(
-							name,
-							draft,
-							store::edit_state,
-							store::save_state,
-							store::cancel_state,
-						),
-						None => json_view(value),
-					};
-
-					let edit = (draft.is_none() && editable && !value.truncated).then(|| {
-						let (name, json) = (name.clone(), value.json.to_string());
-						View().class("flex-row").child(
-							Button("Edit")
-								.class(BUTTON)
-								.accessibility_label(format!("Edit {name}"))
-								.on_press(move || store::edit_state(&name, &json)),
-						)
-					});
-
-					value_card(name, value, body, edit)
-				})
-				.collect(),
-		),
-	]
-}
-
-/// A named value: its status, name, type and facts, the value, and its
-/// actions. A failed value carries a bad rule down its edge.
-fn value_card(name: &str, value: &Value, body: Element, actions: Option<Element>) -> Element {
-	let status = status_of(value);
-	let failed = status == Some("error");
-	let facts: Vec<String> = [
+/// The facts a query or mutation reports beside its value.
+fn value_facts(value: &Value) -> Vec<String> {
+	[
+		Some(value.type_name.clone()),
 		value
 			.json
 			.get("observers")
 			.and_then(serde_json::Value::as_u64)
-			.map(|count| {
-				if count == 1 {
-					"1 observer".to_owned()
-				} else {
-					format!("{count} observers")
-				}
-			}),
+			.map(|count| plural(usize::try_from(count).unwrap_or(usize::MAX), "observer", "observers")),
 		value
 			.json
 			.get("stale")
@@ -1685,42 +2025,273 @@ fn value_card(name: &str, value: &Value, body: Element, actions: Option<Element>
 	]
 	.into_iter()
 	.flatten()
-	.collect();
+	.collect()
+}
+
+/// The part of a value to show: a query's or mutation's data when it
+/// reports a status beside it, the facts being shown on their own.
+fn shown_json(value: &Value) -> &serde_json::Value {
+	match (&value.json, status_of(value)) {
+		(serde_json::Value::Object(map), Some(_)) => map.get("data").unwrap_or(&value.json),
+		_ => &value.json,
+	}
+}
+
+/// One value on a list: its state, name, type and a one-line preview.
+fn value_item(name: &str, value: &Value) -> Item {
+	let status = status_of(value).map(str::to_owned);
+	let tone = status.as_deref().map(tone_of);
+	let mut preview = Vec::new();
+	inline_parts(shown_json(value), &mut preview);
+	let preview: String = preview.into_iter().map(|(_, text)| text).collect();
+	let updated = value.json.get("updated_at").and_then(serde_json::Value::as_str);
+
+	Item {
+		key: name.to_owned(),
+		label: [Some(name.to_owned()), status.clone(), Some(value.type_name.clone())]
+			.into_iter()
+			.flatten()
+			.collect::<Vec<_>>()
+			.join(", "),
+		tone,
+		cells: vec![
+			View()
+				.class("w-24 shrink-0 flex-row items-center gap-1")
+				.children(status.map(|status| {
+					let tone = tone_of(&status);
+					status_line(tone, Text(status).class(MONO).class(format!("text-[12px] {}", state_text(tone))))
+				})),
+			Text(name.to_owned())
+				.class(DATA)
+				.class("min-w-0 shrink-0 max-w-[40%] truncate"),
+			Text(value.type_name.clone())
+				.class(DATA_QUIET)
+				.class("min-w-0 shrink truncate max-[1179px]:hidden"),
+			Text(if value.truncated { "too large to show".to_owned() } else { preview })
+				.class(CODE_QUIET)
+				.class("min-w-0 flex-1 truncate"),
+			Text(updated.unwrap_or_default().to_owned())
+				.class(DATA_QUIET)
+				.class("shrink-0 max-[1279px]:hidden"),
+		],
+	}
+}
+
+const VALUE_COLUMNS: &[(&str, &str)] = &[
+	("Status", "w-24 shrink-0"),
+	("Name", "shrink-0"),
+	("Value", "flex-1"),
+];
+
+/// A value's details: its facts, error, actions, then the value itself.
+fn value_detail(name: &str, value: &Value, actions: Option<Element>, body: Element) -> (Element, Vec<Element>) {
+	let title = View()
+		.class("flex-1 min-w-0 flex-row items-center gap-2")
+		.child(Heading(2, name.to_owned()).class(style::DATA_TITLE).class("min-w-0 shrink truncate"))
+		.children(status_of(value).map(status_tag));
 	let error = value
 		.json
 		.get("error")
 		.and_then(serde_json::Value::as_str)
-		.map(str::to_owned);
+		.map(|error| callout(Tone::Bad, error));
+	let facts = View()
+		.class("flex-row flex-wrap items-center gap-x-3 gap-y-1")
+		.children(value_facts(value).into_iter().map(|fact| Text(fact).class(DATA_QUIET)));
+	let label = if shown_json(value) == &value.json { "VALUE" } else { "DATA" };
 
+	(
+		title,
+		[Some(facts), error, actions, Some(section(label, vec![body]))]
+			.into_iter()
+			.flatten()
+			.collect(),
+	)
+}
+
+/// A callout: an opaque fill, a coloured edge rule, an icon and the words.
+fn callout(tone: Tone, words: &str) -> Element {
 	View()
-		.class(CARD)
-		.class("relative overflow-hidden")
-		.children(failed.then(|| {
-			View()
-				.class("absolute left-0 top-0 bottom-0 w-1 bg-[var(--dt-bad)]")
-				.aria_hidden(true)
-		}))
+		.class("relative flex-row items-start gap-2 overflow-hidden rounded-lg py-2 pl-3 pr-3")
+		.class(match tone {
+			Tone::Bad => "bg-[var(--dt-bad-wash)]",
+			Tone::Warn => "bg-[var(--dt-warn-wash)]",
+			Tone::Good => "bg-[var(--dt-good-wash)]",
+			Tone::Info => "bg-[var(--dt-sunken)]",
+		})
 		.child(
 			View()
-				.class("gap-1")
+				.class("absolute left-0 top-0 bottom-0 w-1")
+				.class(match tone {
+					Tone::Bad => "bg-[var(--dt-bad)]",
+					Tone::Warn => "bg-[var(--dt-warn)]",
+					Tone::Good => "bg-[var(--dt-good)]",
+					Tone::Info => "bg-[var(--dt-control-line)]",
+				})
+				.aria_hidden(true),
+		)
+		.child(icon(tone).class(state_text(tone)))
+		.child(Text(words.to_owned()).class("min-w-0 flex-1 text-[15px] text-[var(--dt-ink)]"))
+}
+
+fn queries_view(model: &Model, live: &Live) -> Element {
+	if !live.has(Capability::Queries) {
+		return unsupported("queries");
+	}
+
+	let queries = &live.view.queries;
+	if queries.is_empty() {
+		return padded(vec![empty("No queries yet", "Queries appear here as the app runs them.", None)]);
+	}
+
+	let editable = live.has(Capability::Editing);
+	list_detail(
+		model,
+		Panel::Queries,
+		toolbar(tally(
+			queries.len(),
+			("query", "queries"),
+			queries.values().filter_map(status_of).map(str::to_owned),
+		)),
+		Some(columns(VALUE_COLUMNS)),
+		queries.iter().map(|(key, value)| Line::Item(value_item(key, value))).collect(),
+		|key| {
+			let Some(value) = queries.get(key) else {
+				return (View(), Vec::new());
+			};
+			let (refetch, invalidate, edit) = (key.to_owned(), key.to_owned(), key.to_owned());
+			let draft = model.drafts.queries.get(key);
+			// A query whose scope has no codec says so in its value; its data
+			// can't be decoded, so it isn't offered for editing.
+			let read_only = value.json.get("read_only").is_some();
+			let actions = View()
+				.class("flex-row flex-wrap gap-2")
 				.child(
-					View()
-						.class("flex-row flex-wrap items-center gap-2")
-						.child(Heading(3, name.to_owned()).class(DATA).class("text-[15px]"))
-						.children(status.map(status_tag)),
+					Button("Refetch")
+						.class(BUTTON)
+						.accessibility_label(format!("Refetch {key}"))
+						.on_press(move || store::refetch(&refetch)),
 				)
 				.child(
-					View()
-						.class("flex-row flex-wrap items-center gap-x-3")
-						.child(Text(value.type_name.clone()).class(DATA_QUIET))
-						.children(facts.into_iter().map(|fact| Text(fact).class(DATA_QUIET))),
-				),
-		)
-		.children(error.map(|error| {
-			status_line(Tone::Bad, Text(error).class(format!("text-[13px] {}", state_text(Tone::Bad))))
-		}))
-		.child(body)
-		.children(actions)
+					Button("Invalidate")
+						.class(BUTTON)
+						.accessibility_label(format!("Invalidate {key}"))
+						.on_press(move || store::invalidate(&invalidate)),
+				)
+				.children((draft.is_none() && editable && !value.truncated && !read_only).then(|| {
+					let json = value.json.to_string();
+					Button("Edit data")
+						.class(BUTTON)
+						.accessibility_label(format!("Edit {key}"))
+						.on_press(move || store::edit_query(&edit, &json))
+				}));
+			let body = match draft {
+				Some(draft) => json_editor(key, draft, store::edit_query, store::save_query, store::cancel_query),
+				None => json_view(key, value),
+			};
+
+			value_detail(key, value, Some(actions), body)
+		},
+	)
+}
+
+fn values_view(
+	model: &Model,
+	live: &Live,
+	panel: Panel,
+	capability: Capability,
+	words: (&str, &str),
+	hint: &str,
+	values: &std::collections::BTreeMap<String, Value>,
+) -> Element {
+	if !live.has(capability) {
+		return unsupported(words.1);
+	}
+
+	if values.is_empty() {
+		return padded(vec![empty(&format!("No {} yet", words.1), hint, None)]);
+	}
+
+	list_detail(
+		model,
+		panel,
+		toolbar(tally(
+			values.len(),
+			words,
+			values.values().filter_map(status_of).map(str::to_owned),
+		)),
+		Some(columns(VALUE_COLUMNS)),
+		values.iter().map(|(name, value)| Line::Item(value_item(name, value))).collect(),
+		|name| match values.get(name) {
+			Some(value) => value_detail(name, value, None, json_view(name, value)),
+			None => (View(), Vec::new()),
+		},
+	)
+}
+
+fn state_view(model: &Model, live: &Live) -> Element {
+	if !live.has(Capability::State) {
+		return unsupported("named state");
+	}
+
+	let state = &live.view.state;
+	if state.is_empty() {
+		return padded(vec![empty(
+			"No named state yet",
+			"Name a signal with devtools::expose to see it here.",
+			None,
+		)]);
+	}
+
+	let editable = live.has(Capability::Editing);
+	list_detail(
+		model,
+		Panel::State,
+		toolbar(vec![Text(plural(state.len(), "named value", "named values")).class(BODY)]),
+		Some(columns(&[("Name", "w-48 shrink-0"), ("Value", "flex-1")])),
+		state
+			.iter()
+			.map(|(name, value)| {
+				let mut preview = Vec::new();
+				inline_parts(&value.json, &mut preview);
+				let preview: String = preview.into_iter().map(|(_, text)| text).collect();
+				Line::Item(Item {
+					key: name.clone(),
+					label: format!("{name}, {}", value.type_name),
+					tone: None,
+					cells: vec![
+						Text(name.clone()).class(DATA).class("w-48 shrink-0 truncate"),
+						Text(if value.truncated { "too large to show".to_owned() } else { preview })
+							.class(CODE_QUIET)
+							.class("min-w-0 flex-1 truncate"),
+						Text(value.type_name.clone())
+							.class(DATA_QUIET)
+							.class("shrink-0 max-[1179px]:hidden"),
+					],
+				})
+			})
+			.collect(),
+		|name| {
+			let Some(value) = state.get(name) else {
+				return (View(), Vec::new());
+			};
+			let draft = model.drafts.state.get(name);
+			let body = match draft {
+				Some(draft) => json_editor(name, draft, store::edit_state, store::save_state, store::cancel_state),
+				None => json_view(name, value),
+			};
+			let edit = (draft.is_none() && editable && !value.truncated).then(|| {
+				let (name, json) = (name.to_owned(), value.json.to_string());
+				View().class("flex-row").child(
+					Button("Edit")
+						.class(BUTTON)
+						.accessibility_label(format!("Edit {name}"))
+						.on_press(move || store::edit_state(&name, &json)),
+				)
+			});
+
+			value_detail(name, value, edit, body)
+		},
+	)
 }
 
 fn status_of(value: &Value) -> Option<&str> {
@@ -1729,7 +2300,69 @@ fn status_of(value: &Value) -> Option<&str> {
 
 // Calls and commits.
 
-fn calls_view(model: &Model, live: &Live) -> Vec<Element> {
+/// What the calls list knows about one call or rpc attempt.
+struct CallFacts<'a> {
+	key: String,
+	name: String,
+	kind: &'static str,
+	status: String,
+	started: u64,
+	running: Option<u64>,
+	finished: Option<u64>,
+	taken: Option<u64>,
+	late: Option<u64>,
+	sent: Option<u64>,
+	back: Option<u64>,
+	attempt: Option<(&'a str, u32)>,
+}
+
+fn call_facts<'a>(moment: &Moment<'a>) -> Option<CallFacts<'a>> {
+	match moment {
+		Moment::Call(call) => Some(CallFacts {
+			key: format!("call-{}", call.id),
+			name: format!("{}.{}", call.plugin, call.method),
+			kind: "plugin call",
+			status: match call.status {
+				CallStatus::Pending => "pending",
+				CallStatus::Ok => "ok",
+				CallStatus::Error => "error",
+				CallStatus::Cancelled => "cancelled",
+			}
+			.to_owned(),
+			started: call.started_ms,
+			running: call.running_ms,
+			finished: call.finished_ms,
+			taken: call.taken_ms,
+			late: call.completed_late_ms,
+			sent: call.request_bytes,
+			back: call.response_bytes,
+			attempt: None,
+		}),
+		Moment::Rpc(attempt) => Some(CallFacts {
+			key: format!("rpc-{}", attempt.id),
+			name: attempt.function.clone(),
+			kind: "server function",
+			// A failed attempt says how it failed: the error class is the
+			// status word.
+			status: match (&attempt.error, attempt.finished_ms) {
+				(Some(error), _) => error.clone(),
+				(None, Some(_)) => "ok".to_owned(),
+				(None, None) => "pending".to_owned(),
+			},
+			started: attempt.started_ms,
+			running: None,
+			finished: attempt.finished_ms,
+			taken: None,
+			late: None,
+			sent: None,
+			back: None,
+			attempt: Some((attempt.error.as_deref().unwrap_or(""), attempt.attempt)),
+		}),
+		Moment::Commit(_) | Moment::Reload(_) => None,
+	}
+}
+
+fn calls_view(model: &Model, live: &Live) -> Element {
 	if !live.has(Capability::Calls) && !live.has(Capability::Rpc) {
 		return unsupported("plugin or server calls");
 	}
@@ -1737,245 +2370,271 @@ fn calls_view(model: &Model, live: &Live) -> Vec<Element> {
 	let moments = model.calls();
 
 	if moments.is_empty() {
-		return vec![empty(
+		return padded(vec![empty(
 			"No calls yet",
 			"Plugin calls and server functions appear here as the app makes them.",
 			None,
-		)];
+		)]);
 	}
 
-	let longest = moments
+	let calls: Vec<CallFacts<'_>> = moments.iter().filter_map(call_facts).collect();
+	// One time axis for every bar, from the first start to the last time
+	// anything is known to have happened.
+	let start = calls.iter().map(|call| call.started).min().unwrap_or(0);
+	let end = calls
 		.iter()
-		.filter_map(|moment| match moment {
-			Moment::Call(call) => call.finished_ms.map(|end| end.saturating_sub(call.started_ms)),
-			Moment::Rpc(attempt) => attempt
-				.finished_ms
-				.map(|end| end.saturating_sub(attempt.started_ms)),
-			_ => None,
-		})
+		.flat_map(|call| [Some(call.started), call.running, call.finished, call.taken])
+		.flatten()
 		.max()
-		.unwrap_or(1)
-		.max(1);
-	let (_, failed) = counts(live, Panel::Calls);
-	let pending = moments
+		.unwrap_or(start)
+		.max(start + 1);
+	let span = end - start;
+	let percent = |ms: u64| (ms.saturating_sub(start) * 100 / span).min(100);
+
+	let lines = moments
 		.iter()
-		.filter(|moment| match moment {
-			Moment::Call(call) => call.finished_ms.is_none(),
-			Moment::Rpc(attempt) => attempt.finished_ms.is_none(),
-			_ => false,
+		.rev()
+		.filter_map(|moment| match moment {
+			Moment::Reload(at) => Some(Line::Marker(reload_row(*at))),
+			_ => call_facts(moment).map(|call| {
+				let tone = tone_of(&call.status);
+				let took = call.finished.map(|end| end.saturating_sub(call.started));
+				let ran_from = call.running.unwrap_or(call.started);
+				let until = call.finished.unwrap_or(end);
+				let name = match call.attempt {
+					Some((_, attempt)) if attempt > 1 => format!("{} (attempt {attempt})", call.name),
+					_ => call.name.clone(),
+				};
+				let label = format!(
+					"{name}, {}, {}, started at {}{}",
+					call.kind,
+					call.status,
+					seconds(call.started),
+					took.map(|took| format!(", took {took} ms")).unwrap_or_default()
+				);
+				Line::Item(Item {
+					key: call.key.clone(),
+					label,
+					tone: Some(tone),
+					cells: vec![
+						Text(seconds(call.started)).class(DATA_QUIET).class("w-16 shrink-0 text-end"),
+						View()
+							.class("min-w-0 flex-1 flex-row items-center gap-2 overflow-hidden")
+							.child(Text(name).class(DATA).class("min-w-0 shrink truncate"))
+							.child(
+								Text(call.kind)
+									.class(HINT)
+									.class("min-w-0 shrink truncate max-[1279px]:hidden"),
+							),
+						View()
+							.class("w-24 shrink-0 flex-row items-center")
+							.child(status_line(
+								tone,
+								Text(call.status.clone()).class(MONO).class(format!("text-[12px] {}", state_text(tone))),
+							)),
+						Text(took.map_or_else(|| "…".to_owned(), |took| took.to_string()))
+							.class(DATA)
+							.class("w-14 shrink-0 text-end tabular-nums"),
+						timeline(
+							percent(call.started),
+							percent(ran_from),
+							percent(until),
+							tone,
+							call.finished.is_none(),
+						)
+						.class("w-40 shrink-0 max-[999px]:hidden"),
+						Text(call.sent.map_or_else(|| "–".to_owned(), bytes))
+							.class(DATA_QUIET)
+							.class("w-16 shrink-0 text-end max-[1279px]:hidden"),
+						Text(call.back.map_or_else(|| "–".to_owned(), bytes))
+							.class(DATA_QUIET)
+							.class("w-16 shrink-0 text-end max-[1279px]:hidden"),
+					],
+				})
+			}),
 		})
-		.count();
+		.collect();
 
-	let rows = moments.iter().rev().map(|moment| match moment {
-		Moment::Call(call) => {
-			let status = match call.status {
-				CallStatus::Pending => "pending",
-				CallStatus::Ok => "ok",
-				CallStatus::Error => "error",
-				CallStatus::Cancelled => "cancelled",
+	let mut head = tally(
+		calls.len(),
+		("call", "calls"),
+		calls
+			.iter()
+			.map(|call| call.status.clone())
+			.filter(|status| tone_of(status) != Tone::Good),
+	);
+	head.push(Text("Newest first").class(HINT).class("shrink-0 max-[699px]:hidden"));
+
+	list_detail(
+		model,
+		Panel::Calls,
+		toolbar(head),
+		Some(columns(&[
+			("At s", "w-16 shrink-0 text-end"),
+			("Call", "flex-1"),
+			("Status", "w-24 shrink-0"),
+			("ms", "w-14 shrink-0 text-end"),
+			("Timeline", "w-40 shrink-0 max-[999px]:hidden"),
+			("Sent", "w-16 shrink-0 text-end max-[1279px]:hidden"),
+			("Back", "w-16 shrink-0 text-end max-[1279px]:hidden"),
+		])),
+		lines,
+		|key| {
+			let Some(call) = calls.iter().find(|call| call.key == key) else {
+				return (View(), Vec::new());
 			};
-			let mut note = Vec::new();
-
-			if let Some(late) = call.completed_late_ms {
-				note.push(format!(
-					"answered {} after it was cancelled",
-					seconds(late.saturating_sub(call.finished_ms.unwrap_or(late)))
-				));
-			}
-
-			call_row(CallRow {
-				at_ms: call.started_ms,
-				name: format!("{}.{}", call.plugin, call.method),
-				detail: note.join(" · "),
-				status: status.to_owned(),
-				took: call.finished_ms.map(|end| end.saturating_sub(call.started_ms)),
-				longest,
-				sent: call.request_bytes,
-				back: call.response_bytes,
-			})
-		}
-		Moment::Rpc(attempt) => {
-			let status = match (&attempt.error, attempt.finished_ms) {
-				(Some(error), _) => error.clone(),
-				(None, Some(_)) => "ok".to_owned(),
-				(None, None) => "pending".to_owned(),
-			};
-
-			call_row(CallRow {
-				at_ms: attempt.started_ms,
-				name: format!("{} (attempt {})", attempt.function, attempt.attempt),
-				detail: "server function".to_owned(),
-				status,
-				took: attempt
-					.finished_ms
-					.map(|end| end.saturating_sub(attempt.started_ms)),
-				longest,
-				sent: None,
-				back: None,
-			})
-		}
-		Moment::Commit(_) => View(),
-		Moment::Reload(at) => reload_row(*at),
-	});
-
-	vec![
-		View()
-			.class("flex-row flex-wrap items-center gap-3")
-			.child(Text(format!("{} calls", moments.len())).class(BODY))
-			.children((failed > 0).then(|| {
-				View()
-					.class("flex-row items-center gap-1")
-					.child(status_tag("error"))
-					.child(Text(failed.to_string()).class(DATA_QUIET))
-			}))
-			.children((pending > 0).then(|| {
-				View()
-					.class("flex-row items-center gap-1")
-					.child(status_tag("pending"))
-					.child(Text(pending.to_string()).class(DATA_QUIET))
-			}))
-			.child(Text("Newest first").class(HINT)),
-		table(
-			"Calls",
-			&[
-				("At", "w-20 text-end"),
-				("Call", "flex-1"),
-				("Status", "w-32"),
-				("Took", "w-40"),
-				("Sent", "w-20 text-end max-[999px]:hidden"),
-				("Back", "w-20 text-end max-[999px]:hidden"),
-			],
-			rows.collect(),
-		),
-	]
+			call_detail(call, &calls)
+		},
+	)
 }
 
-/// One call on the calls table.
-struct CallRow {
-	at_ms: u64,
-	name: String,
-	detail: String,
-	status: String,
-	took: Option<u64>,
-	longest: u64,
-	sent: Option<u64>,
-	back: Option<u64>,
-}
-
-fn call_row(row: CallRow) -> Element {
-	let tone = tone_of(&row.status);
-	let took = row
-		.took
-		.map_or_else(|| "running".to_owned(), |took| format!("{took} ms"));
-	let share = row.took.map_or(0, |took| (took * 100 / row.longest).clamp(2, 100));
-
+/// A bar on the calls' shared time axis: blank until the call started, a
+/// quiet stretch while it waited for the host, then its run in its tone. A
+/// call still running has an open end.
+fn timeline(start: u64, ran: u64, end: u64, tone: Tone, open: bool) -> Element {
+	let waited = ran.saturating_sub(start);
+	let run = end.saturating_sub(ran).max(1);
 	View()
-		.role(Role::Row)
-		.class("relative min-h-9 flex-row items-center gap-3 border-b px-3")
-		.class(LINE)
-		.class(match tone {
-			Tone::Bad => "bg-[var(--dt-bad-wash)]",
-			_ => "",
-		})
-		.children((tone == Tone::Bad).then(|| {
-			View()
-				.class("absolute left-0 top-0 bottom-0 w-1 bg-[var(--dt-bad)]")
-				.aria_hidden(true)
+		.class("h-1.5 flex-row overflow-hidden rounded-full bg-[var(--dt-sunken)]")
+		.aria_hidden(true)
+		.child(View().class(format!("h-full shrink-0 w-[{start}%]")))
+		.children((waited > 0).then(|| {
+			View().class(format!("h-full shrink-0 w-[{waited}%] bg-[var(--dt-control-line)]"))
 		}))
 		.child(
-			Text(seconds(row.at_ms))
-				.role(Role::Cell)
-				.class(DATA_QUIET)
-				.class("w-20 text-end"),
-		)
-		.child(
 			View()
-				.role(Role::Cell)
-				.class("flex-1 min-w-0 flex-row items-center gap-2")
-				.child(Text(row.name).class(DATA).class("min-w-0 truncate"))
-				.children(
-					(!row.detail.is_empty())
-						.then(|| Text(row.detail).class(HINT).class("min-w-0 truncate")),
-				),
-		)
-		.child(
-			View()
-				.role(Role::Cell)
-				.class("w-32 flex-row")
-				.child(status_tag(&row.status)),
-		)
-		.child(
-			View()
-				.role(Role::Cell)
-				.class("w-40 flex-row items-center gap-2")
-				.child(
-					Text(took)
-						.class(DATA)
-						.class("w-16 shrink-0 text-end tabular-nums"),
-				)
-				.child(bar(share, tone)),
-		)
-		.child(
-			Text(row.sent.map_or_else(|| "–".to_owned(), bytes))
-				.role(Role::Cell)
-				.class(DATA_QUIET)
-				.class("w-20 text-end max-[999px]:hidden"),
-		)
-		.child(
-			Text(row.back.map_or_else(|| "–".to_owned(), bytes))
-				.role(Role::Cell)
-				.class(DATA_QUIET)
-				.class("w-20 text-end max-[999px]:hidden"),
+				.class(format!("h-full shrink-0 w-[{run}%]"))
+				.class(if open { "rounded-l-full" } else { "rounded-full" })
+				.class(match tone {
+					Tone::Bad => "bg-[var(--dt-bad)]",
+					Tone::Warn => "bg-[var(--dt-warn)]",
+					Tone::Info => "bg-[var(--dt-control-line)]",
+					Tone::Good => "bg-[var(--dt-mint)]",
+				}),
 		)
 }
 
-fn commits_view(model: &Model, live: &Live) -> Vec<Element> {
+/// A call's details: what it is, its phases, its sizes, and for a server
+/// function, its other attempts.
+fn call_detail(call: &CallFacts<'_>, calls: &[CallFacts<'_>]) -> (Element, Vec<Element>) {
+	let tone = tone_of(&call.status);
+	let title = View()
+		.class("flex-1 min-w-0 flex-row items-center gap-2")
+		.child(Heading(2, call.name.clone()).class(style::DATA_TITLE).class("min-w-0 shrink truncate"))
+		.child(status_tag(&call.status));
+	let ms = |from: u64, to: Option<u64>| to.map(|to| format!("{} ms", to.saturating_sub(from)));
+	let mut phases = vec![("Started", seconds(call.started))];
+
+	if let Some(waited) = ms(call.started, call.running) {
+		phases.push(("Waited", format!("{waited} for the host")));
+	}
+	match call.finished {
+		Some(finished) => phases.push((
+			if call.running.is_some() { "Ran" } else { "Took" },
+			format!("{} ms", finished.saturating_sub(call.running.unwrap_or(call.started))),
+		)),
+		None => phases.push(("Ran", "still running".to_owned())),
+	}
+	if let (Some(finished), Some(taken)) = (call.finished, call.taken) {
+		phases.push(("Read", format!("{} ms after it answered", taken.saturating_sub(finished))));
+	}
+	if call.sent.is_some() || call.back.is_some() {
+		phases.push((
+			"Sizes",
+			format!(
+				"{} sent, {} back",
+				call.sent.map_or_else(|| "–".to_owned(), bytes),
+				call.back.map_or_else(|| "–".to_owned(), bytes)
+			),
+		));
+	}
+
+	let mut body = vec![Text(call.kind).class(DATA_QUIET)];
+
+	if let Some((error, _)) = call.attempt.filter(|(error, _)| !error.is_empty()) {
+		body.push(callout(Tone::Bad, &format!("Failed: {error}")));
+	} else if tone == Tone::Bad {
+		body.push(callout(Tone::Bad, "The call answered with an error."));
+	}
+
+	if let Some(late) = call.late {
+		body.push(callout(
+			Tone::Warn,
+			&format!(
+				"The host answered {} after the call was cancelled; the answer was dropped.",
+				seconds(late.saturating_sub(call.finished.unwrap_or(late)))
+			),
+		));
+	}
+
+	body.push(section("TIMING", vec![facts(&phases.iter().map(|(name, value)| (*name, value.clone())).collect::<Vec<_>>())]));
+
+	if call.attempt.is_some() {
+		let attempts: Vec<&CallFacts<'_>> = calls
+			.iter()
+			.filter(|other| other.attempt.is_some() && other.name == call.name)
+			.collect();
+		if attempts.len() > 1 {
+			body.push(section(
+				"ATTEMPTS",
+				attempts
+					.into_iter()
+					.map(|attempt| {
+						let number = attempt.attempt.map_or(1, |(_, number)| number);
+						let tone = tone_of(&attempt.status);
+						let words = match attempt.attempt {
+							Some((error, _)) if !error.is_empty() => error.to_owned(),
+							_ => attempt.status.clone(),
+						};
+						View()
+							.class("min-h-7 flex-row items-center gap-3")
+							.child(Text(format!("#{number}")).class(DATA).class("w-8"))
+							.child(Text(seconds(attempt.started)).class(DATA_QUIET).class("w-20 text-end"))
+							.child(status_line(tone, Text(words).class(MONO).class(format!("text-[12px] {}", state_text(tone)))))
+					})
+					.collect(),
+			));
+		}
+	}
+
+	(title, body)
+}
+
+fn commits_view(model: &Model, live: &Live) -> Element {
 	if !live.has(Capability::Commits) {
 		return unsupported("commits");
 	}
 
-	let mut sections = Vec::new();
+	let mut head = Vec::new();
 
 	if live.has(Capability::Profiling) {
 		let on = live.profiling;
-		let toggle = Button(if on {
-			"Stop profiling"
+		let toggle = Button(if on { "Stop profiling" } else { "Start profiling" })
+			.on_press(move || store::profile(!on));
+		head.push(if on {
+			toggle.class(BUTTON_ON)
 		} else {
-			"Start profiling"
-		})
-		.aria_pressed(on)
-		.on_press(move || store::profile(!on));
-		sections.push(
-			View()
-				.class("flex-row flex-wrap items-center gap-3")
-				.child(if on {
-					toggle.class(BUTTON_ON)
-				} else {
-					primary(toggle)
-				})
-				.child(if on {
-					status_line(
-						Tone::Good,
-						Status("Profiling: timing every commit.")
-							.class(format!("text-[13px] {}", state_text(Tone::Good))),
-					)
-				} else {
-					Text("Profile to time layout and apply.").class(HINT)
-				}),
-		);
+			primary(toggle)
+		});
+		head.push(if on {
+			status_line(
+				Tone::Info,
+				Status("Recording: timing each commit's layout and apply.")
+					.class("text-[13px] text-[var(--dt-ink)]"),
+			)
+		} else {
+			Text("Profiling times each commit's layout and apply.").class(HINT).class("min-w-0 truncate")
+		});
 	}
 
 	let moments = model.commits();
 	let commits: Vec<_> = live.view.commits.iter().collect();
 
 	if commits.is_empty() && moments.is_empty() {
-		sections.push(empty(
-			"No commits yet",
-			"Each render the app applies appears here.",
-			None,
-		));
-
-		return sections;
+		return View()
+			.class("flex-1 min-h-0")
+			.child(toolbar(head))
+			.child(padded(vec![empty("No commits yet", "Each render the app applies appears here.", None)]));
 	}
 
 	let cost = |commit: &leptoskit_devtools_protocol::Commit| {
@@ -1985,162 +2644,159 @@ fn commits_view(model: &Model, live: &Live) -> Vec<Element> {
 	costs.sort_unstable();
 	let median = costs.get(costs.len() / 2).copied().unwrap_or(0);
 	let slowest = costs.last().copied().unwrap_or(0).max(1);
+	let is_slow = |total: u64| median > 0 && total >= median * 2 && total >= 500;
+	let slow_count = costs.iter().filter(|total| is_slow(**total)).count();
+	let timed = median > 0;
 
-	if !commits.is_empty() {
-		let mutations: usize = commits.iter().map(|commit| commit.mutations).sum();
-		sections.push(
-			View()
-				.class("flex-row flex-wrap items-center gap-x-4 gap-y-1")
-				.child(
-					Text(format!(
-						"{} commits, {} mutations on average",
-						commits.len(),
-						mutations / commits.len()
-					))
-					.class(BODY),
-				)
-				.children((slowest > 1).then(|| {
-					Text(format!("slowest {}", micros(slowest))).class(DATA_QUIET)
-				}))
-				.children((median > 0).then(|| {
-					Text(format!("median {}", micros(median))).class(DATA_QUIET)
-				}))
-				.child(Text("Newest first").class(HINT)),
-		);
-	}
-
-	let rows = moments
+	let lines: Vec<Line> = moments
 		.iter()
 		.rev()
-		.map(|moment| match moment {
+		.filter_map(|moment| match moment {
 			Moment::Commit(commit) => {
 				let total = cost(commit);
-				let slow = median > 0 && total >= median * 2 && total >= 500;
-				let share = if total == 0 {
-					0
-				} else {
-					(total * 100 / slowest).clamp(2, 100)
-				};
-
-				View()
-					.role(Role::Row)
-					.class("relative min-h-9 flex-row items-center gap-3 border-b px-3")
-					.class(LINE)
-					.class(if slow { "bg-[var(--dt-warn-wash)]" } else { "" })
-					.aria_label(format!(
-						"Commit {}{}",
+				let slow = is_slow(total);
+				let layout = commit.layout_us.unwrap_or(0);
+				let apply = commit.apply_us.unwrap_or(0);
+				let layout_share = layout * 100 / slowest;
+				let apply_share = apply * 100 / slowest;
+				let ms = |us: Option<u64>| us.map_or_else(|| "–".to_owned(), ms2);
+				Some(Line::Item(Item {
+					key: format!("commit-{}", commit.seq),
+					label: format!(
+						"Commit {}, {}{}{}",
 						commit.seq,
+						plural(commit.mutations, "mutation", "mutations"),
+						if timed { format!(", {} ms", ms2(total)) } else { String::new() },
 						if slow { ", slow" } else { "" }
-					))
-					.child(
-						Text(format!("Commit {}", commit.seq))
-							.role(Role::Cell)
-							.class(DATA)
-							.class("w-24"),
-					)
-					.child(
+					),
+					tone: slow.then_some(Tone::Warn),
+					cells: vec![
+						Text(format!("#{}", commit.seq)).class(DATA).class("w-12 shrink-0 text-end"),
 						Text(seconds(commit.at_ms))
-							.role(Role::Cell)
 							.class(DATA_QUIET)
-							.class("w-20 text-end"),
-					)
-					.child(
-						Text(format!("{} mutations", commit.mutations))
-							.role(Role::Cell)
+							.class("w-16 shrink-0 text-end max-[799px]:hidden"),
+						Text(commit.mutations.to_string()).class(DATA).class("w-20 shrink-0 text-end tabular-nums"),
+						Text(ms(commit.layout_us)).class(DATA).class("w-16 shrink-0 text-end tabular-nums"),
+						Text(ms(commit.apply_us)).class(DATA).class("w-16 shrink-0 text-end tabular-nums"),
+						Text(if timed { ms2(total) } else { "–".to_owned() })
 							.class(DATA)
-							.class("w-32 text-end tabular-nums"),
-					)
-					.child(
-						Text(commit.layout_us.map_or_else(|| "–".to_owned(), micros))
-							.role(Role::Cell)
-							.class(DATA)
-							.class("w-24 text-end tabular-nums"),
-					)
-					.child(
-						Text(commit.apply_us.map_or_else(|| "–".to_owned(), micros))
-							.role(Role::Cell)
-							.class(DATA)
-							.class("w-24 text-end tabular-nums"),
-					)
-					.child(
+							.class("w-16 shrink-0 text-end tabular-nums"),
 						View()
-							.role(Role::Cell)
-							.class("flex-1 min-w-24 flex-row items-center gap-2")
-							.child(bar(share, if slow { Tone::Warn } else { Tone::Info }))
-							.children(slow.then(|| status_tag("slow"))),
-					)
+							.class("min-w-16 flex-1 h-1.5 flex-row overflow-hidden rounded-full bg-[var(--dt-sunken)]")
+							.aria_hidden(true)
+							.children((layout_share > 0).then(|| {
+								View().class(format!("h-full shrink-0 w-[{layout_share}%]")).class(if slow {
+									"bg-[var(--dt-warn)]"
+								} else {
+									"bg-[var(--dt-mint)]"
+								})
+							}))
+							.children((apply_share > 0).then(|| {
+								View().class(format!("h-full shrink-0 w-[{apply_share}%]")).class(if slow {
+									"bg-[var(--dt-coral-text)]"
+								} else {
+									"bg-[var(--dt-mint-text)]"
+								})
+							})),
+						View().class("w-16 shrink-0 flex-row justify-end").children(slow.then(|| {
+							status_line(
+								Tone::Warn,
+								Text("slow").class(MONO).class(format!("text-[12px] {}", state_text(Tone::Warn))),
+							)
+						})),
+					],
+				}))
 			}
-			Moment::Reload(at) => reload_row(*at),
-			Moment::Call(_) | Moment::Rpc(_) => View(),
+			Moment::Reload(at) => Some(Line::Marker(reload_row(*at))),
+			Moment::Call(_) | Moment::Rpc(_) => None,
 		})
 		.collect();
 
-	sections.push(table(
-		"Commits",
-		&[
-			("Commit", "w-24"),
-			("At", "w-20 text-end"),
-			("Changed", "w-32 text-end"),
-			("Layout", "w-24 text-end"),
-			("Apply", "w-24 text-end"),
-			("Cost", "flex-1 min-w-24"),
-		],
-		rows,
-	));
-	sections
-}
+	head.push(View().class("flex-1"));
+	if !commits.is_empty() {
+		head.push(
+			Text(if timed {
+				format!(
+					"{} · median {} ms · {} slow",
+					plural(commits.len(), "commit", "commits"),
+					ms2(median),
+					slow_count
+				)
+			} else {
+				plural(commits.len(), "commit", "commits")
+			})
+			.class(DATA_QUIET)
+			.class("shrink-0 max-[999px]:hidden"),
+		);
+	}
 
-/// A table: a header row of column names, then `rows`, in a hairline frame.
-fn table(label: &str, columns: &[(&str, &str)], rows: Vec<Element>) -> Element {
-	View()
-		.role(Role::Table)
-		.aria_label(label)
-		.class("rounded-xl border bg-[var(--dt-surface)] overflow-hidden")
-		.class(LINE)
-		.child(
-			View()
-				.role(Role::Row)
-				.class("min-h-8 flex-row items-center gap-3 border-b bg-[var(--dt-paper)] px-3")
-				.class(LINE)
-				.children(columns.iter().map(|(name, width)| {
-					Text((*name).to_owned())
-						.role(Role::ColumnHeader)
-						.class(HINT)
-						.class(*width)
-				})),
-		)
-		.children(rows)
-}
-
-/// A bar `share` percent of its track long.
-fn bar(share: u64, tone: Tone) -> Element {
-	View()
-		.class("h-1.5 flex-1 min-w-10 rounded-full bg-[var(--dt-sunken)] overflow-hidden")
-		.aria_hidden(true)
-		.child(
-			View()
-				.class(format!("h-full rounded-full w-[{share}%]"))
-				.class(match tone {
-					Tone::Bad => "bg-[var(--dt-bad)]",
-					Tone::Warn => "bg-[var(--dt-warn)]",
-					Tone::Good | Tone::Info => "bg-[var(--dt-mint)]",
-				}),
-		)
+	let by_key: Vec<(String, &leptoskit_devtools_protocol::Commit)> = commits
+		.iter()
+		.map(|commit| (format!("commit-{}", commit.seq), *commit))
+		.collect();
+	list_detail(
+		model,
+		Panel::Commits,
+		toolbar(head),
+		Some(columns(&[
+			("#", "w-12 shrink-0 text-end"),
+			("At s", "w-16 shrink-0 text-end max-[799px]:hidden"),
+			("Mutations", "w-20 shrink-0 text-end"),
+			("Layout ms", "w-16 shrink-0 text-end"),
+			("Apply ms", "w-16 shrink-0 text-end"),
+			("Total ms", "w-16 shrink-0 text-end"),
+			("Layout + apply", "min-w-16 flex-1"),
+			("", "w-16 shrink-0"),
+		])),
+		lines,
+		|key| {
+			let Some((_, commit)) = by_key.iter().find(|(id, _)| id == key) else {
+				return (View(), Vec::new());
+			};
+			let total = cost(commit);
+			let slow = is_slow(total);
+			let title = View()
+				.class("flex-1 min-w-0 flex-row items-center gap-2")
+				.child(Heading(2, format!("Commit #{}", commit.seq)).class(style::DATA_TITLE))
+				.children(slow.then(|| status_tag("slow")));
+			let mut rows = vec![
+				("At", seconds(commit.at_ms)),
+				("Mutations", commit.mutations.to_string()),
+			];
+			if timed {
+				rows.push(("Layout", format!("{} ms", commit.layout_us.map_or_else(|| "–".to_owned(), ms2))));
+				rows.push(("Apply", format!("{} ms", commit.apply_us.map_or_else(|| "–".to_owned(), ms2))));
+				rows.push(("Total", format!("{} ms", ms2(total))));
+				rows.push((
+					"Median",
+					format!("{} ms ({:.1}× here)", ms2(median), total as f64 / median.max(1) as f64),
+				));
+			}
+			let mut body = vec![facts(&rows)];
+			body.push(
+				Text(if timed {
+					"A commit is slow when it takes at least twice the median and at least 0.50 ms."
+				} else {
+					"Start profiling to time each commit's layout and apply."
+				})
+				.class(HINT),
+			);
+			(title, body)
+		},
+	)
 }
 
 fn reload_row(at_ms: u64) -> Element {
 	View()
-		.class("min-h-8 flex-row items-center gap-2 border-b bg-[var(--dt-sunken)] px-3")
+		.class("min-h-8 shrink-0 flex-row items-center gap-2 border-b bg-[var(--dt-sunken)] px-4")
 		.class(LINE)
+		.child(icon(Tone::Info))
 		.child(Text(format!("Guest reloaded at {}", seconds(at_ms))).class(DATA))
 }
 
-fn micros(us: u64) -> String {
-	if us >= 1000 {
-		format!("{}.{:02} ms", us / 1000, (us % 1000) / 10)
-	} else {
-		format!("{us} µs")
-	}
+/// Microseconds as milliseconds with two decimals, for a column of them.
+fn ms2(us: u64) -> String {
+	format!("{}.{:02}", us / 1000, (us % 1000) / 10)
 }
 
 fn bytes(count: u64) -> String {
@@ -2181,7 +2837,9 @@ enum Part {
 	Mark,
 }
 
-fn json_view(value: &Value) -> Element {
+/// A value as indented, coloured JSON: names and punctuation quiet, values
+/// in ink, text in coral, as the tree and the styles colour them.
+fn json_view(name: &str, value: &Value) -> Element {
 	if value.truncated {
 		let bytes = value.json.get("bytes").and_then(serde_json::Value::as_u64);
 		return Text(match bytes {
@@ -2194,29 +2852,26 @@ fn json_view(value: &Value) -> Element {
 	}
 
 	let mut lines = Vec::new();
-	json_lines(&value.json, None, 0, true, &mut lines);
+	json_lines(shown_json(value), None, 0, true, &mut lines);
 	let more = lines.len().saturating_sub(MAX_JSON_LINES);
 
-	ScrollView()
+	View()
+		.role(Role::Region)
+		.aria_label(format!("{name} value"))
 		.class(WELL)
-		.class("max-h-80")
-		.child(
+		.children(lines.into_iter().take(MAX_JSON_LINES).map(|(indent, parts)| {
 			View()
-				.children(lines.into_iter().take(MAX_JSON_LINES).map(|(indent, parts)| {
-					View()
-						.class("flex-row flex-wrap")
-						.class(format!("pl-[{}px]", indent * 16))
-						.children(parts.into_iter().map(|(part, text)| {
-							Text(text).class(DATA).class(match part {
-								Part::Key | Part::Mark => "text-[var(--dt-ink)]",
-								Part::Text => "text-[var(--dt-mint-text)]",
-								Part::Number => "text-[var(--dt-coral-text)]",
-								Part::Empty => "text-[var(--dt-quiet)]",
-							})
-						}))
+				.class("flex-row flex-wrap")
+				.class(format!("pl-[{}px]", indent * 16))
+				.children(parts.into_iter().map(|(part, text)| {
+					Text(text).class(CODE).class(match part {
+						Part::Key | Part::Mark | Part::Empty => "text-[var(--dt-quiet)]",
+						Part::Text => "text-[var(--dt-coral-text)]",
+						Part::Number => "text-[var(--dt-ink)]",
+					})
 				}))
-				.children((more > 0).then(|| Text(format!("… {more} more lines")).class(HINT))),
-		)
+		}))
+		.children((more > 0).then(|| Text(format!("… {more} more lines")).class(HINT)))
 }
 
 type JsonLine = (usize, Vec<(Part, String)>);
@@ -2377,8 +3032,8 @@ enum Tone {
 /// The tone of a status word the app reports.
 fn tone_of(status: &str) -> Tone {
 	match status {
-		"ok" | "success" | "idle" | "fresh" => Tone::Good,
-		"pending" | "loading" | "fetching" | "running" => Tone::Info,
+		"ok" | "success" | "fresh" => Tone::Good,
+		"pending" | "loading" | "fetching" | "running" | "idle" => Tone::Info,
 		"cancelled" | "stale" | "slow" | "paused" => Tone::Warn,
 		_ => Tone::Bad,
 	}
@@ -2402,7 +3057,12 @@ fn icon(tone: Tone) -> Element {
 		Tone::Info => "•",
 	})
 	.class(MONO)
-	.class("w-3 shrink-0 text-center text-[13px] leading-none")
+	// The cross and the dot draw lighter than the tick, so they are set a
+	// size up to weigh the same.
+	.class(match tone {
+		Tone::Good | Tone::Warn => "w-3 shrink-0 text-center text-[13px] leading-none",
+		Tone::Bad | Tone::Info => "w-3 shrink-0 text-center text-[15px] leading-none",
+	})
 	.class(state_text(tone))
 	.aria_hidden(true)
 }
@@ -2485,16 +3145,20 @@ fn empty(title: &str, body: &str, run: Option<&str>) -> Element {
 	View()
 		.class("w-full max-w-md gap-2 self-center py-8")
 		.child(Heading(2, title.to_owned()).class(TITLE))
-		.child(Text(body.to_owned()).class(BODY).class("text-[var(--dt-quiet)]"))
+		.child(Text(body.to_owned()).class(style::BODY_QUIET))
 		.children(run.map(command))
 }
+
+/// A link's underline: a hairline under the words, in their colour's
+/// quieter cousin, since the class subset draws no text decoration.
+const LINK_RULE: &str = "border-b border-[var(--dt-control-line)]";
 
 /// The view's one primary action: sun, on its ink offset block.
 fn primary(button: Element) -> Element {
 	View()
 		.class(style::PRIMARY_FRAME)
 		.child(View().class(style::PRIMARY_BLOCK).aria_hidden(true))
-		.child(button.class(style::PRIMARY))
+		.child(button.class(style::PRIMARY).data("primary", ""))
 }
 
 /// The leptoskit mark: the tall coral box, the small one, and the mint
@@ -2537,6 +3201,15 @@ fn mark(size: f32) -> Element {
 					px(11.0)
 				)),
 		)
+}
+
+/// `count` with the word for one or for many.
+fn plural(count: usize, one: &str, many: &str) -> String {
+	if count == 1 {
+		format!("1 {one}")
+	} else {
+		format!("{count} {many}")
+	}
 }
 
 fn shorten(text: &str, limit: usize) -> String {

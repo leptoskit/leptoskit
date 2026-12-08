@@ -102,10 +102,22 @@ pub const HINT: &str = "text-[13px] leading-snug text-[var(--dt-quiet)]";
 /// A card or element title.
 pub const TITLE: &str = "text-lg leading-snug text-[var(--dt-ink)]";
 /// A group label: mono capitals, like a stamp.
-pub const EYEBROW: &str = "font-[var(--dt-mono)] text-[12px] leading-snug tracking-wider \
+pub const EYEBROW: &str = "font-[var(--dt-mono)] text-[12px] leading-snug tracking-widest \
                            text-[var(--dt-quiet)]";
 /// Machine data at reading size.
 pub const DATA: &str = "font-[var(--dt-mono)] text-[13px] leading-normal text-[var(--dt-ink)]";
+/// [`DATA`] without a colour, for parts that bring their own. Never pair a
+/// constant that sets a colour or size with another class that sets one: the
+/// order the two rules land in decides, not the order they are written in.
+pub const CODE: &str = "font-[var(--dt-mono)] text-[13px] leading-normal";
+/// Quiet machine text at the size of [`DATA`]: property names, locations.
+pub const CODE_QUIET: &str =
+	"font-[var(--dt-mono)] text-[13px] leading-normal text-[var(--dt-quiet)]";
+/// A name the app chose, as the title of what a pane shows.
+pub const DATA_TITLE: &str =
+	"font-[var(--dt-mono)] text-[15px] leading-snug text-[var(--dt-ink)]";
+/// Prose that explains rather than tells.
+pub const BODY_QUIET: &str = "text-[15px] leading-normal text-[var(--dt-quiet)]";
 /// Machine data, quieter: types, units, timestamps.
 pub const DATA_QUIET: &str =
 	"font-[var(--dt-mono)] text-[12px] leading-normal text-[var(--dt-quiet)] tabular-nums";
@@ -127,36 +139,52 @@ pub const WELL: &str = "rounded-lg border border-[var(--dt-line)] bg-[var(--dt-p
 // Controls.
 
 /// A secondary button: paper, a control-contrast hairline, ink.
-pub const BUTTON: &str = "min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg border \
+pub const BUTTON: &str = "min-h-8 flex-row items-center justify-center gap-2 rounded-lg border \
                           border-[var(--dt-control-line)] bg-[var(--dt-paper)] px-3 text-[15px] \
                           text-[var(--dt-ink)] cursor-pointer hover:bg-[var(--dt-sunken)] \
                           active:bg-[var(--dt-sunken)]";
 /// A toggle that is on: ink fill, paper text.
-pub const BUTTON_ON: &str = "min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg \
+pub const BUTTON_ON: &str = "min-h-8 flex-row items-center justify-center gap-2 rounded-lg \
                              border border-[var(--dt-ink)] bg-[var(--dt-ink)] px-3 text-[15px] \
                              text-[var(--dt-paper)] cursor-pointer";
 /// A quiet button: words only, such as Dismiss.
-pub const BUTTON_QUIET: &str = "min-h-8 flex-row items-center justify-center gap-1.5 \
+pub const BUTTON_QUIET: &str = "min-h-8 flex-row items-center justify-center gap-2 \
                                 rounded-lg px-2 text-[15px] text-[var(--dt-ink)] cursor-pointer \
                                 hover:bg-[var(--dt-sunken)] active:bg-[var(--dt-sunken)]";
 /// The one primary action on a view: sun fill, ink frame, on its offset
 /// block ([`PRIMARY_BLOCK`]), which it moves onto when pressed.
-pub const PRIMARY: &str = "relative min-h-8 flex-row items-center justify-center gap-1.5 \
-                           rounded-lg border border-[var(--dt-ink)] bg-[var(--dt-sun)] px-3 \
-                           text-[15px] text-[var(--dt-on-accent)] cursor-pointer \
-                           transition-transform duration-75 active:translate-x-0.5 \
-                           active:translate-y-0.5";
+pub const PRIMARY: &str = "relative min-h-8 flex-row items-center justify-center gap-2 \
+                           rounded-lg border-[1.5px] border-[var(--dt-ink)] bg-[var(--dt-sun)] \
+                           px-3 text-[15px] text-[var(--dt-on-accent)] cursor-pointer \
+                           transition-transform duration-75 active:translate-x-1 \
+                           active:translate-y-1";
 /// The hard offset block behind [`PRIMARY`].
 pub const PRIMARY_BLOCK: &str =
-	"absolute inset-0 translate-x-0.5 translate-y-0.5 rounded-lg bg-[var(--dt-ink)]";
+	"absolute inset-0 translate-x-1 translate-y-1 rounded-lg bg-[var(--dt-ink)]";
 /// The frame a primary button and its block share.
-pub const PRIMARY_FRAME: &str = "relative self-start";
+/// The margin leaves room for the block, so it never crowds what sits beside
+/// it.
+pub const PRIMARY_FRAME: &str = "relative self-start mr-1 mb-1";
+/// A control that can't be used now: quiet, with a quiet frame.
+pub const BUTTON_OFF: &str = "min-h-8 flex-row items-center justify-center gap-2 rounded-lg \
+                              border border-[var(--dt-line)] bg-[var(--dt-paper)] px-3 \
+                              text-[15px] text-[var(--dt-quiet)] cursor-default";
+/// A fixed strip at the top of a pane: tabs, a toolbar, a title.
+pub const STRIP: &str = "h-10 shrink-0 flex-row items-center gap-2 border-b \
+                         border-[var(--dt-line)] px-4";
+/// A pane beside a list: the inspector, a value's or a call's details.
+pub const SIDE_PANE: &str = "min-h-0 w-[26rem] min-[1400px]:w-[30rem] shrink-0 border-l \
+                             border-[var(--dt-line)] max-[899px]:w-full \
+                             max-[899px]:border-l-0 max-[899px]:border-t \
+                             max-[899px]:flex-1 max-[899px]:basis-0";
+/// The list beside a [`SIDE_PANE`].
+pub const LIST_PANE: &str = "flex-1 min-w-0 min-h-0 max-[899px]:basis-0";
 /// A text field.
 pub const FIELD: &str = "min-h-8 rounded-lg border border-[var(--dt-control-line)] \
-                         bg-[var(--dt-paper)] px-2.5 text-[15px] text-[var(--dt-ink)]";
+                         bg-[var(--dt-paper)] px-3 text-[15px] text-[var(--dt-ink)]";
 /// A text field for machine data: mono.
 pub const FIELD_MONO: &str = "min-h-8 rounded-lg border border-[var(--dt-control-line)] \
-                              bg-[var(--dt-paper)] px-2.5 py-1.5 font-[var(--dt-mono)] \
+                              bg-[var(--dt-paper)] px-3 py-2 font-[var(--dt-mono)] \
                               text-[13px] text-[var(--dt-ink)]";
 
 /// A platform's tint, for the dot beside its name: illustration only, never
