@@ -64,6 +64,16 @@ pub(crate) fn page(page: Page<'_>) -> String {
 		.then(|| contents_mobile(headings))
 		.flatten();
 	let actions = page_actions(site, source, &root);
+	// A long chapter's Markdown is one tap away from its top, not only its end.
+	let tools = (output != "index.html")
+		.then(|| page_tools(source, &root))
+		.flatten();
+	let page_head = (breadcrumb.is_some() || tools.is_some()).then(|| {
+		html::div()
+			.class("lk-page-head")
+			.child_opt(breadcrumb)
+			.child_opt(tools)
+	});
 	let pages = pager(&root, previous, next);
 
 	let document = html::html()
@@ -119,7 +129,7 @@ pub(crate) fn page(page: Page<'_>) -> String {
 								// The skip link moves focus here in every browser.
 								.attr("tabindex", "-1")
 								.class("lk-main")
-								.child_opt(breadcrumb)
+								.child_opt(page_head)
 								.child_opt(contents_box)
 								.child(html::article().class("lk-article").child(body))
 								.child(
@@ -419,6 +429,20 @@ fn page_actions(site: &Site, source: Option<&str>, root: &str) -> Option<HtmlEle
 			.child_opt(edit)
 			.child_opt(markdown)
 			.child_opt(llms)
+	})
+}
+
+/// The page's Markdown, above the article; the script adds a copy button.
+fn page_tools(source: Option<&str>, root: &str) -> Option<HtmlElement> {
+	source.map(|source| {
+		let url = format!("{root}{source}");
+		html::div().class("lk-page-tools").child(
+			html::a()
+				.attr("href", &url)
+				.attr("data-lk-md", url)
+				.class("lk-edit lk-md-link")
+				.text("View Markdown"),
+		)
 	})
 }
 

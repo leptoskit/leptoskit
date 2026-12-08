@@ -45,3 +45,4 @@ A design review of the leptoskit website and docs led to these changes in the ge
 - Search highlights in dark use ink text, and keyboard hints keep a 12px floor.
 - In a table, inline code with a space carries `data-words` at any length, so it wraps at its spaces rather than being cut on a phone.
 - With the narrow-screen contents bar, links, buttons and code blocks in the article also take a scroll margin, so one that takes focus is never hidden under the bar.
+- Every page but the home opens with its tools beside the breadcrumb (`div.lk-page-head > div.lk-page-tools`): "View Markdown", and a "Copy Markdown" button the script adds ahead of it. The footer keeps its own. The script now adds a copy button beside every `[data-lk-md]` link, not only the first.

@@ -18,8 +18,8 @@ Lets people sign in with their Bitbucket Cloud account. Bitbucket uses OAuth 2, 
 
 ## What sign-in gets
 
-The person's Bitbucket UUID, which never changes, their display name, nickname, and avatar, and their primary email address from Bitbucket's list of their addresses, with its `is_confirmed` flag. leptoskit asks for the `account` and `email` scopes. By default leptoskit doesn't believe that flag: Bitbucket checked the address once, when the account was made, but doesn't host it. So the address waits on the connected account until the person confirms it with an emailed code. To believe Bitbucket's `is_confirmed`, set `email_trust = "verified"` in the table; see [which addresses a provider vouches for](../../23-sign-in.md#which-addresses-a-provider-vouches-for).
+The person's Bitbucket UUID, which never changes, their display name, nickname, and avatar, and their primary email address from Bitbucket's list of their addresses, with its `is_confirmed` flag. leptoskit asks for the `account` and `email` scopes. By default leptoskit doesn't believe that flag: Bitbucket checked the address once, when the account was made, but doesn't host it. So the address waits on the connected account until the person confirms it with an emailed code. To believe Bitbucket's `is_confirmed`, set `email_trust = "verified"` in the table; see [which addresses a provider vouches for](readme.md#which-addresses-a-provider-vouches-for).
 
 ## Platforms
 
-It works on the web, and in iOS, macOS, and Android apps through the system browser, with the same redirect URIs: the browser comes back to your site, which sends it on to the app. See [Sign-in](../../23-sign-in.md#sign-in-with-other-sites) for each platform.
+It works on the web, and in iOS, macOS, and Android apps through the system browser, with the same redirect URIs: the browser comes back to your site, which sends it on to the app. See [Sign-in](readme.md) for each platform.

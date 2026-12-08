@@ -627,7 +627,8 @@ html {
 /* Commands and code use the mono's dotted zero, as in the docs. */
 #hero-install,
 #source-code,
-#site [data-code] {
+#site [data-code],
+[id^="step-0"][id$="-command"] {
 	font-feature-settings: "zero";
 }
 #hero-install-prompt {
@@ -1836,6 +1837,28 @@ html {
 /* The steps' and the feature cards' titles are one size of h3. */
 [id^="step-0"][id$="-title"] {
 	font-size: 1.6rem;
+}
+/* A step's command sits on the sunken fill, as the hero's install line. */
+[id^="step-0"][id$="-command"] {
+	display: flex;
+	flex-direction: row;
+	gap: 0.6rem;
+	align-items: baseline;
+	align-self: flex-start;
+	max-width: 100%;
+	padding: 0.4rem 0.8rem;
+	border-radius: var(--sk-wobbly-small);
+	background: var(--sk-paper-3);
+	font: 0.88rem/1.5 var(--code);
+}
+[id^="step-0"][id$="-prompt"] {
+	color: color-mix(in oklch, var(--ember-text) 78%, var(--sk-ink));
+}
+[id^="step-0"][id$="-run"] {
+	flex-shrink: 1;
+	min-width: 0;
+	color: var(--sk-ink);
+	user-select: all;
 }
 [id^="step-0"][id$="-description"] {
 	color: var(--prose);

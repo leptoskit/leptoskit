@@ -1330,6 +1330,30 @@ a.lk-card:hover .lk-card-title::after {
 	color: var(--lk-link-hover);
 }
 
+.lk-page-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 0.25rem 1.25rem;
+	margin: 0 0 0.85rem;
+}
+
+.lk-page-head .lk-breadcrumb {
+	margin: 0;
+}
+
+.lk-page-tools {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 0.25rem 1rem;
+	margin-left: auto;
+}
+
+.lk-page-tools .lk-edit {
+	font-size: 0.86rem;
+}
+
 .lk-breadcrumb {
 	margin: 0 0 0.85rem;
 	font-size: 0.86rem;

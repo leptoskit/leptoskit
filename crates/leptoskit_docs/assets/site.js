@@ -286,8 +286,10 @@
 	document.fonts?.ready.then(measure);
 
 	// Copy page Markdown for LLMs ---------------------------------------------
-	const mdLink = document.querySelector("[data-lk-md]");
-	if (mdLink instanceof HTMLAnchorElement && navigator.clipboard) {
+	for (const mdLink of document.querySelectorAll("[data-lk-md]")) {
+		if (!(mdLink instanceof HTMLAnchorElement) || !navigator.clipboard) {
+			continue;
+		}
 		const mdUrl = mdLink.getAttribute("data-lk-md") || mdLink.href;
 		const copyMd = document.createElement("button");
 		copyMd.type = "button";
@@ -309,7 +311,9 @@
 				// Ignore offline or clipboard failures gracefully.
 			}
 		});
-		mdLink.after(copyMd);
+		// At the top, the copy button comes first: it's what most people want.
+		if (mdLink.closest(".lk-page-tools")) mdLink.before(copyMd);
+		else mdLink.after(copyMd);
 	}
 
 	// Tabs --------------------------------------------------------------------

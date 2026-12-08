@@ -121,6 +121,7 @@ expression: "page.replace(\"><\", \">\\n<\")"
 </nav>
 </div>
 <main id="content" tabindex="-1" class="lk-main">
+<div class="lk-page-head">
 <nav aria-label="Breadcrumb" class="lk-breadcrumb">
 <ol>
 <li>
@@ -131,6 +132,10 @@ expression: "page.replace(\"><\", \">\\n<\")"
 </li>
 </ol>
 </nav>
+<div class="lk-page-tools">
+<a href="../guide/install.md" data-lk-md="../guide/install.md" class="lk-edit lk-md-link">View Markdown</a>
+</div>
+</div>
 <details class="lk-toc-mobile">
 <summary>
 <span class="lk-toc-mobile-title">On this page</span>

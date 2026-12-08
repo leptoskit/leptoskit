@@ -1004,29 +1004,33 @@ pub fn demo(count: RwSignal<u32>) -> Element {
 
 fn workflow() -> Element {
 	let mut steps = View().id("workflow-steps");
-	for (column, (number, title, description, label, href)) in [
+	for (column, (number, title, command, description, label, href)) in [
 		(
 			"01",
-			"Build something real.",
-			"Components, typed RPC, database schemas, and sign-in. Rust checks how the pieces fit.",
-			"Shared components →",
-			"/docs/guide/07-shared-components.html",
+			"Start an app.",
+			"lk new notes --auth",
+			"One crate for the web, phones, and desktops, with sign-in and its tables already \
+			 wired.",
+			"Creating an app →",
+			"/docs/guide/02-creating.html",
 		),
 		(
 			"02",
-			"Give it a place to live.",
-			"Describe compute, storage, live services, and backups in TOML. Review the OpenTofu \
-			 plan before applying it.",
-			"Deploying a server →",
-			"/docs/guide/24-deploying.html",
+			"Run it everywhere.",
+			"lk dev",
+			"Serves the app and keeps the browser, the simulators, and the desktop window \
+			 current every time you save.",
+			"Building and running →",
+			"/docs/guide/04-building.html",
 		),
 		(
 			"03",
-			"Keep making it better.",
-			"Roll out container releases and signed native code pushes. Keep migration history \
-			 and a route back.",
-			"Code push →",
-			"/docs/guide/05-code-push.html",
+			"Ship it, and keep shipping.",
+			"lk deploy",
+			"Rolls releases out to LeptosKit Cloud or your own servers, with migration history \
+			 and a route back. Native apps take signed code pushes.",
+			"Deploying →",
+			"/docs/guide/24-deploying.html",
 		),
 	]
 	.into_iter()
@@ -1055,6 +1059,15 @@ fn workflow() -> Element {
 						.id(format!("step-{number}-title"))
 						.motion(arrive(Pose::new().y(32.0), column + 1)),
 				)
+				// The command the step runs, as the hero's install line shows
+				// one: a prompt, then words that wrap only between them.
+				.child(
+					View()
+						.id(format!("step-{number}-command"))
+						.motion(arrive(Pose::new().y(32.0), column + 1))
+						.child(text(&format!("step-{number}-prompt"), "$").aria_hidden(true))
+						.child(Text(command).id(format!("step-{number}-run"))),
+				)
 				.child(
 					Text(description)
 						.id(format!("step-{number}-description"))
@@ -1069,8 +1082,7 @@ fn workflow() -> Element {
 			"workflow-intro",
 			"03 / The whole journey",
 			"From a blank file\nto a living app.",
-			"A toolkit for the parts you want to build — and the parts you shouldn't have to \
-			 assemble again.",
+			"Three commands, from an empty folder to an app people use.",
 		))
 		.child(steps)
 }

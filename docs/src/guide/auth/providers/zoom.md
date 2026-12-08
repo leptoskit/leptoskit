@@ -19,8 +19,8 @@ Lets people sign in with their Zoom account. Zoom uses OAuth 2, and leptoskit re
 
 ## What sign-in gets
 
-The person's Zoom user ID, their display name, their picture, and their email address with Zoom's `verified` flag. By default leptoskit doesn't believe that flag: Zoom checked the address once, when the account was made, but doesn't host it. So the address waits on the connected account until the person confirms it with an emailed code. To believe Zoom's `verified`, set `email_trust = "verified"` in the table; see [which addresses a provider vouches for](../../23-sign-in.md#which-addresses-a-provider-vouches-for).
+The person's Zoom user ID, their display name, their picture, and their email address with Zoom's `verified` flag. By default leptoskit doesn't believe that flag: Zoom checked the address once, when the account was made, but doesn't host it. So the address waits on the connected account until the person confirms it with an emailed code. To believe Zoom's `verified`, set `email_trust = "verified"` in the table; see [which addresses a provider vouches for](readme.md#which-addresses-a-provider-vouches-for).
 
 ## Platforms
 
-It works on the web, and in iOS, macOS, and Android apps through the system browser, with the same redirect URIs: the browser comes back to your site, which sends it on to the app. See [Sign-in](../../23-sign-in.md#sign-in-with-other-sites) for each platform.
+It works on the web, and in iOS, macOS, and Android apps through the system browser, with the same redirect URIs: the browser comes back to your site, which sends it on to the app. See [Sign-in](readme.md) for each platform.
