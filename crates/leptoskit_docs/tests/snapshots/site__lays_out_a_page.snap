@@ -109,6 +109,25 @@ expression: "page.replace(\"><\", \">\\n<\")"
 </li>
 </ol>
 </nav>
+<details class="lk-toc-mobile">
+<summary>On this page</summary>
+<nav aria-label="On this page">
+<ul>
+<li class="lk-toc-2">
+<a href="#requirements">Requirements</a>
+</li>
+<li class="lk-toc-2">
+<a href="#steps">Steps</a>
+</li>
+<li class="lk-toc-3">
+<a href="#download">Download</a>
+</li>
+<li class="lk-toc-3">
+<a href="#run">Run</a>
+</li>
+</ul>
+</nav>
+</details>
 <article class="lk-article">
 <h1 id="install">Install<a href="#install" aria-hidden="true" tabindex="-1" class="lk-anchor">#</a>
 </h1>

@@ -6,9 +6,11 @@
 
 /* Lettering ---------------------------------------------------------------- */
 
-/* Fallback full fonts are declared first; browsers match @font-face rules in
- * reverse order, so Latin pages fetch only the 25 KB + 14 KB Latin subsets
- * while non-Latin glyphs still fall back to the full fonts automatically. */
+/* Each face is split in two: a Latin subset (25 KB sketch, 14 KB mono) and
+ * the rest of the full font. The unicode-range lists are the exact character
+ * maps of the files (generated with fontTools; the full face lists only what
+ * its subset lacks), so a page fetches a full font only when it uses a
+ * character that font draws. */
 @font-face {
 	font-family: "SkribbleNotoSketch";
 	src: url("../assets/fonts/skribble/SkribbleNotoSketch-Regular.woff2")
@@ -16,6 +18,73 @@
 	font-weight: 400;
 	font-style: normal;
 	font-display: swap;
+	unicode-range:
+		U+00A1-00B6,
+		U+00B8-0377,
+		U+037A-037F,
+		U+0384-038A,
+		U+038C,
+		U+038E-03A1,
+		U+03A3-03E1,
+		U+03F0-052F,
+		U+0900-097F,
+		U+10FB,
+		U+1AB0-1AC0,
+		U+1AC5,
+		U+1AC7-1ACE,
+		U+1C80-1C88,
+		U+1D00-1DF9,
+		U+1DFB-1F15,
+		U+1F18-1F1D,
+		U+1F20-1F45,
+		U+1F48-1F4D,
+		U+1F50-1F57,
+		U+1F59,
+		U+1F5B,
+		U+1F5D,
+		U+1F5F-1F7D,
+		U+1F80-1FB4,
+		U+1FB6-1FC4,
+		U+1FC6-1FD3,
+		U+1FD6-1FDB,
+		U+1FDD-1FEF,
+		U+1FF2-1FF4,
+		U+1FF6-1FFE,
+		U+2000-2012,
+		U+2015-2017,
+		U+201E-2021,
+		U+2023-2025,
+		U+2027-2064,
+		U+2066-2071,
+		U+2074-208E,
+		U+2090-209C,
+		U+20A0-20C0,
+		U+20F0,
+		U+2100-215F,
+		U+2183-2184,
+		U+2189,
+		U+2212,
+		U+25CC,
+		U+2C60-2C7F,
+		U+2DE0-2E5D,
+		U+A640-A69F,
+		U+A700-A7CA,
+		U+A7D0-A7D1,
+		U+A7D3,
+		U+A7D5-A7D9,
+		U+A7F2-A7FF,
+		U+A8FF,
+		U+A92E,
+		U+AB30-AB6B,
+		U+FB00-FB06,
+		U+FE00,
+		U+FE20-FE2F,
+		U+FEFF,
+		U+FFFC-FFFD,
+		U+10780-10785,
+		U+10787-107B0,
+		U+107B2-107BA,
+		U+1DF00-1DF1E;
 }
 
 @font-face {
@@ -26,25 +95,13 @@
 	font-style: normal;
 	font-display: swap;
 	unicode-range:
-		U+0000-00FF,
-		U+0131,
-		U+0152-0153,
-		U+02BB-02BC,
-		U+02C6,
-		U+02DA,
-		U+02DC,
-		U+0304,
-		U+0308,
-		U+0329,
-		U+2000-206F,
-		U+20AC,
-		U+2122,
-		U+2191,
-		U+2193,
-		U+2212,
-		U+2215,
-		U+FEFF,
-		U+FFFD;
+		U+0020-007E,
+		U+00A0,
+		U+00B7,
+		U+2013-2014,
+		U+2018-201D,
+		U+2022,
+		U+2026;
 }
 
 @font-face {
@@ -54,6 +111,129 @@
 	font-weight: 400;
 	font-style: normal;
 	font-display: swap;
+	unicode-range:
+		U+00A1-00B6,
+		U+00B8-017E,
+		U+018F,
+		U+0192,
+		U+019D,
+		U+01A0-01A1,
+		U+01AF-01B0,
+		U+01C4-01CC,
+		U+01E6-01E7,
+		U+01EA-01EB,
+		U+01F1-01F3,
+		U+01FA-021B,
+		U+022A-022D,
+		U+0230-0233,
+		U+0237,
+		U+0259,
+		U+0272,
+		U+02B9-02BC,
+		U+02BE-02BF,
+		U+02C6-02CB,
+		U+02D8-02DD,
+		U+0300-0304,
+		U+0306-030C,
+		U+030F,
+		U+0311-0312,
+		U+0315,
+		U+031B,
+		U+0323-0329,
+		U+032E,
+		U+0331,
+		U+0335,
+		U+0391-0394,
+		U+0398,
+		U+039B-039D,
+		U+03A0,
+		U+03A6,
+		U+03B1-03B4,
+		U+03B8,
+		U+03BB-03BD,
+		U+03C0,
+		U+03C6,
+		U+0E3F,
+		U+1E08-1E09,
+		U+1E0C-1E0F,
+		U+1E14-1E17,
+		U+1E1C-1E1D,
+		U+1E20-1E21,
+		U+1E24-1E25,
+		U+1E2A-1E2B,
+		U+1E2E-1E2F,
+		U+1E36-1E37,
+		U+1E3A-1E3B,
+		U+1E42-1E49,
+		U+1E4C-1E53,
+		U+1E5A-1E5B,
+		U+1E5E-1E69,
+		U+1E6C-1E6F,
+		U+1E78-1E7B,
+		U+1E80-1E85,
+		U+1E8E-1E8F,
+		U+1E92-1E93,
+		U+1E97,
+		U+1E9E,
+		U+1EA0-1EF9,
+		U+2007-200B,
+		U+2010,
+		U+2012,
+		U+2015,
+		U+201E,
+		U+2020-2021,
+		U+2030,
+		U+2032-2033,
+		U+2039-203A,
+		U+203E,
+		U+2044,
+		U+2052,
+		U+2070,
+		U+2074-2079,
+		U+207B,
+		U+2080-2089,
+		U+20A1,
+		U+20A6,
+		U+20A8-20AD,
+		U+20B1-20B2,
+		U+20B4-20B5,
+		U+20B8-20BA,
+		U+20BC-20BD,
+		U+20BF,
+		U+2113,
+		U+2116,
+		U+2122,
+		U+2126,
+		U+212E,
+		U+2153-2154,
+		U+215B-215E,
+		U+2202,
+		U+2205-2206,
+		U+220F,
+		U+2211-2212,
+		U+2215,
+		U+2219-221A,
+		U+221E,
+		U+222B,
+		U+2236,
+		U+2248,
+		U+2260-2261,
+		U+2264-2265,
+		U+25A0-25A1,
+		U+25B2-25B3,
+		U+25B6-25B7,
+		U+25BC-25BD,
+		U+25C0-25C1,
+		U+25C6-25C7,
+		U+25CA,
+		U+2610-2611,
+		U+2661,
+		U+2665,
+		U+2713,
+		U+27E8-27E9,
+		U+E132-E133,
+		U+F8FF,
+		U+FB01-FB03;
 }
 
 @font-face {
@@ -64,25 +244,15 @@
 	font-style: normal;
 	font-display: swap;
 	unicode-range:
-		U+0000-00FF,
-		U+0131,
-		U+0152-0153,
-		U+02BB-02BC,
-		U+02C6,
-		U+02DA,
-		U+02DC,
-		U+0304,
-		U+0308,
-		U+0329,
-		U+2000-206F,
-		U+20AC,
-		U+2122,
-		U+2191,
-		U+2193,
-		U+2212,
-		U+2215,
-		U+FEFF,
-		U+FFFD;
+		U+0020-007E,
+		U+00A0,
+		U+00B7,
+		U+2013-2014,
+		U+2018-201A,
+		U+201C-201D,
+		U+2022,
+		U+2026,
+		U+2190-2199;
 }
 
 @font-face {
@@ -94,18 +264,37 @@
 	font-display: swap;
 }
 
+/* The sketch face has no arrows, so its stack borrows them from the mono
+ * subset, which a docs page loads anyway. A family of its own keeps the
+ * borrowing to the arrows: listing the whole mono family would also pull in
+ * its 105 KB bold for any bold sketch text. */
+@font-face {
+	font-family: "SkribbleArrows";
+	src: url("../assets/fonts/skribble/SkribbleMonoPlayful-Latin.woff2")
+		format("woff2");
+	font-weight: 400;
+	font-style: normal;
+	font-display: swap;
+	unicode-range: U+2190-2199;
+}
+
 /* Until the drawn face arrives, text sets in a plain sans scaled to the
  * sketch face's width and line metrics, so lines don't reflow when it swaps
- * in. Its ascenders reach 0.77em and descenders 0.26em; its average
- * character is about 9% wider than Arial's. */
+ * in. Its ascenders reach 0.77em and descenders 0.26em, and its average
+ * character is about 16% wider than Arial's; the overrides divide those
+ * metrics by the size adjustment. */
 @font-face {
 	font-family: "SkribbleFallback";
 	src:
-		local("Arial"), local("Helvetica Neue"), local("Helvetica"),
-		local("Liberation Sans"), local("Noto Sans"), local("DejaVu Sans");
-	size-adjust: 109%;
-	ascent-override: 71%;
-	descent-override: 24%;
+		local("Arial"),
+		local("Helvetica Neue"),
+		local("Helvetica"),
+		local("Liberation Sans"),
+		local("Noto Sans"),
+		local("DejaVu Sans");
+	size-adjust: 116%;
+	ascent-override: 66.5%;
+	descent-override: 22.5%;
 	line-gap-override: 0%;
 }
 
@@ -123,6 +312,8 @@
 	--sk-sun: #ffcc4d;
 	--sk-lilac: #9c7bd4;
 	--sk-mint: #3fb3a4;
+	/* Mint deep enough for words on the paper (5.4:1). */
+	--sk-mint-text: #1d7468;
 	--sk-sky: #4e8fda;
 	--sk-pink: #e57aa0;
 	--sk-rule: #d9cdc1;
@@ -140,8 +331,8 @@
 	--sk-tok-a: #b0457a;
 
 	--sk-font:
-		"SkribbleNotoSketch", "SkribbleFallback", system-ui, -apple-system,
-		"Segoe UI", sans-serif;
+		"SkribbleNotoSketch", "SkribbleArrows", "SkribbleFallback", system-ui,
+		-apple-system, "Segoe UI", sans-serif;
 	--sk-mono:
 		"SkribbleMonoPlayful", ui-monospace, "SFMono-Regular", Menlo, monospace;
 	/* Leading for the sketch lettering. Its ascenders reach 0.77em above the
@@ -161,12 +352,20 @@
 	--sk-card-inset: -2.08% -1.28%;
 	--sk-hatch-tone: var(--sk-sun);
 	--sk-marker-opacity: 0.85;
+}
 
-	/* leptoskit_docs' own properties, mapped onto the paper. */
+/* leptoskit_docs' own properties, mapped onto the paper. The doubled `:root`
+ * matches the specificity of the generator's own dark-theme rules, so in the
+ * dark theme too the docs read in this palette rather than the generator's
+ * defaults; the dark blocks below then change only the paper and ink. */
+:root:root {
 	--lk-font-display: var(--sk-font);
 	--lk-font-body: var(--sk-font);
 	--lk-font-mono: var(--sk-mono);
 	--lk-header: 4.25rem;
+	/* Prose keeps its own 40rem line; the column is wider so code and tables
+	 * have room beside it. */
+	--lk-measure: 52rem;
 	--lk-bg: var(--sk-paper);
 	--lk-surface: var(--sk-paper-2);
 	--lk-surface-strong: var(--sk-paper-3);
@@ -176,7 +375,7 @@
 	--lk-heading: var(--sk-ink);
 	--lk-link: var(--sk-ink);
 	--lk-link-hover: var(--sk-coral);
-	--lk-mint-text: var(--sk-mint);
+	--lk-mint-text: var(--sk-mint-text);
 	--lk-inline-code: var(--sk-ink);
 	--lk-inline-code-bg: var(--sk-paper-3);
 	--lk-selection: color-mix(in srgb, var(--sk-sun) 55%, transparent);
@@ -207,6 +406,7 @@
 		--sk-sun: #f2c14e;
 		--sk-lilac: #b89ce6;
 		--sk-mint: #5cc8b8;
+		--sk-mint-text: var(--sk-mint);
 		--sk-sky: #79aef0;
 		--sk-pink: #f09bbb;
 		--sk-rule: #463c4d;
@@ -240,6 +440,7 @@
 	--sk-sun: #f2c14e;
 	--sk-lilac: #b89ce6;
 	--sk-mint: #5cc8b8;
+	--sk-mint-text: var(--sk-mint);
 	--sk-sky: #79aef0;
 	--sk-pink: #f09bbb;
 	--sk-rule: #463c4d;
@@ -331,8 +532,11 @@ kbd {
 
 /* Header ------------------------------------------------------------------- */
 
+/* On a wide screen the header's ends line up with the page's 90rem column
+ * rather than drifting to the window's edges. */
 .lk-header {
 	border-bottom: 0;
+	padding-inline: max(1.25rem, calc((100% - 90rem) / 2 + 1.5rem));
 }
 
 .lk-header::after {
@@ -415,7 +619,7 @@ kbd {
 .lk-main::before {
 	--sk-mask: url("../_leptoskit/generated/edge-2.svg");
 	--sk-ink-tone: var(--sk-rule);
-	top: 2rem;
+	top: 0;
 	left: -1.9rem;
 	bottom: 2rem;
 	width: 12px;
@@ -576,7 +780,7 @@ kbd {
 	color: var(--sk-coral-text);
 }
 
-.lk-article > p:first-of-type {
+.lk-article > h1 + p {
 	font-size: 1.22rem;
 }
 
@@ -587,10 +791,10 @@ kbd {
 .lk-article strong {
 	font-weight: 400;
 	background: linear-gradient(
-		transparent 66%,
-		color-mix(in srgb, var(--sk-sun) 55%, transparent) 66%,
-		color-mix(in srgb, var(--sk-sun) 55%, transparent) 94%,
-		transparent 94%
+		transparent 46%,
+		color-mix(in srgb, var(--sk-sun) 45%, transparent) 46%,
+		color-mix(in srgb, var(--sk-sun) 45%, transparent) 88%,
+		transparent 88%
 	);
 	-webkit-box-decoration-break: clone;
 	box-decoration-break: clone;
@@ -853,6 +1057,39 @@ kbd {
 	background: color-mix(in srgb, var(--sk-sun) 14%, transparent);
 }
 
+/* A phone stacks wide tables into one card per row (see site.css); each card
+ * is a small hand-drawn box, and the table's own frame is dropped. */
+@media (max-width: 40rem) {
+	.lk-article .lk-table:has(th:nth-child(3)) {
+		padding: 0;
+		background: none;
+	}
+
+	.lk-table:has(th:nth-child(3)) tr {
+		border: 2px solid var(--sk-ink);
+		border-radius: var(--sk-wobbly-small);
+		background: var(--sk-paper-2);
+	}
+
+	.lk-table:has(th:nth-child(3)) td {
+		border-bottom: 1.5px dashed var(--sk-rule);
+	}
+
+	.lk-table:has(th:nth-child(3)) td:first-child {
+		color: var(--sk-ink);
+		font-size: 1.1rem;
+	}
+
+	.lk-table:has(th:nth-child(3)) td[data-label]::before {
+		color: var(--sk-quiet);
+		font-family: var(--sk-mono);
+	}
+
+	.lk-table:has(th:nth-child(3)) tbody tr:hover {
+		background: var(--sk-paper-2);
+	}
+}
+
 /* Callouts: a sticky note with a circled glyph ------------------------------ */
 
 .lk-callout {
@@ -862,10 +1099,9 @@ kbd {
 	margin: 1.75rem 0;
 	padding: 1rem 1.2rem 1rem 3.4rem;
 	border: 0;
-	border-radius: var(--sk-wobbly);
+	border-radius: 0;
 	background: color-mix(in oklch, var(--lk-callout) 16%, var(--sk-paper));
 }
-
 
 .lk-callout[data-kind="note"] {
 	--lk-callout: var(--sk-lilac);
@@ -875,10 +1111,6 @@ kbd {
 .lk-callout[data-kind="tip"] {
 	--lk-callout: var(--sk-mint);
 	--sk-glyph: "✓";
-}
-
-.lk-callout[data-kind="tip"]::before {
-	--sk-mask: url("../_leptoskit/generated/card-2.svg");
 }
 
 .lk-callout[data-kind="important"] {
@@ -891,17 +1123,9 @@ kbd {
 	--sk-glyph: "!";
 }
 
-.lk-callout[data-kind="warning"]::before {
-	--sk-mask: url("../_leptoskit/generated/card-3.svg");
-}
-
 .lk-callout[data-kind="caution"] {
 	--lk-callout: var(--sk-coral);
 	--sk-glyph: "×";
-}
-
-.lk-callout[data-kind="caution"]::before {
-	--sk-mask: url("../_leptoskit/generated/card-4.svg");
 }
 
 .lk-callout-title {
@@ -1128,8 +1352,13 @@ a.lk-card .lk-card-title::after {
 	border-radius: var(--sk-wobbly-small);
 }
 
-.lk-search-results [aria-selected="true"] a {
-	background: color-mix(in srgb, var(--sk-sun) 30%, transparent);
+/* The active result, chosen with the arrow keys or the pointer, reads like
+ * the current chapter in the sidebar: a sun wash and an ink tick. */
+.lk-search-results a[aria-selected="true"],
+.lk-search-results a:hover {
+	background: color-mix(in srgb, var(--sk-sun) 26%, var(--sk-paper));
+	box-shadow: inset 3px 0 0 var(--sk-ink);
+	color: var(--sk-ink);
 }
 
 .lk-result-title {
@@ -1138,6 +1367,19 @@ a.lk-card .lk-card-title::after {
 
 .lk-search-results mark {
 	background: color-mix(in srgb, var(--sk-sun) 60%, transparent);
+	color: inherit;
+}
+
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) .lk-search-results mark {
+		background: var(--sk-sun);
+		color: var(--sk-on-accent);
+	}
+}
+
+:root[data-theme="dark"] .lk-search-results mark {
+	background: var(--sk-sun);
+	color: var(--sk-on-accent);
 }
 
 .lk-result-badge {
@@ -1148,9 +1390,61 @@ a.lk-card .lk-card-title::after {
 }
 
 .lk-toc-mobile {
+	padding: 0 0.95rem;
 	border: 1.5px dashed var(--sk-rule);
 	border-radius: var(--sk-wobbly-small);
 	background: var(--sk-paper-2);
+	font-size: 1rem;
+}
+
+/* Finger-sized rows: the summary and each heading are at least 44px tall. */
+.lk-toc-mobile summary {
+	display: flex;
+	align-items: center;
+	min-height: 2.75rem;
+	font-family: var(--sk-font);
+	font-weight: 400;
+	list-style: none;
+}
+
+.lk-toc-mobile summary::-webkit-details-marker {
+	display: none;
+}
+
+/* A pen-drawn chevron that turns when the box opens. */
+.lk-toc-mobile summary::after {
+	content: "";
+	width: 0.5rem;
+	height: 0.5rem;
+	margin: -0.2rem 0.3rem 0 auto;
+	border-right: 2px solid var(--sk-ink);
+	border-bottom: 2px solid var(--sk-ink);
+	transform: rotate(45deg);
+	transition: transform 0.2s ease;
+}
+
+.lk-toc-mobile[open] summary::after {
+	margin-top: 0.3rem;
+	transform: rotate(225deg);
+}
+
+.lk-toc-mobile ul {
+	margin: 0 0 0.5rem;
+}
+
+.lk-toc-mobile li {
+	margin: 0;
+}
+
+.lk-toc-mobile a {
+	display: flex;
+	align-items: center;
+	min-height: 2.75rem;
+	color: var(--sk-ink);
+}
+
+.lk-toc-mobile li + li a {
+	border-top: 1px dashed var(--sk-rule);
 }
 
 .lk-nav-toggle {
@@ -1205,7 +1499,7 @@ a.lk-card .lk-card-title::after {
 		font-size: 1.15rem;
 	}
 
-	.lk-article > p:first-of-type {
+	.lk-article > h1 + p {
 		font-size: 1.08rem;
 	}
 
@@ -1303,14 +1597,21 @@ a.lk-card .lk-card-title::after {
 	margin-top: 0.4rem;
 }
 
-/* Tables: code in a cell wraps at its punctuation instead of pushing the
- * table off the page; a table that still scrolls says so with a fade. */
+/* Tables: code in a cell may wrap between words, and a name too long for
+ * its column breaks only as a last resort. A table that still scrolls keeps
+ * its frame whole and shows a thin scrollbar; a code block fades its last
+ * columns instead, inside its frame. */
 .lk-table td code {
 	white-space: normal;
-	overflow-wrap: anywhere;
+	overflow-wrap: break-word;
 }
 
-.lk-table[data-overflow],
+.lk-table[data-overflow] {
+	scrollbar-width: thin;
+	scrollbar-color: var(--sk-quiet) transparent;
+	padding-bottom: 10px;
+}
+
 .lk-code[data-overflow] pre {
 	-webkit-mask-image: linear-gradient(
 		to right,
@@ -1320,7 +1621,6 @@ a.lk-card .lk-card-title::after {
 	mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent);
 }
 
-.lk-table[data-overflow][data-at-end],
 .lk-code[data-overflow][data-at-end] pre {
 	-webkit-mask-image: none;
 	mask-image: none;

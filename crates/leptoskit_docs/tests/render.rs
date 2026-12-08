@@ -242,6 +242,30 @@ fn describes_the_document() {
 }
 
 #[test]
+fn indexes_the_names_a_table_lists() {
+	let components = Components::new();
+	let document = Document::parse(
+		"# Forms\n\n## Controls\n\n| Component | Web |\n| --- | --- |\n| `Button(label)` | \
+		 `<button>` |\n| `TextInput<T>` | `<input>` |\n| `.on_press()` | none |\n| plain | text |\n",
+	)
+	.unwrap();
+	let rendered = Renderer::new(&components).render(&document).unwrap();
+
+	let controls = rendered
+		.sections
+		.iter()
+		.find(|section| section.id.as_deref() == Some("controls"))
+		.unwrap();
+	assert_eq!(controls.terms, ["Button", "TextInput"]);
+
+	let html = rendered.view.to_html_string();
+	assert!(
+		html.contains("<td data-label=\"Component\"><code>Button(label)</code></td>"),
+		"{html}"
+	);
+}
+
+#[test]
 fn records_links_in_component_props_and_html() {
 	let components = custom_components();
 	let document = Document::parse(

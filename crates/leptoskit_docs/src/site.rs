@@ -607,13 +607,19 @@ struct SearchEntry {
 	/// The section's address, relative to the site root.
 	url: String,
 	text: String,
+	/// Names the section's tables list, such as component names, matched
+	/// like a heading.
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	terms: Vec<String>,
 }
 
 fn search_entries(chapter: &Chapter, rendered: &Rendered, output: &str) -> Vec<SearchEntry> {
 	rendered
 		.sections
 		.iter()
-		.filter(|section| !section.text.is_empty() || section.heading.is_some())
+		.filter(|section| {
+			!section.text.is_empty() || section.heading.is_some() || !section.terms.is_empty()
+		})
 		.map(|section| {
 			let heading = section
 				.heading
@@ -629,6 +635,7 @@ fn search_entries(chapter: &Chapter, rendered: &Rendered, output: &str) -> Vec<S
 				heading,
 				url,
 				text: section.text.clone(),
+				terms: section.terms.clone(),
 			}
 		})
 		.collect()

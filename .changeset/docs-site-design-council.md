@@ -1,0 +1,15 @@
+---
+leptoskit_docs: minor
+---
+
+# Sharper docs chrome: steadier loading, phone tables and component search
+
+A design review of the leptoskit website and docs led to these changes in the generated docs site:
+
+- `Site::preload_font` preloads a font file from the page's `<head>`.
+- Code block heads (language or title, and the Copy button) and the narrow-screen "On this page" box now come with the page instead of being added by script, so nothing moves while a page loads. The Copy button stays hidden until the script finds a clipboard.
+- Each table cell carries its column heading in `data-label`. On a phone, a table of three or more columns becomes one card per row.
+- Search finds the components and types a table lists in its first column, so searching for `button` finds the row for `Button(label)`. Each section's names are in the new `Section::terms` and in `search.json`.
+- Search is a labelled combobox whose results are announced, the theme button names the theme it switches to, and the chapter drawer keeps focus inside while it is open.
+- The sidebar scrolls only itself to the current chapter, never the page.
+- The lead paragraph style applies only to the paragraph right after the title.

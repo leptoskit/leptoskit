@@ -59,6 +59,10 @@ pub(crate) fn page(page: Page<'_>) -> String {
 		body,
 	} = page;
 	let breadcrumb = breadcrumb(summary, output, &root);
+	// The docs home opens with its own hero, so it has no contents box.
+	let contents_box = (output != "index.html")
+		.then(|| contents_mobile(headings))
+		.flatten();
 	let actions = page_actions(site, source, &root);
 	let pages = pager(&root, previous, next);
 
@@ -91,6 +95,7 @@ pub(crate) fn page(page: Page<'_>) -> String {
 								.id("content")
 								.class("lk-main")
 								.child_opt(breadcrumb)
+								.child_opt(contents_box)
 								.child(html::article().class("lk-article").child(body))
 								.child(
 									html::footer()
@@ -589,29 +594,52 @@ fn nav_chapter(chapter: &Chapter, current: &str, root: &str) -> HtmlElement {
 	html::li().child(link).child_opt(children)
 }
 
-/// "On this page": the page's second- and third-level headings, when there
-/// are enough to be worth listing.
-fn contents(headings: &[Heading]) -> Option<HtmlElement> {
+/// The page's second- and third-level headings as list items, when there are
+/// enough to be worth listing.
+fn contents_items(headings: &[Heading]) -> Option<Vec<HtmlElement>> {
 	let entries = headings
 		.iter()
 		.filter(|heading| matches!(heading.depth, 2 | 3))
 		.collect::<Vec<_>>();
 
 	(entries.len() >= 2).then(|| {
-		let items = entries.into_iter().map(|heading| {
-			html::li().class(format!("lk-toc-{}", heading.depth)).child(
-				html::a()
-					.attr("href", format!("#{}", heading.id))
-					.text(&heading.text),
-			)
-		});
+		entries
+			.into_iter()
+			.map(|heading| {
+				html::li().class(format!("lk-toc-{}", heading.depth)).child(
+					html::a()
+						.attr("href", format!("#{}", heading.id))
+						.text(&heading.text),
+				)
+			})
+			.collect()
+	})
+}
 
+/// "On this page" beside the article on a wide screen.
+fn contents(headings: &[Heading]) -> Option<HtmlElement> {
+	contents_items(headings).map(|items| {
 		html::aside().class("lk-toc").child(
 			html::nav()
 				.attr("aria-label", "On this page")
 				.child(html::p().class("lk-toc-title").text("On this page"))
 				.child(html::ul().children(items)),
 		)
+	})
+}
+
+/// "On this page" as a box that opens above the article, for screens too
+/// narrow for the column beside it.
+fn contents_mobile(headings: &[Heading]) -> Option<HtmlElement> {
+	contents_items(headings).map(|items| {
+		html::details()
+			.class("lk-toc-mobile")
+			.child(html::summary().text("On this page"))
+			.child(
+				html::nav()
+					.attr("aria-label", "On this page")
+					.child(html::ul().children(items)),
+			)
 	})
 }
 

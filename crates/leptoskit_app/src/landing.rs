@@ -159,11 +159,13 @@ fn change_at(index: usize) -> f32 {
 /// A pose `index`'s part of the stage takes while another platform shows,
 /// before (`ahead`) or after it.
 fn offstage(ahead: bool) -> Pose {
-	Pose::new().opacity(0.0).y(if ahead { 10.0 } else { -10.0 })
+	Pose::new().opacity(0.0).y(if ahead { 4.0 } else { -4.0 })
 }
 
 /// Shows something only while platform `index` is on stage: it arrives
-/// with that platform's change and leaves with the next.
+/// with that platform's change and leaves with the next. The outgoing label
+/// is gone before the incoming one starts, so a reader who stops scrolling
+/// mid-change never sees two labels on top of each other.
 fn while_on_stage(index: usize) -> Motion {
 	let last = PLATFORMS.len() - 1;
 	let arrive = change_at(index);
@@ -173,7 +175,7 @@ fn while_on_stage(index: usize) -> Motion {
 	if index > 0 {
 		poses.extend([
 			(0.0, offstage(true)),
-			(arrive - CHANGE / 2.0, offstage(true)),
+			(arrive, offstage(true)),
 			(arrive + CHANGE / 2.0, Pose::REST),
 		]);
 	} else {
@@ -183,7 +185,7 @@ fn while_on_stage(index: usize) -> Motion {
 	if index < last {
 		poses.extend([
 			(leave - CHANGE / 2.0, Pose::REST),
-			(leave + CHANGE / 2.0, offstage(false)),
+			(leave, offstage(false)),
 			(1.0, offstage(false)),
 		]);
 	} else {
@@ -209,7 +211,7 @@ fn underline_on_stage(index: usize) -> Motion {
 	if index > 0 {
 		poses.extend([
 			(0.0, hidden),
-			(arrive - CHANGE / 2.0, hidden),
+			(arrive, hidden),
 			(arrive + CHANGE / 2.0, shown),
 		]);
 	} else {
@@ -217,11 +219,7 @@ fn underline_on_stage(index: usize) -> Motion {
 	}
 
 	if index < last {
-		poses.extend([
-			(leave - CHANGE / 2.0, shown),
-			(leave + CHANGE / 2.0, gone),
-			(1.0, gone),
-		]);
+		poses.extend([(leave - CHANGE / 2.0, shown), (leave, gone), (1.0, gone)]);
 	} else {
 		poses.push((1.0, shown));
 	}
@@ -360,8 +358,9 @@ fn header(mode: Mode) -> Element {
 				.accessibility_label("Main navigation")
 				.id("nav")
 				.child(link("nav-tree", "One tree", "#tree"))
-				.child(link("nav-toolkit", "Try it", "/play/"))
+				.child(link("nav-toolkit", "Try it", "#toolkit"))
 				.child(link("nav-cloud", "Your cloud", "#cloud"))
+				.child(link("nav-examples", "Examples", "/docs/examples.html"))
 				.child(link("nav-docs", "Docs", "/docs/")),
 		)
 		.child(
@@ -443,7 +442,9 @@ fn hero() -> Element {
 						.child(
 							Text("cargo install leptoskit_cli --locked")
 								.id("hero-install-command")
-								.accessibility_label("Install the command line tool: cargo install leptoskit_cli --locked"),
+								.accessibility_label(
+									"Install the command line tool: cargo install leptoskit_cli --locked",
+								),
 						),
 				)
 				.child(
@@ -717,6 +718,11 @@ fn ticker() -> Element {
 			"Platform details →",
 			"/docs/platforms/index.html",
 		))
+		.child(link(
+			"ticker-skip",
+			"Skip to the live example ↓",
+			"#toolkit",
+		))
 }
 
 fn studio() -> Element {
@@ -726,8 +732,8 @@ fn studio() -> Element {
 			"studio-intro",
 			"02 / NOW TRY THE REAL ONE",
 			"One component.\nNo illustration.",
-			"The card on the right is the real thing: leptoskit's web renderer running the code \
-			 on the left. Press its button and three elements answer together.",
+			"The card is the real thing: leptoskit's web renderer running the code beside it. \
+			 Press its button and three elements answer together.",
 		))
 		.child(
 			View()
@@ -962,12 +968,12 @@ fn capabilities() -> Element {
 		),
 		(
 			"confidence",
-			"TESTING",
-			"Ship with confidence.",
-			"Accessible controls, component tests, device journeys, and agent-readable analytics. \
-			 See what the app is actually doing.",
-			"The testing guide →",
-			"/docs/guide/08-testing.html",
+			"AGENTS AND TESTS",
+			"Agents can build it. Tests keep it honest.",
+			"Builder code the compiler checks, an MCP server inside your app, and lk mcp to \
+			 drive DevTools, devices, and component tests from an agent.",
+			"Connect agents with MCP →",
+			"/docs/guide/43-mcp.html",
 		),
 	]
 	.into_iter()
@@ -1001,24 +1007,21 @@ fn capabilities() -> Element {
 fn cloud(mode: Mode) -> Element {
 	let (description, customer, managed) = match mode {
 		Mode::Public => (
-			"Deploy from your own machine or pipeline with the CLI. The engine plans, \
-				 applies, and rolls back infrastructure described in leptoskit.toml. Manage \
-				 provider credentials in your own environment.",
+			"Run it on servers you own, or hand it to LeptosKit Cloud. Both read the same \
+				 leptoskit.toml, so changing your mind later is a command, not a rewrite.",
 			(
-				"The CLI plans and applies real infrastructure.",
-				"Describe compute, storage, live services, and backups in TOML. Review the \
-					 OpenTofu plan before anything runs, and keep the deployment history in your \
-					 own hands.",
-				"Read about deploying →",
+				"Your own machines.",
+				"lk infra provisions Linux VMs with OpenTofu, and Kamal rolls each release onto \
+					 them. The state, the credentials, and the bill stay yours.",
+				"Self-host with lk infra →",
 				"/docs/guide/24-deploying.html",
 			),
 			(
-				"Ship, then keep building.",
-				"Publish container releases and signed native code pushes from your own \
-					 workflow. Keep migration history and a route back when a release needs to be \
-					 reversed.",
-				"Explore code push →",
-				"/docs/guide/05-code-push.html",
+				"Or let us run it.",
+				"lk cloud launch builds the same app on LeptosKit Cloud, with managed Postgres, \
+					 HTTPS, and scale to zero. It's an early pilot, and leaving takes one command.",
+				"About LeptosKit Cloud →",
+				"/docs/guide/41-leptoskit-cloud.html",
 			),
 		),
 		Mode::Hosted => (
@@ -1047,7 +1050,7 @@ fn cloud(mode: Mode) -> Element {
 
 	let (managed_label, note) = match mode {
 		Mode::Public => (
-			"RELEASE ON YOUR TERMS",
+			"OR LET US RUN IT",
 			"Use the deployment guides to choose the services and release workflow your app \
 				 needs.",
 		),

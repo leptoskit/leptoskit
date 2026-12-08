@@ -68,6 +68,10 @@ pub struct Section {
 	/// The section's prose, with code blocks left out and whitespace
 	/// collapsed.
 	pub text: String,
+	/// Names a table in the section lists in its first column, such as
+	/// `Button` for a row that starts with `` `Button(label)` ``, so a search
+	/// for a component finds the row that describes it.
+	pub terms: Vec<String>,
 }
 
 /// A link or image target in a document.
@@ -392,6 +396,7 @@ impl<'d> Walker<'d, '_> {
 				id: None,
 				heading: None,
 				text: String::new(),
+				terms: Vec::new(),
 			});
 		}
 
@@ -416,6 +421,7 @@ impl<'d> Walker<'d, '_> {
 			id: Some(id.clone()),
 			heading: Some(text),
 			text: String::new(),
+			terms: Vec::new(),
 		});
 
 		self.quiet += 1;
@@ -524,18 +530,31 @@ impl<'d> Walker<'d, '_> {
 
 	fn code(&mut self, code: &mdast::Code, at: (usize, usize)) -> HtmlNode {
 		let language = code.lang.as_deref().and_then(highlight::language);
-		let title = code
-			.meta
-			.as_deref()
-			.and_then(code_title)
-			.map(|title| html::figcaption().class("lk-code-title").text(title));
+		let title = code.meta.as_deref().and_then(code_title);
 		let lang = language.unwrap_or("text");
 		let body = self.highlighted(&code.value, language, at);
+
+		// The head is part of the page, not added by the script, so the block
+		// keeps its height as the page loads. Its copy button stays hidden
+		// until the script finds a clipboard to write to.
+		let copy = html::button()
+			.attr("type", "button")
+			.class("lk-copy")
+			.bool_attr("hidden", true)
+			.text("Copy");
+		let head = match title {
+			Some(title) => html::figcaption()
+				.class("lk-code-head")
+				.child(html::span().class("lk-code-title").text(title)),
+			None => html::div()
+				.class("lk-code-head")
+				.child(html::span().class("lk-code-lang").text(code_label(lang))),
+		};
 
 		html::figure()
 			.attr("data-lang", lang)
 			.class("lk-code")
-			.child_opt(title)
+			.child(head.child(copy))
 			.child(html::pre().child(body))
 			.into()
 	}
@@ -565,9 +584,40 @@ impl<'d> Walker<'d, '_> {
 
 	fn table(&mut self, table: &'d mdast::Table) -> HtmlNode {
 		let mut rows = table.children.iter();
-		let head = rows.next().map(|row| self.row(row, &table.align, true));
+		// Each body cell carries its column's heading, so a narrow screen can
+		// stack a row into a card of labelled values.
+		let labels = rows
+			.clone()
+			.next()
+			.and_then(Node::children)
+			.map(|cells| {
+				cells
+					.iter()
+					.map(|cell| cell.to_string().trim().to_owned())
+					.collect::<Vec<_>>()
+			})
+			.unwrap_or_default();
+		let terms = rows
+			.clone()
+			.skip(1)
+			.filter_map(|row| row.children()?.first()?.children()?.first())
+			.filter_map(|first| match first {
+				Node::InlineCode(code) => table_term(&code.value),
+				_ => None,
+			})
+			.collect::<Vec<_>>();
+		if !terms.is_empty() && self.quiet == 0 {
+			self.prose("");
+			let section = self.sections.last_mut().expect("prose opens a section");
+			for term in terms {
+				if !section.terms.contains(&term) {
+					section.terms.push(term);
+				}
+			}
+		}
+		let head = rows.next().map(|row| self.row(row, &table.align, None));
 		let body = rows
-			.map(|row| self.row(row, &table.align, false))
+			.map(|row| self.row(row, &table.align, Some(&labels)))
 			.collect::<Vec<_>>();
 
 		html::div()
@@ -580,7 +630,9 @@ impl<'d> Walker<'d, '_> {
 			.into()
 	}
 
-	fn row(&mut self, row: &'d Node, align: &[AlignKind], header: bool) -> HtmlNode {
+	/// Renders a table row: header cells when `labels` is `None`, otherwise
+	/// body cells labelled with their column headings.
+	fn row(&mut self, row: &'d Node, align: &[AlignKind], labels: Option<&[String]>) -> HtmlNode {
 		let cells = row
 			.children()
 			.into_iter()
@@ -597,7 +649,13 @@ impl<'d> Walker<'d, '_> {
 				let children = self.children(cell, false);
 				self.prose(" ");
 
-				let element = if header { html::th() } else { html::td() };
+				let element = match labels {
+					None => html::th(),
+					Some(labels) => html::td().attr_opt(
+						"data-label",
+						labels.get(column).filter(|label| !label.is_empty()),
+					),
+				};
 				element.attr_opt("style", style).child(children)
 			})
 			.collect::<Vec<_>>();
@@ -842,6 +900,35 @@ fn alert(text: &str) -> Option<(CalloutKind, &str)> {
 
 /// The `title="…"` of a fence's info string, as in
 /// ```` ```toml title="leptoskit.toml" ````.
+/// The name a table row's leading code names, when it names a component or
+/// type: an identifier starting with a capital, before any `(` or `<`, such
+/// as `Button` in `Button(label)`.
+fn table_term(code: &str) -> Option<String> {
+	let name = code
+		.split(['(', '<', ' ', ':'])
+		.next()
+		.unwrap_or_default()
+		.trim();
+	(name.starts_with(|first: char| first.is_ascii_uppercase())
+		&& name
+			.chars()
+			.all(|character| character.is_ascii_alphanumeric() || character == '_'))
+	.then(|| name.to_owned())
+}
+
+/// The short name a code block's head shows for its language: the fence's
+/// own tag, with a few long names shortened, or "code" for plain text.
+fn code_label(language: &str) -> String {
+	match language.to_ascii_lowercase().as_str() {
+		"text" => "code".to_owned(),
+		"shell" => "sh".to_owned(),
+		"typescript" => "ts".to_owned(),
+		"javascript" => "js".to_owned(),
+		"markdown" => "md".to_owned(),
+		other => other.to_owned(),
+	}
+}
+
 fn code_title(meta: &str) -> Option<&str> {
 	let (_, rest) = meta.split_once("title=\"")?;
 	rest.split_once('"').map(|(title, _)| title)

@@ -8,7 +8,7 @@ expression: "snapshot(include_str!(\"fixtures/render/gfm.md\"), &Components::new
 <thead>
 <tr><th style="text-align: left;">Left</th><th style="text-align: center;">Centre</th><th style="text-align: right;">Right</th><th>None</th></tr></thead>
 <tbody>
-<tr><td style="text-align: left;">a</td><td style="text-align: center;"><strong>b</strong></td><td style="text-align: right;"><code>c</code></td><td>d</td></tr></tbody>
+<tr><td data-label="Left" style="text-align: left;">a</td><td data-label="Centre" style="text-align: center;"><strong>b</strong></td><td data-label="Right" style="text-align: right;"><code>c</code></td><td data-label="None">d</td></tr></tbody>
 </table>
 </div>
 <ul>

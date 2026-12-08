@@ -10,11 +10,11 @@ Everything is drawn on warm paper with a pen. Things a person makes (headings, p
 
 Three registers use the same tokens at different volumes:
 
-| Register   | Surfaces                         | Lettering                                    | Frames and artwork                                                            | Motion                                  |
-| ---------- | -------------------------------- | -------------------------------------------- | ----------------------------------------------------------------------------- | --------------------------------------- |
-| Expressive | landing page, first-run screens  | display sizes, the sketch hand everywhere    | rough frames, hatching, illustrations, the offset block under the primary CTA | pen-stroke reveals, scroll-driven stage |
-| Reading    | docs                             | sketch body at 18px, mono for code           | rough frames on code blocks, callouts and tables; rules under headings        | none beyond hover and focus             |
-| Working    | Cloud console, admin, DevTools   | sketch body at 15px, mono for data           | hairlines for dense UI; rough frames only on the one object a screen is about (the release sheet, an empty state) | state changes only (press, turn over, changed-value wash) |
+| Register   | Surfaces                        | Lettering                                 | Frames and artwork                                                                                                | Motion                                                    |
+| ---------- | ------------------------------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| Expressive | landing page, first-run screens | display sizes, the sketch hand everywhere | rough frames, hatching, illustrations, the offset block under the primary CTA                                     | pen-stroke reveals, scroll-driven stage                   |
+| Reading    | docs                            | sketch body at 18px, mono for code        | rough frames on code blocks, callouts and tables; rules under headings                                            | none beyond hover and focus                               |
+| Working    | Cloud console, admin, DevTools  | sketch body at 15px, mono for data        | hairlines for dense UI; rough frames only on the one object a screen is about (the release sheet, an empty state) | state changes only (press, turn over, changed-value wash) |
 
 A screen never mixes registers inside one component. A working screen may open with an expressive heading on first run, and that's all.
 
@@ -22,23 +22,23 @@ A screen never mixes registers inside one component. A working screen may open w
 
 Canonical values. Each surface may alias them under its own prefix (`--lk-`, `--cloud-`, `--admin-`), but not change the value. Contrast is WCAG 2.2, against `paper` unless the row says otherwise.
 
-| Role          | Token (site)       | Light     | Dark      | Use                                                        | Contrast (light / dark)  |
-| ------------- | ------------------ | --------- | --------- | ---------------------------------------------------------- | ------------------------ |
-| paper         | `--sk-paper`       | `#fffaf0` | `#1b1720` | page background                                            |                          |
-| surface       | `--sk-paper-2`     | `#fdf3e4` | `#241e2b` | code blocks, cards, rails, the header's tint               |                          |
-| sunken        | `--sk-paper-3`     | `#f6e6d8` | `#32283a` | inline code, inputs, wells, skeletons                      |                          |
-| line          | `--sk-rule`        | `#d9cdc1` | `#463c4d` | decorative hairlines                                       | decorative only          |
-| control line  | `--lk-control-line`| `#8a7f96` | `#827591` | borders a person must see: inputs, toggles, table frames   | 3.6:1 / 4.1:1 (non-text) |
-| ink           | `--sk-ink`         | `#34283f` | `#f3ebdf` | text, headings, frames, icons                              | 13.3:1 / 14.9:1          |
-| quiet         | `--sk-quiet`       | `#6f6273` | `#b9adbd` | secondary text, captions, code comments                    | 5.5:1 / 8.2:1 (4.7:1 on sunken) |
-| coral         | `--sk-coral`       | `#e2674d` | `#f08e76` | accents in artwork, the second hero line, underlines; large text only in light | 3.2:1 / 7.4:1 |
-| coral text    | `--sk-coral-text`  | `#b8432b` | `#f08e76` | coral words at body size, focus rings in light             | 5.2:1 / 7.4:1            |
-| sun           | `--sk-sun`         | `#ffcc4d` | `#f2c14e` | the primary button's fill, highlighter, hatching           | fill only; ink on sun 10.4:1 |
-| mint          | `--sk-mint`        | `#3fb3a4` | `#5cc8b8` | machinery: the workings rail, "it ran" accents             | fill only in light       |
-| mint text     | `--lk-mint-text`   | `#1d7468` | `#5cc8b8` | mint words on paper                                        | 5.4:1 / 8.8:1            |
-| lilac, sky, pink | `--sk-lilac`, `--sk-sky`, `--sk-pink` | `#9c7bd4`, `#4e8fda`, `#e57aa0` | `#b89ce6`, `#79aef0`, `#f09bbb` | illustration and platform tints only, never text | |
-| on accent     | `--sk-on-accent`   | `#2a2033` | `#1d1722` | text on sun, mint and coral fills                          | ≥ 6:1                    |
-| pen           | `--lk-pen`         | `#27348b` | `#a9b4ff` | a person's signature (Cloud's release sheet)               | 10.4:1 / 9.0:1           |
+| Role             | Token (site)                          | Light                           | Dark                            | Use                                                                            | Contrast (light / dark)         |
+| ---------------- | ------------------------------------- | ------------------------------- | ------------------------------- | ------------------------------------------------------------------------------ | ------------------------------- |
+| paper            | `--sk-paper`                          | `#fffaf0`                       | `#1b1720`                       | page background                                                                |                                 |
+| surface          | `--sk-paper-2`                        | `#fdf3e4`                       | `#241e2b`                       | code blocks, cards, rails, the header's tint                                   |                                 |
+| sunken           | `--sk-paper-3`                        | `#f6e6d8`                       | `#32283a`                       | inline code, inputs, wells, skeletons                                          |                                 |
+| line             | `--sk-rule`                           | `#d9cdc1`                       | `#463c4d`                       | decorative hairlines                                                           | decorative only                 |
+| control line     | `--lk-control-line`                   | `#8a7f96`                       | `#827591`                       | borders a person must see: inputs, toggles, table frames                       | 3.6:1 / 4.1:1 (non-text)        |
+| ink              | `--sk-ink`                            | `#34283f`                       | `#f3ebdf`                       | text, headings, frames, icons                                                  | 13.3:1 / 14.9:1                 |
+| quiet            | `--sk-quiet`                          | `#6f6273`                       | `#b9adbd`                       | secondary text, captions, code comments                                        | 5.5:1 / 8.2:1 (4.7:1 on sunken) |
+| coral            | `--sk-coral`                          | `#e2674d`                       | `#f08e76`                       | accents in artwork, the second hero line, underlines; large text only in light | 3.2:1 / 7.4:1                   |
+| coral text       | `--sk-coral-text`                     | `#b8432b`                       | `#f08e76`                       | coral words at body size, focus rings in light                                 | 5.2:1 / 7.4:1                   |
+| sun              | `--sk-sun`                            | `#ffcc4d`                       | `#f2c14e`                       | the primary button's fill, highlighter, hatching                               | fill only; ink on sun 10.4:1    |
+| mint             | `--sk-mint`                           | `#3fb3a4`                       | `#5cc8b8`                       | machinery: the workings rail, "it ran" accents                                 | fill only in light              |
+| mint text        | `--lk-mint-text`                      | `#1d7468`                       | `#5cc8b8`                       | mint words on paper                                                            | 5.4:1 / 8.8:1                   |
+| lilac, sky, pink | `--sk-lilac`, `--sk-sky`, `--sk-pink` | `#9c7bd4`, `#4e8fda`, `#e57aa0` | `#b89ce6`, `#79aef0`, `#f09bbb` | illustration and platform tints only, never text                               |                                 |
+| on accent        | `--sk-on-accent`                      | `#2a2033`                       | `#1d1722`                       | text on sun, mint and coral fills                                              | ≥ 6:1                           |
+| pen              | `--lk-pen`                            | `#27348b`                       | `#a9b4ff`                       | a person's signature (Cloud's release sheet)                                   | 10.4:1 / 9.0:1                  |
 
 State colours are for state only, always with an icon and a word, never alone:
 
@@ -59,28 +59,28 @@ Rules:
 
 ## Type
 
-Two drawn faces, each served as a preloaded Latin subset with `font-display: swap`, with the full file behind a `unicode-range` for everything else:
+Two drawn faces, each served as a preloaded Latin subset with `font-display: swap`, with the full file behind a `unicode-range` for everything else. Both ranges are the files' exact character maps (the full face lists only what its subset lacks), so a page fetches a full font only for a character that font really draws:
 
 - **Skribble Noto Sketch** (`--sk-font`) for display, headings, body, buttons, fields and navigation.
 - **Skribble Mono Playful** (`--sk-mono`) for code, commands, logs, identifiers, numbers that must line up, keycaps, eyebrows and stamps.
 
 Each face ships one weight. Set `font-synthesis: none`; hierarchy comes from size, ink (ink, quiet) and face (mono for labels), never from fake bold. The mono face has a bold; use it only in code highlighting.
 
-Fallbacks are sans, never handwriting: body text falls back to a metric-matched sans (`size-adjust`, `ascent-override`, `descent-override` on a `local()` face) and then `system-ui`, so the page doesn't reflow when the drawn face arrives. Handwriting fallbacks (`Segoe Print`, `Comic Sans MS`) are banned.
+Fallbacks are sans, never handwriting: body text falls back to a metric-matched sans (`size-adjust: 116%`, `ascent-override: 66.5%`, `descent-override: 22.5%` on a `local()` Arial-class face) and then `system-ui`, so the page doesn't reflow when the drawn face arrives. Handwriting fallbacks (`Segoe Print`, `Comic Sans MS`) are banned. The sketch face has no arrows, so its stack borrows `U+2190–2199` from the mono subset through a family of its own (`SkribbleArrows`); never list the whole mono family in the sketch stack, which would pull in its bold.
 
-| Role                | Register   | Face   | Size                                 | Leading                     |
-| ------------------- | ---------- | ------ | ------------------------------------ | --------------------------- |
-| Hero                | expressive | sketch | `clamp(3rem, 2rem + 5vw, 6rem)`      | `--sk-leading-display` 1.15 |
-| Section title       | expressive | sketch | `clamp(2.2rem, 1.6rem + 2.6vw, 4rem)`| 1.15                        |
-| Section intro       | expressive | sketch | 1.125rem (1.05rem under 700px)       | 1.6                         |
-| Page title (h1)     | reading    | sketch | 3rem (2.2rem on phones)              | 1.2                         |
-| h2 / h3 / h4        | reading    | sketch | 2rem / 1.5rem / 1.3rem (1.6 / 1.3 / 1.2rem on phones) | 1.2–1.3    |
-| Body                | reading    | sketch | 1.125rem (18px)                      | 1.65                        |
-| Body                | working    | sketch | 15px                                 | 1.5                         |
-| Card title          | working    | sketch | 18px                                 | 1.3                         |
-| Labels, captions    | all        | sketch | 13px minimum                         | 1.4                         |
-| Code                | all        | mono   | 0.8em of the surrounding text, 13px minimum | 1.65                 |
-| Eyebrows, group labels, stamps | all | mono, capitals with 0.08em tracking | 12px minimum (0.75rem) | 1.3        |
+| Role                           | Register   | Face                                | Size                                                  | Leading                     |
+| ------------------------------ | ---------- | ----------------------------------- | ----------------------------------------------------- | --------------------------- |
+| Hero                           | expressive | sketch                              | `clamp(3rem, 2rem + 5vw, 6rem)`                       | `--sk-leading-display` 1.15 |
+| Section title                  | expressive | sketch                              | `clamp(2.2rem, 1.6rem + 2.6vw, 4rem)`                 | 1.15                        |
+| Section intro                  | expressive | sketch                              | 1.125rem (1.05rem under 700px)                        | 1.6                         |
+| Page title (h1)                | reading    | sketch                              | 3rem (2.2rem on phones)                               | 1.2                         |
+| h2 / h3 / h4                   | reading    | sketch                              | 2rem / 1.5rem / 1.3rem (1.6 / 1.3 / 1.2rem on phones) | 1.2–1.3                     |
+| Body                           | reading    | sketch                              | 1.125rem (18px)                                       | 1.65                        |
+| Body                           | working    | sketch                              | 15px                                                  | 1.5                         |
+| Card title                     | working    | sketch                              | 18px                                                  | 1.3                         |
+| Labels, captions               | all        | sketch                              | 13px minimum                                          | 1.4                         |
+| Code                           | all        | mono                                | 0.8em of the surrounding text, 13px minimum           | 1.65                        |
+| Eyebrows, group labels, stamps | all        | mono, capitals with 0.08em tracking | 12px minimum (0.75rem)                                | 1.3                         |
 
 Floors: the sketch face breaks up below 13px and the mono face below 12px. Nothing a reader must read goes smaller; 11px mono is for keycaps only. Prose is held to about 68 characters a line (`max-width: 40rem` at 18px).
 
@@ -100,9 +100,11 @@ A 4px base. The expressive register uses fluid steps (`--space-section: clamp(3.
 - **Primary button:** sun fill, ink frame (`box-4`), ink text, offset block; one per view. **Secondary:** the sketch underline link with an arrow. The docs, the landing page and Cloud's first-run screens share this pair; a gradient or glow button is off-language.
 - **Links** are underlined (`text-underline-offset: 0.22em`), ink, coral on hover. `→` marks a link that stays on the site, `↗` one that leaves it; both arrows are `aria-hidden`, and repeated link text ("Read the guide") gets a distinguishing accessible name.
 - **Focus** is never removed: a dashed 2.5px ring, `coral text` in light and coral in dark (3:1 against every tint it can sit on), offset 3px.
-- **Code blocks:** surface fill, a rough frame, a title strip with the language and Copy (Copy never sits over code), mono at 0.8em, a right-edge fade when the block scrolls.
-- **Callouts:** an opaque surface fill (the dot grid never shows through text), a coloured edge rule, an icon and a word.
-- **Tables:** code in cells may wrap; a table wider than its column scrolls inside a labelled, focusable region with an edge fade.
+- **Code blocks:** surface fill, a rough frame, a title strip with the language and Copy (Copy never sits over code; the strip comes with the page and keeps its height when Copy appears), mono at 0.8em, a right-edge fade when the block scrolls.
+- **Callouts:** an opaque, square surface fill (the dot grid never shows through text) inside a four-edge rough frame, an icon and a word.
+- **Tables:** code in cells may wrap between words; a table wider than its column scrolls inside a labelled, focusable region with a thin visible scrollbar (no fade, which would hide the frame). On a phone, a table of three or more columns becomes one card per row: the first cell is its title, and each other value sits under its column's heading in mono caps.
+- **Contents ("On this page"):** a column beside the article on wide screens; below 75rem, a closed box above the title, rendered with the page (never inserted by script), with 44px rows.
+- **Search:** a dialog; the active result reads like the current chapter, a sun wash and an ink tick at its left.
 - **Icons** are drawn: generated `skribble_rough` glyphs in a fixed box, or a single icon font subset that ships with the page. Never a mix of Unicode symbols that fall back to system fonts.
 - **Status** is icon + word + state colour, and a stamp on Cloud's release sheet.
 - **Header:** the same logo size and gutter on every surface, with search, GitHub and the theme toggle at the right. The landing page and the docs share it.

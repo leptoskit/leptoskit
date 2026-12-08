@@ -77,6 +77,15 @@
 		document.querySelector(".lk-toc"),
 	].filter((element) => element !== null);
 	/** @param {boolean} open */
+	// Scrolls only the sidebar, never the page, to bring its current chapter
+	// to the middle; `scrollIntoView` would scroll the window too.
+	const centreInSidebar = (item) => {
+		if (!sidebar || !item) return;
+		const box = sidebar.getBoundingClientRect();
+		const at = item.getBoundingClientRect();
+		sidebar.scrollTop += at.top - box.top - (box.height - at.height) / 2;
+	};
+
 	const setDrawer = (open) => {
 		const wasOpen = document.body.hasAttribute("data-nav-open");
 		if (open === wasOpen) return;
@@ -87,7 +96,7 @@
 		for (const element of behind) element.inert = open;
 		if (open) {
 			const current = sidebar?.querySelector('[aria-current="page"]');
-			current?.scrollIntoView({ block: "center" });
+			centreInSidebar(current);
 			(current || sidebar?.querySelector("a"))?.focus({ preventScroll: true });
 		} else if (sidebar?.contains(document.activeElement)) {
 			menu?.focus();
@@ -139,57 +148,16 @@
 		row.append(toggle);
 	}
 
-	document.querySelector('.lk-sidebar [aria-current="page"]')?.scrollIntoView({
-		block: "center",
-	});
+	centreInSidebar(sidebar?.querySelector('[aria-current="page"]'));
 
-	// Code block headers & copy buttons ---------------------------------------
-	const LANG_LABELS = {
-		bash: "bash",
-		sh: "sh",
-		shell: "sh",
-		rust: "rust",
-		toml: "toml",
-		json: "json",
-		yaml: "yaml",
-		sql: "sql",
-		swift: "swift",
-		kotlin: "kotlin",
-		typescript: "ts",
-		javascript: "js",
-		html: "html",
-		css: "css",
-		markdown: "md",
-		diff: "diff",
-	};
-
-	for (const figure of document.querySelectorAll(".lk-code")) {
-		const pre = figure.querySelector("pre");
-		if (!pre) continue;
-
-		const lang = (figure.dataset.lang || "").toLowerCase();
-		const title = figure.querySelector(":scope > .lk-code-title");
-		const langLabel = LANG_LABELS[lang] ||
-			(lang && lang !== "text" ? lang : "");
-		const canCopy = Boolean(navigator.clipboard);
-		if (!title && !langLabel && !canCopy) continue;
-
-		const head = document.createElement("div");
-		head.className = "lk-code-head";
-		if (title) {
-			head.append(title);
-		} else {
-			const pill = document.createElement("span");
-			pill.className = "lk-code-lang";
-			pill.textContent = langLabel || "code";
-			head.append(pill);
-		}
-
-		if (canCopy) {
-			const button = document.createElement("button");
-			button.type = "button";
-			button.className = "lk-copy";
-			button.textContent = "Copy";
+	// Copy buttons -------------------------------------------------------------
+	// Each code block's head, with a hidden button, comes in the page; the
+	// button shows only where there is a clipboard to write to.
+	if (navigator.clipboard) {
+		for (const button of document.querySelectorAll(".lk-code .lk-copy")) {
+			const pre = button.closest(".lk-code")?.querySelector("pre");
+			if (!pre) continue;
+			button.hidden = false;
 			button.addEventListener("click", async () => {
 				try {
 					await navigator.clipboard.writeText(
@@ -206,10 +174,7 @@
 					// Clipboard permission denied; keep button unchanged.
 				}
 			});
-			head.append(button);
 		}
-
-		figure.prepend(head);
 	}
 
 	// Scrolling code and tables --------------------------------------------
@@ -358,7 +323,6 @@
 	if (rememberedTab) selectTab(rememberedTab, false);
 
 	// On this page (desktop observer + mobile collapsible details) ------------
-	const toc = document.querySelector(".lk-toc");
 	const tocLinks = new Map(
 		[...document.querySelectorAll(".lk-toc a")].map((link) => [
 			decodeURIComponent(link.getAttribute("href")?.slice(1) || ""),
@@ -369,24 +333,13 @@
 		.map((id) => document.getElementById(id))
 		.filter((heading) => heading !== null);
 
-	if (toc && headings.length >= 2) {
-		const h1 = document.querySelector(".lk-article h1");
-		const list = toc.querySelector("ul");
-		if (h1 && list && !h1.closest(".lk-hero")) {
-			const mobileToc = document.createElement("details");
-			mobileToc.className = "lk-toc-mobile";
-			const summary = document.createElement("summary");
-			summary.textContent = "On this page";
-			const cloned = list.cloneNode(true);
-			mobileToc.append(summary, cloned);
-			mobileToc.addEventListener("click", (event) => {
-				if (event.target instanceof Element && event.target.closest("a")) {
-					mobileToc.open = false;
-				}
-			});
-			h1.after(mobileToc);
+	// The narrow-screen contents box closes once a heading in it is chosen.
+	const mobileToc = document.querySelector(".lk-toc-mobile");
+	mobileToc?.addEventListener("click", (event) => {
+		if (event.target instanceof Element && event.target.closest("a")) {
+			mobileToc.open = false;
 		}
-	}
+	});
 
 	if (headings.length > 0 && "IntersectionObserver" in window) {
 		const visible = new Set();
@@ -554,9 +507,16 @@
 				const heading = (entry.heading || "").toLowerCase();
 				const text = entry.text.toLowerCase();
 				const title = heading || page;
-				let score = 0;
+				// Names the section's tables list, such as components, count
+				// like its heading, and an exact name ranks above any heading.
+				const names = entry.terms || [];
+				const named = names.find((name) => name.toLowerCase() === query);
+				let score = named ? 10 : 0;
 				for (const term of terms) {
-					const inTitle = quality(title, term);
+					const inTitle = Math.max(
+						quality(title, term),
+						...names.map((name) => quality(name.toLowerCase(), term)),
+					);
 					const inPage = heading ? quality(page, term) : 0;
 					const inText = quality(text, term);
 					const hit = inTitle * 6 + inPage * 2 + Math.min(inText, 2);
@@ -568,11 +528,19 @@
 					score += hit;
 				}
 				if (score === 0) continue;
-				if (!entry.heading && terms.every((term) => quality(page, term) === 3)) {
+				if (
+					!entry.heading && terms.every((term) => quality(page, term) === 3)
+				) {
 					score += 8;
 				}
 				if (/experimental/.test(title)) score *= 0.6;
-				scored.push({ entry, score, position, length: title.length });
+				scored.push({
+					entry,
+					named,
+					score,
+					position,
+					length: (named || title).length,
+				});
 			}
 
 			scored.sort((a, b) =>
@@ -605,11 +573,15 @@
 			announce(`${count} result${count === 1 ? "" : "s"}`);
 			results.innerHTML = shown
 				.slice(0, MAX_SEARCH_RESULTS)
-				.map(({ entry }) => {
+				.map(({ entry, named }) => {
 					const badge = `<span class="lk-result-badge">${
 						escape(sectionFor(entry.url))
 					}</span>`;
-					const title = entry.heading
+					const title = named
+						? `${badge}${mark(named, terms)} <span class="lk-result-page">· ${
+							escape(entry.heading || entry.page)
+						}</span>`
+						: entry.heading
 						? `${badge}${
 							mark(entry.heading, terms)
 						} <span class="lk-result-page">· ${escape(entry.page)}</span>`
