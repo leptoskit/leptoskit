@@ -439,7 +439,7 @@ fn connect_screen_shows_connecting_missing_validation_and_live_transitions() {
 	tester.find(&Finder::text("COMMONPLACE")).unwrap();
 	tester.find(&Finder::text("Linux · desktop")).unwrap();
 	tester
-		.find(&Finder::label("<App> Text .p-4 “Live widget”"))
+		.find(&Finder::label("App, Text, p-4, “Live widget”"))
 		.unwrap();
 	tester.find(&Finder::text("http://127.0.0.1:7341")).unwrap();
 

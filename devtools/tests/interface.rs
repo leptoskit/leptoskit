@@ -245,8 +245,9 @@ fn every_panel_renders_for_every_session_in_both_layouts() {
 			for panel in Panel::ALL {
 				store::panel(panel);
 				let tester = tester();
+				// The tab names it, and a list view's heading too.
 				assert!(
-					tester.find(&Finder::text(panel.label())).is_ok(),
+					!tester.find_all(&Finder::text(panel.label())).is_empty(),
 					"{session} {panel:?}:\n{}",
 					tester.tree()
 				);
@@ -289,7 +290,7 @@ fn selecting_a_row_selects_and_highlights_it_in_the_app() {
 	let mut tester = tester();
 	tester
 		.tap(&Finder::label(
-			"<NewProjectButton> Button .p-4 .dark:bg-black “New project”",
+			"NewProjectButton, Button, p-4 dark:bg-black, “New project”",
 		))
 		.unwrap();
 	let key = MatchKey::new("src/screen.rs:3:5#0");
@@ -329,7 +330,7 @@ fn the_tree_collapses_and_searches() {
 	assert!(tester.find(&Finder::label("Expand View")).is_ok());
 	assert!(
 		tester
-			.find(&Finder::label("Text .p-4 .dark:bg-black “Library”"))
+			.find(&Finder::label("Text, p-4 dark:bg-black, “Library”"))
 			.is_err()
 	);
 
@@ -496,7 +497,9 @@ fn queries_refetch_invalidate_and_take_new_data() {
 	// so does the web session's row under "On other platforms".
 	assert_eq!(tester.find_all(&Finder::text("1 success")).len(), 1);
 	assert_eq!(tester.find_all(&Finder::text("success")).len(), 3);
-	tester.find(&Finder::label("Show on web: success")).unwrap();
+	tester
+		.find(&Finder::label("Show on web: success, same as here"))
+		.unwrap();
 	tester.tap(&Finder::label("Refetch projects")).unwrap();
 	tester.tap(&Finder::label("Invalidate projects")).unwrap();
 	assert_eq!(
@@ -696,13 +699,13 @@ fn a_node_on_several_platforms_is_compared_and_highlighted_everywhere() {
 	store::update(|model| model.select(NodeRef::Native(3), MatchKey::new("src/screen.rs:3:5#0")));
 	let mut tester = tester();
 	tester
-		.find(&Finder::label("web, this session: 0, 120 · 390 × 40"))
+		.find(&Finder::label("web, this session: x 0, y 120, 390 by 40"))
 		.unwrap();
 	// The frame beside the web one names the platform, with the device
 	// under it.
 	tester
 		.find(&Finder::label(
-			"Show on iOS · iPhone 17: 0, 120 · 390 × 40, in a 390×40 window",
+			"Show on iOS · iPhone 17: x 0, y 120, 390 by 40, in a 390 by 40 window",
 		))
 		.unwrap();
 	tester.find(&Finder::text("390×40 · iPhone 17")).unwrap();
@@ -747,14 +750,14 @@ fn components_name_where_their_output_starts_and_are_searchable() {
 	// The root starts `Library`; its text belongs to the same component, so
 	// only the button, another component, is named again.
 	tester
-		.find(&Finder::label("<Library> View .p-4 .dark:bg-black"))
+		.find(&Finder::label("Library, View, p-4 dark:bg-black"))
 		.unwrap();
 	tester
-		.find(&Finder::label("Text .p-4 .dark:bg-black “Library”"))
+		.find(&Finder::label("Text, p-4 dark:bg-black, “Library”"))
 		.unwrap();
 	tester
 		.tap(&Finder::label(
-			"<NewProjectButton> Button .p-4 .dark:bg-black “New project”",
+			"NewProjectButton, Button, p-4 dark:bg-black, “New project”",
 		))
 		.unwrap();
 	// The tree row and the inspector's title both name the component.
@@ -845,9 +848,7 @@ fn a_commit_opens_the_calls_just_before_it_and_time_lists_clear() {
 		.find(&Finder::text("No calls since you cleared"))
 		.unwrap();
 	assert!(cleared.find_all(&Finder::text("http.fetch")).is_empty());
-	cleared
-		.tap(&Finder::label("Show the 2 cleared calls"))
-		.unwrap();
+	cleared.tap(&Finder::label("Show 2 cleared calls")).unwrap();
 	assert!(!tester().find_all(&Finder::text("http.fetch")).is_empty());
 
 	store::panel(Panel::Commits);
@@ -856,7 +857,7 @@ fn a_commit_opens_the_calls_just_before_it_and_time_lists_clear() {
 		.find(&Finder::text("No commits since you cleared"))
 		.unwrap();
 	tester()
-		.find(&Finder::label("Show the cleared commit"))
+		.find(&Finder::label("Show 1 cleared commit"))
 		.unwrap();
 }
 

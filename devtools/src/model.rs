@@ -565,11 +565,8 @@ impl Model {
 			..Drafts::default()
 		};
 
-		// A view the new session doesn't report falls back to Elements,
-		// rather than leaving a "Not reported" page.
-		if self.session().is_some_and(|live| !live.reports(self.panel)) {
-			self.panel = Panel::Node;
-		}
+		// A view the new session doesn't report stays: it says so, and
+		// offers the sessions that do, so going back finds the view again.
 
 		if same_app {
 			self.reselect();
@@ -589,7 +586,7 @@ impl Model {
 				false
 			}
 			Change::Closed { session } => {
-				self.closed(&session);
+				self.closed(&session, now_ms);
 				false
 			}
 			Change::Event { session, event } => self.event(&session, &event, now_ms),
@@ -616,7 +613,7 @@ impl Model {
 		}
 	}
 
-	fn closed(&mut self, id: &SessionId) {
+	fn closed(&mut self, id: &SessionId, now_ms: u64) {
 		let Some(gone) = self.sessions.remove(id) else {
 			return;
 		};
@@ -624,6 +621,20 @@ impl Model {
 		if self.current.as_ref() != Some(id) {
 			return;
 		}
+
+		// The session shown went away for good: say so, and where the view
+		// went, rather than leave another session's lists to pass for its
+		// own.
+		let seconds =
+			i64::try_from(now_ms / 1000).unwrap_or(0) + i64::from(self.utc_offset_minutes) * 60;
+		let day = seconds.rem_euclid(86_400);
+		let gone_words = format!(
+			"{} disconnected at {:02}:{:02}:{:02}.",
+			gone.label(),
+			day / 3600,
+			day % 3600 / 60,
+			day % 60
+		);
 
 		self.current = None;
 		// Follow the app to its newest session on the same platform, which is
@@ -638,8 +649,12 @@ impl Model {
 			.max_by_key(|live| live.info.connected_at_ms)
 			.map(|live| live.info.id.clone());
 
+		// A reload is the same app carrying on: it needs no notice.
 		match next {
-			Some(next) => self.show(&next),
+			Some(next) => {
+				self.show(&next);
+				return;
+			}
 			None => {
 				self.selected = None;
 				self.picking = false;
@@ -648,6 +663,10 @@ impl Model {
 				}
 			}
 		}
+		self.notice = Some(match self.session() {
+			Some(now) => format!("{gone_words} Showing {} instead.", now.label()),
+			None => gone_words,
+		});
 	}
 
 	fn event(&mut self, id: &SessionId, event: &Event, now_ms: u64) -> bool {
@@ -1343,6 +1362,8 @@ pub(crate) mod tests {
 			4,
 		);
 		assert_eq!(model.current, Some(SessionId::new("web-1")));
+		// A reload is the app carrying on: no notice.
+		assert_eq!(model.notice, None);
 	}
 
 	#[test]
@@ -1355,9 +1376,14 @@ pub(crate) mod tests {
 			Change::Closed {
 				session: SessionId::new("ios"),
 			},
-			3,
+			3_723_000,
 		);
 		assert_eq!(model.current, Some(SessionId::new("web")));
+		// It says where the view went, at the time it went.
+		assert_eq!(
+			model.notice.as_deref(),
+			Some("iOS · iPhone 17 disconnected at 01:02:03. Showing web instead.")
+		);
 	}
 
 	#[test]

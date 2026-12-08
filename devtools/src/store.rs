@@ -382,6 +382,9 @@ pub fn go_to(panel: Panel, key: &str, at: u64, words: impl Into<String>) {
 	let mut words = words.into();
 	let unhid = update(|model| {
 		model.reveal += 1;
+		if model.panel != panel {
+			model.list_width = None;
+		}
 		model.panel = panel;
 		model.picked.insert(panel, key.to_owned());
 		let narrowed =
@@ -480,10 +483,39 @@ pub fn pick() {
 /// sessions another session's pick left armed. Returns whether the
 /// interface should ask the hub for every session again.
 pub fn receive(change: leptoskit_devtools_protocol::Change, now_ms: u64) -> bool {
-	let reload = update(|model| {
+	// Applied classes are waiting while the selected element's classes
+	// aren't yet the ones sent; the snapshot that shows them says so.
+	fn waiting(model: &Model) -> bool {
+		model.applied.is_some()
+			&& model.drafts.classes.as_ref().is_some_and(|draft| {
+				model.node().is_some_and(|node| {
+					node.classes
+						.iter()
+						.map(String::as_str)
+						.ne(draft.split_whitespace())
+				})
+			})
+	}
+	let shown = crate::view::shown_row();
+	let (reload, landed) = update(|model| {
+		let before = waiting(model);
 		model.count_due = false;
-		model.apply(change, now_ms)
+		// What the details show stays shown: a row the list chose by itself
+		// becomes picked before new rows arrive.
+		if let Some((panel, key)) = shown.filter(|(panel, _)| *panel == model.panel) {
+			model.picked.entry(panel).or_insert(key);
+		}
+		let reload = model.apply(change, now_ms);
+		let landed = (before && !waiting(model) && model.node().is_some())
+			.then(|| model.session().map(Live::label))
+			.flatten();
+		(reload, landed)
 	});
+	if let Some(label) = landed {
+		announce(format!(
+			"Applied in {label}. Your source still has the old classes."
+		));
+	}
 	let unpick = update(|model| std::mem::take(&mut model.unpick));
 
 	for session in unpick {
@@ -519,6 +551,11 @@ pub fn refresh() {
 pub fn panel(panel: Panel) {
 	update(|model| {
 		model.reveal += 1;
+		// Another view's list is another pane, measured as it mounts: until
+		// then the window decides what fits.
+		if model.panel != panel && !(model.panel.is_element() && panel.is_element()) {
+			model.list_width = None;
+		}
 		model.panel = panel;
 		model.said = None;
 	});
@@ -554,6 +591,9 @@ pub fn apply_classes() {
 		});
 		let classes = draft.split_whitespace().map(str::to_owned).collect();
 		send(Command::SetClasses { node, classes });
+		if let Some(label) = peek(|model| model.session().map(Live::label)) {
+			announce(format!("Applying to {label}…"));
+		}
 	}
 }
 
@@ -796,7 +836,7 @@ pub fn highlight_everywhere() {
 		}
 
 		update(|model| model.highlighted = Some((key, count)));
-		announce(format!("Outlined in {count} sessions."));
+		announce(format!("Highlighted in {count} sessions."));
 	}
 }
 

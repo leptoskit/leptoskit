@@ -2382,6 +2382,21 @@ mod browser {
 			if let Some(h) = handlers(state) {
 				emit_layout_rect(el, &h);
 			}
+			// An element whose listeners attach before it joins the
+			// document, as one a rebuild mounts does, has no box yet: it
+			// reports its laid-out rect on the next frame as well.
+			if let Some(win) = web_sys::window() {
+				let state = Rc::clone(state);
+				let element = el.clone();
+				let frame = Closure::once_into_js(move || {
+					if element.is_connected()
+						&& let Some(h) = handlers(&state)
+					{
+						emit_layout_rect(&element, &h);
+					}
+				});
+				let _ = win.request_animation_frame(frame.unchecked_ref());
+			}
 			if let Some(win) = web_sys::window() {
 				let win_target: web_sys::EventTarget = win.into();
 				let state = Rc::clone(state);
