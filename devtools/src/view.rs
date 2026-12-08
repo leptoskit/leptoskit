@@ -1697,8 +1697,26 @@ fn node_panel(model: &Model, live: &Live, focus: Focus) -> Vec<Element> {
 			.child(Text("This session doesn't report where elements were created.").class(HINT));
 	}
 
+	// The node's whole text, which the tree row can only start.
+	let text = node
+		.text
+		.as_deref()
+		.map(str::trim)
+		.filter(|text| !text.is_empty())
+		.map(|text| {
+			section(
+				"TEXT",
+				vec![
+					Text(format!("“{text}”"))
+						.class(CODE)
+						.class("text-[var(--dt-coral-text)]"),
+				],
+			)
+		});
+
 	vec![
 		title,
+		text.unwrap_or_else(|| View().class("hidden")),
 		across_platforms(model, live, node),
 		classes_editor(model, live, node, focus),
 		section(
@@ -1710,7 +1728,10 @@ fn node_panel(model: &Model, live: &Live, focus: Focus) -> Vec<Element> {
 					"Frame",
 					node.frame
 						.as_ref()
-						.map_or_else(|| "not laid out".to_owned(), frame_text),
+						.map_or_else(
+							|| "not laid out".to_owned(),
+							|frame| format!("{}, {} · {}", round(frame.x), round(frame.y), size_text(frame)),
+						),
 				),
 				("Children", node.children.len().to_string()),
 			])],
@@ -2010,7 +2031,9 @@ fn frame_row(
 	let platform = platform_name(live.info.hello.platform);
 	// The device and its window under the platform, which explain why a
 	// position moved.
-	let device = [live.info.hello.device.clone(), root.as_ref().map(size_text)]
+	// The size first, so a narrow table cuts the device's name, not the
+	// numbers that explain a position.
+	let device = [root.as_ref().map(size_text), live.info.hello.device.clone()]
 		.into_iter()
 		.flatten()
 		.collect::<Vec<_>>()
@@ -3355,7 +3378,7 @@ impl Kind {
 			Self::Query => &[
 				("Status", "w-36 shrink-0", 0),
 				("Key", "w-36 min-w-16 shrink max-[480px]:flex-1", 0),
-				("Type", "w-40 shrink-0", 840),
+				("Type", "w-40 shrink-0", 1040),
 				("Data", "min-w-28 flex-1 max-[480px]:basis-full", 0),
 				("Obs", "w-10 shrink-0 text-end", 640),
 				("Updated", "w-20 shrink-0 text-end", 580),
@@ -4409,10 +4432,10 @@ fn calls_view(model: &Model, live: &Live) -> Element {
 					seconds(call.started),
 					took.map_or_else(
 						|| format!(
-							", running for at least {} ms",
+							", running for at least {}\u{a0}ms",
 							end.saturating_sub(call.started)
 						),
-						|took| format!(", took {took} ms")
+						|took| format!(", took {took}\u{a0}ms")
 					)
 				);
 				Line::Item(Item {
@@ -4436,12 +4459,22 @@ fn calls_view(model: &Model, live: &Live) -> Element {
 							.class(CODE_QUIET)
 							.class(started_column.clone())
 							.class("tabular-nums"),
-						Text(name)
-							.class(DATA)
-							.class(call_column.clone())
-							.class("truncate"),
+						// The name gives way before its attempt number.
 						View()
-							.class("w-24 shrink-0 flex-row items-center")
+							.class(call_column.clone())
+							.class("flex-row items-center gap-1.5")
+							.child(Text(call.name.clone()).class(DATA).class("min-w-0 shrink truncate"))
+							.children(
+								call.attempt
+									.filter(|(_, attempt)| *attempt > 1)
+									.map(|(_, attempt)| {
+										Text(format!("attempt {attempt}"))
+											.class(DATA_QUIET)
+											.class("shrink-0")
+									}),
+							),
+						View()
+							.class("w-28 shrink-0 flex-row items-center")
 							.child(status_line(
 								tone,
 								Text(call.status.clone())
@@ -4514,7 +4547,7 @@ fn calls_view(model: &Model, live: &Live) -> Element {
 				Panel::Calls,
 				2,
 				"Status",
-				"w-24 shrink-0",
+				"w-28 shrink-0",
 				Some(false),
 			),
 			head_cell(
@@ -4615,12 +4648,12 @@ const CALL_COLUMNS: [Column; 6] = [
 	("Start (s)", "w-20 shrink-0 text-end", 620),
 	(
 		"Call",
-		"min-w-36 flex-2 max-w-[18rem] max-[480px]:basis-full max-[480px]:max-w-none",
+		"min-w-44 flex-3 max-w-[18rem] max-[480px]:basis-full max-[480px]:max-w-none",
 		0,
 	),
-	("Status", "w-24 shrink-0", 0),
+	("Status", "w-28 shrink-0", 0),
 	("ms", "w-14 shrink-0 text-end", 0),
-	("", "min-w-32 flex-3", 520),
+	("", "min-w-32 flex-2", 520),
 	("Sent", "w-16 shrink-0 text-end", 800),
 ];
 
@@ -4727,7 +4760,7 @@ fn axis_labels(start: u64, ticks: &[Tick]) -> Vec<(u64, String)> {
 fn tick_label(ms: u64) -> String {
 	let text = format!("{}.{:03}", ms / 1000, ms % 1000);
 	let text = text.trim_end_matches('0').trim_end_matches('.');
-	format!("{text} s")
+	format!("{text}\u{a0}s")
 }
 
 /// A call's name as its row shows it, with its attempt past the first.
@@ -4839,19 +4872,19 @@ fn call_detail(
 	// Ran is only worth a line when something else shares the time.
 	let split = waited.is_some_and(|ms| ms > 0) || read.is_some_and(|ms| ms > 0);
 	if let Some(waited) = waited.filter(|ms| *ms > 0) {
-		phases.push(("Queued", format!("{waited} ms waiting for the host")));
+		phases.push(("Queued", format!("{waited}\u{a0}ms waiting for the host")));
 	}
 	if split || ran.is_none() {
 		phases.push((
 			"Ran",
-			ran.map_or_else(|| "still running".to_owned(), |ran| format!("{ran} ms")),
+			ran.map_or_else(|| "still running".to_owned(), |ran| format!("{ran}\u{a0}ms")),
 		));
 	}
 	if let Some(total) = total {
-		phases.push(("Total", format!("{total} ms")));
+		phases.push(("Total", format!("{total}\u{a0}ms")));
 	}
 	if let Some(read) = read.filter(|ms| *ms > 0) {
-		phases.push(("Read", format!("{read} ms after the answer")));
+		phases.push(("Read", format!("{read}\u{a0}ms after the answer")));
 	}
 	if call.sent.is_some() || call.back.is_some() {
 		phases.push(("Sent", call.sent.map_or_else(|| "–".to_owned(), bytes)));
@@ -4968,7 +5001,7 @@ fn call_detail(
 						format!("Commit #{}", commit.seq),
 						plural(commit.mutations, "mutation", "mutations"),
 					),
-					&format!("{} ms after", commit.at_ms - answered),
+					&format!("{}\u{a0}ms after", commit.at_ms - answered),
 					list,
 				)
 			})
@@ -5138,7 +5171,7 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 				);
 				if timed {
 					label.push_str(&format!(
-						", layout {} ms, apply {} ms, total {} ms",
+						", layout {}\u{a0}ms, apply {}\u{a0}ms, total {}\u{a0}ms",
 						ms(commit.layout_us),
 						ms(commit.apply_us),
 						ms2(total)
@@ -5240,7 +5273,7 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 		.to_vec();
 		if timed {
 			facts.push(
-				Text(format!("median {} ms", ms2(median)))
+				Text(format!("median {}\u{a0}ms", ms2(median)))
 					.class(DATA_QUIET)
 					.class("shrink-0")
 					.class(when_under(model, 560, "hidden")),
@@ -5347,17 +5380,17 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 				rows.push((
 					"Layout",
 					format!(
-						"{} ms",
+						"{}\u{a0}ms",
 						commit.layout_us.map_or_else(|| "–".to_owned(), ms2)
 					),
 				));
 				rows.push((
 					"Apply",
-					format!("{} ms", commit.apply_us.map_or_else(|| "–".to_owned(), ms2)),
+					format!("{}\u{a0}ms", commit.apply_us.map_or_else(|| "–".to_owned(), ms2)),
 				));
 				rows.push((
 					"Total",
-					format!("{} ms (median {} ms)", ms2(total), ms2(median)),
+					format!("{}\u{a0}ms (median {}\u{a0}ms)", ms2(total), ms2(median)),
 				));
 			}
 			let mut body = Vec::new();
@@ -5433,7 +5466,7 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 			}
 			rows.extend(before.into_iter().map(|call| {
 				let ms = answered(&call).unwrap_or(0);
-				call_link(call, &format!("{ms} ms before"), list)
+				call_link(call, &format!("{ms}\u{a0}ms before"), list)
 			}));
 			body.push(section("JUST BEFORE IT", rows));
 
@@ -5511,14 +5544,14 @@ fn ms2(us: u64) -> String {
 
 fn bytes(count: u64) -> String {
 	if count < 1024 {
-		format!("{count} B")
+		format!("{count}\u{a0}B")
 	} else {
-		format!("{:.1} KiB", count as f64 / 1024.0)
+		format!("{:.1}\u{a0}KiB", count as f64 / 1024.0)
 	}
 }
 
 fn seconds(ms: u64) -> String {
-	format!("{} s", secs(ms))
+	format!("{}\u{a0}s", secs(ms))
 }
 
 /// Milliseconds as seconds with three decimals, for a column whose name
@@ -5643,27 +5676,31 @@ fn json_view(model: &Model, name: &str, json: &serde_json::Value) -> Element {
 					.on_press(move || store::toggle_json(&path)),
 					None => View(),
 				})
-				.child(
+				.child(if folded {
+					// A folded line previews what it holds, quietly, on one
+					// line that ends in an ellipsis before its count: its
+					// key keeps its own colour.
+					let mut parts = line.parts;
+					let key = matches!(parts.first(), Some((Part::Key, _)))
+						.then(|| parts.remove(0).1);
+					let rest: String = parts.into_iter().map(|(_, text)| text).collect();
 					View()
-						.class("min-w-0 flex-row")
-						// A folded line previews what it holds on one line,
-						// cut before its count.
-						.class(if folded {
-							"shrink overflow-hidden"
-						} else {
-							"flex-1 flex-wrap"
-						})
+						.class("min-w-0 shrink flex-row")
+						.children(key.map(|key| {
+							Text(key).class(CODE).class("shrink-0 text-[var(--dt-quiet)]")
+						}))
+						.child(Text(rest).class(style::CODE_QUIET).class("min-w-0 shrink truncate"))
+				} else {
+					View()
+						.class("min-w-0 flex-1 flex-row flex-wrap")
 						.children(line.parts.into_iter().map(move |(part, text)| {
-							Text(text)
-								.class(CODE)
-								.class(if folded { "shrink-0" } else { "" })
-								.class(match part {
-									Part::Key | Part::Mark | Part::Empty => "text-[var(--dt-quiet)]",
-									Part::Text => "text-[var(--dt-coral-text)]",
-									Part::Number => "text-[var(--dt-ink)]",
-								})
-						})),
-				)
+							Text(text).class(CODE).class(match part {
+								Part::Key | Part::Mark | Part::Empty => "text-[var(--dt-quiet)]",
+								Part::Text => "text-[var(--dt-coral-text)]",
+								Part::Number => "text-[var(--dt-ink)]",
+							})
+						}))
+				})
 				.children(holds.map(|words| {
 					Text(words)
 						.class(style::CODE_QUIET)

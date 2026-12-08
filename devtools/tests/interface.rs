@@ -309,7 +309,7 @@ fn selecting_a_row_selects_and_highlights_it_in_the_app() {
 	tester.find(&Finder::text("src/screen.rs:3:5")).unwrap();
 	// The node's frame in its details, and each value beside the web
 	// session's in the comparison.
-	tester.find(&Finder::text("0, 120 · 390 × 40")).unwrap();
+	tester.find(&Finder::text("0, 120 · 390×40")).unwrap();
 	assert_eq!(tester.find_all(&Finder::text("120")).len(), 2);
 	assert_eq!(tester.find_all(&Finder::text("390")).len(), 2);
 
@@ -572,7 +572,7 @@ fn named_state_is_edited_unless_truncated() {
 	assert!(tester.find(&Finder::label("Edit big")).is_err());
 	tester
 		.find(&Finder::text(
-			"Too large to show (70.0 KiB), so it can't be edited here.",
+			"Too large to show (70.0\u{a0}KiB), so it can't be edited here.",
 		))
 		.unwrap();
 	tester.tap(&Finder::label("cart.count, usize, 2")).unwrap();
@@ -639,7 +639,7 @@ fn calls_and_commits_show_guest_reloads() {
 	tester_calls
 		.find(&Finder::text("Guest reloaded at"))
 		.unwrap();
-	assert!(!tester_calls.find_all(&Finder::text("2.500 s")).is_empty());
+	assert!(!tester_calls.find_all(&Finder::text("2.500\u{a0}s")).is_empty());
 	assert!(
 		!tester_calls
 			.find_all(&Finder::text("http.fetch"))
@@ -650,22 +650,22 @@ fn calls_and_commits_show_guest_reloads() {
 	store::pick_item(Panel::Calls, "call-1");
 	let tester_calls = tester();
 	tester_calls.find(&Finder::text("Received")).unwrap();
-	assert!(!tester_calls.find_all(&Finder::text("4.2 KiB")).is_empty());
+	assert!(!tester_calls.find_all(&Finder::text("4.2\u{a0}KiB")).is_empty());
 	tester_calls
-		.find(&Finder::text("1 ms waiting for the host"))
+		.find(&Finder::text("1\u{a0}ms waiting for the host"))
 		.unwrap();
 	// The details' total is the list's: start to the host's answer. The
 	// app's read of it comes after, on its own line.
-	tester_calls.find(&Finder::text("60 ms")).unwrap();
+	tester_calls.find(&Finder::text("60\u{a0}ms")).unwrap();
 	tester_calls
-		.find(&Finder::text("1 ms after the answer"))
+		.find(&Finder::text("1\u{a0}ms after the answer"))
 		.unwrap();
 	// The plugin call and the server attempt both took 60 ms.
 	assert_eq!(tester_calls.find_all(&Finder::text("60")).len(), 2);
 
-	tester_calls
-		.find(&Finder::text("list_projects (attempt 2)"))
-		.unwrap();
+	// The row names the attempt beside the call, quietly.
+	assert!(!tester_calls.find_all(&Finder::text("list_projects")).is_empty());
+	assert!(!tester_calls.find_all(&Finder::text("attempt 2")).is_empty());
 	assert!(!tester_calls.find_all(&Finder::text("timeout")).is_empty());
 
 	store::panel(Panel::Commits);
@@ -691,7 +691,7 @@ fn a_node_on_several_platforms_is_compared_and_highlighted_everywhere() {
 			"Show on iOS · iPhone 17: 0, 120 · 390 × 40, in a 390×40 window",
 		))
 		.unwrap();
-	tester.find(&Finder::text("iPhone 17 · 390×40")).unwrap();
+	tester.find(&Finder::text("390×40 · iPhone 17")).unwrap();
 	tester.tap(&Finder::text("Highlight everywhere")).unwrap();
 	let key = MatchKey::new("src/screen.rs:3:5#0");
 
@@ -788,9 +788,9 @@ fn a_list_sorts_by_a_column_and_back() {
 	load(false);
 	store::show(&ios());
 	store::panel(Panel::Calls);
-	let fetch = "http.fetch, plugin call, ok, started at 0.120 s, took 60 ms";
+	let fetch = "http.fetch, plugin call, ok, started at 0.120\u{a0}s, took 60\u{a0}ms";
 	let projects =
-		"list_projects (attempt 2), server function, timeout, started at 0.100 s, took 60 ms";
+		"list_projects (attempt 2), server function, timeout, started at 0.100\u{a0}s, took 60\u{a0}ms";
 	let fetch_first = || {
 		let tester = tester();
 		tester.find(&Finder::label(fetch)).unwrap().frame.y
@@ -817,7 +817,7 @@ fn a_commit_opens_the_calls_just_before_it_and_time_lists_clear() {
 	// The calls that answered just before a commit open on the calls list.
 	tester()
 		.tap(&Finder::label(
-			"http.fetch, ok, 20 ms before. Show it in Calls",
+			"http.fetch, ok, 20\u{a0}ms before. Show it in Calls",
 		))
 		.unwrap();
 	assert!(store::peek(|model| model.panel == Panel::Calls
