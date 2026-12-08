@@ -361,7 +361,7 @@ fn picking_toggles_in_the_app() {
 			(SessionId::new("web"), Command::Pick { on: true }),
 		]
 	);
-	tester.tap(&Finder::text("Picking…")).unwrap();
+	tester.tap(&Finder::text("Pick")).unwrap();
 	assert_eq!(
 		hub::take_sent(),
 		[
@@ -372,11 +372,35 @@ fn picking_toggles_in_the_app() {
 }
 
 #[test]
+fn switching_sessions_while_picking_disarms_every_session() {
+	load(false);
+	store::show(&ios());
+	let mut tester = tester();
+	tester.tap(&Finder::text("Pick")).unwrap();
+	let _ = hub::take_sent();
+
+	store::switch(&SessionId::new("web"));
+	tester.pump();
+	assert_eq!(
+		hub::take_sent(),
+		[
+			(ios(), Command::Pick { on: false }),
+			(SessionId::new("web"), Command::Pick { on: false }),
+		]
+	);
+	assert!(!store::peek(|model| model.picking));
+	assert_eq!(
+		store::peek(|model| model.said.clone()).as_deref(),
+		Some("Showing web.")
+	);
+}
+
+#[test]
 fn a_pick_on_another_session_shows_it_and_stops_the_rest() {
 	load(false);
 	store::show(&ios());
 	store::pick();
-	hub::take_sent();
+	let _ = hub::take_sent();
 	store::receive(
 		Change::Event {
 			session: SessionId::new("web"),
@@ -526,7 +550,7 @@ fn a_query_without_a_codec_is_refetched_but_not_edited() {
 	store::panel(Panel::Queries);
 	let mut tester = tester();
 	tester
-		.tap(&Finder::label("tags, pending, Vec<Tag>"))
+		.tap(&Finder::label("tags, pending, Vec<Tag>, no data yet"))
 		.unwrap();
 	assert!(tester.find(&Finder::label("Edit tags")).is_err());
 	tester.tap(&Finder::label("Refetch tags")).unwrap();
@@ -549,7 +573,7 @@ fn named_state_is_edited_unless_truncated() {
 			"Too large to show (70.0 KiB), so it can't be edited here.",
 		))
 		.unwrap();
-	tester.tap(&Finder::label("cart.count, usize")).unwrap();
+	tester.tap(&Finder::label("cart.count, usize, 2")).unwrap();
 	tester.tap(&Finder::label("Edit cart.count")).unwrap();
 	tester
 		.enter_text(&Finder::label("cart.count as JSON"), "5")
@@ -623,12 +647,12 @@ fn calls_and_commits_show_guest_reloads() {
 	// A picked call's details time each phase and give its sizes.
 	store::pick_item(Panel::Calls, "call-1");
 	let tester_calls = tester();
+	tester_calls.find(&Finder::text("Received")).unwrap();
+	assert!(!tester_calls.find_all(&Finder::text("4.2 KiB")).is_empty());
 	tester_calls
-		.find(&Finder::text("96 B sent, 4.2 KiB back"))
+		.find(&Finder::text("1 ms waiting for the host"))
 		.unwrap();
-	tester_calls
-		.find(&Finder::text("1 ms for the host"))
-		.unwrap();
+	tester_calls.find(&Finder::text("61 ms")).unwrap();
 	// The plugin call and the server attempt both took 60 ms.
 	assert_eq!(tester_calls.find_all(&Finder::text("60")).len(), 2);
 
@@ -723,4 +747,21 @@ fn components_name_where_their_output_starts_and_are_searchable() {
 		.unwrap();
 	// The match and its ancestor.
 	assert_eq!(store::peek(|model| model.rows().len()), 2);
+}
+
+#[test]
+fn a_list_narrows_to_the_rows_that_show_the_words_typed() {
+	load(false);
+	store::show(&ios());
+	store::panel(Panel::Queries);
+	let mut tester = tester();
+	tester
+		.enter_text(&Finder::label("Filter queries"), "tag")
+		.unwrap();
+	tester.pump();
+	tester
+		.find(&Finder::label("tags, pending, Vec<Tag>, no data yet"))
+		.unwrap();
+	assert!(tester.find_all(&Finder::text("projects")).is_empty());
+	store::search_list(Panel::Queries, "");
 }

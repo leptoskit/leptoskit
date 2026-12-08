@@ -30,8 +30,22 @@
       }
       [role="treeitem"]:focus-visible,
       [role="tab"]:focus-visible,
-      [role="option"]:focus-visible {
+      [role="option"]:focus-visible,
+      [aria-current]:focus-visible {
         outline-offset: -3px;
+      }
+      /* The mono keeps a monospace fallback, so figures still line up if
+         the face fails to load. */
+      :root {
+        --dt-mono: "SkribbleMonoPlayful", ui-monospace, Menlo, Consolas, monospace !important;
+      }
+      /* Asked for more contrast, the drawn faces give way to the system's,
+         whose strokes are steadier. */
+      @media (prefers-contrast: more) {
+        :root {
+          --dt-sketch: system-ui, sans-serif !important;
+          --dt-mono: ui-monospace, Menlo, Consolas, monospace !important;
+        }
       }
       /* Rounded controls clip to their corners, which would hide the ring
          drawn outside them. */
@@ -68,12 +82,9 @@
           color: HighlightText !important;
           border-color: HighlightText !important;
         }
-        /* Bars and their tracks keep their shape. */
-        [data-bar] { forced-color-adjust: none; background: CanvasText !important; }
-        [data-track] { border: 1px solid CanvasText; }
-        [aria-selected="true"] [data-bar] { background: HighlightText !important; }
-        [data-primary] { border: 2px solid ButtonText; }
       }
+      /* Bars are drawn as borders, which forced colours repaint in the
+         system's text colour rather than dropping, as they do fills. */
     </style>
   </head>
   <body>

@@ -19,6 +19,7 @@ use crate::hub;
 use crate::model::Connection;
 use crate::model::Desktop;
 use crate::model::Drafts;
+use crate::model::Live;
 use crate::model::Model;
 use crate::model::Panel;
 
@@ -74,7 +75,14 @@ fn send(command: Command) {
 
 /// Shows a session.
 pub fn show(session: &SessionId) {
-	update(|model| model.show(session));
+	let unpick = update(|model| {
+		model.show(session);
+		std::mem::take(&mut model.unpick)
+	});
+
+	for armed in unpick {
+		hub::send(&armed, Command::Pick { on: false });
+	}
 
 	if peek(|model| model.desktop.is_some()) {
 		hub::refresh_now();
@@ -271,12 +279,26 @@ pub fn reset_classes() {
 /// Shows only the items in `status` on one of the app's views, or all of
 /// them again.
 pub fn filter(panel: Panel, status: Option<&str>) {
-	update(|model| match status {
-		Some(status) => {
-			model.filters.insert(panel, status.to_owned());
+	update(|model| {
+		match status {
+			Some(status) => {
+				model.filters.insert(panel, status.to_owned());
+			}
+			None => {
+				model.filters.remove(&panel);
+			}
 		}
-		None => {
-			model.filters.remove(&panel);
+		model.said = None;
+	});
+}
+
+/// Narrows one of the app's views to the rows that show `text`.
+pub fn search_list(panel: Panel, text: &str) {
+	update(|model| {
+		if text.trim().is_empty() {
+			model.list_search.remove(&panel);
+		} else {
+			model.list_search.insert(panel, text.to_owned());
 		}
 	});
 }
@@ -376,6 +398,52 @@ pub fn apply_classes() {
 		});
 		let classes = draft.split_whitespace().map(str::to_owned).collect();
 		send(Command::SetClasses { node, classes });
+	}
+}
+
+/// Applies the draft classes to the selected element and to its
+/// counterpart in every other session of the app that can change classes,
+/// and says where.
+pub fn apply_classes_everywhere() {
+	let others = peek(|model| {
+		let draft = model.drafts.classes.clone()?;
+		let classes: Vec<String> = draft.split_whitespace().map(str::to_owned).collect();
+		Some(
+			model
+				.counterparts()
+				.into_iter()
+				.filter(|counterpart| counterpart.session.has(Capability::Styles))
+				.map(|counterpart| {
+					(
+						counterpart.session.info.id.clone(),
+						counterpart.session.label(),
+						counterpart.node.id.clone(),
+						classes.clone(),
+					)
+				})
+				.collect::<Vec<_>>(),
+		)
+	});
+	let Some(others) = others else {
+		return;
+	};
+	let here = peek(|model| model.session().map(Live::label)).unwrap_or_default();
+
+	apply_classes();
+	let mut places = vec![here];
+	for (session, label, node, classes) in others {
+		hub::send(&session, Command::SetClasses { node, classes });
+		places.push(label);
+	}
+	say(format!("Applied in {}.", list_words(&places)));
+}
+
+/// `a`, `a and b`, `a, b and c`.
+fn list_words(items: &[String]) -> String {
+	match items {
+		[] => String::new(),
+		[one] => one.clone(),
+		[rest @ .., last] => format!("{} and {last}", rest.join(", ")),
 	}
 }
 
@@ -574,9 +642,20 @@ pub fn highlight_everywhere() {
 	}
 }
 
-/// Shows the selected node's counterpart in another session.
+/// Shows the selected node's counterpart in another session, and says so.
 pub fn compare(session: &SessionId) {
+	switch(session);
+}
+
+/// Shows a session the person chose, and says which, so a screen reader
+/// hears the change of view.
+pub fn switch(session: &SessionId) {
 	show(session);
+	let shown = peek(|model| model.session().map(Live::label));
+
+	if let Some(shown) = shown {
+		say(format!("Showing {shown}."));
+	}
 }
 
 /// What a key pressed on a tree row does.

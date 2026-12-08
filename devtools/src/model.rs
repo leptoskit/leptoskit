@@ -338,6 +338,9 @@ pub struct Model {
 	pub unpick: Vec<SessionId>,
 	/// The status each of the app's views is filtered to, such as "error".
 	pub filters: BTreeMap<Panel, String>,
+	/// The words each of the app's views is narrowed to, matched against
+	/// what its rows show.
+	pub list_search: BTreeMap<Panel, String>,
 	/// JSON objects and arrays folded or unfolded against their default,
 	/// by path: the value's name, then each key or index.
 	pub json_toggled: BTreeSet<String>,
@@ -508,9 +511,22 @@ impl Model {
 			_ => false,
 		};
 
+		// Picking stops in every session it was armed in, not only the one
+		// left behind.
+		if self.picking {
+			self.unpick = self.pick_targets();
+		}
+
 		self.current = Some(id.clone());
 		self.picking = false;
-		self.drafts = Drafts::default();
+		self.said = None;
+		// A class draft follows the element to its counterpart, so a change
+		// tried on one platform can be checked on another before applying.
+		let classes = self.drafts.classes.take().filter(|_| same_app);
+		self.drafts = Drafts {
+			classes,
+			..Drafts::default()
+		};
 
 		// A view the new session doesn't report falls back to Elements,
 		// rather than leaving a "Not reported" page.
@@ -622,14 +638,16 @@ impl Model {
 			if !shown && !targets.contains(id) {
 				return false;
 			}
-			self.unpick = targets.into_iter().filter(|target| target != id).collect();
-			self.show(id);
 			self.picking = false;
+			self.show(id);
+			self.unpick = targets.into_iter().filter(|target| target != id).collect();
 			self.select(node.clone(), key.clone());
 
 			if !self.panel.is_element() {
 				self.panel = Panel::Node;
 			}
+
+			self.say_picked();
 
 			return false;
 		}
@@ -647,11 +665,24 @@ impl Model {
 				if !self.panel.is_element() {
 					self.panel = Panel::Node;
 				}
+
+				self.say_picked();
 			}
 			_ => {}
 		}
 
 		false
+	}
+
+	/// Says what a pick selected, and where, for the action line and a
+	/// screen reader.
+	fn say_picked(&mut self) {
+		let picked = self.node().map(|node| node.kind.clone());
+		let place = self.session().map(Live::label);
+
+		if let (Some(kind), Some(place)) = (picked, place) {
+			self.said = Some(format!("Picked {kind} in {place}."));
+		}
 	}
 
 	fn command(&mut self, id: &SessionId, command: &Command) {

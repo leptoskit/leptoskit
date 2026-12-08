@@ -63,6 +63,12 @@ pub const TOKENS: &[Token] = &[
 	token("bad-wash", "#ffe7e7", "#3b2427"),
 	// Mint at 18%: a value that just changed.
 	token("mint-wash", "#d4f0eb", "#1c3732"),
+	// Under the pointer: a step past paper that reads in light (surface on
+	// paper is too close to see), and surface in the dark.
+	token("hover", "#f9ede0", "#2a2331"),
+	// A bar for work that went well or a phase that isn't a state: mint
+	// dark enough to read against the rows it sits on.
+	token("bar-good", "#1d7468", "#5cc8b8"),
 ];
 
 thread_local! {
@@ -176,6 +182,9 @@ pub const PRIMARY_BLOCK: &str =
 /// The margin leaves room for the block, so it never crowds what sits beside
 /// it.
 pub const PRIMARY_FRAME: &str = "relative self-start mr-1 mb-1";
+/// [`PRIMARY_FRAME`] in a strip: centred across it, so the button sits
+/// clear of both rules and its block hangs into the space below.
+pub const PRIMARY_FRAME_STRIP: &str = "relative self-center mr-1";
 /// A control that can't be used now: quiet, with a quiet frame.
 pub const BUTTON_OFF: &str = "min-h-8 flex-row items-center justify-center gap-2 rounded-lg \
                               border border-[var(--dt-line)] bg-[var(--dt-paper)] px-3 \
@@ -184,21 +193,25 @@ pub const BUTTON_OFF: &str = "min-h-8 flex-row items-center justify-center gap-2
 pub const STRIP: &str = "h-10 shrink-0 flex-row items-center gap-2 border-b \
                          border-[var(--dt-line)] px-4";
 /// A pane beside a list: the inspector, a value's or a call's details.
-pub const SIDE_PANE: &str = "min-h-0 w-[26rem] min-[1400px]:w-[30rem] shrink-0 border-l \
-                             border-[var(--dt-line)] max-[899px]:w-full \
-                             max-[899px]:border-l-0 max-[899px]:border-t \
-                             max-[899px]:flex-1 max-[899px]:basis-0";
+pub const SIDE_PANE: &str = "min-h-0 w-[26rem] min-[1400px]:w-[30rem] shrink-0 \
+                             border-l border-[var(--dt-line)] max-[799px]:w-full \
+                             max-[799px]:border-l-0 max-[799px]:border-t \
+                             max-[799px]:flex-1 max-[799px]:basis-0";
 /// The list beside a [`SIDE_PANE`]. Stacked, it takes the height its rows
 /// need, up to under half, and the details take the rest.
-pub const LIST_PANE: &str = "flex-1 min-w-0 min-h-0 max-[899px]:flex-none \
-                             max-[899px]:max-h-[45%]";
+pub const LIST_PANE: &str = "flex-1 min-w-0 min-h-0 max-[799px]:flex-none \
+                             max-[799px]:max-h-[45%]";
 /// A text field.
 pub const FIELD: &str = "min-h-8 rounded-lg border border-[var(--dt-control-line)] \
                          bg-[var(--dt-paper)] px-3 text-[15px] text-[var(--dt-ink)]";
 /// A text field for machine data: mono.
 pub const FIELD_MONO: &str = "min-h-8 rounded-lg border border-[var(--dt-control-line)] \
-                              bg-[var(--dt-paper)] px-3 py-2 font-[var(--dt-mono)] \
+                              bg-[var(--dt-paper)] px-3 py-1 font-[var(--dt-mono)] \
                               text-[13px] text-[var(--dt-ink)]";
+/// [`FIELD_MONO`] for several lines: classes, JSON.
+pub const AREA_MONO: &str = "min-h-8 rounded-lg border border-[var(--dt-control-line)] \
+                             bg-[var(--dt-paper)] px-3 py-2 font-[var(--dt-mono)] \
+                             text-[13px] text-[var(--dt-ink)]";
 
 /// A platform's tint, for the dot beside its name: illustration only, never
 /// text.
