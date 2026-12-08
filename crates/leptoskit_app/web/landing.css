@@ -218,6 +218,11 @@ a:focus-visible, button:focus-visible {
 	line-height: var(--sk-leading-title);
 	text-wrap: balance;
 }
+/* Focus lands on the page's main region from the skip link; the region
+ * itself needs no ring, the next Tab goes into it. */
+#main:focus {
+	outline: none;
+}
 #main > [id] {
 	scroll-margin-top: 1rem;
 }
@@ -421,7 +426,9 @@ html {
 #nav {
 	display: flex;
 	flex-direction: row;
-	gap: 2rem;
+	/* Closer together just above the two-row breakpoint, so "Docs" never
+	 * runs into the buttons beside it. */
+	gap: clamp(1.25rem, 7.5vw - 4.5rem, 2rem);
 	align-items: center;
 	font-size: 1rem;
 }
@@ -1412,18 +1419,23 @@ html {
 		no-repeat;
 }
 [id^="scene-"][id$="-caption"] {
-	/* The drawn mono's strokes break up below 13px on a tinted tile. */
+	/* The drawn mono's strokes break up below 13px on a tinted tile. A
+	 * caption is a sentence-case phrase, not a label, so it isn't spaced
+	 * out like one. */
 	font-size: 0.8125rem;
+	letter-spacing: 0.02em;
 	text-align: center;
 	justify-content: center;
 	text-wrap: balance;
 	color: var(--ink);
 }
+/* The sentence naming each platform's widgets reads as prose. */
 [id^="scene-"][id$="-widgets"] {
-	max-width: 30ch;
+	max-width: 34ch;
 	text-align: center;
 	justify-content: center;
-	font: 0.8rem/1.6 var(--code);
+	font: 0.9rem/1.6 var(--body);
+	text-wrap: balance;
 	/* These sit on tinted tiles, where the quiet ink falls under 4.5:1. */
 	color: var(--ink);
 }
@@ -1469,8 +1481,12 @@ html {
 			(min-width: 1181px),
 		(prefers-reduced-motion: no-preference) and (min-height: 820px) and
 			(min-width: 701px) {
+		/* The track's view timeline is inset by the page's scroll padding
+		 * (the header and a little room), so the track is that much shorter
+		 * than a screen plus its turns: each turn then ends where its
+		 * platform's link lands, and the last scene finishes drawing. */
 		#tree {
-			height: calc(100svh + 8 * var(--turn));
+			height: calc(100svh - (var(--header-h) + 1rem) + 8 * var(--turn));
 		}
 		/* Each platform's link lands in the middle of its turn, where its
 		 * scene is at rest; scrolling that stops near one settles there, so
@@ -1652,8 +1668,9 @@ html {
 	position: absolute;
 	pointer-events: none;
 	inset: var(--sk-card-inset);
+	/* Full ink, like the stage's and the map's frames: one strength of
+	 * line for every frame on the page. */
 	background: var(--ink);
-	opacity: 0.8;
 	mask: url("/docs/_leptoskit/generated/card-1.svg") center / 100% 100%
 		no-repeat;
 }
@@ -2190,8 +2207,9 @@ noscript {
 		font-size: 0.85rem;
 	}
 	#nav-console, #nav-start {
-		padding: 0.6rem 0.8rem;
-		font-size: 0.85rem;
+		padding: 0.6rem 0.75rem;
+		/* 14px: the header's one call to action stays readable. */
+		font-size: 0.875rem;
 		white-space: nowrap;
 	}
 	#nav {
@@ -2346,8 +2364,7 @@ noscript {
 		gap: 0.5rem;
 	}
 	#nav-start {
-		padding-inline: 0.6rem;
-		font-size: 0.8rem;
+		padding-inline: 0.5rem;
 	}
 }
 /* Below 360px the mark stands alone (its name is still read out), so the
@@ -2436,6 +2453,16 @@ noscript {
 	}
 	#ticker > a[aria-current="true"] [id$="-ink"] {
 		display: block;
+	}
+	/* The map above names each widget for the platform in view, so the
+	 * scene's sentence is for screen readers only here. */
+	[id^="scene-"][id$="-widgets"] {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
 	}
 	/* Clear of the names above, its finger-sized target included. */
 	#ticker-more {

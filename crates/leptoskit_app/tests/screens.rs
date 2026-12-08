@@ -134,7 +134,7 @@ fn the_public_example_uses_working_shared_components() {
 		.unwrap();
 		tester.get_by_text("0 ideas shipped").unwrap();
 		tester.tap(&Finder::test_id("demo-increment")).unwrap();
-		tester.get_by_text("1 ideas shipped").unwrap();
+		tester.get_by_text("1 idea shipped").unwrap();
 		tester.tap(&Finder::test_id("demo-increment")).unwrap();
 
 		tester.get_by_text("2 ideas shipped").unwrap();

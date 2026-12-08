@@ -157,8 +157,8 @@
 }
 
 /* ...and the device narrows with it, so its frame and toolbar hug the
- * screen rather than leaving a band beside it. */
-.lk-play:not(.lk-play-wide) .lk-play-device {
+ * screen rather than leaving a band beside it; the caption lines up. */
+.lk-play:not(.lk-play-wide) :is(.lk-play-device, figcaption) {
 	max-width: min(
 		var(--lk-play-width),
 		calc((100svh - 10rem) * var(--lk-play-ratio, 390 / 844) + 2px)

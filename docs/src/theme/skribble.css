@@ -396,9 +396,9 @@
 	--sk-hatch-tone: var(--sk-sun);
 	--sk-marker-opacity: 0.85;
 	--sk-active-wash: color-mix(in srgb, var(--sk-sun) 26%, var(--sk-paper));
-	/* Bold text: a highlighter stroke through the lower part of the words
-	 * in light, sun-coloured words over a thin stroke in dark, where a wide
-	 * band of sun turns olive. */
+	/* Bold text: a highlighter stroke through the lower part of the words,
+	 * fainter in dark (30%), where a strong band of sun turns olive and
+	 * coloured words would read as links. */
 	--sk-strong-ink: inherit;
 	--sk-strong-band: color-mix(in srgb, var(--sk-sun) 70%, transparent);
 	--sk-strong-from: 56%;
@@ -493,9 +493,9 @@
 		--sk-hatch-tone: color-mix(in srgb, var(--sk-sun) 50%, transparent);
 		--sk-marker-opacity: 0.5;
 		--sk-active-wash: var(--sk-paper-3);
-		--sk-strong-ink: var(--sk-sun);
-		--sk-strong-band: color-mix(in srgb, var(--sk-sun) 40%, transparent);
-		--sk-strong-from: 80%;
+		--sk-strong-ink: inherit;
+		--sk-strong-band: color-mix(in srgb, var(--sk-sun) 30%, transparent);
+		--sk-strong-from: 58%;
 
 		color-scheme: dark;
 	}
@@ -531,9 +531,9 @@
 	--sk-hatch-tone: color-mix(in srgb, var(--sk-sun) 50%, transparent);
 	--sk-marker-opacity: 0.5;
 	--sk-active-wash: var(--sk-paper-3);
-	--sk-strong-ink: var(--sk-sun);
-	--sk-strong-band: color-mix(in srgb, var(--sk-sun) 40%, transparent);
-	--sk-strong-from: 80%;
+	--sk-strong-ink: inherit;
+	--sk-strong-band: color-mix(in srgb, var(--sk-sun) 30%, transparent);
+	--sk-strong-from: 58%;
 
 	color-scheme: dark;
 }
@@ -598,11 +598,12 @@ a:hover {
 }
 
 /* In running text, where links sit among highlights and code, the squiggle
- * is drawn finer so a paragraph doesn't buzz; it is still there to mark the
- * link, and on hover it takes the sun. */
+ * is drawn finer so a paragraph doesn't buzz, in the deeper coral so it
+ * still marks the link plainly; on hover it takes the sun. */
 .lk-article :is(p, li, td, dd, blockquote) > a:not(:hover) {
-	text-decoration-thickness: 1.25px;
-	text-decoration-color: color-mix(in srgb, var(--sk-coral) 80%, transparent);
+	/* The text shade of coral, so the line alone holds 3:1 and more. */
+	text-decoration-thickness: 1.5px;
+	text-decoration-color: var(--sk-coral-text);
 }
 
 :focus-visible {
@@ -1074,6 +1075,18 @@ button.lk-nav-part svg {
 	--sk-strong-band: color-mix(in oklch, var(--lk-callout) 45%, transparent);
 }
 
+/* On a dark callout's tint the sunken chip fill disappears; a wash of ink
+ * keeps code chips visible. */
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) .lk-callout :not(pre) > code {
+		background: color-mix(in srgb, var(--sk-ink) 12%, transparent);
+	}
+}
+
+:root[data-theme="dark"] .lk-callout :not(pre) > code {
+	background: color-mix(in srgb, var(--sk-ink) 12%, transparent);
+}
+
 /* A callout keeps close to the prose measure. */
 .lk-article > .lk-callout {
 	max-width: 40rem;
@@ -1236,8 +1249,9 @@ kbd {
 
 .lk-code pre {
 	color: var(--sk-ink);
-	/* The same size as inline code in the prose around it. */
-	font-size: 0.94rem;
+	/* 14px: a prose column holds about 87 columns, so most snippets fit
+	 * without scrolling. */
+	font-size: 0.875rem;
 	scrollbar-color: var(--sk-rule) transparent;
 }
 
@@ -2005,8 +2019,21 @@ dialog.lk-search {
 		font-size: 1.08rem;
 	}
 
+	/* On a phone the glyph moves into the title line, so the text below it
+	 * takes the callout's full width. */
 	.lk-callout {
-		padding: 0.9rem 1rem 0.9rem 3rem;
+		padding: 0.9rem 1rem;
+	}
+
+	.lk-callout-title {
+		display: flex;
+		align-items: center;
+		gap: 0.65rem;
+	}
+
+	.lk-callout-title::before {
+		position: static;
+		flex: none;
 	}
 
 	.lk-callout :is(ul, ol) {
@@ -2116,7 +2143,8 @@ dialog.lk-search {
  * anywhere rather than running off it. The words of a command still stay
  * whole. */
 @media (max-width: 40rem) {
-	.lk-article .lk-table td :is(code, a),
+	/* Written to outrank the rule that keeps short names whole. */
+	.lk-article .lk-table td :is(code:not([data-long], [data-words]), code, a),
 	.lk-article :is(li, p) > code[data-long] {
 		white-space: normal;
 		overflow-wrap: anywhere;
@@ -2237,7 +2265,7 @@ dialog.lk-search {
 /* Stuck, the contents bar tucks its drawn top edge under the header, whose
  * own rule becomes the bar's top: one line, and no gap for text to show
  * through. */
-@media (max-width: 75rem) {
+@media (max-width: 75rem) and (min-height: 34.01rem) {
 	.lk-toc-mobile {
 		top: calc(var(--lk-header) - 8px);
 	}
@@ -2249,6 +2277,8 @@ dialog.lk-search {
 	.lk-code pre {
 		padding-inline: 0.85rem;
 		font-size: 0.86rem;
+		/* Tab-indented Rust runs wide at four columns a tab. */
+		tab-size: 2;
 	}
 }
 

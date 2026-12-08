@@ -382,6 +382,8 @@ pub fn screen(mode: Mode) -> Element {
 			View()
 				.role(Role::Main)
 				.id("main")
+				// The skip link moves focus here, not only the scroll.
+				.tab_index(-1)
 				.child(hero())
 				.child(stage())
 				.child(studio())
@@ -904,7 +906,7 @@ fn studio() -> Element {
 						.child(
 							View()
 								.id("source-head")
-								.child(text("source-caption", "One Rust component")),
+								.child(text("source-caption", "The card's heart, in Rust")),
 						)
 						// Narrow screens scroll the source sideways, so a
 						// keyboard can reach and scroll it as a named region.
@@ -941,9 +943,12 @@ pub fn demo(count: RwSignal<u32>) -> Element {
 
 	let mut mark = crate::motion::mark().id("demo-mark");
 	// Screen readers hear the new count after each press.
-	let mut tally = Text(format!("{shipped} ideas shipped"))
-		.id("demo-count")
-		.aria_live(Live::Polite);
+	let label = if shipped == 1 {
+		String::from("1 idea shipped")
+	} else {
+		format!("{shipped} ideas shipped")
+	};
+	let mut tally = Text(label).id("demo-count").aria_live(Live::Polite);
 
 	if pressed {
 		mark = mark.motion(
@@ -990,6 +995,8 @@ pub fn demo(count: RwSignal<u32>) -> Element {
 		.child(
 			Button("One more idea  +")
 				.id("demo-increment")
+				// The "+" is drawing; the button says what it does.
+				.accessibility_label("One more idea")
 				.test_id("demo-increment")
 				.on_press(move || count.update(|value| *value = value.saturating_add(1))),
 		)

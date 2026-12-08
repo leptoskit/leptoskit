@@ -289,7 +289,13 @@ fn indexes_the_names_a_table_lists() {
 		),
 		"each word of a command stays whole: {html}"
 	);
-	assert!(html.contains("<code>lk run</code>"), "{html}");
+	assert!(
+		html.contains(
+			"<code data-words><span class=\"lk-tok\">lk</span> <span \
+			 class=\"lk-tok\">run</span></code>"
+		),
+		"in a table, a short command may wrap at its space, never inside a word: {html}"
+	);
 }
 
 #[test]

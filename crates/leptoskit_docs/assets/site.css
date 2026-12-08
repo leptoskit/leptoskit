@@ -1735,7 +1735,8 @@ a.lk-card:hover .lk-card-title::after {
 	 * the targets take the extra room: as the page's scroll padding it would
 	 * scroll the page each time a control in the sticky header, the bar or
 	 * the sidebar took focus. */
-	.lk-article [id] {
+	.lk-article [id],
+	.lk-article :is(a, button, pre, [tabindex]) {
 		scroll-margin-top: 3.5rem;
 	}
 
@@ -1764,7 +1765,8 @@ a.lk-card:hover .lk-card-title::after {
 	 * takes focus is scrolled into view like anything else. */
 	.lk-header *,
 	.lk-toc-mobile summary,
-	.lk-article [id] {
+	.lk-article [id],
+	.lk-article :is(a, button, pre, [tabindex]) {
 		scroll-margin-top: 0;
 	}
 

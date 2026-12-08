@@ -341,7 +341,9 @@ impl<'d> Walker<'d, '_> {
 				// never pushes a column wider than a phone.
 				let length = code.value.chars().count();
 				let long = length > 28;
-				let words = length > 20 && code.value.contains(' ');
+				// In a table any code with spaces wraps at them, so a narrow
+				// column never cuts a short command mid-word.
+				let words = (length > 20 || self.in_table > 0) && code.value.contains(' ');
 				let breaks = long || self.in_table > 0;
 				let element = html::code()
 					.bool_attr("data-long", long)

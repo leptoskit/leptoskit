@@ -43,3 +43,5 @@ A design review of the leptoskit website and docs led to these changes in the ge
 - The narrow-screen contents box closes when the reader scrolls on.
 - Search puts "Sign-in" first for "sign in", "login" and "auth", and the deploy guides first for "deploy"; its starting list leaves out the current page.
 - Search highlights in dark use ink text, and keyboard hints keep a 12px floor.
+- In a table, inline code with a space carries `data-words` at any length, so it wraps at its spaces rather than being cut on a phone.
+- With the narrow-screen contents bar, links, buttons and code blocks in the article also take a scroll margin, so one that takes focus is never hidden under the bar.
