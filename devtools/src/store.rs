@@ -235,10 +235,57 @@ pub fn cancel_pick() -> bool {
 	}
 }
 
+/// Folds or unfolds a JSON object or array, by its path.
+pub fn toggle_json(path: &str) {
+	update(|model| {
+		if !model.json_toggled.remove(path) {
+			model.json_toggled.insert(path.to_owned());
+		}
+	});
+}
+
+/// Shows a value's JSON whole.
+pub fn show_all_json(name: &str) {
+	update(|model| {
+		model.json_all.insert(name.to_owned());
+	});
+}
+
+/// Says what an action did, in the pane it was taken in.
+pub fn say(words: impl Into<String>) {
+	let words = words.into();
+	update(|model| model.said = Some(words));
+}
+
+/// Copies `text`, and says so with `words`.
+pub fn copy(text: &str, words: &str) {
+	hub::copy(text);
+	say(words.to_owned());
+}
+
+/// Puts the selected element's current classes back in the editor.
+pub fn reset_classes() {
+	update(|model| model.drafts.classes = None);
+}
+
+/// Shows only the items in `status` on one of the app's views, or all of
+/// them again.
+pub fn filter(panel: Panel, status: Option<&str>) {
+	update(|model| match status {
+		Some(status) => {
+			model.filters.insert(panel, status.to_owned());
+		}
+		None => {
+			model.filters.remove(&panel);
+		}
+	});
+}
+
 /// Picks an item on one of the app's views to show its details.
 pub fn pick_item(panel: Panel, key: &str) {
 	update(|model| {
 		model.picked.insert(panel, key.to_owned());
+		model.said = None;
 	});
 }
 
@@ -273,7 +320,12 @@ pub fn receive(change: leptoskit_devtools_protocol::Change, now_ms: u64) -> bool
 /// again when the pointer leaves, as browser DevTools do.
 pub fn hover(key: Option<&MatchKey>) {
 	let key = key.cloned().or_else(|| {
-		peek(|model| model.selected.as_ref().map(|selection| selection.key.clone()))
+		peek(|model| {
+			model
+				.selected
+				.as_ref()
+				.map(|selection| selection.key.clone())
+		})
 	});
 	send(Command::Highlight {
 		key: key.unwrap_or_else(|| MatchKey::new("")),
@@ -283,11 +335,15 @@ pub fn hover(key: Option<&MatchKey>) {
 /// Asks the shown session for a fresh snapshot.
 pub fn refresh() {
 	send(Command::RequestSnapshot);
+	say("Asked the app for a fresh tree.");
 }
 
 /// Shows a panel beside the tree.
 pub fn panel(panel: Panel) {
-	update(|model| model.panel = panel);
+	update(|model| {
+		model.panel = panel;
+		model.said = None;
+	});
 }
 
 /// Edits the selected node's classes before they are applied.
@@ -300,7 +356,12 @@ pub fn apply_classes() {
 	let change = peek(|model| {
 		let node = model.node()?;
 		let draft = model.drafts.classes.clone()?;
-		Some((node.id.clone(), node.key.clone(), node.classes.join(" "), draft))
+		Some((
+			node.id.clone(),
+			node.key.clone(),
+			node.classes.join(" "),
+			draft,
+		))
 	});
 
 	if let Some((node, key, before, draft)) = change {
@@ -363,6 +424,7 @@ pub fn refetch(key: &str) {
 	send(Command::RefetchQuery {
 		key: key.to_owned(),
 	});
+	say(format!("Asked the app to refetch {key}."));
 }
 
 /// Marks a query stale.
@@ -370,6 +432,7 @@ pub fn invalidate(key: &str) {
 	send(Command::InvalidateQuery {
 		key: key.to_owned(),
 	});
+	say(format!("Marked {key} stale."));
 }
 
 /// Edits a query's data, as JSON, before it is saved.
@@ -388,7 +451,9 @@ pub fn cancel_query(key: &str) {
 	});
 }
 
-/// Replaces a query's data with the JSON being edited.
+/// Replaces a query's data with the JSON being edited: the editor holds
+/// the data alone, and the app takes the whole value it sent with its
+/// data replaced.
 pub fn save_query(key: &str) {
 	let edit = peek(|model| {
 		let draft = model.drafts.queries.get(key)?.clone();
@@ -396,14 +461,26 @@ pub fn save_query(key: &str) {
 		Some((draft, value))
 	});
 
-	if let Some((draft, value)) = edit
-		&& let Some(value) = parsed(key, &draft, &value)
+	if let Some((draft, current)) = edit
+		&& let Some(data) = parsed(key, &draft, &current)
 	{
+		let mut json = current.json.clone();
+		match &mut json {
+			serde_json::Value::Object(map) => {
+				map.insert("data".to_owned(), data.json);
+			}
+			other => *other = serde_json::json!({ "data": data.json }),
+		}
 		send(Command::SetQueryData {
 			key: key.to_owned(),
-			value,
+			value: Value {
+				type_name: current.type_name,
+				json,
+				truncated: false,
+			},
 		});
 		cancel_query(key);
+		say(format!("Sent {key} to the app."));
 	}
 }
 
@@ -439,6 +516,7 @@ pub fn save_state(name: &str) {
 			value,
 		});
 		cancel_state(name);
+		say(format!("Sent {name} to the app."));
 	}
 }
 
@@ -525,9 +603,7 @@ pub fn tree_key(key: &str) -> bool {
 		};
 
 		match (key, at) {
-			("ArrowDown" | "ArrowUp" | "ArrowRight" | "ArrowLeft", None) | ("Home", _) => {
-				select(0)
-			}
+			("ArrowDown" | "ArrowUp" | "ArrowRight" | "ArrowLeft", None) | ("Home", _) => select(0),
 			("End", _) => rows.len().checked_sub(1).and_then(select),
 			("ArrowDown", Some(at)) => select(at + 1),
 			("ArrowUp", Some(at)) => at.checked_sub(1).and_then(select),
@@ -583,6 +659,7 @@ pub fn cycle_appearance() {
 /// Opens a source location in the editor.
 pub fn open_in_editor(url: &str) {
 	hub::open(url);
+	say("Asked your editor to open it.");
 }
 
 /// Clears the problem on screen.

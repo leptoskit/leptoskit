@@ -336,6 +336,18 @@ pub struct Model {
 	/// Sessions still picking after another session's pick ended it, for
 	/// the store to turn off.
 	pub unpick: Vec<SessionId>,
+	/// The status each of the app's views is filtered to, such as "error".
+	pub filters: BTreeMap<Panel, String>,
+	/// JSON objects and arrays folded or unfolded against their default,
+	/// by path: the value's name, then each key or index.
+	pub json_toggled: BTreeSet<String>,
+	/// Values shown whole, past the usual number of lines.
+	pub json_all: BTreeSet<String>,
+	/// Minutes ahead of UTC where DevTools runs, for times of day.
+	pub utc_offset_minutes: i32,
+	/// What the last action did, said once to assistive technology and
+	/// shown in the pane it was taken in, until the next.
+	pub said: Option<String>,
 }
 
 impl Model {
@@ -661,12 +673,21 @@ impl Model {
 	/// Select a node and reveal it in the tree.
 	pub fn select(&mut self, node: NodeRef, key: MatchKey) {
 		self.drafts.classes = None;
+		self.said = None;
 
-		if self.highlighted.as_ref().is_some_and(|(lit, _)| *lit != key) {
+		if self
+			.highlighted
+			.as_ref()
+			.is_some_and(|(lit, _)| *lit != key)
+		{
 			self.highlighted = None;
 		}
 
-		if self.applied.as_ref().is_some_and(|(applied, _)| *applied != key) {
+		if self
+			.applied
+			.as_ref()
+			.is_some_and(|(applied, _)| *applied != key)
+		{
 			self.applied = None;
 		}
 
@@ -805,7 +826,11 @@ impl Model {
 		let Some(live) = self.session() else {
 			return Vec::new();
 		};
-		let parent_of = |node: &Node| node.parent.as_ref().and_then(|parent| live.view.node(parent));
+		let parent_of = |node: &Node| {
+			node.parent
+				.as_ref()
+				.and_then(|parent| live.view.node(parent))
+		};
 		let mut owners = Vec::new();
 		let mut current = parent_of(node);
 
@@ -1445,6 +1470,7 @@ pub(crate) mod tests {
 			status: CallStatus::Ok,
 			request_bytes: None,
 			response_bytes: None,
+			error: None,
 		});
 		live.view.rpc.push(leptoskit_devtools_protocol::RpcAttempt {
 			id: 1,

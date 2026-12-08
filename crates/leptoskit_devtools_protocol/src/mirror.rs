@@ -447,6 +447,7 @@ mod tests {
 				status,
 				request_bytes: None,
 				response_bytes: None,
+				error: None,
 			},
 		};
 		view.apply(&call(1, CallStatus::Pending));

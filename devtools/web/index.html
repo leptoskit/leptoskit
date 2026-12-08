@@ -45,22 +45,33 @@
          highlight there, and the primary button keeps a frame. */
       @media (forced-colors: active) {
         :focus-visible { outline-color: Highlight; }
+        /* The toolkit's own classes outrank attribute selectors, so these
+           win with !important. */
         [role="tab"][aria-selected="true"],
         [role="treeitem"][aria-selected="true"],
         [role="option"][aria-selected="true"],
         [aria-current="true"],
         [aria-pressed="true"] {
           forced-color-adjust: none;
-          background: Highlight;
-          color: HighlightText;
+          background: Highlight !important;
+          color: HighlightText !important;
         }
+        /* Washes and badges inside a selected item take its colours, so
+           nothing tinted sits on Highlight. */
         [role="tab"][aria-selected="true"] *,
         [role="treeitem"][aria-selected="true"] *,
         [role="option"][aria-selected="true"] *,
         [aria-current="true"] *,
         [aria-pressed="true"] * {
-          color: HighlightText;
+          forced-color-adjust: none;
+          background-color: transparent !important;
+          color: HighlightText !important;
+          border-color: HighlightText !important;
         }
+        /* Bars and their tracks keep their shape. */
+        [data-bar] { forced-color-adjust: none; background: CanvasText !important; }
+        [data-track] { border: 1px solid CanvasText; }
+        [aria-selected="true"] [data-bar] { background: HighlightText !important; }
         [data-primary] { border: 2px solid ButtonText; }
       }
     </style>

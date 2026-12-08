@@ -474,6 +474,10 @@ pub struct CallRecord {
 	/// The size of the call's answer, when it answered successfully.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub response_bytes: Option<u64>,
+	/// How the call failed, when it answered with an error, such as
+	/// "permission denied".
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub error: Option<String>,
 }
 
 /// How a plugin call ended.
@@ -903,6 +907,7 @@ mod tests {
 				status: CallStatus::Ok,
 				request_bytes: Some(4),
 				response_bytes: Some(128),
+				error: None,
 			}],
 			rpc: vec![RpcAttempt {
 				id: 1,
@@ -970,6 +975,7 @@ mod tests {
 					status: CallStatus::Pending,
 					request_bytes: None,
 					response_bytes: None,
+					error: None,
 				},
 			},
 			Event::RpcAttempt {

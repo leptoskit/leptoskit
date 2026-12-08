@@ -114,12 +114,10 @@ pub const CODE: &str = "font-[var(--dt-mono)] text-[13px] leading-normal";
 pub const CODE_QUIET: &str =
 	"font-[var(--dt-mono)] text-[13px] leading-normal text-[var(--dt-quiet)]";
 /// A name the app chose, as the title of what a pane shows.
-pub const DATA_TITLE: &str =
-	"font-[var(--dt-mono)] text-[15px] leading-snug text-[var(--dt-ink)]";
+pub const DATA_TITLE: &str = "font-[var(--dt-mono)] text-[15px] leading-snug text-[var(--dt-ink)]";
 /// The title of what a pane shows when it is something the app named: a
 /// node's kind, a query's key, a call's name.
-pub const PANE_TITLE: &str =
-	"font-[var(--dt-mono)] text-lg leading-snug text-[var(--dt-ink)]";
+pub const PANE_TITLE: &str = "font-[var(--dt-mono)] text-lg leading-snug text-[var(--dt-ink)]";
 /// Prose that explains rather than tells.
 pub const BODY_QUIET: &str = "text-[15px] leading-normal text-[var(--dt-quiet)]";
 /// Machine data, quieter: types, units, timestamps.

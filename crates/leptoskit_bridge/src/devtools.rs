@@ -91,6 +91,7 @@ pub(crate) struct Trace {
 	status: CallStatus,
 	request_bytes: u64,
 	response_bytes: Option<u64>,
+	error: Option<crate::Error>,
 }
 
 impl Trace {
@@ -114,6 +115,7 @@ impl Trace {
 			status: CallStatus::Pending,
 			request_bytes: bytes as u64,
 			response_bytes: None,
+			error: None,
 		};
 		trace.record();
 		trace
@@ -126,15 +128,16 @@ impl Trace {
 	}
 
 	/// The host answered: with this many bytes, or with an error.
-	pub(crate) fn answered(&mut self, bytes: Option<usize>) {
+	pub(crate) fn answered(&mut self, answer: Result<usize, crate::Error>) {
 		self.finished_ms = Some(now_ms());
 
-		self.status = match bytes {
-			Some(_) => CallStatus::Ok,
-			None => CallStatus::Error,
+		self.status = match answer {
+			Ok(_) => CallStatus::Ok,
+			Err(_) => CallStatus::Error,
 		};
 
-		self.response_bytes = bytes.map(|bytes| bytes as u64);
+		self.response_bytes = answer.ok().map(|bytes| bytes as u64);
+		self.error = answer.err();
 		self.record();
 	}
 
@@ -143,6 +146,7 @@ impl Trace {
 	pub(crate) fn denied(&mut self) {
 		self.status = CallStatus::Error;
 		self.response_bytes = None;
+		self.error = Some(crate::Error::PermissionDenied);
 		self.record();
 	}
 
@@ -189,6 +193,7 @@ impl Trace {
 			status: self.status,
 			request_bytes: Some(self.request_bytes),
 			response_bytes: self.response_bytes,
+			error: self.error.map(|error| error.to_string()),
 		}
 	}
 }

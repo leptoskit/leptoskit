@@ -79,6 +79,7 @@ fn a_call_records_submit_run_answer_and_read() {
 	assert_eq!(answered.taken_ms, None);
 	assert!(taken.taken_ms.unwrap() >= taken.finished_ms.unwrap());
 	assert_eq!(taken.status, CallStatus::Ok);
+	assert_eq!(taken.error, None);
 	assert_eq!(taken.completed_late_ms, None);
 }
 
@@ -92,6 +93,7 @@ fn a_failed_call_records_an_error_without_an_answer_size() {
 
 	let last = records("timeline.error").pop().unwrap();
 	assert_eq!(last.status, CallStatus::Error);
+	assert_eq!(last.error, Some(Error::Native.to_string()));
 	assert_eq!(last.response_bytes, None);
 	assert_eq!(last.request_bytes, Some(0));
 	assert!(last.finished_ms.is_some());
@@ -114,6 +116,7 @@ fn an_oversized_answer_records_the_error_it_became() {
 
 	let last = records("timeline.too_large").pop().unwrap();
 	assert_eq!(last.status, CallStatus::Error);
+	assert!(last.error.is_some());
 	assert_eq!(last.response_bytes, None);
 }
 

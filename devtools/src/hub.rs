@@ -29,6 +29,8 @@
 //! On the host, for tests, commands, editor links, and desktop connection
 //! requests are recorded instead.
 
+pub use imp::CAN_COPY;
+pub use imp::copy;
 pub use imp::open;
 pub use imp::reconnect;
 pub use imp::refresh_now;
@@ -36,6 +38,8 @@ pub use imp::retry;
 pub use imp::send;
 #[cfg(all(target_arch = "wasm32", any(feature = "web", feature = "native")))]
 pub use imp::start;
+#[cfg(not(all(target_arch = "wasm32", any(feature = "web", feature = "native"))))]
+pub use imp::take_copied;
 #[cfg(not(all(target_arch = "wasm32", any(feature = "web", feature = "native"))))]
 pub use imp::take_opened;
 #[cfg(not(all(target_arch = "wasm32", any(feature = "web", feature = "native"))))]
@@ -530,9 +534,12 @@ mod imp {
 			.and_then(|params| params.get("embed"))
 			.is_some_and(|embed| embed == "panel");
 		let session = params.and_then(|params| params.get("session"));
+		// getTimezoneOffset is minutes behind UTC.
+		let offset = -(js_sys::Date::new_0().get_timezone_offset() as i32);
 		store::update(|model| {
 			model.embed = embed;
 			model.wanted = session.map(SessionId::new);
+			model.utc_offset_minutes = offset;
 		});
 
 		follow();
@@ -563,6 +570,24 @@ mod imp {
 		{
 			store::problem("The browser didn't open the editor link.");
 		}
+	}
+
+	/// Whether this build can copy to the clipboard.
+	pub const CAN_COPY: bool = true;
+
+	/// Copies text to the clipboard.
+	pub fn copy(text: &str) {
+		let Some(window) = web_sys::window() else {
+			return;
+		};
+		let written = window.navigator().clipboard().write_text(text);
+		spawn_local(async move {
+			if wasm_bindgen_futures::JsFuture::from(written).await.is_err() {
+				store::problem(
+					"The browser didn't let DevTools copy. Click the page, then try again.",
+				);
+			}
+		});
 	}
 
 	/// Unused in the browser build (which always talks to the page's own origin).
@@ -893,6 +918,12 @@ mod imp {
 		});
 	}
 
+	/// The desktop app has no clipboard plugin yet.
+	pub const CAN_COPY: bool = false;
+
+	/// Unused: the desktop app offers no Copy.
+	pub fn copy(_text: &str) {}
+
 	/// Editor URI schemes (`vscode://`) are not opened through `linking`, which
 	/// intentionally allows only `http(s)`, `mailto`, `tel`, and `sms`.
 	pub fn open(url: &str) {
@@ -1092,6 +1123,7 @@ mod imp {
 	thread_local! {
 		static SENT: RefCell<Vec<(SessionId, Command)>> = const { RefCell::new(Vec::new()) };
 		static OPENED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+		static COPIED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 		static RECONNECTED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 		static RETRIES: Cell<usize> = const { Cell::new(0) };
 	}
@@ -1104,6 +1136,20 @@ mod imp {
 	/// Records an editor link.
 	pub fn open(url: &str) {
 		OPENED.with_borrow_mut(|opened| opened.push(url.to_owned()));
+	}
+
+	/// The host test stub copies, so tests see Copy.
+	pub const CAN_COPY: bool = true;
+
+	/// Records copied text.
+	pub fn copy(text: &str) {
+		COPIED.with_borrow_mut(|copied| copied.push(text.to_owned()));
+	}
+
+	/// The text copied since the last call.
+	#[must_use]
+	pub fn take_copied() -> Vec<String> {
+		COPIED.with_borrow_mut(std::mem::take)
 	}
 
 	/// Records a desktop hub reconnect request.

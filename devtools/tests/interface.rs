@@ -140,6 +140,7 @@ fn snapshot() -> Snapshot {
 			status: CallStatus::Ok,
 			request_bytes: Some(96),
 			response_bytes: Some(4300),
+			error: None,
 		}],
 		rpc: vec![RpcAttempt {
 			id: 1,
@@ -262,7 +263,7 @@ fn an_empty_hub_says_how_to_connect_an_app() {
 	tester
 		.find(&Finder::text(
 			"Open the app on the web, or start it on a simulator or device. Each platform appears \
-			 here as it connects.",
+			 here as it connects, and stays here while you inspect another.",
 		))
 		.unwrap();
 	// With no apps there is no sessions list to show.
@@ -405,7 +406,10 @@ fn classes_are_edited_and_applied() {
 	store::update(|model| model.select(NodeRef::Native(2), MatchKey::new("src/screen.rs:2:5#0")));
 	let mut tester = tester();
 	tester
-		.enter_text(&Finder::label("Classes"), "p-8 text-lg")
+		.enter_text(
+			&Finder::role(leptoskit::native::NativeKind::TextArea, "Classes"),
+			"p-8 text-lg",
+		)
 		.unwrap();
 	tester.tap(&Finder::text("Apply classes")).unwrap();
 	assert_eq!(
@@ -495,11 +499,10 @@ fn queries_refetch_invalidate_and_take_new_data() {
 	assert!(store::peek(|model| model.drafts.invalid.is_some()));
 	assert!(store::peek(|model| model.notice.is_none()));
 
+	// The editor holds the data alone; the app gets its whole value back
+	// with the data replaced.
 	tester
-		.enter_text(
-			&Finder::label("projects as JSON"),
-			"{\"status\":\"success\",\"data\":[]}",
-		)
+		.enter_text(&Finder::label("projects as JSON"), "[]")
 		.unwrap();
 	tester.tap(&Finder::text("Save")).unwrap();
 	let sent = hub::take_sent();
@@ -511,6 +514,7 @@ fn queries_refetch_invalidate_and_take_new_data() {
 	assert_eq!(value.type_name, "QueryState<Vec<Project>>");
 
 	assert_eq!(value.json["data"], serde_json::json!([]));
+	assert_eq!(value.json["status"], "success");
 	// Saving closes the editor and clears its problem.
 	assert!(store::peek(|model| model.drafts.invalid.is_none()));
 }
@@ -522,7 +526,7 @@ fn a_query_without_a_codec_is_refetched_but_not_edited() {
 	store::panel(Panel::Queries);
 	let mut tester = tester();
 	tester
-		.tap(&Finder::label("tags, pending, QueryState<Vec<Tag>>"))
+		.tap(&Finder::label("tags, pending, Vec<Tag>"))
 		.unwrap();
 	assert!(tester.find(&Finder::label("Edit tags")).is_err());
 	tester.tap(&Finder::label("Refetch tags")).unwrap();
@@ -542,7 +546,7 @@ fn named_state_is_edited_unless_truncated() {
 	assert!(tester.find(&Finder::label("Edit big")).is_err());
 	tester
 		.find(&Finder::text(
-			"Too large to show (71682 bytes), so it can't be edited here.",
+			"Too large to show (70.0 KiB), so it can't be edited here.",
 		))
 		.unwrap();
 	tester.tap(&Finder::label("cart.count, usize")).unwrap();
@@ -607,15 +611,24 @@ fn calls_and_commits_show_guest_reloads() {
 	store::panel(Panel::Calls);
 	let tester_calls = tester();
 	tester_calls
-		.find(&Finder::text("Guest reloaded at 2.500 s"))
+		.find(&Finder::text("Guest reloaded at"))
 		.unwrap();
-	assert!(!tester_calls.find_all(&Finder::text("http.fetch")).is_empty());
-	assert!(!tester_calls.find_all(&Finder::text("0.120 s")).is_empty());
+	assert!(!tester_calls.find_all(&Finder::text("2.500 s")).is_empty());
+	assert!(
+		!tester_calls
+			.find_all(&Finder::text("http.fetch"))
+			.is_empty()
+	);
+	assert!(!tester_calls.find_all(&Finder::text("0.120")).is_empty());
 	// A picked call's details time each phase and give its sizes.
 	store::pick_item(Panel::Calls, "call-1");
 	let tester_calls = tester();
-	tester_calls.find(&Finder::text("96 B sent, 4.2 KiB back")).unwrap();
-	tester_calls.find(&Finder::text("1 ms for the host")).unwrap();
+	tester_calls
+		.find(&Finder::text("96 B sent, 4.2 KiB back"))
+		.unwrap();
+	tester_calls
+		.find(&Finder::text("1 ms for the host"))
+		.unwrap();
 	// The plugin call and the server attempt both took 60 ms.
 	assert_eq!(tester_calls.find_all(&Finder::text("60")).len(), 2);
 
@@ -626,9 +639,7 @@ fn calls_and_commits_show_guest_reloads() {
 
 	store::panel(Panel::Commits);
 	let mut tester = tester();
-	tester
-		.find(&Finder::text("Guest reloaded at 2.500 s"))
-		.unwrap();
+	tester.find(&Finder::text("Guest reloaded at")).unwrap();
 	tester.tap(&Finder::text("Start profiling")).unwrap();
 	assert_eq!(hub::take_sent(), [(ios(), Command::StartProfiling)]);
 }
@@ -649,7 +660,7 @@ fn a_node_on_several_platforms_is_compared_and_highlighted_everywhere() {
 			"Show on iOS · iPhone 17: 0, 120 · 390 × 40, in a 390×40 window",
 		))
 		.unwrap();
-	tester.find(&Finder::text("iPhone 17")).unwrap();
+	tester.find(&Finder::text("iPhone 17 · 390×40")).unwrap();
 	tester.tap(&Finder::text("Highlight everywhere")).unwrap();
 	let key = MatchKey::new("src/screen.rs:3:5#0");
 
@@ -702,7 +713,10 @@ fn components_name_where_their_output_starts_and_are_searchable() {
 		))
 		.unwrap();
 	// The tree row and the inspector's title both name the component.
-	assert_eq!(tester.find_all(&Finder::text("<NewProjectButton>")).len(), 2);
+	assert_eq!(
+		tester.find_all(&Finder::text("<NewProjectButton>")).len(),
+		2
+	);
 
 	tester
 		.enter_text(&Finder::label("Search the tree"), "newproject")
