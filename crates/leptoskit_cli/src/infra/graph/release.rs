@@ -227,7 +227,7 @@ pub(crate) fn run(root: &Path, config: &LeptoskitConfig, command: &Command) -> R
 	};
 	let plan = json!({"format_version":1,"kind":"graph-release","version":args.version,
 	"installer_sha256":hash(worker().as_bytes()),
-	"transport_sha256":hash(include_bytes!("release/transport.py")),
+	"transport_sha256":hash(include_bytes!("release/transport.sh")),
 	"manifest":args.sha256,"trust":args.trust_sha256,"inputs":inputs,"hosts":hosts,
 	"evidence":evidence});
 
@@ -496,23 +496,23 @@ fn bound_hosts(
 fn worker() -> String {
 	format!(
 		"{}\n{}\n{}",
-		include_str!("release/process.py"),
-		include_str!("release/instances.py"),
-		include_str!("release/host.py")
+		include_str!("release/process.sh"),
+		include_str!("release/instances.sh"),
+		include_str!("release/host.sh")
 	)
 }
 
 fn transport(host: &Value, action: &Value) -> Result<()> {
 	let mut script = tempfile::NamedTempFile::new()?;
-	script.write_all(include_bytes!("release/transport.py"))?;
+	script.write_all(include_bytes!("release/transport.sh"))?;
 	let request = json!({"host":host,"request":action,"worker":worker()});
-	let mut child = Process::new("python3")
+	let mut child = Process::new("bash")
 		.arg(script.path())
 		.stdin(Stdio::piped())
 		.stdout(Stdio::inherit())
 		.stderr(Stdio::null())
 		.spawn()
-		.context("Python 3 is required for bounded SSH transport")?;
+		.context("Bash is required for bounded SSH transport")?;
 	serde_json::to_writer(
 		child.stdin.take().context("transport stdin missing")?,
 		&request,
@@ -587,19 +587,100 @@ mod tests {
 		assert!(super::validate(&args, &command).is_ok());
 	}
 
-	#[test]
-	fn static_release_host_and_transport_contracts() {
-		let tests =
-			std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/infra/graph/release");
-		let status = std::process::Command::new("python3")
-			.args(["-m", "unittest", "discover", "-s"])
-			.arg(tests)
-			.args(["-p", "test_*.py", "-v"])
-			.status()
-			.expect("Python 3 is required for graph release contract tests");
+	const CONTRACT_SUITES: &[&str] = &[
+		"test_cli_recovery.sh",
+		"test_environment.sh",
+		"test_host.sh",
+		"test_instances.sh",
+		"test_legacy.sh",
+		"test_private.sh",
+		"test_process.sh",
+		"test_review_regressions.sh",
+		"test_transport.sh",
+	];
+
+	fn run_contract_suite(script_name: &str) {
+		let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+			.join("src/infra/graph/release")
+			.join(script_name);
+		let output = std::process::Command::new("bash")
+			.arg(&script)
+			.output()
+			.expect("Bash is required for graph release contract tests");
 		assert!(
-			status.success(),
-			"graph release Python contract tests failed"
+			output.status.success(),
+			"graph release Bash contract suite {} failed ({}):\nstdout:\n{}\nstderr:\n{}",
+			script.display(),
+			output.status,
+			String::from_utf8_lossy(&output.stdout),
+			String::from_utf8_lossy(&output.stderr)
 		);
+	}
+
+	#[test]
+	fn static_release_host_and_transport_contracts_manifest() {
+		let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/infra/graph/release");
+		let mut discovered: Vec<String> = std::fs::read_dir(&dir)
+			.expect("graph release test directory should be readable")
+			.filter_map(|entry| {
+				let path = entry.ok()?.path();
+				let name = path.file_name()?.to_str()?.to_owned();
+				let is_shell = path
+					.extension()
+					.is_some_and(|ext| ext.eq_ignore_ascii_case("sh"));
+				(name.starts_with("test_") && is_shell).then_some(name)
+			})
+			.collect();
+		discovered.sort();
+		let expected: Vec<String> = CONTRACT_SUITES.iter().map(|s| (*s).to_owned()).collect();
+		assert_eq!(
+			discovered, expected,
+			"CONTRACT_SUITES must match every test_*.sh script in src/infra/graph/release"
+		);
+	}
+
+	#[test]
+	fn static_release_host_and_transport_contracts_cli_recovery() {
+		run_contract_suite("test_cli_recovery.sh");
+	}
+
+	#[test]
+	fn static_release_host_and_transport_contracts_environment() {
+		run_contract_suite("test_environment.sh");
+	}
+
+	#[test]
+	fn static_release_host_and_transport_contracts_host() {
+		run_contract_suite("test_host.sh");
+	}
+
+	#[test]
+	fn static_release_host_and_transport_contracts_instances() {
+		run_contract_suite("test_instances.sh");
+	}
+
+	#[test]
+	fn static_release_host_and_transport_contracts_legacy() {
+		run_contract_suite("test_legacy.sh");
+	}
+
+	#[test]
+	fn static_release_host_and_transport_contracts_private() {
+		run_contract_suite("test_private.sh");
+	}
+
+	#[test]
+	fn static_release_host_and_transport_contracts_process() {
+		run_contract_suite("test_process.sh");
+	}
+
+	#[test]
+	fn static_release_host_and_transport_contracts_review_regressions() {
+		run_contract_suite("test_review_regressions.sh");
+	}
+
+	#[test]
+	fn static_release_host_and_transport_contracts_transport() {
+		run_contract_suite("test_transport.sh");
 	}
 }

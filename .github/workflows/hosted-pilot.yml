@@ -96,7 +96,7 @@ jobs:
       - name: validate the implemented DigitalOcean OpenTofu integration
         run: |
           PILOT_DIR="$RUNNER_TEMP/hosted-pilot"
-          python3 setup/scripts/check_hosted_pilot_infra.py \
+          bash setup/scripts/check_hosted_pilot_infra.sh \
             --cli target/x86_64-unknown-linux-gnu/release/leptoskit \
             --tofu "$RUNNER_TEMP/pilot-tofu/tofu" > "$PILOT_DIR-infra.json"
 
@@ -109,7 +109,7 @@ jobs:
           (cd "$PILOT_DIR-unpacked" && sha256sum --check --strict SHA256SUMS)
           mkdir -p "$PILOT_DIR-smoke/checks"
           cp -a "$PILOT_DIR-unpacked" "$PILOT_DIR-smoke/bundle"
-          cp setup/scripts/hosted_pilot_local.py setup/scripts/hosted_pilot_smoke.py "$PILOT_DIR-smoke/checks/"
+          cp setup/scripts/hosted_pilot_local.sh setup/scripts/hosted_pilot_smoke.sh "$PILOT_DIR-smoke/checks/"
           cp crates/leptoskit_app/deploy/Smoke.Dockerfile "$PILOT_DIR-smoke/Dockerfile"
           ubuntu_archive=$(head -n 1 /etc/apt/apt-mirrors.txt)
           ubuntu_archive=${ubuntu_archive/https:/http:}

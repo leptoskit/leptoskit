@@ -47,7 +47,7 @@ pub(super) fn install(
 		ip,
 		&format!(
 			"systemd-analyze calendar {} >/dev/null; command -v restic >/dev/null; command -v \
-			 python3 >/dev/null",
+			 jq >/dev/null",
 			remote::quote(&c.backups.schedule)
 		),
 		None,
@@ -64,8 +64,8 @@ pub(super) fn install(
 	)?;
 	remote::write(
 		ip,
-		&format!("{base}/recovery.py"),
-		include_bytes!("recovery.py"),
+		&format!("{base}/recovery.sh"),
+		include_bytes!("recovery.sh"),
 	)?;
 	let unit = format!("leptoskit-{}-backup", c.name);
 	let service_path = format!("/etc/systemd/system/{unit}.service");
@@ -132,7 +132,7 @@ pub(super) fn invoke(
 	};
 
 	let script = format!(
-		"python3 {}/recovery.py {} --snapshot {}{}{}",
+		"bash {}/recovery.sh {} --snapshot {}{}{}",
 		remote::quote(&remote::base(&c.name)),
 		action,
 		remote::quote(snapshot),

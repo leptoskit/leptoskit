@@ -94,7 +94,9 @@ fn external_hosts_reuse_the_provider_and_edge_resources_without_a_managed_databa
 		.unwrap();
 	assert!(cloud_init.contains("PermitRootLogin prohibit-password"));
 	assert!(!cloud_init.contains("docker"));
-	assert!(cloud_init.contains("  - python3\n"));
+	assert!(cloud_init.contains("  - jq\n"));
+	assert!(cloud_init.contains("  - curl\n"));
+	assert!(!cloud_init.contains("python3"));
 	let config = LeptoskitConfig {
 		infra: Some(infra.into()),
 		..LeptoskitConfig::default()
@@ -472,15 +474,11 @@ async fn database_bootstrap_gives_the_app_ownership_without_superuser() {
 #[cfg(unix)]
 fn backup_health_requires_a_recent_verified_timestamp() {
 	let directory = tempfile::tempdir().unwrap();
-	let worker = directory.path().join("recovery.py");
-	let test = directory.path().join("status_tests.py");
-	fs::write(&worker, include_bytes!("recovery.py")).unwrap();
-	fs::write(&test, include_bytes!("recovery_status_tests.py")).unwrap();
-	let output = Command::new("python3")
-		.arg(test)
-		.arg(worker)
-		.output()
-		.unwrap();
+	let worker = directory.path().join("recovery.sh");
+	let test = directory.path().join("status_tests.sh");
+	fs::write(&worker, include_bytes!("recovery.sh")).unwrap();
+	fs::write(&test, include_bytes!("recovery_status_tests.sh")).unwrap();
+	let output = Command::new("bash").arg(test).arg(worker).output().unwrap();
 	assert!(
 		output.status.success(),
 		"{}\n{}",
@@ -506,12 +504,12 @@ fn encrypted_archives_restore_real_postgres_and_preserve_the_previous_database()
 	};
 	let directory = tempfile::tempdir().unwrap();
 	fs::create_dir(directory.path().join("control")).unwrap();
-	let worker = directory.path().join("control/recovery.py");
+	let worker = directory.path().join("control/recovery.sh");
 
-	let test = directory.path().join("test.py");
-	fs::write(&worker, include_bytes!("recovery.py")).unwrap();
-	fs::write(&test, include_bytes!("recovery_tests.py")).unwrap();
-	let output = Command::new("python3")
+	let test = directory.path().join("test.sh");
+	fs::write(&worker, include_bytes!("recovery.sh")).unwrap();
+	fs::write(&test, include_bytes!("recovery_tests.sh")).unwrap();
+	let output = Command::new("bash")
 		.arg(test)
 		.arg(worker)
 		.arg(cluster.database())

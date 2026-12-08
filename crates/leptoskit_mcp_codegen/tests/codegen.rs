@@ -326,9 +326,9 @@ fn extensible_custom_providers_support_declarative_template_command_and_rust_tra
 			manifest_path: None,
 			template: None,
 			command: Some(vec![
-				"python3".to_owned(),
+				"jq".to_owned(),
 				"-c".to_owned(),
-				"import json, sys; data = json.load(sys.stdin); print(json.dumps({'scripted/info.json': json.dumps({'ep': data['endpointUrl'], 'n': len(data['manifest']['tools'])})}))".to_owned(),
+				r#"{"scripted/info.json": ({ep: .endpointUrl, n: (.manifest.tools | length)} | tojson)}"#.to_owned(),
 			]),
 			options: toml::Table::new(),
 		},
@@ -410,9 +410,9 @@ fn external_command_rejects_path_traversal() {
 		CustomMcpPluginConfig {
 			enabled: true,
 			command: Some(vec![
-				"python3".to_owned(),
+				"jq".to_owned(),
 				"-c".to_owned(),
-				"import json; print(json.dumps({'../escape.txt': 'nope'}))".to_owned(),
+				r#"{"../escape.txt": "nope"}"#.to_owned(),
 			]),
 			..CustomMcpPluginConfig::default()
 		},

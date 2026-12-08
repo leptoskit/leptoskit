@@ -4,7 +4,7 @@
 #
 #   services_deploy_compose.sh <project> <sqlite|postgres>
 #
-# The checks every deployment shares are in services_deploy_checks.py; the
+# The checks every deployment shares are in services_deploy_checks.sh; the
 # ones here are Compose's own: which ports are published, clean health
 # checks and stops, the edge against a direct call, data that survives a
 # restart, and on Postgres, the service's role and database.
@@ -62,23 +62,25 @@ for service in app analytics echo; do
 	pass "$service's health check is healthy"
 done
 
-python3 "$scripts/services_deploy_checks.py" \
+bash "$scripts/services_deploy_checks.sh" \
 	--base http://127.0.0.1:3000 \
 	--origin http://localhost:3000 \
 	--echo-trust isolated
 
 # Only the edge is published, on loopback; the app and the services aren't.
-docker compose ps --format json | python3 -c '
-import json, sys
-text = sys.stdin.read().strip()
-rows = json.loads(text) if text.startswith("[") else [json.loads(line) for line in text.splitlines()]
-published = {
-    row["Service"]: sorted({(p["URL"], p["PublishedPort"]) for p in row.get("Publishers") or [] if p.get("PublishedPort")})
-    for row in rows
-}
-assert published.pop("edge") == [("127.0.0.1", 3000)], published
-assert not any(published.values()), published
-'
+published="$(docker compose ps --format json | jq -sc '
+	(if length == 1 and (.[0] | type == "array") then .[0] else . end)
+	| map({
+		key: .Service,
+		value: ([(.Publishers // [])[] | select(.PublishedPort) | [.URL, .PublishedPort]] | unique | sort)
+	})
+	| from_entries
+')"
+jq -e '
+	has("edge")
+	and (.edge == [["127.0.0.1", 3000]])
+	and (del(.edge) | to_entries | all(.value | length == 0))
+' <<<"$published" >/dev/null || fail "unexpected published ports: $published"
 pass "only the edge publishes a port, on loopback"
 for port in 3100 3300; do
 	if curl --silent --max-time 3 "http://127.0.0.1:$port/readyz" >/dev/null; then
@@ -99,7 +101,7 @@ pass "without the edge, the echo service sees and sets cookies"
 summary() {
 	curl --silent --fail --header 'Content-Type: application/json' --data '{"days":7}' \
 		http://127.0.0.1:3000/_leptoskit/services/analytics/api/summary |
-		python3 -c 'import json, sys; print(json.load(sys.stdin)["total"])'
+		jq -er 'if has("total") then .total else error("missing total") end'
 }
 before="$(summary)"
 docker compose up --detach --wait --wait-timeout 120 --no-build --no-deps --force-recreate analytics

@@ -59,8 +59,8 @@ fn project() -> tempfile::TempDir {
 
 fn project_tools(root: &Path) {
 	fs::write(
-		root.join("window_ssh.py"),
-		include_str!("infra/window_ssh.py"),
+		root.join("window_ssh.sh"),
+		include_str!("infra/window_ssh.sh"),
 	)
 	.unwrap();
 	tool(
@@ -134,75 +134,107 @@ exit 0
 	tool(
 		root,
 		"ssh",
-		r#"#!/usr/bin/env python3
-import json, os, pathlib, subprocess, sys
-script = sys.argv[-1]
-target = sys.argv[-2]
-root = pathlib.Path(os.environ["MOCK_REMOTE_ROOT"])
-(root / "etc/systemd/system").mkdir(parents=True, exist_ok=True)
-with open(root / "ssh-calls", "a") as log:
-    log.write(script + "\n")
-if os.environ.get("MOCK_SSH_EXIT"):
-    sys.exit(1)
-if "pg_dump" in script:
-    if os.environ.get("MOCK_PG_DUMP_EXIT"):
-        sys.exit(1)
-    print(os.environ.get("MOCK_PG_DUMP", "PGDMPfixture"), end="")
-elif "io.leptoskit.migrations" in script:
-    print(os.environ["MOCK_SCHEMA_LABEL"])
-elif "json .RepoDigests" in script:
-    # A running container's digest (`docker inspect` first) can diverge from
-    # the pulled image's (`docker image inspect`), as it does mid-rollout.
-    if script.startswith("docker image inspect"):
-        digest = os.environ.get("MOCK_SECONDARY_DIGEST") if target.endswith("192.0.2.11") else None
-    else:
-        digest = os.environ.get("MOCK_CONTAINER_SECONDARY_DIGEST") if target.endswith("192.0.2.11") else os.environ.get("MOCK_CONTAINER_DIGEST")
-    print(json.dumps(["ghcr.io/team/notes@sha256:" + (digest or os.environ.get("MOCK_DIGEST", "a" * 64))]))
-elif script.startswith("docker image inspect") and "--format" not in script:
-    changed = os.environ.get("MOCK_IMAGE_MISMATCH") == "all" or (os.environ.get("MOCK_IMAGE_MISMATCH") == "postboot" and "@sha256:" in script)
-    print(json.dumps([{"Id": "sha256:" + ("b" if changed else "a") * 64, "Config": {}, "Os": "linux", "Architecture": "arm64"}]))
-elif "/schema-windows/" in script or script.startswith("docker inspect 'notes-production-web-"):
-    helper = root.parent / "window_ssh.py"
-    sys.exit(subprocess.run([sys.executable, str(helper), script]).returncode)
-elif script.startswith("docker exec") and "_leptoskit_migrations" in script:
-    if os.environ.get("MOCK_HISTORY_FAIL"):
-        sys.exit(1)
-    count_path = root / "history-count"
-    count = int(count_path.read_text()) if count_path.exists() else 0
-    count_path.write_text(str(count + 1))
-    after = os.environ.get("MOCK_HISTORY_AFTER")
-    print(after if after and count >= 1 else os.environ.get("MOCK_HISTORY", "[]"))
-elif "leptoskit-current-release-readiness-v1" in script:
-    request = json.load(sys.stdin)
-    if os.environ.get("MOCK_REUSE_UNREADY"):
-        sys.exit(1)
-    if request["container"] != os.environ.get("MOCK_REUSE_CONTAINER", "notes-production-web-v1") or request["port"] != 3000:
-        sys.exit(1)
-    if os.environ.get("MOCK_REUSE_WINDOW_PIN"):
-        assert request["environment"]["LEPTOSKIT_MIGRATION_WINDOW_SHA256"] == os.environ["MOCK_REUSE_WINDOW_PIN"]
-        assert request["environment"]["LEPTOSKIT_MIGRATION_WINDOW"] == "/run/leptoskit/migration-window.json"
-    print(json.dumps({"ready": True}))
-elif script.startswith("python3 "):
-    print(json.dumps({"healthy": True, "verified": True, "snapshot": "a" * 64}))
-elif "docker inspect --format" in script and ".State.Status" in script:
-    status = os.environ.get("MOCK_ACCESSORY_STATUS")
-    if status is None:
-        sys.exit(1)
-    print(status)
-elif "pg_stat_activity" in script:
-    print(os.environ.get("MOCK_DB_CLIENTS", "0"), end="")
-elif ".State.Status" in script:
-    sys.exit(1)
-elif "install -d" in script:
-    pass
-elif script.startswith("systemd-analyze verify"):
-    if os.environ.get("MOCK_SYSTEMD_VERIFY_EXIT"):
-        sys.exit(1)
-elif script.startswith("systemd-analyze") or script.startswith("systemctl") or script.startswith("cloud-init") or "docker ps -q" in script or "pg_isready" in script:
-    pass
-else:
-    script = script.replace("/var/lib/leptoskit", str(root / "state")).replace("/etc/systemd/system", str(root / "etc/systemd/system"))
-    sys.exit(subprocess.run(["/bin/sh", "-c", script]).returncode)
+		r#"#!/usr/bin/env bash
+set -euo pipefail
+argc=$#
+script="${!argc}"
+prev_idx=$((argc - 1))
+target="${!prev_idx}"
+root="$MOCK_REMOTE_ROOT"
+mkdir -p "${root}/etc/systemd/system"
+printf '%s\n' "$script" >>"${root}/ssh-calls"
+
+if [[ -n "${MOCK_SSH_EXIT:-}" ]]; then
+  exit 1
+fi
+
+if [[ "$script" == *"pg_dump"* ]]; then
+  if [[ -n "${MOCK_PG_DUMP_EXIT:-}" ]]; then
+    exit 1
+  fi
+  printf '%s' "${MOCK_PG_DUMP:-PGDMPfixture}"
+elif [[ "$script" == *"io.leptoskit.migrations"* ]]; then
+  printf '%s\n' "$MOCK_SCHEMA_LABEL"
+elif [[ "$script" == *"json .RepoDigests"* ]]; then
+  # A running container's digest (`docker inspect` first) can diverge from
+  # the pulled image's (`docker image inspect`), as it does mid-rollout.
+  digest=""
+  if [[ "$script" == "docker image inspect"* ]]; then
+    if [[ "$target" == *"192.0.2.11" ]]; then
+      digest="${MOCK_SECONDARY_DIGEST:-}"
+    fi
+  else
+    if [[ "$target" == *"192.0.2.11" ]]; then
+      digest="${MOCK_CONTAINER_SECONDARY_DIGEST:-}"
+    else
+      digest="${MOCK_CONTAINER_DIGEST:-}"
+    fi
+  fi
+  if [[ -z "$digest" ]]; then
+    digest="${MOCK_DIGEST:-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}"
+  fi
+  jq -nc --arg d "ghcr.io/team/notes@sha256:${digest}" '[$d]'
+elif [[ "$script" == "docker image inspect"* && "$script" != *"--format"* ]]; then
+  id="sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  if [[ "${MOCK_IMAGE_MISMATCH:-}" == "all" || ( "${MOCK_IMAGE_MISMATCH:-}" == "postboot" && "$script" == *"@sha256:"* ) ]]; then
+    id="sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  fi
+  jq -nc --arg id "$id" '[{Id: $id, Config: {}, Os: "linux", Architecture: "arm64"}]'
+elif [[ "$script" == *"/schema-windows/"* || "$script" == "docker inspect 'notes-production-web-"* ]]; then
+  exec bash "${root%/*}/window_ssh.sh" "$script"
+elif [[ "$script" == "docker exec"* && "$script" == *"_leptoskit_migrations"* ]]; then
+  if [[ -n "${MOCK_HISTORY_FAIL:-}" ]]; then
+    exit 1
+  fi
+  count_path="${root}/history-count"
+  count=0
+  if [[ -f "$count_path" ]]; then
+    count="$(cat "$count_path")"
+  fi
+  printf '%s' "$((count + 1))" >"$count_path"
+  if [[ -n "${MOCK_HISTORY_AFTER:-}" && "$count" -ge 1 ]]; then
+    printf '%s\n' "$MOCK_HISTORY_AFTER"
+  else
+    printf '%s\n' "${MOCK_HISTORY:-[]}"
+  fi
+elif [[ "$script" == *"leptoskit-current-release-readiness-v1"* ]]; then
+  request="$(cat)"
+  if [[ -n "${MOCK_REUSE_UNREADY:-}" ]]; then
+    exit 1
+  fi
+  expected_container="${MOCK_REUSE_CONTAINER:-notes-production-web-v1}"
+  jq -e --arg c "$expected_container" '.container == $c and .port == 3000' <<<"$request" >/dev/null || exit 1
+  if [[ -n "${MOCK_REUSE_WINDOW_PIN:-}" ]]; then
+    jq -e --arg pin "$MOCK_REUSE_WINDOW_PIN" '
+      .environment.LEPTOSKIT_MIGRATION_WINDOW_SHA256 == $pin
+      and .environment.LEPTOSKIT_MIGRATION_WINDOW == "/run/leptoskit/migration-window.json"
+    ' <<<"$request" >/dev/null || exit 1
+  fi
+  printf '{"ready": true}\n'
+elif [[ "$script" == *"/recovery.sh "* || "$script" == *"leptoskit-host-status-v1"* ]]; then
+  printf '{"healthy": true, "verified": true, "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}\n'
+elif [[ "$script" == *"docker inspect --format"* && "$script" == *".State.Status"* ]]; then
+  if [[ -z "${MOCK_ACCESSORY_STATUS+x}" ]]; then
+    exit 1
+  fi
+  printf '%s\n' "$MOCK_ACCESSORY_STATUS"
+elif [[ "$script" == *"pg_stat_activity"* ]]; then
+  printf '%s' "${MOCK_DB_CLIENTS:-0}"
+elif [[ "$script" == *".State.Status"* ]]; then
+  exit 1
+elif [[ "$script" == *"install -d"* ]]; then
+  :
+elif [[ "$script" == "systemd-analyze verify"* ]]; then
+  if [[ -n "${MOCK_SYSTEMD_VERIFY_EXIT:-}" ]]; then
+    exit 1
+  fi
+elif [[ "$script" == "systemd-analyze"* || "$script" == "systemctl"* || "$script" == "cloud-init"* || "$script" == *"docker ps -q"* || "$script" == *"pg_isready"* ]]; then
+  :
+else
+  rewritten="${script//\/var\/lib\/leptoskit/${root}\/state}"
+  rewritten="${rewritten//\/etc\/systemd\/system/${root}\/etc\/systemd\/system}"
+  exec /bin/sh -c "$rewritten"
+fi
 "#,
 	);
 }
@@ -334,7 +366,7 @@ if [ "$1" = worktree ] && [ "$2" = add ]; then
   exit 0
 fi
 if [ "$1" = worktree ] && [ "$2" = remove ]; then
-  python3 -c 'import shutil,sys; shutil.rmtree(sys.argv[1])' "$4"
+  rm -rf -- "$4"
   exit 0
 fi
 exit 1
@@ -726,12 +758,12 @@ fn backup_units_are_validated_before_repository_initialization_and_timer_enablem
 			fs::read_to_string(units.join("leptoskit-notes-production-backup.service")).unwrap();
 		let timer =
 			fs::read_to_string(units.join("leptoskit-notes-production-backup.timer")).unwrap();
-		assert!(service.contains("\nExecStart=/usr/bin/python3 "));
+		assert!(service.contains("\nExecStart=/bin/bash "));
 		assert!(service.contains("\nReadWritePaths=/var/lib/leptoskit/notes-production/control "));
 		assert!(timer.contains("\n[Install]\nWantedBy=timers.target\n"));
 		let calls = fs::read_to_string(remote.join("ssh-calls")).unwrap();
 		let verification = calls.find("systemd-analyze verify --man=no").unwrap();
-		let initialization = calls.find("/recovery.py init ");
+		let initialization = calls.find("/recovery.sh init ");
 		let enablement = calls.find("systemctl enable --now ");
 
 		if reject {

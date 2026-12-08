@@ -182,10 +182,10 @@ fn generated_edges_serve_only_owned_routes_and_verified_proxy_headers() {
 	let document = json!({"caddy_version":CADDY_VERSION,"https":https,"tunnel":http,"ssr":ssr});
 	let path = root.path().join("edges.json");
 	std::fs::write(&path, serde_json::to_vec_pretty(&document).unwrap()).unwrap();
-	let status = std::process::Command::new("python3")
+	let status = std::process::Command::new("bash")
 		.arg(concat!(
 			env!("CARGO_MANIFEST_DIR"),
-			"/tests/fixtures/graph-edge-acceptance.py"
+			"/tests/fixtures/graph-edge-acceptance.sh"
 		))
 		.arg(caddy)
 		.arg(&path)

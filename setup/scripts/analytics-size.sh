@@ -124,7 +124,7 @@ fi
 out="$(mktemp -d)"
 trap 'git checkout -- "$app" Cargo.lock; rm -rf "$out"' EXIT
 
-target="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')"
+target="$(cargo metadata --format-version 1 --no-deps | jq -er '.target_directory')"
 
 # Builds wasm-bindgen's output for the last analytics_app build in
 # $out/$1, and prints what's served from it.
@@ -139,46 +139,53 @@ measure() {
 build --locked
 read -r base_wasm base_js base_other base < <(measure base)
 
-python3 - "$app" <<'PY'
-import sys
-app = sys.argv[1]
-path = f"{app}/Cargo.toml"
-manifest = open(path).read()
-anchor = 'analytics_service = { path = "../analytics_service" }\n'
-assert anchor in manifest
-open(path, "w").write(manifest.replace(anchor, anchor + 'leptoskit_analytics = { workspace = true, features = ["web", "derive"] }\n', 1))
-path = f"{app}/src/lib.rs"
-source = open(path).read()
-anchor = "\tleptos::mount::hydrate_body(app::App);"
-assert anchor in source
-calls = """\t{
-\t\tuse leptoskit_analytics::client::web;
-\t\tuse leptoskit_analytics::props;
-\t\tweb::init(web::Options::default());
-\t\tweb::capture_pageview(props! {});
-\t\t#[derive(leptoskit_analytics::Event)]
-\t\tstruct SignedUp { plan: String, seats: u32 }
-\t\tweb::capture_event(SignedUp { plan: "pro".into(), seats: 3 });
-\t\tweb::identify("user-1", props! { "email" => "ada@example.com" });
-\t\tweb::group("company", "acme", props! {});
-\t\tweb::register(props! { "flavour" => "beta" });
-\t\tweb::alias("ada");
-\t\tweb::set(props! { "plan" => "pro" }, props! {});
-\t\tweb::opt_out();
-\t\tweb::opt_in();
-\t\tweb::reset();
-\t}
-"""
-open(path, "w").write(source.replace(anchor, calls + anchor, 1))
-PY
+ANCHOR='analytics_service = { path = "../analytics_service" }' \
+	ADD='leptoskit_analytics = { workspace = true, features = ["web", "derive"] }' \
+	awk '
+		!done && $0 == ENVIRON["ANCHOR"] {
+			print
+			print ENVIRON["ADD"]
+			done = 1
+			next
+		}
+		{ print }
+		END { if (!done) exit 1 }
+	' "$app/Cargo.toml" >"$app/Cargo.toml.tmp"
+mv "$app/Cargo.toml.tmp" "$app/Cargo.toml"
+
+analytics_calls=$'\t{\n\t\tuse leptoskit_analytics::client::web;\n\t\tuse leptoskit_analytics::props;\n\t\tweb::init(web::Options::default());\n\t\tweb::capture_pageview(props! {});\n\t\t#[derive(leptoskit_analytics::Event)]\n\t\tstruct SignedUp { plan: String, seats: u32 }\n\t\tweb::capture_event(SignedUp { plan: "pro".into(), seats: 3 });\n\t\tweb::identify("user-1", props! { "email" => "ada@example.com" });\n\t\tweb::group("company", "acme", props! {});\n\t\tweb::register(props! { "flavour" => "beta" });\n\t\tweb::alias("ada");\n\t\tweb::set(props! { "plan" => "pro" }, props! {});\n\t\tweb::opt_out();\n\t\tweb::opt_in();\n\t\tweb::reset();\n\t}\n'
+ANCHOR=$'\tleptos::mount::hydrate_body(app::App);' \
+	CALLS="$analytics_calls" \
+	awk '
+		!done && index($0, ENVIRON["ANCHOR"]) > 0 {
+			idx = index($0, ENVIRON["ANCHOR"])
+			printf "%s%s%s\n", substr($0, 1, idx - 1), ENVIRON["CALLS"], substr($0, idx)
+			done = 1
+			next
+		}
+		{ print }
+		END { if (!done) exit 1 }
+	' "$app/src/lib.rs" >"$app/src/lib.rs.tmp"
+mv "$app/src/lib.rs.tmp" "$app/src/lib.rs"
+
 if [ "${1:-}" = "--compact" ]; then
-	python3 - "$app/Cargo.toml" <<'PY2'
-import sys
-p = sys.argv[1]
-s = open(p).read()
-assert 'features = ["web", "derive"]' in s
-open(p, "w").write(s.replace('features = ["web", "derive"]', 'features = ["web", "derive", "typed"]'))
-PY2
+	OLD='features = ["web", "derive"]' \
+		NEW='features = ["web", "derive", "typed"]' \
+		awk '
+			BEGIN { old = ENVIRON["OLD"]; new = ENVIRON["NEW"]; nlen = length(old) }
+			{
+				out = ""
+				rest = $0
+				while ((idx = index(rest, old)) > 0) {
+					found = 1
+					out = out substr(rest, 1, idx - 1) new
+					rest = substr(rest, idx + nlen)
+				}
+				print out rest
+			}
+			END { if (!found) exit 1 }
+		' "$app/Cargo.toml" >"$app/Cargo.toml.tmp"
+	mv "$app/Cargo.toml.tmp" "$app/Cargo.toml"
 fi
 build
 read -r with_wasm with_js with_other with < <(measure with)
