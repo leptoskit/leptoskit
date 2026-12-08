@@ -490,9 +490,11 @@ fn queries_refetch_invalidate_and_take_new_data() {
 	store::show(&ios());
 	store::panel(Panel::Queries);
 	let mut tester = tester();
-	// The toolbar counts the status; the row and the details name it.
+	// The toolbar counts the status; the row and the details name it, and
+	// so does the web session's row under "On other platforms".
 	assert_eq!(tester.find_all(&Finder::text("1 success")).len(), 1);
-	assert_eq!(tester.find_all(&Finder::text("success")).len(), 2);
+	assert_eq!(tester.find_all(&Finder::text("success")).len(), 3);
+	tester.find(&Finder::label("Show on web: success")).unwrap();
 	tester.tap(&Finder::label("Refetch projects")).unwrap();
 	tester.tap(&Finder::label("Invalidate projects")).unwrap();
 	assert_eq!(

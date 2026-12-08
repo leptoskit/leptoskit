@@ -368,14 +368,32 @@ pub fn pick_item(panel: Panel, key: &str) {
 
 /// Shows an item on another of the app's views: that view, with the item
 /// picked and in sight, so a filter there that would hide it is cleared.
-pub fn go_to(panel: Panel, key: &str, words: impl Into<String>) {
-	update(|model| {
+///
+/// `at` is when the item happened, in milliseconds since the session
+/// opened: a list cleared since shows what it hid again.
+pub fn go_to(panel: Panel, key: &str, at: u64, words: impl Into<String>) {
+	let mut words = words.into();
+	let unhid = update(|model| {
 		model.reveal += 1;
 		model.panel = panel;
 		model.picked.insert(panel, key.to_owned());
-		model.filters.remove(&panel);
-		model.list_search.remove(&panel);
+		let narrowed = model.filters.remove(&panel).is_some()
+			| model.list_search.remove(&panel).is_some();
+		let cleared = model
+			.current
+			.clone()
+			.and_then(|id| {
+				let floor = model.cleared.get(&(id.clone(), panel)).copied()?;
+				(at < floor).then(|| model.cleared.remove(&(id, panel)))
+			})
+			.is_some();
+		(narrowed, cleared)
 	});
+	match unhid {
+		(_, true) => words.push_str(" The cleared ones show again."),
+		(true, false) => words.push_str(" Its filter is cleared."),
+		_ => {}
+	}
 	announce(words);
 }
 

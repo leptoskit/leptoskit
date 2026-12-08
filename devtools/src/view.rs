@@ -3469,6 +3469,23 @@ fn clock(model: &Model, epoch_ms: u64) -> String {
 	format!("{:02}:{:02}:{:02}", day / 3600, day % 3600 / 60, day % 60)
 }
 
+/// A time in the session (milliseconds since it opened), with the time
+/// of day it was, to the millisecond: one base for calls and commits, and
+/// the clock the app's values use.
+fn in_session(model: &Model, live: &Live, ms: u64) -> String {
+	let at = live.info.connected_at_ms + ms;
+	format!("{} · {}.{:03}", seconds(ms), clock(model, at), at % 1000)
+}
+
+/// A time of day an app's value reported, with how far into the session
+/// it was, when it was during the session.
+fn of_day(model: &Model, live: &Live, epoch_ms: u64) -> String {
+	match epoch_ms.checked_sub(live.info.connected_at_ms) {
+		Some(into) => format!("{} · {} in", clock(model, epoch_ms), seconds(into)),
+		None => clock(model, epoch_ms),
+	}
+}
+
 /// A value's JSON on one line, for its row.
 fn preview(kind: Kind, value: &Value) -> String {
 	if value.truncated {
@@ -3675,7 +3692,12 @@ fn value_item(model: &Model, kind: Kind, name: &str, value: &Value) -> Item {
 }
 
 /// What a value reports about itself, as rows of facts.
-fn value_facts(model: &Model, kind: Kind, value: &Value) -> Vec<(&'static str, String)> {
+fn value_facts(
+	model: &Model,
+	live: &Live,
+	kind: Kind,
+	value: &Value,
+) -> Vec<(&'static str, String)> {
 	let mut rows = vec![("Type", value.type_name.clone())];
 	let failures = json_u64(value, "failure_count").filter(|count| *count > 0);
 
@@ -3709,16 +3731,26 @@ fn value_facts(model: &Model, kind: Kind, value: &Value) -> Vec<(&'static str, S
 			if let Some(observers) = json_u64(value, "observers") {
 				rows.push(("Observers", observers.to_string()));
 			}
-			if let Some(at) = query_updated(value) {
-				rows.push(("Updated", clock(model, at)));
-			}
-			if let Some(failures) = failures {
-				rows.push(("Failures", failures.to_string()));
+			// A failure's callout already gives the count and when; the
+			// facts then say how old the data it kept is.
+			if status_of(value) == Some("error") {
+				rows.push((
+					"Data from",
+					epoch(value, "data_updated_at")
+						.map_or_else(|| "never".to_owned(), |at| of_day(model, live, at)),
+				));
+			} else {
+				if let Some(at) = query_updated(value) {
+					rows.push(("Updated", of_day(model, live, at)));
+				}
+				if let Some(failures) = failures {
+					rows.push(("Failures", failures.to_string()));
+				}
 			}
 		}
 		Kind::Mutation => {
 			if let Some(at) = epoch(value, "submitted_at") {
-				rows.push(("Submitted", clock(model, at)));
+				rows.push(("Submitted", of_day(model, live, at)));
 			}
 			if json_bool(value, "paused") == Some(true) {
 				rows.push(("Paused", "waiting for the network".to_owned()));
@@ -3763,15 +3795,80 @@ fn value_facts(model: &Model, kind: Kind, value: &Value) -> Vec<(&'static str, S
 	rows
 }
 
+/// The same value in the app's other sessions: each one's state, as a
+/// button that shows it there, so "does this fail everywhere?" takes one
+/// look.
+fn on_other_platforms(model: &Model, live: &Live, kind: Kind, name: &str) -> Option<Element> {
+	let others: Vec<(&Live, &Value)> = model
+		.sessions
+		.values()
+		.filter(|other| {
+			other.info.id != live.info.id && other.info.hello.app == live.info.hello.app
+		})
+		.filter_map(|other| {
+			let values = match kind {
+				Kind::Query => &other.view.queries,
+				Kind::Mutation => &other.view.mutations,
+				Kind::Form => &other.view.forms,
+				Kind::State => &other.view.state,
+			};
+			values.get(name).map(|value| (other, value))
+		})
+		.collect();
+	if others.is_empty() {
+		return None;
+	}
+	Some(section(
+		"ON OTHER PLATFORMS",
+		vec![View().role(Role::List).aria_label("On other platforms").children(
+			others.into_iter().map(|(other, value)| {
+				let status = value_status(kind, value).unwrap_or_else(|| preview(kind, value));
+				let tone = tone_of(&status);
+				let id = other.info.id.clone();
+				View().role(Role::ListItem).child(
+					Pressable(format!("Show on {}: {status}", other.label()))
+						.class("-mx-2 min-h-7 flex-row items-center gap-2 px-2 cursor-pointer hover:bg-[var(--dt-hover)]")
+						.on_press(move || store::switch(&id))
+						.child(platform_dot(other))
+						.child(
+							Text(other.label())
+								.class("min-w-0 shrink truncate text-[15px] text-[var(--dt-ink)]")
+								.class(LINK_RULE),
+						)
+						.child(View().class("flex-1"))
+						.child(status_line(
+							tone,
+							Text(status)
+								.class(MONO)
+								.class(format!("min-w-0 truncate text-[12px] {}", state_text(tone))),
+						))
+						.child(
+							Text("→")
+								.class(MONO)
+								.class("shrink-0 text-[13px] text-[var(--dt-quiet)]")
+								.aria_hidden(true),
+						),
+				)
+			}),
+		)],
+	))
+}
+
 /// A value's details: its failure, its facts, its actions, then what it
 /// holds.
+#[allow(
+	clippy::too_many_arguments,
+	reason = "the details are drawn from all of these"
+)]
 fn value_detail(
 	model: &Model,
+	live: &Live,
 	kind: Kind,
 	name: &str,
 	value: &Value,
 	actions: Option<Element>,
 	body: Option<Element>,
+	list: FocusRequest,
 ) -> (Element, Vec<Element>) {
 	let status = value_status(kind, value);
 	let title = View()
@@ -3807,8 +3904,32 @@ fn value_detail(
 		});
 	}
 
-	sections.push(facts(&value_facts(model, kind, value)));
+	sections.push(facts(&value_facts(model, live, kind, value)));
 	sections.extend(actions);
+	sections.extend(on_other_platforms(model, live, kind, name));
+
+	// The calls of the same name, which are most often what fetched it.
+	if kind == Kind::Query {
+		let calls: Vec<CallFacts<'_>> = live
+			.view
+			.calls
+			.iter()
+			.map(Moment::Call)
+			.chain(live.view.rpc.iter().map(Moment::Rpc))
+			.filter_map(|moment| call_facts(&moment))
+			.filter(|call| call.name == name || call.name.ends_with(&format!(".{name}")))
+			.collect();
+		if !calls.is_empty() {
+			sections.push(section(
+				"CALLS OF THE SAME NAME",
+				calls
+					.iter()
+					.rev()
+					.map(|call| call_link(call, &format!("at {}", seconds(call.started)), list))
+					.collect(),
+			));
+		}
+	}
 
 	let errors = form_errors(value);
 	if !errors.is_empty() {
@@ -3922,7 +4043,7 @@ fn value_view(model: &Model, live: &Live, kind: Kind) -> Element {
 		Some(columns(model, panel, kind.columns(), kind.sorts())),
 		lines,
 		None,
-		|name, _| {
+		|name, list| {
 			let Some(value) = values.get(name) else {
 				return (View(), Vec::new());
 			};
@@ -4055,7 +4176,7 @@ fn value_view(model: &Model, live: &Live, kind: Kind) -> Element {
 				}),
 			};
 
-			value_detail(model, kind, name, value, actions, body)
+			value_detail(model, live, kind, name, value, actions, body, list)
 		},
 	)
 }
@@ -4408,11 +4529,11 @@ fn calls_view(model: &Model, live: &Live) -> Element {
 			"No calls since you cleared",
 			"Calls the app makes from now on appear here.",
 		)),
-		|key, _| {
+		|key, list| {
 			let Some(call) = calls.iter().find(|call| call.key == key) else {
 				return (View(), Vec::new());
 			};
-			call_detail(call, &calls)
+			call_detail(model, live, call, &calls, list)
 		},
 	)
 }
@@ -4582,16 +4703,93 @@ fn tick_label(ms: u64) -> String {
 	format!("{text} s")
 }
 
+/// A call's name as its row shows it, with its attempt past the first.
+fn call_name(call: &CallFacts<'_>) -> String {
+	match call.attempt {
+		Some((_, attempt)) if attempt > 1 => format!("{} (attempt {attempt})", call.name),
+		_ => call.name.clone(),
+	}
+}
+
+/// A row that opens another view's item there, selected and focused as if
+/// picked by hand: its mark, its name (underlined, as every jump is),
+/// what it says, when, and an arrow.
+#[allow(
+	clippy::too_many_arguments,
+	reason = "a link row is drawn from all of these"
+)]
+fn jump(
+	panel: Panel,
+	key: String,
+	at: u64,
+	(tone, name, said): (Tone, String, String),
+	when: &str,
+	list: FocusRequest,
+) -> Element {
+	let place = panel.label();
+	let words = format!("Showing {name} in {place}.");
+	Pressable(format!("{name}, {said}, {when}. Show it in {place}"))
+		.class("-mx-2 min-h-7 flex-row items-center gap-2 px-2 hover:bg-[var(--dt-hover)] cursor-pointer")
+		.on_press(move || {
+			store::go_to(panel, &key, at, words.clone());
+			list.request();
+		})
+		.child(icon(tone))
+		.child(
+			Text(name)
+				.class(DATA)
+				.class(LINK_RULE)
+				.class("min-w-0 shrink truncate"),
+		)
+		.child(
+			Text(said)
+				.class(MONO)
+				.class(format!("shrink-0 text-[12px] {}", state_text(tone))),
+		)
+		.child(View().class("flex-1"))
+		.child(Text(when.to_owned()).class(DATA_QUIET).class("shrink-0"))
+		.child(
+			Text("→")
+				.class(MONO)
+				.class("shrink-0 text-[13px] text-[var(--dt-quiet)]")
+				.aria_hidden(true),
+		)
+}
+
+/// A row that opens `call` on the calls list.
+fn call_link(call: &CallFacts<'_>, when: &str, list: FocusRequest) -> Element {
+	jump(
+		Panel::Calls,
+		call.key.clone(),
+		call.started,
+		(tone_of(&call.status), call_name(call), call.status.clone()),
+		when,
+		list,
+	)
+}
+
 /// A call's details: what it is, its phases, its sizes, and for a server
 /// function, its other attempts.
-fn call_detail(call: &CallFacts<'_>, calls: &[CallFacts<'_>]) -> (Element, Vec<Element>) {
+fn call_detail(
+	model: &Model,
+	live: &Live,
+	call: &CallFacts<'_>,
+	calls: &[CallFacts<'_>],
+	list: FocusRequest,
+) -> (Element, Vec<Element>) {
 	let tone = tone_of(&call.status);
+	let attempt = call.attempt.map(|(_, number)| number);
 	let title = View()
 		.class("flex-1 min-w-0 flex-row items-center gap-2")
 		.child(
 			Heading(2, call.name.clone())
 				.class(style::PANE_TITLE)
 				.class("min-w-0 shrink truncate"),
+		)
+		.children(
+			attempt
+				.filter(|number| *number > 1)
+				.map(|number| Text(format!("attempt {number}")).class(DATA_QUIET).class("shrink-0")),
 		)
 		.child(status_tag(&call.status));
 	let ran_from = call.running.unwrap_or(call.started);
@@ -4608,10 +4806,11 @@ fn call_detail(call: &CallFacts<'_>, calls: &[CallFacts<'_>]) -> (Element, Vec<E
 	// The same total the list shows: from start to the host's answer. The
 	// app's read of the answer comes after, on its own line.
 	let total = call.finished.map(|end| end.saturating_sub(call.started));
-	let mut phases = vec![
-		("Kind", call.kind.to_owned()),
-		("Started", seconds(call.started)),
-	];
+	let mut what = vec![("Kind", call.kind.to_owned())];
+	if let Some(number) = attempt {
+		what.push(("Attempt", number.to_string()));
+	}
+	let mut phases = vec![("Started", in_session(model, live, call.started))];
 
 	// Ran is only worth a line when something else shares the time.
 	let split = waited.is_some_and(|ms| ms > 0) || read.is_some_and(|ms| ms > 0);
@@ -4647,9 +4846,15 @@ fn call_detail(call: &CallFacts<'_>, calls: &[CallFacts<'_>]) -> (Element, Vec<E
 
 	if let Some(error) = message {
 		body.push(failure(error, None));
-	} else if tone == Tone::Bad && call.error.is_none() && call.attempt.is_none() {
+	} else if tone == Tone::Bad && call.attempt.is_some() {
+		body.push(failure(
+			&call.status,
+			Some("The server function's error class. Its message stays on the server.".to_owned()),
+		));
+	} else if tone == Tone::Bad && call.error.is_none() {
 		body.push(callout(Tone::Bad, "The call answered with an error."));
 	}
+	body.push(facts(&what));
 
 	if let Some(late) = call.late {
 		body.push(callout(
@@ -4704,6 +4909,50 @@ fn call_detail(call: &CallFacts<'_>, calls: &[CallFacts<'_>]) -> (Element, Vec<E
 			.chain(std::iter::once(facts(&phases)))
 			.collect(),
 	));
+
+	// A query of the same name is most often what the call was for.
+	if let Some(query) = live.view.queries.get(&call.name) {
+		let status = status_of(query).unwrap_or("idle").to_owned();
+		body.push(section(
+			"QUERY OF THE SAME NAME",
+			vec![jump(
+				Panel::Queries,
+				call.name.clone(),
+				0,
+				(tone_of(&status), call.name.clone(), status),
+				"",
+				list,
+			)],
+		));
+	}
+
+	// The renders that followed its answer: what the answer most often
+	// started.
+	if let Some(answered) = call.finished {
+		let after: Vec<Element> = live
+			.view
+			.commits
+			.iter()
+			.filter(|commit| commit.at_ms >= answered && commit.at_ms - answered <= 100)
+			.map(|commit| {
+				jump(
+					Panel::Commits,
+					format!("commit-{}", commit.seq),
+					commit.at_ms,
+					(
+						Tone::Info,
+						format!("Commit #{}", commit.seq),
+						plural(commit.mutations, "mutation", "mutations"),
+					),
+					&format!("{} ms after", commit.at_ms - answered),
+					list,
+				)
+			})
+			.collect();
+		if !after.is_empty() {
+			body.push(section("RENDERS AFTER IT", after));
+		}
+	}
 
 	if call.attempt.is_some() {
 		let attempts: Vec<&CallFacts<'_>> = calls
@@ -4809,8 +5058,15 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 			_ => None,
 		})
 		.collect();
-	let call_moments = model.calls();
-	let calls: Vec<CallFacts<'_>> = call_moments.iter().filter_map(call_facts).collect();
+	// Every call, cleared or not, for what happened just before a commit.
+	let calls: Vec<CallFacts<'_>> = live
+		.view
+		.calls
+		.iter()
+		.map(Moment::Call)
+		.chain(live.view.rpc.iter().map(Moment::Rpc))
+		.filter_map(|moment| call_facts(&moment))
+		.collect();
 	let (clear_focus, restore_focus) = (FocusRequest::new(), FocusRequest::new());
 	let hidden = live.view.commits.len().saturating_sub(commits.len());
 
@@ -5060,7 +5316,7 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 				)
 				.children(slow.then(|| status_tag("slow")));
 			let mut rows = vec![
-				("At", seconds(commit.at_ms)),
+				("Started", in_session(model, live, commit.at_ms)),
 				("Mutations", commit.mutations.to_string()),
 			];
 			if timed {
@@ -5131,58 +5387,31 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 			body.push(facts(&rows));
 
 			// What happened just before it: the calls that answered in the
-			// 100ms before it, which are what most often start a render.
-			let before: Vec<Element> = calls
+			// 100ms before it, which are what most often start a render,
+			// whether or not the calls list was cleared since. With none, the
+			// last call that answered before it, if any.
+			let answered = |call: &&CallFacts<'_>| {
+				call.finished
+					.filter(|at| *at <= commit.at_ms)
+					.map(|at| commit.at_ms - at)
+			};
+			let mut before: Vec<&CallFacts<'_>> = calls
 				.iter()
-				.filter_map(|call| {
-					let at = call.finished?;
-					(at <= commit.at_ms && commit.at_ms - at <= 100).then(|| {
-						let tone = tone_of(&call.status);
-						let before = commit.at_ms - at;
-						let key = call.key.clone();
-						let name = call.name.clone();
-						// Each opens the call on the calls list, its row
-						// focused there as if picked by hand.
-						Pressable(format!(
-							"{name}, {}, {before} ms before. Show it in Calls",
-							call.status
-						))
-						.class(
-							"-mx-2 min-h-7 flex-row items-center gap-2 rounded-lg px-2 hover:bg-[var(--dt-hover)] cursor-pointer",
-						)
-						.on_press(move || {
-							store::go_to(Panel::Calls, &key, format!("Showing {name} in Calls."));
-							list.request();
-						})
-							.child(icon(tone))
-							.child(
-								Text(call.name.clone())
-									.class(DATA)
-									.class("min-w-0 shrink truncate"),
-							)
-							.child(
-								Text(call.status.clone())
-									.class(MONO)
-									.class(format!("shrink-0 text-[12px] {}", state_text(tone))),
-							)
-							.child(View().class("flex-1"))
-							.child(
-								Text(format!("{before} ms before"))
-									.class(DATA_QUIET)
-									.class("shrink-0"),
-							)
-							.child(
-								Text("→")
-									.class(MONO)
-									.class("shrink-0 text-[13px] text-[var(--dt-quiet)]")
-									.aria_hidden(true),
-							)
-					})
-				})
+				.filter(|call| answered(call).is_some_and(|ms| ms <= 100))
 				.collect();
-			if !before.is_empty() {
-				body.push(section("JUST BEFORE IT", before));
+			let close = !before.is_empty();
+			if !close {
+				before.extend(calls.iter().filter(|call| answered(call).is_some()).min_by_key(|call| answered(call)));
 			}
+			let mut rows: Vec<Element> = Vec::new();
+			if !close {
+				rows.push(Text("Nothing answered in the 100 ms before it.").class(style::BODY_QUIET));
+			}
+			rows.extend(before.into_iter().map(|call| {
+				let ms = answered(&call).unwrap_or(0);
+				call_link(call, &format!("{ms} ms before"), list)
+			}));
+			body.push(section("JUST BEFORE IT", rows));
 
 			body.push(
 				Text(if timed {
