@@ -373,6 +373,10 @@ pub struct Model {
 	/// Where each session's calls and commits lists were last cleared, in
 	/// milliseconds since it opened: only what starts from then on shows.
 	pub cleared: BTreeMap<(SessionId, Panel), u64>,
+	/// The list pane's measured width, to the 8px below, once laid out.
+	/// Columns and other extras show by it; until it is known, by window
+	/// widths worked out from the panes beside the list.
+	pub list_width: Option<u32>,
 }
 
 impl Model {

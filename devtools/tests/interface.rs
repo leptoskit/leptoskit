@@ -770,12 +770,12 @@ fn a_list_narrows_to_the_rows_that_show_the_words_typed() {
 	assert!(tester.find_all(&Finder::text("projects")).is_empty());
 	// The count says how many rows show.
 	tester.find(&Finder::text("1 of 2 queries")).unwrap();
-	// Words that match nothing keep the details pane, which offers to
-	// clear the filter.
+	// Words that match nothing keep the details pane; the list says so
+	// and offers to clear the filter.
 	store::search_list(Panel::Queries, "zzz");
 	let tester = self::tester();
 	tester
-		.find(&Finder::text("Nothing matches the filter."))
+		.find(&Finder::text("No queries match “zzz”."))
 		.unwrap();
 	tester.find(&Finder::text("Clear the filter")).unwrap();
 	store::search_list(Panel::Queries, "");
@@ -822,7 +822,8 @@ fn a_commit_opens_the_calls_just_before_it_and_time_lists_clear() {
 		&& model.picked.get(&Panel::Calls).map(String::as_str)
 			== Some("call-1")));
 
-	// Clearing hides what's there, and nothing is lost.
+	// Clearing hides what's there, and nothing is lost: the strip stays,
+	// with the way back where Clear was.
 	tester().tap(&Finder::label("Clear calls")).unwrap();
 	let mut cleared = tester();
 	cleared
@@ -830,7 +831,7 @@ fn a_commit_opens_the_calls_just_before_it_and_time_lists_clear() {
 		.unwrap();
 	assert!(cleared.find_all(&Finder::text("http.fetch")).is_empty());
 	cleared
-		.tap(&Finder::text("Show the 2 cleared calls"))
+		.tap(&Finder::label("Show the 2 cleared calls"))
 		.unwrap();
 	assert!(!tester().find_all(&Finder::text("http.fetch")).is_empty());
 
@@ -840,7 +841,7 @@ fn a_commit_opens_the_calls_just_before_it_and_time_lists_clear() {
 		.find(&Finder::text("No commits since you cleared"))
 		.unwrap();
 	tester()
-		.find(&Finder::text("Show the cleared commit"))
+		.find(&Finder::label("Show the cleared commit"))
 		.unwrap();
 }
 

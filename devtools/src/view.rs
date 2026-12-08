@@ -1143,6 +1143,7 @@ struct Focus {
 fn tree_column(model: &Model, live: &Live, search: FocusRequest, focus: Focus) -> Element {
 	View()
 		.class(style::LIST_PANE)
+		.on_layout(|rect| store::list_width(rect.width))
 		.child(tree_toolbar(model, live, search, focus.tree))
 		// The hint keeps its place when hidden, so the tree after it isn't
 		// rebuilt, and focus in it isn't lost, when picking starts or stops.
@@ -1499,7 +1500,10 @@ fn tree_row(
 		item = revealed(fit.reveal, item.focus_on(focus));
 	}
 
+	// Keyed by node, so a node added or removed above keeps focus and
+	// state on the row it was on.
 	View()
+		.key(&row.node.id)
 		.class("relative h-6 flex-row items-center")
 		.class(format!("pl-[{}px]", 8 + row.depth * 16))
 		.class(if selected {
@@ -1508,12 +1512,14 @@ fn tree_row(
 			"hover:bg-[var(--dt-hover)]"
 		})
 		// The edge means selected and nothing else: a match says so by
-		// staying bright while the rest dims.
-		.children(selected.then(|| {
+		// staying bright while the rest dims. Its slot stays, so the row
+		// isn't rebuilt when it is selected.
+		.child(
 			View()
 				.class("absolute left-0 top-0 bottom-0 w-1 bg-[var(--dt-ink)]")
-				.aria_hidden(true)
-		}))
+				.class(if selected { "flex" } else { "hidden" })
+				.aria_hidden(true),
+		)
 		.child(disclosure)
 		.child(item)
 }
@@ -2564,6 +2570,7 @@ fn list_detail(
 	head: Vec<Element>,
 	columns: Option<Element>,
 	lines: Vec<Line>,
+	blank: Option<(&str, &str)>,
 	detail: impl FnOnce(&str, FocusRequest) -> (Element, Vec<Element>),
 ) -> Element {
 	let lines = narrow(model, panel, lines);
@@ -2622,6 +2629,15 @@ fn list_detail(
 		.or_else(|| keys.first().cloned());
 	let focus = FocusRequest::new();
 	let name = panel.label();
+	// Each row's spoken name, for type-ahead: a letter jumps to the next
+	// row whose name starts with it.
+	let names: Vec<String> = lines
+		.iter()
+		.filter_map(|line| match line {
+			Line::Item(item) => Some(item.label.to_lowercase()),
+			Line::Marker(_) => None,
+		})
+		.collect();
 
 	let rows = lines.into_iter().map(|line| match line {
 		Line::Marker(marker) => *marker,
@@ -2629,7 +2645,11 @@ fn list_detail(
 			let on = picked.as_deref() == Some(item.key.as_str());
 			let key = item.key.clone();
 			let order = keys.clone();
+			let names = names.clone();
+			// Keyed by item, so one arriving above keeps focus on the
+			// row it was on.
 			let mut row = Pressable(item.label)
+				.key(&item.key)
 				.role(Role::Option)
 				.aria_selected(on)
 				.tab_index(if on { 0 } else { -1 })
@@ -2645,21 +2665,34 @@ fn list_detail(
 					(false, Some(Tone::Bad)) => "bg-[var(--dt-bad-wash)]",
 					(false, _) => "hover:bg-[var(--dt-hover)]",
 				})
-				.children(on.then(|| {
+				.child(
 					View()
 						.class("absolute left-0 top-0 bottom-0 w-1 bg-[var(--dt-ink)]")
-						.aria_hidden(true)
-				}))
+						.class(if on { "flex" } else { "hidden" })
+						.aria_hidden(true),
+				)
 				.children(item.cells)
 				.on_press(move || store::pick_item(panel, &key))
 				.on_key({
 					let at = order.iter().position(|key| *key == item.key).unwrap_or(0);
 					move |press| {
+						let typed = press.key.to_lowercase();
 						let next = match press.key.as_str() {
 							"ArrowDown" => (at + 1).min(order.len() - 1),
 							"ArrowUp" => at.saturating_sub(1),
 							"Home" => 0,
 							"End" => order.len() - 1,
+							_ if typed.chars().count() == 1
+								&& typed.chars().all(char::is_alphanumeric) =>
+							{
+								let after = (1..=names.len())
+									.map(|step| (at + step) % names.len())
+									.find(|index| names[*index].starts_with(&typed));
+								match after {
+									Some(index) => index,
+									None => return EventOutcome::Unhandled,
+								}
+							}
 							_ => return EventOutcome::Unhandled,
 						};
 						store::pick_item(panel, &order[next]);
@@ -2679,6 +2712,7 @@ fn list_detail(
 	let field = FocusRequest::new();
 	let list = View()
 		.class(style::LIST_PANE)
+		.on_layout(|rect| store::list_width(rect.width))
 		.child(list_toolbar(
 			model,
 			panel,
@@ -2693,9 +2727,7 @@ fn list_detail(
 				// Stacked, the rows keep room for two at least.
 				.class("flex-1 max-[800px]:min-h-[4rem]")
 				.child(View().role(Role::ListBox).aria_label(name).children(rows))
-				.children(nothing.then(|| {
-					Text("Nothing matches the filter.").class(format!("px-4 py-3 {HINT}"))
-				})),
+				.children(empty_list(model, panel, nothing, keys.is_empty(), blank, field)),
 		);
 
 	// The details pane is there whether or not anything is picked, so the
@@ -2704,29 +2736,8 @@ fn list_detail(
 	let (title, body) = match picked {
 		Some(picked) => detail(&picked, focus),
 		None => (
-			Heading(2, "Nothing to show").class(style::TITLE),
-			vec![
-				View()
-					.class("items-start gap-3")
-					.child(
-						Text(if nothing {
-							"No row matches the filter."
-						} else {
-							"Nothing on this list yet."
-						})
-						.class(style::BODY_QUIET),
-					)
-					.children(nothing.then(|| {
-						Button("Clear the filter").class(BUTTON).on_press(move || {
-							store::search_list(panel, "");
-							store::filter(panel, None);
-							store::announce("Showing everything again.");
-							// The button goes with the empty list, so focus
-							// goes back to the filter field.
-							field.request();
-						})
-					})),
-			],
+			Heading(2, "Nothing selected").class(style::TITLE),
+			vec![Text("A row's details show here.").class(style::BODY_QUIET)],
 		),
 	};
 
@@ -2745,6 +2756,53 @@ fn list_detail(
 						.child(View().class("gap-6").children(body)),
 				),
 		)
+}
+
+/// What an empty list says in its own body: that the filter matched
+/// nothing, with the way to clear it, or `blank`'s title and words.
+fn empty_list(
+	model: &Model,
+	panel: Panel,
+	nothing: bool,
+	none: bool,
+	blank: Option<(&str, &str)>,
+	field: FocusRequest,
+) -> Option<Element> {
+	let what = panel.label().to_lowercase();
+	if nothing {
+		let words = model
+			.list_search
+			.get(&panel)
+			.map(|words| words.trim().to_owned())
+			.filter(|words| !words.is_empty());
+		let status = model.filters.get(&panel);
+		let title = match (status, words) {
+			(Some(status), Some(words)) => format!("No {status} {what} match “{words}”."),
+			(Some(status), None) => format!("No {status} {what}."),
+			(None, Some(words)) => format!("No {what} match “{words}”."),
+			(None, None) => format!("No {what} match."),
+		};
+		return Some(
+			View()
+				.class("items-start gap-2 px-4 py-4")
+				.child(Text(title).class(BODY))
+				.child(Button("Clear the filter").class(BUTTON).on_press(move || {
+					store::search_list(panel, "");
+					store::filter(panel, None);
+					store::announce("Showing everything again.");
+					// The button goes with the empty list, so focus goes
+					// back to the filter field.
+					field.request();
+				})),
+		);
+	}
+	let (title, words) = blank.filter(|_| none)?;
+	Some(
+		View()
+			.class("gap-1 px-4 py-4")
+			.child(Text(title.to_owned()).class(BODY))
+			.child(Text(words.to_owned()).class(style::BODY_QUIET)),
+	)
 }
 
 /// `element`, the selection, scrolled into view once each time the
@@ -2964,6 +3022,14 @@ fn when_under(model: &Model, need: u32, class: &str) -> String {
 fn when_between(model: &Model, low: u32, high: u32, class: &str) -> String {
 	if high <= low {
 		return String::new();
+	}
+	// Once the list is laid out, its own width decides.
+	if let Some(width) = model.list_width {
+		return if (low..high).contains(&width) {
+			class.to_owned()
+		} else {
+			String::new()
+		};
 	}
 	let spans: &[(u32, u32, u32)] = if model.embed {
 		&PANEL_SPANS
@@ -3855,6 +3921,7 @@ fn value_view(model: &Model, live: &Live, kind: Kind) -> Element {
 		head,
 		Some(columns(model, panel, kind.columns(), kind.sorts())),
 		lines,
+		None,
 		|name, _| {
 			let Some(value) = values.get(name) else {
 				return (View(), Vec::new());
@@ -4140,18 +4207,9 @@ fn calls_view(model: &Model, live: &Live) -> Element {
 	let (clear_focus, restore_focus) = (FocusRequest::new(), FocusRequest::new());
 	let hidden = (live.view.calls.len() + live.view.rpc.len()).saturating_sub(calls.len());
 
-	if calls.is_empty() && model.cleared(Panel::Calls).is_some() && hidden > 0 {
-		return padded(vec![cleared_empty(
-			Panel::Calls,
-			"No calls since you cleared",
-			"Calls the app makes from now on appear here.",
-			hidden,
-			("call", "calls"),
-			(restore_focus, clear_focus),
-		)]);
-	}
+	let cleared = model.cleared(Panel::Calls).is_some() && hidden > 0;
 
-	if moments.is_empty() {
+	if moments.is_empty() && !cleared {
 		return padded(vec![empty(
 			"No calls yet",
 			"Plugin calls and server functions appear here as the app makes them.",
@@ -4280,13 +4338,12 @@ fn calls_view(model: &Model, live: &Live) -> Element {
 			.map(|call| call.status.clone())
 			.filter(|status| tone_of(status) != Tone::Good),
 	);
-	head.push(clear_button(
+	head.extend(clear_buttons(
 		Panel::Calls,
+		calls.len(),
+		hidden,
 		end + 1,
-		format!(
-			"Cleared {}. New ones appear here.",
-			plural(calls.len(), "call", "calls")
-		),
+		("call", "calls"),
 		(clear_focus, restore_focus),
 	));
 
@@ -4347,6 +4404,10 @@ fn calls_view(model: &Model, live: &Live) -> Element {
 			head_cell(model, Panel::Calls, 6, "Back", &sizes, Some(true)),
 		])),
 		lines,
+		(cleared && calls.is_empty()).then_some((
+			"No calls since you cleared",
+			"Calls the app makes from now on appear here.",
+		)),
 		|key, _| {
 			let Some(call) = calls.iter().find(|call| call.key == key) else {
 				return (View(), Vec::new());
@@ -4356,54 +4417,45 @@ fn calls_view(model: &Model, live: &Live) -> Element {
 	)
 }
 
-/// Clears a time list of everything so far, sized for a strip. It hands
-/// focus (`focus.1`) to the empty list's way back.
-fn clear_button(
+/// A time list's Clear, which hides everything so far, and the way back
+/// to what it hid, side by side in the strip. Both stay mounted, hidden
+/// when they have nothing to do, so new rows arriving never take focus
+/// from them; each hands focus to the other when it hides itself.
+fn clear_buttons(
 	panel: Panel,
-	until: u64,
-	words: String,
-	focus: (FocusRequest, FocusRequest),
-) -> Element {
-	let what = panel.label().to_lowercase();
-	Button("Clear")
-		.class(in_strip(BUTTON))
-		.class("shrink-0")
-		.aria_label(format!("Clear {what}"))
-		.aria_description(format!("Hides the {what} so far. New ones still show."))
-		.focus_on(focus.0)
-		.on_press(move || {
-			store::clear(panel, until, words.clone());
-			focus.1.request();
-		})
-}
-
-/// A time list cleared, with nothing new since: what will show, and the
-/// way back to the `hidden` items cleared, which hands focus (`focus.1`)
-/// back to Clear.
-fn cleared_empty(
-	panel: Panel,
-	title: &str,
-	body: &str,
+	shown: usize,
 	hidden: usize,
+	until: u64,
 	(one, many): (&str, &str),
-	focus: (FocusRequest, FocusRequest),
-) -> Element {
+	(clear, show): (FocusRequest, FocusRequest),
+) -> [Element; 2] {
 	let what = panel.label().to_lowercase();
-	empty(title, body, None).child(
-		View().class("items-start pt-2").child(
-			Button(if hidden == 1 {
+	let cleared = format!("Cleared {}. New ones appear here.", plural(shown, one, many));
+	[
+		Button("Clear")
+			.class(in_strip(BUTTON))
+			.class(if shown > 0 { "shrink-0" } else { "hidden" })
+			.aria_label(format!("Clear {what}"))
+			.aria_description(format!("Hides the {what} so far. New ones still show."))
+			.focus_on(clear)
+			.on_press(move || {
+				store::clear(panel, until, cleared.clone());
+				show.request();
+			}),
+		Button(format!("Show {hidden} cleared"))
+			.class(in_strip(BUTTON_QUIET))
+			.class(if hidden > 0 { "shrink-0" } else { "hidden" })
+			.aria_label(if hidden == 1 {
 				format!("Show the cleared {one}")
 			} else {
 				format!("Show the {hidden} cleared {many}")
 			})
-			.class(BUTTON)
-			.focus_on(focus.0)
+			.focus_on(show)
 			.on_press(move || {
 				store::restore(panel, format!("Showing all the {what} again."));
-				focus.1.request();
+				clear.request();
 			}),
-		),
-	)
+	]
 }
 
 /// The calls list's columns. The name keeps its share before the timeline
@@ -4762,21 +4814,9 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 	let (clear_focus, restore_focus) = (FocusRequest::new(), FocusRequest::new());
 	let hidden = live.view.commits.len().saturating_sub(commits.len());
 
-	if commits.is_empty() && model.cleared(Panel::Commits).is_some() && hidden > 0 {
-		return View()
-			.class("flex-1 min-h-0")
-			.child(toolbar(head))
-			.child(padded(vec![cleared_empty(
-				Panel::Commits,
-				"No commits since you cleared",
-				"Each render the app applies from now on appears here.",
-				hidden,
-				("commit", "commits"),
-				(restore_focus, clear_focus),
-			)]));
-	}
+	let cleared = model.cleared(Panel::Commits).is_some() && hidden > 0;
 
-	if commits.is_empty() && moments.is_empty() {
+	if commits.is_empty() && moments.is_empty() && !cleared {
 		return View()
 			.class("flex-1 min-h-0")
 			.child(toolbar(head))
@@ -4900,7 +4940,7 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 		})
 		.collect();
 
-	if !commits.is_empty() {
+	if !commits.is_empty() || cleared {
 		// The count, the median and the slow filter scroll sideways
 		// together when the toolbar is too narrow for them.
 		let kept = kept_by_words(model, Panel::Commits, &lines).or_else(|| {
@@ -4945,13 +4985,12 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 			Moment::Reload(at) => *at,
 			_ => 0,
 		});
-		head.push(clear_button(
+		head.extend(clear_buttons(
 			Panel::Commits,
+			commits.len(),
+			hidden,
 			until + 1,
-			format!(
-				"Cleared {}. New ones appear here.",
-				plural(commits.len(), "commit", "commits")
-			),
+			("commit", "commits"),
 			(clear_focus, restore_focus),
 		));
 		if !timed {
@@ -4997,6 +5036,10 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 				.collect(),
 		)),
 		lines,
+		(cleared && commits.is_empty()).then_some((
+			"No commits since you cleared",
+			"Each render the app applies from now on appears here.",
+		)),
 		|key, list| {
 			let Some((_, commit)) = by_key.iter().find(|(id, _)| id == key) else {
 				return (View(), Vec::new());
@@ -5200,6 +5243,7 @@ fn legend(fill: &str, words: &str) -> Element {
 
 fn reload_row(at_ms: u64) -> Element {
 	View()
+		.key(("reload", at_ms))
 		.class("min-h-8 shrink-0 flex-row items-center gap-2 border-b bg-[var(--dt-sunken)] px-4")
 		.class(LINE)
 		.child(icon(Tone::Info))

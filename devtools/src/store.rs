@@ -406,6 +406,27 @@ pub fn restore(panel: Panel, words: impl Into<String>) {
 	announce(words);
 }
 
+/// Takes the list pane's laid-out width, to the 8px below, and keeps the
+/// selected row in view when it changes.
+pub fn list_width(width: f32) {
+	if !width.is_finite() || width <= 0.0 {
+		return;
+	}
+	#[allow(
+		clippy::cast_possible_truncation,
+		clippy::cast_sign_loss,
+		reason = "a positive pane width in pixels"
+	)]
+	let bucket = (width as u32) / 8 * 8;
+	if peek(|model| model.list_width == Some(bucket)) {
+		return;
+	}
+	update(|model| {
+		model.list_width = Some(bucket);
+		model.reveal += 1;
+	});
+}
+
 /// Turns picking in the app on or off.
 pub fn pick() {
 	let (on, targets) = update(|model| {
