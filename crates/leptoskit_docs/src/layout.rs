@@ -58,7 +58,14 @@ pub(crate) fn page(page: Page<'_>) -> String {
 		next,
 		body,
 	} = page;
-	let breadcrumb = breadcrumb(summary, output, &root);
+	// Beside a brand that leads out of the docs, the trail starts at "Docs";
+	// otherwise at the site's own name, as the brand does.
+	let home = if site.home.is_some() {
+		"Docs"
+	} else {
+		site.title.as_str()
+	};
+	let breadcrumb = breadcrumb(summary, output, &root, home);
 	// The docs home opens with its own hero, so it has no contents box.
 	let contents_box = (output != "index.html")
 		.then(|| contents_mobile(headings))
@@ -401,6 +408,9 @@ fn header(site: &Site, root: &str) -> HtmlElement {
 						.attr("data-lk-lettering", "")
 						.class("lk-icon-button lk-lettering")
 						.child(html::span().attr("aria-hidden", "true").text("Aa"))
+						// A space between the words, so the text read off the
+						// button matches its name, "Aa Plain lettering".
+						.text(" ")
 						// Shown beside "Aa" where the header has room, so the
 						// choice is found without hovering.
 						.child(
@@ -472,18 +482,23 @@ fn page_tools(source: Option<&str>, root: &str) -> Option<HtmlElement> {
 }
 
 /// Breadcrumb trail for pages inside a part or nested chapter.
-fn breadcrumb(summary: &Summary, current: &str, root: &str) -> Option<HtmlElement> {
+fn breadcrumb(summary: &Summary, current: &str, root: &str, home: &str) -> Option<HtmlElement> {
 	if current == "index.html" || current == "404.html" {
 		return None;
 	}
 
-	let mut part: Option<&str> = None;
+	// The part the page sits in, and the part's first page, which its crumb
+	// leads to.
+	let mut part: Option<(&str, Option<String>)> = None;
 	let mut trail: Vec<(&str, Option<String>)> = Vec::new();
 	for item in &summary.items {
 		match item {
-			SummaryItem::Part(title) => part = Some(title.as_str()),
+			SummaryItem::Part(title) => part = Some((title.as_str(), None)),
 			SummaryItem::Separator => part = None,
 			SummaryItem::Chapter(chapter) => {
+				if let Some((_, first @ None)) = &mut part {
+					*first = chapter.path.as_deref().map(output_path);
+				}
 				if find_trail(chapter, current, &mut trail) {
 					break;
 				}
@@ -496,9 +511,29 @@ fn breadcrumb(summary: &Summary, current: &str, root: &str) -> Option<HtmlElemen
 		return None;
 	}
 
-	let mut items = Vec::new();
-	if let Some(part_title) = part {
-		items.push(html::li().child(html::span().class("lk-crumb-part").text(part_title)));
+	// The trail starts at the docs' first page, so a phone, whose header
+	// has no room for that link, still has a way back to it.
+	let mut items = vec![
+		html::li().child(
+			html::a()
+				.attr("href", format!("{root}index.html"))
+				.class("lk-crumb-home")
+				.text(home),
+		),
+	];
+	match part {
+		Some((part_title, Some(first))) if first != current => items.push(
+			html::li().child(
+				html::a()
+					.attr("href", format!("{root}{first}"))
+					.class("lk-crumb-part")
+					.text(part_title),
+			),
+		),
+		Some((part_title, _)) => {
+			items.push(html::li().child(html::span().class("lk-crumb-part").text(part_title)));
+		}
+		None => {}
 	}
 	// Omit the leaf itself when it matches the page `<h1>` right below it, or
 	// include ancestors as clickable links and the current chapter as current.

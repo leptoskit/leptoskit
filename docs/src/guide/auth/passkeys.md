@@ -68,7 +68,7 @@ automatic_passkeys = false # the routes then answer `unsupported`
 | Windows and Linux apps   | The same functions answer `unsupported`; listing, renaming, and removing still work                                                                                          |
 | HarmonyOS (experimental) | As Windows and Linux                                                                                                                                                         |
 
-The same passkey works on your site and in your apps, because they share the relying party: your site's host. A native app's text fields offer no passkey suggestions, so start `Autofill` anyway and let it fail quietly, as the generated screen does; the "Sign in with a passkey" button uses the sheet. [Native apps](../23-sign-in.md#native-apps) says how your site vouches for its apps.
+The same passkey works on your site and in your apps, because they share the relying party: your site's host. A native app's text fields offer no passkey suggestions, so start `Autofill` anyway and let it fail quietly, as the generated screen does; the "Sign in with a passkey" button uses the sheet. [Native apps](native.md) says how your site vouches for its apps.
 
 ## How it's kept safe
 

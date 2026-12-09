@@ -6,12 +6,15 @@ Sign-in is the part of an app where small mistakes are the most expensive. Sessi
 
 This page sets sign-in up: the tables, the service, emailed codes, sessions, and the rules that use them. Every other way in, and each larger feature, has a page of its own:
 
+- [Serve sign-in](auth/serving.md): the routes, the layer that tells each request who is asking, and the shortcuts for development.
 - [Build the sign-in screen](auth/screens.md): the client functions behind your own screens, and the account pages around them.
+- [Native apps](auth/native.md): how the apps sign in, and how your site vouches for them.
 - [Two-step verification](auth/two-step.md): a code from an authenticator app after the emailed one.
 - [Passkeys](auth/passkeys.md): one tap with a fingerprint, face, or screen lock, and nothing to phish.
 - [Passwords](auth/passwords.md): off by default, for audiences that expect one.
 - [Sign in with other sites](auth/providers/readme.md): Google, Apple, GitHub, and the other built-in providers, or any OpenID Connect provider.
 - [Solana wallets](auth/wallets.md) and [merging accounts](auth/merging.md).
+- [Sign-ups, bots, and limits](auth/limits.md): which addresses may make an account, bot checks, and the limit on every step.
 - [Operators](auth/operators.md): support staff who look people up and act for them.
 - [Organizations](auth/organizations.md) and [single sign-on](auth/single-sign-on.md): teams, roles, invitations, and a company's own identity provider.
 
@@ -60,7 +63,7 @@ Existing `mod auth;` and `mod sign_in;` declarations keep their formatting and v
 
 The screens are built from leptoskit's own components and Tailwind classes, on the [sign-in client](auth/screens.md), so the same screens build and render in the browser and in native apps on every platform. They show a message while they load, show the server's error messages, and after too many attempts count down on the button until the server will take another.
 
-In a native app the screens reach the server through the `http` plugin, keep the session with `secure-store`, and sign in with passkeys and other sites through `passkeys` and `web-auth` (see [native apps](#native-apps)). A project made with `--auth` grants all four, lets the HTTP plugin reach the development server, and looks for its server at the `SERVER` address in `my_app_app/src/lib.rs`, `http://localhost:3000` until you change it. Before you ship, set `SERVER` to your site and list it in the HTTP plugin's `origins`, as [Build the sign-in screen](auth/screens.md) shows.
+In a native app the screens reach the server through the `http` plugin, keep the session with `secure-store`, and sign in with passkeys and other sites through `passkeys` and `web-auth` (see [native apps](auth/native.md)). A project made with `--auth` grants all four, lets the HTTP plugin reach the development server, and looks for its server at the `SERVER` address in `my_app_app/src/lib.rs`, `http://localhost:3000` until you change it. Before you ship, set `SERVER` to your site and list it in the HTTP plugin's `origins`, as [Build the sign-in screen](auth/screens.md) shows.
 
 What happens on each platform:
 
@@ -197,147 +200,7 @@ A code proves the address. If the address has an account, this signs in to it. I
 
 `request` is an `auth::RequestInfo`: the client's IP address and user agent. They're used for rate limits, the audit trail, and the device's label in a list of sessions, such as "Firefox on macOS".
 
-## Serve sign-in
-
-With the `server` feature, `Auth` serves the whole flow over HTTP. Add its routes, and its layer last, so that it wraps every route:
-
-```rust
-let auth = auth::Auth::builder(&db, keys)
-	.origin("https://myapp.com")
-	.mailer(my_mailer)
-	.on_sign_up::<User>()
-	.build()?;
-
-let app = my_app_backend::router()
-	.merge(auth.router())
-	.leptos_routes(&options, routes, move || shell(app_options.clone()))
-	.layer(auth.layer());
-```
-
-The layer resolves each request's session before any handler runs. Handlers then ask for what they need:
-
-```rust
-async fn drafts(me: auth::SignedIn, Extension(db): Extension<Db>) -> Result<Json<Vec<PublicPost>>, StatusCode> {
-	// `db` acts for this request: its policies see `me`
-	…
-}
-```
-
-- `auth::SignedIn` answers `401` for a signed-out request, and `Option<auth::SignedIn>` accepts both.
-- `Extension<Db>` is the database, acting for the request. Don't add your own `Extension(db)` as well.
-- In a server function, `auth::require_signed_in()?` and `auth::request_db()?` do the same.
-
-The routes take and return JSON:
-
-| Route                               | Body                  | Does                                                        |
-| ----------------------------------- | --------------------- | ----------------------------------------------------------- |
-| `POST /auth/email/send`             | `{ "email" }`         | Emails a code.                                              |
-| `POST /auth/email/verify`           | `{ "email", "code" }` | Signs in, and sets the session cookie.                      |
-| `POST /auth/refresh`                | `{ "refresh_token" }` | Trades a native app's refresh token for new tokens.         |
-| `GET /auth/session`                 |                       | The current session, or `null`.                             |
-| `POST /auth/sign-out`               |                       | Ends the current session, and clears the cookie.            |
-| `GET /auth/sessions`                |                       | The person's signed-in devices, this one marked `current`.  |
-| `POST /auth/sessions/revoke`        | `{ "id" }`            | Ends one of them.                                           |
-| `POST /auth/sessions/revoke-others` |                       | Ends all but the current one.                               |
-| `POST /auth/sessions/revoke-all`    |                       | Ends every one, this one included, and clears the cookie.   |
-| `POST /auth/second-factor`          | `{ "code" }`          | Finishes signing in with an authenticator or recovery code. |
-| `GET /auth/mfa`                     |                       | Whether an authenticator is on, and recovery codes left.    |
-| `POST /auth/mfa/default`            | `{ "factor" }`        | Which second factor is asked for first.                     |
-| `POST /auth/step-up`                | `{ "code" }`          | Confirms it's still the signed-in person.                   |
-| `POST /auth/totp`                   |                       | Starts turning an authenticator app on.                     |
-| `POST /auth/totp/confirm`           | `{ "code" }`          | Turns it on with a code from it.                            |
-| `POST /auth/totp/disable`           |                       | Turns it off, after step-up.                                |
-| `POST /auth/recovery-codes`         |                       | Replaces the recovery codes, after step-up.                 |
-
-A failure answers with a status and `{ "error", "message" }`. `error` is a code to match on, such as `invalid_code` or `rate_limited`, and a rate-limited answer also says `retry_after`. The server's own failures, such as a database outage, say only that something went wrong.
-
-**On the web,** the session lives in a cookie that scripts can't read: `HttpOnly`, `SameSite=Lax`, and over HTTPS, a `__Host-` cookie that only your exact origin can set. On plain `http://localhost` in development it is a plain `session` cookie, since browsers refuse `Secure` cookies there.
-
-**In a native app** on iOS, Android, macOS, Windows, or Linux there are no cookies to lean on, so the app holds two tokens instead. The [sign-in client](auth/screens.md) does all of the following for you; it matters only to code that calls the routes itself. Send `"transport": "bearer"` with the code, and optionally a `"device_name"` such as "Ada's iPhone" for the list of devices. The answer carries `tokens`:
-
-```json
-{ "access_token": "…", "refresh_token": "…", "expires_in": 900 }
-```
-
-- Send the **access token** with each request as `Authorization: Bearer …`. It works for 15 minutes; `access_minutes` changes that, up to an hour.
-- Keep the **refresh token** in the platform's secure store, never in plain storage. Before the access token runs out, or after a `401`, trade it at `POST /auth/refresh` for a new pair. It works once: the old access token stops working at the same moment.
-- Refresh one request at a time. If a refresh's response is lost, retrying with the same refresh token works for 30 seconds. After that, the server takes a second use as a sign that someone copied it, ends the session for every holder, and records a `refresh_reused` event; the app has to sign in again.
-
-**Requests from other sites** that would change something are refused with `403`. A browser's `POST` must carry your origin in `Origin`, or `Sec-Fetch-Site: same-origin`. A request that has neither is allowed only if it has no session cookie, which is how native apps and scripts call. A request with `Authorization: Bearer` and no session cookie is allowed from any origin, because browsers never send that header on their own. Another origin may also ask for a code and sign in with `"transport": "bearer"`, which sets no cookie; only signing in for a cookie must come from your own site. That is how a [browser extension](../platforms/extension.md) signs in and calls from its own origin. Set `origin` to your site's URL; without it, a request must come from the host it was sent to.
-
-The client's IP address, for rate limits, the audit trail, and the list of devices, is the connection's peer address. Behind a proxy, name the header it sets, such as `.client_ip_header("fly-client-ip")`. Only name a header your proxy always overwrites, since anyone can send one.
-
-The list of devices can also say roughly where each one is, to the city. An edge network in front of the server can tell you, in headers it sets on each request:
-
-```toml
-[auth]
-client_ip_header = "cf-connecting-ip"
-location_headers = "cloudflare" # or "vercel", or "cloudfront"
-```
-
-| `location_headers` | Headers read                                          | Turn them on                                                                                                                                                                       |
-| ------------------ | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `"cloudflare"`     | `cf-ipcity`, `cf-ipcountry`                           | The ["Add visitor location headers"](https://developers.cloudflare.com/rules/transform/managed-transforms/reference/#add-visitor-location-headers) managed transform, for the city |
-| `"vercel"`         | `x-vercel-ip-city`, `x-vercel-ip-country`             | Always [sent](https://vercel.com/docs/headers/request-headers#x-vercel-ip-city)                                                                                                    |
-| `"cloudfront"`     | `cloudfront-viewer-city`, `cloudfront-viewer-country` | An [origin request policy](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/adding-cloudfront-headers.html) that includes them                                   |
-
-As with `client_ip_header`, only name an edge that every request passes through, since anyone can send these headers to a server reachable directly. `.locate(EdgeHeaders::cloudflare())` does the same in code. Without an edge, look the address up yourself, such as in a GeoIP database you ship with the server:
-
-```rust
-auth::Auth::builder(&db, keys).locate(move |ip: Option<IpAddr>, _: &HeaderMap| {
-	let city = cities.lookup(ip?)?;
-	auth::Place::new(city.name.as_deref(), city.country_code.as_deref())
-})
-```
-
-Only the city and the country are kept, never anything finer.
-
-### In development
-
-Two builder options make sign-in easy to try. Release builds don't have either, so they can't ship by accident:
-
-- `.dev_mailbox()` keeps the newest 500 emails instead of sending them, and shows them at `/_leptoskit/mail`.
-- `.dev_sign_in()` adds `POST /auth/dev/sign-in`, which takes `{ "email" }` and signs in to that address without a code, creating its account if needed.
-
-## Native apps
-
-The apps sign in through two [plugins](../platforms/plugins.md), and your site vouches for them, so that their passkeys are your site's.
-
-| Plugin     | What it does                                                      | iOS and macOS                | Android                       | Windows and Linux                |
-| ---------- | ----------------------------------------------------------------- | ---------------------------- | ----------------------------- | -------------------------------- |
-| `passkeys` | Makes and uses passkeys; Sign in with Apple                       | `ASAuthorization`            | Credential Manager; no Apple  | Unavailable                      |
-| `web-auth` | Signs in with other sites in the system browser, never a web view | `ASWebAuthenticationSession` | Auth Tab, Chrome 137 or later | The default browser, on loopback |
-
-`leptoskit new --auth` and `leptoskit generate auth` grant both. To make passkeys work in the apps, tell `[native]` who signs them, and serve what that generates from your site:
-
-```toml
-[native]
-package_id = "com.example.notes" # the bundle ID and Android application ID
-apple_team_id = "ABCDE12345" # the team that signs the iOS and macOS apps
-android_certificates = [ # keytool -list -v prints these as SHA-256
-	"AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89",
-]
-```
-
-```rust
-let app = backend::router()
-	.merge(auth.router())
-	.merge(sign_in::associations()?)          // the generated sign-in module's
-	.layer(auth.layer());
-```
-
-With these, your site serves `/.well-known/apple-app-site-association` and `/.well-known/assetlinks.json`, made from the IDs above, so they can't fall out of step with the apps. `leptoskit::server::app_associations(&config.native)` does the same for a server written by hand. The sign-in service reads the same `[native]` table: it accepts passkeys from the Android app signed with those certificates, and Sign in with Apple ID tokens for that bundle ID.
-
-On each platform:
-
-- **iOS and macOS:** add the associated domain `webcredentials:myapp.com` (your site's host) to the app in Xcode, and the Sign in with Apple capability if you offer Apple. The generated Xcode projects don't add entitlements yet. Without the domain, passkey calls fail with `passkey_failed`; providers still work.
-- **Android:** list the certificate of every key that signs the app: your upload key, and Google Play's app signing key if Play signs your releases. Provider sign-in needs Chrome 137 or later as the default browser; on another browser it ends with `Failed("unsupported")`, and people can still sign in with an emailed code or a passkey.
-- **Linux:** the generated app signs in with providers in the default browser, which comes back to the app on a loopback address. There are no native passkeys: passkey calls answer `unsupported`.
-- **Windows:** the generated runner can't host plugins yet, so sign-in answers `config`. A host that registers plugins itself can register `leptoskit_plugin_web_auth::desktop::WebAuth` on a worker thread, for providers in the default browser. There are no native passkeys there: passkey calls answer `unsupported`.
-
-## Solana wallets
-
-People can link a Solana wallet to their account with a message their wallet signs for your site, show it on their profile, require a fresh signature before a payout, and, if they choose, sign in with it. Rules can name a wallet's owner with `cx.wallets()`. In the browser, any wallet that supports the Wallet Standard works; native apps manage linked wallets, and answer `unsupported` for asking a wallet to sign until a native wallet adapter arrives. See [Solana wallets](auth/wallets.md).
+On a server, [Serve sign-in](auth/serving.md) puts all of this behind HTTP routes, and tells every handler who is asking.
 
 ## Check the configuration
 
@@ -407,66 +270,6 @@ pub struct Vault {
 `auth.request_context(signed_in)` builds a context with both, as the layer does; `auth::context(signed_in)` has the person without their wallets.
 
 The auth tables have policies of their own. A signed-in person reads only their own account, emails, sessions, and events, and nobody reads codes or rate-limit counters. Only `leptoskit_auth` writes any of them.
-
-## Which addresses may sign up
-
-By default any address may sign up. `[auth.addresses]` narrows that:
-
-```toml
-[auth.addresses]
-allow = [
-	"example.com",
-	"*.example.org",
-	"ada@gmail.com",
-] # only these, when any are named
-block = ["contractors.example.com"] # never these, even when allowed
-block_disposable = true # no throwaway domains
-block_subaddresses = true # no ada+trial2@example.com
-```
-
-Each entry is a domain (`example.com` itself), every domain under one (`*.example.org`), or one address, compared without case. A company's own app sets `allow` to its domain; a free trial that people sign up for again and again sets `block_disposable` and `block_subaddresses`. The throwaway domains are the 10,000-odd of the [disposable-email-domains](https://github.com/disposable-email-domains/disposable-email-domains) list (CC0), bundled with `leptoskit_auth`, and every domain under them. `AuthBuilder::addresses(auth::AddressRules { … })` does the same in code.
-
-An address the rules refuse is refused with `AuthError::AddressNotAllowed` (`address_not_allowed`, saying why in words) wherever it enters: no code is emailed to it, no account is made for it, it can't be added to an account, and a provider's sign-up with it fails. With an allow list, a provider's sign-up needs an address the provider [vouched for](auth/providers/readme.md#which-addresses-a-provider-vouches-for), since an unchecked address proves nothing about its domain. The rules don't reach accounts that already exist: they keep signing in with passkeys, providers, and passwords, though a refused address gets no more codes. Every address gets the same answer whether or not it has an account, so the rules reveal nothing about who has one.
-
-## Bot checks
-
-Bots send emailed codes in bulk, to fill strangers' inboxes or make accounts, and try leaked passwords against every app at once. A bot check asks for proof a person is there before either: before a code is emailed (which signs in, signs up, and resets a password) and before a password is checked. [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) is built in. Turn on `leptoskit`'s `auth-turnstile` feature in the server's crate (or `leptoskit_auth`'s `turnstile`), make a widget in the Cloudflare dashboard for your site's host, and add:
-
-```toml
-[auth.human_check]
-kind = "turnstile"
-site_key = "0x4AAAAAAA…" # public: the browser runs the widget with it
-secret_env = "TURNSTILE_SECRET_KEY" # the default
-native_apps = false # the default; see below
-```
-
-`leptoskit generate auth` turns `auth-turnstile` on for your server when the table is there, and `leptoskit auth doctor` checks that the secret is set.
-
-Nothing else changes in the app. A request without proof is refused with `AuthError::NotHuman` (`human_check`), and the browser client then reads the check from `GET /auth/human-check`, runs Turnstile's widget in `interaction-only` mode, and sends the request again with the token in the `leptoskit-human` header. Most people never see the widget; the few Turnstile isn't sure about get its box over the page, as [Clerk's challenges](https://clerk.com/docs/guides/protect/bot-protection) show. After the first refusal the client runs the check before each guarded request, so it isn't refused again. The page's Content Security Policy must allow `https://challenges.cloudflare.com` as a script and frame source.
-
-The server asks [`siteverify`](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/) about each token, with the request's IP address. A token works once, for five minutes, only for the action it was made for (`send_code` or `password_sign_in`), and only on the host of `[auth] origin`. The check runs before rate limits count the request, so a bot's tries don't use up a person's. When Cloudflare can't be reached the request is refused, since letting it through would let every bot through.
-
-Native apps can't run the widget yet. With `native_apps = false`, their emailed codes and passwords answer `human_check`, and they sign in with passkeys and providers; that suits an app that's only on the web. `native_apps = true` lets requests that say they come from a native app (the `leptoskit-client: native` header the native client sends) through without a token. Any client can say that, so it lets bots that do through too, as Clerk's native apps are let through; rate limits still apply.
-
-For another check, such as hCaptcha or one that only asks unfamiliar networks, implement `auth::HumanCheck` and pass it to `AuthBuilder::human_check`. Its `check` sees the action, the proof, and the request; `challenge` is what `GET /auth/human-check` serves.
-
-## Limits
-
-Every step is rate limited, by address and by IP address:
-
-| Step                                            | Default limit                                        |
-| ----------------------------------------------- | ---------------------------------------------------- |
-| Sending code                                    | 5 per address per 15 minutes; 20 per IP per hour     |
-| Checking one                                    | 30 per IP per 15 minutes, and 5 guesses per code     |
-| Authenticator or recovery code                  | 10 per account per 15 minutes, and 5 per second step |
-| Starting a passkey, provider, or wallet request | 120 per IP per 15 minutes                            |
-| Signing in with a wallet                        | 30 per IP per 15 minutes                             |
-| Wrong second factors                            | 20 per account per day, then locked for an hour      |
-| Passwords tried for one address                 | 10 per 15 minutes                                    |
-| Wrong passwords for one address                 | 20 per day, then password sign-in pauses for an hour |
-| Invitations from one organization               | 50 per hour                                          |
-
-A [bot check](#bot-checks) can refuse emailed codes and password sign-ins before they count. Change the limits with `Limits`. An attempt over the limit fails with `AuthError::RateLimited`, which says how long to wait. An IPv6 caller is counted by their /64 rather than their exact address: one network hands a machine a whole /64, so changing address inside it doesn't reset the count. The counters live in `auth.rate_limits`, and concurrent attempts can't both take the last one. To count somewhere faster, such as Redis, implement `auth::RateLimiter`.
 
 ## Test sign-in
 

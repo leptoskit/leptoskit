@@ -55,6 +55,15 @@
 	color-scheme: light;
 }
 
+/* Where the reading column keeps its full measure beside it, the sidebar
+ * widens so its longer names ("Interaction and accessibility") stay on one
+ * line. */
+@media (min-width: 90rem) {
+	:root {
+		--lk-sidebar: 18.5rem;
+	}
+}
+
 @media (prefers-color-scheme: dark) {
 	:root:not([data-theme="light"]) {
 		--lk-bg: var(--lk-ink);
@@ -610,20 +619,14 @@ button.lk-nav-part[aria-expanded="true"] svg {
 
 /* Article ------------------------------------------------------------------ */
 
-.lk-article > * {
+/* The title and its lead rise into place; the rest of the page is already
+ * there, so reading page after page doesn't set every page moving. */
+.lk-article > :is(h1, h1 + p) {
 	animation: lk-rise 0.55s var(--lk-ease) both;
 }
 
-.lk-article > :nth-child(2) {
+.lk-article > h1 + p {
 	animation-delay: 40ms;
-}
-
-.lk-article > :nth-child(3) {
-	animation-delay: 80ms;
-}
-
-.lk-article > :nth-child(n+4) {
-	animation-delay: 120ms;
 }
 
 .lk-article h1,
@@ -1712,15 +1715,18 @@ a.lk-card:hover .lk-card-title::after {
 	font-weight: 500;
 }
 
+/* Two lines at most; the snippet is cut to about that length on a whole
+ * word, so a highlight never meets the clamp's ellipsis. */
 .lk-result-text {
-	display: block;
+	display: -webkit-box;
 	margin-top: 0.15rem;
 	overflow: hidden;
 	color: var(--lk-muted);
 	font-size: 0.88rem;
 	line-height: 1.5;
-	text-overflow: ellipsis;
-	white-space: nowrap;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	line-clamp: 2;
 }
 
 .lk-search-results mark {

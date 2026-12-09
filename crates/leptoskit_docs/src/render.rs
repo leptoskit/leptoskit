@@ -158,11 +158,7 @@ impl<'a> Renderer<'a> {
 		}
 
 		for section in &mut walker.sections {
-			section.text = section
-				.text
-				.split_whitespace()
-				.collect::<Vec<_>>()
-				.join(" ");
+			section.text = searchable(&section.text);
 		}
 
 		Ok(Rendered {
@@ -309,7 +305,7 @@ impl<'d> Walker<'d, '_> {
 			}
 			Node::ListItem(item) => {
 				let children = self.children(node, tight);
-				self.prose(" ");
+				self.prose(BOUNDARY);
 				match item.checked {
 					Some(checked) => html::li()
 						.class("lk-task")
@@ -671,7 +667,7 @@ impl<'d> Walker<'d, '_> {
 				};
 
 				let children = self.children(cell, false);
-				self.prose(" ");
+				self.prose(BOUNDARY);
 
 				let element = match labels {
 					None => html::th(),
@@ -895,6 +891,26 @@ impl<'d> Walker<'d, '_> {
 		let children = self.nodes(children, false);
 		element.child(children).into()
 	}
+}
+
+/// Where a list item or a table cell ends in a section's search text, so a
+/// result's snippet doesn't run two cells or two items into one sentence.
+const BOUNDARY: &str = " · ";
+
+/// A section's search text on one line: runs of whitespace become one
+/// space, and boundaries never stand twice in a row or at either end.
+fn searchable(text: &str) -> String {
+	let mut words: Vec<&str> = Vec::new();
+	for word in text.split_whitespace() {
+		if word == "·" && words.last().is_none_or(|last| *last == "·") {
+			continue;
+		}
+		words.push(word);
+	}
+	if words.last() == Some(&"·") {
+		words.pop();
+	}
+	words.join(" ")
 }
 
 /// Whether a paragraph holds nothing but tags, such as a component written

@@ -10,6 +10,7 @@
 - [Configuration](guide/03-configuration.md)
 - [Building and serving](guide/04-building.md)
 - [Examples](examples.md)
+- [Benchmarks](benchmarks.md)
 
 # Building UI
 
@@ -55,6 +56,7 @@
 - [Fetching data](guide/11-fetching-data.md)
 - [Sharing the RPC: clients for any language](guide/13-sharing-the-rpc.md)
 - [The database](guide/22-database.md)
+  - [A database while you develop](guide/database/development.md)
   - [Links between tables](guide/database/links.md)
   - [Who may see and change what](guide/database/policies.md)
   - [Run your own code when rows change](guide/database/hooks.md)
@@ -71,7 +73,9 @@
 # Sign-in and identity
 
 - [Sign-in](guide/23-sign-in.md)
+  - [Serve sign-in](guide/auth/serving.md)
   - [Build the sign-in screen](guide/auth/screens.md)
+  - [Sign-in in the native apps](guide/auth/native.md)
   - [Two-step verification](guide/auth/two-step.md)
   - [Passkeys](guide/auth/passkeys.md)
   - [Passwords](guide/auth/passwords.md)
@@ -100,6 +104,7 @@
     - [Another leptoskit app](guide/auth/providers/leptoskit.md)
   - [Solana wallets](guide/auth/wallets.md)
   - [Merging accounts](guide/auth/merging.md)
+  - [Sign-ups, bots, and limits](guide/auth/limits.md)
   - [Operators](guide/auth/operators.md)
   - [Organizations](guide/auth/organizations.md)
   - [Single sign-on](guide/auth/single-sign-on.md)
@@ -136,18 +141,20 @@
 - [Replaying crashes with traces](guide/43-trace-replay.md)
 - [Linting](guide/23-linting.md)
 - [Formatting](guide/12-formatting.md)
-- [Small bundles](guide/09-small-bundles.md)
 - [Writing docs](guide/14-writing-docs.md)
 
 # Shipping and production
 
 - [LeptosKit Cloud](guide/41-leptoskit-cloud.md)
+  - [Plans, invites, and billing](guide/cloud/billing.md)
+  - [Managed Postgres](guide/cloud/postgres.md)
 - [Deploying a server (self-hosted)](guide/24-deploying.md)
   - [Exporting deployment files](guide/deploying/export.md)
 - [Code push (over-the-air updates)](guide/05-code-push.md)
 - [Signing a release](guide/24-signing.md)
 - [Publishing to the stores](guide/24-publishing.md)
 - [Verifying a release](guide/30-verifying-releases.md)
+- [Small bundles](guide/09-small-bundles.md)
 - [Application performance (APM)](guide/27-analytics.md)
 - [Security and scale](guide/16-security-and-scale.md)
 
@@ -185,5 +192,4 @@
 - [CSS and Tailwind coverage](reference/css-coverage.md)
 - [Configuration schema](reference/schemas.md)
 - [RPC wire (LKW v1 & JSON)](rpc/wire.md)
-- [Benchmarks](benchmarks.md)
 - [Brand](brand.md)

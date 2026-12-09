@@ -52,3 +52,9 @@ A design review of the leptoskit website and docs led to these changes in the ge
 - Table headings are set as labels: mono capitals in the quiet ink. Code blocks are 14.4px. In dark, bold is a 40% sun band from 42% of the line down, with its words tinted toward sun. Only inline code that can wrap is cloned across lines, so paragraphs keep `text-wrap: pretty`. Sidebar and contents entries balance their lines.
 - In the sidebar only the open part's name is coral, and a part's chapters hang from a dashed rule.
 - Search excerpts always end on a whole word.
+- The breadcrumb starts with the docs' first page ("Docs" where `Site::home` leads out of the docs, else the site's title, `a.lk-crumb-home`), and a part's name links to the part's first page (`a.lk-crumb-part`) unless that is the page itself, so a phone has a way back to the docs' first page.
+- The lettering toggle has a space between "Aa" and "Plain", so its visible text matches its name.
+- A wide code block or table is a labelled `group` rather than a `region`, so a page of them no longer fills the landmarks list. A table at most 8px too wide no longer counts as overflowing.
+- Search results show up to two lines of snippet, cut on a whole word to about 110 characters; a list item or table cell ends with `·` in the search text, so a snippet doesn't run them together. `lk` also finds `leptoskit`, and "lk dev" puts "Building and serving" first.
+- Only a page's title and lead paragraph rise into place as it loads.
+- On wide screens (90rem and up) the sidebar is 18.5rem wide.

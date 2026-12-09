@@ -128,7 +128,7 @@
 		ui-monospace, "SFMono-Regular", "Cascadia Mono", Menlo, Consolas, monospace;
 	/* How much scrolling each platform on the stage gets. */
 	--turn: 20svh;
-	/* The sticky header's height above 72rem, where it stays in view. */
+	/* The sticky header's height above 80rem, where it stays in view. */
 	--header-h: 4.5rem;
 	/* Spacing, from widest to narrowest: around each section, between a
 	 * section's introduction and its content, and inside cards and panels. */
@@ -286,7 +286,11 @@ html {
 	top: 0;
 	z-index: 20;
 	display: grid;
-	grid-template-columns: 1fr auto 1fr;
+	/* The brand and the actions take what they need and the links share
+	 * the rest, centred in it, so the actions never run past the gutter
+	 * when the row is tight; under a reader's own wider letter and word
+	 * spacing the links wrap rather than running into the buttons. */
+	grid-template-columns: auto minmax(0, 1fr) auto auto;
 	gap: 2rem;
 	align-items: center;
 	min-height: var(--header-h);
@@ -297,6 +301,8 @@ html {
 	backdrop-filter: blur(8px);
 }
 #header-actions {
+	grid-column: 3;
+	grid-row: 1;
 	display: flex;
 	flex-direction: row;
 	gap: 1.5rem;
@@ -373,8 +379,8 @@ html {
 	cursor: pointer;
 }
 /* Where the header has room the switch says what it does, as in the
- * docs. */
-@media (min-width: 1400px) {
+ * docs: on wide screens, and wherever the links have a row of their own. */
+@media (min-width: 1400px), (max-width: 80rem) {
 	#nav-lettering {
 		width: auto;
 		padding-inline: 0.5rem;
@@ -428,6 +434,12 @@ html {
 	letter-spacing: -0.02em;
 }
 #nav {
+	grid-column: 2;
+	grid-row: 1;
+	justify-self: center;
+	min-width: 0;
+	flex-wrap: wrap;
+	justify-content: center;
 	display: flex;
 	flex-direction: row;
 	/* Closer together just above the two-row breakpoint, so "Docs" never
@@ -453,12 +465,18 @@ html {
 	clip-path: inset(0 100% 0 0);
 	transition: clip-path 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
-#nav a:hover::after, #nav a:focus-visible::after {
+#nav a:hover::after, #nav a:focus-visible::after, #nav a[aria-current]::after {
 	clip-path: inset(0 0 0 0);
 }
 #nav-console, #nav-start {
+	grid-column: 4;
+	grid-row: 1;
+	justify-self: end;
+	/* As close to the actions as they are to each other. */
+	margin-left: -0.5rem;
 	padding: 0.65rem 1rem;
 	font-size: 0.95rem;
+	white-space: nowrap;
 }
 
 /* Buttons drawn in ink ---------------------------------------------------- */
@@ -560,6 +578,10 @@ html {
 	#hero-title {
 		font-size: clamp(3.5rem, 5vw, 4.5rem);
 	}
+}
+/* Paragraphs keep more than one word on their last line. */
+#site {
+	text-wrap: pretty;
 }
 /* Short labels and notes break into even lines, not one word left over. */
 #preview-caption,
@@ -742,10 +764,13 @@ html {
 	min-width: 0;
 	font-size: 7px;
 }
-/* On a wide screen the fan fills its half of the hero as the copy does. */
+/* On a wide screen the fan fills its half of the hero as the copy does,
+ * drawn a little to the left so its last card ends inside the gutter (it
+ * reaches furthest past the column on the narrowest of these screens). */
 @media (min-width: 1281px) {
 	#hero-fan {
 		scale: 1.05;
+		translate: min(-0.75rem, (100vw - 1281px) * 0.22 - 3.25rem) 0;
 	}
 }
 #fan-cards > a {
@@ -764,7 +789,7 @@ html {
 		0 0 0 1.5px var(--ink),
 		0.35rem 0.45rem 0 -0.05rem color-mix(in srgb, var(--ink) 18%, transparent);
 	transform-origin: 50% 165%;
-	rotate: var(--angle);
+	rotate: calc(var(--angle) * var(--spread, 1));
 	transition:
 		transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1),
 		box-shadow 0.3s ease;
@@ -1244,7 +1269,9 @@ html {
 #workflow-intro-title,
 #capabilities-intro-title,
 #cloud-intro-title {
-	font-size: clamp(3.2rem, 4.4vw, 4.1rem);
+	/* At least a quarter under the hero at every size, so the page's first
+	 * words stay its loudest and the sections read as its chapters. */
+	font-size: clamp(2.8rem, 3.8vw, 3.6rem);
 	line-height: var(--sk-leading-display);
 	/* The title is revealed through a clip of its own box: the padding keeps
 	 * the last line's descenders inside it. */
@@ -1371,7 +1398,8 @@ html {
 		color-mix(in oklch, var(--tint) var(--tint-amount, 24%), var(--sk-paper));
 }
 /* On the dark paper a tint mixed into the paper turns warm hues to mud
- * (coral turns brown, so the Motion card takes pink there).
+ * (coral turns brown, so the Motion card takes pink there, and sun turns
+ * olive, so the Sign-in card takes only a trace of it).
  * Instead a dark scene keeps the paper and carries its hue in a soft glow
  * behind the device and in the dot grid, so the stage still changes colour
  * as it turns. */
@@ -1392,6 +1420,9 @@ html {
 	:root:not([data-theme="light"]) #feature-motion {
 		background-color: color-mix(in oklch, var(--sk-pink) 16%, var(--paper));
 	}
+	:root:not([data-theme="light"]) #feature-identity {
+		background-color: color-mix(in oklch, var(--sk-sun) 7%, var(--paper));
+	}
 }
 :root[data-theme="dark"] #scenes > div {
 	background:
@@ -1408,6 +1439,9 @@ html {
 }
 :root[data-theme="dark"] #feature-motion {
 	background-color: color-mix(in oklch, var(--sk-pink) 16%, var(--paper));
+}
+:root[data-theme="dark"] #feature-identity {
+	background-color: color-mix(in oklch, var(--sk-sun) 7%, var(--paper));
 }
 /* Each platform gets a world of its own colour. */
 #scene-web {
@@ -1512,6 +1546,11 @@ html {
 		 * platform's link lands, and the last scene finishes drawing. */
 		#tree {
 			height: calc(100svh - (var(--header-h) + 1rem) + 8 * var(--turn));
+		}
+		/* A link to the stage lands where it pins, right under the header,
+		 * not a section's usual step lower with its foot off the screen. */
+		#main > #tree {
+			scroll-margin-top: -1rem;
 		}
 		/* Each platform's link lands in the middle of its turn, where its
 		 * scene is at rest. Scrolling that stops while a scene is redrawn
@@ -1848,6 +1887,69 @@ html {
 	gap: 1.25rem;
 }
 /* The steps sit right above the cards: they share the cards' columns. */
+/* Measured: three figures from the benchmarks page under a drawn rule,
+ * the frameworks they were measured against, and the fine print. */
+#proof {
+	gap: 1.5rem;
+	padding-top: var(--space-stack);
+}
+#proof-title {
+	font-size: 1.6rem;
+}
+#proof-figures {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 2rem var(--columns-gap);
+}
+[id^="proof-"][id$="-label"] {
+	color: var(--prose);
+	font-size: 0.98rem;
+	line-height: 1.6;
+}
+#proof-figures > li {
+	position: relative;
+	gap: 0.5rem;
+	padding-top: 1.4rem;
+}
+#proof-figures > li::before {
+	content: "";
+	position: absolute;
+	top: 0;
+	left: 0;
+	right: 0;
+	height: 9px;
+	background: var(--ink);
+	mask: url("/docs/_leptoskit/generated/rule-2.svg") center / 100% 100%
+		no-repeat;
+}
+[id^="proof-"][id$="-value"] {
+	font-family: var(--display);
+	font-size: clamp(2.6rem, 2rem + 2vw, 3.6rem);
+	line-height: 1;
+	letter-spacing: -0.02em;
+}
+[id^="proof-"][id$="-against"] {
+	color: var(--quiet);
+	font: 0.85rem/1.5 var(--code);
+}
+#proof-note {
+	max-width: 46rem;
+	color: var(--quiet);
+	font-size: 0.92rem;
+	line-height: 1.65;
+}
+#proof-link {
+	align-self: flex-start;
+	padding-block: 0.4rem;
+	font-size: 0.95rem;
+	text-decoration: underline wavy var(--ember) 2px;
+	text-underline-offset: 0.3em;
+}
+@media (max-width: 700px) {
+	#proof-figures {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
 #workflow-steps {
 	display: grid;
 	grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1947,16 +2049,30 @@ html {
 [id^="feature-"] h3 {
 	font-size: 1.6rem;
 }
-[id^="feature-"] > span:not([id$="-icon"]) {
+[id^="feature-"] > p {
 	color: var(--prose);
 	font-size: 0.98rem;
 	line-height: 1.7;
 }
-#feature-motion {
-	background-color: color-mix(in oklch, var(--sk-coral) 11%, var(--paper));
+/* Every card has a faint tint of its own, from the stage's palette, so
+ * none looks picked out at random. */
+#feature-data {
+	background-color: color-mix(in oklch, var(--sk-sky) 12%, var(--paper));
 }
 #feature-live {
 	background-color: color-mix(in oklch, var(--sk-mint) 13%, var(--paper));
+}
+#feature-native {
+	background-color: color-mix(in oklch, var(--sk-lilac) 13%, var(--paper));
+}
+#feature-identity {
+	background-color: color-mix(in oklch, var(--sk-sun) 14%, var(--paper));
+}
+#feature-motion {
+	background-color: color-mix(in oklch, var(--sk-coral) 11%, var(--paper));
+}
+#feature-confidence {
+	background-color: color-mix(in oklch, var(--sk-pink) 12%, var(--paper));
 }
 
 /* Your cloud -------------------------------------------------------------- */
@@ -1988,7 +2104,7 @@ html {
 	white-space: pre-line;
 	line-height: var(--sk-leading-display);
 }
-#ownership > div > span:not([id$="-label"]) {
+#ownership > div > p {
 	color: var(--prose);
 	max-width: 440px;
 	font-size: 0.98rem;
@@ -2025,7 +2141,10 @@ a#cloud-note {
 	#source-guide,
 	#source-motion,
 	#edit-code,
-	#preview-native {
+	#preview-native,
+	[id^="step-"][id$="-link"],
+	[id^="feature-"][id$="-link"],
+	#proof-link {
 		padding-block: 0.6rem;
 		margin-block: -0.6rem;
 	}
@@ -2049,8 +2168,15 @@ a#cloud-note {
 	flex-direction: column;
 	align-items: center;
 	/* One step under the hero: the page's largest words stay its first. */
-	font-size: clamp(3.2rem, 5vw, 4.6rem);
+	font-size: clamp(3rem, 4.6vw, 4.4rem);
 	line-height: var(--sk-leading-display);
+}
+/* Where the hero gives up a step on a short laptop, so does the closing
+ * title, to stay under it. */
+@media (min-width: 1181px) and (max-height: 940px) {
+	#start-title {
+		font-size: clamp(3rem, 4.2vw, 3.9rem);
+	}
 }
 /* Each line rises out of a slot that clips it, padded so the descenders
  * stay inside. */
@@ -2093,7 +2219,7 @@ a#cloud-note {
 	font-size: 1.4rem;
 	color: var(--ink);
 }
-#footer-links {
+#footer-list {
 	display: flex;
 	flex-direction: row;
 	flex-wrap: wrap;
@@ -2105,6 +2231,13 @@ a#cloud-note {
 #footer-links a:hover {
 	color: var(--ember);
 }
+/* 44px rows for a finger. */
+@media (pointer: coarse) {
+	#footer-links a {
+		display: block;
+		padding-block: 0.7rem;
+	}
+}
 /* Below 80rem the links take a row of their own, so they never squeeze the
  * tagline into a column of single words. */
 @media (max-width: 80rem) {
@@ -2114,6 +2247,8 @@ a#cloud-note {
 	}
 	#footer-links {
 		grid-column: 1 / -1;
+	}
+	#footer-list {
 		column-gap: 1.75rem;
 		row-gap: 0;
 	}
@@ -2208,27 +2343,29 @@ noscript {
 		}
 	}
 }
-/* Below 72rem one row can't hold the brand, five links and three actions
- * (or, at 200% zoom, a laptop's width), so the links drop to a second row.
- * Two rows would hold too much of a small screen, so the header scrolls away
- * with the page from here down. */
-/* Narrower screens: the header takes two rows, the brand and its actions
- * above the links. As the page scrolls, the top row slides away and the
- * row of links stays under the top edge: the header is sticky at minus the
- * top row's height (--header-top), and --header-h is what stays in view. */
-@media (max-width: 72rem) {
+/* Below 80rem one row can't hold the brand, six links, three actions and
+ * "Get started" (or, at 200% zoom, a laptop's width), so the links drop to
+ * a second row, with "Get started" at its end. Two rows would hold too much
+ * of a small screen, so the top row scrolls away with the page: the header
+ * is sticky at minus the top row's height (--header-top), and --header-h is
+ * what stays in view, the links and "Get started". */
+@media (max-width: 80rem) {
 	:root {
 		--header-row: 2.75rem;
 		--header-pad: 0.75rem;
 		--header-gap: 0.5rem;
-		--header-top: calc(
-			var(--header-pad) + var(--header-row) + var(--header-gap)
-		);
-		--header-h: 3.4rem;
+		/* The gap stays in view above the links, so "Get started" never
+		 * touches the top edge. */
+		--header-top: calc(var(--header-pad) + var(--header-row));
+		--header-h: 3.65rem;
 	}
 	#header {
 		top: calc(-1 * var(--header-top));
-		grid-template-columns: 1fr auto;
+		grid-template-columns: minmax(0, 1fr) auto;
+		/* Tab follows the rows as drawn: the brand and the buttons above,
+		 * then the links and "Get started", where the browser can (the
+		 * markup keeps the wide layout's order). */
+		reading-flow: grid-rows;
 		grid-template-rows: var(--header-row) auto;
 		gap: var(--header-gap) 1rem;
 		min-height: 0;
@@ -2245,11 +2382,69 @@ noscript {
 		grid-row: 1;
 		gap: 1rem;
 	}
+	/* The links keep one row; where they don't fit it scrolls sideways,
+	 * fading at the edge that has more, and the current section's link
+	 * scrolls into sight (landing.mjs). The padding keeps focus rings
+	 * inside the scroller. */
 	#nav {
-		grid-column: 1 / -1;
+		grid-column: 1;
 		grid-row: 2;
-		gap: 0.5rem 1.75rem;
-		flex-wrap: wrap;
+		justify-self: stretch;
+		justify-content: flex-start;
+		flex-wrap: nowrap;
+		gap: 1.75rem;
+		margin: -0.35rem;
+		padding: 0.35rem;
+		overflow-x: auto;
+		overscroll-behavior-x: contain;
+		scrollbar-width: none;
+		white-space: nowrap;
+	}
+	#nav::-webkit-scrollbar {
+		display: none;
+	}
+	#nav-console, #nav-start {
+		grid-column: 2;
+		grid-row: 2;
+		margin-left: 0;
+		/* As tall as the links beside it. */
+		padding-block: 0.5rem;
+	}
+}
+@property --nav-fade-start {
+	syntax: "<length>";
+	inherits: false;
+	initial-value: 0px;
+}
+@property --nav-fade-end {
+	syntax: "<length>";
+	inherits: false;
+	initial-value: 0px;
+}
+@keyframes nav-fade {
+	from {
+		--nav-fade-start: 0px;
+		--nav-fade-end: 2rem;
+	}
+	to {
+		--nav-fade-start: 2rem;
+		--nav-fade-end: 0px;
+	}
+}
+@supports (animation-timeline: scroll(self inline)) {
+	@media (max-width: 80rem) {
+		/* A row that doesn't scroll has no timeline, so no fade. */
+		#nav {
+			mask-image: linear-gradient(
+				to right,
+				transparent,
+				#000 var(--nav-fade-start),
+				#000 calc(100% - var(--nav-fade-end)),
+				transparent
+			);
+			animation: nav-fade linear both;
+			animation-timeline: scroll(self inline);
+		}
 	}
 }
 @media (max-width: 700px) {
@@ -2260,14 +2455,12 @@ noscript {
 		font-size: 0.85rem;
 	}
 	#nav-console, #nav-start {
-		padding: 0.6rem 0.75rem;
+		padding: 0.5rem 0.75rem;
 		/* 14px: the header's one call to action stays readable. */
 		font-size: 0.875rem;
-		white-space: nowrap;
 	}
 	#nav {
-		justify-content: space-between;
-		gap: 0.5rem 0.75rem;
+		gap: 1.25rem;
 		font-size: 0.95rem;
 	}
 	#hero {
@@ -2289,7 +2482,9 @@ noscript {
 	#hero-description {
 		font-size: 1.125rem;
 	}
+	/* A narrower fan, so the outer cards stay inside the gutters. */
 	#hero-fan {
+		--spread: 0.62;
 		height: 340px;
 		font-size: 4.6px;
 	}
@@ -2365,7 +2560,7 @@ noscript {
 		padding-bottom: 1.5rem;
 	}
 	/* Two even columns of links instead of ragged rows. */
-	#footer-links {
+	#footer-list {
 		display: grid;
 		grid-template-columns: repeat(2, max-content);
 		column-gap: 2.5rem;
@@ -2387,37 +2582,43 @@ noscript {
 	}
 }
 
-/* The smallest phones keep the essentials in the header; GitHub and the
- * examples are in the footer and the closing section. */
+/* A phone's top row holds the brand, plain lettering and the theme;
+ * GitHub is in the footer. */
 @media (max-width: 30rem) {
-	#nav-examples {
-		display: none;
-	}
-	/* A phone's top row holds the brand, plain lettering, the theme and
-	 * "Get started"; GitHub is in the footer. */
 	#nav-github {
 		display: none;
 	}
 	#header-actions {
-		gap: 0.6rem;
+		gap: 0.25rem;
 	}
-	/* The icon buttons' 36px targets sit side by side, never overlapping. */
+	/* 44px targets for a finger, side by side, never overlapping. */
 	#nav-lettering,
 	#nav-theme {
-		width: 2.25rem;
-		height: 2.25rem;
-		margin-inline: -0.25rem;
+		height: 2.75rem;
+		min-width: 2.75rem;
+		margin-inline: 0;
+	}
+	#nav-theme {
+		width: 2.75rem;
+		margin-right: -0.5rem;
 	}
 }
 @media (max-width: 25rem) {
 	#brand > span {
 		font-size: 1.2rem;
 	}
-	#header-actions {
-		gap: 0.5rem;
-	}
 	#nav-start {
 		padding-inline: 0.5rem;
+	}
+}
+@media (max-width: 380px) {
+	#hero-fan {
+		--spread: 0.52;
+	}
+}
+@media (max-width: 340px) {
+	#hero-fan {
+		--spread: 0.4;
 	}
 }
 /* Below 360px the mark stands alone (its name is still read out), so the

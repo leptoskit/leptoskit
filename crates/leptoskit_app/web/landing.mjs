@@ -1,14 +1,25 @@
 // The page's motion is CSS that leptoskit's renderer writes; this module
 // only defers the live example, without waiting for the Wasm client, and
-// runs the header's theme button, the install command's copy button and the
-// phone's row of platforms. Without JavaScript the static example
-// stays readable and the page follows the system's theme.
+// runs the header's theme button and section links, the install command's
+// copy button and the phone's row of platforms. Without JavaScript the
+// static example stays readable and the page follows the system's theme.
 
 // Theme ---------------------------------------------------------------------
 // The same button as the docs': it switches the theme, names the one it
 // switches to, and saves the choice where both sites read it (theme.js
-// applies it before the first paint).
+// applies it before the first paint). A phone's browser bar takes the
+// paper's colour.
 const themeButton = document.getElementById("nav-theme");
+const paintBar = () => {
+	let meta = document.querySelector('meta[name="theme-color"]');
+	if (!meta) {
+		meta = document.createElement("meta");
+		meta.name = "theme-color";
+		document.head.append(meta);
+	}
+	meta.content = getComputedStyle(document.body).backgroundColor;
+};
+paintBar();
 
 if (themeButton) {
 	const root = document.documentElement;
@@ -23,7 +34,10 @@ if (themeButton) {
 		);
 
 	label();
-	system.addEventListener("change", label);
+	system.addEventListener("change", () => {
+		label();
+		paintBar();
+	});
 	themeButton.addEventListener("click", () => {
 		root.dataset.theme = isDark() ? "light" : "dark";
 		try {
@@ -32,7 +46,64 @@ if (themeButton) {
 			// Without storage the choice lasts until the page is left.
 		}
 		label();
+		paintBar();
 	});
+}
+
+// Sections ------------------------------------------------------------------
+// The header's link to the section in view is marked current (its
+// underline stays drawn), and where the row of links scrolls sideways it
+// brings that link into sight.
+const nav = document.getElementById("nav");
+
+if (nav) {
+	const sections = [...nav.querySelectorAll('a[href^="#"]')]
+		.map((link) => {
+			const target = document.getElementById(
+				link.getAttribute("href").slice(1),
+			);
+			return [link, target?.closest("#main > *") ?? target];
+		})
+		.filter(([, section]) => section);
+	const still = matchMedia("(prefers-reduced-motion: reduce)");
+	let current = null;
+	const spy = () => {
+		// A section is in view once its top passes a third of the way down.
+		const line = innerHeight / 3;
+		let found = null;
+		for (const [link, section] of sections) {
+			const box = section.getBoundingClientRect();
+			if (box.top <= line && box.bottom > line) found = link;
+		}
+		if (found === current) return;
+		current?.removeAttribute("aria-current");
+		current = found;
+		if (!current) return;
+		current.setAttribute("aria-current", "location");
+		if (nav.scrollWidth > nav.clientWidth) {
+			const row = nav.getBoundingClientRect();
+			const box = current.getBoundingClientRect();
+			nav.scrollTo({
+				left: nav.scrollLeft + box.left - row.left -
+					(row.width - box.width) / 2,
+				behavior: still.matches ? "auto" : "smooth",
+			});
+		}
+	};
+	let waiting = false;
+	addEventListener(
+		"scroll",
+		() => {
+			if (waiting) return;
+			waiting = true;
+			requestAnimationFrame(() => {
+				waiting = false;
+				spy();
+			});
+		},
+		{ passive: true },
+	);
+	spy();
 }
 
 // Lettering -------------------------------------------------------------------

@@ -2,9 +2,36 @@
 
 # leptoskit documentation
 
-One tree, every screen, your cloud: leptoskit is a full-stack Rust toolkit. You build an app once, with typed builder components, built-in Tailwind, backend RPC, a database, sign-in, MCP and cloud deploys, and it renders straight to the browser DOM and as real native widgets on every platform.
+leptoskit is a full-stack Rust toolkit. Build an app once, with its backend in the same codebase, and it renders to the browser DOM and as real native widgets everywhere.
 
 </Hero>
+
+<Cards>
+	<Card title="Build a shared screen" href="guide/07-shared-components.md">
+		Compose screens with uppercase builder components, signals, and built-in Tailwind on every target.
+	</Card>
+	<Card title="Live components" href="components/readme.md">
+		Interact with forms, overlays, navigation, and rich-content components live in your browser.
+	</Card>
+	<Card title="Backend and data" href="guide/06-server-functions.md">
+		Typed server functions, a database with migrations, and real-time screens, in the same Rust codebase.
+	</Card>
+	<Card title="Sign-in and identity" href="guide/23-sign-in.md">
+		Passkeys, passwords, other sites' sign-in, organizations, and single sign-on, with the screens already built.
+	</Card>
+	<Card title="MCP and AI agents" href="guide/43-mcp.md">
+		Expose a spec-compliant MCP server from your app, render generative UI, and drive live DevTools.
+	</Card>
+	<Card title="Ship it: Cloud or your own servers" href="overview.md#shipping-your-app">
+		Deploy to servers you own with `leptoskit infra`, or launch on LeptosKit Cloud; both read the same `leptoskit.toml`.
+	</Card>
+	<Card title="Pick your platforms" href="platforms/readme.md">
+		See what every target renders, how native hosts work, and where each platform stands today.
+	</Card>
+	<Card title="Look something up" href="reference/components.md">
+		Every component's API, the crates, the configuration schema, and the RPC wire format.
+	</Card>
+</Cards>
 
 ## Start in three steps
 
@@ -16,28 +43,7 @@ leptoskit new water
 cd water && leptoskit dev
 ```
 
-`leptoskit dev` serves the app at `http://127.0.0.1:3000` and opens it in every simulator and desktop shell this machine can run, rebuilding on save. The CLI also answers to `lk` for short. [Installation](guide/01-installation.md) checks your setup with `leptoskit doctor`, and [Creating a project](guide/02-creating.md) walks through what you just made, and the [Overview](overview.md) shows how the pieces fit.
-
-<Cards>
-	<Card title="Build a shared screen" href="guide/07-shared-components.md">
-		Compose screens with uppercase builder components, signals, and built-in Tailwind on every target.
-	</Card>
-	<Card title="Live components" href="components/readme.md">
-		Interact with forms, overlays, navigation, and rich-content components live in your browser.
-	</Card>
-	<Card title="Backend and data" href="guide/06-server-functions.md">
-		Typed server functions, a database with migrations, real-time screens, and sign-in, in the same Rust codebase.
-	</Card>
-	<Card title="MCP and AI agents" href="guide/43-mcp.md">
-		Expose a spec-compliant MCP server from your app, render generative UI, and drive live DevTools.
-	</Card>
-	<Card title="Ship it: Cloud or your own servers" href="overview.md#shipping-your-app">
-		Deploy to servers you own with `lk infra`, or launch on LeptosKit Cloud; both read the same `leptoskit.toml`.
-	</Card>
-	<Card title="Pick your platforms" href="platforms/readme.md">
-		See what every target renders, how native hosts work, and where each platform stands today.
-	</Card>
-</Cards>
+`leptoskit dev` serves the app at `http://127.0.0.1:3000` and opens it in every simulator and desktop shell this machine can run, rebuilding on save. The CLI also answers to `lk` for short, as some guides write it. [Installation](guide/01-installation.md) checks your setup with `leptoskit doctor`, and [Creating a project](guide/02-creating.md) walks through what you just made, and the [Overview](overview.md) shows how the pieces fit.
 
 ## A screen in leptoskit
 

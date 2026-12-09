@@ -76,7 +76,7 @@ The rest of the commands work against a database:
 | `leptoskit db push`        | Applies the tables to the database without a migration, as push mode does.                                   |
 | `leptoskit db branch list` | Lists each branch's database on the development Postgres; `prune --yes` deletes those of finished branches.  |
 
-They read the URL from `--url`, or from `DATABASE_URL`. A Postgres app with neither uses [the development database](../22-database.md#a-database-while-you-develop).
+They read the URL from `--url`, or from `DATABASE_URL`. A Postgres app with neither uses [the development database](development.md).
 
 ## Explicit expansion windows
 

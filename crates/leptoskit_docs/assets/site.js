@@ -239,16 +239,19 @@
 	}
 
 	// Scrolling code and tables --------------------------------------------
-	// A block wider than its column becomes a labelled region a keyboard can
-	// scroll, and fades at the edge that has more to show.
-	// Each region's name says which block it is, so a list of regions
-	// doesn't repeat one name.
+	// A block wider than its column becomes a labelled group a keyboard can
+	// scroll, and fades at the edge that has more to show. A group, not a
+	// region: a page of code blocks would otherwise fill the landmarks list.
+	// Each group's name says which block it is, so they don't repeat one
+	// name. A table a few pixels too wide doesn't count: its fade would dim
+	// the last letters of every row to reveal almost nothing.
 	const codeBlocks = [...document.querySelectorAll(".lk-code")];
 	const tables = [...document.querySelectorAll(".lk-table")];
 	const scrollers = [
 		...codeBlocks.map((figure, index) => ({
 			box: figure,
 			scroller: figure.querySelector("pre"),
+			slack: 1,
 			label: `Code ${index + 1} of ${codeBlocks.length}${
 				figure.dataset.lang && figure.dataset.lang !== "text"
 					? `, ${figure.dataset.lang}`
@@ -258,14 +261,15 @@
 		...tables.map((table, index) => ({
 			box: table,
 			scroller: table.querySelector(".lk-table-scroll") || table,
+			slack: 8,
 			label: table.querySelector("caption")?.textContent?.trim() ||
 				`Table ${index + 1} of ${tables.length}`,
 		})),
 	].filter(({ scroller }) => scroller instanceof HTMLElement);
 
 	const measure = () => {
-		for (const { box, scroller, label } of scrollers) {
-			const overflows = scroller.scrollWidth > scroller.clientWidth + 1;
+		for (const { box, scroller, label, slack } of scrollers) {
+			const overflows = scroller.scrollWidth > scroller.clientWidth + slack;
 			box.toggleAttribute("data-overflow", overflows);
 			box.toggleAttribute(
 				"data-at-end",
@@ -273,9 +277,9 @@
 			);
 			if (overflows) {
 				scroller.tabIndex = 0;
-				scroller.setAttribute("role", "region");
+				scroller.setAttribute("role", "group");
 				scroller.setAttribute("aria-label", `${label} (scrolls sideways)`);
-			} else if (scroller.getAttribute("role") === "region") {
+			} else if (scroller.getAttribute("role") === "group") {
 				scroller.removeAttribute("tabindex");
 				scroller.removeAttribute("role");
 				scroller.removeAttribute("aria-label");
@@ -556,10 +560,12 @@
 			// End on a whole word too, so the ellipsis never cuts a word, or
 			// a highlight in it, in half: back to the last space, or on to the
 			// next one when the last is too near the start.
-			let end = Math.min(text.length, start + 160);
+			// About two lines of the result: the snippet ends in the text, on
+			// a whole word, before the line clamp would cut it.
+			let end = Math.min(text.length, start + 110);
 			if (end < text.length) {
 				const space = text.lastIndexOf(" ", end);
-				if (space > start + 80) end = space;
+				if (space > start + 60) end = space;
 				else {
 					const next = text.indexOf(" ", end);
 					end = next >= 0 ? next : text.length;
@@ -611,6 +617,8 @@
 			signin: ["sign-in"],
 			ota: ["code push", "over-the-air"],
 			deploy: ["deploying"],
+			// The CLI's short name.
+			lk: ["leptoskit"],
 		};
 
 		// Whole questions readers type, and the pages that answer them first.
@@ -620,6 +628,8 @@
 			"quick start": ["Installation", "Creating a project"],
 			quickstart: ["Installation", "Creating a project"],
 			install: ["Installation"],
+			"lk dev": ["Building and serving"],
+			"leptoskit dev": ["Building and serving"],
 			"new project": ["Creating a project"],
 			"sign in": ["Sign-in"],
 			"sign-in": ["Sign-in"],

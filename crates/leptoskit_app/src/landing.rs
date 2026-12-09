@@ -297,14 +297,15 @@ fn text(id: &str, content: &str) -> Element {
 }
 
 /// Prose with commands and file names in it: each `` `…` `` part is set as
-/// code (`data-code`), so `lk infra` reads as a command, not as a word that
+/// code (`data-code`), so `leptoskit infra` reads as a command, not as a word that
 /// starts with a capital I.
 ///
 /// Every run is a span of its own (`data-run`; plain text would join the
 /// parent's own text, ahead of the code), and landing.css flows them inline
-/// as one paragraph (`data-prose`).
+/// as one paragraph (`data-prose`). It is a paragraph (`<p>`) for assistive
+/// technology too, so a screen reader can move by paragraphs.
 fn prose(content: &str) -> Element {
-	let mut element = Text("").data("prose", "");
+	let mut element = View().role(Role::Paragraph).data("prose", "");
 	for (index, part) in content.split('`').enumerate() {
 		if part.is_empty() {
 			continue;
@@ -423,6 +424,7 @@ fn header(mode: Mode) -> Element {
 				.id("nav")
 				.child(link("nav-tree", "Platforms", "#tree"))
 				.child(link("nav-toolkit", "Live demo", "#toolkit"))
+				.child(link("nav-features", "Features", "#capabilities"))
 				.child(link("nav-cloud", "Deploy", "#cloud"))
 				.child(link("nav-examples", "Examples", "/docs/examples.html"))
 				.child(link("nav-docs", "Docs", "/docs/")),
@@ -446,16 +448,19 @@ fn header(mode: Mode) -> Element {
 						.data("theme-toggle", "")
 						.accessibility_label("Switch between light and dark"),
 				)
-				.child(link("nav-github", "GitHub ↗", REPOSITORY))
-				.child(match mode {
-					Mode::Hosted => link("nav-console", "Open console →", "/console/"),
-					Mode::Public => link(
-						"nav-start",
-						"Get started →",
-						"/docs/guide/01-installation.html",
-					),
-				}),
+				.child(link("nav-github", "GitHub ↗", REPOSITORY)),
 		)
+		// The call to action is the header's last item, outside the actions,
+		// so on narrow screens it can sit at the end of the row of links,
+		// the row that stays in view.
+		.child(match mode {
+			Mode::Hosted => link("nav-console", "Open console →", "/console/"),
+			Mode::Public => link(
+				"nav-start",
+				"Get started →",
+				"/docs/guide/01-installation.html",
+			),
+		})
 }
 
 fn hero() -> Element {
@@ -696,7 +701,7 @@ fn stage() -> Element {
 			.id("stage")
 			.child(intro(
 				"stage-intro",
-				"01 / One tree, every screen",
+				"01 / Platforms",
 				"Same tree.\nDifferent worlds.",
 				"One component becomes each platform's own widgets: a UIButton on iOS, an \
 				 NSButton on the Mac, a <button> on the web. The code never changes; the \
@@ -865,7 +870,7 @@ fn studio() -> Element {
 		.id("toolkit")
 		.child(intro(
 			"studio-intro",
-			"02 / Now try the real one",
+			"02 / Live demo",
 			"Not a mock-up.\nThe real thing.",
 			"The card is the real thing: leptoskit's web renderer running the code that comes with it. \
 			 Press its button and the count springs to its new value.",
@@ -929,6 +934,63 @@ fn studio() -> Element {
 						.child(link("edit-code", "Open the playground →", "/play/")),
 				),
 		)
+		.child(proof())
+}
+
+/// Three figures from the benchmarks page, with the frameworks they were
+/// measured against and the row where leptoskit is behind, so the proof is
+/// a measurement rather than a claim.
+fn proof() -> Element {
+	let mut figures = View().role(Role::List).id("proof-figures");
+	for (index, (value, label, against)) in [
+		(
+			"108 ms",
+			"to put 1,000 cards on the screen.",
+			"React Native 745 ms · Flutter 253 ms",
+		),
+		(
+			"5 ms/s",
+			"of stutter while 300 numbers change on every frame.",
+			"React Native 478 ms/s · Flutter 579 ms/s",
+		),
+		(
+			"0 ms/s",
+			"of stutter in a native scroll while your code is busy.",
+			"React Native 314 ms/s · Flutter 342 ms/s",
+		),
+	]
+	.into_iter()
+	.enumerate()
+	{
+		figures = figures.child(
+			View()
+				.role(Role::ListItem)
+				.id(format!("proof-{index}"))
+				.motion(arrive(Pose::new().y(32.0), index))
+				.child(text(&format!("proof-{index}-value"), value))
+				.child(prose(label).id(format!("proof-{index}-label")))
+				.child(text(&format!("proof-{index}-against"), against)),
+		);
+	}
+	View()
+		.id("proof")
+		.child(Heading(3, "Measured on a phone, not promised.").id("proof-title"))
+		.child(figures)
+		.child(
+			prose(
+				"The same app, built the idiomatic way in each framework and timed from screen \
+				 recordings on an Android 16 phone: medians of five runs, 1 November 2026. \
+				 Stutter is milliseconds late per second of motion; under 5 feels smooth. Not \
+				 every row is a win: when your code drives a scroll itself, Flutter and Lynx run \
+				 smoother.",
+			)
+			.id("proof-note"),
+		)
+		.child(link(
+			"proof-link",
+			"Every figure, and how it was measured →",
+			"/docs/benchmarks.html#android",
+		))
 }
 
 /// A small, working example mounted by the public page's browser client.
@@ -1003,12 +1065,14 @@ pub fn demo(count: RwSignal<u32>) -> Element {
 }
 
 fn workflow() -> Element {
-	let mut steps = View().id("workflow-steps");
+	// A list of steps, and the cards below a list of features, so a screen
+	// reader says how many there are.
+	let mut steps = View().role(Role::List).id("workflow-steps");
 	for (column, (number, title, command, description, label, href)) in [
 		(
 			"01",
 			"Start an app.",
-			"lk new notes --auth",
+			"leptoskit new water --auth",
 			"One crate for the web, phones, and desktops, with sign-in and its tables already \
 			 wired.",
 			"Creating a project →",
@@ -1017,7 +1081,7 @@ fn workflow() -> Element {
 		(
 			"02",
 			"Run it everywhere.",
-			"lk dev",
+			"leptoskit dev",
 			"Serves the app and keeps the browser, the simulators, and the desktop window \
 			 current every time you save.",
 			"Building and serving →",
@@ -1026,7 +1090,7 @@ fn workflow() -> Element {
 		(
 			"03",
 			"Ship it, and keep shipping.",
-			"lk deploy",
+			"leptoskit deploy",
 			"Rolls releases out to LeptosKit Cloud or your own servers, with migration history \
 			 and a route back. Native apps take signed code pushes.",
 			"Deploying a server →",
@@ -1038,6 +1102,7 @@ fn workflow() -> Element {
 	{
 		steps = steps.child(
 			View()
+				.role(Role::ListItem)
 				.id(format!("step-{number}"))
 				.class("gap-4")
 				.child(
@@ -1071,7 +1136,7 @@ fn workflow() -> Element {
 						.child(Text(command).id(format!("step-{number}-run"))),
 				)
 				.child(
-					Text(description)
+					prose(description)
 						.id(format!("step-{number}-description"))
 						.motion(arrive(Pose::new().y(32.0), column + 2)),
 				)
@@ -1082,16 +1147,16 @@ fn workflow() -> Element {
 		.id("workflow")
 		.child(intro(
 			"workflow-intro",
-			"03 / The whole journey",
+			"03 / Workflow",
 			"From a blank file\nto a living app.",
-			"Three commands, from an empty folder to an app people use. `lk` is short for \
-			 `leptoskit`; the install above adds both.",
+			"Three commands, from an empty folder to an app people use. The install above also \
+			 adds `lk`, a short name for `leptoskit` that some guides use.",
 		))
 		.child(steps)
 }
 
 fn capabilities() -> Element {
-	let mut grid = View().id("capability-grid");
+	let mut grid = View().role(Role::List).id("capability-grid");
 	for (index, (id, number, title, description, label, href)) in [
 		(
 			"data",
@@ -1142,8 +1207,8 @@ fn capabilities() -> Element {
 			"confidence",
 			"Agents and tests",
 			"Agents can build it. Tests keep it honest.",
-			"Builder code the compiler checks, an MCP server inside your app, and `lk mcp` (`lk` is \
-			 short for `leptoskit`) to drive DevTools, devices, and component tests from an agent.",
+			"Builder code the compiler checks, an MCP server inside your app, and `leptoskit mcp` to \
+			 drive DevTools, devices, and component tests from an agent.",
 			"Connect agents with MCP →",
 			"/docs/guide/43-mcp.html",
 		),
@@ -1156,6 +1221,7 @@ fn capabilities() -> Element {
 		let tilt = [-3.0, 2.5, -2.0, 3.0, -2.5, 2.0][index];
 		grid = grid.child(
 			View()
+				.role(Role::ListItem)
 				.id(format!("feature-{id}"))
 				.class("gap-4")
 				.motion(arrive(Pose::new().y(64.0).rotate(tilt), index % 3))
@@ -1176,7 +1242,7 @@ fn capabilities() -> Element {
 		.id("capabilities")
 		.child(intro(
 			"capabilities-intro",
-			"04 / Good pieces, already connected",
+			"04 / Features",
 			"Bring the idea.\nThe rest is here.",
 			"Explore the toolkit, choose the features your app needs, and leave the rest out.",
 		))
@@ -1190,14 +1256,14 @@ fn cloud(mode: Mode) -> Element {
 				 `leptoskit.toml`, so changing your mind later is a command, not a rewrite.",
 			(
 				"Your own machines.",
-				"`lk infra` provisions Linux VMs with OpenTofu, and Kamal rolls each release onto \
+				"`leptoskit infra` provisions Linux VMs with OpenTofu, and Kamal rolls each release onto \
 					 them. The state, the credentials, and the bill stay yours.",
-				"Self-host with lk infra →",
+				"Self-host on your servers →",
 				"/docs/guide/24-deploying.html",
 			),
 			(
 				"Or let us run it.",
-				"`lk cloud launch` builds the same app on LeptosKit Cloud, with managed Postgres, \
+				"`leptoskit cloud launch` builds the same app on LeptosKit Cloud, with managed Postgres, \
 					 HTTPS, and scale to zero. It's an early pilot, and leaving takes one command.",
 				"About LeptosKit Cloud →",
 				"/docs/guide/41-leptoskit-cloud.html",
@@ -1243,7 +1309,7 @@ fn cloud(mode: Mode) -> Element {
 		.id("cloud")
 		.child(intro(
 			"cloud-intro",
-			"05 / Your next place to launch",
+			"05 / Deploy",
 			"Your app.\nYour choice of cloud.",
 			description,
 		))
@@ -1344,28 +1410,32 @@ fn footer(mode: Mode) -> Element {
 				.role(Role::Navigation)
 				.accessibility_label("Resources")
 				.id("footer-links")
-				.child(link("footer-docs", "Documentation", "/docs/"))
-				.child(link("footer-examples", "Examples", "/docs/examples.html"))
-				.child(link(
-					"footer-status",
-					"Platform status",
-					"/docs/platforms/index.html",
-				))
-				.child(link(
-					"footer-benchmarks",
-					"Benchmarks",
-					"/docs/benchmarks.html",
-				))
-				.child(link(
-					"footer-releases",
-					"Releases",
-					&format!("{REPOSITORY}/releases"),
-				))
-				.child(link("footer-github", "GitHub", REPOSITORY))
-				.children(match mode {
-					Mode::Hosted => Some(link("footer-console", "Console", "/console/")),
-					Mode::Public => None,
-				}),
+				.child(
+					View().role(Role::List).id("footer-list").children(
+						[
+							link("footer-docs", "Documentation", "/docs/"),
+							link("footer-examples", "Examples", "/docs/examples.html"),
+							link(
+								"footer-status",
+								"Platform status",
+								"/docs/platforms/index.html",
+							),
+							link("footer-benchmarks", "Benchmarks", "/docs/benchmarks.html"),
+							link(
+								"footer-releases",
+								"Releases",
+								&format!("{REPOSITORY}/releases"),
+							),
+							link("footer-github", "GitHub", REPOSITORY),
+						]
+						.into_iter()
+						.chain(match mode {
+							Mode::Hosted => Some(link("footer-console", "Console", "/console/")),
+							Mode::Public => None,
+						})
+						.map(|link| View().role(Role::ListItem).child(link)),
+					),
+				),
 		)
 }
 

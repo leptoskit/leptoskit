@@ -71,7 +71,7 @@ The sign-in goes the same way. The app sends the browser to the provider with a 
 
 With `trust_idp_mfa`, the provider's word that it asked for a second factor counts when the assertion's authentication context is [REFEDS MFA](https://refeds.org/profile/mfa) or Microsoft's `multipleauthn` (in the context or in Entra ID's `authnmethodsreferences`). Sign-in gates see the assertion's claims: `name_id`, `authn_context`, the attributes under `attributes`, and `amr: ["mfa"]` when that's so.
 
-A fresh sign-in (`ProviderOptions::fresh`) asks the provider to sign the person in again (`ForceAuthn`), and refuses an assertion whose `AuthnInstant` is older than its `max_age`. A native app signs in through SAML in the system browser, as with [any provider](../23-sign-in.md#native-apps). The response the provider posts is too large to pass back to the app in its return address, so the server keeps it with the sign-in, the first one posted, and sends the app only the state. The app then finishes with its binding, which only it holds, and the response is checked then.
+A fresh sign-in (`ProviderOptions::fresh`) asks the provider to sign the person in again (`ForceAuthn`), and refuses an assertion whose `AuthnInstant` is older than its `max_age`. A native app signs in through SAML in the system browser, as with [any provider](native.md). The response the provider posts is too large to pass back to the app in its return address, so the server keeps it with the sign-in, the first one posted, and sends the app only the state. The app then finishes with its binding, which only it holds, and the response is checked then.
 
 ## Directory sync
 

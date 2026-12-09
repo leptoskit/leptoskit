@@ -5,13 +5,32 @@
 
 /* Hero --------------------------------------------------------------------- */
 
-/* The mark sits above the copy, so the title gets the column's full measure
- * and settles on two lines, and text reflowing as the fonts load never
- * moves the mark while its piece is landing. */
+/* On a narrow screen the mark sits above the copy, so the title gets the
+ * column's full measure, and text reflowing as the fonts load never moves
+ * the mark while its piece is landing. */
 .lk-hero {
 	display: grid;
 	gap: 1.75rem;
-	margin: 0.5rem 0 3.5rem;
+	margin: 0.5rem 0 2.5rem;
+}
+
+/* Where the column has room the mark stands beside the copy, so the cards
+ * that map the docs come into the first screen. */
+@media (min-width: 54.01rem) {
+	.lk-hero {
+		grid-template-columns: minmax(0, 1fr) auto;
+		align-items: start;
+	}
+
+	.lk-hero-copy {
+		grid-row: 1;
+		grid-column: 1;
+	}
+
+	.lk-hero-mark {
+		grid-row: 1;
+		grid-column: 2;
+	}
 }
 
 .lk-hero-copy h1 {

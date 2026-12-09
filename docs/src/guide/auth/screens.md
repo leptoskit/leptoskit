@@ -106,7 +106,7 @@ Each `Device` has what you need to tell devices apart:
 | `os`                                         | "macOS"               | iOS, iPadOS, Android, ChromeOS, Windows, macOS, or Linux                                                            |
 | `kind`                                       | `DeviceKind::Desktop` | `Desktop`, `Phone`, `Tablet`, `App` for a native app or extension, or `Unknown`                                     |
 | `ip_address`                                 | "203.0.113.9"         | Where it was last used from                                                                                         |
-| `place`                                      | Lagos, `NG`           | That address's city and country, when an [edge says](../23-sign-in.md#serve-sign-in)                                |
+| `place`                                      | Lagos, `NG`           | That address's city and country, when an [edge says](serving.md)                                                    |
 | `session.created_at`, `session.last_seen_at` |                       | When it signed in, and when it was last used                                                                        |
 | `current`                                    | `true`                | The device you're on                                                                                                |
 
@@ -117,7 +117,7 @@ The details follow the device: once a minute at most, a request from a new addre
 When someone signs in from a device the account hasn't used, on a network it hasn't used either, the account's primary address gets an email: "New sign-in from Chrome 131 on macOS", saying roughly where and when, and what to do if it wasn't them. Both have to be new, so a new laptop at home, or a phone that travels, stays quiet, while someone else's computer somewhere else doesn't.
 
 - **The device** is a browser's device cookie (`__Host-device`): a random key it gets at its first sign-in, and keeps for 400 days. It's never sent anywhere else, and says nothing about the browser but that it signed in before. A native app keeps a key like it in the secure store, given at its first sign-in and sent as the `leptoskit-device` header; one that has none yet, such as an app built before it got one, is known by its device name and `User-Agent`.
-- **The network** is the same /24 for IPv4, or /48 for IPv6, as any of the account's earlier sign-ins, or the same city when [an edge says](../23-sign-in.md#serve-sign-in).
+- **The network** is the same /24 for IPv4, or /48 for IPv6, as any of the account's earlier sign-ins, or the same city when [an edge says](serving.md).
 - An account's first sign-in never sends one, nor does a request whose address the server doesn't know.
 
 It's a security notice like the others, so an `EmailRenderer` passed to `.email_renderer(…)` styles it. Turn it off with `new_sign_in_email = false` under `[auth]`, or `.new_sign_in_notices(false)` on the builder.

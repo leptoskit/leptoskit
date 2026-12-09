@@ -228,8 +228,11 @@ fn describes_the_document() {
 	);
 	assert_eq!(
 		rendered.sections[1].text,
-		"a tight list with two items and a nested ordered list an ordered list that starts at \
-		 three a loose list whose items are paragraphs A plain quote, with markup."
+		// List items end with a mark, so a search snippet doesn't run them
+		// together.
+		"a tight list · with two items and a nested · ordered list · an ordered list · that \
+		 starts at three · a loose list · whose items are paragraphs · A plain quote, with \
+		 markup."
 	);
 	assert_eq!(
 		rendered.sections[2].text, "",

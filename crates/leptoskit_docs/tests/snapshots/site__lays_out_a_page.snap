@@ -64,8 +64,7 @@ expression: "page.replace(\"><\", \">\\n<\")"
 </svg>
 </a>
 <button type="button" aria-label="Aa Plain lettering" title="Plain lettering" aria-pressed="false" data-lk-lettering="" class="lk-icon-button lk-lettering">
-<span aria-hidden="true">Aa</span>
-<span aria-hidden="true" class="lk-lettering-word">Plain</span>
+<span aria-hidden="true">Aa</span> <span aria-hidden="true" class="lk-lettering-word">Plain</span>
 </button>
 <button type="button" aria-label="Switch between light and dark" data-lk-theme="" class="lk-icon-button lk-theme">
 <svg class="lk-sun" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
@@ -124,6 +123,9 @@ expression: "page.replace(\"><\", \">\\n<\")"
 <div class="lk-page-head">
 <nav aria-label="Breadcrumb" class="lk-breadcrumb">
 <ol>
+<li>
+<a href="../index.html" class="lk-crumb-home">Example</a>
+</li>
 <li>
 <span class="lk-crumb-part">Guide</span>
 </li>

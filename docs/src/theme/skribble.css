@@ -786,6 +786,24 @@ kbd {
 	}
 }
 
+/* On a phone, whose header has a search icon rather than a box, "Plain"
+ * stands beside "Aa" wherever the row has room for the word: from 388px
+ * until GitHub's icon joins the row, and again from 496px. */
+@media (min-width: 24.25rem) and (max-width: 26.5rem),
+	(min-width: 31rem) and (max-width: 47.99rem) {
+	.lk-lettering {
+		display: inline-flex;
+		gap: 0.35rem;
+		width: auto;
+		padding-inline: 0.6rem;
+	}
+
+	.lk-lettering-word {
+		display: inline;
+		font-size: 0.85em;
+	}
+}
+
 @media (max-width: 20.99rem) {
 	.lk-brand-name {
 		position: absolute;
@@ -964,10 +982,15 @@ button.lk-nav-part + .lk-nav-list {
 	max-width: 100%;
 }
 
-/* An entry that wraps keeps more than one word on its last line. */
-.lk-toc a,
+/* An entry that wraps keeps more than one word on its last line. Not in
+ * "On this page": balanced lines are shorter than the link's box, so the
+ * current entry's underline would run past its words. */
 .lk-sidebar a {
 	text-wrap: balance;
+}
+
+.lk-toc a {
+	text-wrap: pretty;
 }
 
 .lk-toc a[aria-current="true"]::after {
@@ -1191,7 +1214,9 @@ kbd {
 	border-radius: var(--sk-wobbly-small);
 	background: var(--sk-paper-3);
 	color: var(--sk-ink);
-	font-size: 0.84em;
+	/* The mono face's small x-height: at 0.9em its lowercase stands about as
+	 * tall as the sketch face's around it. */
+	font-size: 0.9em;
 }
 
 /* Only a chip that can wrap is cloned across lines: on every chip, clone
@@ -1742,17 +1767,24 @@ a.lk-card .lk-card-title::after {
 	text-underline-offset: 0.3em;
 }
 
-/* Finger-sized targets for the page's small actions on a touch screen. */
+/* Finger-sized targets, 44px, for the page's small actions on a touch
+ * screen. */
 @media (pointer: coarse) {
 	.lk-edit,
 	.lk-copy-md {
 		display: inline-flex;
 		align-items: center;
-		min-height: 2.5rem;
+		min-height: 2.75rem;
 	}
 
 	.lk-copy {
-		min-height: 2.5rem;
+		min-height: 2.75rem;
+		min-width: 2.75rem;
+	}
+
+	.lk-header .lk-icon-button {
+		min-width: 2.75rem;
+		height: 2.75rem;
 	}
 }
 
@@ -1964,6 +1996,12 @@ dialog.lk-search {
 	list-style: none;
 }
 
+/* The bar tucks under the header's edge, so its focus ring is drawn
+ * inside it. */
+.lk-toc-mobile summary:focus-visible {
+	outline-offset: -4px;
+}
+
 .lk-toc-mobile summary::-webkit-details-marker {
 	display: none;
 }
@@ -2050,6 +2088,37 @@ dialog.lk-search {
 		background: var(--sk-paper);
 	}
 
+	/* The open drawer's edge: the desktop column's drawn rule, in ink, and
+	 * a shadow over the page behind. The rule stands outside the drawer,
+	 * which scrolls, and arrives as the drawer finishes sliding in. */
+	[data-nav-open] .lk-sidebar {
+		box-shadow: 0.75rem 0 1.5rem -1rem
+			color-mix(in srgb, var(--sk-ink) 40%, transparent);
+	}
+
+	body::after {
+		content: "";
+		position: fixed;
+		z-index: 26;
+		top: var(--lk-header);
+		bottom: 0;
+		left: calc(min(20rem, 86vw) - 6px);
+		width: 12px;
+		background: var(--sk-ink);
+		-webkit-mask: url("../_leptoskit/generated/tile-2.svg") top / 12px 600px
+			repeat-y;
+		mask: url("../_leptoskit/generated/tile-2.svg") top / 12px 600px repeat-y;
+		pointer-events: none;
+		opacity: 0;
+		visibility: hidden;
+	}
+
+	body[data-nav-open]::after {
+		opacity: 1;
+		visibility: visible;
+		transition: opacity 0.2s 0.15s;
+	}
+
 	.lk-main::before {
 		content: none;
 	}
@@ -2075,8 +2144,9 @@ dialog.lk-search {
 		font-size: 1.15rem;
 	}
 
+	/* The lead stays a step above the body text, which is 1.05rem here. */
 	.lk-article > h1 + p {
-		font-size: 1.08rem;
+		font-size: 1.15rem;
 	}
 
 	/* On a phone the glyph moves into the title line, so the text below it
@@ -2152,11 +2222,22 @@ dialog.lk-search {
 	mask-image: url("../_leptoskit/generated/box-4.svg");
 }
 
-.lk-button:hover,
-.lk-button-primary:hover {
-	border-color: transparent;
-	transform: translate(-2px, -2px) rotate(-0.6deg);
-	box-shadow: 4px 4px 0 var(--sk-ink);
+/* Only where a pointer hovers: after a tap the button would stay lifted. */
+@media (hover: hover) {
+	.lk-button:hover,
+	.lk-button-primary:hover {
+		border-color: transparent;
+		transform: translate(-2px, -2px) rotate(-0.6deg);
+		box-shadow: 4px 4px 0 var(--sk-ink);
+	}
+}
+
+@media (hover: none) {
+	.lk-button:hover,
+	.lk-button-primary:hover {
+		transform: none;
+		box-shadow: none;
+	}
 }
 
 .lk-button:active {
