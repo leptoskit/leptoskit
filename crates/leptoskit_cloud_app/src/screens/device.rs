@@ -496,7 +496,7 @@ fn answer(flow: DeviceFlow, land: FocusRequest, decision: DeviceDecision) {
 fn approved(console: &Console, organization: Option<&str>, has_projects: bool) -> Vec<Element> {
 	let mut lines = vec![
 		Stamp {
-			words: "APPROVED".to_owned(),
+			words: "Approved".to_owned(),
 			label: "Approved".to_owned(),
 			tone: Tone::Good,
 			seed: "device".to_owned(),
@@ -519,7 +519,7 @@ fn approved(console: &Console, organization: Option<&str>, has_projects: bool) -
 		// Where it lands, as lk decides it in a folder not yet linked.
 		// The flag is code, so it's in the mono face, after the words.
 		crate::components::prose(
-			"Launch makes the project in your own organisation. For another, add `--org <slug>`.",
+			"Launch makes the project in your personal organisation. For another, add `--org <slug>`.",
 			style::MUTED,
 		),
 	];
@@ -554,7 +554,7 @@ fn approved(console: &Console, organization: Option<&str>, has_projects: bool) -
 fn denied(console: &Console) -> Vec<Element> {
 	vec![
 		Stamp {
-			words: "DENIED".to_owned(),
+			words: "Denied".to_owned(),
 			label: "Denied".to_owned(),
 			tone: Tone::Bad,
 			seed: "device".to_owned(),

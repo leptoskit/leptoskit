@@ -172,7 +172,7 @@ impl PlanChoice {
 		// On a phone, one under another, full width, however many there
 		// are; in a row from 640px.
 		let group = View()
-			.class("grid grid-cols-1 gap-2 sm:flex sm:flex-row sm:flex-wrap")
+			.class("grid grid-cols-2 gap-2 sm:flex sm:flex-row sm:flex-wrap")
 			.role(Role::RadioGroup)
 			.accessibility_label(self.label.clone())
 			.on_key(move |key| {

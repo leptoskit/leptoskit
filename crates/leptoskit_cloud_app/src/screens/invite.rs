@@ -409,7 +409,7 @@ fn waiting(
 			.child(Text(sentence).class(style::SECONDARY))
 			.child(
 				Stamp {
-					words: "WAITING".to_owned(),
+					words: "Waiting".to_owned(),
 					label: stamp_label,
 					tone: Tone::Info,
 					seed: "waitlist".to_owned(),

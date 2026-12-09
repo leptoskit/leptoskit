@@ -69,7 +69,13 @@ impl ProjectsPage {
 						plan: crate::data::plan_terms(
 							console.billing.plans.data().as_ref(),
 							&organization.plan,
-							None,
+							console
+								.billing
+								.subscription
+								.data()
+								.and_then(|subscription| subscription.grant)
+								.as_ref(),
+							(!organization.personal).then_some(organization.name.as_str()),
 						),
 						organization: organization.clone(),
 						projects: Load::of(&console.projects, rpc_problem),
@@ -228,16 +234,26 @@ fn card(
 	.build(console.turned)
 }
 
-/// No projects yet: a sheet with the one way in, New project, and how to
-/// make an app first for someone who has none.
+/// No projects yet: a sheet with the one way in, New project, what the
+/// plan includes, and how to ship from the terminal for someone who'd
+/// rather. On a phone, someone in more than one organisation switches from
+/// here, as from the list.
 fn empty(console: &Console, organization: &OrganizationSummary, plan: &PlanTerms) -> Element {
 	let console = *console;
 	let org = &organization.slug;
-	let mut lines = vec![
-		Heading(1, "No projects yet").class(style::DISPLAY),
+	let several = matches!(console.me(), Load::Ready(me) if me.organizations.len() > 1);
+	let lines = vec![
+		View()
+			.class("flex-col gap-2 w-full")
+			.child(Heading(1, "No projects yet").class(style::DISPLAY))
+			.children(several.then(|| {
+				View()
+					.class("flex md:hidden")
+					.child(crate::components::link("Your organisations →", "/organizations"))
+			})),
 		Text(
 			"A project is one app here: its environments, its deployments and what they cost. \
-			 Ship one from your terminal, or make an empty one to ship to later.",
+			 Make an empty one now and ship to it later, or ship one from your terminal.",
 		)
 		.class(style::SECONDARY),
 		focus_ring(
@@ -245,8 +261,11 @@ fn empty(console: &Console, organization: &OrganizationSummary, plan: &PlanTerms
 			"projects-new",
 			link_button(Kind::Primary, "New project", format!("/{org}/new")),
 		),
+		crate::components::plan_terms(plan),
+		// More room above the heading than under it, so it heads the steps
+		// rather than captioning what's above.
 		View()
-			.class("flex-col gap-4 w-full")
+			.class("flex-col gap-3 w-full mt-4")
 			.child(Heading(2, "Or from your terminal").class(style::CARD_TITLE))
 			.child(
 				GetStarted {
@@ -258,8 +277,6 @@ fn empty(console: &Console, organization: &OrganizationSummary, plan: &PlanTerms
 				.build(console.copied),
 			),
 	];
-
-	lines.push(crate::components::plan_terms(plan));
 
 	View()
 		.class("flex-col items-start w-full max-w-xl")

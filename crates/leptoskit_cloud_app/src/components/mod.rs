@@ -267,9 +267,11 @@ pub fn link(label: impl Into<String>, href: impl Into<String>) -> Element {
 		None => (label.as_str(), None),
 	};
 	let (words, arrow) = split_arrow(words);
+	// As wide as its words, so its ring and the place a press lands are
+	// the link's, not its column's.
 	Pressable(words)
 		.href(href)
-		.class("min-h-11 justify-center cursor-pointer active:opacity-70")
+		.class("min-h-11 self-start justify-center cursor-pointer active:opacity-70")
 		.child(
 			View()
 				.class("flex-row self-start items-center gap-1 text-[var(--cloud-ink)]")
@@ -350,9 +352,9 @@ pub fn plain_button(
 
 /// A sentence in `class` with its code, written between backticks, on the
 /// sunken chip in the mono face: leptoskit's text runs have no face of
-/// their own, so each part is its own text, in a row that wraps between
-/// parts and sets them on one baseline (`style::document_css`). A stop or
-/// comma right after a piece of code stays with it. A screen reader hears
+/// their own, so each word and each chip is its own text, in a row that
+/// wraps between them and sets them on one baseline (`style::document_css`).
+/// A stop or comma right after a piece of code stays with it. A screen reader hears
 /// the whole sentence once, rather than each part as its own line.
 pub(crate) fn prose(text: &str, class: &'static str) -> Element {
 	if !text.contains('`') {
@@ -377,10 +379,13 @@ pub(crate) fn prose(text: &str, class: &'static str) -> Element {
 			parts.push(chip(&before, Some(&words[..glued]).filter(|glued| !glued.is_empty()), class));
 			words = &words[glued..];
 		}
-		let words = words.trim();
-		if !words.is_empty() {
-			parts.push(Text(words.to_owned()).class(class).class("min-w-0 shrink").aria_hidden(true));
-		}
+		// Word by word, so a line fills before it breaks, as running text
+		// does; the row's gap is the space between them.
+		parts.extend(
+			words
+				.split_whitespace()
+				.map(|word| Text(word.to_owned()).class(class).aria_hidden(true)),
+		);
 	}
 	if let Some(code) = code {
 		parts.push(chip(&code, None, class));
@@ -413,7 +418,7 @@ pub(crate) fn amount_line(amount: &str, words: &str) -> Element {
 	View()
 		.class("flex-row flex-wrap gap-x-1.5")
 		.test_id("prose")
-		.child(Text(format!("{amount} {words}")).test_id("said"))
+		.child(Text(format!("{amount} {words}.")).test_id("said"))
 		.child(
 			Text(amount.to_owned())
 				.class(style::MONO)
@@ -441,7 +446,10 @@ pub(crate) fn plan_terms(terms: &crate::data::PlanTerms) -> Element {
 	};
 
 	View()
-		.class("flex-col gap-1 w-full rounded-lg bg-[var(--cloud-sunken)] p-3 md:p-4")
+		.class(style::WELL)
+		.class("flex-col gap-2 w-full")
+		.role(leptoskit::native::Role::Group)
+		.accessibility_label("Plan")
 		.test_id("plan-terms")
 		.child(Text(terms.lead.clone()).class(style::BODY))
 		.children(
@@ -450,7 +458,7 @@ pub(crate) fn plan_terms(terms: &crate::data::PlanTerms) -> Element {
 				.as_deref()
 				.map(|money| amount_line(money, "of usage included each month")),
 		)
-		.children(after.map(|after| Text(after).class(style::SECONDARY)))
+		.children(after.map(|after| Text(after).class(style::SECONDARY).class("mt-1")))
 }
 
 /// Words over the coral pen line, as links and quiet buttons draw them.

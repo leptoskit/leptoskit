@@ -240,7 +240,7 @@ fn from_your_terminal(
 		TerminalRow::danger(
 			format!(
 				"Delete the project with its environments, their databases, files and \
-				 addresses. Type its slug `{slug}` in place of `<project>`",
+				 addresses. Type its slug `{slug}` in place of `<project>`.",
 				slug = project.slug
 			),
 			vec![unscoped.command(&format!(
@@ -319,7 +319,7 @@ pub(crate) fn scale_lines(environment: &EnvironmentSummary) -> Vec<Element> {
 	if environment.scale_differs {
 		lines.push(status_word(
 			Tone::Warn,
-			"Changed here since the last deployment's leptoskit.toml",
+			"Changed here since the last deployment",
 		));
 	}
 

@@ -357,7 +357,7 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 		}
 	}
 
-	if let Some((tone, sentence)) = standing(subscription) {
+	if let Some((tone, sentence)) = standing(subscription, &crate::data::free_plan(plans)) {
 		lines.push(status_word(tone, sentence));
 	}
 
@@ -413,7 +413,11 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 	let unpaid_grant = subscription.grant.as_ref().filter(|_| !pays);
 
 	if let Some(grant) = unpaid_grant {
-		card = card.children(grant_ends(subscription, grant));
+		card = card.children(grant_ends(
+			subscription,
+			grant,
+			&crate::data::free_plan(plans),
+		));
 	}
 
 	let mut actions = Vec::new();
@@ -579,7 +583,11 @@ fn stripe_checkout_buttons(
 
 /// What happens when a grant nothing pays for ends, and, when the granted
 /// plan is sold, how to stay on it.
-fn grant_ends(subscription: &SubscriptionSummary, grant: &GrantedPlan) -> Option<Element> {
+fn grant_ends(
+	subscription: &SubscriptionSummary,
+	grant: &GrantedPlan,
+	free: &str,
+) -> Option<Element> {
 	let ends = grant.expires_at.as_ref()?;
 	let what = if grant.trial { "trial" } else { "grant" };
 	let sold = subscription.sold.contains(&grant.plan)
@@ -588,7 +596,7 @@ fn grant_ends(subscription: &SubscriptionSummary, grant: &GrantedPlan) -> Option
 			.iter()
 			.any(|offer| offer.plan == grant.plan);
 	let ends = format!(
-		"When the {what} ends on {}, the organisation goes back to the plan everyone starts on.",
+		"When the {what} ends on {}, the organisation goes back to {free}.",
 		date(ends)
 	);
 	let sentence = if sold {
@@ -612,7 +620,8 @@ fn granted(grant: &GrantedPlan, pays: bool) -> Element {
 		|ends| format!("Until {}", date(ends)),
 	);
 	let mut well = View()
-		.class("flex-col gap-1.5 rounded-lg bg-[var(--cloud-sunken)] p-3 w-full")
+		.class(style::WELL)
+		.class("flex-col gap-1.5 w-full")
 		.role(Role::Group)
 		.accessibility_label("Granted plan")
 		.test_id("billing-grant")
@@ -623,7 +632,7 @@ fn granted(grant: &GrantedPlan, pays: bool) -> Element {
 				.child(Text(name.clone()).class(style::BODY))
 				.children(grant.trial.then(|| {
 					Stamp {
-						words: "TRIAL".to_owned(),
+						words: "Trial".to_owned(),
 						label: "Trial".to_owned(),
 						tone: Tone::Info,
 						seed: grant.plan.clone(),
@@ -1158,7 +1167,7 @@ fn plan_line(subscription: &SubscriptionSummary, plans: Option<&PlanList>) -> St
 
 /// What the subscription's status means for the organisation, when it isn't
 /// simply running.
-fn standing(subscription: &SubscriptionSummary) -> Option<(Tone, String)> {
+fn standing(subscription: &SubscriptionSummary, free: &str) -> Option<(Tone, String)> {
 	let ends = subscription.period_end.as_ref().map(date);
 	match subscription.status? {
 		SubscriptionStatus::Active | SubscriptionStatus::Trialing
@@ -1198,8 +1207,7 @@ fn standing(subscription: &SubscriptionSummary) -> Option<(Tone, String)> {
 		| SubscriptionStatus::Unpaid
 		| SubscriptionStatus::Paused => Some((
 			Tone::Info,
-			"The subscription is over; the organisation is on the plan everyone starts on"
-				.to_owned(),
+			format!("The subscription is over; the organisation is on {free}"),
 		)),
 		SubscriptionStatus::Unknown => Some((
 			Tone::Warn,

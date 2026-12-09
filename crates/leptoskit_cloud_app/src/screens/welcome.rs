@@ -104,6 +104,7 @@ pub fn page(navigation: &Navigation) -> Element {
 					.data()
 					.and_then(|subscription| subscription.grant)
 					.as_ref(),
+				None,
 			),
 			organization: organization.slug,
 		},
@@ -126,11 +127,13 @@ pub fn view(console: &Console, state: &WelcomeSheet) -> Element {
 				style::BODY,
 			))
 			// The address is the username the account was given; it can be
-			// changed before anything depends on it.
+			// changed before anything depends on it. Its 44px target reaches
+			// into the space around it, so the link sits with the greeting
+			// it acts on.
 			.child(focus_ring(
 				console.focus,
 				"welcome-username",
-				link_button(Kind::Quiet, "Change your username →", "/account"),
+				link_button(Kind::Quiet, "Change your username →", "/account").class("-my-2"),
 			)),
 		// The plan in its own well, so the greeting and what the plan
 		// includes read as two things.
@@ -183,7 +186,7 @@ mod tests {
 
 	#[test]
 	fn the_plan_is_named_without_terms_the_cloud_has_not_given() {
-		let terms = plan_terms(None, "hobby", None);
+		let terms = plan_terms(None, "hobby", None, None);
 		assert_eq!(terms.lead, "You're on Hobby.");
 		assert_eq!(terms.included, None);
 		assert!(terms.unpaid);
@@ -204,7 +207,7 @@ mod tests {
 			"prices": []
 		}))
 		.unwrap_or_else(|error| panic!("plans: {error}"));
-		let hobby = plan_terms(Some(&plans), "hobby", None);
+		let hobby = plan_terms(Some(&plans), "hobby", None, None);
 		assert_eq!(hobby.included.as_deref(), Some("$5.00"));
 		let grant = GrantedPlan {
 			plan: "pro".to_owned(),
@@ -212,11 +215,11 @@ mod tests {
 			trial: true,
 			unbilled: true,
 		};
-		let trial = plan_terms(Some(&plans), "pro", Some(&grant));
+		let trial = plan_terms(Some(&plans), "pro", Some(&grant), None);
 		assert_eq!(trial.lead, "You're on a Pro trial, then Hobby.");
 		assert!(trial.unpaid);
-		let pro = plan_terms(Some(&plans), "pro", None);
-		assert_eq!(pro.lead, "You're on Pro.");
+		let pro = plan_terms(Some(&plans), "pro", None, Some("Acme"));
+		assert_eq!(pro.lead, "Acme is on Pro.");
 		assert!(!pro.unpaid);
 	}
 }

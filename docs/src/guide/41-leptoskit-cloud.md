@@ -94,7 +94,7 @@ Every `lk cloud` subcommand accepts `--json`, `--org <slug>`, `--project <slug>`
 | `lk cloud var list \| set <NAME> <VALUE> \| unset <NAME>`                                                     | Manages non-secret environment variables                                                                                                                                            |
 | `lk cloud secret list \| set <NAME> [--from-env <VAR>] \| unset <NAME>`                                       | Stores envelope-encrypted secrets (reads from stdin or `--from-env`, never command-line arguments)                                                                                  |
 | `lk cloud domain list \| add <host> \| verify <host> \| remove <host> --confirm <host>`                       | Attaches and verifies custom HTTPS domains                                                                                                                                          |
-| `lk cloud env list \| create <name> \| update <name> \| wake [name] \| delete <name> --confirm <name>`        | Creates staging/preview environments, wakes hibernated environments, and adjusts live size, replicas, or sleep                                                                      |
+| `lk cloud env list \| create <name> \| update <name> \| wake [name] \| delete <name> --confirm <name>`        | Creates staging/preview environments, wakes hibernated environments, and adjusts live size, instances, or sleep                                                                      |
 | `lk cloud deployments` / `lk cloud rollback <number>`                                                         | Lists release history and rolls back to an earlier live image                                                                                                                       |
 | `lk cloud db show \| backups \| backup \| restore <id> --confirm <project>/<env>`                             | Inspects the managed Postgres instance, takes backups, and restores saved snapshots                                                                                                 |
 | `lk cloud notifications`                                                                                      | Shows whether the shared notifications service serves the environment, and its push providers                                                                                       |
@@ -201,7 +201,7 @@ max_size_gb = 20
 
 [cloud.environments.production]
 size = "s" # "xs", "s", "m", "l", or "xl"
-min = 1 # minimum replicas (0 with sleep = "when-idle")
+min = 1 # minimum instances (0 with sleep = "when-idle")
 max = 3 # horizontal autoscaling ceiling (up to 20)
 sleep = "never" # "never" or "when-idle"
 
@@ -305,7 +305,7 @@ lk cloud env wake staging
 
 - **Shared (`shared`) vs. dedicated (`s`, `m`, `l`) Postgres:** `size = "shared"` creates an isolated database and credentials on the cluster's shared Postgres server with connection pooling and disk quota guardrails. Larger sizes (`s`, `m`, `l`) provision a dedicated CloudNativePG cluster and PgBouncer pooler inside the environment's namespace on clusters that advertise dedicated database support.
 - For shared Postgres, `lk cloud db backup` streams a custom-format dump to the worker’s configured local directory or S3-compatible bucket. Restore checks its ownership and checksum, saves the current database, then swaps in the restored copy. Request backups explicitly. The `daily` setting does not schedule a job.
-- With `sleep = "when-idle"` and `min = 0`, application replicas can scale to zero. If the operator enables idle hibernation, the cluster removes an idle environment’s namespace. An external shared Postgres database survives. Keep idle hibernation disabled for applications with in-namespace CloudNativePG databases or SQLite volumes. Run `lk cloud env wake [name]` to queue a resume release.
+- With `sleep = "when-idle"` and `min = 0`, application instances can scale to zero. If the operator enables idle hibernation, the cluster removes an idle environment’s namespace. An external shared Postgres database survives. Keep idle hibernation disabled for applications with in-namespace CloudNativePG databases or SQLite volumes. Run `lk cloud env wake [name]` to queue a resume release.
 
 Database hosting and hibernation live on the server side and apply equally to web, iOS, Android, macOS, Windows, Linux, the terminal, HarmonyOS (experimental), and Wear OS / watchOS (experimental) clients talking to that environment.
 

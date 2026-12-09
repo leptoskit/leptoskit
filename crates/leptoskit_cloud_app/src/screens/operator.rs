@@ -653,11 +653,11 @@ pub fn invite_spent(
 	now: Timestamp,
 ) -> Option<(&'static str, &'static str)> {
 	if invite.revoked_at.is_some() {
-		Some(("REVOKED", "Revoked"))
+		Some(("Revoked", "Revoked"))
 	} else if invite.expires_at.is_some_and(|ends| ends <= now) {
-		Some(("EXPIRED", "Expired"))
+		Some(("Expired", "Expired"))
 	} else if invite.uses >= invite.max_uses {
-		Some(("USED UP", "Used up"))
+		Some(("Used up", "Used up"))
 	} else {
 		None
 	}
@@ -1464,7 +1464,7 @@ fn grant_form(console: &Console, catalogue: &Catalogue) -> Element {
 		chosen: form.plan.clone(),
 		none: None,
 		days: form.days.clone(),
-		days_label: "Days it lasts (optional)".to_owned(),
+		days_label: "Days the plan lasts (optional)".to_owned(),
 		days_problem: about(problem.as_ref(), "plan-days").map(str::to_owned),
 		problem: about(problem.as_ref(), "plan").map(str::to_owned),
 		note: None,
@@ -1624,11 +1624,14 @@ fn grant_row(
 			}
 		};
 
+		let consequence = format!(
+			"They go back to the plan a subscription pays for, or to {}.",
+			crate::data::free_plan(state.plans.data().as_ref())
+		);
 		let question = RowQuestion {
 			id: &format!("operator-grant-revoke-{organization}"),
 			asked: format!("Take away {organization}'s {plan} plan?"),
-			consequence: "They go back to the plan a subscription pays for, or to the plan \
-			              everyone starts on.",
+			consequence: &consequence,
 			answer: "Take it away",
 			busy_answer: "Taking it away…",
 			busy,
@@ -1669,7 +1672,7 @@ fn grant_row(
 					.children(
 						grant
 							.trial
-							.then(|| line_stamp("TRIAL", "Trial", &grant.id.to_string())),
+							.then(|| line_stamp("Trial", "Trial", &grant.id.to_string())),
 					),
 			)
 			.child(Text(details).class(style::MUTED))

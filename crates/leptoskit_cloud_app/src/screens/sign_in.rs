@@ -246,7 +246,7 @@ pub fn outcome_problem(outcome: &ProviderOutcome, provider: &str) -> Option<Stri
 			let why = match code.as_str() {
 				"cancelled" | "access_denied" => "the request was cancelled".to_owned(),
 				"provider" => format!("{name} couldn't be reached"),
-				other => format!("it answered `{other}`"),
+				other => format!("it answered “{other}”"),
 			};
 			Some(format!(
 				"{name} didn't sign you in: {why}. Try again, or use another way."
@@ -1118,12 +1118,18 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 	// a new name every second; the time left is beside it, to see, and a
 	// press does nothing yet.
 	let waiting = state.resend_in > 0;
+	let left = state.resend_in;
+	let wait_note = flow.wait_note;
 	let resend_button = plain_button(
 		Kind::Quiet,
 		"Send another code",
 		(state.waiting == EmailWait::Sending).then_some("Sending…"),
 		move || {
-			if !waiting {
+			if waiting {
+				// A press during the wait says how long is left, once.
+				wait_note.set(Some(format!("You can send another in {}.", clock(left))));
+			} else {
+				wait_note.set(None);
 				resend();
 			}
 		},
@@ -1197,10 +1203,12 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 	}
 
 	// There before it speaks, so it's announced when it does.
-	lines.push(notice(if state.resent && state.resend_in > 0 {
-		format!("We sent another code to {}.", state.to)
-	} else {
-		String::new()
+	lines.push(notice(match flow.wait_note.get().filter(|_| state.resend_in > 0) {
+		Some(note) => note,
+		None if state.resent && state.resend_in > 0 => {
+			format!("We sent another code to {}.", state.to)
+		}
+		None => String::new(),
 	}));
 
 	lines.push(

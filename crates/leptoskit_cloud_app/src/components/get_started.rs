@@ -3,6 +3,7 @@
 //! show it, so the steps read the same wherever someone starts, and each
 //! command is written once.
 
+use leptoskit::native::Role;
 use leptoskit::prelude::*;
 
 use super::CommandBlock;
@@ -44,6 +45,7 @@ impl GetStarted {
 			.child(link("Install it ↗", crate::INSTALL_URL).class("-my-2.5"));
 		let make = View()
 			.class("flex-col gap-2 w-full")
+			.role(Role::ListItem)
 			.test_id("get-started-make")
 			.child(step_title(self.level, 1, "Make an app", title))
 			.child(Text("Skip this if you have one.").class(style::SECONDARY))
@@ -55,6 +57,7 @@ impl GetStarted {
 			);
 		let launch = View()
 			.class("flex-col gap-2 w-full")
+			.role(Role::ListItem)
 			.test_id("get-started-launch")
 			.child(step_title(self.level, 2, "Launch it", title))
 			.child(
@@ -84,8 +87,15 @@ impl GetStarted {
 			.class("flex-col gap-6 w-full")
 			.test_id("get-started")
 			.child(tool)
-			.child(make)
-			.child(launch)
+			// A list, so the steps' order is heard as their numbers show it.
+			.child(
+				View()
+					.class("flex-col gap-6 w-full")
+					.role(Role::List)
+					.accessibility_label("Steps")
+					.child(make)
+					.child(launch),
+			)
 	}
 }
 

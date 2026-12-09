@@ -350,7 +350,7 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 		let current = in_project.is_none() && matches!(chrome.route, Route::Org(_));
 		let mut crumb = Pressable(format!("{}: projects", org.name))
 			.href(home.clone())
-			.class("min-h-11 min-w-0 flex-row items-center cursor-pointer shrink active:opacity-70")
+			.class("min-h-11 min-w-0 px-1.5 -mx-1.5 flex-row items-center cursor-pointer shrink active:opacity-70")
 			.class(if in_environment {
 				"hidden sm:flex"
 			} else {
@@ -361,6 +361,9 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 					.class(style::CARD_TITLE)
 					.class("truncate"),
 				current,
+				// Billing and Settings are tabs of their own on a phone:
+				// the organisation beside them isn't the way back.
+				!matches!(chrome.route, Route::OrgBilling(_) | Route::OrgSettings(_)),
 			));
 
 		if current {
@@ -380,7 +383,7 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 			};
 			let mut link = Pressable(format!("{name}: overview"))
 				.href(format!("/{org}/{project}"))
-				.class("min-h-11 min-w-0 flex-row items-center cursor-pointer shrink active:opacity-70")
+				.class("min-h-11 min-w-0 px-1.5 -mx-1.5 flex-row items-center cursor-pointer shrink active:opacity-70")
 				.class(if in_environment {
 					"flex"
 				} else {
@@ -389,6 +392,7 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 				.child(crumb_words(
 					Text(name).class(style::CARD_TITLE).class("truncate"),
 					!in_environment,
+					true,
 				));
 
 			if !in_environment {
@@ -430,6 +434,7 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 	View()
 		.class(style::TOP_BAR)
 		.role(Role::Banner)
+		.test_id("top-bar")
 		.child(
 			Pressable("LeptosKit Cloud: your projects")
 				.href(home)
@@ -441,13 +446,27 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 			// A trail only when there's one: an empty landmark is noise.
 			let trail = View().class("flex-1 min-w-0 flex-row items-center gap-1 sm:gap-2");
 			if let Some(page) = own_page {
-				// The page's own heading says it on a phone.
-				trail.child(
-					Text(page)
-						.class(style::CARD_TITLE)
-						.class("truncate hidden sm:flex")
-						.aria_hidden(true),
-				)
+				// The page's own heading says it on a phone, where the bar
+				// leads up instead: Operator and Your organisations are
+				// listed on the account page, which the Account tab opens.
+				let up = matches!(chrome.route, Route::Operator | Route::Organizations).then(|| {
+					Pressable("Your account")
+						.href("/account")
+						.class("min-h-11 min-w-0 px-1.5 -mx-1.5 flex sm:hidden flex-row items-center cursor-pointer shrink active:opacity-70")
+						.child(crumb_words(
+							Text("Account").class(style::CARD_TITLE).class("truncate"),
+							false,
+							true,
+						))
+				});
+				trail
+					.child(
+						Text(page)
+							.class(style::CARD_TITLE)
+							.class("truncate hidden sm:flex")
+							.aria_hidden(true),
+					)
+					.children(up)
 			} else if crumb.is_some() || !project.is_empty() {
 				trail
 					.role(Role::Navigation)
@@ -864,6 +883,7 @@ fn tab_bar(chrome: &Chrome) -> Element {
 		.class(style::TAB_BAR)
 		.role(Role::Navigation)
 		.accessibility_label("Sections")
+		.test_id("tab-bar")
 		.child(tab("Projects", "Projects", ICON_APPS, &apps, on_apps))
 		.children(organization.map(|org| {
 			tab(
@@ -917,13 +937,13 @@ fn tab(label: &str, name: &str, path: &str, href: &str, current: Option<Current>
 
 /// A crumb's words, with a faint line under them at rest when they lead
 /// somewhere else, as a link's do; none under the page you're on.
-fn crumb_words(words: Element, current: bool) -> Element {
+fn crumb_words(words: Element, current: bool, up: bool) -> Element {
 	let words = View()
 		.class("min-w-0 flex-col gap-0.5")
 		.child(words)
 		.children((!current).then(|| View().class(style::CRUMB_LINE).aria_hidden(true)));
 
-	if current {
+	if current || !up {
 		return words;
 	}
 

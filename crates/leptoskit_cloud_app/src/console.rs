@@ -258,6 +258,9 @@ pub struct SignInFlow {
 	pub code_problem: RwSignal<Option<String>>,
 	/// Seconds until another code can be sent.
 	pub resend_in: RwSignal<u32>,
+	/// What a press of "Send another code" during the wait said: how long
+	/// is left, as it was then.
+	pub wait_note: RwSignal<Option<String>>,
 	/// The provider being opened, by ID.
 	pub opening: RwSignal<Option<String>>,
 	/// Emailing a code.
@@ -450,7 +453,7 @@ pub struct BillingState {
 
 impl BillingState {
 	/// The billing page's reads, asked on `/<org>/settings/billing` only,
-	/// in this order. Welcome asks for the person's own organisation's
+	/// in this order. Welcome and an organisation's page ask for the
 	/// subscription too, once the page is live, to say when a trial ends.
 	fn new(
 		navigation: &Navigation,
@@ -472,9 +475,23 @@ impl BillingState {
 					let organization = organization.clone();
 					let navigation = navigation.clone();
 					move || {
+						// The first-run pages say when a trial ends: Welcome for
+						// the person's own organisation, and an organisation's
+						// page for someone who may see its bill.
 						let organization = match navigation.current() {
 							Route::Welcome if mounted.get() => whoami.with_data(|me| {
 								first_organization(me).map(|organization| organization.slug.clone())
+							})?,
+							Route::Org(route) if mounted.get() => whoami.with_data(|me| {
+								me.organizations
+									.iter()
+									.find(|organization| {
+										organization.slug == route.org
+											&& organization.role.allows(
+												Permission::ViewBilling,
+											)
+									})
+									.map(|organization| organization.slug.clone())
 							})?,
 							_ => organization(),
 						};
@@ -926,6 +943,7 @@ impl SignInFlow {
 			problem: RwSignal::new(None),
 			code_problem: RwSignal::new(None),
 			resend_in: RwSignal::new(0),
+			wait_note: RwSignal::new(None),
 			opening: RwSignal::new(None),
 			send: use_mutation(leptoskit::auth::client::send_code()),
 			verify: use_mutation(leptoskit::auth::client::verify_code()),

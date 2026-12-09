@@ -277,15 +277,15 @@ fn editor(console: &Console, current: &str, form: &UsernameForm) -> Element {
 	let host = console.host();
 	let consequences = if form.typed.is_empty() || form.typed == current {
 		format!(
-			"Your username is your console address, {host}/{current}, and what --org and \
-			 [cloud].organization take. Environments you've deployed keep their addresses."
+			"Your username is your console address, `{host}/{current}`, and what `--org` and \
+			 `[cloud].organization` take. Environments you've deployed keep their addresses."
 		)
 	} else {
 		let typed = &form.typed;
 		format!(
-			"Your console address becomes {host}/{typed}, and commands take --org {typed}; update \
-			 [cloud].organization in any project that names {current}. Environments you've \
-			 deployed keep their addresses. Anyone may take {current} once it's free."
+			"Your console address becomes `{host}/{typed}`, and commands take `--org {typed}`; \
+			 update `[cloud].organization` in any project that names `{current}`. Environments \
+			 you've deployed keep their addresses. Anyone may take `{current}` once it's free."
 		)
 	};
 
@@ -303,7 +303,7 @@ fn editor(console: &Console, current: &str, form: &UsernameForm) -> Element {
 		"Username",
 		input,
 		form.problem.as_deref(),
-		Text(consequences).class(style::MUTED),
+		crate::components::prose(&consequences, style::MUTED),
 	);
 
 	field_with_buttons(

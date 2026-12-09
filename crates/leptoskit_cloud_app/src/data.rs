@@ -64,13 +64,16 @@ pub const NO_CHARGE: &str = "Nothing here charges you until you choose a paid pl
 
 /// The terms of the plan `slug`, from the catalogue's `plans` when the
 /// console has them, and the organisation's `grant` when it knows it: a
-/// trial says when it ends and what comes after.
+/// trial says when it ends and what comes after. `holder` is a team
+/// organisation's name, which holds the plan; a personal one's is "you".
 #[must_use]
 pub fn plan_terms(
 	plans: Option<&leptoskit_cloud::billing::PlanList>,
 	slug: &str,
 	grant: Option<&leptoskit_cloud::billing::GrantedPlan>,
+	holder: Option<&str>,
 ) -> PlanTerms {
+	let on = holder.map_or_else(|| "You're on".to_owned(), |name| format!("{name} is on"));
 	let plan = plans.and_then(|plans| plans.plans.iter().find(|plan| plan.id == slug));
 	let name = plan.map_or_else(|| plan_name(slug), |plan| plan.name.clone());
 	let until = |grant: &leptoskit_cloud::billing::GrantedPlan| {
@@ -83,9 +86,9 @@ pub fn plan_terms(
 		let free = plans.and_then(|plans| plans.plans.iter().find(|plan| plan.monthly == Some(0)));
 		let lead = if grant.trial {
 			let then = free.map_or_else(String::new, |free| format!(", then {}", free.name));
-			format!("You're on a {name} trial{}{then}.", until(grant))
+			format!("{on} a {name} trial{}{then}.", until(grant))
 		} else {
-			format!("You're on {name}{}, given by this cloud's operators.", until(grant))
+			format!("{on} {name}{}, given by this cloud's operators.", until(grant))
 		};
 		return PlanTerms {
 			lead,
@@ -94,7 +97,7 @@ pub fn plan_terms(
 		};
 	}
 
-	let lead = format!("You're on {name}.");
+	let lead = format!("{on} {name}.");
 	match plan {
 		Some(plan) if plan.monthly == Some(0) => PlanTerms {
 			lead,
@@ -117,6 +120,15 @@ pub fn plan_terms(
 			unpaid: true,
 		},
 	}
+}
+
+/// The free plan everyone falls back to, by name, from the catalogue's
+/// `plans`: "Hobby", or "the free plan" when the console can't say.
+#[must_use]
+pub fn free_plan(plans: Option<&leptoskit_cloud::billing::PlanList>) -> String {
+	plans
+		.and_then(|plans| plans.plans.iter().find(|plan| plan.monthly == Some(0)))
+		.map_or_else(|| "the free plan".to_owned(), |plan| plan.name.clone())
 }
 
 /// A plan's slug as a name: `hobby` is "Hobby".

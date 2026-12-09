@@ -243,7 +243,9 @@ const BEYOND_LATIN: &str = "U+0000-001F,U+007F-009F,U+00A1-00B6,U+00B8-2012,U+20
 ///   control is clipped to its corners (leptoskit's `rounded-*` adds a
 ///   `clip-path`), which would cut the ring away: focused, it isn't, and
 ///   nor is the command well around a focused Copy, whose 44px target
-///   reaches past the well's line.
+///   reaches past the well's line. Below 768px the top bar and the tab bar
+///   hold their targets edge to edge, so there the ring is drawn inside
+///   the control, where the screen's edge can't cut it.
 /// - **Height.** A full-height frame is the dynamic viewport where the
 ///   browser knows it, so a phone's toolbars don't hide the tab bar.
 /// - **Placeholders** are quiet ink, at 4.5:1 on a sunken field.
@@ -261,7 +263,8 @@ pub fn document_css() -> String {
 		 2.5px dashed var(--cloud-focus);outline-offset:3px}}[data-testid=rail-filter]:focus-within{{outline:2.5px \
 		 dashed var(--cloud-focus);outline-offset:3px;clip-path:none!important}}[data-testid=rail-filter] \
 		 :focus-visible{{outline:none}}:is([data-testid=command-line],[data-testid=command-block],[data-testid=\
-		 underside-command]):has(:focus-visible){{clip-path:none!important}}@supports \
+		 underside-command]):has(:focus-visible){{clip-path:none!important}}@media (max-width:767px){{\
+		 :is([data-testid=top-bar],[data-testid=tab-bar]) :focus-visible{{outline-offset:-4px}}}}@supports \
 		 (height:100dvh){{.h-screen{{height:100dvh!important}}.min-h-screen{{min-height:100dvh!\
 		 important}}}}::placeholder{{color:var(--cloud-ink-3);opacity:1}}@media \
 		 (forced-colors:active){{:focus-visible{{outline-color:Highlight}}[aria-current]:not(\
@@ -283,13 +286,13 @@ const CHOSEN: &str = "[data-testid=account] [aria-pressed=true],[data-testid=org
                       gs] [aria-pressed=true]{box-shadow:inset 0 0 0 1px var(--cloud-ink)}";
 
 /// Lines break as a person would set them: no word left alone on a
-/// paragraph's last line, and headings in even lines. Capitals labels are
-/// written in sentence case and set in capitals here, so a screen reader
-/// reads words rather than spelling them out. A sentence with code
-/// in it (`components::prose`) sets its parts on one baseline, which the
-/// class compiler has no class for. Capitals labels are
-/// spaced at the shared language's 0.08em (the class compiler has no
-/// arbitrary tracking, so `tracking-widest` is set to it here).
+/// paragraph's last line, and headings in even lines. A sentence with code
+/// in it (`components::prose`) sets its words and chips on one baseline,
+/// which the class compiler has no class for. Capitals labels are written
+/// in sentence case and set in capitals here, so a screen reader reads
+/// words rather than spelling them out, and spaced at the shared
+/// language's 0.08em (the class compiler has no arbitrary tracking, so
+/// `tracking-widest` is set to it here).
 /// Identifiers in the drop-in's organisation form are set in mono, as the
 /// console's own are. Asked for more contrast, the drawn faces give way to
 /// the system's, as everywhere in the shared language.
@@ -423,7 +426,7 @@ pub const CARD_TITLE: &str = "text-lg leading-[1.3] text-[var(--cloud-ink)]";
 pub const STEP_TITLE: &str = "text-[15px] leading-[1.3] text-[var(--cloud-ink)]";
 /// A step's number, in the mono face in a small ring, before its title.
 pub const STEP_NUMBER: &str = "h-6 w-6 shrink-0 flex-row items-center justify-center \
-                               rounded-full border border-[var(--cloud-line)]";
+                               rounded-full border border-[var(--cloud-control-line)]";
 /// The figure in [`STEP_NUMBER`].
 pub const STEP_FIGURE: &str =
 	"font-[var(--cloud-font-mono)] text-[12px] leading-none text-[var(--cloud-ink-2)]";
@@ -482,15 +485,18 @@ pub const COPY_BUTTON: &str = "min-h-11 flex-row items-center gap-1.5 rounded-lg
                                text-[var(--cloud-ink)] cursor-pointer \
                                hover:bg-[var(--cloud-surface)] active:bg-[var(--cloud-surface)]";
 /// One command in a line of prose: the paper tint, its words, and a small
-/// Copy at the end, or under them at the right when the command takes the
-/// whole line, so its words never wrap to make room for it. The row gap
-/// clears Copy's 44px target, which reaches past its line.
-pub const COMMAND_LINE: &str = "w-full flex-row flex-wrap items-start gap-x-2 gap-y-3 rounded-lg \
-                                bg-[var(--cloud-sunken)] pl-3 pr-1 py-1.5";
+/// Copy at the top of a column of its own at the end. On a phone, Copy goes
+/// under the words at the right when the command takes the whole line, so
+/// its words never wrap to make room for it. The row gap clears Copy's 44px
+/// target, which reaches past its line.
+pub const COMMAND_LINE: &str = "w-full flex-row flex-wrap md:flex-nowrap items-start gap-x-2 \
+                                gap-y-3 rounded-lg bg-[var(--cloud-sunken)] pl-3 pr-2 md:pr-1 \
+                                py-1.5";
 /// [`COMMAND_LINE`] on the back of a card: the well in the ink.
-pub const UNDERSIDE_COMMAND_LINE: &str = "w-full flex-row flex-wrap items-start gap-x-2 gap-y-3 \
-                                          rounded-lg border border-[var(--cloud-underside-line)] \
-                                          bg-[var(--cloud-underside-well)] pl-3 pr-1 py-1.5";
+pub const UNDERSIDE_COMMAND_LINE: &str = "w-full flex-row flex-wrap md:flex-nowrap items-start \
+                                          gap-x-2 gap-y-3 rounded-lg border \
+                                          border-[var(--cloud-underside-line)] \
+                                          bg-[var(--cloud-underside-well)] pl-3 pr-2 md:pr-1 py-1.5";
 /// A command's `$` and words inside [`COMMAND_LINE`]: as wide as the
 /// command, and no wider than the line.
 pub const COMMAND_WORDS: &str = "flex-row gap-2 grow shrink min-w-0";
@@ -563,6 +569,9 @@ pub const UNDERSIDE_CODE: &str =
 pub const CODE_BLOCK: &str = "relative flex-col rounded-lg border \
                               border-[var(--cloud-underside-line)] \
                               bg-[var(--cloud-underside-well)] py-2.5";
+/// A sunken well on paper or a card, for a group that reads apart from
+/// what's around it: a plan's terms, a granted plan.
+pub const WELL: &str = "rounded-lg bg-[var(--cloud-sunken)] p-3 md:p-4";
 /// A code block on paper.
 pub const CODE_BLOCK_PAPER: &str = "relative flex-col rounded-lg bg-[var(--cloud-sunken)] py-2.5";
 

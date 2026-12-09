@@ -146,26 +146,50 @@ pub fn shown_title(console: &Console, route: &Route) -> String {
 		return "Sign in · LeptosKit Cloud".to_owned();
 	}
 
-	// An organisation's pages name it as the page does: by its name.
-	let named = crate::shell::organization_slug(route).and_then(|slug| match console.me() {
+	// Organisations and projects are named as their pages name them, by
+	// their names; an environment's name is its slug.
+	let organization = |slug: &str| match console.me() {
 		Load::Ready(me) => me
 			.organizations
 			.iter()
 			.find(|organization| organization.slug == slug)
-			.map(|organization| (slug.to_owned(), organization.name.clone())),
-		_ => None,
-	});
-	let title = page_title(route);
-	match named {
-		Some((slug, name)) if matches!(
-			route,
-			Route::Org(_) | Route::OrgNew(_) | Route::OrgBilling(_) | Route::OrgSettings(_)
-		) =>
-		{
-			title.replacen(&format!(" · {slug} · "), &format!(" · {name} · "), 1)
+			.map_or_else(|| slug.to_owned(), |organization| organization.name.clone()),
+		_ => slug.to_owned(),
+	};
+	let project = |slug: &str| {
+		console
+			.projects
+			.data()
+			.and_then(|projects| {
+				projects
+					.into_iter()
+					.find(|project| project.slug == slug)
+					.map(|project| project.name)
+			})
+			.unwrap_or_else(|| slug.to_owned())
+	};
+	let page = match route {
+		Route::Org(route) => format!("Projects · {}", organization(&route.org)),
+		Route::OrgNew(route) => format!("New project · {}", organization(&route.org)),
+		Route::OrgBilling(route) => format!("Billing · {}", organization(&route.org)),
+		Route::OrgSettings(route) => {
+			format!("Organisation settings · {}", organization(&route.org))
 		}
-		_ => title,
-	}
+		Route::OrgProject(route) => {
+			format!("{} · {}", project(&route.project), organization(&route.org))
+		}
+		Route::OrgProjectEnv(route) => format!("{} · {}", route.env, project(&route.project)),
+		Route::EnvUsers(route) => format!("App users · {} {}", project(&route.project), route.env),
+		Route::EnvUser(route) => format!("App user · {} {}", project(&route.project), route.env),
+		Route::EnvOrganizations(route) => {
+			format!("App organisations · {} {}", project(&route.project), route.env)
+		}
+		Route::EnvOrganization(route) => {
+			format!("App organisation · {} {}", project(&route.project), route.env)
+		}
+		_ => return page_title(route),
+	};
+	format!("{page} · LeptosKit Cloud")
 }
 
 /// Installs the console's `QueryClient`, `Navigation`, and `Console` once on

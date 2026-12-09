@@ -36,7 +36,8 @@ pub enum StampSize {
 /// rest.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stamp {
-	/// The words, in capitals: `APPROVED 14:01`.
+	/// The words, in sentence case: the stamp sets them in capitals
+	/// (`style::document_css`), such as `Approved`.
 	pub words: String,
 	/// What a screen reader says, in sentence case: "Approved at 14:01".
 	pub label: String,

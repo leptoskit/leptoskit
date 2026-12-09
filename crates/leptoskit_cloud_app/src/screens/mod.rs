@@ -242,12 +242,22 @@ pub fn desk_message(heading: &str, sentence: &str, next: Option<(&str, &str)>) -
 	)
 }
 
-/// The sheet's masthead: the mark and the product's name.
+/// The sheet's masthead: the mark, the product's name and the appearance
+/// switch.
 pub fn masthead() -> Element {
+	// The appearance switch on every sheet, as in the shell's bar: its
+	// 44px target reaches past the row rather than making it taller.
+	let appearance = use_context::<Console>().map(|console| {
+		View()
+			.class("-my-2 -mr-2")
+			.child(crate::components::theme_toggle(&console))
+	});
+
 	View()
-		.class("flex-row items-center gap-2")
+		.class("flex-row items-center gap-2 w-full")
 		.child(mark(28.0))
-		.child(Text("LeptosKit Cloud").class(style::WORDMARK))
+		.child(Text("LeptosKit Cloud").class(style::WORDMARK).class("grow"))
+		.children(appearance)
 }
 
 /// Signed out on a page that needs someone signed in: the page stays, and a
@@ -413,11 +423,14 @@ fn terminal_row(row: TerminalRow, copied: RwSignal<Option<String>>) -> Element {
 		// The words are plain ink, even where they can't be undone: the
 		// group's label and its ✕ say that, and the sentence stays readable.
 		.child(crate::components::prose(&row.what, style::LABEL))
-		.children(
-			row.commands
-				.into_iter()
-				.map(move |command| crate::components::CommandLine { command }.build(copied)),
-		)
+		// Apart enough that one Copy's 44px target never meets the next's.
+		.children((!row.commands.is_empty()).then(|| {
+			View().class("flex-col gap-3").children(
+				row.commands
+					.into_iter()
+					.map(move |command| crate::components::CommandLine { command }.build(copied)),
+			)
+		}))
 		.children(row.link.map(|(label, href)| link(label, href)))
 }
 

@@ -484,7 +484,7 @@ fn in_the_terminal(console: &Console, environment: &EnvironmentSummary, shipped:
 		rows.push(TerminalRow::danger(
 			format!(
 				"Delete {name} with its database, files and addresses; production and the other \
-				 environments stay. Type its name `{name}` in place of `<environment>`",
+				 environments stay. Type its name `{name}` in place of `<environment>`.",
 				name = environment.name
 			),
 			vec![super::command_here(
@@ -501,8 +501,8 @@ fn in_the_terminal(console: &Console, environment: &EnvironmentSummary, shipped:
 	super::terminal_card(
 		&console,
 		"environment-terminal",
-		"Run link and deploy in your app's folder; the rest work from anywhere. Variables, \
-		 secrets and domains take effect at the next deployment.",
+		"These work from any folder. Variables, secrets and domains take effect at the next \
+		 deployment.",
 		rows,
 	)
 }
@@ -701,7 +701,14 @@ fn scale_facts(environment: &EnvironmentSummary) -> Vec<Element> {
 	};
 	let mut lines: Vec<Element> = processes
 		.map(|(name, process)| {
-			let replicas = super::project::instances(process.min, process.max);
+			// The label says what they are; the value is how many.
+			let replicas = if process.min == 0 {
+				format!("up to {}", process.max)
+			} else if process.min == process.max {
+				process.max.to_string()
+			} else {
+				format!("{}–{}", process.min, process.max)
+			};
 			let idle = match process.sleep {
 				Sleep::Never => "Stays on",
 				Sleep::WhenIdle => "Sleeps",
@@ -733,7 +740,7 @@ fn scale_facts(environment: &EnvironmentSummary) -> Vec<Element> {
 	if environment.scale_differs {
 		lines.push(status_word(
 			Tone::Warn,
-			"Changed here since the last deployment's leptoskit.toml",
+			"Changed here since the last deployment",
 		));
 	}
 
