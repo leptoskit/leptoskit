@@ -48,6 +48,10 @@ pub const TOKENS: &[Token] = &[
 	token("sun", "#ffcc4d", "#f2c14e"),
 	token("mint", "#3fb3a4", "#5cc8b8"),
 	token("mint-text", "#1d7468", "#5cc8b8"),
+	// The docs' code colours: text (strings) and types, as `--sk-tok-s`
+	// and `--sk-tok-t`, so a string never reads as a failure's red.
+	token("tok-s", "#35634b", "#9fd1a8"),
+	token("tok-t", "#315c83", "#9cc1ea"),
 	token("lilac", "#9c7bd4", "#b89ce6"),
 	token("sky", "#4e8fda", "#79aef0"),
 	token("pink", "#e57aa0", "#f09bbb"),

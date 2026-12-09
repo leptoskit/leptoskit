@@ -651,9 +651,11 @@ fn the_keys_sheet_lists_every_key() {
 	tester.tap(&Finder::label("Keyboard keys")).unwrap();
 	assert!(store::peek(|model| model.keys_open));
 	let mut tester = self::tester();
+	// Each key is read as words, then what it does.
 	tester
-		.find(&Finder::label("Ctrl ]: The view after"))
+		.find(&Finder::text("Control plus right bracket: "))
 		.unwrap();
+	tester.find(&Finder::text("The view after")).unwrap();
 	tester.tap(&Finder::text("Close")).unwrap();
 	assert!(!store::peek(|model| model.keys_open));
 }
@@ -813,7 +815,8 @@ fn the_panel_layout_lists_sessions_as_chips() {
 		))
 		.unwrap();
 	assert!(tester.find(&Finder::text("SESSIONS")).is_err());
-	tester.tap(&Finder::text("commonplace · web")).unwrap();
+	// One app's sessions: the chips name the platform alone.
+	tester.tap(&Finder::text("web")).unwrap();
 	assert_eq!(
 		store::peek(|model| model.current.clone()),
 		Some(SessionId::new("web"))
