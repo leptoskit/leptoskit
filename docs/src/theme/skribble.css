@@ -553,7 +553,7 @@
  */
 .lk-header::after,
 .lk-site-footer::before,
-.lk-main::before,
+.lk-column::before,
 .lk-article h2::before,
 .lk-article hr,
 .lk-code::after,
@@ -668,8 +668,10 @@ kbd {
 	transition: transform 0.3s ease;
 }
 
-.lk-brand:hover::before {
-	transform: rotate(-4deg) scale(1.06);
+@media (hover: hover) {
+	.lk-brand:hover::before {
+		transform: rotate(-4deg) scale(1.06);
+	}
 }
 
 :root[data-theme="dark"] .lk-brand::before {
@@ -711,9 +713,11 @@ kbd {
 	border-radius: var(--sk-wobbly-small);
 }
 
-.lk-icon-button:hover {
-	background: color-mix(in srgb, var(--sk-sun) 35%, transparent);
-	transform: rotate(-4deg);
+@media (hover: hover) {
+	.lk-icon-button:hover {
+		background: color-mix(in srgb, var(--sk-sun) 35%, transparent);
+		transform: rotate(-4deg);
+	}
 }
 
 .lk-search-button {
@@ -759,10 +763,10 @@ kbd {
 	}
 }
 
-/* Up to 424px wide the header holds the menu, the lockup and three
+/* Up to 448px wide the header holds the menu, the lockup and three
  * buttons: the repository link moves into the chapters drawer, and the
  * lockup steps down. */
-@media (max-width: 26.5rem) {
+@media (max-width: 28rem) {
 	.lk-header .lk-repository {
 		display: none;
 	}
@@ -802,10 +806,9 @@ kbd {
 }
 
 /* On a phone, whose header has a search icon rather than a box, "Plain"
- * stands beside "Aa" wherever the row has room for the word: from 388px
- * until GitHub's icon joins the row, and again from 496px. */
-@media (min-width: 24.25rem) and (max-width: 26.5rem),
-	(min-width: 31rem) and (max-width: 47.99rem) {
+ * stands beside "Aa" only where the row has room for the word and the
+ * whole name, from 496px. */
+@media (min-width: 31rem) and (max-width: 47.99rem) {
 	.lk-lettering {
 		display: inline-flex;
 		gap: 0.35rem;
@@ -839,7 +842,9 @@ kbd {
 	}
 }
 
-@media (max-width: 20.99rem) {
+/* Below 354px the name would be cut off: the mark stands alone (the link
+ * is still named for the site). */
+@media (max-width: 22.125rem) {
 	.lk-brand-name {
 		position: absolute;
 		width: 1px;
@@ -850,15 +855,17 @@ kbd {
 	}
 }
 
-.lk-search-button:hover {
-	box-shadow: none;
-	color: var(--sk-ink);
-	transform: rotate(-0.6deg);
+@media (hover: hover) {
+	.lk-search-button:hover {
+		box-shadow: none;
+		color: var(--sk-ink);
+		transform: rotate(-0.6deg);
+	}
 }
 
 /* Layout and chapter navigation -------------------------------------------- */
 
-.lk-main {
+.lk-column {
 	position: relative;
 }
 
@@ -866,7 +873,7 @@ kbd {
 /* The line between the sidebar and the page repeats a drawn tile down the
  * page instead of stretching one drawing, so it starts at the same height and
  * wobbles the same way on a page of any length. */
-.lk-main::before {
+.lk-column::before {
 	--sk-mask: url("../_leptoskit/generated/tile-2.svg");
 	--sk-ink-tone: var(--sk-rule);
 	top: 0;
@@ -899,11 +906,12 @@ kbd {
 	font-weight: 400;
 }
 
-/* The current chapter is coloured in with a marker. */
+/* The current chapter is coloured in with a marker, under the lower half
+ * of its words like a highlighter, so no stripe runs through a letter. */
 .lk-sidebar a[aria-current="page"]::before {
 	--sk-mask: url("../_leptoskit/generated/hatch-1.svg");
 	--sk-ink-tone: color-mix(in srgb, var(--sk-hatch-tone) 70%, transparent);
-	inset: 2px 0;
+	inset: 52% 0 3px;
 	z-index: -1;
 }
 
@@ -922,7 +930,7 @@ kbd {
 	color: var(--sk-coral-text);
 	font-size: 1.05rem;
 	font-weight: 400;
-	letter-spacing: 0.02em;
+	letter-spacing: 0;
 	text-transform: none;
 	transform: rotate(-1.5deg);
 	transform-origin: left;
@@ -941,8 +949,10 @@ button.lk-nav-part[aria-expanded="true"] {
 	margin-top: 1.8rem;
 }
 
-button.lk-nav-part:hover {
-	background: color-mix(in srgb, var(--sk-sun) 26%, transparent);
+@media (hover: hover) {
+	button.lk-nav-part:hover {
+		background: color-mix(in srgb, var(--sk-sun) 26%, transparent);
+	}
 }
 
 button.lk-nav-part svg {
@@ -1178,9 +1188,10 @@ button.lk-nav-part + .lk-nav-list {
 	background: color-mix(in srgb, var(--sk-ink) 12%, transparent);
 }
 
-/* A callout keeps close to the prose measure. */
-.lk-article > .lk-callout {
-	max-width: 40rem;
+/* A callout's frame ends on the same right edge as code and tables; its
+ * text keeps close to the prose measure inside it. */
+.lk-article > .lk-callout :is(p, ul, ol) {
+	max-width: 37rem;
 }
 
 /* The sketch face has one style, so emphasis leans by synthesis rather than
@@ -1366,10 +1377,12 @@ kbd {
 	font: 400 0.85rem var(--sk-font);
 }
 
-.lk-copy:hover {
-	border-color: var(--sk-coral);
-	background: color-mix(in srgb, var(--sk-sun) 28%, var(--sk-paper));
-	color: var(--sk-ink);
+@media (hover: hover) {
+	.lk-copy:hover {
+		border-color: var(--sk-coral);
+		background: color-mix(in srgb, var(--sk-sun) 28%, var(--sk-paper));
+		color: var(--sk-ink);
+	}
 }
 
 .lk-copy[data-copied] {
@@ -1659,14 +1672,18 @@ kbd {
 	}
 }
 
-a.lk-card:hover {
-	background: color-mix(in srgb, var(--sk-sun) 18%, var(--sk-paper));
-	box-shadow: none;
-	transform: rotate(-0.8deg) translateY(-3px);
+@media (hover: hover) {
+	a.lk-card:hover {
+		background: color-mix(in srgb, var(--sk-sun) 18%, var(--sk-paper));
+		box-shadow: none;
+		transform: rotate(-0.8deg) translateY(-3px);
+	}
 }
 
-a.lk-card:nth-child(2n):hover {
-	transform: rotate(0.8deg) translateY(-3px);
+@media (hover: hover) {
+	a.lk-card:nth-child(2n):hover {
+		transform: rotate(0.8deg) translateY(-3px);
+	}
 }
 
 .lk-card-title {
@@ -2206,9 +2223,11 @@ dialog.lk-search {
 	color: var(--sk-quiet);
 }
 
-.lk-nav-toggle:hover {
-	background: color-mix(in srgb, var(--sk-sun) 26%, transparent);
-	color: var(--sk-ink);
+@media (hover: hover) {
+	.lk-nav-toggle:hover {
+		background: color-mix(in srgb, var(--sk-sun) 26%, transparent);
+		color: var(--sk-ink);
+	}
 }
 
 /* Touch screens: each chapter in the drawer, and each branch toggle, is a
@@ -2277,7 +2296,7 @@ dialog.lk-search {
 		transition: opacity 0.2s 0.15s;
 	}
 
-	.lk-main::before {
+	.lk-column::before {
 		content: none;
 	}
 
@@ -2456,15 +2475,16 @@ dialog.lk-search {
 		overflow-wrap: anywhere;
 	}
 
-	/* A two-column table stays a table, but a name in its first column may
-	 * break when it alone would be wider than the screen allows, so the
-	 * column beside it keeps room for its words. */
+	/* A two-column table stays a table, and a name in its first column
+	 * breaks only where it alone would be wider than its column can be:
+	 * `break-word`, not `anywhere`, which would let the table starve the
+	 * column down to a letter and split every short name in it. */
 	.lk-article
 		.lk-table:not(:has(th:nth-child(3)))
 		td:first-child
 		:is(code:not([data-long], [data-words]), code, a) {
 		white-space: normal;
-		overflow-wrap: anywhere;
+		overflow-wrap: break-word;
 	}
 }
 
@@ -2591,11 +2611,13 @@ dialog.lk-search {
 }
 
 /* On the dark paper a strong sun wash turns olive: hover is lighter there. */
-:root[data-theme="dark"] :is(.lk-icon-button, .lk-nav-toggle):hover {
-	background: color-mix(in srgb, var(--sk-sun) 16%, transparent);
+@media (hover: hover) {
+	:root[data-theme="dark"] :is(.lk-icon-button, .lk-nav-toggle):hover {
+		background: color-mix(in srgb, var(--sk-sun) 16%, transparent);
+	}
 }
 
-@media (prefers-color-scheme: dark) {
+@media (prefers-color-scheme: dark) and (hover: hover) {
 	:root:not([data-theme="light"]) :is(.lk-icon-button, .lk-nav-toggle):hover {
 		background: color-mix(in srgb, var(--sk-sun) 16%, transparent);
 	}
@@ -2649,11 +2671,11 @@ dialog.lk-search {
 		column-gap: 4rem;
 	}
 
-	.lk-main {
+	.lk-column {
 		padding-left: 1rem;
 	}
 
-	.lk-main::before {
+	.lk-column::before {
 		left: -1.875rem;
 	}
 }

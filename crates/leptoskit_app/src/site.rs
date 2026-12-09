@@ -269,7 +269,7 @@ pub fn landing_html(origin: &str, mode: Mode) -> String {
 					// The theme button needs the page's script; without it the
 					// page follows the system's setting and offers no button.
 					.child(html::noscript().raw_html(RawHtml::trusted(
-						"<style>#nav-theme,#nav-lettering,#hero-install-copy{display:none!important}</style>",
+						"<style>#nav-theme,#nav-lettering,#hero-install-copy{display:none!important}#site #preview-nojs{display:block!important}</style>",
 					)))
 					.child(html::title().text(title))
 					.child(
@@ -310,12 +310,7 @@ pub fn landing_html(origin: &str, mode: Mode) -> String {
 					),
 			)
 			.child(
-				html::body()
-					.raw_html(RawHtml::trusted(body))
-					.child(html::noscript().text(
-						"The documentation and links work without JavaScript. Enable JavaScript \
-						 to try the interactive component example.",
-					)),
+				html::body().raw_html(RawHtml::trusted(body)),
 			);
 		format!("<!doctype html>{}", page.to_html_string())
 	});

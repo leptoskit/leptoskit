@@ -124,7 +124,7 @@
 	const menu = document.querySelector("[data-lk-menu]");
 	const sidebar = document.getElementById("lk-sidebar");
 	const behind = [
-		document.querySelector(".lk-main"),
+		document.querySelector(".lk-column"),
 		document.querySelector(".lk-toc"),
 	].filter((element) => element !== null);
 	// Scrolls only the sidebar, never the page, to bring its current chapter
@@ -687,11 +687,72 @@
 			"environment variable": ["Secret management", "Configuration"],
 			"environment variables": ["Secret management", "Configuration"],
 		};
+		// Each sign-in provider's page answers its name, with or without
+		// "sign in" or "login" around it.
+		for (
+			const provider of [
+				"Google",
+				"Apple",
+				"Microsoft",
+				"Facebook",
+				"Discord",
+				"LinkedIn",
+				"GitLab",
+				"Slack",
+				"Twitch",
+				"Spotify",
+				"Reddit",
+				"Amazon",
+				"Dropbox",
+				"Bitbucket",
+				"Notion",
+				"Zoom",
+				"TikTok",
+				"Yahoo",
+			]
+		) {
+			const name = provider.toLowerCase();
+			for (
+				const query of [
+					name,
+					`sign ${name}`,
+					`sign-in ${name}`,
+					`${name} sign`,
+					`${name} sign-in`,
+					`login ${name}`,
+					`${name} login`,
+				]
+			) {
+				ANSWERS[query] ??= [provider];
+			}
+		}
+		// Small words a question carries that every page has.
+		const STOPWORDS = new Set([
+			"a",
+			"an",
+			"and",
+			"the",
+			"in",
+			"on",
+			"of",
+			"to",
+			"for",
+			"with",
+			"how",
+			"do",
+			"i",
+			"is",
+			"my",
+		]);
 
-		/** `term` and, for a plural, its singular: "secrets" finds "secret",
-		 * "matches" finds "match".
+		/** `term` and, for a plural, its singular ("secrets" finds "secret",
+		 * "matches" finds "match"), or for an "-ing" word its stem.
 		 * @param {string} term */
 		const forms = (term) => {
+			// "routing" finds "route" and "router", "testing" "test".
+			if (term.length > 5 && term.endsWith("ing")) {
+				return [term, term.slice(0, -3)];
+			}
 			if (term.length > 4 && /(ch|sh|ss|x|z)es$/.test(term)) {
 				return [term, term.slice(0, -2)];
 			}
@@ -816,7 +877,11 @@
 
 		const search = async () => {
 			const query = input.value.trim().toLowerCase();
-			const terms = query.split(/\s+/).filter(Boolean);
+			const typed = query.split(/\s+/).filter(Boolean);
+			// "sign in with google" searches for "sign" and "google"; a query
+			// of nothing but small words keeps them.
+			const kept = typed.filter((word) => !STOPWORDS.has(word));
+			const terms = kept.length > 0 ? kept : typed;
 			if (terms.length === 0) {
 				renderQuickLinks();
 				return;
@@ -848,7 +913,7 @@
 			// with the term, which beats a match buried in body text. A page's
 			// own entry outranks its sections when the page is what matched,
 			// and experimental entries sink below finished ones.
-			const answers = ANSWERS[query] || [];
+			const answers = ANSWERS[query] || ANSWERS[terms.join(" ")] || [];
 			const scored = [];
 			for (const [position, entry] of entries.entries()) {
 				const page = entry.page.toLowerCase();

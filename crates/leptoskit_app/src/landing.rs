@@ -709,7 +709,7 @@ fn stage() -> Element {
 				"stage-intro",
 				"01 / Platforms",
 				"Same tree.\nDifferent worlds.",
-				"One component becomes each platform's own widgets: a UIButton on iOS, an \
+				"One component becomes each platform’s own widgets: a UIButton on iOS, an \
 				 NSButton on the Mac, a <button> on the web. The code never changes; the \
 				 renderer does. The web is in production; iOS, Android, macOS, Windows, Linux, \
 				 and the terminal are in active development; HarmonyOS is experimental.",
@@ -790,7 +790,7 @@ fn scenes() -> Element {
 		// On a phone the scenes are a row that scrolls sideways (landing.mjs
 		// makes it focusable there), named for a screen reader.
 		.role(Role::Region)
-		.aria_label("Each platform's screen")
+		.aria_label("Each platform’s screen")
 		.children(PLATFORMS.iter().enumerate().map(|(index, platform)| {
 			let id = format!("scene-{}", platform.id);
 			// The first platform is on stage from the start, finished: a reader
@@ -884,7 +884,7 @@ fn studio() -> Element {
 			"studio-intro",
 			"02 / Live demo",
 			"Not a mock-up.\nThe real thing.",
-			"The card is the real thing: leptoskit's web renderer running the code that comes with it. \
+			"The card is the real thing: leptoskit’s web renderer running the code that comes with it. \
 			 Press its button and the count springs to its new value.",
 		))
 		.child(
@@ -904,10 +904,17 @@ fn studio() -> Element {
 						// landing.mjs marks its button unavailable, which keeps
 						// it focusable, and focusing it starts the load.
 						.child(View().id("live-demo").child(demo(RwSignal::new(0))))
+						// Shown only without script (site.rs), where the button
+						// can't count: said beside it, not at the page's end.
+						.child(text(
+							"preview-nojs",
+							"This example needs JavaScript to count. The docs and every link \
+							 work without it.",
+						))
 						.child(text(
 							"preview-note",
 							"It runs in your browser with WebAssembly and changes only local \
-							 state. Native builds draw the same tree with their platform's widgets.",
+							 state. Native builds draw the same tree with their platform’s widgets.",
 						))
 						// The docs' examples switch between the web build and
 						// the same screens rendered as real AppKit views.
@@ -923,14 +930,14 @@ fn studio() -> Element {
 						.child(
 							View()
 								.id("source-head")
-								.child(text("source-caption", "The card's heart, in Rust")),
+								.child(text("source-caption", "The card’s heart, in Rust")),
 						)
 						// Narrow screens scroll the source sideways, so a
 						// keyboard can reach and scroll it as a named region.
 						.child(
 							text("source-code", SOURCE)
 								.role(Role::Region)
-								.aria_label("The component's source")
+								.aria_label("The component’s source")
 								.tab_index(0),
 						)
 						.child(link(
@@ -1192,7 +1199,7 @@ fn capabilities() -> Element {
 			"native",
 			"Native apps",
 			"Native means native.",
-			"Your screens draw the platform's own widgets from inside the installed app, with \
+			"Your screens draw the platform’s own widgets from inside the installed app, with \
 			 no web view, plus runtime plugins, secure storage, and signed updates.",
 			"Every platform →",
 			"/docs/platforms/index.html",
@@ -1276,7 +1283,7 @@ fn cloud(mode: Mode) -> Element {
 			(
 				"Or let us run it.",
 				"`leptoskit cloud launch` builds the same app on LeptosKit Cloud, with managed Postgres, \
-					 HTTPS, and scale to zero. It's an early pilot, and leaving takes one command.",
+					 HTTPS, and scale to zero. It’s an early pilot, and leaving takes one command.",
 				"About LeptosKit Cloud →",
 				"/docs/guide/41-leptoskit-cloud.html",
 			),

@@ -354,9 +354,13 @@ html {
 	background: currentColor;
 	mask: var(--icon) center / contain no-repeat;
 }
-#nav-theme:hover {
-	background: color-mix(in srgb, var(--sk-sun) 35%, transparent);
-	transform: rotate(-4deg);
+/* Only where a pointer hovers: a touch screen keeps :hover after a tap,
+ * and the toggle would stay tilted and washed. */
+@media (hover: hover) {
+	#nav-theme:hover {
+		background: color-mix(in srgb, var(--sk-sun) 35%, transparent);
+		transform: rotate(-4deg);
+	}
 }
 :root[data-theme="dark"] #nav-theme {
 	--icon: url("/docs/_leptoskit/generated/moon.svg");
@@ -386,6 +390,11 @@ html {
 	font: 1.1rem/1 var(--body);
 	cursor: pointer;
 }
+@media (hover: hover) {
+	#nav-lettering:hover {
+		background: color-mix(in srgb, var(--sk-sun) 35%, transparent);
+	}
+}
 /* Where the header has room the switch says what it does, as in the
  * docs: on wide screens, and wherever the links have a row of their own. */
 @media (min-width: 1400px), (max-width: 75rem) {
@@ -400,7 +409,6 @@ html {
 		font-size: 0.85em;
 	}
 }
-#nav-lettering:hover,
 #nav-lettering[aria-pressed="true"] {
 	background: color-mix(in srgb, var(--sk-sun) 35%, transparent);
 }
@@ -657,9 +665,6 @@ html {
 	text-decoration-color: var(--link-hover);
 	text-decoration-thickness: 3px;
 }
-#hero-install-copy:hover {
-	background: color-mix(in srgb, var(--sk-sun) 35%, transparent);
-}
 #hero-secondary:hover, #start-source:hover {
 	text-decoration-color: var(--link-hover);
 	text-decoration-thickness: 3px;
@@ -703,6 +708,10 @@ html {
 #hero-install-command > [data-word] {
 	white-space: nowrap;
 }
+/* The live example's note for a browser without script (site.rs shows it). */
+#site #preview-nojs {
+	display: none;
+}
 #hero-install-copy {
 	flex: none;
 	/* As wide as "Copied", so the command beside it doesn't rewrap when the
@@ -721,6 +730,11 @@ html {
 	text-decoration: underline wavy var(--ember) 1.5px;
 	text-underline-offset: 0.3em;
 	cursor: pointer;
+}
+@media (hover: hover) {
+	#hero-install-copy:hover {
+		background: color-mix(in srgb, var(--sk-sun) 35%, transparent);
+	}
 }
 #hero-install-status {
 	position: absolute;
@@ -1447,7 +1461,7 @@ html {
 			) 0 0 / 24px 24px,
 			radial-gradient(
 			ellipse 85% 75% at 50% 45%,
-			color-mix(in oklch, var(--tint-dark, var(--tint)) 40%, transparent),
+			color-mix(in oklch, var(--tint-dark, var(--tint)) 22%, transparent),
 			transparent 75%
 		),
 			color-mix(
@@ -1471,7 +1485,7 @@ html {
 		) 0 0 / 24px 24px,
 		radial-gradient(
 		ellipse 85% 75% at 50% 45%,
-		color-mix(in oklch, var(--tint-dark, var(--tint)) 40%, transparent),
+		color-mix(in oklch, var(--tint-dark, var(--tint)) 22%, transparent),
 		transparent 75%
 	),
 		color-mix(
@@ -2907,6 +2921,29 @@ noscript {
 		);
 		mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
 	}
+	/* Where the browser can, the fades follow the scroll like the row of
+	 * links': the right one goes at the end, a left one comes in once
+	 * anything is behind it. */
+	@supports (animation-timeline: scroll(self inline)) {
+		#source-code {
+			-webkit-mask-image: linear-gradient(
+				to right,
+				transparent,
+				#000 var(--nav-fade-start),
+				#000 calc(100% - var(--nav-fade-end)),
+				transparent
+			);
+			mask-image: linear-gradient(
+				to right,
+				transparent,
+				#000 var(--nav-fade-start),
+				#000 calc(100% - var(--nav-fade-end)),
+				transparent
+			);
+			animation: nav-fade linear both;
+			animation-timeline: scroll(self inline);
+		}
+	}
 	/* The fade would mask the focus ring too: while the code has the
 	 * keyboard's focus, the ring shows whole and the fade waits. */
 	#source-code:focus-visible {
@@ -2948,7 +2985,9 @@ noscript {
 		 * the third, so it starts on the edge of the cards below. */
 		grid-template-columns: repeat(3, minmax(0, 1fr));
 		column-gap: var(--columns-gap);
-		align-items: end;
+		/* The description's last line sits on the title's last baseline,
+		 * not on the bottom of its box. */
+		align-items: last baseline;
 		max-width: none;
 	}
 	#studio-intro-title,

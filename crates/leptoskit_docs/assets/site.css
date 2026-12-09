@@ -157,8 +157,20 @@ body {
 	font-family: var(--lk-font-body);
 	font-size: 1.0625rem;
 	line-height: 1.7;
-	-webkit-font-smoothing: antialiased;
 	text-rendering: optimizeLegibility;
+}
+
+/* Grayscale smoothing only for light text on dark paper, where subpixel
+ * smoothing looks heavy; on paper the thin drawn face keeps its weight, as
+ * on the landing page. */
+:root[data-theme="dark"] body {
+	-webkit-font-smoothing: antialiased;
+}
+
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) body {
+		-webkit-font-smoothing: antialiased;
+	}
 }
 
 ::selection {
@@ -335,9 +347,11 @@ img {
 	height: 1rem;
 }
 
-.lk-icon-button:hover {
-	background: var(--lk-surface);
-	color: var(--lk-heading);
+@media (hover: hover) {
+	.lk-icon-button:hover {
+		background: var(--lk-surface);
+		color: var(--lk-heading);
+	}
 }
 
 .lk-lettering {
@@ -419,9 +433,11 @@ img {
 	transition: border-color 0.15s, box-shadow 0.15s;
 }
 
-.lk-search-button:hover {
-	border-color: var(--lk-ember-warm);
-	box-shadow: 0 0 0 3px rgb(255 122 69 / 0.15);
+@media (hover: hover) {
+	.lk-search-button:hover {
+		border-color: var(--lk-ember-warm);
+		box-shadow: 0 0 0 3px rgb(255 122 69 / 0.15);
+	}
 }
 
 .lk-search-icon {
@@ -477,9 +493,27 @@ kbd {
 	padding: 2rem 0.5rem 3rem 0;
 }
 
-.lk-main {
+/* Placed by the grid: the contents list comes before the page's column in
+ * the markup but is drawn after it. */
+.lk-sidebar {
+	grid-column: 1;
+	grid-row: 1;
+}
+
+.lk-column {
+	grid-column: 2;
+	grid-row: 1;
 	min-width: 0;
 	max-width: var(--lk-measure);
+}
+
+.lk-toc {
+	grid-column: 3;
+	grid-row: 1;
+}
+
+.lk-main {
+	min-width: 0;
 	padding: 2.75rem 0 2.5rem;
 }
 
@@ -874,9 +908,11 @@ a > code {
 	transition: background 0.15s, color 0.15s, border-color 0.15s;
 }
 
-.lk-copy:hover {
-	border-color: var(--lk-ember-warm);
-	color: #fff8f0;
+@media (hover: hover) {
+	.lk-copy:hover {
+		border-color: var(--lk-ember-warm);
+		color: #fff8f0;
+	}
 }
 
 .lk-copy[data-copied] {
@@ -1233,11 +1269,13 @@ a > code {
 		border-color 0.25s;
 }
 
-a.lk-card:hover {
-	border-color: var(--lk-ember-warm);
-	color: var(--lk-text);
-	box-shadow: 6px 6px 0 -1px var(--lk-ember-warm);
-	transform: translate(-3px, -3px);
+@media (hover: hover) {
+	a.lk-card:hover {
+		border-color: var(--lk-ember-warm);
+		color: var(--lk-text);
+		box-shadow: 6px 6px 0 -1px var(--lk-ember-warm);
+		transform: translate(-3px, -3px);
+	}
 }
 
 .lk-card-title {
@@ -1256,8 +1294,10 @@ a.lk-card .lk-card-title::after {
 	transition: margin 0.25s var(--lk-ease);
 }
 
-a.lk-card:hover .lk-card-title::after {
-	margin-left: 0.2rem;
+@media (hover: hover) {
+	a.lk-card:hover .lk-card-title::after {
+		margin-left: 0.2rem;
+	}
 }
 
 .lk-card-body {
@@ -1358,8 +1398,8 @@ a.lk-card:hover .lk-card-title::after {
 	align-items: center;
 	justify-content: space-between;
 	gap: 0.75rem 2rem;
-	margin-top: 3.5rem;
-	padding: 1.75rem 0 0;
+	margin-top: 1rem;
+	padding: 1.75rem 0 2.5rem;
 	color: var(--lk-muted);
 	font-size: 0.92rem;
 }
@@ -1524,9 +1564,11 @@ a.lk-card:hover .lk-card-title::after {
 	transition: background 0.15s, color 0.15s;
 }
 
-.lk-nav-toggle:hover {
-	background: var(--lk-surface);
-	color: var(--lk-heading);
+@media (hover: hover) {
+	.lk-nav-toggle:hover {
+		background: var(--lk-surface);
+		color: var(--lk-heading);
+	}
 }
 
 .lk-nav-toggle svg {
@@ -2014,14 +2056,14 @@ a.lk-card:hover .lk-card-title::after {
 		overflow: hidden;
 	}
 
-	[data-nav-open] .lk-main {
+	[data-nav-open] .lk-column {
 		filter: blur(2px);
 		opacity: 0.6;
 		transition: opacity 0.3s, filter 0.3s;
 	}
 
 	.lk-main {
-		padding: 1.75rem 0 4rem;
+		padding: 1.75rem 0 2rem;
 	}
 
 	.lk-article h2 {

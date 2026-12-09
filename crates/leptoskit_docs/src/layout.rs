@@ -130,28 +130,36 @@ pub(crate) fn page(page: Page<'_>) -> String {
 									),
 							),
 						)
+						// The contents come before the page in reading and tab
+						// order, as they are drawn at its top right (the grid
+						// places them); a keyboard reaches them without
+						// passing every link in the chapter.
+						.child_opt(contents(headings))
+						// The page's column: the page, then the site's footer,
+						// a landmark of its own. The sticky sidebar runs to the
+						// end of both without sliding under the header, and the
+						// open drawer makes the whole column inert.
 						.child(
-							html::main()
-								.id("content")
-								// The skip link moves focus here in every browser.
-								.attr("tabindex", "-1")
-								.class("lk-main")
-								.child_opt(page_head)
-								.child_opt(contents_box)
-								.child(html::article().class("lk-article").child(body))
+							html::div()
+								.class("lk-column")
 								.child(
-									html::footer()
-										.class("lk-page-footer")
-										.child_opt(actions)
-										.child_opt(pages),
+									html::main()
+										.id("content")
+										// The skip link moves focus here in every browser.
+										.attr("tabindex", "-1")
+										.class("lk-main")
+										.child_opt(page_head)
+										.child_opt(contents_box)
+										.child(html::article().class("lk-article").child(body))
+										.child(
+											html::footer()
+												.class("lk-page-footer")
+												.child_opt(actions)
+												.child_opt(pages),
+										),
 								)
-								// Inside the page's column: the sticky sidebar
-								// then rides to the very end without sliding
-								// under the header, and the open drawer makes
-								// the footer inert with the rest of the page.
 								.child(site_footer(site, &root)),
-						)
-						.child_opt(contents(headings)),
+						),
 				)
 				.child(search_dialog()),
 		);
@@ -583,7 +591,7 @@ fn breadcrumb(summary: &Summary, current: &str, root: &str, home: &str) -> Optio
 					html::span()
 						.attr("aria-current", "page")
 						.class("lk-crumb-current")
-						.text(title),
+						.text(apostrophes(title)),
 				),
 			);
 		} else if let Some(output) = href {
@@ -591,11 +599,11 @@ fn breadcrumb(summary: &Summary, current: &str, root: &str, home: &str) -> Optio
 				html::li().child(
 					html::a()
 						.attr("href", format!("{root}{output}"))
-						.text(title),
+						.text(apostrophes(title)),
 				),
 			);
 		} else {
-			items.push(html::li().child(html::span().text(title)));
+			items.push(html::li().child(html::span().text(apostrophes(title))));
 		}
 	}
 
@@ -639,7 +647,11 @@ fn pager(
 				.attr("href", format!("{root}{}", neighbour.output))
 				.class(class)
 				.child(html::span().class("lk-pager-label").text(label))
-				.child(html::span().class("lk-pager-title").text(neighbour.title))
+				.child(
+					html::span()
+						.class("lk-pager-title")
+						.text(apostrophes(neighbour.title)),
+				)
 		};
 		html::nav()
 			.attr("aria-label", "Pages")
@@ -829,9 +841,11 @@ fn nav_chapter(chapter: &Chapter, current: &str, root: &str) -> HtmlElement {
 			html::a()
 				.attr("href", format!("{root}{output}"))
 				.attr_opt("aria-current", current)
-				.text(&chapter.title)
+				.text(apostrophes(&chapter.title))
 		}
-		None => html::span().class("lk-nav-draft").text(&chapter.title),
+		None => html::span()
+			.class("lk-nav-draft")
+			.text(apostrophes(&chapter.title)),
 	};
 
 	if chapter.children.is_empty() {
@@ -884,7 +898,7 @@ fn contents_items(headings: &[Heading]) -> Option<Vec<HtmlElement>> {
 				html::li().class(format!("lk-toc-{}", heading.depth)).child(
 					html::a()
 						.attr("href", format!("#{}", heading.id))
-						.text(&heading.text),
+						.text(apostrophes(&heading.text)),
 				)
 			})
 			.collect()
@@ -936,4 +950,27 @@ fn open_graph(property: &'static str, content: impl Into<String>) -> HtmlElement
 	html::meta()
 		.attr("content", content)
 		.attr("property", property)
+}
+
+/// A title or heading as the page shows it: an apostrophe between letters
+/// ("What's", "runtime's") is the typographer's `’`, as in the prose. Other
+/// quotes are left alone, since a heading's text may come from code.
+fn apostrophes(text: &str) -> String {
+	let characters = text.chars().collect::<Vec<_>>();
+	characters
+		.iter()
+		.enumerate()
+		.map(|(at, &character)| {
+			let between = at > 0
+				&& characters[at - 1].is_alphanumeric()
+				&& characters
+					.get(at + 1)
+					.is_some_and(|next| next.is_alphabetic());
+			if character == '\'' && between {
+				'\u{2019}'
+			} else {
+				character
+			}
+		})
+		.collect()
 }
