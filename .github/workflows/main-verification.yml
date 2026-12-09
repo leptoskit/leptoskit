@@ -455,50 +455,15 @@ jobs:
         run: bash setup/scripts/clippy.sh --shard "$SHARD"
 
   macos-tests:
-    name: macOS tests (${{ matrix.shard }})
+    name: macOS AppKit, plugin tests, and platform probe
     needs: gate
     if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['macos-tests'] }}
     runs-on: macos-latest
     timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        shard:
-          - macos-core
-          - macos-plugins
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
-      MACOSX_DEPLOYMENT_TARGET: "14.0"
-      SHARD: ${{ matrix.shard }}
-    steps:
-      - name: checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-
-      - name: install rust
-        uses: ./.github/actions/rust
-
-      - name: cache rust artifacts
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          prefix-key: main-macos-tests-${{ matrix.shard }}
-          cache-on-failure: false
-
-      - name: run macOS platform shard
-        shell: bash
-        run: bash setup/scripts/test-shard.sh "$SHARD" --no-fail-fast
-
-  macos-probe:
-    name: macOS platform probe
-    needs: gate
-    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['macos-probe'] }}
-    runs-on: macos-latest
-    timeout-minutes: 30
-    env:
-      CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_RELEASE_DEBUG: "0"
       MACOSX_DEPLOYMENT_TARGET: "14.0"
     steps:
@@ -513,12 +478,15 @@ jobs:
       - name: cache rust artifacts
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          prefix-key: main-macos-probe
+          prefix-key: main-macos-tests
           cache-on-failure: false
 
-      - name: run macOS platform probe
+      - name: run macOS platform shard and probe
         shell: bash
-        run: cargo run --locked --release --package platform_probe
+        run: |
+          set -euo pipefail
+          bash setup/scripts/test-shard.sh macos --no-fail-fast
+          cargo run --locked --release --package platform_probe
 
   macos-swift-bridge:
     name: macOS SwiftLint and Swift bridge tests
@@ -566,16 +534,25 @@ jobs:
           rust_lib="$PWD/target/debug"
           swift test --package-path crates/leptoskit_bridge_ffi -Xlinker -L -Xlinker "$rust_lib"
 
+      - name: upload Swift bridge static library
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos-swift-bridge-lib
+          retention-days: 1
+          path: target/debug/libleptoskit_bridge_ffi.a
+
   macos-swift-plugins:
-    name: Apple Swift plugins (${{ matrix.shard }}/6)
-    needs: gate
-    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['macos-swift-plugins'] }}
+    name: Apple Swift plugins (${{ matrix.shard }}/4)
+    needs:
+      - gate
+      - macos-swift-bridge
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['macos-swift-plugins'] && needs.macos-swift-bridge.result != 'failure' && needs.macos-swift-bridge.result != 'cancelled' }}
     runs-on: macos-latest
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4]
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -587,10 +564,19 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: install rust
+      - name: download prebuilt Swift bridge static library
+        if: ${{ needs.macos-swift-bridge.result == 'success' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: macos-swift-bridge-lib
+          path: target/debug
+
+      - name: install rust if bridge library artifact was skipped
+        if: ${{ needs.macos-swift-bridge.result != 'success' }}
         uses: ./.github/actions/rust
 
-      - name: cache rust artifacts
+      - name: cache rust artifacts if bridge library artifact was skipped
+        if: ${{ needs.macos-swift-bridge.result != 'success' }}
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           shared-key: main-macos-swift-plugins
@@ -598,7 +584,9 @@ jobs:
 
       - name: test Apple Swift plugin slice
         shell: bash
-        run: bash setup/scripts/apple_swift_plugins.sh "$SHARD" 6
+        env:
+          SKIP_BRIDGE_BUILD: ${{ needs.macos-swift-bridge.result == 'success' && '1' || '0' }}
+        run: bash setup/scripts/apple_swift_plugins.sh "$SHARD" 4
 
   macos-cli-lib:
     name: macOS CLI unit tests
@@ -1050,8 +1038,22 @@ jobs:
           wait "$boot"
           echo "Simulator ready by $(($(date +%s) - SIMULATOR_BOOT_STARTED)) seconds after boot started"
 
+      - name: restore iOS code push cargo target cache
+        id: ios-codepush-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ${{ runner.temp }}/ios-codepush-target
+          key: main-ios-codepush-target-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            main-ios-codepush-target-${{ runner.os }}-
+
       - name: run iOS simulator code push and rollback journey
         shell: bash
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/ios-codepush-target
         run: |
           set -euo pipefail
           chmod +x target/debug/leptoskit target/debug/examples/mobile_codepush
@@ -1061,6 +1063,16 @@ jobs:
             --sdk-path . \
             --cli target/debug/leptoskit \
             --output "$RUNNER_TEMP/mobile-codepush-ios"
+
+      - name: save iOS code push cargo target cache
+        if: steps.ios-codepush-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ${{ runner.temp }}/ios-codepush-target
+          key: ${{ steps.ios-codepush-cache.outputs.cache-primary-key }}
 
       - name: retain iOS code push evidence
         if: always()
@@ -1221,8 +1233,19 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
+      - name: restore Android code push cargo target cache
+        id: android-codepush-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/android-codepush-target
+          key: main-android-codepush-target-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            main-android-codepush-target-${{ runner.os }}-
+
       - name: run Android emulator code push journey
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/android-codepush-target
         with:
           api-level: 35
           arch: x86_64
@@ -1232,6 +1255,13 @@ jobs:
           # without `set -e` or the NDK export, and its continuations would
           # arrive as arguments.
           script: bash setup/scripts/android_emulator_journey.sh codepush
+
+      - name: save Android code push cargo target cache
+        if: steps.android-codepush-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/android-codepush-target
+          key: ${{ steps.android-codepush-cache.outputs.cache-primary-key }}
 
       - name: retain Android code push evidence
         if: always()
@@ -1252,7 +1282,6 @@ jobs:
       - linux-wasm-and-browser
       - macos-clippy
       - macos-tests
-      - macos-probe
       - macos-swift-bridge
       - macos-swift-plugins
       - macos-cli-lib

@@ -45,8 +45,12 @@ fi
 
 echo "apple_swift_plugins: shard $shard/$total (${#selected[@]} of ${#manifests[@]} packages)"
 
-cargo build --locked --package leptoskit_bridge_ffi --features async-host
 rust_lib="$PWD/target/debug"
+if [ "${SKIP_BRIDGE_BUILD:-0}" = "1" ] && [ -f "$rust_lib/libleptoskit_bridge_ffi.a" ]; then
+	echo "apple_swift_plugins: reusing prebuilt $rust_lib/libleptoskit_bridge_ffi.a"
+else
+	cargo build --locked --package leptoskit_bridge_ffi --features async-host
+fi
 sim_sdk="$(xcrun --sdk iphonesimulator --show-sdk-path)"
 
 count=0

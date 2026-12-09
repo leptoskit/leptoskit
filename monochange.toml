@@ -1320,8 +1320,9 @@ paths = [
 	"devtools/**",
 ]
 
-# `.github/workflows/main-verification.yml`: `test-shard.sh macos-core` and
-# `macos-plugins` run `--all-features` over the 28 macOS-sensitive packages.
+# `.github/workflows/main-verification.yml`: `test-shard.sh macos` runs
+# `--all-features` over the 28 macOS-sensitive packages, followed by the native
+# arm64 `platform_probe` release run.
 [ci.jobs.macos-tests]
 default = "skip"
 packages = [
@@ -1356,19 +1357,15 @@ packages = [
 ]
 paths = ["setup/scripts/test-shard.sh"]
 
-# `.github/workflows/main-verification.yml`: native arm64 macOS `platform_probe`.
-[ci.jobs.macos-probe]
-default = "skip"
-packages = [{ name = "platform_probe" }]
-
 # `.github/workflows/main-verification.yml`: SwiftLint across the repo, the
-# Apple async lifecycle Rust test, and `leptoskit_bridge_ffi`'s SwiftPM tests.
+# Apple async lifecycle Rust test, `leptoskit_bridge_ffi`'s SwiftPM tests, and
+# the shared `libleptoskit_bridge_ffi.a` artifact for `macos-swift-plugins`.
 [ci.jobs.macos-swift-bridge]
 default = "skip"
 packages = [{ name = "leptoskit_bridge_ffi", features = ["async-host"] }]
 paths = [".swiftlint.yml", "crates/**/*.swift"]
 
-# `.github/workflows/main-verification.yml`: 6 sharded slices of SwiftPM builds
+# `.github/workflows/main-verification.yml`: 4 sharded slices of SwiftPM builds
 # and tests (macOS + iOS simulator) for `leptoskit_sensor` and every
 # `leptoskit_plugin_*` with a `Package.swift`.
 [ci.jobs.macos-swift-plugins]

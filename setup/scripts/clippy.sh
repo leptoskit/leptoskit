@@ -39,6 +39,9 @@ fi
 deny=(--locked --keep-going --config 'build.warnings="deny"')
 
 shard_cloud_and_cli=(
+	admin_demo
+	demo_pages
+	demo_service
 	leptoskit_apm
 	leptoskit_app
 	leptoskit_build
@@ -51,6 +54,7 @@ shard_cloud_and_cli=(
 	leptoskit_cloud_worker
 	leptoskit_deploy_console
 	leptoskit_docs
+	leptoskit_docs_site
 	leptoskit_email
 	leptoskit_mcp
 	leptoskit_mcp_codegen
@@ -58,11 +62,26 @@ shard_cloud_and_cli=(
 	leptoskit_mcp_ui
 	leptoskit_notifications
 	leptoskit_playground_server
+	mcp_budget_example
 )
 
 shard_data_fixed=(
+	analytics_app
+	analytics_guest_probe
+	analytics_service
+	auth_pages_example
+	harbor_example
+	huddle
+	huddle_api
+	huddle_app
+	huddle_db
+	huddle_ios
+	huddle_load
+	huddle_macos
 	leptoskit_admin
 	leptoskit_admin_pages
+	leptoskit_analytics
+	leptoskit_analytics_macros
 	leptoskit_auth
 	leptoskit_auth_ui
 	leptoskit_axum
@@ -78,6 +97,7 @@ shard_data_fixed=(
 	leptoskit_rpc_guest_fixture
 	leptoskit_rpc_macros
 	leptoskit_sensor
+	services_echo
 )
 
 workspace_packages() {
