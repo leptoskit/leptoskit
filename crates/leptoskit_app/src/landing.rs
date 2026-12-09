@@ -705,7 +705,8 @@ fn stage() -> Element {
 				"Same tree.\nDifferent worlds.",
 				"One component becomes each platform's own widgets: a UIButton on iOS, an \
 				 NSButton on the Mac, a <button> on the web. The code never changes; the \
-				 renderer does.",
+				 renderer does. The web is in production; iOS, Android, macOS, Windows, Linux, \
+				 and the terminal are in active development; HarmonyOS is experimental.",
 			))
 			.child(widget_map())
 			.child(scenes())
@@ -791,11 +792,16 @@ fn scenes() -> Element {
 			// still drawing itself.
 			let first = index == 0;
 			let device = device("stage", platform, (!first).then_some(index)).aria_hidden(true);
+			// A narrow caption breaks only between its three parts, never
+			// inside "HTML and the DOM".
+			let whole = |part: &str| part.replace(' ', "\u{a0}");
 			let caption = text(
 				&format!("{id}-caption"),
 				&format!(
 					"{} · {} · {}",
-					platform.name, platform.toolkit, platform.status
+					whole(platform.name),
+					whole(platform.toolkit),
+					whole(platform.status)
 				),
 			);
 			let scene = View()
@@ -946,17 +952,17 @@ fn proof() -> Element {
 		(
 			"108 ms",
 			"to put 1,000 cards on the screen.",
-			"React Native 745 ms · Flutter 253 ms",
+			"React Native 745 ms · Lynx 443 ms · Flutter 253 ms",
 		),
 		(
 			"5 ms/s",
 			"of stutter while 300 numbers change on every frame.",
-			"React Native 478 ms/s · Flutter 579 ms/s",
+			"React Native 478 · Lynx 130 · Flutter 579 ms/s",
 		),
 		(
 			"0 ms/s",
 			"of stutter in a native scroll while your code is busy.",
-			"React Native 314 ms/s · Flutter 342 ms/s",
+			"React Native 314 · Lynx 579 · Flutter 342 ms/s",
 		),
 	]
 	.into_iter()
@@ -1180,8 +1186,8 @@ fn capabilities() -> Element {
 			"native",
 			"Native apps",
 			"Native means native.",
-			"System widgets, runtime plugins, secure storage, and signed updates. A Wasm \
-			 interface inside an installed native host.",
+			"Your screens draw the platform's own widgets from inside the installed app, with \
+			 no web view, plus runtime plugins, secure storage, and signed updates.",
 			"Every platform →",
 			"/docs/platforms/index.html",
 		),
@@ -1427,6 +1433,11 @@ fn footer(mode: Mode) -> Element {
 								&format!("{REPOSITORY}/releases"),
 							),
 							link("footer-github", "GitHub", REPOSITORY),
+							link(
+								"footer-issues",
+								"Report an issue",
+								&format!("{REPOSITORY}/issues"),
+							),
 						]
 						.into_iter()
 						.chain(match mode {

@@ -374,15 +374,22 @@
 				() => selectTab(tab.dataset.label || "", true),
 			);
 			button.addEventListener("keydown", (event) => {
-				const step = event.key === "ArrowRight"
-					? 1
+				// Arrows step round the tabs; Home and End jump to either end.
+				const last = tabs.length - 1;
+				const target = event.key === "ArrowRight"
+					? (index + 1) % tabs.length
 					: event.key === "ArrowLeft"
-					? -1
-					: 0;
-				if (!step) return;
-				const next = tabs[(index + step + tabs.length) % tabs.length];
+					? (index + last) % tabs.length
+					: event.key === "Home"
+					? 0
+					: event.key === "End"
+					? last
+					: -1;
+				if (target < 0) return;
+				event.preventDefault();
+				const next = tabs[target];
 				selectTab(next.dataset.label || "", true);
-				list.children[tabs.indexOf(next)]?.focus();
+				list.children[target]?.focus();
 			});
 			list.append(button);
 
@@ -423,15 +430,28 @@
 	// Left open while the reader scrolls on, it would cover half a phone's
 	// screen: a scroll of more than a few lines closes it, unless focus is
 	// in it (a keyboard user moving through its links).
+	// Opening the stuck bar lengthens the page above the reader, and the
+	// browser's scroll anchoring moves the page to keep the text in place:
+	// that scroll comes from the opening, not the reader, so for a moment
+	// after it the bar only takes note of where the page now is.
 	let openedAt = 0;
-	mobileToc?.addEventListener("toggle", () => {
+	let settling = 0;
+	const opened = () => {
 		openedAt = scrollY;
-	});
+		settling = performance.now() + 400;
+	};
+	mobileToc?.querySelector("summary")?.addEventListener("click", opened);
+	mobileToc?.addEventListener("toggle", opened);
 	addEventListener(
 		"scroll",
 		() => {
+			if (!mobileToc?.open) return;
+			if (performance.now() < settling) {
+				openedAt = scrollY;
+				return;
+			}
 			if (
-				mobileToc?.open && Math.abs(scrollY - openedAt) > 96 &&
+				Math.abs(scrollY - openedAt) > 96 &&
 				!mobileToc.querySelector(":focus-visible")
 			) {
 				mobileToc.open = false;
@@ -617,6 +637,8 @@
 			signin: ["sign-in"],
 			ota: ["code push", "over-the-air"],
 			deploy: ["deploying"],
+			webview: ["web view"],
+			webviews: ["web view"],
 			// The CLI's short name.
 			lk: ["leptoskit"],
 		};
@@ -639,6 +661,11 @@
 			auth: ["Sign-in"],
 			deploy: ["LeptosKit Cloud", "Deploying a server (self-hosted)"],
 			deployment: ["LeptosKit Cloud", "Deploying a server (self-hosted)"],
+			"hot reload": ["Building and serving"],
+			"live reload": ["Building and serving"],
+			"hot reloading": ["Building and serving"],
+			"live reloading": ["Building and serving"],
+			watch: ["Building and serving"],
 		};
 
 		/** The best `quality` of `term`, or of a word it stands for.
@@ -714,7 +741,14 @@
 
 		// Before a word is typed: the first chapters, leaving out the page
 		// being read.
-		const renderQuickLinks = () => {
+		// Where a reader can ask when the docs have no answer.
+		const repository = document.querySelector(".lk-sidebar-repository")
+			?.getAttribute("href") || "";
+
+		/** Lists the first chapters under `heading`, after `before` (the
+		 * empty result's message) and before `after` (more options).
+		 * @param {string} heading @param {string} before @param {string} after */
+		const renderQuickLinks = (heading = "Jump to", before = "", after = "") => {
 			const links = [
 				...document.querySelectorAll(
 					".lk-sidebar > nav > ul.lk-nav-list > li > a, .lk-sidebar > nav > ul.lk-nav-list > li > .lk-nav-row > a",
@@ -722,13 +756,16 @@
 			]
 				.filter((link) => link.getAttribute("aria-current") !== "page")
 				.slice(0, 6);
+			// After a search that found nothing, Enter shouldn't leave for the
+			// first chapter: nothing is chosen until an arrow key chooses it.
+			selected = before ? -1 : 0;
 			if (links.length === 0) {
-				results.replaceChildren();
+				results.innerHTML = before + after;
+				highlight();
 				return;
 			}
-			selected = 0;
-			results.innerHTML =
-				`<li class="lk-search-heading" aria-hidden="true">Jump to</li>` +
+			results.innerHTML = before +
+				`<li class="lk-search-heading" aria-hidden="true">${heading}</li>` +
 				links
 					.map((link) => {
 						const href = link.getAttribute("href") || "#";
@@ -737,7 +774,8 @@
 							escape(href)
 						}"><span class="lk-result-title">${escape(label)}</span></a></li>`;
 					})
-					.join("");
+					.join("") +
+				after;
 			highlight();
 		};
 
@@ -860,13 +898,23 @@
 		const show = (shown, terms, corrected) => {
 			selected = 0;
 			if (shown.length === 0) {
-				const empty = document.createElement("li");
-				empty.className = "lk-search-empty";
-				empty.textContent = `Nothing matches “${input.value.trim()}”.`;
-				results.replaceChildren(empty);
-				input.setAttribute("aria-expanded", "false");
-				input.removeAttribute("aria-activedescendant");
-				announce(`Nothing matches ${input.value.trim()}`);
+				// Nothing found still leaves somewhere to go: the first chapters,
+				// and where to ask.
+				const asked = input.value.trim();
+				const issues = /github\.com/.test(repository)
+					? `<li role="none"><a role="option" tabindex="-1" href="${
+						escape(repository.replace(/\/$/, ""))
+					}/issues"><span class="lk-result-title">Ask on GitHub</span><span class="lk-result-text">Open an issue about what you were looking for</span></a></li>`
+					: "";
+				// The message is announced, so the list doesn't read it again.
+				renderQuickLinks(
+					"Or start from",
+					`<li class="lk-search-empty" aria-hidden="true">Nothing matches “${
+						escape(asked)
+					}”.</li>`,
+					issues,
+				);
+				announce(`Nothing matches ${asked}`);
 				return;
 			}
 
@@ -930,8 +978,10 @@
 			if (event.key === "ArrowDown" || event.key === "ArrowUp") {
 				event.preventDefault();
 				if (count === 0) return;
-				selected = (selected + (event.key === "ArrowDown" ? 1 : -1) + count) %
-					count;
+				const down = event.key === "ArrowDown";
+				selected = selected < 0
+					? (down ? 0 : count - 1)
+					: (selected + (down ? 1 : -1) + count) % count;
 				highlight();
 			} else if (event.key === "Enter") {
 				const link = options[selected];

@@ -469,7 +469,7 @@ kbd {
 .lk-main {
 	min-width: 0;
 	max-width: var(--lk-measure);
-	padding: 2.75rem 0 5rem;
+	padding: 2.75rem 0 3.5rem;
 }
 
 /* Chapter navigation ----------------------------------------------------- */
@@ -1322,6 +1322,53 @@ a.lk-card:hover .lk-card-title::after {
 	margin-top: 4rem;
 }
 
+/* The site's footer, under all three columns. */
+.lk-site-footer {
+	position: relative;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.75rem 2rem;
+	max-width: 90rem;
+	margin: 0 auto;
+	padding: 1.75rem 1.5rem 2.5rem;
+	color: var(--lk-muted);
+	font-size: 0.92rem;
+}
+
+.lk-site-footer-name {
+	color: var(--lk-heading);
+	font-size: 1.2rem;
+	text-decoration: none;
+}
+
+.lk-site-footer ul {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.25rem 1.4rem;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.lk-site-footer ul a {
+	display: inline-block;
+	padding-block: 0.3rem;
+	color: var(--lk-muted);
+}
+
+.lk-site-footer ul a:hover {
+	color: var(--lk-link-hover);
+}
+
+/* 44px rows for a finger. */
+@media (pointer: coarse) {
+	.lk-site-footer ul a {
+		padding-block: 0.7rem;
+	}
+}
+
 .lk-page-actions {
 	display: flex;
 	flex-wrap: wrap;
@@ -1736,9 +1783,8 @@ a.lk-card:hover .lk-card-title::after {
 }
 
 .lk-search-empty {
-	padding: 1.25rem 0.8rem;
+	padding: 0.9rem 0.8rem 0.4rem;
 	color: var(--lk-muted);
-	text-align: center;
 }
 
 /* Motion ------------------------------------------------------------------- */

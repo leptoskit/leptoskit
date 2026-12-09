@@ -369,9 +369,9 @@
 	--sk-tok-s: #35634b;
 	--sk-tok-t: #315c83;
 	--sk-tok-f: #9c482b;
-	--sk-tok-n: #9a5d0f;
+	--sk-tok-n: #86520c;
 	--sk-tok-c: #6d6170;
-	--sk-tok-a: #b0457a;
+	--sk-tok-a: #963567;
 
 	--sk-font:
 		"SkribbleNotoSketch", "SkribbleArrows", "SkribbleFallback",
@@ -445,8 +445,8 @@
 }
 
 /* Plain lettering, chosen with the header's Aa button: text in the system's
- * face for long reading. Headings, the sidebar's lettering and the drawn
- * frames stay as they are. */
+ * face for long reading, the sidebar's part names and the contents bar
+ * included. Headings, the brand and the drawn frames stay as they are. */
 :root:root[data-lettering="plain"] {
 	--lk-font-body: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 	--lk-font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
@@ -492,7 +492,7 @@
 		--lk-code-bg: #141017;
 		--sk-hatch-tone: color-mix(in srgb, var(--sk-sun) 50%, transparent);
 		--sk-marker-opacity: 0.5;
-		--sk-active-wash: var(--sk-paper-3);
+		--sk-active-wash: color-mix(in srgb, var(--sk-sun) 12%, var(--sk-paper-2));
 		--sk-strong-ink: color-mix(in oklch, var(--sk-sun) 35%, var(--sk-ink));
 		--sk-strong-band: color-mix(in srgb, var(--sk-sun) 40%, transparent);
 		--sk-strong-from: 42%;
@@ -530,7 +530,7 @@
 	--lk-code-bg: #141017;
 	--sk-hatch-tone: color-mix(in srgb, var(--sk-sun) 50%, transparent);
 	--sk-marker-opacity: 0.5;
-	--sk-active-wash: var(--sk-paper-3);
+	--sk-active-wash: color-mix(in srgb, var(--sk-sun) 12%, var(--sk-paper-2));
 	--sk-strong-ink: color-mix(in oklch, var(--sk-sun) 35%, var(--sk-ink));
 	--sk-strong-band: color-mix(in srgb, var(--sk-sun) 40%, transparent);
 	--sk-strong-from: 42%;
@@ -545,6 +545,7 @@
  * mask. Set `--sk-mask` to choose the shape.
  */
 .lk-header::after,
+.lk-site-footer::before,
 .lk-main::before,
 .lk-article h2::before,
 .lk-article hr,
@@ -575,6 +576,13 @@
 }
 
 /* Base --------------------------------------------------------------------- */
+
+/* Both halves of the site load this sheet: a phone turned on its side
+ * keeps the text at the size it was set. */
+html {
+	-webkit-text-size-adjust: 100%;
+	text-size-adjust: 100%;
+}
 
 body {
 	background:
@@ -910,7 +918,8 @@ button.lk-nav-part {
 	transform: rotate(-0.6deg);
 	margin-top: 0.9rem;
 	border-radius: var(--sk-wobbly-small);
-	font-family: var(--sk-font);
+	/* The body face, so Plain lettering reaches the part names too. */
+	font-family: var(--lk-font-body);
 }
 
 button.lk-nav-part[aria-expanded="true"] {
@@ -1040,6 +1049,12 @@ button.lk-nav-part + .lk-nav-list {
 	border-top: 0;
 	font-size: 2rem;
 	line-height: var(--sk-leading-title);
+}
+
+/* A heading with code chips in it gets room between its lines, so chips
+ * on two lines don't touch. */
+.lk-article :is(h2, h3, h4):has(code) {
+	line-height: 1.4;
 }
 
 .lk-article h2::before {
@@ -1326,6 +1341,9 @@ kbd {
 }
 
 .lk-copy {
+	/* As wide as "Copied", so the button keeps its size when it changes. */
+	min-width: 5.2em;
+	text-align: center;
 	border: 1.5px solid var(--sk-ink);
 	border-radius: var(--sk-wobbly-small);
 	background: var(--sk-paper);
@@ -1434,7 +1452,7 @@ kbd {
 	color: var(--sk-quiet);
 	font-family: var(--sk-mono);
 	font-weight: 400;
-	font-size: 0.78rem;
+	font-size: 0.8125rem;
 	line-height: 1.4;
 	letter-spacing: 0.08em;
 	text-transform: uppercase;
@@ -1642,11 +1660,23 @@ a.lk-card .lk-card-title::after {
 /* Tabs --------------------------------------------------------------------- */
 
 .lk-tab-list {
-	border-bottom: 1.5px dashed var(--sk-rule);
+	/* The list scrolls sideways, which clips everything past its padding: a
+	 * few pixels of room on every side keep a focused tab's ring and the
+	 * chosen tab's underline whole. The dashed rule is painted at the foot
+	 * of the tabs themselves, inside that room. */
+	padding: 4px 4px 7px;
+	margin-inline: -4px;
+	border-bottom: 0;
+	background: repeating-linear-gradient(
+		to right,
+		var(--sk-rule) 0 5px,
+		transparent 5px 9px
+	) 0 100% / 100% 1.5px no-repeat content-box;
 }
 
 .lk-tab-button {
 	position: relative;
+	margin-bottom: 0;
 	border: 0 !important;
 	background: none;
 	color: var(--sk-quiet);
@@ -1745,6 +1775,38 @@ a.lk-card .lk-card-title::after {
 	border-top: 0;
 }
 
+/* The site's footer: under a drawn rule, the name in the brand's hand, as
+ * the landing page's footer is. */
+.lk-site-footer::before {
+	--sk-mask: url("../_leptoskit/generated/rule-1.svg");
+	--sk-ink-tone: var(--sk-rule);
+	left: 1.5rem;
+	right: 1.5rem;
+	top: -6px;
+	height: 12px;
+}
+
+.lk-site-footer {
+	color: var(--sk-quiet);
+}
+
+.lk-site-footer-name {
+	color: var(--sk-ink);
+	font-family: var(--sk-font);
+	font-size: 1.4rem;
+}
+
+.lk-site-footer ul a {
+	color: var(--sk-quiet);
+	text-decoration-color: color-mix(in srgb, var(--sk-quiet) 45%, transparent);
+	text-decoration-thickness: 1px;
+}
+
+.lk-site-footer ul a:hover {
+	color: var(--sk-ink);
+	text-decoration-color: var(--sk-coral);
+}
+
 /* A crumb that leads somewhere is underlined at rest, faintly, so it reads
  * apart from a part's plain name beside it; on hover it takes the coral. */
 .lk-breadcrumb a {
@@ -1756,6 +1818,16 @@ a.lk-card .lk-card-title::after {
 .lk-breadcrumb a:hover {
 	color: var(--sk-ink);
 	text-decoration-color: var(--sk-coral);
+}
+
+/* Finger-high crumbs on a touch screen; the row's height takes up the
+ * padding, so the line doesn't move. */
+@media (pointer: coarse) {
+	.lk-breadcrumb a {
+		display: inline-block;
+		padding-block: 0.35rem;
+		margin-block: -0.35rem;
+	}
 }
 
 .lk-edit {
@@ -1905,6 +1977,51 @@ dialog.lk-search {
 	padding-bottom: 1rem;
 }
 
+/* A list longer than the dialog fades out at the edge it continues past,
+ * rather than cutting a result in half. A list that doesn't scroll has no
+ * timeline, so no fade. */
+@property --sk-results-fade-start {
+	syntax: "<length>";
+	inherits: false;
+	initial-value: 0px;
+}
+
+@property --sk-results-fade-end {
+	syntax: "<length>";
+	inherits: false;
+	initial-value: 0px;
+}
+
+@keyframes sk-results-fade {
+	0% {
+		--sk-results-fade-start: 0px;
+		--sk-results-fade-end: 2.5rem;
+	}
+	4% {
+		--sk-results-fade-start: 1.5rem;
+	}
+	96% {
+		--sk-results-fade-end: 2.5rem;
+	}
+	100% {
+		--sk-results-fade-start: 1.5rem;
+		--sk-results-fade-end: 0px;
+	}
+}
+
+@supports (animation-timeline: scroll(self block)) {
+	.lk-search-results {
+		mask-image: linear-gradient(
+			transparent,
+			#000 var(--sk-results-fade-start),
+			#000 calc(100% - var(--sk-results-fade-end)),
+			transparent
+		);
+		animation: sk-results-fade linear both;
+		animation-timeline: scroll(self block);
+	}
+}
+
 /* On a phone a one-line snippet cuts off the very words it matched. */
 @media (max-width: 40rem) {
 	.lk-result-text {
@@ -1991,7 +2108,7 @@ dialog.lk-search {
 	display: flex;
 	align-items: center;
 	min-height: 2.75rem;
-	font-family: var(--sk-font);
+	font-family: var(--lk-font-body);
 	font-weight: 400;
 	list-style: none;
 }
@@ -2136,8 +2253,9 @@ dialog.lk-search {
 		font-size: 1.6rem;
 	}
 
+	/* A step clear of the 1.05rem body. */
 	.lk-article h3 {
-		font-size: 1.3rem;
+		font-size: 1.4rem;
 	}
 
 	.lk-article h4 {
@@ -2295,6 +2413,27 @@ dialog.lk-search {
 		white-space: normal;
 		overflow-wrap: anywhere;
 	}
+
+	/* A two-column table stays a table, but a name in its first column may
+	 * break when it alone would be wider than the screen allows, so the
+	 * column beside it keeps room for its words. */
+	.lk-article
+		.lk-table:not(:has(th:nth-child(3)))
+		td:first-child
+		:is(code:not([data-long], [data-words]), code, a) {
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+}
+
+/* On the narrowest phones, or under a reader's wider text spacing, a name
+ * in prose may break rather than push the page sideways. It breaks only
+ * where it would not fit at all. */
+@media (max-width: 24rem) {
+	.lk-article :not(pre) > code:not([data-words]) {
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
 }
 
 /* Five columns share the prose column: a size smaller and tighter cells
@@ -2312,10 +2451,6 @@ dialog.lk-search {
 		font-size: 0.84rem;
 		white-space: normal;
 		overflow-wrap: break-word;
-	}
-
-	.lk-table:has(th:nth-child(5)) th {
-		font-size: 0.75rem;
 	}
 
 	.lk-table:has(th:nth-child(5)) :is(th, td) {
@@ -2405,7 +2540,9 @@ dialog.lk-search {
  * than running past a 320px screen. */
 .lk-article h1 {
 	overflow-wrap: break-word;
-	hyphens: auto;
+	/* Not hyphens: auto, whose hyphen (U+2010) only the full 406 KB face
+	 * holds, so every page would fetch it for a glyph it never draws. */
+	hyphens: manual;
 }
 
 .lk-article h1 code,
@@ -2451,14 +2588,20 @@ dialog.lk-search {
 	max-width: 37rem;
 }
 
-/* The ruled margin keeps clear of the prose on both sides. */
+/* The ruled margin keeps clear of the prose on both sides, and sits midway
+ * between the chapters and the page: with the page's own inset, the prose
+ * starts about as far from the rule as it ends from the contents column. */
 @media (min-width: 54.01rem) {
 	.lk-layout {
 		column-gap: 4rem;
 	}
 
+	.lk-main {
+		padding-left: 1rem;
+	}
+
 	.lk-main::before {
-		left: -2.2rem;
+		left: -1.875rem;
 	}
 }
 

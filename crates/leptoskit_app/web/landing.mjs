@@ -90,6 +90,19 @@ if (nav) {
 			});
 		}
 	};
+	// A link reached with Tab scrolls the row so it stands clear of the
+	// fades at its edges.
+	nav.addEventListener("focusin", (event) => {
+		if (nav.scrollWidth <= nav.clientWidth) return;
+		const row = nav.getBoundingClientRect();
+		const box = event.target.getBoundingClientRect();
+		const room = 40;
+		if (box.left < row.left + room) {
+			nav.scrollLeft -= row.left + room - box.left;
+		} else if (box.right > row.right - room) {
+			nav.scrollLeft += box.right - (row.right - room);
+		}
+	});
 	let waiting = false;
 	addEventListener(
 		"scroll",

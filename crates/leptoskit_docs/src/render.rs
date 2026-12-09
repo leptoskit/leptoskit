@@ -443,9 +443,9 @@ impl<'d> Walker<'d, '_> {
 
 		// The `#` is a pointer affordance for copying a section's address. It
 		// sits inside the heading, so it is hidden from assistive technology
-		// and the tab order, as GitHub's are: otherwise every heading's name
-		// reads "…Link to this section", and "On this page" already links
-		// every section.
+		// and the tab order: a named link there would be read as part of
+		// every heading's name, and "On this page" already links every
+		// section for keyboards and screen readers.
 		let anchor = html::a()
 			.attr("href", format!("#{id}"))
 			.attr("aria-hidden", "true")

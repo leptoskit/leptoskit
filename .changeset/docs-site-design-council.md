@@ -58,3 +58,9 @@ A design review of the leptoskit website and docs led to these changes in the ge
 - Search results show up to two lines of snippet, cut on a whole word to about 110 characters; a list item or table cell ends with `·` in the search text, so a snippet doesn't run them together. `lk` also finds `leptoskit`, and "lk dev" puts "Building and serving" first.
 - Only a page's title and lead paragraph rise into place as it loads.
 - On wide screens (90rem and up) the sidebar is 18.5rem wide.
+- Every page ends with a site footer (`footer.lk-site-footer`): the site's name, then "Docs home" (where `Site::home` leads out of the docs), the source code, and on GitHub its releases and issues, and `llms.txt`. The page's own footer keeps only "Edit this page"; "View Markdown" and its copy button are at the page's top.
+- The header's search button is named "Search", its visible word.
+- Tabs move to the first and last tab with Home and End, and the tab list leaves room for a focused tab's ring.
+- A search that finds nothing lists the first chapters to start from and, for a GitHub repository, "Ask on GitHub"; nothing is chosen until an arrow key chooses it. "webview" finds "web view", and "hot reload" or "live reload" put "Building and serving" first. A results list longer than the dialog fades at the edge it continues past.
+- Without script on a phone, the chapter menu button is hidden and the chapters follow the page.
+- The narrow-screen contents box stays open when it is opened after the bar has stuck.

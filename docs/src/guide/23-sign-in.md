@@ -55,22 +55,26 @@ It also adds what they need:
 - a `sign_in.rs` module beside the backend binary's root source file, if your app has a server and a database;
 - for an app with iOS, Android, or macOS hosts, the `http` and `secure-store` plugins those hosts need, granted in `leptoskit.toml` and added to each host's `Cargo.toml`.
 
-Run the command from the application directory containing `leptoskit.toml`. In a monorepo, select the application configuration before generating its sign-in files. In a Cargo workspace it follows `build.client_package` for the client and `build.server_package` for the backend (`app.name` by default), including globbed members, inherited dependencies, and custom `[lib]` or `[[bin]]` paths. The configuration can live in a nested app directory without its own `Cargo.toml`; the generated server still embeds that app's configuration. Set `build.backend = false` when sign-in is served elsewhere. If multiple packages could be the client, name one with `build.client_package` before generating.
-
 Then it lists the few lines it can't add for you, such as putting the sign-in screen in front of your app. Running it again changes nothing, and a screen you've edited is kept unless you pass `--force`. With `--idp`, it also mounts the screens for [other apps signing in with yours](25-sign-in-with-your-app.md#build-the-consent-page): the consent and device pages, a sign-in page that goes back to the app that asked, and the person's connected apps on the account page. With `--eject` too, it writes their source.
 
-Existing `mod auth;` and `mod sign_in;` declarations keep their formatting and visibility. An inline module or a `#[path]` override needs manual integration; the command stops before writing files, including with `--force`. Its setup reminders look for direct calls in the crate roots. Comments, example strings, and function references do not count. Calls hidden behind macros, aliases, or helper modules can still need a manual review. Finding calls does not prove that your startup path runs them, that the router serves sign-in, or that your database policies protect each account's rows. Check those separately on every platform you ship.
+### On each platform
 
 The screens are built from leptoskit's own components and Tailwind classes, on the [sign-in client](auth/screens.md), so the same screens build and render in the browser and in native apps on every platform. They show a message while they load, show the server's error messages, and after too many attempts count down on the button until the server will take another.
 
 In a native app the screens reach the server through the `http` plugin, keep the session with `secure-store`, and sign in with passkeys and other sites through `passkeys` and `web-auth` (see [native apps](auth/native.md)). A project made with `--auth` grants all four, lets the HTTP plugin reach the development server, and looks for its server at the `SERVER` address in `my_app_app/src/lib.rs`, `http://localhost:3000` until you change it. Before you ship, set `SERVER` to your site and list it in the HTTP plugin's `origins`, as [Build the sign-in screen](auth/screens.md) shows.
 
-What happens on each platform:
+Platform by platform:
 
 - **Web:** signing in works as soon as the server runs.
 - **iOS, Android, and macOS:** the generated apps register the plugins, so signing in works once the app can reach `SERVER`.
 - **Linux:** the generated app registers `http`, `secure-store`, and `web-auth`, so signing in works once the app can reach `SERVER`. Sessions are kept in the desktop's Secret Service keyring, such as GNOME Keyring or KWallet. Linux has no platform passkeys, so passkey calls answer `unsupported` and people sign in with an emailed code or a provider.
 - **Windows and the terminal:** these runners can't host plugins yet. They build without them, `leptoskit build` says so, and the screens show that sign-in isn't set up: every client call answers the error code `config`.
+
+### Workspaces and existing modules
+
+Run the command from the application directory containing `leptoskit.toml`. In a monorepo, select the application configuration before generating its sign-in files. In a Cargo workspace it follows `build.client_package` for the client and `build.server_package` for the backend (`app.name` by default), including globbed members, inherited dependencies, and custom `[lib]` or `[[bin]]` paths. The configuration can live in a nested app directory without its own `Cargo.toml`; the generated server still embeds that app's configuration. Set `build.backend = false` when sign-in is served elsewhere. If multiple packages could be the client, name one with `build.client_package` before generating.
+
+Existing `mod auth;` and `mod sign_in;` declarations keep their formatting and visibility. An inline module or a `#[path]` override needs manual integration; the command stops before writing files, including with `--force`. Its setup reminders look for direct calls in the crate roots. Comments, example strings, and function references do not count. Calls hidden behind macros, aliases, or helper modules can still need a manual review. Finding calls does not prove that your startup path runs them, that the router serves sign-in, or that your database policies protect each account's rows. Check those separately on every platform you ship.
 
 ## Add the auth tables
 

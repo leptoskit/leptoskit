@@ -108,6 +108,10 @@
 	/* Ember for small text, which needs more contrast than display type. */
 	--ember-text: var(--sk-coral-text);
 	--warm: var(--sk-sun);
+	/* A wavy link's underline under a pointer: a step darker and thicker on
+	 * light paper, where sun would fade into it; sun on dark paper, where
+	 * it shines. */
+	--link-hover: var(--sk-coral-text);
 	--mint: var(--sk-mint);
 	--line: var(--sk-rule);
 	--display: var(--sk-font);
@@ -144,6 +148,7 @@
 }
 @media (prefers-color-scheme: dark) {
 	:root:not([data-theme="light"]) {
+		--link-hover: var(--sk-sun);
 		--screen: #221d28;
 		--screen-2: #2c2633;
 		--screen-ink: #f3ebdf;
@@ -153,6 +158,7 @@
 	}
 }
 :root[data-theme="dark"] {
+	--link-hover: var(--sk-sun);
 	--screen: #221d28;
 	--screen-2: #2c2633;
 	--screen-ink: #f3ebdf;
@@ -407,7 +413,8 @@ html {
 	text-underline-offset: 0.3em;
 }
 #nav-github:hover {
-	text-decoration-color: var(--warm);
+	text-decoration-color: var(--link-hover);
+	text-decoration-thickness: 3px;
 }
 #header::after {
 	content: "";
@@ -634,16 +641,19 @@ html {
 	text-decoration: underline wavy var(--ember) 2px;
 	text-underline-offset: 0.3em;
 }
-/* Every wavy link answers a pointer the same way, its underline turning
- * sun: written once here, above the links' own rules in specificity. */
+/* Every wavy link answers a pointer the same way, its underline growing
+ * stronger: written once here, above the links' own rules in
+ * specificity. */
 #site a:hover {
-	text-decoration-color: var(--warm);
+	text-decoration-color: var(--link-hover);
+	text-decoration-thickness: 3px;
 }
 #hero-install-copy:hover {
 	background: color-mix(in srgb, var(--sk-sun) 35%, transparent);
 }
 #hero-secondary:hover, #start-source:hover {
-	text-decoration-color: var(--warm);
+	text-decoration-color: var(--link-hover);
+	text-decoration-thickness: 3px;
 }
 #hero-install {
 	/* It belongs with the buttons above it: a step closer than the copy's
@@ -686,6 +696,10 @@ html {
 }
 #hero-install-copy {
 	flex: none;
+	/* As wide as "Copied", so the command beside it doesn't rewrap when the
+	 * label changes. */
+	min-width: 4.8em;
+	text-align: center;
 	margin: -0.3rem -0.4rem -0.3rem 0.2rem;
 	padding: 0.3rem 0.5rem;
 	border: 0;
@@ -1264,6 +1278,10 @@ html {
 #cloud-intro-eyebrow {
 	color: var(--ember-text);
 }
+/* On the mint band coral text takes a step toward ink. */
+#cloud-intro-eyebrow {
+	color: color-mix(in oklch, var(--ember-text) 82%, var(--ink));
+}
 #stage-intro-title,
 #studio-intro-title,
 #workflow-intro-title,
@@ -1397,12 +1415,12 @@ html {
 		radial-gradient(var(--sk-dots) 1px, transparent 1.5px) 0 0 / 24px 24px,
 		color-mix(in oklch, var(--tint) var(--tint-amount, 24%), var(--sk-paper));
 }
-/* On the dark paper a tint mixed into the paper turns warm hues to mud
- * (coral turns brown, so the Motion card takes pink there, and sun turns
- * olive, so the Sign-in card takes only a trace of it).
- * Instead a dark scene keeps the paper and carries its hue in a soft glow
- * behind the device and in the dot grid, so the stage still changes colour
- * as it turns. */
+/* On the dark paper a strong tint turns warm hues to mud (coral turns
+ * brown, so the Motion card takes pink there, and sun turns olive, so the
+ * Sign-in card takes only a trace of it). A dark scene takes its hue at
+ * 14% (warm ones less, --dark-tint), like the feature cards, plus a soft
+ * glow behind the device and the hue in the dot grid, so the stage still
+ * changes colour as it turns. */
 @media (prefers-color-scheme: dark) {
 	:root:not([data-theme="light"]) #scenes > div {
 		background:
@@ -1415,7 +1433,7 @@ html {
 			color-mix(in oklch, var(--tint) 40%, transparent),
 			transparent 75%
 		),
-			var(--sk-paper-2);
+			color-mix(in oklch, var(--tint) var(--dark-tint, 14%), var(--sk-paper));
 	}
 	:root:not([data-theme="light"]) #feature-motion {
 		background-color: color-mix(in oklch, var(--sk-pink) 16%, var(--paper));
@@ -1435,7 +1453,7 @@ html {
 		color-mix(in oklch, var(--tint) 40%, transparent),
 		transparent 75%
 	),
-		var(--sk-paper-2);
+		color-mix(in oklch, var(--tint) var(--dark-tint, 14%), var(--sk-paper));
 }
 :root[data-theme="dark"] #feature-motion {
 	background-color: color-mix(in oklch, var(--sk-pink) 16%, var(--paper));
@@ -1446,6 +1464,7 @@ html {
 /* Each platform gets a world of its own colour. */
 #scene-web {
 	--tint: var(--sk-sun);
+	--dark-tint: 7%;
 }
 #scene-ios {
 	--tint: var(--sk-sky);
@@ -1458,9 +1477,11 @@ html {
 }
 #scene-windows {
 	--tint: var(--sk-coral);
+	--dark-tint: 9%;
 }
 #scene-linux {
 	--tint: color-mix(in oklab, var(--sk-sun) 50%, var(--sk-mint));
+	--dark-tint: 10%;
 }
 #scene-terminal {
 	--tint: var(--sk-pink);
@@ -1514,6 +1535,14 @@ html {
 	font-size: 0.85rem;
 	text-decoration: underline wavy var(--ember) 2px;
 	text-underline-offset: 0.3em;
+}
+/* A platform's name answers a pointer with a wavy underline, as every
+ * other link on the page does. */
+@media (hover: hover) {
+	#ticker > a[id^="ticker-"]:not(#ticker-more):hover {
+		text-decoration: underline wavy var(--link-hover) 2px;
+		text-underline-offset: 0.35em;
+	}
 }
 [id^="ticker-"][id$="-ink"] {
 	position: absolute;
@@ -1743,8 +1772,11 @@ html {
 	border-radius: 0;
 	background: var(--sk-paper-3);
 }
+/* On the sunken fill the quiet ink takes a step toward ink, as the
+ * install line's prompt does, so small mono text keeps a wide margin over
+ * 4.5:1. */
 #source-caption, #preview-caption {
-	color: var(--quiet);
+	color: color-mix(in oklch, var(--quiet) 72%, var(--ink));
 }
 #source-code {
 	white-space: pre;
@@ -1753,7 +1785,7 @@ html {
 }
 #source-guide, #source-motion, #edit-code, #preview-native {
 	align-self: flex-start;
-	color: var(--quiet);
+	color: color-mix(in oklch, var(--quiet) 72%, var(--ink));
 	font-size: 0.95rem;
 	text-decoration: underline wavy var(--ember) 2px;
 	text-underline-offset: 0.3em;
@@ -1781,12 +1813,17 @@ html {
 	align-items: flex-start;
 	gap: 0.6rem;
 }
+/* The two halves share their lines: each caption at the top, the card
+ * and the code in the middle, the links at the foot. */
 #preview-panel {
 	padding: var(--space-card);
 	gap: 1.5rem;
-	justify-content: center;
+	justify-content: flex-start;
 	border-radius: 0;
 	background: var(--sk-paper);
+}
+#live-demo {
+	margin-block: auto;
 }
 #preview-caption {
 	text-align: center;
@@ -1911,6 +1948,15 @@ html {
 	gap: 0.5rem;
 	padding-top: 1.4rem;
 }
+/* The figures share their lines too: a caption that wraps moves every
+ * comparison in the row down with it. */
+@supports (grid-template-rows: subgrid) {
+	#proof-figures > li {
+		display: grid;
+		grid-row: span 3;
+		grid-template-rows: subgrid;
+	}
+}
 #proof-figures > li::before {
 	content: "";
 	position: absolute;
@@ -1933,7 +1979,7 @@ html {
 	font: 0.85rem/1.5 var(--code);
 }
 #proof-note {
-	max-width: 46rem;
+	max-width: 36rem;
 	color: var(--quiet);
 	font-size: 0.92rem;
 	line-height: 1.65;
@@ -2011,6 +2057,29 @@ html {
 	display: grid;
 	grid-template-columns: repeat(3, minmax(0, 1fr));
 	gap: var(--columns-gap);
+}
+/* The cards in a row share their lines: a title that wraps moves every
+ * body in its row down with it, and the links line up at the foot. */
+@supports (grid-template-rows: subgrid) {
+	#capability-grid {
+		grid-auto-rows: auto auto 1fr auto;
+	}
+	[id^="feature-"]:not([id$="-icon"]):not([id$="-link"]) {
+		display: grid;
+		grid-row: span 4;
+		grid-template-rows: subgrid;
+		align-content: start;
+		gap: 1rem;
+		min-height: 0;
+	}
+	/* A one-line title sits on the same last line as a wrapped one beside
+	 * it, so the room it leaves is above it, under the label. */
+	[id^="feature-"] h3 {
+		align-self: end;
+	}
+	[id^="feature-"][id$="-link"] {
+		align-self: end;
+	}
 }
 [id^="feature-"]:not([id$="-icon"]):not([id$="-link"]) {
 	position: relative;
@@ -2397,11 +2466,20 @@ noscript {
 		padding: 0.35rem;
 		overflow-x: auto;
 		overscroll-behavior-x: contain;
+		/* A link brought into view stops clear of the fades. */
+		scroll-padding-inline: 2.5rem;
 		scrollbar-width: none;
 		white-space: nowrap;
+		/* Tab follows the links as drawn. */
+		reading-flow: flex-visual;
 	}
 	#nav::-webkit-scrollbar {
 		display: none;
+	}
+	/* The docs come first in the row, where the narrowest screen still
+	 * shows them; the page's own sections follow. */
+	#nav-docs {
+		order: -1;
 	}
 	#nav-console, #nav-start {
 		grid-column: 2;
@@ -2421,12 +2499,20 @@ noscript {
 	inherits: false;
 	initial-value: 0px;
 }
+/* Each fade is at full width as soon as there is anything behind it, so
+ * a word at either edge always fades out rather than being cut. */
 @keyframes nav-fade {
-	from {
+	0% {
 		--nav-fade-start: 0px;
 		--nav-fade-end: 2rem;
 	}
-	to {
+	6% {
+		--nav-fade-start: 2rem;
+	}
+	94% {
+		--nav-fade-end: 2rem;
+	}
+	100% {
 		--nav-fade-start: 2rem;
 		--nav-fade-end: 0px;
 	}
@@ -2445,6 +2531,18 @@ noscript {
 			animation: nav-fade linear both;
 			animation-timeline: scroll(self inline);
 		}
+	}
+}
+/* On a short screen (a phone on its side, a laptop at 200% zoom) the
+ * header scrolls away with the page, as the docs' does: pinned, it would
+ * hold a sixth of the screen. */
+@media (max-height: 34rem) {
+	:root {
+		--header-h: 0rem;
+	}
+	#header {
+		position: relative;
+		top: auto;
 	}
 }
 @media (max-width: 700px) {
@@ -2760,6 +2858,12 @@ noscript {
 			transparent
 		);
 		mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
+	}
+	/* The fade would mask the focus ring too: while the code has the
+	 * keyboard's focus, the ring shows whole and the fade waits. */
+	#source-code:focus-visible {
+		-webkit-mask-image: none;
+		mask-image: none;
 	}
 }
 @media (max-width: 1000px) {

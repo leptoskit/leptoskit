@@ -70,7 +70,7 @@ pub(crate) fn page(page: Page<'_>) -> String {
 	let contents_box = (output != "index.html")
 		.then(|| contents_mobile(headings))
 		.flatten();
-	let actions = page_actions(site, source, &root);
+	let actions = page_actions(site, source);
 	// A long chapter's Markdown is one tap away from its top, not only its end.
 	let tools = (output != "index.html")
 		.then(|| page_tools(source, &root))
@@ -148,6 +148,7 @@ pub(crate) fn page(page: Page<'_>) -> String {
 						)
 						.child_opt(contents(headings)),
 				)
+				.child(site_footer(site, &root))
 				.child(search_dialog()),
 		);
 
@@ -208,11 +209,16 @@ fn head(
 		.child(html::title().text(document_title.clone()))
 		// The header's buttons and the sidebar's toggles come with the page so
 		// nothing moves when the script runs; without a script they would do
-		// nothing, so they hide and every branch of the sidebar opens. The
-		// rules are important because the stylesheets load after them.
+		// nothing, so they hide and every branch of the sidebar opens. On a
+		// phone the drawer could not open either, so the chapters follow the
+		// page instead. The rules are important because the stylesheets load
+		// after them.
 		.child(html::noscript().raw_html(RawHtml::trusted(
 			"<style>.lk-search-button,.lk-theme,.lk-lettering,.lk-sidebar-lettering,.lk-nav-toggle,\
-			 .lk-nav-part svg{display:none!important}.lk-sidebar ul[hidden]{display:block!important}</style>",
+			 .lk-menu,.lk-nav-part svg{display:none!important}.lk-sidebar ul[hidden]{display:block!important}\
+			 @media (max-width:54rem){.lk-layout{display:flex!important;flex-direction:column}\
+			 .lk-sidebar{order:1;position:static!important;width:auto!important;transform:none!important;\
+			 visibility:visible!important;box-shadow:none!important;border-top:1.5px dashed currentColor}}</style>",
 		)))
 		.child(
 			html::meta()
@@ -370,7 +376,9 @@ fn header(site: &Site, root: &str) -> HtmlElement {
 					html::button()
 						.attr("type", "button")
 						.attr("data-lk-search-open", "")
-						.attr("aria-label", "Search the docs")
+						// The name is the visible word; the shortcut is in
+						// aria-keyshortcuts.
+						.attr("aria-label", "Search")
 						.attr("aria-keyshortcuts", "Control+K Meta+K")
 						.attr("aria-haspopup", "dialog")
 						.class("lk-search-button")
@@ -431,8 +439,9 @@ fn header(site: &Site, root: &str) -> HtmlElement {
 		)
 }
 
-/// Footer actions for a chapter: edit link, plain-Markdown copy, and `llms.txt`.
-fn page_actions(site: &Site, source: Option<&str>, root: &str) -> Option<HtmlElement> {
+/// The chapter's own footer: its edit link. The Markdown copy sits at the
+/// top of the page and `llms.txt` in the site's footer.
+fn page_actions(site: &Site, source: Option<&str>) -> Option<HtmlElement> {
 	let edit = site
 		.edit_url
 		.as_ref()
@@ -443,28 +452,59 @@ fn page_actions(site: &Site, source: Option<&str>, root: &str) -> Option<HtmlEle
 				.class("lk-edit")
 				.text("Edit this page")
 		});
-	let markdown = source.map(|source| {
-		let url = format!("{root}{source}");
-		html::a()
-			.attr("href", &url)
-			.attr("data-lk-md", url)
-			.class("lk-edit lk-md-link")
-			.text("View Markdown")
-	});
-	let llms = source.map(|_| {
-		html::a()
-			.attr("href", format!("{root}llms.txt"))
-			.class("lk-edit lk-llms-link")
-			.text("llms.txt")
-	});
 
-	(edit.is_some() || markdown.is_some()).then(|| {
-		html::div()
-			.class("lk-page-actions")
-			.child_opt(edit)
-			.child_opt(markdown)
-			.child_opt(llms)
-	})
+	edit.map(|edit| html::div().class("lk-page-actions").child(edit))
+}
+
+/// The foot of every page: the site's name and where else to go, so a page
+/// ends on the site rather than on its last paragraph.
+fn site_footer(site: &Site, root: &str) -> HtmlElement {
+	let at = |path: &str| format!("{root}{path}");
+	let link = |href: String, text: &str| html::li().child(html::a().attr("href", href).text(text));
+	let github = site
+		.repository
+		.as_ref()
+		.filter(|repository| repository.contains("github.com"))
+		.map(|repository| repository.trim_end_matches('/').to_owned());
+
+	html::footer()
+		.class("lk-site-footer")
+		.child(
+			html::a()
+				.attr(
+					"href",
+					site.home.clone().unwrap_or_else(|| at("index.html")),
+				)
+				.class("lk-site-footer-name")
+				.text(&site.title),
+		)
+		.child(
+			html::nav().attr("aria-label", "Site").child(
+				html::ul()
+					// The name leads to the docs' home unless it leads out of them.
+					.child_opt(
+						site.home
+							.as_ref()
+							.map(|_| link(at("index.html"), "Docs home")),
+					)
+					.child_opt(
+						site.repository
+							.as_ref()
+							.map(|repository| link(repository.clone(), "Source code")),
+					)
+					.child_opt(
+						github
+							.as_ref()
+							.map(|github| link(format!("{github}/releases"), "Releases")),
+					)
+					.child_opt(
+						github
+							.as_ref()
+							.map(|github| link(format!("{github}/issues"), "Report an issue")),
+					)
+					.child(link(at("llms.txt"), "llms.txt")),
+			),
+		)
 }
 
 /// The page's Markdown, above the article; the script adds a copy button.
