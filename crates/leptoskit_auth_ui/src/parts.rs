@@ -199,3 +199,59 @@ pub(crate) fn on_enter(
 		}
 	}
 }
+
+/// The tabs between a drop-in page's sections, such as Profile and
+/// Security: a tab list named `name`, each section a tab that says whether
+/// it's chosen and which panel it shows (`panel`), the chosen one alone in
+/// the Tab order, and the arrow keys moving between them, choosing as they
+/// go. `focus` is kept across draws, so the newly chosen tab takes focus.
+pub(crate) fn section_tabs(
+	name: String,
+	labels: &[String],
+	showing: usize,
+	pages: leptoskit_reactive::RwSignal<usize>,
+	focus: leptoskit_native::FocusRequest,
+	panel: &str,
+) -> Element {
+	use leptoskit_native::Role;
+	use leptoskit_reactive::Set;
+
+	let appearance = use_appearance();
+	let count = labels.len();
+
+	View()
+		.class(appearance.class(Part::Navigation))
+		.role(Role::TabList)
+		.aria_label(name)
+		.on_key(move |press: &KeyPress| {
+			if press.shift || press.ctrl || press.alt || press.meta || count == 0 {
+				return EventOutcome::Unhandled;
+			}
+			let next = match press.key.as_str() {
+				"ArrowRight" | "ArrowDown" => (showing + 1) % count,
+				"ArrowLeft" | "ArrowUp" => (showing + count - 1) % count,
+				"Home" => 0,
+				"End" => count - 1,
+				_ => return EventOutcome::Unhandled,
+			};
+			pages.set(next);
+			focus.request();
+			EventOutcome::Handled
+		})
+		.children(labels.iter().enumerate().map(|(index, label)| {
+			let current = index == showing;
+			let tab = Button(label.clone())
+				.role(Role::Tab)
+				.aria_selected(current)
+				.aria_controls([panel.to_owned()])
+				.tab_index(if current { 0 } else { -1 })
+				.on_press(move || pages.set(index))
+				.class(appearance.class(if current {
+					Part::NavigationItemActive
+				} else {
+					Part::NavigationItem
+				}));
+
+			if current { tab.focus_on(focus) } else { tab }
+		}))
+}

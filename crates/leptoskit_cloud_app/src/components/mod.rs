@@ -279,10 +279,20 @@ pub fn link(label: impl Into<String>, href: impl Into<String>) -> Element {
 		[last, head] if !head.is_empty() => (Some(format!("{head} ")), last.to_owned()),
 		_ => (None, words.to_owned()),
 	};
+	let href = href.into();
+	// The drawn ↗ is hidden, so where an outside link goes is said.
+	let outside = arrow == Some(ICON_EXTERNAL);
+	let site = outside
+		.then(|| href.split('/').nth(2).map(|host| format!("On {host}")))
+		.flatten();
 	// As wide as its words, so its ring and the place a press lands are
 	// the link's, not its column's. In a browser its words are one run of
 	// text, underlined line by line (`style::document_css`).
-	Pressable(words)
+	let pressable = match site {
+		Some(site) => Pressable(words).aria_description(site),
+		None => Pressable(words),
+	};
+	pressable
 		.href(href)
 		.class("min-h-11 max-w-full self-start justify-center cursor-pointer active:opacity-70")
 		.child(
@@ -697,13 +707,13 @@ pub fn focus_ring(focus: RwSignal<Option<String>>, id: &str, control: Element) -
 /// A labelled text field with its error under it. The label names the field
 /// for assistive technology and stays visible above it.
 pub fn field(id: &str, label: &str, input: Element, error: Option<&str>) -> Element {
-	field_with(id, label, input, error, Said::Alert, None)
+	field_with(id, label, input, error, Said::Alert, None, None)
 }
 
 /// [`field`] whose form puts focus on it whenever it shows a problem, so
 /// the problem is its description rather than an alert.
 pub fn field_focused(id: &str, label: &str, input: Element, error: Option<&str>) -> Element {
-	field_with(id, label, input, error, Said::OnFocus, None)
+	field_with(id, label, input, error, Said::OnFocus, None, None)
 }
 
 /// [`field_focused`] with a hint under it.
@@ -714,7 +724,20 @@ pub fn field_focused_hinted(
 	error: Option<&str>,
 	hint: Element,
 ) -> Element {
-	field_with(id, label, input, error, Said::OnFocus, Some(hint))
+	field_with(id, label, input, error, Said::OnFocus, Some(hint), None)
+}
+
+/// [`field_focused_hinted`] also described by a sentence above it, `lead`,
+/// such as how to get what it asks for, said before the hint.
+pub fn field_focused_led(
+	id: &str,
+	label: &str,
+	input: Element,
+	error: Option<&str>,
+	hint: Element,
+	lead: &str,
+) -> Element {
+	field_with(id, label, input, error, Said::OnFocus, Some(hint), Some(lead))
 }
 
 /// [`field`] with a hint under it, such as what the value becomes: the
@@ -726,7 +749,7 @@ pub fn field_hinted(
 	error: Option<&str>,
 	hint: Element,
 ) -> Element {
-	field_with(id, label, input, error, Said::Alert, Some(hint))
+	field_with(id, label, input, error, Said::Alert, Some(hint), None)
 }
 
 /// [`field_hinted`] checked as the person types: its problem is said
@@ -738,7 +761,7 @@ pub fn field_while_typing(
 	error: Option<&str>,
 	hint: Element,
 ) -> Element {
-	field_with(id, label, input, error, Said::AsTyped, Some(hint))
+	field_with(id, label, input, error, Said::AsTyped, Some(hint), None)
 }
 
 fn field_with(
@@ -748,6 +771,7 @@ fn field_with(
 	error: Option<&str>,
 	said: Said,
 	hint: Option<Element>,
+	lead: Option<&str>,
 ) -> Element {
 	let error_id = format!("{id}-error");
 	let hint_id = format!("{id}-hint");
@@ -755,6 +779,7 @@ fn field_with(
 	let described: Vec<String> = error
 		.map(|_| error_id.clone())
 		.into_iter()
+		.chain(lead.map(str::to_owned))
 		.chain(hint.as_ref().map(|_| hint_id.clone()))
 		.collect();
 	// The label names the field, and in the browser it's the field's

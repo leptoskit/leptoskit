@@ -170,7 +170,6 @@ fn editor(console: &Console, current: &str, form: &UsernameForm) -> Element {
 	let input = TextInput()
 		.submit_label(SubmitLabel::Go)
 		.value(form.typed.clone())
-		.placeholder(current.to_owned())
 		.class(style::MONO)
 		// Not "username": that's for signing in, and phones offer saved
 		// sign-ins over a field that names a new one.

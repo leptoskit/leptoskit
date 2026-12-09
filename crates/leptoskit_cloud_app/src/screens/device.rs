@@ -24,7 +24,6 @@ use crate::components::Stamp;
 use crate::components::StampSize;
 use crate::components::Tone;
 use crate::components::block_button;
-use crate::components::field_focused_hinted;
 use crate::components::focus_ring;
 use crate::components::link;
 use crate::components::margin_note;
@@ -345,9 +344,15 @@ fn enter(console: &Console, navigation: &Navigation, problem_text: Option<&str>)
 		View()
 			.class("flex-col gap-2")
 			.child(Heading(1, "Sign in a terminal").class(style::DISPLAY))
+			// The field is described by this too, so focus landing in it
+			// still says how to get a code.
 			.child(
-				Text("Enter the code your terminal shows. To get one, run this there:")
-					.class(style::SECONDARY),
+				crate::components::prose(
+					"Enter the code your terminal shows. No code yet? Run `lk cloud login` in \
+					 your terminal:",
+					style::SECONDARY,
+				)
+				.id("device-intro"),
 			)
 			.child(
 				CommandLine {
@@ -355,7 +360,7 @@ fn enter(console: &Console, navigation: &Navigation, problem_text: Option<&str>)
 				}
 				.build(console.copied),
 			),
-		field_focused_hinted(
+		crate::components::field_focused_led(
 			"device-code-input",
 			"Code from your terminal",
 			input,
@@ -363,6 +368,7 @@ fn enter(console: &Console, navigation: &Navigation, problem_text: Option<&str>)
 			// What a code looks like stays said as it's typed in, rather
 			// than a placeholder's example that goes.
 			crate::components::prose("Eight letters, such as `WDJB-MJHT`; the dash can be left out.", style::MUTED),
+			"device-intro",
 		),
 		focus_ring(
 			console.focus,
@@ -535,7 +541,7 @@ fn approved(console: &Console, organization: Option<&str>, has_projects: bool) -
 			// Where it lands, as lk decides it in a folder not yet linked.
 			.child(crate::components::prose(
 				"Launch makes the project in your personal organisation. For another, add \
-				 `--org <slug>`.",
+				 `--org <organisation>`.",
 				style::MUTED,
 			)),
 	];
@@ -584,15 +590,20 @@ fn approved(console: &Console, organization: Option<&str>, has_projects: bool) -
 		);
 	}
 
-	let next = organization.map_or_else(|| "/organizations".to_owned(), |org| format!("/{org}"));
+	// Named for the page it opens: without an organisation, the list of
+	// them.
+	let (next, label) = organization.map_or_else(
+		|| ("/organizations".to_owned(), "Go to your organisations"),
+		|org| (format!("/{org}"), "Go to your projects"),
+	);
 	lines.push(focus_ring(
 		console.focus,
 		"device-next",
 		raised(
-			Pressable("Go to your projects")
+			Pressable(label)
 				.href(next)
 				.class(Kind::Primary.class_name())
-				.child(Text("Go to your projects")),
+				.child(Text(label)),
 		),
 	));
 

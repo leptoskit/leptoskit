@@ -217,7 +217,10 @@ impl PlanChoice {
 					.map(|note| Text(note).id(note_id.clone()).class(style::MUTED)),
 			);
 
-		if self.chosen.is_some() {
+		// Shown once a plan is chosen; where there's no usual plan to fall
+		// back on, from the start, so the card's "for as long as you say"
+		// has its field in sight.
+		if self.chosen.is_some() || self.none.is_none() {
 			let typing = console.typing;
 			let next = self.days_next;
 			let input = TextInput()
@@ -261,6 +264,8 @@ impl PlanChoice {
 				Some(days) => input.focus_on(days),
 				None => input,
 			};
+			// A few digits wide; its hint keeps the column's measure.
+			let input = input.class("max-w-[240px]");
 
 			chooser = chooser.child(
 				field_focused_hinted(
@@ -272,7 +277,9 @@ impl PlanChoice {
 					// as the invite's expiry says it.
 					Text("Left empty, it lasts until it's taken away.").class(style::MUTED),
 				)
-				.class("max-w-[240px]"),
+				// A field of its own under the choices, as far from them as
+				// the form's fields are from each other.
+				.class("mt-3"),
 			);
 		}
 

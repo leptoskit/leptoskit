@@ -229,8 +229,7 @@ impl GeneralState {
 							self.image,
 						)
 						.keyboard(Keyboard::Url)
-						.autocomplete("url")
-						.placeholder("https://"),
+						.autocomplete("url"),
 						messages.organization_logo_hint(),
 						"organization-logo-hint",
 					),

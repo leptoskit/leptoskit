@@ -608,7 +608,7 @@ fn app_users(console: &Console, environment: &EnvironmentSummary, users: &AppUse
 fn lately(summary: &AuthSummary) -> String {
 	let days = summary.days;
 	match (summary.signed_up, summary.active) {
-		(0, 0) => format!("No one signed up or signed in in the last {days} days."),
+		(0, 0) => format!("Nobody has signed up or signed in for {days} days."),
 		(signed_up, active) => format!(
 			"In the last {days} days, {} signed up and {} {} active.",
 			thousands(signed_up),
@@ -735,9 +735,14 @@ fn scale_facts(environment: &EnvironmentSummary) -> Vec<Element> {
 				.class("flex-col gap-2")
 				.children(several.then(|| Text(name.to_owned()).class(style::CODE)))
 				.child(
+					// Its labels share a baseline, and so do its values, though a
+					// size is in mono and the others in the hand: from 640px the
+					// list is a two-row grid each fact subgrids into
+					// (`style::document_css`).
 					View()
 						.class("flex-col sm:flex-row sm:flex-wrap gap-x-8 gap-y-2")
 						.role(Role::List)
+						.test_id("scale-facts")
 						.child(fact(
 							"Size",
 							Text(format!(
@@ -920,7 +925,7 @@ mod tests {
 	fn the_users_card_says_how_many_came_lately() {
 		assert_eq!(
 			lately(&summary()),
-			"No one signed up or signed in in the last 30 days."
+			"Nobody has signed up or signed in for 30 days."
 		);
 		assert_eq!(
 			lately(&AuthSummary {

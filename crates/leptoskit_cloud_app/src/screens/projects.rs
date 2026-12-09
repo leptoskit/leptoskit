@@ -238,66 +238,68 @@ fn card(
 	.build(console.turned)
 }
 
-/// No projects yet: a sheet with the one way in, New project, what the
-/// plan includes, and how to ship from the terminal for someone who'd
-/// rather. On a phone, someone in more than one organisation switches from
-/// here, as from the list.
+/// No projects yet: a sheet in Welcome's order, so a first run reads the
+/// same wherever it starts: the steps from the terminal, which is where an
+/// app ships from, then what the plan includes, then the other way in, an
+/// empty project made here. On a phone, someone in more than one
+/// organisation switches from here, as from the list.
 fn empty(console: &Console, organization: &OrganizationSummary, plan: &PlanTerms) -> Element {
 	let console = *console;
 	let org = &organization.slug;
 	let several = matches!(console.me(), Load::Ready(me) if me.organizations.len() > 1);
 	let lines = vec![
-		Heading(1, "No projects yet").class(style::DISPLAY),
-		Text(
-			"A project is one app here: its environments, its deployments and what they cost. \
-			 Make an empty one now and ship to it later, or ship one from your terminal.",
-		)
-		.class(style::SECONDARY),
-		focus_ring(
-			console.focus,
-			"projects-new",
-			link_button(Kind::Primary, "New project", format!("/{org}/new")),
-		),
-		// More room above the heading than under it, so it heads the steps
-		// rather than captioning what's above.
 		View()
-			.class("flex-col gap-3 w-full mt-4")
-			.child(Heading(2, "Or from your terminal").class(style::CARD_TITLE))
+			.class("flex-col gap-2")
+			.child(Heading(1, "No projects yet").class(style::DISPLAY))
 			.child(
-				GetStarted {
-					host: console.host(),
-					organization: (!organization.personal).then(|| org.clone()),
-					level: 3,
-					explain_launch: true,
-				}
-				.build(console.copied),
+				Text(
+					"A project is one app here: its environments, its deployments and what they \
+					 cost. Ship one from your terminal, or make an empty one now and ship to it \
+					 later.",
+				)
+				.class(style::SECONDARY),
 			),
+		crate::components::sheet_rule(),
+		GetStarted {
+			host: console.host(),
+			organization: (!organization.personal).then(|| org.clone()),
+			level: 2,
+			explain_launch: true,
+		}
+		.build(console.copied),
 	];
 	// A team is for working with other people: a new one says how they
 	// get in, where the person may invite them.
 	let invite = (!organization.personal
 		&& organization.role.allows(leptoskit_cloud::access::Permission::ManageMembers))
 	.then(|| {
-		View().child(crate::components::link(
+		crate::components::link(
 			// The drop-in opens on General, its Members tab beside it: the
 			// link names the page it opens.
 			"Invite people in Organisation settings →",
 			format!("/{org}/settings/organization"),
-		))
+		)
 	});
 	let mut lines = lines;
-	// The plan after the ways to start, in its own well.
-	lines.push(crate::components::plan_terms(plan).class("mt-4"));
-	// Then the ways on: inviting people, and on a phone, which has no
-	// rail, switching to another organisation.
+	// The plan after the steps, in its own well, as on Welcome.
+	lines.push(crate::components::plan_terms(plan));
+	// Then the other way in, and the ways on: inviting people, and on a
+	// phone, which has no rail, switching to another organisation.
 	let switch = several.then(|| {
 		View()
 			.class("flex md:hidden")
 			.child(crate::components::link("Your organisations →", "/organizations"))
 	});
-	if invite.is_some() || switch.is_some() {
-		lines.push(View().class("flex-col").children(invite).children(switch));
-	}
+	lines.push(
+		View()
+			.class("flex-col")
+			.child(crate::components::link(
+				"Or start with an empty project →",
+				format!("/{org}/new"),
+			))
+			.children(invite)
+			.children(switch),
+	);
 
 	View()
 		.class("flex-col items-start w-full")

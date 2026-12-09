@@ -45,8 +45,14 @@ impl GetStarted {
 			.class("flex-col gap-2 w-full")
 			.role(Role::ListItem)
 			.test_id("get-started-make")
-			.child(step_title(self.level, 1, "Make an app", title))
-			.child(Text("Skip this if you have one.").class(style::SECONDARY))
+			// The step's title leads; what to know before running it is its
+			// caption, set as a terminal row's label is.
+			.child(
+				View()
+					.class("flex-col gap-1")
+					.child(step_title(self.level, 1, "Make an app", title))
+					.child(Text("Skip this if you have one.").class(style::LABEL)),
+			)
 			.child(
 				CommandBlock {
 					commands: vec!["lk new my-app --cloud".to_owned(), "cd my-app".to_owned()],
@@ -57,10 +63,11 @@ impl GetStarted {
 			.class("flex-col gap-2 w-full")
 			.role(Role::ListItem)
 			.test_id("get-started-launch")
-			.child(step_title(self.level, 2, "Launch it", title))
 			.child(
-				Text("In the app's folder, sign in once, then launch:")
-					.class(style::SECONDARY),
+				View()
+					.class("flex-col gap-1")
+					.child(step_title(self.level, 2, "Launch it", title))
+					.child(Text("In the app's folder, sign in once, then launch:").class(style::LABEL)),
 			)
 			.child(
 				CommandBlock {

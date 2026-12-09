@@ -334,8 +334,8 @@ impl Messages for Words {
 	}
 	// What a wallet is for comes first.
 	fn wallets_description(&self) -> String {
-		"A linked Solana wallet shows it's yours, and can sign you in where this cloud lets \
-		 wallets sign in. Linking signs a message for this site; nothing is sent on-chain, and a \
+		"A linked Solana wallet shows it's yours. When the sign-in page offers your wallet, it \
+		 signs you in too. Linking signs a message for this site; nothing is sent on-chain, and a \
 		 wallet stays private unless you show it."
 			.to_owned()
 	}

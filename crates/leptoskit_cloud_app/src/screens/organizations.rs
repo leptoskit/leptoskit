@@ -380,7 +380,15 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 		.class(style::CARD)
 		.role(Role::Form)
 		.accessibility_label("New organisation")
-		.child(Heading(2, "New organisation").class(style::CARD_TITLE))
+		.child(
+			View()
+				.class(style::FORM_HEAD)
+				.child(Heading(2, "New organisation").class(style::CARD_TITLE))
+				.child(
+					Text("A team's own address, projects, plan and bill, with the people you invite.")
+						.class(style::SECONDARY),
+				),
+		)
 		.child(field_focused("organization-name", "Name", name, name_problem.as_deref()))
 		.child(super::new_project::slug_field(
 			// A problem a press brought to light moved focus to the field,

@@ -47,10 +47,11 @@ fn greeting(state: &WelcomeSheet) -> String {
 	});
 	if given && short {
 		format!(
-			"Hello, {name}. Your projects live at `{host}/{org}` for now, since `{name}` is too \
-			 short to be an address.",
+			"Hello, {name}. Your projects live at `{host}/{org}` for now, since an address needs \
+			 {least} characters or more.",
 			name = state.name,
 			host = state.host,
+			least = leptoskit_cloud::slug::SLUG_MIN_LEN,
 		)
 	} else {
 		format!("Hello, {}. Your projects live at `{}/{org}`.", state.name, state.host)
@@ -144,22 +145,18 @@ pub fn view(console: &Console, state: &WelcomeSheet) -> Element {
 			.child(Heading(1, "Ship your first app").class(style::DISPLAY))
 			.child(crate::components::prose(&greeting(state), style::BODY))
 			// The address is the username the account was given; it can be
-			// changed before anything depends on it. Its 44px target reaches
-			// into the space around it, so the link sits with the greeting
-			// it acts on.
-			.child(focus_ring(
-				console.focus,
-				"welcome-username",
-				link_button(Kind::Quiet, "Change your username →", "/account").class("-my-2"),
-			)),
-		// The plan in its own well, so the greeting and what the plan
-		// includes read as two things.
-		crate::components::plan_terms(&state.plan),
-		// On a phone the steps are long: the way to the projects comes
-		// before them too, on the first screen.
-		View()
-			.class("flex-row sm:hidden")
-			.child(crate::components::link("Go to your projects →", format!("/{org}"))),
+			// changed before anything depends on it. With it, the way on, so
+			// it's on the first screen at every width: the steps are long.
+			.child(
+				View()
+					.class("flex-col")
+					.child(focus_ring(
+						console.focus,
+						"welcome-username",
+						link_button(Kind::Quiet, "Change your username →", "/account"),
+					))
+					.child(crate::components::link("Go to your projects →", format!("/{org}"))),
+			),
 		sheet_rule(),
 		// The way to the first release is here, as the commands to run:
 		// nothing to open first.
@@ -170,8 +167,9 @@ pub fn view(console: &Console, state: &WelcomeSheet) -> Element {
 			explain_launch: true,
 		}
 		.build(console.copied),
-		// The other way in, without the terminal, and the way on, at every
-		// width: someone who has just copied the steps needn't scroll back.
+		// Then what the plan includes, in its own well, and the other way
+		// in and the way on, as an organisation with no projects has them.
+		crate::components::plan_terms(&state.plan),
 		View()
 			.class("flex-col")
 			.child(crate::components::link(

@@ -341,17 +341,15 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 		.and_then(|org| project_in(&chrome.route).filter(|(slug, _)| *slug == org.slug));
 	let in_environment = environment_in(&chrome.route).is_some();
 	// A page about the person or the whole cloud belongs to no
-	// organisation: the bar names the page, and the rail keeps the
+	// organisation: the bar names the product, and the rail keeps the
 	// organisation last on screen to go back to.
-	let own_page = match chrome.route {
-		Route::Account => Some("Your account"),
-		Route::Organizations => Some("Your organisations"),
-		Route::Operator => Some("Operator"),
-		_ => None,
-	};
+	let own_page = matches!(
+		chrome.route,
+		Route::Account | Route::Organizations | Route::Operator
+	);
 	// A phone has room for one crumb: the page above this one, so the bar
 	// is the way up rather than the heading again.
-	let crumb = organization.filter(|_| own_page.is_none()).map(|org| {
+	let crumb = organization.filter(|_| !own_page).map(|org| {
 		let current = in_project.is_none() && matches!(chrome.route, Route::Org(_));
 		let mut crumb = Pressable(format!("{}: projects", org.name))
 			.href(home.clone())
@@ -461,7 +459,7 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 		.child({
 			// A trail only when there's one: an empty landmark is noise.
 			let trail = View().class("flex-1 min-w-0 flex-row items-center gap-1 sm:gap-2");
-			if let Some(page) = own_page {
+			if own_page {
 				// The page's own heading says it on a phone, where the bar
 				// leads up instead: Operator and Your organisations are
 				// listed on the account page, which the Account tab opens.
@@ -476,11 +474,14 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 						))
 				});
 				trail
-					// Account has no page above it, so a phone's bar names it
-					// rather than standing empty.
+					// A page that belongs to no organisation has no trail: the
+					// bar carries the product's name beside its mark, as a
+					// sheet's masthead does, rather than the page's heading
+					// again. A phone's bar on Operator and Your organisations
+					// leads up instead.
 					.child(
-						Text(page)
-							.class(style::CARD_TITLE)
+						Text("LeptosKit Cloud")
+							.class(style::WORDMARK)
 							.class(if up.is_some() {
 								"truncate hidden sm:flex"
 							} else {
@@ -504,7 +505,7 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 		// The plan is an organisation's: pages about the person, or the
 		// whole cloud, don't show one.
 		.children(
-			cost.filter(|_| own_page.is_none())
+			cost.filter(|_| !own_page)
 				.map(|cost| View().class("hidden sm:flex").child(cost)),
 		)
 		.child(
@@ -969,7 +970,14 @@ fn crumb_words(words: Element, current: bool, up: bool) -> Element {
 		// ellipsis, so the page above is named whole; in a browser it's
 		// underlined line by line, as links are (`style::document_css`).
 		.child(words.test_id("crumb-text"))
-		.children((!current).then(|| View().class(style::CRUMB_LINE).test_id("crumb-line").aria_hidden(true)));
+		// A crumb that isn't the way up on a phone (Billing and Settings are
+		// tabs there) is underlined from 640px only, where it leads up.
+		.children((!current).then(|| {
+			View()
+				.class(style::CRUMB_LINE)
+				.test_id(if up { "crumb-line" } else { "crumb-line-wide" })
+				.aria_hidden(true)
+		}));
 
 	if current || !up {
 		return words;
@@ -982,7 +990,7 @@ fn crumb_words(words: Element, current: bool, up: bool) -> Element {
 		.class("min-w-0 shrink flex-row items-start gap-1")
 		.child(
 			View()
-				.class("flex sm:hidden shrink-0 mt-[5px] text-[var(--cloud-ink-2)]")
+				.class("flex sm:hidden shrink-0 mt-1.5 text-[var(--cloud-ink-2)]")
 				.aria_hidden(true)
 				.child(crate::components::glyph(crate::components::ICON_BACK)),
 		)

@@ -276,15 +276,15 @@ pub fn document_css() -> String {
 		 dashed var(--cloud-focus);outline-offset:3px;clip-path:none!important}}[data-testid=rail-filter] \
 		 :focus-visible{{outline:none}}:is([data-testid=command-line],[data-testid=command-block],[data-testid=\
 		 underside-command]):has(:focus-visible){{clip-path:none!important}}[aria-label^=Console] \
-		 :focus-visible{{outline-offset:1px}}@media (max-width:767px){{\
-		 :is([data-testid=top-bar],[data-testid=tab-bar]) :focus-visible{{outline-offset:-4px}}[data-testid=top-bar]{{height:auto!important;min-height:3rem}}[data-testid=crumb-text]{{font-size:16px!important;white-space:normal!important;text-overflow:clip!important;display:-webkit-box!important;-webkit-line-clamp:3;-webkit-box-orient:vertical;line-height:1.2!important;overflow-wrap:anywhere;margin-block:4px}}}}[data-testid=crumb-line]{{display:none!important}}[data-testid=crumb-text]:has(+[data-testid=crumb-line]){{text-decoration-line:underline;text-decoration-thickness:1px;text-decoration-color:var(--cloud-control-line);text-underline-offset:.22em}}@supports \
+		 :focus-visible{{outline-offset:1px}}:is(a,button):focus-visible:has(>[class~=rounded-full][class~=border]:only-child){{outline:none!important}}:is(a,button):focus-visible>[class~=rounded-full][class~=border]:only-child{{outline:2.5px dashed var(--cloud-focus);outline-offset:3px;clip-path:none!important}}:is([data-testid=command-line],[data-testid=command-block],[data-testid=underside-command]) button:focus-visible{{outline-offset:-4px}}[data-testid=scale-facts]>*{{align-items:baseline!important}}@media (min-width:640px){{[data-testid=scale-facts]{{display:grid!important;grid-template-rows:auto auto;grid-auto-flow:column;grid-auto-columns:minmax(120px,max-content);column-gap:2rem;row-gap:2px}}[data-testid=scale-facts]>*{{display:grid!important;grid-row:span 2;grid-template-rows:subgrid;align-items:baseline!important}}}}@media (max-width:767px){{\
+		 :is([data-testid=top-bar],[data-testid=tab-bar]) :focus-visible{{outline-offset:-4px}}[data-testid=top-bar]{{height:auto!important;min-height:3rem}}[data-testid=crumb-text]{{font-size:16px!important;white-space:normal!important;text-overflow:clip!important;display:-webkit-box!important;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow-wrap:anywhere;margin-block:4px}}}}[data-testid^=crumb-line]{{display:none!important}}[data-testid=crumb-text]:has(+[data-testid=crumb-line]){{text-decoration-line:underline;text-decoration-thickness:1px;text-decoration-color:var(--cloud-control-line);text-underline-offset:.22em}}@media (min-width:640px){{[data-testid=crumb-text]:has(+[data-testid=crumb-line-wide]){{text-decoration-line:underline;text-decoration-thickness:1px;text-decoration-color:var(--cloud-control-line);text-underline-offset:.22em}}}}@supports \
 		 (height:100dvh){{.h-screen{{height:100dvh!important}}.min-h-screen{{min-height:100dvh!\
 		 important}}}}@media (max-height:34rem){{[data-testid=console].h-screen{{height:auto!important;min-height:100dvh}}[data-testid=page-scroll]{{overflow:visible!important;flex:none!important}}}}::placeholder{{color:var(--cloud-ink-3);opacity:1}}@media \
-		 (forced-colors:active){{:focus-visible{{outline-color:Highlight}}[aria-current]:not(\
-		 [aria-current=false]):not(:focus-visible){{outline:2px solid CanvasText;outline-offset:-2px}}[class~=rounded-full]\
+		 (forced-colors:active){{:focus-visible,:focus-visible>[class~=rounded-full][class~=border]:only-child{{outline-color:Highlight}}:is([aria-current]:not(\
+		 [aria-current=false]),[role=tab][aria-selected=true]):not(:focus-visible){{outline:2px solid CanvasText;outline-offset:-2px}}[class~=rounded-full]\
 		 [class~=\"h-0.5\"],[class~=rounded-full][class~=\"h-[3px]\"]{{forced-color-adjust:\
 		 none;background:CanvasText!important}}[class~=rounded-full][class~=\"h-0.5\"][class~=\
-		 \"bg-[var(--cloud-coral)]\"]{{background:LinkText!important}}[data-testid=crumb-text]:has(+[data-testid=crumb-line]){{text-decoration-color:LinkText!important}}[class~=\
+		 \"bg-[var(--cloud-coral)]\"]{{background:LinkText!important}}[data-testid=crumb-text]:has(+[data-testid^=crumb-line]){{text-decoration-color:LinkText!important}}[class~=\
 		 border-transparent]{{border-color:Canvas!important}}button[disabled]:not([aria-busy=\
 		 true]),button[disabled]:not([aria-busy=true]) span{{color:GrayText!important;\
 		 border-color:GrayText!important}}}}{DISABLED}{UNDERSIDE_FOCUS}{SKIP}{LINKS}{DROP_IN}{WRAP}{CHOSEN}",
@@ -321,7 +321,7 @@ const CHOSEN: &str = "[data-testid=account] [aria-pressed=true],[data-testid=org
 /// Identifiers in the drop-in's organisation form are set in mono, as the
 /// console's own are. Asked for more contrast, the drawn faces give way to
 /// the system's, as everywhere in the shared language.
-const WRAP: &str = "body{text-wrap:pretty}h1,h2,[data-testid=row-label]>*{text-wrap:balance}[class~=tracking-widest]{letter-\
+const WRAP: &str = "body{text-wrap:pretty}h1,h2{text-wrap:balance}[class~=tracking-widest]{letter-\
                     spacing:.08em!important}[class~=tracking-widest]:not(input){text-transform:uppercase}[data-testid=organization-settin\
                     gs] input:is([aria-describedby~=organization-slug-hint],[aria-describedby~=\
                     organization-logo-hint]){font-family:var(--cloud-font-mono)}@media (prefers-co\
@@ -376,7 +376,7 @@ const SKIP: &str = "[data-testid=skip-to-page]{position:absolute!important;left:
                     d=code-pieces]){display:block!important}:is([data-testid=command-words],[data-test\
                     id=code-pieces])>*{display:inline-block!important;max-width:100%;overflow-wrap:any\
                     where;vertical-align:baseline}[data-testid=command-words]>:nth-child(even){display:\
-                    inline!important}[role=status]:empty,[role=status]:has(>span:only-child:empty){position:absolute!important;width:1px!\
+                    inline!important}[data-testid=command-words]>:nth-child(odd){padding-left:2ch;text-indent:-2ch}[role=status]:empty,[role=status]:has(>span:only-child:empty){position:absolute!important;width:1px!\
                     important;height:1px!important;overflow:hidden!important;clip-path:inset(50%)}";
 
 /// The account and organisation drop-ins: their links underlined line by
@@ -410,8 +410,8 @@ const DROP_IN: &str = "[data-testid=account] h1,[data-testid=organization-settin
                        :\"\";width:16px;height:16px;margin-left:8px;background-color:currentColor\
                        ;forced-color-adjust:none;-webkit-mask:var(--cloud-chevron) center/contain \
                        no-repeat;mask:var(--cloud-chevron) center/contain no-repeat}[data-testid=\
-                       account] section>h2:first-child,[data-testid=organization-settings] \
-                       section>h2:first-child{position:absolute!important;width:1px!importa\
+                       account] :is(section,[role=tabpanel])>h2:first-child,[data-testid=organization-settings] \
+                       :is(section,[role=tabpanel])>h2:first-child{position:absolute!important;width:1px!importa\
                        nt;height:1px!important;margin:-1px!important;padding:0!important;overflow\
                        :hidden!important;clip:rect(0 0 0 0)!important;white-space:nowrap!importan\
                        t;border:0!important}:root{--cloud-check:url(\"data:image/svg+xml,%3Csvg x\
@@ -454,6 +454,10 @@ pub const PAGE: &str = "bg-[var(--cloud-paper)] text-[var(--cloud-ink)]";
 /// A card: surface, hairline border, rounded, padded.
 pub const CARD: &str = "flex-col gap-3 rounded-xl border border-[var(--cloud-line)] \
                         bg-[var(--cloud-surface)] p-4 md:p-5";
+/// A form card's head: its title and what it's for, close together, then
+/// half again the space between its fields before the first, so the
+/// purpose reads as the card's and not as the first field's caption.
+pub const FORM_HEAD: &str = "flex-col gap-1 mb-4";
 /// A card's header row, which wraps so a long Workings label drops a line.
 pub const CARD_HEADER: &str = "flex-row flex-wrap items-center gap-2";
 /// The face everything that isn't code is set in, on each frame's root.

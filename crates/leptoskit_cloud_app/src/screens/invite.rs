@@ -516,7 +516,6 @@ fn invite_field(
 		.submit_label(SubmitLabel::Go)
 		.id("invite-code")
 		.aria_labelled_by(["invite-code-label"])
-		.aria_label("Invite code")
 		.value(state.code.clone())
 		.aria_required(true)
 		.class(style::MONO)

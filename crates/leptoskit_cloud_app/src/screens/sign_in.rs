@@ -374,8 +374,23 @@ fn continuing(to: &str) -> Element {
 	sheet([
 		masthead(),
 		Heading(1, "You're signed in").class(style::DISPLAY),
-		link("Continue →", to.to_owned()),
+		link(format!("{} →", onward(to)), to.to_owned()),
 	])
+}
+
+/// Where a signed-in person goes on to, named as that page names itself,
+/// or by its address.
+fn onward(to: &str) -> String {
+	let path = to.split(['?', '#']).next().unwrap_or(to);
+	match path {
+		"/device" => "Sign in a terminal".to_owned(),
+		"/welcome" => "Ship your first app".to_owned(),
+		"/account" => "Your account".to_owned(),
+		"/organizations" => "Your organisations".to_owned(),
+		"/operator" => "Operator".to_owned(),
+		"" | "/" => "Your projects".to_owned(),
+		path => format!("Go on to {path}"),
+	}
 }
 
 /// `/sign-in/email?to=…&next=…`.

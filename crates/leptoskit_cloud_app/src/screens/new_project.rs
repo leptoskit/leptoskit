@@ -194,7 +194,7 @@ pub fn view(console: &Console, navigation: &Navigation, page: &NewProjectPage) -
 					focus_ring(
 						console.focus,
 						"new-project-jump",
-						plain_button(Kind::Quiet, "Or start with an empty project", None, move || {
+						plain_button(Kind::Quiet, "Skip to an empty project", None, move || {
 							field.request();
 						}),
 					)
@@ -377,13 +377,17 @@ fn empty_form(
 		.role(Role::Form)
 		.accessibility_label("Start with an empty project")
 		.test_id("new-project-empty")
-		.child(Heading(2, "Start with an empty project").class(style::CARD_TITLE))
 		.child(
-			Text(
-				"Make the project now, and ship to it later: its page shows the commands to \
-				 run in the app's folder.",
-			)
-			.class(style::SECONDARY),
+			View()
+				.class(style::FORM_HEAD)
+				.child(Heading(2, "Start with an empty project").class(style::CARD_TITLE))
+				.child(
+					Text(
+						"Make the project now, and ship to it later: its page shows the commands \
+						 to run in the app's folder.",
+					)
+					.class(style::SECONDARY),
+				),
 		)
 		.child(field_focused("project-name", "Name", name, form.name_problem.as_deref()))
 		.child(slug_field(

@@ -1277,7 +1277,6 @@ fn cap(console: &Console, billing: &Billing) -> Element {
 	let input = TextInput()
 		.submit_label(SubmitLabel::Go)
 		.value(billing.cap.clone())
-		.placeholder(major(bill.spend_cap.unwrap_or(0), &bill.currency))
 		.autocomplete("off")
 		.keyboard(leptoskit::native::Keyboard::Decimal)
 		.on_change({
@@ -1548,17 +1547,24 @@ fn rows(lines: Vec<(String, String, String)>, name: &str) -> Element {
 			View()
 				.role(Role::ListItem)
 				.class("flex-col w-full")
+				// The amount keeps its column at the right at every width: a
+				// line's words and quantity wrap beside it, never under it.
 				.child(
 					View()
-						.class("flex-row flex-wrap items-center gap-x-3 gap-y-1 py-2")
-						.child(Text(label).class(style::BODY).class("flex-1 min-w-[140px]"))
-						.children(
-							(!quantity.is_empty()).then(|| Text(quantity).class(style::SECONDARY)),
+						.class("flex-row items-start gap-3 py-2")
+						.child(
+							View()
+								.class("flex-1 min-w-0 flex-row flex-wrap items-center gap-x-3 gap-y-0.5")
+								.child(Text(label).class(style::BODY).class("min-w-0"))
+								.children(
+									(!quantity.is_empty())
+										.then(|| Text(quantity).class(style::SECONDARY)),
+								),
 						)
 						.child(
 							Text(amount)
 								.class(style::AMOUNT)
-								.class("min-w-24 text-end"),
+								.class("shrink-0 min-w-24 text-end"),
 						),
 				)
 				.children(
@@ -1664,17 +1670,6 @@ pub fn money(currency: &str, minor: u64) -> String {
 		"eur" => format!("€{amount}"),
 		"gbp" => format!("£{amount}"),
 		other => format!("{amount} {}", other.to_uppercase()),
-	}
-}
-
-/// An amount in minor units, in major units with no symbol, for a field:
-/// `50` or `12.50`.
-fn major(minor: u64, currency: &str) -> String {
-	let scale = scale(currency);
-	if minor.is_multiple_of(scale) {
-		(minor / scale).to_string()
-	} else {
-		format!("{}.{}", minor / scale, fraction(minor, currency))
 	}
 }
 

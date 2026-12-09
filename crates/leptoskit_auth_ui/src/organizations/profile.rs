@@ -10,11 +10,9 @@ use leptoskit_auth::SetupParts;
 use leptoskit_auth::client::active_organization;
 use leptoskit_auth::client::mfa;
 use leptoskit_auth::client::use_auth;
-use leptoskit_native::Current;
 use leptoskit_native::Element;
 use leptoskit_native::IntoView;
 use leptoskit_native::Role;
-use leptoskit_native::components::Button;
 use leptoskit_native::components::Heading;
 use leptoskit_native::components::Status;
 use leptoskit_native::components::Text;
@@ -204,7 +202,8 @@ impl OrganizationProfile {
 				.child(
 					View()
 						.class(appearance.class(Part::PageBody))
-						.role(Role::Region)
+						.role(Role::TabPanel)
+						.id("organization-section")
 						.aria_label(labels[showing].clone())
 						.child(
 							Heading(2, labels[showing].clone())
@@ -249,6 +248,9 @@ pub(crate) struct ProfileState {
 	setup_link: SetupLinkState,
 	members: MembersState,
 	showing: RwSignal<usize>,
+	/// The chosen section's tab, which takes focus when the arrow keys
+	/// choose another.
+	tab_focus: leptoskit_native::FocusRequest,
 }
 
 impl ProfileState {
@@ -318,6 +320,7 @@ impl ProfileState {
 			setup_link,
 			members,
 			showing,
+			tab_focus: leptoskit_native::FocusRequest::new(),
 		}
 	}
 
@@ -366,27 +369,16 @@ impl ProfileState {
 		let appearance = use_appearance();
 		let messages = use_messages();
 		let title = messages.organization_title();
-		let navigation = View()
-			.class(appearance.class(Part::Navigation))
-			.role(Role::Navigation)
-			.aria_label(title.clone())
-			.children(labels.iter().enumerate().map(|(index, label)| {
-				let pages = self.showing;
-				let current = index == showing;
-
-				Button(label.clone())
-					.aria_current(if current {
-						Current::Page
-					} else {
-						Current::False
-					})
-					.on_press(move || pages.set(index))
-					.class(appearance.class(if current {
-						Part::NavigationItemActive
-					} else {
-						Part::NavigationItem
-					}))
-			}));
+		// Tabs, not a navigation landmark: they choose which section the
+		// page shows, and the page's heading already names it.
+		let navigation = crate::parts::section_tabs(
+			title.clone(),
+			labels,
+			showing,
+			self.showing,
+			self.tab_focus,
+			"organization-section",
+		);
 
 		View()
 			.class(appearance.class(Part::Sidebar))

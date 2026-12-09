@@ -374,7 +374,8 @@ fn elsewhere(console: &Console) -> Element {
 				.class("flex-row flex-wrap items-center gap-x-5")
 				.child(link("Your organisations →", "/organizations"))
 				.children(operator.then(|| link("Operator →", "/operator")))
-				.child(link("Docs ↗", crate::DOCS_URL)),
+				// From 640px the top bar has Docs.
+				.child(View().class("flex sm:hidden").child(link("Docs ↗", crate::DOCS_URL))),
 		)
 }
 

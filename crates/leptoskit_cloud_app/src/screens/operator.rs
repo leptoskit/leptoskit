@@ -232,7 +232,7 @@ fn card(
 		// isn't read as its subtitle.
 		.child(
 			View()
-				.class("flex-col gap-1 mb-2")
+				.class(style::FORM_HEAD)
 				.child(heading)
 				.child(Text(purpose.to_owned()).class(style::SECONDARY)),
 		)
@@ -1463,7 +1463,21 @@ fn grants(console: &Console, catalogue: &Catalogue, now: Timestamp) -> Vec<Eleme
 		live.retain(|grant| grant.expires_at.is_none_or(|ends| ends > now));
 
 		if live.is_empty() {
-			body.push(Text("No organisation has a granted plan.").class(style::SECONDARY));
+			// As the invites' empty list says it: none yet, and the two ways
+			// to make one.
+			body.push(
+				Text("No plan grants yet. Grant one above, or from the command line:")
+					.class(style::SECONDARY),
+			);
+			body.push(
+				crate::components::CommandLine {
+					command: format!(
+						"lk cloud operator plan grant <organisation> --plan <plan>{}",
+						crate::commands::url_flag(&console.host())
+					),
+				}
+				.build(console.copied),
+			);
 		} else {
 			// The soonest to end first, and those that don't end last.
 			live.sort_by_key(|grant| (grant.expires_at.is_none(), grant.expires_at));

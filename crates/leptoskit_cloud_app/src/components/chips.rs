@@ -83,8 +83,10 @@ impl EnvRow {
 					Text(environment.name().to_owned()).class(style::SWITCH)
 				});
 
+			// The environment you're in: the section tab under it is the
+			// page, so a screen reader says "current page" once.
 			if selected {
-				pill = pill.aria_current(Current::Page);
+				pill = pill.aria_current(Current::Location);
 			}
 
 			View().role(Role::ListItem).child(pill)
