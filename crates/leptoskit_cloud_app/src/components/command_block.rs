@@ -110,7 +110,7 @@ impl CommandBlock {
 			)
 			.child(View().class(style::RULE_ACROSS).aria_hidden(true))
 			.child(View().class("flex-col gap-1").children(lines))
-			.child(copied_note(state))
+			.child(copied_note(state, "text-[13px] leading-snug text-[var(--cloud-ink-2)] px-3 pb-2"))
 	}
 }
 
@@ -150,7 +150,7 @@ impl CommandLine {
 				})
 				.child(Text(state.label())),
 			)
-			.child(copied_note(state))
+			.child(copied_note(state, "w-full text-[13px] leading-snug text-[var(--cloud-ink-2)]"))
 	}
 }
 
@@ -185,14 +185,22 @@ fn and_list(names: &[String]) -> String {
 /// The screen reader's "Copied", or why nothing was: a polite status
 /// that's always there, so a change of its words is announced, and seen by
 /// no one, since the button says it too.
-pub(crate) fn copied_note(state: Copied) -> Element {
-	Status(match state {
+/// `look` sets the refusal's words where everyone sees them.
+pub(crate) fn copied_note(state: Copied, look: &'static str) -> Element {
+	let note = Status(match state {
 		Copied::Not => "",
 		Copied::Done => "Copied to the clipboard.",
-		Copied::Refused => "Couldn't copy: the browser said no. Select the words to copy them by hand.",
+		Copied::Refused => "Couldn't copy: the browser said no. Select the command to copy it by hand.",
 	})
-	.aria_live(Live::Polite)
-	.test_id("copied-note")
+	.aria_live(Live::Polite);
+
+	// A refusal is for everyone, and stays until the next Copy: the button
+	// says "Can't copy", and this says what to do instead.
+	if state == Copied::Refused {
+		note.class(look).test_id("copy-refused")
+	} else {
+		note.test_id("copied-note")
+	}
 }
 
 /// A command's words, wrapping only between them: a flag keeps its value
@@ -216,22 +224,30 @@ pub(crate) fn words_in(command: &str, ink: &'static str, quiet: &'static str) ->
 		tokens.insert(0, named);
 	}
 
+	// In a browser the tokens are runs of one line of text, a space between
+	// each (`style::document_css`), so a selection copies the command as
+	// one line and a screen reader reads it as one; each token still breaks
+	// only where it must.
+	let count = tokens.len();
 	View()
 		.class("flex-row flex-wrap flex-1 min-w-0 gap-x-2")
-		.children(tokens.into_iter().map(move |token| {
+		.test_id("command-words")
+		.children(tokens.into_iter().enumerate().flat_map(move |(index, token)| {
 			let scope = ["--org ", "--project ", "--environment ", "--url "]
 				.iter()
 				.any(|flag| token.starts_with(flag));
-			Text(token)
+			let token = Text(token)
 				.class(style::CODE)
 				.class("max-w-full")
-				.class(if scope { quiet } else { ink })
+				.class(if scope { quiet } else { ink });
+			let space = (index + 1 < count).then(|| Text(" ").class(style::CODE).class(quiet));
+			std::iter::once(token).chain(space)
 		}))
 }
 
 /// Copies `text`, then says so for [`COPIED_FOR`]. When the clipboard
-/// refuses, the button says it can't for as long, and the status says to
-/// select the words by hand.
+/// refuses, the button says it can't and a note under it says to select
+/// the words by hand, until the next Copy.
 #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
 pub(crate) fn copy(text: &str, copied: RwSignal<Option<String>>) {
 	let text = text.to_owned();
@@ -241,7 +257,12 @@ pub(crate) fn copy(text: &str, copied: RwSignal<Option<String>>) {
 			Err(_) => format!("{REFUSED}{text}"),
 		};
 
+		let refused = said.starts_with(REFUSED);
 		copied.set(Some(said.clone()));
+		// A refusal stays until the next Copy, so its help can be read.
+		if refused {
+			return;
+		}
 		let reset = move || {
 			if copied.with_untracked(|copied| copied.as_deref() == Some(said.as_str())) {
 				copied.set(None);

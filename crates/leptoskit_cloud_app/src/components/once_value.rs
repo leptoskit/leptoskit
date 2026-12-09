@@ -66,7 +66,7 @@ impl OnceValue {
 			// after its underscores, and its parts sit together when there's
 			// room.
 			.child(
-				View().class("flex-row flex-wrap").children(
+				View().class("flex-row flex-wrap").test_id("code-pieces").children(
 					self.value
 						.split_inclusive('_')
 						.map(|part| Text(part).class(style::UNDERSIDE_CODE)),

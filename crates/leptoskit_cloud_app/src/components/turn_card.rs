@@ -375,7 +375,7 @@ fn command_row(command: &str, turned: Turned, card: &str) -> Element {
 				EventOutcome::Unhandled
 			})
 			.child(Text(state.label())),
-			super::command_block::copied_note(state),
+			super::command_block::copied_note(state, "w-full text-[13px] leading-snug text-[var(--cloud-on-underside-2)]"),
 		]
 	});
 

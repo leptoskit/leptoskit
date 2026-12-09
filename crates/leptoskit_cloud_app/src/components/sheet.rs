@@ -17,6 +17,16 @@ pub fn sheet(children: impl IntoIterator<Item = Element>) -> Element {
 		.child(View().class(style::SHEET).children(children))
 }
 
+/// [`sheet`] as wide as the console's one-column pages, for a sheet that
+/// is a page inside the console, such as an organisation with no
+/// projects.
+pub fn wide_sheet(children: impl IntoIterator<Item = Element>) -> Element {
+	View()
+		.class(style::SHEET_FRAME_WIDE)
+		.child(View().class(style::SHEET_BLOCK).aria_hidden(true))
+		.child(View().class(style::SHEET).children(children))
+}
+
 /// A ruled line across a sheet: a 1px view, never a per-edge border.
 pub fn sheet_rule() -> Element {
 	View().class(style::SHEET_RULE).aria_hidden(true)

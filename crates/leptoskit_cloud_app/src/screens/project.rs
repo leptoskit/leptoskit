@@ -167,14 +167,12 @@ pub fn view(console: &Console, _navigation: &Navigation, page: &ProjectPage) -> 
 					.child(
 						View()
 							.class("flex-row flex-wrap items-center gap-x-3 gap-y-1")
-							.child(facts_row(
-								std::iter::once(
-									Text(format!("{}/{}", organization.slug, project.slug))
-										.class(style::CODE)
-										.class("text-[var(--cloud-ink-2)]"),
-								)
-								.chain(region_facts(&project.region, &project.created_at))
-								.collect(),
+							.child(facts_led(
+								Text(format!("/{}/{}", organization.slug, project.slug))
+									.class(style::CODE)
+									.class("text-[var(--cloud-ink-2)] min-w-0 shrink")
+									.test_id("address"),
+								region_facts(&project.region, &project.created_at),
 							)),
 					),
 				View()
@@ -229,9 +227,11 @@ fn from_your_terminal(
 		TerminalRow::new(
 			"Ship to production: link the app's folder once, then deploy from it",
 			crate::commands::deploy(&host, &organization.slug, &project.slug, None),
-		),
+		)
+		.pinned(),
 		TerminalRow::new(
-			"Add a staging environment: its name goes in place of `<name>`",
+			"Add another environment: its name goes in place of `<name>`, and `--kind preview` \
+			 makes a short-lived one",
 			vec![scope.command("lk cloud env create <name> --kind staging")],
 		),
 		super::scale_row(console, &organization.slug, "<name>", "an environment's", |command| {
@@ -349,24 +349,48 @@ pub(crate) fn region_facts(region: &str, created_at: &leptoskit::db::Timestamp) 
 }
 
 /// Facts in a row, a dot between each, wrapping between facts; a phone
-/// stacks them instead, one a line, so no line starts or ends on a dot.
+/// sets them two to a line instead, so no line starts or ends on a dot.
 pub(crate) fn facts_row(facts: Vec<Element>) -> Element {
-	// A list, so each fact is heard on its own rather than run together.
+	fact_items(pairs_of(facts))
+}
+
+/// A [`facts_row`] led by a fact that may fill a phone's line on its own,
+/// such as an address: it's an item alone, so the fact after it never
+/// starts a line with its dot.
+pub(crate) fn facts_led(lead: Element, facts: Vec<Element>) -> Element {
+	fact_items(std::iter::once((lead, None)).chain(pairs_of(facts)).collect())
+}
+
+fn pairs_of(facts: Vec<Element>) -> Vec<(Element, Option<Element>)> {
+	let mut facts = facts.into_iter();
+	let mut pairs = Vec::new();
+	while let Some(first) = facts.next() {
+		pairs.push((first, facts.next()));
+	}
+	pairs
+}
+
+fn fact_items(pairs: Vec<(Element, Option<Element>)>) -> Element {
+	let dot = || Text("·").class(style::MUTED).aria_hidden(true);
+
+	// A list of facts two to an item, so a phone sets two to a line (a dot
+	// between them, never at a line's start or end) rather than one; from
+	// 640px the items run on in one row, a dot between each.
 	View()
-		.class("flex-col sm:flex-row sm:flex-wrap sm:items-center gap-x-2 gap-y-0.5")
+		.class("min-w-0 shrink flex-col sm:flex-row sm:flex-wrap sm:items-center gap-x-2 gap-y-0.5")
 		.role(Role::List)
-		.children(facts.into_iter().enumerate().map(|(index, fact)| {
-			let dot = (index > 0).then(|| {
-				Text("·")
-					.class(style::MUTED)
-					.class("hidden sm:flex")
-					.aria_hidden(true)
-			});
+		.children(pairs.into_iter().enumerate().map(move |(index, (first, second))| {
 			View()
-				.class("flex-row items-center gap-x-2")
+				.class("min-w-0 flex-row flex-wrap items-center gap-x-2")
 				.role(Role::ListItem)
-				.children(dot)
-				.child(fact)
+				.children((index > 0).then(|| dot().class("hidden sm:flex")))
+				.child(first)
+				.children(second.map(|second| {
+					View()
+						.class("flex-row items-center gap-x-2 min-w-0")
+						.child(dot())
+						.child(second)
+				}))
 		}))
 }
 

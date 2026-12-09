@@ -16,9 +16,9 @@ use crate::style;
 /// An environment, as its pill shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Environment {
-	/// `production`: coral fill.
+	/// `production`: ink fill (`style::PILL_PRODUCTION`).
 	Production,
-	/// `staging`: coral outline.
+	/// `staging`: ink outline (`style::PILL_STAGING`).
 	Staging,
 	/// A preview, by name: sunken fill.
 	Preview(String),
@@ -83,7 +83,8 @@ impl EnvRow {
 			// Named by its words alone: the list is "Environments".
 			let mut pill = Pressable(environment.name().to_owned())
 				.href(self.href.replace("{env}", environment.name()))
-				.class("min-h-11 flex-col items-center justify-center cursor-pointer active:opacity-70")
+				// Round, so its focus ring follows the pill.
+				.class("min-h-11 flex-col items-center justify-center rounded-full cursor-pointer active:opacity-70")
 				.child(if selected {
 					View()
 						.class(style::SWITCH_CURRENT)

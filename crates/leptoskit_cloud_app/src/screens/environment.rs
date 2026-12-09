@@ -225,14 +225,16 @@ pub fn build(
 		EnvironmentFrame::NotFound(missing) => vec![not_here(missing)],
 		EnvironmentFrame::Environment(place) => {
 			let sections = sections(route, place);
-			// The sections are tabs on a hairline, the current one under an
-			// ink bar: the same cue as the environment pills above them.
+			// The sections are tabs on a hairline, the current one in ink over
+			// a coral bar, as the shared language marks a chosen tab. The row
+			// reaches into the gutter by the tabs' padding, so their words
+			// start on the page's edge, with the heading.
 			let nav = (sections.len() > 1).then(|| {
 				View()
 					.class("flex-col")
 					.child(
 						View()
-							.class("flex-row flex-wrap items-end gap-1")
+							.class("flex-row flex-wrap items-end gap-1 -mx-2")
 							.role(Role::Navigation)
 							.accessibility_label(format!("In {}", place.environment.name))
 							.children(sections.into_iter().map(|(words, href, current)| {

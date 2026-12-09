@@ -340,14 +340,15 @@ pub(crate) fn terminal_card(
 	let shown = console.commands_shown;
 	let is_shown = shown.get();
 	let list_id = format!("{id}-commands");
+	let (pinned, rows): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| row.pinned);
 	let count: usize = rows.iter().map(|row| row.commands.len()).sum();
 	let (kept, dangerous): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| !row.danger);
-	// It says what it does; aria-expanded says which way it's turned, and
-	// the chevron shows it.
-	let words = if is_shown {
-		"Hide the commands".to_owned()
+	// One name, open or not, for what it holds: aria-expanded says which
+	// way it's turned, and the chevron shows it.
+	let words = if pinned.is_empty() {
+		format!("All {count} commands")
 	} else {
-		format!("Show the {count} commands")
+		format!("The other {count} commands")
 	};
 	let toggle = Pressable(words.clone())
 		.class(style::BUTTON_QUIET)
@@ -368,6 +369,14 @@ pub(crate) fn terminal_card(
 		.test_id(id)
 		.child(Heading(2, "From your terminal").class(style::CARD_TITLE))
 		.child(crate::components::prose(sentence, style::SECONDARY))
+		// The card's main row is never folded away.
+		.children((!pinned.is_empty()).then(|| {
+			View()
+				.class("flex-col gap-6 pt-2")
+				.role(Role::List)
+				.accessibility_label("Start here")
+				.children(pinned.into_iter().map(move |row| terminal_row(row, copied)))
+		}))
 		.child(focus_ring(console.focus, &format!("{id}-toggle"), toggle).class("lg:hidden"))
 		.child(
 			View()
@@ -455,6 +464,9 @@ pub(crate) struct TerminalRow {
 	pub link: Option<(String, String)>,
 	/// Whether it can't be undone, which sets it apart.
 	pub danger: bool,
+	/// Whether it's the card's main row, shown above the fold on phones and
+	/// tablets, such as a project's first deploy.
+	pub pinned: bool,
 }
 
 impl TerminalRow {
@@ -465,6 +477,15 @@ impl TerminalRow {
 			commands,
 			link: None,
 			danger: false,
+			pinned: false,
+		}
+	}
+
+	/// This row, shown above the fold.
+	pub(crate) fn pinned(self) -> Self {
+		Self {
+			pinned: true,
+			..self
 		}
 	}
 
@@ -539,13 +560,14 @@ pub(crate) fn scale_row(
 				format!("/{organization}/settings/billing"),
 			)),
 			danger: false,
+			pinned: false,
 		};
 	}
 
 	let size = largest.min(Size::M);
 	let least = u32::from(!limits.require_sleep);
 	TerminalRow::new(
-		format!("Change {whose} scale: on {} sizes run from `xs` to `{largest}`", plan.name),
+		format!("Change {whose} scale. On {}, sizes run from `xs` to `{largest}`.", plan.name),
 		vec![command(&format!(
 			"lk cloud env update {environment} --size {size} --min {least} --max {most}"
 		))],

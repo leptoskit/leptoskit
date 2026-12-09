@@ -287,6 +287,11 @@ pub fn sign_in_problem(error: &ErrorResponse) -> String {
 			)
 		}
 		"sign_in_expired" => "That took too long. Start again from the email.".to_owned(),
+		// A dead end without the next step: only the cloud's operators can
+		// turn an account back on.
+		"disabled" => {
+			"This account is turned off. Ask this cloud's operators to turn it back on.".to_owned()
+		}
 		"cancelled" => "The request was cancelled. Try again, or use another way.".to_owned(),
 		"passkey_failed" => {
 			"Your passkey didn't sign you in. Try again, or use another way.".to_owned()
@@ -1280,7 +1285,7 @@ mod tests {
 		);
 		assert_eq!(
 			sign_in_problem(&error("disabled", "this account is disabled")),
-			"This account is disabled."
+			"This account is turned off. Ask this cloud's operators to turn it back on."
 		);
 	}
 

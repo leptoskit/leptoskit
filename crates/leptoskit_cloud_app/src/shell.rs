@@ -525,6 +525,8 @@ fn avatar(email: Option<&str>, route: &Route) -> Element {
 	let mut link = Pressable("Your account")
 		.href("/account")
 		.class(style::TARGET)
+		// Its focus ring is round, as the avatar is.
+		.class("rounded-full")
 		.class("active:opacity-70")
 		.child(
 			View()
@@ -953,7 +955,7 @@ fn tab(label: &str, name: &str, path: &str, href: &str, current: Option<Current>
 /// somewhere else, as a link's do; none under the page you're on.
 fn crumb_words(words: Element, current: bool, up: bool) -> Element {
 	let words = View()
-		.class("min-w-0 flex-col gap-0.5")
+		.class("min-w-0 shrink flex-col gap-0.5")
 		.child(words)
 		.children((!current).then(|| View().class(style::CRUMB_LINE).aria_hidden(true)));
 
@@ -964,7 +966,7 @@ fn crumb_words(words: Element, current: bool, up: bool) -> Element {
 	// A phone shows one crumb, the page above: its back arrow says it's
 	// the way up, not the page's title.
 	View()
-		.class("min-w-0 flex-row items-center gap-1")
+		.class("min-w-0 shrink flex-row items-center gap-1")
 		.child(
 			View()
 				.class("flex sm:hidden shrink-0 text-[var(--cloud-ink-2)]")

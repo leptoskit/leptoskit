@@ -12,7 +12,6 @@ use crate::components::GetStarted;
 use crate::components::Kind;
 use crate::components::focus_ring;
 use crate::components::link_button;
-use crate::components::raised_block;
 use crate::components::sheet;
 use crate::components::sheet_rule;
 use crate::console::Console;
@@ -185,13 +184,13 @@ fn to_projects(console: &Console, org: &str, id: &str) -> Element {
 	focus_ring(
 		console.focus,
 		id,
-		raised_block(
-			Pressable("Go to your projects")
-				.href(format!("/{org}"))
-				.class(Kind::Primary.class_name())
-				.class("w-full")
-				.child(Text("Go to your projects")),
-		),
+		// Secondary: the page's real first step is in the terminal, and the
+		// projects page is empty until then.
+		Pressable("Go to your projects")
+			.href(format!("/{org}"))
+			.class(Kind::Secondary.class_name())
+			.class("w-full")
+			.child(Text("Go to your projects")),
 	)
 }
 

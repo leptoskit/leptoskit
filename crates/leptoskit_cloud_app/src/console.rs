@@ -559,6 +559,8 @@ pub enum Refresh {
 	Fetching,
 	/// Done: the lists are fresh.
 	Done,
+	/// Done, but a list didn't load; its card says why.
+	Failed,
 }
 
 /// The operator screen's reads, forms and actions (`/operator`).

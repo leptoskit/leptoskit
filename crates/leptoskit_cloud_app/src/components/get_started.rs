@@ -39,7 +39,7 @@ impl GetStarted {
 		let tool = View()
 			.class("flex-col gap-1 items-start")
 			.child(super::prose(
-				"Both steps use `lk`, leptoskit's command line.",
+				"Both steps use `lk`, short for the `leptoskit` command line.",
 				style::SECONDARY,
 			))
 			.child(link("Install it ↗", crate::INSTALL_URL).class("-my-2.5"));

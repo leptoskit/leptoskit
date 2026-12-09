@@ -143,7 +143,8 @@ const fn own_look(part: Part) -> Option<&'static str> {
 		// h1's size); a tab's heading is a step above its sections' titles,
 		// which are card titles.
 		Part::Title => "text-xl leading-[1.3] text-[var(--cloud-ink)]",
-		Part::Label => "text-[13px] text-[var(--cloud-ink-2)]",
+		// A field's label as the console's own: the reading size in ink.
+		Part::Label => "text-[15px] text-[var(--cloud-ink)]",
 		// The console's leading for its prose, so a drop-in reads like the
 		// pages around it.
 		Part::Subtitle | Part::SectionDescription | Part::Loading | Part::Empty => {
@@ -181,7 +182,7 @@ const fn own_look(part: Part) -> Option<&'static str> {
 		}
 		Part::NavigationItem => {
 			"min-h-11 -mb-px justify-start rounded-none border-b-[3px] border-transparent \
-			 bg-transparent px-2 text-[15px] text-[var(--cloud-ink-2)] hover:bg-transparent \
+			 bg-transparent px-2 text-[15px] text-[var(--cloud-ink-3)] hover:bg-transparent \
 			 hover:text-[var(--cloud-ink)] active:text-[var(--cloud-ink)] \
 			 active:bg-[var(--cloud-sunken)]"
 		}
@@ -324,13 +325,25 @@ fn username(console: &Console) -> Element {
 			View()
 				.class(appearance.class(Part::SectionHeader))
 				.child(Heading(3, "Username").class(appearance.class(Part::SectionTitle)))
-				.child(
-					Text(
-						"Your console's address, and the organisation the command line uses when \
-						 you don't name one.",
-					)
-						.class(appearance.class(Part::SectionDescription)),
-				),
+				// It says the address it makes, as the editor's hint does.
+				.child(crate::components::prose(
+					&Username::read(console).map_or_else(
+						|| {
+							"Your console's address, and the organisation the command line uses \
+							 when you don't name one."
+								.to_owned()
+						},
+						|username| {
+							format!(
+								"Your console's address, `{}/{}`, and the organisation the command \
+								 line uses when you don't name one.",
+								console.host(),
+								username.slug
+							)
+						},
+					),
+					crate::style::SECONDARY,
+				)),
 		)
 		.child(
 			View()

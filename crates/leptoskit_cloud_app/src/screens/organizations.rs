@@ -137,7 +137,7 @@ pub fn view(console: &Console, navigation: &Navigation, page: &OrganizationsPage
 	let console = *console;
 	let new = console.new_organization;
 	let header = View()
-		.class("flex-row flex-wrap items-start gap-3")
+		.class("flex-row flex-wrap items-start gap-x-3 gap-y-4")
 		.child(
 			Heading(1, "Your organisations")
 				.class(style::PAGE_TITLE)

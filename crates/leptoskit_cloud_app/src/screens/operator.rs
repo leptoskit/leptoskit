@@ -105,7 +105,7 @@ pub fn view(console: &Console, now: Timestamp) -> Element {
 				.class("flex-col gap-2 w-full")
 				.child(
 					View()
-						.class("flex-row flex-wrap items-start gap-3 w-full")
+						.class("flex-row flex-wrap items-start gap-x-3 gap-y-4 w-full")
 						.child(
 							Heading(1, "Operator")
 								.class(style::PAGE_TITLE)
@@ -146,14 +146,16 @@ pub fn view(console: &Console, now: Timestamp) -> Element {
 /// when someone joins the waitlist or redeems an invite elsewhere while it
 /// stays in view, as beside another window.
 /// Refresh, busy while the lists load again, and a polite status that
-/// says when they have, since nothing else on the page may change.
+/// says when they have (or which didn't), since nothing else on the page
+/// may change.
 fn refresh(console: &Console) -> Element {
 	let state = console.operator;
 	let now = state.refresh.get();
+	let busy = now == crate::console::Refresh::Fetching;
 	let button = plain_button(
 		Kind::Quiet,
 		"Refresh",
-		(now == crate::console::Refresh::Fetching).then_some("Refreshing"),
+		busy.then_some("Refreshing"),
 		move || {
 			let Some(client) = state.invites.client() else {
 				return;
@@ -169,20 +171,32 @@ fn refresh(console: &Console) -> Element {
 				waitlist.await;
 				grants.await;
 				plans.await;
-				state.refresh.set(crate::console::Refresh::Done);
+				let failed = state.invites.is_error() || state.waitlist.is_error() || state.grants.is_error();
+				state.refresh.set(if failed {
+					crate::console::Refresh::Failed
+				} else {
+					crate::console::Refresh::Done
+				});
 			});
 		},
 	)
-	.accessibility_label("Refresh the invites, waitlist and plan grants");
+	// Its name starts with the words it shows, busy or not.
+	.accessibility_label(if busy {
+		"Refreshing the invites, waitlist and plan grants"
+	} else {
+		"Refresh the invites, waitlist and plan grants"
+	});
 
 	View()
 		.class("-my-1")
 		.child(focus_ring(console.focus, "operator-refresh", button))
 		.child(
-			Status(if now == crate::console::Refresh::Done {
-				"Refreshed the invites, waitlist and plan grants."
-			} else {
-				""
+			Status(match now {
+				crate::console::Refresh::Done => "Refreshed the invites, waitlist and plan grants.",
+				crate::console::Refresh::Failed => {
+					"Refreshed, but a list didn't load: its card says why."
+				}
+				_ => "",
 			})
 			.aria_live(leptoskit::native::Live::Polite)
 			.test_id("refresh-note"),
@@ -201,6 +215,8 @@ fn card(state: &OperatorState, title: &str, id: &'static str, body: Vec<Element>
 		.class(style::CARD)
 		.role(Role::Region)
 		.accessibility_label(title)
+		// Busy while Refresh loads its list again.
+		.aria_busy(state.refresh.get() == crate::console::Refresh::Fetching)
 		.test_id(id)
 		.child(heading)
 		.children(body)
@@ -828,7 +844,9 @@ fn invite_form(console: &Console, catalogue: &Catalogue) -> Element {
 		.placeholder("e.g. Beta group"),
 		about(problem.as_ref(), "note"),
 	);
-	let email = field_focused(
+	// What an empty field means is a hint, not a placeholder that goes
+	// as soon as something is typed.
+	let email = crate::components::field_focused_hinted(
 		"operator-invite-email",
 		"Only for this email (optional)",
 		text_input(
@@ -840,9 +858,9 @@ fn invite_form(console: &Console, catalogue: &Catalogue) -> Element {
 			submit.clone(),
 			Some(fields.invite_uses),
 		)
-		.focus_on(fields.invite_email)
-		.placeholder("Anyone with the code"),
+		.focus_on(fields.invite_email),
 		about(problem.as_ref(), "email"),
+		Text("Left empty, anyone with the code can use it.").class(style::MUTED),
 	);
 	let uses = field_focused(
 		"operator-invite-uses",
@@ -861,7 +879,7 @@ fn invite_form(console: &Console, catalogue: &Catalogue) -> Element {
 		about(problem.as_ref(), "uses"),
 	)
 	.class("flex-1 min-w-[200px]");
-	let expires = field_focused(
+	let expires = crate::components::field_focused_hinted(
 		"operator-invite-expires",
 		"Days until it expires (optional)",
 		text_input(
@@ -874,9 +892,9 @@ fn invite_form(console: &Console, catalogue: &Catalogue) -> Element {
 			Some(fields.invite_plan),
 		)
 		.focus_on(fields.invite_expires)
-		.class(style::MONO)
-		.placeholder("Never"),
+		.class(style::MONO),
 		about(problem.as_ref(), "expires"),
+		Text("Left empty, it never expires.").class(style::MUTED),
 	)
 	.class("flex-1 min-w-[200px]");
 	let plan = PlanChoice {

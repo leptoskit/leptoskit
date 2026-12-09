@@ -18,7 +18,6 @@ use crate::components::fact;
 use crate::components::fact_code;
 use crate::components::focus_ring;
 use crate::components::link_button;
-use crate::components::sheet;
 use crate::console::Console;
 use crate::console::Load;
 use crate::console::rpc_problem;
@@ -174,7 +173,7 @@ fn header(console: &Console, organization: Option<&OrganizationSummary>) -> Elem
 	// The action is drawn 4px past the title's line above and below, so
 	// the title sits where a page without one sets it.
 	View()
-		.class("flex-row flex-wrap items-start gap-3")
+		.class("flex-row flex-wrap items-start gap-x-3 gap-y-4")
 		.child(
 			View()
 				.class("grow flex-col items-start")
@@ -207,9 +206,10 @@ fn card(
 ) -> Element {
 	let console = *console;
 	let front = vec![
-		Text(format!("{}/{}", organization.slug, project.slug))
+		Text(format!("/{}/{}", organization.slug, project.slug))
 			.class(style::CODE)
-			.class("text-[var(--cloud-ink-2)]"),
+			.class("text-[var(--cloud-ink-2)] min-w-0 shrink")
+			.test_id("address"),
 		super::project::region_line(&project.region, &project.created_at),
 	];
 	let back = vec![
@@ -247,14 +247,7 @@ fn empty(console: &Console, organization: &OrganizationSummary, plan: &PlanTerms
 	let org = &organization.slug;
 	let several = matches!(console.me(), Load::Ready(me) if me.organizations.len() > 1);
 	let lines = vec![
-		View()
-			.class("flex-col gap-2 w-full")
-			.child(Heading(1, "No projects yet").class(style::DISPLAY))
-			.children(several.then(|| {
-				View()
-					.class("flex md:hidden")
-					.child(crate::components::link("Your organisations →", "/organizations"))
-			})),
+		Heading(1, "No projects yet").class(style::DISPLAY),
 		Text(
 			"A project is one app here: its environments, its deployments and what they cost. \
 			 Make an empty one now and ship to it later, or ship one from your terminal.",
@@ -286,7 +279,9 @@ fn empty(console: &Console, organization: &OrganizationSummary, plan: &PlanTerms
 		&& organization.role.allows(leptoskit_cloud::access::Permission::ManageMembers))
 	.then(|| {
 		View().child(crate::components::link(
-			format!("Invite people to {} →", organization.name),
+			// The drop-in opens on General, its Members tab beside it: the
+			// link names the page it opens.
+			"Invite people in Organisation settings →",
 			format!("/{org}/settings/organization"),
 		))
 	});
@@ -296,9 +291,18 @@ fn empty(console: &Console, organization: &OrganizationSummary, plan: &PlanTerms
 	}
 	// The plan last, after the ways to start, in its own well.
 	lines.push(crate::components::plan_terms(plan).class("mt-4"));
+	// A phone has no rail: someone in several organisations switches here,
+	// once the page has said what it's for.
+	if several {
+		lines.push(
+			View()
+				.class("flex md:hidden")
+				.child(crate::components::link("Your organisations →", "/organizations")),
+		);
+	}
 
 	View()
-		.class("flex-col items-start w-full max-w-xl")
+		.class("flex-col items-start w-full")
 		.test_id("projects-empty")
-		.child(sheet(lines))
+		.child(crate::components::wide_sheet(lines))
 }

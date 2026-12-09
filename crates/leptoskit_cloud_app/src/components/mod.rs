@@ -68,6 +68,7 @@ pub use sheet::Stamp;
 pub use sheet::StampSize;
 pub use sheet::sheet;
 pub use sheet::sheet_rule;
+pub use sheet::wide_sheet;
 pub use theme_toggle::theme_switch;
 pub use theme_toggle::theme_toggle;
 pub use turn_card::TurnCard;
@@ -271,10 +272,10 @@ pub fn link(label: impl Into<String>, href: impl Into<String>) -> Element {
 	// the link's, not its column's.
 	Pressable(words)
 		.href(href)
-		.class("min-h-11 self-start justify-center cursor-pointer active:opacity-70")
+		.class("min-h-11 max-w-full self-start justify-center cursor-pointer active:opacity-70")
 		.child(
 			View()
-				.class("flex-row self-start items-center gap-1 text-[var(--cloud-ink)]")
+				.class("min-w-0 max-w-full flex-row self-start items-center gap-1 text-[var(--cloud-ink)]")
 				.children(back.map(glyph))
 				.child(underlined(Text(words)))
 				.children(arrow.map(glyph)),
@@ -358,16 +359,16 @@ pub fn plain_button(
 /// the whole sentence once, rather than each part as its own line.
 pub(crate) fn prose(text: &str, class: &'static str) -> Element {
 	if !text.contains('`') {
-		return Text(text.to_owned()).class(class).class("max-w-[560px]");
+		return Text(glue_last(text)).class(class).class("max-w-[560px]");
 	}
 
-	let mut parts: Vec<Element> = Vec::new();
+	// The sentence as words and chips, in order.
+	let mut pieces: Vec<Piece> = Vec::new();
 	let mut code: Option<String> = None;
-	let pieces = text.split('`').count();
 	for (index, part) in text.split('`').enumerate() {
 		if index % 2 == 1 {
 			if let Some(code) = code.take() {
-				parts.push(chip(&code, None, class));
+				pieces.push(Piece::Chip(code, None));
 			}
 			code = Some(part.to_owned());
 			continue;
@@ -377,28 +378,35 @@ pub(crate) fn prose(text: &str, class: &'static str) -> Element {
 			let glued = words
 				.find(|character: char| !".,;:!?)".contains(character))
 				.unwrap_or(words.len());
-			parts.push(chip(&before, Some(&words[..glued]).filter(|glued| !glued.is_empty()), class));
+			pieces.push(Piece::Chip(
+				before,
+				Some(words[..glued].to_owned()).filter(|glued| !glued.is_empty()),
+			));
 			words = &words[glued..];
 		}
 		// Word by word, so a line fills before it breaks, as running text
-		// does; the row's gap is the space between them. The sentence's
-		// last two words go together, so its last line is never one word.
-		let mut words: Vec<String> = words.split_whitespace().map(str::to_owned).collect();
-		if index + 1 == pieces && words.len() >= 2 {
-			let last = words.pop().unwrap_or_default();
-			if let Some(before) = words.last_mut() {
-				before.push('\u{a0}');
-				before.push_str(&last);
-			}
-		}
-		parts.extend(
-			words
-				.into_iter()
-				.map(|word| Text(word).class(class).aria_hidden(true)),
-		);
+		// does; the row's gap is the space between them.
+		pieces.extend(words.split_whitespace().map(|word| Piece::Word(word.to_owned())));
 	}
 	if let Some(code) = code {
-		parts.push(chip(&code, None, class));
+		pieces.push(Piece::Chip(code, None));
+	}
+
+	// The sentence's last two pieces go together, so its last line is
+	// never one word or one chip alone.
+	let last = pieces.pop();
+	let before = pieces.pop();
+	match (before, last) {
+		(Some(Piece::Word(before)), Some(Piece::Word(last))) => {
+			pieces.push(Piece::Word(format!("{before}\u{a0}{last}")));
+		}
+		// A short chip only: a long one, such as an address, fills a line
+		// of its own and wraps inside, so a word held to it would sit
+		// squeezed beside it.
+		(Some(Piece::Word(before)), Some(Piece::Chip(code, glued))) if code.chars().count() <= 16 => {
+			pieces.push(Piece::Led(before, code, glued));
+		}
+		(before, last) => pieces.extend(before.into_iter().chain(last)),
 	}
 
 	// A paragraph's measure, as `style::SECONDARY` sets on its own text.
@@ -406,7 +414,35 @@ pub(crate) fn prose(text: &str, class: &'static str) -> Element {
 		.class("flex-row flex-wrap gap-x-1 max-w-[560px]")
 		.test_id("prose")
 		.child(Text(text.replace('`', "")).test_id("said"))
-		.children(parts)
+		.children(pieces.into_iter().map(|piece| match piece {
+			Piece::Word(word) => Text(word).class(class).aria_hidden(true),
+			Piece::Chip(code, glued) => chip(&code, glued.as_deref(), class),
+			Piece::Led(word, code, glued) => View()
+				.class("flex-row gap-x-1 max-w-full min-w-0")
+				.aria_hidden(true)
+				.child(Text(word).class(class))
+				.child(chip(&code, glued.as_deref(), class)),
+		}))
+}
+
+/// A piece of a [`prose`] sentence.
+enum Piece {
+	/// A word, or the last two joined.
+	Word(String),
+	/// Code, and the stop or comma after it.
+	Chip(String, Option<String>),
+	/// A short last chip with the word before it, so it never ends a
+	/// sentence alone on its line.
+	Led(String, String, Option<String>),
+}
+
+/// `text` with its last two words joined by a no-break space, so a line
+/// that wraps never leaves one word alone at the end.
+fn glue_last(text: &str) -> String {
+	match text.trim_end().rsplit_once(' ') {
+		Some((head, last)) if !head.is_empty() => format!("{head}\u{a0}{last}"),
+		_ => text.to_owned(),
+	}
 }
 
 /// A piece of code in [`prose`], and the stop or comma after it. It's
@@ -496,7 +532,7 @@ pub(crate) fn plan_terms(terms: &crate::data::PlanTerms) -> Element {
 /// Words over the coral pen line, as links and quiet buttons draw them.
 pub(crate) fn underlined(words: Element) -> Element {
 	View()
-		.class("flex-col gap-px")
+		.class("min-w-0 shrink flex-col gap-px")
 		.child(words.class(style::LINK))
 		.child(View().class(style::LINK_LINE).aria_hidden(true))
 }
@@ -700,7 +736,7 @@ fn field_with(
 
 	View()
 		.class("relative flex-col gap-1.5 w-full")
-		.child(Text(label).id(label_id).class(style::LABEL))
+		.child(Text(label).id(label_id).class(style::FIELD_LABEL))
 		.child(input)
 		.children(problem)
 		.children(hint.map(|hint| hint.id(hint_id)))

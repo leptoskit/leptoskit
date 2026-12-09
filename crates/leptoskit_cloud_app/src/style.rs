@@ -344,8 +344,12 @@ const UNDERSIDE_FOCUS: &str =
 /// a few words are for screen readers only: a "Copied" note, whose button
 /// already says so, and the offline chip's state, said without its
 /// countdown. A sentence with code in it (`components::prose`) is heard
-/// from a copy that lies, unseen, over its visible words, so a finger
-/// exploring the screen finds it where the words are. A status with nothing to say yet takes no room: it's there
+/// from a copy that lies, unseen, over its visible words, so its box is
+/// where the words are; it stays unseen in forced colours too, where a
+/// transparent colour would be replaced by the system's text colour. A
+/// command's tokens, and a once-shown code's pieces, are runs of one line
+/// of text in a browser rather than boxes in a row, so a selection copies
+/// them as one line and a screen reader reads them as one. A status with nothing to say yet takes no room: it's there
 /// early so that what it says later is announced.
 const SKIP: &str = "[data-testid=skip-to-page]{position:absolute!important;left:-10000px!\
                     important;top:8px!important;z-index:50}[data-testid=skip-to-page]:focus{left:\
@@ -354,8 +358,13 @@ const SKIP: &str = "[data-testid=skip-to-page]{position:absolute!important;left:
                     height:1px!important;overflow:hidden!important;clip-path:inset(50%);\
                     white-space:nowrap}[data-testid=prose]{position:relative}[data-testid=prose]>[d\
                     ata-testid=said]{inset:0;width:auto!important;height:auto!important;clip-path:none;\
-                    color:transparent!important;white-space:normal;pointer-events:none;user-select:none}\
-                    [data-testid=chip]{overflow-wrap:anywhere}[role=status]:empty,[role=status]:has(>span:only-child:empty){position:absolute!important;width:1px!\
+                    color:transparent!important;opacity:0;forced-color-adjust:none;white-space:normal;\
+                    pointer-events:none;user-select:none}\
+                    [data-testid=chip],[data-testid=address]{overflow-wrap:anywhere}:is([data-testid=command-words],[data-testi\
+                    d=code-pieces]){display:block!important}:is([data-testid=command-words],[data-test\
+                    id=code-pieces])>*{display:inline-block!important;max-width:100%;overflow-wrap:any\
+                    where;vertical-align:baseline}[data-testid=command-words]>:nth-child(even){display:\
+                    inline!important}[role=status]:empty,[role=status]:has(>span:only-child:empty){position:absolute!important;width:1px!\
                     important;height:1px!important;overflow:hidden!important;clip-path:inset(50%)}";
 
 /// The account and organisation drop-ins: their page heading at the
@@ -457,8 +466,11 @@ pub const BODY: &str = "text-[15px] leading-normal text-[var(--cloud-ink)]";
 /// page.
 pub const SECONDARY: &str = "max-w-[560px] text-[15px] leading-normal text-[var(--cloud-ink-2)]";
 /// Muted text: timestamps, captions.
-pub const MUTED: &str = "text-[15px] leading-normal text-[var(--cloud-ink-3)]";
-/// A small label: timestamps, field labels, fine print. 13px is the smallest
+pub const MUTED: &str = "max-w-[560px] text-[15px] leading-normal text-[var(--cloud-ink-3)]";
+/// A field's label: the reading size in ink, a step above the hint under
+/// the field, which is the same size in the quieter ink.
+pub const FIELD_LABEL: &str = "text-[15px] leading-snug text-[var(--cloud-ink)]";
+/// A small label: timestamps, labels of facts, fine print. 13px is the smallest
 /// the sketch face is set at.
 pub const LABEL: &str = "text-[13px] leading-snug text-[var(--cloud-ink-2)]";
 /// [`GROUP_LABEL`] over what can't be undone, in the bad ink.
@@ -507,7 +519,7 @@ pub const BUTTON_QUIET: &str =
 	"min-h-11 min-w-11 flex-row items-center justify-center gap-2 self-start text-[15px] \
 	 text-[var(--cloud-ink)] cursor-pointer active:opacity-70";
 /// Copy, in a code block's title strip: small and quiet, off the code.
-pub const COPY_BUTTON: &str = "min-h-11 flex-row items-center gap-1.5 rounded-lg px-3 text-[13px] \
+pub const COPY_BUTTON: &str = "min-h-11 min-w-[5.5rem] flex-row items-center justify-end gap-1.5 rounded-lg px-3 text-[13px] \
                                text-[var(--cloud-ink)] cursor-pointer \
                                hover:bg-[var(--cloud-surface)] active:bg-[var(--cloud-surface)]";
 /// One command in a line of prose: the paper tint, its words, and a small
@@ -583,7 +595,7 @@ pub const UNDERSIDE_TAB_FACE: &str = "flex-row items-center rounded-full border 
                                       hover:bg-[var(--cloud-underside-hover)]";
 /// Copy on the back of a card: light words on ink, its 44px target
 /// reaching past the line it sits on.
-pub const UNDERSIDE_COPY: &str = "min-h-11 -my-3 ml-auto shrink-0 flex-row items-center rounded-lg px-3 \
+pub const UNDERSIDE_COPY: &str = "min-h-11 min-w-[5.5rem] -my-3 ml-auto shrink-0 flex-row items-center justify-end rounded-lg px-3 \
                                   text-[13px] text-[var(--cloud-on-underside)] cursor-pointer \
                                   hover:bg-[var(--cloud-underside-hover)] \
                                   active:bg-[var(--cloud-underside-hover)]";
@@ -647,17 +659,18 @@ pub const RAIL_WORDS: &str = "flex-1 truncate";
 /// A section of a page, as a tab on a hairline: an environment's Overview,
 /// App users and App organisations.
 pub const SECTION_TAB: &str = "min-h-11 flex-col justify-end gap-2 px-2 pt-2 text-[15px] \
-                               text-[var(--cloud-ink-2)] hover:text-[var(--cloud-ink)] \
+                               text-[var(--cloud-ink-3)] hover:text-[var(--cloud-ink)] \
                                active:text-[var(--cloud-ink)] active:bg-[var(--cloud-sunken)] \
                                cursor-pointer";
 /// The section you're on: ink words over the coral bar, as the shared
 /// language marks a chosen tab.
 pub const SECTION_TAB_CURRENT: &str = "min-h-11 flex-col justify-end gap-2 px-2 pt-2 \
                                        text-[15px] text-[var(--cloud-ink)] cursor-pointer";
-/// The 3px coral bar under the current section, sitting on the hairline.
-pub const SECTION_TAB_MARK: &str = "h-[3px] w-full rounded-full bg-[var(--cloud-coral)]";
+/// The 3px coral bar under the current section, sitting on the hairline
+/// and as wide as the whole tab, as the drop-ins' tabs draw theirs.
+pub const SECTION_TAB_MARK: &str = "h-[3px] -mx-2 self-stretch rounded-full bg-[var(--cloud-coral)]";
 /// The same space under the other sections, so nothing shifts.
-pub const SECTION_TAB_SPACE: &str = "h-[3px] w-full";
+pub const SECTION_TAB_SPACE: &str = "h-[3px] self-stretch";
 /// The phones' tab bar.
 pub const TAB_BAR: &str =
 	"flex md:hidden flex-row items-stretch bg-[var(--cloud-surface)] pb-safe";
@@ -770,6 +783,9 @@ pub const DESK: &str = "min-h-screen w-full items-center bg-[var(--cloud-desk)] 
                         text-[var(--cloud-ink)]";
 /// The sheet's frame: the paper and its offset block.
 pub const SHEET_FRAME: &str = "relative w-full max-w-md";
+/// A sheet as wide as the console's one-column pages ([`PAGE_NARROW`]), for
+/// a sheet inside the console rather than on its own.
+pub const SHEET_FRAME_WIDE: &str = "relative w-full max-w-[720px]";
 /// A sheet of paper.
 pub const SHEET: &str = "relative flex-col gap-5 rounded-[6px] border \
                          border-[var(--cloud-block)] bg-[var(--cloud-sheet)] px-5 py-6 \

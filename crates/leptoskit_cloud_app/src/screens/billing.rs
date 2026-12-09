@@ -226,7 +226,7 @@ pub fn view(console: &Console, page: &BillingPage) -> Element {
 		View()
 			.class("flex-col gap-1")
 			.child(Heading(1, "Billing").class(style::PAGE_TITLE))
-			.child(Text(name.to_owned()).class(style::SECONDARY))
+			.child(Text(format!("Plan and usage for {name}.")).class(style::SECONDARY))
 	};
 	let title = || Heading(1, "Billing").class(style::PAGE_TITLE);
 	let body = match page {
