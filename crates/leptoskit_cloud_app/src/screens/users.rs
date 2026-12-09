@@ -304,8 +304,8 @@ pub fn view(
 				Kind::Organisations => (
 					"No app organisations yet",
 					format!(
-						"Once a deployment runs in {}, the organisations its users make show here, \
-						 with their members.",
+						"Once a deployment runs in {}, and its `[auth]` turns organisations on, \
+						 the organisations its users make show here, with their members.",
 						environment.name
 					),
 				),
@@ -320,8 +320,12 @@ pub fn view(
 						Kind::Users => crate::components::ICON_ACCOUNT,
 						Kind::Organisations => crate::components::ICON_PEOPLE,
 					}))
-					.child(Heading(2, title).class(style::CARD_TITLE))
-					.child(Text(sentence).class(style::SECONDARY))
+					.child(
+						View()
+							.class(style::CARD_HEAD)
+							.child(Heading(2, title).class(style::CARD_TITLE))
+							.child(crate::components::prose(&sentence, style::SECONDARY)),
+					)
 					.child(
 						Text("In the app's folder, sign in and link it once, then deploy:")
 							.class(style::SECONDARY),

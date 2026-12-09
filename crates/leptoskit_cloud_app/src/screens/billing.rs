@@ -1449,11 +1449,8 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 					.quantities
 					.iter()
 					.map(|quantity| {
-						(
-							quantity.meter.clone(),
-							count(quantity.quantity),
-							String::new(),
-						)
+						let (name, amount) = meter_words(&quantity.meter, quantity.quantity, 0);
+						(name, amount, String::new())
 					})
 					.collect(),
 				"Usage by meter",
@@ -1464,12 +1461,8 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 				.lines
 				.iter()
 				.map(|line| {
-					let quantity = if line.allowance > 0 {
-						format!("{} of {} free", count(line.quantity), count(line.allowance))
-					} else {
-						count(line.quantity)
-					};
-					(line.meter.clone(), quantity, money(currency, line.amount))
+					let (name, quantity) = meter_words(&line.meter, line.quantity, line.allowance);
+					(name, quantity, money(currency, line.amount))
 				})
 				.collect();
 			// With nothing used, a sentence says so rather than a row of
@@ -1521,7 +1514,13 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 				card = card.child(
 					Text(format!(
 						"No price yet for {}: counted, and not charged.",
-						bill.unpriced.join(", ")
+						and_list(
+							&bill
+								.unpriced
+								.iter()
+								.map(|code| lower_first(&meter_words(code, 0, 0).0))
+								.collect::<Vec<_>>()
+						)
 					))
 					.class(style::MUTED),
 				);
@@ -1556,10 +1555,15 @@ fn rows(lines: Vec<(String, String, String)>, name: &str) -> Element {
 							View()
 								.class("flex-1 min-w-0 flex-row flex-wrap items-center gap-x-3 gap-y-0.5")
 								.child(Text(label).class(style::BODY).class("min-w-0"))
-								.children(
-									(!quantity.is_empty())
-										.then(|| Text(quantity).class(style::SECONDARY)),
-								),
+								// Its count in the mono figures facts use, its unit
+								// in words.
+								.children((!quantity.is_empty()).then(|| {
+									crate::components::figured(
+										&quantity,
+										style::SECONDARY,
+										style::FIGURE_QUIET,
+									)
+								})),
 						)
 						.child(
 							Text(amount)
@@ -1617,6 +1621,74 @@ fn month(period: &str) -> String {
 }
 
 /// A whole number with thousands separated: `1,140`.
+/// A meter's name and its count in words a bill reads in, such as
+/// ("Data sent out", "12 of 100 MB free") for `egress_mb`: never the
+/// catalogue's code. Compute is counted in seconds and read in hours.
+fn meter_words(code: &str, quantity: u64, allowance: u64) -> (String, String) {
+	use leptoskit_cloud::pricing::Meter;
+
+	let Ok(meter) = code.parse::<Meter>() else {
+		return (code.to_owned(), quantity_words(quantity, allowance, ""));
+	};
+	let (name, unit) = match meter {
+		Meter::Compute(size) => (format!("Compute ({})", size.name()), " hours"),
+		Meter::DatabaseHours(instance) => (format!("Database ({})", instance.name()), " hours"),
+		Meter::DatabaseStorage => ("Database storage".to_owned(), " MB-months"),
+		Meter::ObjectStorage => ("File storage".to_owned(), " MB-months"),
+		Meter::Egress => ("Data sent out".to_owned(), " MB"),
+		Meter::LinuxBuildMinutes => ("Build minutes (Linux)".to_owned(), " min"),
+		Meter::MacosBuildMinutes => ("Build minutes (macOS)".to_owned(), " min"),
+		Meter::CustomHostnames => ("Custom domains".to_owned(), " domain-months"),
+		Meter::NotificationPushes => ("Push notifications".to_owned(), " pushes"),
+	};
+
+	let words = if matches!(meter, Meter::Compute(_)) {
+		let hours = |seconds: u64| {
+			let tenths = seconds.saturating_mul(10).div_ceil(3600);
+			if tenths % 10 == 0 {
+				count(tenths / 10)
+			} else {
+				format!("{}.{}", count(tenths / 10), tenths % 10)
+			}
+		};
+		if allowance > 0 {
+			format!("{} of {}{unit} free", hours(quantity), hours(allowance))
+		} else {
+			format!("{}{unit}", hours(quantity))
+		}
+	} else {
+		quantity_words(quantity, allowance, unit)
+	};
+
+	(name, words)
+}
+
+/// `240 min`, or `12 of 100 MB free` within an allowance.
+fn quantity_words(quantity: u64, allowance: u64, unit: &str) -> String {
+	if allowance > 0 {
+		format!("{} of {}{unit} free", count(quantity), count(allowance))
+	} else {
+		format!("{}{unit}", count(quantity))
+	}
+}
+
+/// "Compute (s)" as "compute (s)", mid-sentence.
+fn lower_first(name: &str) -> String {
+	let mut characters = name.chars();
+	characters.next().map_or_else(String::new, |first| {
+		first.to_lowercase().chain(characters).collect()
+	})
+}
+
+/// `a`, `a and b`, `a, b and c`.
+fn and_list(names: &[String]) -> String {
+	match names {
+		[] => String::new(),
+		[one] => one.clone(),
+		[rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+	}
+}
+
 fn count(value: u64) -> String {
 	let digits = value.to_string();
 	let mut out = String::new();

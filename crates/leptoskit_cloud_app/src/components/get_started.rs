@@ -51,7 +51,7 @@ impl GetStarted {
 				View()
 					.class("flex-col gap-1")
 					.child(step_title(self.level, 1, "Make an app", title))
-					.child(Text("Skip this if you have one.").class(style::LABEL)),
+					.child(caption("Skip this if you have one.")),
 			)
 			.child(
 				CommandBlock {
@@ -67,7 +67,7 @@ impl GetStarted {
 				View()
 					.class("flex-col gap-1")
 					.child(step_title(self.level, 2, "Launch it", title))
-					.child(Text("In the app's folder, sign in once, then launch:").class(style::LABEL)),
+					.child(caption("In the app's folder, sign in once, then launch:")),
 			)
 			.child(
 				CommandBlock {
@@ -102,6 +102,13 @@ impl GetStarted {
 					.child(launch),
 			)
 	}
+}
+
+/// A step's caption, under its title's words rather than its number, so it
+/// reads as the step's and not as the well's label: the ring's 24px and the
+/// row's 10px gap.
+fn caption(words: &str) -> Element {
+	Text(words.to_owned()).class(style::LABEL).class("pl-[34px]")
 }
 
 /// A step's number in its ring and its title, as one heading row: the

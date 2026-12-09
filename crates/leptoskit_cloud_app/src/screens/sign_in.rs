@@ -384,11 +384,13 @@ fn onward(to: &str) -> String {
 	let path = to.split(['?', '#']).next().unwrap_or(to);
 	match path {
 		"/device" => "Sign in a terminal".to_owned(),
-		"/welcome" => "Ship your first app".to_owned(),
 		"/account" => "Your account".to_owned(),
 		"/organizations" => "Your organisations".to_owned(),
 		"/operator" => "Operator".to_owned(),
-		"" | "/" => "Your projects".to_owned(),
+		// Welcome is where a signed-in person lands with nowhere else to
+		// go, and it opens their projects once there are any: someone
+		// coming back reads where they'll be.
+		"" | "/" | "/welcome" => "Your projects".to_owned(),
 		path => format!("Go on to {path}"),
 	}
 }

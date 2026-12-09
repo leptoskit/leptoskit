@@ -127,14 +127,17 @@ const fn own_look(part: Part) -> Option<&'static str> {
 		// so the page heading is never squeezed into a column, and a
 		// section's title over its body, in the page's one column.
 		Part::Sidebar => "md:w-full",
-		Part::SectionHeader => "md:w-full gap-3",
+		// Title and what it's for close together, as a console card's head
+		// (`style::CARD_HEAD`).
+		Part::SectionHeader => "md:w-full gap-1",
 		// The sections as the environment page's tabs: words on a hairline,
 		// the current one in ink over a coral bar.
 		Part::Navigation => "flex-wrap md:flex-row gap-x-1 border-b border-[var(--cloud-line)]",
 		// Each section a console card, the page's sections a column of
-		// them, as the console's own pages are.
+		// them, as the console's own pages are; its head half again the
+		// space between its fields from the first, as `style::FORM_HEAD`.
 		Part::Section => {
-			"md:flex-col gap-4 rounded-xl border border-[var(--cloud-line)] \
+			"md:flex-col gap-7 rounded-xl border border-[var(--cloud-line)] \
 			 bg-[var(--cloud-surface)] px-4 py-4 md:px-5 md:py-5"
 		}
 		Part::SectionBody => "min-w-0 gap-5",
@@ -363,7 +366,7 @@ fn elsewhere(console: &Console) -> Element {
 	View()
 		.class("md:hidden flex-col gap-1 w-full")
 		.role(Role::Navigation)
-		.accessibility_label("Organisations and help")
+		.accessibility_label("More")
 		.child(
 			Text("More")
 				.class(crate::style::GROUP_LABEL)

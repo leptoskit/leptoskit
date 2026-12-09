@@ -276,15 +276,15 @@ pub fn document_css() -> String {
 		 dashed var(--cloud-focus);outline-offset:3px;clip-path:none!important}}[data-testid=rail-filter] \
 		 :focus-visible{{outline:none}}:is([data-testid=command-line],[data-testid=command-block],[data-testid=\
 		 underside-command]):has(:focus-visible){{clip-path:none!important}}[aria-label^=Console] \
-		 :focus-visible{{outline-offset:1px}}:is(a,button):focus-visible:has(>[class~=rounded-full][class~=border]:only-child){{outline:none!important}}:is(a,button):focus-visible>[class~=rounded-full][class~=border]:only-child{{outline:2.5px dashed var(--cloud-focus);outline-offset:3px;clip-path:none!important}}:is([data-testid=command-line],[data-testid=command-block],[data-testid=underside-command]) button:focus-visible{{outline-offset:-4px}}[data-testid=scale-facts]>*{{align-items:baseline!important}}@media (min-width:640px){{[data-testid=scale-facts]{{display:grid!important;grid-template-rows:auto auto;grid-auto-flow:column;grid-auto-columns:minmax(120px,max-content);column-gap:2rem;row-gap:2px}}[data-testid=scale-facts]>*{{display:grid!important;grid-row:span 2;grid-template-rows:subgrid;align-items:baseline!important}}}}@media (max-width:767px){{\
-		 :is([data-testid=top-bar],[data-testid=tab-bar]) :focus-visible{{outline-offset:-4px}}[data-testid=top-bar]{{height:auto!important;min-height:3rem}}[data-testid=crumb-text]{{font-size:16px!important;white-space:normal!important;text-overflow:clip!important;display:-webkit-box!important;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow-wrap:anywhere;margin-block:4px}}}}[data-testid^=crumb-line]{{display:none!important}}[data-testid=crumb-text]:has(+[data-testid=crumb-line]){{text-decoration-line:underline;text-decoration-thickness:1px;text-decoration-color:var(--cloud-control-line);text-underline-offset:.22em}}@media (min-width:640px){{[data-testid=crumb-text]:has(+[data-testid=crumb-line-wide]){{text-decoration-line:underline;text-decoration-thickness:1px;text-decoration-color:var(--cloud-control-line);text-underline-offset:.22em}}}}@supports \
+		 :focus-visible{{outline-offset:1px}}:is(a,button):focus-visible:has(>[class~=rounded-full]:is([class~=border],[class~=border-2]):only-child){{outline:none!important}}:is(a,button):focus-visible>[class~=rounded-full]:is([class~=border],[class~=border-2]):only-child{{outline:2.5px dashed var(--cloud-focus);outline-offset:3px;clip-path:none!important}}:is([data-testid=command-line],[data-testid=command-block],[data-testid=underside-command]) button:focus-visible{{outline-offset:-4px}}[data-testid=scale-facts]>*{{align-items:baseline!important}}@media (max-width:639px){{[role=radiogroup][class~=grid] [role=radio]{{justify-content:center}}}}@media (max-width:374px){{[role=radiogroup][class~=grid]{{grid-template-columns:minmax(0,1fr)!important}}}}@media (min-width:640px){{[data-testid=scale-facts]{{display:grid!important;grid-template-rows:auto auto;grid-auto-flow:column;grid-auto-columns:minmax(120px,max-content);column-gap:2rem;row-gap:2px}}[data-testid=scale-facts]>*{{display:grid!important;grid-row:span 2;grid-template-rows:subgrid;align-items:baseline!important}}}}@media (max-width:767px){{\
+		 :is([data-testid=top-bar],[data-testid=tab-bar]) :focus-visible{{outline-offset:-4px}}[data-testid=top-bar]{{height:auto!important;min-height:3rem}}[data-testid=crumb-text]{{font-size:16px!important;white-space:normal!important;text-overflow:clip!important;display:-webkit-box!important;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow-wrap:anywhere;margin-top:4px;padding-bottom:4px}}}}[data-testid=crumb-line]{{display:none!important}}[data-testid=crumb-text]:has(+[data-testid=crumb-line]){{text-decoration-line:underline;text-decoration-thickness:1px;text-decoration-color:var(--cloud-control-line);text-underline-offset:.22em}}@supports \
 		 (height:100dvh){{.h-screen{{height:100dvh!important}}.min-h-screen{{min-height:100dvh!\
 		 important}}}}@media (max-height:34rem){{[data-testid=console].h-screen{{height:auto!important;min-height:100dvh}}[data-testid=page-scroll]{{overflow:visible!important;flex:none!important}}}}::placeholder{{color:var(--cloud-ink-3);opacity:1}}@media \
-		 (forced-colors:active){{:focus-visible,:focus-visible>[class~=rounded-full][class~=border]:only-child{{outline-color:Highlight}}:is([aria-current]:not(\
+		 (forced-colors:active){{:focus-visible,:focus-visible>[class~=rounded-full]:is([class~=border],[class~=border-2]):only-child{{outline-color:Highlight}}:is([aria-current]:not(\
 		 [aria-current=false]),[role=tab][aria-selected=true]):not(:focus-visible){{outline:2px solid CanvasText;outline-offset:-2px}}[class~=rounded-full]\
 		 [class~=\"h-0.5\"],[class~=rounded-full][class~=\"h-[3px]\"]{{forced-color-adjust:\
 		 none;background:CanvasText!important}}[class~=rounded-full][class~=\"h-0.5\"][class~=\
-		 \"bg-[var(--cloud-coral)]\"]{{background:LinkText!important}}[data-testid=crumb-text]:has(+[data-testid^=crumb-line]){{text-decoration-color:LinkText!important}}[class~=\
+		 \"bg-[var(--cloud-coral)]\"]{{background:LinkText!important}}[data-testid=crumb-text]:has(+[data-testid=crumb-line]){{text-decoration-color:LinkText!important}}[class~=\
 		 border-transparent]{{border-color:Canvas!important}}button[disabled]:not([aria-busy=\
 		 true]),button[disabled]:not([aria-busy=true]) span{{color:GrayText!important;\
 		 border-color:GrayText!important}}}}{DISABLED}{UNDERSIDE_FOCUS}{SKIP}{LINKS}{DROP_IN}{WRAP}{CHOSEN}",
@@ -454,9 +454,16 @@ pub const PAGE: &str = "bg-[var(--cloud-paper)] text-[var(--cloud-ink)]";
 /// A card: surface, hairline border, rounded, padded.
 pub const CARD: &str = "flex-col gap-3 rounded-xl border border-[var(--cloud-line)] \
                         bg-[var(--cloud-surface)] p-4 md:p-5";
-/// A form card's head: its title and what it's for, close together, then
-/// half again the space between its fields before the first, so the
-/// purpose reads as the card's and not as the first field's caption.
+/// A field that takes a count, such as uses or days: a few digits wide at
+/// every width, its hint keeping its column's measure.
+pub const NUMBER_INPUT: &str = "max-w-[8rem]";
+/// A card's head: its title and what it's for, close together, on every
+/// card that says what it's for (a form, From your terminal, an empty
+/// state's card, and the drop-ins' sections, through `own_look`).
+pub const CARD_HEAD: &str = "flex-col gap-1";
+/// A form card's head: [`CARD_HEAD`], then half again the space between its
+/// fields before the first, so the purpose reads as the card's and not as
+/// the first field's caption.
 pub const FORM_HEAD: &str = "flex-col gap-1 mb-4";
 /// A card's header row, which wraps so a long Workings label drops a line.
 pub const CARD_HEADER: &str = "flex-row flex-wrap items-center gap-2";
@@ -686,20 +693,17 @@ pub const RAIL_ITEM_CURRENT: &str = "min-h-11 flex-row items-center gap-3 rounde
 pub const RAIL_WORDS: &str = "flex-1 truncate";
 /// A section of a page, as a tab on a hairline: an environment's Overview,
 /// App users and App organisations.
-pub const SECTION_TAB: &str = "min-h-11 flex-col justify-end gap-2 px-2 pt-2 text-[15px] \
+pub const SECTION_TAB: &str = "min-h-11 -mb-px flex-col justify-center rounded-none \
+                               border-b-[3px] border-transparent px-2 text-[15px] \
                                text-[var(--cloud-ink-3)] hover:text-[var(--cloud-ink)] \
                                active:text-[var(--cloud-ink)] active:bg-[var(--cloud-sunken)] \
                                cursor-pointer";
-/// The section you're on: ink words over the coral bar, as the shared
-/// language marks a chosen tab.
-pub const SECTION_TAB_CURRENT: &str = "min-h-11 flex-col justify-end gap-2 px-2 pt-2 \
+/// The section you're on: ink words over a square-ended 3px coral bar,
+/// as wide as the tab and lying on the hairline, as the shared language
+/// marks a chosen tab and the drop-ins' tabs draw theirs (`own_look`).
+pub const SECTION_TAB_CURRENT: &str = "min-h-11 -mb-px flex-col justify-center rounded-none \
+                                       border-b-[3px] border-[var(--cloud-coral)] px-2 \
                                        text-[15px] text-[var(--cloud-ink)] cursor-pointer";
-/// The 3px coral bar under the current section, sitting on the hairline
-/// and as wide as the whole tab, as the drop-ins' tabs draw theirs.
-pub const SECTION_TAB_MARK: &str =
-	"relative h-[3px] -mx-2 -mb-px self-stretch rounded-full bg-[var(--cloud-coral)]";
-/// The same space under the other sections, so nothing shifts.
-pub const SECTION_TAB_SPACE: &str = "h-[3px] -mb-px self-stretch";
 /// The phones' tab bar.
 pub const TAB_BAR: &str =
 	"flex md:hidden flex-row items-stretch bg-[var(--cloud-surface)] pb-safe";

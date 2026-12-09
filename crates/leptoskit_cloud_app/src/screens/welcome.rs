@@ -146,15 +146,21 @@ pub fn view(console: &Console, state: &WelcomeSheet) -> Element {
 			.child(crate::components::prose(&greeting(state), style::BODY))
 			// The address is the username the account was given; it can be
 			// changed before anything depends on it. With it, the way on, so
-			// it's on the first screen at every width: the steps are long.
+			// it's on the first screen at every width: the steps are long. On
+			// a phone the empty project is here too, as an organisation with
+			// no projects has it; from 768px it closes the sheet.
 			.child(
 				View()
-					.class("flex-col")
+					.class("flex-col gap-1")
 					.child(focus_ring(
 						console.focus,
 						"welcome-username",
 						link_button(Kind::Quiet, "Change your username →", "/account"),
 					))
+					.child(View().class("flex md:hidden").child(crate::components::link(
+						"Start with an empty project →",
+						format!("/{org}/new"),
+					)))
 					.child(crate::components::link("Go to your projects →", format!("/{org}"))),
 			),
 		sheet_rule(),
@@ -167,16 +173,14 @@ pub fn view(console: &Console, state: &WelcomeSheet) -> Element {
 			explain_launch: true,
 		}
 		.build(console.copied),
-		// Then what the plan includes, in its own well, and the other way
-		// in and the way on, as an organisation with no projects has them.
+		// Then what the plan includes, in its own well, and from 768px the
+		// other way in, as an organisation with no projects has them. The
+		// way on is under the greeting, once.
 		crate::components::plan_terms(&state.plan),
-		View()
-			.class("flex-col")
-			.child(crate::components::link(
-				"Or start with an empty project →",
-				format!("/{org}/new"),
-			))
-			.child(crate::components::link("Go to your projects →", format!("/{org}"))),
+		View().class("hidden md:flex").child(crate::components::link(
+			"Or start with an empty project →",
+			format!("/{org}/new"),
+		)),
 	])
 	.test_id("welcome")
 }

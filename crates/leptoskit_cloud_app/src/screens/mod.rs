@@ -253,10 +253,28 @@ pub fn masthead() -> Element {
 			.child(crate::components::theme_toggle(&console))
 	});
 
+	// The lockup, as the top bar sets it on a page of no organisation: the
+	// 30px mark, then the name about 12px on. Signed in, it's the way into
+	// the console from any sheet, as the top bar's mark is.
+	let lockup = View()
+		.class("flex-row items-center gap-3")
+		.child(mark(30.0))
+		.child(Text("LeptosKit Cloud").class(style::WORDMARK));
+	let signed_in = use_context::<Console>()
+		.is_some_and(|console| matches!(console.who(), Who::SignedIn(_)));
+	let lockup = if signed_in {
+		Pressable("LeptosKit Cloud: your projects")
+			.href("/")
+			.class("min-h-11 -my-2 flex-row items-center cursor-pointer active:opacity-70")
+			.child(lockup)
+	} else {
+		lockup
+	};
+
 	View()
 		.class("flex-row items-center gap-2 w-full")
-		.child(mark(28.0))
-		.child(Text("LeptosKit Cloud").class(style::WORDMARK).class("grow"))
+		.child(lockup)
+		.child(View().class("grow"))
 		.children(appearance)
 }
 
@@ -367,8 +385,12 @@ pub(crate) fn terminal_card(
 		.role(Role::Region)
 		.accessibility_label("From your terminal")
 		.test_id(id)
-		.child(Heading(2, "From your terminal").class(style::CARD_TITLE))
-		.child(crate::components::prose(sentence, style::SECONDARY))
+		.child(
+			View()
+				.class(style::CARD_HEAD)
+				.child(Heading(2, "From your terminal").class(style::CARD_TITLE))
+				.child(crate::components::prose(sentence, style::SECONDARY)),
+		)
 		// The card's main row is never folded away.
 		.children((!pinned.is_empty()).then(|| {
 			View()

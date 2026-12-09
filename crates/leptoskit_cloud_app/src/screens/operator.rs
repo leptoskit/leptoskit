@@ -892,7 +892,8 @@ fn invite_form(console: &Console, catalogue: &Catalogue) -> Element {
 			Some(fields.invite_expires),
 		)
 		.focus_on(fields.invite_uses)
-		.class(style::MONO),
+		.class(style::MONO)
+		.class(style::NUMBER_INPUT),
 		about(problem.as_ref(), "uses"),
 	)
 	.class("flex-1 min-w-[200px]");
@@ -909,7 +910,8 @@ fn invite_form(console: &Console, catalogue: &Catalogue) -> Element {
 			Some(fields.invite_plan),
 		)
 		.focus_on(fields.invite_expires)
-		.class(style::MONO),
+		.class(style::MONO)
+		.class(style::NUMBER_INPUT),
 		about(problem.as_ref(), "expires"),
 		Text("Left empty, it never expires.").class(style::MUTED),
 	)

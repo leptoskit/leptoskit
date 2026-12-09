@@ -170,7 +170,9 @@ impl PlanChoice {
 		let enabled = self.enabled;
 		let slugs: Vec<Option<String>> = order.into_iter().map(|(slug, _)| slug).collect();
 		// On a phone, a grid of two, or three when there are three, so none
-		// sits alone beside an empty cell; in a row from 640px.
+		// sits alone beside an empty cell, each name centred in its cell;
+		// one column under 375px, where three names don't fit across
+		// (`style::document_css`); in a row from 640px.
 		let group = View()
 			.class(if slugs.len() == 3 {
 				"grid grid-cols-3 gap-2 sm:flex sm:flex-row sm:flex-wrap"
@@ -264,8 +266,8 @@ impl PlanChoice {
 				Some(days) => input.focus_on(days),
 				None => input,
 			};
-			// A few digits wide; its hint keeps the column's measure.
-			let input = input.class("max-w-[240px]");
+			// A count: in the mono face and as wide as Operator's other counts.
+			let input = input.class(style::MONO).class(style::NUMBER_INPUT);
 
 			chooser = chooser.child(
 				field_focused_hinted(

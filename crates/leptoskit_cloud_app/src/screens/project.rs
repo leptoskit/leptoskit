@@ -322,9 +322,10 @@ pub(crate) fn scale_lines(environment: &EnvironmentSummary) -> Vec<Element> {
 		.collect();
 
 	if environment.scale_differs {
+		// Changed from a terminal or here: it says when it takes effect.
 		lines.push(status_word(
 			Tone::Warn,
-			"Changed here since the last deployment",
+			"Scale changed since the last deployment: it takes effect at the next one",
 		));
 	}
 

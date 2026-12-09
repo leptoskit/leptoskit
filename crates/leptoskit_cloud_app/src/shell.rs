@@ -349,32 +349,43 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 	);
 	// A phone has room for one crumb: the page above this one, so the bar
 	// is the way up rather than the heading again.
-	let crumb = organization.filter(|_| !own_page).map(|org| {
-		let current = in_project.is_none() && matches!(chrome.route, Route::Org(_));
-		let mut crumb = Pressable(format!("{}: projects", org.name))
-			.href(home.clone())
-			.class("min-h-11 min-w-0 px-1.5 -mx-1.5 flex-row items-center cursor-pointer shrink active:opacity-70")
-			.class(if in_environment {
-				"hidden sm:flex"
-			} else {
-				"flex"
-			})
-			.child(crumb_words(
+	let crumb: Vec<Element> = organization
+		.filter(|_| !own_page)
+		.map(|org| {
+			let current = in_project.is_none() && matches!(chrome.route, Route::Org(_));
+			// Billing and Settings are tabs of their own on a phone: there the
+			// organisation beside them isn't the way back, so it's named, not
+			// linked, and leads up from 640px.
+			let tab_page = matches!(chrome.route, Route::OrgBilling(_) | Route::OrgSettings(_));
+			let mut crumb = Pressable(format!("{}: projects", org.name))
+				.href(home.clone())
+				.class("min-h-11 min-w-0 px-1.5 -mx-1.5 flex-row items-center cursor-pointer shrink active:opacity-70")
+				.class(if in_environment || tab_page {
+					"hidden sm:flex"
+				} else {
+					"flex"
+				})
+				.child(crumb_words(
+					Text(org.name.clone())
+						.class(style::CARD_TITLE)
+						.class("truncate"),
+					current,
+				));
+
+			if current {
+				crumb = crumb.aria_current(Current::Page);
+			}
+
+			let named = tab_page.then(|| {
 				Text(org.name.clone())
 					.class(style::CARD_TITLE)
-					.class("truncate"),
-				current,
-				// Billing and Settings are tabs of their own on a phone:
-				// the organisation beside them isn't the way back.
-				!matches!(chrome.route, Route::OrgBilling(_) | Route::OrgSettings(_)),
-			));
+					.class("truncate min-w-0 flex sm:hidden")
+					.test_id("crumb-text")
+			});
 
-		if current {
-			crumb = crumb.aria_current(Current::Page);
-		}
-
-		crumb
-	});
+			named.into_iter().chain([crumb]).collect()
+		})
+		.unwrap_or_default();
 	let project = in_project
 		.map(|(org, project)| {
 			let name = match &chrome.projects {
@@ -395,7 +406,6 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 				.child(crumb_words(
 					Text(name).class(style::CARD_TITLE).class("truncate"),
 					!in_environment,
-					true,
 				));
 
 			if !in_environment {
@@ -432,7 +442,6 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 						.child(crumb_words(
 							Text(env.to_owned()).class(style::CARD_TITLE).class("truncate"),
 							false,
-							false,
 						)),
 				);
 			}
@@ -464,13 +473,12 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 				// leads up instead: Operator and Your organisations are
 				// listed on the account page, which the Account tab opens.
 				let up = matches!(chrome.route, Route::Operator | Route::Organizations).then(|| {
-					Pressable("Your account")
+					Pressable("Account")
 						.href("/account")
 						.class("min-h-11 min-w-0 px-1.5 -mx-1.5 flex sm:hidden flex-row items-center cursor-pointer shrink active:opacity-70")
 						.child(crumb_words(
 							Text("Account").class(style::CARD_TITLE).class("truncate"),
 							false,
-							true,
 						))
 				});
 				trail
@@ -480,8 +488,11 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 					// again. A phone's bar on Operator and Your organisations
 					// leads up instead.
 					.child(
+						// The lockup a sheet's masthead has: the name about
+						// 12px from the mark, inside its 44px target.
 						Text("LeptosKit Cloud")
 							.class(style::WORDMARK)
+							.class("-ml-2")
 							.class(if up.is_some() {
 								"truncate hidden sm:flex"
 							} else {
@@ -490,7 +501,7 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 							.aria_hidden(true),
 					)
 					.children(up)
-			} else if crumb.is_some() || !project.is_empty() {
+			} else if !crumb.is_empty() || !project.is_empty() {
 				trail
 					.role(Role::Navigation)
 					.accessibility_label("Where you are")
@@ -963,23 +974,21 @@ fn tab(label: &str, name: &str, path: &str, href: &str, current: Option<Current>
 
 /// A crumb's words, with a faint line under them at rest when they lead
 /// somewhere else, as a link's do; none under the page you're on.
-fn crumb_words(words: Element, current: bool, up: bool) -> Element {
+fn crumb_words(words: Element, current: bool) -> Element {
 	let words = View()
 		.class("min-w-0 shrink flex-col gap-0.5")
 		// On a phone a long name takes up to three lines rather than an
 		// ellipsis, so the page above is named whole; in a browser it's
 		// underlined line by line, as links are (`style::document_css`).
 		.child(words.test_id("crumb-text"))
-		// A crumb that isn't the way up on a phone (Billing and Settings are
-		// tabs there) is underlined from 640px only, where it leads up.
 		.children((!current).then(|| {
 			View()
 				.class(style::CRUMB_LINE)
-				.test_id(if up { "crumb-line" } else { "crumb-line-wide" })
+				.test_id("crumb-line")
 				.aria_hidden(true)
 		}));
 
-	if current || !up {
+	if current {
 		return words;
 	}
 

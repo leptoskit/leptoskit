@@ -188,6 +188,24 @@ pub(crate) fn verb(command: &str) -> String {
 		.join(" ")
 }
 
+/// The words that name a command, such as `lk cloud env update`: the
+/// leading words the command line itself defines, without the name of what
+/// it acts on.
+fn name_of(command: &str) -> String {
+	const WORDS: &[&str] = &[
+		"lk", "cd", "new", "cloud", "add", "billing", "create", "delete", "deploy", "deployments",
+		"domain", "env", "grant", "invite", "issue", "launch", "link", "list", "login", "logs",
+		"operator", "plan", "prepare", "project", "redeem", "rollback", "secret", "set", "show",
+		"solana", "status", "summary", "update", "users", "var", "verify",
+	];
+
+	command
+		.split(' ')
+		.take_while(|word| WORDS.contains(word))
+		.collect::<Vec<_>>()
+		.join(" ")
+}
+
 /// `a`, `a and b`, `a, b and c`.
 fn and_list(names: &[String]) -> String {
 	match names {
@@ -230,9 +248,12 @@ pub(crate) fn words(command: &str) -> Element {
 /// such as the back of a card.
 pub(crate) fn words_in(command: &str, ink: &'static str, quiet: &'static str) -> Element {
 	// What the command does stays whole, so a narrow screen never breaks
-	// "invite issue" away from the rest of its name.
+	// "invite issue" away from the rest of its name. What it acts on, such
+	// as an environment's name, is a word of its own after it, so it wraps
+	// as `<value>` does, at the flags' indent, never 2ch deeper as a broken
+	// word's rest does.
 	let mut tokens = crate::commands::tokens(command);
-	let named = verb(command);
+	let named = name_of(command);
 	let length = named.split(' ').filter(|word| !word.is_empty()).count();
 	if length > 1 && tokens.len() >= length && tokens[..length].join(" ") == named {
 		tokens.drain(..length);

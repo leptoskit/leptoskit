@@ -137,9 +137,14 @@ impl DeviceSheet {
 				return Self::Denied;
 			}
 
+			// The organisation goes in the commands only when there's one
+			// to name: with several, the page can't know which the app's
+			// project is in, so the commands say `<organisation>`.
 			let (organization, has_projects) = match console.me() {
 				Load::Ready(me) => (
-					first_organization(&me).map(|org| org.slug.clone()),
+					(me.organizations.len() == 1)
+						.then(|| first_organization(&me).map(|org| org.slug.clone()))
+						.flatten(),
 					console
 						.projects
 						.data()
@@ -522,13 +527,11 @@ fn approved(console: &Console, organization: Option<&str>, has_projects: bool) -
 					.class(style::DISPLAY)
 					.focus_on(console.field_focus),
 			)
-			.child(
-				Text(
-					"Back in your terminal, carry on with the next command. Starting here? In \
-					 the app's folder:",
-				)
-				.class(style::BODY),
-			),
+			.child(crate::components::prose(
+				"Back in your terminal, carry on with the next command. Ran only `lk cloud \
+				 login`? In the app's folder:",
+				style::BODY,
+			)),
 		View()
 			.class("flex-col gap-2")
 			.child(Text("For an app not on this cloud yet, launch it").class(style::LABEL))

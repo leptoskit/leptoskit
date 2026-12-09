@@ -236,7 +236,7 @@ pub fn build(
 					.class("flex-col -mt-2")
 					.child(
 						View()
-							.class("flex-row flex-wrap items-end gap-1")
+							.class("flex-row flex-wrap items-end gap-1 border-b border-[var(--cloud-line)]")
 							.role(Role::Navigation)
 							.accessibility_label(format!("In {}", place.environment.name))
 							.children(sections.into_iter().map(|(words, href, current)| {
@@ -247,12 +247,7 @@ pub fn build(
 									} else {
 										style::SECTION_TAB
 									})
-									.child(Text(words))
-									.child(if current {
-										View().class(style::SECTION_TAB_MARK)
-									} else {
-										View().class(style::SECTION_TAB_SPACE)
-									});
+									.child(Text(words));
 
 								if current {
 									item = item.aria_current(Current::Page);
@@ -265,7 +260,6 @@ pub fn build(
 								)
 							})),
 					)
-					.child(View().class(style::RULE_ACROSS).aria_hidden(true))
 			});
 
 			vec![
@@ -428,7 +422,7 @@ pub fn view(
 		.as_ref()
 		.map(|users| app_users(&console, environment, users));
 
-	// Whether anything has shipped: until then, "Now running" says how.
+	// Whether anything has shipped: until then, "Not running yet" says how.
 	let shipped = match &page.status {
 		Load::Ready(status) => status.hostname.is_some(),
 		Load::Loading | Load::Failed(_) => true,
@@ -456,7 +450,7 @@ fn in_the_terminal(console: &Console, environment: &EnvironmentSummary, shipped:
 		.unwrap_or_default()
 		.to_owned();
 	let mut rows = Vec::new();
-	// Before anything has shipped, "Now running" shows how to sign in, link
+	// Before anything has shipped, "Not running yet" shows how to sign in, link
 	// and deploy, and there are no logs or deployments to go back to yet:
 	// the list is the settings the first ship will start with.
 	if shipped {
@@ -608,7 +602,7 @@ fn app_users(console: &Console, environment: &EnvironmentSummary, users: &AppUse
 fn lately(summary: &AuthSummary) -> String {
 	let days = summary.days;
 	match (summary.signed_up, summary.active) {
-		(0, 0) => format!("Nobody has signed up or signed in for {days} days."),
+		(0, 0) => format!("No one signed up or signed in during the last {days} days."),
 		(signed_up, active) => format!(
 			"In the last {days} days, {} signed up and {} {} active.",
 			thousands(signed_up),
@@ -762,9 +756,10 @@ fn scale_facts(environment: &EnvironmentSummary) -> Vec<Element> {
 		.collect();
 
 	if environment.scale_differs {
+		// Changed from a terminal or here: it says when it takes effect.
 		lines.push(status_word(
 			Tone::Warn,
-			"Changed here since the last deployment",
+			"Scale changed since the last deployment: it takes effect at the next one",
 		));
 	}
 
@@ -839,7 +834,13 @@ fn running(
 
 	TurnCard {
 		id: "environment-running".to_owned(),
-		title: "Now running".to_owned(),
+		// Its title says what's true: nothing runs before a first ship.
+		title: if status.hostname.is_none() {
+			"Not running yet"
+		} else {
+			"Now running"
+		}
+		.to_owned(),
 		level: 2,
 		href: None,
 		source: super::command_here(&console, Some(environment), "lk cloud status"),
@@ -925,7 +926,7 @@ mod tests {
 	fn the_users_card_says_how_many_came_lately() {
 		assert_eq!(
 			lately(&summary()),
-			"Nobody has signed up or signed in for 30 days."
+			"No one signed up or signed in during the last 30 days."
 		);
 		assert_eq!(
 			lately(&AuthSummary {

@@ -223,6 +223,9 @@ fn terminal(console: &Console, organization: &OrganizationSummary) -> Element {
 		.class(style::CARD)
 		.test_id("new-project-terminal")
 		.child(Heading(2, "From your terminal").class(style::CARD_TITLE))
+		// Its first line, what the steps use, sits under the title as a
+		// card's purpose does (`style::CARD_HEAD`), level with the empty
+		// project card's beside it.
 		.child(
 			GetStarted {
 				host: console.host(),
@@ -230,7 +233,8 @@ fn terminal(console: &Console, organization: &OrganizationSummary) -> Element {
 				level: 3,
 				explain_launch: true,
 			}
-			.build(console.copied),
+			.build(console.copied)
+			.class("-mt-2"),
 		)
 }
 

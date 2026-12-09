@@ -258,6 +258,15 @@ fn empty(console: &Console, organization: &OrganizationSummary, plan: &PlanTerms
 					 later.",
 				)
 				.class(style::SECONDARY),
+			)
+			// A phone has no rail with New project, and the steps run a
+			// screen or two: the empty project is a tap from the top there,
+			// and closes the sheet from 768px.
+			.child(
+				View().class("flex md:hidden").child(crate::components::link(
+					"Start with an empty project →",
+					format!("/{org}/new"),
+				)),
 			),
 		crate::components::sheet_rule(),
 		GetStarted {
@@ -291,12 +300,14 @@ fn empty(console: &Console, organization: &OrganizationSummary, plan: &PlanTerms
 			.child(crate::components::link("Your organisations →", "/organizations"))
 	});
 	lines.push(
+		// A little room between links, so one that wraps keeps apart from
+		// its neighbours.
 		View()
-			.class("flex-col")
-			.child(crate::components::link(
+			.class("flex-col gap-1")
+			.child(View().class("hidden md:flex").child(crate::components::link(
 				"Or start with an empty project →",
 				format!("/{org}/new"),
-			))
+			)))
 			.children(invite)
 			.children(switch),
 	);
