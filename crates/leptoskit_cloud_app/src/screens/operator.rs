@@ -114,7 +114,10 @@ pub fn view(console: &Console, now: Timestamp) -> Element {
 						.child(refresh(console)),
 				)
 				.child(
-					Text("Who gets into this cloud while it's invite-only, and on which plan.")
+					Text(
+						"While this cloud is invite-only, invites and the waitlist decide who gets \
+						 in. Plan grants give an organisation a plan either way.",
+					)
 						.class(style::SECONDARY),
 				),
 		)
@@ -306,7 +309,7 @@ fn note_problem(note: &str, required: bool, max: usize) -> Option<String> {
 	let note = note.trim();
 
 	if required && note.is_empty() {
-		return Some("Say what it's for, such as who it's for.".to_owned());
+		return Some("Say who it's for.".to_owned());
 	}
 
 	(note.chars().count() > max).then(|| format!("A note can be at most {max} characters."))
@@ -783,7 +786,7 @@ fn invite_form(console: &Console, catalogue: &Catalogue) -> Element {
 	};
 	let note = field_focused(
 		"operator-invite-note",
-		"What it's for",
+		"Who it's for",
 		text_input(
 			console,
 			&form.note,

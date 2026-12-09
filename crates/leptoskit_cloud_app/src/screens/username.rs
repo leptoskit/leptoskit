@@ -135,8 +135,11 @@ fn row(console: &Console, username: &Username) -> Element {
 
 	// The section's heading names it, so the row is the value, in the mono
 	// face identifiers take, and Edit beside it.
+	// Edit's 44px target reaches past the row rather than making it
+	// taller, so the card's padding reads even above and below.
 	View()
 		.class("flex-row flex-wrap items-center gap-3")
+		.class(if username.editable { "-my-2.5" } else { "" })
 		.child(
 			Text(username.slug.clone())
 				.class(style::MONO)

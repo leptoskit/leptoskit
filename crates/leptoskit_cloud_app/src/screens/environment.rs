@@ -536,12 +536,10 @@ fn app_users(console: &Console, environment: &EnvironmentSummary, users: &AppUse
 		Text(lately(summary)).class(style::BODY),
 		Text(ways_in(summary)).class(style::BODY),
 		Text(second_step(summary)).class(style::BODY),
-		View()
-			.class("flex-row flex-wrap items-end gap-x-1.5")
-			.child(Text("How people sign in is set by").class(style::MUTED))
-			.child(Text("[auth]").class(style::CODE))
-			.child(Text("in").class(style::MUTED))
-			.child(Text("leptoskit.toml").class(style::CODE)),
+		crate::components::prose(
+			"How people sign in is set by `[auth]` in `leptoskit.toml`.",
+			style::MUTED,
+		),
 	];
 	let back = vec![
 		fact_code("Accounts", &summary.accounts.to_string()),
@@ -671,7 +669,7 @@ fn list_or_none(items: impl Iterator<Item = String>) -> String {
 
 /// What the environment runs, as its cluster last said.
 /// The environment's scale as facts, a label over each value: per process,
-/// its size, how many copies, and what it does when idle; a note when it
+/// its size, how many instances, and what it does when idle; a note when it
 /// was changed here since the last deployment.
 fn scale_facts(environment: &EnvironmentSummary) -> Vec<Element> {
 	use leptoskit_cloud::size::Sleep;
@@ -703,20 +701,7 @@ fn scale_facts(environment: &EnvironmentSummary) -> Vec<Element> {
 	};
 	let mut lines: Vec<Element> = processes
 		.map(|(name, process)| {
-			let copies = |count: u32| {
-				if count == 1 {
-					"1 copy".to_owned()
-				} else {
-					format!("{count} copies")
-				}
-			};
-			let replicas = if process.min == 0 {
-				format!("up to {}", copies(process.max))
-			} else if process.min == process.max {
-				copies(process.max)
-			} else {
-				format!("{}–{} copies", process.min, process.max)
-			};
+			let replicas = super::project::instances(process.min, process.max);
 			let idle = match process.sleep {
 				Sleep::Never => "Stays on",
 				Sleep::WhenIdle => "Sleeps",
@@ -739,7 +724,7 @@ fn scale_facts(environment: &EnvironmentSummary) -> Vec<Element> {
 							.class(style::CODE)
 							.class("text-[15px]"),
 						))
-						.child(fact("Copies", Text(replicas).class(style::BODY)))
+						.child(fact("Instances", Text(replicas).class(style::BODY)))
 						.child(fact("When idle", Text(idle).class(style::BODY))),
 				)
 		})

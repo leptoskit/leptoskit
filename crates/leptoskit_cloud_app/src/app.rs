@@ -136,9 +136,35 @@ pub fn shown_title(console: &Console, route: &Route) -> String {
 	};
 
 	if missing {
-		"Page not found · LeptosKit Cloud".to_owned()
-	} else {
-		page_title(route)
+		return "Page not found · LeptosKit Cloud".to_owned();
+	}
+
+	// Signed out, the invite page is the sign-in sheet, and says so.
+	if matches!(route, Route::Invitations(_))
+		&& matches!(console.who(), crate::console::Who::SignedOut)
+	{
+		return "Sign in · LeptosKit Cloud".to_owned();
+	}
+
+	// An organisation's pages name it as the page does: by its name.
+	let named = crate::shell::organization_slug(route).and_then(|slug| match console.me() {
+		Load::Ready(me) => me
+			.organizations
+			.iter()
+			.find(|organization| organization.slug == slug)
+			.map(|organization| (slug.to_owned(), organization.name.clone())),
+		_ => None,
+	});
+	let title = page_title(route);
+	match named {
+		Some((slug, name)) if matches!(
+			route,
+			Route::Org(_) | Route::OrgNew(_) | Route::OrgBilling(_) | Route::OrgSettings(_)
+		) =>
+		{
+			title.replacen(&format!(" · {slug} · "), &format!(" · {name} · "), 1)
+		}
+		_ => title,
 	}
 }
 

@@ -32,22 +32,20 @@ impl GetStarted {
 		} else {
 			style::STEP_TITLE
 		};
-		// `lk` is code, so it ends the sentence in the mono face rather
-		// than sitting in the hand, where it would read "Ik".
+		// `lk` is code, so it's in the mono face rather than the hand, where
+		// it would read "Ik". The way to install it is its own line, so it
+		// never hangs off the sentence's end.
 		let tool = View()
-			.class("flex-row flex-wrap items-center gap-x-1.5")
-			.child(
-				Text("Both steps use leptoskit's command line,")
-					.class(style::SECONDARY)
-					.class("min-w-0 shrink"),
-			)
-			.child(Text("lk").class(style::CODE))
-			.child(View().class("w-1.5").aria_hidden(true))
+			.class("flex-col gap-1 items-start")
+			.child(super::prose(
+				"Both steps use `lk`, leptoskit's command line.",
+				style::SECONDARY,
+			))
 			.child(link("Install it ↗", crate::INSTALL_URL).class("-my-2.5"));
 		let make = View()
 			.class("flex-col gap-2 w-full")
 			.test_id("get-started-make")
-			.child(Heading(self.level, "Make an app").class(title))
+			.child(step_title(self.level, 1, "Make an app", title))
 			.child(Text("Skip this if you have one.").class(style::SECONDARY))
 			.child(
 				CommandBlock {
@@ -58,7 +56,7 @@ impl GetStarted {
 		let launch = View()
 			.class("flex-col gap-2 w-full")
 			.test_id("get-started-launch")
-			.child(Heading(self.level, "Launch it").class(title))
+			.child(step_title(self.level, 2, "Launch it", title))
 			.child(
 				Text("In the app's folder, connect your terminal (once), then launch:")
 					.class(style::SECONDARY),
@@ -89,4 +87,18 @@ impl GetStarted {
 			.child(make)
 			.child(launch)
 	}
+}
+
+/// A step's number in its ring and its title, as one heading row: the
+/// number is seen, and the heading heard.
+fn step_title(level: u8, number: u8, title: &str, class: &'static str) -> Element {
+	View()
+		.class("flex-row items-center gap-2.5")
+		.child(
+			View()
+				.class(style::STEP_NUMBER)
+				.aria_hidden(true)
+				.child(Text(number.to_string()).class(style::STEP_FIGURE)),
+		)
+		.child(Heading(level, title).class(class))
 }

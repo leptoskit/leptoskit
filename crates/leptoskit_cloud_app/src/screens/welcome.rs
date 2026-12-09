@@ -21,7 +21,6 @@ use crate::console::Who;
 use crate::console::first_organization;
 use crate::console::looks_new;
 use crate::data::PlanTerms;
-use crate::data::plan_name;
 use crate::routes::Navigation;
 use crate::style;
 
@@ -34,10 +33,8 @@ pub struct WelcomeSheet {
 	pub organization: String,
 	/// Where the console is, such as `cloud.leptoskit.dev`.
 	pub host: String,
-	/// The plan's name and, once `billing::plans` exists, what it includes.
+	/// The plan's terms.
 	pub plan: PlanTerms,
-	/// The plan's slug, for its name until then.
-	pub plan_slug: String,
 }
 
 /// `/welcome`.
@@ -98,31 +95,19 @@ pub fn page(navigation: &Navigation) -> Element {
 		&WelcomeSheet {
 			name: organization.name.clone(),
 			host: console.host(),
-			plan: crate::data::plan_terms(console.billing.plans.data().as_ref(), &organization.plan),
-			plan_slug: organization.plan.clone(),
+			plan: crate::data::plan_terms(
+				console.billing.plans.data().as_ref(),
+				&organization.plan,
+				console
+					.billing
+					.subscription
+					.data()
+					.and_then(|subscription| subscription.grant)
+					.as_ref(),
+			),
 			organization: organization.slug,
 		},
 	)
-}
-
-/// The plan's sentence: what it includes when the console knows, and always
-/// that nothing charges until a paid plan is chosen.
-#[must_use]
-pub fn plan_sentence(plan: &PlanTerms, slug: &str) -> String {
-	match plan {
-		PlanTerms::Known { name, includes } => {
-			format!(
-				"You're on {name}: {includes}. Nothing here charges you until you choose a paid \
-				 plan."
-			)
-		}
-		PlanTerms::NotAvailable => {
-			format!(
-				"You're on {}. Nothing here charges you until you choose a paid plan.",
-				plan_name(slug)
-			)
-		}
-	}
 }
 
 /// The welcome sheet.
@@ -136,21 +121,20 @@ pub fn view(console: &Console, state: &WelcomeSheet) -> Element {
 			// The heading says what the page is for; the greeting is the line
 			// under it.
 			.child(Heading(1, "Ship your first app").class(style::DISPLAY))
-			.child(Text(format!("Hello, {}.", state.name)).class(style::BODY))
-			.child(
-				View()
-					.class("flex-row flex-wrap items-center gap-x-1.5")
-					.child(Text("Your projects live at").class(style::SECONDARY).class("min-w-0 shrink"))
-					.child(Text(format!("{}/{org}", state.host)).class(style::CODE))
-					// The address is the username the account was given;
-					// it can be changed before anything depends on it.
-					.child(focus_ring(
-						console.focus,
-						"welcome-username",
-						link_button(Kind::Quiet, "Change your username →", "/account"),
-					)),
-			)
-			.child(Text(plan_sentence(&state.plan, &state.plan_slug)).class(style::SECONDARY)),
+			.child(crate::components::prose(
+				&format!("Hello, {}. Your projects live at `{}/{org}`.", state.name, state.host),
+				style::BODY,
+			))
+			// The address is the username the account was given; it can be
+			// changed before anything depends on it.
+			.child(focus_ring(
+				console.focus,
+				"welcome-username",
+				link_button(Kind::Quiet, "Change your username →", "/account"),
+			)),
+		// The plan in its own well, so the greeting and what the plan
+		// includes read as two things.
+		crate::components::plan_terms(&state.plan),
 		// On a phone the steps are long: the main action comes before them,
 		// on the first screen, rather than after.
 		to_projects(console, org, "welcome-projects-first").class("w-full sm:hidden"),
@@ -161,12 +145,16 @@ pub fn view(console: &Console, state: &WelcomeSheet) -> Element {
 			host: state.host.clone(),
 			organization: None,
 			level: 2,
-			explain_launch: false,
+			explain_launch: true,
 		}
 		.build(console.copied),
 		// Launched projects appear there; so does the way to make one
-		// without the terminal.
+		// without the terminal. On a phone the main action came first, so
+		// the foot has a quiet way on for someone who ran the steps.
 		to_projects(console, org, "welcome-projects").class("w-full hidden sm:flex"),
+		View()
+			.class("flex-row sm:hidden")
+			.child(crate::components::link("Go to your projects →", format!("/{org}"))),
 	])
 	.test_id("welcome")
 }
@@ -188,24 +176,47 @@ fn to_projects(console: &Console, org: &str, id: &str) -> Element {
 
 #[cfg(test)]
 mod tests {
-	use super::*;
+	use leptoskit_cloud::billing::GrantedPlan;
+	use leptoskit_cloud::billing::PlanList;
+
+	use crate::data::plan_terms;
 
 	#[test]
 	fn the_plan_is_named_without_terms_the_cloud_has_not_given() {
-		assert_eq!(
-			plan_sentence(&PlanTerms::NotAvailable, "hobby"),
-			"You're on Hobby. Nothing here charges you until you choose a paid plan."
-		);
-		assert_eq!(
-			plan_sentence(
-				&PlanTerms::Known {
-					name: "Hobby".to_owned(),
-					includes: "free, one project".to_owned(),
-				},
-				"hobby"
-			),
-			"You're on Hobby: free, one project. Nothing here charges you until you choose a \
-			 paid plan."
-		);
+		let terms = plan_terms(None, "hobby", None);
+		assert_eq!(terms.lead, "You're on Hobby.");
+		assert_eq!(terms.included, None);
+		assert!(terms.unpaid);
+	}
+
+	#[test]
+	fn a_trial_says_when_it_ends_and_what_comes_after() {
+		let plans: PlanList = serde_json::from_value(serde_json::json!({
+			"currency": "usd",
+			"plans": [
+				{"id": "hobby", "name": "Hobby", "monthly": 0, "included_usage": 500,
+				 "allowances": [], "spend_cap": null,
+				 "limits": {"organizations": null, "projects": null, "custom_domains": null}},
+				{"id": "pro", "name": "Pro", "monthly": 2000, "included_usage": 2000,
+				 "allowances": [], "spend_cap": null,
+				 "limits": {"organizations": null, "projects": null, "custom_domains": null}}
+			],
+			"prices": []
+		}))
+		.unwrap_or_else(|error| panic!("plans: {error}"));
+		let hobby = plan_terms(Some(&plans), "hobby", None);
+		assert_eq!(hobby.included.as_deref(), Some("$5.00"));
+		let grant = GrantedPlan {
+			plan: "pro".to_owned(),
+			expires_at: None,
+			trial: true,
+			unbilled: true,
+		};
+		let trial = plan_terms(Some(&plans), "pro", Some(&grant));
+		assert_eq!(trial.lead, "You're on a Pro trial, then Hobby.");
+		assert!(trial.unpaid);
+		let pro = plan_terms(Some(&plans), "pro", None);
+		assert_eq!(pro.lead, "You're on Pro.");
+		assert!(!pro.unpaid);
 	}
 }

@@ -399,10 +399,10 @@ fn empty_form(
 			form.slug_problem
 				.as_deref()
 				.filter(|_| form.slug_refused || new.slug.get().is_some() || new.tried.get()),
-			View()
-				.class("flex-row flex-wrap items-center gap-x-2")
-				.child(Text("Its address in the console and on the command line:").class(style::MUTED).class("min-w-0 shrink"))
-				.child(Text(address).class(style::CODE).class("text-[var(--cloud-ink-2)]")),
+			crate::components::prose(
+				&format!("Its address in the console and on the command line: `{address}`"),
+				style::MUTED,
+			),
 		))
 		.children(form.problem.as_ref().map(|text| problem(text.clone())))
 		.child(focus_ring(

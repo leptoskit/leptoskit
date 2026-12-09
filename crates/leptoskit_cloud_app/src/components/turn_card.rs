@@ -172,7 +172,6 @@ pub fn mint_tab(drawer: &str, source: &str) -> Element {
 	Pressable(format!("Workings: {source}"))
 		.class(style::MINT_TAB)
 		.test_id(format!("workings-tab:{drawer}"))
-		.aria_expanded(false)
 		.child(
 			View()
 				.class(style::MINT_TAB_FACE)
@@ -299,7 +298,6 @@ impl TurnCard {
 		let focus_id = self.id.clone();
 		let back = Pressable(format!("Turn back: {}", self.title))
 			.class(style::MINT_TAB)
-			.aria_expanded(true)
 			.test_id(format!("turn-back:{}", self.id))
 			.on_press(move || turned.turn(&id))
 			.on(NativeEventSlot::Focus, move |_| {
@@ -386,14 +384,19 @@ fn command_row(command: &str, turned: Turned, card: &str) -> Element {
 		.child(
 			View()
 				.class(style::UNDERSIDE_COMMAND_LINE)
-				.child(super::command_block::prompt(
-					"self-start text-[var(--cloud-on-underside-2)]",
-				))
-				.child(super::command_block::words_in(
-					command,
-					"text-[var(--cloud-on-underside)]",
-					"text-[var(--cloud-on-underside-2)]",
-				))
+				.test_id("underside-command")
+				.child(
+					View()
+						.class(style::COMMAND_WORDS)
+						.child(super::command_block::prompt(
+							"self-start text-[var(--cloud-on-underside-2)]",
+						))
+						.child(super::command_block::words_in(
+							command,
+							"text-[var(--cloud-on-underside)]",
+							"text-[var(--cloud-on-underside-2)]",
+						)),
+				)
 				.children(copy.into_iter().flatten()),
 		)
 }
@@ -410,7 +413,8 @@ pub fn fact_code(label: &str, value: &str) -> Element {
 }
 
 /// A label in a fixed column, so every value on a back starts at one edge,
-/// and the value, which wraps within its own column.
+/// the edge the Scale card's values start at on a phone, and the value,
+/// which wraps within its own column.
 /// `drop` lowers the label so it sits on the value's first baseline, which
 /// is lower beside words at 15px than beside code at 13px.
 fn fact_row(label: &str, drop: &'static str, value: Element) -> Element {
@@ -419,7 +423,7 @@ fn fact_row(label: &str, drop: &'static str, value: Element) -> Element {
 		.child(
 			Text(label.to_owned())
 				.class(style::UNDERSIDE_LABEL)
-				.class("w-28 shrink-0")
+				.class("w-24 shrink-0")
 				.class(drop),
 		)
 		.child(value.class("flex-1 min-w-0"))

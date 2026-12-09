@@ -154,39 +154,65 @@ fn say_if_still(before: Option<web_sys::Element>) {
 	let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(check.unchecked_ref(), 250);
 }
 
-/// Says `words` once, through an alert the console keeps outside the page
-/// it draws, emptied first so the same words are said again.
+#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
+const ANNOUNCER: &str = "cloud-announcer";
+
+/// Puts the alert that [`again`] speaks through on the page, empty, as the
+/// page starts: a screen reader may not hear a live region that's added
+/// at the moment it speaks. It sits outside the page the console draws, so
+/// no redraw touches it.
+#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
+pub fn prepare_announcer() {
+	let Some(document) = web_sys::window().and_then(|window| window.document()) else {
+		return;
+	};
+	let _ = announcer(&document);
+}
+
+/// The alert, made if it isn't there yet.
+#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
+fn announcer(document: &web_sys::Document) -> Option<web_sys::Element> {
+	if let Some(region) = document.get_element_by_id(ANNOUNCER) {
+		return Some(region);
+	}
+	let region = document.create_element("div").ok()?;
+	let _ = region.set_attribute("id", ANNOUNCER);
+	let _ = region.set_attribute("role", "alert");
+	let _ = region.set_attribute(
+		"style",
+		"position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);\
+		 white-space:nowrap",
+	);
+	document.body()?.append_child(&region).ok()?;
+	Some(region)
+}
+
+/// Says `words` once, through the alert, emptied first so the same words
+/// are said again, and emptied after, so reading the page through later
+/// doesn't come on a stale line.
 #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
 fn announce(document: &web_sys::Document, words: &str) {
 	use wasm_bindgen::JsCast as _;
 
-	const ID: &str = "cloud-announcer";
-	let region = match document.get_element_by_id(ID) {
-		Some(region) => region,
-		None => {
-			let Ok(region) = document.create_element("div") else {
-				return;
-			};
-			let _ = region.set_attribute("id", ID);
-			let _ = region.set_attribute("role", "alert");
-			let _ = region.set_attribute(
-				"style",
-				"position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);\
-				 white-space:nowrap",
-			);
-			if let Some(body) = document.body() {
-				let _ = body.append_child(&region);
-			}
-			region
-		}
+	let Some(region) = announcer(document) else {
+		return;
 	};
 	region.set_text_content(None);
+	let Some(window) = web_sys::window() else {
+		return;
+	};
 	let words = words.to_owned();
 	let speak = wasm_bindgen::closure::Closure::once_into_js(move || {
 		region.set_text_content(Some(&words));
+		let quiet = wasm_bindgen::closure::Closure::once_into_js(move || {
+			if region.text_content().as_deref() == Some(words.as_str()) {
+				region.set_text_content(None);
+			}
+		});
+		if let Some(window) = web_sys::window() {
+			let _ = window
+				.set_timeout_with_callback_and_timeout_and_arguments_0(quiet.unchecked_ref(), 5_000);
+		}
 	});
-	if let Some(window) = web_sys::window() {
-		let _ = window
-			.set_timeout_with_callback_and_timeout_and_arguments_0(speak.unchecked_ref(), 60);
-	}
+	let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(speak.unchecked_ref(), 60);
 }

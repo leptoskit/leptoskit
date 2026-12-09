@@ -66,4 +66,6 @@ pub fn hydrate() {
 	if let Some((owner, _, console)) = state.get() {
 		owner.with(|| app::start_live(console));
 	}
+
+	focus::prepare_announcer();
 }

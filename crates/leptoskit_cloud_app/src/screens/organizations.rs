@@ -148,7 +148,7 @@ pub fn view(console: &Console, navigation: &Navigation, page: &OrganizationsPage
 				console.focus,
 				"organizations-create",
 				crate::components::raised(
-					plain_button(Kind::Primary, "Create an organisation", None, move || {
+					plain_button(Kind::Primary, "New organisation", None, move || {
 						new.create.reset();
 						new.open.set(true);
 						console.field_focus.request();

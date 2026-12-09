@@ -181,7 +181,7 @@ pub fn view(console: &Console, _navigation: &Navigation, page: &ProjectPage) -> 
 					.class("flex-col gap-4 pt-2")
 					// An eyebrow, not a heading: the cards' own titles are the
 					// page's second level.
-					.child(Text("ENVIRONMENTS").class(style::GROUP_LABEL).aria_hidden(true))
+					.child(Text("Environments").class(style::GROUP_LABEL).aria_hidden(true))
 					.child(
 						View()
 							.class("grid grid-cols-1 xl:grid-cols-2 gap-4")
@@ -295,7 +295,7 @@ pub fn purpose(kind: EnvironmentKind) -> &'static str {
 	match kind {
 		EnvironmentKind::Production => "What people use.",
 		EnvironmentKind::Staging => "For trying things before production.",
-		EnvironmentKind::Preview => "A short-lived copy, such as one for a pull request.",
+		EnvironmentKind::Preview => "A short-lived environment, such as one for a pull request.",
 	}
 }
 
@@ -303,6 +303,9 @@ pub fn purpose(kind: EnvironmentKind) -> &'static str {
 /// the console changed it since the last release's `leptoskit.toml`.
 pub(crate) fn scale_lines(environment: &EnvironmentSummary) -> Vec<Element> {
 	let scale = &environment.scale;
+	// Processes are named only when there are several, as the
+	// environment's own page names them.
+	let several = !scale.services.is_empty();
 	let mut lines: Vec<Element> = std::iter::once(("app", &scale.app))
 		.chain(
 			scale
@@ -310,7 +313,7 @@ pub(crate) fn scale_lines(environment: &EnvironmentSummary) -> Vec<Element> {
 				.iter()
 				.map(|(name, scale)| (name.as_str(), scale)),
 		)
-		.map(|(name, scale)| scale_line(name, scale))
+		.map(|(name, scale)| scale_line(several.then_some(name), scale))
 		.collect();
 
 	if environment.scale_differs {
@@ -366,20 +369,20 @@ pub(crate) fn facts_row(facts: Vec<Element>) -> Element {
 }
 
 /// One process's scale as a row of facts that wrap between facts, never
-/// inside one: its name and size in mono, then copies and sleep in words,
-/// as `scale_words` writes them.
-fn scale_line(name: &str, scale: &ProcessScale) -> Element {
+/// inside one: its name, when there are several, and size in mono, then
+/// instances and sleep in words, as `scale_words` writes them.
+fn scale_line(name: Option<&str>, scale: &ProcessScale) -> Element {
 	let words = scale_words(scale);
 	let facts = words
 		.split(" · ")
 		.enumerate()
 		.map(|(index, fact)| {
 			// The size is the cloud's own name for it, after the process's;
-			// copies and sleep are plain words.
+			// instances and sleep are plain words.
 			if index == 0 {
 				View()
 					.class("flex-row items-center gap-x-2")
-					.child(Text(format!("{name}:")).class(style::CODE))
+					.children(name.map(|name| Text(format!("{name}:")).class(style::CODE)))
 					.child(
 						Text(fact.to_owned())
 							.class(style::CODE)
@@ -394,23 +397,31 @@ fn scale_line(name: &str, scale: &ProcessScale) -> Element {
 	facts_row(facts)
 }
 
-/// A process's scale in words: `s, 256 MiB · 1–3 copies · always on`.
+/// How many instances of a process run, from `min` to `max`: "up to 3
+/// instances", "1 instance", "1–3 instances". Not "copies": a preview is a
+/// copy of an app, and every command has a Copy.
 #[must_use]
-pub fn scale_words(scale: &ProcessScale) -> String {
-	let copies = |count: u32| {
+pub fn instances(min: u32, max: u32) -> String {
+	let count = |count: u32| {
 		if count == 1 {
-			"1 copy".to_owned()
+			"1 instance".to_owned()
 		} else {
-			format!("{count} copies")
+			format!("{count} instances")
 		}
 	};
-	let replicas = if scale.min == 0 {
-		format!("up to {}", copies(scale.max))
-	} else if scale.min == scale.max {
-		copies(scale.max)
+	if min == 0 {
+		format!("up to {}", count(max))
+	} else if min == max {
+		count(max)
 	} else {
-		format!("{}–{} copies", scale.min, scale.max)
-	};
+		format!("{min}–{max} instances")
+	}
+}
+
+/// A process's scale in words: `s, 256 MiB · 1–3 instances · always on`.
+#[must_use]
+pub fn scale_words(scale: &ProcessScale) -> String {
+	let replicas = instances(scale.min, scale.max);
 	let sleep = match scale.sleep {
 		Sleep::Never => "always on",
 		Sleep::WhenIdle => "sleeps when idle",

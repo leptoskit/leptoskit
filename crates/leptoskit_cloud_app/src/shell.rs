@@ -403,21 +403,18 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 				link,
 			];
 
-			if let Some((_, _, env)) = environment_in(&chrome.route) {
-				// The page itself on the environment's overview; one of its
-				// pages, such as Users, below it. A phone has the
-				// environments' row under the heading, which names it
-				// already, so the top bar leaves it out.
-				let on_overview = matches!(chrome.route, Route::OrgProjectEnv(_));
+			// On one of an environment's pages, such as Users, the way back
+			// to its overview. The overview itself has the environment as
+			// its heading and in its switcher already, so the bar leaves it
+			// out, as a phone's does everywhere.
+			if let Some((_, _, env)) = environment_in(&chrome.route)
+				&& !matches!(chrome.route, Route::OrgProjectEnv(_))
+			{
 				crumbs.push(
 					Pressable(format!("{env}: overview"))
 						.href(format!("/{org}/{project}/{env}"))
 						.class("min-h-11 hidden sm:flex flex-row items-center cursor-pointer shrink-0 active:opacity-70")
-						.aria_current(if on_overview {
-							Current::Page
-						} else {
-							Current::Location
-						})
+						.aria_current(Current::Location)
 						.child(env_pill(&Environment::named(env))),
 				);
 			}
@@ -474,9 +471,9 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 				.class("hidden sm:flex")
 				.child(crate::components::link("Docs ↗", crate::DOCS_URL)),
 		)
-		// Below 768px the tab bar's Account is the account, and the account page
-		// has the appearance switch, so the bar keeps its room for the trail.
-		.child(View().class("hidden md:flex").child(theme_toggle(console)))
+		// The appearance at every width: a phone's bar has room for it
+		// beside its one crumb, so it's never a scroll away.
+		.child(theme_toggle(console))
 		.child(
 			View()
 				.class("hidden md:flex")
@@ -595,44 +592,57 @@ fn rail(console: &Console, chrome: &Chrome) -> Element {
 			&format!("/{}/new", organization.slug),
 			matches!(&chrome.route, Route::OrgNew(route) if route.org == organization.slug),
 		))
-		.child(rail_group("Organisation"))
-		.child(rail_item(
-			console.focus,
-			"rail-billing",
-			"Billing",
-			"Billing",
-			ICON_BILLING,
-			&format!("/{}/settings/billing", organization.slug),
-			matches!(&chrome.route, Route::OrgBilling(route) if route.org == organization.slug),
-		))
-		.child(rail_item(
-			console.focus,
-			"rail-organization",
-			// As the phone's tab names it: starting with the word shown.
-			&format!("Settings for {}", organization.name),
-			"Settings",
-			ICON_PEOPLE,
-			&format!("/{}/settings/organization", organization.slug),
-			matches!(&chrome.route, Route::OrgSettings(route) if route.org == organization.slug),
+		.child(rail_group(
+			"Organisation",
+			vec![
+				rail_item(
+					console.focus,
+					"rail-billing",
+					"Billing",
+					"Billing",
+					ICON_BILLING,
+					&format!("/{}/settings/billing", organization.slug),
+					matches!(&chrome.route, Route::OrgBilling(route) if route.org == organization.slug),
+				),
+				rail_item(
+					console.focus,
+					"rail-organization",
+					// As the phone's tab names it: starting with the word shown.
+					&format!("Settings for {}", organization.name),
+					"Settings",
+					ICON_PEOPLE,
+					&format!("/{}/settings/organization", organization.slug),
+					matches!(&chrome.route, Route::OrgSettings(route) if route.org == organization.slug),
+				),
+			],
 		))
 		.children(
 			operator
 				.into_iter()
-				.flat_map(|operator| [rail_group("This cloud"), operator]),
+				.map(|operator| rail_group("This cloud", vec![operator])),
 		)
 }
 
-/// A group's name in the rail, under a rule.
-fn rail_group(name: &str) -> Element {
+/// A group of the rail's entries under its name, in capitals under a rule.
+/// A screen reader hears the group by its name, as the rule and the
+/// capitals show it.
+fn rail_group(name: &str, items: Vec<Element>) -> Element {
 	View()
-		.class("flex-col gap-2 pt-3")
-		.aria_hidden(true)
-		.child(View().class(style::RULE_ACROSS))
+		.class("flex-col gap-1")
+		.role(Role::Group)
+		.accessibility_label(name)
 		.child(
 			View()
-				.class("px-3 pt-1")
-				.child(Text(name.to_uppercase()).class(style::GROUP_LABEL)),
+				.class("flex-col gap-2 pt-3")
+				.aria_hidden(true)
+				.child(View().class(style::RULE_ACROSS))
+				.child(
+					View()
+						.class("px-3 pt-1")
+						.child(Text(name.to_owned()).class(style::GROUP_LABEL)),
+				),
 		)
+		.children(items)
 }
 
 /// Whether the person runs the cloud, so the console offers the operator
@@ -908,8 +918,24 @@ fn tab(label: &str, name: &str, path: &str, href: &str, current: Option<Current>
 /// A crumb's words, with a faint line under them at rest when they lead
 /// somewhere else, as a link's do; none under the page you're on.
 fn crumb_words(words: Element, current: bool) -> Element {
-	View()
+	let words = View()
 		.class("min-w-0 flex-col gap-0.5")
 		.child(words)
-		.children((!current).then(|| View().class(style::CRUMB_LINE).aria_hidden(true)))
+		.children((!current).then(|| View().class(style::CRUMB_LINE).aria_hidden(true)));
+
+	if current {
+		return words;
+	}
+
+	// A phone shows one crumb, the page above: its back arrow says it's
+	// the way up, not the page's title.
+	View()
+		.class("min-w-0 flex-row items-center gap-1")
+		.child(
+			View()
+				.class("flex sm:hidden shrink-0 text-[var(--cloud-ink-2)]")
+				.aria_hidden(true)
+				.child(crate::components::glyph(crate::components::ICON_BACK)),
+		)
+		.child(words)
 }

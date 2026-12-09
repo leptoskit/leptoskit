@@ -47,7 +47,7 @@ pub enum ProjectsPage {
 		organization: OrganizationSummary,
 		/// Its projects.
 		projects: Load<Vec<ProjectSummary>>,
-		/// What its plan includes, once `billing::plans` exists.
+		/// Its plan's terms.
 		plan: PlanTerms,
 	},
 }
@@ -69,6 +69,7 @@ impl ProjectsPage {
 						plan: crate::data::plan_terms(
 							console.billing.plans.data().as_ref(),
 							&organization.plan,
+							None,
 						),
 						organization: organization.clone(),
 						projects: Load::of(&console.projects, rpc_problem),
@@ -258,9 +259,7 @@ fn empty(console: &Console, organization: &OrganizationSummary, plan: &PlanTerms
 			),
 	];
 
-	if let PlanTerms::Known { name, includes } = plan {
-		lines.push(Text(format!("{name}: {includes}.")).class(style::MUTED));
-	}
+	lines.push(crate::components::plan_terms(plan));
 
 	View()
 		.class("flex-col items-start w-full max-w-xl")

@@ -291,9 +291,7 @@ pub fn view(console: &Console, page: &BillingPage) -> Element {
 /// A billing card's heading: a small label over the card's headline, such
 /// as the plan's name. It's heard as `words`, not spelled out.
 fn eyebrow(words: &str) -> Element {
-	Heading(2, words.to_uppercase())
-		.class(style::GROUP_LABEL)
-		.accessibility_label(words)
+	Heading(2, words).class(style::GROUP_LABEL)
 }
 
 /// The plan card's heading.
@@ -347,27 +345,15 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 	if let Some((Some(currency), offered)) = &offered
 		&& offered.included_usage > 0
 	{
-		lines.push(
-			View()
-				.class("flex-row flex-wrap items-end gap-x-1.5")
-				.child(
-					Text(money(currency, offered.included_usage))
-						.class(style::MONO)
-						.class("text-[15px] text-[var(--cloud-ink)]"),
-				)
-				.child(Text("of usage included each month").class(style::SECONDARY)),
-		);
+		lines.push(crate::components::amount_line(
+			&money(currency, offered.included_usage),
+			"of usage included each month",
+		));
 
-		// What a free plan does once that's used, as the server refuses
-		// it, so no one ships into it unaware.
+		// What a free plan does once that's used, as the first-run pages
+		// say it too.
 		if offered.monthly == Some(0) && subscription.grant.is_none() {
-			lines.push(
-				Text(
-					"Once it's used up, nothing new deploys and running environments sleep until \
-					 next month or a paid plan. Data and domains are kept.",
-				)
-				.class(style::SECONDARY),
-			);
+			lines.push(Text(crate::data::USED_UP).class(style::SECONDARY));
 		}
 	}
 
@@ -630,7 +616,7 @@ fn granted(grant: &GrantedPlan, pays: bool) -> Element {
 		.role(Role::Group)
 		.accessibility_label("Granted plan")
 		.test_id("billing-grant")
-		.child(Text("GRANTED").class(style::GROUP_LABEL).aria_hidden(true))
+		.child(Text("Granted").class(style::GROUP_LABEL).aria_hidden(true))
 		.child(
 			View()
 				.class("flex-row flex-wrap items-center gap-3")

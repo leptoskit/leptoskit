@@ -120,7 +120,7 @@ const fn own_look(part: Part) -> Option<&'static str> {
 		// so the page heading is never squeezed into a column, and a
 		// section's title over its body, in the page's one column.
 		Part::Sidebar => "md:w-full",
-		Part::SectionHeader => "md:w-full",
+		Part::SectionHeader => "md:w-full gap-3",
 		// The sections as the environment page's tabs: words on a hairline,
 		// the current one over an ink bar.
 		Part::Navigation => "flex-wrap md:flex-row gap-x-1 border-b border-[var(--cloud-line)]",
@@ -331,10 +331,10 @@ fn username(console: &Console) -> Element {
 }
 
 /// The other pages about the person: their organisations, the operator's
-/// screen for the cloud's operators, and the docs, with the appearance
-/// switch. Below 768px there's no rail and the top bar is only the trail,
-/// and the tab bar's Account leads here, so they're listed after the account;
-/// wider, the rail and the bar have them.
+/// screen for the cloud's operators, and the docs. Below 768px there's no
+/// rail and the top bar is only the trail and the appearance, and the tab
+/// bar's Account leads here, so they're listed after the account; wider,
+/// the rail and the bar have them.
 fn elsewhere(console: &Console) -> Element {
 	let operator = matches!(console.me(), Load::Ready(me) if me.operator);
 
@@ -343,7 +343,7 @@ fn elsewhere(console: &Console) -> Element {
 		.role(Role::Navigation)
 		.accessibility_label("Organisations and help")
 		.child(
-			Text("MORE")
+			Text("More")
 				.class(crate::style::GROUP_LABEL)
 				.aria_hidden(true),
 		)
@@ -354,7 +354,6 @@ fn elsewhere(console: &Console) -> Element {
 				.children(operator.then(|| link("Operator →", "/operator")))
 				.child(link("Docs ↗", crate::DOCS_URL)),
 		)
-		.child(crate::components::theme_switch(console))
 }
 
 /// After signing out: a fresh page in the browser, so nothing one account

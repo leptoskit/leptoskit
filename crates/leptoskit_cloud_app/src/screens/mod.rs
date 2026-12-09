@@ -387,7 +387,7 @@ pub(crate) fn terminal_card(
 										)),
 								)
 								.child(
-									Text("CAN'T BE UNDONE")
+									Text("Can't be undone")
 										.class(style::GROUP_LABEL_DANGER)
 										.aria_hidden(true),
 								),
@@ -453,7 +453,7 @@ impl TerminalRow {
 
 /// How to change an environment's scale, within the limits of the plan
 /// `organization` is on: the example never asks for more than the plan
-/// allows. On a plan that allows one size and one copy there's nothing to
+/// allows. On a plan that allows one size and one instance there's nothing to
 /// change, so the row says what the plan runs and leads to Billing.
 /// `command` scopes the example; `whose` is whose scale it is, "its" or
 /// "an environment's".
@@ -499,7 +499,7 @@ pub(crate) fn scale_row(
 	if largest == Size::Xs && most <= 1 {
 		return TerminalRow {
 			what: format!(
-				"The {} plan runs one xs copy{}. A paid plan runs larger and more.",
+				"The {} plan runs one `xs` instance{}. A paid plan runs larger and more.",
 				plan.name,
 				if limits.require_sleep {
 					" that sleeps when idle"

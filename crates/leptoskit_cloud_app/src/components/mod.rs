@@ -348,33 +348,112 @@ pub fn plain_button(
 	button.child(Text(text))
 }
 
-/// Words over the coral pen line, as links and quiet buttons draw them.
-/// A sentence in `class` with its code, written between backticks, in the
-/// mono face: leptoskit's text runs have no face of their own, so each part
-/// is its own text, in a row that wraps. Write the sentence so no stop or
-/// comma follows a piece of code, which would stand apart from it.
+/// A sentence in `class` with its code, written between backticks, on the
+/// sunken chip in the mono face: leptoskit's text runs have no face of
+/// their own, so each part is its own text, in a row that wraps between
+/// parts and sets them on one baseline (`style::document_css`). A stop or
+/// comma right after a piece of code stays with it. A screen reader hears
+/// the whole sentence once, rather than each part as its own line.
 pub(crate) fn prose(text: &str, class: &'static str) -> Element {
 	if !text.contains('`') {
 		return Text(text.to_owned()).class(class);
 	}
 
+	let mut parts: Vec<Element> = Vec::new();
+	let mut code: Option<String> = None;
+	for (index, part) in text.split('`').enumerate() {
+		if index % 2 == 1 {
+			if let Some(code) = code.take() {
+				parts.push(chip(&code, None, class));
+			}
+			code = Some(part.to_owned());
+			continue;
+		}
+		let mut words = part.trim_end();
+		if let Some(before) = code.take() {
+			let glued = words
+				.find(|character: char| !".,;:!?)".contains(character))
+				.unwrap_or(words.len());
+			parts.push(chip(&before, Some(&words[..glued]).filter(|glued| !glued.is_empty()), class));
+			words = &words[glued..];
+		}
+		let words = words.trim();
+		if !words.is_empty() {
+			parts.push(Text(words.to_owned()).class(class).class("min-w-0 shrink").aria_hidden(true));
+		}
+	}
+	if let Some(code) = code {
+		parts.push(chip(&code, None, class));
+	}
+
 	View()
-		.class("flex-row flex-wrap items-center gap-x-1.5")
-		.children(
-			text.split('`')
-				.enumerate()
-				.map(|(index, part)| (index % 2 == 1, part.trim()))
-				.filter(|(_, part)| !part.is_empty())
-				.map(|(code, part)| {
-					if code {
-						Text(part.to_owned()).class(style::CODE)
-					} else {
-						Text(part.to_owned()).class(class).class("min-w-0 shrink")
-					}
-				}),
+		.class("flex-row flex-wrap gap-x-1")
+		.test_id("prose")
+		.child(Text(text.replace('`', "")).test_id("said"))
+		.children(parts)
+}
+
+/// A piece of code in [`prose`], and the stop or comma after it.
+fn chip(code: &str, glued: Option<&str>, class: &'static str) -> Element {
+	let chip = Text(code.to_owned()).class(style::CODE_CHIP);
+	match glued {
+		None => chip.aria_hidden(true),
+		Some(glued) => View()
+			.class("flex-row")
+			.aria_hidden(true)
+			.child(chip)
+			.child(Text(glued.to_owned()).class(class)),
+	}
+}
+
+/// A figure and what it is, such as "`$5.00` of usage included each
+/// month": the figure in the mono face, as Billing sets money, on one
+/// baseline with its words, and heard as one line.
+pub(crate) fn amount_line(amount: &str, words: &str) -> Element {
+	View()
+		.class("flex-row flex-wrap gap-x-1.5")
+		.test_id("prose")
+		.child(Text(format!("{amount} {words}")).test_id("said"))
+		.child(
+			Text(amount.to_owned())
+				.class(style::MONO)
+				.class("text-[15px] text-[var(--cloud-ink)]")
+				.aria_hidden(true),
+		)
+		.child(
+			Text(words.to_owned())
+				.class(style::SECONDARY)
+				.class("min-w-0 shrink")
+				.aria_hidden(true),
 		)
 }
 
+/// An organisation's plan as the first-run pages say it, in the words
+/// Billing uses: what it's on, what a free plan includes each month and
+/// what happens once that's used, and that nothing charges for it. It sits
+/// in its own sunken well, so it reads apart from the page's steps.
+pub(crate) fn plan_terms(terms: &crate::data::PlanTerms) -> Element {
+	let after = match (terms.included.is_some(), terms.unpaid) {
+		(true, true) => Some(format!("{} {}", crate::data::USED_UP, crate::data::NO_CHARGE)),
+		(true, false) => Some(crate::data::USED_UP.to_owned()),
+		(false, true) => Some(crate::data::NO_CHARGE.to_owned()),
+		(false, false) => None,
+	};
+
+	View()
+		.class("flex-col gap-1 w-full rounded-lg bg-[var(--cloud-sunken)] p-3 md:p-4")
+		.test_id("plan-terms")
+		.child(Text(terms.lead.clone()).class(style::BODY))
+		.children(
+			terms
+				.included
+				.as_deref()
+				.map(|money| amount_line(money, "of usage included each month")),
+		)
+		.children(after.map(|after| Text(after).class(style::SECONDARY)))
+}
+
+/// Words over the coral pen line, as links and quiet buttons draw them.
 pub(crate) fn underlined(words: Element) -> Element {
 	View()
 		.class("flex-col gap-px")
@@ -447,7 +526,7 @@ pub fn margin_note(text: impl Into<String>) -> Element {
 					View()
 						.class("flex-row items-center gap-1.5 text-[var(--cloud-ink-2)]")
 						.child(glyph(mark::ICON_NOTE))
-						.child(Text("NOTE").class(style::NOTE_LABEL).aria_hidden(true)),
+						.child(Text("Note").class(style::NOTE_LABEL).aria_hidden(true)),
 				)
 				.child(Text(text.into()).class(style::NOTE_TEXT)),
 		)

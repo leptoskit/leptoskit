@@ -241,7 +241,9 @@ const BEYOND_LATIN: &str = "U+0000-001F,U+007F-009F,U+00A1-00B6,U+00B8-2012,U+20
 ///   button's ring sits 7px out, clear of its offset block, and the heading
 ///   the console moves focus to after a page change shows none. A rounded
 ///   control is clipped to its corners (leptoskit's `rounded-*` adds a
-///   `clip-path`), which would cut the ring away: focused, it isn't.
+///   `clip-path`), which would cut the ring away: focused, it isn't, and
+///   nor is the command well around a focused Copy, whose 44px target
+///   reaches past the well's line.
 /// - **Height.** A full-height frame is the dynamic viewport where the
 ///   browser knows it, so a phone's toolbars don't hide the tab bar.
 /// - **Placeholders** are quiet ink, at 4.5:1 on a sunken field.
@@ -258,7 +260,8 @@ pub fn document_css() -> String {
 		 focus-visible{{outline-offset:7px}}h1[tabindex=\"-1\"]:focus-visible{{outline:none}}h1[data-landed]:focus{{outline:\
 		 2.5px dashed var(--cloud-focus);outline-offset:3px}}[data-testid=rail-filter]:focus-within{{outline:2.5px \
 		 dashed var(--cloud-focus);outline-offset:3px;clip-path:none!important}}[data-testid=rail-filter] \
-		 :focus-visible{{outline:none}}@supports \
+		 :focus-visible{{outline:none}}:is([data-testid=command-line],[data-testid=command-block],[data-testid=\
+		 underside-command]):has(:focus-visible){{clip-path:none!important}}@supports \
 		 (height:100dvh){{.h-screen{{height:100dvh!important}}.min-h-screen{{min-height:100dvh!\
 		 important}}}}::placeholder{{color:var(--cloud-ink-3);opacity:1}}@media \
 		 (forced-colors:active){{:focus-visible{{outline-color:Highlight}}[aria-current]:not(\
@@ -281,13 +284,18 @@ const CHOSEN: &str = "[data-testid=account] [aria-pressed=true],[data-testid=org
 
 /// Lines break as a person would set them: no word left alone on a
 /// paragraph's last line, and headings in even lines. Capitals labels are
+/// written in sentence case and set in capitals here, so a screen reader
+/// reads words rather than spelling them out. A sentence with code
+/// in it (`components::prose`) sets its parts on one baseline, which the
+/// class compiler has no class for. Capitals labels are
 /// spaced at the shared language's 0.08em (the class compiler has no
 /// arbitrary tracking, so `tracking-widest` is set to it here).
 /// Identifiers in the drop-in's organisation form are set in mono, as the
 /// console's own are. Asked for more contrast, the drawn faces give way to
 /// the system's, as everywhere in the shared language.
-const WRAP: &str = "body{text-wrap:pretty}h1,h2{text-wrap:balance}[class~=tracking-widest]{letter-\
-                    spacing:.08em!important}[data-testid=organization-settin\
+const WRAP: &str = "body{text-wrap:pretty}h1,h2{text-wrap:balance}[data-testid=prose],[data-testid=p\
+                    rose] [class~=flex-row]{align-items:baseline!important}[class~=tracking-widest]{letter-\
+                    spacing:.08em!important}[class~=tracking-widest]:not(input){text-transform:uppercase}[data-testid=organization-settin\
                     gs] input:is([aria-describedby~=organization-slug-hint],[aria-describedby~=\
                     organization-logo-hint]){font-family:var(--cloud-font-mono)}@media (prefers-co\
                     ntrast:more){:root{--cloud-font-sketch:system-ui,-apple-system,\"Segoe UI\",Rob\
@@ -410,9 +418,15 @@ pub const MONO: &str = "font-[var(--cloud-font-mono)]";
 pub const CARD_HEADLINE: &str = "text-xl leading-snug text-[var(--cloud-ink)]";
 /// A card's title: a step up in size, in ink.
 pub const CARD_TITLE: &str = "text-lg leading-[1.3] text-[var(--cloud-ink)]";
-/// A step's title inside a card, such as "Make an app": between the card's
-/// title and its body.
-pub const STEP_TITLE: &str = "text-[17px] leading-[1.3] text-[var(--cloud-ink)]";
+/// A step's title inside a card, such as "Make an app": the body's size in
+/// ink, after its number ([`STEP_NUMBER`]), a level under the card's title.
+pub const STEP_TITLE: &str = "text-[15px] leading-[1.3] text-[var(--cloud-ink)]";
+/// A step's number, in the mono face in a small ring, before its title.
+pub const STEP_NUMBER: &str = "h-6 w-6 shrink-0 flex-row items-center justify-center \
+                               rounded-full border border-[var(--cloud-line)]";
+/// The figure in [`STEP_NUMBER`].
+pub const STEP_FIGURE: &str =
+	"font-[var(--cloud-font-mono)] text-[12px] leading-none text-[var(--cloud-ink-2)]";
 /// A page title.
 pub const PAGE_TITLE: &str = "text-3xl leading-tight text-[var(--cloud-ink)]";
 /// Body text. The sketch face's strokes need 15px to stay crisp.
@@ -440,6 +454,10 @@ pub const HERO_NUMBER: &str =
 /// Inline code on paper.
 pub const CODE: &str =
 	"font-[var(--cloud-font-mono)] text-[13px] leading-relaxed text-[var(--cloud-ink)]";
+/// Code inside a sentence: [`CODE`] on the sunken chip, as the shared
+/// language sets inline code, so the change of face reads as meant.
+pub const CODE_CHIP: &str = "font-[var(--cloud-font-mono)] text-[13px] leading-relaxed \
+                             text-[var(--cloud-ink)] rounded bg-[var(--cloud-sunken)] px-1";
 
 /// The primary button, as on the website and in the docs: sun, framed and
 /// lettered in ink. Sits on [`BUTTON_PRIMARY_BLOCK`]; one per view.
@@ -464,13 +482,18 @@ pub const COPY_BUTTON: &str = "min-h-11 flex-row items-center gap-1.5 rounded-lg
                                text-[var(--cloud-ink)] cursor-pointer \
                                hover:bg-[var(--cloud-surface)] active:bg-[var(--cloud-surface)]";
 /// One command in a line of prose: the paper tint, its words, and a small
-/// Copy at the end.
-pub const COMMAND_LINE: &str = "w-full flex-row items-center gap-2 rounded-lg \
+/// Copy at the end, or under them at the right when the command takes the
+/// whole line, so its words never wrap to make room for it. The row gap
+/// clears Copy's 44px target, which reaches past its line.
+pub const COMMAND_LINE: &str = "w-full flex-row flex-wrap items-start gap-x-2 gap-y-3 rounded-lg \
                                 bg-[var(--cloud-sunken)] pl-3 pr-1 py-1.5";
 /// [`COMMAND_LINE`] on the back of a card: the well in the ink.
-pub const UNDERSIDE_COMMAND_LINE: &str = "w-full flex-row items-center gap-2 rounded-lg border \
-                                          border-[var(--cloud-underside-line)] \
+pub const UNDERSIDE_COMMAND_LINE: &str = "w-full flex-row flex-wrap items-start gap-x-2 gap-y-3 \
+                                          rounded-lg border border-[var(--cloud-underside-line)] \
                                           bg-[var(--cloud-underside-well)] pl-3 pr-1 py-1.5";
+/// A command's `$` and words inside [`COMMAND_LINE`]: as wide as the
+/// command, and no wider than the line.
+pub const COMMAND_WORDS: &str = "flex-row gap-2 grow shrink min-w-0";
 /// A danger button: bad text and border.
 pub const BUTTON_DANGER: &str = "min-h-11 flex-row items-center justify-center gap-2 rounded-lg \
                                  border border-[var(--cloud-bad)] bg-[var(--cloud-surface)] px-4 \
@@ -528,7 +551,7 @@ pub const UNDERSIDE_TAB_FACE: &str = "flex-row items-center rounded-full border 
                                       hover:bg-[var(--cloud-underside-hover)]";
 /// Copy on the back of a card: light words on ink, its 44px target
 /// reaching past the line it sits on.
-pub const UNDERSIDE_COPY: &str = "min-h-11 -my-3 shrink-0 flex-row items-center rounded-lg px-3 \
+pub const UNDERSIDE_COPY: &str = "min-h-11 -my-3 ml-auto shrink-0 flex-row items-center rounded-lg px-3 \
                                   text-[13px] text-[var(--cloud-on-underside)] cursor-pointer \
                                   hover:bg-[var(--cloud-underside-hover)] \
                                   active:bg-[var(--cloud-underside-hover)]";

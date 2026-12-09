@@ -271,7 +271,7 @@ pub fn view(console: &Console, navigation: &Navigation, state: &DeviceSheet) -> 
 	// On the first step the heading says it; after that, a label keeps the
 	// errand in view.
 	let label = (!matches!(state, DeviceSheet::Enter { .. }))
-		.then(|| Text("CONNECT A TERMINAL").class(style::GROUP_LABEL));
+		.then(|| Text("Connect a terminal").class(style::GROUP_LABEL));
 
 	sheet(std::iter::once(masthead()).chain(label).chain(body))
 	.test_id("device")
@@ -518,14 +518,10 @@ fn approved(console: &Console, organization: Option<&str>, has_projects: bool) -
 		.build(console.copied),
 		// Where it lands, as lk decides it in a folder not yet linked.
 		// The flag is code, so it's in the mono face, after the words.
-		View()
-			.class("flex-row flex-wrap items-center gap-x-1.5")
-			.child(
-				Text("Launch makes the project in your own organisation. For another, add")
-					.class(style::MUTED)
-					.class("min-w-0 shrink"),
-			)
-			.child(Text("--org <slug>").class(style::CODE)),
+		crate::components::prose(
+			"Launch makes the project in your own organisation. For another, add `--org <slug>`.",
+			style::MUTED,
+		),
 	];
 
 	if has_projects {

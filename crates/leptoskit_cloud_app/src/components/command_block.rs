@@ -52,6 +52,7 @@ impl CommandBlock {
 		View()
 			.class(style::CODE_BLOCK_PAPER)
 			.class("w-full flex-col gap-2 pt-2")
+			.test_id("command-block")
 			.child(
 				View()
 					.class("flex-row items-center gap-2 pl-3 pr-1")
@@ -96,12 +97,16 @@ impl CommandLine {
 		View()
 			.class(style::COMMAND_LINE)
 			.test_id("command-line")
-			.child(prompt("self-start text-[var(--cloud-ink-3)]"))
-			.child(words(&self.command))
+			.child(
+				View()
+					.class(style::COMMAND_WORDS)
+					.child(prompt("self-start text-[var(--cloud-ink-3)]"))
+					.child(words(&self.command)),
+			)
 			.child(
 				Pressable(format!("Copy {}", verb(&self.command)))
 				.class(style::COPY_BUTTON)
-				.class("-my-3 shrink-0")
+				.class("-my-3 ml-auto shrink-0")
 				.on_press({
 					let text = self.command.clone();
 					move || copy(&text, copied)
@@ -164,9 +169,19 @@ pub(crate) fn words(command: &str) -> Element {
 /// [`words`] in `ink`, the scope flags in `quiet`, for another surface,
 /// such as the back of a card.
 pub(crate) fn words_in(command: &str, ink: &'static str, quiet: &'static str) -> Element {
+	// What the command does stays whole, so a narrow screen never breaks
+	// "invite issue" away from the rest of its name.
+	let mut tokens = crate::commands::tokens(command);
+	let named = verb(command);
+	let length = named.split(' ').filter(|word| !word.is_empty()).count();
+	if length > 1 && tokens.len() >= length && tokens[..length].join(" ") == named {
+		tokens.drain(..length);
+		tokens.insert(0, named);
+	}
+
 	View()
 		.class("flex-row flex-wrap flex-1 min-w-0 gap-x-2")
-		.children(crate::commands::tokens(command).into_iter().map(move |token| {
+		.children(tokens.into_iter().map(move |token| {
 			let scope = ["--org ", "--project ", "--environment ", "--url "]
 				.iter()
 				.any(|flag| token.starts_with(flag));

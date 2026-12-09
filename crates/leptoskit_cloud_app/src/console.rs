@@ -154,7 +154,7 @@ pub fn slug_problem(error: &leptoskit_cloud::slug::SlugError) -> String {
 		SlugError::End(_) => "A slug ends with a lower-case letter or a digit.",
 		SlugError::Character { .. } => "A slug is lower-case letters, digits and hyphens.",
 		SlugError::DoubleHyphen(_) => "A slug has one hyphen between words, not two.",
-		SlugError::Reserved(_) => "That slug is one of the cloud's own addresses; choose another.",
+		SlugError::Reserved(_) => "That slug is one of the console's own addresses; choose another.",
 		SlugError::NoLetters(_) => "Choose a slug: 3 to 40 lower-case letters, digits and hyphens.",
 	}
 	.to_owned()
@@ -450,8 +450,13 @@ pub struct BillingState {
 
 impl BillingState {
 	/// The billing page's reads, asked on `/<org>/settings/billing` only,
-	/// in this order.
-	fn new(navigation: &Navigation) -> Self {
+	/// in this order. Welcome asks for the person's own organisation's
+	/// subscription too, once the page is live, to say when a trial ends.
+	fn new(
+		navigation: &Navigation,
+		mounted: RwSignal<bool>,
+		whoami: QueryHandle<WhoAmI, FnError>,
+	) -> Self {
 		let organization = {
 			let navigation = navigation.clone();
 			move || match navigation.current() {
@@ -465,8 +470,15 @@ impl BillingState {
 				query_scope::<Subscription>(),
 				{
 					let organization = organization.clone();
+					let navigation = navigation.clone();
 					move || {
-						organization().map(|organization| Args::new(Subscription { organization }))
+						let organization = match navigation.current() {
+							Route::Welcome if mounted.get() => whoami.with_data(|me| {
+								first_organization(me).map(|organization| organization.slug.clone())
+							})?,
+							_ => organization(),
+						};
+						organization.map(|organization| Args::new(Subscription { organization }))
 					}
 				},
 				QueryObserverOptions::default(),
@@ -1177,7 +1189,7 @@ pub struct Console {
 	/// "Edit username". Once there, focus stays where the person puts it.
 	pub field_focus: FocusRequest,
 	/// Moves keyboard focus, once, back to the control that opened what
-	/// just closed: "Create an organisation" after Cancel, "Edit" after the
+	/// just closed: "New organisation" after Cancel, "Edit" after the
 	/// username is saved or left.
 	pub back_focus: FocusRequest,
 	/// Moves keyboard focus, once, to a form's next field, as Enter does
@@ -1279,7 +1291,7 @@ impl Console {
 		let (project, environment) = place(navigation);
 		let device = DeviceFlow::new(navigation);
 		let account = AccountState::new();
-		let billing = BillingState::new(navigation);
+		let billing = BillingState::new(navigation, mounted, whoami);
 		let settings = OrganizationSettings::new(navigation, mounted);
 		let username = UsernameState::new(billing.owner);
 		let sign_in = SignInFlow::new();

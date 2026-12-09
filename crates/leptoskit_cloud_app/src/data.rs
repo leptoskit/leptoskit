@@ -42,46 +42,80 @@ pub enum Spend {
 	},
 }
 
-/// What a plan includes, in a sentence, as `billing::plans` will say.
+/// An organisation's plan, in the words Welcome, an organisation with no
+/// projects and Billing share ([`crate::components::plan_terms`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PlanTerms {
-	/// The console can't know yet.
-	NotAvailable,
-	/// The plan's name and what it includes.
-	Known {
-		/// Its name: "Hobby".
-		name: String,
-		/// What it includes.
-		includes: String,
-	},
+pub struct PlanTerms {
+	/// What it's on: "You're on Hobby.", or a trial and its end.
+	pub lead: String,
+	/// What a free plan includes each month, as money: "$5.00".
+	pub included: Option<String>,
+	/// Whether nothing charges for it, so the page says so.
+	pub unpaid: bool,
 }
 
-/// What the plan `slug` includes, from the catalogue's `plans`, when the
-/// console has them: a free plan's allowance and what happens once it's
-/// used up, in the words Billing uses.
+/// What a free plan does once its usage is used up, as the server refuses
+/// it, so no one ships into it unaware.
+pub const USED_UP: &str = "Once it's used up, nothing new deploys and running environments sleep \
+                           until next month or a paid plan. Data and domains are kept.";
+
+/// What an unpaid plan costs.
+pub const NO_CHARGE: &str = "Nothing here charges you until you choose a paid plan.";
+
+/// The terms of the plan `slug`, from the catalogue's `plans` when the
+/// console has them, and the organisation's `grant` when it knows it: a
+/// trial says when it ends and what comes after.
 #[must_use]
-pub fn plan_terms(plans: Option<&leptoskit_cloud::billing::PlanList>, slug: &str) -> PlanTerms {
-	let Some(plans) = plans else {
-		return PlanTerms::NotAvailable;
-	};
-	let Some(plan) = plans.plans.iter().find(|plan| plan.id == slug) else {
-		return PlanTerms::NotAvailable;
+pub fn plan_terms(
+	plans: Option<&leptoskit_cloud::billing::PlanList>,
+	slug: &str,
+	grant: Option<&leptoskit_cloud::billing::GrantedPlan>,
+) -> PlanTerms {
+	let plan = plans.and_then(|plans| plans.plans.iter().find(|plan| plan.id == slug));
+	let name = plan.map_or_else(|| plan_name(slug), |plan| plan.name.clone());
+	let until = |grant: &leptoskit_cloud::billing::GrantedPlan| {
+		grant.expires_at.as_ref().map_or_else(String::new, |ends| {
+			format!(" until {}", crate::screens::account::date(ends))
+		})
 	};
 
-	match (plan.monthly, plans.currency.as_deref()) {
-		(Some(0), Some(currency)) if plan.included_usage > 0 => PlanTerms::Known {
-			name: plan.name.clone(),
-			includes: format!(
-				"free, with {} of usage each month. Once it's used up, nothing new deploys and \
-				 running environments sleep until next month",
-				crate::screens::billing::money(currency, plan.included_usage)
-			),
+	if let Some(grant) = grant.filter(|grant| grant.plan == slug) {
+		let free = plans.and_then(|plans| plans.plans.iter().find(|plan| plan.monthly == Some(0)));
+		let lead = if grant.trial {
+			let then = free.map_or_else(String::new, |free| format!(", then {}", free.name));
+			format!("You're on a {name} trial{}{then}.", until(grant))
+		} else {
+			format!("You're on {name}{}, given by this cloud's operators.", until(grant))
+		};
+		return PlanTerms {
+			lead,
+			included: None,
+			unpaid: grant.unbilled,
+		};
+	}
+
+	let lead = format!("You're on {name}.");
+	match plan {
+		Some(plan) if plan.monthly == Some(0) => PlanTerms {
+			lead,
+			included: plans
+				.and_then(|plans| plans.currency.as_deref())
+				.filter(|_| plan.included_usage > 0)
+				.map(|currency| crate::screens::billing::money(currency, plan.included_usage)),
+			unpaid: true,
 		},
-		(Some(0), _) => PlanTerms::Known {
-			name: plan.name.clone(),
-			includes: "free".to_owned(),
+		// A paid plan: its price is on Billing.
+		Some(_) => PlanTerms {
+			lead,
+			included: None,
+			unpaid: false,
 		},
-		_ => PlanTerms::NotAvailable,
+		// The console can't tell yet; a new organisation's plan is free.
+		None => PlanTerms {
+			lead,
+			included: None,
+			unpaid: true,
+		},
 	}
 }
 

@@ -931,8 +931,11 @@ pub struct EmailSheet {
 	pub next: Option<String>,
 	/// Whether the account asked for a second step.
 	pub second_step: bool,
-	/// What went wrong last.
+	/// What went wrong last with the code.
 	pub problem: Option<String>,
+	/// Why another code didn't go out: the sheet's, not the code field's,
+	/// whose code isn't wrong for it.
+	pub send_problem: Option<String>,
 	/// Whether the problem is an empty press, which put focus on the
 	/// field: the field reads it then, rather than an alert saying it too.
 	pub problem_on_focus: bool,
@@ -985,9 +988,9 @@ pub fn email_page(route: &SignInEmail, navigation: &Navigation) -> Element {
 			flow.verify
 				.error()
 				.or_else(|| flow.finish.error())
-				.or_else(|| flow.send.error())
 				.map(|error| sign_in_problem(&error))
 		}),
+		send_problem: flow.send.error().map(|error| sign_in_problem(&error)),
 		waiting: if flow.verify.is_pending() {
 			EmailWait::Checking
 		} else if flow.send.is_pending() {
@@ -1185,6 +1188,12 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 			)
 			.class("w-full"),
 		);
+	}
+
+	// Sending another code failed: said by the sheet, by the button that
+	// asked, so the code field isn't marked wrong for it.
+	if let Some(send_problem) = &state.send_problem {
+		lines.push(problem(send_problem.clone()));
 	}
 
 	// There before it speaks, so it's announced when it does.
