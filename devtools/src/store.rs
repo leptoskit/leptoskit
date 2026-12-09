@@ -387,6 +387,7 @@ pub fn go_to(panel: Panel, key: &str, at: u64, words: impl Into<String>) {
 		model.reveal += 1;
 		if model.panel != panel {
 			model.list_width = None;
+			model.toolbar_height = None;
 		}
 		model.panel = panel;
 		model.picked.insert(panel, key.to_owned());
@@ -456,6 +457,30 @@ pub fn list_width(width: f32) {
 		model.list_width = Some(bucket);
 		model.reveal += 1;
 	});
+}
+
+/// Opens or closes the sheet of keyboard keys.
+pub fn show_keys(open: bool) {
+	if peek(|model| model.keys_open != open) {
+		update(|model| model.keys_open = open);
+	}
+}
+
+/// Notes the list toolbar's laid-out height, to the pixel.
+pub fn toolbar_height(height: f32) {
+	if !height.is_finite() || height <= 0.0 {
+		return;
+	}
+	#[allow(
+		clippy::cast_possible_truncation,
+		clippy::cast_sign_loss,
+		reason = "a positive strip height in pixels"
+	)]
+	let height = height.round() as u32;
+	if peek(|model| model.toolbar_height == Some(height)) {
+		return;
+	}
+	update(|model| model.toolbar_height = Some(height));
 }
 
 /// Turns picking in the app on or off.
@@ -558,6 +583,7 @@ pub fn panel(panel: Panel) {
 		// then the window decides what fits.
 		if model.panel != panel && !(model.panel.is_element() && panel.is_element()) {
 			model.list_width = None;
+			model.toolbar_height = None;
 		}
 		model.panel = panel;
 		model.said = None;

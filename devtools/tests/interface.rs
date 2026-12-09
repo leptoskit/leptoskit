@@ -644,6 +644,21 @@ fn ctrl_brackets_step_through_the_views_from_a_row() {
 }
 
 #[test]
+fn the_keys_sheet_lists_every_key() {
+	load(false);
+	store::show(&ios());
+	let mut tester = tester();
+	tester.tap(&Finder::label("Keyboard keys")).unwrap();
+	assert!(store::peek(|model| model.keys_open));
+	let mut tester = self::tester();
+	tester
+		.find(&Finder::label("Ctrl ]: The view after"))
+		.unwrap();
+	tester.tap(&Finder::text("Close")).unwrap();
+	assert!(!store::peek(|model| model.keys_open));
+}
+
+#[test]
 fn a_session_without_data_panels_says_so() {
 	load(false);
 	// The web session's hello names none of these, and it holds none of

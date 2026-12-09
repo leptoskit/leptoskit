@@ -63,6 +63,8 @@ pub const TOKENS: &[Token] = &[
 	token("bad-wash", "#ffe7e7", "#3b2427"),
 	// Mint at 18%: a value that just changed.
 	token("mint-wash", "#d4f0eb", "#1c3732"),
+	// Ink at 40% (near-black at 60% in the dark): behind a dialog.
+	token("scrim", "#34283f66", "#0d0a1099"),
 	// Under the pointer: a step past paper that reads in light (surface on
 	// paper is too close to see), and surface in the dark.
 	token("hover", "#f9ede0", "#2a2331"),
@@ -201,9 +203,10 @@ pub const SIDE_PANE: &str = "min-h-0 w-[26rem] min-[1400px]:w-[30rem] shrink-0 \
                              max-[800px]:flex-1 max-[800px]:basis-0 \
                              max-[800px]:min-h-[12rem]";
 /// The list beside a [`SIDE_PANE`]. Stacked, it takes the height its rows
-/// need, up to under half, and the details take the rest.
+/// need, up to under half (on a phone, 60%, so a toolbar of three lines and
+/// a few rows fit), and the details take the rest.
 pub const LIST_PANE: &str = "flex-1 min-w-0 min-h-0 overflow-hidden max-[800px]:flex-none \
-                             max-[800px]:max-h-[45%]";
+                             max-[800px]:max-h-[45%] max-[480px]:max-h-[60%]";
 /// A text field.
 pub const FIELD: &str = "min-h-8 rounded-lg border border-[var(--dt-control-line)] \
                          bg-[var(--dt-paper)] px-3 text-[15px] text-[var(--dt-ink)]";
@@ -217,7 +220,9 @@ pub const AREA_MONO: &str = "min-h-8 rounded-lg border border-[var(--dt-control-
                              text-[13px] text-[var(--dt-ink)]";
 
 /// A platform's tint, for the dot beside its name: illustration only, never
-/// text.
+/// text. Platforms that would share a tint differ by shape: Linux's sun dot
+/// has an ink rim, so it holds on the sun selection wash, and Windows is a
+/// sky ring beside the web's filled sky dot.
 #[must_use]
 pub fn platform_tint(platform: leptoskit_devtools_protocol::Platform) -> &'static str {
 	use leptoskit_devtools_protocol::Platform;
@@ -227,7 +232,8 @@ pub fn platform_tint(platform: leptoskit_devtools_protocol::Platform) -> &'stati
 		Platform::Ios => "bg-[var(--dt-pink)]",
 		Platform::Macos => "bg-[var(--dt-lilac)]",
 		Platform::Android => "bg-[var(--dt-mint)]",
-		Platform::Linux | Platform::Windows => "bg-[var(--dt-sun)]",
+		Platform::Linux => "bg-[var(--dt-sun)] border border-[var(--dt-ink)]",
+		Platform::Windows => "border-[2px] border-[var(--dt-sky)]",
 		Platform::Harmonyos => "bg-[var(--dt-coral)]",
 		Platform::Tui => "bg-[var(--dt-quiet)]",
 	}

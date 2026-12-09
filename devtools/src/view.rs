@@ -112,6 +112,7 @@ pub fn screen(model: &Model) -> Element {
 				.map_or_else(|| View().class("hidden"), notice),
 		)
 		.child(body)
+		.child(keys_sheet(model))
 }
 
 thread_local! {
@@ -126,6 +127,9 @@ thread_local! {
 	static ROW: std::cell::Cell<Option<FocusRequest>> = const { std::cell::Cell::new(None) };
 	/// The selected view's tab, which takes focus when a key steps views.
 	static TAB: std::cell::Cell<Option<FocusRequest>> = const { std::cell::Cell::new(None) };
+	/// How the list being built is sorted, in words, as its sorted column
+	/// header says it: the list's own description repeats it.
+	static SORTED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
 
 /// The views in tab order: Elements, then the app's.
@@ -215,6 +219,118 @@ fn shortcuts(search: FocusRequest) {
 	use_shortcut(Shortcut::primary("f"), find);
 	use_shortcut(Shortcut::primary("["), || step_view(-1));
 	use_shortcut(Shortcut::primary("]"), || step_view(1));
+	use_shortcut(Shortcut::key("?").shift().unless_typing(), || {
+		store::show_keys(true);
+	});
+}
+
+/// The keys, and what each does, as the sheet lists them.
+const KEYS: [(&[&str], &str); 11] = [
+	(&["Ctrl", "["], "The view before"),
+	(&["Ctrl", "]"], "The view after"),
+	(&["Ctrl", "F"], "Filter the list, or search the tree"),
+	(&["/"], "The same, from the tree or a list"),
+	(&["Ctrl", "Shift", "C"], "Pick an element in the app"),
+	(
+		&["↑", "↓"],
+		"The row before or after; PageUp and PageDown move ten",
+	),
+	(&["←", "→"], "Fold or unfold a tree row"),
+	(&["A–Z"], "The next row that starts with the letter"),
+	(&["Enter"], "Into a row's details, or a tree row's classes"),
+	(&["Escape"], "Back to the row; stop picking; clear a search"),
+	(&["Ctrl", "Enter"], "Apply classes, or save an edit"),
+];
+
+/// The sheet of keys: every key that works anywhere, with what it does.
+/// `?` opens it from anywhere but a text field, and so does Keys in the
+/// header.
+fn keys_sheet(model: &Model) -> Element {
+	let keycap = |key: &str| {
+		Text(key.to_owned())
+			.class(MONO)
+			.class("rounded border border-[var(--dt-control-line)] bg-[var(--dt-paper)] px-1.5 text-[11px] leading-5 text-[var(--dt-ink)]")
+	};
+	let mut sheet = Modal(model.keys_open).role(Role::Dialog);
+	// Closed, it holds nothing to name it or take focus.
+	if model.keys_open {
+		sheet = sheet
+			.aria_labelled_by(["dt-keys-title"])
+			.initial_focus("dt-keys-close");
+	}
+	sheet
+		.class("items-center justify-center bg-[var(--dt-scrim)] px-4 py-8")
+		.on_dismiss(|| store::show_keys(false))
+		// Closed, it holds nothing, so nothing in it answers a search by
+		// name.
+		.children(model.keys_open.then(|| {
+			View()
+				.class(CARD)
+				.class("w-full max-w-lg max-h-full gap-4 p-5")
+				.child(
+					View()
+						.class("flex-row items-center gap-3")
+						.child(
+							Heading(2, "Keyboard keys")
+								.id("dt-keys-title")
+								.class(TITLE)
+								.class("flex-1"),
+						)
+						.child(
+							Button("Close")
+								.id("dt-keys-close")
+								.class(BUTTON_QUIET)
+								.on_press(|| store::show_keys(false)),
+						),
+				)
+				.child(Text("On a Mac, ⌘ stands in for Ctrl.").class(HINT))
+				.child(
+					ScrollView().class("min-h-0 shrink").child(
+						View()
+							.role(Role::List)
+							.aria_label("Keys")
+							.children(KEYS.iter().map(|(keys, what)| {
+								View()
+									.role(Role::ListItem)
+									.aria_label(format!("{}: {what}", keys.join(" ")))
+									.class(
+										"min-h-8 flex-row flex-wrap items-center gap-x-4 gap-y-1 border-b py-1",
+									)
+									.class(LINE)
+									.child(
+										View()
+											.class("w-36 shrink-0 flex-row items-center gap-1")
+											.aria_hidden(true)
+											.children(keys.iter().map(|key| keycap(key))),
+									)
+									.child(
+										Text((*what).to_owned())
+											.class(BODY)
+											.class("min-w-0 flex-1")
+											.aria_hidden(true),
+									)
+							})),
+					),
+				)
+		}))
+}
+
+/// Keys in the header: opens the sheet of keyboard keys.
+fn keys_button() -> Element {
+	Pressable("Keyboard keys")
+		.aria_description("Lists every key DevTools answers. Shortcut: question mark.")
+		.class(BUTTON_QUIET)
+		.class("shrink-0 gap-1.5 max-[640px]:hidden")
+		.child(Text("Keys").class("text-[13px] text-[var(--dt-quiet)]"))
+		.child(
+			Text("?")
+				.class(MONO)
+				.class(
+					"rounded border border-[var(--dt-line)] px-1.5 text-[11px] leading-4 text-[var(--dt-quiet)]",
+				)
+				.aria_hidden(true),
+		)
+		.on_press(|| store::show_keys(true))
 }
 
 // The connect screen.
@@ -420,6 +536,7 @@ fn header(model: &Model) -> Element {
 		.children(picker)
 		.child(View().class("flex-1 max-[800px]:hidden"))
 		.children(desktop_bar)
+		.child(keys_button())
 		.children((!model.embed).then(appearance_toggle))
 }
 
@@ -615,23 +732,34 @@ fn notice(message: &str) -> Element {
 // The sessions.
 
 fn sidebar(model: &Model) -> Element {
-	let body = model.apps().into_iter().map(|(app, sessions)| {
-		let count = sessions.len();
-		View()
-			.class("gap-1")
-			.child(
-				// The app's name sits on the line of the view tabs beside it.
-				View()
-					.class("h-10 flex-row items-center gap-2 px-4")
-					.child(
-						Heading(2, app.to_uppercase())
-							.class(EYEBROW)
-							.accessibility_label(app),
-					)
-					.child(Text(plural(count, "session", "sessions")).class(DATA_QUIET)),
-			)
-			.children(sessions.into_iter().map(|live| session_row(model, live)))
-	});
+	let body =
+		model.apps().into_iter().map(|(app, sessions)| {
+			let count = sessions.len();
+			View()
+				.class("gap-1")
+				.child(
+					// The app's name sits on the line of the view tabs beside it.
+					View()
+						.class("h-10 flex-row items-center gap-2 px-4")
+						.child(
+							Heading(2, app.to_uppercase())
+								.class(EYEBROW)
+								.accessibility_label(app),
+						)
+						.child(Text(plural(count, "session", "sessions")).class(DATA_QUIET)),
+				)
+				// A list, so a reader hears how many sessions the app has and
+				// where the shown one sits among them.
+				.child(
+					View()
+						.role(Role::List)
+						.aria_label(format!("{app} sessions"))
+						.class("gap-1")
+						.children(sessions.into_iter().map(|live| {
+							View().role(Role::ListItem).child(session_row(model, live))
+						})),
+				)
+		});
 
 	View()
 		.role(Role::Navigation)
@@ -962,7 +1090,8 @@ fn view_tabs(model: &Model, live: &Live) -> Element {
 			View()
 				.class("h-10 shrink-0 min-w-0 flex-1 max-[1100px]:flex-none flex-row items-center")
 				.child(strip.class("h-full min-w-0 flex-1 px-2 max-[640px]:hidden"))
-				.child(views.class("mx-4 flex-1")),
+				.child(views.class("mx-4 flex-1"))
+				.child(keys_button().class("mr-2")),
 		)
 }
 
@@ -1080,7 +1209,7 @@ fn tab(
 		.children((failed > 0).then(|| failure_badge(failed)))
 		.children(on.then(|| {
 			View()
-				.class("absolute bottom-0 left-2 right-2 h-0.5 rounded-full bg-[var(--dt-ink)]")
+				.class("absolute bottom-0 left-2 right-2 h-0.5 rounded-full bg-[var(--dt-coral)]")
 				.class("max-[700px]:left-1.5 max-[700px]:right-1.5")
 				.aria_hidden(true)
 		}))
@@ -2120,8 +2249,16 @@ fn across_platforms(model: &Model, live: &Live, node: &Node) -> Element {
 		})
 	});
 	if unexplained {
-		card =
-			card.child(Text("! marks a difference the window's size doesn't explain.").class(HINT));
+		card = card.child(
+			View()
+				.class("flex-row items-center gap-1.5")
+				.child(icon(Tone::Warn).aria_hidden(true))
+				.child(
+					Text("marks a difference the window's size doesn't explain.")
+						.class(HINT)
+						.class("min-w-0 shrink"),
+				),
+		);
 	}
 
 	let missing: Vec<&Live> = model
@@ -2236,12 +2373,7 @@ fn frame_row(
 			} else {
 				""
 			})
-			.children((fit == Fit::Differs).then(|| {
-				Text("!")
-					.class(MONO)
-					.class("text-[12px] text-[var(--dt-warn)]")
-					.aria_hidden(true)
-			}))
+			.children((fit == Fit::Differs).then(|| icon(Tone::Warn).aria_hidden(true)))
 			.child(Text(text).class(DATA).class("tabular-nums"))
 	};
 	let label = live.label();
@@ -2949,6 +3081,8 @@ fn list_detail(
 	SHOWN.with(|cell| cell.replace(picked.clone().map(|key| (panel, key))));
 	let focus = FocusRequest::new();
 	ROW.with(|cell| cell.set(Some(focus)));
+	// Enter on a row moves into its details; Escape there comes back.
+	let details = FocusRequest::new();
 	let name = panel.label();
 	// Each row's spoken name, for type-ahead: a letter jumps to the next
 	// row whose name starts with it.
@@ -2998,6 +3132,10 @@ fn list_detail(
 					move |press| {
 						let typed = press.key.to_lowercase();
 						let next = match press.key.as_str() {
+							"Enter" => {
+								details.request();
+								return EventOutcome::Handled;
+							}
 							"ArrowDown" => (at + 1).min(order.len() - 1),
 							"ArrowUp" => at.saturating_sub(1),
 							"PageDown" => (at + 10).min(order.len() - 1),
@@ -3055,8 +3193,20 @@ fn list_detail(
 		.child(
 			ScrollView()
 				// Stacked, the rows keep room for two at least.
-				.class("flex-1 max-[800px]:min-h-[4rem] max-[480px]:min-h-[10rem]")
-				.child(View().role(Role::ListBox).aria_label(name).children(rows))
+				.class("flex-1 max-[800px]:min-h-[4rem] max-[480px]:min-h-[6rem]")
+				// Arrowing into the list says how it is sorted, and how to
+				// reach the details.
+				.child({
+					let keys = "Enter moves to the details; Escape there comes back.";
+					View()
+						.role(Role::ListBox)
+						.aria_label(name)
+						.aria_description(match SORTED.with(|cell| cell.borrow_mut().take()) {
+							Some(sorted) => format!("{sorted} {keys}"),
+							None => keys.to_owned(),
+						})
+						.children(rows)
+				})
 				// Slash reaches the filter from the list, as it reaches the
 				// search from the tree.
 				.on_key(move |key| {
@@ -3096,10 +3246,30 @@ fn list_detail(
 				.role(Role::Complementary)
 				.aria_label(format!("{name}: details"))
 				.class(style::SIDE_PANE)
-				// The strip grows when the title wraps.
+				.tab_index(-1)
+				.focus_on(details)
+				.on_key(move |press| {
+					if press.key == "Escape" {
+						focus.request();
+						EventOutcome::Handled
+					} else {
+						EventOutcome::Unhandled
+					}
+				})
+				// The strip grows when the title wraps, and to the list
+				// toolbar's height when that wraps, so their rules meet.
 				.child(
 					View()
-						.class(style::STRIP.replace("h-10", "min-h-10 py-1"))
+						.class(style::STRIP.replace(
+							"h-10",
+							&match model.toolbar_height.filter(|height| *height > 40) {
+								// Stacked under 800px, nothing sits beside it.
+								Some(height) => {
+									format!("min-h-10 min-[800px]:min-h-[{height}px] py-1")
+								}
+								None => "min-h-10 py-1".to_owned(),
+							},
+						))
 						.child(title)
 						.child(said(model)),
 				)
@@ -3238,6 +3408,7 @@ fn list_toolbar(
 				.replace("gap-2", "gap-x-3 gap-y-1.5"),
 		)
 		.class("min-w-0")
+		.on_layout(|rect| store::toolbar_height(rect.height))
 		.children(head)
 		.child(
 			TextInput()
@@ -3349,6 +3520,9 @@ fn head_cell(
 		other => other.to_lowercase(),
 	};
 	let order = sorted.map(|sort| sort_words(&spoken, numeric, sort.descending));
+	if let Some(order) = &order {
+		SORTED.with(|cell| *cell.borrow_mut() = Some(format!("Sorted by {spoken}, {order}.")));
+	}
 	let state = order.map_or_else(
 		|| "Not sorted by this.".to_owned(),
 		|order| format!("Sorted {order}."),
@@ -3666,12 +3840,9 @@ fn route_view(model: &Model, live: &Live) -> Vec<Element> {
 		));
 	}
 
-	vec![
-		View()
-			.class(CARD)
-			.class("max-w-2xl gap-6 p-4")
-			.children(sections),
-	]
+	// On paper, as every other view's content is: a card is for the one
+	// object a view is about, and here the sections are equals.
+	vec![View().class("max-w-2xl gap-6").children(sections)]
 }
 
 /// A view's items counted by status: the count, then a pill for each
@@ -4038,8 +4209,12 @@ fn preview(kind: Kind, value: &Value) -> String {
 
 	match shown_json(kind, value) {
 		Some(json) => summary(json),
+		// A failed fetch says why, in the app's words, where it has them.
 		None if kind == Kind::Query && status_of(value) == Some("error") => {
-			"no data: the fetch failed".to_owned()
+			json_str(value, "error").map_or_else(
+				|| "no data: the fetch failed".to_owned(),
+				|error| format!("failed: {error}"),
+			)
 		}
 		None if kind == Kind::Query => "no data yet".to_owned(),
 		None => String::new(),
@@ -4403,8 +4578,10 @@ fn on_other_platforms(model: &Model, live: &Live, kind: Kind, name: &str) -> Opt
 											.class(LINK_RULE),
 									),
 							)
+							// The comma meets the name's rule; the link's own
+							// padding would hold it off.
 							.children((index + 1 < count).then(|| {
-								Text(",").class(BODY).aria_hidden(true)
+								Text(",").class(BODY).class("-ml-1").aria_hidden(true)
 							}))
 					})),
 			],
@@ -5044,6 +5221,11 @@ fn calls_view(model: &Model, live: &Live) -> Element {
 					Some((_, attempt)) if attempt > 1 => 11,
 					_ => 0,
 				}
+				// A failure's words, at 12px, with their gap.
+				+ call
+					.error
+					.filter(|_| tone_of(&call.status) == Tone::Bad)
+					.map_or(0, |error| error.chars().count() * 12 / 13 + 1)
 		})
 		.max()
 		.unwrap_or(0);
@@ -5085,10 +5267,13 @@ fn calls_view(model: &Model, live: &Live) -> Element {
 					}
 					_ => call.name.clone(),
 				};
+				// A failed call's own words, which say more than "error".
+				let said = call.error.filter(|_| tone == Tone::Bad);
 				let label = format!(
-					"{name}, {}, {}, started at {}{}",
+					"{name}, {}, {}{}, started at {}{}",
 					call.kind,
 					call.status,
+					said.map_or_else(String::new, |said| format!(": {said}")),
 					seconds(call.started),
 					took.map_or_else(
 						|| format!(
@@ -5134,9 +5319,16 @@ fn calls_view(model: &Model, live: &Live) -> Element {
 										.class(DATA_QUIET)
 										.class("shrink-0")
 								},
-							)),
+							))
+							// Its error gives way before the name does.
+							.children(said.map(|said| {
+								Text(said.to_owned()).class(MONO).class(format!(
+									"min-w-0 shrink-[4] truncate text-[12px] {}",
+									state_text(Tone::Bad)
+								))
+							})),
 						View()
-							.class(CALL_COLUMNS[2].1)
+							.class(as_card(model, CALL_COLUMNS[2].1))
 							.class("flex-row items-center")
 							.child(status_line(
 								tone,
@@ -5226,7 +5418,7 @@ fn calls_view(model: &Model, live: &Live) -> Element {
 					Panel::Calls,
 					2,
 					"Status",
-					CALL_COLUMNS[2].1,
+					&as_card(model, CALL_COLUMNS[2].1),
 					Some(false),
 				),
 				head_cell(
@@ -5349,7 +5541,13 @@ const CALL_COLUMNS: [Column; 6] = [
 		"min-w-44 flex-3 max-w-[18rem] max-[480px]:basis-full max-[480px]:max-w-none",
 		0,
 	),
-	("Status", "w-24 shrink-0", 0),
+	// A card gives the status the room its word takes, and space before
+	// the time beside it.
+	(
+		"Status",
+		"w-24 shrink-0 max-[480px]:w-auto max-[480px]:pr-3",
+		0,
+	),
 	("ms", "w-14 shrink-0 text-end", 0),
 	// The narrowest name, the status and the duration with their gaps and
 	// the row's padding take 396px; the timeline needs 128 more to read.
@@ -5489,10 +5687,15 @@ fn axis_labels(start: u64, ticks: &[Tick], width: Option<u32>) -> Vec<(u64, Stri
 			last_end = x(tick.at);
 		}
 	}
-	// The axis's start, at its left edge, only where it clears the first
-	// tick's line by 12px, so it never reads as that tick's label.
+	// The axis's start, at its left edge, only where it clears both the
+	// first tick's line and the first label, which reaches left of its own
+	// tick, by 12px, so the two never run together.
 	let first = tick_label(start);
-	let room = ticks.first().map_or(f32::MAX, |tick| x(tick.at));
+	let line = ticks.first().map_or(f32::MAX, |tick| x(tick.at));
+	let label = labels
+		.first()
+		.map_or(f32::MAX, |(at, text, _)| x(*at) - wide(text));
+	let room = line.min(label);
 	if room - wide(&first) >= 12.0 {
 		labels.insert(0, (0, first, false));
 	}
@@ -5581,6 +5784,28 @@ fn call_on_other_platforms(
 	call: &CallFacts<'_>,
 	list: FocusRequest,
 ) -> Option<Element> {
+	// A session's calls of this name, oldest first.
+	fn named<'a>(session: &'a Live, name: &str) -> Vec<CallFacts<'a>> {
+		let mut calls: Vec<CallFacts<'a>> = session
+			.view
+			.calls
+			.iter()
+			.map(Moment::Call)
+			.chain(session.view.rpc.iter().map(Moment::Rpc))
+			.filter_map(|moment| call_facts(&moment))
+			.filter(|facts| facts.name == name)
+			.collect();
+		calls.sort_by_key(|facts| facts.started);
+		calls
+	}
+	// The same occurrence is compared on each platform: the second
+	// http.fetch here with the second there, since an app makes the same
+	// calls in the same order; past the end of theirs, the nearest in time.
+	let here = named(live, &call.name);
+	let nth = here
+		.iter()
+		.position(|facts| facts.key == call.key)
+		.unwrap_or(0);
 	let others: Vec<(&Live, Option<CallFacts<'_>>)> = model
 		.sessions
 		.values()
@@ -5590,25 +5815,37 @@ fn call_on_other_platforms(
 				&& other.reports(Panel::Calls)
 		})
 		.map(|other| {
-			let latest = other
-				.view
-				.calls
-				.iter()
-				.map(Moment::Call)
-				.chain(other.view.rpc.iter().map(Moment::Rpc))
-				.filter_map(|moment| call_facts(&moment))
-				.filter(|facts| facts.name == call.name)
-				.max_by_key(|facts| facts.started);
-			(other, latest)
+			let mut theirs = named(other, &call.name);
+			let matched = if nth < theirs.len() {
+				Some(theirs.swap_remove(nth))
+			} else {
+				theirs
+					.into_iter()
+					.min_by_key(|facts| facts.started.abs_diff(call.started))
+			};
+			(other, matched)
 		})
 		.collect();
 	if others.is_empty() {
 		return None;
 	}
+	let took_here = call.finished.map(|end| end.saturating_sub(call.started));
+	let note = (here.len() > 1).then(|| {
+		Text(format!(
+			"Each session's {} of its {} {} calls.",
+			ordinal(nth + 1),
+			here.len(),
+			call.name
+		))
+		.class(HINT)
+	});
 	Some(section(
 		"ON OTHER PLATFORMS",
 		vec![
 			View()
+				.class("gap-1")
+				.children(note)
+				.child(View()
 				.role(Role::List)
 				.aria_label("On other platforms")
 				.children(others.into_iter().map(|(other, latest)| {
@@ -5619,10 +5856,23 @@ fn call_on_other_platforms(
 							.finished
 							.map(|end| format!("{}\u{a0}ms", end.saturating_sub(facts.started)))
 					});
+					// A status of its own differs, and so does a time twice
+					// as long and 50 ms more either way.
+					let slower = |one: u64, other: u64| one >= 2 * other && one >= other + 50;
 					let verdict = match &latest {
 						None => Verdict::Absent,
-						Some(facts) if facts.status == call.status => Verdict::Same,
-						Some(_) => Verdict::Differs,
+						Some(facts) if facts.status != call.status => Verdict::Differs,
+						Some(facts) => {
+							let theirs = facts.finished.map(|end| end.saturating_sub(facts.started));
+							match (theirs, took_here) {
+								(Some(theirs), Some(here))
+									if slower(theirs, here) || slower(here, theirs) =>
+								{
+									Verdict::Differs
+								}
+								_ => Verdict::Same,
+							}
+						}
 					};
 					let said = match (&latest, &took, verdict) {
 						(None, _, _) => "not called".to_owned(),
@@ -5687,7 +5937,7 @@ fn call_on_other_platforms(
 						})
 						.child(line_icon(ARROW, "", "h-3 w-3 text-[var(--dt-quiet)]")),
 					)
-				})),
+				}))),
 		],
 	))
 }
@@ -6538,7 +6788,9 @@ fn json_section(model: &Model, title: &str, name: &str, json: &serde_json::Value
 		.class("overflow-hidden rounded-xl border border-[var(--dt-line)] bg-[var(--dt-surface)]")
 		.child(
 			View()
-				.class("min-h-9 flex-row items-center gap-3 border-b pl-3 pr-1")
+				// Copy is a little shorter than the strip, so its focus ring
+				// clears the frame's clipped edge.
+				.class("min-h-10 flex-row items-center gap-3 border-b pl-3 pr-1.5")
 				.class(LINE)
 				.child(eyebrow(title))
 				.child(
@@ -6548,7 +6800,7 @@ fn json_section(model: &Model, title: &str, name: &str, json: &serde_json::Value
 				)
 				.children(hub::CAN_COPY.then(|| {
 					Button("Copy")
-						.class(BUTTON_QUIET)
+						.class(BUTTON_QUIET.replace("min-h-8", "min-h-7"))
 						.class("ml-auto")
 						.accessibility_label(format!("Copy {name} as JSON"))
 						.on_press(move || store::copy(&text, &copied))

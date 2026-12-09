@@ -385,6 +385,11 @@ pub struct Model {
 	/// Columns and other extras show by it; until it is known, by window
 	/// widths worked out from the panes beside the list.
 	pub list_width: Option<u32>,
+	/// The list toolbar's measured height, once laid out: the details
+	/// strip beside it matches it, so their rules meet when it wraps.
+	pub toolbar_height: Option<u32>,
+	/// Whether the sheet of keyboard keys is open.
+	pub keys_open: bool,
 	/// Whether the person just narrowed a list by typing, so its count is
 	/// said once; data arriving changes the count without a word.
 	pub count_due: bool,

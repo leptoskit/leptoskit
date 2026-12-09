@@ -503,21 +503,131 @@ fn reveal_after_render() {
 			.ok()
 			.flatten()
 			.is_some_and(|query| query.matches());
-		let options = web_sys::ScrollIntoViewOptions::new();
-		options.set_block(match align.as_str() {
-			"start" => web_sys::ScrollLogicalPosition::Start,
-			"center" => web_sys::ScrollLogicalPosition::Center,
-			"end" => web_sys::ScrollLogicalPosition::End,
-			_ => web_sys::ScrollLogicalPosition::Nearest,
-		});
-		options.set_inline(web_sys::ScrollLogicalPosition::Nearest);
-		options.set_behavior(if still {
-			web_sys::ScrollBehavior::Instant
-		} else {
-			web_sys::ScrollBehavior::Smooth
-		});
-		target.scroll_into_view_with_scroll_into_view_options(&options);
+		reveal_in_scrollers(
+			&window,
+			&target,
+			&align,
+			if still {
+				web_sys::ScrollBehavior::Instant
+			} else {
+				web_sys::ScrollBehavior::Smooth
+			},
+		);
 	});
+}
+
+/// Scrolls `target` into view in its nearest scroller on each axis, and in
+/// nothing else. `scrollIntoView` would scroll every ancestor, including
+/// one with `overflow: hidden`, which a pointer can't scroll back: a pane
+/// that clips its content would hide what sits above the target, such as a
+/// toolbar, for good. Where no element scrolls on an axis, the page does.
+fn reveal_in_scrollers(
+	window: &web_sys::Window,
+	target: &web_sys::Element,
+	align: &str,
+	behavior: web_sys::ScrollBehavior,
+) {
+	let scrolls = |value: String| value == "auto" || value == "scroll";
+	let mut vertical = None;
+	let mut horizontal = None;
+	let mut node = target.parent_element();
+	while let Some(element) = node {
+		if vertical.is_some() && horizontal.is_some() {
+			break;
+		}
+		if let Some(style) = window.get_computed_style(&element).ok().flatten() {
+			if vertical.is_none()
+				&& element.scroll_height() > element.client_height()
+				&& scrolls(style.get_property_value("overflow-y").unwrap_or_default())
+			{
+				vertical = Some(element.clone());
+			}
+			if horizontal.is_none()
+				&& element.scroll_width() > element.client_width()
+				&& scrolls(style.get_property_value("overflow-x").unwrap_or_default())
+			{
+				horizontal = Some(element.clone());
+			}
+		}
+		node = element.parent_element();
+	}
+	let page = window
+		.document()
+		.and_then(|document| document.scrolling_element());
+	let rect = target.get_bounding_client_rect();
+
+	// Where the scroller's visible box starts and how long it is on an
+	// axis: its padding box, or the window for the page.
+	let place = |scroller: &web_sys::Element, down: bool| -> (f64, f64, f64) {
+		let is_page = page.as_ref() == Some(scroller);
+		let bounds = scroller.get_bounding_client_rect();
+		if down {
+			let start = if is_page {
+				0.0
+			} else {
+				bounds.top() + f64::from(scroller.client_top())
+			};
+			(
+				start,
+				f64::from(scroller.client_height()),
+				f64::from(scroller.scroll_top()),
+			)
+		} else {
+			let start = if is_page {
+				0.0
+			} else {
+				bounds.left() + f64::from(scroller.client_left())
+			};
+			(
+				start,
+				f64::from(scroller.client_width()),
+				f64::from(scroller.scroll_left()),
+			)
+		}
+	};
+	// The scroll position that brings `low..high` into a view `size` long.
+	let next = |low: f64, high: f64, size: f64, current: f64, align: &str| -> Option<f64> {
+		let length = high - low;
+		match align {
+			"start" => Some(current + low),
+			"center" => Some(current + low - (size - length) / 2.0),
+			"end" => Some(current + high - size),
+			_ if low < 0.0 || length > size => Some(current + low),
+			_ if high > size => Some(current + high - size),
+			_ => None,
+		}
+	};
+
+	if let Some(scroller) = vertical.or_else(|| page.clone()) {
+		let (start, size, current) = place(&scroller, true);
+		if let Some(top) = next(
+			rect.top() - start,
+			rect.bottom() - start,
+			size,
+			current,
+			align,
+		) {
+			let options = web_sys::ScrollToOptions::new();
+			options.set_top(top.max(0.0));
+			options.set_behavior(behavior);
+			scroller.scroll_to_with_scroll_to_options(&options);
+		}
+	}
+	if let Some(scroller) = horizontal.or_else(|| page.clone()) {
+		let (start, size, current) = place(&scroller, false);
+		if let Some(left) = next(
+			rect.left() - start,
+			rect.right() - start,
+			size,
+			current,
+			"nearest",
+		) {
+			let options = web_sys::ScrollToOptions::new();
+			options.set_left(left.max(0.0));
+			options.set_behavior(behavior);
+			scroller.scroll_to_with_scroll_to_options(&options);
+		}
+	}
 }
 
 fn focus_after_render() {
