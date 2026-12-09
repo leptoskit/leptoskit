@@ -111,8 +111,37 @@ jobs:
         with:
           persist-credentials: false
 
+      # Some runners reach the Ubuntu archive mirror at a crawl: a shard spent
+      # 37 of its 40 minutes downloading these packages on 2026-12-09 while
+      # the others took under a minute. The downloads are kept in the Actions
+      # cache, once per runner image and package set, so a slow mirror costs
+      # only the run that fills it.
+      - name: name the apt download cache
+        id: apt-key
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$SHARD" in
+            compile-errors | plugins) set_name=base ;;
+            *) set_name=services ;;
+          esac
+          mkdir -p "$RUNNER_TEMP/apt-archives/partial"
+          {
+            echo "set=$set_name"
+            echo "key=main-linux-apt-$set_name-${ImageOS:-image}-${ImageVersion:-unknown}-$RUNNER_ARCH"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: restore apt downloads
+        id: apt-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/apt-archives
+          key: ${{ steps.apt-key.outputs.key }}
+
       - name: install native libraries and test services
         shell: bash
+        env:
+          APT_SET: ${{ steps.apt-key.outputs.set }}
         run: |
           set -euo pipefail
           sudo apt-get update
@@ -120,7 +149,7 @@ jobs:
             build-essential pkg-config libssl-dev cmake clang libclang-dev
             libgtk-4-dev libasound2-dev xvfb dbus-x11 xdotool at-spi2-core fonts-dejavu-core
           )
-          if [ "$SHARD" != "compile-errors" ] && [ "$SHARD" != "plugins" ]; then
+          if [ "$APT_SET" = services ]; then
             # Extension packages follow the image's default major. ubuntu-latest
             # is 26.04, whose `postgresql` metapackage is 18; the 16 packages
             # from 24.04 are not in that archive.
@@ -137,7 +166,23 @@ jobs:
               nats-server
             )
           fi
-          sudo apt-get install -y --no-install-recommends "${packages[@]}"
+          archives="$RUNNER_TEMP/apt-archives"
+          # apt downloads as `_apt`, which needs to own the partial directory.
+          sudo chown _apt "$archives/partial"
+          sudo apt-get install -y --no-install-recommends \
+            -o "Dir::Cache::Archives=$archives" \
+            -o APT::Keep-Downloaded-Packages=true \
+            "${packages[@]}"
+          # The cache save runs as the runner user.
+          sudo rm -rf "$archives/partial" "$archives/lock"
+          sudo chown -R "$(id -u):$(id -g)" "$archives"
+
+      - name: save apt downloads
+        if: steps.apt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/apt-archives
+          key: ${{ steps.apt-key.outputs.key }}
 
       - name: install rust
         uses: ./.github/actions/rust
