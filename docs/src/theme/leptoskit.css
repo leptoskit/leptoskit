@@ -39,11 +39,11 @@
 	margin: 0 0 1.5rem;
 }
 
-/* The title follows the page titles' size, except that on a phone it keeps
- * getting smaller rather than taking a third line, so each of its sentences
- * stays whole on a line of its own. */
+/* The title follows the page titles' size, and on a phone stops at a page
+ * title's 2.2rem, a step above the headings under it; "documentation" still
+ * fits a 320px screen on a line of its own. */
 .lk-article .lk-hero-copy h1 {
-	font-size: clamp(1.9rem, min(8vw, 1.7rem + 2.6vw), 3.5rem);
+	font-size: clamp(2.2rem, 1.7rem + 2.6vw, 3.5rem);
 }
 
 .lk-hero-copy h1 em {

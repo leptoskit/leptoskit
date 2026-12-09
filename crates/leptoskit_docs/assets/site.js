@@ -41,6 +41,27 @@
 			"aria-label",
 			isDark() ? "Switch to the light theme" : "Switch to the dark theme",
 		);
+	// A phone's browser bar takes the paper's colour, as on the landing page.
+	const paintBar = () => {
+		let meta = document.querySelector('meta[name="theme-color"]');
+		if (!meta) {
+			meta = document.createElement("meta");
+			meta.setAttribute("name", "theme-color");
+			document.head.append(meta);
+		}
+		const body = getComputedStyle(document.body).backgroundColor;
+		meta.setAttribute(
+			"content",
+			body === "rgba(0, 0, 0, 0)"
+				? getComputedStyle(html).backgroundColor
+				: body,
+		);
+	};
+	paintBar();
+	matchMedia("(prefers-color-scheme: dark)").addEventListener(
+		"change",
+		paintBar,
+	);
 	if (themeButton) {
 		themeButton.hidden = false;
 		labelTheme();
@@ -52,6 +73,7 @@
 			html.dataset.theme = isDark() ? "light" : "dark";
 			save("lk-theme", html.dataset.theme);
 			labelTheme();
+			paintBar();
 		});
 	}
 
@@ -81,6 +103,31 @@
 		document.fonts?.ready.then(measureTitle);
 	}
 
+	// A code chip's fill is drawn whole on each of its lines only where the
+	// chip splits: drawn that way on every chip, it would turn off its
+	// paragraph's `text-wrap: pretty` (skribble.css).
+	const chips = document.querySelectorAll(
+		".lk-article :not(pre) > code:is([data-long], [data-words])",
+	);
+	const markSplit = () => {
+		for (const chip of chips) {
+			chip.toggleAttribute("data-split", chip.getClientRects().length > 1);
+		}
+	};
+	if (chips.length) {
+		// Only a change of width remeasures: marking a chip reflows its
+		// paragraph, which must not set off another measure.
+		let width = 0;
+		let frame = 0;
+		new ResizeObserver(([entry]) => {
+			if (entry.contentRect.width === width) return;
+			width = entry.contentRect.width;
+			cancelAnimationFrame(frame);
+			frame = requestAnimationFrame(markSplit);
+		}).observe(chips[0].closest(".lk-article") ?? document.body);
+		document.fonts?.ready.then(markSplit);
+	}
+
 	// The header's "Aa" and the sidebar's "Plain lettering" are one switch.
 	const letteringButtons = document.querySelectorAll("[data-lk-lettering]");
 	const pressed = () => {
@@ -91,6 +138,7 @@
 			);
 		}
 		measureTitle();
+		markSplit();
 	};
 	pressed();
 	for (const button of letteringButtons) {
@@ -432,6 +480,14 @@
 		if (event.target instanceof Element && event.target.closest("a")) {
 			mobileToc.open = false;
 		}
+	});
+	// Escape closes it from anywhere inside, as the drawer does, and gives
+	// focus back to its summary.
+	mobileToc?.addEventListener("keydown", (event) => {
+		if (event.key !== "Escape" || !mobileToc.open) return;
+		event.preventDefault();
+		mobileToc.open = false;
+		mobileToc.querySelector("summary")?.focus();
 	});
 	// A tap or click anywhere else puts it away too, as a menu would.
 	document.addEventListener("pointerdown", (event) => {
@@ -1033,10 +1089,13 @@
 
 			const MAX_SEARCH_RESULTS = 12;
 			const count = Math.min(shown.length, MAX_SEARCH_RESULTS);
+			// The count says how many matched, not only how many are shown.
 			announce(
-				`${count} result${count === 1 ? "" : "s"}${
-					corrected ? ` for ${corrected}` : ""
-				}`,
+				`${
+					shown.length > count
+						? `Top ${count} of ${shown.length} results`
+						: `${count} result${count === 1 ? "" : "s"}`
+				}${corrected ? ` for ${corrected}` : ""}`,
 			);
 			const note = corrected
 				? `<li class="lk-search-heading" aria-hidden="true">Showing results for “${

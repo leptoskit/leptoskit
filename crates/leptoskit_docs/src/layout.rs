@@ -533,18 +533,14 @@ fn breadcrumb(summary: &Summary, current: &str, root: &str, home: &str) -> Optio
 		return None;
 	}
 
-	// The part the page sits in, and the part's first page, which its crumb
-	// leads to.
-	let mut part: Option<(&str, Option<String>)> = None;
+	// The part the page sits in.
+	let mut part: Option<&str> = None;
 	let mut trail: Vec<(&str, Option<String>)> = Vec::new();
 	for item in &summary.items {
 		match item {
-			SummaryItem::Part(title) => part = Some((title.as_str(), None)),
+			SummaryItem::Part(title) => part = Some(title.as_str()),
 			SummaryItem::Separator => part = None,
 			SummaryItem::Chapter(chapter) => {
-				if let Some((_, first @ None)) = &mut part {
-					*first = chapter.path.as_deref().map(output_path);
-				}
 				if find_trail(chapter, current, &mut trail) {
 					break;
 				}
@@ -567,27 +563,10 @@ fn breadcrumb(summary: &Summary, current: &str, root: &str, home: &str) -> Optio
 				.text(home),
 		),
 	];
-	// The part's crumb links to its first page unless that is this page or
-	// the next crumb's: two crumbs side by side never lead to one page.
-	let next = trail
-		.first()
-		.filter(|_| trail.len() > 1)
-		.and_then(|(_, href)| href.as_deref());
-	match part {
-		Some((part_title, Some(first))) if first != current && Some(first.as_str()) != next => {
-			items.push(
-				html::li().child(
-					html::a()
-						.attr("href", format!("{root}{first}"))
-						.class("lk-crumb-part")
-						.text(part_title),
-				),
-			);
-		}
-		Some((part_title, _)) => {
-			items.push(html::li().child(html::span().class("lk-crumb-part").text(part_title)));
-		}
-		None => {}
+	// A part's crumb names the part without linking: its first page is not
+	// an overview of it, so a link would lead somewhere unexpected.
+	if let Some(part_title) = part {
+		items.push(html::li().child(html::span().class("lk-crumb-part").text(part_title)));
 	}
 	// Omit the leaf itself when it matches the page `<h1>` right below it, or
 	// include ancestors as clickable links and the current chapter as current.
@@ -718,6 +697,10 @@ fn search_dialog() -> HtmlElement {
 			html::ol()
 				.id("lk-search-results")
 				.class("lk-search-results")
+				// The field drives the list (arrow keys, `aria-activedescendant`),
+				// so the list is no Tab stop of its own, which a browser would
+				// otherwise make of a list that scrolls.
+				.attr("tabindex", "-1")
 				.attr("role", "listbox")
 				.attr("aria-label", "Results"),
 		)
@@ -863,11 +846,18 @@ fn nav_chapter(chapter: &Chapter, current: &str, root: &str) -> HtmlElement {
 	let link = match &chapter.path {
 		Some(source) => {
 			let output = output_path(source);
-			let current = (output == current).then_some("page");
-			html::a()
+			let here = output == current;
+			let title = apostrophes(&chapter.title);
+			let link = html::a()
 				.attr("href", format!("{root}{output}"))
-				.attr_opt("aria-current", current)
-				.text(apostrophes(&chapter.title))
+				.attr_opt("aria-current", here.then_some("page"));
+			// The current chapter's words sit in a span its marker is drawn
+			// under, so the marker is as wide as the words, not the row.
+			if here {
+				link.child(html::span().class("lk-nav-label").text(title))
+			} else {
+				link.text(title)
+			}
 		}
 		None => html::span()
 			.class("lk-nav-draft")

@@ -6,11 +6,25 @@ leptoskit is a full-stack Rust toolkit. Build an app once, with its backend in t
 
 </Hero>
 
+## Start in three steps
+
+You need Rust, installed with [rustup](https://rustup.rs). Then install the CLI, create an app, and run it:
+
+```bash
+cargo install leptoskit_cli --locked
+leptoskit new my_app
+cd my_app && leptoskit dev
+```
+
+`leptoskit dev` serves the app at `http://127.0.0.1:3000` and opens it in every simulator and desktop shell this machine can run, rebuilding on save. The CLI also answers to `lk` for short, as some guides write it. [Installation](guide/01-installation.md) checks your setup with `leptoskit doctor`, and [Creating a project](guide/02-creating.md) walks through what you just made, and the [Overview](overview.md) shows how the pieces fit.
+
+## Explore the docs
+
 <Cards>
 	<Card title="Building UI" href="guide/07-shared-components.md">
 		Compose screens with uppercase builder components, signals, and built-in Tailwind on every target.
 	</Card>
-	<Card title="Live components" href="components/readme.md">
+	<Card title="Component gallery" href="components/readme.md">
 		Interact with forms, overlays, navigation, and rich-content components live in your browser.
 	</Card>
 	<Card title="Backend and data" href="guide/06-server-functions.md">
@@ -32,18 +46,6 @@ leptoskit is a full-stack Rust toolkit. Build an app once, with its backend in t
 		Every component's API, the crates, the configuration schema, and the RPC wire format.
 	</Card>
 </Cards>
-
-## Start in three steps
-
-You need Rust, installed with [rustup](https://rustup.rs). Then install the CLI, create an app, and run it:
-
-```bash
-cargo install leptoskit_cli --locked
-leptoskit new water
-cd water && leptoskit dev
-```
-
-`leptoskit dev` serves the app at `http://127.0.0.1:3000` and opens it in every simulator and desktop shell this machine can run, rebuilding on save. The CLI also answers to `lk` for short, as some guides write it. [Installation](guide/01-installation.md) checks your setup with `leptoskit doctor`, and [Creating a project](guide/02-creating.md) walks through what you just made, and the [Overview](overview.md) shows how the pieces fit.
 
 ## A screen in leptoskit
 

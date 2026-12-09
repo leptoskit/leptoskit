@@ -438,8 +438,9 @@ fn header(mode: Mode) -> Element {
 		.child(
 			View()
 				.id("header-actions")
-				// landing.mjs names the theme it switches to and saves the
-				// choice where the docs read it.
+				// In the docs' order: the repository, then the lettering and
+				// the theme.
+				.child(link("nav-github", "GitHub ↗", REPOSITORY))
 				// The docs' plain-lettering switch: the text in the system's
 				// face, saved where the docs read it.
 				.child(
@@ -448,13 +449,14 @@ fn header(mode: Mode) -> Element {
 						.data("lettering-toggle", "")
 						.accessibility_label("Aa Plain lettering"),
 				)
+				// landing.mjs names the theme it switches to and saves the
+				// choice where the docs read it.
 				.child(
 					Button("Theme")
 						.id("nav-theme")
 						.data("theme-toggle", "")
 						.accessibility_label("Switch between light and dark"),
-				)
-				.child(link("nav-github", "GitHub ↗", REPOSITORY)),
+				),
 		)
 		// The call to action is the header's last item, outside the actions,
 		// so on narrow screens it can sit at the end of the row of links,
@@ -712,8 +714,8 @@ fn stage() -> Element {
 				"Same tree.\nDifferent worlds.",
 				"One component becomes each platform’s own widgets: a UIButton on iOS, an \
 				 NSButton on the Mac, a <button> on the web. The code never changes; the \
-				 renderer does. The web is in production; iOS, Android, macOS, Windows, Linux, \
-				 and the terminal are in active development; HarmonyOS is experimental.",
+				 renderer does. Each screen here is a sketch of what its renderer draws, and \
+				 its caption says how far along that renderer is.",
 			))
 			.child(widget_map())
 			.child(scenes())
@@ -1093,7 +1095,7 @@ fn workflow() -> Element {
 		(
 			"01",
 			"Start an app.",
-			"leptoskit new water --auth",
+			"leptoskit new my_app --auth",
 			"One crate for the web, phones, and desktops, with sign-in and its tables already \
 			 wired.",
 			"Creating a project →",
@@ -1436,6 +1438,12 @@ fn footer(mode: Mode) -> Element {
 						[
 							link("footer-docs", "Documentation", "/docs/"),
 							link("footer-examples", "Examples", "/docs/examples.html"),
+							link(
+								"footer-components",
+								"Components",
+								"/docs/components/index.html",
+							),
+							link("footer-playground", "Playground", "/play/"),
 							link(
 								"footer-status",
 								"Platform status",

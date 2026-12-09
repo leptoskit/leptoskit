@@ -529,8 +529,8 @@
 		--sk-marker-opacity: 0.5;
 		--sk-active-wash: color-mix(in srgb, var(--sk-sun) 12%, var(--sk-paper-2));
 		--sk-strong-ink: color-mix(in oklch, var(--sk-sun) 35%, var(--sk-ink));
-		--sk-strong-band: color-mix(in srgb, var(--sk-amber) 40%, transparent);
-		--sk-strong-from: 42%;
+		--sk-strong-band: color-mix(in srgb, var(--sk-amber) 70%, transparent);
+		--sk-strong-from: 66%;
 
 		color-scheme: dark;
 	}
@@ -569,8 +569,8 @@
 	--sk-marker-opacity: 0.5;
 	--sk-active-wash: color-mix(in srgb, var(--sk-sun) 12%, var(--sk-paper-2));
 	--sk-strong-ink: color-mix(in oklch, var(--sk-sun) 35%, var(--sk-ink));
-	--sk-strong-band: color-mix(in srgb, var(--sk-amber) 40%, transparent);
-	--sk-strong-from: 42%;
+	--sk-strong-band: color-mix(in srgb, var(--sk-amber) 70%, transparent);
+	--sk-strong-from: 66%;
 
 	color-scheme: dark;
 }
@@ -596,7 +596,7 @@
 .lk-search-field::after,
 .lk-search::after,
 .lk-tab-button[aria-selected="true"]::after,
-.lk-sidebar a[aria-current="page"]::before,
+.lk-sidebar a[aria-current="page"] > .lk-nav-label::before,
 .lk-article blockquote::before,
 .lk-edit::after,
 .lk-article h1::after,
@@ -942,26 +942,45 @@ kbd {
 }
 
 /* The current chapter is coloured in with a marker, under the lower half
- * of its words like a highlighter, so no stripe runs through a letter. */
-.lk-sidebar a[aria-current="page"]::before {
+ * of its words like a highlighter, so no stripe runs through a letter. It
+ * is drawn on the words' own box, so it is as wide as they are. */
+.lk-sidebar a[aria-current="page"] > .lk-nav-label {
+	position: relative;
+	z-index: 0;
+	display: inline-block;
+	max-width: 100%;
+}
+
+.lk-sidebar a[aria-current="page"] > .lk-nav-label::before {
 	--sk-mask: url("../_leptoskit/generated/hatch-1.svg");
 	--sk-ink-tone: color-mix(in srgb, var(--sk-hatch-tone) 70%, transparent);
-	inset: 52% 0 3px;
+	inset: 52% -0.2em 1px;
 	z-index: -1;
 }
 
-/* On dark paper a see-through marker under the words turns to mud, so
- * there the marker is lit amber, drawn low, at the words' baseline, where
- * the letters barely touch it. */
-:root[data-theme="dark"] .lk-sidebar a[aria-current="page"]::before {
-	--sk-ink-tone: color-mix(in srgb, var(--sk-amber) 80%, transparent);
-	inset: 66% 0 1px;
+/* On dark paper thin see-through stripes, or a wide wash, turn to mud, so
+ * there the marker is a bright amber band under the foot of the words. */
+:root[data-theme="dark"]
+	.lk-sidebar
+	a[aria-current="page"]
+	> .lk-nav-label::before {
+	--sk-ink-tone: color-mix(in srgb, var(--sk-amber) 70%, transparent);
+	inset: 68% -0.15em 2px;
+	border-radius: 0.3em;
+	-webkit-mask: none;
+	mask: none;
 }
 
 @media (prefers-color-scheme: dark) {
-	:root:not([data-theme="light"]) .lk-sidebar a[aria-current="page"]::before {
-		--sk-ink-tone: color-mix(in srgb, var(--sk-amber) 80%, transparent);
-		inset: 66% 0 1px;
+	:root:not([data-theme="light"])
+		.lk-sidebar
+		a[aria-current="page"]
+		> .lk-nav-label::before {
+		--sk-ink-tone: color-mix(in srgb, var(--sk-amber) 70%, transparent);
+		inset: 68% -0.15em 2px;
+		border-radius: 0.3em;
+		-webkit-mask: none;
+		mask: none;
 	}
 }
 
@@ -1123,12 +1142,14 @@ button.lk-nav-part + .lk-nav-list {
 	line-height: 1.4;
 }
 
+/* The rule's drawn stroke stops short of its box, so the box reaches past
+ * the column to put the stroke's ends where a code or table frame's are. */
 .lk-article h2::before {
 	--sk-mask: url("../_leptoskit/generated/rule-3.svg");
 	--sk-ink-tone: var(--sk-rule);
 	top: -6px;
-	left: 0;
-	right: 0;
+	left: -5px;
+	right: -5px;
 	height: 12px;
 }
 
@@ -1171,10 +1192,14 @@ button.lk-nav-part + .lk-nav-list {
 	text-wrap: balance;
 }
 
-/* A touch screen has no hover to reveal a section's "#", so it has none. */
+/* A touch screen has no hover to reveal a section's "#", so it shows
+ * faintly there, with room around it for a finger, to copy a section's
+ * address from. */
 @media (hover: none) {
 	.lk-anchor {
-		display: none;
+		opacity: 0.45;
+		margin-left: 0.15rem;
+		padding: 0.2em 0.35em;
 	}
 }
 
@@ -1301,10 +1326,10 @@ kbd {
 	font-size: 0.9em;
 }
 
-/* Only a chip that can wrap is cloned across lines: on every chip, clone
- * cancels the paragraph's `text-wrap: pretty`, which keeps a last line
- * from holding one word. */
-:not(pre) > code:is([data-long], [data-words]) {
+/* Only a chip that splits (site.js marks it) is cloned across lines: on
+ * every chip, clone cancels the paragraph's `text-wrap: pretty`, which
+ * keeps a last line from holding one word. */
+:not(pre) > code[data-split] {
 	-webkit-box-decoration-break: clone;
 	box-decoration-break: clone;
 }
@@ -1404,6 +1429,9 @@ kbd {
 	 * a size smaller than the words around it, and a prose column still
 	 * holds about 84 columns, so most snippets fit without scrolling. */
 	font-size: 0.9rem;
+	/* Code reads in lines, not paragraphs: tighter than the prose, so a
+	 * long snippet holds together and a tree's rules nearly join. */
+	line-height: 1.5;
 	scrollbar-color: var(--sk-rule) transparent;
 }
 
@@ -2188,17 +2216,26 @@ dialog.lk-search {
 	color: var(--sk-on-accent);
 }
 
-/* On the dark dialog a solid sun block glares: a wash, and the text's own
- * colour. */
+/* On the dark dialog a solid sun block glares and a wash turns tan: a
+ * bright amber band under the foot of the words, as bold has, and the
+ * text's own colour. */
 @media (prefers-color-scheme: dark) {
 	:root:not([data-theme="light"]) .lk-search-results mark {
-		background: color-mix(in srgb, var(--sk-sun) 35%, transparent);
+		background: linear-gradient(
+			transparent 66%,
+			color-mix(in srgb, var(--sk-amber) 70%, transparent) 66% 92%,
+			transparent 92%
+		);
 		color: var(--sk-ink);
 	}
 }
 
 :root[data-theme="dark"] .lk-search-results mark {
-	background: color-mix(in srgb, var(--sk-sun) 35%, transparent);
+	background: linear-gradient(
+		transparent 66%,
+		color-mix(in srgb, var(--sk-amber) 70%, transparent) 66% 92%,
+		transparent 92%
+	);
 	color: var(--sk-ink);
 }
 
@@ -2371,11 +2408,13 @@ dialog.lk-search {
 		font-size: 2.2rem;
 	}
 
-	/* Steps of about 1.35 and 1.3 (H3 at 1.31 times the body, as on a
-	 * desktop), so an H2 whose rule has scrolled under the contents bar
-	 * still reads a level above an H3, and an H3 above the lead. */
+	/* Steps of about 1.3 from the title to an H2 and 1.24 from an H2 to an
+	 * H3 (H3 at 1.31 times the body, as on a desktop), so the title still
+	 * stands over its sections, an H2 whose rule has scrolled under the
+	 * contents bar still reads a level above an H3, and an H3 above the
+	 * lead. */
 	.lk-article h2 {
-		font-size: 1.85rem;
+		font-size: 1.7rem;
 	}
 
 	.lk-article h3 {
@@ -2489,6 +2528,29 @@ dialog.lk-search {
 	box-shadow: 1px 1px 0 var(--sk-ink);
 }
 
+/* A tap shows as a sun wash, the colour hover uses, as on the landing page,
+ * and a pressed control gives way a pixel, as a button does. */
+a,
+button,
+summary {
+	-webkit-tap-highlight-color: color-mix(
+		in srgb,
+		var(--sk-sun) 35%,
+		transparent
+	);
+}
+
+.lk-copy:active,
+.lk-icon-button:active,
+.lk-search-button:active,
+.lk-menu:active {
+	transform: translate(1px, 1px);
+}
+
+.lk-sidebar a:active {
+	background-color: color-mix(in srgb, var(--sk-sun) 22%, transparent);
+}
+
 /* Reading ------------------------------------------------------------------- */
 
 /* Prose holds to about 68 characters a line; code, tables and figures keep
@@ -2534,7 +2596,7 @@ dialog.lk-search {
 	.lk-article
 		.lk-table:has(th:nth-child(3))
 		td
-		:is(code:not([data-long], [data-words]), code, a),
+		:is(code:not([data-long], [data-words], [data-short]), code:not([data-short]), a),
 	.lk-article :is(li, p) > code[data-long] {
 		white-space: normal;
 		overflow-wrap: anywhere;
@@ -2547,17 +2609,27 @@ dialog.lk-search {
 	.lk-article
 		.lk-table:not(:has(th:nth-child(3)))
 		td:first-child
-		:is(code:not([data-long], [data-words]), code, a) {
+		:is(code:not([data-long], [data-words], [data-short]), code:not([data-short]), a) {
 		white-space: normal;
 		overflow-wrap: break-word;
 	}
 }
 
+/* On a phone, plain output (an error, a log line) wraps like prose rather
+ * than scrolling a long line out of sight; the generator marks the blocks
+ * that don't draw with their columns. */
+@media (max-width: 40rem) {
+	.lk-code[data-wrap] pre {
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+}
+
 /* On the narrowest phones, or under a reader's wider text spacing, a name
  * in prose may break rather than push the page sideways. It breaks only
- * where it would not fit at all. */
+ * where it would not fit at all, and a short one (a flag) never does. */
 @media (max-width: 24rem) {
-	.lk-article :not(pre) > code:not([data-words]) {
+	.lk-article :not(pre) > code:not([data-words], [data-short]) {
 		white-space: normal;
 		overflow-wrap: anywhere;
 	}
@@ -2571,6 +2643,21 @@ dialog.lk-search {
 
 	.lk-table:not(:has(th:nth-child(3))) td:first-child {
 		width: 32%;
+	}
+
+	.lk-article .lk-table[data-terms] td:first-child {
+		width: auto;
+	}
+}
+
+/* A glossary's name and what it is make one item, ruled off below it. */
+@media (max-width: 40rem) {
+	.lk-article .lk-table[data-terms] td:first-child {
+		border-bottom: 0;
+	}
+
+	.lk-article .lk-table[data-terms] tr:last-child td {
+		border-bottom: 0;
 	}
 }
 
@@ -2666,6 +2753,21 @@ dialog.lk-search {
 	.lk-sidebar a[aria-current="page"] {
 		outline: 2px solid Highlight;
 		outline-offset: 1px;
+	}
+
+	/* The dialog's drawn edge and the active result's wash and tick are
+	 * gone here: a system edge and a Highlight outline stand in. */
+	.lk-search {
+		border: 2px solid CanvasText;
+	}
+
+	.lk-search-results a[aria-selected="true"] {
+		outline: 2px solid Highlight;
+		outline-offset: -2px;
+	}
+
+	.lk-toc a[aria-current="true"] {
+		text-decoration-color: Highlight;
 	}
 
 	.lk-article strong {

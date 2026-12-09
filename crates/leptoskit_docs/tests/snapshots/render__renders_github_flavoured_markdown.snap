@@ -9,7 +9,7 @@ expression: "snapshot(include_str!(\"fixtures/render/gfm.md\"), &Components::new
 <thead role="rowgroup">
 <tr role="row"><th role="columnheader" style="text-align: left;" data-fit>Left</th><th role="columnheader" style="text-align: center;" data-fit>Centre</th><th role="columnheader" style="text-align: right;" data-fit>Right</th><th role="columnheader" data-fit>None</th></tr></thead>
 <tbody role="rowgroup">
-<tr role="row"><td role="cell" data-label="Left" style="text-align: left;" data-fit>a</td><td role="cell" data-label="Centre" style="text-align: center;" data-fit><strong>b</strong></td><td role="cell" data-label="Right" style="text-align: right;" data-fit><code>c</code></td><td role="cell" data-label="None" data-fit>d</td></tr></tbody>
+<tr role="row"><td role="cell" data-label="Left" style="text-align: left;" data-fit>a</td><td role="cell" data-label="Centre" style="text-align: center;" data-fit><strong>b</strong></td><td role="cell" data-label="Right" style="text-align: right;" data-fit><code data-short>c</code></td><td role="cell" data-label="None" data-fit>d</td></tr></tbody>
 </table>
 </div>
 </div>

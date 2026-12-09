@@ -52,7 +52,7 @@ A design review of the leptoskit website and docs led to these changes in the ge
 - Table headings are set as labels: mono capitals in the quiet ink. Code blocks are 14.4px. In dark, bold is a 40% sun band from 42% of the line down, with its words tinted toward sun. Only inline code that can wrap is cloned across lines, so paragraphs keep `text-wrap: pretty`. Sidebar and contents entries balance their lines.
 - In the sidebar only the open part's name is coral, and a part's chapters hang from a dashed rule.
 - Search excerpts always end on a whole word.
-- The breadcrumb starts with the docs' first page ("Docs" where `Site::home` leads out of the docs, else the site's title, `a.lk-crumb-home`), and a part's name links to the part's first page (`a.lk-crumb-part`) unless that is the page itself, so a phone has a way back to the docs' first page.
+- The breadcrumb starts with the docs' first page ("Docs" where `Site::home` leads out of the docs, else the site's title, `a.lk-crumb-home`), so a phone has a way back to the docs' first page. A part's name is plain text (`span.lk-crumb-part`): a part has no overview page, and its first page isn't one.
 - The lettering toggle has a space between "Aa" and "Plain", so its visible text matches its name.
 - A wide code block or table is a labelled `group` rather than a `region`, so a page of them no longer fills the landmarks list. A table wider than its frame by any amount scrolls inside it with the fade; a phone's stacked table never does.
 - Search results show up to two lines of snippet, cut on a whole word to about 110 characters; a list item or table cell ends with `·` in the search text, so a snippet doesn't run them together. `lk` also finds `leptoskit`, and "lk dev" puts "Building and serving" first.
@@ -78,4 +78,10 @@ A design review of the leptoskit website and docs led to these changes in the ge
 - The search dialog's close button is named "Esc, close search", so its name holds the word it shows on any screen.
 - The 404 page has a "Search the docs for it" button (`data-lk-search-missing`) that searches for the words of the missing address.
 - "oauth", "oidc" and "social login" put "Sign in with other sites" first, and a search answer can name a section ("deploy" leads with "Choosing a deployment track").
-- A part's crumb is plain text when its first page is the next crumb, so two crumbs never lead to the same page.
+- Inline code of 16 characters or fewer with no space (a flag, a short name) is marked `data-short` and never splits, so `--auth` can't break after its dashes. A code chip's fill is drawn on each of its lines (`data-split`, set by the script) only where the chip does split, so the paragraph keeps `text-wrap: pretty`.
+- A code block with no language (plain output, an error message) is marked `data-wrap` and wraps on a phone instead of scrolling, unless it draws with box characters or `|`. Code blocks set at a line height of 1.5.
+- A two-column table whose first cells are code (a glossary) is marked `data-terms` and reads as a list on a phone: each name on its own line and what it is under it at full width. It carries the explicit table roles.
+- The current sidebar entry's text is wrapped in `span.lk-nav-label`, so its marker is as wide as the words.
+- Escape closes the narrow-screen "On this page" box and returns focus to it. The search results list is out of the tab order (`tabindex="-1"`): the search field drives it. The search announces "Top 12 of N results" when it shows fewer than it found.
+- In forced colours, the search dialog has an edge, the chosen result an outline, and the current "On this page" entry a Highlight underline.
+- The docs paint a phone's browser bar the paper's colour (`theme-color`) and repaint it when the theme changes. Taps show a sun wash, pressed controls give way a pixel, and on a touch screen a section's `#` shows faintly.

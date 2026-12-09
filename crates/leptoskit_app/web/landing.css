@@ -471,7 +471,8 @@ html {
 	flex-direction: row;
 	/* Closer together just above the two-row breakpoint, so "Docs" never
 	 * runs into the buttons beside it. */
-	gap: clamp(1.25rem, 7.5vw - 4.5rem, 2rem);
+	--nav-gap: clamp(1.25rem, 7.5vw - 4.5rem, 2rem);
+	gap: var(--nav-gap);
 	align-items: center;
 	font-size: 1rem;
 }
@@ -491,6 +492,18 @@ html {
 		no-repeat;
 	clip-path: inset(0 100% 0 0);
 	transition: clip-path 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+/* A short stroke parts the site's pages from this page's sections. */
+#nav-tree::before {
+	content: "";
+	position: absolute;
+	top: 30%;
+	bottom: 30%;
+	left: calc(var(--nav-gap) / -2 - 1px);
+	width: 2px;
+	border-radius: 1px;
+	background: var(--quiet);
+	opacity: 0.5;
 }
 #nav a:focus-visible::after, #nav a[aria-current]::after {
 	clip-path: inset(0 0 0 0);
@@ -1446,12 +1459,16 @@ html {
 		font-size: clamp(6px, calc((90vw - 3rem) / 66), 9px);
 	}
 }
+/* The device is centred in the room above its caption, and the caption
+ * sits on the tile's foot, so captions keep one line as the stage turns
+ * whatever the device's height. */
 #scenes > div {
 	position: relative;
-	display: flex;
-	flex-direction: column;
+	display: grid;
+	grid-template-rows: 1fr auto;
+	grid-template-columns: minmax(0, 1fr);
+	justify-items: center;
 	align-items: center;
-	justify-content: center;
 	gap: 1.2rem;
 	min-height: 33em;
 	padding: 2em 1em;
@@ -1493,7 +1510,14 @@ html {
 		);
 	}
 	:root:not([data-theme="light"]) #feature-identity {
-		background-color: color-mix(in oklch, var(--amber) 9%, var(--paper));
+		background-color: color-mix(in oklch, var(--amber) 5%, var(--paper));
+	}
+	:root:not([data-theme="light"]) #feature-confidence {
+		background-color: color-mix(
+			in oklch,
+			color-mix(in oklab, var(--sk-pink) 50%, var(--sk-lilac)) 14%,
+			var(--paper)
+		);
 	}
 }
 :root[data-theme="dark"] #scenes > div {
@@ -1521,7 +1545,14 @@ html {
 	);
 }
 :root[data-theme="dark"] #feature-identity {
-	background-color: color-mix(in oklch, var(--amber) 9%, var(--paper));
+	background-color: color-mix(in oklch, var(--amber) 5%, var(--paper));
+}
+:root[data-theme="dark"] #feature-confidence {
+	background-color: color-mix(
+		in oklch,
+		color-mix(in oklab, var(--sk-pink) 50%, var(--sk-lilac)) 14%,
+		var(--paper)
+	);
 }
 /* Each platform gets a world of its own colour. */
 /* On dark paper a little yellow reads as olive, so the web's world and the
@@ -1533,7 +1564,9 @@ html {
 #scene-web {
 	--tint: var(--sk-sun);
 	--tint-dark: var(--amber);
-	--dark-tint: 9%;
+	/* A trace only: more amber on dark paper is brown. Its dots and glow
+	 * carry the hue. */
+	--dark-tint: 5%;
 }
 #scene-ios {
 	--tint: var(--sk-sky);
@@ -1568,6 +1601,7 @@ html {
 		no-repeat;
 }
 [id^="scene-"][id$="-caption"] {
+	align-self: end;
 	/* The drawn mono's strokes break up below 13px on a tinted tile. A
 	 * caption is a sentence-case phrase, not a label, so it isn't spaced
 	 * out like one. */
@@ -1974,12 +2008,14 @@ html {
 /* The caption and the note share the card's width and left edge, so the
  * three read as one column. */
 #preview-caption,
-#preview-note {
+#preview-note,
+#site #preview-nojs {
 	align-self: center;
 	width: min(100%, 330px);
 	text-align: start;
 }
-#preview-note {
+#preview-note,
+#site #preview-nojs {
 	margin: 0 auto;
 	color: var(--quiet);
 	font-size: 0.95rem;
@@ -2225,8 +2261,14 @@ html {
 #feature-identity {
 	background-color: color-mix(in oklch, var(--sk-sun) 14%, var(--paper));
 }
+/* Motion takes a peach (coral warmed by sun), so it never reads as the
+ * Agents card's pink beside it. */
 #feature-motion {
-	background-color: color-mix(in oklch, var(--sk-coral) 11%, var(--paper));
+	background-color: color-mix(
+		in oklch,
+		color-mix(in oklab, var(--sk-coral) 55%, var(--sk-sun)) 14%,
+		var(--paper)
+	);
 }
 #feature-confidence {
 	background-color: color-mix(in oklch, var(--sk-pink) 12%, var(--paper));
@@ -2551,7 +2593,8 @@ noscript {
 		justify-self: stretch;
 		justify-content: flex-start;
 		flex-wrap: nowrap;
-		gap: 1.75rem;
+		--nav-gap: 1.75rem;
+		gap: var(--nav-gap);
 		margin: -0.35rem;
 		padding: 0.35rem;
 		overflow-x: auto;
@@ -2640,7 +2683,8 @@ noscript {
 /* A tablet held upright: closer links let all six fit the row. */
 @media (min-width: 700.02px) and (max-width: 56.24rem) {
 	#nav {
-		gap: 1rem;
+		--nav-gap: 1rem;
+		gap: var(--nav-gap);
 	}
 }
 /* On a short screen (a phone on its side, a laptop at 200% zoom) the
@@ -2668,7 +2712,8 @@ noscript {
 		font-size: 0.875rem;
 	}
 	#nav {
-		gap: 1.25rem;
+		--nav-gap: 1.25rem;
+		gap: var(--nav-gap);
 		font-size: 0.95rem;
 	}
 	#hero {
@@ -2838,7 +2883,8 @@ noscript {
 	/* Closer links and a shorter fade, so part of the next link always
 	 * shows past the edge of the row. */
 	#nav {
-		gap: 1rem;
+		--nav-gap: 1rem;
+		gap: var(--nav-gap);
 		animation-name: nav-fade-narrow;
 	}
 	#brand-mark {
@@ -2954,8 +3000,12 @@ noscript {
 /* The map names the platform in view in the row (landing.mjs sets
  * data-on as the row moves). */
 @media (max-width: 700px) {
+	/* The names stack in one cell and only the one in view shows, so the
+	 * map keeps the size of its widest name and the row under it never
+	 * moves as the scenes swipe. */
 	#widget-map[data-on] [id$="-swap"] > span {
-		display: none;
+		display: inline;
+		visibility: hidden;
 	}
 	#widget-map[data-on="web"] [id$="-swap"] > [id$="-web"],
 	#widget-map[data-on="ios"] [id$="-swap"] > [id$="-ios"],
@@ -2965,7 +3015,7 @@ noscript {
 	#widget-map[data-on="linux"] [id$="-swap"] > [id$="-linux"],
 	#widget-map[data-on="terminal"] [id$="-swap"] > [id$="-terminal"],
 	#widget-map[data-on="harmonyos"] [id$="-swap"] > [id$="-harmonyos"] {
-		display: inline;
+		visibility: visible;
 	}
 }
 
@@ -3032,6 +3082,13 @@ noscript {
 	}
 	#hero-fan {
 		display: none;
+	}
+	/* The drawn underline of the section in view is a mask, which forced
+	 * colours drop: a real underline stands in. */
+	#nav a[aria-current],
+	#ticker > a[aria-current="true"] {
+		text-decoration: underline 2px;
+		text-underline-offset: 0.35em;
 	}
 }
 

@@ -358,9 +358,10 @@ fn links_between_pages_relative_to_each_page() {
 	assert!(install.contains("href=\"macos.html#homebrew\""));
 	assert!(install.contains("href=\"../index.html\">back home"));
 	assert!(install.contains("href=\"../_leptoskit/site.css\""));
-	assert!(
-		install.contains("<a href=\"../guide/install.html\" aria-current=\"page\">Install</a>")
-	);
+	assert!(install.contains(
+		"<a href=\"../guide/install.html\" aria-current=\"page\"><span \
+			 class=\"lk-nav-label\">Install</span></a>"
+	));
 	assert!(
 		install.contains(
 			"href=\"https://github.com/example/project/edit/main/docs/guide/install.md\""

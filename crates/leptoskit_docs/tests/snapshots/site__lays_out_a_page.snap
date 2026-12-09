@@ -92,7 +92,9 @@ expression: "page.replace(\"><\", \">\\n<\")"
 <ul class="lk-nav-list" id="lk-part-1-list" aria-labelledby="lk-part-1">
 <li>
 <div class="lk-nav-row">
-<a href="../guide/install.html" aria-current="page">Install</a>
+<a href="../guide/install.html" aria-current="page">
+<span class="lk-nav-label">Install</span>
+</a>
 <button type="button" class="lk-nav-toggle" aria-expanded="true" aria-label="Toggle Install">
 <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
 <path d="M5.5 3.5 10.5 8l-5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
@@ -250,7 +252,7 @@ expression: "page.replace(\"><\", \">\\n<\")"
 <span aria-hidden="true" class="lk-search-close-word">Close</span>
 </button>
 </div>
-<ol id="lk-search-results" class="lk-search-results" role="listbox" aria-label="Results">
+<ol id="lk-search-results" class="lk-search-results" tabindex="-1" role="listbox" aria-label="Results">
 </ol>
 <p class="lk-visually-hidden" data-lk-search-status="" role="status" aria-live="polite">
 </p>

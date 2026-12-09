@@ -1158,6 +1158,32 @@ a > code {
 	.lk-table[data-compact] tr:last-child td:not(:first-child) {
 		border-bottom: 0;
 	}
+
+	/* A two-column table of names (the generator marks it) reads as a list
+	 * in its frame: each name on a line of its own, and what it is under it
+	 * at the full width, not in the half the names leave. */
+	.lk-table[data-terms] :is(table, tbody, tr, td) {
+		display: block;
+	}
+
+	.lk-table[data-terms] thead {
+		display: block;
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+
+	.lk-table[data-terms] td:first-child {
+		padding-bottom: 0;
+		border-bottom: 0;
+	}
+
+	.lk-table[data-terms] td + td {
+		padding-top: 0.3rem;
+	}
 }
 
 /* Callouts ----------------------------------------------------------------- */

@@ -90,17 +90,20 @@ if (nav) {
 			});
 		}
 	};
-	// A link reached with Tab scrolls the row so it stands clear of the
-	// fades at its edges.
+	// A link reached with Tab scrolls to the middle of the row, clear of
+	// the fades at its edges and of where snapping could leave it, so its
+	// focus ring shows whole.
 	nav.addEventListener("focusin", (event) => {
 		if (nav.scrollWidth <= nav.clientWidth) return;
 		const row = nav.getBoundingClientRect();
 		const box = event.target.getBoundingClientRect();
-		const room = 40;
-		if (box.left < row.left + room) {
-			nav.scrollLeft -= row.left + room - box.left;
-		} else if (box.right > row.right - room) {
-			nav.scrollLeft += box.right - (row.right - room);
+		const room = 48;
+		if (box.left < row.left + room || box.right > row.right - room) {
+			nav.scrollTo({
+				left: nav.scrollLeft + box.left - row.left -
+					(row.width - box.width) / 2,
+				behavior: "auto",
+			});
 		}
 	});
 	let waiting = false;

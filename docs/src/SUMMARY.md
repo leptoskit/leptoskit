@@ -17,7 +17,7 @@
   - [Screen state](guide/shared/state.md)
   - [Use controls and scrolling](guide/shared/controls.md)
   - [Links, dialogs, and menus](guide/shared/overlays.md)
-- [Live components](components/readme.md)
+- [Component gallery](components/readme.md)
   - [Form controls](components/forms.md)
   - [Overlays and feedback](components/overlays.md)
   - [Navigation and layout](components/navigation.md)

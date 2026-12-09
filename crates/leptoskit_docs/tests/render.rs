@@ -266,7 +266,7 @@ fn indexes_the_names_a_table_lists() {
 
 	let html = rendered.view.to_html_string();
 	assert!(
-		html.contains("<td data-label=\"Component\"><code>Button(label)</code></td>"),
+		html.contains("<td data-label=\"Component\"><code data-short>Button(label)</code></td>"),
 		"a call keeps its parentheses with its name: {html}"
 	);
 	assert!(

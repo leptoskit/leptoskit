@@ -341,9 +341,13 @@ impl<'d> Walker<'d, '_> {
 				// column never cuts a short command mid-word.
 				let words = (length > 20 || self.in_table > 0) && code.value.contains(' ');
 				let breaks = long || self.in_table > 0;
+				// A flag or name of 16 characters or fewer fits any column,
+				// so a narrow screen never splits it (`--` / `cloud`).
+				let short = length <= SHORT_CODE && !code.value.contains(' ');
 				let element = html::code()
 					.bool_attr("data-long", long)
-					.bool_attr("data-words", words);
+					.bool_attr("data-words", words)
+					.bool_attr("data-short", short);
 				if words {
 					element.children(words_of(&code.value, breaks)).into()
 				} else if breaks {
@@ -565,8 +569,18 @@ impl<'d> Walker<'d, '_> {
 				.child(html::span().class("lk-code-lang").text(code_label(lang))),
 		};
 
+		// Plain output (an error message, a log line) wraps on a narrow
+		// screen like prose rather than scrolling a long line out of sight.
+		// A block that draws with its columns (a tree, a table) keeps its
+		// shape.
+		let wraps = language.is_none()
+			&& !code.value.lines().any(|line| {
+				line.contains(|c: char| ('\u{2500}'..='\u{257f}').contains(&c) || c == '|')
+			});
+
 		html::figure()
 			.attr("data-lang", lang)
+			.bool_attr("data-wrap", wraps)
 			.class("lk-code")
 			.child(head.child(copy))
 			.child(html::pre().child(body))
@@ -657,11 +671,27 @@ impl<'d> Walker<'d, '_> {
 					})
 			})
 			.collect::<Vec<_>>();
+		// A two-column table that names things in code and says what each
+		// one is reads as a list on a phone: the name on a line of its own,
+		// and what it is under it at the column's full width, rather than in
+		// what the names leave of a narrow row.
+		let glossary = labels.len() == 2
+			&& rows.clone().nth(1).is_some()
+			&& rows.clone().skip(1).all(|row| {
+				matches!(
+					row.children()
+						.and_then(|cells| cells.first())
+						.and_then(Node::children)
+						.and_then(|children| children.first()),
+					Some(Node::InlineCode(_))
+				)
+			});
 		// A table of three or more columns stacks into cards on a phone, and
-		// a browser that drops a table's semantics with its display (WebKit
-		// has) would read the cards as loose text: explicit roles keep the
-		// rows, cells and headings a screen reader announces.
-		let roles = labels.len() >= 3;
+		// a glossary into a list, and a browser that drops a table's
+		// semantics with its display (WebKit has) would read them as loose
+		// text: explicit roles keep the rows, cells and headings a screen
+		// reader announces.
+		let roles = labels.len() >= 3 || glossary;
 		self.in_table += 1;
 		let head = rows
 			.next()
@@ -677,6 +707,7 @@ impl<'d> Walker<'d, '_> {
 		html::div()
 			.class("lk-table")
 			.bool_attr("data-compact", compact)
+			.bool_attr("data-terms", glossary)
 			.child(
 				html::div().class("lk-table-scroll").child(
 					html::table()
@@ -960,6 +991,10 @@ const COMPACT_VALUE: usize = 24;
 
 /// The longest single word that lets a table column shrink to fit it.
 const FIT_VALUE: usize = 14;
+
+/// The longest inline code, without spaces, that never breaks: it fits the
+/// narrowest phone's column even under a reader's wider letter spacing.
+const SHORT_CODE: usize = 16;
 
 /// Where a list item or a table cell ends in a section's search text, so a
 /// result's snippet doesn't run two cells or two items into one sentence.

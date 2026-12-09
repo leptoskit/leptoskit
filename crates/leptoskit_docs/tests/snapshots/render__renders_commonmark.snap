@@ -2,7 +2,7 @@
 source: crates/leptoskit_docs/tests/render.rs
 expression: "snapshot(include_str!(\"fixtures/render/commonmark.md\"), &Components::new())"
 ---
-<h1 id="the-title-of-the-page">The <code>title</code> of the page<a href="#the-title-of-the-page" aria-hidden="true" tabindex="-1" class="lk-anchor">#</a></h1>
+<h1 id="the-title-of-the-page">The <code data-short>title</code> of the page<a href="#the-title-of-the-page" aria-hidden="true" tabindex="-1" class="lk-anchor">#</a></h1>
 <p>The first paragraph has <strong>strong</strong>, <em>emphasis</em>, <code>inline code</code>, and a
 hard break here<br>followed by <a href="guide/next.md" title="Next page">a link</a> and an <img src="assets/dot.svg" alt="inline image" loading="lazy">.</p>
 <h2 id="lists">Lists<a href="#lists" aria-hidden="true" tabindex="-1" class="lk-anchor">#</a></h2>
@@ -46,7 +46,7 @@ hard break here<br>followed by <a href="guide/next.md" title="Next page">a link<
 </div>
 <pre><code>Qapla'</code></pre>
 </figure>
-<figure data-lang="text" class="lk-code">
+<figure data-lang="text" data-wrap class="lk-code">
 <div class="lk-code-head"><span class="lk-code-lang">code</span><button type="button" class="lk-copy" aria-label="Copy code" hidden>Copy</button>
 </div>
 <pre><code>no language at all</code></pre>

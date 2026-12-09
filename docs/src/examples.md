@@ -17,7 +17,7 @@ Switch a player to **AppKit** to see that screen drawn natively instead: real Ap
 
 ## Component studios
 
-The studios hold every built-in control, grouped as the [live components](components/readme.md) are.
+The studios hold every built-in control, grouped as the [component gallery](components/readme.md) is.
 
 <Gallery>
 	<Play app="gallery" start="?screen=components" title="Component studio" description="The component studio with native input controls, a layered composition, a custom purple button, and a scrolling preview list." width="1200" height="800" native="https://f002.backblazeb2.com/file/leptoskit/docs/component-studio.png">Shared builders compose real native controls, typed layouts, clipping, decorative labels, and an eager scrolling list. The custom pressable supports keyboard and accessibility activation. Drag the slider, or tick a box.</Play>
@@ -88,7 +88,7 @@ Every example lives in the leptoskit repository, most under `examples/`:
 
 ### What plays here
 
-The gallery (including all four [live components](components/readme.md) studios), Observatory, Postcard, and Field play on this page, as the same web build `leptoskit build --platform web` makes. The others run elsewhere:
+The gallery (including all four [component gallery](components/readme.md) studios), Observatory, Postcard, and Field play on this page, as the same web build `leptoskit build --platform web` makes. The others run elsewhere:
 
 - `huddle`, `commonplace`, `analytics`, and `admin_demo` run their own servers (for live queries, sign-in, extensions, services, or admin APIs), and a static page has none.
 - `harbor` reads its board through server functions, and it has no browser client: it prints what a screen reader would read.

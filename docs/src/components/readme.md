@@ -1,4 +1,4 @@
-# Live components
+# Component gallery
 
 Every component in leptoskit is a Rust builder function exported from `leptoskit::prelude` (and `leptoskit::components`) that returns an `Element`. You write a screen once with Tailwind classes; on the web it renders real semantic HTML elements (including server rendering and hydration), and on macOS, iOS, Android, Linux, Windows, the terminal, HarmonyOS (experimental), and Wear OS / watchOS (experimental) it commits native widgets laid out by `leptoskit_yoga`.
 
