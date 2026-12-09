@@ -63,7 +63,7 @@ pub const TOKENS: &[Token] = &[
 	token("mark", "#ffefcd", "#3e331b"),
 	// State colours at 8% (14–16% in the dark), behind a row in that state.
 	token("good-wash", "#e3f3e7", "#1d3124"),
-	token("warn-wash", "#faecdf", "#382e18"),
+	token("warn-wash", "#fbe8c8", "#382e18"),
 	token("bad-wash", "#ffe7e7", "#3b2427"),
 	// Mint at 18%: a value that just changed.
 	token("mint-wash", "#d4f0eb", "#1c3732"),

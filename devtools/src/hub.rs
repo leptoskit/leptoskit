@@ -643,6 +643,7 @@ mod imp {
 	/// scheduled try isn't waited for.
 	pub fn retry() {
 		ATTEMPTS.set(0);
+		store::update(|model| model.retrying = true);
 		STREAM.with_borrow_mut(|stream| {
 			if let Some(old) = stream.take() {
 				old.close();
@@ -752,10 +753,26 @@ mod imp {
 		let opened = Closure::<dyn FnMut()>::new(|| {
 			ATTEMPTS.set(0);
 			let lost = store::peek(|model| model.connection == Connection::Lost);
+			// Focus in the band that is about to hide goes to the shown
+			// row, not to the page.
+			let in_band = web_sys::window()
+				.and_then(|window| window.document())
+				.and_then(|document| document.active_element())
+				.is_some_and(|element| element.closest("#dt-lost-band").ok().flatten().is_some());
 			store::update(|model| {
 				model.connection = Connection::Live;
 				model.lost_at_ms = None;
+				model.retrying = false;
+				model.retry_failed_at_ms = None;
+				// The band's going moves the panes: the selected row is
+				// brought back into sight.
+				if lost {
+					model.reveal += 1;
+				}
 			});
+			if in_band {
+				crate::view::focus_shown_row();
+			}
 			if lost {
 				store::announce("The hub is answering again.");
 				spawn_local(load());
@@ -766,17 +783,27 @@ mod imp {
 
 		let failed = Closure::<dyn FnMut()>::new(|| {
 			let was = store::peek(|model| model.connection == Connection::Live);
+			let retried = store::peek(|model| model.retrying);
+			let now = js_sys::Date::now() as u64;
 			store::update(|model| {
 				model.connection = Connection::Lost;
 				if was {
-					model.lost_at_ms = Some(js_sys::Date::now() as u64);
+					model.lost_at_ms = Some(now);
+					model.reveal += 1;
+				}
+				if retried {
+					model.retrying = false;
+					model.retry_failed_at_ms = Some(now);
 				}
 			});
+			if retried {
+				store::announce("Still not answering. DevTools keeps trying.");
+			}
 			// Said once, when it happens; the band under the views keeps
 			// saying it on screen.
 			if was {
 				store::announce(
-					"The hub stopped answering. What shows is as it was; nothing reaches the app until it reconnects.",
+					"The hub stopped answering. What shows is from then, and nothing reaches the app until it's back.",
 				);
 			}
 			let closed = STREAM.with_borrow(|stream| {

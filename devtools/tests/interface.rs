@@ -791,7 +791,7 @@ fn a_node_on_several_platforms_is_compared_and_highlighted_everywhere() {
 		))
 		.unwrap();
 	tester
-		.find(&Finder::text("390×40 · iPhone\u{a0}17"))
+		.find(&Finder::text("390×40 ·\u{a0}iPhone\u{a0}17"))
 		.unwrap();
 	tester.tap(&Finder::text("Highlight everywhere")).unwrap();
 	let key = MatchKey::new("src/screen.rs:3:5#0");

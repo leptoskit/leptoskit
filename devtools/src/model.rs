@@ -340,6 +340,11 @@ pub struct Model {
 	/// When the stream was lost, in milliseconds since the epoch, while it
 	/// is.
 	pub lost_at_ms: Option<u64>,
+	/// Whether a reconnect the person asked for is under way.
+	pub retrying: bool,
+	/// When the last reconnect the person asked for failed, in milliseconds
+	/// since the epoch, until the stream opens.
+	pub retry_failed_at_ms: Option<u64>,
 	/// What the hub said about itself.
 	pub hub: Option<HubInfo>,
 	/// Every session, by id.
@@ -409,6 +414,10 @@ pub struct Model {
 	/// Columns and other extras show by it; until it is known, by window
 	/// widths worked out from the panes beside the list.
 	pub list_width: Option<u32>,
+	/// The view, item and details width at which the item's status stamp
+	/// wrapped under its name: there the stamp opens the details instead,
+	/// so the strip keeps the list toolbar's height and their rules meet.
+	pub stamp_below: Option<(Panel, String, Option<u32>)>,
 	/// The details pane's measured width, to the 8px below, once laid out:
 	/// a folded JSON line is cut to it at a word.
 	pub details_width: Option<u32>,

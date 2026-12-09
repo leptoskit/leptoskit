@@ -512,6 +512,19 @@ pub fn list_width(width: f32) {
 	});
 }
 
+/// Notes the details title's laid-out height: past one line, the shown
+/// item's stamp moves into the details for as long as it and the pane's
+/// width stay.
+pub fn title_height(height: f32, panel: Panel, key: &str) {
+	if height <= 40.0 {
+		return;
+	}
+	let wanted = peek(|model| Some((panel, key.to_owned(), model.details_width)));
+	if peek(|model| model.stamp_below != wanted) {
+		update(|model| model.stamp_below = wanted);
+	}
+}
+
 /// Records the details pane's width, to the 8px below.
 pub fn details_width(width: f32) {
 	if !width.is_finite() || width <= 0.0 {
@@ -976,16 +989,18 @@ fn json_mistake(error: &serde_json::Error) -> String {
 	)
 }
 
-/// Starts or stops recording commit timings.
-pub fn profile(on: bool) {
+/// Starts or stops recording commit timings; false when the hub isn't answering, so
+/// nothing was sent.
+pub fn profile(on: bool) -> bool {
 	if unreachable() {
-		return;
+		return false;
 	}
 	send(if on {
 		Command::StartProfiling
 	} else {
 		Command::StopProfiling
 	});
+	true
 }
 
 /// Highlights the selected node in every session of the app that has it.
