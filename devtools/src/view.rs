@@ -1153,21 +1153,16 @@ fn first_run(said: Option<&str>, root: Option<&str>) -> Element {
 				"leptoskit dev --platform macos",
 			],
 		))
+		// The folder the hub serves, so a wrong one shows at once.
+		.children(root.map(|root| {
+			View()
+				.class("-mb-2 flex-row flex-wrap items-center gap-x-1")
+				.child(Text("Watching").class(HINT))
+				.child(inline(root).class("min-w-0 shrink"))
+		}))
 		.child(
 			View()
 				.class("flex-row flex-wrap items-center gap-x-1")
-				// The folder the hub serves, so a wrong one shows at once.
-				.children(
-					root.map(|root| {
-						[
-							Text("Watching").class(HINT),
-							inline(root).class("min-w-0 shrink"),
-							Text("·").class(HINT).aria_hidden(true),
-						]
-					})
-					.into_iter()
-					.flatten(),
-				)
 				.child(Text("Wrong project? Run").class(HINT))
 				.child(inline("leptoskit dev"))
 				.child(
