@@ -103,8 +103,8 @@ pub(super) fn status(dir: &Path, c: &InfraConfig) -> Result<()> {
 		};
 
 		let command = format!(
-			"python3 -c {} {} {}",
-			remote::quote(include_str!("status.py")),
+			"bash -c {} _ {} {}",
+			remote::quote(include_str!("status.sh")),
 			remote::quote(&c.name),
 			services
 		);

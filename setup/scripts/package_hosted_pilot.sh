@@ -8,16 +8,12 @@ if [[ $# != 2 ]]; then
 	exit 2
 fi
 pilot_origin="$1"
-pilot_output="$(python3 -c 'import os,sys; print(os.path.abspath(sys.argv[1]))' "$2")"
-python3 - "$pilot_origin" <<'PY'
-import sys
-from urllib.parse import urlsplit
-url = urlsplit(sys.argv[1])
-if (url.scheme != 'https' or not url.hostname or url.username or url.password
-        or url.path not in ('', '/') or url.query or url.fragment
-        or url.port not in (None, 443)):
-    raise SystemExit('use a public HTTPS origin without credentials, path, query or fragment')
-PY
+pilot_output="$(realpath -ms "$2")"
+if [[ "$pilot_origin" =~ [[:space:]@?#] ]] ||
+	[[ ! "$pilot_origin" =~ ^[Hh][Tt][Tt][Pp][Ss]://([^/:@?#]+|\[[0-9A-Fa-f:.]+\])(:443)?/?$ ]]; then
+	echo "use a public HTTPS origin without credentials, path, query or fragment" >&2
+	exit 1
+fi
 if [[ "$(uname -s)" != Linux ]]; then
 	echo "Build the hosted pilot on Linux so its broker runs on the deployment host." >&2
 	exit 2
@@ -35,7 +31,7 @@ if [[ -n "$(git status --porcelain)" ]]; then
 fi
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
 pilot_target="$(rustc -vV | sed -n 's/^host: //p')"
-pilot_target_dir="$(cargo metadata --locked --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
+pilot_target_dir="$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.target_directory')"
 pilot_revision="$(git rev-parse HEAD)"
 mkdir -p "$(dirname "$pilot_output")"
 pilot_stage="$(mktemp -d "${pilot_output}.tmp.XXXXXX")"
@@ -53,35 +49,54 @@ mkdir "$pilot_stage/systemd"
 install -m 0644 crates/leptoskit_app/deploy/leptoskit-cloud.service "$pilot_stage/systemd/"
 install -m 0644 crates/leptoskit_app/deploy/leptoskit-cloud.sysusers "$pilot_stage/systemd/"
 install -m 0644 crates/leptoskit_app/deploy/broker.env.example "$pilot_stage/"
-python3 - "$pilot_stage" "$pilot_revision" "$pilot_origin" "$pilot_target" <<'PY'
-import hashlib
-import json
-from pathlib import Path
-import platform
-import subprocess
-import sys
-root = Path(sys.argv[1])
-binary = root / 'leptoskit-cloud'
-with binary.open('rb') as source:
-    if source.read(4) != b'\x7fELF':
-        raise SystemExit('the deployment broker must be a Linux ELF executable')
-linkage = subprocess.check_output(['readelf', '-l', '-d', str(binary)], text=True)
-if '/nix/store/' in linkage:
-    raise SystemExit('the broker requires the Nix store; build with the system Linux compiler')
-operating_system = platform.freedesktop_os_release()
-(root / 'release.json').write_text(json.dumps({
-    'revision': sys.argv[2], 'origin': sys.argv[3].rstrip('/'),
-    'target': sys.argv[4], 'build_os': {
-        'id': operating_system.get('ID'), 'version': operating_system.get('VERSION_ID'),
-    },
-}, indent=2) + '\n')
-files = sorted(path for path in root.rglob('*') if path.is_file())
-with (root / 'SHA256SUMS').open('w') as manifest:
-    for path in files:
-        with path.open('rb') as source:
-            digest = hashlib.file_digest(source, 'sha256').hexdigest()
-        manifest.write(f'{digest}  {path.relative_to(root).as_posix()}\n')
-PY
+
+elf_magic="$(head -c 4 "$pilot_stage/leptoskit-cloud" | od -An -tx1 | tr -d ' \n')"
+if [[ "$elf_magic" != "7f454c46" ]]; then
+	echo "the deployment broker must be a Linux ELF executable" >&2
+	exit 1
+fi
+linkage="$(readelf -l -d "$pilot_stage/leptoskit-cloud")"
+if grep -qF '/nix/store/' <<<"$linkage"; then
+	echo "the broker requires the Nix store; build with the system Linux compiler" >&2
+	exit 1
+fi
+
+os_release=""
+if [[ -f /etc/os-release ]]; then
+	os_release="/etc/os-release"
+elif [[ -f /usr/lib/os-release ]]; then
+	os_release="/usr/lib/os-release"
+fi
+build_os_id=""
+build_os_version=""
+if [[ -n "$os_release" ]]; then
+	build_os_id="$(awk -F= '/^ID=/{sub(/^ID=/,""); gsub(/^["'\'']|["'\'']$/,""); v=$0} END{printf "%s", v}' "$os_release")"
+	build_os_version="$(awk -F= '/^VERSION_ID=/{sub(/^VERSION_ID=/,""); gsub(/^["'\'']|["'\'']$/,""); v=$0} END{printf "%s", v}' "$os_release")"
+fi
+
+jq -n \
+	--arg revision "$pilot_revision" \
+	--arg origin "${pilot_origin%/}" \
+	--arg target "$pilot_target" \
+	--arg os_id "$build_os_id" \
+	--arg os_ver "$build_os_version" \
+	'{
+		revision: $revision,
+		origin: $origin,
+		target: $target,
+		build_os: {
+			id: (if $os_id == "" then null else $os_id end),
+			version: (if $os_ver == "" then null else $os_ver end)
+		}
+	}' >"$pilot_stage/release.json"
+
+(
+	cd "$pilot_stage"
+	find . -type f ! -path './SHA256SUMS' | sed 's|^\./||' | LC_ALL=C sort | while IFS= read -r rel; do
+		digest="$(sha256sum "$rel" | awk '{print $1}')"
+		printf '%s  %s\n' "$digest" "$rel"
+	done >SHA256SUMS
+)
 mv "$pilot_stage" "$pilot_output"
 tar -C "$pilot_output" -czf "$pilot_output.tar.gz" .
 echo "Hosted pilot bundle: $pilot_output.tar.gz"

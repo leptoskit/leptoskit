@@ -330,7 +330,7 @@ Produce compatible graph artifacts by running `lk build` from the same project o
 
 ## Release a static frontend to Linux
 
-Use a static release to update documentation without installing or restarting your compiler service. Targets need Linux, systemd, Python 3, and an existing dedicated `leptoskit-edge` user and group. The operator command runs on Unix. Select static units explicitly:
+Use a static release to update documentation without installing or restarting your compiler service. Targets need Linux, systemd, `jq`, `curl`, `openssl`, and an existing dedicated `leptoskit-edge` user and group. The operator command runs on Unix. Select static units explicitly:
 
 ```sh
 lk infra release plan --unit frontends.docs --version docs-20261108 \

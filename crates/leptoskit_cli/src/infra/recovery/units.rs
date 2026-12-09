@@ -10,7 +10,7 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 UMask=0077
-ExecStart=/usr/bin/python3 {base}/recovery.py backup
+ExecStart=/bin/bash {base}/recovery.sh backup
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
@@ -66,7 +66,7 @@ mod tests {
 		assert_eq!(directive(&unit, "[Service]", "UMask"), "0077");
 		assert_eq!(
 			directive(&unit, "[Service]", "ExecStart"),
-			"/usr/bin/python3 /var/lib/leptoskit/notes/control/recovery.py backup"
+			"/bin/bash /var/lib/leptoskit/notes/control/recovery.sh backup"
 		);
 		assert_eq!(directive(&unit, "[Service]", "ProtectSystem"), "strict");
 		assert_eq!(

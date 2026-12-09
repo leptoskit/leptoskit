@@ -11,10 +11,9 @@ RUN for attempt in 1 2 3; do \
         if [ "$attempt" = 3 ]; then echo "apt-get update failed 3 times" >&2; exit 1; fi; \
         sleep $((attempt * 30)); \
     done \
-    && apt-get -o Acquire::Retries=5 install --yes --no-install-recommends ca-certificates libstdc++6 python3 \
+    && apt-get -o Acquire::Retries=5 install --yes --no-install-recommends ca-certificates libstdc++6 curl jq \
     && rm -rf /var/lib/apt/lists/*
 COPY bundle /bundle
 COPY checks /checks
-ENV PYTHONDONTWRITEBYTECODE=1
 USER 10001:10001
-ENTRYPOINT ["python3", "/checks/hosted_pilot_local.py", "--binary", "/bundle/leptoskit-cloud", "--site", "/bundle/site"]
+ENTRYPOINT ["bash", "/checks/hosted_pilot_local.sh", "--binary", "/bundle/leptoskit-cloud", "--site", "/bundle/site"]

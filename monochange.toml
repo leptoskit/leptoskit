@@ -1385,7 +1385,7 @@ packages = [{ name = "leptoskit_testing", features = ["native-ui"] }]
 paths = [
 	"setup/native-ui/package.json",
 	"setup/native-ui/package-lock.json",
-	"setup/scripts/native_wda_build_test.py",
+	"setup/scripts/native_wda_build_test.sh",
 	"setup/scripts/native_wda_build.sh",
 	"setup/scripts/native_mobile_run.sh",
 	"setup/scripts/native_fixture_ios.sh",

@@ -1,6 +1,6 @@
 //! The checks against fixtures made by another implementation (libxml2's
 //! canonicalisation and Python's `cryptography`, by
-//! `tests/data/saml/make_fixtures.py`), and against the ways SAML
+//! `tests/data/saml/make_fixtures.sh`), and against the ways SAML
 //! signatures have been bypassed.
 
 use proptest::prelude::*;

@@ -178,8 +178,8 @@ fn ready(
 	environment: &BTreeMap<String, String>,
 ) -> Result<()> {
 	let script = format!(
-		"python3 -c {}",
-		super::remote::quote(include_str!("readiness.py"))
+		"bash -c {}",
+		super::remote::quote(include_str!("readiness.sh"))
 	);
 	let input = serde_json::to_vec(
 		&serde_json::json!({"container":format!("{service}-web-{version}"),"service":service,"port":port,"environment":environment}),
@@ -227,14 +227,172 @@ mod tests {
 	}
 
 	#[test]
+	#[cfg(unix)]
 	fn actual_readiness_probe_checks_runtime_and_environment() {
-		let status = std::process::Command::new("python3")
-			.arg(concat!(
-				env!("CARGO_MANIFEST_DIR"),
-				"/src/infra/releases/readiness_test.py"
-			))
-			.status()
-			.expect("Python 3 is required for managed release readiness tests");
-		assert!(status.success());
+		use std::io::Read as _;
+		use std::io::Write as _;
+		use std::net::TcpListener;
+		use std::os::unix::fs::PermissionsExt as _;
+		use std::process::Command;
+		use std::process::Stdio;
+		use std::sync::Arc;
+		use std::sync::atomic::AtomicBool;
+		use std::sync::atomic::AtomicU16;
+		use std::sync::atomic::Ordering;
+
+		let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+		listener.set_nonblocking(true).unwrap();
+		let port = listener.local_addr().unwrap().port();
+		let status_code = Arc::new(AtomicU16::new(200));
+		let stop = Arc::new(AtomicBool::new(false));
+		let server_status = Arc::clone(&status_code);
+		let server_stop = Arc::clone(&stop);
+		let server = std::thread::spawn(move || {
+			while !server_stop.load(Ordering::Relaxed) {
+				match listener.accept() {
+					Ok((mut stream, _)) => {
+						let mut buf = [0u8; 4096];
+						let n = stream.read(&mut buf).unwrap_or(0);
+						let req = String::from_utf8_lossy(&buf[..n]);
+						let path = req
+							.lines()
+							.next()
+							.and_then(|l| l.split_whitespace().nth(1))
+							.unwrap_or("");
+						let code = if path == "/readyz" {
+							server_status.load(Ordering::Relaxed)
+						} else {
+							404
+						};
+						let response = format!(
+							"HTTP/1.1 {code} Test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+						);
+						let _ = stream.write_all(response.as_bytes());
+					}
+					Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+						std::thread::sleep(std::time::Duration::from_millis(10));
+					}
+					Err(_) => break,
+				}
+			}
+		});
+
+		let temp = tempfile::tempdir().unwrap();
+		let bin = temp.path().join("bin");
+		std::fs::create_dir(&bin).unwrap();
+		let docker = bin.join("docker");
+		std::fs::write(
+			&docker,
+			"#!/usr/bin/env bash\nset -euo pipefail\nif [[ \"$1\" == \"ps\" ]]; then\n\tprintf '%s\\n' \"$PROBE_ACTIVE\"\nelse\n\tprintf '%s\\n' \"$PROBE_INSPECT\"\nfi\n",
+		)
+		.unwrap();
+		std::fs::set_permissions(&docker, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+		let base_record = serde_json::json!({
+			"Name": "/notes-web-v1",
+			"State": {"Running": true, "Restarting": false},
+			"Config": {"Env": ["TOKEN=fixture-current-secret", "PATH=/usr/bin"]},
+			"NetworkSettings": {"Networks": {"kamal": {"IPAddress": "127.0.0.1"}}},
+		});
+		let request = serde_json::json!({
+			"container": "notes-web-v1",
+			"service": "notes",
+			"port": port,
+			"environment": {"TOKEN": "fixture-current-secret"},
+		});
+
+		let path_env = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
+			&std::env::var_os("PATH").unwrap_or_default(),
+		)))
+		.unwrap();
+
+		let invoke = |record: &serde_json::Value, active: &str| {
+			let mut child = Command::new("bash")
+				.arg("-c")
+				.arg(include_str!("readiness.sh"))
+				.env("PATH", &path_env)
+				.env("PROBE_ACTIVE", active)
+				.env("PROBE_INSPECT", serde_json::to_string(&[record]).unwrap())
+				.stdin(Stdio::piped())
+				.stdout(Stdio::piped())
+				.stderr(Stdio::piped())
+				.spawn()
+				.unwrap();
+			child
+				.stdin
+				.take()
+				.unwrap()
+				.write_all(&serde_json::to_vec(&request).unwrap())
+				.unwrap();
+			let output = child.wait_with_output().unwrap();
+			let combined = format!(
+				"{}{}",
+				String::from_utf8_lossy(&output.stdout),
+				String::from_utf8_lossy(&output.stderr)
+			);
+			assert!(
+				!combined.contains("fixture-current-secret"),
+				"leaked current secret: {combined}"
+			);
+			assert!(
+				!combined.contains("fixture-rotated-secret"),
+				"leaked rotated secret: {combined}"
+			);
+			output
+		};
+
+		// Current running ready container passes.
+		let ok = invoke(&base_record, "notes-web-v1");
+		assert!(
+			ok.status.success(),
+			"expected readiness success: {}",
+			String::from_utf8_lossy(&ok.stderr)
+		);
+		assert_eq!(
+			serde_json::from_slice::<serde_json::Value>(&ok.stdout).unwrap(),
+			serde_json::json!({"ready": true})
+		);
+
+		// Stopped, restarting, or replaced container fails.
+		for (field, value) in [("Running", false), ("Restarting", true)] {
+			let mut rec = base_record.clone();
+			rec["State"][field] = serde_json::json!(value);
+			assert!(!invoke(&rec, "notes-web-v1").status.success());
+		}
+		let mut replaced = base_record.clone();
+		replaced["Name"] = serde_json::json!("/notes-web-other");
+		assert!(!invoke(&replaced, "notes-web-v1").status.success());
+
+		// Missing, wrong, or multiple active containers fail.
+		for active in ["", "notes-web-v0", "notes-web-v1\nnotes-web-v0"] {
+			assert!(!invoke(&base_record, active).status.success());
+		}
+
+		// Changed or missing environment fails without leaking secrets.
+		for env_values in [
+			serde_json::json!([]),
+			serde_json::json!(["TOKEN=fixture-rotated-secret"]),
+		] {
+			let mut rec = base_record.clone();
+			rec["Config"]["Env"] = env_values;
+			assert!(!invoke(&rec, "notes-web-v1").status.success());
+		}
+
+		// Unready HTTP responses fail.
+		for code in [301u16, 401, 503] {
+			status_code.store(code, Ordering::Relaxed);
+			assert!(!invoke(&base_record, "notes-web-v1").status.success());
+		}
+		status_code.store(200, Ordering::Relaxed);
+
+		// Invalid network addresses are rejected before HTTP contact.
+		for bad_ip in ["invalid", "999.0.0.1", "127.0.0.1:80"] {
+			let mut rec = base_record.clone();
+			rec["NetworkSettings"]["Networks"]["kamal"]["IPAddress"] = serde_json::json!(bad_ip);
+			assert!(!invoke(&rec, "notes-web-v1").status.success());
+		}
+
+		stop.store(true, Ordering::Relaxed);
+		let _ = server.join();
 	}
 }

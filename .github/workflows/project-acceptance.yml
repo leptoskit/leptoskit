@@ -55,7 +55,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config libssl-dev cmake clang libclang-dev \
-            libgtk-4-dev libasound2-dev
+            libgtk-4-dev libasound2-dev sqlite3
 
       - name: install binaryen and esbuild
         shell: bash
@@ -79,8 +79,8 @@ jobs:
 
       - name: validate acceptance command failures
         run: |
-          python3 -m unittest discover -s setup/scripts/tests -p 'test_project_acceptance.py'
-          python3 -m unittest discover -s setup/scripts/tests -p 'test_schema_pack_state.py'
+          bash setup/scripts/tests/test_project_acceptance.sh
+          bash setup/scripts/tests/test_schema_pack_state.sh
 
       - name: exercise generated applications
         run: bash setup/scripts/project-acceptance.sh

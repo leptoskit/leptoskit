@@ -18,13 +18,13 @@ rustup toolchain install nightly --profile minimal
 cargo install cargo-fuzz --locked
 cd crates/leptoskit_auth/fuzz
 cp ../../../Cargo.lock .
-python3 -I seeds.py
+bash seeds.sh
 cargo +nightly fuzz run -O saml_response corpus/saml_response -- \
   -dict=saml.dict -max_len=65536 -max_total_time=1800 -fork=2
 cargo +nightly fuzz run -O saml_metadata corpus/saml_metadata -- \
   -dict=saml.dict -max_len=65536 -max_total_time=600
 ```
 
-`seeds.py` writes the starting corpora: each accepted response with its case's index in front, and the metadata files. `saml.dict` holds pieces of XML, SAML and XML signatures for libFuzzer to put in. A failure is saved under `artifacts/`; run it again with `cargo +nightly fuzz run -O saml_response artifacts/saml_response/<file>`.
+`seeds.sh` writes the starting corpora: each accepted response with its case's index in front, and the metadata files. `saml.dict` holds pieces of XML, SAML and XML signatures for libFuzzer to put in. A failure is saved under `artifacts/`; run it again with `cargo +nightly fuzz run -O saml_response artifacts/saml_response/<file>`.
 
 The library's own tests do the same without a nightly toolchain: `saml::corpus::mutations` mutates each accepted response with a fixed seed and checks the same two things. `SAML_MUTATIONS` and `SAML_MUTATION_SEED` make it search further.

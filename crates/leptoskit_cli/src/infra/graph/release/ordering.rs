@@ -4,7 +4,7 @@
 //! Each selected unit's `depends_on` prerequisites must also be selected so
 //! their readiness can be observed before dependent units or hosts activate.
 //! Cross-host dependencies establish a strict host activation order; same-host
-//! dependencies establish per-host `unit_order` enforced by `instances.py`.
+//! dependencies establish per-host `unit_order` enforced by `instances.sh`.
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 

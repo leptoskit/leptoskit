@@ -90,78 +90,105 @@ puts JSON.pretty_generate(report)
 ' >"$dir/roles.json"
 cat "$dir/roles.json"
 
-python3 - "$dir/roles.json" <<'EOF'
-import json, sys
+check() {
+	local condition="$1"
+	local message="$2"
+	if [[ "$condition" != "1" ]]; then
+		fail "$message"
+	fi
+	pass "$message"
+}
 
-roles = json.load(open(sys.argv[1]))
-# Kamal quotes option values; the checks read them without the quotes.
-for role in roles.values():
-    for key in ("run", "proxy"):
-        if key in role:
-            role[key] = role[key].replace('"', "")
+role_field() {
+	local role="$1"
+	local field="$2"
+	jq -r --arg r "$role" --arg f "$field" '(.[$r][$f] // "") | gsub("\""; "")' "$dir/roles.json"
+}
 
+role_secret() {
+	local role="$1"
+	local key="$2"
+	jq -r --arg r "$role" --arg k "$key" '
+		(.[$r].secrets // "")
+		| split("\n")
+		| map(select(contains("=")) | capture("^(?<k>[^=]*)=(?<v>.*)$") | {key: .k, value: .v})
+		| from_entries[$k] // ""
+	' "$dir/roles.json"
+}
 
-def check(condition, message):
-    if not condition:
-        raise SystemExit(f"FAIL {message}")
-    print(f"PASS {message}")
+roles_list="$(jq -c 'keys | sort' "$dir/roles.json")"
+[[ "$roles_list" == '["service-analytics","service-cards","web"]' ]] && ok=1 || ok=0
+check "$ok" "the roles are the app's and each process service's: $roles_list"
 
-
-check(sorted(roles) == ["service-analytics", "service-cards", "web"], f"the roles are the app's and each process service's: {sorted(roles)}")
-web, analytics, cards = roles["web"], roles["service-analytics"], roles["service-cards"]
+web_run="$(role_field web run)"
+analytics_run="$(role_field service-analytics run)"
+cards_run="$(role_field service-cards run)"
 
 # Each role's options become docker run flags on the kamal network.
-for name, role, alias in (
-    ("web", web, "notes-production-app"),
-    ("service-analytics", analytics, "notes-production-analytics"),
-    ("service-cards", cards, "notes-production-cards"),
-):
-    check("--network kamal" in role["run"], f"{name} runs on the kamal network")
-    check(f"--network-alias {alias}" in role["run"], f"{name} gets the network alias {alias}")
-    check("--read-only" in role["run"], f"{name} runs read-only")
+for pair in \
+	"web|notes-production-app|$web_run" \
+	"service-analytics|notes-production-analytics|$analytics_run" \
+	"service-cards|notes-production-cards|$cards_run"; do
+	IFS='|' read -r name alias run_cmd <<<"$pair"
+	[[ "$run_cmd" == *"--network kamal"* ]] && ok=1 || ok=0
+	check "$ok" "${name} runs on the kamal network"
+	[[ "$run_cmd" == *"--network-alias ${alias}"* ]] && ok=1 || ok=0
+	check "$ok" "${name} gets the network alias ${alias}"
+	[[ "$run_cmd" == *"--read-only"* ]] && ok=1 || ok=0
+	check "$ok" "${name} runs read-only"
+done
 
-check(analytics["run"].rstrip().endswith("/app/services/analytics"), "service-analytics runs its own command")
-check(
-    "--volume /var/lib/leptoskit/notes-production/services/analytics/exports:/volumes/exports" in analytics["run"],
-    "service-analytics mounts its volume",
-)
+analytics_run_trimmed="$(printf '%s' "$analytics_run" | sed 's/[[:space:]]*$//')"
+[[ "$analytics_run_trimmed" == */app/services/analytics ]] && ok=1 || ok=0
+check "$ok" "service-analytics runs its own command"
+[[ "$analytics_run" == *"--volume /var/lib/leptoskit/notes-production/services/analytics/exports:/volumes/exports"* ]] && ok=1 || ok=0
+check "$ok" "service-analytics mounts its volume"
 
 # `NAME:SECRET` aliases: each service reads its own secrets under the
 # contract's names, and nothing of the app's.
-secrets = {
-    name: dict(line.split("=", 1) for line in role["secrets"].splitlines() if "=" in line)
-    for name, role in roles.items()
-}
-check(
-    secrets["service-analytics"].get("LEPTOSKIT_SERVICE_TOKEN") == "placeholder-LEPTOSKIT_SERVICE_ANALYTICS_TOKEN",
-    "service-analytics reads its token as LEPTOSKIT_SERVICE_TOKEN",
-)
-check(
-    secrets["service-analytics"].get("DATABASE_URL") == "placeholder-LEPTOSKIT_SERVICE_ANALYTICS_DATABASE_URL",
-    "service-analytics reads its own database URL as DATABASE_URL",
-)
-check(
-    secrets["service-cards"].get("LEPTOSKIT_SERVICE_TOKEN") == "placeholder-LEPTOSKIT_SERVICE_CARDS_TOKEN",
-    "service-cards reads its own token",
-)
-for name in ("service-analytics", "service-cards"):
-    leaked = sorted(set(secrets[name]) & {"DATABASE_PASSWORD", "POSTGRES_PASSWORD", "AUTH_KEY", "LEPTOSKIT_SERVICE_BILLING_TOKEN"})
-    check(not leaked, f"{name} receives none of the app's secrets {leaked}")
-check(secrets["web"].get("DATABASE_URL") == "placeholder-DATABASE_URL", "the app reads its own database URL")
-check(
-    secrets["web"].get("ANALYTICS_AUTHORIZATION") == "Bearer placeholder-LEPTOSKIT_SERVICE_ANALYTICS_TOKEN",
-    "the app's token-bearing binding is filled in from the token",
-)
+[[ "$(role_secret service-analytics LEPTOSKIT_SERVICE_TOKEN)" == "placeholder-LEPTOSKIT_SERVICE_ANALYTICS_TOKEN" ]] && ok=1 || ok=0
+check "$ok" "service-analytics reads its token as LEPTOSKIT_SERVICE_TOKEN"
+[[ "$(role_secret service-analytics DATABASE_URL)" == "placeholder-LEPTOSKIT_SERVICE_ANALYTICS_DATABASE_URL" ]] && ok=1 || ok=0
+check "$ok" "service-analytics reads its own database URL as DATABASE_URL"
+[[ "$(role_secret service-cards LEPTOSKIT_SERVICE_TOKEN)" == "placeholder-LEPTOSKIT_SERVICE_CARDS_TOKEN" ]] && ok=1 || ok=0
+check "$ok" "service-cards reads its own token"
+
+for name in service-analytics service-cards; do
+	leaked="$(jq -c --arg r "$name" '
+		(.[$r].secrets // "")
+		| split("\n")
+		| map(select(contains("=")) | split("=")[0])
+		| map(select(. == "DATABASE_PASSWORD" or . == "POSTGRES_PASSWORD" or . == "AUTH_KEY" or . == "LEPTOSKIT_SERVICE_BILLING_TOKEN"))
+		| unique | sort
+	' "$dir/roles.json")"
+	[[ "$leaked" == "[]" ]] && ok=1 || ok=0
+	check "$ok" "${name} receives none of the app's secrets ${leaked}"
+done
+
+[[ "$(role_secret web DATABASE_URL)" == "placeholder-DATABASE_URL" ]] && ok=1 || ok=0
+check "$ok" "the app reads its own database URL"
+[[ "$(role_secret web ANALYTICS_AUTHORIZATION)" == "Bearer placeholder-LEPTOSKIT_SERVICE_ANALYTICS_TOKEN" ]] && ok=1 || ok=0
+check "$ok" "the app's token-bearing binding is filled in from the token"
 
 # kamal-proxy keeps the public prefixes on the app's host.
-check("proxy" in analytics, "service-analytics is behind kamal-proxy")
+jq -e '."service-analytics" | has("proxy")' "$dir/roles.json" >/dev/null && ok=1 || ok=0
+check "$ok" "service-analytics is behind kamal-proxy"
+analytics_proxy="$(role_field service-analytics proxy)"
+web_proxy="$(role_field web proxy)"
 # Kamal splits the comma-separated list into one flag per prefix.
-for prefix in ("/_leptoskit/services/analytics", "/_analytics"):
-    check(f"--path-prefix={prefix} " in analytics["proxy"], f"service-analytics routes {prefix}")
-check("--path-prefix" not in web["proxy"], "the app takes every other path on the host")
-check("--strip-path-prefix=false" in analytics["proxy"], "service-analytics keeps the prefix on its paths")
-check("--host=app.example.com " in analytics["proxy"], "service-analytics shares the app's host")
-check("--target=container:3100 " in analytics["proxy"], "kamal-proxy sends service-analytics its own port")
-check("--health-check-path=/readyz " in analytics["proxy"], "kamal-proxy checks service-analytics at /readyz")
-check("proxy" not in cards, "service-cards, private, isn't behind kamal-proxy")
-EOF
+for prefix in "/_leptoskit/services/analytics" "/_analytics"; do
+	[[ "$analytics_proxy" == *"--path-prefix=${prefix} "* ]] && ok=1 || ok=0
+	check "$ok" "service-analytics routes ${prefix}"
+done
+[[ "$web_proxy" != *"--path-prefix"* ]] && ok=1 || ok=0
+check "$ok" "the app takes every other path on the host"
+[[ "$analytics_proxy" == *"--strip-path-prefix=false"* ]] && ok=1 || ok=0
+check "$ok" "service-analytics keeps the prefix on its paths"
+[[ "$analytics_proxy" == *"--host=app.example.com "* ]] && ok=1 || ok=0
+check "$ok" "service-analytics shares the app's host"
+[[ "$analytics_proxy" == *"--target=container:3100 "* ]] && ok=1 || ok=0
+check "$ok" "kamal-proxy sends service-analytics its own port"
+[[ "$analytics_proxy" == *"--health-check-path=/readyz "* ]] && ok=1 || ok=0
+check "$ok" "kamal-proxy checks service-analytics at /readyz"
+jq -e '."service-cards" | has("proxy") | not' "$dir/roles.json" >/dev/null && ok=1 || ok=0
+check "$ok" "service-cards, private, isn't behind kamal-proxy"

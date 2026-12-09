@@ -63,22 +63,87 @@ trap finish EXIT
 grep -qx '          image: analytics_app' kubernetes.yaml || fail "kubernetes.yaml names no image analytics_app"
 sed "s|^          image: analytics_app\$|          image: $image|" kubernetes.yaml >"$work/kubernetes.yaml"
 
-version="$(kubectl version --output json | python3 -c 'import json, sys; print(json.load(sys.stdin)["serverVersion"]["gitVersion"].lstrip("v"))')"
+version="$(kubectl version --output json | jq -er '.serverVersion.gitVersion | sub("^v+"; "")')"
 kubeconform -strict -summary -kubernetes-version "$version" "$work/kubernetes.yaml"
 pass "the manifests validate against Kubernetes $version"
 
 # Every container has both probes, on its own port.
-python3 - "$work/kubernetes.yaml" <<'EOF'
-import re, sys
-text = open(sys.argv[1]).read()
-for manifest in text.split("\n---\n"):
-    if "\nkind: Deployment\n" not in manifest:
-        continue
-    port = re.search(r"containerPort: (\d+)", manifest).group(1)
-    for probe, path in (("readinessProbe", "/readyz"), ("livenessProbe", "/healthz")):
-        found = re.search(probe + r":\n\s+httpGet:\n\s+path: (\S+)\n\s+port: (\d+)", manifest)
-        assert found and found.groups() == (path, port), (probe, manifest)
-EOF
+awk '
+	function check_doc() {
+		if (!is_deploy) return
+		if (cport == "") {
+			print "FAIL Deployment missing containerPort" > "/dev/stderr"
+			exit 1
+		}
+		if (r_path != "/readyz" || r_port != cport) {
+			print "FAIL Deployment readinessProbe mismatch (got " r_path ":" r_port ", want /readyz:" cport ")" > "/dev/stderr"
+			exit 1
+		}
+		if (l_path != "/healthz" || l_port != cport) {
+			print "FAIL Deployment livenessProbe mismatch (got " l_path ":" l_port ", want /healthz:" cport ")" > "/dev/stderr"
+			exit 1
+		}
+	}
+	function reset_doc() {
+		is_deploy = 0
+		cport = ""
+		probe = ""
+		expect_http = 0
+		r_path = ""; r_port = ""
+		l_path = ""; l_port = ""
+	}
+	BEGIN { reset_doc() }
+	/^---$/ {
+		check_doc()
+		reset_doc()
+		next
+	}
+	/^kind: Deployment$/ { is_deploy = 1 }
+	cport == "" && /containerPort:[[:space:]]*[0-9]+/ {
+		val = $0
+		sub(/^.*containerPort:[[:space:]]*/, "", val)
+		sub(/[^0-9].*$/, "", val)
+		cport = val
+	}
+	/readinessProbe:$/ { probe = "readiness"; expect_http = 1; next }
+	/livenessProbe:$/ { probe = "liveness"; expect_http = 1; next }
+	expect_http == 1 {
+		if ($0 ~ /^[[:space:]]+httpGet:$/) {
+			expect_http = 2
+		} else {
+			probe = ""
+			expect_http = 0
+		}
+		next
+	}
+	expect_http == 2 {
+		if ($0 ~ /^[[:space:]]+path:[[:space:]]+[^[:space:]]+/) {
+			p = $0
+			sub(/^[[:space:]]+path:[[:space:]]+/, "", p)
+			sub(/[[:space:]].*$/, "", p)
+			if (probe == "readiness") r_path = p
+			else if (probe == "liveness") l_path = p
+			expect_http = 3
+		} else {
+			probe = ""
+			expect_http = 0
+		}
+		next
+	}
+	expect_http == 3 {
+		if ($0 ~ /^[[:space:]]+port:[[:space:]]+[0-9]+/) {
+			pt = $0
+			sub(/^[[:space:]]+port:[[:space:]]+/, "", pt)
+			sub(/[^0-9].*$/, "", pt)
+			if (probe == "readiness") r_port = pt
+			else if (probe == "liveness") l_port = pt
+		}
+		probe = ""
+		expect_http = 0
+		next
+	}
+	END { check_doc() }
+' "$work/kubernetes.yaml"
 pass "every Deployment probes /readyz and /healthz on its own port"
 
 curl --fail --silent --show-error --location --retry 3 --output "$work/ingress-nginx.yaml" \
@@ -133,7 +198,7 @@ pass "every Service is ClusterIP: only the Ingress is published"
 
 retry 30 2 curl --silent --fail --max-time 5 --output /dev/null http://127.0.0.1:8080/readyz ||
 	fail "the Ingress never answered /readyz"
-python3 "$scripts/services_deploy_checks.py" \
+bash "$scripts/services_deploy_checks.sh" \
 	--base http://127.0.0.1:8080 \
 	--origin "$origin" \
 	--echo-trust first-party
@@ -143,7 +208,7 @@ python3 "$scripts/services_deploy_checks.py" \
 summary() {
 	curl --silent --fail --header 'Content-Type: application/json' --data '{"days":7}' \
 		http://127.0.0.1:8080/_leptoskit/services/analytics/api/summary |
-		python3 -c 'import json, sys; print(json.load(sys.stdin)["total"])'
+		jq -er 'if has("total") then .total else error("missing total") end'
 }
 before="$(summary)"
 kubectl rollout restart deployment/analytics-app-analytics

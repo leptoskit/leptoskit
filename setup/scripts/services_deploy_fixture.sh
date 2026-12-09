@@ -115,9 +115,12 @@ if ! grep -qxF "$install_line" "$destination/Dockerfile"; then
 	exit 1
 fi
 replacement='COPY --from=leptoskit-cli leptoskit /usr/local/cargo/bin/leptoskit'
-python3 - "$destination/Dockerfile" "$install_line" "$replacement" <<'EOF'
-import sys
-path, old, new = sys.argv[1:]
-text = open(path).read()
-open(path, "w").write(text.replace(old + "\n", new + "\n", 1))
-EOF
+OLD="$install_line" NEW="$replacement" awk '
+	!done && $0 == ENVIRON["OLD"] {
+		print ENVIRON["NEW"]
+		done = 1
+		next
+	}
+	{ print }
+' "$destination/Dockerfile" >"$destination/Dockerfile.tmp"
+mv "$destination/Dockerfile.tmp" "$destination/Dockerfile"
