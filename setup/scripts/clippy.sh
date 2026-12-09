@@ -3,8 +3,17 @@
 # such as an unused dependency.
 #
 #   setup/scripts/clippy.sh                       the host, and the file routes example
+#   setup/scripts/clippy.sh --shard <shard>       one workspace slice on the host
+#   setup/scripts/clippy.sh --shard <shard> <target>
 #   setup/scripts/clippy.sh aarch64-apple-ios     the workspace for another target
 #   setup/scripts/clippy.sh wasm32-unknown-unknown
+#
+# Shards (disjoint partition of all workspace packages):
+#
+#   cloud-and-cli      the CLI, cloud crates, notifications, MCP, and docs/app tools
+#   data-and-plugins   auth, db, admin, RPC, sensor, and every `leptoskit_plugin_*`
+#   core-and-examples  every other workspace package (catch-all), plus standalone
+#                      workspaces on host runs
 #
 # Code behind `cfg(target_os = …)` or `cfg(target_arch = "wasm32")` only
 # compiles, and so only lints, for that target. CI runs this on each
@@ -29,15 +38,137 @@ fi
 # every warning at once.
 deny=(--locked --keep-going --config 'build.warnings="deny"')
 
-host() {
-	echo "clippy: host"
-	cargo clippy "${deny[@]}" --workspace --all-features --all-targets
+shard_cloud_and_cli=(
+	admin_demo
+	demo_pages
+	demo_service
+	leptoskit_apm
+	leptoskit_app
+	leptoskit_build
+	leptoskit_cli
+	leptoskit_cloud
+	leptoskit_cloud_app
+	leptoskit_cloud_notifications
+	leptoskit_cloud_platform
+	leptoskit_cloud_runtime
+	leptoskit_cloud_worker
+	leptoskit_deploy_console
+	leptoskit_docs
+	leptoskit_docs_site
+	leptoskit_email
+	leptoskit_mcp
+	leptoskit_mcp_codegen
+	leptoskit_mcp_macros
+	leptoskit_mcp_ui
+	leptoskit_notifications
+	leptoskit_playground_server
+	mcp_budget_example
+)
+
+shard_data_fixed=(
+	analytics_app
+	analytics_guest_probe
+	analytics_service
+	auth_pages_example
+	harbor_example
+	huddle
+	huddle_api
+	huddle_app
+	huddle_db
+	huddle_ios
+	huddle_load
+	huddle_macos
+	leptoskit_admin
+	leptoskit_admin_pages
+	leptoskit_analytics
+	leptoskit_analytics_macros
+	leptoskit_auth
+	leptoskit_auth_ui
+	leptoskit_axum
+	leptoskit_db
+	leptoskit_db_client_fixture
+	leptoskit_db_macros
+	leptoskit_db_pack_fixture
+	leptoskit_db_schema
+	leptoskit_db_studio_fixture
+	leptoskit_idp
+	leptoskit_rpc
+	leptoskit_rpc_codegen
+	leptoskit_rpc_guest_fixture
+	leptoskit_rpc_macros
+	leptoskit_sensor
+	services_echo
+)
+
+workspace_packages() {
+	cargo metadata --locked --no-deps --format-version 1 |
+		jq -r '.packages[].name' |
+		tr -d '\r' |
+		sort
+}
+
+resolve_shard_packages() {
+	local shard="$1"
+	local all_plugins=()
+	while IFS= read -r package; do
+		[ -n "$package" ] && all_plugins+=("$package")
+	done < <(workspace_packages | grep '^leptoskit_plugin_' || true)
+
+	local data_and_plugins=("${shard_data_fixed[@]}" "${all_plugins[@]}")
+
+	case "$shard" in
+	cloud-and-cli)
+		printf '%s\n' "${shard_cloud_and_cli[@]}"
+		;;
+	data-and-plugins)
+		printf '%s\n' "${data_and_plugins[@]}" | sort -u
+		;;
+	core-and-examples)
+		workspace_packages |
+			grep -vxF -f <(printf '%s\n' "${shard_cloud_and_cli[@]}" "${data_and_plugins[@]}")
+		;;
+	*)
+		echo "clippy: unknown shard '$shard' (expected cloud-and-cli|data-and-plugins|core-and-examples)" >&2
+		exit 2
+		;;
+	esac
+}
+
+clippy_shard_args() {
+	local shard="$1"
+	local package
+	shard_package_args=()
+	while IFS= read -r package; do
+		[ -n "$package" ] && shard_package_args+=(--package "$package")
+	done < <(resolve_shard_packages "$shard")
+	if [ "${#shard_package_args[@]}" -eq 0 ]; then
+		echo "clippy: shard '$shard' resolved to zero packages" >&2
+		exit 1
+	fi
+}
+
+host_standalone() {
 	echo "clippy: examples/file_routes"
 	cargo clippy "${deny[@]}" --manifest-path examples/file_routes/Cargo.toml --all-targets
 	echo "clippy: examples/dev_client"
 	cargo clippy "${deny[@]}" --manifest-path examples/dev_client/Cargo.toml --all-targets
 	echo "clippy: devtools"
 	cargo clippy "${deny[@]}" --manifest-path devtools/Cargo.toml --all-targets
+}
+
+host() {
+	if [ -n "$clippy_shard" ]; then
+		clippy_shard_args "$clippy_shard"
+		echo "clippy: host (shard: $clippy_shard)"
+		cargo clippy "${deny[@]}" "${shard_package_args[@]}" --all-features --all-targets
+		if [ "$clippy_shard" = "core-and-examples" ]; then
+			host_standalone
+		fi
+		return
+	fi
+	echo "clippy: host"
+	cargo clippy "${deny[@]}" --workspace --all-features --all-targets
+	host_standalone
 }
 
 # The workspace with every feature on cannot build for wasm: features unify
@@ -139,6 +270,16 @@ wasm_group() {
 	cargo clippy "${deny[@]}" --target wasm32-unknown-unknown "$@"
 }
 
+clippy_shard=""
+if [ "${1:-}" = "--shard" ]; then
+	if [ "$#" -lt 2 ]; then
+		echo "clippy: --shard requires a shard name" >&2
+		exit 2
+	fi
+	clippy_shard="$2"
+	shift 2
+fi
+
 if [ "$#" -eq 0 ]; then
 	host
 	exit 0
@@ -182,17 +323,33 @@ android_compiler() {
 	export "BINDGEN_EXTRA_CLANG_ARGS_$variable=--sysroot=$toolchain/sysroot --target=$api_target"
 }
 
+run_target_clippy() {
+	local target="$1"
+	if [ -n "$clippy_shard" ]; then
+		clippy_shard_args "$clippy_shard"
+		echo "clippy: $target (shard: $clippy_shard)"
+		cargo clippy "${deny[@]}" "${shard_package_args[@]}" --all-features --all-targets --target "$target"
+	else
+		echo "clippy: $target"
+		cargo clippy "${deny[@]}" --workspace --all-features --all-targets --target "$target"
+	fi
+}
+
 for target in "$@"; do
 	case "$target" in
-	wasm32-unknown-unknown) wasm ;;
+	wasm32-unknown-unknown)
+		if [ -n "$clippy_shard" ]; then
+			echo "clippy: --shard is not supported with wasm32-unknown-unknown" >&2
+			exit 2
+		fi
+		wasm
+		;;
 	*-linux-android)
 		android_compiler "$target"
-		echo "clippy: $target"
-		cargo clippy "${deny[@]}" --workspace --all-features --all-targets --target "$target"
+		run_target_clippy "$target"
 		;;
 	*)
-		echo "clippy: $target"
-		cargo clippy "${deny[@]}" --workspace --all-features --all-targets --target "$target"
+		run_target_clippy "$target"
 		;;
 	esac
 done
