@@ -411,6 +411,42 @@ pub fn go_to(panel: Panel, key: &str, at: u64, words: impl Into<String>) {
 	announce(words);
 }
 
+/// Follows a link: does what `go` does, and remembers where the person was,
+/// so Back returns there.
+pub fn follow(go: impl FnOnce()) {
+	let place = peek(Model::place);
+	go();
+	if let Some(place) = place {
+		update(|model| model.remember(place));
+	}
+}
+
+/// Returns to where the person was before the last link they followed.
+/// Returns whether there was somewhere to go.
+pub fn back() -> bool {
+	let Some(place) = update(|model| model.back.pop()) else {
+		return false;
+	};
+	show(&place.session);
+	update(|model| {
+		model.reveal += 1;
+		if model.panel != place.panel && !(model.panel.is_element() && place.panel.is_element()) {
+			model.list_width = None;
+			model.toolbar_height = None;
+		}
+		model.panel = place.panel;
+		model.said = None;
+		if let Some(picked) = place.picked.clone() {
+			model.picked.insert(place.panel, picked);
+		}
+	});
+	if let Some(selection) = place.selected {
+		select(selection.node, selection.key);
+	}
+	announce(format!("Back to {}.", place.name));
+	true
+}
+
 /// Clears the calls or commits list of everything before `until`, in
 /// milliseconds since the session opened, so only what comes after shows.
 /// Nothing is dropped: `restore` shows it all again.
@@ -464,6 +500,17 @@ pub fn show_keys(open: bool) {
 	if peek(|model| model.keys_open != open) {
 		update(|model| model.keys_open = open);
 	}
+}
+
+/// Turns the question mark, a key pressed alone, on or off as the way to
+/// the keys sheet from anywhere.
+pub fn question_key(on: bool) {
+	update(|model| model.question_key_off = !on);
+	announce(if on {
+		"The question mark opens the list of keys again."
+	} else {
+		"The question mark no longer opens the list of keys."
+	});
 }
 
 /// Notes the list toolbar's laid-out height, to the pixel.
@@ -895,7 +942,7 @@ pub fn highlight_everywhere() {
 
 /// Shows the selected node's counterpart in another session, and says so.
 pub fn compare(session: &SessionId) {
-	switch(session);
+	follow(|| switch(session));
 }
 
 /// Shows a session the person chose, and says which, so a screen reader

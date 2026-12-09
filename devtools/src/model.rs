@@ -240,6 +240,25 @@ pub struct Selection {
 	pub key: MatchKey,
 }
 
+/// Where the person was before following a link: the session, the view,
+/// what was picked on it and the selected element, so Back returns there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+	/// The session shown.
+	pub session: SessionId,
+	/// The view shown.
+	pub panel: Panel,
+	/// What was picked on that view.
+	pub picked: Option<String>,
+	/// The selected element.
+	pub selected: Option<Selection>,
+	/// Words naming it, for the Back button: "Commits on iOS".
+	pub name: String,
+}
+
+/// How many links back the Back button remembers.
+pub const BACK_PLACES: usize = 20;
+
 /// What the user is typing, before it is sent.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Drafts {
@@ -393,9 +412,53 @@ pub struct Model {
 	/// Whether the person just narrowed a list by typing, so its count is
 	/// said once; data arriving changes the count without a word.
 	pub count_due: bool,
+	/// Where each link followed was taken from, newest last, for Back.
+	pub back: Vec<Place>,
+	/// Whether the question mark, a key pressed alone, no longer opens the
+	/// keys sheet from anywhere, for those whose speech or switch input
+	/// types it by accident.
+	pub question_key_off: bool,
 }
 
 impl Model {
+	/// Where the person is now, to come back to after following a link.
+	#[must_use]
+	pub fn place(&self) -> Option<Place> {
+		let live = self.session()?;
+		let what = if self.panel.is_element() {
+			self.node().map_or_else(
+				|| self.panel.label().to_owned(),
+				|node| node.component.clone().unwrap_or_else(|| node.kind.clone()),
+			)
+		} else {
+			self.panel.label().to_owned()
+		};
+		Some(Place {
+			session: live.info.id.clone(),
+			panel: self.panel,
+			picked: self.picked.get(&self.panel).cloned(),
+			selected: self.selected.clone(),
+			name: format!("{what} on {}", live.label()),
+		})
+	}
+
+	/// Remembers `place` for Back, unless it is where the person still is.
+	pub fn remember(&mut self, place: Place) {
+		let still = self.place().is_some_and(|here| {
+			here.session == place.session
+				&& here.panel == place.panel
+				&& here.picked == place.picked
+				&& here.selected == place.selected
+		});
+		if still {
+			return;
+		}
+		self.back.push(place);
+		if self.back.len() > BACK_PLACES {
+			self.back.remove(0);
+		}
+	}
+
 	/// Where the shown session's `panel` list was last cleared.
 	#[must_use]
 	pub fn cleared(&self, panel: Panel) -> Option<u64> {

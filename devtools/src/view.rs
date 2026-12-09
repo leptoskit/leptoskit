@@ -192,7 +192,7 @@ fn step_view(by: isize) {
 /// Shows another session, then puts focus on its selected row, so focus
 /// isn't left on a control whose meaning just changed.
 fn switch_to(id: &SessionId) {
-	store::switch(id);
+	store::follow(|| store::switch(id));
 	if let Some(row) = ROW.with(std::cell::Cell::get) {
 		row.request();
 	}
@@ -248,7 +248,9 @@ fn shortcuts(search: FocusRequest) {
 	use_shortcut(Shortcut::primary("["), || step_view(-1));
 	use_shortcut(Shortcut::primary("]"), || step_view(1));
 	use_shortcut(Shortcut::key("?").shift().unless_typing(), || {
-		store::show_keys(true);
+		if !store::peek(|model| model.question_key_off) {
+			store::show_keys(true);
+		}
 	});
 }
 
@@ -257,13 +259,15 @@ fn shortcuts(search: FocusRequest) {
 enum Cap {
 	/// Ctrl, or Cmd on a Mac.
 	Primary,
+	/// Alt, or Option on a Mac.
+	Alt,
 	Word(&'static str),
 	Arrow(&'static str),
 }
 
 /// The keys, how a reader says them, and what they do, as the sheet lists
 /// them.
-const KEYS: [(&[Cap], &str, &str); 15] = [
+const KEYS: [(&[Cap], &str, &str); 16] = [
 	(
 		&[Cap::Primary, Cap::Word("[")],
 		"{primary} plus left bracket",
@@ -308,6 +312,11 @@ const KEYS: [(&[Cap], &str, &str); 15] = [
 		&[Cap::Arrow(LEFT), Cap::Arrow(ARROW)],
 		"Left or Right arrow",
 		"Fold or unfold a tree row",
+	),
+	(
+		&[Cap::Alt, Cap::Arrow(LEFT)],
+		"{alt} plus Left arrow",
+		"Back to where you followed a link from",
 	),
 	(
 		&[Cap::Word("A–Z")],
@@ -359,10 +368,12 @@ fn keys_sheet(model: &Model) -> Element {
 	} else {
 		("Ctrl", "Control")
 	};
+	let alt = if mac { "Option" } else { "Alt" };
 	let keycap = |cap: Cap| {
 		match cap {
-		Cap::Primary | Cap::Word(_) => Text(match cap {
+		Cap::Primary | Cap::Alt | Cap::Word(_) => Text(match cap {
 			Cap::Word(word) => word.to_owned(),
+			Cap::Alt => alt.to_owned(),
 			_ => primary.to_owned(),
 		})
 		.class(KEYCAP)
@@ -396,7 +407,7 @@ fn keys_sheet(model: &Model) -> Element {
 						.replace(" p-3", "")
 						.replace("gap-3 ", ""),
 				)
-				.class("w-full max-w-lg max-h-full overflow-hidden")
+				.class("w-full max-w-[34rem] max-h-full overflow-hidden")
 				.child(
 					View()
 						.class(
@@ -426,19 +437,22 @@ fn keys_sheet(model: &Model) -> Element {
 							View()
 								.role(Role::List)
 								.class("px-5 pb-3 max-[480px]:px-4")
-								.children(KEYS.iter().map(|(caps, said, what)| {
+								.children(KEYS.iter().enumerate().map(|(index, (caps, said, what))| {
 									View()
 										.role(Role::ListItem)
 										.class(
-											"min-h-9 flex-row items-center gap-x-4 border-b py-1.5 max-[480px]:gap-x-3",
+											"min-h-9 flex-row items-center gap-x-4 py-1.5 max-[480px]:gap-x-3",
 										)
+										// Rules between rows; the card's own
+										// edge closes the last.
+										.class(if index + 1 < KEYS.len() { "border-b" } else { "" })
 										.class(LINE)
 										// Read as words: the keys spelled out,
 										// then what they do.
 										.child(
 											Text(format!(
 												"{}: ",
-												said.replace("{primary}", spoken)
+												said.replace("{primary}", spoken).replace("{alt}", alt)
 											))
 											.class(
 												"absolute left-0 top-0 h-px w-px overflow-hidden text-[13px]",
@@ -459,6 +473,36 @@ fn keys_sheet(model: &Model) -> Element {
 										)
 								})),
 						),
+				)
+				// A key pressed alone that works from anywhere can be
+				// turned off, for speech and switch input.
+				.child(
+					View()
+						.class(
+							"shrink-0 flex-row flex-wrap items-center gap-x-3 gap-y-1 border-t px-5 py-2 max-[480px]:px-4",
+						)
+						.class(LINE)
+						.child(
+							Text(if model.question_key_off {
+								"The question mark alone is off: open this list from the Keys button."
+							} else {
+								"The question mark alone opens this list from anywhere."
+							})
+							.class(HINT)
+							.class("min-w-0 flex-1"),
+						)
+						.child({
+							let on = model.question_key_off;
+							Pressable(if on {
+								"Turn on the question mark key"
+							} else {
+								"Turn off the question mark key"
+							})
+							.class(BUTTON_QUIET)
+							.class("shrink-0")
+							.child(Text(if on { "Turn on" } else { "Turn off" }).class("text-[15px]"))
+							.on_press(move || store::question_key(on))
+						}),
 				)
 		}))
 }
@@ -1036,6 +1080,7 @@ fn main(model: &Model, search: FocusRequest) -> Element {
 			EventOutcome::Unhandled
 		})
 		.child(view_tabs(model, live))
+		.children(lost_band(model))
 		.child(
 			View()
 				.id(VIEW_PANEL)
@@ -1060,7 +1105,14 @@ fn waiting(model: &Model) -> Element {
 	}
 
 	if model.sessions.is_empty() {
-		return first_run(model.said.as_deref());
+		return first_run(
+			model.said.as_deref(),
+			model
+				.hub
+				.as_ref()
+				.map(|hub| hub.root.as_str())
+				.filter(|root| !root.is_empty()),
+		);
 	}
 
 	empty(
@@ -1072,7 +1124,7 @@ fn waiting(model: &Model) -> Element {
 
 /// The hub with no apps yet: the one place the working register shows the
 /// mark and a display heading.
-fn first_run(said: Option<&str>) -> Element {
+fn first_run(said: Option<&str>, root: Option<&str>) -> Element {
 	let inline = |text: &str| {
 		Text(text.to_owned())
 			.class(DATA)
@@ -1104,6 +1156,18 @@ fn first_run(said: Option<&str>) -> Element {
 		.child(
 			View()
 				.class("flex-row flex-wrap items-center gap-x-1")
+				// The folder the hub serves, so a wrong one shows at once.
+				.children(
+					root.map(|root| {
+						[
+							Text("Watching").class(HINT),
+							inline(root).class("min-w-0 shrink"),
+							Text("·").class(HINT).aria_hidden(true),
+						]
+					})
+					.into_iter()
+					.flatten(),
+				)
 				.child(Text("Wrong project? Run").class(HINT))
 				.child(inline("leptoskit dev"))
 				.child(
@@ -1681,6 +1745,11 @@ fn tree_toolbar(model: &Model, live: &Live, field: FocusRequest, tree: FocusRequ
 								store::search("");
 								EventOutcome::Handled
 							}
+							// With nothing to clear, back to the tree.
+							"Escape" => {
+								tree.request();
+								EventOutcome::Handled
+							}
 							_ => EventOutcome::Unhandled,
 						}),
 				)
@@ -1765,19 +1834,27 @@ fn tree_toolbar(model: &Model, live: &Live, field: FocusRequest, tree: FocusRequ
 						.filter(|row| elsewhere(row.node).is_some())
 						.count();
 					(marked > 0).then(|| {
-						View()
-							.class("shrink-0 flex-row items-center gap-1.5")
+						let words = if marked == 1 {
+							"1 differs on another platform".to_owned()
+						} else {
+							format!("{marked} differ on other platforms")
+						};
+						// Steps through the marked rows, so each can be
+						// compared in turn without hunting for the mark.
+						Pressable(format!("{words}: select the next"))
+							.aria_description(
+								"Selects the next element marked as different, in tree order.",
+							)
+							.class(in_strip(BUTTON_QUIET))
+							.class("shrink-0 gap-1.5 px-1.5")
 							.class(when_under(model, 640, "hidden"))
-							.aria_hidden(true)
 							.child(icon(Tone::Warn))
 							.child(
-								Text(if marked == 1 {
-									"1 differs on another platform".to_owned()
-								} else {
-									format!("{marked} differ on other platforms")
-								})
-								.class(HINT),
+								Text(words)
+									.class("text-[13px] text-[var(--dt-quiet)]")
+									.class(LINK_RULE),
 							)
+							.on_press(next_difference)
 					})
 				})
 				.flatten(),
@@ -1789,6 +1866,71 @@ fn tree_toolbar(model: &Model, live: &Live, field: FocusRequest, tree: FocusRequ
 				.aria_description("Ask the app for a fresh snapshot.")
 				.on_press(store::refresh),
 		)
+}
+
+/// Selects the next tree row, after the selected one, whose element differs
+/// or is missing on another platform, and says which and why.
+fn next_difference() {
+	let next = store::peek(|model| {
+		let live = model.session()?;
+		let elsewhere = differences(model, live);
+		let rows = model.rows();
+		let marked: Vec<(usize, String)> = rows
+			.iter()
+			.enumerate()
+			.filter_map(|(index, row)| elsewhere(row.node).map(|why| (index, why)))
+			.collect();
+		let at = model
+			.selected
+			.as_ref()
+			.and_then(|selection| rows.iter().position(|row| row.node.id == selection.node));
+		let step = marked
+			.iter()
+			.position(|(index, _)| at.is_none_or(|at| *index > at))
+			.unwrap_or(0);
+		let (index, why) = marked.get(step)?;
+		let row = &rows[*index];
+		Some((
+			row.node.id.clone(),
+			row.node.key.clone(),
+			format!(
+				"{} of {}: {}, {why}.",
+				step + 1,
+				marked.len(),
+				row_label(row.node, row.component)
+			),
+		))
+	});
+	if let Some((node, key, words)) = next {
+		store::select(node, key);
+		store::announce(words);
+		if let Some(row) = ROW.with(std::cell::Cell::get) {
+			row.request();
+		}
+	}
+}
+
+/// While the hub doesn't answer: a band under the views that says what
+/// shows is as it was, so nothing on screen passes for live.
+fn lost_band(model: &Model) -> Option<Element> {
+	(model.connection == Connection::Lost).then(|| {
+		View()
+			.class("shrink-0 flex-row items-start gap-2 border-b bg-[var(--dt-sunken)] px-4 py-2")
+			.class(LINE)
+			.child(
+				View()
+					.class("h-[22px] shrink-0 justify-center")
+					.child(icon(Tone::Warn)),
+			)
+			.child(
+				Text(
+					"The hub stopped answering. What shows here is as it was; DevTools reconnects on \
+					 its own, and nothing changed here reaches the app until it does.",
+				)
+				.class(BODY)
+				.class("min-w-0 flex-1"),
+			)
+	})
 }
 
 /// While picking, what to do next, under the toolbar: a band on the
@@ -2100,7 +2242,10 @@ fn tree_row(
 		.on_key({
 			let focus = *focus;
 			move |key| {
-				if key.key == "Enter" && !key.is_primary() {
+				if key.alt && key.key == "ArrowLeft" && !key.is_primary() {
+					go_back();
+					EventOutcome::Handled
+				} else if key.key == "Enter" && !key.is_primary() {
 					// Enter goes to what the row is for: its classes.
 					store::panel(Panel::Node);
 					classes_field.request();
@@ -2245,7 +2390,8 @@ fn inspector(model: &Model, live: &Live, moves: Focus) -> Element {
 					.class("h-full px-2"),
 				)
 				.child(View().class("flex-1"))
-				.child(said(model)),
+				.child(said(model))
+				.children(back_button(model).map(|back| back.class("ml-2"))),
 		)
 		.child(
 			ScrollView()
@@ -2805,7 +2951,7 @@ fn frame_row(
 			.tab_index(-1)
 			.focus_on(landing),
 		Some(id) => content(Pressable(format!(
-			"Show on {label}: {frame_words}{screen}{}",
+			"{label}, {frame_words}{screen}{}. Show it there",
 			if differs { ", differs from here" } else { "" }
 		)))
 		.class("cursor-pointer hover:bg-[var(--dt-sunken)]")
@@ -2893,13 +3039,15 @@ fn classes_editor(model: &Model, live: &Live, node: &Node, focus: Focus) -> Elem
 		};
 		// The draft can go to every session that can change classes at once.
 		let counterparts = model.counterparts();
-		let everywhere = Some(
-			counterparts
-				.iter()
-				.filter(|counterpart| counterpart.session.has(Capability::Styles))
-				.count() + 1,
-		)
-		.filter(|count| *count > 1);
+		let reached: Vec<String> = std::iter::once(live.label())
+			.chain(
+				counterparts
+					.iter()
+					.filter(|counterpart| counterpart.session.has(Capability::Styles))
+					.map(|counterpart| counterpart.session.label()),
+			)
+			.collect();
+		let everywhere = Some(reached.len()).filter(|count| *count > 1);
 		// The sessions it leaves out, named, so "3 sessions" under a header
 		// that counts 4 says why.
 		let left_out: Vec<String> = counterparts
@@ -2941,9 +3089,10 @@ fn classes_editor(model: &Model, live: &Live, node: &Node, focus: Focus) -> Elem
 				.children(everywhere.filter(|_| changed).map(|count| {
 					Button(format!("Apply in {count} sessions"))
 						.class(BUTTON)
-						.aria_description(
-							"Apply these classes to this element in every session of the app.",
-						)
+						.aria_description(format!(
+							"Apply these classes to this element in {}.",
+							reached.join(", ")
+						))
 						.on_press(move || {
 							store::apply_classes_everywhere();
 							field.request();
@@ -3175,7 +3324,7 @@ fn styles_panel(model: &Model, live: &Live) -> Vec<Element> {
 					};
 					let id = counterpart.session.info.id.clone();
 					View().role(Role::ListItem).child(Pressable(format!(
-						"Show on {}: {words}{}",
+						"{}, {words}{}. Show it there",
 						counterpart.session.label(),
 						if off.is_empty() {
 							String::new()
@@ -3546,6 +3695,10 @@ fn list_detail(
 				.on_key({
 					let at = order.iter().position(|key| *key == item.key).unwrap_or(0);
 					move |press| {
+						if press.alt && press.key == "ArrowLeft" && !press.is_primary() {
+							go_back();
+							return EventOutcome::Handled;
+						}
 						let typed = press.key.to_lowercase();
 						let next = match press.key.as_str() {
 							"Enter" => {
@@ -3681,9 +3834,9 @@ fn list_detail(
 								// Beside a toolbar of two lines, the title
 								// keeps to the first, with its controls.
 								Some(height) => format!(
-									"min-h-10 min-[800px]:min-h-[{height}px] py-1 min-[800px]:items-start"
+									"min-h-10 min-[800px]:min-h-[{height}px] py-[3px] min-[800px]:items-start"
 								),
-								None => "min-h-10 py-1".to_owned(),
+								None => "min-h-10 py-[3px]".to_owned(),
 							},
 						))
 						.child(
@@ -3691,7 +3844,8 @@ fn list_detail(
 								.class("min-h-8 flex-1 min-w-0 flex-row items-center gap-2")
 								.child(title)
 								.child(said(model)),
-						),
+						)
+						.children(back_button(model)),
 				)
 				// Enter on a row lands on the scroller itself, so arrows,
 				// Page Down and End read the details to their last line.
@@ -3853,7 +4007,7 @@ fn list_toolbar(
 				})
 				.accessibility_label(format!("Filter {what}"))
 				.aria_description(format!(
-					"Down arrow moves to the list. Escape clears the filter. Shortcut: slash, or {}+F.",
+					"Down arrow moves to the list. Escape clears the filter, or goes back to the list. Shortcut: slash, or {}+F.",
 					primary_key()
 				))
 				.placeholder(format!("Filter {what}"))
@@ -3862,6 +4016,12 @@ fn list_toolbar(
 				.on_key(move |key| match key.key.as_str() {
 					"Escape" if store::peek(|model| model.list_search.contains_key(&panel)) => {
 						store::search_list(panel, "");
+						EventOutcome::Handled
+					}
+					// With nothing to clear, Escape goes back to the list,
+					// as it goes back to the row from the details.
+					"Escape" if any => {
+						list.request();
 						EventOutcome::Handled
 					}
 					// Focus lands on the row the details show.
@@ -4229,39 +4389,16 @@ fn route_view(model: &Model, live: &Live) -> Vec<Element> {
 							(Some(theirs), _) => format!("{theirs}, differs from here"),
 						};
 						let id = other.info.id.clone();
-						let row = Pressable(format!("Show on {}: {said}", other.label()))
-							.class(
-								"-mx-2 min-h-7 flex-row max-[480px]:flex-wrap items-center gap-x-2 px-2 cursor-pointer hover:bg-[var(--dt-hover)]",
-							)
-							.on_press(move || switch_to(&id))
-							.child(
-								View()
-									.class("min-w-0 max-w-[45%] shrink-0 flex-row items-center gap-2 max-[480px]:basis-full max-[480px]:max-w-none")
-									.child(platform_dot(other))
-									.child(
-										Text(other.label())
-											.class("min-w-0 shrink truncate text-[15px] text-[var(--dt-ink)]")
-											.class(LINK_RULE),
-									),
-							)
-							.child(View().class("flex-1"))
-							.children(theirs.map(|theirs| {
+						let detail = theirs
+							.filter(|_| verdict == Verdict::Differs)
+							.map(|theirs| {
 								Text(theirs)
 									.class(style::CODE_QUIET)
-									.class("min-w-0 max-w-[16rem] shrink truncate")
-							}))
-							.child(match verdict {
-								Verdict::Same => Text("same").class(DATA_QUIET),
-								Verdict::Differs => status_line(
-									Tone::Warn,
-									Text("differs")
-										.class(MONO)
-										.class(format!("text-[12px] {}", state_text(Tone::Warn))),
-								),
-								Verdict::Absent => Text("no route yet").class(DATA_QUIET),
-							})
-							.child(line_icon(ARROW, "", "h-3 w-3 text-[var(--dt-quiet)]"));
-						View().role(Role::ListItem).child(row)
+									.class("min-w-0 shrink")
+							});
+						compare_row(other, verdict, "no route yet", &said, detail, move || {
+							switch_to(&id);
+						})
 					})),
 			],
 		));
@@ -5062,76 +5199,43 @@ fn on_other_platforms(model: &Model, live: &Live, kind: Kind, name: &str) -> Opt
 						Some(value) if compared(kind, value) == here => Verdict::Same,
 						Some(_) => Verdict::Differs,
 					};
-					let shown = match (value, &status) {
+					let tone = status.as_deref().map(tone_of);
+					// A failed query says how, so two failures that differ
+					// read differently.
+					let words = match (value, &status) {
 						(None, _) => String::new(),
-						(Some(_), Some(status)) => status.clone(),
+						(Some(value), Some(status)) => (kind == Kind::Query
+							&& tone == Some(Tone::Bad))
+						.then(|| json_str(value, "error"))
+						.flatten()
+						.map_or_else(|| status.clone(), |error| format!("failed, {error}")),
 						(Some(value), None) => preview(kind, value),
 					};
 					let said = match verdict {
 						Verdict::Absent => "not there".to_owned(),
-						Verdict::Same if shown.is_empty() => "same as here".to_owned(),
-						Verdict::Same => format!("{shown}, same as here"),
-						Verdict::Differs if shown.is_empty() => "differs from here".to_owned(),
-						Verdict::Differs => format!("{shown}, differs from here"),
+						Verdict::Same => "same as here".to_owned(),
+						Verdict::Differs if words.is_empty() => "differs from here".to_owned(),
+						Verdict::Differs => format!("{words}, differs from here"),
 					};
+					// Only a difference spends a second line: a value the
+					// same as here is already shown above.
+					let detail = (verdict == Verdict::Differs).then(|| match (tone, value) {
+						(Some(tone), Some(value)) => status_words(
+							tone,
+							(kind == Kind::Query && tone == Tone::Bad)
+								.then(|| json_str(value, "error"))
+								.flatten()
+								.map_or_else(|| status.clone().unwrap_or_default(), str::to_owned),
+						),
+						_ => Text(words.clone())
+							.class(style::CODE_QUIET)
+							.class("min-w-0 shrink"),
+					});
 					let id = other.info.id.clone();
-					let mut row = Pressable(format!("Show on {}: {said}", other.label()))
-						.class(
-							"-mx-2 min-h-7 flex-row max-[480px]:flex-wrap items-center gap-x-2 px-2 cursor-pointer hover:bg-[var(--dt-hover)]",
-						)
-						.on_press(move || switch_to(&id))
-						// On a phone every row takes the same two lines: the
-						// session, then what it holds.
-						.child(
-							View()
-								.class("min-w-0 max-w-[45%] shrink-0 flex-row items-center gap-2 max-[480px]:basis-full max-[480px]:max-w-none")
-								.child(platform_dot(other))
-								.child(
-									Text(other.label())
-										.class("min-w-0 shrink truncate text-[15px] text-[var(--dt-ink)]")
-										.class(LINK_RULE),
-								),
-						)
-						.child(View().class("flex-1"));
-					row = match (&status, verdict) {
-						(Some(status), _) => {
-							let tone = tone_of(status);
-							// A failed query says how, so two failures that
-							// differ read differently.
-							let words = value
-								.filter(|_| kind == Kind::Query && tone == Tone::Bad)
-								.and_then(|value| json_str(value, "error"))
-								.map_or_else(|| status.clone(), str::to_owned);
-							row.child(
-								status_line(
-									tone,
-									Text(words)
-										.class(MONO)
-										.class(format!("min-w-0 shrink truncate text-[12px] {}", state_text(tone))),
-								)
-								.class("min-w-0 shrink-[4]"),
-							)
-						}
-						(None, Verdict::Absent) => row,
-						(None, _) => row.child(
-							Text(shown)
-								.class(style::CODE_QUIET)
-								.class("min-w-0 max-w-[12rem] shrink truncate"),
-						),
-					};
-					row.child(match verdict {
-						Verdict::Same => Text("same").class(DATA_QUIET),
-						Verdict::Differs => status_line(
-							Tone::Warn,
-							Text("differs")
-								.class(MONO)
-								.class(format!("text-[12px] {}", state_text(Tone::Warn))),
-						),
-						Verdict::Absent => Text("not there").class(DATA_QUIET),
+					compare_row(other, verdict, "not there", &said, detail, move || {
+						switch_to(&id);
 					})
-					.child(line_icon(ARROW, "", "h-3 w-3 text-[var(--dt-quiet)]"))
-				})
-				.map(|row| View().role(Role::ListItem).child(row))),
+				})),
 		],
 	))
 }
@@ -5142,6 +5246,77 @@ enum Verdict {
 	Same,
 	Differs,
 	Absent,
+}
+
+/// One other platform's row under ON OTHER PLATFORMS: its name whole,
+/// then how it compares and the way there, in a fixed cell so every
+/// row's verdict lines up; under the name, what it holds where that
+/// differs, wrapping rather than cut. `said` is what the row says, read
+/// after the name, as the row shows it.
+fn compare_row<F: Fn() + Send + Sync + 'static>(
+	other: &Live,
+	verdict: Verdict,
+	absent: &str,
+	said: &str,
+	detail: Option<Element>,
+	go: F,
+) -> Element {
+	let label = other.label();
+	View().role(Role::ListItem).child(
+		Pressable(format!("{label}, {said}. Show it there"))
+			.class("-mx-2 gap-0.5 px-2 py-0.5 cursor-pointer hover:bg-[var(--dt-hover)]")
+			.on_press(go)
+			.child(
+				View()
+					.class("min-h-7 flex-row items-center gap-2")
+					.child(platform_dot(other))
+					.child(
+						Text(label)
+							.class("min-w-0 shrink truncate text-[15px] text-[var(--dt-ink)]")
+							.class(LINK_RULE),
+					)
+					.child(View().class("flex-1"))
+					.child(
+						View()
+							.class("shrink-0 flex-row items-center justify-end")
+							.child(match verdict {
+								Verdict::Same => Text("same").class(DATA_QUIET),
+								Verdict::Differs => status_line(
+									Tone::Warn,
+									Text("differs")
+										.class(MONO)
+										.class(format!("text-[12px] {}", state_text(Tone::Warn))),
+								),
+								Verdict::Absent => Text(absent.to_owned()).class(DATA_QUIET),
+							}),
+					)
+					.child(line_icon(
+						ARROW,
+						"",
+						"h-3 w-3 shrink-0 text-[var(--dt-quiet)]",
+					)),
+			)
+			.children(detail.map(|detail| {
+				View()
+					.class("min-w-0 flex-row flex-wrap items-center gap-x-2 pl-4")
+					.child(detail)
+			})),
+	)
+}
+
+/// A status in its tone, its words whole: they wrap rather than cut.
+fn status_words(tone: Tone, words: String) -> Element {
+	View()
+		.class("min-w-0 flex-row items-start gap-1.5")
+		.child(
+			View()
+				.class("h-[18px] shrink-0 justify-center")
+				.child(icon(tone)),
+		)
+		.child(Text(words).class(MONO).class(format!(
+			"min-w-0 shrink text-[12px] leading-[18px] {}",
+			state_text(tone)
+		)))
 }
 
 /// ON OTHER PLATFORMS where every other platform agrees with this one:
@@ -5174,7 +5349,7 @@ fn same_on<F: Fn() + Send + Sync + 'static>(
 								.class("flex-row items-center")
 								.child(
 									Pressable(format!(
-										"Show on {}: same as here{words}",
+										"{}, same as here{words}. Show it there",
 										other.label()
 									))
 									.class(
@@ -5240,11 +5415,12 @@ fn value_detail(
 	let title = View()
 		.class("flex-1 min-w-0 flex-row items-center gap-2")
 		.child(
-			// The whole name, wrapping at its seams: the list may cut it,
-			// its details never do.
+			// The whole name, on one line beside its stamp, which gives
+			// way first; only a name wider than the strip wraps, at its
+			// seams. The list may cut it, its details never do.
 			Heading(2, breakable(name))
 				.class(style::PANE_TITLE)
-				.class("min-w-0 shrink")
+				.class("min-w-0 max-w-full shrink-0")
 				.accessibility_label(name.to_owned()),
 		)
 		.children(status.as_deref().map(status_tag));
@@ -5600,6 +5776,37 @@ fn said(model: &Model) -> Element {
 	)
 	.class(HINT)
 	.class("min-w-0 shrink truncate text-end")
+}
+
+/// Back to where the person was before the last link they followed, at
+/// the end of a details strip, while there is somewhere to go back to.
+fn back_button(model: &Model) -> Option<Element> {
+	let place = model.back.last()?;
+	Some(
+		// The arrow alone, so the title beside it keeps its room; its name
+		// says where it goes.
+		Pressable(format!("Back to {}", place.name))
+			.class(in_strip(BUTTON_QUIET))
+			.class("w-7 shrink-0 px-0")
+			.aria_description(format!(
+				"Shortcut: {}+Left arrow, in a list or the tree.",
+				if on_a_mac() { "Option" } else { "Alt" }
+			))
+			.child(line_icon(LEFT, "", "h-4 w-4"))
+			.on_press(|| {
+				go_back();
+			}),
+	)
+}
+
+/// Goes back to where the last link was followed from, and puts focus on
+/// its selected row. Returns whether there was somewhere to go.
+fn go_back() -> bool {
+	let went = store::back();
+	if went && let Some(row) = ROW.with(std::cell::Cell::get) {
+		row.request();
+	}
+	went
 }
 
 /// The one live region that says what each action did, always in the main
@@ -6142,7 +6349,7 @@ fn clear_buttons(
 /// first, then the start, then the timeline; on a phone the name takes a
 /// line of its own.
 const CALL_COLUMNS: [Column; 6] = [
-	("Start (s)", "w-20 shrink-0 text-end pr-1", 680),
+	("Start (s)", "w-20 shrink-0 text-end pr-1", 704),
 	(
 		"Call",
 		"min-w-44 flex-3 max-w-[18rem] max-[480px]:basis-full max-[480px]:max-w-none",
@@ -6371,36 +6578,54 @@ fn jump(
 	if !when.is_empty() {
 		label.push_str(&format!(", {when}"));
 	}
-	// One line: the status words give way first, then the name; on a
-	// phone the row may take two.
-	Pressable(format!("{label}. Show it in {place}"))
-		.class(
-			"-mx-2 min-h-7 flex-row max-[480px]:flex-wrap items-center gap-x-2 px-2 py-0.5 hover:bg-[var(--dt-hover)] cursor-pointer",
-		)
-		.on_press(move || {
-			store::go_to(panel, &key, at, words.clone());
-			list.request();
-		})
-		.child(icon(tone))
-		.child(
+	// The name stays whole. A short status sits beside it; a longer one
+	// takes the line under the name, whole, so nothing it says is cut.
+	let inline = said.chars().count() <= 16;
+	// "Commit #6" sets its word in the sketch face and its number in mono,
+	// as the commit's own title does.
+	let shown_name = match name.strip_prefix("Commit ") {
+		Some(number) => View()
+			.class("shrink-0 flex-row items-center gap-1")
+			.class(LINK_RULE)
+			.child(Text("Commit").class("text-[15px] text-[var(--dt-ink)]"))
+			.child(Text(number.to_owned()).class(DATA)),
+		None => View().class("min-w-0 max-w-full shrink-0 flex-row").child(
 			Text(name)
 				.class(DATA)
 				.class(LINK_RULE)
 				.class("min-w-0 shrink truncate"),
-		)
-		.children(note.map(|note| Text(note).class(DATA_QUIET).class("shrink-0")))
-		.child(
-			Text(said)
-				.class(MONO)
-				.class(format!("min-w-0 shrink-[4] truncate text-[12px] {}", state_text(tone))),
-		)
-		.child(View().class("flex-1"))
+		),
+	};
+	let status = |class: &str| {
+		Text(said.clone()).class(MONO).class(format!(
+			"min-w-0 shrink text-[12px] {class} {}",
+			state_text(tone)
+		))
+	};
+	Pressable(format!("{label}. Show it in {place}"))
+		.class("-mx-2 gap-0.5 px-2 py-0.5 hover:bg-[var(--dt-hover)] cursor-pointer")
+		.on_press(move || {
+			store::follow(|| store::go_to(panel, &key, at, words.clone()));
+			list.request();
+		})
 		.child(
 			View()
-				.class("shrink-0 flex-row items-center gap-2")
-				.children((!when.is_empty()).then(|| Text(when.to_owned()).class(DATA_QUIET)))
-				.child(line_icon(ARROW, "", "h-3 w-3 text-[var(--dt-quiet)]")),
+				.class("min-h-7 flex-row items-center gap-x-2")
+				.child(icon(tone))
+				.child(shown_name)
+				.children(note.map(|note| Text(note).class(DATA_QUIET).class("shrink-0")))
+				.children(inline.then(|| status("truncate")))
+				.child(View().class("flex-1"))
+				.child(
+					View()
+						.class("shrink-0 flex-row items-center gap-2")
+						.children(
+							(!when.is_empty()).then(|| Text(when.to_owned()).class(DATA_QUIET)),
+						)
+						.child(line_icon(ARROW, "", "h-3 w-3 text-[var(--dt-quiet)]")),
+				),
 		)
+		.children((!inline).then(|| View().class("pl-[18px]").child(status("leading-[18px]"))))
 }
 
 /// The latest call of the same name on each other session of the app:
@@ -6522,10 +6747,12 @@ fn call_on_other_platforms(
 					let target = latest.map(|facts| (facts.key.clone(), facts.started));
 					let words = format!("Showing {name} on {}.", other.label());
 					(other, move || {
-						store::switch(&id);
-						if let Some((key, at)) = &target {
-							store::go_to(Panel::Calls, key, *at, words.clone());
-						}
+						store::follow(|| {
+							store::switch(&id);
+							if let Some((key, at)) = &target {
+								store::go_to(Panel::Calls, key, *at, words.clone());
+							}
+						});
 						list.request();
 					})
 				})
@@ -6537,88 +6764,66 @@ fn call_on_other_platforms(
 	Some(section(
 		"ON OTHER PLATFORMS",
 		vec![
-			View()
-				.class("gap-1")
-				.children(note)
-				.child(View()
-				.role(Role::List)
-				.aria_label("On other platforms")
-				.children(others.into_iter().map(|(other, latest)| {
-					let id = other.info.id.clone();
-					let label = other.label();
-					let took = latest.as_ref().and_then(|facts| {
-						facts
-							.finished
-							.map(|end| format!("{}\u{a0}ms", end.saturating_sub(facts.started)))
-					});
-					let verdict = verdict_of(&latest);
-					let said = match (&latest, &took, verdict) {
-						(None, _, _) => "not called".to_owned(),
-						(Some(facts), Some(took), Verdict::Same) => {
-							format!("{}, {took}, same as here", facts.said())
-						}
-						(Some(facts), Some(took), _) => {
-							format!("{}, {took}, differs from here", facts.said())
-						}
-						(Some(facts), None, Verdict::Same) => format!("{}, same as here", facts.said()),
-						(Some(facts), None, _) => format!("{}, differs from here", facts.said()),
-					};
-					let target = latest
-						.as_ref()
-						.map(|facts| (facts.key.clone(), facts.started));
-					let words = format!("Showing {} on {label}.", call.name);
-					let mut row = Pressable(format!("Show on {label}: {said}"))
-						.class(
-							"-mx-2 min-h-7 flex-row max-[480px]:flex-wrap items-center gap-x-2 px-2 cursor-pointer hover:bg-[var(--dt-hover)]",
-						)
-						.on_press(move || {
-							store::switch(&id);
-							if let Some((key, at)) = &target {
-								store::go_to(Panel::Calls, key, *at, words.clone());
+			View().class("gap-1").children(note).child(
+				View()
+					.role(Role::List)
+					.aria_label("On other platforms")
+					.children(others.into_iter().map(|(other, latest)| {
+						let id = other.info.id.clone();
+						let label = other.label();
+						let took = latest.as_ref().and_then(|facts| {
+							facts
+								.finished
+								.map(|end| format!("{}\u{a0}ms", end.saturating_sub(facts.started)))
+						});
+						let verdict = verdict_of(&latest);
+						let said = match (&latest, &took, verdict) {
+							(None, _, _) => "not called".to_owned(),
+							(Some(facts), Some(took), Verdict::Same) => {
+								format!("{}, {took}, same as here", facts.said())
 							}
+							(Some(facts), Some(took), _) => {
+								format!("{}, {took}, differs from here", facts.said())
+							}
+							(Some(facts), None, Verdict::Same) => {
+								format!("{}, same as here", facts.said())
+							}
+							(Some(facts), None, _) => {
+								format!("{}, differs from here", facts.said())
+							}
+						};
+						let target = latest
+							.as_ref()
+							.map(|facts| (facts.key.clone(), facts.started));
+						let words = format!("Showing {} on {label}.", call.name);
+						// A difference shows what differs, its status and its
+						// time, under the name; a call the same as here is
+						// already described above.
+						let detail =
+							latest
+								.as_ref()
+								.filter(|_| verdict == Verdict::Differs)
+								.map(|facts| {
+									View()
+										.class("min-w-0 flex-row flex-wrap items-start gap-x-2")
+										.child(status_words(tone_of(&facts.status), facts.said()))
+										.children(took.clone().map(|took| {
+											Text(took)
+												.class(DATA_QUIET)
+												.class("shrink-0 leading-[18px]")
+										}))
+								});
+						compare_row(other, verdict, "not called", &said, detail, move || {
+							store::follow(|| {
+								store::switch(&id);
+								if let Some((key, at)) = &target {
+									store::go_to(Panel::Calls, key, *at, words.clone());
+								}
+							});
 							list.request();
 						})
-						.child(
-							View()
-								.class("min-w-0 max-w-[45%] shrink-0 flex-row items-center gap-2 max-[480px]:basis-full max-[480px]:max-w-none")
-								.child(platform_dot(other))
-								.child(
-									Text(label.clone())
-										.class("min-w-0 shrink truncate text-[15px] text-[var(--dt-ink)]")
-										.class(LINK_RULE),
-								),
-						)
-						.child(View().class("flex-1"));
-					row = match &latest {
-						Some(facts) => {
-							let tone = tone_of(&facts.status);
-							row.child(
-								status_line(
-									tone,
-									Text(facts.said())
-										.class(MONO)
-										.class(format!("min-w-0 shrink truncate text-[12px] {}", state_text(tone))),
-								)
-								.class("min-w-0 shrink-[4]"),
-							)
-							.children(took.map(|took| Text(took).class(DATA_QUIET).class("shrink-0")))
-						}
-						None => row,
-					};
-					View().role(Role::ListItem).child(
-						row.child(match verdict {
-							Verdict::Same => Text("same").class(DATA_QUIET),
-							Verdict::Differs => status_line(
-								Tone::Warn,
-								Text("differs")
-									.class(MONO)
-									.class(format!("text-[12px] {}", state_text(Tone::Warn))),
-							),
-							Verdict::Absent => Text("not called").class(DATA_QUIET),
-						})
-						.child(line_icon(ARROW, "", "h-3 w-3 text-[var(--dt-quiet)]")),
-					)
-				}))),
+					})),
+			),
 		],
 	))
 }
@@ -6651,7 +6856,7 @@ fn call_detail(
 		.child(
 			Heading(2, breakable(&call.name))
 				.class(style::PANE_TITLE)
-				.class("min-w-0 shrink")
+				.class("min-w-0 max-w-full shrink-0")
 				.accessibility_label(call.name.clone()),
 		)
 		.children(attempt.filter(|number| *number > 1).map(|number| {
@@ -6713,7 +6918,11 @@ fn call_detail(
 		.map(|(error, _)| error)
 		.filter(|error| !error.is_empty())
 		.or(call.error)
-		.filter(|error| *error != call.status);
+		// Not when it only repeats the stamp; a long one, which the stamp
+		// may cut, is given whole.
+		.filter(|error| {
+			*error != call.status && (*error != call.said() || error.chars().count() > 24)
+		});
 
 	if let Some(error) = message {
 		body.push(failure(error, None));
@@ -7448,10 +7657,12 @@ fn commits_on_other_platforms(
 		let id = other.info.id.clone();
 		let words = format!("Showing the slowest commit on {}.", other.label());
 		move || {
-			store::switch(&id);
-			if let Some((key, at)) = &target {
-				store::go_to(Panel::Commits, key, *at, words.clone());
-			}
+			store::follow(|| {
+				store::switch(&id);
+				if let Some((key, at)) = &target {
+					store::go_to(Panel::Commits, key, *at, words.clone());
+				}
+			});
 			list.request();
 		}
 	};
@@ -7479,7 +7690,7 @@ fn commits_on_other_platforms(
 		};
 		let (verdict, words) = compare(median, slow);
 		let mut row = Pressable(format!(
-			"Show on {label}: {said}, {}",
+			"{label}, {said}, {}. Show it there",
 			words.clone().unwrap_or_else(|| "same as here".to_owned())
 		))
 		// Two lines: the session and how it compares, then its figures
@@ -7712,11 +7923,9 @@ fn json_view(model: &Model, name: &str, json: &serde_json::Value) -> Element {
 				.class(if line.fold.is_some() { "min-h-6" } else { "min-h-5" })
 				.class(format!("pl-[{}px]", line.indent * 16 + 24))
 				.child(match line.fold {
-					Some((path, open, words)) => Pressable(if open {
-						format!("Fold {}", shown_path(&path))
-					} else {
-						format!("Unfold {}, {words}", shown_path(&path))
-					})
+					// One name, open or folded: its expanded state says
+					// which, so the name doesn't change under the reader.
+					Some((path, open, words)) => Pressable(format!("{}, {words}", shown_path(&path)))
 					.aria_expanded(open)
 					.class("-ml-6 h-6 w-6 shrink-0 items-center justify-center rounded cursor-pointer hover:bg-[var(--dt-sunken)]")
 					.child(
@@ -7755,8 +7964,10 @@ fn json_view(model: &Model, name: &str, json: &serde_json::Value) -> Element {
 						.child(
 							View()
 								.class("min-w-0 flex-1 flex-row flex-wrap")
+								// Each part may shrink, so a long string wraps in
+								// its column instead of running past the frame.
 								.children(parts.into_iter().map(move |(part, text)| {
-									Text(text).class(CODE).class(match part {
+									Text(text).class(CODE).class("min-w-0 shrink").class(match part {
 										Part::Key | Part::Mark | Part::Empty => {
 											"text-[var(--dt-quiet)]"
 										}
@@ -8226,7 +8437,7 @@ fn tag(status: &str, text: String) -> Element {
 	View()
 		// A stamp, square-cornered like HERE: round is for filters you press.
 		.class(
-			"min-h-6 min-w-0 max-w-[16rem] shrink-0 flex-row items-center gap-1 rounded-[4px] border px-2",
+			"min-h-6 min-w-0 max-w-[16rem] shrink-[4] flex-row items-center gap-1 rounded-[4px] border px-2",
 		)
 		.class(match tone {
 			Tone::Good => "border-[var(--dt-good)]",
@@ -8441,7 +8652,21 @@ fn shorten(text: &str, limit: usize) -> String {
 		return text.to_owned();
 	}
 
+	// Cut at a word where one is near, and never leave a space or a stop
+	// before the ellipsis: "Saved, and…" rather than "Saved, an…".
 	let mut short: String = text.chars().take(limit).collect();
+	if let Some(space) = short
+		.rfind(' ')
+		.filter(|space| *space * 4 >= short.len() * 3)
+	{
+		short.truncate(space);
+	}
+	let kept = short
+		.trim_end_matches(|character: char| {
+			character.is_whitespace() || matches!(character, ',' | '.' | ';' | ':' | '·' | '-')
+		})
+		.len();
+	short.truncate(kept);
 	short.push('…');
 	short
 }

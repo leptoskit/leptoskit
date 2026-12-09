@@ -35,12 +35,17 @@
       [role="group"][aria-label="Sort"] :focus-visible,
       [role="complementary"]:focus-visible,
       [role="region"]:focus-visible,
-      [role="tabpanel"]:focus-visible {
+      [role="tabpanel"]:focus-visible,
+      section:focus-visible,
+      aside:focus-visible {
         outline-offset: -3px;
       }
       /* A control scrolled to the edge of its pane keeps room for its
          ring. */
       :focus-visible { scroll-margin: 8px; }
+      /* A word longer than its line, such as a URL or an id in a value,
+         breaks rather than running past its frame. */
+      * { overflow-wrap: break-word; }
       /* The mono keeps a monospace fallback, so figures still line up if
          the face fails to load. */
       :root {

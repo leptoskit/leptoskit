@@ -480,7 +480,7 @@ fn the_route_panel_navigates() {
 	// The web session is somewhere else, and says so.
 	tester
 		.find(&Finder::label(
-			"Show on web: /settings/profile, differs from here",
+			"web, /settings/profile, differs from here. Show it there",
 		))
 		.unwrap();
 	tester
@@ -511,7 +511,7 @@ fn queries_refetch_invalidate_and_take_new_data() {
 	assert_eq!(tester.find_all(&Finder::text("success")).len(), 2);
 	tester.find(&Finder::text("Same on")).unwrap();
 	tester
-		.find(&Finder::label("Show on web: same as here"))
+		.find(&Finder::label("web, same as here. Show it there"))
 		.unwrap();
 	tester.tap(&Finder::label("Refetch projects")).unwrap();
 	tester.tap(&Finder::label("Invalidate projects")).unwrap();
@@ -748,7 +748,9 @@ fn calls_and_commits_show_guest_reloads() {
 	// under "On other platforms".
 	assert_eq!(tester_calls.find_all(&Finder::text("60\u{a0}ms")).len(), 2);
 	tester_calls
-		.find(&Finder::label("Show on web: same as here, ok, 60\u{a0}ms"))
+		.find(&Finder::label(
+			"web, same as here, ok, 60\u{a0}ms. Show it there",
+		))
 		.unwrap();
 	tester_calls
 		.find(&Finder::text("1\u{a0}ms after the answer"))
@@ -785,7 +787,7 @@ fn a_node_on_several_platforms_is_compared_and_highlighted_everywhere() {
 	// under it.
 	tester
 		.find(&Finder::label(
-			"Show on iOS · iPhone 17: x 0, y 120, 390 by 40, in a 390 by 40 window",
+			"iOS · iPhone 17, x 0, y 120, 390 by 40, in a 390 by 40 window. Show it there",
 		))
 		.unwrap();
 	tester.find(&Finder::text("390×40 · iPhone 17")).unwrap();
@@ -920,6 +922,21 @@ fn a_commit_opens_the_calls_just_before_it_and_time_lists_clear() {
 	assert!(store::peek(|model| model.panel == Panel::Calls
 		&& model.picked.get(&Panel::Calls).map(String::as_str)
 			== Some("call-1")));
+
+	// Back returns to the commit the link was followed from, and goes
+	// once there is nowhere left to go back to.
+	let picked = store::peek(|model| model.picked.get(&Panel::Commits).cloned());
+	tester()
+		.tap(&Finder::label("Back to Commits on iOS · iPhone 17"))
+		.unwrap();
+	assert!(store::peek(|model| model.panel == Panel::Commits
+		&& model.picked.get(&Panel::Commits).cloned() == picked));
+	assert!(
+		tester()
+			.find_all(&Finder::label("Back to Commits on iOS · iPhone 17"))
+			.is_empty()
+	);
+	store::panel(Panel::Calls);
 
 	// Clearing hides what's there, and nothing is lost: the strip stays,
 	// with the way back where Clear was.
