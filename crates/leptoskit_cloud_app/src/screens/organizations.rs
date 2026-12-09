@@ -193,28 +193,35 @@ pub fn view(console: &Console, navigation: &Navigation, page: &OrganizationsPage
 fn row(console: &Console, organization: &OrganizationSummary) -> Element {
 	let console = *console;
 	let href = format!("/{}", organization.slug);
-	let mut facts = vec![
-		Text(role_name(organization.role)).class(style::SECONDARY),
-		Text("·").class(style::MUTED).aria_hidden(true),
-		Text(plan_name(&organization.plan)).class(style::SECONDARY),
-	];
-
+	// With several, the one the tab bar's Projects, Billing and Settings
+	// open is marked, so a phone says which one you're in.
+	let current = console.whoami.data().is_some_and(|me| {
+		me.organizations.len() > 1
+			&& crate::console::remembered(&me, console.last_organization())
+				.is_some_and(|remembered| remembered.slug == organization.slug)
+	});
+	// Each fact as it's seen, with what it is said before it to a screen
+	// reader only, so the role and the plan aren't bare words.
+	let named = |name: &str, value: String| {
+		View()
+			.class("flex-row")
+			.child(Text(format!("{name}: ")).test_id("said"))
+			.child(Text(value).class(style::SECONDARY))
+	};
+	let mut facts = Vec::new();
+	if current {
+		facts.push(
+			View()
+				.class("flex-row items-center gap-1 text-[var(--cloud-ink)]")
+				.child(crate::components::glyph(crate::components::ICON_CHECK))
+				.child(Text("Current").class(style::FIELD_LABEL)),
+		);
+	}
+	facts.push(named("Your role", role_name(organization.role).to_owned()));
+	facts.push(named("Plan", plan_name(&organization.plan)));
 	if organization.personal {
-		facts.push(Text("·").class(style::MUTED).aria_hidden(true));
 		facts.push(Text("Personal").class(style::SECONDARY));
 	}
-
-	// Heard as what each fact is, not three bare words.
-	let said = format!(
-		"Your role: {}. Plan: {}.{}",
-		role_name(organization.role),
-		plan_name(&organization.plan),
-		if organization.personal {
-			" Your personal organisation."
-		} else {
-			""
-		}
-	);
 
 	View()
 		.class(style::CARD)
@@ -228,10 +235,15 @@ fn row(console: &Console, organization: &OrganizationSummary) -> Element {
 					Pressable(format!("{}: projects", organization.name))
 						.href(href)
 						.class("-my-2 min-h-11 flex-col justify-center gap-px cursor-pointer active:opacity-70")
-						.child(Text(organization.name.clone()).class(style::CARD_TITLE))
+						.child(
+							Text(organization.name.clone())
+								.class(style::CARD_TITLE)
+								.test_id("link-words"),
+						)
 						.child(
 							View()
 								.class(style::LINK_LINE)
+								.test_id("link-line")
 								.aria_hidden(true),
 						),
 				))
@@ -241,13 +253,7 @@ fn row(console: &Console, organization: &OrganizationSummary) -> Element {
 						.class("text-[var(--cloud-ink-3)]"),
 				),
 		)
-		.child(
-			View()
-				.class("flex-row flex-wrap items-center gap-2")
-				.aria_hidden(true)
-				.children(facts),
-		)
-		.child(Text(said).test_id("said"))
+		.child(crate::components::facts_row(facts))
 }
 
 fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
@@ -269,7 +275,6 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 		TextInput()
 			.submit_label(SubmitLabel::Next)
 			.value(form.name.clone())
-			.placeholder("Acme")
 			.autocomplete("organization")
 			.focus_on(console.field_focus)
 			.on_change(move |text: &str| {
@@ -283,7 +288,6 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 		TextInput()
 			.submit_label(SubmitLabel::Go)
 			.value(form.slug.clone())
-			.placeholder("acme")
 			.class(style::MONO)
 			.autocomplete("off")
 			.capitalize(Capitalize::None)

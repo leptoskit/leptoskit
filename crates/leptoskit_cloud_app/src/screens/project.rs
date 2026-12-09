@@ -21,6 +21,7 @@ use super::TerminalRow;
 use crate::components::Tone;
 use crate::components::TurnCard;
 use crate::components::status_word;
+use crate::components::facts_row;
 use crate::console::Console;
 use crate::console::Load;
 use crate::console::rpc_problem;
@@ -167,12 +168,15 @@ pub fn view(console: &Console, _navigation: &Navigation, page: &ProjectPage) -> 
 					.child(
 						View()
 							.class("flex-row flex-wrap items-center gap-x-3 gap-y-1")
-							.child(facts_led(
-								Text(format!("/{}/{}", organization.slug, project.slug))
-									.class(style::CODE)
-									.class("text-[var(--cloud-ink-2)] min-w-0 shrink")
-									.test_id("address"),
-								region_facts(&project.region, &project.created_at),
+							.child(facts_row(
+								std::iter::once(
+									Text(format!("/{}/{}", organization.slug, project.slug))
+										.class(style::CODE)
+										.class("text-[var(--cloud-ink-2)] min-w-0 shrink")
+										.test_id("address"),
+								)
+								.chain(region_facts(&project.region, &project.created_at))
+								.collect(),
 							)),
 					),
 				View()
@@ -225,8 +229,8 @@ fn from_your_terminal(
 	};
 	let rows = vec![
 		TerminalRow::new(
-			"Ship to production: link the app's folder once, then deploy from it",
-			crate::commands::deploy(&host, &organization.slug, &project.slug, None),
+			"Ship to production: sign in and link the app's folder once, then deploy from it",
+			crate::commands::first_ship(&host, &organization.slug, &project.slug, None),
 		)
 		.pinned(),
 		TerminalRow::new(
@@ -240,7 +244,7 @@ fn from_your_terminal(
 		TerminalRow::danger(
 			format!(
 				"Delete the project with its environments, their databases, files and \
-				 addresses. Type `{slug}`, its slug, in place of `<project>`.",
+				 addresses: type `{slug}`, its slug, in place of `<project>`",
 				slug = project.slug
 			),
 			vec![unscoped.command(&format!(
@@ -253,8 +257,7 @@ fn from_your_terminal(
 	super::terminal_card(
 		console,
 		"project-terminal",
-		"Run `lk cloud link` and `lk cloud deploy` in your app's folder; the rest work from any \
-		 folder.",
+		"Link and deploy run in your app's folder; the rest work from any folder.",
 		rows,
 	)
 }
@@ -346,52 +349,6 @@ pub(crate) fn region_facts(region: &str, created_at: &leptoskit::db::Timestamp) 
 			),
 		Text(format!("Created {}", date(created_at))).class(style::MUTED),
 	]
-}
-
-/// Facts in a row, a dot between each, wrapping between facts; a phone
-/// sets them two to a line instead, so no line starts or ends on a dot.
-pub(crate) fn facts_row(facts: Vec<Element>) -> Element {
-	fact_items(pairs_of(facts))
-}
-
-/// A [`facts_row`] led by a fact that may fill a phone's line on its own,
-/// such as an address: it's an item alone, so the fact after it never
-/// starts a line with its dot.
-pub(crate) fn facts_led(lead: Element, facts: Vec<Element>) -> Element {
-	fact_items(std::iter::once((lead, None)).chain(pairs_of(facts)).collect())
-}
-
-fn pairs_of(facts: Vec<Element>) -> Vec<(Element, Option<Element>)> {
-	let mut facts = facts.into_iter();
-	let mut pairs = Vec::new();
-	while let Some(first) = facts.next() {
-		pairs.push((first, facts.next()));
-	}
-	pairs
-}
-
-fn fact_items(pairs: Vec<(Element, Option<Element>)>) -> Element {
-	let dot = || Text("·").class(style::MUTED).aria_hidden(true);
-
-	// A list of facts two to an item, so a phone sets two to a line (a dot
-	// between them, never at a line's start or end) rather than one; from
-	// 640px the items run on in one row, a dot between each.
-	View()
-		.class("min-w-0 shrink flex-col sm:flex-row sm:flex-wrap sm:items-center gap-x-2 gap-y-0.5")
-		.role(Role::List)
-		.children(pairs.into_iter().enumerate().map(move |(index, (first, second))| {
-			View()
-				.class("min-w-0 flex-row flex-wrap items-center gap-x-2")
-				.role(Role::ListItem)
-				.children((index > 0).then(|| dot().class("hidden sm:flex")))
-				.child(first)
-				.children(second.map(|second| {
-					View()
-						.class("flex-row items-center gap-x-2 min-w-0")
-						.child(dot())
-						.child(second)
-				}))
-		}))
 }
 
 /// One process's scale as a row of facts that wrap between facts, never

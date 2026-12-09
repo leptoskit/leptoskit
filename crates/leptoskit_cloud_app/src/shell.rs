@@ -531,18 +531,16 @@ fn avatar(email: Option<&str>, route: &Route) -> Element {
 		.child(
 			View()
 				.class(if here {
-					"h-8 w-8 items-center justify-center rounded-full border \
-					 border-[var(--cloud-ink)] bg-[var(--cloud-ink)]"
+					style::AVATAR_CURRENT
 				} else {
-					"h-8 w-8 items-center justify-center rounded-full border \
-					 border-[var(--cloud-control-line)] bg-[var(--cloud-sunken)]"
+					style::AVATAR
 				})
 				.child(
 					Text(initial)
 						.class(if here {
-							"text-base leading-none text-[var(--cloud-paper)]"
+							style::AVATAR_INITIAL_CURRENT
 						} else {
-							"text-base leading-none"
+							style::AVATAR_INITIAL
 						})
 						.aria_hidden(true),
 				),
@@ -957,7 +955,7 @@ fn crumb_words(words: Element, current: bool, up: bool) -> Element {
 	let words = View()
 		.class("min-w-0 shrink flex-col gap-0.5")
 		.child(words)
-		.children((!current).then(|| View().class(style::CRUMB_LINE).aria_hidden(true)));
+		.children((!current).then(|| View().class(style::CRUMB_LINE).test_id("crumb-line").aria_hidden(true)));
 
 	if current || !up {
 		return words;

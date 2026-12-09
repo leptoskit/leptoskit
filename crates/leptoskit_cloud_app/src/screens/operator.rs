@@ -125,18 +125,21 @@ pub fn view(console: &Console, now: Timestamp) -> Element {
 			&console.operator,
 			"Invites",
 			"operator-invites",
+			"A code lets someone in while this cloud is invite-only.",
 			invites(console, &catalogue, now),
 		))
 		.child(card(
 			&console.operator,
 			"Waitlist",
 			"operator-waitlist",
+			"People who asked to get in, the longest waiting first.",
 			waitlist(console, &catalogue),
 		))
 		.child(card(
 			&console.operator,
 			"Plan grants",
 			"operator-grants",
+			"A plan for an organisation without payment, for as long as you say.",
 			grants(console, &catalogue, now),
 		))
 }
@@ -203,7 +206,13 @@ fn refresh(console: &Console) -> Element {
 		)
 }
 
-fn card(state: &OperatorState, title: &str, id: &'static str, body: Vec<Element>) -> Element {
+fn card(
+	state: &OperatorState,
+	title: &str,
+	id: &'static str,
+	purpose: &str,
+	body: Vec<Element>,
+) -> Element {
 	let heading = Heading(2, title).class(style::CARD_TITLE);
 	let heading = if state.landing.get() == Some(id) {
 		heading.focus_on(state.card_focus)
@@ -215,10 +224,18 @@ fn card(state: &OperatorState, title: &str, id: &'static str, body: Vec<Element>
 		.class(style::CARD)
 		.role(Role::Region)
 		.accessibility_label(title)
-		// Busy while Refresh loads its list again.
-		.aria_busy(state.refresh.get() == crate::console::Refresh::Fetching)
+		// Not busy while Refresh loads its list again: a busy region would
+		// hold back the form in it from a screen reader. Refresh says what
+		// it's doing, and what came of it.
 		.test_id(id)
-		.child(heading)
+		// What the card is for under its title, so the first field's label
+		// isn't read as its subtitle.
+		.child(
+			View()
+				.class("flex-col gap-1")
+				.child(heading)
+				.child(Text(purpose.to_owned()).class(style::SECONDARY)),
+		)
 		.children(body)
 }
 
@@ -827,7 +844,7 @@ fn invite_form(console: &Console, catalogue: &Catalogue) -> Element {
 			state.invite_form.update(|form| change(form, text));
 		}
 	};
-	let note = field_focused(
+	let note = crate::components::field_focused_hinted(
 		"operator-invite-note",
 		"Who it's for",
 		text_input(
@@ -840,9 +857,9 @@ fn invite_form(console: &Console, catalogue: &Catalogue) -> Element {
 			Some(fields.invite_email),
 		)
 		.focus_on(fields.invite_note)
-		.max_length(MAX_INVITE_NOTE_LEN)
-		.placeholder("e.g. Beta group"),
+		.max_length(MAX_INVITE_NOTE_LEN),
 		about(problem.as_ref(), "note"),
+		Text("Such as Beta group. Only operators see it, in this list.").class(style::MUTED),
 	);
 	// What an empty field means is a hint, not a placeholder that goes
 	// as soon as something is typed.
@@ -1483,7 +1500,7 @@ fn grant_form(console: &Console, catalogue: &Catalogue) -> Element {
 			state.grant_form.update(|form| change(form, text));
 		}
 	};
-	let organization = field_focused(
+	let organization = crate::components::field_focused_hinted(
 		"operator-grant-organization",
 		"Organisation",
 		text_input(
@@ -1498,9 +1515,9 @@ fn grant_form(console: &Console, catalogue: &Catalogue) -> Element {
 		.focus_on(fields.grant_organization)
 		.class(style::MONO)
 		.capitalize(Capitalize::None)
-		.autocorrect(false)
-		.placeholder("org-slug"),
+		.autocorrect(false),
 		about(problem.as_ref(), "organization"),
+		crate::components::prose("The slug in its address, such as `acme`.", style::MUTED),
 	);
 	let plan = PlanChoice {
 		id: "operator-grant".to_owned(),
@@ -1529,7 +1546,7 @@ fn grant_form(console: &Console, catalogue: &Catalogue) -> Element {
 		None,
 		Some(fields.grant_plan),
 	);
-	let note = field_focused(
+	let note = crate::components::field_focused_hinted(
 		"operator-grant-note",
 		"Note (optional)",
 		text_input(
@@ -1542,9 +1559,9 @@ fn grant_form(console: &Console, catalogue: &Catalogue) -> Element {
 			None,
 		)
 		.focus_on(fields.grant_note)
-		.max_length(MAX_GRANT_NOTE_LEN)
-		.placeholder("Why they have it"),
+		.max_length(MAX_GRANT_NOTE_LEN),
 		about(problem.as_ref(), "note"),
+		Text("Why they have it, for the other operators.").class(style::MUTED),
 	);
 	let unplaced = problem
 		.filter(|problem| {

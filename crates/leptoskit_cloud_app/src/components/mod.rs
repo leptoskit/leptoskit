@@ -25,7 +25,6 @@ pub use chips::EnvRow;
 pub use chips::Environment;
 pub use chips::OfflineChip;
 pub use chips::ShippingChip;
-pub use chips::env_pill;
 pub use command_block::COPIED_FOR;
 pub use command_block::CommandBlock;
 pub use command_block::CommandLine;
@@ -268,17 +267,31 @@ pub fn link(label: impl Into<String>, href: impl Into<String>) -> Element {
 		None => (label.as_str(), None),
 	};
 	let (words, arrow) = split_arrow(words);
+	// The last word and the arrow after it never part, so a label that
+	// wraps never leaves its arrow alone on a line.
+	let (head, last) = match words.rsplit_once(' ') {
+		Some((head, last)) if !head.is_empty() => (Some(format!("{head} ")), last),
+		_ => (None, words),
+	};
 	// As wide as its words, so its ring and the place a press lands are
-	// the link's, not its column's.
+	// the link's, not its column's. In a browser its words are one run of
+	// text, underlined line by line (`style::document_css`).
 	Pressable(words)
 		.href(href)
 		.class("min-h-11 max-w-full self-start justify-center cursor-pointer active:opacity-70")
 		.child(
 			View()
-				.class("min-w-0 max-w-full flex-row self-start items-center gap-1 text-[var(--cloud-ink)]")
+				.class("min-w-0 max-w-full flex-row flex-wrap self-start items-center gap-1 text-[var(--cloud-ink)]")
+				.test_id("link-row")
 				.children(back.map(glyph))
-				.child(underlined(Text(words)))
-				.children(arrow.map(glyph)),
+				.children(head.map(|head| underlined(Text(head))))
+				.child(
+					View()
+						.class("flex-row items-center gap-1")
+						.test_id("link-tail")
+						.child(underlined(Text(last.to_owned())))
+						.children(arrow.map(glyph)),
+				),
 		)
 }
 
@@ -353,10 +366,12 @@ pub fn plain_button(
 
 /// A sentence in `class` with its code, written between backticks, on the
 /// sunken chip in the mono face: leptoskit's text runs have no face of
-/// their own, so each word and each chip is its own text, in a row that
-/// wraps between them and sets them on one baseline (`style::document_css`).
-/// A stop or comma right after a piece of code stays with it. A screen reader hears
-/// the whole sentence once, rather than each part as its own line.
+/// their own, so each word and each chip is its own text. In a browser they
+/// are runs of one paragraph, a real space between them
+/// (`style::document_css`), so the sentence wraps, selects, translates and
+/// is read as running text; a long chip breaks inside itself and its stop
+/// follows its last line. The last two words never part, nor a short last
+/// chip and the word before it, so no line holds one word alone.
 pub(crate) fn prose(text: &str, class: &'static str) -> Element {
 	if !text.contains('`') {
 		return Text(glue_last(text)).class(class).class("max-w-[560px]");
@@ -384,8 +399,6 @@ pub(crate) fn prose(text: &str, class: &'static str) -> Element {
 			));
 			words = &words[glued..];
 		}
-		// Word by word, so a line fills before it breaks, as running text
-		// does; the row's gap is the space between them.
 		pieces.extend(words.split_whitespace().map(|word| Piece::Word(word.to_owned())));
 	}
 	if let Some(code) = code {
@@ -400,28 +413,31 @@ pub(crate) fn prose(text: &str, class: &'static str) -> Element {
 		(Some(Piece::Word(before)), Some(Piece::Word(last))) => {
 			pieces.push(Piece::Word(format!("{before}\u{a0}{last}")));
 		}
-		// A short chip only: a long one, such as an address, fills a line
-		// of its own and wraps inside, so a word held to it would sit
-		// squeezed beside it.
+		// A short chip only: a long one, such as an address, breaks inside
+		// itself, so a word held to it would push it whole to a new line.
 		(Some(Piece::Word(before)), Some(Piece::Chip(code, glued))) if code.chars().count() <= 16 => {
 			pieces.push(Piece::Led(before, code, glued));
 		}
 		(before, last) => pieces.extend(before.into_iter().chain(last)),
 	}
 
+	let count = pieces.len();
 	// A paragraph's measure, as `style::SECONDARY` sets on its own text.
 	View()
 		.class("flex-row flex-wrap gap-x-1 max-w-[560px]")
 		.test_id("prose")
-		.child(Text(text.replace('`', "")).test_id("said"))
-		.children(pieces.into_iter().map(|piece| match piece {
-			Piece::Word(word) => Text(word).class(class).aria_hidden(true),
-			Piece::Chip(code, glued) => chip(&code, glued.as_deref(), class),
-			Piece::Led(word, code, glued) => View()
-				.class("flex-row gap-x-1 max-w-full min-w-0")
-				.aria_hidden(true)
-				.child(Text(word).class(class))
-				.child(chip(&code, glued.as_deref(), class)),
+		.children(pieces.into_iter().enumerate().flat_map(move |(index, piece)| {
+			let piece = match piece {
+				Piece::Word(word) => Text(word).class(class),
+				Piece::Chip(code, glued) => chip(&code, glued.as_deref(), class),
+				Piece::Led(word, code, glued) => View()
+					.class("flex-row gap-x-1 max-w-full min-w-0")
+					.test_id("led")
+					.child(Text(format!("{word}\u{a0}")).class(class))
+					.child(chip(&code, glued.as_deref(), class)),
+			};
+			let space = (index + 1 < count).then(|| Text(" ").class(class));
+			std::iter::once(piece).chain(space)
 		}))
 }
 
@@ -445,60 +461,74 @@ fn glue_last(text: &str) -> String {
 	}
 }
 
-/// A piece of code in [`prose`], and the stop or comma after it. It's
-/// never wider than its line: a long address breaks inside itself
-/// (`style::document_css`) rather than run past the card.
+/// One [`prose`] chip, and the stop or comma after it, with no break
+/// between them.
 fn chip(code: &str, glued: Option<&str>, class: &'static str) -> Element {
 	let chip = Text(code.to_owned())
 		.class(style::CODE_CHIP)
 		.class("max-w-full min-w-0 shrink")
 		.test_id("chip");
 	match glued {
-		None => chip.aria_hidden(true),
+		None => chip,
 		Some(glued) => View()
 			.class("flex-row max-w-full min-w-0")
-			.aria_hidden(true)
 			.child(chip)
 			.child(Text(glued.to_owned()).class(class)),
 	}
 }
 
+/// Facts in a row, a dot between each, wrapping between facts. Each fact
+/// is a list item led by its dot; the row draws nothing past its own left
+/// edge, and each item reaches one dot's width back past its start, so the
+/// dot before a line's first fact is never seen: no line starts or ends on
+/// a dot, at any width, and each fact is heard as its own item.
+pub(crate) fn facts_row(facts: Vec<Element>) -> Element {
+	View()
+		.class("min-w-0 shrink flex-row flex-wrap items-center gap-x-5 gap-y-0.5 overflow-hidden")
+		.role(leptoskit::native::Role::List)
+		.children(facts.into_iter().map(|fact| {
+			View()
+				.class("min-w-0 shrink -ml-5 flex-row items-center")
+				.role(leptoskit::native::Role::ListItem)
+				.child(
+					View()
+						.class("w-5 shrink-0 items-center")
+						.aria_hidden(true)
+						.child(Text("·").class(style::MUTED)),
+				)
+				.child(fact)
+		}))
+}
+
 /// Words with figures in them, such as "up to 3 instances": the words in
-/// `words`, each figure in `figure` (the mono face), on one baseline and
-/// heard as one line.
+/// `words`, each figure in `figure` (the mono face), as one run of text.
 pub(crate) fn figured(text: &str, words: &'static str, figure: &'static str) -> Element {
+	let count = text.split(' ').count();
 	View()
 		.class("flex-row flex-wrap gap-x-1")
 		.test_id("prose")
-		.child(Text(text.to_owned()).test_id("said"))
-		.children(text.split(' ').map(|word| {
+		.children(text.split(' ').enumerate().flat_map(move |(index, word)| {
 			let is_figure = word.starts_with(|character: char| character.is_ascii_digit());
-			Text(word.to_owned())
-				.class(if is_figure { figure } else { words })
-				.aria_hidden(true)
+			let word = Text(word.to_owned()).class(if is_figure { figure } else { words });
+			let space = (index + 1 < count).then(|| Text(" ").class(words));
+			std::iter::once(word).chain(space)
 		}))
 }
 
 /// A figure and what it is, such as "`$5.00` of usage included each
-/// month": the figure in the mono face, as Billing sets money, on one
-/// baseline with its words, and heard as one line.
+/// month": the figure in the mono face, as Billing sets money, running on
+/// into its words, so the first of them follows the figure on its line.
 pub(crate) fn amount_line(amount: &str, words: &str) -> Element {
 	View()
 		.class("flex-row flex-wrap gap-x-1.5")
 		.test_id("prose")
-		.child(Text(format!("{amount} {words}.")).test_id("said"))
 		.child(
 			Text(amount.to_owned())
 				.class(style::MONO)
-				.class("text-[15px] text-[var(--cloud-ink)]")
-				.aria_hidden(true),
+				.class("text-[15px] text-[var(--cloud-ink)]"),
 		)
-		.child(
-			Text(words.to_owned())
-				.class(style::SECONDARY)
-				.class("min-w-0 shrink")
-				.aria_hidden(true),
-		)
+		.child(Text(" ").class(style::SECONDARY))
+		.child(Text(words.to_owned()).class(style::SECONDARY).class("min-w-0 shrink"))
 }
 
 /// An organisation's plan as the first-run pages say it, in the words
@@ -533,8 +563,8 @@ pub(crate) fn plan_terms(terms: &crate::data::PlanTerms) -> Element {
 pub(crate) fn underlined(words: Element) -> Element {
 	View()
 		.class("min-w-0 shrink flex-col gap-px")
-		.child(words.class(style::LINK))
-		.child(View().class(style::LINK_LINE).aria_hidden(true))
+		.child(words.class(style::LINK).test_id("link-words"))
+		.child(View().class(style::LINK_LINE).test_id("link-line").aria_hidden(true))
 }
 
 /// A button that runs `action`, styled as `kind`: a primary one sits on its

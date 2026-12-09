@@ -155,9 +155,13 @@ pub fn view(console: &Console, state: &WelcomeSheet) -> Element {
 		// The plan in its own well, so the greeting and what the plan
 		// includes read as two things.
 		crate::components::plan_terms(&state.plan),
-		// On a phone the steps are long: the main action comes before them,
-		// on the first screen, rather than after.
-		to_projects(console, org, "welcome-projects-first").class("w-full sm:hidden"),
+		// On a phone the steps are long: the way to the projects comes
+		// before them, on the first screen; from 640px it ends the sheet.
+		// One link either way, as the shared language pairs the first-run
+		// steps with a link on.
+		View()
+			.class("flex-row sm:hidden")
+			.child(crate::components::link("Go to your projects →", format!("/{org}"))),
 		sheet_rule(),
 		// The way to the first release is here, as the commands to run:
 		// nothing to open first.
@@ -169,29 +173,12 @@ pub fn view(console: &Console, state: &WelcomeSheet) -> Element {
 		}
 		.build(console.copied),
 		// Launched projects appear there; so does the way to make one
-		// without the terminal. On a phone the main action came first, so
-		// the foot has a quiet way on for someone who ran the steps.
-		to_projects(console, org, "welcome-projects").class("w-full hidden sm:flex"),
+		// without the terminal.
 		View()
-			.class("flex-row sm:hidden")
+			.class("hidden sm:flex flex-row")
 			.child(crate::components::link("Go to your projects →", format!("/{org}"))),
 	])
 	.test_id("welcome")
-}
-
-/// "Go to your projects", the sheet's main action.
-fn to_projects(console: &Console, org: &str, id: &str) -> Element {
-	focus_ring(
-		console.focus,
-		id,
-		// Secondary: the page's real first step is in the terminal, and the
-		// projects page is empty until then.
-		Pressable("Go to your projects")
-			.href(format!("/{org}"))
-			.class(Kind::Secondary.class_name())
-			.class("w-full")
-			.child(Text("Go to your projects")),
-	)
 }
 
 #[cfg(test)]

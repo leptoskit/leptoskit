@@ -226,15 +226,15 @@ pub fn build(
 		EnvironmentFrame::Environment(place) => {
 			let sections = sections(route, place);
 			// The sections are tabs on a hairline, the current one in ink over
-			// a coral bar, as the shared language marks a chosen tab. The row
-			// reaches into the gutter by the tabs' padding, so their words
-			// start on the page's edge, with the heading.
+			// a coral bar lying on the hairline, as the shared language marks
+			// a chosen tab and as the drop-ins' tabs draw it: the bar starts
+			// on the page's edge and the words sit in by the tab's padding.
 			let nav = (sections.len() > 1).then(|| {
 				View()
 					.class("flex-col")
 					.child(
 						View()
-							.class("flex-row flex-wrap items-end gap-1 -mx-2")
+							.class("flex-row flex-wrap items-end gap-1")
 							.role(Role::Navigation)
 							.accessibility_label(format!("In {}", place.environment.name))
 							.children(sections.into_iter().map(|(words, href, current)| {
@@ -486,8 +486,8 @@ fn in_the_terminal(console: &Console, environment: &EnvironmentSummary, shipped:
 	if super::named(environment).is_some() {
 		rows.push(TerminalRow::danger(
 			format!(
-				"Delete {name} with its database, files and addresses; production and the other \
-				 environments stay. Type `{name}`, its name, in place of `<environment>`.",
+				"Delete {name} with its database, files and addresses, while production and the \
+				 other environments stay: type `{name}`, its name, in place of `<environment>`",
 				name = environment.name
 			),
 			vec![super::command_here(
@@ -696,11 +696,11 @@ fn scale_facts(environment: &EnvironmentSummary) -> Vec<Element> {
 			.child(
 				Text(label.to_owned())
 					.class(style::LABEL)
-					.class("w-24 sm:w-auto shrink-0")
-					.aria_hidden(true),
+					.class("w-24 sm:w-auto shrink-0"),
 			)
-			// Heard as "Size: xs, 256 MiB", the label and its colon first.
-			.child(Text(format!("{label}:")).test_id("said"))
+			// Heard as "Size: xs, 256 MiB": the label as it's seen, and a
+			// colon only a screen reader needs.
+			.child(Text(":").test_id("said"))
 			.child(value)
 	};
 	let mut lines: Vec<Element> = processes
@@ -764,11 +764,12 @@ fn running(
 		None => (
 			vec![
 				Text(format!(
-					"Nothing has shipped to {name} yet. Ship it from the app's folder:"
+					"Nothing has shipped to {name} yet. In the app's folder, sign in and link it \
+					 once, then deploy:"
 				))
 				.class(style::BODY),
 				CommandBlock {
-					commands: deploy_commands(&console, environment),
+					commands: first_ship_commands(&console, environment),
 				}
 				.build(console.copied),
 			],
@@ -871,6 +872,15 @@ pub fn deploy_commands(console: &Console, environment: &EnvironmentSummary) -> V
 		project,
 		super::named(environment),
 	)
+}
+
+/// [`deploy_commands`] after signing the terminal in, for an environment
+/// nothing has shipped to yet.
+#[must_use]
+pub fn first_ship_commands(console: &Console, environment: &EnvironmentSummary) -> Vec<String> {
+	std::iter::once(crate::commands::login(&console.host()))
+		.chain(deploy_commands(console, environment))
+		.collect()
 }
 
 #[cfg(test)]

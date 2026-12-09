@@ -75,7 +75,7 @@ pub fn page_title(route: &Route) -> String {
 	let page = match route {
 		Route::Home => return "LeptosKit Cloud".to_owned(),
 		Route::Account => "Your account".to_owned(),
-		Route::Device(_) => "Connect a terminal".to_owned(),
+		Route::Device(_) => "Sign in a terminal".to_owned(),
 		Route::Invitations(_) => "Enter your invite code".to_owned(),
 		Route::Operator => "Operator".to_owned(),
 		Route::Organizations => "Your organisations".to_owned(),

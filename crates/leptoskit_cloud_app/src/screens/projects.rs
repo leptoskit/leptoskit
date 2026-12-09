@@ -286,19 +286,17 @@ fn empty(console: &Console, organization: &OrganizationSummary, plan: &PlanTerms
 		))
 	});
 	let mut lines = lines;
-	if let Some(invite) = invite {
-		lines.insert(3, invite);
-	}
-	// The plan last, after the ways to start, in its own well.
+	// The plan after the ways to start, in its own well.
 	lines.push(crate::components::plan_terms(plan).class("mt-4"));
-	// A phone has no rail: someone in several organisations switches here,
-	// once the page has said what it's for.
-	if several {
-		lines.push(
-			View()
-				.class("flex md:hidden")
-				.child(crate::components::link("Your organisations →", "/organizations")),
-		);
+	// Then the ways on: inviting people, and on a phone, which has no
+	// rail, switching to another organisation.
+	let switch = several.then(|| {
+		View()
+			.class("flex md:hidden")
+			.child(crate::components::link("Your organisations →", "/organizations"))
+	});
+	if invite.is_some() || switch.is_some() {
+		lines.push(View().class("flex-col").children(invite).children(switch));
 	}
 
 	View()

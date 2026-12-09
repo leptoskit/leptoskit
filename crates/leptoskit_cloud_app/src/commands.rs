@@ -37,6 +37,22 @@ pub fn launch(host: &str, organization: Option<&str>) -> String {
 	format!("lk cloud launch{organization}{}", url_flag(host))
 }
 
+/// Signs this terminal in, ties the app's folder to
+/// `organization`/`project`, then ships it to `environment` (production
+/// when `None`): the first ship from a computer, so a page that may be the
+/// first thing someone reads never leads them to "You're not signed in".
+#[must_use]
+pub fn first_ship(
+	host: &str,
+	organization: &str,
+	project: &str,
+	environment: Option<&str>,
+) -> Vec<String> {
+	std::iter::once(login(host))
+		.chain(deploy(host, organization, project, environment))
+		.collect()
+}
+
 /// Ties the app's folder to `organization`/`project`, then ships it to
 /// `environment` (production when `None`).
 #[must_use]

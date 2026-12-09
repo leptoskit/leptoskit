@@ -86,14 +86,24 @@ impl CommandBlock {
 		// A title strip holds Copy, so it never sits over a command, however
 		// narrow the block, and long commands wrap under it. Copy's 44px
 		// target reaches past the strip rather than making it taller.
+		// A group named "Terminal", so a screen reader hears where the
+		// commands begin rather than "Terminal" run on from the sentence
+		// before it.
 		View()
 			.class(style::CODE_BLOCK_PAPER)
 			.class("w-full flex-col gap-2 pt-2")
+			.role(leptoskit::native::Role::Group)
+			.accessibility_label("Terminal")
 			.test_id("command-block")
 			.child(
 				View()
 					.class("flex-row items-center gap-2 pl-3 pr-1")
-					.child(Text("Terminal").class(style::LABEL).class("grow"))
+					.child(
+						Text("Terminal")
+							.class(style::LABEL)
+							.class("grow")
+							.aria_hidden(true),
+					)
 					.child(
 						// Its name stays put: the status under the block says
 						// "Copied" once.
@@ -130,27 +140,32 @@ impl CommandLine {
 		let state = Copied::of(copied, &self.command);
 
 		// The `$` hangs the words that wrap under the first, as a block's
-		// lines do, so a long command still reads as one.
+		// lines do, so a long command still reads as one. A refusal is said
+		// under the well, never in its row beside Copy.
 		View()
-			.class(style::COMMAND_LINE)
-			.test_id("command-line")
+			.class("w-full flex-col gap-1")
 			.child(
 				View()
-					.class(style::COMMAND_WORDS)
-					.child(prompt("self-start text-[var(--cloud-ink-3)]"))
-					.child(words(&self.command)),
+					.class(style::COMMAND_LINE)
+					.test_id("command-line")
+					.child(
+						View()
+							.class(style::COMMAND_WORDS)
+							.child(prompt("self-start text-[var(--cloud-ink-3)]"))
+							.child(words(&self.command)),
+					)
+					.child(
+						Pressable(format!("Copy {}", verb(&self.command)))
+							.class(style::COPY_BUTTON)
+							.class("-my-3 ml-auto shrink-0")
+							.on_press({
+								let text = self.command.clone();
+								move || copy(&text, copied)
+							})
+							.child(Text(state.label())),
+					),
 			)
-			.child(
-				Pressable(format!("Copy {}", verb(&self.command)))
-				.class(style::COPY_BUTTON)
-				.class("-my-3 ml-auto shrink-0")
-				.on_press({
-					let text = self.command.clone();
-					move || copy(&text, copied)
-				})
-				.child(Text(state.label())),
-			)
-			.child(copied_note(state, "w-full text-[13px] leading-snug text-[var(--cloud-ink-2)]"))
+			.child(copied_note(state, "w-full px-3 text-[13px] leading-snug text-[var(--cloud-ink-2)]"))
 	}
 }
 

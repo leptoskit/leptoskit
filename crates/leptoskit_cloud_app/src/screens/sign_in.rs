@@ -536,7 +536,7 @@ pub fn view(console: &Console, state: &SignInSheet) -> Element {
 			if !quiet.is_empty() {
 				lines.push(
 					View()
-						.class("flex-row flex-wrap items-center gap-x-1")
+						.class("flex-row flex-wrap items-center gap-x-6")
 						.role(Role::Group)
 						.accessibility_label("Other ways to sign in")
 						.children(quiet),
@@ -822,15 +822,9 @@ fn quiet_ways(
 		));
 	}
 
-	let count = ways.len();
-	ways.into_iter()
-		.enumerate()
-		.flat_map(|(index, way)| {
-			let separator =
-				(index + 1 < count).then(|| Text("·").class(style::MUTED).aria_hidden(true));
-			std::iter::once(way).chain(separator)
-		})
-		.collect()
+	// Set apart by space, not dots, so a wrapped row never starts or ends
+	// on one.
+	ways
 }
 
 /// The second step, for an account with two-step verification.

@@ -275,10 +275,11 @@ impl TurnCard {
 			Some(href) => Pressable(self.title.clone())
 				.href(href.clone())
 				.class("min-h-11 -my-2 flex-col justify-center gap-px cursor-pointer active:opacity-70")
-				.child(title)
+				.child(title.test_id("link-words"))
 				.child(
 					View()
 						.class(style::LINK_LINE)
+						.test_id("link-line")
 						.aria_hidden(true),
 				),
 			None => title,
@@ -356,7 +357,7 @@ fn command_row(command: &str, turned: Turned, card: &str) -> Element {
 	let copy = use_context::<crate::console::Console>().map(|console| {
 		let copied = console.copied;
 		let state = super::command_block::Copied::of(copied, command);
-		[
+		(
 			// Its name stays put: the status beside it says "Copied" once.
 			Pressable(format!("Copy {}", super::command_block::verb(command)))
 			.class(style::UNDERSIDE_COPY)
@@ -375,9 +376,13 @@ fn command_row(command: &str, turned: Turned, card: &str) -> Element {
 				EventOutcome::Unhandled
 			})
 			.child(Text(state.label())),
-			super::command_block::copied_note(state, "w-full text-[13px] leading-snug text-[var(--cloud-on-underside-2)]"),
-		]
+			super::command_block::copied_note(state, "w-full px-3 text-[13px] leading-snug text-[var(--cloud-on-underside-2)]"),
+		)
 	});
+	let (copy, note) = match copy {
+		Some((copy, note)) => (Some(copy), Some(note)),
+		None => (None, None),
+	};
 
 	// The command in its own well in the ink, as it is on paper, set a
 	// little apart from the sentence above so its label reads as its own.
@@ -391,23 +396,28 @@ fn command_row(command: &str, turned: Turned, card: &str) -> Element {
 				.class("sm:w-24 shrink-0 sm:pt-2"),
 		)
 		.child(
+			// A refusal is said under the well, never in its row.
 			View()
-				.class(style::UNDERSIDE_COMMAND_LINE)
-				.class("sm:flex-1 sm:min-w-0")
-				.test_id("underside-command")
+				.class("flex-col gap-1 sm:flex-1 sm:min-w-0")
 				.child(
 					View()
-						.class(style::COMMAND_WORDS)
-						.child(super::command_block::prompt(
-							"self-start text-[var(--cloud-on-underside-2)]",
-						))
-						.child(super::command_block::words_in(
-							command,
-							"text-[var(--cloud-on-underside)]",
-							"text-[var(--cloud-on-underside-2)]",
-						)),
+						.class(style::UNDERSIDE_COMMAND_LINE)
+						.test_id("underside-command")
+						.child(
+							View()
+								.class(style::COMMAND_WORDS)
+								.child(super::command_block::prompt(
+									"self-start text-[var(--cloud-on-underside-2)]",
+								))
+								.child(super::command_block::words_in(
+									command,
+									"text-[var(--cloud-on-underside)]",
+									"text-[var(--cloud-on-underside-2)]",
+								)),
+						)
+						.children(copy),
 				)
-				.children(copy.into_iter().flatten()),
+				.children(note),
 		)
 }
 

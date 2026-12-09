@@ -276,7 +276,7 @@ pub fn document_css() -> String {
 		 dashed var(--cloud-focus);outline-offset:3px;clip-path:none!important}}[data-testid=rail-filter] \
 		 :focus-visible{{outline:none}}:is([data-testid=command-line],[data-testid=command-block],[data-testid=\
 		 underside-command]):has(:focus-visible){{clip-path:none!important}}[aria-label=Console] \
-		 :focus-visible{{outline-offset:0}}@media (max-width:767px){{\
+		 :focus-visible{{outline-offset:1px}}@media (max-width:767px){{\
 		 :is([data-testid=top-bar],[data-testid=tab-bar]) :focus-visible{{outline-offset:-4px}}}}@supports \
 		 (height:100dvh){{.h-screen{{height:100dvh!important}}.min-h-screen{{min-height:100dvh!\
 		 important}}}}::placeholder{{color:var(--cloud-ink-3);opacity:1}}@media \
@@ -284,14 +284,29 @@ pub fn document_css() -> String {
 		 [aria-current=false]):not(:focus-visible){{outline:2px solid CanvasText;outline-offset:-2px}}[class~=rounded-full]\
 		 [class~=\"h-0.5\"],[class~=rounded-full][class~=\"h-[3px]\"]{{forced-color-adjust:\
 		 none;background:CanvasText!important}}[class~=rounded-full][class~=\"h-0.5\"][class~=\
-		 \"bg-[var(--cloud-coral)]\"]{{background:LinkText!important}}[class~=\
+		 \"bg-[var(--cloud-coral)]\"]{{background:LinkText!important}}[data-testid=crumb-line]{{forced-color-adjust:\
+		 none;background:LinkText!important}}[class~=\
 		 border-transparent]{{border-color:Canvas!important}}button[disabled]:not([aria-busy=\
 		 true]),button[disabled]:not([aria-busy=true]) span{{color:GrayText!important;\
-		 border-color:GrayText!important}}}}{DISABLED}{UNDERSIDE_FOCUS}{SKIP}{DROP_IN}{WRAP}{CHOSEN}",
+		 border-color:GrayText!important}}}}{DISABLED}{UNDERSIDE_FOCUS}{SKIP}{LINKS}{DROP_IN}{WRAP}{CHOSEN}",
 		tokens_css(),
 		fonts_css()
 	)
 }
+
+/// A link's words are underlined line by line in coral, at the shared
+/// language's 0.22em, so a label that wraps is underlined on each of its
+/// lines; the drawn line under them (`LINK_LINE`) is for platforms without
+/// text decoration. A link's words and its arrow are one run of text, the
+/// arrow held to the last word.
+const LINKS: &str = "[data-testid=link-line]{display:none!important}[data-testid=link-words]{text-\
+                     decoration-line:underline;text-decoration-color:var(--cloud-coral);text-deco\
+                     ration-thickness:2px;text-underline-offset:.22em}[data-testid=link-row]{displa\
+                     y:block!important;line-height:1.5}[data-testid=link-row] :not(svg,svg *,span:\
+                     has(>svg)){display:inline!important}[data-testid=link-row] span:has(>svg){dis\
+                     play:inline-block!important;vertical-align:-.2em}[data-testid=link-tail]{whit\
+                     e-space:nowrap}[data-testid=link-row]>span:has(>svg):first-child{margin-right:\
+                     4px}[data-testid=link-tail] span:has(>svg){margin-left:4px}";
 
 /// A drop-in's chosen toggle: its 1px ink line and a second pixel inside
 /// it, so it reads as the console's 2px chosen outline without moving.
@@ -299,9 +314,7 @@ const CHOSEN: &str = "[data-testid=account] [aria-pressed=true],[data-testid=org
                       gs] [aria-pressed=true]{box-shadow:inset 0 0 0 1px var(--cloud-ink)}";
 
 /// Lines break as a person would set them: no word left alone on a
-/// paragraph's last line, and headings in even lines. A sentence with code
-/// in it (`components::prose`) sets its words and chips on one baseline,
-/// which the class compiler has no class for. Capitals labels are written
+/// paragraph's last line, and headings in even lines. Capitals labels are written
 /// in sentence case and set in capitals here, so a screen reader reads
 /// words rather than spelling them out, and spaced at the shared
 /// language's 0.08em (the class compiler has no arbitrary tracking, so
@@ -309,8 +322,7 @@ const CHOSEN: &str = "[data-testid=account] [aria-pressed=true],[data-testid=org
 /// Identifiers in the drop-in's organisation form are set in mono, as the
 /// console's own are. Asked for more contrast, the drawn faces give way to
 /// the system's, as everywhere in the shared language.
-const WRAP: &str = "body{text-wrap:pretty}h1,h2{text-wrap:balance}[data-testid=prose],[data-testid=p\
-                    rose] [class~=flex-row]{align-items:baseline!important}[class~=tracking-widest]{letter-\
+const WRAP: &str = "body{text-wrap:pretty}h1,h2,[data-testid=row-label]>*{text-wrap:balance}[class~=tracking-widest]{letter-\
                     spacing:.08em!important}[class~=tracking-widest]:not(input){text-transform:uppercase}[data-testid=organization-settin\
                     gs] input:is([aria-describedby~=organization-slug-hint],[aria-describedby~=\
                     organization-logo-hint]){font-family:var(--cloud-font-mono)}@media (prefers-co\
@@ -343,23 +355,24 @@ const UNDERSIDE_FOCUS: &str =
 /// "Skip to the page" stays off screen until keyboard focus reaches it, and
 /// a few words are for screen readers only: a "Copied" note, whose button
 /// already says so, and the offline chip's state, said without its
-/// countdown. A sentence with code in it (`components::prose`) is heard
-/// from a copy that lies, unseen, over its visible words, so its box is
-/// where the words are; it stays unseen in forced colours too, where a
-/// transparent colour would be replaced by the system's text colour. A
-/// command's tokens, and a once-shown code's pieces, are runs of one line
-/// of text in a browser rather than boxes in a row, so a selection copies
-/// them as one line and a screen reader reads them as one. A status with nothing to say yet takes no room: it's there
-/// early so that what it says later is announced.
+/// countdown. A sentence with code or figures in it (`components::prose`,
+/// `figured`, `amount_line`) is one paragraph of runs in a browser rather
+/// than boxes in a row: its own size is nothing, so only the runs' sizes
+/// set its lines; a chip's sunken ground follows it onto each line it
+/// breaks across. A command's tokens, and a once-shown code's pieces, are
+/// runs of one line of text in the same way, so a selection copies them as
+/// one line and a screen reader reads them as one. A status with nothing
+/// to say yet takes no room: it's there early so that what it says later is
+/// announced.
 const SKIP: &str = "[data-testid=skip-to-page]{position:absolute!important;left:-10000px!\
                     important;top:8px!important;z-index:50}[data-testid=skip-to-page]:focus{left:\
                     8px!important}[data-testid=skip-to-page]:focus-visible{outline-offset:3px}\
                     [data-testid=copied-note],[data-testid=refresh-note],[data-testid=said]{position:absolute!important;width:1px!important;\
                     height:1px!important;overflow:hidden!important;clip-path:inset(50%);\
-                    white-space:nowrap}[data-testid=prose]{position:relative}[data-testid=prose]>[d\
-                    ata-testid=said]{inset:0;width:auto!important;height:auto!important;clip-path:none;\
-                    color:transparent!important;opacity:0;forced-color-adjust:none;white-space:normal;\
-                    pointer-events:none;user-select:none}\
+                    white-space:nowrap}[data-testid=prose]{display:block!important;font-size:0}[data-testid=prose] *{d\
+                    isplay:inline!important}[data-testid=led]{white-space:nowrap}[data-testid=chip]{\
+                    -webkit-box-decoration-break:clone;box-decoration-break:clone;clip-path:none!imp\
+                    ortant;border-radius:4px}\
                     [data-testid=chip],[data-testid=address]{overflow-wrap:anywhere}:is([data-testid=command-words],[data-testi\
                     d=code-pieces]){display:block!important}:is([data-testid=command-words],[data-test\
                     id=code-pieces])>*{display:inline-block!important;max-width:100%;overflow-wrap:any\
@@ -668,9 +681,10 @@ pub const SECTION_TAB_CURRENT: &str = "min-h-11 flex-col justify-end gap-2 px-2 
                                        text-[15px] text-[var(--cloud-ink)] cursor-pointer";
 /// The 3px coral bar under the current section, sitting on the hairline
 /// and as wide as the whole tab, as the drop-ins' tabs draw theirs.
-pub const SECTION_TAB_MARK: &str = "h-[3px] -mx-2 self-stretch rounded-full bg-[var(--cloud-coral)]";
+pub const SECTION_TAB_MARK: &str =
+	"relative h-[3px] -mx-2 -mb-px self-stretch rounded-full bg-[var(--cloud-coral)]";
 /// The same space under the other sections, so nothing shifts.
-pub const SECTION_TAB_SPACE: &str = "h-[3px] self-stretch";
+pub const SECTION_TAB_SPACE: &str = "h-[3px] -mb-px self-stretch";
 /// The phones' tab bar.
 pub const TAB_BAR: &str =
 	"flex md:hidden flex-row items-stretch bg-[var(--cloud-surface)] pb-safe";
@@ -705,24 +719,11 @@ pub const INPUT: &str = "min-h-11 rounded-lg border border-[var(--cloud-control-
 pub const INPUT_ERROR: &str = "min-h-11 rounded-lg border-2 border-[var(--cloud-bad)] \
                                bg-[var(--cloud-sunken)] px-3 text-base md:text-[15px] \
                                text-[var(--cloud-ink)]";
-/// The production pill: ink, the heaviest of the three, and never a state
-/// colour, so the environment people use doesn't read as an alarm.
-pub const PILL_PRODUCTION: &str = "shrink-0 rounded-full border border-[var(--cloud-ink)] px-2 \
-                                   py-0.5 text-[13px] bg-[var(--cloud-ink)] \
-                                   text-[var(--cloud-paper)]";
-/// The staging pill: an ink outline, so it isn't read as one of the
-/// switcher's quieter chips.
-pub const PILL_STAGING: &str = "shrink-0 rounded-full px-2 py-0.5 text-[13px] border \
-                                border-[var(--cloud-ink)] text-[var(--cloud-ink)]";
-/// A preview environment's pill.
-pub const PILL_PREVIEW: &str = "shrink-0 rounded-full border border-[var(--cloud-control-line)] \
-                                bg-[var(--cloud-sunken)] px-2 py-0.5 text-[13px] \
-                                text-[var(--cloud-ink)]";
 /// An environment in the switcher row: alike whatever its kind.
 pub const SWITCH: &str = "rounded-full border border-[var(--cloud-control-line)] px-3 py-1 \
                           text-[13px] text-[var(--cloud-ink)] hover:bg-[var(--cloud-sunken)]";
 /// The environment being looked at: a 2px ink frame, sunken, with a check
-/// before its name. Filled ink is production's pill alone.
+/// before its name, as every chosen choice is marked.
 pub const SWITCH_CURRENT: &str = "flex-row items-center gap-1 rounded-full border-2 \
                                   border-[var(--cloud-ink)] bg-[var(--cloud-sunken)] pl-2 pr-[11px] \
                                   py-[3px] text-[13px] text-[var(--cloud-ink)]";
@@ -772,6 +773,17 @@ pub const CHOICE: &str = "min-h-11 flex-row items-center gap-2 rounded-lg border
 pub const CHOICE_SELECTED: &str = "min-h-11 flex-row items-center gap-2 rounded-lg border-2 \
                                    border-[var(--cloud-ink)] bg-[var(--cloud-sunken)] px-[15px] \
                                    text-[15px] text-[var(--cloud-ink)]";
+/// The account's initial in a circle at the top bar's end.
+pub const AVATAR: &str = "h-8 w-8 items-center justify-center rounded-full border \
+                          border-[var(--cloud-control-line)] bg-[var(--cloud-sunken)]";
+/// [`AVATAR`] on the account page: inked in, as the phone tab bar's
+/// current tab is ticked in ink, so it says where the person is to the eye.
+pub const AVATAR_CURRENT: &str = "h-8 w-8 items-center justify-center rounded-full border \
+                                  border-[var(--cloud-ink)] bg-[var(--cloud-ink)]";
+/// The initial in [`AVATAR`].
+pub const AVATAR_INITIAL: &str = "text-base leading-none text-[var(--cloud-ink)]";
+/// The initial in [`AVATAR_CURRENT`]: paper on ink.
+pub const AVATAR_INITIAL_CURRENT: &str = "text-base leading-none text-[var(--cloud-paper)]";
 /// The product's name beside the mark.
 pub const WORDMARK: &str = "text-lg leading-none text-[var(--cloud-ink)]";
 
@@ -779,7 +791,7 @@ pub const WORDMARK: &str = "text-lg leading-none text-[var(--cloud-ink)]";
 
 /// The page a sheet sits on: the paper, centred.
 pub const DESK: &str = "min-h-screen w-full items-center bg-[var(--cloud-desk)] \
-                        px-safe-offset-4 pt-8 pb-safe-offset-8 sm:pt-16 sm:pb-safe-offset-16 \
+                        px-safe-offset-3 pt-8 pb-safe-offset-8 sm:pt-16 sm:pb-safe-offset-16 \
                         text-[var(--cloud-ink)]";
 /// The sheet's frame: the paper and its offset block.
 pub const SHEET_FRAME: &str = "relative w-full max-w-md";
@@ -788,8 +800,8 @@ pub const SHEET_FRAME: &str = "relative w-full max-w-md";
 pub const SHEET_FRAME_WIDE: &str = "relative w-full max-w-[720px]";
 /// A sheet of paper.
 pub const SHEET: &str = "relative flex-col gap-5 rounded-[6px] border \
-                         border-[var(--cloud-block)] bg-[var(--cloud-sheet)] px-5 py-6 \
-                         md:px-8 md:py-8";
+                         border-[var(--cloud-block)] bg-[var(--cloud-sheet)] px-4 py-6 \
+                         sm:px-5 md:px-8 md:py-8";
 /// The hard offset block under a sheet.
 pub const SHEET_BLOCK: &str =
 	"absolute inset-0 translate-x-1 translate-y-1 rounded-[6px] bg-[var(--cloud-block)]";

@@ -26,7 +26,7 @@ use leptoskit_cloud::projects::EnvironmentSummary;
 use leptoskit_cloud::users::operator_routes;
 
 use super::environment::EnvironmentFrame;
-use super::environment::deploy_commands;
+use super::environment::first_ship_commands;
 use crate::components::CommandBlock;
 use crate::components::notice;
 use crate::console::Console;
@@ -322,10 +322,13 @@ pub fn view(
 					}))
 					.child(Heading(2, title).class(style::CARD_TITLE))
 					.child(Text(sentence).class(style::SECONDARY))
-					.child(Text("Ship it from the app's folder:").class(style::SECONDARY))
+					.child(
+						Text("In the app's folder, sign in and link it once, then deploy:")
+							.class(style::SECONDARY),
+					)
 					.child(
 						CommandBlock {
-							commands: deploy_commands(&console, environment),
+							commands: first_ship_commands(&console, environment),
 						}
 						.build(console.copied),
 					),

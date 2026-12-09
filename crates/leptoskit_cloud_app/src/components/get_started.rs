@@ -61,7 +61,7 @@ impl GetStarted {
 			.test_id("get-started-launch")
 			.child(step_title(self.level, 2, "Launch it", title))
 			.child(
-				Text("In the app's folder, connect your terminal (once), then launch:")
+				Text("In the app's folder, sign in (once), then launch:")
 					.class(style::SECONDARY),
 			)
 			.child(

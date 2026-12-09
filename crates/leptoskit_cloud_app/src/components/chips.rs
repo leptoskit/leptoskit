@@ -1,4 +1,4 @@
-//! The top bar's chips (shipping, cost, offline) and the environment pills.
+//! The top bar's chips (shipping, cost, offline) and the environment switcher.
 
 use std::time::Duration;
 
@@ -13,14 +13,14 @@ use crate::data::Spend;
 use crate::data::plan_name;
 use crate::style;
 
-/// An environment, as its pill shows it.
+/// An environment, as the switcher names it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Environment {
-	/// `production`: ink fill (`style::PILL_PRODUCTION`).
+	/// `production`.
 	Production,
-	/// `staging`: ink outline (`style::PILL_STAGING`).
+	/// `staging`.
 	Staging,
-	/// A preview, by name: sunken fill.
+	/// A preview, by name.
 	Preview(String),
 }
 
@@ -44,25 +44,11 @@ impl Environment {
 			Self::Preview(name) => name,
 		}
 	}
-
-	fn pill(&self) -> &'static str {
-		match self {
-			Self::Production => style::PILL_PRODUCTION,
-			Self::Staging => style::PILL_STAGING,
-			Self::Preview(_) => style::PILL_PREVIEW,
-		}
-	}
-}
-
-/// An environment's pill: production filled, staging outlined, previews
-/// sunken, each with its name, so colour is never the only difference.
-pub fn env_pill(environment: &Environment) -> Element {
-	Text(environment.name().to_owned()).class(environment.pill())
 }
 
 /// `EnvRow`: a wrapping row of environment pills, each a link. They're
-/// alike but for the one being looked at, which has an ink frame and a
-/// check. Filled ink means production, in the top bar, and nothing else.
+/// alike whatever their kind, but for the one being looked at, which has
+/// an ink frame and a check.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EnvRow {
 	/// The environments, production first, then staging, then previews by

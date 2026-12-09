@@ -437,21 +437,36 @@ fn terminal_row(row: TerminalRow, copied: RwSignal<Option<String>>) -> Element {
 		// The words are plain ink, even where they can't be undone: the
 		// group's label and its ✕ say that. A row that can't be undone says
 		// so in a whole sentence, set as reading text rather than a label.
-		.child(crate::components::prose(
-			&row.what,
-			if row.danger {
-				style::SECONDARY
-			} else {
-				style::LABEL
-			},
-		))
-		// Apart enough that one Copy's 44px target never meets the next's.
+		// Its lines balanced, so a short label doesn't break early with the
+		// card's width to spare (`style::document_css`).
+		.child(
+			View().test_id("row-label").child(crate::components::prose(
+				&row.what,
+				if row.danger {
+					style::SECONDARY
+				} else {
+					style::LABEL
+				},
+			)),
+		)
+		// The card's first steps run once, in order, so they're one block
+		// with one Copy, as everywhere a first ship is shown; other rows'
+		// commands each have their own line and Copy, since one may need
+		// what the other printed. Apart enough that one Copy's 44px target
+		// never meets the next's.
 		.children((!row.commands.is_empty()).then(|| {
-			View().class("flex-col gap-3").children(
-				row.commands
-					.into_iter()
-					.map(move |command| crate::components::CommandLine { command }.build(copied)),
-			)
+			if row.pinned && row.commands.len() > 1 {
+				crate::components::CommandBlock {
+					commands: row.commands,
+				}
+				.build(copied)
+			} else {
+				View().class("flex-col gap-3").children(
+					row.commands
+						.into_iter()
+						.map(move |command| crate::components::CommandLine { command }.build(copied)),
+				)
+			}
 		}))
 		.children(row.link.map(|(label, href)| link(label, href)))
 }
@@ -567,7 +582,7 @@ pub(crate) fn scale_row(
 	let size = largest.min(Size::M);
 	let least = u32::from(!limits.require_sleep);
 	TerminalRow::new(
-		format!("Change {whose} scale. On {}, sizes run from `xs` to `{largest}`.", plan.name),
+		format!("Change {whose} scale: on {}, sizes run from `xs` to `{largest}`", plan.name),
 		vec![command(&format!(
 			"lk cloud env update {environment} --size {size} --min {least} --max {most}"
 		))],

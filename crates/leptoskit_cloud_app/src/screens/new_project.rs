@@ -259,7 +259,6 @@ fn empty_form(
 		TextInput()
 			.submit_label(SubmitLabel::Next)
 			.value(form.name.clone())
-			.placeholder("My app")
 			.autocomplete("off")
 			.focus_on(console.field_focus)
 			.on_change(move |text: &str| {
@@ -273,7 +272,6 @@ fn empty_form(
 		TextInput()
 			.submit_label(SubmitLabel::Go)
 			.value(form.slug.clone())
-			.placeholder("my-app")
 			.class(style::MONO)
 			.autocomplete("off")
 			.capitalize(Capitalize::None)

@@ -271,7 +271,7 @@ pub fn view(console: &Console, navigation: &Navigation, state: &DeviceSheet) -> 
 	// On the first step the heading says it; after that, a label keeps the
 	// errand in view.
 	let label = (!matches!(state, DeviceSheet::Enter { .. }))
-		.then(|| Text("Connect a terminal").class(style::GROUP_LABEL));
+		.then(|| Text("Sign in a terminal").class(style::GROUP_LABEL));
 
 	sheet(std::iter::once(masthead()).chain(label).chain(body))
 	.test_id("device")
@@ -345,7 +345,7 @@ fn enter(console: &Console, navigation: &Navigation, problem_text: Option<&str>)
 		// The heading and what to do go together, as on the other sheets.
 		View()
 			.class("flex-col gap-2")
-			.child(Heading(1, "Connect a terminal").class(style::DISPLAY))
+			.child(Heading(1, "Sign in a terminal").class(style::DISPLAY))
 			.child(
 				Text("Enter the code your terminal shows. To get one, run this there:")
 					.class(style::SECONDARY),
@@ -494,6 +494,7 @@ fn answer(flow: DeviceFlow, land: FocusRequest, decision: DeviceDecision) {
 }
 
 fn approved(console: &Console, organization: Option<&str>, has_projects: bool) -> Vec<Element> {
+	let host = console.host();
 	let mut lines = vec![
 		Stamp {
 			words: "Approved".to_owned(),
@@ -503,36 +504,75 @@ fn approved(console: &Console, organization: Option<&str>, has_projects: bool) -
 			size: StampSize::Sheet,
 		}
 		.build(),
-		// Focus lands on what happened, so a screen reader says it.
+		// Focus lands on what happened, so a screen reader says it. Most
+		// people came from a list of commands, so the next is there; for
+		// someone starting here, what to run depends on the folder.
 		View()
 			.class("flex-col gap-2")
 			.child(
-				Heading(1, "Your terminal is connected")
+				Heading(1, "Your terminal is signed in")
 					.class(style::DISPLAY)
 					.focus_on(console.field_focus),
 			)
-			.child(Text("Next, in your app's folder, in the same terminal:").class(style::BODY)),
-		CommandLine {
-			command: crate::commands::launch(&console.host(), None),
-		}
-		.build(console.copied),
-		// Where it lands, as lk decides it in a folder not yet linked.
-		// The flag is code, so it's in the mono face, after the words.
-		crate::components::prose(
-			"Launch makes the project in your personal organisation. For another, add `--org <slug>`.",
-			style::MUTED,
-		),
+			.child(
+				Text(
+					"Back in your terminal, carry on with the next command. Starting here? In \
+					 your app's folder:",
+				)
+				.class(style::BODY),
+			),
+		View()
+			.class("flex-col gap-2")
+			.child(Text("For a new app, launch it").class(style::LABEL))
+			.child(
+				CommandLine {
+					command: crate::commands::launch(&host, None),
+				}
+				.build(console.copied),
+			)
+			// Where it lands, as lk decides it in a folder not yet linked.
+			.child(crate::components::prose(
+				"Launch makes the project in your personal organisation. For another, add \
+				 `--org <slug>`.",
+				style::MUTED,
+			)),
 	];
 
 	if has_projects {
+		// A project made in the console has no folder yet: launching would
+		// make a second one.
 		lines.push(
-			Text("Or, in a folder already linked to a project:").class(style::SECONDARY),
+			View()
+				.class("flex-col gap-2")
+				.child(
+					crate::components::prose(
+						"For a project made here, link the folder to it, then deploy: its slug \
+						 goes in place of `<project>`",
+						style::LABEL,
+					),
+				)
+				.child(
+					crate::components::CommandBlock {
+						commands: crate::commands::deploy(
+							&host,
+							organization.unwrap_or("<organisation>"),
+							"<project>",
+							None,
+						),
+					}
+					.build(console.copied),
+				),
 		);
 		lines.push(
-			CommandLine {
-				command: "lk cloud deploy".to_owned(),
-			}
-			.build(console.copied),
+			View()
+				.class("flex-col gap-2")
+				.child(Text("For a folder already linked, deploy").class(style::LABEL))
+				.child(
+					CommandLine {
+						command: "lk cloud deploy".to_owned(),
+					}
+					.build(console.copied),
+				),
 		);
 	}
 
