@@ -322,7 +322,7 @@ pub fn view(
 					}))
 					.child(Heading(2, title).class(style::CARD_TITLE))
 					.child(Text(sentence).class(style::SECONDARY))
-					.child(Text("Deploy from the app's folder:").class(style::SECONDARY))
+					.child(Text("Ship it from the app's folder:").class(style::SECONDARY))
 					.child(
 						CommandBlock {
 							commands: deploy_commands(&console, environment),

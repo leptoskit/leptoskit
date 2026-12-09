@@ -201,7 +201,7 @@ pub fn view(console: &Console, navigation: &Navigation, page: &NewProjectPage) -
 					.class("xl:hidden")
 				}),
 			View()
-				.class("grid grid-cols-1 xl:grid-cols-2 gap-4 items-start")
+				.class("grid grid-cols-1 xl:grid-cols-2 gap-4 items-stretch")
 				.child(terminal(console, organization))
 				.child(empty_form(console, navigation, organization, form)),
 			link(
@@ -400,7 +400,7 @@ fn empty_form(
 				.as_deref()
 				.filter(|_| form.slug_refused || new.slug.get().is_some() || new.tried.get()),
 			crate::components::prose(
-				&format!("Its address in the console and on the command line: `{address}`"),
+				&format!("Its address: `{address}`"),
 				style::MUTED,
 			),
 		))

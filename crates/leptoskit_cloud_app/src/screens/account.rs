@@ -63,6 +63,13 @@ pub fn appearance() -> Appearance {
 				classes.push("font-[var(--cloud-font-mono)]");
 			}
 
+			// The drawn faces have one weight, as everything in the console
+			// does: a system face standing in for them (asked for more
+			// contrast, or while they load) mustn't turn bold here alone.
+			if has("font-medium") || has("font-semibold") || has("font-bold") {
+				classes.push("font-normal");
+			}
+
 			if matches!(
 				part,
 				Part::PrimaryButton
@@ -122,7 +129,7 @@ const fn own_look(part: Part) -> Option<&'static str> {
 		Part::Sidebar => "md:w-full",
 		Part::SectionHeader => "md:w-full gap-3",
 		// The sections as the environment page's tabs: words on a hairline,
-		// the current one over an ink bar.
+		// the current one in ink over a coral bar.
 		Part::Navigation => "flex-wrap md:flex-row gap-x-1 border-b border-[var(--cloud-line)]",
 		// Each section a console card, the page's sections a column of
 		// them, as the console's own pages are.
@@ -135,7 +142,7 @@ const fn own_look(part: Part) -> Option<&'static str> {
 		// The page heading is the console's (`style::document_css` sets the
 		// h1's size); a tab's heading is a step above its sections' titles,
 		// which are card titles.
-		Part::Title => "text-xl leading-snug text-[var(--cloud-ink)]",
+		Part::Title => "text-xl leading-[1.3] text-[var(--cloud-ink)]",
 		Part::Label => "text-[13px] text-[var(--cloud-ink-2)]",
 		// The console's leading for its prose, so a drop-in reads like the
 		// pages around it.
@@ -179,7 +186,7 @@ const fn own_look(part: Part) -> Option<&'static str> {
 			 active:bg-[var(--cloud-sunken)]"
 		}
 		Part::NavigationItemActive => {
-			"min-h-11 -mb-px justify-start rounded-none border-b-[3px] border-[var(--cloud-ink)] \
+			"min-h-11 -mb-px justify-start rounded-none border-b-[3px] border-[var(--cloud-coral)] \
 			 bg-transparent px-2 text-[15px] text-[var(--cloud-ink)]"
 		}
 		// The organisation's logo and name under the page heading, on the
@@ -217,10 +224,12 @@ const fn own_look(part: Part) -> Option<&'static str> {
 			"rounded-lg bg-[var(--cloud-sunken)] px-3 py-2 font-[var(--cloud-font-mono)] \
 			 text-[13px] leading-relaxed tracking-normal text-[var(--cloud-ink)]"
 		}
-		Part::SectionTitle => "text-lg leading-snug text-[var(--cloud-ink)]",
+		Part::SectionTitle => "text-lg leading-[1.3] text-[var(--cloud-ink)]",
 		Part::Avatar | Part::OrganizationLogo => {
 			"border border-[var(--cloud-line)] bg-[var(--cloud-sunken)] text-[var(--cloud-ink)]"
 		}
+		// A badge's edge in control ink, as every console pill's is.
+		Part::Badge => "border-[var(--cloud-control-line)] text-[var(--cloud-ink-2)]",
 		_ => return None,
 	})
 }

@@ -137,7 +137,7 @@ pub fn view(console: &Console, navigation: &Navigation, page: &OrganizationsPage
 	let console = *console;
 	let new = console.new_organization;
 	let header = View()
-		.class("flex-row flex-wrap items-center gap-3")
+		.class("flex-row flex-wrap items-start gap-3")
 		.child(
 			Heading(1, "Your organisations")
 				.class(style::PAGE_TITLE)
@@ -156,6 +156,7 @@ pub fn view(console: &Console, navigation: &Navigation, page: &OrganizationsPage
 					.focus_on(console.back_focus),
 				),
 			)
+			.class("-my-1")
 		}));
 	let list = match &page.list {
 		Load::Loading => super::loading("Loading organisations", &["h-20 w-full", "h-20 w-full"]),

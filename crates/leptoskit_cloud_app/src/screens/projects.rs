@@ -171,8 +171,10 @@ fn header(console: &Console, organization: Option<&OrganizationSummary>) -> Elem
 	// from here.
 	let several = matches!(console.me(), Load::Ready(me) if me.organizations.len() > 1);
 
+	// The action is drawn 4px past the title's line above and below, so
+	// the title sits where a page without one sets it.
 	View()
-		.class("flex-row flex-wrap items-center gap-3")
+		.class("flex-row flex-wrap items-start gap-3")
 		.child(
 			View()
 				.class("grow flex-col items-start")
@@ -193,6 +195,7 @@ fn header(console: &Console, organization: Option<&OrganizationSummary>) -> Elem
 					format!("/{}/new", organization.slug),
 				),
 			)
+			.class("-my-1")
 		}))
 }
 
@@ -219,6 +222,7 @@ fn card(
 	TurnCard {
 		id: format!("project-{}", project.slug),
 		title: project.name.clone(),
+		level: 2,
 		href: Some(format!("/{}/{}", organization.slug, project.slug)),
 		source: crate::commands::Scope {
 			host: &console.host(),
@@ -261,7 +265,6 @@ fn empty(console: &Console, organization: &OrganizationSummary, plan: &PlanTerms
 			"projects-new",
 			link_button(Kind::Primary, "New project", format!("/{org}/new")),
 		),
-		crate::components::plan_terms(plan),
 		// More room above the heading than under it, so it heads the steps
 		// rather than captioning what's above.
 		View()
@@ -277,6 +280,22 @@ fn empty(console: &Console, organization: &OrganizationSummary, plan: &PlanTerms
 				.build(console.copied),
 			),
 	];
+	// A team is for working with other people: a new one says how they
+	// get in, where the person may invite them.
+	let invite = (!organization.personal
+		&& organization.role.allows(leptoskit_cloud::access::Permission::ManageMembers))
+	.then(|| {
+		View().child(crate::components::link(
+			format!("Invite people to {} →", organization.name),
+			format!("/{org}/settings/organization"),
+		))
+	});
+	let mut lines = lines;
+	if let Some(invite) = invite {
+		lines.insert(3, invite);
+	}
+	// The plan last, after the ways to start, in its own well.
+	lines.push(crate::components::plan_terms(plan).class("mt-4"));
 
 	View()
 		.class("flex-col items-start w-full max-w-xl")

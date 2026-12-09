@@ -179,9 +179,9 @@ pub fn view(console: &Console, _navigation: &Navigation, page: &ProjectPage) -> 
 					),
 				View()
 					.class("flex-col gap-4 pt-2")
-					// An eyebrow, not a heading: the cards' own titles are the
-					// page's second level.
-					.child(Text("Environments").class(style::GROUP_LABEL).aria_hidden(true))
+					// The section's heading, set as an eyebrow: the cards'
+					// titles are a level under it.
+					.child(Heading(2, "Environments").class(style::GROUP_LABEL))
 					.child(
 						View()
 							.class("grid grid-cols-1 xl:grid-cols-2 gap-4")
@@ -240,7 +240,7 @@ fn from_your_terminal(
 		TerminalRow::danger(
 			format!(
 				"Delete the project with its environments, their databases, files and \
-				 addresses. Type its slug `{slug}` in place of `<project>`.",
+				 addresses. Type `{slug}`, its slug, in place of `<project>`.",
 				slug = project.slug
 			),
 			vec![unscoped.command(&format!(
@@ -253,7 +253,8 @@ fn from_your_terminal(
 	super::terminal_card(
 		console,
 		"project-terminal",
-		"Run link and deploy in your app's folder; the rest work from anywhere.",
+		"Run `lk cloud link` and `lk cloud deploy` in your app's folder; the rest work from any \
+		 folder.",
 		rows,
 	)
 }
@@ -280,6 +281,7 @@ fn card(console: &Console, base: &str, environment: &EnvironmentSummary, index: 
 	TurnCard {
 		id: format!("environment-{}", environment.name),
 		title: environment.name.clone(),
+		level: 3,
 		href: Some(format!("{base}/{}", environment.name)),
 		source: super::command_here(console, None, "lk cloud env list"),
 		index,
@@ -383,13 +385,9 @@ fn scale_line(name: Option<&str>, scale: &ProcessScale) -> Element {
 				View()
 					.class("flex-row items-center gap-x-2")
 					.children(name.map(|name| Text(format!("{name}:")).class(style::CODE)))
-					.child(
-						Text(fact.to_owned())
-							.class(style::CODE)
-							.class("text-[var(--cloud-ink-2)]"),
-					)
+					.child(Text(fact.to_owned()).class(style::FIGURE_QUIET))
 			} else {
-				Text(fact.to_owned()).class(style::SECONDARY)
+				crate::components::figured(fact, style::SECONDARY, style::FIGURE_QUIET)
 			}
 		})
 		.collect();

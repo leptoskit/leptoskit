@@ -66,10 +66,12 @@ pub const TOKENS: &[Token] = &[
 	token("on-accent", "#2a2033", "#1d1722"),
 	// Lilac: a margin note's edge rule, never text.
 	token("lilac", "#9c7bd4", "#b89ce6"),
-	// Mint: machinery. Mint text for words, the wash for what just changed.
+	// Mint: machinery. Mint text for words, the wash for what just changed:
+	// mint at 18% in the paper, mixed in OKLab (in OKLCH a pale mix takes
+	// the paper's hue, not mint's), so a control's line keeps 3:1 on it.
 	token("mint", "#3fb3a4", "#5cc8b8"),
 	token("mint-text", "#1d7468", "#5cc8b8"),
-	token("mint-wash", "#cff0ea", "#213834"),
+	token("mint-wash", "#e0ede2", "#293338"),
 	// The back of a card stays ink in both appearances.
 	token("underside", "#34283f", "#34283f"),
 	// Its edge: the ink itself on light paper; in dark, where the ink is
@@ -121,11 +123,12 @@ pub const AUTH_ROLES: &[(&str, &str)] = &[
 ];
 
 /// The faces: Skribble Noto Sketch for everything you read, and Skribble
-/// Mono for code, identifiers, figures, capitals labels and stamps. Each
-/// falls back to the system's face for the characters its subset leaves
-/// out, and while it loads.
+/// Mono for code, identifiers, figures, capitals labels and stamps. The
+/// sketch face draws no arrows, so its stack borrows the mono's (Skribble
+/// Arrows) rather than the system's. Each falls back to the system's face
+/// for the characters its files leave out, and while it loads.
 const FONTS: &str = "--cloud-font-sketch:\"Skribble \
-                     Sketch\",ui-sans-serif,system-ui,-apple-system,\"Segoe \
+                     Sketch\",\"Skribble Arrows\",ui-sans-serif,system-ui,-apple-system,\"Segoe \
                      UI\",Roboto,\"Helvetica Neue\",sans-serif;--cloud-font-mono:\"Skribble \
                      Mono\",ui-monospace,\"SF Mono\",Menlo,monospace;";
 
@@ -213,15 +216,23 @@ pub fn fonts_css() -> String {
 		 \"Skribble Mono\";src:url({FONT_PATH}/{MONO_FONT_FULL}) format(\"woff2\");\
 		 font-display:swap;unicode-range:{BEYOND_LATIN}}}@font-face{{font-family:\"Skribble \
 		 Sketch\";src:url({FONT_PATH}/{SKETCH_FONT}) format(\"woff2\");font-display:swap;\
-		 unicode-range:{LATIN}}}@font-face{{font-family:\"Skribble Sketch\";src:url(\
+		 unicode-range:{SKETCH_LATIN}}}@font-face{{font-family:\"Skribble Sketch\";src:url(\
 		 {FONT_PATH}/{SKETCH_FONT_FULL}) format(\"woff2\");font-display:swap;\
-		 unicode-range:{BEYOND_LATIN}}}"
+		 unicode-range:{BEYOND_LATIN}}}@font-face{{font-family:\"Skribble Arrows\";src:url(\
+		 {FONT_PATH}/{MONO_FONT}) format(\"woff2\");font-display:swap;unicode-range:{ARROWS}}}"
 	)
 }
 
 /// The characters the Latin cuts hold (`docs/src/assets/fonts/skribble/
 /// readme.md`), which every page preloads.
 const LATIN: &str = "U+0020-007E,U+00A0,U+00B7,U+2013-2014,U+2018-201D,U+2022,U+2026,U+2190-2199";
+
+/// The sketch face's Latin cut: [`LATIN`] but the arrows, which it doesn't
+/// draw.
+const SKETCH_LATIN: &str = "U+0020-007E,U+00A0,U+00B7,U+2013-2014,U+2018-201D,U+2022,U+2026";
+
+/// The arrows, which the sketch face's stack takes from the mono's cut.
+const ARROWS: &str = "U+2190-2199";
 
 /// Every other character, which the full faces draw and a page fetches
 /// only when it shows one.
@@ -245,7 +256,8 @@ const BEYOND_LATIN: &str = "U+0000-001F,U+007F-009F,U+00A1-00B6,U+00B8-2012,U+20
 ///   nor is the command well around a focused Copy, whose 44px target
 ///   reaches past the well's line. Below 768px the top bar and the tab bar
 ///   hold their targets edge to edge, so there the ring is drawn inside
-///   the control, where the screen's edge can't cut it.
+///   the control, where the screen's edge can't cut it; the rail's entries
+///   are 4px apart, so theirs sits on the entry's edge, clear of the next.
 /// - **Height.** A full-height frame is the dynamic viewport where the
 ///   browser knows it, so a phone's toolbars don't hide the tab bar.
 /// - **Placeholders** are quiet ink, at 4.5:1 on a sunken field.
@@ -259,11 +271,12 @@ pub fn document_css() -> String {
 		"{}{}html,body{{-webkit-tap-highlight-color:transparent;margin:0;background:var(--cloud-paper);color:var(--cloud-ink);font-family:\
 		 var(--cloud-font-sketch);font-synthesis:none;overflow-wrap:break-word}}:focus-visible{{outline:2.5px dashed \
 		 var(--cloud-focus);outline-offset:3px;clip-path:none!important}}[class~=\"bg-[var(--cloud-button)]\"]:\
-		 focus-visible{{outline-offset:7px}}h1[tabindex=\"-1\"]:focus-visible{{outline:none}}h1[data-landed]:focus{{outline:\
+		 focus-visible{{outline-offset:7px}}h1[tabindex=\"-1\"]:focus-visible,#page:focus-visible{{outline:none}}h1[data-landed]:focus{{outline:\
 		 2.5px dashed var(--cloud-focus);outline-offset:3px}}[data-testid=rail-filter]:focus-within{{outline:2.5px \
 		 dashed var(--cloud-focus);outline-offset:3px;clip-path:none!important}}[data-testid=rail-filter] \
 		 :focus-visible{{outline:none}}:is([data-testid=command-line],[data-testid=command-block],[data-testid=\
-		 underside-command]):has(:focus-visible){{clip-path:none!important}}@media (max-width:767px){{\
+		 underside-command]):has(:focus-visible){{clip-path:none!important}}[aria-label=Console] \
+		 :focus-visible{{outline-offset:0}}@media (max-width:767px){{\
 		 :is([data-testid=top-bar],[data-testid=tab-bar]) :focus-visible{{outline-offset:-4px}}}}@supports \
 		 (height:100dvh){{.h-screen{{height:100dvh!important}}.min-h-screen{{min-height:100dvh!\
 		 important}}}}::placeholder{{color:var(--cloud-ink-3);opacity:1}}@media \
@@ -330,14 +343,19 @@ const UNDERSIDE_FOCUS: &str =
 /// "Skip to the page" stays off screen until keyboard focus reaches it, and
 /// a few words are for screen readers only: a "Copied" note, whose button
 /// already says so, and the offline chip's state, said without its
-/// countdown. A status with nothing to say yet takes no room: it's there
+/// countdown. A sentence with code in it (`components::prose`) is heard
+/// from a copy that lies, unseen, over its visible words, so a finger
+/// exploring the screen finds it where the words are. A status with nothing to say yet takes no room: it's there
 /// early so that what it says later is announced.
 const SKIP: &str = "[data-testid=skip-to-page]{position:absolute!important;left:-10000px!\
                     important;top:8px!important;z-index:50}[data-testid=skip-to-page]:focus{left:\
                     8px!important}[data-testid=skip-to-page]:focus-visible{outline-offset:3px}\
-                    [data-testid=copied-note],[data-testid=said]{position:absolute!important;width:1px!important;\
+                    [data-testid=copied-note],[data-testid=refresh-note],[data-testid=said]{position:absolute!important;width:1px!important;\
                     height:1px!important;overflow:hidden!important;clip-path:inset(50%);\
-                    white-space:nowrap}[role=status]:empty,[role=status]:has(>span:only-child:empty){position:absolute!important;width:1px!\
+                    white-space:nowrap}[data-testid=prose]{position:relative}[data-testid=prose]>[d\
+                    ata-testid=said]{inset:0;width:auto!important;height:auto!important;clip-path:none;\
+                    color:transparent!important;white-space:normal;pointer-events:none;user-select:none}\
+                    [data-testid=chip]{overflow-wrap:anywhere}[role=status]:empty,[role=status]:has(>span:only-child:empty){position:absolute!important;width:1px!\
                     important;height:1px!important;overflow:hidden!important;clip-path:inset(50%)}";
 
 /// The account and organisation drop-ins: their page heading at the
@@ -418,7 +436,7 @@ pub const SKETCH: &str = "font-[var(--cloud-font-sketch)]";
 pub const MONO: &str = "font-[var(--cloud-font-mono)]";
 /// A card's headline under its small heading, such as a plan's name: a step
 /// above a card title.
-pub const CARD_HEADLINE: &str = "text-xl leading-snug text-[var(--cloud-ink)]";
+pub const CARD_HEADLINE: &str = "text-xl leading-[1.3] text-[var(--cloud-ink)]";
 /// A card's title: a step up in size, in ink.
 pub const CARD_TITLE: &str = "text-lg leading-[1.3] text-[var(--cloud-ink)]";
 /// A step's title inside a card, such as "Make an app": the body's size in
@@ -457,6 +475,14 @@ pub const HERO_NUMBER: &str =
 /// Inline code on paper.
 pub const CODE: &str =
 	"font-[var(--cloud-font-mono)] text-[13px] leading-relaxed text-[var(--cloud-ink)]";
+/// A machine figure among facts, such as a size or a count: the mono face
+/// at the reading size, so "xs, 128 MiB" and "up to 1" read as one kind
+/// of value wherever they're shown.
+pub const FIGURE: &str =
+	"font-[var(--cloud-font-mono)] text-[15px] leading-normal text-[var(--cloud-ink)]";
+/// [`FIGURE`] among secondary words, in their quieter ink.
+pub const FIGURE_QUIET: &str =
+	"font-[var(--cloud-font-mono)] text-[15px] leading-normal text-[var(--cloud-ink-2)]";
 /// Code inside a sentence: [`CODE`] on the sunken chip, as the shared
 /// language sets inline code, so the change of face reads as meant.
 pub const CODE_CHIP: &str = "font-[var(--cloud-font-mono)] text-[13px] leading-relaxed \
@@ -541,7 +567,7 @@ pub const UNDERSIDE_DATA: &str =
 pub const UNDERSIDE_LABEL: &str =
 	"text-[13px] leading-snug text-[var(--cloud-on-underside-2)]";
 /// A title on the back of a card.
-pub const UNDERSIDE_TITLE: &str = "text-lg leading-snug text-[var(--cloud-on-underside)]";
+pub const UNDERSIDE_TITLE: &str = "text-lg leading-[1.3] text-[var(--cloud-on-underside)]";
 /// A button on the back of a card: light text on ink, with a boundary
 /// that reads against it.
 pub const UNDERSIDE_BUTTON: &str = "min-h-11 flex-row items-center justify-center gap-2 \
@@ -624,11 +650,12 @@ pub const SECTION_TAB: &str = "min-h-11 flex-col justify-end gap-2 px-2 pt-2 tex
                                text-[var(--cloud-ink-2)] hover:text-[var(--cloud-ink)] \
                                active:text-[var(--cloud-ink)] active:bg-[var(--cloud-sunken)] \
                                cursor-pointer";
-/// The section you're on: ink words over the ink bar.
+/// The section you're on: ink words over the coral bar, as the shared
+/// language marks a chosen tab.
 pub const SECTION_TAB_CURRENT: &str = "min-h-11 flex-col justify-end gap-2 px-2 pt-2 \
                                        text-[15px] text-[var(--cloud-ink)] cursor-pointer";
-/// The 3px ink bar under the current section, sitting on the hairline.
-pub const SECTION_TAB_MARK: &str = "h-[3px] w-full rounded-full bg-[var(--cloud-ink)]";
+/// The 3px coral bar under the current section, sitting on the hairline.
+pub const SECTION_TAB_MARK: &str = "h-[3px] w-full rounded-full bg-[var(--cloud-coral)]";
 /// The same space under the other sections, so nothing shifts.
 pub const SECTION_TAB_SPACE: &str = "h-[3px] w-full";
 /// The phones' tab bar.
@@ -649,7 +676,7 @@ pub const TAB_BAR_SPACE: &str = "h-[3px] w-6 shrink-0";
 /// The page's own column. Its edges clear a landscape phone's sensor
 /// housing; beside the rail, the rail does on the left.
 pub const CONTENT: &str = "flex-1 pl-safe-offset-4 pr-safe-offset-4 md:pl-6 md:pr-safe-offset-6 \
-                           xl:pl-8 xl:pr-safe-offset-8 py-6 gap-8 max-w-[1200px] w-full";
+                           xl:pl-8 xl:pr-safe-offset-8 py-6 gap-6 md:gap-8 max-w-[1200px] w-full";
 /// A page of one column (an organisation list, a form, the account): 720px
 /// at most, so every such page shares one measure and its title's action
 /// sits on one edge. Grids of cards take the content's full width.
@@ -698,7 +725,7 @@ pub const NOTE_LABEL: &str = "font-[var(--cloud-font-mono)] text-[13px] md:text-
 /// for the machinery and for what ran.
 pub const NOTE_LINE: &str = "w-[3px] rounded-full bg-[var(--cloud-lilac)]";
 /// The hand inside a margin note.
-pub const NOTE_TEXT: &str = "text-[15px] leading-snug text-[var(--cloud-ink-2)]";
+pub const NOTE_TEXT: &str = "text-[15px] leading-normal text-[var(--cloud-ink-2)]";
 /// A placeholder while something loads. It never shimmers.
 pub const SKELETON: &str = "rounded-lg bg-[var(--cloud-sunken)]";
 /// The wrapper around a control whose focus the console follows. In the

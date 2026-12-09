@@ -16,7 +16,6 @@ use leptoskit_cloud::projects::ProjectSummary;
 use leptoskit_router::Routable as _;
 
 use crate::components::CostMeter;
-use crate::components::Environment;
 use crate::components::ICON_ACCOUNT;
 use crate::components::ICON_APPS;
 use crate::components::ICON_BILLING;
@@ -27,7 +26,6 @@ use crate::components::ICON_SEARCH;
 use crate::components::ICON_SWITCH;
 use crate::components::OfflineChip;
 use crate::components::ShippingChip;
-use crate::components::env_pill;
 use crate::components::focus_ring;
 use crate::components::icon;
 use crate::components::mark;
@@ -267,10 +265,13 @@ fn signed_in(console: &Console, chrome: &Chrome, children: Children) -> Element 
 
 			EventOutcome::Unhandled
 		})
-		// The first Tab stop, off screen until it has focus.
+		// The first Tab stop, off screen until it has focus. A link to the
+		// page, so it works before the script has loaded; once it has, the
+		// press lands on the page's heading instead.
 		.child(
 			Pressable("Skip to the page")
-				.class(style::BUTTON_PRIMARY)
+				.href("#page")
+				.class(style::BUTTON_SECONDARY)
 				.test_id("skip-to-page")
 				.on_press(crate::focus::skip_to_page)
 				.child(Text("Skip to the page")),
@@ -290,6 +291,8 @@ fn signed_in(console: &Console, chrome: &Chrome, children: Children) -> Element 
 				.child(
 					ScrollView().class("flex-1").child(
 						View()
+							.id("page")
+							.tab_index(-1)
 							.class(style::CONTENT)
 							.role(Role::Main)
 							.children(children),
@@ -414,12 +417,23 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 			if let Some((_, _, env)) = environment_in(&chrome.route)
 				&& !matches!(chrome.route, Route::OrgProjectEnv(_))
 			{
+				// A crumb like the others: the pills are the switcher's.
+				crumbs.push(
+					Text("/")
+						.class(style::SECONDARY)
+						.class("hidden sm:flex shrink-0")
+						.aria_hidden(true),
+				);
 				crumbs.push(
 					Pressable(format!("{env}: overview"))
 						.href(format!("/{org}/{project}/{env}"))
-						.class("min-h-11 hidden sm:flex flex-row items-center cursor-pointer shrink-0 active:opacity-70")
+						.class("min-h-11 min-w-0 px-1.5 -mx-1.5 hidden sm:flex flex-row items-center cursor-pointer shrink active:opacity-70")
 						.aria_current(Current::Location)
-						.child(env_pill(&Environment::named(env))),
+						.child(crumb_words(
+							Text(env.to_owned()).class(style::CARD_TITLE).class("truncate"),
+							false,
+							false,
+						)),
 				);
 			}
 

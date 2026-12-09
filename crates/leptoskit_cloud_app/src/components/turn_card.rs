@@ -191,6 +191,9 @@ pub struct TurnCard {
 	pub id: String,
 	/// The card's title, on both faces.
 	pub title: String,
+	/// The title's heading level: 2, or 3 under a heading of the page's
+	/// own, such as the project page's "Environments".
+	pub level: u8,
 	/// Where the title on the front goes, when the card stands for a page,
 	/// such as a project's overview.
 	pub href: Option<String>,
@@ -267,7 +270,7 @@ impl TurnCard {
 			tab
 		};
 
-		let title = Heading(2, self.title.clone()).class(style::CARD_TITLE);
+		let title = Heading(self.level, self.title.clone()).class(style::CARD_TITLE);
 		let title = match &self.href {
 			Some(href) => Pressable(self.title.clone())
 				.href(href.clone())
@@ -329,7 +332,7 @@ impl TurnCard {
 					.class(style::CARD_HEADER)
 					.child(View().class(style::MINT_PIECE).aria_hidden(true))
 					.child(
-						Heading(2, format!("Workings: {}", self.title))
+						Heading(self.level, format!("Workings: {}", self.title))
 							.class(style::UNDERSIDE_TITLE)
 							.class("flex-1 min-w-0"),
 					)
@@ -352,7 +355,7 @@ fn command_row(command: &str, turned: Turned, card: &str) -> Element {
 	let blur_id = card.to_owned();
 	let copy = use_context::<crate::console::Console>().map(|console| {
 		let copied = console.copied;
-		let is_copied = copied.with(|copied| copied.as_deref() == Some(command));
+		let state = super::command_block::Copied::of(copied, command);
 		[
 			// Its name stays put: the status beside it says "Copied" once.
 			Pressable(format!("Copy {}", super::command_block::verb(command)))
@@ -371,19 +374,26 @@ fn command_row(command: &str, turned: Turned, card: &str) -> Element {
 				turned.blur(&blur_id);
 				EventOutcome::Unhandled
 			})
-			.child(Text(if is_copied { "Copied" } else { "Copy" })),
-			super::command_block::copied_note(is_copied),
+			.child(Text(state.label())),
+			super::command_block::copied_note(state),
 		]
 	});
 
 	// The command in its own well in the ink, as it is on paper, set a
 	// little apart from the sentence above so its label reads as its own.
+	// From a tablet up its label is in the facts' column, as theirs are; a
+	// phone gives the command the whole width, under its label.
 	View()
-		.class("flex-col gap-1.5 mt-1")
-		.child(Text("Command").class(style::UNDERSIDE_LABEL))
+		.class("flex-col sm:flex-row sm:items-start gap-1.5 sm:gap-3 mt-1")
+		.child(
+			Text("Command")
+				.class(style::UNDERSIDE_LABEL)
+				.class("sm:w-24 shrink-0 sm:pt-2"),
+		)
 		.child(
 			View()
 				.class(style::UNDERSIDE_COMMAND_LINE)
+				.class("sm:flex-1 sm:min-w-0")
 				.test_id("underside-command")
 				.child(
 					View()

@@ -358,11 +358,12 @@ pub fn plain_button(
 /// the whole sentence once, rather than each part as its own line.
 pub(crate) fn prose(text: &str, class: &'static str) -> Element {
 	if !text.contains('`') {
-		return Text(text.to_owned()).class(class);
+		return Text(text.to_owned()).class(class).class("max-w-[560px]");
 	}
 
 	let mut parts: Vec<Element> = Vec::new();
 	let mut code: Option<String> = None;
+	let pieces = text.split('`').count();
 	for (index, part) in text.split('`').enumerate() {
 		if index % 2 == 1 {
 			if let Some(code) = code.take() {
@@ -380,35 +381,66 @@ pub(crate) fn prose(text: &str, class: &'static str) -> Element {
 			words = &words[glued..];
 		}
 		// Word by word, so a line fills before it breaks, as running text
-		// does; the row's gap is the space between them.
+		// does; the row's gap is the space between them. The sentence's
+		// last two words go together, so its last line is never one word.
+		let mut words: Vec<String> = words.split_whitespace().map(str::to_owned).collect();
+		if index + 1 == pieces && words.len() >= 2 {
+			let last = words.pop().unwrap_or_default();
+			if let Some(before) = words.last_mut() {
+				before.push('\u{a0}');
+				before.push_str(&last);
+			}
+		}
 		parts.extend(
 			words
-				.split_whitespace()
-				.map(|word| Text(word.to_owned()).class(class).aria_hidden(true)),
+				.into_iter()
+				.map(|word| Text(word).class(class).aria_hidden(true)),
 		);
 	}
 	if let Some(code) = code {
 		parts.push(chip(&code, None, class));
 	}
 
+	// A paragraph's measure, as `style::SECONDARY` sets on its own text.
 	View()
-		.class("flex-row flex-wrap gap-x-1")
+		.class("flex-row flex-wrap gap-x-1 max-w-[560px]")
 		.test_id("prose")
 		.child(Text(text.replace('`', "")).test_id("said"))
 		.children(parts)
 }
 
-/// A piece of code in [`prose`], and the stop or comma after it.
+/// A piece of code in [`prose`], and the stop or comma after it. It's
+/// never wider than its line: a long address breaks inside itself
+/// (`style::document_css`) rather than run past the card.
 fn chip(code: &str, glued: Option<&str>, class: &'static str) -> Element {
-	let chip = Text(code.to_owned()).class(style::CODE_CHIP);
+	let chip = Text(code.to_owned())
+		.class(style::CODE_CHIP)
+		.class("max-w-full min-w-0 shrink")
+		.test_id("chip");
 	match glued {
 		None => chip.aria_hidden(true),
 		Some(glued) => View()
-			.class("flex-row")
+			.class("flex-row max-w-full min-w-0")
 			.aria_hidden(true)
 			.child(chip)
 			.child(Text(glued.to_owned()).class(class)),
 	}
+}
+
+/// Words with figures in them, such as "up to 3 instances": the words in
+/// `words`, each figure in `figure` (the mono face), on one baseline and
+/// heard as one line.
+pub(crate) fn figured(text: &str, words: &'static str, figure: &'static str) -> Element {
+	View()
+		.class("flex-row flex-wrap gap-x-1")
+		.test_id("prose")
+		.child(Text(text.to_owned()).test_id("said"))
+		.children(text.split(' ').map(|word| {
+			let is_figure = word.starts_with(|character: char| character.is_ascii_digit());
+			Text(word.to_owned())
+				.class(if is_figure { figure } else { words })
+				.aria_hidden(true)
+		}))
 }
 
 /// A figure and what it is, such as "`$5.00` of usage included each

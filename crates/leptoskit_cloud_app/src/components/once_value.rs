@@ -33,7 +33,7 @@ impl OnceValue {
 		focus: Option<FocusRequest>,
 		done: impl Fn() + Send + Sync + 'static,
 	) -> Element {
-		let is_copied = copied.with(|copied| copied.as_deref() == Some(self.value.as_str()));
+		let state = super::command_block::Copied::of(copied, &self.value);
 		// Its name stays put: the status under it says "Copied" once.
 		let mut copy_button = Pressable(format!("Copy the {}", self.what.to_lowercase()))
 		.role(Role::Button)
@@ -43,7 +43,7 @@ impl OnceValue {
 			let value = self.value.clone();
 			move || copy(&value, copied)
 		})
-		.child(Text(if is_copied { "Copied" } else { "Copy" }));
+		.child(Text(state.label()));
 
 		if let Some(request) = focus {
 			copy_button = copy_button.focus_on(request);
@@ -87,10 +87,12 @@ impl OnceValue {
 			)
 			// There before it speaks, so "Copied" is announced.
 			.child(
-				Status(if is_copied {
-					"Copied to the clipboard."
-				} else {
-					""
+				Status(match state {
+					super::command_block::Copied::Not => "",
+					super::command_block::Copied::Done => "Copied to the clipboard.",
+					super::command_block::Copied::Refused => {
+						"Couldn't copy: the browser said no. Select the value to copy it by hand."
+					}
 				})
 				.aria_live(Live::Polite)
 				.class(style::UNDERSIDE_LABEL),

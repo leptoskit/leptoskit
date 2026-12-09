@@ -220,6 +220,14 @@ pub fn page(route: &OrgBilling, _navigation: &Navigation) -> Element {
 /// The page.
 pub fn view(console: &Console, page: &BillingPage) -> Element {
 	let console = *console;
+	// The page names whose billing it is under its heading, as the
+	// organisation's settings do.
+	let named = |name: &str| {
+		View()
+			.class("flex-col gap-1")
+			.child(Heading(1, "Billing").class(style::PAGE_TITLE))
+			.child(Text(name.to_owned()).class(style::SECONDARY))
+	};
 	let title = || Heading(1, "Billing").class(style::PAGE_TITLE);
 	let body = match page {
 		BillingPage::Loading => {
@@ -240,7 +248,7 @@ pub fn view(console: &Console, page: &BillingPage) -> Element {
 		BillingPage::NotFound { slug } => vec![super::no_organization(slug)],
 		BillingPage::NotAllowed { organization } => {
 			vec![
-				title(),
+				named(&organization.name),
 				View()
 					.class(style::CARD)
 					.child(plan_heading())
@@ -263,7 +271,7 @@ pub fn view(console: &Console, page: &BillingPage) -> Element {
 				Load::Ready(UsageReport { cost: UsageCost::Bill(bill), .. }) if bill.cap_reached
 			);
 			vec![
-				title(),
+				named(&billing.organization.name),
 				View()
 					// Side by side, the two columns end level.
 					.class("flex-col xl:flex-row gap-4 w-full xl:items-stretch")
@@ -374,11 +382,16 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 		return card
 			.child(
 				Text(if operator {
-					"This cloud doesn't take payment. As one of its operators, you can give the \
-					 organisation another plan."
+					format!(
+						"This cloud doesn't take payment. As one of its operators, you can give {} \
+						 another plan.",
+						billing.organization.name
+					)
 				} else {
-					"This cloud doesn't take payment. Its operators can give the organisation \
-					 another plan."
+					format!(
+						"This cloud doesn't take payment. Its operators can give {} another plan.",
+						billing.organization.name
+					)
 				})
 				.class(style::MUTED),
 			)

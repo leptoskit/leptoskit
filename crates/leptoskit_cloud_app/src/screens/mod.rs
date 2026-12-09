@@ -342,14 +342,19 @@ pub(crate) fn terminal_card(
 	let list_id = format!("{id}-commands");
 	let count: usize = rows.iter().map(|row| row.commands.len()).sum();
 	let (kept, dangerous): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| !row.danger);
-	// One name, whether it's open or not: aria-expanded says which, and
+	// It says what it does; aria-expanded says which way it's turned, and
 	// the chevron shows it.
-	let toggle = Pressable(format!("{count} commands"))
+	let words = if is_shown {
+		"Hide the commands".to_owned()
+	} else {
+		format!("Show the {count} commands")
+	};
+	let toggle = Pressable(words.clone())
 		.class(style::BUTTON_QUIET)
 		.aria_expanded(is_shown)
 		.aria_controls([list_id.clone()])
 		.on_press(move || shown.set(!shown.get_untracked()))
-		.child(crate::components::underlined(Text(format!("{count} commands"))))
+		.child(crate::components::underlined(Text(words)))
 		.child(crate::components::glyph(if is_shown {
 			crate::components::ICON_CHEVRON_UP
 		} else {
@@ -362,7 +367,7 @@ pub(crate) fn terminal_card(
 		.accessibility_label("From your terminal")
 		.test_id(id)
 		.child(Heading(2, "From your terminal").class(style::CARD_TITLE))
-		.child(Text(sentence.to_owned()).class(style::SECONDARY))
+		.child(crate::components::prose(sentence, style::SECONDARY))
 		.child(focus_ring(console.focus, &format!("{id}-toggle"), toggle).class("lg:hidden"))
 		.child(
 			View()
@@ -412,7 +417,7 @@ pub(crate) fn terminal_card(
 								),
 						)
 				}))
-				.child(link("Every command ↗", crate::CLI_DOCS_URL)),
+				.child(link("Day-to-day commands ↗", crate::CLI_DOCS_URL)),
 		)
 }
 
@@ -421,8 +426,16 @@ fn terminal_row(row: TerminalRow, copied: RwSignal<Option<String>>) -> Element {
 		.class("flex-col gap-2")
 		.role(Role::ListItem)
 		// The words are plain ink, even where they can't be undone: the
-		// group's label and its ✕ say that, and the sentence stays readable.
-		.child(crate::components::prose(&row.what, style::LABEL))
+		// group's label and its ✕ say that. A row that can't be undone says
+		// so in a whole sentence, set as reading text rather than a label.
+		.child(crate::components::prose(
+			&row.what,
+			if row.danger {
+				style::SECONDARY
+			} else {
+				style::LABEL
+			},
+		))
 		// Apart enough that one Copy's 44px target never meets the next's.
 		.children((!row.commands.is_empty()).then(|| {
 			View().class("flex-col gap-3").children(

@@ -105,7 +105,7 @@ pub fn view(console: &Console, now: Timestamp) -> Element {
 				.class("flex-col gap-2 w-full")
 				.child(
 					View()
-						.class("flex-row flex-wrap items-center gap-3 w-full")
+						.class("flex-row flex-wrap items-start gap-3 w-full")
 						.child(
 							Heading(1, "Operator")
 								.class(style::PAGE_TITLE)
@@ -145,21 +145,48 @@ pub fn view(console: &Console, now: Timestamp) -> Element {
 /// their own when the tab comes back into view, but nothing tells the page
 /// when someone joins the waitlist or redeems an invite elsewhere while it
 /// stays in view, as beside another window.
+/// Refresh, busy while the lists load again, and a polite status that
+/// says when they have, since nothing else on the page may change.
 fn refresh(console: &Console) -> Element {
 	let state = console.operator;
-	let button = plain_button(Kind::Quiet, "Refresh", None, move || {
-		let Some(client) = state.invites.client() else {
-			return;
-		};
+	let now = state.refresh.get();
+	let button = plain_button(
+		Kind::Quiet,
+		"Refresh",
+		(now == crate::console::Refresh::Fetching).then_some("Refreshing"),
+		move || {
+			let Some(client) = state.invites.client() else {
+				return;
+			};
 
-		drop(client.invalidate_scope(&query_scope::<CloudInvites>()));
-		drop(client.invalidate_scope(&query_scope::<Waitlist>()));
-		drop(client.invalidate_scope(&query_scope::<PlanGrants>()));
-		drop(client.invalidate_scope(&query_scope::<Plans>()));
-	})
+			state.refresh.set(crate::console::Refresh::Fetching);
+			let invites = client.invalidate_scope(&query_scope::<CloudInvites>());
+			let waitlist = client.invalidate_scope(&query_scope::<Waitlist>());
+			let grants = client.invalidate_scope(&query_scope::<PlanGrants>());
+			let plans = client.invalidate_scope(&query_scope::<Plans>());
+			leptoskit::reactive::spawn_local(async move {
+				invites.await;
+				waitlist.await;
+				grants.await;
+				plans.await;
+				state.refresh.set(crate::console::Refresh::Done);
+			});
+		},
+	)
 	.accessibility_label("Refresh the invites, waitlist and plan grants");
 
-	focus_ring(console.focus, "operator-refresh", button)
+	View()
+		.class("-my-1")
+		.child(focus_ring(console.focus, "operator-refresh", button))
+		.child(
+			Status(if now == crate::console::Refresh::Done {
+				"Refreshed the invites, waitlist and plan grants."
+			} else {
+				""
+			})
+			.aria_live(leptoskit::native::Live::Polite)
+			.test_id("refresh-note"),
+		)
 }
 
 fn card(state: &OperatorState, title: &str, id: &'static str, body: Vec<Element>) -> Element {

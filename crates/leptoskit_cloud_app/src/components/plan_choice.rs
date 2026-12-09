@@ -169,10 +169,14 @@ impl PlanChoice {
 		let escape = cancel.clone();
 		let enabled = self.enabled;
 		let slugs: Vec<Option<String>> = order.into_iter().map(|(slug, _)| slug).collect();
-		// On a phone, one under another, full width, however many there
-		// are; in a row from 640px.
+		// On a phone, a grid of two, or three when there are three, so none
+		// sits alone beside an empty cell; in a row from 640px.
 		let group = View()
-			.class("grid grid-cols-2 gap-2 sm:flex sm:flex-row sm:flex-wrap")
+			.class(if slugs.len() == 3 {
+				"grid grid-cols-3 gap-2 sm:flex sm:flex-row sm:flex-wrap"
+			} else {
+				"grid grid-cols-2 gap-2 sm:flex sm:flex-row sm:flex-wrap"
+			})
 			.role(Role::RadioGroup)
 			.accessibility_label(self.label.clone())
 			.on_key(move |key| {

@@ -8,6 +8,43 @@ use crate::style;
 /// How long the button says "Copied" before it says "Copy" again.
 pub const COPIED_FOR: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// Marks a copy the browser refused, in the shared `copied` signal: the
+/// signal holds this, then the text that wasn't copied.
+const REFUSED: char = '\u{1}';
+
+/// What a Copy button says of its text: nothing yet, copied, or that the
+/// browser refused the clipboard (a cloud served over plain http, or a
+/// denied permission).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Copied {
+	/// Not copied lately.
+	Not,
+	/// Copied.
+	Done,
+	/// The browser wouldn't copy it.
+	Refused,
+}
+
+impl Copied {
+	/// What `copied` says of `text`.
+	pub(crate) fn of(copied: RwSignal<Option<String>>, text: &str) -> Self {
+		copied.with(|copied| match copied.as_deref() {
+			Some(last) if last == text => Self::Done,
+			Some(last) if last.strip_prefix(REFUSED) == Some(text) => Self::Refused,
+			_ => Self::Not,
+		})
+	}
+
+	/// The button's words.
+	pub(crate) fn label(self) -> &'static str {
+		match self {
+			Self::Not => "Copy",
+			Self::Done => "Copied",
+			Self::Refused => "Can't copy",
+		}
+	}
+}
+
 /// Commands on paper, each on its own line after a `$`, and one button that
 /// copies them all. After a copy the button says "Copied" for two seconds,
 /// and a screen reader hears it.
@@ -37,7 +74,7 @@ impl CommandBlock {
 	#[must_use]
 	pub fn build(&self, copied: RwSignal<Option<String>>) -> Element {
 		let text = self.text();
-		let is_copied = copied.with(|copied| copied.as_deref() == Some(text.as_str()));
+		let state = Copied::of(copied, &text);
 		let lines = self.commands.iter().map(|command| {
 			View()
 				.class("flex-row gap-2 px-3")
@@ -68,12 +105,12 @@ impl CommandBlock {
 							let text = text.clone();
 							move || copy(&text, copied)
 						})
-						.child(Text(if is_copied { "Copied" } else { "Copy" })),
+						.child(Text(state.label())),
 					),
 			)
 			.child(View().class(style::RULE_ACROSS).aria_hidden(true))
 			.child(View().class("flex-col gap-1").children(lines))
-			.child(copied_note(is_copied))
+			.child(copied_note(state))
 	}
 }
 
@@ -90,7 +127,7 @@ impl CommandLine {
 	/// The line, copied through the same `copied` signal as the blocks.
 	#[must_use]
 	pub fn build(&self, copied: RwSignal<Option<String>>) -> Element {
-		let is_copied = copied.with(|copied| copied.as_deref() == Some(self.command.as_str()));
+		let state = Copied::of(copied, &self.command);
 
 		// The `$` hangs the words that wrap under the first, as a block's
 		// lines do, so a long command still reads as one.
@@ -111,9 +148,9 @@ impl CommandLine {
 					let text = self.command.clone();
 					move || copy(&text, copied)
 				})
-				.child(Text(if is_copied { "Copied" } else { "Copy" })),
+				.child(Text(state.label())),
 			)
-			.child(copied_note(is_copied))
+			.child(copied_note(state))
 	}
 }
 
@@ -145,14 +182,14 @@ fn and_list(names: &[String]) -> String {
 	}
 }
 
-/// The screen reader's "Copied": a polite status that's always there, so
-/// a change of its words is announced, and seen by no one, since the
-/// button says it too.
-pub(crate) fn copied_note(is_copied: bool) -> Element {
-	Status(if is_copied {
-		"Copied to the clipboard."
-	} else {
-		""
+/// The screen reader's "Copied", or why nothing was: a polite status
+/// that's always there, so a change of its words is announced, and seen by
+/// no one, since the button says it too.
+pub(crate) fn copied_note(state: Copied) -> Element {
+	Status(match state {
+		Copied::Not => "",
+		Copied::Done => "Copied to the clipboard.",
+		Copied::Refused => "Couldn't copy: the browser said no. Select the words to copy them by hand.",
 	})
 	.aria_live(Live::Polite)
 	.test_id("copied-note")
@@ -193,23 +230,20 @@ pub(crate) fn words_in(command: &str, ink: &'static str, quiet: &'static str) ->
 }
 
 /// Copies `text`, then says so for [`COPIED_FOR`]. When the clipboard
-/// refuses, the button keeps its label rather than claim a copy, and the
-/// command stays on screen to select by hand.
+/// refuses, the button says it can't for as long, and the status says to
+/// select the words by hand.
 #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
 pub(crate) fn copy(text: &str, copied: RwSignal<Option<String>>) {
 	let text = text.to_owned();
 	leptoskit::reactive::spawn_local(async move {
-		if leptoskit_plugin_clipboard::web::write_text(&text)
-			.await
-			.is_err()
-		{
-			copied.set(None);
-			return;
-		}
+		let said = match leptoskit_plugin_clipboard::web::write_text(&text).await {
+			Ok(_) => text,
+			Err(_) => format!("{REFUSED}{text}"),
+		};
 
-		copied.set(Some(text.clone()));
+		copied.set(Some(said.clone()));
 		let reset = move || {
-			if copied.with_untracked(|copied| copied.as_deref() == Some(text.as_str())) {
+			if copied.with_untracked(|copied| copied.as_deref() == Some(said.as_str())) {
 				copied.set(None);
 			}
 		};

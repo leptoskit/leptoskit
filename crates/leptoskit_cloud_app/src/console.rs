@@ -550,6 +550,17 @@ impl BillingState {
 	}
 }
 
+/// Where the operator page's Refresh is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refresh {
+	/// Not pressed lately.
+	Idle,
+	/// Fetching the lists again.
+	Fetching,
+	/// Done: the lists are fresh.
+	Done,
+}
+
 /// The operator screen's reads, forms and actions (`/operator`).
 #[derive(Clone, Copy)]
 pub struct OperatorState {
@@ -589,6 +600,9 @@ pub struct OperatorState {
 	pub revoke_grant: MutationHandle<RevokePlanGrant, PlanGrantSummary, FnError>,
 	/// What the grants card last did.
 	pub grant_notice: RwSignal<Option<String>>,
+	/// Where Refresh is: not pressed, fetching, or done, which a screen
+	/// reader hears.
+	pub refresh: RwSignal<Refresh>,
 	/// What a row is in the middle of: a question, or letting someone in.
 	pub edit: RwSignal<OperatorEdit>,
 	/// Why the last action in a row failed, said in that row.
@@ -790,6 +804,7 @@ impl OperatorState {
 				}),
 			),
 			invite_notice: RwSignal::new(None),
+			refresh: RwSignal::new(Refresh::Idle),
 			admit: use_mutation(mutation_scope::<AdmitFromWaitlist>().with_on_success_async(
 				|args| {
 					let waitlist = args.client.invalidate_scope(&query_scope::<Waitlist>());

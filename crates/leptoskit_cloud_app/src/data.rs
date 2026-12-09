@@ -56,11 +56,11 @@ pub struct PlanTerms {
 
 /// What a free plan does once its usage is used up, as the server refuses
 /// it, so no one ships into it unaware.
-pub const USED_UP: &str = "Once it's used up, nothing new deploys and running environments sleep \
-                           until next month or a paid plan. Data and domains are kept.";
+pub const USED_UP: &str = "When it's used up, nothing new ships and running environments sleep \
+                           until next month. Your data and domains stay.";
 
-/// What an unpaid plan costs.
-pub const NO_CHARGE: &str = "Nothing here charges you until you choose a paid plan.";
+/// What an unpaid plan costs, and the way past [`USED_UP`].
+pub const NO_CHARGE: &str = "Nothing charges you until you choose a paid plan.";
 
 /// The terms of the plan `slug`, from the catalogue's `plans` when the
 /// console has them, and the organisation's `grant` when it knows it: a

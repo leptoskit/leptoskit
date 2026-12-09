@@ -410,6 +410,7 @@ pub fn view(
 	let scale = TurnCard {
 		id: "environment-scale".to_owned(),
 		title: "Scale".to_owned(),
+		level: 2,
 		href: None,
 		source: super::command_here(&console, None, "lk cloud env list"),
 		index: 1,
@@ -484,7 +485,7 @@ fn in_the_terminal(console: &Console, environment: &EnvironmentSummary, shipped:
 		rows.push(TerminalRow::danger(
 			format!(
 				"Delete {name} with its database, files and addresses; production and the other \
-				 environments stay. Type its name `{name}` in place of `<environment>`.",
+				 environments stay. Type `{name}`, its name, in place of `<environment>`.",
 				name = environment.name
 			),
 			vec![super::command_here(
@@ -575,6 +576,7 @@ fn app_users(console: &Console, environment: &EnvironmentSummary, users: &AppUse
 	TurnCard {
 		id: "environment-users".to_owned(),
 		title: "App users".to_owned(),
+		level: 2,
 		href: Some(users.href.clone()),
 		source: super::command_here(&console, Some(environment), "lk cloud users summary"),
 		index: 2,
@@ -728,10 +730,12 @@ fn scale_facts(environment: &EnvironmentSummary) -> Vec<Element> {
 								process.size.name(),
 								process.size.memory_mib()
 							))
-							.class(style::CODE)
-							.class("text-[15px]"),
+							.class(style::FIGURE),
 						))
-						.child(fact("Instances", Text(replicas).class(style::BODY)))
+						.child(fact(
+							"Instances",
+							crate::components::figured(&replicas, style::BODY, style::FIGURE),
+						))
 						.child(fact("When idle", Text(idle).class(style::BODY))),
 				)
 		})
@@ -758,7 +762,7 @@ fn running(
 		None => (
 			vec![
 				Text(format!(
-					"Nothing has shipped to {name} yet. Deploy from the app's folder:"
+					"Nothing has shipped to {name} yet. Ship it from the app's folder:"
 				))
 				.class(style::BODY),
 				CommandBlock {
@@ -815,6 +819,7 @@ fn running(
 	TurnCard {
 		id: "environment-running".to_owned(),
 		title: "Now running".to_owned(),
+		level: 2,
 		href: None,
 		source: super::command_here(&console, Some(environment), "lk cloud status"),
 		index: 0,

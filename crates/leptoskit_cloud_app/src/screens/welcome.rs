@@ -37,6 +37,27 @@ pub struct WelcomeSheet {
 	pub plan: PlanTerms,
 }
 
+/// "Hello, ana. Your projects live at `…/ana`." An address that isn't
+/// from the person's name, because the name was too short for one, says
+/// so, so it doesn't read as a placeholder.
+fn greeting(state: &WelcomeSheet) -> String {
+	let org = &state.organization;
+	let given = org == "personal" || org.starts_with("personal-");
+	let short = leptoskit_cloud::slug::Slug::suggest(&state.name).map_or(true, |slug| {
+		slug.as_str().len() < leptoskit_cloud::slug::SLUG_MIN_LEN
+	});
+	if given && short {
+		format!(
+			"Hello, {name}. Your projects live at `{host}/{org}` for now, since `{name}` is too \
+			 short to be an address.",
+			name = state.name,
+			host = state.host,
+		)
+	} else {
+		format!("Hello, {}. Your projects live at `{}/{org}`.", state.name, state.host)
+	}
+}
+
 /// `/welcome`.
 pub fn page(navigation: &Navigation) -> Element {
 	let console = Console::get();
@@ -122,10 +143,7 @@ pub fn view(console: &Console, state: &WelcomeSheet) -> Element {
 			// The heading says what the page is for; the greeting is the line
 			// under it.
 			.child(Heading(1, "Ship your first app").class(style::DISPLAY))
-			.child(crate::components::prose(
-				&format!("Hello, {}. Your projects live at `{}/{org}`.", state.name, state.host),
-				style::BODY,
-			))
+			.child(crate::components::prose(&greeting(state), style::BODY))
 			// The address is the username the account was given; it can be
 			// changed before anything depends on it. Its 44px target reaches
 			// into the space around it, so the link sits with the greeting

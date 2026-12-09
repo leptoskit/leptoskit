@@ -80,7 +80,8 @@ impl EnvRow {
 	pub fn build(&self) -> Element {
 		let pills = self.environments.iter().map(|environment| {
 			let selected = self.selected.as_deref() == Some(environment.name());
-			let mut pill = Pressable(format!("Environment {}", environment.name()))
+			// Named by its words alone: the list is "Environments".
+			let mut pill = Pressable(environment.name().to_owned())
 				.href(self.href.replace("{env}", environment.name()))
 				.class("min-h-11 flex-col items-center justify-center cursor-pointer active:opacity-70")
 				.child(if selected {
@@ -220,13 +221,15 @@ impl CostMeter {
 					format!("{spent}.")
 				}
 			}
-			Spend::NotAvailable => {
-				format!(
-					"Plan: {}. Billing shows this month's spend.",
-					plan_name(&self.plan)
-				)
-			}
+			// The name starts with the words on the chip, so a person who
+			// says them reaches it; the rest is its description.
+			Spend::NotAvailable => format!("{} plan", plan_name(&self.plan)),
 		}
+	}
+
+	/// What a screen reader hears after its name.
+	fn description(&self) -> Option<&'static str> {
+		matches!(self.spend, Spend::NotAvailable).then_some("Billing shows this month's spend.")
 	}
 
 	/// The chip.
@@ -245,7 +248,7 @@ impl CostMeter {
 
 		let face = face.child(Text(words).aria_hidden(true));
 
-		match &self.href {
+		let chip = match &self.href {
 			Some(href) => Pressable(self.label())
 				.href(href.clone())
 				.class(style::CHIP)
@@ -258,6 +261,10 @@ impl CostMeter {
 				.accessibility_label(self.label())
 				.test_id("cost-chip")
 				.child(face),
+		};
+		match self.description() {
+			Some(description) => chip.aria_description(description),
+			None => chip,
 		}
 	}
 }
@@ -290,9 +297,9 @@ pub struct OfflineChip {
 
 impl OfflineChip {
 	/// A polite status that's always there, holding the chip while the
-	/// connection isn't fine. A screen reader hears the state when it
-	/// changes ("Reconnecting", "Offline"), not each second of the
-	/// countdown, which is for the eye.
+	/// connection isn't fine. A screen reader hears the state and what it
+	/// means when it changes ("Offline. Showing what was last loaded."),
+	/// not each second of the countdown, which is for the eye.
 	#[must_use]
 	pub fn build(&self) -> Element {
 		let face = match self.connection {
@@ -303,10 +310,12 @@ impl OfflineChip {
 					next_in.as_secs().max(1)
 				),
 				"Reconnecting",
+				"Reconnecting. What's shown may be out of date.",
 			)),
 			Connection::Offline => Some((
 				"Offline · showing what was last loaded".to_owned(),
 				"Offline",
+				"Offline. Showing what was last loaded.",
 			)),
 		};
 
@@ -315,7 +324,7 @@ impl OfflineChip {
 			.aria_live(Live::Polite)
 			.class("flex-row items-center")
 			.test_id("offline-status")
-			.children(face.map(|(words, short)| {
+			.children(face.map(|(words, short, said)| {
 				// The whole sentence from a tablet up; a phone's bar has room
 				// for the state alone.
 				View()
@@ -323,7 +332,7 @@ impl OfflineChip {
 					.class("text-[13px]")
 					.class(Tone::Warn.text())
 					.test_id("offline-chip")
-					.child(Text(short).test_id("said"))
+					.child(Text(said).test_id("said"))
 					.child(Text(short).class("sm:hidden").aria_hidden(true))
 					.child(Text(words).class("hidden sm:flex").aria_hidden(true))
 			}))
