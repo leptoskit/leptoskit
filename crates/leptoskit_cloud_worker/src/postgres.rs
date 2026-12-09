@@ -1343,11 +1343,16 @@ fn tls(
 }
 
 /// Ends every session `role` has open but this one's.
+///
+/// Each termination waits up to five seconds for the session to exit:
+/// without a timeout `pg_terminate_backend` only signals it, so a session
+/// could still be open when the step reports the old password's sessions
+/// ended.
 async fn end_sessions(client: &tokio_postgres::Client, role: &str) -> Result<(), String> {
 	client
 		.execute(
-			"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = $1 AND pid <> \
-			 pg_backend_pid()",
+			"SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE usename = $1 AND \
+			 pid <> pg_backend_pid()",
 			&[&role],
 		)
 		.await

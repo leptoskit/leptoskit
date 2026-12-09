@@ -399,6 +399,12 @@ mod tests {
 
 	#[test]
 	fn scaffold_horizon_and_oculus_write_host_files() {
+		if !crate::test_process::alone(
+			module_path!(),
+			"scaffold_horizon_and_oculus_write_host_files",
+		) {
+			return;
+		}
 		let root = tempfile::tempdir().unwrap();
 		std::fs::write(
 			root.path().join("leptoskit.toml"),
