@@ -144,10 +144,15 @@ Deno.test({
 					`unexpected count: ${await count()}`,
 				);
 
-				for (const shipped of [1, 2]) {
+				for (
+					const [shipped, label] of [[1, "1 idea shipped"], [
+						2,
+						"2 ideas shipped",
+					]]
+				) {
 					await page.click("#live-demo #demo-increment");
 					await page.until(
-						`() => document.querySelector("#live-demo #demo-count")?.textContent === "${shipped} ideas shipped"`,
+						`() => document.querySelector("#live-demo #demo-count")?.textContent === "${label}"`,
 						`the count reaching ${shipped}`,
 					);
 				}

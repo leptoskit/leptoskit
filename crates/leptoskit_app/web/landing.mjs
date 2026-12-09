@@ -19,9 +19,9 @@ const paintBar = () => {
 	}
 	meta.content = getComputedStyle(document.body).backgroundColor;
 };
-paintBar();
 
 if (themeButton) {
+	paintBar();
 	const root = document.documentElement;
 	const system = matchMedia("(prefers-color-scheme: dark)");
 	const isDark = () =>
@@ -175,9 +175,9 @@ if (copyButton && command) {
 // There the stage's scenes sit in a row that swipes (landing.css). The
 // platform names under it jump along the row, and the one in view is marked.
 const scenes = document.getElementById("scenes");
-const row = matchMedia("(max-width: 700px)");
 
 if (scenes) {
+	const row = matchMedia("(max-width: 700px)");
 	const links = [...document.querySelectorAll('#ticker > a[href^="#on-"]')];
 	const sceneOf = (link) =>
 		document.getElementById(`scene-${link.getAttribute("href").slice(4)}`);

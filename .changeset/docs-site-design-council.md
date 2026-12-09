@@ -2,7 +2,7 @@
 leptoskit_docs: minor
 ---
 
-# Sharper docs chrome: steadier loading, phone tables and component search
+# Docs pages: steadier loading, phone tables, better search
 
 A design review of the leptoskit website and docs led to these changes in the generated docs site:
 

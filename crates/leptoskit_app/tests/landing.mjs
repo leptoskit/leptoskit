@@ -10,6 +10,9 @@ function environment({ observer = true } = {}) {
 	globalThis.document = new EventTarget();
 	const demo = new EventTarget();
 	document.getElementById = (id) => (id === "live-demo" ? demo : null);
+	// The watch starts once the page and its fonts have loaded.
+	document.readyState = "complete";
+	document.fonts = { ready: Promise.resolve() };
 	const observers = [];
 
 	if (observer) {
@@ -35,13 +38,17 @@ function environment({ observer = true } = {}) {
 	return { demo, observers };
 }
 
+/** Lets the module's wait for the fonts finish. */
+const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+
 Deno.test("the client loads once the example nears the viewport", async () => {
 	const env = environment();
 	await import("../web/landing.mjs?near");
+	await settled();
 	assert(env.observers.length === 1, "one observer watches the example");
 	const [loader] = env.observers;
 	assert(loader.observed.has(env.demo));
-	assert(loader.options.rootMargin === "250px");
+	assert(loader.options.rootMargin === "1600px 0px");
 	loader.callback([{ target: env.demo, isIntersecting: false }]);
 	assert(loader.observed.size === 1, "a distant example keeps waiting");
 	loader.callback([{ target: env.demo, isIntersecting: true }]);
@@ -51,6 +58,7 @@ Deno.test("the client loads once the example nears the viewport", async () => {
 Deno.test("keyboard focus loads the example before it scrolls into view", async () => {
 	const env = environment();
 	await import("../web/landing.mjs?focus");
+	await settled();
 	env.demo.dispatchEvent(new Event("focusin"));
 	// Loading twice would be harmless but wasteful: the import is shared.
 	env.observers[0].callback([{ target: env.demo, isIntersecting: true }]);
@@ -65,6 +73,7 @@ Deno.test("the module animates nothing itself", async () => {
 	window.matchMedia = () => animated.push("matchMedia");
 	env.demo.animate = () => animated.push("animate");
 	await import("../web/landing.mjs?still");
+	await settled();
 	env.observers[0].callback([{ target: env.demo, isIntersecting: true }]);
 	env.demo.dispatchEvent(new Event("focusin"));
 	delete globalThis.requestAnimationFrame;
