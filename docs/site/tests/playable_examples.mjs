@@ -236,6 +236,9 @@ const PLAYS = {
 	},
 };
 
+// The docs home shows the gallery's counter screen under its own title.
+PLAYS["lk-play-daily-taps"] = PLAYS["lk-play-counter"];
+
 /**
  * Waits until `check` returns a truthy value. A frame's execution context
  * goes away while it navigates, so a failed check is retried, and the last
@@ -388,7 +391,9 @@ class Player {
 	/**
 	 * Where on the page to point at the element `target` finds: once the
 	 * element and its player have stopped moving, and the element is what
-	 * the browser hits there.
+	 * the browser hits there. An element below the app's fold is scrolled
+	 * into the app's view first, as a reader would: a column narrower than
+	 * the app lays it out narrower, and its own scroll view holds the rest.
 	 */
 	async point(target) {
 		let last;
@@ -398,6 +403,10 @@ class Player {
 				`(() => {
 					const element = ${target};
 					if (!element) return null;
+					const seen = element.getBoundingClientRect();
+					if (seen.top < 0 || seen.bottom > innerHeight) {
+						element.scrollIntoView({ block: "center", behavior: "instant" });
+					}
 					const box = element.getBoundingClientRect();
 					const x = box.x + box.width / 2;
 					const y = box.y + box.height / 2;

@@ -36,9 +36,12 @@
 		}, { rootMargin: "300px 0px" })
 		: null;
 
-	// An app shrunk past this would set its text under 10px and its controls
-	// under 24px. A column too narrow for the app's own size at this scale
-	// lays the app out narrower instead, and the app reflows.
+	// A wide app shrunk past this would set its text under 10px and its
+	// controls under 24px. A column too narrow for the app's own size at this
+	// scale lays the app out narrower instead, and the app reflows. A phone
+	// app keeps its own size and scales with its device, which play.css
+	// keeps legible: laid out shorter than its screen, it would lose what it
+	// keeps at the bottom (a composer, a submit button).
 	const MIN_SCALE = 0.8;
 	// Below this column width the reader is on a phone: a wide app keeps its
 	// real size on a taller screen, which play.css's container query draws
@@ -54,10 +57,13 @@
 			if (!(width > 0 && height > 0)) continue;
 			const column = target.clientWidth;
 			if (column === 0) continue;
-			const phone = column < PHONE_COLUMN && width > height;
+			const wide = width > height;
+			const phone = column < PHONE_COLUMN && wide;
 			const scale = phone
 				? Math.min(1, column / 360)
-				: Math.min(1, Math.max(MIN_SCALE, column / width));
+				: wide
+				? Math.min(1, Math.max(MIN_SCALE, column / width))
+				: Math.min(1, column / width);
 			const laidWidth = Math.round(column / scale);
 			// The stage's height is CSS's to choose (a phone caps it), and
 			// the app fills it.
