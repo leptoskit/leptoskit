@@ -38,7 +38,9 @@
 
 	// A wide app shrunk past this would set its text under 10px and its
 	// controls under 24px. A column too narrow for the app's own size at this
-	// scale lays the app out narrower instead, and the app reflows. A phone
+	// scale lays the app out narrower instead, and the app reflows; an app
+	// whose content stays wider than that (it doesn't reflow) is shown whole,
+	// smaller, rather than cut off. A phone
 	// app keeps its own size and scales with its device, which play.css
 	// keeps legible: laid out shorter than its screen, it would lose what it
 	// keeps at the bottom (a composer, a submit button).
@@ -59,10 +61,12 @@
 			if (column === 0) continue;
 			const wide = width > height;
 			const phone = column < PHONE_COLUMN && wide;
+			// The width the app's content kept when laid out narrower.
+			const needs = Math.min(width, Number(figure.dataset.needs) || 0);
 			const scale = phone
 				? Math.min(1, column / 360)
 				: wide
-				? Math.min(1, Math.max(MIN_SCALE, column / width))
+				? Math.min(1, Math.max(MIN_SCALE, column / width), column / needs || 1)
 				: Math.min(1, column / width);
 			const laidWidth = Math.round(column / scale);
 			// The stage's height is CSS's to choose (a phone caps it), and
@@ -150,6 +154,16 @@
 						break;
 					case "history":
 						back.disabled = !data.canGoBack;
+						break;
+					case "width":
+						// Content wider than the frame it was laid out in: the
+						// app keeps a width of its own, so the frame is refitted
+						// to show all of it.
+						if (data.width > Number(frame.width) + 1) {
+							figure.dataset.needs = String(data.width);
+							fit.unobserve(stage);
+							fit.observe(stage);
+						}
 						break;
 					case "error":
 						show(

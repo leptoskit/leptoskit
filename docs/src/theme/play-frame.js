@@ -6,7 +6,10 @@
 // - `ready` once the app has put its first element on the page;
 // - `history` whenever the frame's own history moves, with whether it can go
 //   back;
-// - `error` when the app throws.
+// - `error` when the app throws;
+// - `width` with how wide the app's content is, once it is shown and
+//   whenever that changes, so a player can show an app that doesn't reflow
+//   to a narrower frame whole.
 //
 // The player's back button sends `back`, which goes back in this frame's
 // history. Opened in a tab of its own, outside a player, it does nothing.
@@ -81,10 +84,20 @@
 				element.tagName,
 			)
 		);
+	let reported = 0;
+	const measure = () => {
+		const width = document.documentElement.scrollWidth;
+		if (width === reported) return;
+		reported = width;
+		post({ type: "width", width });
+	};
 	const watch = new MutationObserver(() => {
 		if (!shown()) return;
 		watch.disconnect();
 		post({ type: "ready" });
+		measure();
+		new ResizeObserver(measure).observe(document.body);
+		addEventListener("resize", measure);
 	});
 	watch.observe(document.documentElement, { childList: true, subtree: true });
 })();
