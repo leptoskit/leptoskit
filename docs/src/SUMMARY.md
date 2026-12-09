@@ -10,7 +10,6 @@
 - [Configuration](guide/03-configuration.md)
 - [Building and serving](guide/04-building.md)
 - [Examples](examples.md)
-- [Benchmarks](benchmarks.md)
 
 # Building UI
 
@@ -32,17 +31,44 @@
 - [Fonts](guide/42-fonts.md)
 - [Localization](guide/19-localization.md)
 
+# Platforms
+
+- [Platform overview](platforms/readme.md)
+- [Web](platforms/web.md)
+- [iOS](platforms/ios.md)
+- [Android](platforms/android.md)
+- [macOS](platforms/macos.md)
+- [Windows and Linux](platforms/windows-linux.md)
+- [Terminal](platforms/tui.md)
+- [Browser extensions](platforms/extension.md)
+- [HarmonyOS](platforms/harmonyos.md)
+- [Watch UIs](platforms/watch.md)
+  - [Wear OS](platforms/wearos.md)
+  - [watchOS](platforms/watchos.md)
+- [Meta Quest](platforms/quest.md)
+  - [Meta Horizon extension](platforms/horizon.md)
+  - [Meta Quest / Oculus extension](platforms/oculus.md)
+- [Code reuse across platforms](platforms/code-reuse.md)
+  - [Platform-specific features](platforms/platform-specific.md)
+  - [Desktop windowing and Electron concepts](platforms/electron.md)
+- [Host projects](platforms/host-projects.md)
+- [Runtime plugins](platforms/plugins.md)
+  - [Plugin support matrix](platforms/plugin-inventory.md)
+- [Several targets in one application](guide/34-application-targets.md)
+- [Applications in one workspace](guide/33-workspaces.md)
+- [Benchmarks](benchmarks.md)
+
 # Interaction and accessibility
 
 - [Accessibility basics](guide/15-accessibility.md)
 - [Accessible components](guide/16-accessible-components.md)
-- [Animations and transitions](guide/32-animations.md)
-- [Motion and scroll effects](guide/32-motion.md)
 - [Gestures](guide/38-gestures.md)
 - [Foldable phones](guide/21-foldable-phones.md)
 
-# Media and immersive
+# Motion and media
 
+- [Animations and transitions](guide/32-animations.md)
+- [Motion and scroll effects](guide/32-motion.md)
 - [Rive animations](guide/20-rive.md)
 - [Playing sound](guide/34-audio.md)
 - [3D scenes](guide/33-3d-scenes.md)
@@ -157,32 +183,6 @@
 - [Small bundles](guide/09-small-bundles.md)
 - [Application performance (APM)](guide/27-analytics.md)
 - [Security and scale](guide/16-security-and-scale.md)
-
-# Platforms
-
-- [Platform overview](platforms/readme.md)
-- [Web](platforms/web.md)
-- [iOS](platforms/ios.md)
-- [Android](platforms/android.md)
-- [macOS](platforms/macos.md)
-- [Windows and Linux](platforms/windows-linux.md)
-- [Terminal](platforms/tui.md)
-- [Browser extensions](platforms/extension.md)
-- [HarmonyOS](platforms/harmonyos.md)
-- [Watch UIs](platforms/watch.md)
-  - [Wear OS](platforms/wearos.md)
-  - [watchOS](platforms/watchos.md)
-- [Meta Quest](platforms/quest.md)
-  - [Meta Horizon extension](platforms/horizon.md)
-  - [Meta Quest / Oculus extension](platforms/oculus.md)
-- [Code reuse across platforms](platforms/code-reuse.md)
-  - [Platform-specific features](platforms/platform-specific.md)
-  - [Desktop windowing and Electron concepts](platforms/electron.md)
-- [Host projects](platforms/host-projects.md)
-- [Runtime plugins](platforms/plugins.md)
-  - [Plugin support matrix](platforms/plugin-inventory.md)
-- [Several targets in one application](guide/34-application-targets.md)
-- [Applications in one workspace](guide/33-workspaces.md)
 
 # Reference
 

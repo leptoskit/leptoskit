@@ -287,7 +287,10 @@ if (scenes) {
 		{ passive: true },
 	);
 	// A scene redraws from a little before halfway between two markers
-	// until a little before the next marker; at rest it sits still.
+	// until a little before the next marker; at rest it sits still. A
+	// scroll that stops while it redraws carries on, in the reader's
+	// direction, only as far as the redraw's end, so the page moves as
+	// little as it can after they stop.
 	addEventListener("scrollend", () => {
 		if (!staged() || markers.length < 2) return;
 		const past = offsets();
@@ -297,8 +300,10 @@ if (scenes) {
 		const offset = past[index];
 		if (offset <= 0.32 && offset >= -0.1) return;
 		if (index < last && past[index + 1] >= -0.1) return;
-		const target = direction < 0 ? markers[index] : markers[index + 1];
-		target?.scrollIntoView({ block: "start", behavior: "smooth" });
+		const turn = markers[1].getBoundingClientRect().top -
+			markers[0].getBoundingClientRect().top;
+		const rest = direction < 0 ? 0.3 : 0.92;
+		scrollBy({ top: (rest - offset) * turn, behavior: "smooth" });
 	});
 	for (const link of links) {
 		link.addEventListener("click", (event) => {

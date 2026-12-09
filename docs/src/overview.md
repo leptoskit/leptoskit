@@ -17,6 +17,8 @@ leptoskit is a full-stack Rust toolkit for taking an app from one codebase to ev
 
 <!-- {/leptoskitOverview} -->
 
+leptoskit isn't built on Leptos, though its signals will look familiar. Its reactive core, `leptoskit_reactive`, has its own signals (`RwSignal`), memos and stores, which compile to a native guest as plain WebAssembly with no browser imports.
+
 ## How the pieces fit
 
 The logo is the architecture. The ember boxes are layout: elements placed by the layout engine and committed as native widgets. The mint piece is the next version of your interface arriving over the air and dropping into place.

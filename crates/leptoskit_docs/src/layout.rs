@@ -567,15 +567,23 @@ fn breadcrumb(summary: &Summary, current: &str, root: &str, home: &str) -> Optio
 				.text(home),
 		),
 	];
+	// The part's crumb links to its first page unless that is this page or
+	// the next crumb's: two crumbs side by side never lead to one page.
+	let next = trail
+		.first()
+		.filter(|_| trail.len() > 1)
+		.and_then(|(_, href)| href.as_deref());
 	match part {
-		Some((part_title, Some(first))) if first != current => items.push(
-			html::li().child(
-				html::a()
-					.attr("href", format!("{root}{first}"))
-					.class("lk-crumb-part")
-					.text(part_title),
-			),
-		),
+		Some((part_title, Some(first))) if first != current && Some(first.as_str()) != next => {
+			items.push(
+				html::li().child(
+					html::a()
+						.attr("href", format!("{root}{first}"))
+						.class("lk-crumb-part")
+						.text(part_title),
+				),
+			);
+		}
 		Some((part_title, _)) => {
 			items.push(html::li().child(html::span().class("lk-crumb-part").text(part_title)));
 		}
@@ -689,10 +697,12 @@ fn search_dialog() -> HtmlElement {
 				)
 				// A key hint on a keyboard, a word on a touch screen; either
 				// way a button a pointer, a finger or a screen reader can use.
+				// Its name holds both words shown, so a voice user can say
+				// either.
 				.child(
 					html::button()
 						.attr("type", "button")
-						.attr("aria-label", "Close search")
+						.attr("aria-label", "Esc, close search")
 						.attr("data-lk-search-close", "")
 						.class("lk-search-close")
 						.child(html::kbd().attr("aria-hidden", "true").text("esc"))
@@ -743,8 +753,24 @@ pub(crate) fn not_found(site: &Site, summary: &Summary, root: String) -> String 
 					 reorganised.",
 				)
 				.into(),
+			// The script shows a search for the words of the address, which
+			// often finds the page where it moved to.
 			html::p()
-				.child(html::a().attr("href", home).text("Back to the start"))
+				.class("lk-hero-actions")
+				.child(
+					html::button()
+						.attr("type", "button")
+						.class("lk-button lk-button-primary")
+						.attr("data-lk-search-missing", "")
+						.bool_attr("hidden", true)
+						.text("Search the docs for it"),
+				)
+				.child(
+					html::a()
+						.class("lk-button")
+						.attr("href", home)
+						.text("Back to the start"),
+				)
 				.into(),
 		]),
 	})

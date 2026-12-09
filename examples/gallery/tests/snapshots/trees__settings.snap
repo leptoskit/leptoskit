@@ -7,14 +7,14 @@ ScrollView [h-full w-full] #b960a3e55594
     View [flex-col gap-3] #280f2cafee11
       Text "Settings" #fd3c2f91b3b5
       View [bg-[#e3e3e8] flex-row gap-2 h-9 items-center px-3 py-0 rounded-[10px]] #23dc80e38a8b
-        View [h-[13px] rounded-[6.5px] w-[13px]] #5c7f796445ed
+        View [h-[13px] rounded-[6.5px] w-[13px]] #a7a4bb1f2410
         TextInput [bg-[#00000000] flex-1 h-5] #b27e0e566909
     View [flex-row gap-3 items-center px-4 py-3 rounded-[12px]] #33a8de4f8962
       Image [h-[60px] rounded-[30px] w-[60px]] #41848b97d6df
       View [flex-1 flex-col gap-0.5] #63560f14316a
         Text "Tolu Bankole" #bbe5f1e58d22
-        Text "Account, backups, and purchases" #fb0b1a757228
-      Text "›" [font-normal text-[22px]] #087661c1ca8f
+        Text "Account, backups, and purchases" #424e285521f6
+      Text "›" [font-normal text-[22px]] #1d80750afe92
     View [flex-col rounded-[12px]] #c2013a1d8422
       View [flex-row gap-3 h-[46px] items-center px-4 py-0] #9e80dbe7328e
         View [h-[30px] items-center justify-center rounded-[7px] w-[30px]] #3e17ab9ba061
@@ -27,37 +27,37 @@ ScrollView [h-full w-full] #b960a3e55594
           View [h-3.5 rounded-[7px] w-3.5] #6ba7068e827c
         Text "Wi-Fi" [flex-1] #e4da8b0ad301
         View [flex-row gap-2 items-center] #f4c65abeb250
-          Text "Home 5G" #1ea6ecec8639
-          Text "›" [font-normal text-[22px]] #087661c1ca8f
+          Text "Home 5G" #15cec8f43782
+          Text "›" [font-normal text-[22px]] #1d80750afe92
       View [h-[1px] ml-[58px]] #0f592388a98b
       View [flex-row gap-3 h-[46px] items-center px-4 py-0] #9e80dbe7328e
         View [h-[30px] items-center justify-center rounded-[7px] w-[30px]] #2f73f21a717d
           View #f566e709f7ea
         Text "Bluetooth" [flex-1] #21c77e6cae5c
         View [flex-row gap-2 items-center] #f4c65abeb250
-          Text "On" #900e22137854
-          Text "›" [font-normal text-[22px]] #087661c1ca8f
+          Text "On" #be071d65a447
+          Text "›" [font-normal text-[22px]] #1d80750afe92
       View [h-[1px] ml-[58px]] #0f592388a98b
       View [flex-row gap-3 h-[46px] items-center px-4 py-0] #9e80dbe7328e
         View [h-[30px] items-center justify-center rounded-[7px] w-[30px]] #70af1ebea281
           View [h-1 rounded-[2px] w-3.5] #f104e2fbdc27
         Text "Mobile Data" [flex-1] #3858727244db
-        Text "›" [font-normal text-[22px]] #087661c1ca8f
+        Text "›" [font-normal text-[22px]] #1d80750afe92
     View [flex-col gap-2] #d07571b1a1ee
       View [flex-col rounded-[12px]] #c2013a1d8422
         View [flex-row gap-3 h-[46px] items-center px-4 py-0] #9e80dbe7328e
           View [h-[30px] items-center justify-center rounded-[7px] w-[30px]] #15981da1f80d
             View #f566e709f7ea
           Text "Notifications" [flex-1] #6b6c44e675f3
-          Text "›" [font-normal text-[22px]] #087661c1ca8f
+          Text "›" [font-normal text-[22px]] #1d80750afe92
         View [h-[1px] ml-[58px]] #0f592388a98b
         View [flex-row gap-3 h-[46px] items-center px-4 py-0] #9e80dbe7328e
           View [h-[30px] items-center justify-center rounded-[7px] w-[30px]] #5ae199d7e55f
             View [h-3.5 rounded-[7px] w-3.5] #6ba7068e827c
           Text "Focus" [flex-1] #a5bd4e5cf20a
           View [flex-row gap-2 items-center] #f4c65abeb250
-            Text "Off" #4e82b870a547
-            Text "›" [font-normal text-[22px]] #087661c1ca8f
+            Text "Off" #c9829d0406a7
+            Text "›" [font-normal text-[22px]] #1d80750afe92
         View [h-[1px] ml-[58px]] #0f592388a98b
         View [flex-row gap-3 h-[46px] items-center px-4 py-0] #9e80dbe7328e
           View [h-[30px] items-center justify-center rounded-[7px] w-[30px]] #00a508a53882
@@ -71,4 +71,4 @@ ScrollView [h-full w-full] #b960a3e55594
           Text "Low Power Mode" [flex-1] #c7528de4d25d
           Switch #2b99dd3c8dab
       View [px-4 py-0] #2288abb7444e
-        Text "Low Power Mode reduces background activity like downloads and mail fetch until you charge your phone." #0e5646577ca0
+        Text "Low Power Mode reduces background activity like downloads and mail fetch until you charge your phone." #217409abc4ed

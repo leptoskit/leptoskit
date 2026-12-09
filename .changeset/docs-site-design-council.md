@@ -72,3 +72,10 @@ A design review of the leptoskit website and docs led to these changes in the ge
 - Sidebar titles, breadcrumbs, the pager and the "On this page" list show an apostrophe between letters as `’`, as the prose does.
 - Search leaves out small words ("sign in with google" searches for "sign" and "google"), matches an "-ing" word's stem ("routing" finds "File routes"), and puts each sign-in provider's page first for its name.
 - Hover styles on buttons and cards apply only where a pointer can hover, so a tapped button doesn't stay tilted on a touch screen.
+- Every hover style, links and table rows included, applies only where a pointer can hover.
+- A table of three or more columns carries explicit `table`, `rowgroup`, `row`, `columnheader` and `cell` roles, so its phone cards keep their table semantics where a browser drops them with the display. A column whose heading and values are single words of 14 characters or fewer marks its cells `data-fit` and takes only their width on wider screens.
+- The current "On this page" entry is underlined under its words, on each line of an entry that wraps.
+- The search dialog's close button is named "Esc, close search", so its name holds the word it shows on any screen.
+- The 404 page has a "Search the docs for it" button (`data-lk-search-missing`) that searches for the words of the missing address.
+- "oauth", "oidc" and "social login" put "Sign in with other sites" first, and a search answer can name a section ("deploy" leads with "Choosing a deployment track").
+- A part's crumb is plain text when its first page is the next crumb, so two crumbs never lead to the same page.

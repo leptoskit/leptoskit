@@ -102,7 +102,8 @@
 		"SkribbleSketchLatin", "SkribbleArrowsLatin", "SkribbleFallback",
 		"SkribbleFallbackWide", system-ui, -apple-system, "Segoe UI", sans-serif;
 	--sk-mono:
-		"SkribbleMonoLatin", ui-monospace, "SFMono-Regular", Menlo, monospace;
+		"SkribbleMonoLatin", "SkribbleMonoFallback", "SkribbleMonoFallbackNarrow",
+		ui-monospace, "SFMono-Regular", Menlo, "Cascadia Mono", Consolas, monospace;
 	--paper: var(--sk-paper);
 	--ink: var(--sk-ink);
 	--quiet: var(--sk-quiet);
@@ -429,9 +430,11 @@ html {
 	text-decoration: underline wavy var(--ember) 2px;
 	text-underline-offset: 0.3em;
 }
-#nav-github:hover {
-	text-decoration-color: var(--link-hover);
-	text-decoration-thickness: 3px;
+@media (hover: hover) {
+	#nav-github:hover {
+		text-decoration-color: var(--link-hover);
+		text-decoration-thickness: 3px;
+	}
 }
 #header::after {
 	content: "";
@@ -489,8 +492,13 @@ html {
 	clip-path: inset(0 100% 0 0);
 	transition: clip-path 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
-#nav a:hover::after, #nav a:focus-visible::after, #nav a[aria-current]::after {
+#nav a:focus-visible::after, #nav a[aria-current]::after {
 	clip-path: inset(0 0 0 0);
+}
+@media (hover: hover) {
+	#nav a:hover::after {
+		clip-path: inset(0 0 0 0);
+	}
 }
 #nav-console, #nav-start {
 	grid-column: 4;
@@ -661,13 +669,17 @@ html {
 /* Every wavy link answers a pointer the same way, its underline growing
  * stronger: written once here, above the links' own rules in
  * specificity. */
-#site a:hover {
-	text-decoration-color: var(--link-hover);
-	text-decoration-thickness: 3px;
+@media (hover: hover) {
+	#site a:hover {
+		text-decoration-color: var(--link-hover);
+		text-decoration-thickness: 3px;
+	}
 }
-#hero-secondary:hover, #start-source:hover {
-	text-decoration-color: var(--link-hover);
-	text-decoration-thickness: 3px;
+@media (hover: hover) {
+	#hero-secondary:hover, #start-source:hover {
+		text-decoration-color: var(--link-hover);
+		text-decoration-thickness: 3px;
+	}
 }
 #hero-install {
 	/* It belongs with the buttons above it: a step closer than the copy's
@@ -787,9 +799,11 @@ html {
 		color-mix(in srgb, var(--quiet) 55%, transparent) 1.5px;
 	text-underline-offset: 0.3em;
 }
-#hero-status:hover,
-#hero-compare:hover {
-	color: var(--ink);
+@media (hover: hover) {
+	#hero-status:hover,
+	#hero-compare:hover {
+		color: var(--ink);
+	}
 }
 
 /* One tree in front, every screen fanned behind it. Only its cards take a
@@ -1447,7 +1461,8 @@ html {
 		color-mix(in oklch, var(--tint) var(--tint-amount, 24%), var(--sk-paper));
 }
 /* On the dark paper a strong tint turns warm hues to mud (coral turns
- * brown, so the Motion card takes pink there, and sun turns olive, so the
+ * brown, so the Motion card takes a coral pink there, a hue apart from
+ * the Agents card's pink beside it, and sun turns olive, so the
  * Sign-in card takes only a trace of it). A dark scene takes its hue at
  * 14% (warm ones less, --dark-tint), like the feature cards, plus a soft
  * glow behind the device and the hue in the dot grid, so the stage still
@@ -1471,7 +1486,11 @@ html {
 		);
 	}
 	:root:not([data-theme="light"]) #feature-motion {
-		background-color: color-mix(in oklch, var(--sk-pink) 16%, var(--paper));
+		background-color: color-mix(
+			in oklch,
+			color-mix(in oklch, var(--sk-coral) 50%, var(--sk-pink)) 15%,
+			var(--paper)
+		);
 	}
 	:root:not([data-theme="light"]) #feature-identity {
 		background-color: color-mix(in oklch, var(--amber) 9%, var(--paper));
@@ -1495,7 +1514,11 @@ html {
 	);
 }
 :root[data-theme="dark"] #feature-motion {
-	background-color: color-mix(in oklch, var(--sk-pink) 16%, var(--paper));
+	background-color: color-mix(
+		in oklch,
+		color-mix(in oklch, var(--sk-coral) 50%, var(--sk-pink)) 15%,
+		var(--paper)
+	);
 }
 :root[data-theme="dark"] #feature-identity {
 	background-color: color-mix(in oklch, var(--amber) 9%, var(--paper));
@@ -1686,9 +1709,9 @@ html {
 			grid-area: map;
 			justify-self: stretch;
 			width: auto;
-			/* It sits in the middle of the row left under the intro, so no
-			 * gap opens between them on a tall screen. */
-			align-self: center;
+			/* Its foot lines up with the scene panel's, so the two halves
+			 * close on one line. */
+			align-self: end;
 			/* It grows with the screen's height too, so its 17 or so lines
 			 * fit that row on a short laptop and fill it on a tall one.
 			 * Drawn mono breaks up below 12px, so that is its floor. */
@@ -2033,7 +2056,8 @@ html {
 	font: 0.85rem/1.5 var(--code);
 }
 #proof-note {
-	max-width: 36rem;
+	/* About 64 characters a line, as the docs' prose. */
+	max-width: 31rem;
 	color: var(--quiet);
 	font-size: 0.92rem;
 	line-height: 1.65;
@@ -2361,8 +2385,10 @@ a#cloud-note {
 #footer-links a {
 	padding: 0.4rem 0;
 }
-#footer-links a:hover {
-	color: var(--ember);
+@media (hover: hover) {
+	#footer-links a:hover {
+		color: var(--ember);
+	}
 }
 /* 44px rows for a finger. */
 @media (pointer: coarse) {
@@ -2495,10 +2521,10 @@ noscript {
 	#header {
 		top: calc(-1 * var(--header-top));
 		grid-template-columns: minmax(0, 1fr) auto;
-		/* Tab follows the rows as drawn: the brand and the buttons above,
-		 * then the links and "Get started", where the browser can (the
-		 * markup keeps the wide layout's order). */
-		reading-flow: grid-rows;
+		/* Tab keeps the wide layout's order, the markup's: the brand, the
+		 * links, the buttons and "Get started", down one column and then
+		 * the other. (reading-flow: grid-rows skipped controls in
+		 * Chromium.) */
 		grid-template-rows: var(--header-row) auto;
 		gap: var(--header-gap) 1rem;
 		min-height: 0;
@@ -2579,6 +2605,22 @@ noscript {
 		--nav-fade-end: 0px;
 	}
 }
+@keyframes nav-fade-narrow {
+	0% {
+		--nav-fade-start: 0px;
+		--nav-fade-end: 1.25rem;
+	}
+	6% {
+		--nav-fade-start: 1.25rem;
+	}
+	94% {
+		--nav-fade-end: 1.25rem;
+	}
+	100% {
+		--nav-fade-start: 1.25rem;
+		--nav-fade-end: 0px;
+	}
+}
 @supports (animation-timeline: scroll(self inline)) {
 	@media (max-width: 75rem) {
 		/* A row that doesn't scroll has no timeline, so no fade. */
@@ -2593,6 +2635,12 @@ noscript {
 			animation: nav-fade linear both;
 			animation-timeline: scroll(self inline);
 		}
+	}
+}
+/* A tablet held upright: closer links let all six fit the row. */
+@media (min-width: 700.02px) and (max-width: 56.24rem) {
+	#nav {
+		gap: 1rem;
 	}
 }
 /* On a short screen (a phone on its side, a laptop at 200% zoom) the
@@ -2690,7 +2738,9 @@ noscript {
 		grid-template-columns: minmax(0, 1fr);
 	}
 	#source-code {
-		font-size: 0.8rem;
+		/* 13.76px, the docs' own phone code size: the page's main
+		 * message is never its smallest text. */
+		font-size: 0.86rem;
 	}
 	#workflow-steps {
 		grid-template-columns: minmax(0, 1fr);
@@ -2785,6 +2835,12 @@ noscript {
  * brand, plain lettering, the theme and "Get started" fit inside the
  * gutters. */
 @media (max-width: 22.49rem) {
+	/* Closer links and a shorter fade, so part of the next link always
+	 * shows past the edge of the row. */
+	#nav {
+		gap: 1rem;
+		animation-name: nav-fade-narrow;
+	}
 	#brand-mark {
 		width: 1.9rem;
 		height: 1.9rem;
@@ -2818,14 +2874,14 @@ noscript {
  * sideways, each a little narrower than the screen so the next one shows at
  * the edge, with the platform names under the row to jump along it
  * (landing.mjs marks the one in view). The map stacks each widget under
- * its call, so its lettering keeps the 12px the drawn mono needs. */
+ * its call, so its lettering keeps the docs' phone code size. */
 @media (max-width: 700px) {
 	#widget-map {
 		grid-template-columns: minmax(0, 1fr);
 		width: 100%;
 		gap: 0 0.6rem;
 		padding-top: 1.6em;
-		font-size: 0.75rem;
+		font-size: 0.86rem;
 	}
 	#widget-map > div > [id$="-call"] {
 		grid-column: 1;
@@ -2887,6 +2943,12 @@ noscript {
 		#ticker-more {
 			margin-block: 0 -0.6rem;
 		}
+	}
+}
+/* Below 360px the longest call fits the map only at 12px. */
+@media (max-width: 22.49rem) {
+	#widget-map {
+		font-size: 0.75rem;
 	}
 }
 /* The map names the platform in view in the row (landing.mjs sets

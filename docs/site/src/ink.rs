@@ -53,6 +53,9 @@ pub fn files() -> Vec<(String, Vec<u8>)> {
 	for variant in 1..=4 {
 		for (name, width, height) in [
 			("box", 240.0, 120.0),
+			// A wide, short box for a field (the docs' search), whose wobble
+			// would flatten out if a box were squeezed to its height.
+			("field", 240.0, 48.0),
 			("card", 320.0, 200.0),
 			("circle", 120.0, 120.0),
 			("rule", 600.0, 12.0),

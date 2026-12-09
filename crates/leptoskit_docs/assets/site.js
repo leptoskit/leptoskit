@@ -675,8 +675,19 @@
 			login: ["Sign-in"],
 			"log in": ["Sign-in"],
 			auth: ["Sign-in"],
-			deploy: ["LeptosKit Cloud", "Deploying a server (self-hosted)"],
-			deployment: ["LeptosKit Cloud", "Deploying a server (self-hosted)"],
+			deploy: [
+				"LeptosKit Cloud#Choosing a deployment track",
+				"LeptosKit Cloud",
+				"Deploying a server (self-hosted)",
+			],
+			deployment: [
+				"LeptosKit Cloud#Choosing a deployment track",
+				"LeptosKit Cloud",
+				"Deploying a server (self-hosted)",
+			],
+			oauth: ["Sign in with other sites"],
+			oidc: ["Sign in with other sites"],
+			"social login": ["Sign in with other sites"],
 			"hot reload": ["Building and serving"],
 			"live reload": ["Building and serving"],
 			"hot reloading": ["Building and serving"],
@@ -925,9 +936,11 @@
 				const names = entry.terms || [];
 				const named = names.find((name) => name.toLowerCase() === query);
 				// A page that answers the question comes first, whatever its
-				// words.
-				const answer = !entry.heading && answers.indexOf(entry.page);
-				if (answer !== false && answer >= 0) {
+				// words; "Page#Heading" names a section that does.
+				const answer = answers.indexOf(
+					entry.heading ? `${entry.page}#${entry.heading}` : entry.page,
+				);
+				if (answer >= 0) {
 					scored.push({
 						entry,
 						named,
@@ -1071,6 +1084,25 @@
 		};
 
 		openButton.addEventListener("click", open);
+		// A missing page offers a search for the words of its address:
+		// "/docs/guide/23-sign-in.html" searches for "sign in".
+		for (
+			const button of document.querySelectorAll("[data-lk-search-missing]")
+		) {
+			button.hidden = false;
+			button.addEventListener("click", () => {
+				const words = decodeURIComponent(
+					location.pathname.split("/").filter(Boolean).pop() || "",
+				)
+					.replace(/\.html?$/, "")
+					.replace(/^\d+-/, "")
+					.replace(/[-_]+/g, " ")
+					.trim();
+				input.value = words === "404" ? "" : words;
+				open();
+				search();
+			});
+		}
 		input.addEventListener("input", search);
 		input.addEventListener("keydown", (event) => {
 			const options = results.querySelectorAll('a[role="option"]');

@@ -422,17 +422,18 @@ fn header(mode: Mode) -> Element {
 				.role(Role::Navigation)
 				.accessibility_label("Main navigation")
 				.id("nav")
-				// The docs come first, where the narrowest phone's row of
-				// links still shows them, in the tab order as on screen.
+				// The pages come first, where a phone's row of links shows
+				// them without a swipe, then the sections of this page,
+				// together; the row brings the current section into sight.
 				.child(link("nav-docs", "Docs", "/docs/"))
+				.child(link("nav-examples", "Examples", "/docs/examples.html"))
+				// Phones drop GitHub from the buttons above; it stays in
+				// reach beside the other pages instead.
+				.child(link("nav-repository", "GitHub ↗", REPOSITORY))
 				.child(link("nav-tree", "Platforms", "#tree"))
 				.child(link("nav-toolkit", "Live demo", "#toolkit"))
 				.child(link("nav-features", "Features", "#capabilities"))
-				.child(link("nav-cloud", "Deploy", "#cloud"))
-				.child(link("nav-examples", "Examples", "/docs/examples.html"))
-				// The narrowest phones drop GitHub from the buttons above;
-				// it stays in reach at the end of this row instead.
-				.child(link("nav-repository", "GitHub ↗", REPOSITORY)),
+				.child(link("nav-cloud", "Deploy", "#cloud")),
 		)
 		.child(
 			View()
@@ -884,7 +885,7 @@ fn studio() -> Element {
 			"studio-intro",
 			"02 / Live demo",
 			"Not a mock-up.\nThe real thing.",
-			"The card is the real thing: leptoskit’s web renderer running the code that comes with it. \
+			"This card is leptoskit’s web renderer running the code that comes with it. \
 			 Press its button and the count springs to its new value.",
 		))
 		.child(
@@ -920,8 +921,8 @@ fn studio() -> Element {
 						// the same screens rendered as real AppKit views.
 						.child(link(
 							"preview-native",
-							"See the same screens as AppKit views →",
-							"/docs/examples.html",
+							"See app screens drawn by AppKit →",
+							"/docs/examples.html#app-screens",
 						)),
 				)
 				.child(
@@ -958,24 +959,25 @@ fn studio() -> Element {
 
 /// Three figures from the benchmarks page, with the frameworks they were
 /// measured against and the row where leptoskit is behind, so the proof is
-/// a measurement rather than a claim.
+/// a measurement rather than a claim. A line breaks only after a dot,
+/// never before one.
 fn proof() -> Element {
 	let mut figures = View().role(Role::List).id("proof-figures");
 	for (index, (value, label, against)) in [
 		(
 			"108 ms",
 			"to put 1,000 cards on the screen.",
-			"React\u{a0}Native\u{a0}745\u{a0}ms · Lynx\u{a0}443\u{a0}ms · Flutter\u{a0}253\u{a0}ms",
+			"React\u{a0}Native\u{a0}745\u{a0}ms\u{a0}· Lynx\u{a0}443\u{a0}ms\u{a0}· Flutter\u{a0}253\u{a0}ms",
 		),
 		(
 			"5 ms/s",
 			"of stutter while 300 numbers change on every frame.",
-			"React\u{a0}Native\u{a0}478 · Lynx\u{a0}130 · Flutter\u{a0}579\u{a0}ms/s",
+			"React\u{a0}Native\u{a0}478\u{a0}· Lynx\u{a0}130\u{a0}· Flutter\u{a0}579\u{a0}ms/s",
 		),
 		(
 			"0 ms/s",
 			"of stutter in a native scroll while your code is busy.",
-			"React\u{a0}Native\u{a0}314 · Lynx\u{a0}579 · Flutter\u{a0}342\u{a0}ms/s",
+			"React\u{a0}Native\u{a0}314\u{a0}· Lynx\u{a0}579\u{a0}· Flutter\u{a0}342\u{a0}ms/s",
 		),
 	]
 	.into_iter()

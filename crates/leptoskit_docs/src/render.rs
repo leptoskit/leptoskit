@@ -640,12 +640,37 @@ impl<'d> Walker<'d, '_> {
 					.skip(1)
 					.all(|cell| cell.to_string().trim().chars().count() <= COMPACT_VALUE)
 			});
+		// A column of single short words (a maturity, yes or no, a version)
+		// takes only the width they need, leaving the rest to the columns of
+		// prose beside it.
+		let fit = (0..labels.len())
+			.map(|column| {
+				let short = |text: &str| {
+					let text = text.trim();
+					text.chars().count() <= FIT_VALUE && !text.contains(char::is_whitespace)
+				};
+				short(&labels[column])
+					&& rows.clone().skip(1).all(|row| {
+						row.children()
+							.and_then(|cells| cells.get(column))
+							.is_none_or(|cell| short(&cell.to_string()))
+					})
+			})
+			.collect::<Vec<_>>();
+		// A table of three or more columns stacks into cards on a phone, and
+		// a browser that drops a table's semantics with its display (WebKit
+		// has) would read the cards as loose text: explicit roles keep the
+		// rows, cells and headings a screen reader announces.
+		let roles = labels.len() >= 3;
 		self.in_table += 1;
-		let head = rows.next().map(|row| self.row(row, &table.align, None));
+		let head = rows
+			.next()
+			.map(|row| self.row(row, &table.align, None, &fit, roles));
 		let body = rows
-			.map(|row| self.row(row, &table.align, Some(&labels)))
+			.map(|row| self.row(row, &table.align, Some(&labels), &fit, roles))
 			.collect::<Vec<_>>();
 		self.in_table -= 1;
+		let role = |name: &'static str| roles.then_some(name);
 
 		// The outer box holds the frame still while the inner one scrolls a
 		// table wider than the column.
@@ -655,8 +680,17 @@ impl<'d> Walker<'d, '_> {
 			.child(
 				html::div().class("lk-table-scroll").child(
 					html::table()
-						.child(html::thead().child_opt(head))
-						.child(html::tbody().children(body)),
+						.attr_opt("role", role("table"))
+						.child(
+							html::thead()
+								.attr_opt("role", role("rowgroup"))
+								.child_opt(head),
+						)
+						.child(
+							html::tbody()
+								.attr_opt("role", role("rowgroup"))
+								.children(body),
+						),
 				),
 			)
 			.into()
@@ -664,7 +698,14 @@ impl<'d> Walker<'d, '_> {
 
 	/// Renders a table row: header cells when `labels` is `None`, otherwise
 	/// body cells labelled with their column headings.
-	fn row(&mut self, row: &'d Node, align: &[AlignKind], labels: Option<&[String]>) -> HtmlNode {
+	fn row(
+		&mut self,
+		row: &'d Node,
+		align: &[AlignKind],
+		labels: Option<&[String]>,
+		fit: &[bool],
+		roles: bool,
+	) -> HtmlNode {
 		let cells = row
 			.children()
 			.into_iter()
@@ -682,17 +723,25 @@ impl<'d> Walker<'d, '_> {
 				self.prose(BOUNDARY);
 
 				let element = match labels {
-					None => html::th(),
-					Some(labels) => html::td().attr_opt(
-						"data-label",
-						labels.get(column).filter(|label| !label.is_empty()),
-					),
+					None => html::th().attr_opt("role", roles.then_some("columnheader")),
+					Some(labels) => html::td()
+						.attr_opt("role", roles.then_some("cell"))
+						.attr_opt(
+							"data-label",
+							labels.get(column).filter(|label| !label.is_empty()),
+						),
 				};
-				element.attr_opt("style", style).child(children)
+				element
+					.attr_opt("style", style)
+					.bool_attr("data-fit", fit.get(column).copied().unwrap_or(false))
+					.child(children)
 			})
 			.collect::<Vec<_>>();
 
-		html::tr().children(cells).into()
+		html::tr()
+			.attr_opt("role", roles.then_some("row"))
+			.children(cells)
+			.into()
 	}
 
 	fn link(
@@ -908,6 +957,9 @@ impl<'d> Walker<'d, '_> {
 /// The longest value, in characters, that lets a table's phone cards set
 /// their values two to a line.
 const COMPACT_VALUE: usize = 24;
+
+/// The longest single word that lets a table column shrink to fit it.
+const FIT_VALUE: usize = 14;
 
 /// Where a list item or a table cell ends in a section's search text, so a
 /// result's snippet doesn't run two cells or two items into one sentence.

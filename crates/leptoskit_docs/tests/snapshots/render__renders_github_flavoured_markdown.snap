@@ -5,11 +5,11 @@ expression: "snapshot(include_str!(\"fixtures/render/gfm.md\"), &Components::new
 <h1 id="github-flavour">GitHub flavour<a href="#github-flavour" aria-hidden="true" tabindex="-1" class="lk-anchor">#</a></h1>
 <div class="lk-table" data-compact>
 <div class="lk-table-scroll">
-<table>
-<thead>
-<tr><th style="text-align: left;">Left</th><th style="text-align: center;">Centre</th><th style="text-align: right;">Right</th><th>None</th></tr></thead>
-<tbody>
-<tr><td data-label="Left" style="text-align: left;">a</td><td data-label="Centre" style="text-align: center;"><strong>b</strong></td><td data-label="Right" style="text-align: right;"><code>c</code></td><td data-label="None">d</td></tr></tbody>
+<table role="table">
+<thead role="rowgroup">
+<tr role="row"><th role="columnheader" style="text-align: left;" data-fit>Left</th><th role="columnheader" style="text-align: center;" data-fit>Centre</th><th role="columnheader" style="text-align: right;" data-fit>Right</th><th role="columnheader" data-fit>None</th></tr></thead>
+<tbody role="rowgroup">
+<tr role="row"><td role="cell" data-label="Left" style="text-align: left;" data-fit>a</td><td role="cell" data-label="Centre" style="text-align: center;" data-fit><strong>b</strong></td><td role="cell" data-label="Right" style="text-align: right;" data-fit><code>c</code></td><td role="cell" data-label="None" data-fit>d</td></tr></tbody>
 </table>
 </div>
 </div>

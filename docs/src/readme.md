@@ -7,7 +7,7 @@ leptoskit is a full-stack Rust toolkit. Build an app once, with its backend in t
 </Hero>
 
 <Cards>
-	<Card title="Build a shared screen" href="guide/07-shared-components.md">
+	<Card title="Building UI" href="guide/07-shared-components.md">
 		Compose screens with uppercase builder components, signals, and built-in Tailwind on every target.
 	</Card>
 	<Card title="Live components" href="components/readme.md">
@@ -19,16 +19,16 @@ leptoskit is a full-stack Rust toolkit. Build an app once, with its backend in t
 	<Card title="Sign-in and identity" href="guide/23-sign-in.md">
 		Passkeys, passwords, other sites' sign-in, organizations, and single sign-on, with the screens already built.
 	</Card>
-	<Card title="MCP and AI agents" href="guide/43-mcp.md">
+	<Card title="AI and agents" href="guide/43-mcp.md">
 		Expose a spec-compliant MCP server from your app, render generative UI, and drive live DevTools.
 	</Card>
-	<Card title="Ship it: Cloud or your own servers" href="overview.md#shipping-your-app">
+	<Card title="Shipping and production" href="guide/41-leptoskit-cloud.md#choosing-a-deployment-track">
 		Deploy to servers you own with `leptoskit infra`, or launch on LeptosKit Cloud; both read the same `leptoskit.toml`.
 	</Card>
-	<Card title="Pick your platforms" href="platforms/readme.md">
+	<Card title="Platforms" href="platforms/readme.md">
 		See what every target renders, how native hosts work, and where each platform stands today.
 	</Card>
-	<Card title="Look something up" href="reference/components.md">
+	<Card title="Reference" href="reference/components.md">
 		Every component's API, the crates, the configuration schema, and the RPC wire format.
 	</Card>
 </Cards>

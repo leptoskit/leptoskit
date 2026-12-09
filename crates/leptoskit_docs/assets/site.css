@@ -184,8 +184,10 @@ a {
 	transition: color 0.15s;
 }
 
-a:hover {
-	color: var(--lk-link-hover);
+@media (hover: hover) {
+	a:hover {
+		color: var(--lk-link-hover);
+	}
 }
 
 :focus-visible {
@@ -260,8 +262,10 @@ img {
 	text-decoration: none;
 }
 
-.lk-docs-home:hover {
-	color: var(--lk-heading);
+@media (hover: hover) {
+	.lk-docs-home:hover {
+		color: var(--lk-heading);
+	}
 }
 
 @media (max-width: 47.99rem) {
@@ -544,9 +548,11 @@ kbd {
 	transition: background 0.15s, color 0.15s;
 }
 
-.lk-sidebar a:hover {
-	background: var(--lk-surface);
-	color: var(--lk-heading);
+@media (hover: hover) {
+	.lk-sidebar a:hover {
+		background: var(--lk-surface);
+		color: var(--lk-heading);
+	}
 }
 
 .lk-sidebar a[aria-current="page"] {
@@ -653,8 +659,10 @@ button.lk-nav-part[aria-expanded="true"] svg {
 	padding-left: 1.6rem;
 }
 
-.lk-toc a:hover {
-	color: var(--lk-heading);
+@media (hover: hover) {
+	.lk-toc a:hover {
+		color: var(--lk-heading);
+	}
 }
 
 .lk-toc a[aria-current="true"] {
@@ -727,9 +735,13 @@ button.lk-nav-part[aria-expanded="true"] svg {
 	transition: opacity 0.15s;
 }
 
-:is(h1, h2, h3, h4, h5, h6):hover > .lk-anchor,
 .lk-anchor:focus-visible {
 	opacity: 1;
+}
+@media (hover: hover) {
+	:is(h1, h2, h3, h4, h5, h6):hover > .lk-anchor {
+		opacity: 1;
+	}
 }
 
 .lk-article p,
@@ -1043,8 +1055,10 @@ a > code {
 	border-bottom: 0;
 }
 
-.lk-table tbody tr:hover {
-	background: var(--lk-surface);
+@media (hover: hover) {
+	.lk-table tbody tr:hover {
+		background: var(--lk-surface);
+	}
 }
 
 /* On a phone a table of three or more columns would scroll sideways, so each
@@ -1336,8 +1350,10 @@ a.lk-card .lk-card-title::after {
 	cursor: pointer;
 }
 
-.lk-tab-button:hover {
-	color: var(--lk-heading);
+@media (hover: hover) {
+	.lk-tab-button:hover {
+		color: var(--lk-heading);
+	}
 }
 
 .lk-tab-button[aria-selected="true"] {
@@ -1425,8 +1441,10 @@ a.lk-card .lk-card-title::after {
 	color: var(--lk-muted);
 }
 
-.lk-site-footer ul a:hover {
-	color: var(--lk-link-hover);
+@media (hover: hover) {
+	.lk-site-footer ul a:hover {
+		color: var(--lk-link-hover);
+	}
 }
 
 /* 44px rows for a finger. */
@@ -1462,9 +1480,13 @@ a.lk-card .lk-card-title::after {
 	cursor: pointer;
 }
 
-.lk-copy-md:hover,
 .lk-copy-md[data-copied] {
 	color: var(--lk-link-hover);
+}
+@media (hover: hover) {
+	.lk-copy-md:hover {
+		color: var(--lk-link-hover);
+	}
 }
 
 .lk-page-head {
@@ -1527,9 +1549,11 @@ a.lk-card .lk-card-title::after {
 	text-decoration: none;
 }
 
-.lk-breadcrumb a:hover {
-	color: var(--lk-heading);
-	text-decoration: underline;
+@media (hover: hover) {
+	.lk-breadcrumb a:hover {
+		color: var(--lk-heading);
+		text-decoration: underline;
+	}
 }
 
 .lk-crumb-current {
@@ -1615,8 +1639,10 @@ a.lk-card .lk-card-title::after {
 	text-decoration: none;
 }
 
-.lk-toc-mobile a:hover {
-	color: var(--lk-heading);
+@media (hover: hover) {
+	.lk-toc-mobile a:hover {
+		color: var(--lk-heading);
+	}
 }
 
 .lk-pager {
@@ -1637,8 +1663,10 @@ a.lk-card .lk-card-title::after {
 	transition: border-color 0.2s, transform 0.25s var(--lk-ease);
 }
 
-.lk-pager a:hover {
-	border-color: var(--lk-ember-warm);
+@media (hover: hover) {
+	.lk-pager a:hover {
+		border-color: var(--lk-ember-warm);
+	}
 }
 
 .lk-pager-next {
