@@ -518,7 +518,7 @@ fn invite_field(
 		.aria_labelled_by(["invite-code-label"])
 		.aria_label("Invite code")
 		.value(state.code.clone())
-		.placeholder("lki_…")
+		.aria_required(true)
 		.class(style::MONO)
 		.autocomplete("off")
 		.read_only(state.redeeming)
@@ -553,11 +553,15 @@ fn invite_field(
 			EventOutcome::Unhandled
 		});
 
-	if state.problem.is_some() {
-		input = input
+	// Described by its problem, if there is one, then by what a code looks
+	// like, which stays under the field as it's typed in.
+	input = if state.problem.is_some() {
+		input
 			.aria_invalid(true)
-			.aria_described_by(["invite-code-error"]);
-	}
+			.aria_described_by(["invite-code-error", "invite-code-hint"])
+	} else {
+		input.aria_described_by(["invite-code-hint"])
+	};
 
 	View()
 		.class("flex-col gap-1.5 w-full")
@@ -572,6 +576,10 @@ fn invite_field(
 				.problem
 				.as_ref()
 				.map(|text| problem(text.clone()).id("invite-code-error")),
+		)
+		.child(
+			crate::components::prose("Your invite has it, starting `lki_`.", style::MUTED)
+				.id("invite-code-hint"),
 		)
 		.child(notice(state.plan_note.clone().unwrap_or_default()))
 }

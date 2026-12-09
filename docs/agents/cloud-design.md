@@ -55,7 +55,7 @@ A back is an index card, not a document: it's the size of the front and shows th
 1. **The topology as the whole console** ("the map is the menu": you navigate by pressing the drawing of your app). It's visual, but Railway's project canvas already owns it, it's a pan-and-zoom surface on a phone, and leptoskit has no pan gesture on the web or in the generated iOS and Android apps yet. The drawing stays as one card on the overview (§10), and pressing its nodes navigates; it isn't the navigation.
 2. **Budget-first scaling** (you set what you'll pay; the cloud picks the size and replicas). Appealing for hobbyists, but price-to-shape is many-to-one ($10 buys an always-on `s` or a sleeping `m` that autoscales), so the cloud would have to choose behaviour for you, which is the opposite of showing your workings. What survives: every size option shows its price under it, the price total updates as you press, and the spend cap is set in money (§11).
 3. **A split-flap departures board** for releases and targets. Familiar from status pages, low density, and its per-character animation wouldn't run in native apps (motion is web-only today). The sheet's stamps carry the same "landed / delayed / cancelled" information with more room for the reason.
-4. **The leptoskit mark assembling as deploy progress** (build is the first ember box, migrate the second, rollout lands the mint piece). On-brand, but the admin reserves the assembling mark as the product's one celebration (finishing the Learn tracks); spending it on every deploy cheapens both. The cloud's one celebration is the first `LIVE` stamp on your first release.
+4. **The leptoskit mark assembling as deploy progress** (build is the first coral box, migrate the second, rollout lands the mint piece). On-brand, but the admin reserves the assembling mark as the product's one celebration (finishing the Learn tracks); spending it on every deploy cheapens both. The cloud's one celebration is the first `LIVE` stamp on your first release.
 
 ### Where the cloud sits between the public site and the admin
 
@@ -250,25 +250,28 @@ State is always an icon and a word, never colour alone:
 
 ### Type
 
-Two faces, as the shared language sets them: `--cloud-font-sketch` (Skribble Noto Sketch) for everything read, and `--cloud-font-mono` (Skribble Mono Playful) for code, identifiers, figures, capitals labels and stamps. The console serves Latin subsets with `unicode-range` and loads the full faces for anything outside them; ✓, ✕, ! and the arrows are drawn icons, not characters. Each face has one weight and the document sets `font-synthesis: none`: hierarchy is size, ink and face, never bold. Body text wraps `pretty` and h1/h2 wrap `balance`; prose keeps a 560px measure. Code inside a sentence is a sunken chip (`CODE_CHIP`: `CODE` on `--cloud-sunken`, `px-1`, rounded), as the shared language sets inline code. leptoskit's text runs have no face of their own, so `components::prose` sets each word and each backticked chip as its own text; in a browser they are runs of one paragraph, a real space between them (`document_css`: the row is a block of size 0, so only the runs set its lines), so the sentence wraps, selects, translates and is read as running text, with no second copy for screen readers. A chip's sunken ground follows it onto each line it breaks across (`box-decoration-break: clone`), a long address breaks inside it (`overflow-wrap: anywhere`), and a stop or comma after a chip follows its last line. A sentence's last two words are joined by a no-break space, and a short last chip (16 characters or fewer) is held to the word before it, so no line holds one word alone; a long chip isn't, since it would push the word's line apart. The paragraph keeps the 560px measure. A figure with its words, such as "`$5.00` of usage included each month", is `components::amount_line`, and a fact with figures in it, such as "up to 1 instance", is `components::figured`: the figures in mono at the reading size (`FIGURE`, `FIGURE_QUIET`), unchipped, as Billing sets money and the Scale card sets "xs, 128 MiB"; both are runs of one paragraph as `prose` is, so "of" follows "$5.00" on its line. Under `prefers-contrast: more` both faces give way to the system's.
+Two faces, as the shared language sets them: `--cloud-font-sketch` (Skribble Noto Sketch) for everything read, and `--cloud-font-mono` (Skribble Mono Playful) for code, identifiers, figures, capitals labels and stamps. The console serves Latin subsets with `unicode-range` and loads the full faces for anything outside them; ✓, ✕, ! and the arrows are drawn icons, not characters. Each face has one weight and the document sets `font-synthesis: none`: hierarchy is size, ink and face, never bold. Body text wraps `pretty` and h1/h2 wrap `balance`; prose keeps a 560px measure. Code inside a sentence is a sunken chip (`CODE_CHIP`: `CODE` on `--cloud-sunken`, `px-1`, rounded), as the shared language sets inline code. leptoskit's text runs have no face of their own, so `components::prose` sets each word and each backticked chip as its own text; in a browser they are runs of one paragraph, a real space between them (`document_css`: the row is a block of size 0, so only the runs set its lines), so the sentence wraps, selects, translates and is read as running text, with no second copy for screen readers. A chip's sunken ground follows it onto each line it breaks across (`box-decoration-break: clone`), a long address breaks inside it (`overflow-wrap: anywhere`), and a stop or comma after a chip follows its last line. A sentence's last two words are joined by a no-break space, and a short last chip (16 characters or fewer) is held to the word before it, so no line holds one word alone; a long chip isn't, since it would push the word's line apart. The paragraph keeps the 560px measure. A figure with its words, such as "`$5.00` of usage included each month", is `components::amount_line`, and a fact with figures in it, such as "up to 1 instance", is `components::figured`: a fact's figures in mono at code's size (`FIGURE`, `FIGURE_QUIET`, 13px), unchipped, as the Scale card sets "xs, 128 MiB" and a facts row sets a project's path and region, so one facts row has one mono size; money stays at the reading size (`AMOUNT`). Both are runs of one paragraph as `prose` is, so "of" follows "$5.00" on its line. A chip of 20 characters or fewer, such as `--kind preview`, never breaks across lines (`chip-whole`). Under `prefers-contrast: more` both faces give way to the system's.
 
 | Role                         | Face   | Size | Constant                                                   |
 | ---------------------------- | ------ | ---- | ---------------------------------------------------------- |
-| First-run display            | sketch | 36px | `DISPLAY` (28px under `sm`)                                |
+| First-run display            | sketch | 36px | `DISPLAY` (32px under `sm`, still above `PAGE_TITLE`)      |
 | Page title                   | sketch | 30px | `PAGE_TITLE`                                               |
 | Card headline (a plan, a month) | sketch | 20px | `CARD_HEADLINE`, under a capitals label                 |
 | Card title                   | sketch | 18px | `CARD_TITLE`                                               |
 | Body, buttons, fields        | sketch | 15px | `BODY`, `SECONDARY` (ink-2, 560px), `MUTED` (ink-3), hints |
-| Step title (inside a card)   | sketch | 15px | `STEP_TITLE` in ink, after its number in a ring (`STEP_NUMBER`, mono 12px) |
+| Step title                   | sketch | 15px | `STEP_TITLE` in ink, after its number in a ring (`STEP_NUMBER`, mono 12px), one size wherever `GetStarted` is |
 | Labels, fine print           | sketch | 13px | `LABEL` (ink-2); what can't be undone sits under `GROUP_LABEL_DANGER` and a ✕ |
 | Capitals label               | mono   | 12px (13px on phones) | `GROUP_LABEL` (ink-3), `NOTE_LABEL` (ink-2): 0.08em tracking, leading 1.3; an eyebrow may carry a section's heading, as the project page's "Environments" h2 does |
 | Field label                  | sketch | 15px | `FIELD_LABEL` in ink, a step above the field's hint (`MUTED`, ink-3) |
 | Code, commands, identifiers  | mono   | 13px | `CODE`, `MONO` on fields that take a slug or a code        |
-| Figures among facts          | mono   | 15px | `FIGURE` (ink), `FIGURE_QUIET` (ink-2): sizes, counts      |
+| Figures among facts          | mono   | 13px | `FIGURE` (ink), `FIGURE_QUIET` (ink-2): sizes, counts, a path, a region |
+| Money                        | mono   | 15px | `AMOUNT` in a sentence or a receipt's column, `AMOUNT_TOTAL` (18px) for its total |
 | Stamp text                   | mono   | 13px (12px from `md`) | `STAMP_TEXT`: 0.08em tracking, leading 1      |
 | Margin note                  | sketch | 15px | `NOTE_TEXT`                                                |
 
 13px is the sketch face's floor and 12px the mono's. Capitals labels are written in sentence case in the source and set in capitals by CSS (`text-transform: uppercase` on `tracking-widest`, inputs excepted), so a screen reader says "Plan", not letters, with no label to keep in step. Stamps are images with a sentence label, their words hidden.
+
+**Not yet shared with the other surfaces** (each a known gap, to close with the shared language rather than apart from it): links and crumbs are straight lines where the language draws a squiggle and a wavy crumb line; code in blocks is 13px where the language sets 14.4px; the primary button's frame is a crisp 2px line where the language draws the rough `box-4` frame; there is no "Aa" plain-lettering switch, and the theme is kept under Cloud's own key rather than `lk-theme`; there are no metric-matched fallback faces; apostrophes and quotes are straight, and the mono face's `zero` feature is off; the Latin subsets are the console's own ranges, and a character outside them, such as × or µ, loads the full face.
 
 ### Space, radius, elevation, rules, focus
 
@@ -276,7 +279,7 @@ Two faces, as the shared language sets them: `--cloud-font-sketch` (Skribble Not
 - A row of facts (an address, a region, a date; a size and its instances) is a list, one fact per item, each led by a dot (`components::facts_row`, on project cards, the project page, environment cards and Your organisations). The row draws nothing past its own left edge and each item reaches a dot's width back past its start, so the dot before a line's first fact is never seen: at any width, no line starts or ends on a dot, and each fact is heard as its own item.
 - Controls in a row (the sign-in sheet's other ways in) are set apart by space (`gap-x-6`), not dots, so a wrapped row never starts or ends on one.
 - A pick-one choice (`CHOICE`) carries an empty ring (`CHOICE_RING`) where the chosen one's ✓ goes, so a row of choices reads as one radio group before anything is chosen, never as buttons, and choosing shifts nothing.
-- On a phone a crumb takes up to two lines (clamped) rather than an ellipsis, so the page above is named whole. On a screen under 34rem tall (a landscape phone, or a desktop zoomed far in) the page scrolls as a whole, its bars with it, so the frame doesn't take the screen.
+- On a phone a crumb is set at 16px and takes up to three lines rather than an ellipsis, the top bar growing to hold them, so the page above is named whole; its back arrow keeps to the first line. In a browser a crumb that leads up is underlined line by line with text decoration (1px, `control-line`), as links are; the drawn `CRUMB_LINE` is for platforms without it. On a screen under 34rem tall (a landscape phone, or a desktop zoomed far in) the page scrolls as a whole, its bars with it, so the frame doesn't take the screen.
 - A sheet (`DESK`, `SHEET`) keeps 12px of desk and 16px of padding on a phone, 20px from 640px and 32px from 768px, so a 320px screen still has a 262px measure.
 - Radius: cards `rounded-xl`, controls `rounded-lg`, pills `rounded-full`, sheets `rounded-[6px]`, stamps `rounded-[4px]`.
 - Elevation, without blurred shadows: page, then card (`surface` with a `line` edge), then **raised**: a hard offset block (`block`) behind the primary button and the sign-in sheet. A pressed raised button moves onto its block.
@@ -413,7 +416,7 @@ The operations here are `leptoskit_auth`'s client functions (`providers`, `sign_
 
 **Purpose**: get a developer in with one press, or back to the terminal that sent them.
 
-**As built (December 2026).** The sheet is "Sign in" in the first-run display size (`DISPLAY`), one sentence ("One account for your apps' servers, databases, domains and store publishing. New here? Signing in makes your account."), three ✓ lines of what the cloud does, then an Email field and **Email me a code** (the sun primary), **Use a passkey** as a link, and the providers the cloud has configured; fine print about the Terms and the Privacy notice closes it. There is no signature line and GitHub isn't the primary: email works everywhere, and the sketches below stay the direction for when providers are the common path. Its SSO step ("Acme signs you in with Okta.") runs before a code is sent.
+**As built (December 2026).** The sheet is "Sign in" in the first-run display size (`DISPLAY`), one sentence ("One account for your apps' servers, databases and domains. New here? Signing in makes your account."), three ✓ lines of what the cloud does, then an Email field and **Email me a code** (the sun primary), **Use a passkey** as a link, and the providers the cloud has configured; fine print about the Terms and the Privacy notice closes it. There is no signature line and GitHub isn't the primary: email works everywhere, and the sketches below stay the direction for when providers are the common path. Its SSO step ("Acme signs you in with Okta.") runs before a code is sent.
 
 The card is a sheet (§9 primitives: sheet paper, ruled lines, the offset block). The place you sign up is its signature line, so the product's one gesture is the first thing anyone does.
 
@@ -467,7 +470,7 @@ The same sheet. "Check your email." (hand). "We sent a code to ana@example.com."
 
 Sign-up creates the person's account and a personal organisation whose slug comes from the GitHub login or the email's local part (`ana`, then `ana-2` if taken). `/welcome` shows once, as a short sheet, and asks one question:
 
-**As built (December 2026).** The sheet is "Ship your first app" (`DISPLAY`), a greeting ("Hello, ana. Your projects live at `…/ana`.", or why the address is `…/personal` when the name is too short), **Change your username →**, the plan in its sunken well (`plan_terms`), then the two terminal steps (`GetStarted`: make an app, launch it) and **Go to your projects →**, one link at every width: before the steps on a phone, after them from 640px. There are no answer buttons and no "Look around first": the steps are the answer for someone with an app and someone without, and the projects page offers the empty project.
+**As built (December 2026).** The sheet is "Ship your first app" (`DISPLAY`), a greeting ("Hello, ana. Your projects live at `…/ana`.", or why the address is `…/personal` when the name is too short), **Change your username →**, the plan in its sunken well (`plan_terms`), then the two terminal steps (`GetStarted`: make an app, launch it), then the other way in, **Or start with an empty project →** (New project), and **Go to your projects →**, which a phone also shows before the steps, on its first screen. There are no answer buttons and no "Look around first": the steps are the answer for someone with an app and someone without, and the projects page offers the empty project.
 
 ```text
 ┌ sheet ───────────────────────────────────────────┐
@@ -516,7 +519,7 @@ People who arrived from `lk cloud login` skip `/welcome`: they go straight to `/
 - **Without a code** (`/device`): one field, "Enter the code your terminal shows", that accepts lower case and a missing dash, and **Continue**.
 - **Components**: sheet, `Text` for the code with `accessibility_label("W D J B, M J H T")`, `raised(Button)`, quiet deny, `Stamp`. Signed out, it redirects to `/sign-in?next=…` and comes back.
 - **Operations**: `leptoskit_idp::client::use_device_request` (the app, its scopes and the code) and `decide_device`; the scope list is the idp's `ScopeDescription`s, which the cloud registers in plain words.
-- **After approving**, an Approved stamp (good) lands on the sheet, then "Your terminal is signed in" and "Back in your terminal, carry on with the next command. Starting here? In your app's folder:", then what to run by folder: a new app launches (`lk cloud launch`, and where `--org` takes it); when the organisation has projects, a project made in the console is linked, then deployed (one `CommandBlock`, its slug in place of `<project>`), since launching would make a second project; a folder already linked deploys. **Go to your projects** ends the sheet. The console calls `lk cloud login` "signing in" everywhere (Get started's "sign in (once)", the project and environment pages' "sign in and link … once"), never "connecting".
+- **After approving**, an Approved stamp (good) lands on the sheet, then "Your terminal is signed in" and "Back in your terminal, carry on with the next command. Starting here? In the app's folder:", then what to run by folder: an app not on this cloud yet launches (`lk cloud launch`, and where `--org` takes it); when the organisation has projects, a project made in the console is linked, then deployed (one `CommandBlock`, its slug in place of `<project>`), since launching would make a second project; a folder already linked deploys. **Go to your projects** ends the sheet. The console calls `lk cloud login` "signing in" everywhere (Get started's "sign in once", the project and environment pages' "sign in and link … once"), never "connecting".
 - **Denied**: "Denied. Your terminal will say so. If you didn't start this, someone may have sent you the link; you don't need to do anything else."
 - **Expired or used**: "This code has expired. Run `lk cloud login` again for a new one." / "This code was already used."
 - **On a phone**: the CLI can print `verification_uri_complete` as a QR code in the terminal; scanning it opens this page in the cloud app (a universal link), where approving is one press.
@@ -669,7 +672,7 @@ Desktop, ≥ 1280px, with the right column open on the build log (content in 6 c
 │ │                                        Stop building v42    ││
 │ └────────────────────────────────────────────────────────────┘│
 └───────────────────────────────────────────────────────────────┘
-  ┃ is the ember margin rule. The stamp column is the right edge of each line.
+  ┃ is the coral margin rule. The stamp column is the right edge of each line.
   When live, a large LIVE stamp lands at the bottom right, over the signature block,
   with "14:06:40 · eu-central" under the word and the URL beneath the sheet.
 ```
@@ -833,7 +836,7 @@ A list of sheet strips, newest first:
 
 ```text
 ┌──────────────────────────────────────────────────────────────────────────────────────┐
-│▌v42  [production]  3f9c2e1 Add tags to notes          Ana Lima   ✓ ✓ ✓ ✓ • •   2h · 4m 30s │ ← serving: 2px ember bar, "Serving"
+│▌v42  [production]  3f9c2e1 Add tags to notes          Ana Lima   ✓ ✓ ✓ ✓ • •   2h · 4m 30s │ ← serving: 2px coral bar, "Serving"
 │ v41  [production]  rollback of v39                    token ci   ✓ – ✓ ✓        1d · 41s    │
 │ v40  [production]  8d21aa0 Upgrade sqlx               Ben Ode    ✕ – – –        1d · 2m    │
 │ v12  [staging]     8d21aa0 Upgrade sqlx               Ben Ode    ✓ ✓ ✓ ✓        1d · 4m    │
@@ -887,7 +890,7 @@ Projects                                         [ + New project ]          ┌�
 
 **Purpose**: answer "is it up, what's serving, what's it costing" without scrolling, and show the shape of the app.
 
-**As built (December 2026).** The project page is its name, its facts (`/{org}/{project}`, region, created), "Environments" (an eyebrow h2) over one card per environment, then a **From your terminal** card: "Link and deploy run in your app's folder; the rest work from any folder.", the first ship under "Start here" as one `CommandBlock` with one Copy (`lk cloud login`, `lk cloud link …`, `lk cloud deploy`, since they run once and in order, as everywhere a first ship is shown), and the other commands, each its own line and Copy, folded under "The other N commands" (the fold's name never changes). An environment's page has the same card; before anything has shipped its settings (variables, secrets, domains) come first and logs and earlier deployments after. A command's label is set in balanced lines, so a short one doesn't break early.
+**As built (December 2026).** The project page is its name, its facts (`/{org}/{project}`, region, created), "Environments" (an eyebrow h2) over one card per environment, then a **From your terminal** card: "Link and deploy run in the app's folder; the rest work from any folder.", the first ship pinned first ("Ship to production: sign in and link the app's folder once, then deploy from it"; "Start here" is the list's accessible name) as one `CommandBlock` with one Copy (`lk cloud login`, `lk cloud link …`, `lk cloud deploy`, since they run once and in order, as everywhere a first ship is shown), and the other commands, each its own line and Copy, folded under "The other N commands" (the fold's name never changes). An environment's page has the same card. Before anything has shipped it lists the settings the first ship starts with (variables, secrets, domains), then scale, and says they take effect at the first deployment: no logs or deployments to go back to yet. Once something has shipped, "Ship a new version from the app's folder, once it's linked" (`lk cloud deploy` alone) is pinned first, then logs, the settings, going back, and scale, and the card says "Deploy runs in the app's folder; the rest work from any folder." A command's label is set in balanced lines, so a short one doesn't break early.
 
 ```text
 Desktop (xl), 12 columns
@@ -1314,7 +1317,7 @@ Desktop: two columns; phones: "Only you" first, then "Your agent can"
 
 **Purpose**: have the publisher's wallet sign a Solana dApp Store release, which the store requires, without the cloud ever holding the wallet.
 
-This is the product's one cryptographic signature, and the design treats it as the moment the sheet metaphor was built for. The sheet already has a signature line; this adds a **seal**: a round ember stamp, the size of a coin, that only your wallet can press.
+This is the product's one cryptographic signature, and the design treats it as the moment the sheet metaphor was built for. The sheet already has a signature line; this adds a **seal**: a round coral stamp, the size of a coin, that only your wallet can press.
 
 ```text
 Desktop: the sheet centred, max-w-xl; phones: full width
@@ -1333,7 +1336,7 @@ Desktop: the sheet centred, max-w-xl; phones: full width
 │ Balance           0.42 SOL ✓ enough                               │
 │ ──────────────────────────────────────────────────────────────── │
 │                         ╭──────╮                                  │
-│                         │ SEAL │   ← Seal, unpressed: ember outline│
+│                         │ SEAL │   ← Seal, unpressed: coral outline│
 │                         ╰──────╯                                  │
 │ [ Sign with Phantom ]▌   [ Sign with Solflare ]                   │
 │ Sign on your phone instead  ▦ QR                                  │
@@ -1347,13 +1350,13 @@ Desktop: the sheet centred, max-w-xl; phones: full width
 - **From another device**: **Sign on your phone instead** shows a `QrCode` (with the URL as text and Copy) that opens this page in the cloud app.
 - Without a wallet anywhere: "No wallet found here. Install a Solana wallet with Wallet Standard support, or sign on your phone." Never a private-key field.
 
-**Signing**: pressing **Sign with Phantom** asks the API to prepare the first transaction now (`stores::signing_request` with fresh blockhashes, §20: prepared lazily, because a blockhash expires in about a minute), hands it to the wallet, and sends the result with `submit_signature`. The `Seal` shows "Signing 1 of 3"; each item ticks as its signature is accepted. When the third is in, the seal **presses**: the ember fills, `SEALED` with the time appears in `--cloud-on-ember`, and on phones a light haptic tap (`leptoskit_plugin_haptics`). The same seal then appears, small, on the release sheet's dApp Store line, and the store release moves to `IN REVIEW`: "Reviews take 1–2 days for an update and 3–4 for a new app."
+**Signing**: pressing **Sign with Phantom** asks the API to prepare the first transaction now (`stores::signing_request` with fresh blockhashes, §20: prepared lazily, because a blockhash expires in about a minute), hands it to the wallet, and sends the result with `submit_signature`. The `Seal` shows "Signing 1 of 3"; each item ticks as its signature is accepted. When the third is in, the seal **presses**: the coral fills, `SEALED` with the time appears in `--cloud-paper`, and on phones a light haptic tap (`leptoskit_plugin_haptics`). The same seal then appears, small, on the release sheet's dApp Store line, and the store release moves to `IN REVIEW`: "Reviews take 1–2 days for an update and 3–4 for a new app."
 
 **States and copy**:
 
 | State               | Seal               | Copy                                                                                                                                                 |
 | ------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| waiting             | ember outline      | (as above)                                                                                                                                           |
+| waiting             | coral outline      | (as above)                                                                                                                                           |
 | preparing           | outline, busy      | "Preparing the transaction…"                                                                                                                         |
 | signing { n of m }  | outline, `n` ticks | "Approve it in Phantom. Signing 1 of 3."                                                                                                             |
 | sent, unconfirmed   | outline, `UNKNOWN` | "Sent. Waiting for the network to confirm it (0:12). If it isn't confirmed in a minute, we check whether it landed before asking you to sign again." |
@@ -1410,7 +1413,7 @@ viewer     see everything except secret values
 
 **Purpose**: what you're paying, what it's for, and the cap, with nothing alarming unless it should be.
 
-**As built (December 2026).** "Billing", with "Plan and usage for {org}.", then two cards: **Plan** (its name and price, "`$5.00` of usage included each month", what happens when it's used up, and how to change plan: Stripe's checkout where the cloud takes payment; otherwise "This cloud doesn't take payment" and, for an operator, "Give it a plan in Operator →") and **Usage** ("December 2026 so far", each meter with its price as it's used). The receipt and the cap chart wait for spend data (`data::Spend`).
+**As built (December 2026).** "Billing", with "Plan and usage for {org}.", then two cards: **Plan** (its name and price, "`$5.00` of usage included each month", what happens when it's used up, and how to change plan: Stripe's checkout where the cloud takes payment; otherwise "This cloud doesn't take payment" and, for an operator, "Give it a plan in Operator →") and **Usage** ("December 2026 so far", each meter with its price as it's used). The receipt and the cap chart wait for spend data (`data::Spend`). Billing's two cards are the console's one summary pair: each opens with a capitals label ("Plan", "Usage") over a `CARD_HEADLINE` (20px: "Hobby, free", "December 2026 so far"), since each card is one figure-like answer under a name; every other card has a `CARD_TITLE` alone. Their lines keep one gap, so the two cards' lines sit level.
 
 ```text
 Desktop: the plan and cap (5 columns) beside the receipt (7)
@@ -1538,6 +1541,8 @@ Every screen above lists its own states. These are the rules they share, with th
 | A newer console         | the cloud apps update themselves over the air like any leptoskit app; the web reloads on navigation                     | "A newer version of the console is ready. It loads the next time you open the app."                                               |
 
 The rules: an error names what failed and what still works; a state that isn't a problem never uses a problem colour; nothing is ever shown as failed until the API says so.
+
+An empty state takes one of three shapes, by where it is: a first run (an organisation with no projects, Welcome) is a raised sheet with the `DISPLAY` heading, since it is the whole page and the start of everything; an empty part of a page that has other parts (App users and App orgs before the app has any) is a card with its icon tile and a card title, the size of the part it stands in for; a page that isn't there (not found) is the bare tile with the page title, and the way back. Forms say what a field needs in a hint under it that stays as it's typed in, never in a placeholder, and a field that must be filled is marked required for assistive technology (`aria-required`), the optional ones saying "(optional)" in their labels.
 
 ## 17. The public site: how it works, and pricing
 

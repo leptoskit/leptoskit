@@ -571,7 +571,7 @@ pub(crate) fn scale_row(
 			),
 			commands: Vec::new(),
 			link: Some((
-				"Plans →".to_owned(),
+				"Billing →".to_owned(),
 				format!("/{organization}/settings/billing"),
 			)),
 			danger: false,
@@ -581,8 +581,14 @@ pub(crate) fn scale_row(
 
 	let size = largest.min(Size::M);
 	let least = u32::from(!limits.require_sleep);
+	// Two sizes are named as two, not as a range.
+	let sizes = if largest == Size::S {
+		"the sizes are `xs` and `s`".to_owned()
+	} else {
+		format!("sizes run from `xs` to `{largest}`")
+	};
 	TerminalRow::new(
-		format!("Change {whose} scale: on {}, sizes run from `xs` to `{largest}`", plan.name),
+		format!("Change {whose} scale: on {}, {sizes}", plan.name),
 		vec![command(&format!(
 			"lk cloud env update {environment} --size {size} --min {least} --max {most}"
 		))],

@@ -418,8 +418,8 @@ pub fn view(console: &Console, state: &SignInSheet) -> Element {
 			.child(Heading(1, "Sign in").class(style::DISPLAY))
 			.child(
 				Text(
-					"One account for your apps' servers, databases, domains and store \
-					 publishing. New here? Signing in makes your account.",
+					"One account for your apps' servers, databases and domains. New here? \
+					 Signing in makes your account.",
 				)
 				.class(style::SECONDARY),
 			),
@@ -459,7 +459,7 @@ pub fn view(console: &Console, state: &SignInSheet) -> Element {
 			.accessibility_label("What you get")
 			.children(
 				[
-					"Ship an app from its folder with one command",
+					"Ship an app from its folder",
 					"Go back to any earlier deployment",
 					"Nothing charges you until you choose a paid plan",
 				]
@@ -695,7 +695,6 @@ fn email_row(console: &Console, state: &SignInSheet, disabled: bool, main: bool)
 		.submit_label(SubmitLabel::Send)
 		.focus_on(field_focus)
 		.value(flow.email.get())
-		.placeholder("you@example.com")
 		.autocomplete("email")
 		.keyboard(Keyboard::Email)
 		.capitalize(Capitalize::None)

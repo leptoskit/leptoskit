@@ -1557,8 +1557,8 @@ fn rows(lines: Vec<(String, String, String)>, name: &str) -> Element {
 						)
 						.child(
 							Text(amount)
-								.class(style::MONO)
-								.class("text-[15px] text-[var(--cloud-ink)] min-w-24 text-end"),
+								.class(style::AMOUNT)
+								.class("min-w-24 text-end"),
 						),
 				)
 				.children(
@@ -1579,8 +1579,8 @@ fn total(label: &str, amount: String) -> Element {
 				.child(Text(label).class(style::CARD_TITLE).class("flex-1"))
 				.child(
 					Text(amount)
-						.class(style::MONO)
-						.class("text-lg text-[var(--cloud-ink)] text-end min-w-24"),
+						.class(style::AMOUNT_TOTAL)
+						.class("text-end min-w-24"),
 				),
 		)
 }

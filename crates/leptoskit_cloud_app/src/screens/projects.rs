@@ -207,8 +207,8 @@ fn card(
 	let console = *console;
 	let front = vec![
 		Text(format!("/{}/{}", organization.slug, project.slug))
-			.class(style::CODE)
-			.class("text-[var(--cloud-ink-2)] min-w-0 shrink")
+			.class(style::FIGURE_QUIET)
+			.class("min-w-0 shrink")
 			.test_id("address"),
 		super::project::region_line(&project.region, &project.created_at),
 	];

@@ -476,10 +476,16 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 						))
 				});
 				trail
+					// Account has no page above it, so a phone's bar names it
+					// rather than standing empty.
 					.child(
 						Text(page)
 							.class(style::CARD_TITLE)
-							.class("truncate hidden sm:flex")
+							.class(if up.is_some() {
+								"truncate hidden sm:flex"
+							} else {
+								"truncate flex"
+							})
 							.aria_hidden(true),
 					)
 					.children(up)
@@ -588,13 +594,16 @@ fn rail(console: &Console, chrome: &Chrome) -> Element {
 		)
 	});
 
+	// The landmark says whose it is, so the name over it isn't a bare word
+	// to a screen reader.
 	View()
 		.class(style::RAIL)
 		.role(Role::Navigation)
-		.accessibility_label("Console")
+		.accessibility_label(format!("Console: {}", organization.name))
 		.child(
 			View()
 				.class("flex-row items-center gap-2 px-3 min-h-11")
+				.aria_hidden(true)
 				.child(
 					Text(organization.name.clone())
 						.class(style::CARD_TITLE)
@@ -956,8 +965,9 @@ fn tab(label: &str, name: &str, path: &str, href: &str, current: Option<Current>
 fn crumb_words(words: Element, current: bool, up: bool) -> Element {
 	let words = View()
 		.class("min-w-0 shrink flex-col gap-0.5")
-		// On a phone a long name takes two lines rather than an ellipsis,
-		// so the page above is named whole (`style::document_css`).
+		// On a phone a long name takes up to three lines rather than an
+		// ellipsis, so the page above is named whole; in a browser it's
+		// underlined line by line, as links are (`style::document_css`).
 		.child(words.test_id("crumb-text"))
 		.children((!current).then(|| View().class(style::CRUMB_LINE).test_id("crumb-line").aria_hidden(true)));
 
@@ -967,11 +977,12 @@ fn crumb_words(words: Element, current: bool, up: bool) -> Element {
 
 	// A phone shows one crumb, the page above: its back arrow says it's
 	// the way up, not the page's title.
+	// The arrow keeps to the first line when a long name takes more.
 	View()
-		.class("min-w-0 shrink flex-row items-center gap-1")
+		.class("min-w-0 shrink flex-row items-start gap-1")
 		.child(
 			View()
-				.class("flex sm:hidden shrink-0 text-[var(--cloud-ink-2)]")
+				.class("flex sm:hidden shrink-0 mt-[5px] text-[var(--cloud-ink-2)]")
 				.aria_hidden(true)
 				.child(crate::components::glyph(crate::components::ICON_BACK)),
 		)

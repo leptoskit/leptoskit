@@ -470,10 +470,13 @@ fn glue_last(text: &str) -> String {
 /// One [`prose`] chip, and the stop or comma after it, with no break
 /// between them.
 fn chip(code: &str, glued: Option<&str>, class: &'static str) -> Element {
+	// A short chip, such as `--kind preview`, never breaks across lines:
+	// only a long one, such as an address, may.
+	let whole = code.chars().count() <= 20;
 	let chip = Text(code.to_owned())
 		.class(style::CODE_CHIP)
 		.class("max-w-full min-w-0 shrink")
-		.test_id("chip");
+		.test_id(if whole { "chip-whole" } else { "chip" });
 	match glued {
 		None => chip,
 		Some(glued) => View()
@@ -543,9 +546,7 @@ pub(crate) fn amount_line(amount: &str, words: &str) -> Element {
 		.class("flex-row flex-wrap gap-x-1.5")
 		.test_id("prose")
 		.child(
-			Text(amount.to_owned())
-				.class(style::MONO)
-				.class("text-[15px] text-[var(--cloud-ink)]"),
+			Text(amount.to_owned()).class(style::AMOUNT),
 		)
 		.child(Text(" ").class(style::SECONDARY))
 		.child(Text(format!("{words}.")).class(style::SECONDARY).class("min-w-0 shrink"))
@@ -770,6 +771,12 @@ fn field_with(
 
 	if error.is_some() {
 		input = input.aria_invalid(true);
+	}
+
+	// Every field the console asks for is needed unless its label says
+	// "(optional)", so a screen reader says which before anything is sent.
+	if !label.ends_with("(optional)") {
+		input = input.aria_required(true);
 	}
 
 	if !described.is_empty() {

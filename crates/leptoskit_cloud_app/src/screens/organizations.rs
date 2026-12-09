@@ -200,14 +200,6 @@ fn row(console: &Console, organization: &OrganizationSummary) -> Element {
 			&& crate::console::remembered(&me, console.last_organization())
 				.is_some_and(|remembered| remembered.slug == organization.slug)
 	});
-	// Each fact as it's seen, with what it is said before it to a screen
-	// reader only, so the role and the plan aren't bare words.
-	let named = |name: &str, value: String| {
-		View()
-			.class("flex-row")
-			.child(Text(format!("{name}: ")).test_id("said"))
-			.child(Text(value).class(style::SECONDARY))
-	};
 	let mut facts = Vec::new();
 	if current {
 		facts.push(
@@ -217,8 +209,10 @@ fn row(console: &Console, organization: &OrganizationSummary) -> Element {
 				.child(Text("Current").class(style::FIELD_LABEL)),
 		);
 	}
-	facts.push(named("Your role", role_name(organization.role).to_owned()));
-	facts.push(named("Plan", plan_name(&organization.plan)));
+	// Each fact says what it is in its own words, seen and heard alike:
+	// a role's name is one, and the plan is named a plan.
+	facts.push(Text(role_name(organization.role).to_owned()).class(style::SECONDARY));
+	facts.push(Text(format!("{} plan", plan_name(&organization.plan))).class(style::SECONDARY));
 	if organization.personal {
 		facts.push(Text("Personal").class(style::SECONDARY));
 	}
@@ -235,8 +229,10 @@ fn row(console: &Console, organization: &OrganizationSummary) -> Element {
 					Pressable(format!("{}: projects", organization.name))
 						.href(href)
 						.class("-my-2 min-h-11 flex-col justify-center gap-px cursor-pointer active:opacity-70")
+						// A heading, as a project card's name is, so heading
+						// navigation finds each organisation.
 						.child(
-							Text(organization.name.clone())
+							Heading(2, organization.name.clone())
 								.class(style::CARD_TITLE)
 								.test_id("link-words"),
 						)

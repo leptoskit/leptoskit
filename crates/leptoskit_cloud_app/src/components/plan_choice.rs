@@ -10,7 +10,7 @@ use leptoskit::native::Tristate;
 use leptoskit::native::SubmitLabel;
 use leptoskit::prelude::*;
 
-use super::field_focused;
+use super::field_focused_hinted;
 use super::problem_described;
 use super::focus_ring;
 use crate::console::Console;
@@ -179,6 +179,8 @@ impl PlanChoice {
 			})
 			.role(Role::RadioGroup)
 			.accessibility_label(self.label.clone())
+			// Without a usual plan to fall back on, a plan must be chosen.
+			.aria_required(self.none.is_none())
 			.on_key(move |key| {
 				if let Some(cancel) = &escape
 					&& key.is("Escape", false, false, false)
@@ -226,7 +228,6 @@ impl PlanChoice {
 				})
 				.value(self.days.clone())
 				.keyboard(Keyboard::Number)
-				.placeholder("Until it's taken away")
 				.autocomplete("off")
 				.read_only(!self.enabled)
 				.on_change(move |text: &str| type_days(text))
@@ -262,11 +263,14 @@ impl PlanChoice {
 			};
 
 			chooser = chooser.child(
-				field_focused(
+				field_focused_hinted(
 					&format!("{}-days", self.id),
 					&self.days_label,
 					input,
 					self.days_problem.as_deref(),
+					// What an empty field means stays said as it's typed in,
+					// as the invite's expiry says it.
+					Text("Left empty, it lasts until it's taken away.").class(style::MUTED),
 				)
 				.class("max-w-[240px]"),
 			);

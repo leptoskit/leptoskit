@@ -24,7 +24,7 @@ use crate::components::Stamp;
 use crate::components::StampSize;
 use crate::components::Tone;
 use crate::components::block_button;
-use crate::components::field_focused;
+use crate::components::field_focused_hinted;
 use crate::components::focus_ring;
 use crate::components::link;
 use crate::components::margin_note;
@@ -311,7 +311,6 @@ fn enter(console: &Console, navigation: &Navigation, problem_text: Option<&str>)
 	let input = TextInput()
 		.submit_label(SubmitLabel::Go)
 		.value(flow.typed.get())
-		.placeholder("XXXX-XXXX")
 		.class(style::MONO)
 		.autocomplete("off")
 		.capitalize(leptoskit::native::Capitalize::Characters)
@@ -356,11 +355,14 @@ fn enter(console: &Console, navigation: &Navigation, problem_text: Option<&str>)
 				}
 				.build(console.copied),
 			),
-		field_focused(
+		field_focused_hinted(
 			"device-code-input",
 			"Code from your terminal",
 			input,
 			problem_text,
+			// What a code looks like stays said as it's typed in, rather
+			// than a placeholder's example that goes.
+			crate::components::prose("Eight letters, such as `WDJB-MJHT`; the dash can be left out.", style::MUTED),
 		),
 		focus_ring(
 			console.focus,
@@ -517,13 +519,13 @@ fn approved(console: &Console, organization: Option<&str>, has_projects: bool) -
 			.child(
 				Text(
 					"Back in your terminal, carry on with the next command. Starting here? In \
-					 your app's folder:",
+					 the app's folder:",
 				)
 				.class(style::BODY),
 			),
 		View()
 			.class("flex-col gap-2")
-			.child(Text("For a new app, launch it").class(style::LABEL))
+			.child(Text("For an app not on this cloud yet, launch it").class(style::LABEL))
 			.child(
 				CommandLine {
 					command: crate::commands::launch(&host, None),
@@ -546,8 +548,14 @@ fn approved(console: &Console, organization: Option<&str>, has_projects: bool) -
 				.class("flex-col gap-2")
 				.child(
 					crate::components::prose(
-						"For a project made here, link the folder to it, then deploy: its slug \
-						 goes in place of `<project>`",
+						if organization.is_some() {
+							"For a project made here, link the folder to it, then deploy: its \
+							 slug goes in place of `<project>`"
+						} else {
+							"For a project made here, link the folder to it, then deploy: its \
+							 slug goes in place of `<project>`, and its organisation's in place \
+							 of `<organisation>`"
+						},
 						style::LABEL,
 					),
 				)

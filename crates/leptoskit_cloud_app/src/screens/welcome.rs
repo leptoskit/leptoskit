@@ -156,9 +156,7 @@ pub fn view(console: &Console, state: &WelcomeSheet) -> Element {
 		// includes read as two things.
 		crate::components::plan_terms(&state.plan),
 		// On a phone the steps are long: the way to the projects comes
-		// before them, on the first screen; from 640px it ends the sheet.
-		// One link either way, as the shared language pairs the first-run
-		// steps with a link on.
+		// before them too, on the first screen.
 		View()
 			.class("flex-row sm:hidden")
 			.child(crate::components::link("Go to your projects →", format!("/{org}"))),
@@ -172,10 +170,14 @@ pub fn view(console: &Console, state: &WelcomeSheet) -> Element {
 			explain_launch: true,
 		}
 		.build(console.copied),
-		// Launched projects appear there; so does the way to make one
-		// without the terminal.
+		// The other way in, without the terminal, and the way on, at every
+		// width: someone who has just copied the steps needn't scroll back.
 		View()
-			.class("hidden sm:flex flex-row")
+			.class("flex-col")
+			.child(crate::components::link(
+				"Or start with an empty project →",
+				format!("/{org}/new"),
+			))
 			.child(crate::components::link("Go to your projects →", format!("/{org}"))),
 	])
 	.test_id("welcome")

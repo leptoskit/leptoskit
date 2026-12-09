@@ -275,17 +275,16 @@ pub fn document_css() -> String {
 		 2.5px dashed var(--cloud-focus);outline-offset:3px}}[data-testid=rail-filter]:focus-within{{outline:2.5px \
 		 dashed var(--cloud-focus);outline-offset:3px;clip-path:none!important}}[data-testid=rail-filter] \
 		 :focus-visible{{outline:none}}:is([data-testid=command-line],[data-testid=command-block],[data-testid=\
-		 underside-command]):has(:focus-visible){{clip-path:none!important}}[aria-label=Console] \
+		 underside-command]):has(:focus-visible){{clip-path:none!important}}[aria-label^=Console] \
 		 :focus-visible{{outline-offset:1px}}@media (max-width:767px){{\
-		 :is([data-testid=top-bar],[data-testid=tab-bar]) :focus-visible{{outline-offset:-4px}}[data-testid=crumb-text]{{white-space:normal!important;text-overflow:clip!important;display:-webkit-box!important;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.15!important;overflow-wrap:anywhere}}}}@supports \
+		 :is([data-testid=top-bar],[data-testid=tab-bar]) :focus-visible{{outline-offset:-4px}}[data-testid=top-bar]{{height:auto!important;min-height:3rem}}[data-testid=crumb-text]{{font-size:16px!important;white-space:normal!important;text-overflow:clip!important;display:-webkit-box!important;-webkit-line-clamp:3;-webkit-box-orient:vertical;line-height:1.2!important;overflow-wrap:anywhere;margin-block:4px}}}}[data-testid=crumb-line]{{display:none!important}}[data-testid=crumb-text]:has(+[data-testid=crumb-line]){{text-decoration-line:underline;text-decoration-thickness:1px;text-decoration-color:var(--cloud-control-line);text-underline-offset:.22em}}@supports \
 		 (height:100dvh){{.h-screen{{height:100dvh!important}}.min-h-screen{{min-height:100dvh!\
 		 important}}}}@media (max-height:34rem){{[data-testid=console].h-screen{{height:auto!important;min-height:100dvh}}[data-testid=page-scroll]{{overflow:visible!important;flex:none!important}}}}::placeholder{{color:var(--cloud-ink-3);opacity:1}}@media \
 		 (forced-colors:active){{:focus-visible{{outline-color:Highlight}}[aria-current]:not(\
 		 [aria-current=false]):not(:focus-visible){{outline:2px solid CanvasText;outline-offset:-2px}}[class~=rounded-full]\
 		 [class~=\"h-0.5\"],[class~=rounded-full][class~=\"h-[3px]\"]{{forced-color-adjust:\
 		 none;background:CanvasText!important}}[class~=rounded-full][class~=\"h-0.5\"][class~=\
-		 \"bg-[var(--cloud-coral)]\"]{{background:LinkText!important}}[data-testid=crumb-line]{{forced-color-adjust:\
-		 none;background:LinkText!important}}[class~=\
+		 \"bg-[var(--cloud-coral)]\"]{{background:LinkText!important}}[data-testid=crumb-text]:has(+[data-testid=crumb-line]){{text-decoration-color:LinkText!important}}[class~=\
 		 border-transparent]{{border-color:Canvas!important}}button[disabled]:not([aria-busy=\
 		 true]),button[disabled]:not([aria-busy=true]) span{{color:GrayText!important;\
 		 border-color:GrayText!important}}}}{DISABLED}{UNDERSIDE_FOCUS}{SKIP}{LINKS}{DROP_IN}{WRAP}{CHOSEN}",
@@ -370,10 +369,10 @@ const SKIP: &str = "[data-testid=skip-to-page]{position:absolute!important;left:
                     [data-testid=copied-note],[data-testid=refresh-note],[data-testid=said]{position:absolute!important;width:1px!important;\
                     height:1px!important;overflow:hidden!important;clip-path:inset(50%);\
                     white-space:nowrap}[data-testid=prose]{display:block!important;font-size:0}[data-testid=prose] *{d\
-                    isplay:inline!important}[data-testid=led]{white-space:nowrap}[data-testid=chip]{\
+                    isplay:inline!important}[data-testid=led]{white-space:nowrap}[data-testid^=chip]{\
                     -webkit-box-decoration-break:clone;box-decoration-break:clone;clip-path:none!imp\
                     ortant;border-radius:4px}\
-                    [data-testid=chip],[data-testid=address]{overflow-wrap:anywhere}:is([data-testid=command-words],[data-testi\
+                    [data-testid=chip],[data-testid=address]{overflow-wrap:anywhere}[data-testid=chip-whole]{white-space:nowrap!important}:is([data-testid=command-words],[data-testi\
                     d=code-pieces]){display:block!important}:is([data-testid=command-words],[data-test\
                     id=code-pieces])>*{display:inline-block!important;max-width:100%;overflow-wrap:any\
                     where;vertical-align:baseline}[data-testid=command-words]>:nth-child(even){display:\
@@ -506,13 +505,20 @@ pub const HERO_NUMBER: &str =
 pub const CODE: &str =
 	"font-[var(--cloud-font-mono)] text-[13px] leading-relaxed text-[var(--cloud-ink)]";
 /// A machine figure among facts, such as a size or a count: the mono face
-/// at the reading size, so "xs, 128 MiB" and "up to 1" read as one kind
-/// of value wherever they're shown.
+/// at code's size, so "xs, 128 MiB", "up to 1", a path and a region read
+/// as one kind of value, one size, wherever they're shown.
 pub const FIGURE: &str =
-	"font-[var(--cloud-font-mono)] text-[15px] leading-normal text-[var(--cloud-ink)]";
+	"font-[var(--cloud-font-mono)] text-[13px] leading-normal text-[var(--cloud-ink)]";
 /// [`FIGURE`] among secondary words, in their quieter ink.
 pub const FIGURE_QUIET: &str =
-	"font-[var(--cloud-font-mono)] text-[15px] leading-normal text-[var(--cloud-ink-2)]";
+	"font-[var(--cloud-font-mono)] text-[13px] leading-normal text-[var(--cloud-ink-2)]";
+/// An amount of money in a sentence or a receipt's column: the mono face
+/// at the reading size, its figures lined up.
+pub const AMOUNT: &str =
+	"font-[var(--cloud-font-mono)] text-[15px] tabular-nums text-[var(--cloud-ink)]";
+/// A receipt's total, a size up from [`AMOUNT`].
+pub const AMOUNT_TOTAL: &str =
+	"font-[var(--cloud-font-mono)] text-lg tabular-nums text-[var(--cloud-ink)]";
 /// Code inside a sentence: [`CODE`] on the sunken chip, as the shared
 /// language sets inline code, so the change of face reads as meant.
 pub const CODE_CHIP: &str = "font-[var(--cloud-font-mono)] text-[13px] leading-relaxed \
@@ -757,7 +763,7 @@ pub const FOCUS_RING_OFF: &str = "";
 /// The smallest a pressable gets.
 pub const TARGET: &str = "min-h-11 min-w-11 items-center justify-center";
 /// First-run display: the sketch face, large.
-pub const DISPLAY: &str = "text-[28px] sm:text-[36px] leading-[1.15] text-[var(--cloud-ink)]";
+pub const DISPLAY: &str = "text-[32px] sm:text-[36px] leading-[1.15] text-[var(--cloud-ink)]";
 /// A plain text link, drawn with [`LINK_LINE`] under it: ink words that
 /// turn coral under the pointer, as on the website and in the docs.
 pub const LINK: &str = "text-[15px] text-[var(--cloud-ink)] hover:text-[var(--cloud-coral-text)]";

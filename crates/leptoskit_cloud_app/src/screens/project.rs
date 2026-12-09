@@ -171,8 +171,8 @@ pub fn view(console: &Console, _navigation: &Navigation, page: &ProjectPage) -> 
 							.child(facts_row(
 								std::iter::once(
 									Text(format!("/{}/{}", organization.slug, project.slug))
-										.class(style::CODE)
-										.class("text-[var(--cloud-ink-2)] min-w-0 shrink")
+										.class(style::FIGURE_QUIET)
+										.class("min-w-0 shrink")
 										.test_id("address"),
 								)
 								.chain(region_facts(&project.region, &project.created_at))
@@ -180,7 +180,7 @@ pub fn view(console: &Console, _navigation: &Navigation, page: &ProjectPage) -> 
 							)),
 					),
 				View()
-					.class("flex-col gap-4 pt-2")
+					.class("flex-col gap-3 pt-2")
 					// The section's heading, set as an eyebrow: the cards'
 					// titles are a level under it.
 					.child(Heading(2, "Environments").class(style::GROUP_LABEL))
@@ -257,7 +257,7 @@ fn from_your_terminal(
 	super::terminal_card(
 		console,
 		"project-terminal",
-		"Link and deploy run in your app's folder; the rest work from any folder.",
+		"Link and deploy run in the app's folder; the rest work from any folder.",
 		rows,
 	)
 }
@@ -342,11 +342,7 @@ pub(crate) fn region_facts(region: &str, created_at: &leptoskit::db::Timestamp) 
 		View()
 			.class("flex-row items-end gap-x-1.5")
 			.child(Text("Region").class(style::MUTED))
-			.child(
-				Text(region.to_owned())
-					.class(style::CODE)
-					.class("text-[var(--cloud-ink-3)]"),
-			),
+			.child(Text(region.to_owned()).class(style::FIGURE_QUIET)),
 		Text(format!("Created {}", date(created_at))).class(style::MUTED),
 	]
 }

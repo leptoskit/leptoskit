@@ -381,7 +381,7 @@ fn empty_form(
 		.child(
 			Text(
 				"Make the project now, and ship to it later: its page shows the commands to \
-				 run in your app's folder.",
+				 run in the app's folder.",
 			)
 			.class(style::SECONDARY),
 		)

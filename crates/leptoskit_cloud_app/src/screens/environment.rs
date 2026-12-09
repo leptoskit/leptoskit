@@ -114,7 +114,7 @@ impl EnvironmentFrame {
 				else {
 					return Self::NotFound(Missing {
 						sentence: format!("{} has no environment {env}.", detail.project.name),
-						label: format!("{} overview →", detail.project.name),
+						label: format!("Go to {} →", detail.project.name),
 						href: format!("/{org}/{project}"),
 					});
 				};
@@ -456,26 +456,21 @@ fn in_the_terminal(console: &Console, environment: &EnvironmentSummary, shipped:
 		.unwrap_or_default()
 		.to_owned();
 	let mut rows = Vec::new();
-	// Before anything has shipped, "Now running" shows how to deploy.
+	// Before anything has shipped, "Now running" shows how to sign in, link
+	// and deploy, and there are no logs or deployments to go back to yet:
+	// the list is the settings the first ship will start with.
 	if shipped {
-		rows.push(TerminalRow::new(
-			"Ship a new version from the app's folder",
-			deploy_commands(&console, environment),
-		));
+		let environment = super::named(environment)
+			.map_or_else(String::new, |name| format!(" --environment {name}"));
+		rows.push(
+			TerminalRow::new(
+				"Ship a new version from the app's folder, once it's linked",
+				vec![format!("lk cloud deploy{environment}")],
+			)
+			.pinned(),
+		);
+		rows.push(TerminalRow::new("Follow its logs", vec![here("lk cloud logs --follow")]));
 	}
-	let logs = TerminalRow::new("Follow its logs", vec![here("lk cloud logs --follow")]);
-	let back = TerminalRow::new(
-		"Go back to an earlier deployment: find its number, then roll back",
-		vec![here("lk cloud deployments"), here("lk cloud rollback <number>")],
-	);
-	// Before the first ship, the settings it will start with come first;
-	// logs and earlier deployments follow, for once there are some.
-	let (before, after) = if shipped {
-		(vec![logs], vec![back])
-	} else {
-		(Vec::new(), vec![logs, back])
-	};
-	rows.extend(before);
 	rows.extend([
 		TerminalRow::new("Set a variable", vec![here("lk cloud var set <NAME> <value>")]),
 		TerminalRow::new(
@@ -490,7 +485,12 @@ fn in_the_terminal(console: &Console, environment: &EnvironmentSummary, shipped:
 			],
 		),
 	]);
-	rows.extend(after);
+	if shipped {
+		rows.push(TerminalRow::new(
+			"Go back to an earlier deployment: find its number, then roll back",
+			vec![here("lk cloud deployments"), here("lk cloud rollback <number>")],
+		));
+	}
 	rows.push(super::scale_row(&console, &organization, &environment.name, "its", |command| {
 		super::command_here(&console, None, command)
 	}));
@@ -515,8 +515,13 @@ fn in_the_terminal(console: &Console, environment: &EnvironmentSummary, shipped:
 	super::terminal_card(
 		&console,
 		"environment-terminal",
-		"These work from any folder. Variables, secrets and domains take effect at the next \
-		 deployment.",
+		if shipped {
+			"Deploy runs in the app's folder; the rest work from any folder. Variables, secrets \
+			 and domains take effect at the next deployment."
+		} else {
+			"These work from any folder. Variables, secrets and domains take effect at the first \
+			 deployment."
+		},
 		rows,
 	)
 }
@@ -709,9 +714,6 @@ fn scale_facts(environment: &EnvironmentSummary) -> Vec<Element> {
 					.class(style::LABEL)
 					.class("w-24 sm:w-auto shrink-0"),
 			)
-			// Heard as "Size: xs, 256 MiB": the label as it's seen, and a
-			// colon only a screen reader needs.
-			.child(Text(":").test_id("said"))
 			.child(value)
 	};
 	let mut lines: Vec<Element> = processes

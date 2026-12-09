@@ -116,7 +116,7 @@ pub fn view(console: &Console, now: Timestamp) -> Element {
 				.child(
 					Text(
 						"While this cloud is invite-only, invites and the waitlist decide who gets \
-						 in. Plan grants give an organisation a plan either way.",
+						 in. Plan grants give an organisation a plan without payment, at any time.",
 					)
 						.class(style::SECONDARY),
 				),
@@ -232,7 +232,7 @@ fn card(
 		// isn't read as its subtitle.
 		.child(
 			View()
-				.class("flex-col gap-1")
+				.class("flex-col gap-1 mb-2")
 				.child(heading)
 				.child(Text(purpose.to_owned()).class(style::SECONDARY)),
 		)

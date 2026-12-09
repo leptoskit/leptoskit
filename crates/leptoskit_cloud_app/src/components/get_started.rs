@@ -28,11 +28,9 @@ impl GetStarted {
 	/// The steps under one line naming the command line, with the way to
 	/// install it.
 	pub fn build(&self, copied: RwSignal<Option<String>>) -> Element {
-		let title = if self.level <= 2 {
-			style::CARD_TITLE
-		} else {
-			style::STEP_TITLE
-		};
+		// One size of step title wherever the steps are, so Welcome, New
+		// project and an empty organisation rank them alike.
+		let title = style::STEP_TITLE;
 		// `lk` is code, so it's in the mono face rather than the hand, where
 		// it would read "Ik". The way to install it is its own line, so it
 		// never hangs off the sentence's end.
@@ -42,7 +40,7 @@ impl GetStarted {
 				"Both steps use `lk`, short for the `leptoskit` command line.",
 				style::SECONDARY,
 			))
-			.child(link("Install it ↗", crate::INSTALL_URL).class("-my-2.5"));
+			.child(link("Installation ↗", crate::INSTALL_URL).class("-my-2.5"));
 		let make = View()
 			.class("flex-col gap-2 w-full")
 			.role(Role::ListItem)
@@ -61,7 +59,7 @@ impl GetStarted {
 			.test_id("get-started-launch")
 			.child(step_title(self.level, 2, "Launch it", title))
 			.child(
-				Text("In the app's folder, sign in (once), then launch:")
+				Text("In the app's folder, sign in once, then launch:")
 					.class(style::SECONDARY),
 			)
 			.child(
