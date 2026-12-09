@@ -151,7 +151,7 @@ impl PlanChoice {
 							}
 						}
 					})
-					.children(selected.then(|| crate::components::glyph(crate::components::ICON_CHECK)))
+					.child(crate::components::choice_mark(selected))
 					.child(Text(name));
 
 				// Focus lands on the Tab stop, which reads what's wrong.

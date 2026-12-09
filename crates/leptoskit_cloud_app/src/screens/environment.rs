@@ -229,9 +229,11 @@ pub fn build(
 			// a coral bar lying on the hairline, as the shared language marks
 			// a chosen tab and as the drop-ins' tabs draw it: the bar starts
 			// on the page's edge and the words sit in by the tab's padding.
+			// It sits a little closer to the switcher than the page's gap: the
+			// pills' and the tabs' 44px targets already leave air between.
 			let nav = (sections.len() > 1).then(|| {
 				View()
-					.class("flex-col")
+					.class("flex-col -mt-2")
 					.child(
 						View()
 							.class("flex-row flex-wrap items-end gap-1")
@@ -461,8 +463,20 @@ fn in_the_terminal(console: &Console, environment: &EnvironmentSummary, shipped:
 			deploy_commands(&console, environment),
 		));
 	}
+	let logs = TerminalRow::new("Follow its logs", vec![here("lk cloud logs --follow")]);
+	let back = TerminalRow::new(
+		"Go back to an earlier deployment: find its number, then roll back",
+		vec![here("lk cloud deployments"), here("lk cloud rollback <number>")],
+	);
+	// Before the first ship, the settings it will start with come first;
+	// logs and earlier deployments follow, for once there are some.
+	let (before, after) = if shipped {
+		(vec![logs], vec![back])
+	} else {
+		(Vec::new(), vec![logs, back])
+	};
+	rows.extend(before);
 	rows.extend([
-		TerminalRow::new("Follow its logs", vec![here("lk cloud logs --follow")]),
 		TerminalRow::new("Set a variable", vec![here("lk cloud var set <NAME> <value>")]),
 		TerminalRow::new(
 			"Keep a secret, read from a variable in your shell",
@@ -475,14 +489,11 @@ fn in_the_terminal(console: &Console, environment: &EnvironmentSummary, shipped:
 				here("lk cloud domain verify <hostname>"),
 			],
 		),
-		TerminalRow::new(
-			"Go back to an earlier deployment: find its number, then roll back",
-			vec![here("lk cloud deployments"), here("lk cloud rollback <number>")],
-		),
-		super::scale_row(&console, &organization, &environment.name, "its", |command| {
-			super::command_here(&console, None, command)
-		}),
 	]);
+	rows.extend(after);
+	rows.push(super::scale_row(&console, &organization, &environment.name, "its", |command| {
+		super::command_here(&console, None, command)
+	}));
 	if super::named(environment).is_some() {
 		rows.push(TerminalRow::danger(
 			format!(

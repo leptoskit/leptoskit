@@ -289,7 +289,9 @@ fn signed_in(console: &Console, chrome: &Chrome, children: Children) -> Element 
 						.aria_hidden(true),
 				)
 				.child(
-					ScrollView().class("flex-1").child(
+					// On a short screen (or one zoomed far in) the page scrolls as a
+					// whole, the bars with it (`style::document_css`).
+					ScrollView().class("flex-1").test_id("page-scroll").child(
 						View()
 							.id("page")
 							.tab_index(-1)
@@ -954,7 +956,9 @@ fn tab(label: &str, name: &str, path: &str, href: &str, current: Option<Current>
 fn crumb_words(words: Element, current: bool, up: bool) -> Element {
 	let words = View()
 		.class("min-w-0 shrink flex-col gap-0.5")
-		.child(words)
+		// On a phone a long name takes two lines rather than an ellipsis,
+		// so the page above is named whole (`style::document_css`).
+		.child(words.test_id("crumb-text"))
 		.children((!current).then(|| View().class(style::CRUMB_LINE).test_id("crumb-line").aria_hidden(true)));
 
 	if current || !up {

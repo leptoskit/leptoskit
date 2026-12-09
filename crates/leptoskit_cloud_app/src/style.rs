@@ -277,9 +277,9 @@ pub fn document_css() -> String {
 		 :focus-visible{{outline:none}}:is([data-testid=command-line],[data-testid=command-block],[data-testid=\
 		 underside-command]):has(:focus-visible){{clip-path:none!important}}[aria-label=Console] \
 		 :focus-visible{{outline-offset:1px}}@media (max-width:767px){{\
-		 :is([data-testid=top-bar],[data-testid=tab-bar]) :focus-visible{{outline-offset:-4px}}}}@supports \
+		 :is([data-testid=top-bar],[data-testid=tab-bar]) :focus-visible{{outline-offset:-4px}}[data-testid=crumb-text]{{white-space:normal!important;text-overflow:clip!important;display:-webkit-box!important;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.15!important;overflow-wrap:anywhere}}}}@supports \
 		 (height:100dvh){{.h-screen{{height:100dvh!important}}.min-h-screen{{min-height:100dvh!\
-		 important}}}}::placeholder{{color:var(--cloud-ink-3);opacity:1}}@media \
+		 important}}}}@media (max-height:34rem){{[data-testid=console].h-screen{{height:auto!important;min-height:100dvh}}[data-testid=page-scroll]{{overflow:visible!important;flex:none!important}}}}::placeholder{{color:var(--cloud-ink-3);opacity:1}}@media \
 		 (forced-colors:active){{:focus-visible{{outline-color:Highlight}}[aria-current]:not(\
 		 [aria-current=false]):not(:focus-visible){{outline:2px solid CanvasText;outline-offset:-2px}}[class~=rounded-full]\
 		 [class~=\"h-0.5\"],[class~=rounded-full][class~=\"h-[3px]\"]{{forced-color-adjust:\
@@ -305,7 +305,7 @@ const LINKS: &str = "[data-testid=link-line]{display:none!important}[data-testid
                      y:block!important;line-height:1.5}[data-testid=link-row] :not(svg,svg *,span:\
                      has(>svg)){display:inline!important}[data-testid=link-row] span:has(>svg){dis\
                      play:inline-block!important;vertical-align:-.2em}[data-testid=link-tail]{whit\
-                     e-space:nowrap}[data-testid=link-row]>span:has(>svg):first-child{margin-right:\
+                     e-space:nowrap}[data-testid=link-words]{white-space:normal!important}[data-testid=link-row]>span:has(>svg):first-child{margin-right:\
                      4px}[data-testid=link-tail] span:has(>svg){margin-left:4px}";
 
 /// A drop-in's chosen toggle: its 1px ink line and a second pixel inside
@@ -380,7 +380,8 @@ const SKIP: &str = "[data-testid=skip-to-page]{position:absolute!important;left:
                     inline!important}[role=status]:empty,[role=status]:has(>span:only-child:empty){position:absolute!important;width:1px!\
                     important;height:1px!important;overflow:hidden!important;clip-path:inset(50%)}";
 
-/// The account and organisation drop-ins: their page heading at the
+/// The account and organisation drop-ins: their links underlined line by
+/// line, as the console's own are (`LINKS`), their page heading at the
 /// console's page-title size, kept whole on a narrow screen, their main
 /// button on its offset block, their links a 44px target around the words,
 /// a ✓ on a toggle that's on, as on the console's own choices, and a
@@ -420,7 +421,11 @@ const DROP_IN: &str = "[data-testid=account] h1,[data-testid=organization-settin
                        %3E%3Cpath d='M5 12.5l4.5 4.5L19 7'/%3E%3C/svg%3E\");--cloud-chevron:url(\"\
                        data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 \
                        24 24' fill='none' stroke='%23000' stroke-width='1.75' stroke-linecap='rou\
-                       nd' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E\")}";
+                       nd' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E\")}\
+                       :is([data-testid=account],[data-testid=organization-settings]) [class~=\"bord\
+                       er-b-2\"][class~=\"border-[var(--cloud-coral)]\"]{border-bottom-width:0!impo\
+                       rtant;text-decoration-line:underline;text-decoration-color:var(--cloud-coral);t\
+                       ext-decoration-thickness:2px;text-underline-offset:.22em}";
 
 /// Puts `appearance`'s values in leptoskit's [`Theme`], for a native surface
 /// or a test. The browser reads [`tokens_css`] instead, which follows the
@@ -766,6 +771,9 @@ pub const FIELD_ERROR: &str = "text-[15px] leading-normal text-[var(--cloud-bad)
 pub const CHOICE: &str = "min-h-11 flex-row items-center gap-2 rounded-lg border \
                           border-[var(--cloud-control-line)] bg-[var(--cloud-surface)] px-4 \
                           text-[15px] text-[var(--cloud-ink-2)] active:bg-[var(--cloud-sunken)]";
+/// The empty ring before an unchosen choice's name, where the chosen one's
+/// ✓ goes: the radio's cue, in the control line.
+pub const CHOICE_RING: &str = "h-3.5 w-3.5 rounded-full border border-[var(--cloud-control-line)]";
 /// The chosen one: a heavier ink outline and a ✓, not colour alone.
 /// The one chosen style across the console and the drop-ins: 2px ink on
 /// sunken, with a check before the name. (The drop-ins draw the second

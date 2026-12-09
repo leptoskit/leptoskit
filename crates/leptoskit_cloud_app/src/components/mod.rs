@@ -268,10 +268,16 @@ pub fn link(label: impl Into<String>, href: impl Into<String>) -> Element {
 	};
 	let (words, arrow) = split_arrow(words);
 	// The last word and the arrow after it never part, so a label that
-	// wraps never leaves its arrow alone on a line.
-	let (head, last) = match words.rsplit_once(' ') {
-		Some((head, last)) if !head.is_empty() => (Some(format!("{head} ")), last),
-		_ => (None, words),
+	// wraps never leaves its arrow alone on a line; with three words or
+	// more, the last two hold together too, as a sentence's do.
+	let split = words.split(' ').count();
+	let (head, last) = match words.rsplitn(if split >= 3 { 3 } else { 2 }, ' ').collect::<Vec<_>>()[..] {
+		[last, before, head] if !head.is_empty() => (
+			Some(format!("{head} ")),
+			format!("{before}\u{a0}{last}"),
+		),
+		[last, head] if !head.is_empty() => (Some(format!("{head} ")), last.to_owned()),
+		_ => (None, words.to_owned()),
 	};
 	// As wide as its words, so its ring and the place a press lands are
 	// the link's, not its column's. In a browser its words are one run of
@@ -289,7 +295,7 @@ pub fn link(label: impl Into<String>, href: impl Into<String>) -> Element {
 					View()
 						.class("flex-row items-center gap-1")
 						.test_id("link-tail")
-						.child(underlined(Text(last.to_owned())))
+						.child(underlined(Text(last)))
 						.children(arrow.map(glyph)),
 				),
 		)
@@ -500,6 +506,20 @@ pub(crate) fn facts_row(facts: Vec<Element>) -> Element {
 		}))
 }
 
+/// The mark before a choice's name: a ✓ when it's chosen, an empty ring
+/// when it isn't, so a row of choices reads as one pick-one group before
+/// anything is chosen, never as a row of buttons, and choosing shifts
+/// nothing.
+pub(crate) fn choice_mark(chosen: bool) -> Element {
+	if chosen {
+		return glyph(ICON_CHECK);
+	}
+	View()
+		.class("h-4 w-4 shrink-0 items-center justify-center")
+		.aria_hidden(true)
+		.child(View().class(style::CHOICE_RING))
+}
+
 /// Words with figures in them, such as "up to 3 instances": the words in
 /// `words`, each figure in `figure` (the mono face), as one run of text.
 pub(crate) fn figured(text: &str, words: &'static str, figure: &'static str) -> Element {
@@ -528,7 +548,7 @@ pub(crate) fn amount_line(amount: &str, words: &str) -> Element {
 				.class("text-[15px] text-[var(--cloud-ink)]"),
 		)
 		.child(Text(" ").class(style::SECONDARY))
-		.child(Text(words.to_owned()).class(style::SECONDARY).class("min-w-0 shrink"))
+		.child(Text(format!("{words}.")).class(style::SECONDARY).class("min-w-0 shrink"))
 }
 
 /// An organisation's plan as the first-run pages say it, in the words

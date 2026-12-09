@@ -747,7 +747,7 @@ fn solana_wallet_selector(
 						}
 					}
 				})
-				.children(is_selected.then(|| crate::components::glyph(crate::components::ICON_CHECK)))
+				.child(crate::components::choice_mark(is_selected))
 				.child(Text(name));
 
 			if is_selected {
@@ -1158,7 +1158,7 @@ fn run_solana_manage(
 	});
 }
 
-/// "Pro · $20.00 a month", or the name alone when nothing says its price.
+/// "Pro, $20.00 a month", or the name alone when nothing says its price.
 fn plan_line(subscription: &SubscriptionSummary, plans: Option<&PlanList>) -> String {
 	let name = plan_name(&subscription.plan);
 	let Some(plans) = plans else {
@@ -1169,11 +1169,11 @@ fn plan_line(subscription: &SubscriptionSummary, plans: Option<&PlanList>) -> St
 	};
 
 	match (&plans.currency, offered.monthly) {
-		(Some(_), Some(0)) => format!("{} · free", offered.name),
+		(Some(_), Some(0)) => format!("{}, free", offered.name),
 		(Some(currency), Some(monthly)) => {
-			format!("{} · {} a month", offered.name, money(currency, monthly))
+			format!("{}, {} a month", offered.name, money(currency, monthly))
 		}
-		(_, None) => format!("{} · priced by agreement", offered.name),
+		(_, None) => format!("{}, priced by agreement", offered.name),
 		(None, Some(_)) => offered.name.clone(),
 	}
 }
@@ -1501,8 +1501,9 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 			let nothing = lines.is_empty() && bill.total == 0;
 			let mut card = card
 				.children(unused.then(|| {
+					// The card's own gap, so its lines sit level with the plan's.
 					View()
-						.class("flex-col gap-2")
+						.class("flex-col gap-3")
 						.child(Text("Nothing used yet this month.").class(style::SECONDARY))
 						.child(
 							Text(
