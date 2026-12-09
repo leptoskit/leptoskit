@@ -267,7 +267,7 @@ enum Cap {
 
 /// The keys, how a reader says them, and what they do, as the sheet lists
 /// them.
-const KEYS: [(&[Cap], &str, &str); 16] = [
+const KEYS: [(&[Cap], &str, &str); 17] = [
 	(
 		&[Cap::Primary, Cap::Word("[")],
 		"{primary} plus left bracket",
@@ -312,6 +312,11 @@ const KEYS: [(&[Cap], &str, &str); 16] = [
 		&[Cap::Arrow(LEFT), Cap::Arrow(ARROW)],
 		"Left or Right arrow",
 		"Fold or unfold a tree row",
+	),
+	(
+		&[Cap::Alt, Cap::Arrow(UP), Cap::Arrow(DOWN)],
+		"{alt} plus Up or Down arrow",
+		"The tree row before or after that differs on another platform",
 	),
 	(
 		&[Cap::Alt, Cap::Arrow(LEFT)],
@@ -510,7 +515,7 @@ fn keys_sheet(model: &Model) -> Element {
 /// Keys in the header: opens the sheet of keyboard keys.
 /// In the panel, and on a page under 640px, it is the keycap alone.
 fn keys_button(compact: bool) -> Element {
-	Pressable("Keyboard keys")
+	Pressable("Keys, question mark")
 		.aria_description("Lists every key DevTools answers. Shortcut: question mark.")
 		.class(BUTTON_QUIET)
 		.class("shrink-0 gap-1.5 max-[640px]:px-1.5")
@@ -696,9 +701,9 @@ fn header(model: &Model) -> Element {
 		.then(|| session_strip(model).class("min-w-0 shrink max-[700px]:hidden"));
 	let picker = showing_sessions.then(|| {
 		session_picker(model).class(if model.embed {
-			"hidden max-[700px]:flex max-w-64 max-[480px]:flex-1 max-[480px]:max-w-none"
+			"hidden max-[700px]:flex min-w-28 max-w-64 max-[480px]:flex-1 max-[480px]:max-w-none"
 		} else {
-			"hidden max-[1440px]:flex w-72 min-w-0 shrink max-[800px]:w-auto max-[800px]:flex-1 max-[800px]:max-w-80"
+			"hidden max-[1440px]:flex w-72 min-w-28 shrink max-[800px]:w-auto max-[800px]:flex-1 max-[800px]:max-w-80"
 		})
 	});
 
@@ -749,8 +754,20 @@ fn connection(model: &Model) -> Element {
 	View()
 		.class("shrink-0 flex-row items-center gap-1.5")
 		.child(icon(tone))
-		// State is always a mark and a word, a phone included.
-		.child(Status(word).class(format!("text-[13px] {}", state_text(tone))))
+		// State is a mark and a word; on a phone a long word is read but
+		// not shown, so the session picker keeps its room, and the band
+		// under the views says it in full.
+		.child(
+			Status(word)
+				.class(format!("text-[13px] {}", state_text(tone)))
+				.class(
+					if model.connection != Connection::Lost || model.desktop.is_some() {
+						""
+					} else {
+						"max-[480px]:absolute max-[480px]:h-px max-[480px]:w-px max-[480px]:overflow-hidden"
+					},
+				),
+		)
 }
 
 fn appearance_toggle() -> Element {
@@ -1069,6 +1086,17 @@ fn main(model: &Model, search: FocusRequest) -> Element {
 			if key.key == "Escape" && store::cancel_pick() {
 				return EventOutcome::Handled;
 			}
+			// Back from wherever a link left focus, except in a field,
+			// where the same keys move by word.
+			if key.alt
+				&& key.key == "ArrowLeft"
+				&& !key.shift
+				&& !key.is_primary()
+				&& !in_a_field()
+				&& go_back()
+			{
+				return EventOutcome::Handled;
+			}
 			if (key.ctrl || key.meta) && !key.alt && !key.shift {
 				match key.key.as_str() {
 					"[" => step_view(-1),
@@ -1080,7 +1108,7 @@ fn main(model: &Model, search: FocusRequest) -> Element {
 			EventOutcome::Unhandled
 		})
 		.child(view_tabs(model, live))
-		.children(lost_band(model))
+		.child(lost_band(model))
 		.child(
 			View()
 				.id(VIEW_PANEL)
@@ -1520,6 +1548,9 @@ struct RowFit {
 	order: Vec<usize>,
 	/// The search, lowercased, whose matches the row marks.
 	search: Option<String>,
+	/// How many characters of the element's text fit beside the rest, once
+	/// the tree is measured: the text is cut there, at a word.
+	text_chars: Option<usize>,
 }
 
 impl RowFit {
@@ -1539,7 +1570,7 @@ impl RowFit {
 		}
 		let chars = |text: &str| text.chars().count() as f32 * MONO_ADVANCE;
 		let gap = 6.0;
-		let mut fixed = 8.0 + row.depth as f32 * 16.0 + 24.0 + 4.0 + 12.0 + 16.0;
+		let mut fixed = 12.0 + row.depth as f32 * 16.0 + 24.0 + 4.0 + 12.0 + 16.0;
 		if let Some(component) = row.component {
 			fixed += chars(component) + 2.0 * MONO_ADVANCE + gap;
 		}
@@ -1572,6 +1603,25 @@ impl RowFit {
 			};
 			needs.push((used + plus).ceil() as u32);
 		}
+		// What the row's other parts leave the text at the measured width,
+		// with room kept for the mark of a difference elsewhere.
+		let reserve = gap + 48.0;
+		#[allow(
+			clippy::cast_possible_truncation,
+			clippy::cast_sign_loss,
+			clippy::cast_precision_loss,
+			reason = "a few hundred pixels"
+		)]
+		let text_chars = model.list_width.map(|width| {
+			let shown = needs.iter().take_while(|need| **need <= width).count();
+			let used = match shown {
+				0 if count > 0 => fixed + gap + chars(&format!("+{count}")),
+				0 => fixed,
+				shown => needs[shown - 1] as f32,
+			};
+			let room = width as f32 - (used - reserve) - gap - 20.0;
+			((room / MONO_ADVANCE).floor().max(0.0) as usize).saturating_sub(3)
+		});
 		let classes = needs
 			.iter()
 			.map(|need| when_under(model, *need, "hidden"))
@@ -1593,6 +1643,7 @@ impl RowFit {
 			elsewhere: None,
 			order,
 			search,
+			text_chars,
 		}
 	}
 }
@@ -1835,21 +1886,27 @@ fn tree_toolbar(model: &Model, live: &Live, field: FocusRequest, tree: FocusRequ
 							format!("{marked} differ on other platforms")
 						};
 						// Steps through the marked rows, so each can be
-						// compared in turn without hunting for the mark.
+						// compared in turn without hunting for the mark. In
+						// a narrow tree it keeps its place as the mark and
+						// the count, with the same name.
+						let compact = model.list_width.is_some_and(|width| width < 640);
 						Pressable(format!("{words}: select the next"))
-							.aria_description(
-								"Selects the next element marked as different, in tree order.",
-							)
+							.aria_description(format!(
+								"Selects the next element marked as different, in tree order. Shortcut: {}+Down arrow in the tree.",
+								if on_a_mac() { "Option" } else { "Alt" }
+							))
 							.class(in_strip(BUTTON_QUIET))
-							.class("shrink-0 gap-1.5 px-1.5")
-							.class(when_under(model, 640, "hidden"))
+							.class("mr-1 shrink-0 gap-1.5 px-1.5")
 							.child(icon(Tone::Warn))
 							.child(
-								Text(words)
-									.class("text-[13px] text-[var(--dt-quiet)]")
+								Text(if compact { marked.to_string() } else { words })
+									.class("text-[13px] text-[var(--dt-ink)]")
+									.class(if compact { MONO } else { "" })
 									.class(LINK_RULE),
 							)
-							.on_press(next_difference)
+							.on_press(|| {
+								next_difference(true);
+							})
 					})
 				})
 				.flatten(),
@@ -1865,7 +1922,7 @@ fn tree_toolbar(model: &Model, live: &Live, field: FocusRequest, tree: FocusRequ
 
 /// Selects the next tree row, after the selected one, whose element differs
 /// or is missing on another platform, and says which and why.
-fn next_difference() {
+fn next_difference(forward: bool) -> bool {
 	let next = store::peek(|model| {
 		let live = model.session()?;
 		let elsewhere = differences(model, live);
@@ -1879,53 +1936,80 @@ fn next_difference() {
 			.selected
 			.as_ref()
 			.and_then(|selection| rows.iter().position(|row| row.node.id == selection.node));
-		let step = marked
-			.iter()
-			.position(|(index, _)| at.is_none_or(|at| *index > at))
-			.unwrap_or(0);
-		let (index, why) = marked.get(step)?;
+		let step = if forward {
+			marked
+				.iter()
+				.position(|(index, _)| at.is_none_or(|at| *index > at))
+				.unwrap_or(0)
+		} else {
+			marked
+				.iter()
+				.rposition(|(index, _)| at.is_none_or(|at| *index < at))
+				.unwrap_or(marked.len().saturating_sub(1))
+		};
+		let (index, _) = marked.get(step)?;
 		let row = &rows[*index];
+		// Focus on the row reads its name and why it is marked; this says
+		// only where it is among them.
 		Some((
 			row.node.id.clone(),
 			row.node.key.clone(),
-			format!(
-				"{} of {}: {}, {why}.",
-				step + 1,
-				marked.len(),
-				row_label(row.node, row.component)
-			),
+			format!("{} of {} differences.", step + 1, marked.len()),
 		))
 	});
-	if let Some((node, key, words)) = next {
-		store::select(node, key);
-		store::announce(words);
-		if let Some(row) = ROW.with(std::cell::Cell::get) {
-			row.request();
-		}
+	let Some((node, key, words)) = next else {
+		return false;
+	};
+	store::select(node, key);
+	store::announce(words);
+	if let Some(row) = ROW.with(std::cell::Cell::get) {
+		row.request();
 	}
+	true
 }
 
-/// While the hub doesn't answer: a band under the views that says what
-/// shows is as it was, so nothing on screen passes for live.
-fn lost_band(model: &Model) -> Option<Element> {
-	(model.connection == Connection::Lost).then(|| {
-		View()
-			.class("shrink-0 flex-row items-start gap-2 border-b bg-[var(--dt-sunken)] px-4 py-2")
-			.class(LINE)
-			.child(
-				View()
-					.class("h-[22px] shrink-0 justify-center")
-					.child(icon(Tone::Warn)),
-			)
-			.child(
-				Text(
-					"The hub stopped answering. What shows here is as it was; DevTools reconnects on \
-					 its own, and nothing changed here reaches the app until it does.",
+/// While the hub doesn't answer: a band under the views, on the warn
+/// wash, that says since when, that what shows is as it was, and offers to
+/// reconnect now. Its slot is always there, hidden while the hub answers,
+/// so its coming and going never rebuilds the panes after it and focus
+/// stays put.
+fn lost_band(model: &Model) -> Element {
+	let lost = model.connection == Connection::Lost && model.desktop.is_none();
+	let since = model
+		.lost_at_ms
+		.map(|at| format!(" at {}", clock(model, at)))
+		.unwrap_or_default();
+	View()
+		.key("lost-band")
+		.class("shrink-0 flex-row flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--dt-warn)] bg-[var(--dt-warn-wash)] px-4 py-1.5")
+		.class(if lost { "flex" } else { "hidden" })
+		.child(
+			View()
+				.class("min-w-0 flex-1 basis-64 flex-row items-start gap-2")
+				.child(
+					View()
+						.class("h-[22px] shrink-0 justify-center")
+						.child(icon(Tone::Warn)),
 				)
-				.class(BODY)
-				.class("min-w-0 flex-1"),
-			)
-	})
+				.child(
+					Text(if lost {
+						format!(
+							"The hub stopped answering{since}. What shows is as it was then, and nothing reaches the app until it reconnects."
+						)
+					} else {
+						String::new()
+					})
+					.class(BODY)
+					.class("min-w-0 flex-1"),
+				),
+		)
+		.child(
+			Button("Reconnect now")
+				.class(in_strip(BUTTON))
+				.class("shrink-0")
+				.enabled(lost)
+				.on_press(store::reconnect_now),
+		)
 }
 
 /// While picking, what to do next, under the toolbar: a band on the
@@ -2179,7 +2263,8 @@ fn tree_row(
 		.aria_set_size(siblings)
 		.aria_selected(selected)
 		.tab_index(if focusable { 0 } else { -1 })
-		.class("h-6 min-w-0 flex-1 flex-row items-center gap-1.5 pl-1 pr-3 cursor-pointer")
+		// Room inside for the inset focus ring to clear the first glyph.
+		.class("h-6 min-w-0 flex-1 flex-row items-center gap-1.5 pl-2 pr-3 cursor-pointer")
 		.class(MONO)
 		.class("text-[13px]")
 		.children(row.component.map(|component| {
@@ -2198,17 +2283,27 @@ fn tree_row(
 				.children(more)
 		}))
 		// The text gives way before the classes do.
-		.children(text.map(|text| {
-			let shown = format!("“{}”", shorten(text, 48));
-			match search.filter(|search| shown.to_lowercase().contains(search)) {
-				// A match in the words shows whole up to it.
-				Some(search) => marked(&shown, Some(search), tone("text-[var(--dt-tok-s)]"))
-					.class("min-w-0 shrink overflow-hidden"),
-				None => Text(shown)
-					.class("min-w-0 shrink truncate")
-					.class(tone("text-[var(--dt-tok-s)]")),
-			}
-		}))
+		// Too little room for a word, the text gives way whole: the row's
+		// name still says it.
+		.children(
+			text.filter(|_| fit.text_chars.is_none_or(|room| room >= 6))
+				.map(|text| {
+					// Cut at a word to what fits, once the tree is measured; the
+					// browser's cut is only the fallback before then.
+					let shown =
+						format!("“{}”", shorten(text, fit.text_chars.unwrap_or(48).min(48)));
+					match search.filter(|search| shown.to_lowercase().contains(search)) {
+						// A match in the words shows whole up to it.
+						Some(search) => {
+							marked(&shown, Some(search), tone("text-[var(--dt-tok-s)]"))
+								.class("min-w-0 shrink overflow-hidden")
+						}
+						None => Text(shown)
+							.class("min-w-0 shrink truncate")
+							.class(tone("text-[var(--dt-tok-s)]")),
+					}
+				}),
+		)
 		.child(View().class("flex-1"))
 		// Where the element differs on another platform, or is missing
 		// there: the Across platforms table's mark, on every row.
@@ -2239,6 +2334,12 @@ fn tree_row(
 			move |key| {
 				if key.alt && key.key == "ArrowLeft" && !key.is_primary() {
 					go_back();
+					EventOutcome::Handled
+				} else if key.alt
+					&& matches!(key.key.as_str(), "ArrowDown" | "ArrowUp")
+					&& !key.is_primary()
+				{
+					next_difference(key.key == "ArrowDown");
 					EventOutcome::Handled
 				} else if key.key == "Enter" && !key.is_primary() {
 					// Enter goes to what the row is for: its classes.
@@ -2277,8 +2378,12 @@ fn tree_row(
 		item = item.aria_description(description);
 	}
 
+	// The row Tab reaches takes focus when asked: the selected one, or the
+	// first while nothing is selected.
 	if selected {
 		item = revealed(fit.reveal, item.focus_on(focus));
+	} else if focusable {
+		item = item.focus_on(focus);
 	}
 
 	// Keyed by node, so a node added or removed above keeps focus and
@@ -2707,7 +2812,7 @@ fn across_platforms(model: &Model, live: &Live, node: &Node) -> Element {
 		.children(["x", "y", "w", "h"].map(|axis| {
 			Text(axis)
 				.class(DATA_QUIET)
-				.class("w-10 max-[480px]:w-9 shrink-0 px-1 text-end")
+				.class("w-11 max-[480px]:w-10 shrink-0 px-1 text-end")
 		}))
 		.child(View().class("w-4 shrink-0"));
 	let rows = View()
@@ -2841,7 +2946,11 @@ fn frame_row(
 		],
 		_ => [Fit::Same; 4],
 	};
-	let values = frame.map(|frame| [frame.x, frame.y, frame.width, frame.height].map(round));
+	// Whole points in the table, so a figure fits its cell; the row's name
+	// and Details keep the tenths.
+	let values = frame.map(|frame| {
+		[frame.x, frame.y, frame.width, frame.height].map(|value| format!("{:.0}", value.round()))
+	});
 	let differs = fits.contains(&Fit::Differs);
 	let cell = |index: usize| {
 		let fit = fits[index];
@@ -2850,12 +2959,14 @@ fn frame_row(
 			.map_or_else(|| "–".to_owned(), |values| values[index].clone());
 		View()
 			.class(
-				"w-10 max-[480px]:w-9 shrink-0 flex-row items-center justify-end gap-0.5 rounded px-1",
+				"min-w-11 max-[480px]:min-w-10 shrink-0 flex-row items-center justify-end gap-0.5 rounded border px-1",
 			)
+			// A warn edge as well as the wash, so the cell shows on the
+			// light card as plainly as on the dark.
 			.class(if fit == Fit::Differs {
-				"bg-[var(--dt-warn-wash)]"
+				"border-[var(--dt-warn)] bg-[var(--dt-warn-wash)]"
 			} else {
-				""
+				"border-transparent"
 			})
 			.children((fit == Fit::Differs).then(|| icon(Tone::Warn).aria_hidden(true)))
 			.child(Text(text).class(DATA).class("tabular-nums"))
@@ -2866,11 +2977,20 @@ fn frame_row(
 	// position moved.
 	// The size first, so a narrow table cuts the device's name, not the
 	// numbers that explain a position.
-	let device = [root.as_ref().map(size_text), live.info.hello.device.clone()]
-		.into_iter()
-		.flatten()
-		.collect::<Vec<_>>()
-		.join(" · ");
+	// Each part keeps its own words together, so a narrow table breaks
+	// the line between the size and the device, never inside a name.
+	let device = [
+		root.as_ref().map(size_text),
+		live.info
+			.hello
+			.device
+			.as_ref()
+			.map(|device| device.replace(' ', "\u{a0}")),
+	]
+	.into_iter()
+	.flatten()
+	.collect::<Vec<_>>()
+	.join(" · ");
 	// Read as speech: "x 300, y 10, 96 by 36", not "300 comma 10 times".
 	let screen = root
 		.map(|root| {
@@ -3189,7 +3309,7 @@ fn styles_panel(model: &Model, live: &Live) -> Vec<Element> {
 				.class(LINE)
 				.child(
 					View()
-						.class("w-32 shrink-0 gap-1 max-[480px]:basis-full")
+						.class("w-28 shrink-0 gap-1 max-[480px]:basis-full")
 						.child(
 							Text(format!(".{}", rule.class))
 								.role(Role::Term)
@@ -3378,11 +3498,21 @@ fn declaration(text: &str) -> Element {
 			Some(pixels) => format!("{}: {value}, {pixels}", property.trim()),
 			None => format!("{}: {value}", property.trim()),
 		})
-		.class("flex-row flex-wrap items-center gap-x-1 pl-3")
+		.class("flex-row flex-wrap items-center gap-x-1")
 		.child(Text(format!("{}:", property.trim())).class(CODE_QUIET))
-		.children(swatch(value))
-		.child(Text(format!("{value};")).class(DATA))
-		.children(pixels.map(|pixels| Text(pixels).class(DATA_QUIET)))
+		// The swatch, the value and its pixels wrap as one, so a colour
+		// never sits apart from its value.
+		.child(
+			View()
+				.class("max-w-full shrink-0 flex-row items-center gap-x-1")
+				.children(swatch(value))
+				.child(
+					Text(format!("{value};"))
+						.class(DATA)
+						.class("min-w-0 shrink"),
+				)
+				.children(pixels.map(|pixels| Text(pixels).class(DATA_QUIET).class("shrink-0"))),
+		)
 }
 
 /// A small square filled with `value` when it is a hex colour.
@@ -3840,7 +3970,10 @@ fn list_detail(
 								.child(title)
 								.child(said(model)),
 						)
-						.children(back_button(model)),
+						.children(back_button(model).map(|back| {
+							// Level with the title's first line when it wraps.
+							back.class("self-start mt-0.5")
+						})),
 				)
 				// Enter on a row lands on the scroller itself, so arrows,
 				// Page Down and End read the details to their last line.
@@ -3850,6 +3983,7 @@ fn list_detail(
 						.aria_label(format!("{name} details"))
 						.tab_index(-1)
 						.focus_on(details)
+						.on_layout(|rect| store::details_width(rect.width))
 						.class("flex-1 p-4")
 						.child(View().class("gap-6").children(body)),
 				),
@@ -3941,6 +4075,58 @@ fn revealed(serial: u64, mut element: Element) -> Element {
 /// the strip's rules.
 fn in_strip(class: &str) -> String {
 	class.replace("min-h-8", "min-h-7")
+}
+
+/// The pixels a class list's width sets: `w-36`, `w-[120px]`, `w-[4.5rem]`.
+fn class_px(class: &str) -> Option<f32> {
+	let width = class
+		.split_whitespace()
+		.find(|part| part.starts_with("w-"))?;
+	let value = &width[2..];
+	if let Some(inner) = value
+		.strip_prefix('[')
+		.and_then(|value| value.strip_suffix(']'))
+	{
+		if let Some(px) = inner.strip_suffix("px") {
+			return px.parse().ok();
+		}
+		return inner
+			.strip_suffix("rem")
+			.and_then(|rem| rem.parse::<f32>().ok())
+			.map(|rem| rem * 16.0);
+	}
+	value.parse::<f32>().ok().map(|steps| steps * 4.0)
+}
+
+/// How many 13px mono characters a list row's one flexible column holds
+/// at the measured width: what the shown fixed columns, the row's gaps
+/// and its padding leave. `None` before the list is measured, and on a
+/// phone, where cells wrap.
+fn flex_chars(model: &Model, columns: &[(&str, String, u32)], flex: usize) -> Option<usize> {
+	let width = model.list_width.filter(|width| *width >= 480)?;
+	let shown: Vec<(usize, &String)> = columns
+		.iter()
+		.enumerate()
+		.filter(|(_, (_, _, need))| width >= *need)
+		.map(|(index, (_, class, _))| (index, class))
+		.collect();
+	let fixed: f32 = shown
+		.iter()
+		.filter(|(index, _)| *index != flex)
+		.map(|(_, class)| class_px(class).unwrap_or(0.0))
+		.sum();
+	#[allow(
+		clippy::cast_possible_truncation,
+		clippy::cast_sign_loss,
+		clippy::cast_precision_loss,
+		reason = "a few hundred pixels"
+	)]
+	let chars = {
+		let gaps = 12.0 * shown.len().saturating_sub(1) as f32;
+		let room = width as f32 - 32.0 - fixed - gaps;
+		((room / MONO_ADVANCE).floor().max(0.0) as usize).saturating_sub(1)
+	};
+	Some(chars)
 }
 
 /// A list row's classes on a phone: its cells wrap, and the column that
@@ -4933,11 +5119,18 @@ fn value_item(
 			.class(DATA_QUIET)
 			.class(width(at + 2)),
 		),
+		// Cut at a word to what the column holds, once measured.
 		_ => cells.push(
-			Text(preview(kind, value))
-				.class(CODE_QUIET)
-				.class(width(at + 2))
-				.class("truncate"),
+			Text({
+				let shown = preview(kind, value);
+				match flex_chars(model, columns, at + 2) {
+					Some(room) => shorten(&shown, room.max(8)),
+					None => shown,
+				}
+			})
+			.class(CODE_QUIET)
+			.class(width(at + 2))
+			.class("truncate"),
 		),
 	}
 
@@ -5408,7 +5601,7 @@ fn value_detail(
 ) -> (Element, Vec<Element>) {
 	let status = value_status(kind, value);
 	let title = View()
-		.class("flex-1 min-w-0 flex-row items-center gap-2")
+		.class("flex-1 min-w-0 flex-row flex-wrap items-center gap-x-2 gap-y-1")
 		.child(
 			// The whole name, on one line beside its stamp, which gives
 			// way first; only a name wider than the strip wraps, at its
@@ -5778,20 +5971,43 @@ fn said(model: &Model) -> Element {
 fn back_button(model: &Model) -> Option<Element> {
 	let place = model.back.last()?;
 	Some(
-		// The arrow alone, so the title beside it keeps its room; its name
-		// says where it goes.
 		Pressable(format!("Back to {}", place.name))
 			.class(in_strip(BUTTON_QUIET))
-			.class("w-7 shrink-0 px-0")
+			.class("min-w-7 shrink-0 gap-1 px-1.5 max-[480px]:px-0")
 			.aria_description(format!(
-				"Shortcut: {}+Left arrow, in a list or the tree.",
+				"Shortcut: {}+Left arrow.",
 				if on_a_mac() { "Option" } else { "Alt" }
 			))
 			.child(line_icon(LEFT, "", "h-4 w-4"))
+			// Where it goes, in words, where there is room; on a phone the
+			// arrow alone, with the same name.
+			.child(
+				Text(shorten(&place.short, 16))
+					.class("text-[13px] text-[var(--dt-quiet)] max-[480px]:hidden"),
+			)
 			.on_press(|| {
 				go_back();
 			}),
 	)
+}
+
+/// Whether focus is in a text field or a picker, where arrow keys with
+/// Alt move the caret. Outside the browser, rows answer the key instead.
+fn in_a_field() -> bool {
+	#[cfg(feature = "web")]
+	{
+		web_sys::window()
+			.and_then(|window| window.document())
+			.and_then(|document| document.active_element())
+			.is_none_or(|element| {
+				matches!(element.tag_name().as_str(), "INPUT" | "TEXTAREA" | "SELECT")
+					|| element.has_attribute("contenteditable")
+			})
+	}
+	#[cfg(not(feature = "web"))]
+	{
+		true
+	}
 }
 
 /// Goes back to where the last link was followed from, and puts focus on
@@ -6006,12 +6222,8 @@ fn calls_view(model: &Model, live: &Live) -> Element {
 		reason = "a few hundred pixels"
 	)]
 	let status_px = ((widest as f32 * 7.2) as u32 + 18 + 4).clamp(96, 192);
-	// In a narrow list a long failure gives way, whole in the row's name,
-	// the details' stamp and its callout, so the waterfall keeps room.
-	let status_px = match model.list_width {
-		Some(width) if width < 640 => status_px.min(136),
-		_ => status_px,
-	};
+	// The status is never cut: in a narrow list the waterfall gives way
+	// first, below.
 	let status_column = as_card(
 		model,
 		&CALL_COLUMNS[2]
@@ -6592,10 +6804,9 @@ fn jump(
 		),
 	};
 	let status = |class: &str| {
-		Text(said.clone()).class(MONO).class(format!(
-			"min-w-0 shrink text-[12px] {class} {}",
-			state_text(tone)
-		))
+		Text(said.clone())
+			.class(MONO)
+			.class(format!("text-[12px] {class} {}", state_text(tone)))
 	};
 	Pressable(format!("{label}. Show it in {place}"))
 		.class("-mx-2 gap-0.5 px-2 py-0.5 hover:bg-[var(--dt-hover)] cursor-pointer")
@@ -6605,11 +6816,13 @@ fn jump(
 		})
 		.child(
 			View()
-				.class("min-h-7 flex-row items-center gap-x-2")
+				.class("min-h-7 flex-row flex-wrap items-center gap-x-2")
 				.child(icon(tone))
 				.child(shown_name)
 				.children(note.map(|note| Text(note).class(DATA_QUIET).class("shrink-0")))
-				.children(inline.then(|| status("truncate")))
+				// Whole or on the next line, never cut; on a phone always
+				// on the next.
+				.children(inline.then(|| status("shrink-0 max-[480px]:hidden")))
 				.child(View().class("flex-1"))
 				.child(
 					View()
@@ -6620,7 +6833,16 @@ fn jump(
 						.child(line_icon(ARROW, "", "h-3 w-3 text-[var(--dt-quiet)]")),
 				),
 		)
-		.children((!inline).then(|| View().class("pl-[18px]").child(status("leading-[18px]"))))
+		.child(
+			View()
+				.class("pl-[18px]")
+				.class(if inline {
+					"hidden max-[480px]:flex"
+				} else {
+					""
+				})
+				.child(status("min-w-0 shrink leading-[18px]")),
+		)
 }
 
 /// The latest call of the same name on each other session of the app:
@@ -6847,7 +7069,7 @@ fn call_detail(
 	let tone = tone_of(&call.status);
 	let attempt = call.attempt.map(|(_, number)| number);
 	let title = View()
-		.class("flex-1 min-w-0 flex-row items-center gap-2")
+		.class("flex-1 min-w-0 flex-row flex-wrap items-center gap-x-2 gap-y-1")
 		.child(
 			Heading(2, breakable(&call.name))
 				.class(style::PANE_TITLE)
@@ -7395,7 +7617,7 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 			let total = cost(commit);
 			let slow = is_slow(total);
 			let title = View()
-				.class("flex-1 min-w-0 flex-row items-center gap-2")
+				.class("flex-1 min-w-0 flex-row flex-wrap items-center gap-x-2 gap-y-1")
 				.child(
 					Heading(2, "Commit")
 						.class(style::TITLE)
@@ -7601,12 +7823,13 @@ fn commits_on_other_platforms(
 	// Each fact keeps its own line-break-free piece, its dot attached, so
 	// a narrow pane breaks the line only between facts.
 	let facts_line = |pieces: Vec<String>| {
-		let count = pieces.len();
 		View()
 			.class("flex-row flex-wrap gap-x-1")
 			.children(pieces.into_iter().enumerate().map(|(index, piece)| {
-				Text(if index + 1 < count {
-					format!("{piece} ·")
+				// The dot leads the fact after it, so a wrap never leaves
+				// one hanging at a line's end.
+				Text(if index > 0 {
+					format!("· {piece}")
 				} else {
 					piece
 				})
@@ -7684,6 +7907,7 @@ fn commits_on_other_platforms(
 			"no timed commits".to_owned()
 		};
 		let (verdict, words) = compare(median, slow);
+		let differs = verdict == Verdict::Differs;
 		let mut row = Pressable(format!(
 			"{label}, {said}, {}. Show it there",
 			words.clone().unwrap_or_else(|| "same as here".to_owned())
@@ -7712,11 +7936,15 @@ fn commits_on_other_platforms(
 			});
 		row = row
 			.child(line.child(line_icon(ARROW, "", "h-3 w-3 text-[var(--dt-quiet)]")))
-			.child(if slowest.is_some() {
-				facts_line(pieces(median, slow, slowest)).class("pl-4")
-			} else {
-				Text("no timed commits").class(DATA_QUIET).class("pl-4")
-			});
+			// Only a difference spends a second line, as in the other
+			// views' comparisons: a session the same as here is one line.
+			.children(differs.then(|| {
+				if slowest.is_some() {
+					facts_line(pieces(median, slow, slowest)).class("pl-4")
+				} else {
+					Text("no timed commits").class(DATA_QUIET).class("pl-4")
+				}
+			}));
 		View().role(Role::ListItem).child(row)
 	});
 	Some(section(
@@ -7938,6 +8166,27 @@ fn json_view(model: &Model, name: &str, json: &serde_json::Value) -> Element {
 					let key = matches!(parts.first(), Some((Part::Key, _)))
 						.then(|| parts.remove(0).1);
 					let rest: String = parts.into_iter().map(|(_, text)| text).collect();
+					// Cut at a word to what the pane leaves beside the
+					// gutter, the key and the count, once measured.
+					#[allow(
+						clippy::cast_possible_truncation,
+						clippy::cast_sign_loss,
+						clippy::cast_precision_loss,
+						reason = "a few hundred pixels"
+					)]
+					let rest = match model.details_width {
+						Some(width) => {
+							let key_px = key.as_ref().map_or(0.0, |key| key.chars().count() as f32 * MONO_ADVANCE);
+							let holds_px = holds
+								.as_ref()
+								.map_or(0.0, |words| words.chars().count() as f32 * MONO_ADVANCE + 12.0);
+							let room = width as f32
+								- 70.0 - line.indent as f32 * 16.0
+								- 24.0 - key_px - holds_px;
+							shorten(&rest, ((room / MONO_ADVANCE).floor().max(4.0) as usize).saturating_sub(2))
+						}
+						None => rest,
+					};
 					View()
 						.class("min-w-0 shrink flex-row")
 						.children(key.map(|key| {
@@ -8431,8 +8680,11 @@ fn tag(status: &str, text: String) -> Element {
 	let tone = tone_of(status);
 	View()
 		// A stamp, square-cornered like HERE: round is for filters you press.
+		// Whole or not at all on its line: a stamp too wide for what the
+		// name leaves moves under it, and only one wider than the strip
+		// wraps its words.
 		.class(
-			"min-h-6 min-w-0 max-w-[16rem] shrink-[4] flex-row items-center gap-1 rounded-[4px] border px-2",
+			"min-h-6 max-w-full shrink-0 flex-row items-center gap-1 rounded-[4px] border px-2 py-0.5",
 		)
 		.class(match tone {
 			Tone::Good => "border-[var(--dt-good)]",
@@ -8444,7 +8696,7 @@ fn tag(status: &str, text: String) -> Element {
 		.child(
 			Text(text)
 				.class(MONO)
-				.class("min-w-0 shrink truncate text-[12px] leading-none")
+				.class("min-w-0 shrink text-[12px] leading-4")
 				.class(state_text(tone)),
 		)
 }
@@ -8650,10 +8902,7 @@ fn shorten(text: &str, limit: usize) -> String {
 	// Cut at a word where one is near, and never leave a space or a stop
 	// before the ellipsis: "Saved, and…" rather than "Saved, an…".
 	let mut short: String = text.chars().take(limit).collect();
-	if let Some(space) = short
-		.rfind(' ')
-		.filter(|space| *space * 4 >= short.len() * 3)
-	{
+	if let Some(space) = short.rfind(' ').filter(|space| *space * 2 >= short.len()) {
 		short.truncate(space);
 	}
 	let kept = short
@@ -8664,4 +8913,28 @@ fn shorten(text: &str, limit: usize) -> String {
 	short.truncate(kept);
 	short.push('…');
 	short
+}
+
+#[cfg(test)]
+mod tests {
+	use super::class_px;
+	use super::shorten;
+
+	#[test]
+	fn shortened_text_ends_at_a_word_without_a_stop() {
+		assert_eq!(shorten("short", 10), "short");
+		assert_eq!(
+			shorten("Tram 28 at dawn, the light on the tiles", 18),
+			"Tram 28 at dawn…"
+		);
+		assert_eq!(shorten("abcdefghijklmnop", 6), "abcdef…");
+	}
+
+	#[test]
+	fn a_class_list_gives_its_width_in_pixels() {
+		assert_eq!(class_px("w-36 shrink-0"), Some(144.0));
+		assert_eq!(class_px("min-w-28 w-[120px] shrink"), Some(120.0));
+		assert_eq!(class_px("w-[4.5rem] text-end"), Some(72.0));
+		assert_eq!(class_px("min-w-32 flex-1"), None);
+	}
 }

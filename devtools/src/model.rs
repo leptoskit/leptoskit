@@ -254,6 +254,8 @@ pub struct Place {
 	pub selected: Option<Selection>,
 	/// Words naming it, for the Back button: "Commits on iOS".
 	pub name: String,
+	/// Its view or element alone, shown on the Back button: "Commits".
+	pub short: String,
 }
 
 /// How many links back the Back button remembers.
@@ -335,6 +337,9 @@ pub struct Model {
 	pub desktop: Option<Desktop>,
 	/// Whether the change stream is connected.
 	pub connection: Connection,
+	/// When the stream was lost, in milliseconds since the epoch, while it
+	/// is.
+	pub lost_at_ms: Option<u64>,
 	/// What the hub said about itself.
 	pub hub: Option<HubInfo>,
 	/// Every session, by id.
@@ -404,6 +409,9 @@ pub struct Model {
 	/// Columns and other extras show by it; until it is known, by window
 	/// widths worked out from the panes beside the list.
 	pub list_width: Option<u32>,
+	/// The details pane's measured width, to the 8px below, once laid out:
+	/// a folded JSON line is cut to it at a word.
+	pub details_width: Option<u32>,
 	/// The list toolbar's measured height, once laid out: the details
 	/// strip beside it matches it, so their rules meet when it wraps.
 	pub toolbar_height: Option<u32>,
@@ -439,6 +447,7 @@ impl Model {
 			picked: self.picked.get(&self.panel).cloned(),
 			selected: self.selected.clone(),
 			name: format!("{what} on {}", live.label()),
+			short: what,
 		})
 	}
 

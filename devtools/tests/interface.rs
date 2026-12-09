@@ -648,7 +648,7 @@ fn the_keys_sheet_lists_every_key() {
 	load(false);
 	store::show(&ios());
 	let mut tester = tester();
-	tester.tap(&Finder::label("Keyboard keys")).unwrap();
+	tester.tap(&Finder::label("Keys, question mark")).unwrap();
 	assert!(store::peek(|model| model.keys_open));
 	let mut tester = self::tester();
 	// Each key is read as words, then what it does.
@@ -790,7 +790,9 @@ fn a_node_on_several_platforms_is_compared_and_highlighted_everywhere() {
 			"iOS · iPhone 17, x 0, y 120, 390 by 40, in a 390 by 40 window. Show it there",
 		))
 		.unwrap();
-	tester.find(&Finder::text("390×40 · iPhone 17")).unwrap();
+	tester
+		.find(&Finder::text("390×40 · iPhone\u{a0}17"))
+		.unwrap();
 	tester.tap(&Finder::text("Highlight everywhere")).unwrap();
 	let key = MatchKey::new("src/screen.rs:3:5#0");
 

@@ -67,6 +67,23 @@ pub fn problem(message: impl Into<String>) {
 	update(|model| model.notice = Some(message));
 }
 
+/// While the hub doesn't answer, an action that would reach the app says
+/// it wasn't sent, and does nothing, so nothing claims to have happened.
+/// What was typed stays, to send once the hub is back.
+fn unreachable() -> bool {
+	let lost = peek(|model| model.connection == Connection::Lost && model.desktop.is_none());
+	if lost {
+		say("Not sent: the hub isn't answering.");
+	}
+	lost
+}
+
+/// Reopens the hub's change stream now, rather than at the next retry.
+pub fn reconnect_now() {
+	say("Reconnecting…");
+	hub::retry();
+}
+
 /// Sends a command to the shown session.
 fn send(command: Command) {
 	if let Some(session) = peek(|model| model.current.clone()) {
@@ -495,6 +512,22 @@ pub fn list_width(width: f32) {
 	});
 }
 
+/// Records the details pane's width, to the 8px below.
+pub fn details_width(width: f32) {
+	if !width.is_finite() || width <= 0.0 {
+		return;
+	}
+	#[allow(
+		clippy::cast_possible_truncation,
+		clippy::cast_sign_loss,
+		reason = "a positive pane width in pixels"
+	)]
+	let bucket = (width as u32) / 8 * 8;
+	if peek(|model| model.details_width != Some(bucket)) {
+		update(|model| model.details_width = Some(bucket));
+	}
+}
+
 /// Opens or closes the sheet of keyboard keys.
 pub fn show_keys(open: bool) {
 	if peek(|model| model.keys_open != open) {
@@ -502,10 +535,21 @@ pub fn show_keys(open: bool) {
 	}
 }
 
+/// Where the question mark's setting is kept between visits.
+const QUESTION_KEY: &str = "lk-dt-question-key";
+
+/// Puts back settings chosen on an earlier visit.
+pub fn restore_settings() {
+	if hub::saved_setting(QUESTION_KEY).as_deref() == Some("off") {
+		update(|model| model.question_key_off = true);
+	}
+}
+
 /// Turns the question mark, a key pressed alone, on or off as the way to
 /// the keys sheet from anywhere.
 pub fn question_key(on: bool) {
 	update(|model| model.question_key_off = !on);
+	hub::save_setting(QUESTION_KEY, if on { "on" } else { "off" });
 	announce(if on {
 		"The question mark opens the list of keys again."
 	} else {
@@ -532,6 +576,10 @@ pub fn toolbar_height(height: f32) {
 
 /// Turns picking in the app on or off.
 pub fn pick() {
+	// Stopping needs no hub: only starting does.
+	if !peek(|model| model.picking) && unreachable() {
+		return;
+	}
 	let (on, targets) = update(|model| {
 		let targets = model.pick_targets();
 		model.picking = !model.picking;
@@ -618,6 +666,9 @@ pub fn hover(key: Option<&MatchKey>) {
 
 /// Asks the shown session for a fresh snapshot.
 pub fn refresh() {
+	if unreachable() {
+		return;
+	}
 	send(Command::RequestSnapshot);
 	say("Asked the app for a fresh tree.");
 }
@@ -644,6 +695,9 @@ pub fn edit_classes(text: &str) {
 
 /// Replaces the selected node's classes in the app.
 pub fn apply_classes() {
+	if unreachable() {
+		return;
+	}
 	let change = peek(|model| {
 		let node = model.node()?;
 		let draft = model.drafts.classes.clone()?;
@@ -677,6 +731,9 @@ pub fn apply_classes() {
 /// counterpart in every other session of the app that can change classes,
 /// and says where.
 pub fn apply_classes_everywhere() {
+	if unreachable() {
+		return;
+	}
 	let others = peek(|model| {
 		let draft = model.drafts.classes.clone()?;
 		let classes: Vec<String> = draft.split_whitespace().map(str::to_owned).collect();
@@ -745,6 +802,9 @@ pub fn edit_route(text: &str) {
 
 /// Navigates the app to the route being edited.
 pub fn navigate() {
+	if unreachable() {
+		return;
+	}
 	let href = peek(|model| model.drafts.route.clone()).unwrap_or_default();
 	let href = href.trim();
 
@@ -762,6 +822,9 @@ pub fn navigate() {
 
 /// Refetches a query.
 pub fn refetch(key: &str) {
+	if unreachable() {
+		return;
+	}
 	send(Command::RefetchQuery {
 		key: key.to_owned(),
 	});
@@ -770,6 +833,9 @@ pub fn refetch(key: &str) {
 
 /// Marks a query stale.
 pub fn invalidate(key: &str) {
+	if unreachable() {
+		return;
+	}
 	send(Command::InvalidateQuery {
 		key: key.to_owned(),
 	});
@@ -796,6 +862,9 @@ pub fn cancel_query(key: &str) {
 /// the data alone, and the app takes the whole value it sent with its
 /// data replaced.
 pub fn save_query(key: &str) {
+	if unreachable() {
+		return;
+	}
 	let edit = peek(|model| {
 		let draft = model.drafts.queries.get(key)?.clone();
 		let value = model.session()?.view.queries.get(key)?.clone();
@@ -843,6 +912,9 @@ pub fn cancel_state(name: &str) {
 
 /// Replaces named state with the JSON being edited.
 pub fn save_state(name: &str) {
+	if unreachable() {
+		return;
+	}
 	let edit = peek(|model| {
 		let draft = model.drafts.state.get(name)?.clone();
 		let value = model.session()?.view.state.get(name)?.clone();
@@ -906,6 +978,9 @@ fn json_mistake(error: &serde_json::Error) -> String {
 
 /// Starts or stops recording commit timings.
 pub fn profile(on: bool) {
+	if unreachable() {
+		return;
+	}
 	send(if on {
 		Command::StartProfiling
 	} else {
@@ -915,6 +990,9 @@ pub fn profile(on: bool) {
 
 /// Highlights the selected node in every session of the app that has it.
 pub fn highlight_everywhere() {
+	if unreachable() {
+		return;
+	}
 	let targets = peek(|model| {
 		let key = model.selected.as_ref()?.key.clone();
 		let mut sessions: Vec<SessionId> = model.current.iter().cloned().collect();

@@ -27,6 +27,7 @@ pub mod view;
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
 	store::restore_appearance();
+	store::restore_settings();
 	leptoskit_web::mount_element_to_body(view::page).forget();
 	hub::start();
 }
