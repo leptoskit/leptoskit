@@ -71,6 +71,10 @@ use crate::style;
 /// The catalogue's plans as the forms offer them: slug and name.
 pub type Catalogue = Vec<(String, String)>;
 
+/// What "Usual plan" means, under each choice that offers it.
+const USUAL_PLAN: &str = "The usual plan is the one anyone signing up gets: this cloud's trial, if \
+                          it has one, then its free plan.";
+
 /// Something a key or a button does.
 type Action = Arc<dyn Fn() + Send + Sync>;
 
@@ -700,7 +704,8 @@ fn invites(console: &Console, catalogue: &Catalogue, now: Timestamp) -> Vec<Elem
 	}
 
 	body.push(invite_form(console, catalogue));
-	body.push(View().class(style::RULE_ACROSS).aria_hidden(true));
+	// The form's button sits on its block: the rule keeps clear of it.
+	body.push(View().class(style::RULE_ACROSS).class("mt-2").aria_hidden(true));
 	// There before it speaks, so what it says is announced.
 	body.push(notice(state.invite_notice.get().unwrap_or_default()));
 
@@ -854,6 +859,10 @@ fn invite_form(console: &Console, catalogue: &Catalogue) -> Element {
 		days_label: "Days the plan lasts (optional)".to_owned(),
 		days_problem: about(problem.as_ref(), "plan-days").map(str::to_owned),
 		problem: about(problem.as_ref(), "plan").map(str::to_owned),
+		note: form
+			.plan
+			.is_none()
+			.then(|| USUAL_PLAN.to_owned()),
 		days_focus: Some(fields.invite_days),
 		days_next: None,
 		enabled: !issuing,
@@ -870,13 +879,6 @@ fn invite_form(console: &Console, catalogue: &Catalogue) -> Element {
 		None,
 		Some(fields.invite_plan),
 	);
-	let plan = View()
-		.class("flex-col gap-1.5 w-full")
-		.child(plan)
-		.children(form.plan.is_none().then(|| {
-			Text("On the usual plan, whoever uses it starts where everyone starts.")
-				.class(style::MUTED)
-		}));
 	let unplaced = problem.filter(|problem| {
 		!matches!(
 			problem.field,
@@ -1312,6 +1314,7 @@ fn admitting(
 		days_label: "Days the plan lasts (optional)".to_owned(),
 		days_problem: None,
 		problem: None,
+		note: no_plan.then(|| USUAL_PLAN.to_owned()),
 		days_focus: None,
 		days_next: None,
 		enabled: !busy,
@@ -1339,12 +1342,6 @@ fn admitting(
 		Some(cancel.clone()),
 		Some(state.row_focus),
 	);
-	let chooser = View()
-		.class("flex-col gap-1.5 w-full")
-		.child(chooser)
-		.children(no_plan.then(|| {
-			Text("On the usual plan, they start where everyone starts.").class(style::MUTED)
-		}));
 
 	View()
 		.class("w-full")
@@ -1386,7 +1383,7 @@ fn grants(console: &Console, catalogue: &Catalogue, now: Timestamp) -> Vec<Eleme
 	let state = console.operator;
 	let mut body = vec![
 		grant_form(console, catalogue),
-		View().class(style::RULE_ACROSS).aria_hidden(true),
+		View().class(style::RULE_ACROSS).class("mt-2").aria_hidden(true),
 	];
 	// There before it speaks, so what it says is announced.
 	body.push(notice(state.grant_notice.get().unwrap_or_default()));
@@ -1467,6 +1464,7 @@ fn grant_form(console: &Console, catalogue: &Catalogue) -> Element {
 		days_label: "Days it lasts (optional)".to_owned(),
 		days_problem: about(problem.as_ref(), "plan-days").map(str::to_owned),
 		problem: about(problem.as_ref(), "plan").map(str::to_owned),
+		note: None,
 		days_focus: Some(fields.grant_days),
 		days_next: Some(fields.grant_note),
 		enabled: !granting,

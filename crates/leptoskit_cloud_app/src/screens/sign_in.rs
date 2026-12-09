@@ -32,6 +32,8 @@ use crate::components::block_button;
 use crate::components::button;
 use crate::components::field;
 use crate::components::field_focused;
+use crate::components::field_focused_hinted;
+use crate::components::field_hinted;
 use crate::components::focus_ring;
 use crate::components::link;
 use crate::components::margin_note;
@@ -621,7 +623,7 @@ fn sso_step(console: &Console, route: &SsoRoute, state: &SignInSheet) -> Element
 			send_code(flow, email);
 		},
 	);
-	let mut another = plain_button(Kind::Quiet, "Use another address", None, move || {
+	let mut another = plain_button(Kind::Quiet, "Use a different email", None, move || {
 		flow.sso_route.set(None);
 		flow.sso.reset();
 		flow.provider.reset();
@@ -1156,21 +1158,21 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 		lines.push(second_step(&console));
 	} else {
 		// A wrong code is the field's: it's marked, and says so under it.
+		// Where to look when it hasn't come is the field's hint, read
+		// with it.
 		let field = if state.problem_on_focus {
-			field_focused
+			field_focused_hinted
 		} else {
-			field
+			field_hinted
 		};
 		lines.push(field(
 			"sign-in-code",
 			"Code from the email",
 			input,
 			state.problem.as_deref(),
-		));
-		lines.push(
 			Text("Not there after a minute? Look in spam, or send another below.")
 				.class(style::MUTED),
-		);
+		));
 		lines.push(
 			focus_ring(
 				console.focus,

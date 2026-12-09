@@ -397,14 +397,17 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 				.class(style::MUTED),
 			)
 			.children(operator.then(|| {
-				// The grant form opens with this organisation in it.
+				// The grant form opens with this organisation in it, and
+				// focus lands on its plan, the one thing left to choose.
 				let form = console.operator.grant_form;
+				let plan = console.operator.fields.grant_plan;
 				let slug = billing.organization.slug.clone();
 				let navigation = console.navigation();
 				crate::components::link("Give it a plan in Operator →", "/operator").on_press(
 					move || {
 						form.update(|form| form.organization.clone_from(&slug));
 						navigation.navigate(crate::routes::Route::Operator);
+						plan.request();
 					},
 				)
 			}));

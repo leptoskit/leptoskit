@@ -410,11 +410,9 @@ fn terminal_row(row: TerminalRow, copied: RwSignal<Option<String>>) -> Element {
 	View()
 		.class("flex-col gap-2")
 		.role(Role::ListItem)
-		.child(Text(row.what).class(if row.danger {
-			style::LABEL_DANGER
-		} else {
-			style::LABEL
-		}))
+		// The words are plain ink, even where they can't be undone: the
+		// group's label and its ✕ say that, and the sentence stays readable.
+		.child(crate::components::prose(&row.what, style::LABEL))
 		.children(
 			row.commands
 				.into_iter()
@@ -488,7 +486,7 @@ pub(crate) fn scale_row(
 		});
 	let Some(plan) = plan else {
 		return TerminalRow::new(
-			format!("Change {whose} scale: sizes run xs to xl"),
+			format!("Change {whose} scale: sizes run from `xs` to `xl`"),
 			vec![command(&format!(
 				"lk cloud env update {environment} --size m --min 1 --max 3"
 			))],
@@ -521,7 +519,7 @@ pub(crate) fn scale_row(
 	let size = largest.min(Size::M);
 	let least = u32::from(!limits.require_sleep);
 	TerminalRow::new(
-		format!("Change {whose} scale: on {}, sizes run xs to {largest}", plan.name),
+		format!("Change {whose} scale: on {} sizes run from `xs` to `{largest}`", plan.name),
 		vec![command(&format!(
 			"lk cloud env update {environment} --size {size} --min {least} --max {most}"
 		))],

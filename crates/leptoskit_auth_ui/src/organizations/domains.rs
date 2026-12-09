@@ -166,7 +166,7 @@ impl DomainsState {
 
 		match self.list.data() {
 			Some(domains) if domains.is_empty() => {
-				body.push(Text(messages.no_domains()).class(appearance.class(Part::RowDetail)));
+				body.push(Text(messages.no_domains()).class(appearance.class(Part::Empty)));
 			}
 			Some(domains) => {
 				let busy = self.is_busy();
@@ -197,12 +197,17 @@ impl DomainsState {
 				Step::Code(email) => Some(messages.domain_code_sent(&email)),
 				Step::Address => None,
 			});
-		body.push(notice(
-			self.verified
-				.get()
-				.map(|domain| messages.domain_verified(&domain))
-				.or(sent),
-		));
+		// First, so it keeps its place however many domains there are, and
+		// its words are announced when they come.
+		body.insert(
+			0,
+			notice(
+				self.verified
+					.get()
+					.map(|domain| messages.domain_verified(&domain))
+					.or(sent),
+			),
+		);
 		body.extend(problem(self.problem.get()));
 		body.push(self.adding(organization.id));
 

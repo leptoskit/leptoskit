@@ -483,8 +483,8 @@ fn in_the_terminal(console: &Console, environment: &EnvironmentSummary, shipped:
 	if super::named(environment).is_some() {
 		rows.push(TerminalRow::danger(
 			format!(
-				"Delete {name} with its database, files and addresses: type its name, {name}, in \
-				 place of <environment>. Production and the other environments stay.",
+				"Delete {name} with its database, files and addresses; production and the other \
+				 environments stay. Type its name `{name}` in place of `<environment>`",
 				name = environment.name
 			),
 			vec![super::command_here(
@@ -501,8 +501,8 @@ fn in_the_terminal(console: &Console, environment: &EnvironmentSummary, shipped:
 	super::terminal_card(
 		&console,
 		"environment-terminal",
-		"Run deploys in your app's folder; the other commands work from any folder. \
-		 Variables, secrets and domains take effect at the next deployment.",
+		"Run link and deploy in your app's folder; the rest work from anywhere. Variables, \
+		 secrets and domains take effect at the next deployment.",
 		rows,
 	)
 }

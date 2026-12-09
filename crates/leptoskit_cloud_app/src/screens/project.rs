@@ -231,7 +231,7 @@ fn from_your_terminal(
 			crate::commands::deploy(&host, &organization.slug, &project.slug, None),
 		),
 		TerminalRow::new(
-			"Add a staging environment: its name goes in place of <name>",
+			"Add a staging environment: its name goes in place of `<name>`",
 			vec![scope.command("lk cloud env create <name> --kind staging")],
 		),
 		super::scale_row(console, &organization.slug, "<name>", "an environment's", |command| {
@@ -240,7 +240,7 @@ fn from_your_terminal(
 		TerminalRow::danger(
 			format!(
 				"Delete the project with its environments, their databases, files and \
-				 addresses: type its slug, {slug}, in place of <project>.",
+				 addresses. Type its slug `{slug}` in place of `<project>`",
 				slug = project.slug
 			),
 			vec![unscoped.command(&format!(
@@ -253,7 +253,7 @@ fn from_your_terminal(
 	super::terminal_card(
 		console,
 		"project-terminal",
-		"Run deploys in your app's folder; the other commands work from any folder.",
+		"Run link and deploy in your app's folder; the rest work from anywhere.",
 		rows,
 	)
 }

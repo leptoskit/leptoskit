@@ -284,11 +284,15 @@ const CHOSEN: &str = "[data-testid=account] [aria-pressed=true],[data-testid=org
 /// spaced at the shared language's 0.08em (the class compiler has no
 /// arbitrary tracking, so `tracking-widest` is set to it here).
 /// Identifiers in the drop-in's organisation form are set in mono, as the
-/// console's own are.
+/// console's own are. Asked for more contrast, the drawn faces give way to
+/// the system's, as everywhere in the shared language.
 const WRAP: &str = "body{text-wrap:pretty}h1,h2{text-wrap:balance}[class~=tracking-widest]{letter-\
                     spacing:.08em!important}[data-testid=organization-settin\
                     gs] input:is([aria-describedby~=organization-slug-hint],[aria-describedby~=\
-                    organization-logo-hint]){font-family:var(--cloud-font-mono)}";
+                    organization-logo-hint]){font-family:var(--cloud-font-mono)}@media (prefers-co\
+                    ntrast:more){:root{--cloud-font-sketch:system-ui,-apple-system,\"Segoe UI\",Rob\
+                    oto,sans-serif;--cloud-font-mono:ui-monospace,SFMono-Regular,Menlo,Consolas,mon\
+                    ospace}}";
 
 /// A button that can't be pressed yet looks it: quiet words, and a framed
 /// one goes flat, a hairline on the paper, and leaves its offset block. A
@@ -405,7 +409,10 @@ pub const MONO: &str = "font-[var(--cloud-font-mono)]";
 /// above a card title.
 pub const CARD_HEADLINE: &str = "text-xl leading-snug text-[var(--cloud-ink)]";
 /// A card's title: a step up in size, in ink.
-pub const CARD_TITLE: &str = "text-lg leading-snug text-[var(--cloud-ink)]";
+pub const CARD_TITLE: &str = "text-lg leading-[1.3] text-[var(--cloud-ink)]";
+/// A step's title inside a card, such as "Make an app": between the card's
+/// title and its body.
+pub const STEP_TITLE: &str = "text-[17px] leading-[1.3] text-[var(--cloud-ink)]";
 /// A page title.
 pub const PAGE_TITLE: &str = "text-3xl leading-tight text-[var(--cloud-ink)]";
 /// Body text. The sketch face's strokes need 15px to stay crisp.
@@ -419,16 +426,14 @@ pub const MUTED: &str = "text-[15px] leading-normal text-[var(--cloud-ink-3)]";
 /// A small label: timestamps, field labels, fine print. 13px is the smallest
 /// the sketch face is set at.
 pub const LABEL: &str = "text-[13px] leading-snug text-[var(--cloud-ink-2)]";
-/// [`LABEL`] for something that can't be undone: the bad ink, beside a
-/// drawn alert, never colour alone.
-pub const LABEL_DANGER: &str = "max-w-[560px] text-[13px] leading-snug text-[var(--cloud-bad)]";
 /// [`GROUP_LABEL`] over what can't be undone, in the bad ink.
-pub const GROUP_LABEL_DANGER: &str =
-	"font-[var(--cloud-font-mono)] text-[12px] tracking-widest text-[var(--cloud-bad)]";
+pub const GROUP_LABEL_DANGER: &str = "font-[var(--cloud-font-mono)] text-[13px] md:text-[12px] \
+                                      leading-[1.3] tracking-widest text-[var(--cloud-bad)]";
 /// A group label in capitals, as the rail uses: the mono face, like a stamp,
-/// at 12px, the smallest the mono face is set at for words a person reads.
-pub const GROUP_LABEL: &str =
-	"font-[var(--cloud-font-mono)] text-[12px] tracking-widest text-[var(--cloud-ink-3)]";
+/// at 12px, the smallest the mono face is set at for words a person reads,
+/// and 13px on a phone, as the shared language sets capitals there.
+pub const GROUP_LABEL: &str = "font-[var(--cloud-font-mono)] text-[13px] md:text-[12px] \
+                               leading-[1.3] tracking-widest text-[var(--cloud-ink-3)]";
 /// A hero number, in the mono face, whose figures always line up.
 pub const HERO_NUMBER: &str =
 	"font-[var(--cloud-font-mono)] text-3xl leading-none tabular-nums text-[var(--cloud-ink)]";
@@ -555,7 +560,7 @@ pub const SHELL: &str = "h-screen flex-col bg-[var(--cloud-paper)] text-[var(--c
 /// The mark's 44px target starts 6px in on a phone, so the mark lines up
 /// with the page's 16px edge, and 12px in beside the rail, over its icons;
 /// both edges clear a landscape phone's sensor housing.
-pub const TOP_BAR: &str = "h-12 sm:h-14 flex-row items-center gap-3 pl-safe-offset-1.5 \
+pub const TOP_BAR: &str = "h-12 md:h-14 flex-row items-center gap-3 pl-safe-offset-1.5 \
                            md:pl-safe-offset-3 pr-safe-offset-4 bg-[var(--cloud-surface)]";
 /// A 1px rule across the page.
 pub const RULE_ACROSS: &str = "h-px w-full bg-[var(--cloud-line)]";
@@ -652,11 +657,11 @@ pub const SWITCH_CURRENT: &str = "flex-row items-center gap-1 rounded-full borde
 /// A margin note, the shared callout: an opaque surface with a hairline,
 /// a 3px lilac pencil line as its first child, then a pencil and NOTE over
 /// its words.
-pub const NOTE: &str = "flex-row items-stretch gap-3 rounded-lg border border-[var(--cloud-line)] \
+pub const NOTE: &str = "flex-row items-stretch gap-3 rounded-xl border border-[var(--cloud-line)] \
                         bg-[var(--cloud-surface)] p-3";
 /// The word over a margin note.
-pub const NOTE_LABEL: &str =
-	"font-[var(--cloud-font-mono)] text-[12px] tracking-widest text-[var(--cloud-ink-2)]";
+pub const NOTE_LABEL: &str = "font-[var(--cloud-font-mono)] text-[13px] md:text-[12px] \
+                              leading-[1.3] tracking-widest text-[var(--cloud-ink-2)]";
 /// A margin note's pencil line, in lilac, the hand's colour: mint is kept
 /// for the machinery and for what ran.
 pub const NOTE_LINE: &str = "w-[3px] rounded-full bg-[var(--cloud-lilac)]";
@@ -680,6 +685,8 @@ pub const DISPLAY: &str = "text-[28px] sm:text-[36px] leading-[1.15] text-[var(-
 pub const LINK: &str = "text-[15px] text-[var(--cloud-ink)] hover:text-[var(--cloud-coral-text)]";
 /// The coral pen line under a link: the cue that isn't colour alone.
 pub const LINK_LINE: &str = "h-0.5 w-full rounded-full bg-[var(--cloud-coral)]";
+/// The faint line under a breadcrumb that leads up, at rest.
+pub const CRUMB_LINE: &str = "h-px w-full bg-[var(--cloud-control-line)]";
 /// What went wrong with a field, under it.
 pub const FIELD_ERROR: &str = "text-[15px] leading-normal text-[var(--cloud-bad)]";
 /// A choice in a radio group, at rest.
@@ -706,7 +713,7 @@ pub const DESK: &str = "min-h-screen w-full items-center bg-[var(--cloud-desk)] 
 pub const SHEET_FRAME: &str = "relative w-full max-w-md";
 /// A sheet of paper.
 pub const SHEET: &str = "relative flex-col gap-5 rounded-[6px] border \
-                         border-[var(--cloud-control-line)] bg-[var(--cloud-sheet)] px-5 py-6 \
+                         border-[var(--cloud-block)] bg-[var(--cloud-sheet)] px-5 py-6 \
                          md:px-8 md:py-8";
 /// The hard offset block under a sheet.
 pub const SHEET_BLOCK: &str =
@@ -717,7 +724,7 @@ pub const SHEET_RULE: &str = "h-px w-full bg-[var(--cloud-rule)]";
 pub const STAMP: &str = "flex-row items-center self-start rounded-[4px] border-2 px-1.5 py-0.5";
 /// A stamp's words. The 2px box gives them their weight.
 pub const STAMP_TEXT: &str =
-	"font-[var(--cloud-font-mono)] text-[12px] tracking-widest leading-none";
+	"font-[var(--cloud-font-mono)] text-[13px] md:text-[12px] tracking-widest leading-none";
 /// A sheet's large stamp's words.
 pub const STAMP_TEXT_LARGE: &str =
 	"font-[var(--cloud-font-mono)] text-[20px] tracking-widest leading-none";

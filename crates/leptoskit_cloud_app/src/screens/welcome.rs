@@ -8,10 +8,9 @@ use leptoskit::prelude::*;
 
 use super::masthead;
 use super::redirect;
-use crate::components::CommandBlock;
+use crate::components::GetStarted;
 use crate::components::Kind;
 use crate::components::focus_ring;
-use crate::components::link;
 use crate::components::link_button;
 use crate::components::raised_block;
 use crate::components::sheet;
@@ -99,7 +98,7 @@ pub fn page(navigation: &Navigation) -> Element {
 		&WelcomeSheet {
 			name: organization.name.clone(),
 			host: console.host(),
-			plan: PlanTerms::NotAvailable,
+			plan: crate::data::plan_terms(console.billing.plans.data().as_ref(), &organization.plan),
 			plan_slug: organization.plan.clone(),
 			organization: organization.slug,
 		},
@@ -152,62 +151,39 @@ pub fn view(console: &Console, state: &WelcomeSheet) -> Element {
 					)),
 			)
 			.child(Text(plan_sentence(&state.plan, &state.plan_slug)).class(style::SECONDARY)),
+		// On a phone the steps are long: the main action comes before them,
+		// on the first screen, rather than after.
+		to_projects(console, org, "welcome-projects-first").class("w-full sm:hidden"),
 		sheet_rule(),
 		// The way to the first release is here, as the commands to run:
-		// nothing to open first. Each command is written once, in order;
-		// someone with an app already starts at the second step.
-		View()
-			.class("flex-row flex-wrap items-center gap-x-3")
-			.child(
-				Text("These use lk, leptoskit's command line.")
-					.class(style::SECONDARY)
-					.class("min-w-0 shrink"),
-			)
-			.child(link("Install it ↗", crate::INSTALL_URL)),
-		View()
-			.class("flex-col gap-2 w-full")
-			.test_id("welcome-no-app")
-			.child(Heading(2, "Make an app").class(style::CARD_TITLE))
-			.child(Text("Skip this if you have one.").class(style::SECONDARY))
-			.child(
-				CommandBlock {
-					commands: vec!["lk new my-app --cloud".to_owned(), "cd my-app".to_owned()],
-				}
-				.build(console.copied),
-			),
-		View()
-			.class("flex-col gap-2 w-full")
-			.test_id("welcome-app")
-			.child(Heading(2, "Launch it").class(style::CARD_TITLE))
-			.child(
-				Text("In the app's folder, connect your terminal (once), then launch:")
-					.class(style::SECONDARY),
-			)
-			.child(
-				CommandBlock {
-					commands: vec![
-						crate::commands::login(&state.host),
-						crate::commands::launch(&state.host, None),
-					],
-				}
-				.build(console.copied),
-			),
+		// nothing to open first.
+		GetStarted {
+			host: state.host.clone(),
+			organization: None,
+			level: 2,
+			explain_launch: false,
+		}
+		.build(console.copied),
 		// Launched projects appear there; so does the way to make one
 		// without the terminal.
-		focus_ring(
-			console.focus,
-			"welcome-projects",
-			raised_block(
-				Pressable("Go to your projects")
-					.href(format!("/{org}"))
-					.class(Kind::Primary.class_name())
-					.class("w-full")
-					.child(Text("Go to your projects")),
-			),
-		)
-		.class("w-full"),
+		to_projects(console, org, "welcome-projects").class("w-full hidden sm:flex"),
 	])
 	.test_id("welcome")
+}
+
+/// "Go to your projects", the sheet's main action.
+fn to_projects(console: &Console, org: &str, id: &str) -> Element {
+	focus_ring(
+		console.focus,
+		id,
+		raised_block(
+			Pressable("Go to your projects")
+				.href(format!("/{org}"))
+				.class(Kind::Primary.class_name())
+				.class("w-full")
+				.child(Text("Go to your projects")),
+		),
+	)
 }
 
 #[cfg(test)]

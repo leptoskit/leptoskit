@@ -66,6 +66,9 @@ pub struct PlanChoice {
 	/// What's wrong with the choice, such as none made: said under the
 	/// choices, and read with the one focus goes to.
 	pub problem: Option<String>,
+	/// What the choice means, said under the choices and read with the one
+	/// focus lands on, such as what the usual plan is.
+	pub note: Option<String>,
 	/// Moves focus to the days field, for a problem with them.
 	pub days_focus: Option<FocusRequest>,
 	/// Where Enter in the days field goes, when a field follows it: the
@@ -105,7 +108,15 @@ impl PlanChoice {
 		// the arrow keys move between options and check the one they reach.
 		let focus = focus.unwrap_or_default();
 		let problem_id = format!("{}-plan-problem", self.id);
-		let problem = self.problem.clone();
+		let note_id = format!("{}-plan-note", self.id);
+		// What the Tab stop is described by: the problem, then the note.
+		let described: Vec<String> = self
+			.problem
+			.as_ref()
+			.map(|_| problem_id.clone())
+			.into_iter()
+			.chain(self.note.as_ref().map(|_| note_id.clone()))
+			.collect();
 		let options = order
 			.iter()
 			.cloned()
@@ -147,8 +158,8 @@ impl PlanChoice {
 				if stop {
 					choice = choice.focus_on(focus);
 
-					if problem.is_some() {
-						choice = choice.aria_described_by([problem_id.clone()]);
+					if !described.is_empty() {
+						choice = choice.aria_described_by(described.clone());
 					}
 				}
 
@@ -158,15 +169,10 @@ impl PlanChoice {
 		let escape = cancel.clone();
 		let enabled = self.enabled;
 		let slugs: Vec<Option<String>> = order.into_iter().map(|(slug, _)| slug).collect();
-		// On a phone, two by two when they pair up, and one under another
-		// when one would be left alone on a row; in a row from 640px.
-		let paired = slugs.len() % 2 == 0;
+		// On a phone, one under another, full width, however many there
+		// are; in a row from 640px.
 		let group = View()
-			.class(if paired {
-				"grid grid-cols-2 gap-2 sm:flex sm:flex-row sm:flex-wrap"
-			} else {
-				"grid grid-cols-1 gap-2 sm:flex sm:flex-row sm:flex-wrap"
-			})
+			.class("grid grid-cols-1 gap-2 sm:flex sm:flex-row sm:flex-wrap")
 			.role(Role::RadioGroup)
 			.accessibility_label(self.label.clone())
 			.on_key(move |key| {
@@ -198,6 +204,11 @@ impl PlanChoice {
 				self.problem
 					.as_deref()
 					.map(|problem| problem_described(problem).id(problem_id.clone())),
+			)
+			.children(
+				self.note
+					.clone()
+					.map(|note| Text(note).id(note_id.clone()).class(style::MUTED)),
 			);
 
 		if self.chosen.is_some() {

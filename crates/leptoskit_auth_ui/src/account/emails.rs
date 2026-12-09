@@ -119,7 +119,9 @@ impl EmailsState {
 			(None, Adding::Code(email)) => Some(messages.code_sent(&email)),
 			(None, _) => None,
 		};
-		body.push(notice(said));
+		// First, so it keeps its place however many addresses there are,
+		// and its words are announced when they come.
+		body.insert(0, notice(said));
 		body.extend(problem(self.problem.get()));
 		body.push(self.adding());
 

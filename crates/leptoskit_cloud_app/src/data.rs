@@ -56,6 +56,35 @@ pub enum PlanTerms {
 	},
 }
 
+/// What the plan `slug` includes, from the catalogue's `plans`, when the
+/// console has them: a free plan's allowance and what happens once it's
+/// used up, in the words Billing uses.
+#[must_use]
+pub fn plan_terms(plans: Option<&leptoskit_cloud::billing::PlanList>, slug: &str) -> PlanTerms {
+	let Some(plans) = plans else {
+		return PlanTerms::NotAvailable;
+	};
+	let Some(plan) = plans.plans.iter().find(|plan| plan.id == slug) else {
+		return PlanTerms::NotAvailable;
+	};
+
+	match (plan.monthly, plans.currency.as_deref()) {
+		(Some(0), Some(currency)) if plan.included_usage > 0 => PlanTerms::Known {
+			name: plan.name.clone(),
+			includes: format!(
+				"free, with {} of usage each month. Once it's used up, nothing new deploys and \
+				 running environments sleep until next month",
+				crate::screens::billing::money(currency, plan.included_usage)
+			),
+		},
+		(Some(0), _) => PlanTerms::Known {
+			name: plan.name.clone(),
+			includes: "free".to_owned(),
+		},
+		_ => PlanTerms::NotAvailable,
+	}
+}
+
 /// A plan's slug as a name: `hobby` is "Hobby".
 #[must_use]
 pub fn plan_name(slug: &str) -> String {

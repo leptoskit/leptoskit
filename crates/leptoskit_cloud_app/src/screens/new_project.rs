@@ -17,7 +17,7 @@ use leptoskit_cloud::projects::CreateProject;
 use leptoskit_cloud::projects::Detected;
 use leptoskit_cloud::slug::Slug;
 
-use crate::components::CommandBlock;
+use crate::components::GetStarted;
 use crate::components::Kind;
 use crate::components::field_focused;
 use crate::components::field_while_typing;
@@ -219,61 +219,18 @@ pub fn view(console: &Console, navigation: &Navigation, page: &NewProjectPage) -
 
 /// From the terminal: `lk cloud launch` makes the project and ships it.
 fn terminal(console: &Console, organization: &OrganizationSummary) -> Element {
-	let host = console.host();
-	let launch = crate::commands::launch(
-		&host,
-		(!organization.personal).then_some(organization.slug.as_str()),
-	);
-
 	View()
 		.class(style::CARD)
 		.test_id("new-project-terminal")
 		.child(Heading(2, "From your terminal").class(style::CARD_TITLE))
 		.child(
-			View()
-				.class("flex-row flex-wrap items-center gap-x-3")
-				.child(
-					Text("These use lk, leptoskit's command line.")
-						.class(style::SECONDARY)
-						.class("min-w-0 shrink"),
-				)
-				.child(link("Install it ↗", crate::INSTALL_URL)),
-		)
-		// The same two steps as the welcome page, each command written once.
-		.child(
-			View()
-				.class("flex-col gap-2")
-				.child(Heading(3, "Make an app").class(style::BODY))
-				.child(Text("Skip this if you have one.").class(style::SECONDARY))
-				.child(
-					CommandBlock {
-						commands: vec!["lk new my-app --cloud".to_owned(), "cd my-app".to_owned()],
-					}
-					.build(console.copied),
-				),
-		)
-		.child(
-			View()
-				.class("flex-col gap-2")
-				.child(Heading(3, "Launch it").class(style::BODY))
-				.child(
-					Text("In the app's folder, connect your terminal (once), then launch:")
-						.class(style::SECONDARY),
-				)
-				.child(
-					CommandBlock {
-						commands: vec![crate::commands::login(&host), launch],
-					}
-					.build(console.copied),
-				)
-				.child(
-					Text(
-						"Launch makes the project, shows what it will cost each month, and ships \
-						 the first deployment when you say yes. The project then appears in \
-						 Projects.",
-					)
-					.class(style::MUTED),
-				),
+			GetStarted {
+				host: console.host(),
+				organization: (!organization.personal).then(|| organization.slug.clone()),
+				level: 3,
+				explain_launch: true,
+			}
+			.build(console.copied),
 		)
 }
 
@@ -432,7 +389,9 @@ fn empty_form(
 		)
 		.child(field_focused("project-name", "Name", name, form.name_problem.as_deref()))
 		.child(slug_field(
-			form.slug_refused,
+			// A problem a press brought to light moved focus to the field,
+			// which reads it: it isn't said politely as well.
+			form.slug_refused || (new.tried.get() && new.slug.get().is_none()),
 			"project-slug",
 			slug,
 			// While the slug follows the name, a problem with it waits for

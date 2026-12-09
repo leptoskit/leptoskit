@@ -226,7 +226,7 @@ fn row(console: &Console, organization: &OrganizationSummary) -> Element {
 					&format!("organization-{}", organization.slug),
 					Pressable(format!("{}: projects", organization.name))
 						.href(href)
-						.class("min-h-11 flex-col justify-center gap-px cursor-pointer active:opacity-70")
+						.class("-my-2 min-h-11 flex-col justify-center gap-px cursor-pointer active:opacity-70")
 						.child(Text(organization.name.clone()).class(style::CARD_TITLE))
 						.child(
 							View()
@@ -382,7 +382,9 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 		.child(Heading(2, "New organisation").class(style::CARD_TITLE))
 		.child(field_focused("organization-name", "Name", name, name_problem.as_deref()))
 		.child(super::new_project::slug_field(
-			form.slug_refused,
+			// A problem a press brought to light moved focus to the field,
+			// which reads it: it isn't said politely as well.
+			form.slug_refused || (new.tried.get() && new.slug.get().is_none()),
 			"organization-slug",
 			slug,
 			// While the slug follows the name, a problem with it waits for

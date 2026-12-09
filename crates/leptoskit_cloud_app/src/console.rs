@@ -477,10 +477,14 @@ impl BillingState {
 				query_scope::<Plans>(),
 				{
 					let navigation = navigation.clone();
+					// And on the first-run pages, which say what the plan
+					// includes.
 					move || match navigation.current() {
-						Route::OrgBilling(_) | Route::OrgProject(_) | Route::OrgProjectEnv(_) => {
-							Some(Args::new(Plans {}))
-						}
+						Route::OrgBilling(_)
+						| Route::OrgProject(_)
+						| Route::OrgProjectEnv(_)
+						| Route::Org(_)
+						| Route::Welcome => Some(Args::new(Plans {})),
 						_ => None,
 					}
 				},

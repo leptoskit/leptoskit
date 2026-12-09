@@ -15,6 +15,7 @@ use leptoskit_cloud::account::WhoAmI;
 
 use crate::components::Kind;
 use crate::components::field_focused_hinted;
+use crate::components::field_while_typing;
 use crate::components::field_with_buttons;
 use crate::components::focus_ring;
 use crate::components::plain_button;
@@ -41,6 +42,9 @@ pub struct UsernameForm {
 	/// What's wrong with it: the slug rules as it's typed, or the server's
 	/// answer to the last save.
 	pub problem: Option<String>,
+	/// Whether the problem is the answer to a press, which put focus on
+	/// the field: it's read then. Otherwise it's said politely as typed.
+	pub pressed: bool,
 	/// Whether it's being saved.
 	pub saving: bool,
 }
@@ -63,6 +67,7 @@ impl Username {
 		let state = console.username;
 		let editing = state.editing.get().then(|| {
 			let typed = state.typed.get();
+			let pressed = state.problem.get().is_some();
 			let problem = state.problem.get().or_else(|| {
 				(typed != own.slug)
 					.then(|| super::organizations::slug_for("", Some(&typed)).1)
@@ -72,6 +77,7 @@ impl Username {
 			UsernameForm {
 				typed,
 				problem,
+				pressed,
 				saving: state.rename.is_pending(),
 			}
 		});
@@ -133,8 +139,8 @@ fn row(console: &Console, username: &Username) -> Element {
 		.class("flex-row flex-wrap items-center gap-3")
 		.child(
 			Text(username.slug.clone())
-				.class(style::BODY)
-				.class(style::MONO),
+				.class(style::MONO)
+				.class("text-[15px] leading-normal text-[var(--cloud-ink)]"),
 		)
 		.children(username.editable.then(|| {
 			focus_ring(
@@ -282,9 +288,14 @@ fn editor(console: &Console, current: &str, form: &UsernameForm) -> Element {
 
 	// What saving does is said with the field, like its error, so it comes
 	// before the buttons.
-	// Every refusal puts focus on the field, so its problem is the
-	// field's description, said as focus arrives.
-	let described = field_focused_hinted(
+	// A problem found as it's typed is said politely; a refused press puts
+	// focus on the field, so its problem is the field's description then.
+	let field = if form.pressed {
+		field_focused_hinted
+	} else {
+		field_while_typing
+	};
+	let described = field(
 		"account-username",
 		"Username",
 		input,

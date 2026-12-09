@@ -98,21 +98,18 @@ pub struct Ask {
 
 /// What to say when the device flow fails, from the server's error.
 #[must_use]
-pub fn device_problem(error: &ErrorResponse, host: &str) -> String {
+pub fn device_problem(error: &ErrorResponse) -> String {
 	match error.error.as_str() {
 		"rate_limited" => "Too many tries. Wait a minute, then try again.".to_owned(),
-		"not_found" => expired(host),
+		"not_found" => EXPIRED.to_owned(),
 		_ => error.message.clone(),
 	}
 }
 
-/// A code that's gone, and the command that makes a new one on this cloud.
-fn expired(host: &str) -> String {
-	format!(
-		"This code has expired or was already used. Run “{}” again for a new one.",
-		crate::commands::login(host)
-	)
-}
+/// A code that's gone. The command itself is shown beside it, in the mono
+/// face, never quoted inside the sentence.
+const EXPIRED: &str =
+	"This code has expired or was already used. Running the login command again makes a new one.";
 
 impl DeviceSheet {
 	/// The sheet the console's state calls for on `route`.
@@ -191,13 +188,13 @@ impl DeviceSheet {
 					// Asking for a recent sign-in is the dialog's to say.
 					problem: decision_error
 						.filter(|error| !ConfirmItsYou::answers(error))
-						.map(|error| device_problem(&error, &console.host())),
+						.map(|error| device_problem(&error)),
 				}))
 			}
 			(None, Some(error)) if error.error == "not_found" => Self::Expired { code },
 			(None, Some(error)) => Self::Failed {
 				code,
-				error: device_problem(&error, &console.host()),
+				error: device_problem(&error),
 			},
 			(None, None) => Self::Loading,
 		}
@@ -236,7 +233,16 @@ pub fn view(console: &Console, navigation: &Navigation, state: &DeviceSheet) -> 
 			vec![
 				Heading(1, "This code can't be used").class(style::DISPLAY),
 				code_text(code),
-				problem(expired(&console.host())),
+				problem(EXPIRED),
+				View()
+					.class("flex-col gap-2 w-full")
+					.child(Text("In your terminal:").class(style::SECONDARY))
+					.child(
+						CommandLine {
+							command: crate::commands::login(&console.host()),
+						}
+						.build(console.copied),
+					),
 				link("Enter a different code →", "/device"),
 			]
 		}
@@ -583,8 +589,8 @@ mod tests {
 			retry_after: None,
 		};
 		assert_eq!(
-			device_problem(&error, crate::commands::HOSTED),
-			"This code has expired or was already used. Run “lk cloud login” again for a new one."
+			device_problem(&error),
+			EXPIRED
 		);
 	}
 }

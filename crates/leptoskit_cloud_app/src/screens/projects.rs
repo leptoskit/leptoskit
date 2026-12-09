@@ -11,7 +11,7 @@ use leptoskit::prelude::*;
 use leptoskit_cloud::account::OrganizationSummary;
 use leptoskit_cloud::projects::ProjectSummary;
 
-use crate::components::CommandBlock;
+use crate::components::GetStarted;
 use crate::components::Kind;
 use crate::components::TurnCard;
 use crate::components::fact;
@@ -66,7 +66,10 @@ impl ProjectsPage {
 						slug: route.org.clone(),
 					},
 					Some(organization) => Self::Organization {
-						plan: PlanTerms::NotAvailable,
+						plan: crate::data::plan_terms(
+							console.billing.plans.data().as_ref(),
+							&organization.plan,
+						),
 						organization: organization.clone(),
 						projects: Load::of(&console.projects, rpc_problem),
 					},
@@ -242,22 +245,14 @@ fn empty(console: &Console, organization: &OrganizationSummary, plan: &PlanTerms
 			link_button(Kind::Primary, "New project", format!("/{org}/new")),
 		),
 		View()
-			.class("flex-col gap-2 w-full")
+			.class("flex-col gap-4 w-full")
+			.child(Heading(2, "Or from your terminal").class(style::CARD_TITLE))
 			.child(
-				Text("Or from your terminal: make an app, connect your terminal, and launch it.")
-					.class(style::SECONDARY),
-			)
-			.child(
-				CommandBlock {
-					commands: vec![
-						"lk new my-app --cloud".to_owned(),
-						"cd my-app".to_owned(),
-						crate::commands::login(&console.host()),
-						crate::commands::launch(
-							&console.host(),
-							(!organization.personal).then_some(org.as_str()),
-						),
-					],
+				GetStarted {
+					host: console.host(),
+					organization: (!organization.personal).then(|| org.clone()),
+					level: 3,
+					explain_launch: true,
 				}
 				.build(console.copied),
 			),

@@ -344,22 +344,26 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 		Route::Operator => Some("Operator"),
 		_ => None,
 	};
+	// A phone has room for one crumb: the page above this one, so the bar
+	// is the way up rather than the heading again.
 	let crumb = organization.filter(|_| own_page.is_none()).map(|org| {
+		let current = in_project.is_none() && matches!(chrome.route, Route::Org(_));
 		let mut crumb = Pressable(format!("{}: projects", org.name))
 			.href(home.clone())
 			.class("min-h-11 min-w-0 flex-row items-center cursor-pointer shrink active:opacity-70")
-			.class(if in_project.is_some() {
+			.class(if in_environment {
 				"hidden sm:flex"
 			} else {
 				"flex"
 			})
-			.child(
+			.child(crumb_words(
 				Text(org.name.clone())
 					.class(style::CARD_TITLE)
 					.class("truncate"),
-			);
+				current,
+			));
 
-		if in_project.is_none() && matches!(chrome.route, Route::Org(_)) {
+		if current {
 			crumb = crumb.aria_current(Current::Page);
 		}
 
@@ -377,7 +381,15 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 			let mut link = Pressable(format!("{name}: overview"))
 				.href(format!("/{org}/{project}"))
 				.class("min-h-11 min-w-0 flex-row items-center cursor-pointer shrink active:opacity-70")
-				.child(Text(name).class(style::CARD_TITLE).class("truncate"));
+				.class(if in_environment {
+					"flex"
+				} else {
+					"hidden sm:flex"
+				})
+				.child(crumb_words(
+					Text(name).class(style::CARD_TITLE).class("truncate"),
+					!in_environment,
+				));
 
 			if !in_environment {
 				link = link.aria_current(Current::Page);
@@ -432,10 +444,11 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 			// A trail only when there's one: an empty landmark is noise.
 			let trail = View().class("flex-1 min-w-0 flex-row items-center gap-1 sm:gap-2");
 			if let Some(page) = own_page {
+				// The page's own heading says it on a phone.
 				trail.child(
 					Text(page)
 						.class(style::CARD_TITLE)
-						.class("truncate")
+						.class("truncate hidden sm:flex")
 						.aria_hidden(true),
 				)
 			} else if crumb.is_some() || !project.is_empty() {
@@ -450,7 +463,12 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 		})
 		.child(offline)
 		.children(shipping)
-		.children(cost.map(|cost| View().class("hidden sm:flex").child(cost)))
+		// The plan is an organisation's: pages about the person, or the
+		// whole cloud, don't show one.
+		.children(
+			cost.filter(|_| own_page.is_none())
+				.map(|cost| View().class("hidden sm:flex").child(cost)),
+		)
 		.child(
 			View()
 				.class("hidden sm:flex")
@@ -885,4 +903,13 @@ fn tab(label: &str, name: &str, path: &str, href: &str, current: Option<Current>
 	}
 
 	tab
+}
+
+/// A crumb's words, with a faint line under them at rest when they lead
+/// somewhere else, as a link's do; none under the page you're on.
+fn crumb_words(words: Element, current: bool) -> Element {
+	View()
+		.class("min-w-0 flex-col gap-0.5")
+		.child(words)
+		.children((!current).then(|| View().class(style::CRUMB_LINE).aria_hidden(true)))
 }

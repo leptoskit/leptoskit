@@ -338,7 +338,7 @@ impl TurnCard {
 					.child(back),
 			)
 			.child(
-				Text("Where the front's facts come from, and the command that prints them in a terminal.")
+				Text("Where this card's facts come from, and the command that prints them in a terminal.")
 					.class(style::UNDERSIDE_TEXT),
 			)
 			.child(command_row(&self.source, turned, &self.id))
@@ -378,9 +378,10 @@ fn command_row(command: &str, turned: Turned, card: &str) -> Element {
 		]
 	});
 
-	// The command in its own well in the ink, as it is on paper.
+	// The command in its own well in the ink, as it is on paper, set a
+	// little apart from the sentence above so its label reads as its own.
 	View()
-		.class("flex-col gap-1.5")
+		.class("flex-col gap-1.5 mt-1")
 		.child(Text("Command").class(style::UNDERSIDE_LABEL))
 		.child(
 			View()

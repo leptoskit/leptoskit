@@ -8,6 +8,7 @@
 
 mod chips;
 mod command_block;
+mod get_started;
 mod icons;
 mod mark;
 mod once_value;
@@ -28,6 +29,7 @@ pub use chips::env_pill;
 pub use command_block::COPIED_FOR;
 pub use command_block::CommandBlock;
 pub use command_block::CommandLine;
+pub use get_started::GetStarted;
 pub use icons::ICON_BIN;
 pub use icons::ICON_PENCIL;
 pub use icons::IconTone;
@@ -347,6 +349,32 @@ pub fn plain_button(
 }
 
 /// Words over the coral pen line, as links and quiet buttons draw them.
+/// A sentence in `class` with its code, written between backticks, in the
+/// mono face: leptoskit's text runs have no face of their own, so each part
+/// is its own text, in a row that wraps. Write the sentence so no stop or
+/// comma follows a piece of code, which would stand apart from it.
+pub(crate) fn prose(text: &str, class: &'static str) -> Element {
+	if !text.contains('`') {
+		return Text(text.to_owned()).class(class);
+	}
+
+	View()
+		.class("flex-row flex-wrap items-center gap-x-1.5")
+		.children(
+			text.split('`')
+				.enumerate()
+				.map(|(index, part)| (index % 2 == 1, part.trim()))
+				.filter(|(_, part)| !part.is_empty())
+				.map(|(code, part)| {
+					if code {
+						Text(part.to_owned()).class(style::CODE)
+					} else {
+						Text(part.to_owned()).class(class).class("min-w-0 shrink")
+					}
+				}),
+		)
+}
+
 pub(crate) fn underlined(words: Element) -> Element {
 	View()
 		.class("flex-col gap-px")
