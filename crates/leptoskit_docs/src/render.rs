@@ -629,6 +629,17 @@ impl<'d> Walker<'d, '_> {
 				}
 			}
 		}
+		// A table of three or more columns whose values are all short (figures,
+		// yes or no, a version) stacks on a phone into cards whose values sit
+		// two to a line, rather than one under the other.
+		let compact = labels.len() >= 3
+			&& rows.clone().skip(1).all(|row| {
+				row.children()
+					.into_iter()
+					.flatten()
+					.skip(1)
+					.all(|cell| cell.to_string().trim().chars().count() <= COMPACT_VALUE)
+			});
 		self.in_table += 1;
 		let head = rows.next().map(|row| self.row(row, &table.align, None));
 		let body = rows
@@ -640,6 +651,7 @@ impl<'d> Walker<'d, '_> {
 		// table wider than the column.
 		html::div()
 			.class("lk-table")
+			.bool_attr("data-compact", compact)
 			.child(
 				html::div().class("lk-table-scroll").child(
 					html::table()
@@ -892,6 +904,10 @@ impl<'d> Walker<'d, '_> {
 		element.child(children).into()
 	}
 }
+
+/// The longest value, in characters, that lets a table's phone cards set
+/// their values two to a line.
+const COMPACT_VALUE: usize = 24;
 
 /// Where a list item or a table cell ends in a section's search text, so a
 /// result's snippet doesn't run two cells or two items into one sentence.

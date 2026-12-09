@@ -144,11 +144,15 @@ pub(crate) fn page(page: Page<'_>) -> String {
 										.class("lk-page-footer")
 										.child_opt(actions)
 										.child_opt(pages),
-								),
+								)
+								// Inside the page's column: the sticky sidebar
+								// then rides to the very end without sliding
+								// under the header, and the open drawer makes
+								// the footer inert with the rest of the page.
+								.child(site_footer(site, &root)),
 						)
 						.child_opt(contents(headings)),
 				)
-				.child(site_footer(site, &root))
 				.child(search_dialog()),
 		);
 
@@ -376,9 +380,8 @@ fn header(site: &Site, root: &str) -> HtmlElement {
 					html::button()
 						.attr("type", "button")
 						.attr("data-lk-search-open", "")
-						// The name is the visible word; the shortcut is in
-						// aria-keyshortcuts.
-						.attr("aria-label", "Search")
+						// The name is the visible word (hidden only visually on
+						// a phone); the shortcut is in aria-keyshortcuts.
 						.attr("aria-keyshortcuts", "Control+K Meta+K")
 						.attr("aria-haspopup", "dialog")
 						.class("lk-search-button")
@@ -387,12 +390,7 @@ fn header(site: &Site, root: &str) -> HtmlElement {
 								.class("lk-search-icon")
 								.raw_html(RawHtml::trusted(SEARCH_ICON)),
 						)
-						.child(
-							html::span()
-								.attr("aria-hidden", "true")
-								.class("lk-search-hint")
-								.text("Search"),
-						)
+						.child(html::span().class("lk-search-hint").text("Search"))
 						// site.js shows "⌘K" on Apple devices. A bare "/" would be
 						// a one-key shortcut no reader could turn off, and would
 						// take Firefox's find-in-page key.

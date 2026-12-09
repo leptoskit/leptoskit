@@ -12,7 +12,8 @@ From the security screen, after a recent sign-in (or step-up, once the account h
 use leptoskit::auth::client::add_passkey;
 
 let add = use_mutation(add_passkey());
-add.mutate(Some("Work laptop".into()));        // PasskeyAdded { passkey, session, recovery_codes }
+// Answers PasskeyAdded { passkey, session, recovery_codes }.
+add.mutate(Some("Work laptop".into()));
 ```
 
 The browser asks the person to confirm with their fingerprint, face, or screen lock. The passkey is named as given, or after the passkey provider that saved it, such as "1Password", "Apple Passwords", or "Google Password Manager", so the list matches what the person sees in their password manager. When the device doesn't say which provider it is, the passkey is named after the device, such as "Passkey on Safari on macOS". Like turning on an authenticator, adding one emails the account, moves the session to `aal2` with a new token, and gives an account without recovery codes ten of them, shown once.

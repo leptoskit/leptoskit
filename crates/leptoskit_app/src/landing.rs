@@ -422,12 +422,17 @@ fn header(mode: Mode) -> Element {
 				.role(Role::Navigation)
 				.accessibility_label("Main navigation")
 				.id("nav")
+				// The docs come first, where the narrowest phone's row of
+				// links still shows them, in the tab order as on screen.
+				.child(link("nav-docs", "Docs", "/docs/"))
 				.child(link("nav-tree", "Platforms", "#tree"))
 				.child(link("nav-toolkit", "Live demo", "#toolkit"))
 				.child(link("nav-features", "Features", "#capabilities"))
 				.child(link("nav-cloud", "Deploy", "#cloud"))
 				.child(link("nav-examples", "Examples", "/docs/examples.html"))
-				.child(link("nav-docs", "Docs", "/docs/")),
+				// The narrowest phones drop GitHub from the buttons above;
+				// it stays in reach at the end of this row instead.
+				.child(link("nav-repository", "GitHub ↗", REPOSITORY)),
 		)
 		.child(
 			View()
@@ -565,10 +570,11 @@ fn hero() -> Element {
 					View()
 						.id("hero-note")
 						.motion(rise(420))
-						// Where each platform stands is on the stage, in each
-						// scene's caption, and in the first link.
+						// Where the platforms stand, in a line, for a reader
+						// who only skims the first screen; each scene's caption
+						// and the first link say more.
 						.child(Text(format!(
-							"Version {} · Open source under the Unlicense",
+							"Version {} · Web in production, native in development · Unlicense",
 							release()
 						)))
 						.child(
@@ -792,13 +798,13 @@ fn scenes() -> Element {
 			// still drawing itself.
 			let first = index == 0;
 			let device = device("stage", platform, (!first).then_some(index)).aria_hidden(true);
-			// A narrow caption breaks only between its three parts, never
-			// inside "HTML and the DOM".
+			// A narrow caption breaks only after a part's dot, never inside
+			// "HTML and the DOM" nor before a dot.
 			let whole = |part: &str| part.replace(' ', "\u{a0}");
 			let caption = text(
 				&format!("{id}-caption"),
 				&format!(
-					"{} · {} · {}",
+					"{}\u{a0}· {}\u{a0}· {}",
 					whole(platform.name),
 					whole(platform.toolkit),
 					whole(platform.status)
@@ -952,17 +958,17 @@ fn proof() -> Element {
 		(
 			"108 ms",
 			"to put 1,000 cards on the screen.",
-			"React Native 745 ms · Lynx 443 ms · Flutter 253 ms",
+			"React\u{a0}Native\u{a0}745\u{a0}ms · Lynx\u{a0}443\u{a0}ms · Flutter\u{a0}253\u{a0}ms",
 		),
 		(
 			"5 ms/s",
 			"of stutter while 300 numbers change on every frame.",
-			"React Native 478 · Lynx 130 · Flutter 579 ms/s",
+			"React\u{a0}Native\u{a0}478 · Lynx\u{a0}130 · Flutter\u{a0}579\u{a0}ms/s",
 		),
 		(
 			"0 ms/s",
 			"of stutter in a native scroll while your code is busy.",
-			"React Native 314 · Lynx 579 · Flutter 342 ms/s",
+			"React\u{a0}Native\u{a0}314 · Lynx\u{a0}579 · Flutter\u{a0}342\u{a0}ms/s",
 		),
 	]
 	.into_iter()
@@ -985,7 +991,7 @@ fn proof() -> Element {
 		.child(
 			prose(
 				"The same app, built the idiomatic way in each framework and timed from screen \
-				 recordings on an Android 16 phone: medians of five runs, 1 November 2026. \
+				 recordings on an Android\u{a0}16 phone: medians of five runs, 1\u{a0}November\u{a0}2026. \
 				 Stutter is milliseconds late per second of motion; under 5 feels smooth. Not \
 				 every row is a win: when your code drives a scroll itself, Flutter and Lynx run \
 				 smoother.",
@@ -1212,7 +1218,7 @@ fn capabilities() -> Element {
 		(
 			"confidence",
 			"Agents and tests",
-			"Agents can build it. Tests keep it honest.",
+			"Agents can build it.",
 			"Builder code the compiler checks, an MCP server inside your app, and `leptoskit mcp` to \
 			 drive DevTools, devices, and component tests from an agent.",
 			"Connect agents with MCP →",

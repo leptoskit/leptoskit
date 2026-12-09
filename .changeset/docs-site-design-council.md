@@ -54,13 +54,17 @@ A design review of the leptoskit website and docs led to these changes in the ge
 - Search excerpts always end on a whole word.
 - The breadcrumb starts with the docs' first page ("Docs" where `Site::home` leads out of the docs, else the site's title, `a.lk-crumb-home`), and a part's name links to the part's first page (`a.lk-crumb-part`) unless that is the page itself, so a phone has a way back to the docs' first page.
 - The lettering toggle has a space between "Aa" and "Plain", so its visible text matches its name.
-- A wide code block or table is a labelled `group` rather than a `region`, so a page of them no longer fills the landmarks list. A table at most 8px too wide no longer counts as overflowing.
+- A wide code block or table is a labelled `group` rather than a `region`, so a page of them no longer fills the landmarks list. A table wider than its frame by any amount scrolls inside it with the fade; a phone's stacked table never does.
 - Search results show up to two lines of snippet, cut on a whole word to about 110 characters; a list item or table cell ends with `·` in the search text, so a snippet doesn't run them together. `lk` also finds `leptoskit`, and "lk dev" puts "Building and serving" first.
 - Only a page's title and lead paragraph rise into place as it loads.
 - On wide screens (90rem and up) the sidebar is 18.5rem wide.
-- Every page ends with a site footer (`footer.lk-site-footer`): the site's name, then "Docs home" (where `Site::home` leads out of the docs), the source code, and on GitHub its releases and issues, and `llms.txt`. The page's own footer keeps only "Edit this page"; "View Markdown" and its copy button are at the page's top.
-- The header's search button is named "Search", its visible word.
+- Every page's column ends with a site footer (`footer.lk-site-footer`, inside `<main>`): the site's name, then "Docs home" (where `Site::home` leads out of the docs), the source code, and on GitHub its releases and issues, and `llms.txt`. The page's own footer keeps only "Edit this page"; "View Markdown" and its copy button are at the page's top.
+- The header's search button takes its name from its visible word, "Search" (no `aria-label`); on a phone the word is hidden only visually.
 - Tabs move to the first and last tab with Home and End, and the tab list leaves room for a focused tab's ring.
 - A search that finds nothing lists the first chapters to start from and, for a GitHub repository, "Ask on GitHub"; nothing is chosen until an arrow key chooses it. "webview" finds "web view", and "hot reload" or "live reload" put "Building and serving" first. A results list longer than the dialog fades at the edge it continues past.
 - Without script on a phone, the chapter menu button is hidden and the chapters follow the page.
 - The narrow-screen contents box stays open when it is opened after the bar has stuck.
+- A table of three or more columns whose values are all short (24 characters or fewer) carries `data-compact`: on a phone its cards set the values two to a line.
+- Closing the chapter drawer puts focus back on the menu button whenever focus is outside the header.
+- The narrow-screen contents box also closes on a tap or click outside it.
+- Search matches plurals ("secrets" finds "Secret management"), and "env", "env vars" and "environment variables" put "Secret management" and "Configuration" first.

@@ -307,6 +307,28 @@ if (scenes) {
 			markerOf(link)?.scrollIntoView({ block: "start", behavior: "smooth" });
 		});
 	}
+	// The hero's fan of devices names the same platforms. Off the pinned
+	// stage a card brings its own scene into view (turning the phone's row
+	// to it), not just the top of the section.
+	for (
+		const card of document.querySelectorAll('#fan-cards > a[href^="#on-"]')
+	) {
+		card.addEventListener("click", (event) => {
+			const scene = sceneOf(card);
+			if (staged() || !scene) return;
+			event.preventDefault();
+			const behavior = still.matches ? "auto" : "smooth";
+			if (row.matches) {
+				scenes.scrollTo({
+					left: scene.offsetLeft - scenes.firstElementChild.offsetLeft,
+					behavior,
+				});
+				scenes.scrollIntoView({ block: "center", behavior });
+			} else {
+				scene.scrollIntoView({ block: "center", behavior });
+			}
+		});
+	}
 	markStage();
 }
 

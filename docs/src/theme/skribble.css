@@ -344,6 +344,9 @@
 /* Palette ------------------------------------------------------------------ */
 
 :root {
+	/* One focus ring for the landing page and the docs. */
+	--sk-focus-width: 2.5px;
+	--sk-focus-offset: 4px;
 	--sk-paper: #fffaf0;
 	--sk-paper-2: #fdf3e4;
 	--sk-paper-3: #f6e6d8;
@@ -490,11 +493,13 @@
 		--sk-tok-c: #8f8494;
 		--sk-tok-a: #f09bbb;
 		--lk-code-bg: #141017;
-		--sk-hatch-tone: color-mix(in srgb, var(--sk-sun) 50%, transparent);
+		/* A little yellow on dark paper reads as olive; amber stays lit. */
+		--sk-amber: color-mix(in oklab, var(--sk-sun) 55%, var(--sk-coral));
+		--sk-hatch-tone: color-mix(in srgb, var(--sk-amber) 60%, transparent);
 		--sk-marker-opacity: 0.5;
 		--sk-active-wash: color-mix(in srgb, var(--sk-sun) 12%, var(--sk-paper-2));
 		--sk-strong-ink: color-mix(in oklch, var(--sk-sun) 35%, var(--sk-ink));
-		--sk-strong-band: color-mix(in srgb, var(--sk-sun) 40%, transparent);
+		--sk-strong-band: color-mix(in srgb, var(--sk-amber) 40%, transparent);
 		--sk-strong-from: 42%;
 
 		color-scheme: dark;
@@ -528,11 +533,13 @@
 	--sk-tok-c: #8f8494;
 	--sk-tok-a: #f09bbb;
 	--lk-code-bg: #141017;
-	--sk-hatch-tone: color-mix(in srgb, var(--sk-sun) 50%, transparent);
+	/* A little yellow on dark paper reads as olive; amber stays lit. */
+	--sk-amber: color-mix(in oklab, var(--sk-sun) 55%, var(--sk-coral));
+	--sk-hatch-tone: color-mix(in srgb, var(--sk-amber) 60%, transparent);
 	--sk-marker-opacity: 0.5;
 	--sk-active-wash: color-mix(in srgb, var(--sk-sun) 12%, var(--sk-paper-2));
 	--sk-strong-ink: color-mix(in oklch, var(--sk-sun) 35%, var(--sk-ink));
-	--sk-strong-band: color-mix(in srgb, var(--sk-sun) 40%, transparent);
+	--sk-strong-band: color-mix(in srgb, var(--sk-amber) 40%, transparent);
 	--sk-strong-from: 42%;
 
 	color-scheme: dark;
@@ -615,8 +622,8 @@ a:hover {
 }
 
 :focus-visible {
-	outline: 2.5px dashed var(--sk-coral-text);
-	outline-offset: 3px;
+	outline: var(--sk-focus-width) dashed var(--sk-coral-text);
+	outline-offset: var(--sk-focus-offset);
 	border-radius: var(--sk-wobbly-small);
 }
 
@@ -743,8 +750,8 @@ kbd {
 	}
 
 	.lk-search-button .lk-search-icon svg {
-		width: 20px;
-		height: 20px;
+		width: 1.25rem;
+		height: 1.25rem;
 	}
 
 	.lk-search-button::after {
@@ -809,6 +816,26 @@ kbd {
 	.lk-lettering-word {
 		display: inline;
 		font-size: 0.85em;
+	}
+}
+
+/* With wider letter and word spacing (WCAG 1.4.12) the phone header row has
+ * no slack: the name gives way, never the buttons. */
+@media (max-width: 47.99rem) {
+	.lk-brand {
+		flex: 0 1 auto;
+		min-width: 0;
+	}
+
+	.lk-brand-name {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.lk-header-actions {
+		flex-shrink: 0;
 	}
 }
 
@@ -888,18 +915,6 @@ kbd {
 
 .lk-sidebar a[aria-current="page"]::after {
 	content: none;
-}
-
-/* On the dark paper thin sun lines turn olive: the hatching sits over a
- * faint sun band there, so the current chapter reads as lit, not striped. */
-@media (prefers-color-scheme: dark) {
-	:root:not([data-theme="light"]) .lk-sidebar a[aria-current="page"] {
-		background: color-mix(in srgb, var(--sk-sun) 12%, transparent);
-	}
-}
-
-:root[data-theme="dark"] .lk-sidebar a[aria-current="page"] {
-	background: color-mix(in srgb, var(--sk-sun) 12%, transparent);
 }
 
 .lk-nav-part {
@@ -1460,8 +1475,10 @@ kbd {
 	border-bottom: 2px solid color-mix(in srgb, var(--sk-ink) 70%, transparent);
 }
 
-/* A name in a heading keeps its own case. */
+/* A name in a heading keeps its own case, at the label's size: smaller
+ * would fall below the 12px the drawn mono needs. */
 .lk-table th code {
+	font-size: 1em;
 	letter-spacing: 0;
 	text-transform: none;
 }
@@ -1630,6 +1647,18 @@ kbd {
 	--sk-mask: url("../_leptoskit/generated/card-4.svg");
 }
 
+/* On dark paper, frames in full cream outshine the text of a long chapter:
+ * code, tables and cards are drawn a little softer there. */
+:root[data-theme="dark"] :is(.lk-code, .lk-table, .lk-card)::after {
+	--sk-ink-tone: color-mix(in oklch, var(--sk-ink) 72%, var(--sk-paper));
+}
+
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) :is(.lk-code, .lk-table, .lk-card)::after {
+		--sk-ink-tone: color-mix(in oklch, var(--sk-ink) 72%, var(--sk-paper));
+	}
+}
+
 a.lk-card:hover {
 	background: color-mix(in srgb, var(--sk-sun) 18%, var(--sk-paper));
 	box-shadow: none;
@@ -1780,8 +1809,8 @@ a.lk-card .lk-card-title::after {
 .lk-site-footer::before {
 	--sk-mask: url("../_leptoskit/generated/rule-1.svg");
 	--sk-ink-tone: var(--sk-rule);
-	left: 1.5rem;
-	right: 1.5rem;
+	left: 0;
+	right: 0;
 	top: -6px;
 	height: 12px;
 }
@@ -1790,21 +1819,33 @@ a.lk-card .lk-card-title::after {
 	color: var(--sk-quiet);
 }
 
+/* The landing page's lockup: the mark at 28px beside the name. */
 .lk-site-footer-name {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.5rem;
 	color: var(--sk-ink);
 	font-family: var(--sk-font);
 	font-size: 1.4rem;
 }
 
+.lk-site-footer-name::before {
+	content: "";
+	flex: none;
+	width: 1.75rem;
+	height: 1.75rem;
+	background: url("../assets/mark.svg") center / contain no-repeat;
+}
+
+/* A row of plain links, as under the landing page: a list of places, not
+ * links inside a sentence, so they need no underline. */
 .lk-site-footer ul a {
 	color: var(--sk-quiet);
-	text-decoration-color: color-mix(in srgb, var(--sk-quiet) 45%, transparent);
-	text-decoration-thickness: 1px;
+	text-decoration: none;
 }
 
 .lk-site-footer ul a:hover {
-	color: var(--sk-ink);
-	text-decoration-color: var(--sk-coral);
+	color: var(--sk-coral-text);
 }
 
 /* A crumb that leads somewhere is underlined at rest, faintly, so it reads
@@ -1964,11 +2005,11 @@ dialog.lk-search {
 }
 
 /* Focus shows on the drawn rule itself, not as a crisp line across it. */
-.lk-search-field:focus-within {
+.lk-search-field:has(input:focus-visible) {
 	box-shadow: none;
 }
 
-.lk-search-field:focus-within::after {
+.lk-search-field:has(input:focus-visible)::after {
 	--sk-ink-tone: var(--sk-coral);
 }
 
@@ -2249,13 +2290,14 @@ dialog.lk-search {
 		font-size: 2.2rem;
 	}
 
+	/* Steps of about 1.35 and 1.25, so an H2 whose rule has scrolled under
+	 * the contents bar still reads a level above an H3. */
 	.lk-article h2 {
-		font-size: 1.6rem;
+		font-size: 1.75rem;
 	}
 
-	/* A step clear of the 1.05rem body. */
 	.lk-article h3 {
-		font-size: 1.4rem;
+		font-size: 1.3rem;
 	}
 
 	.lk-article h4 {
@@ -2434,6 +2476,17 @@ dialog.lk-search {
 		white-space: normal;
 		overflow-wrap: anywhere;
 	}
+
+	/* A two-column table's names take no more than a third of the row, and
+	 * its cells tighter padding, so the prose beside them keeps lines of a
+	 * readable length. */
+	.lk-table:not(:has(th:nth-child(3))) :is(th, td) {
+		padding-inline: 0.5rem;
+	}
+
+	.lk-table:not(:has(th:nth-child(3))) td:first-child {
+		width: 32%;
+	}
 }
 
 /* Five columns share the prose column: a size smaller and tighter cells
@@ -2453,8 +2506,20 @@ dialog.lk-search {
 		overflow-wrap: break-word;
 	}
 
+	/* Four columns already fill the column: their cells pad a little less
+	 * than a two-column table's, and five pad less again. */
+	.lk-table:has(th:nth-child(4)) :is(th, td) {
+		padding-inline: 0.7rem;
+	}
+
 	.lk-table:has(th:nth-child(5)) :is(th, td) {
-		padding-inline: 0.5rem;
+		padding-inline: 0.4rem;
+	}
+
+	/* Their headings may take two lines, so a long heading over a short
+	 * column doesn't push the last column past the frame. */
+	.lk-table:has(th:nth-child(5)) th {
+		white-space: normal;
 	}
 }
 
@@ -2567,18 +2632,6 @@ dialog.lk-search {
 		font-size: 0.86rem;
 		/* Tab-indented Rust runs wide at four columns a tab. */
 		tab-size: 2;
-	}
-}
-
-/* On the dark paper a live example's light screen glares; it is dimmed a
- * little, as the room's light would. */
-:root[data-theme="dark"] .lk-play .lk-play-stage {
-	filter: brightness(0.88);
-}
-
-@media (prefers-color-scheme: dark) {
-	:root:not([data-theme="light"]) .lk-play .lk-play-stage {
-		filter: brightness(0.88);
 	}
 }
 

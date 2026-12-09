@@ -61,7 +61,9 @@
 }
 /* Until the drawn face arrives, text sets in a plain sans scaled to its
  * width and line metrics, as in the docs (skribble.css explains the
- * numbers), so the hero doesn't reflow when it swaps in. */
+ * numbers), so the hero doesn't reflow when it swaps in. A step narrower
+ * than the docs' 116%: at 390px the hero's lede then breaks where the drawn
+ * face breaks it. */
 @font-face {
 	font-family: "SkribbleFallback";
 	src:
@@ -71,7 +73,7 @@
 		local("Liberation Sans"),
 		local("Noto Sans"),
 		local("Roboto");
-	size-adjust: 116%;
+	size-adjust: 115%;
 	ascent-override: 92.2%;
 	descent-override: 25.3%;
 	line-gap-override: 0%;
@@ -132,7 +134,7 @@
 		ui-monospace, "SFMono-Regular", "Cascadia Mono", Menlo, Consolas, monospace;
 	/* How much scrolling each platform on the stage gets. */
 	--turn: 20svh;
-	/* The sticky header's height above 80rem, where it stays in view. */
+	/* The sticky header's height above 75rem, where it stays in view. */
 	--header-h: 4.5rem;
 	/* Spacing, from widest to narrowest: around each section, between a
 	 * section's introduction and its content, and inside cards and panels. */
@@ -202,8 +204,8 @@ button {
 }
 a:focus-visible, button:focus-visible {
 	/* The deeper coral keeps 3:1 on the paper and on every tinted card. */
-	outline: 3px dashed var(--ember-text);
-	outline-offset: 5px;
+	outline: var(--sk-focus-width, 2.5px) dashed var(--ember-text);
+	outline-offset: var(--sk-focus-offset, 4px);
 }
 #site {
 	width: 100%;
@@ -347,8 +349,8 @@ html {
 }
 #nav-theme::before {
 	content: "";
-	width: 20px;
-	height: 20px;
+	width: 1.25rem;
+	height: 1.25rem;
 	background: currentColor;
 	mask: var(--icon) center / contain no-repeat;
 }
@@ -386,7 +388,7 @@ html {
 }
 /* Where the header has room the switch says what it does, as in the
  * docs: on wide screens, and wherever the links have a row of their own. */
-@media (min-width: 1400px), (max-width: 80rem) {
+@media (min-width: 1400px), (max-width: 75rem) {
 	#nav-lettering {
 		width: auto;
 		padding-inline: 0.5rem;
@@ -406,6 +408,13 @@ html {
  * to read as a state. */
 #nav-lettering[aria-pressed="true"] {
 	box-shadow: inset 0 -3px 0 var(--ink);
+}
+/* GitHub's link in the row of links is for the narrowest phones, whose
+ * buttons have no room for it. */
+@media (min-width: 30.01rem) {
+	#nav-repository {
+		display: none;
+	}
 }
 #nav-github {
 	padding: 0.5rem 0;
@@ -1401,6 +1410,14 @@ html {
 		font-size: clamp(6px, calc((90vw - 4.5rem) / 130), 9px);
 	}
 }
+/* Up to 900px four columns would draw the devices wider than their cards
+ * (6px is as small as a scene's lettering goes): four rows of two. */
+@media (min-width: 701px) and (max-width: 900px) {
+	#scenes {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		font-size: clamp(6px, calc((90vw - 3rem) / 66), 9px);
+	}
+}
 #scenes > div {
 	position: relative;
 	display: flex;
@@ -1425,46 +1442,61 @@ html {
 	:root:not([data-theme="light"]) #scenes > div {
 		background:
 			radial-gradient(
-				color-mix(in oklch, var(--tint) 60%, transparent) 1px,
+				color-mix(in oklch, var(--tint-dark, var(--tint)) 60%, transparent) 1px,
 				transparent 1.5px
 			) 0 0 / 24px 24px,
 			radial-gradient(
 			ellipse 85% 75% at 50% 45%,
-			color-mix(in oklch, var(--tint) 40%, transparent),
+			color-mix(in oklch, var(--tint-dark, var(--tint)) 40%, transparent),
 			transparent 75%
 		),
-			color-mix(in oklch, var(--tint) var(--dark-tint, 14%), var(--sk-paper));
+			color-mix(
+			in oklch,
+			var(--tint-dark, var(--tint)) var(--dark-tint, 14%),
+			var(--sk-paper)
+		);
 	}
 	:root:not([data-theme="light"]) #feature-motion {
 		background-color: color-mix(in oklch, var(--sk-pink) 16%, var(--paper));
 	}
 	:root:not([data-theme="light"]) #feature-identity {
-		background-color: color-mix(in oklch, var(--sk-sun) 7%, var(--paper));
+		background-color: color-mix(in oklch, var(--amber) 9%, var(--paper));
 	}
 }
 :root[data-theme="dark"] #scenes > div {
 	background:
 		radial-gradient(
-			color-mix(in oklch, var(--tint) 60%, transparent) 1px,
+			color-mix(in oklch, var(--tint-dark, var(--tint)) 60%, transparent) 1px,
 			transparent 1.5px
 		) 0 0 / 24px 24px,
 		radial-gradient(
 		ellipse 85% 75% at 50% 45%,
-		color-mix(in oklch, var(--tint) 40%, transparent),
+		color-mix(in oklch, var(--tint-dark, var(--tint)) 40%, transparent),
 		transparent 75%
 	),
-		color-mix(in oklch, var(--tint) var(--dark-tint, 14%), var(--sk-paper));
+		color-mix(
+		in oklch,
+		var(--tint-dark, var(--tint)) var(--dark-tint, 14%),
+		var(--sk-paper)
+	);
 }
 :root[data-theme="dark"] #feature-motion {
 	background-color: color-mix(in oklch, var(--sk-pink) 16%, var(--paper));
 }
 :root[data-theme="dark"] #feature-identity {
-	background-color: color-mix(in oklch, var(--sk-sun) 7%, var(--paper));
+	background-color: color-mix(in oklch, var(--amber) 9%, var(--paper));
 }
 /* Each platform gets a world of its own colour. */
+/* On dark paper a little yellow reads as olive, so the web's world and the
+ * sign-in card turn amber there. */
+#scene-web,
+#feature-identity {
+	--amber: color-mix(in oklab, var(--sk-sun) 55%, var(--sk-coral));
+}
 #scene-web {
 	--tint: var(--sk-sun);
-	--dark-tint: 7%;
+	--tint-dark: var(--amber);
+	--dark-tint: 9%;
 }
 #scene-ios {
 	--tint: var(--sk-sky);
@@ -1702,7 +1734,8 @@ html {
 		}
 		/* The drawn rule starts half a rem inside its box: the box starts
 		 * that much outside the gutter, so the ink lines up with the list. */
-		#stage-progress {
+		#stage-progress,
+		#stage::after {
 			position: absolute;
 			left: calc(var(--gutter) - 0.5rem);
 			right: calc(var(--gutter) - 0.5rem);
@@ -1712,6 +1745,13 @@ html {
 			opacity: 0.55;
 			mask: url("/docs/_leptoskit/generated/rule-4.svg") center / 100% 100%
 				no-repeat;
+		}
+		/* The progress is drawn over a faint track of the whole rule, so its
+		 * first steps read as the start of a line, not a stray dash. */
+		#stage::after {
+			content: "";
+			pointer-events: none;
+			opacity: 0.15;
 		}
 	}
 }
@@ -2100,6 +2140,16 @@ html {
 	position: absolute;
 	inset: 0;
 }
+/* The renderer dims a pressed link with a filter, which would make the link
+ * the box its stretched target fills: the target would shrink to the words
+ * between mousedown and mouseup, and a click off them would go nowhere. The
+ * card shows the press instead. */
+[id^="feature-"][id$="-link"]:active {
+	filter: none;
+}
+[id^="feature-"]:has(> [id$="-link"]:active) {
+	opacity: 0.85;
+}
 @media (hover: hover) {
 	[id^="feature-"]:not([id$="-icon"]):not([id$="-link"]):hover {
 		transform: translateY(-4px) rotate(-0.4deg);
@@ -2412,13 +2462,13 @@ noscript {
 		}
 	}
 }
-/* Below 80rem one row can't hold the brand, six links, three actions and
+/* Below 75rem one row can't hold the brand, six links, three actions and
  * "Get started" (or, at 200% zoom, a laptop's width), so the links drop to
  * a second row, with "Get started" at its end. Two rows would hold too much
  * of a small screen, so the top row scrolls away with the page: the header
  * is sticky at minus the top row's height (--header-top), and --header-h is
  * what stays in view, the links and "Get started". */
-@media (max-width: 80rem) {
+@media (max-width: 75rem) {
 	:root {
 		--header-row: 2.75rem;
 		--header-pad: 0.75rem;
@@ -2466,20 +2516,18 @@ noscript {
 		padding: 0.35rem;
 		overflow-x: auto;
 		overscroll-behavior-x: contain;
-		/* A link brought into view stops clear of the fades. */
+		/* A link brought into view stops clear of the fades, and a swipe
+		 * comes to rest on a whole link, never on half a word. */
 		scroll-padding-inline: 2.5rem;
+		scroll-snap-type: x proximity;
 		scrollbar-width: none;
 		white-space: nowrap;
-		/* Tab follows the links as drawn. */
-		reading-flow: flex-visual;
+	}
+	#nav > a {
+		scroll-snap-align: start;
 	}
 	#nav::-webkit-scrollbar {
 		display: none;
-	}
-	/* The docs come first in the row, where the narrowest screen still
-	 * shows them; the page's own sections follow. */
-	#nav-docs {
-		order: -1;
 	}
 	#nav-console, #nav-start {
 		grid-column: 2;
@@ -2518,7 +2566,7 @@ noscript {
 	}
 }
 @supports (animation-timeline: scroll(self inline)) {
-	@media (max-width: 80rem) {
+	@media (max-width: 75rem) {
 		/* A row that doesn't scroll has no timeline, so no fade. */
 		#nav {
 			mask-image: linear-gradient(

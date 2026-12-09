@@ -27,7 +27,7 @@ water/
 ├── water_app/            your app: screens, components, state
 │   ├── build.rs          turns on per-platform files (see below)
 │   └── src/
-│       ├── lib.rs        entry points for the browser, the server, and native apps
+│       ├── lib.rs        entry points: browser, server, and native apps
 │       ├── routes.rs     generated from routes/; do not edit by hand
 │       ├── routes/
 │       │   ├── index.rs       `/` — the home screen
@@ -37,13 +37,15 @@ water/
 │       │   └── +not-found.rs  unmatched URLs
 │       ├── components/   reusable pieces of UI
 │       └── services/     app state, such as the counter
-├── water_backend/        server-only code, such as the `health` check at `GET /api/health`
+├── water_backend/        server-only code, such as GET /api/health
 ├── water_shared/         types the app and the backend both use
 ├── web/  assets/         the browser's HTML page and shared files
 ├── .github/workflows/release.yml
-│                         publishes to the stores on a version tag, once you set them up
+│                         publishes to the stores on a version tag,
+│                         once you set them up
 └── ios/  android/  macos/  windows/  linux/
-                          one small native app per platform, which runs water_app
+                          one small native app per platform, each
+                          running water_app
 ```
 
 Most of your work happens in `water_app`. Screens are files under `routes/`; the router plugin regenerates `routes.rs` when you build. The platform folders hold what only that platform needs: its permissions, its startup code, and its native dependencies. Build output goes into `.leptoskit/`, which is ignored by Git.

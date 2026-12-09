@@ -127,7 +127,6 @@
 		document.querySelector(".lk-main"),
 		document.querySelector(".lk-toc"),
 	].filter((element) => element !== null);
-	/** @param {boolean} open */
 	// Scrolls only the sidebar, never the page, to bring its current chapter
 	// to the middle; `scrollIntoView` would scroll the window too.
 	const centreInSidebar = (item) => {
@@ -137,7 +136,11 @@
 		sidebar.scrollTop += at.top - box.top - (box.height - at.height) / 2;
 	};
 
-	const setDrawer = (open) => {
+	/**
+	 * @param {boolean} open
+	 * @param {boolean} [returnFocus] puts focus back on the menu button
+	 */
+	const setDrawer = (open, returnFocus = true) => {
 		const wasOpen = document.body.hasAttribute("data-nav-open");
 		if (open === wasOpen) return;
 		document.body.toggleAttribute("data-nav-open", open);
@@ -149,8 +152,11 @@
 			const current = sidebar?.querySelector('[aria-current="page"]');
 			centreInSidebar(current);
 			(current || sidebar?.querySelector("a"))?.focus({ preventScroll: true });
-		} else if (sidebar?.contains(document.activeElement)) {
-			// Back to the menu button without scrolling the page to it.
+		} else if (
+			returnFocus && !document.activeElement?.closest(".lk-header")
+		) {
+			// Back to the menu button without scrolling the page to it, so
+			// focus never sits on the hidden drawer or falls to the body.
 			menu?.focus({ preventScroll: true });
 		}
 	};
@@ -167,7 +173,7 @@
 		if (event.key === "Escape") setDrawer(false);
 	});
 	matchMedia("(max-width: 54rem)").addEventListener("change", (event) => {
-		if (!event.matches) setDrawer(false);
+		if (!event.matches) setDrawer(false, false);
 	});
 
 	// Sidebar branches come closed (or open, on the current chapter's path)
@@ -251,7 +257,6 @@
 		...codeBlocks.map((figure, index) => ({
 			box: figure,
 			scroller: figure.querySelector("pre"),
-			slack: 1,
 			label: `Code ${index + 1} of ${codeBlocks.length}${
 				figure.dataset.lang && figure.dataset.lang !== "text"
 					? `, ${figure.dataset.lang}`
@@ -261,15 +266,16 @@
 		...tables.map((table, index) => ({
 			box: table,
 			scroller: table.querySelector(".lk-table-scroll") || table,
-			slack: 8,
 			label: table.querySelector("caption")?.textContent?.trim() ||
 				`Table ${index + 1} of ${tables.length}`,
 		})),
 	].filter(({ scroller }) => scroller instanceof HTMLElement);
 
 	const measure = () => {
-		for (const { box, scroller, label, slack } of scrollers) {
-			const overflows = scroller.scrollWidth > scroller.clientWidth + slack;
+		for (const { box, scroller, label } of scrollers) {
+			// A phone's stacked table doesn't scroll, whatever it measures.
+			const overflows = getComputedStyle(scroller).overflowX !== "visible" &&
+				scroller.scrollWidth > scroller.clientWidth + 1;
 			box.toggleAttribute("data-overflow", overflows);
 			box.toggleAttribute(
 				"data-at-end",
@@ -427,6 +433,15 @@
 			mobileToc.open = false;
 		}
 	});
+	// A tap or click anywhere else puts it away too, as a menu would.
+	document.addEventListener("pointerdown", (event) => {
+		if (
+			mobileToc?.open && event.target instanceof Node &&
+			!mobileToc.contains(event.target)
+		) {
+			mobileToc.open = false;
+		}
+	}, { passive: true });
 	// Left open while the reader scrolls on, it would cover half a phone's
 	// screen: a scroll of more than a few lines closes it, unless focus is
 	// in it (a keyboard user moving through its links).
@@ -639,6 +654,7 @@
 			deploy: ["deploying"],
 			webview: ["web view"],
 			webviews: ["web view"],
+			env: ["environment", "secret"],
 			// The CLI's short name.
 			lk: ["leptoskit"],
 		};
@@ -666,14 +682,33 @@
 			"hot reloading": ["Building and serving"],
 			"live reloading": ["Building and serving"],
 			watch: ["Building and serving"],
+			env: ["Secret management", "Configuration"],
+			"env vars": ["Secret management", "Configuration"],
+			"environment variable": ["Secret management", "Configuration"],
+			"environment variables": ["Secret management", "Configuration"],
+		};
+
+		/** `term` and, for a plural, its singular: "secrets" finds "secret",
+		 * "matches" finds "match".
+		 * @param {string} term */
+		const forms = (term) => {
+			if (term.length > 4 && /(ch|sh|ss|x|z)es$/.test(term)) {
+				return [term, term.slice(0, -2)];
+			}
+			if (term.length > 3 && term.endsWith("s") && !term.endsWith("ss")) {
+				return [term, term.slice(0, -1)];
+			}
+			return [term];
 		};
 
 		/** The best `quality` of `term`, or of a word it stands for.
 		 * @param {string} field @param {string} term */
 		const best = (field, term) =>
 			Math.max(
-				quality(field, term),
-				...(SYNONYMS[term] || []).map((word) => quality(field, word)),
+				...forms(term).flatMap((form) => [
+					quality(field, form),
+					...(SYNONYMS[form] || []).map((word) => quality(field, word)),
+				]),
 			);
 
 		/** Whether `a` and `b` are at most `limit` edits apart (an insertion,

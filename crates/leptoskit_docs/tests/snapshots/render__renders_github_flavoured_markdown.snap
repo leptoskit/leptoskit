@@ -3,7 +3,7 @@ source: crates/leptoskit_docs/tests/render.rs
 expression: "snapshot(include_str!(\"fixtures/render/gfm.md\"), &Components::new())"
 ---
 <h1 id="github-flavour">GitHub flavour<a href="#github-flavour" aria-hidden="true" tabindex="-1" class="lk-anchor">#</a></h1>
-<div class="lk-table">
+<div class="lk-table" data-compact>
 <div class="lk-table-scroll">
 <table>
 <thead>
