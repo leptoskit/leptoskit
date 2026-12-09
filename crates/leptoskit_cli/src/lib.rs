@@ -70,6 +70,8 @@ pub mod server;
 pub mod services;
 pub mod skill;
 pub mod split;
+#[cfg(test)]
+mod test_process;
 pub mod testing;
 mod theme;
 pub mod trace_store;
