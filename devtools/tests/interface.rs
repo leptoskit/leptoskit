@@ -224,7 +224,7 @@ fn load(embed: bool) {
 }
 
 fn tester() -> WidgetTester {
-	WidgetTester::new(view::page, 1400.0, 900.0).unwrap()
+	WidgetTester::new(view::page, 1440.0, 900.0).unwrap()
 }
 
 fn ios() -> SessionId {
@@ -748,7 +748,7 @@ fn calls_and_commits_show_guest_reloads() {
 	// under "On other platforms".
 	assert_eq!(tester_calls.find_all(&Finder::text("60\u{a0}ms")).len(), 2);
 	tester_calls
-		.find(&Finder::label("Show on web: ok, 60\u{a0}ms, same as here"))
+		.find(&Finder::label("Show on web: same as here, ok, 60\u{a0}ms"))
 		.unwrap();
 	tester_calls
 		.find(&Finder::text("1\u{a0}ms after the answer"))
@@ -811,7 +811,7 @@ fn the_panel_layout_lists_sessions_as_chips() {
 	let mut tester = tester();
 	tester
 		.find(&Finder::text(
-			"Waiting for the DevTools panel to name this tab's session…",
+			"Waiting for the DevTools panel to name this tab's app.",
 		))
 		.unwrap();
 	assert!(tester.find(&Finder::text("SESSIONS")).is_err());
@@ -887,7 +887,7 @@ fn a_list_sorts_by_a_column_and_back() {
 	store::show(&ios());
 	store::panel(Panel::Calls);
 	let fetch = "http.fetch, plugin call, ok, started at 0.120\u{a0}s, took 60\u{a0}ms";
-	let projects = "list_projects (attempt 2), server function, timeout, started at 0.100\u{a0}s, took 60\u{a0}ms";
+	let projects = "list_projects (attempt 2), server function, failed: timeout, started at 0.100\u{a0}s, took 60\u{a0}ms";
 	let fetch_first = || {
 		let tester = tester();
 		tester.find(&Finder::label(fetch)).unwrap().frame.y

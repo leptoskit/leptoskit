@@ -34,7 +34,8 @@
       [aria-current]:focus-visible,
       [role="group"][aria-label="Sort"] :focus-visible,
       [role="complementary"]:focus-visible,
-      [role="region"]:focus-visible {
+      [role="region"]:focus-visible,
+      [role="tabpanel"]:focus-visible {
         outline-offset: -3px;
       }
       /* A control scrolled to the edge of its pane keeps room for its
@@ -55,6 +56,8 @@
              rule reads. Hover keeps its light fill, where every state
              colour still reads at 4.5:1, and gains a frame instead. */
           --dt-line: light-dark(#8a7f96, #827591) !important;
+          /* Quiet words step toward ink, past AA to about 7:1. */
+          --dt-quiet: light-dark(#554a5b, #cfc6cf) !important;
         }
         [role="option"]:hover, [role="treeitem"]:hover, button:hover {
           box-shadow: inset 0 0 0 1px light-dark(#8a7f96, #827591);

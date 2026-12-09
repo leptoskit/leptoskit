@@ -825,12 +825,36 @@ fn parsed(name: &str, draft: &str, current: &Value) -> Option<Value> {
 		}),
 		Err(error) => {
 			update(|model| {
-				model.drafts.invalid =
-					Some((name.to_owned(), format!("That isn't valid JSON: {error}.")));
+				model.drafts.invalid = Some((name.to_owned(), json_mistake(&error)));
 			});
 			None
 		}
 	}
+}
+
+/// What is wrong with JSON that doesn't parse, in plain words, and where.
+fn json_mistake(error: &serde_json::Error) -> String {
+	let said = error.to_string();
+	let said = said.split(" at line ").next().unwrap_or_default();
+	let plain = match said {
+		"EOF while parsing a string" => "The string isn't closed: add a closing quote",
+		"EOF while parsing an object" => "The object isn't closed: add a closing }",
+		"EOF while parsing a list" => "The list isn't closed: add a closing ]",
+		"EOF while parsing a value" => "It ends where a value should be",
+		"expected value" => "A value is missing or isn't JSON; words need double quotes",
+		"trailing comma" => "Remove the comma before the closing bracket",
+		"key must be a string" => "A key needs double quotes",
+		"expected `,` or `}`" => "A comma or a closing } is missing",
+		"expected `,` or `]`" => "A comma or a closing ] is missing",
+		"expected `:`" => "A colon is missing after a key",
+		"trailing characters" => "Something follows the value: remove it",
+		other => other,
+	};
+	format!(
+		"{plain} (line {}, column {}).",
+		error.line(),
+		error.column()
+	)
 }
 
 /// Starts or stops recording commit timings.
@@ -911,8 +935,15 @@ pub fn tree_key(key: &str) -> bool {
 				.map(|row| TreeMove::Select(row.node.id.clone(), row.node.key.clone()))
 		};
 
+		// With nothing selected, focus sits on the first row, so the arrows
+		// move from there: Down goes to the second.
+		let at = match (key, at) {
+			("ArrowDown" | "ArrowRight" | "ArrowLeft", None) if !rows.is_empty() => Some(0),
+			_ => at,
+		};
+
 		match (key, at) {
-			("ArrowDown" | "ArrowUp" | "ArrowRight" | "ArrowLeft", None) | ("Home", _) => select(0),
+			("ArrowUp", None) | ("Home", _) => select(0),
 			("End", _) => rows.len().checked_sub(1).and_then(select),
 			("PageDown", at) => select(
 				at.map_or(0, |at| at + PAGE_ROWS)

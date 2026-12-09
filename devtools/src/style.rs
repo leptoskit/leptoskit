@@ -149,6 +149,11 @@ pub const LINE: &str = "border-[var(--dt-line)]";
 pub const RULE: &str = "h-px w-full shrink-0 bg-[var(--dt-line)]";
 /// A card: surface, hairline, rounded.
 pub const CARD: &str = "gap-3 rounded-xl border border-[var(--dt-line)] bg-[var(--dt-surface)] p-3";
+/// A keycap: one key in mono on paper, framed in the control line. Hints
+/// add the quiet colour; the keys sheet keeps ink.
+pub const KEYCAP: &str = "min-w-6 rounded border border-[var(--dt-control-line)] \
+                          bg-[var(--dt-paper)] px-1.5 text-center font-[var(--dt-mono)] \
+                          text-[11px] leading-5";
 /// A well for values: JSON, commands. A surface fill with no frame, so a
 /// value never looks like a field; every text token keeps 4.5:1 on it.
 pub const WELL: &str = "rounded-lg bg-[var(--dt-surface)] px-3 py-2";

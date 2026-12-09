@@ -53,7 +53,7 @@ fn block_ready<F: Future>(future: F) -> F::Output {
 }
 
 fn tester() -> WidgetTester {
-	WidgetTester::new(view::page, 1400.0, 800.0).unwrap()
+	WidgetTester::new(view::page, 1440.0, 800.0).unwrap()
 }
 
 fn sample_info(id: &str, platform: Platform, at: u64) -> SessionInfo {
@@ -379,7 +379,7 @@ fn connect_screen_shows_connecting_missing_validation_and_live_transitions() {
 	store::update(|model| {
 		native::apply_poll_error(model, "No hub answered at that address.".into());
 	});
-	tester = WidgetTester::new(view::page, 1400.0, 800.0).unwrap();
+	tester = WidgetTester::new(view::page, 1440.0, 800.0).unwrap();
 	tester
 		.find(&Finder::text("No hub answered at http://127.0.0.1:7340"))
 		.unwrap();
@@ -434,7 +434,7 @@ fn connect_screen_shows_connecting_missing_validation_and_live_transitions() {
 			},
 		);
 	});
-	tester = WidgetTester::new(view::page, 1400.0, 800.0).unwrap();
+	tester = WidgetTester::new(view::page, 1440.0, 800.0).unwrap();
 	assert!(tester.find(&Finder::test_id("connect-screen")).is_err());
 	tester.find(&Finder::text("COMMONPLACE")).unwrap();
 	tester.find(&Finder::text("Linux · desktop")).unwrap();

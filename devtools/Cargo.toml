@@ -60,7 +60,7 @@ leptoskit_web = { version = "=0.4.0", path = "../crates/leptoskit_web", features
 # The embedded wasm-bindgen CLI accepts exactly its matching library version.
 wasm-bindgen = { version = "=0.2.129", optional = true }
 wasm-bindgen-futures = { version = "0.4", optional = true }
-web-sys = { version = "0.3", optional = true, features = ["AbortSignal", "Clipboard", "EventSource", "EventTarget", "Headers", "Location", "MessageEvent", "Navigator", "Request", "RequestCache", "RequestInit", "Response", "Storage", "UrlSearchParams", "Window"] }
+web-sys = { version = "0.3", optional = true, features = ["AbortSignal", "Clipboard", "Document", "EventSource", "EventTarget", "Headers", "Location", "MessageEvent", "Navigator", "Request", "RequestCache", "RequestInit", "Response", "Storage", "UrlSearchParams", "Window"] }
 
 # Native guest dependencies, enabled by the `native` / `linux` / `macos` features.
 leptoskit_bridge = { version = "=0.4.0", default-features = false, path = "../crates/leptoskit_bridge", features = ["guest"], optional = true }
