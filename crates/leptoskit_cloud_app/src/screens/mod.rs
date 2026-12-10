@@ -257,7 +257,7 @@ pub fn masthead() -> Element {
 	// 30px mark, then the name about 12px on. Signed in, it's the way into
 	// the console from any sheet, as the top bar's mark is.
 	let lockup = View()
-		.class("flex-row items-center gap-3")
+		.class("flex-row items-center gap-3.5")
 		.child(mark(30.0))
 		.child(Text("LeptosKit Cloud").class(style::WORDMARK));
 	let signed_in = use_context::<Console>()
@@ -457,19 +457,13 @@ fn terminal_row(row: TerminalRow, copied: RwSignal<Option<String>>) -> Element {
 		.class("flex-col gap-2")
 		.role(Role::ListItem)
 		// The words are plain ink, even where they can't be undone: the
-		// group's label and its ✕ say that. A row that can't be undone says
-		// so in a whole sentence, set as reading text rather than a label.
-		// Its lines balanced, so a short label doesn't break early with the
-		// card's width to spare (`style::document_css`).
+		// group's label and its ✕ say that. Every row's words are its label,
+		// at one size, under the group's label, filling their line before
+		// they wrap.
 		.child(
-			View().test_id("row-label").child(crate::components::prose(
-				&row.what,
-				if row.danger {
-					style::SECONDARY
-				} else {
-					style::LABEL
-				},
-			)),
+			View()
+				.test_id("row-label")
+				.child(crate::components::prose(&row.what, style::LABEL)),
 		)
 		// The card's first steps run once, in order, so they're one block
 		// with one Copy, as everywhere a first ship is shown; other rows'

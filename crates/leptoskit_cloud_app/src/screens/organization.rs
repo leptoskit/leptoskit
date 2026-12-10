@@ -334,9 +334,8 @@ impl Messages for Words {
 	}
 	// What a wallet is for comes first.
 	fn wallets_description(&self) -> String {
-		// A non-breaking hyphen, so "on-chain" never parts at a line's end.
 		"Link a Solana wallet to show it's yours, and to sign in with it where the sign-in page \
-		 offers wallets. Linking signs a message for this site; nothing is sent on\u{2011}chain. A \
+		 offers wallets. Linking signs a message for this site; nothing goes to the blockchain. A \
 		 linked wallet stays private until you make it public."
 			.to_owned()
 	}

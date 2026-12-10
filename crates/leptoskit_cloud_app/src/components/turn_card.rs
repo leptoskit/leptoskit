@@ -203,6 +203,10 @@ pub struct TurnCard {
 	pub index: usize,
 	/// The front's body.
 	pub front: Vec<Element>,
+	/// Whether the front's first part says what the card is for, such as
+	/// an environment's purpose: it's set close under the title, as every
+	/// card's head is (`style::CARD_HEAD`).
+	pub lead: bool,
 	/// The back's body: how the front's facts came about.
 	pub back: Vec<Element>,
 }
@@ -285,16 +289,32 @@ impl TurnCard {
 			None => title,
 		};
 
+		// A plain title takes the room and wraps, so the tab keeps to the
+		// top right at every width; a linked title keeps its underline to
+		// its words, and the tab, if it must wrap, keeps to the right.
+		let title = if self.href.is_some() {
+			title
+		} else {
+			title.class("flex-1 min-w-0")
+		};
+		let header = View()
+			.class(style::CARD_HEADER)
+			.child(title)
+			.child(tab.class("ml-auto"));
+		let mut front = self.front.iter().cloned();
+		let head = if self.lead {
+			View()
+				.class(style::CARD_HEAD)
+				.child(header)
+				.children(front.next())
+		} else {
+			header
+		};
+
 		View()
 			.class(style::CARD)
-			.child(
-				View()
-					.class(style::CARD_HEADER)
-					.child(title)
-					.child(View().class("grow"))
-					.child(tab),
-			)
-			.children(self.front.iter().cloned())
+			.child(head)
+			.children(front)
 	}
 
 	fn back_face(&self, turned: Turned, take_focus: bool) -> Element {
@@ -329,11 +349,19 @@ impl TurnCard {
 		View()
 			.class(style::UNDERSIDE)
 			.child(
+				// Where the title wraps, the mint piece and Turn back keep to
+				// its first line, and a short name keeps together on a line
+				// of its own rather than parting after "Workings:".
 				View()
-					.class(style::CARD_HEADER)
-					.child(View().class(style::MINT_PIECE).aria_hidden(true))
+					.class("flex-row items-start gap-2")
 					.child(
-						Heading(self.level, format!("Workings: {}", self.title))
+						View()
+							.class("h-[23px] flex-row items-center shrink-0")
+							.aria_hidden(true)
+							.child(View().class(style::MINT_PIECE)),
+					)
+					.child(
+						Heading(self.level, format!("Workings: {}", together(&self.title)))
 							.class(style::UNDERSIDE_TITLE)
 							.class("flex-1 min-w-0"),
 					)
@@ -419,6 +447,17 @@ fn command_row(command: &str, turned: Turned, card: &str) -> Element {
 				)
 				.children(note),
 		)
+}
+
+/// A short name held on one line ("Not running yet"), so a wrapped
+/// "Workings: …" parts after its colon, never inside the name; a long one,
+/// such as a project's, wraps as it must.
+fn together(title: &str) -> String {
+	if title.chars().count() <= 16 {
+		title.replace(' ', "\u{a0}")
+	} else {
+		title.to_owned()
+	}
 }
 
 /// A fact on the back of a card, in words: a date, a state, a list.

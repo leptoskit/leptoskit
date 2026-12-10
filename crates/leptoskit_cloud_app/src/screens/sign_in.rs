@@ -32,8 +32,6 @@ use crate::components::block_button;
 use crate::components::button;
 use crate::components::field;
 use crate::components::field_focused;
-use crate::components::field_focused_hinted;
-use crate::components::field_hinted;
 use crate::components::focus_ring;
 use crate::components::link;
 use crate::components::margin_note;
@@ -391,7 +389,8 @@ fn onward(to: &str) -> String {
 		// go, and it opens their projects once there are any: someone
 		// coming back reads where they'll be.
 		"" | "/" | "/welcome" => "Your projects".to_owned(),
-		path => format!("Go on to {path}"),
+		// A page with no name of its own here: back to it, not its address.
+		_ => "Back to where you were".to_owned(),
 	}
 }
 
@@ -1172,7 +1171,11 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 		View()
 			.class("flex-col gap-2")
 			.child(Heading(1, "Check your email").class(style::DISPLAY))
-			.child(Text(format!("We sent a code to {}.", state.to)).class(style::SECONDARY)),
+			.child(
+				Text(format!("We sent a code to {}.", state.to))
+					.class(style::SECONDARY)
+					.id("sign-in-sent"),
+			),
 	];
 
 	if state.second_step {
@@ -1184,18 +1187,24 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 		// A wrong code is the field's: it's marked, and says so under it.
 		// Where to look when it hasn't come is the field's hint, read
 		// with it.
+		// Focus lands in it on arrival, so it's described by where the code
+		// went too, as /device's field is by its lead.
 		let field = if state.problem_on_focus {
-			field_focused_hinted
+			crate::components::field_focused_led
 		} else {
-			field_hinted
+			crate::components::field_led
 		};
 		lines.push(field(
 			"sign-in-code",
 			"Code from the email",
 			input,
 			state.problem.as_deref(),
-			Text("Not there after a minute? Look in spam, or send another below.")
-				.class(style::MUTED),
+			crate::components::prose(
+				"Eight letters and digits, such as `K7QM-R2XD`. Not there after a minute? Look in \
+				 spam, or send another below.",
+				style::MUTED,
+			),
+			"sign-in-sent",
 		));
 		lines.push(
 			focus_ring(

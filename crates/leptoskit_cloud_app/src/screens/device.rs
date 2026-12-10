@@ -542,9 +542,14 @@ fn approved(console: &Console, organization: Option<&str>, has_projects: bool) -
 				.build(console.copied),
 			)
 			// Where it lands, as lk decides it in a folder not yet linked.
+			// With one organisation there's no other to name.
 			.child(crate::components::prose(
-				"Launch makes the project in your personal organisation. For another, add \
-				 `--org <organisation>`.",
+				if organization.is_some() {
+					"Launch makes the project in your personal organisation."
+				} else {
+					"Launch makes the project in your personal organisation. For another, add \
+					 `--org <organisation>`."
+				},
 				style::MUTED,
 			)),
 	];

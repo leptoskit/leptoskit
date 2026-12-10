@@ -39,13 +39,20 @@ pub struct WelcomeSheet {
 /// "Hello, ana. Your projects live at `…/ana`." An address that isn't
 /// from the person's name, because the name was too short for one, says
 /// so, so it doesn't read as a placeholder.
-fn greeting(state: &WelcomeSheet) -> String {
+/// Whether the address is a stand-in, given because the name was too short
+/// to make one: then changing the username comes first.
+fn stand_in(state: &WelcomeSheet) -> bool {
 	let org = &state.organization;
 	let given = org == "personal" || org.starts_with("personal-");
 	let short = leptoskit_cloud::slug::Slug::suggest(&state.name).map_or(true, |slug| {
 		slug.as_str().len() < leptoskit_cloud::slug::SLUG_MIN_LEN
 	});
-	if given && short {
+	given && short
+}
+
+fn greeting(state: &WelcomeSheet) -> String {
+	let org = &state.organization;
+	if stand_in(state) {
 		format!(
 			"Hello, {name}. Your projects live at `{host}/{org}` for now, since an address needs \
 			 {least} characters or more.",
@@ -149,20 +156,26 @@ pub fn view(console: &Console, state: &WelcomeSheet) -> Element {
 			// it's on the first screen at every width: the steps are long. On
 			// a phone the empty project is here too, as an organisation with
 			// no projects has it; from 768px it closes the sheet.
-			.child(
-				View()
-					.class("flex-col gap-1")
-					.child(focus_ring(
-						console.focus,
-						"welcome-username",
-						link_button(Kind::Quiet, "Change your username →", "/account"),
-					))
-					.child(View().class("flex md:hidden").child(crate::components::link(
-						"Start with an empty project →",
-						format!("/{org}/new"),
-					)))
-					.child(crate::components::link("Go to your projects →", format!("/{org}"))),
-			),
+			// The username first only when the address is a stand-in; else the
+			// way on leads.
+			.child({
+				let username = focus_ring(
+					console.focus,
+					"welcome-username",
+					link_button(Kind::Quiet, "Change your username →", "/account"),
+				);
+				let projects = crate::components::link("Go to your projects →", format!("/{org}"));
+				let empty = View().class("flex md:hidden").child(crate::components::link(
+					"Start with an empty project →",
+					format!("/{org}/new"),
+				));
+				let links = if stand_in(state) {
+					[username, empty, projects]
+				} else {
+					[projects, empty, username]
+				};
+				View().class("flex-col gap-1").children(links)
+			}),
 		sheet_rule(),
 		// The way to the first release is here, as the commands to run:
 		// nothing to open first.

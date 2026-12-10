@@ -194,7 +194,7 @@ pub fn view(console: &Console, navigation: &Navigation, page: &NewProjectPage) -
 					focus_ring(
 						console.focus,
 						"new-project-jump",
-						plain_button(Kind::Quiet, "Skip to an empty project", None, move || {
+						plain_button(Kind::Quiet, "Start with an empty project ↓", None, move || {
 							field.request();
 						}),
 					)

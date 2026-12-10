@@ -153,9 +153,9 @@ const fn own_look(part: Part) -> Option<&'static str> {
 		Part::Subtitle | Part::SectionDescription | Part::Loading | Part::Empty => {
 			"max-w-[560px] text-[15px] leading-normal text-[var(--cloud-ink-2)]"
 		}
-		// A field's hint is the size the console's own hints are; a row's
-		// details are fine print.
-		Part::Hint => "max-w-[560px] text-[15px] leading-normal text-[var(--cloud-ink-2)]",
+		// A field's hint is the console's own (`style::MUTED`): its size and
+		// its quieter ink; a row's details are fine print.
+		Part::Hint => "max-w-[560px] text-[15px] leading-normal text-[var(--cloud-ink-3)]",
 		Part::RowDetail => "max-w-[560px] text-[13px] leading-snug text-[var(--cloud-ink-2)]",
 		Part::PrimaryButton => {
 			"self-start border-2 border-[var(--cloud-button-line)] bg-[var(--cloud-button)] \
@@ -232,8 +232,9 @@ const fn own_look(part: Part) -> Option<&'static str> {
 		Part::Avatar | Part::OrganizationLogo => {
 			"border border-[var(--cloud-line)] bg-[var(--cloud-sunken)] text-[var(--cloud-ink)]"
 		}
-		// A badge's edge in control ink, as every console pill's is.
-		Part::Badge => "border-[var(--cloud-control-line)] text-[var(--cloud-ink-2)]",
+		// A badge is read, not pressed: its edge is the passive line, as a
+		// card's is; the control ink is kept for what can be pressed.
+		Part::Badge => "border-[var(--cloud-line)] text-[var(--cloud-ink-2)]",
 		_ => return None,
 	})
 }

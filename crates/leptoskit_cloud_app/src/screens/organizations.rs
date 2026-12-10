@@ -210,12 +210,13 @@ fn row(console: &Console, organization: &OrganizationSummary) -> Element {
 		);
 	}
 	// Each fact says what it is in its own words, seen and heard alike:
-	// a role's name is one, and the plan is named a plan.
-	facts.push(Text(role_name(organization.role).to_owned()).class(style::SECONDARY));
-	facts.push(Text(format!("{} plan", plan_name(&organization.plan))).class(style::SECONDARY));
+	// what kind of organisation it is first, then a role's name, and the
+	// plan named a plan, so a wrapped line never leaves "Personal" alone.
 	if organization.personal {
 		facts.push(Text("Personal").class(style::SECONDARY));
 	}
+	facts.push(Text(role_name(organization.role).to_owned()).class(style::SECONDARY));
+	facts.push(Text(format!("{} plan", plan_name(&organization.plan))).class(style::SECONDARY));
 
 	View()
 		.class(style::CARD)

@@ -255,7 +255,12 @@ pub fn view(console: &Console, page: &BillingPage) -> Element {
 					.child(Text(plan_name(&organization.plan)).class(style::BODY))
 					.child(
 						Text("Billing is for owners and billing members.").class(style::SECONDARY),
-					),
+					)
+					// Who they are is on the organisation's Members tab.
+					.child(crate::components::link(
+						"See who they are in Organisation settings →",
+						format!("/{}/settings/organization", organization.slug),
+					)),
 			]
 		}
 		BillingPage::Billing(billing) => {
@@ -1480,6 +1485,26 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 				));
 			}
 
+			// What's left of what the plan includes: on a free plan, how far
+			// it is to everything sleeping.
+			let included = match &billing.plans {
+				Load::Ready(plans) => plans
+					.plans
+					.iter()
+					.find(|plan| plan.id == billing.organization.plan)
+					.map_or(0, |plan| plan.included_usage),
+				_ => 0,
+			};
+			let left = (included > 0 && !bill.lines.is_empty()).then(|| {
+				Text(format!(
+					"{} of the {} included is used; {} is left this month.",
+					money(currency, bill.included.min(included)),
+					money(currency, included),
+					money(currency, included.saturating_sub(bill.included)),
+				))
+				.class(style::SECONDARY)
+			});
+
 			// A free plan's price is no line of its own.
 			if let Some(plan) = bill.plan_price.filter(|price| *price > 0) {
 				lines.push((
@@ -1508,11 +1533,12 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 						)
 				}))
 				.children((!lines.is_empty()).then(|| rows(lines, "This month's charges")))
-				.children((!nothing).then(|| total("Total so far", money(currency, bill.total))));
+				.children((!nothing).then(|| total("Total so far", money(currency, bill.total))))
+				.children(left);
 
 			if !bill.unpriced.is_empty() {
 				card = card.child(
-					Text(format!(
+					crate::components::prose(&format!(
 						"No price yet for {}: counted, and not charged.",
 						and_list(
 							&bill
@@ -1521,8 +1547,7 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 								.map(|code| lower_first(&meter_words(code, 0, 0).0))
 								.collect::<Vec<_>>()
 						)
-					))
-					.class(style::MUTED),
+					), style::MUTED),
 				);
 			}
 
@@ -1554,7 +1579,7 @@ fn rows(lines: Vec<(String, String, String)>, name: &str) -> Element {
 						.child(
 							View()
 								.class("flex-1 min-w-0 flex-row flex-wrap items-center gap-x-3 gap-y-0.5")
-								.child(Text(label).class(style::BODY).class("min-w-0"))
+								.child(crate::components::prose(&label, style::BODY).class("min-w-0"))
 								// Its count in the mono figures facts use, its unit
 								// in words.
 								.children((!quantity.is_empty()).then(|| {
@@ -1568,7 +1593,7 @@ fn rows(lines: Vec<(String, String, String)>, name: &str) -> Element {
 						.child(
 							Text(amount)
 								.class(style::AMOUNT)
-								.class("shrink-0 min-w-24 text-end"),
+								.class("shrink-0 min-w-16 sm:min-w-24 text-end"),
 						),
 				)
 				.children(
@@ -1590,7 +1615,7 @@ fn total(label: &str, amount: String) -> Element {
 				.child(
 					Text(amount)
 						.class(style::AMOUNT_TOTAL)
-						.class("text-end min-w-24"),
+						.class("text-end min-w-16 sm:min-w-24"),
 				),
 		)
 }
@@ -1631,8 +1656,9 @@ fn meter_words(code: &str, quantity: u64, allowance: u64) -> (String, String) {
 		return (code.to_owned(), quantity_words(quantity, allowance, ""));
 	};
 	let (name, unit) = match meter {
-		Meter::Compute(size) => (format!("Compute ({})", size.name()), " hours"),
-		Meter::DatabaseHours(instance) => (format!("Database ({})", instance.name()), " hours"),
+		// A size is a machine word, in mono as the Scale card sets it.
+		Meter::Compute(size) => (format!("Compute `{}`", size.name()), " hours"),
+		Meter::DatabaseHours(instance) => (format!("Database `{}`", instance.name()), " hours"),
 		Meter::DatabaseStorage => ("Database storage".to_owned(), " MB-months"),
 		Meter::ObjectStorage => ("File storage".to_owned(), " MB-months"),
 		Meter::Egress => ("Data sent out".to_owned(), " MB"),
@@ -1651,11 +1677,7 @@ fn meter_words(code: &str, quantity: u64, allowance: u64) -> (String, String) {
 				format!("{}.{}", count(tenths / 10), tenths % 10)
 			}
 		};
-		if allowance > 0 {
-			format!("{} of {}{unit} free", hours(quantity), hours(allowance))
-		} else {
-			format!("{}{unit}", hours(quantity))
-		}
+		within(&hours(quantity), quantity, &hours(allowance), allowance, unit)
 	} else {
 		quantity_words(quantity, allowance, unit)
 	};
@@ -1663,12 +1685,19 @@ fn meter_words(code: &str, quantity: u64, allowance: u64) -> (String, String) {
 	(name, words)
 }
 
-/// `240 min`, or `12 of 100 MB free` within an allowance.
+/// `240 min`; with an allowance, `12 MB, within 100 MB free`, or past
+/// it, `120 MB, the first 100 MB free`.
 fn quantity_words(quantity: u64, allowance: u64, unit: &str) -> String {
-	if allowance > 0 {
-		format!("{} of {}{unit} free", count(quantity), count(allowance))
+	within(&count(quantity), quantity, &count(allowance), allowance, unit)
+}
+
+fn within(used: &str, quantity: u64, free: &str, allowance: u64, unit: &str) -> String {
+	if allowance == 0 {
+		format!("{used}{unit}")
+	} else if quantity <= allowance {
+		format!("{used}{unit}, within {free}{unit} free")
 	} else {
-		format!("{}{unit}", count(quantity))
+		format!("{used}{unit}, the first {free}{unit} free")
 	}
 }
 

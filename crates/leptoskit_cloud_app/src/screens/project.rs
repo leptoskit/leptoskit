@@ -234,8 +234,8 @@ fn from_your_terminal(
 		)
 		.pinned(),
 		TerminalRow::new(
-			"Add another environment: its name goes in place of `<name>`, and `--kind preview` \
-			 makes a short-lived one",
+			"Add another environment: its name goes in place of `<name>`; `--kind preview` makes \
+			 a throwaway one, such as for a pull request, to delete when you're done",
 			vec![scope.command("lk cloud env create <name> --kind staging")],
 		),
 		super::scale_row(console, &organization.slug, "<name>", "an environment's", |command| {
@@ -289,6 +289,8 @@ fn card(console: &Console, base: &str, environment: &EnvironmentSummary, index: 
 		source: super::command_here(console, None, "lk cloud env list"),
 		index,
 		front,
+		// What it's for is the card's head, close under its name.
+		lead: true,
 		back: workings(environment),
 	}
 	.build(console.turned)
@@ -300,7 +302,7 @@ pub fn purpose(kind: EnvironmentKind) -> &'static str {
 	match kind {
 		EnvironmentKind::Production => "What people use.",
 		EnvironmentKind::Staging => "For trying things before production.",
-		EnvironmentKind::Preview => "A short-lived environment, such as one for a pull request.",
+		EnvironmentKind::Preview => "A throwaway environment, such as one for a pull request.",
 	}
 }
 
@@ -322,10 +324,11 @@ pub(crate) fn scale_lines(environment: &EnvironmentSummary) -> Vec<Element> {
 		.collect();
 
 	if environment.scale_differs {
-		// Changed from a terminal or here: it says when it takes effect.
+		// Changed from a terminal or here: news, not a problem. Whether
+		// anything has shipped isn't known here, so it's "its next".
 		lines.push(status_word(
-			Tone::Warn,
-			"Scale changed since the last deployment: it takes effect at the next one",
+			Tone::Info,
+			"Scale changed: it takes effect at its next deployment",
 		));
 	}
 

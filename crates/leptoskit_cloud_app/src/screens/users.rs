@@ -304,8 +304,9 @@ pub fn view(
 				Kind::Organisations => (
 					"No app organisations yet",
 					format!(
-						"Once a deployment runs in {}, and its `[auth]` turns organisations on, \
-						 the organisations its users make show here, with their members.",
+						"Once a deployment runs in {}, and `[auth]` in its `leptoskit.toml` turns \
+						 organisations on, the organisations its users make show here, with their \
+						 members.",
 						environment.name
 					),
 				),

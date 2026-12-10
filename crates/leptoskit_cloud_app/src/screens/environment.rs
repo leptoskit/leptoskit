@@ -31,6 +31,7 @@ use super::project::workings;
 use super::TerminalRow;
 use super::thousands;
 use crate::components::CommandBlock;
+use crate::components::CommandLine;
 use crate::components::EnvRow;
 use crate::components::Environment;
 use crate::components::Tone;
@@ -404,7 +405,13 @@ pub fn view(
 		}
 		Load::Ready(status) => running(&console, environment, status),
 	};
-	let scale = scale_facts(environment);
+	// Whether anything has shipped: until then, "Not running yet" says how.
+	let shipped = match &page.status {
+		Load::Ready(status) => status.hostname.is_some(),
+		Load::Loading | Load::Failed(_) => true,
+	};
+
+	let scale = scale_facts(environment, shipped);
 	let scale = TurnCard {
 		id: "environment-scale".to_owned(),
 		title: "Scale".to_owned(),
@@ -413,6 +420,7 @@ pub fn view(
 		source: super::command_here(&console, None, "lk cloud env list"),
 		index: 1,
 		front: scale,
+		lead: false,
 		back: workings(environment),
 	}
 	.build(console.turned);
@@ -421,12 +429,6 @@ pub fn view(
 		.users
 		.as_ref()
 		.map(|users| app_users(&console, environment, users));
-
-	// Whether anything has shipped: until then, "Not running yet" says how.
-	let shipped = match &page.status {
-		Load::Ready(status) => status.hostname.is_some(),
-		Load::Loading | Load::Failed(_) => true,
-	};
 
 	// One column of cards, each across the page: what's running first, then
 	// its scale as facts, so no short card sits beside a tall one.
@@ -472,7 +474,7 @@ fn in_the_terminal(console: &Console, environment: &EnvironmentSummary, shipped:
 			vec![here("lk cloud secret set <NAME> --from-env <VARIABLE>")],
 		),
 		TerminalRow::new(
-			"Add a domain, then verify it once its DNS records are up",
+			"Add a domain: it prints the DNS records to set; once they're up, verify it",
 			vec![
 				here("lk cloud domain add <hostname>"),
 				here("lk cloud domain verify <hostname>"),
@@ -593,6 +595,7 @@ fn app_users(console: &Console, environment: &EnvironmentSummary, users: &AppUse
 		source: super::command_here(&console, Some(environment), "lk cloud users summary"),
 		index: 2,
 		front,
+		lead: false,
 		back,
 	}
 	.build(console.turned)
@@ -685,7 +688,7 @@ fn list_or_none(items: impl Iterator<Item = String>) -> String {
 /// The environment's scale as facts, a label over each value: per process,
 /// its size, how many instances, and what it does when idle; a note when it
 /// was changed here since the last deployment.
-fn scale_facts(environment: &EnvironmentSummary) -> Vec<Element> {
+fn scale_facts(environment: &EnvironmentSummary, shipped: bool) -> Vec<Element> {
 	use leptoskit_cloud::size::Sleep;
 
 	let scale = &environment.scale;
@@ -756,10 +759,15 @@ fn scale_facts(environment: &EnvironmentSummary) -> Vec<Element> {
 		.collect();
 
 	if environment.scale_differs {
-		// Changed from a terminal or here: it says when it takes effect.
+		// Changed from a terminal or here: news, not a problem, saying when
+		// it takes effect.
 		lines.push(status_word(
-			Tone::Warn,
-			"Scale changed since the last deployment: it takes effect at the next one",
+			Tone::Info,
+			if shipped {
+				"Scale changed since the last deployment: it takes effect at the next one"
+			} else {
+				"Scale changed: it takes effect at the first deployment"
+			},
 		));
 	}
 
@@ -797,6 +805,30 @@ fn running(
 				),
 				fact_code("Host", hostname),
 			];
+
+			// A process that failed says why in its logs: the next step is
+			// beside it, not folded away with the other commands.
+			if status
+				.processes
+				.iter()
+				.any(|process| matches!(process.state, ProcessCondition::Failed { .. }))
+			{
+				front.push(
+					View()
+						.class("flex-col gap-2")
+						.child(Text("Its logs say why").class(style::LABEL))
+						.child(
+							CommandLine {
+								command: super::command_here(
+									&console,
+									Some(environment),
+									"lk cloud logs --follow",
+								),
+							}
+							.build(console.copied),
+						),
+				);
+			}
 
 			if status.processes.is_empty() {
 				front.push(
@@ -846,6 +878,9 @@ fn running(
 		source: super::command_here(&console, Some(environment), "lk cloud status"),
 		index: 0,
 		front,
+		// Before a first ship its sentence says how to get one running: the
+		// card's head, close under the title.
+		lead: status.hostname.is_none(),
 		back,
 	}
 	.build(console.turned)

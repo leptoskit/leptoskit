@@ -740,6 +740,20 @@ pub fn field_focused_led(
 	field_with(id, label, input, error, Said::OnFocus, Some(hint), Some(lead))
 }
 
+/// [`field_hinted`] also described by the sentence before it (by `lead`'s
+/// id), such as "We sent a code to …", for a field focus lands in
+/// first: what the page says before it is heard with it.
+pub fn field_led(
+	id: &str,
+	label: &str,
+	input: Element,
+	error: Option<&str>,
+	hint: Element,
+	lead: &str,
+) -> Element {
+	field_with(id, label, input, error, Said::Alert, Some(hint), Some(lead))
+}
+
 /// [`field`] with a hint under it, such as what the value becomes: the
 /// field is described by its error, then the hint.
 pub fn field_hinted(

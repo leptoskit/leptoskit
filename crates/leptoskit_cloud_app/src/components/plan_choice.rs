@@ -171,8 +171,9 @@ impl PlanChoice {
 		let slugs: Vec<Option<String>> = order.into_iter().map(|(slug, _)| slug).collect();
 		// On a phone, a grid of two, or three when there are three, so none
 		// sits alone beside an empty cell, each name centred in its cell;
-		// one column under 375px, where three names don't fit across
-		// (`style::document_css`); in a row from 640px.
+		// one column under 340px, where three names don't fit across, each
+		// at the column's start so the rings line up (`style::document_css`);
+		// in a row from 640px.
 		let group = View()
 			.class(if slugs.len() == 3 {
 				"grid grid-cols-3 gap-2 sm:flex sm:flex-row sm:flex-wrap"

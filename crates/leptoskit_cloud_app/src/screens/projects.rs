@@ -233,6 +233,7 @@ fn card(
 		.command("lk cloud project show"),
 		index,
 		front,
+		lead: false,
 		back,
 	}
 	.build(console.turned)

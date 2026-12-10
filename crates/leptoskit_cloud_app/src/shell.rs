@@ -323,12 +323,18 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 		.build()
 	});
 	let cost = organization.map(|org| {
-		CostMeter {
+		let chip = CostMeter {
 			plan: org.plan.clone(),
 			spend: crate::data::Spend::NotAvailable,
 			href: Some(format!("/{}/settings/billing", org.slug)),
 		}
-		.build()
+		.build();
+		// On Billing it leads to the page you're on, and says so.
+		if matches!(chrome.route, Route::OrgBilling(_)) {
+			chip.aria_current(Current::Page)
+		} else {
+			chip
+		}
 	});
 	let offline = OfflineChip {
 		connection: console.connection.get(),
@@ -349,7 +355,7 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 	);
 	// A phone has room for one crumb: the page above this one, so the bar
 	// is the way up rather than the heading again.
-	let crumb: Vec<Element> = organization
+	let crumb: Option<(Option<Element>, Element)> = organization
 		.filter(|_| !own_page)
 		.map(|org| {
 			let current = in_project.is_none() && matches!(chrome.route, Route::Org(_));
@@ -383,9 +389,8 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 					.test_id("crumb-text")
 			});
 
-			named.into_iter().chain([crumb]).collect()
-		})
-		.unwrap_or_default();
+			(named, crumb)
+		});
 	let project = in_project
 		.map(|(org, project)| {
 			let name = match &chrome.projects {
@@ -437,7 +442,10 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 				crumbs.push(
 					Pressable(format!("{env}: overview"))
 						.href(format!("/{org}/{project}/{env}"))
-						.class("min-h-11 min-w-0 px-1.5 -mx-1.5 hidden sm:flex flex-row items-center cursor-pointer shrink active:opacity-70")
+						// The environment's name is short and the place you
+						// are: it keeps whole, and the names before it give
+						// way first.
+						.class("min-h-11 min-w-0 max-w-[12rem] px-1.5 -mx-1.5 hidden sm:flex flex-row items-center cursor-pointer shrink-0 active:opacity-70")
 						.aria_current(Current::Location)
 						.child(crumb_words(
 							Text(env.to_owned()).class(style::CARD_TITLE).class("truncate"),
@@ -467,7 +475,9 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 		)
 		.child({
 			// A trail only when there's one: an empty landmark is noise.
-			let trail = View().class("flex-1 min-w-0 flex-row items-center gap-1 sm:gap-2");
+			// It starts where the product's name does on a page of no
+			// organisation, about 12px from the mark, inside its target.
+			let trail = View().class("flex-1 min-w-0 -ml-1.5 flex-row items-center gap-1 sm:gap-2");
 			if own_page {
 				// The page's own heading says it on a phone, where the bar
 				// leads up instead: Operator and Your organisations are
@@ -489,10 +499,9 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 					// leads up instead.
 					.child(
 						// The lockup a sheet's masthead has: the name about
-						// 12px from the mark, inside its 44px target.
+						// 12px from the mark (the trail starts there).
 						Text("LeptosKit Cloud")
 							.class(style::WORDMARK)
-							.class("-ml-2")
 							.class(if up.is_some() {
 								"truncate hidden sm:flex"
 							} else {
@@ -501,12 +510,27 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 							.aria_hidden(true),
 					)
 					.children(up)
-			} else if !crumb.is_empty() || !project.is_empty() {
-				trail
-					.role(Role::Navigation)
-					.accessibility_label("Where you are")
-					.children(crumb)
-					.children(project)
+			} else if crumb.is_some() || !project.is_empty() {
+				// On a phone's Billing and Settings the organisation is only
+				// named: it stays out of the trail's landmark, which shows
+				// from 640px, so a phone lists no landmark with nothing in it.
+				let (named, crumb) = crumb.map_or((None, None), |(named, crumb)| (named, Some(crumb)));
+				if let Some(named) = named {
+					trail.child(named).child(
+						View()
+							.class("hidden sm:flex flex-1 min-w-0 flex-row items-center gap-2")
+							.role(Role::Navigation)
+							.accessibility_label("Where you are")
+							.children(crumb)
+							.children(project),
+					)
+				} else {
+					trail
+						.role(Role::Navigation)
+						.accessibility_label("Where you are")
+						.children(crumb)
+						.children(project)
+				}
 			} else {
 				trail
 			}
