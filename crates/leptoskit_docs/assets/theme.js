@@ -12,6 +12,10 @@
 		if (localStorage.getItem("lk-lettering") === "plain") {
 			root.dataset.lettering = "plain";
 		}
+		// Long lines in code blocks wrap instead of scrolling (site.js).
+		if (localStorage.getItem("lk-code-wrap") === "on") {
+			root.dataset.codeWrap = "on";
+		}
 	} catch {
 		// Storage can be unavailable; the system colour scheme remains usable.
 	}

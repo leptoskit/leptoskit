@@ -952,7 +952,10 @@ html {
 	order: -1;
 	display: flex;
 	align-items: center;
-	justify-content: center;
+	/* At the card's left, the strip the next card in the fan leaves in
+	 * view. */
+	justify-content: flex-start;
+	padding-inline-start: 0.6rem;
 	height: 1.9rem;
 	font-family: var(--code);
 	font-size: 0.68rem;
@@ -969,8 +972,9 @@ html {
 	border-radius: var(--sk-wobbly-small);
 	background: var(--sk-paper);
 	rotate: -3deg;
+	/* Opaque, so the devices behind never show through the shadow. */
 	box-shadow: 0.5rem 0.6rem 0 0
-		color-mix(in srgb, var(--warm) 70%, transparent);
+		color-mix(in srgb, var(--warm) 70%, var(--paper));
 }
 #fan-tree-label {
 	color: var(--ember-text);
@@ -3324,6 +3328,12 @@ noscript {
 		 * not on the bottom of its box. */
 		align-items: last baseline;
 		max-width: none;
+	}
+	/* The benchmarks' description says how they were measured, longer
+	 * than the others: it starts level with the title instead, so the
+	 * title keeps its place under the eyebrow. */
+	#site #proof-intro {
+		align-items: start;
 	}
 	#studio-intro-title,
 	#proof-intro-title,

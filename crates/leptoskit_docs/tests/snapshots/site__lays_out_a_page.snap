@@ -205,6 +205,10 @@ expression: "page.replace(\"><\", \">\\n<\")"
 <footer class="lk-page-footer">
 <div class="lk-page-actions">
 <a href="https://github.com/example/project/edit/main/docs/guide/install.md" class="lk-edit">Edit this page</a>
+<div class="lk-page-tools lk-page-tools-foot">
+<button type="button" class="lk-edit lk-copy-md" data-lk-copy-md="../guide/install.md" hidden>Copy Markdown</button>
+<a href="../guide/install.md" data-lk-md="../guide/install.md" class="lk-edit lk-md-link">View Markdown</a>
+</div>
 </div>
 <nav aria-label="Pages" class="lk-pager">
 <a href="../index.html" class="lk-pager-previous">

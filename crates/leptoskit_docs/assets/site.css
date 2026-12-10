@@ -916,7 +916,8 @@ a > code {
 	font-size: inherit;
 }
 
-.lk-copy {
+.lk-copy,
+.lk-wrap {
 	padding: 0.25rem 0.6rem;
 	border: 1px solid var(--lk-code-line);
 	border-radius: 0.45rem;
@@ -927,8 +928,14 @@ a > code {
 	transition: background 0.15s, color 0.15s, border-color 0.15s;
 }
 
+/* Wrap sits beside Copy at the head's right. */
+.lk-wrap {
+	margin-left: auto;
+}
+
 @media (hover: hover) {
-	.lk-copy:hover {
+	.lk-copy:hover,
+	.lk-wrap:hover {
 		border-color: var(--lk-ember-warm);
 		color: #fff8f0;
 	}
@@ -1076,6 +1083,19 @@ a > code {
  * leave the article about 500px. */
 .lk-article {
 	container: lk-article / inline-size;
+}
+
+/* A dense table (the generator marks it) asks its own wrapper instead, at
+ * four fifths of the column, so it becomes cards below a column of about
+ * 52rem: on a laptop too, where its sentences would otherwise hold a word
+ * or two a line. The table itself takes the column's full width again. */
+.lk-table-dense {
+	container: lk-article / inline-size;
+	width: 80%;
+}
+
+.lk-table-dense > .lk-table {
+	width: 125%;
 }
 
 @container lk-article (max-width: 42rem) {
@@ -1565,10 +1585,20 @@ a.lk-card .lk-card-title::after {
 }
 
 /* On a phone the title comes right after the breadcrumb: the page's
- * tools wait in its footer, which has them all. */
+ * tools wait in its footer, beside "Edit this page". Elsewhere the footer
+ * has no second copy of them. */
+.lk-page-tools.lk-page-tools-foot {
+	display: none;
+}
+
 @media (max-width: 40rem) {
 	.lk-page-tools {
 		display: none;
+	}
+
+	.lk-page-tools.lk-page-tools-foot {
+		display: flex;
+		margin-left: 0;
 	}
 }
 
@@ -1588,10 +1618,16 @@ a.lk-card .lk-card-title::after {
 	list-style: none;
 }
 
-.lk-breadcrumb li + li::before {
+/* The separator ends its crumb, so a trail that wraps never starts a line
+ * with "/", and a crumb never splits. */
+.lk-breadcrumb li {
+	white-space: nowrap;
+}
+
+.lk-breadcrumb li:not(:last-child)::after {
 	content: "/";
 	content: "/" / "";
-	margin-right: 0.3rem;
+	margin-left: 0.3rem;
 	opacity: 0.5;
 }
 

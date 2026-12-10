@@ -70,7 +70,11 @@ pub(crate) fn page(page: Page<'_>) -> String {
 	let contents_box = (output != "index.html")
 		.then(|| contents_mobile(headings))
 		.flatten();
-	let actions = page_actions(site, source);
+	let actions = page_actions(
+		site,
+		source,
+		(output != "index.html").then_some(root.as_str()),
+	);
 	// A long chapter's Markdown is one tap away from its top, not only its end.
 	let tools = (output != "index.html")
 		.then(|| page_tools(source, &root))
@@ -447,7 +451,9 @@ fn header(site: &Site, root: &str) -> HtmlElement {
 
 /// The chapter's own footer: its edit link. The Markdown copy sits at the
 /// top of the page and `llms.txt` in the site's footer.
-fn page_actions(site: &Site, source: Option<&str>) -> Option<HtmlElement> {
+/// The page's own footer: "Edit this page" and, on a phone, where the top
+/// of the page has no room for them, Copy and View Markdown.
+fn page_actions(site: &Site, source: Option<&str>, markdown: Option<&str>) -> Option<HtmlElement> {
 	let edit = site
 		.edit_url
 		.as_ref()
@@ -459,7 +465,15 @@ fn page_actions(site: &Site, source: Option<&str>) -> Option<HtmlElement> {
 				.text("Edit this page")
 		});
 
-	edit.map(|edit| html::div().class("lk-page-actions").child(edit))
+	let tools = markdown
+		.and_then(|root| page_tools(source, root))
+		.map(|tools| tools.class("lk-page-tools-foot"));
+	(edit.is_some() || tools.is_some()).then(|| {
+		html::div()
+			.class("lk-page-actions")
+			.child_opt(edit)
+			.child_opt(tools)
+	})
 }
 
 /// The foot of every page: the site's name and where else to go, so a page

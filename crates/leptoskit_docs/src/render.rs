@@ -602,13 +602,25 @@ impl<'d> Walker<'d, '_> {
 		// A tree drawn with box rules sets its lines close, so the vertical
 		// rules (taller than the mono's own glyphs) join from line to line.
 		let tree = code.value.contains(draws);
+		// Any other block offers to wrap its long lines instead of scrolling
+		// them (one switch for every block on the site, remembered). Like
+		// Copy, it holds its place unseen until the script finds that the
+		// block has a line too long for it.
+		let wrap = (!wraps && !tree).then(|| {
+			html::button()
+				.attr("type", "button")
+				.class("lk-wrap")
+				.attr("aria-pressed", "false")
+				.bool_attr("hidden", true)
+				.text("Wrap")
+		});
 
 		html::figure()
 			.attr("data-lang", lang)
 			.bool_attr("data-wrap", wraps)
 			.bool_attr("data-tree", tree)
 			.class("lk-code")
-			.child(head.child(copy))
+			.child(head.child_opt(wrap).child(copy))
 			.child(html::pre().child(body))
 			.child(files.map_or(HtmlNode::Fragment(Vec::new()), |files| {
 				html::ul()
@@ -746,10 +758,19 @@ impl<'d> Walker<'d, '_> {
 			.collect::<Vec<_>>();
 		self.in_table -= 1;
 		let role = |name: &'static str| roles.then_some(name);
+		// A dense table (five columns with sentences in one, or four with
+		// sentences in two) reads better as cards before the column gets as
+		// narrow as a tablet's: on a laptop its columns of sentences would
+		// hold a word or two a line. Its wrapper (`lk-table-dense`) is the
+		// container the card rules ask, at four fifths of the column, so they
+		// apply below about 52rem rather than 42rem.
+		let sentences = prose.iter().filter(|column| **column).count();
+		let dense = !compact
+			&& ((labels.len() >= 5 && sentences >= 1) || (labels.len() >= 4 && sentences >= 2));
 
 		// The outer box holds the frame still while the inner one scrolls a
 		// table wider than the column.
-		html::div()
+		let table = html::div()
 			.class("lk-table")
 			.bool_attr("data-compact", compact)
 			.bool_attr("data-terms", glossary)
@@ -768,8 +789,12 @@ impl<'d> Walker<'d, '_> {
 								.children(body),
 						),
 				),
-			)
-			.into()
+			);
+		if dense {
+			html::div().class("lk-table-dense").child(table).into()
+		} else {
+			table.into()
+		}
 	}
 
 	/// Renders a table row: header cells when `labels` is `None`, otherwise
@@ -1171,15 +1196,14 @@ fn words_of(code: &str, breaks: bool) -> Vec<HtmlNode> {
 /// column. A narrow column hides the gap and shows the break before it
 /// instead, so the note sits on a line of its own under its name rather
 /// than past the edge; `data-column` is the name's column, which the note
-/// keeps.
+/// keeps. A note's next lines go in the same span, at their place on a wide
+/// screen and run on after it in a narrow column, so it wraps once there.
 fn tree_lines(source: &str) -> Vec<HtmlNode> {
 	let rule = |c: char| matches!(c, '├' | '└' | '│' | '─');
 	let mut nodes = Vec::new();
 	let mut name_column = 0;
+	let mut note: Option<HtmlElement> = None;
 	for (index, line) in source.lines().enumerate() {
-		if index > 0 {
-			nodes.push(HtmlNode::text("\n"));
-		}
 		let characters = line.chars().collect::<Vec<_>>();
 		let text = |range: std::ops::Range<usize>| characters[range].iter().collect::<String>();
 		let prefix = characters
@@ -1187,81 +1211,94 @@ fn tree_lines(source: &str) -> Vec<HtmlNode> {
 			.take_while(|c| rule(**c) || **c == ' ')
 			.count();
 		let branch = characters[..prefix].iter().any(|c| matches!(c, '├' | '└'));
-		if branch && prefix < characters.len() {
-			name_column = prefix;
+		if !branch
+			&& name_column > 0
+			&& prefix > name_column
+			&& prefix < characters.len()
+			&& let Some(open) = note.take()
+		{
+			note = Some(
+				open.child(
+					html::span()
+						.class("lk-tree-cont")
+						.text(format!("\n{}", text(0..prefix))),
+				)
+				.child(html::span().class("lk-tree-space").text(" "))
+				.text(text(prefix..characters.len())),
+			);
+			continue;
 		}
-		let note = |start: usize| {
+		if let Some(open) = note.take() {
+			nodes.push(open.into());
+		}
+		if index > 0 {
+			nodes.push(HtmlNode::text("\n"));
+		}
+		if !branch || prefix == characters.len() {
+			nodes.push(HtmlNode::text(line));
+			continue;
+		}
+		name_column = prefix;
+		// The names come first, two spaces apart (`web/  assets/`), then the
+		// note: the first part after them that isn't a single path.
+		let (mut at, mut first, mut start) = (prefix, true, None);
+		while at < characters.len() {
+			let end = (at..characters.len())
+				.find(|&i| characters[i] == ' ' && characters.get(i + 1) == Some(&' '))
+				.unwrap_or(characters.len());
+			let part = text(at..end);
+			let path = !part.contains(' ') && (part.contains('/') || part.contains('.'));
+			if !first && !path {
+				start = Some(at);
+				break;
+			}
+			first = false;
+			at = (end..characters.len())
+				.find(|&i| characters[i] != ' ')
+				.unwrap_or(characters.len());
+		}
+		let Some(start) = start else {
+			nodes.push(HtmlNode::text(line));
+			continue;
+		};
+		let gap = (prefix..start)
+			.rev()
+			.find(|&i| characters[i] != ' ')
+			.map_or(prefix, |i| i + 1);
+		// The rules carried down to the note's own line: a branch that has
+		// more below keeps its line, the last one ends.
+		let carried = characters[..prefix]
+			.iter()
+			.map(|c| {
+				if matches!(c, '├' | '│') {
+					'│'
+				} else {
+					' '
+				}
+			})
+			.collect::<String>();
+		nodes.push(HtmlNode::text(text(0..gap)));
+		nodes.push(
+			html::span()
+				.class("lk-tree-gap")
+				.text(text(gap..start))
+				.into(),
+		);
+		nodes.push(
+			html::span()
+				.class("lk-tree-break")
+				.text(format!("\n{carried}"))
+				.into(),
+		);
+		note = Some(
 			html::span()
 				.class("lk-tree-note")
 				.attr("data-column", name_column.to_string())
-				.text(text(start..characters.len()))
-		};
-		if branch && prefix < characters.len() {
-			// The names come first, two spaces apart (`web/  assets/`), then
-			// the note: the first part after them that isn't a single path.
-			let (mut at, mut first, mut start) = (prefix, true, None);
-			while at < characters.len() {
-				let end = (at..characters.len())
-					.find(|&i| characters[i] == ' ' && characters.get(i + 1) == Some(&' '))
-					.unwrap_or(characters.len());
-				let part = text(at..end);
-				let path = !part.contains(' ') && (part.contains('/') || part.contains('.'));
-				if !first && !path {
-					start = Some(at);
-					break;
-				}
-				first = false;
-				at = (end..characters.len())
-					.find(|&i| characters[i] != ' ')
-					.unwrap_or(characters.len());
-			}
-			let Some(start) = start else {
-				nodes.push(HtmlNode::text(line));
-				continue;
-			};
-			let gap = (prefix..start)
-				.rev()
-				.find(|&i| characters[i] != ' ')
-				.map_or(prefix, |i| i + 1);
-			// The rules carried down to the note's own line: a branch that
-			// has more below keeps its line, the last one ends.
-			let carried = characters[..prefix]
-				.iter()
-				.map(|c| {
-					if matches!(c, '├' | '│') {
-						'│'
-					} else {
-						' '
-					}
-				})
-				.collect::<String>();
-			nodes.push(HtmlNode::text(text(0..gap)));
-			nodes.push(
-				html::span()
-					.class("lk-tree-gap")
-					.text(text(gap..start))
-					.into(),
-			);
-			nodes.push(
-				html::span()
-					.class("lk-tree-break")
-					.text(format!("\n{carried}"))
-					.into(),
-			);
-			nodes.push(note(start).into());
-		} else if !branch && name_column > 0 && prefix > name_column && prefix < characters.len() {
-			// A note's next line sits under its name too.
-			nodes.push(HtmlNode::text(text(0..name_column)));
-			nodes.push(
-				html::span()
-					.class("lk-tree-gap")
-					.text(text(name_column..prefix))
-					.into(),
-			);
-			nodes.push(note(prefix).into());
-		} else {
-			nodes.push(HtmlNode::text(line));
-		}
+				.text(text(start..characters.len())),
+		);
+	}
+	if let Some(open) = note {
+		nodes.push(open.into());
 	}
 	nodes
 }
@@ -1542,9 +1579,9 @@ mod tests {
 			 class=\"lk-tree-break\">\n│   </span><span class=\"lk-tree-note\" \
 			 data-column=\"4\">app name</span>\n│   └── src/<span class=\"lk-tree-gap\">   \
 			 </span><span class=\"lk-tree-break\">\n│       </span><span \
-			 class=\"lk-tree-note\" data-column=\"8\">code</span>\n│       <span \
-			 class=\"lk-tree-gap\">       </span><span class=\"lk-tree-note\" \
-			 data-column=\"8\">more</span>\n└── ios/"
+			 class=\"lk-tree-note\" data-column=\"8\">code<span class=\"lk-tree-cont\">\n│\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\
+			 \u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}</span><span \
+			 class=\"lk-tree-space\"> </span>more</span>\n└── ios/"
 		);
 	}
 

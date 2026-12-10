@@ -24,9 +24,9 @@ expression: "snapshot(include_str!(\"fixtures/render/components.md\"), &Componen
 <h3 id="create-a-project">Create a project<a href="#create-a-project" aria-hidden="true" tabindex="-1" class="lk-anchor">#</a></h3>
 <p>Run <code>lk new my_app</code>.</p>
 </div>
-<div class="lk-cards"><a href="guide/install.md#setup" class="lk-card"><span class="lk-card-title">Read the guide</span><span class="lk-card-body">
+<div class="lk-cards"><a href="guide/install.md#setup" class="lk-card" aria-labelledby="lk-card-read-the-guide-title" aria-describedby="lk-card-read-the-guide-body"><span class="lk-card-title" id="lk-card-read-the-guide-title">Read the guide</span><span class="lk-card-body" id="lk-card-read-the-guide-body">
 <p>Start from nothing.</p></span></a>
-<div class="lk-card"><span class="lk-card-title">No link</span><span class="lk-card-body">
+<div class="lk-card"><span class="lk-card-title" id="lk-card-no-link-title">No link</span><span class="lk-card-body" id="lk-card-no-link-body">
 <p>A card without a target.</p></span>
 </div>
 </div>
@@ -34,7 +34,7 @@ expression: "snapshot(include_str!(\"fixtures/render/components.md\"), &Componen
 <section data-label="macOS" class="lk-tab">
 <p class="lk-tab-label">macOS</p>
 <figure data-lang="bash" class="lk-code">
-<div class="lk-code-head"><span class="lk-code-lang">bash</span><button type="button" class="lk-copy" aria-label="Copy code" hidden>Copy</button>
+<div class="lk-code-head"><span class="lk-code-lang">bash</span><button type="button" class="lk-wrap" aria-pressed="false" hidden>Wrap</button><button type="button" class="lk-copy" aria-label="Copy code" hidden>Copy</button>
 </div>
 <pre><code><span class="hl-function">brew</span> install thing</code></pre>
 </figure>
@@ -42,7 +42,7 @@ expression: "snapshot(include_str!(\"fixtures/render/components.md\"), &Componen
 <section data-label="Linux" class="lk-tab">
 <p class="lk-tab-label">Linux</p>
 <figure data-lang="bash" class="lk-code">
-<div class="lk-code-head"><span class="lk-code-lang">bash</span><button type="button" class="lk-copy" aria-label="Copy code" hidden>Copy</button>
+<div class="lk-code-head"><span class="lk-code-lang">bash</span><button type="button" class="lk-wrap" aria-pressed="false" hidden>Wrap</button><button type="button" class="lk-copy" aria-label="Copy code" hidden>Copy</button>
 </div>
 <pre><code><span class="hl-function">apt</span> install thing</code></pre>
 </figure>

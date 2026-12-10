@@ -1103,6 +1103,9 @@ button.lk-nav-part[data-open] {
 
 button.lk-nav-part svg {
 	color: var(--sk-quiet);
+	/* The name's tilt lifts its far end, where the chevron is, by about
+	 * 2.5px: the chevron drops back level with the words. */
+	translate: 0 2.5px;
 }
 
 /* Only the open part is coral; the names of the closed ones are ink, so
@@ -1186,6 +1189,8 @@ button.lk-nav-part + .lk-nav-list {
 
 .lk-article h1 {
 	display: inline-block;
+	/* Never wider than the column, even round a long name in code. */
+	max-width: 100%;
 	margin-bottom: 1.6rem;
 	/* Room for the last line's descenders above the underline. */
 	padding-bottom: var(--sk-descender-room);
@@ -1569,7 +1574,8 @@ kbd {
  * In a narrow one (a phone) each note takes a line of its own under its
  * name, in the quiet ink, and wraps there at the column's edge rather than
  * running off it; the tree's rules carry down beside it. */
-.lk-tree-break {
+.lk-tree-break,
+.lk-tree-space {
 	display: none;
 }
 
@@ -1578,8 +1584,13 @@ kbd {
 		display: none;
 	}
 
-	.lk-code[data-tree] .lk-tree-break {
+	.lk-code[data-tree] :is(.lk-tree-break, .lk-tree-space) {
 		display: inline;
+	}
+
+	/* A note's next lines run on after it, so it wraps once. */
+	.lk-code[data-tree] .lk-tree-cont {
+		display: none;
 	}
 
 	/* Each note wraps a character short of the column's edge: the drawn
@@ -1609,6 +1620,7 @@ kbd {
 	}
 }
 
+.lk-wrap,
 .lk-copy {
 	/* As wide as "Copied", so the button keeps its size when it changes. */
 	min-width: 5.2em;
@@ -1621,6 +1633,7 @@ kbd {
 }
 
 @media (hover: hover) {
+	.lk-wrap:hover,
 	.lk-copy:hover {
 		border-color: var(--sk-coral);
 		background: color-mix(in srgb, var(--sk-sun) 28%, var(--sk-paper));
@@ -1634,10 +1647,27 @@ kbd {
 	color: var(--sk-on-accent);
 }
 
+/* Wrap, switched on, is pressed: a sun wash and an ink edge, as a chosen
+ * tab is. */
+.lk-wrap[aria-pressed="true"] {
+	border-color: var(--sk-ink);
+	background: color-mix(in srgb, var(--sk-sun) 45%, var(--sk-paper));
+	color: var(--sk-on-accent);
+}
+
+/* With Wrap on, every block's long lines wrap at the frame, under the
+ * line they continue, rather than scrolling out of sight. A tree keeps
+ * its drawing. */
+:root[data-code-wrap="on"] .lk-code:not([data-tree]) pre {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
 /* The copy buttons are in the page from the first paint and hold their
  * place unseen until the script finds a clipboard, so showing them moves
  * no line of the page. */
 .lk-copy[hidden],
+.lk-wrap[hidden],
 .lk-copy-md[hidden] {
 	/* Outranks the base `[hidden] { display: none !important }`. */
 	display: inline-block !important;
@@ -1788,9 +1818,13 @@ kbd {
 		color: var(--sk-quiet);
 		font-family: var(--lk-font-body);
 	}
+}
 
-	.lk-table:has(th:nth-child(3)) tbody tr:hover {
-		background: var(--sk-paper-2);
+@container lk-article (max-width: 42rem) {
+	@media (hover: hover) {
+		.lk-table:has(th:nth-child(3)) tbody tr:hover {
+			background: var(--sk-paper-2);
+		}
 	}
 }
 
@@ -2222,7 +2256,8 @@ a.lk-card .lk-card-title::after {
 		min-height: 2.75rem;
 	}
 
-	.lk-copy {
+	.lk-copy,
+	.lk-wrap {
 		min-height: 2.75rem;
 		/* Still as wide as "Copied", so it keeps its size when it changes. */
 		min-width: max(2.75rem, 5.2em);
@@ -2810,6 +2845,7 @@ summary {
 }
 
 .lk-copy:active,
+.lk-wrap:active,
 .lk-icon-button:active,
 .lk-search-button:active,
 .lk-menu:active {
@@ -2841,7 +2877,8 @@ summary {
 	overflow-wrap: break-word;
 }
 
-.lk-article :is(p, li) {
+.lk-article :is(p, li),
+.lk-article .lk-table :is(th, td) {
 	text-wrap: pretty;
 }
 
@@ -3189,6 +3226,13 @@ summary {
 
 	/* A search match is drawn only with a gradient in dark, which forced
 	 * colours drop: MarkText on the dark Canvas would hide the word. */
+	/* Wrap, switched on, keeps a mark that system colours don't drop. */
+	.lk-wrap[aria-pressed="true"] {
+		forced-color-adjust: none;
+		background: Highlight;
+		color: HighlightText;
+	}
+
 	/* (`:not(.lk-x)` matches the dark theme's own rule, which comes
 	 * earlier.) */
 	.lk-article strong,
@@ -3231,10 +3275,19 @@ summary {
 
 .lk-article h1 code,
 .lk-article h1 code:not([data-long], [data-words]) {
-	white-space: normal;
-	/* Only a chip too wide for a line of its own breaks: balancing the
-	 * title must never split `#[derive(Props)]` after its "#". */
-	overflow-wrap: break-word;
+	/* A name in a title stays whole (`#[derive(Props)]` would otherwise
+	 * break after its "#"), and the mono, which runs wide at display size,
+	 * is a step smaller so a name of 16 characters fits a phone's line. */
+	white-space: nowrap;
+	font-size: 0.8em;
+}
+
+/* On the narrowest phones a title with code in it takes a smaller size,
+ * so its names still fit a line whole. */
+@media (max-width: 22.5rem) {
+	.lk-article h1:has(code) {
+		font-size: 2.1rem;
+	}
 }
 
 /* Stuck, the contents bar tucks its drawn top edge under the header, whose

@@ -1041,10 +1041,10 @@ fn proof() -> Element {
 			"proof-intro",
 			"03 / Benchmarks",
 			"Measured on a phone,\nnot promised.",
-			"The same app, built the idiomatic way in each framework and timed from screen \
-			 recordings on an Android\u{a0}16 phone: medians of five runs, \
-			 1\u{a0}November\u{a0}2026. Stutter is how many milliseconds late the frames \
-			 run per second of motion (ms/s); under\u{a0}5 feels smooth.",
+			"The same app in each framework, timed from screen recordings on an \
+			 Android\u{a0}16 phone (medians of five runs, 1\u{a0}November\u{a0}2026). \
+			 Stutter is how many milliseconds late the frames run per second of motion \
+			 (ms/s); under\u{a0}5 feels smooth.",
 		))
 		.child(figures)
 		.child(
@@ -1251,10 +1251,11 @@ fn capabilities() -> Element {
 			"native",
 			"Native apps",
 			"Native means native.",
-			"Your screens draw the platform’s own widgets from inside the installed app, with \
-			 no web view, plus runtime plugins, secure storage, and signed updates.",
-			"Every platform →",
-			"/docs/platforms/index.html",
+			"Your interface runs as signed WebAssembly inside a small native app that draws the \
+			 platform’s own widgets, with no web view. That is also how an update arrives \
+			 without a store review.",
+			"How leptoskit works →",
+			"/docs/overview.html",
 		),
 		(
 			"identity",

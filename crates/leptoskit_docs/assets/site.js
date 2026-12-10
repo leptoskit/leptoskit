@@ -410,7 +410,48 @@
 		}
 		for (const { box } of roomy) box.removeAttribute("data-whole");
 	};
+	// Wrapping long lines in code -------------------------------------------
+	// Wrap shows on each block with a line too long for it, measured as the
+	// block would scroll, so it stays there to switch wrapping off again.
+	// One switch for the site: pressing it on any block wraps them all, and
+	// the choice is remembered (theme.js applies it before the first paint).
+	const wrapButtons = [...document.querySelectorAll(".lk-code .lk-wrap")];
+	const wrapping = () => html.dataset.codeWrap === "on";
+	const showWraps = () => {
+		const on = wrapping();
+		if (on) delete html.dataset.codeWrap;
+		for (const button of wrapButtons) {
+			const pre = button.closest(".lk-code")?.querySelector("pre");
+			button.hidden = !(pre && pre.scrollWidth > pre.clientWidth + 1);
+			button.setAttribute("aria-pressed", String(on));
+		}
+		if (on) html.dataset.codeWrap = "on";
+	};
+	for (const button of wrapButtons) {
+		button.addEventListener("click", () => {
+			const on = !wrapping();
+			if (on) html.dataset.codeWrap = "on";
+			else delete html.dataset.codeWrap;
+			try {
+				if (on) localStorage.setItem("lk-code-wrap", "on");
+				else localStorage.removeItem("lk-code-wrap");
+			} catch {
+				// Without storage the choice lasts for this page.
+			}
+			for (const other of wrapButtons) {
+				other.setAttribute("aria-pressed", String(on));
+			}
+			measure();
+			// The block pressed stays where it was as the ones above it
+			// change height.
+			button.scrollIntoView({ block: "nearest" });
+			announce(
+				on ? "Long lines in code now wrap" : "Long lines in code now scroll",
+			);
+		});
+	}
 	const fitAll = () => {
+		showWraps();
 		keepWhole();
 		measure();
 	};

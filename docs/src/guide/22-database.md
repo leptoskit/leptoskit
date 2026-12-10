@@ -102,6 +102,86 @@ The rules are checked twice. Rust validates a row before it's written, so the er
 
 `export_schema!()` lets `leptoskit db` read the tables. It does nothing in a normal build.
 
+## Read and write
+
+```rust
+let ada = NewUser {
+	handle: "ada".into(),
+	email: "ada@example.com".into(),
+	password_hash,
+	karma: 0,
+}
+.insert(&db)
+.await?;
+
+let top = User::query()
+	.filter(|user| user.karma.gte(10) & user.handle.contains("a"))
+	.order_by(|user| user.karma.desc())
+	.limit(20)
+	.all(&db)
+	.await?;
+
+let mut user = User::get(&db, ada.id).await?;
+user.karma += 1;
+user.save(&db).await?;
+
+User::update()
+	.filter(|user| user.handle.eq("ada"))
+	.set(|user| user.karma, 7)
+	.run(&db)
+	.await?;
+```
+
+Queries end in `all`, `first`, `one`, `count`, `exists`, `delete`, or `destroy`. `User::find` returns `Option<User>`, and `User::get` returns an error when no row matches. To insert a row, or update it when a unique column already has the value, use `upsert(&db, |user| user.handle)`.
+
+A table with a `deleted_at` column deletes softly. `delete` sets the timestamp, queries skip those rows unless you add `with_deleted()`, and `destroy` removes the row for good.
+
+Transactions commit when the closure returns `Ok` and roll back otherwise:
+
+```rust
+let post = db
+	.transaction(async |tx| {
+		let author = NewUser { /* ... */ }.insert(tx).await?;
+		NewPost {
+			author_id: author.id,
+			title: "Hello".into(),
+			status: "draft".into(),
+		}
+		.insert(tx)
+		.await
+	})
+	.await?;
+```
+
+`DbError` says what went wrong (`NotFound`, `Conflict`, `ForeignKey`, `Check`, or `Invalid`) and names the table, never the values, so passing it on with `?` can't leak data.
+
+### Code that only reads
+
+A helper that only looks things up shouldn't be able to change anything by mistake. Take `&impl db::Read` instead of `&impl db::Connection`:
+
+```rust
+async fn unread_count(db: &impl db::Read, user: Id<User>) -> db::Result<u64> {
+	Message::query()
+		.filter(|message| message.to_id.eq(user) & message.read_at.is_null())
+		.count(db)
+		.await
+}
+```
+
+Every query, count, `get`, `find`, link accessor, shape, search, and nearest-place lookup takes a `Read`, and `Db` and `Tx` are both, so callers pass what they already have. Writes need a `Connection`, so `insert`, `save`, `update`, and `delete` don't compile inside such a function. Like the rest of the database layer, this runs on the server.
+
+`db::Tracked` wraps a connection and records what each read through it looked at: the table, the filter combined with the access policy and soft deletes, the order and limit, and the keys of the rows it returned. It only reads. An `#[rpc::query]` body reads through one, which is why a query can't write, and how real-time queries tell which writes can change their results. SQL you write yourself has to say which tables it reads before a tracked connection will run it:
+
+```rust
+let rows = db::Statement::new(
+	"SELECT count(*) FROM posts WHERE score > $1",
+	vec![db::Value::Int(10)],
+)
+.reads::<Post>()
+.fetch(&tracked)
+.await?;
+```
+
 ## Private and secret columns
 
 `#[db(private)]` leaves a column out of the public type (`PublicUser`). Use it for what only the server needs, such as an email address. `#[db(secret)]` does the same, and also hides the value from the row's `Debug` output, so a password hash never reaches a log line.
@@ -298,86 +378,6 @@ A generated column is SQL over the row's other columns, which the database store
 - **Reads see it.** Filters, orderings, shapes, and the public type read it like any column; mark it `private` to keep it on the server.
 - **What it can't be.** A generated column can't be the key, a link, a timestamp, or have a `default` or rules such as `min_len`; put rules on the columns it's computed from. A schema pack's tables can't have one, since its SQL is written for particular databases.
 - **Changing one.** To change how a column is computed, add a new column under another name and drop the old one: `leptoskit db migration create` refuses to change the expression in place, since the migration would also have to rebuild its indexes. Postgres won't change the type of a column while a generated column reads it, so drop the generated column in the migration that changes the type, which drops it first, and add it back in the next one.
-
-## Read and write
-
-```rust
-let ada = NewUser {
-	handle: "ada".into(),
-	email: "ada@example.com".into(),
-	password_hash,
-	karma: 0,
-}
-.insert(&db)
-.await?;
-
-let top = User::query()
-	.filter(|user| user.karma.gte(10) & user.handle.contains("a"))
-	.order_by(|user| user.karma.desc())
-	.limit(20)
-	.all(&db)
-	.await?;
-
-let mut user = User::get(&db, ada.id).await?;
-user.karma += 1;
-user.save(&db).await?;
-
-User::update()
-	.filter(|user| user.handle.eq("ada"))
-	.set(|user| user.karma, 7)
-	.run(&db)
-	.await?;
-```
-
-Queries end in `all`, `first`, `one`, `count`, `exists`, `delete`, or `destroy`. `User::find` returns `Option<User>`, and `User::get` returns an error when no row matches. To insert a row, or update it when a unique column already has the value, use `upsert(&db, |user| user.handle)`.
-
-A table with a `deleted_at` column deletes softly. `delete` sets the timestamp, queries skip those rows unless you add `with_deleted()`, and `destroy` removes the row for good.
-
-Transactions commit when the closure returns `Ok` and roll back otherwise:
-
-```rust
-let post = db
-	.transaction(async |tx| {
-		let author = NewUser { /* ... */ }.insert(tx).await?;
-		NewPost {
-			author_id: author.id,
-			title: "Hello".into(),
-			status: "draft".into(),
-		}
-		.insert(tx)
-		.await
-	})
-	.await?;
-```
-
-`DbError` says what went wrong (`NotFound`, `Conflict`, `ForeignKey`, `Check`, or `Invalid`) and names the table, never the values, so passing it on with `?` can't leak data.
-
-### Code that only reads
-
-A helper that only looks things up shouldn't be able to change anything by mistake. Take `&impl db::Read` instead of `&impl db::Connection`:
-
-```rust
-async fn unread_count(db: &impl db::Read, user: Id<User>) -> db::Result<u64> {
-	Message::query()
-		.filter(|message| message.to_id.eq(user) & message.read_at.is_null())
-		.count(db)
-		.await
-}
-```
-
-Every query, count, `get`, `find`, link accessor, shape, search, and nearest-place lookup takes a `Read`, and `Db` and `Tx` are both, so callers pass what they already have. Writes need a `Connection`, so `insert`, `save`, `update`, and `delete` don't compile inside such a function. Like the rest of the database layer, this runs on the server.
-
-`db::Tracked` wraps a connection and records what each read through it looked at: the table, the filter combined with the access policy and soft deletes, the order and limit, and the keys of the rows it returned. It only reads. An `#[rpc::query]` body reads through one, which is why a query can't write, and how real-time queries tell which writes can change their results. SQL you write yourself has to say which tables it reads before a tracked connection will run it:
-
-```rust
-let rows = db::Statement::new(
-	"SELECT count(*) FROM posts WHERE score > $1",
-	vec![db::Value::Int(10)],
-)
-.reads::<Post>()
-.fetch(&tracked)
-.await?;
-```
 
 ## Tables that come from a library
 
