@@ -1920,14 +1920,16 @@ async fn refuse_suspended_scale(
 		None | Some("idle_hibernation") => {}
 		Some("spend_cap_reached") => {
 			return Err(rpc::Error::conflict(
-				"spend_cap_reached: raise the organisation's spend cap or wait for the next \
-				 billing month to resume this environment",
+				"spend_cap_reached: the organisation has used what its plan and its cap allow \
+				 this month; this environment starts again next month, or once its plan or its \
+				 cap allows more (`usage` shows which)",
 			));
 		}
 		Some("plan_limit_exceeded") => {
 			return Err(rpc::Error::conflict(
-				"plan_limit_exceeded: upgrade the organisation's plan or deploy with a smaller \
-				 scale to resume this environment",
+				"plan_limit_exceeded: this environment asks for more than the organisation's \
+				 plan allows; deploy it with a scale the plan allows, or move the organisation \
+				 to a plan that allows this one, to start it again",
 			));
 		}
 		Some(other) => {
@@ -3106,14 +3108,16 @@ pub(crate) async fn wake_environment(
 		}
 		Some("spend_cap_reached") => {
 			return Err(rpc::Error::conflict(
-				"spend_cap_reached: raise the organisation's spend cap or wait for the next \
-				 billing month to resume this environment",
+				"spend_cap_reached: the organisation has used what its plan and its cap allow \
+				 this month; this environment starts again next month, or once its plan or its \
+				 cap allows more (`usage` shows which)",
 			));
 		}
 		Some("plan_limit_exceeded") => {
 			return Err(rpc::Error::conflict(
-				"plan_limit_exceeded: upgrade the organisation's plan or deploy with a smaller \
-				 scale to resume this environment",
+				"plan_limit_exceeded: this environment asks for more than the organisation's \
+				 plan allows; deploy it with a scale the plan allows, or move the organisation \
+				 to a plan that allows this one, to start it again",
 			));
 		}
 		Some("idle_hibernation") => {}

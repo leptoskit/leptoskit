@@ -317,20 +317,38 @@ pub fn view(
 			organization,
 			slug,
 			role,
-		} => vec![
-			Text(format!(
-				"As {} of {organization}, you don't see the app's users. Owners, admins and \
-				 developers do.",
-				role_words(*role)
-			))
-			.class(style::SECONDARY),
-			// Who they are is on the organisation's Members tab, as Billing
-			// says too.
-			crate::components::link(
-				"See who they are in Organisation settings →",
-				format!("/{slug}/settings/organization"),
-			),
-		],
+		} => {
+			let what = match kind {
+				Kind::Users => "users",
+				Kind::Organisations => "organisations",
+			};
+			// A card with a title, as the tab's other states are.
+			vec![
+				View()
+					.class(style::CARD)
+					.child(
+						View()
+							.class(style::CARD_HEAD)
+							.child(
+								Heading(2, "Owners, admins and developers only")
+									.class(style::CARD_TITLE),
+							)
+							.child(
+								Text(format!(
+									"As {} of {organization}, you don't see the app's {what}.",
+									role_words(*role)
+								))
+								.class(style::SECONDARY),
+							),
+					)
+					// Who they are is on the organisation's Members tab, as
+					// Billing says too.
+					.child(crate::components::link(
+						"See who they are in Organisation settings →",
+						format!("/{slug}/settings/organization"),
+					)),
+			]
+		}
 		Section::Loading => vec![super::loading(
 			"Loading the app's users",
 			&["h-11 w-full", "h-40 w-full"],
@@ -422,9 +440,9 @@ pub fn view(
 						|why| format!("{name} is stopped: {why}"),
 					),
 					format!(
-						"The console reads {name}'s {what} from the app, and the cloud stopped it. \
-						 Its {what} show here once it runs again; the overview says what starts it \
-						 again."
+						"The console reads {name}'s {what} from the app, and the cloud has stopped \
+						 {name}. Its {what} show here once it runs; the overview says what starts \
+						 it."
 					),
 				)
 			};
@@ -449,8 +467,7 @@ pub fn view(
 							.class(style::CARD_HEAD)
 							.child(crate::components::state_title(
 								tone,
-								Heading(2, crate::components::held_after_colon(&title))
-									.class(style::CARD_TITLE),
+								crate::components::state_heading(2, &title, style::CARD_TITLE),
 							))
 							.child(Text(sentence).class(style::SECONDARY)),
 					)

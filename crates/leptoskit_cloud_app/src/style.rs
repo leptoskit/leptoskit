@@ -262,8 +262,11 @@ const BEYOND_LATIN: &str = "U+0000-001F,U+007F-009F,U+00A1-00B6,U+00B8-2012,U+20
 ///   browser knows it, so a phone's toolbars don't hide the tab bar. On a
 ///   short, wide screen (a phone held sideways, or a desktop zoomed far
 ///   in) the page scrolls as a whole, its bars with it; the page keeps the
-///   screen's width. Wide means 3:2 or wider, so a portrait phone whose
-///   keyboard takes half its height never counts.
+///   screen's width. Wide means 5:4 or wider, so a portrait phone whose
+///   keyboard takes half its height (about 1:1) doesn't count; under 17rem
+///   tall (a 1280×1024 screen at 400%, WCAG's 320×256) any shape does.
+/// - **Fields on a touch screen** are 16px at every width, so iOS never
+///   zooms in on one, a phone held sideways or a tablet included.
 /// - **Placeholders** are quiet ink, at 4.5:1 on a sunken field.
 /// - **Forced colours.** A cue drawn as a background (a link's coral line,
 ///   the tab marks) is drawn in the system's colours instead, a link's as
@@ -283,7 +286,7 @@ pub fn document_css() -> String {
 		 :focus-visible{{outline-offset:1px}}:is(a,button):focus-visible:has(>[class~=rounded-full]:is([class~=border],[class~=border-2]):only-child){{outline:none!important}}:is(a,button):focus-visible>[class~=rounded-full]:is([class~=border],[class~=border-2]):only-child{{outline:2.5px dashed var(--cloud-focus);outline-offset:3px;clip-path:none!important}}:is([data-testid=command-line],[data-testid=command-block],[data-testid=underside-command]) button:focus-visible{{outline-offset:-4px}}[data-testid=scale-facts]>*{{align-items:baseline!important}}@media (max-width:639px){{[role=radiogroup][class~=grid] [role=radio]{{justify-content:center}}}}@media (max-width:339px){{[role=radiogroup][class~=grid]{{grid-template-columns:minmax(0,1fr)!important}}[role=radiogroup][class~=grid] [role=radio]{{justify-content:flex-start}}}}@media (min-width:640px){{[data-testid=scale-facts]{{display:grid!important;grid-template-rows:auto auto;grid-auto-flow:column;grid-auto-columns:minmax(120px,max-content);column-gap:2rem;row-gap:2px}}[data-testid=scale-facts]>*{{display:grid!important;grid-row:span 2;grid-template-rows:subgrid;align-items:baseline!important}}}}@media (max-width:767px){{\
 		 :is([data-testid=top-bar],[data-testid=tab-bar]) :focus-visible{{outline-offset:-4px}}[data-testid=top-bar]{{height:auto!important;min-height:3rem}}}}@media (max-width:639px){{[data-testid=crumb-text]{{font-size:16px!important;white-space:normal!important;text-overflow:clip!important;display:-webkit-box!important;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow-wrap:anywhere;margin-top:4px;padding-bottom:4px}}}}@media (min-width:640px) and (max-width:1279px){{[data-testid=crumb-org]{{min-width:min-content!important;flex-shrink:0!important;max-width:calc(100% - 11rem)!important}}a [data-testid=crumb-text]{{white-space:normal!important;text-overflow:clip!important;display:-webkit-box!important;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:break-word;padding-bottom:4px}}[aria-label=\"Where you are\"]{{align-items:flex-start!important}}[aria-label=\"Where you are\"]>*{{align-items:flex-start!important;padding-top:10px!important;padding-bottom:6px!important}}}}@media (min-width:640px) and (max-width:1279px){{[data-testid=top-bar]:has([aria-label=\"Where you are\"]){{align-items:flex-start!important;padding-top:2px}}[data-testid=top-bar]:has([aria-label=\"Where you are\"])>*{{align-self:flex-start!important}}}}@media (min-width:768px) and (max-width:1279px){{[data-testid=top-bar]{{height:auto!important;min-height:3.5rem}}[data-testid=top-bar]:has([aria-label=\"Where you are\"]){{padding-top:6px}}}}[data-testid=crumb-line]{{display:none!important}}[data-testid=crumb-text]:has(+[data-testid=crumb-line]){{text-decoration-line:underline;text-decoration-thickness:1px;text-decoration-color:var(--cloud-control-line);text-underline-offset:.22em}}@supports \
 		 (height:100dvh){{.h-screen{{height:100dvh!important}}.min-h-screen{{min-height:100dvh!\
-		 important}}}}@media (max-height:34rem) and (min-aspect-ratio:3/2){{[data-testid=console].h-screen{{height:auto!important;min-height:100dvh}}[data-testid=page-scroll]{{overflow:visible!important;min-width:0!important}}}}::placeholder{{color:var(--cloud-ink-3);opacity:1}}@media \
+		 important}}}}@media (max-height:34rem) and (min-aspect-ratio:5/4),(max-height:17rem){{[data-testid=console].h-screen{{height:auto!important;min-height:100dvh}}[data-testid=page-scroll]{{overflow:visible!important;min-width:0!important}}}}::placeholder{{color:var(--cloud-ink-3);opacity:1}}@media (pointer:coarse){{input,textarea,select{{font-size:16px!important}}}}@media \
 		 (forced-colors:active){{:focus-visible,:focus-visible>[class~=rounded-full]:is([class~=border],[class~=border-2]):only-child{{outline-color:Highlight}}:is([aria-current]:not(\
 		 [aria-current=false]),[role=tab][aria-selected=true]):not(:focus-visible){{outline:2px solid CanvasText;outline-offset:-2px}}[class~=rounded-full]\
 		 [class~=\"h-0.5\"],[class~=rounded-full][class~=\"h-[3px]\"]{{forced-color-adjust:\
@@ -329,7 +332,7 @@ const CHOSEN: &str = "[data-testid=account] [aria-pressed=true],[data-testid=org
 /// Identifiers in the drop-in's organisation form are set in mono, as the
 /// console's own are. Asked for more contrast, the drawn faces give way to
 /// the system's, as everywhere in the shared language.
-const WRAP: &str = "body{text-wrap:pretty}h1,h2{text-wrap:balance}[data-testid=state-title]{text-wrap:pretty}[class~=tracking-widest]{letter-\
+const WRAP: &str = "body{text-wrap:pretty}h1,h2{text-wrap:balance}@media (max-width:359px){[data-testid=state-header]{flex-wrap:wrap-reverse!important;align-items:center!important}}[data-testid=state-title]{display:block!important;text-wrap:pretty}[data-testid=state-title]>*{display:inline!important}[data-testid=state-title]>[data-testid=held]{display:inline-block!important}[class~=tracking-widest]{letter-\
                     spacing:.08em!important}[class~=tracking-widest]:not(input){text-transform:uppercase}[data-testid=organization-settin\
                     gs] input:is([aria-describedby~=organization-slug-hint],[aria-describedby~=\
                     organization-logo-hint]){font-family:var(--cloud-font-mono)}@media (prefers-co\
@@ -478,6 +481,13 @@ pub const CARD_HEADER: &str = "flex-row flex-wrap items-center gap-2";
 /// A card that turns over: its title and its Workings tab, the tab level
 /// with the title's first line however many lines the title takes.
 pub const TURN_HEADER: &str = "flex-row flex-wrap items-start gap-2";
+/// [`TURN_HEADER`] for a title that says a state: the tab keeps beside the
+/// title and the title wraps beside it, at its colon, with the card's lead
+/// close under it. Under 360px, where that would leave the title a narrow
+/// column, a title that doesn't fit beside the tab takes the card's width
+/// and the tab sits above it, at the top right, so the lead still follows
+/// the title (`[data-testid=state-header]` in `WRAP`).
+pub const TURN_HEADER_STATE: &str = "flex-row items-start gap-2";
 /// The face everything that isn't code is set in, on each frame's root.
 pub const SKETCH: &str = "font-[var(--cloud-font-sketch)]";
 /// The face for code and identifiers, such as a field that takes a code.
@@ -526,25 +536,23 @@ pub const HERO_NUMBER: &str =
 /// Inline code on paper.
 pub const CODE: &str =
 	"font-[var(--cloud-font-mono)] text-[13px] leading-relaxed text-[var(--cloud-ink)]";
-/// A machine value among facts, standing alone, such as a size, a path or
-/// a region: the mono face at code's size, so "xs, 128 MiB", a path and a
-/// region read as one kind of value, one size, wherever they're shown. A
-/// figure inside words, such as the "1" of "up to 1", takes the words' size
-/// ([`FIGURE_BODY`], [`FIGURE_INLINE`]).
+/// A machine value among facts, such as a size, a path or a region: the
+/// mono face at the reading size, as a figure inside words is
+/// ([`FIGURE_BODY`]), so "xs, 128 MiB", "/ana/notes" and "eu-central" are
+/// one size wherever they're shown, beside words or alone. 13px mono is
+/// for code: a chip in a sentence, a command.
 pub const FIGURE: &str =
-	"font-[var(--cloud-font-mono)] text-[13px] leading-normal text-[var(--cloud-ink)]";
+	"font-[var(--cloud-font-mono)] text-[15px] leading-normal text-[var(--cloud-ink)]";
 /// [`FIGURE`] among secondary words, in their quieter ink.
 pub const FIGURE_QUIET: &str =
-	"font-[var(--cloud-font-mono)] text-[13px] leading-normal text-[var(--cloud-ink-2)]";
-/// A figure inside a sentence, such as the "4" of "restarted 4 times": mono
-/// at the sentence's size, in its secondary ink, as money in a sentence is
-/// ([`AMOUNT`]). [`FIGURE`]'s 13px is for facts rows.
-pub const FIGURE_INLINE: &str =
 	"font-[var(--cloud-font-mono)] text-[15px] leading-normal text-[var(--cloud-ink-2)]";
-/// [`FIGURE_INLINE`] in a [`BODY`] sentence or fact, in ink, such as the
-/// "30" of "In the last 30 days".
-pub const FIGURE_BODY: &str =
-	"font-[var(--cloud-font-mono)] text-[15px] leading-normal text-[var(--cloud-ink)]";
+/// A figure inside a [`SECONDARY`] sentence, such as the "4" of "restarted
+/// 4 times": [`FIGURE_QUIET`], mono at the sentence's size in its ink, as
+/// money in a sentence is ([`AMOUNT`]).
+pub const FIGURE_INLINE: &str = FIGURE_QUIET;
+/// A figure inside a [`BODY`] sentence or fact, such as the "30" of "In the
+/// last 30 days": [`FIGURE`].
+pub const FIGURE_BODY: &str = FIGURE;
 /// [`FIGURE_INLINE`] in a [`MUTED`] sentence, such as the time in
 /// "Reported 10 December 2026, 00:18 UTC.".
 pub const FIGURE_MUTED: &str =
@@ -606,10 +614,10 @@ pub const BUTTON_QUIET: &str =
 	"min-h-11 min-w-11 flex-row items-center justify-center gap-2 self-start text-[15px] \
 	 text-[var(--cloud-ink)] cursor-pointer active:opacity-70";
 /// Copy, in a code block's title strip: small and quiet, off the code. Wide
-/// enough for its widest word, "Can't copy", so the command beside it
-/// never reflows as it changes, and its word centred, so its focus ring
-/// sits evenly around it.
-pub const COPY_BUTTON: &str = "min-h-11 min-w-[6rem] flex-row items-center justify-center gap-1.5 rounded-lg px-3 text-[13px] \
+/// enough for "Copied", its widest word, under wider text spacing too, so
+/// the command beside it never reflows as it changes; its word keeps to the
+/// well's right edge, as its `$` keeps to the left.
+pub const COPY_BUTTON: &str = "min-h-11 min-w-[5rem] flex-row items-center justify-end gap-1.5 rounded-lg px-3 text-[13px] \
                                text-[var(--cloud-ink)] cursor-pointer \
                                hover:bg-[var(--cloud-surface)] active:bg-[var(--cloud-surface)]";
 /// One command in a line of prose: the paper tint, its words, and a small
@@ -690,8 +698,9 @@ pub const UNDERSIDE_TAB_FACE: &str = "flex-row items-center rounded-full border 
                                       text-[13px] text-[var(--cloud-on-underside)] \
                                       hover:bg-[var(--cloud-underside-hover)]";
 /// Copy on the back of a card: light words on ink, its 44px target
-/// reaching past the line it sits on, as wide as "Can't copy".
-pub const UNDERSIDE_COPY: &str = "min-h-11 min-w-[6rem] -my-3 ml-auto shrink-0 flex-row items-center justify-center rounded-lg px-3 \
+/// reaching past the line it sits on, as wide as "Copied", its word at the
+/// right.
+pub const UNDERSIDE_COPY: &str = "min-h-11 min-w-[5rem] -my-3 ml-auto shrink-0 flex-row items-center justify-end rounded-lg px-3 \
                                   text-[13px] text-[var(--cloud-on-underside)] cursor-pointer \
                                   hover:bg-[var(--cloud-underside-hover)] \
                                   active:bg-[var(--cloud-underside-hover)]";
@@ -808,13 +817,23 @@ pub const ICON_BUTTON: &str = "rounded-lg cursor-pointer hover:bg-[var(--cloud-s
                                active:bg-[var(--cloud-sunken)]";
 /// An icon in the secondary ink.
 pub const ICON_INK: &str = "text-[var(--cloud-ink-2)]";
+/// A pressable's press: it dims while held, the same everywhere it's
+/// pressed (links, crumbs, chips, tabs), and only on a pressable.
+pub const PRESS: &str = "active:opacity-70";
+/// A round target, such as the avatar's link, so its focus ring is round.
+pub const ROUND: &str = "rounded-full";
+/// The drawn mark an empty or missing page opens with: a 48px well in
+/// quiet ink.
+pub const EMPTY_TILE: &str = "h-12 w-12 shrink-0 items-center justify-center rounded-xl \
+                              bg-[var(--cloud-sunken)] text-[var(--cloud-ink-2)]";
 /// The offline chip's words: the chip's own small size.
 pub const CHIP_WORDS: &str = "text-[13px]";
 /// A tab bar label: tight lines, so two fit the tab under larger text.
 pub const TAB_LABEL: &str = "max-w-full leading-tight";
-/// The QR code's tile: white in both appearances, as a phone's camera reads
-/// a code best on white (a departure from the palette, `cloud-design.md`
-/// §4).
+/// The QR code's tile: white in both appearances, its modules black
+/// (`components::qr`), as a phone's camera reads a code best at full
+/// contrast: the console's two colours outside the palette
+/// (`cloud-design.md` §4).
 pub const QR_TILE: &str = "h-40 w-40 rounded-lg bg-[#ffffff]";
 /// A tone's colour, for its words and marks: good, warn, bad, info.
 pub const TONE_GOOD: &str = "text-[var(--cloud-good)]";

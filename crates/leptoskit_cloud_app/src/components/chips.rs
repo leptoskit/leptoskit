@@ -70,7 +70,7 @@ impl EnvRow {
 			let mut pill = Pressable(environment.name().to_owned())
 				.href(self.href.replace("{env}", environment.name()))
 				// Round, so its focus ring follows the pill.
-				.class("min-h-11 flex-col items-center justify-center rounded-full cursor-pointer active:opacity-70")
+				.class("min-h-11 flex-col items-center justify-center rounded-full cursor-pointer").class(style::PRESS)
 				.child(if selected {
 					View()
 						.class(style::SWITCH_CURRENT)
@@ -128,7 +128,7 @@ impl ShippingChip {
 			Pressable(format!("Shipping: {words}"))
 				.href(first.href.clone())
 				.class(style::CHIP)
-				.class("active:opacity-70")
+				.class(style::PRESS)
 				.child(
 					View()
 						.class(style::CHIP_FACE)
@@ -199,8 +199,10 @@ impl CostMeter {
 				cap_cents,
 				forecast_cents,
 			} => {
+				// Its name starts with the words on the chip, so a person
+				// who says them reaches it.
 				let spent = format!(
-					"Spend this month: {} of a {} cap",
+					"{} of {} spent this month, against the cap",
 					dollars(*spent_cents),
 					dollars(*cap_cents)
 				);
@@ -248,14 +250,14 @@ impl CostMeter {
 			Some(href) if self.current => Pressable(self.label())
 				.href(href.clone())
 				.class(style::CHIP)
-				.class("active:opacity-70")
+				.class(style::PRESS)
 				.aria_current(Current::Page)
 				.test_id("cost-chip")
 				.child(face),
 			Some(href) => Pressable(self.label())
 				.href(href.clone())
 				.class(style::CHIP)
-				.class("active:opacity-70")
+				.class(style::PRESS)
 				.test_id("cost-chip")
 				.child(face),
 			None => View()

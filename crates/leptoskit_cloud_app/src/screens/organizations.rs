@@ -234,7 +234,7 @@ fn row(console: &Console, organization: &OrganizationSummary) -> Element {
 					&format!("organization-{}", organization.slug),
 					Pressable(format!("{}: projects", organization.name))
 						.href(href)
-						.class("-my-2 min-h-11 flex-col justify-center gap-px cursor-pointer active:opacity-70")
+						.class("-my-2 min-h-11 flex-col justify-center gap-px cursor-pointer").class(style::PRESS)
 						// A heading, as a project card's name is, so heading
 						// navigation finds each organisation.
 						.child(

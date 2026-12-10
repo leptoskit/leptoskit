@@ -35,12 +35,13 @@ impl Copied {
 		})
 	}
 
-	/// The button's words.
+	/// The button's words. Refused, it says "Copy" again, as it can be
+	/// pressed again: the line under the command says what happened and
+	/// what to do, so the button never grows past "Copied".
 	pub(crate) fn label(self) -> &'static str {
 		match self {
-			Self::Not => "Copy",
+			Self::Not | Self::Refused => "Copy",
 			Self::Done => "Copied",
-			Self::Refused => "Can't copy",
 		}
 	}
 }
@@ -233,8 +234,8 @@ pub(crate) fn copied_note(state: Copied, look: &'static str) -> Element {
 	})
 	.aria_live(Live::Polite);
 
-	// A refusal is for everyone, and stays until the next Copy: the button
-	// says "Can't copy", and this says what to do instead.
+	// A refusal is for everyone, and stays until the next Copy: it says
+	// what happened and what to do instead.
 	if state == Copied::Refused {
 		note.class(look).test_id("copy-refused")
 	} else {

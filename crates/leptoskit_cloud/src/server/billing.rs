@@ -830,27 +830,35 @@ pub(crate) async fn refuse_over_cap(
 	}
 
 	// The cap itself is for those who may see the bill: `usage` shows it.
+	// The words are the console's: "stopped", the way on this cloud
+	// offers, and what is kept.
+	let sells = shipping.payments.is_some() || shipping.solana_payments.is_some();
+	let granted = "or until this cloud's operators grant it another plan";
 	Err(rpc::Error::forbidden(if plan.is_free() {
 		format!(
 			"spend_cap_reached: `{}` has used everything the `{}` plan includes this month \
-			 ({month}); nothing new is deployed and running environments are put to sleep until \
-			 next month or a paid plan. Data and domains are kept",
-			organization.slug, plan.id
+			 ({month}); nothing new ships, and its environments stay stopped until next month \
+			 {}. Their data, domains and secrets are kept",
+			organization.slug,
+			plan.id,
+			if sells { "or until it moves to a paid plan" } else { granted },
 		)
 	} else if nothing_pays(plan, basis) {
 		format!(
 			"spend_cap_reached: `{}` has used everything the `{}` plan includes this month \
-			 ({month}), and no subscription pays for more while it is on the plan by grant; \
-			 nothing new is deployed and running environments are put to sleep until next month \
-			 or a subscription. Data and domains are kept",
-			organization.slug, plan.id
+			 ({month}), and no subscription pays for more while the plan is granted; nothing new \
+			 ships, and its environments stay stopped until next month {}. Their data, domains \
+			 and secrets are kept",
+			organization.slug,
+			plan.id,
+			if sells { "or until a subscription pays for more" } else { granted },
 		)
 	} else {
 		format!(
 			"spend_cap_reached: `{}`'s usage this month ({month}) has reached its spend cap \
 			 beyond what the `{}` plan includes; an owner or a billing member can see it with \
-			 `usage` and raise it with `set_spend_cap`. Running environments are put to sleep \
-			 until the cap is raised or next month begins; data and domains are kept",
+			 `usage` and raise it with `set_spend_cap`. Its environments stay stopped until the \
+			 cap is raised or next month begins; their data, domains and secrets are kept",
 			organization.slug, plan.id
 		)
 	}))

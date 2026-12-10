@@ -1395,12 +1395,13 @@ fn cap(console: &Console, billing: &Billing) -> Element {
 			&if pays && billing.manage {
 				format!(
 					"nothing new ships, and {}'s environments stay stopped until {until} or until \
-					 the cap is raised.",
+					 the cap is raised. Their data, domains and secrets are kept.",
 					billing.organization.name
 				)
 			} else {
 				format!(
-					"nothing new ships, and {}'s environments stay stopped until {until}.",
+					"nothing new ships, and {}'s environments stay stopped until {until}. Their \
+					 data, domains and secrets are kept.",
 					billing.organization.name
 				)
 			},
@@ -1650,7 +1651,8 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 					Tone::Bad,
 					&format!("{} is used up:", plan_name(&billing.organization.plan)),
 					&format!(
-						"nothing new ships, and {}'s environments stay stopped until {}.",
+						"nothing new ships, and {}'s environments stay stopped until {}. Their data, \
+						 domains and secrets are kept.",
 						billing.organization.name,
 						crate::data::next_month(&report.period)
 					),

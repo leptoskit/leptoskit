@@ -372,7 +372,7 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 				// its words and the project's name, the page's own, wraps
 				// instead; past that it wraps, never under its longest word.
 				// From 1280px, it gives way first.
-				.class("min-h-11 min-w-0 px-1.5 -mx-1.5 flex-row items-center cursor-pointer shrink-3 active:opacity-70")
+				.class("min-h-11 min-w-0 px-1.5 -mx-1.5 flex-row items-center cursor-pointer shrink-3").class(style::PRESS)
 				.test_id("crumb-org")
 				.class(if in_environment {
 					"hidden xl:flex"
@@ -418,7 +418,7 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 			// room the organisation leaves it.
 			let mut link = Pressable(format!("{name}: overview"))
 				.href(format!("/{org}/{project}"))
-				.class("min-h-11 min-w-0 px-1.5 -mx-1.5 flex-row items-center cursor-pointer shrink active:opacity-70")
+				.class("min-h-11 min-w-0 px-1.5 -mx-1.5 flex-row items-center cursor-pointer shrink").class(style::PRESS)
 				.class(if in_environment {
 					"flex"
 				} else {
@@ -464,7 +464,7 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 						// The environment's name is short and the place you
 						// are: it keeps whole, and the names before it give
 						// way first.
-						.class("min-h-11 min-w-0 max-w-[9rem] xl:max-w-[16rem] px-1.5 -mx-1.5 hidden sm:flex flex-row items-center cursor-pointer shrink-0 active:opacity-70")
+						.class("min-h-11 min-w-0 max-w-[9rem] xl:max-w-[16rem] px-1.5 -mx-1.5 hidden sm:flex flex-row items-center cursor-pointer shrink-0").class(style::PRESS)
 						.aria_current(if overview {
 							Current::Page
 						} else {
@@ -493,7 +493,7 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 			Pressable("LeptosKit Cloud: your projects")
 				.href(home)
 				.class(style::TARGET)
-				.class("active:opacity-70")
+				.class(style::PRESS)
 				.child(mark(30.0)),
 		)
 		.child({
@@ -510,7 +510,7 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 						.href("/account")
 						// Below the rail there's no avatar, so the way up
 						// stays.
-						.class("min-h-11 min-w-0 px-1.5 -mx-1.5 flex md:hidden flex-row items-center cursor-pointer shrink active:opacity-70")
+						.class("min-h-11 min-w-0 px-1.5 -mx-1.5 flex md:hidden flex-row items-center cursor-pointer shrink").class(style::PRESS)
 						.child(crumb_words(
 							Text("Account").class(style::CARD_TITLE).class("truncate"),
 							false,
@@ -597,8 +597,8 @@ fn avatar(email: Option<&str>, route: &Route) -> Element {
 		.href("/account")
 		.class(style::TARGET)
 		// Its focus ring is round, as the avatar is.
-		.class("rounded-full")
-		.class("active:opacity-70")
+		.class(style::ROUND)
+		.class(style::PRESS)
 		.child(
 			View()
 				.class(if here {

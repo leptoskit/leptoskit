@@ -4318,7 +4318,7 @@ fn a_viewer_does_not_see_the_app_s_users() {
 	screen
 		.tester
 		.get_by_text(
-			"As a viewer of ana, you don't see the app's users. Owners, admins and developers do.",
+			"As a viewer of ana, you don't see the app's users.",
 		)
 		.expect("says who does");
 	assert!(!semantics.contains("button \"Users\""), "{semantics}");

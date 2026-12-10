@@ -156,7 +156,23 @@ pub fn shown_title(console: &Console, route: &Route) -> String {
 			.map_or_else(|| slug.to_owned(), |organization| organization.name.clone()),
 		_ => slug.to_owned(),
 	};
+	// An environment's page knows its project by its own query, before the
+	// rail's list has loaded.
+	let framed = match route {
+		Route::OrgProjectEnv(_)
+		| Route::EnvUsers(_)
+		| Route::EnvUser(_)
+		| Route::EnvOrganizations(_)
+		| Route::EnvOrganization(_) => match EnvironmentFrame::read(console, route) {
+			EnvironmentFrame::Environment(place) => Some(place.project.name.clone()),
+			_ => None,
+		},
+		_ => None,
+	};
 	let project = |slug: &str| {
+		if let Some(name) = &framed {
+			return name.clone();
+		}
 		console
 			.projects
 			.data()

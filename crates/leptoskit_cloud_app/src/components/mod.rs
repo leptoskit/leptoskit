@@ -342,7 +342,7 @@ fn link_in(label: String, href: String, words_class: &'static str) -> Element {
 	};
 	pressable
 		.href(href)
-		.class("min-h-11 max-w-full self-start justify-center cursor-pointer active:opacity-70")
+		.class("min-h-11 max-w-full self-start justify-center cursor-pointer").class(style::PRESS)
 		.child(
 			View()
 				.class(style::LINK_ROW)
@@ -526,17 +526,19 @@ pub(crate) fn prose(text: &str, class: &'static str) -> Element {
 		}))
 }
 
-/// A state title's words after its colon held together by no-break
-/// spaces, so a title that wraps parts at its colon ("Stopped:" over
-/// "Hobby is used up"), never inside what follows it. A reason longer than
-/// 18 characters wraps between its words as it must, so under wider text
-/// spacing at 320px it never has to break inside a word.
-pub(crate) fn held_after_colon(title: &str) -> String {
+/// A heading that says a state, in `class`. The words after its colon are
+/// one run that wraps whole ("Stopped:" over "Hobby is used up") and only
+/// breaks between its own words when a line can't hold it at all, never
+/// inside a word (`[data-testid=held]` is an inline block in a browser).
+pub(crate) fn state_heading(level: u8, title: &str, class: &'static str) -> Element {
 	match title.split_once(": ") {
-		Some((state, why)) if why.chars().count() <= 18 => {
-			format!("{state}: {}", why.replace(' ', "\u{a0}"))
-		}
-		_ => title.to_owned(),
+		Some((state, why)) => View()
+			.role(leptoskit::native::Role::Heading)
+			.aria_level(u32::from(level))
+			.class(class)
+			.child(Text(format!("{state}: ")))
+			.child(Text(why.to_owned()).test_id("held")),
+		None => Heading(level, title.to_owned()).class(class),
 	}
 }
 
@@ -553,9 +555,8 @@ pub(crate) fn state_title(tone: Tone, title: Element) -> Element {
 				.aria_hidden(true)
 				.child(glyph(tone.icon())),
 		)
-		// Filled line by line rather than balanced, so "production is
-		// down: its app failed" parts after its colon, where the words held
-		// together by no-break spaces let it (`style::WRAP`).
+		// Its words are runs of text in a browser, so a reason that wraps
+		// moves whole to the next line (`state_heading`, `style::WRAP`).
 		.child(title.class("flex-1 min-w-0").test_id("state-title"))
 }
 

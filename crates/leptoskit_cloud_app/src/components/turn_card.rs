@@ -288,16 +288,15 @@ impl TurnCard {
 			tab
 		};
 
-		let words = if self.state.is_some() {
-			super::held_after_colon(&self.title)
+		let title = if self.state.is_some() && self.href.is_none() {
+			super::state_heading(self.level, &self.title, style::CARD_TITLE)
 		} else {
-			self.title.clone()
+			Heading(self.level, self.title.clone()).class(style::CARD_TITLE)
 		};
-		let title = Heading(self.level, words).class(style::CARD_TITLE);
 		let title = match &self.href {
 			Some(href) => Pressable(self.title.clone())
 				.href(href.clone())
-				.class("min-h-11 -my-2 flex-col justify-center gap-px cursor-pointer active:opacity-70")
+				.class("min-h-11 -my-2 flex-col justify-center gap-px cursor-pointer").class(style::PRESS)
 				.child(title.class(style::LINK_HOVER).test_id("link-words"))
 				.child(
 					View()
@@ -324,8 +323,16 @@ impl TurnCard {
 			// squeezed into a narrow column, and a short title keeps its tab.
 			title.class("flex-auto min-w-0")
 		};
+		let says_state = self.state.is_some() && self.href.is_none();
 		let header = View()
-			.class(style::TURN_HEADER)
+			.class(if says_state {
+				style::TURN_HEADER_STATE
+			} else {
+				style::TURN_HEADER
+			})
+			// Under 360px a state title that can't sit beside the tab
+			// takes the card's width under it (`style::WRAP`).
+			.test_id(if says_state { "state-header" } else { "turn-header" })
 			.child(title)
 			.child(tab.class("ml-auto"));
 		let mut front = self.front.iter().cloned();

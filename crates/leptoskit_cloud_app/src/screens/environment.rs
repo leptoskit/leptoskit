@@ -564,8 +564,13 @@ fn in_the_terminal(
 			});
 		}
 		// A failed process has its logs and the way back on its card.
+		// Stopped, nothing writes: its last lines, not a stream that waits.
 		if !failed {
-			rows.push(TerminalRow::new("Follow its logs", vec![here("lk cloud logs --follow")]));
+			rows.push(if suspended.is_some() {
+				TerminalRow::new("Read its last logs", vec![here("lk cloud logs")])
+			} else {
+				TerminalRow::new("Follow its logs", vec![here("lk cloud logs --follow")])
+			});
 		}
 	}
 	rows.extend([
@@ -584,7 +589,7 @@ fn in_the_terminal(
 	]);
 	if shipped && !failed && !capped {
 		rows.push(TerminalRow::new(
-			"Go back to an earlier deployment: find its number, then roll back",
+			"Go back to an earlier deployment that ran: find its number, then roll back",
 			vec![here("lk cloud deployments"), here("lk cloud rollback <number>")],
 		));
 	}
@@ -1037,7 +1042,7 @@ fn running(console: &Console, page: &EnvironmentPage, status: &EnvironmentStatus
 		("Down: the app failed".to_owned(), Some(Tone::Bad))
 	} else if failed > 0 && failed == status.processes.len() {
 		// Nothing serves an address, and everything that ran failed.
-		("Not running: it failed".to_owned(), Some(Tone::Bad))
+		("Down: it failed".to_owned(), Some(Tone::Bad))
 	} else if failed > 0 {
 		("Partly running".to_owned(), Some(Tone::Warn))
 	} else {

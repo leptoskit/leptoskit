@@ -223,8 +223,7 @@ pub(crate) fn missing_page(sentence: String, links: Vec<(String, String)>) -> El
 /// well, in quiet ink, so the page reads as composed rather than blank.
 pub(crate) fn empty_mark(path: &str) -> Element {
 	View()
-		.class("h-12 w-12 shrink-0 items-center justify-center rounded-xl")
-		.class("bg-[var(--cloud-sunken)] text-[var(--cloud-ink-2)]")
+		.class(style::EMPTY_TILE)
 		.aria_hidden(true)
 		.child(crate::components::icon_large(path))
 }
@@ -265,7 +264,7 @@ pub fn masthead() -> Element {
 	let lockup = if signed_in {
 		Pressable("LeptosKit Cloud: your projects")
 			.href("/")
-			.class("min-h-11 -my-2 flex-row items-center cursor-pointer active:opacity-70")
+			.class("min-h-11 -my-2 flex-row items-center cursor-pointer").class(style::PRESS)
 			.child(lockup)
 	} else {
 		lockup
