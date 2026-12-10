@@ -681,6 +681,7 @@ fn format_human_with(args: &CloudArgs, result: &Value, offers: deploy::Offers) -
 		CloudCommand::Org {
 			command: OrgCommand::Rename { organization, .. },
 		} => rename_text(organization, result),
+		CloudCommand::Cancel { .. } => ship::cancel_text(result),
 		CloudCommand::Waitlist {
 			command: WaitlistCommand::Join,
 		} => waitlist_text(result),
@@ -697,11 +698,25 @@ fn and_list(items: &[String]) -> String {
 	}
 }
 
-/// ` --environment <name>` when it was given, for the commands printed
-/// about an environment ([`transport::scope_environment_commands`]).
+/// ` --environment <name>` when it was given, or named as an `env`
+/// command's argument (`lk cloud env wake staging`), for the commands
+/// printed about an environment ([`transport::scope_environment_commands`]).
 fn environment_flag(args: &CloudArgs) -> String {
+	let named = match &args.command {
+		CloudCommand::Env {
+			command:
+				EnvCommand::Create { name, .. }
+				| EnvCommand::Update { name, .. }
+				| EnvCommand::Delete { name, .. }
+				| EnvCommand::Wake {
+					name: Some(name),
+				},
+		} => Some(name),
+		_ => None,
+	};
 	args.environment
 		.as_ref()
+		.or(named)
 		.map(|environment| format!(" --environment {}", printable(environment)))
 		.unwrap_or_default()
 }
@@ -1159,7 +1174,13 @@ fn environment(command: &EnvCommand, args: &CloudArgs, context: &Context) -> Res
 				})?
 				.into_iter()
 				.find(|env| &env.name == name)
-				.context("Environment not found. Check `lk cloud env list`.")?;
+				.with_context(|| {
+					format!(
+						"There's no `{}` to change. `lk cloud env list{}` lists the environments.",
+						printable(name),
+						scope_flags(args)
+					)
+				})?;
 			let before = serde_json::to_value(&current.scale).ok();
 			let mut scale = current.scale;
 			let target = match process.as_deref() {

@@ -399,9 +399,16 @@ fn ship(
 	}
 
 	if !args.json {
+		// Ctrl-C leaves it running; what stops it is named, for this
+		// environment.
+		let cancel = super::transport::scope_environment_commands(
+			&format!("`lk cloud cancel {}`", summary.number),
+			&super::scope_flags(args),
+			&super::environment_flag(args),
+		);
 		anstream::eprintln!(
 			"Deployment #{} queued. Following build and rollout (Ctrl-C stops watching, not the \
-			 deployment)…",
+			 deployment; {cancel} stops it while it's queued or building)…",
 			summary.number
 		);
 	}
@@ -644,8 +651,8 @@ pub(super) fn failed_text(
 		// The page that says what the plan allows comes first, so the line
 		// after it is the step to take, and a rollback follows that step.
 		Blocker::QuotaExceeded => format!(
-			"What the plan allows, and the way to one that allows more, are on the console's \
-			 Billing page.\nAsk for what the plan allows in `leptoskit.toml`, under \
+			"What the plan allows, and the way to one that allows more, are in the console's \
+			 Billing.\nAsk for what the plan allows in `leptoskit.toml`, under \
 			 `[cloud.environments.{}]` (a service under its `services.<name>`), then deploy again: \
 			 {deploy}",
 			printable(environment)
@@ -1019,7 +1026,7 @@ pub(super) fn status_text(result: &Value, scope: &str, environment: &str, offers
 	match result["reported_at"].as_str() {
 		Some(at) => lines.push(format!("Reported {}.", when(at))),
 		None if status.hostname.is_some() => {
-			lines.push("Its cluster hasn't reported yet.".to_owned());
+			lines.push("Not heard from yet.".to_owned());
 		}
 		None => {}
 	}

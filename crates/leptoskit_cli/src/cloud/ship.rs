@@ -449,15 +449,44 @@ pub(super) fn deployments_text(
 			.join(" · ")
 		})
 		.collect();
+	let mut ways = Vec::new();
+	// One still queued or building can be stopped, by whoever may ship.
+	if offers.deploy
+		&& deployments.iter().any(|deployment| {
+			matches!(
+				deployment.state,
+				DeploymentState::Queued | DeploymentState::Building
+			)
+		}) {
+		ways.push("`lk cloud cancel <number>` stops one that's queued or building.".to_owned());
+	}
 	if offers.roll_back
 		&& deployments
 			.iter()
 			.any(|deployment| deployment.state == DeploymentState::Superseded)
 	{
+		ways.push("`lk cloud rollback <number>` goes back to one that ran.".to_owned());
+	}
+	if !ways.is_empty() {
 		lines.push(String::new());
-		lines.push("`lk cloud rollback <number>` goes back to one that ran.".to_owned());
+		lines.extend(ways);
 	}
 	scoped(&lines.join("\n"))
+}
+
+/// What `lk cloud cancel` did, in words: the deployment stopped before it
+/// changed what the environment runs.
+pub(super) fn cancel_text(result: &Value) -> String {
+	use leptoskit_cloud::deployments::DeploymentSummary;
+
+	let Ok(deployment) = serde_json::from_value::<DeploymentSummary>(result.clone()) else {
+		return super::human(result);
+	};
+	format!(
+		"Cancelled #{} of `{}`: nothing it built ships.",
+		deployment.number,
+		super::printable(&deployment.environment)
+	)
 }
 
 pub(super) fn rollback(args: &CloudArgs, context: &Context, to: u64) -> Result<Value> {
@@ -478,7 +507,7 @@ pub(super) fn rollback(args: &CloudArgs, context: &Context, to: u64) -> Result<V
 
 pub(super) fn cancel(args: &CloudArgs, context: &Context, number: u64) -> Result<Value> {
 	let target = Target::of(args, context)?;
-	target.announce(args, &format!("Cancelling deployment {number}"));
+	target.announce(args, &format!("Cancelling #{number}"));
 	let Target {
 		organization,
 		project,

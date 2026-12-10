@@ -1333,6 +1333,10 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 	} else {
 		newest.then(|| "A new code is on its way. Enter\u{a0}the\u{a0}newest\u{a0}code.".to_owned())
 	};
+	// A reader reads the figure as a clock time, so while it counts it
+	// reads the same words with the time in words instead ("24 seconds").
+	let read = (flow.wait_pressed.get() && state.resend_in > 0)
+		.then(|| said_wait_words(newest, state.resend_in));
 	let hidden = style::SR_ONLY;
 	lines.push(
 		View()
@@ -1348,9 +1352,11 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 			.child(match &seen {
 				// The wait's figures in mono, as every time is.
 				Some(words) => crate::components::figured(words, style::MUTED, style::FIGURE_MUTED)
-					.id("sign-in-wait-left"),
+					.id("sign-in-wait-left")
+					.aria_hidden(read.is_some()),
 				None => Text(String::new()).class(hidden),
 			})
+			.child(Text(read.unwrap_or_default()).class(hidden))
 			// What the code field is described by after a new code went:
 			// these words alone, which hold still while the line above
 			// counts down, so coming back to the field never reads out a

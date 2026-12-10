@@ -94,8 +94,20 @@ impl Username {
 pub fn refusal(typed: &str, message: &str) -> String {
 	let error = FnError::Server(message.to_owned());
 
-	if crate::console::rpc_code(&error).as_deref() == Some("slug_taken") {
+	let code = crate::console::rpc_code(&error);
+	if code.as_deref() == Some("slug_taken") {
 		crate::console::slug_taken(typed)
+	} else if code.as_deref() == Some("deployment_in_flight") {
+		// The cloud names the deployment, then the command that follows
+		// it; here, its own words up to that, about the username.
+		let problem = crate::console::rpc_problem(&error);
+		let what = problem
+			.split(';')
+			.next()
+			.unwrap_or_default()
+			.trim_end_matches('.')
+			.replace("the slug", "your username");
+		format!("Your username wasn't changed: {what}. Change it once that's done.")
 	} else {
 		format!(
 			"Your username wasn't changed. {}",

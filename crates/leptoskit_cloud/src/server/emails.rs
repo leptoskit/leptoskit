@@ -31,18 +31,17 @@ use crate::access::Role;
 const INK: &str = "text-[#34283f] dark:text-[#f3ebdf]";
 const INK_2: &str = "text-[#584d60] dark:text-[#c3bbb5]";
 const INK_3: &str = "text-[#6f6273] dark:text-[#b9adbd]";
-/// The state inks: a state's word is coloured, its fact stays in ink.
-const BAD: &str = "text-[#b8233f] dark:text-[#ff8a9e]";
+/// The `warn` ink, and as an edge: an alert's mark and stamp. Its fact
+/// stays in ink.
 const WARN: &str = "text-[#955800] dark:text-[#e3b341]";
-/// The `bad` and `warn` inks as edges.
-const BAD_EDGE: &str = "border-[#b8233f] dark:border-[#ff8a9e]";
 const WARN_EDGE: &str = "border-[#955800] dark:border-[#e3b341]";
 /// A link's line: coral under ink words, as every link in the console.
 const LINK_LINE: &str = "underline decoration-[#e2674d] dark:decoration-[#f08e76] \
                          underline-offset-[3px]";
-/// A well's sunken fill, and the decorative hairline.
+/// A well's sunken fill.
 const SUNKEN: &str = "bg-[#f6e6d8] dark:bg-[#32283a]";
-const LINE: &str = "border-[#d9cdc1] dark:border-[#463c4d]";
+/// An ink edge, as the console's stamps and sheets have.
+const INK_EDGE: &str = "border-[#34283f] dark:border-[#f3ebdf]";
 
 /// Branded email renderer for `LeptosKit` Cloud's `leptoskit_auth` instance:
 /// sign-in verification codes, account security notifications, and the
@@ -191,13 +190,12 @@ fn render_code(info: &SignInCodeEmail<'_>, words: &CodeWords) -> RenderedMail {
 	let spaced_code = format_code_display(info.code);
 	let preheader = words.preheader.clone();
 
-	// The code is the one thing this email is about: a sunken well under
-	// the coral-text rule, the code on one line at every width. Its size is
-	// a phone's unless the client reads the wider rule, so `K7QM-R2XD` fits
-	// 320px in a client that reads no `<style>` too.
+	// The code is the one thing this email is about: a borderless sunken
+	// well, as a command well lies on a card, the code on one line at every
+	// width. Its size is a phone's unless the client reads the wider rule,
+	// so `K7QM-R2XD` fits 320px in a client that reads no `<style>` too.
 	let code_well = Section()
 		.class(format!("{SUNKEN} rounded-lg my-6"))
-		.child(rule("bg-[#b2412a] dark:bg-[#f08e76]", 3))
 		.child(
 			Section()
 				.class("px-3 pt-4 pb-5 text-center sm:px-6")
@@ -230,7 +228,7 @@ fn render_code(info: &SignInCodeEmail<'_>, words: &CodeWords) -> RenderedMail {
 			heading(words.heading).into_node(),
 			sentence(&words.lead)
 				.child(named(info.recipient))
-				.child(words.tail)
+				.child(held(words.tail))
 				.into_node(),
 			code_well.into_node(),
 			fine(words.safety).into_node(),
@@ -293,7 +291,7 @@ pub fn organization_invitation_mail(
 				.child(named(who))
 				.child(" invited you to join ")
 				.child(named(organization))
-				.child(format!(" on LeptosKit Cloud as {article} {role}."))
+				.child(held(&format!(" on LeptosKit Cloud as {article} {role}.")))
 				.into_node(),
 			details.into_node(),
 			primary("Accept invitation", link).into_node(),
@@ -364,7 +362,7 @@ pub fn setup_link_mail(info: &SetupLinkEmail<'_>) -> RenderedMail {
 				.child(named(who))
 				.child(format!(" asked you to set up {parts} for "))
 				.child(named(organization))
-				.child(" on LeptosKit Cloud.")
+				.child(held(" on LeptosKit Cloud."))
 				.into_node(),
 			details.into_node(),
 			primary("Start setting up", info.link).into_node(),
@@ -462,11 +460,9 @@ pub fn render_security_notice(info: &SecurityNoticeEmail<'_>) -> RenderedMail {
 	// advice itself in ink.
 	let guidance = advice.map(|advice| {
 		let label = if is_alert {
-			eyebrow("", WARN)
-				.child(state_mark("!", WARN, WARN_EDGE))
-				.child("Didn't recognise this?")
+			marked_label("!", "Didn't recognise this?", WARN, WARN_EDGE)
 		} else {
-			eyebrow("Didn't recognise this?", INK_2)
+			label_heading("Didn't recognise this?", INK_2)
 		};
 		well()
 			.class("my-5")
@@ -489,9 +485,10 @@ pub fn render_security_notice(info: &SecurityNoticeEmail<'_>) -> RenderedMail {
 	let locked = (info.origin.is_some() && info.title.to_ascii_lowercase().contains("locked"))
 		.then(|| fine("Open it on a device you're still signed in on: signing in again waits for the lock to end.").class("mt-4"));
 
+	// The preview says what happened; the advice is the email's to say.
 	let document = cloud_shell(
 		&subject,
-		&message,
+		summary,
 		stamp_label,
 		stamp_tone,
 		info.origin,
@@ -516,6 +513,18 @@ pub fn render_security_notice(info: &SecurityNoticeEmail<'_>) -> RenderedMail {
 /// that button "Sign out other devices", so Cloud's emails say what the
 /// button says, and what it does to whoever made the change.
 fn in_console_words(message: &str) -> Cow<'_, str> {
+	// Turned on by someone else, the authenticator is theirs, so its codes
+	// can't confirm it's you: a passkey signs in at the second step, and
+	// turning it off signs out every other device by itself.
+	const TWO_STEP_ON: &str = "If you didn't turn this on, sign in and turn it off, then sign out \
+	                           everywhere.";
+	if message.contains(TWO_STEP_ON) {
+		return Cow::Owned(message.replace(
+			TWO_STEP_ON,
+			"If you didn't turn this on, the authenticator app is someone else's: sign in with a \
+			 passkey and turn it off, which signs out every other device.",
+		));
+	}
 	if message.contains("sign out everywhere") {
 		Cow::Owned(message.replace(
 			"sign out everywhere",
@@ -629,7 +638,7 @@ pub struct EnvironmentVariablesChangedEmail<'a> {
 pub fn environment_variables_changed_mail(info: &EnvironmentVariablesChangedEmail<'_>) -> Mail {
 	let detected = info
 		.detected_at
-		.format("%-d %B %Y, %H:%M:%S UTC")
+		.format("%-d %B %Y, %H:%M UTC")
 		.to_string();
 	let origin_display = info
 		.origin
@@ -658,15 +667,15 @@ pub fn environment_variables_changed_mail(info: &EnvironmentVariablesChangedEmai
 	let preheader = if count == 1 {
 		let only = &info.changes[0];
 		format!(
-			"{} was {} on {origin_display}. If you weren't expecting this change, look into it \
+			"{} was {} on {origin_display}. If you don't recognise this change, look into it \
 			 now.",
 			only.name,
 			only.kind.plain_label()
 		)
 	} else {
 		format!(
-			"{count} environment variables changed on {origin_display}. If you weren't \
-			 expecting this change, look into it now."
+			"{count} environment variables changed on {origin_display}. If you don't \
+			 recognise this change, look into it now."
 		)
 	};
 
@@ -677,51 +686,41 @@ pub fn environment_variables_changed_mail(info: &EnvironmentVariablesChangedEmai
 		.class("mb-5")
 		.child(detail_row(
 			"Cloud",
-			Span(origin_display).class(format!("font-mono break-all {INK}")),
+			seams(origin_display, &['.', '/'], &[]).class(format!("font-mono {INK}")),
 		))
 		.child(detail_divider())
 		.child(detail_row("Detected", date_and_time_text(&detected)))
 		.child(detail_divider())
-		.child(detail_row("Changes", named(summary_counts.as_str())));
+		.child(detail_row("Changes", counted(info.changes)));
 
 	let vars = render_env_changes_sheet(info.changes);
 
 	let key_rotation_note = info.key_rotated_without_previous_key.then(|| {
 		well()
 			.class("mb-5")
-			.child(
-				eyebrow("", WARN)
-					.class("mb-1")
-					.child(state_mark("!", WARN, WARN_EDGE))
-					.child("Vault key retired"),
-			)
-			.child(
-				Text(
+			.child(marked_label("!", "Vault key retired", WARN, WARN_EDGE).class("mb-1"))
+			.child(breaking(
+				Text(held(
 					"The previous vault key used to fingerprint environment variables is no \
 					 longer in the active key ring, so the other variables' values couldn't be \
 					 checked against the last snapshot.",
-				)
+				))
 				.class(format!("m-0 text-[15px] leading-relaxed {INK}")),
-			)
+			))
 	});
 
 	let warning = well()
 		.class("my-6")
-		.child(
-			eyebrow("", WARN)
-				.class("mb-1")
-				.child(state_mark("!", WARN, WARN_EDGE))
-				.child("Weren't expecting this change?"),
-		)
-		.child(
-			Text(
+		.child(marked_label("!", "Didn't recognise this?", WARN, WARN_EDGE).class("mb-1"))
+		.child(breaking(
+			Text(held(
 				"If your team or deployment pipeline didn't make this change, treat it as \
 				 unauthorised: inspect your cluster's Kubernetes Secrets, its Deployment spec, \
 				 and your secret store's and CI's audit logs now, check the active \
-				 configuration, and rotate any credentials\u{a0}it\u{a0}touches.",
-			)
+				 configuration, and rotate any credentials it touches.",
+			))
 			.class(format!("m-0 text-[15px] leading-relaxed {INK}")),
-		);
+		));
 
 	let document = cloud_shell(
 		&subject,
@@ -735,7 +734,7 @@ pub fn environment_variables_changed_mail(info: &EnvironmentVariablesChangedEmai
 			sentence(
 				"The LeptosKit Cloud control plane found changes to its runtime environment \
 				 variables as it started. Every operator of this cloud gets this email whenever \
-				 they change.",
+				 those variables change.",
 			)
 			.into_node(),
 			warning.into_node(),
@@ -795,7 +794,7 @@ fn format_env_changes_plain_text(
 		);
 	}
 	let _ = writeln!(text);
-	let _ = writeln!(text, "WARNING: weren't expecting this change?");
+	let _ = writeln!(text, "Didn't recognise this?");
 	let _ = writeln!(
 		text,
 		"If your team or deployment pipeline didn't make this change, treat it as unauthorised: \
@@ -809,42 +808,35 @@ fn format_env_changes_plain_text(
 fn render_env_changes_sheet(changes: &[EnvironmentVariableChange]) -> Element {
 	let mut sheet = well()
 		.class("mb-5")
-		.child(eyebrow("Affected environment variables", INK_3).class("mb-2"));
+		.child(label_heading("Affected environment variables", INK_2).class("mb-1"));
 
 	for (index, change) in changes.iter().enumerate() {
 		if index > 0 {
 			sheet = sheet.child(detail_divider());
 		}
-		sheet = sheet.child(
-			Row()
-				.class("py-2")
-				.child(
-					Column()
-						.stack_on_mobile()
-						.width("74%")
-						.valign("middle")
-						.class("pr-2 max-sm:pr-0 max-sm:pb-1")
-						.child(Span(&change.name).class(format!(
-							"font-mono text-[13px] break-all {INK}"
-						))),
-				)
-				.child(
-					Column()
-						.stack_on_mobile()
-						.width("26%")
-						.valign("middle")
-						.align("right")
-						.class("max-sm:text-left")
-						// A kind of change, not a state: ink, as a role is.
-						.child(Span(change.kind.badge_label()).class(format!(
-							"font-mono text-xs uppercase tracking-[0.08em] whitespace-nowrap {INK} \
-							 max-sm:text-[13px]"
-						))),
-				),
-		);
+		// A kind of change, not a state: its row's label, as a detail's
+		// name is; the name under it breaks only after an underscore.
+		sheet = sheet.child(detail_row(
+			change.kind.badge_label(),
+			seams(&change.name, &['_'], &[]).class(format!("font-mono text-[13px] {INK}")),
+		));
 	}
 
 	sheet
+}
+
+/// The counts of a set of changes, their figures in the mono: "1 added, 2
+/// changed".
+fn counted(changes: &[EnvironmentVariableChange]) -> Element {
+	let mut words = Span("").class(INK);
+	for (index, part) in summarize_change_counts(changes).split(", ").enumerate() {
+		if index > 0 {
+			words = words.child(", ");
+		}
+		let (count, kind) = part.split_once(' ').unwrap_or((part, ""));
+		words = words.child(figure(count)).child(format!("\u{a0}{kind}"));
+	}
+	words
 }
 
 fn summarize_change_counts(changes: &[EnvironmentVariableChange]) -> String {
@@ -914,11 +906,10 @@ fn cloud_shell(
 		.child(
 			breaking(Text("").class(format!("m-0 mb-1 text-[13px] leading-relaxed {INK_3}")))
 				.child("Sent to ")
-				.child(Span(recipient).class(INK_2))
+				.child(seams(recipient, &['.', '-'], &['@']).class(INK_2))
 				.child(" by ")
 				.child(
-					Link("LeptosKit\u{a0}Cloud", origin_href)
-						.class(format!("{INK_2} {LINK_LINE}")),
+					Link("LeptosKit\u{a0}Cloud", origin_href).class(format!("{INK} {LINK_LINE}")),
 				)
 				.child("."),
 		)
@@ -927,9 +918,12 @@ fn cloud_shell(
 	Html()
 		.lang("en-GB")
 		.child(Head().title(title))
-		.child(Preview(preheader))
+		.child(Preview(previewed(preheader)))
 		.child(
+			// The body's language reaches the cell that mirrors it, which is
+			// all some clients keep.
 			Body()
+				.attr("lang", "en-GB")
 				.class(format!(
 					"bg-[#fdf3e4] dark:bg-[#1b1720] font-sans {INK} py-6 px-3 sm:py-10 sm:px-4 \
 					 antialiased"
@@ -965,20 +959,6 @@ fn cloud_shell(
 						.child(footer),
 				),
 		)
-}
-
-/// A rule `height` pixels thick in `fill` (light and dark classes), drawn
-/// as a filled row so a dark client keeps its colour, where an edge's
-/// colour would give way to the dark hairline's.
-fn rule(fill: &str, height: u8) -> Element {
-	Row().skip_in_text().child(
-		Column()
-			.class(fill)
-			.style("height", format!("{height}px"))
-			.style("line-height", format!("{height}px"))
-			.style("font-size", "1px")
-			.child("\u{00A0}"),
-	)
 }
 
 /// Email-client-safe geometric `LeptosKit` three-box mark (an ember bar, an
@@ -1088,14 +1068,70 @@ fn fine(text: impl Into<String>) -> Element {
 	breaking(Text(held(&text.into())).class(format!("m-0 text-[13px] leading-relaxed {INK_3}")))
 }
 
-/// A label over what it names: mono capitals, 12px and 13px on a phone,
-/// tracked 0.08em, set in capitals by the class so its words stay in
-/// sentence case.
+/// The label's look: mono capitals, 13px on a phone and 12px from 640px
+/// (a client that reads no `<style>` keeps a phone's), tracked 0.08em, set
+/// in capitals by the class so its words stay in sentence case.
+const LABEL: &str = "m-0 font-mono text-[13px] leading-[18px] font-normal uppercase \
+                     tracking-[0.08em] sm:text-xs";
+
+/// A label over what it names, such as the code's.
 fn eyebrow(text: impl Into<String>, ink: &str) -> Element {
-	Text(text).class(format!(
-		"m-0 font-mono text-xs leading-[18px] uppercase tracking-[0.08em] {ink} \
-		 max-sm:text-[13px]"
-	))
+	Text(text).class(format!("{LABEL} {ink}"))
+}
+
+/// A label that heads a well ("Didn't recognise this?"), so a reader can
+/// move to it: an `h2` in the label's look.
+fn label_heading(text: impl Into<String>, ink: &str) -> Element {
+	Heading(text).level(HeadingLevel::H2).class(format!("{LABEL} {ink}"))
+}
+
+/// [`label_heading`] after a drawn mark in its ink, the label's lines
+/// starting after the mark, so a second line lines up under the words.
+fn marked_label(glyph: &str, text: &str, ink: &str, edge: &str) -> Element {
+	Row().child(
+		Column()
+			.valign("top")
+			.style("width", "20px")
+			.style("padding-top", "2px")
+			.child(state_mark(glyph, ink, edge)),
+	)
+	.child(Column().valign("top").child(label_heading(text, ink)))
+}
+
+/// `text` with places to break offered by `<wbr>`: after each of `after`
+/// and before each of `before` ("…@example.com" breaks before the `@`,
+/// a variable's name after each `_`), so a long address or name breaks
+/// at a seam, never inside a word.
+fn seams(text: &str, after: &[char], before: &[char]) -> Element {
+	let mut words = Span("");
+	let mut run = String::new();
+	for character in text.chars() {
+		if before.contains(&character) && !run.is_empty() {
+			words = words.child(std::mem::take(&mut run)).child(Element::void("wbr"));
+		}
+		run.push(character);
+		if after.contains(&character) {
+			words = words.child(std::mem::take(&mut run)).child(Element::void("wbr"));
+		}
+	}
+	if run.is_empty() { words } else { words.child(run) }
+}
+
+/// A preview line under the subject: whole sentences up to the 200
+/// characters a client shows, or whole words and an ellipsis.
+fn previewed(text: &str) -> String {
+	const MOST: usize = 200;
+	if text.chars().count() <= MOST {
+		return text.to_owned();
+	}
+	let cut: String = text.chars().take(MOST - 1).collect();
+	if let Some(stop) = cut.rfind(". ") {
+		return cut[..=stop].to_owned();
+	}
+	match cut.rsplit_once(' ') {
+		Some((words, _)) => format!("{}…", words.trim_end_matches([',', ':', ';'])),
+		None => cut,
+	}
 }
 
 /// The drawn mark before a state's word: its glyph in a ring of its ink,
@@ -1109,8 +1145,6 @@ fn state_mark(glyph: &str, ink: &str, edge: &str) -> Element {
 		.attr("aria-hidden", "true")
 		.style("width", "14px")
 		.style("height", "14px")
-		.style("margin-right", "6px")
-		.style("vertical-align", "1px")
 }
 
 /// A borderless sunken well for what an email is about (its code, its
@@ -1120,9 +1154,17 @@ fn well() -> Element {
 }
 
 /// A name in a sentence or a detail (a person, an organisation, a role),
-/// a step darker than the words around it.
+/// a step darker than the words around it. A short name of words ("Acme
+/// Corp", 20 characters or fewer) stays on one line; an address breaks
+/// before its `@` and after a `.` or `-`, never inside a word.
 fn named(text: impl Into<String>) -> Element {
-	Span(text).class(INK)
+	let text = text.into();
+	let text = if text.chars().count() <= 20 {
+		text.replace(' ', "\u{a0}")
+	} else {
+		text
+	};
+	seams(&text, &['.', '-'], &['@']).class(INK)
 }
 
 /// A figure among words, in the mono at their size and ink.
@@ -1138,7 +1180,7 @@ fn chip(text: impl Into<String>) -> Element {
 }
 
 /// The one sun button, on a 2px ink edge with its offset block, as the
-/// console's primary, 44px tall.
+/// console's primary, 46px tall.
 fn primary(label: &str, href: &str) -> Element {
 	Section().class("mb-6").child(Button(label, href).class(
 		"bg-[#ffcc4d] dark:bg-[#f2c14e] text-[#2a2033] dark:text-[#1d1722] border-2 \
@@ -1207,40 +1249,32 @@ fn capitalised(word: &str) -> String {
 /// edge, as the console's stamps are (untilted: an email client may not
 /// turn it).
 fn stamp(label: &str, tone: StampTone) -> Element {
+	// An alert is a warning to act on, as its advice's ! is: `warn`, never
+	// a refusal's `bad`.
 	let (ink, edge) = match tone {
-		StampTone::Neutral => (INK_2, LINE),
-		StampTone::Alert => (BAD, BAD_EDGE),
+		StampTone::Neutral => (INK, INK_EDGE),
+		StampTone::Alert => (WARN, WARN_EDGE),
 	};
 	Badge(label)
 		.style("font-weight", "400")
-		.style("font-size", "12px")
+		.style("font-size", "13px")
 		.style("letter-spacing", "0.08em")
 		.style("border-radius", "4px")
 		.style("padding", "2px 8px")
 		.class(format!(
-			"{SUNKEN} {ink} border-2 border-solid {edge} font-mono uppercase whitespace-nowrap \
-			 max-sm:text-[13px]"
+			"{ink} border-2 border-solid {edge} font-mono uppercase whitespace-nowrap sm:text-xs"
 		))
 }
 
+/// A detail in a well: its name over its value, at every width, so no
+/// client needs a phone's rule to fit it.
 fn detail_row(label: &str, value: impl IntoNode) -> Element {
-	Row()
+	Section()
 		.class("py-2")
-		.child(
-			Column()
-				.stack_on_mobile()
-				.width("36%")
-				.valign("top")
-				.class(format!("text-[13px] leading-[20px] {INK_2} max-sm:pb-1"))
-				.child(label),
-		)
+		.child(Text(label).class(format!("m-0 mb-1 text-[13px] leading-[20px] {INK_2}")))
 		.child(breaking(
-			Column()
-				.stack_on_mobile()
-				.width("64%")
-				.valign("top")
-				.align("right")
-				.class(format!("text-[15px] leading-[22px] {INK} max-sm:text-left"))
+			Text("")
+				.class(format!("m-0 text-[15px] leading-[22px] {INK}"))
 				.child(value),
 		))
 }
@@ -1292,6 +1326,31 @@ mod tests {
 	use super::*;
 
 	#[test]
+	fn turned_on_by_someone_else_the_advice_needs_no_code_from_their_app() {
+		let words = in_console_words(
+			"An authenticator app now guards your account: signing in asks for a code from it \
+			 after the emailed one. If you didn't turn this on, sign in and turn it off, then \
+			 sign out everywhere.",
+		);
+		assert!(words.contains("sign in with a passkey and turn it off"));
+		assert!(!words.contains("sign out everywhere"));
+		assert_eq!(
+			previewed(&"word ".repeat(60)).chars().last(),
+			Some('…'),
+			"a preview ends on a whole word"
+		);
+	}
+
+	/// `html` as it reads: no offered breaks, and plain spaces.
+	fn read(html: &str) -> String {
+		html.replace("<wbr>", "")
+			.replace("<wbr/>", "")
+			.replace("<wbr />", "")
+			.replace('\u{a0}', " ")
+			.replace("&nbsp;", " ")
+	}
+
+	#[test]
 	fn sign_in_code_email_renders_html_and_plain_text() {
 		let rendered = render_sign_in_code(&SignInCodeEmail {
 			app_name: "LeptosKit Cloud",
@@ -1331,7 +1390,7 @@ mod tests {
 		let html = rendered.html.expect("HTML version");
 		assert!(html.contains("Confirm your email"));
 		assert!(html.contains("842 917"));
-		assert!(html.contains("to your account."));
+		assert!(read(&html).contains("to your account."));
 	}
 
 	#[test]
@@ -1384,7 +1443,7 @@ mod tests {
 		);
 		assert!(html.contains("Setup"));
 		assert!(html.contains(">7</span> days"));
-		assert!(html.contains("it@acme.example"));
+		assert!(read(&html).contains("it@acme.example"));
 	}
 
 	#[test]
@@ -1639,16 +1698,18 @@ mod tests {
 			"LeptosKit Cloud: Environment variable changed (LEPTOSKIT_CLOUD_MAIL_FROM)"
 		);
 		assert!(single.text.contains("LEPTOSKIT_CLOUD_MAIL_FROM"));
-		assert!(single.text.contains("WARNING"));
+		assert!(single.text.contains("Didn't recognise this?"));
 		let html = single.html.expect("HTML version");
 		assert!(html.starts_with("<!DOCTYPE html"));
 		assert!(html.contains("Config alert"));
-		assert!(html.contains("LEPTOSKIT_CLOUD_MAIL_FROM"));
+		assert!(read(&html).contains("LEPTOSKIT_CLOUD_MAIL_FROM"));
 		assert!(html.contains("Changed"));
 		assert!(
-			html.contains("Weren&#x27;t expecting this change?")
-				|| html.contains("Weren't expecting this change?")
+			html.contains("Didn&#x27;t recognise this?") || html.contains("Didn't recognise this?")
 		);
+		// Every word under one language, the mirrored cell included.
+		assert!(!html.contains("lang=\"en\""));
+		assert!(html.contains("lang=\"en-GB\""));
 		assert!(html.contains("@media (prefers-color-scheme: dark)"));
 
 		let rotated = environment_variables_changed_mail(&EnvironmentVariablesChangedEmail {
@@ -1674,7 +1735,7 @@ mod tests {
 		assert!(rotated.text.contains("previous vault key"));
 		let rotated_html = rotated.html.expect("HTML version");
 		assert!(rotated_html.contains("Vault key retired"));
-		assert!(rotated_html.contains("HTTPS_PROXY"));
+		assert!(read(&rotated_html).contains("HTTPS_PROXY"));
 		assert!(rotated_html.contains("Added"));
 	}
 

@@ -3706,8 +3706,8 @@ fn status_and_deployments_read_as_the_console_says() {
 				"stopped": "`acme` has used everything the Hobby plan includes this month (December \
 				            2026). Nothing new ships, and its environments stay stopped until 1 \
 				            January or until `acme` moves to a paid plan. Their data, domains and \
-				            secrets are kept. You can change its plan in the console's Billing, which \
-				            shows the usage too, as `lk cloud usage` does.",
+				            secrets are kept. You can change its plan in the console's Billing, and see \
+				            the usage there (or with `lk cloud usage`).",
 			})),
 		),
 		(
@@ -3723,6 +3723,21 @@ fn status_and_deployments_read_as_the_console_says() {
 				            January or until `acme` moves to a paid plan. Their data, domains and \
 				            secrets are kept. The owners and billing members of `acme` change its plan \
 				            in the console's Billing (`lk cloud org members acme` lists them).",
+			})),
+		),
+		(
+			// An admin sees the usage but doesn't change the plan.
+			"stopped at the cap, to an admin",
+			status(json!({
+				"suspended": "spend_cap_reached",
+				"past_the_cap": "paid_plan",
+				"plan": "Hobby",
+				"stopped": "`acme` has used everything the Hobby plan includes this month (December \
+				            2026). Nothing new ships, and its environments stay stopped until 1 \
+				            January or until `acme` moves to a paid plan. Their data, domains and \
+				            secrets are kept. You can see the usage in the console's Billing (or with \
+				            `lk cloud usage`); the owners and billing members of `acme` change its plan \
+				            there (`lk cloud org members acme` lists them).",
 			})),
 		),
 		(
@@ -3766,6 +3781,7 @@ fn status_and_deployments_read_as_the_console_says() {
 		"prefix": "lkc_", "created_by": "00000000-0000-0000-0000-000000000001",
 	});
 	let upload = json!({"kind": "upload", "archive": format!("sha256:{}", "a".repeat(64))});
+	let (upload_again, ana_again) = (upload.clone(), ana.clone());
 	let deployments = json!([
 		deployment(4, json!({"state": "live"}), json!({"kind": "rollback", "deployment": "00000000-0000-0000-0000-000000000001"}), json!(2), ana.clone()),
 		deployment(3, json!({"state": "failed", "stage": "rolling_out", "blocker": "not_ready"}), upload.clone(), Value::Null, token),
@@ -3796,6 +3812,21 @@ fn status_and_deployments_read_as_the_console_says() {
 		)
 	)
 	.unwrap();
+	// One still building can be stopped, and `lk cloud cancel` says what
+	// it did.
+	let building = json!([
+		deployment(5, json!({"state": "building"}), upload_again.clone(), Value::Null, ana_again.clone()),
+		deployment(4, json!({"state": "live"}), upload_again.clone(), Value::Null, ana_again.clone()),
+	]);
+	writeln!(
+		out,
+		"## deployments, one building\n{}\n",
+		ship::deployments_text(&building, "", " --environment staging", deploy::Offers::EVERY)
+	)
+	.unwrap();
+	let mut cancelled = deployment(5, json!({"state": "cancelled"}), upload_again, Value::Null, ana_again);
+	cancelled["environment"] = json!("staging");
+	writeln!(out, "## cancel\n{}\n", ship::cancel_text(&cancelled)).unwrap();
 	writeln!(
 		out,
 		"## no deployments\n{}\n",

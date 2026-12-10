@@ -901,12 +901,10 @@ pub(crate) fn plan_terms_and(terms: &crate::data::PlanTerms, more: Vec<Element>)
 		(Some(false), None) => crate::data::NO_CHARGE_GRANTED.to_owned(),
 		(None, _) => crate::data::NO_CHARGE_PLAIN.to_owned(),
 	};
-	let after = match (terms.included.is_some(), terms.unpaid) {
-		(true, true) => Some(format!("{} {no_charge}", crate::data::USED_UP)),
-		(true, false) => Some(crate::data::USED_UP.to_owned()),
-		(false, true) => Some(no_charge),
-		(false, false) => None,
-	};
+	let after = terms.included.is_some().then_some(crate::data::USED_UP);
+	// What it costs, and the way to another plan, on its own quiet line, as
+	// Billing sets it.
+	let costs = terms.unpaid.then_some(no_charge);
 
 	// A heading, not a landmark: on a first-run sheet the steps are the
 	// page's subject, and the plan is one part of it.
@@ -925,6 +923,7 @@ pub(crate) fn plan_terms_and(terms: &crate::data::PlanTerms, more: Vec<Element>)
 		)
 		.children(terms.allows.as_deref().map(|allows| prose(allows, style::SECONDARY)))
 		.children(after.map(|after| Text(after).class(style::SECONDARY)))
+		.children(costs.map(|costs| Text(costs).class(style::MUTED)))
 		.children(more)
 }
 

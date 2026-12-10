@@ -1011,37 +1011,35 @@ pub(crate) async fn stopped_at_cap_for(
 		PastTheCap::Subscription => Some("subscribe"),
 	};
 	// The way on comes last, after what stops and what's kept, as the
-	// console's stop card has it: to someone who may take it, as theirs;
-	// to anyone else, whose it is and how to find them.
-	let (sees, step) = if role.allows(Permission::ManageBilling) {
-		let step = step.map_or_else(
-			|| " The console's Billing shows the usage, as `lk cloud usage` does.".to_owned(),
-			|step| {
-				format!(
-					" You can {step} in the console's Billing, which shows the usage too, as `lk \
-					 cloud usage` does."
-				)
-			},
-		);
-		(String::new(), step)
-	} else {
-		let sees = if role.allows(Permission::ViewBilling) {
-			format!("; {WHO_SEES_USAGE}")
-		} else {
-			String::new()
-		};
-		let step = step.map_or_else(String::new, |step| {
-			format!(
-				" The {} of `{slug}` {step} in the console's Billing (`lk cloud org members \
-				 {slug}` lists them).",
-				crate::access::who_may(Permission::ManageBilling)
-			)
-		});
-		(sees, step)
+	// console's stop card has it, said to the reader: what they can do
+	// themselves (see the usage, change the plan), then whose the rest is
+	// and how to find them.
+	let usage = "the console's Billing (or with `lk cloud usage`)";
+	let step = match (
+		role.allows(Permission::ManageBilling),
+		role.allows(Permission::ViewBilling),
+		step,
+	) {
+		(true, _, Some(step)) => format!(
+			" You can {step} in the console's Billing, and see the usage there (or with `lk cloud \
+			 usage`)."
+		),
+		(_, true, None) => format!(" You can see the usage in {usage}."),
+		(false, true, Some(step)) => format!(
+			" You can see the usage in {usage}; the {} of `{slug}` {step} there (`lk cloud org \
+			 members {slug}` lists them).",
+			crate::access::who_may(Permission::ManageBilling)
+		),
+		(false, false, Some(step)) => format!(
+			" The {} of `{slug}` {step} in the console's Billing (`lk cloud org members {slug}` \
+			 lists them).",
+			crate::access::who_may(Permission::ManageBilling)
+		),
+		(_, false, None) => String::new(),
 	};
 	Ok(rpc::Error::conflict(format!(
-		"spend_cap_reached: {reached}{sees}. Nothing new ships, and its environments stay \
-		 stopped {until}. Their data, domains and secrets are kept.{step}"
+		"spend_cap_reached: {reached}. Nothing new ships, and its environments stay stopped \
+		 {until}. Their data, domains and secrets are kept.{step}"
 	)))
 }
 

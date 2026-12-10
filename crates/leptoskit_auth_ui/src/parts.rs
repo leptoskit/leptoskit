@@ -523,10 +523,14 @@ impl ResendWait {
 		use leptoskit_reactive::Get;
 
 		let shown = self.shown.get();
-		let seen = shown.then(|| match self.left.get() {
+		let left = self.left.get();
+		let seen = shown.then(|| match left {
 			0 => use_messages().resend_ready(),
 			left => use_messages().resend_wait(left),
 		});
+		// A reader reads the figure as a clock time, so while it counts it
+		// reads the time in words instead ("24 seconds").
+		let read = (shown && left > 0).then(|| use_messages().resend_wait_said(left));
 		let hidden = "absolute h-px w-px overflow-hidden";
 		let appearance = use_appearance();
 		View()
@@ -535,11 +539,16 @@ impl ResendWait {
 			// it answers.
 			.test_id("resend-wait")
 			.child(Status(self.said.get().unwrap_or_default()).class(hidden))
-			.child(Text(seen.clone().unwrap_or_default()).class(if seen.is_some() {
-				appearance.class(Part::Hint)
-			} else {
-				hidden
-			}))
+			.child(
+				Text(seen.clone().unwrap_or_default())
+					.class(if seen.is_some() {
+						appearance.class(Part::Hint)
+					} else {
+						hidden
+					})
+					.aria_hidden(read.is_some()),
+			)
+			.child(Text(read.unwrap_or_default()).class(hidden))
 	}
 }
 

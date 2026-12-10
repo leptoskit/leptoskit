@@ -164,8 +164,8 @@ async fn rename(
 				doing,
 			} = under_way;
 			return Err(AuthError::organization_refused(format!(
-				"deployment #{number} of {project}/{environment} is {doing}, and its build carries \
-				 the slug: change the slug once it's done"
+				"#{number} of {project}/{environment} is {doing}, and its build carries the slug; \
+				 change the slug once it's done"
 			)));
 		}
 	}

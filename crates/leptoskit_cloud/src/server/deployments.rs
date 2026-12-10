@@ -2265,15 +2265,33 @@ pub(crate) async fn cancel_deployment(
 	let environment = environment(cx.tx(), &project, environment_name).await?;
 	let row = by_number(cx.tx(), &environment, number).await?;
 
-	if !matches!(
-		row.state.0,
-		DeploymentState::Queued | DeploymentState::Building
-	) {
-		return Err(rpc::Error::conflict(format!(
-			"not_cancellable: #{number} is {}; only a queued or building deployment can be \
-			 cancelled",
-			row.state.0.name()
-		)));
+	// Past its build it's changing what runs, and a finished one has
+	// nothing left to stop: the list's words for each.
+	let name = &environment.name;
+	match row.state.0 {
+		DeploymentState::Queued | DeploymentState::Building => {}
+		DeploymentState::Migrating | DeploymentState::RollingOut => {
+			return Err(rpc::Error::conflict(format!(
+				"not_cancellable: #{number} of `{name}` is {}, past where it can be stopped; wait \
+				 for it to finish: `lk cloud deployments` shows it as it goes",
+				row.state.0.name().replace('_', " ")
+			)));
+		}
+		DeploymentState::Live
+		| DeploymentState::Superseded
+		| DeploymentState::Failed { .. }
+		| DeploymentState::Cancelled => {
+			let state = match row.state.0 {
+				DeploymentState::Live => "is live",
+				DeploymentState::Superseded => "already ran",
+				DeploymentState::Failed { .. } => "already failed",
+				_ => "is already cancelled",
+			};
+			return Err(rpc::Error::conflict(format!(
+				"not_cancellable: #{number} of `{name}` {state}, so there's nothing to stop; only \
+				 a queued or building deployment can be"
+			)));
+		}
 	}
 
 	stop_jobs(cx.tx(), row.id).await?;

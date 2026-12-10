@@ -76,7 +76,7 @@ impl std::fmt::Display for Rejected {
 /// the person was looking at. `lk cloud env …` names its environment
 /// itself.
 pub(super) fn scope_environment_commands(text: &str, scope: &str, environment: &str) -> String {
-	const ABOUT_AN_ENVIRONMENT: [&str; 14] = [
+	const ABOUT_AN_ENVIRONMENT: [&str; 15] = [
 		"deploy",
 		"rollback",
 		"cancel",
@@ -90,6 +90,7 @@ pub(super) fn scope_environment_commands(text: &str, scope: &str, environment: &
 		"notifications",
 		"open",
 		"publish",
+		"publications",
 		"users",
 	];
 	let text = scope_commands(text, scope);
@@ -129,8 +130,15 @@ fn scope_commands(text: &str, scope: &str) -> String {
 		}
 		out.push_str(part);
 		let quoted = index % 2 == 1;
+		// `lk cloud org members acme` names its organisation itself.
+		let names_its_organization = part.strip_prefix("lk cloud org ").is_some_and(|rest| {
+			rest.split(' ')
+				.nth(1)
+				.is_some_and(|word| !word.is_empty() && !word.starts_with('-'))
+		});
 		if quoted
 			&& part.starts_with("lk cloud ")
+			&& !names_its_organization
 			&& !part.contains("--org")
 			&& !part.contains("--project")
 		{
@@ -675,7 +683,30 @@ mod scope_tests {
 		assert_eq!(
 			rejected.scoped(" --org acme --project shop").to_string(),
 			"`production` is over: change it with `lk cloud env update production --max 1 --org \
-			 acme --project shop`, or see `lk cloud usage --org acme`"
+			 acme --project shop`, or see `lk cloud usage --org acme`."
+		);
+	}
+
+	#[test]
+	fn a_refusal_s_commands_reach_the_environment_typed_and_name_an_organisation_once() {
+		let rejected = Rejected {
+			status: 409,
+			code: "deployment_in_flight".to_owned(),
+			message: "#7 of `staging` is building; wait for it (`lk cloud deployments` shows it as \
+			          it goes), or stop it with `lk cloud cancel 7`; `lk cloud org members acme` \
+			          lists who"
+				.to_owned(),
+			scope: String::new(),
+			environment: String::new(),
+		};
+		assert_eq!(
+			rejected
+				.scoped(" --org acme")
+				.in_environment(" --environment staging")
+				.to_string(),
+			"#7 of `staging` is building; wait for it (`lk cloud deployments --org acme \
+			 --environment staging` shows it as it goes), or stop it with `lk cloud cancel 7 --org \
+			 acme --environment staging`; `lk cloud org members acme` lists who."
 		);
 	}
 }
