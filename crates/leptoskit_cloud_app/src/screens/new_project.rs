@@ -355,13 +355,10 @@ pub fn view(console: &Console, navigation: &Navigation, page: &NewProjectPage) -
 							// shows only where a jump landed.
 							// On the page, not in a card: as wide as its words,
 							// so its ring doesn't run past the cards under it.
+							let landed = console.new_project.landed.get();
 							View()
 								.class(style::AT_LIMIT_PAGE)
-								.test_id(if console.new_project.landed.get() {
-									"lands-here"
-								} else {
-									"at-limit"
-								})
+								.test_id(if landed { "lands-here" } else { "at-limit" })
 								.id("new-project-full-group")
 								.role(Role::Group)
 								.accessibility_label("At the plan's limit")
@@ -372,7 +369,10 @@ pub fn view(console: &Console, navigation: &Navigation, page: &NewProjectPage) -
 									"new-project-full-fact",
 									"new-project-full-way",
 								])
-								.tab_index(-1)
+								// Focusable only while a jump lands on it, so
+								// a click on its words doesn't take focus
+								// there.
+								.with_aria(|aria| aria.tab_index = landed.then_some(-1))
 								.focus_on(console.new_project.full_focus)
 								// The ring is the landing's: once focus
 								// leaves, a click on the words doesn't bring
@@ -666,6 +666,9 @@ fn empty_form(
 		.role(Role::Form)
 		.accessibility_label("Start with an empty project")
 		.test_id(if landed { "lands-here" } else { "new-project-empty" })
+		// Focusable only while the jump lands, so a click on its blank parts
+		// doesn't move focus.
+		.with_aria(|aria| aria.tab_index = landed.then_some(-1))
 		.focus_on(new.form_focus)
 		.on(NativeEventSlot::Blur, {
 			let landed = new.form_landed;
@@ -674,9 +677,6 @@ fn empty_form(
 				EventOutcome::Unhandled
 			}
 		});
-	// Focusable only while the jump lands, so a click on its blank parts
-	// doesn't move focus.
-	let card = if landed { card.tab_index(-1) } else { card };
 	card.child(
 			View()
 				.class(style::FORM_HEAD)

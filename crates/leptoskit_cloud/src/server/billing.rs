@@ -1087,6 +1087,48 @@ pub(crate) fn stopped_over_limits(
 	))
 }
 
+/// [`stopped_over_limits`] as `role` reads it on the environment's
+/// status: someone who may change the scale and wake it gets the refusal's
+/// commands; anyone else is told who does, as the console tells them,
+/// with no command they couldn't run.
+pub(crate) fn stopped_over_limits_for(
+	shipping: &Shipping,
+	organization: &Org,
+	environment: &Environment,
+	role: crate::access::Role,
+) -> rpc::Error {
+	use crate::access::Permission;
+	use crate::access::who_may;
+
+	if role.allows(Permission::ManageEnvironments) && role.allows(Permission::Deploy) {
+		return stopped_over_limits(shipping, organization, environment);
+	}
+	let sells = shipping.payments.is_some() || shipping.solana_payments.is_some();
+	let name = &environment.name;
+	let slug = &organization.slug;
+	let plan = plan_called(shipping, organization);
+	let either = |permission| who_may(permission).replace(" and ", " or ");
+	if over_limits(shipping, organization, &environment.scale.0).is_empty() {
+		return rpc::Error::conflict(format!(
+			"plan_limit_exceeded: `{name}` stopped for asking more than the {plan} plan of \
+			 `{slug}` allowed, and every process fits now: it starts again once one of the {} of \
+			 `{slug}` wakes it",
+			either(Permission::Deploy)
+		));
+	}
+	rpc::Error::conflict(format!(
+		"plan_limit_exceeded: `{name}` asks for more than the {plan} plan of `{slug}` allows. It \
+		 starts again once one of the {} of `{slug}` changes its scale to one the {plan} plan \
+		 allows, {}",
+		either(Permission::ManageEnvironments),
+		if sells {
+			format!("or once `{slug}` moves to a plan that allows this one")
+		} else {
+			format!("or once this cloud's operators grant `{slug}` a plan that allows this one")
+		}
+	))
+}
+
 /// `a`, `a and b`, `a, b and c`.
 fn list(items: &[String]) -> String {
 	match items {

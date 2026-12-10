@@ -365,7 +365,7 @@ pub(super) fn deployments_text(
 	result: &Value,
 	scope: &str,
 	environment: &str,
-	may_roll_back: bool,
+	offers: super::deploy::Offers,
 ) -> String {
 	use leptoskit_cloud::deployment::DeploymentState;
 	use leptoskit_cloud::deployment::Source;
@@ -377,6 +377,16 @@ pub(super) fn deployments_text(
 	};
 	let scoped = |text: &str| super::transport::scope_environment_commands(text, scope, environment);
 	if deployments.is_empty() {
+		if !offers.deploy {
+			// As `lk cloud status` names who ships it, for someone who may not.
+			let who = leptoskit_cloud::access::who_may(leptoskit_cloud::access::Permission::Deploy);
+			let mut letters = who.chars();
+			let who: String = letters
+				.next()
+				.map(|first| first.to_uppercase().chain(letters).collect())
+				.unwrap_or_default();
+			return format!("No deployments yet. {who} ship the first.");
+		}
 		return scoped("No deployments yet. `lk cloud deploy`, in the app's folder, ships the first.");
 	}
 	let mut lines: Vec<String> = deployments
@@ -437,7 +447,7 @@ pub(super) fn deployments_text(
 			.join(" · ")
 		})
 		.collect();
-	if may_roll_back
+	if offers.roll_back
 		&& deployments
 			.iter()
 			.any(|deployment| deployment.state == DeploymentState::Superseded)

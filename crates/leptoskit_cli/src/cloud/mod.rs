@@ -659,7 +659,7 @@ fn format_human_with(args: &CloudArgs, result: &Value, offers: deploy::Offers) -
 			result,
 			&scope_flags(args),
 			&environment_flag(args),
-			offers.roll_back,
+			offers,
 		),
 		CloudCommand::Logs { since_minutes, .. } => deploy::logs_text(result, *since_minutes),
 		CloudCommand::Billing {

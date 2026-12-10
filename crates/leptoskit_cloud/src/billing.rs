@@ -100,8 +100,8 @@ pub enum Said {
 /// refused `create_project` both say it: deleting one, which only some
 /// roles may do, or another plan, which the cloud sells (`sells`) or its
 /// operators grant (an `operator` grants it). `name` and `slug` are the
-/// organisation's. "delete one it no longer needs (…), or move it to a
-/// plan that allows more in Billing".
+/// organisation's. "delete a project Acme no longer needs (…), or move it
+/// to a plan that allows more in Billing".
 #[must_use]
 pub fn project_room(
 	name: &str,
@@ -117,14 +117,14 @@ pub fn project_room(
 	let either = |permission| who_may(permission).replace(" and ", " or ");
 	let delete = match (role.allows(Permission::DeleteProject), said) {
 		(true, Said::Console) => {
-			"delete one it no longer needs (each project's page shows the command)".to_owned()
+			format!("delete a project {name} no longer needs (each project's page shows the command)")
 		}
 		(true, Said::CommandLine) => format!(
-			"delete one it no longer needs (`lk cloud project list --org {slug}` lists them, `lk \
-			 cloud project delete <project> --confirm <project> --org {slug}` deletes one)"
+			"delete a project {name} no longer needs (`lk cloud project list --org {slug}` lists \
+			 them, `lk cloud project delete <project> --confirm <project> --org {slug}` deletes one)"
 		),
 		(false, _) => format!(
-			"ask one of its {} to delete one it no longer needs",
+			"ask one of its {} to delete a project {name} no longer needs",
 			either(Permission::DeleteProject)
 		),
 	};

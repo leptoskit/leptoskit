@@ -3756,24 +3756,45 @@ fn status_and_deployments_read_as_the_console_says() {
 		deployment(2, json!({"state": "superseded"}), upload.clone(), Value::Null, ana.clone()),
 		deployment(1, json!({"state": "superseded"}), upload, Value::Null, ana),
 	]);
-	writeln!(out, "## deployments\n{}\n", ship::deployments_text(&deployments, "", "", true))
+	writeln!(out, "## deployments\n{}\n", ship::deployments_text(&deployments, "", "", deploy::Offers::EVERY))
 		.unwrap();
 	// A viewer, or anyone while it's stopped at the spend cap, isn't offered
 	// a rollback the cloud would refuse them.
 	writeln!(
 		out,
 		"## deployments, to a viewer\n{}\n",
-		ship::deployments_text(&deployments, "", "", false)
+		ship::deployments_text(&deployments, "", "", deploy::Offers {
+			deploy: false,
+			roll_back: false,
+		})
 	)
 	.unwrap();
 	writeln!(
 		out,
 		"## deployments of staging, in another organisation\n{}\n",
-		ship::deployments_text(&deployments, " --org acme", " --environment staging", true)
+		ship::deployments_text(
+			&deployments,
+			" --org acme",
+			" --environment staging",
+			deploy::Offers::EVERY,
+		)
 	)
 	.unwrap();
-	writeln!(out, "## no deployments\n{}\n", ship::deployments_text(&json!([]), "", "", true))
-		.unwrap();
+	writeln!(
+		out,
+		"## no deployments\n{}\n",
+		ship::deployments_text(&json!([]), "", "", deploy::Offers::EVERY)
+	)
+	.unwrap();
+	writeln!(
+		out,
+		"## no deployments, to a viewer\n{}\n",
+		ship::deployments_text(&json!([]), "", "", deploy::Offers {
+			deploy: false,
+			roll_back: false,
+		})
+	)
+	.unwrap();
 
 	// What `lk cloud launch` asks about, and what a deploy that failed says.
 	use leptoskit_cloud::deployments::Line;

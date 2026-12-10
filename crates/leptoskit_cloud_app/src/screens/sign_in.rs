@@ -933,12 +933,23 @@ fn tick(flow: SignInFlow, left: u32) {
 /// clears it, so reading the page back finds the time under the buttons,
 /// not a stale one. Cleared for a moment first, so a second press with
 /// the same words is said again; the words are made then, from the seconds
-/// left at that moment, so they say what the line on screen says.
+/// left at that moment, so they say what the line on screen says. Only the
+/// newest call speaks: two presses close together say one thing.
 fn say_wait(flow: SignInFlow, words: impl FnOnce(u32) -> String + 'static) {
+	thread_local! {
+		static NEWEST: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+	}
+	let call = NEWEST.with(|newest| {
+		newest.set(newest.get().wrapping_add(1));
+		newest.get()
+	});
 	let note = flow.wait_note;
 	note.set(None);
 	leptoskit::web::set_timeout(
 		move || {
+			if NEWEST.with(std::cell::Cell::get) != call {
+				return;
+			}
 			let words = words(flow.resend_in.get_untracked());
 			note.set(Some(words.clone()));
 			leptoskit::web::set_timeout(
@@ -1183,6 +1194,10 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 	// in the drop-ins, it carries no description of the wait: a press says
 	// the time left.
 
+	// A new code went, and no press in its wait has replaced the line that
+	// says so.
+	let newest = state.resent && !flow.wait_pressed.get();
+
 	let mut lines = vec![
 		masthead(),
 		View()
@@ -1220,6 +1235,9 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 		} else {
 			crate::components::field_led
 		};
+		// After a new code went, the field is described by that too, so
+		// coming back to it says which code to enter.
+		let lead = if newest { "sign-in-sent sign-in-newest" } else { "sign-in-sent" };
 		lines.push(field(
 			"sign-in-code",
 			"Code from the email",
@@ -1230,7 +1248,7 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 				 there after a minute? Look in spam, or send a new one below.",
 				style::MUTED,
 			),
-			"sign-in-sent",
+			lead,
 		));
 		lines.push(
 			focus_ring(
@@ -1268,15 +1286,15 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 	// status nobody sees says a press's words, the end of the wait and a
 	// new code going out, once each.
 	// After a new code went, and until a press in its wait, it says so.
+	// "Enter the newest one" is held together, so no word of it ends a line
+	// alone.
 	let seen = if flow.wait_pressed.get() {
 		Some(match state.resend_in {
 			0 => "You can send a new one now.".to_owned(),
 			left => format!("You can send a new one in {}.", clock(left)),
 		})
 	} else {
-		state
-			.resent
-			.then(|| "A new code is on its way. Enter the newest one.".to_owned())
+		newest.then(|| "A new code is on its way. Enter\u{a0}the\u{a0}newest\u{a0}one.".to_owned())
 	};
 	let hidden = style::SR_ONLY;
 	lines.push(
@@ -1292,7 +1310,8 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 			)
 			.child(match &seen {
 				// The wait's figures in mono, as every time is.
-				Some(words) => crate::components::figured(words, style::MUTED, style::FIGURE_MUTED),
+				Some(words) => crate::components::figured(words, style::MUTED, style::FIGURE_MUTED)
+					.id(if newest { "sign-in-newest" } else { "sign-in-wait-left" }),
 				None => Text(String::new()).class(hidden),
 			}),
 	);

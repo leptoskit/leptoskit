@@ -531,6 +531,9 @@ impl ResendWait {
 		let appearance = use_appearance();
 		View()
 			.class(if seen.is_some() { "" } else { hidden })
+			// Named, so an app's own look can set it close under the buttons
+			// it answers.
+			.test_id("resend-wait")
 			.child(Status(self.said.get().unwrap_or_default()).class(hidden))
 			.child(Text(seen.clone().unwrap_or_default()).class(if seen.is_some() {
 				appearance.class(Part::Hint)

@@ -767,7 +767,7 @@ fn in_the_terminal(
 		if reads_only && shipped {
 			"These work from any folder, and read what it's doing."
 		} else if reads_only {
-			"Once it ships, what it's doing reads from here."
+			"Once it ships, these commands read what it's doing."
 		} else if capped {
 			"These work from any folder. Variables, secrets and domains take effect at the next \
 			 deployment, once it can ship again."

@@ -295,7 +295,8 @@ pub(super) fn launch(
 					// Who may delete it is said, as the console's project
 					// page says it.
 					format!(
-						"\nOr ask one of the {} of `{}` to delete it.",
+						"\nOr ask one of the {} of `{}` to delete it, then take `project` out of \
+						 `[cloud]` in `leptoskit.toml`.",
 						leptoskit_cloud::access::who_may(
 							leptoskit_cloud::access::Permission::DeleteProject
 						)
@@ -633,10 +634,13 @@ pub(super) fn failed_text(
 				 console's Billing, then deploy again: {deploy}"
 			);
 		}
+		// The page that says what the plan allows comes first, so the line
+		// after it is the step to take, and a rollback follows that step.
 		Blocker::QuotaExceeded => format!(
-			"Ask for what the plan allows in `leptoskit.toml`, under `[cloud.environments.{}]` (a \
-			 service under its `services.<name>`), then deploy again: {deploy}\nWhat the plan \
-			 allows, and the way to one that allows more, are on the console's Billing page.",
+			"What the plan allows, and the way to one that allows more, are on the console's \
+			 Billing page.\nAsk for what the plan allows in `leptoskit.toml`, under \
+			 `[cloud.environments.{}]` (a service under its `services.<name>`), then deploy again: \
+			 {deploy}",
 			printable(environment)
 		),
 		Blocker::BuildFailed => {
@@ -670,10 +674,10 @@ pub(super) fn failed_text(
 	// offered only where the cloud would take one.
 	let mut out = text;
 	match standing.serving {
-		Some(true) => out.push_str("\nThe deployment live before it keeps serving."),
+		Some(true) => out.push_str("\nThe deployment that was live before it keeps serving."),
 		Some(false) => out.push_str(&format!(
-			"\nThe deployment live before it stays in place, though it isn't serving: `lk cloud \
-			 status{flags}` says why."
+			"\nThe deployment that was live before it stays in place, though it isn't serving: \
+			 `lk cloud status{flags}` says why."
 		)),
 		None => {}
 	}
@@ -753,8 +757,9 @@ fn cap_words(status: &deployments::EnvironmentStatus) -> String {
 	match (status.past_the_cap, &status.plan) {
 		(Some(PastTheCap::CapRaised), _) => "spend cap reached".to_owned(),
 		(Some(_), Some(plan)) => format!("{} is used up", printable(plan)),
-		(Some(_), None) => "the plan is used up".to_owned(),
-		(None, _) => "usage ran out".to_owned(),
+		// Without the plan's name, as the console says it when it can't
+		// tell which way past the cap there is.
+		(Some(_), None) | (None, _) => "usage ran out".to_owned(),
 	}
 }
 

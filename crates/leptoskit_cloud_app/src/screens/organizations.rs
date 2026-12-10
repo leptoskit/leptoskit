@@ -539,16 +539,19 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 				.children(form.full.as_ref().map(|full| {
 					// Named, so arriving here says where; its ring shows
 					// only where focus was sent.
+					let landed = new.landed.get();
 					View()
 						.class(style::AT_LIMIT)
-						.test_id(if new.landed.get() { "lands-here" } else { "at-limit" })
+						.test_id(if landed { "lands-here" } else { "at-limit" })
 						.id("organization-full")
 						.role(Role::Group)
 						.accessibility_label("At the limit")
 						// Named for the state, so described by the fact alone
 						// and the way on: the name isn't said twice.
 						.aria_described_by(["organization-full-fact", "organization-full-way"])
-						.tab_index(-1)
+						// Focusable only while a jump lands on it, so a click
+						// on its words doesn't take focus there.
+						.with_aria(|aria| aria.tab_index = landed.then_some(-1))
 						.focus_on(new.full_focus)
 						// The ring is the landing's: once focus leaves, a
 						// click on the words doesn't bring it back.

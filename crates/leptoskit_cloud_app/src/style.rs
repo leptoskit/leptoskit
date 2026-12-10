@@ -310,7 +310,7 @@ pub fn document_css() -> String {
 		 var(--cloud-focus);outline-offset:4px;clip-path:none!important}}[class~=\"bg-[var(--cloud-button)]\"]:\
 		 focus-visible{{outline-offset:8px}}h1[tabindex=\"-1\"]:focus-visible,#page:focus-visible{{outline:none}}:is(input,textarea)[aria-invalid=true]:focus-visible{{outline-color:var(--cloud-ink)}}h1[data-landed]:focus{{outline:\
 		 2.5px dashed var(--cloud-focus);outline-offset:4px}}[data-testid=lands-here]:focus{{outline:2.5px dashed \
-		 var(--cloud-focus);outline-offset:0;clip-path:none}}:is(#organization-full,#new-project-full-group)[data-testid=lands-here]:focus{{border-radius:8px}}[data-testid=create-row]{{scroll-margin-block:16px}}[data-testid=lands-here]{{scroll-margin-block:24px}}[class~=\"w-px\"][class~=\"h-px\"][class~=\"overflow-hidden\"],[class~=\"w-px\"][class~=\"h-px\"][class~=\"overflow-hidden\"] *{{white-space:nowrap!important}}#organizations-full-line{{text-wrap:balance}}[data-testid=rail-filter]:focus-within{{outline:2.5px \
+		 var(--cloud-focus);outline-offset:0;clip-path:none}}:is(#organization-full,#new-project-full-group)[data-testid=lands-here]:focus{{border-radius:8px}}[data-testid=create-row]{{scroll-margin-block:16px}}[data-testid=resend-wait]:not([class~=\"absolute\"]){{margin-top:-6px}}[data-testid=lands-here]{{scroll-margin-block:24px}}[class~=\"w-px\"][class~=\"h-px\"][class~=\"overflow-hidden\"],[class~=\"w-px\"][class~=\"h-px\"][class~=\"overflow-hidden\"] *{{white-space:nowrap!important}}#organizations-full-line{{text-wrap:balance}}[data-testid=rail-filter]:focus-within{{outline:2.5px \
 		 dashed var(--cloud-focus);outline-offset:4px;clip-path:none!important}}[data-testid=rail-filter] \
 		 :focus-visible{{outline:none}}:is([data-testid=command-line],[data-testid=command-block],[data-testid=\
 		 underside-command]):has(:focus-visible){{clip-path:none!important}}button:focus-visible:has(>[data-testid=copy-face]){{outline:none!important}}button:focus-visible>[data-testid=copy-face]{{outline:2.5px dashed var(--cloud-focus);outline-offset:4px;clip-path:none!important}}:is(a,button):focus-visible:has(>[class~=rounded-full]:is([class~=border],[class~=border-2]):only-child){{outline:none!important}}:is(a,button):focus-visible>[class~=rounded-full]:is([class~=border],[class~=border-2]):only-child{{outline:2.5px dashed var(--cloud-focus);outline-offset:4px;clip-path:none!important}}:is([data-testid=command-line],[data-testid=command-block],[data-testid=underside-command]) button:focus-visible{{outline-offset:-4px}}[data-testid=scale-facts]>*{{align-items:baseline!important}}@media (max-width:639px){{[role=radiogroup][class~=grid] [role=radio]{{justify-content:center}}}}@media (max-width:339px){{[role=radiogroup][class~=grid]{{grid-template-columns:minmax(0,1fr)!important}}[role=radiogroup][class~=grid] [role=radio]{{justify-content:flex-start}}}}@media (min-width:640px){{[data-testid=scale-facts]{{display:grid!important;grid-template-rows:auto auto;grid-auto-flow:column;grid-auto-columns:minmax(120px,max-content);column-gap:2rem;row-gap:2px}}[data-testid=scale-facts]>*{{display:grid!important;grid-row:span 2;grid-template-rows:subgrid;align-items:baseline!important}}}}@media (max-width:767px){{\
@@ -605,8 +605,8 @@ pub const SR_ONLY: &str = "absolute h-px w-px overflow-hidden";
 /// A form's warning at a limit, which a refused press's way back sends
 /// focus to: eight pixels of room on every side for the ring that marks
 /// it, set out into the card's margin so its words keep the form's edge,
-/// and clear of the sentence above. The new project and new organisation
-/// forms share it.
+/// and clear of the sentence above. New organisation's form draws it; New
+/// project's page draws [`AT_LIMIT_PAGE`].
 pub const AT_LIMIT: &str = "flex-col gap-3 -mx-2 mt-2 p-2";
 /// [`AT_LIMIT`] on a page rather than in a card: set out on the left only,
 /// so its words keep the page's edge and its right edge never passes the
