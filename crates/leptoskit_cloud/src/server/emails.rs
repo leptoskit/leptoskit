@@ -1,6 +1,10 @@
 //! Transactional emails sent from `LeptosKit` Cloud (`cloud@leptoskit.com`),
-//! built with `leptoskit_email` using the cloud console's paper-and-ink
-//! palette (`#faf6f0`, `#fffdf8`, `#16111f`, ember `#e5304f`, mint `#14bf9b`).
+//! built with `leptoskit_email` in the shared design language's palette, as
+//! the console has it (`style::TOKENS` in `leptoskit_cloud_app`): the desk
+//! `#fdf3e4`, the sheet `#fffaf0`, ink `#34283f`, coral, sun for the one
+//! button, mint, and their dark values. Email clients draw no web fonts and
+//! no offset block, so the faces are the reader's own and the button is sun
+//! on an ink edge (`docs/agents/cloud-design.md` §4 "Where Cloud differs").
 //!
 //! Every email carries both a responsive cross-client HTML version (with dark
 //! mode and Outlook MSO support) and a clean plain-text fallback.
@@ -98,8 +102,8 @@ pub fn render_sign_in_code(info: &SignInCodeEmail<'_>) -> RenderedMail {
 				 {minutes} minutes. If you didn't ask for it, you can ignore this email."
 			),
 			preheader: format!("Your {app} sign-in code is {code} — valid for {minutes} minutes."),
-			stamp: "SIGN IN",
-			label: "ONE-TIME SIGN-IN CODE",
+			stamp: "Sign in",
+			label: "One-time sign-in code",
 			heading: "Your sign-in code",
 			lead: format!("Enter this verification code in {app} to finish signing in as "),
 			tail: ".",
@@ -128,8 +132,8 @@ pub fn render_confirm_email_code(info: &SignInCodeEmail<'_>) -> RenderedMail {
 			preheader: format!(
 				"Your {app} confirmation code is {code} — valid for {minutes} minutes."
 			),
-			stamp: "CONFIRM",
-			label: "ONE-TIME CONFIRMATION CODE",
+			stamp: "Confirm",
+			label: "One-time confirmation code",
 			heading: "Confirm your email address",
 			lead: format!("Enter this verification code in {app} to add "),
 			tail: " to your account.",
@@ -163,22 +167,22 @@ fn render_code(info: &SignInCodeEmail<'_>, words: &CodeWords) -> RenderedMail {
 
 	let code_sheet = Section()
 		.class(
-			"bg-[#fffaf0] dark:bg-[#221b2c] border border-[#e8e0d4] dark:border-[#30283c] \
+			"bg-[#fffaf0] dark:bg-[#241e2b] border border-[#d9cdc1] dark:border-[#463c4d] \
 			 rounded-xl overflow-hidden my-6",
 		)
-		.style("border-top", "3px solid #e5304f")
+		.style("border-top", "3px solid #b2412a")
 		.child(
 			Section()
 				.class("px-6 pt-5 pb-6 text-center")
 				.child(Text(words.label).class(
-					"m-0 mb-2 text-[11px] font-semibold tracking-[0.12em] text-[#6e6578] \
-					 dark:text-[#9d93a8]",
+					"m-0 mb-2 text-xs uppercase tracking-[0.12em] text-[#6f6273] \
+					 dark:text-[#b9adbd]",
 				))
 				.child(
 					Text(spaced_code)
 						.class(
-							"m-0 font-mono text-[34px] leading-[42px] font-bold tracking-[0.22em] \
-							 tabular-nums text-[#16111f] dark:text-[#f4efe8]",
+							"m-0 font-mono text-[34px] leading-[42px] tracking-[0.22em] \
+							 tabular-nums text-[#34283f] dark:text-[#f3ebdf]",
 						)
 						.style("padding-left", "0.22em"),
 				),
@@ -191,18 +195,18 @@ fn render_code(info: &SignInCodeEmail<'_>, words: &CodeWords) -> RenderedMail {
 				.stack_on_mobile()
 				.width("50%")
 				.class("pr-2 max-sm:pr-0 max-sm:pb-2 align-top")
-				.child(meta_tile("EXPIRES IN", &format!("{minutes} minutes"))),
+				.child(meta_tile("Expires in", &format!("{minutes} minutes"))),
 		)
 		.child(
 			Column()
 				.stack_on_mobile()
 				.width("50%")
 				.class("pl-2 max-sm:pl-0 align-top")
-				.child(meta_tile("VALIDITY", "Single use")),
+				.child(meta_tile("Validity", "Single use")),
 		);
 
 	let safety_note =
-		Text(words.safety).class("m-0 text-xs leading-relaxed text-[#6e6578] dark:text-[#9d93a8]");
+		Text(words.safety).class("m-0 text-xs leading-relaxed text-[#6f6273] dark:text-[#b9adbd]");
 
 	let document = cloud_shell(
 		&subject,
@@ -214,13 +218,13 @@ fn render_code(info: &SignInCodeEmail<'_>, words: &CodeWords) -> RenderedMail {
 		Fragment([
 			Heading(words.heading)
 				.class(
-					"m-0 mb-3 text-2xl font-semibold leading-tight tracking-tight text-[#16111f] \
-					 dark:text-[#f4efe8]",
+					"m-0 mb-3 text-2xl font-normal leading-tight tracking-tight text-[#34283f] \
+					 dark:text-[#f3ebdf]",
 				)
 				.into_node(),
 			Text(&words.lead)
-				.class("m-0 text-sm leading-relaxed text-[#4d4558] dark:text-[#c9c0d0]")
-				.child(Strong(info.recipient).class("text-[#16111f] dark:text-[#f4efe8]"))
+				.class("m-0 text-sm leading-relaxed text-[#584d60] dark:text-[#c3bbb5]")
+				.child(Span(info.recipient).class("text-[#34283f] dark:text-[#f3ebdf]"))
 				.child(words.tail)
 				.into_node(),
 			code_sheet.into_node(),
@@ -266,46 +270,46 @@ pub fn organization_invitation_mail(
 
 	let details_sheet = Section()
 		.class(
-			"bg-[#fffaf0] dark:bg-[#221b2c] border border-[#e8e0d4] dark:border-[#30283c] \
+			"bg-[#fffaf0] dark:bg-[#241e2b] border border-[#d9cdc1] dark:border-[#463c4d] \
 			 rounded-xl my-6 px-5 py-4",
 		)
-		.style("border-left", "3px solid #14bf9b")
+		.style("border-left", "3px solid #3fb3a4")
 		.child(detail_row(
-			"Organization",
-			Strong(organization).class("text-[#16111f] dark:text-[#f4efe8]"),
+			"Organisation",
+			Span(organization).class("text-[#34283f] dark:text-[#f3ebdf]"),
 		))
 		.child(detail_divider())
 		.child(detail_row(
 			"Role",
-			Badge(role.to_string().to_ascii_uppercase())
-				.class("bg-[#e3f6ee] dark:bg-[#11302a] text-[#0a6e59] dark:text-[#5ef2c2]"),
+			badge(role.to_string())
+				.class("bg-[#e0ede2] dark:bg-[#293338] text-[#1e7643] dark:text-[#5fd08a] font-normal text-xs uppercase"),
 		))
 		.child(detail_divider())
 		.child(detail_row(
 			"Invited by",
-			Span(who).class("text-[#16111f] dark:text-[#f4efe8]"),
+			Span(who).class("text-[#34283f] dark:text-[#f3ebdf]"),
 		))
 		.child(detail_divider())
 		.child(detail_row(
 			"Valid until",
-			Span(&expires).class("font-mono text-xs text-[#4d4558] dark:text-[#c9c0d0]"),
+			Span(&expires).class("font-mono text-xs text-[#584d60] dark:text-[#c3bbb5]"),
 		));
 
 	let cta = Section()
 		.class("mb-6")
 		.child(Button("Accept invitation", link).class(
-			"bg-[#16111f] dark:bg-[#f4efe8] text-[#faf6f0] dark:text-[#16111f] px-6 py-3 \
-			 rounded-lg text-sm font-semibold",
+			"bg-[#ffcc4d] dark:bg-[#f2c14e] text-[#2a2033] dark:text-[#1d1722] border border-solid border-[#34283f] dark:border-[#f3ebdf] px-6 py-3 \
+			 rounded-lg text-sm",
 		));
 
 	let fallback_link = Section()
 		.class(
-			"bg-[#f3ede4] dark:bg-[#251e30] rounded-lg px-4 py-3 mb-5 border border-[#e8e0d4] \
-			 dark:border-[#30283c]",
+			"bg-[#f6e6d8] dark:bg-[#32283a] rounded-lg px-4 py-3 mb-5 border border-[#d9cdc1] \
+			 dark:border-[#463c4d]",
 		)
 		.child(
 			Text("Or open this link in your browser:")
-				.class("m-0 mb-1 text-xs font-medium text-[#6e6578] dark:text-[#9d93a8]"),
+				.class("m-0 mb-1 text-xs text-[#6f6273] dark:text-[#b9adbd]"),
 		)
 		.child(Link(link, link).class(
 			"font-mono text-xs leading-relaxed text-[#27348b] dark:text-[#a9b4ff] break-all \
@@ -316,27 +320,27 @@ pub fn organization_invitation_mail(
 		"Sign in with this email address to accept. The invitation link works once. If you \
 		 weren't expecting this invitation, you can safely ignore it.",
 	)
-	.class("m-0 text-xs leading-relaxed text-[#6e6578] dark:text-[#9d93a8]");
+	.class("m-0 text-xs leading-relaxed text-[#6f6273] dark:text-[#b9adbd]");
 
 	let document = cloud_shell(
 		&subject,
 		&preheader,
-		"INVITATION",
+		"Invitation",
 		StampTone::Mint,
 		Some(origin),
 		&to,
 		Fragment([
 			Heading(format!("Join {organization}"))
 				.class(
-					"m-0 mb-3 text-2xl font-semibold leading-tight tracking-tight text-[#16111f] \
-					 dark:text-[#f4efe8]",
+					"m-0 mb-3 text-2xl font-normal leading-tight tracking-tight text-[#34283f] \
+					 dark:text-[#f3ebdf]",
 				)
 				.into_node(),
 			Text("")
-				.class("m-0 text-sm leading-relaxed text-[#4d4558] dark:text-[#c9c0d0]")
-				.child(Strong(who).class("text-[#16111f] dark:text-[#f4efe8]"))
+				.class("m-0 text-sm leading-relaxed text-[#584d60] dark:text-[#c3bbb5]")
+				.child(Span(who).class("text-[#34283f] dark:text-[#f3ebdf]"))
 				.child(" invited you to collaborate on ")
-				.child(Strong(organization).class("text-[#16111f] dark:text-[#f4efe8]"))
+				.child(Span(organization).class("text-[#34283f] dark:text-[#f3ebdf]"))
 				.child(format!(" on LeptosKit Cloud as {article} {role}."))
 				.into_node(),
 			details_sheet.into_node(),
@@ -378,46 +382,46 @@ pub fn setup_link_mail(info: &SetupLinkEmail<'_>) -> RenderedMail {
 
 	let details_sheet = Section()
 		.class(
-			"bg-[#fffaf0] dark:bg-[#221b2c] border border-[#e8e0d4] dark:border-[#30283c] \
+			"bg-[#fffaf0] dark:bg-[#241e2b] border border-[#d9cdc1] dark:border-[#463c4d] \
 			 rounded-xl my-6 px-5 py-4",
 		)
-		.style("border-left", "3px solid #14bf9b")
+		.style("border-left", "3px solid #3fb3a4")
 		.child(detail_row(
 			"Organisation",
-			Strong(organization).class("text-[#16111f] dark:text-[#f4efe8]"),
+			Span(organization).class("text-[#34283f] dark:text-[#f3ebdf]"),
 		))
 		.child(detail_divider())
 		.child(detail_row(
 			"Sets up",
-			Span(parts).class("text-[#16111f] dark:text-[#f4efe8]"),
+			Span(parts).class("text-[#34283f] dark:text-[#f3ebdf]"),
 		))
 		.child(detail_divider())
 		.child(detail_row(
 			"Asked by",
-			Span(who).class("text-[#16111f] dark:text-[#f4efe8]"),
+			Span(who).class("text-[#34283f] dark:text-[#f3ebdf]"),
 		))
 		.child(detail_divider())
 		.child(detail_row(
 			"Works for",
 			Span(format!("{days} days"))
-				.class("font-mono text-xs text-[#4d4558] dark:text-[#c9c0d0]"),
+				.class("font-mono text-xs text-[#584d60] dark:text-[#c3bbb5]"),
 		));
 
 	let cta = Section()
 		.class("mb-6")
 		.child(Button("Start setting up", info.link).class(
-			"bg-[#16111f] dark:bg-[#f4efe8] text-[#faf6f0] dark:text-[#16111f] px-6 py-3 \
-			 rounded-lg text-sm font-semibold",
+			"bg-[#ffcc4d] dark:bg-[#f2c14e] text-[#2a2033] dark:text-[#1d1722] border border-solid border-[#34283f] dark:border-[#f3ebdf] px-6 py-3 \
+			 rounded-lg text-sm",
 		));
 
 	let fallback_link = Section()
 		.class(
-			"bg-[#f3ede4] dark:bg-[#251e30] rounded-lg px-4 py-3 mb-5 border border-[#e8e0d4] \
-			 dark:border-[#30283c]",
+			"bg-[#f6e6d8] dark:bg-[#32283a] rounded-lg px-4 py-3 mb-5 border border-[#d9cdc1] \
+			 dark:border-[#463c4d]",
 		)
 		.child(
 			Text("Or open this link in your browser:")
-				.class("m-0 mb-1 text-xs font-medium text-[#6e6578] dark:text-[#9d93a8]"),
+				.class("m-0 mb-1 text-xs text-[#6f6273] dark:text-[#b9adbd]"),
 		)
 		.child(Link(info.link, info.link).class(
 			"font-mono text-xs leading-relaxed text-[#27348b] dark:text-[#a9b4ff] break-all \
@@ -428,27 +432,27 @@ pub fn setup_link_mail(info: &SetupLinkEmail<'_>) -> RenderedMail {
 		"You set up only what the link covers, and you don't join {organization}. If you weren't \
 		 expecting this, you can safely ignore it: nothing changes without you."
 	))
-	.class("m-0 text-xs leading-relaxed text-[#6e6578] dark:text-[#9d93a8]");
+	.class("m-0 text-xs leading-relaxed text-[#6f6273] dark:text-[#b9adbd]");
 
 	let document = cloud_shell(
 		&subject,
 		&preheader,
-		"SETUP",
+		"Setup",
 		StampTone::Mint,
 		Some(origin_of(info.link)),
 		info.recipient.unwrap_or_default(),
 		Fragment([
 			Heading(format!("Set up {organization}"))
 				.class(
-					"m-0 mb-3 text-2xl font-semibold leading-tight tracking-tight text-[#16111f] \
-					 dark:text-[#f4efe8]",
+					"m-0 mb-3 text-2xl font-normal leading-tight tracking-tight text-[#34283f] \
+					 dark:text-[#f3ebdf]",
 				)
 				.into_node(),
 			Text("")
-				.class("m-0 text-sm leading-relaxed text-[#4d4558] dark:text-[#c9c0d0]")
-				.child(Strong(who).class("text-[#16111f] dark:text-[#f4efe8]"))
+				.class("m-0 text-sm leading-relaxed text-[#584d60] dark:text-[#c3bbb5]")
+				.child(Span(who).class("text-[#34283f] dark:text-[#f3ebdf]"))
 				.child(format!(" asked you to set up {parts} for "))
-				.child(Strong(organization).class("text-[#16111f] dark:text-[#f4efe8]"))
+				.child(Span(organization).class("text-[#34283f] dark:text-[#f3ebdf]"))
 				.child(" on LeptosKit Cloud.")
 				.into_node(),
 			details_sheet.into_node(),
@@ -480,51 +484,51 @@ pub fn waitlist_admission_mail(to: String, organization: &str, plan: &str, origi
 
 	let details_sheet = Section()
 		.class(
-			"bg-[#fffaf0] dark:bg-[#221b2c] border border-[#e8e0d4] dark:border-[#30283c] \
+			"bg-[#fffaf0] dark:bg-[#241e2b] border border-[#d9cdc1] dark:border-[#463c4d] \
 			 rounded-xl my-6 px-5 py-4",
 		)
-		.style("border-left", "3px solid #14bf9b")
+		.style("border-left", "3px solid #3fb3a4")
 		.child(detail_row(
-			"Organization",
-			Strong(organization).class("text-[#16111f] dark:text-[#f4efe8]"),
+			"Organisation",
+			Span(organization).class("text-[#34283f] dark:text-[#f3ebdf]"),
 		))
 		.child(detail_divider())
 		.child(detail_row(
 			"Plan",
-			Badge(plan.to_ascii_uppercase())
-				.class("bg-[#e3f6ee] dark:bg-[#11302a] text-[#0a6e59] dark:text-[#5ef2c2]"),
+			badge(plan.to_owned())
+				.class("bg-[#e0ede2] dark:bg-[#293338] text-[#1e7643] dark:text-[#5fd08a] font-normal text-xs uppercase"),
 		));
 
 	let cta = Section()
 		.class("mb-6")
 		.child(Button("Sign in", origin).class(
-			"bg-[#16111f] dark:bg-[#f4efe8] text-[#faf6f0] dark:text-[#16111f] px-6 py-3 \
-			 rounded-lg text-sm font-semibold",
+			"bg-[#ffcc4d] dark:bg-[#f2c14e] text-[#2a2033] dark:text-[#1d1722] border border-solid border-[#34283f] dark:border-[#f3ebdf] px-6 py-3 \
+			 rounded-lg text-sm",
 		));
 
 	let note = Text(
 		"Sign in with this email address, or run lk cloud login in a terminal. You joined the \
 		 waitlist with this address; if you didn't, you can ignore this email.",
 	)
-	.class("m-0 text-xs leading-relaxed text-[#6e6578] dark:text-[#9d93a8]");
+	.class("m-0 text-xs leading-relaxed text-[#6f6273] dark:text-[#b9adbd]");
 
 	let document = cloud_shell(
 		&subject,
 		&preheader,
-		"WELCOME",
+		"Welcome",
 		StampTone::Mint,
 		Some(origin),
 		&to,
 		Fragment([
 			Heading("You're in")
 				.class(
-					"m-0 mb-3 text-2xl font-semibold leading-tight tracking-tight text-[#16111f] \
-					 dark:text-[#f4efe8]",
+					"m-0 mb-3 text-2xl font-normal leading-tight tracking-tight text-[#34283f] \
+					 dark:text-[#f3ebdf]",
 				)
 				.into_node(),
 			Text("You're off the LeptosKit Cloud waitlist. Your account is in, and ")
-				.class("m-0 text-sm leading-relaxed text-[#4d4558] dark:text-[#c9c0d0]")
-				.child(Strong(organization).class("text-[#16111f] dark:text-[#f4efe8]"))
+				.class("m-0 text-sm leading-relaxed text-[#584d60] dark:text-[#c3bbb5]")
+				.child(Span(organization).class("text-[#34283f] dark:text-[#f3ebdf]"))
 				.child(" is ready.")
 				.into_node(),
 			details_sheet.into_node(),
@@ -550,9 +554,9 @@ pub fn render_security_notice(info: &SecurityNoticeEmail<'_>) -> RenderedMail {
 	let text = info.message.to_owned();
 	let is_alert = is_security_alert(info.title);
 	let (stamp_label, stamp_tone) = if is_alert {
-		("SECURITY ALERT", StampTone::Alert)
+		("Security alert", StampTone::Alert)
 	} else {
-		("SECURITY UPDATE", StampTone::Mint)
+		("Security update", StampTone::Mint)
 	};
 
 	let (summary, guidance) = split_security_guidance(info.message);
@@ -562,26 +566,26 @@ pub fn render_security_notice(info: &SecurityNoticeEmail<'_>) -> RenderedMail {
 			(
 				"bg-[#fdecef] dark:bg-[#331822]",
 				"border-[#f5c2cc] dark:border-[#5c2636]",
-				"#e5304f",
+				"#b8233f",
 				"text-[#b8233f] dark:text-[#ff8a9e]",
 			)
 		} else {
 			(
-				"bg-[#f3ede4] dark:bg-[#251e30]",
-				"border-[#e8e0d4] dark:border-[#30283c]",
-				"#6e6578",
-				"text-[#16111f] dark:text-[#f4efe8]",
+				"bg-[#f6e6d8] dark:bg-[#32283a]",
+				"border-[#d9cdc1] dark:border-[#463c4d]",
+				"#6f6273",
+				"text-[#34283f] dark:text-[#f3ebdf]",
 			)
 		};
 		Section()
 			.class(format!("{bg} {border} border rounded-lg px-4 py-3 my-5"))
 			.style("border-left", format!("3px solid {accent}"))
 			.child(Text(heading).class(format!(
-				"m-0 mb-1 text-[11px] font-semibold tracking-[0.08em] {heading_color}"
+				"m-0 mb-1 text-xs uppercase tracking-[0.08em] {heading_color}"
 			)))
 			.child(
 				Text(advice)
-					.class("m-0 text-sm leading-relaxed text-[#4d4558] dark:text-[#c9c0d0]"),
+					.class("m-0 text-sm leading-relaxed text-[#584d60] dark:text-[#c3bbb5]"),
 			)
 	});
 
@@ -595,8 +599,8 @@ pub fn render_security_notice(info: &SecurityNoticeEmail<'_>) -> RenderedMail {
 		Section()
 			.class(cta_padding)
 			.child(Button("Review account security", &account_url).class(
-				"bg-[#16111f] dark:bg-[#f4efe8] text-[#faf6f0] dark:text-[#16111f] px-5 py-3 \
-				 rounded-lg text-sm font-semibold",
+				"bg-[#ffcc4d] dark:bg-[#f2c14e] text-[#2a2033] dark:text-[#1d1722] border border-solid border-[#34283f] dark:border-[#f3ebdf] px-5 py-3 \
+				 rounded-lg text-sm",
 			))
 	});
 
@@ -610,12 +614,12 @@ pub fn render_security_notice(info: &SecurityNoticeEmail<'_>) -> RenderedMail {
 		Fragment([
 			Heading(info.title)
 				.class(
-					"m-0 mb-3 text-2xl font-semibold leading-tight tracking-tight text-[#16111f] \
-					 dark:text-[#f4efe8]",
+					"m-0 mb-3 text-2xl font-normal leading-tight tracking-tight text-[#34283f] \
+					 dark:text-[#f3ebdf]",
 				)
 				.into_node(),
 			Text(summary)
-				.class("m-0 text-sm leading-relaxed break-words text-[#4d4558] dark:text-[#c9c0d0]")
+				.class("m-0 text-sm leading-relaxed break-words text-[#584d60] dark:text-[#c3bbb5]")
 				.into_node(),
 			guidance_box.into_node(),
 			account_cta.into_node(),
@@ -644,9 +648,9 @@ pub enum EnvironmentVariableChangeKind {
 impl EnvironmentVariableChangeKind {
 	const fn badge_label(self) -> &'static str {
 		match self {
-			Self::Added => "ADDED",
-			Self::Changed => "CHANGED",
-			Self::Removed => "REMOVED",
+			Self::Added => "Added",
+			Self::Changed => "Changed",
+			Self::Removed => "Removed",
 		}
 	}
 
@@ -742,23 +746,23 @@ pub fn environment_variables_changed_mail(info: &EnvironmentVariablesChangedEmai
 
 	let meta_sheet = Section()
 		.class(
-			"bg-[#fffaf0] dark:bg-[#221b2c] border border-[#e8e0d4] dark:border-[#30283c] \
+			"bg-[#fffaf0] dark:bg-[#241e2b] border border-[#d9cdc1] dark:border-[#463c4d] \
 			 rounded-xl mt-6 mb-5 px-5 py-4",
 		)
-		.style("border-left", "3px solid #e5304f")
+		.style("border-left", "3px solid #b8233f")
 		.child(detail_row(
 			"Deployment",
-			Span(origin_display).class("font-mono text-xs text-[#16111f] dark:text-[#f4efe8]"),
+			Span(origin_display).class("font-mono text-xs text-[#34283f] dark:text-[#f3ebdf]"),
 		))
 		.child(detail_divider())
 		.child(detail_row(
 			"Detected at",
-			Span(&detected).class("font-mono text-xs text-[#4d4558] dark:text-[#c9c0d0]"),
+			Span(&detected).class("font-mono text-xs text-[#584d60] dark:text-[#c3bbb5]"),
 		))
 		.child(detail_divider())
 		.child(detail_row(
 			"Changes",
-			Strong(&summary_counts).class("text-[#16111f] dark:text-[#f4efe8]"),
+			Span(&summary_counts).class("text-[#34283f] dark:text-[#f3ebdf]"),
 		));
 
 	let vars_sheet = render_env_changes_sheet(info.changes);
@@ -766,13 +770,13 @@ pub fn environment_variables_changed_mail(info: &EnvironmentVariablesChangedEmai
 	let key_rotation_note = info.key_rotated_without_previous_key.then(|| {
 		Section()
 			.class(
-				"bg-[#f3ede4] dark:bg-[#251e30] border border-[#e8e0d4] dark:border-[#30283c] \
+				"bg-[#f6e6d8] dark:bg-[#32283a] border border-[#d9cdc1] dark:border-[#463c4d] \
 				 rounded-lg px-4 py-3 mb-5",
 			)
-			.style("border-left", "3px solid #ff7a45")
-			.child(Text("VAULT KEY RETIRED").class(
-				"m-0 mb-1 text-[11px] font-semibold tracking-[0.08em] text-[#9a4d06] \
-				 dark:text-[#ffb76b]",
+			.style("border-left", "3px solid #955800")
+			.child(Text("Vault key retired").class(
+				"m-0 mb-1 text-xs uppercase tracking-[0.08em] text-[#955800] \
+				 dark:text-[#e3b341]",
 			))
 			.child(
 				Text(
@@ -780,7 +784,7 @@ pub fn environment_variables_changed_mail(info: &EnvironmentVariablesChangedEmai
 					 longer present in the active key ring, so other variable values could not be \
 					 re-verified against the prior snapshot.",
 				)
-				.class("m-0 text-xs leading-relaxed text-[#4d4558] dark:text-[#c9c0d0]"),
+				.class("m-0 text-xs leading-relaxed text-[#584d60] dark:text-[#c3bbb5]"),
 			)
 	});
 
@@ -789,9 +793,9 @@ pub fn environment_variables_changed_mail(info: &EnvironmentVariablesChangedEmai
 			"bg-[#fdecef] dark:bg-[#331822] border border-[#f5c2cc] dark:border-[#5c2636] \
 			 rounded-lg px-4 py-3 my-5",
 		)
-		.style("border-left", "3px solid #e5304f")
+		.style("border-left", "3px solid #b8233f")
 		.child(Text("WASN'T EXPECTING THIS CHANGE?").class(
-			"m-0 mb-1 text-[11px] font-semibold tracking-[0.08em] text-[#b8233f] \
+			"m-0 mb-1 text-xs uppercase tracking-[0.08em] text-[#b8233f] \
 			 dark:text-[#ff8a9e]",
 		))
 		.child(
@@ -801,34 +805,34 @@ pub fn environment_variables_changed_mail(info: &EnvironmentVariablesChangedEmai
 				 1Password or CI audit logs immediately, verify the active configuration, and \
 				 rotate any affected credentials.",
 			)
-			.class("m-0 text-sm leading-relaxed text-[#4d4558] dark:text-[#c9c0d0]"),
+			.class("m-0 text-sm leading-relaxed text-[#584d60] dark:text-[#c3bbb5]"),
 		);
 
 	let console_cta =
 		Section()
 			.class("pt-1 pb-2")
 			.child(Button("Open cloud console", info.origin).class(
-				"bg-[#16111f] dark:bg-[#f4efe8] text-[#faf6f0] dark:text-[#16111f] px-5 py-3 \
-				 rounded-lg text-sm font-semibold",
+				"bg-[#ffcc4d] dark:bg-[#f2c14e] text-[#2a2033] dark:text-[#1d1722] border border-solid border-[#34283f] dark:border-[#f3ebdf] px-5 py-3 \
+				 rounded-lg text-sm",
 			));
 
 	let privacy_note = Text(
 		"Variable values are never included in this email or stored in the control-plane database.",
 	)
-	.class("m-0 pt-3 text-xs leading-relaxed text-[#6e6578] dark:text-[#9d93a8]");
+	.class("m-0 pt-3 text-xs leading-relaxed text-[#6f6273] dark:text-[#b9adbd]");
 
 	let document = cloud_shell(
 		&subject,
 		&preheader,
-		"CONFIG ALERT",
+		"Config alert",
 		StampTone::Alert,
 		Some(info.origin),
 		info.to,
 		Fragment([
 			Heading(heading)
 				.class(
-					"m-0 mb-3 text-2xl font-semibold leading-tight tracking-tight text-[#16111f] \
-					 dark:text-[#f4efe8]",
+					"m-0 mb-3 text-2xl font-normal leading-tight tracking-tight text-[#34283f] \
+					 dark:text-[#f3ebdf]",
 				)
 				.into_node(),
 			Text(
@@ -836,7 +840,7 @@ pub fn environment_variables_changed_mail(info: &EnvironmentVariablesChangedEmai
 				 variables on startup. All cloud administrators are notified whenever deployment \
 				 environment variables change.",
 			)
-			.class("m-0 text-sm leading-relaxed text-[#4d4558] dark:text-[#c9c0d0]")
+			.class("m-0 text-sm leading-relaxed text-[#584d60] dark:text-[#c3bbb5]")
 			.into_node(),
 			meta_sheet.into_node(),
 			vars_sheet.into_node(),
@@ -903,12 +907,12 @@ fn format_env_changes_plain_text(
 fn render_env_changes_sheet(changes: &[EnvironmentVariableChange]) -> Element {
 	let mut vars_sheet = Section()
 		.class(
-			"bg-[#fffaf0] dark:bg-[#221b2c] border border-[#e8e0d4] dark:border-[#30283c] \
+			"bg-[#fffaf0] dark:bg-[#241e2b] border border-[#d9cdc1] dark:border-[#463c4d] \
 			 rounded-xl mb-5 px-5 py-4",
 		)
-		.child(Text("AFFECTED ENVIRONMENT VARIABLES").class(
-			"m-0 mb-3 text-[11px] font-semibold tracking-[0.08em] text-[#6e6578] \
-			 dark:text-[#9d93a8]",
+		.child(Text("Affected environment variables").class(
+			"m-0 mb-3 text-xs uppercase tracking-[0.08em] text-[#6f6273] \
+			 dark:text-[#b9adbd]",
 		));
 
 	for (index, change) in changes.iter().enumerate() {
@@ -917,11 +921,11 @@ fn render_env_changes_sheet(changes: &[EnvironmentVariableChange]) -> Element {
 		}
 		let badge_classes = match change.kind {
 			EnvironmentVariableChangeKind::Added => {
-				"bg-[#e3f6ee] dark:bg-[#11302a] text-[#0a6e59] dark:text-[#5ef2c2] border \
-				 border-[#bfead8] dark:border-[#1c4b41]"
+				"bg-[#e0ede2] dark:bg-[#293338] text-[#1e7643] dark:text-[#5fd08a] border \
+				 border-[#c3dcc8] dark:border-[#463c4d]"
 			}
 			EnvironmentVariableChangeKind::Changed => {
-				"bg-[#fff3e0] dark:bg-[#332614] text-[#9a4d06] dark:text-[#ffb76b] border \
+				"bg-[#fff3e0] dark:bg-[#332614] text-[#955800] dark:text-[#e3b341] border \
 				 border-[#f5d5a8] dark:border-[#5c431f]"
 			}
 			EnvironmentVariableChangeKind::Removed => {
@@ -939,8 +943,8 @@ fn render_env_changes_sheet(changes: &[EnvironmentVariableChange]) -> Element {
 						.valign("middle")
 						.class("pr-2 max-sm:pr-0 max-sm:pb-1")
 						.child(Span(&change.name).class(
-							"font-mono text-xs font-semibold break-all text-[#16111f] \
-							 dark:text-[#f4efe8]",
+							"font-mono text-xs break-all text-[#34283f] \
+							 dark:text-[#f3ebdf]",
 						)),
 				)
 				.child(
@@ -950,7 +954,9 @@ fn render_env_changes_sheet(changes: &[EnvironmentVariableChange]) -> Element {
 						.valign("middle")
 						.align("right")
 						.class("max-sm:text-left")
-						.child(Badge(change.kind.badge_label()).class(badge_classes)),
+						.child(
+							badge(change.kind.badge_label()).class(format!("{badge_classes} font-normal text-xs uppercase")),
+						),
 				),
 		);
 	}
@@ -1000,12 +1006,12 @@ fn cloud_shell(
 
 	let stamp_classes = match tone {
 		StampTone::Neutral => {
-			"bg-[#f3ede4] dark:bg-[#251e30] text-[#4d4558] dark:text-[#c9c0d0] border \
-			 border-[#e8e0d4] dark:border-[#30283c]"
+			"bg-[#f6e6d8] dark:bg-[#32283a] text-[#584d60] dark:text-[#c3bbb5] border \
+			 border-[#d9cdc1] dark:border-[#463c4d]"
 		}
 		StampTone::Mint => {
-			"bg-[#e3f6ee] dark:bg-[#11302a] text-[#0a6e59] dark:text-[#5ef2c2] border \
-			 border-[#bfead8] dark:border-[#1c4b41]"
+			"bg-[#e0ede2] dark:bg-[#293338] text-[#1e7643] dark:text-[#5fd08a] border \
+			 border-[#c3dcc8] dark:border-[#463c4d]"
 		}
 		StampTone::Alert => {
 			"bg-[#fdecef] dark:bg-[#331822] text-[#b8233f] dark:text-[#ff8a9e] border \
@@ -1013,8 +1019,8 @@ fn cloud_shell(
 		}
 	};
 
-	// Three-segment brand accent bar across the top edge of the card (ember ->
-	// ember-warm -> mint).
+	// Three-segment accent bar across the top edge of the card: coral, sun,
+	// mint, the shared palette's warm-to-cool run.
 	let accent_bar = Row()
 		.skip_in_text()
 		.child(
@@ -1023,7 +1029,7 @@ fn cloud_shell(
 				.style("height", "4px")
 				.style("line-height", "4px")
 				.style("font-size", "1px")
-				.style("background-color", "#e5304f")
+				.style("background-color", "#e2674d")
 				.child("\u{00A0}"),
 		)
 		.child(
@@ -1032,7 +1038,7 @@ fn cloud_shell(
 				.style("height", "4px")
 				.style("line-height", "4px")
 				.style("font-size", "1px")
-				.style("background-color", "#ff7a45")
+				.style("background-color", "#ffcc4d")
 				.child("\u{00A0}"),
 		)
 		.child(
@@ -1041,7 +1047,7 @@ fn cloud_shell(
 				.style("height", "4px")
 				.style("line-height", "4px")
 				.style("font-size", "1px")
-				.style("background-color", "#14bf9b")
+				.style("background-color", "#3fb3a4")
 				.child("\u{00A0}"),
 		);
 
@@ -1062,8 +1068,8 @@ fn cloud_shell(
 						Column()
 							.valign("middle")
 							.child(Span("LeptosKit Cloud").class(
-								"text-base font-semibold tracking-tight text-[#16111f] \
-								 dark:text-[#f4efe8]",
+								"text-base font-normal tracking-tight text-[#34283f] \
+								 dark:text-[#f3ebdf]",
 							)),
 					),
 			),
@@ -1072,26 +1078,26 @@ fn cloud_shell(
 			Column()
 				.valign("middle")
 				.align("right")
-				.child(Badge(stamp).class(stamp_classes)),
+				.child(badge(stamp).class(format!("{stamp_classes} font-normal text-xs uppercase"))),
 		);
 
 	let footer = Section()
 		.class("pt-6 px-2 text-center")
 		.child(
 			Text("")
-				.class("m-0 mb-1 text-xs leading-relaxed text-[#6e6578] dark:text-[#9d93a8]")
+				.class("m-0 mb-1 text-xs leading-relaxed text-[#6f6273] dark:text-[#b9adbd]")
 				.child("Sent to ")
-				.child(Span(recipient).class("text-[#4d4558] dark:text-[#c9c0d0]"))
+				.child(Span(recipient).class("text-[#584d60] dark:text-[#c3bbb5]"))
 				.child(" by ")
 				.child(
 					Link("LeptosKit Cloud", origin_href)
-						.class("text-[#4d4558] dark:text-[#c9c0d0] underline"),
+						.class("text-[#584d60] dark:text-[#c3bbb5] underline"),
 				)
 				.child("."),
 		)
 		.child(
 			Text(origin_display)
-				.class("m-0 font-mono text-[11px] text-[#6e6578] dark:text-[#9d93a8]"),
+				.class("m-0 font-mono text-xs text-[#6f6273] dark:text-[#b9adbd]"),
 		);
 
 	Html()
@@ -1100,7 +1106,7 @@ fn cloud_shell(
 		.child(
 			Body()
 				.class(
-					"bg-[#faf6f0] dark:bg-[#16111f] font-sans text-[#16111f] dark:text-[#f4efe8] \
+					"bg-[#fdf3e4] dark:bg-[#1b1720] font-sans text-[#34283f] dark:text-[#f3ebdf] \
 					 py-10 px-4 max-sm:py-6 max-sm:px-3 antialiased",
 				)
 				.child(
@@ -1109,8 +1115,8 @@ fn cloud_shell(
 						.child(
 							Section()
 								.class(
-									"bg-[#fffdf8] dark:bg-[#1d1726] border border-[#e8e0d4] \
-									 dark:border-[#30283c] rounded-2xl overflow-hidden",
+									"bg-[#fffaf0] dark:bg-[#241e2b] border border-[#d9cdc1] \
+									 dark:border-[#463c4d] rounded-2xl overflow-hidden",
 								)
 								.child(accent_bar)
 								.child(
@@ -1118,7 +1124,7 @@ fn cloud_shell(
 										.class("px-8 pt-7 pb-8 max-sm:px-5 max-sm:pt-6 max-sm:pb-6")
 										.child(header)
 										.child(Hr().class(
-											"mt-0 mb-6 border-[#efe4d4] dark:border-[#2c2437]",
+											"mt-0 mb-6 border-[#d9cdc1] dark:border-[#463c4d]",
 										))
 										.child(content),
 								),
@@ -1182,17 +1188,25 @@ fn brand_mark() -> Element {
 		)
 }
 
+/// A pill label, at the shared 12px least for labels and the reading
+/// weight: hierarchy is size and ink, never bold.
+fn badge(label: impl Into<String>) -> Element {
+	Badge(label)
+		.style("font-weight", "400")
+		.style("font-size", "12px")
+}
+
 fn meta_tile(label: &str, value: &str) -> Element {
 	Section()
 		.class(
-			"bg-[#f3ede4] dark:bg-[#251e30] border border-[#e8e0d4] dark:border-[#30283c] \
+			"bg-[#f6e6d8] dark:bg-[#32283a] border border-[#d9cdc1] dark:border-[#463c4d] \
 			 rounded-lg px-4 py-3",
 		)
 		.child(Text(label).class(
-			"m-0 mb-1 text-[11px] font-semibold tracking-[0.08em] text-[#6e6578] \
-			 dark:text-[#9d93a8]",
+			"m-0 mb-1 text-xs uppercase tracking-[0.08em] text-[#6f6273] \
+			 dark:text-[#b9adbd]",
 		))
-		.child(Text(value).class("m-0 text-sm font-semibold text-[#16111f] dark:text-[#f4efe8]"))
+		.child(Text(value).class("m-0 text-sm text-[#34283f] dark:text-[#f3ebdf]"))
 }
 
 fn detail_row(label: &str, value: impl IntoNode) -> Element {
@@ -1203,7 +1217,7 @@ fn detail_row(label: &str, value: impl IntoNode) -> Element {
 				.stack_on_mobile()
 				.width("36%")
 				.valign("middle")
-				.class("text-xs font-medium text-[#6e6578] dark:text-[#9d93a8] max-sm:pb-1")
+				.class("text-xs text-[#6f6273] dark:text-[#b9adbd] max-sm:pb-1")
 				.child(label),
 		)
 		.child(
@@ -1218,7 +1232,7 @@ fn detail_row(label: &str, value: impl IntoNode) -> Element {
 }
 
 fn detail_divider() -> Element {
-	Hr().class("my-1 border-[#efe4d4] dark:border-[#2c2437]")
+	Hr().class("my-1 border-[#d9cdc1] dark:border-[#463c4d]")
 }
 
 fn format_code_display(code: &str) -> String {
@@ -1246,13 +1260,13 @@ fn split_security_guidance(message: &str) -> (&str, Option<(&'static str, &str)>
 		if let Some(pos) = message.find(marker) {
 			let main = message[..pos].trim();
 			let advice = message[pos..].trim();
-			return (main, Some(("DIDN'T RECOGNIZE THIS?", advice)));
+			return (main, Some(("Didn't recognise this?", advice)));
 		}
 	}
 	if let Some(pos) = message.find(" That needed access") {
 		let main = message[..pos].trim();
 		let advice = message[pos..].trim();
-		return (main, Some(("RECOMMENDED ACTION", advice)));
+		return (main, Some(("Recommended action", advice)));
 	}
 	(message, None)
 }
@@ -1280,7 +1294,7 @@ mod tests {
 		assert!(html.starts_with("<!DOCTYPE html"));
 		assert!(html.contains("842 917"));
 		assert!(html.contains("LeptosKit Cloud"));
-		assert!(html.contains("#faf6f0"));
+		assert!(html.contains("#fdf3e4"));
 		assert!(html.contains("@media (prefers-color-scheme: dark)"));
 	}
 
@@ -1321,7 +1335,7 @@ mod tests {
 		));
 		let html = mail.html.expect("HTML version");
 		assert!(html.contains("https://cloud.leptoskit.dev/organizations/join?invitation=abc123"));
-		assert!(html.contains("VIEWER"));
+		assert!(html.contains("viewer"));
 		assert_eq!(
 			origin_of("https://cloud.leptoskit.dev/organizations/join?invitation=abc123"),
 			"https://cloud.leptoskit.dev"
@@ -1352,7 +1366,7 @@ mod tests {
 		assert!(
 			html.contains("https://cloud.leptoskit.dev/organizations/setup?setup=lksetup_abc123")
 		);
-		assert!(html.contains("SETUP"));
+		assert!(html.contains("Setup"));
 		assert!(html.contains("7 days"));
 		assert!(html.contains("it@acme.example"));
 	}
@@ -1381,7 +1395,7 @@ mod tests {
 		assert!(html.contains("Accept invitation"));
 		assert!(html.contains("https://cloud.leptoskit.dev/organizations/join?invitation=abc123"));
 		assert!(html.contains("Acme Corp"));
-		assert!(html.contains("DEVELOPER"));
+		assert!(html.contains("developer"));
 	}
 
 	#[test]
@@ -1396,8 +1410,8 @@ mod tests {
 		assert!(mail.text.contains("dave is ready on the pro plan"));
 		assert!(mail.text.contains("https://cloud.leptoskit.dev"));
 		let html = mail.html.expect("HTML version");
-		assert!(html.contains("WELCOME"));
-		assert!(html.contains("PRO"));
+		assert!(html.contains("Welcome"));
+		assert!(html.contains("pro"));
 		assert!(html.contains("dave@example.com"));
 	}
 
@@ -1412,7 +1426,7 @@ mod tests {
 			          in, remove it, and sign out everywhere.",
 		});
 		let update_html = update.html.expect("HTML");
-		assert!(update_html.contains("SECURITY UPDATE"));
+		assert!(update_html.contains("Security update"));
 		assert!(update_html.contains("https://cloud.leptoskit.dev/account"));
 
 		let alert = render_security_notice(&SecurityNoticeEmail {
@@ -1423,10 +1437,10 @@ mod tests {
 			message: "Someone entered too many wrong codes. If it wasn't you, review your account.",
 		});
 		let alert_html = alert.html.expect("HTML");
-		assert!(alert_html.contains("SECURITY ALERT"));
+		assert!(alert_html.contains("Security alert"));
 		assert!(
-			alert_html.contains("DIDN&#x27;T RECOGNIZE THIS?")
-				|| alert_html.contains("DIDN'T RECOGNIZE THIS?")
+			alert_html.contains("Didn&#x27;t recognise this?")
+				|| alert_html.contains("Didn't recognise this?")
 		);
 	}
 
@@ -1611,9 +1625,9 @@ mod tests {
 		assert!(single.text.contains("WARNING"));
 		let html = single.html.expect("HTML version");
 		assert!(html.starts_with("<!DOCTYPE html"));
-		assert!(html.contains("CONFIG ALERT"));
+		assert!(html.contains("Config alert"));
 		assert!(html.contains("LEPTOSKIT_CLOUD_MAIL_FROM"));
-		assert!(html.contains("CHANGED"));
+		assert!(html.contains("Changed"));
 		assert!(
 			html.contains("WASN&#x27;T EXPECTING THIS CHANGE?")
 				|| html.contains("WASN'T EXPECTING THIS CHANGE?")
@@ -1642,8 +1656,8 @@ mod tests {
 		);
 		assert!(rotated.text.contains("previous vault key"));
 		let rotated_html = rotated.html.expect("HTML version");
-		assert!(rotated_html.contains("VAULT KEY RETIRED"));
+		assert!(rotated_html.contains("Vault key retired"));
 		assert!(rotated_html.contains("HTTPS_PROXY"));
-		assert!(rotated_html.contains("ADDED"));
+		assert!(rotated_html.contains("Added"));
 	}
 }

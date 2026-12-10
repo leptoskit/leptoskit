@@ -100,8 +100,9 @@ pub enum Said {
 /// refused `create_project` both say it: deleting one, which only some
 /// roles may do, or another plan, which the cloud sells (`sells`) or its
 /// operators grant (an `operator` grants it). `name` and `slug` are the
-/// organisation's. "delete a project Acme no longer needs (…), or move it
-/// to a plan that allows more in Billing".
+/// organisation's, named in each step so no "it" reads as the project.
+/// "delete a project Acme no longer needs (…), or move Acme to a plan that
+/// allows more in Billing".
 #[must_use]
 pub fn project_room(
 	name: &str,
@@ -133,18 +134,18 @@ pub fn project_room(
 			format!("grant {name} a plan that allows more in Operator")
 		}
 		(false, true, _, Said::CommandLine) => format!(
-			"grant it a plan that allows more (`lk cloud operator plan grant {slug} --plan \
+			"grant {name} a plan that allows more (`lk cloud operator plan grant {slug} --plan \
 			 <plan>`)"
 		),
 		(false, false, _, _) => {
-			"ask this cloud's operators to grant it a plan that allows more".to_owned()
+			format!("ask this cloud's operators to grant {name} a plan that allows more")
 		}
-		(true, _, true, Said::Console) => "move it to a plan that allows more in Billing".to_owned(),
+		(true, _, true, Said::Console) => format!("move {name} to a plan that allows more in Billing"),
 		(true, _, true, Said::CommandLine) => {
-			"move it to a plan that allows more in the console's Billing".to_owned()
+			format!("move {name} to a plan that allows more in the console's Billing")
 		}
 		(true, _, false, _) => format!(
-			"ask one of its {} to move it to a plan that allows more",
+			"ask one of its {} to move {name} to a plan that allows more",
 			either(Permission::ManageBilling)
 		),
 	};

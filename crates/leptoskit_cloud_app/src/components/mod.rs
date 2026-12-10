@@ -822,9 +822,12 @@ pub(crate) fn figured(text: &str, words: &'static str, figure: &'static str) -> 
 			let word = Text(word.to_owned()).class(if is_figure { figure } else { words });
 			let after = (!after.is_empty()).then(|| Text(after.to_owned()).class(words));
 			// The last two words go together, so the last line is never
-			// one word alone.
+			// one word alone; a last run already held together by no-break
+			// spaces ("Enter the newest code.") is more than one word, so it
+			// stands on its own.
+			let held = all.last().is_some_and(|last| last.contains('\u{a0}'));
 			let space = (index + 1 < count).then(|| {
-				Text(if index + 2 == count { "\u{a0}" } else { " " }).class(words)
+				Text(if index + 2 == count && !held { "\u{a0}" } else { " " }).class(words)
 			});
 			std::iter::once(word).chain(after).chain(space)
 		}))
@@ -889,16 +892,16 @@ pub(crate) fn plan_terms(terms: &crate::data::PlanTerms) -> Element {
 pub(crate) fn plan_terms_and(terms: &crate::data::PlanTerms, more: Vec<Element>) -> Element {
 	// The way past a free plan is a paid one only where the cloud sells
 	// one.
-	let no_charge = match terms.sells {
-		Some(true) => crate::data::NO_CHARGE,
-		Some(false) if terms.operator => crate::data::NO_CHARGE_GRANTED_BY_YOU,
-		Some(false) => crate::data::NO_CHARGE_GRANTED,
-		None => crate::data::NO_CHARGE_PLAIN,
+	let no_charge = match (terms.sells, &terms.operator) {
+		(Some(true), _) => crate::data::NO_CHARGE.to_owned(),
+		(Some(false), Some(organization)) => crate::data::no_charge_granted_by_you(organization),
+		(Some(false), None) => crate::data::NO_CHARGE_GRANTED.to_owned(),
+		(None, _) => crate::data::NO_CHARGE_PLAIN.to_owned(),
 	};
 	let after = match (terms.included.is_some(), terms.unpaid) {
 		(true, true) => Some(format!("{} {no_charge}", crate::data::USED_UP)),
 		(true, false) => Some(crate::data::USED_UP.to_owned()),
-		(false, true) => Some(no_charge.to_owned()),
+		(false, true) => Some(no_charge),
 		(false, false) => None,
 	};
 

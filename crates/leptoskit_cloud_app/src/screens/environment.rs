@@ -740,6 +740,13 @@ fn in_the_terminal(
 				"See its deployments, the newest first",
 				vec![here("lk cloud deployments")],
 			));
+		} else {
+			// Nothing to read yet but whether it has shipped: the command
+			// that says so, and says what runs once it has.
+			rows.push(TerminalRow::new(
+				"See whether it has shipped, and what's running once it has",
+				vec![here("lk cloud status")],
+			));
 		}
 		rows.push(TerminalRow {
 			// Who, from the rule the server refuses by.
@@ -767,7 +774,8 @@ fn in_the_terminal(
 		if reads_only && shipped {
 			"These work from any folder, and read what it's doing."
 		} else if reads_only {
-			"Once it ships, these commands read what it's doing."
+			"This works from any folder. Once it ships, the commands that read its logs and \
+			 deployments are here too."
 		} else if capped {
 			"These work from any folder. Variables, secrets and domains take effect at the next \
 			 deployment, once it can ship again."

@@ -385,7 +385,9 @@ pub(super) fn deployments_text(
 				.next()
 				.map(|first| first.to_uppercase().chain(letters).collect())
 				.unwrap_or_default();
-			return format!("No deployments yet. {who} ship the first.");
+			return scoped(&format!(
+				"No deployments yet. {who} ship the first: `lk cloud org members` lists them."
+			));
 		}
 		return scoped("No deployments yet. `lk cloud deploy`, in the app's folder, ships the first.");
 	}

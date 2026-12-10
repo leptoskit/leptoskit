@@ -994,8 +994,8 @@ pub(crate) async fn stopped_at_cap(
 		),
 	};
 	Ok(rpc::Error::conflict(format!(
-		"spend_cap_reached: {reached}; {WHO_SEES_USAGE}{raise}. This environment stays stopped \
-		 {until}"
+		"spend_cap_reached: {reached}; {WHO_SEES_USAGE}{raise}. Nothing new ships, and every \
+		 environment of `{slug}` stays stopped {until}. Their data, domains and secrets are kept"
 	)))
 }
 
@@ -1061,7 +1061,7 @@ pub(crate) fn stopped_over_limits(
 		return rpc::Error::conflict(format!(
 			"plan_limit_exceeded: `{name}` stopped for asking more than the {plan} plan of \
 			 `{slug}` allowed, and every process fits now: `lk cloud env wake {name}` starts \
-			 it again"
+			 it again. Its data, domains and secrets are kept"
 		));
 	}
 	let change = match over.as_slice() {
@@ -1078,7 +1078,8 @@ pub(crate) fn stopped_over_limits(
 	};
 	rpc::Error::conflict(format!(
 		"plan_limit_exceeded: `{name}` asks for more than the {plan} plan of `{slug}` allows: \
-		 {change}. It starts again once every process fits, {}",
+		 {change}. It starts again once every process fits, {}. Its data, domains and secrets \
+		 are kept",
 		if sells {
 			format!("or once `{slug}` moves to a plan that allows this one")
 		} else {
@@ -1112,20 +1113,26 @@ pub(crate) fn stopped_over_limits_for(
 		return rpc::Error::conflict(format!(
 			"plan_limit_exceeded: `{name}` stopped for asking more than the {plan} plan of \
 			 `{slug}` allowed, and every process fits now: it starts again once one of the {} of \
-			 `{slug}` wakes it",
+			 `{slug}` wakes it (`lk cloud org members {slug}` lists them). Its data, domains and \
+			 secrets are kept",
 			either(Permission::Deploy)
 		));
 	}
+	// Someone who may change the plan is told that's their step, and
+	// where, as the console's card links them to Billing.
+	let move_it = if !sells {
+		format!("or once this cloud's operators grant `{slug}` a plan that allows this one")
+	} else if role.allows(Permission::ManageBilling) {
+		format!("or once you move `{slug}` to a plan that allows this one in the console's Billing")
+	} else {
+		format!("or once `{slug}` moves to a plan that allows this one")
+	};
 	rpc::Error::conflict(format!(
 		"plan_limit_exceeded: `{name}` asks for more than the {plan} plan of `{slug}` allows. It \
 		 starts again once one of the {} of `{slug}` changes its scale to one the {plan} plan \
-		 allows, {}",
+		 allows (`lk cloud org members {slug}` lists them), {move_it}. Its data, domains and \
+		 secrets are kept",
 		either(Permission::ManageEnvironments),
-		if sells {
-			format!("or once `{slug}` moves to a plan that allows this one")
-		} else {
-			format!("or once this cloud's operators grant `{slug}` a plan that allows this one")
-		}
 	))
 }
 

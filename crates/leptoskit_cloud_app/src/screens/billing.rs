@@ -270,7 +270,10 @@ pub fn view(console: &Console, page: &BillingPage) -> Element {
 				&organization.plan,
 				None,
 			)
-			.for_operator(matches!(console.me(), Load::Ready(me) if me.operator));
+			.for_operator(
+				matches!(console.me(), Load::Ready(me) if me.operator),
+				&organization.name,
+			);
 			vec![
 				View()
 					.class("flex-col gap-1")

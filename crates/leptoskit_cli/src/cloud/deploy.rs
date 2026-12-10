@@ -304,13 +304,15 @@ pub(super) fn launch(
 						printable(&organization)
 					)
 				};
-				bail!(
+				// The person's own "no" isn't a failure: said plainly.
+				return Err(crate::ui::Declined(format!(
 					"Launch cancelled: nothing shipped. The project `{project}` was made and linked \
 					 in `leptoskit.toml`, and counts toward the plan's projects.\nShip it later, in \
 					 this folder: `lk cloud deploy{flags}`{delete}"
-				);
+				))
+				.into());
 			}
-			bail!("Launch cancelled: nothing shipped.");
+			return Err(crate::ui::Declined("Launch cancelled: nothing shipped.".to_owned()).into());
 		}
 	}
 
@@ -886,17 +888,22 @@ pub(super) fn status_text(result: &Value, scope: &str, environment: &str, offers
 			 ships it."
 				.to_owned()
 		} else {
-			format!("Not running yet: nothing has shipped to it. {deployers} ship it.")
+			format!(
+				"Not running yet: nothing has shipped to it. {deployers} ship it: `lk cloud org \
+				 members` lists them."
+			)
 		}
 	} else if let Some(reason) = status.suspended {
 		match reason {
 			SuspendReason::IdleHibernation if offers.deploy => format!(
 				"Hibernating: it went unused for a long time, so the cloud hibernated it. A visit \
-				 won't wake it; `lk cloud env wake {name}` does."
+				 won't wake it; `lk cloud env wake {name}` does. Its data, domains and secrets are \
+				 kept."
 			),
 			SuspendReason::IdleHibernation => format!(
 				"Hibernating: it went unused for a long time, so the cloud hibernated it. A visit \
-				 won't wake it. {deployers} wake it."
+				 won't wake it. {deployers} wake it: `lk cloud org members` lists them. Its data, \
+				 domains and secrets are kept."
 			),
 			SuspendReason::PlanLimitExceeded => "Stopped: over the plan's limits.".to_owned(),
 			// The console's title (`stop_reason`): the plan by name.

@@ -82,6 +82,9 @@ pub struct Full {
 	/// On a cloud that takes no payment, an operator grants the plan:
 	/// Operator's grant form is the way on.
 	pub grants: bool,
+	/// For someone who can take none of those steps, where to see who can:
+	/// the organisation's members and their roles.
+	pub members: Option<String>,
 }
 
 /// [`Full`] for `organization`, once its plan and projects have loaded:
@@ -110,16 +113,23 @@ fn full(console: &Console, organization: &OrganizationSummary) -> Option<Full> {
 		leptoskit_cloud::billing::Said::Console,
 	);
 	let has = leptoskit_cloud::billing::projects_at_limit(&organization.name, count, limit, &plan.name);
+	let projects = role
+		.allows(Permission::DeleteProject)
+		.then(|| (format!("Projects in {} →", organization.name), format!("/{}", organization.slug)));
+	let billing = (sells && role.allows(Permission::ManageBilling))
+		.then(|| format!("/{}/settings/billing", organization.slug));
+	let grants = !sells && operator;
+	// Asked to ask someone, the person is shown where to see who.
+	let members = (projects.is_none() && billing.is_none() && !grants)
+		.then(|| format!("/{}/settings/organization", organization.slug));
 	Some(Full {
 		said: format!("{has}, so a new one would be refused."),
 		way: format!("To make room, {way}."),
 		refused: format!("The project wasn't created: {has}."),
-		projects: role
-			.allows(Permission::DeleteProject)
-			.then(|| (format!("Projects in {} →", organization.name), format!("/{}", organization.slug))),
-		billing: (sells && role.allows(Permission::ManageBilling))
-			.then(|| format!("/{}/settings/billing", organization.slug)),
-		grants: !sells && operator,
+		projects,
+		billing,
+		grants,
+		members,
 	})
 }
 
@@ -380,7 +390,10 @@ pub fn view(console: &Console, navigation: &Navigation, page: &NewProjectPage) -
 								.on(NativeEventSlot::Blur, {
 									let landed = console.new_project.landed;
 									move |_| {
-										landed.set(false);
+										// Not when the window loses focus: focus comes back here.
+										if crate::focus::page_has_focus() {
+											landed.set(false);
+										}
 										EventOutcome::Unhandled
 									}
 								})
@@ -421,6 +434,13 @@ pub fn view(console: &Console, navigation: &Navigation, page: &NewProjectPage) -
 															"New project".to_owned(),
 															format!("/{}/new", organization.slug),
 														),
+													)
+												}))
+												.children(full.members.clone().map(|href| {
+													link(
+														"See the members and their roles in \
+														 Organisation settings →",
+														href,
 													)
 												})),
 										),
@@ -673,7 +693,10 @@ fn empty_form(
 		.on(NativeEventSlot::Blur, {
 			let landed = new.form_landed;
 			move |_| {
-				landed.set(false);
+				// Not when the window loses focus: focus comes back here.
+				if crate::focus::page_has_focus() {
+					landed.set(false);
+				}
 				EventOutcome::Unhandled
 			}
 		});

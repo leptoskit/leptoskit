@@ -177,6 +177,21 @@ impl Rejected {
 				None => f.write_str(&server),
 			};
 		}
+		// An app's own auth answers in its own words, so the CLI's are
+		// kept for those.
+		if let Some(message) = users_message(&self.code) {
+			return f.write_str(message);
+		}
+		// The cloud's own sentence, as the console shows it, with where to
+		// look next where it names no command; the CLI's own words only
+		// where the cloud sent none.
+		if !self.message.is_empty() {
+			let server = sentence(&self.message);
+			return match next_step(&self.code).filter(|_| !server.contains("`lk cloud")) {
+				Some(step) => write!(f, "{server} {step}"),
+				None => f.write_str(&server),
+			};
+		}
 		match message(&self.code) {
 			Some(message) => f.write_str(message),
 			None => f.write_str(&sentence(&self.message)),
@@ -212,6 +227,27 @@ pub(super) fn sentence(server: &str) -> String {
 	sentence
 }
 
+/// Where to look after the cloud's sentence for a refusal `code`, where
+/// that sentence names no command: the list of what can be named.
+fn next_step(code: &str) -> Option<&'static str> {
+	Some(match code {
+		"organization_not_found" => "`lk cloud org list` lists the ones you can.",
+		"project_not_found" => "`lk cloud project list` lists the ones you can.",
+		"environment_not_found" => "`lk cloud env list` lists its environments.",
+		"invitation_not_found" => "`lk cloud org invitations` lists them.",
+		"member_not_found" => "`lk cloud org members` lists them.",
+		"token_not_found" => "`lk cloud token list` lists them.",
+		"variable_not_found" => "`lk cloud var list` lists them.",
+		"secret_not_found" => "`lk cloud secret list` lists them.",
+		"domain_not_found" => "`lk cloud domain list` lists them.",
+		"deployment_not_found" => "`lk cloud deployments` lists them.",
+		"backup_not_found" => "`lk cloud db backups` lists them.",
+		"publication_not_found" => "`lk cloud publications list` lists them.",
+		_ => return None,
+	})
+}
+
+/// The CLI's own words for a refusal `code`, for a cloud that sent none.
 fn message(code: &str) -> Option<&'static str> {
 	Some(match code {
 		"sign_in_required" => "You're not signed in. Run `lk cloud login`.",

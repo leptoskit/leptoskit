@@ -52,10 +52,29 @@ impl Outcome {
 	}
 }
 
+/// A stop the person chose, such as answering "no" to a question: printed
+/// as it is, without the `error:` label, since nothing went wrong, while
+/// the command still exits non-zero so a script knows nothing ran.
+#[derive(Debug)]
+pub struct Declined(pub String);
+
+impl Display for Declined {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.write_str(&self.0)
+	}
+}
+
+impl std::error::Error for Declined {}
+
 /// Prints a failure to standard error: `error:` and the message, then each
-/// cause on its own line, so a long chain reads top to bottom.
+/// cause on its own line, so a long chain reads top to bottom. A
+/// [`Declined`] stop is printed plainly.
 pub fn error(error: &anyhow::Error) {
 	let mut err = anstream::stderr().lock();
+	if let Some(declined) = error.downcast_ref::<Declined>() {
+		let _ = writeln!(err, "{declined}");
+		return;
+	}
 	let bad = BAD.bold();
 	let _ = writeln!(err, "{bad}error{bad:#}{BOLD}:{BOLD:#} {error}");
 

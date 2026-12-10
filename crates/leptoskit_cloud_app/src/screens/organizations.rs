@@ -558,7 +558,10 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 						.on(NativeEventSlot::Blur, {
 							let landed = new.landed;
 							move |_| {
-								landed.set(false);
+								// Not when the window loses focus: focus comes back here.
+								if crate::focus::page_has_focus() {
+									landed.set(false);
+								}
 								EventOutcome::Unhandled
 							}
 						})

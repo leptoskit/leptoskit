@@ -320,6 +320,11 @@ fn spelled(text: &str) -> String {
 }
 
 impl Messages for Words {
+	// Short enough to stay one line on its framed button at 320px, as every
+	// other framed button does.
+	fn sign_out_others(&self) -> String {
+		"Sign out other devices".to_owned()
+	}
 	// Dates as the console writes them, the day held to its month and the
 	// time to its zone, so neither is left alone at a line's end.
 	fn date(&self, at: leptoskit::db::Timestamp) -> String {

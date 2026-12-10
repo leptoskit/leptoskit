@@ -1053,8 +1053,8 @@ pub(crate) async fn deploy(
 		Source::Upload { archive } => verified_archive(cx.tx(), organization.id, archive).await?,
 		Source::Git { .. } | Source::Template { .. } => {
 			return Err(rpc::Error::invalid(
-				"source_unavailable: deploying from Git or a template is not available yet; \
-				 upload an archive",
+				"source_unavailable: this cloud doesn't ship from Git or a starter yet; `lk cloud \
+				 deploy`, in the app's folder, uploads it",
 			));
 		}
 		Source::Rollback { .. } => {
@@ -1945,7 +1945,8 @@ async fn refuse_suspended_scale(
 		}
 		Some(other) => {
 			return Err(rpc::Error::conflict(format!(
-				"environment_suspended: cannot scale environment suspended for `{other}`"
+				"environment_suspended: the cloud stopped this environment for a reason this \
+				 version doesn't know (`{other}`), so its scale can't change until that's lifted"
 			)));
 		}
 	}
@@ -3163,9 +3164,10 @@ pub(crate) async fn wake_environment(
 		.first(cx.tx())
 		.await?
 	else {
-		return Err(rpc::Error::conflict(
-			"not_deployed: this environment has not been deployed yet",
-		));
+		return Err(rpc::Error::conflict(format!(
+			"not_deployed: nothing has shipped to `{environment_name}` yet, so there's nothing to \
+			 wake: `lk cloud deploy`, in the app's folder, ships it"
+		)));
 	};
 
 	match placement.suspended_reason.as_deref() {
@@ -3236,7 +3238,8 @@ pub(crate) async fn wake_environment(
 		Some("idle_hibernation") => {}
 		Some(other) => {
 			return Err(rpc::Error::conflict(format!(
-				"environment_suspended: cannot wake environment suspended for `{other}`"
+				"environment_suspended: the cloud stopped this environment for a reason this \
+				 version doesn't know (`{other}`), so a wake can't start it"
 			)));
 		}
 	}

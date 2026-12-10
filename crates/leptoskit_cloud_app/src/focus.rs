@@ -16,6 +16,25 @@ pub fn heading_soon() {
 	focus_heading(false, 0);
 }
 
+/// Whether the page itself has focus: a blur while it doesn't is the
+/// window losing focus (another app, a notification), not the person
+/// moving on in the page, so a landing it would end is kept. Off the
+/// browser, always.
+#[must_use]
+pub fn page_has_focus() -> bool {
+	#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
+	{
+		web_sys::window()
+			.and_then(|window| window.document())
+			.and_then(|document| document.has_focus().ok())
+			.unwrap_or(true)
+	}
+	#[cfg(not(all(target_arch = "wasm32", feature = "hydrate")))]
+	{
+		true
+	}
+}
+
 /// How many times a heading is looked for, 120ms apart.
 #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
 const TRIES: u32 = 16;

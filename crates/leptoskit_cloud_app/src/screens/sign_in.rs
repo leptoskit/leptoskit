@@ -922,7 +922,8 @@ fn tick(flow: SignInFlow, left: u32) {
 			if left > 0 {
 				tick(flow, left);
 			} else if flow.wait_pressed.get_untracked() {
-				say_wait(flow, |_| "You can send a new one now.".to_owned());
+				let resent = flow.resent.get_untracked();
+				say_wait(flow, move |_| wait_words(resent, 0));
 			}
 		},
 		std::time::Duration::from_secs(1),
@@ -963,6 +964,23 @@ fn say_wait(flow: SignInFlow, words: impl FnOnce(u32) -> String + 'static) {
 		},
 		std::time::Duration::from_millis(150),
 	);
+}
+
+/// What the line under the buttons says during the wait, `left` seconds
+/// from its end, and what a press in it says: after a new code went, that
+/// the newest one is the one to enter, first. "Enter the newest code" is
+/// held together, so no word of it ends a line alone.
+#[must_use]
+pub fn wait_words(resent: bool, left: u32) -> String {
+	match (resent, left) {
+		(true, 0) => "Enter\u{a0}the\u{a0}newest\u{a0}code. You can send another now.".to_owned(),
+		(true, left) => format!(
+			"Enter\u{a0}the\u{a0}newest\u{a0}code. You can send another in {}.",
+			clock(left)
+		),
+		(false, 0) => "You can send a new one now.".to_owned(),
+		(false, left) => format!("You can send a new one in {}.", clock(left)),
+	}
 }
 
 /// `0:24`.
@@ -1179,10 +1197,8 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 				// A press during the wait says how long is left, once, and
 				// the end of the wait is said when it comes.
 				flow.wait_pressed.set(true);
-				say_wait(flow, |left| match left {
-					0 => "You can send a new one now.".to_owned(),
-					left => format!("You can send a new one in {}.", clock(left)),
-				});
+				let resent = flow.resent.get_untracked();
+				say_wait(flow, move |left| wait_words(resent, left));
 			} else {
 				flow.wait_note.set(None);
 				resend();
@@ -1194,9 +1210,9 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 	// in the drop-ins, it carries no description of the wait: a press says
 	// the time left.
 
-	// A new code went, and no press in its wait has replaced the line that
-	// says so.
-	let newest = state.resent && !flow.wait_pressed.get();
+	// A new code went: the line under the buttons says to enter the newest
+	// one, through the wait and after it.
+	let newest = state.resent;
 
 	let mut lines = vec![
 		masthead(),
@@ -1285,14 +1301,11 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 	// the drop-ins show it; nothing sits below it to move. Beside it a
 	// status nobody sees says a press's words, the end of the wait and a
 	// new code going out, once each.
-	// After a new code went, and until a press in its wait, it says so.
-	// "Enter the newest one" is held together, so no word of it ends a line
-	// alone.
+	// After a new code went it says so, and through a press's countdown it
+	// still says which code to enter. "Enter the newest one" is held
+	// together, so no word of it ends a line alone.
 	let seen = if flow.wait_pressed.get() {
-		Some(match state.resend_in {
-			0 => "You can send a new one now.".to_owned(),
-			left => format!("You can send a new one in {}.", clock(left)),
-		})
+		Some(wait_words(newest, state.resend_in))
 	} else {
 		newest.then(|| "A new code is on its way. Enter\u{a0}the\u{a0}newest\u{a0}one.".to_owned())
 	};

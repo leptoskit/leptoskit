@@ -75,7 +75,7 @@ impl ProjectsPage {
 								.and_then(|subscription| subscription.grant)
 								.as_ref(),
 						)
-						.for_operator(me.operator),
+						.for_operator(me.operator, &organization.name),
 						organization: organization.clone(),
 						projects: Load::of(&console.projects, rpc_problem),
 					},
@@ -343,8 +343,17 @@ fn empty(console: &Console, organization: &OrganizationSummary, plan: &PlanTerms
 		)
 	});
 	let mut lines = lines;
-	// The plan after the steps, on its own card, as on Welcome.
-	lines.push(crate::components::plan_terms(plan));
+	// The plan after the steps, on its own card, as on Welcome; an operator
+	// of a cloud that takes no payment is linked to the grant it names, as
+	// Billing links it.
+	let grant = (plan.sells == Some(false) && plan.operator.is_some()).then(|| {
+		super::billing::grant_link(
+			&console,
+			organization,
+			(format!("{}'s projects", organization.name), format!("/{org}")),
+		)
+	});
+	lines.push(crate::components::plan_terms_and(plan, grant.into_iter().collect()));
 	// Then the other way in, and the ways on: inviting people, and on a
 	// phone, which has no rail, switching to another organisation.
 	let switch = several.then(|| {
