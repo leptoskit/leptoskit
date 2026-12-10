@@ -253,12 +253,32 @@ const fn own_look(part: Part) -> Option<&'static str> {
 		// words in the bad ink after a drawn cross (`style::document_css`),
 		// no box of its own.
 		Part::Alert => {
-			"flex-row items-start gap-2 border-0 bg-transparent px-0 py-0 text-[15px] \
-			 leading-normal text-[var(--cloud-bad)]"
+			"max-w-[560px] flex-row items-start gap-2 border-0 bg-transparent px-0 py-0 \
+			 text-[15px] leading-normal text-[var(--cloud-bad)]"
 		}
 		// A badge is read, not pressed: its edge is the passive line, as a
 		// card's is; the control ink is kept for what can be pressed.
 		Part::Badge => "border-[var(--cloud-line)] text-[var(--cloud-ink-2)]",
+		// Something to know, such as that a code was sent: said in the
+		// secondary ink as the console's own notes are (`style::SECONDARY`),
+		// with no box, so a box is kept for what's wrong.
+		Part::Notice => {
+			"max-w-[560px] rounded-none border-0 bg-transparent px-0 py-0 text-[15px] \
+			 leading-normal text-[var(--cloud-ink-2)]"
+		}
+		// The backup codes and what a client asks for sit in the console's
+		// well (`style::WELL`): sunken, with no line of its own.
+		Part::Codes => "rounded-lg border-0 bg-[var(--cloud-sunken)] px-3 py-3 md:px-4 md:py-4",
+		Part::Permissions => {
+			"rounded-lg border-0 bg-[var(--cloud-sunken)] px-3 py-3 md:px-4 md:py-4"
+		}
+		// A dialog, such as the one that asks to confirm it's you: a console card
+		// (`style::CARD`) on the palette's scrim.
+		Part::Overlay => "bg-[var(--cloud-scrim)]",
+		Part::Card => {
+			"gap-5 rounded-xl border border-[var(--cloud-line)] bg-[var(--cloud-surface)] px-4 \
+			 py-4 md:px-5 md:py-5"
+		}
 		_ => return None,
 	})
 }

@@ -1022,6 +1022,13 @@ fn running(console: &Console, page: &EnvironmentPage, status: &EnvironmentStatus
 	let environment = &page.environment;
 	let name = &environment.name;
 	let (front, back) = match &status.hostname {
+		// The first ship is offered to those who may deploy; anyone else
+		// reads the state alone, and the terminal card under it says who
+		// ships.
+		None if !page.organization.role.allows(Permission::Deploy) => (
+			vec![Text(format!("Nothing has shipped to {name} yet.")).class(style::SECONDARY)],
+			vec![fact("Cluster", "none yet")],
+		),
 		None => (
 			vec![
 				Text(format!(
@@ -1270,7 +1277,7 @@ fn stopped(
 	} else if granted {
 		format!("or until this cloud's operators grant {org} another plan")
 	} else {
-		format!("or until {org} moves to another plan")
+		format!("or until {org} moves to a paid plan")
 	};
 	let said = |sentence: &str| {
 		crate::components::figured(sentence, style::SECONDARY, style::FIGURE_INLINE)

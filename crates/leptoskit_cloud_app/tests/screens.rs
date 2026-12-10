@@ -3746,6 +3746,7 @@ fn environment(
 		scale: serde_json::from_value(scale).expect("a scale"),
 		revision: 3,
 		scale_differs: kind == EnvironmentKind::Staging,
+		restarts: false,
 		created_at: serde_json::from_value(json!(created)).expect("a time"),
 		updated_at: serde_json::from_value(json!("2026-11-20T09:30:00Z")).expect("a time"),
 	}

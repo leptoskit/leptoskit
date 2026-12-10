@@ -78,6 +78,7 @@ fn environment_summary(environment: &Environment) -> EnvironmentSummary {
 		scale: environment.scale.0.clone(),
 		revision: environment.revision,
 		scale_differs: environment.scale_differs,
+		restarts: false,
 		created_at: environment.created_at,
 		updated_at: environment.updated_at,
 	}
@@ -412,6 +413,7 @@ pub(crate) async fn update_environment(
 		&scale,
 	)?;
 
+	let mut restarts = false;
 	if row.scale.0 != scale {
 		row.scale = Json(scale);
 		// The console's scale now differs from the last deployment's
@@ -424,12 +426,11 @@ pub(crate) async fn update_environment(
 				error.into()
 			}
 		})?;
-		if access.require(Permission::Deploy).is_ok() {
-			Box::pin(super::deployments::apply_live_scale(
+		restarts = access.require(Permission::Deploy).is_ok()
+			&& Box::pin(super::deployments::apply_live_scale(
 				cx, &access, &project, &row,
 			))
 			.await?;
-		}
 		audit::record(
 			cx.tx(),
 			&Actor::from(&access.caller),
@@ -442,7 +443,10 @@ pub(crate) async fn update_environment(
 		.await?;
 	}
 
-	Ok(environment_summary(&row))
+	Ok(EnvironmentSummary {
+		restarts,
+		..environment_summary(&row)
+	})
 }
 
 pub(crate) async fn delete_environment(

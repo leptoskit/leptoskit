@@ -338,6 +338,13 @@ impl Messages for Words {
 				super::sign_in::retry_sentence(error.retry_after)
 			);
 		}
+		// A wrong code may be entered again until its tries run out; the
+		// server doesn't say which it was, so the words cover both.
+		if error.error == "invalid_code" {
+			return "That code didn't work. Check it and enter it again; if it has expired, cancel \
+			        and start again for a new one."
+				.to_owned();
+		}
 		spelled(&English.error(error))
 	}
 	// One name for the page wherever it's named: the top bar, the tab's

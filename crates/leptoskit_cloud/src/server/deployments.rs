@@ -1944,19 +1944,22 @@ async fn refuse_suspended_scale(
 	Ok(lifts)
 }
 
+/// Queues the release that applies an environment's saved scale, and
+/// answers whether it did: `false` when there's nothing live to restart, an
+/// operation holds the environment, or a stop over the plan's limits holds.
 pub(crate) async fn apply_live_scale(
 	cx: &rpc::MutationCx,
 	access: &authorize::Access,
 	project: &Project,
 	environment: &Environment,
-) -> rpc::Result<()> {
+) -> rpc::Result<bool> {
 	let environment_id = environment.id;
 	let Some(live) = Deployment::query()
 		.filter(|row| row.live_environment.eq(Some(environment_id)))
 		.first(cx.tx())
 		.await?
 	else {
-		return Ok(());
+		return Ok(false);
 	};
 	let in_flight = Deployment::query()
 		.filter(|row| row.in_flight_environment.eq(Some(environment_id)))
@@ -1967,7 +1970,7 @@ pub(crate) async fn apply_live_scale(
 			.await
 			.is_err()
 	{
-		return Ok(());
+		return Ok(false);
 	}
 	let Some(mut placement) = Placement::query()
 		.filter(|row| row.environment_id.eq(environment_id))
@@ -1975,7 +1978,7 @@ pub(crate) async fn apply_live_scale(
 		.await?
 		.filter(|row| !row.schema_uncertain)
 	else {
-		return Ok(());
+		return Ok(false);
 	};
 	let services = services(cx.context())?;
 	let lifts = refuse_suspended_scale(
@@ -1995,10 +1998,10 @@ pub(crate) async fn apply_live_scale(
 		// still over: the edit is kept, and the stop holds until the edit
 		// that brings the last one within them. A running environment
 		// takes no release with a process over its plan.
-		return if lifts { Ok(()) } else { Err(over) };
+		return if lifts { Ok(false) } else { Err(over) };
 	}
 	let (Some(build), Some(mut spec)) = (live.build.0.clone(), live.spec.0.clone()) else {
-		return Ok(());
+		return Ok(false);
 	};
 
 	let cluster_id = placement.cluster_id;
@@ -2009,7 +2012,7 @@ pub(crate) async fn apply_live_scale(
 	let previous_processes = spec.processes.clone();
 	let mut plan = live.plan.0.clone();
 	if !rescale_processes(&mut spec, &mut plan, &environment.scale.0, &cluster.facts.0) {
-		return Ok(());
+		return Ok(false);
 	}
 
 	if is_scaling_up(&previous_processes, &spec.processes) {
@@ -2125,7 +2128,7 @@ pub(crate) async fn apply_live_scale(
 	}
 	let waker = services.clone();
 	cx.after_commit(async move { jobs::wake(&waker) });
-	Ok(())
+	Ok(true)
 }
 
 /// The number of the deployment live in `environment`.

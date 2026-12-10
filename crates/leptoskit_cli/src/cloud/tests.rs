@@ -2120,13 +2120,13 @@ fn cloud_waitlist_is_joined_and_operators_let_people_in() {
 	let join_args = parsed(&["waitlist", "join"]);
 	let joined = execute(&join_args, &ctx).unwrap();
 	assert_eq!(
-		format_human(&join_args.command, &joined),
+		format_human(&join_args, &joined),
 		"You're on the waitlist, since 2026-12-01T00:00:00Z. You'll get a mail at your verified \
 		 address when an operator lets you in."
 	);
 	assert_eq!(
 		format_human(
-			&join_args.command,
+			&join_args,
 			&json!({ "admitted": true, "joined_at": null })
 		),
 		"You're in already: there is nothing to wait for."
@@ -2142,11 +2142,11 @@ fn cloud_waitlist_is_joined_and_operators_let_people_in() {
 		"waiting",
 	];
 	assert_eq!(
-		format_human(&list_args.command, &listed),
+		format_human(&list_args, &listed),
 		format!("ID\tEMAIL\tJOINED\tADMITTED\n{}", row.join("\t"))
 	);
 	assert_eq!(
-		format_human(&list_args.command, &json!([])),
+		format_human(&list_args, &json!([])),
 		"Nobody is on the waitlist."
 	);
 
@@ -2155,26 +2155,26 @@ fn cloud_waitlist_is_joined_and_operators_let_people_in() {
 	]);
 	let admitted = execute(&admit_args, &ctx).unwrap();
 	assert_eq!(
-		format_human(&admit_args.command, &admitted),
+		format_human(&admit_args, &admitted),
 		"Let dave@example.com in on pro for 30 days, and mailed them."
 	);
 	let plain_args = parsed(&["operator", "waitlist", "admit", &entry_arg]);
 	assert_eq!(
-		format_human(&plain_args.command, &admitted),
+		format_human(&plain_args, &admitted),
 		"Let dave@example.com in, and mailed them."
 	);
 	// What admitting left undone is said instead.
 	let mut already_in = admitted.clone();
 	already_in["skipped"] = json!({ "reason": "already_in" });
 	assert_eq!(
-		format_human(&admit_args.command, &already_in),
+		format_human(&admit_args, &already_in),
 		"dave@example.com was in already, another way: marked their entry, granted nothing, and \
 		 mailed nobody."
 	);
 	let mut plan_kept = admitted.clone();
 	plan_kept["skipped"] = json!({ "reason": "plan_kept", "current_plan": "team" });
 	assert_eq!(
-		format_human(&admit_args.command, &plan_kept),
+		format_human(&admit_args, &plan_kept),
 		"Let dave@example.com in, and mailed them. Their organisation keeps its team plan, so pro \
 		 wasn't granted."
 	);
@@ -3189,7 +3189,7 @@ fn cloud_users_commands_reach_the_environments_app() {
 		assert_eq!(result, answer, "{name}");
 		insta::assert_snapshot!(
 			format!("cloud_users_output_{name}"),
-			format_human(&args.command, &result)
+			format_human(&args, &result)
 		);
 	}
 }
@@ -3461,7 +3461,7 @@ fn cloud_users_orgs_reach_the_environments_app() {
 		assert_eq!(result, answer, "{name}");
 		insta::assert_snapshot!(
 			format!("cloud_users_orgs_output_{name}"),
-			format_human(&args.command, &result)
+			format_human(&args, &result)
 		);
 	}
 }
@@ -3579,8 +3579,12 @@ fn a_scale_change_says_what_it_did() {
 	let app = "Saved production's scale: `app` at `s`, one instance, sleeping when idle.";
 	for (extra, then) in [
 		(
-			json!({"changed": true, "shipped": true}),
+			json!({"changed": true, "shipped": true, "restarts": true}),
 			"production restarts at that scale now.",
+		),
+		(
+			json!({"changed": true, "shipped": true}),
+			"production keeps its current scale until its next deployment.",
 		),
 		(
 			json!({"changed": false, "shipped": true}),
@@ -3591,13 +3595,13 @@ fn a_scale_change_says_what_it_did() {
 			"It takes effect when production first ships.",
 		),
 		(
-			json!({"changed": true, "shipped": true, "suspended": "idle_hibernation"}),
+			json!({"changed": true, "shipped": true, "restarts": true, "suspended": "idle_hibernation"}),
 			"production was hibernating: it restarts at that scale now, which wakes it.",
 		),
 		(
 			json!({"changed": false, "shipped": true, "suspended": "idle_hibernation"}),
 			"production is hibernating, and that's the scale it already had: `lk cloud env wake \
-			 production` starts it.",
+			 production --org acme` starts it.",
 		),
 		(
 			json!({"changed": true, "shipped": true, "suspended": "plan_limit_exceeded"}),
@@ -3606,13 +3610,18 @@ fn a_scale_change_says_what_it_did() {
 		),
 	] {
 		assert_eq!(
-			scale_text("production", None, &result(extra)),
+			scale_text("production", None, " --org acme", &result(extra)),
 			format!("{app}\n{then}")
 		);
 	}
 	// A service's scale, and nothing to add when the cloud didn't say.
 	assert_eq!(
-		scale_text("production", Some("worker"), &result(json!({}))),
+		scale_text("production", Some("worker"), "", &result(json!({}))),
 		"Saved production's scale: `worker` at `xs`, 2 to 3 instances."
+	);
+	// The scope flags typed are the ones the text repeats.
+	assert_eq!(
+		scope_flags(&parsed(&["env", "update", "production"])),
+		" --org team --project notes"
 	);
 }

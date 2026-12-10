@@ -79,6 +79,9 @@ pub const TOKENS: &[Token] = &[
 	token("mint-wash", "#e0ede2", "#293338"),
 	// The back of a card stays ink in both appearances.
 	token("underside", "#34283f", "#34283f"),
+	// What dims the page behind a dialog: the ink, thinned, so the page
+	// reads through it in the palette's own hue, never a grey.
+	token("scrim", "#34283f8c", "#0d0a10b8"),
 	// Its edge: the ink itself on light paper; in dark, where the ink is
 	// near the page, a line that shows the card is turned over.
 	token("underside-edge", "#34283f", "#827591"),
@@ -339,7 +342,7 @@ const LINKS: &str = "[data-testid=link-line]{display:none!important}[data-testid
                      er :is([data-testid=link-row],[data-testid=link-words]){color:var(--cloud-co\
                      ral-text)!important}:is(a,button):hover [data-testid=link-words]{text-decoration-color:var(--cloud-link-hover);text-decoration-thickness:3px}}[data-testid=spoken]{position:absolute!important;width:1px!\
                      important;height:1px!important;overflow:hidden!important;clip-path:inset(5\
-                     0%)!important;white-space:nowrap!important}:is(a,button):focus-visible:has(>[data-testid=link-row],>[data-testid=link-words],>*>[data-testid=link-words]){border-radius:8px}";
+                     0%)!important;white-space:nowrap!important}:is(a,button):has(>[data-testid=link-row],>[data-testid=link-words],>*>[data-testid=link-words],>*>*>[data-testid=link-words]){border-radius:8px}[data-testid=link-row]{text-wrap:balance}";
 
 /// A drop-in's chosen toggle: its 1px ink line and a second pixel inside
 /// it, so it reads as the console's 2px chosen outline without moving.
@@ -403,7 +406,9 @@ const TAP: &str = "@media (any-pointer:coarse){:is(a,button):is(:has(>[data-test
                    s~=border-2]):only-child){border-color:var(--cloud-ink)!important}:is(a,button):not([\
                    class~=\"bg-[var(--cloud-underside)]\"] *):active>:is([data-testid=copy-face],[class~=r\
                    ounded-full]:is([class~=border],[class~=border-2]):only-child) *{color:var(--cloud-ink\
-                   )!important}}";
+                   )!important}[class~=\"bg-[var(--cloud-underside)]\"] :is(a,button):active>:is([data-t\
+                   estid=copy-face],[class~=rounded-full]:is([class~=border],[class~=border-2]):only-chil\
+                   d){border-color:var(--cloud-on-underside)!important}}";
 
 /// The back of a card is ink in both themes: the focus ring there is the
 /// lighter coral, at 3:1 or more against it.
@@ -442,7 +447,7 @@ const SKIP: &str = "[data-testid=skip-to-page]{position:absolute!important;left:
                     id=code-pieces])>*{display:inline-block!important;max-width:100%;overflow-wrap:any\
                     where;vertical-align:baseline}[data-testid=command-words]>:nth-child(even){display:\
                     inline!important}[data-testid=command-words]>:nth-child(odd){padding-left:2ch;text-indent:-2ch}[data-testid=command-words]>:first-child{padding-left:0;text-indent:0}[data-testid=command-words]>:nth-child(even){white-space:normal}@media (max-width:639px){[data-testid=failed-logs]{padding-left:0!important}}[data-testid=rail-words]{display:-webkit-box!important;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}[data-testid=tab-label]{text-align:center;overflow-wrap:break-word;-webkit-hyphens:auto;hyphens:auto}[data-testid=receipt-row],[data-testid=receipt-row]>:first-child,[data-testid=facts],[data-testid=facts]>*,[data-testid=pair]{align-items:baseline!important}[data-testid=baseline]{align-self:baseline!important}[role=status]:empty,[role=status]:has(>span:only-child:empty){position:absolute!important;width:1px!\
-                    important;height:1px!important;overflow:hidden!important;clip-path:inset(50%)}[data-testid=top-bar] a:focus-visible{border-radius:8px}@media (min-width:768px){:is([aria-label=\"Where you are\"] a,[data-testid=top-bar] a[aria-label^=\"LeptosKit Cloud\"]):focus-visible{outline-offset:0}}@media (max-width:767px){[aria-label=\"Where you are\"] a:focus-visible{outline-offset:-2px}}ul[aria-label=Commands]:has(>[data-testid=row-note]:last-child>a:last-child)+a{margin-top:-1.5rem}";
+                    important;height:1px!important;overflow:hidden!important;clip-path:inset(50%)}[data-testid=top-bar] a{border-radius:8px}@media (min-width:768px){:is([aria-label=\"Where you are\"] a,[data-testid=top-bar] a[aria-label^=\"LeptosKit Cloud\"]):focus-visible{outline-offset:0}}@media (max-width:767px){[aria-label=\"Where you are\"] a:focus-visible{outline-offset:-2px}}ul[aria-label=Commands]:has(>[data-testid=row-note]:last-child>a:last-child)+a{margin-top:-1.5rem}";
 
 /// The account and organisation drop-ins: their links underlined line by
 /// line, as the console's own are (`LINKS`), their page heading at the
@@ -698,8 +703,8 @@ pub const BUTTON_SECONDARY: &str = "min-h-11 flex-row items-center justify-cente
 /// secondary text. Pressed, it gives way a pixel ([`PRESS`]), as a link
 /// does.
 pub const BUTTON_QUIET: &str =
-	"min-h-11 min-w-11 flex-row items-center justify-center gap-2 self-start text-[15px] \
-	 text-[var(--cloud-ink)] cursor-pointer";
+	"min-h-11 min-w-11 flex-row items-center justify-center gap-2 self-start rounded-lg \
+	 text-[15px] text-[var(--cloud-ink)] cursor-pointer";
 /// Copy's 44px target, in a code block's title strip or at a command's
 /// end: wide enough for "Copied", its widest word, under wider text spacing
 /// too, so the command beside it never reflows as it changes; its face
@@ -783,14 +788,14 @@ pub const UNDERSIDE_TITLE: &str = "text-lg leading-[1.3] text-[var(--cloud-on-un
 /// A button on the back of a card: light text on ink, with a boundary
 /// that reads against it.
 pub const UNDERSIDE_BUTTON: &str = "min-h-11 flex-row items-center justify-center gap-2 \
-                                    rounded-lg border border-[var(--cloud-control-line)] px-4 \
+                                    rounded-lg border border-[var(--cloud-underside-line)] px-4 \
                                     py-2 text-[15px] text-[var(--cloud-on-underside)] \
                                     cursor-pointer hover:bg-[var(--cloud-underside-hover)] \
                                     hover:border-[var(--cloud-on-underside-2)] active:translate-y-px";
 /// The face of "Turn back", the mint tab's twin on the back of a card: a
 /// small pill in a 44px target ([`MINT_TAB`]).
 pub const UNDERSIDE_TAB_FACE: &str = "flex-row items-center rounded-full border \
-                                      border-[var(--cloud-control-line)] px-2.5 py-0.5 \
+                                      border-[var(--cloud-underside-line)] px-2.5 py-0.5 \
                                       text-[13px] text-[var(--cloud-on-underside)] \
                                       hover:bg-[var(--cloud-underside-hover)] \
                                       hover:border-[var(--cloud-on-underside-2)]";
@@ -857,7 +862,8 @@ pub const RAIL: &str =
 /// outline shifts nothing.
 pub const RAIL_ITEM: &str = "min-h-11 flex-row items-center gap-3 rounded-lg border-2 \
                              border-transparent px-[11px] py-1.5 text-[15px] text-[var(--cloud-ink-2)] \
-                             hover:bg-[var(--cloud-sunken)] active:translate-y-px";
+                             hover:bg-[var(--cloud-sunken)] active:text-[var(--cloud-ink)] \
+                             active:translate-y-px";
 /// The rail entry for the page you're on: outlined and filled, in ink, not
 /// colour alone.
 pub const RAIL_ITEM_CURRENT: &str = "min-h-11 flex-row items-center gap-3 rounded-lg border-2 \

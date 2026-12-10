@@ -74,7 +74,8 @@ impl ProjectsPage {
 								.data()
 								.and_then(|subscription| subscription.grant)
 								.as_ref(),
-						),
+						)
+						.for_operator(me.operator),
 						organization: organization.clone(),
 						projects: Load::of(&console.projects, rpc_problem),
 					},

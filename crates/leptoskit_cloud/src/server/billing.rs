@@ -833,36 +833,49 @@ pub(crate) async fn refuse_over_cap(
 	// The words are the console's: "stopped", the way on this cloud
 	// offers, and what is kept.
 	let sells = shipping.payments.is_some() || shipping.solana_payments.is_some();
-	let granted = "or until this cloud's operators grant it another plan";
+	let pays_nothing = nothing_pays(plan, basis);
+	let until = until_cap_ends(sells, plan.is_free(), pays_nothing, &organization.slug);
 	Err(rpc::Error::forbidden(if plan.is_free() {
 		format!(
 			"spend_cap_reached: `{}` has used everything the `{}` plan includes this month \
 			 ({month}); {WHO_SEES_USAGE}. Nothing new ships, and its environments stay stopped \
-			 until next month {}. Their data, domains and secrets are kept",
-			organization.slug,
-			plan.id,
-			if sells { "or until it moves to a paid plan" } else { granted },
+			 {until}. Their data, domains and secrets are kept",
+			organization.slug, plan.id,
 		)
-	} else if nothing_pays(plan, basis) {
+	} else if pays_nothing {
 		format!(
 			"spend_cap_reached: `{}` has used everything the `{}` plan includes this month \
 			 ({month}), and no subscription pays for more while the plan is granted; \
-			 {WHO_SEES_USAGE}. Nothing new ships, and its environments stay stopped until next \
-			 month {}. Their data, domains and secrets are kept",
-			organization.slug,
-			plan.id,
-			if sells { "or until a subscription pays for more" } else { granted },
+			 {WHO_SEES_USAGE}. Nothing new ships, and its environments stay stopped {until}. \
+			 Their data, domains and secrets are kept",
+			organization.slug, plan.id,
 		)
 	} else {
 		format!(
 			"spend_cap_reached: `{}`'s usage this month ({month}) has reached its spend cap \
 			 beyond what the `{}` plan includes; {WHO_SEES_USAGE}, and owners and billing \
 			 members raise the cap there. Nothing new ships, and its environments stay stopped \
-			 until the cap is raised or next month begins. Their data, domains and secrets are \
-			 kept",
+			 {until}. Their data, domains and secrets are kept",
 			organization.slug, plan.id
 		)
 	}))
+}
+
+/// How a stop at the cap ends, in the console's words for the plan
+/// it's on: "until next month or until …". A paid plan's cap can be
+/// raised; a free or granted one moves to a paid plan, or, where this
+/// cloud sells none, its operators grant another.
+fn until_cap_ends(sells: bool, free: bool, nothing_pays: bool, slug: &str) -> String {
+	let way_on = if !free && !nothing_pays {
+		"the cap is raised".to_owned()
+	} else if !sells {
+		format!("this cloud's operators grant `{slug}` another plan")
+	} else if free {
+		format!("`{slug}` moves to a paid plan")
+	} else {
+		"a subscription pays for more".to_owned()
+	};
+	format!("until next month or until {way_on}")
 }
 
 /// The refusal for an environment the cloud stopped at its organisation's
@@ -880,34 +893,25 @@ pub(crate) async fn stopped_at_cap(
 	organization: &Org,
 ) -> rpc::Result<rpc::Error> {
 	let sells = shipping.payments.is_some() || shipping.solana_payments.is_some();
-	let granted = "or once this cloud's operators grant the organisation another plan";
-	let starts = match priced(shipping, organization) {
-		Ok((_, plan)) if plan.is_free() => format!(
-			"This environment starts again next month, {}",
-			if sells { "or once the organisation moves to a paid plan" } else { granted }
-		),
-		Ok((_, plan)) if nothing_pays(plan, cap_basis(db, shipping, organization.id).await?) => {
-			format!(
-				"This environment starts again next month, {}",
-				if sells { "or once a subscription pays for more" } else { granted }
-			)
+	let slug = &organization.slug;
+	let until = match priced(shipping, organization) {
+		Ok((_, plan)) => {
+			let pays_nothing = nothing_pays(plan, cap_basis(db, shipping, organization.id).await?);
+			until_cap_ends(sells, plan.is_free(), pays_nothing, slug)
 		}
-		Ok(_) => "This environment starts again once the cap is raised or next month begins"
-			.to_owned(),
-		Err(_) => "This environment starts again next month, or once its plan allows more"
-			.to_owned(),
+		Err(_) => "until next month or until its plan allows more".to_owned(),
 	};
 	Ok(rpc::Error::conflict(format!(
-		"spend_cap_reached: the organisation has used what its plan allows this month; \
-		 {WHO_SEES_USAGE}. {starts}"
+		"spend_cap_reached: `{slug}` has used what its plan allows this month; \
+		 {WHO_SEES_USAGE}. This environment stays stopped {until}"
 	)))
 }
 
 /// The refusal for an environment the cloud stopped over its plan's
-/// limits: it names the processes over them, as the console's card does; a
-/// scale the plan allows for each starts it again, or, where this cloud
-/// sells plans, a plan that allows this one; where it sells none, its
-/// operators grant one.
+/// limits: it names each process over them with a command that brings it
+/// within them, the scale the console's over-the-limits card offers
+/// (`ProcessScale::within`); or, where this cloud sells plans, a plan that
+/// allows this one; where it sells none, its operators grant one.
 pub(crate) fn stopped_over_limits(
 	shipping: &Shipping,
 	organization: &Org,
@@ -915,34 +919,58 @@ pub(crate) fn stopped_over_limits(
 ) -> rpc::Error {
 	let sells = shipping.payments.is_some() || shipping.solana_payments.is_some();
 	let name = &environment.name;
-	let over = processes_over(shipping, organization, &environment.scale.0);
-	let (named, change, process) = match over.as_slice() {
-		[] => (String::new(), "its scale", String::new()),
-		[one] => (
-			format!(" (`{one}` is over them)"),
-			"its scale",
-			if one == "app" { String::new() } else { format!(" --process {one}") },
-		),
-		[head @ .., last] => (
-			format!(
-				" (`{}` and `{last}` are over them)",
-				head.join("`, `")
-			),
-			"each one's scale",
-			" --process <name>".to_owned(),
+	let scale = &environment.scale.0;
+	let fits = |process: &str| {
+		let current = if process == "app" {
+			Some(&scale.app)
+		} else {
+			scale.services.get(process)
+		};
+		let flags = match (limits(shipping, organization), current) {
+			(Some(limits), Some(current)) => current
+				.within(
+					limits.max_size.unwrap_or(crate::size::Size::Xl),
+					limits.max_replicas.unwrap_or(20),
+					limits.require_sleep,
+				)
+				.flags(),
+			_ => "--size <size> --max <instances>".to_owned(),
+		};
+		let which = if process == "app" {
+			String::new()
+		} else {
+			format!(" --process {process}")
+		};
+		format!("`lk cloud env update {name}{which} {flags}`")
+	};
+	let over = processes_over(shipping, organization, scale);
+	let change = match over.as_slice() {
+		[] => "change its scale to one the plan allows".to_owned(),
+		[one] => format!("`{one}` is over them; change `{one}`'s scale with {}", fits(one)),
+		several => format!(
+			"{} are over them; change each one's scale: {}",
+			list(&several.iter().map(|one| format!("`{one}`")).collect::<Vec<_>>()),
+			list(&several.iter().map(|one| fits(one)).collect::<Vec<_>>())
 		),
 	};
 	rpc::Error::conflict(format!(
-		"plan_limit_exceeded: `{name}` asks for more than the organisation's plan allows{named}; \
-		 change {change} to one the plan allows, as the environment's page in the console offers \
-		 (`lk cloud env update {name}{process} --size <size> --max <instances>`), {}, to start it \
-		 again",
+		"plan_limit_exceeded: `{name}` asks for more than the organisation's plan's limits: \
+		 {change}. It starts again once every process fits, {}",
 		if sells {
-			"or move the organisation to a plan that allows this one"
+			"or once the organisation moves to a plan that allows this one"
 		} else {
-			"or ask this cloud's operators to grant the organisation a plan that allows this one"
+			"or once this cloud's operators grant the organisation a plan that allows this one"
 		}
 	))
+}
+
+/// `a`, `a and b`, `a, b and c`.
+fn list(items: &[String]) -> String {
+	match items {
+		[] => String::new(),
+		[one] => one.clone(),
+		[head @ .., last] => format!("{} and {last}", head.join(", ")),
+	}
 }
 
 /// The processes of `scale` over `organization`'s plan limits, by name,
@@ -1160,8 +1188,9 @@ pub(crate) fn refuse_changed_scale_above_plan(
 			&& (process.sleep != crate::size::Sleep::WhenIdle || process.min > 0)
 		{
 			return Err(rpc::Error::forbidden(format!(
-				"quota_exceeded: the `{}` plan requires processes to sleep when idle (`min = 0`, \
-				 `sleep = \"when-idle\"`), and `{name}` is set to stay awake",
+				"quota_exceeded: the `{}` plan requires processes to sleep when idle (`--min 0 \
+				 --sleep when-idle`, or `min = 0` and `sleep = \"when-idle\"` in `leptoskit.toml`), \
+				 and `{name}` is set to stay awake",
 				organization.plan
 			)));
 		}

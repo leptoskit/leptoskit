@@ -197,7 +197,10 @@ fn refresh(console: &Console) -> Element {
 		"Refresh the invites, waitlist and plan grants"
 	});
 
+	// Its 44px target reaches past the heading's line rather than
+	// pushing the page down.
 	View()
+		.class("-my-2.5")
 		.child(focus_ring(console.focus, "operator-refresh", button))
 		.child(
 			Status(match now {

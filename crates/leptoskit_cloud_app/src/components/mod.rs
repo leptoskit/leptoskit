@@ -802,6 +802,7 @@ pub(crate) fn plan_terms_and(terms: &crate::data::PlanTerms, more: Vec<Element>)
 	// one.
 	let no_charge = match terms.sells {
 		Some(true) => crate::data::NO_CHARGE,
+		Some(false) if terms.operator => crate::data::NO_CHARGE_GRANTED_BY_YOU,
 		Some(false) => crate::data::NO_CHARGE_GRANTED,
 		None => crate::data::NO_CHARGE_PLAIN,
 	};

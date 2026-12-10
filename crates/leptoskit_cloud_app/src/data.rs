@@ -62,12 +62,23 @@ pub struct PlanTerms {
 	/// knows: the way past [`USED_UP`] is then a paid plan, and otherwise
 	/// one the cloud's operators grant.
 	pub sells: Option<bool>,
+	/// Whether the person reading is one of this cloud's operators, who
+	/// grant its other plans themselves where it takes no payment.
+	pub operator: bool,
+}
+
+impl PlanTerms {
+	/// These terms, read by one of this cloud's operators when `operator`.
+	#[must_use]
+	pub fn for_operator(self, operator: bool) -> Self {
+		Self { operator, ..self }
+	}
 }
 
 /// What a free plan does once its usage is used up, as the server refuses
 /// it, so no one ships into it unaware.
 pub const USED_UP: &str = "When it's used up, nothing new ships and running environments stop \
-                           until next month. Your data, domains and secrets are kept.";
+                           until next month. Their data, domains and secrets are kept.";
 
 /// What an unpaid plan costs, and the way past [`USED_UP`], on a cloud
 /// that takes payment.
@@ -77,6 +88,10 @@ pub const NO_CHARGE: &str = "Nothing charges you until you choose a paid plan.";
 /// the other plans.
 pub const NO_CHARGE_GRANTED: &str =
 	"Nothing here charges you: this cloud's operators grant its other plans.";
+
+/// [`NO_CHARGE_GRANTED`], said to one of those operators.
+pub const NO_CHARGE_GRANTED_BY_YOU: &str =
+	"Nothing here charges you: as one of this cloud's operators, you grant its other plans.";
 
 /// [`NO_CHARGE`] before the console knows whether this cloud takes payment.
 pub const NO_CHARGE_PLAIN: &str = "Nothing charges you for it.";
@@ -140,6 +155,7 @@ pub fn plan_terms(
 			included: None,
 			unpaid: grant.unbilled,
 			sells,
+			operator: false,
 		};
 	}
 
@@ -162,6 +178,7 @@ pub fn plan_terms(
 				.map(|currency| crate::screens::billing::money(currency, plan.included_usage)),
 			unpaid: true,
 			sells,
+			operator: false,
 		},
 		// A paid plan: its price is in the headline, its usage on Billing.
 		Some(_) => PlanTerms {
@@ -171,6 +188,7 @@ pub fn plan_terms(
 			included: None,
 			unpaid: false,
 			sells,
+			operator: false,
 		},
 		// The console can't tell yet; a new organisation's plan is free.
 		None => PlanTerms {
@@ -180,6 +198,7 @@ pub fn plan_terms(
 			included: None,
 			unpaid: true,
 			sells,
+			operator: false,
 		},
 	}
 }

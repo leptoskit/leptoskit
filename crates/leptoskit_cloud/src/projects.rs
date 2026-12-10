@@ -70,6 +70,34 @@ impl ProcessScale {
 		}
 	}
 
+	/// The scale nearest this one that a plan allows, given its largest
+	/// size, its most instances and whether it asks every process to sleep
+	/// when idle: the same range where it fits, the size brought down to
+	/// the largest, the most to the plan's, and the fewest to none where
+	/// the plan asks for sleep. The console's over-the-limits card and the
+	/// server's refusal offer it alike.
+	#[must_use]
+	pub fn within(&self, largest: Size, most: u32, sleeps: bool) -> Self {
+		let max = self.max.clamp(1, most.max(1));
+		let min = if sleeps { 0 } else { self.min.min(max) };
+		Self {
+			size: self.size.min(largest),
+			min,
+			max,
+			sleep: Sleep::for_min(min),
+		}
+	}
+
+	/// The flags of `lk cloud env update` that set this scale:
+	/// `--size s --min 0 --max 1 --sleep when-idle`.
+	#[must_use]
+	pub fn flags(&self) -> String {
+		format!(
+			"--size {} --min {} --max {} --sleep {}",
+			self.size, self.min, self.max, self.sleep
+		)
+	}
+
 	/// Checks the `[cloud]` rules: `min <= max`, `1 <= max <= 20`, and
 	/// sleeping exactly when `min = 0`.
 	///
@@ -238,6 +266,11 @@ pub struct EnvironmentSummary {
 	/// Whether the scale was changed here since the last deployment's
 	/// `leptoskit.toml`.
 	pub scale_differs: bool,
+	/// Set by [`update_environment`] when it queued a release at the new
+	/// scale, which restarts the environment at it now; otherwise the scale
+	/// takes effect at the next deployment.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub restarts: bool,
 	pub created_at: Timestamp,
 	pub updated_at: Timestamp,
 }

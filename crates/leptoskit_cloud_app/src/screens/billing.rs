@@ -269,7 +269,8 @@ pub fn view(console: &Console, page: &BillingPage) -> Element {
 				console.billing.plans.data().as_ref(),
 				&organization.plan,
 				None,
-			);
+			)
+			.for_operator(matches!(console.me(), Load::Ready(me) if me.operator));
 			vec![
 				View()
 					.class("flex-col gap-1")
@@ -351,6 +352,23 @@ fn eyebrow(words: &str) -> Element {
 /// server decides it: a plan that costs nothing, or a grant no
 /// subscription pays for. Its cap stays at zero, so there's none to set,
 /// and once what it includes is used up, the plan is.
+/// How a stop at the cap ends besides next month, as the server's
+/// refusals and the stopped environment's card say it: " or until …", or
+/// nothing while the console doesn't know whether this cloud takes payment.
+fn way_on(billing: &Billing) -> String {
+	let Load::Ready(subscription) = &billing.subscription else {
+		return String::new();
+	};
+	let org = &billing.organization.name;
+	if !(subscription.payments || subscription.solana_payments) {
+		format!(" or until this cloud's operators grant {org} another plan")
+	} else if nothing_pays(billing) {
+		format!(" or until {org} moves to a paid plan")
+	} else {
+		" or until the cap is raised".to_owned()
+	}
+}
+
 fn nothing_pays(billing: &Billing) -> bool {
 	let Load::Ready(plans) = &billing.plans else {
 		return false;
@@ -1412,29 +1430,18 @@ fn cap(console: &Console, billing: &Billing) -> Element {
 	));
 
 	if bill.cap_reached {
-		// A higher cap is a way on only where it can be paid for.
-		let pays = matches!(
-			&billing.subscription,
-			Load::Ready(subscription) if subscription.payments || subscription.solana_payments
-		);
-		// The name, tone and date the stopped environment's card uses.
+		// The name, tone, date and way on the stopped environment's card
+		// and the server's refusal use.
 		let until = crate::data::next_month(period);
 		card = card.child(crate::components::status_said(
 			Tone::Bad,
 			"Spend cap reached:",
-			&if pays && billing.manage {
-				format!(
-					"nothing new ships, and {}'s environments stay stopped until {until} or until \
-					 the cap is raised. Their data, domains and secrets are kept.",
-					billing.organization.name
-				)
-			} else {
-				format!(
-					"nothing new ships, and {}'s environments stay stopped until {until}. Their \
-					 data, domains and secrets are kept.",
-					billing.organization.name
-				)
-			},
+			&format!(
+				"nothing new ships, and {}'s environments stay stopped until {until}{}. Their \
+				 data, domains and secrets are kept.",
+				billing.organization.name,
+				way_on(billing)
+			),
 		));
 	}
 
@@ -1681,10 +1688,11 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 					Tone::Bad,
 					&format!("{} is used up:", plan_name(&billing.organization.plan)),
 					&format!(
-						"nothing new ships, and {}'s environments stay stopped until {}. Their data, \
-						 domains and secrets are kept.",
+						"nothing new ships, and {}'s environments stay stopped until {}{}. Their \
+						 data, domains and secrets are kept.",
 						billing.organization.name,
-						crate::data::next_month(&report.period)
+						crate::data::next_month(&report.period),
+						way_on(billing)
 					),
 				)
 			});

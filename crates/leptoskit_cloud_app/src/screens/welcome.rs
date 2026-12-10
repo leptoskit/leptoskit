@@ -132,7 +132,8 @@ pub fn page(navigation: &Navigation) -> Element {
 					.data()
 					.and_then(|subscription| subscription.grant)
 					.as_ref(),
-			),
+			)
+			.for_operator(me.operator),
 			organization: organization.slug,
 		},
 	)

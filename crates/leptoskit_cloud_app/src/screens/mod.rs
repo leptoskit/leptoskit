@@ -659,7 +659,7 @@ pub(crate) fn scale_row(
 	);
 	if over_plan(current, &limits) {
 		return TerminalRow::new(
-			format!("Bring it within its plan: {allows}"),
+			format!("Bring {its} scale within the plan: {allows}"),
 			vec![command(&format!(
 				"lk cloud env update {environment} {}",
 				fitting_scale(&limits, Some(current))
@@ -763,22 +763,20 @@ pub(crate) fn fitting_scale(
 
 	let largest = limits.max_size.unwrap_or(Size::Xl);
 	let most = limits.max_replicas.unwrap_or(3);
-	let (size, min, max) = match current {
-		Some(current) => {
-			let max = current.max.clamp(1, most.max(1));
-			let min = if limits.require_sleep {
-				0
-			} else {
-				current.min.min(max)
-			};
-			(current.size.min(largest), min, max)
+	match current {
+		// The server's refusal offers the same (`ProcessScale::within`).
+		Some(current) => current.within(largest, most, limits.require_sleep).flags(),
+		None => {
+			let min = u32::from(!limits.require_sleep);
+			leptoskit_cloud::projects::ProcessScale {
+				size: largest.min(Size::M),
+				min,
+				max: most.min(3),
+				sleep: leptoskit_cloud::size::Sleep::for_min(min),
+			}
+			.flags()
 		}
-		None => (largest.min(Size::M), u32::from(!limits.require_sleep), most.min(3)),
-	};
-	format!(
-		"--size {size} --min {min} --max {max} --sleep {}",
-		if min == 0 { "when-idle" } else { "never" },
-	)
+	}
 }
 
 /// Whether `scale` asks for more than `limits` allow, as the server

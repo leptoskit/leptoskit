@@ -614,18 +614,18 @@ pub fn run(args: &CloudArgs) -> Result<()> {
 		}
 		return Ok(());
 	}
-	anstream::println!("{}", format_human(&args.command, &result));
+	anstream::println!("{}", format_human(args, &result));
 	Ok(())
 }
 
-fn format_human(command: &CloudCommand, result: &Value) -> String {
-	match command {
+fn format_human(args: &CloudArgs, result: &Value) -> String {
+	match &args.command {
 		CloudCommand::Env {
 			command: EnvCommand::Wake { .. },
 		} => ship::wake_text(result),
 		CloudCommand::Env {
 			command: EnvCommand::Update { name, process, .. },
-		} => scale_text(name, process.as_deref(), result),
+		} => scale_text(name, process.as_deref(), &scope_flags(args), result),
 		CloudCommand::Notifications => ship::notifications_text(result),
 		CloudCommand::Logs { since_minutes, .. } => deploy::logs_text(result, *since_minutes),
 		CloudCommand::Billing {
@@ -643,11 +643,26 @@ fn format_human(command: &CloudCommand, result: &Value) -> String {
 	}
 }
 
+/// The `--org` and `--project` flags the person typed, each with a space
+/// before it, so a command the text suggests reaches the same environment.
+fn scope_flags(args: &CloudArgs) -> String {
+	let mut flags = String::new();
+	if let Some(organization) = &args.org {
+		flags.push_str(&format!(" --org {}", printable(organization)));
+	}
+	if let Some(project) = &args.project {
+		flags.push_str(&format!(" --project {}", printable(project)));
+	}
+	flags
+}
+
 /// What `lk cloud env update` did, in words: the process's new scale, then
-/// whether it restarts at it now (waking it from hibernation), waits for
-/// its first deployment, changed nothing, or stays stopped because another
-/// of its processes is still over the plan.
-fn scale_text(name: &str, process: Option<&str>, result: &Value) -> String {
+/// what the cloud did with it. It restarts at it now (waking it from
+/// hibernation) only when the cloud says it queued that release
+/// (`restarts`); otherwise it waits for the first or next deployment,
+/// changed nothing, or stays stopped because another of its processes is
+/// still over the plan. `scope` is [`scope_flags`].
+fn scale_text(name: &str, process: Option<&str>, scope: &str, result: &Value) -> String {
 	let name = printable(name);
 	let which = process.unwrap_or("app");
 	let scale = if which == "app" {
@@ -675,28 +690,30 @@ fn scale_text(name: &str, process: Option<&str>, result: &Value) -> String {
 	// The cloud refuses a scale edit while an environment is stopped at its
 	// cap, so a saved edit is never stopped for that.
 	let changed = result["changed"].as_bool() != Some(false);
+	let restarts = result["restarts"].as_bool() == Some(true);
+	let shipped = result["shipped"].as_bool();
 	let then = match result["suspended"].as_str() {
 		Some("plan_limit_exceeded") => format!(
 			"{name} stays stopped: another of its processes is still over its plan's limits. \
 			 Change that one's scale too, and it starts again."
 		),
-		// A new scale starts a release, and the release ends the
-		// hibernation; the same scale again starts nothing.
-		Some("idle_hibernation") if changed => {
+		// The release the edit queued ends the hibernation.
+		Some("idle_hibernation") if restarts => {
 			format!("{name} was hibernating: it restarts at that scale now, which wakes it.")
 		}
-		Some("idle_hibernation") => format!(
-			"{name} is hibernating, and that's the scale it already had: `lk cloud env wake {name}` \
-			 starts it."
+		Some("idle_hibernation") if !changed => format!(
+			"{name} is hibernating, and that's the scale it already had: `lk cloud env wake \
+			 {name}{scope}` starts it."
 		),
-		_ if result["shipped"].as_bool() == Some(false) => {
-			format!("It takes effect when {name} first ships.")
-		}
-		_ if result["shipped"].as_bool() == Some(true) && changed => {
-			format!("{name} restarts at that scale now.")
-		}
-		_ if result["shipped"].as_bool() == Some(true) => {
+		_ if restarts => format!("{name} restarts at that scale now."),
+		_ if shipped == Some(false) => format!("It takes effect when {name} first ships."),
+		_ if shipped == Some(true) && !changed => {
 			format!("That's the scale {name} already runs at, so nothing restarts.")
+		}
+		// Saved, and not applied now: the caller may not deploy, or an
+		// operation holds the environment.
+		_ if shipped == Some(true) => {
+			format!("{name} keeps its current scale until its next deployment.")
 		}
 		_ => String::new(),
 	};
