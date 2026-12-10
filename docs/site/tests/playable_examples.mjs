@@ -640,9 +640,15 @@ Deno.test({
 });
 
 Deno.test({
-	name: "every example on the home page plays",
+	name: "the docs home holds no player",
 	async fn() {
-		await browse("/docs/", playAll);
+		// The home page leads to the groups and the three-step start; the
+		// examples page plays every example (a lone player in the home's
+		// column read as a gap).
+		await browse("/docs/", async (page) => {
+			const ids = await playerIds(page);
+			assert(ids.length === 0, `the docs home should hold no player: ${ids}`);
+		});
 	},
 });
 
